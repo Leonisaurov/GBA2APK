@@ -1,0 +1,4 @@
+C:\Users\leoni\Desktop\Develop\GBA2APK\tools\tests\boot.c
+C:\Users\leoni\Desktop\Develop\GBA2APK\android\cpp\gba_runtime.c
+C:\Users\leoni\Desktop\Develop\GBA2APK\tools\generated\units_synth\master.c
+C:\Users\leoni\Desktop\Develop\GBA2APK\tools\generated\units_synth\u000.c

@@ -1,0 +1,43 @@
+# ROMs y assets protegidos (NO commitear)
+roms/
+*.gba
+*.gbc
+*.gb
+*.bin
+
+# Decompilación externa
+pokefirered/
+pret/
+
+# Build
+android/.gradle/
+android/build/
+android/app/build/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Artefactos de compilacion regenerables desde la ROM
+android/libs/
+android/cpp/generated/
+tools/generated/
+tools/tests/obj/
+tools/tests/smoke_out/
+tools/tests/cache/
+*.o
+*.elf
+*.so

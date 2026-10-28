@@ -1,0 +1,39 @@
+.syntax unified
+.arch armv4t
+.code 16
+adds r0,r1,r2
+adds r0,r0,r5
+adds r0,r0,#5
+subs r0,r0,#5
+lsls r0,r1,#0
+lsls r0,r1,#5
+lsrs r0,r1,#32
+movs r0,r0, rrx?
+asrs r0,r1,#5
+movs r0,r1
+muls r0,r1
+rors r0,r1
+bx lr
+ldr r0,[pc,#4]
+ldr r1,[sp,#8]
+push {r4,lr}
+pop {r4,pc}
+movs r3,sp
+sub sp,#12
+swi 0x10
+b L1
+beq L1
+bl L2
+ldrsh r0,[r1,#2]
+ldrsb r0,[r1,#2]
+ldrh r0,[r1,#2]
+strh r0,[r1,#2]
+str r0,[r1,r2]
+ldr r0,[r1,r2]
+strb r0,[r1,r2]
+movs r8,r0
+add r8,r8,r0
+adr r0,L1
+L1:
+ldr r0,[r1,#28]
+L2:
