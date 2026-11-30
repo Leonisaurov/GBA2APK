@@ -106,6 +106,27 @@ exports.inspect=function(rom,p){
             }
         }
     }
+    // Another GCC layout keeps a separate RAM status pointer in this pool.
+    // Prove its indexed flag check, including the common default branch,
+    // before allowing the unrelated literal to sit beside the table.
+    if(prefixLiteral<0&&cmpAt>=0xd2&&fallback!==null){
+        const a=cmpAt-18,producer=h(a),reg=(producer>>>8)&7,shift=h(a+2),index=shift&7,
+            add=h(a+4),address=add&7,load=h(a+6),flag=load&7,preserve=h(a+10),sub=h(a+16);
+        const slot=((a+4)&~3)+4*(producer&255),branch=h(a+14);
+        if((producer&0xf800)===0x4800&&(shift&0xffc0)===0x0080&&reg!==index&&
+            (add===(0x1800|(reg<<6)|(index<<3)|address)||
+                add===(0x1800|(index<<6)|(reg<<3)|address))&&
+            (load&0xfff8)===(0x7800|(address<<3))&&flag!==reg&&address!==reg&&
+            h(a+8)===(0x07c0|(flag<<3)|flag)&&(preserve&0xfff8)===(0x1c00|(reg<<3))&&
+            (preserve&7)!==flag&&(preserve&7)!==((sub>>>3)&7)&&
+            h(a+12)===(0x2800|(flag<<8))&&(branch&0xff00)===0xd000&&
+            a+18+((branch<<24)>>23)===fallback&&(sub&0xffc7)===(0x1e40|selector)&&
+            slot>=next&&slot+4<=pool){
+            const ptr=w(slot);
+            if(ptr>=0x02000000&&ptr+16<=0x02040000||ptr>=0x03000000&&ptr+16<=0x03008000)
+                prefixLiteral=slot;
+        }
+    }
     for(let at=next;at<pool;at+=2)
         if(at!==prefixLiteral&&at!==prefixLiteral+2&&h(at)!==0&&h(at)!==0x46c0)return null;
     const table=pool+(adr?0:4);
