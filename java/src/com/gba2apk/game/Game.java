@@ -715,8 +715,8 @@ public final class Game {
         if((control&0xfff00000)!=0x04000000)unsupported("control CpuSet incompatible");
         installTypedIwramBank(dest,bytes,code,offsets,values);
     }
-    private void installTypedIwramBank(int dest,int bytes,int[] code,int[] offsets,int[] values){
-        if(dest<0x03000000||dest>0x03007ffc-bytes||(dest&3)!=0||
+    void installTypedIwramBank(int dest,int bytes,int[] code,int[] offsets,int[] values){
+        if(!Program.NO_CARTRIDGE||dest<0x03000000||dest>0x03007ffc-bytes||(dest&3)!=0||
                 bytes<=0||bytes>0x2000||code.length==0||(code.length&1)!=0||offsets.length!=values.length)
             unsupported("banco trasladado IWRAM inválido");
         int end=0;

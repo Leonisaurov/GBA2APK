@@ -75,7 +75,7 @@ function classify(rom,bank,dest){
     }
     return {dest,instructions:proof.instructions,veneers,literals:proof.literals,values};
 }
-function destinations(rom,bank){
+function destinations(rom,bank,details=false){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),calls=new Map(),results=new Map();
     const hit=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const read=p=>{
@@ -110,15 +110,18 @@ function destinations(rom,bank){
             if(root===null||capacity===null||(root&3)||root<IWRAM||capacity<rootBias+bank.bytes||
                 root+rootBias+bank.bytes>VECTOR)continue;
             const dest=root+rootBias,link=BASE+call+5;
-            if(!results.has(dest))results.set(dest,new Set());
-            results.get(dest).add(link);
+            if(!results.has(dest))results.set(dest,{links:new Set(),origins:new Map()});
+            const result=results.get(dest);
+            result.links.add(link);
+            result.origins.set(start+":"+root,{start,root,capacity});
         }
     }
-    return Array.from(results,([dest,links])=>({dest,links:Array.from(links)}));
+    return Array.from(results,([dest,value])=>({dest,links:Array.from(value.links),
+        ...(details?{origins:Array.from(value.origins.values())}:{})}));
 }
 function prepare(rom){
     const plans=[],sites=new Map();
-    for(const bank of audit(rom))for(const {dest,links} of destinations(rom,bank)){
+    for(const bank of audit(rom))for(const {dest,links,origins} of destinations(rom,bank,true)){
         const proof=classify(rom,bank,dest);
         if(!proof)continue;
         const spans=[];
@@ -128,7 +131,7 @@ function prepare(rom){
         }
         if(plans.some(a=>overlaps(a.dest,a.bytes,dest,bank.bytes))||plans.length>=8)
             return {plans:[],sites:new Map()};
-        const id=plans.push({...bank,...proof,links,spans})-1;
+        const id=plans.push({...bank,...proof,links,origins,spans})-1;
         if(!sites.has(bank.site))sites.set(bank.site,[]);
         sites.get(bank.site).push(id);
     }
