@@ -140,3 +140,7 @@ del banco tiene un tipo demostrado o es un cero comprobado. Verifica la fila,
 origen, destino y control al ejecutarse. Una fila desconocida deja el banco
 sin traducir; el modo no completa por sí solo títulos como Apotris.
 `bash java/check-typed-crt.sh` elimina el GBA sintético antes de ejecutar su Java.
+
+`--audit informe.json` registra el grafo estático emitido desde la entrada:
+destinos faltantes, saltos indirectos, retornos y el límite de bloques. No
+cuenta semillas probables como rutas demostradas ni certifica una partida.

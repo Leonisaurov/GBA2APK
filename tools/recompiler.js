@@ -34,6 +34,9 @@ const rom = fs.readFileSync(romPath);
 const javaPos = process.argv.indexOf("--java-dir");
 const javaDir = javaPos < 0 ? null : process.argv[javaPos + 1];
 const noCartridge = process.argv.includes("--no-cartridge");
+const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
+if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
+  throw new Error("--audit requiere salida Java y un archivo de informe nuevo");
 const resourceAudit=process.argv.indexOf("--resource-audit");
 if(resourceAudit!==-1){
   const output=process.argv[resourceAudit+1];
@@ -379,8 +382,11 @@ function buildBlockTop(addr, thumb, queue) {
    * El SWI recibe la PC par, que es exactamente lo que el BIOS devuelve. */
   let n = 0, succs = [];
   const seedTarget = (target) => {
-    if (target !== null && target >= ROM_BASE && inRom(target - ROM_BASE))
+    if (target !== null && target >= ROM_BASE && inRom(target - ROM_BASE)){
       succs.push({ addr: target & (target & 1 ? ~1 : ~3), thumb: !!(target & 1) });
+      return true;
+    }
+    return false;
   };
   let prevAddr = -1;
   let term = false;
@@ -407,6 +413,8 @@ function buildBlockTop(addr, thumb, queue) {
    * Si la instrucción siguiente ya es destino de alguna rama, se corta aquí y ese
    * destino se siembra como bloque propio. `branchTargets` se llena en un pre-pase. */
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
+  let auditExit=null,auditUnsupported=null;
+  const auditExternal=[];
   while (n < MAX_INSTR_PER_BLOCK && blocks.length < maxBlocks) {
     const off = a - ROM_BASE;
     if (!inRom(off) || seenLocal.has(a >>> 0)) break;
@@ -444,13 +452,15 @@ function buildBlockTop(addr, thumb, queue) {
         c='R[0] = NativeStartup.initialWord(g,R[1],R[2]); R[1] += 4;';
       if(startup&&startup.storeSites.has(a))
         c='g.writeStartupWord(R[2],R[0]); R[2] += 4;';
-      if (c === null) { lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
+      if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       const fl = thumbFlow(half, next);
+      if(auditPath&&fl.term==="dyn")auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic"};
       if (fl && typeof fl.target === "function") {
         const t = fl.target(a) >>> 0;
         if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: true });   // BL/B inmediatos Thumb conservan estado
+        else if(auditPath)auditExternal.push({site:a,target:t|1,kind:"direct-outside-rom"});
       }
       // Thumb indirect BL from a literal via LR (compiler/linker trampolines).
       if (fl.link && n>=2 && prevAddr===a-2) {
@@ -465,7 +475,7 @@ function buildBlockTop(addr, thumb, queue) {
         }
       }
       const isBx = (half & 0xFF87) === 0x4700;
-      if(isBx&&((half>>>3)&15)===15)seedTarget(((a+4)&~3)>>>0);
+      if(isBx&&((half>>>3)&15)===15&&seedTarget(((a+4)&~3)>>>0))auditExit=null;
       const isMovPc = (half & 0xFF87) === 0x4687;
       // Common agbcc switch: LSL r0,#2; LDR r1,table; ADD r0,r0,r1;
       // LDR r0,[r0]; MOV pc,r0. Table entries are even but remain Thumb.
@@ -563,13 +573,15 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(typedRow.has(a))c=`NativeCrtData.row${typedRow.get(a)}(g);`;
       if(typedCall.has(a))c=`if (g.cond(1)) { NativeCrtData.copy${typedCall.get(a)}(g); }`;
-      if (c === null) { lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
+      if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
       lines.push(`  R[15] = 0x${((a + 8) >>> 0).toString(16)}u;`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       const fl = armFlow(instr, a);
+      if(auditPath&&fl.term==="dyn")auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic"};
       for (const t of fl.succ) if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: (t & 1) === 1 });
+      else if(auditPath)auditExternal.push({site:a,target:t,kind:"direct-outside-rom"});
       // BL AL: el punto de retorno (instr+4) es inicio de bloque verosímil (LR)
       if ((instr & 0x0e000000) === 0x0a000000 && ((instr >> 24) & 1) && ((instr >> 28) & 0xf) === 0xe)
         succs.push({ addr: (a + 4) >>> 0, thumb: false });
@@ -592,8 +604,15 @@ function buildBlockTop(addr, thumb, queue) {
         const bx=(instr & 0xFFFFFFF0)===(0xE12FFF10 | 0);
         const movPc=(instr & 0xFFFFFFF0)===(0xE1A0F000 | 0);
         if(bx||movPc){
-          const target=armAdrTarget(romU32(off-4),prevAddr,instr&15);
-          seedTarget(target===null||bx?target:target&~3);
+          const previous=romU32(off-4),r=instr&15;
+          let target=armAdrTarget(previous,prevAddr,r);
+          if(bx&&r<15&&target===null&&((previous&0xff7f0000)>>>0)===0xe51f0000&&
+              (previous>>>12&15)===r){
+            const literal=prevAddr+8+((previous&0x800000)?1:-1)*(previous&4095);
+            const pos=literal-ROM_BASE;
+            if((literal&3)===0&&pos>=0xc0&&pos+4<=rom.length)target=romU32(pos);
+          }
+          if(seedTarget(target===null||bx?target:target&~3))auditExit=null;
         }
       }
       prevAddr = a;
@@ -636,7 +655,7 @@ function buildBlockTop(addr, thumb, queue) {
     lines.push(`  return;`);
     succs.push({ addr: a >>> 0, thumb });
   }
-  blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation });
+  blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
     branchTargets.add(k);
@@ -893,6 +912,10 @@ if (javaDir) {
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);
   if(translatedPalettes)console.error(`[sin-cartucho] ${translatedPalettes} transferencias convertidas a colores RGB`);
+  if(auditPath){
+    const summary=require("./translation-audit")({entry:entryTarget,blocks,discarded,budget:maxBlocks});
+    fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});
+  }
   process.exit(0);
 }
 
