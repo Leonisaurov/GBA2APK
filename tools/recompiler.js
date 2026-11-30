@@ -511,8 +511,8 @@ function buildBlockTop(addr, thumb, queue) {
       let c = translateThumb(half, a, next);
       let thumbCaseCall=false;
       if(localThumbModule){
-        if(half===0x5609||half===0x5c09){
-          const helper=localThumbModule.byteHelper(rom,off-8);
+        if(half===0x5609||half===0x5c09||half===0x5a09||half===0x5e09){
+          const helper=localThumbModule.gccHelper(rom,off-(half===0x5a09||half===0x5e09?10:8));
           if(helper){
             const i=registerThumbHelper(helper);
             if(i!==undefined)c=`NativeLocalThumbDispatch.helper${i}(g);`;
@@ -520,8 +520,8 @@ function buildBlockTop(addr, thumb, queue) {
         }
         if(next!==null&&(next&0xf800)===0xf800){
           const dst=off+4+((half<<21)>>9)+2*(next&2047);
-          const helper=localThumbModule.byteHelper(rom,dst);
-          const call=helper?localThumbModule.byteHelperCall(rom,off,helper):null;
+          const helper=localThumbModule.gccHelper(rom,dst);
+          const call=helper?localThumbModule.gccHelperCall(rom,off,helper):null;
           if(call){
             const i=registerThumbHelper(helper),h=i===undefined?null:localThumbHelpers[i];
             if(h&&(h.calls.has(call.link)||h.calls.size<64)){

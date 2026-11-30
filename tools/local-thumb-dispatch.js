@@ -2,34 +2,41 @@
 const fs=require("node:fs"),path=require("node:path");
 const ROM=0x08000000,HEX=n=>"0x"+(n>>>0).toString(16);
 
-// Thumb-1 libgcc case ABI: LR points to the byte table, r0 selects a
+// Thumb-1 libgcc case ABI: LR points to the table, r0 selects a
 // case, and the helper adjusts LR itself before returning with BX.
-exports.byteHelper=function(rom,start){
+exports.gccHelper=function(rom,start){
     if(start<0xc0||(start&1)||start+18>rom.length)return null;
-    const sig=[0xb402,0x4671,0x0849,0x0049,0,0x0049,0x448e,0xbc02,0x4770];
-    for(let i=0;i<sig.length;i++)if(i!==4&&rom.readUInt16LE(start+2*i)!==sig[i])return null;
-    const op=rom.readUInt16LE(start+8);
-    return op===0x5609||op===0x5c09?{load:ROM+start+8,signed:op===0x5609}:null;
+    const first=rom.readUInt16LE(start),scale=first===0xb403?1:0;
+    const sig=scale?[0xb403,0x4671,0x0849,0x0040,0x0049,0,0x0049,0x448e,0xbc03,0x4770]:
+        [0xb402,0x4671,0x0849,0x0049,0,0x0049,0x448e,0xbc02,0x4770];
+    const at=4+scale;
+    if(start+2*sig.length>rom.length)return null;
+    for(let i=0;i<sig.length;i++)if(i!==at&&rom.readUInt16LE(start+2*i)!==sig[i])return null;
+    const op=rom.readUInt16LE(start+2*at),signed=scale?0x5e09:0x5609;
+    return op===signed||op===(scale?0x5a09:0x5c09)?
+        {start:ROM+start,end:ROM+start+2*sig.length,load:ROM+start+2*at,scale,signed:op===signed}:null;
 };
 
-exports.byteHelperCall=function(rom,p,helper){
+exports.gccHelperCall=function(rom,p,helper){
     if(p<0xc4||p+4>rom.length)return null;
     if((rom.readUInt16LE(p)&0xf800)!==0xf000||(rom.readUInt16LE(p+2)&0xf800)!==0xf800)return null;
     const cmp=rom.readUInt16LE(p-4),hi=rom.readUInt16LE(p-2);
     if((cmp&0xff00)!==0x2800||(hi&0xff00)!==0xd800)return null;
-    const count=(cmp&255)+1,table=p+4,end=table+count,fallback=p+2+((hi<<24)>>23);
+    const count=(cmp&255)+1,table=p+4,step=1<<helper.scale,end=table+count*step,
+        fallback=p+2+((hi<<24)>>23);
     if(count<2||count>64||end>rom.length||fallback<end||fallback+2>rom.length)return null;
     const targets=[],values=[];
-    const helperStart=helper.load-ROM-8,helperEnd=helperStart+18;
+    const helperStart=helper.start-ROM,helperEnd=helper.end-ROM;
     for(let i=0;i<count;i++){
-        let v=rom.readUInt8(table+i);
-        if(helper.signed&&v>=128)v-=256;
+        let v=helper.scale?rom.readUInt16LE(table+2*i):rom.readUInt8(table+i);
+        const range=helper.scale?65536:256;
+        if(helper.signed&&v>=range/2)v-=range;
         const target=table+2*v;
         if(target<0xc0||target+2>rom.length||
             (target>=p-4&&target<end)||(target>=helperStart&&target<helperEnd))return null;
         values.push(v);targets.push(ROM+target);
     }
-    return {link:ROM+table+1,table:ROM+table,targets,values};
+    return {link:ROM+table+1,table:ROM+table,targets,values,scale:helper.scale};
 };
 function relative(rom,p){
     if(p<0xc8||p+8>rom.length)return null;
@@ -107,7 +114,7 @@ exports.emit=function(dir,plans,helpers=[]){
         out.push(`static void helper${i}(Game g){switch(g.R[14]){`);
         for(const c of h.calls.values()){
             out.push(`case ${HEX(c.link)}:if(g.R[1]==${HEX(c.table)})switch(g.R[0]){`);
-            c.values.forEach((v,n)=>out.push(`case ${n}:g.R[1]=${v};return;`));
+            c.values.forEach((v,n)=>out.push(`case ${n<<c.scale}:g.R[1]=${v};return;`));
             out.push("default:break;}break;");
         }
         out.push('default:break;}g.unsupported("selector fuera del helper de destinos Thumb");}');
