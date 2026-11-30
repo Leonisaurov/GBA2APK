@@ -58,6 +58,8 @@ public final class Game {
     private int tilesCopyCount;
     private String printableText;
     private int printableBase,printableReturn,printableMode;
+    private final byte[] flashLoopMarks=new byte[0x8000/2];
+    private static final int[] FLASH_COPY_CODE={0,34}, FLASH_VERIFY_CODE={0,46};
     private final boolean[] detachedFlashReaders=new boolean[0x8000/4];
     private static final int[] FLASH_READER_CODE={0,4}, NO_BANK_FIELDS={};
     private int typedDmaSrc=-1,typedDmaDst,typedDmaControl;
@@ -646,6 +648,7 @@ public final class Game {
             case 3:
                 if(lockedCrtBank!=null&&lockedCrtBank.get(a&0x7fff))
                     unsupported("reescritura de puente CRT traducido");
+                clearStackFlashLoopAt((a&0x7fff)>>>1);
                 detachedFlashReaders[(a&0x7fff)>>>2]=false;
                 iwram[a&0x7fff]=(byte)v;
                 if(missingIwram!=null)missingIwram.clear(a&0x7fff);
@@ -746,9 +749,33 @@ public final class Game {
         if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
         if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
         Arrays.fill(detachedFlashReaders,p>>>2,(p+bytes+3)>>>2,false);
+        for(int k=p>>>1;k<(p+bytes+1)>>>1;k++)clearStackFlashLoopAt(k);
         preparedIwram.clear(p,p+bytes);missingIwram.set(p,p+bytes);
         for(int i=0;i<offsets.length;i++)ww(dest+offsets[i],values[i]);
         for(int i=0;i<code.length;i+=2)preparedIwram.set(p+code[i],p+code[i+1]);
+    }
+    private void clearStackFlashLoopAt(int half){
+        int mark=flashLoopMarks[half]&255;
+        if(mark==0)return;
+        int begin=half-(mark&31),end=begin+((mark>>>5)==1?17:23);
+        Arrays.fill(flashLoopMarks,begin,end,(byte)0);
+    }
+    boolean installStackFlashLoop(int dest,int kind){
+        final int size=kind==1?36:kind==2?48:0;
+        if(!Program.NO_CARTRIDGE||size==0||(dest&3)!=0||dest!=R[13]||
+                dest<0x03000000||dest>0x03007ffc-size)return false;
+        final int[] code=kind==1?FLASH_COPY_CODE:FLASH_VERIFY_CODE;
+        installTypedIwramBank(dest,size,code,NO_BANK_FIELDS,NO_BANK_FIELDS);
+        int half=(dest&0x7fff)>>>1;
+        for(int i=0;i<code[1]/2;i++)flashLoopMarks[half+i]=(byte)(kind*32+i);
+        return true;
+    }
+    int stackFlashMark(int key){
+        final int addr=key&~1;
+        if(!Program.NO_CARTRIDGE||(key&1)==0||addr<0x03000000||addr>=0x03007ffc)return 0;
+        final int mark=flashLoopMarks[(addr&0x7fff)>>>1]&255;
+        if(mark!=0)requireStartupCode(addr,2);
+        return mark;
     }
     boolean installStackFlashReader(int dest,int descriptor){
         final int sp=R[13];

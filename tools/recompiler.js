@@ -196,6 +196,8 @@ const spriteResetModule=oamTemplate&&oamTemplate.plans.length?require("./sprite-
 const spriteReset=spriteResetModule?spriteResetModule.prepare(rom,oamTemplate.plans):null;
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
 const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom):null;
+const stackFlashLoopsModule=noCartridge?require("./stack-flash-loops"):null;
+const stackFlashLoops=stackFlashLoopsModule?stackFlashLoopsModule.prepare(rom):null;
 const flashCatalogModule=noCartridge?require("./flash-catalog"):null;
 const flashCatalog=flashCatalogModule?flashCatalogModule.prepare(rom):null;
 const stackFlash=noCartridge?require("./stack-flash-reader").prepare(rom):null;
@@ -604,6 +606,11 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(NativeFlashCatalog.select${i}(g))return; ${c}`;
         seedTarget(plan.epilogue|1);
         for(const h of new Set(plan.rows.flatMap(r=>r.handlers)))seedTarget(h);
+      }
+      if(stackFlashLoops&&stackFlashLoops.sites.has(a)){
+        const loop=stackFlashLoops.sites.get(a);
+        c=loop.body+" "+c;
+        seedTarget(loop.resume|1);
       }
       if(stackFlash&&stackFlash.has(a)){
         const flash=stackFlash.get(a);
@@ -1168,7 +1175,9 @@ if (javaDir) {
     if(!flow.term)lines.push(`R[15]=${address+ins.width}u;`);
     blocks.push({key,lines,ninstr:1,succs:[]});
   }
-  require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming);
+  require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size));
+  if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
   if(typedCrt.length)require("./crt-resource-audit").emitJava(javaDir,typedCrt);

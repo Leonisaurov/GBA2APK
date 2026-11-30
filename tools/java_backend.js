@@ -47,7 +47,7 @@ function lower(line, key) {
   return line;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false) {
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
@@ -104,7 +104,9 @@ public final class Program {
   static final int ROM_LENGTH=${rom.length};
   public static final boolean NO_CARTRIDGE=${!!noCartridge};
   static final int SAVE_KIND=${storage};
-  static int run(Game g,int k) {${groups.length ? lookup(0,groups.length-1) : "return 0;"}}
+  static int run(Game g,int k) {${stackFlashLoops?"int spent=NativeStackFlashLoops.run(g,k);if(spent>0)return spent;":""}${groups.length ? lookup(0,groups.length-1) : "return 0;"}}
 }\n`);
   console.error(`[java] ${blocks.length} bloques y ${groups.length} clases de código específico para la ROM`);
 };
+
+module.exports.lower=lower;
