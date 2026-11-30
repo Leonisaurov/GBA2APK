@@ -172,4 +172,6 @@ en ese punto; una dirección o un índice diferente se rechaza.
 `bash java/check-local-arm-dispatch.sh` comprueba saltos ARM con tablas de
 destinos contiguas al `BX`. El conversor verifica el cálculo de dirección
 y la frontera de la tabla, traduce los destinos ARM o Thumb y comprueba el
-selector al ejecutar. No agrega un lector de punteros de cartucho.
+selector al ejecutar. También reconoce selectores agrupados con huecos
+reservados y continuaciones ARM determinadas para variantes Thumb sin rama
+intermedia. No agrega un lector de punteros de cartucho.

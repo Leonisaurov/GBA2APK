@@ -629,7 +629,8 @@ function buildBlockTop(addr, thumb, queue) {
       if(localArmLoads.has(a)){
         const i=localArmLoads.get(a),p=localArmPlans[i];
         c=`NativeLocalArmDispatch.target${i}(g);`;
-        for(const t of p.targets)seedTarget(t);
+        for(const t of p.targets)if(t!==null)seedTarget(t);
+        if(p.continuation!==null)seedTarget(p.continuation);
         guardedLocalTransfers.add(p.bx);
       }
       if(monoGlyphRows.has(a))c=`NativeMonoGlyph.row${monoGlyphRows.get(a)}(g);`;
