@@ -40,7 +40,7 @@
     if(n==="fs"||n==="node:fs")return fs;
     if(n==="path"||n==="node:path")return path;
     if(n==="crypto"||n==="node:crypto")return crypto;
-    if(["./arm.js","./java_backend","./pcm-lowering","./find-pcm-loaders","./video-lowering","./halfword-candidates","./irq-table-lowering","./crt-resource-audit","./copied-interworking-proof","./record-cursor-lowering","./mono-glyph-lowering","./local-arm-dispatch","./local-thumb-dispatch","./bios-visual-lowering","./irq-bootstrap-lowering","./cpuset-bank-audit","./thumb-callback-catalog","./direct-sound-tables","./audio-player-descriptors","./audio-sequence-template","./dma-arm-bank","./thumb-copy-loop-bank","./stack-flash-reader","./flash-catalog","./palette-buffer-copy"].indexOf(n)>=0){
+    if(["./arm.js","./java_backend","./pcm-lowering","./find-pcm-loaders","./video-lowering","./halfword-candidates","./irq-table-lowering","./crt-resource-audit","./copied-interworking-proof","./record-cursor-lowering","./mono-glyph-lowering","./local-arm-dispatch","./local-thumb-dispatch","./bios-visual-lowering","./irq-bootstrap-lowering","./cpuset-bank-audit","./thumb-callback-catalog","./direct-sound-tables","./audio-player-descriptors","./audio-sequence-template","./dma-arm-bank","./thumb-copy-loop-bank","./stack-flash-reader","./flash-catalog","./palette-buffer-copy","./oam-template"].indexOf(n)>=0){
       const file=n==="./arm.js"?"arm.js":n.substring(2)+".js";
       if(!cache[file]){
         const child={exports:{}};
