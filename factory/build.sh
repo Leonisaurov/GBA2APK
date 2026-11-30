@@ -26,7 +26,7 @@ fetch r8.jar 1876b292b39befb839aa5c25b3679677296ebcf2d6ca9db0a3e8d1fea7af08c9 \
     https://dl.google.com/dl/android/maven2/com/android/tools/r8/2.1.75/r8-2.1.75.jar
 mkdir -p "$tmp"/{bundle,assets,dex,classes}
 bundle="$tmp/bundle"
-cp "$root/factory/node-shim.js" "$root"/tools/{arm.js,recompiler.js,java_backend.js,exec_seeds.json,iwram_relocs.json,halfword-candidates.js,find-pcm-loaders.js,pcm-lowering.js,video-lowering.js,irq-table-lowering.js} "$bundle/"
+cp "$root/factory/node-shim.js" "$root"/tools/{arm.js,recompiler.js,java_backend.js,exec_seeds.json,iwram_relocs.json,halfword-candidates.js,find-pcm-loaders.js,pcm-lowering.js,video-lowering.js,irq-table-lowering.js,crt-resource-audit.js,copied-interworking-proof.js} "$bundle/"
 cp "$root"/factory/snek-{pcm,video}.txt "$bundle/"
 cp "$root/tools/profile-empty.json" "$bundle/profile.json"
 cp "$root/tools/profile-firered.json" "$bundle/profile-firered.json"

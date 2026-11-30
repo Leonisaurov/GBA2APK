@@ -53,7 +53,9 @@ El test extrae el mismo paquete de compilación del APK de la fábrica, genera
 y prueba las clases en la JVM, verifica la firma del APK nuevo y compara
 sus recursos con la ROM de entrada. En modo sin ROM comprueba una lista
 estricta de entradas permitidas. La batería de regresión prueba además
-dos entradas nuevas sin perfil y rechaza una lectura sin traducir. No arranca Android. En un teléfono la
+entradas nuevas sin perfil, copias de inicialización y puentes entre ARM y
+Thumb sin cartucho. También comprueba que se rechace una lectura sin traducir.
+No arranca Android. En un teléfono la
 fábrica usa el cargador DEX de Android y Android Keystore, que también
 requieren verificación allí. El APK de la fábrica y los de salida no contienen
 bibliotecas NDK. A diferencia de `apkc`, el dispositivo no necesita un JDK

@@ -4,6 +4,7 @@
 // catalog grants permission to dispatch code or to materialize its bank.
 const ROM=0x08000000;
 const interworking=require("./copied-interworking-proof");
+const candidateOffsets=require("./halfword-candidates");
 const fits=(p,n,end)=>p>=0xc0&&p+n<=end;
 const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
 const sourceBytes=r=>r.role==="fill"?4:r.bytes;
@@ -11,10 +12,17 @@ const sourceBytes=r=>r.role==="fill"?4:r.bytes;
 function crtRegions(rom) {
     const limit=Math.min(rom.length,0x02000000), rows=[], seen=new Set();
     const w=p=>rom.readUInt32LE(p);
-    for(let pc=0xc0;pc+20<=limit;pc+=4){
-        const adr=w(pc);
+    if(limit<0xd4)return rows;
+    const sites=typeof rom.matchWords==="function"?rom.matchWords(0xe8b40007,0xc4,limit-15):[];
+    if(typeof rom.matchWords!=="function")
+        for(let p=0xc4;p+16<=limit;p+=4)if(w(p)===0xe8b40007){
+            if(sites.length>=524288)return rows;
+            sites.push(p);
+        }
+    for(const site of sites){
+        const pc=site-4,adr=w(pc);
         if(![0xe24f4000,0xe28f4000].includes((adr&0xfffff000)>>>0)||
-            w(pc+4)!==0xe8b40007||w(pc+8)!==0xe3500000||
+            w(pc+8)!==0xe3500000||
             w(pc+12)!==0x1f0b0000||w(pc+16)!==0x1afffffb)continue;
         const rotate=(adr>>>8&15)*2, imm=adr&255;
         const step=(imm>>>rotate|imm<<(32-rotate))>>>0;
@@ -102,12 +110,13 @@ function inspectFramePattern(rom,regions,consumer) {
 
 function audit(rom) {
     const regions=crtRegions(rom), catalogs=[];
-    if(regions.length)for(let pc=0xc0,limit=Math.min(rom.length,0x02000000);pc+0x2a<=limit;pc+=2){
-        if(rom.readUInt16LE(pc)!==0xb5f8)continue;
+    if(regions.length)for(const pc of candidateOffsets(rom,0xffff,0xb5f8,0xc0,
+            Math.max(0xc0,Math.min(rom.length,0x02000000)-0x29))){
         const hit=inspectFramePattern(rom,regions,ROM+pc+1);
         if(hit){
-            const {rows,total,...plan}=hit;
-            catalogs.push({...plan,entries:rows.length,parts:total,status:"structurally-typed-not-emitted"});
+            const plan=Object.assign({},hit,{entries:hit.rows.length,parts:hit.total,status:"structurally-typed-not-emitted"});
+            delete plan.rows;delete plan.total;
+            catalogs.push(plan);
             if(catalogs.length===32)break;
         }
     }
@@ -121,8 +130,8 @@ function closedPlans(rom){
     const regions=crtRegions(rom), plans=[];
     if(!regions.length)return plans;
     const candidates=[];
-    for(let pc=0xc0,limit=Math.min(rom.length,0x02000000);pc+0x2a<=limit;pc+=2){
-        if(rom.readUInt16LE(pc)!==0xb5f8)continue;
+    for(const pc of candidateOffsets(rom,0xffff,0xb5f8,0xc0,
+            Math.max(0xc0,Math.min(rom.length,0x02000000)-0x29))){
         const c=inspectFramePattern(rom,regions,ROM+pc+1);
         if(c)candidates.push(c);
         if(candidates.length>32)return [];
@@ -134,13 +143,13 @@ function closedPlans(rom){
             overlaps(r.destination,r.bytes,s.destination,s.bytes))))continue;
         const rows=[];let valid=true,catalogs=0,bridges=0;
         for(const row of group){
-            if(!row.bytes){rows.push({...row,offsets:[],values:[]});continue;}
+            if(!row.bytes){rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;}
             if(row.role==="fill"){
                 if(w(row.source-ROM)!==0||row.bytes>0x40000){valid=false;break;}
-                rows.push({...row,offsets:[],values:[]});continue;
+                rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;
             }
             const bridge=interworking.inspect(rom,row,regions);
-            if(bridge){rows.push({...row,forwarders:bridge.forwarders});bridges++;continue;}
+            if(bridge){rows.push(Object.assign({},row,{forwarders:bridge.forwarders}));bridges++;continue;}
             const choices=candidates.filter(c=>c.source===row.source&&c.bank===row.destination);
             if(choices.length!==1||row.bytes>4096){valid=false;break;}
             const c=choices[0],data=new Map();
@@ -150,13 +159,15 @@ function closedPlans(rom){
                 add(slab.address+8*i,part.duration);
                 add(slab.address+8*i+4,part.duty);
             }
-            for(let i=0;i<row.bytes;i+=4)if(w(row.source-ROM+i)!==(data.get(i)??0)){
+            for(let i=0;i<row.bytes;i+=4)if(w(row.source-ROM+i)!==(data.get(i)||0)){
                 valid=false;break;
             }
             if(!valid)break;
             catalogs++;
-            const entries=[...data].sort((a,b)=>a[0]-b[0]).filter(x=>x[1]!==0);
-            rows.push({...row,offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1])});
+            const entries=[];
+            data.forEach((v,k)=>{if(v!==0)entries.push([k,v]);});
+            entries.sort((a,b)=>a[0]-b[0]);
+            rows.push(Object.assign({},row,{offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1])}));
         }
         if(valid&&(catalogs||bridges))plans.push({call:boot,table:group[0].table,rows});
     }
@@ -189,7 +200,8 @@ function emitJava(dir,plans){
         }
         out.push('default:g.unsupported("copia CRT fuera del catálogo traducido");}}');
     }
-    out.push(...methods,"}");
+    for(const method of methods)out.push(method);
+    out.push("}");
     fs.writeFileSync(path.join(dir,"NativeCrtData.java"),out.join("\n")+"\n",{flag:"wx"});
 }
 module.exports={crtRegions,inspectFramePattern,audit,closedPlans,emitJava};

@@ -7,6 +7,7 @@
     readUInt32LE:function(i){return Number(bridge.word(i));},
     readInt32LE:function(i){return Number(bridge.word(i))|0;},
     readUInt16LE:function(i){return Number(bridge.half(i));},
+    matchWords:function(value,start,end){return JSON.parse(String(bridge.matchWords(value,start,end)));},
     matchHalfwords:function(mask,value,start,end){return JSON.parse(String(bridge.matchHalfwords(mask,value,start,end)));},
     readUInt8:function(i){return Number(bridge.octet(i));},
     writePcmWav:function(name,start,count,rate){bridge.writePcmWav(name,start,count,rate);},
@@ -27,7 +28,7 @@
   }};
   const process={argv:["node","recompiler.js","rom.gba",String(blockLimit),"--java-dir","generated","--profile","profile.json"],
     exit:function(n){if(n===0)throw "__GBA_COMPLETE__"; throw Error("Compilador código "+n);}};
-  if(bridge.detached())process.argv.push("--no-cartridge");
+  if(bridge.detached())process.argv.push("--no-cartridge","--typed-crt");
   if(bridge.snekAssets())process.argv.push("--pcm-observations","snek-pcm.txt","--video-observations","snek-video.txt");
   const console={error:function(m){bridge.log(String(m));}};
   const cache={};
@@ -38,7 +39,7 @@
     if(n==="fs"||n==="node:fs")return fs;
     if(n==="path"||n==="node:path")return path;
     if(n==="crypto"||n==="node:crypto")return crypto;
-    if(["./arm.js","./java_backend","./pcm-lowering","./find-pcm-loaders","./video-lowering","./halfword-candidates","./irq-table-lowering"].indexOf(n)>=0){
+    if(["./arm.js","./java_backend","./pcm-lowering","./find-pcm-loaders","./video-lowering","./halfword-candidates","./irq-table-lowering","./crt-resource-audit","./copied-interworking-proof"].indexOf(n)>=0){
       const file=n==="./arm.js"?"arm.js":n.substring(2)+".js";
       if(!cache[file]){
         const child={exports:{}};
