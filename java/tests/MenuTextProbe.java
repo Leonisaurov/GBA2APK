@@ -2,8 +2,8 @@ package com.gba2apk.game;
 public final class MenuTextProbe {
     public static void main(String[] args){
         int load=Integer.parseInt(args[0]),src=Integer.parseInt(args[1]),metrics=Integer.parseInt(args[2]);
-        for(int j=8;j<args.length;j++){
-            int expected=Integer.parseInt(args[j]),p=src+j-8;
+        for(int j=10;j<args.length;j++){
+            int expected=Integer.parseInt(args[j]),p=src+j-10;
             Game g=new Game(new byte[0]);g.R[4]=p;g.R[15]=load;g.CPSR|=32;
             if(Program.run(g,load|1)==0||g.R[0]!=expected||NativeMenuText.read(g,p)!=expected)
                 throw new AssertionError("encoded token lost");
@@ -12,7 +12,7 @@ public final class MenuTextProbe {
         for(int i=0;i<13;i++)if(NativeMenuText.icon(g,metrics+4*i,metrics,0)!=i*2||
            NativeMenuText.icon(g,metrics+4*i,metrics,2)!=8*(1+i%3)||
            NativeMenuText.icon(g,metrics+4*i,metrics,3)!=12)throw new AssertionError("button geometry");
-        for(int p:new int[]{src-1,src+args.length-8}){
+        for(int p:new int[]{src-1,src+args.length-10}){
             try{NativeMenuText.read(g,p);throw new AssertionError("unproven text");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }
@@ -38,6 +38,16 @@ public final class MenuTextProbe {
             try{NativeMenuText.tilePair(g,address);throw new AssertionError("unoccupied pixels");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }
-        System.out.println("PASS detached text, widths, attributes and occupied icon pixels");
+        int glyphs=Integer.parseInt(args[8]),colors=Integer.parseInt(args[9]),stride=variant==0?32:64;
+        int pos=glyphs+(0xbc+variant)*stride;
+        for(int i=0;i<stride;i++)
+            if(NativeMenuText.glyphByte(g,pos+i)!=((i*11^0x39^variant*13)&255))
+                throw new AssertionError("incorrect 2bpp pixels");
+        if(NativeMenuText.glyphHalf(g,pos)!=((0x39^variant*13)|((11^0x39^variant*13)<<8))||
+           NativeMenuText.paletteIndex(g,colors+0x9e,colors)!=2*27+1*9+0*3+2)
+            throw new AssertionError("incorrect glyph pair or palette enumeration");
+        try{NativeMenuText.glyphByte(g,pos+stride);throw new AssertionError("unproven glyph");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        System.out.println("PASS detached text, widths and typed icon/font pixels");
     }
 }

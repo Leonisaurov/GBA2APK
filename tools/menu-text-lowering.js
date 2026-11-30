@@ -239,9 +239,55 @@ function prepare(rom,fontPlans=[]){
             sites.set(ROM+q+2,`R[${op&7}]=NativeMenuText.read(g,R[0]);`);
         }
     }
-    return {sites,targets,exports,icons,glyphWidths,attributes,rootCount:roots.size};
+    // A 2bpp text tile is sixteen source bytes. Link the two- and four-tile
+    // glyph accessors back to the independently proven width-table geometry.
+    const glyphTiles=new Map(),codes=new Set([...exports.values()].filter(x=>x.kind==="glyph").map(x=>x.expr));
+    for(const p of find(rom,0xffff,0x8810,HEADER+32,rom.length-34)){
+        const f=p-32;
+        if(!codes.size||!shape(f,[0xb530,0x1c02,0x2300])||(h(f+6)&0xff00)!==0x4d00||(h(f+8)&0xff00)!==0x4c00||
+            !shape(f+10,[0x07d8,0x2800,0xd007,0x7810,0x3202,0xe006])||
+            !shape(p,[0x8810,0x0a00,0x1900,0x7800,0x0040,0x1940,0x8800,0x8008,0x3102,0x3301,0x2b0f,
+                0xdde8,0xbc30,0xbc01,0x4700]))continue;
+        const table=lit(f+8),tab=table-ROM,ram=lit(f+6);
+        if(!good(tab,256)||!(ram>=0x03000000&&ram<=0x03008000-162)||
+            !Array.from({length:256},(_,i)=>i).every(i=>[6,4,2,0].reduce((n,s)=>3*n+((i>>>s)&3)%3,0)===rom.readUInt8(tab+i)))continue;
+        let proved=false;
+        for(const q of find(rom,0xf800,0xf000,HEADER+12,rom.length-44)){
+            if(bl(q)!==f)continue;
+            const strideOp=h(q-12),stride=strideOp===0x0171?32:strideOp===0x01b1?64:0;
+            const add=h(q-8),r=add&7,s=r===4?5:4;
+            if(!stride||![4,5].includes(r)||add!==(0x1808|r)||(h(q-10)&0xff00)!==0x4800||
+                (h(q-6)&0xff00)!==(0x4800|(s<<8))||
+                !shape(q-4,[0x1c00|(r<<3),0x1c01|(s<<3)])||
+                !shape(q+4,[0x1c00|(r<<3),0x3010,0x1c01|(s<<3),stride===32?0x3140:0x3120])||bl(q+12)!==f)continue;
+            if(stride===64&&(!shape(q+16,[0x1c00|(r<<3),0x3020,0x1c01|(s<<3),0x3140])||
+                !shape(q+28,[0x1c00|(r<<3),0x3030,0x1c01|(s<<3),0x3160])||bl(q+24)!==f||bl(q+36)!==f))continue;
+            const after=q+(stride===32?16:40),base=lit(q-10),at=base-ROM;
+            if(!good(after,6)||(h(after)&0xff00)!==0x4800||!shape(after+2,[0x1830,0x7801])||
+                lit(after)!==base+stride*512||!glyphWidths.has(lit(after))||
+                !good(at,stride*512)||glyphTiles.size>=12)continue;
+            const dest=lit(q-6);if(!(dest>=0x03000000&&dest+130<=0x03008000))continue;
+            const images=new Map();
+            for(const code of codes){
+                let pixels="";
+                for(let i=0;i<stride;i++){
+                    const v=rom.readUInt8(at+stride*code+i);
+                    for(const shift of [6,4,2,0])pixels+=(v>>>shift)&3;
+                }
+                images.set(code,pixels);
+            }
+            glyphTiles.set(base,{images,stride});
+            sites.set(ROM+after+4,"R[1]=NativeMenuText.width(g,R[0]);");
+            proved=true;
+        }
+        if(!proved)continue;
+        sites.set(ROM+f+16,"R[0]=NativeMenuText.glyphByte(g,R[2]);");
+        sites.set(ROM+p,"R[0]=NativeMenuText.glyphHalf(g,R[2]);");
+        sites.set(ROM+f+38,`R[0]=NativeMenuText.paletteIndex(g,R[0],${hex(table)});`);
+    }
+    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,rootCount:roots.size};
 }
-function emit(dir,data,icons,glyphWidths,attributes){
+function emit(dir,data,icons,glyphWidths,attributes,glyphTiles){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
     lines.push("    static int read(Game g,int p){");
@@ -301,6 +347,23 @@ function emit(dir,data,icons,glyphWidths,attributes){
         lines.push("        }return g.rw(p);","    }");
         for(const [src,rows] of attributes)lines.push(
             `    private static final int[] RENDER${src}={${rows.map(r=>hex(r.cb)).join(",")}};`);
+    }
+    if(glyphTiles?.size){
+        lines.push("    static int paletteIndex(Game g,int p,int base){int d=p-base;return d<0||d>255?g.rb(p):"+
+            "((d>>>6)&3)%3*27+((d>>>4)&3)%3*9+((d>>>2)&3)%3*3+(d&3)%3;}",
+            "    static int glyphHalf(Game g,int p){return (p&1)!=0?g.ldrh(p):glyphByte(g,p)|(glyphByte(g,p+1)<<8);}",
+            "    static int glyphByte(Game g,int p){int v;");
+        for(const [addr,{stride}] of glyphTiles)
+            lines.push(`        if(p>=${hex(addr)}&&p<${hex(addr+512*stride)}){v=glyph${addr}(p-${hex(addr)});if(v>=0)return v;}`);
+        lines.push("        return g.rb(p);","    }");
+        for(const [addr,{stride,images}] of glyphTiles){
+            lines.push(`    private static int glyph${addr}(int d){switch(d/${stride}){`);
+            for(const [code,pixels] of images)
+                lines.push(`        case ${code}:return packGlyph("${pixels}",4*(d%${stride}));`);
+            lines.push("        default:return -1;}","    }");
+        }
+        lines.push("    private static int packGlyph(String pixels,int i){return (pixels.charAt(i)-'0')<<6|"+
+            "(pixels.charAt(i+1)-'0')<<4|(pixels.charAt(i+2)-'0')<<2|(pixels.charAt(i+3)-'0');}");
     }
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeMenuText.java"),lines.join("\n")+"\n",{flag:"wx"});

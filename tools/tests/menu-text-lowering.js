@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0x2800),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xc000),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -23,7 +23,7 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         const p=0x700+i*0x18;
         seq(p,[0x0600,0x4902,0x0d80,0x1840,field,0x4770]);w(p+12,ROM+met);
     }
-    const fns=0xc20,ft=0xca0,cb=0xf40,attr=0x1060+id*0x20;
+    const fns=0xc20,ft=0xca0,cb=0xf40,glyphs=0x3000+0x240*id,stride=id?64:32,attr=glyphs+512*stride;
     seq(fns,[0xb510,0x0600,0x0e04,0x2300,0x4803,0x1d02,0x1c01,0x6808,0x4284,0xd103,0x6810,0xe007,0,0,
         0x3208,0x3108,0x3301,0x2b01,0xd9f3,0x2000,0xbc10,0xbc02,0x4708]);
     w(fns+24,ROM+ft);w(ft,0);w(ft+4,ROM+cb+1);w(ft+8,1);w(ft+12,ROM+cb+0x42+1);
@@ -58,22 +58,43 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     seq(leaf+238,[0x7812,0x1c28,0x2101,0x4008,0x0080]);seq(leaf+404,[0x7812,0x1c28,0x4018,0x0080,0x4102]);
     bl(draw+56,wrap);bl(wrap+158,leaf);
     for(let i=0;i<1400;i++)b[atlas+i]=(i*5^(i>>>4)^0x5a^id*17)&255;
+    const fontCall=0x2740+id*0x60,consumer=0x2860+id*0x60,colors=0x2a00+id*0x100,r=id?4:5,s=id?5:4;
+    seq(consumer,[0xb530,0x1c02,0x2300,0,0,0x07d8,0x2800,0xd007,0x7810,0x3202,0xe006]);
+    lit(consumer+6,5,consumer+24);w(consumer+24,0x03000600);
+    lit(consumer+8,4,consumer+28);w(consumer+28,ROM+colors);
+    seq(consumer+32,[0x8810,0x0a00,0x1900,0x7800,0x0040,0x1940,0x8800,0x8008,0x3102,0x3301,0x2b0f,
+        0xdde8,0xbc30,0xbc01,0x4700]);
+    for(let i=0;i<256;i++)b[colors+i]=[6,4,2,0].reduce((n,s)=>3*n+((i>>>s)&3)%3,0);
+    seq(fontCall-12,[id?0x01b1:0x0171,0,0x1808|r,0,0x1c00|(r<<3),0x1c01|(s<<3)]);
+    lit(fontCall-10,0,fontCall+52);w(fontCall+52,ROM+glyphs);
+    lit(fontCall-6,s,fontCall+56);w(fontCall+56,0x03003000+id*0x100);
+    for(let i=0;i<stride/16;i++){
+        const q=fontCall+12*i;
+        bl(q,consumer);
+        if(i+1<stride/16)seq(q+4,[0x1c00|(r<<3),0x3010+i*16,0x1c01|(s<<3),id?0x3120+i*32:0x3140]);
+    }
+    const readWidth=fontCall+(id?40:16);
+    lit(readWidth,0,fontCall+60);w(fontCall+60,ROM+attr);seq(readWidth+2,[0x1830,0x7801]);
+    for(let i=0;i<stride;i++)b[glyphs+(0xbc+id)*stride+i]=(i*11^0x39^id*13)&255;
     const fontPlans=require("../window-layout").prepareFonts(b).plans;
     assert.equal(fontPlans.length,1);
     assert.equal(api.prepare(b,fontPlans).glyphWidths.has(ROM+attr),true);
+    assert.equal(api.prepare(b,fontPlans).glyphTiles.get(ROM+glyphs).images.get(0xbc+id).length,stride*4);
+    const wrongColors=Buffer.from(b);wrongColors[colors+28]=13;
+    assert.equal(api.prepare(wrongColors,fontPlans).glyphTiles.size,0);
     const tooWide=Buffer.from(b);tooWide[attr+2]=17;
     assert.equal(api.prepare(tooWide,fontPlans).glyphWidths.has(ROM+attr),false);
-    const r=api.prepare(b);
-    assert.equal(r.rootCount,2);assert.equal(r.exports.size,bytes.length+second.length);assert.equal(r.icons.size,1);
+    const result=api.prepare(b);
+    assert.equal(result.rootCount,2);assert.equal(result.exports.size,bytes.length+second.length);assert.equal(result.icons.size,1);
     assert.deepEqual(api.decode(b,ROM+src).map(t=>t.kind),["button","glyph","glyph","directive","break","glyph","end"]);
-    assert.equal(r.sites.has(ROM+fn+0x22a),true);
-    assert.equal(r.attributes.has(ROM+fonts),true);
-    assert.deepEqual(r.targets.get(ROM+run+18),[ROM+cb+1]);
+    assert.equal(result.sites.has(ROM+fn+0x22a),true);
+    assert.equal(result.attributes.has(ROM+fonts),true);
+    assert.deepEqual(result.targets.get(ROM+run+18),[ROM+cb+1]);
     const wrongSlot=Buffer.from(b);wrongSlot.writeUInt32LE(selector+4,run+40);
     assert.equal(api.prepare(wrongSlot).sites.has(ROM+run+18),false);
     const corruptRow=Buffer.from(b);corruptRow[fonts+6]=8;
     assert.equal(api.prepare(corruptRow).attributes.has(ROM+fonts),false);
-    const area=r.icons.get(ROM+met).area;
+    const area=result.icons.get(ROM+met).area;
     assert.equal(area.get(0),0x5a^id*17);
     assert.equal(area.get(512),(512*5^32^0x5a^id*17)&255);
     assert.equal(area.has(32),false);
@@ -89,6 +110,6 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         assert.equal(api.prepare(x).exports.has(ROM+src),false);
     }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,...bytes].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,...bytes].join(" ")+"\n");
 }
 console.log("PASS typed button labels, controls, paired geometry and rejecting mutants");
