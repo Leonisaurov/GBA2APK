@@ -488,6 +488,31 @@ function buildBlockTop(addr, thumb, queue) {
       const isBx = (half & 0xFF87) === 0x4700;
       if(isBx&&((half>>>3)&15)===15&&seedTarget(((a+4)&~3)>>>0))auditExit=null;
       const isMovPc = (half & 0xFF87) === 0x4687;
+      // Constant-link veneers emitted as LDR literal + BX/MOV, or as
+      // LDR literal; PUSH {rX}; POP {pc}. POP/MOV preserve Thumb on ARMv4T;
+      // BX selects ISA by bit zero. Only use same-block adjacent definitions.
+      if(fl.term==="dyn"&&prevAddr===a-2){
+        let loadAddr=a-2,rm=(half>>>3)&15;
+        if(half===0xbd00&&n>=2){
+          const push=romU16(off-2),mask=push&255;
+          if((push&0xff00)===0xb400&&mask!==0&&(mask&(mask-1))===0){
+            rm=31-Math.clz32(mask);loadAddr-=2;
+          }else rm=16;
+        }else if(!isBx&&!isMovPc)rm=16;
+        if(rm<8){
+          const load=romU16(loadAddr-ROM_BASE);
+          if((load&0xff00)===(0x4800|(rm<<8))){
+            const literal=((loadAddr+4)&~3)+(load&255)*4;
+            if(literal>=a+2&&literal-ROM_BASE+4<=rom.length){
+              const pointer=romU32(literal-ROM_BASE)>>>0;
+              const target=(isBx?pointer:pointer|1)>>>0;
+              const aligned=target&(target&1?~1:~3), size=target&1?2:4;
+              if(aligned>=ROM_BASE+0xc0&&aligned-ROM_BASE+size<=rom.length&&
+                  (aligned+size<=literal||aligned>=literal+4)&&seedTarget(target))auditExit=null;
+            }
+          }
+        }
+      }
       // Common agbcc switch: LSL r0,#2; LDR r1,table; ADD r0,r0,r1;
       // LDR r0,[r0]; MOV pc,r0. Table entries are even but remain Thumb.
       if (half === 0x4687 && n>=4 && prevAddr===a-2 &&

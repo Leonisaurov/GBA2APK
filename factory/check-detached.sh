@@ -27,7 +27,9 @@ NODE
 GBA2APK_FACTORY_DETACHED=0 bash "$root/factory/test.sh" "$1" "$d/stock.apk"
 export GBA2APK_FACTORY_DETACHED=1
 bash "$root/factory/test.sh" "$1" "$d/detached.apk"
-for name in unprofiled unprofiled-alt; do
+node "$root/java/tests/fixture.js" "$d/demo-new-hash.gba"
+node -e 'const fs=require("node:fs"),p=process.argv[1],b=fs.readFileSync(p);b[b.length-1]^=1;fs.writeFileSync(p,b)' "$d/demo-new-hash.gba"
+for name in unprofiled unprofiled-alt demo-new-hash; do
   bash "$root/factory/test.sh" "$1" "$d/$name.apk" "$d/$name.gba"
   cmp <(unzip -Z1 "$d/$name.apk" | sort) <(printf 'AndroidManifest.xml\nclasses.dex\n')
 done

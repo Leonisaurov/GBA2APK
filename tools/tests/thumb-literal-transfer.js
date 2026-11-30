@@ -1,0 +1,27 @@
+"use strict";
+const fs=require("node:fs"),d=process.argv[2];
+for(const [name,from,pop,branch,to,thumb] of [
+  ["bx-arm",0x300,0,0x4710,0x500,false],
+  ["bx-thumb",0x302,0,0x4710,0x503,true],
+  ["mov-even",0x302,0,0x4697,0x502,true],
+  ["mov-odd",0x300,0,0x4697,0x503,true],
+  ["stack-even",0x300,0xb404,0xbd00,0x502,true],
+  ["stack-odd",0x302,0xb404,0xbd00,0x503,true],
+  ["wrong-register",0x300,0,0x4718,0x502,true],
+  ["multiple-push",0x300,0xb40c,0xbd00,0x502,true],
+  ["pool-overlap",0x300,0,0x4697,0x314,true],
+  ["out-of-range",0x300,0,0x4710,0x801,true]
+]){
+  const rom=Buffer.alloc(0x800);
+  const w=(off,v)=>rom.writeUInt32LE(v>>>0,off),h=(off,v)=>rom.writeUInt16LE(v,off);
+  w(0,0xea00007e);rom[0xb2]=0x96;
+  w(0x200,0xe59f0000);w(0x204,0xe12fff10);w(0x208,0x08000001|from);
+  const pool=0x314;
+  h(from,0x4a00|((pool-((from+4)&~3))>>2));
+  if(pop)h(from+2,pop);
+  h(from+(pop?4:2),branch);
+  w(pool,0x08000000+to);
+  if(thumb){h(0x502,0x254d);h(0x504,0xe7fe);}
+  else{w(0x500,0xe3a05067);w(0x504,0xeafffffe);}
+  fs.writeFileSync(d+"/"+name+".gba",rom);
+}
