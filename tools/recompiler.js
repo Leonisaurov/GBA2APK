@@ -501,7 +501,7 @@ function buildBlockTop(addr, thumb, queue) {
         c=lowerWordLiteral(((a+4)&~3)+((half&255)*4),(half>>>8)&7,14)||c;
       if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
       if(noCartridge&&half===0xdf0b)c=lowerPaletteTransfer(off,true,n)||c;
-      if(half>=0xdf11&&half<=0xdf15)c=lowerBiosVisual(off,true,n)||c;
+      if(half>=0xdf11&&half<=0xdf18)c=lowerBiosVisual(off,true,n)||c;
       if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
       if(video&&video.sites.has(a))c=video.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
@@ -629,7 +629,7 @@ function buildBlockTop(addr, thumb, queue) {
       const asm = disasmARM(instr, a);
       let c = translateARM(instr, a);
       if(noCartridge&&instr===0xef0b0000)c=lowerPaletteTransfer(off,false,n)||c;
-      if(instr>=0xef110000&&instr<=0xef150000&&(instr&0xffff)===0)c=lowerBiosVisual(off,false,n)||c;
+      if(instr>=0xef110000&&instr<=0xef180000&&(instr&0xffff)===0)c=lowerBiosVisual(off,false,n)||c;
       // LDR Rd,[PC,+/-imm12] sin write-back. ARMv4T conserva estado
       // ARM al cargar PC; una lectura estática también descubre ese destino.
       if(noCartridge && (instr&0x0f7f0000)===0x051f0000 && (instr>>>28)!==15){

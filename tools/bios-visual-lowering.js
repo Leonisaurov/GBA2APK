@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
 const ROM=0x08000000,VRAM=0x06000000,VRAM_END=0x06018000,EWRAM=0x02000000,EWRAM_END=0x02040000;
-const SERVICES=[0x11,0x12,0x13,0x14,0x15];
+const SERVICES=[0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18];
 const hex=v=>"0x"+(v>>>0).toString(16);
 
 function literal(rom,p,thumb){
@@ -102,6 +102,25 @@ function decodeHuffman(rom,p){
     }
     return {data,end:at,size};
 }
+function decodeDelta(rom,p,service){
+    if(p<0xc0||(p&3)||p+4>rom.length)return null;
+    const word=service===0x18,header=rom.readUInt32LE(p),size=header>>>8;
+    if((header&255)!==(word?0x82:0x81)||size<2||size>0x18000||
+        (service!==0x16&&(size&1))||p+4+size>rom.length)return null;
+    p+=4;
+    let value=0;
+    const data=[];
+    for(let off=0;off<size;off+=word?2:1){
+        if(word){
+            value=(value+rom.readUInt16LE(p+off))&65535;
+            data.push(value&255,value>>>8);
+        }else{
+            value=(value+rom.readUInt8(p+off))&255;
+            data.push(value);
+        }
+    }
+    return {data,end:p+size,size};
+}
 exports.inspect=function(rom,p,thumb){
     const width=thumb?2:4;
     if(p<0xc0+2*width||p+width>rom.length)return null;
@@ -117,10 +136,12 @@ function callPlan(rom,p,thumb,service,siteBytes){
     const a=literal(rom,p-2*width,thumb),b=literal(rom,p-width,thumb);
     if(!a||!b||a.rd===b.rd)return null;
     const source=a.rd===0?a.value:b.value,dest=a.rd===1?a.value:b.value;
-    const halfword=service===0x12||service===0x15,rle=service>=0x14,huff=service===0x13;
+    const halfword=service===0x12||service===0x15||service===0x17||service===0x18,
+        rle=service===0x14||service===0x15,huff=service===0x13;
     const start=halfword?VRAM:EWRAM,end=halfword?VRAM_END:EWRAM_END;
     if(dest<start||dest>=end||(halfword&&(dest&1))||(huff&&(dest&3)))return null;
-    const d=huff?decodeHuffman(rom,source-ROM):decode(rom,source-ROM,rle,halfword);
+    const d=huff?decodeHuffman(rom,source-ROM):service>=0x16?decodeDelta(rom,source-ROM,service):
+        decode(rom,source-ROM,rle,halfword);
     if(!d)return null;
     const bytes=halfword?d.size&~1:d.size;
     const destEnd=dest+(rle?(d.size+3)&~3:d.size);

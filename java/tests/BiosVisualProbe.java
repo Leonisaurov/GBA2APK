@@ -20,7 +20,7 @@ public final class BiosVisualProbe {
             for(int i=9;i<e.length;i++)
                 if(resource(g,e[0],i-9,bytes)!=resource(g,e[4],i-9,bytes))
                     throw new AssertionError("datos del segundo llamador BIOS "+(i-9));
-            String error=e[8]==0x13?"BIOS SWI 13":"cartucho no traducida";
+            String error=e[8]==0x13||e[8]>=0x16?"BIOS SWI "+Integer.toHexString(e[8]):"cartucho no traducida";
             rejectVeneer(e[5],e[0],0x08000100|(e[6]&1),error);
             rejectVeneer(e[5],e[0]+2,e[6],error);
         }
