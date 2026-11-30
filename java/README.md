@@ -240,6 +240,8 @@ copias arbitrarias de datos del cartucho; también conserva la salida de R1 y R3
 
 `bash java/check-local-thumb-dispatch.sh` comprueba tablas de saltos
 Thumb de direcciones pares usadas por `MOV pc,Rd`. En modo sin cartucho
-el traductor reconoce una tabla local delimitada por la primera rama,
-traduce los destinos a un selector Java y rechaza índices fuera del
-intervalo sin leer el cartucho.
+el traductor reconoce la base por `LDR` literal o `ADR` y delimita la
+tabla mediante el primer destino contiguo o un `CMP/BHI` explícito.
+Traduce los destinos a un selector Java sin leer el cartucho. Se
+conserva la rama predeterminada y el selector rechaza accesos fuera
+del intervalo aunque se entre directamente al despacho.
