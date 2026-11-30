@@ -168,3 +168,8 @@ y un bit por píxel. La regla comprueba el bucle de filas, los pares de
 píxeles y el acceso a VRAM, y reconstruye los glifos de la tabla contigua.
 El código generado solo lee el glifo ASCII (0x20–0x7f) y la fila esperados
 en ese punto; una dirección o un índice diferente se rechaza.
+
+`bash java/check-local-arm-dispatch.sh` comprueba saltos ARM con tablas de
+destinos contiguas al `BX`. El conversor verifica el cálculo de dirección
+y la frontera de la tabla, traduce los destinos ARM o Thumb y comprueba el
+selector al ejecutar. No agrega un lector de punteros de cartucho.

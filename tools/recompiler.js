@@ -69,6 +69,11 @@ if(monoGlyphArg&&!noCartridge)throw new Error("--mono-glyphs requiere modo sin c
 const monoGlyphModule=monoGlyphArg?require("./mono-glyph-lowering"):null;
 const monoGlyphPlans=monoGlyphModule?monoGlyphModule.find(rom):[],monoGlyphRows=new Map();
 monoGlyphPlans.forEach((p,i)=>monoGlyphRows.set(p.site,i));
+const localArmDispatchArg=process.argv.includes("--local-arm-dispatch");
+if(localArmDispatchArg&&!noCartridge)throw new Error("--local-arm-dispatch requiere modo sin cartucho");
+const localArmModule=localArmDispatchArg?require("./local-arm-dispatch"):null;
+const localArmPlans=localArmModule?localArmModule.find(rom):[],localArmLoads=new Map();
+localArmPlans.forEach((p,i)=>localArmLoads.set(p.site,i));
 const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
@@ -438,6 +443,7 @@ function buildBlockTop(addr, thumb, queue) {
    * destino se siembra como bloque propio. `branchTargets` se llena en un pre-pase. */
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
   let auditExit=null,auditUnsupported=null;
+  const guardedLocalTransfers=new Set();
   const auditExternal=[];
   while (n < MAX_INSTR_PER_BLOCK && blocks.length < maxBlocks) {
     const off = a - ROM_BASE;
@@ -620,6 +626,12 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
+      if(localArmLoads.has(a)){
+        const i=localArmLoads.get(a),p=localArmPlans[i];
+        c=`NativeLocalArmDispatch.target${i}(g);`;
+        for(const t of p.targets)seedTarget(t);
+        guardedLocalTransfers.add(p.bx);
+      }
       if(monoGlyphRows.has(a))c=`NativeMonoGlyph.row${monoGlyphRows.get(a)}(g);`;
       if(recordHeaders.has(a))c=`NativeRecordCursor.header${recordHeaders.get(a)}(g);`;
       if(recordRows.has(a))c=`NativeRecordCursor.row${recordRows.get(a)}(g);`;
@@ -631,7 +643,7 @@ function buildBlockTop(addr, thumb, queue) {
       lines.push(`  R[15] = 0x${((a + 8) >>> 0).toString(16)}u;`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       const fl = armFlow(instr, a);
-      if(auditPath&&fl.term==="dyn")auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic"};
+      if(auditPath&&fl.term==="dyn"&&!guardedLocalTransfers.has(a))auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic"};
       for (const t of fl.succ) if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: (t & 1) === 1 });
       else if(auditPath)auditExternal.push({site:a,target:t,kind:"direct-outside-rom"});
       /* Registro de enlaces: data-proc (no-test) que usa PC como fuente y escribe
@@ -973,6 +985,7 @@ if (javaDir) {
   if(typedCrt.length)require("./crt-resource-audit").emitJava(javaDir,typedCrt);
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
   if(monoGlyphPlans.length)monoGlyphModule.emit(javaDir,monoGlyphPlans);
+  if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
