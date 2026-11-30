@@ -127,6 +127,20 @@ exports.inspect=function(rom,p){
                 prefixLiteral=slot;
         }
     }
+    if(prefixLiteral<0&&cmpAt>=0xca){
+        const q=cmpAt-10,load=h(q),mov=h(q+2),lsl=h(q+4),add=h(q+6),byte=h(q+8),
+            base=(load>>>8)&7,idx=(mov>>>8)&7,dst=add&7,c=(add>>>3)&7,d=(add>>>6)&7,
+            shift=(lsl>>>6)&31,slot=((q+4)&~3)+4*(load&255);
+        if((load&0xf800)===0x4800&&(mov&0xf800)===0x2000&&idx!==base&&
+            (lsl&0xf83f)===(idx<<3|idx)&&shift<=6&&(add&0xfe00)===0x1800&&
+            (c===base&&d===idx||c===idx&&d===base)&&byte===(0x7800|(dst<<3)|selector)){
+            if(slot>=next&&slot+4<=pool){
+                const root=w(slot),addr=root+((mov&255)<<shift);
+                if(root>=0x02000000&&addr<0x02040000||root>=0x03000000&&addr<0x03008000)
+                    prefixLiteral=slot;
+            }
+        }
+    }
     // Arithmetic immediately before a bounded switch can use a second local
     // constant. Accept only a proven sign-subtraction literal, with the
     // equivalent shift width fixed by its direct consumer.

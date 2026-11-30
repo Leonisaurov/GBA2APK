@@ -293,7 +293,7 @@ for id in 0 1; do
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/LumaPaletteProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.LumaPaletteProbe "${expected[@]}"
 done
-for id in 0 1; do
+for id in 0 1 2; do
   name="thumb-mask-switch-$id"
   read -r -a expected < "$d/fixtures/$name.expect"
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
