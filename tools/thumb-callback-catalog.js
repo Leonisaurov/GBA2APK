@@ -271,6 +271,14 @@ function discoverTaskTargets(rom){
         writers.add(f);
     }
     if(!writers.size)return targets;
+    const lookup=new Set();
+    for(const p of find(rom,0xffff,0x4298,HEADER+24,rom.length-28)){
+        const f=p-24;
+        if(!eq(f,[0xb510,0x1c03,0x2200])||!readers.has(lit(f+6,4))||
+            !eq(f+8,[0x0090,0x1880,0x00c0,0x1901,0x7908,0x2801,0xd106,0x6808,0x4298,0xd103])||
+            !eq(f+36,[0x1c50,0x0600,0x0e02,0x2a0f,0xd9ec,0x2000,0xbc10,0xbc02,0x4708]))continue;
+        lookup.add(f);
+    }
     const objectReaders=new Set(),objectSetters=new Set();
     function isObjectTask(f){
         if(objectReaders.has(f))return true;
@@ -285,7 +293,13 @@ function discoverTaskTargets(rom){
     for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
         if(!writers.has(bl(p)))continue;
         const args=(h(p-2)&0xff00)===0x2100?p-4:(h(p-4)&0xff00)===0x2100?p-2:-1;
-        const v=lit(args,0),t=v-BASE-1;
+        let v=lit(args,0);
+        if(v===null&&ok(p-20,24)&&(h(p-2)&0xff00)===0x2100&&lookup.has(bl(p-16))&&
+            eq(p-18,[0x1c20])&&eq(p-12,[0x0600,0x0e00,0x2801,0xd003,0x1c20])){
+            // r4 is preserved by the validated lookup across this call.
+            v=lit(p-20,4);
+        }
+        const t=v-BASE-1;
         if(!(v&1)||!ok(t,4)||t>=p-4&&t<=p+4)continue;
         if((h(t)&0xff00)===0xb500||h(t)===0x4770)targets.add(v);
         if(args===p-4&&ok(p-12,16)&&eq(p-12,[0x1c04])&&
@@ -303,6 +317,17 @@ function discoverTaskTargets(rom){
         if((mov&0xffc7)!==0x1c00||r<2)continue;
         const target=lit(p-4,1),t=target-BASE-1;
         if((target&1)&&ok(t,4)&&(h(t)&0xff00)===0xb500)targets.add(target);
+        if(targets.size>768)return new Set();
+    }
+    for(const p of find(rom,0xffff,0x6001,HEADER+16,rom.length-8)){
+        const q=p-(eq(p-6,[0x2100,0x8101])?16:12);
+        if(!readers.has(lit(q,1))||!ok(q+2,8))continue;
+        const shift=h(q+2),index=shift>>>3&7;
+        // R0 = arena + 8 * (index + 4*index), following the same 40-byte
+        // row ABI as its verified dispatcher and registration routine.
+        if(index<2||(shift&0xffc7)!==0x0080||!eq(q+4,[0x1800|(index<<6),0x00c0,0x1840]))continue;
+        const target=lit(p-2,1),f=target-BASE-1;
+        if((target&1)&&ok(f,4)&&(h(f)&0xff00)===0xb500)targets.add(target);
         if(targets.size>768)return new Set();
     }
     return targets;

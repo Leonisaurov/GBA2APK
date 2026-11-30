@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x1200),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x1500),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -119,6 +119,25 @@ for(const [id,loader,validator,table,count,dest] of [
         x=>x.writeUInt32LE(dest+4,leaf+24),x=>x.writeUInt16LE(0x6141,store),
         x=>x.writeUInt32LE(dest+0x183,start+0x44)
     ]){const bad=Buffer.from(b);mutation(bad);assert.equal(api.discoverStateSlots(bad).size,0);}
+    const locate=0x1240+id*0x40,check=0x1300+id*0x50,checkedTask=0x1400+id*0x28;
+    seq(locate,[0xb510,0x1c03,0x2200,0]);ldr(locate+6,4,locate+60);w(locate+60,dest);
+    seq(locate+8,[0x0090,0x1880,0x00c0,0x1901,0x7908,0x2801,0xd106,0x6808,0x4298,0xd103]);
+    seq(locate+36,[0x1c50,0x0600,0x0e02,0x2a0f,0xd9ec,0x2000,0xbc10,0xbc02,0x4708]);
+    ldr(check,4,check+32);w(check+32,BASE+checkedTask+1);h(check+2,0x1c20);bl(check+4,locate);
+    seq(check+8,[0x0600,0x0e00,0x2801,0xd003,0x1c20,0x2150]);bl(check+20,create);
+    seq(checkedTask,[0xb500,0x27aa+id,0xbd00]);
+    assert.equal(api.discoverTaskTargets(b).has(BASE+checkedTask+1),true);
+    const wrongArena=Buffer.from(b);wrongArena.writeUInt32LE(dest+0x80,locate+60);
+    assert.equal(api.discoverTaskTargets(wrongArena).has(BASE+checkedTask+1),false);
+    const replace=0x1450+id*0x30,replacement=0x14b0+id*0x18;
+    ldr(replace,1,replace+24);w(replace+24,dest);
+    seq(replace+2,id?[0x00a0,0x1900,0x00c0,0x1840]:[0x00a8,0x1940,0x00c0,0x1840,0x2100,0x8101]);
+    const assigned=replace+(id?10:14);
+    ldr(assigned,1,replace+28);w(replace+28,BASE+replacement+1);h(assigned+2,0x6001);
+    seq(replacement,[0xb500,0x27bb+id,0xbd00]);
+    assert.equal(api.discoverTaskTargets(b).has(BASE+replacement+1),true);
+    const changingStride=Buffer.from(b);changingStride.writeUInt16LE(0x0100,replace+6);
+    assert.equal(api.discoverTaskTargets(changingStride).has(BASE+replacement+1),false);
     fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
     fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id,
         BASE+task+1,0x94+id].join(" ")+"\n");
