@@ -64,11 +64,14 @@ if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cart
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
 const typedCall=new Map(),typedRow=new Map();
 typedCrt.forEach((p,i)=>{typedCall.set(p.call,i);typedRow.set(p.call-8,i);});
-const crtForwarders=typedCrt.flatMap(p=>p.rows.flatMap(row=>row.forwarders||[]));
-const crtRelocs=crtForwarders.flatMap(f=>[
-  {rom:(f.source).toString(16),iwram:(f.thumb&~1).toString(16),len:"2",thumb:true},
-  {rom:(f.source+4).toString(16),iwram:f.arm.toString(16),len:"8",thumb:false}
-]);
+const crtForwarders=[];
+for(const plan of typedCrt)for(const row of plan.rows)
+  for(const f of row.forwarders||[])crtForwarders.push(f);
+const crtRelocs=[];
+for(const f of crtForwarders){
+  crtRelocs.push({rom:f.source.toString(16),iwram:(f.thumb&~1).toString(16),len:"2",thumb:true});
+  crtRelocs.push({rom:(f.source+4).toString(16),iwram:f.arm.toString(16),len:"8",thumb:false});
+}
 const crtKeys=new Map(crtRelocs.map(r=>[parseInt(r.iwram,16)|Number(r.thumb),
   {rom:parseInt(r.rom,16),len:parseInt(r.len,16)}]));
 const emittedCrtKeys=new Set();
@@ -921,7 +924,9 @@ if (blocks.length < maxBlocks) {
 if (javaDir) {
   if(crtForwarders.length){
     const keys=new Set(blocks.map(b=>b.key));
-    if([...crtKeys.keys()].some(k=>!emittedCrtKeys.has(k))||crtForwarders.some(f=>!keys.has(f.destination)))
+    let missingCrtKey=false;
+    crtKeys.forEach((_,k)=>{if(!emittedCrtKeys.has(k))missingCrtKey=true;});
+    if(missingCrtKey||crtForwarders.some(f=>!keys.has(f.destination)))
       throw new Error("Faltan bloques comprobados del puente CRT en la compilación");
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge);

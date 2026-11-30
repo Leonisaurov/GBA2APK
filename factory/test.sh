@@ -40,5 +40,17 @@ digest=$(sha256sum "$rom" | cut -c1-16)
 grep -F "name='com.gba2apk.install.g$digest'" "$tmp/badging.txt"
 grep -F "name='com.gba2apk.game.MainActivity'" "$tmp/badging.txt"
 "$sdk/apksigner" verify --verbose "$out"
-cmp "$rom" <(unzip -p "$out" assets/rom.gba)
-! unzip -Z1 "$out" | grep -E '^lib/|\.so$'
+if [[ ${GBA2APK_FACTORY_DETACHED:-0} == 1 ]];then
+  python3 - "$out" <<'PYZIP'
+import re,sys,zipfile
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    names=apk.namelist()
+    assert all(re.fullmatch(r"AndroidManifest.xml|classes(?:[2-9][0-9]*|1[0-9]+)?\.dex|assets/pcm-[0-9a-f]{8}-[01]\.wav", n)
+               for n in names), names
+    assert "classes.dex" in names and "AndroidManifest.xml" in names, names
+    assert len(set(names))==len(names), names
+PYZIP
+else
+  cmp "$rom" <(unzip -p "$out" assets/rom.gba)
+  ! unzip -Z1 "$out" | grep -E '^lib/|\.so$'
+fi

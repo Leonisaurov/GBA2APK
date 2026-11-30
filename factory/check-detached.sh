@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ $# == 1 ]] || { echo "Uso: $0 fabrica.apk" >&2; exit 2; }
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
+node - "$d" <<'NODE'
+const fs=require("node:fs"),d=process.argv[2];
+function gba(){
+  const b=Buffer.alloc(2048);
+  b.writeUInt32LE(0xea00007e,0); b[0xb2]=0x96;
+  return b;
+}
+const simple=gba();
+simple.writeUInt32LE(0xe3a0002a,0x200); // mov r0,#42
+simple.writeUInt32LE(0xeafffffe,0x204); // loop without cart data
+fs.writeFileSync(d+"/unprofiled.gba",simple);
+simple[simple.length-1]=1;              // another SHA, same logic
+fs.writeFileSync(d+"/unprofiled-alt.gba",simple);
+const opaque=gba();
+opaque.writeUInt32LE(0xe59f000c,0x200); // literal address of data
+opaque.writeUInt32LE(0xe5901000,0x204); // unconverted read through address
+opaque.writeUInt32LE(0xeafffffe,0x208);
+opaque.writeUInt32LE(0x08000600,0x214);
+opaque.writeUInt32LE(0x1337face,0x600);
+fs.writeFileSync(d+"/opaque.gba",opaque);
+NODE
+GBA2APK_FACTORY_DETACHED=0 bash "$root/factory/test.sh" "$1" "$d/stock.apk"
+export GBA2APK_FACTORY_DETACHED=1
+bash "$root/factory/test.sh" "$1" "$d/detached.apk"
+for name in unprofiled unprofiled-alt; do
+  bash "$root/factory/test.sh" "$1" "$d/$name.apk" "$d/$name.gba"
+  cmp <(unzip -Z1 "$d/$name.apk" | sort) <(printf 'AndroidManifest.xml\nclasses.dex\n')
+done
+if bash "$root/factory/test.sh" "$1" "$d/opaque.apk" "$d/opaque.gba" >"$d/opaque.log" 2>&1;then
+  echo 'Una lectura sin traducir no debe producir APK' >&2;exit 1
+fi
+grep -aF 'lectura de cartucho no traducida: 0x8000600' "$d/opaque.log"
+test ! -e "$d/opaque.apk"
+echo 'PASS Fábrica con y sin ROM: firmas, entradas sin perfil y rechazo sin fallback'

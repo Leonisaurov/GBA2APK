@@ -16,18 +16,22 @@ no instala APKs automáticamente y no depende de Termux.
    inglés Rev 1 seleccionan un perfil por SHA-256. FireRed eleva el
    presupuesto automáticamente y requiere Android 8.1 o posterior
    porque produce dos archivos DEX. El límite de bloques controla tiempo y memoria.
-3. Pulsa **Generar APK**. Antes de firmar, la fábrica intenta ejecutar ocho
+3. Marca **Intentar sin ROM en el APK (experimental)** si no quieres adjuntar
+   el cartucho. No hay lista de admisión por juego. La fábrica traduce lo que
+   reconoce y no vuelve al modo con ROM si el arranque falla.
+4. Pulsa **Generar APK**. Antes de firmar, la fábrica intenta ejecutar ocho
    cuadros del DEX en un cargador de clases aislado, sin un emulador del
    teléfono. Si la prueba falla, muestra el error y no ofrece un APK nuevo.
-4. Pulsa **Guardar APK** y elige un destino. Instala el resultado desde
+5. Pulsa **Guardar APK** y elige un destino. Instala el resultado desde
    Archivos de forma explícita. Las claves de los juegos quedan en Android
    Keystore; borrar los datos de la fábrica puede impedir actualizar un
    juego firmado antes sin desinstalarlo.
 
 El arranque probado no garantiza un juego completo. Las ROMs con saltos no
 traducidos, rutinas de BIOS sin implementar, EEPROM u otros huecos pueden
-fallar más adelante. Se incluyen los datos y recursos de la ROM original;
-el código Java generado ejecuta el juego con una implementación en Java del
+fallar más adelante. El modo normal incluye la ROM original; el experimental
+solo incluye código generado y, cuando corresponde, recursos convertidos.
+En ambos modos, el código Java generado usa una implementación en Java del
 hardware que este espera, no con una copia de su código fuente original.
 
 ## Construir y verificar desde Linux
@@ -41,11 +45,15 @@ export GBA2APK_FACTORY_DEPS="$PWD/factory-deps"
 bash factory/build.sh fabrica.apk
 bash factory/test.sh fabrica.apk demo-generada.apk
 bash factory/test.sh fabrica.apk snek-generado.apk /ruta/snek.gba
+GBA2APK_FACTORY_DETACHED=1 bash factory/test.sh fabrica.apk demo-sin-rom.apk
+bash factory/check-detached.sh fabrica.apk
 ```
 
 El test extrae el mismo paquete de compilación del APK de la fábrica, genera
 y prueba las clases en la JVM, verifica la firma del APK nuevo y compara
-sus recursos con la ROM de entrada. No arranca Android. En un teléfono la
+sus recursos con la ROM de entrada. En modo sin ROM comprueba una lista
+estricta de entradas permitidas. La batería de regresión prueba además
+dos entradas nuevas sin perfil y rechaza una lectura sin traducir. No arranca Android. En un teléfono la
 fábrica usa el cargador DEX de Android y Android Keystore, que también
 requieren verificación allí. El APK de la fábrica y los de salida no contienen
 bibliotecas NDK. A diferencia de `apkc`, el dispositivo no necesita un JDK

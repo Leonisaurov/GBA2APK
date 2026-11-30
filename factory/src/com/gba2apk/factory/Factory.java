@@ -18,15 +18,30 @@ import com.android.apksig.ApkSigner;
 public final class Factory {
     private static final long MAX_ROM=32L*1024*1024;
     private static final String FIRERED_REV1="729041b940afe031302d630fdbe57c0c145f3f7b6d9b8eca5e98678d0ca4d059";
+    private static final String SNEK_V11="953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140";
+    private static final String PCM_NAME="pcm-[0-9a-f]{8}-[01]\\.wav";
     private static final String PLACEHOLDER="com.gba2apk.install.g0000000000000000";
     private static final String[] GAME={"Game.java","TouchKeys.java","MainActivity.java"};
     public interface Progress { void report(String stage); }
     public interface Preflight {
-        void verify(Path classes,List<Path> dex,byte[] rom,Progress p) throws Exception;
+        void verify(Path classes,List<Path> dex,Path resources,byte[] rom,Progress p) throws Exception;
     }
-    static void testFrames(ClassLoader loader,byte[] rom,Progress p)throws Exception{
+    static Object newGame(ClassLoader loader,byte[] rom,Path resources)throws Exception{
         Class<?> game=Class.forName("com.gba2apk.game.Game",true,loader);
-        Object running=game.getConstructor(byte[].class).newInstance((Object)rom);
+        Class<?> audio=Class.forName("com.gba2apk.game.Game$AudioResources",true,loader);
+        Object source=java.lang.reflect.Proxy.newProxyInstance(loader,new Class<?>[]{audio},
+            new java.lang.reflect.InvocationHandler(){
+                @Override public Object invoke(Object proxy,java.lang.reflect.Method method,Object[] args)throws IOException{
+                    if(!method.getName().equals("open")||args==null||args.length!=1||!(args[0] instanceof String)||
+                            !((String)args[0]).matches(PCM_NAME))throw new IOException("Recurso no permitido");
+                    return Files.newInputStream(resources.resolve((String)args[0]));
+                }
+            });
+        return game.getConstructor(byte[].class,audio).newInstance(rom,source);
+    }
+    static void testFrames(ClassLoader loader,byte[] rom,Path resources,Progress p)throws Exception{
+        Class<?> game=Class.forName("com.gba2apk.game.Game",true,loader);
+        Object running=newGame(loader,rom,resources);
         java.lang.reflect.Method step=game.getMethod("stepFrame",int.class);
         try{
             for(int round=0;round<8;round++)step.invoke(running,700000);
@@ -57,7 +72,50 @@ public final class Factory {
         private final Path input,out;
         private final Progress progress;
         private final String digest;
-        Bridge(byte[] r,Path i,Path o,String d,Progress p){rom=r;input=i;out=o;digest=d;progress=p;}
+        private final boolean detached;
+        private int pcmExports;
+        private long pcmSamples;
+        Bridge(byte[] r,Path i,Path o,String d,Progress p,boolean detach){
+            rom=r;input=i;out=o;digest=d;progress=p;detached=detach;
+        }
+        public boolean detached(){return detached;}
+        public boolean snekAssets(){return detached&&digest.equals(SNEK_V11);}
+        public int octet(int i){return rom[i]&255;}
+        public int indexOfAscii(String s){
+            byte[] token=s.getBytes(StandardCharsets.US_ASCII);
+            if(token.length==0||token.length>32)throw new IllegalArgumentException("Marcador no válido");
+            outer:for(int i=0;i<=rom.length-token.length;i++){
+                for(int j=0;j<token.length;j++)if(rom[i+j]!=token[j])continue outer;
+                return i;
+            }
+            return -1;
+        }
+        public String matchHalfwords(int mask,int value,int start,int end)throws IOException{
+            if(start<0||end<start||end>rom.length-1)throw new IOException("Búsqueda fuera de ROM");
+            StringBuilder found=new StringBuilder("[");
+            int matches=0;
+            for(int i=(start+1)&~1;i<end;i+=2)if((half(i)&mask)==value){
+                if(++matches>524288)throw new IOException("Demasiadas coincidencias de instrucciones");
+                if(matches>1)found.append(',');
+                found.append(i);
+            }
+            return found.append(']').toString();
+        }
+        public void writePcmWav(String name,int start,int count,int rate)throws IOException{
+            if(!detached||!name.matches(PCM_NAME)||start<0xc0||count<=0||count>rom.length-start||
+                rate<1||rate>16777216||++pcmExports>64||(pcmSamples+=count)>32L*1024*1024)
+                throw new IOException("Recurso PCM fuera de límites");
+            try(DataOutputStream outStream=new DataOutputStream(new BufferedOutputStream(
+                    Files.newOutputStream(out.resolve(name),StandardOpenOption.CREATE_NEW)))){
+                outStream.writeBytes("RIFF");le32(outStream,36+2*count);outStream.writeBytes("WAVEfmt ");
+                le32(outStream,16);le16(outStream,1);le16(outStream,1);
+                le32(outStream,rate);le32(outStream,rate*2);le16(outStream,2);le16(outStream,16);
+                outStream.writeBytes("data");le32(outStream,2*count);
+                for(int i=0;i<count;i++)le16(outStream,rom[start+i]*128);
+            }
+        }
+        private static void le32(DataOutputStream stream,int n)throws IOException{stream.writeInt(Integer.reverseBytes(n));}
+        private static void le16(DataOutputStream stream,int n)throws IOException{stream.writeShort(Short.reverseBytes((short)n));}
         public int size(){return rom.length;}
         public long word(int i){return Integer.toUnsignedLong(half(i)|(half(i+2)<<16));}
         public int half(int i){return (rom[i]&255)|((rom[i+1]&255)<<8);}
@@ -78,13 +136,16 @@ public final class Factory {
         public String ascii(int a,int b){return new String(rom,a,b-a,StandardCharsets.US_ASCII);}
         public String sha256(){return digest;}
         public String read(String name) throws IOException{
-            if(!Arrays.asList("arm.js","recompiler.js","java_backend.js","profile.json","exec_seeds.json","iwram_relocs.json").contains(name))
+            if(!Arrays.asList("arm.js","recompiler.js","java_backend.js","profile.json","exec_seeds.json","iwram_relocs.json",
+                    "pcm-lowering.js","find-pcm-loaders.js","video-lowering.js","halfword-candidates.js",
+                    "irq-table-lowering.js","snek-pcm.txt","snek-video.txt").contains(name))
                 throw new FileNotFoundException(name);
             return new String(Files.readAllBytes(input.resolve(name)),StandardCharsets.UTF_8);
         }
         public void write(String name,String data) throws IOException{
-            if(!name.equals("Program.java")&&!name.matches("JavaBlock[0-9]+\\.java"))throw new IOException("Salida inválida del compilador");
-            Files.write(out.resolve(name),data.getBytes(StandardCharsets.UTF_8));
+            if(!name.equals("Program.java")&&!name.matches("JavaBlock[0-9]+\\.java")&&
+                    !(detached&&name.matches("Native(Pcm|Video)\\.java")))throw new IOException("Salida inválida del compilador");
+            Files.write(out.resolve(name),data.getBytes(StandardCharsets.UTF_8),StandardOpenOption.CREATE_NEW);
         }
         public void log(String s){progress.report(s);}
     }
@@ -94,7 +155,7 @@ public final class Factory {
             while((e=in.getNextEntry())!=null){
                 if(e.isDirectory())continue;
                 String name=e.getName();
-                if(!name.matches("[A-Za-z0-9_.-]+")||name.equals(".")||name.equals("..")||++files>20)
+                if(!name.matches("[A-Za-z0-9_.-]+")||name.equals(".")||name.equals("..")||++files>32)
                     throw new IOException("Recursos de compilación inválidos");
                 try(OutputStream out=Files.newOutputStream(folder.resolve(name),StandardOpenOption.CREATE_NEW)){
                     byte[] buf=new byte[16384];int n;
@@ -156,7 +217,7 @@ public final class Factory {
         return true;
     }
     public static String convert(InputStream romIn,InputStream compilerAssets,byte[] profile,File workRoot,
-            File signed,PrivateKey key,X509Certificate cert,int budget,Progress p,Preflight validator)throws Exception{
+            File signed,PrivateKey key,X509Certificate cert,int budget,boolean detached,Progress p,Preflight validator)throws Exception{
         if(budget<100||budget>100000)throw new IllegalArgumentException("Límite de bloques: 100–100000");
         byte[] rom=bytes(romIn,MAX_ROM);
         if(rom.length<192||(rom[3]&15)!=10||(rom[3]&0xe0)!=0xe0)
@@ -175,13 +236,13 @@ public final class Factory {
                     p.report("Perfil específico de FireRed Rev 1; presupuesto ampliado.");
                 }
             }
-            else if(matchesFireRedRev1(rom)&&Files.isRegularFile(in.resolve("profile-firered.json"))){
+            else if(!detached&&matchesFireRedRev1(rom)&&Files.isRegularFile(in.resolve("profile-firered.json"))){
                 Files.copy(in.resolve("profile-firered.json"),in.resolve("profile.json"),StandardCopyOption.REPLACE_EXISTING);
                 p.report("Aplicando perfil FireRed Rev 1 (BPRE).");
             }
 
             p.report("Traduciendo ARM/Thumb a Java…");
-            emit(new Bridge(rom,in,java,digest,p),in,budget);
+            emit(new Bridge(rom,in,java,digest,p,detached),in,budget);
             if(!Files.isRegularFile(java.resolve("Program.java")))throw new IOException("El compilador no produjo Program.java");
             List<Path> generated=new ArrayList<>();files(java,".java",generated);
             List<String> args=new ArrayList<>(Arrays.asList("-proc:none","-source","1.8","-target","1.8","-encoding","UTF-8",
@@ -200,15 +261,28 @@ public final class Factory {
             } finally{dexWorkers.shutdownNow();}
             List<Path> ds=new ArrayList<>();files(dex,".dex",ds);Collections.sort(ds);
             if(ds.isEmpty())throw new IOException("D8 no produjo DEX");
+            if(detached&&validator==null)throw new IOException("La salida sin ROM requiere una prueba de arranque");
             if(validator!=null){
                 p.report("Probando el juego generado antes de firmar…");
-                validator.verify(classes,ds,rom,p);
+                validator.verify(classes,ds,java,detached?new byte[0]:rom,p);
             }
             Path apk=temp.resolve("unsigned.apk");
             p.report("Empaquetando y firmando el APK…");
             try(ZipOutputStream zip=new ZipOutputStream(Files.newOutputStream(apk))){
                 put(zip,"AndroidManifest.xml",manifest(Files.readAllBytes(in.resolve("ChildManifest.xml")),pkg));
-                put(zip,"assets/rom.gba",rom);
+                if(!detached)put(zip,"assets/rom.gba",rom);
+                else {
+                    List<Path> resources=new ArrayList<>();
+                    try(DirectoryStream<Path> entries=Files.newDirectoryStream(java,"*.wav")){
+                        for(Path resource:entries)resources.add(resource);
+                    }
+                    Collections.sort(resources);
+                    for(Path resource:resources){
+                        String name=resource.getFileName().toString();
+                        if(!name.matches(PCM_NAME))throw new IOException("Salida PCM inválida");
+                        put(zip,"assets/"+name,Files.readAllBytes(resource));
+                    }
+                }
                 for(Path d:ds)put(zip,d.getFileName().toString(),Files.readAllBytes(d));
             }
             File built=temp.resolve("signed.apk").toFile();

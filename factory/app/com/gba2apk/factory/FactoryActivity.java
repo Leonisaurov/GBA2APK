@@ -24,6 +24,7 @@ public final class FactoryActivity extends Activity {
     private TextView rom,config,status;
     private Button choose,profileButton,demoButton,build,save;
     private EditText limit;
+    private CheckBox detachedMode;
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -40,6 +41,9 @@ public final class FactoryActivity extends Activity {
         button(page,"Quitar perfil",new View.OnClickListener(){public void onClick(View v){profile=null;config.setText("Perfil: automático");}});
         limit=new EditText(this);limit.setSingleLine(true);limit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         limit.setText("6000");limit.setHint("Límite de bloques (100 a 100000)");page.addView(limit);
+        detachedMode=new CheckBox(this);
+        detachedMode.setText("Intentar sin ROM en el APK (experimental)");
+        page.addView(detachedMode);
         demoButton=button(page,"Usar ROM de demostración",new View.OnClickListener(){public void onClick(View v){
             input=Uri.parse("gba-demo:local");
             rom.setText("Demostración incluida (sin juego comercial)");build.setEnabled(true);
@@ -109,6 +113,7 @@ public final class FactoryActivity extends Activity {
     private void make(){
         if(input==null||!build.isEnabled())return;
         final Uri source=input,p=profile; final int budget;
+        final boolean detached=detachedMode.isChecked();
         try{budget=Integer.parseInt(limit.getText().toString());if(budget<100||budget>100000)throw new NumberFormatException();}
         catch(NumberFormatException e){status.setText("Introduce un límite entre 100 y 100000.");return;}
         final long job=++generation;
@@ -123,11 +128,11 @@ public final class FactoryActivity extends Activity {
                 String pkg=Factory.convert("gba-demo".equals(source.getScheme())?getAssets().open("demo.gba"):
                     getContentResolver().openInputStream(source),getAssets().open("compiler.zip"),
                     profileBytes,getCacheDir(),output,(PrivateKey)keys.getKey(ALIAS,null),
-                    (X509Certificate)keys.getCertificate(ALIAS),budget,new Factory.Progress(){
+                    (X509Certificate)keys.getCertificate(ALIAS),budget,detached,new Factory.Progress(){
                         @Override public void report(String s){message(job,s,false);}
                     },new Factory.Preflight(){
                         @Override public void verify(java.nio.file.Path classes,java.util.List<java.nio.file.Path> dex,
-                                byte[] rom,Factory.Progress report)throws Exception{
+                                java.nio.file.Path resources,byte[] rom,Factory.Progress report)throws Exception{
                             java.nio.ByteBuffer[] buffers=new java.nio.ByteBuffer[dex.size()];
                             for(int i=0;i<buffers.length;i++)buffers[i]=java.nio.ByteBuffer.wrap(java.nio.file.Files.readAllBytes(dex.get(i)));
                             ClassLoader parent=FactoryActivity.class.getClassLoader();
@@ -136,7 +141,7 @@ public final class FactoryActivity extends Activity {
                             else if(android.os.Build.VERSION.SDK_INT>=27)
                                 loader=new dalvik.system.InMemoryDexClassLoader(buffers,parent);
                             else throw new IOException("Esta ROM necesita Android 8.1 o posterior para la prueba de arranque.");
-                            Factory.testFrames(loader,rom,report);
+                            Factory.testFrames(loader,rom,resources,report);
                         }
                     });
                 if(pending!=null)pending.delete();
