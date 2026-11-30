@@ -173,7 +173,43 @@ function prepareGray(rom){
     return sites;
 }
 
-function emit(dir,plans){
+// Some palette selectors compute a pointer from a bounded Thumb switch and
+// use just the last RGB555 color as the fade target. Lower that member, not
+// the whole palette bank, after linking the accessor to the blend routine.
+function prepareFadeColors(rom){
+    const sites=new Map(),colors=new Map(),dispatch=require("./local-thumb-dispatch").inspect,
+        h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),good=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const shape=(p,a)=>!(p&1)&&good(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>good(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const lit=p=>{
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return good(q,4)?w(q):null;
+    };
+    for(const p of find(rom,0xffff,0x8bc2,HEADER+6,rom.length-20)){
+        const f=bl(p-4),blend=bl(p+14);
+        if(!shape(p-6,[0x2002])||(h(p+2)&0xff00)!==0x4800||
+            !shape(p+4,[0x2101,0x4249,0x9200,0x2200,0x2310])||
+            !shape(blend,[0xb5f0,0x4647,0xb480,0x1c04,0x9806,0x0609,0x0e0e,0x0612,0x0e12,0x4694,0x061b,0x0e1f])||
+            !shape(f,[0xb500,0x0600,0x0e00,0x2804]))continue;
+        const sw=dispatch(rom,f+16);
+        if(!sw||sw.targets.length!==5||sw.rd!==0||!(sw.fallback>=sw.targets[0]))continue;
+        const t=sw.targets.map(x=>x-ROM),tail=t[4]+2;
+        if(!shape(tail,[0x0040])||!good(tail+2,2)||(h(tail+2)&0xff00)!==0x4900||
+            !shape(tail+4,[0x1840,0xbc02,0x4708]))continue;
+        if(t.some((q,i)=>!shape(q,[0x2000+16*i])||(i<4&&(!good(q+2,2)||(h(q+2)&0xf800)!==0xe000||
+            q+6+((h(q+2)<<21)>>20)!==tail))))continue;
+        const base=lit(tail+2),start=base-ROM;
+        if((base&3)||!good(start,160)||colors.size>=128)continue;
+        const bank=Array.from({length:80},(_,i)=>h(start+2*i));
+        if(bank.some(x=>x>32767)||!bank.some(Boolean))continue;
+        for(let i=0;i<5;i++)colors.set(base+32*i+30,bank[16*i+15]);
+        sites.set(ROM+p,"R[2]=NativePaletteBufferCopy.fadeColor(g,R[0]);");
+    }
+    return {sites,colors};
+}
+
+function emit(dir,plans,fadeColors=new Map()){
     const lines=["package com.gba2apk.game;","final class NativePaletteBufferCopy {"];
     for(const [i,p] of plans.entries()){
         const rows=new Map();
@@ -215,7 +251,12 @@ function emit(dir,plans){
             "            int packed=((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10);",
             "            g.wh(r[1]+2*n,packed);","        }","        return true;","    }");
     }
+    if(fadeColors.size){
+        lines.push("    static int fadeColor(Game g,int p){switch(p){");
+        for(const [address,color] of fadeColors)lines.push(`        case ${hex(address-30)}:return ${hex(color)};`);
+        lines.push("        }return g.ldrh(p+30);","    }");
+    }
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativePaletteBufferCopy.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,prepareGray,emit};
+module.exports={prepare,prepareGray,prepareFadeColors,emit};

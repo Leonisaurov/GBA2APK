@@ -3,7 +3,7 @@ const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("..
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,fn,blit,wrap,src,book] of [
     [0,0x250,0x380,0x500,0x5a0,0x800,0x720],[1,0x2b0,0x410,0x5b0,0x680,0xa80,0x920]]){
-    const b=Buffer.alloc(0x1000),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1800),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const ops=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
     const lit=(p,r,a,v)=>{h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));w(a,v);};
@@ -39,7 +39,26 @@ for(const [id,entry,fn,blit,wrap,src,book] of [
         x=>x.writeUInt32LE(ROM+src+1,book),x=>x.writeUInt8(48,src),x=>x.writeUInt16LE(0xdf12,wrap),
         x=>x.writeUInt16LE(0x88e0,after+2),x=>x.writeUInt16LE(0x9000,after+10)
     ]){const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad).plans.length,0);}
+    const raw=0xd20+id*0x90,caller=0xe80+id*0x30,swi=0xf00+id*4,
+        table=0x1100+id*0x60,rawSrc=0x1320+id*0x90,rawBytes=64+32*id,rawTag=30+id;
+    ops(raw,[0xb570,0x1c05,0x88a8,0x0940,0,0,0x0404,0x1426,0x2e00,0xdb13,0x88e8,0x0c24,
+        0x88aa,0x0952,0x1c21,0,0,0x6828,0x0171,0,0x1889,0x88aa,0x0852,0,0,0x1c20,0xe003]);
+    bl(raw+8,swi+16);bl(raw+30,swi+16);bl(raw+46,swi);
+    lit(raw+38,2,raw+56,0x06010000);
+    ops(raw+60,[0x2000,0xbc70,0xbc02,0x4708]);ops(swi,[0xdf0b,0x4770]);h(swi+16,0x4770);
+    ops(caller,[0x2101,0x4008,0x00c0,0,0x1840]);lit(caller+6,1,caller+24,ROM+table);bl(caller+10,raw);
+    for(let i=0;i<2;i++){
+        w(table+8*i,ROM+rawSrc+rawBytes*i);h(table+8*i+4,rawBytes);h(table+8*i+6,rawTag);
+        for(let j=0;j<rawBytes;j++)b[rawSrc+rawBytes*i+j]=(id*7+i*17+j*13)&255;
+    }
+    const rawResult=api.prepareRaw(b);
+    assert.equal(rawResult.rawPlans[0].size,2);assert.equal(rawResult.sites.size,6);
+    for(const change of [
+        m=>m.writeUInt32LE(1,table+20),m=>m.writeUInt16LE(rawTag+1,table+14),
+        m=>m.writeUInt16LE(0x2102,caller),m=>m.writeUInt16LE(0xdf0c,swi),
+        m=>m.writeUInt32LE(0x06018000,raw+56),m=>m.writeUInt32LE(ROM+table,table)
+    ]){const faulty=Buffer.from(b);change(faulty);assert.equal(api.prepareRaw(faulty).rawPlans.length,0);}
     fs.writeFileSync(`${dir}/sprite-sheets-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/sprite-sheets-${id}.expect`,[id,results,scratch,ROM+book,...rows.flat()].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/sprite-sheets-${id}.expect`,[id,results,scratch,ROM+book,ROM+table,ROM+rawSrc,rawBytes,rawTag,...rows.flat()].join(" ")+"\n");
 }
-console.log("PASS loop and direct compressed sheet contracts plus 16 mutations");
+console.log("PASS loop, direct compressed and selected raw sheet contracts plus 28 mutations");

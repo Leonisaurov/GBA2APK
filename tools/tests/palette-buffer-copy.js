@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../palette-buffer-copy");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0,0x410,0x570,0x700,160]]){
-    const b=Buffer.alloc(0xe00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1800),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const bl=(p,to)=>{const x=to-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
     const lit=(p,reg,at,v)=>{h(p,0x4800|(reg<<8)|((at-((p+4)&~3))/4));w(at,v);};
     const a=0x02008400+id*0x1800,c=a+1024;
@@ -75,7 +75,27 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
         const broken=Buffer.from(b);broken.writeUInt16LE(0x2011,first+4);
         assert.equal(api.prepare(broken).plans[0][0].rows.has((ROM+pat)+":32"),false);
     }
+    const fade=0x1020+id*0x60,get=0x1160+id*0x80,mixer=0x1200+id*0x80,
+        bank=0x1480+id*0xc0,indices=get+24,arms=indices+20,done=arms+18;
+    seq(get,[0xb500,0x0600,0x0e00,0x2804,0xd800|(((arms+16)-(get+12))>>1),0x0080,0,0x1840,0x6800,0x4687]);
+    lit(get+12,1,indices-4,ROM+indices);
+    for(let i=0;i<5;i++){
+        const q=arms+4*i;
+        w(indices+4*i,ROM+q);h(q,0x2000+i*16);
+        if(i<4)h(q+2,0xe000|(((done-q-6)>>1)&2047));
+        for(let n=0;n<16;n++)h(bank+i*32+n*2,(i*67+n*17+id*23)&32767);
+    }
+    seq(done,[0x0040,0,0x1840,0xbc02,0x4708]);lit(done+2,1,get+88,ROM+bank);
+    seq(fade,[0x2002,0,0,0x8bc2,0,0x2101,0x4249,0x9200,0x2200,0x2310]);
+    bl(fade+2,get);lit(fade+8,0,fade+32,0xffffdfff);bl(fade+20,mixer);
+    seq(mixer,[0xb5f0,0x4647,0xb480,0x1c04,0x9806,0x0609,0x0e0e,0x0612,0x0e12,0x4694,0x061b,0x0e1f]);
+    const selected=api.prepareFadeColors(b);
+    assert.equal(selected.sites.has(ROM+fade+6),true);assert.equal(selected.colors.size,5);
+    for(const change of [
+        x=>x.writeUInt16LE(0x2011,arms+4),x=>x.writeUInt16LE(0x8b82,fade+6),
+        x=>x.writeUInt16LE(0x8000,bank+8),x=>x.writeUInt32LE(ROM+x.length-120,get+88)
+    ]){const faulty=Buffer.from(b);change(faulty);assert.equal(api.prepareFadeColors(faulty).colors.size,0);}
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,...palette].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,...palette].join(" ")+"\n");
 }
 console.log("PASS two dual-buffer RGB15 paths and 24 rejecting mutations");

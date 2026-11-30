@@ -73,6 +73,61 @@ function prepare(rom){
     }
     return {plans,reads,swis,assets};
 }
+function prepareRaw(rom){
+    const sites=new Map(),rawPlans=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const good=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const shape=(p,a)=>!(p&1)&&good(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=p=>{
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return good(q,4)?w(q):null;
+    };
+    const bl=p=>good(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const loaders=new Map(),check=(p,r)=>(h(p)&0xff00)===(0x4800|(r<<8));
+    if(!good(HEADER,68))return {sites,rawPlans};
+    for(const p of find(rom,0xffff,0x88a8,HEADER+4,rom.length-64)){
+        const f=p-4;
+        if(!shape(f,[0xb570,0x1c05,0x88a8,0x0940])||
+            !shape(f+12,[0x0404,0x1426,0x2e00,0xdb13,0x88e8,0x0c24,0x88aa,0x0952,0x1c21])||
+            !shape(f+34,[0x6828,0x0171])||!check(f+38,2)||lit(f+38)!==0x06010000||
+            !shape(f+40,[0x1889,0x88aa,0x0852])||!shape(bl(f+46),[0xdf0b,0x4770])||
+            !shape(f+50,[0x1c20,0xe003])||!shape(f+60,[0x2000,0xbc70,0xbc02,0x4708])||
+            !good(bl(f+8),2)||!good(bl(f+30),2))continue;
+        loaders.set(f,new Map());
+    }
+    if(!loaders.size)return {sites,rawPlans};
+    for(const p of find(rom,0xf800,0xf000,HEADER+10,rom.length-5)){
+        const rows=loaders.get(bl(p));
+        if(!rows||!shape(p-10,[0x2101,0x4008,0x00c0])||!check(p-4,1)||!shape(p-2,[0x1840]))continue;
+        const base=lit(p-4)-ROM;
+        if(base&3||!good(base,24)||w(base+16)!==0||w(base+20)!==0||rows.size>=32)continue;
+        const entries=[];
+        for(let i=0;i<2;i++){
+            const q=base+8*i,data=w(q),bytes=h(q+4),tag=h(q+6),start=data-ROM;
+            if((data&3)||bytes<32||bytes>1024||(bytes&31)||tag===65535||!good(start,bytes)||
+                overlaps(start,bytes,base,24)||overlaps(start,bytes,p-10,14))break;
+            const chunks=[];
+            for(let j=0;j<bytes;j+=1024){
+                let pixels="";
+                for(let k=j;k<Math.min(bytes,j+1024);k++){
+                    const packed=rom.readUInt8(start+k);
+                    pixels+=(packed&15).toString(16)+(packed>>>4).toString(16);
+                }
+                chunks.push(pixels);
+            }
+            entries.push({desc:ROM+q,data,bytes,tag,chunks});
+        }
+        if(entries.length===2&&entries[0].tag===entries[1].tag&&entries[0].bytes===entries[1].bytes)
+            for(const e of entries)rows.set(e.desc,e);
+    }
+    for(const [f,rows] of loaders)if(rows.size&&rawPlans.length<8){
+        const i=rawPlans.push(rows)-1;
+        for(const [off,r,field] of [[4,0,4],[20,0,6],[24,2,4],[34,0,0],[42,2,4]])
+            sites.set(ROM+f+off,{replace:`R[${r}]=NativeCompressedSpriteSheets.raw${i}(g,R[5],${field});`});
+        sites.set(ROM+f+46,{before:`NativeCompressedSpriteSheets.copyRaw${i}(g,${hex(ROM+f+51)});`});
+    }
+    return {sites,rawPlans};
+}
 function emit(dir,prepared){
     const lines=["package com.gba2apk.game;","final class NativeCompressedSpriteSheets {"];
     for(const a of prepared.assets.values()){
@@ -102,7 +157,19 @@ function emit(dir,prepared){
         }
         lines.push("        } return false;","    }");
     }
+    for(const [i,rows] of (prepared.raw?.rawPlans??[]).entries()){
+        lines.push(`    static int raw${i}(Game g,int p,int field){switch(p){`);
+        for(const r of rows.values())
+            lines.push(`        case ${hex(r.desc)}:return field==0?${hex(r.data)}:field==4?${r.bytes}:${r.tag};`);
+        lines.push("        }return field==0?g.rw(p):g.ldrh(p+field);","    }");
+        lines.push(`    static void copyRaw${i}(Game g,int link){int[] r=g.R;switch(r[5]){`);
+        for(const r of rows.values()){
+            lines.push(`        case ${hex(r.desc)}:if(r[0]==${hex(r.data)}&&r[2]==${r.bytes/2}&&r[1]>=0x06010000&&r[1]<=${hex(0x06018000-r.bytes)}&&(r[1]&31)==0)`,
+                `            g.beginIndexedTileCopy(r[0],link,${r.bytes},new String[]{${r.chunks.map(s=>JSON.stringify(s)).join(",")}});return;`);
+        }
+        lines.push("        }","    }");
+    }
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeCompressedSpriteSheets.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit};
+module.exports={prepare,prepareRaw,emit};

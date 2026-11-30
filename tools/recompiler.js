@@ -190,6 +190,7 @@ const thumbLoopBankModule=dmaArm&&dmaArm.plans.length?require("./thumb-copy-loop
 const thumbLoopBank=thumbLoopBankModule?thumbLoopBankModule.prepare(rom,dmaArm):null;
 const compressedSpritesModule=noCartridge&&biosVisualModule?require("./compressed-sprite-sheets"):null;
 const compressedSprites=compressedSpritesModule?compressedSpritesModule.prepare(rom):null;
+if(compressedSprites)compressedSprites.raw=compressedSpritesModule.prepareRaw(rom);
 const heapLzModule=noCartridge&&biosVisualModule?require("./heap-lz77-assets"):null;
 const heapLz=heapLzModule?heapLzModule.prepare(rom):null;
 const windowModule=noCartridge?require("./window-layout"):null;
@@ -219,6 +220,7 @@ const frameSkinModule=noCartridge?require("./frame-skin-catalog"):null;
 const frameSkin=frameSkinModule?frameSkinModule.prepare(rom):null;
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
 const lumaSites=paletteBufferModule?paletteBufferModule.prepareGray(rom):null;
+const fadeColors=paletteBufferModule?paletteBufferModule.prepareFadeColors(rom):null;
 const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom,[...(spritePalette?spritePalette.sources:[]),...(frameSkin?frameSkin.sources:[])]):null;
 const stackFlashLoopsModule=noCartridge?require("./stack-flash-loops"):null;
 const stackFlashLoops=stackFlashLoopsModule?stackFlashLoopsModule.prepare(rom):null;
@@ -611,6 +613,10 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(!(${guard})){ ${c} }`;
       }
       if(compressedSprites&&compressedSprites.reads.has(a))c=compressedSprites.reads.get(a);
+      if(compressedSprites?.raw.sites.has(a)){
+        const raw=compressedSprites.raw.sites.get(a);
+        c=raw.replace??raw.before+c;
+      }
       if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
       if(video&&video.sites.has(a))c=video.sites.get(a);
       if(thumbCallbacks&&half===0x6813){
@@ -648,6 +654,7 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(paletteBuffer&&paletteBuffer.peekSites.has(a))c=paletteBuffer.peekSites.get(a);
       if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);
+      if(fadeColors?.sites.has(a))c=fadeColors.sites.get(a);
       if(frameSkin&&frameSkin.sites.has(a))c=frameSkin.sites.get(a);
       if(frameSkin&&frameSkin.dma.has(a))c=`if(!${frameSkin.dma.get(a)}){ ${c} }`;
       if(songCatalog&&songCatalog.sites.has(a))c=songCatalog.sites.get(a);
@@ -1296,7 +1303,7 @@ if (javaDir) {
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
-  if(compressedSprites&&compressedSprites.plans.length)compressedSpritesModule.emit(javaDir,compressedSprites);
+  if(compressedSprites&&(compressedSprites.plans.length||compressedSprites.raw.rawPlans.length))compressedSpritesModule.emit(javaDir,compressedSprites);
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
   if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors);
   if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length||windowTemplates.plans.length||windowFonts.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans,windowTemplates.plans,windowFonts.plans);
@@ -1307,7 +1314,7 @@ if (javaDir) {
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(spritePalette&&spritePalette.plans.length)spritePaletteModule.emit(javaDir,spritePalette.plans);
-  if(paletteBuffer&&paletteBuffer.plans.length)paletteBufferModule.emit(javaDir,paletteBuffer.plans);
+  if(paletteBuffer&&(paletteBuffer.plans.length||fadeColors.colors.size))paletteBufferModule.emit(javaDir,paletteBuffer.plans,fadeColors.colors);
   if(frameSkin&&frameSkin.plans.length)frameSkinModule.emit(javaDir,frameSkin.plans);
   if(flashCatalog&&flashCatalog.plans.length)flashCatalogModule.emit(javaDir,flashCatalog.plans);
   if(thumbLoopBank&&thumbLoopBank.plans.length)thumbLoopBankModule.emit(javaDir,thumbLoopBank.plans);
