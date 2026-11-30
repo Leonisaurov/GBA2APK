@@ -77,6 +77,15 @@ const localArmModule=localArmDispatchArg?require("./local-arm-dispatch"):null;
 const localArmPlans=localArmModule?localArmModule.find(rom):[],localArmLoads=new Map();
 const localThumbModule=noCartridge&&javaDir?require("./local-thumb-dispatch"):null;
 const localThumbPlans=[],localThumbLoads=new Map(),guardedThumbTransfers=new Set();
+const localThumbHelpers=[],localThumbHelperLoads=new Map();
+function registerThumbHelper(h){
+  let i=localThumbHelperLoads.get(h.load);
+  if(i===undefined&&localThumbHelpers.length<64){
+    i=localThumbHelpers.length;
+    localThumbHelpers.push({calls:new Map()});localThumbHelperLoads.set(h.load,i);
+  }
+  return i;
+}
 localArmPlans.forEach((p,i)=>localArmLoads.set(p.site,i));
 const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
 if(cartFetchTiming&&!javaDir)throw new Error("--cart-fetch-timing requiere salida Java");
@@ -500,6 +509,28 @@ function buildBlockTop(addr, thumb, queue) {
       if ((half & 0xF800) === 0xF000 && inRom(off + 2)) next = romU16(off + 2);
       const asm = disasmThumb(half, a, next);
       let c = translateThumb(half, a, next);
+      let thumbCaseCall=false;
+      if(localThumbModule){
+        if(half===0x5609||half===0x5c09){
+          const helper=localThumbModule.byteHelper(rom,off-8);
+          if(helper){
+            const i=registerThumbHelper(helper);
+            if(i!==undefined)c=`NativeLocalThumbDispatch.helper${i}(g);`;
+          }
+        }
+        if(next!==null&&(next&0xf800)===0xf800){
+          const dst=off+4+((half<<21)>>9)+2*(next&2047);
+          const helper=localThumbModule.byteHelper(rom,dst);
+          const call=helper?localThumbModule.byteHelperCall(rom,off,helper):null;
+          if(call){
+            const i=registerThumbHelper(helper),h=i===undefined?null:localThumbHelpers[i];
+            if(h&&(h.calls.has(call.link)||h.calls.size<64)){
+              h.calls.set(call.link,call);thumbCaseCall=true;
+              for(const target of call.targets){seedTarget(target|1);succs.push({addr:target,thumb:true});}
+            }
+          }
+        }
+      }
       if(noCartridge && (half&0xf800)===0x4800)
         c=lowerWordLiteral(((a+4)&~3)+((half&255)*4),(half>>>8)&7,14)||c;
       if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
@@ -637,7 +668,7 @@ function buildBlockTop(addr, thumb, queue) {
       a = (a + adv) >>> 0;
       // BL: el punto de retorno es el LR que pone la traducción (target|1 para
       // BL a ARM, addr+4 para BL a Thumb), no necesariamente addr+4.
-      if ((fl.pair && fl.term === "uncond") || fl.link) succs.push({ addr: a, thumb: true });
+      if (!thumbCaseCall&&((fl.pair && fl.term === "uncond") || fl.link)) succs.push({ addr: a, thumb: true });
       if (javaDir && (half & 0xFF00) === 0xDF00) {
         continuation={addr:a,returns:false};
         lines.push(`  R[15] = 0x${a.toString(16)}u;`);
@@ -1049,7 +1080,7 @@ if (javaDir) {
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
   if(monoGlyphPlans.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
-  if(localThumbPlans.length)localThumbModule.emit(javaDir,localThumbPlans);
+  if(localThumbPlans.length||localThumbHelpers.length)localThumbModule.emit(javaDir,localThumbPlans,localThumbHelpers);
   if(biosVisualPlans.length)biosVisualModule.emit(javaDir,biosVisualPlans,biosVisualVeneers);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);

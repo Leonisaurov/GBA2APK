@@ -252,3 +252,7 @@ indicadores como antes.
 El verificador compara PC, CPSR y los demás registros, caso por caso,
 con una compilación Java que sí lee las tablas originales desde la ROM.
 Este contraste no sustituye una prueba en mGBA o Android.
+Reconoce además los helpers Thumb-1 de libgcc `__gnu_thumb1_case_sqi`
+y `__gnu_thumb1_case_uqi` con `CMP/BHI`. Distingue tablas con signo
+y sin signo; comprueba LR y el índice en cada llamada y conserva las
+instrucciones originales del helper salvo la lectura de la tabla.

@@ -47,6 +47,39 @@ for(const [i,rd,base,n,pad,adr,bound] of [
     fs.writeFileSync(`${dir}/thumb-local-${i}.gba`,buf);
     fs.writeFileSync(`${dir}/thumb-local-${i}.expect`,[rd,first,fallback,...markers].join(" ")+"\n");
 }
+for(const [i,n,signed] of [[8,5,false],[9,4,true]]){
+    const buf=Buffer.alloc(2048),h=(at,x)=>buf.writeUInt16LE(x,at),
+        w=(at,x)=>buf.writeUInt32LE(x>>>0,at);
+    const p=0x22a,table=p+4,helper=0x380,first=signed?0x1f0:0x250,fallback=0x290;
+    w(0,0xea00007e);buf[0xb2]=0x96;
+    w(0x200,0xe59f0000);w(0x204,0xe12fff10);w(0x208,ROM+0x221);
+    h(0x220,0x4610);h(0x222,0x2b00);h(0x224,0xd101);h(0x226,0x2800|(n-1));
+    h(0x228,0xd800|((fallback-0x22c)/2));
+    const delta=helper-table;
+    h(p,0xf000|((delta>>12)&0x7ff));h(p+2,0xf800|((delta>>1)&0x7ff));
+    const sig=[0xb402,0x4671,0x0849,0x0049,signed?0x5609:0x5c09,0x0049,0x448e,0xbc02,0x4770];
+    sig.forEach((op,i)=>h(helper+2*i,op));
+    h(fallback,0x277f);h(fallback+2,0xe7fe);
+    const markers=[],targets=[],values=[];
+    for(let slot=0;slot<n;slot++){
+        const at=first+4*slot,id=70+slot,offset=(at-table)/2;
+        buf[table+slot]=offset&255;
+        h(at,0x2700|id);h(at+2,0xe7fe);markers.push(id);targets.push(ROM+at);values.push(offset);
+    }
+    const api=require("../local-thumb-dispatch"),found=api.byteHelper(buf,helper);
+    assert.deepEqual(found,{load:ROM+helper+8,signed});
+    assert.deepEqual(api.byteHelperCall(buf,p,found),{link:ROM+table+1,table:ROM+table,targets,values});
+    const badBody=Buffer.from(buf);badBody.writeUInt16LE(0x4700,helper+16);
+    assert.equal(api.byteHelper(badBody,helper),null);
+    for(const change of [
+        b=>b.writeUInt16LE(0x2900|(n-1),p-4),b=>b.fill(0,table,table+1),
+        b=>b.writeUInt16LE(0xd800,p-2),b=>b.writeUInt16LE(0x2840,p-4),
+    ]){
+        const bad=Buffer.from(buf);change(bad);assert.equal(api.byteHelperCall(bad,p,found),null);
+    }
+    fs.writeFileSync(`${dir}/thumb-local-${i}.gba`,buf);
+    fs.writeFileSync(`${dir}/thumb-local-${i}.expect`,[14,first,fallback,...markers].join(" ")+"\n");
+}
 for(const [i,rd,base,scale,n] of [[6,0,1,0,5],[7,5,6,1,7]]){
     const buf=Buffer.alloc(2048),h=(at,x)=>buf.writeUInt16LE(x,at),
         w=(at,x)=>buf.writeUInt32LE(x>>>0,at);

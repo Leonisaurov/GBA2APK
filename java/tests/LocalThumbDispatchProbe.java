@@ -15,7 +15,7 @@ public final class LocalThumbDispatchProbe {
         for(int i=3;i<args.length;i++){
             int slot=i-3;
             Game g=new Game(rom);g.R[2]=slot;g.stepFrame(700000);
-            if(g.R[7]!=Integer.parseInt(args[i])||g.R[rd]!=first+4*slot||(g.CPSR&0x20)==0)
+            if(g.R[7]!=Integer.parseInt(args[i])||g.R[rd]!=first+4*slot+(rd==14?1:0)||(g.CPSR&0x20)==0)
                 throw new AssertionError("destino incorrecto para el selector "+slot);
             record(g,slot);
         }
@@ -34,11 +34,26 @@ public final class LocalThumbDispatchProbe {
                 g.stepFrame(700000);
                 throw new AssertionError("se aceptó selector fuera de la tabla");
             }catch(IllegalStateException ex){
-                if(!ex.getMessage().contains("fuera de la tabla de destinos Thumb"))throw ex;
+                String expected=rd==14?"fuera del helper de destinos Thumb":"fuera de la tabla de destinos Thumb";
+                if(!ex.getMessage().contains(expected))throw ex;
             }
         }
-        if(!reference)System.out.println("PASS "+count+" destinos Thumb y dos rechazos"+
-                (fallback!=0?" tras probar el caso predeterminado":""));
+        if(!reference){
+            if(rd==14){
+                Game g=new Game(new byte[0]);g.R[1]=0x0800022e;g.R[14]=0x08000301;
+                try{
+                    Class.forName("com.gba2apk.game.NativeLocalThumbDispatch")
+                        .getDeclaredMethod("helper0",Game.class).invoke(null,g);
+                    throw new AssertionError("el helper aceptó un LR sin tabla probada");
+                }catch(java.lang.reflect.InvocationTargetException e){
+                    Throwable cause=e.getCause();
+                    if(!(cause instanceof IllegalStateException)||
+                            !cause.getMessage().contains("fuera del helper de destinos Thumb"))throw e;
+                }
+            }
+            System.out.println("PASS "+count+" destinos Thumb y dos rechazos"+
+                    (fallback!=0?" tras probar el caso predeterminado":""));
+        }
     }
     private static void record(Game g,int slot){
         System.out.println("TRACE "+slot+" "+Integer.toHexString(g.CPSR)+" "+Arrays.toString(g.R));
