@@ -20,5 +20,18 @@ public final class MonoGlyphProbe {
                 if(!e.getMessage().contains("fuera de la fuente traducida"))throw e;
             }
         }
+        if(args.length>2){
+            java.lang.reflect.Method character=NativeMonoGlyph.class.getDeclaredMethod("char0",Game.class);
+            for(int[] x:new int[][]{{0,0x08001c00},{3,0x08001bff},{2,0x08001c01},{1,0x08001c00}}){
+                Game bad=new Game(new byte[0]);bad.R[3]=x[0];bad.R[4]=x[1];
+                try{
+                    character.invoke(null,bad);
+                    throw new AssertionError("se aceptó un cursor de texto inválido");
+                }catch(java.lang.reflect.InvocationTargetException e){
+                    if(!(e.getCause() instanceof IllegalStateException)||
+                            !e.getCause().getMessage().contains("texto fuera"))throw e;
+                }
+            }
+        }
     }
 }

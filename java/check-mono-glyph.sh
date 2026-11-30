@@ -16,6 +16,7 @@ NODE
     "${j}javac" --release 8 -d "$stem/classes" "$stem"/*.java \
       "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/MonoGlyphProbe.java"
     rm "$f"
-    "${j}java" -cp "$stem/classes" com.gba2apk.game.MonoGlyphProbe "$stem.pixels" "$(cat "$stem.base")"
+    extra=(); [[ "$stem" == */text-* ]] && extra=(texto)
+    "${j}java" -cp "$stem/classes" com.gba2apk.game.MonoGlyphProbe "$stem.pixels" "$(cat "$stem.base")" "${extra[@]}"
 done
-echo 'PASS dos fuentes reubicadas, 4320 píxeles comparados, 18 mutaciones estáticas y 10 índices inválidos'
+echo 'PASS fuentes y textos reubicados: 8640 píxeles, 24 mutaciones estáticas y guardas de acceso'

@@ -175,3 +175,8 @@ y la frontera de la tabla, traduce los destinos ARM o Thumb y comprueba el
 selector al ejecutar. También reconoce selectores agrupados con huecos
 reservados y continuaciones ARM determinadas para variantes Thumb sin rama
 intermedia. No agrega un lector de punteros de cartucho.
+
+La misma prueba incluye impresores de longitud fija cuando texto y longitud
+se conocen por las instrucciones del llamante. Solo se convierten mensajes
+ASCII y la lectura verifica conjuntamente el cursor y los caracteres que
+quedan. Otros textos no se suponen disponibles.

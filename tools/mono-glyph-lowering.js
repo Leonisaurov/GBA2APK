@@ -50,7 +50,7 @@ exports.find=function(rom){
     }
     return plans;
 };
-exports.emit=function(dir,plans){
+exports.emit=function(dir,plans,text=[]){
     const out=["package com.gba2apk.game;","final class NativeMonoGlyph {"];
     plans.forEach((p,i)=>{
         out.push(`static void row${i}(Game g){int glyph=g.R[2],row=8-g.R[6];`,
@@ -65,6 +65,69 @@ exports.emit=function(dir,plans){
         }
         out.push("};");
     });
+    text.forEach((printer,i)=>{
+        out.push(`static void char${i}(Game g){int left=g.R[3],addr=g.R[4];`);
+        for(const m of printer.messages)
+            out.push(`if(left>0&&left<=${m.line.length}&&addr==${hex(m.start+m.line.length)}-left){g.R[2]=${JSON.stringify(m.line)}.charAt(${m.line.length}-left);return;}`);
+        out.push('g.unsupported("texto fuera de los mensajes traducidos");}');
+    });
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeMonoGlyph.java"),out.join("\n")+"\n",{flag:"wx"});
+};
+
+// Counted strings passed directly to a locally proved glyph painter. No
+// per-call state is required: both the live cursor and count are checked.
+exports.findText=function(rom,fonts){
+    if(!fonts.length||rom.length<MIN+48)return [];
+    const painter=new Set(fonts.map(f=>f.base-BASE+GLYPHS*ROWS));
+    const w=p=>rom.readUInt32LE(p),branch=(p,op)=>p+8+4*((op<<8)>>8);
+    const printer=new Map();
+    const readers=typeof rom.matchWords==="function"?rom.matchWords(0xe5d42000,MIN+8,rom.length-31):[];
+    if(typeof rom.matchWords!=="function")for(let p=MIN+8;p+32<=rom.length;p+=4){
+        if(w(p)!==0xe5d42000)continue;
+        if(readers.length>=524288)return [];
+        readers.push(p);
+    }
+    for(const p of readers){
+        if(w(p-8)!==0xe92d401f||w(p-4)!==0xe1a04002||
+           (w(p+4)>>>24)!==0xeb||!painter.has(branch(p+4,w(p+4))))continue;
+        const tail=[0xe2844001,0xe2800008,0xe2533001,0x1afffff9,0xe8bd401f,0xe12fff1e];
+        if(tail.every((op,i)=>w(p+8+4*i)===op))printer.set(p-8,{site:BASE+p,messages:[]});
+        if(printer.size>16)return [];
+    }
+    if(!printer.size)return [];
+    const mask=0xff000000,value=0xeb000000;
+    const candidates=typeof rom.matchMaskedWords==="function"?
+        rom.matchMaskedWords(mask,value,MIN+8,rom.length-3):[];
+    if(typeof rom.matchMaskedWords!=="function")for(let p=MIN+8;p+4<=rom.length;p+=4){
+        if((w(p)&mask)>>>0!==value)continue;
+        if(candidates.length>=524288)return [];
+        candidates.push(p);
+    }
+    for(const p of candidates){
+        const dest=printer.get(branch(p,w(p)));
+        if(!dest)continue;
+        const lengthOp=w(p-4);
+        if((lengthOp&0xfffff000)>>>0!==0xe3a03000)continue;
+        const length=imm(lengthOp);
+        if(!length||length>96)continue;
+        let value=0,start=-1;
+        for(let q=p-8;q>=Math.max(MIN,p-20);q-=4){
+            const op=w(q),form=(op&0xfffff000)>>>0;
+            if(form===0xe3a02000){start=((value|imm(op))>>>0)-BASE;break;}
+            if(form!==0xe3822000)break;
+            value|=imm(op);
+        }
+        if(start<MIN||start+length>rom.length||start<p+4&&start+length>p-20)continue;
+        let line="";
+        for(let n=0;n<length;n++){
+            const c=rom.readUInt8(start+n);
+            if(c<32||c>126){line="";break;}
+            line+=String.fromCharCode(c);
+        }
+        if(!line||dest.messages.some(m=>m.start===BASE+start&&m.line===line))continue;
+        if(dest.messages.length>=64)return [];
+        dest.messages.push({start:BASE+start,line});
+    }
+    return Array.from(printer.values()).filter(p=>p.messages.length);
 };

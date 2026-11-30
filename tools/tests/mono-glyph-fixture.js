@@ -1,6 +1,6 @@
 "use strict";
 const fs=require("node:fs"),assert=require("node:assert/strict"),
-      dir=process.argv[2],find=require("../mono-glyph-lowering").find;
+      dir=process.argv[2],{find,findText}=require("../mono-glyph-lowering");
 for(const [i,font] of [0x400,0x76c].entries()){
     const rom=Buffer.alloc(0x2000),w=(p,v)=>rom.writeUInt32LE(v>>>0,p);
     const base=0x08000000,painter=font+768;
@@ -35,4 +35,24 @@ for(const [i,font] of [0x400,0x76c].entries()){
         for(let col=0;col<8;col++)expected[y*240+x+col]=(rom[font+glyph*8+y]>>>(7-col))&1;
     fs.writeFileSync(dir+"/font-"+i+".pixels",expected);
     fs.writeFileSync(dir+"/font-"+i+".base",font.toString(16)+"\n");
+    // A counted message is a second independent way to exercise the painter.
+    const printer=0x300,text=0x1c00;
+    w(0x200,0xe3a00000);w(0x204,0xe3a02000);w(0x208,0xe3822c1c);
+    w(0x20c,0xe3822302);w(0x210,0xe3a03002);branch(0x214,printer,true);
+    w(printer,0xe92d401f);w(printer+4,0xe1a04002);w(printer+8,0xe5d42000);
+    branch(printer+12,painter,true);
+    [0xe2844001,0xe2800008,0xe2533001,0x1afffff9,0xe8bd401f,0xe12fff1e]
+        .forEach((v,n)=>w(printer+16+4*n,v));
+    rom.write("AZ",text,"ascii");
+    assert.deepEqual(findText(rom,find(rom))[0].messages,[{start:base+text,line:"AZ"}]);
+    for(const [at,v] of [[0x210,0xe3a03000],[printer+20,0xe2800009],[text,0x1000]]){
+        const b=Buffer.from(rom);b.writeUInt32LE(v>>>0,at);
+        assert.deepEqual(findText(b,find(b)),[]);
+    }
+    expected.fill(0);
+    for(const [glyph,x] of [[0x41-32,2],[0x5a-32,10]])for(let y=0;y<8;y++)
+        for(let col=0;col<8;col++)expected[y*240+x+col]=(rom[font+glyph*8+y]>>>(7-col))&1;
+    fs.writeFileSync(dir+"/text-"+i+".gba",rom);
+    fs.writeFileSync(dir+"/text-"+i+".pixels",expected);
+    fs.writeFileSync(dir+"/text-"+i+".base",font.toString(16)+"\n");
 }
