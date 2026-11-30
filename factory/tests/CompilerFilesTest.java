@@ -1,11 +1,15 @@
 package com.gba2apk.factory;
 
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 public final class CompilerFilesTest {
     interface Attempt { void run()throws IOException; }
@@ -54,7 +58,33 @@ public final class CompilerFilesTest {
         CompilerFiles.configureProfile(automatic,null);
         if(!CompilerFiles.read(automatic,"profile.json").equals(empty))
             throw new AssertionError("quedaron datos del diagnóstico al quitar el perfil");
+        Path unpacked=Files.createDirectory(out.resolve("unpacked"));
+        byte[] full=zip(inputs,null);
+        CompilerFiles.extract(new ByteArrayInputStream(full),unpacked);
+        try(Stream<Path> unpackedFiles=Files.list(unpacked)){
+            if(unpackedFiles.count()<=32)throw new AssertionError("no ejercitó el límite anterior");
+        }
+        if(!Files.isRegularFile(unpacked.resolve("node-shim.js"))||
+           !Files.isRegularFile(unpacked.resolve("menu-text-lowering.js")))
+            throw new AssertionError("faltaron módulos del paquete");
+        reject(()->CompilerFiles.extract(new ByteArrayInputStream(full),unpacked));
+        reject(()->CompilerFiles.extract(new ByteArrayInputStream(zip(null,"../Program.java")),unpacked));
+        reject(()->CompilerFiles.extract(new ByteArrayInputStream(zip(null,"profile-special.json")),unpacked));
+        System.out.println("PASS extrae el paquete completo con lista exacta y rechaza rutas ajenas");
         System.out.println("PASS perfil general vacío incluso junto a un diagnóstico; perfil manual explícito");
         System.out.println("PASS contrato Java de entradas y salidas de Fábrica");
+    }
+    private static byte[] zip(Path source,String unknown)throws IOException{
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try(ZipOutputStream z=new ZipOutputStream(bytes)){
+            if(source!=null)try(Stream<Path> files=Files.list(source)){
+                for(Path p:(Iterable<Path>)files::iterator){
+                    z.putNextEntry(new ZipEntry(p.getFileName().toString()));
+                    z.write(Files.readAllBytes(p));z.closeEntry();
+                }
+            }
+            if(unknown!=null){z.putNextEntry(new ZipEntry(unknown));z.write(0);z.closeEntry();}
+        }
+        return bytes.toByteArray();
     }
 }

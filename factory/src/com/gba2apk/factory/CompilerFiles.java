@@ -2,11 +2,16 @@ package com.gba2apk.factory;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.BufferedInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /** The host filesystem contract of the bundled compiler, separate from Rhino. */
 final class CompilerFiles {
@@ -20,11 +25,33 @@ final class CompilerFiles {
         "snek-pcm.txt","snek-video.txt"
     };
     private static final String NATIVE="Native(Pcm|Video|CrtData|RecordCursor|MonoGlyph|LocalArmDispatch|LocalThumbDispatch|BiosVisual|IrqBoot|CpuSetBank|ThumbCallbacks|DirectSoundTables|AudioPlayerDescriptors|AudioSequenceTemplate|DmaArmBank|ThumbCopyLoopBank|FlashCatalog|PaletteBufferCopy|OamTemplate|SpriteResetTemplate|SaveSectionLayout|StackFlashLoops|BgLayerLayout|HeapLz77Assets|WindowLayout|SongCatalog|CompressedSpriteSheets|SpritePaletteCatalog|SpriteLayout|SpriteAnimations|Mp2kTrack|FrameSkin|MenuText)\\.java";
+    private static final String[] BUNDLE_RUNTIME={
+        "node-shim.js","android.jar","ChildManifest.xml","Game.java","TouchKeys.java","MainActivity.java"
+    };
     private CompilerFiles(){}
     // This is the actual Factory path. Never select data by game code,
     // cartridge checksum, bundled diagnostic file or filename.
     static void configureProfile(Path input,byte[] explicit)throws IOException{
         Files.write(input.resolve("profile.json"),explicit==null?AUTOMATIC_PROFILE:explicit);
+    }
+    static void extract(InputStream assets,Path folder)throws IOException{
+        try(ZipInputStream in=new ZipInputStream(new BufferedInputStream(assets))){
+            ZipEntry e;int files=0;long total=0;
+            while((e=in.getNextEntry())!=null){
+                String name=e.getName();
+                if(e.isDirectory()||(!Arrays.asList(INPUTS).contains(name)&&!Arrays.asList(BUNDLE_RUNTIME).contains(name))||
+                    ++files>INPUTS.length+BUNDLE_RUNTIME.length)
+                    throw new IOException("Archivo no permitido en los recursos del compilador");
+                try(OutputStream out=Files.newOutputStream(folder.resolve(name),StandardOpenOption.CREATE_NEW)){
+                    byte[] buf=new byte[16384];int n;
+                    while((n=in.read(buf))!=-1){
+                        total+=n;
+                        if(total>80L*1024*1024)throw new IOException("Recursos demasiado grandes");
+                        out.write(buf,0,n);
+                    }
+                }
+            }
+        }
     }
     static String read(Path input,String name)throws IOException{
         if(!Arrays.asList(INPUTS).contains(name))throw new FileNotFoundException(name);

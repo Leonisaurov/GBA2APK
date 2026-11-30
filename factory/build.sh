@@ -24,9 +24,12 @@ fetch rhino.jar e7ff37ec00b4c19ea16f42b5b3a601616d559dbb76e65bc9d094bd6bda2a925d
     https://repo.maven.apache.org/maven2/org/mozilla/rhino/1.8.0/rhino-1.8.0.jar
 fetch r8.jar 1876b292b39befb839aa5c25b3679677296ebcf2d6ca9db0a3e8d1fea7af08c9 \
     https://dl.google.com/dl/android/maven2/com/android/tools/r8/2.1.75/r8-2.1.75.jar
+fetch babel.js 7acf405141ca9e611b6d40aeef52071432d5f387cf906fc3556fb9f0b1a28601 \
+    https://unpkg.com/@babel/standalone@7.26.10/babel.min.js
 mkdir -p "$tmp"/{bundle,assets,dex,classes}
 bundle="$tmp/bundle"
 bash "$root/factory/stage-compiler.sh" "$bundle"
+node "$root/factory/lower-bundle-syntax.js" "$bundle" "$deps/babel.js"
 cp "$root"/java/src/com/gba2apk/game/*.java "$root"/java/android/com/gba2apk/game/*.java "$bundle/"
 "$sdk/aapt2" link --manifest "$root/factory/ChildManifest.xml" -I "$jar" -o "$tmp/child-template.apk"
 unzip -p "$tmp/child-template.apk" AndroidManifest.xml > "$bundle/ChildManifest.xml"

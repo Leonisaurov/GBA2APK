@@ -158,19 +158,7 @@ public final class Factory {
         public void log(String s){progress.report(s);}
     }
     static void extract(InputStream assets,Path folder)throws IOException{
-        try(ZipInputStream in=new ZipInputStream(new BufferedInputStream(assets))){
-            ZipEntry e;int files=0;long total=0;
-            while((e=in.getNextEntry())!=null){
-                if(e.isDirectory())continue;
-                String name=e.getName();
-                if(!name.matches("[A-Za-z0-9_.-]+")||name.equals(".")||name.equals("..")||++files>32)
-                    throw new IOException("Recursos de compilación inválidos");
-                try(OutputStream out=Files.newOutputStream(folder.resolve(name),StandardOpenOption.CREATE_NEW)){
-                    byte[] buf=new byte[16384];int n;
-                    while((n=in.read(buf))!=-1){total+=n;if(total>80L*1024*1024)throw new IOException("Recursos demasiado grandes");out.write(buf,0,n);}
-                }
-            }
-        }
+        CompilerFiles.extract(assets,folder);
     }
     static void emit(Bridge bridge,Path inputs,int budget)throws IOException{
         Context cx=Context.enter();

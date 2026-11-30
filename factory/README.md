@@ -39,6 +39,9 @@ hardware que este espera, no con una copia de su código fuente original.
 Exporta `JAVA_HOME` y `ANDROID_HOME`. Requiere Bash, Python 3, Node.js, zip,
 unzip, curl, Platform y Build Tools. La instalación inicial obtiene
 dependencias con versión y SHA-256 fijados; el teléfono no las descarga.
+La preparación de la fábrica convierte la sintaxis spread del traductor a
+una forma compatible con Rhino usando Babel durante el build. Babel no
+se empaqueta ni se ejecuta en el teléfono, ni procesa la ROM.
 
 ```sh
 export GBA2APK_FACTORY_DEPS="$PWD/factory-deps"
