@@ -188,6 +188,7 @@ const dmaArmModule=irqBoot?require("./dma-arm-bank"):null;
 const dmaArm=dmaArmModule?dmaArmModule.prepare(rom):null;
 const thumbLoopBankModule=dmaArm&&dmaArm.plans.length?require("./thumb-copy-loop-bank"):null;
 const thumbLoopBank=thumbLoopBankModule?thumbLoopBankModule.prepare(rom,dmaArm):null;
+const stackFlash=noCartridge?require("./stack-flash-reader").prepare(rom):null;
 const audioPlayersModule=noCartridge?require("./audio-player-descriptors"):null;
 const audioPlayers=audioPlayersModule?audioPlayersModule.prepare(rom):null;
 const audioSequencesModule=audioPlayers&&audioPlayers.plans.length?require("./audio-sequence-template"):null;
@@ -578,6 +579,11 @@ function buildBlockTop(addr, thumb, queue) {
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
+      if(stackFlash&&stackFlash.has(a)){
+        const flash=stackFlash.get(a);
+        c=flash.body+" "+c;
+        seedTarget(flash.resume|1);
+      }
       if(thumbLoopBank&&thumbLoopBank.sites.has(a)){
         const native=thumbLoopBank.sites.get(a).map(i=>`NativeThumbCopyLoopBank.copy${i}(g)`).join("||");
         c=`if(${native})return; ${c}`;

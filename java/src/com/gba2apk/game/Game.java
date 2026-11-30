@@ -58,6 +58,8 @@ public final class Game {
     private int tilesCopyCount;
     private String printableText;
     private int printableBase,printableReturn,printableMode;
+    private final boolean[] detachedFlashReaders=new boolean[0x8000/4];
+    private static final int[] FLASH_READER_CODE={0,4}, NO_BANK_FIELDS={};
     private int typedDmaSrc=-1,typedDmaDst,typedDmaControl;
     private static final int[] NO_DMA_FIELDS=new int[0];
     private int[] typedDmaSpans=NO_DMA_FIELDS,typedDmaOffsets=NO_DMA_FIELDS,typedDmaValues=NO_DMA_FIELDS;
@@ -164,7 +166,10 @@ public final class Game {
         int addr=dispatch&~1;
         if((dispatch&1)==0||addr<0x03000000||addr>0x03007ffc||!cartSave(R[0]))return 0;
         int off=addr&0x7fff;
-        if(raw16(iwram,off)!=0x7800||raw16(iwram,off+2)!=0x4770)return 0;
+        if(Program.NO_CARTRIDGE){
+            if((off&3)!=0||!detachedFlashReaders[off>>>2])return 0;
+            requireStartupCode(addr,4);
+        }else if(raw16(iwram,off)!=0x7800||raw16(iwram,off+2)!=0x4770)return 0;
         R[0]=rb(R[0]);
         int link=R[14];
         CPSR=(CPSR&~CPSR_T)|((link&1)!=0?CPSR_T:0);
@@ -176,7 +181,7 @@ public final class Game {
     // every opcode through its return matches the exact FireRed revision.
     private int fireRedFlashCopy(int dispatch){
         int addr=dispatch&~1;
-        if((dispatch&1)==0||addr<0x03000000||addr>=0x03008000
+        if(Program.NO_CARTRIDGE||(dispatch&1)==0||addr<0x03000000||addr>=0x03008000
                 ||!cartSave(R[0])&&!cartSave(R[1])||!Program.ROM_SHA256.equals(
                   "729041b940afe031302d630fdbe57c0c145f3f7b6d9b8eca5e98678d0ca4d059"))return 0;
         int off=addr&0x7fff;
@@ -635,6 +640,7 @@ public final class Game {
             case 3:
                 if(lockedCrtBank!=null&&lockedCrtBank.get(a&0x7fff))
                     unsupported("reescritura de puente CRT traducido");
+                detachedFlashReaders[(a&0x7fff)>>>2]=false;
                 iwram[a&0x7fff]=(byte)v;
                 if(missingIwram!=null)missingIwram.clear(a&0x7fff);
                 if(preparedIwram!=null)preparedIwram.clear(a&0x7fff);
@@ -733,9 +739,18 @@ public final class Game {
         int p=dest&0x7fff;
         if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
         if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
+        Arrays.fill(detachedFlashReaders,p>>>2,(p+bytes+3)>>>2,false);
         preparedIwram.clear(p,p+bytes);missingIwram.set(p,p+bytes);
         for(int i=0;i<offsets.length;i++)ww(dest+offsets[i],values[i]);
         for(int i=0;i<code.length;i+=2)preparedIwram.set(p+code[i],p+code[i+1]);
+    }
+    boolean installStackFlashReader(int dest,int descriptor){
+        final int sp=R[13];
+        if(!Program.NO_CARTRIDGE||dest<0x03000004||dest>0x03007ff8||(dest&3)!=0||
+            sp<0x03000000||dest-sp<4||dest-sp>512||rw(descriptor)!=dest+1)return false;
+        installTypedIwramBank(dest,4,FLASH_READER_CODE,NO_BANK_FIELDS,NO_BANK_FIELDS);
+        detachedFlashReaders[(dest&0x7fff)>>>2]=true;
+        return true;
     }
     boolean writeTypedDmaBank(int source,int dest,int control,int[] spans,int[] offsets,int[] values){
         final int register=0x040000dc;
