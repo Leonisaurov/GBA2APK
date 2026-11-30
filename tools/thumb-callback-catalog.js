@@ -48,9 +48,72 @@ function inspect(rom,load){
     return {load:BASE+load,base:BASE+base,targets};
 }
 
+// The selected row is passed to the ordinary BX r1 interworking veneer.
+// Derive the bound either from a one-hot aligned mask or from extracting
+// exactly one flag bit then scaling it to a pointer-sized index.
+function inspectFlagDispatch(rom,load){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fits=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    if((load&1)||!fits(load-16,24))return null;
+    const ldr=h(load),addr=(ldr>>>3)&7;
+    if(ldr!==(0x6801|(addr<<3))||(h(load+2)&0xffc7)!==0x1c00||
+        (h(load+4)&0xf800)!==0xf000||(h(load+6)&0xf800)!==0xf800)return null;
+    const branch=load+8+((h(load+4)<<21)>>9)+2*(h(load+6)&2047);
+    if(!fits(branch,2)||h(branch)!==0x4708||overlaps(branch,2,load-16,24))return null;
+    const b=h(load-2),left=(b>>>3)&7,right=(b>>>6)&7;
+    if((b&0xfe07)!==(0x1800|addr)||left===right)return null;
+    const isByte=op=>(op&0xf800)===0x7800;
+    const isLiteral=(p,r)=>(h(p)&0xff00)===(0x4800|(r<<8));
+    let literal=-1,bitStride=0;
+    // LDR literal; MOV tmp,sprite; ADD tmp,#disp; LDRB flags;
+    // MOV mask,#bit; AND mask,flags; ADD address,mask,table.
+    const maskOp=h(load-4),mov=h(load-6),m=(mov>>>8)&7,read=h(load-8),flag=read&7,
+        t=left===m?right:left,disp=h(load-10),copy=h(load-12),temp=(read>>>3)&7;
+    if((mov&0xf800)===0x2000&&m!==flag&&m!==t&&t!==temp&&t!==flag&&
+       (left===m||right===m)&&maskOp===(0x4000|(flag<<3)|m)&&isByte(read)&&
+       (disp&0xff00)===(0x3000|(temp<<8))&&(copy&0xffc7)===(0x1c00|temp)&&
+       isLiteral(load-14,t)){
+        const bit=mov&255;
+        if(bit===4){literal=load-14;bitStride=bit;}
+    }
+    // LDR literal; LDRB flags; LSL high; LSR #31; LSL #2; ADD.
+    const shift=h(load-4),i=shift&7,table=left===i?right:left,bitRead=h(load-10),
+        flagReg=bitRead&7,upper=h(load-8),hi=upper&7,lsr=h(load-6),middle=lsr&7;
+    if(literal<0&&(left===i||right===i)&&isLiteral(load-12,table)&&isByte(bitRead)&&flagReg!==table&&
+        shift===(0x0080|(middle<<3)|i)&&lsr===(0x0fc0|(hi<<3)|middle)&&
+        (upper&0xf800)===0&&((upper>>>3)&7)===flagReg&&((upper>>>6)&31)>=24&&
+        hi!==table&&middle!==table){
+        literal=load-12;bitStride=4;
+    }
+    if(literal<0||bitStride!==4)return null;
+    const pool=((literal+4)&~3)+4*(h(literal)&255);
+    if(!fits(pool,4)||overlaps(pool,4,literal,load+8-literal)||overlaps(pool,4,branch,2))return null;
+    const base=w(pool)-BASE;
+    if((base&3)||!fits(base,8)||overlaps(base,8,branch,2)||
+        overlaps(base,8,literal,load+8-literal)||overlaps(base,8,pool,4))return null;
+    const targets=[];
+    for(let i=0;i<2;i++){
+        const target=w(base+4*i),off=(target&~1)-BASE;
+        if(!(target&1)||!fits(off,4)||overlaps(off,4,base,8)||overlaps(off,4,pool,4)||
+            overlaps(off,4,literal,load+8-literal)||overlaps(off,4,branch,2))return null;
+        const first=h(off);
+        if(first!==0x4770&&(first&0xfe00)!==0xb400&&
+            (first&0xf800)!==0x2000&&(first&0xffc0)!==0x1c00)return null;
+        if(translateThumb(first,BASE+off,h(off+2))===null)return null;
+        targets.push(target);
+    }
+    return {load:BASE+load,base:BASE+base,targets,address:addr};
+}
+
 function emit(dir,plans){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
+        if(p.address!==undefined){
+            lines.push(`    static int flag${i}(Game g,int source){`,
+                `        if(source==${hex(p.base)})return ${hex(p.targets[0])};`,
+                `        if(source==${hex(p.base+4)})return ${hex(p.targets[1])};`,
+                "        return g.rw(source);","    }");
+            continue;
+        }
         lines.push(`    private static final int[] C${i}={${p.targets.map(hex).join(",")}};`,
             `    static int read${i}(Game g,int source,int remaining){`,
             `        int row=C${i}.length-remaining;`,
@@ -60,4 +123,4 @@ function emit(dir,plans){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeThumbCallbacks.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={inspect,emit,MAX_PLANS};
+module.exports={inspect,inspectFlagDispatch,emit,MAX_PLANS};

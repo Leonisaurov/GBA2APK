@@ -10,6 +10,7 @@ node "$root/tools/tests/bios-visual-fixture.js" "$d/fixtures"
 node "$root/tools/tests/irq-bootstrap-fixture.js" "$d/fixtures"
 node "$root/tools/tests/cpuset-bank-audit.js" "$d/fixtures"
 node "$root/tools/tests/thumb-callback-catalog.js" "$d/fixtures"
+node "$root/tools/tests/thumb-flag-dispatch.js" "$d/fixtures"
 node "$root/tools/tests/direct-sound-tables.js" "$d/fixtures"
 node "$root/tools/tests/audio-player-descriptors.js" "$d/fixtures"
 node "$root/tools/tests/audio-sequence-template.js" "$d/fixtures"
@@ -228,4 +229,11 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/Q8SineProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.Q8SineProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="thumb-flag-dispatch-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ThumbFlagDispatchProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.ThumbFlagDispatchProbe "${expected[@]}"
 done

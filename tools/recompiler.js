@@ -615,6 +615,19 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of new Set(thumbCallbackPlans[i].targets))seedTarget(target);
         }
       }
+      if(thumbCallbacks&&(half&0xffc7)===0x6801){
+        if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
+          const plan=thumbCallbacks.inspectFlagDispatch(rom,off);
+          thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);
+          if(plan)thumbCallbackPlans.push(plan);
+        }
+        const i=thumbCallbackSites.get(a);
+        if(i!==undefined&&i>=0){
+          const plan=thumbCallbackPlans[i];
+          c=`R[1]=NativeThumbCallbacks.flag${i}(g,R[${plan.address}]);`;
+          for(const target of new Set(plan.targets))seedTarget(target);
+        }
+      }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
       if(spriteReset&&spriteReset.sites.has(a)){
         for(const p of spriteReset.sites.get(a)){
