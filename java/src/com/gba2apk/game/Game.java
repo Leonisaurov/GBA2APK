@@ -145,7 +145,9 @@ public final class Game {
             if(key==paletteCopyReturn){paletteCopy=null;tilesCopy=null;}
             if(key==printableReturn)printableText=null;
             keysTrace[traceCount++&63]=key;
-            if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+rom.length)
+            // In detached mode the image is intentionally empty; the
+            // generated address span, not the byte array, bounds the trace.
+            if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+Program.ROM_LENGTH)
                 romCoverage.set(key-0x08000000);
             if(blockObserver!=null)blockObserver.accept(key);
             int spent;

@@ -39,7 +39,9 @@ descomprimió, cambió o no coincide, se detiene para no adivinar.
 (START en el cuadro cero, liberado en el uno). La secuencia usa los mismos
 controles táctiles que la vista de Android. `GBA2APK_CAPTURE_DIR` guarda
 cuadros PPM, `GBA2APK_CAPTURE_INTERVAL` fija la frecuencia, y
-`GBA2APK_COVERAGE_FILE` registra las direcciones ejecutadas.
+`GBA2APK_COVERAGE_FILE` registra entradas de bloques ejecutadas también
+sin ROM. El bit inferior de cada entrada indica Thumb; no es una traza
+de todas las instrucciones ni de cada hardware accedido.
 `GBA2APK_WRITE_SAVE` y `GBA2APK_LOAD_SAVE` escriben y leen guardados
 de cartucho entre procesos. `GBA2APK_SNAPSHOT_DIR` y `GBA2APK_RESUME`
 son sólo para iterar en la JVM, no para los juegos Android ni para
