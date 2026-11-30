@@ -28,6 +28,20 @@ def decay(samples, rate):
         raise ValueError(f"envolvente no decae: {before:.1f} → {after:.1f}")
 
 
+def sweep(samples, rate):
+    def pitch_window(begin, end):
+        values = samples[round(rate*begin):round(rate*end)]
+        threshold = (max(values)+min(values))/2
+        edges = [i for i in range(1,len(values)) if values[i-1] <= threshold < values[i]]
+        if len(edges) < 3:
+            raise ValueError("barrido silencioso o demasiado corto")
+        return rate * (len(edges)-1)/(edges[-1]-edges[0])
+    early, late = pitch_window(.009,.031), pitch_window(.126,.155)
+    if late < early*1.2:
+        raise ValueError(f"el barrido no sube: {early:.1f} → {late:.1f}")
+    return early, late
+
+
 def native(core_path, rom_path):
     lib = c.CDLL(str(core_path.resolve()))
     env_type = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
@@ -91,9 +105,19 @@ def native(core_path, rom_path):
 def main():
     d = Path(sys.argv[1])
     core = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-    for i, expectation in enumerate((131072/298, 131072/149, None, 131072/298, 131072/298)):
+    for i, expectation in enumerate((131072/298, 131072/149, None, 131072/298, 131072/298, 131072/298, "sweep")):
         data = (d/f"psg-{i}.pcm").read_bytes()
         samples = tuple(x[0] for x in struct.iter_unpack("<h", data))
+        if expectation == "sweep":
+            early, late = sweep(samples, 32768)
+            if core:
+                ref_early, ref_late = sweep(*native(core, d/f"psg-{i}.gba"))
+                if abs(early-ref_early)>40 or abs(late-ref_late)>65:
+                    raise ValueError("el barrido se apartó de la referencia")
+                print(f"PASS barrido Java {early:.1f} → {late:.1f} Hz / mGBA {ref_early:.1f} → {ref_late:.1f} Hz")
+            else:
+                print(f"PASS barrido Java {early:.1f} → {late:.1f} Hz")
+            continue
         if expectation is None:
             decay(samples, 32768)
             if core:
@@ -101,7 +125,7 @@ def main():
             print("PASS reducción de la envolvente" + (" en Java y mGBA" if core else " en Java"))
             continue
         freq, duty = pitch(samples, 32768)
-        fraction = (0.5, 0.25, 0.0, 0.125, 0.75)[i]
+        fraction = (0.5, 0.25, 0.0, 0.125, 0.75, 0.5)[i]
         if abs(freq-expectation) > 3 or abs(duty-fraction) > 0.035:
             raise ValueError(f"tono Java {freq:.2f} Hz, ciclo {duty:.3f}")
         if core:

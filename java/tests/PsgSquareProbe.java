@@ -9,11 +9,12 @@ public final class PsgSquareProbe {
     public static void main(String[] args)throws Exception{
         if(!Program.NO_CARTRIDGE)throw new AssertionError("se requiere Java sin ROM");
         Game g=new Game(new byte[0]);
+        final int active=0x80|Integer.parseInt(args[1]);
         short[] buf=new short[1024];
         try(OutputStream out=new BufferedOutputStream(Files.newOutputStream(Paths.get(args[0])))){
             for(int i=0;i<14;i++){
                 g.stepFrame(700000);
-                if(g.audioRate()!=32768||(g.rh(IO+0x84)&0x82)!=0x82)
+                if(g.audioRate()!=32768||(g.rh(IO+0x84)&active)!=active)
                     throw new AssertionError("sin audio PSG activo");
                 int n=g.drainAudio(buf);
                 if(n<545||n>550)throw new AssertionError("frecuencia de muestreo "+n);
@@ -33,6 +34,14 @@ public final class PsgSquareProbe {
         if(n==0)throw new AssertionError("reloj de mezcla cambió al apagar");
         for(int i=0;i<n;i++)if(buf[i]!=0)throw new AssertionError("sonido con alimentación apagada");
         checkDirectAndMix();
+        Game sweep=new Game(new byte[0]);
+        sweep.wh(IO+0x84,0x80);sweep.wh(IO+0x62,0xf080);sweep.wh(IO+0x60,0x11);
+        sweep.wh(IO+0x64,0x8000|1700);
+        if((sweep.rh(IO+0x84)&1)!=0)throw new AssertionError("el barrido desbordado quedó activo");
+        sweep.wh(IO+0x60,0x19);sweep.wh(IO+0x64,0x8000|1700);
+        if((sweep.rh(IO+0x84)&1)==0)throw new AssertionError("barrido negativo inactivo");
+        sweep.wh(IO+0x60,0x11);
+        if((sweep.rh(IO+0x84)&1)!=0)throw new AssertionError("cambio de signo del barrido no apagó el canal");
     }
     private static Game pcm(boolean square,boolean fifo){
         Game g=new Game(new byte[0]);

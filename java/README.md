@@ -189,11 +189,11 @@ referencia independiente. `--extended` añade otras tres ROMs del autor
 con pruebas ARM, Thumb y mixtas. La verificación no implica equivalencia de
 tiempos, pruebas en teléfono ni compatibilidad con otras ROMs.
 
-### Audio PSG: segundo canal cuadrado
+### Audio PSG: canales cuadrados
 
 `bash java/check-psg-square.sh [mgba_libretro.so]` prueba tonos sostenidos,
-cuatro ciclos de trabajo, decaimiento, expiración de longitud y apagado. Con
-mGBA compara frecuencia y comportamiento de la envolvente, no fase ni
-amplitud analógica. Direct Sound conserva su reloj de temporizador sin PSG;
-con el canal cuadrado activo las muestras retenidas se mezclan a 32 768 Hz.
-Esta prueba no cubre el primer cuadrado, barrido, ruido o Wave RAM.
+cuatro ciclos de trabajo, decaimiento, expiración de longitud, apagado y
+barrido del primer canal. Con mGBA compara frecuencia, envolvente y cambio de
+tono, no fase ni amplitud analógica. Direct Sound conserva su reloj de
+temporizador sin PSG; en modo combinado las muestras retenidas se mezclan
+a 32 768 Hz. Esta prueba no cubre ruido o Wave RAM.

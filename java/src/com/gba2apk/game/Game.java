@@ -29,9 +29,12 @@ public final class Game {
     private static final int[] SQUARE_DUTY={0x01,0x81,0x87,0x7e};
     private final int[] heldPcm=new int[2];
     private volatile boolean psgStream;
-    private boolean squareOn;
-    private int squareLength,squareVolume,squareEnvelope,squarePhase,squareTicks,
-        psgSampleTicks,psgSamplesToSequencer,psgSequencer;
+    private final boolean[] squareOn=new boolean[2];
+    private final int[] squareLength=new int[2],squareVolume=new int[2],squareEnvelope=new int[2],
+        squarePhase=new int[2],squareTicks=new int[2];
+    private int psgSampleTicks,psgSamplesToSequencer,psgSequencer,sweepShadow,sweepTimer;
+    private boolean sweepEnabled,sweepDecreased;
+    private static final int[] SQUARE_PARAMS={0x62,0x68},SQUARE_FREQ={0x64,0x6c};
     private final PcmClip[] selectedPcm=new PcmClip[2], dmaPcm=new PcmClip[4];
     private final java.util.Map<String,PcmClip> pcmCache=new java.util.HashMap<>();
     private int pcmHead,pcmTail;
@@ -675,16 +678,25 @@ public final class Game {
         if(off==0x84){
             int before=raw16(io,0x84)&0x80;
             if((val&0x80)==0){
-                squareOn=false;squareLength=0;squareVolume=0;squareEnvelope=0;squareTicks=0;squarePhase=0;
-                put16(io,0x68,0);put16(io,0x6c,0);
+                Arrays.fill(squareOn,false);Arrays.fill(squareLength,0);Arrays.fill(squareVolume,0);
+                Arrays.fill(squareEnvelope,0);Arrays.fill(squareTicks,0);Arrays.fill(squarePhase,0);
+                sweepShadow=sweepTimer=0;sweepEnabled=sweepDecreased=false;
+                for(int offPsg:new int[]{0x60,0x62,0x64,0x68,0x6c})put16(io,offPsg,0);
                 if(before!=0)put16(io,0x80,0);
                 psgSamplesToSequencer=psgSequencer=0;
             }
-            put16(io,0x84,(val&0x80)|(squareOn?2:0));
+            put16(io,0x84,(val&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0));
             return;
         }
-        if(off==0x68||off==0x6c){
-            squareWrite(off,val);
+        if(off==0x60){
+            if((io[0x84]&0x80)!=0){
+                if(sweepDecreased&&(val&8)==0){squareOn[0]=false;squareStatus();}
+                put16(io,off,val&127);
+            }
+            return;
+        }
+        if(off==0x62||off==0x64||off==0x68||off==0x6c){
+            squareWrite(off<0x68?0:1,off,val);
             return;
         }
         int old=raw16(io,off);put16(io,off,val);
@@ -819,25 +831,48 @@ public final class Game {
         }
     }
     private void squareStatus(){
-        put16(io,0x84,(raw16(io,0x84)&0x80)|(squareOn?2:0));
+        put16(io,0x84,(raw16(io,0x84)&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0));
     }
-    private void squareWrite(int off,int val){
+    private int nextSweep(int params){
+        int delta=sweepShadow>>(params&7);
+        if((params&8)!=0){sweepDecreased=true;return sweepShadow-delta;}
+        return sweepShadow+delta;
+    }
+    private void resetSweep(int frequency){
+        int params=raw16(io,0x60),pace=params>>>4&7;
+        sweepShadow=frequency;sweepTimer=pace==0?8:pace;
+        sweepEnabled=(params&0x77)!=0;sweepDecreased=false;
+        if((params&7)!=0&&nextSweep(params)>2047)squareOn[0]=false;
+    }
+    private void clockSweep(){
+        if(!sweepEnabled||!squareOn[0]||--sweepTimer>0)return;
+        int params=raw16(io,0x60),pace=params>>>4&7;
+        sweepTimer=pace==0?8:pace;
+        if(pace==0||(params&7)==0)return;
+        int next=nextSweep(params);
+        if(next>2047){squareOn[0]=false;squareStatus();return;}
+        sweepShadow=next;
+        put16(io,0x64,(raw16(io,0x64)&0x4000)|next);
+        if(nextSweep(params)>2047){squareOn[0]=false;squareStatus();}
+    }
+    private void squareWrite(int ch,int off,int val){
         if((raw16(io,0x84)&0x80)==0)return;
-        if(off==0x68){
-            put16(io,0x68,val);
-            squareLength=64-(val&63);
-            if((val&0xf800)==0){squareOn=false;squareStatus();}
+        if(off==SQUARE_PARAMS[ch]){
+            put16(io,off,val);
+            squareLength[ch]=64-(val&63);
+            if((val&0xf800)==0){squareOn[ch]=false;squareStatus();}
             return;
         }
-        put16(io,0x6c,val&0x47ff);
+        put16(io,off,val&0x47ff);
         if((val&0x8000)==0)return;
-        int params=raw16(io,0x68);
-        if(squareLength==0)squareLength=64;
-        squareOn=(params&0xf800)!=0;
-        squareVolume=(params>>>12)&15;
-        squareEnvelope=(params>>>8)&7;
-        squareTicks=squarePhase=0;
-        if(squareOn&&!psgStream){
+        int params=raw16(io,SQUARE_PARAMS[ch]);
+        if(squareLength[ch]==0)squareLength[ch]=64;
+        squareOn[ch]=(params&0xf800)!=0;
+        squareVolume[ch]=(params>>>12)&15;
+        squareEnvelope[ch]=(params>>>8)&7;
+        squareTicks[ch]=squarePhase[ch]=0;
+        if(ch==0)resetSweep(val&2047);
+        if(squareOn[ch]&&!psgStream){
             synchronized(audio){pcmHead=pcmTail=0;psgStream=true;}
             psgSampleTicks=psgSamplesToSequencer=psgSequencer=0;
         }
@@ -848,14 +883,17 @@ public final class Game {
             audio[pcmHead++&(audio.length-1)]=Math.max(-32768,Math.min(32767,mix));}
     }
     private void clockSquareSequencer(){
-        if((psgSequencer&1)==0&&squareOn&&(raw16(io,0x6c)&0x4000)!=0&&squareLength>0){
-            if(--squareLength==0){squareOn=false;squareStatus();}
+        for(int ch=0;ch<2;ch++){
+            if((psgSequencer&1)==0&&squareOn[ch]&&(raw16(io,SQUARE_FREQ[ch])&0x4000)!=0&&squareLength[ch]>0){
+                if(--squareLength[ch]==0){squareOn[ch]=false;squareStatus();}
+            }
+            if(psgSequencer==7&&squareOn[ch]&&squareEnvelope[ch]>0&&--squareEnvelope[ch]==0){
+                int params=raw16(io,SQUARE_PARAMS[ch]),next=squareVolume[ch]+((params&0x800)!=0?1:-1);
+                squareEnvelope[ch]=params>>>8&7;
+                if(next>=0&&next<=15)squareVolume[ch]=next;
+            }
         }
-        if(psgSequencer==7&&squareOn&&squareEnvelope>0&&--squareEnvelope==0){
-            int params=raw16(io,0x68),next=squareVolume+((params&0x800)!=0?1:-1);
-            squareEnvelope=params>>>8&7;
-            if(next>=0&&next<=15)squareVolume=next;
-        }
+        if(psgSequencer==2||psgSequencer==6)clockSweep();
         psgSequencer=(psgSequencer+1)&7;
     }
     private void advanceSquare(int n){
@@ -863,22 +901,23 @@ public final class Game {
         while(n>0){
             int slice=Math.min(n,512-psgSampleTicks);
             n-=slice;psgSampleTicks+=slice;
-            if(squareOn){
-                int ticks=16*(2048-(raw16(io,0x6c)&2047));
-                squareTicks+=slice;
-                squarePhase=(squarePhase+squareTicks/ticks)&7;
-                squareTicks%=ticks;
+            for(int ch=0;ch<2;ch++)if(squareOn[ch]){
+                int ticks=16*(2048-(raw16(io,SQUARE_FREQ[ch])&2047));
+                squareTicks[ch]+=slice;
+                squarePhase[ch]=(squarePhase[ch]+squareTicks[ch]/ticks)&7;
+                squareTicks[ch]%=ticks;
             }
             if(psgSampleTicks!=512)continue;
             psgSampleTicks=0;
             if(++psgSamplesToSequencer==64){psgSamplesToSequencer=0;clockSquareSequencer();}
             int lr=raw16(io,0x80),ctrl=raw16(io,0x82),mix=0;
-            for(int i=0;i<2;i++)if((ctrl&(0x300<<(4*i)))!=0)mix+=heldPcm[i]*128;
-            if(squareOn){
-                int right=(lr&0x200)!=0?(lr&7)+1:0,left=(lr&0x2000)!=0?((lr>>>4)&7)+1:0;
-                int duty=raw16(io,0x68)>>>6&3,ratio=ctrl&3;
-                int amplitude=squareVolume*(right+left)*(ratio==3?0:1<<ratio)*8;
-                mix+=((SQUARE_DUTY[duty]>>>squarePhase)&1)!=0?amplitude:-amplitude;
+            for(int ch=0;ch<2;ch++){
+                if((ctrl&(0x300<<(4*ch)))!=0)mix+=heldPcm[ch]*128;
+                if(!squareOn[ch])continue;
+                int right=(lr&(0x100<<ch))!=0?(lr&7)+1:0,left=(lr&(0x1000<<ch))!=0?((lr>>>4)&7)+1:0;
+                int duty=raw16(io,SQUARE_PARAMS[ch])>>>6&3,ratio=ctrl&3;
+                int amplitude=squareVolume[ch]*(right+left)*(ratio==3?0:1<<ratio)*8;
+                mix+=((SQUARE_DUTY[duty]>>>squarePhase[ch])&1)!=0?amplitude:-amplitude;
             }
             enqueueAudio(mix);
         }
