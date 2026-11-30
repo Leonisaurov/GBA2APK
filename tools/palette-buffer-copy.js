@@ -3,7 +3,7 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
 const ROM=0x08000000,HEADER=0xc0,EWRAM=0x02000000,END=0x02040000;
 const hex=n=>"0x"+n.toString(16);
 const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
-function prepare(rom){
+function prepare(rom,provedSpritePalettes=[]){
     const plans=[],sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const bounds=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const wrappers=new Map(),origins=new Map();
@@ -57,6 +57,21 @@ function prepare(rom){
         if(contract.rows.has(key))continue;
         contract.rows.set(key,{source:src.value,bytes,colors});
         if(++entries>128)return {plans:[],sites:new Map()};
+    }
+    for(const row of provedSpritePalettes){
+        const contract=origins.get(row.helper-ROM),from=row.source-ROM,bytes=row.bytes;
+        if(!contract||bytes!==32||(from&1)||!bounds(from,bytes))continue;
+        const key=row.source+":"+bytes;
+        if(contract.rows.has(key))continue;
+        const rgb=k=>((k&31)<<3)|((k&31)>>>2),colors=[];
+        for(let d=0;d<bytes;d+=2){
+            const v=h(from+d);
+            if(v&0x8000)break;
+            colors.push((rgb(v)<<16)|(rgb(v>>>5)<<8)|rgb(v>>>10));
+        }
+        if(colors.length!==16)continue;
+        contract.rows.set(key,{source:row.source,bytes,colors});
+        if(++entries>256)return {plans:[],sites:new Map()};
     }
     for(const c of origins.values())if(c.rows.size){
         if(!wrappers.has(c.swi))wrappers.set(c.swi,[]);

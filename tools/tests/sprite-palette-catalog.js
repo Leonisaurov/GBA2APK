@@ -1,0 +1,46 @@
+"use strict";
+const fs=require("node:fs"),assert=require("node:assert/strict"),catalog=require("../sprite-palette-catalog"),
+    buffers=require("../palette-buffer-copy");
+const dir=process.argv[2],ROM=0x08000000;
+for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
+    [0,0x340,0x960,0,0xa00,0xb00,0xb80,0xc80],[1,0x410,0x980,0xa00,0xb00,0xc00,0xc80,0xd80]]){
+    const b=Buffer.alloc(0xf00);fs.readFileSync(`${dir}/palette-buffer-${id}.gba`).copy(b);
+    const w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const ops=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const bl=(p,to)=>{const x=to-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
+    const lit=(p,r,at,v)=>{h(p,0x4800|(r<<8)|((at-((p+4)&~3))/4));w(at,v);};
+    const ram=0x03004c00+id*0x400,a=0x02008400+id*0x1800,count=id?2:1;
+    w(0x208,ROM+entry+1);lit(entry,0,entry+0x30,ROM+book);bl(entry+2,batch||loader);
+    h(entry+6,0x2770);h(entry+8,0xe7fe);
+    if(batch){
+        ops(batch,[0xb530,0x1c05,0x2400,0xe002,0x1c60,0x0600,0x0e04,0x00e0,0x1941,0x6808,0x2800,
+            0xd006,0x1c08,0,0,0x0600,0x0e00,0x28ff,0xd1f0,0xbc30,0xbc01,0x4700]);
+        bl(batch+26,loader);
+    }
+    ops(loader,[0xb530,0x1c05,0x88a8,0,0,0x0600,0x0e04,0x2cff,0xd001,0x1c20,0xe017,0,0,0,
+        0x0600,0x0e04,0x2cff,0xd00f,0,0x0060,0x1840,0x88a9,0x8001,0x6828,0x0121,0,0,0x1c20,0xe005]);
+    bl(loader+6,finder);bl(loader+24,finder);bl(loader+50,leaf);
+    lit(loader+22,0,loader+0x3c,65535);lit(loader+36,1,loader+0x40,ram);
+    ops(loader+68,[0x20ff,0xbc30,0xbc02,0x4708]);
+    ops(leaf,[0xb500,0x0409,0x2280,0x0452,0x1889,0x0c09,0x2220,0,0,0xbc01,0x4700]);bl(leaf+14,helper);
+    ops(finder,[0,0x4288,0xd104,0,0x7808,0x1c42,0x700a,0x4770,0x20ff,0x4770]);
+    lit(finder,1,finder+0x28,65535);lit(finder+6,1,finder+0x2c,ram+0x40);
+    const expected=[];
+    for(let i=0;i<count;i++){
+        const palette=book+0x30+i*0x20,tag=11+id*10+i;
+        const colors=Array.from({length:16},(_,k)=>(k*0x941+id*137+0x13+i*99)&0x7fff);
+        w(book+8*i,ROM+palette);h(book+8*i+4,tag);colors.forEach((q,k)=>h(palette+k*2,q));
+        expected.push(tag,...colors);
+    }
+    const p=catalog.prepare(b);
+    assert.equal(p.plans.length,1);assert.equal(p.sources.length,count);
+    assert.equal(buffers.prepare(b,p.sources).plans[0][0].rows.size,count+1);
+    for(const m of [
+        x=>x.writeUInt16LE(65535,book+4),x=>x.writeUInt32LE(ROM+book+0x31,book),
+        x=>x.writeUInt16LE(0x8001,book+0x30),x=>x.writeUInt16LE(0x88aa,loader+42),
+        x=>x.writeUInt16LE(0x2230,leaf+12),x=>x.writeUInt16LE(0x3c11,loader+68)
+    ]){const bad=Buffer.from(b);m(bad);assert.equal(catalog.prepare(bad).sources.length,0);}
+    fs.writeFileSync(`${dir}/sprite-palettes-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/sprite-palettes-${id}.expect`,[ram,a,ROM+book,...expected].join(" ")+"\n");
+}
+console.log("PASS two tagged RGB15 descriptor paths and 12 rejecting mutations");

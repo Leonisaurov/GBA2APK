@@ -202,8 +202,10 @@ const oamModule=noCartridge?require("./oam-template"):null;
 const oamTemplate=oamModule?oamModule.prepare(rom):null;
 const spriteResetModule=oamTemplate&&oamTemplate.plans.length?require("./sprite-reset-template"):null;
 const spriteReset=spriteResetModule?spriteResetModule.prepare(rom,oamTemplate.plans):null;
+const spritePaletteModule=noCartridge?require("./sprite-palette-catalog"):null;
+const spritePalette=spritePaletteModule?spritePaletteModule.prepare(rom):null;
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
-const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom):null;
+const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom,spritePalette?spritePalette.sources:[]):null;
 const stackFlashLoopsModule=noCartridge?require("./stack-flash-loops"):null;
 const stackFlashLoops=stackFlashLoopsModule?stackFlashLoopsModule.prepare(rom):null;
 const flashCatalogModule=noCartridge?require("./flash-catalog"):null;
@@ -619,6 +621,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
+      if(spritePalette&&spritePalette.sites.has(a))c=spritePalette.sites.get(a);
       if(windowLayout&&windowLayout.sites.has(a))c=windowLayout.sites.get(a);
       if(bgLayer&&bgLayer.sites.has(a))c=bgLayer.sites.get(a);
       if(saveSections&&saveSections.sites.has(a))c=saveSections.sites.get(a);
@@ -1220,6 +1223,7 @@ if (javaDir) {
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
+  if(spritePalette&&spritePalette.plans.length)spritePaletteModule.emit(javaDir,spritePalette.plans);
   if(paletteBuffer&&paletteBuffer.plans.length)paletteBufferModule.emit(javaDir,paletteBuffer.plans);
   if(flashCatalog&&flashCatalog.plans.length)flashCatalogModule.emit(javaDir,flashCatalog.plans);
   if(thumbLoopBank&&thumbLoopBank.plans.length)thumbLoopBankModule.emit(javaDir,thumbLoopBank.plans);
