@@ -2,6 +2,24 @@
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),ov=(a,n,b,m)=>a<b+m&&b<a+n;
+// The template must reach the constructor in r0. Walk back only within
+// ordinary Thumb code that cannot overwrite r0 or transfer control.
+function preservesArgument(op){
+    const fmt=op&0xf800,d=op&7,rd=(op>>>8)&7;
+    if(fmt<=0x1800)return d!==0;
+    if(fmt===0x2800)return true;
+    if(fmt===0x2000||fmt===0x3000||fmt===0x3800||fmt===0x4800||fmt===0xa000||fmt===0xa800)
+        return rd!==0;
+    if((op&0xfc00)===0x4000)return d!==0||[8,10,11].includes((op>>>6)&15);
+    if((op&0xfc00)===0x4400){
+        const k=(op>>>8)&3,dest=d|((op>>>4)&8);
+        return k===1||k<3&&dest!==0&&dest!==15;
+    }
+    if((op&0xf000)===0x5000)return ((op>>>9)&7)<3||d!==0;
+    if((op&0xe000)===0x6000||(op&0xf000)===0x8000)return !(op&0x800)||d!==0;
+    if((op&0xf000)===0x9000)return !(op&0x800)||rd!==0;
+    return false;
+}
 function prepare(rom){
     const eng=new Map(),entry=new Map(),plans=[],sites=new Map(),seeds=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
@@ -38,17 +56,16 @@ function prepare(rom){
     for(const p of find(rom,0xf800,0xf000,HEADER+8,rom.length-3)){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const e=entry.get(call(p));if(!e)continue;
-        let ref=null;
-        for(let q=p-2;q>=p-12&&q>=HEADER;q-=2){
+        let ref=null,definition=-1;
+        for(let q=p-2;q>=p-42&&q>=HEADER;q-=2){
             const x=h(q);
-            if((x&0xff00)===0x4800){ref=lit(q);break;}
-            if((x&0xf800)===0x2000&&((x>>>8)&7)>0&&((x>>>8)&7)<4)continue;
-            if((x&0xffc0)===0x1c00&&(x&7)>0&&(x&7)<4)continue;
+            if((x&0xff00)===0x4800){ref=lit(q);definition=q;break;}
+            if(preservesArgument(x))continue;
             break;
         }
         if(!ref||ref.value&3||e.rows.has(ref.value))continue;
         const at=ref.value-ROM;
-        if(!good(at,24)||ov(at,24,e.fn,0x150)||ov(at,24,p-12,16)||ov(at,24,ref.a,4))continue;
+        if(!good(at,24)||ov(at,24,e.fn,0x150)||ov(at,24,definition,p+4-definition)||ov(at,24,ref.a,4))continue;
         const oam=w(at+4),anims=w(at+8),images=w(at+12),affines=w(at+16),callback=w(at+20),ptr=oam-ROM;
         function indirect(a){
             return !(a&3)&&good(a-ROM,4)&&!(w(a-ROM)&3)&&good(w(a-ROM)-ROM,4)&&!ov(w(a-ROM)-ROM,4,at,24);

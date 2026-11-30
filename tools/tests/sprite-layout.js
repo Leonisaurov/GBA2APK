@@ -10,7 +10,10 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     const dest=0x02003000+id*0x4000,pool=builder+0x18c,cb=tpl+0x70,anim=tpl+0x30,affine=tpl+0x38,oam=tpl+0x20;
     w(0,0xea00007e);b[0xb2]=0x96;
     w(0x200,0xe59f7000);w(0x204,0xe12fff17);w(0x208,ROM+entry+1);
-    lit(entry,0,entry+0x30,ROM+tpl);seq(entry+2,[0x2128+id,0x2214+id,0x2300,0,0,0x2776,0xe7fe]);bl(entry+8,f);
+    const normalization=id?[0x0409,0x1409,0x0052,0x0852]:[];
+    lit(entry,0,entry+0x30,ROM+tpl);
+    seq(entry+2,[0x2128+id,0x2214+id,0x2300,...normalization,0,0,0x2776,0xe7fe]);
+    bl(entry+8+2*normalization.length,f);
     seq(f,[0xb5f0,0xb081,0x1c07,0x061b,0x0e1c,0x2300,0,0x4684,0x040d,0x0416,0x0118,0x18c0,
         0x0080,0x4460,0x303e,0x7800,0x07c0,0x2800,0xd10c,0x9400,0x1c18,0x1c39,0x142a,0x1433,0,0,
         0xb001,0xbcf0,0xbc02,0x4708]);
@@ -42,7 +45,11 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         x=>x.writeUInt32LE(ROM+tpl,anim),x=>x.writeUInt16LE(0x4700,cb),
         x=>x.writeUInt16LE(0xc000,oam),x=>x.writeUInt32LE(0x0203ffc0,f+0x70)
     ]){const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad).plans.length,0);}
+    if(id)for(const op of [0x2000,0xd000,0x4687,0x6810]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(op,entry+10);
+        assert.equal(api.prepare(bad).plans.length,0);
+    }
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id].join(" ")+"\n");
 }
-console.log("PASS two typed sprite layouts, OAM bounds, callbacks and 16 mutations");
+console.log("PASS two typed sprite layouts, OAM bounds, callbacks, independent argument work and 20 mutations");
