@@ -230,6 +230,18 @@ function registeredCallbacks(rom){
         if((t&1)&&ok(off,4)&&(h(off)&0xff00)===0xb500)targets.add(t);
         if(targets.size>256)return new Set();
     }
+    for(const p of find(rom,0xffff,0x6001,HEADER+78,rom.length-6)){
+        // Variant that keeps the same array base in r12 while filling sprite
+        // coordinates. The unchanged row index is used for the final callback.
+        if(!ok(call(p-78),2)||!shape(p-74,[0x0600,0x0e01,0x2940,0xd029])||
+            !arenas.has(lit(p-66,0))||
+            !shape(p-64,[0x4684,0x0108,0x1840,0x0086,0x4661,0x1872])||
+            !shape(p-16,[0x8710,0x4669,0x8b09,0x8751,0x4660,0x301c,0x1830])||
+            !shape(p+2,[0x2001,0xe006]))continue;
+        const t=lit(p-2,1),off=t-ROM-1;
+        if((t&1)&&ok(off,4)&&(h(off)&0xff00)===0xb500)targets.add(t);
+        if(targets.size>256)return new Set();
+    }
     return targets;
 }
 module.exports={prepare,emit,registeredCallbacks};
