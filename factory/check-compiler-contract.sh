@@ -254,3 +254,7 @@ for id in 0 1; do
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/Mp2kVoiceProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.Mp2kVoiceProbe "${expected[@]}"
 done
+node "$root/tools/tests/mp2k-mixer.js" "$d/pcm-wave"
+"${j}javac" --release 8 -d "$d/mp2k-mixer" "$d/pcm-wave/"*.java \
+  "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/Mp2kMixerProbe.java"
+"${j}java" -cp "$d/mp2k-mixer" com.gba2apk.game.Mp2kMixerProbe

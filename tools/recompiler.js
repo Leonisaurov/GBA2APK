@@ -1215,6 +1215,7 @@ if (javaDir) {
       throw new Error("Faltan bloques comprobados del puente CRT en la compilación");
   }
   const installedBanks=cpuSetPlans.concat(dmaArm?dmaArm.plans:[],thumbLoopBank?thumbLoopBank.plans:[]);
+  const mp2kMixer=mp2k?mp2kModule.mixer(rom,cpuSetPlans,mp2k.banks):null;
   for(const bank of installedBanks)for(const ins of bank.instructions){
     const address=bank.dest+ins.offset,key=address|Number(ins.thumb),off=bank.source-ROM_BASE+ins.offset;
     if(visited.has(key))throw Error("Bancos IWRAM solapados");
@@ -1223,6 +1224,14 @@ if (javaDir) {
     const flow=ins.thumb?thumbFlow(word,next):armFlow(word,address);
     let emitted=ins.thumb?translateThumb(word,address,next):translateARM(word,address);
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
+    if(mp2kMixer&&mp2kMixer.has(address)){
+      const native=mp2kMixer.get(address);
+      if(native.code!==undefined)emitted=native.code;
+      else{
+        if(!emitted.includes("gba_rb("))throw Error("Lectura PCM incompatible");
+        emitted=emitted.replace("gba_rb(",`NativeMp2kTrack.pcmByte${native.sample}(g,`);
+      }
+    }
     const lines=[`g.requireStartupCode(${address},${ins.width});`,
         `/* 0x${address.toString(16)}: instrucción trasladada */`];
     if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);
@@ -1262,7 +1271,7 @@ if (javaDir) {
   if(cpuSetPlans.length)cpuSetBank.emit(javaDir,cpuSetPlans);
   if(audioSequences&&audioSequences.plans.length)audioSequencesModule.emit(javaDir,audioSequences.plans);
   if(songCatalog&&songCatalog.plans.length)songCatalogModule.emit(javaDir,songCatalog.plans);
-  if(mp2k&&mp2k.sites.size)mp2kModule.emit(javaDir,mp2k.banks);
+  if(mp2k&&mp2k.sites.size)mp2kModule.emit(javaDir,mp2k.banks,rom,mp2kMixer);
   if(audioPlayers&&audioPlayers.plans.length)audioPlayersModule.emit(javaDir,audioPlayers.plans);
   if(directSound&&directSound.plans.length)directSoundModule.emit(javaDir,directSound.plans);
   if(thumbCallbackPlans.length)thumbCallbacks.emit(javaDir,thumbCallbackPlans);

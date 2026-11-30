@@ -1,0 +1,38 @@
+"use strict";
+const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../mp2k-driver-lowering"),ROM=0x08000000;
+const out=process.argv[2],image=Buffer.alloc(0x3000),source=0x300,dest=0x03004000,wave=0x1000,count=2137;
+const instructions=[],thumb=(pos,ops)=>ops.forEach((x,i)=>{
+    const offset=pos+2*i;image.writeUInt16LE(x,source+offset);instructions.push({offset,thumb:true});
+});
+const arm=(pos,ops)=>ops.forEach((x,i)=>{
+    const offset=pos+4*i;image.writeUInt32LE(x,source+offset);instructions.push({offset,thumb:false});
+});
+thumb(12,[0x1c18,0x3010,0x69a1,0x1840,0x62a0,0x68d8,0x1a40,0x61a0,0x2500,0x7265,0x61e5,0x78da,0x20c0,0x4210]);
+thumb(48,[0x4030,0x9004,0xd007,0x1c18,0x3010,0x6899,0x1840,0x9003,0x68d8,0x1a40,0x9004,0x9d02,0x69a2,0x6aa3,0xa000,0x4700]);
+arm(80,[0xe58d8000,0xe0d300d1,0xe1d300d0,0xe1f310d1,0x11b300de,0xe1d410d0]);
+for(let i=0;i<count;i++)image[wave+16+i]=(i*i*7+i*29-119)&255;
+const s={format:0,flags:0x4000,frequency:0x235000,start:34,size:count},
+    banks=new Map([[0,{bytes:new Map([[ROM+0x2411,{role:1,value:0xbb}]]),
+        voices:{rows:new Map(),samples:new Map([[ROM+wave,s]]),splits:new Map()}}]]),
+    bank={source:ROM+source,dest,bytes:108,instructions},proof=api.mixer(image,[bank],banks);
+assert.equal(proof.size,8);
+assert.deepEqual(proof.get(dest+84),{sample:0});
+assert.equal(proof.has(dest+100),false);
+assert.match(proof.get(dest+22).code,/waveHeader0.*12/);
+assert.match(proof.get(dest+58).code,/waveHeader0.*8/);
+for(const edit of [
+    x=>x.writeUInt16LE(0x6898,source+22),x=>x.writeUInt16LE(0x4680,source+78),
+    x=>x.writeUInt32LE(0xe5858000,source+80),x=>x.writeUInt32LE(0xe1d410d0,source+84)
+]){const x=Buffer.from(image);edit(x);assert.equal(api.mixer(x,[bank],banks).size,0);}
+assert.equal(api.mixer(image,[{...bank,instructions:instructions.filter(i=>i.offset!==80)}],banks).size,0);
+assert.equal(api.mixer(image,[],banks).size,0);
+fs.mkdirSync(out,{recursive:true});api.emit(out,banks,image,proof);
+fs.writeFileSync(out+"/Program.java",`package com.gba2apk.game;
+final class Program {
+  static final boolean NO_CARTRIDGE=true;
+  static final int ENTRY=0x08000200, ROM_LENGTH=0x3000, SAVE_KIND=0;
+  static final String ROM_SHA256="";
+  static int run(Game g,int key){throw new AssertionError("this probe does not execute a cartridge");}
+}
+`);
+console.log("PASS relocated MP2K PCM mixer scope, wave descriptors and six rejecting mutations");

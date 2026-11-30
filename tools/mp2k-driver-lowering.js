@@ -172,7 +172,36 @@ function prepare(rom,songs){
     }
     return result;
 }
-function emit(dir,banks){
+// Attach sample loads only to the independently proved mixed-mode mixer bank.
+// The decoder keeps ARM's original condition/address/writeback at every site.
+function mixer(rom,installed,banks){
+    const out=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),songBanks=[...banks].filter(([,p])=>p.voices.samples.size);
+    if(songBanks.length!==1)return out;
+    const [id]=songBanks[0];
+    for(const bank of installed){
+        const start=bank.source-ROM,indices=new Map(bank.instructions.map(i=>[i.offset,i]));
+        const sig=[0x1c18,0x3010,0x69a1,0x1840,0x62a0,0x68d8,0x1a40,0x61a0,0x2500,0x7265,0x61e5,0x78da,0x20c0,0x4210],
+            tail=[0x4030,0x9004,0xd007,0x1c18,0x3010,0x6899,0x1840,0x9003,0x68d8,0x1a40,0x9004,0x9d02,
+                0x69a2,0x6aa3,0xa000,0x4700];
+        const form=(pos,ops)=>ops.every((op,j)=>indices.get(pos+2*j)?.thumb&&h(start+pos+2*j)===op);
+        const first=bank.instructions.find(i=>i.thumb&&i.offset+28<=bank.bytes&&form(i.offset,sig)),
+            second=bank.instructions.find(i=>i.thumb&&i.offset+32<=bank.bytes&&form(i.offset,tail));
+        if(!first||!second||first.offset>=second.offset||second.offset-first.offset>0x140)continue;
+        const arm=second.offset+32;
+        if((arm&3)||!indices.has(arm)||indices.get(arm).thumb||w(start+arm)!==0xe58d8000)continue;
+        const loads=new Set([0xe0d300d1,0xe1d300d0,0xe1f310d1,0x11b300de,0xe17300d1,0xe15310d1,0xe13300de]);
+        const sampleOps=bank.instructions.filter(i=>!i.thumb&&i.offset>=arm&&loads.has(w(start+i.offset)));
+        if(sampleOps.length<4)continue;
+        const put=(i,f)=>out.set(bank.dest+i,f);
+        put(first.offset+10,{code:`R[0]=NativeMp2kTrack.waveHeader${id}(g,R[3],12);`});
+        put(first.offset+22,{code:`R[2]=NativeMp2kTrack.waveFlags${id}(g,R[3]);`});
+        put(second.offset+10,{code:`R[1]=NativeMp2kTrack.waveHeader${id}(g,R[3],8);`});
+        put(second.offset+16,{code:`R[0]=NativeMp2kTrack.waveHeader${id}(g,R[3],12);`});
+        for(const site of sampleOps)put(site.offset,{sample:id});
+    }
+    return out;
+}
+function emit(dir,banks,rom,mixerSites){
     const lines=["package com.gba2apk.game;","final class NativeMp2kTrack {",
         `    private static final int[] CLOCK_TAIL={${CLOCK.slice(25).join(",")}};`,
         "    static int clock(Game g,int p,int codeBase){int d=p-codeBase;",
@@ -229,6 +258,50 @@ function emit(dir,banks){
             }
             lines.push("        }return g.rb(p);","    }");
         }
+        if(mixerSites&&mixerSites.size&&voices.samples.size){
+            const samples=[...voices.samples].sort((a,b)=>a[0]-b[0]);
+            lines.push(`    static int waveHeader${id}(Game g,int p,int field){switch(p){`);
+            for(const [a,v] of samples)lines.push(`        case ${hex(a)}:return field==8?${v.start}:field==12?${v.size}:g.rw(p+field);`);
+            lines.push("        default:return g.rw(p+field);}","    }",
+                `    static int waveFlags${id}(Game g,int p){switch(p){`);
+            for(const [a,v] of samples)lines.push(`        case ${hex(a)}:return ${v.flags>>>8};`);
+            lines.push("        default:return g.rb(p+3);}","    }");
+            // Delta blocks are independently seeded to support arbitrary sample
+            // access for pitch interpolation without decoding unrelated voices.
+            lines.push(`    private static final int[] WAVE_START${id}={${samples.map(([a])=>hex(a+16)).join(",")}};`,
+                `    private static final int[] WAVE_SIZE${id}={${samples.map(([,v])=>v.size).join(",")}};`,
+                `    private static final java.util.concurrent.atomic.AtomicReferenceArray<byte[]> WAVE${id}=`,
+                `        new java.util.concurrent.atomic.AtomicReferenceArray<byte[]>(WAVE_START${id}.length);`,
+                `    static int pcmByte${id}(Game g,int p){int i=java.util.Arrays.binarySearch(WAVE_START${id},p);`,
+                "        if(i<0)i=-i-2;",
+                `        if(i<0||p-WAVE_START${id}[i]>=WAVE_SIZE${id}[i])return g.rb(p);`,
+                `        byte[] data=WAVE${id}.get(i);if(data==null){`,
+                `            data=new byte[WAVE_SIZE${id}[i]];int value=0;`,
+                "            for(int q=0;q<data.length;q+=2048){",
+                `                String block=waveSelect${id}(i,q);int end=Math.min(2048,data.length-q);`,
+                "                for(int j=0;j<end;j++){if((j&31)==0)value=0;value+=pair(block,2*j);data[q+j]=(byte)value;}",
+                "            }",
+                `            WAVE${id}.compareAndSet(i,null,data);`,
+                "        }",
+                `        return data[p-WAVE_START${id}[i]]&255;}`,
+                `    private static String waveSelect${id}(int i,int q){switch(i){`);
+            for(const [j] of samples.entries())lines.push(`        case ${j}:return wave${id}_${j}(q);`);
+            lines.push('        default:throw new AssertionError("invalid PCM bank");}',"    }");
+            for(const [j,[a,v]] of samples.entries()){
+                const split=[];
+                for(let p=0;p<v.size;p+=2048){
+                    let scan="";
+                    for(let k=p;k<Math.min(v.size,p+2048);k++){
+                        const x=rom.readUInt8(a-ROM+16+k),prev=k%32===0?0:rom.readUInt8(a-ROM+15+k);
+                        scan+=pair((x-prev)&255);
+                    }
+                    split.push(scan);
+                }
+                lines.push(`    private static String wave${id}_${j}(int n){switch(n>>>11){`);
+                for(const [x,s] of split.entries())lines.push(`        case ${x}:return "${s}";`);
+                lines.push('        default:throw new AssertionError("invalid PCM index");}',"    }");
+            }
+        }
         const voice=[...voices.rows].sort((a,b)=>a[0]-b[0]),voicePages=[];
         for(let j=0;j<voice.length;j+=64)voicePages.push(voice.slice(j,j+64));
         if(voicePages.length){
@@ -264,4 +337,4 @@ function emit(dir,banks){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeMp2kTrack.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit};
+module.exports={prepare,mixer,emit};
