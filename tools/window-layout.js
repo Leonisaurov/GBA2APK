@@ -116,7 +116,51 @@ function prepareDecorations(rom){
     return {sites,plans};
 }
 
-function emit(dir,plans,decorations=[]){
+// A menu renderer copies a six-word configuration before updating its
+// independently allocated backing slots. Bind both LDM arms and never
+// materialize bytes from the option arrays merely because they are pointed at.
+function prepareTemplates(rom){
+    const sites=new Map(),targets=new Map(),plans=[],bases=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const good=(p,n)=>p>=HEADER&&p+n<=rom.length,shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((v,i)=>
+        (h(p+2*i)&(v===0x4a00?0xff00:0xffff))===v);
+    if(!good(HEADER,48))return {sites,targets,plans};
+    for(const p of find(rom,0xf000,0xc000,HEADER+12,rom.length-36)){
+        const op=h(p);
+        if(op!==0xc8a4&&op!==0xc8c4)continue;
+        const first=op===0xc8a4,ref=p-6;
+        if(first?!shape(p-12,[0x0048,0x1840,0x00c0,0x4a00,0x6921,0x1880,0xc8a4,0xc1a4,0xc8a8,0xc1a8,0x6920,0x4682,0x6967,0x7861,0x428e]):
+                 !shape(p-12,[0x006b,0x1958,0x00c0,0x4a00,0x1841,0x1880,0xc8c4,0xc1c4,0xc8c4,0xc1c4,0x2600,0x7862,0x6920,0x4682,0x4698,0x6967]))continue;
+        const pool=((ref+4)&~3)+4*(h(ref)&255);
+        if(!good(pool,4)||overlaps(pool,4,p-12,32))continue;
+        const address=w(pool),base=address-ROM;
+        if((base&3)||!good(base,48))continue;
+        if(!bases.has(address)){
+            const rows=[];
+            for(let n=0;n<24;n++){
+                const q=base+24*n;
+                if(!good(q,24)||overlaps(q,24,p-12,32)||overlaps(q,24,pool,4))break;
+                const [mask,style,zero,option,names,cb]=Array.from({length:6},(_,j)=>w(q+4*j));
+                if(mask!==65535||zero!==0||(style&3)||(option&3)||(names&3)||
+                    !good(style-ROM,8)||!good(option-ROM,8)||!good(names-ROM,8)||!(cb&1)||!good(cb-ROM-1,6))break;
+                const bank=w(option-ROM),label=w(names-ROM),cal=h(cb-ROM-1);
+                if((bank<0x02000000||bank>=0x02040000)&&!good(bank-ROM,8)||
+                    (label&1)||!good(label-ROM,4)||![(cal&0xf800)===0x4800,(cal&0xff00)===0xb500,cal===0x4770].some(Boolean))break;
+                rows.push({source:ROM+q,mask,style,option,names,cb});
+            }
+            if(rows.length<2||plans.length>=16)continue;
+            bases.set(address,plans.push(rows)-1);
+        }
+        const id=bases.get(address),rows=plans[id];
+        for(const [delta,regs] of [[0,first?[2,5,7]:[2,6,7]],[4,first?[3,5,7]:[2,6,7]]]){
+            sites.set(ROM+p+delta,regs.map((r,j)=>
+                `R[${r}]=NativeWindowLayout.template${id}(g,(R[0]+${4*j})&~3,${delta===0?j:j+3});`).join(" ")+" R[0]+=12;");
+        }
+        targets.set(ROM+p+4,rows.map(r=>r.cb));
+    }
+    return {sites,targets,plans};
+}
+
+function emit(dir,plans,decorations=[],templates=[]){
     const lines=["package com.gba2apk.game;","final class NativeWindowLayout {"];
     for(const [i,p] of plans.entries()){
         const entries=new Map();
@@ -133,9 +177,16 @@ function emit(dir,plans,decorations=[]){
         for(const [addr,r] of rows)lines.push(`        case ${hex(addr)}:return ${r.slice(0,5).map((n,j)=>"field=="+j+"?"+n+":").join("")}g.rb(p+field);`);
         lines.push("        }return g.rb(p+field);","    }");
     }
+    for(const [i,rows] of templates.entries()){
+        lines.push(`    static int template${i}(Game g,int p,int field){`,
+            "        int row=p-field*4;switch(row){");
+        for(const r of rows)lines.push(`        case ${hex(r.source)}:switch(field){case 0:return ${r.mask};case 1:return ${hex(r.style)};`,
+            `            case 2:return 0;case 3:return ${hex(r.option)};case 4:return ${hex(r.names)};case 5:return ${hex(r.cb)};}break;`);
+        lines.push("        }return g.rw(p);","    }");
+    }
     lines.push("    private static int field(int kind,int x,int y,int w,int h,int pal,int tile,int off,int width){",
         "        if(width==4)return off==0?kind|(x<<8)|(y<<16)|(w<<24):h|(pal<<8)|(tile<<16);",
         "        return off==0?kind:off==3?w:h;","    }","}");
     fs.writeFileSync(path.join(dir,"NativeWindowLayout.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,prepareDecorations,emit};
+module.exports={prepare,prepareDecorations,prepareTemplates,emit};

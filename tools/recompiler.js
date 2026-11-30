@@ -195,6 +195,7 @@ const heapLz=heapLzModule?heapLzModule.prepare(rom):null;
 const windowModule=noCartridge?require("./window-layout"):null;
 const windowLayout=windowModule?windowModule.prepare(rom):null;
 const windowDecor=windowModule?windowModule.prepareDecorations(rom):null;
+const windowTemplates=windowModule?windowModule.prepareTemplates(rom):null;
 const bgLayerModule=noCartridge?require("./bg-layer-layout"):null;
 const bgLayer=bgLayerModule?bgLayerModule.prepare(rom):null;
 const saveSectionModule=noCartridge?require("./save-section-layout"):null;
@@ -656,6 +657,10 @@ function buildBlockTop(addr, thumb, queue) {
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
       if(spritePalette&&spritePalette.sites.has(a))c=spritePalette.sites.get(a);
+      if(windowTemplates&&windowTemplates.sites.has(a)){
+        c=windowTemplates.sites.get(a);
+        if(windowTemplates.targets.has(a))for(const t of new Set(windowTemplates.targets.get(a)))seedTarget(t);
+      }
       if(windowDecor&&windowDecor.sites.has(a))c=windowDecor.sites.get(a);
       if(windowLayout&&windowLayout.sites.has(a))c=windowLayout.sites.get(a);
       if(bgLayer&&bgLayer.sites.has(a))c=bgLayer.sites.get(a);
@@ -1282,7 +1287,7 @@ if (javaDir) {
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
   if(compressedSprites&&compressedSprites.plans.length)compressedSpritesModule.emit(javaDir,compressedSprites);
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
-  if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans);
+  if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length||windowTemplates.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans,windowTemplates.plans);
   if(bgLayer&&bgLayer.plans.length)bgLayerModule.emit(javaDir,bgLayer.plans);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
