@@ -26,6 +26,16 @@ public final class Mp2kVoiceProbe {
                 throw new AssertionError("semitone "+i);
         }
         if(NativeMp2kTrack.frequency0(g,wave)!=0x001d3100)throw new AssertionError("PCM rate");
+        int selector=Integer.parseInt(args[8]),direct=Integer.parseInt(args[9]);
+        if(NativeMp2kTrack.split0(g,selector+61,61,direct)!=0||
+           NativeMp2kTrack.split0(g,selector+62,62,direct)!=1||
+           NativeMp2kTrack.voiceByte0(g,direct+12,1)!=61||
+           NativeMp2kTrack.voiceByte0(g,direct+12,3)!=128)
+            throw new AssertionError("keysplit descriptors");
+        for(int[] c:new int[][]{{60,direct},{64,direct},{61,direct+12}}){
+            try{NativeMp2kTrack.split0(g,selector+c[0],c[0],c[1]);throw new AssertionError("unsupported split");}
+            catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        }
         System.out.println("PASS translated MP2K VOICE command preserves three tone fields and cursor");
     }
 }

@@ -109,6 +109,27 @@ function prepare(rom,songs){
                     !shape(x-26,[0xb5f0,0x4644,0x464d,0x4656,0x465f,0xb4f0,0xb086,0x9100,0x1c15]))continue;
                 clockByte(x+2,0,0);
                 for(const d of [8,18,28])put(x+d,0,3,0,EVENT|ARG);
+                if(voices.splits.size&&shape(x+0x44,[0x6ae9,0x18c9,0x7808,0xe000,0x1c18,0x0041,0x1809,0x0089,0x6aa8,0x1809])){
+                    sites.set(ROM+x+0x48,`R[0]=NativeMp2kTrack.split${i}(g,R[1],R[3],g.rw(R[5]+40));`);
+                }
+                if(voices.rows.size){
+                    for(const [offset,ops] of [
+                        [0x58,[0x4689,0x464e,0x7831,0x20c0,0x4208]],
+                        [0x68,[0x4210,0xd00a,0x78f1,0x2080,0x4208]],
+                        [0x76,[0x0049,0x9105,0x7873,0xe001,0x46a1]],
+                        [0x92,[0x9004,0x464e,0x7830,0x2607,0x4006]],
+                        [0x162,[0x7520,0x464e,0x7830,0x7060,0x6877,0x6267,0x68b0,0x6060]],
+                        [0x18a,[0xd013,0x464e,0x78b0,0x77a0,0x78f1,0x2080,0x4208]]]){
+                        if(!shape(x+offset,ops))continue;
+                        for(let n=2;n<ops.length;n++){
+                            const h=ops[n],dst=h&7;
+                            if((h&0xf838)===0x7830)sites.set(ROM+x+offset+2*n,
+                                `R[${dst}]=NativeMp2kTrack.voiceByte${i}(g,R[6],${(h>>>6)&31});`);
+                            else if((h&0xf838)===0x6830)sites.set(ROM+x+offset+2*n,
+                                `R[${dst}]=NativeMp2kTrack.voice${i}(g,R[6],${(h>>>6)&31});`);
+                        }
+                    }
+                }
             }
         }
         for(const q of find(rom,0xffff,0xb5f0,p,Math.min(p+0x2000,rom.length-92))){
@@ -195,9 +216,35 @@ function emit(dir,banks){
                 lines.push(`        case ${hex(addr)}:return ${hex(sample.frequency)};`);
             lines.push("        default:return g.rw(p+4);}","    }");
         }
+        if(voices.splits.size){
+            lines.push(`    static int split${id}(Game g,int p,int key,int group){`,
+                "        if(key>=0&&key<128)switch(p-key){");
+            for(const [addr,groups] of [...voices.splits].sort((a,b)=>a[0]-b[0])){
+                lines.push(`        case ${hex(addr)}:`);
+                for(const [origin,ids] of groups){
+                    const chars=ids.map(v=>v<0?"ff":pair(v)).join("");
+                    lines.push(`            if(group==${hex(origin)}){int i=pair("${chars}",2*key);if(i<128)return i;}`);
+                }
+                lines.push("            break;");
+            }
+            lines.push("        }return g.rb(p);","    }");
+        }
         const voice=[...voices.rows].sort((a,b)=>a[0]-b[0]),voicePages=[];
         for(let j=0;j<voice.length;j+=64)voicePages.push(voice.slice(j,j+64));
         if(voicePages.length){
+            lines.push(`    static int voiceByte${id}(Game g,int p,int field){`);
+            for(const [j,rows] of voicePages.entries())
+                lines.push(`        if(p>=${hex(rows[0][0])}&&p<=${hex(rows[rows.length-1][0])}){`,
+                    `            int v=voice${id}_byte${j}(p,field);if(v>=0)return v;}`);
+            lines.push("        return g.rb(p+field);","    }");
+            for(const [j,rows] of voicePages.entries()){
+                lines.push(`    private static int voice${id}_byte${j}(int p,int field){switch(p){`);
+                for(const [addr,r] of rows){
+                    const values=[r.type,r.key,r.length,r.pan];
+                    lines.push(`        case ${hex(addr)}:return ${values.map((x,i)=>"field=="+i+"?"+x+":").join("")}-1;`);
+                }
+                lines.push("        }return -1;","    }");
+            }
             lines.push(`    static int voice${id}(Game g,int p,int field){`);
             for(const [j,rows] of voicePages.entries())
                 lines.push(`        if(p>=${hex(rows[0][0])}&&p<=${hex(rows[rows.length-1][0])})return voice${id}_${j}(g,p,field);`);

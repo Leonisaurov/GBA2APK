@@ -39,14 +39,25 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const plan=catalog.prepare(b,players.prepare(b).plans).plans[0],
         found=[...plan.headers.values()].find(p=>p.streams.includes(ROM+track));
     w(found.addr-ROM+4,ROM+group);
-    b[track]=0xbd;b[track+1]=slot;b[track+2]=0xb1;
+    b.set([0xbd,slot,0xbd,slot+1,0xb1],track);
+    const selector=0x3810+id*0x100,direct=0x3a40+id*0x80;
+    w(tone+12,64);w(tone+16,ROM+direct);w(tone+20,ROM+selector);
+    // Only keys that map to a validated simple tone are available at runtime.
+    b.fill(255,selector,selector+128);
+    b[selector+61]=0;b[selector+62]=1;b[selector+64]=6;
+    w(direct,0x00643c00);w(direct+4,ROM+wave);w(direct+8,0xdb94a313);
+    w(direct+12,0x80003d01);w(direct+16,3);w(direct+20,0x00010602);
     w(tone,0x00643c00);w(tone+4,ROM+wave);w(tone+8,0xdb94a313);
     w(wave,0x40000000);w(wave+4,0x001d3100);w(wave+8,2);w(wave+12,8);
     b.set([0,4,12,24,0x80,0xcb,0x44,0],wave+16);
     const bank=new Map([[ROM+group,new Set([slot])]]);
     const out=voices.prepare(b,bank);
     assert.equal(out.rows.size,1);assert.equal(out.samples.get(ROM+wave).frequency,0x1d3100);
-    const sites=inspect(b).sites;
+    const full=inspect(b),bankVoices=full.banks.get(0).voices;
+    const lookup=bankVoices.splits.get(ROM+selector).get(ROM+direct);
+    assert.deepEqual([lookup[60],lookup[61],lookup[62],lookup[64]],[-1,0,1,-1]);
+    assert.equal(bankVoices.rows.get(ROM+direct+12).key,61);
+    const sites=full.sites;
     assert.match(sites.get(ROM+mod+6),/NativeMp2kTrack.read0/);
     for(const delta of [20,28,36])assert.match(sites.get(ROM+handler+delta),/voice0/);
     for(const [delta,helper] of [[24,"pcmNote"],[40,"pcmStep"],[48,"pcmNote"],[60,"pcmStep"],[66,"frequency0"]])
@@ -61,6 +72,6 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const mutated=Buffer.from(b);mutated.writeUInt16LE(0x684b,handler+28);
     assert.equal(inspect(mutated).sites.has(ROM+handler+20),false);
     fs.writeFileSync(`${dir}/mp2k-voice-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/mp2k-voice-${id}.expect`,[ROM+handler,ROM+track,ROM+group,ROM+wave,ROM+fn,slot,ROM+note,ROM+coeff].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/mp2k-voice-${id}.expect`,[ROM+handler,ROM+track,ROM+group,ROM+wave,ROM+fn,slot,ROM+note,ROM+coeff,ROM+selector,ROM+direct].join(" ")+"\n");
 }
 console.log("PASS two tone bank and consumer proofs, typed PCM header, frequency tables and 16 rejecting mutations");

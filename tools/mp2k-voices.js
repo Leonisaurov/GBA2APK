@@ -13,23 +13,28 @@ function prepare(rom,banks){
             size===0||size>0x200000||!ptr(a,16+size)||start>=size)return false;
         samples.set(a,{format,flags,frequency,start,size});return true;
     }
-    function load(a){
-        if(rows.has(a))return;
+    function load(a,families=true){
+        if(rows.has(a))return families||rows.get(a).group===undefined;
         if(!ptr(a,12))return;
         const p=a-ROM,type=b(p),key=b(p+1),length=b(p+2),pan=b(p+3),
             data=w(p+4),env=[b(p+8),b(p+9),b(p+10),b(p+11)];
         let detail;
         if(type===64||type===128){
-            if(key!==0||length!==0||pan!==0||!ptr(data,12))return;
+            if(!families||key!==0||length!==0||pan!==0||!ptr(data,12))return;
             const selector=w(p+8);
             if(type===128){
                 if(selector!==0)return;
+                if(!Array.from({length:128},(_,i)=>load(data+12*i,false)).some(Boolean))return;
                 detail={group:data,selector:0};
             }else{
                 if(!ptr(selector,128,1))return;
-                const ids=Array.from({length:128},(_,i)=>b(selector-ROM+i));
-                if(ids.some(i=>i>127)||!ptr(data,12*(1+Math.max(...ids))))return;
-                splits.set(selector,ids);detail={group:data,selector};
+                const ids=Array.from({length:128},(_,i)=>{
+                    const row=b(selector-ROM+i);
+                    return row<128&&load(data+12*row,false)?row:-1;
+                });
+                if(!ids.some(x=>x>=0))return;
+                const bound=splits.get(selector)??new Map();
+                bound.set(data,ids);splits.set(selector,bound);detail={group:data,selector};
             }
         }else{
             if(key>127)return;
@@ -46,7 +51,7 @@ function prepare(rom,banks){
                 detail={wave:data,env};
             }else return;
         }
-        rows.set(a,{type,key,length,pan,...detail});
+        rows.set(a,{type,key,length,pan,...detail});return true;
     }
     for(const [group,ids] of banks){
         if(!ptr(group,12))continue;
