@@ -101,6 +101,35 @@ function prepare(rom,fontPlans=[]){
         if(r.sites.size!==3){icons.delete(base);continue;}
         for(const [op,p] of r.sites)sites.set(p,`R[0]=NativeMenuText.icon(g,R[0],${hex(base)},${(op>>>6)&31});`);
     }
+    // Link the metrics to a tile sheet only through the proven 4bpp blitter.
+    // Materialize the pixels in the occupied portions, not the entire sheet.
+    for(const p of find(rom,0xffff,0x880d,HEADER+24,rom.length-50)){
+        const f=p-24;
+        if(!shape(f,[0xb530,0xb086,0x0600,0x0e00,0x0609,0x0412,0x0c12,0x041b,0x0c1b])||
+            (h(f+18)&0xff00)!==0x4c00||!shape(f+20,[0x0d89,0x1909,0x880d,0x016d])||
+            (h(f+28)&0xff00)!==0x4c00||
+            !shape(f+30,[0x192d,0x2480,0x9400,0x9401,0x9202,0x9303,0x788c,0x9404,0x78c9,0x9105,0x1c29,0x2200,0x2300])||
+            !shape(f+60,[0x1c20,0xb006,0xbc30,0xbc02,0x4708]))continue;
+        const metric=lit(f+18),atlas=lit(f+28),row=icons.get(metric),wrap=bl(f+56),leaf=bl(wrap+158);
+        if(!row||atlas===null||atlas&3||!shape(wrap,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb089,
+            0x9c11,0x9d12,0x9e13,0x46b0,0x9e14,0x46b1,0x9e15,0x46b2,0x9e16,0x46b4])||
+            !shape(wrap+136,[0x4640,0x9000,0x464e,0x9601,0x4650,0x9002,0x4666,0x9603,0x2000,0x9004,0xa805])||
+            !shape(leaf,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb08b,0x9000,0x9101,0x9813,0x9914])||
+            !shape(leaf+238,[0x7812,0x1c28,0x2101,0x4008,0x0080])||
+            !shape(leaf+404,[0x7812,0x1c28,0x4018,0x0080,0x4102]))continue;
+        const area=new Map();
+        for(const [tile,,width,height] of row.rows)for(let y=0;y<height;y++)for(let x=0;x<width;x+=2){
+            const off=(tile+(x>>>3)+16*(y>>>3))*32+(y&7)*4+(x>>>1&3),i=atlas-ROM+off;
+            if(good(i,1))area.set(off,rom.readUInt8(i));
+        }
+        if(row.rows.some(([tile,,width,height])=>!good(atlas-ROM+32*tile,32)||
+            !good(atlas-ROM+32*(tile+(width>>>3)-1+16*((height-1)>>>3)),4*((height-1)%8+1)))||area.size>4096)continue;
+        row.atlas=atlas;row.area=area;
+        sites.set(ROM+p,`R[5]=NativeMenuText.icon(g,R[1],${hex(metric)},0);`);
+        for(const [off,field,rd] of [[42,2,4],[46,3,1]])
+            sites.set(ROM+f+off,`R[${rd}]=NativeMenuText.icon(g,R[1],${hex(metric)},${field});`);
+        for(const off of [238,404])sites.set(ROM+leaf+off,"R[2]=NativeMenuText.tilePair(g,R[2]);");
+    }
     const glyphWidths=new Map();
     for(const row of fontPlans.flat()){
         const fn=row.cb-ROM-1;
@@ -232,6 +261,23 @@ function emit(dir,data,icons,glyphWidths,attributes){
         for(const [addr,{rows}] of icons)
             lines.push(`    private static final int[] P${addr}={${rows.flat().join(",")}};`,
                 `    private static int icon${addr}(int field){return P${addr}[field];}`);
+        const atlases=new Map([...icons.values()].filter(r=>r.area).map(r=>[r.atlas,r.area]));
+        if(atlases.size){
+            lines.push("    static int tilePair(Game g,int p){int v;");
+            for(const [addr] of atlases)lines.push(`        v=atlas${addr}(p-${hex(addr)});if(v>=0)return v;`);
+            lines.push("        return g.rb(p);","    }");
+            for(const [addr,area] of atlases){
+                const ranges=[];let last=-2;
+                for(const [off,value] of [...area].sort((a,b)=>a[0]-b[0])){
+                    if(off!==last+1)ranges.push({off,image:""});
+                    ranges.at(-1).image+=(value&15).toString(16)+(value>>>4).toString(16);last=off;
+                }
+                lines.push(`    private static int atlas${addr}(int p){`);
+                for(const {off,image} of ranges)lines.push(`        if(p>=${off}&&p<${off+image.length/2})return pair("${image}",p-${off});`);
+                lines.push("        return -1;","    }");
+            }
+            lines.push("    private static int pair(String pixels,int i){return Character.digit(pixels.charAt(2*i),16)|Character.digit(pixels.charAt(2*i+1),16)<<4;}");
+        }
     }
     if(glyphWidths.size){
         lines.push("    static int width(Game g,int p){");

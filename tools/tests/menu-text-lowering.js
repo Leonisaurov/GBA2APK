@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0x1800),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0x2800),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -47,6 +47,17 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     seq(run,[0xb510,0x1c04,0x7961,0x4808,0x6802,0x0048,0x1840,0x0080,0x1880,0x6801,
         0x1c20,0,0,0x0400,0x0c00,0x2802,0xd0f0,0xbc10,0xbc02,0x4708]);
     h(0x1510,0x4708);bl(run+22,0x1510);w(run+40,selector);
+    const draw=0x1700+id*0x60,wrap=0x1800+id*0xb0,leaf=0x1980+id*0x1c0,atlas=0x2100+id*0x80;
+    seq(draw,[0xb530,0xb086,0x0600,0x0e00,0x0609,0x0412,0x0c12,0x041b,0x0c1b,0,
+        0x0d89,0x1909,0x880d,0x016d,0,0x192d,0x2480,0x9400,0x9401,0x9202,0x9303,0x788c,0x9404,0x78c9,0x9105,0x1c29,0x2200,0x2300,
+        0,0,0x1c20,0xb006,0xbc30,0xbc02,0x4708]);
+    lit(draw+18,4,draw+72);w(draw+72,ROM+met);lit(draw+28,4,draw+76);w(draw+76,ROM+atlas);
+    seq(wrap,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb089,0x9c11,0x9d12,0x9e13,0x46b0,0x9e14,0x46b1,0x9e15,0x46b2,0x9e16,0x46b4]);
+    seq(wrap+136,[0x4640,0x9000,0x464e,0x9601,0x4650,0x9002,0x4666,0x9603,0x2000,0x9004,0xa805]);
+    seq(leaf,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb08b,0x9000,0x9101,0x9813,0x9914]);
+    seq(leaf+238,[0x7812,0x1c28,0x2101,0x4008,0x0080]);seq(leaf+404,[0x7812,0x1c28,0x4018,0x0080,0x4102]);
+    bl(draw+56,wrap);bl(wrap+158,leaf);
+    for(let i=0;i<1400;i++)b[atlas+i]=(i*5^(i>>>4)^0x5a^id*17)&255;
     const fontPlans=require("../window-layout").prepareFonts(b).plans;
     assert.equal(fontPlans.length,1);
     assert.equal(api.prepare(b,fontPlans).glyphWidths.has(ROM+attr),true);
@@ -62,6 +73,14 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     assert.equal(api.prepare(wrongSlot).sites.has(ROM+run+18),false);
     const corruptRow=Buffer.from(b);corruptRow[fonts+6]=8;
     assert.equal(api.prepare(corruptRow).attributes.has(ROM+fonts),false);
+    const area=r.icons.get(ROM+met).area;
+    assert.equal(area.get(0),0x5a^id*17);
+    assert.equal(area.get(512),(512*5^32^0x5a^id*17)&255);
+    assert.equal(area.has(32),false);
+    for(const change of [x=>x.writeUInt16LE(0x247f,draw+32),x=>x.writeUInt16LE(0x7813,leaf+404),
+                         x=>x.writeUInt32LE(ROM+b.length-128,draw+76)]){
+        const changed=Buffer.from(b);change(changed);assert.equal(api.prepare(changed).icons.get(ROM+met).area,undefined);
+    }
     for(const edit of [
         b=>b.writeUInt16LE(0x4629,button+0x54),b=>b.writeUInt16LE(0x2201,start+8),
         b=>b[src+1]=13,b=>b[src+5]=127,b=>b[src+bytes.length-1]=0
@@ -70,6 +89,6 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         assert.equal(api.prepare(x).exports.has(ROM+src),false);
     }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,...bytes].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,...bytes].join(" ")+"\n");
 }
 console.log("PASS typed button labels, controls, paired geometry and rejecting mutants");
