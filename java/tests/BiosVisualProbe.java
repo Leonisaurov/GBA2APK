@@ -14,6 +14,10 @@ public final class BiosVisualProbe {
         boolean bytes=e[7]!=0;
         int service=e[8],info=e[9];
         if(info!=0&&g.R[2]!=info)throw new AssertionError("descriptor R2 alterado");
+        if(service==0x0c){
+            verifyFill(g,e[0],e[2],e[3]);
+            if(e[4]!=0)verifyFill(g,e[4],e[4]+e[2]-e[0],e[3]);
+        }
         for(int i=10;i<e.length;i++)
             if(resource(g,e[0],i-10,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-10));
         if(e[4]!=0){
@@ -39,6 +43,11 @@ public final class BiosVisualProbe {
             out.write("P6\n240 160\n255\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             for(int c:g.pixels()){out.write(c>>>16);out.write(c>>>8);out.write(c);}
         }
+    }
+    private static void verifyFill(Game g,int base,int end,int word){
+        for(int at=base;at<end;at+=4)
+            if(g.rw(at)!=word)throw new AssertionError("relleno BIOS incompleto");
+        if(g.rw(end)!=0x12345678)throw new AssertionError("relleno BIOS sobrepasó el destino");
     }
     private static int resource(Game g,int base,int i,boolean bytes){
         return bytes?g.rb(base+i):g.rh(base+i*2);

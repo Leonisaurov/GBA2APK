@@ -1,7 +1,8 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
 const ROM=0x08000000,VRAM=0x06000000,VRAM_END=0x06018000,EWRAM=0x02000000,EWRAM_END=0x02040000;
-const SERVICES=[0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18];
+const SERVICES=[0x0c,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18];
+function argCount(service){return service===0x10||service===0x0c?3:2;}
 const hex=v=>"0x"+(v>>>0).toString(16);
 
 function literal(rom,p,thumb){
@@ -157,7 +158,7 @@ exports.inspect=function(rom,p,thumb){
     return null;
 };
 function callPlan(rom,p,thumb,service,siteBytes){
-    const width=thumb?2:4,count=service===0x10?3:2,first=p-count*width;
+    const width=thumb?2:4,count=argCount(service),first=p-count*width;
     if(first<0xc0)return null;
     const loads=[];
     for(let k=0;k<count;k++){
@@ -165,7 +166,17 @@ function callPlan(rom,p,thumb,service,siteBytes){
         if(!a||a.rd>=count||loads[a.rd])return null;
         loads[a.rd]=a;
     }
-    const source=loads[0].value,dest=loads[1].value,info=count===3?loads[2].value:0;
+    const source=loads[0].value,dest=loads[1].value,info=service===0x10?loads[2].value:0;
+    if(service===0x0c){
+        const control=loads[2].value,words=control&0xfffff,at=source-ROM;
+        const destEnd=dest+4*words;
+        const inRam=dest>=EWRAM&&destEnd<=EWRAM_END, inVideo=dest>=VRAM&&destEnd<=VRAM_END;
+        if((control&0xfff00000)!==0x01000000||!words||(words&7)||words>0x6000||
+            at<0xc0||at+4>rom.length||((source|dest)&3)||(!inRam&&!inVideo))return null;
+        const overlaps=(a,b)=>at<b&&at+4>a;
+        if(overlaps(first,p+siteBytes)||loads.some(a=>overlaps(a.literal,a.literal+4)))return null;
+        return {source,dest,control,sourceEnd:source+4,destEnd,data:[],fill:rom.readUInt32LE(at),fast:true};
+    }
     const halfword=service===0x12||service===0x15||service===0x17||service===0x18,
         rle=service===0x14||service===0x15,huff=service===0x13;
     const start=halfword?VRAM:EWRAM,end=halfword?VRAM_END:EWRAM_END;
@@ -236,6 +247,10 @@ exports.veneers=function(rom){
 exports.emit=function(dir,plans,veneers=[]){
     const out=["package com.gba2apk.game;","final class NativeBiosVisual {"];
     plans.forEach((p,i)=>{
+        if(p.fast){
+            out.push(`static void apply${i}(Game g){g.installFastFill(${hex(p.source)},${hex(p.dest)},${hex(p.control)},${hex(p.fill)});}`);
+            return;
+        }
         out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${hex(p.dest)},${hex(p.info)},${hex(p.sourceEnd)},${hex(p.destEnd)},${hex(p.zeroFrom)},${p.rle},${p.halfword},${p.clearR3},DATA${i});}`,
             `private static final String[] DATA${i}={`);
         for(let off=0;off<p.data.length;off+=512){
@@ -250,7 +265,7 @@ exports.emit=function(dir,plans,veneers=[]){
         out.push(`static void veneer${i}(Game g){switch(g.R[14]){`);
         v.rows.forEach(r=>{
             const p=plans[r.index];
-            const infoGuard=p.info?`&&g.R[2]==${hex(p.info)}`:"";
+            const infoGuard=p.fast||p.info?`&&g.R[2]==${hex(p.fast?p.control:p.info)}`:"";
             out.push(`case ${hex(r.link)}:if(g.R[0]==${hex(p.source)}&&g.R[1]==${hex(p.dest)}${infoGuard}){apply${r.index}(g);return;}break;`);
         });
         out.push("default:break;}",

@@ -483,6 +483,18 @@ public final class Game {
         if(clearR3)R[3]=0;
     }
 
+    void installFastFill(int source,int dest,int control,int value){
+        int words=control&0xfffff,end=dest+words*4;
+        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||R[2]!=control||
+                (control&0xfff00000)!=0x01000000||words==0||(words&7)!=0||words>0x6000||
+                ((source|dest)&3)!=0||
+                !(dest>=0x02000000&&dest<0x02040000&&end<=0x02040000||
+                  dest>=0x06000000&&dest<0x06018000&&end<=0x06018000))
+            unsupported("relleno BIOS no pertenece al recurso traducido");
+        for(int addr=dest;addr<end;addr+=4)ww(addr,value);
+        R[1]=end;R[3]=value;
+    }
+
     private void unpack(boolean rle,boolean halfword){
         int src=R[0],dst=R[1], header=rw(src);
         int size=header>>>8;

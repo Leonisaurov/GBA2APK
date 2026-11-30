@@ -92,7 +92,8 @@ function registerBiosVisual(plan){
 function lowerBiosVisual(off,thumb,n){
     if(!biosVisualModule)return null;
     const key=off*2+Number(thumb);
-    if(n>=((thumb?romU16(off)===0xdf10:romU32(off)===0xef100000)?3:2)){
+    const service=thumb?(romU16(off)&255):((romU32(off)>>>16)&255);
+    if(n>=((service===0x0c||service===0x10)?3:2)){
         if(biosVisualSites.has(key))return `NativeBiosVisual.apply${biosVisualSites.get(key)}(g);`;
         const plan=biosVisualModule.inspect(rom,off,thumb);
         if(plan&&biosVisualPlans.length<128&&biosVisualBytes+plan.data.length<=0x40000){
@@ -501,7 +502,7 @@ function buildBlockTop(addr, thumb, queue) {
         c=lowerWordLiteral(((a+4)&~3)+((half&255)*4),(half>>>8)&7,14)||c;
       if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
       if(noCartridge&&half===0xdf0b)c=lowerPaletteTransfer(off,true,n)||c;
-      if(half>=0xdf10&&half<=0xdf18)c=lowerBiosVisual(off,true,n)||c;
+      if(half===0xdf0c||(half>=0xdf10&&half<=0xdf18))c=lowerBiosVisual(off,true,n)||c;
       if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
       if(video&&video.sites.has(a))c=video.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
@@ -629,7 +630,8 @@ function buildBlockTop(addr, thumb, queue) {
       const asm = disasmARM(instr, a);
       let c = translateARM(instr, a);
       if(noCartridge&&instr===0xef0b0000)c=lowerPaletteTransfer(off,false,n)||c;
-      if(instr>=0xef100000&&instr<=0xef180000&&(instr&0xffff)===0)c=lowerBiosVisual(off,false,n)||c;
+      if(instr===0xef0c0000||(instr>=0xef100000&&instr<=0xef180000&&(instr&0xffff)===0))
+        c=lowerBiosVisual(off,false,n)||c;
       // LDR Rd,[PC,+/-imm12] sin write-back. ARMv4T conserva estado
       // ARM al cargar PC; una lectura estática también descubre ese destino.
       if(noCartridge && (instr&0x0f7f0000)===0x051f0000 && (instr>>>28)!==15){
