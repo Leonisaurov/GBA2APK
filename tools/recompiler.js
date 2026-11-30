@@ -222,10 +222,10 @@ const audioPlayersModule=noCartridge?require("./audio-player-descriptors"):null;
 const audioPlayers=audioPlayersModule?audioPlayersModule.prepare(rom):null;
 const songCatalogModule=audioPlayers&&audioPlayers.plans.length?require("./song-catalog"):null;
 const songCatalog=songCatalogModule?songCatalogModule.prepare(rom,audioPlayers.plans):null;
-const mp2kModule=songCatalog&&songCatalog.plans.length?require("./mp2k-driver-lowering"):null;
-const mp2k=mp2kModule?mp2kModule.prepare(rom,songCatalog.plans):null;
 const audioSequencesModule=audioPlayers&&audioPlayers.plans.length?require("./audio-sequence-template"):null;
 const audioSequences=audioSequencesModule?audioSequencesModule.prepare(rom,audioPlayers.plans):null;
+const mp2kModule=songCatalog&&songCatalog.plans.length?require("./mp2k-driver-lowering"):null;
+const mp2k=mp2kModule?mp2kModule.prepare(rom,songCatalog.plans,audioSequences?audioSequences.plans:[]):null;
 const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
 const directSound=directSoundModule?directSoundModule.prepare(rom):null;
 const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
@@ -642,7 +642,10 @@ function buildBlockTop(addr, thumb, queue) {
       if(paletteBuffer&&paletteBuffer.peekSites.has(a))c=paletteBuffer.peekSites.get(a);
       if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);
       if(songCatalog&&songCatalog.sites.has(a))c=songCatalog.sites.get(a);
-      if(mp2k&&mp2k.sites.has(a))c=mp2k.sites.get(a);
+      if(mp2k&&mp2k.sites.has(a)){
+        c=mp2k.sites.get(a);
+        if(mp2k.targets.has(a))for(const t of new Set(mp2k.targets.get(a)))seedTarget(t);
+      }
       if(audioPlayers&&audioPlayers.sites.has(a))c=audioPlayers.sites.get(a);
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
@@ -1231,7 +1234,10 @@ if (javaDir) {
     if(mp2kMixer&&mp2kMixer.has(address)){
       const native=mp2kMixer.get(address);
       if(native.code!==undefined)emitted=native.code;
-      else{
+      else if(native.dpcm!==undefined){
+        if(!emitted.includes("gba_rb("))throw Error("Lectura DPCM incompatible");
+        emitted=emitted.replace("gba_rb(",`NativeMp2kTrack.dpcmByte${native.dpcm}(g,g.rw(R[4]+36),`);
+      }else{
         if(!emitted.includes("gba_rb("))throw Error("Lectura PCM incompatible");
         // Preserve balanced effective-address arithmetic without splitting
         // the original condition, casts, or base-register writeback.

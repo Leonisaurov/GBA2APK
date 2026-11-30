@@ -44,7 +44,20 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     seq(volume,[0x2e03,0xd11a,0,0x7a61,0x1808,0x7800,0x9a03,0x7010,0x2180,0x1c08,0x7ea2,0x4010]);
     lit(volume+4,0,volume+0x50);w(volume+0x50,ROM+levelTable);
     b.set([0,0,96,96,96,96,64,64,64,64,128,128,128,128,32,32],levelTable);
-    const inspect=x=>api.prepare(x,catalog.prepare(x,players.prepare(x).plans).plans);
+    const extCmd=0x23c0+id*0x40,extPool=extCmd+40,extTab=0x28c0+id*0x100,extBX=extCmd+0x30,
+        extTarget=[extCmd+0x38,extCmd+0x3c];
+    seq(extCmd,[0xb500,0x6c0a,0x7813,0x3201,0x640a,0,0x009b,0x189b,0x681a,0,0,0xbc01,0x4700]);
+    lit(extCmd+10,2,extPool);w(extPool,ROM+extTab);bl(extCmd+18,extBX);h(extBX,0x4710);
+    h(extTarget[0],0x4770);seq(extTarget[1],[0x6c08,0x4770]);
+    extTarget.forEach((v,j)=>w(extTab+4*j,ROM+v+1));
+    const clip=0x3d00+id*0x100,clipConsumer=clip-0x20,clipWave=clip+0xa0,clipTone=clip+0x60;
+    seq(clip,[0x0048,0x1840,0x0080,0,0x1840,0,0,0,0x6008,0xb001]);
+    lit(clip+6,1,clip+0x30);w(clip+0x30,ROM+clipTone);
+    bl(clip+10,clipConsumer);lit(clip+14,1,clip+0x34);
+    w(clipTone,0x3c20);w(clipTone+4,ROM+clipWave);w(clipTone+8,0xff00ff);
+    w(clipWave,1);w(clipWave+4,0x00123400);w(clipWave+8,0);w(clipWave+12,64);
+    const inspect=(x,mutable=[])=>api.prepare(x,catalog.prepare(x,players.prepare(x).plans).plans,mutable);
+    const proveClip=x=>inspect(x,[{toneConsumer:ROM+clipConsumer,config:{instrument:0}}]);
     const plan=catalog.prepare(b,players.prepare(b).plans).plans[0],
         found=[...plan.headers.values()].find(p=>p.streams.includes(ROM+track));
     w(found.addr-ROM+4,ROM+group);
@@ -66,6 +79,12 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const repeated=Buffer.from(b);repeated[wave+24]=12;
     assert.equal(out.samples.get(ROM+wave).guard,-1);
     assert.equal(voices.prepare(repeated,bank).samples.get(ROM+wave).guard,12);
+    assert.equal(inspect(b).banks.get(0).voices.samples.has(ROM+clipWave),false);
+    const compressed=proveClip(b).banks.get(0).voices.samples.get(ROM+clipWave);
+    assert.deepEqual([compressed.format,compressed.used,compressed.span],[1,34,66]);
+    const wrongSource=Buffer.from(b);wrongSource.writeUInt16LE(0x1841,clip+8);
+    assert.equal(proveClip(wrongSource).banks.get(0).voices.samples.has(ROM+clipWave),false);
+    assert.deepEqual(inspect(b).targets.get(ROM+extCmd+16),extTarget.map(v=>ROM+v+1));
     const full=inspect(b),bankVoices=full.banks.get(0).voices;
     const lookup=bankVoices.splits.get(ROM+selector).get(ROM+direct);
     assert.deepEqual([lookup[60],lookup[61],lookup[62],lookup[64]],[-1,0,1,-1]);
@@ -91,6 +110,6 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const mutated=Buffer.from(b);mutated.writeUInt16LE(0x684b,handler+28);
     assert.equal(inspect(mutated).sites.has(ROM+handler+20),false);
     fs.writeFileSync(`${dir}/mp2k-voice-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/mp2k-voice-${id}.expect`,[ROM+handler,ROM+track,ROM+group,ROM+wave,ROM+fn,slot,ROM+note,ROM+coeff,ROM+selector,ROM+direct,ROM+shape,id,ROM+levelTable].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/mp2k-voice-${id}.expect`,[ROM+handler,ROM+track,ROM+group,ROM+wave,ROM+fn,slot,ROM+note,ROM+coeff,ROM+selector,ROM+direct,ROM+shape,id,ROM+levelTable,ROM+extTab,...extTarget.map(v=>ROM+v+1)].join(" ")+"\n");
 }
 console.log("PASS two tone bank and consumer proofs, typed PCM header, frequency tables, PSG wave RAM and 18 rejecting mutations");

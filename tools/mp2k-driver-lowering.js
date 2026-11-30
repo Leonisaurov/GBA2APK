@@ -6,7 +6,7 @@ const EVENT=1,ARG=2,LINK=4;
 const psgLevel=i=>i<2?0:i<6?0x60:i<10?0x40:i<14?0x80:0x20;
 const CLOCK=[...Array.from({length:25},(_,i)=>i),28,30,32,36,40,42,44,48,52,54,56,
     60,64,66,68,72,76,78,80,84,88,90,92,96];
-function prepare(rom,songs){
+function prepare(rom,songs,mutableScores=[]){
     const sites=new Map(),banks=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const fit=(p,n)=>p>=HEADER&&p+n<=rom.length,shape=(p,ops)=>!(p&1)&&fit(p,2*ops.length)&&ops.every((o,i)=>h(p+2*i)===o);
     const bl=p=>{
@@ -33,7 +33,22 @@ function prepare(rom,songs){
         if(p.ps)sections.push([p.ps.base-ROM,12*p.ps.rows.length]);
         for(const r of p.headers.values())sections.push([r.addr-ROM,8+4*r.count],[r.voice-ROM,12]);
     }
-    const result={sites,banks,roots:0,accepted:0,conflicts:0};
+    const consumers=new Set(mutableScores.filter(p=>p.toneConsumer!==null&&p.config.instrument===0).map(p=>p.toneConsumer-ROM));
+    const clips=new Set();
+    if(consumers.size)for(const at of find(rom,0xffff,0x1840,HEADER+10,rom.length-12)){
+        if(!consumers.has(bl(at+2))||(h(at+6)&0xff00)!==0x4900||h(at+8)!==0x6008||
+            h(at+10)!==0xb001)continue;
+        for(let q=Math.max(HEADER,at-0xc0);q<at;q+=2){
+            if(!shape(q-6,[0x0048,0x1840,0x0080])||(h(q)&0xff00)!==0x4900)continue;
+            if(q!==at-2&&((h(q+2)&0xf800)!==0xe000||q+6+((h(q+2)<<21)>>20)!==at))continue;
+            const ptr=((q+4)&~3)+4*(h(q)&255);
+            if(!fit(ptr,4))continue;
+            const base=w(ptr);
+            if(fit(base-ROM,24)&&!(base&3))clips.add(base);
+        }
+        if(clips.size>16){clips.clear();break;}
+    }
+    const result={sites,banks,targets:new Map(),roots:0,accepted:0,conflicts:0};
     for(const e of engine){
         const {p,linked}=e;
         const setters=new Set(),tables=[];
@@ -88,7 +103,7 @@ function prepare(rom,songs){
         }
         result.conflicts+=bad.size;
         if(!bytes.size)continue;
-        const i=banks.size,voices=voicesModule.prepare(rom,instrumentBanks);banks.set(i,{bytes,voices});
+        const i=banks.size,voices=voicesModule.prepare(rom,instrumentBanks,clips),extensions=[];banks.set(i,{bytes,voices,extensions});
         const put=(pc,dst,src,delta,mask)=>sites.set(ROM+pc,
             `R[${dst}]=NativeMp2kTrack.read${i}(g,R[${src}]+${delta},${mask});`);
         put(p+2,1,2,0,EVENT);
@@ -166,6 +181,30 @@ function prepare(rom,songs){
             if(!Array.from({length:16},(_,j)=>rom.readUInt8(v+j)===psgLevel(j)).every(Boolean))continue;
             sites.set(ROM+q+10,`R[0]=NativeMp2kTrack.psgLevel(g,R[0],${hex(level)});`);
         }
+        for(const q of find(rom,0xffff,0x681a,p,Math.min(p+0x5000,rom.length-12))){
+            const base=literal(q-6,2),offset=base-ROM,thunk=bl(q+2);
+            if(base===null||(base&3)||!fit(offset,12)||!shape(thunk,[0x4710])||
+                !shape(q-16,[0xb500,0x6c0a,0x7813,0x3201,0x640a])||
+                !shape(q-4,[0x009b,0x189b,0x681a])||!shape(q+6,[0xbc01,0x4700]))continue;
+            const ext=[];
+            for(let k=0;k<=24&&fit(offset+4*k,4);k++){
+                const ptr=w(offset+4*k),next=(ptr&~1)-ROM;
+                if(!(ptr&1)){
+                    if(k<2)ext.length=0;
+                    break;
+                }
+                if(k===24||!fit(next,4)||Math.abs(next-q)>0x2000||
+                    !(h(next)===0x4770||(h(next)&0xff00)===0xb500||h(next)===0x6c0a||h(next)===0x6c08)){
+                    ext.length=0;break;
+                }
+                ext.push(ptr);
+            }
+            if(ext.length<2)continue;
+            const id=extensions.push({base,ext})-1;
+            sites.set(ROM+q,`R[2]=NativeMp2kTrack.extension${i}_${id}(g,R[3]);`);
+            result.targets.set(ROM+q,ext);
+            put(q-12,3,2,0,ARG);
+        }
         for(const q of setters)put(q,3,2,0,ARG);
         for(const {starts} of tables){
             const v=starts[12],j=starts[1],r=starts[4],u=starts[29];
@@ -214,6 +253,41 @@ function mixer(rom,installed,banks){
         put(second.offset+16,{code:`R[0]=NativeMp2kTrack.waveHeader${id}(g,R[3],12);`});
         for(const site of sampleOps)put(site.offset,{sample:id,
             lookahead:w(start+site.offset)===0xe1f310d1});
+        if([...songBanks[0][1].voices.samples.values()].some(s=>s.format===1)){
+            const init=[0xe596100c,0xe0811086,0xe2811020,0xe0413003,0xe5843028,0xe1d600b0,0xe3500000,0x0a000002,
+                0xe0433006,0xe2433010,0xe5843028];
+            for(const ins of bank.instructions){
+                const q=ins.offset;
+                if(ins.thumb||q+4*init.length>bank.bytes||
+                    init.some((op,j)=>indices.get(q+4*j)?.thumb!==false||w(start+q+4*j)!==op))continue;
+                put(q,{code:`R[1]=NativeMp2kTrack.waveHeader${id}(g,R[6],12);`});
+                put(q+20,{code:`R[0]=NativeMp2kTrack.waveFormat${id}(g,R[6]);`});
+            }
+            const resample=[0xe1d600b0,0xe3500000,0x0a000061,0xe3a004ff,0xe584003c,0xe5d40001,0xe3100010];
+            for(const ins of bank.instructions){
+                const q=ins.offset;
+                if(ins.thumb||q+4*resample.length>bank.bytes||
+                    resample.some((op,j)=>indices.get(q+4*j)?.thumb!==false||w(start+q+4*j)!==op))continue;
+                put(q,{code:`R[0]=NativeMp2kTrack.waveFormat${id}(g,R[6]);`});
+            }
+            const dpcm=[
+                0xe92d40e5,0xe1a00323,0xe594103c,0xe1500001,0x0a000017,0xe584003c,0xe3a01021,
+                0xe0020091,0xe5941024,0xe0822001,0xe2822010,0xe59f5050,0xe59f6050,0xe3a07040,
+                0xe4d2e001,0xe4c5e001,0xe4d21001,0xea000004,0xe4d21001,0xe1a00221,0xe19600d0,
+                0xe08ee000,0xe4c5e001,0xe201000f,0xe19600d0,0xe08ee000,0xe4c5e001,0xe2577002,
+                0xcafffff4,0xe59f5008,0xe203003f,0xe19510d0,0xe8bd80e5];
+            for(const ins of bank.instructions){
+                const q=ins.offset;
+                if(ins.thumb||q+140>bank.bytes||
+                    dpcm.some((op,j)=>indices.get(q+4*j)?.thumb!==false||w(start+q+4*j)!==op))continue;
+                const scratch=w(start+q+132),lookup=w(start+q+136),off=lookup-ROM;
+                if(scratch<0x03000000||scratch+64>0x03008000||(scratch&3)||off<HEADER||off+16>rom.length)continue;
+                const delta=i=>{const n=i<8?i:i-16;return (n<0?-n*n:n*n)&255;};
+                if(!Array.from({length:16},(_,j)=>rom.readUInt8(off+j)===delta(j)).every(Boolean))continue;
+                for(const d of [56,64,72])put(q+d,{dpcm:id});
+                for(const d of [80,96])put(q+d,{code:`R[0]=NativeMp2kTrack.dpcmDelta(g,R[6]+R[0],${hex(lookup)});`});
+            }
+        }
     }
     return out;
 }
@@ -225,6 +299,8 @@ function emit(dir,banks,rom,mixerSites){
 
         "    static int psgLevel(Game g,int p,int base){int i=p-base;",
         "        return i<0||i>=16?g.rb(p):i<2?0:i<6?96:i<10?64:i<14?128:32;}",
+        "    static int dpcmDelta(Game g,int p,int base){int i=p-base;",
+        "        if(i<0||i>=16)return (byte)g.rb(p);int n=i<8?i:i-16;return n<0?-n*n:n*n;}",
         "    static int pcmNote(Game g,int p,int base){int d=p-base;",
         "        return d<0||d>=180?g.rb(p):(14-d/12)*16+d%12;}",
         "    private static final int[] SEMITONES=semitones();",
@@ -241,7 +317,12 @@ function emit(dir,banks,rom,mixerSites){
         "        int p=l*5;return p<s.length()&&pair(s,p)==off&&(hex(s,p+2)&role)!=0?pair(s,p+3):-1;}",
     ];
     const pair=x=>(x<16?"0":"")+x.toString(16);
-    for(const [id,{bytes:entries,voices}] of banks){
+    for(const [id,{bytes:entries,voices,extensions=[]}] of banks){
+        for(const [j,{base,ext}] of extensions.entries()){
+            lines.push(`    private static final int[] EXT${id}_${j}={${ext.map(hex).join(",")}};`,
+                `    static int extension${id}_${j}(Game g,int p){int d=p-${hex(base)};`,
+                `        return d<0||(d&3)!=0||(d>>>2)>=EXT${id}_${j}.length?g.rw(p):EXT${id}_${j}[d>>>2];}`);
+        }
         const pages=new Map(),groups=new Map();
         for(const [a,x] of [...entries].sort((x,y)=>x[0]-y[0])){
             const p=a>>>8,grp=p>>>6;
@@ -288,13 +369,17 @@ function emit(dir,banks,rom,mixerSites){
             lines.push("        }return g.rb(p);","    }");
         }
         if(mixerSites&&mixerSites.size&&voices.samples.size){
-            const samples=[...voices.samples].sort((a,b)=>a[0]-b[0]);
+            const whole=[...voices.samples].sort((a,b)=>a[0]-b[0]),
+                samples=whole.filter(([,v])=>v.format===0),compressed=whole.filter(([,v])=>v.format===1);
             lines.push(`    static int waveHeader${id}(Game g,int p,int field){switch(p){`);
-            for(const [a,v] of samples)lines.push(`        case ${hex(a)}:return field==8?${v.start}:field==12?${v.size}:g.rw(p+field);`);
+            for(const [a,v] of whole)lines.push(`        case ${hex(a)}:return field==8?${v.start}:field==12?${v.size}:g.rw(p+field);`);
             lines.push("        default:return g.rw(p+field);}","    }",
                 `    static int waveFlags${id}(Game g,int p){switch(p){`);
-            for(const [a,v] of samples)lines.push(`        case ${hex(a)}:return ${v.flags>>>8};`);
+            for(const [a,v] of whole)lines.push(`        case ${hex(a)}:return ${v.flags>>>8};`);
             lines.push("        default:return g.rb(p+3);}","    }");
+            lines.push(`    static int waveFormat${id}(Game g,int p){switch(p){`);
+            for(const [a,v] of whole)lines.push(`        case ${hex(a)}:return ${v.format};`);
+            lines.push("        default:return g.ldrh(p);}","    }");
             // Delta blocks are independently seeded to support arbitrary sample
             // access for pitch interpolation without decoding unrelated voices.
             lines.push(`    private static final int[] WAVE_START${id}={${samples.map(([a])=>hex(a+16)).join(",")}};`,
@@ -333,6 +418,24 @@ function emit(dir,banks,rom,mixerSites){
                 lines.push(`    private static String wave${id}_${j}(int n){switch(n>>>11){`);
                 for(const [x,s] of split.entries())lines.push(`        case ${x}:return "${s}";`);
                 lines.push('        default:throw new AssertionError("invalid PCM index");}',"    }");
+            }
+            if(compressed.length){
+                lines.push(`    static int dpcmByte${id}(Game g,int wave,int p){`);
+                for(const [j,[a,v]] of compressed.entries())lines.push(
+                    `        if(wave==${hex(a)}&&p>=${hex(a+16)}&&p<${hex(a+16+v.span)})return compressed${id}_${j}(p-${hex(a+16)});`);
+                lines.push("        return g.rb(p);","    }");
+                for(const [j,[a,v]] of compressed.entries()){
+                    lines.push(`    private static int compressed${id}_${j}(int q){`,
+                        `        if(q>=${v.used})return 0; // unused cells of the final 64-sample cache line`,
+                        "        String block;switch(q/1056){");
+                    for(let begin=0;begin<v.used;begin+=1056){
+                        let block="";
+                        for(let k=begin;k<Math.min(v.used,begin+1056);k++)
+                            block+=pair(rom.readUInt8(a-ROM+16+k));
+                        lines.push(`        case ${begin/1056}:block="${block}";break;`);
+                    }
+                    lines.push("        default:throw new AssertionError();}","        return pair(block,2*(q%1056));","    }");
+                }
             }
         }
         const voice=[...voices.rows].sort((a,b)=>a[0]-b[0]),voicePages=[];

@@ -38,7 +38,7 @@ function inspect(rom,callSite){
     // Cross-check the mutable template consumer. It copies the same record out
     // of RAM, replaces the voice group, fixes both stream pointers plus the
     // command's branch pointer, and calls the sequence start routine.
-    let linked=false;
+    let linked=false,toneConsumer=null;
     for(let q=Math.max(HEADER,callSite-0x4000)&~1;q<=Math.min(rom.length-90,callSite+0x4000);q+=2){
         if((h(q)&0xff00)!==0x4800)continue;
         if(!shape(q,[0x4800,0x4682])||literal(q)!==dest)continue;
@@ -51,7 +51,9 @@ function inspect(rom,callSite){
         if(overlaps(start,0x92,p,len)||!shape(start,[0xb5f0,0x4647,0xb480,0x1c05,0x1c0f,0x6b69,0x4800,0x4281,0xd161,
             0x7ae8,0x78ba])||!shape(start+0x4e,[0x6878,0x6328])||
             !shape(start+0x86,[0x00b1,0x1c38,0x3008,0x1840,0x6800,0x6420]))continue;
-        linked=true;break;
+        linked=true;
+        if(shape(q-24,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x4681]))toneConsumer=BASE+q-24;
+        break;
     }
     if(!linked)return null;
 
@@ -70,7 +72,7 @@ function inspect(rom,callSite){
     const voice=header.voice-BASE,kind=b(voice),key=b(voice+1);
     const wave=w(voice+4);
     if(![0,8,128].includes(kind)||key>127||wave&3||!range(wave-BASE,4)||overlaps(wave-BASE,4,p,len))return null;
-    return {source,dest,returnPc:BASE+callSite+5,loads:[26,30,34,38,52].map(off=>BASE+copy+off),header,
+    return {source,dest,toneConsumer,returnPc:BASE+callSite+5,loads:[26,30,34,38,52].map(off=>BASE+copy+off),header,
         config:{rangeA:byte(18),rangeB:byte(25),instrument:byte(27),volume:byte(29),
             extension:byte(38),pan:byte(40),key:byte(42),velocity:byte(43),extensionArg:byte(46)+256*byte(47)}};
 }

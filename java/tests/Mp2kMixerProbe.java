@@ -20,6 +20,19 @@ public final class Mp2kMixerProbe {
             try{NativeMp2kTrack.pcmByte0(g,p,false);throw new AssertionError("unproven PCM range");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }
+        int dpcm=0x08002200,lut=0x08000690;
+        if(NativeMp2kTrack.waveFormat0(g,wave)!=0||NativeMp2kTrack.waveFormat0(g,dpcm)!=1)
+            throw new AssertionError("declared wave encoding");
+        for(int i=0;i<66;i++){
+            int actual=NativeMp2kTrack.dpcmByte0(g,dpcm,dpcm+16+i);
+            if(actual!=(i<36?(i*79+35)&255:0))throw new AssertionError("DPCM framed operands");
+        }
+        for(int i=0;i<16;i++){
+            int[] square={0,1,4,9,16,25,36,49,-64,-49,-36,-25,-16,-9,-4,-1};
+            if(NativeMp2kTrack.dpcmDelta(g,lut+i,lut)!=square[i])throw new AssertionError("DPCM signed delta");
+        }
+        try{NativeMp2kTrack.dpcmByte0(g,wave,dpcm+16);throw new AssertionError("different DPCM voice");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         System.out.println("PASS exact MP2K wave headers, 2137 PCM samples and guarded fallbacks");
     }
 }

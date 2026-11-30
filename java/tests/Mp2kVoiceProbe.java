@@ -51,6 +51,12 @@ public final class Mp2kVoiceProbe {
         int level=Integer.parseInt(args[12]);int[] expectedLevels={0,0,96,96,96,96,64,64,64,64,128,128,128,128,32,32};
         for(int i=0;i<16;i++)if(NativeMp2kTrack.psgLevel(g,level+i,level)!=expectedLevels[i])
             throw new AssertionError("PSG volume "+i);
+        int ext=Integer.parseInt(args[13]);
+        if(NativeMp2kTrack.extension0_0(g,ext)!=Integer.parseInt(args[14])||
+            NativeMp2kTrack.extension0_0(g,ext+4)!=Integer.parseInt(args[15]))
+            throw new AssertionError("MP2K extended commands");
+        try{NativeMp2kTrack.extension0_0(g,ext+8);throw new AssertionError("unknown extended command");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         System.out.println("PASS translated MP2K VOICE command preserves three tone fields and cursor");
     }
 }
