@@ -40,6 +40,21 @@ public final class CompilerFilesTest {
         reject(()->CompilerFiles.write(out,"../Program.java","",true));
         if(!Files.isRegularFile(out.resolve("thumb-local-7/NativeLocalThumbDispatch.java")))
             throw new AssertionError("faltó la clase del despacho Thumb");
+        Path automatic=Files.createDirectory(out.resolve("automatic"));
+        byte[] diagnostic="{\"seeds\":[\"0x08000501\"],\"relocations\":[],\"observed\":[\"0x08001001\"]}".getBytes(StandardCharsets.UTF_8);
+        Files.write(automatic.resolve("profile.json"),diagnostic);
+        Files.write(automatic.resolve("profile-0000000000000000000000000000000000000000000000000000000000000000.json"),diagnostic);
+        CompilerFiles.configureProfile(automatic,null);
+        String empty="{\"seeds\":[],\"relocations\":[]}\n";
+        if(!CompilerFiles.read(automatic,"profile.json").equals(empty))
+            throw new AssertionError("la selección automática leyó un perfil");
+        CompilerFiles.configureProfile(automatic,diagnostic);
+        if(!java.util.Arrays.equals(Files.readAllBytes(automatic.resolve("profile.json")),diagnostic))
+            throw new AssertionError("no usó el perfil explícito");
+        CompilerFiles.configureProfile(automatic,null);
+        if(!CompilerFiles.read(automatic,"profile.json").equals(empty))
+            throw new AssertionError("quedaron datos del diagnóstico al quitar el perfil");
+        System.out.println("PASS perfil general vacío incluso junto a un diagnóstico; perfil manual explícito");
         System.out.println("PASS contrato Java de entradas y salidas de Fábrica");
     }
 }

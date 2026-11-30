@@ -42,7 +42,8 @@ public final class FactoryActivity extends Activity {
         limit=new EditText(this);limit.setSingleLine(true);limit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         limit.setText("6000");limit.setHint("Límite de bloques (100 a 100000)");page.addView(limit);
         detachedMode=new CheckBox(this);
-        detachedMode.setText("Intentar sin ROM en el APK (experimental)");
+        detachedMode.setText("Generar sin incluir la ROM (experimental)");
+        detachedMode.setChecked(true);
         page.addView(detachedMode);
         demoButton=button(page,"Usar ROM de demostración",new View.OnClickListener(){public void onClick(View v){
             input=Uri.parse("gba-demo:local");

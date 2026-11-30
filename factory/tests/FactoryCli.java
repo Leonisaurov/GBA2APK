@@ -14,6 +14,7 @@ public final class FactoryCli {
           locale, FactoryCli.class.getClassLoader());
         System.out.println("ECJ resource bundle: "+locale);
         boolean detached="1".equals(System.getenv("GBA2APK_FACTORY_DETACHED"));
+        int limit=Integer.parseInt(System.getenv().getOrDefault("RECOMP_BLOCKS","6000"));
         String emit=System.getenv("GBA2APK_FACTORY_EMIT_ONLY");
         if(emit!=null){
             java.nio.file.Path base=Files.createDirectories(Paths.get(emit));
@@ -27,10 +28,8 @@ public final class FactoryCli {
                 if(Files.isRegularFile(override))Files.copy(override,in.resolve(name),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
             String selected=System.getenv("GBA2APK_COMPARE_PROFILE");
-            java.nio.file.Path p=selected==null?in.resolve("profile-"+sha+".json"):Paths.get(selected);
-            if(Files.isRegularFile(p))Files.copy(p,in.resolve("profile.json"),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            int limit=Integer.parseInt(System.getenv().getOrDefault("RECOMP_BLOCKS","6000"));
-            Factory.emit(new Factory.Bridge(rom,in,out,sha,System.out::println,detached),in,limit);
+            CompilerFiles.configureProfile(in,selected==null?null:Files.readAllBytes(Paths.get(selected)));
+            Factory.emit(new Factory.Bridge(rom,in,out,sha,System.out::println,detached,selected!=null),in,limit);
             return;
         }
 
@@ -41,7 +40,7 @@ public final class FactoryCli {
         System.out.println(Factory.convert(new FileInputStream(a[0]),new FileInputStream(a[1]),
           a.length>4?Files.readAllBytes(new File(a[4]).toPath()):null,
           new File(System.getProperty("java.io.tmpdir")),new File(a[3]),(PrivateKey)ks.getKey(alias,password),
-          (X509Certificate)ks.getCertificate(alias),6000,detached,System.out::println,
+          (X509Certificate)ks.getCertificate(alias),limit,detached,System.out::println,
           (classes,dex,resources,rom,progress)->{
               try(java.net.URLClassLoader loader=new java.net.URLClassLoader(
                   new java.net.URL[]{classes.toUri().toURL()},null)){

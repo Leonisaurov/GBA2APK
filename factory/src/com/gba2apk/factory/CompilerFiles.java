@@ -10,6 +10,7 @@ import java.util.Arrays;
 
 /** The host filesystem contract of the bundled compiler, separate from Rhino. */
 final class CompilerFiles {
+    private static final byte[] AUTOMATIC_PROFILE="{\"seeds\":[],\"relocations\":[]}\n".getBytes(StandardCharsets.UTF_8);
     private static final String[] INPUTS={
         "arm.js","recompiler.js","java_backend.js","profile.json","exec_seeds.json","iwram_relocs.json",
         "pcm-lowering.js","find-pcm-loaders.js","video-lowering.js","halfword-candidates.js",
@@ -20,6 +21,11 @@ final class CompilerFiles {
     };
     private static final String NATIVE="Native(Pcm|Video|CrtData|RecordCursor|MonoGlyph|LocalArmDispatch|LocalThumbDispatch|BiosVisual|IrqBoot|CpuSetBank|ThumbCallbacks|DirectSoundTables|AudioPlayerDescriptors|AudioSequenceTemplate|DmaArmBank|ThumbCopyLoopBank|FlashCatalog|PaletteBufferCopy|OamTemplate|SpriteResetTemplate|SaveSectionLayout|StackFlashLoops|BgLayerLayout|HeapLz77Assets|WindowLayout|SongCatalog|CompressedSpriteSheets|SpritePaletteCatalog|SpriteLayout|SpriteAnimations|Mp2kTrack|FrameSkin|MenuText)\\.java";
     private CompilerFiles(){}
+    // This is the actual Factory path. Never select data by game code,
+    // cartridge checksum, bundled diagnostic file or filename.
+    static void configureProfile(Path input,byte[] explicit)throws IOException{
+        Files.write(input.resolve("profile.json"),explicit==null?AUTOMATIC_PROFILE:explicit);
+    }
     static String read(Path input,String name)throws IOException{
         if(!Arrays.asList(INPUTS).contains(name))throw new FileNotFoundException(name);
         return new String(Files.readAllBytes(input.resolve(name)),StandardCharsets.UTF_8);

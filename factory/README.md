@@ -12,13 +12,12 @@ no instala APKs automáticamente y no depende de Termux.
 1. Abre **GBA2APK Fábrica** en Android 8.0 o posterior.
 2. Para el primer intento, usa **Usar ROM de demostración**. Para una copia
    propia, usa **Elegir .gba**. El perfil opcional define destinos indirectos
-   o código copiado a RAM. La demo, la revisión probada de Snek y FireRed en
-   inglés Rev 1 seleccionan un perfil por SHA-256. FireRed eleva el
-   presupuesto automáticamente y requiere Android 8.1 o posterior
-   porque produce dos archivos DEX. El límite de bloques controla tiempo y memoria.
-3. Marca **Intentar sin ROM en el APK (experimental)** si no quieres adjuntar
-   el cartucho. No hay lista de admisión por juego. La fábrica traduce lo que
-   reconoce y no vuelve al modo con ROM si el arranque falla.
+   o código copiado a RAM para diagnóstico. Por defecto se usa un perfil
+   vacío para cualquier título; no hay ajustes por SHA-256, código del
+   cartucho o nombre del juego. El límite de bloques controla tiempo y memoria.
+3. **Generar sin incluir la ROM (experimental)** viene marcado. La fábrica
+   traduce lo que reconoce y no vuelve al modo con ROM si el arranque falla.
+   Los resultados con varios DEX necesitan Android 8.1 o posterior.
 4. Pulsa **Generar APK**. Antes de firmar, la fábrica intenta ejecutar ocho
    cuadros del DEX en un cargador de clases aislado, sin un emulador del
    teléfono. Si la prueba falla, muestra el error y no ofrece un APK nuevo.
@@ -29,8 +28,9 @@ no instala APKs automáticamente y no depende de Termux.
 
 El arranque probado no garantiza un juego completo. Las ROMs con saltos no
 traducidos, rutinas de BIOS sin implementar, EEPROM u otros huecos pueden
-fallar más adelante. El modo normal incluye la ROM original; el experimental
-solo incluye código generado y, cuando corresponde, recursos convertidos.
+fallar más adelante. La salida por defecto solo incluye código generado y,
+cuando corresponde, recursos convertidos. Quitar la marca incluye la ROM
+original y no prueba el resultado autónomo de GBA2APK.
 En ambos modos, el código Java generado usa una implementación en Java del
 hardware que este espera, no con una copia de su código fuente original.
 
@@ -62,9 +62,12 @@ bibliotecas NDK. A diferencia de `apkc`, el dispositivo no necesita un JDK
 completo ni ejecutar un AAPT binario: el manifiesto base se enlaza al construir
 la fábrica, y el teléfono ejecuta ECJ, Rhino, D8 y el firmador como bibliotecas.
 
-`bash factory/check-parity.sh fabrica.apk juego.gba perfil.json límite`
+`GBA2APK_FACTORY_DETACHED=1 bash factory/check-parity.sh fabrica.apk juego.gba - límite`
 compara todas las clases Java emitidas por el compilador de la fábrica con
-las de Node. `GBA2APK_FACTORY_REPLAY` permite que `factory/test.sh` confirme
+las de Node, sin cargar un perfil en ninguno. Para diagnóstico se puede
+dar un `perfil.json` explícito en vez de `-`. En la prueba que firma el APK,
+`GBA2APK_FACTORY_PROFILE_FILE` permite seleccionar uno de forma explícita.
+`GBA2APK_FACTORY_REPLAY` permite que `factory/test.sh` confirme
 cuadros del juego ya compilado con ECJ, antes de firmar su APK.
 Los guiones de FireRed están en `java/tests/profiles/firered-*-replay.txt`.
 Para probar el guardado entre procesos, ejecuta primero el de partida nueva
@@ -81,16 +84,6 @@ El APK incluye los archivos de idioma y las tablas del compilador como
 recursos de Java. La prueba de Linux usa por defecto `es_US` y toma esos
 recursos del APK firmado, no de los JAR de dependencias. Se puede cambiar el
 idioma del test con `GBA2APK_TEST_LANGUAGE` y `GBA2APK_TEST_COUNTRY`.
-
-### 0.1.2: perfil de arranque de FireRed
-
-La fábrica selecciona el perfil FireRed Rev 1 cuando coinciden el código
-`BPRE`, la revisión, el tamaño y la firma de la rutina de arranque en la ROM.
-El perfil indica que la rutina ARM de `0x08000248` se copia a `0x03003580`;
-la traducción incluye la entrada en RAM incluso cuando no hay una llamada
-ROM directa. Un perfil que el usuario elija manualmente sigue teniendo
-prioridad. Para probar una entrada IWRAM sintética sin la ROM comercial:
-`bash java/check-iwram.sh`. Esto no certifica el arranque completo de FireRed.
 
 ### Prueba del contrato del compilador sin SDK
 

@@ -30,9 +30,13 @@ for i, jar in enumerate(sys.argv[2:]):
 PYRES
 runtime="$tmp/classes:$factory"
 for i in "${!jars[@]}";do runtime="$runtime:$tmp/code-$i.jar";done
+profile=()
+if [[ -n ${GBA2APK_FACTORY_PROFILE_FILE:-} ]];then
+    profile+=("$(realpath -e -- "$GBA2APK_FACTORY_PROFILE_FILE")")
+fi
 "$JAVA_HOME/bin/java" -Duser.language="${GBA2APK_TEST_LANGUAGE:-es}" \
   -Duser.country="${GBA2APK_TEST_COUNTRY:-US}" -cp "$runtime" \
-  com.gba2apk.factory.FactoryCli "$rom" "$tmp/compiler.zip" "$tmp/test.p12" "$out"
+  com.gba2apk.factory.FactoryCli "$rom" "$tmp/compiler.zip" "$tmp/test.p12" "$out" "${profile[@]}"
 if [[ -n ${GBA2APK_FACTORY_EMIT_ONLY:-} ]];then exit 0;fi
 
 digest=$(sha256sum "$rom" | cut -c1-16)

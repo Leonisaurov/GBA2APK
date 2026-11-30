@@ -17,7 +17,6 @@ import com.android.apksig.ApkSigner;
 /** Same portable conversion engine for Android and the JVM test. */
 public final class Factory {
     private static final long MAX_ROM=32L*1024*1024;
-    private static final String FIRERED_REV1="729041b940afe031302d630fdbe57c0c145f3f7b6d9b8eca5e98678d0ca4d059";
     private static final String SNEK_V11="953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140";
     private static final String PCM_NAME="pcm-[0-9a-f]{8}-[01]\\.wav";
     private static final String PLACEHOLDER="com.gba2apk.install.g0000000000000000";
@@ -72,14 +71,14 @@ public final class Factory {
         private final Path input,out;
         private final Progress progress;
         private final String digest;
-        private final boolean detached;
+        private final boolean detached,diagnosticProfile;
         private int pcmExports;
         private long pcmSamples;
-        Bridge(byte[] r,Path i,Path o,String d,Progress p,boolean detach){
-            rom=r;input=i;out=o;digest=d;progress=p;detached=detach;
+        Bridge(byte[] r,Path i,Path o,String d,Progress p,boolean detach,boolean diagnostic){
+            rom=r;input=i;out=o;digest=d;progress=p;detached=detach;diagnosticProfile=diagnostic;
         }
         public boolean detached(){return detached;}
-        public boolean snekAssets(){return detached&&digest.equals(SNEK_V11);}
+        public boolean snekAssets(){return detached&&diagnosticProfile&&digest.equals(SNEK_V11);}
         public int octet(int i){return rom[i]&255;}
         public int indexOfAscii(String s){
             byte[] token=s.getBytes(StandardCharsets.US_ASCII);
@@ -215,16 +214,6 @@ public final class Factory {
         if(Files.isDirectory(p))try(DirectoryStream<Path> entries=Files.newDirectoryStream(p)){for(Path x:entries)safeDelete(x);}
         Files.deleteIfExists(p);
     }
-    // Require both cartridge revision and the observed instruction prefix.
-    // The optional user-supplied profile still takes precedence.
-    static boolean matchesFireRedRev1(byte[] r) {
-        if (r.length!=16*1024*1024 || r[0xac]!='B' || r[0xad]!='P'
-                || r[0xae]!='R' || r[0xaf]!='E' || r[0xbc]!=1) return false;
-        final String prefix="0133a0e3023c83e2002093e5b810d3e100004fe10f402de90000a0e3b800c3e1";
-        for (int i=0;i<prefix.length()/2;i++)
-            if ((r[0x248+i]&255)!=Integer.parseInt(prefix.substring(i*2,i*2+2),16)) return false;
-        return true;
-    }
     public static String convert(InputStream romIn,InputStream compilerAssets,byte[] profile,File workRoot,
             File signed,PrivateKey key,X509Certificate cert,int budget,boolean detached,Progress p,Preflight validator)throws Exception{
         if(budget<100||budget>100000)throw new IllegalArgumentException("Límite de bloques: 100–100000");
@@ -237,21 +226,10 @@ public final class Factory {
             Path in=Files.createDirectory(temp.resolve("in")),java=Files.createDirectory(temp.resolve("generated")),
                  classes=Files.createDirectory(temp.resolve("classes")),dex=Files.createDirectory(temp.resolve("dex"));
             extract(compilerAssets,in);
-            if(profile!=null)Files.write(in.resolve("profile.json"),profile);
-            else if(Files.isRegularFile(in.resolve("profile-"+digest+".json"))){
-                Files.copy(in.resolve("profile-"+digest+".json"),in.resolve("profile.json"),StandardCopyOption.REPLACE_EXISTING);
-                if(digest.equals(FIRERED_REV1)){
-                    budget=Math.max(budget,72000);
-                    p.report("Perfil específico de FireRed Rev 1; presupuesto ampliado.");
-                }
-            }
-            else if(!detached&&matchesFireRedRev1(rom)&&Files.isRegularFile(in.resolve("profile-firered.json"))){
-                Files.copy(in.resolve("profile-firered.json"),in.resolve("profile.json"),StandardCopyOption.REPLACE_EXISTING);
-                p.report("Aplicando perfil FireRed Rev 1 (BPRE).");
-            }
-
+            CompilerFiles.configureProfile(in,profile);
+            p.report(profile==null?"Traducción general, sin perfil manual.":"Usando el perfil de diagnóstico seleccionado.");
             p.report("Traduciendo ARM/Thumb a Java…");
-            emit(new Bridge(rom,in,java,digest,p,detached),in,budget);
+            emit(new Bridge(rom,in,java,digest,p,detached,profile!=null),in,budget);
             if(!Files.isRegularFile(java.resolve("Program.java")))throw new IOException("El compilador no produjo Program.java");
             List<Path> generated=new ArrayList<>();files(java,".java",generated);
             List<String> args=new ArrayList<>(Arrays.asList("-proc:none","-source","1.8","-target","1.8","-encoding","UTF-8",

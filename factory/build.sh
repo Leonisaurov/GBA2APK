@@ -27,11 +27,6 @@ fetch r8.jar 1876b292b39befb839aa5c25b3679677296ebcf2d6ca9db0a3e8d1fea7af08c9 \
 mkdir -p "$tmp"/{bundle,assets,dex,classes}
 bundle="$tmp/bundle"
 bash "$root/factory/stage-compiler.sh" "$bundle"
-cp "$root/tools/profile-firered.json" "$bundle/profile-firered.json"
-exactFireRed="${GBA2APK_FIRE_RED_PROFILE:-$root/tools/profile-firered-exact.json}"
-if [[ -f "$exactFireRed" ]];then
-  cp "$exactFireRed" "$bundle/profile-729041b940afe031302d630fdbe57c0c145f3f7b6d9b8eca5e98678d0ca4d059.json"
-fi
 cp "$root"/java/src/com/gba2apk/game/*.java "$root"/java/android/com/gba2apk/game/*.java "$bundle/"
 "$sdk/aapt2" link --manifest "$root/factory/ChildManifest.xml" -I "$jar" -o "$tmp/child-template.apk"
 unzip -p "$tmp/child-template.apk" AndroidManifest.xml > "$bundle/ChildManifest.xml"
@@ -44,9 +39,6 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2],"w",zipfil
             dst.writestr(name,src.read(name))
 PY
 node "$root/java/tests/fixture.js" "$tmp/demo.gba"
-digest=$(sha256sum "$tmp/demo.gba" | cut -d' ' -f1)
-cp "$root/tools/tests/host_profile.json" "$bundle/profile-$digest.json"
-cp "$root/java/tests/profiles/snek.json" "$bundle/profile-953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140.json"
 (cd "$bundle";zip -q "$tmp/assets/compiler.zip" *)
 cp "$tmp/demo.gba" "$tmp/assets/demo.gba"
 if [[ -n ${GBA2APK_FACTORY_TEST_BUNDLE:-} ]];then cp "$tmp/assets/compiler.zip" "$GBA2APK_FACTORY_TEST_BUNDLE";fi
