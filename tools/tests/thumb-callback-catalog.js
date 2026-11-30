@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0xf00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -63,7 +63,48 @@ for(const [id,loader,validator,table,count,dest] of [
     assert.deepEqual([...api.discoverSetterTargets(b)],[BASE+target+1,BASE+second+1]);
     const badSwap=Buffer.from(b);badSwap.writeUInt16LE(0x7088,swap+12);
     assert.deepEqual([...api.discoverSetterTargets(badSwap)],[BASE+target+1]);
+    const create=0x920+id*0x40,runner=0x9b0+id*0x40,first=0xa40+id*0x40,
+        dispatch=0xad0+id*4,publisher2=0xae0+id*0x20,task=0xb50+id*0x20;
+    const seq=(at,ops)=>ops.forEach((x,i)=>h(at+2*i,x));
+    seq(create,[0xb5f0,0x1c02,0x0609,0x0e09,0x2600,0,0x00b0,0x1980,0x00c5,0x19ec,0x7920,0x2800,0xd112,0x6022,0x71e1,0x1c30]);
+    ldr(create+10,7,create+84);w(create+84,dest);
+    seq(create+36,[0x1c38,0x3008,0x1828,0x2100,0x2220]);
+    seq(create+50,[0x2001,0x7120,0x1c30,0xe008]);
+    seq(create+64,[0x1c70,0x0600,0x0e06,0x2e0f,0xd9e0,0x2000,0xbcf0,0xbc02,0x4708]);
+    h(runner,0xb530);bl(runner+2,first);seq(runner+6,[0x0600,0x0e00,0x2810,0xd00a]);
+    ldr(runner+14,5,runner+48);w(runner+48,dest);
+    seq(runner+16,[0x0084,0x1824,0x00e4,0x1964,0x6821]);bl(runner+26,dispatch);
+    seq(runner+30,[0x79a0,0x28ff,0xd1f5,0xbc30,0xbc01,0x4700]);
+    seq(first,[0xb500,0x2200]);ldr(first+4,0,first+44);w(first+44,dest);
+    seq(first+26,[0x2a0f,0xd809,0x0090,0x1880,0x00c0,0x18c1]);h(dispatch,0x4708);
+    ldr(publisher2,0,publisher2+12);w(publisher2+12,BASE+task+1);h(publisher2+2,0x2103);bl(publisher2+4,create);
+    seq(task,[0xb500,0x2794+id,0xbd00]);
+    assert.deepEqual([...api.discoverTaskTargets(b)],[BASE+task+1]);
+    for(const m of [x=>x.writeUInt32LE(dest+4,create+84),x=>x.writeUInt16LE(0x4700,dispatch),
+        x=>x.writeUInt16LE(0x2e0e,create+70)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(api.discoverTaskTargets(bad).size,0);
+    }
+    const objectSetter=0xc10+0x50*id,objectTask=objectSetter+0x14,objectRegister=0xd00+0x40*id,
+        follow=0xd90+0x20*id;
+    seq(objectSetter,[0x6001,0x2100,0x7101,0x4770]);
+    seq(objectTask,[0xb510,0x0600,0x0e00,0x2100]);bl(objectTask+8,first);
+    seq(objectTask+12,[0x1c04,0x6821,0x1c20]);bl(objectTask+18,dispatch);
+    seq(objectTask+22,[0xbc10,0xbc01,0x4700]);
+    h(objectRegister,0x1c04);ldr(objectRegister+2,1,objectRegister+20);w(objectRegister+20,BASE+follow+1);
+    bl(objectRegister+4,objectSetter);ldr(objectRegister+8,0,objectRegister+24);w(objectRegister+24,BASE+objectTask+1);
+    h(objectRegister+10,0x2101);bl(objectRegister+12,create);
+    seq(follow,[0xb500,0x2798+id,0xbd00]);
+    assert.deepEqual([...api.discoverTaskTargets(b)],[BASE+task+1,BASE+objectTask+1,BASE+follow+1]);
+    const change=0xe20+id*0x20,next=0xed0+8*id;
+    ldr(change,1,change+16);w(change+16,BASE+next+1);h(change+2,0x1c28);bl(change+4,objectSetter);
+    seq(next,[0xb500,0x279c+id,0xbd00]);
+    assert.deepEqual([...api.discoverTaskTargets(b)],[BASE+task+1,BASE+objectTask+1,BASE+follow+1,BASE+next+1]);
+    const unrelated=Buffer.from(b);unrelated.writeUInt16LE(0x1c08,change+2);
+    assert.equal(api.discoverTaskTargets(unrelated).has(BASE+next+1),false);
+    const badFollow=Buffer.from(b);badFollow.writeUInt16LE(0x6861,objectTask+14);
+    assert.deepEqual([...api.discoverTaskTargets(badFollow)],[BASE+task+1,BASE+objectTask+1]);
     fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id,
+        BASE+task+1,0x94+id].join(" ")+"\n");
 }
 console.log("PASS two relocated callback catalogs and 28 rejecting mutations");

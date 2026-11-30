@@ -11,7 +11,7 @@ public final class ThumbCallbackCatalogProbe {
     public static void main(String[] args){
         if(!Program.NO_CARTRIDGE)throw new AssertionError("necesita salida sin ROM");
         Game g=new Game(new byte[0]);
-        int base=Integer.parseInt(args[0]),dest=Integer.parseInt(args[1]),size=args.length-6;
+        int base=Integer.parseInt(args[0]),dest=Integer.parseInt(args[1]),size=args.length-8;
         g.ww(dest-4,0x11223344);
         g.ww(dest+4*size,0x55667788);
         g.stepFrame(700000);
@@ -28,7 +28,7 @@ public final class ThumbCallbackCatalogProbe {
         fails(()->NativeThumbCallbacks.read0(g,base,size-1));
         fails(()->NativeThumbCallbacks.read0(g,base+4*size,0));
         g.CPSR|=Game.CPSR_T;
-        for(int i=args.length-4;i<args.length;i+=2){
+        for(int i=args.length-6;i<args.length;i+=2){
             int target=Integer.parseInt(args[i]);
             g.R[14]=0x08000221;g.R[15]=target&~1;
             if(Program.run(g,target)==0||g.R[7]!=Integer.parseInt(args[i+1]))

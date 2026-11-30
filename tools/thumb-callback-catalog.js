@@ -236,4 +236,75 @@ function discoverSetterTargets(rom){
     }
     return targets;
 }
-module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,emit,MAX_PLANS};
+// Bounded Thumb scheduler arena: register/export only function pointers
+// published to a slot consumed by its independently verified BX veneer.
+function discoverTaskTargets(rom){
+    const readers=new Set(),writers=new Set(),targets=new Set(),
+        h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    for(const p of find(rom,0xffff,0x6821,HEADER+24,rom.length-14)){
+        const f=p-24,arena=lit(f+14,5);
+        if(arena===null||(arena&3)||!(arena>=0x02000000&&arena+640<=0x02040000||
+            arena>=0x03000000&&arena+640<=0x03008000)||
+            !eq(f,[0xb530])||!eq(f+6,[0x0600,0x0e00,0x2810,0xd00a])||
+            !eq(f+16,[0x0084,0x1824,0x00e4,0x1964,0x6821])||!eq(bl(p+2),[0x4708])||
+            !eq(p+6,[0x79a0,0x28ff,0xd1f5,0xbc30,0xbc01,0x4700]))continue;
+        const first=bl(f+2);
+        if(!eq(first,[0xb500,0x2200])||lit(first+4,0)!==arena||
+            !eq(first+26,[0x2a0f,0xd809,0x0090,0x1880,0x00c0,0x18c1]))continue;
+        readers.add(arena);
+    }
+    if(!readers.size)return targets;
+    for(const p of find(rom,0xffff,0x6022,HEADER+26,rom.length-56)){
+        const f=p-26,arena=lit(f+10,7);
+        if(!readers.has(arena)||!eq(f,[0xb5f0,0x1c02,0x0609,0x0e09,0x2600])||
+            !eq(f+12,[0x00b0,0x1980,0x00c5,0x19ec,0x7920,0x2800,0xd112,0x6022,0x71e1,0x1c30])||
+            !eq(f+36,[0x1c38,0x3008,0x1828,0x2100,0x2220])||
+            !eq(f+50,[0x2001,0x7120,0x1c30,0xe008])||
+            !eq(f+64,[0x1c70,0x0600,0x0e06,0x2e0f,0xd9e0,0x2000,0xbcf0,0xbc02,0x4708]))continue;
+        writers.add(f);
+    }
+    if(!writers.size)return targets;
+    const objectReaders=new Set(),objectSetters=new Set();
+    function isObjectTask(f){
+        if(objectReaders.has(f))return true;
+        if(!eq(f,[0xb510,0x0600,0x0e00,0x2100])||!ok(bl(f+8),2)||!eq(f+12,[0x1c04]))return false;
+        for(let p=f+14;p<f+92&&ok(p,10);p+=2){
+            if(!eq(p,[0x6821,0x1c20])||!eq(bl(p+4),[0x4708]))continue;
+            if(!eq(p+8,[0xbc10,0xbc01,0x4700]))continue;
+            objectReaders.add(f);return true;
+        }
+        return false;
+    }
+    for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+        if(!writers.has(bl(p)))continue;
+        const args=(h(p-2)&0xff00)===0x2100?p-4:(h(p-4)&0xff00)===0x2100?p-2:-1;
+        const v=lit(args,0),t=v-BASE-1;
+        if(!(v&1)||!ok(t,4)||t>=p-4&&t<=p+4)continue;
+        if((h(t)&0xff00)===0xb500||h(t)===0x4770)targets.add(v);
+        if(args===p-4&&ok(p-12,16)&&eq(p-12,[0x1c04])&&
+            eq(bl(p-8),[0x6001,0x2100,0x7101,0x4770])&&isObjectTask(t)){
+            const next=lit(p-10,1),f=next-BASE-1;
+            if((next&1)&&ok(f,4)&&(h(f)&0xff00)===0xb500){
+                targets.add(next);objectSetters.add(bl(p-8));
+            }
+        }
+        if(targets.size>768)return new Set();
+    }
+    if(objectSetters.size)for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+        if(!objectSetters.has(bl(p)))continue;
+        const mov=h(p-2),r=mov>>>3&7;
+        if((mov&0xffc7)!==0x1c00||r<2)continue;
+        const target=lit(p-4,1),t=target-BASE-1;
+        if((target&1)&&ok(t,4)&&(h(t)&0xff00)===0xb500)targets.add(target);
+        if(targets.size>768)return new Set();
+    }
+    return targets;
+}
+module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,emit,MAX_PLANS};

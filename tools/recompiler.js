@@ -757,7 +757,8 @@ function buildBlockTop(addr, thumb, queue) {
         auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic"};
       if (fl && typeof fl.target === "function") {
         const t = fl.target(a) >>> 0;
-        if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: true });   // BL/B inmediatos Thumb conservan estado
+        if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: true,
+          local:(!fl.term&&(half&0xf000)===0xd000) });   // BL/B inmediatos Thumb conservan estado
         else if(auditPath)auditExternal.push({site:a,target:t|1,kind:"direct-outside-rom"});
       }
       // Thumb indirect BL from a literal via LR (compiler/linker trampolines).
@@ -846,7 +847,8 @@ function buildBlockTop(addr, thumb, queue) {
       a = (a + adv) >>> 0;
       // BL: el punto de retorno es el LR que pone la traducción (target|1 para
       // BL a ARM, addr+4 para BL a Thumb), no necesariamente addr+4.
-      if (!thumbCaseCall&&((fl.pair && fl.term === "uncond") || fl.link)) succs.push({ addr: a, thumb: true });
+      if (!thumbCaseCall&&((fl.pair && fl.term === "uncond") || fl.link))
+        succs.push({ addr: a, thumb: true, local:true });
       if (javaDir && (half & 0xFF00) === 0xDF00) {
         continuation={addr:a,returns:false};
         lines.push(`  R[15] = 0x${a.toString(16)}u;`);
@@ -937,11 +939,17 @@ function buildBlockTop(addr, thumb, queue) {
         const bx=(instr & 0xFFFFFFF0)===(0xE12FFF10 | 0);
         const movPc=(instr & 0xFFFFFFF0)===(0xE1A0F000 | 0);
         if(bx||movPc){
-          const previous=romU32(off-4),r=instr&15;
-          let target=armAdrTarget(previous,prevAddr,r);
+          const r=instr&15;
+          let previous=romU32(off-4),at=prevAddr;
+          // ARMv4T interworking call: materialize the target, form the link
+          // from the architectural PC, then BX. The link changes only LR.
+          if(bx&&r<14&&n>=2&&(previous===0xe1a0e00f||previous===0xe28fe000)){
+            previous=romU32(off-8);at-=4;
+          }
+          let target=armAdrTarget(previous,at,r);
           if(bx&&r<15&&target===null&&((previous&0xff7f0000)>>>0)===0xe51f0000&&
               (previous>>>12&15)===r){
-            const literal=prevAddr+8+((previous&0x800000)?1:-1)*(previous&4095);
+            const literal=at+8+((previous&0x800000)?1:-1)*(previous&4095);
             const pos=literal-ROM_BASE;
             if((literal&3)===0&&pos>=0xc0&&pos+4<=rom.length)target=romU32(pos);
           }
@@ -986,7 +994,7 @@ function buildBlockTop(addr, thumb, queue) {
     continuation={addr:a,returns:true};
     lines.push(`  R[15] = 0x${(a >>> 0).toString(16)}u;`);
     lines.push(`  return;`);
-    succs.push({ addr: a >>> 0, thumb });
+    succs.push({ addr: a >>> 0, thumb, local:true });
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported });
   for (const sb of succs) {
@@ -1053,9 +1061,29 @@ if (javaDir) {
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
   const abiCallbacks=new Set([...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
-    ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[])]);
+    ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
+    ...(thumbCallbacks?.discoverTaskTargets(rom)??[])]);
   const callbackEdges=[];
-  for(const t of abiCallbacks)buildBlockTop(t&~1,true,callbackEdges);
+  const callbackBodies=[];
+  function reserveCallbackBlock(address,thumb){
+    const links=[];
+    buildBlockTop(address,thumb,links);
+    for(const s of links)(s.local?callbackBodies:callbackEdges).push(s);
+  }
+  // A verified entrance alone is unusable if the budget starves its return
+  // sites behind unrelated callees. Share a bounded first pass over local
+  // continuations of all verified callbacks, then expand their call graphs.
+  const cap=Math.min(maxBlocks,blocks.length+Math.max(32,Math.min(1100,Math.floor(maxBlocks/8))));
+  for(const t of abiCallbacks){
+    if(blocks.length>=cap){callbackEdges.push({addr:t&~1,thumb:true});continue;}
+    reserveCallbackBlock(t&~1,true);
+  }
+  let body=0;
+  for(;body<callbackBodies.length&&blocks.length<cap;body++){
+    const s=callbackBodies[body];
+    reserveCallbackBlock(s.addr,s.thumb);
+  }
+  top.push(...callbackBodies.slice(body));
   top.push(...callbackEdges);
   if (top.length > 1) console.error(`[recomp] semillas forzadas: ${top.length - 1}`);
   drain(top);
