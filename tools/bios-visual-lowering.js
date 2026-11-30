@@ -338,3 +338,7 @@ exports.emit=function(dir,plans,veneers=[]){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeBiosVisual.java"),out.join("\n")+"\n",{flag:"wx"});
 };
+
+exports.decodeLz77=function(rom,source){
+    return decode(rom,source-ROM,false,false);
+};

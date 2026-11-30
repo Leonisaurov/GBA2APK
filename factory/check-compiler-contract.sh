@@ -23,6 +23,8 @@ node "$root/tools/tests/oam-template.js" "$d/fixtures"
 node "$root/tools/tests/sprite-reset-template.js" "$d/fixtures"
 node "$root/tools/tests/save-section-layout.js" "$d/fixtures"
 node "$root/tools/tests/stack-flash-loops.js" "$d/fixtures"
+node "$root/tools/tests/bg-layer-layout.js" "$d/fixtures"
+node "$root/tools/tests/heap-lz77-assets.js" "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"
@@ -132,4 +134,18 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/StackFlashLoopsProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.StackFlashLoopsProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="bg-layers-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/BgLayerLayoutProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.BgLayerLayoutProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="heap-lz-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/HeapLz77AssetsProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.HeapLz77AssetsProbe "${expected[@]}"
 done

@@ -188,6 +188,10 @@ const dmaArmModule=irqBoot?require("./dma-arm-bank"):null;
 const dmaArm=dmaArmModule?dmaArmModule.prepare(rom):null;
 const thumbLoopBankModule=dmaArm&&dmaArm.plans.length?require("./thumb-copy-loop-bank"):null;
 const thumbLoopBank=thumbLoopBankModule?thumbLoopBankModule.prepare(rom,dmaArm):null;
+const heapLzModule=noCartridge&&biosVisualModule?require("./heap-lz77-assets"):null;
+const heapLz=heapLzModule?heapLzModule.prepare(rom):null;
+const bgLayerModule=noCartridge?require("./bg-layer-layout"):null;
+const bgLayer=bgLayerModule?bgLayerModule.prepare(rom):null;
 const saveSectionModule=noCartridge?require("./save-section-layout"):null;
 const saveSections=saveSectionModule?saveSectionModule.prepare(rom):null;
 const oamModule=noCartridge?require("./oam-template"):null;
@@ -573,6 +577,11 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(paletteBuffer&&paletteBuffer.sites.has(a))c=`if(!${paletteBuffer.sites.get(a)}){ ${c} }`;
       if(half===0xdf0c||(half>=0xdf10&&half<=0xdf18))c=lowerBiosVisual(off,true,n)||c;
+      if(heapLz&&heapLz.swis.has(a)){
+        const guard=heapLz.swis.get(a).map(i=>`NativeHeapLz77Assets.unpack${i}(g)`).join("||");
+        c=`if(!(${guard})){ ${c} }`;
+      }
+      if(heapLz&&heapLz.readers.has(a))c=heapLz.readers.get(a);
       if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
       if(video&&video.sites.has(a))c=video.sites.get(a);
       if(thumbCallbacks&&half===0x6813){
@@ -598,6 +607,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
+      if(bgLayer&&bgLayer.sites.has(a))c=bgLayer.sites.get(a);
       if(saveSections&&saveSections.sites.has(a))c=saveSections.sites.get(a);
       if(oamTemplate&&oamTemplate.sites.has(a))c=oamTemplate.sites.get(a);
       if(flashCatalog&&flashCatalog.sites.has(a))c=flashCatalog.sites.get(a);
@@ -1190,6 +1200,8 @@ if (javaDir) {
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
+  if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
+  if(bgLayer&&bgLayer.plans.length)bgLayerModule.emit(javaDir,bgLayer.plans);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
