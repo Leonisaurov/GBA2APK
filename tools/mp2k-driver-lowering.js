@@ -1,6 +1,6 @@
 "use strict";
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"),
-    graph=require("./mp2k-track"),callbacks=require("./thumb-callback-catalog");
+    graph=require("./mp2k-track"),callbacks=require("./thumb-callback-catalog"),voicesModule=require("./mp2k-voices");
 const ROM=0x08000000,HEADER=0xc0,hex=n=>"0x"+n.toString(16);
 const EVENT=1,ARG=2,LINK=4;
 function prepare(rom,songs){
@@ -45,8 +45,11 @@ function prepare(rom,songs){
             setters.add(common[0]+6);tables.push({tab,starts});
             sections.push([tab.base-ROM,144]);
         }
-        const intervals=graph.intervals([...sections,[p,80]]),roots=new Set();
-        for(const plan of linked)for(const r of plan.headers.values())for(const x of r.streams)roots.add(x);
+        const intervals=graph.intervals([...sections,[p,80]]),roots=new Map(),instrumentBanks=new Map();
+        for(const plan of linked)for(const r of plan.headers.values())for(const x of r.streams){
+            if(!roots.has(x))roots.set(x,new Set());
+            roots.get(x).add(r.voice);
+        }
         result.roots+=roots.size;
         const bytes=new Map(),bad=new Set();
         function insert(a,value,role){
@@ -55,7 +58,7 @@ function prepare(rom,songs){
             if(prev&&prev.value!==value){bad.add(a);bytes.delete(a);return;}
             bytes.set(a,{value,role:(prev?prev.role:0)|role});
         }
-        for(const root of roots){
+        for(const [root,groups] of roots){
             const out=graph.parse(rom,root,intervals);
             if(out.failure)continue;
             result.accepted++;
@@ -65,13 +68,19 @@ function prepare(rom,songs){
                 for(const o of r.operands){
                     if(o.kind==="track"){
                         for(let i=0;i<4;i++)insert(o.address+i,o.value>>>(i*8)&255,LINK);
-                    }else insert(o.address,o.value,ARG);
+                    }else{
+                        insert(o.address,o.value,ARG);
+                        if(o.kind==="instrument")for(const owner of groups){
+                            if(!instrumentBanks.has(owner))instrumentBanks.set(owner,new Set());
+                            instrumentBanks.get(owner).add(o.value);
+                        }
+                    }
                 }
             }
         }
         result.conflicts+=bad.size;
         if(!bytes.size)continue;
-        const i=banks.size;banks.set(i,bytes);
+        const i=banks.size,voices=voicesModule.prepare(rom,instrumentBanks);banks.set(i,{bytes,voices});
         const put=(pc,dst,src,delta,mask)=>sites.set(ROM+pc,
             `R[${dst}]=NativeMp2kTrack.read${i}(g,R[${src}]+${delta},${mask});`);
         put(p+2,1,2,0,EVENT);
@@ -79,6 +88,12 @@ function prepare(rom,songs){
         for(const {starts} of tables){
             const v=starts[12],j=starts[1],r=starts[4],u=starts[29];
             if(shape(v,[0x46f4,0x6c0a,0x7813,0x3201,0x640a,0x005a,0x18d2,0x0092]))put(v+4,3,2,0,ARG);
+            if(voices.rows.size&&shape(v+16,[0x6b03,0x18d2,0x6813])&&
+               shape(v+26,[0x624b,0x6853])&&shape(v+34,[0x628b,0x6893])&&shape(v+42,[0x62cb,0x4760])&&
+               bl(v+22)===bl(v+30)&&bl(v+22)===bl(v+38)&&shape(bl(v+22),[0xb401,0x0e50,0xd105])){
+                for(const [delta,field] of [[20,0],[28,1],[36,2]])
+                    sites.set(ROM+v+delta,`R[3]=NativeMp2kTrack.voice${i}(g,R[2],${field});`);
+            }
             if(shape(j,[0xb500,0x6c0a,0x78d0,0x0200,0x7893,0x4318,0x0200,0x7853,0x4318,0x0200])&&
                 shape(bl(j+20),[0x7813,0xb401,0x0e50,0xd105])){
                 put(j+4,0,2,3,LINK);put(j+8,3,2,2,LINK);put(j+14,3,2,1,LINK);
@@ -99,7 +114,7 @@ function emit(dir,banks){
         "        int p=l*5;return p<s.length()&&pair(s,p)==off&&(hex(s,p+2)&role)!=0?pair(s,p+3):-1;}",
     ];
     const pair=x=>(x<16?"0":"")+x.toString(16);
-    for(const [id,entries] of banks){
+    for(const [id,{bytes:entries,voices}] of banks){
         const pages=new Map(),groups=new Map();
         for(const [a,x] of [...entries].sort((x,y)=>x[0]-y[0])){
             const p=a>>>8,grp=p>>>6;
@@ -116,6 +131,24 @@ function emit(dir,banks){
             lines.push(`    private static int bank${id}_${n}(int p,int role){switch(p>>>8){`);
             for(const i of ids)lines.push(`        case ${i}:return lookup("${pages.get(i).join("")}",p&255,role);`);
             lines.push("        default:return -1;}","    }");
+        }
+        const voice=[...voices.rows].sort((a,b)=>a[0]-b[0]),voicePages=[];
+        for(let j=0;j<voice.length;j+=64)voicePages.push(voice.slice(j,j+64));
+        if(voicePages.length){
+            lines.push(`    static int voice${id}(Game g,int p,int field){`);
+            for(const [j,rows] of voicePages.entries())
+                lines.push(`        if(p>=${hex(rows[0][0])}&&p<=${hex(rows[rows.length-1][0])})return voice${id}_${j}(g,p,field);`);
+            lines.push("        return g.rw(p+4*field);","    }");
+            for(const [j,rows] of voicePages.entries()){
+                lines.push(`    private static int voice${id}_${j}(Game g,int p,int field){switch(p){`);
+                for(const [addr,r] of rows){
+                    const branch=r.group!==undefined,
+                        vec=branch?[r.group,r.selector]:[r.wave,r.env.reduce((v,x,k)=>v|(x<<(8*k)),0)>>>0],
+                        head=(r.type|r.key<<8|r.length<<16|r.pan<<24)>>>0;
+                    lines.push(`        case ${hex(addr)}:return field==0?${hex(head)}:field==1?${hex(vec[0])}:field==2?${hex(vec[1])}:g.rw(p+4*field);`);
+                }
+                lines.push("        }return g.rw(p+4*field);","    }");
+            }
         }
     }
     lines.push("}");

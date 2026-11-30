@@ -1,0 +1,57 @@
+"use strict";
+const ROM=0x08000000,HEADER=0xc0;
+function prepare(rom,banks){
+    const rows=new Map(),samples=new Map(),waves=new Set(),splits=new Map();
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p);
+    const fit=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const ptr=(a,n,align=4)=>(a&(align-1))===0&&fit(a-ROM,n);
+    function wave(a){
+        if(samples.has(a))return true;
+        if(!ptr(a,16))return false;
+        const p=a-ROM,format=h(p),flags=h(p+2),frequency=w(p+4),start=w(p+8),size=w(p+12);
+        if(format!==0||(flags!==0&&flags!==0x4000)||frequency===0||frequency>0x7fffffff||
+            size===0||size>0x200000||!ptr(a,16+size)||start>=size)return false;
+        samples.set(a,{format,flags,frequency,start,size});return true;
+    }
+    function load(a){
+        if(rows.has(a))return;
+        if(!ptr(a,12))return;
+        const p=a-ROM,type=b(p),key=b(p+1),length=b(p+2),pan=b(p+3),
+            data=w(p+4),env=[b(p+8),b(p+9),b(p+10),b(p+11)];
+        let detail;
+        if(type===64||type===128){
+            if(key!==0||length!==0||pan!==0||!ptr(data,12))return;
+            const selector=w(p+8);
+            if(type===128){
+                if(selector!==0)return;
+                detail={group:data,selector:0};
+            }else{
+                if(!ptr(selector,128,1))return;
+                const ids=Array.from({length:128},(_,i)=>b(selector-ROM+i));
+                if(ids.some(i=>i>127)||!ptr(data,12*(1+Math.max(...ids))))return;
+                splits.set(selector,ids);detail={group:data,selector};
+            }
+        }else{
+            if(key>127)return;
+            const source=type&7;
+            if(type&~31)return;
+            if(source===0){
+                if(!wave(data))return;
+                detail={wave:data,env};
+            }else if(source===3){
+                if(!ptr(data,16)||env[0]>7||env[1]>7||env[2]>15||env[3]>7)return;
+                waves.add(data);detail={wave:data,env};
+            }else if(source===1||source===2||source===4){
+                if(data>(source===4?1:3)||env[0]>7||env[1]>7||env[2]>15||env[3]>7)return;
+                detail={wave:data,env};
+            }else return;
+        }
+        rows.set(a,{type,key,length,pan,...detail});
+    }
+    for(const [group,ids] of banks){
+        if(!ptr(group,12))continue;
+        for(const id of ids)if(id>=0&&id<128)load(group+12*id);
+    }
+    return {rows,samples,waves,splits};
+}
+module.exports={prepare};

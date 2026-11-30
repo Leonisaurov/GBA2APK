@@ -1,0 +1,49 @@
+"use strict";
+const fs=require("node:fs"),assert=require("node:assert/strict"),players=require("../audio-player-descriptors"),
+    catalog=require("../song-catalog"),api=require("../mp2k-driver-lowering"),voices=require("../mp2k-voices"),ROM=0x08000000;
+const dir=process.argv[2];
+for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
+    const b=Buffer.alloc(0x4000);fs.readFileSync(`${dir}/mp2k-driver-${id}.gba`).copy(b);
+    const h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
+        seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|((x>>1)&2047)]);};
+    const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
+    const loader=0x2500+id*0x20,validator=0x2540+id*0x20,common=0x2580+id*0x20,
+        handler=0x2600+id*0x40,table=0x2800+id*0x100,zone=0x2a00+id*0x80,
+        wave=0x2d00+id*0x40,group=0x3100+id*0x100,slot=2+id,tone=group+12*slot;
+    const pool1=loader+0x18,pool2=validator+0x18;
+    seq(loader,[0x46f4,0x2124,0,0x6813,0,0,0xc008,0x3204,0x3901,0xdcf8,0x4760]);
+    lit(loader+4,2,pool1);w(pool1,ROM+table);bl(loader+8,validator);
+    seq(validator,[0xb401,0x0e50,0xd105,0,0x4282,0xd301,0x0b90,0xd000,0x2300,0xbc01,0x4770]);
+    lit(validator+6,0,pool2);w(pool2,ROM+table);
+    seq(common,[0x6c0a,0x1c53,0x640b,0x7813,0xe7ed]);
+    seq(zone,[0x46f4,0,0,0x4760]);bl(zone+2,common);
+    seq(zone+8,[0x4770,0x46c0]);
+    for(let i=0;i<36;i++)w(table+4*i,ROM+1+(i===12?handler:[9,10,11,13,14,15,16,18,20,23].includes(i)?zone:zone+8));
+    seq(handler,[0x46f4,0x6c0a,0x7813,0x3201,0x640a,0x005a,0x18d2,0x0092,0x6b03,0x18d2,0x6813,
+        0,0,0x624b,0x6853,0,0,0x628b,0x6893,0,0,0x62cb,0x4760]);
+    for(const n of [22,30,38])bl(handler+n,validator);
+    const inspect=x=>api.prepare(x,catalog.prepare(x,players.prepare(x).plans).plans);
+    const plan=catalog.prepare(b,players.prepare(b).plans).plans[0],
+        found=[...plan.headers.values()].find(p=>p.streams.includes(ROM+track));
+    w(found.addr-ROM+4,ROM+group);
+    b[track]=0xbd;b[track+1]=slot;b[track+2]=0xb1;
+    w(tone,0x00643c00);w(tone+4,ROM+wave);w(tone+8,0xdb94a313);
+    w(wave,0x40000000);w(wave+4,0x001d3100);w(wave+8,2);w(wave+12,8);
+    b.set([0,4,12,24,0x80,0xcb,0x44,0],wave+16);
+    const bank=new Map([[ROM+group,new Set([slot])]]);
+    const out=voices.prepare(b,bank);
+    assert.equal(out.rows.size,1);assert.equal(out.samples.get(ROM+wave).frequency,0x1d3100);
+    const sites=inspect(b).sites;
+    for(const delta of [20,28,36])assert.match(sites.get(ROM+handler+delta),/voice0/);
+    for(const put of [
+        x=>x.writeUInt32LE(0x40000001,wave),x=>x.writeUInt32LE(0,wave+4),
+        x=>x.writeUInt32LE(8,wave+8),x=>x.writeUInt32LE(0x200001,wave+12),
+        x=>x.writeUInt8(128,tone+1),x=>x.writeUInt32LE(ROM+wave+2,tone+4)
+    ]){const x=Buffer.from(b);put(x);assert.equal(voices.prepare(x,bank).rows.size,0);}
+    const mutated=Buffer.from(b);mutated.writeUInt16LE(0x684b,handler+28);
+    assert.equal(inspect(mutated).sites.has(ROM+handler+20),false);
+    fs.writeFileSync(`${dir}/mp2k-voice-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/mp2k-voice-${id}.expect`,[ROM+handler,ROM+track,ROM+group,ROM+wave,ROM+fn,slot].join(" ")+"\n");
+}
+console.log("PASS two tone bank and consumer proofs, typed PCM header and 14 rejecting mutations");
