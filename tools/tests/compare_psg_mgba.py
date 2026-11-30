@@ -57,7 +57,7 @@ def noise_pattern(samples, rate, short):
     return edges, match
 
 
-def native(core_path, rom_path):
+def native(core_path, rom_path, capture_pixels=0):
     lib = c.CDLL(str(core_path.resolve()))
     env_type = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
     vid_type = c.CFUNCTYPE(None, c.c_void_p, c.c_uint, c.c_uint, c.c_size_t)
@@ -67,6 +67,32 @@ def native(core_path, rom_path):
     state_type = c.CFUNCTYPE(c.c_int16, c.c_uint, c.c_uint, c.c_uint, c.c_uint)
 
     samples = []
+    fmt, pixel_result = 0, None
+    def env(command, data):
+        nonlocal fmt
+        if command == 10:
+            fmt=c.cast(data,c.POINTER(c.c_int))[0]
+            return fmt in (0,1,2)
+        return False
+
+    def video(data,w,h,pitch):
+        nonlocal pixel_result
+        if not capture_pixels or not data or w<capture_pixels or h<1:
+            return
+        size=4 if fmt==1 else 2
+        raw=c.string_at(data,capture_pixels*size)
+        pixels=[]
+        for i in range(0,len(raw),size):
+            val=int.from_bytes(raw[i:i+size],sys.byteorder)
+            if fmt==1:
+                r,g,b=(val>>19)&31,(val>>11)&31,(val>>3)&31
+            elif fmt==2:
+                r,g,b=(val>>11)&31,(val>>6)&31,val&31
+            else:
+                r,g,b=(val>>10)&31,(val>>5)&31,val&31
+            pixels.append(r|(g<<5)|(b<<10))
+        pixel_result=tuple(pixels)
+
     def audio(left, right):
         samples.append(left)
     def batch(data, size):
@@ -74,8 +100,8 @@ def native(core_path, rom_path):
         return size
 
     callbacks = {
-        "environment": env_type(lambda command, data: command == 10),
-        "video_refresh": vid_type(lambda *unused: None),
+        "environment": env_type(env),
+        "video_refresh": vid_type(video),
         "audio_sample": aud_type(audio),
         "audio_sample_batch": batch_type(batch),
         "input_poll": poll_type(lambda: None),
@@ -110,6 +136,10 @@ def native(core_path, rom_path):
         lib.retro_get_system_av_info(c.byref(info))
         for _ in range(18):
             lib.retro_run()
+        if capture_pixels:
+            if pixel_result is None:
+                raise ValueError("mGBA no entregó los píxeles del contador")
+            return pixel_result
         return samples, info.timing.sample_rate
     finally:
         if loaded:

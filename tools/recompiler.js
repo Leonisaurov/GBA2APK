@@ -76,6 +76,8 @@ if(localArmDispatchArg&&!noCartridge)throw new Error("--local-arm-dispatch requi
 const localArmModule=localArmDispatchArg?require("./local-arm-dispatch"):null;
 const localArmPlans=localArmModule?localArmModule.find(rom):[],localArmLoads=new Map();
 localArmPlans.forEach((p,i)=>localArmLoads.set(p.site,i));
+const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
+if(cartFetchTiming&&!javaDir)throw new Error("--cart-fetch-timing requiere salida Java");
 const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
@@ -983,7 +985,7 @@ if (javaDir) {
     if(missingCrtKey||crtForwarders.some(f=>!keys.has(f.destination)))
       throw new Error("Faltan bloques comprobados del puente CRT en la compilación");
   }
-  require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge);
+  require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
   if(typedCrt.length)require("./crt-resource-audit").emitJava(javaDir,typedCrt);
@@ -1000,6 +1002,7 @@ if (javaDir) {
   if(translatedPalettes)console.error(`[sin-cartucho] ${translatedPalettes} transferencias convertidas a colores RGB`);
   if(auditPath){
     const summary=require("./translation-audit")({entry:entryTarget,blocks,discarded,budget:maxBlocks});
+    summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
     fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});
   }
   process.exit(0);

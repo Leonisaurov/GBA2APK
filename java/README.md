@@ -199,3 +199,13 @@ temporizador sin PSG; en modo combinado las muestras retenidas se mezclan
 a 32 768 Hz. Para el ruido compara transiciones, repetición del registro
 de 7/15 bits y envolvente. Wave RAM comprueba los bancos de 32/64 muestras,
 las escrituras por byte/mitad/palabra, rotación y el ajuste de volumen al 75 %.
+
+### Temporización experimental de lecturas de instrucciones
+
+`--cart-fetch-timing` cuenta instrucciones ejecutadas en la salida Java
+y modela las esperas secuenciales/no secuenciales del cartucho sin prefetch.
+No se habilita por defecto en la Fábrica. La auditoría marca esta modalidad
+como no exacta: no modela todos los accesos de datos, relleno del pipeline
+ni interrupciones a mitad del bloque. `bash java/check-cart-fetch-timing.sh
+[mgba_libretro.so]` comprueba la diferencia al añadir NOP en bucles ARM y
+Thumb con dos valores de WAITCNT, y verifica que el oráculo ejecutó en ROM.

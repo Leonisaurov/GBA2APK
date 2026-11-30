@@ -186,6 +186,27 @@ public final class Game {
         for(int i=0;i<len;i++)if(iwram[off+i]!=rom[source+i])return false;
         return true;
     }
+    private static final int[] CART_FIRST_WAIT={4,3,2,8},CART_NEXT_WAIT={2,4,8};
+    private int fetchCycles,fetchNext=-1,fetchWidth;
+    void startFetchBlock(){fetchCycles=0;}
+    int endFetchBlock(){return Math.max(1,fetchCycles);}
+    static int unbufferedCartCycles(int address,int width,boolean sequential,int wait){
+        int bank=((address>>>24)-8)>>>1;
+        if(bank>2||bank<0||(width!=2&&width!=4))throw new IllegalArgumentException("espera de cartucho inválida");
+        int shift=2+3*bank;
+        int first=CART_FIRST_WAIT[(wait>>>shift)&3]+1;
+        int next=((wait&(1<<(shift+2)))==0?CART_NEXT_WAIT[bank]:1)+1;
+        // The first halfword of each 128 KiB region is nonsequential.
+        return (sequential&&(address&0x1ffff)!=0?next:first)+(width==4?next:0);
+    }
+    void fetchTick(int address,int width){
+        int region=(address>>>24)&255;
+        if(region>=8&&region<=13)
+            fetchCycles+=unbufferedCartCycles(address,width,address==fetchNext&&width==fetchWidth,raw16(io,0x204));
+        else if(region==2)fetchCycles+=width==4?6:3;
+        else fetchCycles++;
+        fetchNext=address+width;fetchWidth=width;
+    }
     boolean endBlock(){return true;}
     void unsupported(String reason) {
         StringBuilder e=new StringBuilder(reason+" PC="+Integer.toHexString(key&~1)
@@ -682,6 +703,8 @@ public final class Game {
     private void setIo(int off,int val) {
         if(off==0x130||off==6)return;
         if(off==0x202){put16(io,off,raw16(io,off)&~val);return;}
+        if(off==0x204){put16(io,off,val&0x5fff);return;}
+
         if(off==0x84){
             int before=raw16(io,0x84)&0x80;
             if((val&0x80)==0){

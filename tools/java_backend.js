@@ -47,7 +47,7 @@ function lower(line, key) {
   return line;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming) {
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
@@ -58,12 +58,30 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge) {
     const group=groups[i];
     const src = [`package ${qualified};\nimport static ${qualified}.Game.*;\nfinal class JavaBlock${i} {`,
       "static int run(Game g, int key) { switch (key) {"];
-    for (let n=0;n<group.length;n++) { const b=group[n]; src.push(`case ${hex(b.key)}: f${n}(g); return ${Math.max(1, Math.round(b.ninstr * (b.key&1 ? 1.2 : 1.3)))};`); }
+    for (let n=0;n<group.length;n++){
+      const b=group[n];
+      src.push(cartFetchTiming?`case ${hex(b.key)}: g.startFetchBlock(); f${n}(g); return g.endFetchBlock();`:
+        `case ${hex(b.key)}: f${n}(g); return ${Math.max(1, Math.round(b.ninstr * (b.key&1 ? 1.2 : 1.3)))};`);
+    }
     src.push("default: return 0; }}");
     for (let n=0;n<group.length;n++) {
       const b=group[n];
       src.push(`static void f${n}(Game g) { int[] R = g.R;\n`);
-      Array.prototype.push.apply(src,b.lines.map(l=>lower(l,b.key)));
+      for(const line of b.lines){
+        if(cartFetchTiming){
+          const source=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
+          if(source){
+            const pc=Number(source[1]),thumb=(b.key&1)!==0;
+            const emitted=pc+(b.aliasOf===undefined?0:(b.key&~1)-(b.aliasOf&~1));
+            const off=pc-0x08000000;
+            src.push(`g.fetchTick(${hex(emitted)},${thumb?2:4});`);
+            if(thumb&&off>=0&&off+4<=rom.length&&
+                (rom.readUInt16LE(off)&0xf800)===0xf000&&(rom.readUInt16LE(off+2)&0xf800)===0xf800)
+              src.push(`g.fetchTick(${hex(emitted+2)},2);`);
+          }
+        }
+        src.push(lower(line,b.key));
+      }
       src.push("}");
     }
     src.push("}");
