@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../palette-buffer-copy");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0,0x410,0x570,0x700,160]]){
-    const b=Buffer.alloc(0xa00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0xe00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const bl=(p,to)=>{const x=to-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
     const lit=(p,reg,at,v)=>{h(p,0x4800|(reg<<8)|((at-((p+4)&~3))/4));w(at,v);};
     const a=0x02008400+id*0x1800,c=a+1024;
@@ -22,9 +22,24 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
     h(wrap,0xdf0b);h(wrap+2,0x4770);
     const palette=Array.from({length:num},(_,i)=>(i*0x545+0xbe+id)&0x7fff);
     palette.forEach((x,i)=>h(from+2*i,x));
+    const start=0xb40+id*0x80,seq=(p,ops)=>ops.forEach((op,i)=>h(p+2*i,op));
+    if(id){
+        seq(start,[0x2300,0,0,0,0x1c84,0x20f1,0x0040,0x1809,0x1812,0x8820,0x8010,0x8820,0x8008,
+            0x3402,0x3102,0x3202,0x3301,0x2b04,0xddf5]);
+        lit(start+2,2,start+0x2c,a);lit(start+4,0,start+0x30,ROM+from);lit(start+6,1,start+0x34,c);
+    }else{
+        seq(start,[0,0,0,0x20f1,0x0040,0x1809,0x1812,0x2304,0x89a0,0x8010,0x89a0,0x8008,
+            0x3102,0x3202,0x3b01,0x2b00,0xdaf6]);
+        lit(start,2,start+0x2c,a);lit(start+2,4,start+0x30,ROM+from);lit(start+4,1,start+0x34,c);
+    }
     const plan=api.prepare(b);
     assert.equal(plan.plans.length,1);
     assert.equal(plan.plans[0][0].rows.size,1);
+    assert.equal(plan.peekSites.size,2);
+    for(const change of [
+        b=>b.writeUInt32LE(c+4,start+0x34),
+        b=>b.writeUInt16LE(0x8410,start+(id?20:18))
+    ]){const mutation=Buffer.from(b);change(mutation);assert.equal(api.prepare(mutation).peekSites.size,0);}
     for(const mut of [
         x=>x.writeUInt32LE(ROM+from+1,p+0x20),x=>x.writeUInt16LE(0x2001,sizeSite),
         x=>x.writeUInt16LE(0x2710,sizeSite),x=>x.writeUInt32LE(c+4,helper+0x44),
@@ -40,4 +55,4 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
     fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,...palette].join(" ")+"\n");
 }
-console.log("PASS two dual-buffer RGB15 paths and 20 rejecting mutations");
+console.log("PASS two dual-buffer RGB15 paths and 24 rejecting mutations");

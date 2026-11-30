@@ -4,10 +4,10 @@ const ROM=0x08000000,HEADER=0xc0,EWRAM=0x02000000,END=0x02040000;
 const hex=n=>"0x"+n.toString(16);
 const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom,provedSpritePalettes=[]){
-    const plans=[],sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const plans=[],sites=new Map(),peekSites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const bounds=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const wrappers=new Map(),origins=new Map();
-    if(!bounds(HEADER,48))return {plans,sites};
+    if(!bounds(HEADER,48))return {plans,sites,peekSites};
     const shape=(p,ops)=>!(p&1)&&bounds(p,2*ops.length)&&ops.every((v,i)=>{
         const mask=(v&0xf800)===0x4800?0xff00:v===0xf000||v===0xf800?0xf800:0xffff;
         return (h(p+i*2)&mask)===v;
@@ -30,7 +30,7 @@ function prepare(rom,provedSpritePalettes=[]){
             [first.slot,second.slot].some(q=>overlaps(q,4,start,46)))continue;
         origins.set(start,{start,a,b,swi,links:[ROM+start+27,ROM+start+41],rows:new Map()});
     }
-    if(!origins.size)return {plans,sites};
+    if(!origins.size)return {plans,sites,peekSites};
     let entries=0;
     for(const p of find(rom,0xf800,0xf000,HEADER+6,rom.length-3)){
         if((h(p+2)&0xf800)!==0xf800)continue;
@@ -69,7 +69,7 @@ function prepare(rom,provedSpritePalettes=[]){
         const key=src.value+":"+bytes;
         if(contract.rows.has(key))continue;
         contract.rows.set(key,{source:src.value,bytes,colors});
-        if(++entries>128)return {plans:[],sites:new Map()};
+        if(++entries>128)return {plans:[],sites:new Map(),peekSites:new Map()};
     }
     for(const row of provedSpritePalettes){
         const contract=origins.get(row.helper-ROM),from=row.source-ROM,bytes=row.bytes;
@@ -84,7 +84,7 @@ function prepare(rom,provedSpritePalettes=[]){
         }
         if(colors.length!==16)continue;
         contract.rows.set(key,{source:row.source,bytes,colors});
-        if(++entries>256)return {plans:[],sites:new Map()};
+        if(++entries>256)return {plans:[],sites:new Map(),peekSites:new Map()};
     }
     for(const c of origins.values())if(c.rows.size){
         if(!wrappers.has(c.swi))wrappers.set(c.swi,[]);
@@ -94,7 +94,30 @@ function prepare(rom,provedSpritePalettes=[]){
         const id=plans.push(variants)-1;
         sites.set(ROM+pc,`NativePaletteBufferCopy.transfer${id}(g)`);
     }
-    return {plans,sites};
+    for(const start of find(rom,0xffff,0x1809,HEADER+14,rom.length-34)){
+        let origin,baseReg;
+        if(shape(start-10,[0x4a00,0x4c00,0x4900,0x20f1,0x0040,0x1809,0x1812,0x2304,
+            0x89a0,0x8010,0x89a0,0x8008,0x3102,0x3202,0x3b01,0x2b00,0xdaf6])){
+            origin=[start-10,start-8,start-6];baseReg=12;
+        }else if(shape(start-14,[0x2300,0x4a00,0x4800,0x4900,0x1c84,0x20f1,0x0040,0x1809,0x1812,
+            0x8820,0x8010,0x8820,0x8008,0x3402,0x3102,0x3202,0x3301,0x2b04,0xddf5])){
+            origin=[start-14+2,start-14+4,start-14+6];baseReg=0;
+        }else continue;
+        const [dst,src,backup]=origin.map(literal);
+        if(!dst||!src||!backup)continue;
+        for(const [i,variants] of plans.entries()){
+            const match=variants.find(v=>v.a===dst.value&&v.b===backup.value&&
+                [...v.rows.values()].some(r=>r.source===src.value&&r.bytes>=16));
+            if(!match)continue;
+            if(!match.peeks)match.peeks=new Set();
+            match.peeks.add(src.value);
+            const first=start+(baseReg===12?6:4);
+            for(const offset of [0,4])peekSites.set(ROM+first+offset,
+                `R[0]=NativePaletteBufferCopy.peek${i}(g,R[4]+${baseReg},${hex(src.value)},R[2],R[1]);`);
+            break;
+        }
+    }
+    return {plans,sites,peekSites};
 }
 
 // SDK luminance effects may quantize an already-clamped RGB15 gray value.
@@ -129,6 +152,17 @@ function emit(dir,plans){
             rows.set(key,{row,index});
             lines.push(`    private static final int[] RGB${i}_${index}=colors${i}_${index}();`,
                 `    private static int[] colors${i}_${index}(){return new int[]{${row.colors.map(hex).join(",")}};}`);
+        }
+        if(p.some(v=>v.peeks&&v.peeks.size)){
+            lines.push(`    static int peek${i}(Game g,int p,int source,int a,int b){int d=p-source;`,
+                "        if((d&1)!=0||d<0||(a&1)!=0||b!=a+1024)return g.ldrh(p);");
+            for(const variant of p)for(const source of variant.peeks||[]){
+                const match=[...variant.rows.values()].filter(x=>x.source===source).sort((a,b)=>b.bytes-a.bytes)[0],
+                    index=rows.get(source+":"+match.bytes).index;
+                lines.push(`        if(source==${hex(source)}&&d<${match.bytes}&&a>=${hex(variant.a)}&&a<${hex(variant.a+1024)}){`,
+                    `            int x=RGB${i}_${index}[d>>>1];return ((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10);}`);
+            }
+            lines.push("        return g.ldrh(p);","    }");
         }
         lines.push(`    static boolean transfer${i}(Game g){`,"        int[] r=g.R;",
             "        if(r[0]!=r[6]||r[2]!=r[5]||r[2]<1||r[2]>512||(r[1]&1)!=0)return false;",

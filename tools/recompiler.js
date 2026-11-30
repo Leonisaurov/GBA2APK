@@ -639,6 +639,7 @@ function buildBlockTop(addr, thumb, queue) {
           seedTarget(p.callback);
         }
       }
+      if(paletteBuffer&&paletteBuffer.peekSites.has(a))c=paletteBuffer.peekSites.get(a);
       if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);
       if(songCatalog&&songCatalog.sites.has(a))c=songCatalog.sites.get(a);
       if(mp2k&&mp2k.sites.has(a))c=mp2k.sites.get(a);

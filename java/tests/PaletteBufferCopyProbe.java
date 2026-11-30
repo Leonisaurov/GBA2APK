@@ -25,6 +25,14 @@ public final class PaletteBufferCopyProbe {
         g=new Game(new byte[0]);g.R[3]=513-len;
         try{g.stepFrame(700000);throw new AssertionError("transferencia fuera de búfer");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        for(int i=0;i<len;i++)
+            if(NativePaletteBufferCopy.peek0(g,v[2]+2*i,v[2],v[0]+200,v[1]+200)!=v[i+4])
+                throw new AssertionError("filtered RGB15 read");
+        for(int[] bad:new int[][]{{v[2]+1,v[0],v[1]},{v[2]+2*len,v[0],v[1]},
+                {v[2],v[0]+1024,v[1]+1024},{v[2],v[0],v[1]+2}}){
+            try{NativePaletteBufferCopy.peek0(g,bad[0],v[2],bad[1],bad[2]);throw new AssertionError("unguarded palette");}
+            catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        }
         System.out.println("PASS both palette copies preserve RGB15, ABI and buffer bounds");
     }
 }
