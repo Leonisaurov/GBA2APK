@@ -104,13 +104,41 @@ function inspectFlagDispatch(rom,load){
     return {load:BASE+load,base:BASE+base,targets,address:addr};
 }
 
+// Some consumers choose one of N negative opcodes, with a final nonnegative
+// row. Prove both arms' arithmetic and keep the real veneer and call intact.
+function inspectSignedDispatch(rom,load){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fits=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    if((load&1)||!fits(load-24,32))return null;
+    const start=load-24,limit=h(start)&255,literal=load-8;
+    if(limit<1||limit>15||
+        ![0x2200|limit,0x2300,0x5ec8,0x2800,0xda02,0x3000|limit,0x0400,0x0c02].every((x,i)=>h(start+2*i)===x)||
+        (h(literal)&0xff00)!==0x4800||
+        ![0x0411,0x1389,0x1809,0x6809].every((x,i)=>h(load-6+2*i)===x)||
+        (h(load+2)&0xffc7)!==0x1c00||(h(load+4)&0xf800)!==0xf000||(h(load+6)&0xf800)!==0xf800)return null;
+    const veneer=load+8+((h(load+4)<<21)>>9)+2*(h(load+6)&2047),pool=((literal+4)&~3)+4*(h(literal)&255);
+    if(!fits(veneer,2)||h(veneer)!==0x4708||!fits(pool,4)||
+        overlaps(pool,4,start,32)||overlaps(veneer,2,start,32)||overlaps(pool,4,veneer,2))return null;
+    const base=w(pool)-BASE,n=4*(limit+1),targets=[];
+    if((base&3)||!fits(base,n)||overlaps(base,n,start,32)||overlaps(base,n,pool,4)||overlaps(base,n,veneer,2))return null;
+    for(let i=0;i<=limit;i++){
+        const dst=w(base+4*i),a=(dst&~1)-BASE;
+        if(!(dst&1)||!fits(a,4)||overlaps(a,4,base,n)||overlaps(a,4,pool,4)||
+            overlaps(a,4,start,32)||overlaps(a,4,veneer,2))return null;
+        const first=h(a);
+        if(first!==0x4770&&(first&0xfe00)!==0xb400&&
+           (first&0xffc0)!==0x1c00&&(first&0xf800)!==0x2000)return null;
+        if(translateThumb(first,BASE+a,h(a+2))===null)return null;
+        targets.push(dst);
+    }
+    return {load:BASE+load,base:BASE+base,targets,address:1};
+}
+
 function emit(dir,plans){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
         if(p.address!==undefined){
             lines.push(`    static int flag${i}(Game g,int source){`,
-                `        if(source==${hex(p.base)})return ${hex(p.targets[0])};`,
-                `        if(source==${hex(p.base+4)})return ${hex(p.targets[1])};`,
+                ...p.targets.map((target,j)=>`        if(source==${hex(p.base+4*j)})return ${hex(target)};`),
                 "        return g.rw(source);","    }");
             continue;
         }
@@ -123,4 +151,4 @@ function emit(dir,plans){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeThumbCallbacks.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={inspect,inspectFlagDispatch,emit,MAX_PLANS};
+module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,emit,MAX_PLANS};

@@ -11,6 +11,7 @@ node "$root/tools/tests/irq-bootstrap-fixture.js" "$d/fixtures"
 node "$root/tools/tests/cpuset-bank-audit.js" "$d/fixtures"
 node "$root/tools/tests/thumb-callback-catalog.js" "$d/fixtures"
 node "$root/tools/tests/thumb-flag-dispatch.js" "$d/fixtures"
+node "$root/tools/tests/thumb-signed-dispatch.js" "$d/fixtures"
 node "$root/tools/tests/direct-sound-tables.js" "$d/fixtures"
 node "$root/tools/tests/audio-player-descriptors.js" "$d/fixtures"
 node "$root/tools/tests/audio-sequence-template.js" "$d/fixtures"
@@ -258,3 +259,10 @@ node "$root/tools/tests/mp2k-mixer.js" "$d/pcm-wave"
 "${j}javac" --release 8 -d "$d/mp2k-mixer" "$d/pcm-wave/"*.java \
   "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/Mp2kMixerProbe.java"
 "${j}java" -cp "$d/mp2k-mixer" com.gba2apk.game.Mp2kMixerProbe
+for id in 0 1; do
+  name="thumb-signed-dispatch-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ThumbSignedDispatchProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.ThumbSignedDispatchProbe "${expected[@]}"
+done

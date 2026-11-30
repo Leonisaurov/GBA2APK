@@ -619,7 +619,7 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(thumbCallbacks&&(half&0xffc7)===0x6801){
         if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
-          const plan=thumbCallbacks.inspectFlagDispatch(rom,off);
+          const plan=thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off);
           thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);
           if(plan)thumbCallbackPlans.push(plan);
         }

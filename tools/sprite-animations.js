@@ -95,6 +95,7 @@ function prepare(rom,sprites){
         }
         if(shape(p-10,[0x7818,0x68a1,0x0080,0x1840,0x7811,0x6800,0x0089,0x1809,0x880f,0x46b8])){
             add(p,ptr(0));add(p+6,read(7,1,2));
+            if(shape(p+10,[0x6808,0x0281,0x0e8b]))add(p+10,read(0,1,4));
         }
     }
     return {sites,pointers,frames};

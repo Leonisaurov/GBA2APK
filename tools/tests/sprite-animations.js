@@ -48,6 +48,12 @@ for(const [id,tpl,fn,newEntry] of [[0,0xa00,0x900,0x220],[1,0xb40,0x990,0x240]])
         assert.equal(checkShape.sites.size,5);
         assert.match(checkShape.sites.get(at),/pointer/);
         assert.match(checkShape.sites.get(at+2*span),/word/);
+        if(ops[ops.length-2]===0x880f){
+            [0x6808,0x0281,0x0e8b].forEach((op,i)=>x.writeUInt16LE(op,loc+2*(ops.length+i)));
+            assert.match(check(x).sites.get(at+10),/word.*4/);
+            x.writeUInt16LE(0x6810,loc+2*ops.length);
+            assert.equal(check(x).sites.has(at+10),false);
+        }
         x.writeUInt16LE(0x46c0,loc+2*(anchor+span));
         assert.equal(check(x).sites.size,3);
     }
