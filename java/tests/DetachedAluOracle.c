@@ -14,6 +14,31 @@ int main(void) {
         else if(!strcmp(op,"xor")) result=a^b;
         else if(!strcmp(op,"or")) result=a|b;
         else if(!strcmp(op,"bic")) result=a&~b;
+        else if(!strcmp(op,"rrx")){
+            result=(carry<<31)|(a>>1);
+            carry=a&1;
+        }else if((op[0]=='l'&&op[1]=='s')||(op[0]=='a'&&op[1]=='s')||!strcmp(op,"ror")){
+            const unsigned n=(op[3]=='i')?(op[2]=='l'?0:32):(b&255);
+            const unsigned top=a>>31;
+            result=a;
+            if(n){
+                if(!strcmp(op,"ror")){
+                    const unsigned rot=n%32;
+                    if(rot)result=(a>>rot)|(a<<(32-rot));
+                    carry=result>>31;
+                }else if(op[2]=='l'){
+                    carry=n<=32?(a>>(32-n))&1:0;
+                    result=n<32?a<<n:0;
+                }else if(op[0]=='a'){
+                    carry=n>=32?top:(a>>(n-1))&1;
+                    result=n>=32?(top?UINT32_MAX:0):
+                        (a>>n)|(top?(UINT32_MAX<<(32-n)):0);
+                }else{
+                    carry=n<=32?(a>>(n-1))&1:0;
+                    result=n<32?a>>n:0;
+                }
+            }
+        }
         else{
             if(!strcmp(op,"rsb")||!strcmp(op,"rsc")){uint32_t t=a;a=b;b=t;}
             const int subtract=strchr("sr",op[0])!=NULL;
