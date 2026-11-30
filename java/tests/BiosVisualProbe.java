@@ -20,19 +20,21 @@ public final class BiosVisualProbe {
             verifyFill(g,e[0],e[2],e[3]);
             if(e[4]!=0)verifyFill(g,e[4],e[4]+e[2]-e[0],e[3]);
         }
-        for(int i=11;i<e.length;i++)
-            if(resource(g,e[0],i-11,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-11));
+        for(int i=12;i<e.length;i++)
+            if(resource(g,e[0],i-12,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-12));
         if(e[4]!=0){
             if(g.R[0]!=e[1]||g.R[1]!=e[4]+e[2]-e[0])
                 throw new AssertionError("segundo llamador BIOS");
-            for(int i=11;i<e.length;i++)
-                if(resource(g,e[0],i-11,bytes)!=resource(g,e[4],i-11,bytes))
-                    throw new AssertionError("datos del segundo llamador BIOS "+(i-11));
+            if(((g.CPSR>>>5)&1)!=(e[6]&1))
+                throw new AssertionError("el retorno no restauró el modo del llamador");
+            for(int i=12;i<e.length;i++)
+                if(resource(g,e[0],i-12,bytes)!=resource(g,e[4],i-12,bytes))
+                    throw new AssertionError("datos del segundo llamador BIOS "+(i-12));
             String error=service==0x10||service==0x13||service>=0x16?
                     "BIOS SWI "+Integer.toHexString(service):"cartucho no traducida";
-            rejectVeneer(e[5],e[0],info,0x08000100|(e[6]&1),error);
-            rejectVeneer(e[5],e[0]+2,info,e[6],error);
-            if(info!=0)rejectVeneer(e[5],e[0],info+4,e[6],error);
+            rejectVeneer(e[5],e[0],info,0x08000100|(e[6]&1),e[11]!=0,error);
+            rejectVeneer(e[5],e[0]+2,info,e[6],e[11]!=0,error);
+            if(info!=0)rejectVeneer(e[5],e[0],info+4,e[6],e[11]!=0,error);
         }
         Game bad=new Game(new byte[0]);
         try{
@@ -54,9 +56,9 @@ public final class BiosVisualProbe {
     private static int resource(Game g,int base,int i,boolean bytes){
         return bytes?g.rb(base+i):g.rh(base+i*2);
     }
-    private static void rejectVeneer(int source,int dest,int info,int link,String error)throws Exception{
+    private static void rejectVeneer(int source,int dest,int info,int link,boolean thumb,String error)throws Exception{
         Game g=new Game(new byte[0]);g.R[0]=source;g.R[1]=dest;g.R[2]=info;g.R[14]=link;
-        if((link&1)!=0)g.CPSR|=0x20;
+        if(thumb)g.CPSR|=0x20;
         try{
             NativeBiosVisual.class.getDeclaredMethod("veneer0",Game.class).invoke(null,g);
             throw new AssertionError("puente BIOS aceptó una llamada sin prueba");

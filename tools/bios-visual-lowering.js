@@ -209,6 +209,22 @@ function candidates(rom,thumb,mask,value,start,end){
     }
     return found;
 }
+function crossRelay(rom,p,thumb,wrappers){
+    if(p<0xc0||(p&3)||p+(thumb?8:12)>rom.length)return null;
+    if(thumb){
+        // LDR r3,[pc,#0]; BX r3; .word arm_entry
+        if(rom.readUInt16LE(p)!==0x4b00||rom.readUInt16LE(p+2)!==0x4718)return null;
+    }else{
+        // LDR ip,[pc,#0]; BX ip; .word thumb_entry|1
+        if(rom.readUInt32LE(p)!==0xe59fc000||rom.readUInt32LE(p+4)!==0xe12fff1c)return null;
+    }
+    const target=rom.readUInt32LE(p+(thumb?4:8));
+    if(target<ROM+0xc0||target>=ROM+rom.length||(thumb?(target&3)!==0:!(target&1)))return null;
+    const w=wrappers.get(2*((target&~1)-ROM)+Number(!thumb));
+    // BX LR is the only recognized epilogue that exchanges state.
+    if(!w||w.entry!==w.p)return null;
+    return w;
+}
 exports.veneers=function(rom){
     const wrappers=new Map();
     for(const thumb of [false,true])for(const service of SERVICES){
@@ -230,8 +246,8 @@ exports.veneers=function(rom){
         }
     }
     let total=0,bytes=0;
+    if(!wrappers.size)return new Map();
     for(const thumb of [false,true]){
-        if(!Array.from(wrappers.values()).some(w=>w.thumb===thumb))continue;
         const width=thumb?2:4;
         for(const p of candidates(rom,thumb,thumb?0xf800:0xff000000,
                 thumb?0xf000:0xeb000000,0xc0+2*width,rom.length-3)){
@@ -241,11 +257,14 @@ exports.veneers=function(rom){
                 if((lo&0xf800)!==0xf800)continue;
                 dst=p+4+((hi<<21)>>9)+2*(lo&2047);
             }else dst=p+8+4*((rom.readUInt32LE(p)<<8)>>8);
-            const w=wrappers.get(2*dst+Number(thumb));
+            const direct=wrappers.get(2*dst+Number(thumb));
+            const w=direct||crossRelay(rom,dst,thumb,wrappers);
             if(!w)continue;
             const plan=callPlan(rom,p,thumb,w.service,4);
-            if(!plan||(plan.source<ROM+w.p+2*width&&plan.sourceEnd>ROM+w.entry)||
-                (plan.info&&plan.info<ROM+w.p+2*width&&plan.info+8>ROM+w.entry))continue;
+            if(!plan)continue;
+            const overlaps=(start,end)=>(plan.source<ROM+end&&plan.sourceEnd>ROM+start)||
+                (plan.info&&plan.info<ROM+end&&plan.info+8>ROM+start);
+            if(overlaps(w.entry,w.p+(w.thumb?4:8))||(!direct&&overlaps(dst,dst+(thumb?8:12))))continue;
             if(++total>128||(bytes+=plan.data.length)>0x40000)return new Map();
             w.rows.push({link:ROM+p+4+Number(thumb),plan});
         }

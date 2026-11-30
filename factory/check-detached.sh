@@ -35,7 +35,7 @@ node "$root/tools/tests/record-cursor-fixture.js" "$d"
 node "$root/tools/tests/mono-glyph-fixture.js" "$d"
 node "$root/tools/tests/local-arm-dispatch-fixture.js" "$d"
 node "$root/tools/tests/bios-visual-fixture.js" "$d"
-for name in unprofiled unprofiled-alt demo-new-hash copied-bridge crt-catalog records-0 records-2 records-3 records-4 font-0 font-1 text-0 text-1 local-0 local-1 local-2 local-3 local-4 bios-{0..39}; do
+for name in unprofiled unprofiled-alt demo-new-hash copied-bridge crt-catalog records-0 records-2 records-3 records-4 font-0 font-1 text-0 text-1 local-0 local-1 local-2 local-3 local-4 bios-{0..41}; do
   bash "$root/factory/test.sh" "$1" "$d/$name.apk" "$d/$name.gba"
   cmp <(unzip -Z1 "$d/$name.apk" | sort) <(printf 'AndroidManifest.xml\nclasses.dex\n')
 done

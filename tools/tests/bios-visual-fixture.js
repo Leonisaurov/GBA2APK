@@ -37,9 +37,10 @@ const fastFixtures=[
 const wrap=cases=>cases.map(f=>Object.assign({},f,{veneer:true}));
 const stackWrap=[fixtures[0],ramFixtures[3],bitFixtures[1],fastFixtures[0]]
     .map(f=>Object.assign({},f,{veneer:true,stack:true}));
+const crossWrap=[fixtures[0],fixtures[1]].map(f=>Object.assign({},f,{veneer:true,cross:true}));
 for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),huffFixtures,wrap(huffFixtures),
         deltaFixtures,wrap(deltaFixtures),bitFixtures,wrap(bitFixtures),fastFixtures,wrap(fastFixtures),
-        stackWrap).entries()){
+        stackWrap,crossWrap).entries()){
     const b=Buffer.alloc(0x41000),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p),
           thumb=f.thumb,gbaSrc=0x1400+i*0x40,relative=i*0x22,
           dest=f.fast?(f.wram?0x02010000:VIDEO)+2*relative:
@@ -75,16 +76,22 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     op(0xe3a03033,0x2333);
     const contractLiteral=contract?lit(2,contract):0;
     const sourceLiteral=lit(0,ROM+gbaSrc),destLiteral=lit(1,dest);
-    const swi=pc,stub=0x380,stubSwi=stub+(f.stack?(thumb?2:4):0),
+    const swi=pc,stub=0x380,stubThumb=f.cross?!thumb:thumb,
+        stubSwi=f.cross?0x3a0:stub+(f.stack?(thumb?2:4):0),
         armSwi=0xef000000+(service<<16),thumbSwi=0xdf00+service;
     const callStub=()=>{
         const delta=stub-pc-(thumb?4:8);
         if(thumb){
             h(pc,0xf000|((delta>>12)&0x7ff));h(pc+2,0xf800|((delta>>1)&0x7ff));pc+=4;
+            if(f.cross){h(stub,0x4b00);h(stub+2,0x4718);w(stub+4,ROM+stubSwi);}
+        }else{
+            w(pc,0xeb000000|((delta>>2)&0xffffff));pc+=4;
+            if(f.cross){w(stub,0xe59fc000);w(stub+4,0xe12fff1c);w(stub+8,ROM+stubSwi+1);}
+        }
+        if(stubThumb){
             if(f.stack)h(stub,0xb500);
             h(stubSwi,thumbSwi);h(stubSwi+2,f.stack?0xbd00:0x4770);
         }else{
-            w(pc,0xeb000000|((delta>>2)&0xffffff));pc+=4;
             if(f.stack)w(stub,0xe92d4000);
             w(stubSwi,armSwi);w(stubSwi+4,f.stack?0xe8bd8000:0xe12fff1e);
         }
@@ -127,21 +134,27 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     }
     const prove=rom=>{
         if(!f.veneer)return inspect(rom,swi,thumb);
-        const hit=veneers(rom).get(2*stubSwi+Number(thumb));
+        const hit=veneers(rom).get(2*stubSwi+Number(stubThumb));
         const row=hit&&hit.rows.find(r=>r.link===ROM+swi+4+Number(thumb));
         return row?row.plan:null;
     };
     const p=prove(b);
     assert.ok(p);
     if(f.veneer){
-        const rows=veneers(b).get(2*stubSwi+Number(thumb)).rows;
+        const rows=veneers(b).get(2*stubSwi+Number(stubThumb)).rows;
         assert.deepEqual(rows.map(r=>r.link),[ROM+swi+4+Number(thumb),ROM+secondCall+4+Number(thumb)]);
         assert.deepEqual(rows.map(r=>r.plan.dest),[dest,mirror]);
-        const noReturn=Buffer.from(b);noReturn.fill(0,stubSwi+(thumb?2:4),stubSwi+(thumb?4:8));
+        const noReturn=Buffer.from(b);noReturn.fill(0,stubSwi+(stubThumb?2:4),stubSwi+(stubThumb?4:8));
         assert.equal(prove(noReturn),null);
         if(f.stack){
             const noSave=Buffer.from(b);noSave.fill(0,stub,stubSwi);
             assert.equal(prove(noSave),null);
+        }
+        if(f.cross){
+            const wrongIsa=Buffer.from(b);wrongIsa[stub+(thumb?4:8)]^=1;
+            assert.equal(prove(wrongIsa),null);
+            const wrongReg=Buffer.from(b);wrongReg[stub+(thumb?2:4)]^=8;
+            assert.equal(prove(wrongReg),null);
         }
     }
     assert.equal(p.sourceEnd,ROM+sourceEnd);
@@ -203,6 +216,6 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     const exp=[dest,f.fast?p.source:p.sourceEnd,p.destEnd,
         f.fast?f.fill:(f.rle||f.huff||f.delta||f.pack)?0x33:0,f.veneer?mirror:0,
         p.source,ROM+swi+4+Number(thumb),f.wram?1:0,service,contract,
-        f.stack?(ROM+secondCall+4+Number(thumb)):0,...f.want];
+        f.stack?(ROM+secondCall+4+Number(thumb)):0,Number(stubThumb),...f.want];
     fs.writeFileSync(dir+"/bios-"+i+".expect",exp.map(n=>n.toString(16)).join(" ")+"\n");
 }

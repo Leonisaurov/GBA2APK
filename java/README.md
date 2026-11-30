@@ -224,6 +224,10 @@ Huffman (SWI 0x13) también admite símbolos de cuatro u ocho bits en EWRAM
 alineada. Verifica el árbol y el flujo en palabras completas antes de emitir
 los bytes, y deja intacto R3. Una llamada que no satisfaga las guardas no se
 traduce.
+Los relés ARM↔Thumb de salto literal también se reconocen cuando delegan en
+`SWI; BX LR`. Se comprueba la dirección y el bit de modo del destino, y el
+enlace se toma del llamador original. Los puentes con `POP {PC}` no se
+usan para cambiar de modo.
 Los filtros diferenciales (SWI 0x16 a 0x18) reconstruyen los valores con
 aritmética modular de 8 o 16 bits. Se verifica el ancho de la cabecera, la
 región de destino y que no haya una media palabra parcial en VRAM.
