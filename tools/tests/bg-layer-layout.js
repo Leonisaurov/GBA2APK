@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../bg-layer-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,fn,src] of [[0,0x220,0x350,0x640],[1,0x220,0x3b0,0x750]]){
-    const b=Buffer.alloc(0xa00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0xe00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,ops)=>ops.forEach((v,i)=>h(p+i*2,v));
     const bl=(p,to)=>{const dx=to-p-4;h(p,0xf000|((dx>>12)&2047));h(p+2,0xf800|((dx>>1)&2047));};
     const branch=(p,to)=>h(p,0xe000|(((to-p-4)>>1)&2047));
@@ -36,7 +36,22 @@ for(const [id,entry,fn,src] of [[0,0x220,0x350,0x640],[1,0x220,0x3b0,0x750]]){
         x=>x.writeUInt32LE(0x04000000,pool)]){
         const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad).plans.length,0);
     }
+    const upload=0x800+0x130*id,draw=0xa80+0x40*id,map=0xc60+0x60*id,width=5+id,height=4+id;
+    seq(draw,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb081,0x4688,0x9909,0x9c0a,0x0600,0x0e05,0x0612,
+        0x0e12,0x4692,0x061b,0x0e1f,0x0609,0x0e09,0x4689,0x0624,0x0e26]);
+    seq(draw+116,[0x1c03,0x18a8,0x0040,0x1980,0x8821,0x8001,0x3402,0x1c50,0x0400,0x0c02,0x429a,0xdbf4]);
+    seq(draw+240,[0xb001,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc01,0x4700]);
+    seq(upload,[0,0x2000|width,0x9000,0x2000|height,0x9001,0x2001,0x2205,0x2305]);
+    lit(upload,1,upload+32,ROM+map);bl(upload+16,draw);
+    for(let i=0;i<width*height;i++)h(map+2*i,(i*147+23+id)|((i&3)<<10)|((i%8)<<12));
+    const region=api.prepareTilemaps(b);
+    assert.equal(region.sites.has(ROM+draw+124),true);
+    assert.equal(region.maps.get(ROM+map).rows.length,width*height);
+    for(const m of [x=>x.writeUInt16LE(0x2220,upload+12),x=>x.writeUInt16LE(0x7821,draw+124),
+        x=>x.writeUInt32LE(ROM+map+1,upload+32),x=>x.writeUInt16LE(0x2000,upload+2)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(api.prepareTilemaps(bad).maps.size,0);
+    }
     fs.writeFileSync(`${dir}/bg-layers-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/bg-layers-${id}.expect`,[dst,ROM+src,...values].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/bg-layers-${id}.expect`,[dst,ROM+src,ROM+map,width*height,id,...values].join(" ")+"\n");
 }
-console.log("PASS two distinct BG layer schemas, cursor/load proof and 14 mutations");
+console.log("PASS two BG layer schemas, bounded 16-bit maps and 22 rejecting mutations");

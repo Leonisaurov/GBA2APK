@@ -72,7 +72,46 @@ function prepare(rom){
     }
     return {plans,sites};
 }
-function emit(dir,plans){
+// A static rectangle copied into a text BG map: retain tile index, flips
+// and palette, and leave the paired affine byte path to its own proof.
+function prepareTilemaps(rom){
+    const maps=new Map(),sites=new Map(),draw=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const good=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const shape=(p,a)=>!(p&1)&&good(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>good(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    for(const p of find(rom,0xffff,0x8821,HEADER+124,rom.length-10)){
+        const f=p-124;
+        if(!shape(f,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb081,0x4688,0x9909,0x9c0a,0x0600,0x0e05,0x0612,
+            0x0e12,0x4692,0x061b,0x0e1f,0x0609,0x0e09,0x4689,0x0624,0x0e26])||
+            !shape(p-8,[0x1c03,0x18a8,0x0040,0x1980,0x8821,0x8001,0x3402,0x1c50,0x0400,0x0c02,0x429a,0xdbf4])||
+            !shape(p+116,[0xb001,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc01,0x4700]))continue;
+        draw.set(f,p);
+    }
+    if(!draw.size)return {maps,sites};
+    for(const p of find(rom,0xf800,0xf000,HEADER+16,rom.length-3)){
+        const f=bl(p),at=draw.get(f),q=p-16;
+        if(at===undefined||(h(q)&0xff00)!==0x4900||h(q+4)!==0x9000||h(q+8)!==0x9001)continue;
+        const [wide,high,bg,x,y]=[q+2,q+6,q+10,q+12,q+14].map(h);
+        if((wide&0xff00)!==0x2000||(high&0xff00)!==0x2000||(bg&0xff00)!==0x2000||
+            (x&0xff00)!==0x2200||(y&0xff00)!==0x2300)continue;
+        const width=wide&255,height=high&255,left=x&255,top=y&255,id=bg&255;
+        const pool=((q+4)&~3)+4*(h(q)&255),size=width*height*2;
+        if(id>3||!width||!height||left+width>32||top+height>32||!good(pool,4)||maps.size>=64)continue;
+        const ptr=w(pool),base=ptr-ROM;
+        if((base&1)||!good(base,size)||overlap(base,size,q,20)||overlap(base,size,f,246)||overlap(base,size,pool,4))continue;
+        const rows=Array.from({length:width*height},(_,i)=>{
+            const v=h(base+2*i);return [v&1023,(v>>>10)&3,v>>>12];
+        });
+        if(!rows.some(([index])=>index!==0))continue;
+        for(const r of maps.values())if(overlap(base,size,r.ptr-ROM,r.width*r.height*2)&&
+            (ptr!==r.ptr||width!==r.width||height!==r.height))return {maps:new Map(),sites:new Map()};
+        maps.set(ptr,{ptr,width,height,rows});
+        sites.set(ROM+at,"R[1]=NativeBgLayerLayout.tile(g,R[4]);");
+    }
+    return {maps,sites};
+}
+function emit(dir,plans,tilemaps=new Map()){
     const lines=["package com.gba2apk.game;","final class NativeBgLayerLayout {",
         "    private static int pack(int bg,int chars,int map,int dim,int color,int priority,int offset){",
         "        return bg|(chars<<2)|(map<<4)|(dim<<9)|(color<<11)|(priority<<12)|(offset<<14);","    }"];
@@ -93,7 +132,19 @@ function emit(dir,plans){
         }
         lines.push("        }","        return g.rw(cursor);","    }");
     }
+    if(tilemaps.size){
+        lines.push("    static int tile(Game g,int p){");
+        for(const [addr,{rows}] of tilemaps)
+            lines.push(`        if(p>=${hex(addr)}&&p<${hex(addr+2*rows.length)}&&(p&1)==0){int i=p-${hex(addr)};return tileAt(TILES${addr},2*i);}`);
+        lines.push("        return g.ldrh(p);","    }",
+            "    private static int tileAt(String m,int off){return Character.digit(m.charAt(off),16)<<12|"+
+            "Character.digit(m.charAt(off+1),16)<<8|Character.digit(m.charAt(off+2),16)<<4|Character.digit(m.charAt(off+3),16);}");
+        for(const [addr,{rows}] of tilemaps){
+            const packed=rows.map(([tile,flips,palette])=>(tile|(flips<<10)|(palette<<12)).toString(16).padStart(4,"0")).join("");
+            lines.push(`    private static final String TILES${addr}="${packed}";`);
+        }
+    }
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeBgLayerLayout.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit};
+module.exports={prepare,prepareTilemaps,emit};

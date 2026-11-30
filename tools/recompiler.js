@@ -202,6 +202,7 @@ const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
 const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[]):null;
 const bgLayerModule=noCartridge?require("./bg-layer-layout"):null;
 const bgLayer=bgLayerModule?bgLayerModule.prepare(rom):null;
+const bgTilemaps=bgLayerModule?bgLayerModule.prepareTilemaps(rom):null;
 const saveSectionModule=noCartridge?require("./save-section-layout"):null;
 const saveSections=saveSectionModule?saveSectionModule.prepare(rom):null;
 const oamModule=noCartridge?require("./oam-template"):null;
@@ -682,6 +683,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(windowDecor&&windowDecor.sites.has(a))c=windowDecor.sites.get(a);
       if(windowLayout&&windowLayout.sites.has(a))c=windowLayout.sites.get(a);
       if(bgLayer&&bgLayer.sites.has(a))c=bgLayer.sites.get(a);
+      if(bgTilemaps?.sites.has(a))c=bgTilemaps.sites.get(a);
       if(saveSections&&saveSections.sites.has(a))c=saveSections.sites.get(a);
       if(spriteAnimations&&spriteAnimations.sites.has(a))c=spriteAnimations.sites.get(a);
       if(objPivot&&objPivot.has(a))c=objPivot.get(a);
@@ -1307,7 +1309,7 @@ if (javaDir) {
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
   if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors,menuText.pages);
   if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length||windowTemplates.plans.length||windowFonts.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans,windowTemplates.plans,windowFonts.plans);
-  if(bgLayer&&bgLayer.plans.length)bgLayerModule.emit(javaDir,bgLayer.plans);
+  if(bgLayer&&(bgLayer.plans.length||bgTilemaps.maps.size))bgLayerModule.emit(javaDir,bgLayer.plans,bgTilemaps.maps);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
   if(spriteLayout&&spriteLayout.plans.length)spriteLayoutModule.emit(javaDir,spriteLayout.plans);
