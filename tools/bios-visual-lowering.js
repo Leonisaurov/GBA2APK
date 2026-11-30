@@ -216,8 +216,16 @@ exports.veneers=function(rom){
         const op=thumb?0xdf00+service:0xef000000+(service<<16);
         for(const p of candidates(rom,thumb,thumb?0xffff:0xffffffff,op,0xc0,end)){
             const ret=thumb?rom.readUInt16LE(p+2):rom.readUInt32LE(p+4);
-            if(ret!==(thumb?0x4770:0xe12fff1e))continue;
-            wrappers.set(2*p+Number(thumb),{thumb,p,service,rows:[]});
+            let entry=p;
+            if(ret!==(thumb?0x4770:0xe12fff1e)){
+                // PUSH {LR}; SWI; POP {PC}. The translator still executes
+                // the original stack instructions; only SWI is replaced.
+                if(ret!==(thumb?0xbd00:0xe8bd8000)||p-width<0xc0)continue;
+                const save=thumb?rom.readUInt16LE(p-width):rom.readUInt32LE(p-width);
+                if(save!==(thumb?0xb500:0xe92d4000))continue;
+                entry=p-width;
+            }
+            wrappers.set(2*entry+Number(thumb),{thumb,p,entry,service,rows:[]});
             if(wrappers.size>128)return new Map();
         }
     }
@@ -236,13 +244,15 @@ exports.veneers=function(rom){
             const w=wrappers.get(2*dst+Number(thumb));
             if(!w)continue;
             const plan=callPlan(rom,p,thumb,w.service,4);
-            if(!plan||(plan.source<ROM+w.p+2*width&&plan.sourceEnd>ROM+w.p)||
-                (plan.info&&plan.info<ROM+w.p+2*width&&plan.info+8>ROM+w.p))continue;
+            if(!plan||(plan.source<ROM+w.p+2*width&&plan.sourceEnd>ROM+w.entry)||
+                (plan.info&&plan.info<ROM+w.p+2*width&&plan.info+8>ROM+w.entry))continue;
             if(++total>128||(bytes+=plan.data.length)>0x40000)return new Map();
             w.rows.push({link:ROM+p+4+Number(thumb),plan});
         }
     }
-    return wrappers;
+    const sites=new Map();
+    for(const w of wrappers.values())sites.set(2*w.p+Number(w.thumb),w);
+    return sites;
 };
 exports.emit=function(dir,plans,veneers=[]){
     const out=["package com.gba2apk.game;","final class NativeBiosVisual {"];

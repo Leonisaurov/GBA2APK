@@ -13,19 +13,21 @@ public final class BiosVisualProbe {
         for(int i=0;i<3;i++)if(g.rw(0x02000000+4*i)!=e[i+1])throw new AssertionError("registros BIOS "+i);
         boolean bytes=e[7]!=0;
         int service=e[8],info=e[9];
+        if(e[10]!=0&&(g.R[13]!=0x03007f00||g.rw(0x03007efc)!=e[10]))
+            throw new AssertionError("el puente no conservó la pila y dirección de retorno");
         if(info!=0&&g.R[2]!=info)throw new AssertionError("descriptor R2 alterado");
         if(service==0x0c){
             verifyFill(g,e[0],e[2],e[3]);
             if(e[4]!=0)verifyFill(g,e[4],e[4]+e[2]-e[0],e[3]);
         }
-        for(int i=10;i<e.length;i++)
-            if(resource(g,e[0],i-10,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-10));
+        for(int i=11;i<e.length;i++)
+            if(resource(g,e[0],i-11,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-11));
         if(e[4]!=0){
             if(g.R[0]!=e[1]||g.R[1]!=e[4]+e[2]-e[0])
                 throw new AssertionError("segundo llamador BIOS");
-            for(int i=10;i<e.length;i++)
-                if(resource(g,e[0],i-10,bytes)!=resource(g,e[4],i-10,bytes))
-                    throw new AssertionError("datos del segundo llamador BIOS "+(i-10));
+            for(int i=11;i<e.length;i++)
+                if(resource(g,e[0],i-11,bytes)!=resource(g,e[4],i-11,bytes))
+                    throw new AssertionError("datos del segundo llamador BIOS "+(i-11));
             String error=service==0x10||service==0x13||service>=0x16?
                     "BIOS SWI "+Integer.toHexString(service):"cartucho no traducida";
             rejectVeneer(e[5],e[0],info,0x08000100|(e[6]&1),error);

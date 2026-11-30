@@ -212,8 +212,8 @@ Thumb con dos valores de WAITCNT, y verifica que el oráculo ejecutó en ROM.
 
 `bash java/check-bios-visual.sh [mgba_libretro.so]` comprueba la traducción
 anticipada de LZ77 y RLE a VRAM (medias palabras) y EWRAM (bytes), para ARM
-y Thumb. Reconoce tanto la llamada
-BIOS directa como un puente de dos instrucciones (`SWI; BX LR`). Un puente
+y Thumb. Reconoce la llamada BIOS directa y los puentes `SWI; BX LR` o
+`PUSH {LR}; SWI; POP {PC}`. Se conserva el acceso original a la pila. Un puente
 puede servir a varios llamadores: solo usa los datos traducidos si coinciden
 la dirección de retorno y ambos argumentos. Se conservan los registros de salida,
 los datos válidos y el relleno RLE sin leer el cartucho ni incluir el flujo
