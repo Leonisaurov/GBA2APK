@@ -188,6 +188,8 @@ const dmaArmModule=irqBoot?require("./dma-arm-bank"):null;
 const dmaArm=dmaArmModule?dmaArmModule.prepare(rom):null;
 const thumbLoopBankModule=dmaArm&&dmaArm.plans.length?require("./thumb-copy-loop-bank"):null;
 const thumbLoopBank=thumbLoopBankModule?thumbLoopBankModule.prepare(rom,dmaArm):null;
+const compressedSpritesModule=noCartridge&&biosVisualModule?require("./compressed-sprite-sheets"):null;
+const compressedSprites=compressedSpritesModule?compressedSpritesModule.prepare(rom):null;
 const heapLzModule=noCartridge&&biosVisualModule?require("./heap-lz77-assets"):null;
 const heapLz=heapLzModule?heapLzModule.prepare(rom):null;
 const windowModule=noCartridge?require("./window-layout"):null;
@@ -586,6 +588,11 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(!(${guard})){ ${c} }`;
       }
       if(heapLz&&heapLz.readers.has(a))c=heapLz.readers.get(a);
+      if(compressedSprites&&compressedSprites.swis.has(a)){
+        const guard=compressedSprites.swis.get(a).map(i=>`NativeCompressedSpriteSheets.unpack${i}(g)`).join("||");
+        c=`if(!(${guard})){ ${c} }`;
+      }
+      if(compressedSprites&&compressedSprites.reads.has(a))c=compressedSprites.reads.get(a);
       if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
       if(video&&video.sites.has(a))c=video.sites.get(a);
       if(thumbCallbacks&&half===0x6813){
@@ -1206,6 +1213,7 @@ if (javaDir) {
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
+  if(compressedSprites&&compressedSprites.plans.length)compressedSpritesModule.emit(javaDir,compressedSprites);
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
   if(windowLayout&&windowLayout.plans.length)windowModule.emit(javaDir,windowLayout.plans);
   if(bgLayer&&bgLayer.plans.length)bgLayerModule.emit(javaDir,bgLayer.plans);
