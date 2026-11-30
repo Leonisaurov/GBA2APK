@@ -83,6 +83,7 @@ public final class Program {
   public static final int ENTRY=${hex(entry)};
   public static final String ROM_SHA256="${sha}";
   public static final int BLOCKS=${blocks.length};
+  static final int ROM_LENGTH=${rom.length};
   public static final boolean NO_CARTRIDGE=${!!noCartridge};
   static final int SAVE_KIND=${storage};
   static int run(Game g,int k) {${groups.length ? lookup(0,groups.length-1) : "return 0;"}}

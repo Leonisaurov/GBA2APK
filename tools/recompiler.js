@@ -64,6 +64,14 @@ if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cart
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
 const typedCall=new Map(),typedRow=new Map();
 typedCrt.forEach((p,i)=>{typedCall.set(p.call,i);typedRow.set(p.call-8,i);});
+const crtForwarders=typedCrt.flatMap(p=>p.rows.flatMap(row=>row.forwarders||[]));
+const crtRelocs=crtForwarders.flatMap(f=>[
+  {rom:(f.source).toString(16),iwram:(f.thumb&~1).toString(16),len:"2",thumb:true},
+  {rom:(f.source+4).toString(16),iwram:f.arm.toString(16),len:"8",thumb:false}
+]);
+const crtKeys=new Map(crtRelocs.map(r=>[parseInt(r.iwram,16)|Number(r.thumb),
+  {rom:parseInt(r.rom,16),len:parseInt(r.len,16)}]));
+const emittedCrtKeys=new Set();
 const armNopSites=new Map();
 if(profile&&profile.armNopSites!==undefined){
   if(!javaDir||!Array.isArray(profile.armNopSites)||profile.armNopSites.length>32)
@@ -228,7 +236,7 @@ if (profile !== null) {
   const safeRelocs=noCartridge&&detachedCodeArg===-1?(irqBoot?irqBoot.relocs:[]):profile.relocations;
   if(noCartridge&&profile.relocations.length&&!safeRelocs.length)
     console.error("[sin-cartucho] Se probará el arranque sin las reubicaciones que aún requieren ROM");
-  relocKey = JSON.stringify(safeRelocs);
+  relocKey = JSON.stringify(safeRelocs.concat(crtRelocs));
   seedKey = JSON.stringify(profile.seeds);
 }
 const genKey = ["recompiler.js", "arm.js"].map(f => fs.readFileSync(path.join(__dirname, f))).map(b => crypto.createHash("sha1").update(b).digest("hex")).join("|");
@@ -858,7 +866,14 @@ if (blocks.length < maxBlocks) {
      * dentro de la región fuente. Los literales fuera de la región se leen por
      * PC absoluto, o sea ROM, que sigue accesible. */
     const delta = r.iwram - r.rom;
-    const lines = relift?liftAtRam(b,r):b.lines.map(L => L.replace(/\b(0x[0-9a-f]{1,8}|[0-9]{1,10})u\b/g, (m0, h) => {
+    const typedForwarder=crtKeys.has(newKey);
+    if(typedForwarder&&(crtKeys.get(newKey).rom!==(b.key&~1)||crtKeys.get(newKey).rom!==r.rom||
+        crtKeys.get(newKey).len!==r.len||!b.lines.length||b.lines.some(l=>{
+      if(l.includes("/* (dato)"))return true;
+      const m=/^\s*\/\* 0x([0-9a-f]+):/.exec(l);
+      return m&&(parseInt(m[1],16)<r.rom||parseInt(m[1],16)>=r.rom+r.len);
+    })))continue;
+    const lines = relift||typedForwarder?liftAtRam(b,r):b.lines.map(L => L.replace(/\b(0x[0-9a-f]{1,8}|[0-9]{1,10})u\b/g, (m0, h) => {
       const v = Number(h) >>> 0;
       if (v & 0xF0000000) return m0;
       const t = v & ~1;
@@ -882,6 +897,10 @@ if (blocks.length < maxBlocks) {
       }
       lines.unshift(`g.requireStartupCode(${newKey&~1},${end-(newKey&~1)});`);
     }
+    if(typedForwarder){
+      lines.unshift(`g.requireTypedCrtCode(${newKey&~1},${crtKeys.get(newKey).len});`);
+      emittedCrtKeys.add(newKey);
+    }
     clones.push({ from: b.key, to: newKey });
     blocks.push({ key: newKey, lines, ninstr: b.ninstr, succs: b.succs, aliasOf: b.key });
     added++;
@@ -900,6 +919,11 @@ if (blocks.length < maxBlocks) {
 // ---------------------------------------------------------------------------
 
 if (javaDir) {
+  if(crtForwarders.length){
+    const keys=new Set(blocks.map(b=>b.key));
+    if([...crtKeys.keys()].some(k=>!emittedCrtKeys.has(k))||crtForwarders.some(f=>!keys.has(f.destination)))
+      throw new Error("Faltan bloques comprobados del puente CRT en la compilación");
+  }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);

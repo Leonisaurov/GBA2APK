@@ -3,6 +3,7 @@
 // Diagnostic discovery only. Neither a byte pattern nor a discovered
 // catalog grants permission to dispatch code or to materialize its bank.
 const ROM=0x08000000;
+const interworking=require("./copied-interworking-proof");
 const fits=(p,n,end)=>p>=0xc0&&p+n<=end;
 const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
 const sourceBytes=r=>r.role==="fill"?4:r.bytes;
@@ -131,13 +132,15 @@ function closedPlans(rom){
         const group=regions.filter(r=>r.call===boot);
         if(!group.length||regions.some(r=>r.call!==boot&&group.some(s=>s.bytes&&r.bytes&&
             overlaps(r.destination,r.bytes,s.destination,s.bytes))))continue;
-        const rows=[];let valid=true,catalogs=0;
+        const rows=[];let valid=true,catalogs=0,bridges=0;
         for(const row of group){
             if(!row.bytes){rows.push({...row,offsets:[],values:[]});continue;}
             if(row.role==="fill"){
                 if(w(row.source-ROM)!==0||row.bytes>0x40000){valid=false;break;}
                 rows.push({...row,offsets:[],values:[]});continue;
             }
+            const bridge=interworking.inspect(rom,row,regions);
+            if(bridge){rows.push({...row,forwarders:bridge.forwarders});bridges++;continue;}
             const choices=candidates.filter(c=>c.source===row.source&&c.bank===row.destination);
             if(choices.length!==1||row.bytes>4096){valid=false;break;}
             const c=choices[0],data=new Map();
@@ -155,7 +158,7 @@ function closedPlans(rom){
             const entries=[...data].sort((a,b)=>a[0]-b[0]).filter(x=>x[1]!==0);
             rows.push({...row,offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1])});
         }
-        if(valid&&catalogs)plans.push({call:boot,table:group[0].table,rows});
+        if(valid&&(catalogs||bridges))plans.push({call:boot,table:group[0].table,rows});
     }
     return plans;
 }
@@ -171,6 +174,11 @@ function emitJava(dir,plans){
         out.push(`static void copy${i}(Game g){switch(g.R[4]-12){`);
         for(const [j,row] of p.rows.entries()){
             out.push(`case ${hex(row.tableRow)}:copy${i}_${j}(g);return;`);
+            if(row.forwarders){
+                const targets=row.forwarders.map(x=>hex(x.destination)).join(",");
+                methods.push(`private static void copy${i}_${j}(Game g){g.installTypedCrtForwarders(${hex(row.source)},${hex(row.destination)},${hex(row.control)},new int[]{${targets}});}`);
+                continue;
+            }
             const chunks=[];
             for(let k=0;k<row.offsets.length;k+=96){
                 const name=`part${i}_${j}_${k/96}`;
