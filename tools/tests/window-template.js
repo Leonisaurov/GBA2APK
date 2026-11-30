@@ -33,7 +33,20 @@ for(const [id,code,tab,bp] of [[0,0x240,0x720,0xa80],[1,0x310,0x810,0xb40]]){
     assert.match(prepareTemplates(b).sites.get(ROM+speed+40),/textSpeedIndex/);
     const bad=Buffer.from(b);bad[table+1]=7;
     assert.equal(prepareTemplates(bad).sites.has(ROM+speed+40),false);
+    const fonts=0x660+id*0x20,rows=0x8e0+id*0x50,fc=3+id;
+    seq(fonts,[0xb510,0x0600,0x0e04,0x2300,0x4803,0x1d02,0x1c01,0x6808,0x4284,0xd103,0x6810,0xe007,0,0,
+        0x3208,0x3108,0x3301,0x2b00|fc-1,0xd9f3,0x2000,0xbc10,0xbc02,0x4708]);
+    w(fonts+24,ROM+rows);w(0xde0,ROM+fonts+1);
+    const f=[];
+    for(let i=0;i<fc;i++){
+        const dst=0xc90+8*i,id=2*i+1;
+        seq(dst,[0xb500,0xbc01,0x4700]);w(rows+8*i,id);w(rows+8*i+4,ROM+dst+1);f.push(id,ROM+dst+1);
+    }
+    const fontProof=require("../window-layout").prepareFonts;
+    assert.equal(fontProof(b).plans[0].length,fc);
+    const same=Buffer.from(b);same.writeUInt32LE(1,rows+8);
+    assert.equal(fontProof(same).sites.size,0);
     fs.writeFileSync(`${dir}/window-template-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/window-template-${id}.expect`,[id,ROM+tab,n,...expected,ROM+speed,configPtr,ROM+table].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/window-template-${id}.expect`,[id,ROM+tab,n,...expected,ROM+speed,configPtr,ROM+table,ROM+fonts,ROM+rows,fc,...f].join(" ")+"\n");
 }
 console.log("PASS two scoped menu configuration copy arms and ten rejecting mutations");

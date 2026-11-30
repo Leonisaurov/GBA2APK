@@ -172,7 +172,36 @@ function prepareTemplates(rom){
     return {sites,targets,plans};
 }
 
-function emit(dir,plans,decorations=[],templates=[]){
+function prepareFonts(rom){
+    const sites=new Map(),targets=new Map(),plans=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const good=(p,n)=>p>=HEADER&&p+n<=rom.length,shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((v,i)=>h(p+2*i)===v);
+    if(!good(HEADER,48))return {sites,targets,plans};
+    for(const p of find(rom,0xffff,0x6808,HEADER+14,rom.length-30)){
+        const start=p-14,load=p-6;
+        if(!shape(start,[0xb510,0x0600,0x0e04,0x2300])||(h(load)&0xff00)!==0x4800||
+            !shape(p-4,[0x1d02,0x1c01,0x6808,0x4284,0xd103,0x6810,0xe007])||
+            !shape(p+14,[0x3208,0x3108,0x3301])||!shape(p+22,[0xd9f3,0x2000,0xbc10,0xbc02,0x4708])||
+            (h(p+20)&0xff00)!==0x2b00)continue;
+        const count=(h(p+20)&255)+1,pool=((load+4)&~3)+4*(h(load)&255);
+        if(count<2||count>32||!good(pool,4)||pool!==p+10)continue;
+        const base=w(pool)-ROM,rows=[],seen=new Set();
+        if((base&3)||!good(base,8*count)||overlaps(base,8*count,start,48))continue;
+        for(let i=0;i<count;i++){
+            const row=base+8*i,id=w(row),cb=w(row+4),dst=(cb&~1)-ROM;
+            if(id>255||seen.has(id)||!(cb&1)||!good(dst,4)||overlaps(dst,4,base,8*count)||
+               overlaps(dst,4,start,48)||((h(dst)&0xff00)!==0xb500&&((h(dst)&0xff00)!==0x2000||h(dst+2)!==0x4770)))break;
+            seen.add(id);rows.push({p:ROM+row,id,cb});
+        }
+        if(rows.length!==count||plans.length>=16)continue;
+        const i=plans.push(rows)-1;
+        sites.set(ROM+p,`R[0]=NativeWindowLayout.font${i}(g,R[1],false);`);
+        sites.set(ROM+p+6,`R[0]=NativeWindowLayout.font${i}(g,R[2],true);`);
+        targets.set(ROM+p+6,rows.map(r=>r.cb));
+    }
+    return {sites,targets,plans};
+}
+
+function emit(dir,plans,decorations=[],templates=[],fonts=[]){
     const lines=["package com.gba2apk.game;","final class NativeWindowLayout {"];
     for(const [i,p] of plans.entries()){
         const entries=new Map();
@@ -196,9 +225,15 @@ function emit(dir,plans,decorations=[],templates=[]){
             `            case 2:return 0;case 3:return ${hex(r.option)};case 4:return ${hex(r.names)};case 5:return ${hex(r.cb)};}break;`);
         lines.push("        }return g.rw(p);","    }");
     }
+    for(const [i,rows] of fonts.entries()){
+        lines.push(`    static int font${i}(Game g,int p,boolean callback){switch(p){`);
+        for(const r of rows)lines.push(`        case ${hex(r.p)}:if(!callback)return ${r.id};break;`,
+            `        case ${hex(r.p+4)}:if(callback)return ${hex(r.cb)};break;`);
+        lines.push("        }return g.rw(p);","    }");
+    }
     lines.push("    private static int field(int kind,int x,int y,int w,int h,int pal,int tile,int off,int width){",
         "        if(width==4)return off==0?kind|(x<<8)|(y<<16)|(w<<24):h|(pal<<8)|(tile<<16);",
         "        return off==0?kind:off==3?w:h;","    }","}");
     fs.writeFileSync(path.join(dir,"NativeWindowLayout.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,prepareDecorations,prepareTemplates,emit};
+module.exports={prepare,prepareDecorations,prepareTemplates,prepareFonts,emit};

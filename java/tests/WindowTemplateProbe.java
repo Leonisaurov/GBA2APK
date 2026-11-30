@@ -26,6 +26,17 @@ public final class WindowTemplateProbe {
             if(g.R[15]!=end||g.R[0]!=value||g.rb(cfg+20)!=(0xa0|index)||g.textSpeedIndex(source+index,source)!=value)
                 throw new AssertionError("text speed and reset bits");
         }
+        int font=Integer.parseInt(args[i+3]),catalog=Integer.parseInt(args[i+4]),count=Integer.parseInt(args[i+5]);
+        for(int keyIndex=-1;keyIndex<count;keyIndex++){
+            int key=keyIndex<0?255:Integer.parseInt(args[i+6+2*keyIndex]),
+                callback=keyIndex<0?0:Integer.parseInt(args[i+7+2*keyIndex]),end=0x02008000;
+            Game g=new Game(new byte[0]);g.R[0]=key;g.R[15]=font;g.R[14]=end|1;g.CPSR|=32;
+            for(int j=0;j<100&&g.R[15]!=end;j++)if(Program.run(g,g.R[15]|1)==0)throw new AssertionError("font loop");
+            if(g.R[15]!=end||g.R[0]!=callback)throw new AssertionError("font callback");
+            if(keyIndex>=0&&(NativeWindowLayout.font0(g,catalog+8*keyIndex,false)!=key||
+                NativeWindowLayout.font0(g,catalog+8*keyIndex+4,true)!=callback))
+                throw new AssertionError("font table fields");
+        }
         System.out.println("PASS six verified menu fields preserve both LDM/STM arms");
     }
 }
