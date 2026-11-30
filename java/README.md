@@ -189,7 +189,7 @@ referencia independiente. `--extended` añade otras tres ROMs del autor
 con pruebas ARM, Thumb y mixtas. La verificación no implica equivalencia de
 tiempos, pruebas en teléfono ni compatibilidad con otras ROMs.
 
-### Audio PSG: cuadrados y ruido
+### Audio PSG: cuadrados, ruido y Wave RAM
 
 `bash java/check-psg-square.sh [mgba_libretro.so]` prueba tonos sostenidos,
 cuatro ciclos de trabajo, decaimiento, expiración de longitud, apagado y
@@ -197,4 +197,5 @@ barrido del primer canal. Con mGBA compara frecuencia, envolvente y cambio de
 tono, no fase ni amplitud analógica. Direct Sound conserva su reloj de
 temporizador sin PSG; en modo combinado las muestras retenidas se mezclan
 a 32 768 Hz. Para el ruido compara transiciones, repetición del registro
-de 7/15 bits y envolvente; aún no cubre Wave RAM.
+de 7/15 bits y envolvente. Wave RAM comprueba los bancos de 32/64 muestras,
+las escrituras por byte/mitad/palabra, rotación y el ajuste de volumen al 75 %.

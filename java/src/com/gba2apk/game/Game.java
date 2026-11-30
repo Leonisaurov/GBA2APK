@@ -26,7 +26,7 @@ public final class Game {
     private final int[] audio=new int[8192], afHead=new int[2], afTail=new int[2];
     private final int[][] soundFifo=new int[2][32];
     private static final int PSG_RATE=32768;
-    private static final int[] SQUARE_DUTY={0x01,0x81,0x87,0x7e};
+    private static final int[] SQUARE_DUTY={0x01,0x81,0x87,0x7e},WAVE_VOLUME={0,4,2,1};
     private final int[] heldPcm=new int[2];
     private volatile boolean psgStream;
     private final boolean[] squareOn=new boolean[2];
@@ -35,6 +35,10 @@ public final class Game {
     private int psgSampleTicks,psgSamplesToSequencer,psgSequencer,sweepShadow,sweepTimer;
     private boolean sweepEnabled,sweepDecreased,noiseOn;
     private int noiseLength,noiseVolume,noiseEnvelope,noiseTicks,noiseState,noiseLevel;
+    private final byte[] waveNibbles=new byte[64];
+    private final int[] waveHeads=new int[2];
+    private boolean waveOn;
+    private int waveLength,waveTicks,waveLevel,waveHeadAll;
     private static final int[] SQUARE_PARAMS={0x62,0x68},SQUARE_FREQ={0x64,0x6c};
     private final PcmClip[] selectedPcm=new PcmClip[2], dmaPcm=new PcmClip[4];
     private final java.util.Map<String,PcmClip> pcmCache=new java.util.HashMap<>();
@@ -503,6 +507,7 @@ public final class Game {
             case 4:
                 off=a&0xffffff;
                 if(off==4)return stat()&255;if(off==6)return row();if(off==7)return 0;
+                if(off>=0x90&&off<0xa0)return waveByte(off-0x90);
                 if(off>=0x100&&off<=0x10d&&(off&2)==0){
                     int t=(off-0x100)>>2; if((io[0x102+4*t]&0x80)!=0)return (timers[t]>>>((off&1)*8))&255;
                 }
@@ -558,6 +563,7 @@ public final class Game {
             if(off<io.length){
                 if(off==0x202||off==0x203){io[off]&=~v;return;}
                 if(off==0x130||off==0x131||off==6||off==7)return;
+                if(off>=0x90&&off<0xa0){putWaveByte(off-0x90,v);return;}
                 setIo(off&~1,(off&1)==0?(raw16(io,off)&0xff00)|(v&255):
                     (io[off-1]&255)|((v&255)<<8));
             }
@@ -683,11 +689,13 @@ public final class Game {
                 Arrays.fill(squareEnvelope,0);Arrays.fill(squareTicks,0);Arrays.fill(squarePhase,0);
                 sweepShadow=sweepTimer=0;sweepEnabled=sweepDecreased=false;
                 noiseOn=false;noiseLength=noiseVolume=noiseEnvelope=noiseTicks=noiseState=noiseLevel=0;
-                for(int offPsg:new int[]{0x60,0x62,0x64,0x68,0x6c,0x78,0x7c})put16(io,offPsg,0);
+                materializeWaveRam();
+                waveOn=false;waveLength=waveTicks=waveLevel=0;
+                for(int offPsg:new int[]{0x60,0x62,0x64,0x68,0x6c,0x70,0x72,0x74,0x78,0x7c})put16(io,offPsg,0);
                 if(before!=0)put16(io,0x80,0);
                 psgSamplesToSequencer=psgSequencer=0;
             }
-            put16(io,0x84,(val&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0)|(noiseOn?8:0));
+            put16(io,0x84,(val&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0)|(waveOn?4:0)|(noiseOn?8:0));
             return;
         }
         if(off==0x60){
@@ -697,6 +705,10 @@ public final class Game {
             }
             return;
         }
+        if(off>=0x90&&off<0xa0){
+            putWaveByte(off-0x90,val);putWaveByte(off-0x8f,val>>>8);return;
+        }
+        if(off==0x70||off==0x72||off==0x74){waveWrite(off,val);return;}
         if(off==0x78||off==0x7c){
             noiseWrite(off,val);
             return;
@@ -837,7 +849,7 @@ public final class Game {
         }
     }
     private void updatePsgStatus(){
-        put16(io,0x84,(raw16(io,0x84)&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0)|(noiseOn?8:0));
+        put16(io,0x84,(raw16(io,0x84)&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0)|(waveOn?4:0)|(noiseOn?8:0));
     }
     private int nextSweep(int params){
         int delta=sweepShadow>>(params&7);
@@ -917,6 +929,54 @@ public final class Game {
             noiseState=(noiseState>>>1)^(noiseLevel*feedback);
         }
     }
+    private boolean waveWide(){return (io[0x70]&0x20)!=0;}
+    private int waveBank(){return io[0x70]>>>6&1;}
+    private int mappedWave(int bank,int nibble){
+        return waveWide()?((bank<<5)+waveHeadAll+nibble)&63:
+            (bank<<5)|((waveHeads[bank]+nibble)&31);
+    }
+    private void materializeWaveRam(){
+        if((waveHeadAll|waveHeads[0]|waveHeads[1])==0)return;
+        byte[] old=waveNibbles.clone();
+        for(int n=0;n<64;n++)waveNibbles[n]=old[mappedWave(n>>>5,n&31)];
+        waveHeadAll=waveHeads[0]=waveHeads[1]=0;
+    }
+    private int waveByte(int n){
+        int bank=waveBank()^1;
+        return (waveNibbles[mappedWave(bank,n*2)]<<4)|waveNibbles[mappedWave(bank,n*2+1)];
+    }
+    private void putWaveByte(int n,int v){
+        int bank=waveBank()^1;
+        waveNibbles[mappedWave(bank,n*2)]=(byte)(v>>>4&15);
+        waveNibbles[mappedWave(bank,n*2+1)]=(byte)(v&15);
+    }
+    private void waveWrite(int off,int val){
+        if((io[0x84]&0x80)==0)return;
+        if(off==0x70){
+            if(((val^io[0x70])&0x20)!=0)materializeWaveRam();
+            put16(io,off,val&0xe0);
+            if((val&0x80)==0){waveOn=false;updatePsgStatus();}
+            return;
+        }
+        if(off==0x72){put16(io,off,val&0xe0ff);waveLength=256-(val&255);return;}
+        put16(io,off,val&0x47ff);
+        if((val&0x8000)==0)return;
+        if(waveLength==0)waveLength=256;
+        waveOn=(io[0x70]&0x80)!=0;
+        waveTicks=0;waveLevel=waveNibbles[mappedWave(waveBank(),0)];
+        if(waveOn)startPsgStream();
+        updatePsgStatus();
+    }
+    private void clockWave(int elapsed){
+        final int period=8*(2048-(raw16(io,0x74)&2047)),bank=waveBank();
+        waveTicks+=elapsed;
+        int steps=waveTicks/period;
+        if(steps==0)return;
+        waveTicks%=period;
+        waveLevel=waveNibbles[mappedWave(bank,steps-1)];
+        if(waveWide())waveHeadAll=(waveHeadAll+steps)&63;
+        else waveHeads[bank]=(waveHeads[bank]+steps)&31;
+    }
     private void enqueueAudio(int mix){
         synchronized(audio){if(pcmHead-pcmTail<audio.length)
             audio[pcmHead++&(audio.length-1)]=Math.max(-32768,Math.min(32767,mix));}
@@ -931,6 +991,9 @@ public final class Game {
                 squareEnvelope[ch]=params>>>8&7;
                 if(next>=0&&next<=15)squareVolume[ch]=next;
             }
+        }
+        if(waveOn&&(psgSequencer&1)==0&&(raw16(io,0x74)&0x4000)!=0&&waveLength>0&&--waveLength==0){
+            waveOn=false;updatePsgStatus();
         }
         if(noiseOn){
             if((psgSequencer&1)==0&&(raw16(io,0x7c)&0x4000)!=0&&noiseLength>0&&--noiseLength==0){
@@ -956,6 +1019,7 @@ public final class Game {
                 squarePhase[ch]=(squarePhase[ch]+squareTicks[ch]/ticks)&7;
                 squareTicks[ch]%=ticks;
             }
+            if(waveOn)clockWave(slice);
             if(noiseOn)clockNoise(slice);
             if(psgSampleTicks!=512)continue;
             psgSampleTicks=0;
@@ -968,6 +1032,12 @@ public final class Game {
                 int duty=raw16(io,SQUARE_PARAMS[ch])>>>6&3,ratio=ctrl&3;
                 int amplitude=squareVolume[ch]*(right+left)*(ratio==3?0:1<<ratio)*8;
                 mix+=((SQUARE_DUTY[duty]>>>squarePhase[ch])&1)!=0?amplitude:-amplitude;
+            }
+            if(waveOn){
+                int right=(lr&0x400)!=0?(lr&7)+1:0,left=(lr&0x4000)!=0?((lr>>>4)&7)+1:0;
+                int v=raw16(io,0x72),scale=(v&0x8000)!=0?3:WAVE_VOLUME[v>>>13&3],
+                    ratio=ctrl&3;
+                mix+=(waveLevel*2-15)*scale*(right+left)*(ratio==3?0:1<<ratio)*2;
             }
             if(noiseOn){
                 int right=(lr&0x800)!=0?(lr&7)+1:0,left=(lr&0x8000)!=0?((lr>>>4)&7)+1:0;

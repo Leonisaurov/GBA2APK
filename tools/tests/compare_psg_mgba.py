@@ -120,7 +120,7 @@ def native(core_path, rom_path):
 def main():
     d = Path(sys.argv[1])
     core = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-    for i, expectation in enumerate((131072/298, 131072/149, None, 131072/298, 131072/298, 131072/298, "sweep", "long","short",None)):
+    for i, expectation in enumerate((131072/298, 131072/149, None, 131072/298, 131072/298, 131072/298, "sweep", "long","short",None, 65536/149, 32768/149, 65536/149)):
         data = (d/f"psg-{i}.pcm").read_bytes()
         samples = tuple(x[0] for x in struct.iter_unpack("<h", data))
         if expectation in ("long","short"):
@@ -152,7 +152,11 @@ def main():
             print("PASS reducción de la envolvente" + (" en Java y mGBA" if core else " en Java"))
             continue
         freq, duty = pitch(samples, 32768)
-        fraction = (0.5, 0.25, 0.0, 0.125, 0.75, 0.5)[i]
+        fraction = 0.5 if i>=10 else (0.5, 0.25, 0.0, 0.125, 0.75, 0.5)[i]
+        if i == 10:
+            wave_peak=max(samples)-min(samples)
+        if i == 12 and (max(samples)-min(samples))*4 != wave_peak*3:
+            raise ValueError("el volumen al 75 % no coincide con el de referencia Java")
         if abs(freq-expectation) > 3 or abs(duty-fraction) > 0.035:
             raise ValueError(f"tono Java {freq:.2f} Hz, ciclo {duty:.3f}")
         if core:

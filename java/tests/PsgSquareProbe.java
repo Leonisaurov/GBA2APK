@@ -34,6 +34,21 @@ public final class PsgSquareProbe {
         if(n==0)throw new AssertionError("reloj de mezcla cambió al apagar");
         for(int i=0;i<n;i++)if(buf[i]!=0)throw new AssertionError("sonido con alimentación apagada");
         checkDirectAndMix();
+        Game wave=new Game(new byte[0]);
+        wave.ww(IO+0x90,0xdeadbeef); // powered off: bank 1
+        wave.wh(IO+0x84,0x80);wave.wh(IO+0x70,0x40);
+        wave.ww(IO+0x90,0x01234567); // bank 0
+        wave.wb(IO+0x93,0xab);
+        if(wave.rw(IO+0x90)!=0xab234567)throw new AssertionError("byte lane de Wave RAM");
+        wave.wh(IO+0x70,0x80);
+        if(wave.rw(IO+0x90)!=0xdeadbeef)throw new AssertionError("bancos Wave RAM no aislados");
+        wave.wh(IO+0x72,0x2000);wave.wh(IO+0x74,0x8000|1920);
+        java.lang.reflect.Method shift=Game.class.getDeclaredMethod("advance",int.class);
+        shift.setAccessible(true);shift.invoke(wave,1024);
+        wave.wh(IO+0x70,0xe0);
+        if(wave.rb(IO+0x90)!=0x74)throw new AssertionError("rotación de Wave RAM no conservada");
+        wave.wh(IO+0x70,0x60);
+        if((wave.rh(IO+0x84)&4)!=0)throw new AssertionError("DAC Wave apagado no detuvo el canal");
         Game noise=new Game(new byte[0]);
         noise.wh(IO+0x84,0x80);noise.wh(IO+0x78,0xf03f);noise.wh(IO+0x7c,0xc024);
         if((noise.rh(IO+0x84)&8)==0)throw new AssertionError("ruido no arrancó");
