@@ -59,6 +59,10 @@ exports.inspect=function(rom,p,thumb){
     const raw=thumb?rom.readUInt16LE(p):rom.readUInt32LE(p);
     const rle=raw===(thumb?0xdf15:0xef150000);
     if(!rle&&raw!==(thumb?0xdf12:0xef120000))return null;
+    return callPlan(rom,p,thumb,rle,width);
+};
+function callPlan(rom,p,thumb,rle,siteBytes){
+    const width=thumb?2:4;
     const a=literal(rom,p-2*width,thumb),b=literal(rom,p-width,thumb);
     if(!a||!b||a.rd===b.rd)return null;
     const source=a.rd===0?a.value:b.value,dest=a.rd===1?a.value:b.value;
@@ -68,11 +72,58 @@ exports.inspect=function(rom,p,thumb){
     const dataEnd=dest+(d.size&~1),destEnd=dest+(rle?(d.size+3)&~3:d.size);
     const zeroFrom=dest+((d.size+1)&~1),bytes=d.size&~1;
     const crosses=(a,b)=>source-ROM<b&&d.end>a;
-    if(destEnd>END||dataEnd>END||crosses(p-2*width,p+width)||
+    if(destEnd>END||dataEnd>END||crosses(p-2*width,p+siteBytes)||
         crosses(a.literal,a.literal+4)||crosses(b.literal,b.literal+4))return null;
     return {source,dest,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),rle};
+}
+function candidates(rom,thumb,mask,value,start,end){
+    if(start>=end)return [];
+    if(thumb&&typeof rom.matchHalfwords==="function")return rom.matchHalfwords(mask,value,start,end);
+    if(!thumb&&typeof rom.matchMaskedWords==="function")return rom.matchMaskedWords(mask,value,start,end);
+    const found=[];
+    for(let p=start;p<end;p+=thumb?2:4){
+        const w=thumb?rom.readUInt16LE(p):rom.readUInt32LE(p);
+        if((w&mask)>>>0!==value)continue;
+        if(found.length>=524288)return [];
+        found.push(p);
+    }
+    return found;
+}
+exports.veneers=function(rom){
+    const wrappers=new Map();
+    for(const thumb of [false,true])for(const rle of [false,true]){
+        const width=thumb?2:4,end=rom.length-2*width+1;
+        const op=thumb?(rle?0xdf15:0xdf12):(rle?0xef150000:0xef120000);
+        for(const p of candidates(rom,thumb,thumb?0xffff:0xffffffff,op,0xc0,end)){
+            const ret=thumb?rom.readUInt16LE(p+2):rom.readUInt32LE(p+4);
+            if(ret!==(thumb?0x4770:0xe12fff1e))continue;
+            wrappers.set(2*p+Number(thumb),{thumb,p,rle,rows:[]});
+            if(wrappers.size>128)return new Map();
+        }
+    }
+    let total=0,bytes=0;
+    for(const thumb of [false,true]){
+        if(!Array.from(wrappers.values()).some(w=>w.thumb===thumb))continue;
+        const width=thumb?2:4;
+        for(const p of candidates(rom,thumb,thumb?0xf800:0xff000000,
+                thumb?0xf000:0xeb000000,0xc0+2*width,rom.length-3)){
+            let dst;
+            if(thumb){
+                const hi=rom.readUInt16LE(p),lo=rom.readUInt16LE(p+2);
+                if((lo&0xf800)!==0xf800)continue;
+                dst=p+4+((hi<<21)>>9)+2*(lo&2047);
+            }else dst=p+8+4*((rom.readUInt32LE(p)<<8)>>8);
+            const w=wrappers.get(2*dst+Number(thumb));
+            if(!w)continue;
+            const plan=callPlan(rom,p,thumb,w.rle,4);
+            if(!plan||(plan.source<ROM+w.p+2*width&&plan.sourceEnd>ROM+w.p))continue;
+            if(++total>128||(bytes+=plan.data.length)>0x40000)return new Map();
+            w.rows.push({link:ROM+p+4+Number(thumb),plan});
+        }
+    }
+    return wrappers;
 };
-exports.emit=function(dir,plans){
+exports.emit=function(dir,plans,veneers=[]){
     const out=["package com.gba2apk.game;","final class NativeBiosVisual {"];
     plans.forEach((p,i)=>{
         out.push(`static void apply${i}(Game g){g.installBiosVisual(${hex(p.source)},${hex(p.dest)},${hex(p.sourceEnd)},${hex(p.destEnd)},${hex(p.zeroFrom)},${p.rle},DATA${i});}`,
@@ -84,6 +135,15 @@ exports.emit=function(dir,plans){
             out.push(JSON.stringify(packed)+",");
         }
         out.push("};");
+    });
+    veneers.forEach((v,i)=>{
+        out.push(`static void veneer${i}(Game g){switch(g.R[14]){`);
+        v.rows.forEach(r=>{
+            const p=plans[r.index];
+            out.push(`case ${hex(r.link)}:if(g.R[0]==${hex(p.source)}&&g.R[1]==${hex(p.dest)}){apply${r.index}(g);return;}break;`);
+        });
+        out.push("default:break;}",
+            `g.swi(${v.thumb?(v.rle?21:18):(v.rle?0x150000:0x120000)},${hex(ROM+v.p)});}`);
     });
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeBiosVisual.java"),out.join("\n")+"\n",{flag:"wx"});

@@ -81,17 +81,35 @@ if(cartFetchTiming&&!javaDir)throw new Error("--cart-fetch-timing requiere salid
 const biosVisualArg=process.argv.includes("--bios-visual");
 if(biosVisualArg&&!noCartridge)throw new Error("--bios-visual requiere modo sin cartucho");
 const biosVisualModule=biosVisualArg?require("./bios-visual-lowering"):null;
-const biosVisualPlans=[],biosVisualSites=new Map();
+const biosVisualPlans=[],biosVisualSites=new Map(),biosVisualVeneers=[],biosVeneerSites=new Map();
+const biosKnownVeneers=biosVisualModule?biosVisualModule.veneers(rom):new Map();
 let biosVisualBytes=0;
-function lowerBiosVisual(off,thumb,n){
-    if(!biosVisualModule||n<2)return null;
-    const key=off*2+Number(thumb);
-    if(biosVisualSites.has(key))return `NativeBiosVisual.apply${biosVisualSites.get(key)}(g);`;
-    const plan=biosVisualModule.inspect(rom,off,thumb);
-    if(!plan||biosVisualPlans.length>=128||biosVisualBytes+plan.data.length>0x40000)return null;
+function registerBiosVisual(plan){
     const i=biosVisualPlans.length;
-    biosVisualSites.set(key,i);biosVisualPlans.push(plan);biosVisualBytes+=plan.data.length;
-    return `NativeBiosVisual.apply${i}(g);`;
+    biosVisualPlans.push(plan);biosVisualBytes+=plan.data.length;
+    return i;
+}
+function lowerBiosVisual(off,thumb,n){
+    if(!biosVisualModule)return null;
+    const key=off*2+Number(thumb);
+    if(n>=2){
+        if(biosVisualSites.has(key))return `NativeBiosVisual.apply${biosVisualSites.get(key)}(g);`;
+        const plan=biosVisualModule.inspect(rom,off,thumb);
+        if(plan&&biosVisualPlans.length<128&&biosVisualBytes+plan.data.length<=0x40000){
+            const i=registerBiosVisual(plan);
+            biosVisualSites.set(key,i);
+            return `NativeBiosVisual.apply${i}(g);`;
+        }
+    }
+    if(biosVeneerSites.has(key))return `NativeBiosVisual.veneer${biosVeneerSites.get(key)}(g);`;
+    const proof=biosKnownVeneers.get(key);
+    if(!proof||!proof.rows.length||biosVisualPlans.length+proof.rows.length>128||
+       biosVisualBytes+proof.rows.reduce((n,r)=>n+r.plan.data.length,0)>0x40000)return null;
+    const i=biosVisualVeneers.length;
+    biosVeneerSites.set(key,i);
+    const rows=proof.rows.map(r=>({link:r.link,index:registerBiosVisual(r.plan)}));
+    biosVisualVeneers.push({thumb,p:off,rle:proof.rle,rows});
+    return `NativeBiosVisual.veneer${i}(g);`;
 }
 const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
@@ -1009,7 +1027,7 @@ if (javaDir) {
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
   if(monoGlyphPlans.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
-  if(biosVisualPlans.length)biosVisualModule.emit(javaDir,biosVisualPlans);
+  if(biosVisualPlans.length)biosVisualModule.emit(javaDir,biosVisualPlans,biosVisualVeneers);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
