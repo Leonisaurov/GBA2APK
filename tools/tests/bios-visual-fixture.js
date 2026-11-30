@@ -25,13 +25,19 @@ const deltaFixtures=[
     {thumb:true,delta:0x17,stream:[31,225,224,35,28,96],want:[red,green,0x7f1f,white,white]},
     {thumb:false,delta:0x18,stream:[255,255,32,0,193,3,31,120],want:[0xffff,red,green,0x7bff,white]},
 ].map(f=>Object.assign(f,{size:f.stream.length}));
+const bitFixtures=[
+    {thumb:false,pack:[1,4,2],stream:[170],want:[48,48,48,48,255,255]},
+    {thumb:true,pack:[2,8,0x80000007],stream:[228,27],want:[7,8,9,10,10,9,8,7,255,255]},
+    {thumb:false,pack:[8,32,0x7fffffff],stream:[255],want:[254,0,0,128,255,255]},
+].map(f=>Object.assign(f,{wram:true,size:f.stream.length}));
 const wrap=cases=>cases.map(f=>Object.assign({},f,{veneer:true}));
 for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),huffFixtures,wrap(huffFixtures),
-        deltaFixtures,wrap(deltaFixtures)).entries()){
+        deltaFixtures,wrap(deltaFixtures),bitFixtures,wrap(bitFixtures)).entries()){
     const b=Buffer.alloc(0x41000),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p),
           thumb=f.thumb,gbaSrc=0x1400+i*0x40,relative=i*0x22,
-          dest=f.huff?0x02010000+2*relative:f.wram?0x02010001+relative:VIDEO+relative,
-          service=f.delta||(f.huff?0x13:(f.rle?0x14:0x11)+(f.wram?0:1));
+          dest=f.huff||f.pack?0x02010000+2*relative:f.wram?0x02010001+relative:VIDEO+relative,
+          service=f.pack?0x10:f.delta||(f.huff?0x13:(f.rle?0x14:0x11)+(f.wram?0:1)),
+          info=f.pack?gbaSrc+0x20:0;
     w(0,0xea00007e);b[0xb2]=0x96;
     let pc=0x200,pool=0x400;
     if(thumb){w(0x200,0xe59f0000);w(0x204,0xe12fff10);w(0x208,0x08000221);pc=0x220;}
@@ -54,6 +60,7 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
         fill();
     }
     op(0xe3a03033,0x2333);
+    if(f.pack)lit(2,ROM+info);
     const sourceLiteral=lit(0,ROM+gbaSrc),destLiteral=lit(1,dest);
     const swi=pc,stub=0x380,armSwi=0xef000000+(service<<16),thumbSwi=0xdf00+service;
     const callStub=()=>{
@@ -72,6 +79,7 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     let secondCall=-1;
     if(f.veneer){
         lit(0,ROM+gbaSrc);lit(1,mirror);
+        if(f.pack)lit(2,ROM+info);
         secondCall=pc;callStub();
     }
     if(f.wram){
@@ -84,7 +92,11 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     assert.ok(pc<stub);
     op(0xeafffffe,0xe7fe);
     let sourceEnd;
-    if(f.huff){
+    if(f.pack){
+        Buffer.from(f.stream).copy(b,gbaSrc);
+        h(info,f.size);b[info+2]=f.pack[0];b[info+3]=f.pack[1];w(info+4,f.pack[2]);
+        sourceEnd=gbaSrc+f.size;
+    }else if(f.huff){
         w(gbaSrc,(f.size<<8)|0x20|f.huff);Buffer.from(f.tree).copy(b,gbaSrc+4);
         sourceEnd=gbaSrc+4+f.tree.length;
         for(let at=0;at<f.bits.length;at+=32){
@@ -112,21 +124,23 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     }
     assert.equal(p.sourceEnd,ROM+sourceEnd);
     const other=Buffer.from(b);other.writeUInt32LE(f.wram?VIDEO:0x02000000,destLiteral);assert.equal(prove(other),null);
-    const bad=Buffer.from(b);bad[gbaSrc]^=1;assert.equal(prove(bad),null);
+    const bad=Buffer.from(b);
+    if(f.pack)bad[info+2]=3;else bad[gbaSrc]^=1;
+    assert.equal(prove(bad),null);
     const clobber=Buffer.from(b);clobber.fill(0,swi-(thumb?2:4),swi);assert.equal(prove(clobber),null);
     const over=Buffer.from(b);over.writeUInt32LE(f.wram?0x0203ffff:VIDEO+0x17ffe,destLiteral);assert.equal(prove(over),null);
     if(f.wram&&f.rle){
         const padding=Buffer.from(b);padding.writeUInt32LE(0x02040000-f.size,destLiteral);
         assert.equal(prove(padding),null);
     }
-    const short=Buffer.from(b);short.writeUInt32LE(ROM+b.length-4,sourceLiteral);
+    const short=Buffer.from(b);short.writeUInt32LE(ROM+b.length-(f.pack?0:4),sourceLiteral);
     short.writeUInt32LE((f.size<<8)|(f.rle?0x30:0x10),b.length-4);
     assert.equal(prove(short),null);
     if(!f.rle&&!f.wram&&!f.delta){
         const pending=Buffer.from(b);pending[gbaSrc+11]=0;pending[gbaSrc+4+f.stream.length-1]=0;
         assert.equal(prove(pending),null);
     }
-    if(f.wram&&!thumb&&!f.rle&&!f.huff&&!f.delta){
+    if(f.wram&&!thumb&&!f.rle&&!f.huff&&!f.delta&&!f.pack){
         const beforeStart=Buffer.from(b);beforeStart[gbaSrc+7]=1;
         assert.equal(prove(beforeStart),null);
     }
@@ -147,8 +161,18 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
             assert.equal(prove(partial),null);
         }
     }
+    if(f.pack){
+        const overlap=Buffer.from(b);overlap.writeUInt32LE(ROM+info,sourceLiteral);assert.equal(prove(overlap),null);
+        const tooNarrow=Buffer.from(b);tooNarrow[info+3]=3;assert.equal(prove(tooNarrow),null);
+        if(f.pack[1]!==32){
+            const excess=Buffer.from(b);excess.writeUInt32LE(0x80000100,info+4);assert.equal(prove(excess),null);
+        }
+        if(f.pack[0]===8){
+            const partial=Buffer.from(b);partial[info+3]=16;assert.equal(prove(partial),null);
+        }
+    }
     fs.writeFileSync(dir+"/bios-"+i+".gba",b);
-    const exp=[dest,p.sourceEnd,p.destEnd,(f.rle||f.huff||f.delta)?0x33:0,f.veneer?mirror:0,
-        p.source,ROM+swi+4+Number(thumb),f.wram?1:0,service,...f.want];
+    const exp=[dest,p.sourceEnd,p.destEnd,(f.rle||f.huff||f.delta||f.pack)?0x33:0,f.veneer?mirror:0,
+        p.source,ROM+swi+4+Number(thumb),f.wram?1:0,service,f.pack?ROM+info:0,...f.want];
     fs.writeFileSync(dir+"/bios-"+i+".expect",exp.map(n=>n.toString(16)).join(" ")+"\n");
 }

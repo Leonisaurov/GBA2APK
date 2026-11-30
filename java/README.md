@@ -227,3 +227,6 @@ traduce.
 Los filtros diferenciales (SWI 0x16 a 0x18) reconstruyen los valores con
 aritmética modular de 8 o 16 bits. Se verifica el ancho de la cabecera, la
 región de destino y que no haya una media palabra parcial en VRAM.
+`BitUnPack` (SWI 0x10) valida además el descriptor de R2, los anchos de
+entrada/salida y el sesgo opcional sobre cero. Solo traduce palabras
+completas a EWRAM alineada, sin desbordar campos ni solapar código o descriptor.

@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
 const ROM=0x08000000,VRAM=0x06000000,VRAM_END=0x06018000,EWRAM=0x02000000,EWRAM_END=0x02040000;
-const SERVICES=[0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18];
+const SERVICES=[0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18];
 const hex=v=>"0x"+(v>>>0).toString(16);
 
 function literal(rom,p,thumb){
@@ -15,7 +15,7 @@ function literal(rom,p,thumb){
         if((w&0xff7f0000)>>>0!==0xe51f0000)return null;
         rd=w>>>12&15;addr=p+8+((w&0x800000)?1:-1)*(w&4095);
     }
-    return rd<=1&&addr>=0xc0&&!(addr&3)&&addr+4<=rom.length?
+    return rd<=2&&addr>=0xc0&&!(addr&3)&&addr+4<=rom.length?
         {rd,value:rom.readUInt32LE(addr),literal:addr}:null;
 }
 function decode(rom,p,rle,halfword){
@@ -121,6 +121,31 @@ function decodeDelta(rom,p,service){
     }
     return {data,end:p+size,size};
 }
+function decodeBitPack(rom,source,info){
+    if(source<0xc0||info<0xc0||(info&3)||info+8>rom.length)return null;
+    const length=rom.readUInt16LE(info),from=rom.readUInt8(info+2),to=rom.readUInt8(info+3);
+    if(!length||source+length>rom.length||
+        [1,2,4,8].indexOf(from)<0||[1,2,4,8,16,32].indexOf(to)<0||to<from||
+        (length*8/from*to)%32!==0||length*to/from>0x18000)return null;
+    const rawBias=rom.readUInt32LE(info+4),bias=rawBias&0x7fffffff,
+        includeZero=rawBias>=0x80000000,mask=(1<<from)-1,limit=Math.pow(2,to);
+    const data=[];
+    let word=0,used=0;
+    for(let i=0;i<length;i++){
+        const input=rom.readUInt8(source+i);
+        for(let k=0;k<8;k+=from){
+            const code=(input>>>k)&mask,value=code+((code||includeZero)?bias:0);
+            if(value>=limit)return null;
+            word|=value<<used;
+            used+=to;
+            if(used===32){
+                data.push(word&255,(word>>>8)&255,(word>>>16)&255,word>>>24);
+                word=0;used=0;
+            }
+        }
+    }
+    return {data,end:source+length,size:data.length};
+}
 exports.inspect=function(rom,p,thumb){
     const width=thumb?2:4;
     if(p<0xc0+2*width||p+width>rom.length)return null;
@@ -132,24 +157,33 @@ exports.inspect=function(rom,p,thumb){
     return null;
 };
 function callPlan(rom,p,thumb,service,siteBytes){
-    const width=thumb?2:4;
-    const a=literal(rom,p-2*width,thumb),b=literal(rom,p-width,thumb);
-    if(!a||!b||a.rd===b.rd)return null;
-    const source=a.rd===0?a.value:b.value,dest=a.rd===1?a.value:b.value;
+    const width=thumb?2:4,count=service===0x10?3:2,first=p-count*width;
+    if(first<0xc0)return null;
+    const loads=[];
+    for(let k=0;k<count;k++){
+        const a=literal(rom,first+k*width,thumb);
+        if(!a||a.rd>=count||loads[a.rd])return null;
+        loads[a.rd]=a;
+    }
+    const source=loads[0].value,dest=loads[1].value,info=count===3?loads[2].value:0;
     const halfword=service===0x12||service===0x15||service===0x17||service===0x18,
         rle=service===0x14||service===0x15,huff=service===0x13;
     const start=halfword?VRAM:EWRAM,end=halfword?VRAM_END:EWRAM_END;
-    if(dest<start||dest>=end||(halfword&&(dest&1))||(huff&&(dest&3)))return null;
-    const d=huff?decodeHuffman(rom,source-ROM):service>=0x16?decodeDelta(rom,source-ROM,service):
+    if(dest<start||dest>=end||(halfword&&(dest&1))||((huff||count===3)&&(dest&3)))return null;
+    const d=count===3?decodeBitPack(rom,source-ROM,info-ROM):
+        huff?decodeHuffman(rom,source-ROM):service>=0x16?decodeDelta(rom,source-ROM,service):
         decode(rom,source-ROM,rle,halfword);
     if(!d)return null;
     const bytes=halfword?d.size&~1:d.size;
     const destEnd=dest+(rle?(d.size+3)&~3:d.size);
     const zeroFrom=dest+(halfword?(d.size+1)&~1:d.size);
     const crosses=(a,b)=>source-ROM<b&&d.end>a;
-    if(destEnd>end||crosses(p-2*width,p+siteBytes)||
-        crosses(a.literal,a.literal+4)||crosses(b.literal,b.literal+4))return null;
-    return {source,dest,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),rle,halfword,clearR3:service<=0x12};
+    const contractCrosses=(a,b)=>info&&info-ROM<b&&info-ROM+8>a;
+    if(destEnd>end||crosses(first,p+siteBytes)||contractCrosses(first,p+siteBytes)||
+        (info&&crosses(info-ROM,info-ROM+8)))return null;
+    for(const a of loads)if(crosses(a.literal,a.literal+4)||contractCrosses(a.literal,a.literal+4))return null;
+    return {source,dest,info,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),
+        rle,halfword,clearR3:service===0x11||service===0x12};
 }
 function candidates(rom,thumb,mask,value,start,end){
     if(start>=end)return [];
@@ -191,7 +225,8 @@ exports.veneers=function(rom){
             const w=wrappers.get(2*dst+Number(thumb));
             if(!w)continue;
             const plan=callPlan(rom,p,thumb,w.service,4);
-            if(!plan||(plan.source<ROM+w.p+2*width&&plan.sourceEnd>ROM+w.p))continue;
+            if(!plan||(plan.source<ROM+w.p+2*width&&plan.sourceEnd>ROM+w.p)||
+                (plan.info&&plan.info<ROM+w.p+2*width&&plan.info+8>ROM+w.p))continue;
             if(++total>128||(bytes+=plan.data.length)>0x40000)return new Map();
             w.rows.push({link:ROM+p+4+Number(thumb),plan});
         }
@@ -201,7 +236,7 @@ exports.veneers=function(rom){
 exports.emit=function(dir,plans,veneers=[]){
     const out=["package com.gba2apk.game;","final class NativeBiosVisual {"];
     plans.forEach((p,i)=>{
-        out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${hex(p.dest)},${hex(p.sourceEnd)},${hex(p.destEnd)},${hex(p.zeroFrom)},${p.rle},${p.halfword},${p.clearR3},DATA${i});}`,
+        out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${hex(p.dest)},${hex(p.info)},${hex(p.sourceEnd)},${hex(p.destEnd)},${hex(p.zeroFrom)},${p.rle},${p.halfword},${p.clearR3},DATA${i});}`,
             `private static final String[] DATA${i}={`);
         for(let off=0;off<p.data.length;off+=512){
             let packed="";
@@ -215,7 +250,8 @@ exports.emit=function(dir,plans,veneers=[]){
         out.push(`static void veneer${i}(Game g){switch(g.R[14]){`);
         v.rows.forEach(r=>{
             const p=plans[r.index];
-            out.push(`case ${hex(r.link)}:if(g.R[0]==${hex(p.source)}&&g.R[1]==${hex(p.dest)}){apply${r.index}(g);return;}break;`);
+            const infoGuard=p.info?`&&g.R[2]==${hex(p.info)}`:"";
+            out.push(`case ${hex(r.link)}:if(g.R[0]==${hex(p.source)}&&g.R[1]==${hex(p.dest)}${infoGuard}){apply${r.index}(g);return;}break;`);
         });
         out.push("default:break;}",
             `g.swi(${v.thumb?v.service:v.service<<16},${hex(ROM+v.p)});}`);
