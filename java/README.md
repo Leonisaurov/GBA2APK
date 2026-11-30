@@ -275,3 +275,10 @@ disponibles como datos en ejecución.
 productor Thumb de CpuSet a IWRAM y separa instrucciones alcanzables,
 literales y zonas no clasificadas. Reporta los cambios ARM/Thumb y los
 saltos indirectos no resueltos. Solo diagnostica: no instala el banco.
+
+`bash java/check-cpuset-bank.sh` verifica el subconjunto que sí puede
+instalarse con `--irq-bootstrap`: código ARM/Thumb alcanzable, intervalos
+sin solapamientos, literales tipados y un llamador CpuSet con argumentos
+comprobados. El código se vuelve a traducir para su ubicación en RAM.
+Los demás bytes se marcan como no convertidos; una escritura a código
+instalado lo invalida.

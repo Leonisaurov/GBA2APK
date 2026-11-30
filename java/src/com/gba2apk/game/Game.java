@@ -634,6 +634,7 @@ public final class Game {
                     unsupported("reescritura de puente CRT traducido");
                 iwram[a&0x7fff]=(byte)v;
                 if(missingIwram!=null)missingIwram.clear(a&0x7fff);
+                if(preparedIwram!=null)preparedIwram.clear(a&0x7fff);
                 break;
             case 5:palette[a&1023]=(byte)v;break;case 6:vram[videoAddr(a)]=(byte)v;break;
             case 7:oam[a&1023]=(byte)v;break;
@@ -705,6 +706,29 @@ public final class Game {
     void beginTypedCrtCopy(int source,int dest,int control,int bytes){
         checkTypedCrtCopy(source,dest,control,bytes);
         for(int i=0;i<bytes;i+=4)ww(dest+i,0);
+    }
+    void installCpuSetBank(int source,int dest,int control,int bytes,int[] code,int[] offsets,int[] values){
+        checkTypedCrtCopy(source,dest,control,bytes);
+        if(dest<0x03000000||dest>0x03007ffc-bytes||(control&0xfff00000)!=0x04000000||
+                bytes<=0||bytes>0x2000||code.length==0||(code.length&1)!=0||offsets.length!=values.length)
+            unsupported("banco mixto CpuSet inválido");
+        int end=0;
+        for(int i=0;i<code.length;i+=2){
+            if(code[i]<end||code[i+1]<=code[i]||code[i+1]>bytes)
+                unsupported("tramos de código CpuSet inválidos");
+            end=code[i+1];
+        }
+        for(int off:offsets){
+            if(off<0||off>bytes-4||(off&3)!=0)unsupported("literal CpuSet inválido");
+            for(int i=0;i<code.length;i+=2)
+                if(off<code[i+1]&&off+4>code[i])unsupported("literal CpuSet solapado con código");
+        }
+        int p=dest&0x7fff;
+        if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
+        if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
+        preparedIwram.clear(p,p+bytes);missingIwram.set(p,p+bytes);
+        for(int i=0;i<offsets.length;i++)ww(dest+offsets[i],values[i]);
+        for(int i=0;i<code.length;i+=2)preparedIwram.set(p+code[i],p+code[i+1]);
     }
     void installTypedCrtForwarders(int source,int dest,int control,int[] targets){
         if(targets.length==0||targets.length>64||dest<0x03000000||dest>0x03007ffc-16*targets.length)

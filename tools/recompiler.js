@@ -177,6 +177,13 @@ if(startupFlag&&!noCartridge)throw new Error("--startup-data requiere modo sin c
 const startup=startupFlag?require("./startup-data-lowering").prepare(rom,
   detachedCodeArg===-1?null:JSON.parse(fs.readFileSync(process.argv[detachedCodeArg+1],"utf8")),profile):null;
 const irqBoot=noCartridge&&process.argv.includes("--irq-bootstrap")?require("./irq-bootstrap-lowering").prepare(rom,profile):null;
+const cpuSetBank=irqBoot?require("./cpuset-bank-audit"):null;
+const cpuSetPlans=cpuSetBank?cpuSetBank.installable(rom):[];
+const cpuSetSites=new Map();
+for(const [i,p] of cpuSetPlans.entries()){
+  if(!cpuSetSites.has(p.wrapper))cpuSetSites.set(p.wrapper,[]);
+  cpuSetSites.get(p.wrapper).push(i);
+}
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
 const mixerFields=startup&&startup.mixed?require("./mixer-table-lowering")(rom):null;
 const screenMap=startup&&startup.mixed?require("./screen-map-lowering").prepare(rom):null;
@@ -535,6 +542,10 @@ function buildBlockTop(addr, thumb, queue) {
         c=lowerWordLiteral(((a+4)&~3)+((half&255)*4),(half>>>8)&7,14)||c;
       if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
       if(noCartridge&&half===0xdf0b)c=lowerPaletteTransfer(off,true,n)||c;
+      if(half===0xdf0b&&cpuSetSites.has(a)){
+        const guard=cpuSetSites.get(a).map(i=>`NativeCpuSetBank.copy${i}(g)`).join("||");
+        c=`if(!(${guard})){ ${c} }`;
+      }
       if(half===0xdf0c||(half>=0xdf10&&half<=0xdf18))c=lowerBiosVisual(off,true,n)||c;
       if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
       if(video&&video.sites.has(a))c=video.sites.get(a);
@@ -1074,6 +1085,21 @@ if (javaDir) {
     if(missingCrtKey||crtForwarders.some(f=>!keys.has(f.destination)))
       throw new Error("Faltan bloques comprobados del puente CRT en la compilación");
   }
+  for(const bank of cpuSetPlans)for(const ins of bank.instructions){
+    const address=bank.dest+ins.offset,key=address|Number(ins.thumb),off=bank.source-ROM_BASE+ins.offset;
+    if(visited.has(key))throw Error("Bancos IWRAM solapados");
+    visited.add(key);
+    const word=ins.thumb?romU16(off):romU32(off),next=ins.thumb&&ins.width===4?romU16(off+2):null;
+    const flow=ins.thumb?thumbFlow(word,next):armFlow(word,address);
+    let emitted=ins.thumb?translateThumb(word,address,next):translateARM(word,address);
+    if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
+    const lines=[`g.requireStartupCode(${address},${ins.width});`,
+        `/* 0x${address.toString(16)}: instrucción trasladada */`];
+    if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);
+    lines.push(emitted.replace(/goto gba_dispatch;/g,"return;"));
+    if(!flow.term)lines.push(`R[15]=${address+ins.width}u;`);
+    blocks.push({key,lines,ninstr:1,succs:[]});
+  }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
@@ -1087,6 +1113,7 @@ if (javaDir) {
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
+  if(cpuSetPlans.length)cpuSetBank.emit(javaDir,cpuSetPlans);
   if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);

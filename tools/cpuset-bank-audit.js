@@ -27,10 +27,11 @@ function inspect(rom,p){
     return {source,dest,bytes,control,call:ROM+p,link:ROM+p+5,wrapper:ROM+wrapper};
 }
 
-function classify(rom,bank){
+function classify(rom,bank,details=false){
     const start=bank.source-ROM,end=start+bank.bytes,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const queue=[{p:start,thumb:true,prev:null}],seen=new Map(),code=new Set(),literal=new Set(),
-        entries=new Set([bank.dest|1]),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set();
+        entries=new Set([bank.dest|1]),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
+        instructions=[],literals=new Set(),stackReturns=new Set();
     function edge(p,thumb,prev=null,entry=true){
         if(p<start||p+(thumb?2:4)>end||(p&(thumb?1:3))){
             findings.add("destino fuera del banco");return;
@@ -40,6 +41,7 @@ function classify(rom,bank){
     }
     function pool(p){
         if(p<start||p+4>end||(p&3)){findings.add("literal fuera del banco");return;}
+        literals.add(p-start);
         for(let i=0;i<4;i++){
             if(code.has(p+i))findings.add("código se solapa con literal");
             literal.add(p+i);
@@ -57,6 +59,7 @@ function classify(rom,bank){
         const width=thumb&&!pair?2:4;
         const translated=thumb?translateThumb(instr,ROM+p,pair?h(p+2):null):translateARM(instr,ROM+p);
         if(translated===null||p+width>end){findings.add("opcode no traducido");continue;}
+        instructions.push({offset:p-start,thumb,width});
         for(let j=0;j<width;j++){
             if(code.has(p+j)||literal.has(p+j))findings.add("intervalos de código incompatibles");
             code.add(p+j);
@@ -77,7 +80,16 @@ function classify(rom,bank){
                 }else if(rm<8&&prev===p-2&&(h(prev)&0xff00)===(0xa000|(rm<<8))){
                     const t=((prev+4)&~3)+4*(h(prev)&255);
                     links.set(key,prev);edge(t,false);stateChanges.add(bank.dest+p-start);
-                }else if(rm!==14){findings.add("BX indirecto sin destino probado");unresolved.add((bank.dest+p-start)|1);}
+                }else if(rm!==14){
+                    const target=(bank.dest+p-start)|1;
+                    findings.add("BX indirecto sin destino probado");unresolved.add(target);
+                    // A scoped epilogue is dispatched by the translated BX,
+                    // never by speculative extra entries from the copied bytes.
+                    if(rm<8&&prev===p-2&&h(prev)===(0xbc00|(1<<rm))&&p-10>=start&&
+                        [0x4680,0x4689,0x4692,0x469b].every((x,i)=>h(p-10+2*i)===x)){
+                        stackReturns.add(target);links.set(key,prev);
+                    }
+                }
                 next=false;
             }else if((instr&0xff00)===0xbd00)next=false;
             else if((instr&0xf800)===0x4800)pool(((p+4)&~3)+4*(instr&255));
@@ -124,6 +136,7 @@ function classify(rom,bank){
     const classified=code.size+Array.from(literal).filter(p=>!code.has(p)).length;
     return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
         entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),
+        ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns)}:{}),
         scope:"solo diagnóstico; no instala código ni datos"};
 }
 function audit(rom){
@@ -137,6 +150,44 @@ function audit(rom){
     return results;
 }
 module.exports={inspect,classify,audit};
+module.exports.installable=function(rom){
+    const plans=[];
+    for(const b of audit(rom)){
+        if(b.findings.some(f=>f!=="BX indirecto sin destino probado")||b.unclassifiedBytes<0)continue;
+        const d=classify(rom,b,true);
+        if(d.findings.some(f=>f!=="BX indirecto sin destino probado")||
+           d.unresolved.some(x=>!d.stackReturns.includes(x)))continue;
+        const at=b.source-ROM,values=d.literals.map(p=>rom.readUInt32LE(at+p));
+        function typed(v){
+            if(v>=ROM&&v-ROM<rom.length||v>=0x02000000&&v<0x02040000||
+               v>=IWRAM&&v<VECTOR||v>=0x04000000&&v<0x04000400||v<=65535)return true;
+            for(let k=0;k<32;k+=8){const c=(v>>>k)&255;if(c<32||c>126)return false;}
+            return true;
+        }
+        if(values.some(v=>!typed(v)))continue;
+        const spans=[];
+        for(const ins of d.instructions.slice().sort((a,b)=>a.offset-b.offset)){
+            if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
+            else spans.push(ins.offset,ins.offset+ins.width);
+        }
+        plans.push({...b,instructions:d.instructions,literals:d.literals,values,spans});
+        if(plans.length>8)return [];
+    }
+    return plans;
+};
+
+module.exports.emit=function(dir,plans){
+    const fs=require("node:fs"),path=require("node:path"),hex=v=>"0x"+(v>>>0).toString(16);
+    const lines=["package com.gba2apk.game;","final class NativeCpuSetBank {"];
+    for(const [i,p] of plans.entries()){
+        lines.push(`static boolean copy${i}(Game g){`,
+            `if(g.R[14]!=${hex(p.link)}||g.R[0]!=${hex(p.source)}||g.R[1]!=${hex(p.dest)}||g.R[2]!=${hex(p.control)})return false;`,
+            `g.installCpuSetBank(${hex(p.source)},${hex(p.dest)},${hex(p.control)},${p.bytes},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});`,
+            "return true;}");
+    }
+    lines.push("}");
+    fs.writeFileSync(path.join(dir,"NativeCpuSetBank.java"),lines.join("\n")+"\n",{flag:"wx"});
+};
 if(require.main===module){
     const fs=require("node:fs");
     if(process.argv.length!==4)throw Error("Uso: node tools/cpuset-bank-audit.js entrada.gba informe.json");
