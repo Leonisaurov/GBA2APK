@@ -144,3 +144,14 @@ sin traducir; el modo no completa por sí solo títulos como Apotris.
 `--audit informe.json` registra el grafo estático emitido desde la entrada:
 destinos faltantes, saltos indirectos, retornos y el límite de bloques. No
 cuenta semillas probables como rutas demostradas ni certifica una partida.
+
+### Listas de registros sin cartucho
+
+`bash java/check-record-cursor.sh` prueba la traducción de tablas ARM
+reconocidas por su lector, sin perfiles. Busca una cabecera con contador y
+un lazo que lea filas de ancho fijo mediante `LDMIA`, actualice el cursor y
+descuente una fila por vuelta. La traducción genera escrituras de campos
+para ese consumidor, no un lector general de ROM. Cada llamada verifica
+que el cursor y las filas restantes concuerden; otras formas de lectura no
+se declaran compatibles. La salida del compilador se puede inspeccionar
+con `--no-cartridge --record-cursors --audit reporte.json`.

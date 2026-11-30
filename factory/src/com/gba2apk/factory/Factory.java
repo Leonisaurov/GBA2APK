@@ -91,10 +91,14 @@ public final class Factory {
             return -1;
         }
         public String matchWords(long value,int start,int end)throws IOException{
+            return matchMaskedWords(0xffffffffL,value,start,end);
+        }
+        public String matchMaskedWords(long mask,long value,int start,int end)throws IOException{
+            if((mask&~0xffffffffL)!=0||(value&~mask)!=0)throw new IOException("Máscara inválida");
             if(start<0||end<start||end>rom.length-3||(start&3)!=0)throw new IOException("Búsqueda fuera de ROM");
             StringBuilder found=new StringBuilder("[");
             int matches=0;
-            for(int i=start;i<end;i+=4)if(word(i)==value){
+            for(int i=start;i<end;i+=4)if((word(i)&mask)==value){
                 if(++matches>524288)throw new IOException("Demasiadas coincidencias de palabras");
                 if(matches>1)found.append(',');
                 found.append(i);
@@ -149,13 +153,13 @@ public final class Factory {
         public String read(String name) throws IOException{
             if(!Arrays.asList("arm.js","recompiler.js","java_backend.js","profile.json","exec_seeds.json","iwram_relocs.json",
                     "pcm-lowering.js","find-pcm-loaders.js","video-lowering.js","halfword-candidates.js",
-                    "irq-table-lowering.js","crt-resource-audit.js","copied-interworking-proof.js","snek-pcm.txt","snek-video.txt").contains(name))
+                    "irq-table-lowering.js","crt-resource-audit.js","copied-interworking-proof.js","record-cursor-lowering.js","snek-pcm.txt","snek-video.txt").contains(name))
                 throw new FileNotFoundException(name);
             return new String(Files.readAllBytes(input.resolve(name)),StandardCharsets.UTF_8);
         }
         public void write(String name,String data) throws IOException{
             if(!name.equals("Program.java")&&!name.matches("JavaBlock[0-9]+\\.java")&&
-                    !(detached&&name.matches("Native(Pcm|Video|CrtData)\\.java")))throw new IOException("Salida inválida del compilador");
+                    !(detached&&name.matches("Native(Pcm|Video|CrtData|RecordCursor)\\.java")))throw new IOException("Salida inválida del compilador");
             Files.write(out.resolve(name),data.getBytes(StandardCharsets.UTF_8),StandardOpenOption.CREATE_NEW);
         }
         public void log(String s){progress.report(s);}
