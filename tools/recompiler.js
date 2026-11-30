@@ -1062,7 +1062,7 @@ if (javaDir) {
   // before a large cartridge's speculative pointer scan can spend the budget.
   const abiCallbacks=new Set([...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
-    ...(thumbCallbacks?.discoverTaskTargets(rom)??[])]);
+    ...(thumbCallbacks?.discoverTaskTargets(rom)??[]),...(spriteLayoutModule?.registeredCallbacks(rom)??[])]);
   const callbackEdges=[];
   const callbackBodies=[];
   function reserveCallbackBlock(address,thumb){

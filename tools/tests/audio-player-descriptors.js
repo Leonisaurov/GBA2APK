@@ -61,8 +61,20 @@ for(const [id,consumer,open,table,count,region] of [
     assert.equal(api.prepare(brokenMixer).callbackTargets.size,1);
     const brokenToken=Buffer.from(b);brokenToken.writeUInt32LE(token+1,playerMain+24);
     assert.equal(api.prepare(brokenToken).callbackTargets.size,0);
+    const compact=0xcd0+0x80*id,note=0xe40+0xa0*id,control=note+0x50;
+    lit(compact,0,compact+76,initPtr);ops(compact+2,"6005 9300");
+    ops(compact+16,"2008 71a8 200f 71e8");
+    lit(compact+24,0,compact+80,BASE+note+1);h(compact+26,0x63a8);
+    lit(compact+28,0,compact+84,BASE+control+1);ops(compact+30,"62a8 62e8 6328 63e8");
+    ops(compact+46,"636c 2080 02c0");
+    lit(compact+56,0,compact+88,token);ops(compact+58,"6028 b001 bc30 bc01 4700");
+    ops(note,"b5f0 4644 464d 4656 465f b4f0");h(control,0x4770);
+    const compactTargets=api.prepare(b).callbackTargets;
+    assert.equal(compactTargets.size,15);assert.ok(compactTargets.has(BASE+note+1)&&compactTargets.has(BASE+control+1));
+    const wrongOwner=Buffer.from(b);wrongOwner.writeUInt32LE(0x04000000,compact+76);
+    assert.equal(api.prepare(wrongOwner).callbackTargets.size,13);
     fs.writeFileSync(`${dir}/audio-player-${id}.gba`,b);
     fs.writeFileSync(`${dir}/audio-player-${id}.expect`,[initPtr,initState,token,workspace,BASE+table,count,
         ...rows.flatMap(r=>[r.player,r.track,r.number,r.priority]),BASE+playerMain+1,BASE+callbacks+1].join(" ")+"\n");
 }
-console.log("PASS two audio descriptor groups and 24 rejecting mutations");
+console.log("PASS audio descriptor groups, compact and catalog callbacks, and guards");

@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0xd00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -49,7 +49,22 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         const bad=Buffer.from(b);bad.writeUInt16LE(op,entry+10);
         assert.equal(api.prepare(bad).plans.length,0);
     }
+    const runner=0xd00+0x140*id,put=runner+0x100,next=runner+0x200,thunk=runner+0x80;
+    seq(runner,[0xb5f0,0x2600,0x2701,0x0130,0x1980,0x0080]);
+    lit(runner+12,1,runner+76,dest);
+    seq(runner+14,[0x1844,0x1c25,0x353e,0x7829,0x1c38,0x4008,0x2800,0xd00b,0x69e1,0x1c20]);
+    bl(runner+34,thunk);
+    seq(runner+54,[0x1c70,0x0600,0x0e06,0x2e3f,0xd9e2,0xbcf0,0xbc01,0x4700]);h(thunk,0x4708);
+    seq(put,[0x0600,0x0e00,0x0104,0x1824,0x00a4]);
+    lit(put+10,5,put+40,dest);seq(put+12,[0x1967,0x1c38,0x2101]);bl(put+18,thunk);
+    seq(put+22,[0x351c,0x1964]);lit(put+26,0,put+44,ROM+next+1);h(put+28,0x6020);
+    seq(next,[0xb500,0x2796+id,0xbd00]);
+    assert.deepEqual([...api.registeredCallbacks(b)],[ROM+next+1]);
+    for(const change of [
+        x=>x.writeUInt32LE(dest+68,put+40),x=>x.writeUInt16LE(0x3518,put+22),x=>x.writeUInt16LE(0x2e3e,runner+60)
+    ]){const altered=Buffer.from(b);change(altered);assert.equal(api.registeredCallbacks(altered).size,0);}
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
+        ROM+next+1,0x96+id].join(" ")+"\n");
 }
 console.log("PASS two typed sprite layouts, OAM bounds, callbacks, independent argument work and 20 mutations");

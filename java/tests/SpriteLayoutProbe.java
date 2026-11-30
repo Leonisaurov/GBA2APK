@@ -12,6 +12,8 @@ public final class SpriteLayoutProbe {
             g.rw(p-4)!=0x78c)throw new AssertionError("plantilla alterada "+g.rw(p)+" "+g.rw(p+4)+" "+g.rw(p+8)+" "+g.rw(p+16)+" "+g.rw(p+20)+" "+g.rw(p+28)+" "+g.rh(p+64)+" "+g.rh(p+66));
         try{NativeSpriteLayout.oam0(g,v[1],v[4],false);throw new AssertionError("puntero OAM incorrecto");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
-        System.out.println("PASS sprite attributes, live tile/palette tags and translated callback");
+        g.CPSR|=Game.CPSR_T;g.R[14]=0x08000241;g.R[15]=v[10]&~1;
+        if(Program.run(g,v[10])==0||g.R[7]!=v[11])throw new AssertionError("asignación de callback perdida");
+        System.out.println("PASS sprite attributes, live tile/palette tags and registered callbacks");
     }
 }

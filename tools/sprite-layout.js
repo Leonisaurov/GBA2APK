@@ -191,4 +191,37 @@ function emit(dir,plans){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeSpriteLayout.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit};
+// Registered sprite callbacks may change after construction. Link a
+// proven index calculation and write to the reader of the same pool.
+function registeredCallbacks(rom){
+    const arenas=new Set(),targets=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
+    const call=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    for(const p of find(rom,0xffff,0x69e1,HEADER+30,rom.length-40)){
+        const f=p-30,arena=lit(f+12,1);
+        if(arena===null||(arena&3)||!(arena>=0x02000000&&arena+68*64<=0x02040000||
+            arena>=0x03000000&&arena+68*64<=0x03008000)||
+            !shape(f,[0xb5f0,0x2600,0x2701,0x0130,0x1980,0x0080])||
+            !shape(f+14,[0x1844,0x1c25,0x353e,0x7829,0x1c38,0x4008,0x2800,0xd00b,0x69e1,0x1c20])||
+            !shape(call(p+4),[0x4708])||
+            !shape(f+54,[0x1c70,0x0600,0x0e06,0x2e3f,0xd9e2,0xbcf0,0xbc01,0x4700]))continue;
+        arenas.add(arena);
+    }
+    if(!arenas.size)return targets;
+    for(const p of find(rom,0xffff,0x6020,HEADER+28,rom.length-8)){
+        if(!shape(p-28,[0x0600,0x0e00,0x0104,0x1824,0x00a4])||
+            !arenas.has(lit(p-18,5))||!shape(p-16,[0x1967,0x1c38,0x2101])||
+            !ok(call(p-10),2)||!shape(p-6,[0x351c,0x1964]))continue;
+        const t=lit(p-2,0),off=t-ROM-1;
+        if((t&1)&&ok(off,4)&&((h(off)&0xff00)===0xb500||h(off)===0x4770))targets.add(t);
+        if(targets.size>256)return new Set();
+    }
+    return targets;
+}
+module.exports={prepare,emit,registeredCallbacks};

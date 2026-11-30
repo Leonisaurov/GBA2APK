@@ -111,6 +111,21 @@ function prepare(rom){
         if(found.length===stores.length&&ok(last+4,4)&&w(last+4)===0)
             for(const t of found)callbackTargets.add(t);
     }
+    // The compact mixer publishes note/control handlers directly rather
+    // than walking a catalog. Link the same audio state and signature,
+    // and seed both function pointers before following event streams.
+    if(mixerTokens.size)for(const p of find(rom,0xffff,0x63a8,HEADER+24,rom.length-44)){
+        const state=lit(p-26,0),a=lit(p-2,0),z=lit(p+2,0),token=lit(p+30,0);
+        if(!inRam(state,4)||!mixerTokens.has(token)||!shape(p-24,[0x6005,0x9300])||
+            !shape(p-10,[0x2008,0x71a8,0x200f,0x71e8])||
+            !shape(p+4,[0x62a8,0x62e8,0x6328,0x63e8])||
+            !shape(p+20,[0x636c,0x2080,0x02c0])||
+            !shape(p+32,[0x6028,0xb001,0xbc30,0xbc01,0x4700]))continue;
+        const x=a-BASE-1,y=z-BASE-1;
+        if(!(a&z&1)||!shape(x,[0xb5f0,0x4644,0x464d,0x4656,0x465f,0xb4f0])||
+            !ok(y,2)||!((h(y)&0xff00)===0xb500||h(y)===0x4770))continue;
+        callbackTargets.add(a);callbackTargets.add(z);
+    }
     return {plans,sites,callbackTargets};
 }
 
