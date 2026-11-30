@@ -812,6 +812,16 @@ public final class Game {
         detachedFlashReaders[(dest&0x7fff)>>>2]=true;
         return true;
     }
+    private int typedSkinSource,typedSkinDest;
+    private String typedSkinPixels;
+    boolean writeTypedSkinDma(int source,int dest,int control,String pixels){
+        if(!Program.NO_CARTRIDGE||typedSkinPixels!=null||dmaRunning[3]||control!=0x80000090||
+            dest<0x06000000||(dest&31)!=0||dest>0x06018000-288||pixels.length()!=576||
+            rw(0x040000d4)!=source||rw(0x040000d8)!=dest||(raw16(io,0xde)&0x8000)!=0)return false;
+        typedSkinSource=source;typedSkinDest=dest;typedSkinPixels=pixels;
+        try{ww(0x040000dc,control);}finally{typedSkinPixels=null;}
+        return true;
+    }
     boolean writeTypedDmaBank(int source,int dest,int control,int[] spans,int[] offsets,int[] values){
         final int register=0x040000dc;
         if(!Program.NO_CARTRIDGE||typedDmaSrc!=-1||dmaRunning[3]||R[1]!=0x040000d4||R[0]!=control||
@@ -940,6 +950,16 @@ public final class Game {
             int unit=(c&0x400)!=0?4:2,s=dmaSrc[i]&~(unit-1),d=dmaDst[i]&~(unit-1);
             int dm=(c>>>5)&3,sm=(c>>>7)&3,srcStep=sm==0?unit:sm==1?-unit:0;
             int dstStep=dm==1?-unit:dm==2?0:unit;
+            if(i==3&&c==0x8000&&typedSkinPixels!=null&&s==typedSkinSource&&d==typedSkinDest&&count==144){
+                for(int j=0;j<144;j++){
+                    int k=j*4,word=0;
+                    for(int q=0;q<4;q++)word|=Character.digit(typedSkinPixels.charAt(k+q),16)<<(q*4);
+                    wh(d+2*j,word);
+                }
+                dmaSrc[i]=s+288;dmaDst[i]=d+288;
+                put16(io,ch+10,c&0x7fff);
+                return;
+            }
             if(i==3&&c==0x8000&&s==typedDmaSrc&&d==typedDmaDst&&count==(typedDmaControl&0xffff)){
                 final int bytes=count*unit;
                 installTypedIwramBank(d,bytes,typedDmaSpans,typedDmaOffsets,typedDmaValues);

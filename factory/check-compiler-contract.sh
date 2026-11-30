@@ -32,6 +32,8 @@ node "$root/tools/tests/bg-layer-layout.js" "$d/fixtures"
 node "$root/tools/tests/heap-lz77-assets.js" "$d/fixtures"
 node "$root/tools/tests/status-pool-switch.js" "$d/fixtures"
 node "$root/tools/tests/window-layout.js" "$d/fixtures"
+node "$root/tools/tests/window-decoration.js" "$d/fixtures"
+node "$root/tools/tests/frame-skin-catalog.js" "$d/fixtures"
 node "$root/tools/tests/wram-member-bios.js" "$d/fixtures"
 node "$root/tools/tests/song-catalog.js" "$d/fixtures"
 node "$root/tools/tests/mp2k-track.js"
@@ -297,4 +299,18 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ThumbMaskSwitchProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.ThumbMaskSwitchProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="frame-skin-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/FrameSkinProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.FrameSkinProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="window-decoration-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/WindowDecorationProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.WindowDecorationProbe "${expected[@]}"
 done

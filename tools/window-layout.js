@@ -80,7 +80,43 @@ function prepare(rom){
     }
     return {plans,sites};
 }
-function emit(dir,plans){
+// A standalone decorated window uses the same geometry as a list entry,
+// but sends its border rectangle to the tilemap before enabling the layer.
+function prepareDecorations(rom){
+    const sites=new Map(),plans=[],consumers=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p);
+    const good=(p,n)=>p>=HEADER&&p+n<=rom.length,shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>!good(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800?-1:p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
+    const stem=[0xb570,0xb083,0x1c06,0x7830,0x7871,0x1e4a,0x0612,0x0e12,0x78b4,0x1e63,0x061b,0x0e1b,0x78f5,
+        0x1949,0x3101,0x0609,0x0e09,0x9100,0x7931,0x1864,0x3401,0x0624,0x0e24,0x9401,0x2102,0x9102,0x2100];
+    if(!good(HEADER,72))return {sites,plans};
+    for(const p of find(rom,0xffff,0xb083,HEADER+2,rom.length-68)){
+        const start=p-2;
+        if(!shape(start,stem)||!shape(start+58,[0x7830])||!shape(start+64,[0xb003,0xbc70,0xbc01,0x4700])||
+            !shape(bl(start+54),[0xb570,0xb084,0x9c08,0x9d09,0x9e0a,0x0600,0x0e00])||
+            !shape(bl(start+60),[0xb510,0xb081,0x0600,0x0e04,0x1c20]))continue;
+        consumers.set(start,new Map());
+    }
+    if(!consumers.size)return {sites,plans};
+    for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
+        const rows=consumers.get(bl(p));
+        if(!rows||(h(p-2)&0xff00)!==0x4800)continue;
+        const pool=((p+2)&~3)+4*(h(p-2)&255);
+        if(!good(pool,4))continue;
+        const source=w(pool),q=source-ROM,consumer=bl(p);
+        if((source&3)||!good(q,8)||overlaps(q,8,p-2,6)||overlaps(q,8,pool,4)||overlaps(q,8,consumer,72))continue;
+        const [bg,x,y,width,height,pal]=Array.from({length:6},(_,j)=>b(q+j)),tile=h(q+6);
+        if(bg>3||x<1||y<1||width<1||height<1||x+width>=32||y+height>=32||pal>15||tile+width*height>1024)continue;
+        if(rows.size<128)rows.set(source,[bg,x,y,width,height,pal,tile]);
+    }
+    for(const [start,rows] of consumers)if(rows.size&&plans.length<16){
+        const i=plans.push(rows)-1;
+        for(const [at,rd,field] of [[6,0,0],[8,1,1],[16,4,2],[24,5,3],[36,1,4],[58,0,0]])
+            sites.set(ROM+start+at,`R[${rd}]=NativeWindowLayout.decor${i}(g,R[6],${field});`);
+    }
+    return {sites,plans};
+}
+
+function emit(dir,plans,decorations=[]){
     const lines=["package com.gba2apk.game;","final class NativeWindowLayout {"];
     for(const [i,p] of plans.entries()){
         const entries=new Map();
@@ -92,9 +128,14 @@ function emit(dir,plans){
             lines.push(`        case ${hex(row.src)}:return field(${row.kind},${row.x},${row.y},${row.width},${row.height},${row.palette},${row.tile},offset,width);`);
         lines.push("        }","        return width==4?g.rw(ptr+offset):g.rb(ptr+offset);","    }");
     }
+    for(const [i,rows] of decorations.entries()){
+        lines.push(`    static int decor${i}(Game g,int p,int field){switch(p){`);
+        for(const [addr,r] of rows)lines.push(`        case ${hex(addr)}:return ${r.slice(0,5).map((n,j)=>"field=="+j+"?"+n+":").join("")}g.rb(p+field);`);
+        lines.push("        }return g.rb(p+field);","    }");
+    }
     lines.push("    private static int field(int kind,int x,int y,int w,int h,int pal,int tile,int off,int width){",
         "        if(width==4)return off==0?kind|(x<<8)|(y<<16)|(w<<24):h|(pal<<8)|(tile<<16);",
         "        return off==0?kind:off==3?w:h;","    }","}");
     fs.writeFileSync(path.join(dir,"NativeWindowLayout.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit};
+module.exports={prepare,prepareDecorations,emit};

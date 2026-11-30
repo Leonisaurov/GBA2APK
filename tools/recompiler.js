@@ -194,6 +194,7 @@ const heapLzModule=noCartridge&&biosVisualModule?require("./heap-lz77-assets"):n
 const heapLz=heapLzModule?heapLzModule.prepare(rom):null;
 const windowModule=noCartridge?require("./window-layout"):null;
 const windowLayout=windowModule?windowModule.prepare(rom):null;
+const windowDecor=windowModule?windowModule.prepareDecorations(rom):null;
 const bgLayerModule=noCartridge?require("./bg-layer-layout"):null;
 const bgLayer=bgLayerModule?bgLayerModule.prepare(rom):null;
 const saveSectionModule=noCartridge?require("./save-section-layout"):null;
@@ -210,9 +211,11 @@ const spriteResetModule=oamTemplate&&oamTemplate.plans.length?require("./sprite-
 const spriteReset=spriteResetModule?spriteResetModule.prepare(rom,oamTemplate.plans):null;
 const spritePaletteModule=noCartridge?require("./sprite-palette-catalog"):null;
 const spritePalette=spritePaletteModule?spritePaletteModule.prepare(rom):null;
+const frameSkinModule=noCartridge?require("./frame-skin-catalog"):null;
+const frameSkin=frameSkinModule?frameSkinModule.prepare(rom):null;
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
 const lumaSites=paletteBufferModule?paletteBufferModule.prepareGray(rom):null;
-const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom,spritePalette?spritePalette.sources:[]):null;
+const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom,[...(spritePalette?spritePalette.sources:[]),...(frameSkin?frameSkin.sources:[])]):null;
 const stackFlashLoopsModule=noCartridge?require("./stack-flash-loops"):null;
 const stackFlashLoops=stackFlashLoopsModule?stackFlashLoopsModule.prepare(rom):null;
 const flashCatalogModule=noCartridge?require("./flash-catalog"):null;
@@ -641,6 +644,8 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(paletteBuffer&&paletteBuffer.peekSites.has(a))c=paletteBuffer.peekSites.get(a);
       if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);
+      if(frameSkin&&frameSkin.sites.has(a))c=frameSkin.sites.get(a);
+      if(frameSkin&&frameSkin.dma.has(a))c=`if(!${frameSkin.dma.get(a)}){ ${c} }`;
       if(songCatalog&&songCatalog.sites.has(a))c=songCatalog.sites.get(a);
       if(mp2k&&mp2k.sites.has(a)){
         c=mp2k.sites.get(a);
@@ -651,6 +656,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
       if(spritePalette&&spritePalette.sites.has(a))c=spritePalette.sites.get(a);
+      if(windowDecor&&windowDecor.sites.has(a))c=windowDecor.sites.get(a);
       if(windowLayout&&windowLayout.sites.has(a))c=windowLayout.sites.get(a);
       if(bgLayer&&bgLayer.sites.has(a))c=bgLayer.sites.get(a);
       if(saveSections&&saveSections.sites.has(a))c=saveSections.sites.get(a);
@@ -1276,7 +1282,7 @@ if (javaDir) {
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
   if(compressedSprites&&compressedSprites.plans.length)compressedSpritesModule.emit(javaDir,compressedSprites);
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
-  if(windowLayout&&windowLayout.plans.length)windowModule.emit(javaDir,windowLayout.plans);
+  if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans);
   if(bgLayer&&bgLayer.plans.length)bgLayerModule.emit(javaDir,bgLayer.plans);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
@@ -1285,6 +1291,7 @@ if (javaDir) {
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(spritePalette&&spritePalette.plans.length)spritePaletteModule.emit(javaDir,spritePalette.plans);
   if(paletteBuffer&&paletteBuffer.plans.length)paletteBufferModule.emit(javaDir,paletteBuffer.plans);
+  if(frameSkin&&frameSkin.plans.length)frameSkinModule.emit(javaDir,frameSkin.plans);
   if(flashCatalog&&flashCatalog.plans.length)flashCatalogModule.emit(javaDir,flashCatalog.plans);
   if(thumbLoopBank&&thumbLoopBank.plans.length)thumbLoopBankModule.emit(javaDir,thumbLoopBank.plans);
   if(dmaArm&&dmaArm.plans.length)dmaArmModule.emit(javaDir,dmaArm.plans);
