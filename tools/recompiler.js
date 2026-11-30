@@ -56,6 +56,11 @@ if(detachedCodeArg!==-1&&(!noCartridge||!process.argv[detachedCodeArg+1]))
   throw new Error("--startup-code-trace requiere traza y modo sin cartucho");
 if(noCartridge && (!javaDir || !profile))
   throw new Error("--no-cartridge requiere salida Java y un perfil explícito");
+const typedCrtArg=process.argv.includes("--typed-crt");
+if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
+const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
+const typedCall=new Map(),typedRow=new Map();
+typedCrt.forEach((p,i)=>{typedCall.set(p.call,i);typedRow.set(p.call-8,i);});
 const armNopSites=new Map();
 if(profile&&profile.armNopSites!==undefined){
   if(!javaDir||!Array.isArray(profile.armNopSites)||profile.armNopSites.length>32)
@@ -556,6 +561,8 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
+      if(typedRow.has(a))c=`NativeCrtData.row${typedRow.get(a)}(g);`;
+      if(typedCall.has(a))c=`if (g.cond(1)) { NativeCrtData.copy${typedCall.get(a)}(g); }`;
       if (c === null) { lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
@@ -877,6 +884,7 @@ if (javaDir) {
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
+  if(typedCrt.length)require("./crt-resource-audit").emitJava(javaDir,typedCrt);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);

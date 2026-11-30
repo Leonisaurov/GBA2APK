@@ -133,3 +133,10 @@ El informe enumera candidatos de inicialización CRT y catálogos de efectos
 validados por su esquema. No afirma que todos los candidatos sean alcanzables
 ni los incorpora al APK; tampoco declara que el juego sea jugable. El destino
 del informe debe ser un archivo nuevo.
+
+Con `--typed-crt` y `--no-cartridge`, el compilador puede materializar bancos CRT
+de esta familia solo cuando todas las filas de la tabla cierran y cada palabra
+del banco tiene un tipo demostrado o es un cero comprobado. Verifica la fila,
+origen, destino y control al ejecutarse. Una fila desconocida deja el banco
+sin traducir; el modo no completa por sí solo títulos como Apotris.
+`bash java/check-typed-crt.sh` elimina el GBA sintético antes de ejecutar su Java.

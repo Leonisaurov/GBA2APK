@@ -36,10 +36,12 @@ function crtRegions(rom) {
                 !fits(source-ROM,length,limit)){
                 valid=false;break;
             }
-            if(bytes!==0)found.push({source,destination:dest,bytes,role,control,call:ROM+pc+12,tableRow:ROM+off});
+            found.push({source,destination:dest,bytes,role,control,call:ROM+pc+12,
+                table:ROM+table,tableRow:ROM+off});
         }
         if(!valid||!terminated||!found.length)continue;
-        if(found.some((r,i)=>found.slice(0,i).some(s=>overlaps(r.destination,r.bytes,s.destination,s.bytes))))continue;
+        if(found.some((r,i)=>r.bytes&&found.slice(0,i).some(s=>s.bytes&&
+            overlaps(r.destination,r.bytes,s.destination,s.bytes))))continue;
         seen.add(table);
         for(const row of found)rows.push(row);
         if(rows.length>=128)break;
@@ -111,4 +113,75 @@ function audit(rom) {
     return {scope:"structural evidence only; reachability, runtime writers and game completeness not proved",
         regions,catalogs};
 }
-module.exports={crtRegions,inspectFramePattern,audit};
+// Publish a typed bank only if every nonzero initializer word can be
+// reconstructed from its schema. Zero words are checked, not inferred from
+// unrecognized bytes. Any unrelated nonzero row blocks the entire loop.
+function closedPlans(rom){
+    const regions=crtRegions(rom), plans=[];
+    if(!regions.length)return plans;
+    const candidates=[];
+    for(let pc=0xc0,limit=Math.min(rom.length,0x02000000);pc+0x2a<=limit;pc+=2){
+        if(rom.readUInt16LE(pc)!==0xb5f8)continue;
+        const c=inspectFramePattern(rom,regions,ROM+pc+1);
+        if(c)candidates.push(c);
+        if(candidates.length>32)return [];
+    }
+    const w=p=>rom.readUInt32LE(p);
+    for(const boot of new Set(regions.map(r=>r.call))){
+        const group=regions.filter(r=>r.call===boot);
+        if(!group.length||regions.some(r=>r.call!==boot&&group.some(s=>s.bytes&&r.bytes&&
+            overlaps(r.destination,r.bytes,s.destination,s.bytes))))continue;
+        const rows=[];let valid=true,catalogs=0;
+        for(const row of group){
+            if(!row.bytes){rows.push({...row,offsets:[],values:[]});continue;}
+            if(row.role==="fill"){
+                if(w(row.source-ROM)!==0||row.bytes>0x40000){valid=false;break;}
+                rows.push({...row,offsets:[],values:[]});continue;
+            }
+            const choices=candidates.filter(c=>c.source===row.source&&c.bank===row.destination);
+            if(choices.length!==1||row.bytes>4096){valid=false;break;}
+            const c=choices[0],data=new Map();
+            const add=(a,v)=>data.set(a-row.destination,v);
+            for(const address of [c.selected,c.previous,c.clock])add(address,w(row.source-ROM+address-row.destination));
+            for(const slab of c.rows)for(const [i,part] of slab.parts.entries()){
+                add(slab.address+8*i,part.duration);
+                add(slab.address+8*i+4,part.duty);
+            }
+            for(let i=0;i<row.bytes;i+=4)if(w(row.source-ROM+i)!==(data.get(i)??0)){
+                valid=false;break;
+            }
+            if(!valid)break;
+            catalogs++;
+            const entries=[...data].sort((a,b)=>a[0]-b[0]).filter(x=>x[1]!==0);
+            rows.push({...row,offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1])});
+        }
+        if(valid&&catalogs)plans.push({call:boot,table:group[0].table,rows});
+    }
+    return plans;
+}
+
+function emitJava(dir,plans){
+    const fs=require("node:fs"),path=require("node:path"),out=["package com.gba2apk.game;","final class NativeCrtData {"],
+        hex=v=>"0x"+(v>>>0).toString(16), methods=[];
+    for(const [i,p] of plans.entries()){
+        out.push(`static void row${i}(Game g){switch(g.R[4]){`);
+        for(const row of p.rows)out.push(`case ${hex(row.tableRow)}:g.R[0]=${hex(row.source)};g.R[1]=${hex(row.destination)};g.R[2]=${hex(row.control)};break;`);
+        out.push(`case ${hex(p.table+12*p.rows.length)}:g.R[0]=g.R[1]=g.R[2]=0;break;`,
+            'default:g.unsupported("fila CRT fuera del catálogo traducido");return;}g.R[4]+=12;}');
+        out.push(`static void copy${i}(Game g){switch(g.R[4]-12){`);
+        for(const [j,row] of p.rows.entries()){
+            out.push(`case ${hex(row.tableRow)}:copy${i}_${j}(g);return;`);
+            const chunks=[];
+            for(let k=0;k<row.offsets.length;k+=96){
+                const name=`part${i}_${j}_${k/96}`;
+                chunks.push(`${name}(g);`);
+                methods.push(`private static void ${name}(Game g){g.putTypedCrtWords(${hex(row.destination)},new int[]{${row.offsets.slice(k,k+96).join(",")}},new int[]{${row.values.slice(k,k+96).map(hex).join(",")}});}`);
+            }
+            methods.push(`private static void copy${i}_${j}(Game g){g.beginTypedCrtCopy(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes});${chunks.join("")}}`);
+        }
+        out.push('default:g.unsupported("copia CRT fuera del catálogo traducido");}}');
+    }
+    out.push(...methods,"}");
+    fs.writeFileSync(path.join(dir,"NativeCrtData.java"),out.join("\n")+"\n",{flag:"wx"});
+}
+module.exports={crtRegions,inspectFramePattern,audit,closedPlans,emitJava};

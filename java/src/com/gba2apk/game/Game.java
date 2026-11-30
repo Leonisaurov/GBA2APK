@@ -616,6 +616,18 @@ public final class Game {
         bootIrqSrc=src;bootIrqDst=dst;bootIrqBytes=bytes;
         bootIrqOffsets=offsets;bootIrqValues=values;
     }
+    void beginTypedCrtCopy(int source,int dest,int control,int bytes){
+        long end=(long)dest+bytes;
+        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||R[2]!=control||(dest&3)!=0||
+            (control&0x1fffff)*4!=bytes||bytes<0||
+            !(dest>=0x02000000&&end<=0x02040000||dest>=0x03000000&&end<=0x03007ffc||
+              dest>=0x06000000&&end<=0x06018000))
+            unsupported("transferencia CRT fuera del recurso traducido");
+        for(int i=0;i<bytes;i+=4)ww(dest+i,0);
+    }
+    void putTypedCrtWords(int dest,int[] offset,int[] values){
+        for(int i=0;i<offset.length;i++)ww(dest+offset[i],values[i]);
+    }
     private void setIo(int off,int val) {
         if(off==0x130||off==6)return;
         if(off==0x202){put16(io,off,raw16(io,off)&~val);return;}

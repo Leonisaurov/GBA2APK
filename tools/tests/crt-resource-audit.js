@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"), fs=require("node:fs");
-const {audit,inspectFramePattern}=require("../crt-resource-audit");
+const {audit,inspectFramePattern,closedPlans}=require("../crt-resource-audit");
 const base=0x08000000;
 function fixture(pc,at,src,dst){
     const b=Buffer.alloc(0x3000);
@@ -29,6 +29,14 @@ for(const [pc,at,src,dst] of [[0x500,0x1000,0x2000,0x03000400],[0x820,0x1600,0x2
     const b=fixture(pc,at,src,dst), r=audit(b);
     assert.equal(r.regions.length,2);
     assert.equal(r.catalogs.length,1);
+    const plans=closedPlans(b);
+    assert.equal(plans.length,1);
+    assert.equal(plans[0].rows.length,2);
+    const unknown=Buffer.from(b);unknown.writeUInt32LE(1,src+0x54);
+    assert.equal(audit(unknown).catalogs.length,1);
+    assert.deepEqual(closedPlans(unknown),[]);
+    const notZero=Buffer.from(b);notZero.writeUInt32LE(2,src+0x80);
+    assert.deepEqual(closedPlans(notZero),[]);
     const [c]=r.catalogs;
     assert.deepEqual([c.consumer,c.bank,c.source,c.entries,c.parts,c.begin,c.end,c.status],
         [base+pc+1,dst,base+src,3,6,dst+0x20,dst+0x50,"structurally-typed-not-emitted"]);
