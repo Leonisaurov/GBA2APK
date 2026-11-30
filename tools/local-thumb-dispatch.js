@@ -76,17 +76,41 @@ exports.inspect=function(rom,p){
        h(p)!==(0x6800|(rd<<3)|rd)||h(p+2)!==(0x4687|(rd<<3)))return null;
     const pool=(p&~3)+4*(literal&255),next=p+4;
     if(pool<next||pool-((next+3)&~3)>8||pool+(adr?8:12)>rom.length)return null;
-    for(let at=next;at<pool;at+=2)if(h(at)!==0&&h(at)!==0x46c0)return null;
-    const table=pool+(adr?0:4),selector=(shift>>>3)&7;
-    if(!adr&&w(pool)!==ROM+table)return null;
-    let n=(w(table)-ROM-table)/4,fallback=null;
-    if(p>=0xca&&(h(p-8)&0xff00)===0xd800){
-        const cmp=h(p-10),branch=h(p-8);
-        if((cmp&0xff00)===(0x2800|(selector<<8))){
-            n=(cmp&255)+1;
-            fallback=p-4+((branch<<24)>>23);
+    const selector=(shift>>>3)&7;
+    let cmpAt=-1,fallback=null;
+    if(p>=0xca&&(h(p-8)&0xff00)===0xd800&&(h(p-10)&0xff00)===(0x2800|(selector<<8))){
+        cmpAt=p-10;fallback=p-4+((h(p-8)<<24)>>23);
+    }else if(p>=0xcc&&(h(p-8)&0xf800)===0xe000&&h(p-10)===0xd900&&
+        (h(p-12)&0xff00)===(0x2800|(selector<<8))){
+        cmpAt=p-12;fallback=p-4+((h(p-8)<<21)>>20);
+    }
+    // LDRB-based switches may place a second, proven RAM literal alongside
+    // the table pointer. Permit exactly its controlled word, not arbitrary
+    // bytes in the local constant pool.
+    let prefixLiteral=-1;
+    for(const save of [0,2]){
+        const a=cmpAt-save-4;
+        if(cmpAt<0||a<0xc0)continue;
+        const producer=h(a),load=h(a+2),reg=(producer>>>8)&7,offset=(load>>>6)&31;
+        const slot=((a+4)&~3)+4*(producer&255);
+        if(save){
+            const preserve=h(a+4);
+            if((preserve&0xffc0)!==0x1c00||((preserve>>>3)&7)!==reg||(preserve&7)===selector||
+                reg===selector)continue; // ADD low register,#0 copies the RAM base.
+        }
+        if((producer&0xf800)===0x4800&&(load&0xf800)===0x7800&&((load>>>3)&7)===reg&&
+            (load&7)===selector&&slot>=next&&slot+4<=pool){
+            const ptr=w(slot),effective=ptr+offset;
+            if(ptr>=0x02000000&&effective<0x02040000||ptr>=0x03000000&&effective<0x03008000){
+                prefixLiteral=slot;break;
+            }
         }
     }
+    for(let at=next;at<pool;at+=2)
+        if(at!==prefixLiteral&&at!==prefixLiteral+2&&h(at)!==0&&h(at)!==0x46c0)return null;
+    const table=pool+(adr?0:4);
+    if(!adr&&w(pool)!==ROM+table)return null;
+    const n=cmpAt>=0?(h(cmpAt)&255)+1:(w(table)-ROM-table)/4;
     const end=table+4*n;
     if(!Number.isInteger(n)||n<2||n>64||end+2>rom.length)return null;
     if(fallback!==null&&(fallback<end||fallback+2>rom.length||fallback-end>0x8000))return null;

@@ -78,3 +78,10 @@ for id in 0 1; do
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/FlashCatalogProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.FlashCatalogProbe "${expected[@]}"
 done
+for id in 0 1; do
+  name="pool-switch-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/PooledThumbDispatchProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.PooledThumbDispatchProbe strict "$d/fixtures/$name.gba" "${expected[@]}"
+done

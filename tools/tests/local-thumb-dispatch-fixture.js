@@ -110,3 +110,38 @@ for(const [i,rd,base,scale,n] of [[6,0,1,0,5],[7,5,6,1,7]]){
     fs.writeFileSync(`${dir}/thumb-local-${i}.gba`,buf);
     fs.writeFileSync(`${dir}/thumb-local-${i}.expect`,[rd,first,fallback,...markers].join(" ")+"\n");
 }
+for(const [id,sel,base,source,count,ptr] of [
+    [12,0,1,0,5,0x03002374],[13,2,4,5,7,0x02001420]]){
+    const buf=Buffer.alloc(2048),h=(at,x)=>buf.writeUInt16LE(x,at),w=(at,x)=>buf.writeUInt32LE(x>>>0,at);
+    const start=0x220+(id-12)*0x20,invert=id===13,cmp=start+(invert?6:4),p=cmp+(invert?12:10),slot=(p+7)&~3,pool=slot+4,table=pool+4,
+        first=table+4*count,fallback=first+4*count+4,field=id-8;
+    w(0,0xea00007e);buf[0xb2]=0x96;
+    w(0x200,0xe59f0000);w(0x204,0xe12fff10);w(0x208,ROM+start+1);
+    h(start,0x4800|(source<<8)|((slot-((start+4)&~3))/4));w(slot,ptr);
+    h(start+2,0x7800|(field<<6)|(source<<3)|sel);
+    if(invert)h(start+4,0x1c00|(source<<3)|6);
+    h(cmp,0x2800|(sel<<8)|(count-1));
+    if(invert){
+        h(cmp+2,0xd900);h(cmp+4,0xe000|((fallback-(cmp+8))/2));
+    }else h(cmp+2,0xd800|((fallback-(cmp+6))/2));
+    h(p-6,0x0080|(sel<<3)|sel);
+    h(p-4,0x4800|(base<<8)|((pool-(p&~3))/4));
+    h(p-2,0x1800|(base<<6)|(sel<<3)|sel);
+    h(p,0x6800|(sel<<3)|sel);h(p+2,0x4687|(sel<<3));w(pool,ROM+table);
+    const targets=[],markers=[];
+    for(let n=0;n<count;n++){
+        const a=first+4*n,marker=0x40+n;
+        targets.push(ROM+a);markers.push(marker);w(table+4*n,ROM+a);h(a,0x2700|marker);h(a+2,0xe7fe);
+    }
+    h(fallback,0x277f);h(fallback+2,0xe7fe);
+    assert.deepEqual(inspect(buf,p),{rd:sel,table:ROM+table,targets,fallback:ROM+fallback});
+    for(const m of [
+        x=>x.writeUInt32LE(0x04000300,slot),x=>x.writeUInt32LE(0x03007fff,slot),
+        x=>x.writeUInt16LE(0x6800|(source<<3)|sel,start+2),
+        x=>x.writeUInt16LE(0x2800|(((sel+1)&7)<<8)|(count-1),cmp),
+        x=>x.writeUInt16LE(0x46c0,start),
+        x=>x.writeUInt16LE(invert?0xd901:0xd900,cmp+2),x=>x.writeUInt32LE(ROM+first+1,table)
+    ]){const bad=Buffer.from(buf);m(bad);assert.equal(inspect(bad,p),null);}
+    fs.writeFileSync(`${dir}/pool-switch-${id-12}.gba`,buf);
+    fs.writeFileSync(`${dir}/pool-switch-${id-12}.expect`,[sel,ptr+field,first,fallback,...markers].join(" ")+"\n");
+}
