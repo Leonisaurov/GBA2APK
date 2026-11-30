@@ -49,3 +49,39 @@ for(const [caseId,[start,table,count,cursor,left,regs,addressArithmetic]] of [
     fs.writeFileSync(dir+"/records-"+caseId+".gba",b);
     fs.writeFileSync(dir+"/records-"+caseId+".expect",expected.map(n=>n.toString(16)).join(" ")+"\n");
 }
+
+{
+    const b=Buffer.alloc(0x3000),w=(a,v)=>b.writeUInt32LE(v>>>0,a);
+    const start=0x600,table=0x1700,pool=0x6a0,count=45,cursor=8,left=9,mask=0x300;
+    const code=(p,to,c,link=false)=>w(p,(c<<28)|(link?0x0b000000:0x0a000000)|(((to-p-8)>>2)&0xffffff));
+    code(0,start,14);b[0xb2]=0x96;
+    w(start,0xe59f8098);w(start+4,0xe4989004);
+    code(start+8,0xd00,14,true); // call before reading does not modify cursor
+    w(start+12,0xe8b80003);
+    w(start+16,0xe0844000);w(start+20,0xe0844001);
+    w(start+24,0xe92d0000|mask);
+    w(start+28,0xe3a08002);w(start+32,0xe3a09003); // saved pair gets clobbered
+    code(start+36,0xe00,14,true);
+    w(start+40,0xe8bd0000|mask);
+    w(start+44,0xe2599001);code(start+48,start+8,1);
+    code(start+52,start+52,14);
+    w(0xd00,0xe2844001);w(0xd04,0xe12fff1e);
+    w(0xe00,0xe2844003);w(0xe04,0xe12fff1e);
+    w(pool,BASE+table);w(table,count);
+    let sum=0;
+    for(let i=0;i<count;i++){
+        const a=(0xdeadbeef-i*187)|0,c=(i*223+0x55aabbcc)|0;
+        w(table+4+i*8,a);w(table+8+i*8,c);
+        sum=(sum+4+a+c)|0;
+    }
+    assert.equal(find(b).length,1);
+    for(const [off,v] of [[start+16,0xe3a08000],[start+24,0xe92d0100],[start+40,0xe8bd0100],
+        [start+44,0xe2499001],[start+48,b.readUInt32LE(start+48)+1],[table,0],
+        [start+36,0xebfffff9],[table,12001]]){
+        const copy=Buffer.from(b);copy.writeUInt32LE(v>>>0,off);
+        assert.deepEqual(find(copy),[],`saved mutation 0x${off.toString(16)}`);
+    }
+    fs.writeFileSync(dir+"/records-4.gba",b);
+    const expected=[start,start+52,table,count,cursor,left,2,sum>>>0,start+12];
+    fs.writeFileSync(dir+"/records-4.expect",expected.map(n=>n.toString(16)).join(" ")+"\n");
+}

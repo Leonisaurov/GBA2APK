@@ -16,7 +16,7 @@ public final class RecordCursorProbe {
             bad.R[cursor]=t==0?table+8:t==3?table+4+4*width*count:table+4;
             bad.R[left]=t==1?count+1:t==2?-1:t==3?0:count;
             try {
-                if(Program.run(bad,start+16)==0)throw new AssertionError("bloque de registros no compilado");
+                if(Program.run(bad,a.length>8?0x08000000+a[8]:start+16)==0)throw new AssertionError("bloque de registros no compilado");
                 throw new AssertionError("se aceptó el cursor incorrecto");
             } catch(IllegalStateException e){
                 if(!e.getMessage().contains("cursor fuera"))throw e;

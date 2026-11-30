@@ -156,3 +156,9 @@ para ese consumidor, no un lector general de ROM. Cada llamada verifica
 que el cursor y las filas restantes concuerden; otras formas de lectura no
 se declaran compatibles. La salida del compilador se puede inspeccionar
 con `--no-cartridge --record-cursors --audit reporte.json`.
+
+El lazo también puede guardar cursor y contador alrededor de llamadas.
+`bash java/check-record-cursor-holdout.sh /ruta/a/fuzzarm` comprueba 10 000
+filas de cada una de las dos ROMs públicas fijadas de DenSinH/FuzzARM.
+Compara los campos completos, no certifica que arranquen ni que ejecuten
+su propia batería de instrucciones hasta el final.
