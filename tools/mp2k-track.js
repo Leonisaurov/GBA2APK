@@ -3,10 +3,24 @@ const ROM=0x08000000,HEADER=0xc0;
 const CONTROL=new Set([0xba,0xbb,0xbc,0xbd,0xbe,0xbf,0xc0,0xc1,0xc2,0xc3,0xc4,0xc5,0xc8]);
 // Decode control flow rather than treating arbitrary bytes before FINE as a
 // resource. Retain cursor boundaries and explicit, typed operands only.
-function decode(rom,root,protectedRanges=[]){
+function intervals(ranges){
+    const out=[];
+    for(const [a,n] of [...ranges].sort((x,y)=>x[0]-y[0])){
+        const p=out[out.length-1],b=a+n;
+        if(p&&a<=p[1])p[1]=Math.max(p[1],b);else out.push([a,b]);
+    }
+    return out;
+}
+function decode(rom,root,protectedRanges=[]){return parse(rom,root,intervals(protectedRanges));}
+function parse(rom,root,protectedRanges){
     const pending=[{at:root-ROM,status:0,returns:[]}],seen=new Set(),commands=new Map(),occupied=new Map();
     let failure=null;
-    const legal=(at,n=1)=>at>=HEADER&&at+n<=rom.length&&!protectedRanges.some(([start,size])=>at<start+size&&start<at+n);
+    const legal=(at,n=1)=>{
+        if(at<HEADER||at+n>rom.length)return false;
+        let l=0,r=protectedRanges.length;
+        while(l<r){const mid=(l+r)>>>1;if(protectedRanges[mid][0]<at+n)l=mid+1;else r=mid;}
+        return l===0||at>=protectedRanges[l-1][1];
+    };
     const reject=(reason,at)=>{if(!failure)failure={reason,address:ROM+at};};
     while(pending.length&&!failure){
         const state=pending.pop(),start=state.at;
@@ -83,4 +97,4 @@ function decode(rom,root,protectedRanges=[]){
     }
     return {commands:failure?[]:[...commands.values()],failure};
 }
-module.exports={decode};
+module.exports={decode,parse,intervals};

@@ -221,6 +221,8 @@ const audioPlayersModule=noCartridge?require("./audio-player-descriptors"):null;
 const audioPlayers=audioPlayersModule?audioPlayersModule.prepare(rom):null;
 const songCatalogModule=audioPlayers&&audioPlayers.plans.length?require("./song-catalog"):null;
 const songCatalog=songCatalogModule?songCatalogModule.prepare(rom,audioPlayers.plans):null;
+const mp2kModule=songCatalog&&songCatalog.plans.length?require("./mp2k-driver-lowering"):null;
+const mp2k=mp2kModule?mp2kModule.prepare(rom,songCatalog.plans):null;
 const audioSequencesModule=audioPlayers&&audioPlayers.plans.length?require("./audio-sequence-template"):null;
 const audioSequences=audioSequencesModule?audioSequencesModule.prepare(rom,audioPlayers.plans):null;
 const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
@@ -636,6 +638,7 @@ function buildBlockTop(addr, thumb, queue) {
         }
       }
       if(songCatalog&&songCatalog.sites.has(a))c=songCatalog.sites.get(a);
+      if(mp2k&&mp2k.sites.has(a))c=mp2k.sites.get(a);
       if(audioPlayers&&audioPlayers.sites.has(a))c=audioPlayers.sites.get(a);
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
@@ -1259,6 +1262,7 @@ if (javaDir) {
   if(cpuSetPlans.length)cpuSetBank.emit(javaDir,cpuSetPlans);
   if(audioSequences&&audioSequences.plans.length)audioSequencesModule.emit(javaDir,audioSequences.plans);
   if(songCatalog&&songCatalog.plans.length)songCatalogModule.emit(javaDir,songCatalog.plans);
+  if(mp2k&&mp2k.sites.size)mp2kModule.emit(javaDir,mp2k.banks);
   if(audioPlayers&&audioPlayers.plans.length)audioPlayersModule.emit(javaDir,audioPlayers.plans);
   if(directSound&&directSound.plans.length)directSoundModule.emit(javaDir,directSound.plans);
   if(thumbCallbackPlans.length)thumbCallbacks.emit(javaDir,thumbCallbackPlans);

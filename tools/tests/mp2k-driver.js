@@ -1,0 +1,32 @@
+"use strict";
+const fs=require("node:fs"),assert=require("node:assert/strict"),players=require("../audio-player-descriptors"),
+    catalog=require("../song-catalog"),api=require("../mp2k-driver-lowering"),ROM=0x08000000;
+const dir=process.argv[2];
+for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
+    const b=fs.readFileSync(`${dir}/song-catalog-${id}.gba`),h=(p,v)=>b.writeUInt16LE(v,p),
+        w=(p,v)=>b.writeUInt32LE(v>>>0,p),seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|((x>>1)&2047)]);};
+    const inspect=x=>api.prepare(x,catalog.prepare(x,players.prepare(x).plans).plans);
+    const plan=catalog.prepare(b,players.prepare(b).plans).plans[0],
+        header=[...plan.headers.values()].find(p=>p.streams.length>0).addr-ROM,entry=ROM+fn;
+    w(header+8,ROM+track);
+    Buffer.from([0xd1,57+id,88,0x81,59+id,0x83,0xb1]).copy(b,track);
+    seq(fn,[0x6c2a,0x7811,0x2980,0xd201,0x79e9,0xe004,0x3201,0x642a,
+        0x29bd,0xd300,0x71e9,0x29cf,0xd308,0x4640,0x6b83,0x1c08,0x38cf,0x1c39,0x1c2a,0,0,
+        0xe015,0x29b0,0xd90e,0x1c08,0x38b1,0x72b8,0x4643,0x6b5b,0x0080,0x581b,0x1c38,0x1c29,0,0,
+        0x7828,0x2800,0xd033,0xe004,0xe7fe]);
+    const thunk=fn+0xf0;
+    h(thunk,0x4718);bl(fn+38,thunk);bl(fn+66,thunk);
+    w(0x208,entry+1);
+    const good=inspect(b);
+    assert.equal(good.sites.size,1);assert.equal(good.sites.get(entry+2),"R[1]=NativeMp2kTrack.read0(g,R[2]+0,1);");
+    assert.equal(good.accepted,good.roots);
+    for(const m of [x=>x.writeUInt16LE(0x6811,fn+2),x=>x.writeUInt16LE(0x4708,thunk),
+                    x=>x.writeUInt16LE(0x297f,fn+4)]){
+        const x=Buffer.from(b);m(x);assert.equal(inspect(x).sites.size,0);
+    }
+    const bad=Buffer.from(b);bad[track]=0xb7;assert.equal(inspect(bad).accepted,good.accepted-1);
+    fs.writeFileSync(`${dir}/mp2k-driver-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/mp2k-driver-${id}.expect`,[entry,ROM+track,57+id,59+id].join(" ")+"\n");
+}
+console.log("PASS two MP2K engine proofs, bounded score roots and 8 rejecting mutations");

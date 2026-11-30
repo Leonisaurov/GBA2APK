@@ -31,6 +31,7 @@ node "$root/tools/tests/window-layout.js" "$d/fixtures"
 node "$root/tools/tests/wram-member-bios.js" "$d/fixtures"
 node "$root/tools/tests/song-catalog.js" "$d/fixtures"
 node "$root/tools/tests/mp2k-track.js"
+node "$root/tools/tests/mp2k-driver.js" "$d/fixtures"
 node "$root/tools/tests/compressed-sprite-sheets.js" "$d/fixtures"
 node "$root/tools/tests/sprite-palette-catalog.js" "$d/fixtures"
 node "$root/tools/tests/sprite-layout.js" "$d/fixtures"
@@ -237,4 +238,11 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ThumbFlagDispatchProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.ThumbFlagDispatchProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="mp2k-driver-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/Mp2kDriverProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.Mp2kDriverProbe "${expected[@]}"
 done
