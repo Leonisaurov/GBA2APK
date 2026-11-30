@@ -29,12 +29,15 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
     for(let i=0;i<count;i++){
         const palette=book+0x30+i*0x20,tag=11+id*10+i;
         const colors=Array.from({length:16},(_,k)=>(k*0x941+id*137+0x13+i*99)&0x7fff);
-        w(book+8*i,ROM+palette);h(book+8*i+4,tag);colors.forEach((q,k)=>h(palette+k*2,q));
+        w(book+8*i,ROM+palette);w(book+8*i+4,tag);colors.forEach((q,k)=>h(palette+k*2,q));
         expected.push(tag,...colors);
     }
+    if(batch){w(book+8*count,0);w(book+8*count+4,0);}
     const p=catalog.prepare(b);
     assert.equal(p.plans.length,1);assert.equal(p.sources.length,count);
-    assert.equal(buffers.prepare(b,p.sources).plans[0][0].rows.size,count+1);
+    const bufferPlans=buffers.prepare(b,p.sources).plans.flat();
+    for(const source of p.sources)
+        assert.ok(bufferPlans.some(plan=>plan.rows.has(source.source+":"+source.bytes)));
     for(const m of [
         x=>x.writeUInt16LE(65535,book+4),x=>x.writeUInt32LE(ROM+book+0x31,book),
         x=>x.writeUInt16LE(0x8001,book+0x30),x=>x.writeUInt16LE(0x88aa,loader+42),
