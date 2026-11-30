@@ -13,6 +13,7 @@ node "$root/tools/tests/thumb-callback-catalog.js" "$d/fixtures"
 node "$root/tools/tests/direct-sound-tables.js" "$d/fixtures"
 node "$root/tools/tests/audio-player-descriptors.js" "$d/fixtures"
 node "$root/tools/tests/audio-sequence-template.js" "$d/fixtures"
+node "$root/tools/tests/dma-arm-bank.js" "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"
@@ -45,4 +46,11 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/AudioSequenceTemplateProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.AudioSequenceTemplateProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="dma-arm-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/DmaArmBankProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.DmaArmBankProbe "${expected[@]}"
 done

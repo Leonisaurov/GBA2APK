@@ -184,6 +184,8 @@ for(const [i,p] of cpuSetPlans.entries()){
   if(!cpuSetSites.has(p.wrapper))cpuSetSites.set(p.wrapper,[]);
   cpuSetSites.get(p.wrapper).push(i);
 }
+const dmaArmModule=irqBoot?require("./dma-arm-bank"):null;
+const dmaArm=dmaArmModule?dmaArmModule.prepare(rom):null;
 const audioPlayersModule=noCartridge?require("./audio-player-descriptors"):null;
 const audioPlayers=audioPlayersModule?audioPlayersModule.prepare(rom):null;
 const audioSequencesModule=audioPlayers&&audioPlayers.plans.length?require("./audio-sequence-template"):null;
@@ -574,6 +576,10 @@ function buildBlockTop(addr, thumb, queue) {
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
+      if(dmaArm&&dmaArm.sites.has(a)){
+        const native=dmaArm.sites.get(a).map(i=>`NativeDmaArmBank.write${i}(g)`).join("||");
+        c=`if(!(${native})){ ${c} }`;
+      }
       if(mixerFields&&mixerFields.has(a))c=mixerFields.get(a);
       if(screenMap&&screenMap.sites.has(a))c=screenMap.sites.get(a);
       if(paletteCopy&&(half&0xf800)===0x6800&&paletteCopy.pointers.has(key)){
@@ -1108,7 +1114,8 @@ if (javaDir) {
     if(missingCrtKey||crtForwarders.some(f=>!keys.has(f.destination)))
       throw new Error("Faltan bloques comprobados del puente CRT en la compilación");
   }
-  for(const bank of cpuSetPlans)for(const ins of bank.instructions){
+  const installedBanks=cpuSetPlans.concat(dmaArm?dmaArm.plans:[]);
+  for(const bank of installedBanks)for(const ins of bank.instructions){
     const address=bank.dest+ins.offset,key=address|Number(ins.thumb),off=bank.source-ROM_BASE+ins.offset;
     if(visited.has(key))throw Error("Bancos IWRAM solapados");
     visited.add(key);
@@ -1136,6 +1143,7 @@ if (javaDir) {
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
+  if(dmaArm&&dmaArm.plans.length)dmaArmModule.emit(javaDir,dmaArm.plans);
   if(cpuSetPlans.length)cpuSetBank.emit(javaDir,cpuSetPlans);
   if(audioSequences&&audioSequences.plans.length)audioSequencesModule.emit(javaDir,audioSequences.plans);
   if(audioPlayers&&audioPlayers.plans.length)audioPlayersModule.emit(javaDir,audioPlayers.plans);

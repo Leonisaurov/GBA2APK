@@ -28,16 +28,17 @@ function inspect(rom,p){
 }
 
 function classify(rom,bank,details=false){
+    const thumbEntry=bank.thumbEntry!==false;
     const start=bank.source-ROM,end=start+bank.bytes,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
-    const queue=[{p:start,thumb:true,prev:null}],seen=new Map(),code=new Set(),literal=new Set(),
-        entries=new Set([bank.dest|1]),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
-        instructions=[],literals=new Set(),stackReturns=new Set();
-    function edge(p,thumb,prev=null,entry=true){
+    const queue=[{p:start,thumb:thumbEntry,prev:null,via:"root"}],seen=new Map(),code=new Set(),literal=new Set(),
+        entries=new Set([bank.dest|Number(thumbEntry)]),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
+        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map();
+    function edge(p,thumb,prev=null,entry=true,via="edge"){
         if(p<start||p+(thumb?2:4)>end||(p&(thumb?1:3))){
             findings.add("destino fuera del banco");return;
         }
         if(entry)entries.add((bank.dest+p-start)|Number(thumb));
-        queue.push({p,thumb,prev});
+        queue.push({p,thumb,prev,via});
     }
     function pool(p){
         if(p<start||p+4>end||(p&3)){findings.add("literal fuera del banco");return;}
@@ -48,7 +49,11 @@ function classify(rom,bank,details=false){
         }
     }
     for(let cursor=0;cursor<queue.length;cursor++){
-        const {p,thumb,prev}=queue[cursor],key=p*2+Number(thumb);
+        const {p,thumb,prev,via}=queue[cursor],key=p*2+Number(thumb);
+        if(details){
+            if(!incoming.has(key))incoming.set(key,new Set());
+            incoming.get(key).add(via);
+        }
         if(seen.has(key)){
             if(links.has(key)&&links.get(key)!==prev)findings.add("BX alcanzable sin definición contigua");
             continue;
@@ -100,7 +105,7 @@ function classify(rom,bank,details=false){
         }else{
             const cond=instr>>>28;
             if((instr&0x0e000000)===0x0a000000&&cond!==15){
-                edge(p+8+4*signed(instr&0xffffff,24),false);
+                edge(p+8+4*signed(instr&0xffffff,24),false,null,true,(instr&0x01000000)?"call":"branch");
                 if(instr&0x01000000)edge(p+4,false);
                 next=cond!==14;
             }else if((instr&0x0ffffff0)===0x012fff10){
@@ -136,7 +141,9 @@ function classify(rom,bank,details=false){
     const classified=code.size+Array.from(literal).filter(p=>!code.has(p)).length;
     return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
         entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),
-        ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns)}:{}),
+        ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns),
+            callOnlyArm:instructions.filter(i=>!i.thumb&&incoming.get((start+i.offset)*2).size===1&&
+                incoming.get((start+i.offset)*2).has("call")).map(i=>i.offset)}:{}),
         scope:"solo diagnóstico; no instala código ni datos"};
 }
 function audit(rom){

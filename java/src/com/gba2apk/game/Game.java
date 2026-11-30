@@ -58,6 +58,9 @@ public final class Game {
     private int tilesCopyCount;
     private String printableText;
     private int printableBase,printableReturn,printableMode;
+    private int typedDmaSrc=-1,typedDmaDst,typedDmaControl;
+    private static final int[] NO_DMA_FIELDS=new int[0];
+    private int[] typedDmaSpans=NO_DMA_FIELDS,typedDmaOffsets=NO_DMA_FIELDS,typedDmaValues=NO_DMA_FIELDS;
     private int bootIrqSrc=-1,bootIrqDst,bootIrqBytes;
     private int[] bootIrqOffsets,bootIrqValues;
     private java.util.BitSet virtualCrtCode,lockedCrtBank;
@@ -709,19 +712,23 @@ public final class Game {
     }
     void installCpuSetBank(int source,int dest,int control,int bytes,int[] code,int[] offsets,int[] values){
         checkTypedCrtCopy(source,dest,control,bytes);
-        if(dest<0x03000000||dest>0x03007ffc-bytes||(control&0xfff00000)!=0x04000000||
+        if((control&0xfff00000)!=0x04000000)unsupported("control CpuSet incompatible");
+        installTypedIwramBank(dest,bytes,code,offsets,values);
+    }
+    private void installTypedIwramBank(int dest,int bytes,int[] code,int[] offsets,int[] values){
+        if(dest<0x03000000||dest>0x03007ffc-bytes||(dest&3)!=0||
                 bytes<=0||bytes>0x2000||code.length==0||(code.length&1)!=0||offsets.length!=values.length)
-            unsupported("banco mixto CpuSet inválido");
+            unsupported("banco trasladado IWRAM inválido");
         int end=0;
         for(int i=0;i<code.length;i+=2){
             if(code[i]<end||code[i+1]<=code[i]||code[i+1]>bytes)
-                unsupported("tramos de código CpuSet inválidos");
+                unsupported("tramos de código IWRAM inválidos");
             end=code[i+1];
         }
         for(int off:offsets){
-            if(off<0||off>bytes-4||(off&3)!=0)unsupported("literal CpuSet inválido");
+            if(off<0||off>bytes-4||(off&3)!=0)unsupported("literal IWRAM inválido");
             for(int i=0;i<code.length;i+=2)
-                if(off<code[i+1]&&off+4>code[i])unsupported("literal CpuSet solapado con código");
+                if(off<code[i+1]&&off+4>code[i])unsupported("literal IWRAM solapado con código");
         }
         int p=dest&0x7fff;
         if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
@@ -729,6 +736,21 @@ public final class Game {
         preparedIwram.clear(p,p+bytes);missingIwram.set(p,p+bytes);
         for(int i=0;i<offsets.length;i++)ww(dest+offsets[i],values[i]);
         for(int i=0;i<code.length;i+=2)preparedIwram.set(p+code[i],p+code[i+1]);
+    }
+    boolean writeTypedDmaBank(int source,int dest,int control,int[] spans,int[] offsets,int[] values){
+        final int register=0x040000dc;
+        if(!Program.NO_CARTRIDGE||typedDmaSrc!=-1||dmaRunning[3]||R[1]!=0x040000d4||R[0]!=control||
+            R[2]!=dest||(control>>>16)!=0x8000||rw(0x040000d4)!=source||rw(0x040000d8)!=dest||
+            (raw16(io,0xde)&0x8000)!=0)return false;
+        typedDmaSrc=source;typedDmaDst=dest;typedDmaControl=control;
+        typedDmaSpans=spans;typedDmaOffsets=offsets;typedDmaValues=values;
+        try {
+            ww(register,control);
+        } finally {
+            typedDmaSrc=-1;typedDmaDst=typedDmaControl=0;
+            typedDmaSpans=typedDmaOffsets=typedDmaValues=NO_DMA_FIELDS;
+        }
+        return true;
     }
     void installTypedCrtForwarders(int source,int dest,int control,int[] targets){
         if(targets.length==0||targets.length>64||dest<0x03000000||dest>0x03007ffc-16*targets.length)
@@ -843,6 +865,13 @@ public final class Game {
             int unit=(c&0x400)!=0?4:2,s=dmaSrc[i]&~(unit-1),d=dmaDst[i]&~(unit-1);
             int dm=(c>>>5)&3,sm=(c>>>7)&3,srcStep=sm==0?unit:sm==1?-unit:0;
             int dstStep=dm==1?-unit:dm==2?0:unit;
+            if(i==3&&c==0x8000&&s==typedDmaSrc&&d==typedDmaDst&&count==(typedDmaControl&0xffff)){
+                final int bytes=count*unit;
+                installTypedIwramBank(d,bytes,typedDmaSpans,typedDmaOffsets,typedDmaValues);
+                dmaSrc[i]=s+bytes;dmaDst[i]=d+bytes;
+                put16(io,ch+10,c&0x7fff);
+                return;
+            }
             if(i==3&&c==0x8400&&s==bootIrqSrc&&d==bootIrqDst&&count*4==bootIrqBytes){
                 int pos=d&0x7fff;
                 if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
