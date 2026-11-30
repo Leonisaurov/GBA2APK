@@ -211,10 +211,12 @@ ni interrupciones a mitad del bloque. `bash java/check-cart-fetch-timing.sh
 Thumb con dos valores de WAITCNT, y verifica que el oráculo ejecutó en ROM.
 
 `bash java/check-bios-visual.sh [mgba_libretro.so]` comprueba la traducción
-anticipada de LZ77 y RLE a VRAM, para ARM y Thumb. Reconoce tanto la llamada
+anticipada de LZ77 y RLE a VRAM (medias palabras) y EWRAM (bytes), para ARM
+y Thumb. Reconoce tanto la llamada
 BIOS directa como un puente de dos instrucciones (`SWI; BX LR`). Un puente
 puede servir a varios llamadores: solo usa los datos traducidos si coinciden
 la dirección de retorno y ambos argumentos. Se conservan los registros de salida,
-las medias palabras válidas y el relleno RLE sin leer el cartucho ni incluir el
-flujo comprimido. Cuando una referencia LZ depende de una media palabra aún no
-escrita, no se aplica esta regla.
+los datos válidos y el relleno RLE sin leer el cartucho ni incluir el flujo
+comprimido. EWRAM permite destino impar y una referencia LZ a distancia uno.
+VRAM deja intacto el último byte si queda sin pareja y rechaza referencias a
+medias palabras aún no escritas. IWRAM y destinos no canónicos quedan fuera.

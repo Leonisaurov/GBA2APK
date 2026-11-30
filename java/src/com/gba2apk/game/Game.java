@@ -461,16 +461,24 @@ public final class Game {
         }
     }
 
-    void installBiosVisual(int source,int dest,int sourceEnd,int destEnd,int zeroFrom,boolean rle,String[] data){
-        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||dest<0x06000000||destEnd>0x06018000)
-            unsupported("transferencia visual BIOS no pertenece al recurso traducido");
-        int at=dest;
-        for(String group:data)for(int p=0;p<group.length();p+=4){
-            int half=0;
-            for(int bit=0;bit<4;bit++)half=(half<<4)|Character.digit(group.charAt(p+bit),16);
-            wh(at,half);at+=2;
+    void installBiosDecoded(int source,int dest,int sourceEnd,int destEnd,int zeroFrom,
+                            boolean rle,boolean halfword,String[] data){
+        int start=halfword?0x06000000:0x02000000,end=halfword?0x06018000:0x02040000;
+        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||dest<start||destEnd>end||
+                destEnd<=dest||(halfword&&(dest&1)!=0))
+            unsupported("transferencia BIOS no pertenece al recurso traducido");
+        int at=dest,pending=0;
+        for(String group:data)for(int p=0;p<group.length();p+=2){
+            int next=Character.digit(group.charAt(p),16)*16+Character.digit(group.charAt(p+1),16);
+            if(!halfword)wb(at,next);
+            else if((at&1)==0)pending=next;
+            else wh(at-1,pending|(next<<8));
+            at++;
         }
-        if(rle)for(int p=zeroFrom;p<destEnd;p+=2)wh(p,0);
+        if(rle){
+            if(halfword)for(int p=zeroFrom;p<destEnd;p+=2)wh(p,0);
+            else for(int p=zeroFrom;p<destEnd;p++)wb(p,0);
+        }
         R[0]=sourceEnd;R[1]=destEnd;
         if(!rle)R[3]=0;
     }

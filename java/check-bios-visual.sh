@@ -15,4 +15,4 @@ for f in "$d"/*.gba;do
     "${j}java" -cp "$stem/classes" com.gba2apk.game.BiosVisualProbe "$stem.ppm" "${e[@]}"
     if [[ $# == 1 ]];then python3 "$root/tools/tests/compare_mgba.py" "$1" "$f" "$stem.ppm";fi
 done
-echo 'PASS LZ77/RLE a VRAM ARM/Thumb: datos, cola, registros y guardas'
+echo 'PASS LZ77/RLE a VRAM y EWRAM ARM/Thumb: datos, cola, registros y guardas'

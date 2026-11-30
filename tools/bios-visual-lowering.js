@@ -1,6 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
-const ROM=0x08000000,VRAM=0x06000000,END=0x06018000;
+const ROM=0x08000000,VRAM=0x06000000,VRAM_END=0x06018000,EWRAM=0x02000000,EWRAM_END=0x02040000;
+const SERVICES=[0x11,0x12,0x14,0x15];
 const hex=v=>"0x"+(v>>>0).toString(16);
 
 function literal(rom,p,thumb){
@@ -17,7 +18,7 @@ function literal(rom,p,thumb){
     return rd<=1&&addr>=0xc0&&!(addr&3)&&addr+4<=rom.length?
         {rd,value:rom.readUInt32LE(addr),literal:addr}:null;
 }
-function decode(rom,p,rle){
+function decode(rom,p,rle,halfword){
     if(p<0xc0||(p&3)||p+4>rom.length)return null;
     const header=rom.readUInt32LE(p);
     if((header&255)!==(rle?0x30:0x10))return null;
@@ -46,7 +47,7 @@ function decode(rom,p,rle){
                 const lo=get(),n=(hi>>>4)+3,back=((hi&15)<<8)+lo+1;
                 // If back=1, halfword decompression may depend on a byte
                 // still in the BIOS write buffer. Do not assume the old VRAM.
-                if(lo<0||back<=1||back>data.length||data.length+n>size)return null;
+                if(lo<0||(halfword&&back===1)||back>data.length||data.length+n>size)return null;
                 for(let j=0;j<n;j++)data.push(data[data.length-back]);
             }
         }
@@ -57,24 +58,29 @@ exports.inspect=function(rom,p,thumb){
     const width=thumb?2:4;
     if(p<0xc0+2*width||p+width>rom.length)return null;
     const raw=thumb?rom.readUInt16LE(p):rom.readUInt32LE(p);
-    const rle=raw===(thumb?0xdf15:0xef150000);
-    if(!rle&&raw!==(thumb?0xdf12:0xef120000))return null;
-    return callPlan(rom,p,thumb,rle,width);
+    for(let i=0;i<SERVICES.length;i++){
+        const n=SERVICES[i];
+        if(raw===(thumb?0xdf00+n:0xef000000+(n<<16)))return callPlan(rom,p,thumb,n,width);
+    }
+    return null;
 };
-function callPlan(rom,p,thumb,rle,siteBytes){
+function callPlan(rom,p,thumb,service,siteBytes){
     const width=thumb?2:4;
     const a=literal(rom,p-2*width,thumb),b=literal(rom,p-width,thumb);
     if(!a||!b||a.rd===b.rd)return null;
     const source=a.rd===0?a.value:b.value,dest=a.rd===1?a.value:b.value;
-    if(dest<VRAM||dest>=END||(dest&1))return null;
-    const d=decode(rom,source-ROM,rle);
+    const halfword=service===0x12||service===0x15,rle=service>=0x14;
+    const start=halfword?VRAM:EWRAM,end=halfword?VRAM_END:EWRAM_END;
+    if(dest<start||dest>=end||(halfword&&(dest&1)))return null;
+    const d=decode(rom,source-ROM,rle,halfword);
     if(!d)return null;
-    const dataEnd=dest+(d.size&~1),destEnd=dest+(rle?(d.size+3)&~3:d.size);
-    const zeroFrom=dest+((d.size+1)&~1),bytes=d.size&~1;
+    const bytes=halfword?d.size&~1:d.size;
+    const destEnd=dest+(rle?(d.size+3)&~3:d.size);
+    const zeroFrom=dest+(halfword?(d.size+1)&~1:d.size);
     const crosses=(a,b)=>source-ROM<b&&d.end>a;
-    if(destEnd>END||dataEnd>END||crosses(p-2*width,p+siteBytes)||
+    if(destEnd>end||crosses(p-2*width,p+siteBytes)||
         crosses(a.literal,a.literal+4)||crosses(b.literal,b.literal+4))return null;
-    return {source,dest,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),rle};
+    return {source,dest,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),rle,halfword};
 }
 function candidates(rom,thumb,mask,value,start,end){
     if(start>=end)return [];
@@ -91,13 +97,13 @@ function candidates(rom,thumb,mask,value,start,end){
 }
 exports.veneers=function(rom){
     const wrappers=new Map();
-    for(const thumb of [false,true])for(const rle of [false,true]){
+    for(const thumb of [false,true])for(const service of SERVICES){
         const width=thumb?2:4,end=rom.length-2*width+1;
-        const op=thumb?(rle?0xdf15:0xdf12):(rle?0xef150000:0xef120000);
+        const op=thumb?0xdf00+service:0xef000000+(service<<16);
         for(const p of candidates(rom,thumb,thumb?0xffff:0xffffffff,op,0xc0,end)){
             const ret=thumb?rom.readUInt16LE(p+2):rom.readUInt32LE(p+4);
             if(ret!==(thumb?0x4770:0xe12fff1e))continue;
-            wrappers.set(2*p+Number(thumb),{thumb,p,rle,rows:[]});
+            wrappers.set(2*p+Number(thumb),{thumb,p,service,rows:[]});
             if(wrappers.size>128)return new Map();
         }
     }
@@ -115,7 +121,7 @@ exports.veneers=function(rom){
             }else dst=p+8+4*((rom.readUInt32LE(p)<<8)>>8);
             const w=wrappers.get(2*dst+Number(thumb));
             if(!w)continue;
-            const plan=callPlan(rom,p,thumb,w.rle,4);
+            const plan=callPlan(rom,p,thumb,w.service,4);
             if(!plan||(plan.source<ROM+w.p+2*width&&plan.sourceEnd>ROM+w.p))continue;
             if(++total>128||(bytes+=plan.data.length)>0x40000)return new Map();
             w.rows.push({link:ROM+p+4+Number(thumb),plan});
@@ -126,12 +132,12 @@ exports.veneers=function(rom){
 exports.emit=function(dir,plans,veneers=[]){
     const out=["package com.gba2apk.game;","final class NativeBiosVisual {"];
     plans.forEach((p,i)=>{
-        out.push(`static void apply${i}(Game g){g.installBiosVisual(${hex(p.source)},${hex(p.dest)},${hex(p.sourceEnd)},${hex(p.destEnd)},${hex(p.zeroFrom)},${p.rle},DATA${i});}`,
+        out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${hex(p.dest)},${hex(p.sourceEnd)},${hex(p.destEnd)},${hex(p.zeroFrom)},${p.rle},${p.halfword},DATA${i});}`,
             `private static final String[] DATA${i}={`);
         for(let off=0;off<p.data.length;off+=512){
             let packed="";
-            for(let j=off;j<Math.min(off+512,p.data.length);j+=2)
-                packed+=("000"+(p.data[j]|p.data[j+1]<<8).toString(16)).slice(-4);
+            for(let j=off;j<Math.min(off+512,p.data.length);j++)
+                packed+=("0"+p.data[j].toString(16)).slice(-2);
             out.push(JSON.stringify(packed)+",");
         }
         out.push("};");
@@ -143,7 +149,7 @@ exports.emit=function(dir,plans,veneers=[]){
             out.push(`case ${hex(r.link)}:if(g.R[0]==${hex(p.source)}&&g.R[1]==${hex(p.dest)}){apply${r.index}(g);return;}break;`);
         });
         out.push("default:break;}",
-            `g.swi(${v.thumb?(v.rle?21:18):(v.rle?0x150000:0x120000)},${hex(ROM+v.p)});}`);
+            `g.swi(${v.thumb?v.service:v.service<<16},${hex(ROM+v.p)});}`);
     });
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeBiosVisual.java"),out.join("\n")+"\n",{flag:"wx"});

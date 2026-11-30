@@ -11,14 +11,15 @@ public final class BiosVisualProbe {
         for(int i=0;i<e.length;i++)e[i]=Integer.parseUnsignedInt(args[i+1],16);
         Game g=new Game(new byte[0]);g.stepFrame(700000);
         for(int i=0;i<3;i++)if(g.rw(0x02000000+4*i)!=e[i+1])throw new AssertionError("registros BIOS "+i);
-        for(int i=7;i<e.length;i++)
-            if(g.rh(e[0]+(i-7)*2)!=e[i])throw new AssertionError("píxel/cola BIOS "+(i-7));
+        boolean bytes=e[7]!=0;
+        for(int i=8;i<e.length;i++)
+            if(resource(g,e[0],i-8,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-8));
         if(e[4]!=0){
             if(g.R[0]!=e[1]||g.R[1]!=e[4]+e[2]-e[0])
                 throw new AssertionError("segundo llamador BIOS");
-            for(int i=7;i<e.length&&i<7+((e[2]-e[0])>>1);i++)
-                if(g.rh(e[0]+(i-7)*2)!=g.rh(e[4]+(i-7)*2))
-                    throw new AssertionError("píxel del segundo llamador BIOS "+(i-7));
+            for(int i=8;i<e.length;i++)
+                if(resource(g,e[0],i-8,bytes)!=resource(g,e[4],i-8,bytes))
+                    throw new AssertionError("datos del segundo llamador BIOS "+(i-8));
             rejectVeneer(e[5],e[0],0x08000100|(e[6]&1));
             rejectVeneer(e[5],e[0]+2,e[6]);
         }
@@ -33,6 +34,9 @@ public final class BiosVisualProbe {
             out.write("P6\n240 160\n255\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             for(int c:g.pixels()){out.write(c>>>16);out.write(c>>>8);out.write(c);}
         }
+    }
+    private static int resource(Game g,int base,int i,boolean bytes){
+        return bytes?g.rb(base+i):g.rh(base+i*2);
     }
     private static void rejectVeneer(int source,int dest,int link)throws Exception{
         Game g=new Game(new byte[0]);g.R[0]=source;g.R[1]=dest;g.R[14]=link;
