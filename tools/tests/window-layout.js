@@ -69,6 +69,12 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
         x=>x.writeUInt32LE(ROM+geometry,book+8),x=>x.writeUInt16LE(0x0400,setup+8),
         x=>x.writeUInt16LE(1023,geometry+22)
     ]){const bad=Buffer.from(b);mutation(bad);assert.equal(api.prepare(bad).plans[0].indexed.size,0);}
+    const member=setup+0x60;
+    seq(member,[0,0x6828,0x8a40,0x0080,0x1840,0x00f1,0x6800,0x1840,0,0,0x6829,0x0074,0x3114,0x1909,0x8008]);
+    lit(member,1,member+36,ROM+book);bl(member+16,adder);
+    assert.equal(api.prepare(b).sites.has(ROM+member+12),true);
+    const unknownIndex=Buffer.from(b);unknownIndex.writeUInt32LE(ROM+book+4,member+36);
+    assert.equal(api.prepare(unknownIndex).sites.has(ROM+member+12),false);
     const drop=0x1000+0x80*id;
     seq(drop,[0xb5f0,0x0600,0x0e06,0,0x0070,0x1980,0x0080,0x1844,0x7823,0x1c1f]);
     lit(drop+6,1,drop+128,dest);

@@ -88,6 +88,13 @@ function prepare(rom){
         e.single.add(dest);
         e.indexSites??=new Set();e.indexSites.add(ROM+p-2);
     }
+    for(const p of find(rom,0xf800,0xf000,HEADER+16,rom.length-12)){
+        if((h(p+2)&0xf800)!==0xf800)continue;
+        const e=adders.get(call(p)),q=p-16;
+        if(!e||!shape(q,[0x4900,0x6828,0x8a40,0x0080,0x1840,0x00f1,0x6800,0x1840])||
+            !shape(p+4,[0x6829,0x0074,0x3114,0x1909,0x8008]))continue;
+        if(e.indexed.has(lit(q)?.value))e.indexSites.add(ROM+p-4);
+    }
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const engine=engines.get(call(p));
