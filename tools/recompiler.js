@@ -188,6 +188,8 @@ const dmaArmModule=irqBoot?require("./dma-arm-bank"):null;
 const dmaArm=dmaArmModule?dmaArmModule.prepare(rom):null;
 const thumbLoopBankModule=dmaArm&&dmaArm.plans.length?require("./thumb-copy-loop-bank"):null;
 const thumbLoopBank=thumbLoopBankModule?thumbLoopBankModule.prepare(rom,dmaArm):null;
+const saveSectionModule=noCartridge?require("./save-section-layout"):null;
+const saveSections=saveSectionModule?saveSectionModule.prepare(rom):null;
 const oamModule=noCartridge?require("./oam-template"):null;
 const oamTemplate=oamModule?oamModule.prepare(rom):null;
 const spriteResetModule=oamTemplate&&oamTemplate.plans.length?require("./sprite-reset-template"):null;
@@ -594,6 +596,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
+      if(saveSections&&saveSections.sites.has(a))c=saveSections.sites.get(a);
       if(oamTemplate&&oamTemplate.sites.has(a))c=oamTemplate.sites.get(a);
       if(flashCatalog&&flashCatalog.sites.has(a))c=flashCatalog.sites.get(a);
       if(flashCatalog&&flashCatalog.selectors.has(a)){
@@ -1178,6 +1181,7 @@ if (javaDir) {
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
+  if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(paletteBuffer&&paletteBuffer.plans.length)paletteBufferModule.emit(javaDir,paletteBuffer.plans);
