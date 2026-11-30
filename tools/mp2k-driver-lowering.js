@@ -3,6 +3,7 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
     graph=require("./mp2k-track"),callbacks=require("./thumb-callback-catalog"),voicesModule=require("./mp2k-voices");
 const ROM=0x08000000,HEADER=0xc0,hex=n=>"0x"+n.toString(16);
 const EVENT=1,ARG=2,LINK=4;
+const psgLevel=i=>i<2?0:i<6?0x60:i<10?0x40:i<14?0x80:0x20;
 const CLOCK=[...Array.from({length:25},(_,i)=>i),28,30,32,36,40,42,44,48,52,54,56,
     60,64,66,68,72,76,78,80,84,88,90,92,96];
 function prepare(rom,songs){
@@ -151,6 +152,20 @@ function prepare(rom,songs){
                 sites.set(ROM+q+off,`R[${dst}]=NativeMp2kTrack.pcmStep(g,R[${src}],${hex(steps)});`);
             if(voices.samples.size)sites.set(ROM+q+66,`R[4]=NativeMp2kTrack.frequency${i}(g,R[1]);`);
         }
+        if(voices.waves.size)for(const q of find(rom,0xffff,0x6a61,p,Math.min(p+0x5000,rom.length-44))){
+            if(!shape(q,[0x6a61,0x6aa0,0x4281,0xd00f,0x9a02,0x7013])||
+                literal(q+12,1)!==0x04000090||!shape(q+14,[0x6a62,0x6810,0x6008,0x3104,0x6850,0x6008,0x3104,
+                    0x6890,0x6008,0x3104,0x68d0,0x6008,0x62a2,0x9802,0x7005]))continue;
+            for(let row=0;row<4;row++)sites.set(ROM+q+16+6*row,
+                `R[0]=NativeMp2kTrack.psgWave${i}(g,R[2],R[1],${row});`);
+        }
+        for(const q of find(rom,0xffff,0x2e03,p,Math.min(p+0x5000,rom.length-24))){
+            const level=literal(q+4,0),v=level-ROM;
+            if(!shape(q,[0x2e03,0xd11a])||!shape(q+6,[0x7a61,0x1808,0x7800,0x9a03,0x7010,0x2180,0x1c08,
+                0x7ea2,0x4010])||level===null||!fit(v,16))continue;
+            if(!Array.from({length:16},(_,j)=>rom.readUInt8(v+j)===psgLevel(j)).every(Boolean))continue;
+            sites.set(ROM+q+10,`R[0]=NativeMp2kTrack.psgLevel(g,R[0],${hex(level)});`);
+        }
         for(const q of setters)put(q,3,2,0,ARG);
         for(const {starts} of tables){
             const v=starts[12],j=starts[1],r=starts[4],u=starts[29];
@@ -208,6 +223,8 @@ function emit(dir,banks,rom,mixerSites){
         "    static int clock(Game g,int p,int codeBase){int d=p-codeBase;",
         "        return d<0||d>=49?g.rb(p):d<25?d:CLOCK_TAIL[d-25];}",
 
+        "    static int psgLevel(Game g,int p,int base){int i=p-base;",
+        "        return i<0||i>=16?g.rb(p):i<2?0:i<6?96:i<10?64:i<14?128:32;}",
         "    static int pcmNote(Game g,int p,int base){int d=p-base;",
         "        return d<0||d>=180?g.rb(p):(14-d/12)*16+d%12;}",
         "    private static final int[] SEMITONES=semitones();",
@@ -217,6 +234,8 @@ function emit(dir,banks,rom,mixerSites){
         "        return d<0||d>=48||(d&3)!=0?g.rw(p):SEMITONES[d/4];}",
         "    private static int hex(String s,int at){return Character.digit(s.charAt(at),16);}",
         "    private static int pair(String s,int at){return 16*hex(s,at)+hex(s,at+1);}",
+        "    private static int waveWord(String s,int row){int p=row*8,v=0;",
+        "        for(int i=0;i<4;i++)v|=pair(s,p+2*i)<<(8*i);return v;}",
         "    private static int lookup(String s,int off,int role){int l=0,r=s.length()/5;",
         "        while(l<r){int m=(l+r)>>>1,c=pair(s,m*5);if(c<off)l=m+1;else r=m;}",
         "        int p=l*5;return p<s.length()&&pair(s,p)==off&&(hex(s,p+2)&role)!=0?pair(s,p+3):-1;}",
@@ -245,6 +264,15 @@ function emit(dir,banks,rom,mixerSites){
             for(const [addr,sample] of [...voices.samples].sort((a,b)=>a[0]-b[0]))
                 lines.push(`        case ${hex(addr)}:return ${hex(sample.frequency)};`);
             lines.push("        default:return g.rw(p+4);}","    }");
+        }
+        if(voices.waves.size){
+            lines.push(`    static int psgWave${id}(Game g,int p,int io,int row){`,
+                "        if(row>=0&&row<4&&io==0x04000090+4*row)switch(p){");
+            for(const a of [...voices.waves].sort((a,b)=>a-b)){
+                const levels=Array.from({length:16},(_,x)=>pair(rom.readUInt8(a-ROM+x))).join("");
+                lines.push(`        case ${hex(a)}:return waveWord("${levels}",row);`);
+            }
+            lines.push("        }return g.rw(p+4*row);","    }");
         }
         if(voices.splits.size){
             lines.push(`    static int split${id}(Game g,int p,int key,int group){`,

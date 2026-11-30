@@ -36,6 +36,21 @@ public final class Mp2kVoiceProbe {
             try{NativeMp2kTrack.split0(g,selector+c[0],c[0],c[1]);throw new AssertionError("unsupported split");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }
+        int shape=Integer.parseInt(args[10]),variant=Integer.parseInt(args[11]);
+        for(int row=0;row<4;row++){
+            int word=0;
+            for(int k=0;k<4;k++){
+                int n=4*row+k;
+                word|=((n*73+n*n*11+variant*33)&255)<<(8*k);
+            }
+            if(NativeMp2kTrack.psgWave0(g,shape,0x04000090+row*4,row)!=word)
+                throw new AssertionError("32-wave packed level order");
+        }
+        try{NativeMp2kTrack.psgWave0(g,shape,0x04000080,0);throw new AssertionError("incorrect wave output");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        int level=Integer.parseInt(args[12]);int[] expectedLevels={0,0,96,96,96,96,64,64,64,64,128,128,128,128,32,32};
+        for(int i=0;i<16;i++)if(NativeMp2kTrack.psgLevel(g,level+i,level)!=expectedLevels[i])
+            throw new AssertionError("PSG volume "+i);
         System.out.println("PASS translated MP2K VOICE command preserves three tone fields and cursor");
     }
 }

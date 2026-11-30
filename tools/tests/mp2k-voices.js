@@ -35,11 +35,21 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     bl(pitch+72,mul);bl(pitch+82,mul);seq(mul,[0xa200,0x4710]);
     for(let j=0;j<180;j++)b[note+j]=(14-Math.floor(j/12))*16+j%12;
     for(let j=0;j<12;j++)w(coeff+4*j,Math.round(Math.pow(2,31+j/12)));
+    const writer=0x3200+id*0x100,shape=0x34a0+id*0x80;
+    seq(writer,[0x6a61,0x6aa0,0x4281,0xd00f,0x9a02,0x7013,0,0x6a62,
+        0x6810,0x6008,0x3104,0x6850,0x6008,0x3104,0x6890,0x6008,0x3104,0x68d0,0x6008,0x62a2,0x9802,0x7005]);
+    lit(writer+12,1,writer+60);w(writer+60,0x04000090);
+    for(let n=0;n<16;n++)b[shape+n]=(n*73+n*n*11+id*33)&255;
+    const volume=writer+0x70,levelTable=shape+0x24;
+    seq(volume,[0x2e03,0xd11a,0,0x7a61,0x1808,0x7800,0x9a03,0x7010,0x2180,0x1c08,0x7ea2,0x4010]);
+    lit(volume+4,0,volume+0x50);w(volume+0x50,ROM+levelTable);
+    b.set([0,0,96,96,96,96,64,64,64,64,128,128,128,128,32,32],levelTable);
     const inspect=x=>api.prepare(x,catalog.prepare(x,players.prepare(x).plans).plans);
     const plan=catalog.prepare(b,players.prepare(b).plans).plans[0],
         found=[...plan.headers.values()].find(p=>p.streams.includes(ROM+track));
     w(found.addr-ROM+4,ROM+group);
-    b.set([0xbd,slot,0xbd,slot+1,0xb1],track);
+    b.set([0xbd,slot,0xbd,slot+1,0xbd,slot+2,0xb1],track);
+    w(tone+24,0x003c03);w(tone+28,ROM+shape);w(tone+32,0x020f0301);
     const selector=0x3810+id*0x100,direct=0x3a40+id*0x80;
     w(tone+12,64);w(tone+16,ROM+direct);w(tone+20,ROM+selector);
     // Only keys that map to a validated simple tone are available at runtime.
@@ -65,6 +75,12 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     for(const delta of [20,28,36])assert.match(sites.get(ROM+handler+delta),/voice0/);
     for(const [delta,helper] of [[24,"pcmNote"],[40,"pcmStep"],[48,"pcmNote"],[60,"pcmStep"],[66,"frequency0"]])
         assert.match(sites.get(ROM+pitch+delta),new RegExp(helper));
+    for(let row=0;row<4;row++)assert.match(sites.get(ROM+writer+16+6*row),/psgWave/);
+    assert.match(sites.get(ROM+volume+10),/psgLevel/);
+    const wrongLevel=Buffer.from(b);wrongLevel[levelTable+9]=71;
+    assert.equal(inspect(wrongLevel).sites.has(ROM+volume+10),false);
+    const wrongIO=Buffer.from(b);wrongIO.writeUInt32LE(0x04000080,writer+60);
+    assert.equal(inspect(wrongIO).sites.has(ROM+writer+16),false);
     const incompatible=Buffer.from(b);incompatible[coeff+12]^=1;
     assert.equal(inspect(incompatible).sites.has(ROM+pitch+24),false);
     for(const put of [
@@ -75,6 +91,6 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const mutated=Buffer.from(b);mutated.writeUInt16LE(0x684b,handler+28);
     assert.equal(inspect(mutated).sites.has(ROM+handler+20),false);
     fs.writeFileSync(`${dir}/mp2k-voice-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/mp2k-voice-${id}.expect`,[ROM+handler,ROM+track,ROM+group,ROM+wave,ROM+fn,slot,ROM+note,ROM+coeff,ROM+selector,ROM+direct].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/mp2k-voice-${id}.expect`,[ROM+handler,ROM+track,ROM+group,ROM+wave,ROM+fn,slot,ROM+note,ROM+coeff,ROM+selector,ROM+direct,ROM+shape,id,ROM+levelTable].join(" ")+"\n");
 }
-console.log("PASS two tone bank and consumer proofs, typed PCM header, frequency tables and 16 rejecting mutations");
+console.log("PASS two tone bank and consumer proofs, typed PCM header, frequency tables, PSG wave RAM and 18 rejecting mutations");
