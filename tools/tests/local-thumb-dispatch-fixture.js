@@ -47,3 +47,31 @@ for(const [i,rd,base,n,pad,adr,bound] of [
     fs.writeFileSync(`${dir}/thumb-local-${i}.gba`,buf);
     fs.writeFileSync(`${dir}/thumb-local-${i}.expect`,[rd,first,fallback,...markers].join(" ")+"\n");
 }
+for(const [i,rd,base,scale,n] of [[6,0,1,0,5],[7,5,6,1,7]]){
+    const buf=Buffer.alloc(2048),h=(at,x)=>buf.writeUInt16LE(x,at),
+        w=(at,x)=>buf.writeUInt32LE(x>>>0,at);
+    w(0,0xea00007e);buf[0xb2]=0x96;
+    w(0x200,0xe59f0000);w(0x204,0xe12fff10);w(0x208,ROM+0x221);
+    const p=0x22c,table=0x234,fallback=table+0x12,first=table+(scale?0x220:0x20),
+        kind=scale?0x5a00:0x5c00;
+    h(0x220,0x2b00);h(0x222,0xd101);h(0x224,0x2a00|(n-1));h(0x226,0xd800|((fallback-0x22a)/2));
+    h(0x228,(scale<<6)|0x10|rd);h(0x22a,0xa000|(base<<8)|((table-((p+2)&~3))/4));
+    h(p,kind|(rd<<6)|(base<<3)|rd);h(p+2,0x0040|(rd<<3)|rd);
+    h(p+4,0x1800|(base<<6)|(rd<<3)|rd);h(p+6,0x4687|(rd<<3));
+    h(fallback,0x277f);h(fallback+2,0xe7fe);
+    const markers=[],targets=[],values=[];
+    for(let slot=0;slot<n;slot++){
+        const at=first+4*slot,id=96+slot,offset=(at-table)/2;
+        if(scale)h(table+2*slot,offset);else buf[table+slot]=offset;
+        h(at,0x2700|id);h(at+2,0xe7fe);markers.push(id);targets.push(ROM+at);values.push(offset);
+    }
+    assert.deepEqual(inspect(buf,p),{rd,table:ROM+table,targets,values,scale,movOffset:6,fallback:ROM+fallback});
+    const invalid=change=>{const bad=Buffer.from(buf);change(bad);assert.equal(inspect(bad,p),null);};
+    invalid(b=>b.writeUInt16LE(0x2900|(n-1),0x224));
+    invalid(b=>b.writeUInt16LE(0xd800|((table-0x22a)/2),0x226));
+    invalid(b=>b.writeUInt16LE((scale<<6)|8|rd,0x228));
+    invalid(b=>b.writeUInt16LE(0x0080|(rd<<3)|rd,p+2));
+    invalid(b=>b.fill(0,table,table+(1<<scale)));
+    fs.writeFileSync(`${dir}/thumb-local-${i}.gba`,buf);
+    fs.writeFileSync(`${dir}/thumb-local-${i}.expect`,[rd,first,fallback,...markers].join(" ")+"\n");
+}

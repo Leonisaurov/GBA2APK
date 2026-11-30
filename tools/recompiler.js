@@ -523,7 +523,8 @@ function buildBlockTop(addr, thumb, queue) {
         c='R[0] = NativeStartup.initialWord(g,R[1],R[2]); R[1] += 4;';
       if(startup&&startup.storeSites.has(a))
         c='g.writeStartupWord(R[2],R[0]); R[2] += 4;';
-      if(localThumbModule&&n>=3&&prevAddr===a-2&&(half&0xf800)===0x6800){
+      if(localThumbModule&&prevAddr===a-2&&
+          (n>=3&&(half&0xf800)===0x6800||n>=2&&(half&0xf800)===0x5800)){
         let i=localThumbLoads.get(a);
         if(i===undefined&&localThumbPlans.length<128){
           const plan=localThumbModule.inspect(rom,off);
@@ -531,7 +532,7 @@ function buildBlockTop(addr, thumb, queue) {
             i=localThumbPlans.length;
             localThumbPlans.push(plan);localThumbLoads.set(a,i);
             for(const target of plan.targets)seedTarget(target|1);
-            guardedThumbTransfers.add(a+2);
+            guardedThumbTransfers.add(a+(plan.movOffset||2));
           }
         }
         if(i!==undefined){

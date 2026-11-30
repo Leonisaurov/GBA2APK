@@ -245,3 +245,7 @@ tabla mediante el primer destino contiguo o un `CMP/BHI` explícito.
 Traduce los destinos a un selector Java sin leer el cartucho. Se
 conserva la rama predeterminada y el selector rechaza accesos fuera
 del intervalo aunque se entre directamente al despacho.
+También admite offsets relativos de 8 o 16 bits con `LDRB/LDRH` y
+`CMP/BHI`. Conserva el desplazamiento de la instrucción original, para
+que las instrucciones posteriores calculen el salto y actualicen los
+indicadores como antes.
