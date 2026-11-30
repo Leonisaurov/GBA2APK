@@ -125,3 +125,11 @@ partida completa ni la reproducción fiel del audio.
 terminal y el código de prueba, no solo un cuadro sin errores. La prueba
 Flash de 128 KiB comprueba borrado de chip/sector y bancos independientes.
 No reemplaza la prueba con una partida o un guardado real de FireRed.
+
+### Auditoría estructural de recursos
+
+Añade `--resource-audit informe.json` a la invocación de `tools/recompiler.js`.
+El informe enumera candidatos de inicialización CRT y catálogos de efectos
+validados por su esquema. No afirma que todos los candidatos sean alcanzables
+ni los incorpora al APK; tampoco declara que el juego sea jugable. El destino
+del informe debe ser un archivo nuevo.

@@ -34,6 +34,13 @@ const rom = fs.readFileSync(romPath);
 const javaPos = process.argv.indexOf("--java-dir");
 const javaDir = javaPos < 0 ? null : process.argv[javaPos + 1];
 const noCartridge = process.argv.includes("--no-cartridge");
+const resourceAudit=process.argv.indexOf("--resource-audit");
+if(resourceAudit!==-1){
+  const output=process.argv[resourceAudit+1];
+  if(!output||output.startsWith("--"))throw new Error("Falta el archivo de --resource-audit");
+  const report=require("./crt-resource-audit").audit(rom);
+  fs.writeFileSync(output,JSON.stringify(report,null,2)+"\n",{flag:"wx"});
+}
 if (javaPos >= 0 && !javaDir) throw new Error("Falta el directorio de --java-dir");
 
 const profileArg = process.argv.indexOf("--profile");
