@@ -38,6 +38,12 @@ for(const [id,entry,parent,fn,alloc,wrap,src] of [
         x=>x.writeUInt8(0x11,src),x=>x.writeUInt8(0x80,src+4),
         x=>x.writeUInt16LE(0x2100,entry+4)
     ].slice(0,parent?7:6)){const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad).assets.size,0);}
+    const stackCall=0x8c0+id*0x40,stackSrc=0xa10+id*0x20;
+    lit(stackCall,0,stackCall+20,ROM+stackSrc);h(stackCall+2,0xa905);bl(stackCall+4,fn);
+    b.copy(b,stackSrc,src,src+4+len+Math.ceil(len/8));
+    assert.deepEqual(Array.from(api.prepare(b).assets.get(ROM+stackSrc).data),bytes);
+    const wrongStack=Buffer.from(b);wrongStack.writeUInt16LE(0xa005,stackCall+2);
+    assert.equal(api.prepare(wrongStack).assets.has(ROM+stackSrc),false);
     fs.writeFileSync(`${dir}/heap-lz-${id}.gba`,b);
     fs.writeFileSync(`${dir}/heap-lz-${id}.expect`,[cell,visible,ROM+src,...bytes].join(" ")+"\n");
 }

@@ -95,6 +95,18 @@ function prepare(rom){
             !shape(p+4,[0x6829,0x0074,0x3114,0x1909,0x8008]))continue;
         if(e.indexed.has(lit(q)?.value))e.indexSites.add(ROM+p-4);
     }
+    for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-12)){
+        if((h(p+2)&0xf800)!==0xf800)continue;
+        const dest=call(p),e=adders.get(dest),q=p-2;
+        if(!e||!shape(q,[0x4800])||!shape(p+4,[0x83a8,0x0600,0x0e00,0xf000,0xf800]))continue;
+        const source=lit(q),at=source?.value-ROM;
+        if(!source||!room(at,8)||(at&3)||overlaps(at,8,source.slot,4)||overlaps(at,8,q,16)||
+            overlaps(at,8,dest,0x150)||e.rows.has(source.value)||total>=2048)continue;
+        const [kind,x,y,width,height,palette]=Array.from({length:6},(_,i)=>b(at+i)),tile=h(at+6);
+        if(kind>3||!width||!height||x+width>32||y+height>32||palette>15||tile+width*height>1024)continue;
+        e.rows.set(source.value,[{src:source.value,kind,x,y,width,height,palette,tile}]);
+        e.single.add(dest);total++;
+    }
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const engine=engines.get(call(p));

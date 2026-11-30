@@ -39,6 +39,7 @@ function prepare(rom){
             const instruction=h(q);
             if((instruction&0xff00)===0x4800){const arg=lit(q);if(arg)note(wrapper,arg,p,q);break;}
             const rd=(instruction>>>8)&7;
+            if((instruction&0xff00)===0xa900)continue; // R1 = SP + offset: output size slot, leaves source intact.
             if((instruction&0xf800)!==0x2000||rd===0)break;
         }
         const parent=p-44;
