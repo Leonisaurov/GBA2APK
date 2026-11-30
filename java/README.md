@@ -1,0 +1,127 @@
+# GBA2APK: traducción anticipada a Java
+
+Este backend comparte el analizador ARM/Thumb con GBA2APK, pero genera clases
+Java para cada ROM. La app usa DEX, no JNI, NDK, bibliotecas `.so` ni un
+emulador instalado. No lee y decodifica instrucciones GBA en ejecución:
+el programa generado despacha por dirección y estado ARM/Thumb. El hardware
+GBA sí se reproduce en Java para que el juego pueda usar sus registros
+y recursos originales. No convierte mapas o sprites en widgets Android.
+
+## Probar sin emuladores
+
+En Linux, con Bash, Node.js 18+ y un JDK con compilador:
+
+```sh
+bash java/test.sh cuadro.ppm
+bash java/test.sh --rom juego.gba tools/profile-empty.json 12 cuadro.ppm
+```
+
+La demo genera una ROM original con código ARM/Thumb. La JVM verifica que
+la ROM escribe su propia imagen, mueve un marcador con la cruceta y cambia
+su color con A. Derecha+A simultáneos, liberación individual, cancelación
+táctil y Start están cubiertos junto con pruebas de BIOS, DMA, audio PCM y
+guardado. La demo no incluye una ROM comercial. El argumento opcional PPM
+guarda el cuadro.
+
+Para una entrada no traducida, el harness imprime PC, ARM/Thumb y las últimas
+direcciones. Una interfaz experimental repite la compilación con las
+direcciones ROM observadas en ejecución **sin añadir un intérprete**:
+
+```sh
+node java/learn-profile.js juego.gba tools/profile-empty.json observado.json 4 8
+bash java/test.sh --rom juego.gba observado.json 12
+```
+
+Para IWRAM, el aprendiz acepta una coincidencia única de bytes de la ROM
+que el juego haya copiado y la registra en el perfil. Si el código se
+descomprimió, cambió o no coincide, se detiene para no adivinar.
+`GBA2APK_KEYS=0:008,1:000` permite reproducir una secuencia de botones
+(START en el cuadro cero, liberado en el uno). La secuencia usa los mismos
+controles táctiles que la vista de Android. `GBA2APK_CAPTURE_DIR` guarda
+cuadros PPM, `GBA2APK_CAPTURE_INTERVAL` fija la frecuencia, y
+`GBA2APK_COVERAGE_FILE` registra las direcciones ejecutadas.
+`GBA2APK_WRITE_SAVE` y `GBA2APK_LOAD_SAVE` escriben y leen guardados
+de cartucho entre procesos. `GBA2APK_SNAPSHOT_DIR` y `GBA2APK_RESUME`
+son sólo para iterar en la JVM, no para los juegos Android ni para
+verificar un arranque desde cero. Un informe sin excepciones no demuestra
+que se haya recorrido todo el juego.
+
+## Crear el APK Java
+
+Exporta `JAVA_HOME` (JDK) y `ANDROID_HOME` (Android SDK Platform +
+Build Tools). En Linux:
+
+```sh
+bash java/build-apk.sh --demo demo.apk
+bash java/build-apk.sh juego.gba mi-juego.apk tools/profile-empty.json
+```
+
+Si hay un perfil del juego, pásalo en el tercer argumento. Para una ROM de
+prueba larga se puede ampliar el límite estático con `RECOMP_BLOCKS`.
+El APK se firma con una clave de depuración. Guarda localmente por hash
+de ROM; el hash impide combinar clases generadas para una ROM con otra.
+La app incluye el contenido de la ROM como datos y no pide acceso a red.
+Usa y comparte solo ROMs que tengas permiso de empaquetar.
+
+## Límites
+
+Esta implementación todavía no cubre todos los saltos calculados ni todo el
+código copiado a RAM. El tiempo de CPU se estima por bloques. Faltan
+servicios BIOS, partes del mezclador/APU, EEPROM y efectos finos de PPU.
+El harness JVM prueba la misma
+implementación Java que se empaqueta, pero no ejecuta el sistema Android.
+
+### Regresión con ROMs públicas independientes
+
+`bash java/check-public.sh /ruta/a/las/roms` comprueba hashes y ejecuta
+`arm.gba`, `thumb.gba` y `memory.gba` de
+[jsmolka/gba-tests](https://github.com/jsmolka/gba-tests). Se espera el
+bucle final y un código de prueba igual a cero en el registro que usa cada
+ROM. Los dos perfiles con destinos observados no incluyen las ROMs.
+Este conjunto sigue sin certificar vídeo, sonido, BIOS o un juego completo.
+
+### Juegos externos: estado medido
+
+Con FireRed en inglés, revisión 1 (SHA-256 del perfil específico en
+`factory/build.sh`), se verificaron en la JVM la portada, la creación de
+partida, la entrada de nombres, el movimiento en la habitación, audio PCM
+y el menú de guardado. En una JVM nueva, el juego reconoció el Flash de
+128 KiB, ofreció «Continue» y volvió al mismo jugador y a la misma
+posición de Pueblo Paleta. No se recorrió toda la aventura.
+
+Con la ROM pública de [Snek GBA](https://github.com/LeonarthCG/Snek-GBA)
+(SHA-256 `953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140`),
+el perfil incluido renderizó la pantalla con «Press Start» y ejecutó
+60 cuadros sin excepción. Reproducible en JVM:
+
+```sh
+RECOMP_BLOCKS=10000 GBA2APK_KEYS=12:008,13:000,30:010,42:000 \
+  bash java/test.sh --rom snek.gba java/tests/profiles/snek.json 60 snek.ppm
+```
+
+No da por verificada una partida completa. Con Celeste Classic v1.2,
+el aprendiz encontró y recompiló una rutina de interrupción presente en
+la ROM y copiada a IWRAM; después se detuvo en otra rutina de RAM para la
+que no hubo coincidencia. El perfil incluido es parcial y no es jugable.
+
+Si quieres ver el Java generado sin construir un APK:
+
+```sh
+node tools/recompiler.js juego.gba 10000 --profile tools/profile-empty.json --java-dir salida-java
+```
+
+### Prueba de partida en Snek
+
+`bash java/check-snek.sh snek.gba` usa el perfil incluido y los mismos
+controles de la app: pulsa START, espera cuatro segmentos, pulsa ARRIBA
+y comprueba que la cabeza se mueve una casilla hacia arriba y cambia el
+cuadro. No usa emulador. El test cubre ese primer movimiento, no una
+partida completa ni la reproducción fiel del audio.
+
+### Regresión de guardado
+
+`bash java/check-saves.sh /ruta/a/las/roms` verifica las ROMs públicas
+`flash128.gba`, `flash64.gba` y `sram.gba` de jsmolka. Comprueba el PC
+terminal y el código de prueba, no solo un cuadro sin errores. La prueba
+Flash de 128 KiB comprueba borrado de chip/sector y bancos independientes.
+No reemplaza la prueba con una partida o un guardado real de FireRed.

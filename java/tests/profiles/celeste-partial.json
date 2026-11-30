@@ -1,0 +1,13 @@
+{
+  "seeds": [
+    "0x0852a464"
+  ],
+  "relocations": [
+    {
+      "rom": "0x0852a464",
+      "iwram": "0x030013dc",
+      "len": "0x000000b8",
+      "thumb": false
+    }
+  ]
+}

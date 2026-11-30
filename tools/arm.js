@@ -106,12 +106,14 @@ function translateARM(instr, addr) {
     const rd = (instr >> 12) & 0xf, spsr = (instr >> 22) & 1;
     return withCond(instr, `R[${rd}] = gba_mrs(${spsr});`);
   }
-  if ((instr & 0x0FBF0000) === 0x0320F000 ||  // MSR CPSR_<fields>, #imm
-      (instr & 0x0FF0FFF0) === 0x0120F000) {  // MSR CPSR_<fields>, Rm
+  if ((instr & 0x0FB0F000) === 0x0320F000 ||  // MSR CPSR_<fields>, #imm
+      (instr & 0x0FB0FFF0) === 0x0120F000) {  // MSR CPSR_<fields>, Rm
     const fields = (instr >> 16) & 0xF;       // bit0=c(NZCV) bit1=x bit2=f(I? GBATEK: f=FIQ) bit3=i(IRQ)
     const use_spsr = (instr >> 22) & 1;
     const I = (instr >> 25) & 1;
-    const src = I ? `${(instr & 0xff)}` : `R[${instr & 0xf}]`;
+    const rotate = ((instr >>> 8) & 15) * 2, value = instr & 255;
+    const immediate = ((value >>> rotate) | (value << ((32-rotate) & 31))) >>> 0;
+    const src = I ? `0x${hex32(immediate)}` : `R[${instr & 0xf}]`;
     return withCond(instr, `gba_msr(${src}, ${fields}, ${use_spsr});`);
   }
 
@@ -133,7 +135,7 @@ function translateARM(instr, addr) {
     const rdHi = (instr >> 16) & 0xf, rdLo = (instr >> 12) & 0xf, rs = (instr >> 8) & 0xf, rm = instr & 0xf;
     const t = `_m${rdLo}`;
     let core;
-    if (U) {
+    if (!U) {
       core = A
         ? `{ uint64_t ${t} = (uint64_t)R[${rm}] * R[${rs}] + (((uint64_t)R[${rdHi}]<<32)|R[${rdLo}]); R[${rdLo}]=(uint32_t)${t}; R[${rdHi}]=(uint32_t)(${t}>>32); }`
         : `{ uint64_t ${t} = (uint64_t)R[${rm}] * R[${rs}]; R[${rdLo}]=(uint32_t)${t}; R[${rdHi}]=(uint32_t)(${t}>>32); }`;
@@ -182,15 +184,16 @@ function translateARM(instr, addr) {
       if (L) ops.push(`R[${r}] = gba_rw(${ea});`);
       else   ops.push(`gba_ww(${ea}, R[${r}]);`);
     });
-    if (W) ops.push(`R[${rn}] = ${writeback};`);   // writeback (si W)
     if (hasPC) {
       const eaPC = `(${lowBase} + ${4*(n-1)})`;
-      // LDM con PC: ARMv4T copia bit0 del valor cargado a T (interworking).
-      if (L) ops.push(`uint32_t _pcv = gba_rw(${eaPC}); CPSR = (CPSR & ~CPSR_T) | ((_pcv & 1u) ? CPSR_T : 0u); R[15] = _pcv & ~1u; goto gba_dispatch;`);
+      // ARMv4T no hace interworking en cargas ordinarias de PC.
+      // LDM^ con PC es distinto: retorna de una excepción restaurando SPSR.
+      if (L) ops.push(`uint32_t _pcv = gba_rw(${eaPC}); ${W ? `R[${rn}] = ${writeback};` : ""} ${S ? "gba_exception_return(_pcv);" : "R[15] = _pcv & ~3u;"} goto gba_dispatch;`);
       else   ops.push(`gba_ww(${eaPC}, R[15] + 4u);`);                     // PC se almacena +12
     }
+    if (W && !(L && hasPC)) ops.push(`R[${rn}] = ${writeback};`);
     ops.push(`}`);
-    if (S) ops.push(`/* TODO: bit S (ret. de excepción / banco usuario) sin modelar */`);
+    if (S && !(L && hasPC)) ops.push(`/* TODO: transferencia del banco usuario */`);
     return withCond(instr, ops.join(" "));
   }
 
@@ -216,25 +219,23 @@ function translateARM(instr, addr) {
     } else offExpr = `${(instr & 0xfff)}`;
     const ea   = P ? `(${tb} ${sign} ${offExpr})` : tb;   // dirección efectiva de acceso
     const wbv  = `(${tb} ${sign} ${offExpr})`;            // valor a escribir de vuelta en rn
-    if (L) ops.push(`R[${rd}] = gba_r${B?"b":"w"}(${ea});`);
-    else   ops.push(`gba_w${B?"b":"w"}(${ea}, R[${rd}]);`);
     if (L && rd === 15) {
-      // LDR con rd==15: carga de PC. En ARMv4T el bit0 del valor cargado pasa
-      // al flag T (interworking: `ldr pc,=thumb_func|1` cambia a Thumb).
+      // ARMv4T: una carga ordinaria de PC conserva el modo ARM.
       ops.push(`uint32_t _pc = gba_r${B?"b":"w"}(${ea});`);
-      if (W || !P) ops.push(`R[${rn}] = ${wbv};`); // writeback antes de la carga de PC
-      ops.push(`CPSR = (CPSR & ~CPSR_T) | ((_pc & 1u) ? CPSR_T : 0u);`);
-      ops.push(`R[15] = _pc & ~1u; goto gba_dispatch; }`);
+      if (W || !P) ops.push(`R[${rn}] = ${wbv};`);
+      ops.push(`R[15] = _pc & ~3u; goto gba_dispatch; }`);
       return withCond(instr, ops.join(" "));
     }
-    if (W || !P) ops.push(`R[${rn}] = ${wbv};`);      // writeback (pre con W, o post siempre)
+    if (L) ops.push(`R[${rd}] = gba_r${B?"b":"w"}(${ea});`);
+    else   ops.push(`gba_w${B?"b":"w"}(${ea}, R[${rd}]${rd===15 ? " + 4u" : ""});`);
+    if ((W || !P) && !(L && rn===rd)) ops.push(`R[${rn}] = ${wbv};`);      // writeback (pre con W, o post siempre)
     ops.push(`}`);
     return withCond(instr, ops.join(" "));
   }
 
   // Media palabra / byte con signo: LDRH/STRH (SH=01), LDRSB (SH=10), LDRSH (SH=11).
   // Encoding: bits27-25=000, bit7=1, bit4=1, SH=bits6-5. (SH=00 ⇒ espacio multiply,
-  // gestionado arriba.) bit22=I: 1=offset por registro (Rm sin desplazar), 0=inmediato.
+  // gestionado arriba.) bit22=I: 1=inmediato, 0=registro (Rm sin desplazar).
   if ((instr & 0x0E000090) === 0x00000090 && ((instr >> 5) & 3) !== 0) {
     const P=(instr>>24)&1, U=(instr>>23)&1, I=(instr>>22)&1, W=(instr>>21)&1, L=(instr>>20)&1;
     const rn=(instr>>16)&0xf, rd=(instr>>12)&0xf;
@@ -247,20 +248,20 @@ function translateARM(instr, addr) {
     const to = `_o${rn}`;
     const ops = [`{ uint32_t ${tb}=R[${rn}];`];
     let offExpr;
-    if (I) { // registro, sin desplazar
+    if (!I) { // registro, sin desplazar
       ops.push(`uint32_t ${to}=R[${instr & 0xf}];`);
       offExpr = to;
     } else offExpr = `${(((instr>>8)&0xF)<<4) | (instr&0xF)}`; // inmediato 8 bits
     const ea  = P ? `(${tb} ${sign} ${offExpr})` : tb;
     const wbv = `(${tb} ${sign} ${offExpr})`;
     if (L) {
-      if (SH===1)      ops.push(`R[${rd}] = (uint32_t)gba_rh(${ea});`);              // LDRH (zero-ext)
+      if (SH===1)      ops.push(`R[${rd}] = (uint32_t)gba_ldrh(${ea});`);            // LDRH (zero-ext)
       else if (SH===2) ops.push(`R[${rd}] = (uint32_t)(int32_t)(int8_t)gba_rb(${ea});`);  // LDRSB
-      else             ops.push(`R[${rd}] = (uint32_t)(int32_t)(int16_t)gba_rh(${ea});`); // LDRSH
+      else             ops.push(`R[${rd}] = gba_ldrsh(${ea});`);       // LDRSH
     } else {
       ops.push(`gba_wh(${ea}, (uint16_t)R[${rd}]);`);       // STRH
     }
-    if (W || !P) ops.push(`R[${rn}] = ${wbv};`);
+    if ((W || !P) && !(L && rn===rd)) ops.push(`R[${rn}] = ${wbv};`);
     ops.push(`}`);
     return withCond(instr, ops.join(" "));
   }
@@ -405,6 +406,10 @@ function translateThumb(half, addr, nextHalf) {
     }
     // op 3: BX (H1=0) / BLX reg (H1=1 — ARMv5, inexistente en ARM7TDMI)
     if (H1 === 0) {
+      // Veneer Thumb → ARM del linker: BX PC lee la dirección de esta
+      // instrucción + 4, no el R15 del dispatcher (inicio de bloque).
+      if (rm === 15)
+        return `CPSR = CPSR & ~CPSR_T; R[15] = 0x${hex32(tpc(addr)&~3)}u; goto gba_dispatch;`;
       const t = `_bx${rm}`;
       return `{ uint32_t ${t}=R[${rm}] & 1u; CPSR = (CPSR & ~CPSR_T) | (${t} ? CPSR_T : 0u); R[15] = R[${rm}] & ~1u; goto gba_dispatch; }`;
     }
@@ -430,15 +435,15 @@ function translateThumb(half, addr, nextHalf) {
       switch ((h >> 10) & 3) {
         case 0: return `gba_ww((${base}) & ~3u, R[${rd}]);`;
         case 1: return `gba_wb(${base}, (uint8_t)R[${rd}]);`;
-        case 2: return `R[${rd}] = gba_rw((${base}) & ~3u);`;
+        case 2: return `R[${rd}] = gba_rw(${base});`;
         case 3: return `R[${rd}] = (uint32_t)gba_rb(${base});`;
       }
     } else {
       switch ((h >> 10) & 3) {
         case 0: return `gba_wh((${base}) & ~1u, (uint16_t)R[${rd}]);`;
         case 1: return `R[${rd}] = (uint32_t)(int32_t)(int8_t)gba_rb(${base});`;   // LDSB
-        case 2: return `R[${rd}] = (uint32_t)gba_rh((${base}) & ~1u);`;             // LDRH
-        case 3: return `R[${rd}] = (uint32_t)(int32_t)(int16_t)gba_rh((${base}) & ~1u);`;   // LDSH
+        case 2: return `R[${rd}] = gba_ldrh(${base});`;             // LDRH
+        case 3: return `R[${rd}] = gba_ldrsh(${base});`;   // LDSH
       }
     }
   }
@@ -447,7 +452,7 @@ function translateThumb(half, addr, nextHalf) {
   if ((h & 0xE000) === 0x6000) {
     const op = (h >> 11) & 3, imm = (h >> 6) & 0x1f, rb = (h >> 3) & 7, rd = h & 7;
     if (op === 0) return `gba_ww(((R[${rb}] + ${imm << 2}) & ~3u), R[${rd}]);`;
-    if (op === 1) return `R[${rd}] = gba_rw(((R[${rb}] + ${imm << 2}) & ~3u));`;
+    if (op === 1) return `R[${rd}] = gba_rw(R[${rb}] + ${imm << 2});`;
     if (op === 2) return `gba_wb((R[${rb}] + ${imm}), (uint8_t)R[${rd}]);`;
     return `R[${rd}] = (uint32_t)gba_rb((R[${rb}] + ${imm}));`;
   }
@@ -455,21 +460,21 @@ function translateThumb(half, addr, nextHalf) {
   // THUMB.10 load/store halfword inmediato: 1000 L iiiii bbb ddd
   if ((h & 0xF000) === 0x8000) {
     const L = (h >> 11) & 1, imm = ((h >> 6) & 0x1f) << 1, rb = (h >> 3) & 7, rd = h & 7;
-    const ea = `((R[${rb}] + ${imm}) & ~1u)`;
-    return L ? `R[${rd}] = (uint32_t)gba_rh(${ea});` : `gba_wh(${ea}, (uint16_t)R[${rd}]);`;
+    const ea = `(R[${rb}] + ${imm})`;
+    return L ? `R[${rd}] = gba_ldrh(${ea});` : `gba_wh(${ea}, (uint16_t)R[${rd}]);`;
   }
 
   // THUMB.11 load/store SP-relativo: 1001 L rrr iiiiiiii
   if ((h & 0xF000) === 0x9000) {
     const L = (h >> 11) & 1, rd = (h >> 8) & 7, imm = (h & 0xff) << 2;
-    const ea = `((R[13] + ${imm}) & ~3u)`;
+    const ea = `(R[13] + ${imm})`;
     return L ? `R[${rd}] = gba_rw(${ea});` : `gba_ww(${ea}, R[${rd}]);`;
   }
 
   // THUMB.12 get relative address (ADR): 1010 s rrr iiiiiiii — sin flags
   if ((h & 0xF000) === 0xA000) {
     const sel = (h >> 11) & 1, rd = (h >> 8) & 7, imm = (h & 0xff) << 2;
-    return sel ? `R[${rd}] = (R[13] + ${imm}) & ~3u;` : `R[${rd}] = ${tpc(addr) + imm >>> 0}u;`;
+    return sel ? `R[${rd}] = (R[13] + ${imm}) & ~3u;` : `R[${rd}] = ${((tpc(addr) & ~3) + imm) >>> 0}u;`;
   }
 
   // THUMB.13 add offset to SP: 1011 0000 s iiiiiiii — sin flags
@@ -491,12 +496,11 @@ function translateThumb(half, addr, nextHalf) {
       s += ` R[13]=_ns; }`;
       return s;
     }
-    // POP (LDMIA): asc; PC (bit8) al final: en ARMv4T la carga de PC copia
-    // bit0 al flag T (así un POP devuelve a código ARM llamada con LR par).
+    // POP (LDMIA): en ARMv4T conserva Thumb; solo alinea PC.
     let s = `{ uint32_t _sp=R[13]; int _i, _k=0;`;
     s += ` for (_i=0; _i<8; _i++) if (${list} & (1<<_i)) { R[_i]=gba_rw((_sp + 4*_k) & ~3u); _k++; }`;
-    if (pcr) s += ` { uint32_t _pv=gba_rw((_sp + ${4 * (listBitsCount(list))}) & ~3u); CPSR = (CPSR & ~CPSR_T) | ((_pv & 1u) ? CPSR_T : 0u); R[15] = _pv & ~1u; }`;
-    s += ` R[13] = (_sp + ${4 * n}) & ~3u; }`;
+    if (pcr) s += ` { uint32_t _pv=gba_rw((_sp + ${4 * (listBitsCount(list))}) & ~3u); R[15] = _pv & ~1u; }`;
+    s += ` R[13] = _sp + ${4 * n}; }`;
     if (pcr) s += ` goto gba_dispatch;`;
     return s;
   }
@@ -505,11 +509,16 @@ function translateThumb(half, addr, nextHalf) {
   if ((h & 0xF000) === 0xC000) {
     const L = (h >> 11) & 1, rb = (h >> 8) & 7, list = h & 0xff;
     const n = listBitsCount(list);
+    if(!n){
+      if(L) return `R[15] = gba_rw(R[${rb}] & ~3u) & ~1u; R[${rb}] += 64u; goto gba_dispatch;`;
+      return `gba_ww(R[${rb}] & ~3u, ${tpc(addr)+2}u); R[${rb}] += 64u;`;
+    }
     let s = `{ uint32_t _b=R[${rb}]; int _i, _k=0;`;
     s += ` for (_i=0; _i<8; _i++) if (${list} & (1<<_i)) {`;
-    s += L ? ` R[_i]=gba_rw((_b + 4*_k) & ~3u);` : ` gba_ww((_b + 4*_k) & ~3u, R[_i]);`;
+    s += L ? ` R[_i]=gba_rw((_b + 4*_k) & ~3u);` : ` gba_ww((_b + 4*_k) & ~3u, (_i==${rb} && _k!=0 ? _b+${4*n} : R[_i]));`;
     s += ` _k++; }`;
-    s += ` R[${rb}] = (_b + ${4 * n}) & ~3u; }`;
+    if(!L || !(list & (1<<rb))) s += ` R[${rb}] = _b + ${4 * n};`;
+    s += " }";
     return s;
   }
 
@@ -533,6 +542,11 @@ function translateThumb(half, addr, nextHalf) {
   }
 
   // THUMB.19 BL (32 bits): 11110 immH + 11111 immL. LR = $+4|1; PC = $+4 + off.
+  // ARMv4T BL suffix can be entered independently: the first half is not
+  // required to be adjacent or even executed (e.g. a generated LR trampoline).
+  if ((h & 0xF800) === 0xF800) {
+    return `{ uint32_t _dest=R[14] + ${(h&0x7ff)*2}u; R[14]=${(addr+2)|1}u; R[15]=_dest & ~1u; goto gba_dispatch; }`;
+  }
   if ((h & 0xF800) === 0xF000) {
     if (nextHalf === undefined || nextHalf === null) return null;
     nextHalf &= 0xffff;

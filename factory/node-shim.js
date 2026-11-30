@@ -1,0 +1,55 @@
+/* Standard inputs for the bundled, trusted recompiler. Never evaluate ROM data. */
+(function (bridge, blockLimit) {
+  if(!Array.prototype.at) Array.prototype.at=function(n){return this[n<0?this.length+n:n];};
+  const path={join:function(){return Array.prototype.join.call(arguments,"/");},
+    basename:function(x){return x.substring(x.lastIndexOf("/")+1);}};
+  const rom={length:Number(bridge.size()),
+    readUInt32LE:function(i){return Number(bridge.word(i));},
+    readInt32LE:function(i){return Number(bridge.word(i))|0;},
+    readUInt16LE:function(i){return Number(bridge.half(i));},
+    matchHalfwords:function(mask,value,start,end){return JSON.parse(String(bridge.matchHalfwords(mask,value,start,end)));},
+    readUInt8:function(i){return Number(bridge.octet(i));},
+    writePcmWav:function(name,start,count,rate){bridge.writePcmWav(name,start,count,rate);},
+    indexOf:function(s){return Number(bridge.indexOfAscii(s));},
+    gbaPointerWords:function(){return JSON.parse(String(bridge.pointerWords()));},
+    slice:function(a,b){return {toString:function(){return String(bridge.ascii(a,b));}};}};
+  const fs={
+    readFileSync:function(p,enc){
+      if(p==="rom.gba")return rom;
+      return String(bridge.read(path.basename(p)));
+    },
+    mkdirSync:function(){},
+    readdirSync:function(){return [];},
+    writeFileSync:function(p,text){bridge.write(path.basename(p),String(text));}
+  };
+  const crypto={createHash:function(algo){
+    return {update:function(){return this;},digest:function(){return String(bridge.sha256());}};
+  }};
+  const process={argv:["node","recompiler.js","rom.gba",String(blockLimit),"--java-dir","generated","--profile","profile.json"],
+    exit:function(n){if(n===0)throw "__GBA_COMPLETE__"; throw Error("Compilador código "+n);}};
+  if(bridge.detached())process.argv.push("--no-cartridge");
+  if(bridge.snekAssets())process.argv.push("--pcm-observations","snek-pcm.txt","--video-observations","snek-video.txt");
+  const console={error:function(m){bridge.log(String(m));}};
+  const cache={};
+  // Rhino's const parser is file-wide for adjacent legacy scopes; these
+  // trusted sources never modify their const bindings. Let preserves scope.
+  function portable(source){return String(source).replace(/^#![^\n]*\n/,"").replace(/\bconst\b/g,"let");}
+  function require(n) {
+    if(n==="fs"||n==="node:fs")return fs;
+    if(n==="path"||n==="node:path")return path;
+    if(n==="crypto"||n==="node:crypto")return crypto;
+    if(["./arm.js","./java_backend","./pcm-lowering","./find-pcm-loaders","./video-lowering","./halfword-candidates","./irq-table-lowering"].indexOf(n)>=0){
+      const file=n==="./arm.js"?"arm.js":n.substring(2)+".js";
+      if(!cache[file]){
+        const child={exports:{}};
+        new Function("require","module","exports","process","console","__dirname",portable(bridge.read(file)))(require,child,child.exports,process,console,"tools");
+        cache[file]=child.exports;
+      }
+      return cache[file];
+    }
+    throw Error("Módulo no incluido: "+n);
+  }
+  try {
+    new Function("require","module","process","console","__dirname",portable(bridge.read("recompiler.js")))(require,{exports:{}},process,console,"tools");
+  }catch(e){if(e!=="__GBA_COMPLETE__")throw e;}
+})(bridge, blockLimit);

@@ -167,8 +167,8 @@ function genLDRSTRReg(){
   return { instr: instr >>> 0, rn, rm, type, amt };
 }
 
-// Media palabra / byte con signo: LDRH/STRH/LDRSB/LDRSH. bit22=I (inmediato 0 /
-// registro 1). SH=bits6-5: 01=H, 10=SB, 11=SH. Solo SH=1 admite STR (L=0).
+// Media palabra / byte con signo: LDRH/STRH/LDRSB/LDRSH. bit22=I (inmediato 1 /
+// registro 0). SH=bits6-5: 01=H, 10=SB, 11=SH. Solo SH=1 admite STR (L=0).
 function genHalf(){
   const cond = rnd() % 15;
   const SH = 1 + (rnd() % 3);               // 1,2,3 (nunca 0)
@@ -184,7 +184,7 @@ function genHalf(){
   instr |= (P << 24) | (U << 23) | (I << 22) | (W << 21) | (L << 20);
   instr |= (rn << 16) | (rd << 12);
   instr |= (1 << 7) | (SH << 5) | (1 << 4);  // bits 7 y 4 fijos a 1
-  if (I){
+  if (!I){
     instr |= (rnd() % 16);                   // Rm (bits3-0); offset sin desplazar
     return { instr: instr >>> 0, rn, rm: instr & 0xF, regoff: true };
   } else {

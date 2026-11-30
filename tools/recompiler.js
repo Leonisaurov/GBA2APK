@@ -31,6 +31,157 @@ const { disasmARM, translateARM, disasmThumb, translateThumb } = require("./arm.
 const romPath = process.argv[2] || "../../roms/rom.gba";
 const maxBlocks = parseInt(process.argv[3] || "20000", 10);
 const rom = fs.readFileSync(romPath);
+const javaPos = process.argv.indexOf("--java-dir");
+const javaDir = javaPos < 0 ? null : process.argv[javaPos + 1];
+const noCartridge = process.argv.includes("--no-cartridge");
+if (javaPos >= 0 && !javaDir) throw new Error("Falta el directorio de --java-dir");
+
+const profileArg = process.argv.indexOf("--profile");
+if (profileArg !== -1 && !process.argv[profileArg + 1]) throw new Error("Falta el archivo de --profile");
+const profile = profileArg === -1 ? null :
+  JSON.parse(fs.readFileSync(process.argv[profileArg + 1], "utf8"));
+if (profile !== null && (!profile || typeof profile !== "object" ||
+    !Array.isArray(profile.seeds) || !Array.isArray(profile.relocations))) {
+  throw new Error("El perfil requiere los arrays seeds y relocations");
+}
+const detachedCodeArg=process.argv.indexOf("--startup-code-trace");
+if(detachedCodeArg!==-1&&(!noCartridge||!process.argv[detachedCodeArg+1]))
+  throw new Error("--startup-code-trace requiere traza y modo sin cartucho");
+if(noCartridge && (!javaDir || !profile))
+  throw new Error("--no-cartridge requiere salida Java y un perfil explícito");
+const armNopSites=new Map();
+if(profile&&profile.armNopSites!==undefined){
+  if(!javaDir||!Array.isArray(profile.armNopSites)||profile.armNopSites.length>32)
+    throw new Error("armNopSites requiere salida Java y hasta 32 sitios comprobados");
+  for (const site of profile.armNopSites) {
+    const from=Number(site.rom), to=Number(site.iwram), p=from-0x08000000;
+    const valid=profile.relocations.some(r=>!r.thumb&&to===from+Number(r.iwram)-Number(r.rom)&&
+      from>=Number(r.rom)&&from+8<=Number(r.rom)+Number(r.len));
+    if(!Number.isInteger(from)||!Number.isInteger(to)||p<0xc0||p+8>rom.length||
+        ((from|to)&3)||to<0x03000000||to>=0x03007ffc||!valid||armNopSites.has(to)||
+        ((rom.readUInt32LE(p)&0xff000000)>>>0)!==0xea000000)
+      throw new Error("Variante ARM B/NOP fuera de la reubicación comprobada");
+    armNopSites.set(to,{from,opcode:rom.readUInt32LE(p)});
+  }
+}
+const pcmArg=process.argv.indexOf("--pcm-observations");
+if(pcmArg!==-1&&(!noCartridge||!process.argv[pcmArg+1]))
+  throw new Error("--pcm-observations requiere un archivo de traza y modo sin cartucho");
+const pcm=pcmArg===-1?null:require("./pcm-lowering").prepare(rom,fs.readFileSync(process.argv[pcmArg+1],"utf8"));
+const videoArg=process.argv.indexOf("--video-observations");
+if(videoArg!==-1&&(!noCartridge||!process.argv[videoArg+1]))
+  throw new Error("--video-observations requiere un archivo de traza y modo sin cartucho");
+const video=videoArg===-1?null:require("./video-lowering").prepare(rom,fs.readFileSync(process.argv[videoArg+1],"utf8"));
+const paletteCopyArg=process.argv.indexOf("--copy16-palette-trace");
+if(paletteCopyArg!==-1&&(!noCartridge||!process.argv[paletteCopyArg+1]))
+  throw new Error("--copy16-palette-trace requiere traza y modo sin cartucho");
+const paletteCopy=paletteCopyArg===-1?null:require("./palette-copy-lowering").prepare(rom,
+  JSON.parse(fs.readFileSync(process.argv[paletteCopyArg+1],"utf8")));
+const tileCopyArg=process.argv.indexOf("--copy32-video-trace");
+if(tileCopyArg!==-1&&(!noCartridge||!process.argv[tileCopyArg+1]))
+  throw new Error("--copy32-video-trace requiere traza y modo sin cartucho");
+const tileCopy=tileCopyArg===-1?null:require("./tile-copy-lowering").prepare(rom,profile,
+  JSON.parse(fs.readFileSync(process.argv[tileCopyArg+1],"utf8")));
+const startupFlag=process.argv.includes("--startup-data")||detachedCodeArg!==-1;
+if(startupFlag&&!noCartridge)throw new Error("--startup-data requiere modo sin cartucho");
+const startup=startupFlag?require("./startup-data-lowering").prepare(rom,
+  detachedCodeArg===-1?null:JSON.parse(fs.readFileSync(process.argv[detachedCodeArg+1],"utf8")),profile):null;
+const irqBoot=noCartridge&&process.argv.includes("--irq-bootstrap")?require("./irq-bootstrap-lowering").prepare(rom,profile):null;
+const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
+const mixerFields=startup&&startup.mixed?require("./mixer-table-lowering")(rom):null;
+const screenMap=startup&&startup.mixed?require("./screen-map-lowering").prepare(rom):null;
+const uiTextArg=process.argv.indexOf("--ui-text-trace");
+if(uiTextArg!==-1&&(!noCartridge||!process.argv[uiTextArg+1]))
+  throw new Error("--ui-text-trace requiere traza y modo sin cartucho");
+const uiText=uiTextArg===-1?null:require("./ui-text-lowering").prepare(rom,
+  JSON.parse(fs.readFileSync(process.argv[uiTextArg+1],"utf8")));
+let translatedLiterals=0;
+let translatedPalettes=0;
+// Solo se materializan colores RGB cuando CpuSet lee una fuente y un
+// destino demostrables en el mismo bloque. No se expone un lector por
+// dirección de cartucho ni se empaquetan bytes arbitrarios.
+function lowerPaletteTransfer(off, thumb, n) {
+  if(n<3)return null;
+  const values=[];
+  const step=thumb?2:4, base=0x08000000;
+  for(let i=0;i<3;i++){
+    const p=off-(3-i)*step, a=base+p;
+    if(p<0)return null;
+    let source,rd;
+    if(thumb){
+      const ins=rom.readUInt16LE(p);
+      if((ins&0xf800)!==0x4800)return null;
+      rd=(ins>>>8)&7; source=((a+4)&~3)+(ins&255)*4;
+    }else{
+      const ins=rom.readUInt32LE(p)>>>0;
+      if(((ins&0xff7f0000)>>>0)!==0xe51f0000)return null;
+      rd=(ins>>>12)&15; source=a+8+((ins&0x800000)?1:-1)*(ins&4095);
+    }
+    if(rd>2||values[rd]!==undefined||(source&3)||source<base||source-base+4>rom.length)return null;
+    values[rd]=rom.readUInt32LE(source-base)>>>0;
+  }
+  const [source,dest,flags]=values, words=!!(flags&0x04000000);
+  const len=(flags&0x1fffff)*(words?4:2);
+  const alignment=words?4:2;
+  if((flags&0xfbe00000)!==0||(source&(alignment-1))||(dest&(alignment-1))||
+    !len||dest<0x05000000||dest+len>0x05000400||source<base||source-base+len>rom.length)return null;
+  const colors=[];
+  for(let j=0;j<len;j+=2){
+    const word=rom.readUInt16LE(source-base+j);
+    if(word&32768)return null; // No perder el bit reservado al round-trip.
+    const rgb=shift=>{const v=(word>>>shift)&31;return (v<<3)|(v>>>2);};
+    colors.push("0x"+((rgb(0)<<16)|(rgb(5)<<8)|rgb(10)).toString(16));
+  }
+  translatedPalettes++;
+  return `g.installRgbPalette(0x${(dest-0x05000000).toString(16)},new int[]{${colors.join(",")}});`;
+}
+function lowerWordLiteral(addr, rd, cond) {
+  const off = addr - 0x08000000;
+  if (off < 0 || off+4 > rom.length || (addr & 3)) return null;
+  translatedLiterals++;
+  const value=rom.readUInt32LE(off)>>>0;
+  const code = rd===15 ? `R[15] = 0x${((value&~3)>>>0).toString(16)}u; goto gba_dispatch;`
+    : `R[${rd}] = 0x${value.toString(16)}u;`;
+  return cond===14 ? code : `if (gba_cond(0x${cond.toString(16)}, CPSR)) { ${code} }`;
+}
+// Propagación de una instrucción: un LDR literal seguido de LDR/LDRH
+// admite sustituir solo el campo constante, no el resto de la tabla.
+// La guarda mantiene el comportamiento si el segundo opcode es otro entry.
+function lowerThumbLiteralField(off, ins) {
+  if (off < 2) return null;
+  const type=ins&0xf800, load=rom.readUInt16LE(off-2);
+  if ((load&0xf800)!==0x4800 || (type!==0x6800 && type!==0x8800))return null;
+  const rd=ins&7, rn=(ins>>>3)&7, size=type===0x6800?4:2;
+  if(rn!==((load>>>8)&7))return null;
+  const literal=((off+2)&~3)+(load&255)*4;
+  if(literal+4>rom.length)return null;
+  const ptr=rom.readUInt32LE(literal), delta=((ins>>>6)&31)*size, pos=ptr-0x08000000+delta;
+  if(pos<0||pos+size>rom.length||(pos&(size-1)))return null;
+  const value=size===4?rom.readUInt32LE(pos):rom.readUInt16LE(pos);
+  translatedLiterals++;
+  return `if (R[${rn}] == 0x${ptr.toString(16)}u) { R[${rd}] = 0x${value.toString(16)}u; } else { R[${rd}] = gba_${size===4?"rw":"ldrh"}(R[${rn}]+${delta}); }`;
+}
+// Tabla pequeña de divisores: el índice viene del guardado y debe
+// validarse; no se materializan los bytes vecinos ni un índice inválido.
+function lowerThumbDivisorField(off, ins){
+  if(off<6||(ins&0xfe00)!==0x5c00)return null;
+  const load=rom.readUInt16LE(off-2), rn=(ins>>>3)&7, idx=(ins>>>6)&7, rd=ins&7;
+  if((load&0xff00)!==(0x4800|(rn<<8))||rn===idx)return null;
+  const previous=rom.readUInt16LE(off-4), source=rom.readUInt16LE(off-6);
+  if((previous&0xffc7)!==(0x7880|idx)||(source&0xf800)!==0x4800
+      ||((previous>>>3)&7)!==((source>>>8)&7))return null;
+  const prior=((off-2)&~3)+(source&255)*4;
+  const literal=((off+2)&~3)+(load&255)*4;
+  if(prior+4>rom.length||literal+4>rom.length||rom.readUInt32LE(prior)!==0x0e000000)return null;
+  const ptr=rom.readUInt32LE(literal), pos=ptr-0x08000000;
+  if(pos<0xc0||pos+4>rom.length)return null;
+  const values=[0,1,2,3].map(i=>rom.readUInt8(pos+i));
+  if(new Set(values).size!==4||values.some(v=>v===0||v>32||(v&(v-1))!==0))return null;
+  const choices=values.map((v,i)=>`R[${idx}]==${i} ? ${v} : `).join("");
+  translatedLiterals++;
+  return `R[${rd}] = R[${rn}]==0x${ptr.toString(16)}u ? (${choices}g.rb(R[${rn}]+R[${idx}])) : g.rb(R[${rn}]+R[${idx}]);`;
+}
+
 
 /* Sello de la generación. Medido: en la pasada caliente (215 MB de .o ya
  * cacheados) RE-GENERAR el C cuesta 21,7 s de los 29,3 s totales. Si el ROM y el
@@ -58,13 +209,20 @@ try { seedKey = fs.readFileSync(path.join(__dirname, "exec_seeds.json"), "utf8")
 /* El propio generador entra en la clave: el sello anterior solo miraba ROM+tope,
  * así que editar la LÓGICA de emisión (p.ej. tope de clones, formato del master)
  * no invalidaba nada y el smoke releía unidades viejas creyendo que estaba al día. */
+if (profile !== null) {
+  const safeRelocs=noCartridge&&detachedCodeArg===-1?(irqBoot?irqBoot.relocs:[]):profile.relocations;
+  if(noCartridge&&profile.relocations.length&&!safeRelocs.length)
+    console.error("[sin-cartucho] Se probará el arranque sin las reubicaciones que aún requieren ROM");
+  relocKey = JSON.stringify(safeRelocs);
+  seedKey = JSON.stringify(profile.seeds);
+}
 const genKey = ["recompiler.js", "arm.js"].map(f => fs.readFileSync(path.join(__dirname, f))).map(b => crypto.createHash("sha1").update(b).digest("hex")).join("|");
 const romKey = crypto.createHash("sha1").update(rom).update(`|${maxBlocks}`).update(`|${relocKey}`).update(`|${seedKey}`).update(`|${genKey}`).digest("hex");
 try {
   const st = JSON.parse(fs.readFileSync(stampFile, "utf8"));
-  if (st.key === romKey) {
+  if (!javaDir && st.key === romKey) {
     const tienen = fs.readdirSync(unitsDirEarly).filter(f => f.endsWith(".c")).sort();
-    const esperados = [...st.files].sort();
+    const esperados = Array.from(st.files).sort();
     if (tienen.length === esperados.length && tienen.every((f, i) => f === esperados[i])) {
       console.error(`[recomp] ROM: ${romPath} (${rom.length} bytes)`);
       console.error(`[recomp] Unidades al día — omito la generación (${st.files.length} ficheros)`);
@@ -116,9 +274,10 @@ function armFlow(instr, addr) {
   // BX Rm (AL: siempre salta — destino indirecto)
   if ((instr & 0x0ffffff0) === 0x012fff10 && AL) return { term: "dyn", succ: [] };
   // LDR con Rd=15 (AL): salto indirecto
-  if ((instr & 0x0c000000) === 0x04000000 && ((instr >> 12) & 0xf) === 15 && AL) return { term: "dyn", succ: [] };
+  if ((instr & 0x0c100000) === 0x04100000 && ((instr >> 12) & 0xf) === 15 && AL) return { term: "dyn", succ: [] };
   // LDM AL con PC en lista: salto indirecto
-  if ((instr & 0x0e000000) === 0x08000000 && ((instr >> 20) & 1) && (instr & (1 << 15)) && AL) return { term: "dyn", succ: [] };
+  if ((instr & 0x0e000000) === 0x08000000 && ((instr >> 20) & 1) &&
+      ((instr & (1 << 15)) || (javaDir && !(instr & 0xffff))) && AL) return { term: "dyn", succ: [] };
   // Data proc AL con Rd=15 (no test): escribe PC → salto indirecto
   if ((instr & 0x0c000000) === 0x00000000 && ((instr >> 12) & 0xf) === 15) {
     const op = (instr >> 21) & 0xf;
@@ -127,8 +286,22 @@ function armFlow(instr, addr) {
   return { term: null, succ: [] };
 }
 
+// Recognize adjacent ADR; BX with no intervening instructions or conditions.
+// The PC-derived address is a code target even when not stored in a literal pool.
+function armAdrTarget(instr, address, register) {
+  const family = instr & 0xFFF00000;
+  const add = family === (0xE2800000 | 0);
+  if (!add && family !== (0xE2400000 | 0)) return null;
+  if (((instr >>> 16) & 15) !== 15 || ((instr >>> 12) & 15) !== register) return null;
+  const imm = instr & 255;
+  const rotate = ((instr >>> 8) & 15) * 2;
+  const value = ((imm >>> rotate) | (imm << ((32-rotate) & 31))) >>> 0;
+  return (address + 8 + (add ? value : -value)) >>> 0;
+}
+
 function thumbFlow(half, next) {
   const h = half;
+  if ((h & 0xF800) === 0xF800) return { term:"dyn", link:true };
   if ((h & 0xF800) === 0xF000) {                      // BL (par)
     if (next != null && (next & 0xF800) === 0xF800) {
       return { term: "uncond", pair: true, target: (t) => {
@@ -149,6 +322,10 @@ function thumbFlow(half, next) {
   }
   if ((h & 0xFC00) === 0x4400 && ((h >> 8) & 3) === 3 && ((h >> 7) & 1) === 0)
     return { term: "dyn" };                            // BX (AL siempre)
+  if ((h & 0xFC00) === 0x4400 &&
+      [0,2].includes((h >>> 8) & 3) && ((h & 7) | ((h >>> 4) & 8)) === 15)
+    return { term: "dyn" };                            // ADD/MOV pc (high register)
+  if ((h & 0xF8FF) === 0xC800) return { term: "dyn" }; // LDM lista vacía carga PC
   if ((h & 0xF600) === 0xB400 && ((h >> 11) & 1) === 1 && ((h >> 8) & 1) === 1)
     return { term: "dyn" };                            // POP {pc}
   return { term: null };
@@ -178,6 +355,10 @@ function buildBlockTop(addr, thumb, queue) {
   if (visited.has(key) || discarded.has(key)) return;
   visited.add(key);
   const lines = [];
+  if(uiText&&uiText.used.has(key))
+    lines.push(`NativeText.begin(g,0x${key.toString(16)}u,R[${uiText.used.get(key)}],R[14]);`);
+  if(paletteCopy&&paletteCopy.entries.has(key))
+    lines.push(`NativePalette.begin(g,0x${key.toString(16)}u,R[0],R[1],R[2],R[14]);`);
   let a = addr >>> 0;
   /* Paridad: la PC de una instrucción Thumb es PAR — el bit 0 de la clave es solo
    * el estado T. Pasar `addr|1` al traductor descoloca medio word todos los BL de 32
@@ -185,7 +366,13 @@ function buildBlockTop(addr, thumb, queue) {
    * destino una instrucción fuera de sitio: regresión medida en boot_test).
    * El SWI recibe la PC par, que es exactamente lo que el BIOS devuelve. */
   let n = 0, succs = [];
+  const seedTarget = (target) => {
+    if (target !== null && target >= ROM_BASE && inRom(target - ROM_BASE))
+      succs.push({ addr: target & (target & 1 ? ~1 : ~3), thumb: !!(target & 1) });
+  };
+  let prevAddr = -1;
   let term = false;
+  let continuation = null;
   /* `visited` se comprometía al entrar, pero hay tres caminos que ABANDONAN el
    * bloque sin emitirlo (líneas vacías, o data que choca contra el tope sin rama).
    * Al quedarse las direcciones marcadas, las cayados de esas trayectorias — p.ej.
@@ -222,7 +409,29 @@ function buildBlockTop(addr, thumb, queue) {
       let next = null;
       if ((half & 0xF800) === 0xF000 && inRom(off + 2)) next = romU16(off + 2);
       const asm = disasmThumb(half, a, next);
-      const c = translateThumb(half, a, next);
+      let c = translateThumb(half, a, next);
+      if(noCartridge && (half&0xf800)===0x4800)
+        c=lowerWordLiteral(((a+4)&~3)+((half&255)*4),(half>>>8)&7,14)||c;
+      if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
+      if(noCartridge&&half===0xdf0b)c=lowerPaletteTransfer(off,true,n)||c;
+      if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
+      if(video&&video.sites.has(a))c=video.sites.get(a);
+      if(irqFields&&irqFields.has(a))c=irqFields.get(a);
+      if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
+      if(mixerFields&&mixerFields.has(a))c=mixerFields.get(a);
+      if(screenMap&&screenMap.sites.has(a))c=screenMap.sites.get(a);
+      if(paletteCopy&&(half&0xf800)===0x6800&&paletteCopy.pointers.has(key)){
+        const rn=(half>>>3)&7, rd=half&7, offset=((half>>>6)&31)*4;
+        const address=`(R[${rn}]+${offset})`;
+        let expr="";
+        for(const [src,dest] of paletteCopy.pointers.get(key))
+          expr+=`${address}==0x${src.toString(16)}u ? 0x${dest.toString(16)}u : `;
+        c=`R[${rd}] = ${expr}g.rw(${address});`;
+      }
+      if(startup&&startup.copySites.has(a))
+        c='R[0] = NativeStartup.initialWord(g,R[1],R[2]); R[1] += 4;';
+      if(startup&&startup.storeSites.has(a))
+        c='g.writeStartupWord(R[2],R[0]); R[2] += 4;';
       if (c === null) { lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
@@ -231,17 +440,115 @@ function buildBlockTop(addr, thumb, queue) {
         const t = fl.target(a) >>> 0;
         if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: true });   // BL/B inmediatos Thumb conservan estado
       }
+      // Thumb indirect BL from a literal via LR (compiler/linker trampolines).
+      if (fl.link && n>=2 && prevAddr===a-2) {
+        const move=romU16(off-2), load=romU16(off-4);
+        const rm=(move>>>3)&15;
+        if ((move&0xFF87)===0x4686 && (load&0xF800)===0x4800 && rm===((load>>>8)&7)) {
+          const literal=((a&~3)+(load&255)*4)>>>0;
+          if (literal>=ROM_BASE && literal-ROM_BASE+4<=rom.length) {
+            const target=(romU32(literal-ROM_BASE)+(half&0x7ff)*2)|1;
+            seedTarget(target>>>0);
+          }
+        }
+      }
+      const isBx = (half & 0xFF87) === 0x4700;
+      if(isBx&&((half>>>3)&15)===15)seedTarget(((a+4)&~3)>>>0);
+      const isMovPc = (half & 0xFF87) === 0x4687;
+      // Common agbcc switch: LSL r0,#2; LDR r1,table; ADD r0,r0,r1;
+      // LDR r0,[r0]; MOV pc,r0. Table entries are even but remain Thumb.
+      if (half === 0x4687 && n>=4 && prevAddr===a-2 &&
+          romU16(off-2)===0x6800 && romU16(off-4)===0x1840 && (romU16(off-8)&0xffc7)===0x0080) {
+        const load=romU16(off-6);
+        if ((load&0xff00)===0x4900) {
+          const literal=((a-2)&~3)+(load&255)*4;
+          if(literal>=ROM_BASE&&literal-ROM_BASE+4<=rom.length){
+            const table=romU32(literal-ROM_BASE);
+            const targets=[];
+            if((table&3)===0&&table>=ROM_BASE&&table-ROM_BASE+4<=rom.length&&Math.abs(table-a)<1024) {
+              for(let q=table-ROM_BASE;q+4<=rom.length&&q<table-ROM_BASE+256;q+=4){
+                const target=romU32(q);
+                if(target<ROM_BASE||target-ROM_BASE+2>rom.length||Math.abs(target-a)>65536||(target&1))break;
+                targets.push(target|1);
+              }
+            }
+            if(targets.length>=2)for(const target of targets)seedTarget(target>>>0);
+          }
+        }
+      }
+
+      if ((half & 0xFF87) === 0x4487 && prevAddr === a - 2) {
+        const previous = romU16(off-2), rm = (half >>> 3) & 15;
+        if ((previous & 0xF800) === 0x2000 && ((previous >>> 8)&7) === rm)
+          seedTarget((a+4+(previous&255))|1);
+      }
+      if ((isBx || isMovPc) && prevAddr === a - 2) {
+        const rm = (half >>> 3) & 15;
+        let last = romU16(off - 2), adr = prevAddr, delta = 0;
+        // Common Thumb address construction: ADR Rx, label; ADD/SUB Rx, #imm.
+        if (n >= 2 && (last & 0xF000) === 0x3000 && ((last >>> 8) & 7) === rm) {
+          delta = (last & 255) * ((last & 0x0800) ? -1 : 1);
+          last = romU16(off - 4);
+          adr -= 2;
+        }
+        if ((last & 0xF800) === 0xA000 && ((last >>> 8) & 7) === rm) {
+          const target = ((((adr + 4) & ~3) + (last & 255) * 4) + delta) >>> 0;
+          seedTarget(isMovPc ? (target | 1) >>> 0 : target);
+        }
+      }
+      prevAddr = a;
       const adv = fl.pair ? 4 : 2;
       a = (a + adv) >>> 0;
       // BL: el punto de retorno es el LR que pone la traducción (target|1 para
       // BL a ARM, addr+4 para BL a Thumb), no necesariamente addr+4.
-      if (fl.pair && fl.term === "uncond") succs.push({ addr: a, thumb: true });
+      if ((fl.pair && fl.term === "uncond") || fl.link) succs.push({ addr: a, thumb: true });
+      if (javaDir && (half & 0xFF00) === 0xDF00) {
+        continuation={addr:a,returns:false};
+        lines.push(`  R[15] = 0x${a.toString(16)}u;`);
+        succs.push({ addr: a, thumb: true }); term = true; break;
+      }
       if (fl.term) { term = true; break; }
     } else {
       if (off + 4 > rom.length) break;
       const instr = romU32(off) >>> 0;
       const asm = disasmARM(instr, a);
-      const c = translateARM(instr, a);
+      let c = translateARM(instr, a);
+      if(noCartridge&&instr===0xef0b0000)c=lowerPaletteTransfer(off,false,n)||c;
+      // LDR Rd,[PC,+/-imm12] sin write-back. ARMv4T conserva estado
+      // ARM al cargar PC; una lectura estática también descubre ese destino.
+      if(noCartridge && (instr&0x0f7f0000)===0x051f0000 && (instr>>>28)!==15){
+        const address=a+8+((instr&0x800000)?1:-1)*(instr&4095),rd=(instr>>>12)&15;
+        const lowered=lowerWordLiteral(address,rd,instr>>>28);
+        if(lowered){
+          c=lowered;
+          if(rd===15){
+            const target=(romU32(address-ROM_BASE)&~3)>>>0;
+            if(target>=ROM_BASE&&inRom(target-ROM_BASE))succs.push({addr:target,thumb:false});
+          }
+        }
+      }
+      if (javaDir && (instr & 0x0e000000) === 0x08000000) {
+        const cc=instr>>>28, mask=instr&65535, load=(instr>>>20)&1;
+        const control=(instr>>>20)&31, rn=(instr>>>16)&15;
+        c=`if (gba_cond(0x${cc.toString(16)}, CPSR)) { gba_jblock(${control}, ${rn}, ${mask}); ${load&&((mask&0x8000)||!mask)?"return;":""} }`;
+      }
+      // LDR Rn,[PC,#imm] seguido de LDMIA Rn!,{PC} en el mismo bloque:
+      // dos lecturas estáticas de una tabla; incorpora solo el destino.
+      if(noCartridge && ((instr&0xfff0ffff)>>>0)===0xe8b08000 && prevAddr===a-4){
+        const previous=romU32(off-4),rn=(instr>>>16)&15;
+        if(rn!==15 && ((previous&0xff7f0000)>>>0)===0xe51f0000 && ((previous>>>12)&15)===rn){
+          const first=a+4+((previous&0x800000)?1:-1)*(previous&4095)-ROM_BASE;
+          if(first>=0&&first+4<=rom.length&&!(first&3)){
+            const second=romU32(first)-ROM_BASE;
+            if(second>=0&&second+4<=rom.length&&!(second&3)){
+              const target=(romU32(second)&~3)>>>0;
+              c=`R[${rn}] = 0x${(ROM_BASE+second+4).toString(16)}u; R[15] = 0x${target.toString(16)}u; goto gba_dispatch;`;
+              translatedLiterals++;
+              if(target>=ROM_BASE&&inRom(target-ROM_BASE))succs.push({addr:target,thumb:false});
+            }
+          }
+        }
+      }
       if (c === null) { lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
@@ -267,7 +574,21 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
+      if (fl.term === "dyn" && prevAddr === a - 4) {
+        const bx=(instr & 0xFFFFFFF0)===(0xE12FFF10 | 0);
+        const movPc=(instr & 0xFFFFFFF0)===(0xE1A0F000 | 0);
+        if(bx||movPc){
+          const target=armAdrTarget(romU32(off-4),prevAddr,instr&15);
+          seedTarget(target===null||bx?target:target&~3);
+        }
+      }
+      prevAddr = a;
       a = (a + 4) >>> 0;
+      if (javaDir && (instr & 0x0F000000) === 0x0F000000) {
+        continuation={addr:a,returns:false};
+        lines.push(`  R[15] = 0x${a.toString(16)}u;`);
+        succs.push({ addr: a, thumb: false }); term = true; break;
+      }
       /* Terminador dinámico ARM: sembrar la caída SOLO para `BX Rm` cuando el
        * bloque construyó el enlace que el callee devolverá aquí (linkRegs toca
        * R14 o el propio Rm). `BX LR` final de función NO siembra: su caída suele
@@ -296,11 +617,12 @@ function buildBlockTop(addr, thumb, queue) {
   if (lines.length === 0 || ninstrReal === 0) { discarded.add(key); return; }  // (dato) puro: la clave NO debe existir (UNDEF honesto, no bucle)
   if (!term && n >= MAX_INSTR_PER_BLOCK) { discarded.add(key); return; }
   if (!term && inRom((a >>> 0) - ROM_BASE)) {
+    continuation={addr:a,returns:true};
     lines.push(`  R[15] = 0x${(a >>> 0).toString(16)}u;`);
     lines.push(`  return;`);
     succs.push({ addr: a >>> 0, thumb });
   }
-  blocks.push({ key, lines, ninstr: Math.max(n, 1), succs });
+  blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
     branchTargets.add(k);
@@ -309,15 +631,28 @@ function buildBlockTop(addr, thumb, queue) {
 }
 
 // Fase A: alcanzables estáticos desde el entry.
-// BFS con sucesores insertados justo detrás del nodo actual: se agota primero
+// Recorrido con sucesores insertados justo detrás del nodo actual: se agota primero
 // el grafo de llamadas cercano al entry y luego las semillas de punteros, en
 // orden de ROM (el código de arranque está al principio).
-function drain(queue) {
-  for (let head = 0; head < queue.length && blocks.length < maxBlocks; ) {
-    const s = queue[head++];
+function drain(queue, stop) {
+  if (stop === undefined) stop = maxBlocks;
+  const stack=queue.slice().reverse();
+  while (stack.length && blocks.length < stop) {
+    const s = stack.pop();
     const local = [];
     buildBlockTop(s.addr, s.thumb, local);
-    if (local.length) queue.splice(head, 0, ...local);
+    for(let i=local.length-1;i>=0;i--)stack.push(local[i]);
+  }
+}
+// A mapped RAM entry must be discovered even if it has no ROM-side caller.
+if (javaDir) {
+  let entries = [];
+  try { entries = JSON.parse(relocKey); } catch (e) { /* no profile */ }
+  for (const entry of entries) {
+    const addr = parseInt(entry.rom, 16) >>> 0, thumb = !!entry.thumb;
+    if (addr < ROM_BASE || addr - ROM_BASE + (thumb ? 2 : 4) > rom.length) continue;
+    const cap = Math.min(maxBlocks, blocks.length + Math.max(4, Math.min(128, Math.floor(maxBlocks / 20))), Math.floor(maxBlocks / 2));
+    drain([{ addr: addr & (thumb ? ~1 : ~3), thumb }], cap);
   }
 }
 // Fase A2: semillas FORZADAS, leídas de tools/exec_seeds.json.
@@ -327,16 +662,27 @@ function drain(queue) {
 // que el entry, no drenadas de una en una.
 {
   let forced = [];
-  try { forced = JSON.parse(fs.readFileSync(path.join(__dirname, "exec_seeds.json"), "utf8")); }
+  try { forced = JSON.parse(seedKey); }
   catch (e) { /* sin fichero: sólo el entry */ }
   const top = [{ addr: entryTarget & ~1, thumb: false }];
-  for (const s of forced) {
+  const observed=javaDir&&profile&&Array.isArray(profile.observed)?profile.observed:[];
+  function targetOf(s) {
     const raw = (s && typeof s === "object") ? s.addr : s;
     const a = typeof raw === "number" ? raw : parseInt(raw, 16);
-    if (!(a >>> 0)) continue;
+    if (!(a >>> 0)) return null;
     const t = (s && typeof s === "object" && s.thumb !== undefined) ? !!s.thumb : (a & 1) === 1;
-    top.push({ addr: a & ~1, thumb: t });
+    return { addr: a & ~1, thumb: t };
   }
+  // Reserve every runtime-confirmed start before considering speculative seeds.
+  if (observed.length) {
+    const linked=[];
+    for (const s of observed) {
+      const sub=targetOf(s);
+      if (sub)buildBlockTop(sub.addr,sub.thumb,linked);
+    }
+    for (const sub of linked)top.push(sub);
+  }
+  for (const s of forced) { const sub=targetOf(s);if(sub)top.push(sub); }
   if (top.length > 1) console.error(`[recomp] semillas forzadas: ${top.length - 1}`);
   drain(top);
 }
@@ -344,10 +690,12 @@ function drain(queue) {
 // Fase B: sembrado conservador — todo word del ROM que parezca puntero a
 // código (impar=Thumb alineado a 2, par=ARM alineado a 4). Las entradas de
 // dato que resulten no forman bloque (el traductor aborta en "(dato)").
-{
-  const seeds = [];
-  for (let off = 0; off + 4 <= rom.length; off += 4) {
-    const w = rom.readUInt32LE(off);
+if (blocks.length < maxBlocks) {
+  const seeds = [], callbacks=[];
+  const codeRange=javaDir&&profile&&profile.thumbCodeRange;
+  const low=codeRange?Number(codeRange[0]):0,high=codeRange?Number(codeRange[1]):0;
+  const prioritized=new Set();
+  function addPointer(w) {
     if (w >= ROM_BASE && w < ROM_BASE + rom.length) {
       /* Solo palabras alineadas: leer punteros con acceso desalineado convierte
        * los segundos halfwords de un BL Thumb en pseudo-punteros. Medido en
@@ -357,11 +705,40 @@ function drain(queue) {
        * bucle infinito sin ejecutar nada (pantalla negra con UNDEF=0). */
       if (w & 1) {
         const t = (w & ~1) >>> 0;
-        if (((t - ROM_BASE) & 1) === 0) seeds.push({ addr: t, thumb: true });
+        const off=t-ROM_BASE;
+        if (t>=low&&t<high&&off+2<=rom.length) {
+          const op=rom.readUInt16LE(off);
+          if ((op&0xff00)===0xb500||op===0x4770) {
+            if (!prioritized.has(w)) {
+              prioritized.add(w);
+              callbacks.push({addr:t,thumb:true});
+            }
+            return;
+          }
+        }
+        seeds.push({ addr: t, thumb: true });
       } else if (((w - ROM_BASE) & 3) === 0) seeds.push({ addr: w >>> 0, thumb: false });
     }
   }
-  console.error(`[recomp] semillas de punteros: ${seeds.length}`);
+  if (typeof rom.gbaPointerWords === "function") {
+    for (const w of rom.gbaPointerWords()) addPointer(w);
+  } else {
+    for (let off = 0; off + 4 <= rom.length; off += 4) addPointer(rom.readUInt32LE(off));
+  }
+  if (callbacks.length) {
+    console.error(`[recomp] comienzos Thumb probables: ${callbacks.length}; bloques previos: ${blocks.length}`);
+    const todo=[];
+    // Reserve an entry for each likely callback before spending the rest on
+    // any one call graph. The explicit profile retains first priority.
+    for (const s of callbacks) buildBlockTop(s.addr,true,todo);
+    // This tier has thousands of independent roots; a single deep subtree
+    // must not consume the budget before the first edges of other roots.
+    for(let i=0;i<todo.length&&blocks.length<maxBlocks;i++){
+      const sub=todo[i];
+      buildBlockTop(sub.addr,sub.thumb,todo);
+    }
+  }
+  console.error(`[recomp] semillas de punteros: ${seeds.length}; bloques previos: ${blocks.length}`);
   drain(seeds);
 }
 
@@ -387,7 +764,7 @@ function drain(queue) {
 {
   const mapFile = path.join(__dirname, "iwram_relocs.json");
   let relocs = [];
-  try { relocs = JSON.parse(fs.readFileSync(mapFile, "utf8")); }
+  try { relocs = JSON.parse(relocKey); }
   catch (e) { console.error(`[recomp] sin relocaciones IWRAM (${mapFile} ausente o ilegible)`); }
   /* Las direcciones se declaran como strings hex porque JSON no admite literales
    * 0x..., y escribirlas en decimal a mano ya produjo dos relocaciones apuntando
@@ -398,29 +775,49 @@ function drain(queue) {
     len: r.len === undefined ? 0x1000 : parseInt(r.len, 16),
     thumb: !!r.thumb
   }));
-  const byKey = new Map();
-  for (const b of blocks) byKey.set(b.key, b);
-  const bySrc = new Map();
-  for (const b of blocks) {
-    const addr = b.key & ~1, t = b.key & 1;
-    for (const r of relocs) {
-      if (r.thumb !== !!t) continue;
-      if (addr >= r.rom && addr < r.rom + (r.len || 0x1000)) { bySrc.set(`${t}@${addr}`, r); break; }
+  const cloneInputs = [];
+  for(const r of relocs) {
+    for(const b of blocks) {
+      const addr=b.key&~1;
+      if(r.thumb===!!(b.key&1)&&addr>=r.rom&&addr<r.rom+(r.len||0x1000))cloneInputs.push([b,r]);
     }
   }
   let added = 0, clashed = 0;
   const clones = [];
-  /* Presupuesto PROPIO para los clones: el BFS se come el tope de bloques entero
-   * (100000 en FireRed), así que reutilizar maxBlocks aquí no clonaba nada. */
   const cloneCap = Math.max(2048, Math.floor(maxBlocks * 0.2));
-  for (const [id, r] of bySrc) {
+  const relift=javaDir&&profile&&(profile.preciseRelocation===true||irqBoot&&irqBoot.relocs.length>0);
+  function liftAtRam(b,r){
+    const result=[],thumb=!!(b.key&1),delta=r.iwram-r.rom;
+    for(const line of b.lines){
+      if(line.includes("/* (dato)")){result.push(line);continue;}
+      const m=/^\s*\/\* 0x([0-9a-f]+):/.exec(line);
+      if(!m)continue;
+      const source=parseInt(m[1],16),off=source-ROM_BASE, addr=(source+delta)>>>0;
+      if(thumb){
+        const h=romU16(off), wantsPair=(h&0xf800)===0xf000, next=wantsPair?romU16(off+2):null;
+        if(source+(wantsPair?4:2)>r.rom+r.len)return null;
+        const code=translateThumb(h,addr,next);
+        if(code===null)return null;
+        result.push(line,`  ${code.replace(/goto gba_dispatch;/g,"return;")}`);
+      }else{
+        if(source+4>r.rom+r.len)return null;
+        const code=translateARM(romU32(off),addr);
+        if(code===null)return null;
+        result.push(line,`  R[15] = 0x${((addr+8)>>>0).toString(16)}u;`,
+          `  ${code.replace(/goto gba_dispatch;/g,"return;")}`);
+      }
+    }
+    if(b.continuation){
+      result.push(`  R[15] = 0x${((b.continuation.addr+delta)>>>0).toString(16)}u;`);
+      if(b.continuation.returns)result.push("  return;");
+    }
+    return result;
+  }
+  for (const pair of cloneInputs) {
     if (added >= cloneCap) break;
-    const [tStr, addrStr] = id.split("@");
-    const b = byKey.get((parseInt(addrStr, 10) & ~1) | (tStr === "1" ? 1 : 0));
-    if (!b) continue;
+    const b=pair[0],r=pair[1];
     const newKey = ((r.iwram + (b.key & ~1) - r.rom) | (b.key & 1)) >>> 0;
     if (visited.has(newKey)) { clashed++; continue; }
-    visited.add(newKey);
     /* El C emitido lleva direcciones ABSOLUTAS de ROM (R[15] = 0x8000374u por
      * instrucción ARM, y destinos de ramas). Copiar las líneas tal cual dejaba
      * los saltos internos del clon apuntando a la ROM — y a mitad de bloque, sin
@@ -428,13 +825,30 @@ function drain(queue) {
      * dentro de la región fuente. Los literales fuera de la región se leen por
      * PC absoluto, o sea ROM, que sigue accesible. */
     const delta = r.iwram - r.rom;
-    const lines = b.lines.map(L => L.replace(/0x([0-9a-f]{1,8})u\b/g, (m0, h) => {
-      const v = parseInt(h, 16) >>> 0;
+    const lines = relift?liftAtRam(b,r):b.lines.map(L => L.replace(/\b(0x[0-9a-f]{1,8}|[0-9]{1,10})u\b/g, (m0, h) => {
+      const v = Number(h) >>> 0;
       if (v & 0xF0000000) return m0;
       const t = v & ~1;
       return (t >= r.rom && t < r.rom + (r.len || 0x1000))
         ? "0x" + ((v + delta) >>> 0).toString(16) + "u" : m0;
     }));
+    if(!lines)continue;
+    visited.add(newKey);
+    const variant=armNopSites.get(newKey);
+    if(variant&&variant.from===b.key){
+      lines.unshift(`if (g.rw(0x${newKey.toString(16)}) == 0xe1a00000) { R[15] = 0x${(newKey+4).toString(16)}u; return; }`,
+        `if (g.rw(0x${newKey.toString(16)}) != 0x${variant.opcode.toString(16)}) { g.unsupported("variante ARM no traducida"); return; }`);
+    }
+    if(tileCopy&&tileCopy.entries.has(newKey))
+      lines.unshift(`NativeTiles.begin(g,0x${newKey.toString(16)}u,R[0],R[1],R[2],R[14]);`);
+    if(startup&&startup.mixed||irqBoot&&irqBoot.relocs.length){
+      let end=newKey&~1;
+      for(const line of b.lines){
+        const m=/^\s*\/\* 0x([0-9a-f]+):/.exec(line);
+        if(m)end=Math.max(end,parseInt(m[1],16)+delta+((b.key&1)?2:4));
+      }
+      lines.unshift(`g.requireStartupCode(${newKey&~1},${end-(newKey&~1)});`);
+    }
     clones.push({ from: b.key, to: newKey });
     blocks.push({ key: newKey, lines, ninstr: b.ninstr, succs: b.succs, aliasOf: b.key });
     added++;
@@ -451,6 +865,21 @@ function drain(queue) {
 //    units/master.c: estado CPU + tabla de bloques + dispatcher + arranque
 //    Así clang solo recompila las unidades afectadas por un cambio.
 // ---------------------------------------------------------------------------
+
+if (javaDir) {
+  require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge);
+  if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
+  if(video)require("./video-lowering").emit(javaDir,rom,video.records);
+  if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
+  if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
+  if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
+  if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
+  if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
+  if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
+  if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);
+  if(translatedPalettes)console.error(`[sin-cartucho] ${translatedPalettes} transferencias convertidas a colores RGB`);
+  process.exit(0);
+}
 
 const UNIT_BLOCKS = 2048;
 const unitsDir = unitsDirEarly;
@@ -480,7 +909,7 @@ for (let u = 0; u < nUnits; u++) {
   for (let i = u * UNIT_BLOCKS; i < end; i++) {
     const b = blocks[i];
     lines.push(`void gbb_${i}(void) {`);
-    lines.push(...b.lines);
+    Array.prototype.push.apply(lines, b.lines);
     lines.push(`  return;`);
     lines.push(`}`);
   }
@@ -527,6 +956,13 @@ m.push(`  }`);
 m.push(`  return 0;`);
 m.push(`}`);
 m.push(``);
+m.push(`static int gba_charge(uint32_t spent) {`);
+m.push(`  uint32_t before = gba_cycles; gba_cycles += spent;`);
+m.push(`  gba_hw_advance(spent);`);
+m.push(`  if (before < GBA_VBLANK_CYCLE && gba_cycles >= GBA_VBLANK_CYCLE) gba_hw_vblank();`);
+m.push(`  if (gba_cycles < GBA_FRAME_CYCLES) return 0;`);
+m.push(`  gba_cycles -= GBA_FRAME_CYCLES; return 1;`);
+m.push(`}`);
 m.push(`/* Ejecuta hasta quantum de ciclos/bloques; devuelve al final de frame. */`);
 m.push(`void gba_exec_quantum(void) {`);
 m.push(`  for (;;) {`);
@@ -536,7 +972,11 @@ m.push(`    /* es inicio de bloque y su clave existe por construcción. */`);
 m.push(`    if (gba_irq_due) { gba_irq_due = 0u; gba_check_irq();`);
 m.push(`      key = ((R[15] & ~1u) | ((CPSR & CPSR_T) ? 1u : 0u)); }`);
 m.push(`    const gba_block_t* b = gba_find_block(key);`);
-m.push(`    if (!b && gba_intr_dispatch_guard(key)) { gba_blocks_run++; gba_cycles += 1u; gba_hw_advance(1u); continue; }`);
+m.push(`#ifdef GBA_HOST_PROBE`);
+m.push(`    extern int gba_host_probe(uint32_t, uint32_t, uint32_t, int);`);
+m.push(`    if (gba_host_probe(key, CPSR, gba_blocks_run, b != 0)) { gba_running = 0; return; }`);
+m.push(`#endif`);
+m.push(`    if (!b && gba_intr_dispatch_guard(key)) { gba_blocks_run++; if (gba_charge(1u)) return; continue; }`);
 m.push(`    if (!b) { gba_undef_blocks++;`);
 m.push(`#ifdef GBA_TRACE`);
 m.push(`      { extern uint32_t gba_trace_prev_key; extern uint32_t gba_trace_swi_last;`);
@@ -552,10 +992,10 @@ m.push(`      gba_xring[gba_xring_i % 16u][1] = key; gba_xring_i++;`);
 m.push(`      gba_trace_prev_key = key; }`);
 m.push(`#endif`);
 m.push(`    gba_last_key = key;`);
-m.push(`    if (key == GBA_BIOS_RETURN_KEY) { gba_bios_swi_return(); gba_blocks_run++; gba_cycles += 1u; gba_hw_advance(1u); return; }`);
+m.push(`    if (key == GBA_BIOS_RETURN_KEY) { gba_bios_swi_return(); gba_blocks_run++; gba_charge(1u); return; }`);
 m.push(`    /* Retorno del IntrMain del juego al thunk BIOS (rom 0x138, GBATEK verbatim):`);
 m.push(`     * el dispatcher lo intercepta como clave centinela y hace el ldmfd+subs. */`);
-m.push(`    if (key == 0x00000138u || key == 0x00000139u) { gba_irq_exit(); gba_blocks_run++; gba_cycles += 1u; gba_hw_advance(1u); continue; }`);
+m.push(`    if (key == 0x00000138u || key == 0x00000139u) { gba_irq_exit(); gba_blocks_run++; if (gba_charge(1u)) return; continue; }`);
 m.push(`#ifdef GBA_TRACE`);
 m.push(`    gba_boot_trace(key, gba_blocks_run);`);
 m.push(`#endif`);
@@ -571,9 +1011,7 @@ m.push(`    gba_blocks_run++;`);
 m.push(`#ifdef GBA_TRACE`);
 m.push(`    if ((gba_blocks_run % 50000u) == 0) gba_dbg_trace(R[15], gba_cycles);`);
 m.push(`#endif`);
-m.push(`    gba_cycles += b->cycles;`);
-m.push(`    gba_hw_advance(b->cycles);`);
-m.push(`    if (gba_cycles >= 280896u) { gba_cycles -= 280896u; gba_hw_vblank(); return; }`);
+m.push(`    if (gba_charge(b->cycles)) return;`);
 m.push(`  }`);
 m.push(`}`);
 m.push(``);
@@ -610,7 +1048,7 @@ for (const f of fs.readdirSync(unitsDir)) {
 const ninstr = blocks.reduce((a, b) => a + b.ninstr, 0);
 fs.writeFileSync(stampFile, JSON.stringify({
   key: romKey, rom: path.basename(romPath), maxBlocks,
-  blocks: blocks.length, ninstr, files: [...generados].sort(),
+  blocks: blocks.length, ninstr, files: Array.from(generados).sort(),
 }));
 console.error(`[recomp] Unidades C generadas: ${unitsDir} (${nUnits} + master)` + (podados ? ` — ${podados} obsoletas podadas` : ""));
 console.error(`[recomp] Bloques: ${blocks.length} (límite ${maxBlocks})`);

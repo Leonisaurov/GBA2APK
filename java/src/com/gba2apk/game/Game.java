@@ -1,0 +1,953 @@
+package com.gba2apk.game;
+
+import java.util.Arrays;
+import java.security.MessageDigest;
+
+/** Runtime GBA escrito en Java. Solo Program (generado) decide qué bloque ejecutar. */
+public final class Game {
+    public static final int W=240,H=160;
+    static final int CPSR_T=32, N=0x80000000,Z=0x40000000,C=0x20000000,V=0x10000000;
+    static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
+    final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
+    private final int[] bottomPri=new int[W*H], bottomColor=new int[W*H],
+        objPri=new int[W*H], objColor=new int[W*H];
+    private final byte[] windows=new byte[W*H];
+    private boolean windowed, effects;
+    final byte[] rom, ewram=new byte[0x40000], iwram=new byte[0x8000], io=new byte[0x400],
+        palette=new byte[1024], vram=new byte[0x18000], oam=new byte[1024], save;
+    private final boolean flash;
+    private int flashBank, flashUnlock, flashNext;
+    private boolean flashId, flashErase;
+    final int[] sp=new int[32], lr=new int[32], spsr=new int[32], fiq=new int[5], nonFiq=new int[5];
+    final int[] timers=new int[4], timerTicks=new int[4], dmaSrc=new int[4], dmaDst=new int[4];
+    final boolean[] dmaRunning=new boolean[4];
+    final int[] keysTrace=new int[64];
+    int CPSR=0x1f, pendingShift, cycle, serial, traceCount, key, blocks;
+    private final int[] audio=new int[8192], afHead=new int[2], afTail=new int[2];
+    private final int[][] soundFifo=new int[2][32];
+    private final PcmClip[] selectedPcm=new PcmClip[2], dmaPcm=new PcmClip[4];
+    private final java.util.Map<String,PcmClip> pcmCache=new java.util.HashMap<>();
+    private int pcmHead,pcmTail;
+    private int waitKind,waitMask;
+    java.util.BitSet romCoverage;
+    // Instrumentación del banco JVM; el APK no instala un observador.
+    java.util.function.IntConsumer blockObserver;
+    interface WordObserver { void access(boolean read,int address,int value); }
+    WordObserver wordObserver;
+    java.util.function.IntConsumer iwramReadObserver;
+    private java.util.BitSet missingIwram, preparedIwram;
+    private int pendingIwram=-1;
+    private int[] paletteCopy;
+    private int paletteCopyBase,paletteCopyReturn,paletteCopyMode;
+    private String[] tilesCopy;
+    private int tilesCopyCount;
+    private String printableText;
+    private int printableBase,printableReturn,printableMode;
+    private int bootIrqSrc=-1,bootIrqDst,bootIrqBytes;
+    private int[] bootIrqOffsets,bootIrqValues;
+    public interface AudioResources { java.io.InputStream open(String name)throws java.io.IOException; }
+    private final AudioResources audioResources;
+    public Game(byte[] input) {
+        this(input,new AudioResources(){
+            public java.io.InputStream open(String name){return Game.class.getResourceAsStream("/"+name);}
+        });
+    }
+    public Game(byte[] input,AudioResources audioResources) {
+        if(Program.NO_CARTRIDGE&&input.length!=0)
+            throw new IllegalArgumentException("Esta compilación no admite datos de cartucho en ejecución");
+        if (!Program.NO_CARTRIDGE&&!digest(input).equals(Program.ROM_SHA256))
+            throw new IllegalArgumentException("La ROM no coincide con el código Java generado");
+        rom=input.clone();
+        this.audioResources=java.util.Objects.requireNonNull(audioResources);
+        boolean large=Program.NO_CARTRIDGE?Program.SAVE_KIND==2:hasMarker(rom,"FLASH1M_V");
+        flash=Program.NO_CARTRIDGE?Program.SAVE_KIND!=0:large||hasMarker(rom,"FLASH512_V")||hasMarker(rom,"FLASH_V");
+        save=new byte[large?0x20000:0x10000];
+        Arrays.fill(save,(byte)255);
+        sp[0x13]=0x03007fe0; sp[0x12]=0x03007fa0;
+        R[13]=0x03007f00; R[15]=Program.ENTRY;
+        resetVideoRegs();
+        keys(0);
+    }
+    private static boolean hasMarker(byte[] rom,String marker) {
+        for(int p=0;p+marker.length()<=rom.length;p++) if(rom[p]==marker.charAt(0)){
+            int i=1;
+            while(i<marker.length()&&rom[p+i]==marker.charAt(i))i++;
+            if(i==marker.length())return true;
+        }
+        return false;
+    }
+    static String digest(byte[] data) {
+        try {
+            byte[] out=MessageDigest.getInstance("SHA-256").digest(data);
+            StringBuilder s=new StringBuilder();
+            for(byte v:out) {s.append(Character.forDigit((v>>4)&15,16));s.append(Character.forDigit(v&15,16));}
+            return s.toString();
+        } catch(java.security.NoSuchAlgorithmException e){throw new AssertionError(e);}
+    }
+    public int pc(){return R[15];}
+    public int reg(int i){return R[i];}
+    public int frames(){return serial;}
+    public int blocks(){return blocks;}
+    public int[] pixels(){return rgb.clone();}
+    public byte[] save(){return save.clone();}
+    public void loadSave(byte[] bytes) {
+        if(bytes.length!=save.length)throw new IllegalArgumentException("Guardado: tamaño incorrecto");
+        System.arraycopy(bytes,0,save,0,save.length);
+    }
+    public void keys(int mask) { put16(io,0x130,(~mask)&1023); }
+    public int keysRegister(){return rh(0x04000130);}
+    public void stepFrame(int budget) { stepFrame(budget,true); }
+    // En diagnósticos sin comparación visual puede omitirse la composición
+    // de píxeles; el reloj, las interrupciones y registros no cambian.
+    void stepLogicFrame(int budget) { stepFrame(budget,false); }
+    private void stepFrame(int budget,boolean renderOutput) {
+        if (budget<1) throw new IllegalArgumentException("Presupuesto inválido");
+        int t=serial;
+        for(int i=0;i<budget;i++){
+            if(waitKind!=0&&(CPSR&31)!=0x12){
+                int flags=raw16(io,0x202);
+                int match=waitKind==1 ? flags&raw16(io,0x200) : flags&waitMask;
+                if(match==0){
+                    // IntrWait still permits unrelated timer/sound IRQ handlers.
+                    irq();
+                    if((CPSR&31)!=0x12){
+                        advance(Math.min(32,FRAME-cycle));
+                        if(serial!=t){if(renderOutput)render(); return;}
+                        continue;
+                    }
+                } else waitKind=0;
+            }
+            irq();
+            key=(R[15]&~1)|((CPSR&CPSR_T)!=0?1:0);
+            if(key==paletteCopyReturn){paletteCopy=null;tilesCopy=null;}
+            if(key==printableReturn)printableText=null;
+            keysTrace[traceCount++&63]=key;
+            if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+rom.length)
+                romCoverage.set(key-0x08000000);
+            if(blockObserver!=null)blockObserver.accept(key);
+            int spent;
+            if (key==IRQ_RETURN) {
+                System.arraycopy(irqScratch,0,R,0,4);R[12]=irqScratch[4];
+                exception_return(irqResume); spent=3;
+            }
+            else spent=Program.run(this,key);
+            if(spent==0)spent=flashReadThunk(key);
+            if(spent==0)spent=fireRedFlashCopy(key);
+            if(spent==0) unsupported("bloque sin traducir");
+            blocks++; advance(spent);
+            if(serial!=t){if(renderOutput)render(); return;}
+        }
+        unsupported("límite de bloques por cuadro");
+    }
+    // SDK Flash routines may copy a two-instruction read to the stack.
+    // Use one precompiled implementation, only for this exact byte sequence.
+    private int flashReadThunk(int dispatch){
+        int addr=dispatch&~1;
+        if((dispatch&1)==0||addr<0x03000000||addr>0x03007ffc||!cartSave(R[0]))return 0;
+        int off=addr&0x7fff;
+        if(raw16(iwram,off)!=0x7800||raw16(iwram,off+2)!=0x4770)return 0;
+        R[0]=rb(R[0]);
+        int link=R[14];
+        CPSR=(CPSR&~CPSR_T)|((link&1)!=0?CPSR_T:0);
+        R[15]=link&((link&1)!=0?~1:~3);
+        return 4;
+    }
+    // The SDK's position-independent Flash copy/verify loops move to
+    // different stack addresses. Enter a translated original only if
+    // every opcode through its return matches the exact FireRed revision.
+    private int fireRedFlashCopy(int dispatch){
+        int addr=dispatch&~1;
+        if((dispatch&1)==0||addr<0x03000000||addr>=0x03008000
+                ||!cartSave(R[0])&&!cartSave(R[1])||!Program.ROM_SHA256.equals(
+                  "729041b940afe031302d630fdbe57c0c145f3f7b6d9b8eca5e98678d0ca4d059"))return 0;
+        int off=addr&0x7fff;
+        if(cartSave(R[0])&&copiedFlashThunk(off,0x1deae4,34))return Program.run(this,0x081deae5);
+        if(copiedFlashThunk(off,0x1deba4,46))return Program.run(this,0x081deba5);
+        return 0;
+    }
+    private boolean copiedFlashThunk(int off,int source,int len){
+        if(off+len>iwram.length)return false;
+        for(int i=0;i<len;i++)if(iwram[off+i]!=rom[source+i])return false;
+        return true;
+    }
+    boolean endBlock(){return true;}
+    void unsupported(String reason) {
+        StringBuilder e=new StringBuilder(reason+" PC="+Integer.toHexString(key&~1)
+            +" modo="+((key&1)!=0?"Thumb":"ARM")+" CPSR="+Integer.toHexString(CPSR)+" historial=");
+        for(int i=Math.max(0,traceCount-12);i<traceCount;i++)e.append(Integer.toHexString(keysTrace[i&63])).append(' ');
+        final int addr=key&~1;
+        if(reason.equals("bloque sin traducir")&&addr>=0x03000000&&addr<0x03008000){
+            int start=addr&0x7fff;
+            e.append("bytesIWRAM=");
+            for(int i=start;i<Math.min(start+512,iwram.length);i++){
+                int b=iwram[i]&255;e.append(Character.forDigit(b>>>4,16)).append(Character.forDigit(b&15,16));
+            }
+        }
+        throw new IllegalStateException(e.toString());
+    }
+
+    boolean cond(int op) {
+        boolean n=(CPSR&N)!=0,z=(CPSR&Z)!=0,c=(CPSR&C)!=0,v=(CPSR&V)!=0;
+        switch(op) {
+            case 0:return z;case 1:return !z;case 2:return c;case 3:return !c;
+            case 4:return n;case 5:return !n;case 6:return v;case 7:return !v;
+            case 8:return c&&!z;case 9:return !c||z;case 10:return n==v;
+            case 11:return n!=v;case 12:return !z&&n==v;case 13:return z||n!=v;
+            default:return op==14;
+        }
+    }
+    int clz(int n){return Integer.numberOfLeadingZeros(n);}
+    void set_nz(int v){CPSR=(CPSR&~(N|Z))|(v&N)|(v==0?Z:0);}
+    void set_nz64(int hi,int lo){CPSR=(CPSR&~(N|Z))|(hi&N)|((hi|lo)==0?Z:0);}
+    int imm(int v,int rot) {
+        pendingShift=(CPSR>>>29)&1;
+        if(rot==0)return v;
+        int r=Integer.rotateRight(v,rot);pendingShift=r>>>31;return r;
+    }
+    int shift(int rm,int kind,int amount,boolean register){
+        int v=R[rm]+(register&&rm==15?4:0);
+        return shiftValue(v,kind,amount,register);
+    }
+    int shift_off(int v,int kind,int amount){return shiftValue(v,kind,amount,false);}
+    private int shiftValue(int v,int kind,int a,boolean reg) {
+        pendingShift=(CPSR>>>29)&1;
+        if(reg&&a==0)return v;
+        switch(kind) {
+            case 0: if(a==0)return v;
+                pendingShift=a<=32 ? (v>>>(32-a))&1:0;return a<32?v<<a:0;
+            case 1: if(a==0)a=32;
+                pendingShift=a<=32?(v>>>(a-1))&1:0;return a<32?v>>>a:0;
+            case 2: if(a==0)a=32;
+                pendingShift=(v>>>(Math.min(32,a)-1))&1;return v>>(Math.min(31,a));
+            default: if(a==0){int c=pendingShift;pendingShift=v&1;return (c<<31)|(v>>>1);}
+                int r=Integer.rotateRight(v,a);pendingShift=r>>>31;return r;
+        }
+    }
+    private int add(int a,int b,int cin,boolean flags) {
+        long wide=Integer.toUnsignedLong(a)+Integer.toUnsignedLong(b)+cin;
+        long signed=(long)a+b+cin; int r=(int)wide;
+        if(flags){
+            set_nz(r);CPSR=(CPSR&~(C|V))|((wide>>>32)!=0?C:0)|
+                (signed>Integer.MAX_VALUE||signed<Integer.MIN_VALUE?V:0);
+        }
+        return r;
+    }
+    void cmpv(int a,int b){add(a,~b,1,true);}
+    void alu(int op,int rn,int rd,int b,boolean flags,boolean exception,boolean regShift) {
+        int a=R[rn]+(rn==15&&regShift?4:0), carry=(CPSR>>>29)&1, v; boolean arith=true;
+        switch(op){
+            case 2:case 10:v=add(a,~b,1,flags);break;
+            case 3:v=add(b,~a,1,flags);break;
+            case 4:case 11:v=add(a,b,0,flags);break;
+            case 5:v=add(a,b,carry,flags);break;
+            case 6:v=add(a,~b,carry,flags);break;
+            case 7:v=add(b,~a,carry,flags);break;
+            default:arith=false;switch(op){
+                case 0:case 8:v=a&b;break;case 1:case 9:v=a^b;break;
+                case 12:v=a|b;break;case 13:v=b;break;case 14:v=a&~b;break;default:v=~b;
+            }
+        }
+        if(!arith&&flags) {set_nz(v);CPSR=(CPSR&~C)|(pendingShift!=0?C:0);}
+        if(op<8||op>11) {
+            if(rd!=15)R[rd]=v;
+            else if(exception)exception_return(v);
+            else R[15]=v&((CPSR&CPSR_T)!=0?~1:~3);
+        } else if(rd==15&&flags&&(CPSR&31)!=0x10&&(CPSR&31)!=0x1f) {
+            // ARM7TDMI also restores SPSR for the reserved test-op Rd=pc encoding.
+            psr(spsr[CPSR&31]);
+        }
+    }
+    static int bank(int mode){return mode==0x10||mode==0x1f ? 0x1f : mode;}
+    void psr(int x){
+        int old=bank(CPSR&31), next=bank(x&31);
+        if(old!=next){
+            if(old==0x11||next==0x11){
+                int[] oldRegs=old==0x11?fiq:nonFiq,newRegs=next==0x11?fiq:nonFiq;
+                System.arraycopy(R,8,oldRegs,0,5);System.arraycopy(newRegs,0,R,8,5);
+            }
+            sp[old]=R[13];lr[old]=R[14];R[13]=sp[next];R[14]=lr[next];
+        }
+        CPSR=x;
+    }
+    int mrs(int source){return source==0 ? CPSR : spsr[CPSR&31];}
+    void msr(int value,int fields,int source){
+        int mask=0; for(int i=0;i<4;i++)if((fields&(1<<i))!=0)mask|=255<<(8*i);
+        if(source!=0){int m=CPSR&31;spsr[m]=(spsr[m]&~mask)|(value&mask);}
+        else {if((CPSR&31)==0x10)mask&=0xff000000;psr((CPSR&~mask)|(value&mask));}
+    }
+    void exception_return(int pc){
+        int mode=CPSR&31;
+        if(mode!=0x1f&&mode!=0x10)psr(spsr[mode]);
+        R[15]=pc&((CPSR&CPSR_T)!=0?~1:~3);
+    }
+    private int userReg(int r){
+        int m=bank(CPSR&31);
+        if(r<8||r==15)return R[r];
+        if(r<13)return m==0x11?nonFiq[r-8]:R[r];
+        return m==0x1f?R[r]:r==13?sp[0x1f]:lr[0x1f];
+    }
+    private void userReg(int r,int value){
+        int m=bank(CPSR&31);
+        if(r<8||r==15||r<13&&m!=0x11||m==0x1f){R[r]=value;return;}
+        if(r<13)nonFiq[r-8]=value;
+        else if(r==13)sp[0x1f]=value;
+        else lr[0x1f]=value;
+    }
+    void jblock(int ctl,int rn,int mask){
+        boolean pre=(ctl&16)!=0,up=(ctl&8)!=0,s=(ctl&4)!=0,w=(ctl&2)!=0,load=(ctl&1)!=0;
+        int n=mask==0?16:Integer.bitCount(mask),base=R[rn];
+        if(mask==0)mask=0x8000;
+        int next=base+(up?n:-n)*4, address=(up?base+(pre?4:0):base-4*n+(pre?0:4))&~3;
+        boolean pc=(mask&0x8000)!=0,user=s&&(!load||!pc);
+        int pcValue=0,index=0;
+        for(int r=0;r<16;r++)if((mask&(1<<r))!=0){
+            if(load){
+                int v=rw(address);
+                if(r==15)pcValue=v;else if(user)userReg(r,v);else R[r]=v;
+            }else{
+                int v=r==15?R[15]+4:r==rn&&w&&index>0?next:user?userReg(r):R[r];
+                ww(address,v);
+            }
+            address+=4;index++;
+        }
+        if(w&&(!load||(mask&(1<<rn))==0))R[rn]=next;
+        if(load&&pc){if(s)exception_return(pcValue);else R[15]=pcValue&~3;}
+    }
+    private int irqResume;
+    private final int[] irqScratch=new int[5];
+    private void irq() {
+        int pending=raw16(io,0x200)&raw16(io,0x202);
+        if(pending==0||(CPSR&0x80)!=0||(io[0x208]&1)==0)return;
+        int handler=rw(0x03007ffc);
+        if(handler==0)unsupported("IRQ sin rutina instalada");
+        irqResume=R[15]; spsr[0x12]=CPSR;
+        System.arraycopy(R,0,irqScratch,0,4);irqScratch[4]=R[12];
+        psr((CPSR&~63)|0x92);
+        R[14]=IRQ_RETURN; R[15]=handler&~3;
+    }
+    void installRgbPalette(int dest,int[] colors){
+        if(dest<0||(dest&1)!=0||dest+2*colors.length>palette.length)
+            throw new IllegalArgumentException("Paleta generada fuera de rango");
+        for(int i=0;i<colors.length;i++){
+            int c=colors[i];
+            put16(palette,dest+2*i,((c>>>19)&31)|(((c>>>11)&31)<<5)|(((c>>>3)&31)<<10));
+        }
+    }
+
+    void swi(int imm,int address) {
+        int no=(CPSR&CPSR_T)!=0?imm&255:(imm>>>16)&255;
+        switch(no){
+            case 0:{
+                boolean multiboot=iwram[0x7ffa]!=0;
+                Arrays.fill(iwram,0x7e00,iwram.length,(byte)0);
+                Arrays.fill(R,0);
+                Arrays.fill(sp,0);Arrays.fill(lr,0);Arrays.fill(spsr,0);
+                Arrays.fill(fiq,0);Arrays.fill(nonFiq,0);
+                sp[0x13]=0x03007fe0;sp[0x12]=0x03007fa0;
+                R[13]=0x03007f00;R[15]=multiboot?0x02000000:Program.ENTRY;
+                CPSR=0xdf;waitKind=waitMask=0;
+                return;
+            }
+            case 1:
+                if((R[0]&1)!=0)Arrays.fill(ewram,(byte)0);
+                if((R[0]&2)!=0)Arrays.fill(iwram,0,0x7e00,(byte)0);
+                if((R[0]&4)!=0)Arrays.fill(palette,(byte)0);
+                if((R[0]&8)!=0)Arrays.fill(vram,(byte)0);
+                if((R[0]&16)!=0)Arrays.fill(oam,(byte)0);
+                if((R[0]&128)!=0)resetVideoRegs();
+                else put16(io,0,0x80);
+                return;
+            case 2:waitKind=1;return;
+            case 4:case 5:
+                waitMask=no==5?1:R[1]&0x3fff;
+                if(waitMask==0)unsupported("IntrWait sin máscara");
+                if(no==5||R[0]!=0)put16(io,0x202,raw16(io,0x202)&~waitMask);
+                put16(io,0x208,1);waitKind=2;return;
+            case 6:case 7: {
+                int a=R[no==6?0:1], b=R[no==6?1:0];
+                int q=b!=0?a/b:(a>=0?-1:1);R[0]=q;R[1]=b!=0?a%b:a;R[3]=Math.abs(q);return;
+            }
+            case 8:R[0]=(int)Math.sqrt(Integer.toUnsignedLong(R[0]));return;
+            case 0x0a:{
+                int x=(short)R[0],y=(short)R[1];
+                R[0]=((int)(StrictMath.atan2(y,x)*32768/StrictMath.PI))&0xffff;
+                return;
+            }
+            case 0x0b:case 0x0c: {
+                boolean word=no==0x0c||(R[2]&0x04000000)!=0, fill=(R[2]&0x01000000)!=0;
+                int count=R[2]&0x1fffff;
+                if(no==0x0c)count=(count+7)&~7;
+                if(count>0x40000)unsupported("BIOS bloque supera el límite");
+                int step=word?4:2,s=R[0]&~(step-1),d=R[1]&~(step-1);
+                for(int i=0;i<count;i++,d+=step){
+                    int v=word?rw(s):rh(s);
+                    if(word)ww(d,v);else wh(d,v);
+                    if(!fill)s+=step;
+                }
+                return;
+            }
+            case 0x0e:case 0x0f: affineSet(no==0x0f);return;
+            case 0x11:case 0x12: unpack(false,no==0x12);return;
+            case 0x14:case 0x15: unpack(true,no==0x15);return;
+            default:unsupported("BIOS SWI "+Integer.toHexString(no)+" en "+Integer.toHexString(address));
+        }
+    }
+
+    private void resetVideoRegs(){
+        io[0]= (byte)0x80;io[1]=0;
+        Arrays.fill(io,8,0x56,(byte)0);
+        for(int i=0x20;i<=0x36;i+=0x10){put16(io,i,0x100);put16(io,i+6,0x100);}
+    }
+    private static final int[] BIOS_SIN=makeBiosSin();
+    private static int[] makeBiosSin(){
+        int[] sin=new int[256];
+        for(int i=0;i<256;i++)sin[i]=(int)(StrictMath.sin(i*StrictMath.PI/128)*16384);
+        return sin;
+    }
+    private void affineSet(boolean object){
+        int from=R[0],to=R[1],count=R[2],stride=object?R[3]:2;
+        if(count<0||count>65536)unsupported("cantidad afín BIOS fuera de rango");
+        for(int i=0;i<count;i++){
+            int params=from+(object?0:12);
+            int sx=(short)rh(params),sy=(short)rh(params+2),theta=rh(params+4)>>>8;
+            int sin=BIOS_SIN[theta],cos=BIOS_SIN[(theta+64)&255];
+            int a=sx*cos>>14,b=-(sx*sin>>14),c=sy*sin>>14,d=sy*cos>>14;
+            wh(to,a);wh(to+stride,b);wh(to+2*stride,c);wh(to+3*stride,d);
+            if(object){from+=8;to+=4*stride;}
+            else{
+                int cx=(short)rh(from+8),cy=(short)rh(from+10);
+                ww(to+8,rw(from)-a*cx-b*cy);
+                ww(to+12,rw(from+4)-c*cx-d*cy);
+                from+=20;to+=16;
+            }
+        }
+    }
+
+    private void unpack(boolean rle,boolean halfword){
+        int src=R[0],dst=R[1], header=rw(src);
+        int size=header>>>8;
+        if((header&255)!=(rle?0x30:0x10)||size>0x40000)
+            unsupported("cabecera o tamaño de compresión BIOS fuera de rango");
+        byte[] out=new byte[size];
+        src+=4;int p=0;
+        while(p<size) {
+            int flags=rb(src++);
+            if(rle){
+                int n=(flags&127)+((flags&128)!=0?3:1);
+                if((flags&128)!=0){byte value=(byte)rb(src++);while(n-->0&&p<size)out[p++]=value;}
+                else while(n-->0&&p<size)out[p++]=(byte)rb(src++);
+            }else for(int bit=128;bit>0&&p<size;bit>>>=1){
+                if((flags&bit)==0)out[p++]=(byte)rb(src++);
+                else{
+                    int a=rb(src++),b=rb(src++), n=(a>>>4)+3, dist=((a&15)<<8)+b+1;
+                    if(dist>p)unsupported("referencia LZ77 inválida");
+                    while(n-->0&&p<size){out[p]=out[p-dist];p++;}
+                }
+            }
+        }
+        if(halfword){
+            for(int j=0;j<size;j+=2)wh(dst+j,(out[j]&255)|(j+1<size?(out[j+1]&255)<<8:0));
+        }else for(int j=0;j<size;j++)wb(dst+j,out[j]);
+    }
+    private int saveRead(int a){
+        int off=a&0xffff;
+        if(flash&&flashId&&off<2)return off==0 ? 0xc2 : save.length>65536 ? 0x09 : 0x1c;
+        return save[flashBank*65536+off]&255;
+    }
+    private void saveWrite(int a,int val){
+        int x=a&0xffff;val&=255;
+        if(!flash){save[x]=(byte)val;return;}
+        if(flashNext==0xa0){save[flashBank*65536+x]&=(byte)val;flashNext=0;return;}
+        if(flashNext==0xb0){if(x==0&&save.length>65536)flashBank=val&1;flashNext=0;return;}
+        if(val==0xf0){flashId=false;flashErase=false;flashUnlock=0;return;}
+        if(flashUnlock==0){if(x==0x5555&&val==0xaa)flashUnlock=1;return;}
+        if(flashUnlock==1){flashUnlock=(x==0x2aaa&&val==0x55)?2:0;return;}
+        flashUnlock=0;
+        if(flashErase){
+            if(val==0x10&&x==0x5555)Arrays.fill(save,(byte)255);
+            else if(val==0x30){int start=flashBank*65536+(x&0xf000);Arrays.fill(save,start,start+4096,(byte)255);}
+            flashErase=false;return;
+        }
+        if(x!=0x5555)return;
+        switch(val){case 0x90:flashId=true;break;case 0x80:flashErase=true;break;
+            case 0xa0:case 0xb0:flashNext=val;break;}
+    }
+
+    private static int raw16(byte[] b,int a){return (b[a]&255)|((b[a+1]&255)<<8);}
+    private static void put16(byte[] b,int a,int v){b[a]=(byte)v;b[a+1]=(byte)(v>>>8);}
+    private static int videoAddr(int a){int off=a&0x1ffff;return off>=0x18000?off-0x8000:off;}
+    int rb(int a){
+        int off;
+        switch((a>>>24)&15){
+            case 2:return ewram[a&0x3ffff]&255;
+            case 3:
+                if(missingIwram!=null&&missingIwram.get(a&0x7fff))
+                    unsupported("dato IWRAM no convertido: 0x"+Integer.toHexString(a));
+                if(iwramReadObserver!=null)iwramReadObserver.accept(0x03000000|(a&0x7fff));
+                return iwram[a&0x7fff]&255;
+            case 4:
+                off=a&0xffffff;
+                if(off==4)return stat()&255;if(off==6)return row();if(off==7)return 0;
+                if(off>=0x100&&off<=0x10d&&(off&2)==0){
+                    int t=(off-0x100)>>2; if((io[0x102+4*t]&0x80)!=0)return (timers[t]>>>((off&1)*8))&255;
+                }
+                return off<io.length ? io[off]&255 : 0;
+            case 5:return palette[a&1023]&255;case 6:return vram[videoAddr(a)]&255;
+            case 7:return oam[a&1023]&255;
+            case 8:case 9:case 10:case 11:case 12:case 13:
+                if(paletteCopy!=null&&(CPSR&31)==paletteCopyMode){
+                    int p=a-paletteCopyBase;
+                    if(p>=0&&p<paletteCopy.length*2){
+                        int color=paletteCopy[p>>>1];
+                        int packed=((color>>>19)&31)|((color>>>11)&31)<<5|((color>>>3)&31)<<10;
+                        return (packed>>>((p&1)*8))&255;
+                    }
+                }
+                if(tilesCopy!=null&&(CPSR&31)==paletteCopyMode){
+                    int p=a-paletteCopyBase;
+                    if(p>=0&&p<tilesCopyCount){
+                        String tileRows=tilesCopy[p>>>10];
+                        int n=(p&1023)*2;
+                        return Character.digit(tileRows.charAt(n),16)|
+                            Character.digit(tileRows.charAt(n+1),16)<<4;
+                    }
+                }
+                if(printableText!=null&&(CPSR&31)==printableMode){
+                    int p=a-printableBase,n=printableText.length();
+                    if(p>=0&&p<(n+4&~3))return p<n?printableText.charAt(p):0;
+                }
+                if(Program.NO_CARTRIDGE)
+                    unsupported("lectura de cartucho no traducida: 0x"+Integer.toHexString(a));
+                off=a&0x1ffffff;return off<rom.length?rom[off]&255:0;
+            case 14:case 15:return saveRead(a);
+            default:return 0;
+        }
+    }
+    private static boolean cartSave(int a){return ((a>>>24)&15)>=14;}
+    int rh(int a){if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
+    int ldrh(int a){int v=rh(a);return (a&1)==0 ? v : Integer.rotateRight(v,8);}
+    int ldrsh(int a){return (a&1)==0 ? (short)rh(a) : (byte)rb(a);}
+    int rw(int a){
+        if(cartSave(a))return saveRead(a)*0x01010101;
+        int base=a&~3,v=Integer.rotateRight(rh(base)|(rh(base+2)<<16),(a&3)*8);
+        if(wordObserver!=null)wordObserver.access(true,a,v);
+        return v;
+    }
+    void wb(int a,int v) {
+        int region=(a>>>24)&15;
+        if(region==5){put16(palette,a&1022,(v&255)*257);return;}
+        if(region==6){int p=videoAddr(a)&~1;if(p<((io[0]&7)>=3?0x14000:0x10000))put16(vram,p,(v&255)*257);return;}
+        if(region==7)return;
+        if(region==4) {
+            int off=a&0xffffff;
+            if(off<io.length){
+                if(off==0x202||off==0x203){io[off]&=~v;return;}
+                if(off==0x130||off==0x131||off==6||off==7)return;
+                setIo(off&~1,(off&1)==0?(raw16(io,off)&0xff00)|(v&255):
+                    (io[off-1]&255)|((v&255)<<8));
+            }
+            return;
+        }
+        store(a,v);
+    }
+    private void store(int a,int v) {
+        switch((a>>>24)&15) {
+            case 2:ewram[a&0x3ffff]=(byte)v;break;
+            case 3:
+                iwram[a&0x7fff]=(byte)v;
+                if(missingIwram!=null)missingIwram.clear(a&0x7fff);
+                break;
+            case 5:palette[a&1023]=(byte)v;break;case 6:vram[videoAddr(a)]=(byte)v;break;
+            case 7:oam[a&1023]=(byte)v;break;
+            case 14:case 15:saveWrite(a,v);break;
+        }
+    }
+    void wh(int a,int v){
+        if(cartSave(a)){saveWrite(a,v>>>((a&1)*8));return;}
+        a&=~1;
+        if((a>>>24&15)==4){int off=a&0xffffff;if(off<io.length)setIo(off,v);return;}
+        store(a,v);store(a+1,v>>>8);
+    }
+    void ww(int a,int v){
+        if(cartSave(a)){saveWrite(a,v>>>((a&3)*8));return;}
+        a&=~3;wh(a,v);wh(a+2,v>>>16);
+        if(wordObserver!=null)wordObserver.access(false,a,v);
+    }
+    void pendingStartupWord(int dest,boolean known){
+        pendingIwram=(dest&~3)|1|(known?2:0);
+    }
+    void beginPaletteCopy(int source,int link,int[] colors){
+        checkResourceCopy(source,link);
+        paletteCopy=colors;paletteCopyBase=source;paletteCopyReturn=link;paletteCopyMode=CPSR&31;
+    }
+    private void checkResourceCopy(int source,int link){
+        if(paletteCopy!=null||tilesCopy!=null)unsupported("copia de recurso anidada");
+        paletteCopyBase=source;paletteCopyReturn=link;paletteCopyMode=CPSR&31;
+    }
+    void beginIndexedTileCopy(int source,int link,int count,String[] indices){
+        checkResourceCopy(source,link);
+        tilesCopyCount=count;tilesCopy=indices;
+    }
+    void beginPrint(int address,int link,String text){
+        if(printableText!=null&&address==printableBase&&text.equals(printableText))return;
+        if(printableText!=null)unsupported("impresión de recurso anidada");
+        printableText=text;printableBase=address;printableReturn=link;printableMode=CPSR&31;
+    }
+    void writeStartupWord(int dest,int value){
+        int slot=dest&~3, p=slot&0x7fff;
+        if((pendingIwram&~3)!=slot){ww(dest,value);return;}
+        if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
+        preparedIwram.set(p,p+4);
+        if((pendingIwram&2)!=0)ww(dest,value);
+        else{
+            if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
+            missingIwram.set(p,p+4);
+        }
+        pendingIwram=-1;
+    }
+    void requireStartupCode(int addr,int bytes){
+        int p=addr&0x7fff;
+        if(preparedIwram==null||preparedIwram.nextClearBit(p)<p+bytes)
+            unsupported("rutina IWRAM todavía no preparada");
+    }
+    void armIrqCodeCopy(int src,int dst,int bytes,int[] offsets,int[] values){
+        if(!Program.NO_CARTRIDGE||bytes<4||dst<0x03000000||dst+bytes>0x03007ffc||
+            offsets.length!=values.length)unsupported("instalación IWRAM inválida");
+        bootIrqSrc=src;bootIrqDst=dst;bootIrqBytes=bytes;
+        bootIrqOffsets=offsets;bootIrqValues=values;
+    }
+    private void setIo(int off,int val) {
+        if(off==0x130||off==6)return;
+        if(off==0x202){put16(io,off,raw16(io,off)&~val);return;}
+        int old=raw16(io,off);put16(io,off,val);
+        if(off>=0x102&&off<=0x10e&&(off&3)==2&&(old&128)==0&&(val&128)!=0){
+            int i=(off-0x102)/4;timers[i]=raw16(io,off-2);timerTicks[i]=0;
+        }
+        if(off>=0xa0&&off<=0xa6){int ch=(off-0xa0)>>2;fifo(ch,(byte)val);fifo(ch,(byte)(val>>>8));}
+        if(off==0x82){
+            if((val&0x800)!=0){afHead[0]=afTail[0]=0;}
+            if((val&0x8000)!=0){afHead[1]=afTail[1]=0;}
+            put16(io,off,val&~0x8800);
+        }
+        if(off>=0xba&&off<=0xde&&(off-0xba)%12==0&&(val&0x8000)!=0&&(old&0x8000)==0){
+            int i=(off-0xba)/12;
+            dmaSrc[i]=rw(0x04000000+off-10)&(i==0?0x7ffffff:0xfffffff);
+            dmaDst[i]=rw(0x04000000+off-6)&(i==3?0xfffffff:0x7ffffff);
+            dmaPcm[i]=null;
+            if((i==1||i==2)&&(val&0x3000)==0x3000){
+                // A rising FIFO enable latches word width and fixed destination.
+                val=(val&~0x60)|0x0440;
+                put16(io,off,val);
+            }
+            if(Program.NO_CARTRIDGE&&(i==1||i==2)&&(val&0xffff)==0xb640){
+                int fifo=dmaDst[i]-0x040000a0;
+                if(fifo==0||fifo==4){
+                    PcmClip clip=selectedPcm[fifo>>>2];
+                    if(clip!=null&&clip.base==dmaSrc[i])dmaPcm[i]=clip;
+                }
+            }
+            if((val&0x3000)==0)dma(i);
+        }
+    }
+    private int row(){return cycle/LINE;}
+    private int stat(){
+        int y=row();int v=raw16(io,4)&0xff38;
+        return v|(y>=160&&y<227?1:0)|(cycle%LINE>=1006?2:0)|(y==(v>>>8)?4:0);
+    }
+    private void flag(int bit){put16(io,0x202,raw16(io,0x202)|(1<<bit));}
+    private void dma(int i){
+        if(dmaRunning[i])return;
+        dmaRunning[i]=true;
+        try{
+            int ch=0xb0+12*i,c=raw16(io,ch+10), count=raw16(io,ch+8)&(i==3?0xffff:0x3fff);
+            if(count==0)count=i==3?65536:16384;
+            int unit=(c&0x400)!=0?4:2,s=dmaSrc[i]&~(unit-1),d=dmaDst[i]&~(unit-1);
+            int dm=(c>>>5)&3,sm=(c>>>7)&3,srcStep=sm==0?unit:sm==1?-unit:0;
+            int dstStep=dm==1?-unit:dm==2?0:unit;
+            if(i==3&&c==0x8400&&s==bootIrqSrc&&d==bootIrqDst&&count*4==bootIrqBytes){
+                int pos=d&0x7fff;
+                if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
+                if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
+                preparedIwram.set(pos,pos+bootIrqBytes);missingIwram.set(pos,pos+bootIrqBytes);
+                for(int j=0;j<bootIrqOffsets.length;j++)ww(d+bootIrqOffsets[j],bootIrqValues[j]);
+                dmaSrc[i]=s+bootIrqBytes;dmaDst[i]=d+bootIrqBytes;
+                bootIrqSrc=-1;bootIrqOffsets=bootIrqValues=null;
+                put16(io,ch+10,c&0x7fff);
+                return;
+            }
+            for(int n=0;n<count;n++,s+=srcStep,d+=dstStep) {
+                if(unit==4)ww(d,rw(s));else wh(d,rh(s));
+            }
+            dmaSrc[i]=s;if(dm!=3)dmaDst[i]=d;
+            if((c&0x4000)!=0)flag(8+i);
+            if((c&0x200)==0||(c&0x3000)==0)put16(io,ch+10,c&0x7fff);
+        }finally{dmaRunning[i]=false;}
+    }
+    private void timedDma(int when){for(int i=0;i<4;i++){
+        int c=raw16(io,0xba+12*i);if((c&0xb000)==(0x8000|when<<12))dma(i);}}
+    private void fifo(int ch,int v){if(afHead[ch]-afTail[ch]<32)soundFifo[ch][afHead[ch]++&31]=v;}
+    private static final class PcmClip {
+        final int base;
+        final byte[] samples;
+        PcmClip(int base,byte[] samples){this.base=base;this.samples=samples;}
+        int sample(int address){
+            int p=address-base;
+            // El FIFO lee hasta 32 muestras por adelantado. Ese relleno no
+            // sustituye datos desconocidos de un canal que siga reproduciendo.
+            if(p<0||p>=samples.length+32)throw new IllegalStateException("DMA fuera del recurso PCM");
+            return p<samples.length?samples[p]:0;
+        }
+    }
+    void selectPcm(int channel,int base,int count,int rate,String resource){
+        PcmClip clip=pcmCache.get(resource);
+        if(clip==null) {
+            try(java.io.InputStream stream=audioResources.open(resource.startsWith("/")?resource.substring(1):resource)){
+                if(stream==null)throw new java.io.IOException("recurso ausente");
+                java.io.DataInputStream in=new java.io.DataInputStream(new java.io.BufferedInputStream(stream));
+                byte[] header=new byte[44];
+                in.readFully(header);
+                String riff=new String(header,0,4,java.nio.charset.StandardCharsets.US_ASCII);
+                String wave=new String(header,8,8,java.nio.charset.StandardCharsets.US_ASCII);
+                String data=new String(header,36,4,java.nio.charset.StandardCharsets.US_ASCII);
+                java.nio.ByteBuffer h=java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                if(!riff.equals("RIFF")||!wave.equals("WAVEfmt ")||!data.equals("data")||
+                   h.getInt(4)!=36+count*2||h.getInt(16)!=16||h.getShort(20)!=1||h.getShort(22)!=1||
+                   h.getInt(24)!=rate||h.getInt(28)!=rate*2||h.getShort(32)!=2||
+                   h.getShort(34)!=16||h.getInt(40)!=count*2)
+                    throw new java.io.IOException("encabezado WAV distinto al declarado");
+                byte[] samples=new byte[count];
+                for(int i=0;i<count;i++){
+                    int sample=Short.reverseBytes(in.readShort());
+                    if(sample%128!=0||sample<-16384||sample>16256)
+                        throw new java.io.IOException("muestra PCM fuera del formato esperado");
+                    samples[i]=(byte)(sample/128);
+                }
+                if(in.read()!=-1)throw new java.io.IOException("datos WAV sobrantes");
+                clip=new PcmClip(base,samples);
+                pcmCache.put(resource,clip);
+            }catch(java.io.IOException e){throw new IllegalStateException("No se pudo cargar PCM "+resource,e);}
+        }
+        selectedPcm[channel]=clip;
+    }
+    private void fillAudioDma(int ch){
+        if(afHead[ch]-afTail[ch]>16)return;
+        for(int i=1;i<=2;i++){
+            int off=0xba+12*i,c=raw16(io,off);
+            if((c&0xb000)!=0xb000||dmaDst[i]!=(0x040000a0+ch*4))continue;
+            int src=dmaSrc[i]&~3, mode=(c>>>7)&3, stride=mode==0?4:mode==1?-4:0;
+            for(int n=0;n<4;n++,src+=stride){
+                PcmClip clip=dmaPcm[i];
+                if(clip!=null){
+                    for(int k=0;k<4;k++)fifo(ch,clip.sample(src+k));
+                }else{
+                    int word=rw(src);
+                    for(int k=0;k<4;k++)fifo(ch,(byte)(word>>>(8*k)));
+                }
+            }
+            dmaSrc[i]=src;
+            if((c&0x4000)!=0)flag(8+i);
+            if((c&0x200)==0)put16(io,off,c&0x7fff);
+            break;
+        }
+    }
+    public int audioRate(){
+        int sound=raw16(io,0x82),timer=(sound&0x300)!=0?(sound>>>10)&1:(sound>>>14)&1;
+        int ctl=io[0x102+timer*4]&3,div=ctl==0?1:ctl==1?64:ctl==2?256:1024;
+        return 16_777_216/((65536-raw16(io,0x100+timer*4))*div);
+    }
+    public int drainAudio(short[] into){
+        synchronized(audio){int n=0;while(n<into.length&&pcmHead!=pcmTail)
+            into[n++]=(short)audio[pcmTail++&(audio.length-1)];return n;}
+    }
+    private void overflow(int t){
+        timers[t]=raw16(io,0x100+t*4);
+        if((io[0x102+t*4]&64)!=0)flag(3+t);
+        int sound=raw16(io,0x82),mix=0;
+        boolean sampled=false;
+        for(int ch=0;ch<2;ch++){
+            int shift=ch*4;
+            if((sound&(0x300<<shift))==0||t!=((sound>>>(10+shift))&1))continue;
+            fillAudioDma(ch);
+            int v=afHead[ch]!=afTail[ch]?soundFifo[ch][afTail[ch]++&31]:0;
+            mix+=v*128;sampled=true;
+        }
+        if(sampled)synchronized(audio){if(pcmHead-pcmTail<audio.length)
+            audio[pcmHead++&(audio.length-1)]=Math.max(-32768,Math.min(32767,mix));}
+        if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}
+    }
+    private void advance(int n){
+        for(int i=0;i<4;i++) {
+            int ctl=io[0x102+4*i]&255;if((ctl&128)==0||(i>0&&(ctl&4)!=0))continue;
+            int rate=ctl&3,div=rate==0?1:rate==1?64:rate==2?256:1024;
+            timerTicks[i]+=n;
+            while(timerTicks[i]>=div){timerTicks[i]-=div;if(++timers[i]==65536)overflow(i);}
+        }
+        int old=cycle, after=old+n;
+        while(old<after){
+            int y=old/LINE, split=y*LINE+1006,end=(y+1)*LINE;
+            if(old<split&&after>=split){if((io[4]&16)!=0)flag(1);if(y<160)timedDma(2);}
+            if(after>=end){
+                int next=(y+1)%228;
+                if(next==160){if((io[4]&8)!=0)flag(0);timedDma(1);}
+                if(next==(io[5]&255)&&(io[4]&32)!=0)flag(2);
+                if(next==0)serial++;
+            }
+            old=end;
+        }
+        cycle=after%FRAME;
+    }
+    private static int argb(int c){
+        int r=c&31,g=(c>>>5)&31,b=(c>>>10)&31;
+        return 0xff000000|(((r<<3)|(r>>>2))<<16)|(((g<<3)|(g>>>2))<<8)|(b<<3)|(b>>>2);
+    }
+    private void pixel(int x,int y,int color,int p){
+        if(x<0||x>=W||y<0||y>=H)return;int i=y*W+x;
+        int layer=(p&15)-1;
+        if(windowed&&(windows[i]&(1<<layer))==0)return;
+        if(p<priority[i]){
+            if(effects){bottomPri[i]=priority[i];bottomColor[i]=rgb[i];}
+            priority[i]=p;rgb[i]=color;
+        }else if(effects&&p<bottomPri[i]){
+            bottomPri[i]=p;bottomColor[i]=color;
+        }
+    }
+    private static boolean windowRange(int pos,int bounds){
+        int first=bounds>>>8,last=bounds&255;
+        return first<=last?pos>=first&&pos<last:pos>=first||pos<last;
+    }
+    private void defineWindows(int ctrl){
+        int x0=raw16(io,0x40),y0=raw16(io,0x44),x1=raw16(io,0x42),y1=raw16(io,0x46);
+        for(int y=0;y<H;y++){
+            boolean v0=(ctrl&0x2000)!=0&&windowRange(y,y0),
+                v1=(ctrl&0x4000)!=0&&windowRange(y,y1);
+            for(int x=0;x<W;x++)
+                windows[y*W+x]=v0&&windowRange(x,x0)?io[0x48]:v1&&windowRange(x,x1)?io[0x49]:io[0x4a];
+        }
+    }
+    private static int effect(int c,int d,int a,int b){
+        int out=0;
+        for(int shift=0;shift<=10;shift+=5)
+            out|=Math.min(31,(((c>>shift&31)*a+(d>>shift&31)*b)>>4))<<shift;
+        return out;
+    }
+    private static int brightness(int c,int v,boolean light){
+        int out=0;
+        for(int shift=0;shift<=10;shift+=5){
+            int original=c>>shift&31;
+            int component=light?original+(((31-original)*v)>>4):original-((original*v)>>4);
+            out|=component<<shift;
+        }
+        return out;
+    }
+    private static int layerOf(int p){return p==99?5:(p&15)==0?4:(p&15)-1;}
+    void render(){
+        int ctrl=raw16(io,0),mode=ctrl&7,back=raw16(palette,0);
+        if((ctrl&128)!=0){Arrays.fill(rgb,-1);return;}
+        windowed=(ctrl&0x6000)!=0;if(windowed)defineWindows(ctrl);
+        int blend=raw16(io,0x50),style=(blend>>>6)&3;
+        int fa=Math.min(16,io[0x52]&31),fb=Math.min(16,io[0x53]&31),fy=Math.min(16,io[0x54]&31);
+        effects=(blend&0x3f00)!=0||style>=2;
+        Arrays.fill(rgb,back);Arrays.fill(priority,99);
+        if(effects){Arrays.fill(bottomPri,99);Arrays.fill(bottomColor,back);}
+        if(mode>=3 && mode<=5 && (ctrl&0x400)!=0){
+            int limitX=mode==5?160:240,limitY=mode==5?128:160,page=mode!=3&&(ctrl&16)!=0?0xa000:0;
+            for(int y=0;y<limitY;y++)for(int x=0;x<limitX;x++){
+                int pos=y*limitX+x,c=mode==4?raw16(palette,(vram[page+pos]&255)*2):raw16(vram,page+pos*2);
+                pixel(x,y,c,((raw16(io,12)&3)<<4)+3);
+            }
+        }else if(mode<3){
+            for(int bg=0;bg<(mode==0?4:mode==1?2:0);bg++)if((ctrl&(0x100<<bg))!=0)tiles(bg);
+            if(mode!=0&&(ctrl&0x400)!=0)affine(2);
+            if(mode==2&&(ctrl&0x800)!=0)affine(3);
+        }
+        boolean sprites=(ctrl&0x1000)!=0;
+        if(sprites){Arrays.fill(objPri,99);objects(ctrl,mode);}
+        for(int i=0;i<rgb.length;i++){
+            int top=priority[i],c=rgb[i],other=effects?bottomPri[i]:99,d=effects?bottomColor[i]:back;
+            boolean semi=false;
+            if(sprites&&objPri[i]!=99){
+                int obj=objPri[i];
+                if(obj<top){other=top;d=c;top=obj;c=objColor[i]&32767;semi=(objColor[i]&65536)!=0;}
+                else if(obj<other){other=obj;d=objColor[i]&32767;}
+            }
+            if(effects&&(!windowed||(windows[i]&32)!=0)){
+                boolean first=(blend&(1<<layerOf(top)))!=0,second=(blend&(256<<layerOf(other)))!=0;
+                if((semi||style==1&&first)&&second)c=effect(c,d,fa,fb);
+                else if(!semi&&first&&style>=2)c=brightness(c,fy,style==2);
+            }
+            rgb[i]=argb(c);
+        }
+    }
+    private void tiles(int bg) {
+        int cfg=raw16(io,8+2*bg),size=cfg>>>14,cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
+        int chr=(cfg>>>2&3)*0x4000, screen=(cfg>>>8&31)*0x800, p=((cfg&3)<<4)+bg+1;
+        int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;boolean deep=(cfg&128)!=0;
+        for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+            int xx=(x+h)&(cols-1),yy=(y+v)&(rows-1);
+            int page=(xx>>>8)+(yy>>>8)*(cols>>>8), idx=((yy&255)>>>3)*32+((xx&255)>>>3);
+            int tile=raw16(vram,(screen+page*0x800+idx*2)&0xffff);
+            int tx=xx&7,ty=yy&7;if((tile&1024)!=0)tx=7-tx;if((tile&2048)!=0)ty=7-ty;
+            int a=(chr+(tile&1023)*(deep?64:32)+ty*(deep?8:4)+(deep?tx:tx/2))&0xffff;
+            int value=vram[a]&255; if(!deep)value=(value>>((tx&1)*4))&15;
+            if(value!=0){int index=deep?value:(tile>>>12)*16+value;pixel(x,y,raw16(palette,index*2),p);}
+        }
+    }
+    private void affine(int bg){
+        int off=0x20+(bg-2)*0x10,cfg=raw16(io,8+bg*2),p=((cfg&3)<<4)+bg+1;
+        int pa=(short)raw16(io,off),pb=(short)raw16(io,off+2),
+            pc=(short)raw16(io,off+4),pd=(short)raw16(io,off+6);
+        int ox=(rw(0x04000000+off+8)<<4)>>4,oy=(rw(0x04000000+off+12)<<4)>>4;
+        int size=128<<(cfg>>>14),chr=(cfg>>>2&3)*0x4000,map=(cfg>>>8&31)*0x800;
+        boolean wrap=(cfg&0x2000)!=0;
+        for(int y=0;y<H;y++){
+            int ix=ox+y*pb,iy=oy+y*pd;
+            for(int x=0;x<W;x++,ix+=pa,iy+=pc){
+                int u=ix>>8,v=iy>>8;
+                if(wrap){u&=size-1;v&=size-1;}
+                else if(u<0||u>=size||v<0||v>=size)continue;
+                int tile=vram[(map+(v>>>3)*(size>>>3)+(u>>>3))&65535]&255;
+                int c=vram[(chr+tile*64+(v&7)*8+(u&7))&65535]&255;
+                if(c!=0)pixel(x,y,raw16(palette,c*2),p);
+            }
+        }
+    }
+    private static final int[][] SW={{8,16,32,64},{16,32,32,64},{8,8,16,32}};
+    private static final int[][] SH={{8,16,32,64},{8,8,16,32},{16,32,32,64}};
+    private void objects(int ctrl,int mode){
+        for(int i=0;i<128;i++){
+            int a0=raw16(oam,i*8),a1=raw16(oam,i*8+2),a2=raw16(oam,i*8+4),shape=a0>>>14;
+            boolean rot=(a0&0x100)!=0,doubled=rot&&(a0&0x200)!=0;
+            if(shape>=3||!rot&&(a0&0x200)!=0||(a0&0xc00)>=0x800)continue;
+            int s=a1>>>14,w=SW[shape][s],h=SH[shape][s];
+            int bw=doubled?w*2:w,bh=doubled?h*2:h,ox=a1&511,oy=a0&255;
+            if(ox>=256)ox-=512;if(oy+bh>256)oy-=256;
+            if(ox>=W||oy>=H||ox+bw<=0||oy+bh<=0)continue;
+            int matrix=((a1>>>9)&31)*32+6;
+            int a=(short)raw16(oam,matrix),b=(short)raw16(oam,matrix+8),
+                cMat=(short)raw16(oam,matrix+16),d=(short)raw16(oam,matrix+24);
+            int base=a2&1023,prio=((a2>>>10&3)<<4);boolean deep=(a0&8192)!=0,one=(ctrl&64)!=0;
+            if(mode>=3&&base<512)continue;
+            if(deep)base&=~1;
+            int stride=one?(w/8)*(deep?2:1):32;
+            for(int y=Math.max(0,-oy),ys=Math.min(bh,H-oy);y<ys;y++)
+              for(int x=Math.max(0,-ox),xs=Math.min(bw,W-ox);x<xs;x++){
+                int u,v;
+                if(rot){
+                    int dx=x-bw/2,dy=y-bh/2;
+                    u=((a*dx+b*dy)>>8)+w/2;v=((cMat*dx+d*dy)>>8)+h/2;
+                    if(u<0||u>=w||v<0||v>=h)continue;
+                }else{u=(a1&0x1000)!=0?w-1-x:x;v=(a1&0x2000)!=0?h-1-y:y;}
+                int t=base+(v>>>3)*stride+(u>>>3)*(deep?2:1);
+                int address=0x10000+(((t&1023)*32+(v&7)*(deep?8:4)+(deep?(u&7):(u&7)/2))&0x7fff);
+                int c=vram[address]&255;if(!deep)c=(c>>((u&1)*4))&15;
+                if(c!=0){
+                    int dst=(oy+y)*W+ox+x;
+                    if(prio<objPri[dst]&&(!windowed||(windows[dst]&16)!=0)){
+                        objPri[dst]=prio;
+                        objColor[dst]=raw16(palette,512+2*(deep?c:((a2>>>12)*16+c)))|((a0&0x400)!=0?65536:0);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,91 @@
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const qualified = "com.gba2apk.game";
+const hex = n => "0x" + (n >>> 0).toString(16);
+
+// Lower the existing frontend's restricted operation strings, not arbitrary C.
+// Any unknown operation is rejected instead of running a decoder on Android.
+function lower(line, key) {
+  if (/^\s*\/\*/.test(line)) {
+    if (line.includes("(dato)")) return "if(g.endBlock()) {g.unsupported(\"instruction\");return;}";
+    return "";
+  }
+  if (/\/\* TODO:/.test(line))
+    return "if(g.endBlock()) {g.unsupported(\"banked block transfer\");return;}";
+  line = line.replace(/gba_dp(_exc)?\(0x([0-9a-f]+)(?:,\s*&CPSR)?\)/gi,
+    (_, exc, h) => {
+      const w = parseInt(h, 16), op = (w >>> 21) & 15, rn = (w >>> 16) & 15, rd = (w >>> 12) & 15;
+      const imm = !!(w & 0x02000000), set = !!(w & 0x00100000);
+      const regAmount = !!(w & 0x10) && !imm, rm = w & 15;
+      const operand = imm ? `g.imm(${w&255},${((w>>>8)&15)*2})`
+        : `g.shift(${rm},${(w>>>5)&3},${regAmount ? "R[" + ((w>>>8)&15) + "] & 255" : (w>>>7)&31},${regAmount})`;
+      return `g.alu(${op},${rn},${rd},${operand},${set},${!!exc},${regAmount})`;
+    })
+    .replace(/\(uint64_t\)R\[(\d+)\]/g, "Integer.toUnsignedLong(R[$1])")
+    .replace(/(Integer\.toUnsignedLong\(R\[\d+\]\)\s*\*)\s*R\[(\d+)\]/g, "$1 Integer.toUnsignedLong(R[$2])")
+    .replace(/(<<32\)\|)R\[(\d+)\]/g, "$1Integer.toUnsignedLong(R[$2])")
+    .replace(/\b(?:uint64_t|int64_t)\b/g, "long")
+    .replace(/\(uint32_t\)/g, "(int)").replace(/\(int32_t\)/g, "(int)")
+    .replace(/\((?:u?int8_t)\)/g, "(byte)").replace(/\((?:u?int16_t)\)/g, "(short)")
+    .replace(/\buint32_t\b/g, "int")
+    .replace(/\b(0x[0-9a-f]+|[0-9]+)u\b/gi, (_, n) => /^0x/i.test(n) ? n : hex(Number(n)))
+    .replace(/,\s*&CPSR\b/g, "")
+    .replace(/gba_cond\((0x[0-9a-f]+),\s*CPSR\)/gi, "gba_cond($1)")
+    .replace(/\bCPSR\b/g, "g.CPSR")
+    .replace(/\(\(R\[(\d+)\]\s*&\s*0x1\)\s*\?/g, "((R[$1] & 1) != 0 ?")
+    .replace(/\((_(?:t|bx)\d*)\s*\?/g, "($1 != 0 ?")
+    .replace(/if\s*\((\d+\s*&\s*\(1<<_i\))\)/g, "if (($1) != 0)")
+    .replace(/\bgba_([a-z0-9_]+)\(/g, (m, name) => {
+      const supported = /^(cond|jblock|[rw][bhw]|ldrs?h|shift_off|set_nz(?:64)?|cmpv|clz|mrs|msr|exception_return|swi)$/;
+      if (!supported.test(name)) throw Error(`Java lowering: ${hex(key)}: ${m}`);
+      return "g." + name + "(";
+    })
+    .replace(/\breturn;/g, "if(g.endBlock())return;");
+  if (/\b(?:uint\w*_t|int\d+_t|goto)\b/.test(line)) throw Error("Unsupported operation: " + line);
+  return line;
+}
+
+module.exports = function emit(dir, rom, entry, blocks, noCartridge) {
+  fs.mkdirSync(dir, {recursive:true});
+  if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
+    throw Error("Use an empty directory for --java-dir");
+  const sorted = blocks.slice().sort((a,b) => (a.key>>>0) - (b.key>>>0));
+  const groups = [];
+  for (let i=0;i<sorted.length;i+=128) groups.push(sorted.slice(i,i+128));
+  for (let i=0;i<groups.length;i++) {
+    const group=groups[i];
+    const src = [`package ${qualified};\nimport static ${qualified}.Game.*;\nfinal class JavaBlock${i} {`,
+      "static int run(Game g, int key) { switch (key) {"];
+    for (let n=0;n<group.length;n++) { const b=group[n]; src.push(`case ${hex(b.key)}: f${n}(g); return ${Math.max(1, Math.round(b.ninstr * (b.key&1 ? 1.2 : 1.3)))};`); }
+    src.push("default: return 0; }}");
+    for (let n=0;n<group.length;n++) {
+      const b=group[n];
+      src.push(`static void f${n}(Game g) { int[] R = g.R;\n`);
+      Array.prototype.push.apply(src,b.lines.map(l=>lower(l,b.key)));
+      src.push("}");
+    }
+    src.push("}");
+    fs.writeFileSync(path.join(dir, `JavaBlock${i}.java`), src.join("\n"));
+  }
+  const sha = crypto.createHash("sha256").update(rom).digest("hex");
+  const storage=noCartridge && rom.indexOf("FLASH1M_V")>=0 ? 2 :
+    noCartridge && (rom.indexOf("FLASH512_V")>=0 || rom.indexOf("FLASH_V")>=0) ? 1 : 0;
+  // Binary partition by key: logarithmic routing between shards; no opcode fetch.
+  const lookup=(lo,hi)=>{
+    if (lo===hi) return `return JavaBlock${lo}.run(g, k);`;
+    const mid=(lo+hi)>>1, edge=groups[mid].at(-1).key;
+    return `if(Integer.compareUnsigned(k,${hex(edge)})<=0){${lookup(lo,mid)}}else{${lookup(mid+1,hi)}}`;
+  };
+  fs.writeFileSync(path.join(dir,"Program.java"), `package ${qualified};
+public final class Program {
+  public static final int ENTRY=${hex(entry)};
+  public static final String ROM_SHA256="${sha}";
+  public static final int BLOCKS=${blocks.length};
+  public static final boolean NO_CARTRIDGE=${!!noCartridge};
+  static final int SAVE_KIND=${storage};
+  static int run(Game g,int k) {${groups.length ? lookup(0,groups.length-1) : "return 0;"}}
+}\n`);
+  console.error(`[java] ${blocks.length} bloques y ${groups.length} clases de código específico para la ROM`);
+};
