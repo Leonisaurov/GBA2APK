@@ -6,6 +6,7 @@ mkdir "$d/staged" "$d/fixtures" "$d/emitted"
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 bash "$root/factory/stage-compiler.sh" "$d/staged"
 node "$root/tools/tests/local-thumb-dispatch-fixture.js" "$d/fixtures"
+node "$root/tools/tests/thumb-mask-switch.js" "$d/fixtures"
 node "$root/tools/tests/bios-visual-fixture.js" "$d/fixtures"
 node "$root/tools/tests/irq-bootstrap-fixture.js" "$d/fixtures"
 node "$root/tools/tests/cpuset-bank-audit.js" "$d/fixtures"
@@ -289,4 +290,11 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/LumaPaletteProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.LumaPaletteProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="thumb-mask-switch-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ThumbMaskSwitchProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.ThumbMaskSwitchProbe "${expected[@]}"
 done
