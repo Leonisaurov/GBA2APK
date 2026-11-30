@@ -42,7 +42,7 @@ function prepare(rom){
             !shape(fn+0x90,[0x4640,0x8801,0x4c00,0x0c20,0x4281,0xd12f,0x4641,0x68c8,0x60f8,0x8880])||
             !shape(fn+0xfc,[0x4641,0x8808,0xf000,0xf800,0x1c39,0x3140,0x8008])||
             !shape(fn+0x124,[0x4640,0x8841,0x4800,0x4281,0xd009,0x4641,0x8848,0xf000,0xf800]))continue;
-        eng.set(fn,{fn,rows:new Map(),coordinates:new Map()});
+        eng.set(fn,{fn,rows:new Map(),coordinates:new Map(),offsets:new Map()});
     }
     if(!eng.size)return {plans,sites,seeds};
     for(const f of roots){
@@ -63,23 +63,33 @@ function prepare(rom){
             if(preservesArgument(x))continue;
             break;
         }
-        if(!ref||ref.value&3||e.rows.has(ref.value))continue;
-        const at=ref.value-ROM;
-        if(!good(at,24)||ov(at,24,e.fn,0x150)||ov(at,24,definition,p+4-definition)||ov(at,24,ref.a,4))continue;
-        const oam=w(at+4),anims=w(at+8),images=w(at+12),affines=w(at+16),callback=w(at+20),ptr=oam-ROM;
-        function indirect(a){
-            return !(a&3)&&good(a-ROM,4)&&!(w(a-ROM)&3)&&good(w(a-ROM)-ROM,4)&&!ov(w(a-ROM)-ROM,4,at,24);
+        if(!ref)continue;
+        const refs=[[ref,definition]],q=definition;
+        if(good(q-12,12)&&(h(q-12)&0xf8ff)===0x2800&&(h(q-10)&0xff00)===0xd000&&
+            q-6+((h(q-10)<<24)>>23)===q&&(h(q-8)&0xff00)===0x4800&&(h(q-6)&0xf800)===0xe000&&
+            q-2+((h(q-6)<<21)>>20)===q+2){
+            const alternate=lit(q-8);
+            if(alternate)refs.push([alternate,q-12]);
         }
-        if(images!==0||(oam&3)||!good(ptr,8)||ov(ptr,8,at,24)||!indirect(anims)||!indirect(affines)||
-            !(callback&1)||!good(callback-ROM-1,2))continue;
-        const cb=h(callback-ROM-1);
-        if(cb!==0x4770&&(cb&0xfe00)!==0xb400)continue;
-        const a=h(ptr),b=h(ptr+2),c=h(ptr+4),d=h(ptr+6),mode=(a>>>8)&3,gfx=(a>>>10)&3,shape=(a>>>14)&3;
-        if(gfx===3||shape===3)continue;
-        if(++records>1024)return {plans:[],sites:new Map(),seeds:new Map()};
-        e.rows.set(ref.value,{template:ref.value,tileTag:h(at),paletteTag:h(at+2),oam,anims,images,affines,callback,
-            first:[a&255,mode,gfx,(a>>>12)&1,(a>>>13)&1,shape,b&511,(b>>>9)&31,b>>>14],
-            second:[c&1023,(c>>>10)&3,c>>>12,d]});
+        for(const [ref,definition] of refs){
+            if(!ref||ref.value&3||e.rows.has(ref.value))continue;
+            const at=ref.value-ROM;
+            if(!good(at,24)||ov(at,24,e.fn,0x150)||ov(at,24,definition,p+4-definition)||ov(at,24,ref.a,4))continue;
+            const oam=w(at+4),anims=w(at+8),images=w(at+12),affines=w(at+16),callback=w(at+20),ptr=oam-ROM;
+            function indirect(a){
+                return !(a&3)&&good(a-ROM,4)&&!(w(a-ROM)&3)&&good(w(a-ROM)-ROM,4)&&!ov(w(a-ROM)-ROM,4,at,24);
+            }
+            if(images!==0||(oam&3)||!good(ptr,8)||ov(ptr,8,at,24)||!indirect(anims)||!indirect(affines)||
+                !(callback&1)||!good(callback-ROM-1,2))continue;
+            const cb=h(callback-ROM-1);
+            if(cb!==0x4770&&(cb&0xfe00)!==0xb400)continue;
+            const a=h(ptr),b=h(ptr+2),c=h(ptr+4),d=h(ptr+6),mode=(a>>>8)&3,gfx=(a>>>10)&3,shape=(a>>>14)&3;
+            if(gfx===3||shape===3)continue;
+            if(++records>1024)return {plans:[],sites:new Map(),seeds:new Map()};
+            e.rows.set(ref.value,{template:ref.value,tileTag:h(at),paletteTag:h(at+2),oam,anims,images,affines,callback,
+                first:[a&255,mode,gfx,(a>>>12)&1,(a>>>13)&1,shape,b&511,(b>>>9)&31,b>>>14],
+                second:[c&1023,(c>>>10)&3,c>>>12,d]});
+        }
     }
     // Once a constructor is proved, look for an independently bounded x/y
     // pair list passed as its two positional arguments. The same row can
@@ -104,6 +114,21 @@ function prepare(rom){
         }
         if(pairs.length===count)e.coordinates.set(ROM+p,{table:table.value,pairs});
     }
+    for(const p of find(rom,0xffff,0x7809,HEADER+8,rom.length-70)){
+        const a=p-8,producer=p+14,loop=p+66,
+            stem=[0x4900,0x1861,0x220a,0x5eb0,0x7809,0x1840,0x2101,0x9100,0x4649,0x4642,0x1c3b,0xf000,0xf800];
+        if(!shape(a-2,[0x2400])||!shape(a,stem)||!shape(loop-4,[0x3401])||
+            (h(loop-2)&0xff00)!==0x2c00||(h(loop)&0xff00)!==0xdd00||loop+4+((h(loop)<<24)>>23)!==a)
+            continue;
+        const helper=call(producer),table=lit(a),count=(h(loop-2)&255)+1;
+        if(!table||count<2||count>32||!shape(helper,[0xb5f0,0x4647,0xb480,0x1c04,0x1c0d,0x4690,0x1c1f,0x9806])||
+            !shape(helper+32,[0x1409,0x042a,0x1412,0x2300,0xf000,0xf800]))continue;
+        const e=entry.get(call(helper+40)),base=table.value-ROM;
+        if(!e||!e.rows.size||!good(base,count)||ov(base,count,a-2,loop+2-(a-2))||
+            ov(base,count,table.a,4)||ov(base,count,helper,48)||[...e.rows.values()].some(r=>ov(base,count,r.template-ROM,24)))
+            continue;
+        if(e.offsets.size<64)e.offsets.set(ROM+p,{table:table.value,offsets:Array.from({length:count},(_,i)=>rom.readUInt8(base+i))});
+    }
     for(const e of eng.values())if(e.rows.size){
         const i=plans.push(e)-1,f=(off,x)=>sites.set(ROM+e.fn+off,x);
         for(const [pc,reg,field] of [[0x60,0,4],[0x6c,0,8],[0x70,0,16],[0x76,0,20],
@@ -113,6 +138,8 @@ function prepare(rom){
             for(const [d,reg,ax,signed] of [[0,1,0,true],[4,2,2,true],[42,0,2,false]])
                 sites.set(pc+d,`R[${reg}]=NativeSpriteLayout.coord${i}_${j}(g,R[6],${ax},${signed});`);
         }
+        for(const [j,[pc]] of [...e.offsets].entries())
+            sites.set(pc,`R[1]=NativeSpriteLayout.offset${i}_${j}(g,R[1],R[4]);`);
         f(0x62,`R[1]=NativeSpriteLayout.oam${i}(g,R[8],R[0],true);`);
         f(0x64,`R[0]=NativeSpriteLayout.oam${i}(g,R[8],R[0],false);`);
         seeds.set(ROM+e.fn+0x76,[...new Set([...e.rows.values()].map(x=>x.callback))]);
@@ -131,6 +158,12 @@ function emit(dir,plans){
                 `    static int coord${i}_${j}(Game g,int p,int axis,boolean signed){int d=p-${hex(table)};`,
                 `        if(d<0||(d&3)!=0||d>=${pairs.length*4}||(axis!=0&&axis!=2))return signed?g.ldrsh(p+axis):g.ldrh(p+axis);`,
                 `        int v=COORD${i}_${j}[(d+axis)>>>1];return signed?v:v&65535;`, "    }");
+        }
+        for(const [j,{table,offsets}] of [...p.offsets.values()].entries()){
+            lines.push(`    private static final int[] OFFSET${i}_${j}={${offsets.join(",")}};`,
+                `    static int offset${i}_${j}(Game g,int p,int index){`,
+                `        if(index<0||index>=${offsets.length}||p!=${hex(table)}+index)return g.rb(p);`,
+                `        return OFFSET${i}_${j}[index];`, "    }");
         }
         const rows=[...p.rows.values()].sort((a,b)=>a.template-b.template),groups=[];
         for(let j=0;j<rows.length;j+=40)groups.push(rows.slice(j,j+40));
