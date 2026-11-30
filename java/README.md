@@ -270,3 +270,8 @@ juego sea jugable.
 con DMA3: traduce el despachador ARM en IWRAM y materializa solo los
 punteros de datos verificados. Los bytes de código no están
 disponibles como datos en ejecución.
+
+`node tools/cpuset-bank-audit.js entrada.gba informe.json` detecta un
+productor Thumb de CpuSet a IWRAM y separa instrucciones alcanzables,
+literales y zonas no clasificadas. Reporta los cambios ARM/Thumb y los
+saltos indirectos no resueltos. Solo diagnostica: no instala el banco.

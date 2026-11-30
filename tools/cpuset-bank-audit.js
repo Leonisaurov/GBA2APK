@@ -1,0 +1,144 @@
+"use strict";
+const find=require("./halfword-candidates"),{translateARM,translateThumb}=require("./arm.js");
+const ROM=0x08000000,IWRAM=0x03000000,VECTOR=0x03007ffc;
+const signed=(n,b)=>(n<<(32-b))>>(32-b);
+
+// Bound a Thumb CpuSet producer without a title, hash or fixed source address.
+function inspect(rom,p){
+    const h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
+    if(p<0xcc||p+4>rom.length)return null;
+    const hi=h(p),lo=h(p+2);
+    if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800||
+       h(p-10)!==0x2102||h(p-8)!==0x4249||h(p-6)!==0x4008)return null;
+    const wrapper=p+4+(signed(hi&2047,11)<<12)+2*(lo&2047);
+    if(wrapper<0xc0||wrapper+4>rom.length||h(wrapper)!==0xdf0b||h(wrapper+2)!==0x4770)return null;
+    const literal=(site,reg)=>{
+        const op=h(site),at=((site+4)&~3)+(op&255)*4;
+        return (op&0xff00)===(0x4800|(reg<<8))&&at>=p+4&&at+4<=rom.length?
+            {at,value:w(at)}:null;
+    };
+    const a=literal(p-12,0),b=literal(p-4,1),c=literal(p-2,2);
+    if(!a||!b||!c||!(a.value&1)||(c.value&0xfff00000)!==0x04000000)return null;
+    const source=a.value&~1,dest=b.value,control=c.value,bytes=(control&0xfffff)*4,end=source-ROM+bytes;
+    if(((source|dest)&3)||source<ROM+0xc0||!bytes||bytes>0x2000||end>rom.length||
+        dest<IWRAM||dest+bytes>VECTOR)return null;
+    const overlaps=(start,stop)=>source-ROM<stop&&end>start;
+    if(overlaps(p-12,p+4)||overlaps(wrapper,wrapper+4)||[a,b,c].some(x=>overlaps(x.at,x.at+4)))return null;
+    return {source,dest,bytes,control,call:ROM+p,link:ROM+p+5,wrapper:ROM+wrapper};
+}
+
+function classify(rom,bank){
+    const start=bank.source-ROM,end=start+bank.bytes,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const queue=[{p:start,thumb:true,prev:null}],seen=new Map(),code=new Set(),literal=new Set(),
+        entries=new Set([bank.dest|1]),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set();
+    function edge(p,thumb,prev=null,entry=true){
+        if(p<start||p+(thumb?2:4)>end||(p&(thumb?1:3))){
+            findings.add("destino fuera del banco");return;
+        }
+        if(entry)entries.add((bank.dest+p-start)|Number(thumb));
+        queue.push({p,thumb,prev});
+    }
+    function pool(p){
+        if(p<start||p+4>end||(p&3)){findings.add("literal fuera del banco");return;}
+        for(let i=0;i<4;i++){
+            if(code.has(p+i))findings.add("código se solapa con literal");
+            literal.add(p+i);
+        }
+    }
+    for(let cursor=0;cursor<queue.length;cursor++){
+        const {p,thumb,prev}=queue[cursor],key=p*2+Number(thumb);
+        if(seen.has(key)){
+            if(links.has(key)&&links.get(key)!==prev)findings.add("BX alcanzable sin definición contigua");
+            continue;
+        }
+        seen.set(key,true);
+        const instr=thumb?h(p):w(p);
+        const pair=thumb&&(instr&0xf800)===0xf000&&p+4<=end&&(h(p+2)&0xf800)===0xf800;
+        const width=thumb&&!pair?2:4;
+        const translated=thumb?translateThumb(instr,ROM+p,pair?h(p+2):null):translateARM(instr,ROM+p);
+        if(translated===null||p+width>end){findings.add("opcode no traducido");continue;}
+        for(let j=0;j<width;j++){
+            if(code.has(p+j)||literal.has(p+j))findings.add("intervalos de código incompatibles");
+            code.add(p+j);
+        }
+        let next=true;
+        if(thumb){
+            if(pair){
+                edge(p+4+(signed(instr&2047,11)<<12)+2*(h(p+2)&2047),true);
+                edge(p+4,true);next=false;
+            }else if((instr&0xf800)===0xe000){
+                edge(p+4+2*signed(instr&2047,11),true);next=false;
+            }else if((instr&0xf000)===0xd000&&((instr>>8)&15)<14){
+                edge(p+4+2*signed(instr&255,8),true);
+            }else if((instr&0xff87)===0x4700){
+                const rm=(instr>>>3)&15;
+                if(rm===15){
+                    edge((p+4)&~3,false);stateChanges.add(bank.dest+p-start);
+                }else if(rm<8&&prev===p-2&&(h(prev)&0xff00)===(0xa000|(rm<<8))){
+                    const t=((prev+4)&~3)+4*(h(prev)&255);
+                    links.set(key,prev);edge(t,false);stateChanges.add(bank.dest+p-start);
+                }else if(rm!==14){findings.add("BX indirecto sin destino probado");unresolved.add((bank.dest+p-start)|1);}
+                next=false;
+            }else if((instr&0xff00)===0xbd00)next=false;
+            else if((instr&0xf800)===0x4800)pool(((p+4)&~3)+4*(instr&255));
+            else if((instr&0xff87)===0x4687||(instr&0xff87)===0x4487||
+                    instr===0xc800||(instr&0xf800)===0xf800){
+                findings.add("control Thumb indirecto");next=false;
+            }
+        }else{
+            const cond=instr>>>28;
+            if((instr&0x0e000000)===0x0a000000&&cond!==15){
+                edge(p+8+4*signed(instr&0xffffff,24),false);
+                if(instr&0x01000000)edge(p+4,false);
+                next=cond!==14;
+            }else if((instr&0x0ffffff0)===0x012fff10){
+                const rm=instr&15,adr=prev===p-4?w(prev):0,kind=(adr&0xfff00000)>>>0;
+                if(cond===14&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
+                   (kind===0xe2800000||kind===0xe2400000)){
+                    const byte=adr&255,rotate=((adr>>>8)&15)*2,
+                        delta=((byte>>>rotate)|(byte<<(32-rotate)))>>>0,
+                        target=prev+8+(kind===0xe2800000?delta:-delta),intoThumb=(target&1)!==0;
+                    links.set(key,prev);edge(target&~1,intoThumb);
+                    if(intoThumb)stateChanges.add(bank.dest+p-start);
+                }else if(rm!==14){
+                    findings.add("BX indirecto sin destino probado");unresolved.add(bank.dest+p-start);
+                }
+                next=cond!==14;
+            }else if((instr&0x0f7f0000)===0x051f0000){
+                pool(p+8+((instr&0x800000)?1:-1)*(instr&4095));
+                if((instr>>>12&15)===15){findings.add("lectura ARM indirecta al PC");next=cond!==14;}
+            }else if((instr&0x0c10f000)===0x0410f000){
+                findings.add("lectura ARM indirecta al PC");next=cond!==14;
+            }else if((instr&0x0c000000)===0&&((instr>>>12)&15)===15&&
+                     ![8,9,10,11].includes((instr>>>21)&15)){
+                const ret=(instr&0x0fffffff)===0x01a0f00e;
+                if(!ret)findings.add("control ARM indirecto");
+                next=cond!==14;
+            }else if((instr&0x0e108000)===0x08108000){
+                if(((instr>>>16)&15)!==13)findings.add("control ARM indirecto");
+                next=cond!==14;
+            }
+        }
+        if(next)edge(p+width,thumb,p,false);
+    }
+    const classified=code.size+Array.from(literal).filter(p=>!code.has(p)).length;
+    return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
+        entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),
+        scope:"solo diagnóstico; no instala código ni datos"};
+}
+function audit(rom){
+    if(rom.length<0xf0)return [];
+    const results=[];
+    for(const p of find(rom,0xf800,0xf000,0xcc,rom.length-3)){
+        const bank=inspect(rom,p);
+        if(bank)results.push({...bank,...classify(rom,bank)});
+        if(results.length>=64)break;
+    }
+    return results;
+}
+module.exports={inspect,classify,audit};
+if(require.main===module){
+    const fs=require("node:fs");
+    if(process.argv.length!==4)throw Error("Uso: node tools/cpuset-bank-audit.js entrada.gba informe.json");
+    fs.writeFileSync(process.argv[3],JSON.stringify(audit(fs.readFileSync(process.argv[2])),null,2)+"\n",{flag:"wx"});
+}
