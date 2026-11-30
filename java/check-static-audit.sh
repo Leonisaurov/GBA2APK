@@ -16,5 +16,11 @@ assert.equal(wide.budgetReached,false);
 assert.equal(wide.findings.missingStaticEdges,0);
 assert.ok(wide.reachableEmittedBlocks>few.reachableEmittedBlocks);
 assert.equal(wide.completeGameProven,false);
-console.log("PASS presupuesto insuficiente detectado en salto de literal ARM");
+assert.ok(wide.coverage.instructions.modes.arm.uniqueSites>few.coverage.instructions.modes.arm.uniqueSites);
+for(const mode of Object.values(wide.coverage.instructions.modes))
+    assert.equal(mode.uniqueSites,Object.values(mode.byMnemonic).reduce((a,b)=>a+b,0));
+for(const field of ["graphics","audio","text","startupAndMemory"])
+    assert.equal(typeof wide.coverage.typedModels[field],"object");
+assert.deepEqual(wide.profileInputs,{seedCount:0,observedStarts:0,requestedRelocations:0,explicitThumbRange:false});
+console.log("PASS faltantes por presupuesto, inventario separado y perfil vacío sin falsa compatibilidad");
 NODE

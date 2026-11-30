@@ -222,6 +222,14 @@ function registeredCallbacks(rom){
         if((t&1)&&ok(off,4)&&((h(off)&0xff00)===0xb500||h(off)===0x4770))targets.add(t);
         if(targets.size>256)return new Set();
     }
+    for(const p of find(rom,0xffff,0x600a,HEADER+30,rom.length-12)){
+        if(!ok(call(p-30),2)||!shape(p-26,[0x0600,0x0e01,0x1c0c,0x2940,0xd00c])||
+            !arenas.has(lit(p-16,3))||!shape(p-14,[0x0108,0x1840,0x0080,0x1c19,0x311c,0x1841])||
+            !shape(p+2,[0x18c0,0x2187,0x0089,0x8601,0x1c20]))continue;
+        const t=lit(p-2,2),off=t-ROM-1;
+        if((t&1)&&ok(off,4)&&(h(off)&0xff00)===0xb500)targets.add(t);
+        if(targets.size>256)return new Set();
+    }
     return targets;
 }
 module.exports={prepare,emit,registeredCallbacks};

@@ -63,6 +63,17 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     for(const change of [
         x=>x.writeUInt32LE(dest+68,put+40),x=>x.writeUInt16LE(0x3518,put+22),x=>x.writeUInt16LE(0x2e3e,runner+60)
     ]){const altered=Buffer.from(b);change(altered);assert.equal(api.registeredCallbacks(altered).size,0);}
+    const guarded=put+0x60,guardedTarget=next+0x20;
+    bl(guarded,thunk);
+    seq(guarded+4,[0x0600,0x0e01,0x1c0c,0x2940,0xd00c]);
+    lit(guarded+14,3,guarded+48,dest);
+    seq(guarded+16,[0x0108,0x1840,0x0080,0x1c19,0x311c,0x1841]);
+    lit(guarded+28,2,guarded+52,ROM+guardedTarget+1);h(guarded+30,0x600a);
+    seq(guarded+32,[0x18c0,0x2187,0x0089,0x8601,0x1c20]);
+    seq(guardedTarget,[0xb500,0x279b+id,0xbd00]);
+    assert.deepEqual([...api.registeredCallbacks(b)],[ROM+next+1,ROM+guardedTarget+1]);
+    const noGuard=Buffer.from(b);noGuard.writeUInt16LE(0x2941,guarded+10);
+    assert.equal(api.registeredCallbacks(noGuard).has(ROM+guardedTarget+1),false);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
         ROM+next+1,0x96+id].join(" ")+"\n");

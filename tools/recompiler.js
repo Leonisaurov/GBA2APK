@@ -1062,7 +1062,8 @@ if (javaDir) {
   // before a large cartridge's speculative pointer scan can spend the budget.
   const abiCallbacks=new Set([...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
-    ...(thumbCallbacks?.discoverTaskTargets(rom)??[]),...(spriteLayoutModule?.registeredCallbacks(rom)??[])]);
+    ...(thumbCallbacks?.discoverTaskTargets(rom)??[]),...(spriteLayoutModule?.registeredCallbacks(rom)??[]),
+    ...(thumbCallbacks?.discoverStateSlots(rom)??[])]);
   const callbackEdges=[];
   const callbackBodies=[];
   function reserveCallbackBlock(address,thumb){
@@ -1370,6 +1371,22 @@ if (javaDir) {
   if(auditPath){
     const summary=require("./translation-audit")({entry:entryTarget,blocks,discarded,budget:maxBlocks});
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
+    summary.profileInputs={seedCount:profile?.seeds.length??null,
+      observedStarts:profile?.observed?.length??0,requestedRelocations:profile?.relocations.length??null,
+      explicitThumbRange:!!profile?.thumbCodeRange};
+    summary.coverage.typedModels={
+      scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
+      graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,
+        spriteLayoutGroups:spriteLayout?.plans.length??0,allocatedLz77Assets:heapLz?.assets.size??0,
+        compressedSheetAssets:compressedSprites?.assets.size??0,
+        rawSheetGroups:compressedSprites?.raw.rawPlans.length??0},
+      audio:{playerGroups:audioPlayers?.plans.length??0,musicStreamsAccepted:mp2k?.accepted??0,
+        musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
+      text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
+        fontAttributeTables:menuText?.attributes.size??0,windowLayoutGroups:windowLayout?.plans.length??0},
+      startupAndMemory:{typedCrtGroups:typedCrt.length,closedIrqInstallers:irqBoot?.records.length??0,
+        installedInstructionBanks:installedBanks.length}
+    };
     fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});
   }
   process.exit(0);

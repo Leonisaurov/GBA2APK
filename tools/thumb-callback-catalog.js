@@ -307,4 +307,37 @@ function discoverTaskTargets(rom){
     }
     return targets;
 }
-module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,emit,MAX_PLANS};
+// The record endpoint contains a base/limit pair and a callback. Both
+// publication paths normalize to the same store; validate the RAM reader
+// independently instead of treating every nearby literal as executable.
+function discoverStateSlots(rom){
+    const arenas=new Set(),targets=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
+    const ram=(p,n)=>(p&3)===0&&(p>=0x02000000&&p+n<=0x02040000||p>=0x03000000&&p+n<=0x03008000);
+    for(const p of find(rom,0xffff,0x6800,HEADER+94,rom.length-34)){
+        const f=p-94,base=lit(f+2,4);
+        if(!ram(base,24)||!eq(f,[0xb510])||!eq(f+4,[0x7d60,0x2800,0xd037,0x2803,0xd11a])||
+            !eq(p-6,[0x7d20,0x0080,0x1900,0x6800,0x6008,0x68a0,0x6048,0x68e0,0x6088,0x6888,0x6920])||
+            !eq(p+20,[0x7d20,0x2101,0x4048,0x7520,0xbc10,0xbc01,0x4700]))continue;
+        arenas.add(base);
+    }
+    if(!arenas.size)return targets;
+    for(const p of find(rom,0xff00,0x4900,HEADER+14,rom.length-4)){
+        const region=lit(p-12,1);
+        if(!arenas.has(lit(p-14,0))||region===null||(region&1)||!ram(region&~3,16)||
+            !eq(p-10,[0x6001,0x22f0,0x00d2,0x1889,0x6041]))continue;
+        const op=h(p+2),store=(op&0xf800)===0xe000?p+6+((op<<21)>>20):p+2;
+        if(!eq(store,[0x6101,0x1c01,0x9801,0x60c8,0x9800,0x6088,0x4668,0x7a00,0x7548]))continue;
+        const t=lit(p,1),f=t-BASE-1;
+        if((t&1)&&ok(f,12)&&arenas.has(lit(f,0))&&eq(f+2,[0x6882,0x7d01,0x0108,0x1a40,0x01c0]))
+            targets.add(t);
+        if(targets.size>128)return new Set();
+    }
+    return targets;
+}
+module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,emit,MAX_PLANS};

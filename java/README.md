@@ -62,6 +62,14 @@ exactas con un arranque frío sobre una ROM sintética, sin FireRed ni ROM
 en ejecución. Un informe sin excepciones no demuestra que se haya
 recorrido todo el juego.
 
+La auditoría de `probe-detached.sh` separa los sitios de instrucciones
+ARM y Thumb, las aristas directas o indirectas que faltan, los modelos
+de recursos reconocidos y las estructuras de arranque o memoria.
+`profileInputs` indica qué aportó un perfil manual. Los sitios cubiertos
+son los alcanzables en el grafo estático auditado; los modelos reconocidos
+no prueban que se hayan usado en ejecución. El resultado de una ROM no
+certifica a las demás.
+
 ## Crear el APK Java
 
 Exporta `JAVA_HOME` (JDK) y `ANDROID_HOME` (Android SDK Platform +

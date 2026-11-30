@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0xf00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x1200),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -103,6 +103,22 @@ for(const [id,loader,validator,table,count,dest] of [
     assert.equal(api.discoverTaskTargets(unrelated).has(BASE+next+1),false);
     const badFollow=Buffer.from(b);badFollow.writeUInt16LE(0x6861,objectTask+14);
     assert.deepEqual([...api.discoverTaskTargets(badFollow)],[BASE+task+1,BASE+objectTask+1]);
+    const state=0xf40+0x80*id,start=state+0x100,publish=start+14,leaf=state+0x1b0,store=id?publish+2:state+0x160;
+    h(state,0xb510);ldr(state+2,4,state+0xa0);w(state+0xa0,dest);
+    seq(state+4,[0x7d60,0x2800,0xd037,0x2803,0xd11a]);
+    seq(state+88,[0x7d20,0x0080,0x1900,0x6800,0x6008,0x68a0,0x6048,0x68e0,0x6088,0x6888,0x6920]);
+    seq(state+114,[0x7d20,0x2101,0x4048,0x7520,0xbc10,0xbc01,0x4700]);
+    ldr(start,0,start+0x40);w(start+0x40,dest);ldr(start+2,1,start+0x44);w(start+0x44,dest+0x182);
+    seq(start+4,[0x6001,0x22f0,0x00d2,0x1889,0x6041]);
+    ldr(publish,1,start+0x48);w(start+0x48,BASE+leaf+1);
+    if(!id)h(publish+2,0xe000|(((store-publish-6)>>1)&2047));
+    seq(store,[0x6101,0x1c01,0x9801,0x60c8,0x9800,0x6088,0x4668,0x7a00,0x7548]);
+    ldr(leaf,0,leaf+24);w(leaf+24,dest);seq(leaf+2,[0x6882,0x7d01,0x0108,0x1a40,0x01c0]);
+    assert.deepEqual([...api.discoverStateSlots(b)],[BASE+leaf+1]);
+    for(const mutation of [
+        x=>x.writeUInt32LE(dest+4,leaf+24),x=>x.writeUInt16LE(0x6141,store),
+        x=>x.writeUInt32LE(dest+0x183,start+0x44)
+    ]){const bad=Buffer.from(b);mutation(bad);assert.equal(api.discoverStateSlots(bad).size,0);}
     fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
     fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id,
         BASE+task+1,0x94+id].join(" ")+"\n");
