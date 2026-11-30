@@ -25,6 +25,13 @@ public final class Game {
     int CPSR=0x1f, pendingShift, cycle, serial, traceCount, key, blocks;
     private final int[] audio=new int[8192], afHead=new int[2], afTail=new int[2];
     private final int[][] soundFifo=new int[2][32];
+    private static final int PSG_RATE=32768;
+    private static final int[] SQUARE_DUTY={0x01,0x81,0x87,0x7e};
+    private final int[] heldPcm=new int[2];
+    private volatile boolean psgStream;
+    private boolean squareOn;
+    private int squareLength,squareVolume,squareEnvelope,squarePhase,squareTicks,
+        psgSampleTicks,psgSamplesToSequencer,psgSequencer;
     private final PcmClip[] selectedPcm=new PcmClip[2], dmaPcm=new PcmClip[4];
     private final java.util.Map<String,PcmClip> pcmCache=new java.util.HashMap<>();
     private int pcmHead,pcmTail;
@@ -665,14 +672,29 @@ public final class Game {
     private void setIo(int off,int val) {
         if(off==0x130||off==6)return;
         if(off==0x202){put16(io,off,raw16(io,off)&~val);return;}
+        if(off==0x84){
+            int before=raw16(io,0x84)&0x80;
+            if((val&0x80)==0){
+                squareOn=false;squareLength=0;squareVolume=0;squareEnvelope=0;squareTicks=0;squarePhase=0;
+                put16(io,0x68,0);put16(io,0x6c,0);
+                if(before!=0)put16(io,0x80,0);
+                psgSamplesToSequencer=psgSequencer=0;
+            }
+            put16(io,0x84,(val&0x80)|(squareOn?2:0));
+            return;
+        }
+        if(off==0x68||off==0x6c){
+            squareWrite(off,val);
+            return;
+        }
         int old=raw16(io,off);put16(io,off,val);
         if(off>=0x102&&off<=0x10e&&(off&3)==2&&(old&128)==0&&(val&128)!=0){
             int i=(off-0x102)/4;timers[i]=raw16(io,off-2);timerTicks[i]=0;
         }
         if(off>=0xa0&&off<=0xa6){int ch=(off-0xa0)>>2;fifo(ch,(byte)val);fifo(ch,(byte)(val>>>8));}
         if(off==0x82){
-            if((val&0x800)!=0){afHead[0]=afTail[0]=0;}
-            if((val&0x8000)!=0){afHead[1]=afTail[1]=0;}
+            if((val&0x800)!=0){afHead[0]=afTail[0]=heldPcm[0]=0;}
+            if((val&0x8000)!=0){afHead[1]=afTail[1]=heldPcm[1]=0;}
             put16(io,off,val&~0x8800);
         }
         if(off>=0xba&&off<=0xde&&(off-0xba)%12==0&&(val&0x8000)!=0&&(old&0x8000)==0){
@@ -796,7 +818,73 @@ public final class Game {
             break;
         }
     }
+    private void squareStatus(){
+        put16(io,0x84,(raw16(io,0x84)&0x80)|(squareOn?2:0));
+    }
+    private void squareWrite(int off,int val){
+        if((raw16(io,0x84)&0x80)==0)return;
+        if(off==0x68){
+            put16(io,0x68,val);
+            squareLength=64-(val&63);
+            if((val&0xf800)==0){squareOn=false;squareStatus();}
+            return;
+        }
+        put16(io,0x6c,val&0x47ff);
+        if((val&0x8000)==0)return;
+        int params=raw16(io,0x68);
+        if(squareLength==0)squareLength=64;
+        squareOn=(params&0xf800)!=0;
+        squareVolume=(params>>>12)&15;
+        squareEnvelope=(params>>>8)&7;
+        squareTicks=squarePhase=0;
+        if(squareOn&&!psgStream){
+            synchronized(audio){pcmHead=pcmTail=0;psgStream=true;}
+            psgSampleTicks=psgSamplesToSequencer=psgSequencer=0;
+        }
+        squareStatus();
+    }
+    private void enqueueAudio(int mix){
+        synchronized(audio){if(pcmHead-pcmTail<audio.length)
+            audio[pcmHead++&(audio.length-1)]=Math.max(-32768,Math.min(32767,mix));}
+    }
+    private void clockSquareSequencer(){
+        if((psgSequencer&1)==0&&squareOn&&(raw16(io,0x6c)&0x4000)!=0&&squareLength>0){
+            if(--squareLength==0){squareOn=false;squareStatus();}
+        }
+        if(psgSequencer==7&&squareOn&&squareEnvelope>0&&--squareEnvelope==0){
+            int params=raw16(io,0x68),next=squareVolume+((params&0x800)!=0?1:-1);
+            squareEnvelope=params>>>8&7;
+            if(next>=0&&next<=15)squareVolume=next;
+        }
+        psgSequencer=(psgSequencer+1)&7;
+    }
+    private void advanceSquare(int n){
+        if(!psgStream)return; // preserve timer-clocked Direct Sound in old builds
+        while(n>0){
+            int slice=Math.min(n,512-psgSampleTicks);
+            n-=slice;psgSampleTicks+=slice;
+            if(squareOn){
+                int ticks=16*(2048-(raw16(io,0x6c)&2047));
+                squareTicks+=slice;
+                squarePhase=(squarePhase+squareTicks/ticks)&7;
+                squareTicks%=ticks;
+            }
+            if(psgSampleTicks!=512)continue;
+            psgSampleTicks=0;
+            if(++psgSamplesToSequencer==64){psgSamplesToSequencer=0;clockSquareSequencer();}
+            int lr=raw16(io,0x80),ctrl=raw16(io,0x82),mix=0;
+            for(int i=0;i<2;i++)if((ctrl&(0x300<<(4*i)))!=0)mix+=heldPcm[i]*128;
+            if(squareOn){
+                int right=(lr&0x200)!=0?(lr&7)+1:0,left=(lr&0x2000)!=0?((lr>>>4)&7)+1:0;
+                int duty=raw16(io,0x68)>>>6&3,ratio=ctrl&3;
+                int amplitude=squareVolume*(right+left)*(ratio==3?0:1<<ratio)*8;
+                mix+=((SQUARE_DUTY[duty]>>>squarePhase)&1)!=0?amplitude:-amplitude;
+            }
+            enqueueAudio(mix);
+        }
+    }
     public int audioRate(){
+        if(psgStream)return PSG_RATE;
         int sound=raw16(io,0x82),timer=(sound&0x300)!=0?(sound>>>10)&1:(sound>>>14)&1;
         int ctl=io[0x102+timer*4]&3,div=ctl==0?1:ctl==1?64:ctl==2?256:1024;
         return 16_777_216/((65536-raw16(io,0x100+timer*4))*div);
@@ -815,10 +903,10 @@ public final class Game {
             if((sound&(0x300<<shift))==0||t!=((sound>>>(10+shift))&1))continue;
             fillAudioDma(ch);
             int v=afHead[ch]!=afTail[ch]?soundFifo[ch][afTail[ch]++&31]:0;
+            heldPcm[ch]=v;
             mix+=v*128;sampled=true;
         }
-        if(sampled)synchronized(audio){if(pcmHead-pcmTail<audio.length)
-            audio[pcmHead++&(audio.length-1)]=Math.max(-32768,Math.min(32767,mix));}
+        if(sampled&&!psgStream)enqueueAudio(mix);
         if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}
     }
     private void advance(int n){
@@ -828,6 +916,7 @@ public final class Game {
             timerTicks[i]+=n;
             while(timerTicks[i]>=div){timerTicks[i]-=div;if(++timers[i]==65536)overflow(i);}
         }
+        advanceSquare(n);
         int old=cycle, after=old+n;
         while(old<after){
             int y=old/LINE, split=y*LINE+1006,end=(y+1)*LINE;

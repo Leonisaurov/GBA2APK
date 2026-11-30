@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Compare steady square tones against the independent libretro mGBA core."""
+import ctypes as c
+from pathlib import Path
+import statistics
+import struct
+import sys
+
+
+def pitch(samples, rate):
+    steady = samples[round(rate * 0.03):]
+    span = max(steady) - min(steady)
+    if span < 64:
+        raise ValueError("tono silencioso")
+    threshold = (max(steady) + min(steady)) / 2
+    edges = [i for i in range(1, len(steady)) if steady[i-1] <= threshold < steady[i]]
+    if len(edges) < 20:
+        raise ValueError("demasiadas pocas transiciones")
+    frequency = rate * (len(edges) - 1) / (edges[-1] - edges[0])
+    return frequency, sum(s > threshold for s in steady) / len(steady)
+
+
+def decay(samples, rate):
+    sample = lambda x: samples[round(rate*x):round(rate*(x+0.02))]
+    energy = lambda block: statistics.pstdev(block)
+    before, after = energy(sample(0.02)), energy(sample(0.16))
+    if before < 20 or after >= before * 0.8:
+        raise ValueError(f"envolvente no decae: {before:.1f} → {after:.1f}")
+
+
+def native(core_path, rom_path):
+    lib = c.CDLL(str(core_path.resolve()))
+    env_type = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
+    vid_type = c.CFUNCTYPE(None, c.c_void_p, c.c_uint, c.c_uint, c.c_size_t)
+    aud_type = c.CFUNCTYPE(None, c.c_int16, c.c_int16)
+    batch_type = c.CFUNCTYPE(c.c_size_t, c.POINTER(c.c_int16), c.c_size_t)
+    poll_type = c.CFUNCTYPE(None)
+    state_type = c.CFUNCTYPE(c.c_int16, c.c_uint, c.c_uint, c.c_uint, c.c_uint)
+
+    samples = []
+    def audio(left, right):
+        samples.append(left)
+    def batch(data, size):
+        samples.extend(data[i*2] for i in range(size))
+        return size
+
+    callbacks = {
+        "environment": env_type(lambda command, data: command == 10),
+        "video_refresh": vid_type(lambda *unused: None),
+        "audio_sample": aud_type(audio),
+        "audio_sample_batch": batch_type(batch),
+        "input_poll": poll_type(lambda: None),
+        "input_state": state_type(lambda *unused: 0),
+    }
+    for name, func in callbacks.items():
+        entry = getattr(lib, "retro_set_" + name)
+        entry.argtypes = [type(func)]
+        entry(func)
+    class Game(c.Structure):
+        _fields_ = [("path", c.c_char_p), ("data", c.c_void_p), ("size", c.c_size_t), ("meta", c.c_char_p)]
+    class Geometry(c.Structure):
+        _fields_ = [("base_width",c.c_uint),("base_height",c.c_uint),("max_width",c.c_uint),
+                    ("max_height",c.c_uint),("aspect_ratio",c.c_float)]
+    class Timing(c.Structure):
+        _fields_ = [("fps",c.c_double),("sample_rate",c.c_double)]
+    class AV(c.Structure):
+        _fields_ = [("geometry",Geometry),("timing",Timing)]
+    rom = rom_path.read_bytes()
+    buf = c.create_string_buffer(rom)
+    game = Game(str(rom_path).encode(), c.addressof(buf), len(rom), None)
+    lib.retro_load_game.argtypes = [c.POINTER(Game)]
+    lib.retro_load_game.restype = c.c_bool
+    lib.retro_get_system_av_info.argtypes = [c.POINTER(AV)]
+    lib.retro_init()
+    loaded = False
+    try:
+        loaded = lib.retro_load_game(c.byref(game))
+        if not loaded:
+            raise ValueError("mGBA no pudo cargar la prueba")
+        info = AV()
+        lib.retro_get_system_av_info(c.byref(info))
+        for _ in range(18):
+            lib.retro_run()
+        return samples, info.timing.sample_rate
+    finally:
+        if loaded:
+            lib.retro_unload_game()
+        lib.retro_deinit()
+
+
+def main():
+    d = Path(sys.argv[1])
+    core = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+    for i, expectation in enumerate((131072/298, 131072/149, None, 131072/298, 131072/298)):
+        data = (d/f"psg-{i}.pcm").read_bytes()
+        samples = tuple(x[0] for x in struct.iter_unpack("<h", data))
+        if expectation is None:
+            decay(samples, 32768)
+            if core:
+                decay(*native(core, d/f"psg-{i}.gba"))
+            print("PASS reducción de la envolvente" + (" en Java y mGBA" if core else " en Java"))
+            continue
+        freq, duty = pitch(samples, 32768)
+        fraction = (0.5, 0.25, 0.0, 0.125, 0.75)[i]
+        if abs(freq-expectation) > 3 or abs(duty-fraction) > 0.035:
+            raise ValueError(f"tono Java {freq:.2f} Hz, ciclo {duty:.3f}")
+        if core:
+            ref, _ = pitch(*native(core, d/f"psg-{i}.gba"))
+            if abs(freq-ref)>3:
+                raise ValueError(f"frecuencia Java {freq:.2f} vs mGBA {ref:.2f}")
+            print(f"PASS frecuencia Java {freq:.2f} Hz / mGBA {ref:.2f} Hz")
+        else:
+            print(f"PASS tono Java {freq:.2f} Hz, ciclo {duty:.3f}")
+
+
+if __name__ == "__main__":
+    main()
