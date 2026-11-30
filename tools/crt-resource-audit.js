@@ -174,7 +174,67 @@ function closedPlans(rom){
     return plans;
 }
 
-function emitJava(dir,plans){
+// Some startup routines materialize host memory allocators as numbered
+// empty descriptors followed by range-provider pairs. Validate both
+// getters, derive the actual nonoverlapping hardware ranges, and rebuild
+// the rows in EWRAM. No arbitrary source read is enabled.
+function initializeRanges(rom){
+    const w=p=>rom.readUInt32LE(p),h=p=>rom.readUInt16LE(p),fit=(p,n)=>fits(p,n,rom.length),plans=[];
+    if(rom.length<0x110||(w(0)>>>24)!==0xea)return plans;
+    const entry=8+4*((w(0)<<8)>>8);
+    if(!fit(entry,20))return plans;
+    const ramRegions=[[0x02000000,0x02040000],[0x03000000,0x03008000],[0x05000000,0x05000400],[0x06000000,0x06018000]];
+    const literal=(p,rd)=>{
+        const v=w(p);
+        if(((v&0xff7ff000)>>>0)!==(0xe51f0000|(rd<<12))>>>0)return null;
+        const q=p+8+((v&0x800000)?1:-1)*(v&4095);
+        return !(q&3)&&fit(q,4)?w(q):null;
+    };
+    const region=(func,lo,len)=>{
+        const p=func-ROM-1;
+        if(!(func&1)||!fit(p,6)||overlaps(p,6,lo,len))return null;
+        const op=h(p);
+        if((op&0xff00)===0x4800&&h(p+2)===0x4770){
+            const pos=((p+4)&~3)+4*(op&255);
+            if(fit(pos,4)&&!overlaps(pos,4,lo,len))return w(pos);
+        }
+        if((op&0xff00)===0x2000&&(h(p+2)&0xf83f)===0&&h(p+4)===0x4770)
+            return ((op&255)<<((h(p+2)>>>6)&31))>>>0;
+        return null;
+    };
+    for(let p=entry+12;p<entry+44&&fit(p,4);p+=4){
+        if(w(p)!==0xef0b0000)continue;
+        // No branch, call or input-dependent change to the initial loads.
+        let straight=true;
+        for(let q=entry;q<p-12;q+=4){
+            const v=w(q),pcLoad=(v&0xff7f0000)>>>0;
+            if(pcLoad!==0xe51f0000&&((v&0xfff00000)>>>0)!==0xe5800000&&
+                ((v&0xfff00000)>>>0)!==0xe3a00000){straight=false;break;}
+        }
+        if(!straight)continue;
+        const src=literal(p-12,0),dst=literal(p-8,1),ctrl=literal(p-4,2);
+        if(src===null||dst===null||ctrl===null||(src|dst)&3||((ctrl&0xffe00000)>>>0)!==0&&
+                ((ctrl&0xffe00000)>>>0)!==0x04000000)continue;
+        const bytes=(ctrl&0x1fffff)*((ctrl&0x04000000)?4:2),base=src-ROM;
+        if(bytes<68||bytes>4096||(bytes&3)||!fit(base,bytes)||dst<0x02000000||dst+bytes>0x02040000||
+            overlaps(base,bytes,entry,p+4-entry))continue;
+        let n=0,at=base;
+        while(n<64&&at+12<=base+bytes&&w(at)===0&&w(at+4)===0&&w(at+8)===n){n++;at+=12;}
+        if(n<3||(base+bytes-at)%16)continue;
+        const records=[];
+        for(;at<base+bytes&&records.length<32;at+=16){
+            const startGetter=w(at),endGetter=w(at+4),start=region(startGetter,base,bytes),end=region(endGetter,base,bytes);
+            if(start===null||end===null||((start|end)&3)||start>=end||w(at+8)||w(at+12)||
+                !ramRegions.some(([a,z])=>start>=a&&end<=z)||
+                records.some(r=>start<r.end&&r.start<end))break;
+            records.push({startGetter,endGetter,start,end});
+        }
+        if(at===base+bytes&&records.length>=2)plans.push({site:ROM+p,src,dst,ctrl,n,records});
+    }
+    return plans;
+}
+
+function emitJava(dir,plans,initializers=[]){
     const fs=require("node:fs"),path=require("node:path"),out=["package com.gba2apk.game;","final class NativeCrtData {"],
         hex=v=>"0x"+(v>>>0).toString(16), methods=[];
     for(const [i,p] of plans.entries()){
@@ -200,8 +260,17 @@ function emitJava(dir,plans){
         }
         out.push('default:g.unsupported("copia CRT fuera del catálogo traducido");}}');
     }
+    for(const [i,p] of initializers.entries()){
+        out.push(`static boolean initialize${i}(Game g){int[] r=g.R;`,
+            `if(r[0]!=${hex(p.src)}||r[1]!=${hex(p.dst)}||r[2]!=${hex(p.ctrl)})return false;`,
+            `int p=${hex(p.dst)};for(int n=0;n<${p.n};n++,p+=12){initialWord(g,p,0);initialWord(g,p+4,0);initialWord(g,p+8,n);}`);
+        for(const r of p.records)out.push(
+            `initialWord(g,p,${hex(r.startGetter)});initialWord(g,p+4,${hex(r.endGetter)});initialWord(g,p+8,0);initialWord(g,p+12,0);p+=16;`);
+        out.push("return true;}");
+    }
+    if(initializers.length)out.push("static void initialWord(Game g,int p,int v){g.wh(p,v);g.wh(p+2,v>>>16);}");
     for(const method of methods)out.push(method);
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeCrtData.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={crtRegions,inspectFramePattern,audit,closedPlans,emitJava};
+module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,emitJava};

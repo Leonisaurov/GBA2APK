@@ -126,6 +126,8 @@ function lowerBiosVisual(off,thumb,n){
 const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
+const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
+const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
 const typedCall=new Map(),typedRow=new Map();
 typedCrt.forEach((p,i)=>{typedCall.set(p.call,i);typedRow.set(p.call-8,i);});
 const crtForwarders=[];
@@ -911,6 +913,11 @@ function buildBlockTop(addr, thumb, queue) {
       if(recordRows.has(a))c=`NativeRecordCursor.row${recordRows.get(a)}(g);`;
       if(typedRow.has(a))c=`NativeCrtData.row${typedRow.get(a)}(g);`;
       if(typedCall.has(a))c=`if (g.cond(1)) { NativeCrtData.copy${typedCall.get(a)}(g); }`;
+      if(rangeSites.has(a)&&c!==null){
+        const i=rangeSites.get(a);
+        c=`if(!NativeCrtData.initialize${i}(g)){ ${c} }`;
+        for(const r of initRanges[i].records){seedTarget(r.startGetter);seedTarget(r.endGetter);}
+      }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
@@ -1331,7 +1338,7 @@ if (javaDir) {
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
-  if(typedCrt.length)require("./crt-resource-audit").emitJava(javaDir,typedCrt);
+  if(typedCrt.length||initRanges.length)require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges);
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
   if(monoGlyphPlans.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
@@ -1384,7 +1391,7 @@ if (javaDir) {
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,windowLayoutGroups:windowLayout?.plans.length??0},
-      startupAndMemory:{typedCrtGroups:typedCrt.length,closedIrqInstallers:irqBoot?.records.length??0,
+      startupAndMemory:{typedCrtGroups:typedCrt.length,earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length}
     };
     fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});
