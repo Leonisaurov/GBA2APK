@@ -11,12 +11,13 @@ thumb(12,[0x1c18,0x3010,0x69a1,0x1840,0x62a0,0x68d8,0x1a40,0x61a0,0x2500,0x7265,
 thumb(48,[0x4030,0x9004,0xd007,0x1c18,0x3010,0x6899,0x1840,0x9003,0x68d8,0x1a40,0x9004,0x9d02,0x69a2,0x6aa3,0xa000,0x4700]);
 arm(80,[0xe58d8000,0xe0d300d1,0xe1d300d0,0xe1f310d1,0x11b300de,0xe1d410d0]);
 for(let i=0;i<count;i++)image[wave+16+i]=(i*i*7+i*29-119)&255;
-const s={format:0,flags:0x4000,frequency:0x235000,start:34,size:count},
+const s={format:0,flags:0x4000,frequency:0x235000,start:34,size:count,guard:image[wave+16+34]},
     banks=new Map([[0,{bytes:new Map([[ROM+0x2411,{role:1,value:0xbb}]]),
         voices:{rows:new Map(),samples:new Map([[ROM+wave,s]]),splits:new Map()}}]]),
     bank={source:ROM+source,dest,bytes:108,instructions},proof=api.mixer(image,[bank],banks);
 assert.equal(proof.size,8);
-assert.deepEqual(proof.get(dest+84),{sample:0});
+assert.deepEqual(proof.get(dest+84),{sample:0,lookahead:false});
+assert.deepEqual(proof.get(dest+92),{sample:0,lookahead:true});
 assert.equal(proof.has(dest+100),false);
 assert.match(proof.get(dest+22).code,/waveHeader0.*12/);
 assert.match(proof.get(dest+58).code,/waveHeader0.*8/);

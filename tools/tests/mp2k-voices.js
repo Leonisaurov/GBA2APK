@@ -53,6 +53,9 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const bank=new Map([[ROM+group,new Set([slot])]]);
     const out=voices.prepare(b,bank);
     assert.equal(out.rows.size,1);assert.equal(out.samples.get(ROM+wave).frequency,0x1d3100);
+    const repeated=Buffer.from(b);repeated[wave+24]=12;
+    assert.equal(out.samples.get(ROM+wave).guard,-1);
+    assert.equal(voices.prepare(repeated,bank).samples.get(ROM+wave).guard,12);
     const full=inspect(b),bankVoices=full.banks.get(0).voices;
     const lookup=bankVoices.splits.get(ROM+selector).get(ROM+direct);
     assert.deepEqual([lookup[60],lookup[61],lookup[62],lookup[64]],[-1,0,1,-1]);

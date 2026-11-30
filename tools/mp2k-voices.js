@@ -11,7 +11,9 @@ function prepare(rom,banks){
         const p=a-ROM,format=h(p),flags=h(p+2),frequency=w(p+4),start=w(p+8),size=w(p+12);
         if(format!==0||(flags!==0&&flags!==0x4000)||frequency===0||frequency>0x7fffffff||
             size===0||size>0x200000||!ptr(a,16+size)||start>=size)return false;
-        samples.set(a,{format,flags,frequency,start,size});return true;
+        const end=p+16+size,expected=(flags&0x4000)?b(p+16+start):0;
+        const guard=fit(end,1)&&b(end)===expected?expected:-1;
+        samples.set(a,{format,flags,frequency,start,size,guard});return true;
     }
     function load(a,families=true){
         if(rows.has(a))return families||rows.get(a).group===undefined;

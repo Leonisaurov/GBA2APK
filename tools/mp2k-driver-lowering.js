@@ -197,7 +197,8 @@ function mixer(rom,installed,banks){
         put(first.offset+22,{code:`R[2]=NativeMp2kTrack.waveFlags${id}(g,R[3]);`});
         put(second.offset+10,{code:`R[1]=NativeMp2kTrack.waveHeader${id}(g,R[3],8);`});
         put(second.offset+16,{code:`R[0]=NativeMp2kTrack.waveHeader${id}(g,R[3],12);`});
-        for(const site of sampleOps)put(site.offset,{sample:id});
+        for(const site of sampleOps)put(site.offset,{sample:id,
+            lookahead:w(start+site.offset)===0xe1f310d1});
     }
     return out;
 }
@@ -270,11 +271,15 @@ function emit(dir,banks,rom,mixerSites){
             // access for pitch interpolation without decoding unrelated voices.
             lines.push(`    private static final int[] WAVE_START${id}={${samples.map(([a])=>hex(a+16)).join(",")}};`,
                 `    private static final int[] WAVE_SIZE${id}={${samples.map(([,v])=>v.size).join(",")}};`,
+                `    private static final int[] WAVE_TAIL${id}={${samples.map(([,v])=>v.guard??-1).join(",")}};`,
                 `    private static final java.util.concurrent.atomic.AtomicReferenceArray<byte[]> WAVE${id}=`,
                 `        new java.util.concurrent.atomic.AtomicReferenceArray<byte[]>(WAVE_START${id}.length);`,
-                `    static int pcmByte${id}(Game g,int p){int i=java.util.Arrays.binarySearch(WAVE_START${id},p);`,
+                `    static int pcmByte${id}(Game g,int p,boolean lookahead){int i=java.util.Arrays.binarySearch(WAVE_START${id},p);`,
                 "        if(i<0)i=-i-2;",
-                `        if(i<0||p-WAVE_START${id}[i]>=WAVE_SIZE${id}[i])return g.rb(p);`,
+                "        if(i<0)return g.rb(p);",
+                `        int offset=p-WAVE_START${id}[i];`,
+                `        if(lookahead&&offset==WAVE_SIZE${id}[i]&&WAVE_TAIL${id}[i]>=0)return WAVE_TAIL${id}[i];`,
+                `        if(offset>=WAVE_SIZE${id}[i])return g.rb(p);`,
                 `        byte[] data=WAVE${id}.get(i);if(data==null){`,
                 `            data=new byte[WAVE_SIZE${id}[i]];int value=0;`,
                 "            for(int q=0;q<data.length;q+=2048){",

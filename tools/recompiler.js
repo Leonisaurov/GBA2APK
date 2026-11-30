@@ -1229,7 +1229,17 @@ if (javaDir) {
       if(native.code!==undefined)emitted=native.code;
       else{
         if(!emitted.includes("gba_rb("))throw Error("Lectura PCM incompatible");
-        emitted=emitted.replace("gba_rb(",`NativeMp2kTrack.pcmByte${native.sample}(g,`);
+        // Preserve balanced effective-address arithmetic without splitting
+        // the original condition, casts, or base-register writeback.
+        const begin=emitted.indexOf("gba_rb(")+7;
+        let end=begin,depth=1;
+        for(;end<emitted.length;end++){
+          if(emitted[end]==="(")depth++;
+          else if(emitted[end]===")"&&--depth===0)break;
+        }
+        if(depth!==0)throw Error("Dirección PCM sin balance");
+        emitted=emitted.slice(0,begin-7)+`NativeMp2kTrack.pcmByte${native.sample}(g,`+
+          emitted.slice(begin,end)+","+native.lookahead+emitted.slice(end);
       }
     }
     const lines=[`g.requireStartupCode(${address},${ins.width});`,
