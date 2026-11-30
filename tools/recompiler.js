@@ -188,6 +188,8 @@ const dmaArmModule=irqBoot?require("./dma-arm-bank"):null;
 const dmaArm=dmaArmModule?dmaArmModule.prepare(rom):null;
 const thumbLoopBankModule=dmaArm&&dmaArm.plans.length?require("./thumb-copy-loop-bank"):null;
 const thumbLoopBank=thumbLoopBankModule?thumbLoopBankModule.prepare(rom,dmaArm):null;
+const flashCatalogModule=noCartridge?require("./flash-catalog"):null;
+const flashCatalog=flashCatalogModule?flashCatalogModule.prepare(rom):null;
 const stackFlash=noCartridge?require("./stack-flash-reader").prepare(rom):null;
 const audioPlayersModule=noCartridge?require("./audio-player-descriptors"):null;
 const audioPlayers=audioPlayersModule?audioPlayersModule.prepare(rom):null;
@@ -579,6 +581,13 @@ function buildBlockTop(addr, thumb, queue) {
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
+      if(flashCatalog&&flashCatalog.sites.has(a))c=flashCatalog.sites.get(a);
+      if(flashCatalog&&flashCatalog.selectors.has(a)){
+        const i=flashCatalog.selectors.get(a),plan=flashCatalog.plans[i];
+        c=`if(NativeFlashCatalog.select${i}(g))return; ${c}`;
+        seedTarget(plan.epilogue|1);
+        for(const h of new Set(plan.rows.flatMap(r=>r.handlers)))seedTarget(h);
+      }
       if(stackFlash&&stackFlash.has(a)){
         const flash=stackFlash.get(a);
         c=flash.body+" "+c;
@@ -1155,6 +1164,7 @@ if (javaDir) {
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
+  if(flashCatalog&&flashCatalog.plans.length)flashCatalogModule.emit(javaDir,flashCatalog.plans);
   if(thumbLoopBank&&thumbLoopBank.plans.length)thumbLoopBankModule.emit(javaDir,thumbLoopBank.plans);
   if(dmaArm&&dmaArm.plans.length)dmaArmModule.emit(javaDir,dmaArm.plans);
   if(cpuSetPlans.length)cpuSetBank.emit(javaDir,cpuSetPlans);

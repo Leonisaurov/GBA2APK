@@ -599,9 +599,15 @@ public final class Game {
                     int p=a-printableBase,n=printableText.length();
                     if(p>=0&&p<(n+4&~3))return p<n?printableText.charAt(p):0;
                 }
-                if(Program.NO_CARTRIDGE)
+                off=a&0x1ffffff;
+                // No ROM was mapped there even in a cartridge-backed run.
+                // Keep the established unmapped-bus value; an address inside
+                // the original image still requires a typed conversion.
+                if(Program.NO_CARTRIDGE){
+                    if(off>=Program.ROM_LENGTH)return 0;
                     unsupported("lectura de cartucho no traducida: 0x"+Integer.toHexString(a));
-                off=a&0x1ffffff;return off<rom.length?rom[off]&255:0;
+                }
+                return off<rom.length?rom[off]&255:0;
             case 14:case 15:return saveRead(a);
             default:return 0;
         }
