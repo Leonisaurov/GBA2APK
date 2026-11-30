@@ -36,13 +36,26 @@ function prepare(rom,provedSpritePalettes=[]){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const contract=origins.get(target(p));
         if(!contract)continue;
-        const [op,move,len]=[h(p-6),h(p-4),h(p-2)];
-        if((op&0xff00)!==0x4800||((move&0xffc7)!==0x1c01&&(move&0xff00)!==0x2100)||
-            (len&0xff00)!==0x2200)continue;
-        const src=literal(p-6),bytes=len&255;
-        if(!src||bytes<4||(bytes&1))continue;
+        let src=null,bytes=-1,origin=-1,gotDestination=false;
+        for(let q=Math.max(HEADER,p-10);q<p;q+=2){
+            const op=h(q);
+            const sourceReg=(op>>>8)&7,next=q+2<p?h(q+2):0;
+            if((op&0xf800)===0x4800&&(sourceReg===0||next===(0x1c00|(sourceReg<<3)))){
+                src=literal(q);origin=q;gotDestination=false;bytes=-1;
+                if(sourceReg!==0)q+=2;
+                continue;
+            }
+            if(!src)continue;
+            if((op&0xffc7)===0x1c01||(op&0xff00)===0x2100){gotDestination=true;continue;}
+            if((op&0xff00)===0x2200){bytes=op&255;continue;}
+            if((op&0xf83f)===0x0012&&bytes>=0&&((op>>>6)&31)<=4){
+                bytes*=1<<((op>>>6)&31);continue;
+            }
+            src=null;
+        }
+        if(!src||!gotDestination||bytes<4||bytes>1024||(bytes&1))continue;
         const from=src.value-ROM;
-        if((from&1)||!bounds(from,bytes)||overlaps(from,bytes,p-6,10)||
+        if((from&1)||!bounds(from,bytes)||overlaps(from,bytes,origin,p+4-origin)||
             overlaps(from,bytes,src.slot,4)||overlaps(from,bytes,contract.start,46)||
             overlaps(from,bytes,contract.swi,4))continue;
         const colors=[];
