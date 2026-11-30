@@ -91,3 +91,10 @@ la traducción incluye la entrada en RAM incluso cuando no hay una llamada
 ROM directa. Un perfil que el usuario elija manualmente sigue teniendo
 prioridad. Para probar una entrada IWRAM sintética sin la ROM comercial:
 `bash java/check-iwram.sh`. Esto no certifica el arranque completo de FireRed.
+
+### Prueba del contrato del compilador sin SDK
+
+`bash factory/check-compiler-contract.sh` usa los mismos archivos que se
+empaquetan en la Fábrica. Compara el Java que emite el shim con el de Node
+para los fixtures sintéticos y prueba las listas de entradas y salidas de
+la Fábrica en la JVM. No ejecuta Rhino ni genera, firma o instala un APK.

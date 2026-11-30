@@ -1,0 +1,31 @@
+package com.gba2apk.factory;
+
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+
+/** The host filesystem contract of the bundled compiler, separate from Rhino. */
+final class CompilerFiles {
+    private static final String[] INPUTS={
+        "arm.js","recompiler.js","java_backend.js","profile.json","exec_seeds.json","iwram_relocs.json",
+        "pcm-lowering.js","find-pcm-loaders.js","video-lowering.js","halfword-candidates.js",
+        "irq-table-lowering.js","crt-resource-audit.js","copied-interworking-proof.js","record-cursor-lowering.js",
+        "mono-glyph-lowering.js","local-arm-dispatch.js","local-thumb-dispatch.js","bios-visual-lowering.js",
+        "snek-pcm.txt","snek-video.txt"
+    };
+    private static final String NATIVE="Native(Pcm|Video|CrtData|RecordCursor|MonoGlyph|LocalArmDispatch|LocalThumbDispatch|BiosVisual)\\.java";
+    private CompilerFiles(){}
+    static String read(Path input,String name)throws IOException{
+        if(!Arrays.asList(INPUTS).contains(name))throw new FileNotFoundException(name);
+        return new String(Files.readAllBytes(input.resolve(name)),StandardCharsets.UTF_8);
+    }
+    static void write(Path out,String name,String data,boolean detached)throws IOException{
+        if(!name.equals("Program.java")&&!name.matches("JavaBlock[0-9]+\\.java")&&
+            !(detached&&name.matches(NATIVE)))throw new IOException("Salida inválida del compilador");
+        Files.write(out.resolve(name),data.getBytes(StandardCharsets.UTF_8),StandardOpenOption.CREATE_NEW);
+    }
+}
