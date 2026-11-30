@@ -40,7 +40,7 @@ for(const name of names){
     compiled.runInNewContext({bridge,blockLimit:180},{timeout:10000});
     execFileSync(process.execPath,[path.join(root,"tools/recompiler.js"),file,"180","--java-dir",nodeDir,
         "--profile",path.join(bundle,"profile.json"),"--no-cartridge","--typed-crt","--record-cursors",
-        "--mono-glyphs","--local-arm-dispatch","--bios-visual"],{stdio:"pipe"});
+        "--mono-glyphs","--local-arm-dispatch","--bios-visual","--irq-bootstrap"],{stdio:"pipe"});
     const files=fs.readdirSync(nodeDir).sort();
     assert.deepEqual(fs.readdirSync(jsDir).sort(),files,stem);
     for(const f of files)assert.deepEqual(fs.readFileSync(path.join(jsDir,f)),fs.readFileSync(path.join(nodeDir,f)),stem+"/"+f);

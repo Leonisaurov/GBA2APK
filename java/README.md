@@ -257,3 +257,16 @@ Reconoce además los helpers Thumb-1 de libgcc `__gnu_thumb1_case_sqi`,
 `__gnu_thumb1_case_uhi` con `CMP/BHI`. Distingue entradas de 8 y 16 bits
 con signo y sin signo; comprueba LR y el índice en cada llamada y conserva las
 instrucciones originales del helper salvo la lectura de la tabla.
+
+`bash java/probe-detached.sh entrada.gba directorio-nuevo cuadros [perfil.json]`
+reproduce un arranque en frío con las reglas de Fábrica. El archivo de
+entrada se lee al compilar; la JVM del juego recibe un archivo vacío.
+Se guardan por separado la auditoría, el registro de ejecución y, si
+hay imagen, el último cuadro. Permite fijar `GBA2APK_EXPECT_ROM_SHA256`
+y una secuencia `GBA2APK_KEYS`. Completar cuadros no prueba que un
+juego sea jugable.
+
+`bash java/check-irq-bootstrap.sh` verifica una familia de arranque
+con DMA3: traduce el despachador ARM en IWRAM y materializa solo los
+punteros de datos verificados. Los bytes de código no están
+disponibles como datos en ejecución.

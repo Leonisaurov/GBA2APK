@@ -853,6 +853,7 @@ if (javaDir) {
   try { forced = JSON.parse(seedKey); }
   catch (e) { /* sin fichero: sólo el entry */ }
   const top = [{ addr: entryTarget & ~1, thumb: false }];
+  if(irqBoot)for(const record of irqBoot.records)top.push({addr:record.source,thumb:false});
   const observed=javaDir&&profile&&Array.isArray(profile.observed)?profile.observed:[];
   function targetOf(s) {
     const raw = (s && typeof s === "object") ? s.addr : s;

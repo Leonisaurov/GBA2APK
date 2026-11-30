@@ -29,7 +29,7 @@
   }};
   const process={argv:["node","recompiler.js","rom.gba",String(blockLimit),"--java-dir","generated","--profile","profile.json"],
     exit:function(n){if(n===0)throw "__GBA_COMPLETE__"; throw Error("Compilador código "+n);}};
-  if(bridge.detached())process.argv.push("--no-cartridge","--typed-crt","--record-cursors","--mono-glyphs","--local-arm-dispatch","--bios-visual");
+  if(bridge.detached())process.argv.push("--no-cartridge","--typed-crt","--record-cursors","--mono-glyphs","--local-arm-dispatch","--bios-visual","--irq-bootstrap");
   if(bridge.snekAssets())process.argv.push("--pcm-observations","snek-pcm.txt","--video-observations","snek-video.txt");
   const console={error:function(m){bridge.log(String(m));}};
   const cache={};
@@ -40,7 +40,7 @@
     if(n==="fs"||n==="node:fs")return fs;
     if(n==="path"||n==="node:path")return path;
     if(n==="crypto"||n==="node:crypto")return crypto;
-    if(["./arm.js","./java_backend","./pcm-lowering","./find-pcm-loaders","./video-lowering","./halfword-candidates","./irq-table-lowering","./crt-resource-audit","./copied-interworking-proof","./record-cursor-lowering","./mono-glyph-lowering","./local-arm-dispatch","./local-thumb-dispatch","./bios-visual-lowering"].indexOf(n)>=0){
+    if(["./arm.js","./java_backend","./pcm-lowering","./find-pcm-loaders","./video-lowering","./halfword-candidates","./irq-table-lowering","./crt-resource-audit","./copied-interworking-proof","./record-cursor-lowering","./mono-glyph-lowering","./local-arm-dispatch","./local-thumb-dispatch","./bios-visual-lowering","./irq-bootstrap-lowering"].indexOf(n)>=0){
       const file=n==="./arm.js"?"arm.js":n.substring(2)+".js";
       if(!cache[file]){
         const child={exports:{}};
