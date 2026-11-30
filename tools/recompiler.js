@@ -184,6 +184,8 @@ for(const [i,p] of cpuSetPlans.entries()){
   if(!cpuSetSites.has(p.wrapper))cpuSetSites.set(p.wrapper,[]);
   cpuSetSites.get(p.wrapper).push(i);
 }
+const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
+const directSound=directSoundModule?directSoundModule.prepare(rom):null;
 const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
 const thumbCallbackPlans=[], thumbCallbackSites=new Map();
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
@@ -563,6 +565,7 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of new Set(thumbCallbackPlans[i].targets))seedTarget(target);
         }
       }
+      if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
       if(mixerFields&&mixerFields.has(a))c=mixerFields.get(a);
@@ -1128,6 +1131,7 @@ if (javaDir) {
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
   if(cpuSetPlans.length)cpuSetBank.emit(javaDir,cpuSetPlans);
+  if(directSound&&directSound.plans.length)directSoundModule.emit(javaDir,directSound.plans);
   if(thumbCallbackPlans.length)thumbCallbacks.emit(javaDir,thumbCallbackPlans);
   if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
