@@ -42,7 +42,7 @@ function prepare(rom){
             !shape(fn+0x90,[0x4640,0x8801,0x4c00,0x0c20,0x4281,0xd12f,0x4641,0x68c8,0x60f8,0x8880])||
             !shape(fn+0xfc,[0x4641,0x8808,0xf000,0xf800,0x1c39,0x3140,0x8008])||
             !shape(fn+0x124,[0x4640,0x8841,0x4800,0x4281,0xd009,0x4641,0x8848,0xf000,0xf800]))continue;
-        eng.set(fn,{fn,rows:new Map()});
+        eng.set(fn,{fn,rows:new Map(),coordinates:new Map()});
     }
     if(!eng.size)return {plans,sites,seeds};
     for(const f of roots){
@@ -81,11 +81,38 @@ function prepare(rom){
             first:[a&255,mode,gfx,(a>>>12)&1,(a>>>13)&1,shape,b&511,(b>>>9)&31,b>>>14],
             second:[c&1023,(c>>>10)&3,c>>>12,d]});
     }
+    // Once a constructor is proved, look for an independently bounded x/y
+    // pair list passed as its two positional arguments. The same row can
+    // also provide unsigned Y bits for a later fixed-point calculation.
+    for(const p of find(rom,0xffff,0x5ef1,HEADER+10,rom.length-0x60)){
+        const a=p-10,bl=p+8;
+        if(!shape(a,[0x4800,0x4900,0x00b6,0x1876,0x2300,0x5ef1,0x2302,0x5ef2,0x2302,0xf000,0xf800])||
+            !shape(p+42,[0x8870,0x0100,0x8638])||
+            !shape(p+70,[0x8810,0x3001,0x8010,0x0400,0x0c00])||(h(p+80)&0xff00)!==0x2800||
+            (h(p+82)&0xff00)!==0xd900)continue;
+        const e=entry.get(call(bl)),table=lit(a+2),template=lit(a),count=(h(p+80)&255)+1;
+        if(!e||!table||!template||!e.rows.has(template.value)||count<2||count>24)continue;
+        const base=table.value-ROM,bytes=count*4;
+        if((base&1)||!good(base,bytes)||ov(base,bytes,a,98)||ov(base,bytes,table.a,4)||
+            ov(base,bytes,template.a,4)||[...e.rows.values()].some(r=>
+                ov(base,bytes,r.template-ROM,24)||ov(base,bytes,r.oam-ROM,8)))continue;
+        const pairs=[];
+        for(let j=0;j<count;j++){
+            const x=(h(base+4*j)<<16)>>16,y=(h(base+4*j+2)<<16)>>16;
+            if(x< -240||x>479||y< -160||y>319)break;
+            pairs.push([x,y]);
+        }
+        if(pairs.length===count)e.coordinates.set(ROM+p,{table:table.value,pairs});
+    }
     for(const e of eng.values())if(e.rows.size){
         const i=plans.push(e)-1,f=(off,x)=>sites.set(ROM+e.fn+off,x);
         for(const [pc,reg,field] of [[0x60,0,4],[0x6c,0,8],[0x70,0,16],[0x76,0,20],
             [0x92,1,0],[0x9e,0,12],[0xfe,0,0],[0x126,1,2],[0x130,0,2]])
             f(pc,`R[${reg}]=NativeSpriteLayout.field${i}(g,R[8],${field});`);
+        for(const [j,[pc,{table}]] of [...e.coordinates].entries()){
+            for(const [d,reg,ax,signed] of [[0,1,0,true],[4,2,2,true],[42,0,2,false]])
+                sites.set(pc+d,`R[${reg}]=NativeSpriteLayout.coord${i}_${j}(g,R[6],${ax},${signed});`);
+        }
         f(0x62,`R[1]=NativeSpriteLayout.oam${i}(g,R[8],R[0],true);`);
         f(0x64,`R[0]=NativeSpriteLayout.oam${i}(g,R[8],R[0],false);`);
         seeds.set(ROM+e.fn+0x76,[...new Set([...e.rows.values()].map(x=>x.callback))]);
@@ -99,6 +126,12 @@ function emit(dir,plans){
         "    private static int second(int tile,int priority,int palette,int param){",
         "        return tile|(priority<<10)|(palette<<12)|(param<<16);","    }"];
     for(const [i,p] of plans.entries()){
+        for(const [j,{table,pairs}] of [...p.coordinates.values()].entries()){
+            lines.push(`    private static final int[] COORD${i}_${j}={${pairs.flat().join(",")}};`,
+                `    static int coord${i}_${j}(Game g,int p,int axis,boolean signed){int d=p-${hex(table)};`,
+                `        if(d<0||(d&3)!=0||d>=${pairs.length*4}||(axis!=0&&axis!=2))return signed?g.ldrsh(p+axis):g.ldrh(p+axis);`,
+                `        int v=COORD${i}_${j}[(d+axis)>>>1];return signed?v:v&65535;`, "    }");
+        }
         const rows=[...p.rows.values()].sort((a,b)=>a.template-b.template),groups=[];
         for(let j=0;j<rows.length;j+=40)groups.push(rows.slice(j,j+40));
         lines.push(`    static int field${i}(Game g,int src,int off){`);
