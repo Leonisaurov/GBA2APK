@@ -615,6 +615,10 @@ public final class Game {
         }
     }
     private static boolean cartSave(int a){return ((a>>>24)&15)>=14;}
+    int textSpeedIndex(int address,int base){
+        int i=address-base;
+        return i==0?8:i==1?4:i==2?1:rb(address);
+    }
     int quantizedLuma(int address,int source){
         int i=address-source;
         return i<0||i>=32?rb(address):Math.min(31,(32*(i/5)+3)/6);
@@ -815,8 +819,9 @@ public final class Game {
     private int typedSkinSource,typedSkinDest;
     private String typedSkinPixels;
     boolean writeTypedSkinDma(int source,int dest,int control,String pixels){
-        if(!Program.NO_CARTRIDGE||typedSkinPixels!=null||dmaRunning[3]||control!=0x80000090||
-            dest<0x06000000||(dest&31)!=0||dest>0x06018000-288||pixels.length()!=576||
+        int count=control&65535,n=count*2;
+        if(!Program.NO_CARTRIDGE||typedSkinPixels!=null||dmaRunning[3]||(control>>>16)!=0x8000||
+            dest<0x06000000||(dest&31)!=0||n<32||n>2048||dest>0x06018000-n||pixels.length()!=n*2||
             rw(0x040000d4)!=source||rw(0x040000d8)!=dest||(raw16(io,0xde)&0x8000)!=0)return false;
         typedSkinSource=source;typedSkinDest=dest;typedSkinPixels=pixels;
         try{ww(0x040000dc,control);}finally{typedSkinPixels=null;}
@@ -950,13 +955,13 @@ public final class Game {
             int unit=(c&0x400)!=0?4:2,s=dmaSrc[i]&~(unit-1),d=dmaDst[i]&~(unit-1);
             int dm=(c>>>5)&3,sm=(c>>>7)&3,srcStep=sm==0?unit:sm==1?-unit:0;
             int dstStep=dm==1?-unit:dm==2?0:unit;
-            if(i==3&&c==0x8000&&typedSkinPixels!=null&&s==typedSkinSource&&d==typedSkinDest&&count==144){
-                for(int j=0;j<144;j++){
+            if(i==3&&c==0x8000&&typedSkinPixels!=null&&s==typedSkinSource&&d==typedSkinDest&&typedSkinPixels.length()==count*4){
+                for(int j=0;j<count;j++){
                     int k=j*4,word=0;
                     for(int q=0;q<4;q++)word|=Character.digit(typedSkinPixels.charAt(k+q),16)<<(q*4);
                     wh(d+2*j,word);
                 }
-                dmaSrc[i]=s+288;dmaDst[i]=d+288;
+                dmaSrc[i]=s+count*2;dmaDst[i]=d+count*2;
                 put16(io,ch+10,c&0x7fff);
                 return;
             }

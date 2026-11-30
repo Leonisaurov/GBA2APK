@@ -24,7 +24,16 @@ for(const [id,code,tab,bp] of [[0,0x240,0x720,0xa80],[1,0x310,0x810,0xb40]]){
         x=>x.writeUInt32LE(ROM+bp+1,tab+16),x=>x.writeUInt32LE(0x04000000,bp+16)]){
         const x=Buffer.from(b);m(x);assert.equal(prepareTemplates(x).sites.size,0);
     }
+    const speed=0x500+id*0x5c,table=0x600+id*0x20,configPtr=0x03002400+id*8,slot=speed+0x3c;
+    const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
+    seq(speed,[0xb500,0,0x681a,0x7d11,0x0748,0x0f40,0x2802,0xd905,0x2008,0x4240,0x4008,0x2101,0x4308,0x7510,0,
+        0x6818,0x7d00,0x0740,0x0f40,0x1840,0x7800,0xbc02,0x4708]);
+    lit(speed+2,3,slot);w(slot,configPtr);lit(speed+28,1,slot+4);w(slot+4,ROM+table);
+    b.set([8,4,1],table);w(0xdfc,ROM+speed+1);
+    assert.match(prepareTemplates(b).sites.get(ROM+speed+40),/textSpeedIndex/);
+    const bad=Buffer.from(b);bad[table+1]=7;
+    assert.equal(prepareTemplates(bad).sites.has(ROM+speed+40),false);
     fs.writeFileSync(`${dir}/window-template-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/window-template-${id}.expect`,[id,ROM+tab,n,...expected].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/window-template-${id}.expect`,[id,ROM+tab,n,...expected,ROM+speed,configPtr,ROM+table].join(" ")+"\n");
 }
 console.log("PASS two scoped menu configuration copy arms and ten rejecting mutations");

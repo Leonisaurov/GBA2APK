@@ -21,6 +21,11 @@ public final class FrameSkinProbe {
             throw new AssertionError("pixel-index packing at "+j);
         if(g.rh(vram-2)!=0x1c19||g.rh(vram+288)!=0x1073||(g.rh(regs+10)&0x8000)!=0)
             throw new AssertionError("DMA writes or control beyond the proven region");
+        int extra=Integer.parseInt(args[3+2*n]),bytes=Integer.parseInt(args[4+2*n]);
+        g.ww(regs,extra);g.ww(regs+4,vram+320);
+        if(!NativeFrameSkin.dma(g,regs,0x80000000|(bytes/2)))throw new AssertionError("4bpp strip queue");
+        for(int j=0;j<bytes;j++)if(g.rb(vram+320+j)!=((j*11+j*j*2+25)&255))
+            throw new AssertionError("raw tile stripe");
         System.out.println("PASS detached window skin selection and geometry guards");
     }
 }

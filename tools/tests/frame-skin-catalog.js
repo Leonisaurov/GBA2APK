@@ -33,10 +33,20 @@ for(const [id,start,getter,pal,tile,table,pixels,palettes] of [
     seq(queue,[0x4653,0x18e8,0x6802,0x890c,0xa901,0x42b4,0xd80d,0x4640,0x300c,0x1828,0x6800,0x8008,
         0x6039,0x607a,0x0860,0x2181,0x0609,0x4308,0x60b8,0x68b8,0xe01e]);
     for(let j=0;j<288;j++)b[pixels+j]=(j*37+j*j+id)&255;
+    const alt=start+0xa0;
+    seq(alt,[0,0x00e4,0x1961,0x6809,0x2290,0x0052,0x1c33,0,0,0x3504,0x1964,0x6820,0x4641,0x2220,0,0]);
+    lit(alt,5,alt+0x30,ROM+table);bl(alt+14,tile);bl(alt+28,pal);
+    const direct=0x700+id*0x40,strip=0x1820+id*0xc0,bytes=128+32*id;
+    lit(direct,1,direct+0x18,ROM+strip);
+    seq(direct+2,[0x2200|(bytes/4),0x0092,0x1c23]);bl(direct+8,tile);
+    for(let j=0;j<bytes;j++)b[strip+j]=(j*11+j*j*2+25)&255;
     const found=api.prepare(b);
     assert.equal(found.dma.size,1);
+    assert.equal(found.plans[0].rawAssets.get((ROM+strip)+":"+bytes)?.pixels.length,2*bytes);
+    const misc=Buffer.from(b);misc.writeUInt16LE(0x08d2,direct+4);
+    assert.equal(api.prepare(misc).plans[0].rawAssets.size,0);
     const wrongStore=Buffer.from(b);wrongStore.writeUInt16LE(0x6070,queue+26);
-    assert.equal(api.prepare(wrongStore).dma.size,0);assert.equal(found.plans[0].rows.length,count);assert.equal(found.sites.size,2);
+    assert.equal(api.prepare(wrongStore).dma.size,0);assert.equal(found.plans[0].rows.length,count);assert.equal(found.sites.size,4);
     assert.equal(found.sources.length,count);
     for(const m of [
         x=>x.writeUInt16LE(0x2291,a+2),x=>x.writeUInt16LE(0x2121,a+26),
@@ -44,6 +54,6 @@ for(const [id,start,getter,pal,tile,table,pixels,palettes] of [
         x=>x.writeUInt16LE(0x8001,palettes+32),x=>x.writeUInt32LE(ROM+0x431,table+12)
     ]){const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad).plans.length,0);}
     fs.writeFileSync(`${dir}/frame-skin-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/frame-skin-${id}.expect`,[ROM+table,store,count,...want].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/frame-skin-${id}.expect`,[ROM+table,store,count,...want,ROM+strip,bytes].join(" ")+"\n");
 }
 console.log("PASS two geometry-checked window skins and 10 mutations");

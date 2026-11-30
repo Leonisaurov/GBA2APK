@@ -17,6 +17,15 @@ public final class WindowTemplateProbe {
             try{NativeWindowLayout.template0(g,table+24*rows,0);throw new AssertionError("unmapped configuration");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }
+        int i=3+6*rows,pc=Integer.parseInt(args[i]),holder=Integer.parseInt(args[i+1]),source=Integer.parseInt(args[i+2]);
+        for(int speed=0;speed<8;speed++){
+            Game g=new Game(new byte[0]);int cfg=0x02007000,end=0x02008000;
+            g.ww(holder,cfg);g.wb(cfg+20,0xa0|speed);g.R[15]=pc;g.R[14]=end|1;g.CPSR|=32;
+            for(int j=0;j<20&&g.R[15]!=end;j++)if(Program.run(g,g.R[15]|1)==0)throw new AssertionError("speed branch");
+            int index=speed>2?1:speed,value=index==0?8:index==1?4:1;
+            if(g.R[15]!=end||g.R[0]!=value||g.rb(cfg+20)!=(0xa0|index)||g.textSpeedIndex(source+index,source)!=value)
+                throw new AssertionError("text speed and reset bits");
+        }
         System.out.println("PASS six verified menu fields preserve both LDM/STM arms");
     }
 }

@@ -157,6 +157,18 @@ function prepareTemplates(rom){
         }
         targets.set(ROM+p+4,rows.map(r=>r.cb));
     }
+    for(const p of find(rom,0xffff,0x7800,HEADER+40,rom.length-8)){
+        if(!shape(p-10,[0x6818,0x7d00,0x0740,0x0f40,0x1840,0x7800,0xbc02,0x4708])||
+            (h(p-12)&0xff00)!==0x4900||(h(p-38)&0xff00)!==0x4b00||
+            !shape(p-40,[0xb500])||
+            !shape(p-36,[0x681a,0x7d11,0x0748,0x0f40,0x2802,0xd905,0x2008,0x4240,0x4008,0x2101,0x4308,0x7510]))continue;
+        const slot=q=>((q+4)&~3)+4*(h(q)&255),palette=slot(p-12),workspace=slot(p-38);
+        if(!good(palette,4)||!good(workspace,4))continue;
+        const src=w(palette),b=src-ROM,ram=w(workspace);
+        if((ram&3)||!(ram>=0x02000000&&ram<0x02040000||ram>=0x03000000&&ram<0x03008000)||
+            !good(b,3)||![8,4,1].every((x,i)=>rom.readUInt8(b+i)===x))continue;
+        sites.set(ROM+p,`R[0]=g.textSpeedIndex(R[0],${hex(src)});`);
+    }
     return {sites,targets,plans};
 }
 

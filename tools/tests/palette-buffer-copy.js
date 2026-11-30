@@ -52,6 +52,29 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
         const changed=Buffer.from(b);changed.writeUInt16LE(op,where);
         assert.equal(api.prepare(changed).plans.length,0);
     }
+    const select=0xa00+id*0x50,caller=0x940+id*0x40,sw=select+16,pool=(sw+7)&~3,
+        table=pool+4,first=table+12,tail=first+12,pat=0xd00+id*0x60;
+    if(pat+96<=b.length){
+        seq(select,[0xb500,0x0600,0x0e00,0x2802,0xd800|(((first+8)-(select+12))>>1),0x0080,0,0x1840,0x6800,0x4687]);
+        lit(select+12,1,pool,ROM+table);
+        for(let j=0;j<3;j++){
+            const arm=first+j*4;
+            w(table+4*j,ROM+arm);h(arm,0x2000|16*j);h(arm+2,0xe000|(((tail-(arm+6))>>1)&2047));
+            for(let c=0;c<16;c++)h(pat+32*j+2*c,(j*41+c*73)&32767);
+        }
+        seq(tail,[0x0040,0,0x1840,0xbc02,0x4708]);lit(tail+2,1,tail+0x14,ROM+pat);
+        bl(caller,select);h(caller+4,0x1c29);h(caller+6,0x2220);bl(caller+8,helper);
+        bl(caller+16,select);seq(caller+20,[0x301e,0x2100,0x2202]);bl(caller+26,helper);
+        const extended=api.prepare(b).plans[0][0].rows;
+        for(let j=0;j<3;j++){
+            assert.equal(extended.get((ROM+pat+32*j)+":32")?.colors.length,16);
+            assert.equal(extended.get((ROM+pat+32*j+30)+":2")?.colors.length,1);
+        }
+        const outOfBank=Buffer.from(b);outOfBank.writeUInt16LE(0x3020,caller+20);
+        assert.equal(api.prepare(outOfBank).plans[0][0].rows.has((ROM+pat+32)+":2"),false);
+        const broken=Buffer.from(b);broken.writeUInt16LE(0x2011,first+4);
+        assert.equal(api.prepare(broken).plans[0][0].rows.has((ROM+pat)+":32"),false);
+    }
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
     fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,...palette].join(" ")+"\n");
 }

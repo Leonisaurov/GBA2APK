@@ -71,9 +71,40 @@ function prepare(rom,provedSpritePalettes=[]){
         contract.rows.set(key,{source:src.value,bytes,colors});
         if(++entries>128)return {plans:[],sites:new Map(),peekSites:new Map()};
     }
-    for(const row of provedSpritePalettes){
+    // Dispatch-based palette selectors return a pointer to one of the
+    // consecutive 16-color banks. Validate every target, its common return
+    // and the consumer's actual 32-byte count before admitting its sources.
+    const localSwitch=require("./local-thumb-dispatch").inspect,selected=[];
+    for(const p of find(rom,0xf800,0xf000,HEADER+12,rom.length-3)){
+        if((h(p+2)&0xf800)!==0xf800||!origins.has(target(p)))continue;
+        const dest=h(p-4),len=h(p-2),before=h(p-6),hasOffset=(before&0xff00)===0x3000;
+        const offset=hasOffset?before&255:0,bytes=len&255,invoke=p-(hasOffset?10:8);
+        if((dest&0xffc7)!==0x1c01&&(dest&0xff00)!==0x2100||(len&0xff00)!==0x2200||
+            bytes<2||(bytes&1)||(offset&1)||offset+bytes>32||
+            (h(invoke)&0xf800)!==0xf000||(h(invoke+2)&0xf800)!==0xf800)continue;
+        const q=target(invoke);
+        if(!shape(q,[0xb500,0x0600,0x0e00])||!bounds(q+16,4))continue;
+        const proof=localSwitch(rom,q+16),helper=ROM+target(p);
+        if(!proof||proof.rd!==0||proof.targets.length<2||proof.targets.length>8||
+            !proof.targets.includes(proof.fallback))continue;
+        const next=[];
+        for(let j=0;j<proof.targets.length;j++){
+            const v=proof.targets[j]-ROM;
+            if(!shape(v,[0x2000|16*j])||!bounds(v+2,2))break;
+            const b=h(v+2);
+            next.push((b&0xf800)===0xe000?v+6+((b<<21)>>20):v+2);
+        }
+        if(next.length!==proof.targets.length||next.some(x=>x!==next[0]))continue;
+        const root=next[0];
+        if(!shape(root,[0x0040,0x4900,0x1840,0xbc02,0x4708]))continue;
+        const source=literal(root+2);
+        if(!source||(source.value&1)||!bounds(source.value-ROM,next.length*32)||
+            overlaps(source.value-ROM,next.length*32,root,10))continue;
+        for(let j=0;j<next.length;j++)selected.push({helper,source:source.value+32*j+offset,bytes});
+    }
+    for(const row of [...provedSpritePalettes,...selected]){
         const contract=origins.get(row.helper-ROM),from=row.source-ROM,bytes=row.bytes;
-        if(!contract||bytes!==32||(from&1)||!bounds(from,bytes))continue;
+        if(!contract||bytes<2||bytes>32||(bytes&1)||(from&1)||!bounds(from,bytes))continue;
         const key=row.source+":"+bytes;
         if(contract.rows.has(key))continue;
         const rgb=k=>((k&31)<<3)|((k&31)>>>2),colors=[];
@@ -82,7 +113,7 @@ function prepare(rom,provedSpritePalettes=[]){
             if(v&0x8000)break;
             colors.push((rgb(v)<<16)|(rgb(v>>>5)<<8)|rgb(v>>>10));
         }
-        if(colors.length!==16)continue;
+        if(colors.length!==bytes/2)continue;
         contract.rows.set(key,{source:row.source,bytes,colors});
         if(++entries>256)return {plans:[],sites:new Map(),peekSites:new Map()};
     }
