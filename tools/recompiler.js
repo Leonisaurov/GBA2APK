@@ -75,6 +75,8 @@ const localArmDispatchArg=process.argv.includes("--local-arm-dispatch");
 if(localArmDispatchArg&&!noCartridge)throw new Error("--local-arm-dispatch requiere modo sin cartucho");
 const localArmModule=localArmDispatchArg?require("./local-arm-dispatch"):null;
 const localArmPlans=localArmModule?localArmModule.find(rom):[],localArmLoads=new Map();
+const localThumbModule=noCartridge&&javaDir?require("./local-thumb-dispatch"):null;
+const localThumbPlans=[],localThumbLoads=new Map(),guardedThumbTransfers=new Set();
 localArmPlans.forEach((p,i)=>localArmLoads.set(p.site,i));
 const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
 if(cartFetchTiming&&!javaDir)throw new Error("--cart-fetch-timing requiere salida Java");
@@ -521,11 +523,28 @@ function buildBlockTop(addr, thumb, queue) {
         c='R[0] = NativeStartup.initialWord(g,R[1],R[2]); R[1] += 4;';
       if(startup&&startup.storeSites.has(a))
         c='g.writeStartupWord(R[2],R[0]); R[2] += 4;';
+      if(localThumbModule&&n>=3&&prevAddr===a-2&&(half&0xf800)===0x6800){
+        let i=localThumbLoads.get(a);
+        if(i===undefined&&localThumbPlans.length<128){
+          const plan=localThumbModule.inspect(rom,off);
+          if(plan){
+            i=localThumbPlans.length;
+            localThumbPlans.push(plan);localThumbLoads.set(a,i);
+            for(const target of plan.targets)seedTarget(target|1);
+            guardedThumbTransfers.add(a+2);
+          }
+        }
+        if(i!==undefined){
+          c=`NativeLocalThumbDispatch.target${i}(g);`;
+          for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
+        }
+      }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       const fl = thumbFlow(half, next);
-      if(auditPath&&fl.term==="dyn")auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic"};
+      if(auditPath&&fl.term==="dyn"&&!(n>=4&&prevAddr===a-2&&guardedThumbTransfers.has(a)))
+        auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic"};
       if (fl && typeof fl.target === "function") {
         const t = fl.target(a) >>> 0;
         if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: true });   // BL/B inmediatos Thumb conservan estado
@@ -1029,6 +1048,7 @@ if (javaDir) {
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
   if(monoGlyphPlans.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
+  if(localThumbPlans.length)localThumbModule.emit(javaDir,localThumbPlans);
   if(biosVisualPlans.length)biosVisualModule.emit(javaDir,biosVisualPlans,biosVisualVeneers);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);

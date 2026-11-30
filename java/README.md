@@ -237,3 +237,9 @@ completas a EWRAM alineada, sin desbordar campos ni solapar código o descriptor
 `CpuFastSet` (SWI 0x0c) traduce solo el modo relleno con una palabra constante,
 en lotes completos de ocho palabras a EWRAM o VRAM alineadas. No convierte
 copias arbitrarias de datos del cartucho; también conserva la salida de R1 y R3.
+
+`bash java/check-local-thumb-dispatch.sh` comprueba tablas de saltos
+Thumb de direcciones pares usadas por `MOV pc,Rd`. En modo sin cartucho
+el traductor reconoce una tabla local delimitada por la primera rama,
+traduce los destinos a un selector Java y rechaza índices fuera del
+intervalo sin leer el cartucho.
