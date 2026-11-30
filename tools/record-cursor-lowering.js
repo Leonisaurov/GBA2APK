@@ -6,11 +6,34 @@ const branch=(addr,w)=>addr+8+4*sext24(w);
 const hex=n=>"0x"+(n>>>0).toString(16);
 const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
 
+function immediate(op){
+    const n=2*((op>>>8)&15),byte=op&255;
+    return ((byte>>>n)|(byte<<(32-n)))>>>0;
+}
+function provenance(rom,pos,cursor,limit){
+    const word=p=>rom.readUInt32LE(p);
+    const load=word(pos);
+    if((load&0xff7ff000)>>>0===(0xe51f0000|(cursor<<12))>>>0){
+        const literal=pos+8+((load&0x800000)?1:-1)*(load&4095);
+        if(literal<HEADER||(literal&3)||literal+4>rom.length||overlaps(literal,4,pos,limit-pos))return null;
+        return {start:pos,table:word(literal)-BASE,literal};
+    }
+    let or=0;
+    for(let p=pos;p>=Math.max(HEADER,pos-12);p-=4){
+        const op=word(p),upper=(op&0xfffff000)>>>0;
+        if(upper===(0xe3a00000|(cursor<<12))>>>0)
+            return {start:p,table:((immediate(op)|or)>>>0)-BASE,literal:null};
+        if(upper!==(0xe3800000|(cursor<<16)|(cursor<<12))>>>0)return null;
+        or|=immediate(op);
+    }
+    return null;
+}
+
 function inspect(rom,pos){
     const word=p=>rom.readUInt32LE(p);
-    const load=word(pos), start=word(pos+4), cmp=word(pos+8), skip=word(pos+12), loadRow=word(pos+16);
-    const cursor=(load>>>12)&15,left=(start>>>12)&15;
-    if((load&0xff7f0000)>>>0!==0xe51f0000||cursor===15||cursor===13||
+    const start=word(pos+4), cmp=word(pos+8), skip=word(pos+12), loadRow=word(pos+16);
+    const cursor=(start>>>16)&15,left=(start>>>12)&15;
+    if(cursor===15||cursor===13||
        start!==(0xe4900004|(cursor<<16)|(left<<12))>>>0||left===cursor||left===13||left===15||
        cmp!==(0xe3500000|(left<<16))>>>0||(skip>>>24)!==0x0a||
        (loadRow>>>16)!==(0xe8b0|cursor))return null;
@@ -32,13 +55,13 @@ function inspect(rom,pos){
     if(end>pos+60||end+8>rom.length)return null;
     const loop=word(end+4);
     if(loop>>>24!==0x1a||branch(end+4,loop)!==pos+16||branch(pos+12,skip)!==end+8)return null;
-    const literal=pos+8+((load&0x800000)?1:-1)*(load&4095);
-    if(literal<HEADER||(literal&3)||literal+4>rom.length||overlaps(literal,4,pos,end+8-pos))return null;
-    const table=word(literal)-BASE;
+    const base=provenance(rom,pos,cursor,end+8);
+    if(!base)return null;
+    const table=base.table;
     if(table<HEADER||(table&3)||table+4>rom.length)return null;
     const count=word(table),stride=4*regs.length,size=4+count*stride;
-    if(count>MAX_ROWS||table+size>rom.length||overlaps(table,size,pos,end+8-pos)||
-        overlaps(table,size,literal,4))return null;
+    if(count>MAX_ROWS||table+size>rom.length||overlaps(table,size,base.start,end+8-base.start)||
+        (base.literal!==null&&overlaps(table,size,base.literal,4)))return null;
     return {header:BASE+pos+4,row:BASE+pos+16,table:BASE+table,count,cursor,left,regs,stride,
         read:(i,j)=>word(table+4+i*stride+j*4)};
 }

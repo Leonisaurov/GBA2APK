@@ -20,4 +20,4 @@ NODE
     read -ra expected < "$stem.expect"
     "${j}java" -cp "$stem/classes" com.gba2apk.game.RecordCursorProbe "${expected[@]}"
 done
-echo 'PASS 162 registros de 2 formatos y lista vacía; 27 variaciones estáticas y 12 estados inválidos rechazados'
+echo 'PASS 195 registros de 3 formatos y lista vacía; 36 variaciones estáticas y 16 estados inválidos rechazados'

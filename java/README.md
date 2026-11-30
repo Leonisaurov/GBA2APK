@@ -150,7 +150,8 @@ cuenta semillas probables como rutas demostradas ni certifica una partida.
 `bash java/check-record-cursor.sh` prueba la traducción de tablas ARM
 reconocidas por su lector, sin perfiles. Busca una cabecera con contador y
 un lazo que lea filas de ancho fijo mediante `LDMIA`, actualice el cursor y
-descuente una fila por vuelta. La traducción genera escrituras de campos
+descuente una fila por vuelta. La dirección de la tabla puede provenir de
+un literal o de una secuencia `MOV` / `ORR` verificada. La traducción genera escrituras de campos
 para ese consumidor, no un lector general de ROM. Cada llamada verifica
 que el cursor y las filas restantes concuerden; otras formas de lectura no
 se declaran compatibles. La salida del compilador se puede inspeccionar

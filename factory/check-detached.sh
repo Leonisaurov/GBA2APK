@@ -32,7 +32,7 @@ node -e 'const fs=require("node:fs"),p=process.argv[1],b=fs.readFileSync(p);b[b.
 node "$root/tools/tests/copied-interworking-boot.js" "$d/copied-bridge.gba"
 node "$root/tools/tests/crt-resource-audit.js" "$d/crt-catalog.gba"
 node "$root/tools/tests/record-cursor-fixture.js" "$d"
-for name in unprofiled unprofiled-alt demo-new-hash copied-bridge crt-catalog records-0 records-2; do
+for name in unprofiled unprofiled-alt demo-new-hash copied-bridge crt-catalog records-0 records-2 records-3; do
   bash "$root/factory/test.sh" "$1" "$d/$name.apk" "$d/$name.gba"
   cmp <(unzip -Z1 "$d/$name.apk" | sort) <(printf 'AndroidManifest.xml\nclasses.dex\n')
 done
