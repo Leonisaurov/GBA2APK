@@ -162,3 +162,9 @@ El lazo también puede guardar cursor y contador alrededor de llamadas.
 filas de cada una de las dos ROMs públicas fijadas de DenSinH/FuzzARM.
 Compara los campos completos, no certifica que arranquen ni que ejecuten
 su propia batería de instrucciones hasta el final.
+
+`bash java/check-mono-glyph.sh` verifica pintores ARM con fuentes de 8×8
+y un bit por píxel. La regla comprueba el bucle de filas, los pares de
+píxeles y el acceso a VRAM, y reconstruye los glifos de la tabla contigua.
+El código generado solo lee el glifo ASCII (0x20–0x7f) y la fila esperados
+en ese punto; una dirección o un índice diferente se rechaza.
