@@ -43,8 +43,24 @@ cuadros PPM, `GBA2APK_CAPTURE_INTERVAL` fija la frecuencia, y
 `GBA2APK_WRITE_SAVE` y `GBA2APK_LOAD_SAVE` escriben y leen guardados
 de cartucho entre procesos. `GBA2APK_SNAPSHOT_DIR` y `GBA2APK_RESUME`
 son sólo para iterar en la JVM, no para los juegos Android ni para
-verificar un arranque desde cero. Un informe sin excepciones no demuestra
-que se haya recorrido todo el juego.
+verificar un arranque desde cero. Conserva estos archivos en privado: un
+punto de control contiene memoria viva y puede incluir datos del juego.
+Por ejemplo, guarda los cuadros exactos 490 y 530 y retoma después del segundo:
+
+```sh
+GBA2APK_SNAPSHOT_DIR="$PWD/estados-privados" GBA2APK_SNAPSHOT_FRAMES=490,530 \
+  bash java/probe-detached.sh juego.gba salida-fria 540 perfil.json
+GBA2APK_RESUME="$PWD/estados-privados/frame-530.state" \
+  bash java/probe-detached.sh juego.gba salida-resumida 900 perfil.json
+```
+
+Pasa el mismo guion `GBA2APK_KEYS` en las dos ejecuciones si la prueba usa
+botones. El archivo guarda el cuadro ya completado: el primer cuadro que
+se ejecuta al reanudar es el siguiente. Los estados del formato anterior
+no se aceptan. `bash java/test-checkpoint.sh` compara dos reanudaciones
+exactas con un arranque frío sobre una ROM sintética, sin FireRed ni ROM
+en ejecución. Un informe sin excepciones no demuestra que se haya
+recorrido todo el juego.
 
 ## Crear el APK Java
 

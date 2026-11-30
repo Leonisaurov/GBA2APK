@@ -3,6 +3,7 @@ import java.nio.file.*;
 import java.io.*;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Array;
 import java.util.Locale;
 
 public final class Headless {
@@ -15,40 +16,134 @@ public final class Headless {
             for(int p:g.pixels()){out.write(p>>>16);out.write(p>>>8);out.write(p);}
         }
     }
-    // JVM test snapshots only. Resume a retranslated build at a frame boundary;
-    // we never serialize Java code or accept checkpoints in either Android app.
+    // JVM-only test checkpoints. Firmware-independent ROM hash + runtime
+    // schema allow resuming after recompilation of the same input, not after
+    // changing the runtime format. Never package these with either Android app.
+    private static final int TRACE_LIMIT=32*1024*1024, ARRAY_LIMIT=1024*1024;
+    private static final String TRACE_VERSION="GBA2APK test snapshot 2";
     private static Field[] snapshotFields(){
         return java.util.Arrays.stream(Game.class.getDeclaredFields())
-            .filter(f->!Modifier.isStatic(f.getModifiers())&&!f.getName().equals("rom")
-                &&!f.getName().equals("romCoverage"))
+            .filter(f->!Modifier.isStatic(f.getModifiers())&&!java.util.Arrays.asList("rom","romCoverage",
+                "audioResources","pcmCache","blockObserver","wordObserver","iwramReadObserver").contains(f.getName()))
             .sorted(java.util.Comparator.comparing(Field::getName)).toArray(Field[]::new);
     }
-    private static void checkpoint(Game g,Path path,boolean write)throws Exception{
-        try(DataOutputStream out=write?new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(path))):null;
-            DataInputStream in=write?null:new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
-            if(write){out.writeUTF("GBA2APK test snapshot 1");out.writeUTF(Program.ROM_SHA256);}
-            else if(!in.readUTF().equals("GBA2APK test snapshot 1")||!in.readUTF().equals(Program.ROM_SHA256))
-                throw new IOException("Snapshot incompatible");
-            for(Field f:snapshotFields()){
-                f.setAccessible(true);
-                if(write)out.writeUTF(f.getName());
-                else if(!in.readUTF().equals(f.getName()))throw new IOException("Cambió el estado de Game");
-                Class<?> t=f.getType();
-                if(t==int.class){if(write)out.writeInt(f.getInt(g));else f.setInt(g,in.readInt());}
-                else if(t==boolean.class){if(write)out.writeBoolean(f.getBoolean(g));else f.setBoolean(g,in.readBoolean());}
-                else if(t==byte[].class){byte[] a=(byte[])f.get(g);if(write)out.write(a);else in.readFully(a);}
-                else if(t==int[].class)checkpointInt((int[])f.get(g),out,in);
-                else if(t==int[][].class)for(int[] a:(int[][])f.get(g))checkpointInt(a,out,in);
-                else if(t==boolean[].class){
-                    boolean[] a=(boolean[])f.get(g);
-                    for(int i=0;i<a.length;i++)if(write)out.writeBoolean(a[i]);else a[i]=in.readBoolean();
-                }else throw new IllegalStateException("Tipo de snapshot desconocido: "+t);
+    static void checkpoint(Game g,Path path,boolean write)throws Exception{
+        if(write){
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            try(DataOutputStream out=new DataOutputStream(bytes)){
+                out.writeUTF(TRACE_VERSION);out.writeUTF(Program.ROM_SHA256);
+                out.writeBoolean(Program.NO_CARTRIDGE);out.writeInt(g.frames());
+                for(Field f:snapshotFields()){
+                    f.setAccessible(true);out.writeUTF(f.getName());out.writeUTF(f.getType().getName());
+                    writeValue(out,f.getType(),f.get(g));
+                }
             }
-            if(!write&&in.read()!=-1)throw new IOException("Sobraron datos en el snapshot");
+            byte[] payload=bytes.toByteArray();
+            if(payload.length>TRACE_LIMIT)throw new IOException("Punto de control demasiado grande");
+            Path parent=path.toAbsolutePath().getParent(),pending=Files.createTempFile(parent,"gba2apk-", ".pending");
+            try{
+                try(OutputStream f=new BufferedOutputStream(Files.newOutputStream(pending))){
+                    f.write(payload);f.write(checksum(payload));
+                }
+                Files.move(pending,path,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+            }finally{Files.deleteIfExists(pending);}
+            return;
+        }
+        long size=Files.size(path);
+        if(size<32||size>TRACE_LIMIT+32)throw new IOException("Punto de control fuera de límites");
+        byte[] payload=new byte[(int)size-32],sig=new byte[32];
+        try(DataInputStream f=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
+            f.readFully(payload);f.readFully(sig);
+            if(f.read()!=-1||!java.security.MessageDigest.isEqual(sig,checksum(payload)))
+                throw new IOException("Punto de control dañado");
+        }
+        Field[] fields=snapshotFields();
+        Object[] values=new Object[fields.length];
+        try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload))){
+            if(!in.readUTF().equals(TRACE_VERSION)||!in.readUTF().equals(Program.ROM_SHA256)||
+                in.readBoolean()!=Program.NO_CARTRIDGE)throw new IOException("Punto de control incompatible");
+            int frame=in.readInt();
+            for(int i=0;i<fields.length;i++){
+                Field f=fields[i];f.setAccessible(true);
+                if(!in.readUTF().equals(f.getName())||!in.readUTF().equals(f.getType().getName()))
+                    throw new IOException("Cambió el estado de Game");
+                values[i]=readValue(in,f.getType());
+                if(f.getName().equals("serial")&&(!values[i].equals(frame)||frame<0))
+                    throw new IOException("Cuadro incompatible");
+                if(Modifier.isFinal(f.getModifiers())&&!sameShape(f.get(g),values[i]))
+                    throw new IOException("Cambió la geometría del estado: "+f.getName());
+            }
+            if(in.read()!=-1)throw new IOException("Sobraron datos en el punto de control");
+        }
+        for(int i=0;i<fields.length;i++){
+            Field f=fields[i];Object v=values[i];
+            if(!Modifier.isFinal(f.getModifiers()))f.set(g,v);
+            else if(f.getType().isArray())System.arraycopy(v,0,f.get(g),0,Array.getLength(v));
         }
     }
-    private static void checkpointInt(int[] a,DataOutputStream out,DataInputStream in)throws IOException{
-        for(int i=0;i<a.length;i++)if(out!=null)out.writeInt(a[i]);else a[i]=in.readInt();
+    private static byte[] checksum(byte[] p)throws Exception{
+        return java.security.MessageDigest.getInstance("SHA-256").digest(p);
+    }
+    private static boolean sameShape(Object previous,Object fresh){
+        if(previous==null||fresh==null)return previous==fresh;
+        if(!previous.getClass().isArray())return previous.equals(fresh);
+        if(Array.getLength(previous)!=Array.getLength(fresh))return false;
+        if(previous.getClass().getComponentType().isArray())
+            for(int i=0;i<Array.getLength(previous);i++)
+                if(!sameShape(Array.get(previous,i),Array.get(fresh,i)))return false;
+        return true;
+    }
+    private static boolean isClip(Class<?> t){return t.getName().equals("com.gba2apk.game.Game$PcmClip");}
+    private static void writeValue(DataOutputStream out,Class<?> t,Object v)throws Exception{
+        if(t==int.class){out.writeInt((Integer)v);return;}
+        if(t==boolean.class){out.writeBoolean((Boolean)v);return;}
+        if(t==byte.class){out.writeByte((Byte)v);return;}
+        if(t==long.class){out.writeLong((Long)v);return;}
+        out.writeBoolean(v!=null);
+        if(v==null)return;
+        if(t==String.class){out.writeUTF((String)v);return;}
+        if(t==java.util.BitSet.class){writeValue(out,long[].class,((java.util.BitSet)v).toLongArray());return;}
+        if(t.isArray()){
+            int n=Array.getLength(v);if(n>ARRAY_LIMIT)throw new IOException("Vector demasiado grande");
+            out.writeInt(n);
+            if(t==byte[].class)out.write((byte[])v);
+            else for(int i=0;i<n;i++)writeValue(out,t.getComponentType(),Array.get(v,i));
+            return;
+        }
+        if(isClip(t)){
+            Field base=t.getDeclaredField("base"),samples=t.getDeclaredField("samples");
+            base.setAccessible(true);samples.setAccessible(true);
+            out.writeInt(base.getInt(v));writeValue(out,byte[].class,samples.get(v));return;
+        }
+        throw new IOException("Tipo no serializable: "+t);
+    }
+    private static Object readValue(DataInputStream in,Class<?> t)throws Exception{
+        if(t==int.class)return in.readInt();
+        if(t==boolean.class)return in.readBoolean();
+        if(t==byte.class)return in.readByte();
+        if(t==long.class)return in.readLong();
+        if(!in.readBoolean())return null;
+        if(t==String.class)return in.readUTF();
+        if(t==java.util.BitSet.class){
+            long[] a=(long[])readValue(in,long[].class);
+            if(a==null)throw new IOException("Mapa de bits inválido");
+            return java.util.BitSet.valueOf(a);
+        }
+        if(t.isArray()){
+            int n=in.readInt();
+            if(n<0||n>ARRAY_LIMIT||n>in.available())throw new IOException("Vector fuera de límites");
+            Object a=Array.newInstance(t.getComponentType(),n);
+            if(t==byte[].class)in.readFully((byte[])a);
+            else for(int i=0;i<n;i++)Array.set(a,i,readValue(in,t.getComponentType()));
+            return a;
+        }
+        if(isClip(t)){
+            int base=in.readInt();byte[] samples=(byte[])readValue(in,byte[].class);
+            if(samples==null)throw new IOException("Faltan muestras PCM");
+            java.lang.reflect.Constructor<?> c=t.getDeclaredConstructor(int.class,byte[].class);
+            c.setAccessible(true);return c.newInstance(base,samples);
+        }
+        throw new IOException("Tipo no serializable: "+t);
     }
     public static void main(String[] args)throws Exception{
         byte[] bytes=Files.readAllBytes(Paths.get(args[0]));Game g=new Game(bytes);
@@ -84,6 +179,13 @@ public final class Headless {
             if(snapshotDir!=null)Files.createDirectories(Paths.get(snapshotDir));
             int snapshotInterval=Integer.parseInt(System.getenv().getOrDefault("GBA2APK_SNAPSHOT_INTERVAL","300"));
             if(snapshotInterval<=0)throw new IllegalArgumentException("Intervalo de snapshot inválido");
+            java.util.Set<Integer> snapshotFrames=new java.util.HashSet<>();
+            String exactFrames=System.getenv("GBA2APK_SNAPSHOT_FRAMES");
+            if(exactFrames!=null)for(String part:exactFrames.split(",",-1)){
+                int f=Integer.parseInt(part);
+                if(snapshotDir==null||f<=g.frames()||f>permittedFrames||!snapshotFrames.add(f)||snapshotFrames.size()>128)
+                    throw new IllegalArgumentException("Cuadro de snapshot inválido");
+            }
             TouchKeys replayKeys=new TouchKeys();
             try {
                 for(int i=g.frames();i<permittedFrames;i++){
@@ -103,11 +205,9 @@ public final class Headless {
                     }
                     if(capture!=null && (i==0||(i+1)%captureInterval==0||i+1==permittedFrames))
                         ppm(g,Paths.get(capture,String.format(Locale.ROOT,"frame-%04d.ppm",i+1)).toString());
-                    if(snapshotDir!=null&&(i+1)%snapshotInterval==0){
+                    if(snapshotDir!=null&&(exactFrames==null?(i+1)%snapshotInterval==0:snapshotFrames.contains(i+1))){
                         Path checkpoint=Paths.get(snapshotDir,"frame-"+(i+1)+".state");
-                        Path tmp=Paths.get(snapshotDir,"pending.state");
-                        checkpoint(g,tmp,true);
-                        Files.move(tmp,checkpoint,StandardCopyOption.REPLACE_EXISTING);
+                        checkpoint(g,checkpoint,true);
                     }
                 }
             } catch(RuntimeException failure){
