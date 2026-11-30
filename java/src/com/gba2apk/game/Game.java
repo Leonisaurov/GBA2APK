@@ -623,6 +623,21 @@ public final class Game {
         int half=shape==0?4<<size:wide?8<<(size==0?0:size==3?2:1):4<<Math.max(0,size-1);
         return -half&255;
     }
+    private static final int[] Q8_SINE_QUARTER = q8SineQuarter();
+    private static int[] q8SineQuarter(){
+        int[] out=new int[65];
+        for(int i=1;i<64;i++)out[i]=(int)(256*StrictMath.sin(i*StrictMath.PI/128));
+        out[64]=256;
+        return out;
+    }
+    int q8SineHalf(int address,int source,boolean signed){
+        int n=address-source;
+        if(n<0||n>=640||(n&1)!=0)return signed?ldrsh(address):ldrh(address);
+        int i=n>>>1,phase=i&127,quarter=phase<=64?phase:128-phase;
+        int v=Q8_SINE_QUARTER[quarter];
+        if((i&128)!=0)v=-v;
+        return signed?v:v&65535;
+    }
     int rh(int a){if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
     int ldrh(int a){int v=rh(a);return (a&1)==0 ? v : Integer.rotateRight(v,8);}
     int ldrsh(int a){return (a&1)==0 ? (short)rh(a) : (byte)rb(a);}

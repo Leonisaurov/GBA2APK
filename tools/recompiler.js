@@ -201,6 +201,7 @@ const saveSections=saveSectionModule?saveSectionModule.prepare(rom):null;
 const oamModule=noCartridge?require("./oam-template"):null;
 const oamTemplate=oamModule?oamModule.prepare(rom):null;
 const objPivot=noCartridge?require("./obj-pivot-layout").prepare(rom):null;
+const q8Sine=noCartridge?require("./q8-sine-lowering").prepare(rom):null;
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom):null;
 const spriteAnimationsModule=spriteLayout&&spriteLayout.plans.length?require("./sprite-animations"):null;
@@ -632,6 +633,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(saveSections&&saveSections.sites.has(a))c=saveSections.sites.get(a);
       if(spriteAnimations&&spriteAnimations.sites.has(a))c=spriteAnimations.sites.get(a);
       if(objPivot&&objPivot.has(a))c=objPivot.get(a);
+      if(q8Sine&&q8Sine.has(a))c=q8Sine.get(a);
       if(spriteLayout&&spriteLayout.sites.has(a)){
         c=spriteLayout.sites.get(a);
         if(spriteLayout.seeds.has(a))for(const t of spriteLayout.seeds.get(a))seedTarget(t);

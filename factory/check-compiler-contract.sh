@@ -34,6 +34,7 @@ node "$root/tools/tests/sprite-palette-catalog.js" "$d/fixtures"
 node "$root/tools/tests/sprite-layout.js" "$d/fixtures"
 node "$root/tools/tests/sprite-animations.js" "$d/fixtures"
 node "$root/tools/tests/obj-pivot-layout.js" "$d/fixtures"
+node "$root/tools/tests/q8-sine.js" "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"
@@ -220,4 +221,11 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/SpriteAnimationProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.SpriteAnimationProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="q8-sine-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/Q8SineProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.Q8SineProbe "${expected[@]}"
 done
