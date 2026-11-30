@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
-"""Compara un PPM del harness con 12 frames de mGBA vía libretro (sin GUI)."""
+"""Compara un PPM del harness con mGBA vía libretro (sin GUI)."""
+import argparse
 import ctypes as c, os, sys
 from pathlib import Path
 
-core_path, rom_path, ppm_path = map(Path, sys.argv[1:])
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("core_path", type=Path)
+parser.add_argument("rom_path", type=Path)
+parser.add_argument("ppm_path", type=Path)
+parser.add_argument("--frames", type=int, default=12)
+parser.add_argument("--stable", type=int, default=0, help="mínimo de cuadros finales idénticos")
+args = parser.parse_args()
+if not 1 <= args.frames <= 10000 or not 0 <= args.stable <= args.frames:
+    parser.error("límites de cuadros incorrectos")
+core_path, rom_path, ppm_path = args.core_path, args.rom_path, args.ppm_path
 core = c.CDLL(str(core_path.resolve()))
 Env = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
 Vid = c.CFUNCTYPE(None, c.c_void_p, c.c_uint, c.c_uint, c.c_size_t)
@@ -50,12 +60,20 @@ core.retro_init()
 if not core.retro_load_game(c.byref(game)):
     core.retro_deinit()
     raise SystemExit("mGBA no pudo cargar la ROM")
+stable_count = 0
+previous = None
 try:
-    for _ in range(12): core.retro_run()
+    for _ in range(args.frames):
+        core.retro_run()
+        if args.stable and last is not None:
+            stable_count = stable_count + 1 if last == previous else 1
+            previous = last
 finally:
     core.retro_unload_game()
     core.retro_deinit()
 if last is None: raise SystemExit("mGBA no entregó vídeo")
+if stable_count < args.stable:
+    raise SystemExit(f"mGBA no estabilizó la imagen: {stable_count}/{args.stable} cuadros")
 data, w, h, pitch, fmt = last
 out = bytearray()
 for y in range(h):

@@ -180,3 +180,11 @@ La misma prueba incluye impresores de longitud fija cuando texto y longitud
 se conocen por las instrucciones del llamante. Solo se convierten mensajes
 ASCII y la lectura verifica conjuntamente el cursor y los caracteres que
 quedan. Otros textos no se suponen disponibles.
+
+`bash java/check-fuzzarm-terminal.sh /ruta/a/fuzzarm [mgba_libretro.so]`
+ejecuta los dos binarios del autor sin ROM en la JVM hasta el bucle final y
+comprueba 10 000 casos por binario y un registro de fallos vacío. Con un
+núcleo mGBA disponible también compara todos los píxeles finales con una
+referencia independiente. `--extended` añade otras tres ROMs del autor
+con pruebas ARM, Thumb y mixtas. La verificación no implica equivalencia de
+tiempos, pruebas en teléfono ni compatibilidad con otras ROMs.
