@@ -44,6 +44,11 @@ function prepare(rom,songs){
             if(!tab||tab.targets.length!==36)continue;
             const starts=tab.targets.map(x=>(x&~1)-ROM),common=[9,10,11,13,14,15,16,18,20,23].map(i=>bl(starts[i]+2));
             if(common.some(x=>x!==common[0])||!shape(common[0],[0x6c0a,0x1c53,0x640b,0x7813,0xe7ed]))continue;
+            const lfoSpeed=starts[17],lfoDepth=starts[19],mod=bl(lfoSpeed+2);
+            if(shape(lfoSpeed,[0x46f4])&&shape(lfoDepth,[0x46f4])&&
+                shape(lfoSpeed+6,[0x764b,0x2b00])&&shape(lfoDepth+6,[0x75cb,0x2b00])&&
+                mod===bl(lfoDepth+2)&&shape(mod,[0x6c0a,0x1c53,0x640b,0x7813,0x4770]))
+                setters.add(mod+6);
             setters.add(common[0]+6);tables.push({tab,starts});
             sections.push([tab.base-ROM,144]);
         }
@@ -106,6 +111,25 @@ function prepare(rom,songs){
                 for(const d of [8,18,28])put(x+d,0,3,0,EVENT|ARG);
             }
         }
+        for(const q of find(rom,0xffff,0xb5f0,p,Math.min(p+0x2000,rom.length-92))){
+            const left=[0xb5f0,0x4684,0x0609,0x0e0e,0x0617,0x2eb2,0xd902,0x26b2,0x27ff,0x063f],
+                body=[0x220f,0x1c28,0x4010,0x0080,0x1900,0x0929,0x6805,0x40cd,0x1c70,0x18c0,0x7801,
+                    0x1c08,0x4010,0x0080,0x1900,0x0909,0x6800,0x40c8,0x4661,0x684c,0x1b40,0x1c39];
+            if(!shape(q,left)||!shape(q+22,[0x18f0,0x7805])||!shape(q+28,body)||
+                !shape(q+76,[0x1c01,0x1869,0x1c20])||!shape(q+86,[0xbcf0,0xbc02,0x4708]))continue;
+            const mul=bl(q+72),notes=literal(q+20,3),steps=literal(q+26,4);
+            if(mul!==bl(q+82)||!fit(mul,4)||(h(mul)&0xff00)!==0xa200||h(mul+2)!==0x4710||
+                notes===null||steps===null||steps!==notes+180||!fit(notes-ROM,228)||(steps&3))continue;
+            let exact=true;
+            for(let j=0;j<180;j++)if(rom.readUInt8(notes-ROM+j)!==((14-Math.floor(j/12))*16+j%12)){exact=false;break;}
+            for(let j=0;j<12;j++)if(w(steps-ROM+4*j)!==Math.round(Math.pow(2,31+j/12))){exact=false;break;}
+            if(!exact)continue;
+            for(const [off,dst,src] of [[24,5,0],[48,1,0]])
+                sites.set(ROM+q+off,`R[${dst}]=NativeMp2kTrack.pcmNote(g,R[${src}],${hex(notes)});`);
+            for(const [off,dst,src] of [[40,5,0],[60,0,0]])
+                sites.set(ROM+q+off,`R[${dst}]=NativeMp2kTrack.pcmStep(g,R[${src}],${hex(steps)});`);
+            if(voices.samples.size)sites.set(ROM+q+66,`R[4]=NativeMp2kTrack.frequency${i}(g,R[1]);`);
+        }
         for(const q of setters)put(q,3,2,0,ARG);
         for(const {starts} of tables){
             const v=starts[12],j=starts[1],r=starts[4],u=starts[29];
@@ -133,6 +157,13 @@ function emit(dir,banks){
         "    static int clock(Game g,int p,int codeBase){int d=p-codeBase;",
         "        return d<0||d>=49?g.rb(p):d<25?d:CLOCK_TAIL[d-25];}",
 
+        "    static int pcmNote(Game g,int p,int base){int d=p-base;",
+        "        return d<0||d>=180?g.rb(p):(14-d/12)*16+d%12;}",
+        "    private static final int[] SEMITONES=semitones();",
+        "    private static int[] semitones(){int[] out=new int[12];",
+        "        for(int i=0;i<12;i++)out[i]=(int)StrictMath.round(StrictMath.pow(2,31+i/12.0));return out;}",
+        "    static int pcmStep(Game g,int p,int base){int d=p-base;",
+        "        return d<0||d>=48||(d&3)!=0?g.rw(p):SEMITONES[d/4];}",
         "    private static int hex(String s,int at){return Character.digit(s.charAt(at),16);}",
         "    private static int pair(String s,int at){return 16*hex(s,at)+hex(s,at+1);}",
         "    private static int lookup(String s,int off,int role){int l=0,r=s.length()/5;",
@@ -157,6 +188,12 @@ function emit(dir,banks){
             lines.push(`    private static int bank${id}_${n}(int p,int role){switch(p>>>8){`);
             for(const i of ids)lines.push(`        case ${i}:return lookup("${pages.get(i).join("")}",p&255,role);`);
             lines.push("        default:return -1;}","    }");
+        }
+        if(voices.samples.size){
+            lines.push(`    static int frequency${id}(Game g,int p){switch(p){`);
+            for(const [addr,sample] of [...voices.samples].sort((a,b)=>a[0]-b[0]))
+                lines.push(`        case ${hex(addr)}:return ${hex(sample.frequency)};`);
+            lines.push("        default:return g.rw(p+4);}","    }");
         }
         const voice=[...voices.rows].sort((a,b)=>a[0]-b[0]),voicePages=[];
         for(let j=0;j<voice.length;j+=64)voicePages.push(voice.slice(j,j+64));

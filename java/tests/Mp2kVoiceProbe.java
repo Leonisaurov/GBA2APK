@@ -15,6 +15,17 @@ public final class Mp2kVoiceProbe {
         if(NativeMp2kTrack.voice0(g,track+72,1)!=0xab551100)throw new AssertionError("RAM fallback");
         try{NativeMp2kTrack.voice0(g,group+12*slot+2,1);throw new AssertionError("unaligned tone");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        int note=Integer.parseInt(args[6]),coeff=Integer.parseInt(args[7]);
+        for(int i=0;i<180;i++){
+            int n=NativeMp2kTrack.pcmNote(g,note+i,note);
+            if((n>>>4)!=14-i/12||(n&15)!=i%12)throw new AssertionError("octave "+i);
+        }
+        for(int i=0;i<12;i++){
+            double expected=(1L<<31)*Math.pow(2.0,i/12.0);
+            if(Integer.toUnsignedLong(NativeMp2kTrack.pcmStep(g,coeff+i*4,coeff))!=Math.round(expected))
+                throw new AssertionError("semitone "+i);
+        }
+        if(NativeMp2kTrack.frequency0(g,wave)!=0x001d3100)throw new AssertionError("PCM rate");
         System.out.println("PASS translated MP2K VOICE command preserves three tone fields and cursor");
     }
 }

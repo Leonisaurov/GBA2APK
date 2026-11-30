@@ -11,7 +11,10 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const loader=0x2500+id*0x20,validator=0x2540+id*0x20,common=0x2580+id*0x20,
         handler=0x2600+id*0x40,table=0x2800+id*0x100,zone=0x2a00+id*0x80,
         wave=0x2d00+id*0x40,group=0x3100+id*0x100,slot=2+id,tone=group+12*slot;
-    const pool1=loader+0x18,pool2=validator+0x18;
+    const pool1=loader+0x18,pool2=validator+0x18,mod=common+0x10,modA=zone+0x10,modB=zone+0x20;
+    seq(mod,[0x6c0a,0x1c53,0x640b,0x7813,0x4770]);
+    seq(modA,[0x46f4,0,0,0x764b,0x2b00]);bl(modA+2,mod);
+    seq(modB,[0x46f4,0,0,0x75cb,0x2b00]);bl(modB+2,mod);
     seq(loader,[0x46f4,0x2124,0,0x6813,0,0,0xc008,0x3204,0x3901,0xdcf8,0x4760]);
     lit(loader+4,2,pool1);w(pool1,ROM+table);bl(loader+8,validator);
     seq(validator,[0xb401,0x0e50,0xd105,0,0x4282,0xd301,0x0b90,0xd000,0x2300,0xbc01,0x4770]);
@@ -19,10 +22,19 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     seq(common,[0x6c0a,0x1c53,0x640b,0x7813,0xe7ed]);
     seq(zone,[0x46f4,0,0,0x4760]);bl(zone+2,common);
     seq(zone+8,[0x4770,0x46c0]);
-    for(let i=0;i<36;i++)w(table+4*i,ROM+1+(i===12?handler:[9,10,11,13,14,15,16,18,20,23].includes(i)?zone:zone+8));
+    for(let i=0;i<36;i++)w(table+4*i,ROM+1+(i===12?handler:i===17?modA:i===19?modB:[9,10,11,13,14,15,16,18,20,23].includes(i)?zone:zone+8));
     seq(handler,[0x46f4,0x6c0a,0x7813,0x3201,0x640a,0x005a,0x18d2,0x0092,0x6b03,0x18d2,0x6813,
         0,0,0x624b,0x6853,0,0,0x628b,0x6893,0,0,0x62cb,0x4760]);
     for(const n of [22,30,38])bl(handler+n,validator);
+    const pitch=0x2f80+id*0x80,note=0x3640+id*0x100,coeff=note+180,pool=pitch+0xc0,mul=pitch+0xe0;
+    seq(pitch,[0xb5f0,0x4684,0x0609,0x0e0e,0x0617,0x2eb2,0xd902,0x26b2,0x27ff,0x063f,0,0x18f0,0x7805,0,
+        0x220f,0x1c28,0x4010,0x0080,0x1900,0x0929,0x6805,0x40cd,0x1c70,0x18c0,0x7801,
+        0x1c08,0x4010,0x0080,0x1900,0x0909,0x6800,0x40c8,0x4661,0x684c,0x1b40,0x1c39,
+        0,0,0x1c01,0x1869,0x1c20,0,0,0xbcf0,0xbc02,0x4708]);
+    lit(pitch+20,3,pool);lit(pitch+26,4,pool+4);w(pool,ROM+note);w(pool+4,ROM+coeff);
+    bl(pitch+72,mul);bl(pitch+82,mul);seq(mul,[0xa200,0x4710]);
+    for(let j=0;j<180;j++)b[note+j]=(14-Math.floor(j/12))*16+j%12;
+    for(let j=0;j<12;j++)w(coeff+4*j,Math.round(Math.pow(2,31+j/12)));
     const inspect=x=>api.prepare(x,catalog.prepare(x,players.prepare(x).plans).plans);
     const plan=catalog.prepare(b,players.prepare(b).plans).plans[0],
         found=[...plan.headers.values()].find(p=>p.streams.includes(ROM+track));
@@ -35,7 +47,12 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const out=voices.prepare(b,bank);
     assert.equal(out.rows.size,1);assert.equal(out.samples.get(ROM+wave).frequency,0x1d3100);
     const sites=inspect(b).sites;
+    assert.match(sites.get(ROM+mod+6),/NativeMp2kTrack.read0/);
     for(const delta of [20,28,36])assert.match(sites.get(ROM+handler+delta),/voice0/);
+    for(const [delta,helper] of [[24,"pcmNote"],[40,"pcmStep"],[48,"pcmNote"],[60,"pcmStep"],[66,"frequency0"]])
+        assert.match(sites.get(ROM+pitch+delta),new RegExp(helper));
+    const incompatible=Buffer.from(b);incompatible[coeff+12]^=1;
+    assert.equal(inspect(incompatible).sites.has(ROM+pitch+24),false);
     for(const put of [
         x=>x.writeUInt32LE(0x40000001,wave),x=>x.writeUInt32LE(0,wave+4),
         x=>x.writeUInt32LE(8,wave+8),x=>x.writeUInt32LE(0x200001,wave+12),
@@ -44,6 +61,6 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const mutated=Buffer.from(b);mutated.writeUInt16LE(0x684b,handler+28);
     assert.equal(inspect(mutated).sites.has(ROM+handler+20),false);
     fs.writeFileSync(`${dir}/mp2k-voice-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/mp2k-voice-${id}.expect`,[ROM+handler,ROM+track,ROM+group,ROM+wave,ROM+fn,slot].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/mp2k-voice-${id}.expect`,[ROM+handler,ROM+track,ROM+group,ROM+wave,ROM+fn,slot,ROM+note,ROM+coeff].join(" ")+"\n");
 }
-console.log("PASS two tone bank and consumer proofs, typed PCM header and 14 rejecting mutations");
+console.log("PASS two tone bank and consumer proofs, typed PCM header, frequency tables and 16 rejecting mutations");
