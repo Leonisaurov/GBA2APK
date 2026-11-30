@@ -615,6 +615,14 @@ public final class Game {
         }
     }
     private static boolean cartSave(int a){return ((a>>>24)&15)>=14;}
+    int objPivotByte(int address,int source,int axis){
+        int index=address-source;
+        if(index<0||index>=24||(index&1)!=axis)return rb(address);
+        int shape=index>>>3,size=(index>>>1)&3;
+        boolean wide=(shape==1&&axis==0)||(shape==2&&axis==1);
+        int half=shape==0?4<<size:wide?8<<(size==0?0:size==3?2:1):4<<Math.max(0,size-1);
+        return -half&255;
+    }
     int rh(int a){if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
     int ldrh(int a){int v=rh(a);return (a&1)==0 ? v : Integer.rotateRight(v,8);}
     int ldrsh(int a){return (a&1)==0 ? (short)rh(a) : (byte)rb(a);}

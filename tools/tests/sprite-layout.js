@@ -1,0 +1,48 @@
+"use strict";
+const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
+const dir=process.argv[2],ROM=0x08000000;
+for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
+    const b=Buffer.alloc(0xd00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
+    const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
+    const lit=(p,r,a,v)=>{h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));w(a,v);};
+    const dest=0x02003000+id*0x4000,pool=builder+0x18c,cb=tpl+0x70,anim=tpl+0x30,affine=tpl+0x38,oam=tpl+0x20;
+    w(0,0xea00007e);b[0xb2]=0x96;
+    w(0x200,0xe59f7000);w(0x204,0xe12fff17);w(0x208,ROM+entry+1);
+    lit(entry,0,entry+0x30,ROM+tpl);seq(entry+2,[0x2128+id,0x2214+id,0x2300,0,0,0x2776,0xe7fe]);bl(entry+8,f);
+    seq(f,[0xb5f0,0xb081,0x1c07,0x061b,0x0e1c,0x2300,0,0x4684,0x040d,0x0416,0x0118,0x18c0,
+        0x0080,0x4460,0x303e,0x7800,0x07c0,0x2800,0xd10c,0x9400,0x1c18,0x1c39,0x142a,0x1433,0,0,
+        0xb001,0xbcf0,0xbc02,0x4708]);
+    lit(f+12,0,f+0x70,dest);bl(f+0x30,builder);
+    seq(builder,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x4688,0x1c15,0x1c1e,0x9c08,0]);
+    lit(builder+18,7,pool,dest);branch(builder+20,builder+0x5e);
+    seq(builder+0x5e,[0x4641,0x6848,0x6841,0x6800,0x6038,0x6079,0x4641,0x6888,0x60b8,0x6908,
+        0x6138,0x6179,0x6948,0x61f8,0x843d,0x847e,0]);
+    branch(builder+0x7e,builder+0xfc);
+    seq(builder+0x90,[0x4640,0x8801,0x4c00,0x0c20,0x4281,0xd12f,0x4641,0x68c8,0x60f8,0x8880]);
+    seq(builder+0xfc,[0x4641,0x8808,0,0,0x1c39,0x3140,0x8008,0]);
+    bl(builder+0x100,builder+0x170);branch(builder+0x10a,builder+0x124);
+    seq(builder+0x124,[0x4640,0x8841,0,0x4281,0xd009,0x4641,0x8848,0,0]);
+    lit(builder+0x128,0,pool+4,65535);
+    bl(builder+0x132,builder+0x170);
+    seq(builder+0x136,[0x1c39,0x3142,0x8008,0x69fb,0,0,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc02,0x4708]);
+    bl(builder+0x13e,builder+0x174);
+    seq(builder+0x170,[0x4770,0,0x4718]);
+    seq(cb,[0xb410,0x2050+id,0xbc10,0x4770]);
+    const words=[3+id+((7+id)<<16),ROM+oam,ROM+anim,0,ROM+affine,ROM+cb+1],
+        a=0x41310040+id,q=0x20c08211+id;
+    words.forEach((v,i)=>w(tpl+4*i,v));w(oam,a);w(oam+4,q);
+    w(anim,ROM+tpl+0x40);w(affine,ROM+tpl+0x44);w(tpl+0x40,65535);w(tpl+0x44,32767);
+    const app=api.prepare(b);
+    assert.equal(app.plans.length,1);assert.equal(app.sites.size,11);
+    for(const m of [
+        x=>x.writeUInt32LE(ROM+tpl+1,entry+0x30),x=>x.writeUInt16LE(0x68c8,builder+0x60),
+        x=>x.writeUInt32LE(0x04000000,tpl+4),x=>x.writeUInt32LE(0x080000d0,tpl+12),
+        x=>x.writeUInt32LE(ROM+tpl,anim),x=>x.writeUInt16LE(0x4700,cb),
+        x=>x.writeUInt16LE(0xc000,oam),x=>x.writeUInt32LE(0x0203ffc0,f+0x70)
+    ]){const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad).plans.length,0);}
+    fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id].join(" ")+"\n");
+}
+console.log("PASS two typed sprite layouts, OAM bounds, callbacks and 16 mutations");
