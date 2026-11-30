@@ -190,6 +190,8 @@ const thumbLoopBankModule=dmaArm&&dmaArm.plans.length?require("./thumb-copy-loop
 const thumbLoopBank=thumbLoopBankModule?thumbLoopBankModule.prepare(rom,dmaArm):null;
 const oamModule=noCartridge?require("./oam-template"):null;
 const oamTemplate=oamModule?oamModule.prepare(rom):null;
+const spriteResetModule=oamTemplate&&oamTemplate.plans.length?require("./sprite-reset-template"):null;
+const spriteReset=spriteResetModule?spriteResetModule.prepare(rom,oamTemplate.plans):null;
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
 const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom):null;
 const flashCatalogModule=noCartridge?require("./flash-catalog"):null;
@@ -582,6 +584,12 @@ function buildBlockTop(addr, thumb, queue) {
         }
       }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
+      if(spriteReset&&spriteReset.sites.has(a)){
+        for(const p of spriteReset.sites.get(a)){
+          c=`if(R[14]==${p.link}){R[0]=NativeSpriteResetTemplate.word${p.index}(g,R[3],R[5],R[2],${p.slot});R[3]+=4;}else{ ${c} }`;
+          seedTarget(p.callback);
+        }
+      }
       if(audioPlayers&&audioPlayers.sites.has(a))c=audioPlayers.sites.get(a);
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
@@ -1170,6 +1178,7 @@ if (javaDir) {
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
+  if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(paletteBuffer&&paletteBuffer.plans.length)paletteBufferModule.emit(javaDir,paletteBuffer.plans);
   if(flashCatalog&&flashCatalog.plans.length)flashCatalogModule.emit(javaDir,flashCatalog.plans);

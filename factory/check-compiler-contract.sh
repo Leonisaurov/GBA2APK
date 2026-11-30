@@ -20,6 +20,7 @@ node "$root/tools/tests/flash-catalog.js" "$d/fixtures"
 node "$root/tools/tests/vram-offset-bios.js" "$d/fixtures"
 node "$root/tools/tests/palette-buffer-copy.js" "$d/fixtures"
 node "$root/tools/tests/oam-template.js" "$d/fixtures"
+node "$root/tools/tests/sprite-reset-template.js" "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"
@@ -108,4 +109,11 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/OamTemplateProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.OamTemplateProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="sprite-reset-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/SpriteResetTemplateProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.SpriteResetTemplateProbe "${expected[@]}"
 done
