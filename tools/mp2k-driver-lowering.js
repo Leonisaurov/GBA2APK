@@ -3,6 +3,8 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
     graph=require("./mp2k-track"),callbacks=require("./thumb-callback-catalog"),voicesModule=require("./mp2k-voices");
 const ROM=0x08000000,HEADER=0xc0,hex=n=>"0x"+n.toString(16);
 const EVENT=1,ARG=2,LINK=4;
+const CLOCK=[...Array.from({length:25},(_,i)=>i),28,30,32,36,40,42,44,48,52,54,56,
+    60,64,66,68,72,76,78,80,84,88,90,92,96];
 function prepare(rom,songs){
     const sites=new Map(),banks=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const fit=(p,n)=>p>=HEADER&&p+n<=rom.length,shape=(p,ops)=>!(p&1)&&fit(p,2*ops.length)&&ops.every((o,i)=>h(p+2*i)===o);
@@ -84,6 +86,26 @@ function prepare(rom,songs){
         const put=(pc,dst,src,delta,mask)=>sites.set(ROM+pc,
             `R[${dst}]=NativeMp2kTrack.read${i}(g,R[${src}]+${delta},${mask});`);
         put(p+2,1,2,0,EVENT);
+        function literal(at,reg){
+            if(!fit(at,2)||(h(at)&0xff00)!==(0x4800|(reg<<8)))return null;
+            const table=((at+4)&~3)+4*(h(at)&255);
+            return fit(table,4)?w(table):null;
+        }
+        const c=p+78,clock=literal(c,0),base=clock-ROM;
+        if(clock!==null&&shape(c+2,[0x3980,0x1809,0x7808,0x7068,0x7868,0x2800])&&
+            fit(base,CLOCK.length)&&CLOCK.every((x,j)=>rom.readUInt8(base+j)===x)){
+            const clockByte=(site,dst,src)=>sites.set(ROM+site,
+                `R[${dst}]=NativeMp2kTrack.clock(g,R[${src}],${hex(clock)});`);
+            clockByte(c+6,0,1);
+            const note=[0x1840,0x7800,0x7128,0x6c2b,0x7818,0x2880,0xd20e,0x7168,0x3301,0x7818,0x2880,
+                0xd208,0x71a8,0x3301,0x7818,0x2880,0xd203,0x7929,0x1809];
+            for(const x of find(rom,0xffff,0x1840,p,Math.min(rom.length-2,p+0x2000))){
+                if(literal(x-2,1)!==clock||!shape(x,note)||
+                    !shape(x-26,[0xb5f0,0x4644,0x464d,0x4656,0x465f,0xb4f0,0xb086,0x9100,0x1c15]))continue;
+                clockByte(x+2,0,0);
+                for(const d of [8,18,28])put(x+d,0,3,0,EVENT|ARG);
+            }
+        }
         for(const q of setters)put(q,3,2,0,ARG);
         for(const {starts} of tables){
             const v=starts[12],j=starts[1],r=starts[4],u=starts[29];
@@ -107,6 +129,10 @@ function prepare(rom,songs){
 }
 function emit(dir,banks){
     const lines=["package com.gba2apk.game;","final class NativeMp2kTrack {",
+        `    private static final int[] CLOCK_TAIL={${CLOCK.slice(25).join(",")}};`,
+        "    static int clock(Game g,int p,int codeBase){int d=p-codeBase;",
+        "        return d<0||d>=49?g.rb(p):d<25?d:CLOCK_TAIL[d-25];}",
+
         "    private static int hex(String s,int at){return Character.digit(s.charAt(at),16);}",
         "    private static int pair(String s,int at){return 16*hex(s,at)+hex(s,at+1);}",
         "    private static int lookup(String s,int off,int role){int l=0,r=s.length()/5;",

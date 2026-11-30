@@ -15,18 +15,25 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
         0x29bd,0xd300,0x71e9,0x29cf,0xd308,0x4640,0x6b83,0x1c08,0x38cf,0x1c39,0x1c2a,0,0,
         0xe015,0x29b0,0xd90e,0x1c08,0x38b1,0x72b8,0x4643,0x6b5b,0x0080,0x581b,0x1c38,0x1c29,0,0,
         0x7828,0x2800,0xd033,0xe004,0xe7fe]);
-    const thunk=fn+0xf0;
+    const thunk=fn+0xf0,clock=fn+0x150,clockPool=fn+0x130;
+    const durations=Array.from({length:25},(_,i)=>i).concat([28,30,32,36,40,42,44,48,52,54,56,
+        60,64,66,68,72,76,78,80,84,88,90,92,96]);
+    b.set(durations,clock);
+    seq(fn+78,[0x4800|((clockPool-((fn+82)&~3))/4),0x3980,0x1809,0x7808,0x7068,0x7868,0x2800,0xe7fe]);
+    w(clockPool,ROM+clock);
     h(thunk,0x4718);bl(fn+38,thunk);bl(fn+66,thunk);
     w(0x208,entry+1);
     const good=inspect(b);
-    assert.equal(good.sites.size,1);assert.equal(good.sites.get(entry+2),"R[1]=NativeMp2kTrack.read0(g,R[2]+0,1);");
+    assert.equal(good.sites.size,2);assert.equal(good.sites.get(entry+2),"R[1]=NativeMp2kTrack.read0(g,R[2]+0,1);");
     assert.equal(good.accepted,good.roots);
     for(const m of [x=>x.writeUInt16LE(0x6811,fn+2),x=>x.writeUInt16LE(0x4708,thunk),
                     x=>x.writeUInt16LE(0x297f,fn+4)]){
         const x=Buffer.from(b);m(x);assert.equal(inspect(x).sites.size,0);
     }
+    const badClock=Buffer.from(b);badClock[clock+48]=95;
+    assert.equal(inspect(badClock).sites.has(entry+84),false);
     const bad=Buffer.from(b);bad[track]=0xb7;assert.equal(inspect(bad).accepted,good.accepted-1);
     fs.writeFileSync(`${dir}/mp2k-driver-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/mp2k-driver-${id}.expect`,[entry,ROM+track,57+id,59+id].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/mp2k-driver-${id}.expect`,[entry,ROM+track,57+id,59+id,ROM+clock].join(" ")+"\n");
 }
-console.log("PASS two MP2K engine proofs, bounded score roots and 8 rejecting mutations");
+console.log("PASS two MP2K engine proofs, bounded score roots, exact clock and 10 rejecting mutations");
