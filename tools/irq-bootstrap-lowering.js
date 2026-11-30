@@ -61,7 +61,12 @@ exports.inspect=function(rom,p){
        catalog<ROM+0xc0||catalog+56>ROM+rom.length||
        ![0x210d,0xcb01,0xc201,0x3901,0x2900,0xdafa].every((v,i)=>h(p-20+i*2)===v))return null;
     const proof=handler(rom,source,bytes,callbacks);
-    return proof&&Object.assign(proof,{source,dest,control,site:ROM+p});
+    if(!proof)return null;
+    const targets=Array.from({length:14},(_,i)=>w(catalog-ROM+4*i));
+    const inside=(address,length)=>address>=ROM+0xc0&&address+length<=ROM+rom.length;
+    const callbackTargets=targets.every(t=>(t&1)&&inside(t-1,2)&&
+        !(t-1>=catalog&&t-1<catalog+56)&&!(t-1>=source&&t-1<source+proof.codeBytes))?[...new Set(targets)]:[];
+    return Object.assign(proof,{source,dest,control,site:ROM+p,callbackTargets});
 };
 
 exports.prepare=function(rom){

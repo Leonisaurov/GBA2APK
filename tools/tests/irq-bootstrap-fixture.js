@@ -24,7 +24,9 @@ for(const [id,bank,dest] of [[0,0x400,0x03002000],[1,0x540,0x03002200]]){
     w(bank+0x44,0xe12fff1e);w(bank+0x48,callbacks);w(bank+0x4c,0x03007100+id*4);
     const proof=api.inspect(b,run);
     assert.deepEqual(proof,{bytes:128,codeBytes:72,offsets:[72,76],values:[callbacks,0x03007100+id*4],
-        source:ROM+bank,dest,control:0x84000020,site:ROM+run});
+        source:ROM+bank,dest,control:0x84000020,site:ROM+run,callbackTargets:[ROM+0x341]});
+    const badCallback=Buffer.from(b);badCallback.writeUInt32LE(ROM+tab+1,tab);
+    assert.deepEqual(api.inspect(badCallback,run).callbackTargets,[]);
     for(const mutation of [
         x=>x.writeUInt16LE(0x6080,run),x=>x.writeUInt32LE(0x80000020,0x2d4),
         x=>x.writeUInt32LE(0x08000200,bank+0x48),x=>x.writeUInt32LE(0xe12fff11,bank+0x28),

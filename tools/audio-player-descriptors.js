@@ -1,5 +1,5 @@
 "use strict";
-const fs=require("fs"),path=require("path");
+const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const BASE=0x08000000,HEADER=0xc0,MAX_PLANS=32;
 const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
 const span=(src,n,region,bytes)=>src>=region&&src+n<=region+bytes;
@@ -54,8 +54,14 @@ const fields=[
     {name:"priority",pc:12,reg:0,field:10,fallback:"ldrh"}
 ];
 function prepare(rom){
-    const sites=new Map(),plans=[];
-    if(rom.length<HEADER+42)return {plans,sites};
+    const sites=new Map(),plans=[],callbackTargets=new Set(),mixerTokens=new Set();
+    if(rom.length<HEADER+42)return {plans,sites,callbackTargets};
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const shape=(p,ops)=>ok(p,ops.length*2)&&ops.every((op,i)=>h(p+2*i)===op);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
     const matching=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x6834,HEADER+14,rom.length-27):null;
     function* candidates(){
         if(matching){yield* matching;return;}
@@ -69,9 +75,43 @@ function prepare(rom){
         const id=plans.push(plan)-1;
         for(const f of fields)
             sites.set(plan.read+f.pc,`R[${f.reg}]=NativeAudioPlayerDescriptors.${f.name}${id}(g,R[6],R[5]);`);
+        // The initializer publishes a Thumb callback to the mixer state.
+        // The callee checks the same signature written to the player.
+        const call=read+8,open=call+4+((h(call)<<21)>>9)+2*(h(call+2)&2047);
+        if(shape(open+0x5c,[0x6228])&&shape(open+0x60,[0x6028,0x6378,0xbcf0,0xbc01,0x4700])){
+            const target=lit(open+0x5a,0),off=target-BASE-1,token=lit(open+0x1a,0);
+            if((target&1)&&ok(off,16)&&shape(off+2,[0x6b43,0x429a,0xd000,0x4770,0x3301,0x6343,0xb501])&&
+                token!==null&&token===lit(off,2)&&token===lit(open+0x5e,0)){
+                callbackTargets.add(target);mixerTokens.add(token);
+            }
+        }
         if(plans.length===MAX_PLANS)break;
     }
-    return {plans,sites};
+    if(mixerTokens.size)for(const p of find(rom,0xffff,0x61e5,HEADER+60,rom.length-16)){
+        const f=p-60;
+        if(!shape(f+2,[0x6804,0x6826])||!mixerTokens.has(lit(f+6,0))||
+            !shape(f+8,[0x4286,0xd13e,0x1c70,0x6020])||
+            !shape(p-16,[0x67c8,0x1c0a,0x3280])||!shape(p-8,[0x6010,0x3184])||
+            !shape(p-2,[0x6008,0x61e5])||!shape(p+12,[0x6320]))continue;
+        const data=lit(f,0),channels=lit(f+16,1);
+        if(!inRam(data,4)||!inRam(channels,136)||(data|channels)&3)continue;
+        const stores=[[18,0x6208],[22,0x6448],[26,0x64c8],[30,0x6708],[34,0x6748],[38,0x6788],
+            [42,0x67c8],[50,0x6010],[56,0x6008],[62,0x62a0],[66,0x62e0],[70,0x6320]];
+        const found=[];let last=null;
+        for(const [off,store] of stores){
+            const at=f+off;
+            if(!shape(at+2,[store]))break;
+            const slot=((at+4)&~3)+4*(h(at)&255),t=lit(at,0),q=t-BASE-1;
+            if(last!==null&&slot!==last+4||!(t&1)||!ok(q,4)||Math.abs(q-f)>0x8000)break;
+            const first=h(q);
+            if((first&0xff00)!==0xb500&&(first&0xff00)!==0xb400&&first!==0x46f4&&
+                !shape(q,[0x0600,0x0e00]))break;
+            found.push(t);last=slot;
+        }
+        if(found.length===stores.length&&ok(last+4,4)&&w(last+4)===0)
+            for(const t of found)callbackTargets.add(t);
+    }
+    return {plans,sites,callbackTargets};
 }
 
 function emit(dir,plans){

@@ -1,5 +1,6 @@
 "use strict";
 const fs=require("fs"),path=require("path"),{translateThumb}=require("./arm.js");
+const find=require("./halfword-candidates");
 const BASE=0x08000000,HEADER=0xc0,MAX_PLANS=64;
 const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
 const hex=n=>"0x"+n.toString(16);
@@ -186,4 +187,53 @@ function emit(dir,plans){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeThumbCallbacks.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,emit,MAX_PLANS};
+// A published callback is an indirect entry root only when a validated
+// setter and its guarded BX reader agree on the exact mutable RAM slot.
+function discoverSetterTargets(rom){
+    const owners=new Set(),setters=new Set(),targets=new Set(),
+        h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fits=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const isRam=a=>(a&3)===0&&(a>=0x02000000&&a<0x02040000||a>=0x03000000&&a<0x03008000);
+    const lit=(p,r)=>{
+        if(!fits(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return fits(q,4)?w(q):null;
+    };
+    const bl=p=>fits(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const eq=(p,a)=>fits(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    for(const p of find(rom,0xf807,0x6800,HEADER+14,rom.length-10)){
+        const op=h(p);if(!eq(p+2,[0x2800,0xd001]))continue;
+        const dest=bl(p+6);
+        if(!eq(dest,[0x4700]))continue;
+        const r=op>>>3&7,disp=(op>>>6&31)*4,choices=[p-2];
+        // VBlank gates an independent timer before reading its callback.
+        if(r===5&&eq(p-12,[0x6a29,0x2900,0xd002,0x6808,0x3001,0x6008]))choices.push(p-14);
+        if(fits(p-10,10)&&(h(p-10)&0xf83f)===(0x6800|(r<<3))&&eq(p-8,[0x2800,0xd001])&&
+            bl(p-4)===dest)choices.push(p-12);
+        for(const q of choices){
+            const base=lit(q,r);
+            if(base!==null&&isRam(base)&&isRam(base+disp))owners.add(base+disp);
+        }
+    }
+    if(!owners.size)return targets;
+    for(const p of find(rom,0xff00,0x4900,HEADER,rom.length-5)){
+        const store=h(p+2),base=lit(p,1);
+        const slot=base+4*(store>>>6&31);
+        if(base===null||(store&0xf83f)!==0x6008||!owners.has(slot))continue;
+        if(eq(p+4,[0x4770])){setters.add(p);continue;}
+        // A callback swap may also reset a byte of the same scheduler.
+        if(!fits(p+4,14)||(h(p+4)&0xff00)!==0x2000||(h(p+6)&0xf83f)!==0||
+            !eq(p+8,[0x1809,0x2000,0x7008,0x4770]))continue;
+        const byte=base+((h(p+4)&255)<<((h(p+6)>>>6)&31));
+        if(byte>=base&&isRam(byte&~3)&&!(byte>=slot&&byte<slot+4)&&(byte-base)<=4096)setters.add(p);
+    }
+    if(!setters.size)return targets;
+    for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
+        if(!setters.has(bl(p)))continue;
+        const target=lit(p-2,0),t=target-BASE-1;
+        if(!(target&1)||!fits(t,4)||t>=p-2&&t<=p+4)continue;
+        if((h(t)&0xff00)===0xb500||h(t)===0x4770)targets.add(target);
+        if(targets.size>256)return new Set();
+    }
+    return targets;
+}
+module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,emit,MAX_PLANS};

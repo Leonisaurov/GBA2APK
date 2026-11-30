@@ -1050,6 +1050,13 @@ if (javaDir) {
     for (const sub of linked)top.push(sub);
   }
   for (const s of forced) { const sub=targetOf(s);if(sub)top.push(sub); }
+  // The signed startup copy proves a closed IRQ catalog. Reserve its entries
+  // before a large cartridge's speculative pointer scan can spend the budget.
+  const abiCallbacks=new Set([...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+    ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[])]);
+  const callbackEdges=[];
+  for(const t of abiCallbacks)buildBlockTop(t&~1,true,callbackEdges);
+  top.push(...callbackEdges);
   if (top.length > 1) console.error(`[recomp] semillas forzadas: ${top.length - 1}`);
   drain(top);
 }

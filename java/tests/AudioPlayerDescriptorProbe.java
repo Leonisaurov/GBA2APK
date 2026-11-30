@@ -33,6 +33,14 @@ public final class AudioPlayerDescriptorProbe {
         rejects(()->NativeAudioPlayerDescriptors.track0(g,v[4]+12,v[5]));
         rejects(()->NativeAudioPlayerDescriptors.number0(g,v[4],v[5]-1));
         rejects(()->NativeAudioPlayerDescriptors.priority0(g,v[4],0));
-        System.out.println("PASS ROM-free audio player descriptors, initialized tracks and guards");
+        int main=v[v.length-2],callbacks=v[v.length-1];
+        if(g.rw(v[1]+32)!=main)throw new AssertionError("no publicó callback del reproductor");
+        g.CPSR|=Game.CPSR_T;
+        for(int i=0;i<12;i++){
+            int entry=callbacks+32*i;
+            g.R[14]=0x08000221;g.R[15]=entry&~1;
+            if(Program.run(g,entry)==0||g.R[7]!=0x70+i)throw new AssertionError("callback de mezclador no traducido");
+        }
+        System.out.println("PASS ROM-free audio descriptors, initialized tracks and discovered mixer callbacks");
     }
 }

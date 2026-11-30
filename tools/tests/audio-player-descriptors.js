@@ -3,7 +3,7 @@ const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("..
 const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,consumer,open,table,count,region] of [
     [0,0x282,0x420,0x640,2,0x02000000],[1,0x350,0x490,0x720,5,0x03000000]]){
-    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x1600),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const ops=(p,s)=>s.split(" ").forEach((v,i)=>h(p+2*i,parseInt(v,16)));
     const lit=(p,reg,pool,v)=>{h(p,0x4800|(reg<<8)|((pool-((p+4)&~3))/4));w(pool,v);};
     const bl=(p,to)=>{
@@ -42,8 +42,27 @@ for(const [id,consumer,open,table,count,region] of [
     ]){
         const bad=Buffer.from(b);mutate(bad);assert.deepEqual(api.prepare(bad).plans,[]);
     }
+    const playerMain=0xa00+id*0x40,mixer=0xb20+id*0x100,slot=mixer+0x90,callbacks=0x1000+id*0x200;
+    lit(open+0x5a,0,open+0x88,BASE+playerMain+1);
+    lit(playerMain,2,playerMain+24,token);
+    ops(playerMain+2,"6b43 429a d000 4770 3301 6343 b501");
+    lit(mixer,0,mixer+0x80,initPtr);ops(mixer+2,"6804 6826");
+    lit(mixer+6,0,mixer+0x84,token);ops(mixer+8,"4286 d13e 1c70 6020");
+    lit(mixer+16,1,mixer+0x88,workspace+0x100);
+    ops(mixer+46,"1c0a 3280");h(mixer+54,0x3184);h(mixer+60,0x61e5);
+    for(const [i,[off,store]] of [[18,0x6208],[22,0x6448],[26,0x64c8],[30,0x6708],[34,0x6748],[38,0x6788],
+        [42,0x67c8],[50,0x6010],[56,0x6008],[62,0x62a0],[66,0x62e0],[70,0x6320]].entries()){
+        const q=callbacks+i*0x20;
+        lit(mixer+off,0,slot+i*4,BASE+q+1);h(mixer+off+2,store);
+        h(q,0xb500);h(q+2,0x2770+i);h(q+4,0xbd00);
+    }
+    assert.deepEqual([...api.prepare(b).callbackTargets],[BASE+playerMain+1,...Array.from({length:12},(_,i)=>BASE+callbacks+i*32+1)]);
+    const brokenMixer=Buffer.from(b);brokenMixer.writeUInt16LE(0x6321,mixer+72);
+    assert.equal(api.prepare(brokenMixer).callbackTargets.size,1);
+    const brokenToken=Buffer.from(b);brokenToken.writeUInt32LE(token+1,playerMain+24);
+    assert.equal(api.prepare(brokenToken).callbackTargets.size,0);
     fs.writeFileSync(`${dir}/audio-player-${id}.gba`,b);
     fs.writeFileSync(`${dir}/audio-player-${id}.expect`,[initPtr,initState,token,workspace,BASE+table,count,
-        ...rows.flatMap(r=>[r.player,r.track,r.number,r.priority])].join(" ")+"\n");
+        ...rows.flatMap(r=>[r.player,r.track,r.number,r.priority]),BASE+playerMain+1,BASE+callbacks+1].join(" ")+"\n");
 }
 console.log("PASS two audio descriptor groups and 24 rejecting mutations");

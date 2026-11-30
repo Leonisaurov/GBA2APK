@@ -37,7 +37,33 @@ for(const [id,loader,validator,table,count,dest] of [
     ]){
         const bad=Buffer.from(b);mutate(bad);assert.equal(api.inspect(bad,load),null);
     }
+    const setter=0x610+id*0x34,caller=setter+0x14,reader=setter+0x2c,target=setter+0x68,thunk=reader+0x28;
+    const disp=id?12:20,reg=id?5:3,delta=disp/4<<6;
+    ldr(setter,1,setter+8);w(setter+8,dest);h(setter+2,0x6008|delta);h(setter+4,0x4770);
+    ldr(caller,0,caller+16);w(caller+16,BASE+target+1);bl(caller+2,setter);
+    ldr(reader,reg,reader+0x20);w(reader+0x20,dest);
+    if(id)[0x6a29,0x2900,0xd002,0x6808,0x3001,0x6008].forEach((x,i)=>h(reader+2+2*i,x));
+    const get=reader+(id?14:2);
+    h(get,0x6800|(reg<<3)|delta);h(get+2,0x2800);h(get+4,0xd001);bl(get+6,thunk);
+    h(thunk,0x4700);h(target,0xb500);h(target+2,0x2778+id);h(target+4,0xbd00);
+    assert.deepEqual([...api.discoverSetterTargets(b)],[BASE+target+1]);
+    for(const mutation of [x=>x.writeUInt16LE(0x4708,thunk),x=>x.writeUInt32LE(dest+4,reader+0x20),
+        x=>x.writeUInt32LE(BASE+target,caller+16)]){
+        const altered=Buffer.from(b);mutation(altered);assert.equal(api.discoverSetterTargets(altered).size,0);
+    }
+    const swap=0x750+4*id,paired=0x778+4*id,publisher=0x7b0+4*id,second=0x7e0+4*id;
+    ldr(swap,1,swap+20);w(swap+20,dest);
+    [0x6048,0x2087,0x00c0,0x1809,0x2000,0x7008,0x4770].forEach((x,i)=>h(swap+2+2*i,x));
+    ldr(paired,4,paired+28);w(paired+28,dest);
+    for(let n=0;n<2;n++){
+        const at=paired+2+10*n;h(at,0x6820|n*64);h(at+2,0x2800);h(at+4,0xd001);bl(at+6,thunk);
+    }
+    ldr(publisher,0,publisher+16);w(publisher+16,BASE+second+1);bl(publisher+2,swap);
+    h(second,0xb500);h(second+2,0x2781+id);h(second+4,0xbd00);
+    assert.deepEqual([...api.discoverSetterTargets(b)],[BASE+target+1,BASE+second+1]);
+    const badSwap=Buffer.from(b);badSwap.writeUInt16LE(0x7088,swap+12);
+    assert.deepEqual([...api.discoverSetterTargets(badSwap)],[BASE+target+1]);
     fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id].join(" ")+"\n");
 }
 console.log("PASS two relocated callback catalogs and 28 rejecting mutations");
