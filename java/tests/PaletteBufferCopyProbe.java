@@ -1,0 +1,30 @@
+package com.gba2apk.game;
+public final class PaletteBufferCopyProbe {
+    public static void main(String[] args){
+        if(!Program.NO_CARTRIDGE)throw new AssertionError("necesita modo sin ROM");
+        int[] v=new int[args.length];
+        for(int i=0;i<v.length;i++)v[i]=Integer.parseInt(args[i]);
+        int len=v.length-4;
+        for(int index:new int[]{0,9,512-len}){
+            Game g=new Game(new byte[0]);g.R[3]=index;
+            for(int k=0;k<2;k++)g.wh(v[k]+2*index-2,0x2f34);
+            g.stepFrame(700000);
+            if(g.R[7]!=0x67||g.R[1]!=v[1]+index*2||g.R[2]!=len)
+                throw new AssertionError("alteró ABI CpuSet");
+            for(int k=0;k<2;k++){
+                for(int i=0;i<len;i++)if(g.rh(v[k]+2*(index+i))!=v[i+4])
+                    throw new AssertionError("paleta reconstruida distinta");
+                if(g.rh(v[k]+index*2-2)!=0x2f34)throw new AssertionError("escritura fuera de rango");
+            }
+        }
+        Game g=new Game(new byte[0]);int[] r=g.R;
+        r[0]=r[6]=v[2];r[1]=v[0]+2;r[2]=r[5]=len;r[4]=2;
+        if(NativePaletteBufferCopy.transfer0(g))throw new AssertionError("llamador ajeno");
+        r[14]=v[3];r[2]--;r[5]--;
+        if(NativePaletteBufferCopy.transfer0(g))throw new AssertionError("tamaño distinto");
+        g=new Game(new byte[0]);g.R[3]=513-len;
+        try{g.stepFrame(700000);throw new AssertionError("transferencia fuera de búfer");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        System.out.println("PASS both palette copies preserve RGB15, ABI and buffer bounds");
+    }
+}

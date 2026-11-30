@@ -196,6 +196,35 @@ function callPlan(rom,p,thumb,service,siteBytes){
     return {source,dest,info,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),
         rle,halfword,clearR3:service===0x11||service===0x12};
 }
+// Thumb LZ77-to-VRAM helper whose offsets come from halfword-sized
+// parameters. The tile data's source is fixed; the destination is selected
+// at runtime and never allowed outside mapped VRAM.
+function vramOffsetCall(rom,p,svc){
+    if(svc!==0x12||p<0xc0+24||p+4>rom.length)return null;
+    const h=a=>rom.readUInt16LE(a);
+    const destMove=h(p-2),rd=(destMove>>>3)&7;
+    if((destMove&0xffc7)!==0x1c01||rd<3||rd>5||
+        h(p-4)!==(0x1800|(6<<6)|(rd<<3)|rd))return null;
+    let at=p-10;
+    if(!(h(p-8)===0x26c0&&h(p-6)===0x04f6)){
+        // An adjacent call can reuse the proven callee-preserved R6 base.
+        // Its own source load begins immediately after the first call.
+        const prev=p-10;
+        if((h(prev)&0xf800)!==0xf000||(h(prev+2)&0xf800)!==0xf800||
+            h(prev-4)!==0x199b||h(prev-2)!==0x1c19||
+            prev+4+((h(prev)<<21)>>9)+2*(h(prev+2)&2047)!==
+                p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047)||
+            h(prev-8)!==0x26c0||h(prev-6)!==0x04f6||rd!==4)return null;
+        at=p-6;
+    }
+    const load=literal(rom,at,true);
+    if(!load||load.rd!==0||(load.value&3))return null;
+    const source=load.value,src=source-ROM,d=decode(rom,src,false,true);
+    if(!d||!d.size||d.size>0x8000||(d.size&1)||
+        src<load.literal+4&&d.end>load.literal||src<p+4&&d.end>at)return null;
+    return {source,dest:null,info:0,sourceEnd:ROM+d.end,destEnd:0,zeroFrom:0,data:d.data.slice(0,d.size),
+        halfword:true,rle:false,clearR3:true,vramOffset:true,offsetReg:rd};
+}
 function candidates(rom,thumb,mask,value,start,end){
     if(start>=end)return [];
     if(thumb&&typeof rom.matchHalfwords==="function")return rom.matchHalfwords(mask,value,start,end);
@@ -260,7 +289,7 @@ exports.veneers=function(rom){
             const direct=wrappers.get(2*dst+Number(thumb));
             const w=direct||crossRelay(rom,dst,thumb,wrappers);
             if(!w)continue;
-            const plan=callPlan(rom,p,thumb,w.service,4);
+            const plan=callPlan(rom,p,thumb,w.service,4)||(thumb?vramOffsetCall(rom,p,w.service):null);
             if(!plan)continue;
             const overlaps=(start,end)=>(plan.source<ROM+end&&plan.sourceEnd>ROM+start)||
                 (plan.info&&plan.info<ROM+end&&plan.info+8>ROM+start);
@@ -280,7 +309,10 @@ exports.emit=function(dir,plans,veneers=[]){
             out.push(`static void apply${i}(Game g){g.installFastFill(${hex(p.source)},${hex(p.dest)},${hex(p.control)},${hex(p.fill)});}`);
             return;
         }
-        out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${hex(p.dest)},${hex(p.info)},${hex(p.sourceEnd)},${hex(p.destEnd)},${hex(p.zeroFrom)},${p.rle},${p.halfword},${p.clearR3},DATA${i});}`,
+        const dest=p.vramOffset?"g.R[1]":hex(p.dest);
+        const end=p.vramOffset?`g.R[1]+${p.data.length}`:hex(p.destEnd);
+        const zero=p.vramOffset?end:hex(p.zeroFrom);
+        out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${dest},${hex(p.info)},${hex(p.sourceEnd)},${end},${zero},${p.rle},${p.halfword},${p.clearR3},DATA${i});}`,
             `private static final String[] DATA${i}={`);
         for(let off=0;off<p.data.length;off+=512){
             let packed="";
@@ -295,7 +327,10 @@ exports.emit=function(dir,plans,veneers=[]){
         v.rows.forEach(r=>{
             const p=plans[r.index];
             const infoGuard=p.fast||p.info?`&&g.R[2]==${hex(p.fast?p.control:p.info)}`:"";
-            out.push(`case ${hex(r.link)}:if(g.R[0]==${hex(p.source)}&&g.R[1]==${hex(p.dest)}${infoGuard}){apply${r.index}(g);return;}break;`);
+            const destGuard=p.vramOffset?
+                `g.R[6]==0x06000000&&g.R[1]==g.R[${p.offsetReg}]&&g.R[1]>=0x06000000&&g.R[1]<=${hex(VRAM_END-p.data.length)}&&(g.R[1]&1)==0`:
+                `g.R[1]==${hex(p.dest)}`;
+            out.push(`case ${hex(r.link)}:if(g.R[0]==${hex(p.source)}&&${destGuard}${infoGuard}){apply${r.index}(g);return;}break;`);
         });
         out.push("default:break;}",
             `g.swi(${v.thumb?v.service:v.service<<16},${hex(ROM+v.p)});}`);

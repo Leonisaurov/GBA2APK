@@ -15,10 +15,10 @@ final class CompilerFiles {
         "pcm-lowering.js","find-pcm-loaders.js","video-lowering.js","halfword-candidates.js",
         "irq-table-lowering.js","crt-resource-audit.js","copied-interworking-proof.js","record-cursor-lowering.js",
         "mono-glyph-lowering.js","local-arm-dispatch.js","local-thumb-dispatch.js","bios-visual-lowering.js",
-        "irq-bootstrap-lowering.js","cpuset-bank-audit.js","thumb-callback-catalog.js","direct-sound-tables.js","audio-player-descriptors.js","audio-sequence-template.js","dma-arm-bank.js","thumb-copy-loop-bank.js","stack-flash-reader.js","flash-catalog.js",
+        "irq-bootstrap-lowering.js","cpuset-bank-audit.js","thumb-callback-catalog.js","direct-sound-tables.js","audio-player-descriptors.js","audio-sequence-template.js","dma-arm-bank.js","thumb-copy-loop-bank.js","stack-flash-reader.js","flash-catalog.js","palette-buffer-copy.js",
         "snek-pcm.txt","snek-video.txt"
     };
-    private static final String NATIVE="Native(Pcm|Video|CrtData|RecordCursor|MonoGlyph|LocalArmDispatch|LocalThumbDispatch|BiosVisual|IrqBoot|CpuSetBank|ThumbCallbacks|DirectSoundTables|AudioPlayerDescriptors|AudioSequenceTemplate|DmaArmBank|ThumbCopyLoopBank|FlashCatalog)\\.java";
+    private static final String NATIVE="Native(Pcm|Video|CrtData|RecordCursor|MonoGlyph|LocalArmDispatch|LocalThumbDispatch|BiosVisual|IrqBoot|CpuSetBank|ThumbCallbacks|DirectSoundTables|AudioPlayerDescriptors|AudioSequenceTemplate|DmaArmBank|ThumbCopyLoopBank|FlashCatalog|PaletteBufferCopy)\\.java";
     private CompilerFiles(){}
     static String read(Path input,String name)throws IOException{
         if(!Arrays.asList(INPUTS).contains(name))throw new FileNotFoundException(name);

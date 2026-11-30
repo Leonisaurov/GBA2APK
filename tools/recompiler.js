@@ -188,6 +188,8 @@ const dmaArmModule=irqBoot?require("./dma-arm-bank"):null;
 const dmaArm=dmaArmModule?dmaArmModule.prepare(rom):null;
 const thumbLoopBankModule=dmaArm&&dmaArm.plans.length?require("./thumb-copy-loop-bank"):null;
 const thumbLoopBank=thumbLoopBankModule?thumbLoopBankModule.prepare(rom,dmaArm):null;
+const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
+const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom):null;
 const flashCatalogModule=noCartridge?require("./flash-catalog"):null;
 const flashCatalog=flashCatalogModule?flashCatalogModule.prepare(rom):null;
 const stackFlash=noCartridge?require("./stack-flash-reader").prepare(rom):null;
@@ -561,6 +563,7 @@ function buildBlockTop(addr, thumb, queue) {
         const guard=cpuSetSites.get(a).map(i=>`NativeCpuSetBank.copy${i}(g)`).join("||");
         c=`if(!(${guard})){ ${c} }`;
       }
+      if(paletteBuffer&&paletteBuffer.sites.has(a))c=`if(!${paletteBuffer.sites.get(a)}){ ${c} }`;
       if(half===0xdf0c||(half>=0xdf10&&half<=0xdf18))c=lowerBiosVisual(off,true,n)||c;
       if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
       if(video&&video.sites.has(a))c=video.sites.get(a);
@@ -1164,6 +1167,7 @@ if (javaDir) {
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
+  if(paletteBuffer&&paletteBuffer.plans.length)paletteBufferModule.emit(javaDir,paletteBuffer.plans);
   if(flashCatalog&&flashCatalog.plans.length)flashCatalogModule.emit(javaDir,flashCatalog.plans);
   if(thumbLoopBank&&thumbLoopBank.plans.length)thumbLoopBankModule.emit(javaDir,thumbLoopBank.plans);
   if(dmaArm&&dmaArm.plans.length)dmaArmModule.emit(javaDir,dmaArm.plans);
