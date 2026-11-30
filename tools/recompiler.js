@@ -296,9 +296,12 @@ function armFlow(instr, addr) {
   const AL = cond === 0xe;
   // B / BL
   if ((instr & 0x0e000000) === 0x0a000000) {
+    if(cond===15)return {term:null,succ:[]}; // NV on ARMv4T, not ARMv5 BLX
     let off = (instr & 0x00ffffff) << 2;
     if (off & 0x02000000) off |= 0xfc000000;
     const target = (addr + 8 + off) >>> 0;
+    if((instr&0x01000000)!==0)
+      return {term:AL?"uncond":null,succ:[target,(addr+4)>>>0]};
     if (AL) return { term: "uncond", succ: [target] };
     return { term: null, succ: [target] };            // condicional: continúa y añade destino
   }
@@ -625,9 +628,6 @@ function buildBlockTop(addr, thumb, queue) {
       if(auditPath&&fl.term==="dyn")auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic"};
       for (const t of fl.succ) if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: (t & 1) === 1 });
       else if(auditPath)auditExternal.push({site:a,target:t,kind:"direct-outside-rom"});
-      // BL AL: el punto de retorno (instr+4) es inicio de bloque verosímil (LR)
-      if ((instr & 0x0e000000) === 0x0a000000 && ((instr >> 24) & 1) && ((instr >> 28) & 0xf) === 0xe)
-        succs.push({ addr: (a + 4) >>> 0, thumb: false });
       /* Registro de enlaces: data-proc (no-test) que usa PC como fuente y escribe
        * un registro ≠ PC → `MOV R14,PC`, `ADD R14,PC,#0`, `ADD Rd,PC,#imm`... */
       {
