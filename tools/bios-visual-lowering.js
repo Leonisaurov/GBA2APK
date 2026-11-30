@@ -225,6 +225,32 @@ function vramOffsetCall(rom,p,svc){
     return {source,dest:null,info:0,sourceEnd:ROM+d.end,destEnd:0,zeroFrom:0,data:d.data.slice(0,d.size),
         halfword:true,rle:false,clearR3:true,vramOffset:true,offsetReg:rd};
 }
+// LZ77 into a field of a RAM object. Both layouts preserve an explicit
+// object base register; a guarded offset narrows what the caller can write.
+function wramMemberCall(rom,p,svc){
+    if(svc!==0x11||p<0xc8||p+4>rom.length)return null;
+    const h=q=>rom.readUInt16LE(q);
+    let sourceAt,delta;
+    if(h(p-4)===0x186c&&h(p-2)===0x1c21){
+        const offset=literal(rom,p-6,true);
+        if(!offset||offset.rd!==1)return null;
+        sourceAt=p-8;delta=offset.value;
+    }else if(h(p-4)===0x1c29&&(h(p-2)&0xff00)===0x3100){
+        sourceAt=p-6;delta=h(p-2)&255;
+    }else return null;
+    if(delta===0||delta>0xffff||(delta&3))return null;
+    const source=literal(rom,sourceAt,true);
+    if(!source||source.rd!==0||(source.value&3))return null;
+    const src=source.value-ROM,d=decode(rom,src,false,false);
+    if(!d||!d.size||d.size>0x18000||src<source.literal+4&&d.end>source.literal||
+        src<p+4&&d.end>sourceAt)return null;
+    if(sourceAt===p-8){
+        const off=literal(rom,p-6,true);
+        if(src<off.literal+4&&d.end>off.literal)return null;
+    }
+    return {source:source.value,dest:null,sourceEnd:ROM+d.end,info:0,data:d.data,
+        rle:false,halfword:false,clearR3:true,wramMember:true,delta};
+}
 function candidates(rom,thumb,mask,value,start,end){
     if(start>=end)return [];
     if(thumb&&typeof rom.matchHalfwords==="function")return rom.matchHalfwords(mask,value,start,end);
@@ -289,7 +315,7 @@ exports.veneers=function(rom){
             const direct=wrappers.get(2*dst+Number(thumb));
             const w=direct||crossRelay(rom,dst,thumb,wrappers);
             if(!w)continue;
-            const plan=callPlan(rom,p,thumb,w.service,4)||(thumb?vramOffsetCall(rom,p,w.service):null);
+            const plan=callPlan(rom,p,thumb,w.service,4)||(thumb?(vramOffsetCall(rom,p,w.service)||wramMemberCall(rom,p,w.service)):null);
             if(!plan)continue;
             const overlaps=(start,end)=>(plan.source<ROM+end&&plan.sourceEnd>ROM+start)||
                 (plan.info&&plan.info<ROM+end&&plan.info+8>ROM+start);
@@ -309,9 +335,10 @@ exports.emit=function(dir,plans,veneers=[]){
             out.push(`static void apply${i}(Game g){g.installFastFill(${hex(p.source)},${hex(p.dest)},${hex(p.control)},${hex(p.fill)});}`);
             return;
         }
-        const dest=p.vramOffset?"g.R[1]":hex(p.dest);
-        const end=p.vramOffset?`g.R[1]+${p.data.length}`:hex(p.destEnd);
-        const zero=p.vramOffset?end:hex(p.zeroFrom);
+        const dynamic=p.vramOffset||p.wramMember;
+        const dest=dynamic?"g.R[1]":hex(p.dest);
+        const end=dynamic?`g.R[1]+${p.data.length}`:hex(p.destEnd);
+        const zero=dynamic?end:hex(p.zeroFrom);
         out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${dest},${hex(p.info)},${hex(p.sourceEnd)},${end},${zero},${p.rle},${p.halfword},${p.clearR3},DATA${i});}`,
             `private static final String[] DATA${i}={`);
         for(let off=0;off<p.data.length;off+=512){
@@ -329,6 +356,8 @@ exports.emit=function(dir,plans,veneers=[]){
             const infoGuard=p.fast||p.info?`&&g.R[2]==${hex(p.fast?p.control:p.info)}`:"";
             const destGuard=p.vramOffset?
                 `g.R[6]==0x06000000&&g.R[1]==g.R[${p.offsetReg}]&&g.R[1]>=0x06000000&&g.R[1]<=${hex(VRAM_END-p.data.length)}&&(g.R[1]&1)==0`:
+                p.wramMember?
+                `g.R[5]>=0x02000000&&g.R[5]<=${hex(EWRAM_END-p.delta-p.data.length)}&&(g.R[5]&3)==0&&g.R[1]==g.R[5]+${p.delta}`:
                 `g.R[1]==${hex(p.dest)}`;
             out.push(`case ${hex(r.link)}:if(g.R[0]==${hex(p.source)}&&${destGuard}${infoGuard}){apply${r.index}(g);return;}break;`);
         });
