@@ -211,6 +211,7 @@ const spriteReset=spriteResetModule?spriteResetModule.prepare(rom,oamTemplate.pl
 const spritePaletteModule=noCartridge?require("./sprite-palette-catalog"):null;
 const spritePalette=spritePaletteModule?spritePaletteModule.prepare(rom):null;
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
+const lumaSites=paletteBufferModule?paletteBufferModule.prepareGray(rom):null;
 const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom,spritePalette?spritePalette.sources:[]):null;
 const stackFlashLoopsModule=noCartridge?require("./stack-flash-loops"):null;
 const stackFlashLoops=stackFlashLoopsModule?stackFlashLoopsModule.prepare(rom):null;
@@ -638,6 +639,7 @@ function buildBlockTop(addr, thumb, queue) {
           seedTarget(p.callback);
         }
       }
+      if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);
       if(songCatalog&&songCatalog.sites.has(a))c=songCatalog.sites.get(a);
       if(mp2k&&mp2k.sites.has(a))c=mp2k.sites.get(a);
       if(audioPlayers&&audioPlayers.sites.has(a))c=audioPlayers.sites.get(a);

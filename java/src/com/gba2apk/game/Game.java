@@ -615,6 +615,10 @@ public final class Game {
         }
     }
     private static boolean cartSave(int a){return ((a>>>24)&15)>=14;}
+    int quantizedLuma(int address,int source){
+        int i=address-source;
+        return i<0||i>=32?rb(address):Math.min(31,(32*(i/5)+3)/6);
+    }
     int objPivotByte(int address,int source,int axis){
         int index=address-source;
         if(index<0||index>=24||(index&1)!=axis)return rb(address);

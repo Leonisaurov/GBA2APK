@@ -97,6 +97,28 @@ function prepare(rom,provedSpritePalettes=[]){
     return {plans,sites};
 }
 
+// SDK luminance effects may quantize an already-clamped RGB15 gray value.
+// Recompute only the recognized six level mapping, never arbitrary bytes.
+function prepareGray(rom){
+    const sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fits=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const prefix=[0xb5f0,0x1c04,0x0409,0x0c09,0x2900,0xd023,0x261f,0x4f00,0x1c0d,0x8821,0x221f,0x400a,
+        0x0409,0x0d4b,0x4033,0x0e89,0x4031,0x204c,0x4342,0x2097,0x4358,0x1812,0x00c8,0x1a40,0x0080,0x1840,
+        0x1812,0x1212,0x2a1f,0xd900,0x221f,0x19d0,0x7802,0x0290,0x0151,0x4308,0x4310,0x8020,0x3402,0x3d01,
+        0x2d00,0xd1de,0xbcf0,0xbc01,0x4700];
+    if(!fits(HEADER,90))return sites;
+    for(const q of find(rom,0xffff,0x19d0,HEADER+62,rom.length-28+1)){
+        const p=q-62;
+        if(!fits(p,90)||prefix.some((v,i)=>(h(p+2*i)&(i===7?0xff00:0xffff))!==v))continue;
+        const ptr=((p+18)&~3)+4*(h(p+14)&255);
+        if(!fits(ptr,4)||overlaps(ptr,4,p,90))continue;
+        const base=w(ptr),off=base-ROM,expected=i=>Math.min(31,Math.floor((32*Math.floor(i/5)+3)/6));
+        if(!fits(off,32)||overlaps(off,32,p,90)||overlaps(off,32,ptr,4))continue;
+        if(!Array.from({length:32},(_,i)=>rom.readUInt8(off+i)===expected(i)).every(Boolean))continue;
+        sites.set(ROM+q+2,`R[2]=g.quantizedLuma(R[0],${hex(base)});`);
+    }
+    return sites;
+}
+
 function emit(dir,plans){
     const lines=["package com.gba2apk.game;","final class NativePaletteBufferCopy {"];
     for(const [i,p] of plans.entries()){
@@ -131,4 +153,4 @@ function emit(dir,plans){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativePaletteBufferCopy.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit};
+module.exports={prepare,prepareGray,emit};
