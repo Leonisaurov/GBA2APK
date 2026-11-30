@@ -153,13 +153,13 @@ public final class Factory {
         public String read(String name) throws IOException{
             if(!Arrays.asList("arm.js","recompiler.js","java_backend.js","profile.json","exec_seeds.json","iwram_relocs.json",
                     "pcm-lowering.js","find-pcm-loaders.js","video-lowering.js","halfword-candidates.js",
-                    "irq-table-lowering.js","crt-resource-audit.js","copied-interworking-proof.js","record-cursor-lowering.js","mono-glyph-lowering.js","local-arm-dispatch.js","snek-pcm.txt","snek-video.txt").contains(name))
+                    "irq-table-lowering.js","crt-resource-audit.js","copied-interworking-proof.js","record-cursor-lowering.js","mono-glyph-lowering.js","local-arm-dispatch.js","bios-visual-lowering.js","snek-pcm.txt","snek-video.txt").contains(name))
                 throw new FileNotFoundException(name);
             return new String(Files.readAllBytes(input.resolve(name)),StandardCharsets.UTF_8);
         }
         public void write(String name,String data) throws IOException{
             if(!name.equals("Program.java")&&!name.matches("JavaBlock[0-9]+\\.java")&&
-                    !(detached&&name.matches("Native(Pcm|Video|CrtData|RecordCursor|MonoGlyph|LocalArmDispatch)\\.java")))throw new IOException("Salida inválida del compilador");
+                    !(detached&&name.matches("Native(Pcm|Video|CrtData|RecordCursor|MonoGlyph|LocalArmDispatch|BiosVisual)\\.java")))throw new IOException("Salida inválida del compilador");
             Files.write(out.resolve(name),data.getBytes(StandardCharsets.UTF_8),StandardOpenOption.CREATE_NEW);
         }
         public void log(String s){progress.report(s);}

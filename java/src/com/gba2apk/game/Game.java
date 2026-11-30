@@ -461,6 +461,20 @@ public final class Game {
         }
     }
 
+    void installBiosVisual(int source,int dest,int sourceEnd,int destEnd,int zeroFrom,boolean rle,String[] data){
+        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||dest<0x06000000||destEnd>0x06018000)
+            unsupported("transferencia visual BIOS no pertenece al recurso traducido");
+        int at=dest;
+        for(String group:data)for(int p=0;p<group.length();p+=4){
+            int half=0;
+            for(int bit=0;bit<4;bit++)half=(half<<4)|Character.digit(group.charAt(p+bit),16);
+            wh(at,half);at+=2;
+        }
+        if(rle)for(int p=zeroFrom;p<destEnd;p+=2)wh(p,0);
+        R[0]=sourceEnd;R[1]=destEnd;
+        if(!rle)R[3]=0;
+    }
+
     private void unpack(boolean rle,boolean halfword){
         int src=R[0],dst=R[1], header=rw(src);
         int size=header>>>8;

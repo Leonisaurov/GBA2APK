@@ -1,0 +1,28 @@
+package com.gba2apk.game;
+import java.io.BufferedOutputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+
+public final class BiosVisualProbe {
+    public static void main(String[] args)throws Exception{
+        if(!Program.NO_CARTRIDGE)throw new AssertionError("se requiere Java sin ROM");
+        int[] e=new int[args.length-1];
+        for(int i=0;i<e.length;i++)e[i]=Integer.parseUnsignedInt(args[i+1],16);
+        Game g=new Game(new byte[0]);g.stepFrame(700000);
+        for(int i=0;i<3;i++)if(g.rw(0x02000000+4*i)!=e[i+1])throw new AssertionError("registros BIOS "+i);
+        for(int i=4;i<e.length;i++)
+            if(g.rh(e[0]+(i-4)*2)!=e[i])throw new AssertionError("píxel/cola BIOS "+(i-4));
+        Game bad=new Game(new byte[0]);
+        try{
+            NativeBiosVisual.apply0(bad);
+            throw new AssertionError("se permitió origen/destino distinto");
+        }catch(IllegalStateException ex){
+            if(!ex.getMessage().contains("no pertenece"))throw ex;
+        }
+        try(OutputStream out=new BufferedOutputStream(Files.newOutputStream(Paths.get(args[0])))){
+            out.write("P6\n240 160\n255\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            for(int c:g.pixels()){out.write(c>>>16);out.write(c>>>8);out.write(c);}
+        }
+    }
+}

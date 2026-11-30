@@ -209,3 +209,10 @@ como no exacta: no modela todos los accesos de datos, relleno del pipeline
 ni interrupciones a mitad del bloque. `bash java/check-cart-fetch-timing.sh
 [mgba_libretro.so]` comprueba la diferencia al añadir NOP en bucles ARM y
 Thumb con dos valores de WAITCNT, y verifica que el oráculo ejecutó en ROM.
+
+`bash java/check-bios-visual.sh [mgba_libretro.so]` comprueba la traducción
+anticipada de LZ77 y RLE a VRAM, para ARM y Thumb. El origen y destino
+constantes deben coincidir en ejecución. Se conservan los registros de salida,
+las medias palabras válidas y el relleno RLE sin leer el cartucho ni incluir el
+flujo comprimido. Cuando una referencia LZ depende de una media palabra aún no
+escrita, no se aplica esta regla.

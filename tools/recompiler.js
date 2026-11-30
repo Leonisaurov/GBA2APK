@@ -78,6 +78,21 @@ const localArmPlans=localArmModule?localArmModule.find(rom):[],localArmLoads=new
 localArmPlans.forEach((p,i)=>localArmLoads.set(p.site,i));
 const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
 if(cartFetchTiming&&!javaDir)throw new Error("--cart-fetch-timing requiere salida Java");
+const biosVisualArg=process.argv.includes("--bios-visual");
+if(biosVisualArg&&!noCartridge)throw new Error("--bios-visual requiere modo sin cartucho");
+const biosVisualModule=biosVisualArg?require("./bios-visual-lowering"):null;
+const biosVisualPlans=[],biosVisualSites=new Map();
+let biosVisualBytes=0;
+function lowerBiosVisual(off,thumb,n){
+    if(!biosVisualModule||n<2)return null;
+    const key=off*2+Number(thumb);
+    if(biosVisualSites.has(key))return `NativeBiosVisual.apply${biosVisualSites.get(key)}(g);`;
+    const plan=biosVisualModule.inspect(rom,off,thumb);
+    if(!plan||biosVisualPlans.length>=128||biosVisualBytes+plan.data.length>0x40000)return null;
+    const i=biosVisualPlans.length;
+    biosVisualSites.set(key,i);biosVisualPlans.push(plan);biosVisualBytes+=plan.data.length;
+    return `NativeBiosVisual.apply${i}(g);`;
+}
 const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
@@ -468,6 +483,7 @@ function buildBlockTop(addr, thumb, queue) {
         c=lowerWordLiteral(((a+4)&~3)+((half&255)*4),(half>>>8)&7,14)||c;
       if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
       if(noCartridge&&half===0xdf0b)c=lowerPaletteTransfer(off,true,n)||c;
+      if(half===0xdf12||half===0xdf15)c=lowerBiosVisual(off,true,n)||c;
       if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
       if(video&&video.sites.has(a))c=video.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
@@ -595,6 +611,7 @@ function buildBlockTop(addr, thumb, queue) {
       const asm = disasmARM(instr, a);
       let c = translateARM(instr, a);
       if(noCartridge&&instr===0xef0b0000)c=lowerPaletteTransfer(off,false,n)||c;
+      if(instr===0xef120000||instr===0xef150000)c=lowerBiosVisual(off,false,n)||c;
       // LDR Rd,[PC,+/-imm12] sin write-back. ARMv4T conserva estado
       // ARM al cargar PC; una lectura estática también descubre ese destino.
       if(noCartridge && (instr&0x0f7f0000)===0x051f0000 && (instr>>>28)!==15){
@@ -992,6 +1009,7 @@ if (javaDir) {
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
   if(monoGlyphPlans.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
+  if(biosVisualPlans.length)biosVisualModule.emit(javaDir,biosVisualPlans);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
