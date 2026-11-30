@@ -133,6 +133,41 @@ function inspectSignedDispatch(rom,load){
     return {load:BASE+load,base:BASE+base,targets,address:1};
 }
 
+// State machines can use a signed struct member as an index. Unlike a
+// compiler-generated switch, the code does not supply its own bound.
+// Accept only a terminated, local list of typed Thumb function entries.
+function inspectStateDispatch(rom,load){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fits=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    if((load&1)||!fits(load-10,24))return null;
+    const literal=load-10,start=literal;
+    if((h(start)&0xff00)!==0x4800||![0x2200,0x5ea1,0x0089,0x1809,0x6809,0x1c20]
+        .every((x,i)=>h(start+2+2*i)===x)||(h(load+4)&0xf800)!==0xf000||
+        (h(load+6)&0xf800)!==0xf800||h(load+8)!==0xbc10||h(load+10)!==0xbc01||h(load+12)!==0x4700)return null;
+    const veneer=load+8+((h(load+4)<<21)>>9)+2*(h(load+6)&2047),pool=((literal+4)&~3)+4*(h(literal)&255);
+    if(!fits(veneer,2)||h(veneer)!==0x4708||!fits(pool,4)||
+        overlaps(pool,4,start,24)||overlaps(veneer,2,start,24)||overlaps(pool,4,veneer,2))return null;
+    const base=w(pool)-BASE,targets=[];
+    if((base&3)||!fits(base,12)||overlaps(base,8,veneer,2)||overlaps(base,8,start,24)||overlaps(base,8,pool,4))return null;
+    const readEntry=(r)=>{
+        if(!fits(r,4)||overlaps(r,4,veneer,2)||overlaps(r,4,start,24)||overlaps(r,4,pool,4))return null;
+        const dst=w(r),a=(dst&~1)-BASE;
+        if(!(dst&1)||!fits(a,4)||Math.abs(a-start)>0x12000||overlaps(a,4,base,68)||
+            overlaps(a,4,start,24)||overlaps(a,4,pool,4)||overlaps(a,4,veneer,2))return null;
+        if((h(a)&0xff00)!==0xb500&&h(a)!==0x4770)return null;
+        return translateThumb(h(a),BASE+a,h(a+2))===null?null:dst;
+    };
+    for(let i=0;i<=16;i++){
+        const dst=readEntry(base+4*i);
+        if(dst===null){
+            if(i<2||!fits(base+4*i,4)||(w(base+4*i)&1)!==0)return null;
+            return {load:BASE+load,base:BASE+base,targets,address:1};
+        }
+        if(i===16)return null;
+        targets.push(dst);
+    }
+    return null;
+}
+
 function emit(dir,plans){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
@@ -151,4 +186,4 @@ function emit(dir,plans){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeThumbCallbacks.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,emit,MAX_PLANS};
+module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,emit,MAX_PLANS};

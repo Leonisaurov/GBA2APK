@@ -12,6 +12,7 @@ node "$root/tools/tests/cpuset-bank-audit.js" "$d/fixtures"
 node "$root/tools/tests/thumb-callback-catalog.js" "$d/fixtures"
 node "$root/tools/tests/thumb-flag-dispatch.js" "$d/fixtures"
 node "$root/tools/tests/thumb-signed-dispatch.js" "$d/fixtures"
+node "$root/tools/tests/thumb-state-dispatch.js" "$d/fixtures"
 node "$root/tools/tests/direct-sound-tables.js" "$d/fixtures"
 node "$root/tools/tests/audio-player-descriptors.js" "$d/fixtures"
 node "$root/tools/tests/audio-sequence-template.js" "$d/fixtures"
@@ -273,4 +274,11 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/SpriteCoordinatesProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.SpriteCoordinatesProbe "${expected[@]}"
+done
+for id in 0 1; do
+  name="thumb-state-dispatch-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ThumbStateDispatchProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.ThumbStateDispatchProbe "${expected[@]}"
 done
