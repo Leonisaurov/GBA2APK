@@ -69,9 +69,20 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
         x=>x.writeUInt32LE(ROM+geometry,book+8),x=>x.writeUInt16LE(0x0400,setup+8),
         x=>x.writeUInt16LE(1023,geometry+22)
     ]){const bad=Buffer.from(b);mutation(bad);assert.equal(api.prepare(bad).plans[0].indexed.size,0);}
+    const drop=0x1000+0x80*id;
+    seq(drop,[0xb5f0,0x0600,0x0e06,0,0x0070,0x1980,0x0080,0x1844,0x7823,0x1c1f]);
+    lit(drop+6,1,drop+128,dest);
+    seq(drop+44,[0,0x6841,0x6800,0x6020,0x6061,0x1c38,0xf000,0xf800,0x0600,0x0e05]);
+    lit(drop+44,0,drop+132,ROM+blank);
+    seq(drop+116,[0xbcf0,0xbc01,0x4700]);
+    const cleared=api.prepare(b);
+    assert.match(cleared.sites.get(ROM+drop+46),/R\[1\]=R\[0\]==0x[0-9a-f]+\?0:/);
+    assert.match(cleared.sites.get(ROM+drop+48),/R\[0\]=R\[0\]==0x[0-9a-f]+\?255:/);
+    const wrongPointer=Buffer.from(b);wrongPointer.writeUInt32LE(ROM+blank+4,drop+132);
+    assert.equal(api.prepare(wrongPointer).sites.has(ROM+drop+46),false);
     fs.writeFileSync(`${dir}/window-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/window-layout-${id}.expect`,[dest,ROM+src,fields.length,
         ...fields.flatMap((_,i)=>[b.readInt32LE(src+8*i),b.readInt32LE(src+8*i+4)]),ROM+book,ROM+geometry,
         b.readUInt32LE(geometry),b.readUInt32LE(geometry+4),expected[0][0],expected[0][1]].join(" ")+"\n");
 }
-console.log("PASS two bounded window lists, indexed groups, blank records and 28 rejecting mutations");
+console.log("PASS bounded creation, indexed groups and clearing with the shared blank record");

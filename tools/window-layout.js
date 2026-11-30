@@ -131,6 +131,16 @@ function prepare(rom){
         for(const p of e.indexSites??[])sites.set(p,`R[0]=NativeWindowLayout.index${id}(g,R[0]);`);
         if(plans.length>=8)break;
     }
+    if(plans.length)for(const p of find(rom,0xffff,0x6841,HEADER+46,rom.length-48)){
+        const f=p-46;
+        if(!shape(f,[0xb5f0,0x0600,0x0e06,0x4900,0x0070,0x1980,0x0080,0x1844,0x7823,0x1c1f])||
+            !shape(p-2,[0x4800,0x6841,0x6800,0x6020,0x6061,0x1c38,0xf000,0xf800,0x0600,0x0e05])||
+            !shape(f+116,[0xbcf0,0xbc01,0x4700]))continue;
+        const dest=lit(f+6)?.value,blank=lit(p-2)?.value;
+        if(!plans.some(e=>e.dest===dest&&e.blank===blank))continue;
+        sites.set(ROM+p,`R[1]=R[0]==${hex(blank)}?0:g.rw(R[0]+4);`);
+        sites.set(ROM+p+2,`R[0]=R[0]==${hex(blank)}?255:g.rw(R[0]);`);
+    }
     return {plans,sites};
 }
 // A standalone decorated window uses the same geometry as a list entry,
