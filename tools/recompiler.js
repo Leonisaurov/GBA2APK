@@ -190,6 +190,8 @@ const thumbLoopBankModule=dmaArm&&dmaArm.plans.length?require("./thumb-copy-loop
 const thumbLoopBank=thumbLoopBankModule?thumbLoopBankModule.prepare(rom,dmaArm):null;
 const heapLzModule=noCartridge&&biosVisualModule?require("./heap-lz77-assets"):null;
 const heapLz=heapLzModule?heapLzModule.prepare(rom):null;
+const windowModule=noCartridge?require("./window-layout"):null;
+const windowLayout=windowModule?windowModule.prepare(rom):null;
 const bgLayerModule=noCartridge?require("./bg-layer-layout"):null;
 const bgLayer=bgLayerModule?bgLayerModule.prepare(rom):null;
 const saveSectionModule=noCartridge?require("./save-section-layout"):null;
@@ -607,6 +609,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
+      if(windowLayout&&windowLayout.sites.has(a))c=windowLayout.sites.get(a);
       if(bgLayer&&bgLayer.sites.has(a))c=bgLayer.sites.get(a);
       if(saveSections&&saveSections.sites.has(a))c=saveSections.sites.get(a);
       if(oamTemplate&&oamTemplate.sites.has(a))c=oamTemplate.sites.get(a);
@@ -1201,6 +1204,7 @@ if (javaDir) {
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
+  if(windowLayout&&windowLayout.plans.length)windowModule.emit(javaDir,windowLayout.plans);
   if(bgLayer&&bgLayer.plans.length)bgLayerModule.emit(javaDir,bgLayer.plans);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);

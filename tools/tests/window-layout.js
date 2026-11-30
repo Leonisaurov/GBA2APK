@@ -1,0 +1,51 @@
+"use strict";
+const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../window-layout");
+const dir=process.argv[2],ROM=0x08000000;
+for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x410,0x860,0x800]]){
+    const b=Buffer.alloc(0xc00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
+    const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
+    const lit=(p,r,a,v)=>{h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));w(a,v);};
+    const dest=0x02006800+id*0x800,pool=start+0x1c0,tail=start+0x182;
+    w(0,0xea00007e);b[0xb2]=0x96;
+    w(0x200,0xe59f7000);w(0x204,0xe12fff17);w(0x208,ROM+entry+1);
+    lit(entry,0,entry+0x14,ROM+src);bl(entry+2,start);h(entry+6,0x276c);h(entry+8,0xe7fe);
+    seq(start,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb082,0x1c05,0x2000,0x4680,0]);
+    // Early literal's address must remain within Thumb PC range.
+    lit(start+18,4,pool,0x03005c00+id*0x200);branch(start+20,start+52-2);
+    seq(start+50,[0,0x6802,0x6843,0,0x2000,0x241f,0x46a0,0x600a,0x604b,0x6088,0x310c,0x2401,
+        0x4264,0x44a0,0x4644,0x2c00,0xdaf5,0x2000,0x4680,0x2100,0x9100]);
+    lit(start+50,0,pool+4,ROM+blank);lit(start+56,1,pool+8,dest);
+    seq(start+0x5c,[0x782f,0x2fff,0xd100,0xe09b,0x1c2e,0x2000,0x9001,0x2400,0]);
+    branch(start+0x6c,start+0x14c);
+    seq(start+0x72,[0x78f1,0x7930,0x1c0a,0x4342]);
+    seq(start+0x10a,[0x78f1,0x7930,0x4348,0x0540,0x0c00]);
+    seq(start+0x14c,[0,0x1c08,0x3008,0x9a01,0x1810,0x6004,0x1852,0x6830,0x6871,0x6010,0x6051,0]);
+    lit(start+0x14c,1,pool+12,dest);branch(start+0x162,start+0x170);
+    seq(start+0x170,[0x78f0,0x7931,0x1c02,0x434a,0]);
+    branch(start+0x178,tail);
+    seq(tail,[0x3608,0x9801,0x300c,0x9001,0x2101,0x4488,0x7837,0x2fff,0xd003,0x4642,0x2a1f,0xdc00,0xe766,
+        0x2001,0xb002,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc01,0x4700]);
+    w(blank,255);
+    const fields=Array.from({length:2+id},(_,i)=>[i,2+i,3+i,5+i,4,2+i,32+i*160]);
+    fields.forEach(([kind,x,y,width,height,palette,tile],i)=>{
+        w(src+8*i,kind|(x<<8)|(y<<16)|(width<<24));w(src+8*i+4,height|(palette<<8)|(tile<<16));
+    });
+    w(src+8*fields.length,255);
+    const app=api.prepare(b);
+    assert.equal(app.plans.length,1);assert.equal(app.sites.size,12);assert.equal(app.plans[0].rows.size,1);
+    for(const change of [
+        x=>x.writeUInt32LE(0xfe,blank),x=>x.writeUInt32LE(1,blank+4),
+        x=>x.writeUInt16LE(0xbc10,start),x=>x.writeUInt16LE(0x6800,start+0x15a),
+        x=>x.writeUInt16LE(0x2a1e,start+0x196)
+    ]){const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).plans.length,0);}
+    for(const change of [
+        x=>x.writeUInt8(4,src),x=>x.writeUInt8(0,src+3),x=>x.writeUInt16LE(1024,src+6),
+        x=>x.writeUInt8(1,src+fields.length*8+1)
+    ]){const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).plans[0].rows.size,0);}
+    fs.writeFileSync(`${dir}/window-layout-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/window-layout-${id}.expect`,[dest,ROM+src,fields.length,
+        ...fields.flatMap((_,i)=>[b.readInt32LE(src+8*i),b.readInt32LE(src+8*i+4)])].join(" ")+"\n");
+}
+console.log("PASS two bounded window lists, blank records and 18 rejecting mutations");

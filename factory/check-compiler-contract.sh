@@ -26,6 +26,7 @@ node "$root/tools/tests/stack-flash-loops.js" "$d/fixtures"
 node "$root/tools/tests/bg-layer-layout.js" "$d/fixtures"
 node "$root/tools/tests/heap-lz77-assets.js" "$d/fixtures"
 node "$root/tools/tests/status-pool-switch.js" "$d/fixtures"
+node "$root/tools/tests/window-layout.js" "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"
@@ -156,4 +157,11 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/StatusPoolDispatchProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.StatusPoolDispatchProbe "$d/fixtures/$name.gba" "${expected[@]}"
+done
+for id in 0 1; do
+  name="window-layout-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/WindowLayoutProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.WindowLayoutProbe "${expected[@]}"
 done
