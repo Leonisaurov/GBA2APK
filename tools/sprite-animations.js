@@ -50,6 +50,8 @@ function prepare(rom,sprites){
     }
     if(!pointers.size)return {sites,pointers,frames};
     function add(at,expr){sites.set(ROM+at,expr);}
+    const ptr=r=>`R[${r}]=NativeSpriteAnimations.pointer(g,R[${r}]);`;
+    const read=(dst,src,n)=>`R[${dst}]=NativeSpriteAnimations.word(g,R[${src}],${n});`;
     for(const p of find(rom,0xffff,0x6809,HEADER+34,rom.length-62)){
         const fast=p-34;
         if(shape(fast,[0xb500,0x1c03,0x303f,0x7801,0x2040,0x4008,0x2800,0xd01d,0x1c18,0x302a,0x7801,0x6898,
@@ -63,6 +65,36 @@ function prepare(rom,sprites){
             add(p,"R[1]=NativeSpriteAnimations.pointer(g,R[1]);");
             add(p+6,"R[7]=NativeSpriteAnimations.word(g,R[0],2);");
             add(p+10,"R[0]=NativeSpriteAnimations.word(g,R[0],4);");
+        }
+    }
+    // An animation can be started/restarted, advanced, drawn, or queried
+    // for the command following a repeated frame; each form rebuilds the
+    // same two-level table address from the sprite's group and frame bytes.
+    for(const p of find(rom,0xffff,0x6809,HEADER+16,rom.length-20)){
+        if(shape(p-14,[0x1c22,0x322a,0x7811,0x68a0,0x0089,0x1809,0x7818,0x6809,0x0080,0x1840,
+            0x8800,0x4681,0x0400,0x4680,0x1401])){
+            add(p,ptr(1));add(p+6,read(0,0,2));
+        }
+        if(shape(p-18,[0x7829,0x3804,0x4008,0x7028,0x7811,0x68a0,0x0089,0x1809,0x7818,0x6809,0x0080,
+            0x1840,0x6800,0x0281,0x0e8b,0x0241,0x0fcf])){
+            add(p,ptr(1));add(p+6,read(0,0,4));
+        }
+        if(shape(p-18,[0x1c20,0x302a,0x7801,0x68a0,0x0089,0x1809,0x1c20,0x302b,0x7800,0x6809,
+            0x0080,0x1840,0x6800,0x0241,0x0fcb,0x0200,0x0fc2])){
+            add(p,ptr(1));add(p+6,read(0,0,4));
+        }
+        if(shape(p-18,[0x1c23,0x332a,0x7819,0x68a0,0x0089,0x1809,0x1c22,0x322b,0x7810,0x6809,
+            0x0080,0x1840,0x6800,0x0280,0x0e80,0x7010,0x7818,0x68a1,0x0080])){
+            add(p,ptr(1));add(p+6,read(0,0,4));
+        }
+    }
+    for(const p of find(rom,0xffff,0x6800,HEADER+14,rom.length-20)){
+        if(shape(p-14,[0x1c20,0x302a,0x7800,0x68a1,0x0080,0x1840,0x7811,0x6800,0x0089,0x1809,
+            0x2203,0x2300,0x5ec8,0x2800])){
+            add(p,ptr(0));add(p+10,"R[0]=(R[1]&1)==0?(short)NativeSpriteAnimations.word(g,R[1],2):g.ldrsh(R[1]);");
+        }
+        if(shape(p-10,[0x7818,0x68a1,0x0080,0x1840,0x7811,0x6800,0x0089,0x1809,0x880f,0x46b8])){
+            add(p,ptr(0));add(p+6,read(7,1,2));
         }
     }
     return {sites,pointers,frames};
