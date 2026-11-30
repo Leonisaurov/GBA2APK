@@ -9,7 +9,16 @@ node "$root/tools/tests/local-thumb-dispatch-fixture.js" "$d/fixtures"
 node "$root/tools/tests/bios-visual-fixture.js" "$d/fixtures"
 node "$root/tools/tests/irq-bootstrap-fixture.js" "$d/fixtures"
 node "$root/tools/tests/cpuset-bank-audit.js" "$d/fixtures"
+node "$root/tools/tests/thumb-callback-catalog.js" "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"
 "${j}java" -cp "$d/classes" com.gba2apk.factory.CompilerFilesTest "$d/staged" "$d/emitted/shim" "$d/accepted"
+
+for id in 0 1; do
+  name="callbacks-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ThumbCallbackCatalogProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.ThumbCallbackCatalogProbe "${expected[@]}"
+done

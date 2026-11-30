@@ -184,6 +184,8 @@ for(const [i,p] of cpuSetPlans.entries()){
   if(!cpuSetSites.has(p.wrapper))cpuSetSites.set(p.wrapper,[]);
   cpuSetSites.get(p.wrapper).push(i);
 }
+const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
+const thumbCallbackPlans=[], thumbCallbackSites=new Map();
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
 const mixerFields=startup&&startup.mixed?require("./mixer-table-lowering")(rom):null;
 const screenMap=startup&&startup.mixed?require("./screen-map-lowering").prepare(rom):null;
@@ -549,6 +551,18 @@ function buildBlockTop(addr, thumb, queue) {
       if(half===0xdf0c||(half>=0xdf10&&half<=0xdf18))c=lowerBiosVisual(off,true,n)||c;
       if(pcm&&pcm.sites.has(a))c=pcm.sites.get(a);
       if(video&&video.sites.has(a))c=video.sites.get(a);
+      if(thumbCallbacks&&half===0x6813){
+        if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
+          const plan=thumbCallbacks.inspect(rom,off);
+          thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);
+          if(plan)thumbCallbackPlans.push(plan);
+        }
+        const i=thumbCallbackSites.get(a);
+        if(i!==undefined&&i>=0){
+          c=`R[3]=NativeThumbCallbacks.read${i}(g,R[2],R[1]);`;
+          for(const target of new Set(thumbCallbackPlans[i].targets))seedTarget(target);
+        }
+      }
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
       if(mixerFields&&mixerFields.has(a))c=mixerFields.get(a);
@@ -1114,6 +1128,7 @@ if (javaDir) {
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
   if(cpuSetPlans.length)cpuSetBank.emit(javaDir,cpuSetPlans);
+  if(thumbCallbackPlans.length)thumbCallbacks.emit(javaDir,thumbCallbackPlans);
   if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);
