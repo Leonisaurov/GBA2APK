@@ -47,6 +47,9 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     seq(run,[0xb510,0x1c04,0x7961,0x4808,0x6802,0x0048,0x1840,0x0080,0x1880,0x6801,
         0x1c20,0,0,0x0400,0x0c00,0x2802,0xd0f0,0xbc10,0xbc02,0x4708]);
     h(0x1510,0x4708);bl(run+22,0x1510);w(run+40,selector);
+    const line=run+0x4c;
+    seq(line,[0x7971,0,0x6802,0x0048,0x1840,0x0080,0x1880,0x7af1,0x7940,0x1809]);
+    lit(line+2,0,line+28);w(line+28,selector);
     const draw=0x1700+id*0x60,wrap=0x1800+id*0xb0,leaf=0x1980+id*0x1c0,atlas=0x2100+id*0x80;
     seq(draw,[0xb530,0xb086,0x0600,0x0e00,0x0609,0x0412,0x0c12,0x041b,0x0c1b,0,
         0x0d89,0x1909,0x880d,0x016d,0,0x192d,0x2480,0x9400,0x9401,0x9202,0x9303,0x788c,0x9404,0x78c9,0x9105,0x1c29,0x2200,0x2300,
@@ -75,21 +78,42 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     }
     const readWidth=fontCall+(id?40:16);
     lit(readWidth,0,fontCall+60);w(fontCall+60,ROM+attr);seq(readWidth+2,[0x1830,0x7801]);
+    const alternate=fontCall+74;
+    seq(alternate-6,[0x0102,0x4302,0,0x7804,0x2081,0x18c0,0x4684,0x1c1e,0x3680,0x250e,0x18c8,0x7002,0x7034,0x4660,
+        0x7005,0x3101,0x297f,0xddf7]);
+    lit(alternate-2,0,fontCall+112);w(fontCall+112,ROM+attr);
     for(let i=0;i<stride;i++)b[glyphs+(0xbc+id)*stride+i]=(i*11^0x39^id*13)&255;
+    const printerCall=0x2c40+id*0x80,printer=0x2d40+id*0x90,init=0x2f00+id*0x40,
+        phrase=0x2f80+id*0x30,style=phrase+0x10;
+    seq(printerCall,[0x9500,0x9501,0,0x9102,0x9603,0,0x9104,0x2102,0x2202,0x2300]);
+    lit(printerCall+4,1,printerCall+32);w(printerCall+32,ROM+style);
+    lit(printerCall+10,1,printerCall+36);w(printerCall+36,ROM+phrase);bl(printerCall+20,printer);
+    seq(printer,[0xb570,0x464e,0x4645,0xb460,0xb084,0x1c0d,0x990a,0x4688,0x990b,0x4689,0x9e0c]);
+    seq(printer+74,[0x466b,0x7870,0x0100,0x250f,0x7318,0x7833,0x1c28,0x4018]);
+    seq(printer+98,[0x466b,0x78b0,0x0100,0x402a,0x4302,0x735a]);
+    seq(init,[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]);bl(printer+118,init);
+    b.set([0xd1,0xfc,1,8,0xd2,0xff],phrase);
+    b.set([id,9+id,14-id],style);
     const fontPlans=require("../window-layout").prepareFonts(b).plans;
     assert.equal(fontPlans.length,1);
     assert.equal(api.prepare(b,fontPlans).glyphWidths.has(ROM+attr),true);
     assert.equal(api.prepare(b,fontPlans).glyphTiles.get(ROM+glyphs).images.get(0xbc+id).length,stride*4);
+    assert.equal(api.prepare(b,fontPlans).sites.has(ROM+alternate),id===1);
     const wrongColors=Buffer.from(b);wrongColors[colors+28]=13;
     assert.equal(api.prepare(wrongColors,fontPlans).glyphTiles.size,0);
     const tooWide=Buffer.from(b);tooWide[attr+2]=17;
     assert.equal(api.prepare(tooWide,fontPlans).glyphWidths.has(ROM+attr),false);
     const result=api.prepare(b);
-    assert.equal(result.rootCount,2);assert.equal(result.exports.size,bytes.length+second.length);assert.equal(result.icons.size,1);
+    assert.equal(result.rootCount,3);assert.equal(result.exports.size,bytes.length+second.length+6);assert.equal(result.icons.size,1);
+    assert.deepEqual(result.colors.get(ROM+style),[id,9+id,14-id]);
+    assert.equal(result.exports.get(ROM+phrase).expr,0xd1);
+    const badStyle=Buffer.from(b);badStyle[style+2]=16;
+    assert.equal(api.prepare(badStyle).exports.has(ROM+phrase),false);
     assert.deepEqual(api.decode(b,ROM+src).map(t=>t.kind),["button","glyph","glyph","directive","break","glyph","end"]);
     assert.equal(result.sites.has(ROM+fn+0x22a),true);
     assert.equal(result.attributes.has(ROM+fonts),true);
     assert.deepEqual(result.targets.get(ROM+run+18),[ROM+cb+1]);
+    assert.equal(result.sites.has(ROM+line+16),true);
     const wrongSlot=Buffer.from(b);wrongSlot.writeUInt32LE(selector+4,run+40);
     assert.equal(api.prepare(wrongSlot).sites.has(ROM+run+18),false);
     const corruptRow=Buffer.from(b);corruptRow[fonts+6]=8;
@@ -110,6 +134,6 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         assert.equal(api.prepare(x).exports.has(ROM+src),false);
     }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,...bytes].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,...bytes].join(" ")+"\n");
 }
 console.log("PASS typed button labels, controls, paired geometry and rejecting mutants");

@@ -662,7 +662,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(spritePalette&&spritePalette.sites.has(a))c=spritePalette.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
         c=menuText.sites.get(a);
-        for(const t of menuText.targets.get(a)??[])seedTarget(t);
+        for(const t of menuText.targets?.get(a)??[])seedTarget(t);
       }
       if(windowFonts&&windowFonts.sites.has(a)){
         c=windowFonts.sites.get(a);
@@ -1298,7 +1298,7 @@ if (javaDir) {
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
   if(compressedSprites&&compressedSprites.plans.length)compressedSpritesModule.emit(javaDir,compressedSprites);
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
-  if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles);
+  if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors);
   if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length||windowTemplates.plans.length||windowFonts.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans,windowTemplates.plans,windowFonts.plans);
   if(bgLayer&&bgLayer.plans.length)bgLayerModule.emit(javaDir,bgLayer.plans);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
