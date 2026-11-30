@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../window-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x410,0x860,0x800]]){
-    const b=Buffer.alloc(0xc00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -44,8 +44,34 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
         x=>x.writeUInt8(4,src),x=>x.writeUInt8(0,src+3),x=>x.writeUInt16LE(1024,src+6),
         x=>x.writeUInt8(1,src+fields.length*8+1)
     ]){const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).plans[0].rows.size,0);}
+    const adder=0xa00+0x40*id,setup=0xd00+0x60*id,geometry=0xe80+0x50*id,book=geometry+0x30;
+    seq(adder,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb081,0x4680,0x2600,0,0x7808,0x28ff,0xd00b]);
+    lit(adder+16,1,adder+0x154,dest);lit(adder+0x104,2,adder+0x158,dest);
+    seq(adder+0x34,[0x4640,0x7807,0x2100,0x4689,0x4800,0x6800,0x2801,0xd10e,0x4642,0x78d1,0x7910]);
+    seq(adder+0xb2,[0x4642,0x78d1,0x7910,0x4348]);
+    seq(adder+0x114,[0x188a,0x4643,0x6818,0x6859,0x6010,0x6051]);
+    seq(adder+0x140,[0xb001,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc02,0x4708]);
+    seq(setup,[0,0,0x6820,0x8a40,0x0080,0x1840,0x6800,0,0,0x6821,0x2600,0x8288,0x0600,0x0e00]);
+    lit(setup,1,setup+32,ROM+book);lit(setup+2,4,setup+36,0x03005e00+id*0x100);
+    bl(setup+14,adder);
+    const expected=[[0x05040300,0x00300504],[0x08070601,0x00400505],[0x01000000,0x00000101]];
+    w(geometry,0x04000100|id);w(geometry+4,0x2100503);
+    w(geometry+8,255);
+    for(let i=0;i<3;i++){w(geometry+16+8*i,expected[i][0]);w(geometry+20+8*i,expected[i][1]);}
+    // Groups are immediately adjacent; the second has two additional rows.
+    w(geometry+40,255);
+    w(book,ROM+geometry);w(book+4,ROM+geometry+16);w(book+8,0x100);
+    const selected=api.prepare(b);
+    assert.deepEqual(selected.plans[0].indexed.get(ROM+book),[ROM+geometry,ROM+geometry+16]);
+    assert.equal(selected.sites.has(ROM+setup+12),true);
+    for(const mutation of [
+        x=>x.writeUInt32LE(dest+12,adder+0x158),x=>x.writeUInt32LE(ROM+geometry+24,book+4),
+        x=>x.writeUInt32LE(ROM+geometry,book+8),x=>x.writeUInt16LE(0x0400,setup+8),
+        x=>x.writeUInt16LE(1023,geometry+22)
+    ]){const bad=Buffer.from(b);mutation(bad);assert.equal(api.prepare(bad).plans[0].indexed.size,0);}
     fs.writeFileSync(`${dir}/window-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/window-layout-${id}.expect`,[dest,ROM+src,fields.length,
-        ...fields.flatMap((_,i)=>[b.readInt32LE(src+8*i),b.readInt32LE(src+8*i+4)])].join(" ")+"\n");
+        ...fields.flatMap((_,i)=>[b.readInt32LE(src+8*i),b.readInt32LE(src+8*i+4)]),ROM+book,ROM+geometry,
+        b.readUInt32LE(geometry),b.readUInt32LE(geometry+4),expected[0][0],expected[0][1]].join(" ")+"\n");
 }
-console.log("PASS two bounded window lists, blank records and 18 rejecting mutations");
+console.log("PASS two bounded window lists, indexed groups, blank records and 28 rejecting mutations");

@@ -35,10 +35,59 @@ function prepare(rom){
         if(!blank||!base||!again||base.value!==again.value||(base.value&3)||base.value<EWRAM||base.value+384>END)continue;
         const at=blank.value-ROM;
         if((at&3)||!room(at,8)||overlaps(at,8,start,0x1a0)||w(at)!==255||w(at+4)!==0)continue;
-        engines.set(start,{start,blank:blank.value,dest:base.value,rows:new Map()});
+        engines.set(start,{start,blank:blank.value,dest:base.value,rows:new Map(),single:new Set(),indexed:new Map()});
     }
     if(!engines.size)return {plans,sites};
     let total=0;
+    const adders=new Map();
+    for(const p of find(rom,0xffff,0x7807,HEADER+0x36,rom.length-0x124)){
+        const f=p-0x36;
+        if(!shape(f,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb081,0x4680,0x2600,0x4900,0x7808,0x28ff,0xd00b])||
+            !shape(f+0x34,[0x4640,0x7807,0x2100,0x4689,0x4800,0x6800,0x2801,0xd10e,0x4642,0x78d1,0x7910])||
+            !shape(f+0xb2,[0x4642,0x78d1,0x7910,0x4348])||
+            !shape(f+0x114,[0x188a,0x4643,0x6818,0x6859,0x6010,0x6051])||
+            !shape(f+0x140,[0xb001,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc02,0x4708]))continue;
+        const slot=lit(f+16),again=lit(f+0x104);
+        const engine=[...engines.values()].find(e=>slot&&again&&slot.value===e.dest&&again.value===e.dest);
+        if(engine)adders.set(f,engine);
+    }
+    for(const p of find(rom,0xf800,0xf000,HEADER+14,rom.length-8)){
+        if((h(p+2)&0xf800)!==0xf800)continue;
+        const dest=call(p),e=adders.get(dest),q=p-14;
+        if(!e||!shape(q,[0x4900,0x4c00,0x6820,0x8a40,0x0080,0x1840,0x6800])||
+            !shape(p+4,[0x6821,0x2600,0x8288,0x0600,0x0e00]))continue;
+        const book=lit(q),state=lit(q+2),base=book?.value-ROM;
+        if(!book||!state||(state.value&3)||!(state.value>=0x02000000&&state.value<END||
+            state.value>=0x03000000&&state.value<0x03008000)||!room(base,16)||base&3||
+            overlaps(base,16,q,24)||e.indexed.size>=32)continue;
+        const roots=[],rows=[];let prevEnd=-1;
+        for(let i=0;i<17&&room(base+4*i,4);i++){
+            const root=w(base+4*i),at=root-ROM;
+            if(!room(at,16)||at&3||at>=base)break;
+            if(prevEnd>=0&&prevEnd!==at)break;
+            const group=[];let ended=false;
+            for(let n=0;n<16&&at+n*8<base;n++){
+                const r=at+n*8,kind=b(r),x=b(r+1),y=b(r+2),width=b(r+3),height=b(r+4),palette=b(r+5),tile=h(r+6);
+                if(kind===255&&w(r)===255&&w(r+4)===0&&group.length){
+                    group.push({src:ROM+r,kind,x,y,width,height,palette,tile});
+                    prevEnd=r+8;ended=true;break;
+                }
+                if(kind>3||x>=32||y>=32||!width||!height||x+width>32||y+height>32||palette>15||tile+width*height>1024)break;
+                group.push({src:ROM+r,kind,x,y,width,height,palette,tile});
+            }
+            if(!ended)break;
+            roots.push(root);rows.push([root,group]);
+        }
+        // The last sentinel must finish exactly at the pointer table, whose
+        // next word is not another ROM pointer. No arbitrary suffix reads.
+        if(roots.length<2||roots.length>16||prevEnd!==base||!room(base+roots.length*4,4)||
+            room(w(base+roots.length*4)-ROM,8)||total+rows.flatMap(x=>x[1]).length>2048)continue;
+        e.indexed.set(book.value,roots);
+        rows.forEach(([root,group])=>e.rows.set(root,group));
+        total+=rows.flatMap(x=>x[1]).length;
+        e.single.add(dest);
+        e.indexSites??=new Set();e.indexSites.add(ROM+p-2);
+    }
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const engine=engines.get(call(p));
@@ -76,6 +125,10 @@ function prepare(rom){
                 [0x10c,0,6,4,1],[0x15a,0,6,0,4],[0x15c,1,6,4,4],[0x170,0,6,3,1],
                 [0x172,1,6,4,1],[0x18e,7,6,0,1]])patch(...args);
         }
+        for(const f of e.single)for(const [off,rd,rn,field,width] of [[0x36,7,0,0,1],[0x46,1,2,3,1],
+            [0x48,0,2,4,1],[0xb4,1,2,3,1],[0xb6,0,2,4,1],[0x118,0,3,0,4],[0x11a,1,3,4,4]])
+            sites.set(ROM+f+off,`R[${rd}]=NativeWindowLayout.read${id}(g,R[${rn}],${field},${width});`);
+        for(const p of e.indexSites??[])sites.set(p,`R[0]=NativeWindowLayout.index${id}(g,R[0]);`);
         if(plans.length>=8)break;
     }
     return {plans,sites};
@@ -212,6 +265,12 @@ function emit(dir,plans,decorations=[],templates=[],fonts=[]){
         for(const row of entries.values())
             lines.push(`        case ${hex(row.src)}:return field(${row.kind},${row.x},${row.y},${row.width},${row.height},${row.palette},${row.tile},offset,width);`);
         lines.push("        }","        return width==4?g.rw(ptr+offset):g.rb(ptr+offset);","    }");
+        if(p.indexed?.size){
+            lines.push(`    static int index${i}(Game g,int address){switch(address){`);
+            for(const [base,roots] of p.indexed)for(const [index,root] of roots.entries())
+                lines.push(`        case ${hex(base+4*index)}:return ${hex(root)};`);
+            lines.push("        }return g.rw(address);","    }");
+        }
     }
     for(const [i,rows] of decorations.entries()){
         lines.push(`    static int decor${i}(Game g,int p,int field){switch(p){`);

@@ -14,6 +14,14 @@ public final class WindowLayoutProbe {
         if(g.rw(v[0]-4)!=0x123450||g.rw(v[0]+384)!=0x123460)throw new AssertionError("escritura afuera");
         try{NativeWindowLayout.read0(g,v[1],2,1);throw new AssertionError("leyó campo opaco");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
-        System.out.println("PASS window templates, full blank reset, sentinel and read guards");
+        int k=3+2*v[2],table=v[k],geometry=v[k+1];
+        for(int i=0;i<2;i++){
+            int row=NativeWindowLayout.index0(g,table+i*4);
+            if(row!=geometry+i*16||NativeWindowLayout.read0(g,row,0,4)!=v[k+2+i*2]||
+                NativeWindowLayout.read0(g,row,4,4)!=v[k+3+i*2])throw new AssertionError("selector de ventana");
+        }
+        try{NativeWindowLayout.index0(g,table+8);throw new AssertionError("selector excedido");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        System.out.println("PASS window templates, indexed geometry, blank reset, sentinel and read guards");
     }
 }
