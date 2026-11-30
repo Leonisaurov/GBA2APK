@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
 const ROM=0x08000000,VRAM=0x06000000,VRAM_END=0x06018000,EWRAM=0x02000000,EWRAM_END=0x02040000;
-const SERVICES=[0x11,0x12,0x14,0x15];
+const SERVICES=[0x11,0x12,0x13,0x14,0x15];
 const hex=v=>"0x"+(v>>>0).toString(16);
 
 function literal(rom,p,thumb){
@@ -54,6 +54,54 @@ function decode(rom,p,rle,halfword){
     }
     return {data,end:p,size};
 }
+function decodeHuffman(rom,p){
+    if(p<0xc0||(p&3)||p+8>rom.length)return null;
+    const header=rom.readUInt32LE(p),bits=header&15,size=header>>>8;
+    if((header&240)!==0x20||(bits!==4&&bits!==8)||size<4||(size&3)||size>0x18000)return null;
+    const root=p+5,treeEnd=root+2*rom.readUInt8(p+4)+1;
+    if(treeEnd<=root+2||(treeEnd&3)||treeEnd+4>rom.length)return null;
+    const nodes=new Map(),seen=new Set([root]);
+    function verify(addr,depth){
+        if(depth>32)return false;
+        const flags=rom.readUInt8(addr),pair=(addr&~1)+2+2*(flags&63),edges=[];
+        if(pair<root||pair+1>=treeEnd)return false;
+        for(let bit=0;bit<2;bit++){
+            const target=pair+bit,leaf=(flags&(128>>>bit))!==0;
+            if(seen.has(target))return false;
+            seen.add(target);
+            if(leaf){
+                const value=rom.readUInt8(target);
+                if(value>=(1<<bits))return false;
+                edges.push({value,target});
+            }else{
+                if(!verify(target,depth+1))return false;
+                edges.push({value:-1,target});
+            }
+        }
+        nodes.set(addr,edges);
+        return true;
+    }
+    if(!verify(root,0))return null;
+    let at=treeEnd,remain=0,word=0,node=root,low=0,nibble=false;
+    const data=[];
+    while(data.length<size){
+        if(remain===0){
+            if(at+4>rom.length)return null;
+            word=rom.readUInt32LE(at);at+=4;remain=32;
+        }
+        const edge=nodes.get(node)[word>>>31];
+        word<<=1;remain--;
+        if(edge.value<0){node=edge.target;continue;}
+        node=root;
+        if(bits===8)data.push(edge.value);
+        else{
+            if(nibble)data.push(low|(edge.value<<4));
+            else low=edge.value;
+            nibble=!nibble;
+        }
+    }
+    return {data,end:at,size};
+}
 exports.inspect=function(rom,p,thumb){
     const width=thumb?2:4;
     if(p<0xc0+2*width||p+width>rom.length)return null;
@@ -69,10 +117,10 @@ function callPlan(rom,p,thumb,service,siteBytes){
     const a=literal(rom,p-2*width,thumb),b=literal(rom,p-width,thumb);
     if(!a||!b||a.rd===b.rd)return null;
     const source=a.rd===0?a.value:b.value,dest=a.rd===1?a.value:b.value;
-    const halfword=service===0x12||service===0x15,rle=service>=0x14;
+    const halfword=service===0x12||service===0x15,rle=service>=0x14,huff=service===0x13;
     const start=halfword?VRAM:EWRAM,end=halfword?VRAM_END:EWRAM_END;
-    if(dest<start||dest>=end||(halfword&&(dest&1)))return null;
-    const d=decode(rom,source-ROM,rle,halfword);
+    if(dest<start||dest>=end||(halfword&&(dest&1))||(huff&&(dest&3)))return null;
+    const d=huff?decodeHuffman(rom,source-ROM):decode(rom,source-ROM,rle,halfword);
     if(!d)return null;
     const bytes=halfword?d.size&~1:d.size;
     const destEnd=dest+(rle?(d.size+3)&~3:d.size);
@@ -80,7 +128,7 @@ function callPlan(rom,p,thumb,service,siteBytes){
     const crosses=(a,b)=>source-ROM<b&&d.end>a;
     if(destEnd>end||crosses(p-2*width,p+siteBytes)||
         crosses(a.literal,a.literal+4)||crosses(b.literal,b.literal+4))return null;
-    return {source,dest,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),rle,halfword};
+    return {source,dest,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),rle,halfword,clearR3:service<=0x12};
 }
 function candidates(rom,thumb,mask,value,start,end){
     if(start>=end)return [];
@@ -132,7 +180,7 @@ exports.veneers=function(rom){
 exports.emit=function(dir,plans,veneers=[]){
     const out=["package com.gba2apk.game;","final class NativeBiosVisual {"];
     plans.forEach((p,i)=>{
-        out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${hex(p.dest)},${hex(p.sourceEnd)},${hex(p.destEnd)},${hex(p.zeroFrom)},${p.rle},${p.halfword},DATA${i});}`,
+        out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${hex(p.dest)},${hex(p.sourceEnd)},${hex(p.destEnd)},${hex(p.zeroFrom)},${p.rle},${p.halfword},${p.clearR3},DATA${i});}`,
             `private static final String[] DATA${i}={`);
         for(let off=0;off<p.data.length;off+=512){
             let packed="";

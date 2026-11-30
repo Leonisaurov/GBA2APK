@@ -12,16 +12,17 @@ public final class BiosVisualProbe {
         Game g=new Game(new byte[0]);g.stepFrame(700000);
         for(int i=0;i<3;i++)if(g.rw(0x02000000+4*i)!=e[i+1])throw new AssertionError("registros BIOS "+i);
         boolean bytes=e[7]!=0;
-        for(int i=8;i<e.length;i++)
-            if(resource(g,e[0],i-8,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-8));
+        for(int i=9;i<e.length;i++)
+            if(resource(g,e[0],i-9,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-9));
         if(e[4]!=0){
             if(g.R[0]!=e[1]||g.R[1]!=e[4]+e[2]-e[0])
                 throw new AssertionError("segundo llamador BIOS");
-            for(int i=8;i<e.length;i++)
-                if(resource(g,e[0],i-8,bytes)!=resource(g,e[4],i-8,bytes))
-                    throw new AssertionError("datos del segundo llamador BIOS "+(i-8));
-            rejectVeneer(e[5],e[0],0x08000100|(e[6]&1));
-            rejectVeneer(e[5],e[0]+2,e[6]);
+            for(int i=9;i<e.length;i++)
+                if(resource(g,e[0],i-9,bytes)!=resource(g,e[4],i-9,bytes))
+                    throw new AssertionError("datos del segundo llamador BIOS "+(i-9));
+            String error=e[8]==0x13?"BIOS SWI 13":"cartucho no traducida";
+            rejectVeneer(e[5],e[0],0x08000100|(e[6]&1),error);
+            rejectVeneer(e[5],e[0]+2,e[6],error);
         }
         Game bad=new Game(new byte[0]);
         try{
@@ -38,7 +39,7 @@ public final class BiosVisualProbe {
     private static int resource(Game g,int base,int i,boolean bytes){
         return bytes?g.rb(base+i):g.rh(base+i*2);
     }
-    private static void rejectVeneer(int source,int dest,int link)throws Exception{
+    private static void rejectVeneer(int source,int dest,int link,String error)throws Exception{
         Game g=new Game(new byte[0]);g.R[0]=source;g.R[1]=dest;g.R[14]=link;
         if((link&1)!=0)g.CPSR|=0x20;
         try{
@@ -46,7 +47,7 @@ public final class BiosVisualProbe {
             throw new AssertionError("puente BIOS aceptó una llamada sin prueba");
         }catch(java.lang.reflect.InvocationTargetException ex){
             Throwable cause=ex.getCause();
-            if(!(cause instanceof IllegalStateException)||!cause.getMessage().contains("cartucho no traducida"))throw ex;
+            if(!(cause instanceof IllegalStateException)||!cause.getMessage().contains(error))throw ex;
         }
     }
 }

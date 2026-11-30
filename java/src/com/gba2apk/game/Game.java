@@ -462,7 +462,7 @@ public final class Game {
     }
 
     void installBiosDecoded(int source,int dest,int sourceEnd,int destEnd,int zeroFrom,
-                            boolean rle,boolean halfword,String[] data){
+                            boolean rle,boolean halfword,boolean clearR3,String[] data){
         int start=halfword?0x06000000:0x02000000,end=halfword?0x06018000:0x02040000;
         if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||dest<start||destEnd>end||
                 destEnd<=dest||(halfword&&(dest&1)!=0))
@@ -480,7 +480,7 @@ public final class Game {
             else for(int p=zeroFrom;p<destEnd;p++)wb(p,0);
         }
         R[0]=sourceEnd;R[1]=destEnd;
-        if(!rle)R[3]=0;
+        if(clearR3)R[3]=0;
     }
 
     private void unpack(boolean rle,boolean halfword){

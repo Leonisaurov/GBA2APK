@@ -14,11 +14,18 @@ const ramFixtures=[
     {thumb:false,rle:true,size:6,stream:[0x82,9,0,124],want:[9,9,9,9,9,124,0,0]},
     {thumb:true,rle:true,size:5,stream:[4,0,124,31,0,222],want:[0,124,31,0,222,0,0,0]},
 ].map(f=>Object.assign(f,{wram:true}));
+const huffFixtures=[
+    {thumb:false,huff:4,tree:[3,0x80,1,0x80,7,0xc0,2,14],bits:"110111".repeat(8),
+        want:[226,226,226,226,226,226,226,226,255,255]},
+    {thumb:true,huff:8,tree:[3,0x80,9,0xc0,31,124,0,0],bits:"01011111001011",
+        want:[9,31,124,124,31,9,31,124,255,255]},
+].map(f=>Object.assign(f,{wram:true,size:8}));
 const wrap=cases=>cases.map(f=>Object.assign({},f,{veneer:true}));
-for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures)).entries()){
+for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),huffFixtures,wrap(huffFixtures)).entries()){
     const b=Buffer.alloc(0x41000),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p),
           thumb=f.thumb,gbaSrc=0x1400+i*0x40,relative=i*0x22,
-          dest=f.wram?0x02010001+relative:VIDEO+relative,service=(f.rle?0x14:0x11)+(f.wram?0:1);
+          dest=f.huff?0x02010000+2*relative:f.wram?0x02010001+relative:VIDEO+relative,
+          service=f.huff?0x13:(f.rle?0x14:0x11)+(f.wram?0:1);
     w(0,0xea00007e);b[0xb2]=0x96;
     let pc=0x200,pool=0x400;
     if(thumb){w(0x200,0xe59f0000);w(0x204,0xe12fff10);w(0x208,0x08000221);pc=0x220;}
@@ -70,7 +77,17 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures))
     }
     assert.ok(pc<stub);
     op(0xeafffffe,0xe7fe);
-    w(gbaSrc,(f.size<<8)|(f.rle?0x30:0x10));Buffer.from(f.stream).copy(b,gbaSrc+4);
+    let sourceEnd;
+    if(f.huff){
+        w(gbaSrc,(f.size<<8)|0x20|f.huff);Buffer.from(f.tree).copy(b,gbaSrc+4);
+        sourceEnd=gbaSrc+4+f.tree.length;
+        for(let at=0;at<f.bits.length;at+=32){
+            w(sourceEnd,parseInt(f.bits.slice(at,at+32).padEnd(32,"0"),2));sourceEnd+=4;
+        }
+    }else{
+        w(gbaSrc,(f.size<<8)|(f.rle?0x30:0x10));Buffer.from(f.stream).copy(b,gbaSrc+4);
+        sourceEnd=gbaSrc+4+f.stream.length;
+    }
     const prove=rom=>{
         if(!f.veneer)return inspect(rom,swi,thumb);
         const hit=veneers(rom).get(2*stub+Number(thumb));
@@ -86,7 +103,7 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures))
         const noReturn=Buffer.from(b);noReturn.fill(0,stub+(thumb?2:4),stub+(thumb?4:8));
         assert.equal(prove(noReturn),null);
     }
-    assert.equal(p.sourceEnd,ROM+gbaSrc+4+f.stream.length);
+    assert.equal(p.sourceEnd,ROM+sourceEnd);
     const other=Buffer.from(b);other.writeUInt32LE(f.wram?VIDEO:0x02000000,destLiteral);assert.equal(prove(other),null);
     const bad=Buffer.from(b);bad[gbaSrc]^=1;assert.equal(prove(bad),null);
     const clobber=Buffer.from(b);clobber.fill(0,swi-(thumb?2:4),swi);assert.equal(prove(clobber),null);
@@ -102,12 +119,22 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures))
         const pending=Buffer.from(b);pending[gbaSrc+11]=0;pending[gbaSrc+4+f.stream.length-1]=0;
         assert.equal(prove(pending),null);
     }
-    if(f.wram&&!thumb&&!f.rle){
+    if(f.wram&&!thumb&&!f.rle&&!f.huff){
         const beforeStart=Buffer.from(b);beforeStart[gbaSrc+7]=1;
         assert.equal(prove(beforeStart),null);
     }
+    if(f.huff){
+        const invalid=Buffer.from(b);
+        invalid[gbaSrc+5]=0xff;assert.equal(prove(invalid),null);
+        const odd=Buffer.from(b);odd.writeUInt32LE(dest+1,destLiteral);assert.equal(prove(odd),null);
+        const partial=Buffer.from(b);partial[gbaSrc+1]=7;assert.equal(prove(partial),null);
+        const cut=Buffer.from(b.subarray(0,sourceEnd-1));assert.equal(prove(cut),null);
+        if(f.huff===4){
+            const oversized=Buffer.from(b);oversized[gbaSrc+11]=16;assert.equal(prove(oversized),null);
+        }
+    }
     fs.writeFileSync(dir+"/bios-"+i+".gba",b);
-    const exp=[dest,p.sourceEnd,p.destEnd,f.rle?0x33:0,f.veneer?mirror:0,
-        p.source,ROM+swi+4+Number(thumb),f.wram?1:0,...f.want];
+    const exp=[dest,p.sourceEnd,p.destEnd,(f.rle||f.huff)?0x33:0,f.veneer?mirror:0,
+        p.source,ROM+swi+4+Number(thumb),f.wram?1:0,service,...f.want];
     fs.writeFileSync(dir+"/bios-"+i+".expect",exp.map(n=>n.toString(16)).join(" ")+"\n");
 }

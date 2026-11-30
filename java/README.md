@@ -220,3 +220,7 @@ los datos válidos y el relleno RLE sin leer el cartucho ni incluir el flujo
 comprimido. EWRAM permite destino impar y una referencia LZ a distancia uno.
 VRAM deja intacto el último byte si queda sin pareja y rechaza referencias a
 medias palabras aún no escritas. IWRAM y destinos no canónicos quedan fuera.
+Huffman (SWI 0x13) también admite símbolos de cuatro u ocho bits en EWRAM
+alineada. Verifica el árbol y el flujo en palabras completas antes de emitir
+los bytes, y deja intacto R3. Una llamada que no satisfaga las guardas no se
+traduce.
