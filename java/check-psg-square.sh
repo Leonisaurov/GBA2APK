@@ -12,7 +12,8 @@ for f in "$d"/*.gba;do
     "${j}javac" --release 8 -d "$stem/classes" "$stem"/*.java \
       "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/PsgSquareProbe.java"
     # The JVM takes only the generated classes. mGBA loads the original only as reference.
-    channel=2; [[ "$stem" == */psg-[56] ]] && channel=1
+    channel=2
+    case "$stem" in */psg-[56]) channel=1;; */psg-[789]) channel=8;; esac
     "${j}java" -cp "$stem/classes" com.gba2apk.game.PsgSquareProbe "$stem.pcm" "$channel"
 done
 python3 "$root/tools/tests/compare_psg_mgba.py" "$d" "$@"

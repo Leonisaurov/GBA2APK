@@ -34,6 +34,14 @@ public final class PsgSquareProbe {
         if(n==0)throw new AssertionError("reloj de mezcla cambió al apagar");
         for(int i=0;i<n;i++)if(buf[i]!=0)throw new AssertionError("sonido con alimentación apagada");
         checkDirectAndMix();
+        Game noise=new Game(new byte[0]);
+        noise.wh(IO+0x84,0x80);noise.wh(IO+0x78,0xf03f);noise.wh(IO+0x7c,0xc024);
+        if((noise.rh(IO+0x84)&8)==0)throw new AssertionError("ruido no arrancó");
+        java.lang.reflect.Method run=Game.class.getDeclaredMethod("advance",int.class);
+        run.setAccessible(true);run.invoke(noise,1<<16);
+        if((noise.rh(IO+0x84)&8)!=0)throw new AssertionError("el ruido no expiró por longitud");
+        noise.wh(IO+0x78,0);noise.wh(IO+0x7c,0x802c);
+        if((noise.rh(IO+0x84)&8)!=0)throw new AssertionError("ruido con DAC apagado");
         Game sweep=new Game(new byte[0]);
         sweep.wh(IO+0x84,0x80);sweep.wh(IO+0x62,0xf080);sweep.wh(IO+0x60,0x11);
         sweep.wh(IO+0x64,0x8000|1700);

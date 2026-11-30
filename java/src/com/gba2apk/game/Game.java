@@ -33,7 +33,8 @@ public final class Game {
     private final int[] squareLength=new int[2],squareVolume=new int[2],squareEnvelope=new int[2],
         squarePhase=new int[2],squareTicks=new int[2];
     private int psgSampleTicks,psgSamplesToSequencer,psgSequencer,sweepShadow,sweepTimer;
-    private boolean sweepEnabled,sweepDecreased;
+    private boolean sweepEnabled,sweepDecreased,noiseOn;
+    private int noiseLength,noiseVolume,noiseEnvelope,noiseTicks,noiseState,noiseLevel;
     private static final int[] SQUARE_PARAMS={0x62,0x68},SQUARE_FREQ={0x64,0x6c};
     private final PcmClip[] selectedPcm=new PcmClip[2], dmaPcm=new PcmClip[4];
     private final java.util.Map<String,PcmClip> pcmCache=new java.util.HashMap<>();
@@ -681,18 +682,23 @@ public final class Game {
                 Arrays.fill(squareOn,false);Arrays.fill(squareLength,0);Arrays.fill(squareVolume,0);
                 Arrays.fill(squareEnvelope,0);Arrays.fill(squareTicks,0);Arrays.fill(squarePhase,0);
                 sweepShadow=sweepTimer=0;sweepEnabled=sweepDecreased=false;
-                for(int offPsg:new int[]{0x60,0x62,0x64,0x68,0x6c})put16(io,offPsg,0);
+                noiseOn=false;noiseLength=noiseVolume=noiseEnvelope=noiseTicks=noiseState=noiseLevel=0;
+                for(int offPsg:new int[]{0x60,0x62,0x64,0x68,0x6c,0x78,0x7c})put16(io,offPsg,0);
                 if(before!=0)put16(io,0x80,0);
                 psgSamplesToSequencer=psgSequencer=0;
             }
-            put16(io,0x84,(val&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0));
+            put16(io,0x84,(val&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0)|(noiseOn?8:0));
             return;
         }
         if(off==0x60){
             if((io[0x84]&0x80)!=0){
-                if(sweepDecreased&&(val&8)==0){squareOn[0]=false;squareStatus();}
+                if(sweepDecreased&&(val&8)==0){squareOn[0]=false;updatePsgStatus();}
                 put16(io,off,val&127);
             }
+            return;
+        }
+        if(off==0x78||off==0x7c){
+            noiseWrite(off,val);
             return;
         }
         if(off==0x62||off==0x64||off==0x68||off==0x6c){
@@ -830,8 +836,8 @@ public final class Game {
             break;
         }
     }
-    private void squareStatus(){
-        put16(io,0x84,(raw16(io,0x84)&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0));
+    private void updatePsgStatus(){
+        put16(io,0x84,(raw16(io,0x84)&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0)|(noiseOn?8:0));
     }
     private int nextSweep(int params){
         int delta=sweepShadow>>(params&7);
@@ -850,17 +856,17 @@ public final class Game {
         sweepTimer=pace==0?8:pace;
         if(pace==0||(params&7)==0)return;
         int next=nextSweep(params);
-        if(next>2047){squareOn[0]=false;squareStatus();return;}
+        if(next>2047){squareOn[0]=false;updatePsgStatus();return;}
         sweepShadow=next;
         put16(io,0x64,(raw16(io,0x64)&0x4000)|next);
-        if(nextSweep(params)>2047){squareOn[0]=false;squareStatus();}
+        if(nextSweep(params)>2047){squareOn[0]=false;updatePsgStatus();}
     }
     private void squareWrite(int ch,int off,int val){
         if((raw16(io,0x84)&0x80)==0)return;
         if(off==SQUARE_PARAMS[ch]){
             put16(io,off,val);
             squareLength[ch]=64-(val&63);
-            if((val&0xf800)==0){squareOn[ch]=false;squareStatus();}
+            if((val&0xf800)==0){squareOn[ch]=false;updatePsgStatus();}
             return;
         }
         put16(io,off,val&0x47ff);
@@ -872,11 +878,44 @@ public final class Game {
         squareEnvelope[ch]=(params>>>8)&7;
         squareTicks[ch]=squarePhase[ch]=0;
         if(ch==0)resetSweep(val&2047);
-        if(squareOn[ch]&&!psgStream){
+        if(squareOn[ch])startPsgStream();
+        updatePsgStatus();
+    }
+    private void startPsgStream(){
+        if(!psgStream){
             synchronized(audio){pcmHead=pcmTail=0;psgStream=true;}
             psgSampleTicks=psgSamplesToSequencer=psgSequencer=0;
         }
-        squareStatus();
+    }
+    private void noiseWrite(int off,int val){
+        if((io[0x84]&0x80)==0)return;
+        if(off==0x78){
+            put16(io,off,val&0xff3f);
+            noiseLength=64-(val&63);
+            if((val&0xf800)==0){noiseOn=false;updatePsgStatus();}
+            return;
+        }
+        put16(io,off,val&0x40ff);
+        if((val&0x8000)==0)return;
+        int params=raw16(io,0x78);
+        if(noiseLength==0)noiseLength=64;
+        noiseOn=(params&0xf800)!=0;
+        noiseVolume=params>>>12&15;noiseEnvelope=params>>>8&7;
+        noiseState=(val&8)!=0?0x7f:0x7fff;
+        noiseTicks=noiseLevel=0;
+        if(noiseOn)startPsgStream();
+        updatePsgStatus();
+    }
+    private void clockNoise(int elapsed){
+        int ctrl=raw16(io,0x7c),ratio=ctrl&7;
+        int period=(ratio==0?32:64*ratio)<<((ctrl>>>4)&15);
+        final int feedback=(ctrl&8)!=0?0x60:0x6000;
+        noiseTicks+=elapsed;
+        while(noiseTicks>=period){
+            noiseTicks-=period;
+            noiseLevel=noiseState&1;
+            noiseState=(noiseState>>>1)^(noiseLevel*feedback);
+        }
     }
     private void enqueueAudio(int mix){
         synchronized(audio){if(pcmHead-pcmTail<audio.length)
@@ -885,12 +924,22 @@ public final class Game {
     private void clockSquareSequencer(){
         for(int ch=0;ch<2;ch++){
             if((psgSequencer&1)==0&&squareOn[ch]&&(raw16(io,SQUARE_FREQ[ch])&0x4000)!=0&&squareLength[ch]>0){
-                if(--squareLength[ch]==0){squareOn[ch]=false;squareStatus();}
+                if(--squareLength[ch]==0){squareOn[ch]=false;updatePsgStatus();}
             }
             if(psgSequencer==7&&squareOn[ch]&&squareEnvelope[ch]>0&&--squareEnvelope[ch]==0){
                 int params=raw16(io,SQUARE_PARAMS[ch]),next=squareVolume[ch]+((params&0x800)!=0?1:-1);
                 squareEnvelope[ch]=params>>>8&7;
                 if(next>=0&&next<=15)squareVolume[ch]=next;
+            }
+        }
+        if(noiseOn){
+            if((psgSequencer&1)==0&&(raw16(io,0x7c)&0x4000)!=0&&noiseLength>0&&--noiseLength==0){
+                noiseOn=false;updatePsgStatus();
+            }
+            if(psgSequencer==7&&noiseEnvelope>0&&--noiseEnvelope==0){
+                int params=raw16(io,0x78),next=noiseVolume+((params&0x800)!=0?1:-1);
+                noiseEnvelope=params>>>8&7;
+                if(next>=0&&next<=15)noiseVolume=next;
             }
         }
         if(psgSequencer==2||psgSequencer==6)clockSweep();
@@ -907,6 +956,7 @@ public final class Game {
                 squarePhase[ch]=(squarePhase[ch]+squareTicks[ch]/ticks)&7;
                 squareTicks[ch]%=ticks;
             }
+            if(noiseOn)clockNoise(slice);
             if(psgSampleTicks!=512)continue;
             psgSampleTicks=0;
             if(++psgSamplesToSequencer==64){psgSamplesToSequencer=0;clockSquareSequencer();}
@@ -918,6 +968,11 @@ public final class Game {
                 int duty=raw16(io,SQUARE_PARAMS[ch])>>>6&3,ratio=ctrl&3;
                 int amplitude=squareVolume[ch]*(right+left)*(ratio==3?0:1<<ratio)*8;
                 mix+=((SQUARE_DUTY[duty]>>>squarePhase[ch])&1)!=0?amplitude:-amplitude;
+            }
+            if(noiseOn){
+                int right=(lr&0x800)!=0?(lr&7)+1:0,left=(lr&0x8000)!=0?((lr>>>4)&7)+1:0;
+                int ratio=ctrl&3,amplitude=noiseVolume*(right+left)*(ratio==3?0:1<<ratio)*8;
+                mix+=noiseLevel!=0?amplitude:-amplitude;
             }
             enqueueAudio(mix);
         }

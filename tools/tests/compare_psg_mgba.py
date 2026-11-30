@@ -42,6 +42,21 @@ def sweep(samples, rate):
     return early, late
 
 
+def noise_pattern(samples, rate, short):
+    signal = samples[round(rate*.020):round(rate*.205)]
+    spread = max(signal)-min(signal)
+    if spread < 64:
+        raise ValueError("ruido silencioso")
+    threshold = (max(signal)+min(signal))/2
+    bits = [x>threshold for x in signal]
+    edges = sum(a!=b for a,b in zip(bits,bits[1:]))/(len(bits)-1)
+    lag = round(rate*127/16384)
+    match = sum(a==b for a,b in zip(bits,bits[lag:]))/(len(bits)-lag)
+    if not .15 < edges < .34 or (short and match < .9) or (not short and match > .72):
+        raise ValueError(f"ruido inesperado: transiciones {edges:.3f}, repetición {match:.3f}")
+    return edges, match
+
+
 def native(core_path, rom_path):
     lib = c.CDLL(str(core_path.resolve()))
     env_type = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
@@ -105,9 +120,21 @@ def native(core_path, rom_path):
 def main():
     d = Path(sys.argv[1])
     core = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-    for i, expectation in enumerate((131072/298, 131072/149, None, 131072/298, 131072/298, 131072/298, "sweep")):
+    for i, expectation in enumerate((131072/298, 131072/149, None, 131072/298, 131072/298, 131072/298, "sweep", "long","short",None)):
         data = (d/f"psg-{i}.pcm").read_bytes()
         samples = tuple(x[0] for x in struct.iter_unpack("<h", data))
+        if expectation in ("long","short"):
+            short = expectation == "short"
+            edges, repeat = noise_pattern(samples, 32768, short)
+            if core:
+                ns, nr = native(core, d/f"psg-{i}.gba")
+                ref_edges, ref_repeat = noise_pattern(ns, nr, short)
+                if abs(edges-ref_edges)>.055 or abs(repeat-ref_repeat)>.10:
+                    raise ValueError("ruido fuera de la referencia mGBA")
+                print(f"PASS ruido {'7' if short else '15'}-bit: transiciones {edges:.3f}/{ref_edges:.3f}, repetición {repeat:.3f}/{ref_repeat:.3f}")
+            else:
+                print(f"PASS ruido {'7' if short else '15'}-bit: transiciones {edges:.3f}, repetición {repeat:.3f}")
+            continue
         if expectation == "sweep":
             early, late = sweep(samples, 32768)
             if core:
