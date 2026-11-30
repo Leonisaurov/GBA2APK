@@ -249,3 +249,6 @@ También admite offsets relativos de 8 o 16 bits con `LDRB/LDRH` y
 `CMP/BHI`. Conserva el desplazamiento de la instrucción original, para
 que las instrucciones posteriores calculen el salto y actualicen los
 indicadores como antes.
+El verificador compara PC, CPSR y los demás registros, caso por caso,
+con una compilación Java que sí lee las tablas originales desde la ROM.
+Este contraste no sustituye una prueba en mGBA o Android.
