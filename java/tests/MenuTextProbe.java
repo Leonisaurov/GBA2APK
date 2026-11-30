@@ -2,8 +2,8 @@ package com.gba2apk.game;
 public final class MenuTextProbe {
     public static void main(String[] args){
         int load=Integer.parseInt(args[0]),src=Integer.parseInt(args[1]),metrics=Integer.parseInt(args[2]);
-        for(int j=12;j<args.length;j++){
-            int expected=Integer.parseInt(args[j]),p=src+j-12;
+        for(int j=14;j<args.length;j++){
+            int expected=Integer.parseInt(args[j]),p=src+j-14;
             Game g=new Game(new byte[0]);g.R[4]=p;g.R[15]=load;g.CPSR|=32;
             if(Program.run(g,load|1)==0||g.R[0]!=expected||NativeMenuText.read(g,p)!=expected)
                 throw new AssertionError("encoded token lost");
@@ -12,7 +12,7 @@ public final class MenuTextProbe {
         for(int i=0;i<13;i++)if(NativeMenuText.icon(g,metrics+4*i,metrics,0)!=i*2||
            NativeMenuText.icon(g,metrics+4*i,metrics,2)!=8*(1+i%3)||
            NativeMenuText.icon(g,metrics+4*i,metrics,3)!=12)throw new AssertionError("button geometry");
-        for(int p:new int[]{src-1,src+args.length-12}){
+        for(int p:new int[]{src-1,src+args.length-14}){
             try{NativeMenuText.read(g,p);throw new AssertionError("unproven text");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }
@@ -54,6 +54,14 @@ public final class MenuTextProbe {
                 throw new AssertionError("incorrect text color");
         if(NativeMenuText.read(g,phrase)!=0xd1||NativeMenuText.read(g,phrase+5)!=255)
             throw new AssertionError("incorrect styled text stream");
-        System.out.println("PASS detached text, colors, widths and typed icon/font pixels");
+        int matrix=Integer.parseInt(args[12]),first=Integer.parseInt(args[13]);
+        for(int i=0;i<6;i++){
+            int entry=NativeMenuText.page(g,matrix+4*i);
+            if(entry!=first+8*i||NativeMenuText.read(g,entry)!=0x40+i||NativeMenuText.read(g,entry+7)!=255)
+                throw new AssertionError("incorrect page introduction");
+        }
+        try{NativeMenuText.page(g,matrix+24);throw new AssertionError("out-of-range page");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        System.out.println("PASS detached pages and text, colors, widths, typed icon/font pixels");
     }
 }

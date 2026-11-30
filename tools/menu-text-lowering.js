@@ -32,7 +32,7 @@ function decode(rom,source,limit=ROM+rom.length){
     return null;
 }
 function prepare(rom,fontPlans=[]){
-    const sites=new Map(),targets=new Map(),exports=new Map(),icons=new Map(),colors=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),good=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const sites=new Map(),targets=new Map(),exports=new Map(),icons=new Map(),colors=new Map(),pages=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),good=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
     const bl=p=>!good(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800?-1:p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
     const lit=p=>{
@@ -48,6 +48,31 @@ function prepare(rom,fontPlans=[]){
         widths.add(p);
     }
     if(!widths.size)return {sites,exports,icons,glyphWidths:new Map(),attributes:new Map()};
+    const helpLabels=new Set();
+    for(const p of find(rom,0xf800,0xf000,HEADER+36,rom.length-60)){
+        const f=p-36;
+        if(!widths.has(bl(p))||!shape(p-6,[0x2000,0x1c29,0x2200])||
+            !shape(f,[0xb570,0xb083,0x1c05,0x0612,0x0e16])||
+            !shape(p+4,[0x7821,0x2314,0x425b,0x1c1a,0x1a12,0x0612,0x0e12])||
+            !shape(p+50,[0xb003,0xbc70,0xbc01,0x4700]))continue;
+        helpLabels.add(f);
+        if((h(p+18)&0xff00)!==0x4800||!shape(p+20,[0x9000,0x2000,0x9001,0x9502,0x1c08,0x2100,0x2301]))continue;
+        const printer=bl(p+34),style=lit(p+18),a=style-ROM;
+        if(!good(a,3)||!shape(printer,[0xb570,0xb084,0x1c0c,0x9e08,0x9d09,0x990a])||
+            !shape(printer+82,[0x466a,0x7870,0x0100,0x240f,0x7310,0x7832,0x1c20])||
+            !shape(printer+106,[0x466a,0x78b0,0x0100,0x4021,0x4301,0x7351])||
+            !shape(bl(printer+124),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]))continue;
+        const rgb=Array.from({length:3},(_,i)=>rom.readUInt8(a+i));
+        if(rgb.some(x=>x>=16)||colors.size>=128)continue;
+        colors.set(style,rgb);
+        for(const [off,rd,i] of [[84,0,1],[92,2,0],[108,0,2]])
+            sites.set(ROM+printer+off,`R[${rd}]=NativeMenuText.color(g,R[6],${i});`);
+    }
+    for(const p of find(rom,0xf800,0xf000,HEADER+6,rom.length-3)){
+        if(!helpLabels.has(bl(p))||(h(p-6)&0xff00)!==0x4800||
+            !shape(p-4,[0x2100,0x2201]))continue;
+        const v=lit(p-6);if(v!==null)roots.add(v);
+    }
     for(const p of find(rom,0xf800,0xf000,HEADER+0x58,rom.length-3)){
         if(!widths.has(bl(p))||!shape(p-10,[0x2d00,0xd015,0x2000,0x1c29,0x2200]))continue;
         const start=p-0x58;
@@ -70,18 +95,39 @@ function prepare(rom,fontPlans=[]){
     // printer initializer. Anchor both literals to two verified callees.
     for(const p of find(rom,0xf800,0xf000,HEADER+24,rom.length-3)){
         const f=bl(p);if(!good(f,136))continue;
-        if((h(p-16)&0xff00)!==0x4900||(h(p-10)&0xff00)!==0x4900||
-            !shape(p-20,[0x9500,0x9501])||!shape(p-14,[0x9102,0x9603])||
-            !shape(p-8,[0x9104,0x2102,0x2202,0x2300]))continue;
         if(!shape(f,[0xb570,0x464e,0x4645,0xb460,0xb084,0x1c0d,0x990a,0x4688,0x990b,0x4689,0x9e0c])||
             !shape(f+74,[0x466b,0x7870,0x0100,0x250f,0x7318,0x7833,0x1c28,0x4018])||
             !shape(f+98,[0x466b,0x78b0,0x0100,0x402a,0x4302,0x735a])||
             !shape(bl(f+118),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]))continue;
-        const style=lit(p-16),text=lit(p-10),a=style-ROM;
-        if(!good(a,3)||!decode(rom,text??0)||colors.size>=128)continue;
+        const direct=good(p-20,24)&&(h(p-16)&0xff00)===0x4900&&(h(p-10)&0xff00)===0x4900&&
+            shape(p-20,[0x9500,0x9501])&&shape(p-14,[0x9102,0x9603])&&
+            shape(p-8,[0x9104,0x2102,0x2202,0x2300]);
+        const indexed=good(p-36,40)&&shape(p-36,[0x2101,0x9100,0x9101])&&(h(p-30)&0xff00)===0x4900&&
+            shape(p-28,[0x9102,0x2100,0x9103])&&(h(p-22)&0xff00)===0x4a00&&
+            shape(p-20,[0x464b,0x19d9,0x1871,0x0089,0x1889,0x6809,0x9104,0x2102,0x2206,0x2300])&&
+            shape(p+18,[0x1c70,0x0600,0x0e06,0x2e02,0xd9c1]);
+        if(!direct&&!indexed)continue;
+        const style=lit(p-(direct?16:30)),a=style-ROM;
+        if(!good(a,3)||colors.size>=128)continue;
         const rgb=Array.from({length:3},(_,i)=>rom.readUInt8(a+i));
         if(rgb.some(x=>x>=16))continue;
-        roots.add(text);colors.set(style,rgb);
+        if(direct){
+            const text=lit(p-10);if(text===null||!decode(rom,text))continue;
+            roots.add(text);
+        }else{
+            const table=lit(p-22),off=table-ROM,entries=[];
+            if(table===null||(table&3)||!good(off,24))continue;
+            let next=null;
+            for(let i=0;i<24&&good(off+4*i,4);i++){
+                const text=w(off+i*4),tokens=decode(rom,text);
+                if(!tokens||tokens.length<8||next!==null&&text!==next)break;
+                entries.push(text);next=tokens.at(-1).address+1;
+            }
+            if(entries.length<3||entries.length%3||entries.length===24||pages.size>=16)continue;
+            entries.forEach(v=>roots.add(v));pages.set(table,entries);
+            sites.set(ROM+p-10,"R[1]=NativeMenuText.page(g,R[1]);");
+        }
+        colors.set(style,rgb);
         for(const [off,rd,i] of [[76,0,1],[84,3,0],[100,0,2]])
             sites.set(ROM+f+off,`R[${rd}]=NativeMenuText.color(g,R[6],${i});`);
     }
@@ -319,9 +365,9 @@ function prepare(rom,fontPlans=[]){
         if(glyphWidths.has(src)&&glyphTiles.has(src-32768))
             sites.set(ROM+p,"R[4]=NativeMenuText.width(g,R[0]);");
     }
-    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,rootCount:roots.size};
+    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,rootCount:roots.size};
 }
-function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors){
+function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
     lines.push("    static int read(Game g,int p){");
@@ -337,6 +383,12 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors){
         for(const [base,row] of colors)
             lines.push(`        case ${hex(base)}:if(channel>=0&&channel<3)return (0x${(row[0]|row[1]<<4|row[2]<<8).toString(16)}>>>(4*channel))&15;break;`);
         lines.push("        }return g.rb(base+channel);","    }");
+    }
+    if(pages?.size){
+        lines.push("    static int page(Game g,int p){switch(p){");
+        for(const [base,rows] of pages)for(const [i,target] of rows.entries())
+            lines.push(`        case ${hex(base+4*i)}:return ${hex(target)};`);
+        lines.push("        }return g.rw(p);","    }");
     }
     if(icons.size){
         lines.push("    static int icon(Game g,int p,int base,int field){int d=p-base;",

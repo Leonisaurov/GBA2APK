@@ -94,6 +94,30 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     seq(init,[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]);bl(printer+118,init);
     b.set([0xd1,0xfc,1,8,0xd2,0xff],phrase);
     b.set([id,9+id,14-id],style);
+    const helper=0xb580+0x40*id,labelCall=0xb660+0x30*id,indexed=0xb740+0x80*id,
+        matrix=0xb880+0x40*id,first=0xb940+0x30*id,label=0xba30+0x20*id;
+    seq(helper,[0xb570,0xb083,0x1c05,0x0612,0x0e16]);
+    seq(helper+30,[0x2000,0x1c29,0x2200]);bl(helper+36,fn);
+    seq(helper+40,[0x7821,0x2314,0x425b,0x1c1a,0x1a12,0x0612,0x0e12]);
+    seq(helper+86,[0xb003,0xbc70,0xbc01,0x4700]);
+    const secondary=0xbc40+0xc0*id,helpStyle=label+8;
+    lit(helper+54,0,helper+0x74);w(helper+0x74,ROM+helpStyle);
+    seq(helper+56,[0x9000,0x2000,0x9001,0x9502,0x1c08,0x2100,0x2301]);bl(helper+70,secondary);
+    seq(secondary,[0xb570,0xb084,0x1c0c,0x9e08,0x9d09,0x990a]);
+    seq(secondary+82,[0x466a,0x7870,0x0100,0x240f,0x7310,0x7832,0x1c20]);
+    seq(secondary+106,[0x466a,0x78b0,0x0100,0x4021,0x4301,0x7351]);bl(secondary+124,init);
+    b.set([2+id,5,8],helpStyle);
+    lit(labelCall,0,labelCall+20);w(labelCall+20,ROM+label);seq(labelCall+2,[0x2100,0x2201]);bl(labelCall+6,helper);
+    b.set([0x29,0x32,0x11,0xff],label);
+    seq(indexed,[0x2101,0x9100,0x9101,0,0x9102,0x2100,0x9103,0,0x464b,0x19d9,0x1871,0x0089,0x1889,
+        0x6809,0x9104,0x2102,0x2206,0x2300]);
+    lit(indexed+6,1,indexed+80);w(indexed+80,ROM+style);
+    lit(indexed+14,2,indexed+84);w(indexed+84,ROM+matrix);bl(indexed+36,printer);
+    seq(indexed+54,[0x1c70,0x0600,0x0e06,0x2e02,0xd9c1]);
+    for(let i=0;i<6;i++){
+        w(matrix+4*i,ROM+first+8*i);
+        b.set([0x40+i,1,2,3,4,5,6,255],first+8*i);
+    }
     const fontPlans=require("../window-layout").prepareFonts(b).plans;
     assert.equal(fontPlans.length,1);
     assert.equal(api.prepare(b,fontPlans).glyphWidths.has(ROM+attr),true);
@@ -104,9 +128,15 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     const tooWide=Buffer.from(b);tooWide[attr+2]=17;
     assert.equal(api.prepare(tooWide,fontPlans).glyphWidths.has(ROM+attr),false);
     const result=api.prepare(b);
-    assert.equal(result.rootCount,3);assert.equal(result.exports.size,bytes.length+second.length+6);assert.equal(result.icons.size,1);
+    assert.equal(result.rootCount,10);assert.equal(result.exports.size,bytes.length+second.length+6+52);assert.equal(result.icons.size,1);
     assert.deepEqual(result.colors.get(ROM+style),[id,9+id,14-id]);
+    assert.deepEqual(result.colors.get(ROM+helpStyle),[2+id,5,8]);
+    assert.equal(result.sites.has(ROM+secondary+84),true);
     assert.equal(result.exports.get(ROM+phrase).expr,0xd1);
+    assert.deepEqual(result.pages.get(ROM+matrix),Array.from({length:6},(_,i)=>ROM+first+i*8));
+    assert.equal(result.exports.get(ROM+label).expr,0x29);
+    const badMatrix=Buffer.from(b);badMatrix.writeUInt32LE(ROM+first+12,matrix+4);
+    assert.equal(api.prepare(badMatrix).pages.has(ROM+matrix),false);
     const badStyle=Buffer.from(b);badStyle[style+2]=16;
     assert.equal(api.prepare(badStyle).exports.has(ROM+phrase),false);
     assert.deepEqual(api.decode(b,ROM+src).map(t=>t.kind),["button","glyph","glyph","directive","break","glyph","end"]);
@@ -134,6 +164,6 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         assert.equal(api.prepare(x).exports.has(ROM+src),false);
     }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,...bytes].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes].join(" ")+"\n");
 }
 console.log("PASS typed button labels, controls, paired geometry and rejecting mutants");
