@@ -47,7 +47,62 @@ function lower(line, key) {
   return line;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[]) {
+// Initial restartable subset. All instructions in a block must qualify;
+// never run a translated prefix and then fall back to its legacy dispatch.
+function checkpointParts(block,rom){
+  const thumb=(block.key&1)!==0,width=thumb?2:4,parts=[];
+  let current=null;
+  if(block.aliasOf!==undefined)return null;
+  for(const line of block.lines){
+    const m=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
+    if(m){
+      const pc=Number(m[1]);
+      if(pc!==(block.key&~1)+parts.length*width)return null;
+      current={pc,body:[]};parts.push(current);
+    }else if(line.trim()){
+      if(!current)return null; // typed prelude / provenance guard
+      current.body.push(lower(line,block.key).trim());
+    }
+  }
+  if(!parts.length||parts.length>16)return null; // bound the opt-in emitted expansion
+  for(let i=0;i<parts.length;i++){
+    const p=parts[i],off=p.pc-0x08000000,tail=i===parts.length-1;
+    if(off<0||off+width>rom.length)return null;
+    const w=thumb?rom.readUInt16LE(off):rom.readUInt32LE(off);
+    const body=p.body.slice();
+    if(!thumb&&body.shift()!==`R[15] = ${hex(p.pc+8)};`)return null;
+    const isStore=thumb?(w&0xf800)===0x6000:
+      ((w&0xfff00000)>>>0)===0xe5800000&&((w>>>16)&15)<13&&((w>>>12)&15)<13;
+    const isAddSub=thumb?(w&0xf000)===0x3000:
+      ((w&0xffb00000)>>>0)===0xe2800000&&((w>>>16)&15)<13&&((w>>>12)&15)<13;
+    const isBx=!thumb&&((w&0xfffffff0)>>>0)===0xe12fff10&&(w&15)<13;
+    const isJump=thumb&&(w&0xf800)===0xe000;
+    if(isStore&&/^\{ int _b1=R\[\d+\]; g\.ww\(\(_b1 \+ \d+\), R\[\d+\]\); \}$|^g\.ww\(\(\(R\[\d+\] \+ \d+\) & ~0x3\), R\[\d+\]\);$/.test(body[0]||"")||
+       isAddSub&&/^g\.alu\((?:2|4),\d+,\d+,g\.imm\(\d+,\d+\),(?:true|false),false,false\);$/.test(body[0]||"")){
+      body.shift();
+      if(!tail&&body.length)return null;
+      if(tail&&(body.length!==2||!isPcSet(body[0],p.pc+width)||body[1]!=="if(g.endBlock())return;"))return null;
+      p.flow=tail?"dispatch":"next";
+    }else if(tail&&isBx&&body.length===1&&
+      body[0]===`{ g.CPSR = (g.CPSR & ~CPSR_T) | ((R[${w&15}] & 1) != 0 ? CPSR_T : 0x0); R[15] = R[${w&15}] & ~0x1; if(g.endBlock())return; }`){
+      p.flow="dispatch";
+    }else if(tail&&isJump&&body.length===1){
+      const target=p.pc+4+((w<<21)>>20);
+      const match=/^R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(body[0]);
+      if(!match||Number(match[1])!==target)return null;
+      p.flow="dispatch";
+    }else return null;
+    p.cost=1; // synthetic atomic window, not ARM bus-cycle estimation
+    p.width=width;
+  }
+  return parts;
+}
+function isPcSet(line,pc){
+  const m=/^R\[15\] = (0x[0-9a-f]+);$/.exec(line);
+  return !!m&&Number(m[1])===pc;
+}
+
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false) {
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
@@ -84,6 +139,29 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
       }
       src.push("}");
     }
+    if(cpuCheckpoints){
+      const all=group.map(b=>checkpointParts(b,rom));
+      src.push("static CpuCheckpoint.Instruction checkpoint(Game g,int key,int index) { switch(key){");
+      for(let n=0;n<all.length;n++)if(all[n])
+        src.push(`case ${hex(group[n].key)}: return c${n}(g,index);`);
+      src.push("default:return null; }}");
+      for(let n=0;n<all.length;n++)if(all[n]){
+        src.push(`static CpuCheckpoint.Instruction c${n}(Game g,int index){switch(index){`);
+        all[n].forEach((p,i)=>{
+          src.push(`case ${i}: return new CpuCheckpoint.Instruction(){`,
+            ` public int key(){return ${hex(p.pc|(group[n].key&1))};}`,
+            ` public int cycles(){return ${p.cost};}`,
+            ` public CpuCheckpoint.Cursor retire(CpuCheckpoint.Cursor at){g.key=at.key();s${n}_${i}(g);`,
+            p.flow==="next"
+              ?` g.R[15]=at.pc+${p.width}; return at.sequential(${p.width}); }};`
+              :" boolean t=(g.CPSR&CPSR_T)!=0; g.R[15]&=t?~1:~3; return CpuCheckpoint.Cursor.dispatch(g.R[15],t); }};");
+        });
+        src.push("default:return null;}}");
+      }
+      for(let n=0;n<all.length;n++)if(all[n])all[n].forEach((p,i)=>{
+        src.push(`static void s${n}_${i}(Game g){int[] R=g.R;`,...p.body,"}");
+      });
+    }
     src.push("}");
     fs.writeFileSync(path.join(dir, `JavaBlock${i}.java`), src.join("\n"));
   }
@@ -92,10 +170,10 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     noCartridge && (rom.indexOf("FLASH512_V")>=0 || rom.indexOf("FLASH_V")>=0) ? 1 :
     noCartridge && rom.indexOf("EEPROM_V")>=0 ? 3 : 0;
   // Binary partition by key: logarithmic routing between shards; no opcode fetch.
-  const lookup=(lo,hi)=>{
-    if (lo===hi) return `return JavaBlock${lo}.run(g, k);`;
+  const lookup=(lo,hi,checkpoint=false)=>{
+    if (lo===hi) return `return JavaBlock${lo}.${checkpoint?"checkpoint(g,k,index)":"run(g, k)"};`;
     const mid=(lo+hi)>>1, edge=groups[mid].at(-1).key;
-    return `if(Integer.compareUnsigned(k,${hex(edge)})<=0){${lookup(lo,mid)}}else{${lookup(mid+1,hi)}}`;
+    return `if(Integer.compareUnsigned(k,${hex(edge)})<=0){${lookup(lo,mid,checkpoint)}}else{${lookup(mid+1,hi,checkpoint)}}`;
   };
   const textCatalog=new Map();
   for(const row of strings){
@@ -165,7 +243,16 @@ public final class Program {
   static final int SAVE_KIND=${storage};
 ${typedText}
 ${scopedWords}
-  static int run(Game g,int k) {${stackFlashLoops?"int spent=NativeStackFlashLoops.run(g,k);if(spent>0)return spent;":""}${groups.length ? lookup(0,groups.length-1) : "return 0;"}}
+${cpuCheckpoints?`  static CpuCheckpoint.Result runCheckpoint(Game g,CpuCheckpoint cpu,CpuCheckpoint.Window window){
+    if(cpu.next().thumb!=((g.CPSR&32)!=0))throw new IllegalArgumentException("checkpoint instruction-set state does not match Game");
+    return cpu.runBlock(new CpuCheckpoint.Lookup(){
+      public CpuCheckpoint.Instruction find(int k,int index){return lookupCheckpoint(g,k,index);}
+    },window);
+  }
+  private static CpuCheckpoint.Instruction lookupCheckpoint(Game g,int k,int index){
+    ${groups.length?lookup(0,groups.length-1,true):"return null;"}
+  }
+`:""}  static int run(Game g,int k) {${stackFlashLoops?"int spent=NativeStackFlashLoops.run(g,k);if(spent>0)return spent;":""}${groups.length ? lookup(0,groups.length-1) : "return 0;"}}
 }\n`);
   console.error(`[java] ${blocks.length} bloques y ${groups.length} clases de código específico para la ROM`);
 };

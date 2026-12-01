@@ -127,6 +127,10 @@ localArmPlans.forEach((p,i)=>{
   if(p.publisher)localArmPublishers.set(p.publisher.site,i);
 });
 const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
+const cpuCheckpoints=process.argv.includes("--cpu-checkpoints");
+if(cpuCheckpoints&&(!javaDir||cartFetchTiming))
+  throw new Error("--cpu-checkpoints requiere Java sin temporización de fetch de cartucho");
+
 if(cartFetchTiming&&!javaDir)throw new Error("--cart-fetch-timing requiere salida Java");
 const biosVisualArg=process.argv.includes("--bios-visual");
 if(biosVisualArg&&!noCartridge)throw new Error("--bios-visual requiere modo sin cartucho");
@@ -1821,7 +1825,7 @@ if (javaDir) {
     blocks.push({key,lines,ninstr:1,succs:[]});
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints);
   if(sliceTiles?.banks.length||atlasIndices?.banks.length){
     const out=["package com.gba2apk.game;","final class NativeSliceTiles {"];
     function emitBanks(banks,method,prefix){

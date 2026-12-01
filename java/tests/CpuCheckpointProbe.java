@@ -16,7 +16,7 @@ public final class CpuCheckpointProbe {
         return new CpuCheckpoint.Instruction(){
             public int key(){return at.key();}
             public int cycles(){return cost;}
-            public Cursor retire(){return effect.get();}
+            public Cursor retire(Cursor at){return effect.get();}
         };
     }
     private static final class Window implements CpuCheckpoint.Window{

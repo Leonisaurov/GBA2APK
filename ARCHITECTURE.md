@@ -142,4 +142,9 @@ La ruta de DMA inmediata no se modifica.
 un resultado de pausa distinto de bloque ausente, decide antes del efecto,
 y conserva el PC arquitectónico y el modo ARM/Thumb como punto de
 reanudación. Comparte ese punto con una interrupción simulada sin repetir
-escrituras. Todavía no hay conexión con el Java emitido ni con IRQ real.
+escrituras. Con `--cpu-checkpoints` el backend añade la ruta al Java emitido para
+bloques cortos cuyos efectos completos se pueden dividir, verificados
+sin ROM. Devuelve `MISSING` antes de ejecutar cualquier bloque fuera
+del subconjunto; no combina un prefijo pausado con un bloque normal.
+Faltan acoplar el reloj del bus y las IRQ reales al bucle principal;
+la opción no modifica el comportamiento normal de la app.

@@ -15,7 +15,7 @@ final class CpuCheckpoint {
         /** Fixed declared cost for the current model. No effects or timing updates. */
         int cycles();
         /** Called exactly once after admission. Returns the next architectural checkpoint. */
-        Cursor retire();
+        Cursor retire(Cursor at);
     }
     interface Window {
         /** False when a device/bus deadline prevents starting this atomic step. */
@@ -63,7 +63,7 @@ final class CpuCheckpoint {
             if(instruction.key()!=at.key()||cost<=0)
                 throw new IllegalStateException("invalid translated instruction provenance or cycles");
             if(!window.admit(at.key(),cost))return Result.YIELDED;
-            Cursor retired=instruction.retire();
+            Cursor retired=instruction.retire(at);
             if(retired==null||retired.index!=0&&!retired.irqReturn&&
                 (retired.dispatchKey!=at.dispatchKey||retired.index!=at.index+1||
                  retired.thumb!=at.thumb||!sequentialAddress(at,retired)))
