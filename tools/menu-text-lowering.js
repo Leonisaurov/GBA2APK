@@ -31,6 +31,35 @@ function decode(rom,source,limit=ROM+rom.length){
     }
     return null;
 }
+// Typed reads of extended-control operands. Each callback starts from
+// the verified printer's live stream. Stop at the first control transfer
+// or unproved register clobber; still perform the actual pointer updates.
+function directiveReads(rom,root){
+    const out=new Map(),h=p=>rom.readUInt16LE(p),fits=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    if(!fits(root,28)||![0x6830,0x7803,0x3001,0x6030,0x1e58].every((v,i)=>h(root+2*i)===v)||
+        (h(root+10)&0xff00)!==0x2800||h(root+12)!==0xd900)return out;
+    const plan=require("./local-thumb-dispatch").inspect(rom,root+22);
+    if(!plan||plan.rd!==0||plan.targets.length<2||plan.targets.length>24)return out;
+    const {preservesArgument}=require("./sprite-layout");
+    const roots=[...new Set(plan.targets)].map(x=>x-ROM).sort((a,b)=>a-b);
+    for(const [i,p] of roots.entries()){
+        const regs=new Set();
+        for(let q=p;q<Math.min(p+40,roots[i+1]??rom.length)&&fits(q,2);q+=2){
+            const op=h(q),d=op&7,s=op>>>3&7;
+            if((op&0xf000)===0xd000||(op&0xe000)===0xe000||
+                (op&0xfc00)===0x4400&&((op>>>8&3)===3||(d|((op>>>4)&8))===15))break;
+            if(!preservesArgument(op,6))break;
+            if((op&0xfff8)===0x6830){regs.add(d);continue;}
+            if((op&0xf800)===0x7800&&regs.has(s))
+                out.set(ROM+q,`R[${d}]=NativeMenuText.read(g,R[${s}]+${op>>>6&31});`);
+            const immAdd=(op&0xfe00)===0x1c00,
+                keepsPointer=immAdd&&regs.has(s)||((op&0xf800)===0x3000&&(op>>>8&7)!==6&&regs.has(op>>>8&7));
+            for(const r of [...regs])if(!preservesArgument(op,r))regs.delete(r);
+            if(keepsPointer)regs.add(immAdd?d:op>>>8&7);
+        }
+    }
+    return out;
+}
 function prepare(rom,fontPlans=[]){
     const sites=new Map(),targets=new Map(),exports=new Map(),icons=new Map(),colors=new Map(),pages=new Map(),keyboards=new Map(),cursorAtlases=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),good=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
@@ -711,6 +740,7 @@ function prepare(rom,fontPlans=[]){
         sites.set(ROM+at+2,"R[3]=NativeMenuText.read(g,R[0]);");
         for(const t of tokens.targets){
             const q=t-ROM;
+            for(const [at,replacement] of directiveReads(rom,q))sites.set(at,replacement);
             if(!shape(q,[0x6830])||!good(q+2,2))continue;
             const op=h(q+2);
             if((op&0xfff8)!==0x7800||!shape(q+4,[0x3001,0x6030]))continue;
@@ -888,4 +918,4 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeMenuText.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,decode,emit};
+module.exports={prepare,decode,emit,directiveReads};

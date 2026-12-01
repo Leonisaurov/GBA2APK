@@ -415,3 +415,24 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }
 console.log("PASS typed button labels, controls, paired geometry and rejecting mutants");
+for(const [root,n,base,dest] of [[0x230,3,0,4],[0x282,6,1,5]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
+        p=root+22,pool=(p+7)&~3,table=pool+4,first=table+4*n+4,fallback=first+12*n+4;
+    [0x6830,0x7803,0x3001,0x6030,0x1e58,0x2800|(n-1),0xd900,
+        0xe000|((fallback-root-18)/2),0x0080,0x4900|((pool-(p&~3))/4),0x1840,0x6800,0x4687]
+        .forEach((v,i)=>h(root+2*i,v));
+    w(pool,ROM+table);
+    for(let i=0;i<n;i++){
+        const at=first+12*i;w(table+4*i,ROM+at);
+        h(at,0x6830|base);h(at+2,0x1c43|(base<<3));h(at+4,0x7800|(3<<3)|dest);
+        h(at+6,0xe7fe);h(at+8,0x7800|(3<<3)|dest);
+    }
+    h(fallback,0x4770);
+    const proof=api.directiveReads(b,root);
+    assert.equal(proof.size,n);assert.match(proof.get(ROM+first+4),/NativeMenuText.read\(g,R\[3\]/);
+    assert.equal(proof.has(ROM+first+8),false);
+    const unrelated=Buffer.from(b);unrelated.writeUInt16LE(0x6810|base,first);
+    assert.equal(api.directiveReads(unrelated,root).size,n-1);
+    const bad=Buffer.from(b);bad.writeUInt16LE(0x3802,root+8);
+    assert.equal(api.directiveReads(bad,root).size,0);
+}
