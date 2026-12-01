@@ -505,6 +505,22 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).paletteSources.length,0);
     }
     assert.match(a.sites.get(R+tw+2),new RegExp("tileset.*"+secondary));
+    {
+        const original=Buffer.from(b),paired=Buffer.from(b),paint=0x7080,maker=0x7100;
+        seq(paint,[0xb530,0x1c05,0x2d00,0xd00c,0x6928,0x24a0,0x00a4,0x1c21,0x2200]);
+        call(paint+18,cload);seq(paint+22,[0x6968,0x21c0,0x0049,0x1c22]);call(paint+30,cload);
+        seq(paint+34,[0xbc30,0xbc01,0x4700]);h(maker,0xb510);call(maker+2,cload);
+        lit(maker+6,4,maker+32,0x02002300);h(maker+8,0x6820);call(maker+10,paint);
+        h(maker+14,0x6820);call(maker+16,plink);
+        const generated=prepare(b);
+        b.copy(paired);
+        assert.match(generated.sites.get(R+paint+8),/R\[5\],false/);
+        assert.match(generated.sites.get(R+paint+22),/R\[5\],true/);
+        for(const [at,op] of [[paint+4,0x2800],[paint+22,0x6928],[paint+30,0x4600],[maker+8,0x6800],[maker+14,0x6800]]){
+            h(at,op);assert.equal(prepare(b).sites.has(R+paint+8),false);paired.copy(b);
+        }
+        original.copy(b);
+    }
     assert.equal(a.plans[0].metatileCells.get(R+primaryTiles).length,8*limit);
     assert.equal(a.plans[0].metatileCells.get(R+secondTiles).length,16);
     assert.match(a.sites.get(R+raster+0x106),/metatileCell.*14/);

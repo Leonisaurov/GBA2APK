@@ -792,6 +792,24 @@ function prepare(rom){
                 !tileSources.some(x=>x.heap===t.heap&&x.source===v.graphics))
                 tileSources.push({heap:t.heap,source:v.graphics});
         }
+        const combinedTileReaders=new Map();
+        if(tileWrappers.size)for(const p of find(rom,0xffff,0x6928,HEADER+8,rom.length-32)){
+            const a=p-8,core=jump(a+18);
+            const proof=[...tileWrappers.values()].find(t=>t.f===core);
+            if(!proof||jump(a+30)!==core||!eq(a,[0xb530,0x1c05,0x2d00,0xd00c,0x6928,0x24a0,0x00a4,0x1c21,0x2200])||
+                !eq(a+22,[0x6968,0x21c0,0x0049,0x1c22])||!eq(a+34,[0xbc30,0xbc01,0x4700]))continue;
+            let owner=false;
+            for(const q of find(rom,0xf800,0xf000,HEADER+10,rom.length-8)){
+                if(jump(q)!==a||!eq(q-10,[0xb510])||!ok(jump(q-8),2)||(h(q-4)&0xff00)!==0x4c00||
+                    !headers.has(lit(q-4))||!eq(q-2,[0x6820])||!eq(q+4,[0x6820])||!ok(jump(q+6),2))continue;
+                owner=true;break;
+            }
+            if(!owner)continue;
+            combinedTileReaders.set(a,core);
+            for(const v of sets.values())if(v.compressed&&tileSources.length<256&&
+                !tileSources.some(x=>x.heap===proof.heap&&x.source===v.graphics))
+                tileSources.push({heap:proof.heap,source:v.graphics});
+        }
         // The companion palette loader binds the correct half-bank
         // lengths and link to the shared mirrored GPU color upload.
         const paletteWrappers=new Map(),paletteConsumers=new Map();
@@ -811,7 +829,11 @@ function prepare(rom){
         }
         const paletteLinked=new Set();
         if(paletteWrappers.size)for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
-            if((h(p-4)&0xff00)!==0x4800||!headers.has(lit(p-4))||!eq(p-2,[0x6800]))continue;
+            const direct=(h(p-4)&0xff00)===0x4800&&headers.has(lit(p-4))&&eq(p-2,[0x6800]);
+            const paired=ok(p-10,14)&&(h(p-10)&0xff00)===0x4c00&&headers.has(lit(p-10))&&
+                eq(p-8,[0x6820])&&combinedTileReaders.has(jump(p-6))&&
+                eq(p-2,[0x6820]);
+            if(!direct&&!paired)continue;
             const a=jump(p);
             if(paletteWrappers.has(a)){paletteLinked.add(a);continue;}
             if(!eq(a,[0xb510,0x1c04,0x2c00,0xd004])||!eq(a+12,[0x1c20])||
@@ -1049,6 +1071,12 @@ function prepare(rom){
         }
         for(const [a,{f,secondary}] of tileConsumers){
             sites.set(ROM+a+2,`R[0]=NativeWorldLayout.tileset${n}(g,R[0],${secondary});`);
+            sites.set(ROM+f+22,`R[0]=NativeWorldLayout.tilesetGraphics${n}(g,R[3],false);`);
+            for(const off of [28,44])sites.set(ROM+f+off,`R[1]=NativeWorldLayout.tilesetGraphics${n}(g,R[3],true);`);
+        }
+        for(const [a,f] of combinedTileReaders){
+            sites.set(ROM+a+8,`R[0]=NativeWorldLayout.tileset${n}(g,R[5],false);`);
+            sites.set(ROM+a+22,`R[0]=NativeWorldLayout.tileset${n}(g,R[5],true);`);
             sites.set(ROM+f+22,`R[0]=NativeWorldLayout.tilesetGraphics${n}(g,R[3],false);`);
             for(const off of [28,44])sites.set(ROM+f+off,`R[1]=NativeWorldLayout.tilesetGraphics${n}(g,R[3],true);`);
         }
