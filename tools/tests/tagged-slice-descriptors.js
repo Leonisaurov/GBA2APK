@@ -140,9 +140,31 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
             assert.equal(proof.taggedSliceTileCopies(altered,prove(altered).plans).count,0);
         }
     }
+    const compact=0x650+id*0x50,compactData=table+16,compactPool=(compact+44)&~3,compactAt=compact+20;
+    if(extended){
+        const flags=id?0x9800:0x7000;
+        // Add a separate resolved selector, not a field of the existing atlas.
+        put(compactAt-14,[0x9810,0x9a09,0x1c54,0x9926,0x9100,0x0040]);
+        lit(compactAt-2,1,compactPool);w(compactPool,ROM+compactData);
+        put(compactAt,[0x5a08,0x9001,0xa9ff,0x3108,0x9887,0x9b8c]);call(compactAt+12,callee);
+        put(compactAt+64,[0x1c48,0x2803,0xd901,0x2000,0xe7fe,0x46c0]);
+        const back=compactAt+76,to=compactAt-12;
+        h(back,0xe000|(((to-back-4)/2)&2047));
+        put(compactData,[0,flags|1,flags|2,flags|3]);
+        w(0x210,ROM+compactAt-13);
+        const inspect=x=>proof.taggedAtlasIndexLoads(x,prove(x).plans);
+        const ok=inspect(b);
+        assert.equal(ok.sites.has(ROM+compactAt),true);
+        assert.deepEqual(ok.banks.at(-1),[0,flags|1,flags|2,flags|3]);
+        for(const [at,op] of [[compactAt+66,0x2804],[back-2,0x2003],[compactData+4,flags|4],
+            [compactAt+12,0x46c0],[compactAt+2,0x9002]]){
+            const bad=Buffer.from(b);bad.writeUInt16LE(op,at);
+            assert.equal(inspect(bad).sites.has(ROM+compactAt),false);
+        }
+    }
     const label=(extended?"extended-slice-":tiles?"packed-slice-":"tagged-slice-")+id;
     fs.writeFileSync(dir+"/"+label+".gba",b);
-    const fields=tiles?[tag,ROM+payload,length,vram,id,ROM+attrs]:[tag,ROM+payload,length,table+ROM,ram];
+    const fields=tiles?[tag,ROM+payload,length,vram,id,ROM+attrs,...(extended?[ROM+compactAt-13,ROM+compactData]:[])]:[tag,ROM+payload,length,table+ROM,ram];
     fs.writeFileSync(dir+"/"+label+".expected",fields.join(" ")+"\n");
 }
 console.log(extended?"PASS extended ordinal atlases (1020 and 780 tiles); out-of-domain flags and broken coupling rejected":tiles?"PASS packed 32- and 64-byte tiles; 20 unproved alternatives rejected":"PASS two independent tagged slice layouts; 12 unproved alternatives rejected");

@@ -35,6 +35,19 @@ public final class PackedSliceTilesProbe {
                 if(!correct.getMessage().contains(Integer.toHexString(indices+4*n+2)))throw correct;
             }
         }
+        if(args.length>=8){
+            int entry=Integer.parseInt(args[6]),base=Integer.parseInt(args[7]);
+            for(int k:new int[]{0,1,2,3,4,-1}){
+                Game g=new Game(new byte[0]);g.CPSR|=Game.CPSR_T;g.R[15]=entry&~1;
+                g.ww(g.R[13]+64,k);
+                try{
+                    if(Program.run(g,entry)==0||k<0||k>3||g.rw(g.R[13]+4)!=(k==0?0:(fixture==0?0x7000:0x9800)|k))
+                        throw new AssertionError("compact tile selector result");
+                }catch(IllegalStateException e){
+                    if(k>=0&&k<=3||!e.getMessage().contains(Integer.toHexString(base+2*k)))throw e;
+                }
+            }
+        }
         System.out.println("PASS ROM detached: "+sample.length+" selected tiles of "+n+" at "+stride+" bytes each; neighbors intact, indices on both sides rejected");
     }
 }

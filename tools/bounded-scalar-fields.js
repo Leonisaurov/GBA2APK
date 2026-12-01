@@ -1121,6 +1121,41 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
             }));
         }
     }
+    // Compact index selectors are not part of an atlas descriptor. A
+    // checked index edge and the same proved renderer bound them instead.
+    const eq=(p,ops)=>fit(p,2*ops.length)&&ops.every((v,i)=>h(p+2*i)===v);
+    for(const p of find(rom,0xffff,0x5a08,0xd0,rom.length-15)){
+        if((h(p-14)&0xff00)!==0x9800||(h(p-12)&0xff00)!==0x9a00||h(p-10)!==0x1c54||
+            (h(p-8)&0xff00)!==0x9900||h(p-6)!==0x9100||
+            h(p-4)!==0x0040||(h(p-2)&0xff00)!==0x4900||
+            h(p+2)!==0x9001||(h(p+4)&0xff00)!==0xa900||h(p+6)!==0x3108||
+            (h(p+8)&0xff00)!==0x9800||(h(p+10)&0xff00)!==0x9b00||
+            !entries.has(rendererAfterStore(p+2)))continue;
+        let checked=false;
+        for(let q=p+16;q<=p+0xf0&&fit(q,4);q+=2){
+            if(!eq(q-2,[0x1c48,0x2803,0xd901]))continue;
+            const start=q+8;
+            for(let at=start;at<=start+48&&fit(at,2);at+=2){
+                const op=h(at);
+                if((op&0xf800)===0xe000){
+                    if(at+4+((op<<21)>>20)===p-12)checked=true;
+                    break;
+                }
+                if(!preservesArgument(op,0))break;
+            }
+            if(checked)break;
+        }
+        if(!checked)continue;
+        const pool=((p+2)&~3)+4*(h(p-2)&255),indexes=fromPool(p-2,h(p-2)),base=indexes-ROM;
+        if(!fit(base,8)||(base&1)||base<p+16&&base+8>p-14||
+            base<pool+4&&base+8>pool||h(base)!==0)continue;
+        const flags=h(base+2)&0xfc00;
+        if(!flags||![1,2,3].every(i=>h(base+2*i)===(flags|i)))continue;
+        pushGuard(indexes,4,p,(bank,n)=>({
+            guard:`R[1]==0x${indexes.toString(16)}u&&(R[0]&1)==0&&(R[0]>>>1)<${Math.min(4,n)}`,
+            assignment:`R[0]=NativeSliceTiles.index${bank}(R[0]>>>1);`
+        }));
+    }
     return {sites:new Map([...guards].map(([p,choices])=>[p,[...choices.values()]])),banks};
 };
 

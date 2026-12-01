@@ -48,6 +48,10 @@ Dos consumidores de coordenadas OBJ pueden compartir una tabla acotada:
 se verifica que usen el mismo constructor y un descriptor demostrado,
 y se prueba el rechazo del índice que sigue a la última fila.
 
+Los selectores compactos de mosaico conservan el índice y sus bits de
+atributos si un salto acotado y el renderizador confirman su uso.
+Se prueban cuatro entradas, límites fuera del rango y dos paletas de bits.
+
 Las reservas y liberaciones de mosaicos OBJ reconstruyen el tamaño de
 las 12 combinaciones válidas de forma y tamaño en 4 bpp cuando el
 consumidor y su tabla concuerdan. Se verifican tres formas de llamada,
