@@ -206,6 +206,73 @@ function prepare(rom,fontPlans=[]){
         const address=lit(p-10),text=address===null?null:decode(rom,address);
         if(text&&text.length>=3&&text.some(t=>t.kind==="glyph"&&t.code!==0))roots.add(address);
     }
+    const localDispatch=require("./local-thumb-dispatch").inspect;
+    function readOnlyAttribute(f){
+        if(!shape(f,[0xb500,0x0600,0x0e02,0x0609,0x0e09]))return false;
+        const model=localDispatch(rom,f+22);
+        if(!model||model.rd!==0)return false;
+        for(const addr of [...model.targets,model.fallback]){
+            const visited=new Set();
+            let p=addr-ROM,returned=false;
+            while(p>=f+26&&p<f+0x120&&good(p,4)&&!visited.has(p)&&visited.size<24){
+                if(shape(p,[0xbc02,0x4708])){returned=true;break;}
+                visited.add(p);
+                const op=h(p);
+                if((op&0xf800)===0xe000){p+=4+((op<<21)>>20);continue;}
+                if((op&0xe000)!==0&&(op&0xf800)!==0x4800&&(op&0xf800)!==0x7800&&
+                    (op&0xf800)!==0x2000)break;
+                p+=2;
+            }
+            if(!returned)return false;
+        }
+        return true;
+    }
+    // A menu wrapper builds a printer descriptor on its stack. The
+    // leading word is the text pointer; all subsequent edits initialize
+    // descriptor bytes, not that word. The checked printer consumes it.
+    for(const p of find(rom,0xffff,0x9003,HEADER+84,rom.length-172)){
+        const f=p-84,q=p-2,start=f+0xf2,invoke=f+0xfc;
+        if(!shape(f,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb087,0x1c0e,0x4690,0x4699])||
+            (h(q)&0xff00)!==0x4800||!shape(p+2,[0xa903,0x7838,0x7108,0x1c08,0x7146])||
+            !shape(start,[0xa903,0x72c8,0x1c08,0x21ff,0x2200])||
+            !shape(bl(invoke),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]))continue;
+        // Prove the descriptor receiver agrees with the stable R6 font
+        // selector, and allow calls only to the two scalar font getters.
+        const width=bl(f+0x64),attr=bl(f+0x84);
+        if(!shape(width,[0x0600,0x0609,0x0e09])||!shape(width+8,[0x0dc0,0x1809,0x1889,0x7808,0x4770])||
+            !readOnlyAttribute(attr))continue;
+        const frame=new Set(),dataOps=require("./sprite-layout").preservesArgument;
+        let safe=true;
+        for(let a=p+2;a<start;a+=2){
+            const op=h(a),d=op&7,r=op>>>3&7;
+            if((op&0xf800)===0xf000){
+                const t=bl(a);
+                if(t!==width&&t!==attr){safe=false;break;}
+                for(let arg=0;arg<4;arg++)frame.delete(arg);
+                a+=2;continue;
+            }
+            if((op&0xf8ff)===0xa803){frame.add(op>>>8&7);continue;}
+            if((op&0xf800)===0x7000){
+                if(!frame.has(r)||(op>>>6&31)<4){safe=false;break;}
+                continue;
+            }
+            if((op&0xffc0)===0x1c00){
+                if(frame.has(r))frame.add(d);else frame.delete(d);
+                continue;
+            }
+            if((op&0xf800)===0x7800||(op&0xf800)===0x2000||
+                (op&0xe000)===0&&(op&0x1800)!==0x1800||
+                (op&0xfc00)===0x4000||
+                (op&0xfc00)===0x4400&&((op>>>8&3)===2&&(op&0x0080)===0||
+                    (op>>>8&3)===0&&(op&0x0080)===0)){
+                for(let r0=0;r0<8;r0++)if(!dataOps(op,r0))frame.delete(r0);
+                continue;
+            }
+            safe=false;break;
+        }
+        const address=lit(q),text=safe&&address!==null?decode(rom,address):null;
+        if(text&&text.length>=2&&text.some(t=>t.kind==="glyph"&&t.code!==0))roots.add(address);
+    }
     // Placeholder expansion proves a second typed text consumer. Its
     // source and destination can come from separate literal loads with
     // a comparison that skips expansion when they are the same buffer.

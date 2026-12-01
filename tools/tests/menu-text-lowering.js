@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xf500),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xfb00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -421,6 +421,29 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     for(const change of [x=>x.writeUInt16LE(0x2801,closing+40),
         x=>x.writeUInt16LE(0x6808,closing+56),x=>x.writeUInt32LE(rel+8,closePool+4)]){
         const bad=Buffer.from(b);change(bad);assert.equal(closeSites(bad)[0],undefined);
+    }
+    const descriptor=0xf500+id*0x160,doc=0xfa00+id*0x30,
+        prop=0xf900+id*0x50,scalar=0xf860+id*0x28,descPool=(descriptor+0x114)&~3;
+    seq(descriptor,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb087,0x1c0e,0x4690,0x4699]);
+    lit(descriptor+82,0,descPool);w(descPool,ROM+doc);
+    seq(descriptor+84,[0x9003,0xa903,0x7838,0x7108,0x1c08,0x7146]);
+    bl(descriptor+0x64,scalar);bl(descriptor+0x84,prop);
+    seq(descriptor+0x90,[0xab03,0x7318,0x7298]);
+    seq(descriptor+0xf2,[0xa903,0x72c8,0x1c08,0x21ff,0x2200]);bl(descriptor+0xfc,init);
+    seq(scalar,[0x0600,0x0609,0x0e09,0x4a03,0x0dc0,0x1809,0x1889,0x7808,0x4770]);
+    seq(prop,[0xb500,0x0600,0x0e02,0x0609,0x0e09,0x2000,0x2902,0xd815,0x0088,0,0x1840,0x6800,0x4687]);
+    const dispatchTable=(prop+32)&~3,propLeaf=dispatchTable+12;
+    lit(prop+18,1,dispatchTable-4);w(dispatchTable-4,ROM+dispatchTable);
+    // The compiler's first case starts immediately after the three addresses.
+    for(let i=0;i<3;i++){w(dispatchTable+4*i,ROM+propLeaf+4*i);seq(propLeaf+4*i,[0x2004+i,0xe005-2*i]);}
+    seq(prop+60,[0xbc02,0x4708]);
+    const textFor=rom=>api.prepare(rom).exports.get(ROM+doc)?.expr;
+    b.set([0xbb+id,0xbc,0xff],doc);
+    assert.equal(textFor(b),0xbb+id);
+    for(const edit of [x=>x.writeUInt16LE(0x7018,descriptor+0x92),
+        x=>x.writeUInt16LE(0x7048,propLeaf+4),x=>x.writeUInt16LE(0xa904,descriptor+0xf2),
+        x=>x.writeUInt16LE(0x9002,descriptor+84)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(textFor(bad),undefined);
     }
     const dispatch=0xe120+id*0x30,dPool=(dispatch+36)&~3,funcs=0xe240+id*0x20,bridge=0xe200,
         out=0xe280+id*0x30,callRoots=[ROM+out+1,ROM+out+9,ROM+out+17];
