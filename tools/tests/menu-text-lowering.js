@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0x10900),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0x10d00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -514,6 +514,25 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     for(const edit of [x=>x.writeUInt32LE(99,divisor+8),x=>x[digits+3]=0xf8,
         x=>x.writeUInt16LE(0x2a08,decimal+102),x=>x.writeUInt16LE(0x2109,decimal+132)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(numberSites(bad).has(ROM+decimal+20),false);
+    }
+    const def=0x10920+id*0xa0,defPool=(def+96)&~3,recordsAt=0x10b00+id*0xb0,
+        offset=0x120+id*28,position=recordsAt+56+56*id,descA=position+32,descB=descA+8;
+    h(def,0xb530);lit(def+2,2,defPool);w(defPool,live);h(def+4,0x6811);
+    lit(def+6,0,defPool+4);w(defPool+4,ROM+recordsAt);
+    lit(def+8,3,defPool+8);w(defPool+8,offset);
+    seq(def+10,[0x18c9,0x2400|(position-recordsAt)/8,0x00e4,0x1900,0xc838,0xc138,0xc838,0xc138,
+        0x6800,0x6008,0x2100,0x1c14,0x1c25]);
+    lit(def+36,3,defPool+12);w(defPool+12,offset+28);
+    seq(def+38,[0x2200,0x6828,0x18c0,0x1840,0x7002,0x3101,0x2911,0xddf8]);
+    b.set([0xb1,0xb2,0xb3,0xb4,0xb5,0xb6,0xff,2,8,0,3,1],position);
+    w(position+12,ROM+descA);w(position+16,ROM+descB);b.set([24,5,4,3,2,1,2,0],position+20);
+    b.set([0xbb,0xbe,0xff],descA);b.set([0xbc,0xc1,0xff],descB);
+    const named=rom=>api.prepare(rom).sites;
+    assert.match(named(b).get(ROM+def+18),/R\[0\]\+=12/);
+    assert.match(named(b).get(ROM+def+26),/0x2010203|g.rw/);
+    for(const m of [x=>x.writeUInt32LE(offset+24,defPool+12),x=>x.writeUInt16LE(0xc830,def+18),
+        x=>x.writeUInt32LE(0x03000504,position+16),x=>{x[position+27]=1;},x=>{x[position+11]=4;}]){
+        const bad=Buffer.from(b);m(bad);assert.equal(named(bad).has(ROM+def+18),false);
     }
     const dispatch=0xe120+id*0x30,dPool=(dispatch+36)&~3,funcs=0xe240+id*0x20,bridge=0xe200,
         out=0xe280+id*0x30,callRoots=[ROM+out+1,ROM+out+9,ROM+out+17];

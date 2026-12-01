@@ -589,6 +589,39 @@ function prepare(rom,fontPlans=[]){
         sites.set(ROM+p,`R[0]=${selector};`);
         sites.set(ROM+f+110,`R[0]=R[6]==${hex(digits)}&&R[2]>=0&&R[2]<10&&R[0]==R[6]+R[2]?R[2]+${glyphs[0]}:g.rb(R[0]);`);
     }
+    // A fixed-width, named default record is copied into mutable
+    // state, then the adjacent fields are cleared independently.
+    // Recover the record members, not an untyped ROM interval.
+    for(const p of find(rom,0xffff,0xc838,HEADER+18,rom.length-79)){
+        const f=p-18;
+        if(!good(f,94)||!shape(f,[0xb530])||(h(f+2)&0xff00)!==0x4a00||
+            !shape(f+4,[0x6811])||(h(f+6)&0xff00)!==0x4800||(h(f+8)&0xff00)!==0x4b00||
+            !shape(f+10,[0x18c9])||(h(f+12)&0xff00)!==0x2400||
+            !shape(f+14,[0x00e4,0x1900,0xc838,0xc138,0xc838,0xc138,0x6800,0x6008,
+                0x2100,0x1c14,0x1c25])||(h(f+36)&0xff00)!==0x4b00||
+            !shape(f+38,[0x2200,0x6828,0x18c0,0x1840,0x7002,0x3101,0x2911,0xddf8]))continue;
+        const workspace=lit(f+2),list=lit(f+6),destination=lit(f+8),after=lit(f+36),
+            distance=(h(f+12)&255)*8,addr=list+distance,at=addr-ROM;
+        if(workspace===null||!(workspace>=0x02000000&&workspace<=0x0203fffc||
+            workspace>=0x03000000&&workspace<=0x03007ffc)||(workspace&3)||
+            list===null||distance<28||distance%28!==0||(addr&3)||!good(at,28)||
+            destination===null||destination<4||after!==destination+28||
+            at<f+94&&at+28>f)continue;
+        const title=decode(rom,addr,addr+7),a=rom.readUInt8(at+10),b=rom.readUInt8(at+11),
+            desc=[w(at+12),w(at+16)];
+        if(!title||title.at(-1).address!==addr+6||title.some(t=>t.kind!=="glyph"&&t.kind!=="end")||
+            rom.readUInt8(at+7)>8||rom.readUInt16LE(at+8)>4000||b<1||b>a||a>32||
+            desc[0]===desc[1]||desc.some(x=>!decode(rom,x,x+96))||
+            rom.readUInt8(at+20)===0||rom.readUInt8(at+20)>168||rom.readUInt8(at+27)!==0)continue;
+        const packed=Array.from({length:7},(_,j)=>hex(w(at+4*j)));
+        for(const n of [0,1]){
+            const base=hex(addr+12*n),body=[3,4,5].map((rd,j)=>
+                `R[${rd}]=R[0]==${base}?${packed[n*3+j]}:g.rw((R[0]&~3)+${j*4});`);
+            sites.set(ROM+p+4*n,body.join("")+"R[0]+=12;");
+        }
+        sites.set(ROM+p+8,`R[0]=R[0]==${hex(addr+24)}?${packed[6]}:g.rw(R[0]);`);
+        if(roots.size+3<=256){roots.add(addr);for(const x of desc)roots.add(x);}
+    }
     const begins=[...roots].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){
         const t=decode(rom,source,begins[i+1]??ROM+rom.length);if(!t)continue;
