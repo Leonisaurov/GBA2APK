@@ -123,3 +123,23 @@ mismo `MainActivity`, perfil sin cartucho, controles A/B y transportes de
 producción; no agregar sockets al fixture. Antes de dar por aceptada la
 matriz física hacen falta además reinicio/segunda ronda con datos distintos,
 leyenda accesible, espera con límite y diagnóstico visible de pérdida.
+
+### Sustituto virtual para Bluetooth y USB-IP
+
+El mismo comando corre ese diagnóstico, sin cambiar el código del
+guest, sobre los dos adaptadores de pruebas de
+`VirtualMultiplayerCable`. Los ticks ordenan latencia y fragmentos de
+tres bytes; el encuadre y el protocolo SIO siguen usando código de
+producción. La prueba verifica puertas virtuales de permiso,
+emparejamiento Bluetooth, red USB y dirección USB; corta una respuesta
+parcial con ambos extremos ocupados (rojo en ambos, no verde ni registro
+de éxito), y luego verifica verde y los cuatro slots en dos instancias
+nuevas. Abrir el transporte virtual por sí solo deja amarillo. La
+recuperación es una sesión nueva, no reanudación de una ronda abortada.
+
+Esto aumenta la cobertura del protocolo, MMIO y render ante flujos de
+bytes controlados. No ejecuta el SDK de Android ni demuestra permisos
+reales, RFCOMM, rutas USB de un fabricante o radios/cables. El
+loopback TCP real es un control adicional, no una certificación de
+Wi-Fi física. Si no hay teléfonos disponibles, ésta es la evidencia
+reproducible; no marcar la matriz física como aprobada.

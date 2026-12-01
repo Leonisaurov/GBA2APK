@@ -39,6 +39,48 @@ public final class LinkDiagnosticProbe {
             }
         }
     }
+    private static VirtualMultiplayerCable.Device ready(){
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;return d;
+    }
+    private static void denied(VirtualMultiplayerCable.Transport type,VirtualMultiplayerCable.Device blocked,
+                               VirtualMultiplayerCable.Admission reason){
+        expect(blocked.admit(type)==reason,"wrong simulated admission reason "+type);
+        try{
+            new VirtualMultiplayerCable(type,ready(),blocked,2,3);
+            throw new AssertionError("blocked device opened virtual cable "+type);
+        }catch(IllegalStateException expected){}
+    }
+    private static void tick(VirtualMultiplayerCable cable,Game p,Game c){
+        cable.tick();step(p);step(c);
+    }
+    private static void virtual(VirtualMultiplayerCable.Transport type,boolean cut){
+        VirtualMultiplayerCable cable=new VirtualMultiplayerCable(type,ready(),ready(),2,3);
+        Game p=new Game(new byte[0]),c=new Game(new byte[0]);
+        p.attachMultiplayer(false,cable.parent);c.attachMultiplayer(true,cable.child);
+        step(p);step(c);expect(color(p)==BLUE&&color(c)==BLUE,"waiting for guest role "+type);
+        p.keys(1);c.keys(2);
+        tick(cable,p,c);tick(cable,p,c);
+        expect(color(p)==YELLOW&&color(c)==YELLOW,"transport open alone doesn't pass "+type);
+        int ticks=0;
+        for(;ticks<80;ticks++){
+            tick(cable,p,c);
+            if(cut&&cable.parent.partialBytes()>0&&
+                (p.rh(0x04000128)&0x80)!=0&&(c.rh(0x04000128)&0x80)!=0)
+                break; // response has started but is not a full framing message
+            if(!cut&&color(p)==GREEN&&color(c)==GREEN)break;
+        }
+        expect(ticks<80,"virtual guest didn't reach expected stage "+type);
+        if(cut){
+            expect(color(p)!=GREEN&&color(c)!=GREEN,"fragment reported as complete "+type);
+            cable.cut();
+            for(int i=0;i<4;i++)tick(cable,p,c);
+            expect(color(p)==RED&&color(c)==RED,"in-flight loss must turn both red "+type);
+            expect(p.rw(0x02000000)==0&&c.rw(0x02000000)==0,"aborted guest wrote no success "+type);
+        }else{
+            result(p,0);result(c,4);
+        }
+    }
     public static void main(String[] args)throws Exception{
         expect(Program.NO_CARTRIDGE,"use translated program, no ROM");
         Game local=new Game(new byte[0]);step(local);step(local);
@@ -48,6 +90,20 @@ public final class LinkDiagnosticProbe {
         local.keys(1);step(local);step(local);
         expect(color(local)==YELLOW&&local.rw(0x02000000)==0,"missing peer is not a green result");
         test(false,false);test(true,false);test(false,true);
+        for(VirtualMultiplayerCable.Transport type:VirtualMultiplayerCable.Transport.values()){
+            VirtualMultiplayerCable.Device blocked=ready();blocked.permitted=false;
+            denied(type,blocked,VirtualMultiplayerCable.Admission.PERMISSION);
+            blocked=ready();
+            if(type==VirtualMultiplayerCable.Transport.BLUETOOTH){
+                blocked.paired=false;denied(type,blocked,VirtualMultiplayerCable.Admission.PAIRING);
+            }else{
+                blocked.usbNetwork=false;denied(type,blocked,VirtualMultiplayerCable.Admission.USB_NETWORK);
+                blocked=ready();blocked.usbAddress=false;
+                denied(type,blocked,VirtualMultiplayerCable.Admission.USB_ADDRESS);
+            }
+            virtual(type,true);virtual(type,false); // after loss, a fresh guest session
+            System.out.println("PASS rendered diagnostic over virtual "+type+": admission, fragmented loss and fresh session");
+        }
         System.out.println("PASS rendered link diagnostic: TCP both roles, guest MMIO, wrong-role and no-peer controls");
     }
 }
