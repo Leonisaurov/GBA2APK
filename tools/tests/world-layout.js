@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),{prepare}=require("../world-layout"),R=0x08000000;
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
-    const b=Buffer.alloc(0x1900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x1e00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
     const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
         pool=(selector+24)&~3,rpool=(reader+68)&~3;
@@ -67,6 +67,25 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     seq(coordWriter,[0xb530,0x9c03,0x9d04,0x7001,0x7042,0x7083,0x0624,0x1624,
         0x8084,0x062d,0x162d,0x80c5,0xbc30,0xbc01,0x4700]);
     for(let i=0;i<arity.length;i++){w(posTable+8+8*i,(1+i)*65536+i);w(posTable+12+8*i,4);}
+    const canvasInit=0x1810+(arity.length-2)*0x1a0,canvasPool=(canvasInit+100)&~3,
+        canvas=0x02004a00,geomState=0x03001210,copyGrid=canvasInit+0x80,copyPool=(copyGrid+92)&~3,
+        swi=canvasInit+0x100,canvasCaller=canvasInit+0x140,callPool=(canvasCaller+28)&~3,matrix=0x600;
+    seq(canvasInit,[0xb570,0xb081,0x1c06,0x6835]);
+    lit(canvasInit+8,0,canvasPool,0x3ff03ff);h(canvasInit+10,0x9000);
+    lit(canvasInit+12,4,canvasPool+4,canvas);lit(canvasInit+14,2,canvasPool+8,0x01001400);
+    seq(canvasInit+16,[0x4668,0x1c21]);invokeAt(canvasInit+20,swi);
+    lit(canvasInit+24,2,canvasPool+12,geomState);
+    seq(canvasInit+26,[0x6094,0x6829,0x310f,0x6011,0x6868,0x300e,0x6050,0x4341,0x20a0,0x0180,0x4281,0xdd05]);
+    seq(canvasInit+62,[0x68e8,0x8829,0x88aa]);invokeAt(canvasInit+68,copyGrid);
+    h(canvasInit+72,0x1c30);seq(canvasInit+78,[0xb001,0xbc70,0xbc01,0x4700]);
+    seq(copyGrid,[0xb5f0,0x464f,0x4646,0xb4c0,0x1c07,0x0409,0x0c09,0x4688,0x0412,0x0c12]);
+    lit(copyGrid+20,0,copyPool,geomState);
+    seq(copyGrid+22,[0x6884,0x6801,0x00c8,0x1a40,0x0040,0x300e,0x1824,0x2a00,0xd00f,0x4640,
+        0x0046,0x1c15,0x201e,0x1980,0x4681,0x1c38,0x1c21,0x4642]);
+    invokeAt(copyGrid+58,swi+4);
+    seq(copyGrid+62,[0x444c,0x19bf,0x3d01,0x2d00,0xd1f5,0xbc18,0x4698,0x46a1,0xbcf0,0xbc01,0x4700]);
+    seq(swi,[0xdf0c,0x4770,0xdf0b,0x4770]);lit(canvasCaller,0,callPool,0x02002300);invokeAt(canvasCaller+2,canvasInit);
+    for(let i=0;i<24;i++)h(matrix+2*i,0x1400+(i>>1));
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -102,6 +121,14 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     for(const edit of [x=>x.writeUInt16LE(4,posTable+10),x=>x.writeUInt16LE(1,posTable+14),
         x=>x.writeUInt16LE(0x2801,getPosition+6),x=>x.writeUInt16LE(0x8080,coordWriter+16)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).plans[0].positions.size,0);
+    }
+    assert.equal(a.plans[0].grids.get(R+matrix).runs.length,12);
+    assert.deepEqual(a.plans[0].grids.get(R+matrix).rows,[0,2,4,6,8,10,12]);
+    assert.match(a.sites.get(R+canvasInit+64),/geometry.*0,true/);
+    assert.match(a.copies.get(R+swi+4)[0],/gridRow0/);
+    for(const edit of [x=>x.writeUInt32LE(0x01001401,canvasPool+8),x=>x.writeUInt16LE(0xd1f4,copyGrid+70),
+        x=>x.writeUInt32LE(0x02002304,callPool),x=>x.writeUInt32LE(geomState+4,copyPool)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).plans[0].grids.size,0);
     }
     for(const m of [x=>x.writeUInt8(2,labels+5),x=>x.writeUInt32LE(0x02000000,labels+1),
         x=>x.writeUInt16LE(0x3204,scriptPick+32)]){

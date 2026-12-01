@@ -3,7 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-c
 const ROM=0x08000000,HEADER=0xc0,hexLiteral=n=>"0x"+(n>>>0).toString(16);
 
 function prepare(rom){
-    const plans=[],sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const plans=[],sites=new Map(),copies=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((op,i)=>h(p+2*i)===op);
     const lit=p=>{const a=((p+4)&~3)+4*(h(p)&255);return ok(a,4)?w(a):null;};
     const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
@@ -231,7 +231,63 @@ function prepare(rom){
             }
             if(rows.length===len)positions.set(start,{rows,reader:a});
         }
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,positions})-1;
+        // Recover the counted row transfer into the independently owned
+        // world canvas. The original BIOS call still handles unproved
+        // caller/argument combinations. Tile IDs and attributes remain
+        // exact, stored as run-length records per map row.
+        const grids=new Map(),canvasReaders=new Map();
+        for(const q of find(rom,0xffff,0x6835,HEADER+6,rom.length-75)){
+            const a=q-6;
+            if(!ok(a,86)||!eq(a,[0xb570,0xb081,0x1c06,0x6835])||(h(a+8)&0xff00)!==0x4800||
+                !eq(a+10,[0x9000])||(h(a+12)&0xff00)!==0x4c00||(h(a+14)&0xff00)!==0x4a00||
+                !eq(a+16,[0x4668,0x1c21])||(h(a+24)&0xff00)!==0x4a00||
+                !eq(a+26,[0x6094,0x6829,0x310f,0x6011,0x6868,0x300e,0x6050,0x4341,0x20a0,0x0180,0x4281,0xdd05])||
+                !eq(a+62,[0x68e8,0x8829,0x88aa])||!eq(a+72,[0x1c30])||
+                !eq(a+78,[0xb001,0xbc70,0xbc01,0x4700]))continue;
+            const canvas=lit(a+12),ctrl=lit(a+14),state=lit(a+24),clear=jump(a+20),copy=jump(a+68);
+            if(canvas===null||canvas<0x02000000||canvas+0xa000>0x02040000||(canvas&3)||ctrl!==0x01001400||
+                state===null||state<0x03000000||state+12>0x03008000||(state&3)||!eq(clear,[0xdf0c,0x4770])||
+                !eq(copy,[0xb5f0,0x464f,0x4646,0xb4c0,0x1c07,0x0409,0x0c09,0x4688,0x0412,0x0c12])||
+                !ok(copy,82)||(h(copy+20)&0xff00)!==0x4800||lit(copy+20)!==state||
+                !eq(copy+22,[0x6884,0x6801,0x00c8,0x1a40,0x0040,0x300e,0x1824,0x2a00,0xd00f,0x4640,0x0046,0x1c15,
+                    0x201e,0x1980,0x4681,0x1c38,0x1c21,0x4642])||
+                !eq(copy+62,[0x444c,0x19bf,0x3d01,0x2d00,0xd1f5,0xbc18,0x4698,0x46a1,0xbcf0,0xbc01,0x4700]))continue;
+            const bios=jump(copy+58);
+            if(!eq(bios,[0xdf0b,0x4770]))continue;
+            let caller=false;
+            for(const q0 of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
+                if(jump(q0)!==a||(h(q0-2)&0xff00)!==0x4800||!headers.has(lit(q0-2)))continue;
+                caller=true;break;
+            }
+            if(!caller)continue;
+            canvasReaders.set(a,{bios,link:ROM+copy+63,canvas});
+        }
+        if(canvasReaders.size){
+            let budget=0;
+            for(const [addr,l] of layouts){
+                const start=w(addr-ROM+12),n=l.width*l.height,at=start-ROM;
+                if(grids.has(start)){
+                    if(grids.get(start).w!==l.width||grids.get(start).h!==l.height){grids.clear();break;}
+                    continue;
+                }
+                if((budget+=n)>0x50000){grids.clear();break;}
+                const runs=[],rows=[];
+                for(let y=0;y<l.height;y++){
+                    rows.push(runs.length);
+                    for(let x=0;x<l.width;){
+                        const cell=h(at+2*(x+y*l.width));let k=1;
+                        while(x+k<l.width&&h(at+2*(x+k+y*l.width))===cell)k++;
+                        runs.push((k<<16)|cell);x+=k;
+                    }
+                }
+                rows.push(runs.length);grids.set(start,{start,w:l.width,h:l.height,runs,rows});
+            }
+        }
+        const ranges=[...grids.values()].sort((a,b)=>a.start-b.start);
+        if(ranges.some((r,i)=>i&&r.start<ranges[i-1].start+2*ranges[i-1].w*ranges[i-1].h))
+            grids.clear();
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,positions,grids,canvasReaders,
+            layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
         if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
@@ -249,6 +305,13 @@ function prepare(rom){
         }
         for(const [start,{reader:a}] of positions)for(const [off,dst,field] of [[26,1,0],[30,2,1],[38,4,2],[44,4,4]])
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.position${n}(g,R[5],${field},${hexLiteral(start)});`);
+        if(grids.size)for(const [a,frame] of canvasReaders){
+            for(const [off,rd,field,half] of [[28,1,0,false],[34,0,4,false],[62,0,12,false],[64,1,0,true],[66,2,4,true]])
+                sites.set(ROM+a+off,`R[${rd}]=NativeWorldLayout.geometry${n}(g,R[5],${field},${half});`);
+            const at=ROM+frame.bios,options=copies.get(at)??[];
+            options.push(`R[14]==${hexLiteral(frame.link)}&&NativeWorldLayout.gridRow${n}(g,${hexLiteral(frame.canvas)})`);
+            copies.set(at,options);
+        }
         for(const a of readers){
             // LDS/STS copy preserves each original register, including
             // the advanced source and the game's distinct destination.
@@ -259,7 +322,7 @@ function prepare(rom){
             sites.set(ROM+a+40,`R[0]=NativeWorldLayout.field${n}(g,R[0]);`);
         }
     }
-    return {plans,sites};
+    return {plans,sites,copies};
 }
 
 function emit(dir,plans){
@@ -317,6 +380,34 @@ function emit(dir,plans){
             for(const [base,{rows}] of p.positions)
                 out.push(`case ${hex(base)}:if(d<${8*rows.length})return P${i}_${base}[d/2+j];break;`);
             out.push("}return f<2?(byte)g.rb(p+f):g.ldrsh(p+f);}");
+        }
+        if(p.grids.size){
+            const order=[...p.layouts].sort((a,b)=>a[0]-b[0]),tiles=[...p.grids.values()].sort((a,b)=>a.start-b.start);
+            out.push(`private static final int[] LGA${i}={${order.map(([a])=>hex(a)).join(",")}};`,
+                `private static final int[] LGW${i}={${order.map(([,l])=>l.width).join(",")}};`,
+                `private static final int[] LGH${i}={${order.map(([,l])=>l.height).join(",")}};`,
+                `private static final int[] LGT${i}={${order.map(([a])=>hex(p.layoutTiles.get(a))).join(",")}};`,
+                `static int geometry${i}(Game g,int p,int f,boolean half){int d=java.util.Arrays.binarySearch(LGA${i},p);if(d>=0){`,
+                `if(f==0)return LGW${i}[d];if(f==4)return LGH${i}[d];if(f==12&&!half)return LGT${i}[d];}`,
+                "return half?g.ldrh(p+f):g.rw(p+f);}");
+            out.push(`private static final int[] TA${i}={${tiles.map(r=>hex(r.start)).join(",")}};`,
+                `private static final int[] TW${i}={${tiles.map(r=>r.w).join(",")}};`,
+                `private static final int[] TH${i}={${tiles.map(r=>r.h).join(",")}};`);
+            const families=[];
+            for(const [z,t] of tiles.entries()){
+                const parts=[];
+                for(let q=0;q<t.runs.length;q+=384)parts.push(t.runs.slice(q,q+384));
+                for(const [j,part] of parts.entries())out.push(`private static int[] r${i}_${z}_${j}(){return new int[]{${part.map(hex).join(",")}};}`);
+                const fname=`grid${i}_${z}`;
+                out.push(`private static int[][] ${fname}(){return new int[][]{new int[]{${t.rows.join(",")}},${parts.map((_,j)=>`r${i}_${z}_${j}()`).join(",")}};}`);
+                families.push(fname);
+            }
+            out.push(`private static final int[][][] GR${i}={${families.map(f=>f+"()").join(",")}};`,
+                `static boolean gridRow${i}(Game g,int base){int[] r=g.R;int s=r[0],d=r[1],w=r[2];`,
+                "if(s!=r[7]||d!=r[4]||w!=r[8]||w<1||r[9]!=2*w+30||d<base||d>base+0xa000-2*w||(d&1)!=0)return false;",
+                `int i=java.util.Arrays.binarySearch(TA${i},s);if(i<0)i=-i-2;`,
+                `if(i<0||w!=TW${i}[i])return false;int a=s-TA${i}[i];if(a<0||a%(2*w)!=0||a>=2*w*TH${i}[i])return false;`,
+                `int y=a/(2*w);int[][] z=GR${i}[i];for(int j=z[0][y];j<z[0][y+1];j++){int v=z[1+j/384][j%384];for(int n=v>>>16;n>0;n--){g.wh(d,v&65535);d+=2;}}return true;}`);
         }
         const chunks=[];
         for(let k=0;k<p.records.length;k+=64)chunks.push(p.records.slice(k,k+64).flat());

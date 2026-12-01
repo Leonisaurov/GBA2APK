@@ -824,6 +824,8 @@ function buildBlockTop(addr, thumb, queue) {
       if(smallCopies?.sites.has(a))c=smallCopies.sites.get(a);
       if(thumbEnums?.sites.has(a))c=thumbEnums.sites.get(a);
       if(worldLayout?.sites.has(a))c=worldLayout.sites.get(a);
+      if(worldLayout?.copies.has(a)&&c!==null)
+        c=`if(!(${worldLayout.copies.get(a).map(v=>`(${v})`).join("||")})){ ${c} }`;
       if(scriptRecords?.sites.has(a))c=scriptRecords.sites.get(a);
       if(ramMixerTables?.sites.has(a))c=ramMixerTables.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
