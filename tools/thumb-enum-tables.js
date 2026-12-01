@@ -164,6 +164,33 @@ function prepare(rom){
         for(const [off,dst] of [[54,0],[60,1],[70,0],[76,1],[86,0],[92,1]])
             sites.set(ROM+f+off,`R[${dst}]=NativeThumbEnumTables.flagId(g,R[1],0x${base.toString(16)});`);
     }
+    // Relocated coordinates consist of three signed selector bytes
+    // with a pad, then two signed halfwords. Prove the empty template
+    // from its initializer and the separate writer's width/placement.
+    for(const p of find(rom,0xffff,0x6841,HEADER+28,rom.length-56)){
+        const f=p-28;
+        if(!ok(f,44)||![0,2,14,24,26,36].every((d,j)=>
+            (h(f+d)&0xff00)===[0x4b00,0x4800,0x4800,0x4a00,0x4800,0x4a00][j])||
+            !eq(f+4,[0x6802,0x6850,0x6891,0x6018,0x6059])||
+            !eq(f+16,[0x6841,0x6800,0x6050,0x6091])||
+            !eq(f+28,[0x6841,0x6800,0x6010,0x6051])||
+            !eq(f+38,[0x6010,0x6051,0x4770]))continue;
+        const origin=source(f),slot=source(f+2),base=source(f+26),at=base-ROM;
+        if(origin===null||(origin&3)||!(origin>=0x02000000&&origin+32<=0x02040000||
+            origin>=0x03000000&&origin+32<=0x03008000)||slot===null||(slot&3)||
+            !(slot>=0x02000000&&slot+4<=0x02040000||slot>=0x03000000&&slot+4<=0x03008000)||
+            source(f+14)!==origin+8||source(f+24)!==origin+16||source(f+36)!==origin+24||
+            (at&3)||!ok(at,8)||at<f+44&&at+8>f||w(at)!==0xffffff||w(at+4)!==0xffffffff)continue;
+        let writer=false;
+        for(let q=f+44;q<=f+92&&ok(q,30);q+=2){
+            if(eq(q,[0xb530,0x9c03,0x9d04,0x7001,0x7042,0x7083,0x0624,0x1624,0x8084,
+                0x062d,0x162d,0x80c5,0xbc30,0xbc01,0x4700])){writer=true;break;}
+        }
+        if(!writer)continue;
+        const ref="0x"+base.toString(16);
+        sites.set(ROM+p,`R[1]=R[0]==${ref}?0xffffffff:g.rw(R[0]+4);`);
+        sites.set(ROM+p+2,`R[0]=R[0]==${ref}?0x00ffffff:g.rw(R[0]);`);
+    }
     return {sites,tables,memberships,flagSets};
 }
 

@@ -142,3 +142,22 @@ for(const [f,base,count,setter] of [[0x272,0x5c8,4,0x420],[0x320,0x6a4,7,0x512]]
     }
 }
 console.log("PASS counted flag-vector rows with excluded non-flag tails");
+for(const [f,base,arena,slot] of [[0x210,0x5e4,0x02002700,0x03006120],[0x286,0x668,0x03002200,0x02006820]]){
+    const rom=Buffer.alloc(0x900),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v,p),
+        seq=(p,v)=>v.forEach((o,i)=>h(p+2*i,o)),pool=(f+47)&~3,writer=f+72;
+    seq(f,[0,0,0x6802,0x6850,0x6891,0x6018,0x6059,0,0x6841,0x6800,0x6050,0x6091,0,0,
+        0x6841,0x6800,0x6010,0x6051,0,0x6010,0x6051,0x4770]);
+    for(const [i,[at,r,x]] of [[0,3,arena],[2,0,slot],[14,0,arena+8],[24,2,arena+16],
+        [26,0,ROM+base],[36,2,arena+24]].entries()){
+        const q=pool+4*i;h(f+at,0x4800|r<<8|(q-((f+at+4)&~3))/4);w(q,x);
+    }
+    seq(writer,[0xb530,0x9c03,0x9d04,0x7001,0x7042,0x7083,0x0624,0x1624,0x8084,
+        0x062d,0x162d,0x80c5,0xbc30,0xbc01,0x4700]);
+    w(base,0xffffff);w(base+4,0xffffffff);
+    assert.deepEqual([...prepare(rom).sites.keys()],[ROM+f+28,ROM+f+30]);
+    for(const m of [x=>x.writeUInt32LE(arena+32,pool+20),x=>x.writeUInt32LE(0xffffffff,base),
+        x=>x.writeUInt16LE(0x80c4,writer+22),x=>x.writeUInt32LE(0x04000000,pool)]){
+        const bad=Buffer.from(rom);m(bad);assert.equal(prepare(bad).sites.size,0);
+    }
+}
+console.log("PASS shared null coordinate template and exact record field widths");
