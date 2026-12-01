@@ -554,3 +554,36 @@ for(const [id,read,publish] of [[0,0x240,0x360],[1,0x2a2,0x40c]]){
     }
 }
 console.log("PASS direct callback publications and guarded scheduler reads at relocated slots");
+for(const [id,start,next,base,rows] of [[0,0x310,0x470,0xa00,3],[1,0x376,0x4b2,0xab0,5]]){
+    const b=Buffer.alloc(0xd00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const call=(p,q)=>{const x=q-p-4;seq(p,[0xf000|x>>12&2047,0xf800|x>>1&2047]);};
+    const lit=(p,r,q,k)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,k);};
+    const a=(start+84)&~3,n=(next+104)&~3,thunk=0x650,swi=0x660,p=0x6e0+id*0x50,pool=(p+40)&~3,
+        state=0x02003200+id*128,nextData=base+rows*16,palette=0x02003a00+id*64;
+    seq(start,[0xb510,0x0600,0x0e04,0,0x21d9,0x00c9,0x1850,0x7800,0x2800,0xd011,0,0x23da,0x00db,
+        0x18d0,0x7800,0x0100,0x3108,0x1840,0x6800]);
+    lit(start+6,2,a,state);lit(start+20,1,a+4,BASE+base);call(start+38,thunk);
+    seq(start+44,[0x00a0,0x1900,0x00c0,0x1840,0,0x6001,0xbc10,0xbc01,0x4700]);
+    lit(start+52,1,a+8,BASE+next+1);
+    seq(next,[0xb5f0,0x4647,0xb480,0,0x20da,0x00c0,0x182e]);lit(next+6,5,n,state);
+    seq(next+16,[0x186f,0x7830,0x783a,0x4290,0xd02c]);lit(next+26,0,n+4,BASE+base);
+    seq(next+28,[0x4680,0x7830,0x0100,0x4641,0x310c,0x1840,0x6800]);call(next+42,thunk);
+    seq(next+46,[0x0600,0x0e04,0x2c00,0xd126,0x7838,0x0100,0x4440,0x6800]);call(next+62,thunk);
+    h(thunk,0x4700);seq(swi,[0xdf0b,0x4770]);
+    lit(p,0,pool,BASE+nextData);lit(p+2,5,pool+4,palette);seq(p+4,[0x1c29,0x2210]);call(p+8,swi);
+    seq(p+12,[0x1964,0x2000,0x7020]);lit(p+18,0,pool+8,palette+32);
+    seq(p+20,[0x6005,0xbc30,0xbc01,0x4700]);
+    const roots=Array.from({length:rows*4},(_,i)=>BASE+0x820+8*(i%5)+1);
+    roots.forEach((v,i)=>w(base+4*i,v));
+    for(let i=0;i<5;i++)seq(0x820+8*i,[0xb500,0x2000|i,0xbd00]);
+    for(let i=0;i<16;i++)h(nextData+2*i,i*47+13);
+    assert.deepEqual(api.effectCallbacks(b).banks.get(BASE+base),roots);
+    assert.equal(api.effectCallbacks(b).sites.size,3);
+    for(const edit of [x=>x.writeUInt16LE(0x4708,thunk),x=>x.writeUInt32LE(state+4,n),
+        x=>x.writeUInt32LE(BASE+nextData+4,pool),x=>x.writeUInt32LE(roots[1]-1,base+4),
+        x=>x.writeUInt16LE(0x0080,next+32)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(api.effectCallbacks(bad).banks.size,0);
+    }
+}
+console.log("PASS all handlers of independently bounded transition catalogs");

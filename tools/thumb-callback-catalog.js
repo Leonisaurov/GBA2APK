@@ -512,7 +512,71 @@ function publishedActorCatalog(rom){
     return {sites,columns,propertyReads};
 }
 
-function emit(dir,plans,objectTables,actorColumns){
+// A transition scheduler consumes four handlers per mode. Establish
+// the stride from both stages and the end from a separately published,
+// immediately adjacent palette input.
+function effectCallbacks(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const a=((p+4)&~3)+4*(h(p)&255);return ok(a,4)?w(a):null;
+    };
+    const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const banks=new Map(),sites=new Map(),targets=new Set(),palettes=new Set(),setup=new Map();
+    for(const p of find(rom,0xffff,0x2210,HEADER+6,rom.length-20)){
+        const from=lit(p-6,0),to=lit(p-4,5),slot=lit(p+12,0);
+        if(!eq(p-2,[0x1c29])||!eq(jump(p+2),[0xdf0b,0x4770])||
+            !eq(p+6,[0x1964,0x2000,0x7020])||!eq(p+14,[0x6005,0xbc30,0xbc01,0x4700])||
+            to===null||slot!==to+32||to<0x02000000||slot>=0x02040000||from===null||!ok(from-BASE,32))continue;
+        if(Array.from({length:16},(_,j)=>h(from-BASE+2*j)).some(u=>u>=0x8000))continue;
+        palettes.add(from);
+    }
+    if(!palettes.size)return {banks,sites,targets};
+    for(const p of find(rom,0xffff,0x6800,HEADER+36,rom.length-20)){
+        const a=p-36;
+        if(!eq(a,[0xb510,0x0600,0x0e04])||!eq(a+8,[0x21d9,0x00c9,0x1850,0x7800,0x2800,0xd011])||
+            !eq(a+22,[0x23da,0x00db,0x18d0,0x7800,0x0100,0x3108,0x1840,0x6800])||
+            !eq(jump(p+2),[0x4700])||!eq(p+8,[0x00a0,0x1900,0x00c0,0x1840])||
+            !eq(p+18,[0x6001,0xbc10,0xbc01,0x4700]))continue;
+        const base=lit(a+20,1),state=lit(a+6,2);
+        if(base!==null&&state!==null&&state>=0x02000000&&state<=0x0203f900)
+            setup.set(base,{p,state,next:lit(p+16,1)});
+    }
+    for(const [base,first] of setup){
+        const end=[...palettes].filter(x=>x>base&&x<=base+32*16&&(x-base)%16===0);
+        if(end.length!==1||end[0]-base<2*16||base&3||!ok(base-BASE,end[0]-base))continue;
+        const f=first.next-BASE-1;
+        if(!(first.next&1)||lit(f+6,5)!==first.state||lit(f+26,0)!==base||
+            !eq(f,[0xb5f0,0x4647,0xb480])||!eq(f+8,[0x20da,0x00c0,0x182e])||!eq(f+16,[0x186f,0x7830,0x783a,0x4290,0xd02c])||
+            !eq(f+28,[0x4680,0x7830,0x0100,0x4641,0x310c,0x1840,0x6800])||!eq(jump(f+42),[0x4700])||
+            !eq(f+46,[0x0600,0x0e04,0x2c00,0xd126,0x7838,0x0100,0x4440,0x6800])||!eq(jump(f+62),[0x4700]))continue;
+        const words=Array.from({length:(end[0]-base)/4},(_,i)=>w(base-BASE+4*i));
+        if(new Set(words).size<3||words.some(t=>{
+            const x=t-BASE-1;if(!(t&1)||!ok(x,4)||t>=base&&t<end[0])return true;
+            const a=h(x);
+            return !(a===0x4770||(a&0xff00)===0xb500||(a&0xf800)===0x4800||a===0x2000&&h(x+2)===0x4770)||
+                translateThumb(a,t-1,h(x+2))===null;
+        }))continue;
+        banks.set(base,words);
+        for(const p of [first.p,f+40,f+60])sites.set(BASE+p,{base,reg:0});
+        for(const t of words)targets.add(t);
+    }
+    if(banks.size)for(const p of find(rom,0xffff,0x6808,HEADER+10,rom.length-34)){
+        const baseA=lit(p-6,0),baseB=lit(p-10,0);
+        if(banks.has(baseA)&&eq(p-4,[0x0121,0x1809])&&eq(jump(p+2),[0x4700])&&
+            lit(p+6,1)===setup.get(baseA)?.state){
+            sites.set(BASE+p,{base:baseA,reg:0,address:1});continue;
+        }
+        if(!banks.has(baseB)||!eq(p-8,[0x7831,0x0109,0x3004,0x1809])||!eq(jump(p+2),[0x4700])||
+            lit(p+6,1)!==baseB+4*banks.get(baseB).length-16||lit(p+8,0)!==setup.get(baseB)?.state||
+            lit(p+10,2)===null||!eq(p+12,[0x1880,0x7800,0x0080,0x1840,0x6800])||!eq(jump(p+22),[0x4700]))continue;
+        sites.set(BASE+p,{base:baseB,reg:0,address:1});sites.set(BASE+p+20,{base:baseB,reg:0,address:0});
+    }
+    return {banks,sites,targets};
+}
+function emit(dir,plans,objectTables,actorColumns,effectBanks){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
         if(p.address!==undefined){
@@ -534,6 +598,14 @@ function emit(dir,plans,objectTables,actorColumns){
         lines.push("        }return g.rb(p);","    }");
         for(const [base,a] of actorColumns)
             lines.push(`    private static final String P${base}="${Array.from(a,x=>String.fromCharCode(65+x)).join("")}";`);
+    }
+    if(effectBanks?.size){
+        lines.push("    static int effect(Game g,int p,int base){int d=p-base;if(d>=0&&(d&3)==0)switch(base){");
+        for(const [base,a] of effectBanks)
+            lines.push(`        case ${hex(base)}:if(d<${4*a.length})return EF${base}[d>>>2];break;`);
+        lines.push("        }return g.rw(p);","    }");
+        for(const [base,a] of effectBanks)
+            lines.push(`    private static final int[] EF${base}={${a.map(hex).join(",")}};`);
     }
     if(objectTables&&objectTables.tables.size){
         lines.push("    static int objectMethod(Game g,int p){switch(p){");
@@ -994,4 +1066,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,objectMethods,emit,MAX_PLANS};

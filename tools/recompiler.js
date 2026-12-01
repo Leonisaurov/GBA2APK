@@ -244,6 +244,7 @@ const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
 const taskFlowTargets=new Set(),taskWriters=new Map(),
     taskCallbackTargets=thumbCallbacks?.discoverTaskTargets(rom,taskFlowTargets,taskWriters)??new Set();
 const publishedActorCatalog=thumbCallbacks?.publishedActorCatalog(rom);
+const effectCallbacks=thumbCallbacks?.effectCallbacks(rom);
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom,indexedTaskCatalog,indexedFade.plans):null;
@@ -772,6 +773,10 @@ function buildBlockTop(addr, thumb, queue) {
           c=`R[${plan.result??1}]=NativeThumbCallbacks.flag${i}(g,R[${plan.address}]);`;
           for(const target of new Set(plan.targets))if(target)seedTarget(target);
         }
+      }
+      if(effectCallbacks?.sites.has(a)){
+        const {base,reg,address=reg}=effectCallbacks.sites.get(a);
+        c=`R[${reg}]=NativeThumbCallbacks.effect(g,R[${address}],${base});`;
       }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
       if(spriteReset&&spriteReset.sites.has(a)){
@@ -1345,7 +1350,7 @@ if (javaDir) {
   // before a large cartridge's speculative pointer scan can spend the budget.
   const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
-    ...taskCallbackTargets,...(spriteLayoutModule?.registeredCallbacks(rom,spriteLayout.plans,
+    ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(spriteLayoutModule?.registeredCallbacks(rom,spriteLayout.plans,
       [...taskCallbackTargets,...Array.from(indexedTaskCatalog.values()).flatMap(p=>p.targets)])??[]),
     ...(thumbCallbacks?.discoverStateSlots(rom)??[]),...(windowLayout?.callbackTargets??[])]);
   const callbackEdges=[];
@@ -1664,8 +1669,8 @@ if (javaDir) {
   if(mp2k&&mp2k.sites.size)mp2kModule.emit(javaDir,mp2k.banks,rom,mp2kMixer);
   if(audioPlayers&&audioPlayers.plans.length)audioPlayersModule.emit(javaDir,audioPlayers.plans);
   if(directSound&&directSound.plans.length)directSoundModule.emit(javaDir,directSound.plans);
-  if(thumbCallbackPlans.length||objectMethods?.sites.size||publishedActorCatalog?.propertyReads.size)
-    thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods,publishedActorCatalog?.columns);
+  if(thumbCallbackPlans.length||objectMethods?.sites.size||publishedActorCatalog?.propertyReads.size||effectCallbacks?.banks.size)
+    thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods,publishedActorCatalog?.columns,effectCallbacks?.banks);
   if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);
