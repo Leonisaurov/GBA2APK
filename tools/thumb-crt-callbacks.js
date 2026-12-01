@@ -25,6 +25,39 @@ function collect(rom){
             destinations.set(start+":"+end,[start,end]);
         if(destinations.size>128)return new Map();
     }
+    // ARM startup consumers walk the initialized array with an ARMv4T
+    // MOV lr,pc / BX veneer instead of a Thumb BL veneer.
+    const armLiteral=(p,r)=>{
+        if(!fits(p,4)||((w(p)&0xff7ff000)>>>0)!==((0xe51f0000|(r<<12))>>>0))return null;
+        const q=p+8+((w(p)&0x800000)?1:-1)*(w(p)&4095);
+        return !(q&3)&&fits(q,4)?w(q):null;
+    };
+    const armCall=p=>{
+        const op=w(p);if((op>>>24)!==0xeb)return null;
+        const q=p+8+4*((op<<8)>>8);
+        return fits(q,24)?q:null;
+    };
+    const armSites=typeof rom.matchWords==="function"?rom.matchWords(0xe5b53004,0xe0,rom.length-23):[];
+    if(typeof rom.matchWords!=="function")for(let p=0xe0;p+24<=rom.length;p+=4){
+        if(w(p)!==0xe5b53004)continue;
+        if(armSites.length>=16384)return new Map();
+        armSites.push(p);
+    }
+    for(const p of armSites){
+        if(w(p)!==0xe5b53004||w(p-4)!==0xe2455004||w(p-8)!==0xe3a04000||
+            w(p-12)!==0x0a000007||w(p-16)!==0xe1b06146||w(p+4)!==0xe2844001||
+            w(p+8)!==0xe1a0e00f||w(p+12)!==0xe12fff13||w(p+16)!==0xe1560004||w(p+20)!==0x1afffff9)continue;
+        let sub=p-20;
+        if(w(sub)!==0xe0466005){
+            const q=armCall(sub),save=[0xe1a0c00d,0xe92ddff8,0xe24cb004,0xe24bd028,0xe89d6ff0,0xe12fff1e];
+            if(q===null||!save.every((op,i)=>w(q+4*i)===op)||w(sub-4)!==0xe0466005)continue;
+            sub-=4;
+        }
+        const upper=armLiteral(sub-8,6),lower=armLiteral(sub-4,5);
+        if(upper!==null&&lower!==null&&upper>lower&&!(upper&3)&&!(lower&3)&&upper-lower<=128)
+            destinations.set(lower+":"+upper,[lower,upper]);
+        if(destinations.size>128)return new Map();
+    }
     if(!destinations.size)return out;
     for(let p=0xc0;p+10<=Math.min(rom.length,0x1000);p+=2){
         const site=linked(p+6);
@@ -51,7 +84,7 @@ function collect(rom){
         const rows=out.get(key);
         if(!rows.some(r=>r.source===source&&r.dest===dest&&r.end===end&&r.link===ROM+p+11))
             rows.push({source,dest,end,link:ROM+p+11,targets});
-        if(rows.length>32)return new Map();
+        if(rows.reduce((sum,row)=>sum+row.targets.length,0)>128)return new Map();
     }
     return out;
 }
