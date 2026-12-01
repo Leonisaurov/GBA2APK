@@ -1691,7 +1691,7 @@ if (javaDir) {
     blocks.push({key,lines,ninstr:1,succs:[]});
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size));
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),pointerCopies?.plans.flatMap(p=>p.strings));
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
@@ -1780,7 +1780,8 @@ if (javaDir) {
       audio:{playerGroups:audioPlayers?.plans.length??0,musicStreamsAccepted:mp2k?.accepted??0,
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
-        fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,windowLayoutGroups:windowLayout?.plans.length??0},
+        fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,
+        typedCStringResources:new Set(pointerCopies?.plans.flatMap(p=>p.strings.map(s=>s.address))??[]).size,windowLayoutGroups:windowLayout?.plans.length??0},
       indirectCalls:{schedulerTargets:taskCallbackTargets.size,allocatedStateSites:boundedAllocatedStates?.size??0,
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,

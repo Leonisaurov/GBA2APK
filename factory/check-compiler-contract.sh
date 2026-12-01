@@ -73,6 +73,13 @@ for id in 0 1; do
   "${j}java" -cp "$d/$name" com.gba2apk.game.BoundedScalarFieldsProbe "${expected[@]}"
 done
 for id in 0 1; do
+  name="string-table-$id"
+  read -r -a expected < "$d/fixtures/$name.expected"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/StringPointerCopiesProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.StringPointerCopiesProbe "${expected[@]}"
+done
+for id in 0 1; do
   name="callbacks-$id"
   read -r -a expected < "$d/fixtures/$name.expect"
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \

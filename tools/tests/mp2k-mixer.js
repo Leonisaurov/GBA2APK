@@ -52,6 +52,7 @@ final class Program {
   static final boolean NO_CARTRIDGE=true;
   static final int ENTRY=0x08000200, ROM_LENGTH=0x3000, SAVE_KIND=0;
   static final String ROM_SHA256="";
+  static int stringResourceByte(int address){return -1;}
   static int run(Game g,int key){throw new AssertionError("this probe does not execute a cartridge");}
 }
 `);

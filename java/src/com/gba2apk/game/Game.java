@@ -823,6 +823,8 @@ public final class Game {
                 // the original image still requires a typed conversion.
                 if(Program.NO_CARTRIDGE){
                     if(off>=Program.ROM_LENGTH)return 0;
+                    int textByte=Program.stringResourceByte(0x08000000+off);
+                    if(textByte>=0)return textByte;
                     unsupported("lectura de cartucho no traducida: 0x"+Integer.toHexString(a));
                 }
                 return off<rom.length?rom[off]&255:0;

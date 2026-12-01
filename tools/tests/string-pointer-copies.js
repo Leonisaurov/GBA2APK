@@ -30,6 +30,6 @@ for(const [id,main,source,stringStart,src,dst,scratch,regs,n,stack] of [
         assert.equal(parser(bad).plans.length,0);
     }
     fs.writeFileSync(dir+"/string-table-"+id+".gba",b);
-    fs.writeFileSync(dir+"/string-table-"+id+".expected",[stack+0x03007f00,src,...pointers].join(" ")+"\n");
+    fs.writeFileSync(dir+"/string-table-"+id+".expected",[stack+0x03007f00,src,id,...pointers].join(" ")+"\n");
 }
 console.log("PASS two bounded unrolled string-reference catalogs and ten rejecting mutations");

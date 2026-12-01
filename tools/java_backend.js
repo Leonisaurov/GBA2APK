@@ -47,7 +47,7 @@ function lower(line, key) {
   return line;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[]) {
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
@@ -97,6 +97,36 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     const mid=(lo+hi)>>1, edge=groups[mid].at(-1).key;
     return `if(Integer.compareUnsigned(k,${hex(edge)})<=0){${lookup(lo,mid)}}else{${lookup(mid+1,hi)}}`;
   };
+  const catalogs=[...new Map(strings.map(s=>[s.address,s])).values()].sort((a,b)=>a.address-b.address);
+  // Chunk table construction so the portable Java compiler never has to
+  // emit a large initializer body for otherwise independent strings.
+  let typedText="  static int stringResourceByte(int address){return -1;}";
+  if(catalogs.length){
+    const chunks=[],methods=[];
+    for(let i=0;i<catalogs.length;i+=128){
+      const bit=catalogs.slice(i,i+128),id=chunks.length;
+      chunks.push(hex(bit[0].address));
+      for(const [key,type,values] of [
+        ["A","int",bit.map(s=>hex(s.address))],
+        ["L","int",bit.map(s=>s.bytes)],
+        ["T","String",bit.map(s=>JSON.stringify(s.text))]
+      ]){
+        methods.push(`  private static ${type}[] make${key}${id}(){return new ${type}[]{${values.join(",")}};}`,
+          `  private static final ${type}[] ${key}${id}=make${key}${id}();`);
+      }
+    }
+    typedText=[
+      ...methods,"  static int stringResourceByte(int address){",
+      ...chunks.map((a,i)=>`    if(address>=${a}${i+1<chunks.length?"&&address<"+chunks[i+1]:""})return stringResourceByte(address,A${i},L${i},T${i});`),
+      "    return -1;",
+      "  }",
+      "  private static int stringResourceByte(int address,int[] base,int[] bytes,String[] text){",
+      "    int i=java.util.Arrays.binarySearch(base,address);if(i<0)i=-2-i;",
+      "    if(i<0||address-base[i]>=bytes[i])return -1;",
+      "    int k=address-base[i];return k<text[i].length()?text[i].charAt(k):0;",
+      "  }"
+    ].join("\n");
+  }
   fs.writeFileSync(path.join(dir,"Program.java"), `package ${qualified};
 public final class Program {
   public static final int ENTRY=${hex(entry)};
@@ -105,6 +135,7 @@ public final class Program {
   static final int ROM_LENGTH=${rom.length};
   public static final boolean NO_CARTRIDGE=${!!noCartridge};
   static final int SAVE_KIND=${storage};
+${typedText}
   static int run(Game g,int k) {${stackFlashLoops?"int spent=NativeStackFlashLoops.run(g,k);if(spent>0)return spent;":""}${groups.length ? lookup(0,groups.length-1) : "return 0;"}}
 }\n`);
   console.error(`[java] ${blocks.length} bloques y ${groups.length} clases de código específico para la ROM`);

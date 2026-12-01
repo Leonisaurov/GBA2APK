@@ -127,17 +127,21 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
         const words=[],strings=[],distinct=new Set();
         for(let i=0;i<count;i++){
             const addr=w(source+4*i),at=addr-ROM;
-            let len=0,letters=0;
+            let len=0,letters=0,text="";
             while(len<80&&fit(at+len,1)){
                 const ch=rom.readUInt8(at+len);
                 if(ch<32||ch>126)break;
                 if(ch>=65&&ch<=90||ch>=97&&ch<=122)letters++;
-                len++;
+                text+=String.fromCharCode(ch);len++;
             }
             if(len<3||letters<2||len===80||!fit(at,len+1)||rom.readUInt8(at+len)!==0||
                 rangesOverlap(at,len+1,source,bytes)||rangesOverlap(at,len+1,p-4,q-p+4)||
                 rangesOverlap(at,len+1,sourcePool,4))break;
-            words.push(addr);strings.push({address:addr,bytes:len+1});distinct.add(addr);
+            let readable=len+1;
+            while((at+readable)%4!==0&&fit(at+readable,1)&&rom.readUInt8(at+readable)===0&&
+                !rangesOverlap(at+readable,1,source,bytes)&&!rangesOverlap(at+readable,1,p-4,q-p+4)&&
+                !rangesOverlap(at+readable,1,sourcePool,4))readable++;
+            words.push(addr);strings.push({address:addr,bytes:readable,text});distinct.add(addr);
         }
         if(words.length!==count||distinct.size<4)continue;
         const emit=(at,index,write,newSource="")=>{
