@@ -49,6 +49,7 @@
         "crt-forwarder",
         "thumb-crt-callbacks",
         "world-layout",
+        "script-records",
         "resource-contract"
       ],
       "open": [
@@ -246,6 +247,10 @@
     },
     "world-layout": {
       "node": "tools/tests/world-layout.js",
+      "quick": true
+    },
+    "script-records": {
+      "node": "tools/tests/script-records.js",
       "quick": true
     },
     "resource-contract": {

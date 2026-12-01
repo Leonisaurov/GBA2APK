@@ -77,6 +77,8 @@ const localArmDispatchArg=process.argv.includes("--local-arm-dispatch");
 if(localArmDispatchArg&&!noCartridge)throw new Error("--local-arm-dispatch requiere modo sin cartucho");
 const localArmModule=localArmDispatchArg?require("./local-arm-dispatch"):null;
 const localArmPlans=localArmModule?localArmModule.find(rom):[],localArmLoads=new Map();
+const scriptRecordsModule=noCartridge&&javaDir?require("./script-records"):null;
+const scriptRecords=scriptRecordsModule?.prepare(rom);
 const worldLayoutModule=noCartridge&&javaDir?require("./world-layout"):null;
 const worldLayout=worldLayoutModule?.prepare(rom);
 const thumbEnumModule=noCartridge&&javaDir?require("./thumb-enum-tables"):null;
@@ -822,6 +824,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(smallCopies?.sites.has(a))c=smallCopies.sites.get(a);
       if(thumbEnums?.sites.has(a))c=thumbEnums.sites.get(a);
       if(worldLayout?.sites.has(a))c=worldLayout.sites.get(a);
+      if(scriptRecords?.sites.has(a))c=scriptRecords.sites.get(a);
       if(ramMixerTables?.sites.has(a))c=ramMixerTables.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
         c=menuText.sites.get(a);
@@ -1310,7 +1313,7 @@ if (javaDir) {
   for (const s of forced) { const sub=targetOf(s);if(sub)top.push(sub); }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(spriteLayoutModule?.registeredCallbacks(rom,spriteLayout.plans,
       [...taskCallbackTargets,...Array.from(indexedTaskCatalog.values()).flatMap(p=>p.targets)])??[]),
@@ -1599,6 +1602,7 @@ if (javaDir) {
   if(monoGlyphPlans.length||monoPacked.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans,monoPacked);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
   if(worldLayout?.plans.length)worldLayoutModule.emit(javaDir,worldLayout.plans);
+  if(scriptRecords?.plans.length)scriptRecordsModule.emit(javaDir,scriptRecords.plans);
   if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size))thumbEnumModule.emit(javaDir,thumbEnums.memberships,thumbEnums.flagSets);
   if(localThumbPlans.length||localThumbHelpers.length)localThumbModule.emit(javaDir,localThumbPlans,localThumbHelpers);
   if(biosVisualPlans.length||smallCopies?.plans.length)biosVisualModule.emit(javaDir,biosVisualPlans,biosVisualVeneers,smallCopies?.plans);
@@ -1674,6 +1678,8 @@ if (javaDir) {
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,
         typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0,
         typedThumbEnumTables:thumbEnums?.tables.size??0,typedMembershipTables:thumbEnums?.memberships.size??0,typedRamMixerTables:ramMixerTables?.tables.size??0},
+      scriptRecords:{streams:scriptRecords?.plans.reduce((n,p)=>n+p.streams.size,0)??0,
+        commands:scriptRecords?.plans.reduce((n,p)=>n+[...p.streams.values()].reduce((k,v)=>k+v.length,0),0)??0},
       worldLayout:{groupTables:worldLayout?.plans.length??0,
         headers:worldLayout?.plans.reduce((n,p)=>n+p.records.length,0)??0,
         sizedLayouts:worldLayout?.plans.reduce((n,p)=>n+p.layouts.size,0)??0}
