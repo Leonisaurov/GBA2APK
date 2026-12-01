@@ -185,3 +185,10 @@ terminación dentro del intervalo. Las pruebas distinguen 16/32 bits y
 rechazan repetición, espejos, HBlank, fuentes opacas y transferencias
 demasiado largas. El IRQ verifica el orden del modelo, no su ciclo
 exacto en consola; no se declara resuelto BGX ni se cambia la ruta normal.
+
+Un modelo independiente separa las escrituras de los registros afines
+del origen capturado al principio de cada línea. Con transferencias por
+etapas reproduce la imagen de referencia BGX; si aplica toda la ráfaga
+antes de capturar, conserva las 318 diferencias. Esto orienta la futura
+integración de HBlank, pero **no** es aún la salida de `Game` y no
+demuestra cómo el hardware resuelve un empate de ciclo.

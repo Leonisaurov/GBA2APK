@@ -174,6 +174,7 @@
         "timer-registers",
         "timed-dma",
         "timed-dma-core",
+        "affine-line-latch",
         "cpu-checkpoint-core",
         "generated-cpu-checkpoints",
         "bios-reset",
@@ -528,6 +529,10 @@
     },
     "cpu-checkpoint-core": {
       "bash": "java/check-cpu-checkpoint-core.sh",
+      "quick": true
+    },
+    "affine-line-latch": {
+      "bash": "java/check-affine-line-latch.sh",
       "quick": true
     },
     "timed-dma-core": {
