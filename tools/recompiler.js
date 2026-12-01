@@ -808,6 +808,10 @@ function buildBlockTop(addr, thumb, queue) {
       if(indexedSprites?.sites.has(a))c=indexedSprites.sites.get(a);
       if(actorSprites?.sites.has(a))c=actorSprites.sites.get(a);
       if(actorSprites?.images?.sites.has(a))c=actorSprites.images.sites.get(a);
+      if(actorSprites?.images?.art.size&&actorSprites.images.copies.has(a)){
+        const proof=actorSprites.images.copies.get(a);
+        c=`NativeSpriteLayout.actorUpload(g,${proof.link},${proof.base}); ${c}`;
+      }
       if(smallCopies?.sites.has(a))c=smallCopies.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
         c=menuText.sites.get(a);

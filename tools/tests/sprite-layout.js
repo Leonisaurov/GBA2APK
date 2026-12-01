@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x4200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x4a00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -309,6 +309,28 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.match(images.sites.get(ROM+builder+0xa2),/actorImage/);
     const badImage=Buffer.from(b);badImage.writeUInt16LE(160,art+36);
     assert.equal(api.prepareActorImages(badImage,avatars.records,actorAnims,api.prepare(badImage).plans).entries.size,1);
+    const addFrame=0x4310+id*0x44,drawFrame=0x44a0+id*0x64,cartCopy=0x4670,
+        queueRam=0x02018544+id*0x600,addPool=(addFrame+92)&~3,drawPool=(drawFrame+88)&~3;
+    seq(addFrame,[0xb570,0x1c15,0x0400,0x0c02,0x0409,0x0c0e,0,0x7820,0x283f,0xd81d,0,
+        0x1c01,0x0048,0x1840,0x0080,0x18c0,0x00d2,0x1952,0x6811,0x6001,0x7820,0x0041,0x1809,
+        0x0089,0x1d18,0x1809,0x0170,0,0x1940,0x6008,0x7821,0x0048,0x1840,0x0080,0x18c0,
+        0x8891,0x8101,0x7820,0x3001,0x7020,0xbc70,0xbc01,0x4700]);
+    lit(addFrame+12,4,addPool,queueRam-3);lit(addFrame+20,3,addPool+4,queueRam);lit(addFrame+54,5,addPool+8,0x06010000);
+    seq(drawFrame,[0xb5f0,0,0x7800,0x2800,0xd01e,0x2400,0,0x7808,0x2800,0xd016,0,0x1d37,
+        0x1c0d,0x0061,0x1909,0x0089,0x198a,0x6810,0x19c9,0x6809,0x8912,0x0852,0,0,
+        0x7829,0x3901,0x7029,0x1c60,0x0600,0x0e04,0x0609,0x2900,0xd1eb]);
+    lit(drawFrame+2,0,drawPool,queueRam-4);lit(drawFrame+12,1,drawPool+4,queueRam-3);lit(drawFrame+20,6,drawPool+8,queueRam);
+    bl(drawFrame+44,cartCopy);seq(cartCopy,[0xdf0b,0x4770]);b[art+0x100]=0x7b;
+    const frameQueue=rom=>api.prepareActorImages(rom,avatars.records,actorAnims,api.prepare(rom).plans);
+    const upload=frameQueue(b);
+    assert.deepEqual(upload.copies.get(ROM+drawFrame+44),{link:ROM+drawFrame+49,base:queueRam});
+    assert.match(upload.sites.get(ROM+addFrame+36),/actorImage.*false/);
+    assert.equal(upload.art.get((ROM+art+0x100)+":32").tiles[0].slice(0,2),"b7");
+    avatars.images=upload;
+    for(const edit of [x=>x.writeUInt16LE(0x8910,drawFrame+40),x=>x.writeUInt32LE(queueRam+12,addPool+4),
+        x=>x.writeUInt16LE(0xdf0c,cartCopy),x=>x.writeUInt16LE(0x6088,addFrame+58)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(frameQueue(bad).art.size,0);
+    }
     const targetDir=require("node:path").join(dir,`actor-template-${id}`);
     fs.mkdirSync(targetDir,{recursive:true});api.emit(targetDir,api.prepare(b).plans,null,[],new Map(),avatars);
     const java=fs.readFileSync(require("node:path").join(targetDir,"NativeSpriteLayout.java"),"utf8");
