@@ -62,7 +62,7 @@
       ],
       "open": [
         "arbitrary generated or self-modifying code, indirect destinations without proof, and unclassified data sharing a copied bank",
-        "other DMA modes, copies with unknown source, and executable bytes synthesized by the running game are out of scope for these proofs"
+        "other DMA modes, copies with unknown source, or different executable images sharing the same addresses are not proved"
       ]
     },
     {

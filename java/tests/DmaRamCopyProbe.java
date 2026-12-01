@@ -47,6 +47,11 @@ public final class DmaRamCopyProbe {
         if(after!=null)Headless.checkpoint(g,after,true);
         int mirror=(dest>>>24)==2?0x40000:0x8000;
         g.wh(dest+mirror,0);closed(g,dest,size);
+        if(a.length==5&&a[4].equals("reinstall")){
+            g.R[7]=0;g.keys(2);g.stepFrame(700000);g.requireStartupCode(dest,size);
+            if(g.R[7]!=marker)throw new AssertionError("a different copy site did not reinstall identical code");
+            System.out.println("PASS the same bank is reinstalled from a distinct CpuSet site after DMA and invalidation");
+        }
         System.out.println("PASS detached DMA3 after input installs and executes a known RAM bank; mirror writes invalidate it");
     }
 }

@@ -1323,7 +1323,10 @@ if (javaDir) {
     if(missingCrtKey||crtForwarders.some(f=>!keys.has(f.destination)))
       throw new Error("Faltan bloques comprobados del puente CRT en la compilación");
   }
-  const installedBanks=cpuSetPlans.concat(dmaArm?dmaArm.plans:[],thumbLoopBank?thumbLoopBank.plans:[],armStartupBanks,crtBanks);
+  // Multiple proven instructions may install the exact same image. Its
+  // generated instructions are shared; each independently guarded copy stays.
+  const uniqueStartupBanks=[...new Map(armStartupBanks.map(p=>[p.bankKey,p])).values()];
+  const installedBanks=cpuSetPlans.concat(dmaArm?dmaArm.plans:[],thumbLoopBank?thumbLoopBank.plans:[],uniqueStartupBanks,crtBanks);
   const mp2kMixer=mp2k?mp2kModule.mixer(rom,cpuSetPlans,mp2k.banks):null;
   for(const bank of installedBanks)for(const ins of bank.instructions){
     const address=bank.dest+ins.offset,key=address|Number(ins.thumb),off=bank.source-ROM_BASE+ins.offset;

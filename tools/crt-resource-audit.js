@@ -384,10 +384,22 @@ function proveExecutableBank(rom,bank){
     }
     return {...bank,spans,literals,values,instructions:code.instructions,externalTargets:code.externalTargets};
 }
+function executableBankKey(bank){return `${bank.source}:${bank.dest}:${bank.bytes}`;}
 function proveArmStartupBanks(rom,initializers){
-    const candidates=discoverArmStartupBanks(rom,initializers);
-    return candidates.filter(bank=>!candidates.some(other=>other!==bank&&overlaps(other.dest,other.bytes,bank.dest,bank.bytes)))
-        .map(bank=>proveExecutableBank(rom,bank)).filter(Boolean);
+    const candidates=discoverArmStartupBanks(rom,initializers),groups=new Map(),result=[];
+    for(const bank of candidates){
+        const key=executableBankKey(bank),group=groups.get(key);
+        if(group)group.push(bank);else groups.set(key,[bank]);
+    }
+    for(const [key,group] of groups){
+        const bank=group[0];
+        if([...groups].some(([otherKey,[other]])=>otherKey!==key&&overlaps(other.dest,other.bytes,bank.dest,bank.bytes)))
+            continue; // A single address cannot dispatch two different proven code images.
+        const code=proveExecutableBank(rom,bank);
+        if(!code)continue;
+        for(const install of group)result.push({...code,...install,bankKey:key});
+    }
+    return result;
 }
 
 function emitJava(dir,plans,initializers=[],armBanks=[]){
