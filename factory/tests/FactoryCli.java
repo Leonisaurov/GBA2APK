@@ -4,6 +4,8 @@ import java.security.*;
 import java.security.cert.X509Certificate;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.nio.file.Path;
+import java.util.stream.Stream;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -37,18 +39,64 @@ public final class FactoryCli {
         KeyStore ks=KeyStore.getInstance("PKCS12");
         try(InputStream stream=new FileInputStream(a[2])){ks.load(stream,password);}
         String alias=ks.aliases().nextElement();
-        System.out.println(Factory.convert(new FileInputStream(a[0]),new FileInputStream(a[1]),
-          a.length>4?Files.readAllBytes(new File(a[4]).toPath()):null,
-          new File(System.getProperty("java.io.tmpdir")),new File(a[3]),(PrivateKey)ks.getKey(alias,password),
-          (X509Certificate)ks.getCertificate(alias),limit,detached,System.out::println,
-          (classes,dex,resources,rom,progress)->{
-              try(java.net.URLClassLoader loader=new java.net.URLClassLoader(
-                  new java.net.URL[]{classes.toUri().toURL()},null)){
-                  Factory.testFrames(loader,rom,resources,progress);
-                  String replay=System.getenv("GBA2APK_FACTORY_REPLAY");
-                  if(replay!=null)verifyReplay(loader,rom,resources,replay);
-              }
-          }));
+        byte[] profile=a.length>4?Files.readAllBytes(new File(a[4]).toPath()):null;
+        File output=new File(a[3]);
+        PrivateKey key=(PrivateKey)ks.getKey(alias,password);
+        X509Certificate cert=(X509Certificate)ks.getCertificate(alias);
+        Factory.Progress progress=System.out::println;
+        Factory.Preflight preflight=(classes,dex,resources,rom,p)->{
+            if(detached&&rom.length!=0)throw new AssertionError("prepared build received a ROM");
+            try(java.net.URLClassLoader loader=new java.net.URLClassLoader(
+                new java.net.URL[]{classes.toUri().toURL()},null)){
+                Factory.testFrames(loader,rom,resources,p);
+                String replay=System.getenv("GBA2APK_FACTORY_REPLAY");
+                if(replay!=null)verifyReplay(loader,rom,resources,replay);
+            }
+        };
+        File work=new File(System.getProperty("java.io.tmpdir"));
+        if(!detached){
+            System.out.println(Factory.convert(new FileInputStream(a[0]),new FileInputStream(a[1]),
+                profile,work,output,key,cert,limit,false,progress,preflight));
+            return;
+        }
+        Path stage=Files.createTempDirectory(work.toPath(),"prepared-test-");
+        Path cartridge=stage.resolve("input.gba"),translator=stage.resolve("compiler.zip");
+        try{
+            Files.copy(Paths.get(a[0]),cartridge);
+            Files.copy(Paths.get(a[1]),translator);
+            Factory.PreparedGame game;
+            try(InputStream input=Files.newInputStream(cartridge)){
+                game=Factory.prepare(input,Files.newInputStream(translator),profile,stage.toFile(),limit,progress);
+            }
+            try(Factory.PreparedGame life=game){
+                Files.delete(cartridge);
+                Files.delete(translator);
+                try(Stream<Path> files=Files.walk(stage)){
+                    if(files.filter(Files::isRegularFile).anyMatch(x->!x.getFileName().toString().matches(
+                        "[A-Za-z0-9]+\\.java|android\\.jar|ChildManifest\\.xml|pcm-[0-9a-f]{8}-[01]\\.wav")))
+                        throw new AssertionError("translation handoff retained a non-build input");
+                }
+                rejectBuild(()->Factory.buildPrepared(life,output,key,cert,progress,null),"prueba de arranque");
+                System.out.println(Factory.buildPrepared(life,output,key,cert,progress,(classes,dex,resources,rom,p)->{
+                    rejectBuild(()->Factory.buildPrepared(life,output,key,cert,progress,preflight),"compilando");
+                    rejectBuild(()->{life.close();return ""; },"compilando");
+                    preflight.verify(classes,dex,resources,rom,p);
+                }));
+                System.out.println("PASS APK construido después de retirar ROM y paquete traductor");
+            }
+            rejectBuild(()->Factory.buildPrepared(game,output,key,cert,progress,preflight),"cerrada");
+            System.out.println("PASS no se permite omitir preflight, reentrar, cerrar en uso ni construir después del cierre");
+        }finally{
+            Files.deleteIfExists(cartridge);
+            Files.deleteIfExists(translator);
+            Files.deleteIfExists(stage);
+        }
+    }
+    interface Build { String run()throws Exception; }
+    private static void rejectBuild(Build build,String expect)throws Exception{
+        try{build.run();}
+        catch(IOException e){if(e.getMessage().contains(expect))return;throw e;}
+        throw new AssertionError("buildPrepared debió rechazar: "+expect);
     }
     // Runs the exact ECJ-compiled game classes about to be packaged as DEX.
     // The replay stays outside the compiler assets and Android app.

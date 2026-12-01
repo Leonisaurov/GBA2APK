@@ -184,8 +184,8 @@ public final class Factory {
     private static void files(Path p,String suffix,List<Path> out)throws IOException{
         try(DirectoryStream<Path> all=Files.newDirectoryStream(p)){
             for(Path x:all){
-                if(Files.isDirectory(x))files(x,suffix,out);
-                else if(x.getFileName().toString().endsWith(suffix))out.add(x);
+                if(Files.isDirectory(x,LinkOption.NOFOLLOW_LINKS))files(x,suffix,out);
+                else if(Files.isRegularFile(x,LinkOption.NOFOLLOW_LINKS)&&x.getFileName().toString().endsWith(suffix))out.add(x);
             }
         }
     }
@@ -205,73 +205,165 @@ public final class Factory {
         ZipEntry entry=new ZipEntry(name);entry.setTime(0);zip.putNextEntry(entry);zip.write(data);zip.closeEntry();
     }
     private static void safeDelete(Path p)throws IOException{
-        if(Files.isDirectory(p))try(DirectoryStream<Path> entries=Files.newDirectoryStream(p)){for(Path x:entries)safeDelete(x);}
+        if(Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS))try(DirectoryStream<Path> entries=Files.newDirectoryStream(p)){for(Path x:entries)safeDelete(x);}
         Files.deleteIfExists(p);
     }
-    public static String convert(InputStream romIn,InputStream compilerAssets,byte[] profile,File workRoot,
-            File signed,PrivateKey key,X509Certificate cert,int budget,boolean detached,Progress p,Preflight validator)throws Exception{
+    /**
+     * Output of ahead-of-time translation in a private, temporary workspace.
+     * The handoff owns only generated sources/resources and Android build inputs.
+     */
+    public static final class PreparedGame implements AutoCloseable {
+        private final Path temp,android,generated;
+        private final String pkg;
+        private boolean closed,building;
+        private PreparedGame(Path temp,Path android,Path generated,String pkg){
+            this.temp=temp;this.android=android;this.generated=generated;this.pkg=pkg;
+        }
+        @Override public synchronized void close()throws IOException{
+            if(building)throw new IOException("La traducción preparada se está compilando");
+            closed=true;
+            safeDelete(temp);
+        }
+    }
+
+    private static byte[] readRom(InputStream romIn,int budget)throws IOException{
         if(budget<100||budget>100000)throw new IllegalArgumentException("Límite de bloques: 100–100000");
         byte[] rom=bytes(romIn,MAX_ROM);
         if(rom.length<192||(rom[3]&15)!=10||(rom[3]&0xe0)!=0xe0)
             throw new IOException("Se esperaba una ROM GBA con entrada ARM");
-        String digest=sha256(rom), pkg="com.gba2apk.install.g"+digest.substring(0,16);
-        Path temp=Files.createTempDirectory(workRoot.toPath(),"gba-build-");
+        return rom;
+    }
+
+    public static PreparedGame prepare(InputStream romIn,InputStream compilerAssets,byte[] profile,
+            File workRoot,int budget,Progress p)throws IOException{
+        PreparedGame prepared=null;
+        try(InputStream assets=compilerAssets;InputStream input=romIn){
+            prepared=translate(readRom(borrowed(input),budget),borrowed(assets),profile,workRoot,budget,true,p);
+        }catch(IOException|RuntimeException|Error failure){
+            if(prepared!=null)try{prepared.close();}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+            throw failure;
+        }
+        return prepared;
+    }
+
+    // The orchestration owns the streams even if validation fails before extraction.
+    private static InputStream borrowed(InputStream stream){
+        return new FilterInputStream(stream){@Override public void close(){}};
+    }
+
+    private static PreparedGame translate(byte[] rom,InputStream compilerAssets,byte[] profile,
+            File workRoot,int budget,boolean detached,Progress p)throws IOException{
+        String digest=sha256(rom),pkg="com.gba2apk.install.g"+digest.substring(0,16);
+        Path temp=Files.createTempDirectory(workRoot.toPath(),"gba-translation-");
+        boolean handedOff=false;
         try{
-            Path in=Files.createDirectory(temp.resolve("in")),java=Files.createDirectory(temp.resolve("generated")),
-                 classes=Files.createDirectory(temp.resolve("classes")),dex=Files.createDirectory(temp.resolve("dex"));
+            Path in=Files.createDirectory(temp.resolve("translator")),
+                 generated=Files.createDirectory(temp.resolve("generated")),
+                 android=Files.createDirectory(temp.resolve("android"));
             extract(compilerAssets,in);
             CompilerFiles.configureProfile(in,profile);
             p.report(profile==null?"Traducción general, sin perfil manual.":"Usando el perfil de diagnóstico seleccionado.");
             p.report("Traduciendo ARM/Thumb a Java…");
-            emit(new Bridge(rom,in,java,digest,p,detached,profile!=null),in,budget);
-            if(!Files.isRegularFile(java.resolve("Program.java")))throw new IOException("El compilador no produjo Program.java");
-            List<Path> generated=new ArrayList<>();files(java,".java",generated);
-            List<String> args=new ArrayList<>(Arrays.asList("-proc:none","-source","1.8","-target","1.8","-encoding","UTF-8",
-                "-d",classes.toString(),"-bootclasspath",in.resolve("android.jar").toString(),"-nowarn"));
-            for(String g:GAME)args.add(in.resolve(g).toString());
-            for(Path x:generated)args.add(x.toString());
-            p.report("Compilando las clases Java…");
-            StringWriter diag=new StringWriter();PrintWriter log=new PrintWriter(diag);
-            if(!BatchCompiler.compile(args.toArray(new String[0]),log,log,null))throw new IOException("Error Java: "+diag.toString());
-            List<Path> classFiles=new ArrayList<>();files(classes,".class",classFiles);
-            p.report("Generando bytecode DEX…");
-            ExecutorService dexWorkers=Executors.newFixedThreadPool(2);
+            emit(new Bridge(rom,in,generated,digest,p,detached,profile!=null),in,budget);
+            if(!Files.isRegularFile(generated.resolve("Program.java")))throw new IOException("El traductor no produjo Program.java");
+            for(String g:GAME)Files.move(in.resolve(g),android.resolve(g));
+            for(String name:new String[]{"android.jar","ChildManifest.xml"})
+                Files.move(in.resolve(name),android.resolve(name));
+            safeDelete(in); // no translator scripts or profile survive the handoff
+            p.report("Traducción terminada. Código y recursos listos para Android.");
+            PreparedGame game=new PreparedGame(temp,android,generated,pkg);
+            handedOff=true;
+            return game;
+        }finally{if(!handedOff)safeDelete(temp);}
+    }
+
+    /** Compile and sign a prepared game. No cartridge or translation input. */
+    public static String buildPrepared(PreparedGame game,File signed,PrivateKey key,
+            X509Certificate cert,Progress p,Preflight validator)throws Exception{
+        if(validator==null)throw new IOException("La salida sin ROM requiere una prueba de arranque");
+        return build(game,signed,key,cert,p,validator,null);
+    }
+
+    public static String convert(InputStream romIn,InputStream compilerAssets,byte[] profile,File workRoot,
+            File signed,PrivateKey key,X509Certificate cert,int budget,boolean detached,Progress p,Preflight validator)throws Exception{
+        if(detached){
+            try(PreparedGame game=prepare(romIn,compilerAssets,profile,workRoot,budget,p)){
+                return buildPrepared(game,signed,key,cert,p,validator);
+            }
+        }
+        // Historical diagnostic route: intentionally not part of buildPrepared.
+        try(InputStream assets=compilerAssets;InputStream input=romIn){
+            byte[] rom=readRom(borrowed(input),budget);
+            try(PreparedGame game=translate(rom,borrowed(assets),profile,workRoot,budget,false,p)){
+                return build(game,signed,key,cert,p,validator,rom);
+            }
+        }
+    }
+
+    private static String build(PreparedGame game,File signed,PrivateKey key,X509Certificate cert,
+            Progress p,Preflight validator,byte[] diagnosticRom)throws Exception{
+        synchronized(game){
+            if(game.closed)throw new IOException("La traducción preparada ya está cerrada");
+            if(game.building)throw new IOException("La traducción preparada se está compilando");
+            game.building=true;
             try{
-                D8.run(D8Command.builder().addProgramFiles(classFiles).setDisableDesugaring(true).setMinApiLevel(26)
-                    .setOutput(dex,OutputMode.DexIndexed).build(),dexWorkers);
-            } finally{dexWorkers.shutdownNow();}
-            List<Path> ds=new ArrayList<>();files(dex,".dex",ds);Collections.sort(ds);
-            if(ds.isEmpty())throw new IOException("D8 no produjo DEX");
-            if(detached&&validator==null)throw new IOException("La salida sin ROM requiere una prueba de arranque");
-            if(validator!=null){
-                p.report("Probando el juego generado antes de firmar…");
-                validator.verify(classes,ds,java,detached?new byte[0]:rom,p);
-            }
-            Path apk=temp.resolve("unsigned.apk");
-            p.report("Empaquetando y firmando el APK…");
-            try(ZipOutputStream zip=new ZipOutputStream(Files.newOutputStream(apk))){
-                put(zip,"AndroidManifest.xml",manifest(Files.readAllBytes(in.resolve("ChildManifest.xml")),pkg));
-                if(!detached)put(zip,"assets/rom.gba",rom);
-                else {
-                    List<Path> resources=new ArrayList<>();
-                    try(DirectoryStream<Path> entries=Files.newDirectoryStream(java,"*.wav")){
-                        for(Path resource:entries)resources.add(resource);
-                    }
-                    Collections.sort(resources);
-                    for(Path resource:resources){
-                        String name=resource.getFileName().toString();
-                        if(!name.matches(PCM_NAME))throw new IOException("Salida PCM inválida");
-                        put(zip,"assets/"+name,Files.readAllBytes(resource));
-                    }
+                Path temp=Files.createTempDirectory(game.temp,"android-build-");
+                try{return assemble(game,temp,signed,key,cert,p,validator,diagnosticRom);}
+                finally{safeDelete(temp);}
+            }finally{game.building=false;}
+        }
+    }
+
+    private static String assemble(PreparedGame game,Path temp,File signed,PrivateKey key,X509Certificate cert,
+            Progress p,Preflight validator,byte[] diagnosticRom)throws Exception{
+        Path in=game.android,java=game.generated,classes=Files.createDirectory(temp.resolve("classes")),
+             dex=Files.createDirectory(temp.resolve("dex"));
+        boolean detached=diagnosticRom==null;
+        List<Path> generated=new ArrayList<>();files(java,".java",generated);Collections.sort(generated);
+        List<String> args=new ArrayList<>(Arrays.asList("-proc:none","-source","1.8","-target","1.8","-encoding","UTF-8",
+            "-d",classes.toString(),"-bootclasspath",in.resolve("android.jar").toString(),"-nowarn"));
+        for(String g:GAME)args.add(in.resolve(g).toString());
+        for(Path x:generated)args.add(x.toString());
+        p.report("Compilando las clases Java…");
+        StringWriter diag=new StringWriter();PrintWriter log=new PrintWriter(diag);
+        if(!BatchCompiler.compile(args.toArray(new String[0]),log,log,null))throw new IOException("Error Java: "+diag.toString());
+        List<Path> classFiles=new ArrayList<>();files(classes,".class",classFiles);Collections.sort(classFiles);
+        p.report("Generando bytecode DEX…");
+        ExecutorService dexWorkers=Executors.newFixedThreadPool(2);
+        try{
+            D8.run(D8Command.builder().addProgramFiles(classFiles).setDisableDesugaring(true).setMinApiLevel(26)
+                .setOutput(dex,OutputMode.DexIndexed).build(),dexWorkers);
+        } finally{dexWorkers.shutdownNow();}
+        List<Path> ds=new ArrayList<>();files(dex,".dex",ds);Collections.sort(ds);
+        if(ds.isEmpty())throw new IOException("D8 no produjo DEX");
+        if(validator!=null){
+            p.report("Probando el juego generado antes de firmar…");
+            validator.verify(classes,ds,java,detached?new byte[0]:diagnosticRom,p);
+        }
+        Path apk=temp.resolve("unsigned.apk");
+        p.report("Empaquetando y firmando el APK…");
+        try(ZipOutputStream zip=new ZipOutputStream(Files.newOutputStream(apk))){
+            put(zip,"AndroidManifest.xml",manifest(Files.readAllBytes(in.resolve("ChildManifest.xml")),game.pkg));
+            if(!detached)put(zip,"assets/rom.gba",diagnosticRom);
+            else {
+                List<Path> resources=new ArrayList<>();
+                try(DirectoryStream<Path> entries=Files.newDirectoryStream(java,"*.wav")){
+                    for(Path resource:entries)resources.add(resource);
                 }
-                for(Path d:ds)put(zip,d.getFileName().toString(),Files.readAllBytes(d));
+                Collections.sort(resources);
+                for(Path resource:resources){
+                    String name=resource.getFileName().toString();
+                    if(!name.matches(PCM_NAME))throw new IOException("Salida PCM inválida");
+                    put(zip,"assets/"+name,Files.readAllBytes(resource));
+                }
             }
-            File built=temp.resolve("signed.apk").toFile();
-            ApkSigner.SignerConfig signer=new ApkSigner.SignerConfig.Builder("GBA2APK",key,Collections.singletonList(cert)).build();
-            new ApkSigner.Builder(Collections.singletonList(signer)).setMinSdkVersion(26).setV1SigningEnabled(false)
-                .setV2SigningEnabled(true).setV3SigningEnabled(false).setInputApk(apk.toFile()).setOutputApk(built).build().sign();
-            Files.copy(built.toPath(),signed.toPath(),StandardCopyOption.REPLACE_EXISTING);
-            return pkg;
-        }finally{safeDelete(temp);}
+            for(Path d:ds)put(zip,d.getFileName().toString(),Files.readAllBytes(d));
+        }
+        File built=temp.resolve("signed.apk").toFile();
+        ApkSigner.SignerConfig signer=new ApkSigner.SignerConfig.Builder("GBA2APK",key,Collections.singletonList(cert)).build();
+        new ApkSigner.Builder(Collections.singletonList(signer)).setMinSdkVersion(26).setV1SigningEnabled(false)
+            .setV2SigningEnabled(true).setV3SigningEnabled(false).setInputApk(apk.toFile()).setOutputApk(built).build().sign();
+        Files.copy(built.toPath(),signed.toPath(),StandardCopyOption.REPLACE_EXISTING);
+        return game.pkg;
     }
 }

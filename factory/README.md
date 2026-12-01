@@ -31,8 +31,19 @@ traducidos, rutinas de BIOS sin implementar, EEPROM u otros huecos pueden
 fallar más adelante. La salida por defecto solo incluye código generado y,
 cuando corresponde, recursos convertidos. Quitar la marca incluye la ROM
 original y no prueba el resultado autónomo de GBA2APK.
-En ambos modos, el código Java generado usa una implementación en Java del
-hardware que este espera, no con una copia de su código fuente original.
+En ambos modos, las instrucciones se traducen de antemano. La salida
+autónoma no lleva un intérprete ARM/Thumb: su despacho elige métodos Java
+ya emitidos. Conservar registros y efectos del GBA en Java no equivale a
+reconstruir el código fuente original ni a recuperar la lógica del juego
+en términos de Android; las transformaciones de mayor nivel se prueban
+por separado.
+
+En modo sin ROM, `Factory.prepare` produce un conjunto temporal de
+fuentes Java, recursos ya convertidos y entradas de build de Android. Al
+terminar, cierra las entradas y retira el traductor y el perfil del área
+de trabajo. `Factory.buildPrepared` recibe solo ese resultado preparado,
+lo compila, exige la prueba de arranque y firma. El resultado intermedio
+todavía no se exporta fuera de esa sesión.
 
 ## Construir y verificar desde Linux
 
@@ -55,7 +66,8 @@ bash factory/check-detached.sh fabrica.apk
 El test extrae el mismo paquete de compilación del APK de la fábrica, genera
 y prueba las clases en la JVM, verifica la firma del APK nuevo y compara
 sus recursos con la ROM de entrada. En modo sin ROM comprueba una lista
-estricta de entradas permitidas. La batería de regresión prueba además
+estricta de entradas permitidas y borra las copias de la ROM y del
+paquete traductor antes de compilar. La batería de regresión prueba además
 entradas nuevas sin perfil, copias de inicialización y puentes entre ARM y
 Thumb sin cartucho. También comprueba que se rechace una lectura sin traducir.
 No arranca Android. En un teléfono la
