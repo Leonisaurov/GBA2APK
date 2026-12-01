@@ -331,6 +331,40 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,dma:{base,value}});
         if(result.length>64)return [];
     }
+    // Word-copy CRT helpers used by toolchains that do not invoke BIOS.
+    // The root is exported through a literal load and an exact Thumb BL/BX
+    // veneer, not inferred from arbitrary words resembling RAM addresses.
+    const start=0xc0,stop=Math.min(rom.length,0x1000),copies=[],launchers=[];
+    const linked=(p)=>{
+        const hi=h(p),lo=h(p+2);
+        if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800)return null;
+        const q=p+4+((hi<<21)>>9)+2*(lo&2047);
+        return fit(q,2)?q:null;
+    };
+    const loop=[0x1aa3,0x2003,0x181b,0x4383,0xd003,0xc901,0xc201,0x3b04,0xd1fb,0x4770];
+    for(let p=start;p+10<=stop;p+=2){
+        const target=linked(p+6);
+        if(target!==null&&fit(target,20)&&loop.every((op,i)=>h(target+2*i)===op)){
+            const source=loadThumb(p,1),dest=loadThumb(p+2,2),end=loadThumb(p+4,4);
+            if(source!==null&&dest!==null&&end!==null&&!((source|dest|end)&3)&&end>dest&&end-dest<=0x2000&&
+                fit(source-ROM,end-dest)&&!overlaps(source-ROM,end-dest,p,10)&&!overlaps(source-ROM,end-dest,target,20)&&
+                (dest>=0x02000000&&end<=0x02040000||dest>=0x03000000&&end<=0x03007ffc))
+                copies.push({source,dest,bytes:end-dest,site:ROM+target+10,link:ROM+p+11,at:p,thumb:true});
+        }
+        const veneer=linked(p+2);
+        if(veneer!==null&&h(veneer)===0x4718){
+            const address=loadThumb(p,3);
+            if(address!==null&&address>=0x02000000&&address<0x03008000)launchers.push({at:p,address,veneer});
+        }
+    }
+    for(const p of copies){
+        const entryPoints=[...new Set(launchers.filter(q=>q.at>p.at&&
+            (q.address&~1)>=p.dest&&(q.address&~1)<p.dest+p.bytes&&(q.address&3)!==2&&
+            !overlaps(p.source-ROM,p.bytes,q.at,6)&&!overlaps(p.source-ROM,p.bytes,q.veneer,2))
+            .map(q=>q.address))];
+        if(entryPoints.length&&entryPoints.length<=32)result.push({...p,entryPoints,wordLoop:true});
+        if(result.length>64)return [];
+    }
     return result;
 }
 
@@ -375,13 +409,17 @@ function proveExecutableBank(rom,bank){
     if(code.findings.length||code.unclassifiedBytes<0||!code.instructions.length)return null;
     const literals=code.literals.slice().sort((a,b)=>a-b),values=literals.map(p=>rom.readUInt32LE(bank.source-ROM+p));
     const valid=v=>v<=65535||v>=ROM&&v-ROM<rom.length||v>=0x02000000&&v<=0x02040000||
-        v>=0x03000000&&v<=0x03008000||v>=0x04000000&&v<0x04000400||v===((v&255)*0x01010101)>>>0;
+        v>=0x03000000&&v<=0x03008000||v>=0x04000000&&v<0x04000400||v===((v&255)*0x01010101)>>>0||
+        bank.wordLoop&&(v>=0x05000000&&v<0x05000400||v>=0x06000000&&v<0x06018000||
+            v>=0x07000000&&v<0x07000400||((v>>>29)===5&&(v&65535)>0&&(v&65535)<=0x4000&&!(v&0x18000000)));
     if(values.some(v=>!valid(v)))return null;
     const spans=[];
     for(const ins of code.instructions.slice().sort((a,b)=>a.offset-b.offset)){
         if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
         else spans.push(ins.offset,ins.offset+ins.width);
     }
+    if(bank.wordLoop&&(code.unclassifiedBytes!==0||literals[literals.length-1]!==bank.bytes-4||
+        spans.some(x=>x&3)))return null; // The final r0 must remain the actual last loaded word.
     return {...bank,spans,literals,values,instructions:code.instructions,externalTargets:code.externalTargets};
 }
 function executableBankKey(bank){return `${bank.source}:${bank.dest}:${bank.bytes}`;}
@@ -395,9 +433,10 @@ function proveArmStartupBanks(rom,initializers){
         const bank=group[0];
         if([...groups].some(([otherKey,[other]])=>otherKey!==key&&overlaps(other.dest,other.bytes,bank.dest,bank.bytes)))
             continue; // A single address cannot dispatch two different proven code images.
-        const code=proveExecutableBank(rom,bank);
+        const entries=[...new Set(group.flatMap(p=>p.entryPoints))];
+        const code=proveExecutableBank(rom,{...bank,entryPoints:entries,wordLoop:group.some(p=>p.wordLoop)});
         if(!code)continue;
-        for(const install of group)result.push({...code,...install,bankKey:key});
+        for(const install of group)result.push({...code,...install,wordLoop:!!install.wordLoop,bankKey:key});
     }
     return result;
 }
@@ -442,6 +481,20 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
         out.push("return true;}");
     }
     for(const [i,p] of armBanks.entries()){
+        if(p.wordLoop){
+            out.push(`private static final int[] OFF${i}={${p.literals.join(",")}}, VAL${i}={${p.values.map(hex).join(",")}};`,
+                `static boolean armBank${i}(Game g,boolean store){int[] r=g.R;`,
+                `int n=r[2]-${hex(p.dest)};`,
+                `if(r[14]!=${hex(p.link)}||n<0||n>=${p.bytes}||(n&3)!=0||r[3]!=${p.bytes}-n||`,
+                `r[4]!=${hex(p.dest+p.bytes)}||r[1]!=${hex(p.source)}+n+(store?4:0)||!g.crtCopyQuiescent())return false;`,
+                `int k=java.util.Arrays.binarySearch(OFF${i},n);`,
+                "if(store){",
+                `    if(k<0)g.writeProvenRamCodeWord(r[2]);else g.ww(r[2],VAL${i}[k]);r[2]+=4;`,
+                "}else{",
+                `    r[0]=k<0?0:VAL${i}[k];r[1]+=4;`,
+                "}return true;}");
+            continue;
+        }
         if(p.dma){
             const {base,value}=p.dma;
             out.push(`static boolean armBank${i}(Game g){return g.writeProvenDmaRamBank(g.R[${base}]+8,g.R[${value}],${hex(p.source)},${hex(p.dest)},${hex(p.control)},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});}`);

@@ -133,7 +133,14 @@ const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[])
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
 const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
 const armStartupBanks=typedCrtArg?require("./crt-resource-audit").proveArmStartupBanks(rom,initRanges):[];
-const armBankSites=new Map(armStartupBanks.map((p,i)=>[p.site,i]));
+const armBankSites=new Map(),crtWordSites=new Map();
+for(const [i,p] of armStartupBanks.entries()){
+  if(!p.wordLoop){armBankSites.set(p.site,i);continue;}
+  for(const [site,store] of [[p.site,false],[p.site+2,true]]){
+    if(!crtWordSites.has(site))crtWordSites.set(site,[]);
+    crtWordSites.get(site).push({i,store});
+  }
+}
 const typedCall=new Map(),typedRow=new Map();
 typedCrt.forEach((p,i)=>{typedCall.set(p.call,i);typedRow.set(p.call-8,i);});
 const crtForwarders=[];
@@ -754,6 +761,11 @@ function buildBlockTop(addr, thumb, queue) {
         const alternatives=thumbCrtCallbacks.guard(thumbCrtCallbackSites.get(a));
         c=alternatives.map(x=>`if(${x.condition}){ ${x.body} }else `).join("")+`{ ${c} }`;
         for(const a of alternatives)seedTarget(a.target);
+      }
+      if(crtWordSites.has(a)&&c!==null){
+        const copies=crtWordSites.get(a);
+        c=`if(!(${copies.map(({i,store})=>`NativeCrtData.armBank${i}(g,${store})`).join("||")})){ ${c} }`;
+        for(const {i} of copies)for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
       }
       if(paletteBuffer&&paletteBuffer.peekSites.has(a))c=paletteBuffer.peekSites.get(a);
       if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);

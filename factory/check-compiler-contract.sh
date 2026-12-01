@@ -49,6 +49,7 @@ node "$root/tools/tests/sprite-animations.js" "$d/fixtures"
 node "$root/tools/tests/obj-pivot-layout.js" "$d/fixtures"
 node "$root/tools/tests/q8-sine.js" "$d/fixtures"
 bash "$root/java/check-thumb-crt-callbacks.sh" --fixtures "$d/fixtures"
+bash "$root/java/check-crt-word-copy.sh" --fixtures "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"

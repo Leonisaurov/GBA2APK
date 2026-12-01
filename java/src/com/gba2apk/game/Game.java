@@ -874,6 +874,16 @@ public final class Game {
         }
         pendingIwram=-1;
     }
+    boolean crtCopyQuiescent(){return (CPSR&0x80)!=0||(io[0x208]&1)==0;}
+    void writeProvenRamCodeWord(int dest){
+        // Remove previous writes/marks through the normal RAM path. The
+        // replacement has a translated instruction but no readable opcode.
+        for(int i=0;i<4;i++)store(dest+i,0);
+        int p=(dest>>>24)==2?0x8000+(dest&0x3ffff):dest&0x7fff;
+        if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
+        if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
+        preparedIwram.set(p,p+4);missingIwram.set(p,p+4);
+    }
     void requireStartupCode(int addr,int bytes){
         boolean ext=(addr>>>24)==2;
         int p=ext?0x8000+(addr&0x3ffff):addr&0x7fff;
