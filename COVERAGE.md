@@ -32,6 +32,30 @@ Los pares de transición se leen en los dos sentidos solo cuando el
 recorrido original acota el número de filas y los dos identificadores
 de mapa de cada par existen en el catálogo comprobado.
 
+## Comprobación gráfica externa
+
+Con la ROM pública y el `expected.png` de cada caso de
+[NanoBoyAdvance hw-test (revisión fijada)](https://github.com/nba-emu/hw-test/tree/407514de4f11364ddde42ed6b7eb07e7e04e435d/ppu)
+en archivos locales, ejecutar (requiere Pillow):
+
+```sh
+python3 tools/check-external-graphics.py directorio-con-roms \
+  --bgx-reference bgx/expected.png --mosaic-reference sprite-hmosaic/expected.png
+```
+
+El arnés comprueba los archivos por hash, ejecuta exactamente doce cuadros
+sin perfil de título ni ROM en ejecución y coteja los 38 400 píxeles con
+la referencia del autor. Se puede seleccionar un solo caso pasando solo
+su referencia. El mosaico horizontal de sprites coincide en todos los
+píxeles. BGX completa los cuadros, pero difiere en 318 píxeles: tras la
+primera línea, la raya aparece en la columna 0 en vez de la 129. Es una
+regresión conocida, no una prueba aprobada de temporización. El runtime
+aplica la ráfaga DMA durante HBlank como un solo paso, mientras este caso
+depende de la posición de la ráfaga cuando comienza la siguiente línea.
+El comando devuelve un error si uno de los casos ejecutados discrepa.
+
+## Contratos adicionales de recursos
+
 Las tablas de punteros a texto copiadas a la pila se siguen por el
 flujo alcanzable cuando su dirección se conserva lejos de la copia.
 La prueba no confunde un grupo de literales saltado con instrucciones,
