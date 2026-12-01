@@ -999,3 +999,41 @@ for(const [f,bank,leaves,callee,thunk,lo,hi] of [
     }
 }
 console.log("PASS two-segment stack copies preserve source increments, register masks and every callback entry");
+for(const [f,base,firstCode,thunk,counts,order] of [
+    [0x2a0,0x7a0,0x4c8,0x5d0,[2,4,3],[2,0,1]],
+    [0x326,0x8d4,0x530,0x608,[3,5,2,6],[1,3,2,0]]
+]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p),
+        seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),pool=(f+116)&~3,times=base+4*counts.length,p=f+48;
+    const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    seq(f,[0xb530,0x1c04,0,0x2036,0x5e22,0x0050,0x1940,0x2338,0x5ee1,0x2300,0x5ec0,0x4281,0xda22,0,
+        0x0090,0x1840,0x2138,0x5e62,0x6800,0x0092,0x1812,0x8ea1,0x0609,0x0e09,0x6812,0x1c20]);
+    const d=thunk-(p+8);seq(p+4,[0xf000|d>>12&2047,0xf800|d>>1&2047]);h(thunk,0x4710);
+    seq(p+8,[0x8f20,0x3001,0x8720,0x2236,0x5ea1,0x0049,0x1949,0x0400,0x1400,0x2300,0x5ec9,0x4288,
+        0xdb06,0x2001,0xe005]);seq(f+96,[0x2000,0xbc30,0xbc02,0x4708]);
+    lit(f+4,5,pool,BASE+times);lit(f+26,1,pool+4,BASE+base);
+    const delta=0x680;
+    for(let i=0;i<3;i++){
+        const a=firstCode+24*i;seq(a,[0x0609,0x4a00,0x0d89,0x1889,0x880a,0x4770]);
+        lit(a+2,2,(a+14)&~3,BASE+delta);
+    }
+    let at=base-4*counts.reduce((a,b)=>a+b,0);
+    const rows=counts.map((n,j)=>{
+        const addr=at,values=Array.from({length:n},(_,i)=>BASE+firstCode+24*((i+j)%3)+1);
+        for(const t of values){w(at,t);at+=4;}
+        return {addr,values};
+    });
+    order.forEach((j,i)=>{w(base+4*i,BASE+rows[j].addr);h(times+2*i,counts[j]);});
+    const inspect=x=>api.timedPhaseCallbacks(x),got=inspect(b);
+    assert.deepEqual(got.banks.get(BASE+base),order.map(j=>BASE+rows[j].addr));
+    assert.deepEqual(got.half.get(BASE+times),order.map(j=>counts[j]));
+    assert.deepEqual(got.sites.get(BASE+f+76),{base:BASE+base,half:BASE+times,reg:1,address:1});
+    assert.deepEqual(got.sites.get(BASE+p),{base:BASE+base,reg:2,address:2,bankReg:0});
+    for(const {addr,values} of rows)assert.deepEqual(got.banks.get(BASE+addr),values);
+    for(const edit of [x=>x.writeUInt16LE(counts[order[0]]+1,times),x=>x.writeUInt16LE(0x4708,thunk),
+        x=>x.writeUInt16LE(0x5ec8,f+76),x=>x.writeUInt32LE(BASE+rows[0].addr+4,base),
+        x=>x.writeUInt16LE(0x0d80,firstCode+4)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(inspect(bad).banks.size,0);
+    }
+}
+console.log("PASS exact timing columns and reordered variable-length nested phase rows");

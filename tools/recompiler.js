@@ -246,13 +246,16 @@ const taskFlowTargets=new Set(),taskWriters=new Map(),
 const boundedAllocatedStates=thumbCallbacks?.boundedAllocatedStates(rom,taskWriters);
 const publishedActorCatalog=thumbCallbacks?.publishedActorCatalog(rom);
 const stackCallbackCopies=thumbCallbacks?.stackCallbackCopies(rom);
-const effectCallbacks=thumbCallbacks?.effectCallbacks(rom),nestedPhaseCallbacks=thumbCallbacks?.nestedPhaseCallbacks(rom);
-if(nestedPhaseCallbacks)for(const [outer,rows] of nestedPhaseCallbacks.nested){
+const effectCallbacks=thumbCallbacks?.effectCallbacks(rom);
+if(thumbCallbacks)for(const phase of [thumbCallbacks.nestedPhaseCallbacks(rom),thumbCallbacks.timedPhaseCallbacks(rom)])
+for(const [outer,rows] of phase.nested){
   if([outer,...rows].some(a=>effectCallbacks.banks.has(a)))continue;
-  for(const a of [outer,...rows])effectCallbacks.banks.set(a,nestedPhaseCallbacks.banks.get(a));
-  for(const [site,plan] of nestedPhaseCallbacks.sites)if(plan.base===outer&&!effectCallbacks.sites.has(site))
+  for(const a of [outer,...rows])effectCallbacks.banks.set(a,phase.banks.get(a));
+  for(const [site,plan] of phase.sites)if(plan.base===outer&&!effectCallbacks.sites.has(site)){
     effectCallbacks.sites.set(site,plan);
-  for(const a of rows)for(const target of nestedPhaseCallbacks.banks.get(a))effectCallbacks.targets.add(target);
+    if(plan.half!==undefined)(effectCallbacks.half??=new Map()).set(plan.half,phase.half.get(plan.half));
+  }
+  for(const a of rows)for(const target of phase.banks.get(a))effectCallbacks.targets.add(target);
   (effectCallbacks.nested??=new Map()).set(outer,rows);
 }
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
@@ -791,8 +794,8 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(R[${sourceReg}]==${source}){${restore}R[${sourceReg}]+=${4*rows.length};}else{ ${c} }`;
       }
       if(effectCallbacks?.sites.has(a)){
-        const {base,reg,address=reg,bankReg,byte}=effectCallbacks.sites.get(a);
-        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.${byte?"effectByte":"effect"}(g,R[${address}],${base});`:
+        const {base,reg,address=reg,bankReg,byte,half}=effectCallbacks.sites.get(a);
+        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.${half!==undefined?"effectHalf":byte?"effectByte":"effect"}(g,R[${address}],${half??base});`:
           `R[${reg}]=NativeThumbCallbacks.nested(g,R[${address}],R[${bankReg}],${base});`;
       }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
@@ -1691,7 +1694,8 @@ if (javaDir) {
   if(audioPlayers&&audioPlayers.plans.length)audioPlayersModule.emit(javaDir,audioPlayers.plans);
   if(directSound&&directSound.plans.length)directSoundModule.emit(javaDir,directSound.plans);
   if(thumbCallbackPlans.length||objectMethods?.sites.size||publishedActorCatalog?.propertyReads.size||effectCallbacks?.banks.size)
-    thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods,publishedActorCatalog?.columns,effectCallbacks?.banks,effectCallbacks?.nested,effectCallbacks?.bytes);
+    thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods,publishedActorCatalog?.columns,effectCallbacks?.banks,
+      effectCallbacks?.nested,effectCallbacks?.bytes,effectCallbacks?.half);
   if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);

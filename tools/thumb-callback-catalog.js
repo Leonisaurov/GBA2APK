@@ -1061,6 +1061,63 @@ function movementClassifiers(rom){
     return {banks,bytes,sites,targets};
 }
 
+// A companion timing column gives the exact phase count of each
+// callback row. Verify that the rows partition the preceding allocation.
+function timedPhaseCallbacks(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const literal=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
+    const call=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const banks=new Map(),sites=new Map(),nested=new Map(),half=new Map();
+    for(const p of find(rom,0xffff,0x6812,HEADER+48,rom.length-56)){
+        const f=p-48;
+        if(!eq(f,[0xb530,0x1c04])||!eq(f+6,[0x2036,0x5e22,0x0050,0x1940,0x2338,0x5ee1,0x2300,0x5ec0,0x4281,0xda22])||
+            !eq(f+28,[0x0090,0x1840,0x2138,0x5e62,0x6800,0x0092,0x1812,0x8ea1,0x0609,0x0e09,0x6812,0x1c20])||
+            !eq(call(p+4),[0x4710])||
+            !eq(p+8,[0x8f20,0x3001,0x8720,0x2236,0x5ea1,0x0049,0x1949,0x0400,0x1400,0x2300,0x5ec9,0x4288,
+                0xdb06,0x2001,0xe005])||!eq(f+96,[0x2000,0xbc30,0xbc02,0x4708]))continue;
+        const main=literal(f+26,1),clock=literal(f+4,5),a=main-BASE,t=clock-BASE,n=(t-a)/4;
+        if(main===null||clock===null||(a&3)||!Number.isInteger(n)||n<2||n>16||!ok(a,6*n)||
+            overlaps(a,6*n,f,104)||banks.has(main)||half.has(clock)||nested.size>=16)continue;
+        const refs=[],times=[],pages=new Map(),ranges=[];
+        let valid=true;
+        for(let i=0;i<n;i++){
+            const base=w(a+4*i),row=base-BASE,len=h(t+2*i);
+            if(row&3||len<2||len>64||!ok(row,4*len)||row+4*len>a||a-row>4096||
+                pages.has(base)||banks.has(base)||overlaps(row,4*len,f,104)){
+                valid=false;break;
+            }
+            const values=[];
+            for(let j=0;j<len;j++){
+                const v=w(row+4*j),q=v-BASE-1;
+                if(!(v&1)||!ok(q,10)||Math.abs(q-f)>0x10000||
+                    !eq(q,[0x0609])||(h(q+2)&0xff00)!==0x4a00||!eq(q+4,[0x0d89,0x1889,0x880a])){
+                    valid=false;break;
+                }
+                const delta=literal(q+2,2);
+                if(delta===null||(delta&3)||!ok(delta-BASE,36)){valid=false;break;}
+                values.push(v);
+            }
+            if(!valid)break;
+            times.push(len);refs.push(base);pages.set(base,values);ranges.push([row,row+4*len]);
+        }
+        ranges.sort((x,y)=>x[0]-y[0]);
+        if(!valid||ranges.at(-1)[1]!==a||ranges.some((r,i)=>i&&r[0]!==ranges[i-1][1])||
+            new Set([...pages.values()].flat()).size<2)continue;
+        banks.set(main,refs);nested.set(main,[...pages.keys()]);half.set(clock,times);
+        for(const [base,rows] of pages)banks.set(base,rows);
+        sites.set(BASE+f+20,{base:main,half:clock,reg:0,address:0});
+        sites.set(BASE+f+36,{base:main,reg:0,address:0});
+        sites.set(BASE+p,{base:main,reg:2,address:2,bankReg:0});
+        sites.set(BASE+f+76,{base:main,half:clock,reg:1,address:1});
+    }
+    return {banks,sites,nested,half};
+}
+
 function effectCallbacks(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -1137,7 +1194,7 @@ function effectCallbacks(rom){
     }
     return close();
 }
-function emit(dir,plans,objectTables,actorColumns,effectBanks,nested,effectBytes){
+function emit(dir,plans,objectTables,actorColumns,effectBanks,nested,effectBytes,effectHalf){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
         if(p.address!==undefined){
@@ -1183,6 +1240,14 @@ function emit(dir,plans,objectTables,actorColumns,effectBanks,nested,effectBytes
         lines.push("        }return g.rb(p);","    }");
         for(const [base,a] of effectBytes)
             lines.push(`    private static final int[] CB${base}={${a.join(",")}};`);
+    }
+    if(effectHalf?.size){
+        lines.push("    static int effectHalf(Game g,int p,int base){int d=p-base;if(d>=0&&(d&1)==0)switch(base){");
+        for(const [base,a] of effectHalf)
+            lines.push(`        case ${hex(base)}:if(d<${a.length*2})return HC${base}[d>>>1];break;`);
+        lines.push("        }return g.ldrsh(p);","    }");
+        for(const [base,a] of effectHalf)
+            lines.push(`    private static final int[] HC${base}={${a.join(",")}};`);
     }
     if(objectTables&&objectTables.tables.size){
         lines.push("    static int objectMethod(Game g,int p){switch(p){");
@@ -1734,4 +1799,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,timedPhaseCallbacks,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
