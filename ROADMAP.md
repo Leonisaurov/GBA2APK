@@ -33,16 +33,21 @@ app ni prueban que el guardado instantáneo de Android esté disponible.
 
 ## Enlace local entre dos juegos
 
-- [ ] Recuperar el protocolo multijugador GBA de dos participantes y verificar
-  los intercambios que inicia el propio juego; no basta con conectar dos apps.
-- [ ] Recuperar el transporte Wi-Fi local. El prototipo anterior intercambió
-  datos entre dos procesos de una computadora con TCP local, también con
-  LinkCable_basic. Eso no fue una prueba por Wi-Fi entre dos teléfonos.
-- [ ] Añadir Bluetooth como transporte alternativo para el mismo protocolo y
-  comprobar emparejamiento, pérdida de conexión, reconexión y sincronización.
-- [ ] Probar por separado cada transporte en dos teléfonos Android con una
-  ROM pública de prueba y luego verificar un intercambio real en un juego
-  compatible. Bluetooth no se ha implementado en la revisión actual.
+- [x] Probar por separado el estado de registros del modo multijugador GBA
+  de dos participantes: roles, palabra de 16 bits, recepción, inicio,
+  cancelación e IRQ. El núcleo todavía no está conectado a `Game` ni
+  supone temporización exacta del cable.
+- [ ] Recuperar Wi-Fi local. El prototipo histórico intercambió datos entre
+  procesos por TCP local y con LinkCable_basic; eso no prueba dos teléfonos.
+- [ ] Integrar Bluetooth como transporte alternativo para el mismo
+  protocolo; verificar emparejamiento y pérdidas de conexión.
+- [x] Probar el adaptador TCP de USB sobre una red IP que Android ya haya
+  establecido por cable ([alcance y límites](java/USB-LINK.md)). La JVM
+  verificó ida y vuelta y el adaptador compila con Android SDK. No crea
+  la red ni ofrece un enlace USB-C directo universal.
+- [ ] Conectar el núcleo al bus SIO, con reloj del juego y sesiones que no
+  bloqueen la CPU. Probar cada transporte entre dos teléfonos Android
+  con una ROM pública y después un intercambio iniciado por un juego.
 
 Mientras el enlace esté activo, mantener la velocidad normal y evitar cargas
 de estado, retroceso o trucos hasta tener una política de sincronización probada.

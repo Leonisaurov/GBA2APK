@@ -3,6 +3,12 @@
   "scope": "Translator contracts independent of game titles. A test passes only when its process exits successfully. Coverage of a contract is not coverage of every ROM that may use it.",
   "axes": [
     {
+      "id": "local-link",
+      "domain": "Two-console multiplayer register state and local transports, independently of the executable Android app",
+      "gates": ["link-multiplayer-core", "usb-wired-link"],
+      "open": ["Game serial MMIO, timing, session, APK UI and physical two-device validation"]
+    },
+    {
       "id": "instruction-encoding",
       "domain": "ARM7TDMI v4T instruction encodings, mode switching, conditions and branch halves",
       "gates": [
@@ -221,6 +227,14 @@
     },
     "compiler-module-closure": {
       "bash": "factory/check-module-closure.sh",
+      "quick": true
+    },
+    "link-multiplayer-core": {
+      "bash": "java/check-link-multiplayer-core.sh",
+      "quick": true
+    },
+    "usb-wired-link": {
+      "bash": "java/check-wired-link.sh",
       "quick": true
     },
     "arm-predication": {
