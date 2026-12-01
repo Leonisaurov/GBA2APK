@@ -52,6 +52,7 @@ bash "$root/java/check-thumb-crt-callbacks.sh" --fixtures "$d/fixtures"
 bash "$root/java/check-crt-word-copy.sh" --fixtures "$d/fixtures"
 node "$root/tools/tests/crt-zero.js" "$d/fixtures"
 node "$root/tools/tests/crt-partial.js" "$d/fixtures"
+node "$root/tools/tests/crt-executable-banks.js" "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"

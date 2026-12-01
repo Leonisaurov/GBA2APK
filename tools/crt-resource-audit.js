@@ -412,6 +412,35 @@ function exportedRamEntries(rom,source,dest,bytes){
         if(within(t))roots.add(t);
         if(roots.size>128)return [];
     }
+    // Explicit address-consuming call/tail-call veneers. A numeric RAM
+    // pointer by itself is not an executable root.
+    const arms=typeof rom.matchWords==="function"?rom.matchWords(0xe1a0e00f,0xc4,rom.length-7):[];
+    if(typeof rom.matchWords!=="function")for(let q=0xc4;q+8<=rom.length;q+=4){
+        if(w(q)!==0xe1a0e00f)continue;
+        if(arms.length>=65536)return [];
+        arms.push(q);
+    }
+    if(arms.length>65536)return [];
+    for(const q of arms){
+        if(!fit(q-4,12)||overlaps(o,bytes,q-4,12))continue;
+        const ins=w(q+4),reg=ins&15;
+        if(reg>12||((ins&0xfffffff0)>>>0)!==0xe12fff10)continue;
+        const p=q-4,op=w(p),pool=p+8+((op&0x800000)?1:-1)*(op&4095),value=literal(p,reg);
+        if(!overlaps(o,bytes,pool,4)&&!overlaps(p,12,pool,4)&&within(value))roots.add(value);
+        if(roots.size>128)return [];
+    }
+    const h=p=>rom.readUInt16LE(p);
+    let scanned=0;
+    for(const q of candidateOffsets(rom,0xffc7,0x4700,0xc2,rom.length-1)){
+        if(++scanned>65536)return [];
+        if(!fit(q-2,4)||overlaps(o,bytes,q-2,4))continue;
+        const reg=(h(q)>>>3)&7,op=h(q-2),pool=((q+2)&~3)+4*(op&255);
+        if((op&0xff00)!==(0x4800|(reg<<8))||!fit(pool,4)||
+            overlaps(o,bytes,pool,4)||overlaps(q-2,4,pool,4))continue;
+        const value=w(pool);
+        if(within(value))roots.add(value);
+        if(roots.size>128)return [];
+    }
     return [...roots].sort((a,b)=>a-b);
 }
 function proveExecutableBank(rom,bank){
