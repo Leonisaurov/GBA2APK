@@ -70,7 +70,8 @@ node "$root/tools/tests/paired-fifo-offsets.js" "$d/fixtures"
 node "$root/tools/tests/paired-tile-layout-tables.js" "$d/fixtures"
 node "$root/tools/tests/tile-upload-dimensions.js" "$d/fixtures"
 node "$root/tools/tests/crt-resource-audit.js" --reentrancy "$d/fixtures"
-node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
+node "$root/tools/tests/dma-arm-stm-fixture.js" "$d/fixtures"
+node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted" --discard-verified-node
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"
 "${j}java" -cp "$d/classes" com.gba2apk.factory.CompilerFilesTest "$d/staged" "$d/emitted/shim" "$d/accepted"

@@ -1,7 +1,8 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),
     vm=require("node:vm"),crypto=require("node:crypto"),{execFileSync}=require("node:child_process");
-const [bundle,fixtures,out]=process.argv.slice(2),root=path.resolve(__dirname,"../..");
+const [bundle,fixtures,out,retention]=process.argv.slice(2),root=path.resolve(__dirname,"../..");
+assert.ok(retention===undefined||retention==="--discard-verified-node");
 const compiled=new vm.Script(fs.readFileSync(path.join(bundle,"node-shim.js"),"utf8"),{filename:"node-shim.js"});
 const names=fs.readdirSync(fixtures).filter(n=>n.endsWith(".gba")).sort();
 assert.ok(names.length>0);
@@ -49,5 +50,8 @@ for(const name of names){
     const files=fs.readdirSync(nodeDir).sort();
     assert.deepEqual(fs.readdirSync(jsDir).sort(),files,stem);
     for(const f of files)assert.deepEqual(fs.readFileSync(path.join(jsDir,f)),fs.readFileSync(path.join(nodeDir,f)),stem+"/"+f);
+    // The contract runner consumes the shim build only. Keep each Node
+    // output until its parity comparison succeeds, then release that space.
+    if(retention==="--discard-verified-node")fs.rmSync(nodeDir,{recursive:true});
 }
 console.log(`PASS ${names.length} fixtures emiten el mismo Java por el shim y Node`);
