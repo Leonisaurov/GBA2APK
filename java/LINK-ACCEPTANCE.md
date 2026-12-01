@@ -76,3 +76,24 @@ memoria/TCP y, en `check-link-game.sh`, dos instancias Game con instrucciones
 ARM traducidas, registro SIO y `0xca21`/`0x7e19`. LAN y USB incluyen políticas
 simuladas; la compilación SDK no ejercita descubrimiento NSD, conectividad de
 fabricante, RFCOMM, cables, cuadros visibles de un juego ni permisos reales.
+
+### Fixture visual en host
+
+`bash java/check-link-diagnostic.sh` fabrica un cartucho ARM original de
+4 KiB, lo traduce sin cartucho, borra el archivo y arranca dos `Game` usando
+`TcpLink` y `LinkMailbox` de producción en loopback. El guest (no el arnés)
+lee KEYINPUT y MMIO, elige rol con **A** (anfitrión) o **B** (invitado),
+escribe SIOMLT_SEND, inicia sólo desde el anfitrión, verifica los cuatro
+slots, BUSY despejado e IF serie. Expone los últimos registros observados
+en EWRAM `0x02000000..0x0200000f`. El color se dibuja en el framebuffer del
+juego: azul esperar botón, amarillo esperar enlace/ronda, verde datos
+validados, rojo rol incorrecto/error/datos inválidos. El arnés verifica
+roles invertidos, selección incompatible y que no haya falso verde sin par.
+
+El primer diagnóstico es de una ronda: se reinician ambas instancias para
+repetir y amarillo puede esperar indefinidamente si no hay par. Para
+dispositivos falta ensamblar un APK diagnóstico explícito, usando el
+mismo `MainActivity`, perfil sin cartucho, controles A/B y transportes de
+producción; no agregar sockets al fixture. Antes de dar por aceptada la
+matriz física hacen falta además reinicio/segunda ronda con datos distintos,
+leyenda accesible, espera con límite y diagnóstico visible de pérdida.
