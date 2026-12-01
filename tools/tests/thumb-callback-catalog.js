@@ -662,3 +662,25 @@ for(const [f,bank,m] of [[0x29c,0x610,0x38],[0x364,0x6e0,0x78]]){
     }
 }
 console.log("PASS exact stack callback vectors for two register-list widths");
+for(const [id,f,writer,target] of [[0,0x270,0x3a0,0x600],[1,0x2a6,0x412,0x64c]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const call=(p,d)=>{const x=d-p-4;seq(p,[0xf000|x>>12&2047,0xf800|x>>1&2047]);};
+    const lit=(p,r,q,k)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,k);};
+    const pool=(f+36)&~3,p2=(writer+44)&~3,thunk=f+82,side=writer+82,
+        slot=0x03006700+id*32,viewer=6+id,cb=1+id,owner=4+id,off=id*12;
+    lit(f,viewer,pool,slot);
+    seq(f+2,[0x6800|off/4<<6|viewer<<3|cb,0x2800|cb<<8,0xd003,0x1c00|viewer<<3]);
+    call(f+10,thunk);h(thunk,0x4700|cb<<3);h(f+14,0x4770);
+    h(writer,0xb500|1<<owner);lit(writer+2,owner,p2,slot);call(writer+4,side);h(side,0x4770);
+    seq(writer+8,[0x2800,0xd001,0x2301,0x46c0]);lit(writer+16,0,p2+4,BASE+target+1);
+    seq(writer+18,[0x6000|off/4<<6|owner<<3,0xbc00|1<<owner,0xbc01,0x4700]);
+    seq(target,[0xb500,0x2000,0xbd00]);
+    const proof=x=>api.discoverSetterTargets(x);
+    assert.deepEqual([...proof(b)],[BASE+target+1]);
+    for(const edit of [x=>x.writeUInt16LE(0x4700,thunk),x=>x.writeUInt16LE(0x2000|owner<<8,writer+12),
+        x=>x.writeUInt32LE(slot+4,p2),x=>x.writeUInt16LE(0x4600,f+8)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(proof(bad).size,0);
+    }
+}
+console.log("PASS callback receivers and producers in different callee-saved registers");

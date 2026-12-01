@@ -760,6 +760,16 @@ function discoverSetterTargets(rom){
             if(base!==null&&isRam(base)&&isRam(base+disp))owners.add(base+disp);
         }
     }
+    // Some callback methods receive the address of their own RAM
+    // receiver. Prove the compare, conditional skip and call register
+    // independently of register allocation.
+    for(const p of find(rom,0xf800,0x6800,HEADER+2,rom.length-14)){
+        const op=h(p),r=op>>>3&7,t=op&7,disp=(op>>>6&31)*4,guard=h(p+4),skip=guard&255;
+        if(!t||t===r||!eq(p+2,[0x2800|t<<8])||(guard&0xff00)!==0xd000||skip<2||skip>24||
+            !eq(p+6,[0x1c00|r<<3])||!eq(bl(p+8),[0x4700|t<<3]))continue;
+        const base=lit(p-2,r);
+        if(base!==null&&isRam(base)&&isRam(base+disp))owners.add(base+disp);
+    }
     if(!owners.size)return targets;
     for(const p of find(rom,0xff00,0x4900,HEADER,rom.length-5)){
         const store=h(p+2),base=lit(p,1);
@@ -784,6 +794,38 @@ function discoverSetterTargets(rom){
         const t=target-BASE-1;
         if(!fits(t,4)||t>=p-4&&t<p+2)continue;
         if((h(t)&0xff00)===0xb500||h(t)===0x4770)targets.add(target);
+        if(targets.size>512)return new Set();
+    }
+    // The RAM receiver can survive several ordinary calls before a
+    // direct callback assignment. Only a known consumer owns the word.
+    const keeps=require("./sprite-layout").preservesArgument;
+    for(const p of find(rom,0xf800,0x6000,HEADER+6,rom.length-2)){
+        const op=h(p),r=op>>>3&7,t=op&7,disp=(op>>>6&31)*4,target=lit(p-2,t),entry=target-BASE-1;
+        if(r<4||r===t||target===null||!(target&1)||!fits(entry,4)||(h(entry)&0xff00)!==0xb500)continue;
+        for(let q=p-4;q>=Math.max(HEADER,p-80);q-=2){
+            const base=lit(q,r);if(base===null)continue;
+            if(!isRam(base)||!owners.has(base+disp))break;
+            const work=[q+2],seen=new Set();let valid=true,reaches=false;
+            for(let j=0;j<work.length&&valid;j++){
+                const a=work[j];
+                if(a===p){reaches=true;continue;}
+                if(a<=q||a>p||seen.has(a))continue;
+                seen.add(a);
+                const ins=h(a),shape=ins&0xf800;
+                if(shape===0xf000){
+                    if(!fits(bl(a),2)||a+4>p){valid=false;break;}
+                    work.push(a+4);continue;
+                }
+                if(shape===0xe000){work.push(a+4+((ins<<21)>>20));continue;}
+                if((ins&0xf000)===0xd000&&(ins&0x0f00)<0x0e00){
+                    work.push(a+4+((ins<<24)>>23),a+2);continue;
+                }
+                if((ins&0xff00)!==0xb000&&!keeps(ins,r)){valid=false;break;}
+                work.push(a+2);
+            }
+            if(valid&&reaches)targets.add(target);
+            break;
+        }
         if(targets.size>512)return new Set();
     }
     if(!setters.size)return targets;
