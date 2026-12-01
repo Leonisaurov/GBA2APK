@@ -422,7 +422,7 @@ function prepareActors(rom){
     // outside the named fields continue to use exact hardware semantics.
     if(getters.size)for(const call of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
         if(!getters.has(bl(call)))continue;
-        const start=call+4,end=start+256,flow=new Map(),work=[];
+        const start=call+4,end=start+512,flow=new Map(),work=[];
         const put=(p,m)=>{
             if(p<start||p>=end||!ok(p,2))return;
             const old=flow.get(p),merged=old===undefined?m:m.map((v,i)=>v&old[i]);
