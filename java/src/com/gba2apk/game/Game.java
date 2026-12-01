@@ -465,11 +465,8 @@ public final class Game {
                 int q=b!=0?a/b:(a>=0?-1:1);R[0]=q;R[1]=b!=0?a%b:a;R[3]=Math.abs(q);return;
             }
             case 8:R[0]=(int)Math.sqrt(Integer.toUnsignedLong(R[0]));return;
-            case 0x0a:{
-                int x=(short)R[0],y=(short)R[1];
-                R[0]=((int)(StrictMath.atan2(y,x)*32768/StrictMath.PI))&0xffff;
-                return;
-            }
+            case 9:biosArcTan(R[0]);return;
+            case 0x0a:biosArcTan2();return;
             case 0x0b:case 0x0c: {
                 boolean word=no==0x0c||(R[2]&0x04000000)!=0, fill=(R[2]&0x01000000)!=0;
                 int count=R[2]&0x1fffff;
@@ -491,6 +488,31 @@ public final class Game {
             case 0x16:case 0x17:case 0x18: unpackDelta(no);return;
             default:unsupported("BIOS SWI "+Integer.toHexString(no)+" en "+Integer.toHexString(address));
         }
+    }
+
+    private static final int[] ARC_COEFFICIENTS={0xa9,0x390,0x91c,0xfb6,0x16aa,0x2081,0x3651,0xa2f9};
+    private int biosArcTan(int slope){
+        // Q14 polynomial with signed 32-bit multiply/shift at every step.
+        // BIOS 0x0474: https://github.com/camthesaxman/gba_bios/blob/master/asm/bios.s#L443-L476
+        int a=-(slope*slope>>14),p=0;
+        for(int k:ARC_COEFFICIENTS)p=k+(p*a>>14);
+        R[1]=a;
+        R[3]=p;
+        return R[0]=slope*p>>16;
+    }
+    private void biosArcTan2(){
+        int x=R[0],y=R[1];
+        if(y==0)R[0]=x<0?0x8000:0;
+        else if(x==0)R[0]=y<0?0xc000:0x4000;
+        else{
+            int ax=Math.abs(x),ay=Math.abs(y);
+            // At the southwest diagonal the BIOS takes the y-denominator path.
+            boolean xDenominator=ax>ay||ax==ay&&(x>=0||y>=0);
+            int den=xDenominator?x:y,num=(xDenominator?y:x)<<14;
+            int a=biosArcTan(num/den);
+            R[0]=xDenominator?(x<0?0x8000:y<0?0x10000:0)+a:(y<0?0xc000:0x4000)-a;
+        }
+        R[3]=0x170; // return address loaded by the Thumb BIOS epilogue
     }
 
     private void resetVideoRegs(){
