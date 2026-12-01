@@ -50,5 +50,30 @@ for(const [id,consumer,open,table,region] of [[0,0x282,0x420,0x640,0x02000000],[
     const expected=Array.from({length:13},(_,i)=>b.readInt32LE(src+4*i));
     fs.writeFileSync(dir+"/audio-sequence-"+id+".expect",
         [initPtr,initState,token,dest,BASE+src,...expected].join(" ")+"\n");
+    const moved=Buffer.from(b),pad=id?16:6,firstSetup=call-6,shifted=call+pad;
+    // Move the complete post-initializer sequence, not its consumer or data.
+    b.copy(moved,firstSetup+pad,firstSetup,call+42);
+    for(let q=firstSetup;q<firstSetup+pad;q+=2)
+        moved.writeUInt16LE(q===firstSetup+2?0x2207:0x46c0,q);
+    function newLiteral(p,reg,slot){
+        moved.writeUInt16LE(0x4800|(reg<<8)|((slot-((p+4)&~3))/4),p);
+    }
+    function newBranch(p,target){
+        const d=target-p-4;
+        moved.writeUInt16LE(0xf000|((d>>12)&2047),p);moved.writeUInt16LE(0xf800|((d>>1)&2047),p+2);
+    }
+    newLiteral(shifted-6,1,l+16);newLiteral(shifted-4,0,l+12);
+    newLiteral(shifted+10,1,l+20);newLiteral(shifted+14,4,l+24);
+    newBranch(shifted,copy);newBranch(shifted+22,open);
+    const relocated=x=>api.prepare(x,players.prepare(x).plans);
+    assert.equal(relocated(moved).plans.length,1);
+    assert.equal(relocated(moved).plans[0].returnPc,BASE+shifted+5);
+    for(const [pc,opcode] of [[firstSetup,0xe000],[firstSetup+2,0x6000],[shifted-4,0x4600],[shifted-2,0x2230]]){
+        const broken=Buffer.from(moved);broken.writeUInt16LE(opcode,pc);
+        assert.equal(relocated(broken).plans.length,0);
+    }
+    fs.writeFileSync(dir+"/audio-sequence-"+(id+2)+".gba",moved);
+    fs.copyFileSync(dir+"/audio-sequence-"+id+".expect",dir+"/audio-sequence-"+(id+2)+".expect");
+
 }
-console.log("PASS two relocated sequence templates and 22 rejecting mutations");
+console.log("PASS four sequence templates across relocated initialization and 30 rejecting mutations");

@@ -28,7 +28,10 @@ Las tablas de reproductores de audio se reconocen cuando la cantidad
 sale de un inmediato, pasa por registros temporales o se normaliza a
 16 bits antes del bucle. Las pruebas comprueban cada descriptor,
 las pistas inicializadas y las funciones del mezclador; no certifican
-la reproducción de una canción completa.
+la reproducción de una canción completa. El reconocimiento de una plantilla
+de secuencia se ancla en el inicializador y su consumidor, no en una
+distancia exacta: admite preparación recta acotada y ambos órdenes de
+cargar origen/destino. Prueba los 13 campos y los límites de la copia.
 
 Las transferencias de paletas RGB15 a dos búferes conservan la paleta
 y su tamaño cuando ambos pasan por registros temporales, o cuando la

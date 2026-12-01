@@ -4,7 +4,8 @@ const BASE=0x08000000,HEADER=0xc0,MAX_TEMPLATE=8;
 const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
 const hex=x=>"0x"+x.toString(16);
 
-function inspect(rom,callSite){
+const setupGap=op=>op===0x46c0||(op&0xf800)===0x2000||(op&0xffc0)===0x1c00;
+function inspect(rom,callSite,initializerSite=callSite-0x1a){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>h(p&~1)>>>((p&1)*8)&255;
     const range=(p,n)=>Number.isInteger(p)&&p>=HEADER&&p+n<=rom.length;
     function shape(p,pattern){
@@ -14,18 +15,27 @@ function inspect(rom,callSite){
             return (h(p+2*i)&mask)===op;
         });
     }
-    function literal(p){
+    function literalRef(p){
         const ref=((p+4)&~3)+(h(p)&255)*4;
-        return range(ref,4)?w(ref):null;
+        return range(ref,4)?{ref,value:w(ref)}:null;
     }
+    const literal=p=>literalRef(p)?.value??null;
     const bl=p=>p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
     // The caller installs a 52-byte template, then initializes two slots with
     // the same audio-player ABI. No general memcpy replacement exists.
-    if(!shape(callSite-6,[0x4800,0x4900,0x2234,0xf000,0xf800,0x2500,0x2600,0x01a8,0x4900,
+    if(!shape(callSite-6,[null,null,0x2234,0xf000,0xf800,0x2500,0x2600,0x01a8,0x4900,
         0x1840,0x4c00,0x1934,0x1c21,0x2202,0xf000,0xf800,0x2000,0x6220,0x36a0,0x3501,0x2d01,
         0xddf0]))return null;
-    if(!shape(callSite-0x1a,[0xf000,0xf800])||bl(callSite-0x1a)!==bl(callSite+0x16))return null;
-    const copy=bl(callSite),dest=literal(callSite-6),source=literal(callSite-4),len=52;
+    const begin=initializerSite+20;
+    if(begin>callSite-6||callSite-6-begin>16||!shape(initializerSite,[0xf000,0xf800])||
+        bl(initializerSite)!==bl(callSite+0x16))return null;
+    for(let q=begin;q<callSite-6;q+=2)if(!setupGap(h(q)))return null;
+    const first=h(callSite-6)&0xff00,second=h(callSite-4)&0xff00;
+    if(!((first===0x4800&&second===0x4900)||(first===0x4900&&second===0x4800)))return null;
+    const refs=[literalRef(first===0x4800?callSite-6:callSite-4),
+                literalRef(first===0x4900?callSite-6:callSite-4)];
+    if(refs.some(r=>!r||overlaps(r.ref,4,begin,callSite+38-begin)))return null;
+    const copy=bl(callSite),dest=refs[0].value,source=refs[1].value,len=52;
     const p=source-BASE;
     if(!dest||!source||(dest|source)&3||!range(p,len)||
         !(dest>=0x02000000&&dest+len<=0x02040000||dest>=0x03000000&&dest+len<=0x03008000))return null;
@@ -34,7 +44,8 @@ function inspect(rom,callSite){
         0x2a0f,0xd8f4,0x2a03,0xd904,0xcb01,0xc101,0x3a04,0x2a03,0xd8fa,0x1c0c,
         0x3a01,0x2001,0x4240,0x4282,0xd007,0x1c01,0x7818,0x7020,0x3301,0x3401,
         0x3a01,0x428a,0xd1f8,0x1c28,0xbd30];
-    if(!shape(copy,copyShape)||overlaps(copy,94,p,len)||overlaps(callSite-6,44,p,len))return null;
+    if(!shape(copy,copyShape)||overlaps(copy,94,p,len)||overlaps(begin,callSite+38-begin,p,len)||
+        refs.some(r=>overlaps(r.ref,4,p,len)||overlaps(r.ref,4,copy,94)))return null;
     // Cross-check the mutable template consumer. It copies the same record out
     // of RAM, replaces the voice group, fixes both stream pointers plus the
     // command's branch pointer, and calls the sequence start routine.
@@ -79,7 +90,16 @@ function inspect(rom,callSite){
 function prepare(rom,players){
     const plans=[],sites=new Map();
     for(const player of players){
-        const proof=inspect(rom,player.read-BASE+0x22);
+        const initializerSite=player.read-BASE+8,begin=initializerSite+20;
+        let proof=null;
+        for(let off=0;off<=16;off+=2){
+            const pc=begin+off;
+            if(pc+2>rom.length)break;
+            if(!setupGap(rom.readUInt16LE(pc))){
+                proof=inspect(rom,pc+6,initializerSite);
+                break;
+            }
+        }
         if(!proof)continue;
         const id=plans.push(proof)-1;
         proof.loads.forEach((pc,slot)=>{
