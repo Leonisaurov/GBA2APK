@@ -26,6 +26,16 @@ final class WorldLayoutProbe {
         eq(NativeWorldLayout.eventCount0(g,events,0),3);
         eq(NativeWorldLayout.eventPointer0(g,events,3),0);
         rejects(()->NativeWorldLayout.eventCount0(g,events,4));
+        int warp=x[x.length-3];
+        eq(NativeWorldLayout.eventPointer0(g,events,1),warp);
+        eq((short)NativeWorldLayout.warp0(g,warp,2),x[x.length-2]);
+        eq((short)NativeWorldLayout.warp0(g,warp+2,2),x[x.length-1]);
+        eq(NativeWorldLayout.warp0(g,warp+4,1),4);
+        eq(NativeWorldLayout.warp0(g,warp+5,1),2);
+        eq((byte)NativeWorldLayout.warp0(g,warp+6,1),-2);
+        eq((byte)NativeWorldLayout.warp0(g,warp+7,1),-127);
+        rejects(()->NativeWorldLayout.warp0(g,warp+1,2));
+        rejects(()->NativeWorldLayout.warp0(g,warp+8,1));
         eq(NativeWorldLayout.trigger0(g,trigger),2);
         int target=0;
         for(int i=0;i<4;i++)target|=NativeWorldLayout.trigger0(g,trigger+i+1)<<(8*i);

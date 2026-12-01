@@ -190,6 +190,55 @@ function prepare(rom){
                 events.set(key,{counts,pointers});
             }
         }
+        // A warp scan receives a map header from its signed-position
+        // adapter, and the separate destination reader ties the same
+        // event column to the mutable world arena and the proved getter.
+        const warps=new Map(),warpScans=[],warpDestinations=[];
+        if(events.size)for(const q of find(rom,0xffff,0x5ea9,HEADER+58,rom.length-48)){
+            const a=q-58;
+            if(!eq(a,[0xb5f0,0x1c15])||(h(a+4)&0xff00)!==0x4800||!headers.has(lit(a+4))||
+                !eq(a+6,[0x6840,0x0609,0x160f,0x00fe,0x6880,0x1984,0x79a0,0x287f,0xd105,0x7960])||
+                !ok(jump(a+26),2)||!eq(a+30,[0xe027])||
+                !eq(a+36,[0x2007,0x5620,0x2106,0x5661,0x2205,0x56a2])||!ok(jump(a+48),2)||
+                !eq(a+52,[0x2100,0x5e68,0x2202,0x5ea9])||!ok(jump(a+60),2)||
+                !eq(a+64,[0x79e0,0x79a1])||jump(a+68)!==f||
+                !eq(a+72,[0x6841,0x7960,0x6889,0x00c0,0x1840,0x7980,0x287f,0xd10b,0x1870,0x7940]))continue;
+            warpDestinations.push(a);
+        }
+        if(warpDestinations.length)for(const p of find(rom,0xffff,0x6840,HEADER+14,rom.length-58)){
+            const a=p-14;
+            if(!eq(a,[0xb570,0x0409,0x0c0e,0x0412,0x0c15,0x061b,0x0e1c,0x6840,0x6881,0x7843,0x2200,
+                0x429a,0xda11,0x8808,0x42b0,0xd10a,0x8848,0x42a8,0xd107,0x7908,0x42a0,0xd001,0x2800,
+                0xd102,0x0610,0x1600,0xe005,0x3201,0x3108,0x429a,0xdbed,0x2001,0x4240,0xbc70,0xbc02,0x4708]))continue;
+            for(const q of find(rom,0xf800,0xf000,HEADER+22,rom.length-14)){
+                if(jump(q)!==a||!eq(q-22,[0xb500,0x1c0b,0x8819,0x3907,0x0409,0x0c09,0x885a,0x3a07,0x0412,0x0c12,0x791b])||
+                    !eq(q+4,[0x0600,0x1600,0xbc02,0x4708]))continue;
+                warpScans.push(a);break;
+            }
+            if(warpScans.length>=16)break;
+        }
+        if(warpScans.length){
+            const groups=new Map();
+            for(const {counts,pointers} of events.values()){
+                if(!counts[1])continue;
+                const a=pointers[1],count=counts[1],same=groups.get(a);
+                if(!ptr(a,8*count)||a<first&&a+8*count>headerBegin||same!==undefined&&same!==count){groups.clear();break;}
+                groups.set(a,count);
+            }
+            const sorted=[...groups].sort((a,b)=>a[0]-b[0]),descriptors=[...events.keys()].sort((a,b)=>a-b);
+            for(const [i,[a,count]] of sorted.entries()){
+                const q=a-ROM,end=a+8*count;
+                if(i&&a<sorted[i-1][0]+8*sorted[i-1][1]||descriptors.some(d=>d<end&&d+20>a)){
+                    warps.clear();break;
+                }
+                for(let j=0;j<count;j++){
+                    const k=q+8*j,packed=w(k),dest=w(k+4),x=(packed<<16)>>16,y=packed>>16;
+                    if(Math.abs(x)>2047||Math.abs(y)>2047){warps.clear();break;}
+                    warps.set(a+8*j,[packed,dest]);
+                }
+                if(!warps.has(a)||!warps.has(end-8)){warps.clear();break;}
+            }
+        }
         // Optional map-indexed resource catalogs use 20-byte records
         // containing a group/map selector and four resource pointers.
         // Cross-check selectors against the entire proved hierarchy.
@@ -664,7 +713,7 @@ function prepare(rom){
         const borders=new Map();
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,warps,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -673,6 +722,21 @@ function prepare(rom){
         if(events.size)for(const a of eventReaders){
             sites.set(ROM+a+22,`R[0]=NativeWorldLayout.eventCount${n}(g,R[0],0);`);
             sites.set(ROM+a+38,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],0);`);
+        }
+        if(warps.size){
+            for(const a of warpScans){
+                sites.set(ROM+a+16,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],1);`);
+                sites.set(ROM+a+18,`R[3]=NativeWorldLayout.eventCount${n}(g,R[0],1);`);
+                for(const [off,delta,width] of [[26,0,2],[32,2,2],[38,4,1]])
+                    sites.set(ROM+a+off,`R[0]=NativeWorldLayout.warp${n}(g,R[1]+${delta},${width});`);
+            }
+            for(const a of warpDestinations){
+                for(const [off,reg] of [[14,0],[76,1]])sites.set(ROM+a+off,`R[${reg}]=NativeWorldLayout.eventPointer${n}(g,R[${reg}],1);`);
+                for(const [off,reg,ptr,d,signed] of [[18,0,4,6,false],[24,0,4,5,false],[38,0,4,7,true],
+                    [42,1,4,6,true],[46,2,4,5,true],[64,0,4,7,false],[66,1,4,6,false],[74,0,4,5,false],
+                    [82,0,0,6,false],[90,0,0,5,false]])
+                    sites.set(ROM+a+off,`R[${reg}]=${signed?"(byte)":""}NativeWorldLayout.warp${n}(g,R[${ptr}]+${d},1);`);
+            }
         }
         for(const [start,{reader:a}] of mapResources)for(const [off,dst,src] of [[6,1,0],[24,1,3],[38,1,3],[122,0,0]]){
             const field=off===38?1:0;
@@ -782,6 +846,20 @@ function emit(dir,plans){
             const ix=`java.util.Arrays.binarySearch(E${i},b)`;
             out.push(`static int eventCount${i}(Game g,int b,int f){int i=${ix};return i>=0&&f>=0&&f<4?(ED${i}[i>>>6][5*(i&63)]>>>(f*8))&255:g.rb(b+f);}`,
                 `static int eventPointer${i}(Game g,int b,int f){int i=${ix};return i>=0&&f>=0&&f<4?ED${i}[i>>>6][5*(i&63)+1+f]:g.rw(b+4+f*4);}`);
+        }
+        if(p.warps?.size){
+            const rows=[...p.warps].sort((a,b)=>a[0]-b[0]);
+            for(const [tag,data] of [["A",rows.map(r=>r[0])],["XY",rows.map(r=>r[1][0])],["D",rows.map(r=>r[1][1])]]){
+                const parts=[];
+                for(let j=0;j<data.length;j+=256)parts.push(data.slice(j,j+256));
+                for(const [j,part] of parts.entries())
+                    out.push(`private static int[] warp${i}${tag}${j}(){return new int[]{${part.map(hex).join(",")}};}`);
+                out.push(`private static final int[] W${i}${tag}=combine(new int[][]{${parts.map((_,j)=>`warp${i}${tag}${j}()`).join(",")}},${data.length});`);
+            }
+            out.push(`static int warp${i}(Game g,int p,int n){int i=java.util.Arrays.binarySearch(W${i}A,p);if(i<0)i=-i-2;`,
+                `if(i>=0){int d=p-W${i}A[i];if(n==1&&d>=0&&d<8)return ((d<4?W${i}XY[i]:W${i}D[i])>>>((d&3)*8))&255;`,
+                `if(n==2&&(d==0||d==2))return (W${i}XY[i]>>>(d*8))&65535;}`,
+                "return n==2?g.ldrh(p):g.rb(p);}");
         }
         if(p.mapResources.size){
             for(const [base,{keys}] of p.mapResources)
