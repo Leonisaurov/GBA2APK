@@ -1708,15 +1708,38 @@ public final class Game {
     // Keep the logic-only cycle entry point used by the audio oracle.
     private void advance(int n){advance(n,null);}
     private void advance(int n,int[] raster){
+        final int initialFrame=serial;
+        while(n>0){
+            int pos=cycle%LINE;
+            int edge=pos<1006?1006-pos:LINE-pos;
+            int slice=Math.min(n,edge);
+            if(psgStream)slice=Math.min(slice,512-psgSampleTicks);
+            for(int i=0;i<4;i++){
+                int ctl=io[0x102+4*i]&255;
+                if((ctl&128)==0||(i>0&&(ctl&4)!=0))continue;
+                int untilOverflow=(65536-timers[i])*timerDivider(ctl)-timerTicks[i];
+                slice=Math.min(slice,Math.max(1,untilOverflow));
+            }
+            advanceDevices(slice,raster,initialFrame);
+            n-=slice;
+        }
+    }
+    private static int timerDivider(int ctl){
+        int rate=ctl&3;
+        return rate==0?1:rate==1?64:rate==2?256:1024;
+    }
+    // Input span ends no later than the first timer, PSG or PPU event.
+    // Same-cycle order retains timer (including cascades), PSG, then PPU.
+    private void advanceDevices(int n,int[] raster,int initialFrame){
+        int old=cycle,after=old+n;
+        cycle=after%FRAME;
         for(int i=0;i<4;i++) {
             int ctl=io[0x102+4*i]&255;if((ctl&128)==0||(i>0&&(ctl&4)!=0))continue;
-            int rate=ctl&3,div=rate==0?1:rate==1?64:rate==2?256:1024;
+            int div=timerDivider(ctl);
             timerTicks[i]+=n;
             while(timerTicks[i]>=div){timerTicks[i]-=div;if(++timers[i]==65536)overflow(i);}
         }
         advanceSquare(n);
-        int old=cycle, after=old+n;
-        final int initialFrame=serial;
         while(old<after){
             int y=old/LINE,lineNo=y%228,split=y*LINE+1006,end=(y+1)*LINE;
             if(old<split&&after>=split){
@@ -1754,7 +1777,6 @@ public final class Game {
             }
             old=end;
         }
-        cycle=after%FRAME;
     }
     private static int argb(int c){
         int r=c&31,g=(c>>>5)&31,b=(c>>>10)&31;

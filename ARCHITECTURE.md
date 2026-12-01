@@ -126,3 +126,11 @@ sobrescritura parcial, pila desequilibrada y llamadas opacas. La prueba
 exige una región cerrada y pila normal; aún **no** se usa para reclasificar
 saltos de producción hasta demostrar dichos límites y los efectos de las
 llamadas en regiones reales.
+
+`Game.advance` ya separa los vencimientos de temporizador, las muestras
+de audio y los bordes de vídeo en orden cronológico. Así un temporizador
+activado por DMA en HBlank no recibe ciclos de antes de su activación.
+La regresión verifica el mismo estado con un tramo de reloj único o
+dividido y la relación entre desbordamiento y HBlank. El DMA conectado
+a `Game` todavía aplica una ráfaga atómica; la integración por escrituras
+y la cesión de CPU siguen siendo requisitos separados.

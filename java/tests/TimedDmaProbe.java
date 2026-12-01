@@ -80,6 +80,39 @@ public final class TimedDmaProbe {
         eq(split.ldrh(DST),batch.ldrh(DST),"frame wrap cannot change a transfer when cycles are batched");
         eq(split.ldrh(IF),batch.ldrh(IF),"frame wrap cannot change the DMA IRQ when cycles are batched");
     }
+    private static void deviceDeadlinePartition()throws Exception{
+        Game split=new Game(new byte[0]),batch=new Game(new byte[0]);
+        for(Game g:new Game[]{split,batch}){
+            // HBlank DMA enables timer 0 and its cascaded successor; timer 0
+            // starts at fffe, overflows after two clocks, and cascades IRQ1.
+            g.ww(SRC,0x00c0fffe);g.ww(SRC+4,0x00c4ffff);
+            start(g,2,SRC,IO+0x100,2,0xa400);
+            g.wh(IO+4,0x10);
+        }
+        run(split,1005);eq(0,split.ldrh(IO+0x102),"timer disabled before HBlank");
+        run(split,1);eq(0xfffe,split.ldrh(IO+0x100),"timer starts on HBlank");
+        eq(2,split.ldrh(IF),"only HBlank IRQ before timer runs");
+        run(split,1);eq(0xffff,split.ldrh(IO+0x100),"first timer increment");
+        run(split,2);run(batch,1009);
+        for(Game g:new Game[]{split,batch}){
+            eq(0xffff,g.ldrh(IO+0x100),"three cycles since timer enable");
+            eq(0xffff,g.ldrh(IO+0x104),"cascade reload at first overflow");
+            eq(0x1a,g.ldrh(IF),"HBlank and both timer IRQs, regardless of host chunking");
+        }
+    }
+    private static void deviceDeadlineTies()throws Exception{
+        for(int offset:new int[]{-1,0,1}){
+            Game g=new Game(new byte[0]);
+            g.ww(IO+0x100,0x00c00000|(65536-(1006+offset)));
+            g.wh(IO+4,0x10);
+            g.wh(SRC,8);
+            start(g,2,SRC,IF,1,0xa000);
+            // The HBlank DMA acknowledges timer IF at cycle 1006. A timer
+            // overflow one cycle later must survive, earlier or tied must not.
+            run(g,1007);
+            eq(offset>0?10:2,g.ldrh(IF),"timer IF ordering at HBlank offset "+offset);
+        }
+    }
     private static void displaySynchronization()throws Exception{
         final int vram=0x06000800,flags=0x800,lines=160,count=3;
         Game g=new Game(new byte[0]);
@@ -141,7 +174,7 @@ public final class TimedDmaProbe {
     public static void main(String[] args)throws Exception{
         if(!Program.NO_CARTRIDGE)throw new AssertionError("detached generated runtime required");
         advance=Game.class.getDeclaredMethod("advance",int.class);advance.setAccessible(true);
-        immediate();oneVBlank();repeatedHBlank();partitionInvariant();
+        immediate();oneVBlank();repeatedHBlank();partitionInvariant();deviceDeadlinePartition();deviceDeadlineTies();
         displaySynchronization();specialTriggersStaySeparate();translatedRegisterProgramming();
         System.out.println("PASS DMA on four channels, timed transfers, 160 display DMA rows, DREQ separation and translated ARM register writes");
     }
