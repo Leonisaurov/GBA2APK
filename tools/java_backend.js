@@ -89,7 +89,8 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
   }
   const sha = crypto.createHash("sha256").update(rom).digest("hex");
   const storage=noCartridge && rom.indexOf("FLASH1M_V")>=0 ? 2 :
-    noCartridge && (rom.indexOf("FLASH512_V")>=0 || rom.indexOf("FLASH_V")>=0) ? 1 : 0;
+    noCartridge && (rom.indexOf("FLASH512_V")>=0 || rom.indexOf("FLASH_V")>=0) ? 1 :
+    noCartridge && rom.indexOf("EEPROM_V")>=0 ? 3 : 0;
   // Binary partition by key: logarithmic routing between shards; no opcode fetch.
   const lookup=(lo,hi)=>{
     if (lo===hi) return `return JavaBlock${lo}.run(g, k);`;

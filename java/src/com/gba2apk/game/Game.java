@@ -15,7 +15,8 @@ public final class Game {
     private boolean windowed, effects;
     final byte[] rom, ewram=new byte[0x40000], iwram=new byte[0x8000], io=new byte[0x400],
         palette=new byte[1024], vram=new byte[0x18000], oam=new byte[1024], save;
-    private final boolean flash;
+    private final boolean flash,serialEeprom;
+    private int eepromBytes,eepromReadPage=-1,eepromPreferredBytes=512;
     private int flashBank, flashUnlock, flashNext;
     private boolean flashId, flashErase;
     final int[] sp=new int[32], lr=new int[32], spsr=new int[32], fiq=new int[5], nonFiq=new int[5];
@@ -83,8 +84,10 @@ public final class Game {
         rom=input.clone();
         this.audioResources=java.util.Objects.requireNonNull(audioResources);
         boolean large=Program.NO_CARTRIDGE?Program.SAVE_KIND==2:hasMarker(rom,"FLASH1M_V");
-        flash=Program.NO_CARTRIDGE?Program.SAVE_KIND!=0:large||hasMarker(rom,"FLASH512_V")||hasMarker(rom,"FLASH_V");
-        save=new byte[large?0x20000:0x10000];
+        flash=Program.NO_CARTRIDGE?Program.SAVE_KIND==1||Program.SAVE_KIND==2:
+            large||hasMarker(rom,"FLASH512_V")||hasMarker(rom,"FLASH_V");
+        serialEeprom=Program.NO_CARTRIDGE?Program.SAVE_KIND==3:!flash&&hasMarker(rom,"EEPROM_V");
+        save=new byte[serialEeprom?8192:large?0x20000:0x10000];
         Arrays.fill(save,(byte)255);
         sp[0x13]=0x03007fe0; sp[0x12]=0x03007fa0;
         R[13]=0x03007f00; R[15]=Program.ENTRY;
@@ -112,8 +115,18 @@ public final class Game {
     public int frames(){return serial;}
     public int blocks(){return blocks;}
     public int[] pixels(){return rgb.clone();}
-    public byte[] save(){return save.clone();}
+    public byte[] save(){return serialEeprom?Arrays.copyOf(save,eepromBytes==0?eepromPreferredBytes:eepromBytes):save.clone();}
+    boolean hasEeprom(){return serialEeprom;}
     public void loadSave(byte[] bytes) {
+        if(serialEeprom){
+            if(bytes.length!=512&&bytes.length!=8192)throw new IllegalArgumentException("Guardado EEPROM: tamaño incorrecto");
+            Arrays.fill(save,(byte)255);
+            System.arraycopy(bytes,0,save,0,bytes.length);
+            eepromPreferredBytes=bytes.length;eepromBytes=0;
+            for(byte b:bytes)if(b!=(byte)255){eepromBytes=bytes.length;break;}
+            eepromReadPage=-1;
+            return;
+        }
         if(bytes.length!=save.length)throw new IllegalArgumentException("Guardado: tamaño incorrecto");
         System.arraycopy(bytes,0,save,0,save.length);
     }
@@ -645,11 +658,13 @@ public final class Game {
         R[0]=stream;R[1]=to+bytes;
     }
     private int saveRead(int a){
+        if(serialEeprom)return 255;
         int off=a&0xffff;
         if(flash&&flashId&&off<2)return off==0 ? 0xc2 : save.length>65536 ? 0x09 : 0x1c;
         return save[flashBank*65536+off]&255;
     }
     private void saveWrite(int a,int val){
+        if(serialEeprom)return;
         int x=a&0xffff;val&=255;
         if(!flash){save[x]=(byte)val;return;}
         if(flashNext==0xa0){save[flashBank*65536+x]&=(byte)val;flashNext=0;return;}
@@ -759,7 +774,7 @@ public final class Game {
         if((i&128)!=0)v=-v;
         return signed?v:v&65535;
     }
-    int rh(int a){if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
+    int rh(int a){if(eepromPort(a))return 1;if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
     int ldrh(int a){int v=rh(a);return (a&1)==0 ? v : Integer.rotateRight(v,8);}
     int ldrsh(int a){return (a&1)==0 ? (short)rh(a) : (byte)rb(a);}
     int rw(int a){
@@ -1059,6 +1074,50 @@ public final class Game {
         return v|(y>=160&&y<227?1:0)|(cycle%LINE>=1006?2:0)|(y==(v>>>8)?4:0);
     }
     private void flag(int bit){put16(io,0x202,raw16(io,0x202)|(1<<bit));}
+    private boolean eepromPort(int addr){
+        return serialEeprom&&addr>=0x0d000000&&addr<0x0e000000&&
+            (Program.ROM_LENGTH<=0x1000000||addr>=0x0dffff00);
+    }
+    private static boolean eepromBuffer(int addr,int other){
+        int low=Math.min(addr,other),high=Math.max(addr,other);
+        return low>=0x02000000&&high<=0x02040000-2||low>=0x03000000&&high<=0x03007e00-2;
+    }
+    // DMA3 transfers one EEPROM protocol bit per aligned halfword. Sizes
+    // are decided by the command framing, not by a per-ROM database.
+    private void eepromDma(int s,int d,int srcStep,int dstStep,int count){
+        boolean output=eepromPort(s),input=eepromPort(d);
+        int sourceLast=s+(count-1)*srcStep,destLast=d+(count-1)*dstStep;
+        if(output==input||output&&(!eepromPort(sourceLast)||!eepromBuffer(d,destLast))||
+                input&&(!eepromPort(destLast)||!eepromBuffer(s,sourceLast)))
+            unsupported("transferencia EEPROM fuera de puertos o memoria");
+        if(output){
+            if(count!=68||eepromReadPage<0)unsupported("lectura EEPROM sin comando completo");
+            for(int bit=0;bit<68;bit++){
+                int at=bit-4,v=at<0?0:(save[eepromReadPage+(at>>>3)]>>>(7-(at&7)))&1;
+                wh(d+bit*dstStep,v);
+            }
+            eepromReadPage=-1;
+            return;
+        }
+        int addrBits=count==9||count==73?6:count==17||count==81?14:0;
+        boolean write=count>=73;
+        if(addrBits==0||(rh(s)&1)==0||(rh(s+srcStep)&1)!=(write?0:1)||(rh(sourceLast)&1)!=0)
+            unsupported("trama EEPROM inválida");
+        int size=addrBits==6?512:8192,page=0;
+        for(int bit=0;bit<addrBits;bit++)page=(page<<1)|(rh(s+(2+bit)*srcStep)&1);
+        if(page>=size/8||eepromBytes!=0&&eepromBytes!=size)
+            unsupported("dirección o geometría EEPROM inválida");
+        if(write){
+            for(int byteIndex=0;byteIndex<8;byteIndex++){
+                int v=0;
+                for(int bit=0;bit<8;bit++)
+                    v=(v<<1)|(rh(s+(2+addrBits+8*byteIndex+bit)*srcStep)&1);
+                save[page*8+byteIndex]=(byte)v;
+            }
+            eepromReadPage=-1;
+        }else eepromReadPage=page*8;
+        eepromBytes=size;
+    }
     private void dma(int i){
         if(dmaRunning[i])return;
         dmaRunning[i]=true;
@@ -1068,6 +1127,14 @@ public final class Game {
             int unit=(c&0x400)!=0?4:2,s=dmaSrc[i]&~(unit-1),d=dmaDst[i]&~(unit-1);
             int dm=(c>>>5)&3,sm=(c>>>7)&3,srcStep=sm==0?unit:sm==1?-unit:0;
             int dstStep=dm==1?-unit:dm==2?0:unit;
+            if(eepromPort(s)||eepromPort(d)){
+                if(i!=3||unit!=2||(c&0x3000)!=0)unsupported("EEPROM necesita DMA3 inmediato de 16 bits");
+                eepromDma(s,d,srcStep,dstStep,count);
+                dmaSrc[i]=s+count*srcStep;if(dm!=3)dmaDst[i]=d+count*dstStep;
+                if((c&0x4000)!=0)flag(8+i);
+                put16(io,ch+10,c&0x7fff);
+                return;
+            }
             if(i==3&&c==0x8000&&typedSkinPixels!=null&&s==typedSkinSource&&d==typedSkinDest&&typedSkinPixels.length()==count*4){
                 for(int j=0;j<count;j++){
                     int k=j*4,word=0;

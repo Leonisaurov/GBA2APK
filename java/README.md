@@ -338,3 +338,10 @@ por separado. Verificar el guardado del propio juego y su reapertura en
 otra JVM; un checkpoint del arnés no lo sustituye. La salida de la prueba
 no acredita etapas no recorridas. Una ROM, su partida y sus gráficos
 generados permanecen fuera del repositorio.
+
+El arnés de persistencia verifica SRAM, Flash64, Flash128 y las EEPROM
+serie de 512 B y 8 KiB, con exportación y reapertura en JVM distintas.
+EEPROM se reconoce por la marca `EEPROM_V`. La geometría se obtiene del
+protocolo DMA3 de 16 bits; no se da acceso general a bytes de ROM. El
+estado listo se aproxima y aún no se certifican tiempos de escritura
+físicos. Las pruebas no son evidencia de guardado en un juego concreto.

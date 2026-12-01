@@ -21,10 +21,12 @@ public final class Headless {
     // changing the runtime format. Never package these with either Android app.
     private static final int TRACE_LIMIT=32*1024*1024, ARRAY_LIMIT=1024*1024;
     private static final String TRACE_VERSION="GBA2APK test snapshot 2";
-    private static Field[] snapshotFields(){
+    private static Field[] snapshotFields(Game g){
         return java.util.Arrays.stream(Game.class.getDeclaredFields())
             .filter(f->!Modifier.isStatic(f.getModifiers())&&!java.util.Arrays.asList("rom","romCoverage",
                 "audioResources","pcmCache","blockObserver","wordObserver","iwramReadObserver").contains(f.getName()))
+            // Keep the legacy schema byte-identical for non-EEPROM builds.
+            .filter(f->g.hasEeprom()||!f.getName().startsWith("eeprom")&&!f.getName().equals("serialEeprom"))
             .sorted(java.util.Comparator.comparing(Field::getName)).toArray(Field[]::new);
     }
     static void checkpoint(Game g,Path path,boolean write)throws Exception{
@@ -33,7 +35,7 @@ public final class Headless {
             try(DataOutputStream out=new DataOutputStream(bytes)){
                 out.writeUTF(TRACE_VERSION);out.writeUTF(Program.ROM_SHA256);
                 out.writeBoolean(Program.NO_CARTRIDGE);out.writeInt(g.frames());
-                for(Field f:snapshotFields()){
+                for(Field f:snapshotFields(g)){
                     f.setAccessible(true);out.writeUTF(f.getName());out.writeUTF(f.getType().getName());
                     writeValue(out,f.getType(),f.get(g));
                 }
@@ -57,7 +59,7 @@ public final class Headless {
             if(f.read()!=-1||!java.security.MessageDigest.isEqual(sig,checksum(payload)))
                 throw new IOException("Punto de control dañado");
         }
-        Field[] fields=snapshotFields();
+        Field[] fields=snapshotFields(g);
         Object[] values=new Object[fields.length];
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload))){
             if(!in.readUTF().equals(TRACE_VERSION)||!in.readUTF().equals(Program.ROM_SHA256)||

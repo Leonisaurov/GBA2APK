@@ -78,11 +78,12 @@
       "domain": "Save media, bounded flash structures, reloading from disk and exact frame checkpoints",
       "gates": [
         "save-media",
+        "eeprom-media",
         "checkpoint",
         "resource-contract"
       ],
       "open": [
-        "EEPROM and other save media are not covered by this harness",
+        "EEPROM ready timing is approximate and compiler detection requires its SDK marker",
         "save and reload in a synthetic test are not equivalent to a game's own save flow"
       ]
     },
@@ -189,6 +190,9 @@
     "relocated-holdouts": {
       "bash": "java/check-relocated-holdouts.sh",
       "quick": true
+    },
+    "eeprom-media": {
+      "bash": "java/check-eeprom.sh"
     }
   }
 }
