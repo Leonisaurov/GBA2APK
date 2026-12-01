@@ -27,3 +27,32 @@ for(const [i,entry,frame,fill,activate,data] of [[0,0x240,0x310,0x4a0,0x550,0x72
     fs.writeFileSync(`${dir}/window-decoration-${i}.expect`,[ROM+data,...first.slice(0,5)].join(" ")+"\n");
 }
 console.log("PASS two standalone window geometries and 12 rejecting mutations");
+for(const shift of [0,0x84]){
+    const rom=Buffer.alloc(0xb00),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v>>>0,p),
+        caller=0x210+shift,paint=0x320+shift,rect=0x580+shift,layer=0x640+shift,source=0x7d0+shift;
+    const seq=(p,xs)=>xs.forEach((v,i)=>h(p+2*i,v));
+    const bl=(p,d)=>{const v=d-p-4;seq(p,[0xf000|((v>>12)&2047),0xf800|((v>>1)&2047)]);};
+    seq(caller,[0x4c05,0x1c20]);w(caller+20,ROM+source);bl(caller+4,paint);
+    seq(caller+8,[0x3408,0x1c20]);bl(caller+12,paint);
+    seq(paint,[0xb570,0x4646,0xb440,0xb083,0x1c05,0x7828]);
+    seq(paint+14,[0x786a,0x3a01,0x0612,0x0e12,0x78ab,0x3b01,0x061b,0x0e1b]);
+    seq(paint+0x3e,[0x78ec,0x9400,0x792c]);
+    for(const off of [0x2a,0x4a,0x6a,0x88,0xa8,0xca,0xea,0x10e])bl(paint+off,rect);
+    bl(paint+0x114,layer);seq(paint+0x118,[0xb003,0xbc08,0x4698,0xbc70,0xbc01,0x4700]);
+    seq(rect,[0xb570,0xb084,0x9c08,0x9d09,0x9e0a,0x0600,0x0e00]);
+    seq(layer,[0xb510,0xb081,0x0600,0x0e04,0x1c20]);
+    rom.set([1,5,2,10,7,15,9,0,1,5,12,10,15,14,11,0,3,3,3,4,4,4,16,0],source);
+    const q=prepareDecorations(rom);
+    assert.equal(q.plans[0].size,2);
+    assert.deepEqual(q.plans[0].get(ROM+source),[1,5,2,10,7,15,9]);
+    assert.deepEqual(q.plans[0].get(ROM+source+8),[1,5,12,10,15,14,11]);
+    assert.equal(q.sites.get(ROM+paint+0x3e),"R[4]=NativeWindowLayout.decor0(g,R[5],3);");
+    assert.equal(q.sites.has(ROM+paint+0x40),false);
+    for(const [at,v] of [[caller,0x4b04],[caller+8,0x340c],[caller+12,0x4600],[paint+0x38,0x2501],
+        [paint+0x3e,0x79ac],[paint+0xca,0x4600],[paint+0x114,0x4600],[rect+6,0x9d08],[layer+2,0xb082]]){
+        const bad=Buffer.from(rom);bad.writeUInt16LE(v,at);assert.equal(prepareDecorations(bad).plans.length,0,at.toString(16));
+    }
+    const invalid=Buffer.from(rom);invalid[source+8+3]=31;
+    assert.equal(prepareDecorations(invalid).sites.size,0);
+}
+console.log("PASS 2 paired decorated rectangle relocations and 20 extra rejecting mutations");

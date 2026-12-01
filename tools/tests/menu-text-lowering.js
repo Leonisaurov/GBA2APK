@@ -724,14 +724,43 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     seq(firstPair+4,[0x9500,0x9401]);lit(firstPair+8,0,pair+0x44);w(pair+0x44,ROM+secondText);
     seq(firstPair+10,[0x9002,0x2002,0x2102,0x2202,0x2302]);bl(firstPair+20,printer);
     b.set([10,11,12,16],pairStyle);b.set([0xb1,0xb2,0xff],firstText);b.set([0xc1,0xc2,0xff],secondText);
+    const alternate=pair+0x60,altStyle=alternate+0x30,altText=alternate+0x34,
+        appendCaller=pair+0xa0,append=0x10550+id*0xa0,copier=append+0x20,empty=appendCaller+0x30;
+    lit(alternate,6,alternate+0x20);w(alternate+0x20,ROM+altStyle);
+    seq(alternate+2,[0x9600,0x2501,0x426d,0x9501]);lit(alternate+10,0,alternate+0x24);w(alternate+0x24,ROM+altText);
+    seq(alternate+12,[0x9002,0x2001,0x2102,0x2202,0x2312]);bl(alternate+22,printer);
+    b.set([10,1,12,16],altStyle);b.set([0xc4,0xc5,0xff],altText);
+    lit(appendCaller,1,appendCaller+0x20);w(appendCaller+0x20,ROM+empty);bl(appendCaller+2,append);
+    seq(appendCaller+6,[0x9500,0x9401,0xa803,0x9002,0x2001,0x2102,0x223e,0x2332]);bl(appendCaller+22,printer);
+    seq(append,[0xb500,0x1c02,0xe000,0x3201,0x7810,0x28ff,0xd1fb,0x1c10]);bl(append+16,copier);
+    seq(append+20,[0xbc02,0x4708]);seq(copier,[0xb500,0x1c03,0xe002,0x701a,0x3301,0x3101,0x780a,0x1c10,
+        0x28ff,0xd1f8,0x20ff,0x7018,0x1c18,0xbc02,0x4708]);
+    b.set([0xff,0xee,0xed],empty);
+
     const got=api.prepare(b);
     assert.deepEqual(got.colors.get(ROM+pairStyle),[10,11,12]);
     assert.equal(got.exports.get(ROM+firstText)?.expr,0xb1);
     assert.equal(got.exports.get(ROM+secondText)?.expr,0xc1);
+    assert.deepEqual(got.colors.get(ROM+altStyle),[10,1,12]);
+    assert.equal(got.exports.get(ROM+altText)?.expr,0xc4);
+    assert.equal(got.exports.get(ROM+empty)?.expr,255);
+    assert.equal(got.exports.has(ROM+empty+1),false);
+    for(const [addr,op] of [[alternate+2,0x9700],[alternate+6,0x4276],[alternate+12,0x9000]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(op,addr);
+        assert.equal(api.prepare(bad).colors.has(ROM+altStyle),false);
+    }
+    for(const [addr,op] of [[append+4,0x3201],[copier+12,0x880a],[appendCaller+10,0xa804],[appendCaller+12,0x9003]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(op,addr);
+        assert.equal(api.prepare(bad).exports.has(ROM+empty),false);
+    }
     for(const addr of [pair+2,pair+8,firstPair+4,firstPair+10,firstPair+18,firstPair+20,pairStyle]){
         const bad=Buffer.from(b);
         if(addr===pairStyle)bad[addr]=16;else bad[addr]^=1;
-        assert.equal(api.prepare(bad).colors.has(ROM+pairStyle),false);
+        const proved=api.prepare(bad);
+        if(addr>firstPair&&addr<pairStyle){
+            assert.equal(proved.exports.has(ROM+secondText),false);
+            assert.equal(proved.exports.has(ROM+firstText),true);
+        }else assert.equal(proved.colors.has(ROM+pairStyle),false);
     }
     for(let i=0;i<3;i++)assert.deepEqual(got.colors.get(ROM+bank+4*i),[1+3*i,2+3*i,3+3*i]);
     assert.equal(got.colors.has(ROM+bank+3),false);

@@ -320,6 +320,53 @@ function prepareDecorations(rom){
             !shape(bl(start+60),[0xb510,0xb081,0x0600,0x0e04,0x1c20]))continue;
         consumers.set(start,new Map());
     }
+    // A second renderer walks one static geometry row in R5 and
+    // issues a fixed series of border rectangles. Independently prove
+    // both consecutive caller rows and every use before lowering.
+    const paired=new Map(),rectCalls=[0x2a,0x4a,0x6a,0x88,0xa8,0xca,0xea,0x10e];
+    const {preservesArgument}=require("./sprite-layout");
+    for(const p of find(rom,0xffff,0x1c20,HEADER+2,rom.length-13)){
+        if((h(p-2)&0xff00)!==0x4c00||!shape(p+6,[0x3408,0x1c20]))continue;
+        const start=bl(p+2),same=bl(p+10);
+        if(start!==same||!shape(start,[0xb570,0x4646,0xb440,0xb083,0x1c05,0x7828])||
+            !shape(start+14,[0x786a,0x3a01,0x0612,0x0e12,0x78ab,0x3b01,0x061b,0x0e1b])||
+            !shape(start+0x118,[0xb003,0xbc08,0x4698,0xbc70,0xbc01,0x4700]))continue;
+        const rect=bl(start+rectCalls[0]),layer=bl(start+0x114);
+        if(!rectCalls.every(off=>bl(start+off)===rect)||
+            !shape(rect,[0xb570,0xb084,0x9c08,0x9d09,0x9e0a,0x0600,0x0e00])||
+            !shape(layer,[0xb510,0xb081,0x0600,0x0e04,0x1c20]))continue;
+        const proof=[];let retained=true;
+        for(let off=10;off<0x118;off+=2){
+            if(off===0x114||rectCalls.includes(off)){off+=2;continue;}
+            const op=h(start+off),field=(op>>>6)&31;
+            if(!preservesArgument(op,5)){retained=false;break;}
+            if((op&0xf838)===0x7828){
+                if(field>4){retained=false;break;}
+                proof.push({off,rd:op&7,field});
+            }
+        }
+        if(!retained||new Set(proof.map(x=>x.field)).size!==5)continue;
+        const pool=(p&~3)+4*(h(p-2)&255);
+        if(!good(pool,4))continue;
+        const base=w(pool),at=base-ROM;
+        if((base&3)||!good(at,16)||overlaps(at,16,p-2,16)||overlaps(at,16,pool,4)||
+            overlaps(at,16,start,0x124))continue;
+        const rows=[];
+        for(let i=0;i<2;i++){
+            const q=at+8*i,[bg,x,y,width,height,pal]=Array.from({length:6},(_,j)=>b(q+j)),tile=h(q+6);
+            if(bg>3||x<1||y<1||width<1||height<1||x+width>=32||y+height>=32||pal>15||tile+width*height>1024)break;
+            rows.push([bg,x,y,width,height,pal,tile]);
+        }
+        if(rows.length!==2)continue;
+        if(!paired.has(start))paired.set(start,{proof,rows:new Map()});
+        const entries=paired.get(start).rows;
+        if(entries.size<120)rows.forEach((row,i)=>entries.set(base+8*i,row));
+    }
+    for(const [start,{proof,rows}] of paired)if(plans.length<8){
+        const id=plans.push(rows)-1;
+        for(const {off,rd,field} of proof)
+            sites.set(ROM+start+off,`R[${rd}]=NativeWindowLayout.decor${id}(g,R[5],${field});`);
+    }
     if(!consumers.size)return {sites,plans};
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
         const rows=consumers.get(bl(p));

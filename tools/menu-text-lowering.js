@@ -777,6 +777,27 @@ function prepare(rom,fontPlans=[]){
             const other=lit(p+8);
             if(other!==null&&roots.size<512&&decode(rom,other,other+64))roots.add(other);
         }
+        // Some card labels have a direct style and clock in alternate
+        // registers, but the same three exact outgoing stack slots.
+        const s=h(p-22),styleReg=(s>>>8)&7,clock=h(p-18),clockReg=(clock>>>8)&7;
+        if(style===null&&(s&0xf800)===0x4800&&(clock&0xf8ff)===0x2001&&
+            shape(p-20,[0x9000|(styleReg<<8)])&&shape(p-16,[0x4240|(clockReg<<3)|clockReg,0x9001|(clockReg<<8)])&&
+            (h(p-12)&0xff00)===0x4800&&shape(p-10,[0x9002])&&(h(p-8)&0xff00)===0x2000&&(h(p-8)&255)<32&&
+            shape(p-6,[0x2102,0x2202])&&(h(p-2)&0xff00)===0x2300){
+            style=lit(p-22);source=lit(p-12);
+        }
+        // The printed stack string can end with a literal suffix that
+        // passes through the independently verified append/copy pair.
+        const append=bl(p-20),copy=bl(append+16);
+        if(source===null&&(h(p-22)&0xff00)===0x4900&&shape(append,[0xb500,0x1c02,0xe000,0x3201,0x7810,
+            0x28ff,0xd1fb,0x1c10])&&stringCopier(copy)&&shape(append+20,[0xbc02,0x4708])&&
+            shape(p-16,[0x9500,0x9401,0xa803,0x9002,0x2001,0x2102,0x223e])&&(h(p-2)&0xff00)===0x2300){
+            source=lit(p-22);
+            if(source!==null&&good(source-ROM,1)&&rom.readUInt8(source-ROM)===255)
+                exports.set(source,{expr:255,kind:"end"});
+            if(source!==null&&(exports.has(source)||decode(rom,source,source+64)))
+                sites.set(ROM+copy+12,"R[2]=NativeMenuText.read(g,R[1]);");
+        }
         const y=h(p-2),yArgument=(y&0xff00)===0x2300||(y&0xffc7)===0x1c03&&((y>>>3)&7)>=4;
         if(style===null&&cached(p-18)&&[0x4641,0x4649].includes(h(p-16))&&
             shape(p-14,[0x9100,0x9601])&&(h(p-10)&0xff00)===0x4900&&
