@@ -40,6 +40,15 @@ public final class CompilerFilesTest {
         reject(()->CompilerFiles.read(inputs,"../local-thumb-dispatch.js"));
         reject(()->CompilerFiles.read(inputs,"node-shim.js"));
         reject(()->CompilerFiles.write(out,"NativeLocalThumbDispatch.java","",false));
+        Path nativeContracts=Files.createDirectory(out.resolve("native-contracts"));
+        for(String model:new String[]{"RamMixerPcm","ScriptRecords","ThumbEnumTables","WindowBorderTiles","WorldLayout"}){
+            String name="Native"+model+".java",source="// "+model+"\n";
+            reject(()->CompilerFiles.write(nativeContracts,name,source,false));
+            CompilerFiles.write(nativeContracts,name,source,true);
+            if(!new String(Files.readAllBytes(nativeContracts.resolve(name)),StandardCharsets.UTF_8).equals(source))
+                throw new AssertionError("salida nativa distinta: "+name);
+            reject(()->CompilerFiles.write(nativeContracts,name,source,true));
+        }
         reject(()->CompilerFiles.write(out,"NativeUnexpected.java","",true));
         reject(()->CompilerFiles.write(out,"../Program.java","",true));
         if(!Files.isRegularFile(out.resolve("thumb-local-7/NativeLocalThumbDispatch.java")))

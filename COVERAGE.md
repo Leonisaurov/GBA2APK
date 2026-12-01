@@ -56,6 +56,12 @@ El comando devuelve un error si uno de los casos ejecutados discrepa.
 
 ## Contratos adicionales de recursos
 
+La fábrica coteja la lista cerrada de salidas Java con los archivos
+declarados por cada emisor. También verifica que las clases de recursos
+solo puedan emitirse al traducir sin cartucho y que no se acepten nombres
+arbitrarios ni sobreescrituras. La equivalencia del compilador no implica
+haber generado o instalado un APK.
+
 Las tablas de punteros a texto copiadas a la pila se siguen por el
 flujo alcanzable cuando su dirección se conserva lejos de la copia.
 La prueba no confunde un grupo de literales saltado con instrucciones,

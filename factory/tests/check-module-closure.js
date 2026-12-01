@@ -28,8 +28,10 @@ assert.deepEqual(modules,new Set([...staged].filter(f=>f.endsWith(".js")&&f!=="n
 const cliOnly=new Set(["translation-audit","palette-copy-lowering","tile-copy-lowering","startup-data-lowering",
     "mixer-table-lowering","screen-map-lowering","ui-text-lowering"].map(name=>"recompiler.js:"+name+".js"));
 const used=new Set();
+const nativeOutputs=new Set();
 for(const file of [...modules,"recompiler.js"]){
     const source=read(path.join(bundle,file));
+    for(const [name] of source.matchAll(/\bNative[A-Za-z0-9]+\.java\b/g))nativeOutputs.add(name);
     for(const [,name] of source.matchAll(/\brequire\(\s*["']\.\/([\w.-]+)["']\s*\)/g)){
         const dep=name.endsWith(".js")?name:name+".js";
         const edge=file+":"+dep;
@@ -38,4 +40,8 @@ for(const file of [...modules,"recompiler.js"]){
     }
 }
 assert.deepEqual(used,cliOnly,"stale CLI-only dependency exception");
-console.log(`PASS staged compiler registry and static imports agree (${modules.size} modules)`);
+const outputRule=java.match(/\bNATIVE\s*=\s*"Native\(([A-Za-z0-9|]+)\)/);
+assert.ok(outputRule,"packaged Java output list");
+const permitted=unique(outputRule[1].split("|").map(t=>`Native${t}.java`),"Java outputs");
+assert.deepEqual(nativeOutputs,permitted,"packaged Java native output names differ from staged emitters");
+console.log(`PASS staged compiler registry and static imports agree (${modules.size} modules, ${permitted.size} native outputs)`);
