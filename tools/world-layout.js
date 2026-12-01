@@ -235,6 +235,57 @@ function prepare(rom){
                 for(const row of members)triggers.set(row.addr,row);
             }
         }
+        // Some map trigger selectors return a conditional record list
+        // rather than a script. Prove the caller's tag and the consumer's
+        // two variable reads, eight-byte stride, sentinel, and return word.
+        const predicates=new Map(),predicateRoots=new Set(),predicateReaders=new Set(),predicateTags=new Set();
+        if(triggers.size)for(const q of find(rom,0xffff,0x7831,HEADER+16,rom.length-82)){
+            const a=q-16;
+            if(!eq(a,[0xb570,0x0600,0x0e00])||!triggerReaders.includes(jump(a+6))||
+                !eq(a+10,[0x1c06,0x2e00,0xd005,0x7831,0x7870,0x0200,0x4301,0x2900,0xd101,0x2000,0xe01c,
+                    0x3602,0x7835,0x7870,0x0200,0x4305,0x3602,0x1c08])||
+                !eq(a+50,[0x1c04,0x1c28])||
+                !eq(a+58,[0x0424,0x0400,0x4284,0xd001,0x3604,0xe7e4,0x7830,0x7871,0x0209,
+                    0x1840,0x78b1,0x0409,0x1840,0x78f1,0x0609,0x1840,0xbc70,0xbc02,0x4708]))continue;
+            const vars=jump(a+46);
+            if(vars!==jump(a+54)||!eq(vars,[0xb510,0x0400,0x0c04,0x1c20])||
+                !eq(vars+12,[0x2800,0xd001,0x8800,0xe000,0x1c20,0xbc10,0xbc02,0x4708]))continue;
+            predicateReaders.add(a);
+        }
+        if(predicateReaders.size)for(const q of find(rom,0xf800,0xf000,HEADER+2,rom.length-13)){
+            if(!predicateReaders.has(jump(q))||(h(q-2)&0xff00)!==0x2000||!eq(q+4,[0x2800])||
+                ![0xd001,0xd005].includes(h(q+6))||!ok(jump(q+8),2))continue;
+            const tag=h(q-2)&255;
+            if(tag>=1&&tag<=7)predicateTags.add(tag);
+        }
+        if(predicateTags.size){
+            const visited=new Set(),bytes=new Set();
+            for(const {tag,target} of triggers.values()){
+                if(!predicateTags.has(tag)||visited.has(target))continue;
+                visited.add(target);
+                const candidates=[];let sealed=false;
+                for(let i=0;i<=32;i++){
+                    const a=target+8*i,q=a-ROM;
+                    if(!ok(q,2))break;
+                    const lhs=h(q);
+                    if(!lhs){candidates.push({addr:a,lhs:0,rhs:0,target:0});sealed=true;break;}
+                    if(i===32||lhs<0x4000||lhs>=0x8000||!ok(q,8))break;
+                    const rhs=h(q+2),child=w(q+4);
+                    if(!ptr(child,1,0)||triggers.has(child)||child>=target&&child<target+8*(i+1))break;
+                    candidates.push({addr:a,lhs,rhs,target:child});
+                }
+                if(!sealed||candidates.length<1||predicates.size+candidates.length>4096||
+                    candidates.some(r=>r.target>=target&&r.target<candidates.at(-1).addr+2))continue;
+                const addresses=candidates.flatMap(r=>Array.from({length:r.lhs?8:2},(_,i)=>r.addr+i));
+                if(addresses.some(a=>bytes.has(a)||Array.from({length:5},(_,d)=>triggers.get(a-d))
+                    .some((t,i)=>t&&(i===0||t.tag))))continue;
+                for(const a of addresses)bytes.add(a);
+                for(const r of candidates){
+                    predicates.set(r.addr,r);
+                    if(r.target)predicateRoots.add(r.target);
+                }
+            }
+        }
         // Coordinates selected by one-based ID must be inside the
         // actual map dimensions, not just in a valid ROM address range.
         const positions=new Map();
@@ -359,7 +410,7 @@ function prepare(rom){
         const ranges=[...grids.values()].sort((a,b)=>a.start-b.start);
         if(ranges.some((r,i)=>i&&r.start<ranges[i-1].start+2*ranges[i-1].w*ranges[i-1].h))
             grids.clear();
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,positions,grids,canvasReaders,sets,attributeReaders,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,predicates,predicateRoots,positions,grids,canvasReaders,sets,attributeReaders,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -376,6 +427,9 @@ function prepare(rom){
         if(triggers.size)for(const a of triggerReaders)for(const [off,dst,field] of [[14,0,0],[38,0,0],[40,1,1],[46,1,2],[52,1,3]]){
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.trigger${n}(g,R[2]+${field});`);
         }
+        if(predicates.size)for(const a of predicateReaders)
+            for(const [off,out,delta] of [[16,1,0],[18,0,1],[34,5,0],[36,0,1],[70,0,0],[72,1,1],[78,1,2],[84,1,3]])
+                sites.set(ROM+a+off,`R[${out}]=NativeWorldLayout.predicate${n}(g,R[6]+${delta});`);
         for(const [start,{reader:a}] of positions)for(const [off,dst,field] of [[26,1,0],[30,2,1],[38,4,2],[44,4,4]])
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.position${n}(g,R[5],${field},${hexLiteral(start)});`);
         if(grids.size)for(const [a,frame] of canvasReaders){
@@ -452,6 +506,19 @@ function emit(dir,plans){
             out.push(`static int trigger${i}(Game g,int p){int i=java.util.Arrays.binarySearch(T${i}A,p);if(i>=0)return T${i}K[i];`,
                 `i=-i-2;if(i<0||T${i}K[i]==0)return g.rb(p);int d=p-T${i}A[i];return d>=1&&d<=4?(T${i}P[i]>>>(8*(d-1)))&255:g.rb(p);}`);
         }
+        if(p.predicates?.size){
+            const rs=[...p.predicates.values()].sort((a,b)=>a.addr-b.addr);
+            for(const [key,col] of [["A",r=>r.addr],["V",r=>r.lhs|(r.rhs<<16)],["P",r=>r.target]]){
+                const slices=[];
+                for(let k=0;k<rs.length;k+=256)slices.push(rs.slice(k,k+256));
+                for(const [j,part] of slices.entries())
+                    out.push(`private static int[] predicates${i}${key}${j}(){return new int[]{${part.map(col).map(hex).join(",")}};}`);
+                out.push(`private static final int[] C${i}${key}=combine(new int[][]{${slices.map((_,j)=>`predicates${i}${key}${j}()`).join(",")}},${rs.length});`);
+            }
+            out.push(`static int predicate${i}(Game g,int p){int j=java.util.Arrays.binarySearch(C${i}A,p);if(j<0)j=-j-2;`,
+                `if(j>=0){int d=p-C${i}A[j],v=C${i}V[j];if(d<2||v!=0&&d<4)return (v>>>(d*8))&255;`,
+                `if(v!=0&&d<8)return (C${i}P[j]>>>((d-4)*8))&255;}return g.rb(p);}`);
+        }
         if(p.positions.size){
             for(const [base,{rows}] of p.positions){
                 const vals=rows.flatMap(r=>[r.g,r.m,r.x,r.y]);
@@ -521,7 +588,7 @@ function emit(dir,plans){
         out.push(`static int fieldByte${i}(Game g,int a){int d=a-${hex(p.headerBegin)};return d>=0&&d<${28*p.records.length}?(field${i}(g,a&~3)>>>(8*(d&3)))&255:g.rb(a);}`,
             `static int fieldHalf${i}(Game g,int a){int d=a-${hex(p.headerBegin)};return d>=0&&d<${28*p.records.length}&&(d&1)==0?(field${i}(g,a&~3)>>>(8*(d&3)))&65535:g.ldrh(a);}`);
     }
-    if(plans.some(p=>p.triggers.size))out.push("private static int[] combine(int[][] a,int n){int[] r=new int[n];int k=0;for(int[] v:a){System.arraycopy(v,0,r,k,v.length);k+=v.length;}return r;}");
+    if(plans.some(p=>p.triggers.size||p.predicates?.size))out.push("private static int[] combine(int[][] a,int n){int[] r=new int[n];int k=0;for(int[] v:a){System.arraycopy(v,0,r,k,v.length);k+=v.length;}return r;}");
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }

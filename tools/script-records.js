@@ -135,6 +135,7 @@ function prepare(rom,world=[]){
     }
     for(const model of launches.values())for(const plan of world){
         for(const {tag,target} of plan.triggers.values())if(tag&1)close(model,target);
+        for(const target of plan.predicateRoots??[])close(model,target);
     }
     for(const model of launches.values()){
         if(!model.streams.size)continue;
