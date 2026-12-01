@@ -43,6 +43,7 @@
         "arm-dispatch",
         "thumb-dispatch",
         "thumb-callback-catalog",
+        "thumb-phase-chain",
         "computed-bucket-vtables",
         "thumb-enum-tables",
         "iwram",
@@ -224,6 +225,9 @@
     },
     "arm-dispatch": {
       "bash": "java/check-local-arm-dispatch.sh"
+    },
+    "thumb-phase-chain": {
+      "bash": "java/check-thumb-phase-chain.sh"
     },
     "thumb-dispatch": {
       "bash": "java/check-local-thumb-dispatch.sh"

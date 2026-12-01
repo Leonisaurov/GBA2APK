@@ -283,6 +283,16 @@ for(const [outer,rows] of phase.nested){
   for(const a of rows)for(const target of phase.banks.get(a))effectCallbacks.targets.add(target);
   (effectCallbacks.nested??=new Map()).set(outer,rows);
 }
+if(thumbCallbacks){
+  const phaseChain=require("./thumb-phase-chain").prepare(rom);
+  for(const [base,rows] of phaseChain.banks){
+    if(effectCallbacks.banks.has(base))continue;
+    for(const [site,plan] of phaseChain.sites)if(plan.base===base&&!effectCallbacks.sites.has(site)){
+      effectCallbacks.banks.set(base,rows);effectCallbacks.sites.set(site,plan);
+      for(const target of rows)effectCallbacks.targets.add(target);
+    }
+  }
+}
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom,indexedTaskCatalog,indexedFade.plans):null;

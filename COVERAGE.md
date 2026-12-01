@@ -24,6 +24,10 @@ La copia de un objeto normal reconstruye sus seis palabras tipadas
 en dos ráfagas y conserva los avances de origen y destino. El índice
 y el rango de destino se vuelven a verificar en las dos lecturas.
 Los clones procedentes de otro mapa no se admiten por este contrato.
+Las tablas Thumb por fase solo permiten los destinos comprobados para
+iniciar, esperar y cerrar el estado. Una tabla vecina sirve para
+confirmar el fin, no para admitir fases adicionales.
+
 Los pares de transición se leen en los dos sentidos solo cuando el
 recorrido original acota el número de filas y los dos identificadores
 de mapa de cada par existen en el catálogo comprobado.
