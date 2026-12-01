@@ -227,6 +227,7 @@ function prepare(rom,fontPlans=[]){
         sites.set(ROM+f+0x5e,"R[0]=NativeMenuText.read(g,R[3]);");
         for(const off of [0x68,0x78])sites.set(ROM+f+off,"R[0]=NativeMenuText.read(g,R[0]);");
     }
+    const keyboardMaps=new Map();
     // Keyboard/layout rows carry a length, option bits and a prompt.
     // The selector is read from a live workspace byte; the resulting ROM
     // record is stored into that same workspace slot. Keep both live.
@@ -259,6 +260,7 @@ function prepare(rom,fontPlans=[]){
             layout.some((a,i)=>a!==table-12*(layout.length-i)))continue;
         pages.set(table,ptrs);
         for(const [a,row] of rows){keyboards.set(a,row);roots.add(row.text);}
+        keyboardMaps.set(workspace+":"+offset,rows);
         sites.set(ROM+p-2,"R[0]=NativeMenuText.page(g,R[0]);");
         const set=(at,rd,reg,field,word=false)=>sites.set(ROM+at,
             `R[${rd}]=NativeMenuText.keyboard(g,R[${reg}],${field},${word});`);
@@ -276,6 +278,26 @@ function prepare(rom,fontPlans=[]){
             if((field&0xf838)===(0x7800|(row<<3))&&(field>>>6&31)<8)set(l+6,k,row,field>>>6&31);
             if((field&0xfff8)===(0x6880|(row<<3)))set(l+6,k,row,8,true);
         }
+    }
+    // Load an indirect callback indexed by an already typed layout
+    // field. The exact live layout and the BX consumer are independent
+    // witnesses; dispatch still uses the game's original register.
+    if(keyboardMaps.size)for(const p of find(rom,0xffff,0x6800,HEADER+20,rom.length-12)){
+        const f=p-20;
+        if(!shape(f,[0xb500])||(h(f+2)&0xff00)!==0x4900||(h(f+4)&0xff00)!==0x4800||
+            (h(f+8)&0xff00)!==0x4a00||!shape(f+6,[0x6800])||!shape(f+10,[0x1880,0x6800])||
+            (h(f+14)&0xf83f)!==0x7800||!shape(f+16,[0x0080,0x1840,0x6800])||
+            !shape(bl(p+2),[0x4700])||!shape(p+6,[0xbc01,0x4700]))continue;
+        const layouts=keyboardMaps.get(lit(f+4)+":"+lit(f+8)),field=h(f+14)>>>6&31,table=lit(f+2),b=table-ROM;
+        if(!layouts||field<2||field>3||table===null||(table&3)||pages.size>=16)continue;
+        const used=new Set([...layouts.values()].map(r=>r.fields[field])),count=Math.max(...used)+1;
+        if(used.size<2||count>16||!good(b,4*(count+1))||(w(b+count*4)&1))continue;
+        const callbacks=Array.from({length:count},(_,i)=>w(b+4*i));
+        if(callbacks.some(a=>!(a&1)||!good(a-ROM-1,4)||
+            (h(a-ROM-1)&0xff00)!==0xb500&&h(a-ROM-1)!==0x4770))continue;
+        pages.set(table,callbacks);
+        sites.set(ROM+p,"R[0]=NativeMenuText.page(g,R[0]);");
+        targets.set(ROM+p,callbacks);
     }
     if(roots.size>256)return {sites:new Map(),exports,icons,glyphWidths:new Map(),attributes:new Map()};
     const begins=[...roots].sort((a,b)=>a-b);
