@@ -29,3 +29,24 @@ if GBA2APK_RESUME="$tmp/corrupt.state" "${j}java" -cp "$tmp/cold/classes" com.gb
 fi
 grep -Fq 'Punto de control dañado' "$tmp/rejected"
 echo "PASS exact frames 12 and 39: same execution trace, frame and SRAM; corrupted snapshot rejected"
+
+
+# The same arnés reports coverage even on failure, without counting the
+# block that attempted to read an opaque/untranslated cartridge span.
+node - "$tmp/opaque.gba" <<'JS'
+const b=Buffer.alloc(1024);
+const w=(p,v)=>b.writeUInt32LE(v,p);
+w(0,0xea00007e);b[0xb2]=0x96;
+w(0x200,0xea000006);w(0x220,0xe59f1008);w(0x224,0xe5912000);
+w(0x228,0xeafffffe);w(0x230,0x08000300);w(0x300,0x91ac852d);
+require("node:fs").writeFileSync(process.argv[2],b);
+JS
+if GBA2APK_COVERAGE_FILE="$tmp/partial.txt" bash "$root/java/probe-detached.sh" "$tmp/opaque.gba" "$tmp/rejected-opaque" 2;then
+  echo 'La lectura fuera del contrato quedó aceptada' >&2; exit 1
+fi
+grep -Fq 'lectura de cartucho no traducida: 0x8000300' "$tmp/rejected-opaque/run.log"
+grep -Fxq '0x08000200' "$tmp/partial.txt"
+if grep -Fxq '0x08000220' "$tmp/partial.txt";then
+    echo 'La cobertura incluyó un bloque abortado' >&2; exit 1
+fi
+echo 'PASS detached run counts completed dispatches and excludes the first failing block'

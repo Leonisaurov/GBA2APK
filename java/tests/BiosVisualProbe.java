@@ -30,8 +30,9 @@ public final class BiosVisualProbe {
             for(int i=12;i<e.length;i++)
                 if(resource(g,e[0],i-12,bytes)!=resource(g,e[4],i-12,bytes))
                     throw new AssertionError("datos del segundo llamador BIOS "+(i-12));
-            String error=service==0x10||service==0x13||service>=0x16?
-                    "BIOS SWI "+Integer.toHexString(service):"cartucho no traducida";
+            // All these calls still have a cartridge source. A valid RAM
+            // decoder fallback does not authorize reading that cartridge.
+            String error="cartucho no traducida";
             rejectVeneer(e[5],e[0],info,0x08000100|(e[6]&1),e[11]!=0,error);
             rejectVeneer(e[5],e[0]+2,info,e[6],e[11]!=0,error);
             if(info!=0)rejectVeneer(e[5],e[0],info+4,e[6],e[11]!=0,error);

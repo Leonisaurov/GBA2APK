@@ -145,10 +145,6 @@ public final class Game {
             if(key==paletteCopyReturn){paletteCopy=null;tilesCopy=null;}
             if(key==printableReturn)printableText=null;
             keysTrace[traceCount++&63]=key;
-            // In detached mode the image is intentionally empty; the
-            // generated address span, not the byte array, bounds the trace.
-            if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+Program.ROM_LENGTH)
-                romCoverage.set(key-0x08000000);
             if(blockObserver!=null)blockObserver.accept(key);
             int spent;
             if (key==IRQ_RETURN) {
@@ -159,6 +155,10 @@ public final class Game {
             if(spent==0)spent=flashReadThunk(key);
             if(spent==0)spent=fireRedFlashCopy(key);
             if(spent==0) unsupported("bloque sin traducir");
+            // Count a completed dispatch, not its failing attempt. Report
+            // attempted addresses separately via the observer/error trace.
+            if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+Program.ROM_LENGTH)
+                romCoverage.set(key-0x08000000);
             blocks++; advance(spent);
             if(serial!=t){if(renderOutput)render(); return;}
         }
