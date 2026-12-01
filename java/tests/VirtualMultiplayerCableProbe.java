@@ -1,0 +1,80 @@
+package com.gba2apk.game;
+
+import static com.gba2apk.game.VirtualMultiplayerCable.Transport.*;
+import static com.gba2apk.game.VirtualMultiplayerCable.Admission.*;
+
+public final class VirtualMultiplayerCableProbe {
+    private static final int MODE=MultiplayerSerial.MODE|MultiplayerSerial.IRQ;
+    private static void check(boolean v,String m){if(!v)throw new AssertionError(m);}
+    private static void tick(VirtualMultiplayerCable cable,MultiplayerSession p,MultiplayerSession c,int count){
+        for(int i=0;i<count;i++){cable.tick();p.pump();c.pump();}
+    }
+    private static void words(MultiplayerSerial s,int p,int c){
+        check(s.readReceive(0)==p&&s.readReceive(1)==c,"received words");
+    }
+    private static void admission(){
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        check(d.admit(BLUETOOTH)==PERMISSION&&d.admit(USB_IP)==PERMISSION,"permission");
+        d.permitted=true;
+        check(d.admit(BLUETOOTH)==PAIRING,"unpaired");
+        check(d.admit(USB_IP)==USB_NETWORK,"USB cable alone insufficient");
+        d.usbNetwork=true;
+        check(d.admit(USB_IP)==USB_ADDRESS,"no local address");
+        d.usbAddress=true;
+        check(d.admit(USB_IP)==READY&&d.admit(BLUETOOTH)==PAIRING,"no USB-to-radio fallback");
+        d.paired=true;
+        check(d.admit(BLUETOOTH)==READY,"paired");
+        VirtualMultiplayerCable.Device denied=new VirtualMultiplayerCable.Device();
+        try{new VirtualMultiplayerCable(BLUETOOTH,d,denied,1,1);throw new AssertionError("peer denied");}
+        catch(IllegalStateException expected){}
+    }
+    private static void exercise(VirtualMultiplayerCable.Transport transport){
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;
+        VirtualMultiplayerCable cable=new VirtualMultiplayerCable(transport,d,d,4,3);
+        MultiplayerSerial p=new MultiplayerSerial(false),c=new MultiplayerSerial(true);
+        MultiplayerSession ps=new MultiplayerSession(p,false,cable.parent),cs=new MultiplayerSession(c,true,cable.child);
+        p.writeControl(MODE);c.writeControl(MODE);ps.pump();cs.pump();
+        tick(cable,ps,cs,3);
+        check(cable.child.partialBytes()==0&&!p.ready()&&!c.ready(),"latency");
+        tick(cable,ps,cs,6);
+        check(p.ready()&&c.ready(),"fragmented HELLO");
+        p.writeSend(0x1357);c.writeSend(0x2468);
+        check(p.writeControl(MODE|MultiplayerSerial.BUSY)&&ps.startRound(),"start");
+        tick(cable,ps,cs,4);
+        check(p.busy()&&!c.busy()&&cable.child.partialBytes()==3,"partial frame invisible");
+        tick(cable,ps,cs,30);
+        words(p,0x1357,0x2468);words(c,0x1357,0x2468);
+        check(p.takeInterrupt()&&c.takeInterrupt()&&!p.takeInterrupt()&&!c.takeInterrupt(),"completion IRQ");
+        check(ps.startRound(),"new round");
+        tick(cable,ps,cs,13);
+        check(p.busy()&&c.busy()&&cable.parent.partialBytes()>0,"mid-reply");
+        cable.cut();ps.pump();cs.pump();
+        check(!p.ready()&&!c.ready()&&!p.busy()&&!c.busy(),"cut retires both");
+        check((p.readControl()&MultiplayerSerial.ERROR)!=0&&(c.readControl()&MultiplayerSerial.ERROR)!=0,"cut error");
+        check(p.takeInterrupt()&&c.takeInterrupt(),"cut IRQ");
+        words(p,0xffff,0xffff);words(c,0xffff,0xffff);
+        VirtualMultiplayerCable fresh=new VirtualMultiplayerCable(transport,d,d,1,16);
+        MultiplayerSession p2=new MultiplayerSession(p,false,fresh.parent),c2=new MultiplayerSession(c,true,fresh.child);
+        p2.pump();c2.pump();tick(fresh,p2,c2,1);
+        ps.pump();cs.disconnect();
+        check(p.ready()&&c.ready()&&!ps.isLive()&&!cs.isLive(),"only new connection owns state");
+        p.writeSend(0x9876);c.writeSend(0xabcd);
+        check(p2.startRound(),"round after reconnect");
+        tick(fresh,p2,c2,3);
+        words(p,0x9876,0xabcd);words(c,0x9876,0xabcd);
+    }
+    private static void ordering(){
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        d.permitted=d.paired=true;
+        VirtualMultiplayerCable cable=new VirtualMultiplayerCable(BLUETOOTH,d,d,2,2);
+        check(cable.parent.offer(new byte[]{1})&&cable.parent.offer(new byte[]{2}),"queue frames");
+        for(int i=0;i<15;i++)cable.tick();
+        check(cable.child.poll()[0]==1&&cable.child.poll()[0]==2&&cable.child.poll()==null,"FIFO frames");
+    }
+    public static void main(String[] args){
+        admission();ordering();
+        exercise(BLUETOOTH);exercise(USB_IP);
+        System.out.println("PASS virtual Bluetooth/USB admission, latency, ordered framing, mid-reply cut, IRQ and reconnection");
+    }
+}
