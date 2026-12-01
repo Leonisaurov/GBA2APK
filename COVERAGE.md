@@ -119,6 +119,9 @@ El mismo contrato admite otra forma de pasar la paleta, sufijos
 terminados vacíos y dos filas de decoración validadas por su
 consumidor común. Las pruebas excluyen los bytes posteriores al
 terminador, los registros contiguos y las llamadas no relacionadas.
+La reapertura del mapa copia su encabezado verificado por una segunda
+ruta que conserva otro registro del grupo. Se comprueban las siete
+palabras, los dos avances de puntero y la resolución del diseño vivo.
 
 Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.

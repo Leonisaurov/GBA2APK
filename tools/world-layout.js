@@ -1078,6 +1078,24 @@ function prepare(rom){
             for(const [off,second] of [[30,false],[68,true]])
                 sites.set(ROM+a+off,`R[0]=NativeWorldLayout.tileAttribute${n}(g,R[0],R[4],${second});`);
         }
+        // A restore can copy the same proved 28-byte header and then
+        // resolve its live layout ID again. Tie both RAM slots and both
+        // callees to the primary reader, preserve its different register
+        // list and both source writebacks.
+        const saveSlots=new Set(readers.map(a=>lit(a+4)));
+        if(layoutVector)for(const p of find(rom,0xffff,0xc82c,HEADER+32,rom.length-26)){
+            const a=p-32;
+            if(!eq(a,[0xb530])||(h(a+2)&0xff00)!==0x4c00||(h(a+4)&0xff00)!==0x4800||
+                !headers.has(lit(a+2))||!saveSlots.has(lit(a+4))||
+                !eq(a+6,[0x6801,0x2004,0x5608,0x0400,0x0c00,0x7949,0x0609,0x1609,0x0409,0x0c09])||
+                jump(a+26)!==f||!eq(a+30,[0x1c21,0xc82c,0xc12c,0xc82c,0xc12c,0x6800,0x6008])||
+                jump(a+44)!==layoutVector.get-28||!eq(a+48,[0x6020,0xbc30,0xbc01,0x4700]))continue;
+            for(const off of [32,36]){
+                const body=[2,3,5].map((r,i)=>`R[${r}]=NativeWorldLayout.field${n}(g,(R[0]&~3)+${4*i});`);
+                sites.set(ROM+a+off,body.join("")+"R[0]+=12;");
+            }
+            sites.set(ROM+a+40,`R[0]=NativeWorldLayout.field${n}(g,R[0]);`);
+        }
         for(const a of readers){
             // LDS/STS copy preserves each original register, including
             // the advanced source and the game's distinct destination.

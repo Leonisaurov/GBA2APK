@@ -30,6 +30,12 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     lit(getter+2,0,gpool,stageSlot);lit(getter+20,0,gpool+4,R+vector);
     seq(getter+22,[0x3901,0x0089,0x1809,0x6808,0xbc02,0x4708]);
     w(vector,R+layout);w(vector+4,0);w(vector+8,R+layout);
+    const restore=0x6e00+0xc0*(arity.length-2),restorePool=restore+64;
+    const restoreCall=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    seq(restore,[0xb530,0,0,0x6801,0x2004,0x5608,0x0400,0x0c00,0x7949,0x0609,0x1609,0x0409,0x0c09]);
+    lit(restore+2,4,restorePool,0x02002300);lit(restore+4,0,restorePool+4,stageSlot);
+    restoreCall(restore+26,selector);seq(restore+30,[0x1c21,0xc82c,0xc12c,0xc82c,0xc12c,0x6800,0x6008]);
+    restoreCall(restore+44,getter);seq(restore+48,[0x6020,0xbc30,0xbc01,0x4700]);
     const collector=0x4ec0+0x52*(arity.length-2),epool=(collector+76)&~3,events=0x6c0;
     seq(collector,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb082,0x2000,0x4681,0x4680]);
     lit(collector+18,1,epool,0x02002300);seq(collector+20,[0x6848,0x7800,0x4581,0xd300,0xe085]);
@@ -334,6 +340,24 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     assert.equal(a.plans[0].groups.length,arity.length);
     assert.deepEqual(a.sites.get(R+selector+16),"R[0]=NativeWorldLayout.header0(g,R[1],R[0]);");
     assert.match(a.sites.get(R+reader+32),/R\[0\]\+=12/);
+    const regs=new Int32Array(8),baseHeader=R+headers+28,reads=[];
+    regs[0]=baseHeader;regs[6]=0x55aaa5;
+    const typed={field0(_g,at){reads.push(at);return b.readUInt32LE(at-R);}};
+    for(const off of [32,36,40]){
+        const body=a.sites.get(R+restore+off);
+        new Function("R","g","NativeWorldLayout",body)(regs,{},typed);
+        if(off!==40)assert.equal(regs[0],baseHeader+(off===32?12:24));
+    }
+    assert.deepEqual(reads,Array.from({length:7},(_,i)=>baseHeader+4*i));
+    assert.equal(regs[5],b.readUInt32LE(baseHeader-R+20));
+    assert.equal(regs[0],b.readUInt32LE(baseHeader-R+24));
+    assert.equal(regs[6],0x55aaa5);
+    for(const edit of [x=>x.writeUInt32LE(0x02002304,restorePool),x=>x.writeUInt32LE(stageSlot+4,restorePool+4),
+        x=>x.writeUInt16LE(0xc84c,restore+32),x=>x.writeUInt16LE(0xc14c,restore+38),
+        x=>x.writeUInt16LE(0x4600,restore+44),x=>x.writeUInt16LE(0x6028,restore+48),
+        x=>x.writeUInt32LE(R+layout+4,vector)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).sites.has(R+restore+32),false);
+    }
     assert.deepEqual(a.plans[0].layoutVector.values,[R+layout,0,R+layout]);
     const mismatch=Buffer.from(b);mismatch.writeUInt32LE(R+layout+4,vector);
     assert.equal(prepare(mismatch).plans[0].layoutVector,null);
