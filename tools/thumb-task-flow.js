@@ -136,6 +136,7 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null,s
         }else if((op&0xf000)===0x9000){if(op&0x0800)r[(op>>>8)&7]=null;}
         else if((op&0xf000)===0xa000)r[(op>>>8)&7]=null;
         else if((op&0xff00)===0xb000){}
+        else if(op===0xb400||op===0xbc00){valid=false;break;} // implicit PC transfer
         else if((op&0xfe00)===0xb400){}
         else if((op&0xfe00)===0xbc00){
             if(op&0x0100)continue;

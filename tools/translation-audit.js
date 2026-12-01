@@ -161,6 +161,7 @@ module.exports.indirectFamily=function(thumb,op){
         if((op&0xff87)===0x4487)return "add-pc-register";
         if((op&0xff87)===0x4687)return "mov-pc-register";
         if((op&0xf8ff)===0xc800)return "ldm-empty-list-pc";
+        if(op===0xbc00)return "pop-empty-list-pc";
         if((op&0xff00)===0xbd00)return "pop-pc";
     }else{
         if((op&0x0ffffff0)===0x012fff10)return "bx-register";

@@ -14,6 +14,7 @@
       "gates": [
         "instruction-inventory",
         "thumb-sp-arithmetic",
+        "thumb-empty-stack-transfer",
         "arm-predication",
         "thumb-link-halves",
         "conditional-link",
@@ -253,6 +254,10 @@
     },
     "arm-predication": {
       "bash": "java/check-arm-predication.sh",
+      "quick": true
+    },
+    "thumb-empty-stack-transfer": {
+      "bash": "java/check-thumb-empty-stack-transfer.sh",
       "quick": true
     },
     "thumb-sp-arithmetic": {

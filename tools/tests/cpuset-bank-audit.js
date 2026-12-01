@@ -41,6 +41,13 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
     }
     const bad=Buffer.from(b);bad.writeUInt16LE(0x4710,src+6);
     assert.deepEqual(api.classify(bad,plan).unresolved,[dest+7]);
+    // Unlike a nonempty POP of only low registers, the empty form loads
+    // a target from SP. A copied-code proof must not follow that fallthrough.
+    const emptyPop=Buffer.from(b);emptyPop.writeUInt16LE(0xbc00,src+8);
+    const unknownExit=api.classify(emptyPop,plan,true);
+    assert(unknownExit.findings.includes("control Thumb indirecto"));
+    assert(!unknownExit.instructions.some(x=>x.offset===10));
+    assert.equal(api.installable(emptyPop).length,0);
     const both=Buffer.from(b);
     both.writeUInt32LE(0xe28f0001,src+16);both.writeUInt32LE(0xe12fff10,src+20);
     both.writeUInt16LE(0x4770,src+24);

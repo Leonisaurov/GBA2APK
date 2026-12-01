@@ -495,6 +495,12 @@ function translateThumb(half, addr, nextHalf) {
   if ((h & 0xF600) === 0xB400) {
     const L = (h >> 11) & 1, pcr = (h >> 8) & 1, list = h & 0xff;
     const n = listBitsCount(list) + (pcr ? 1 : 0);
+    // On ARM7TDMI an empty list transfers PC but adjusts SP by sixteen
+    // words. POP stays in Thumb; PUSH stores the architectural PC + 2.
+    if (n===0) {
+      if (L) return `R[15] = gba_rw(R[13] & ~3u) & ~1u; R[13] += 64u; goto gba_dispatch;`;
+      return `R[13] -= 64u; gba_ww(R[13] & ~3u, ${tpc(addr)+2}u);`;
+    }
     if (L === 0) { // PUSH (STMDB): el registro de NÚMERO MÁS BAJO queda en la
                    // dirección MÁS BAJA; LR (R14) es el de número más alto.
       const total = listBitsCount(list) + (pcr ? 1 : 0);

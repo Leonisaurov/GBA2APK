@@ -681,8 +681,7 @@ function thumbFlow(half, next) {
       [0,2].includes((h >>> 8) & 3) && ((h & 7) | ((h >>> 4) & 8)) === 15)
     return { term: "dyn" };                            // ADD/MOV pc (high register)
   if ((h & 0xF8FF) === 0xC800) return { term: "dyn" }; // LDM lista vacía carga PC
-  if ((h & 0xF600) === 0xB400 && ((h >> 11) & 1) === 1 && ((h >> 8) & 1) === 1)
-    return { term: "dyn" };                            // POP {pc}
+  if (h===0xbc00 || (h&0xff00)===0xbd00) return { term: "dyn" }; // POP {}, POP {..., pc}
   return { term: null };
 }
 

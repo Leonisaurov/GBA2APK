@@ -125,6 +125,7 @@ function classify(rom,bank,details=false){
                 if(seen.has(at)){if(seen.get(at)!==depth)invalid=true;continue;}
                 seen.set(at,depth);
                 const op=h(at),form=op&0xf800,put=(q,d=depth)=>work.push([q,d]);
+                if(op===0xb400||op===0xbc00){invalid=true;break;} // special PC transfer, not a stack no-op
                 if((op&0xfe00)===0xb400){put(at+2,depth+4*popcount(op&511));continue;}
                 if((op&0xff00)===0xbc00){
                     const d=depth-4*popcount(op&255);
@@ -243,7 +244,7 @@ function classify(rom,bank,details=false){
             }else if((instr&0xff00)===0xbd00)next=false;
             else if((instr&0xf800)===0x4800)pool(((p+4)&~3)+4*(instr&255));
             else if((instr&0xff87)===0x4687||(instr&0xff87)===0x4487||
-                    instr===0xc800||(instr&0xf800)===0xf800){
+                    instr===0xc800||instr===0xbc00||(instr&0xf800)===0xf800){
                 findings.add("control Thumb indirecto");next=false;
             }
         }else{
