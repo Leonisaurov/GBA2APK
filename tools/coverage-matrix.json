@@ -42,6 +42,7 @@
         "guarded-memory",
         "computed-thumb-register-targets",
         "indirect-register-context",
+        "thumb-stack-provenance",
         "relocated-holdouts",
         "arm-dispatch",
         "outlined-arm-dispatch",
@@ -197,6 +198,10 @@
     }
   ],
   "gates": {
+    "thumb-stack-provenance": {
+      "node": "tools/tests/stack-provenance/verify-shape.js",
+      "quick": true
+    },
     "indirect-register-context": {
       "node": "tools/tests/indirect-context.js",
       "quick": true

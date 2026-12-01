@@ -117,3 +117,12 @@ BGX hay que conectar el bus y sus esperas a un reloj común, introducir
 puntos de cesión en los bloques y verificar tanto la muestra de PPU
 como el orden de IRQ. No se cambia la ruta de DMA inmediata ni se declara
 arreglada la discrepancia de imagen hasta superar la comparación.
+
+Para los retornos de pila, el módulo separado `thumb-stack-provenance`
+sigue la identidad exacta de LR, los desplazamientos de SP y las
+escrituras a sus ranuras. En una unión del grafo solo conserva hechos
+comunes a todos los caminos. Las pruebas cubren entradas adicionales,
+sobrescritura parcial, pila desequilibrada y llamadas opacas. La prueba
+exige una región cerrada y pila normal; aún **no** se usa para reclasificar
+saltos de producción hasta demostrar dichos límites y los efectos de las
+llamadas en regiones reales.
