@@ -42,7 +42,7 @@ function prepare(rom){
             !shape(fn+0x90,[0x4640,0x8801,0x4c00,0x0c20,0x4281,0xd12f,0x4641,0x68c8,0x60f8,0x8880])||
             !shape(fn+0xfc,[0x4641,0x8808,0xf000,0xf800,0x1c39,0x3140,0x8008])||
             !shape(fn+0x124,[0x4640,0x8841,0x4800,0x4281,0xd009,0x4641,0x8848,0xf000,0xf800]))continue;
-        eng.set(fn,{fn,rows:new Map(),coordinates:new Map(),offsets:new Map()});
+        eng.set(fn,{fn,rows:new Map(),coordinates:new Map(),offsets:new Map(),shadowOam:new Map()});
     }
     if(!eng.size)return {plans,sites,seeds};
     for(const f of roots){
@@ -63,15 +63,37 @@ function prepare(rom){
             if(preservesArgument(x))continue;
             break;
         }
-        if(!ref)continue;
-        const refs=[[ref,definition]],q=definition;
-        if(good(q-12,12)&&(h(q-12)&0xf8ff)===0x2800&&(h(q-10)&0xff00)===0xd000&&
+        const refs=ref?[[ref,definition]]:[],q=definition;
+        if(!ref){
+            // A 24-byte template list walks a closed byte-indexed loop.
+            // The following iteration update must branch back to the
+            // same address calculation, not to a similar nearby loop.
+            for(let b=p-2;b>=Math.max(HEADER+8,p-28);b-=2){
+                if(!shape(b-8,[0x0060,0x1900,0x00c0,0x4900,0x1840])){
+                    if(preservesArgument(h(b)))continue;
+                    break;
+                }
+                const table=lit(b-2);
+                if(!table)break;
+                for(let step=p+4;step<p+120&&good(step,10);step+=2){
+                    if(!shape(step,[0x1c60,0x0600,0x0e04])||(h(step+6)&0xff00)!==0x2c00||
+                        (h(step+8)&0xff00)!==0xd900||step+12+((h(step+8)<<24)>>23)!==b-8)continue;
+                    const count=(h(step+6)&255)+1,base=table.value-ROM;
+                    if(count>=2&&count<=16&&good(base,24*count)&&!ov(base,24*count,b-8,p+4-(b-8))&&
+                        !ov(base,24*count,table.a,4)&&!ov(base,24*count,step,10))
+                        for(let n=0;n<count;n++)refs.push([{...table,value:table.value+24*n},b-8]);
+                    break;
+                }
+                break;
+            }
+        }
+        if(ref&&good(q-12,12)&&(h(q-12)&0xf8ff)===0x2800&&(h(q-10)&0xff00)===0xd000&&
             q-6+((h(q-10)<<24)>>23)===q&&(h(q-8)&0xff00)===0x4800&&(h(q-6)&0xf800)===0xe000&&
             q-2+((h(q-6)<<21)>>20)===q+2){
             const alternate=lit(q-8);
             if(alternate)refs.push([alternate,q-12]);
         }
-        if(shape(q+2,[0x4680,0x2110,0x2211,0x2302])&&p===q+10){
+        if(ref&&shape(q+2,[0x4680,0x2110,0x2211,0x2302])&&p===q+10){
             let second=-1;
             for(let k=p+4;k<=p+64;k+=2)
                 if(shape(k,[0x4640,0x3018,0x2110,0x2209,0x2303,0xf000,0xf800])&&call(k+10)===call(p)){
@@ -100,6 +122,37 @@ function prepare(rom){
             e.rows.set(ref.value,{template:ref.value,tileTag:h(at),paletteTag:h(at+2),oam,anims,images,affines,callback,
                 first:[a&255,mode,gfx,(a>>>12)&1,(a>>>13)&1,shape,b&511,(b>>>9)&31,b>>>14],
                 second:[c&1023,(c>>>10)&3,c>>>12,d]});
+        }
+    }
+    // Some callers copy a selected ROM template to an EWRAM shadow and
+    // patch its tag and animation reference before passing it to the
+    // constructor. Match that separate producer, and only retain the OAM
+    // value whose pointer and invariant descriptor fields still agree.
+    for(const p of find(rom,0xffff,0x2c03,HEADER,rom.length-34)){
+        if(!shape(p,[0x2c03,0xd900,0x2400,0x4b00,0x4a00,0x0060,0x1900,0x00c0,0x1c19,0x1880,
+            0xc854,0xc154,0xc854,0xc154,0x805d,0x4800,0x6098]))continue;
+        const shadow=lit(p+6),donor=lit(p+8),anim=lit(p+30);
+        if(!shadow||!donor||!anim||(shadow.value&3)||shadow.value<0x02000000||shadow.value+24>0x02040000||
+            (donor.value&3)||!good(donor.value-ROM,96)||ov(donor.value-ROM,96,p,34)||
+            [shadow,donor,anim].some(x=>ov(donor.value-ROM,96,x.a,4)))continue;
+        const rows=new Map();
+        for(let n=0;n<4;n++){
+            const at=donor.value-ROM+24*n,oam=w(at+4),o=oam-ROM,cb=w(at+20);
+            const f=cb-ROM-1,affines=w(at+16);
+            if((oam&3)||!good(o,8)||ov(o,8,donor.value-ROM,96)||!(cb&1)||!good(f,2)||
+                (affines&3)||!good(affines-ROM,4))break;
+            const leaf=shape(f,[0x4900,0x61c1,0x4770]),follow=leaf?lit(f):null;
+            if((h(f)&0xfe00)!==0xb400&&h(f)!==0x4770&&
+                (!follow||!(follow.value&1)||!good(follow.value-ROM-1,2)))break;
+            const a=h(o),b=h(o+2),c=h(o+4),d=h(o+6);
+            if((a>>>10&3)===3||(a>>>14)===3)break;
+            const key=oam+":"+cb+":"+affines+":"+h(at);
+            rows.set(key,{oam,cb,affines,tileTag:h(at),
+                first:[a&255,a>>>8&3,a>>>10&3,a>>>12&1,a>>>13&1,a>>>14,b&511,b>>>9&31,b>>>14],
+                second:[c&1023,c>>>10&3,c>>>12,d]});
+            if(n===3)for(const e of eng.values()){
+                if(e.shadowOam.size<8&&!e.shadowOam.has(shadow.value))e.shadowOam.set(shadow.value,rows);
+            }
         }
     }
     // Once a constructor is proved, look for an independently bounded x/y
@@ -153,7 +206,8 @@ function prepare(rom){
             sites.set(pc,`R[1]=NativeSpriteLayout.offset${i}_${j}(g,R[1],R[4]);`);
         f(0x62,`R[1]=NativeSpriteLayout.oam${i}(g,R[8],R[0],true);`);
         f(0x64,`R[0]=NativeSpriteLayout.oam${i}(g,R[8],R[0],false);`);
-        seeds.set(ROM+e.fn+0x76,[...new Set([...e.rows.values()].map(x=>x.callback))]);
+        seeds.set(ROM+e.fn+0x76,[...new Set([...e.rows.values()].map(x=>x.callback).concat(
+            [...e.shadowOam.values()].flatMap(rows=>[...rows.values()].map(x=>x.cb))))]);
     }
     return {plans,sites,seeds};
 }
@@ -184,6 +238,8 @@ function emit(dir,plans,indexed=null){
             `        if(src>=${hex(part[0].template)}&&src<=${hex(part[part.length-1].template)})return field${i}_${j}(g,src,off);`);
         lines.push("        return off<4?g.ldrh(src+off):g.rw(src+off);","    }",
             `    static int oam${i}(Game g,int src,int ptr,boolean hi){`);
+        for(const [shadow,entries] of p.shadowOam??[])for(const r of entries.values())
+            lines.push(`        if(src==${hex(shadow)}&&ptr==${hex(r.oam)}&&g.rh(src)==${r.tileTag}&&g.rw(src+16)==${hex(r.affines)}&&g.rw(src+20)==${hex(r.cb)})return hi?second(${r.second}):first(${r.first});`);
         for(const [j,part] of groups.entries())lines.push(
             `        if(src>=${hex(part[0].template)}&&src<=${hex(part[part.length-1].template)})return oam${i}_${j}(g,src,ptr,hi);`);
         lines.push("        return g.rw(ptr+(hi?4:0));","    }");

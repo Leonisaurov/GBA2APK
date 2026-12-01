@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x3400),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x3900),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -154,8 +154,28 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.equal(api.registeredCallbacks(b).has(ROM+leaf+1),true);
     const wrongArena=Buffer.from(b);wrongArena.writeUInt32LE(dest+68,leaf+24);
     assert.equal(api.registeredCallbacks(wrongArena).has(ROM+leaf+1),false);
+    const create=0x3440+id*0x100,donor=create+64,shadow=0x02020100+id*0x48;
+    seq(create,[0x2c03,0xd900,0x2400,0,0,0x0060,0x1900,0x00c0,0x1c19,0x1880,
+        0xc854,0xc154,0xc854,0xc154,0x805d,0,0x6098,0x4770]);
+    lit(create+6,3,create+40,shadow);lit(create+8,2,create+44,ROM+donor);
+    lit(create+30,0,create+48,ROM+anim);
+    for(let n=0;n<4;n++)words.forEach((v,i)=>w(donor+24*n+4*i,i===0?v+n:v));
+    const shadowMatch=x=>api.prepare(x).plans[0]?.shadowOam.get(shadow);
+    assert.equal(shadowMatch(b)?.size,4);
+    for(const [offset,value] of [[create+2,0xd901],[create+20,0xc814],[donor+20,0x0200]]){
+        const faulty=Buffer.from(b);faulty.writeUInt16LE(value,offset);
+        assert.equal(shadowMatch(faulty),undefined);
+    }
+    const walk=0x3700+id*0x80,walkTable=0x3820+id*0x60;
+    seq(walk,[0x0060,0x1900,0x00c0,0,0x1840,0x2114,0x2218,0x2301]);lit(walk+6,1,walk+60,ROM+walkTable);
+    bl(walk+16,f);seq(walk+20,[0x1c60,0x0600,0x0e04,0x2c01,0xd9f0]);
+    for(let n=0;n<2;n++)words.forEach((v,i)=>w(walkTable+24*n+4*i,v));
+    const reached=x=>api.prepare(x).plans[0]?.rows.has(ROM+walkTable+24);
+    assert.equal(reached(b),true);
+    const wrongBackEdge=Buffer.from(b);wrongBackEdge.writeUInt16LE(0xd9f1,walk+28);
+    assert.equal(reached(wrongBackEdge),false);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
-        ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text].join(" ")+"\n");
+        ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text,shadow,ROM+oam].join(" ")+"\n");
 }
 console.log("PASS two typed sprite layouts, OAM bounds, callbacks, independent argument work and 20 mutations");

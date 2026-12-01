@@ -211,6 +211,13 @@ for id in 0 1; do
   "${j}java" -cp "$d/$name" com.gba2apk.game.TileLoaderProbe "${expected[@]}"
 done
 for id in 0 1; do
+  name="vram-base-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root/java/src/com/gba2apk/game/"*.java "$root/java/tests/VramBaseBiosProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.VramBaseBiosProbe "${expected[@]}"
+done
+for id in 0 1; do
   name="song-catalog-$id"
   read -r -a expected < "$d/fixtures/$name.expect"
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \

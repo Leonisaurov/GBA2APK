@@ -225,6 +225,32 @@ function vramOffsetCall(rom,p,svc){
     return {source,dest:null,info:0,sourceEnd:ROM+d.end,destEnd:0,zeroFrom:0,data:d.data.slice(0,d.size),
         halfword:true,rle:false,clearR3:true,vramOffset:true,offsetReg:rd};
 }
+function vramBaseCalls(rom,p,svc){
+    if(svc!==0x12||p<0xd4||p+4>rom.length)return [];
+    const h=q=>rom.readUInt16LE(q),add=h(p-2),base=literal(rom,p-4,true);
+    if(!base||base.rd!==2||(base.value&1)||base.value<VRAM||base.value>=VRAM_END||
+        (add&0xfe07)!==0x1801)return [];
+    const x=add>>>3&7,y=add>>>6&7,r=x===2?y:y===2?x:-1;
+    if(r<3||r>7)return [];
+    const out=[],seen=new Set();
+    function note(q,last){
+        const src=literal(rom,q,true);
+        if(!src||src.rd!==0||seen.has(src.value))return;
+        const at=src.value-ROM,d=decode(rom,at,false,true);
+        if(!d||(d.size&1)||d.size>0x8000||base.value+d.size>VRAM_END||
+            [[q,last],[p-4,p+4],[src.literal,src.literal+4],[base.literal,base.literal+4]].some(([a,b])=>at<b&&d.end>a))
+            return;
+        seen.add(src.value);
+        out.push({source:src.value,dest:null,sourceEnd:ROM+d.end,info:0,data:d.data,
+            halfword:true,rle:false,clearR3:true,vramBase:base.value,offsetReg:r});
+    }
+    note(p-6,p-4);
+    for(let q=p-8;q>=Math.max(0xc2,p-48);q-=2){
+        const branch=h(q);
+        if((branch&0xf800)===0xe000&&q+4+((branch<<21)>>20)===p-4)note(q-2,q+2);
+    }
+    return out;
+}
 // LZ77 into a field of a RAM object. Both layouts preserve an explicit
 // object base register; a guarded offset narrows what the caller can write.
 function wramMemberCall(rom,p,svc){
@@ -363,12 +389,13 @@ exports.veneers=function(rom){
                 if(loader){loader.wrapper=w;tileLoaders.set(loader.entry,loader);}
             }
             const plan=callPlan(rom,p,thumb,w.service,4)||(thumb?(vramOffsetCall(rom,p,w.service)||wramMemberCall(rom,p,w.service)):null);
-            if(!plan)continue;
-            const overlaps=(start,end)=>(plan.source<ROM+end&&plan.sourceEnd>ROM+start)||
-                (plan.info&&plan.info<ROM+end&&plan.info+8>ROM+start);
-            if(overlaps(w.entry,w.p+(w.thumb?4:8))||(!direct&&overlaps(dst,dst+(thumb?8:12))))continue;
-            if(++total>128||(bytes+=plan.data.length)>0x40000)return new Map();
-            w.rows.push({link:ROM+p+4+Number(thumb),plan});
+            for(const record of plan?[plan]:thumb?vramBaseCalls(rom,p,w.service):[]){
+                const overlaps=(start,end)=>(record.source<ROM+end&&record.sourceEnd>ROM+start)||
+                    (record.info&&record.info<ROM+end&&record.info+8>ROM+start);
+                if(overlaps(w.entry,w.p+(w.thumb?4:8))||(!direct&&overlaps(dst,dst+(thumb?8:12))))continue;
+                if(++total>128||(bytes+=record.data.length)>0x40000)return new Map();
+                w.rows.push({link:ROM+p+4+Number(thumb),plan:record});
+            }
         }
     }
     for(const [call,target] of thumbCalls){
@@ -391,7 +418,7 @@ exports.emit=function(dir,plans,veneers=[]){
             out.push(`static void apply${i}(Game g){g.installFastFill(${hex(p.source)},${hex(p.dest)},${hex(p.control)},${hex(p.fill)});}`);
             return;
         }
-        const dynamic=p.vramOffset||p.wramMember||p.tileLoader;
+        const dynamic=p.vramOffset||p.vramBase||p.wramMember||p.tileLoader;
         const dest=dynamic?"g.R[1]":hex(p.dest);
         const end=dynamic?`g.R[1]+${p.data.length}`:hex(p.destEnd);
         const zero=dynamic?end:hex(p.zeroFrom);
@@ -416,6 +443,8 @@ exports.emit=function(dir,plans,veneers=[]){
             const infoGuard=p.fast||p.info?`&&g.R[2]==${hex(p.fast?p.control:p.info)}`:"";
             const destGuard=p.vramOffset?
                 `g.R[6]==0x06000000&&g.R[1]==g.R[${p.offsetReg}]&&g.R[1]>=0x06000000&&g.R[1]<=${hex(VRAM_END-p.data.length)}&&(g.R[1]&1)==0`:
+                p.vramBase?
+                `g.R[2]==${hex(p.vramBase)}&&g.R[1]==g.R[2]+g.R[${p.offsetReg}]&&g.R[1]>=0x06000000&&g.R[1]<=${hex(VRAM_END-p.data.length)}&&(g.R[1]&1)==0`:
                 p.wramMember?
                 `g.R[5]>=0x02000000&&g.R[5]<=${hex(EWRAM_END-p.delta-p.data.length)}&&(g.R[5]&3)==0&&g.R[1]==g.R[5]+${p.delta}`:
                 p.tileLoader?

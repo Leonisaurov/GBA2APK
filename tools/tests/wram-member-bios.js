@@ -61,3 +61,27 @@ for(const [id,loader,wrap,outer,arena] of [[0,0x360,0x500,0x240,0x03001120],[1,0
     fs.writeFileSync(`${dir}/tile-loader-${id}.expect`,[id,ROM+wrap,ROM+inner+5,arena,...cases.flat()].join(" ")+"\n");
 }
 console.log("PASS two relocated shared tile loaders, two streams each and rejecting mutations");
+for(const [id,start,wrap,base] of [[0,0x240,0x500,0x06000500],[1,0x282,0x580,0x06001c00]]){
+    const b=Buffer.alloc(0xc00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const lit=(p,r,s,k)=>{h(p,0x4800|r<<8|((s-((p+4)&~3))/4));w(s,k);};
+    const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
+    const at=start+20,p=at+6,pool=(start+64)&~3,src=0x700+id*48,alt=0x880+id*48,bytes=32+8*id,reg=id?5:4;
+    w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59f7000);w(0x204,0xe12fff10);w(0x208,ROM+start+1);
+    lit(start,0,pool+8,ROM+alt);h(start+2,0xe008);
+    lit(at,0,pool,ROM+src);lit(at+2,2,pool+4,base);
+    h(at+4,0x1801|(id?(reg<<6)|(2<<3):(2<<6)|(reg<<3)));bl(p,wrap);h(p+4,0xe7fe);
+    h(wrap,0xdf12);h(wrap+2,0x4770);
+    for(const [i,q] of [src,alt].entries()){
+        w(q,0x10|(bytes<<8));
+        for(let j=0,k=q+4;j<bytes;j++){if(!(j&7))b[k++]=0;b[k++]=(j*9+id+36*i)&255;}
+    }
+    const rows=x=>(api.veneers(x).get(wrap*2+1)?.rows??[]).filter(r=>r.plan.vramBase);
+    assert.deepEqual(rows(b).map(x=>[x.plan.source,x.plan.vramBase,x.plan.offsetReg]),[[ROM+src,base,reg],[ROM+alt,base,reg]]);
+    for(const [pos,op,expected] of [[pool+4,base|1,0],[pool+4,0x02000000,0]]){
+        const x=Buffer.from(b);x.writeUInt32LE(op,pos);assert.equal(rows(x).length,expected);
+    }
+    const badBranch=Buffer.from(b);badBranch.writeUInt16LE(0xe009,start+2);assert.equal(rows(badBranch).length,1);
+    fs.writeFileSync(`${dir}/vram-base-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/vram-base-${id}.expect`,[id,ROM+wrap,ROM+p+5,base,reg,bytes,ROM+src,ROM+alt].join(" ")+"\n");
+}
+console.log("PASS two relinked VRAM destinations with branched LZ77 sources");

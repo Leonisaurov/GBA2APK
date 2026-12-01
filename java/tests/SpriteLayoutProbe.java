@@ -41,6 +41,14 @@ public final class SpriteLayoutProbe {
             NativeSpriteLayout.indexedNameField(g,v[18],12)!=2||
             NativeSpriteLayout.indexedNameField(g,v[18]+20,8)!=v[12]+16||
             NativeSpriteLayout.indexedNameByte(g,v[19],2)!='s')throw new AssertionError("nombre indexado");
+        int shadow=v[20],oam=v[21];
+        g.wh(shadow,v[7]+1);g.wh(shadow+2,53);g.ww(shadow+4,oam);
+        g.ww(shadow+8,0x02003200);g.ww(shadow+12,0x02003300);g.ww(shadow+16,v[5]);g.ww(shadow+20,v[6]);
+        if(NativeSpriteLayout.oam0(g,shadow,oam,false)!=v[2]||NativeSpriteLayout.oam0(g,shadow,oam,true)!=v[3])
+            throw new AssertionError("typed shadow did not retain OAM");
+        g.ww(shadow+20,v[6]+2);
+        try{NativeSpriteLayout.oam0(g,shadow,oam,true);throw new AssertionError("unmatched shadow callback accepted");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         System.out.println("PASS sprite attributes, live tile/palette tags and registered callbacks");
     }
 }
