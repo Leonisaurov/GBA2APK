@@ -16,6 +16,21 @@ function prepare(rom){
         return good(slot,4)?{slot,value:w(slot)}:null;
     };
     const bl=p=>p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
+    // A blend-control builder ORs the independent target-B background
+    // flags, then forwards them to a verified GPU register setter.
+    for(const p of find(rom,0xffff,0x8841,HEADER+2,rom.length-26)){
+        if(!shape(p-2,[0x4800,0x8841,0x8882,0x4311,0x88c0,0x4301,0x2282,0x0152,
+            0x1c10,0x4301,0x2050,0xf000,0xf800]))continue;
+        const f=bl(p+20),src=lit(p-2),base=src?.value-ROM;
+        if(!shape(f,[0xb530,0x0600,0x0e04,0x0409,0x0c09,0x2c5f,0xd836,0x4800,0x1820,0x8001,
+            0x4800,0x8801,0x20ff,0x4008,0x38a1])||lit(f+20)?.value!==0x04000006||
+            !good(base,8)||base&1||overlap(base,8,src.slot,4)||overlap(base,8,f,42)||
+            overlap(base,8,p-2,26)||lit(f+14)?.value!==IWRAM)continue;
+        const lanes=Array.from({length:4},(_,i)=>h(base+2*i));
+        if(lanes.some((v,i)=>v!==(1<<(8+i))))continue;
+        for(const [off,rd,index] of [[0,1,1],[2,2,2],[6,0,3]])
+            sites.set(ROM+p+off,`R[${rd}]=R[0]==${hex(src.value)}?${hex(lanes[index])}:g.ldrh(R[0]+${2*index});`);
+    }
     for(const s of find(rom,0xffff,0xb5f0,HEADER,rom.length-201)){
         if(!shape(s,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb084,0x1c0d,0x0600,0x0e00,0x0612,0x0e14,
             0xf000,0xf800,0xf000,0xf800,0x2c00,0xd04b,0x2700,0x4800,0x4681,0x1c2e,0x4a00,0x4692,0x46a0,

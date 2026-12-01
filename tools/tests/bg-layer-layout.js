@@ -51,6 +51,21 @@ for(const [id,entry,fn,src] of [[0,0x220,0x350,0x640],[1,0x220,0x3b0,0x750]]){
         x=>x.writeUInt32LE(ROM+map+1,upload+32),x=>x.writeUInt16LE(0x2000,upload+2)]){
         const bad=Buffer.from(b);m(bad);assert.equal(api.prepareTilemaps(bad).maps.size,0);
     }
+    const writer=0xa40+id*0x70,blend=0xb50+id*0x44,blendPool=(blend+40)&~3,
+        writerPool=(writer+50)&~3,lanes=0xd20+id*0x24;
+    lit(blend,0,blendPool,ROM+lanes);
+    seq(blend+2,[0x8841,0x8882,0x4311,0x88c0,0x4301,0x2282,0x0152,0x1c10,0x4301,0x2050]);
+    bl(blend+22,writer);
+    seq(writer,[0xb530,0x0600,0x0e04,0x0409,0x0c09,0x2c5f,0xd836]);
+    lit(writer+14,0,writerPool,0x03000000);seq(writer+16,[0x1820,0x8001]);
+    lit(writer+20,0,writerPool+4,0x04000006);seq(writer+22,[0x8801,0x20ff,0x4008,0x38a1]);
+    seq(lanes,[0x0100,0x0200,0x0400,0x0800]);
+    const maskSites=rom=>api.prepare(rom).sites;
+    for(const [i,off] of [2,4,8].entries())assert.match(maskSites(b).get(ROM+blend+off),new RegExp("0x"+(0x200<<i).toString(16)));
+    for(const edit of [x=>x.writeUInt16LE(0x0401,lanes+4),x=>x.writeUInt16LE(0x6050,blend+20),
+        x=>x.writeUInt32LE(0x04000008,writerPool+4),x=>x.writeUInt16LE(0x4341,blend+6)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(maskSites(bad).has(ROM+blend+2),false);
+    }
     fs.writeFileSync(`${dir}/bg-layers-${id}.gba`,b);
     fs.writeFileSync(`${dir}/bg-layers-${id}.expect`,[dst,ROM+src,ROM+map,width*height,id,...values].join(" ")+"\n");
 }
