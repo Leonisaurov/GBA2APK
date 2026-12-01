@@ -77,6 +77,7 @@ const localArmDispatchArg=process.argv.includes("--local-arm-dispatch");
 if(localArmDispatchArg&&!noCartridge)throw new Error("--local-arm-dispatch requiere modo sin cartucho");
 const localArmModule=localArmDispatchArg?require("./local-arm-dispatch"):null;
 const localArmPlans=localArmModule?localArmModule.find(rom):[],localArmLoads=new Map();
+const thumbEnums=noCartridge&&javaDir?require("./thumb-enum-tables").prepare(rom):null;
 const localThumbModule=noCartridge&&javaDir?require("./local-thumb-dispatch"):null;
 const localThumbPlans=[],localThumbLoads=new Map(),guardedThumbTransfers=new Set();
 const localThumbHelpers=[],localThumbHelperLoads=new Map();
@@ -815,6 +816,7 @@ function buildBlockTop(addr, thumb, queue) {
         c=`NativeSpriteLayout.actorUpload(g,${proof.link},${proof.base}); ${c}`;
       }
       if(smallCopies?.sites.has(a))c=smallCopies.sites.get(a);
+      if(thumbEnums?.sites.has(a))c=thumbEnums.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
         c=menuText.sites.get(a);
         for(const t of menuText.targets?.get(a)??[])seedTarget(t);
@@ -1662,7 +1664,8 @@ if (javaDir) {
         unclassifiedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.unresolved).length,0),
         earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,
-        typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0}
+        typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0,
+        typedThumbEnumTables:thumbEnums?.tables.size??0}
     };
     fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});
   }

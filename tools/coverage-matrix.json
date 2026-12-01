@@ -41,6 +41,7 @@
         "arm-dispatch",
         "thumb-dispatch",
         "thumb-callback-catalog",
+        "thumb-enum-tables",
         "iwram",
         "memory-ranges",
         "arm-inline-scalar",
@@ -263,6 +264,10 @@
     },
     "thumb-callback-catalog": {
       "node": "tools/tests/thumb-callback-catalog.js",
+      "quick": true
+    },
+    "thumb-enum-tables": {
+      "node": "tools/tests/thumb-enum-tables.js",
       "quick": true
     },
     "table-executable-ram": {
