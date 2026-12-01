@@ -157,15 +157,51 @@ exports.inspect=function(rom,p,thumb){
     }
     return null;
 };
-function callPlan(rom,p,thumb,service,siteBytes){
-    const width=thumb?2:4,count=argCount(service),first=p-count*width;
-    if(first<0xc0)return null;
-    const loads=[];
-    for(let k=0;k<count;k++){
-        const a=literal(rom,first+k*width,thumb);
-        if(!a||a.rd>=count||loads[a.rd])return null;
-        loads[a.rd]=a;
+// Trace only the registers consumed by the BIOS call. Literal identity is
+// kept through renaming and exact additions so the overlap checks still
+// cover the cells the original ARM/Thumb instructions read.
+function callArguments(rom,p,thumb,count){
+    const width=thumb?2:4,loads=new Array(count);
+    const needed=Array.from({length:count},(_,i)=>({reg:i,regIn:i,delta:0}));
+    for(let q=p-width;q>=Math.max(0xc0,p-8*width);q-=width){
+        const ref=literal(rom,q,thumb,12);
+        if(ref){
+            for(let i=needed.length-1;i>=0;i--){
+                const {reg,regIn,delta}=needed[i];
+                if(reg!==ref.rd)continue;
+                loads[regIn]={...ref,value:(ref.value+delta)>>>0};
+                needed.splice(i,1);
+            }
+            if(!needed.length)return {first:q,loads};
+            continue;
+        }
+        const ins=thumb?rom.readUInt16LE(q):rom.readUInt32LE(q);
+        let dst,src,delta=0;
+        if(thumb){
+            if((ins&0xff00)===0x4600){
+                dst=(ins&7)|((ins>>>4)&8);src=(ins>>>3)&15;
+            }else if((ins&0xf800)===0x3000||(ins&0xf800)===0x3800){
+                dst=src=(ins>>>8)&7;delta=(ins&255)*((ins&0x0800)?-1:1);
+            }else if((ins&0xfe00)===0x1c00||(ins&0xfe00)===0x1e00){
+                dst=ins&7;src=(ins>>>3)&7;delta=(ins>>>6&7)*((ins&0x200)?-1:1);
+            }else return null;
+        }else{
+            if(((ins&0xffff0ff0)>>>0)===0xe1a00000){dst=(ins>>>12)&15;src=ins&15;}
+            else if(((ins&0xfff00000)>>>0)===0xe2800000||((ins&0xfff00000)>>>0)===0xe2400000){
+                dst=(ins>>>12)&15;src=(ins>>>16)&15;
+                const low=ins&255,shift=(ins>>>8&15)*2;
+                delta=((low>>>shift|low<<((32-shift)&31))>>>0)*((ins&0x00400000)?-1:1);
+            }else return null;
+        }
+        if(src>12||dst>12)return null;
+        for(const use of needed)if(use.reg===dst){use.reg=src;use.delta=(use.delta+delta)>>>0;}
     }
+    return null;
+}
+function callPlan(rom,p,thumb,service,siteBytes){
+    const count=argCount(service),proof=callArguments(rom,p,thumb,count);
+    if(!proof)return null;
+    const {first,loads}=proof;
     const source=loads[0].value,dest=loads[1].value,info=service===0x10?loads[2].value:0;
     if(service===0x0c){
         const control=loads[2].value,words=control&0xfffff,at=source-ROM;

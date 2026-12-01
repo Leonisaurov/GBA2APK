@@ -38,9 +38,11 @@ const wrap=cases=>cases.map(f=>Object.assign({},f,{veneer:true}));
 const stackWrap=[fixtures[0],ramFixtures[3],bitFixtures[1],fastFixtures[0]]
     .map(f=>Object.assign({},f,{veneer:true,stack:true}));
 const crossWrap=[fixtures[0],fixtures[1]].map(f=>Object.assign({},f,{veneer:true,cross:true}));
+const aliases=[fixtures[0],ramFixtures[3],bitFixtures[0],fastFixtures[1]]
+    .map((f,i)=>({...f,alias:true,veneer:i>=2}));
 for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),huffFixtures,wrap(huffFixtures),
         deltaFixtures,wrap(deltaFixtures),bitFixtures,wrap(bitFixtures),fastFixtures,wrap(fastFixtures),
-        stackWrap,crossWrap).entries()){
+        stackWrap,crossWrap,aliases).entries()){
     const b=Buffer.alloc(0x41000),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p),
           thumb=f.thumb,gbaSrc=0x1400+i*0x40,relative=i*0x22,
           dest=f.fast?(f.wram?0x02010000:VIDEO)+2*relative:
@@ -75,7 +77,13 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     }
     op(0xe3a03033,0x2333);
     const contractLiteral=contract?lit(2,contract):0;
-    const sourceLiteral=lit(0,ROM+gbaSrc),destLiteral=lit(1,dest);
+    const renamed=f.alias?5:0;
+    const sourceLiteral=lit(renamed,ROM+gbaSrc),destLiteral=lit(f.alias?7:1,dest+(f.alias?4:0));
+    let moveSource=-1;
+    if(f.alias){
+        moveSource=pc;op(0xe1a00005,0x4628);
+        op(0xe2471004,0x1f39);
+    }
     const swi=pc,stub=0x380,stubThumb=f.cross?!thumb:thumb,
         stubSwi=f.cross?0x3a0:stub+(f.stack?(thumb?2:4):0),
         armSwi=0xef000000+(service<<16),thumbSwi=0xdf00+service;
@@ -140,6 +148,14 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     };
     const p=prove(b);
     assert.ok(p);
+    if(f.alias){
+        assert.equal(p.source,ROM+gbaSrc);assert.equal(p.dest,dest);
+        for(const ins of thumb?[0xe000,0x6800,0x4678]:[0xea000000,0xe5950000,0xe1a0000f]){
+            const invalid=Buffer.from(b);
+            if(thumb)invalid.writeUInt16LE(ins,moveSource);else invalid.writeUInt32LE(ins,moveSource);
+            assert.equal(prove(invalid),null);
+        }
+    }
     if(f.veneer){
         const rows=veneers(b).get(2*stubSwi+Number(stubThumb)).rows;
         assert.deepEqual(rows.map(r=>r.link),[ROM+swi+4+Number(thumb),ROM+secondCall+4+Number(thumb)]);
@@ -164,9 +180,9 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     else if(f.pack)bad[info+2]=3;else bad[gbaSrc]^=1;
     assert.equal(prove(bad),null);
     const clobber=Buffer.from(b);clobber.fill(0,swi-(thumb?2:4),swi);assert.equal(prove(clobber),null);
-    const over=Buffer.from(b);over.writeUInt32LE(f.wram?0x0203ffff:VIDEO+0x17ffe,destLiteral);assert.equal(prove(over),null);
+    const over=Buffer.from(b);over.writeUInt32LE((f.wram?0x0203ffff:VIDEO+0x17ffe)+(f.alias?4:0),destLiteral);assert.equal(prove(over),null);
     if(f.wram&&f.rle){
-        const padding=Buffer.from(b);padding.writeUInt32LE(0x02040000-f.size,destLiteral);
+        const padding=Buffer.from(b);padding.writeUInt32LE(0x02040000-f.size+(f.alias?4:0),destLiteral);
         assert.equal(prove(padding),null);
     }
     const short=Buffer.from(b);short.writeUInt32LE(ROM+b.length-(f.fast||f.pack?0:4),sourceLiteral);
@@ -183,7 +199,7 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     if(f.huff){
         const invalid=Buffer.from(b);
         invalid[gbaSrc+5]=0xff;assert.equal(prove(invalid),null);
-        const odd=Buffer.from(b);odd.writeUInt32LE(dest+1,destLiteral);assert.equal(prove(odd),null);
+        const odd=Buffer.from(b);odd.writeUInt32LE(dest+1+(f.alias?4:0),destLiteral);assert.equal(prove(odd),null);
         const partial=Buffer.from(b);partial[gbaSrc+1]=7;assert.equal(prove(partial),null);
         const cut=Buffer.from(b.subarray(0,sourceEnd-1));assert.equal(prove(cut),null);
         if(f.huff===4){
