@@ -49,7 +49,8 @@ y los requisitos del cable.
   entre teléfonos, incluida pérdida de enlace y reconexión.
 - [x] Probar el adaptador TCP de USB sobre una red IP que Android ya haya
   establecido por cable ([alcance y límites](java/USB-LINK.md)). La JVM
-  verificó ida y vuelta y el adaptador compila con Android SDK. No crea
+  verificó ida y vuelta, la política de diagnóstico y la compilación con
+  Android SDK. Distingue permiso, red, dirección y ruta directa. No crea
   la red ni ofrece un enlace USB-C directo universal.
 - [x] Probar una sesión de dos jugadores con rondas numeradas, mensajes
   acotados, cancelación al perder el enlace y reconexión en otro flujo.
