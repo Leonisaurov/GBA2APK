@@ -65,6 +65,25 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
         x=>x.writeUInt8(0,predicates+9),x=>x.writeUInt16LE(0x6030,pop+8)]){
         const bad=Buffer.from(rom);alter(bad);assert.equal(prepare(bad,world).plans[0].streams.has(ROM+graph),false);
     }
+    const mixed=0x12c0+id*0x46,mixedOp=7+id,from=0x1410+id*0x47,side=0x1500+id*0x32,cursor=id?3:1;
+    seq(mixed,[0xb510,0x1c04]);bl(mixed+4,read);bl(mixed+8,side);
+    h(side,0x4770);
+    h(mixed+12,0x6880|4<<3|cursor);
+    for(let j=0;j<1+id;j++)seq(mixed+14+6*j,[0x7800|cursor<<3|2,0x3001|cursor<<8,0x6080|4<<3|cursor]);
+    seq(mixed+20+6*id,[0x2000,0xbc10,0xbc02,0x4708]);
+    w(table+4*mixedOp,ROM+mixed+1);
+    const values=[mixedOp,0x34,0x12,0x77,...(id?[0x66]:[]),opcode,1,0,close];
+    rom.set(values,from);
+    const external=[{triggers:new Map(),predicateRoots:new Set([ROM+from])}];
+    const v2=prepare(rom,external);
+    assert.deepEqual(v2.plans[0].streams.get(ROM+from).map(x=>x.kind),["fixed","bit","end"]);
+    assert.deepEqual(v2.plans[0].streams.get(ROM+from)[0].params,id?[2,1,1]:[2,1]);
+    for(let j=0;j<1+id;j++)assert.match(v2.sites.get(ROM+mixed+14+6*j),new RegExp("R\\[2\\].*R\\["+cursor+"\\]"));
+    assert.equal(v2.plans[0].bytes.has(ROM+from+values.length),false);
+    for(const edit of [x=>x.writeUInt16LE(0x6000,mixed+18),x=>x.writeUInt16LE(0x1c0c,mixed+2),
+        x=>x.writeUInt16LE(0x2001,mixed+20+6*id),x=>x.writeUInt16LE(0x3002|cursor<<8,mixed+16)]){
+        const bad=Buffer.from(rom);edit(bad);assert.equal(prepare(bad,external).plans[0].streams.has(ROM+from),false);
+    }
     for(const mutate of [x=>x.writeUInt16LE(0x4770,veneer),
         x=>x.writeUInt16LE(0x7800,read+10),x=>x.writeUInt8(255,stream+6),
         x=>x.writeUInt32LE(ROM+end,table+4*close),x=>x.writeUInt32LE(ROM+stream+1,cPool)]){

@@ -13,6 +13,61 @@ function prepare(rom,world=[]){
     const call=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
         p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
     const is=(p,r)=>(h(p)&0xff00)===(0x4800|r<<8);
+    // Recover a fixed operand schema from a handler's cursor updates,
+    // not from an opcode number. The regular handler must return 0, and
+    // any unknown operation that receives the live context rejects it.
+    const preserves=require("./sprite-layout").preservesArgument;
+    function fixedOperands(a,half,word){
+        if(!ok(a,8)||(h(a)&0xff00)!==0xb500)return null;
+        const ctx=new Set([0]),params=[],reads=[];
+        let wordRead;
+        for(let p=a+2;p<a+112&&ok(p,4);p+=2){
+            const op=h(p),form=op&0xf800,d=op&7,r=op>>>3&7;
+            if((op&0xff00)===0xbc00){
+                if(!eq(p-2,[0x2000]))return null;
+                const saved=h(a)&255;
+                if(saved){if((op&255)!==saved)return null;p+=2;}
+                if(!ok(p,4)||(h(p)&0xff00)!==0xbc00)return null;
+                const ret=h(p)&255;
+                if(!ret||(ret&(ret-1))||h(p+2)!==(0x4700|((31-Math.clz32(ret))<<3)))return null;
+                return params.length>0&&params.length<=8?{kind:"fixed",params,reads,wordRead}:null;
+            }
+            if(form===0xf000&&ok(call(p),2)){
+                const to=call(p);
+                if(to===half||to===word){
+                    if(!ctx.has(0))return null;
+                    params.push(to===half?2:4);
+                    if(to===word)wordRead=word;
+                }else if([...ctx].some(v=>v<4))return null;
+                for(let k=0;k<4;k++)ctx.delete(k);
+                p+=2;continue;
+            }
+            if(form===0x6800&&(op>>>6&31)===2&&ctx.has(r)){
+                if(d===r)return null;
+                let k=p+2;
+                while(ok(k,6)&&(h(k)&0xfff8)===(0x7800|d<<3)&&h(k+2)===(0x3001|d<<8)&&
+                    h(k+4)===(0x6080|r<<3|d)){
+                    const reg=h(k)&7;
+                    if(reg===d||ctx.has(reg))return null;
+                    reads.push({at:k,reg,src:d});params.push(1);k+=6;
+                    if(params.length>8)return null;
+                }
+                if(k===p+2)return null;
+                ctx.delete(d);p=k-2;continue;
+            }
+            if((op&0xe000)===0xe000||(op&0xf000)===0xd000||(op&0xf000)===0xb000||(op&0xf000)===0xc000||
+                (op&0xfc00)===0x4400&&((op>>>8&3)!==2||((op&7)|(op>>>4&8))>12))return null;
+            if(form===0x6800&&ctx.has(r))return null;
+            if(form===0x6000||form===0x7000||form===0x8000||form===0x9000||
+                (op&0xfe00)===0x5000||(op&0xfe00)===0x5200||(op&0xfe00)===0x5400)return null;
+            const high=(op&0xff00)===0x4600,from=high?op>>>3&15:r,dst=high?d|(op>>>4&8):d;
+            const copy=high||(op&0xffc0)===0x1c00||(op&0xffc0)===0;
+            const typed=copy&&ctx.has(from);
+            for(const k of [...ctx])if(!preserves(op,k))ctx.delete(k);
+            if(typed)ctx.add(dst);
+        }
+        return null;
+    }
     const launches=new Map();
     for(const p of find(rom,0xffff,0x1c20,HEADER+10,rom.length-38)){
         const f=p-10;
@@ -87,6 +142,14 @@ function prepare(rom,world=[]){
                 opcodes.set(i,{kind:"call-if",target,params:[1,4],wordRead:rd,take:a,table});
             }
         }
+        const wordReads=new Set([...opcodes.values()].filter(x=>x.kind==="call-if").map(x=>x.wordRead));
+        const word=wordReads.size===1?[...wordReads][0]:null;
+        for(let i=0;i<length;i++)if(!opcodes.has(i)){
+            const target=w(base-ROM+4*i),a=target-ROM-1;
+            if(!(target&1)||!ok(a,8))continue;
+            const model=fixedOperands(a,halfRead,word);
+            if(model)opcodes.set(i,{...model,target});
+        }
         launches.set(f,{base,runner,halfRead,opcodes,streams:new Map()});
         if(launches.size>8)return {plans:[],sites:new Map(),targets:new Set()};
     }
@@ -142,16 +205,19 @@ function prepare(rom,world=[]){
         const commands=[...model.streams.values()].flat();
         if(commands.length>2048)continue;
         const bytes=new Map(),callbacks=new Map(),more=new Map();
-        for(const {offset,opcode,target,operands,params,wordRead,take,table} of commands){
+        for(const {offset,opcode,target,operands,params,wordRead,take,table,reads} of commands){
             bytes.set(offset,opcode);callbacks.set(model.base+4*opcode,target);
             let a=offset+1;
             for(const [i,v] of operands.entries())for(let j=0;j<params[i];j++)bytes.set(a++,(v>>>(8*j))&255);
             if(wordRead!==undefined){
                 for(const [off,reg,src] of [[6,6,0],[12,5,0],[18,4,0],[24,0,2]])
                     more.set(wordRead+off,{reg,src,plus:off===18||off===24?1:0});
+            }
+            if(take!==undefined){
                 more.set(take+6,{reg:4,src:0,plus:0});more.set(take+32,{reg:0,src:0,plus:0});
                 for(let j=0;j<18;j++)bytes.set(table+j,rom.readUInt8(table-ROM+j));
             }
+            for(const {at,reg,src} of reads??[])more.set(at,{reg,src,plus:0});
         }
         const i=plans.push({bytes,callbacks,streams:model.streams})-1;
         const {runner,halfRead}=model;
