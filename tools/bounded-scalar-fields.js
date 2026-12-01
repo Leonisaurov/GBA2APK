@@ -355,8 +355,8 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
 // A local initializer copies two words and their terminating NUL into a
 // fixed field of a heap allocation. Lift those two reads, not a generic
 // cartridge memcpy or a guessed writable address.
-module.exports.inlineAllocatedAscii=function inlineAllocatedAscii(rom){
-    const find=require("./halfword-candidates"),ROM=0x08000000,ops=new Map(),plans=[],allocators=new Map();
+module.exports.inlineAllocatedAscii=function inlineAllocatedAscii(rom,banks=[]){
+    const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000,ops=new Map(),plans=[],allocators=new Map(),uniformSites=new Map(),uniformPlans=[];
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const overlap=(a,n,b,m)=>a<b+m&&b<a+n;
     const exact=(p,list)=>fit(p,list.length*2)&&list.every((o,i)=>h(p+2*i)===o);
@@ -404,11 +404,106 @@ module.exports.inlineAllocatedAscii=function inlineAllocatedAscii(rom){
         const proof={spans:[[entry,44],[malloc,18],[core,0xfe],[heap.at,4]]};
         allocators.set(entry,proof);return proof;
     }
+    function allocationSize(at){
+        let shift=0,sawShift=false;
+        for(let q=at-2;q>=at-14&&fit(q,2);q-=2){
+            const op=h(q);
+            if((op&0xff00)===0x2000)return (op&255)*2**shift;
+            if((op&0xf83f)===0&&!sawShift){shift=op>>>6&31;sawShift=true;continue;}
+            if(!preservesArgument(op,0))return 0;
+        }
+        return 0;
+    }
+    const knownFillVeneers=new Map(),armFill=[
+        0xe3510008,0xba000024,0xe2603004,0xe1b03f83,0x44c02001,0x42411001,0x24c02001,0x24c02001,
+        0x22411002,0xe1a02c02,0xe1822422,0xe1822822,0xe1a03002,0xe3510040,0xba00000c,0xe92d03f0,
+        0xe1a04002,0xe1a05003,0xe1a06002,0xe1a07003,0xe1a08002,0xe1a09003,0xe2511020,0xa8a003fc,
+        0xcafffffc,0xe8bd03f0,0x012fff1e,0xe2811020,0xe2511008,0xa8a0000c,0xcafffffc,0x012fff1e,
+        0xe2911004,0xa4802004,0x012fff1e,0xe1b01f81,0x20c020b2,0x44c02001,0xe12fff1e,0xe2511001,
+        0xa4c02001,0xcafffffc,0xe12fff1e,0xe1a03001,0xe1a01002,0xe1a02003,0xe92d4001,0xebffffcf,
+        0xe8bd4001,0xe12fff1e,
+    ];
+    function isFillVeneer(callee){
+        if(knownFillVeneers.has(callee))return knownFillVeneers.get(callee);
+        let proved=false;
+        if(fit(callee,12)&&!(callee&3)&&w(callee)===0xe7fd4778&&w(callee+4)===0xe51ff004){
+            const dest=w(callee+8)-4*(armFill.length-7);
+            for(const bank of banks){
+                const rel=dest-bank.dest,off=bank.source-ROM+rel;
+                if(rel<0||rel+4*armFill.length>bank.bytes||!fit(off,4*armFill.length))continue;
+                const code=new Set(bank.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>i.offset));
+                if(armFill.every((v,i)=>code.has(rel+i*4)&&w(off+i*4)===v)){proved=true;break;}
+            }
+        }
+        knownFillVeneers.set(callee,proved);return proved;
+    }
+    function preservingConstructorCall(callee,heap){
+        if(exact(callee,[0x4770])||isFillVeneer(callee))return true;
+        // ABI-closed queue/container constructor: every call is to our
+        // independently verified allocator; the saved low registers are
+        // restored on its only return. No other opaque calls are accepted.
+        return exact(callee,[0x2308,0xb570,0x0004,0x6043,0x2020])&&call(callee+10)===heap&&
+            exact(callee+14,[0x6863,0x3b01,0x085b,0x009b,0x18c5,0x6020,0x2080,0x0080])&&call(callee+30)===heap&&
+            exact(callee+34,[0x2380,0x009b,0x18c3,0x6028,0x6165,0x6265,0x60e0,0x6123,0x61e0,0x6223,
+                0x60a0,0x61a0,0xbc70,0xbc01,0x4700]);
+    }
+    function remains(q,stop,reg,heap=null){
+        // Only one proven forward path, allowing the compiler's branch
+        // over a literal pool and ABI-closed returning constructor calls.
+        while(q<stop){
+            if(!fit(q,2))return false;
+            const op=h(q);
+            if((op&0xf800)===0xe000){
+                const target=q+4+((op<<21)>>20);
+                if(heap===null||target<=q||target>stop)return false;
+                q=target;continue;
+            }
+            if((op&0xf800)===0xf000){
+                const target=call(q);
+                if(heap===null||target===null||!preservingConstructorCall(target,heap))return false;
+                q+=4;continue;
+            }
+            if(!preservesArgument(op,reg))return false;
+            q+=2;
+        }
+        return q===stop;
+    }
+    function uniform(p,src,dst,regs){
+        if(uniformPlans.length>=32||!fit(p-8,16)||!exact(p+4,[0x6800|src<<3|src,0x6000|dst<<3|src]))return;
+        const r=h(p-8)>>>3&7;
+        if(r<4||r===src||r===dst||regs.includes(r)||!move(p-8,dst,r))return;
+        const literal=load(p-6,src),a=h(p-4),b=h(p-2);
+        if(!literal||(a&0xff00)!==(0x3000|dst<<8)||(b&0xff00)!==(0x3000|dst<<8))return;
+        const off=(a&255)+(b&255),source=literal.value-ROM;
+        if(off<16||(off&3)||(source&3)||!fit(source,16)||overlap(source,16,literal.at,4))return;
+        const value=w(source);
+        if(!value||value>255||[4,8,12].some(i=>w(source+i)!==value))return;
+        for(let alias=p-10;alias>=Math.max(0xc0,p-0x280);alias-=2){
+            if(!move(alias,r,0))continue;
+            for(let c=alias-4;c>=Math.max(0xc0,alias-24);c-=2){
+                const heap=call(c),size=heap===null?0:allocationSize(c);
+                if(size<off+16||size>0x10000||!remains(c+4,alias,0))continue;
+                const proof=allocator(heap);
+                if(!proof||!remains(alias+2,p-8,r,heap)||overlap(source,16,c,p+8-c)||
+                    proof.spans.some(([x,n])=>overlap(source,16,x,n)))continue;
+                const whole=((size+3)&~3)+8,o=`R[${r}]`,hdr=`g.rw(${o}-4)`;
+                const chunk=x=>`((${x})>=${whole}&&(${x})<=${whole+8}&&((${x})&3)==0)`;
+                const live=`${o}>=0x02000008&&${o}<=0x02040000-${whole+4}&&(${o}&7)==0&&`+
+                    `(${chunk(hdr)}||${hdr}==-4&&${chunk(`g.rw(${o}-8)`)})`;
+                const guard=j=>`Program.NO_CARTRIDGE&&R[${src}]==${hex(literal.value+j)}&&R[${dst}]==${o}+${off+j}&&${live}`;
+                uniformSites.set(ROM+p,{guard:guard(0),assignment:regs.map(rd=>`R[${rd}]=${value};`).join("")+`R[${src}]+=12;`});
+                uniformSites.set(ROM+p+4,{guard:guard(12),assignment:`R[${src}]=${value};`});
+                uniformPlans.push({site:ROM+p,source:literal.value,value,offset:off,size});
+                return;
+            }
+        }
+    }
     for(const p of find(rom,0xf800,0xc800,0xe0,rom.length-7)){
         const a=h(p),b=h(p+2),src=a>>>8&7,dst=b>>>8&7,mask=a&255;
         if(src===dst||(b&0xf8ff)!==(0xc000|mask)||(mask&(1<<src|1<<dst)))continue;
         const regs=Array.from({length:8},(_,r)=>r).filter(r=>mask&(1<<r));
-        if(regs.length!==2||!exact(p+4,[0x7800|src<<3|src,0x7000|dst<<3|src]))continue;
+        if(regs.length===3)uniform(p,src,dst,regs);
+        if(plans.length>=32||regs.length!==2||!exact(p+4,[0x7800|src<<3|src,0x7000|dst<<3|src]))continue;
         const disp=load(p-6,dst),text=load(p-4,src);
         if(!disp||!text)continue;
         let obj=-1;
@@ -457,9 +552,9 @@ module.exports.inlineAllocatedAscii=function inlineAllocatedAscii(rom){
             `R[${regs[0]}]=${hex(w(srcOff))};R[${regs[1]}]=${hex(w(srcOff+4))};R[${src}]+=8;`});
         ops.set(ROM+p+4,{guard:guard(8),assignment:`R[${src}]=0;`});
         plans.push({source:text.value,site:ROM+p,offset,size});
-        if(plans.length>=32)break;
+        if(plans.length>=32&&uniformPlans.length>=32)break;
     }
-    return {sites:ops,plans};
+    return {sites:ops,plans,uniformSites,uniformPlans};
 };
 
 // A literal handed to a verified NUL-terminated byte consumer is another

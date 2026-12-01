@@ -127,6 +127,10 @@ Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.
 Las guardas vuelven a comprobar el tamaño del bloque reservado y
 no admiten un destino desalineado ni una escritura parcial.
+Una inicialización de cuatro palabras escalares uniformes también
+requiere la reserva comprobada, el campo vivo y la secuencia de
+copia original. Se verifica el avance de punteros, la palabra final
+y el rechazo de valores mixtos o reservas ajenas.
 
 Las rutinas de carga y guardado gestionado de SRAM de 32 KiB de
 [agb](https://agbrs.dev/book/articles/saving) traducen su descriptor
