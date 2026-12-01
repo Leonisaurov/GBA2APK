@@ -8,7 +8,7 @@ public final class Game {
     public static final int W=240,H=160;
     static final int CPSR_T=32, N=0x80000000,Z=0x40000000,C=0x20000000,V=0x10000000;
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
-    private static final int RASTER_FIELDS=11,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,AFFINE_CURSOR=H*RASTER_FIELDS;
+    private static final int RASTER_FIELDS=12,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private transient int[] activeRaster;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
@@ -1547,6 +1547,7 @@ public final class Game {
                         raster[line+bg]=(raw16(io,offset)&511)|((raw16(io,offset+2)&511)<<9);
                     }
                     raster[line+GREEN_SAMPLE]=io[2]&1;
+                    raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
                         raster[p]=raster[at];
@@ -1590,9 +1591,11 @@ public final class Game {
         int first=bounds>>>8,last=bounds&255;
         return first<=last?pos>=first&&pos<last:pos>=first||pos<last;
     }
-    private void defineWindows(int ctrl){
-        int x0=raw16(io,0x40),y0=raw16(io,0x44),x1=raw16(io,0x42),y1=raw16(io,0x46);
+    private void defineWindows(int ctrl,int[] raster){
+        int horizontal=raw16(io,0x40)|(raw16(io,0x42)<<16),y0=raw16(io,0x44),y1=raw16(io,0x46);
         for(int y=0;y<H;y++){
+            int widths=raster==null?horizontal:raster[y*RASTER_FIELDS+WINDOW_SAMPLE];
+            int x0=widths&65535,x1=widths>>>16;
             boolean v0=(ctrl&0x2000)!=0&&windowRange(y,y0),
                 v1=(ctrl&0x4000)!=0&&windowRange(y,y1);
             for(int x=0;x<W;x++)
@@ -1619,7 +1622,7 @@ public final class Game {
     private void render(int[] raster){
         int ctrl=raw16(io,0),mode=ctrl&7,back=raw16(palette,0);
         if((ctrl&128)!=0){Arrays.fill(rgb,-1);return;}
-        windowed=(ctrl&0x6000)!=0;if(windowed)defineWindows(ctrl);
+        windowed=(ctrl&0x6000)!=0;if(windowed)defineWindows(ctrl,raster);
         int blend=raw16(io,0x50),style=(blend>>>6)&3;
         int fa=Math.min(16,io[0x52]&31),fb=Math.min(16,io[0x53]&31),fy=Math.min(16,io[0x54]&31);
         effects=(blend&0x3f00)!=0||style>=2;
