@@ -127,6 +127,34 @@ function prepare(rom,expanders,decode){
         }))continue;
         lower(d1,0,0,0,desc,table,4);lower(d2,0,0,0,desc,table,4);
         for(const text of desc)roots.add(text);
+        // The interaction task publishes its input handler into the
+        // previously proved action slot, then advances its own phase.
+        // Seed the exact stored Thumb entry at the already reachable
+        // description site; never replace the real store.
+        const runner=recv-72,writer=recv-24,activeHandler=literal(writer+2,0),
+            handler=activeHandler-BASE-1,taskArena=literal(runner+12,1);
+        if(activeHandler!==null&&(activeHandler&1)&&fits(handler,190)&&
+            taskArena!==null&&(taskArena&3)===0&&
+            (taskArena>=0x02000000&&taskArena+40*256<=0x02040000||
+             taskArena>=0x03000000&&taskArena+40*256<=0x03008000)&&
+            eq(runner,0xb530,0x0600,0x0e05,0x00a8,0x1940,0x00c0)&&
+            eq(runner+14,0x1844,0x2100,0x5e60,0x2800,0xd005,0x2801,0xd015,0xe01f)&&
+            fits(bl(writer-12),2)&&bl(writer-12)===bl(init+28)&&eq(writer-8,0x2801,0xd101)&&fits(bl(writer-4),2)&&
+            literal(writer,1)===active&&eq(writer+4,0x6008,0x8820,0x3001,0x8020,0xe00f)&&
+            eq(recv+22,0xbc30,0xbc01,0x4700)&&
+            eq(handler,0xb510)&&(h(handler+2)&0xff00)===0x4800&&
+            eq(handler+4,0x8dc1,0x2040,0x4008,0x2800,0xd021)&&
+            literal(handler+2,0)===literal(handler+82,0)&&
+            eq(handler+84,0x8dc1,0x2080,0x4008,0x2800,0xd020)){
+            targets.set(BASE+d1,[activeHandler]);
+            // The separate Up branch uses the same proved table and live
+            // option byte as Down. Both call the very same help renderer.
+            const up=d2-78;
+            if(up===handler+74&&literal(up-14,2)===table&&literal(up-12,1)===list&&
+                literal(up-46,4)===cursor&&eq(up-10,...select)&&eq(up+2,0x2102)&&bl(up+4)===render&&
+                !sites.has(BASE+up))lower(up,0,0,0,desc,table,4);
+        }
+
         // print forwards a palette pointer in its third stack argument.
         // After the painter's pushes/frame, that exact slot is SP+48
         // (R6); prove all three byte loads and their nibble stores before

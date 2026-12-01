@@ -63,13 +63,25 @@ function fixture(shift){
         words(action,0xb500);texts.push(B+label);actions.push(B+action+1);
     }
     const d1=publish-554,d2=publish-36,descTable=base+80,neighbor=c+1848;
+    const runner=recv-72,writer=recv-24,up=d2-78,handler=up-74;
+    words(runner,0xb530,0x0600,0x0e05,0x00a8,0x1940,0x00c0);
+    literal(runner+12,1,runner+32,0x03004100+shift);
+    words(runner+14,0x1844,0x2100,0x5e60,0x2800,0xd005,0x2801,0xd015,0xe01f);
+    bl(init+28,veneer);bl(writer-12,veneer);words(writer-8,0x2801,0xd101);bl(writer-4,veneer);
+    literal(writer,1,writer+16,slot);literal(writer+2,0,writer+20,B+handler+1);
+    words(writer+4,0x6008,0x8820,0x3001,0x8020,0xe00f);
+    words(recv+22,0xbc30,0xbc01,0x4700);
+    words(handler,0xb510);literal(handler+2,0,publish+32,0x03001500);
+    words(handler+4,0x8dc1,0x2040,0x4008,0x2800,0xd021);
+    literal(handler+82,0,publish+32,0x03001500);
+    words(handler+84,0x8dc1,0x2080,0x4008,0x2800,0xd020);
     const [adapter,render,print,paint,bankA,bankB]=[0x1b00,0x1c00,0x1d00,0x1e00,0x1f00,0x2000].map(x=>x+shift);
     for(const [site,tablePool,listPool,loadCursor,cursorPool] of [[d1,d1+38,d1+42,d1-60,d1+30],
-        [d2,d2+80,d2+84,d2-46,d2+72]]){
+        [d2,d2+80,d2+84,d2-46,d2+72],[up,d2+80,d2+84,up-46,d2+72]]){
         literal(site-14,2,tablePool,B+descTable);literal(site-12,1,listPool,list);
         literal(loadCursor,4,cursorPool,cursor);words(site-10,0x7820,0x1840,0x7800,0x0080,0x1880,0x6800);
     }
-    bl(d1+2,adapter);words(d2+2,0x2102);bl(d2+4,render);
+    bl(d1+2,adapter);words(d2+2,0x2102);bl(d2+4,render);words(up+2,0x2102);bl(up+4,render);
     words(adapter,0xb510,0x1c04);words(adapter+8,0x0600,0x0e00,0x2180,0x0089,0x22f0);
     words(adapter+22,0x1c20,0x2102);bl(adapter+26,render);words(adapter+30,0xbc10,0xbc01,0x4700);
     words(render,0xb530,0x1c04,0x0609,0x0e0d);words(render+12,0x1c20);bl(render+14,print);
@@ -97,21 +109,21 @@ function fixture(shift){
         word(descTable+4*i,B+label);descriptions.push(B+label);
     }
     return {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,
-        descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb};
+        descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler};
 }
-let rejectedCount=0,companionRejected=0,paletteRejected=0;
+let rejectedCount=0,companionRejected=0,paletteRejected=0,handlerRejected=0,upRejected=0;
 for(const offset of [0,0x134]){
-    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb}=fixture(offset);
+    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler}=fixture(offset);
     const run=r=>prepare(r,new Set([expand]),decode);
     const {sites,roots,targets,colors,colorSites}=run(rom);
-    assert.deepEqual([...sites.keys()],[p,alt,c,publish+20,d1,d2].map(x=>B+x));
+    assert.deepEqual([...sites.keys()],[p,alt,c,publish+20,d1,d2,up].map(x=>B+x));
     assert.deepEqual([...roots],[...texts,...new Set(descriptions)]);
-    assert.deepEqual([...targets],[[B+c,actions],[B+publish+20,actions]]);
+    assert.deepEqual([...targets],[[B+c,actions],[B+publish+20,actions],[B+d1,[B+handler+1]]]);
     assert.deepEqual([...colors],[[B+style,rgb]]);
     assert.deepEqual([...colorSites],[[B+paint+0x4c,"R[0]=NativeMenuText.color(g,R[6],1);"],
         [B+paint+0x54,"R[3]=NativeMenuText.color(g,R[6],0);"],[B+paint+0x64,"R[0]=NativeMenuText.color(g,R[6],2);"]]);
     const checks=[[p,1,0,0,texts],[alt,1,1,0,texts],[c,1,0,4,actions],[publish+20,0,0,4,actions],
-        [d1,0,0,0,descriptions,descTable,4],[d2,0,0,0,descriptions,descTable,4]];
+        [d1,0,0,0,descriptions,descTable,4],[d2,0,0,0,descriptions,descTable,4],[up,0,0,0,descriptions,descTable,4]];
     if(process.argv[2]){
         const dir=path.join(process.argv[2],String(offset)),java=[
             "final class MenuOptionsProbe {",
@@ -130,7 +142,7 @@ for(const offset of [0,0x134]){
             main.push("    eq(g.count,6);g.count=0;");
         }
         java.push("  public static void main(String[] a){ int[] R=new int[16];G g=new G();",...main,
-            "    System.out.println(\"MenuOptionsProbe: 54 bounded reads, 36 original-read fallbacks\");", "  }", "}");
+            "    System.out.println(\"MenuOptionsProbe: 63 bounded reads, 42 original-read fallbacks\");", "  }", "}");
         fs.mkdirSync(dir);
         fs.writeFileSync(path.join(dir,"MenuOptionsProbe.java"),java.join("\n")+"\n");
         emit(dir,new Map(),new Map(),new Map(),new Map(),new Map(),colors);
@@ -190,5 +202,21 @@ for(const offset of [0,0x134]){
         assert.equal(x.colors.size+x.colorSites.size,0);
         paletteRejected++;
     }
+    for(const address of [runner+6,runner+24,writer-12,writer-8,writer+4,writer+6,writer+10,writer+16,writer+20,
+        handler+4,handler+6,handler+86]){
+        const mod=Buffer.from(rom);mod[address]^=1;
+        const x=run(mod);
+        assert.deepEqual([...x.sites.keys()],[p,alt,c,publish+20,d1,d2].map(t=>B+t),address.toString(16));
+        assert.equal(x.targets.has(B+d1),false);
+        assert.deepEqual([...x.colors],[[B+style,rgb]]);
+        handlerRejected++;
+    }
+    for(const address of [up-46,up-4,up,up+2,up+4]){
+        const mod=Buffer.from(rom);mod[address]^=1;
+        const x=run(mod);
+        assert.deepEqual([...x.sites.keys()],[p,alt,c,publish+20,d1,d2].map(t=>B+t),address.toString(16));
+        assert.deepEqual(x.targets.get(B+d1),[B+handler+1]);
+        upRejected++;
+    }
 }
-console.log(`menu option rows: 2 relocations, 108 bounded reads, 72 original-read fallbacks, ${rejectedCount} all-catalog, ${companionRejected} companion-only, ${paletteRejected} palette-only mutation rejections`);
+console.log(`menu option rows: 2 relocations, 126 bounded reads, 84 original-read fallbacks, ${rejectedCount} all-catalog, ${companionRejected} companion-only, ${paletteRejected} palette-only, ${handlerRejected} handler, ${upRejected} Up-only mutation rejections`);
