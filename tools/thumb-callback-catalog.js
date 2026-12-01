@@ -500,6 +500,36 @@ function inspectPairedDirections(rom,load){
     return {load:BASE+load,base:BASE+(first?a:b),targets:first?one:two,address:first?1:4};
 }
 
+// Two halves of a direction domain fold onto the same scalar
+// classifier bank. The fold limit is encoded in the control flow.
+function inspectFoldedDirections(rom,load){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const f=load-56;
+    if(!ok(f,92)||!eq(f,[0xb510,0x0400,0x0c03,0x0409,0x0c09,0x0612,0x0e14,0x2c00,0xd019])||
+        (h(f+18)&0xff00)!==0x2c00||!eq(f+20,[0xd902])||
+        (h(f+22)&0xfe3f)!==0x1e20||
+        !eq(f+24,[0x0600,0x0e04,0x1e60,0x0600,0x0e04,0x0418,0x1400,0x0409,0x1409])||
+        !ok(bl(f+42),2)||!eq(f+46,[0x0600,0x0e00])||(h(f+50)&0xff00)!==0x4a00||
+        !eq(f+52,[0x00a1,0x1889,0x6809])||!eq(bl(f+58),[0x4708])||
+        !eq(f+62,[0x0600,0x0e00,0x2801,0xd004,0x2000,0xe005])||
+        !eq(f+80,[0x1c60,0x0600,0x0e00,0xbc10,0xbc02,0x4708]))return null;
+    const n=h(f+18)&255,p=((f+54)&~3)+4*(h(f+50)&255);
+    if(n<2||n>7||(h(f+22)>>>6&7)!==n||!ok(p,4))return null;
+    const base=w(p)-BASE,targets=[],keys=new Set();
+    if((base&3)||!ok(base,4*n)||overlaps(base,4*n,f,92))return null;
+    for(let i=0;i<n;i++){
+        const t=w(base+4*i),q=t-BASE-1;
+        if(!(t&1)||!ok(q,20)||overlaps(q,20,base,4*n)||!eq(q,[0xb500,0x0600,0x0e00])||
+            (h(q+6)&0xff00)!==0x2800||keys.has(h(q+6))||
+            !eq(q+8,[0xd001,0x2000,0xe000,0x2001,0xbc02,0x4708]))return null;
+        keys.add(h(q+6));targets.push(t);
+    }
+    return {load:BASE+load,base:BASE+base,targets,address:1};
+}
+
 function indexedTaskCatalog(rom,pairs,writers){
     const out=new Map();
     if(!pairs?.size||!writers?.size)return out;
@@ -1588,4 +1618,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};

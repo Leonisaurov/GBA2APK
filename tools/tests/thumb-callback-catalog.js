@@ -902,3 +902,27 @@ for(const [f,bank,code,thunk,n] of [[0x22c,0x6b0,0x4a0,0x590,3],[0x314,0x7b0,0x5
     }
 }
 console.log("PASS paired direction predicates with independently typed classifiers and order-preserving aliases");
+for(const [f,geometric,veneer,bank,targets,n] of [[0x240,0x452,0x4b4,0x7a0,0x590,3],[0x2d6,0x4b0,0x542,0x880,0x620,6]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p),
+        seq=(p,a)=>a.forEach((v,i)=>h(p+i*2,v)),p=f+56,pool=(f+100)&~3;
+    const call=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    seq(f,[0xb510,0x0400,0x0c03,0x0409,0x0c09,0x0612,0x0e14,0x2c00,0xd019,0x2c00|n,0xd902,0x1e20|n<<6,
+        0x0600,0x0e04,0x1e60,0x0600,0x0e04,0x0418,0x1400,0x0409,0x1409]);
+    call(f+42,geometric);h(geometric,0x4770);
+    seq(f+46,[0x0600,0x0e00,0x4a00|((pool-((f+54)&~3))/4),0x00a1,0x1889,0x6809]);w(pool,BASE+bank);
+    call(f+58,veneer);h(veneer,0x4708);
+    seq(f+62,[0x0600,0x0e00,0x2801,0xd004,0x2000,0xe005]);
+    seq(f+80,[0x1c60,0x0600,0x0e00,0xbc10,0xbc02,0x4708]);
+    const expected=[];
+    for(let i=0;i<n;i++){
+        const t=targets+24*i;seq(t,[0xb500,0x0600,0x0e00,0x2840+i,0xd001,0x2000,0xe000,0x2001,0xbc02,0x4708]);
+        expected.push(BASE+t+1);w(bank+4*i,BASE+t+1);
+    }
+    const inspect=x=>api.inspectFoldedDirections(x,p);
+    assert.deepEqual(inspect(b),{load:BASE+p,base:BASE+bank,targets:expected,address:1});
+    for(const edit of [x=>x.writeUInt16LE(0x2c00|n+1,f+18),x=>x.writeUInt16LE(0x1e20,f+22),
+        x=>x.writeUInt16LE(0x4700,veneer),x=>x.writeUInt32LE(expected[0],bank+4)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(inspect(bad),null);
+    }
+}
+console.log("PASS normalized two-domain direction banks and bounds-derived callback counts");
