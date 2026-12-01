@@ -199,7 +199,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const d=`${out}/world-${arity.length}`;fs.mkdirSync(d);
         emit(d,a.plans);
         fs.writeFileSync(`${d}/expected.txt`,[R+table,R+rows,R+headers,n,arity[0],R+vector,R+layout,R+matrix,
-            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr].join(" ")+"\n");
+            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440].join(" ")+"\n");
     }
     assert.match(a.sites.get(R+afterGet+6),/fieldByte.*R\[2\]\+23/);
     assert.match(a.sites.get(R+afterGet+8),/fieldHalf.*R\[2\]\+18/);

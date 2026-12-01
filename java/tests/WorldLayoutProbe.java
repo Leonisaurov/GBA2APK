@@ -32,6 +32,21 @@ final class WorldLayoutProbe {
         eq(target,x[10]);
         eq(NativeWorldLayout.trigger0(g,trigger+10),0);
         rejects(()->NativeWorldLayout.trigger0(g,trigger+11));
+        for(int i=0;i<x[19];i++){
+            int a=x[18]+8*i,v=0;
+            eq(NativeWorldLayout.predicate0(g,a),0x32+i);
+            eq(NativeWorldLayout.predicate0(g,a+1),0x40);
+            eq(NativeWorldLayout.predicate0(g,a+2),7*i);
+            eq(NativeWorldLayout.predicate0(g,a+3),0);
+            for(int j=0;j<4;j++)v|=NativeWorldLayout.predicate0(g,a+4+j)<<(8*j);
+            eq(v,x[20]+8*i);
+        }
+        int end=x[18]+8*x[19];
+        eq(NativeWorldLayout.predicate0(g,end),0);
+        eq(NativeWorldLayout.predicate0(g,end+1),0);
+        rejects(()->NativeWorldLayout.predicate0(g,end+2));
+        rejects(()->NativeWorldLayout.predicate0(g,x[18]-1));
+
         eq(NativeWorldLayout.resourceKey0(g,keys+1,keys),1);
         rejects(()->NativeWorldLayout.resourceKey0(g,keys+4,keys));
         eq(NativeWorldLayout.position0(g,position,4,position),4);
