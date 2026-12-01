@@ -183,6 +183,22 @@ exports.find=function(rom,store,arenas,writers=null){
 exports.spriteFollowups=function(rom,roots,allocatedFrom=[],creators=new Map()){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
     const seen=new Set(roots),out=new Set(),pending=[...seen],allocRoots=new Set(allocatedFrom);
+    if(creators.size){
+        const find=require("./halfword-candidates");
+        for(const p of find(rom,0xf800,0xf000,0xc0+4,rom.length-9)){
+            const suffix=h(p+2),n=h(p+4)&7;
+            if((suffix&0xf800)!==0xf800||h(p+4)!==(0x0600|n)||h(p+6)!==(0x0e00|(n<<3)|n)||
+                !creators.has(p+4+((h(p)<<21)>>9)+2*(suffix&2047)))continue;
+            // This root is only a starting point for the proof, not an
+            // emitted entry. Preserve the verified index through the full
+            // local control flow before exporting any installed callback.
+            for(let q=p-2;q>=Math.max(0xc0,p-384);q-=2){
+                if((h(q)&0xff00)!==0xb500)continue;
+                allocRoots.add(ROM+q+1);break;
+            }
+            if(allocRoots.size>1536)break;
+        }
+    }
     for(const v of allocRoots)if(!seen.has(v))pending.push(v);
     const arenas=new Set(creators.values());
     if(pending.length>2048)return out;

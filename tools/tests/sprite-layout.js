@@ -260,7 +260,7 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     seq(afterAllocate,[0xb500,0x2771,0xbd00]);
     const allocated=(rom,roots=[ROM+allocation+1])=>api.registeredCallbacks(rom,api.prepare(rom).plans,roots).has(ROM+afterAllocate+1);
     assert.equal(allocated(b),true);
-    assert.equal(allocated(b,[]),false);
+    assert.equal(allocated(b,[]),true);
     for(const edit of [x=>x.writeUInt16LE(0x010c,allocation+16),x=>x.writeUInt16LE(0x3518,allocation+24),
         x=>x.writeUInt16LE(0x1c00,f+0x34),x=>x.writeUInt32LE(dest+68,allocPool)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(allocated(bad),false);
