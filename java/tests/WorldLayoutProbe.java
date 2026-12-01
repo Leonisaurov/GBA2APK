@@ -67,6 +67,14 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.resourceKey0(g,keys+4,keys));
         eq(NativeWorldLayout.position0(g,position,4,position),4);
         rejects(()->NativeWorldLayout.position0(g,position+2,4,position));
+        eq(NativeWorldLayout.layoutInfo0(g,layout,16,4),x[14]);
+        eq(NativeWorldLayout.layoutInfo0(g,layout,24,1),2);
+        eq(NativeWorldLayout.layoutInfo0(g,layout,25,1),1);
+        int border=NativeWorldLayout.layoutInfo0(g,layout,8,4);
+        eq(NativeWorldLayout.border0(g,border),0x1122);
+        eq(NativeWorldLayout.border0(g,border+2),0x3344);
+        rejects(()->NativeWorldLayout.border0(g,border+4));
+        rejects(()->NativeWorldLayout.layoutInfo0(g,layout,26,1));
         eq(NativeWorldLayout.geometry0(g,layout,0,false),4);
         eq(NativeWorldLayout.geometry0(g,layout,4,true),6);
         eq(NativeWorldLayout.geometry0(g,layout,12,false),grid);

@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),{prepare,emit}=require("../world-layout"),R=0x08000000;
 const out=process.argv[2];
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
-    const b=Buffer.alloc(0x3600),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x3800),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
     const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
         pool=(selector+24)&~3,rpool=(reader+68)&~3;
@@ -177,6 +177,10 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     call(pload+66,pupload);seq(pload+84,[0x2801,0xd10a,0x68a0,0x30e0,0x1c29,0x1c3a]);call(pload+96,pupload);
     seq(pload+110,[0x68a0,0x4641]);seq(pload+126,[0xb001,0xbc08,0x4698,0xbcf0,0xbc01,0x4700]);
     seq(pupload,[0xb570,0x1c06,0x1c0c,0x1c15,0x0424,0x042d,0x0be4]);h(plink,0x4770);
+    const borderRead=0x3620+(arity.length-2)*0x40,borderPool=(borderRead+32)&~3;
+    lit(borderRead,0,borderPool,0x02002300);
+    seq(borderRead+2,[0x6806,0x7e35,0x7e71,0x68b0,0x1884,0x8820,0x4770]);
+    h(0x5f0,0x1122);h(0x5f2,0x3344);
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -212,6 +216,11 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     assert.deepEqual(a.plans[0].predicateRoots,predTargets);
     assert.equal(a.plans[0].predicates.size,predN+1);
     assert.equal(a.plans[0].routePairs.get(R+routeBase).rows.length,routeSize);
+    assert.equal(a.plans[0].borders.size,2);
+    assert.match(a.sites.get(R+borderRead+4),/layoutInfo.*24/);
+    assert.match(a.sites.get(R+borderRead+12),/border.*R\[4\]/);
+    const borderWrong=Buffer.from(b);borderWrong.writeUInt16LE(0x68f0,borderRead+8);
+    assert.equal(prepare(borderWrong).sites.has(R+borderRead+12),false);
     assert.deepEqual(a.plans[0].mapRanges.get(R+rangeBase),arity.map((n,i)=>i|(n<<16)));
     assert.match(a.sites.get(R+range+118),/mapRange/);
     for(const edit of [x=>x.writeUInt16LE(0xd3d4,range+122),x=>{x[rangeBase+2]=arity[0]+1;},
