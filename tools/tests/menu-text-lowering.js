@@ -201,6 +201,17 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         const bad=Buffer.from(b);bad.writeUInt16LE(value,pos);
         assert.equal(api.prepare(bad).exports.has(ROM+dialog),false);
     }
+    const expandWithSaved=0xc2a0+id*0x20,spare=0xc355+id*0x10;
+    lit(expandWithSaved+(id?2:0),bufReg,expandWithSaved+12);w(expandWithSaved+12,0x02007200+id*8);
+    lit(expandWithSaved+(id?0:2),1,expandWithSaved+16);w(expandWithSaved+16,ROM+spare);
+    h(expandWithSaved+4,0x1c00|bufReg<<3);bl(expandWithSaved+6,expander);b.set([0xbd+id,0xfd,1,0xff],spare);
+    const savedText=rom=>api.prepare(rom).exports.get(ROM+spare)?.expr;
+    assert.equal(savedText(b),0xbd+id);
+    for(const edit of [x=>x.writeUInt16LE(0x1c00|((bufReg+1)<<3),expandWithSaved+4),
+        x=>x.writeUInt32LE(0x05000000,expandWithSaved+12),
+        x=>x.writeUInt16LE(0x4628,expandWithSaved+6)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(savedText(bad),undefined);
+    }
     const arrow=0xc020+0x10*id,timings=arrow+48,arrowAtlas=0xc480+id*0x20,otherAtlas=arrowAtlas+0x400;
     seq(arrow,[0x7928,0,0x6831,0x0449,0x0f89,0x1889,0x780a,0x2180,0x9100,0x2110,0x9101,
         0x7a29,0x9102,0x7a69,0x9103,0x210a,0x9104,0x210c,0x9105,0x1c19,0x2300]);

@@ -294,6 +294,12 @@ function prepare(rom,fontPlans=[]){
         }else for(const [a,b] of [[p-4,p-2],[p-2,p-4]]){
             if((h(a)&0xff00)===0x4900&&(h(b)&0xff00)===0x4800){source=lit(a);dest=lit(b);break;}
         }
+        if(source===null)for(const [a,b] of [[p-6,p-4],[p-4,p-6]]){
+            const load=h(b),r=load>>>8&7;
+            if((h(a)&0xff00)===0x4900&&(load&0xf800)===0x4800&&r>=4&&h(p-2)===(0x1c00|(r<<3))){
+                source=lit(a);dest=lit(b);break;
+            }
+        }
         if(source!==null&&dest!==null&&dest>=0x02000000&&dest<0x02040000&&decode(rom,source))roots.add(source);
     }
     // Two preset-name banks share a bounded random selection, and a
