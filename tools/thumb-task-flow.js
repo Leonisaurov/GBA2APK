@@ -10,7 +10,7 @@ const same=(x,y)=>x===y||x&&y&&x[0]===y[0]&&x[1]===y[1];
 // Bounded dataflow from a Thumb function entry into all its store paths.
 // Direct calls use the ABI: r0-r3/r12/LR lose their facts, r4-r11
 // survive. This provides translation seeds only, not a dispatch rewrite.
-function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas){
+function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),lo=entry,hi=store+2;
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
     const states=new Map(),pending=[],halves=new Set(),literals=new Set();
@@ -37,7 +37,7 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas){
     const initial=Array(15).fill(null);
     // Model the argument for the independently recognised scheduler's byte
     // row-ID domain, not for arbitrary direct callers of the same function.
-    initial[0]=val(1,0);
+    if(!writers)initial[0]=val(1,0);
     push(entry,initial);
     let steps=0;
     while(pending.length&&valid&&++steps<=2048){
@@ -49,6 +49,12 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas){
             const t=p+4+((op<<21)>>9)+2*(h(p+2)&2047);
             if(!fit(t,2)||t>=lo&&t<hi){valid=false;break;}
             halves.add(p+2);for(const i of [0,1,2,3,12,14])r[i]=null;
+            if(writers&&arenas.has(writers.get(t))){
+                // Each creator can return a different ID. Forget earlier
+                // ID-derived aliases before tracking the new result.
+                for(let i=0;i<r.length;i++)if(r[i]?.[0])r[i]=null;
+                r[0]=val(1,0);
+            }
             push(p+4,r);continue;
         }
         if(kind===0xe000){push(p+4+((op<<21)>>20),r);continue;}
@@ -109,7 +115,7 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas){
     return (k&1)&&fit(f,4)&&(h(f)&0xff00)===0xb500?k:null;
 }
 
-exports.find=function(rom,store,arenas){
+exports.find=function(rom,store,arenas,writers=null){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),op=h(store),baseReg=(op>>>3)&7,valueReg=op&7;
     if((op&0xffc0)!==0x6000||baseReg===valueReg)return null;
     const load=h(store-2),pool=((store+2)&~3)+4*(load&255);
@@ -127,6 +133,8 @@ exports.find=function(rom,store,arenas){
             if(p+4<=rom.length&&(arenas.has(w(p))||arenas.has(w(p)-8)))owns=true;
         }else if(owns&&(v&0xff00)===0xb500&&off!==f){
             if(reachesTaskStore(rom,f,store,baseReg,valueReg,arenas)===target)return target;
+            if(writers)for(const arena of arenas)
+                if(reachesTaskStore(rom,f,store,baseReg,valueReg,new Set([arena]),writers)===target)return target;
         }
     }
     return null;

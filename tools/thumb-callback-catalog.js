@@ -296,7 +296,7 @@ function discoverSetterTargets(rom){
 // Bounded Thumb scheduler arena: register/export only function pointers
 // published to a slot consumed by its independently verified BX veneer.
 function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
-    const readers=new Set(),writers=new Set(),targets=new Set(),
+    const readers=new Set(),writers=new Map(),targets=new Set(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
     const lit=(p,r)=>{
@@ -325,12 +325,12 @@ function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
             !eq(f+36,[0x1c38,0x3008,0x1828,0x2100,0x2220])||
             !eq(f+50,[0x2001,0x7120,0x1c30,0xe008])||
             !eq(f+64,[0x1c70,0x0600,0x0e06,0x2e0f,0xd9e0,0x2000,0xbcf0,0xbc02,0x4708]))continue;
-        writers.add(f);taskWriters?.set(f,arena);
+        writers.set(f,arena);taskWriters?.set(f,arena);
     }
     if(!writers.size)return targets;
     const taskFlow=require("./thumb-task-flow");
     for(const p of find(rom,0xffc0,0x6000,HEADER+32,rom.length-1)){
-        const v=taskFlow.find(rom,p,readers);
+        const v=taskFlow.find(rom,p,readers,writers);
         if(v!==null){targets.add(v);flowTargets?.add(v);}
         if(targets.size>768)return new Set();
     }

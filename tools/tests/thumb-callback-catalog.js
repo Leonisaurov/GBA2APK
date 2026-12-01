@@ -270,6 +270,19 @@ for(const [id,loader,validator,table,count,dest] of [
         const bad=Buffer.from(b);bad.writeUInt16LE(value,at);
         assert.equal(api.discoverTaskTargets(bad).has(lowLink),false,`low-register mutation at ${at.toString(16)}`);
     }
+    const born=0x2020+id*0x46,bornPool=(born+56)&~3,bornCallback=0x20da+id*12,bornLink=BASE+bornCallback+1;
+    h(born,0xb5f0);ldr(born+2,0,bornPool);w(bornPool,BASE+task+1);h(born+4,0x2103);bl(born+6,create);
+    seq(born+10,[0x0600,0x0e00,0x4680]);ldr(born+16,1,bornPool+4);w(bornPool+4,dest);
+    seq(born+18,[0x0080,0x4440,0x00c0,0x1845,0x2900,0xd001,0x2300,0x2100]);
+    ldr(born+34,0,bornPool+8);w(bornPool+8,bornLink);h(born+36,0x6028);
+    seq(bornCallback,[0xb500,0x2776,0xbd00]);
+    const bornSeeds=new Set();api.discoverTaskTargets(b,bornSeeds);assert.equal(bornSeeds.has(bornLink),true);
+    for(const edit of [x=>x.writeUInt16LE(0x0100,born+18),x=>x.writeUInt32LE(dest+4,bornPool+4),
+        x=>x.writeUInt16LE(0x4688,born+14),x=>x.writeUInt16LE(0xd00e,born+4),
+        x=>x.writeUInt16LE(0x4700,dispatch),x=>x.writeUInt16LE(0x2121,born+10)]){
+        const bad=Buffer.from(b),seeds=new Set();edit(bad);api.discoverTaskTargets(bad,seeds);
+        assert.equal(seeds.has(bornLink),false);
+    }
     const node=0x1a00,methods=0x1a80,rx=0x1a40,nodeThunk=0x1a68,last=0x1ac0;
     ldr(node,1,node+28);w(node+28,BASE+methods);
     h(node+2,0x2201);ldr(node+4,0,node+32);w(node+32,0x03000600);
