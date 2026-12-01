@@ -242,6 +242,50 @@ function inspectTaskStateDispatch(rom,load,writers){
 
 // A single selector reaches both the typed asset loader and a task
 // table. Bound the table by the paired assets and by the first non-entry.
+// A byte selector returned by a local task accessor indexes a companion
+// table. Its end is proved by the independently translated state catalog
+// for the same task, not by guessing where runs of Thumb pointers stop.
+function inspectCompanionTaskDispatch(rom,load,writers){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=p=>{const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;};
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const f=load-50;
+    if((load&1)||!ok(f,80)||!eq(f,[0xb530])||!eq(f+6,[0x0600,0x0e04,0x1c25])||
+        !eq(f+16,[0x0600,0x0e00])||!eq(f+22,[0xd102])||!eq(f+28,[0xe00d])||
+        !eq(f+32,[0xd102])||!eq(f+38,[0xe00f])||
+        (h(f+20)&0xff00)!==0x2c00||(h(f+30)&0xff00)!==0x2c00||
+        ![f+12,f+24,f+34,load+18].every(p=>ok(bl(p),2))||
+        (h(load-10)&0xff00)!==0x2d00||h(load-8)!==0xd00b||(h(load-6)&0xff00)!==0x4900||
+        !eq(load-4,[0x0080,0x1840,0x6801,0x1c28])||
+        !eq(load+8,[0x0600,0x0e00,0xe004])||!eq(load+22,[0x2000,0xbc30,0xbc02,0x4708]))return null;
+    const getter=bl(f+2),veneer=bl(load+4),base=lit(load-6)-BASE;
+    if(!ok(getter,28)||!eq(getter,[0xb500])||(h(getter+2)&0xff00)!==0x4800||bl(getter+4)<HEADER||
+        !eq(getter+8,[0x0600,0x0e00])||(h(getter+12)&0xff00)!==0x4a00||
+        !eq(getter+14,[0x0081,0x1809,0x00c9,0x1889])||(h(getter+22)&0xf83f)!==0x7808||
+        !eq(getter+24,[0xbc02,0x4708])||!eq(veneer,[0x4708])||(base&3)||!ok(base,12))return null;
+    const callback=lit(getter+2),arena=lit(getter+12),lookup=bl(getter+4);
+    if(callback===null||!(callback&1)||![...writers.values()].includes(arena)||
+        !eq(lookup,[0xb500,0x1c03,0x2200])||!ok(lookup,46)||(h(lookup+6)&0xff00)!==0x4900||
+        lit(lookup+6)!==arena||!eq(lookup+8,[0x7908,0x2801,0xd108,0x6808,0x4298,0xd105,0x0610,0x0e00,0xe007])||
+        !eq(lookup+32,[0x3128,0x3201,0x2a0f,0xddef,0x20ff,0xbc02,0x4708]))return null;
+    const q=(callback&~1)-BASE,plan=inspectTaskStateDispatch(rom,q+28,writers);
+    if(!plan||lit(q+10)!==arena||bl(q+30)!==veneer)return null;
+    const count=(plan.base-BASE-base)/4;
+    if(count<2||count>16||!Number.isInteger(count)||!ok(base,4*count))return null;
+    const avoid=[[f,80],[getter,28],[q,38],[veneer,2],[base,4*(count+plan.targets.length+1)]];
+    if(avoid.slice(0,-1).some(([p,n])=>overlaps(base,4*count,p,n)))return null;
+    const targets=Array.from({length:count},(_,i)=>w(base+4*i));
+    if(targets.some(v=>{
+        const a=(v&~1)-BASE;
+        return !(v&1)||!ok(a,4)||Math.abs(a-f)>0x10000||
+            avoid.some(([p,n])=>overlaps(a,4,p,n))||
+            (h(a)&0xff00)!==0xb500&&h(a)!==0x4770;
+    }))return null;
+    return {load:BASE+load,base:BASE+base,targets,address:0};
+}
+
 function inspectIndexedTask(rom,load,pairs,writers){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fits=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>fits(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -659,4 +703,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};

@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x2680),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x2a00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -321,6 +321,37 @@ for(const [id,loader,validator,table,count,dest] of [
         x=>x.writeUInt32LE(BASE+stateSelect+1,stateList),x=>x.writeUInt16LE(0xdf05,stateSet+4),
         x=>x.writeUInt32LE(0x1204,stateList+8)]){
         const bad=Buffer.from(b);change(bad);assert.equal(proveState(bad),null);
+    }
+    const peer=0x2740+id*0x52,peerPool=(peer+84)&~3,byteGetter=peer+110,
+        getterPool=(byteGetter+32)&~3,peerLookup=0x2860+id*0x34,nPeer=3+id,peerList=stateList-nPeer*4;
+    h(peer,0xb530);bl(peer+2,byteGetter);seq(peer+6,[0x0600,0x0e04,0x1c25]);
+    bl(peer+12,first);seq(peer+16,[0x0600,0x0e00,0x2c08,0xd102]);bl(peer+24,first);
+    seq(peer+28,[0xe00d,0x2c06,0xd102]);bl(peer+34,first);h(peer+38,0xe00f);
+    seq(peer+40,[0x2d09,0xd00b]);ldr(peer+44,1,peerPool);w(peerPool,BASE+peerList);
+    seq(peer+46,[0x0080,0x1840,0x6801,0x1c28]);bl(peer+54,dispatch);
+    seq(peer+58,[0x0600,0x0e00,0xe004]);bl(peer+68,first);seq(peer+72,[0x2000,0xbc30,0xbc02,0x4708]);
+    h(byteGetter,0xb500);ldr(byteGetter+2,0,getterPool);w(getterPool,BASE+stateSelect+1);
+    bl(byteGetter+4,peerLookup);seq(byteGetter+8,[0x0600,0x0e00]);
+    seq(peerLookup,[0xb500,0x1c03,0x2200]);
+    seq(peerLookup+8,[0x7908,0x2801,0xd108,0x6808,0x4298,0xd105,0x0610,0x0e00,0xe007]);
+    // Inline pool is skipped by the lookup's conditionals.
+    ldr(peerLookup+6,1,peerLookup+28);w(peerLookup+28,dest);
+    seq(peerLookup+32,[0x3128,0x3201,0x2a0f,0xddef,0x20ff,0xbc02,0x4708]);
+    ldr(byteGetter+12,2,getterPool+4);w(getterPool+4,dest);
+    seq(byteGetter+14,[0x0081,0x1809,0x00c9,0x1889,0x7888+64*id,0xbc02,0x4708]);
+    const peerTargets=[];
+    for(let j=0;j<nPeer;j++){
+        const t=0x2900+id*0x40+j*8;seq(t,[0xb510,0x2000+j,0xbd10]);
+        peerTargets.push(BASE+t+1);w(peerList+4*j,BASE+t+1);
+    }
+    const provePeer=rom=>{const writers=new Map();api.discoverTaskTargets(rom,null,writers);
+        return api.inspectCompanionTaskDispatch(rom,peer+50,writers);};
+    assert.deepEqual(provePeer(b),{load:BASE+peer+50,base:BASE+peerList,targets:peerTargets,address:0});
+    for(const change of [x=>x.writeUInt32LE(dest+4,getterPool+4),
+        x=>x.writeUInt16LE(0x7980,byteGetter+22),x=>x.writeUInt16LE(0x6800,peer+50),
+        x=>x.writeUInt32LE(BASE+peer+1,peerList),x=>x.writeUInt32LE(4,stateList+8),
+        x=>x.writeUInt16LE(0xd00a,peer+42),x=>x.writeUInt16LE(0x3130,peerLookup+32),x=>x.writeUInt16LE(0x4700,dispatch)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(provePeer(bad),null);
     }
     const threaded=0x2440+id*0x52,threadPool=(threaded+44)&~3,queue=0x2540+id*0x30,
         nextStep=0x2600+id*0xc,doneStep=0x2630+id*0xc;
