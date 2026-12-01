@@ -61,6 +61,7 @@
         "static-audit",
         "reproducible-emission",
         "reproducible-typed-resources",
+        "semantic-recovery-audit",
         "guarded-memory",
         "computed-thumb-register-targets",
         "indirect-register-context",
@@ -320,6 +321,10 @@
     },
     "pc-local-slots": {
       "bash": "java/check-pc-local-slots.sh"
+    },
+    "semantic-recovery-audit": {
+      "node": "tools/tests/semantic-recovery-audit.js",
+      "quick": true
     },
     "reproducible-typed-resources": {
       "bash": "java/check-reproducible-resources.sh",

@@ -26,6 +26,28 @@ casos independientes, criterios de aceptación y un límite explícito.
    motivo para una excepción por dirección o título. No distribuir una
    ROM con un intérprete ni encubrir una región que no se pudo traducir.
 
+
+### Tres niveles que no se deben confundir
+
+- **Traducción estática de la máquina:** descompone ARM/Thumb y emite
+  asignaciones, ramas y operaciones Java antes de compilar la APK. Conserva
+  el modelo de registros; no ejecuta opcodes ARM/Thumb en Android. Es una
+  base de corrección, no el diseño nativo que buscamos.
+- **Recuperación de estructuras y efectos:** sustituye un grupo demostrado
+  por objetos o acciones verificables. Por ejemplo, un CpuSet de una paleta
+  comprobada se convierte en colores RGB explícitos y una llamada para
+  aplicar la paleta. El adaptador preserva lo que el juego puede observar,
+  incluso para caminos que todavía conservan el modelo del GBA.
+- **Lógica y experiencia Android:** recuperar subsistemas reconocibles
+  como escenas, presentación, entrada, audio o guardado, y darles
+  interfaces Android sin volver a interpretar instrucciones. Un recurso
+  tipado o una pantalla que arranca no demuestra que se haya recuperado
+  toda la lógica del juego, ni que se conozca su código fuente original.
+
+El informe `--audit` separa evidencia de estas capas en `semanticRecovery`.
+Los sitios de instrucción y las operaciones tipadas pueden solaparse; no
+son numerador y denominador de un porcentaje de conversión nativa.
+
 ## Inventario
 
 El [inventario reproducible de instrucciones](java/ISA-COVERAGE.md) separa

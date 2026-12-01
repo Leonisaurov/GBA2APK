@@ -374,6 +374,7 @@ const uiText=uiTextArg===-1?null:require("./ui-text-lowering").prepare(rom,
   JSON.parse(fs.readFileSync(process.argv[uiTextArg+1],"utf8")));
 let translatedLiterals=0;
 let translatedPalettes=0;
+const rgbPaletteSites=new Set();
 // Solo se materializan colores RGB cuando CpuSet lee una fuente y un
 // destino demostrables en el mismo bloque. No se expone un lector por
 // dirección de cartucho ni se empaquetan bytes arbitrarios.
@@ -410,6 +411,7 @@ function lowerPaletteTransfer(off, thumb, n) {
     colors.push("0x"+((rgb(0)<<16)|(rgb(5)<<8)|rgb(10)).toString(16));
   }
   translatedPalettes++;
+  if(auditPath)rgbPaletteSites.add(ROM_BASE+off+Number(thumb));
   return `g.installRgbPalette(0x${(dest-0x05000000).toString(16)},new int[]{${colors.join(",")}});`;
 }
 function readRomUnsignedScalar(off,size){
@@ -1982,6 +1984,19 @@ if (javaDir) {
       partialCopies:typedCrt.flatMap(p=>p.rows.filter(r=>r.partialData).map(r=>({
         row:r.tableRow,copySite:p.call,destination:r.destination,bytes:r.bytes,
         typedBytes:4*r.offsets.length,unclassifiedBytes:r.bytes-4*r.offsets.length})))};
+    summary.semanticRecovery={
+      scope:"separate forms of static evidence, not a native rewrite percentage or complete game proof",
+      instructionLevel:{
+        entryGraphSites:{
+          arm:summary.coverage.instructions.modes.arm.uniqueSites,
+          thumb:summary.coverage.instructions.modes.thumb.uniqueSites},
+        scope:"guest instruction sites in the emitted entry graph; may overlap resource transformations"},
+      typedOperations:{
+        rgbPaletteTransfers:{emissionSites:rgbPaletteSites.size,
+          scope:"static CpuSet sites emitted as an RGB palette operation; not executed path counts"}},
+      typedStructuresEvidence:"coverage.typedModels",
+      wholeGameLogicRecovered:false
+    };
     summary.coverage.typedModels={
       scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
       graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,
