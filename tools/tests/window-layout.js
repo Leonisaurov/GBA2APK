@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../window-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x410,0x860,0x800]]){
-    const b=Buffer.alloc(0x1500),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1900),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -105,6 +105,22 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
     assert.deepEqual([...api.prepare(b).callbackTargets],[ROM+callback+1]);
     const wrongVeneer=Buffer.from(b);wrongVeneer.writeUInt16LE(0x4710,veneer);
     assert.equal(api.prepare(wrongVeneer).callbackTargets.size,0);
+    const flow=0x1580+id*0x40,layout=0x1710+id*0x20,renderer=0x1810+id*0x38,
+        row=5+id,index=id?7:4,field=id?14:34,slot=(field/2)<<6,arena=id?0x0201a000:0x03002c00;
+    lit(flow,0,flow+40,ROM+layout);bl(flow+2,adder);lit(flow+6,1,flow+44,arena);
+    seq(flow+8,[0x0080|(index<<3)|row,0x1800|(index<<6)|(row<<3)|row,0x00c0|(row<<3)|row,
+        id?0x1808|(row<<6)|row:0x1840|(row<<3)|row,0x8000|slot|(row<<3),0x0600,0x0e00]);
+    bl(flow+22,renderer);h(flow+26,0x8800|slot|(row<<3)|index);
+    seq(renderer,[0xb510,0xb087,0x0600,0x0e00,0,0x0041,0x1809,0x0089,0xa804,0x1889,0xc91c,0xc01c]);
+    lit(renderer+8,2,renderer+36,dest);
+    w(layout,0x0c010401);w(layout+4,0x002f0307);
+    const registered=rom=>api.prepare(rom).plans[0].rows.has(ROM+layout);
+    assert.equal(registered(b),true);
+    for(const mutate of [x=>x.writeUInt16LE(0x00d8,flow+12),x=>x.writeUInt16LE(0x8000,flow+16),
+        x=>x.writeUInt16LE(0x8844,flow+26),x=>x.writeUInt32LE(dest+12,renderer+36),x=>x.writeUInt32LE(0x05000000,flow+44),
+        x=>x.writeUInt16LE(0x4687,renderer+16),x=>x.writeUInt8(0,layout+4)]){
+        const bad=Buffer.from(b);mutate(bad);assert.equal(registered(bad),false);
+    }
     fs.writeFileSync(`${dir}/window-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/window-layout-${id}.expect`,[dest,ROM+src,fields.length,
         ...fields.flatMap((_,i)=>[b.readInt32LE(src+8*i),b.readInt32LE(src+8*i+4)]),ROM+book,ROM+geometry,

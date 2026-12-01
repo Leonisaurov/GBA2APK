@@ -118,7 +118,24 @@ function prepare(rom){
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-12)){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const dest=call(p),e=adders.get(dest),q=p-2;
-        if(!e||!shape(q,[0x4800])||!shape(p+4,[0x83a8,0x0600,0x0e00,0xf000,0xf800]))continue;
+        if(!e||!shape(q,[0x4800]))continue;
+        const direct=shape(p+4,[0x83a8,0x0600,0x0e00,0xf000,0xf800]);
+        let recorded=false;
+        if(!direct&&shape(p+4,[0x4900])&&shape(p+16,[0x0600,0x0e00,0xf000,0xf800])&&room(p+6,20)){
+            const scale=h(p+6),index=scale>>>3&7,row=scale&7,store=h(p+14),off=(store>>>6&31)*2,
+                renderer=call(p+20),arena=lit(p+4)?.value;
+            // The adder result is stored in a 40-byte state row and used
+            // immediately by a renderer that reads the same window arena.
+            recorded=row>=4&&row!==index&&off>=8&&off<40&&(arena&3)===0&&
+                (arena>=EWRAM&&arena+640<=END||arena>=0x03000000&&arena+640<=0x03008000)&&
+                shape(p+6,[0x0080|(index<<3)|row,0x1800|(index<<6)|(row<<3)|row,
+                    0x00c0|(row<<3)|row])&&[0x1808|(row<<6)|row,0x1840|(row<<3)|row].includes(h(p+12))&&
+                h(p+14)===(0x8000|((off/2)<<6)|(row<<3))&&
+                (h(p+24)&0xfff8)===(0x8800|((off/2)<<6)|(row<<3))&&
+                shape(renderer,[0xb510,0xb087,0x0600,0x0e00,0x4a00,0x0041,0x1809,0x0089,0xa804,0x1889,0xc91c,0xc01c])&&
+                lit(renderer+8)?.value===e.dest;
+        }
+        if(!direct&&!recorded)continue;
         const source=lit(q),at=source?.value-ROM;
         if(!source||!room(at,8)||(at&3)||overlaps(at,8,source.slot,4)||overlaps(at,8,q,16)||
             overlaps(at,8,dest,0x150)||e.rows.has(source.value)||total>=2048)continue;
