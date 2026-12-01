@@ -26,7 +26,7 @@ function directions(rom,actorCallbacks=new Map()){
     }
     const valid=(src,n)=>{
         if(!ok(src-ROM,n))return null;
-        const r=Array.from(rom.subarray(src-ROM,src-ROM+n));
+        const r=Array.from({length:n},(_,i)=>rom.readUInt8(src-ROM+i));
         return r[0]===r[1]&&new Set(r).size>=3&&Math.max(...r)<128&&Math.max(...r)-Math.min(...r)<=7?r:null;
     };
     for(const [f,base] of getters){

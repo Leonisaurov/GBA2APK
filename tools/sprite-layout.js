@@ -423,19 +423,18 @@ function prepareActors(rom){
     if(getters.size)for(const call of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
         if(!getters.has(bl(call)))continue;
         const start=call+4,end=start+256,flow=new Map(),work=[];
-        const bit=(reg,type)=>1n<<BigInt(reg+13*type);
-        const volatile=15n|(15n<<13n)|(15n<<26n);
         const put=(p,m)=>{
             if(p<start||p>=end||!ok(p,2))return;
-            const old=flow.get(p),merged=old===undefined?m:m&old;
-            if(old!==merged){flow.set(p,merged);work.push(p);}
+            const old=flow.get(p),merged=old===undefined?m:m.map((v,i)=>v&old[i]);
+            if(old===undefined||merged.some((v,i)=>v!==old[i])){flow.set(p,merged);work.push(p);}
         };
-        put(start,1n);
+        put(start,[1,0,0]);
         for(let i=0;i<work.length;i++){
             const at=work[i],mask=flow.get(at),op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
             if(form===0xf000&&ok(bl(at),2)){
-                const kept=mask&~volatile;
-                put(at+4,getters.has(bl(at))?kept|1n:kept);continue;
+                const kept=mask.map(v=>v&~15);
+                if(getters.has(bl(at)))kept[0]|=1;
+                put(at+4,kept);continue;
             }
             if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){
                 put(at+2,mask);
@@ -448,17 +447,15 @@ function prepareActors(rom){
             const highMove=(op&0xff00)===0x4600;
             const dst=highMove?rd|(op>>>4&8):rd,from=highMove?op>>>3&15:src;
             const copy=(op&0xffc0)===0x1c00||(op&0xffc0)===0||highMove;
-            let next=mask;
-            for(let r=0;r<13;r++){
-                const types=bit(r,0)|bit(r,1)|bit(r,2);
-                if((mask&types)&&!preservesArgument(op,r))next&=~types;
-            }
+            const next=mask.slice(),all=mask[0]|mask[1]|mask[2];
+            for(let r=0;r<13;r++)if((all&1<<r)&&!preservesArgument(op,r))
+                for(let type=0;type<3;type++)next[type]&=~(1<<r);
             if(copy&&from<13&&dst<13)for(let type=0;type<3;type++)
-                if(mask&bit(from,type))next|=bit(dst,type);
-            if(form===0x6800&&(mask&bit(src,0))){
+                if(mask[type]&1<<from)next[type]|=1<<dst;
+            if(form===0x6800&&(mask[0]&1<<src)){
                 const field=op>>>6&31;
-                if(field===4)next|=bit(rd,1);
-                if(field===7)next|=bit(rd,2);
+                if(field===4)next[1]|=1<<rd;
+                if(field===7)next[2]|=1<<rd;
             }
             put(at+2,next);
         }
@@ -466,11 +463,11 @@ function prepareActors(rom){
             const op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
             if([0x6800,0x7800,0x8800].includes(form)){
                 const width=form===0x6800?4:form===0x8800?2:1,field=width*(op>>>6&31);
-                if((mask&bit(src,0))&&(width<4?field+width<=14:field>=16&&field<=32)&&!sites.has(ROM+at))
+                if((mask[0]&1<<src)&&(width<4?field+width<=14:field>=16&&field<=32)&&!sites.has(ROM+at))
                     sites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorField(g,R[${src}],${field},${width});`);
-                if((mask&bit(src,1))&&field+width<=8&&!sites.has(ROM+at))
+                if((mask[1]&1<<src)&&field+width<=8&&!sites.has(ROM+at))
                     sites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorOamField(g,R[${src}],${field},${width});`);
-                if((mask&bit(src,2))&&(field===0&&width===4||field===4&&width===2))
+                if((mask[2]&1<<src)&&(field===0&&width===4||field===4&&width===2))
                     frameSites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorImage(g,R[${src}],${field===4});`);
             }
         }

@@ -327,7 +327,7 @@ function prepare(rom,world=[]){
         const base=source(p-6),state=source(f+20),at=base-ROM;
         if(state===null||state<0x02000000||state>0x0203fffe||state&1||
             base===null||!ok(at,16)||at<f+64&&at+16>f)continue;
-        const cells=Array.from(rom.subarray(at,at+16));
+        const cells=Array.from({length:16},(_,i)=>rom.readUInt8(at+i));
         if(new Set(cells).size<2)continue;
         nibbleReaders.set(f,{p,base,cells});
     }

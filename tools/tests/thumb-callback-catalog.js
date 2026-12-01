@@ -455,7 +455,7 @@ for(const [id,n] of [[0,5],[1,11]]){
     lit(other,3,otherPool,BASE+values);
     seq(other+2,[0x7982,0x18d2,0x7812,0x4770]);
     const {sites,columns,propertyReads}=api.publishedActorCatalog(b);
-    assert.deepEqual([...columns],[[BASE+bool,b.subarray(bool,values)],[BASE+values,b.subarray(values,values+n)]]);
+    assert.deepEqual([...columns],[[BASE+bool,[...b.subarray(bool,values)]],[BASE+values,[...b.subarray(values,values+n)]]]);
     assert.deepEqual([...propertyReads],[
         [BASE+property+6,{base:BASE+values,address:0,dest:1}],
         [BASE+property+34,{base:BASE+bool,address:0,dest:0}],

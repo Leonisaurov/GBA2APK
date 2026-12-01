@@ -477,7 +477,8 @@ function publishedActorCatalog(rom){
         for(const {yes,value,p} of properties){
             const n=value.off-yes.off;
             if(n<4||n>256||yes.off!==base+4*n||!fit(base,6*n))continue;
-            const a=rom.subarray(yes.off,value.off),b=rom.subarray(value.off,value.off+n);
+            const a=Array.from({length:n},(_,i)=>rom.readUInt8(yes.off+i)),
+                b=Array.from({length:n},(_,i)=>rom.readUInt8(value.off+i));
             if(!a.includes(0)||!a.includes(1)||a.some(x=>x>1)||!b.some(x=>x>1)||b.some(x=>x>15))continue;
             const spans=[...ctor.spans,...reset.spans,[ctor.pool,4],[reset.pool,4],[yes.q,4],[value.q,4],[p-34,40]];
             if(spans.some(([s,l])=>overlaps(s,l,base,6*n)))continue;
@@ -493,7 +494,7 @@ function publishedActorCatalog(rom){
         if(candidates.length!==1||columns.size>=32)continue;
         const match=candidates[0];
         if(match.columns.some(([off])=>columns.has(BASE+off)))continue;
-        for(const [off,data] of match.columns)columns.set(BASE+off,Buffer.from(data));
+        for(const [off,data] of match.columns)columns.set(BASE+off,data);
         for(const {p} of [ctor,reset])sites.set(BASE+p,{load:BASE+p,base:BASE+base,targets:match.targets,address:1});
     }
     // Close over all readers sharing the proved columns. Requiring the
