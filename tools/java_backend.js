@@ -83,6 +83,12 @@ function checkpointParts(block,rom){
       if(!tail&&body.length)return null;
       if(tail&&(body.length!==2||!isPcSet(body[0],p.pc+width)||body[1]!=="if(g.endBlock())return;"))return null;
       p.flow=tail?"dispatch":"next";
+      if(isStore){
+        const base=thumb?(w>>>3)&7:(w>>>16)&15;
+        const displacement=thumb?((w>>>6)&31)*4:w&4095;
+        p.preflight=`g.requireCheckpointWord(g.R[${base}]+${displacement});`;
+      }
+
     }else if(tail&&isBx&&body.length===1&&
       body[0]===`{ g.CPSR = (g.CPSR & ~CPSR_T) | ((R[${w&15}] & 1) != 0 ? CPSR_T : 0x0); R[15] = R[${w&15}] & ~0x1; if(g.endBlock())return; }`){
       p.flow="dispatch";
@@ -151,7 +157,7 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
           src.push(`case ${i}: return new CpuCheckpoint.Instruction(){`,
             ` public int key(){return ${hex(p.pc|(group[n].key&1))};}`,
             ` public int cycles(){return ${p.cost};}`,
-            ` public CpuCheckpoint.Cursor retire(CpuCheckpoint.Cursor at){g.key=at.key();s${n}_${i}(g);`,
+            ` public CpuCheckpoint.Cursor retire(CpuCheckpoint.Cursor at){${p.preflight||""}g.key=at.key();s${n}_${i}(g);`,
             p.flow==="next"
               ?` g.R[15]=at.pc+${p.width}; return at.sequential(${p.width}); }};`
               :" boolean t=(g.CPSR&CPSR_T)!=0; g.R[15]&=t?~1:~3; return CpuCheckpoint.Cursor.dispatch(g.R[15],t); }};");

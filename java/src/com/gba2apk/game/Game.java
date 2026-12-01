@@ -206,6 +206,20 @@ public final class Game {
         checkpointCpu=new CpuCheckpoint(CpuCheckpoint.Cursor.dispatch(R[15],(CPSR&CPSR_T)!=0));
         checkpointProgram=program;
     }
+    // Validate all destination bytes before the emitted ARM pipeline PC or
+    // either halfword can be touched. Legacy ww is not transactional.
+    void requireCheckpointWord(int address){
+        final int a=address&~3;
+        if(a>=0x02000000&&a<=0x0203fffc)return;
+        if(a>=0x03000000&&a<=0x03007ffc){
+            int locked=lockedCrtBank==null?-1:lockedCrtBank.nextSetBit(a&0x7fff);
+            if(locked<0||locked>=(a&0x7fff)+4)return;
+        }
+        // These aligned words have two known nonthrowing writes: reload and
+        // control. The next scheduling window is recomputed after retirement.
+        if(a>=0x04000100&&a<=0x0400010c)return;
+        unsupported("destino de palabra no atómico en checkpoint experimental");
+    }
     private void requireCheckpointMode(){
         if(waitKind!=0||irqInFlight()||(CPSR&31)==0x12||raw16(io,0x208)!=0)
             unsupported("IRQ/BIOS no disponible en CPU experimental");
@@ -231,7 +245,10 @@ public final class Game {
                 return true;
             }
         });
-        if(result==CpuCheckpoint.Result.MISSING)unsupported("bloque sin checkpoints experimentales");
+        if(result==CpuCheckpoint.Result.MISSING){
+            key=checkpointCpu.next().key();
+            unsupported("bloque sin checkpoints experimentales");
+        }
         if(retired[0])blocks++; // in this mode, one retired checkpoint per dispatch
         else if(result==CpuCheckpoint.Result.YIELDED){
             // Admission refused to cross a device edge: move the devices to

@@ -70,7 +70,86 @@ public final class GeneratedCpuCheckpointProbe {
         }
         eq(0,irq.rw(RAM),"no checkpoint effects when IRQ mode is refused");
     }
-    public static void main(String[] args){
+    private static void rejectedWordIsAtomic()throws Exception{
+        Game g=new Game(new byte[0]);setup(g);
+        g.enableExperimentalTimedRamDma();
+        g.cycle=1005;
+        int src=0x03000200;
+        g.wh(src,0x2222);
+        g.ww(0x040000c8,src);g.ww(0x040000cc,RAM);g.ww(0x040000d0,0xe0000001);
+        java.lang.reflect.Method advance=Game.class.getDeclaredMethod("advance",int.class);
+        advance.setAccessible(true);advance.invoke(g,1);
+        g.R[15]=0x08000120;g.R[1]=0x040000d0;g.R[0]=0xa0000005;
+        g.enableExperimentalCpuCheckpoints(Program::runCheckpoint);
+        try{
+            g.stepLogicFrame(4);
+            throw new AssertionError("pending DMA retarget must not retire");
+        }catch(IllegalStateException expected){
+            if(!expected.getMessage().contains("DMA")&&!expected.getMessage().contains("checkpoint"))throw expected;
+        }
+        eq(1,g.io[0xd0]&255,"rejected word leaves lower DMA count unchanged");
+        eq(0xe000,g.ldrh(0x040000d2),"rejected word leaves upper DMA control unchanged");
+        eq(0x08000120,g.R[15],"rejected word does not publish a pipelined PC");
+        eq(1006,g.cycle,"rejected word does not charge instruction");
+        g.R[1]=RAM+8;g.stepLogicFrame(300000);
+        eq(0xa0000005,g.rw(RAM+8),"same outstanding checkpoint can be retried on safe memory");
+        eq(0x2222,g.rw(RAM),"pending DMA used the original one-halfword configuration");
+        eq(0,g.ldrh(RAM+2),"no transfer corruption from failed store");
+    }
+    private static void mmioWindowAndDividers(){
+        int[] dividers={1,64,256,1024};
+        for(int rate=0;rate<dividers.length;rate++){
+            for(int early=0;early<=1&&early<dividers[rate];early++){
+                Game g=new Game(new byte[0]);setup(g);
+                g.R[15]=0x08000120;g.R[1]=0x04000100;g.R[0]=((0xc0|rate)<<16)|0xffff;
+                g.cycle=Game.FRAME-dividers[rate]+early;
+                g.enableExperimentalCpuCheckpoints(Program::runCheckpoint);
+                g.stepLogicFrame(2000);
+                eq(early==0?8:0,g.ldrh(0x04000202)&8,"timer enabled by checkpoint at divisor "+dividers[rate]);
+            }
+        }
+    }
+    private static void rejectedSioDoesNotSend(){
+        Game g=new Game(new byte[0]);setup(g);
+        final int[] requests={0};
+        g.wh(0x0400012a,0x1357);g.wh(0x04000128,0x2000);
+        g.attachMultiplayer(false,new MultiplayerSession.Mailbox(){
+            boolean hello=true;
+            public boolean isOpen(){return true;}
+            public boolean offer(byte[] data){if(data[1]==2)requests[0]++;return true;}
+            public byte[] poll(){
+                if(!hello)return null;
+                hello=false;
+                return new byte[]{1,1,1,0,0,0,0,0,0,0};
+            }
+        });
+        g.R[15]=0x08000120;g.R[1]=0x04000128;g.R[0]=0xaaaa2080;
+        g.enableExperimentalCpuCheckpoints(Program::runCheckpoint);
+        try{
+            g.stepLogicFrame(4);
+            throw new AssertionError("unproven SIO word retired");
+        }catch(IllegalStateException expected){
+            if(!expected.getMessage().contains("no atómico"))throw expected;
+        }
+        eq(0,requests[0],"no outgoing start-round request from rejected checkpoint");
+        eq(0x1357,g.ldrh(0x0400012a),"rejected checkpoint leaves SIO send unchanged");
+        eq(0x08000120,g.R[15],"rejected SIO word leaves architectural PC unchanged");
+        eq(0,g.cycle,"rejected SIO word does not consume clock");
+    }
+    private static void missingCheckpointNeverFallsBack(){
+        Game g=new Game(new byte[0]);setup(g);g.R[15]=UNPROVEN;
+        g.enableExperimentalCpuCheckpoints(Program::runCheckpoint);
+        try{
+            g.stepLogicFrame(4);
+            throw new AssertionError("Game ran legacy fallback for missing checkpoint");
+        }catch(IllegalStateException expected){
+            if(!expected.getMessage().contains("bloque sin checkpoints experimentales PC=8000110"))throw expected;
+        }
+        eq(11,g.R[0],"legacy ALU prefix was not dispatched");
+        eq(0,g.rw(RAM+8),"legacy RAM store was not dispatched");
+        eq(0,g.cycle,"missing block does not advance");
+    }
+    public static void main(String[] args)throws Exception{
         Game g=new Game(new byte[0]);setup(g);
         CpuCheckpoint cpu=new CpuCheckpoint(Cursor.dispatch(ARM,false));
         Window clock=new Window(g);clock.deadline=0;
@@ -116,7 +195,7 @@ public final class GeneratedCpuCheckpointProbe {
         eq(0,fallbackClock.now,"miss does not charge");
         if(Program.run(miss,UNPROVEN)<=0)throw new AssertionError("legacy dispatch should remain available");
         eq(42,miss.rw(RAM+8),"explicit legacy dispatch stays independent");
-        frameClock();
-        System.out.println("PASS generated ARM/Thumb checkpoint deferral and resume, BX, PC, isolated fallback, shared DMA clock, and frame-boundary resume");
+        frameClock();rejectedWordIsAtomic();mmioWindowAndDividers();rejectedSioDoesNotSend();missingCheckpointNeverFallsBack();
+        System.out.println("PASS generated ARM/Thumb checkpoint deferral and resume, BX, PC, isolated fallback, shared DMA clock, frame-boundary resume, atomic MMIO refusal, and timer dividers");
     }
 }
