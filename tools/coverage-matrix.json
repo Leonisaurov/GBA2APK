@@ -79,6 +79,7 @@
         "gbfs-member-lookup",
         "gbfs-effect-catalog",
         "gbfs-catalog-lists",
+        "maxmod-bank-header",
         "decimal-pair-copy",
         "word-loop-executable-ram",
         "ram-mixer-tables",
@@ -429,6 +430,9 @@
     },
     "decimal-pair-copy": {
       "bash": "java/check-decimal-pair-copy.sh"
+    },
+    "maxmod-bank-header": {
+      "bash": "java/check-maxmod-bank-header.sh"
     },
     "gbfs-catalog-lists": {
       "bash": "java/check-gbfs-catalog-lists.sh"

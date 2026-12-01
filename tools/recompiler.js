@@ -1866,6 +1866,7 @@ if (javaDir) {
         classicGbfsArchiveLookups:gbfsArchiveLookup?.plans.length??0,
         classicGbfsMemberLookups:gbfsMemberLookup?.plans.length??0,
         gbfsEffectCatalogs:gbfsEffect?.plans.length??0,
+        maxmodBankHeaders:gbfsEffect?.headerPlans.length??0,
         unclassifiedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.unresolved).length,0),
         earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,

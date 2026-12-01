@@ -175,6 +175,9 @@ marcador y los recuentos en sus lectores exactos. Las listas conservan
 las copias por pares, la última entrada impar y la ruta escalar, además
 de la reserva de memoria original. Se comparan memoria, punteros y flags
 con el arnés respaldado por ROM, sin traducir aún el audio Maxmod.
+Dos lecturas ligadas a la cabecera Maxmod devuelven únicamente las
+cantidades de muestras y módulos. Exigen la referencia al miembro y la
+inicialización original del objeto en RAM; no entregan sus datos de audio.
 La copia de la tabla canónica de pares decimales se deriva de los
 dígitos, no de una ventana de ROM. Se verifica el llamador, la pila y
 el bloque ARM trasladado. El código conserva la copia por ráfaga,

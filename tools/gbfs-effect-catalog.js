@@ -11,6 +11,13 @@ const IMPORT_PREFIX=[
     0xce0c,0x3101,0xc70c,0x4281,0xd1fa,0x4663,0x2601,0x0019,0x43b1,0x0089,
     0x4640,0x1862,0x4233,0xd001,0x6812,0x5042,0x009b,0x18e4,0xcc08,
 ];
+// Companion bank pointer flows from the already proved GBFS query to a
+// retained WRAM field, then into this two-count initialization corridor.
+const BANK_SETUP=[
+    0x2181,0x9e03,0x2001,0x0109,0x69b4,ANY,ANY,0x14b00,
+    0x61f0,0x469b,0x2800,0xd100,0x1e000,0x8822,0x9903,0x620c,
+    0x624a,0x8862,0x628a,0x14a00,0x4693,
+];
 const BANK_FIRST=[
     0x1e04,0xd101,ANY,ANY,0x9e01,0x002a,H,0x0030,ANY,ANY,0x0030,ANY,ANY,
     0x9b03,0x619c,ANY,ANY,H,ANY,ANY,
@@ -40,7 +47,7 @@ const isAsciiBank=(a,w)=>w(a+4)===0x78616d2a&&w(a+8)===0x2a646f6d;
 const hex=x=>"0x"+(x>>>0).toString(16);
 
 function gbfsEffectCatalog(rom,member){
-    const plans=[],sites=new Map(),result={plans,sites};
+    const plans=[],sites=new Map(),headerPlans=[],result={plans,sites,headerPlans};
     const bindings=member?.bindings||[];
     if(bindings.length<2)return result;
     const size=rom.length,fit=(p,n)=>p>=0&&p<=size-n,h=p=>rom.readUInt16LE(p),
@@ -52,7 +59,7 @@ function gbfsEffectCatalog(rom,member){
         return p+4+(((((hi&2047)<<11)|(lo&2047))<<10)>>9);
     };
     const match=(p,pattern,literals)=>fit(p,2*pattern.length)&&pattern.every((x,i)=>x===ANY||
-        (x>0xffff?(h(p+2*i)&0xff00)===(x&0xffff):
+        (x===0x1e000?(h(p+2*i)&0xf800)===0xe000:x>0xffff?(h(p+2*i)&0xff00)===(x&0xffff):
             x===H?(h(p+2*i)&0xff00)===literals[i]:h(p+2*i)===x));
     // Check the bank container/index without importing any samples or modules.
     // https://github.com/devkitPro/maxmod/blob/master/include/mm_msl.h
@@ -153,6 +160,18 @@ function gbfsEffectCatalog(rom,member){
                 `R[3]=${sizes[2]};R[4]+=4;`);
             section(322,`R[8]==${sizes[2]}&&${known(6,sizes[2])}&&R[4]==${hex(third+4)}+4*R[6]`,
                 `R[3]=${encoded(lists[2],"R[6]")};R[4]+=4;`);
+        }
+        const setup=p+30,header=setup+26;
+        if(match(setup,BANK_SETUP,{})&&fit(call(setup+10),2)&&
+            (h(setup+24)&0x400)===0&&fit(setup+28+2*(h(setup+24)&0x7ff),2)&&
+            setup+28+2*(h(setup+24)&0x7ff)>=header+12&&
+            !sites.has(ROM+header)&&!sites.has(ROM+header+8)){
+            const privateRam=(e,width)=>`(${e}&3)==0&&((${e}>=0x02000000&&${e}<=${hex(0x02040000-width)})||(${e}>=0x03000000&&${e}<=${hex(0x03008000-width)}))`;
+            const guard=`${immutable}&&R[4]==${hex(sibling.payload)}&&${privateRam("R[13]",16)}&&${privateRam("R[6]",44)}&&R[6]==g.rw(R[13]+12)&&g.rw(R[6]+24)==R[4]&&${privateRam("R[0]",4)}&&g.rw(R[6]+28)==R[0]`;
+            sites.set(ROM+header,{guard,assignment:`R[2]=${m.samples};`});
+            sites.set(ROM+header+8,{guard:`${guard}&&R[1]==R[6]&&g.rw(R[1]+32)==R[4]&&g.rw(R[1]+36)==${m.samples}`,
+                assignment:`R[2]=${m.modules};`});
+            headerPlans.push({address:sibling.payload,sampleSite:ROM+header,moduleSite:ROM+header+8,samples:m.samples,modules:m.modules});
         }
         plans.push({site:ROM+p,countSite:ROM+code+20,marker,listCounts:sizes,
             bankSamples:m.samples,bankModules:m.modules});
