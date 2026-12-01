@@ -255,6 +255,7 @@ const bgLayer=bgLayerModule?bgLayerModule.prepare(rom):null;
 const bgTilemaps=bgLayerModule?bgLayerModule.prepareTilemaps(rom):null;
 const saveSectionModule=noCartridge?require("./save-section-layout"):null;
 const saveSections=saveSectionModule?saveSectionModule.prepare(rom):null;
+const sramMedia=saveSectionModule?.prepareSramMedia(rom);
 const oamModule=noCartridge?require("./oam-template"):null;
 const oamTemplate=oamModule?oamModule.prepare(rom):null;
 const objModule=noCartridge?require("./obj-pivot-layout"):null;
@@ -924,6 +925,10 @@ function buildBlockTop(addr, thumb, queue) {
       if(bgLayer&&bgLayer.sites.has(a))c=bgLayer.sites.get(a);
       if(bgTilemaps?.sites.has(a))c=bgTilemaps.sites.get(a);
       if(saveSections&&saveSections.sites.has(a))c=saveSections.sites.get(a);
+      if(sramMedia?.sites.has(a)){
+        c=sramMedia.sites.get(a);
+        for(const target of sramMedia.targets.get(a)??[])seedTarget(target);
+      }
       if(spriteAnimations&&spriteAnimations.sites.has(a)){
         c=spriteAnimations.sites.get(a);
         for(const target of spriteAnimations.dispatchSeeds?.get(a)??[])seedTarget(target);
@@ -1828,6 +1833,7 @@ if (javaDir) {
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,
         typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0,
         typedThumbEnumTables:thumbEnums?.tables.size??0,typedMembershipTables:thumbEnums?.memberships.size??0,typedRamMixerTables:ramMixerTables?.tables.size??0},
+      persistence:{managedSramDescriptors:sramMedia?.media.size??0,managedSramReadSites:sramMedia?.sites.size??0},
       scriptRecords:{streams:scriptRecords?.plans.reduce((n,p)=>n+p.streams.size,0)??0,
         commands:scriptRecords?.plans.reduce((n,p)=>n+[...p.streams.values()].reduce((k,v)=>k+v.length,0),0)??0},
       worldLayout:{groupTables:worldLayout?.plans.length??0,

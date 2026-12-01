@@ -108,3 +108,71 @@ function emit(dir,plans){
     fs.writeFileSync(path.join(dir,"NativeSaveSectionLayout.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
 module.exports={inspect,prepare,emit};
+
+// The managed SRAM implementation publishes a media descriptor from a
+// verified trait table. Recognize geometry, not an arbitrary ROM struct.
+function prepareSramMedia(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),sites=new Map(),media=new Set(),tables=new Map(),targets=new Map();
+    const valid=(p,n)=>p>=HEADER&&p+n<=rom.length,shape=(p,s)=>valid(p,2*s.length)&&s.every((v,j)=>v===h(p+2*j));
+    const literal=(p,r)=>{
+        if(!valid(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const at=((p+4)&~3)+(h(p)&255)*4;
+        return valid(at,4)?{at,value:w(at)}:null;
+    };
+    function thunk(p,reg){
+        if(!valid(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800)return false;
+        const target=p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
+        return shape(target,[0x4700|reg<<3]);
+    }
+    for(const p of find(rom,0xffff,0x60ac,HEADER+4,rom.length-7)){
+        if(!shape(p-2,[0x9c46,0x60ac,0x60e8,0x002e]))continue;
+        const table=literal(p-4,0),at=table?.value-ROM;
+        if(!table||!valid(at,32)||(at&3)||w(at+4)!==0||w(at+8)!==1||
+            overlaps(at,32,p-4,12)||overlaps(at,32,table.at,4))continue;
+        const roles=[0,12,16,20,24,28].map(i=>w(at+i));
+        if(roles.some(v=>!(v&1)||!valid(v-ROM-1,2)))continue;
+        const f=roles.map(v=>v-ROM-1);
+        if(!shape(f[0],[0x4770])||!shape(f[1],[0x2100,0x7001])||!shape(f[1]+6,[0x6041,0x4770])||
+            !shape(f[2],[0xb5b0,0xaf02,0x185c,0x2003,0x428c])||
+            !shape(f[4],[0x2006,0x4770])||
+            !shape(f[5],[0xb5b0,0xaf02,0x185c,0x2003,0x428c]))continue;
+        const spec=literal(f[1]+4,1),base=spec?.value-ROM;
+        if(!spec||!valid(base,12)||(base&3)||w(base)!==0||w(base+4)!==32768||w(base+8)!==0||
+            overlaps(base,12,at,32)||overlaps(base,12,p-4,12)||overlaps(base,12,f[1],10)||
+            overlaps(base,12,table.at,4)||overlaps(base,12,spec.at,4))continue;
+        media.add(spec.value);tables.set(table.value,new Map([[16,roles[2]],[24,roles[4]],[28,roles[5]]]));
+        if(tables.size>=16)break;
+    }
+    if(!media.size)return {media,sites,targets};
+    const read=(at,reg,base,field,value,method)=>{
+        const guard=[...media].map(a=>`R[${base}]==${lambdaHex(a)}`).join("||");
+        sites.set(ROM+at,`R[${reg}]=(${guard})?${value}:g.${method}(R[${base}]+${field});`);
+    };
+    const slot=(p,reg,base,offset)=>{
+        const terms=[...tables].map(([k,v])=>`R[${base}]==${lambdaHex(k)}?${lambdaHex(v.get(offset))}:`).join("");
+        sites.set(ROM+p,`R[${reg}]=${terms}g.rw(R[${base}]+${offset});`);
+        targets.set(ROM+p,[...new Set([...tables.values()].map(v=>v.get(offset)))]);
+    };
+    for(const p of find(rom,0xffff,0x6901,HEADER+6,rom.length-57)){
+        if(!shape(p-6,[0x7729,0x980c,0x000c])||
+            !shape(p,[0x6901,0x680b,0x684a,0x201f,0x4018,0x4082])||
+            !shape(p+14,[0x341d,0x42a2])||(h(p+18)&0xff00)!==0xd300||
+            !shape(p+20,[0x7a49,0x2900,0xd01a,0x9905,0x43c9,0x4081,0x43ca,0x18a2,0x400a,0x40c2,0x9b0c,
+                0x6898,0x68d9,0x6989,0x910b]))continue;
+        read(p+2,3,1,0,0,"rw");read(p+4,2,1,4,32768,"rw");read(p+20,1,1,9,0,"rb");
+        if(shape(p+48,[0x910b,0x9905,0x960a,0x9e0b])&&thunk(p+56,6))slot(p+46,1,1,24);
+        if(shape(p+90,[0x9a0c,0x6890,0x68d1,0x69ce,0x9200,0x2100,0x231d,0x002a])&&thunk(p+106,6))
+            slot(p+96,6,1,28);
+        if(shape(p+148,[0x9b0c,0x6898,0x68d9,0x69cc,0x9300,0x211d,0x9b01])&&thunk(p+162,4))
+            slot(p+154,4,1,28);
+    }
+    for(const p of find(rom,0xffff,0x6904,HEADER+6,rom.length-32)){
+        if(!shape(p-6,[0xb5f0,0xaf03,0xb081])||
+            !shape(p,[0x6904,0x6826,0x6865,0x241f,0x4034,0x40a5,0x2403,0x42a9,0xd20a,0x185e,0x42ae,
+                0xd807,0x6884,0x68c5,0x692d,0x9000]))continue;
+        read(p+2,6,4,0,0,"rw");read(p+4,5,4,4,32768,"rw");
+        if(shape(p+32,[0x0020])&&thunk(p+34,5))slot(p+28,5,5,16);
+    }
+    return {media,sites,targets};
+}
+module.exports.prepareSramMedia=prepareSramMedia;

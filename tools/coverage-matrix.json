@@ -138,6 +138,7 @@
       "gates": [
         "save-media",
         "eeprom-media",
+        "managed-sram-descriptors",
         "checkpoint",
         "resource-contract"
       ],
@@ -375,6 +376,9 @@
     "relocated-holdouts": {
       "bash": "java/check-relocated-holdouts.sh",
       "quick": true
+    },
+    "managed-sram-descriptors": {
+      "bash": "java/check-managed-sram-descriptors.sh"
     },
     "eeprom-media": {
       "bash": "java/check-eeprom.sh"

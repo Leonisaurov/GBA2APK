@@ -31,6 +31,12 @@ se traduce solo cuando se prueban el asignador, la longitud y el campo.
 Las guardas vuelven a comprobar el tamaño del bloque reservado y
 no admiten un destino desalineado ni una escritura parcial.
 
+Las rutinas de carga y guardado gestionado de SRAM de 32 KiB de
+[agb](https://agbrs.dev/book/articles/saving) traducen su descriptor
+de geometría y las tres operaciones verificadas de su tabla de
+funciones. No se abre la tabla completa ni se infiere otro medio de
+guardado a partir de bytes parecidos.
+
 Dos consumidores de coordenadas OBJ pueden compartir una tabla acotada:
 se verifica que usen el mismo constructor y un descriptor demostrado,
 y se prueba el rechazo del índice que sigue a la última fila.
