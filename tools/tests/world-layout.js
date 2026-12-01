@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),{prepare}=require("../world-layout"),R=0x08000000;
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
-    const b=Buffer.alloc(0x1400),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x1900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
     const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
         pool=(selector+24)&~3,rpool=(reader+68)&~3;
@@ -53,6 +53,20 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     seq(scriptPick+28,[0x4288,0xd001,0x3205,0xe7f4,0x3201,0x7810,0x7851,0x0209,0x1840,0x7891,
         0x0409,0x1840,0x78d1,0x0609,0x1840,0xbc02,0x4708]);
     b[labels]=2;w(labels+1,R+0x733);b[labels+5]=arity.length+1;w(labels+6,R+0x746);b[labels+10]=0;
+    const positionReader=0x1460+(arity.length-2)*0x140,posPool=(positionReader+64)&~3,
+        getPosition=positionReader+84,coordWriter=positionReader+0x90,posTable=0x17a0+(arity.length-2)*0x70;
+    const invokeAt=(p,to)=>{const d=to-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    seq(positionReader,[0xb530,0xb082,0x0600,0x0e00]);invokeAt(positionReader+8,getPosition);
+    seq(positionReader+12,[0x1c05,0x2d00,0xd010]);lit(positionReader+18,0,posPool,stageSlot);
+    seq(positionReader+20,[0x6800,0x301c,0x2100,0x5669,0x2201,0x56aa,0x2301,0x425b,0x2402,
+        0x572c,0x9400,0x2404,0x572c,0x9401]);
+    invokeAt(positionReader+48,coordWriter);seq(positionReader+52,[0xb002,0xbc30,0xbc01,0x4700]);
+    seq(getPosition,[0xb500,0x2800,0xd008,0x2800|arity.length,0xd806,0x00c0]);
+    lit(getPosition+12,1,(getPosition+20)&~3,R+posTable);
+    seq(getPosition+14,[0x1840,0xe003]);seq(getPosition+24,[0x2000,0xbc02,0x4708]);
+    seq(coordWriter,[0xb530,0x9c03,0x9d04,0x7001,0x7042,0x7083,0x0624,0x1624,
+        0x8084,0x062d,0x162d,0x80c5,0xbc30,0xbc01,0x4700]);
+    for(let i=0;i<arity.length;i++){w(posTable+8+8*i,(1+i)*65536+i);w(posTable+12+8*i,4);}
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -83,6 +97,12 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     assert.equal(a.plans[0].triggers.size,3);
     assert.deepEqual(a.plans[0].triggers.get(R+labels),{addr:R+labels,tag:2,target:R+0x733});
     assert.match(a.sites.get(R+scriptPick+52),/trigger.*R\[2\]\+3/);
+    assert.equal(a.plans[0].positions.get(R+posTable+8).rows.length,arity.length);
+    assert.match(a.sites.get(R+positionReader+44),/position.*R\[5\],4/);
+    for(const edit of [x=>x.writeUInt16LE(4,posTable+10),x=>x.writeUInt16LE(1,posTable+14),
+        x=>x.writeUInt16LE(0x2801,getPosition+6),x=>x.writeUInt16LE(0x8080,coordWriter+16)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).plans[0].positions.size,0);
+    }
     for(const m of [x=>x.writeUInt8(2,labels+5),x=>x.writeUInt32LE(0x02000000,labels+1),
         x=>x.writeUInt16LE(0x3204,scriptPick+32)]){
         const bad=Buffer.from(b);m(bad);assert.equal(prepare(bad).plans[0].triggers.size,0);

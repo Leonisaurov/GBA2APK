@@ -203,7 +203,35 @@ function prepare(rom){
                 for(const row of members)triggers.set(row.addr,row);
             }
         }
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers})-1;
+        // Coordinates selected by one-based ID must be inside the
+        // actual map dimensions, not just in a valid ROM address range.
+        const positions=new Map();
+        for(const q of find(rom,0xffff,0x5669,HEADER+26,rom.length-34)){
+            const a=q-26;
+            if(!ok(a,60)||!eq(a,[0xb530,0xb082,0x0600,0x0e00])||
+                !eq(a+12,[0x1c05,0x2d00,0xd010])||(h(a+18)&0xff00)!==0x4800||!ramSlots.has(lit(a+18))||
+                !eq(a+20,[0x6800,0x301c,0x2100,0x5669,0x2201,0x56aa,0x2301,0x425b,0x2402,
+                    0x572c,0x9400,0x2404,0x572c,0x9401])||
+                !eq(a+52,[0xb002,0xbc30,0xbc01,0x4700])||
+                !eq(jump(a+48),[0xb530,0x9c03,0x9d04,0x7001,0x7042,0x7083,0x0624,0x1624,
+                    0x8084,0x062d,0x162d,0x80c5,0xbc30,0xbc01,0x4700]))continue;
+            const get=jump(a+8);
+            if(!ok(get,30)||!eq(get,[0xb500,0x2800,0xd008])||(h(get+6)&0xff00)!==0x2800||
+                !eq(get+8,[0xd806,0x00c0])||(h(get+12)&0xff00)!==0x4900||
+                !eq(get+14,[0x1840,0xe003])||!eq(get+24,[0x2000,0xbc02,0x4708]))continue;
+            const base=lit(get+12),len=h(get+6)&255,start=base+8,at=start-ROM;
+            if(len<2||len>128||!ptr(start,8*len,1)||positions.has(start)||positions.size>=8)continue;
+            const rows=[];
+            for(let i=0;i<len;i++){
+                const r=at+8*i,g=rom.readUInt8(r),m=rom.readUInt8(r+1),x=h(r+2),y=h(r+4);
+                if(g>=groups.length||m>=(groups[g+1]??records.length)-groups[g]||h(r+6)!==0)break;
+                const l=layouts.get(records[groups[g]+m][0]);
+                if(x>=l.width||y>=l.height)break;
+                rows.push({g,m,x,y});
+            }
+            if(rows.length===len)positions.set(start,{rows,reader:a});
+        }
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,positions})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
         if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
@@ -219,6 +247,8 @@ function prepare(rom){
         if(triggers.size)for(const a of triggerReaders)for(const [off,dst,field] of [[14,0,0],[38,0,0],[40,1,1],[46,1,2],[52,1,3]]){
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.trigger${n}(g,R[2]+${field});`);
         }
+        for(const [start,{reader:a}] of positions)for(const [off,dst,field] of [[26,1,0],[30,2,1],[38,4,2],[44,4,4]])
+            sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.position${n}(g,R[5],${field},${hexLiteral(start)});`);
         for(const a of readers){
             // LDS/STS copy preserves each original register, including
             // the advanced source and the game's distinct destination.
@@ -277,6 +307,16 @@ function emit(dir,plans){
             }
             out.push(`static int trigger${i}(Game g,int p){int i=java.util.Arrays.binarySearch(T${i}A,p);if(i>=0)return T${i}K[i];`,
                 `i=-i-2;if(i<0||T${i}K[i]==0)return g.rb(p);int d=p-T${i}A[i];return d>=1&&d<=4?(T${i}P[i]>>>(8*(d-1)))&255:g.rb(p);}`);
+        }
+        if(p.positions.size){
+            for(const [base,{rows}] of p.positions){
+                const vals=rows.flatMap(r=>[r.g,r.m,r.x,r.y]);
+                out.push(`private static final int[] P${i}_${base}={${vals.join(",")}};`);
+            }
+            out.push(`static int position${i}(Game g,int p,int f,int b){int d=p-b,j=f==4?3:f;if(d>=0&&(d&7)==0&&j>=0&&j<4)switch(b){`);
+            for(const [base,{rows}] of p.positions)
+                out.push(`case ${hex(base)}:if(d<${8*rows.length})return P${i}_${base}[d/2+j];break;`);
+            out.push("}return f<2?(byte)g.rb(p+f):g.ldrsh(p+f);}");
         }
         const chunks=[];
         for(let k=0;k<p.records.length;k+=64)chunks.push(p.records.slice(k,k+64).flat());
