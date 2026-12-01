@@ -121,7 +121,7 @@ function vramTileUploads(rom,banks){
             const off=`(R[1]-${hex(c.source)})`,raw=c.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("");
             const byte=j=>`(((int)_asset.charAt(_u+${j}))&255)`;
             const word=j=>`(${byte(j)}|(${byte(j+1)}<<8)|(${byte(j+2)}<<16)|(${byte(j+3)}<<24))`;
-            cases.push({guard:`R[14]==${hex(c.link)}&&${off}>=0&&${off}<=${c.n-32}&&(${off}&31)==0&&R[2]==${c.n-32}-${off}&&R[0]==${hex(c.dst)}+${off}`,
+            cases.push({guard:`R[14]==${hex(c.link)}&&${off}>=0&&${off}<=${c.n-32}&&(${off}&31)==0&&R[2]==${c.n-32}-${off}&&R[0]==${hex(c.dst)}+${off}${c.live?`&&R[${c.live.carrier}]==${hex(c.live.slot)}&&g.rw(${hex(c.live.slot)})==${hex(c.source)}`:""}`,
                 assignment:`int _u=${off};String _asset="${raw}";`+Array.from({length:8},(_,i)=>`R[${i+3}]=${word(i*4)};`).join("")+"R[1]+=32;"});
         }
         scopes.set(entry,cases);
@@ -130,8 +130,9 @@ function vramTileUploads(rom,banks){
     // A bounded Thumb dispatch may select a page through separate literal
     // producers which merge into a single descriptor publication and copy.
     // Never treat the literal adjacent to the shared tail as dominating it.
-    for(const {entry,rows,first} of selectedTilePages(rom,fit,literal,call,entries,banks||[])){
+    for(const {entry,rows,reuse,first} of selectedTilePages(rom,fit,literal,call,entries,banks||[])){
         if(!addCases(entry,rows))continue;
+        for(const group of reuse)if(addCases(entry,group))rows.push(...group);
         plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
     for(const [entry,cs] of scopes)sites.set(entry+72,{
@@ -164,7 +165,7 @@ function selectedTilePages(rom,fit,literal,call,entries,banks){
                 !(base>=0x02000000&&base<=0x0203fffc||base>=0x03000000&&base<=0x03007efc)||
                 seed===null||tail<0||(mov&0xffc0)!==0x4680||((mov>>>3)&7)!==temp||(mov&7)>=5)continue;
             if(!byTail.has(tail))byTail.set(tail,[]);
-            byTail.get(tail).push({q,temp,seed});
+            byTail.get(tail).push({q,temp,seed,slot:base,carrier:8+(mov&7)});
         }
         for(const [q,producers] of byTail){
             if(producers.length<2||!fit(q,16)||(h(q)>>>8)!==0x22||
@@ -185,7 +186,25 @@ function selectedTilePages(rom,fit,literal,call,entries,banks){
                 rows.push({link:(ROM+q+16)|1,source,dst,n,bytes:Array.from({length:n},(_,i)=>rom.readUInt8(a+i))});
             }
             if(rows.length>=2&&rows.length===producers.length){
-                result.push({entry,first:p,rows});
+                // Later callers can reuse one tile of the page, but only
+                // through the same published RAM cell and live high register.
+                const reuse=[];
+                for(let at=q+16;at<=q+112&&fit(at,12)&&reuse.length<4;at+=2){
+                    const mov=h(at),tmp=mov&7,carrier=(mov>>>3)&15,bdst=literal(at+6,0);
+                    if((mov&0xffc0)!==0x4640||tmp<3||carrier<8||carrier>12||
+                        h(at+2)!==0x2220||h(at+4)!==(0x6801|tmp<<3)||
+                        call(at+8)!==v||bdst===null||bdst<0x06000000||bdst+32>0x06010000||bdst&31)continue;
+                    const group=[];
+                    for(const pr of producers){
+                        const a=pr.seed-ROM;
+                        if(pr.carrier!==carrier||(pr.seed&3)||off+32>n||
+                            a<at+12&&a+32>at||a<pool(at+6)+4&&a+32>pool(at+6))continue;
+                        group.push({link:(ROM+at+12)|1,source:pr.seed,dst:bdst,n:32,
+                            live:{carrier,slot:pr.slot},bytes:Array.from({length:32},(_,i)=>rom.readUInt8(a+i))});
+                    }
+                    if(group.length===producers.length)reuse.push(group);
+                }
+                result.push({entry,first:p,rows,reuse});
                 if(result.length>=8)return result;
             }
         }

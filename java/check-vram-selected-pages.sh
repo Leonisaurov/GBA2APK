@@ -17,6 +17,9 @@ for id in 0 1; do
       "${j}java" -cp "$a-$mode/classes" com.gba2apk.game.VramSelectedPagesProbe "$rom" "${args[@]}" >"$a-$mode.txt"
     done
     diff -u "$a-attached.txt" "$a-detached.txt"
+    for variant in rewritten route; do
+      "${j}java" -cp "$a-detached/classes" com.gba2apk.game.VramSelectedPagesProbe "$a.gba" "${args[@]}" "$variant"
+    done
   done
 done
 echo 'PASS conditional tile pages with original ARM register state and exact lengths'
