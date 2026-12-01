@@ -237,3 +237,30 @@ for(const [start,sel,tmp,offReg,owner,count] of [[0x240,0,0,1,3,5],[0x2a2,4,5,6,
 
 }
 console.log("PASS workspace-byte dispatch with two independently proved pool literals");
+for(const [start,n,rd,base] of [[0x240,84,0,1],[0x2a2,256,4,6]]){
+    const b=Buffer.alloc(0x1800),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const pc=start+10,p=pc+6,pool=(p+7)&~3,table=pool+4,end=table+4*n,first=end+(n===256?4:0),fail=n===256?end:first+4*n+8;
+    w(0,0xea00007e);b[0xb2]=0x96;
+    w(0x200,0xe59f0000);w(0x204,0xe12fff10);w(0x208,ROM+start+1);
+    h(start,0x2b00);h(start+2,0xd102);h(start+4,0x2a00|n-1);h(start+6,0xd900);
+    h(start+8,0xe000|((fail-(start+12))/2));
+    h(pc,0x0090|rd);h(pc+2,0x4800|base<<8|((pool-(p&~3))/4));
+    h(pc+4,0x1800|base<<6|rd<<3|rd);h(p,0x6800|rd<<3|rd);h(p+2,0x4687|rd<<3);
+    w(pool,ROM+table);
+    const markers=[],targets=[];
+    for(let i=0;i<n;i++){
+        const a=first+4*i,m=(32+i)&255;markers.push(m);targets.push(ROM+a);
+        w(table+4*i,ROM+a);h(a,0x2700|m);h(a+2,0xe7fe);
+    }
+    h(fail,0x277f);h(fail+2,0xe7fe);
+    assert.deepEqual(inspect(b,p),{rd,table:ROM+table,targets,fallback:ROM+fail});
+    for(const mut of [x=>x.writeUInt16LE(0xda00,start+6),x=>x.writeUInt32LE(ROM+table,table+4*(n-1)),
+        x=>x.writeUInt16LE(0xe7ff,start+8),x=>x.writeUInt32LE(ROM+first+1,table+4)]){
+        const bad=Buffer.from(b);mut(bad);assert.equal(inspect(bad,p),null);
+    }
+    if(n!==256){
+        fs.writeFileSync(`${dir}/thumb-local-long-${n}.gba`,b);
+        fs.writeFileSync(`${dir}/thumb-local-long-${n}.expect`,[rd,first,fail,...markers].join(" ")+"\n");
+    }
+}
+console.log("PASS full immediate-bounded 84- and 256-way Thumb switches");

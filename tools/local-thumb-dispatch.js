@@ -235,7 +235,9 @@ exports.inspect=function(rom,p){
     if(!adr&&w(pool)!==ROM+table)return null;
     const n=cmpAt>=0?(h(cmpAt)&255)+1:(w(table)-ROM-table)/4;
     const end=table+4*n;
-    if(!Number.isInteger(n)||n<2||n>64||end+2>rom.length)return null;
+    // The proved CMP immediate bounds the complete 8-bit index domain.
+    // An otherwise unguarded structural table still uses the smaller cap.
+    if(!Number.isInteger(n)||n<2||n>(cmpAt>=0?256:64)||end+2>rom.length)return null;
     if(fallback!==null&&(fallback<end||fallback+2>rom.length||fallback-end>0x8000))return null;
     const targets=[];
     for(let at=table;at<end;at+=4){

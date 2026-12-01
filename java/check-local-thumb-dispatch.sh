@@ -6,7 +6,9 @@ j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 node "$root/tools/tests/local-thumb-dispatch-fixture.js" "$d"
 for f in "$d"/thumb-local-*.gba;do
   dir="${f%.gba}"
-  node "$root/tools/recompiler.js" "$f" 180 --java-dir "$dir" --profile "$root/tools/profile-empty.json" \
+  budget=180
+  [[ "$f" == *-long-*.gba ]] && budget=480
+  node "$root/tools/recompiler.js" "$f" "$budget" --java-dir "$dir" --profile "$root/tools/profile-empty.json" \
     --no-cartridge --audit "$dir.audit.json"
   node - "$dir.audit.json" <<'NODE'
 const assert=require("node:assert/strict"),a=require(process.argv[2]);
@@ -29,7 +31,7 @@ if(Number(fallback))seeds.push(0x08000001+Number(fallback));
 fs.writeFileSync(file,JSON.stringify({seeds,relocations:[]})+"\n");
 NODE
   ref="$dir/reference"
-  node "$root/tools/recompiler.js" "$f" 180 --java-dir "$ref" --profile "$dir.reference.json"
+  node "$root/tools/recompiler.js" "$f" "$budget" --java-dir "$ref" --profile "$dir.reference.json"
   test ! -e "$ref/NativeLocalThumbDispatch.java"
   "${j}javac" --release 8 -d "$ref/classes" "$ref"/*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/LocalThumbDispatchProbe.java"
