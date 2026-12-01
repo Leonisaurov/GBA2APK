@@ -565,7 +565,8 @@ function discoverSetterTargets(rom){
         p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
     const eq=(p,a)=>fits(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
     for(const p of find(rom,0xf807,0x6800,HEADER+14,rom.length-10)){
-        const op=h(p);if(!eq(p+2,[0x2800,0xd001]))continue;
+        const op=h(p),branch=h(p+4),skip=branch&255;
+        if(!eq(p+2,[0x2800])||(branch&0xff00)!==0xd000||skip<1||skip>24||!fits(p+8+2*skip,2))continue;
         const dest=bl(p+6);
         if(!eq(dest,[0x4700]))continue;
         const r=op>>>3&7,disp=(op>>>6&31)*4,choices=[p-2];
@@ -589,6 +590,20 @@ function discoverSetterTargets(rom){
             !eq(p+8,[0x1809,0x2000,0x7008,0x4770]))continue;
         const byte=base+((h(p+4)&255)<<((h(p+6)>>>6)&31));
         if(byte>=base&&isRam(byte&~3)&&!(byte>=slot&&byte<slot+4)&&(byte-base)<=4096)setters.add(p);
+    }
+    // A publisher may assign the proved scheduler word directly
+    // instead of calling a separate setter. Both literals are explicit
+    // and must reach the exact store; an arbitrary pointer scan is not
+    // enough to prioritize the target over unrelated blocks.
+    for(const p of find(rom,0xf83f,0x6008,HEADER+4,rom.length-2)){
+        const scope=4*(h(p)>>>6&31);
+        let slot=lit(p-4,1),target=lit(p-2,0);
+        if(slot===null||target===null){slot=lit(p-2,1);target=lit(p-4,0);}
+        if(slot===null||!owners.has(slot+scope)||target===null||!(target&1))continue;
+        const t=target-BASE-1;
+        if(!fits(t,4)||t>=p-4&&t<p+2)continue;
+        if((h(t)&0xff00)===0xb500||h(t)===0x4770)targets.add(target);
+        if(targets.size>512)return new Set();
     }
     if(!setters.size)return targets;
     // A stack-passed return callback is another producer of a verified
@@ -625,7 +640,7 @@ function discoverSetterTargets(rom){
         const t=target-BASE-1;
         if(!(target&1)||!fits(t,4)||t>=p-12&&t<=p+4)continue;
         if((h(t)&0xff00)===0xb500||h(t)===0x4770)targets.add(target);
-        if(targets.size>256)return new Set();
+        if(targets.size>512)return new Set();
     }
     return targets;
 }

@@ -519,3 +519,23 @@ for(const [f,bank,n,idx,table,addr,dest] of [
     }
 }
 console.log("PASS guarded direct Thumb calls with different address and result registers");
+for(const [id,read,publish] of [[0,0x240,0x360],[1,0x2a2,0x40c]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const rp=(read+38)&~3,pp=(publish+20)&~3,veneer=read+80,fn=publish+116,slot=0x03004400+id*36,off=id*12;
+    const lit=(p,r,q,k)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,k);};
+    lit(read,0,rp,slot);
+    seq(read+2,[0x6800|(off/4<<6),0x2800,0xd003+id]);
+    const rel=veneer-read-12;seq(read+8,[0xf000|(rel>>12&2047),0xf800|(rel>>1&2047)]);
+    h(veneer,0x4700);seq(fn,[0xb510,0x2001,0xbd10]);
+    lit(publish+2*id,1,pp,slot);
+    lit(publish+2*(1-id),0,pp+4,BASE+fn+1);
+    seq(publish+4,[0x6008|(off/4<<6),0x4770]);
+    const roots=rom=>api.discoverSetterTargets(rom);
+    assert.deepEqual([...roots(b)],[BASE+fn+1]);
+    for(const edit of [x=>x.writeUInt16LE(0xd103,read+6),x=>x.writeUInt16LE(0x4708,veneer),
+        x=>x.writeUInt16LE(0x6009,publish+4),x=>x.writeUInt32LE(slot+4,pp),x=>x.writeUInt32LE(BASE+fn,pp+4)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(roots(bad).size,0);
+    }
+}
+console.log("PASS direct callback publications and guarded scheduler reads at relocated slots");
