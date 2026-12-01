@@ -15,6 +15,6 @@ w(0xd8,0x04000128);    // SIOCNT
 require("node:fs").writeFileSync(process.argv[2],b);
 JS
 node "$root/tools/recompiler.js" "$d/link.gba" 80 --java-dir "$d/g" --profile "$root/tools/profile-empty.json" --no-cartridge
-"${j}javac" --release 8 -d "$d/c" "$d/g/"*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/MultiplayerGameProbe.java"
+"${j}javac" --release 8 -d "$d/c" "$d/g/"*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/MultiplayerGameProbe.java" "$root/java/tests/VirtualMultiplayerCable.java"
 rm "$d/link.gba"
 timeout 30 "${j}java" -cp "$d/c" com.gba2apk.game.MultiplayerGameProbe

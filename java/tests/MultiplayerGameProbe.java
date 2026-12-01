@@ -90,9 +90,33 @@ public final class MultiplayerGameProbe {
             done(p,P,C);done(c,P,C);
         }
     }
+    private static void virtual(VirtualMultiplayerCable.Transport transport){
+        VirtualMultiplayerCable.Device admitted=new VirtualMultiplayerCable.Device();
+        admitted.permitted=admitted.paired=admitted.usbNetwork=admitted.usbAddress=true;
+        VirtualMultiplayerCable cable=new VirtualMultiplayerCable(transport,admitted,admitted,3,3);
+        Game p=game(false,cable.parent,P),c=game(true,cable.child,C);
+        frame(p);frame(c);
+        for(int i=0;i<10;i++){cable.tick();frame(p);frame(c);}
+        expect((p.rh(CTRL)&READY)!=0&&(c.rh(CTRL)&READY)!=0,"two Game HELLO "+transport);
+        start(p);
+        for(int i=0;i<3;i++){cable.tick();frame(p);frame(c);}
+        expect(cable.child.partialBytes()==3&&(c.rh(CTRL)&BUSY)==0&&(c.rh(IF)&IRQ)==0,
+            "fragment not yet visible to guest");
+        for(int i=0;i<29;i++){cable.tick();frame(p);frame(c);}
+        done(p,P,C);done(c,P,C);
+        p.wb(IF,IRQ);c.wb(IF,IRQ);
+        start(p);
+        for(int i=0;i<11;i++){cable.tick();frame(p);frame(c);}
+        expect(cable.parent.partialBytes()>0&&(c.rh(CTRL)&BUSY)!=0,"cut during a response");
+        cable.cut();frame(p);frame(c);
+        for(Game g:new Game[]{p,c})
+            expect((g.rh(CTRL)&(READY|BUSY|ERROR))==ERROR&&(g.rh(IF)&IRQ)!=0&&g.rw(DATA)==-1,
+                "guest sees cut/error/IRQ and no completed data");
+    }
     public static void main(String[] args) throws Exception{
         expect(Program.NO_CARTRIDGE,"detached output required");
         raw();memory();tcp();
-        System.out.println("PASS translated SIO MMIO in two Game instances, IRQ boundary, and in-memory/TCP rounds without ROM");
+        for(VirtualMultiplayerCable.Transport transport:VirtualMultiplayerCable.Transport.values())virtual(transport);
+        System.out.println("PASS translated SIO MMIO in two Game instances, IRQ boundary, and in-memory/TCP/virtual rounds without ROM");
     }
 }

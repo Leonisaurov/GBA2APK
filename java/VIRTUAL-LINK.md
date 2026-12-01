@@ -35,3 +35,12 @@ respuesta y comprueba que el juego no recibe nada antes de completar el
 frame. Un segundo corte dentro de `readFully` comprueba cierre de workers y
 error de sesión. Los plazos de pared ahí sólo evitan que un fallo cuelgue la
 prueba; no determinan la entrega de bytes.
+
+En el repositorio con la integración SIO de `Game`, ejecutar también
+`JAVA_HOME=/ruta/al/jdk bash java/check-link-game.sh`. Arranca dos instancias
+reales del juego con un programa ARM sintético traducido a Java, borra el
+cartucho antes de ejecutarlo, enchufa un extremo del cable a cada `Game`
+y avanza las tres partes manualmente. Los perfiles Bluetooth y USB IP verifican
+que la instrucción huésped inicia la ronda, los primeros fragmentos no
+generan IRQ, los registros reciben el intercambio completo y un corte
+durante otra respuesta produce IF/error sin publicar datos parciales.

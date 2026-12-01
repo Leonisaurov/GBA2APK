@@ -57,9 +57,12 @@ app ni prueban que el guardado instantáneo de Android esté disponible.
 - [x] Simular [Bluetooth y USB IP en el arnés](java/VIRTUAL-LINK.md):
   condiciones de entrada, latencia, fragmentación y cortes, con el
   protocolo real y con trabajadores de I/O sobre streams controlados.
-- [ ] Probar los fallos simulados contra los registros de dos juegos
-  traducidos y añadir selección Android. La exactitud por bit y la
-  interoperabilidad con teléfonos físicos quedan separadas.
+- [x] Ejecutar dos juegos traducidos en modo virtual Bluetooth y USB:
+  una trama parcial no dispara IRQ y un corte aborta la ronda sin
+  publicar palabras incompletas en los registros del juego.
+- [ ] Añadir selección Android y modo de depuración opcional; comprobar
+  permisos del sistema, compatibilidad física y temporización por bit
+  por separado de la prueba de aceptación JVM.
 
 Mientras el enlace esté activo, mantener la velocidad normal y evitar cargas
 de estado, retroceso o trucos hasta tener una política de sincronización probada.
