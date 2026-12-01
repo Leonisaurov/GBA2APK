@@ -81,3 +81,31 @@ for(const [f,list,test,n] of [[0x1c0,0x582,0x310,1],[0x244,0x668,0x3da,3]]){
     }
 }
 console.log("PASS independently typed halfword-pair catalogs with zero-pair termination");
+for(const [f,base,arena,n,m] of [[0x200,0x690,0x02001530,3,5],[0x288,0x7a2,0x03006000,6,7]]){
+    const rom=Buffer.alloc(0x980),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v,p),
+        seq=(p,v)=>v.forEach((o,i)=>h(p+2*i,o)),pool=(f+120)&~3,
+        ref=(p,r,at,v)=>{h(p,0x4800|r<<8|(at-((p+4)&~3))/4);w(at,v);};
+    const first=0x340,second=first+n*2+4,fill=second+m*2,tail=fill+m*2;
+    seq(f-4,[0xb5f0,0x2400]);h(f+30,0x2400);h(f+62,0x2400);
+    for(const [d,count,start,src] of [[0,n,first,base],[32,m,second,base+2*n]]){
+        ref(f+d,5,pool,arena);ref(f+d+2,3,pool+4+d/8,start);ref(f+d+4,2,pool+12+d/8,ROM+src);
+        seq(f+d+6,[0x6829,0x0060,0x18c9,0x1809,0x1880,0x8800,0x8008,0x1c60,0x0400,0x0c04,
+            0x2c00|count-1,0xd9f3]);
+    }
+    const fillCode=f+64;
+    ref(fillCode,0,pool,arena);h(fillCode+2,0x4684);ref(fillCode+4,7,pool+20,fill);
+    ref(fillCode+6,0,pool+24,65535);h(fillCode+8,0x1c05);ref(fillCode+10,6,pool+28,tail);
+    seq(fillCode+12,[0x4660,0x6802,0x0063,0x19d1,0x18c9,0x8808,0x4328,0x8008,0x1992,0x18d2,
+        0x8810,0x4328,0x8010,0x1c60,0x0400,0x0c04,0x2c00|m-1,0xd9ed]);
+    const values=Array.from({length:n+m},(_,i)=>0x102+i*73);seq(base,values);
+    const proof=prepare(rom);
+    assert.deepEqual(proof.memberships.get(ROM+base),values.slice(0,n));
+    assert.deepEqual(proof.memberships.get(ROM+base+2*n),values.slice(n));
+    assert.deepEqual([...proof.sites.keys()],[ROM+f+16,ROM+f+48]);
+    for(const edit of [x=>x.writeUInt32LE(ROM+base+2*n+2,pool+16),x=>x.writeUInt16LE(0x8001,f+50),
+        x=>x.writeUInt32LE(0xff00,pool+24),x=>x.writeUInt32LE(second-2,pool+8),
+        x=>x.writeUInt16LE(0xd9ee,fillCode+46)]){
+        const bad=Buffer.from(rom);edit(bad);assert.equal(prepare(bad).memberships.size,0);
+    }
+}
+console.log("PASS dual bounded halfword initializers and shared arena fill");

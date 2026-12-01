@@ -102,6 +102,41 @@ function prepare(rom){
             [58,0,"R[0]"],[66,0,"R[0]"]])
             sites.set(ROM+f+off,`R[${dst}]=NativeThumbEnumTables.member(g,${src},0x${base.toString(16)});`);
     }
+    // A pair of adjacent counted halfword initializers writes fields in
+    // the same live arena. The independent adjoining fill proves the
+    // limits of the destination members as well as the original copies.
+    function initialCopy(f){
+        if(!ok(f,30)||(h(f)&0xff00)!==0x4d00||(h(f+2)&0xff00)!==0x4b00||(h(f+4)&0xff00)!==0x4a00||
+            !eq(f+6,[0x6829,0x0060,0x18c9,0x1809,0x1880,0x8800,0x8008,0x1c60,0x0400,0x0c04])||
+            (h(f+26)&0xff00)!==0x2c00||h(f+28)!==0xd9f3)return null;
+        return {at:f+16,arena:source(f),offset:source(f+2),base:source(f+4),count:(h(f+26)&255)+1};
+    }
+    for(const p of find(rom,0xffff,0x8800,HEADER+20,rom.length-90)){
+        const f=p-16;
+        if(!eq(f-4,[0xb5f0,0x2400])||!eq(f+30,[0x2400]))continue;
+        const a=initialCopy(f),b=initialCopy(f+32),fill=f+64;
+        if(!a||!b||!ok(fill,48)||!eq(fill-2,[0x2400])||
+            (h(fill)&0xff00)!==0x4800||!eq(fill+2,[0x4684])||
+            (h(fill+4)&0xff00)!==0x4f00||(h(fill+6)&0xff00)!==0x4800||(h(fill+10)&0xff00)!==0x4e00||
+            !eq(fill+8,[0x1c05])||!eq(fill+12,[0x4660,0x6802,0x0063,0x19d1,0x18c9,0x8808,0x4328,0x8008,
+                0x1992,0x18d2,0x8810,0x4328,0x8010,0x1c60,0x0400,0x0c04])||
+            (h(fill+44)&0xff00)!==0x2c00||h(fill+46)!==0xd9ed)continue;
+        const start=source(fill+4),next=source(fill+10),limit=(h(fill+44)&255)+1;
+        if(a.arena===null||a.arena!==b.arena||a.arena!==source(fill)||(a.arena&3)||
+            !(a.arena>=0x02000000&&a.arena<=0x0203fffc||a.arena>=0x03000000&&a.arena<=0x03007ffc)||
+            source(fill+6)!==65535||a.base===null||b.base!==a.base+2*a.count||
+            a.count<2||a.count>32||b.count<2||b.count>32||limit!==b.count||
+            b.offset===null||a.offset===null||a.offset<2||a.offset+2*a.count>b.offset||
+            start!==b.offset+2*b.count||next!==start+2*limit||next>0x8000||
+            [a.offset,b.offset,start,next].some(x=>x&1)||(a.base&1)||
+            !ok(a.base-ROM,2*(a.count+b.count))||a.base-ROM<f+112&&b.base-ROM+2*b.count>f-4||
+            memberships.has(a.base)||memberships.has(b.base)||memberships.size>30)continue;
+        for(const q of [a,b]){
+            const values=Array.from({length:q.count},(_,i)=>h(q.base-ROM+2*i));
+            memberships.set(q.base,values);
+            sites.set(ROM+q.at,`R[0]=NativeThumbEnumTables.member(g,R[0],0x${q.base.toString(16)});`);
+        }
+    }
     return {sites,tables,memberships};
 }
 
