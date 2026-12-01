@@ -72,6 +72,7 @@
         "late-ram-copy",
         "dma-ram-copy",
         "partial-crt-code-islands",
+        "crt-reentrancy",
         "iwram",
         "memory-ranges",
         "crt-forwarder",
@@ -330,6 +331,10 @@
     },
     "table-executable-ram": {
       "bash": "java/check-crt-executable-banks.sh"
+    },
+    "crt-reentrancy": {
+      "bash": "java/check-crt-reentrancy.sh",
+      "quick": true
     },
     "partial-crt-code-islands": {
       "bash": "java/check-partial-crt-code-islands.sh",

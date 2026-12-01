@@ -165,6 +165,29 @@ function inspectCrtRamCode(rom,regions){
 // A row is recognized only if its semantics can be reconstructed. The
 // diagnostic closed plan still rejects any unknown row. Detached execution
 // may preserve known rows, but stops at the first unclassified copy.
+// A boot copy can carry library reentrancy metadata alongside other
+// initialized records. Require independent wrappers loading the same slot,
+// and verify that its standard stream objects point into a real zero-fill.
+function reentrancySlots(rom){
+    const slots=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    for(const p of candidateOffsets(rom,0xffff,0x0001,0xc4,rom.length-13)){
+        const lit=h(p-2),hi=h(p+4),lo=h(p+6);
+        if(h(p-4)!==0xb510||(lit&0xff00)!==0x4b00||h(p+2)!==0x6818||
+            (hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800||
+            h(p+8)!==0xbc10||![0xbc01,0xbc02].includes(h(p+10))||
+            h(p+12)!==(h(p+10)===0xbc01?0x4700:0x4708))continue;
+        const pool=((p+2)&~3)+4*(lit&255),target=p+8+((hi<<21)>>9)+2*(lo&2047);
+        if(pool<p+14||pool+4>rom.length||target<0xc0||target+2>rom.length||
+            (h(target)&0xff00)!==0xb500)continue;
+        const address=w(pool);
+        if((address&3)||!((address>=0x02000000&&address+20<=0x02040000)||
+            (address>=0x03000000&&address+20<=0x03008000)))continue;
+        const set=slots.get(address)||new Set();
+        set.add(target);slots.set(address,set);
+    }
+    return [...slots].filter(([,targets])=>targets.size>=2).map(([address])=>address);
+}
+
 function closedPlans(rom,allowPartial=false){
     const regions=crtRegions(rom), plans=[];
     if(!regions.length)return plans;
@@ -175,7 +198,7 @@ function closedPlans(rom,allowPartial=false){
         if(c)candidates.push(c);
         if(candidates.length>32)return [];
     }
-    const w=p=>rom.readUInt32LE(p);
+    const w=p=>rom.readUInt32LE(p),reentrancy=reentrancySlots(rom);
     for(const boot of new Set(regions.map(r=>r.call))){
         const group=regions.filter(r=>r.call===boot);
         if(!group.length||regions.some(r=>r.call!==boot&&group.some(s=>s.bytes&&r.bytes&&
@@ -211,14 +234,25 @@ function closedPlans(rom,allowPartial=false){
                 }
             }
             const choices=candidates.filter(c=>c.source===row.source&&c.bank===row.destination);
-            if(choices.length!==1||row.bytes>4096){if(!allowPartial){valid=false;break;}unresolved(row);continue;}
-            const c=choices[0],data=new Map();
-            const add=(a,v)=>data.set(a-row.destination,v);
-            for(const address of [c.selected,c.previous,c.clock])add(address,w(row.source-ROM+address-row.destination));
-            for(const slab of c.rows)for(const [i,part] of slab.parts.entries()){
-                add(slab.address+8*i,part.duration);
-                add(slab.address+8*i+4,part.duty);
+            if(row.bytes>4096){if(!allowPartial){valid=false;break;}unresolved(row);continue;}
+            const data=new Map(),add=(a,v)=>data.set(a-row.destination,v),at=a=>w(row.source-ROM+a-row.destination);
+            if(choices.length===1){
+                const c=choices[0];
+                for(const address of [c.selected,c.previous,c.clock])add(address,at(address));
+                for(const slab of c.rows)for(const [i,part] of slab.parts.entries()){
+                    add(slab.address+8*i,part.duration);
+                    add(slab.address+8*i+4,part.duty);
+                }
             }
+            for(const slot of reentrancy){
+                if(slot<row.destination||slot+20>row.destination+row.bytes||at(slot)!==slot+4||at(slot+4)!==0)continue;
+                const input=at(slot+8),output=at(slot+12),error=at(slot+16),stride=output-input;
+                if((input&3)||(stride&3)||stride<32||stride>256||error-output!==stride||
+                    !group.some(r=>r.role==="fill"&&w(r.source-ROM)===0&&input>=r.destination&&
+                        error+stride<=r.destination+r.bytes))continue;
+                for(let i=0;i<20;i+=4)add(slot+i,at(slot+i));
+            }
+            if(!data.size){if(!allowPartial){valid=false;break;}unresolved(row);continue;}
             let matches=true;
             for(let i=0;i<row.bytes;i+=4)if(w(row.source-ROM+i)!==(data.get(i)||0)){matches=false;break;}
             if(!matches&&!allowPartial){valid=false;break;}

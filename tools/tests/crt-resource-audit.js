@@ -60,6 +60,43 @@ for(const [index,[pc,at,src,dst]] of [[0x500,0x1000,0x2000,0x03000400],[0x820,0x
         const d=process.argv[3];
         fs.writeFileSync(`${d}/data-${index}.gba`,unknown);
         fs.writeFileSync(`${d}/data-${index}.expected`,dst+"\n");
-    }else if(process.argv[2])fs.writeFileSync(process.argv[2],b);
+    }else if(process.argv[2]&&!process.argv[2].startsWith("--"))fs.writeFileSync(process.argv[2],b);
 }
 console.log("PASS dos catálogos reubicados y 22 alteraciones rechazadas");
+for(const [id,src,dst,span,stride] of [[0,0x1800,0x03002580,52,104],[1,0x1c40,0x02001c00,80,80]]){
+    const b=Buffer.alloc(0x3000),w=(p,...vals)=>vals.forEach((v,i)=>b.writeUInt32LE(v>>>0,p+4*i)),
+        h=(p,...vals)=>vals.forEach((v,i)=>b.writeUInt16LE(v,p+2*i));
+    w(0,0xea00007e);b[0xb2]=0x96;
+    const bss=dst+0x180,slot=dst+12;
+    w(0x1d0,base+src,dst,0x84000000|span/4,base+src+span,bss,0x85000100,0,0,0);
+    w(0x200,0xe24f4038,0xe8b40007,0xe3500000,0x1f0b0000,0x1afffffb,0xeafffffe);
+    w(src+12,slot+4,0,bss,bss+stride,bss+2*stride);
+    w(src+span-4,0x6e7f48d2+id); // this word is not authorized by the wrappers
+    const wrappers=[0x500+id*0x112,0x620+id*0xe2];
+    let sharedPool=0,secondCall=0;
+    for(const [i,p] of wrappers.entries()){
+        const pool=(p+24)&~3,target=0x850+i*0x64+id*0x80,call=p+8,delta=target-call-4;
+        h(p,0xb510,0x4b00|((pool-((p+6)&~3))/4),1,0x6818,
+            0xf000|(delta>>12&2047),0xf800|(delta>>1&2047),0xbc10,0xbc02,0x4708);
+        h(target,0xb500,0xbd00);w(pool,slot);
+        if(i){sharedPool=pool;secondCall=call;}
+    }
+    const [group]=closedPlans(b,true),row=group.rows[0];
+    assert.deepEqual(row.offsets,[12,16,20,24,28]);
+    assert.deepEqual(row.values,[slot+4,0,bss,bss+stride,bss+2*stride]);
+    assert.equal(row.partialData,true);
+    assert.equal(closedPlans(b).length,0);
+    for(const edit of [
+        x=>x.writeUInt32LE(slot+8,src+12),x=>x.writeUInt32LE(bss+2*stride+4,src+28),
+        x=>x.writeUInt16LE(0x46c0,secondCall),x=>x.writeUInt32LE(dst,sharedPool),
+        x=>x.writeUInt32LE(1,src+span)
+    ]){
+        const broken=Buffer.from(b);edit(broken);
+        assert.equal(closedPlans(broken,true)[0].rows[0].unresolved,true);
+    }
+    if(process.argv[2]==="--reentrancy"){
+        fs.writeFileSync(process.argv[3]+"/reent-"+id+".gba",b);
+        fs.writeFileSync(process.argv[3]+"/reent-"+id+".expected",[dst,slot,span,bss,stride].join(" ")+"\n");
+    }
+}
+console.log("PASS two independent reentrancy catalogs, explicit read widths and 10 invalid aliases or shapes rejected");
