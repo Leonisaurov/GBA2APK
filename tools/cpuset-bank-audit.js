@@ -68,6 +68,29 @@ function classify(rom,bank,details=false){
         }
         return true;
     }
+    function registeredCall(p){
+        // This consumer selects a callback from an IRQ mask table. A matched
+        // registration for another table is not a proof for this dispatcher.
+        if(!bank.irqRegistrations?.length||p-0x84<start||p+8>end)return null;
+        const entry=p-0x84;
+        if(!roots.includes(bank.dest+entry-start))return null;
+        const load=w(entry+0x28),literal=entry+0x30+((load&0x800000)?1:-1)*(load&4095);
+        if(((load&0xff7ff000)>>>0)!==0xe51f2000||literal<start||literal+4>end||(literal&3))return null;
+        const table=w(literal);
+        const selector=[0xe5920004,0xe3500000,0x0a000003,0xe0100001,0x1a000005,0xe2822008,0xeafffff8];
+        const call=[0xe5922000,0xe3520000,0x0afffff8,0xe10f1000,0xe3c110df,0xe381101f,
+            0xe129f001,0xe1c300b2,0xe52de004,0xe28fe000,0xe12fff12,0xe49de004];
+        if(!selector.every((v,i)=>w(entry+0x30+4*i)===v)||!call.every((v,i)=>w(entry+0x5c+4*i)===v))return null;
+        // Every instruction after selecting a non-null target is straight
+        // line, apart from the guarded exit on null.
+        for(let at=entry+0x60;at<=p;at+=4){
+            const from=origins.get(at*2);
+            if(!from||from.size!==1||!from.has(at-4))return null;
+        }
+        const targets=[...new Set(bank.irqRegistrations.filter(r=>r.table===table).map(r=>r.target))]
+            .sort((a,b)=>a-b);
+        return targets.length&&targets.length<=32?targets:null;
+    }
     for(const address of roots)edge(start+(address&~1)-bank.dest,!!(address&1),null,true,"root");
     for(let cursor=0;cursor<queue.length;cursor++){
         const {p,thumb,prev,via}=queue[cursor],key=p*2+Number(thumb);
@@ -173,7 +196,15 @@ function classify(rom,bank,details=false){
                         edge(p+4,false,null,true,"call-return");
                     }
                 }else if(rm!==14){
-                    findings.add("BX indirecto sin destino probado");unresolved.add(bank.dest+p-start);
+                    const targets=(instr===0xe12fff12&&prev===p-4)?registeredCall(p):null;
+                    if(targets){
+                        for(let at=p-0x24;at<=p;at+=4)links.set(at*2,at-4);
+                        for(const target of targets)externalTargets.add(target);
+                        guardedCalls.push({offset:p-start,reg:2,targets});
+                        edge(p+4,false,null,true,"registered-call-return");
+                    }else{
+                        findings.add("BX indirecto sin destino probado");unresolved.add(bank.dest+p-start);
+                    }
                 }
                 next=cond!==14;
             }else if((instr&0x0f7f0000)===0x051f0000){

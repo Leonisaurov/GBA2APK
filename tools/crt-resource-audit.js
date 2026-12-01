@@ -374,7 +374,8 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
             !overlaps(p.source-ROM,p.bytes,q.at,6)&&!overlaps(p.source-ROM,p.bytes,q.veneer,2))
             .map(q=>q.address).concat(registrations.filter(r=>r.handler>=p.dest&&r.handler+4<=p.dest+p.bytes&&
                 usableIrqRegistration(r,p.source-ROM,p.bytes)).map(r=>r.handler)))];
-        if(entryPoints.length&&entryPoints.length<=32)result.push({...p,entryPoints,wordLoop:true});
+        if(entryPoints.length&&entryPoints.length<=32)result.push({...p,entryPoints,wordLoop:true,
+            irqExport:registrations.some(r=>entryPoints.includes(r.handler)&&usableIrqRegistration(r,p.source-ROM,p.bytes))});
         if(result.length>64)return [];
     }
     return result;
@@ -473,6 +474,11 @@ function exportedRamEntries(rom,source,dest,bytes){
     return [...roots].sort((a,b)=>a-b);
 }
 function proveExecutableBank(rom,bank){
+    if(bank.wordLoop&&bank.irqExport){
+        const irqRegistrations=require("./irq-table-lowering").collectRegistrations(rom);
+        bank={...bank,irqRegistrations:irqRegistrations.filter(r=>(r.target&~1)<bank.source||
+            (r.target&~1)>=bank.source+bank.bytes)};
+    }
     const code=require("./cpuset-bank-audit").classify(rom,bank,true);
     if(code.findings.length||code.unclassifiedBytes<0||!code.instructions.length)return null;
     const literals=code.literals.slice().sort((a,b)=>a-b),values=literals.map(p=>rom.readUInt32LE(bank.source-ROM+p));
