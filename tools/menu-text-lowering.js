@@ -747,7 +747,7 @@ function prepare(rom,fontPlans=[]){
     // A window-ID printer may receive a literal style stack argument
     // while its string is live in RAM. Verify producer stores and all
     // three palette-channel loads before exporting only the triplet.
-    for(const p of find(rom,0xf800,0xf000,HEADER+20,rom.length-3)){
+    for(const p of find(rom,0xf800,0xf000,HEADER+22,rom.length-3)){
         const printer=bl(p);
         if(!shape(printer,[0xb570,0xb084,0x1c0c,0x9e08,0x9d09,0x990a])||
             !shape(printer+82,[0x466a,0x7870,0x0100,0x240f,0x7310,0x7832,0x1c20])||
@@ -766,6 +766,17 @@ function prepare(rom,fontPlans=[]){
         if(cached(p-18)&&(h(p-16)&0xff00)===0x4900&&high(p-14)&&
             shape(p-12,[0x9100,0x9601,0x9402,0x2100])&&
             (h(p-4)&0xff00)===0x2200&&(h(p-2)&0xff00)===0x2300)style=lit(p-16);
+        // Two consecutive fixed-window labels preserve the same
+        // palette and clock arguments across the already proved printer.
+        if(style===null&&(h(p-22)&0xff00)===0x4d00&&
+            shape(p-20,[0x9500,0x2401,0x4264,0x9401])&&(h(p-12)&0xff00)===0x4800&&
+            shape(p-10,[0x9002,0x2001,0x2102,0x2202,0x2302])&&
+            shape(p+4,[0x9500,0x9401])&&good(p+8,2)&&(h(p+8)&0xff00)===0x4800&&
+            shape(p+10,[0x9002,0x2002,0x2102,0x2202,0x2302])&&bl(p+20)===printer){
+            style=lit(p-22);source=lit(p-12);
+            const other=lit(p+8);
+            if(other!==null&&roots.size<512&&decode(rom,other,other+64))roots.add(other);
+        }
         const y=h(p-2),yArgument=(y&0xff00)===0x2300||(y&0xffc7)===0x1c03&&((y>>>3)&7)>=4;
         if(style===null&&cached(p-18)&&[0x4641,0x4649].includes(h(p-16))&&
             shape(p-14,[0x9100,0x9601])&&(h(p-10)&0xff00)===0x4900&&

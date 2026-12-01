@@ -112,6 +112,9 @@ prueban ambas variantes sin exponer el descriptor contiguo.
 Un diálogo también puede encadenar mensajes de estado y sus callbacks.
 Se confirman las ramas ejecutables y los argumentos antes de reconocer
 un sucesor; el programa conserva las publicaciones y las decisiones.
+La tarjeta de continuación puede compartir una paleta entre dos
+lectores de texto. Se verifica el registro que conserva la paleta y
+los argumentos independientes de cada pintor.
 
 Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.
