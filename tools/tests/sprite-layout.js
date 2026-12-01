@@ -350,12 +350,19 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         0x6878,0x2800,0xd10a]);
     seq(drawer+96,[0x7838,0x9003,0x78d0]);
     seq(drawer+198,[0x6878,0x464a,0x0096,0x1832,0x2000,0x5610,0x0400,0x0c04,0x2001,0x5610]);
+    seq(drawer+400,[0x687a,0x889a,0x785a]);
+    seq(drawer+416,[0xb007,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc02,0x4708]);
     for(let j=0;j<subCount;j++)w(subData+4*j,0x40abd8a1+j*0x102);
     w(subTable,subCount);w(subTable+4,ROM+subData);
     const positions=api.prepareSubsprites(b,avatars.records);
     assert.deepEqual(positions.groups.get(ROM+subTable),[{where:ROM+subTable,count:subCount,child:ROM+subData}]);
     assert.equal(positions.cells.get(ROM+subData+4),0x40abd9a3);
     assert.match(positions.sites.get(ROM+drawer+208),/byte.*subByte/);
+    assert.match(positions.sites.get(ROM+drawer+400),/subWord.*R\[7\]/);
+    assert.match(positions.sites.get(ROM+drawer+402),/subHalf.*R\[3\]/);
+    assert.match(positions.sites.get(ROM+drawer+404),/subByte.*R\[3\]/);
+    const badTail=Buffer.from(b);badTail.writeUInt16LE(0x4780,drawer+430);
+    assert.equal(api.prepareSubsprites(badTail,avatars.records).sites.has(ROM+drawer+400),false);
     for(const edit of [x=>x.writeUInt16LE(0x6101,setupSub),x=>x.writeUInt16LE(0x695a,drawer+46),
         x=>x.writeUInt32LE(ROM+subData+2,subTable+4),x=>x.writeUInt32LE(65,subTable)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(api.prepareSubsprites(bad,avatars.records).groups.size,0);

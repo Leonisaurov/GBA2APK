@@ -495,13 +495,21 @@ function prepareSubsprites(rom,actors){
     if(groups.size)for(const f of renderers){
         sites.set(ROM+f+58,"R[0]=NativeSpriteLayout.subWord(g,R[7]+4);");
         sites.set(ROM+f+96,"R[0]=NativeSpriteLayout.subByte(g,R[7]);");
-        // Only reads through the child register, inside the proved drawer.
-        for(let p=f+198;p<f+396&&ok(p,2);p+=2){
-            const op=h(p),rd=op&7,r=(op>>>3)&7,delta=op>>>6&31;
-            if(r!==2)continue;
-            if((op&0xf800)===0x6800)sites.set(ROM+p,`R[${rd}]=NativeSpriteLayout.subWord(g,R[2]+${4*delta});`);
-            else if((op&0xf800)===0x7800)sites.set(ROM+p,`R[${rd}]=NativeSpriteLayout.subByte(g,R[2]+${delta});`);
-            else if((op&0xfe00)===0x5600)sites.set(ROM+p,`R[${rd}]=(byte)NativeSpriteLayout.subByte(g,R[2]+R[${op>>>6&7}]);`);
+        // The drawer reloads the row in multiple branches and then reads
+        // its packed child fields with several different low registers.
+        // Constrain this to its independently observed returning epilogue;
+        // the generated getters still guard the actual resource address.
+        let end=f+396;
+        for(let p=end;p<f+604&&ok(p,16);p+=2)if(eq(p,[0xb007,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc02,0x4708])){
+            end=p;break;
+        }
+        for(let p=f+198;p<end&&ok(p,2);p+=2){
+            const op=h(p),rd=op&7,r=(op>>>3)&7,delta=op>>>6&31,previous=h(p-2);
+            if((previous&0xff00)===(0x4800|(r<<8)))continue; // retain stronger fixed-literal lowering
+            if((op&0xf800)===0x6800)sites.set(ROM+p,`R[${rd}]=NativeSpriteLayout.subWord(g,R[${r}]+${4*delta});`);
+            else if((op&0xf800)===0x7800)sites.set(ROM+p,`R[${rd}]=NativeSpriteLayout.subByte(g,R[${r}]+${delta});`);
+            else if((op&0xf800)===0x8800)sites.set(ROM+p,`R[${rd}]=NativeSpriteLayout.subHalf(g,R[${r}]+${2*delta});`);
+            else if((op&0xfe00)===0x5600)sites.set(ROM+p,`R[${rd}]=(byte)NativeSpriteLayout.subByte(g,R[${r}]+R[${op>>>6&7}]);`);
         }
         sites.set(ROM+f+198,"R[0]=NativeSpriteLayout.subWord(g,R[7]+4);");
     }
@@ -612,14 +620,16 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
         const words=[...columns].sort((a,b)=>a[0]-b[0]),groups=[];
         for(let i=0;i<words.length;i+=48)groups.push(words.slice(i,i+48));
         lines.push("    static int subByte(Game g,int p){int a=p&~3;");
-        for(const [i,g] of groups.entries())lines.push(`        if(a>=${hex(g[0][0])}&&a<=${hex(g.at(-1)[0])})return sub${i}(g,p,true);`);
+        for(const [i,g] of groups.entries())lines.push(`        if(a>=${hex(g[0][0])}&&a<=${hex(g.at(-1)[0])})return sub${i}(g,p,1);`);
         lines.push("        return g.rb(p);","    }","    static int subWord(Game g,int p){");
-        for(const [i,g] of groups.entries())lines.push(`        if(p>=${hex(g[0][0])}&&p<=${hex(g.at(-1)[0])})return sub${i}(g,p,false);`);
-        lines.push("        return g.rw(p);","    }");
+        for(const [i,g] of groups.entries())lines.push(`        if(p>=${hex(g[0][0])}&&p<=${hex(g.at(-1)[0])})return sub${i}(g,p,4);`);
+        lines.push("        return g.rw(p);","    }","    static int subHalf(Game g,int p){int a=p&~3;");
+        for(const [i,g] of groups.entries())lines.push(`        if((p&1)==0&&a>=${hex(g[0][0])}&&a<=${hex(g.at(-1)[0])})return sub${i}(g,p,2);`);
+        lines.push("        return g.ldrh(p);","    }");
         for(const [i,g] of groups.entries()){
-            lines.push(`    private static int sub${i}(Game g,int p,boolean byteRead){switch(byteRead?p&~3:p){`);
-            for(const [addr,v] of g)lines.push(`        case ${hex(addr)}:return byteRead?(${hex(v)}>>>(8*(p&3)))&255:${hex(v)};`);
-            lines.push("        }return byteRead?g.rb(p):g.rw(p);","    }");
+            lines.push(`    private static int sub${i}(Game g,int p,int width){switch(width<4?p&~3:p){`);
+            for(const [addr,v] of g)lines.push(`        case ${hex(addr)}:return width==4?${hex(v)}:(${hex(v)}>>>(8*(p&3)))&(width==2?65535:255);`);
+            lines.push("        }return width==4?g.rw(p):width==2?g.ldrh(p):g.rb(p);","    }");
         }
     }
     if(tagReads.size){
