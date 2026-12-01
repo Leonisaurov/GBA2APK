@@ -32,6 +32,10 @@ la reproducción de una canción completa. El reconocimiento de una plantilla
 de secuencia se ancla en el inicializador y su consumidor, no en una
 distancia exacta: admite preparación recta acotada y ambos órdenes de
 cargar origen/destino. Prueba los 13 campos y los límites de la copia.
+El análisis de pistas MP2K preserva un tramo compartido si las
+interpretaciones coinciden en los límites y tipos de argumento. Si un
+mismo byte es un comando para una pista y un argumento para otra,
+se señala el conflicto y se excluyen esas pistas, no las independientes.
 
 Las transferencias de paletas RGB15 a dos búferes conservan la paleta
 y su tamaño cuando ambos pasan por registros temporales, o cuando la

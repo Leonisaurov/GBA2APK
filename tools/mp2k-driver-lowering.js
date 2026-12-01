@@ -81,9 +81,15 @@ function prepare(rom,songs,mutableScores=[]){
             if(prev&&prev.value!==value){bad.add(a);bytes.delete(a);return;}
             bytes.set(a,{value,role:(prev?prev.role:0)|role});
         }
-        for(const [root,groups] of roots){
+        const scores=new Map();
+        for(const root of roots.keys()){
             const out=graph.parse(rom,root,intervals);
-            if(out.failure)continue;
+            if(!out.failure)scores.set(root,out);
+        }
+        const {conflicts,excluded}=graph.reconcile(scores);
+        for(const [root,out] of scores){
+            if(excluded.has(root))continue;
+            const groups=roots.get(root);
             result.accepted++;
             for(const r of out.commands){
                 const first=r.explicit?r.opcode:r.operands[0]?.value;
@@ -101,7 +107,7 @@ function prepare(rom,songs,mutableScores=[]){
                 }
             }
         }
-        result.conflicts+=bad.size;
+        result.conflicts+=bad.size+conflicts.size;
         if(!bytes.size)continue;
         const i=banks.size,voices=voicesModule.prepare(rom,instrumentBanks,clips),extensions=[];banks.set(i,{bytes,voices,extensions});
         const put=(pc,dst,src,delta,mask)=>sites.set(ROM+pc,

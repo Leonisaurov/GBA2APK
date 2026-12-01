@@ -1,6 +1,18 @@
 package com.gba2apk.game;
 public final class Mp2kDriverProbe {
     public static void main(String[] args){
+        if(args.length==3){
+            if(!Program.NO_CARTRIDGE)throw new AssertionError("detached only");
+            Game g=new Game(new byte[0]);
+            int conflict=Integer.parseInt(args[0]),stable=Integer.parseInt(args[1]),value=Integer.parseInt(args[2]);
+            if(NativeMp2kTrack.read0(g,stable,1)!=value)throw new AssertionError("unrelated score suppressed");
+            for(int addr=conflict;addr<conflict+3;addr++)for(int role:new int[]{1,2,4}){
+                try{NativeMp2kTrack.read0(g,addr,role);throw new AssertionError("ambiguous track emitted");}
+                catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+            }
+            System.out.println("PASS detached score refuses conflicting interpretations and preserves independent tracks");
+            return;
+        }
         int fn=Integer.parseInt(args[0]),score=Integer.parseInt(args[1]),key=Integer.parseInt(args[2]),
             runningKey=Integer.parseInt(args[3]),clock=Integer.parseInt(args[4]),ram=0x02002000;
         Game g=new Game(new byte[0]);

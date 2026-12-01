@@ -33,6 +33,22 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const badClock=Buffer.from(b);badClock[clock+48]=95;
     assert.equal(inspect(badClock).sites.has(entry+84),false);
     const bad=Buffer.from(b);bad[track]=0xb7;assert.equal(inspect(bad).accepted,good.accepted-1);
+    const wrongRoot=Buffer.from(b),other=[...plan.headers.values()]
+        .find(row=>row.addr!==ROM+header&&row.streams.length>0);
+    // Both track roots decode by themselves. The second begins on an
+    // operand of the first; neither contribution belongs in Java.
+    wrongRoot.set([0xba,0xb1,0xb1],track);
+    wrongRoot.writeUInt32LE(ROM+track+1,other.addr-ROM+8);
+    const conflict=inspect(wrongRoot);
+    assert.equal(conflict.conflicts,1);
+    assert.equal(conflict.accepted,good.accepted-2);
+    for(const bank of conflict.banks.values())for(let i=0;i<3;i++)
+        assert.equal(bank.bytes.has(ROM+track+i),false);
+    const survivors=[...conflict.banks.values()].flatMap(v=>[...v.bytes])
+        .filter(([address,entry])=>address>=ROM&&entry.value===0xb1&&(entry.role&1));
+    assert.ok(survivors.length>0);
+    fs.writeFileSync(`${dir}/mp2k-driver-${id+2}.gba`,wrongRoot);
+    fs.writeFileSync(`${dir}/mp2k-driver-${id+2}.expect`,[ROM+track,survivors[0][0],survivors[0][1].value].join(" ")+"\n");
     const baseFixture=Buffer.from(b);
     const ext=fn+0x200,extTable=fn+0x220,run=[fn+0x260,fn+0x270,fn+0x290],pool=fn+0x23c;
     seq(ext,[0xb500,0x6c0a,0x7813,0x3201,0x640a,0x4a00|((pool-((ext+14)&~3))/4),
@@ -50,4 +66,4 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     fs.writeFileSync(`${dir}/mp2k-driver-${id}.gba`,baseFixture);
     fs.writeFileSync(`${dir}/mp2k-driver-${id}.expect`,[entry,ROM+track,57+id,59+id,ROM+clock].join(" ")+"\n");
 }
-console.log("PASS two MP2K engine proofs, bounded score roots, exact clock and 10 rejecting mutations");
+console.log("PASS two MP2K engine proofs, bounded score roots, exact clock, colliding track roots and 10 rejecting mutations");

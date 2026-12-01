@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),{decode}=require("../mp2k-track");
+const assert=require("node:assert/strict"),{decode,reconcile}=require("../mp2k-track");
 const ROM=0x08000000;
 for(const base of [0x130,0x290]){
     const rom=Buffer.alloc(0x500),u8=(at,...xs)=>xs.forEach((x,j)=>rom[base+at+j]=x),
@@ -31,4 +31,21 @@ for(const base of [0x130,0x290]){
     assert.deepEqual(ok().commands[0].operands.map(x=>x.kind),["extension","echo"]);
     u8(1,127);assert.equal(ok().failure.reason,"unrecognized extension");
 }
-console.log("PASS MP2K score graphs, arguments, implicit status, validated branches and rejecting mutations");
+for(const base of [0x190,0x340]){
+    const rom=Buffer.alloc(0x700),root=ROM+base,at=base;
+    // A control operand is allowed to hold a high byte. If a separate
+    // entry interprets that byte as FINE, their shared layout is ambiguous.
+    rom.set([0xba,0xb1,0xb1],at);
+    rom.set([0xb2],at+8);rom.writeUInt32LE(root+2,at+9);
+    rom.set([0x81,0xb1],at+16);
+    const score=offset=>decode(rom,root+offset),maps=(...offsets)=>
+        new Map(offsets.map(n=>{const parsed=score(n);assert.equal(parsed.failure,null);return [root+n,parsed];}));
+    const good=reconcile(maps(0,2,8,16));
+    assert.equal(good.excluded.size,0);assert.equal(good.conflicts.size,0);
+    for(const order of [[0,1,2,8,16],[16,8,2,1,0]]){
+        const mixed=reconcile(maps(...order));
+        assert.deepEqual([...mixed.conflicts],[root+1]);
+        assert.deepEqual([...mixed.excluded].sort((a,b)=>a-b),[root,root+1]);
+    }
+}
+console.log("PASS MP2K score graphs, arguments, implicit status, validated branches, shared suffixes, conflicting roots and rejecting mutations");

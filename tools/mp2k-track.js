@@ -97,4 +97,25 @@ function parse(rom,root,protectedRanges){
     }
     return {commands:failure?[]:[...commands.values()],failure};
 }
-module.exports={decode,parse,intervals};
+// Two independently valid roots can give overlapping bytes different
+// command boundaries or operand roles. Keep true shared suffixes, but
+// reject all roots participating in a disagreeing interpretation.
+function reconcile(scores){
+    const commands=new Map(),owners=new Map(),conflicts=new Set(),excluded=new Set(),ambiguous=new Set();
+    for(const [root,score] of scores)for(const cmd of score.commands){
+        const signature=[cmd.address,cmd.opcode,cmd.end,Number(cmd.explicit),
+            ...cmd.operands.map(o=>o.address+":"+o.kind)].join("/");
+        let occurrence=commands.get(signature);
+        if(occurrence){occurrence.add(root);continue;}
+        occurrence=new Set([root]);commands.set(signature,occurrence);
+        for(let at=cmd.address;at<cmd.end;at++){
+            const previous=owners.get(at);
+            if(previous){
+                conflicts.add(at);ambiguous.add(previous);ambiguous.add(occurrence);
+            }else owners.set(at,occurrence);
+        }
+    }
+    for(const roots of ambiguous)for(const root of roots)excluded.add(root);
+    return {conflicts,excluded};
+}
+module.exports={decode,parse,intervals,reconcile};
