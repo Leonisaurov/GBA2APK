@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xef00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xf300),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -378,6 +378,33 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt32LE(ROM+keysAt-8,cellPool),x=>{x[keysAt+32+24+2]=0xfc;},
         x=>x.writeUInt16LE(0x7801,prevPage+10)]){
         const bad=Buffer.from(b);change(bad);assert.equal(proveCells(bad).sites.has(ROM+readCell+38),false);
+    }
+    const ctrl=0xee80+id*0xc0,ctrlPool=(ctrl+48)&~3,rowLookup=ctrl+0x58,lookupPool=(rowLookup+32)&~3,
+        countLookup=ctrl+0x80,countPool=(countLookup+24)&~3,mover=ctrl+0xc0,moverPool=(mover+40)&~3,
+        action=0xf160+id*0x24,handlerA=action+0x90,handlerB=handlerA+8,actionVeneer=handlerA+16;
+    seq(ctrl,[0xb530,0xb081,0x466d,0x3502,0x4668,0x1c29]);bl(ctrl+12,rowLookup);
+    seq(ctrl+16,[0x4668,0x2100,0x5e44]);bl(ctrl+22,countLookup);
+    seq(ctrl+26,[0x0600,0x0e00,0x4284,0xdb08]);lit(ctrl+34,0,ctrlPool);w(ctrlPool,ROM+action);
+    seq(ctrl+36,[0x2200,0x5ea9,0x1809,0x7808,0xe003]);
+    seq(ctrl+52,[0x2000,0xb001,0xbc30,0xbc02,0x4708]);
+    lit(rowLookup,2,lookupPool);w(lookupPool,live);h(rowLookup+2,0x6812);
+    lit(rowLookup+4,3,lookupPool+4);w(lookupPool+4,rel-5);
+    seq(rowLookup+6,[0x18d2,0x7813,0x011a,0x18d2,0x0092]);
+    lit(rowLookup+16,3,lookupPool+8);w(lookupPool+8,0x02001020);
+    seq(rowLookup+18,[0x18d2,0x8dd3,0x8003,0x8e10,0x8008,0x4770]);
+    h(countLookup,0xb510);lit(countLookup+2,4,countPool);w(countPool,ROM+tbl);bl(countLookup+4,prevPage);
+    seq(countLookup+8,[0x0600,0x0e00,0x1900,0x7800,0xbc10,0xbc02,0x4708]);
+    seq(mover,[0xb530,0x1c04,0,0x2120,0x5e60,0x0080,0x1940,0x6801,0x1c20]);
+    lit(mover+4,5,moverPool);w(moverPool,ROM+action+4);bl(mover+18,actionVeneer);
+    seq(mover+22,[0x0600,0x2800,0xd1f4,0xbc30,0xbc01,0x4700]);h(actionVeneer,0x4708);
+    seq(handlerA,[0xb510,0x2000,0xbd10]);seq(handlerB,[0xb510,0x2001,0xbd10]);
+    b.set([2+id,1,3-id,0],action);w(action+4,ROM+handlerA+1);w(action+8,ROM+handlerB+1);
+    const proveAction=rom=>api.prepare(rom).sites.get(ROM+ctrl+42);
+    assert.match(proveAction(b),/NativeMenuText.read/);
+    assert.equal(api.prepare(b).exports.get(ROM+action+2)?.expr,3-id);
+    for(const change of [x=>x.writeUInt16LE(0x8e18,rowLookup+24),x=>x[action+2]=1,
+        x=>x.writeUInt16LE(0xd1f6,mover+26),x=>x.writeUInt32LE(ROM+action+8,moverPool)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(proveAction(bad),undefined);
     }
     const dispatch=0xe120+id*0x30,dPool=(dispatch+36)&~3,funcs=0xe240+id*0x20,bridge=0xe200,
         out=0xe280+id*0x30,callRoots=[ROM+out+1,ROM+out+9,ROM+out+17];

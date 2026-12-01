@@ -467,7 +467,7 @@ function prepare(rom,fontPlans=[]){
             sites.set(ROM+p+8,"R[0]=NativeMenuText.read(g,R[0]);");
         }
     }
-    const pageWidths=new Map();
+    const pageWidths=new Map(),widthReaders=new Map();
     // Cursor geometry: the same proved page selector feeds the column
     // count and the fixed-stride coordinate table. Never export padding.
     for(const p of find(rom,0xffff,0x1900,HEADER+10,rom.length-29)){
@@ -502,7 +502,10 @@ function prepare(rom,fontPlans=[]){
         if(!shape(f,[0xb510])||(h(f+2)&0xff00)!==0x4c00||
             !shape(f+8,[0x0600,0x0e00,0x1900,0x7800,0xbc10,0xbc02,0x4708]))continue;
         const v=pageWidths.get(lit(f+2));
-        if(v&&bl(f+4)===v.reader)sites.set(ROM+p+2,"R[0]=NativeMenuText.read(g,R[0]);");
+        if(v&&bl(f+4)===v.reader){
+            sites.set(ROM+p+2,"R[0]=NativeMenuText.read(g,R[0]);");
+            widthReaders.set(f,v);
+        }
     }
     // A character matrix has eight bytes per row and four rows per
     // page. Bind it to the independently verified page selector and
@@ -530,6 +533,34 @@ function prepare(rom,fontPlans=[]){
         if([...values].some(([a,v])=>v>=0xf7||exports.has(a)&&exports.get(a).expr!==v))continue;
         for(const [a,v] of values)exports.set(a,{expr:v,kind:"keyboard-cell"});
         sites.set(ROM+p,`R[0]=NativeMenuText.keyCell(g,R[4],R[0],R[5],${hex(base)},${n},${hex(widths>>>0)});`);
+    }
+    // The extra column maps cursor rows to actions, not characters.
+    // The typed width helper distinguishes it from the character grid;
+    // a neighboring, independently proved callback catalog ends the enum.
+    const {inspectLoopedStateDispatch}=require("./thumb-callback-catalog");
+    if(widthReaders.size)for(const p of find(rom,0xffff,0x7808,HEADER+42,rom.length-20)){
+        const f=p-42;
+        if(!shape(f,[0xb530,0xb081,0x466d,0x3502,0x4668,0x1c29])||
+            !shape(f+16,[0x4668,0x2100,0x5e44])||!widthReaders.has(bl(f+22))||
+            !shape(f+26,[0x0600,0x0e00,0x4284,0xdb08])||(h(f+34)&0xff00)!==0x4800||
+            !shape(f+36,[0x2200,0x5ea9,0x1809,0x7808,0xe003])||
+            !shape(f+52,[0x2000,0xb001,0xbc30,0xbc02,0x4708]))continue;
+        const getter=bl(f+12),base=lit(f+34);
+        if(base===null||(base&3)||!good(base-ROM,4)||!good(getter,30))continue;
+        if((h(getter)&0xff00)!==0x4a00||(h(getter+4)&0xff00)!==0x4b00||
+            (h(getter+16)&0xff00)!==0x4b00||!shape(getter+2,[0x6812])||
+            !shape(getter+6,[0x18d2,0x7813,0x011a,0x18d2,0x0092])||
+            !shape(getter+18,[0x18d2,0x8dd3,0x8003,0x8e10,0x8008,0x4770]))continue;
+        let boundary=false;
+        for(let q=f+64;q<f+0x200&&good(q,16);q+=2){
+            if(h(q)!==0xb530||(h(q+4)&0xff00)!==0x4d00||lit(q+4)!==base+4)continue;
+            if(inspectLoopedStateDispatch(rom,q+14)){boundary=true;break;}
+        }
+        if(!boundary)continue;
+        const values=Array.from({length:4},(_,i)=>rom.readUInt8(base-ROM+i));
+        if(new Set(values).size!==4||values.some((v,i)=>v>=4||exports.has(base+i)&&exports.get(base+i).expr!==v))continue;
+        for(const [i,v] of values.entries())exports.set(base+i,{expr:v,kind:"keyboard-action"});
+        sites.set(ROM+p,`R[0]=R[1]>=${hex(base)}&&R[1]<${hex(base+4)}?NativeMenuText.read(g,R[1]):g.rb(R[1]);`);
     }
     // Mode crosswalks can use the same pair index as font dimensions,
     // but end at a separately consumed dense scalar map. Prove both.
