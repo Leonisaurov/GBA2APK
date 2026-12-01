@@ -141,21 +141,29 @@ function closedPlans(rom){
         const group=regions.filter(r=>r.call===boot);
         if(!group.length||regions.some(r=>r.call!==boot&&group.some(s=>s.bytes&&r.bytes&&
             overlaps(r.destination,r.bytes,s.destination,s.bytes))))continue;
-        const rows=[];let valid=true,catalogs=0,bridges=0,execs=0;
+        const rows=[];let valid=true;
         for(const row of group){
             if(!row.bytes){rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;}
             if(row.role==="fill"){
                 if(w(row.source-ROM)!==0||row.bytes>0x40000){valid=false;break;}
                 rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;
             }
+            // Linkers can emit initialized all-zero .data as a copy instead of
+            // a fill. Only synthesize zeros if every word of that span agrees.
+            if(row.bytes<=0x40000){
+                let nonzero=false;
+                for(let p=row.source-ROM,end=p+row.bytes;p<end;p+=4)
+                    if(w(p)!==0){nonzero=true;break;}
+                if(!nonzero){rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;}
+            }
             const bridge=interworking.inspect(rom,row,regions);
-            if(bridge){rows.push(Object.assign({},row,{forwarders:bridge.forwarders}));bridges++;continue;}
+            if(bridge){rows.push(Object.assign({},row,{forwarders:bridge.forwarders}));continue;}
             if(row.destination>=0x02000000&&row.destination<0x04000000&&row.bytes>=16&&row.bytes<=0x2000){
                 const entryPoints=exportedRamEntries(rom,row.source,row.destination,row.bytes);
                 if(entryPoints.length){
                     const bank=proveExecutableBank(rom,{source:row.source,dest:row.destination,bytes:row.bytes,
                         control:row.control,entryPoints});
-                    if(bank){rows.push(Object.assign({},row,{bank}));execs++;continue;}
+                    if(bank){rows.push(Object.assign({},row,{bank}));continue;}
                 }
             }
             const choices=candidates.filter(c=>c.source===row.source&&c.bank===row.destination);
@@ -171,13 +179,12 @@ function closedPlans(rom){
                 valid=false;break;
             }
             if(!valid)break;
-            catalogs++;
             const entries=[];
             data.forEach((v,k)=>{if(v!==0)entries.push([k,v]);});
             entries.sort((a,b)=>a[0]-b[0]);
             rows.push(Object.assign({},row,{offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1])}));
         }
-        if(valid&&(catalogs||bridges||execs))plans.push({call:boot,table:group[0].table,rows});
+        if(valid&&rows.some(r=>r.bytes))plans.push({call:boot,table:group[0].table,rows});
     }
     return plans;
 }
