@@ -24,6 +24,12 @@ Se prueban LZ77, RLE, BitUnPack y el relleno de CpuFastSet. También se
 verifican LZ77, RLE y relleno a la RAM interna, al borde de la zona
 reservada de pila/vectores y sin aceptar espejos.
 
+Las tablas de reproductores de audio se reconocen cuando la cantidad
+sale de un inmediato, pasa por registros temporales o se normaliza a
+16 bits antes del bucle. Las pruebas comprueban cada descriptor,
+las pistas inicializadas y las funciones del mezclador; no certifican
+la reproducción de una canción completa.
+
 Las transferencias de paletas RGB15 a dos búferes conservan la paleta
 y su tamaño cuando ambos pasan por registros temporales, o cuando la
 longitud se calcula antes de cargar la dirección. Se verifican los bits

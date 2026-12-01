@@ -14,9 +14,9 @@ function inspect(rom,read){
         const mask=(op&0xf800)===0x4800?0xff00:op===0xf000||op===0xf800?0xf800:0xffff;
         return (h(p+2*i)&mask)===op;
     });
-    const shape=[0x4800,0x0400,0x0c00,0x2800,0xd00f,0x4e00,0x1c05,0x6834,0x6871,0x7a32,0x1c20,
+    const shape=[0x2800,0xd00f,0x4e00,0x1c05,0x6834,0x6871,0x7a32,0x1c20,
         0xf000,0xf800,0x8970,0x72e0,0x4800,0x61a0,0x360c,0x3d01,0x2d00,0xd1f1];
-    if(!shaped(pos,shape))return null;
+    if(!shaped(pos+6,shape))return null;
     const call=pos+0x16;
     const open=call+4+((h(call)<<21)>>9)+2*(h(call+2)&2047);
     const init=[0xb5f0,0x1c07,0x1c0e,0x0612,0x0e14,0x2c00,0xd02a,0x2c10,0xd900,0x2410];
@@ -25,12 +25,28 @@ function inspect(rom,read){
     if(!shaped(open,init)||!mapped(open,0x6a)||overlaps(open,0x6a,pos,42)||
         !shaped(open+0x64,[0xbcf0,0xbc01,0x4700])||
         !shaped(open+0x34,[0x2c00,0xd007,0x2100,0x7031,0x1e60,0x0600,0x0e04,0x3650,0x2c00,0xd1f8]))return null;
-    const refs=[0,0x0a,0x1e].map(delta=>{
-        const p=pos+delta;
-        return ((p+4)&~3)+(h(p)&255)*4;
-    });
-    if(refs.some(r=>!mapped(r,4)||overlaps(r,4,pos,42)||overlaps(r,4,open,0x6a)))return null;
-    const count=w(refs[0]),base=w(refs[1])-BASE,workspace=w(refs[2]);
+    const slot=p=>((p+4)&~3)+(h(p)&255)*4;
+    const validRef=r=>mapped(r,4)&&!overlaps(r,4,pos,42)&&!overlaps(r,4,open,0x6a);
+    const baseRef=slot(pos+0x0a),workspaceRef=slot(pos+0x1e),refs=[baseRef,workspaceRef];
+    // Prove the value tested by CMP, not a particular load encoding.
+    // Register aliases and 16-bit normalization may precede the loop.
+    const regs=new Array(4).fill(null);
+    for(let p=pos;p<pos+6;p+=2){
+        const op=h(p),kind=op&0xf800,rd=op>>>8&7,low=op&7,src=op>>>3&7;
+        if(op===0x46c0)continue; // NOP
+        if(kind===0x4800&&rd<4){
+            const ref=slot(p);
+            if(!validRef(ref))return null;
+            refs.push(ref);regs[rd]=w(ref);
+        }else if(kind===0x2000&&rd<4)regs[rd]=op&255;
+        else if((op&0xffc0)===0x1c00&&low<4&&src<4)regs[low]=regs[src];
+        else if((kind===0||kind===0x0800)&&low<4&&src<4&&regs[src]!==null){
+            const shift=op>>>6&31;
+            regs[low]=kind===0?(regs[src]<<shift)>>>0:shift?regs[src]>>>shift:0;
+        }else return null;
+    }
+    if(refs.some(r=>!validRef(r))||regs[0]===null)return null;
+    const count=regs[0],base=w(baseRef)-BASE,workspace=w(workspaceRef);
     if(count<1||count>32||!mapped(base,12*count)||(base&3)||(workspace&3)||!inRam(workspace,4)||
         overlaps(base,12*count,pos,42)||overlaps(base,12*count,open,0x6a)||
         refs.some(r=>overlaps(base,12*count,r,4)))return null;

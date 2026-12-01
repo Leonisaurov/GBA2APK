@@ -76,5 +76,28 @@ for(const [id,consumer,open,table,count,region] of [
     fs.writeFileSync(`${dir}/audio-player-${id}.gba`,b);
     fs.writeFileSync(`${dir}/audio-player-${id}.expect`,[initPtr,initState,token,workspace,BASE+table,count,
         ...rows.flatMap(r=>[r.player,r.track,r.number,r.priority]),BASE+playerMain+1,BASE+callbacks+1].join(" ")+"\n");
+    const variant=Buffer.from(b);
+    if(id===0){
+        [0x2300|count,0x1c18,0x46c0].forEach((op,i)=>variant.writeUInt16LE(op,consumer+2*i));
+    }else{
+        variant.writeUInt16LE((b.readUInt16LE(consumer)&255)|0x4a00,consumer);
+        variant.writeUInt16LE(0x0412,consumer+2);
+        variant.writeUInt16LE(0x0c10,consumer+4);
+        variant.writeUInt32LE((0xbeef0000|count)>>>0,l);
+    }
+    assert.deepEqual(api.prepare(variant).plans,[plan]);
+    assert.deepEqual([...api.prepare(variant).callbackTargets],[...compactTargets]);
+    for(const op of [0xe000,0x6800,0x4718,0x2000]){
+        const broken=Buffer.from(variant);
+        broken.writeUInt16LE(op,consumer+(id===0?2:4));
+        assert.deepEqual(api.prepare(broken).plans,[]);
+    }
+    const tooMany=Buffer.from(variant);
+    if(id===0)tooMany.writeUInt16LE(0x2321,consumer);
+    else tooMany.writeUInt32LE(0xbeef0021,l);
+    assert.deepEqual(api.prepare(tooMany).plans,[]);
+    fs.writeFileSync(`${dir}/audio-player-${id+2}.gba`,variant);
+    fs.copyFileSync(`${dir}/audio-player-${id}.expect`,`${dir}/audio-player-${id+2}.expect`);
+
 }
-console.log("PASS audio descriptor groups, compact and catalog callbacks, and guards");
+console.log("PASS four audio descriptor groups, count aliases/normalization, mixer callbacks and guards");
