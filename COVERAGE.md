@@ -143,7 +143,11 @@ sale de un inmediato, pasa por registros temporales o se normaliza a
 las pistas inicializadas y las funciones del mezclador. También se
 verifican en Java las tablas de tamaño y paso fijo compartidas por dos
 versiones del mezclador en RAM. Estas pruebas no certifican
-la reproducción de una canción completa. El reconocimiento de una plantilla
+la reproducción de una canción completa. El mezclador ARM trasladado
+también admite pares de muestras PCM con signo cuando el descriptor,
+los dos caminos de llamada y el bucle de mezcla concuerdan. Las pruebas
+comparan cada par, incluidas muestras negativas, y rechazan direcciones,
+longitudes o descriptores ajenos. El reconocimiento de una plantilla
 de secuencia se ancla en el inicializador y su consumidor, no en una
 distancia exacta: admite preparación recta acotada y ambos órdenes de
 cargar origen/destino. Prueba los 13 campos y los límites de la copia.

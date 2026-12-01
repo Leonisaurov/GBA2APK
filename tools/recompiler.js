@@ -168,6 +168,8 @@ const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(ro
 const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
 const armStartupBanks=typedCrtArg?require("./crt-resource-audit").proveArmStartupBanks(rom,initRanges):[];
 const ramMixerTables=noCartridge&&javaDir?require("./ram-mixer-tables").prepare(rom,armStartupBanks):null;
+const ramMixerPcmModule=noCartridge&&javaDir?require("./ram-mixer-pcm"):null;
+const ramMixerPcm=ramMixerPcmModule?.prepare(rom,armStartupBanks);
 const armBankSites=new Map(),crtWordSites=new Map();
 for(const [i,p] of armStartupBanks.entries()){
   if(!p.wordLoop){
@@ -1694,6 +1696,8 @@ if (javaDir) {
     const flow=ins.thumb?thumbFlow(word,next):armFlow(word,address);
     let emitted=ins.thumb?translateThumb(word,address,next):translateARM(word,address);
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
+    const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
+    if(packedSample)emitted=packedSample;
     const immutableRead=ins.thumb&&normalGamePak?.sites.get(address);
     if(immutableRead)emitted=`if (${immutableRead.guard}) { ${immutableRead.assignment} } else { ${emitted} }`;
     if(!ins.thumb&&indexedSprites?.assets.size&&spriteLayoutModule.indexedCopyLoop(rom,bank,ins.offset))
@@ -1754,6 +1758,7 @@ if (javaDir) {
   }
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
+  if(ramMixerPcm?.groups.length)ramMixerPcmModule.emit(javaDir,rom,ramMixerPcm.groups);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
   if(typedCrt.length||initRanges.length||armStartupBanks.length)
     require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges,armStartupBanks);
@@ -1840,6 +1845,7 @@ if (javaDir) {
         compressedSheetAssets:compressedSprites?.assets.size??0,
         rawSheetGroups:compressedSprites?.raw.rawPlans.length??0},
       audio:{playerGroups:audioPlayers?.plans.length??0,musicStreamsAccepted:mp2k?.accepted??0,
+        relocatedPcmReadSites:ramMixerPcm?.sites.size??0,relocatedPcmSamples:ramMixerPcm?.groups.flat().length??0,
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0,pairedFifoOffsetTables:fifoOffsets?.count??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,
