@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xfb00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0x10200),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -444,6 +444,31 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt16LE(0x7048,propLeaf+4),x=>x.writeUInt16LE(0xa904,descriptor+0xf2),
         x=>x.writeUInt16LE(0x9002,descriptor+84)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(textFor(bad),undefined);
+    }
+    const picker=0xfb50+id*0x30,choiceRead=picker+60,choicePool=(picker+0x80)&~3,
+        choicePrinter=0xfd00+id*0xc0,choicesAt=0xff20+id*0x20,listRows=3+id,answers=0x10000+id*0x80;
+    seq(picker,[0x4640,0x2800,0xd114,0,0x6800,0x7a00,0,0x2800,0xd10f,0,0xe00d]);
+    lit(picker+6,0,choicePool);w(choicePool,live);
+    for(const [j,k] of [12,18,48].entries()){
+        const start=choicesAt+4*listRows*j;
+        lit(picker+k,6,choicePool+4+4*j);w(choicePool+4+4*j,ROM+start);
+        for(let r=0;r<listRows;r++){
+            const text=answers+4*(r+j*listRows);w(start+4*r,ROM+text);b.set([0xbb+j,0xbd+r,0xff],text);
+        }
+    }
+    seq(choiceRead-10,[0x2400,0x2500,0x7eb8,0x00a1,0x1989,0x680a,0x3401,0x0121,0x3101,
+        0x0609,0x0e09,0x9100,0x9501,0x9502,0x2102,0x2308]);
+    bl(choiceRead+22,choicePrinter);seq(choiceRead+26,[0x0624,0x0e24,0x2c00|listRows-1,0xd9eb]);
+    seq(choicePrinter,[0xb5f0,0x4647,0xb480,0xb084,0x9c0a,0x9d0b,0x9f0c,0x0609,0x0e09,0x061b,0x0e1b]);
+    seq(choicePrinter+32,[0x9200,0x466a,0x7110,0x4668,0x7141,0x7183,0x71c4]);
+    seq(choicePrinter+0x8e,[0x4668,0x4641,0x1c3a]);bl(choicePrinter+0x94,init);
+    const choiceList=rom=>api.prepare(rom);
+    const lowered=choiceList(b);
+    assert.match(lowered.sites.get(ROM+choiceRead),/R\[2\]=.*NativeMenuText.page/);
+    assert.equal(lowered.pages.get(ROM+choicesAt+4*listRows).length,listRows);
+    for(const change of [x=>x.writeUInt16LE(0xd9ec,choiceRead+32),x=>x.writeUInt16LE(0x7100,choicePrinter+36),
+        x=>x.writeUInt32LE(0x02000000,choicesAt),x=>x.writeUInt32LE(ROM+choicesAt+4,choicePool+8)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(choiceList(bad).sites.has(ROM+choiceRead),false);
     }
     const dispatch=0xe120+id*0x30,dPool=(dispatch+36)&~3,funcs=0xe240+id*0x20,bridge=0xe200,
         out=0xe280+id*0x30,callRoots=[ROM+out+1,ROM+out+9,ROM+out+17];

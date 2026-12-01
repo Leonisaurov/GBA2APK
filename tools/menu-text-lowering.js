@@ -497,6 +497,49 @@ function prepare(rom,fontPlans=[]){
         sites.set(ROM+f+64,"R[0]=NativeMenuText.page(g,R[0]);");
     }
     if(roots.size>256)return {sites:new Map(),exports,icons,glyphWidths:new Map(),attributes:new Map()};
+    // Alternative text lists share a counted row printer. Its three
+    // branch-selected bases and the actual loop limit bound every read;
+    // each target must independently decode as a complete text stream.
+    for(const p of find(rom,0xffff,0x680a,HEADER+80,rom.length-35)){
+        const f=p-60,printer=bl(p+22);
+        if(!shape(f,[0x4640,0x2800,0xd114])||(h(f+6)&0xff00)!==0x4800||
+            !shape(f+8,[0x6800,0x7a00])||(h(f+12)&0xff00)!==0x4e00||
+            !shape(f+14,[0x2800,0xd10f])||(h(f+18)&0xff00)!==0x4e00||h(f+20)!==0xe00d||
+            (h(p-12)&0xff00)!==0x4e00||!shape(p-10,[0x2400,0x2500,0x7eb8,0x00a1,0x1989,0x680a,0x3401,
+                0x0121,0x3101,0x0609,0x0e09,0x9100,0x9501,0x9502,0x2102,0x2308])||
+            !shape(p+26,[0x0624,0x0e24])||(h(p+30)&0xff00)!==0x2c00||(h(p+32)&0xff00)!==0xd900||
+            p+36+((h(p+32)<<24)>>23)!==p-6||
+            !shape(printer,[0xb5f0,0x4647,0xb480,0xb084,0x9c0a,0x9d0b,0x9f0c,0x0609,0x0e09,0x061b,0x0e1b])||
+            !shape(printer+32,[0x9200,0x466a,0x7110,0x4668,0x7141,0x7183,0x71c4])||
+            !shape(printer+0x8e,[0x4668,0x4641,0x1c3a])||
+            !shape(bl(printer+0x94),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]))continue;
+        const n=(h(p+30)&255)+1,bases=[lit(f+12),lit(f+18),lit(p-12)];
+        if(n<2||n>8||new Set(bases).size!==3||pages.size>13)continue;
+        const choices=new Map(),names=new Set(),printerNear=p-64;
+        for(const base of bases){
+            const at=base-ROM;
+            if(base===null||(at&3)||!good(at,4*n)||at<p+36&&at+4*n>p-80||
+                at<printer+0x98&&at+4*n>printer)break;
+            const entries=Array.from({length:n},(_,i)=>w(at+4*i));
+            if(entries.some(name=>{
+                const t=decode(rom,name,name+64);
+                return !t||!t.some(v=>v.kind==="glyph"&&v.code!==0);
+            }))break;
+            if(pages.has(base)&&entries.some((x,i)=>x!==pages.get(base)[i]))break;
+            if([...choices.keys()].some(x=>x<base+4*n&&base<x+4*n))break;
+            entries.forEach(v=>names.add(v));choices.set(base,entries);
+        }
+        if(choices.size!==3||roots.size+names.size>256)continue;
+        for(const [base,entries] of choices)if(!pages.has(base))pages.set(base,entries);
+        for(const v of names)roots.add(v);
+        const allow=bases.map(base=>`(R[6]==${hex(base)}&&R[1]-R[6]>=0&&R[1]-R[6]<${n*4}&&((R[1]-R[6])&3)==0)`).join("||");
+        sites.set(ROM+p,`R[2]=${allow}?NativeMenuText.page(g,R[1]):g.rw(R[1]);`);
+        if(bl(printerNear)===printer&&(h(printerNear-16)&0xff00)===0x4a00&&
+            shape(printerNear-14,[0x2101,0x9100,0x2100,0x9101,0x9102,0x2102,0x2308])){
+            const label=lit(printerNear-16);
+            if(label!==null&&decode(rom,label,label+64))roots.add(label);
+        }
+    }
     const begins=[...roots].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){
         const t=decode(rom,source,begins[i+1]??ROM+rom.length);if(!t)continue;
