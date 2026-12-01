@@ -302,12 +302,17 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     bl(actorReads,choose);
     seq(actorReads+4,[0x1c07,0x88fb,0x7b7c,0x6879,0x693a,0x2100]);
     bl(actorReads+16,thunk);
-    seq(actorReads+20,[0x887a,0x8802,0x2700,0x883b,0xd002,0x8801]);
+    seq(actorReads+20,[0x887a,0x8802,0x2a00,0xd001,0x887c,0xe000,0x887d,0x2700,0xbc08,0x4718]);
+    seq(actorReads+40,[0x2000,0x4770]);
     const avatars=api.prepareActors(b);
-    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,12);
-    for(const [off,rd,field,width] of [[6,3,6,2],[8,4,13,1],[12,2,16,4],[20,2,2,2]])
+    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,14);
+    for(const [off,rd,field,width] of [[6,3,6,2],[8,4,13,1],[12,2,16,4],[20,2,2,2],[28,4,2,2],[32,5,2,2]])
         assert.equal(avatars.sites.get(ROM+actorReads+off),`R[${rd}]=NativeSpriteLayout.actorField(g,R[7],${field},${width});`);
     for(const off of [10,22,26,30])assert.equal(avatars.sites.has(ROM+actorReads+off),false);
+    const ambiguous=Buffer.from(b);
+    ambiguous.writeUInt16LE(0x2700,actorReads+28); // Only one incoming arm kills the alias.
+    ambiguous.writeUInt16LE(0x8879,actorReads+34);
+    assert.equal(api.prepareActors(ambiguous).sites.has(ROM+actorReads+34),false);
     const wrongOwner=Buffer.from(b);wrongOwner.writeUInt16LE(0x1c0f,actorReads+4);
     assert.equal(api.prepareActors(wrongOwner).sites.has(ROM+actorReads+6),false);
     assert.deepEqual(avatars.tables.get(ROM+actorList),Array.from({length:limit},(_,j)=>ROM+registry+36*j));

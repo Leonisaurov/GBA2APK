@@ -406,34 +406,46 @@ function prepareActors(rom){
             if(offset!==62||shape(p+offset,[0x6968,0x6038]))
                 sites.set(ROM+p+offset,`R[0]=NativeSpriteLayout.actorField(g,R[5],${field});`);
     }
-    // All direct calls to the descriptor registry return precisely the
-    // same record type. Track aliases through Thumb register moves and
-    // callee-saved registers, but stop at unproved control flow. Match the
-    // load width as well as the named field, so neighboring padding and
-    // unrelated memory keep ordinary memory semantics.
+    // Track the return type through register aliases and local branches.
+    // At a join, the base must still be typed on every traced path. Loads
+    // outside the named fields continue to use exact hardware semantics.
     if(getters.size)for(const call of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
         if(!getters.has(bl(call)))continue;
-        const aliases=new Set([0]);
-        for(let at=call+4;at<call+84&&ok(at,2)&&aliases.size;at+=2){
-            const op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
-            if(form===0xf000){
-                if(!ok(bl(at),2))break;
-                for(let r=0;r<4;r++)aliases.delete(r);
-                at+=2;continue;
+        const start=call+4,end=start+144,flow=new Map(),work=[];
+        const put=(p,m)=>{
+            if(p<start||p>=end||!ok(p,2))return;
+            const old=flow.get(p),merged=old===undefined?m:m&old;
+            if(old!==merged){flow.set(p,merged);work.push(p);}
+        };
+        put(start,1);
+        for(let i=0;i<work.length;i++){
+            const at=work[i],mask=flow.get(at),op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
+            if(form===0xf000&&ok(bl(at),2)){
+                put(at+4,getters.has(bl(at))?(mask&~15)|1:mask&~15);continue;
             }
-            if((op&0xe000)===0xe000||(op&0xf000)===0xd000||(op&0xfc00)===0x4400&&
-                ((op>>>8&3)===3||(op>>>8&3)!==1&&(rd|(op>>>4&8))===15))break;
+            if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){
+                put(at+2,mask);
+                put(at+4+((op<<24)>>23),mask);
+                continue;
+            }
+            if(form===0xe000){put(at+4+((op<<21)>>20),mask);continue;}
+            if((op&0xe000)===0xe000||(op&0xf000)===0xd000||(op&0xff00)===0xbd00||
+                (op&0xfc00)===0x4400&&((op>>>8&3)===3||(op>>>8&3)!==1&&(rd|(op>>>4&8))===15))continue;
             const highMove=(op&0xff00)===0x4600;
             const dst=highMove?rd|(op>>>4&8):rd,from=highMove?op>>>3&15:src;
             const copy=(op&0xffc0)===0x1c00||(op&0xffc0)===0||highMove;
-            if(aliases.has(src)&&[0x6800,0x7800,0x8800].includes(form)){
+            let next=mask;
+            for(let r=0;r<13;r++)if((mask&1<<r)&&!preservesArgument(op,r))next&=~(1<<r);
+            if(copy&&(mask&1<<from)&&dst<13)next|=1<<dst;
+            put(at+2,next);
+        }
+        for(const [at,mask] of flow){
+            const op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
+            if((mask&1<<src)&&[0x6800,0x7800,0x8800].includes(form)){
                 const width=form===0x6800?4:form===0x8800?2:1,field=width*(op>>>6&31);
                 if((width<4?field+width<=14:field>=16&&field<=32)&&!sites.has(ROM+at))
                     sites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorField(g,R[${src}],${field},${width});`);
             }
-            const known=copy&&aliases.has(from)&&dst<13;
-            for(const r of [...aliases])if(!preservesArgument(op,r))aliases.delete(r);
-            if(known)aliases.add(dst);
         }
     }
     return {records,tables,sites};
