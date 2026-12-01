@@ -626,3 +626,20 @@ for(const [id,f,start,base,rows] of [[0,0x284,0x3a0,0x840,4],[1,0x2da,0x436,0x92
     }
 }
 console.log("PASS allocation-state bounds from independent same-arena writers");
+for(const [f,p,leaf] of [[0x2e0,0x433,0x642],[0x350,0x4d1,0x6ae]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const call=(p,q)=>{const x=q-p-4;seq(p,[0xf000|x>>12&2047,0xf800|x>>1&2047]);};
+    const caller=p&~1,thunk=f+90,side=f+112,pool=(caller+16)&~3;
+    seq(f,[0xb570,0x1c04,0x1c0d,0x1c16]);call(f+8,side);seq(f+12,[0x1c20,0x1c29]);call(f+16,side);
+    h(f+20,0x1c20);call(f+22,side);seq(f+26,[0x0600,0x2800,0xd004,0x1c20,0x1c29]);
+    call(f+36,side);seq(f+40,[0xe00a,0x7860,0x07c0,0x2800,0xd106,0x1c20,0x1c29]);
+    call(f+54,thunk);seq(f+58,[0x0600,0x2800,0xd1f8,0x1c20,0x1c29]);h(thunk,0x4730);h(side,0x4770);
+    h(caller-2,0x4a00|(pool-((caller+2)&~3))/4);w(pool,BASE+leaf+1);call(caller,f);seq(leaf,[0x2000,0x4770]);
+    assert.deepEqual([...api.forwardedActorTargets(b)],[BASE+leaf+1]);
+    for(const edit of [x=>x.writeUInt16LE(0x4710,thunk),x=>x.writeUInt16LE(0x1c1e,f+6),
+        x=>x.writeUInt16LE(0x4b03,caller-2),x=>x.writeUInt16LE(0x4708,leaf+2)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(api.forwardedActorTargets(bad).size,0);
+    }
+}
+console.log("PASS forwarded actor callback roots, including scalar-and-return leaves");

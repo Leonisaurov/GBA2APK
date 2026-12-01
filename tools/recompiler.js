@@ -1353,6 +1353,7 @@ if (javaDir) {
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
+    ...(thumbCallbacks?.forwardedActorTargets(rom)??[]),
     ...Array.from(worldLayout?.targetsBySite.values()??[]).flatMap(s=>[...s]),
     ...(spriteLayoutModule?.registeredCallbacks(rom,spriteLayout.plans,
       [...taskCallbackTargets,...Array.from(indexedTaskCatalog.values()).flatMap(p=>p.targets)])??[]),

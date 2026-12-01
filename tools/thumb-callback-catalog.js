@@ -515,6 +515,35 @@ function publishedActorCatalog(rom){
 // A transition scheduler consumes four handlers per mode. Establish
 // the stride from both stages and the end from a separately published,
 // immediately adjacent palette input.
+// A movement coordinator holds its third argument in a nonvolatile
+// register while updating the actor, then calls that same register.
+function forwardedActorTargets(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const relays=new Set(),roots=new Set();
+    for(const p of find(rom,0xffff,0x1c16,HEADER+6,rom.length-70)){
+        const f=p-6;
+        if(!eq(f,[0xb570,0x1c04,0x1c0d,0x1c16])||!ok(jump(f+8),2)||
+            !eq(f+12,[0x1c20,0x1c29])||!ok(jump(f+16),2)||!eq(f+20,[0x1c20])||!ok(jump(f+22),2)||
+            !eq(f+26,[0x0600,0x2800,0xd004,0x1c20,0x1c29])||!ok(jump(f+36),2)||
+            !eq(f+40,[0xe00a,0x7860,0x07c0,0x2800,0xd106,0x1c20,0x1c29])||
+            !eq(jump(f+54),[0x4730])||!eq(f+58,[0x0600,0x2800,0xd1f8,0x1c20,0x1c29]))continue;
+        relays.add(f);
+    }
+    if(relays.size)for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
+        if(!relays.has(jump(p))||(h(p-2)&0xff00)!==0x4a00)continue;
+        const pool=((p+2)&~3)+4*(h(p-2)&255);
+        if(!ok(pool,4)||overlaps(pool,4,p-2,6))continue;
+        const entry=w(pool),a=entry-BASE-1;
+        if(!(entry&1)||!ok(a,4)||overlaps(a,4,p-2,6)||overlaps(a,4,pool,4))continue;
+        const op=h(a);
+        if(op===0x4770||(op&0xff00)===0xb500||(op&0xff00)===0x2000&&h(a+2)===0x4770)roots.add(entry);
+        if(roots.size>128)return new Set();
+    }
+    return roots;
+}
 function boundedAllocatedStates(rom,writers){
     const out=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -1120,4 +1149,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,objectMethods,emit,MAX_PLANS};
