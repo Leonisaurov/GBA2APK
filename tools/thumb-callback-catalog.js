@@ -388,6 +388,84 @@ function inspectStackPredicateLoop(rom,load){
     return {load:BASE+load,base:BASE+base,targets,address:0};
 }
 
+// Prove all exits of a short Thumb selector that returns local constants.
+// Unknown conditions fork; calls kill r0; unsupported instructions, loops
+// and unbalanced/unknown returns invalidate rather than widen the proof.
+function boundedSelectorReturns(rom,start){
+    const h=p=>rom.readUInt16LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    if(!ok(start,4)||(h(start)&0xff00)!==0xb500)return null;
+    const saved=h(start)&255,work=[[start+2,-1]],seen=new Set(),values=new Set();
+    if(saved&15)return null;
+    for(let i=0;i<work.length;i++){
+        const [p,v]=work[i],key=p+":"+v;
+        if(seen.has(key))continue;
+        if(seen.size>=96||!ok(p,2)||p<=start||p>start+160)return null;
+        seen.add(key);
+        const op=h(p),kind=op&0xf800;
+        const branch=(q,value=v)=>{
+            if(q<=p)return false;
+            work.push([q,value]);return true;
+        };
+        // POP callee-saved registers, then the ordinary Thumb-1 return
+        // address veneer, or the combined POP of the saved registers/PC.
+        const pop=saved?2:0;
+        if((op===0xbd00+saved)||(!saved||op===0xbc00+saved)&&ok(p+pop,4)&&
+            [[0xbc02,0x4708],[0xbc04,0x4710],[0xbc08,0x4718]].some(([a,b])=>h(p+pop)===a&&h(p+pop+2)===b)){
+            if(v<0||v>15)return null;
+            values.add(v);continue;
+        }
+        if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){
+            if(!branch(p+4+((op<<24)>>23)))return null;
+            branch(p+2);continue;
+        }
+        if(kind===0xe000){if(!branch(p+4+((op<<21)>>20)))return null;continue;}
+        if(kind===0xf000){
+            if(!ok(p,4)||(h(p+2)&0xf800)!==0xf800||
+                !ok(p+4+((op<<21)>>9)+2*(h(p+2)&2047),2))return null;
+            branch(p+4,-1);continue;
+        }
+        // Shifts and immediate loads are the only value-producing
+        // instructions admitted here. A load into r0 is unknown.
+        if(kind===0x2000){branch(p+2,(op>>>8&7)===0?op&255:v);continue;}
+        if(kind<=0x1000||kind===0x7800){branch(p+2,(op&7)===0?-1:v);continue;}
+        if(kind===0x4800){
+            if(!ok(((p+4)&~3)+4*(op&255),4))return null;
+            branch(p+2,(op>>>8&7)===0?-1:v);continue;
+        }
+        if(kind===0x2800||(op&0xffc0)===0x4280||kind===0x7000||op===0x46c0){
+            branch(p+2);continue;
+        }
+        return null;
+    }
+    if(values.size<2||!Array.from({length:values.size},(_,i)=>i).every(v=>values.has(v)))return null;
+    return values.size;
+}
+
+function inspectSelectorReturnDispatch(rom,load){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const p=load-14;
+    if(!ok(p-2,34)||(h(p)&0xf800)!==0x4800||h(load)!==0x6802)return null;
+    const r=h(p)>>>8&7,a=h(p+2)>>>3&7,b=h(load+4)>>>3&7;
+    if(new Set([r,a,b]).size!==3||Math.min(r,a,b)<4||
+        !eq(p+2,[0x1c00|a<<3])||!eq(load-6,[0x0600,0x0d80,0x1800|r<<6])||
+        !eq(load+2,[0x1c00|a<<3,0x1c01|b<<3])||!eq(bl(load+6),[0x4710])||
+        !eq(load+10,[0xbc00|(1<<r)|(1<<a)|(1<<b),0xbc01,0x4700]))return null;
+    const getter=bl(p+4),n=boundedSelectorReturns(rom,getter),pool=((p+4)&~3)+4*(h(p)&255);
+    if(n===null||!ok(pool,4)||overlaps(pool,4,p,30))return null;
+    const base=w(pool)-BASE,targets=[];
+    if((base&3)||!ok(base,4*n)||overlaps(base,4*n,p,30)||overlaps(base,4*n,pool,4))return null;
+    for(let i=0;i<n;i++){
+        const v=w(base+4*i),q=v-BASE-1;
+        if(!(v&1)||!ok(q,4)||overlaps(q,4,base,4*n)||overlaps(q,4,p,30)||overlaps(q,4,pool,4)||
+            (h(q)&0xff00)!==0xb500&&!eq(q,[0x4770]))return null;
+        targets.push(v);
+    }
+    return {load:BASE+load,base:BASE+base,targets,address:0,result:2};
+}
+
 function indexedTaskCatalog(rom,pairs,writers){
     const out=new Map();
     if(!pairs?.size||!writers?.size)return out;
@@ -1368,4 +1446,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};

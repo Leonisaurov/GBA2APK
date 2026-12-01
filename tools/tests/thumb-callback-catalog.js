@@ -792,3 +792,39 @@ for(const [f,alias,bank,code,veneer,n] of [[0x1a0,0x318,0x6a0,0x420,0x3d0,3],[0x
     assert.ok(inspect(badAlias).banks.has(base));assert.equal(inspect(badAlias).sites.has(BASE+q),false);
 }
 console.log("PASS sentinel predicate/action pairs including the fallback and all bounded aliases");
+for(const [literal,get,base,handlers,veneer,r,a,b,n] of [
+    [0x1d2,0x380,0x764,0x580,0x642,6,4,5,3],
+    [0x254,0x410,0x7e0,0x5c0,0x686,5,7,6,5]
+]){
+    const rom=Buffer.alloc(0xa00),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v,p);
+    const seq=(p,v)=>v.forEach((op,i)=>h(p+2*i,op));
+    const bl=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    const load=literal+14,pool=(literal+38)&~3;
+    seq(literal,[0x4800|r<<8|((pool-((literal+4)&~3))/4),0x1c00|a<<3]);w(pool,BASE+base);
+    bl(literal+4,get);seq(load-6,[0x0600,0x0d80,0x1800|r<<6,0x6802,0x1c00|a<<3,0x1c01|b<<3]);
+    bl(load+6,veneer);seq(load+10,[0xbc00|(1<<r)|(1<<a)|(1<<b),0xbc01,0x4700]);h(veneer,0x4710);
+    h(get,n===3?0xb500:0xb510);
+    let start=get+2;
+    if(n===5){bl(start,veneer+4);h(veneer+4,0x4770);start+=4;}
+    const end=start+(n-1)*8+2;
+    for(let i=0;i<n-1;i++){
+        const p=start+8*i;
+        seq(p,[0x2800|i,0xd101,0x2000|i,0xe000|((end-p-10)/2)]);
+    }
+    h(end-2,0x2000|(n-1));
+    seq(end,n===3?[0xbc02,0x4708]:[0xbd10]);
+    const expected=[];
+    for(let i=0;i<=n;i++){
+        const t=handlers+8*i;w(base+4*i,BASE+t+1);seq(t,[0xb500,0xbc02,0x4708]);
+        if(i<n)expected.push(BASE+t+1);
+    }
+    const inspect=x=>api.inspectSelectorReturnDispatch(x,load);
+    assert.deepEqual(inspect(rom),{load:BASE+load,base:BASE+base,targets:expected,address:0,result:2});
+    for(const edit of [x=>x.writeUInt16LE(0x2000|n,end-2),x=>x.writeUInt16LE(0xe7fe,start+6),
+        x=>x.writeUInt16LE(0x4800,end-2),x=>x.writeUInt16LE(0x4708,veneer),
+        x=>x.writeUInt16LE(0xb501,get),x=>x.writeUInt16LE(0xbc01,end),
+        x=>x.writeUInt32LE(BASE+load+1,base+4)]){
+        const bad=Buffer.from(rom);edit(bad);assert.equal(inspect(bad),null);
+    }
+}
+console.log("PASS literal selector ranges proved across all exits, callback register allocations and Thumb return encodings");
