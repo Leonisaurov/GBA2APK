@@ -98,26 +98,35 @@ for(const [id,entry,loader,wrap,desc] of [[0,0x240,0x370,0x510,0x640],[1,0x28a,0
     fs.writeFileSync(`${dir}/sprite-split-${id}.expect`,[id,ROM+wrap,ROM+loader+41,ROM+desc,ROM+src,size,tag].join(" ")+"\n");
 }
 console.log("PASS relocated split sprite loader and rejecting mutations");
-for(const [id,start,fn,wrap,desc] of [[0,0x240,0x360,0x540,0x680],[1,0x282,0x3a0,0x560,0x700]]){
+for(const [id,start,fn,wrap,desc] of [[0,0x240,0x360,0x540,0x680],[1,0x282,0x3a0,0x560,0x700],
+    [2,0x240,0x360,0x540,0x680],[3,0x282,0x3a0,0x560,0x700]]){
     const b=Buffer.alloc(0xc00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const ops=(p,v)=>v.forEach((x,i)=>h(p+2*i,x));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
     const slot=(start+32)&~3,pal=desc+32,tag=34+id,alloc=0x5a0,apply=0x5c0;
     w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59f7000);w(0x204,0xe12fff10);w(0x208,ROM+start+1);
     h(start,0x4800|((slot-((start+4)&~3))/4));w(slot,ROM+desc);bl(start+2,fn);h(start+6,0xe7fe);
-    ops(fn,[0xb530,0xb082,0x1c04,0x6820,0x6800,0x0a00,0,0,0x1c05,0x2d00,
-        0xd014,0x6820,0x1c29,0,0,0x9500,0x88a2,0x4906,0x9801,0x4008,0x4310,
-        0x9001,0x4668,0,0,0xe7fe]);
-    w(fn+60,0xffff0000);bl(fn+12,alloc);bl(fn+26,wrap);bl(fn+46,apply);
+    const obj=id>=2,size=obj?64:32;
+    if(obj){
+        ops(fn,[0xb530,0xb082,0x1c04,0x6820,0x6800,0x0a00,0,0,0x1c05,0x2d00,
+            0xd011,0x6820,0x1c29,0,0,0x9500,0x88e1,0x0409,0x88a0,0x4308,0x9001,0x4668,
+            0,0,0x1c28,0,0,0xe7fe]);
+        bl(fn+44,apply);bl(fn+50,apply);
+    }else{
+        ops(fn,[0xb530,0xb082,0x1c04,0x6820,0x6800,0x0a00,0,0,0x1c05,0x2d00,
+            0xd014,0x6820,0x1c29,0,0,0x9500,0x88a2,0x4906,0x9801,0x4008,0x4310,0x9001,0x4668,0,0,0xe7fe]);
+        w(fn+60,0xffff0000);bl(fn+46,apply);
+    }
+    bl(fn+12,alloc);bl(fn+26,wrap);
     h(alloc,0x4770);h(apply,0x4770);ops(wrap,[0xdf11,0x4770]);
-    w(desc,ROM+pal);h(desc+4,tag);w(pal,0x2010);
-    for(let i=0,q=pal+4;i<32;i++){if(!(i&7))b[q++]=0;b[q++]=(i*7+id)&127;}
-    const scan=x=>api.prepare(x).plans.filter(p=>p.palette);
+    w(desc,ROM+pal);h(desc+4,obj?size:tag);if(obj)h(desc+6,tag);w(pal,(size<<8)|16);
+    for(let i=0,q=pal+4;i<size;i++){if(!(i&7))b[q++]=0;b[q++]=(i*7+id)&127;}
+    const scan=x=>api.prepare(x).plans.filter(p=>obj?p.allocated:p.palette);
     assert.equal(scan(b)[0].rows.get(ROM+desc).tag,tag);
-    for(const [a,v] of [[desc+6,1],[pal,0x1010],[fn+62,0],[fn+8,0x7800],[pal+6,0x80]]){
+    for(const [a,v] of [[desc+(obj?4:6),1],[pal,0x1010],[obj?fn+50:fn+62,0],[fn+8,0x7800],...(obj?[]:[[pal+6,0x80]])]){
         const x=Buffer.from(b);x.writeUInt16LE(v,a);assert.equal(scan(x).length,0);
     }
     fs.writeFileSync(`${dir}/palette-compressed-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/palette-compressed-${id}.expect`,[id,ROM+wrap,ROM+fn+31,ROM+desc,ROM+pal,tag].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/palette-compressed-${id}.expect`,[id,ROM+wrap,ROM+fn+31,ROM+desc,ROM+pal,tag,size].join(" ")+"\n");
 }
 console.log("PASS two compressed RGB15 descriptors and rejecting mutations");

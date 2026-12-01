@@ -18,6 +18,14 @@ function prepare(rom){
         return good(place,4)?{place,value:w(place)}:null;
     };
     for(const p of find(rom,0xffff,0xb530,HEADER,rom.length-47)){
+        const allocation=[0xb530,0xb082,0x1c04,0x6820,0x6800,0x0a00,0xf000,0xf800,0x1c05,0x2d00];
+        if(shape(p,allocation)&&shape(p+20,[0xd011,0x6820,0x1c29,0xf000,0xf800,
+            0x9500,0x88e1,0x0409,0x88a0,0x4308,0x9001,0x4668,0xf000,0xf800,0x1c28,0xf000,0xf800])){
+            const swi=bl(p+26);
+            if(shape(swi,[0xdf11,0x4770])&&good(bl(p+12),2)&&good(bl(p+44),2)&&good(bl(p+50),2)){
+                loaders.set(p,{start:p,after:p+30,swi,scratch:0,rows:new Map(),allocated:true});continue;
+            }
+        }
         // Compressed palettes use an 8-byte descriptor too, but its
         // second word is a tag. Allocation takes the length from LZ77.
         if(shape(p,[0xb530,0xb082,0x1c04,0x6820,0x6800,0x0a00,0xf000,0xf800,0x1c05,0x2d00,
@@ -73,8 +81,9 @@ function prepare(rom){
         }
         if(!ref||count>32)continue;
         const base=ref.value-ROM,end=base+count*8;
+        const loaderBytes=loader.allocated?54:loader.palette?50:loader.split?48:46;
         if((base&3)||!good(base,count*8)||overlaps(base,count*8,p-(loader.split?14:6),loader.split?18:24)||
-            overlaps(base,count*8,ref.place,4)||overlaps(base,count*8,loader.start,loader.split?48:46))continue;
+            overlaps(base,count*8,ref.place,4)||overlaps(base,count*8,loader.start,loaderBytes))continue;
         const proposed=[];
         for(let at=base;at<end;at+=8){
             const data=w(at),bytes=loader.palette?32:h(at+4),tag=h(at+(loader.palette?4:6));
@@ -82,7 +91,7 @@ function prepare(rom){
                 tagArg!==null&&tag!==tagArg||loader.palette&&h(at+6)!==0||(data&3)||!good(data-ROM,6))break;
             const image=decodeLz77(rom,data);
             if(!image||image.size!==bytes||overlaps(base,count*8,data-ROM,image.end-(data-ROM))||
-                overlaps(loader.start,loader.palette?50:loader.split?48:46,data-ROM,image.end-(data-ROM))||
+                overlaps(loader.start,loaderBytes,data-ROM,image.end-(data-ROM))||
                 loader.palette&&image.data.some((v,i)=>(i&1)&&(v&128)))break;
             proposed.push({ptr:ROM+at,data,bytes,tag,image});
         }
@@ -99,10 +108,11 @@ function prepare(rom){
     for(const p of loaders.values())if(p.rows.size){
         const index=plans.push(p)-1,addr=ROM+p.swi;
         const fields=p.palette?[[p.start+6,0,0],[p.start+22,0,0],[p.start+32,2,6]]:
+            p.allocated?[[p.start+6,0,0],[p.start+22,0,0],[p.start+32,1,6],[p.start+36,0,4]]:
             p.split?[[p.start+32,0,0]]:[[p.start+(p.scratch?6:8),0,0],[p.after+2,1,6],[p.after+6,0,4]];
         for(const [q,r,off] of fields)
             reads.set(ROM+q,`R[${r}]=NativeCompressedSpriteSheets.field${index}(g,R[${p.split?3:4}],${off});`);
-        if(p.palette)reads.set(ROM+p.start+8,`R[0]=NativeCompressedSpriteSheets.header${index}(g,R[4],R[0]);`);
+        if(p.palette||p.allocated)reads.set(ROM+p.start+8,`R[0]=NativeCompressedSpriteSheets.header${index}(g,R[4],R[0]);`);
         if(!swis.has(addr))swis.set(addr,[]);
         swis.get(addr).push(index);
         if(plans.length>=16)break;
@@ -177,7 +187,7 @@ function emit(dir,prepared){
         lines.push("    };}");
     }
     for(const [i,p] of prepared.plans.entries()){
-        if(p.palette){
+        if(p.palette||p.allocated){
             lines.push(`    static int header${i}(Game g,int pointer,int source){switch(pointer){`);
             for(const r of p.rows.values())lines.push(`        case ${hex(r.ptr)}:if(source==${hex(r.data)})return ${(r.bytes<<8)|16};break;`);
             lines.push("        }return g.rw(source);","    }");

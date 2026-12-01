@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x3900),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x3c00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -176,6 +176,16 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.equal(reached(b),true);
     const wrongBackEdge=Buffer.from(b);wrongBackEdge.writeUInt16LE(0xd9f1,walk+28);
     assert.equal(reached(wrongBackEdge),false);
+    const high=0x3a00+0x50*id,highCb=0x3b40+0x14*id,store=high+28;
+    seq(high,[0x0600,0x0e00,0,0x4698,0x0104,0x1824,0x00a4,0x18e1,0x85cd,0x2200]);
+    lit(high+4,3,high+44,dest);
+    seq(store-8,[0x201c,0x4480,0x4444,0,0x6020]);lit(store-2,0,high+48,ROM+highCb+1);
+    seq(highCb,[0xb500,0x2740,0xbd00]);
+    assert.equal(api.registeredCallbacks(b).has(ROM+highCb+1),true);
+    for(const [at,value] of [[high+16,0x4688],[high+18,0x2400],[store-6,0x4481]]){
+        const damaged=Buffer.from(b);damaged.writeUInt16LE(value,at);
+        assert.equal(api.registeredCallbacks(damaged).has(ROM+highCb+1),false);
+    }
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
         ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text,shadow,ROM+oam].join(" ")+"\n");

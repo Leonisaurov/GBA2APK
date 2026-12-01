@@ -4,20 +4,20 @@ const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),ov=(a,n,b,m)=>a<b+m&&b<a+n;
 // The template must reach the constructor in r0. Walk back only within
 // ordinary Thumb code that cannot overwrite r0 or transfer control.
-function preservesArgument(op){
+function preservesArgument(op,reg=0){
     const fmt=op&0xf800,d=op&7,rd=(op>>>8)&7;
-    if(fmt<=0x1800)return d!==0;
+    if(fmt<=0x1800)return d!==reg;
     if(fmt===0x2800)return true;
     if(fmt===0x2000||fmt===0x3000||fmt===0x3800||fmt===0x4800||fmt===0xa000||fmt===0xa800)
-        return rd!==0;
-    if((op&0xfc00)===0x4000)return d!==0||[8,10,11].includes((op>>>6)&15);
+        return rd!==reg;
+    if((op&0xfc00)===0x4000)return d!==reg||[8,10,11].includes((op>>>6)&15);
     if((op&0xfc00)===0x4400){
         const k=(op>>>8)&3,dest=d|((op>>>4)&8);
-        return k===1||k<3&&dest!==0&&dest!==15;
+        return k===1||k<3&&dest!==reg&&dest!==15;
     }
-    if((op&0xf000)===0x5000)return ((op>>>9)&7)<3||d!==0;
-    if((op&0xe000)===0x6000||(op&0xf000)===0x8000)return !(op&0x800)||d!==0;
-    if((op&0xf000)===0x9000)return !(op&0x800)||rd!==0;
+    if((op&0xf000)===0x5000)return ((op>>>9)&7)<3||d!==reg;
+    if((op&0xe000)===0x6000||(op&0xf000)===0x8000)return !(op&0x800)||d!==reg;
+    if((op&0xf000)===0x9000)return !(op&0x800)||rd!==reg;
     return false;
 }
 function prepare(rom){
@@ -327,6 +327,22 @@ function registeredCallbacks(rom){
         arenas.add(arena);
     }
     if(!arenas.size)return targets;
+    for(const p of find(rom,0xffff,0x6020,HEADER+24,rom.length-8)){
+        if(!shape(p-8,[0x201c,0x4480,0x4444]))continue;
+        const callback=lit(p-2,0),f=(callback&~1)-ROM;
+        if(!(callback&1)||!ok(f,4)||(h(f)&0xff00)!==0xb500)continue;
+        for(let q=p-18;q>=Math.max(HEADER+4,p-112);q-=2){
+            if(!arenas.has(lit(q,3))||!shape(q-4,[0x0600,0x0e00])||
+                !shape(q+2,[0x4698,0x0104,0x1824,0x00a4]))continue;
+            let stable=true;
+            for(let s=q+10;s<p-8;s+=2)if(!preservesArgument(h(s),4)||!preservesArgument(h(s),8)){
+                stable=false;break;
+            }
+            if(stable)targets.add(callback);
+            break;
+        }
+        if(targets.size>256)return new Set();
+    }
     for(const p of find(rom,0xffff,0x6020,HEADER+28,rom.length-8)){
         if(!shape(p-28,[0x0600,0x0e00,0x0104,0x1824,0x00a4])||
             !arenas.has(lit(p-18,5))||!shape(p-16,[0x1967,0x1c38,0x2101])||
