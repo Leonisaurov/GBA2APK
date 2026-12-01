@@ -192,8 +192,9 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     bl(expander+0x44,expander);
     seq(expander+0x4c,[0x7022,0x3401,0x782a,0x3501,0x7022]);
     seq(expander+0xe0,[0x20ff,0x7020,0x1c20,0xbc30,0xbc02,0x4708]);
-    lit(caller,2,caller+28);lit(caller+2,5,caller+32);w(caller+28,ROM+dialog);w(caller+32,0x02007300);
-    seq(caller+4,[0x42aa,0xd004,0x1c28,0x1c11]);bl(caller+12,expander);
+    const bufReg=4+id;
+    lit(caller,2,caller+28);lit(caller+2,bufReg,caller+32);w(caller+28,ROM+dialog);w(caller+32,0x02007300);
+    seq(caller+4,[0x4282|bufReg<<3,0xd004,0x1c00|bufReg<<3,0x1c11]);bl(caller+12,expander);
     b.set([0xb4+id,0xfd,1,0xfe,0xca,0xff],dialog);
     assert.equal(api.prepare(b).exports.get(ROM+dialog)?.expr,0xb4+id);
     for(const [pos,value] of [[expander+6,0x782b],[caller+6,0xd001],[caller+10,0x1c01]]){

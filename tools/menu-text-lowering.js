@@ -157,9 +157,10 @@ function prepare(rom,fontPlans=[]){
     for(const p of find(rom,0xf800,0xf000,HEADER+12,rom.length-3)){
         if(!expanders.has(bl(p)))continue;
         let source=null,dest=null;
-        if((h(p-12)&0xff00)===0x4a00&&(h(p-10)&0xff00)===0x4d00&&
-            shape(p-8,[0x42aa])&&(h(p-6)&0xff00)===0xd000&&
-            h(p-6)%256>=3&&good(p-2+2*(h(p-6)&255),2)&&(h(p-6)&255)<128&&shape(p-4,[0x1c28,0x1c11])){
+        const dstIns=h(p-10),destReg=dstIns>>>8&7,skip=h(p-6)&255;
+        if((h(p-12)&0xff00)===0x4a00&&(dstIns&0xf800)===0x4800&&destReg>=4&&
+            shape(p-8,[0x4282|(destReg<<3)])&&(h(p-6)&0xff00)===0xd000&&
+            skip>=3&&skip<128&&good(p-2+2*skip,2)&&shape(p-4,[0x1c00|(destReg<<3),0x1c11])){
             source=lit(p-12);dest=lit(p-10);
         }else for(const [a,b] of [[p-4,p-2],[p-2,p-4]]){
             if((h(a)&0xff00)===0x4900&&(h(b)&0xff00)===0x4800){source=lit(a);dest=lit(b);break;}
