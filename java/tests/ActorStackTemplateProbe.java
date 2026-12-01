@@ -15,6 +15,15 @@ public final class ActorStackTemplateProbe {
         for(int i=0;i<v.length;i++)v[i]=Integer.parseInt(args[i]);
         Game g=new Game(new byte[0]);
         int template=v[0],oam=v[1],animation=v[2],image=v[3],affine=v[4],size=v[5];
+        if(NativeSpriteLayout.actorOamField(g,oam,1,1)!=((v[6]>>>8)&255)||
+            NativeSpriteLayout.actorOamField(g,oam,2,2)!=(v[6]>>>16)||
+            NativeSpriteLayout.actorOamField(g,oam,4,4)!=v[7])throw new AssertionError("typed OAM fields");
+        try{
+            NativeSpriteLayout.actorOamField(g,oam,8,1);
+            throw new AssertionError("OAM read escaped bounds");
+        }catch(IllegalStateException e){
+            if(!e.getMessage().contains("cartucho no traducida"))throw e;
+        }
         g.R[13]=template-96;
         g.ww(template+4,oam);g.ww(template+8,animation);g.ww(template+12,image);g.ww(template+16,affine);
         if(NativeSpriteLayout.actorOam(g,template,oam,false)!=v[6])throw new AssertionError("ROM actor template");

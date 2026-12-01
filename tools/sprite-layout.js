@@ -432,7 +432,8 @@ function prepareActors(rom){
         for(let i=0;i<work.length;i++){
             const at=work[i],mask=flow.get(at),op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
             if(form===0xf000&&ok(bl(at),2)){
-                put(at+4,getters.has(bl(at))?(mask&~15)|1:mask&~15);continue;
+                const kept=mask&~(15|(15<<13));
+                put(at+4,getters.has(bl(at))?kept|1:kept);continue;
             }
             if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){
                 put(at+2,mask);
@@ -446,16 +447,22 @@ function prepareActors(rom){
             const dst=highMove?rd|(op>>>4&8):rd,from=highMove?op>>>3&15:src;
             const copy=(op&0xffc0)===0x1c00||(op&0xffc0)===0||highMove;
             let next=mask;
-            for(let r=0;r<13;r++)if((mask&1<<r)&&!preservesArgument(op,r))next&=~(1<<r);
-            if(copy&&(mask&1<<from)&&dst<13)next|=1<<dst;
+            for(let r=0;r<13;r++)if((mask&(1<<r|1<<(r+13)))&&!preservesArgument(op,r))next&=~(1<<r|1<<(r+13));
+            if(copy&&from<13&&dst<13){
+                if(mask&1<<from)next|=1<<dst;
+                if(mask&1<<(from+13))next|=1<<(dst+13);
+            }
+            if(form===0x6800&&(op>>>6&31)===4&&(mask&1<<src))next|=1<<(rd+13);
             put(at+2,next);
         }
         for(const [at,mask] of flow){
             const op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
-            if((mask&1<<src)&&[0x6800,0x7800,0x8800].includes(form)){
+            if([0x6800,0x7800,0x8800].includes(form)){
                 const width=form===0x6800?4:form===0x8800?2:1,field=width*(op>>>6&31);
-                if((width<4?field+width<=14:field>=16&&field<=32)&&!sites.has(ROM+at))
+                if((mask&1<<src)&&(width<4?field+width<=14:field>=16&&field<=32)&&!sites.has(ROM+at))
                     sites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorField(g,R[${src}],${field},${width});`);
+                if((mask&1<<(src+13))&&field+width<=8&&!sites.has(ROM+at))
+                    sites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorOamField(g,R[${src}],${field},${width});`);
             }
         }
     }
@@ -716,6 +723,15 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
             lines.push("            }");
         }
         lines.push("        }return g.rw(p+(hi?4:0));","    }");
+        const oams=new Map();
+        for(const r of actors.records.values())oams.set(r.refs[0],r.oam);
+        lines.push("    static int actorOamField(Game g,int p,int f,int n){int v;",
+            "        if(f<0||f>8-n||(n!=1&&n!=2&&n!=4)||(f&(n-1))!=0)return actorRead(g,p,f,n);",
+            "        switch(p){");
+        for(const [p,[lo,hi]] of oams)
+            lines.push(`        case ${hex(p)}:v=f<4?${hex(lo)}:${hex(hi)};break;`);
+        lines.push("        default:return actorRead(g,p,f,n);}",
+            "        return n==4?v:(v>>>(8*(f&3)))&(n==1?255:65535);","    }");
         lines.push("    static int actorLookup(Game g,int p){");
         for(const [base,ids] of actors.tables)lines.push(`        if(p>=${hex(base)}&&p<${hex(base+4*ids.length)}&&(p&3)==0)return A${base}[(p-${hex(base)})/4];`);
         lines.push("        return g.rw(p);","    }","    static int actorField(Game g,int p,int field){return actorField(g,p,field,field<14?2:4);}",
