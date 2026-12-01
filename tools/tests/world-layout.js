@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),{prepare,emit}=require("../world-layout"),R=0x08000000;
 const out=process.argv[2];
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
-    const b=Buffer.alloc(0x3e00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x4300),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
     const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
         pool=(selector+24)&~3,rpool=(reader+68)&~3;
@@ -197,6 +197,13 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         seq(raster+start,[0x8820|mode<<6|rd,0x8000|(rd?1:24),0x8860|mode<<6|rd,
             rd?0x8041:0x8058,rd?0x1c02:0x1c19,rd?0x3240:0x3140,
             0x88a0|mode<<6|rd,rd?0x8011:0x8008,rd?0x3042:0x3342,0x88e0|mode<<6|rd,rd?0x8001:0x8018]);
+    const aw=0x3e20+(arity.length-2)*0x44,ap=(aw+50)&~3,th=0x4000+(arity.length-2)*0x16,animRoot=0x4100;
+    const timer=0x03004100+(arity.length-2)*0x24;
+    seq(aw,[0xb500,0,0x2100,0x8001,0,0x8001,0,0x2000,0x6008,0,0x6800,secondary?0x6940:0x6900,
+        0x2800,0xd004,0x6900,0x2800,0xd001,0,0,0xbc01,0x4700]);
+    lit(aw+2,0,ap,timer);lit(aw+8,0,ap+4,timer+2);lit(aw+12,1,ap+8,timer+8);lit(aw+18,0,ap+12,0x02002300);
+    call(aw+34,th);h(th,0x4700);seq(animRoot,[0xb500,0x2000,0xbc01,0x4700]);
+    w((secondary?second:primary)+16,R+animRoot+1);
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -277,7 +284,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const bad=Buffer.from(b);m(bad);assert.equal(prepare(bad).plans[0].triggers.size,0);
     }
     assert.equal(a.plans[0].sets.size,2);
-    assert.deepEqual(a.plans[0].sets.get(R+second),{attr:R+secondaryAttr,tiles:R+secondTiles,graphics:R+0x1f00,colors:R+0x1f20,compressed:1,kind:1,values:[0x21e040,0x21e041]});
+    assert.deepEqual(a.plans[0].sets.get(R+second),{attr:R+secondaryAttr,tiles:R+secondTiles,animate:secondary?R+animRoot+1:0,graphics:R+0x1f00,colors:R+0x1f20,compressed:1,kind:1,values:[0x21e040,0x21e041]});
     assert.deepEqual(a.tileSources,[{heap:cheap,source:R+0x1f00}]);
     assert.deepEqual(a.paletteSources,[{helper:R+pupload,source:R+0x1f20+(secondary?224:2),bytes:secondary?192:222}]);
     assert.match(a.sites.get(R+pload+88),/tilesetPalette.*true/);
@@ -294,6 +301,11 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).plans[0].metatileCells.size,0);
     }
     assert.match(a.sites.get(R+cload+44),/tilesetGraphics.*true/);
+    assert.match(a.sites.get(R+aw+28),/tilesetAnimation/);
+    assert.deepEqual(a.targetsBySite.get(R+aw+28),new Set([R+animRoot+1]));
+    for(const edit of [x=>x.writeUInt16LE(0x4708,th),x=>x.writeUInt32LE(timer+6,ap+4),x=>x.writeUInt16LE(0x6940,aw+28)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).targetsBySite.size,0);
+    }
     for(const edit of [x=>x.writeUInt16LE(0xdf12,cswi),x=>x.writeUInt16LE(0x68d9,cload+44),
         x=>x.writeUInt32LE(0x02002304,caller+16),x=>x.writeUInt16LE(0x7008,cheap+8)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).tileSources.length,0);
@@ -307,7 +319,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const d=`${out}/world-${arity.length}`;fs.mkdirSync(d);
         emit(d,a.plans);
         fs.writeFileSync(`${d}/expected.txt`,[R+table,R+rows,R+headers,n,arity[0],R+vector,R+layout,R+matrix,
-            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity].join(" ")+"\n");
+            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity,(secondary?R+second:R+primary),R+animRoot+1].join(" ")+"\n");
     }
     assert.match(a.sites.get(R+afterGet+6),/fieldByte.*R\[2\]\+23/);
     assert.match(a.sites.get(R+afterGet+8),/fieldHalf.*R\[2\]\+18/);
