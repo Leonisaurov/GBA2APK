@@ -1,0 +1,85 @@
+"use strict";
+
+const ROM=0x08000000, SIZE=201;
+// Canonical libstdc++ decimal-pair table, including its trailing NUL.
+// https://github.com/gcc-mirror/gcc/blob/master/libstdc%2B%2B-v3/include/bits/charconv.h
+const formatDigits=Array.from({length:100},(_,n)=>String.fromCharCode(48+Math.floor(n/10),48+n%10)).join("");
+const hex=x=>"0x"+(x>>>0).toString(16);
+// One interworking memcpy ABI: aligned 32-byte, aligned word and trailing
+// byte paths remain in the guest. All its rejected alignment alternatives
+// remain original too. Relocations are relative to the verified installed bank.
+const ARM_COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
+function decimalPairCopy(rom,banks){
+    const plans=[],sites=new Map(),result={plans,sites},n=rom.length;
+    if(!banks?.length)return result;
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p);
+    const fit=(p,len)=>p>=0xc0&&p<=n-len,overlaps=(a,x,b,y)=>a<b+y&&b<a+x;
+    const variants=new Map();
+    for(const bank of banks){
+        if(!bank.instructions?.length)continue;
+        const start=bank.source-ROM,isArm=new Set(bank.instructions.filter(x=>!x.thumb&&x.width===4).map(x=>x.offset));
+        if(!fit(start,bank.bytes)||(start&3)||(bank.dest&3))continue;
+        for(const rel of isArm){
+            if(rel<0||rel+ARM_COPY.length*4>bank.bytes||w(start+rel)!==ARM_COPY[0]||
+                !ARM_COPY.every((x,j)=>isArm.has(rel+4*j)&&w(start+rel+4*j)===x))continue;
+            const entry=bank.dest+rel,outer=entry+220;
+            if(variants.has(outer))continue;
+            variants.set(outer,{entry,outer,link:outer+8,body:start+rel,calls:[]});
+            if(variants.size===8)break;
+        }
+        if(variants.size===8)break;
+    }
+    if(!variants.size)return result;
+    const call=p=>{
+        if(!fit(p,4))return -1;
+        const hi=h(p),lo=h(p+2);
+        if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800)return -1;
+        return p+4+(((((hi&2047)<<11)|(lo&2047))<<10)>>9);
+    };
+    const atStack=(p,width)=>`(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=${hex(0x02040000-p-width)})||(R[13]>=0x03000000&&R[13]<=${hex(0x03008000-p-width)}))`;
+    const byte=i=>`((int)"${formatDigits}".charAt(${i}))`;
+    const word=i=>`(${byte(i)}|(${byte(i+"+1")}<<8)|(${byte(i+"+2")}<<16)|(${byte(i+"+3")}<<24))`;
+    const candidates=rom.matchHalfwords?rom.matchHalfwords(0xffff,0xae01,0xc0,n-1):
+        (function*(){for(let p=0xc0;p+2<=n;p+=2)if(h(p)===0xae01)yield p;})();
+    for(const p of candidates){
+        if(!fit(p,16)||h(p+2)!==0x22c9||h(p+4)!==0x0030||h(p+6)>>>8!==0x49||
+            h(p+12)!==0x2c63||(h(p+14)&0xff80)!==0xd900||!fit(p+18+2*(h(p+14)&127),2))continue;
+        const v=call(p+8);
+        if(!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004)continue;
+        const variant=variants.get(w(v+8));
+        if(!variant||variant.calls.length===8)continue;
+        const ref=((p+10)&~3)+4*(h(p+6)&255);
+        if(ref<p+16||!fit(ref,4))continue;
+        const src=w(ref),t=src-ROM;
+        if(!fit(t,SIZE)||(t&3)||b(t+SIZE-1)!==0||overlaps(t,SIZE,p,16)||overlaps(t,SIZE,v,12)||
+            overlaps(t,SIZE,ref,4)||overlaps(t,SIZE,variant.body,ARM_COPY.length*4))continue;
+        let exact=true;
+        for(let k=0;k<formatDigits.length;k++)if(b(t+k)!==formatDigits.charCodeAt(k)){exact=false;break;}
+        if(!exact)continue;
+        variant.calls.push({link:(ROM+p+12)|1,src});
+    }
+    for(const {entry,outer,link,calls} of variants.values()){
+        if(!calls.length)continue;
+        for(const lane of [
+            {rel:72,pred:10,bytes:32,base:40,frame:28,position:d=>`${d}>=0&&${d}<=160&&(${d}&31)==0&&R[2]==169-${d}`},
+            {rel:108,pred:10,bytes:4,base:12,frame:0,position:d=>`(${d}==192||${d}==196)&&R[2]==197-${d}`},
+            {rel:136,pred:4,bytes:1,base:12,frame:0,position:d=>`${d}==200&&R[2]==0x80000000`},
+        ]){
+            const common=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${n}&&g.cond(${lane.pred})&&R[14]==${hex(link)}&&${atStack(lane.base,SIZE)}&&g.rw(R[13]+${lane.frame})==R[13]+${lane.base}`;
+            const cases=calls.map(c=>{
+                const idx=`(R[1]-${hex(c.src)})`;
+                const guard=`g.rw(R[13]+${lane.frame+4})==${hex(c.link)}&&R[0]==R[13]+${lane.base}+${idx}&&${lane.position(idx)}`;
+                let assignment=lane.bytes===1?"R[3]=0;":
+                    Array.from({length:lane.bytes/4},(_,j)=>`R[${j+3}]=${word("(_digits+"+(j*4)+")")};`).join("")+`R[1]+=${lane.bytes};`;
+                if(lane.bytes>1)assignment=`int _digits=${idx};${assignment}`;
+                return {guard,assignment};
+            });
+            sites.set(entry+lane.rel,{guard:`${common}&&(${cases.map(x=>`(${x.guard})`).join("||")})`,
+                assignment:cases.length===1?cases[0].assignment:cases.map(x=>`if(${x.guard}){${x.assignment}}`).join("else ")});
+        }
+        plans.push({wrapper:outer,entry,callers:calls.length,bytes:SIZE,reads:[72,108,136].map(r=>entry+r)});
+    }
+    return result;
+}
+
+module.exports={decimalPairCopy};

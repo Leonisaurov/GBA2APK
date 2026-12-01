@@ -165,6 +165,10 @@ marcador y los recuentos en sus lectores exactos. Las listas conservan
 las copias por pares, la última entrada impar y la ruta escalar, además
 de la reserva de memoria original. Se comparan memoria, punteros y flags
 con el arnés respaldado por ROM, sin traducir aún el audio Maxmod.
+La copia de la tabla canónica de pares decimales se deriva de los
+dígitos, no de una ventana de ROM. Se verifica el llamador, la pila y
+el bloque ARM trasladado. El código conserva la copia por ráfaga,
+palabras y el cero final, sin autorizar otras copias del cartucho.
 
 Las lecturas de escalares ARM también conservan una dirección probada
 cuando se guarda y recupera de la pila. Se prueban desplazamientos

@@ -79,6 +79,7 @@
         "gbfs-member-lookup",
         "gbfs-effect-catalog",
         "gbfs-catalog-lists",
+        "decimal-pair-copy",
         "word-loop-executable-ram",
         "ram-mixer-tables",
         "ram-mixer-pcm",
@@ -425,6 +426,9 @@
     "thumb-enum-tables": {
       "node": "tools/tests/thumb-enum-tables.js",
       "quick": true
+    },
+    "decimal-pair-copy": {
+      "bash": "java/check-decimal-pair-copy.sh"
     },
     "gbfs-catalog-lists": {
       "bash": "java/check-gbfs-catalog-lists.sh"
