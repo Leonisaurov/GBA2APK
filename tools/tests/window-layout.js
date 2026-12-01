@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../window-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x410,0x860,0x800]]){
-    const b=Buffer.alloc(0x2300),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x2800),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -153,9 +153,34 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
         x=>x.writeUInt16LE(0x2200,wrClient+4),x=>x.writeUInt32LE(0x04000000,wrSlot)]){
         const bad=Buffer.from(b);m(bad);assert.equal(forwarded(bad),undefined);
     }
+    const lazy=0x2390+id*0x20,reset=lazy-12,lazyPainter=0x2500+id*0x40,lazyTemplate=0x2470+id*0x20,
+        cachedReg=4+id,cachedByte=id?0x03004321:0x02003657,
+        getByte=0x7800|(cachedReg<<3),putByte=0x7000|(cachedReg<<3);
+    lit(reset,1,reset+8,cachedByte);seq(reset+2,[0x20ff,0x7008,0x4770]);
+    h(lazy,0xb500|(1<<cachedReg));lit(lazy+2,cachedReg,lazy+32,cachedByte);
+    seq(lazy+4,[getByte,0x28ff,0xd106]);lit(lazy+10,0,lazy+36,ROM+lazyTemplate);
+    bl(lazy+12,adder);seq(lazy+16,[putByte,getByte]);bl(lazy+20,lazyPainter);
+    seq(lazy+24,[getByte,0xbc00|(1<<cachedReg),0xbc02,0x4708]);
+    seq(lazyPainter,[0xb510,0xb087,0x0600,0x0e00,0,0x0041,0x1809,0x0089,0xa804,0x1889,0xc91c,0xc01c]);
+    lit(lazyPainter+8,2,lazyPainter+32,dest);
+    w(lazyTemplate,0x0e1a0201);w(lazyTemplate+4,0x00930b06);
+    w(lazyTemplate+8,0x07010300);w(lazyTemplate+12,0x00ab0f05);
+    const lazyRows=rom=>api.prepare(rom).plans[0].rows;
+    assert.deepEqual(lazyRows(b).get(ROM+lazyTemplate),[
+        {src:ROM+lazyTemplate,kind:1,x:2,y:26,width:14,height:6,palette:11,tile:147}]);
+    assert.equal(lazyRows(b).has(ROM+lazyTemplate+8),false);
+    for(const mutation of [
+        x=>x.writeUInt16LE(0x20fe,reset+2),x=>x.writeUInt16LE(0x7048,reset+4),
+        x=>x.writeUInt32LE(cachedByte+1,reset+8),x=>x.writeUInt32LE(0x05000000,lazy+32),
+        x=>x.writeUInt16LE(0x28fe,lazy+6),x=>x.writeUInt16LE(0xd105,lazy+8),
+        x=>x.writeUInt16LE(putByte|1,lazy+16),x=>x.writeUInt16LE(getByte^8,lazy+18),
+        x=>x.writeUInt16LE(getByte^1,lazy+24),x=>x.writeUInt16LE(0xc80f,lazyPainter+20),
+        x=>x.writeUInt32LE(dest+12,lazyPainter+32),x=>x.writeUInt8(7,lazyTemplate+4),
+        x=>x.writeUInt32LE(ROM+lazyTemplate+1,lazy+36)
+    ]){const bad=Buffer.from(b);mutation(bad);assert.equal(lazyRows(bad).has(ROM+lazyTemplate),false);}
     fs.writeFileSync(`${dir}/window-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/window-layout-${id}.expect`,[dest,ROM+src,fields.length,
         ...fields.flatMap((_,i)=>[b.readInt32LE(src+8*i),b.readInt32LE(src+8*i+4)]),ROM+book,ROM+geometry,
         b.readUInt32LE(geometry),b.readUInt32LE(geometry+4),expected[0][0],expected[0][1],ROM+callback+1,0x9e+id].join(" ")+"\n");
 }
-console.log("PASS bounded creation, indexed groups and clearing with the shared blank record");
+console.log("PASS bounded creation, indexed groups, clearing and 2 lazy cache relocations with 26 rejecting mutations");

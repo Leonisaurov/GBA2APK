@@ -183,10 +183,28 @@ function prepare(rom){
                 shape(renderer,[0xb510,0xb087,0x0600,0x0e00,0x4a00,0x0041,0x1809,0x0089,0xa804,0x1889,0xc91c,0xc01c])&&
                 lit(renderer+8)?.value===e.dest;
         }
-        if(!direct&&!recorded)continue;
+        // A lazy byte cache has its own sentinel setter. Match that
+        // setter, the exact cache read/branch/write/reload/return, and
+        // the RAM arena consumed by the called renderer before admitting
+        // just the single template forwarded into the proved adder.
+        let cached=false;
+        const cache=p-12,reset=cache-12;
+        if(!direct&&!recorded&&room(reset,44)&&(h(cache+2)&0xf800)===0x4800){
+            const holder=h(cache+2)>>>8&7,rb=0x7800|(holder<<3),wb=0x7000|(holder<<3);
+            const owner=lit(cache+2),invalid=lit(reset),renderer=call(p+8);
+            const inRam=owner&&(owner.value>=EWRAM&&owner.value<END||owner.value>=0x03000000&&owner.value<0x03008000);
+            if(holder>=4&&inRam&&!(owner.value>=e.dest&&owner.value<e.dest+384)&&
+                shape(cache,[0xb500|(1<<holder),0x4800|(holder<<8),rb,0x28ff,0xd106,0x4800,0xf000,0xf800,
+                    wb,rb,0xf000,0xf800,rb,0xbc00|(1<<holder),0xbc02,0x4708])&&
+                shape(reset,[0x4900,0x20ff,0x7008,0x4770])&&invalid?.value===owner.value&&
+                shape(renderer,[0xb510,0xb087,0x0600,0x0e00,0x4a00,0x0041,0x1809,0x0089,0xa804,0x1889,0xc91c,0xc01c])&&
+                lit(renderer+8)?.value===e.dest)cached=true;
+        }
+        if(!direct&&!recorded&&!cached)continue;
         const source=lit(q),at=source?.value-ROM;
         if(!source||!room(at,8)||(at&3)||overlaps(at,8,source.slot,4)||overlaps(at,8,q,p+4-q)||
-            overlaps(at,8,dest,0x150)||e.rows.has(source.value)||total>=2048)continue;
+            overlaps(at,8,dest,0x150)||cached&&(overlaps(at,8,reset,44)||
+                overlaps(at,8,lit(cache+2).slot,4)||overlaps(at,8,lit(reset).slot,4))||e.rows.has(source.value)||total>=2048)continue;
         const [kind,x,y,width,height,palette]=Array.from({length:6},(_,i)=>b(at+i)),tile=h(at+6);
         if(kind>3||!width||!height||x+width>32||y+height>32||palette>15||tile+width*height>1024)continue;
         e.rows.set(source.value,[{src:source.value,kind,x,y,width,height,palette,tile}]);

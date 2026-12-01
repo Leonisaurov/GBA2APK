@@ -41,6 +41,9 @@ Las tablas de opciones del menú mantienen separados el texto y la
 función que se llama. La lista real de opciones acota sus filas, y
 se verifican por separado el consumidor de texto y el de funciones.
 Las lecturas que no correspondan al campo y fila demostrados no se traducen.
+Las ventanas creadas bajo demanda admiten una plantilla aislada cuando
+la inicialización, el ID guardado en RAM y el renderizador coinciden.
+No se exponen las plantillas contiguas.
 
 Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.
