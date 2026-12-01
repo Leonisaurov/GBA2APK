@@ -200,11 +200,31 @@ function prepare(rom){
                 shape(renderer,[0xb510,0xb087,0x0600,0x0e00,0x4a00,0x0041,0x1809,0x0089,0xa804,0x1889,0xc91c,0xc01c])&&
                 lit(renderer+8)?.value===e.dest)cached=true;
         }
-        if(!direct&&!recorded&&!cached)continue;
+
+        let published=false;
+        // A direct byte-ID publisher can also own the record when two
+        // independent painter calls both reload that very byte, and
+        // the second one reaches the renderer of this exact arena.
+        if(!relay&&!direct&&!recorded&&!cached&&room(p-14,44)&&shape(p-14,[0xb5f0,0x464f,0x4646,0xb4c0,0xb083,0x4d00])&&
+            shape(p+4,[0x7028,0x7828,0x4c00,0x1c21])&&(h(p+12)&0xff00)===0x2200&&
+            shape(p+14,[0xf000,0xf800,0x7828,0x2100,0x1c22])&&(h(p+24)&0xff00)===0x2300&&
+            shape(p+26,[0xf000,0xf800])){
+            const owner=lit(p-4)?.value,first=call(p+14),second=call(p+26),paint=room(second,42)?call(second+38):-1;
+            if((owner>=EWRAM&&owner<END||owner>=0x03000000&&owner<0x03008000)&&
+                !(owner>=e.dest&&owner<e.dest+384)&&
+                shape(first,[0xb530,0x1c0c,0x1c15,0x0600,0x0e00,0x0424,0x0c24,0x062d,0x0e2d,0x2100,0xf000,0xf800])&&
+                shape(call(first+20),[0xb500,0x0600,0x0e02,0x0609,0x0e08,0x2807,0xd866,0x0080])&&
+                shape(second,[0xb530,0x1c0c,0x0600,0x0e05,0x0624,0x0e24,0x4800,0x8002,0x4800,0x7003,
+                    0x4900,0x1c28,0xf000,0xf800,0x1c28,0x2111,0xf000,0xf800,0x1c28,0xf000,0xf800])&&
+                shape(paint,[0xb510,0xb087,0x0600,0x0e00,0x4a00,0x0041,0x1809,0x0089,0xa804,0x1889,0xc91c,0xc01c])&&
+                lit(paint+8)?.value===e.dest)published=true;
+        }
+        if(!direct&&!recorded&&!cached&&!published)continue;
         const source=lit(q),at=source?.value-ROM;
         if(!source||!room(at,8)||(at&3)||overlaps(at,8,source.slot,4)||overlaps(at,8,q,p+4-q)||
             overlaps(at,8,dest,0x150)||cached&&(overlaps(at,8,reset,44)||
-                overlaps(at,8,lit(cache+2).slot,4)||overlaps(at,8,lit(reset).slot,4))||e.rows.has(source.value)||total>=2048)continue;
+                overlaps(at,8,lit(cache+2).slot,4)||overlaps(at,8,lit(reset).slot,4))||
+            published&&(overlaps(at,8,p-14,44)||overlaps(at,8,lit(p-4).slot,4))||e.rows.has(source.value)||total>=2048)continue;
         const [kind,x,y,width,height,palette]=Array.from({length:6},(_,i)=>b(at+i)),tile=h(at+6);
         if(kind>3||!width||!height||x+width>32||y+height>32||palette>15||tile+width*height>1024)continue;
         e.rows.set(source.value,[{src:source.value,kind,x,y,width,height,palette,tile}]);

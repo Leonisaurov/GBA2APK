@@ -57,12 +57,50 @@ function fixture(shift){
     words(desc+6,0x7020,0x7820);words(windowFn,0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb081);
     const texts=[],actions=[];
     for(let i=0;i<9;i++){
-        const label=base+128+8*i,action=c+48+16*i;
+        const label=base+128+8*i,action=c+48+32*i;
         rom.set(i===3?[0xfd,1,0xff]:[0xa1,i+0x20,0xff],label);
         word(base+8*i,B+label);word(base+8*i+4,B+action+1);
         words(action,0xb500);texts.push(B+label);actions.push(B+action+1);
     }
     const d1=publish-554,d2=publish-36,descTable=base+80,neighbor=c+1848;
+    const handoff=actions[4]-B-1,createHand=c+400,updateHand=c+480;
+    literal(handoff,1,handoff+12,slot);literal(handoff+2,0,handoff+16,B+createHand+1);
+    words(handoff+4,0x6008,0x2000,0x4770);
+    words(createHand,0xb500);bl(createHand+2,veneer);words(createHand+6,0x200a);
+    bl(createHand+8,veneer);bl(createHand+12,veneer);
+    literal(createHand+16,1,createHand+28,slot);literal(createHand+18,0,createHand+32,B+updateHand+1);
+    words(createHand+20,0x6008,0x2000,0xbc02,0x4708);
+    words(updateHand,0xb500);bl(updateHand+2,veneer);
+    words(updateHand+6,0x0600,0x0e00,0x2801,0xd016,0x2801,0xdd20,0x2802,0xd002,0x2803,0xd010,0xe01b);
+    literal(updateHand+44,1,updateHand+52,slot);words(updateHand+48,0x6008,0xe00f);
+    const initDialog=0x1000+shift,tick=0x1100+shift,first=0x1180+shift,second=first+56,third=second+32,
+        yes=0x1280+shift,no=0x12a0+shift,dialogWriter=0x1440+shift,
+        dialogSlot=0x03003000+shift,busy=dialogSlot+5,prompt=base+0x500;
+    bl(createHand+12,initDialog);bl(updateHand+2,tick);
+    words(initDialog,0xb500);bl(initDialog+2,veneer);
+    literal(initDialog+6,1,initDialog+32,dialogSlot);literal(initDialog+8,0,initDialog+36,B+first+1);words(initDialog+10,0x6008);
+    literal(initDialog+12,1,initDialog+40,busy);words(initDialog+14,0x2000,0x7008,0xbc01,0x4700);
+    words(tick,0xb500);bl(tick+2,veneer);
+    words(tick+6,0x0400,0x0c00,0x2801,0xd00e);literal(tick+14,1,tick+40,busy);
+    words(tick+16,0x2000,0x7008);literal(tick+20,0,tick+44,dialogSlot);
+    words(tick+22,0x6800);bl(tick+24,veneer);words(tick+28,0x0600,0x0e00,0xe005);
+    words(first,0xb500);words(first+6,0x0600,0x0e00,0x2100);words(first+20,0x2000);
+    for(const n of [2,12,16,22,26])bl(first+n,veneer);
+    literal(first+30,0,first+44,B+prompt);literal(first+32,1,first+48,B+second+1);
+    bl(first+34,dialogWriter);words(first+38,0x2000,0xbc02,0x4708);
+    rom.set([0xa1,0xa2,0xff],prompt);
+    words(dialogWriter,0xb510,0x1c02,0x1c0c);literal(dialogWriter+6,0,dialogWriter+44,0x02002100);words(dialogWriter+8,0x1c11);bl(dialogWriter+10,expand);
+    words(dialogWriter+14,0x2000,0x2101);words(dialogWriter+22,0x2001);
+    literal(dialogWriter+28,1,dialogWriter+48,busy);words(dialogWriter+30,0x2001,0x7008);
+    literal(dialogWriter+34,0,dialogWriter+52,dialogSlot);words(dialogWriter+36,0x6004,0xbc10,0xbc01,0x4700);
+    words(second,0xb500);bl(second+2,veneer);literal(second+6,1,second+20,dialogSlot);
+    literal(second+8,0,second+24,B+third+1);words(second+10,0x6008,0x2000,0xbc02,0x4708);
+    words(third,0xb500);bl(third+2,veneer);
+    words(third+6,0x0600,0x1601,0x2900,0xd009,0x2900,0xdc04,0x2001,0x4240,0x4281,0xd022,0xe027,
+        0x2901,0xd01f,0xe024);
+    for(const [at,entry] of [[third+54,yes],[third+80,no]]){
+        literal(at,1,(at+16)&~3,dialogSlot);literal(at+2,0,((at+16)&~3)+4,B+entry+1);words(at+4,0x6008);words(entry,0xb500);
+    }
     const runner=recv-72,writer=recv-24,up=d2-78,handler=up-74;
     words(runner,0xb530,0x0600,0x0e05,0x00a8,0x1940,0x00c0);
     literal(runner+12,1,runner+32,0x03004100+shift);
@@ -109,16 +147,17 @@ function fixture(shift){
         word(descTable+4*i,B+label);descriptions.push(B+label);
     }
     return {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,
-        descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler};
+        descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler,handoff,createHand,updateHand,initDialog,tick,first,second,third,yes,no,dialogWriter,prompt};
 }
-let rejectedCount=0,companionRejected=0,paletteRejected=0,handlerRejected=0,upRejected=0;
+let rejectedCount=0,companionRejected=0,paletteRejected=0,handlerRejected=0,upRejected=0,followupRejected=0,dialogRejected=0;
 for(const offset of [0,0x134]){
-    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler}=fixture(offset);
+    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler,handoff,createHand,updateHand,initDialog,tick,first,second,third,yes,no,dialogWriter,prompt}=fixture(offset);
     const run=r=>prepare(r,new Set([expand]),decode);
     const {sites,roots,targets,colors,colorSites}=run(rom);
     assert.deepEqual([...sites.keys()],[p,alt,c,publish+20,d1,d2,up].map(x=>B+x));
-    assert.deepEqual([...roots],[...texts,...new Set(descriptions)]);
-    assert.deepEqual([...targets],[[B+c,actions],[B+publish+20,actions],[B+d1,[B+handler+1]]]);
+    assert.deepEqual([...roots],[B+prompt,...texts,...new Set(descriptions)]);
+    const followups=[createHand,updateHand,first,second,third,yes,no].map(t=>B+t+1);
+    assert.deepEqual([...targets],[[B+c,[...actions,...followups]],[B+publish+20,[...actions,...followups]],[B+d1,[B+handler+1]]]);
     assert.deepEqual([...colors],[[B+style,rgb]]);
     assert.deepEqual([...colorSites],[[B+paint+0x4c,"R[0]=NativeMenuText.color(g,R[6],1);"],
         [B+paint+0x54,"R[3]=NativeMenuText.color(g,R[6],0);"],[B+paint+0x64,"R[0]=NativeMenuText.color(g,R[6],2);"]]);
@@ -186,7 +225,7 @@ for(const offset of [0,0x134]){
         mod[address]^=1;
         const x=run(mod);
         assert.deepEqual([...x.sites.keys()],[p,alt,c,publish+20].map(t=>B+t),address.toString(16));
-        assert.deepEqual([...x.roots],texts);
+        assert.deepEqual([...x.roots],[B+prompt,...texts]);
         companionRejected++;
     }
     for(const mutate of [
@@ -218,5 +257,24 @@ for(const offset of [0,0x134]){
         assert.deepEqual(x.targets.get(B+d1),[B+handler+1]);
         upRejected++;
     }
+    for(const address of [handoff+16,createHand,createHand+7,createHand+20,createHand+28,createHand+32,
+        updateHand+12,updateHand+24,updateHand+48,updateHand+52]){
+        const mod=Buffer.from(rom);mod[address]^=1;
+        const x=run(mod);
+        assert.deepEqual([...x.sites.keys()],[...sites.keys()],address.toString(16));
+        assert.deepEqual(x.targets.get(B+c),actions);
+        assert.deepEqual(x.targets.get(B+publish+20),actions);
+        followupRejected++;
+    }
+    for(const address of [initDialog+10,initDialog+16,initDialog+32,initDialog+36,
+        tick+22,tick+24,tick+40,tick+44,first+32,first+34,dialogWriter+36,dialogWriter+48,
+        dialogWriter+52,second+10,prompt+2]){
+        const mod=Buffer.from(rom);mod[address]^=1;
+        const x=run(mod);
+        assert.deepEqual([...x.sites.keys()],[...sites.keys()],address.toString(16));
+        assert.deepEqual(x.targets.get(B+c),[...actions,...followups.slice(0,2)]);
+        assert.equal(x.roots.has(B+prompt),false);
+        dialogRejected++;
+    }
 }
-console.log(`menu option rows: 2 relocations, 126 bounded reads, 84 original-read fallbacks, ${rejectedCount} all-catalog, ${companionRejected} companion-only, ${paletteRejected} palette-only, ${handlerRejected} handler, ${upRejected} Up-only mutation rejections`);
+console.log(`menu option rows: 2 relocations, 126 bounded reads, 84 original-read fallbacks, ${rejectedCount} all-catalog, ${companionRejected} companion-only, ${paletteRejected} palette-only, ${handlerRejected} handler, ${upRejected} Up-only, ${followupRejected} action-successor, ${dialogRejected} dialog mutation rejections`);

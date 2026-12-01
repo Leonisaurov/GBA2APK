@@ -664,10 +664,80 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt16LE(0x9100,regPrinter+32)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(regText(bad).has(ROM+regLabel),false);
     }
+    {
+    const nameFn=0x10000+0x280*id,gate=nameFn+0x100,copy=gate+0x20,bank=0x10700+0x240*id,
+        readName=nameFn+50,names=4+id,bias=nameFn+0x80,special=nameFn+0x84,tableLit=nameFn+0x88,
+        firstName=bank+0x60,altName=bank+0xe0;
+    seq(nameFn,[0xb570,0x1c06,0x0409,0x0412,0x0c14,0x0c08]);
+    lit(nameFn+12,2,bias);w(bias,(0xffa8-id)<<16);
+    seq(nameFn+14,[0x1889,0x0c0d,0x2d00|(names-1),0xd816]);bl(nameFn+22,gate);
+    seq(nameFn+26,[0x2801,0xd106]);lit(nameFn+30,1,special);w(special,ROM+altName);
+    h(nameFn+32,0xe008);lit(readName-6,0,tableLit);w(tableLit,ROM+bank);
+    seq(readName-4,[0x00a9,0x1809,0x6809,0x1c30]);bl(readName+4,copy);
+    seq(readName+8,[0x1c01,0xe00b]);seq(nameFn+68,[0x2c00,0xd100,0x2412,0x1c30,0x2100,0x1c22]);
+    seq(nameFn+86,[0x2c00,0xd00e,0x1b88,0x0400,0x0c00,0x42a0,0xd207]);
+    seq(nameFn+122,[0xbc70,0xbc02,0x4708]);seq(gate,[0xb500,0x0400,0x0c01]);
+    seq(copy,[0xb500,0x1c03,0xe002,0x701a,0x3301,0x3101,0x780a,0x1c10,0x28ff,0xd1f8,
+        0x20ff,0x7018,0x1c18,0xbc02,0x4708]);
+    for(let i=0;i<=names;i++){
+        const text=firstName+12*i; w(bank+4*i,ROM+text);
+        b.set([0xa1,0xb0+i,0xff,0xce],text);
+    }
+    b.set([0xa1,0xba,0xff],altName);
+    const area=r=>api.prepare(r);
+    const nameProof=area(b),namePtrs=Array.from({length:names},(_,i)=>ROM+firstName+12*i);
+    assert.deepEqual(nameProof.pages.get(ROM+bank),namePtrs);
+    assert.equal(nameProof.sites.has(ROM+readName),true);
+    assert.equal(nameProof.sites.get(ROM+copy+12),"R[2]=NativeMenuText.read(g,R[1]);");
+    assert.equal(nameProof.exports.get(ROM+firstName+2)?.expr,255);
+    assert.equal(nameProof.exports.has(ROM+firstName+3),false);
+    assert.equal(nameProof.exports.has(ROM+firstName+12*names),false);
+    for(const edit of [x=>x.writeUInt16LE(0xd916,nameFn+20),x=>x.writeUInt32LE(0xffa80002,bias),
+        x=>x.writeUInt16LE(0x6849,readName),x=>x.writeUInt16LE(0x2801,nameFn+18),
+        x=>x.writeUInt16LE(0x7809,copy+12),x=>x.writeUInt32LE(ROM+bank,bank+4),
+        x=>x.fill(0xfc,firstName+12,firstName+24),x=>x.writeUInt32LE(ROM+bank+8,special)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(area(bad).pages.has(ROM+bank),false);
+    }
+    }
+    {
+    const printer=0x10440+0x100*id,downstream=printer+0x90,caller=0x10d00+0x100*id,
+        simple=caller+14,second=caller+0x40+20,third=caller+0x80+18,fourth=caller+0xa0+18,bank=caller+0xc0,source=bank+16,other=source+8;
+    seq(printer,[0xb570,0xb084,0x1c0c,0x9e08,0x9d09,0x990a]);
+    seq(printer+82,[0x466a,0x7870,0x0100,0x240f,0x7310,0x7832,0x1c20]);
+    seq(printer+106,[0x466a,0x78b0,0x0100,0x4021,0x4301,0x7351]);
+    bl(printer+124,downstream);seq(downstream,[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]);
+    h(simple-14,0x7828);lit(simple-12,1,simple+6);w(simple+6,ROM+bank);
+    seq(simple-10,[0x9100,0x9601,0x9402,0x2102,0x2300]);bl(simple,printer);
+    h(second-20,0x7828);lit(second-18,1,second+8);w(second+8,ROM+bank+4);
+    seq(second-16,[0x4689,0x9100,0x9601]);lit(second-10,1,second+12);w(second+12,ROM+source);
+    seq(second-8,[0x9102,0x2100,0x2202,0x230e]);bl(second,printer);
+    h(third-18,0x7830);lit(third-16,1,third+6);w(third+6,ROM+bank+8);
+    seq(third-14,[0x4688,0x9100,0x9601,0x9402,0x2100,0x223c,0x231c]);bl(third,printer);
+    seq(fourth-18,[0x7830,0x4649,0x9100,0x9601]);
+    lit(fourth-10,1,fourth+6);w(fourth+6,ROM+other);
+    seq(fourth-8,[0x9102,0x2100,0x2202,id?0x1c3b:0x230e]);bl(fourth,printer);
+    b.set([1,2,3,16,4,5,6,16,7,8,9,16],bank);b.set([0xa2,0xa3,0xff],source);b.set([0xa4,0xa5,0xff],other);
+    const got=api.prepare(b);
+    for(let i=0;i<3;i++)assert.deepEqual(got.colors.get(ROM+bank+4*i),[1+3*i,2+3*i,3+3*i]);
+    assert.equal(got.colors.has(ROM+bank+3),false);
+    assert.equal(got.exports.get(ROM+source)?.expr,0xa2);
+    assert.equal(got.exports.get(ROM+other)?.expr,0xa4);
+    for(const [at,op] of [[fourth-16,0x4661],[fourth-8,0x9101],[fourth-6,0x2104]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(op,at);
+        assert.equal(api.prepare(bad).exports.has(ROM+other),false);
+    }
+    assert.equal(got.sites.get(ROM+printer+84),"R[0]=NativeMenuText.color(g,R[6],1);");
+    for(const [style,mutate] of [[0,r=>r.writeUInt16LE(0x7a28,simple-14)],[0,r=>r.writeUInt16LE(0x9101,simple-10)],
+        [0,r=>r[bank]=16],[1,r=>r.writeUInt16LE(0x4680,second-16)],[1,r=>r.writeUInt16LE(0x9202,second-8)],
+        [2,r=>r.writeUInt16LE(0x9521,third-10)],[2,r=>r[bank+10]=16],[2,r=>r.writeUInt16LE(0x78f0,printer+108)]]){
+        const bad=Buffer.from(b);mutate(bad);
+        assert.equal(api.prepare(bad).colors.has(ROM+bank+4*style),false);
+    }
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }
-console.log("PASS typed button labels, controls, paired geometry and rejecting mutants");
+console.log("PASS typed labels, controls, geometry, bounded name tables (2 relocations and 16 rejections)");
 for(const [root,n,base,dest] of [[0x230,3,0,4],[0x282,6,1,5]]){
     const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
         p=root+22,pool=(p+7)&~3,table=pool+4,first=table+4*n+4,fallback=first+12*n+4;

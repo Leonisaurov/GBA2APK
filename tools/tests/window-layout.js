@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../window-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x410,0x860,0x800]]){
-    const b=Buffer.alloc(0x2800),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x3200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -178,9 +178,35 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
         x=>x.writeUInt32LE(dest+12,lazyPainter+32),x=>x.writeUInt8(7,lazyTemplate+4),
         x=>x.writeUInt32LE(ROM+lazyTemplate+1,lazy+36)
     ]){const bad=Buffer.from(b);mutation(bad);assert.equal(lazyRows(bad).has(ROM+lazyTemplate),false);}
+    const publisher=0x2610+0x40*id,publishCall=publisher+14,pubResource=0x2750+0x20*id,
+        paletteUser=0x2900+0x80*id,borderUser=paletteUser+0x40,
+        byteId=id?0x03004a01:0x02003901;
+    seq(publisher,[0xb5f0,0x464f,0x4646,0xb4c0,0xb083]);
+    lit(publishCall-4,5,publisher+48,byteId);lit(publishCall-2,0,publisher+52,ROM+pubResource);
+    bl(publishCall,adder);seq(publishCall+4,[0x7028,0x7828]);
+    lit(publishCall+8,4,publisher+56,0x21d);
+    seq(publishCall+10,[0x1c21,0x22d0]);bl(publishCall+14,paletteUser);
+    seq(publishCall+18,[0x7828,0x2100,0x1c22,0x230d]);bl(publishCall+26,borderUser);
+    seq(paletteUser,[0xb530,0x1c0c,0x1c15,0x0600,0x0e00,0x0424,0x0c24,0x062d,0x0e2d,0x2100]);
+    const property=0x2b00+0x40*id;
+    bl(paletteUser+20,property);seq(property,[0xb500,0x0600,0x0e02,0x0609,0x0e08,0x2807,0xd866,0x0080]);
+    seq(borderUser,[0xb530,0x1c0c,0x0600,0x0e05,0x0624,0x0e24,0x4800,0x8002,0x4800,0x7003,
+        0x4900,0x1c28,0xf000,0xf800,0x1c28,0x2111,0xf000,0xf800,0x1c28]);
+    bl(borderUser+38,lazyPainter);
+    w(pubResource,0x08010300);w(pubResource+4,0x01040f0c);
+    w(pubResource+8,0x04050400);w(pubResource+12,0x01030f0c);
+    assert.deepEqual(lazyRows(b).get(ROM+pubResource),[
+        {src:ROM+pubResource,kind:0,x:3,y:1,width:8,height:12,palette:15,tile:260}]);
+    assert.equal(lazyRows(b).has(ROM+pubResource+8),false);
+    for(const address of [publisher,publishCall-4,publishCall+4,publishCall+6,publishCall+14,publishCall+18,
+        publishCall+26,paletteUser+4,property+10,borderUser+22,borderUser+38,lazyPainter+32,publisher+52,pubResource+3]){
+        const bad=Buffer.from(b);bad[address]^=1;
+        if(address===pubResource+3)bad[address]=31;
+        assert.equal(lazyRows(bad).has(ROM+pubResource),false,address.toString(16));
+    }
     fs.writeFileSync(`${dir}/window-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/window-layout-${id}.expect`,[dest,ROM+src,fields.length,
         ...fields.flatMap((_,i)=>[b.readInt32LE(src+8*i),b.readInt32LE(src+8*i+4)]),ROM+book,ROM+geometry,
         b.readUInt32LE(geometry),b.readUInt32LE(geometry+4),expected[0][0],expected[0][1],ROM+callback+1,0x9e+id].join(" ")+"\n");
 }
-console.log("PASS bounded creation, indexed groups, clearing and 2 lazy cache relocations with 26 rejecting mutations");
+console.log("PASS bounded creation, indexed groups, clearing and 2 lazy cache and 2 window publisher relocations with 54 rejecting mutations");

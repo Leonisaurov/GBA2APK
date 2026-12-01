@@ -90,6 +90,12 @@ diseños y se conservan las lecturas estrictas para las demás llamadas.
 Los tres índices de la paleta de texto de ayuda solo se admiten si
 el envoltorio los pasa por la ranura comprobada de la pila y el
 renderizador usa las tres lecturas en campos de cuatro bits.
+Los diálogos encadenados pueden publicar nuevas funciones en dos
+ranuras diferenciadas. Se prueban la escritura original, el estado
+ocupado y la lectura desde el despachador. Las ventanas que publican un
+ID directamente comprueban que los dos dibujantes lo vuelvan a cargar.
+También se acotan el índice de una tabla de nombres y las paletas
+del resumen, tanto con posición de texto constante como en registro.
 
 Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.

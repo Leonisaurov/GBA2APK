@@ -80,10 +80,73 @@ function prepare(rom,expanders,decode){
         }
         if(labels.length!==len||new Set(actions).size!==len||literal(c+2,0)!==actions[0]||
             [p,alt,c,publish+20].some(q=>sites.has(BASE+q)))continue;
+
+        // Menu action adapters may publish a replacement into the very
+        // same proved callback slot; keep stores intact and add only the
+        // verified successor entries of the short structured handoff.
+        const managed=[...actions];
+        for(const callback of actions){
+            const leaf=callback-BASE-1;
+            if(literal(leaf,1)!==active||!eq(leaf+4,0x6008,0x2000,0x4770))continue;
+            const next=literal(leaf+2,0),f=next-BASE-1;
+            if(next===null||!(next&1)||f<=leaf||f>leaf+256||!eq(f,0xb500)||
+                ![2,8,12].every(off=>fits(bl(f+off),2))||
+                (h(f+6)&0xff00)!==0x2000||!(h(f+6)&31)||literal(f+16,1)!==active||
+                !eq(f+20,0x6008,0x2000,0xbc02,0x4708))continue;
+            const after=literal(f+18,0),g=after-BASE-1;
+            if(after===null||!(after&1)||g<=f||g>f+128||!eq(g,0xb500)||!fits(bl(g+2),2)||
+                !eq(g+6,0x0600,0x0e00,0x2801,0xd016,0x2801,0xdd20,0x2802,0xd002,0x2803,0xd010,0xe01b)||
+                literal(g+44,1)!==active||!eq(g+48,0x6008,0xe00f))continue;
+            managed.push(next,after);
+            // A nested interaction has its own callback and busy byte.
+            // Link the initializer's publication and busy reset to the
+            // update wrapper which reads precisely that slot before BX.
+            const initDialog=bl(f+12),tick=bl(g+2),dialogSlot=literal(initDialog+6,1),
+                busy=literal(initDialog+12,1),startDialog=literal(initDialog+8,0),first=startDialog-BASE-1;
+            if(dialogSlot===null||busy===null||(dialogSlot&3)||(busy>=dialogSlot&&busy<dialogSlot+4)||
+                !(dialogSlot>=0x03000000&&dialogSlot<=0x03007ffc&&busy>=0x03000000&&busy<0x03008000)||
+                !eq(initDialog,0xb500)||!fits(bl(initDialog+2),2)||
+                !eq(initDialog+10,0x6008)||!eq(initDialog+14,0x2000,0x7008,0xbc01,0x4700)||
+                !eq(tick,0xb500)||!fits(bl(tick+2),2)||
+                !eq(tick+6,0x0400,0x0c00,0x2801,0xd00e)||literal(tick+14,1)!==busy||
+                !eq(tick+16,0x2000,0x7008)||literal(tick+20,0)!==dialogSlot||
+                !eq(tick+22,0x6800)||!eq(bl(tick+24),0x4700)||!eq(tick+28,0x0600,0x0e00,0xe005)||
+                startDialog===null||!(startDialog&1)||first<=initDialog||first>initDialog+0x200||
+                !eq(first,0xb500)||!eq(first+6,0x0600,0x0e00,0x2100)||
+                ![2,12,16,22,26].every(off=>fits(bl(first+off),2))||
+                !eq(first+20,0x2000)||!eq(first+38,0x2000,0xbc02,0x4708))continue;
+            const writerDialog=bl(first+34),returnDialog=literal(first+32,1),second=returnDialog-BASE-1;
+            if(!eq(writerDialog,0xb510,0x1c02,0x1c0c)||!isRam(literal(writerDialog+6,0),192)||!eq(writerDialog+8,0x1c11)||
+                !expanders.has(bl(writerDialog+10))||!eq(writerDialog+14,0x2000,0x2101)||
+                !eq(writerDialog+22,0x2001)||literal(writerDialog+28,1)!==busy||
+                !eq(writerDialog+30,0x2001,0x7008)||literal(writerDialog+34,0)!==dialogSlot||
+                !eq(writerDialog+36,0x6004,0xbc10,0xbc01,0x4700)||
+                returnDialog===null||!(returnDialog&1)||second<=first||second>first+128||
+                !eq(second,0xb500)||!fits(bl(second+2),2)||literal(second+6,1)!==dialogSlot||
+                !eq(second+10,0x6008,0x2000,0xbc02,0x4708))continue;
+            const prompt=literal(first+30,0),promptTokens=decode(rom,prompt,prompt+192);
+            if(!promptTokens||!promptTokens.some(tok=>tok.kind==="glyph"&&tok.code!==0)||
+                promptTokens.some(tok=>tok.address>=base&&tok.address<BASE+end+16+4*len))continue;
+            managed.push(startDialog,returnDialog);
+            roots.add(prompt);
+            const decision=literal(second+8,0),third=decision-BASE-1;
+            if(decision===null||!(decision&1)||third<=second||third>second+72||
+                !eq(third,0xb500)||!fits(bl(third+2),2)||
+                !eq(third+6,0x0600,0x1601,0x2900,0xd009,0x2900,0xdc04,0x2001,0x4240,0x4281,0xd022,0xe027,
+                    0x2901,0xd01f,0xe024))continue;
+            managed.push(decision);
+            for(const pos of [third+54,third+80]){
+                const entry=literal(pos+2,0),off=entry-BASE-1;
+                if(literal(pos,1)===dialogSlot&&eq(pos+4,0x6008)&&
+                    entry!==null&&(entry&1)&&off>third&&off<third+0x180&&eq(off,0xb500))
+                    managed.push(entry);
+            }
+
+        }
         function lower(q,to,addr,offset,values,table=base,stride=8){
             const r=`R[${addr}]`,expr=values.reduceRight((s,v,i)=>`${r}==${hex(table+stride*i+offset)}?${hex(v)}:${s}`,`g.rw(${r})`);
             sites.set(BASE+q,`R[${to}]=${expr};`);
-            if(offset)targets.set(BASE+q,actions);
+            if(offset)targets.set(BASE+q,[...new Set(managed)]);
         }
         lower(p,1,0,0,labels);lower(alt,1,1,0,labels);
         lower(c,1,0,4,actions);lower(publish+20,0,0,4,actions);

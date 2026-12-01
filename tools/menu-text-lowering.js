@@ -714,6 +714,70 @@ function prepare(rom,fontPlans=[]){
             for(const [pc,code] of menuOptions.colorSites)sites.set(pc,code);
         }
     }
+    // A bounded identifier-to-label table feeds the same terminated-byte
+    // copier. Match the signed bias, unsigned branch and fallback separately;
+    // the exact CMP bound owns the pointer words, not arbitrary neighbors.
+    for(const p of find(rom,0xffff,0x6809,HEADER+50,rom.length-78)){
+        const f=p-50,limit=h(f+18)&255;
+        if(!shape(f,[0xb570,0x1c06,0x0409,0x0412,0x0c14,0x0c08])||(h(f+12)&0xff00)!==0x4a00||
+            !shape(f+14,[0x1889,0x0c0d])||(h(f+18)&0xff00)!==0x2d00||limit<2||limit>127||
+            !shape(f+20,[0xd816])||!shape(f+26,[0x2801,0xd106])||(h(f+30)&0xff00)!==0x4900||
+            !shape(f+32,[0xe008])||(h(p-6)&0xff00)!==0x4800||
+            !shape(p-4,[0x00a9,0x1809,0x6809,0x1c30])||!shape(p+8,[0x1c01,0xe00b])||
+            !shape(f+68,[0x2c00,0xd100,0x2412,0x1c30,0x2100,0x1c22])||
+            !shape(f+86,[0x2c00,0xd00e,0x1b88,0x0400,0x0c00,0x42a0,0xd207])||
+            !shape(f+122,[0xbc70,0xbc02,0x4708]))continue;
+        const mode=bl(f+22),copier=bl(p+4);
+        if(!shape(mode,[0xb500,0x0400,0x0c01])||!stringCopier(copier))continue;
+        const base=lit(p-6),at=base-ROM,next=at+4*(limit+1),bias=lit(f+12),special=lit(f+30);
+        if(base===null||(base&3)||!good(at,4*(limit+1))||(at<f+128&&f<next)||
+            bias===null||(bias&65535)||(bias>>>16)<0xff00||
+            special===null||pages.has(base)||[...pages].some(([src,rows])=>base<src+4*rows.length&&src<ROM+next))continue;
+        const row=Array.from({length:limit+1},(_,i)=>w(at+4*i)),texts=[...new Set([...row,special])].sort((a,b)=>a-b);
+        if(texts.length<3||roots.size+texts.length>512||texts.some((text,i)=>{
+            const stop=Math.min(text+64,texts[i+1]??text+64),tokens=decode(rom,text,stop);
+            return !tokens||!tokens.some(t=>t.kind==="glyph"&&t.code!==0)||
+                tokens.some(t=>t.address>=base&&t.address<ROM+next);
+        }))continue;
+        for(const text of texts)roots.add(text);
+        pages.set(base,row);
+        sites.set(ROM+p,`R[1]=R[1]>=${hex(base)}&&R[1]<${hex(ROM+next)}&&(R[1]&3)==0?NativeMenuText.page(g,R[1]):g.rw(R[1]);`);
+        sites.set(ROM+copier+12,"R[2]=NativeMenuText.read(g,R[1]);");
+    }
+    // A window-ID printer may receive a literal style stack argument
+    // while its string is live in RAM. Verify producer stores and all
+    // three palette-channel loads before exporting only the triplet.
+    for(const p of find(rom,0xf800,0xf000,HEADER+20,rom.length-3)){
+        const printer=bl(p);
+        if(!shape(printer,[0xb570,0xb084,0x1c0c,0x9e08,0x9d09,0x990a])||
+            !shape(printer+82,[0x466a,0x7870,0x0100,0x240f,0x7310,0x7832,0x1c20])||
+            !shape(printer+106,[0x466a,0x78b0,0x0100,0x4021,0x4301,0x7351])||
+            !shape(bl(printer+124),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]))continue;
+        const cached=p=>good(p,2)&&(h(p)&0xfe07)===0x7800&&((h(p)>>>6)&31)===0&&((h(p)>>>3)&7)>=4;
+        const high=p=>good(p,2)&&(h(p)&0xfff8)===0x4688;
+        let style=null,source=null;
+        if(cached(p-14)&&(h(p-12)&0xff00)===0x4900&&
+            shape(p-10,[0x9100,0x9601,0x9402,0x2102,0x2300]))style=lit(p-12);
+        if(cached(p-20)&&(h(p-18)&0xff00)===0x4900&&high(p-16)&&
+            shape(p-14,[0x9100,0x9601])&&(h(p-10)&0xff00)===0x4900&&
+            shape(p-8,[0x9102,0x2100,0x2202])&&(h(p-2)&0xff00)===0x2300){
+            style=lit(p-18);source=lit(p-10);
+        }
+        if(cached(p-18)&&(h(p-16)&0xff00)===0x4900&&high(p-14)&&
+            shape(p-12,[0x9100,0x9601,0x9402,0x2100])&&
+            (h(p-4)&0xff00)===0x2200&&(h(p-2)&0xff00)===0x2300)style=lit(p-16);
+        const y=h(p-2),yArgument=(y&0xff00)===0x2300||(y&0xffc7)===0x1c03&&((y>>>3)&7)>=4;
+        if(style===null&&cached(p-18)&&[0x4641,0x4649].includes(h(p-16))&&
+            shape(p-14,[0x9100,0x9601])&&(h(p-10)&0xff00)===0x4900&&
+            shape(p-8,[0x9102,0x2100,0x2202])&&yArgument)source=lit(p-10);
+        if(source!==null&&roots.size<512&&decode(rom,source,source+64))roots.add(source);
+        if(style===null||!good(style-ROM,3)||colors.size>=128)continue;
+        const rgb=Array.from({length:3},(_,i)=>rom.readUInt8(style-ROM+i));
+        if(rgb.some(v=>v>15))continue;
+        colors.set(style,rgb);
+        for(const [off,rd,i] of [[84,0,1],[92,2,0],[108,0,2]])
+            sites.set(ROM+printer+off,`R[${rd}]=NativeMenuText.color(g,R[6],${i});`);
+    }
     const begins=[...new Set([...roots,...(registerTexts.size<=80?registerTexts:[])])].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){
         const t=decode(rom,source,begins[i+1]??ROM+rom.length);if(!t)continue;
