@@ -46,7 +46,7 @@ public final class MenuTextProbe {
         if(NativeMenuText.glyphHalf(g,pos)!=((0x39^variant*13)|((11^0x39^variant*13)<<8))||
            NativeMenuText.paletteIndex(g,colors+0x9e,colors)!=2*27+1*9+0*3+2)
             throw new AssertionError("incorrect glyph pair or palette enumeration");
-        try{NativeMenuText.glyphByte(g,pos+stride);throw new AssertionError("unproven glyph");}
+        try{NativeMenuText.glyphByte(g,glyphs+0xe7*stride);throw new AssertionError("unproven glyph");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         int style=Integer.parseInt(args[10]),phrase=Integer.parseInt(args[11]);
         for(int i=0;i<3;i++)
