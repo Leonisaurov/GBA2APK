@@ -374,9 +374,9 @@ node tools/check-external-gba-tests.js /ruta/a/roms shades stripes
 
 El comando comprueba el SHA-256, traduce con perfil vacío, corre sin ROM y
 compara los colores RGB555 de todo el cuadro en `shades` y `stripes`. En
-`arm thumb sram flash64 flash128` coteja la pantalla de éxito, usando el
+`arm thumb memory sram flash64 flash128` coteja la pantalla de éxito, usando el
 texto y las coordenadas de la fuente del autor y los glifos de la entrada
-local. Solo queda sin oráculo automático `memory`. Un programa abortado se marca
+local. Un programa abortado se marca
 como `blocked`, y completar cuadros sin oráculo figura como `ran-unverified`,
 no como aprobado. Un resultado distinto de `verified` produce código de salida 1.
 No se incluyen ROMs, capturas ni archivos generados en el repositorio.

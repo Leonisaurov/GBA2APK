@@ -306,6 +306,34 @@ function lowerWordLiteral(addr, rd, cond) {
     : `R[${rd}] = 0x${value.toString(16)}u;`;
   return cond===14 ? code : `if (gba_cond(0x${cond.toString(16)}, CPSR)) { ${code} }`;
 }
+function smallArmScalar(value){
+  return value<=0xffff||value>=0x04000000&&value<0x04000400||value>=0x0e000000&&value<0x10000000;
+}
+function lowerArmMirroredScalar(off,ins,n){
+  const rn=(ins>>>16)&15,rd=(ins>>>12)&15;
+  if(n<2||rn>=15||rd>=15||((ins&0xff700000)>>>0)!==0xe5100000)return null;
+  const add=romU32(off-4);
+  if(((add&0xfffff000)>>>0)!==((0xe2800000|(rn<<16)|(rn<<12))>>>0))return null;
+  const rotate=((add>>>8)&15)*2,byte=add&255,mirror=((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0;
+  if(mirror!==0x02000000&&mirror!==0x04000000)return null;
+  const base=armAdrTarget(romU32(off-8),ROM_BASE+off-8,rn);
+  if(base===null||base<ROM_BASE+0xc0||base-ROM_BASE>=rom.length||(base&3))return null;
+  const delta=(ins&0x800000?1:-1)*(ins&4095),pos=base-ROM_BASE+delta;
+  if(pos<=off||(pos&3)||pos+4>rom.length||pos-off>64)return null;
+  // The base-derived word is only a scalar when a local unconditional
+  // branch skips it, not merely because a mirrored address points there.
+  let skipped=false;
+  for(let start=off+4;start<pos;start+=4){
+    const branch=romU32(start);
+    if((branch>>>24)!==0xea)continue;
+    const end=start+8+4*((branch<<8)>>8);
+    if(end>=pos+4&&end<=rom.length&&end-start<=68){skipped=true;break;}
+  }
+  if(!skipped||!smallArmScalar(romU32(pos)))return null;
+  translatedLiterals++;
+  const expected=(base+mirror)>>>0,value=romU32(pos);
+  return `R[${rd}] = R[${rn}]==0x${expected.toString(16)}u ? 0x${value.toString(16)}u : gba_rw(R[${rn}]+(${delta}));`;
+}
 // A bounded, skipped ARM literal island may be addressed by ADR and
 // read with several non-writing LDRs. Inline only each consumed scalar,
 // and preserve the real address check even for alternate entry paths.
@@ -329,7 +357,7 @@ function lowerArmInlineScalar(off,ins,n){
       const value=romU32(which);
       // Scalars, MMIO and backup media addresses; arbitrary byte payloads
       // and potential code pointers are not part of this resource family.
-      if(value>0xffff&&!(value>=0x04000000&&value<0x04000400)&&!(value>=0x0e000000&&value<0x10000000))return null;
+      if(!smallArmScalar(value))return null;
       translatedLiterals++;
       return `R[${rd}] = R[${rn}]==0x${base.toString(16)}u ? 0x${value.toString(16)}u : gba_rw(R[${rn}]+(${offset(ins)}));`;
     }
@@ -975,7 +1003,7 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
-      if(noCartridge&&n>0&&prevAddr===a-4)c=lowerArmInlineScalar(off,instr,n)||c;
+      if(noCartridge&&n>0&&prevAddr===a-4)c=lowerArmInlineScalar(off,instr,n)||lowerArmMirroredScalar(off,instr,n)||c;
       if (javaDir && (instr & 0x0e000000) === 0x08000000) {
         const cc=instr>>>28, mask=instr&65535, load=(instr>>>20)&1;
         const control=(instr>>>20)&31, rn=(instr>>>16)&15;

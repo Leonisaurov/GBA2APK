@@ -18,7 +18,7 @@ if(!input||new Set(selected).size!==selected.length||selected.some(n=>!Object.ha
     console.error("Uso: node tools/check-external-gba-tests.js directorio [arm thumb memory shades stripes sram flash64 flash128]");
     process.exit(2);
 }
-const successScreen=new Set(["arm","thumb","sram","flash64","flash128"]);
+const successScreen=new Set(["arm","thumb","memory","sram","flash64","flash128"]);
 const expectedMessage="All tests passed";
 function checkPixels(name,file,inputBytes){
     const bytes=fs.readFileSync(file),header=Buffer.from("P6\n240 160\n255\n"),n=240*160;

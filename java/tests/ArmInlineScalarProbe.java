@@ -12,6 +12,13 @@ public final class ArmInlineScalarProbe {
             return;
         }
         g.stepFrame(700000);
+        if(n>=6){
+            int base=6+n%6,address=(n==6?0x0a000000:0x0c000000)+0x100+n*40+20;
+            if(!Program.NO_CARTRIDGE||g.R[1]!=0xbeef||g.R[base]!=address)
+                throw new AssertionError("mirrored scalar or architectural address mismatch");
+            System.out.println("PASS a bounded scalar is reconstructed through a cartridge mirror");
+            return;
+        }
         if(!Program.NO_CARTRIDGE||g.R[1]!=0x0e005555||g.R[2]!=0x04000130||g.R[3]!=0x1f2e)
             throw new AssertionError("incorrect ADR-based scalar reads with empty profile and no cartridge");
         System.out.println("PASS three guarded scalar reads from an ADR literal island, without cartridge");
