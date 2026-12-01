@@ -4,10 +4,10 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
 const ROM=0x08000000,HEADER=0xc0,EWRAM=0x02000000,END=0x02040000,hex=n=>"0x"+(n>>>0).toString(16);
 const overlaps=(x,n,y,m)=>x<y+m&&y<x+n;
 function prepare(rom){
-    const plans=[],reads=new Map(),swis=new Map(),assets=new Map(),loaders=new Map(),
+    const plans=[],reads=new Map(),swis=new Map(),assets=new Map(),loaders=new Map(),pairedCounts=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const good=(p,n)=>p>=HEADER&&p+n<=rom.length;
-    if(!good(HEADER,64))return {plans,reads,swis,assets};
+    if(!good(HEADER,64))return {plans,reads,swis,assets,pairedCounts};
     const shape=(p,a)=>!(p&1)&&good(p,2*a.length)&&a.every((n,i)=>{
         const mask=(n&0xf800)===0x4800?0xff00:n===0xf000||n===0xf800?0xf800:0xffff;
         return (h(p+2*i)&mask)===n;
@@ -58,7 +58,7 @@ function prepare(rom){
         if(fixed&&(!scratch||scratch.value<EWRAM||scratch.value>END-32||(scratch.value&3)))continue;
         loaders.set(p,{start:p,after,swi,scratch:scratch?scratch.value:0,rows:new Map()});
     }
-    if(!loaders.size)return {plans,reads,swis,assets};
+    if(!loaders.size)return {plans,reads,swis,assets,pairedCounts};
     const paired=new Map(),tagReaders=[];
     for(const f of find(rom,0xffff,0xb530,HEADER,rom.length-44)){
         if(!shape(f,[0xb530,0x0600,0x4900,0x0d45,0x186c,0x88e0,0xf000,0xf800,0x0400,0x4900,
@@ -81,6 +81,7 @@ function prepare(rom){
                 overlaps(s,16*count,pal-ROM,v.end-(pal-ROM))){valid=false;break;}
         }
         if(!valid)continue;
+        pairedCounts.set(f,count);
         paired.set(f+26,{ref:a,count});paired.set(f+34,{ref:b,count});
         tagReaders.push({f,sheets,palettes,first:a.value,palette:b.value,count});
         if(paired.size>=32)break;
@@ -147,7 +148,7 @@ function prepare(rom){
         swis.get(addr).push(index);
         if(plans.length>=16)break;
     }
-    return {plans,reads,swis,assets};
+    return {plans,reads,swis,assets,pairedCounts};
 }
 function prepareRaw(rom){
     const sites=new Map(),rawPlans=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);

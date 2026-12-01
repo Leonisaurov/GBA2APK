@@ -84,6 +84,27 @@ for(const [id,loader,validator,table,count,dest] of [
         x=>x.writeUInt16LE(0x2e0e,create+70)]){
         const bad=Buffer.from(b);m(bad);assert.equal(api.discoverTaskTargets(bad).size,0);
     }
+    const ia=0x1900+id*0x82,indexedPool=(ia+64)&~3,pair=0x1a20+id*0x20,
+        rows=0x1af0+id*0x18,selector=5+id,baseReg=1+id,indexedCount=3+id;
+    seq(ia,[0x0600|(selector<<3)|selector,0x0e00|(selector<<3)|selector,0x1c00|(selector<<3)]);
+    bl(ia+6,pair);ldr(ia+10,baseReg,indexedPool);w(indexedPool,BASE+rows);
+    seq(ia+12,[0x0080|(selector<<3),0x1800|(baseReg<<6),0x6800,0x2102+id]);bl(ia+20,create);
+    seq(ia+24,[0x1c04,0x0624,0x0e24]);ldr(ia+30,1,indexedPool+4);w(indexedPool+4,dest);
+    seq(ia+32,[0x00a0,0x1900,0x00c0,0x1840]);h(pair,0x4770);
+    const choices=Array.from({length:indexedCount},(_,i)=>BASE+(i%2?second:task)+1);
+    choices.forEach((target,i)=>w(rows+i*4,target));
+    const pairs=new Map([[pair,indexedCount]]);
+    const inspectIndexed=(rom)=>{const writers=new Map();api.discoverTaskTargets(rom,null,writers);
+        return api.inspectIndexedTask(rom,ia+16,pairs,writers);};
+    assert.deepEqual(inspectIndexed(b),{load:BASE+ia+16,base:BASE+rows,targets:choices,address:0,result:0});
+    for(const change of [
+        m=>m.writeUInt16LE(0x0000,ia+12),m=>m.writeUInt16LE(0x2102,ia+4),
+        m=>m.writeUInt32LE(dest+4,indexedPool+4),m=>m.writeUInt32LE(BASE+task,rows),
+        m=>m.writeUInt32LE(BASE+task+1,rows+4*indexedCount),m=>m.writeUInt16LE(0x4700,dispatch),
+        m=>m.writeUInt32LE(BASE+ia+1,rows),m=>m.writeUInt16LE(0xffff,task)
+    ]){const bad=Buffer.from(b);change(bad);assert.equal(inspectIndexed(bad),null);}
+    assert.equal(inspectIndexed(b.subarray(0,rows+4*indexedCount)),null);
+    pairs.delete(pair);assert.equal(inspectIndexed(b),null);
     const objectSetter=0xc10+0x50*id,objectTask=objectSetter+0x14,objectRegister=0xd00+0x40*id,
         follow=0xd90+0x20*id;
     seq(objectSetter,[0x6001,0x2100,0x7101,0x4770]);

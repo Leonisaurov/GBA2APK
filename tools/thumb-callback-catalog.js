@@ -169,6 +169,39 @@ function inspectStateDispatch(rom,load){
     return null;
 }
 
+// A single selector reaches both the typed asset loader and a task
+// table. Bound the table by the paired assets and by the first non-entry.
+function inspectIndexedTask(rom,load,pairs,writers){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fits=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>fits(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>fits(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const pool=(p,r)=>fits(p,2)&&(h(p)&0xff00)===(0x4800|(r<<8))?((p+4)&~3)+4*(h(p)&255):-1;
+    if((load&1)||!fits(load-16,22)||!eq(load,[0x6800])||(h(load+2)&0xff00)!==0x2100)return null;
+    const selector=h(load-12)>>>3&7,table=h(load-6)>>>8&7;
+    const count=pairs.get(bl(load-10)),arena=writers.get(bl(load+4));
+    if(!Number.isInteger(count)||count<2||count>32||arena===undefined||selector<4||!table||table===selector||
+        !eq(load-16,[0x0600|(selector<<3)|selector,0x0e00|(selector<<3)|selector,0x1c00|(selector<<3)])||
+        !eq(load-4,[0x0080|(selector<<3),0x1800|(table<<6)]))return null;
+    const suffix=load+8,arenaPool=pool(suffix+6,1),tablePool=pool(load-6,table);
+    if(!eq(suffix,[0x1c04,0x0624,0x0e24])||!eq(suffix+8,[0x00a0,0x1900,0x00c0,0x1840])||
+        !fits(arenaPool,4)||!fits(tablePool,4)||w(arenaPool)!==arena)return null;
+    const start=load-16,code=40,base=w(tablePool)-BASE,n=count*4;
+    const noncode=(a,len)=>!overlaps(a,len,start,code)&&!overlaps(a,len,arenaPool,4)&&!overlaps(a,len,tablePool,4);
+    if((base&3)||!fits(base,n+4)||!noncode(base,n+4)||overlaps(tablePool,4,start,code)||
+        overlaps(arenaPool,4,start,code)||overlaps(tablePool,4,arenaPool,4))return null;
+    const targets=[];
+    for(let i=0;i<count;i++){
+        const v=w(base+i*4),a=(v&~1)-BASE;
+        if(!(v&1)||!fits(a,4)||!noncode(a,4)||overlaps(a,4,base,n+4)||
+            (h(a)&0xff00)!==0xb500||translateThumb(h(a),BASE+a,h(a+2))===null)return null;
+        targets.push(v);
+    }
+    const after=w(base+n);
+    if(after>=BASE+HEADER&&after<BASE+rom.length)return null;
+    return {load:BASE+load,base:BASE+base,targets,address:0,result:0};
+}
+
 function emit(dir,plans,objectTables){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
@@ -251,7 +284,7 @@ function discoverSetterTargets(rom){
 }
 // Bounded Thumb scheduler arena: register/export only function pointers
 // published to a slot consumed by its independently verified BX veneer.
-function discoverTaskTargets(rom,flowTargets=null){
+function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
     const readers=new Set(),writers=new Set(),targets=new Set(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -281,7 +314,7 @@ function discoverTaskTargets(rom,flowTargets=null){
             !eq(f+36,[0x1c38,0x3008,0x1828,0x2100,0x2220])||
             !eq(f+50,[0x2001,0x7120,0x1c30,0xe008])||
             !eq(f+64,[0x1c70,0x0600,0x0e06,0x2e0f,0xd9e0,0x2000,0xbcf0,0xbc02,0x4708]))continue;
-        writers.add(f);
+        writers.add(f);taskWriters?.set(f,arena);
     }
     if(!writers.size)return targets;
     const taskFlow=require("./thumb-task-flow");
@@ -544,4 +577,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};

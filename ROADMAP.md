@@ -1,5 +1,12 @@
 # Pendientes de las apps generadas
 
+**Criterio: de lo particular a lo general.** Un fallo en un juego revela algo
+que falta en el traductor, no una razón para programar una excepción por título.
+Identificar qué instrucción, estructura o comportamiento se comparte; probarlo
+con ejemplos independientes y casos parecidos que deban rechazarse. Después,
+volver al juego que reveló el fallo para comprobar que el cambio resuelve el
+problema original.
+
 La prioridad de esta etapa es la traducción general y su verificación con
 programas y juegos independientes. Las funciones de esta página se retoman
 cuando esa etapa deje margen; ninguna se da por entregada por existir en un

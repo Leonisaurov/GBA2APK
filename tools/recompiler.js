@@ -260,7 +260,8 @@ const mp2k=mp2kModule?mp2kModule.prepare(rom,songCatalog.plans,audioSequences?au
 const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
 const directSound=directSoundModule?directSoundModule.prepare(rom):null;
 const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
-const taskFlowTargets=new Set(),taskCallbackTargets=thumbCallbacks?.discoverTaskTargets(rom,taskFlowTargets)??new Set();
+const taskFlowTargets=new Set(),taskWriters=new Map(),
+    taskCallbackTargets=thumbCallbacks?.discoverTaskTargets(rom,taskFlowTargets,taskWriters)??new Set();
 const objectMethods=thumbCallbacks?thumbCallbacks.objectMethods(rom):null;
 const thumbCallbackPlans=[], thumbCallbackSites=new Map();
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
@@ -738,9 +739,11 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of new Set(thumbCallbackPlans[i].targets))seedTarget(target);
         }
       }
-      if(thumbCallbacks&&(half&0xffc7)===0x6801){
+      if(thumbCallbacks&&((half&0xffc7)===0x6801||half===0x6800&&
+          compressedSprites?.pairedCounts.size&&taskWriters.size)){
         if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
-          const plan=thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
+          const plan=half===0x6800?thumbCallbacks.inspectIndexedTask(rom,off,compressedSprites.pairedCounts,taskWriters):
+            thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
             thumbCallbacks.inspectStateDispatch(rom,off);
           thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);
           if(plan)thumbCallbackPlans.push(plan);
@@ -748,7 +751,7 @@ function buildBlockTop(addr, thumb, queue) {
         const i=thumbCallbackSites.get(a);
         if(i!==undefined&&i>=0){
           const plan=thumbCallbackPlans[i];
-          c=`R[1]=NativeThumbCallbacks.flag${i}(g,R[${plan.address}]);`;
+          c=`R[${plan.result??1}]=NativeThumbCallbacks.flag${i}(g,R[${plan.address}]);`;
           for(const target of new Set(plan.targets))seedTarget(target);
         }
       }
