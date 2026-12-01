@@ -1,6 +1,6 @@
 "use strict";
 const path=require("node:path"),fs=require("node:fs"),{spawnSync}=require("node:child_process");
-const {createHash}=require("node:crypto");
+const {createHash,randomUUID}=require("node:crypto");
 const root=path.resolve(__dirname,"..");
 const matrix=require("./coverage-matrix.json");
 const [mode="--quick",out,option]=process.argv.slice(2),resume=option==="--resume";
@@ -45,11 +45,14 @@ function fingerprint(){
     }
     for(const dir of ["tools","java","factory"])if(fs.existsSync(path.join(root,dir)))visit(dir);
     for(const test of Object.values(matrix.gates))visit(test.node??test.bash);
-    for(const value of [process.version,process.platform,process.arch,process.execPath,
-        process.env.PATH??"",process.env.JAVA_HOME??"",process.env.NODE_OPTIONS??"",
-        process.env.JAVA_TOOL_OPTIONS??"",process.env.JDK_JAVA_OPTIONS??"",process.env._JAVA_OPTIONS??""])chunk(value);
+    for(const value of [process.version,process.platform,process.arch,process.execPath])chunk(value);
+    const fixed=["PATH","JAVA_HOME","NODE_OPTIONS","JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS",
+        "LANG","LC_ALL","CC","CFLAGS","LDFLAGS","PYTHONPATH"];
+    for(const name of fixed.concat(Object.keys(process.env).filter(n=>n.startsWith("GBA2APK_")).sort())){
+        chunk(name);chunk(process.env[name]??"");
+    }
     const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
-    for(const [tool,arg] of [[java,"-version"],["bash","--version"],["python3","--version"],["cc","--version"]]){
+    for(const [tool,arg] of [[java,"-version"],["bash","--version"],["python3","--version"],[process.env.CC??"cc","--version"]]){
         const version=spawnSync(tool,[arg],{encoding:"utf8",timeout:5000});
         for(const value of [String(version.status),version.stdout??"",version.stderr??"",version.error?.code??""])chunk(value);
     }
@@ -64,7 +67,7 @@ function journal(current,create=false){
         if(fs.existsSync(out))throw new Error(`El resultado ya existe: ${out}`);
         fs.writeFileSync(progress,body,{flag:"wx"});
     }else{
-        const next=progress+"."+process.pid+".tmp";
+        const next=progress+"."+randomUUID()+".tmp";
         try{fs.writeFileSync(next,body,{flag:"wx"});fs.renameSync(next,progress);}
         finally{fs.rmSync(next,{force:true});}
     }
@@ -118,7 +121,7 @@ const report={version:matrix.version,scope:matrix.scope,mode,sourceFingerprint,e
 const json=JSON.stringify(report,null,2)+"\n";
 if(out){
     if(fingerprint()!==sourceFingerprint)throw new Error("El árbol o las herramientas cambiaron durante la ejecución");
-    const final=progress+"."+process.pid+".final";
+    const final=progress+"."+randomUUID()+".final";
     fs.writeFileSync(final,json,{flag:"wx"});
     try{fs.linkSync(final,out);}
     finally{fs.unlinkSync(final);}

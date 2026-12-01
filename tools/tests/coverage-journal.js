@@ -60,6 +60,9 @@ async function main(){
         assert.deepEqual(read("interrupted.json.progress.json"),saved);
         fs.writeFileSync(here("once.js"),counter);
         assert.match(run("--quick","interrupted.json","--resume").stderr,/diario no corresponde/);
+        const changedEnv=spawnSync(process.execPath,[script,"--full",here("interrupted.json"),"--resume"],
+            {encoding:"utf8",timeout:10000,env:{...process.env,GBA2APK_JOURNAL_TEST:"changed"}});
+        assert.match(changedEnv.stderr,/diario no corresponde/);
         const resumed=run("--full","interrupted.json","--resume");
         assert.equal(resumed.status,0,resumed.stderr);
         assert.doesNotMatch(resumed.stderr,/\[coverage\] first/);
