@@ -21,7 +21,13 @@ for(const [name,from,pop,branch,to,thumb] of [
   if(pop)h(from+2,pop);
   h(from+(pop?4:2),branch);
   w(pool,0x08000000+to);
-  if(thumb){h(0x502,0x254d);h(0x504,0xe7fe);}
+  if(thumb){
+    h(0x502,0x254d);
+    h(0x504,0x4e01);
+    const off=(name.length%5)+1;
+    h(0x506,0x7837|(off<<6));h(0x508,0xe7fe);
+    w(0x50c,0x08000611);rom[0x611+off]=0xa7;
+  }
   else{w(0x500,0xe3a05067);w(0x504,0xeafffffe);}
   fs.writeFileSync(d+"/"+name+".gba",rom);
 }

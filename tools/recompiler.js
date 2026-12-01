@@ -384,22 +384,22 @@ function lowerArmInlineScalar(off,ins,n){
   }
   return null;
 }
-// Propagación de una instrucción: un LDR literal seguido de LDR/LDRH
+// Propagación de una instrucción: un LDR literal seguido de LDR/LDRH/LDRB
 // admite sustituir solo el campo constante, no el resto de la tabla.
 // La guarda mantiene el comportamiento si el segundo opcode es otro entry.
 function lowerThumbLiteralField(off, ins) {
   if (off < 2) return null;
   const type=ins&0xf800, load=rom.readUInt16LE(off-2);
-  if ((load&0xf800)!==0x4800 || (type!==0x6800 && type!==0x8800))return null;
-  const rd=ins&7, rn=(ins>>>3)&7, size=type===0x6800?4:2;
+  if ((load&0xf800)!==0x4800 || (type!==0x6800 && type!==0x8800 && type!==0x7800))return null;
+  const rd=ins&7, rn=(ins>>>3)&7, size=type===0x6800?4:type===0x8800?2:1;
   if(rn!==((load>>>8)&7))return null;
   const literal=((off+2)&~3)+(load&255)*4;
   if(literal+4>rom.length)return null;
   const ptr=rom.readUInt32LE(literal), delta=((ins>>>6)&31)*size, pos=ptr-0x08000000+delta;
   if(pos<0||pos+size>rom.length||(pos&(size-1)))return null;
-  const value=size===4?rom.readUInt32LE(pos):rom.readUInt16LE(pos);
+  const value=size===4?rom.readUInt32LE(pos):size===2?rom.readUInt16LE(pos):rom.readUInt8(pos);
   translatedLiterals++;
-  return `if (R[${rn}] == 0x${ptr.toString(16)}u) { R[${rd}] = 0x${value.toString(16)}u; } else { R[${rd}] = gba_${size===4?"rw":"ldrh"}(R[${rn}]+${delta}); }`;
+  return `if (R[${rn}] == 0x${ptr.toString(16)}u) { R[${rd}] = 0x${value.toString(16)}u; } else { R[${rd}] = gba_${size===4?"rw":size===2?"ldrh":"rb"}(R[${rn}]+${delta}); }`;
 }
 // Tabla pequeña de divisores: el índice viene del guardado y debe
 // validarse; no se materializan los bytes vecinos ni un índice inválido.
