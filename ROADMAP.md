@@ -36,7 +36,8 @@ al estado de `Game` ni a la app publicada y no sustituye la partida normal.
 
 Consulta la [matriz de validación Android](java/LINK-PLATFORM-VALIDATION.md)
 para separar las pruebas automatizadas del juego, las decisiones de permisos
-y los requisitos del cable.
+y los requisitos del cable. La [lista de aceptación en dos teléfonos](java/LINK-ACCEPTANCE.md)
+detalla cómo cerrar los tres transportes con permisos, intercambio y reconexión.
 
 - [x] Probar por separado el estado de registros del modo multijugador GBA
   de dos participantes: roles, palabra de 16 bits, recepción, inicio,
