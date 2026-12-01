@@ -4,7 +4,7 @@ public final class PaletteBufferCopyProbe {
         if(!Program.NO_CARTRIDGE)throw new AssertionError("necesita modo sin ROM");
         int[] v=new int[args.length];
         for(int i=0;i<v.length;i++)v[i]=Integer.parseInt(args[i]);
-        int len=v.length-8;
+        int len=v.length-10;
         for(int index:new int[]{0,9,512-len}){
             Game g=new Game(new byte[0]);g.R[3]=index;
             for(int k=0;k<2;k++)g.wh(v[k]+2*index-2,0x2f34);
@@ -50,6 +50,25 @@ public final class PaletteBufferCopyProbe {
                 throw new AssertionError("unproven unrolled read");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }
-        System.out.println("PASS RGB15 copies, movable fade palette, ABI and buffer bounds");
+        for(int index:new int[]{0,15}){
+            Game slot=new Game(new byte[0]);
+            int[] regs=slot.R;
+            regs[0]=v[v.length-2];regs[14]=v[v.length-1];regs[5]=index;regs[2]=0x04000008;
+            regs[1]=v[0]+512+32*index;
+            int dst=regs[1];
+            slot.wh(dst-2,0x6543);slot.wh(dst+32,0x4567);slot.wh(dst+1024,0x3210);
+            if(!NativePaletteBufferCopy.transfer0(slot))throw new AssertionError("allocated OBJ slot rejected");
+            for(int color=0;color<16;color++)
+                if(slot.rh(dst+2*color)!=((129*color+40+v[5])&32767))throw new AssertionError("wrong OBJ color");
+            if(slot.rh(dst-2)!=0x6543||slot.rh(dst+32)!=0x4567||slot.rh(dst+1024)!=0x3210)
+                throw new AssertionError("OBJ slot wrote its guard or mirror");
+            regs[1]=dst+2;
+            if(NativePaletteBufferCopy.transfer0(slot))throw new AssertionError("misaligned allocated slot");
+            regs[1]=dst;regs[2]=0x04000009;
+            if(NativePaletteBufferCopy.transfer0(slot))throw new AssertionError("incorrect allocated count");
+            regs[2]=0x04000008;regs[5]=16;regs[1]=v[0]+1024;
+            if(NativePaletteBufferCopy.transfer0(slot))throw new AssertionError("out-of-range OBJ slot");
+        }
+        System.out.println("PASS RGB15 copies, allocated OBJ slots, movable fade palette, ABI and bounds");
     }
 }

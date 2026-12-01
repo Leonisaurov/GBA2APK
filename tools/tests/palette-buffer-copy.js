@@ -207,6 +207,6 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
         const invalid=Buffer.from(b);m(invalid);assert.equal(directAlloc(invalid),undefined);
     }
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...exact].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...exact,ROM+allocColors,ROM+allocCopy+29].join(" ")+"\n");
 }
 console.log("PASS two dual-buffer RGB15 paths, indexed color selectors and bounded unrolled copies with rejecting mutations");
