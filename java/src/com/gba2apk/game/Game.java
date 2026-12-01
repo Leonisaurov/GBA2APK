@@ -164,13 +164,13 @@ public final class Game {
         // mode the input update or selector write makes the request.
         if((keysControl&0x8000)==0&&keyIrqCondition(keysControl,~raw16(io,0x130)))flag(12);
         for(int i=0;i<budget;i++){
-            if(waitKind!=0&&(CPSR&31)!=0x12){
+            if(waitKind!=0&&!irqInFlight()&&(CPSR&31)!=0x12){
                 int flags=raw16(io,0x202);
                 int match=waitKind==1 ? flags&raw16(io,0x200) : flags&waitMask;
                 if(match==0){
                     // IntrWait still permits unrelated timer/sound IRQ handlers.
                     irq();
-                    if((CPSR&31)!=0x12){
+                    if(!irqInFlight()&&(CPSR&31)!=0x12){
                         advance(Math.min(32,FRAME-cycle),raster);
                         if(serial!=t){if(raster!=null)render(raster); return;}
                         continue;
@@ -186,6 +186,7 @@ public final class Game {
             int spent;
             if (key==IRQ_RETURN) {
                 System.arraycopy(irqScratch,0,R,0,4);R[12]=irqScratch[4];
+                irqResume&=~N;
                 exception_return(irqResume); spent=3;
             }
             else spent=Program.run(this,key);
@@ -399,14 +400,19 @@ public final class Game {
         if(w&&(!load||(mask&(1<<rn))==0))R[rn]=next;
         if(load&&pc){if(s)exception_return(pcValue);else R[15]=pcValue&~3;}
     }
+    // Executable GBA bus addresses do not use bit 31. Keep the in-flight
+    // bit with the return address so the debugger checkpoint layout is stable.
     private int irqResume;
+    private boolean irqInFlight(){return irqResume<0;}
     private final int[] irqScratch=new int[5];
     private void irq() {
         int pending=raw16(io,0x200)&raw16(io,0x202);
-        if(pending==0||(CPSR&0x80)!=0||(io[0x208]&1)==0)return;
+        // The current BIOS trampoline has one scratch frame. Keep
+        // additional interrupts pending until the active handler returns.
+        if(pending==0||(CPSR&0x80)!=0||(io[0x208]&1)==0||irqInFlight())return;
         int handler=rw(0x03007ffc);
         if(handler==0)unsupported("IRQ sin rutina instalada");
-        irqResume=R[15]; spsr[0x12]=CPSR;
+        irqResume=R[15]|N; spsr[0x12]=CPSR;
         System.arraycopy(R,0,irqScratch,0,4);irqScratch[4]=R[12];
         psr((CPSR&~63)|0x92);
         R[14]=IRQ_RETURN; R[15]=handler&~3;
@@ -432,7 +438,7 @@ public final class Game {
                 Arrays.fill(fiq,0);Arrays.fill(nonFiq,0);
                 sp[0x13]=0x03007fe0;sp[0x12]=0x03007fa0;
                 R[13]=0x03007f00;R[15]=multiboot?0x02000000:Program.ENTRY;
-                CPSR=0xdf;waitKind=waitMask=0;
+                CPSR=0xdf;waitKind=waitMask=irqResume=0;
                 return;
             }
             case 1:
