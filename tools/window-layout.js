@@ -160,9 +160,28 @@ function prepare(rom){
     }
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-12)){
         if((h(p+2)&0xf800)!==0xf800)continue;
-        const invoke=call(p),relay=forwarders.get(invoke),dest=relay??invoke,e=adders.get(dest),q=p-(relay?18:2);
-        if(!e||!shape(q,[relay?0x4900:0x4800]))continue;
-        if(relay&&(!room(q,18)||!shape(q+2,[0x9000])||(h(q+4)&0xff00)!==0x2000||
+        const invoke=call(p),relay=forwarders.get(invoke),dest=relay??invoke,e=adders.get(dest);
+        if(!e)continue;
+        let q=p-(relay?18:2),sentinelPair=false;
+        if(relay){
+            // Another pair of adapters forwards the template in R0 and
+            // differs only in its initial selection byte. Prove both
+            // stores, exact callee, and common template literal.
+            const selector=(pc,initial)=>shape(pc-26,[0xb500,0xb083,0x4800])&&
+                room(pc-26,36)&&(h(pc-20)&0xff00)===0x2100&&
+                shape(pc-18,[0x0089,0x9100])&&(h(pc-14)&0xff00)===0x2100&&
+                shape(pc-12,[0x9101,0x2100|initial,0x9102,0x2102,0x2200,0x2302,0xf000,0xf800,0xb003,0xbc01,0x4700])&&
+                call(pc)===invoke;
+            for(const initial of [0,1]){
+                const peer=p+(initial?-40:40);
+                if(selector(p,initial)&&selector(peer,1-initial)&&
+                    [p-20,p-14].every(at=>h(at)===h(at+peer-p))&&lit(p-22)?.value===lit(peer-22)?.value){
+                    q=p-22;sentinelPair=true;break;
+                }
+            }
+        }
+        if(!shape(q,[relay&&!sentinelPair?0x4900:0x4800]))continue;
+        if(relay&&!sentinelPair&&(!room(q,18)||!shape(q+2,[0x9000])||(h(q+4)&0xff00)!==0x2000||
             !shape(q+6,[0x9001,0x9402,0x1c08])||
             ![0x2100,0x2200,0x2300].every((v,i)=>(h(q+12+2*i)&0xff00)===v)))continue;
         const store=h(p+4),member=(store>>>6&31)*2,reg=store>>>3&7;

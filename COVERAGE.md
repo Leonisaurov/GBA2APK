@@ -96,6 +96,9 @@ ocupado y la lectura desde el despachador. Las ventanas que publican un
 ID directamente comprueban que los dos dibujantes lo vuelvan a cargar.
 También se acotan el índice de una tabla de nombres y las paletas
 del resumen, tanto con posición de texto constante como en registro.
+Para un cuadro de confirmación, dos adaptadores verificados pueden
+compartir una plantilla y diferir solo en la selección inicial. Se
+prueban ambas variantes sin exponer el descriptor contiguo.
 
 Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.
