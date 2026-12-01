@@ -126,6 +126,7 @@ function lowerBiosVisual(off,thumb,n){
 const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
+const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
 const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
 const armStartupBanks=typedCrtArg?require("./crt-resource-audit").proveArmStartupBanks(rom,initRanges):[];
@@ -925,7 +926,11 @@ function buildBlockTop(addr, thumb, queue) {
       if(recordHeaders.has(a))c=`NativeRecordCursor.header${recordHeaders.get(a)}(g);`;
       if(recordRows.has(a))c=`NativeRecordCursor.row${recordRows.get(a)}(g);`;
       if(typedRow.has(a))c=`NativeCrtData.row${typedRow.get(a)}(g);`;
-      if(typedCall.has(a))c=`if (g.cond(1)) { NativeCrtData.copy${typedCall.get(a)}(g); }`;
+      if(typedCall.has(a)){
+        const i=typedCall.get(a);
+        c=`if (g.cond(1)) { NativeCrtData.copy${i}(g); }`;
+        for(const r of typedCrt[i].rows)if(r.bank)for(const t of r.bank.externalTargets)seedTarget(t);
+      }
       if(rangeSites.has(a)&&c!==null){
         const i=rangeSites.get(a);
         c=`if(!NativeCrtData.initialize${i}(g)){ ${c} }`;
@@ -1313,7 +1318,7 @@ if (javaDir) {
     if(missingCrtKey||crtForwarders.some(f=>!keys.has(f.destination)))
       throw new Error("Faltan bloques comprobados del puente CRT en la compilación");
   }
-  const installedBanks=cpuSetPlans.concat(dmaArm?dmaArm.plans:[],thumbLoopBank?thumbLoopBank.plans:[],armStartupBanks);
+  const installedBanks=cpuSetPlans.concat(dmaArm?dmaArm.plans:[],thumbLoopBank?thumbLoopBank.plans:[],armStartupBanks,crtBanks);
   const mp2kMixer=mp2k?mp2kModule.mixer(rom,cpuSetPlans,mp2k.banks):null;
   for(const bank of installedBanks)for(const ins of bank.instructions){
     const address=bank.dest+ins.offset,key=address|Number(ins.thumb),off=bank.source-ROM_BASE+ins.offset;
@@ -1415,7 +1420,7 @@ if (javaDir) {
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,windowLayoutGroups:windowLayout?.plans.length??0},
       startupAndMemory:{typedCrtGroups:typedCrt.length,earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
-        installedInstructionBanks:installedBanks.length,objectMethodTables:objectMethods?.tables.size??0}
+        installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,objectMethodTables:objectMethods?.tables.size??0}
     };
     fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});
   }

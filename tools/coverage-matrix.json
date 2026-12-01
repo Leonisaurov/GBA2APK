@@ -52,6 +52,7 @@
       "domain": "ARM/Thumb code copied from ROM to IWRAM or EWRAM, exported entries, interworking and invalidation",
       "gates": [
         "executable-ram",
+        "table-executable-ram",
         "iwram",
         "memory-ranges",
         "crt-forwarder",
@@ -211,6 +212,9 @@
     "executable-ram": {
       "bash": "java/check-executable-ram.sh",
       "quick": true
+    },
+    "table-executable-ram": {
+      "bash": "java/check-crt-executable-banks.sh"
     }
   }
 }

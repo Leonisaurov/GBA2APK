@@ -352,3 +352,8 @@ ARM/Thumb exportadas, emite los bloques de forma anticipada y solo
 reconstruye literales demostrados. El arnés prueba rechazo antes de la
 copia y tras una escritura superpuesta o un borrado de RAM. Esto no
 equivale a traducir instrucciones nuevas generadas durante el juego.
+Las tablas de arranque CRT también pueden declarar bancos de código en
+ambas RAM. Sus filas solo se aceptan cuando prueban las entradas de
+ejecución, los destinos, los literales y los rellenos. Los bytes que no
+se clasifican como instrucciones o datos conocidos no se exponen al
+runtime.

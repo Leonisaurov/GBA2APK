@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."&&pwd)
+d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
+j="${JAVA_HOME:+$JAVA_HOME/bin/}"
+node "$root/tools/tests/crt-executable-banks.js" "$d"
+for id in 0 1;do
+    node "$root/tools/recompiler.js" "$d/crt-ram-$id.gba" 200 --java-dir "$d/g$id" --profile "$root/tools/profile-empty.json" --no-cartridge --typed-crt --audit "$d/a$id.json"
+    node -e 'const a=require(process.argv[1]);if(a.coverage.typedModels.startupAndMemory.tableDrivenCodeBanks!==2)process.exit(1)' "$d/a$id.json"
+    "${j}javac" --release 8 -d "$d/c$id" "$d/g$id/"*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/TableDrivenRamStartupProbe.java"
+    rm "$d/crt-ram-$id.gba";read -r -a a < "$d/crt-ram-$id.expect"
+    "${j}java" -cp "$d/c$id" com.gba2apk.game.TableDrivenRamStartupProbe "${a[@]}"
+done

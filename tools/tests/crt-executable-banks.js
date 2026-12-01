@@ -1,0 +1,33 @@
+"use strict";
+const fs=require("node:fs"),assert=require("node:assert/strict"),
+    api=require("../crt-resource-audit"),ROM=0x08000000,dir=process.argv[2];
+for(let i=0;i<2;i++){
+    const b=Buffer.alloc(0x1200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const entry=0x240+i*0x48,table=entry+64,pool=entry+136,export0=entry+168,
+        a=0x02003400+i*0x100,z=0x03004500+i*0x100,zero=0x02008120+i*0x100,
+        arm=i?z:a,thumb=i?a:z,source0=0x800+i*0x140,source1=source0+80,fill=source0+152;
+    const ldr=(p,r,at,v)=>{w(p,0xe59f0000|(r<<12)|(at-p-8));w(at,v);};
+    w(0,0xea000000|((entry-8)>>2));b[0xb2]=0x96;
+    const startup=[0xe28f4038,0xe8b40007,0xe3500000,0x1f0b0000,0x1afffffb];
+    startup.forEach((v,j)=>w(entry+4*j,v));
+    for(let j=0;j<2;j++){
+        const p=entry+20+12*j,t=j?thumb+1:arm;
+        ldr(p,2,pool+4*j,t);w(p+4,0xe1a0e00f);w(p+8,0xe12fff12);
+    }
+    w(entry+44,0xeafffffe);
+    [ROM+source0,arm,0x84000010,ROM+source1,thumb,0x84000010,
+        ROM+fill,zero,0x85000004,0,0,0].forEach((v,j)=>w(table+4*j,v));
+    [0x46c04778,0xe51ff004,arm,0xe7fd4778,0xe59fc000,0xe12fff1c,thumb+1]
+        .forEach((v,j)=>w(export0+4*j,v));
+    w(source0,0xe3a05039+i);w(source0+4,0xe59f6004);w(source0+8,0xe12fff1e);w(source0+16,0x6543+i);
+    [0xb510,0x2772+i,0xbc10,0xbc04,0x4710].forEach((v,j)=>h(source1+2*j,v));
+    const planned=api.closedPlans(b);
+    assert.equal(planned.length,1);assert.deepEqual(planned[0].rows.map(r=>r.bank?.entryPoints??[]),[[arm],[thumb+1],[]]);
+    assert.equal(api.proveArmStartupBanks(b).length,0);
+    for(const tweak of [x=>x.writeUInt32LE(arm+4,table+16),x=>x.writeUInt32LE(1,fill),
+        x=>x.writeUInt32LE(0xe12fff14,source0+8)]){
+        const bad=Buffer.from(b);tweak(bad);assert.equal(api.closedPlans(bad).length,0);
+    }
+    fs.writeFileSync(`${dir}/crt-ram-${i}.gba`,b);
+    fs.writeFileSync(`${dir}/crt-ram-${i}.expect`,[arm,thumb,zero,0x39+i,0x72+i,0x6543+i].join(" ")+"\n");
+}

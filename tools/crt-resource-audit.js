@@ -141,7 +141,7 @@ function closedPlans(rom){
         const group=regions.filter(r=>r.call===boot);
         if(!group.length||regions.some(r=>r.call!==boot&&group.some(s=>s.bytes&&r.bytes&&
             overlaps(r.destination,r.bytes,s.destination,s.bytes))))continue;
-        const rows=[];let valid=true,catalogs=0,bridges=0;
+        const rows=[];let valid=true,catalogs=0,bridges=0,execs=0;
         for(const row of group){
             if(!row.bytes){rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;}
             if(row.role==="fill"){
@@ -150,6 +150,14 @@ function closedPlans(rom){
             }
             const bridge=interworking.inspect(rom,row,regions);
             if(bridge){rows.push(Object.assign({},row,{forwarders:bridge.forwarders}));bridges++;continue;}
+            if(row.destination>=0x02000000&&row.destination<0x04000000&&row.bytes>=16&&row.bytes<=0x2000){
+                const entryPoints=exportedRamEntries(rom,row.source,row.destination,row.bytes);
+                if(entryPoints.length){
+                    const bank=proveExecutableBank(rom,{source:row.source,dest:row.destination,bytes:row.bytes,
+                        control:row.control,entryPoints});
+                    if(bank){rows.push(Object.assign({},row,{bank}));execs++;continue;}
+                }
+            }
             const choices=candidates.filter(c=>c.source===row.source&&c.bank===row.destination);
             if(choices.length!==1||row.bytes>4096){valid=false;break;}
             const c=choices[0],data=new Map();
@@ -169,7 +177,7 @@ function closedPlans(rom){
             entries.sort((a,b)=>a[0]-b[0]);
             rows.push(Object.assign({},row,{offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1])}));
         }
-        if(valid&&(catalogs||bridges))plans.push({call:boot,table:group[0].table,rows});
+        if(valid&&(catalogs||bridges||execs))plans.push({call:boot,table:group[0].table,rows});
     }
     return plans;
 }
@@ -266,49 +274,69 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
                 dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
             if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||
                 !fit(source-ROM,bytes)||overlaps(source-ROM,bytes,entry,p+4-entry))continue;
-            const rootSet=new Set();
-            const o=source-ROM;
-            const contains=v=>{
-                const a=v&~1,thumb=v&1;
-                return a>=dest&&a+(thumb?2:4)<=dest+bytes&&(thumb||!(a&3));
-            };
-            if(fit(boot,12)&&ldr(boot+4,1)===0x03007ffc&&w(boot+8)===0xe5810000&&contains(ldr(boot,0)))
-                rootSet.add(ldr(boot,0));
-            for(let q=0xc0;q+12<=rom.length;q+=4){
-                if(![0xe7fd4778,0x46c04778].includes(w(q)))continue;
-                let target=null;
-                if(w(q+4)===0xe51ff004&&!overlaps(o,bytes,q,12)&&!(w(q+8)&1))target=w(q+8);
-                if(q+16<=rom.length&&w(q+4)===0xe59fc000&&w(q+8)===0xe12fff1c&&
-                    !overlaps(o,bytes,q,16))target=w(q+12);
-                if(contains(target))rootSet.add(target);
-                if(rootSet.size>128)break;
-            }
-            if(!rootSet.size||rootSet.size>128)continue;
-            const bank={source,dest,bytes,control,site:ROM+p,entryPoints:Array.from(rootSet).sort((a,b)=>a-b)};
+            const entryPoints=exportedRamEntries(rom,source,dest,bytes);
+            if(!entryPoints.length)continue;
+            const bank={source,dest,bytes,control,site:ROM+p,entryPoints};
             result.push(bank);
         }
     }
     return result;
 }
 
-function proveArmStartupBanks(rom,initializers){
-    const audit=require("./cpuset-bank-audit"),candidates=discoverArmStartupBanks(rom,initializers),plans=[];
-    for(const bank of candidates){
-        const code=audit.classify(rom,bank,true);
-        if(code.findings.length||code.unclassifiedBytes<0||!code.instructions.length||
-            candidates.some(other=>other!==bank&&overlaps(other.dest,other.bytes,bank.dest,bank.bytes)))continue;
-        const literals=code.literals.slice().sort((a,b)=>a-b),values=literals.map(p=>rom.readUInt32LE(bank.source-ROM+p));
-        const valid=v=>v<=65535||v>=ROM&&v-ROM<rom.length||v>=0x02000000&&v<=0x02040000||
-            v>=0x03000000&&v<=0x03008000||v>=0x04000000&&v<0x04000400||v===((v&255)*0x01010101)>>>0;
-        if(values.some(v=>!valid(v)))continue;
-        const spans=[];
-        for(const ins of code.instructions.slice().sort((a,b)=>a.offset-b.offset)){
-            if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
-            else spans.push(ins.offset,ins.offset+ins.width);
+function exportedRamEntries(rom,source,dest,bytes){
+    const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),o=source-ROM,roots=new Set();
+    const within=v=>{
+        if(v===null)return false;
+        const a=v&~1,thumb=v&1;
+        return a>=dest&&a+(thumb?2:4)<=dest+bytes&&(thumb||!(a&3));
+    };
+    const literal=(p,r)=>{
+        if(!fit(p,4))return null;
+        const op=w(p);
+        if(((op&0xff7ff000)>>>0)!==((0xe51f0000|(r<<12))>>>0))return null;
+        const q=p+8+((op&0x800000)?1:-1)*(op&4095);
+        return !(q&3)&&fit(q,4)?w(q):null;
+    };
+    const boot=8+4*((w(0)<<8)>>8);
+    if(fit(boot,12)&&literal(boot+4,1)===0x03007ffc&&w(boot+8)===0xe5810000&&within(literal(boot,0)))
+        roots.add(literal(boot,0));
+    const anchors=[0xe7fd4778,0x46c04778],positions=[];
+    if(typeof rom.matchWords==="function"){
+        for(const word of anchors)for(const q of rom.matchWords(word,0xc0,rom.length-11)){
+            if(positions.length>=65536)return [];
+            positions.push(q);
         }
-        plans.push({...bank,spans,literals,values,instructions:code.instructions,externalTargets:code.externalTargets});
+    }else for(let q=0xc0;q+12<=rom.length;q+=4)if(anchors.includes(w(q))){
+        if(positions.length>=65536)return [];
+        positions.push(q);
     }
-    return plans;
+    for(const q of positions){
+        let t=null;
+        if(w(q+4)===0xe51ff004&&!overlaps(o,bytes,q,12)&&!(w(q+8)&1))t=w(q+8);
+        if(q+16<=rom.length&&w(q+4)===0xe59fc000&&w(q+8)===0xe12fff1c&&!overlaps(o,bytes,q,16))t=w(q+12);
+        if(within(t))roots.add(t);
+        if(roots.size>128)return [];
+    }
+    return [...roots].sort((a,b)=>a-b);
+}
+function proveExecutableBank(rom,bank){
+    const code=require("./cpuset-bank-audit").classify(rom,bank,true);
+    if(code.findings.length||code.unclassifiedBytes<0||!code.instructions.length)return null;
+    const literals=code.literals.slice().sort((a,b)=>a-b),values=literals.map(p=>rom.readUInt32LE(bank.source-ROM+p));
+    const valid=v=>v<=65535||v>=ROM&&v-ROM<rom.length||v>=0x02000000&&v<=0x02040000||
+        v>=0x03000000&&v<=0x03008000||v>=0x04000000&&v<0x04000400||v===((v&255)*0x01010101)>>>0;
+    if(values.some(v=>!valid(v)))return null;
+    const spans=[];
+    for(const ins of code.instructions.slice().sort((a,b)=>a.offset-b.offset)){
+        if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
+        else spans.push(ins.offset,ins.offset+ins.width);
+    }
+    return {...bank,spans,literals,values,instructions:code.instructions,externalTargets:code.externalTargets};
+}
+function proveArmStartupBanks(rom,initializers){
+    const candidates=discoverArmStartupBanks(rom,initializers);
+    return candidates.filter(bank=>!candidates.some(other=>other!==bank&&overlaps(other.dest,other.bytes,bank.dest,bank.bytes)))
+        .map(bank=>proveExecutableBank(rom,bank)).filter(Boolean);
 }
 
 function emitJava(dir,plans,initializers=[],armBanks=[]){
@@ -322,6 +350,11 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
         out.push(`static void copy${i}(Game g){switch(g.R[4]-12){`);
         for(const [j,row] of p.rows.entries()){
             out.push(`case ${hex(row.tableRow)}:copy${i}_${j}(g);return;`);
+            if(row.bank){
+                const b=row.bank;
+                methods.push(`private static void copy${i}_${j}(Game g){g.installTypedCrtBank(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes},new int[]{${b.spans.join(",")}},new int[]{${b.literals.join(",")}},new int[]{${b.values.map(hex).join(",")}});}`);
+                continue;
+            }
             if(row.forwarders){
                 const targets=row.forwarders.map(x=>hex(x.destination)).join(",");
                 methods.push(`private static void copy${i}_${j}(Game g){g.installTypedCrtForwarders(${hex(row.source)},${hex(row.destination)},${hex(row.control)},new int[]{${targets}});}`);
