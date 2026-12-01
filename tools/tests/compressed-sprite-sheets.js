@@ -74,3 +74,27 @@ for(const [id,entry,fn,blit,wrap,src,book] of [
     fs.writeFileSync(`${dir}/sprite-sheets-${id}.expect`,[id,results,scratch,ROM+book,ROM+table,ROM+rawSrc,rawBytes,rawTag,...rows.flat()].join(" ")+"\n");
 }
 console.log("PASS loop, direct compressed and selected raw sheet contracts plus 28 mutations");
+for(const [id,entry,loader,wrap,desc] of [[0,0x240,0x370,0x510,0x640],[1,0x28a,0x3b0,0x560,0x700]]){
+    const b=Buffer.alloc(0xb00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const ops=(p,v)=>v.forEach((x,i)=>h(p+2*i,x));
+    const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
+    const q=entry+14,pool=(entry+64)&~3,alloc=0x5c0,apply=0x5e0,src=desc+32,size=32+32*id,tag=17+id;
+    w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59f7000);w(0x204,0xe12fff17);w(0x208,ROM+entry+1);
+    h(entry,0x4c00|((pool-((entry+4)&~3))/4));w(pool,ROM+desc);
+    h(entry+2,0x2000);bl(entry+4,alloc);ops(entry+8,[0x1c01,0x1c20,0x2200|tag]);bl(q,loader);h(q+4,0xe7fe);
+    h(alloc,0x4770);h(apply,0x4770);
+    ops(loader,[0xb530,0x1c03,0x1c0c,0x1c15,0x20ce,0x0040,0x4285,0xdd07,0xe006]);
+    ops(loader+32,[0x6818,0x1c21]);bl(loader+36,wrap);
+    ops(loader+40,[0x1c20,0x1c29]);bl(loader+44,apply);h(loader+48,0xbd30);
+    ops(wrap,[0xdf11,0x4770]);
+    w(desc,ROM+src);h(desc+4,size);h(desc+6,tag);w(src,0x10|(size<<8));
+    for(let i=0,p=src+4;i<size;i++){if(!(i&7))b[p++]=0;b[p++]=(i*11+44+id)&255;}
+    const found=r=>api.prepare(r).plans.filter(x=>x.split);
+    assert.equal(found(b)[0].rows.get(ROM+desc).bytes,size);
+    for(const [at,val] of [[desc+6,tag+1],[loader+32,0x6810],[entry+10,0x1c28],[wrap,0xdf12],[desc+4,32+size]]){
+        const x=Buffer.from(b);x.writeUInt16LE(val,at);assert.equal(found(x).length,0);
+    }
+    fs.writeFileSync(`${dir}/sprite-split-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/sprite-split-${id}.expect`,[id,ROM+wrap,ROM+loader+41,ROM+desc,ROM+src,size,tag].join(" ")+"\n");
+}
+console.log("PASS relocated split sprite loader and rejecting mutations");

@@ -18,6 +18,16 @@ function prepare(rom){
         return good(place,4)?{place,value:w(place)}:null;
     };
     for(const p of find(rom,0xffff,0xb530,HEADER,rom.length-47)){
+        // A split loader accepts a descriptor plus a caller-provided work
+        // buffer and tag. Its other branch uses a different table; scope
+        // this plan to the exact descriptor read and the decompression
+        // call in the first branch.
+        if(shape(p,[0xb530,0x1c03,0x1c0c,0x1c15])&&
+            shape(p+14,[0xdd07])&&shape(p+32,[0x6818,0x1c21,0xf000,0xf800,0x1c20,0x1c29,0xf000,0xf800])){
+            const swi=bl(p+36);
+            if(shape(swi,[0xdf11,0x4770])&&good(bl(p+44),2))
+                loaders.set(p,{start:p,after:p+40,swi,scratch:0,rows:new Map(),split:true});
+        }
         if(!shape(p,[0xb530,0xb082,0x1c04]))continue;
         const fixed=shape(p+6,[0x6820,0x4d00,0x1c29,0xf000,0xf800]),
             dynamic=shape(p+6,[0x1c0d,0x6820,0xf000,0xf800]);
@@ -36,8 +46,13 @@ function prepare(rom){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const loader=loaders.get(bl(p));
         if(!loader)continue;
-        let ref=null,count=0;
-        if((h(p-2)&0xff00)===0x4800){ref=lit(p-2);count=1;}
+        let ref=null,count=0,tagArg=null;
+        if(loader.split){
+            if(shape(p-14,[0x4c00,0x2000,0xf000,0xf800,0x1c01,0x1c20])&&
+                (h(p-2)&0xff00)===0x2200&&good(bl(p-10),2)){
+                ref=lit(p-14);count=1;tagArg=h(p-2)&255;
+            }
+        }else if((h(p-2)&0xff00)===0x4800){ref=lit(p-2);count=1;}
         else if(shape(p-6,[0x2500,0x4c00,0x1c20,0xf000,0xf800,0x3408,0x3501])&&
             (h(p+8)&0xff00)===0x2d00&&h(p+10)===0xd9f8){ref=lit(p-4);count=1+(h(p+8)&255);}
         else if(shape(p-4,[0x4c00,0x1c20,0xf000,0xf800,0x1c20,0x3008,0xf000,0xf800,
@@ -48,15 +63,16 @@ function prepare(rom){
         }
         if(!ref||count>32)continue;
         const base=ref.value-ROM,end=base+count*8;
-        if((base&3)||!good(base,count*8)||overlaps(base,count*8,p-6,18)||
-            overlaps(base,count*8,ref.place,4)||overlaps(base,count*8,loader.start,46))continue;
+        if((base&3)||!good(base,count*8)||overlaps(base,count*8,p-(loader.split?14:6),loader.split?18:24)||
+            overlaps(base,count*8,ref.place,4)||overlaps(base,count*8,loader.start,loader.split?48:46))continue;
         const proposed=[];
         for(let at=base;at<end;at+=8){
             const data=w(at),bytes=h(at+4),tag=h(at+6);
-            if(bytes<32||bytes>32768||(bytes&31)||tag===65535||(data&3)||!good(data-ROM,6))break;
+            if(bytes<32||bytes>32768||(bytes&31)||tag===65535||
+                tagArg!==null&&tag!==tagArg||(data&3)||!good(data-ROM,6))break;
             const image=decodeLz77(rom,data);
             if(!image||image.size!==bytes||overlaps(base,count*8,data-ROM,image.end-(data-ROM))||
-                overlaps(loader.start,46,data-ROM,image.end-(data-ROM)))break;
+                overlaps(loader.start,loader.split?48:46,data-ROM,image.end-(data-ROM)))break;
             proposed.push({ptr:ROM+at,data,bytes,tag,image});
         }
         if(proposed.length!==count)continue;
@@ -71,8 +87,9 @@ function prepare(rom){
     }
     for(const p of loaders.values())if(p.rows.size){
         const index=plans.push(p)-1,addr=ROM+p.swi;
-        for(const [q,r,off] of [[p.start+(p.scratch?6:8),0,0],[p.after+2,1,6],[p.after+6,0,4]])
-            reads.set(ROM+q,`R[${r}]=NativeCompressedSpriteSheets.field${index}(g,R[4],${off});`);
+        const fields=p.split?[[p.start+32,0,0]]:[[p.start+(p.scratch?6:8),0,0],[p.after+2,1,6],[p.after+6,0,4]];
+        for(const [q,r,off] of fields)
+            reads.set(ROM+q,`R[${r}]=NativeCompressedSpriteSheets.field${index}(g,R[${p.split?3:4}],${off});`);
         if(!swis.has(addr))swis.set(addr,[]);
         swis.get(addr).push(index);
         if(plans.length>=16)break;
@@ -153,11 +170,11 @@ function emit(dir,prepared){
         lines.push("        } return offset==0?g.rw(pointer):g.ldrh(pointer+offset);","    }",
             `    static boolean unpack${i}(Game g){`,
             "        int[] r=g.R;int d=r[1];",
-            `        if(r[14]!=${hex(ROM+p.after+1)}||d!=r[5]||d<0x02000000||(d&3)!=0${p.scratch?`||d!=${hex(p.scratch)}`:""})return false;`,
-            "        switch(r[4]){");
+            `        if(r[14]!=${hex(ROM+p.after+1)}||d!=r[${p.split?4:5}]||d<0x02000000||(d&3)!=0${p.scratch?`||d!=${hex(p.scratch)}`:""})return false;`,
+            `        switch(r[${p.split?3:4}]){`);
         for(const r of p.rows.values()){
             const a=prepared.assets.get(r.data);
-            lines.push(`            case ${hex(r.ptr)}:if(r[0]!=${hex(r.data)}||d>${hex(END-r.bytes)})return false;`,
+            lines.push(`            case ${hex(r.ptr)}:if(r[0]!=${hex(r.data)}||d>${hex(END-r.bytes)}${p.split?`||r[5]!=${r.tag}`:""})return false;`,
                 `                g.installBiosDecoded(${hex(r.data)},d,0,${hex(ROM+a.image.end)},d+${r.bytes},d+${r.bytes},false,false,true,DATA${a.index});`,
                 "                return true;");
         }
