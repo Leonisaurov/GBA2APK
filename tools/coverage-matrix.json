@@ -39,6 +39,7 @@
       "domain": "Code discovery, PC-relative literals, indirect branches, initialized RAM and executable relocations",
       "gates": [
         "static-audit",
+        "guarded-memory",
         "relocated-holdouts",
         "arm-dispatch",
         "outlined-arm-dispatch",
@@ -192,6 +193,10 @@
     }
   ],
   "gates": {
+    "guarded-memory": {
+      "node": "tools/tests/guarded-memory.js",
+      "quick": true
+    },
     "coverage-journal": {
       "node": "tools/tests/coverage-journal.js",
       "quick": true

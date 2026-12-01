@@ -54,6 +54,7 @@ const atlasIndices=scalarModule?.taggedAtlasIndexLoads(rom,taggedSlices.plans);
 const tileLayouts=scalarModule?.pairedTileLayoutTables(rom);
 const uploadLayouts=scalarModule?.tileUploadDimensions(rom);
 
+const guardedMemory=require("./guarded-memory").createGuardedMemory();
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
@@ -1036,13 +1037,20 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
         }
       }
-      const pointerCopy=pointerCopies?.sites.get(a)??inlineAscii?.sites.get(a)??inlineAscii?.uniformSites.get(a)??tileLayouts?.sites.get(a)??uploadLayouts?.sites.get(a)??fifoOffsets?.sites.get(a)??erasedSlotScan?.sites.get(a)??ordinaryCartMode?.sites.get(a)??gbfsArchiveLookup?.sites.get(a)??gbfsMemberLookup?.sites.get(a)??gbfsEffect?.sites.get(a)??partialPalettes?.sites.get(a)??vramUploads?.tableSites.get(a);
-      if(pointerCopy&&c===original&&c!==null)
-        c=`if (${pointerCopy.guard}) { ${pointerCopy.assignment} } else { ${c} }`;
-      const sliceFields=taggedSlices?.sites.get(a)??sliceTiles?.sites.get(a)??atlasIndices?.sites.get(a);
-      if(sliceFields&&c===original&&c!==null)
-        c=sliceFields.map(f=>`if (${f.guard}) { ${f.assignment} } else `).join("")+`{ ${c} }`;
-      c=scalarField(field,original,c,a);
+      if(c===original&&c!==null){
+        if(field&&auditPath)scalarFieldSites.add((a|1)>>>0);
+        c=guardedMemory.lower(c,[
+          ["pointer-copy",pointerCopies?.sites.get(a)],["allocated-ascii",inlineAscii?.sites.get(a)],
+          ["uniform-scalars",inlineAscii?.uniformSites.get(a)],["paired-tile-layout",tileLayouts?.sites.get(a)],
+          ["tile-upload-dimensions",uploadLayouts?.sites.get(a)],["fifo-offsets",fifoOffsets?.sites.get(a)],
+          ["erased-save-slot",erasedSlotScan?.sites.get(a)],["ordinary-cart-mode",ordinaryCartMode?.sites.get(a)],
+          ["gbfs-archive",gbfsArchiveLookup?.sites.get(a)],["gbfs-member",gbfsMemberLookup?.sites.get(a)],
+          ["gbfs-effects",gbfsEffect?.sites.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
+          ["vram-tile-table",vramUploads?.tableSites.get(a)],["tagged-slice",taggedSlices?.sites.get(a)],
+          ["packed-slice",sliceTiles?.sites.get(a)],["atlas-index",atlasIndices?.sites.get(a)],
+          ["scalar-field",field],
+        ],auditPath?`thumb:${a}`:undefined);
+      }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
@@ -1719,8 +1727,10 @@ if (javaDir) {
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
     const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
     if(packedSample)emitted=packedSample;
-    const immutableReads=ins.thumb?[normalGamePak?.sites.get(address)]:[partialPalettes?.armSites.get(address),packedTilePairs?.sites.get(address),decimalPairs?.sites.get(address),vramUploads?.sites.get(address)];
-    for(const immutableRead of immutableReads)if(immutableRead)emitted=`if (${immutableRead.guard}) { ${immutableRead.assignment} } else { ${emitted} }`;
+    const immutableReads=ins.thumb?[["immutable-cart",normalGamePak?.sites.get(address)]]:[
+      ["vram-upload",vramUploads?.sites.get(address)],["decimal-or-marker",decimalPairs?.sites.get(address)],
+      ["packed-tile-pair",packedTilePairs?.sites.get(address)],["partial-palette",partialPalettes?.armSites.get(address)]];
+    emitted=guardedMemory.lower(emitted,immutableReads,auditPath?`ram-${ins.thumb?"thumb":"arm"}:${address}`:undefined);
     if(!ins.thumb&&indexedSprites?.assets.size&&spriteLayoutModule.indexedCopyLoop(rom,bank,ins.offset))
       emitted=`if(!g.cond(0xa)||!NativeSpriteLayout.readIndexedChunk(g)){ ${emitted} }`;
     if(mp2kMixer&&mp2kMixer.has(address)){
@@ -1834,6 +1844,7 @@ if (javaDir) {
     summary.codeDiscovery={erasedTailStart:erasedTail===rom.length?null:ROM_BASE+erasedTail,
       discardedTailEntrances:paddingStarts.size};
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
+    summary.guardedMemory=guardedMemory.audit();
     summary.profileInputs={seedCount:profile?.seeds.length??null,
       observedStarts:profile?.observed?.length??0,requestedRelocations:profile?.relocations.length??null,
       explicitThumbRange:!!profile?.thumbCodeRange};

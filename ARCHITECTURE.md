@@ -1,0 +1,43 @@
+# Auditoría y prioridades de GBA2APK
+
+El contrato es **traducir una ROM a código y recursos de Android**, sin
+leer la ROM original ni ejecutar un intérprete de CPU en la app. Una
+prueba que solo termina o que supera una escena no demuestra ese
+contrato. La unidad de trabajo será una clase de comportamiento con
+casos independientes, criterios de aceptación y un límite explícito.
+
+## Inventario
+
+| Área | Base que existe | Qué falta y cómo demostrarlo |
+| --- | --- | --- |
+| Decodificación ARM/Thumb | Inventario Thumb y comparaciones de instrucciones con registros, flags y memoria. | Barrer familias ARM con combinaciones de condiciones, registros, alineación y excepciones. Separar codificación rechazada, efecto incorrecto y tiempo desconocido. |
+| Flujo de control y código en RAM | Saltos directos e indirectos acotados; pruebas de reubicación, interworking e invalidación en RAM. | Construir un análisis común de flujo y procedencia entre funciones: un valor puede venir de un literal, una copia, un callback o un retorno. Separar destino imposible, desconocido y comprobado. Demostrar el mismo patrón con registros, compiladores y órdenes de copia distintos. El código generado o modificado sin prueba debe seguir rechazándose. |
+| Recursos y efectos | Hay modelos con límites para mosaicos, mapas, texto, audio, guardado y estructuras de arranque. | Hoy demasiadas pruebas redescubren el recurso para cada consumidor. Compartir el hecho de origen/tipo, anchura, límites, destino y efectos en registros. Usar un único plan de lecturas verificadas. Después extenderlo a rangos, descartes y efectos que atraviesan llamadas. Comparar bytes y estado fuera del rango, además del resultado visible. |
+| Bus, DMA, vídeo, audio y BIOS | Registros y servicios probados por separado; ocho ROMs públicas exactas en la última comparación completa de ese grupo. | La referencia BGX tiene 318 píxeles distintos aunque el mosaico de sprites coincide. El DMA debe llevar progreso y ciclos entre líneas, no aplicar una ráfaga como una operación instantánea. Verificar ambos órdenes en el borde, reinicio, repetición, IRQ y audio; separar fidelidad de servicio BIOS, periférico y temporización. Quedan BIOS, sonido y configuración no modelados. |
+| Arranque y guardado | Arranque desligado, Flash/SRAM/EEPROM acotados, guardado normal y Continue reproducidos en más de una cadena. | Cruzar SDKs, tamaños, errores de medio, reinicio y reanudación. Separar guardado normal del estado instantáneo de la app. Un guardado bueno no certifica el flujo completo de juego. |
+| Compilador reproducible | Node y Rhino emiten el mismo Java en pruebas seleccionadas; matriz con diario reanudable. | Medir paridad por cada clase de recurso y revisar límites de memoria, tamaños de método y tiempo de compilación. Registrar cobertura, fallos y casos omitidos por separado, con revisión y perfil exactos. Aislar las rutas diagnósticas históricas del flujo normal: el arnés todavía incluye un callback Flash específico de FireRed en modo **con ROM** y la fábrica conserva recursos Snek de diagnóstico. |
+| Android y funciones de app | El diseño incorpora controles, audio y persistencia; las pruebas actuales son de JVM. | Instalar y probar el APK, comprobar rendimiento, ciclo de vida, accesibilidad, aspecto/control nativo y guardado. Después estados, retroceso, trucos y enlace según el [plan de app](ROADMAP.md). No se da por hecho soporte Android por una prueba de host. |
+
+## Orden de ejecución
+
+1. **Una capa común para lecturas verificadas.** Consolidar la composición
+   de las pruebas existentes, evitar que una prueba de recurso silencie
+   otra y publicar sitios, responsables y conflictos. Es un paso de
+   integración, no una afirmación de que ya existe una IR de efectos.
+2. **Procedencia y efectos reutilizables.** Extraer hechos de instrucciones
+   y de sus saltos, unir caminos conservadoramente y propagar argumentos y
+   retornos. Representar operaciones con semántica (por ejemplo, copia
+   ordenada de un rango), no con una cadena de excepciones ligadas a
+   direcciones de un juego. Migrar primero carga, copia y reubicación:
+   son causas comunes de los fallos que vimos en aplicaciones distintas.
+3. **Reloj de periféricos.** Probar el planificador por evento y el avance
+   de DMA por unidad sin perder semántica de bus. Comparar referencias de
+   hardware y fixtures de bordes. No compensar un desajuste añadiendo una
+   excepción por coordenada, imagen o ROM.
+4. **Contrastar el conjunto.** Añadir casos diferenciados por tipo de
+   instrucción, recurso, tamaño, compilador y variante; incluir casos que
+   deben ser rechazados. Usar juegos y ROMs públicas como validación
+   externa de lo construido, no como lista de casos para implementar.
+
+No se abre la ROM en ejecución, no se permite una copia genérica de
+cartucho como atajo y no se cuentan los casos pendientes como aprobados.
