@@ -27,7 +27,8 @@
         "multiply-oracle",
         "bus-oracle",
         "block-oracle",
-        "banked-register-transfers"
+        "banked-register-transfers",
+        "psr-modes"
       ],
       "open": [
         "coverage of architectural edge conditions is limited to the vectors exercised"
@@ -203,6 +204,10 @@
     },
     "banked-register-transfers": {
       "bash": "java/check-banked-transfers.sh",
+      "quick": true
+    },
+    "psr-modes": {
+      "bash": "java/check-psr-vectors.sh",
       "quick": true
     },
     "static-audit": {

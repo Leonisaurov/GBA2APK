@@ -110,7 +110,7 @@ function translateARM(instr, addr) {
   }
   if ((instr & 0x0FB0F000) === 0x0320F000 ||  // MSR CPSR_<fields>, #imm
       (instr & 0x0FB0FFF0) === 0x0120F000) {  // MSR CPSR_<fields>, Rm
-    const fields = (instr >> 16) & 0xF;       // bit0=c(NZCV) bit1=x bit2=f(I? GBATEK: f=FIQ) bit3=i(IRQ)
+    const fields = (instr >> 16) & 0xF;       // c=control, x=extension, s=status, f=flags
     const use_spsr = (instr >> 22) & 1;
     const I = (instr >> 25) & 1;
     const rotate = ((instr >>> 8) & 15) * 2, value = instr & 255;

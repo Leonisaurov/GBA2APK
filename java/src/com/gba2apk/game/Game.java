@@ -366,11 +366,31 @@ public final class Game {
         }
         CPSR=x;
     }
-    int mrs(int source){return source==0 ? CPSR : spsr[CPSR&31];}
+    private static boolean hasSavedStatus(int mode){
+        return mode==0x11||mode==0x12||mode==0x13||mode==0x17||mode==0x1b;
+    }
+    int mrs(int source){
+        if(source==0)return CPSR;
+        int mode=CPSR&31;
+        if(!hasSavedStatus(mode))unsupported("lectura SPSR sin registro de estado guardado");
+        return spsr[mode];
+    }
     void msr(int value,int fields,int source){
-        int mask=0; for(int i=0;i<4;i++)if((fields&(1<<i))!=0)mask|=255<<(8*i);
-        if(source!=0){int m=CPSR&31;spsr[m]=(spsr[m]&~mask)|(value&mask);}
-        else {if((CPSR&31)==0x10)mask&=0xff000000;psr((CPSR&~mask)|(value&mask));}
+        // ARMv4T exposes NZCV in the flags byte. The extension/status
+        // bytes are unallocated. The live T bit is not changed by MSR.
+        int mode=CPSR&31,mask=(fields&8)!=0?0xf0000000:0;
+        if(source!=0){
+            if(!hasSavedStatus(mode))unsupported("escritura SPSR sin registro de estado guardado");
+            if((fields&1)!=0)mask|=255;
+            spsr[mode]=(spsr[mode]&~mask)|(value&mask);
+            return;
+        }
+        if((fields&1)!=0&&mode!=0x10){
+            int next=value&31;
+            if(next!=0x10&&next!=0x1f&&!hasSavedStatus(next))unsupported("modo ARM no válido en MSR");
+            mask|=0xdf;
+        }
+        psr((CPSR&~mask)|(value&mask));
     }
     void exception_return(int pc){
         int mode=CPSR&31;
