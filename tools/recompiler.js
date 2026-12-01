@@ -659,7 +659,7 @@ function buildBlockTop(addr, thumb, queue) {
    * destino se siembra como bloque propio. `branchTargets` se llena en un pre-pase. */
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
   let auditExit=null,auditUnsupported=null;
-  const guardedLocalTransfers=new Set();
+  const guardedLocalTransfers=new Set(),auditLiteralReads=[],auditThumbLinks=[];
   const auditExternal=[];
   while (n < MAX_INSTR_PER_BLOCK && blocks.length < maxBlocks) {
     const off = a - ROM_BASE;
@@ -698,8 +698,10 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
-      if(noCartridge && (half&0xf800)===0x4800)
-        c=lowerWordLiteral(((a+4)&~3)+((half&255)*4),(half>>>8)&7,14)||c;
+      if(noCartridge && (half&0xf800)===0x4800){
+        const address=((a+4)&~3)+((half&255)*4),lowered=lowerWordLiteral(address,(half>>>8)&7,14);
+        if(lowered){c=lowered;if(auditPath)auditLiteralReads.push(address);}
+      }
       if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
       if(noCartridge&&half===0xdf0b)c=lowerPaletteTransfer(off,true,n)||c;
       if(half===0xdf0b&&cpuSetSites.has(a)){
@@ -885,6 +887,10 @@ function buildBlockTop(addr, thumb, queue) {
          (guardedThumbTransfers.has(a)||half===0x46f7&&localThumbHelperLoads.has(a-8))))
         auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic",
           family:translationAudit.indirectFamily(true,half)};
+      if(localThumbModule&&prevAddr===a-2&&(fl.link||(half&0xf800)===0xe000)){
+        const proof=localThumbModule.splitThumbLink(rom,off,seenLocal);
+        if(proof&&seedTarget(proof.target)&&auditPath)auditThumbLinks.push(proof);
+      }
       if (fl && typeof fl.target === "function") {
         const t = fl.target(a) >>> 0;
         if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: true,
@@ -899,7 +905,11 @@ function buildBlockTop(addr, thumb, queue) {
           const literal=((a&~3)+(load&255)*4)>>>0;
           if (literal>=ROM_BASE && literal-ROM_BASE+4<=rom.length) {
             const target=(romU32(literal-ROM_BASE)+(half&0x7ff)*2)|1;
-            seedTarget(target>>>0);
+            if(seedTarget(target>>>0)&&auditPath&&
+                (literal>=a+2||literal+4<=a-4)&&
+                ((target&~1)<a-4||(target&~1)>a)&&
+                ((target&~1)<literal||(target&~1)>=literal+4))
+              auditThumbLinks.push({producer:a-4,suffix:a,target:target>>>0,form:"literal-link"});
           }
         }
       }
@@ -1024,6 +1034,7 @@ function buildBlockTop(addr, thumb, queue) {
         const lowered=lowerWordLiteral(address,rd,instr>>>28);
         if(lowered){
           c=lowered;
+          if(auditPath)auditLiteralReads.push(address);
           if(rd===15){
             const target=(romU32(address-ROM_BASE)&~3)>>>0;
             if(target>=ROM_BASE&&inRom(target-ROM_BASE))succs.push({addr:target,thumb:false});
@@ -1205,7 +1216,8 @@ function buildBlockTop(addr, thumb, queue) {
     lines.push(`  return;`);
     succs.push({ addr: a >>> 0, thumb, local:true });
   }
-  blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported });
+  blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
+    auditLiteralReads,auditThumbLinks });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
     branchTargets.add(k);

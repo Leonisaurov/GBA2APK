@@ -2,6 +2,25 @@
 const fs=require("node:fs"),path=require("node:path");
 const ROM=0x08000000,HEX=n=>"0x"+(n>>>0).toString(16);
 
+// The two halves of Thumb BL need not be adjacent. Keep a limited,
+// explicitly connected producer path; raw 0xf8xx words are not proofs.
+exports.splitThumbLink=function(rom,site,seen){
+    const h=p=>rom.readUInt16LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    if(!fit(site,2))return null;
+    const terminal=h(site),branch=(terminal&0xf800)===0xe000;
+    const suffix=branch?site+4+((terminal<<21)>>20):site;
+    if(!fit(suffix,2)||(h(suffix)&0xf800)!==0xf800)return null;
+    let producer=site-2;
+    while(producer>=site-8&&fit(producer,2)&&seen.has(ROM+producer)&&h(producer)===0x46c0)producer-=2;
+    if(producer<site-8||!fit(producer,2)||!seen.has(ROM+producer))return null;
+    const op=h(producer);
+    if(!branch&&producer===site-2||(op&0xf800)!==0xf000||
+        branch&&suffix>=producer&&suffix<=site)return null;
+    const link=ROM+producer+4+((op<<21)>>9),offset=link-ROM+2*(h(suffix)&2047);
+    if(!fit(offset,2)||offset>=producer&&offset<=site||offset===suffix)return null;
+    return {producer:ROM+producer,suffix:ROM+suffix,target:(ROM+offset)|1,form:branch?"direct-branch":"linear"};
+};
+
 // Thumb-1 libgcc case ABI: LR points to the table, r0 selects a
 // case, and the helper adjusts LR itself before returning with BX.
 exports.gccHelper=function(rom,start){

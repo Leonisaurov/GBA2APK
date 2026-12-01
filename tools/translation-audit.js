@@ -48,12 +48,16 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
     // Inventory every emitted unresolved terminator, including callback-
     // rooted regions that entry-only traversal cannot see. Deduplicate
     // splits by instruction site and ISA, not by Java block address.
-    const bySite=new Map();
+    const bySite=new Map(),wordLiterals=new Set(),linkEdges=new Map();
     for(const block of blocks){
+        if(block.aliasOf!==undefined)continue;
+        for(const address of block.auditLiteralReads??[])wordLiterals.add(address);
+        for(const edge of block.auditThumbLinks??[])
+            linkEdges.set(`${edge.producer}:${edge.suffix}:${edge.target}`,edge);
         const exit=block.auditExit;
-        if(!exit||exit.kind==="return"||block.aliasOf!==undefined)continue;
+        if(!exit||exit.kind==="return")continue;
         const mode=block.key&1?"thumb":"arm",id=mode+":"+exit.site;
-        const item=bySite.get(id)??{family:mode+"."+(exit.family??"other"),entryReachable:false};
+        const item=bySite.get(id)??{site:exit.site,family:mode+"."+(exit.family??"other"),entryReachable:false};
         item.entryReachable||=seen.has(block.key);
         bySite.set(id,item);
     }
@@ -63,6 +67,9 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         row.emittedSites++;if(x.entryReachable)row.entryReachableSites++;
         familyCounts.set(x.family,row);
     }
+    const suffixSites=[...bySite.values()].filter(x=>x.family==="thumb.bl-suffix"),
+        provenSuffixes=new Set([...linkEdges.values()].map(x=>x.suffix));
+    const literalOverlap=suffixSites.filter(x=>wordLiterals.has(x.site&~3));
     return {
         version:1,scope:"entry and emitted static edges only; no runtime proof",
         entry,budget,budgetReached:blocks.filter(x=>x.aliasOf===undefined).length>=budget,
@@ -71,7 +78,16 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         coverage:{instructions:{scope:"unique emitted instruction addresses reached by the audited static graph",modes:instructionModes},
             indirectTransfers:{
                 scope:"unresolved indirect terminators in emitted blocks; no claims about undecoded code, conditional ARM exits or live coverage",
-                emittedSites:bySite.size,byFamily:Object.fromEntries([...familyCounts].sort())
+                emittedSites:bySite.size,byFamily:Object.fromEntries([...familyCounts].sort()),
+                thumbLinkHalves:{
+                    scope:"corroborated incoming paths and typed literal overlaps; neither excludes other callers",
+                    suffixSites:suffixSites.length,
+                    suffixSitesOverlappingWordLiteral:literalOverlap.length,
+                    entryGraphSuffixSitesOverlappingWordLiteral:literalOverlap.filter(x=>x.entryReachable).length,
+                    suffixSitesWithProvenIncomingLink:suffixSites.filter(x=>provenSuffixes.has(x.site)).length,
+                    provenIncomingLinks:linkEdges.size,
+                    examples:[...linkEdges.values()].slice(0,24)
+                }
             }},
         examples:{missingStaticEdges:[...missing.values()].slice(0,24),indirect:indirect.slice(0,24),
             externalDirectEdges:external.slice(0,24),unloweredSites:unsupported.slice(0,24)}

@@ -42,5 +42,15 @@ const inventory=audit({entry:0x100,blocks,discarded:new Set(),budget:100}).cover
 assert.equal(inventory.emittedSites,3);
 assert.deepEqual(inventory.byFamily,{"arm.ldm-pc":{emittedSites:1,entryReachableSites:1},
     "thumb.bx-register":{emittedSites:2,entryReachableSites:1}});
+const suffixBlocks=blocks.concat(
+    {key:0x601,succs:[],auditLiteralReads:[0x608],auditExit:{site:0x60a,kind:"dynamic",family:"bl-suffix"}},
+    {key:0x701,succs:[],auditExit:{site:0x708,kind:"dynamic",family:"bl-suffix"},
+        auditThumbLinks:[{producer:0x700,suffix:0x708,target:0x751,form:"linear"}]}
+);
+const suffix=audit({entry:0x601,blocks:suffixBlocks,discarded:new Set(),budget:100}).coverage.indirectTransfers.thumbLinkHalves;
+assert.equal(suffix.suffixSites,2);
+assert.equal(suffix.suffixSitesOverlappingWordLiteral,1);
+assert.equal(suffix.entryGraphSuffixSitesOverlappingWordLiteral,1);
+assert.equal(suffix.suffixSitesWithProvenIncomingLink,1);
 console.log("PASS faltantes por presupuesto, inventario separado y perfil vacío sin falsa compatibilidad");
 NODE
