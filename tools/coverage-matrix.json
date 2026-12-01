@@ -76,6 +76,7 @@
         "classic-erased-slot",
         "gbfs-archive-lookup",
         "gbfs-member-lookup",
+        "gbfs-effect-catalog",
         "word-loop-executable-ram",
         "ram-mixer-tables",
         "ram-mixer-pcm",
@@ -419,6 +420,9 @@
     "thumb-enum-tables": {
       "node": "tools/tests/thumb-enum-tables.js",
       "quick": true
+    },
+    "gbfs-effect-catalog": {
+      "bash": "java/check-gbfs-effect-catalog.sh"
     },
     "gbfs-member-lookup": {
       "bash": "java/check-gbfs-member-lookup.sh"

@@ -142,6 +142,11 @@ clave y la búsqueda binaria. Se prueban dos ubicaciones y coincidencias
 exactas, ausentes y por prefijo (estas últimas no son coincidencias).
 El puntero del miembro puede devolverse sin exponer sus datos al bus;
 el uso de esos datos todavía requiere contratos de recurso separados.
+Por ejemplo, un catálogo de efectos ligado al banco Maxmod declara tres
+grupos de identificadores. La versión verificada valida extensiones,
+recuentos y referencias contra el banco asociado antes de devolver el
+marcador y el primer recuento en sus lectores exactos. Todavía no
+traduce las copias de las listas de identificadores ni del audio.
 
 Las lecturas de escalares ARM también conservan una dirección probada
 cuando se guarda y recupera de la pila. Se prueban desplazamientos

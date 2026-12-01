@@ -1,0 +1,63 @@
+"use strict";
+const fs=require("node:fs"),assert=require("node:assert/strict"),ROM=0x08000000,output=process.argv[2];
+const A=require("../gbfs-archive-lookup").classicGbfsLookup,M=require("../gbfs-member-lookup").classicGbfsMembers,
+    C=require("../gbfs-effect-catalog").gbfsEffectCatalog;
+const source=fs.readFileSync(output+"/gbfs-member-one.gba"),archive=0x2600,effect=archive+0x70,bank=archive+0x400;
+for(const [id,base,marker] of [["one",0x1280,0x51],["two",0x14c0,0x6b]]){
+    const src=Buffer.from(source),r=src,h=(p,v)=>r.writeUInt16LE(v,p),w=(p,v)=>r.writeUInt32LE(v>>>0,p);
+    const p=base+40,imp=base+0x280,stub=base+0x400,refs=base+0x300;
+    const seq=(p,...a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const bl=(p,target)=>{const d=(target-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    const lit=(p,reg,ref,value)=>{
+        const d=ref-((p+4)&~3);assert.equal(d&3,0);assert.ok(d>=0&&d<=1020);
+        h(p,0x4800|reg<<8|d>>>2);w(ref,value);
+    };
+    // Relocated independent producer with two version markers and package
+    // members whose names differ from the authentic checkpoint.
+    w(archive+16,0x498);w(archive+56,32);w(archive+60,0x70);
+    w(archive+88,152);w(archive+92,0x400);
+    [marker,2,2,0,1,1,1,0].forEach((v,i)=>w(effect+4*i,v));
+    h(bank,3);h(bank+2,2);r.write("*maxmod*",bank+4);
+    for(let i=0;i<5;i++){
+        const off=32+24*i;w(bank+12+4*i,off);w(bank+off,16);
+        r[bank+off+4]=i<3?1:0;r[bank+off+5]=24;
+    }
+    // The original archive finder still seeds the linked member leaf; a
+    // separate fixture call gives the compiler verified reachable read PCs.
+    bl(0x2a4,base-6);h(0x2a8,0xe7fe);h(stub,0x4770);
+    const getter=0x500;
+    lit(base-6,1,refs,ROM+0xd40);bl(base-4,getter);
+    seq(base,0x1e04,0xd101,0,0,0x9e01,0x002a,0,0x0030,0,0,0x0030,0,0,
+        0x9b03,0x619c,0,0,0,0,0);
+    for(const q of [base+4,base+16,base+22,base+30])bl(q,stub);
+    lit(base+12,1,refs+4,ROM+0xd40);lit(base+34,1,refs+8,ROM+0xd20);bl(base+36,getter);
+    seq(p,0x6803,0x0006,0x2b00|marker,0xd101,0,0,0x9c01,0x002a,0x0020,0,0,0,0x0020,0,0,0xe7fe);
+    bl(p+8,imp);lit(p+18,1,refs+12,ROM+0xd40);bl(p+20,stub);bl(p+26,stub);
+    seq(imp,0x9c01,0x002a,0x0020,0,0,0,0x0020,0x0034,0,0,0x6873,0x3408,0x2b00,
+        0xdd27,0x1e5a,0x2a08,0xd801,0,0,0x0022,0,0x4302,0x0752,0xd000,0xe0ad,
+        0x360c,0x4286,0xd100,0xe0a9,0x085a,0x0007,0x4680,0x0026,0x2100,0x0010,0x469c,
+        0xce0c,0x3101,0xc70c,0x4281,0xd1fa,0x4663,0x2601,0x0019,0x43b1,0x0089,0x4640,
+        0x1862,0x4233,0xd001,0x6812,0x5042,0x009b,0x18e4,0xcc08,0xe7fe);
+    lit(imp+6,1,refs+16,ROM+0xd40);lit(imp+40,0,refs+20,0x02000700);
+    for(const q of [imp+8,imp+16,imp+34])bl(q,stub);
+    const inspect=x=>C(x,M(x,A(x))),result=inspect(r);
+    assert.deepEqual(result.plans,[{site:ROM+p,countSite:ROM+imp+20,marker,listCounts:[2,1,1],
+        bankSamples:3,bankModules:2}]);
+    for(const mutant of [
+        x=>x.writeUInt16LE(0x6802,p),x=>x.writeUInt16LE(0x2b00|(marker+1),p+4),x=>x.writeUInt16LE(0x6872,imp+20),
+        x=>x.writeUInt16LE(0xce08,imp+72),x=>x.writeUInt32LE(0xdeadbeef,effect+4),
+        x=>x.writeUInt32LE(3,effect+8),x=>x.writeUInt32LE(2,effect+12),x=>x.writeUInt32LE(1,effect+28),
+        x=>x.writeUInt32LE(2,effect+28),x=>x.writeUInt32LE(0x494e414d,bank+4),
+        x=>x.writeUInt32LE(40,bank+12),x=>x.writeUInt32LE(0x1000,bank+32),
+        x=>x.writeUInt8(0,bank+36),x=>x.writeUInt32LE(ROM+0xd20,refs),
+    ]){
+        const x=Buffer.from(r);mutant(x);assert.equal(inspect(x).plans.length,0);
+    }
+    const save=(id,reject)=>{
+        fs.writeFileSync(`${output}/gbfs-effect-${id}.gba`,r);
+        fs.writeFileSync(`${output}/gbfs-effect-${id}.expect`,[ROM+p,ROM+imp+20,ROM+effect,marker,2,reject].join(" ")+"\n");
+    };
+    save(id,0);
+    if(id==="one"){w(effect+12,3);save("reject",1);}
+}
+console.log("PASS two relocations and markers; GBFS lists and Maxmod geometry, wrong IDs, malformed banks and code alternatives refused");

@@ -21,7 +21,7 @@ const COMPARE=[
 ];
 
 function classicGbfsMembers(rom,lookup){
-    const plans=[],sites=new Map(),result={plans,sites};
+    const plans=[],sites=new Map(),bindings=[],result={plans,sites,bindings};
     const winners=[...new Set((lookup?.plans||[]).map(p=>p.archive))].filter(x=>x!==null);
     if(winners.length!==1)return result;
     const base=winners[0],size=rom.length,pak=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}`;
@@ -58,7 +58,7 @@ function classicGbfsMembers(rom,lookup){
     for(let i=0;i<count;i++){
         const addr=base+dir+i*32,name=nameAt(addr-ROM,24,false);
         if(!name||i&&rows[i-1].name>=name)return result;
-        rows.push({addr,name,offset:w(addr-ROM+28)});
+        rows.push({addr,name,offset:w(addr-ROM+28),size:w(addr-ROM+24)});
     }
     const leaves=[];
     for(const p of find(0xffff,GET[0])){
@@ -91,6 +91,10 @@ function classicGbfsMembers(rom,lookup){
     for(const {p,copy,wrapper,compare} of leaves){
         const calls=byEntry.get(p);
         if(!calls.length)continue;
+        for(const c of calls){
+            const row=rows.find(r=>r.name===c.name);
+            if(row)bindings.push({ret:c.link,getter:ROM+p,archive:base,payload:base+row.offset,size:row.size});
+        }
         const active=`R[0]==${hex(base)}`;
         const archLink=isLink("g.rw(R[13]+44)",calls);
         add(p+2,`${active}&&${allowsStack(16)}&&(${isLink("R[14]",calls)})`,`R[5]=${dir};`);
