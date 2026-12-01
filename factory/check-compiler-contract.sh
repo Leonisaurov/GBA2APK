@@ -202,7 +202,7 @@ for id in 0 1; do
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/BgLayerLayoutProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.BgLayerLayoutProbe "${expected[@]}"
 done
-for id in 0 1; do
+for id in 0 1 2 3; do
   name="heap-lz-$id"
   read -r -a expected < "$d/fixtures/$name.expect"
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \

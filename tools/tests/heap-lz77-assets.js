@@ -53,5 +53,42 @@ for(const [id,entry,parent,fn,alloc,wrap,src] of [
     assert.equal(api.prepare(badWorld,[{heap:fn,source:ROM+worldAsset}]).assets.has(ROM+worldAsset),false);
     fs.writeFileSync(`${dir}/heap-lz-${id}.gba`,b);
     fs.writeFileSync(`${dir}/heap-lz-${id}.expect`,[cell,visible,ROM+src,...bytes].join(" ")+"\n");
+    // Another compiler can keep the compressed source in a temporary
+    // register, even while preparing a different literal or stack argument.
+    const renamed=Buffer.from(b);
+    const move=(dst,src)=>0x4600|(dst&7)|((dst&8)<<4)|(src<<3);
+    if(parent){
+        const words=[0xb081,0,move(8,2),0x2000,0x9000,0x2003,0x2200,0x2300,move(1,8),0,0,0x2779,0xe7fe];
+        words.forEach((v,i)=>renamed.writeUInt16LE(v,entry+2*i));
+        renamed.writeUInt16LE(0x4a00|((pool-((entry+6)&~3))/4),entry+2);
+        const delta=parent-(entry+18)-4;
+        renamed.writeUInt16LE(0xf000|((delta>>12)&2047),entry+18);
+        renamed.writeUInt16LE(0xf800|((delta>>1)&2047),entry+20);
+    }else{
+        const words=[0,0x1c10,0,0,0,0x2779,0xe7fe];
+        words.forEach((v,i)=>renamed.writeUInt16LE(v,entry+2*i));
+        renamed.writeUInt16LE(0x4a00|((pool+4-((entry+4)&~3))/4),entry);
+        renamed.writeUInt16LE(0x4900|((pool-((entry+8)&~3))/4),entry+4);
+        const delta=fn-(entry+6)-4;
+        renamed.writeUInt16LE(0xf000|((delta>>12)&2047),entry+6);
+        renamed.writeUInt16LE(0xf800|((delta>>1)&2047),entry+8);
+    }
+    // Use a real overlapping back-reference: repeat one byte (direct)
+    // or a three-byte pattern (queued) through the end of the output.
+    const period=parent?3:1,repeat=len-period;
+    renamed[src+4]=0x80>>>period;
+    for(let i=0;i<period;i++)renamed[src+5+i]=bytes[i];
+    renamed[src+5+period]=(repeat-3)<<4;
+    renamed[src+6+period]=period-1;
+    const expanded=Array.from({length:len},(_,i)=>bytes[i%period]);
+    assert.deepEqual(Array.from(api.prepare(renamed).assets.get(ROM+src).data),expanded);
+    for(const instruction of [0x2200,0xe000,0x6812,move(parent?8:0,15)]){
+        const bad=Buffer.from(renamed);
+        bad.writeUInt16LE(instruction,entry+(parent?4:2));
+        assert.equal(api.prepare(bad).assets.has(ROM+src),false);
+    }
+    fs.writeFileSync(`${dir}/heap-lz-${id+2}.gba`,renamed);
+    fs.writeFileSync(`${dir}/heap-lz-${id+2}.expect`,[cell,visible,ROM+src,...expanded].join(" ")+"\n");
+
 }
-console.log("PASS direct and queued allocated LZ77 caller contracts plus 13 mutations");
+console.log("PASS direct and queued allocated LZ77 callers, aliases and 21 mutations");

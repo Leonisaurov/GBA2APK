@@ -34,14 +34,7 @@ function prepare(rom,tilesetGraphics=[]){
     for(const {p,dest} of calls){
         const wrapper=roots.get(dest);
         if(!wrapper)continue;
-        // direct caller: LDR R0, source; then only safe setup of other low registers
-        for(let q=p-2;q>=p-10&&q>=HEADER;q-=2){
-            const instruction=h(q);
-            if((instruction&0xff00)===0x4800){const arg=lit(q);if(arg)note(wrapper,arg,p,q);break;}
-            const rd=(instruction>>>8)&7;
-            if((instruction&0xff00)===0xa900)continue; // R1 = SP + offset: output size slot, leaves source intact.
-            if((instruction&0xf800)!==0x2000||rd===0)break;
-        }
+        traceSource(wrapper,p,0,false);
         const parent=p-44;
         // Context: a scheduled BG queue gives its source in R1, then calls
         // the allocator with that preserved source and a size output slot.
@@ -52,13 +45,7 @@ function prepare(rom,tilesetGraphics=[]){
     for(const {p,dest} of calls){
         const wrapper=parents.get(dest);
         if(!wrapper)continue;
-        for(let q=p-2;q>=p-16&&q>=HEADER;q-=2){
-            const ins=h(q);
-            if((ins&0xff00)===0x4900){const arg=lit(q);if(arg)note(wrapper,arg,p,q);break;}
-            if((ins&0xf800)===0x9000)continue;
-            if((ins&0xf800)===0x2000&&((ins>>>8)&7)!==1)continue;
-            break;
-        }
+        traceSource(wrapper,p,1,true);
     }
     for(const {heap,source} of tilesetGraphics){
         const wrapper=roots.get(heap);
@@ -79,6 +66,35 @@ function prepare(rom,tilesetGraphics=[]){
         swis.get(k).push(id);
     }
     return {readers,swis,plans,assets};
+    // A bounded backward slice of the argument, not a search for any LZ header.
+    // Only cross instructions with a known destination and no control transfer.
+    function traceSource(wrapper,p,reg,queue){
+        for(let q=p-2;q>=Math.max(HEADER,p-16);q-=2){
+            const ins=h(q),op=ins&0xf800;
+            if(op===0x4800){ // LDR Rd, [PC, #imm]
+                if(((ins>>>8)&7)!==reg)continue;
+                const arg=lit(q);
+                if(arg)note(wrapper,arg,p,q);
+                return;
+            }
+            if((ins&0xffc0)===0x1c00||(ins&0xffc0)===0){ // ADD #0 or LSL #0
+                if((ins&7)===reg)reg=(ins>>>3)&7;
+                continue;
+            }
+            if((ins&0xff00)===0x4600){ // MOV, including a high register
+                const dst=(ins&7)|((ins>>>4)&8),src=(ins>>>3)&15;
+                if(dst>=13||src>=13)return; // do not treat PC, SP or LR as an alias
+                if(dst===reg)reg=src;
+                continue;
+            }
+            if(op===0x2000||op===0xa800){ // immediate or SP-relative address
+                if(((ins>>>8)&7)===reg)return;
+                continue;
+            }
+            if(queue&&(ins&0xf800)===0x9000)continue; // STR Rd, [SP, #imm]
+            return;
+        }
+    }
     function note(wrapper,arg,caller,begin){
         const p=arg.value-ROM;
         if(!ok(p,6)||(p&3))return;
