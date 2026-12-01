@@ -254,6 +254,43 @@ function prepare(rom,world=[]){
             `R[${r}]=R[0]==0x${src.toString(16)}?0:g.rw((R[0]&~3)+${4*i});`);
         sites.set(ROM+p,code.join("")+"R[0]+=12;");
     }
+    // Two mode-selectors use the same bank: one copies a fixed row,
+    // while the other reads a single member. Derive the exact row count
+    // from the layout and prove the copy consumer's original word stride.
+    for(const p of find(rom,0xffff,0x7811,HEADER+2,rom.length-82)){
+        const f=p-2,g=f+28;
+        if(!ok(f,84)||(h(f)&0xff00)!==0x4800||
+            !eq(f+2,[0x7811,0x0089,0x1809,0x6808,0x2100])||(h(f+12)&0xff00)!==0x2200||
+            !eq(f+18,[0xbc10,0xbc01,0x4700])||!eq(g,[0xb570,0x0600,0x0e02])||(h(g+6)&0xff00)!==0x2a00||
+            !eq(g+8,[0xd818])||(h(g+10)&0xff00)!==0x4900||(h(g+12)&0xff00)!==0x4800||
+            !eq(g+14,[0x7800,0x0080,0x1840,0x6801,0x0050,0xe00a])||
+            !eq(g+36,[0x1d21,0x1851])||(h(g+40)&0xff00)!==0x4800||
+            !eq(g+42,[0x7800,0x6809,0x0040,0x1840,0x8800]))continue;
+        const copy=bl(f+14),len=h(f+12)&255,base=source(f),at=base-ROM;
+        if(len<2||len>32||(h(g+6)&255)!==len-1||base===null||source(g+10)!==base||(at&3)||!ok(at,8)||
+            source(g+12)!==source(g+40)||
+            !eq(copy,[0xb570,0x1c05,0x0609,0x0e0c,0x0612,0x0e16,0x42b4,0xd209,0x8828,0x1c21])||
+            !ok(bl(copy+20),2)||!eq(copy+24,[0x3502,0x1c60,0x0600,0x0e04,0x42b4,0xd3f5,0xbc70,0xbc01,0x4700]))continue;
+        const slot=source(g+12),first=w(at),n=(base-first)/(2*len);
+        if(!Number.isInteger(n)||n<2||n>8||!ok(first-ROM,2*n*len)||memberships.size+n>32||
+            !(slot>=0x02000000&&slot<0x02040000||slot>=0x03000000&&slot<0x03008000))continue;
+        const sources=Array.from({length:n},(_,i)=>w(at+4*i));
+        if(sources.some((v,i)=>v!==first+2*len*i||memberships.has(v)))continue;
+        for(const from of sources){
+            const words=Array.from({length:len},(_,i)=>h(from-ROM+2*i));
+            memberships.set(from,words);
+        }
+        for(const [off,dst,src] of [[8,0,1],[48,1,0]]){
+            const r=`R[${src}]`,tree=sources.reduceRight((z,x,i)=>
+                `${r}==0x${(base+4*i).toString(16)}?0x${x.toString(16)}:${z}`,`g.rw(${r})`);
+            sites.set(ROM+f+off,`R[${dst}]=${tree};`);
+        }
+        for(const [where,r] of [[copy+16,5],[g+50,0]]){
+            const reg=`R[${r}]`,tree=sources.reduceRight((z,x)=>
+                `${reg}>=0x${x.toString(16)}&&${reg}<0x${(x+2*len).toString(16)}?NativeThumbEnumTables.member(g,${reg},0x${x.toString(16)}):${z}`,`g.ldrh(${reg})`);
+            sites.set(ROM+where,`R[0]=${tree};`);
+        }
+    }
     // Relocated coordinates consist of three signed selector bytes
     // with a pad, then two signed halfwords. Prove the empty template
     // from its initializer and the separate writer's width/placement.

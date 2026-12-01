@@ -215,3 +215,29 @@ for(const [f,sourceArena,storage,n] of [[0x220,0x840,0x02003458,8],[0x2a2,0x884,
     }
 }
 console.log("PASS repeated zero-record initialization with independent slot-counter proof");
+for(const [f,base,n,len] of [[0x224,0x660,3,6],[0x2c2,0x720,4,7]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,v)=>v.forEach((x,i)=>h(p+2*i,x)),pool=(f+104)&~3,g=f+28,copy=f+138;
+    const l=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    const bl=(p,q)=>{const d=q-p-4;seq(p,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);};
+    l(f,0,pool,ROM+base);seq(f+2,[0x7811,0x0089,0x1809,0x6808,0x2100,0x2200|len]);bl(f+14,copy);
+    seq(f+18,[0xbc10,0xbc01,0x4700]);
+    seq(g,[0xb570,0x0600,0x0e02,0x2a00|len-1,0xd818]);
+    l(g+10,1,pool,ROM+base);l(g+12,0,pool+4,0x02005271);
+    seq(g+14,[0x7800,0x0080,0x1840,0x6801,0x0050,0xe00a]);seq(g+36,[0x1d21,0x1851]);
+    l(g+40,0,pool+4,0x02005271);seq(g+42,[0x7800,0x6809,0x0040,0x1840,0x8800]);
+    seq(copy,[0xb570,0x1c05,0x0609,0x0e0c,0x0612,0x0e16,0x42b4,0xd209,0x8828,0x1c21]);
+    bl(copy+20,copy+44);h(copy+44,0x4770);
+    seq(copy+24,[0x3502,0x1c60,0x0600,0x0e04,0x42b4,0xd3f5,0xbc70,0xbc01,0x4700]);
+    const a=base-2*n*len;
+    for(let i=0;i<n;i++){w(base+4*i,ROM+a+2*len*i);for(let j=0;j<len;j++)h(a+2*(i*len+j),0x1200+i*7+j);}
+    const proof=prepare(b);
+    assert.equal(proof.memberships.size,n);
+    assert.match(proof.sites.get(ROM+g+20),/g.rw/);
+    assert.match(proof.sites.get(ROM+copy+16),/NativeThumbEnumTables.member/);
+    for(const m of [x=>x.writeUInt16LE(0x2201,f+12),x=>x.writeUInt16LE(0xd3f6,copy+34),
+        x=>x.writeUInt32LE(ROM+a+2,base+4),x=>x.writeUInt16LE(0x0041,g+46)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(prepare(bad).memberships.size,0);
+    }
+}
+console.log("PASS repeated mode lookup and independently counted row copy");
