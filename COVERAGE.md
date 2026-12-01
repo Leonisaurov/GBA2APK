@@ -64,8 +64,11 @@ bash java/check-partial-crt-code-islands.sh
 bash java/check-crt-reentrancy.sh
 ```
 
-Usa un nombre de salida nuevo para cada auditoría. Conserva la revisión de
-Git, el estado de cada prueba y los motivos de rechazo. En la salida
+Usa un nombre de salida nuevo para cada auditoría. Mientras corre queda
+un archivo `resultado.json.progress.json` con las pruebas terminadas,
+la activa y las pendientes. Si se interrumpe no es un resultado final.
+Al terminar aparece `resultado.json` y se retira el archivo de avance.
+Conserva la revisión de Git y los motivos de rechazo. En la salida
 de `--audit`, `coverage.biosCalls` distingue llamadas SWI emitidas por
 ISA, sitios alcanzables en el grafo estático y servicios sin respaldo
 general en Java. No cuenta el relleno ARM con condición NV como una

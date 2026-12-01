@@ -149,6 +149,7 @@
       "domain": "Detached execution, automatic profiles, generated Java parity and rejection of unclassified reads",
       "gates": [
         "checkpoint",
+        "coverage-journal",
         "compiler-module-closure",
         "relocated-holdouts",
         "record-cursors",
@@ -161,6 +162,10 @@
     }
   ],
   "gates": {
+    "coverage-journal": {
+      "node": "tools/tests/coverage-journal.js",
+      "quick": true
+    },
     "compiler-module-closure": {
       "bash": "factory/check-module-closure.sh",
       "quick": true

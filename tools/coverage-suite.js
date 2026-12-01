@@ -26,10 +26,27 @@ if(mode==="--plan"){
     process.stdout.write(JSON.stringify(matrix,null,2)+"\n");
     process.exit(0);
 }
-const gates={};
-const start=Date.now();
+const gates=Object.fromEntries(Object.entries(matrix.gates).map(([id,test])=>
+    [id,{status:mode==="--quick"&&!test.quick?"not-run":"pending"}]));
+const start=Date.now(),progress=out?out+".progress.json":null;
+function journal(current,create=false){
+    if(!progress)return;
+    const body=JSON.stringify({version:matrix.version,mode,startedAt:new Date(start).toISOString(),
+        elapsedMs:Date.now()-start,complete:false,current,gates},null,2)+"\n";
+    if(create){
+        if(fs.existsSync(out))throw new Error(`El resultado ya existe: ${out}`);
+        fs.writeFileSync(progress,body,{flag:"wx"});
+    }else{
+        const next=progress+".tmp";
+        fs.writeFileSync(next,body,{flag:"wx"});
+        fs.renameSync(next,progress);
+    }
+}
+journal(null,true);
 for(const [id,test] of Object.entries(matrix.gates)){
-    if(mode==="--quick"&&!test.quick){gates[id]={status:"not-run"};continue;}
+    if(gates[id].status==="not-run")continue;
+    gates[id]={status:"running"};
+    journal(id);
     process.stderr.write(`[coverage] ${id}\n`);
     const begin=Date.now();
     const proc=spawnSync(test.node?process.execPath:"bash",[test.node??test.bash],
@@ -41,6 +58,7 @@ for(const [id,test] of Object.entries(matrix.gates)){
         gates[id].failure=[proc.error?.message,proc.signal,errors.slice(-4000),output.slice(-2000)].filter(Boolean).join("\n");
         process.stderr.write(gates[id].failure+"\n");
     }
+    journal(null);
     process.stderr.write(`  ${status} (${gates[id].ms} ms)\n`);
 }
 const blocked=Object.values(gates).filter(t=>t.status==="fail").length;
@@ -51,6 +69,11 @@ const report={version:matrix.version,scope:matrix.scope,mode,elapsedMs:Date.now(
         return {...axis,verified,failed,notRun};
     }),certifiesAllRoms:false,includesGameRuns:false,includesApkTests:false};
 const json=JSON.stringify(report,null,2)+"\n";
-if(out)fs.writeFileSync(out,json,{flag:"wx"});
-else process.stdout.write(json);
+if(out){
+    const final=progress+".final";
+    fs.writeFileSync(final,json,{flag:"wx"});
+    try{fs.linkSync(final,out);}
+    finally{fs.unlinkSync(final);}
+    fs.unlinkSync(progress);
+}else process.stdout.write(json);
 if(blocked)process.exitCode=1;
