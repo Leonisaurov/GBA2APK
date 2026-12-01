@@ -84,6 +84,7 @@
         "bios-graphics",
         "bitmap-affine",
         "lcd-effects",
+        "obj-palette-variants",
         "dynamic-bios-resources",
         "mono-glyphs",
         "packed-glyphs",
@@ -204,6 +205,10 @@
     },
     "lcd-effects": {
       "bash": "java/check-lcd-effects.sh",
+      "quick": true
+    },
+    "obj-palette-variants": {
+      "bash": "java/check-object-palette-variants.sh",
       "quick": true
     },
     "bitmap-affine": {
