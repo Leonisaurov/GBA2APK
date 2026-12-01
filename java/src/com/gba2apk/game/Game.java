@@ -173,6 +173,12 @@ public final class Game {
         // mode the input update or selector write makes the request.
         if((keysControl&0x8000)==0&&keyIrqCondition(keysControl,~raw16(io,0x130)))flag(12);
         for(int i=0;i<budget;i++){
+            while(timedRamDma!=null&&timedRamDma.busBusy()){
+                long delta=timedRamDma.nextDeadline()-timedRamDma.now();
+                advance((int)Math.min(delta,FRAME-cycle),raster);
+                if(serial!=t){if(raster!=null)render(raster);return;}
+            }
+
             if(waitKind!=0&&!irqInFlight()&&(CPSR&31)!=0x12){
                 int flags=raw16(io,0x202)&IRQ_MASK;
                 int match=waitKind==1 ? flags&raw16(io,0x200) : flags&waitMask;
@@ -563,6 +569,7 @@ public final class Game {
         resetVideoRegs();
         put16(io,4,raw16(io,4)&7); // compare/IRQ selectors, not live status
         Arrays.fill(io,0xb0,0xe0,(byte)0);
+        if(timedRamDma!=null)timedRamDma=new TimedDma();
         Arrays.fill(dmaSrc,0);Arrays.fill(dmaDst,0);Arrays.fill(dmaRunning,false);
         Arrays.fill(dmaPcm,null);
         Arrays.fill(io,0x100,0x110,(byte)0);
@@ -1267,7 +1274,15 @@ public final class Game {
             squareWrite(off<0x68?0:1,off,val);
             return;
         }
-        int old=raw16(io,off);put16(io,off,val);
+        int old=raw16(io,off);
+        if(timedRamDma!=null&&off>=0xba&&off<=0xde&&(off-0xba)%12==0&&val!=old){
+            int channel=(off-0xba)/12;
+            if(timedRamDma.queued(channel)){
+                if((val&0x8000)!=0||!timedRamDma.cancelBeforeStart(channel))
+                    unsupported("edición DMA durante transferencia temporizada experimental");
+            }
+        }
+        put16(io,off,val);
         if(activeRaster!=null&&(off>=0x28&&off<=0x2e||off>=0x38&&off<=0x3e)){
             int bg=(off>>>4)-2,axis=(off>>>2)&1;
             activeRaster[AFFINE_CURSOR+bg*2+axis]=affineReference(off&~3);
@@ -1401,8 +1416,55 @@ public final class Game {
             if((c&0x200)==0||(c&0x3000)==0)put16(io,ch+10,c&0x7fff);
         }finally{dmaRunning[i]=false;}
     }
+    // Opt-in prototype. DMA runs on the device clock, but CPU dispatch is
+    // still atomic at a translated block boundary; no intra-block IRQ claim.
+    // Immediate, FIFO, display, EEPROM and nonresident transfers are not
+    // arbitrated against this prototype; do not enable it in production.
+    private TimedDma timedRamDma;
+    private int[] timedRamControl;
+    private TimedDma.Bus timedRamBus;
+    void enableExperimentalTimedRamDma(){
+        if(timedRamDma!=null)return;
+        timedRamDma=new TimedDma();timedRamControl=new int[4];
+        timedRamBus=new TimedDma.Bus(){
+            public int readCycles(int id,int a,int w,boolean seq){return ramDmaCycles(a,w);}
+            public int writeCycles(int id,int a,int w,boolean seq){return ramDmaCycles(a,w);}
+            public int read(int id,int a,int w,long tick){return w==4?rw(a):rh(a);}
+            public void write(int id,int a,int w,int value,long tick){
+                if(w==4)ww(a,value);else wh(a,value);
+            }
+            public void complete(int id,int s,int d,long tick){
+                int c=timedRamControl[id];
+                dmaSrc[id]=s;dmaDst[id]=d;
+                if((c&0x4000)!=0)flag(8+id);
+                if((c&0x200)==0)put16(io,0xba+12*id,c&0x7fff);
+            }
+        };
+    }
+    private static int ramDmaCycles(int address,int width){
+        return (address>>>24)==2?(width==4?6:3):1;
+    }
+    private static boolean residentRamDmaRange(int a,int step,int width,int count){
+        long last=a+(long)step*(count-1),low=Math.min(a,last),high=Math.max(a,last)+width;
+        return low>=0x02000000&&high<=0x02040000||low>=0x03000000&&high<=0x03008000;
+    }
+    private boolean scheduleOrdinaryRamDma(int i,int c){
+        if(timedRamDma==null)return false;
+        if(timedRamDma.queued(i))return true;
+        int unit=(c&0x400)!=0?4:2,s=dmaSrc[i]&~(unit-1),d=dmaDst[i]&~(unit-1);
+        int sm=(c>>>7)&3,dm=(c>>>5)&3;
+        if(sm==3)return false;
+        int ss=sm==0?unit:sm==1?-unit:0,ds=dm==1?-unit:dm==2?0:unit;
+        int count=raw16(io,0xb8+12*i)&(i==3?0xffff:0x3fff);
+        if(count==0)count=i==3?65536:16384;
+        if(!residentRamDmaRange(s,ss,unit,count)||!residentRamDmaRange(d,ds,unit,count))return false;
+        timedRamControl[i]=c;
+        return timedRamDma.request(i,timedRamDma.now(),new TimedDma.Transfer(s,d,unit,count,ss,ds,dm==3));
+    }
     private void timedDma(int when){for(int i=0;i<4;i++){
-        int c=raw16(io,0xba+12*i);if((c&0xb000)==(0x8000|when<<12))dma(i);}}
+        int c=raw16(io,0xba+12*i);
+        if((c&0xb000)==(0x8000|when<<12)&&!scheduleOrdinaryRamDma(i,c))dma(i);
+    }}
     private void displayDma(int line){
         final int reg=0xde;
         int c=raw16(io,reg);
@@ -1720,7 +1782,13 @@ public final class Game {
                 int untilOverflow=(65536-timers[i])*timerDivider(ctl)-timerTicks[i];
                 slice=Math.min(slice,Math.max(1,untilOverflow));
             }
-            advanceDevices(slice,raster,initialFrame);
+            if(timedRamDma!=null){
+                long start=timedRamDma.now(),untilDma=timedRamDma.nextDeadline()-start;
+                slice=(int)Math.min(slice,untilDma);
+                timedRamDma.before(start+slice,timedRamBus);
+                advanceDevices(slice,raster,initialFrame);
+                timedRamDma.through(start+slice,timedRamBus);
+            }else advanceDevices(slice,raster,initialFrame);
             n-=slice;
         }
     }

@@ -163,6 +163,60 @@ public final class TimedDmaProbe {
         eq(0,g.ldrh(IF),"non-repeating display transfer only fires once");
         eq(0,g.ldrh(control(3))&0x8000,"one-shot display transfer disabled");
     }
+    private static void experimentalRamBeats()throws Exception{
+        final int src=0x03000200,dst=0x03001000,ctrl=control(2);
+        for(int count:new int[]{4,240}){
+            Game g=new Game(new byte[0]);g.enableExperimentalTimedRamDma();
+            for(int i=0;i<count;i++)g.wh(src+2*i,1+i);
+            g.wh(IO+4,0x10);start(g,2,src,dst,count,0xe000);
+            run(g,1010);eq(0,g.ldrh(dst),"not before first beat");
+            eq(2,g.ldrh(IF),"HBlank IRQ independent of DMA completion");
+            run(g,1);eq(1,g.ldrh(dst),"first beat");eq(0,g.ldrh(dst+2),"second beat pending");
+            run(g,221);
+            int transferred=Math.min(111,count);
+            eq(transferred,g.ldrh(dst+2*(transferred-1)),"sample at next scanline start");
+            eq(0,g.ldrh(dst+2*transferred),"no future beat on new line");
+            if(count>111){
+                eq(0x8000,g.ldrh(ctrl)&0x8000,"still in flight crossing line");
+                eq(2,g.ldrh(IF),"DMA IRQ still pending completion");
+                run(g,258);
+            }
+            eq(count,g.ldrh(dst+2*(count-1)),"last word reached RAM");
+            eq(0x402,g.ldrh(IF),"completion requests DMA IRQ");
+            eq(0,g.ldrh(ctrl)&0x8000,"completion disables one-shot");
+        }
+        Game repeat=new Game(new byte[0]);repeat.enableExperimentalTimedRamDma();
+        repeat.ww(SRC,0x22114433);repeat.ww(SRC+4,0x66558877);
+        start(repeat,2,SRC,dst,1,0xa660);
+        run(repeat,1015);eq(0,repeat.rw(dst),"32-bit EWRAM latency before first write");
+        run(repeat,1);eq(0x22114433,repeat.rw(dst),"32-bit EWRAM to IWRAM write");
+        run(repeat,LINE);eq(0x66558877,repeat.rw(dst),"repeat advances source and reloads destination");
+        eq(0,repeat.rw(dst+4),"repeat must not advance the reloaded destination");
+        eq(0x8000,repeat.ldrh(ctrl)&0x8000,"repeat remains enabled");
+        Game vblank=new Game(new byte[0]);vblank.enableExperimentalTimedRamDma();
+        vblank.wh(src,245);start(vblank,0,src,dst,1,0xd000);
+        run(vblank,160*LINE+4);eq(0,vblank.ldrh(dst),"VBlank launch latency");
+        run(vblank,1);eq(245,vblank.ldrh(dst),"VBlank first write");
+        eq(0,vblank.ldrh(IF),"no IRQ until post-write completion");
+        run(vblank,1);eq(0x100,vblank.ldrh(IF),"VBlank DMA0 completion interrupt");
+        Game pending=new Game(new byte[0]);pending.enableExperimentalTimedRamDma();
+        pending.wh(src,123);start(pending,2,src,dst,1,0xa000);run(pending,1006);
+        pending.wh(ctrl,0);run(pending,10);eq(0,pending.ldrh(dst),"cancel during activation lead");
+        // Unmodeled destinations retain old behavior, even within the opt-in.
+        Game legacy=new Game(new byte[0]);legacy.enableExperimentalTimedRamDma();
+        legacy.wh(src,111);start(legacy,2,src,0x06000000,1,0xa000);run(legacy,1006);
+        eq(111,legacy.ldrh(0x06000000),"VRAM remains on existing fallback");
+        Game cpu=new Game(new byte[0]);cpu.enableExperimentalTimedRamDma();
+        cpu.wh(src,187);start(cpu,2,src,dst,1,0xe000);
+        run(cpu,1008);eq(0,cpu.ldrh(dst),"DMA owns bus before first write");
+        final int[] seen={0};
+        cpu.blockObserver=k->{if(seen[0]++!=0)return;
+            eq(187,cpu.ldrh(dst),"CPU dispatch must wait for occupied DMA bus");
+            eq(0x400,cpu.ldrh(IF),"CPU dispatch sees completion IF");
+            eq(1012,cpu.cycle,"CPU dispatch resumes at DMA completion");
+        };
+        cpu.stepLogicFrame(700000);if(seen[0]==0)throw new AssertionError("CPU never resumed");
+    }
     private static void translatedRegisterProgramming(){
         Game g=new Game(new byte[0]);
         g.wh(SRC,0x1111);g.wh(SRC+2,0x2222);
@@ -175,7 +229,7 @@ public final class TimedDmaProbe {
         if(!Program.NO_CARTRIDGE)throw new AssertionError("detached generated runtime required");
         advance=Game.class.getDeclaredMethod("advance",int.class);advance.setAccessible(true);
         immediate();oneVBlank();repeatedHBlank();partitionInvariant();deviceDeadlinePartition();deviceDeadlineTies();
-        displaySynchronization();specialTriggersStaySeparate();translatedRegisterProgramming();
-        System.out.println("PASS DMA on four channels, timed transfers, 160 display DMA rows, DREQ separation and translated ARM register writes");
+        displaySynchronization();specialTriggersStaySeparate();translatedRegisterProgramming();experimentalRamBeats();
+        System.out.println("PASS DMA on four channels, timed transfers, 160 display DMA rows, DREQ separation, translated ARM register writes and opt-in RAM bus arbitration");
     }
 }

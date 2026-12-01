@@ -134,3 +134,11 @@ La regresión verifica el mismo estado con un tramo de reloj único o
 dividido y la relación entre desbordamiento y HBlank. El DMA conectado
 a `Game` todavía aplica una ráfaga atómica; la integración por escrituras
 y la cesión de CPU siguen siendo requisitos separados.
+
+El arnés ya puede activar de forma experimental DMA RAM→RAM programado
+para HBlank o VBlank. Sus lecturas y escrituras avanzan con el reloj de
+dispositivos, y el siguiente bloque traducido espera si el bus está
+ocupado. Hay pruebas de cruce de línea, de recarga, de cancelación y
+de IRQ después de la última escritura. En producción sigue apagado:
+aún no interrumpe un bloque en curso, no arbitra otros modos de DMA ni
+soluciona el caso BGX de escritura directa a registros de vídeo.
