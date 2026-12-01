@@ -240,7 +240,16 @@ exports.inspect=function(rom,p){
     const targets=[];
     for(let at=table;at<end;at+=4){
         const target=w(at)-ROM;
-        if(target<end||(target&1)||target+2>rom.length||target-end>0x8000)return null;
+        if(target<0xc0||(target&1)||target+2>rom.length||target-end>0x8000)return null;
+        if(target<end){
+            // A bounded switch may reuse a small preceding return-value
+            // stub. Allow only MOV immediate; B to an in-range executable
+            // position beyond the table, not arbitrary backward data.
+            if(cmpAt<0||target<cmpAt-96||target+4>cmpAt||(h(target)&0xf800)!==0x2000||
+                (h(target+2)&0xf800)!==0xe000)return null;
+            const dest=target+6+((h(target+2)<<21)>>20);
+            if(dest<end||dest+2>rom.length||dest-end>0x8000)return null;
+        }
         targets.push(ROM+target);
     }
     return {rd,table:ROM+table,targets,fallback:fallback===null?null:ROM+fallback};

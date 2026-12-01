@@ -225,5 +225,15 @@ for(const [start,sel,tmp,offReg,owner,count] of [[0x240,0,0,1,3,5],[0x2a2,4,5,6,
         x=>x.writeUInt16LE(0x2800|(((sel+1)&7)<<8)|(count-1),cmp)]){
         const bad=Buffer.from(b);m(bad);assert.equal(inspect(bad,p),null);
     }
+    const shared=Buffer.from(b),back=start-12;
+    shared.writeUInt32LE(ROM+back,table+4);
+    shared.writeUInt16LE(0x2011,back);
+    shared.writeUInt16LE(0xe000|(((fail-back-6)/2)&2047),back+2);
+    assert.equal(inspect(shared,p).targets[1],ROM+back);
+    for(const edit of [x=>x.writeUInt16LE(0x4600,back),x=>x.writeUInt16LE(0xe7fc,back+2),
+        x=>x.writeUInt32LE(ROM+cmp,table+4),x=>x.writeUInt32LE(ROM+pool,table+4)]){
+        const bad=Buffer.from(shared);edit(bad);assert.equal(inspect(bad,p),null);
+    }
+
 }
 console.log("PASS workspace-byte dispatch with two independently proved pool literals");
