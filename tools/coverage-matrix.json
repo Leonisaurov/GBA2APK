@@ -97,6 +97,7 @@
         "string-consumer-literals",
         "tagged-slice-descriptors",
         "paired-tile-layout-tables",
+        "packed-slice-tiles",
         "mono-glyphs",
         "packed-glyphs",
         "resource-contract"
@@ -209,6 +210,10 @@
     },
     "iwram": {
       "bash": "java/check-iwram.sh"
+    },
+    "packed-slice-tiles": {
+      "bash": "java/check-packed-slice-tiles.sh",
+      "quick": true
     },
     "paired-tile-layout-tables": {
       "bash": "java/check-paired-tile-layout-tables.sh",

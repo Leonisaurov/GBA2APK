@@ -62,6 +62,7 @@ node "$root/tools/tests/bounded-scalar-fields.js" "$d/fixtures"
 node "$root/tools/tests/string-pointer-copies.js" "$d/fixtures"
 node "$root/tools/tests/string-consumer-literals.js" "$d/fixtures"
 node "$root/tools/tests/tagged-slice-descriptors.js" "$d/fixtures"
+node "$root/tools/tests/tagged-slice-descriptors.js" "$d/fixtures" --tiles
 node "$root/tools/tests/paired-tile-layout-tables.js" "$d/fixtures"
 node "$root/tools/tests/crt-resource-audit.js" --reentrancy "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"

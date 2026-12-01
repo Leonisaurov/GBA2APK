@@ -49,6 +49,7 @@ const scalarModule=noCartridge?require("./bounded-scalar-fields"):null;
 const newScalarProof=scalarModule?.(rom),scalarFieldSites=new Set(),pointerCopies=scalarModule?.stringPointerCopies(rom);
 const directText=scalarModule?.stringConsumerLiterals(rom)??[];
 const taggedSlices=scalarModule?.taggedSliceDescriptors(rom);
+const sliceTiles=scalarModule?.taggedSliceTileCopies(rom,taggedSlices.plans);
 const tileLayouts=scalarModule?.pairedTileLayoutTables(rom);
 const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText);
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
@@ -987,7 +988,7 @@ function buildBlockTop(addr, thumb, queue) {
       const pointerCopy=pointerCopies?.sites.get(a)??tileLayouts?.sites.get(a);
       if(pointerCopy&&c===original&&c!==null)
         c=`if (${pointerCopy.guard}) { ${pointerCopy.assignment} } else { ${c} }`;
-      const sliceFields=taggedSlices?.sites.get(a);
+      const sliceFields=taggedSlices?.sites.get(a)??sliceTiles?.sites.get(a);
       if(sliceFields&&c===original&&c!==null)
         c=sliceFields.map(f=>`if (${f.guard}) { ${f.assignment} } else `).join("")+`{ ${c} }`;
       c=scalarField(field,original,c,a);
@@ -1699,6 +1700,14 @@ if (javaDir) {
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources);
+  if(sliceTiles?.banks.length){
+    const out=["package com.gba2apk.game;","final class NativeSliceTiles {"];
+    sliceTiles.banks.forEach((words,i)=>{
+      out.push(`static final int[] W${i}=bank${i}();`,
+        `private static int[] bank${i}(){return new int[]{${words.map(w=>"0x"+w.toString(16)).join(",")}};}`);
+    });
+    fs.writeFileSync(path.join(javaDir,"NativeSliceTiles.java"),out.concat("}").join("\n")+"\n");
+  }
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
@@ -1788,7 +1797,7 @@ if (javaDir) {
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,
-        taggedSliceDescriptors:taggedSlices?.count??0,pairedTileLayoutTables:tileLayouts?.count??0,typedCStringResources:new Set(stringResources.map(s=>s.address)).size,stringsProvedByConsumer:directText.length,windowLayoutGroups:windowLayout?.plans.length??0},
+        taggedSliceDescriptors:taggedSlices?.count??0,pairedTileLayoutTables:tileLayouts?.count??0,guardedPackedTileSlices:sliceTiles?.count??0,typedCStringResources:new Set(stringResources.map(s=>s.address)).size,stringsProvedByConsumer:directText.length,windowLayoutGroups:windowLayout?.plans.length??0},
       indirectCalls:{schedulerTargets:taskCallbackTargets.size,allocatedStateSites:boundedAllocatedStates?.size??0,
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,

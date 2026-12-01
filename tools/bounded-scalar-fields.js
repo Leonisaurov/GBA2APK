@@ -258,7 +258,7 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
     const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000;
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const rangesOverlap=(a,n,b,m)=>a<b+m&&b<a+n;
-    const candidates=new Map(),fields=new Map(),descriptors=new Set();
+    const candidates=new Map(),fields=new Map(),descriptors=new Set(),plans=[];
     const bits=n=>{let count=0;for(;n;n&=n-1)count++;return count;};
     const reg=(op,s)=>op>>>s&7;
     for(const p of find(rom,0xff00,0xb500,0xc0,rom.length-14)){
@@ -266,7 +266,7 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
         if((frame&0xf800)!==0xa800||(alloc&0xff80)!==0xb080||!(alloc&127))continue;
         const saveBytes=4*(1+bits(h(p)&255)),anchor=4*(frame&255);
         if(saveBytes<12||anchor>saveBytes||saveBytes-anchor>124)continue;
-        let tagSite=null,tagReg,desc,comparison=false,spill=null;
+        let tagSite=null,tagReg,desc,comparison=false,spill=null,tagSlot=null;
         for(let q=p+6;q<=p+16&&fit(q,4);q+=2){
             const incoming=h(q),low=h(q+2);
             if((incoming&0xfff8)!==(0x6800|(saveBytes-anchor)<<4|reg(frame,8)<<3))continue;
@@ -282,33 +282,38 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
                 reg(op,0)!==reg(op,3)&&(h(q+2)&0xf000)===0xd000&&((h(q+2)>>>8)&15)<14)
                 comparison=true;
             if((op&0xff00)===(0x9000|desc<<8)){spill=op&255;break;}
+            if(liveTag&&(op&0xff00)===(0x9000|tagReg<<8))tagSlot=op&255;
             const flow=(op&0xe000)===0xe000||(op&0xf000)===0xd000;
             if(!flow&&!preservesArgument(op,desc))break;
             if(!flow&&!preservesArgument(op,tagReg))liveTag=false;
         }
         if(!comparison||spill===null||4*spill>=4*(alloc&127))continue;
-        let pairSite=null,baseReg,pairRegs;
+        let pairSite=null,baseReg,pairRegs,pairSlots;
         for(let q=tagSite+6;q<=tagSite+1024&&fit(q,26);q+=2){
             const reload=h(q),pair=h(q+2),base=reg(reload,8),mask=pair&255;
             if((reload&0xf8ff)!==(0x9800|spill)||(pair&0xff00)!==(0xc800|base<<8)||
                 bits(mask)!==2||mask&(1<<base))continue;
             // Both fields must independently flow into local storage.
-            let stored=0,live=mask;
+            let stored=0,live=mask;const slots=new Map();
             for(let i=q+4;i<=q+24;i+=2){
                 const op=h(i);
-                if((op&0xf800)===0x9000&&4*(op&255)<4*(alloc&127))stored|=live&(1<<reg(op,8));
+                if((op&0xf800)===0x9000&&(op&255)<(alloc&127)&&(live&(1<<reg(op,8)))){
+                    stored|=1<<reg(op,8);
+                    if(!slots.has(reg(op,8)))slots.set(reg(op,8),op&255);
+                }
                 if(stored===mask)break;
                 for(let r=0;r<8;r++)if((live&(1<<r))&&!preservesArgument(op,r))live&=~(1<<r);
             }
             if((stored&mask)!==mask)continue;
             pairSite=q+2;baseReg=base;pairRegs=[];
             for(let r=0;r<8;r++)if(mask&(1<<r))pairRegs.push(r);
+            pairSlots=pairRegs.map(r=>slots.get(r));
             break;
         }
-        if(pairSite!==null)candidates.set(p,{tagSite,tagReg,desc,pairSite,baseReg,pairRegs});
+        if(pairSite!==null)candidates.set(p,{tagSite,tagReg,desc,pairSite,baseReg,pairRegs,tagSlot,pairSlots,entry:p});
         if(candidates.size===48)break;
     }
-    if(!candidates.size)return {sites:new Map(),count:0};
+    if(!candidates.size)return {sites:new Map(),count:0,plans:[]};
     const append=(site,base,guard,assignment)=>{
         if(!fields.has(site))fields.set(site,new Map());
         fields.get(site).set(base,{guard,assignment});
@@ -364,10 +369,12 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
             append(consumer.pairSite,base,`R[${b}]==${x(base)}`,
                 `R[${r0}]=${x(ROM+payload)};R[${r1}]=${length};R[${b}]+=8;`);
             descriptors.add(base);
+            if(!plans.some(p=>p.base===base&&p.consumer===consumer))
+                plans.push({base,payload:ROM+payload,length,tag,consumer});
             break;
         }
     }
-    return {sites:new Map([...fields].map(([p,choices])=>[ROM+p,[...choices.values()]])),count:descriptors.size};
+    return {sites:new Map([...fields].map(([p,choices])=>[ROM+p,[...choices.values()]])),count:descriptors.size,plans};
 };
 
 // Two linked tile-layout columns: scale and a mask of scale*32-1.
@@ -436,4 +443,76 @@ module.exports.pairedTileLayoutTables=function pairedTileLayoutTables(rom){
         if(++count===32)break;
     }
     return {sites,count};
+};
+
+// Indexed copies of packed 4bpp/8bpp tiles, only from a proven tagged
+// slice. The original STM instructions still write to the live destination.
+module.exports.taggedSliceTileCopies=function taggedSliceTileCopies(rom,slices){
+    const ROM=0x08000000,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,bits=n=>{let k=0;for(;n;n&=n-1)k++;return k;};
+    const reg=(op,s)=>op>>>s&7,sites=new Map(),banks=[],bodies=new Map();
+    let budget=65536;
+    for(const slice of slices){
+        const {tag,length,payload,consumer}=slice,size=1<<tag;
+        if(![5,6].includes(tag)||length%size||length>budget||consumer.tagSlot===null||
+            new Set([consumer.tagSlot,...consumer.pairSlots]).size!==3)continue;
+        if(!bodies.has(consumer)){
+            let found=null;
+            for(let p=consumer.pairSite+4;p<=consumer.pairSite+1536&&fit(p,42);p+=2){
+                const mv=h(p),loadTag=h(p+2),shift=h(p+4),add=h(p+6),compare=h(p+8),branch=h(p+10),
+                    ptr=mv&7,tagReg=reg(loadTag,8);
+                if((mv&0xffc0)!==0||(loadTag&0xf8ff)!==(0x9800|consumer.tagSlot)||
+                    ptr===tagReg||shift!==(0x4080|tagReg<<3|ptr)||
+                    (add&0xfe07)!==(0x1800|ptr)||compare!==(0x2805|tagReg<<8)||
+                    (branch&0xff00)!==0xd100)continue;
+                const ra=reg(add,3),rb=reg(add,6),base=ra===ptr?rb:rb===ptr?ra:ptr;
+                if(base===ptr||base===tagReg)continue;
+                // Find the most recent write to the base, not just an
+                // arbitrary nearby reload of the descriptor pointer.
+                const {preservesArgument}=require("./sprite-layout");
+                let loaded=false;
+                for(let q=p-2;q>=Math.max(consumer.pairSite+2,p-52);q-=2){
+                    const op=h(q);
+                    if(op===(0x9800|base<<8|consumer.pairSlots[0])){loaded=true;break;}
+                    if(!preservesArgument(op,base))break;
+                }
+                if(!loaded)continue;
+                const other=p+14+((branch<<24)>>23),start=p+12;
+                function copies(q,n){
+                    if(!fit(q,4+n*4))return null;
+                    const ld=h(q),dstCopy=h(q+2),temp=reg(ld,8),dst=dstCopy&7;
+                    if((ld&0xf800)!==0x9800||dstCopy!==(temp<<3|dst)||dst===ptr||dst===temp) return null;
+                    const out=[];
+                    for(let i=0;i<n;i++){
+                        const at=q+4+4*i,load=h(at),store=h(at+2),mask=load&255;
+                        if((load&0xff00)!==(0xc800|ptr<<8)||store!==(0xc000|dst<<8|mask)||
+                            bits(mask)!==4||mask&((1<<ptr)|(1<<dst)))return null;
+                        const regs=[];
+                        for(let r=0;r<8;r++)if(mask&(1<<r))regs.push(r);
+                        out.push({at,ptr,dst,regs,part:16*i});
+                    }
+                    return out;
+                }
+                const short=copies(start,2),long=copies(other,4);
+                if(!short||!long||other!==start+14)continue;
+                const join=h(start+12);
+                if((join&0xf800)!==0xe000||start+16+((join<<21)>>20)!==other+20)continue;
+                found={5:short,6:long};break;
+            }
+            bodies.set(consumer,found);
+        }
+        const body=bodies.get(consumer);
+        if(!body||body[tag].some(x=>(sites.get(ROM+x.at)?.length??0)>=16))continue;
+        if(banks.length===128)break;
+        const bank=banks.length,base=payload.toString(16),words=Array.from({length:length/4},(_,i)=>w(payload-ROM+4*i));
+        for(const {at,ptr,dst,regs,part} of body[tag]){
+            if(!sites.has(ROM+at))sites.set(ROM+at,[]);
+            const off=`(R[${ptr}]-0x${base}u)`,to=`R[${dst}]`;
+            const guard=`(${off}>>>0)<${length}&&(${off}&${size-1})==${part}&&(${to}&3)==0&&${to}>=0x06000000&&${to}<=0x06017ff0`;
+            const assignment=regs.map((r,i)=>`R[${r}]=NativeSliceTiles.W${bank}[(${off}>>>2)+${i}];`).join("")+`R[${ptr}]+=16;`;
+            sites.get(ROM+at).push({guard,assignment});
+        }
+        banks.push(words);budget-=length;
+    }
+    return {sites,banks,count:banks.length};
 };

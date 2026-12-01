@@ -1,10 +1,12 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),dir=process.argv[2],
-    prove=require("../bounded-scalar-fields").taggedSliceDescriptors,ROM=0x08000000;
-for(const [id,entry,callee,table,payload,length,tag,attrs,count,delta,fp,desc,tr,pb,r0,r1,mask,slot] of [
+    proof=require("../bounded-scalar-fields"),prove=proof.taggedSliceDescriptors,ROM=0x08000000;
+const tiles=process.argv[3]==="--tiles";
+for(const [id,entry,callee,table,payload,length,baseTag,attrs,count,delta,fp,desc,tr,pb,r0,r1,mask,slot] of [
     [0,0x240,0x400,0x840,0x7f8,0x40,5,0x690,4,8,7,6,4,0,2,3,0xf0,8],
     [1,0x302,0x4a2,0x9b0,0x928,0x80,7,0x734,7,16,5,7,4,3,0,2,0xb0,13]
 ]){
+    const tag=tiles?5+id:baseTag;
     const b=Buffer.alloc(0xc00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const put=(p,values)=>values.forEach((v,i)=>h(p+2*i,v));
     const call=(p,t)=>{const d=t-p-4;put(p,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);};
@@ -27,6 +29,21 @@ for(const [id,entry,callee,table,payload,length,tag,attrs,count,delta,fp,desc,tr
         0x9001|r0<<8,0x9002|r1<<8,0x9800,0x9901,0x9a02,0xb008,0xbd00|mask]);
     for(let i=0;i<count;i++)h(attrs+2*i,(id?0x4300:0x2000)+i);
     b.fill(0xa6,payload,payload+length);
+    const vram=0x06002340+0x100*id;
+    if(tiles){
+        const destPool=0x5d0,start=callee+28,packed=start+8,short=packed+12,long=short+14;
+        const rows=id?0x9c:0x3c;
+        lit(start,6,destPool);w(destPool,vram);
+        put(start+2,[0x9605,0x465c,0x9d01]);
+        put(packed,[0x0020,0x9900,0x4088,0x1828,0x2905,0xd106]);
+        function path(at,num){
+            put(at,[0x9e05,0x0031]);
+            for(let n=0;n<num;n++)put(at+4+4*n,[0xc800|rows,0xc100|rows]);
+        }
+        path(short,2);h(short+12,0xe009);path(long,4);
+        put(long+20,[0x9800,0x9901,0x9a02,0xb008,0xbd00|mask]);
+        for(let i=0;i<length;i++)b[payload+i]=(227+7*i+31*id)&255;
+    }
     w(table-8,ROM+attrs);w(table-4,count);w(table,ROM+payload);w(table+4,length);w(table+8,tag);
     const r=prove(b);
     assert.equal(r.count,1);
@@ -42,7 +59,22 @@ for(const [id,entry,callee,table,payload,length,tag,attrs,count,delta,fp,desc,tr
         const altered=Buffer.from(b);change(altered);
         assert.equal(prove(altered).count,0);
     }
-    fs.writeFileSync(dir+"/tagged-slice-"+id+".gba",b);
-    fs.writeFileSync(dir+"/tagged-slice-"+id+".expected",[tag,ROM+payload,length,table+ROM,ram].join(" ")+"\n");
+    if(tiles){
+        const copied=proof.taggedSliceTileCopies(b,r.plans);
+        assert.equal(copied.count,1);assert.equal(copied.sites.size,2<<id);
+        for(const mutate of [
+            x=>x.writeUInt16LE(0x9800,callee+34),
+            x=>x.writeUInt16LE(0x46c0,callee+46+6),
+            x=>x.writeUInt16LE(0xe000,callee+60),
+            x=>x.writeUInt32LE(length-4,table+4)
+        ]){
+            const altered=Buffer.from(b);mutate(altered);
+            assert.equal(proof.taggedSliceTileCopies(altered,prove(altered).plans).count,0);
+        }
+    }
+    const label=(tiles?"packed-slice-":"tagged-slice-")+id;
+    fs.writeFileSync(dir+"/"+label+".gba",b);
+    const fields=tiles?[tag,ROM+payload,length,vram,id]:[tag,ROM+payload,length,table+ROM,ram];
+    fs.writeFileSync(dir+"/"+label+".expected",fields.join(" ")+"\n");
 }
-console.log("PASS two independent tagged slice layouts; 12 unproved alternatives rejected");
+console.log(tiles?"PASS packed 32- and 64-byte tiles; 20 unproved alternatives rejected":"PASS two independent tagged slice layouts; 12 unproved alternatives rejected");
