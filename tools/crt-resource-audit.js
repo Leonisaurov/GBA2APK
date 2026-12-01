@@ -200,11 +200,13 @@ function closedPlans(rom,allowPartial=false){
             }
             const bridge=interworking.inspect(rom,row,regions);
             if(bridge){rows.push(Object.assign({},row,{forwarders:bridge.forwarders}));continue;}
-            if(row.destination>=0x02000000&&row.destination<0x04000000&&row.bytes>=16&&row.bytes<=0x2000){
+            if(row.destination>=0x02000000&&row.destination<0x04000000&&row.bytes>=16&&
+                row.bytes<=(allowPartial?0x8000:0x2000)){
                 const entryPoints=exportedRamEntries(rom,row.source,row.destination,row.bytes);
                 if(entryPoints.length){
-                    const bank=proveExecutableBank(rom,{source:row.source,dest:row.destination,bytes:row.bytes,
-                        control:row.control,entryPoints});
+                    const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints};
+                    const bank=(row.bytes<=0x2000?proveExecutableBank(rom,input):null)||
+                        (allowPartial?proveIsolatedEntries(rom,input):null);
                     if(bank){rows.push(Object.assign({},row,{bank}));continue;}
                 }
             }
@@ -683,6 +685,53 @@ function proveExecutableBank(rom,bank){
         values.unshift(...prefix);literals.unshift(...prefix.map((_,i)=>4*i));
     }
     return {...bank,spans,literals,values,typedDmaWords,instructions:code.instructions,externalTargets:code.externalTargets,guardedCalls:code.guardedCalls};
+}
+// A linker can copy independent functions and unclassified data in a
+// single row. Install only closed exported components. Conflicting
+// interpretations invalidate both proofs; unknown bytes remain protected
+// at runtime and are not served by a raw copy or an instruction decoder.
+function proveIsolatedEntries(rom,bank){
+    const limit=24;
+    if(bank.entryPoints.length<2||bank.entryPoints.length>limit)return null;
+    const marks=plan=>{
+        const map=new Map(),guards=new Map();
+        for(const call of plan.guardedCalls)guards.set(call.offset,JSON.stringify(call));
+        for(const {offset,thumb,width} of plan.instructions){
+            const tag=`code:${offset}:${thumb}:${width}:${guards.get(offset)??""}`;
+            for(let j=0;j<width;j++)map.set(offset+j,tag);
+        }
+        for(const off of plan.literals)for(let j=0;j<4;j++)map.set(off+j,"word:"+off);
+        return map;
+    };
+    const parts=[];
+    for(const entry of bank.entryPoints){
+        const plan=proveExecutableBank(rom,{...bank,entryPoints:[entry]});
+        if(plan)parts.push({entry,plan,marks:marks(plan),conflict:false});
+    }
+    for(const [i,first] of parts.entries())for(const second of parts.slice(i+1)){
+        const [small,large]=first.marks.size<=second.marks.size?[first.marks,second.marks]:[second.marks,first.marks];
+        if([...small].some(([k,v])=>large.has(k)&&large.get(k)!==v))
+            first.conflict=second.conflict=true;
+    }
+    const accepted=parts.filter(x=>!x.conflict);
+    if(!accepted.length)return null;
+    const instructions=new Map(),literals=new Set(),targets=new Set(),guards=new Map();
+    for(const {plan} of accepted){
+        for(const ins of plan.instructions)instructions.set(ins.offset,ins);
+        for(const off of plan.literals)literals.add(off);
+        for(const t of plan.externalTargets)targets.add(t);
+        for(const call of plan.guardedCalls)guards.set(call.offset,call);
+    }
+    const code=[...instructions.values()].sort((a,b)=>a.offset-b.offset),spans=[];
+    for(const {offset,width} of code){
+        if(spans.length&&spans.at(-1)===offset)spans[spans.length-1]+=width;
+        else spans.push(offset,offset+width);
+    }
+    const offsets=[...literals].sort((a,b)=>a-b),entryPoints=accepted.map(p=>p.entry),
+        ignored=bank.entryPoints.filter(p=>!entryPoints.includes(p));
+    return {...bank,spans,literals:offsets,values:offsets.map(p=>rom.readUInt32LE(bank.source-ROM+p)),
+        instructions:code,externalTargets:[...targets],guardedCalls:[...guards.values()],
+        entryPoints,ignored,partial:true};
 }
 function executableBankKey(bank){return `${bank.source}:${bank.dest}:${bank.bytes}`;}
 function proveArmStartupBanks(rom,initializers){

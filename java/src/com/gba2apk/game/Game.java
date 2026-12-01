@@ -961,7 +961,7 @@ public final class Game {
         final boolean ext=dest>=0x02000000&&dest<0x02040000;
         if(!Program.NO_CARTRIDGE||(!ext&&dest<0x03000000)||
                 dest>(ext?0x02040000:0x03007ffc)-bytes||(dest&3)!=0||
-                bytes<=0||bytes>0x2000||code.length==0||(code.length&1)!=0||offsets.length!=values.length)
+                bytes<=0||bytes>0x8000||code.length==0||(code.length&1)!=0||offsets.length!=values.length)
             unsupported("banco trasladado RAM inválido");
         int end=0;
         for(int i=0;i<code.length;i+=2){

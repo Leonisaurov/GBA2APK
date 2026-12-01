@@ -1712,6 +1712,9 @@ if (javaDir) {
       mechanism,copySite:site,source:bank.source,destination:bank.dest,bytes:bank.bytes,
       ...(bank.argumentsFrom?{argumentsFrom:bank.argumentsFrom}:{}),
       entries:bank.entryPoints.map(address=>({address:address&~1,isa:address&1?"Thumb":"ARM"})),
+      ...(bank.partial?{partial:true,ignoredEntries:bank.ignored.map(address=>({
+        address:address&~1,isa:address&1?"Thumb":"ARM"})),
+        unclassifiedBytes:bank.bytes-bank.instructions.reduce((sum,op)=>sum+op.width,0)-4*bank.literals.length}:{}),
     });
     summary.staticRamCode={
       scope:"bounded static proof only; a matching transfer must execute before dispatch is enabled",
@@ -1734,7 +1737,8 @@ if (javaDir) {
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,
         irqRegistrationCandidates:noCartridge?require("./irq-table-lowering").collectRegistrations(rom).length:0,
-        typedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>!r.unresolved).length,0),
+        typedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>!r.unresolved&&!r.bank?.partial).length,0),
+        partiallyTypedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.bank?.partial).length,0),
         unclassifiedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.unresolved).length,0),
         earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,
