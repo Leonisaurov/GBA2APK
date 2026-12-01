@@ -256,5 +256,29 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
     assert.equal(api.prepare(invalidColors,world).plans.flatMap(x=>x).some(x=>x.rows.has((ROM+worldSource)+":"+worldBytes)),false);
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
     fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...exact,ROM+allocColors,ROM+allocCopy+29].join(" ")+"\n");
+    // Keep the same palette consumer and use a different argument schedule.
+    // The byte count goes through R8 in one variant and can be prepared
+    // before the source literal. R1 remains a live index during the copy.
+    const renamed=Buffer.from(b);
+    const mov=(dst,src)=>0x4600|(dst&7)|((dst&8)<<4)|(src<<3);
+    const steps=id
+        ?[0x2000|(n/2),mov(8,0),0x1c19,0, mov(0,4),mov(2,8),0x0052]
+        :[0x2400|n,0x1c19,0,0x1c22,mov(0,5)];
+    const litIndex=id?3:2,load=p+2*litIndex,call=p+2*steps.length;
+    steps[litIndex]=0x4800|((id?4:5)<<8)|((p+0x20-((load+4)&~3))/4);
+    const delta=helper-call-4;
+    [...steps,0xf000|((delta>>12)&2047),0xf800|((delta>>1)&2047),0x2767,0xe7fe]
+        .forEach((v,i)=>renamed.writeUInt16LE(v,p+2*i));
+    const key=(ROM+from)+":"+n,got=rom=>api.prepare(rom).plans.some(g=>g.some(x=>x.rows.has(key)));
+    assert.equal(got(renamed),true);
+    const corruptAt=id?1:3;
+    for(const op of [0xe000,0x6812,mov(id?8:2,15),0x2201]){
+        const bad=Buffer.from(renamed);
+        bad.writeUInt16LE(op,p+2*corruptAt);
+        assert.equal(got(bad),false);
+    }
+    fs.writeFileSync(`${dir}/palette-buffer-${id+2}.gba`,renamed);
+    fs.copyFileSync(`${dir}/palette-buffer-${id}.expect`,`${dir}/palette-buffer-${id+2}.expect`);
+
 }
 console.log("PASS two dual-buffer RGB15 paths, indexed color selectors and bounded unrolled copies with rejecting mutations");

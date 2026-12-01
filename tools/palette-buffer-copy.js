@@ -36,24 +36,43 @@ function prepare(rom,provedSpritePalettes=[]){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const contract=origins.get(target(p));
         if(!contract)continue;
-        let src=null,bytes=-1,origin=-1,gotDestination=false;
-        for(let q=Math.max(HEADER,p-10);q<p;q+=2){
-            const op=h(q);
-            const sourceReg=(op>>>8)&7,next=q+2<p?h(q+2):0;
-            if((op&0xf800)===0x4800&&(sourceReg===0||next===(0x1c00|(sourceReg<<3)))){
-                src=literal(q);origin=q;gotDestination=false;bytes=-1;
-                if(sourceReg!==0)q+=2;
-                continue;
+        // Look at the final arguments of a straight-line suffix. Temporary
+        // registers may be reused, and setting R1/R2 can precede setting R0.
+        const args=new Array(13).fill(null),written=new Set();
+        let origin=Math.max(HEADER,p-16);
+        for(let q=origin;q<p;q+=2){
+            const ins=h(q),op=ins&0xf800;
+            let dst=-1,value=null;
+            if(op===0x4800){
+                dst=(ins>>>8)&7;
+                const ref=literal(q);
+                if(ref)value={ref};
+            }else if(op===0x2000){
+                dst=(ins>>>8)&7;
+                value={count:ins&255};
+            }else if((ins&0xffc0)===0x1c00){
+                dst=ins&7;
+                value=args[(ins>>>3)&7];
+            }else if((ins&0xff00)===0x4600){
+                const src=(ins>>>3)&15,rd=(ins&7)|((ins>>>4)&8);
+                if(src<13&&rd<13){dst=rd;value=args[src];}
+            }else if(op===0){
+                const shift=(ins>>>6)&31,src=args[(ins>>>3)&7];
+                if(shift<=4){
+                    dst=ins&7;
+                    if(shift===0)value=src;
+                    else if(src?.count!==undefined&&src.count<=(1024>>>shift))
+                        value={count:src.count<<shift};
+                }
             }
-            if(!src)continue;
-            if((op&0xffc7)===0x1c01||(op&0xff00)===0x2100){gotDestination=true;continue;}
-            if((op&0xff00)===0x2200){bytes=op&255;continue;}
-            if((op&0xf83f)===0x0012&&bytes>=0&&((op>>>6)&31)<=4){
-                bytes*=1<<((op>>>6)&31);continue;
+            if(dst<0){
+                args.fill(null);written.clear();origin=q+2;
+            }else{
+                args[dst]=value;written.add(dst);
             }
-            src=null;
         }
-        if(!src||!gotDestination||bytes<4||bytes>1024||(bytes&1))continue;
+        const src=args[0]?.ref,bytes=args[2]?.count;
+        if(!src||!written.has(1)||!Number.isInteger(bytes)||bytes<4||bytes>1024||(bytes&1))continue;
         const from=src.value-ROM;
         if((from&1)||!bounds(from,bytes)||overlaps(from,bytes,origin,p+4-origin)||
             overlaps(from,bytes,src.slot,4)||overlaps(from,bytes,contract.start,46)||
