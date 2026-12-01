@@ -140,15 +140,138 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
         }
         return null;
     }
+    // Larger functions can keep a local stack address in a saved register
+    // across a branch diamond, calls, loops and embedded literal pools.
+    // Follow only the instructions in a bounded graph rooted at an
+    // independently recognized entry; a linear scan cannot tell data
+    // halfwords from actual assignments.
+    const MAX_FRAME_SPAN=0x1000,MAX_FRAME_STEPS=0x4000;
+    let longEntries=null;
+    function entryPoints(){
+        if(longEntries)return longEntries;
+        longEntries=new Set();
+        const init=require("./thumb-callback-catalog").initArrayCallbacks(rom);
+        for(const t of init.targets)if(t&1)longEntries.add(t-ROM-1);
+        for(const p of find(rom,0xf800,0xf000,0xc0,rom.length-3)){
+            const low=h(p+2);if((low&0xf800)!==0xf800)continue;
+            const q=p+4+((h(p)<<21)>>9)+2*(low&2047);
+            if(fit(q,2)&&(h(q)&0xff00)===0xb500&&p!==q)longEntries.add(q);
+        }
+        return longEntries;
+    }
+    function activeFrame(entry,first){
+        if((h(entry)&0xff00)!==0xb500)return null;
+        let extra=false;
+        for(let p=entry+2;p<first&&p<=entry+16;p+=2){
+            const op=h(p),alias=move(op);
+            if((op&0xff80)===0xb080&&(op&127))return {begin:p+2,bytes:4*(op&127)};
+            if(!extra&&(op&0xfe00)===0xb400&&(op&255)){
+                extra=true;continue;
+            }
+            // The saved-register prologue may copy high registers to low
+            // ones (or LR) before pushing them in a second group.
+            if((op&0xff00)===0x4600&&(alias?.dst<8&&alias.src>=8||
+                ((op&7)|(op>>>4&8))===14&&(op>>>3&15)<13))continue;
+            return null;
+        }
+        return null;
+    }
+    function longStack(first,dst,size){
+        const results=[];
+        for(const entry of entryPoints()){
+            if(entry>=first||entry<first-MAX_FRAME_SPAN)continue;
+            const frame=activeFrame(entry,first);
+            if(!frame||frame.bytes<size)continue;
+            const {begin,bytes}=frame,facts=new Map(),pending=[],wide=new Set(),used=new Set();
+            const merge=(p,input)=>{
+                if(p<begin||p>first||(p&1)||wide.has(p))return false;
+                const old=facts.get(p);
+                if(!old){facts.set(p,input.slice());pending.push(p);return true;}
+                let changed=false;
+                for(let r=0;r<13;r++)if(old[r]!==null&&old[r]!==input[r]){
+                    old[r]=null;changed=true;
+                }
+                if(changed)pending.push(p);
+                return true;
+            };
+            merge(begin,Array(13).fill(null));let failed=false,steps=0;
+            const done=()=>{failed=true;};
+            while(pending.length&&!failed){
+                if(++steps>MAX_FRAME_STEPS){done();break;}
+                const p=pending.pop();
+                if(p===first)continue;
+                used.add(p);
+                const state=facts.get(p).slice(),op=h(p),fmt=op&0xf800,lo=op&7,rd=op>>>8&7,
+                    rn=op>>>3&7,sub=!!(op&0x200),alias=move(op);
+                const set=(reg,value)=>{
+                    if(reg>=13){done();return;}
+                    state[reg]=value!==null&&value>=0&&value<=bytes?value:null;
+                };
+                const step=(q=p+2)=>{if(!merge(q,state))done();};
+                if(fmt===0xf000){
+                    if(p+4>first||(h(p+2)&0xf800)!==0xf800||facts.has(p+2)||used.has(p+2)){
+                        done();continue;
+                    }
+                    wide.add(p+2);
+                    const callee=p+4+((op<<21)>>9)+2*(h(p+2)&2047);
+                    if(!fit(callee,2)||callee>=entry&&callee<=first){done();continue;}
+                    // A returning call may clobber volatile argument facts.
+                    // Nonvolatile aliases still need the live SP+offset
+                    // check at each original memory read.
+                    for(const r of [0,1,2,3,12])state[r]=null;
+                    step(p+4);continue;
+                }
+                if(fmt===0xe000){step(p+4+((op<<21)>>20));continue;}
+                if((op&0xf000)===0xd000&&((op>>>8)&15)<14){
+                    step(p+4+((op<<24)>>23));step();continue;
+                }
+                if((op&0xff00)===0x4600){
+                    const rawDst=lo|(op>>>4&8),rawSrc=op>>>3&15;
+                    if(rawDst===14){step();continue;} // LR is not a frame fact.
+                    if(rawDst===15||rawDst===13){done();continue;}
+                    set(rawDst,rawSrc===13?0:alias?state[alias.src]:null);
+                }else if(alias)set(alias.dst,state[alias.src]);
+                else if(fmt===0xa800)set(rd,4*(op&255));
+                else if(fmt===0x3000||fmt===0x3800){
+                    const cur=state[rd];set(rd,cur===null?null:cur+(fmt===0x3000?1:-1)*(op&255));
+                }else if((op&0xfc00)===0x1c00){
+                    const cur=state[rn];set(lo,cur===null?null:cur+(sub?-1:1)*(op>>>6&7));
+                }else if((op&0xfc00)===0x4400){
+                    const k=(op>>>8)&3,r=lo|(op>>>4&8);
+                    if(k===0&&r!==14)set(r,null);
+                    else if(k===3){done();continue;}
+                }else if(fmt<=0x1800)set(lo,null);
+                else if([0x2000,0x4800,0xa000].includes(fmt))set(rd,null);
+                else if(fmt===0x2800){}
+                else if((op&0xfc00)===0x4000){
+                    if(![8,10,11].includes(op>>>6&15))set(lo,null);
+                }else if((op&0xf000)===0x5000){
+                    if((op>>>9&7)>=3)set(lo,null);
+                }else if((op&0xe000)===0x6000||(op&0xf000)===0x8000){
+                    if(op&0x0800)set(lo,null);
+                }else if((op&0xf000)===0x9000){
+                    if(op&0x0800)set(rd,null);
+                }else if((op&0xf000)===0xc000&&(op&255)){
+                    set(rd,null);
+                    if(op&0x0800)for(let r=0;r<8;r++)if(op&(1<<r))set(r,null);
+                }else {done();continue;} // unknown control flow or SP mutation
+                step();
+            }
+            const base=facts.get(first)?.[dst];
+            if(!failed&&base!==undefined&&base!==null&&(base&3)===0&&base+size<=bytes)
+                results.push({base,site:entry,frame:bytes});
+        }
+        return results.length===1?results[0]:null;
+    }
     for(const first of find(rom,0xf800,0xc800,0xc2,rom.length-3)){
         const multi=h(first),store=h(first+2),mask=multi&255,src=multi>>>8&7,dst=store>>>8&7;
         if((store&0xf8ff)!==(0xc000|mask)||src===dst||mask&(1<<src|1<<dst))continue;
         const registers=[];
         for(let r=0;r<8;r++)if(mask&(1<<r))registers.push(r);
         if(registers.length<2||registers.length>5)continue;
-        const wr=backwards(first,dst,true),rd=backwards(first,src,false);
-        if(!wr||!rd)continue;
-        const stack=wr.base,source=rd.base,sourcePool=rd.pool,origin=Math.min(wr.site,rd.site);
+        const rd=backwards(first,src,false);
+        if(!rd)continue;
+        const source=rd.base,sourcePool=rd.pool;
         let q=first,n=0;
         while(n<8&&fit(q,4)&&h(q)===multi&&h(q+2)===store){q+=4;n++;}
         if(n<2||n===8&&fit(q,4)&&h(q)===multi&&h(q+2)===store)continue;
@@ -160,8 +283,12 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
             tail.push({q,rd});q+=4;
         }
         const count=n*registers.length+tail.length,bytes=4*count;
-        if(count<4||count>32||(source&3)||!fit(source,bytes)||rangesOverlap(source,bytes,origin,q-origin)||
+        if(count<4||count>32||(source&3)||!fit(source,bytes)||
             rangesOverlap(source,bytes,sourcePool,4)||plans.length===64)continue;
+        const wr=backwards(first,dst,true)??longStack(first,dst,bytes);
+        if(!wr)continue;
+        const stack=wr.base,origin=Math.min(wr.site,rd.site);
+        if(rangesOverlap(source,bytes,origin,q-origin))continue;
         const words=[],strings=[],distinct=new Set();
         for(let i=0;i<count;i++){
             const addr=w(source+4*i),at=addr-ROM;
@@ -185,7 +312,8 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
         const emit=(at,index,write,newSource="")=>{
             const live=4*(newSource?index:n*registers.length),base=`R[${dst}]`,remaining=bytes-live;
             const guard=`R[${src}]==${hex(ROM+source+live)}&&${base}==R[13]+${stack+live}&&`+
-                `(${base}>=0x02000000&&${base}<=0x02040000-${remaining}||${base}>=0x03000000&&${base}<=0x03008000-${remaining})`;
+                `(${base}>=0x02000000&&${base}<=0x02040000-${remaining}||${base}>=0x03000000&&${base}<=0x03008000-${remaining})`+
+                (wr.frame?`&&(R[13]&3)==0&&(R[13]>=0x02000000&&R[13]<=0x02040000-${wr.frame}||R[13]>=0x03000000&&R[13]<=0x03008000-${wr.frame})`:"");
             sites.set(ROM+at,{guard,assignment:write+newSource});
         };
         for(let i=0;i<n;i++){

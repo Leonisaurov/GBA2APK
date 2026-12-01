@@ -3,11 +3,12 @@ public final class StringPointerCopiesProbe {
     public static void main(String[] args){
         if(!Program.NO_CARTRIDGE)throw new AssertionError("detached required");
         Game g=new Game(new byte[0]);
-        int stack=Integer.parseInt(args[0]),src=Integer.parseInt(args[1]),id=Integer.parseInt(args[2]),prefix=Integer.parseInt(args[3]),count=args.length-4;
+        int stack=Integer.parseInt(args[0]),src=Integer.parseInt(args[1]),id=Integer.parseInt(args[2]),prefix=Integer.parseInt(args[3]);
+        int first=id>=2?5:4,count=args.length-first;
         g.ww(stack-4,0x711a871b);g.ww(stack+4*count,0x89112703);
         g.stepLogicFrame(700000);
         for(int i=0;i<count;i++){
-            int pointer=Integer.parseInt(args[i+4]);
+            int pointer=Integer.parseInt(args[i+first]);
             if(g.rw(stack+4*i)!=pointer)throw new AssertionError("pointer "+i);
             String expected="Label "+id+"/"+i;
             for(int k=0;k<expected.length();k++){
@@ -24,6 +25,19 @@ public final class StringPointerCopiesProbe {
         if(prefix!=0){
             try{g.rw(prefix);throw new AssertionError("skipped source prefix was exposed");}
             catch(IllegalStateException correct){}
+        }
+        if(id>=2){
+            // Its catalog destination is physically in IWRAM, but its
+            // allocated frame starts in a mirror outside either canonical
+            // region. A destination-only check would accept the copy.
+            Game badFrame=new Game(new byte[0]);
+            badFrame.R[13]=0x03000000-4+Integer.parseInt(args[4]);
+            try{
+                badFrame.stepLogicFrame(700000);
+                throw new AssertionError("cross-region frame was accepted");
+            }catch(IllegalStateException e){
+                if(!e.getMessage().contains("cartucho no traducida"))throw e;
+            }
         }
         System.out.println("PASS "+count+" typed string references, exact text and NUL, original writeback and guarded neighbors");
     }

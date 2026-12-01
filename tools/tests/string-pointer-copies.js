@@ -50,3 +50,56 @@ for(const [id,main,source,stringStart,src,dst,scratch,regs,n,stack] of [
     fs.writeFileSync(dir+"/string-table-"+id+".expected",[stack+0x03007f00,src,id,id?ROM+source-4:0,...pointers].join(" ")+"\n");
 }
 console.log("PASS two bounded unrolled string-reference catalogs (one across a call) and twelve rejecting mutations");
+for(const [id,fn,src,dst,anchor,scratch,frame,offset,regs,groups] of [
+    [2,0x258,3,2,8,5,192,44,[0,1,5],3],
+    [3,0x2e0,6,1,10,2,228,124,[0,2,3,7],2],
+]){
+    const b=Buffer.alloc(0x1800),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const mv=(d,s)=>0x4600|(d&8)<<4|s<<3|(d&7);
+    const branch=(p,t)=>h(p,0xe000|((t-p-4)>>1&2047));
+    const cond=(p,t,k)=>h(p,0xd000|(k<<8)|((t-p-4)>>1&255));
+    const call=(p,t)=>{const d=t-p-4;h(p,0xf000|(d>>12&2047));h(p+2,0xf800|(d>>1&2047));};
+    const load=(p,r,q)=>h(p,0x4800|(r<<8)|((q-((p+4)&~3))>>>2));
+    const entry=0x220,helper=0xd40,source=0xea0+id*0x40,stringStart=0x1100+id*0xc0,mask=regs.reduce((a,r)=>a|1<<r,0);
+    const split=fn+0x18,skip=fn+0x40,endPool=fn+0xc0,last=fn+0x210,first=last+4,literal=last+0x48;
+    w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59fc000);w(0x204,0xe12fff1c);w(0x208,ROM+entry+1);
+    call(entry,fn);h(entry+4,0xe7fe);
+    h(fn,0xb5f0);h(fn+2,mv(4,anchor));h(fn+4,0xb410);h(fn+6,0xb080|(frame>>>2));
+    for(let p=fn+8;p<last;p+=2)h(p,0x46c0);
+    // Distinct definitions agree at the join; the ABI keeps the high
+    // alias across a call and a backwards loop edge.
+    h(split,0x2000);h(split+2,0x2800);cond(split+4,split+14,0);
+    h(split+6,0xa800|(scratch<<8)|(offset>>>2));h(split+8,mv(anchor,scratch));branch(split+10,split+20);
+    h(split+14,0xa800|(((scratch+1)&7)<<8)|(offset>>>2));h(split+16,mv(anchor,(scratch+1)&7));
+    call(split+20,helper);h(helper,0x2031);h(helper+2,0x2123);h(helper+4,0x4770);
+    h(split+24,0x2202);h(split+26,0x3a01);cond(split+28,split+26,1);
+    branch(skip,endPool);
+    // Halfword resembling a destructive high-register move is data;
+    // even the legacy backwards window starts inside this pool.
+    h(endPool-12,mv(anchor,12));
+    h(last,mv(dst,anchor));load(last+2,src,literal);w(literal,ROM+source);
+    for(let i=0;i<groups;i++){h(first+4*i,0xc800|(src<<8)|mask);h(first+4*i+2,0xc000|(dst<<8)|mask);}
+    const end=first+4*groups;h(end,0x6800|(src<<3)|src);h(end+2,0x6000|(dst<<3)|src);h(end+4,0xe7fe);
+    const count=groups*regs.length+1,pointers=[];
+    for(let i=0;i<count;i++){
+        const at=stringStart+i*16;
+        b.write("Label "+id+"/"+i,at,"ascii");w(source+4*i,ROM+at);pointers.push(ROM+at);
+    }
+    const proof=parser(b);
+    assert.equal(proof.plans.length,1);assert.equal(proof.sites.size,groups+1);
+    assert.deepEqual(proof.plans[0].strings.map(s=>s.address),pointers);
+    assert.match(proof.sites.get(ROM+first).guard,new RegExp(`R\\[13\\]\\+${offset}`));
+    function reject(m){const n=Buffer.from(b);m(n);assert.equal(parser(n).plans.length,0);}
+    reject(n=>n.writeUInt16LE(0x46c0,entry));                         // no proven entry
+    reject(n=>n.writeUInt16LE(0xb001,skip-2));                       // changed SP
+    reject(n=>n.writeUInt16LE(mv(anchor,12),endPool));               // live alias overwritten
+    reject(n=>n.writeUInt16LE(0xa800|(scratch<<8)|((offset+4)>>>2),split+6)); // divergent join
+    reject(n=>n.writeUInt16LE(0xb080|((offset+4)>>>2),fn+6));       // write would cross locals
+    reject(n=>n.writeUInt16LE(0x4700,skip-2));                       // dynamic PC
+    reject(n=>n.writeUInt16LE(0xe000|(((first+2-skip-4)>>1)&2047),skip)); // branch bypasses load
+    const normalSP=0x03007f00-20-4-frame;
+    fs.writeFileSync(dir+"/string-table-"+id+".gba",b);
+    fs.writeFileSync(dir+"/string-table-"+id+".expected",
+        [normalSP+offset,src,id,0,frame+24,...pointers].join(" ")+"\n");
+}
+console.log("PASS two long CFG string-reference catalogs and fourteen rejecting mutations");
