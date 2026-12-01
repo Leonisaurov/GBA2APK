@@ -17,7 +17,7 @@ for(let i=0;i<8;i++){
     for(let j=0;j<4;j++){const [reg,val]=args[(i+j)%4];literal(t+8+2*j,reg,pool+4+4*j,val);}
     str(t+16,rs,0);str(t+18,rd,1);str(t+20,rc,2);
     literal(t+22,3,pool+20,dest+Number(!arm));bl(t+24,t+54);
-    h(t+28,0xe7fe);h(t+54,0x4718);
+    h(t+28,0xe7fb);h(t+54,0x4718); // Re-enter the installed code, not the DMA sequence.
     [0xe7fd4778,0xe59fc000,0xe12fff1c,dest+Number(!arm)].forEach((v,j)=>w(veneer+4*j,v));
     if(arm){w(src,0xe3a07000|marker);w(src+4,0xe12fff1e);}
     else {h(src,0x2700|marker);h(src+2,0x4770);}
