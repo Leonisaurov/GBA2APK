@@ -638,4 +638,4 @@ function indexedCopyLoop(rom,bank,offset){
     const ops=[0xe92d07f0,0xe2522020,0xa8b107f8,0xa8a007f8,0xcafffffb,0xe8bd07f0,0x12fff1e];
     return ops.every((v,i)=>rom.readUInt32LE(at-8+i*4)===v);
 }
-module.exports={prepare,emit,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};
+module.exports={prepare,emit,preservesArgument,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};

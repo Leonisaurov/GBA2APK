@@ -255,6 +255,16 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt16LE(0x7a18,initDefault+98),x=>x.writeUInt16LE(0x8708,initDefault+124),x=>x.writeUInt16LE(0x46c0,initDefault+148)]){
         const bad=Buffer.from(b);change(bad);assert(defaults(bad).every(x=>x===undefined));
     }
+    const cursorCall=0xd290+id*0x28,cursorWord=(cursorCall+28)&~3,cursor=0xd340+id*9;
+    lit(cursorCall,2,cursorWord);w(cursorWord,ROM+cursor);
+    seq(cursorCall+2,[0x782b,0x2004,0x9000,0x2100,0x9101,0x9102,0x2102,0x2303]);
+    bl(cursorCall+18,initDefault);b.set([0xc6+id,0xff],cursor);
+    assert.equal(api.prepare(b).exports.get(ROM+cursor)?.expr,0xc6+id);
+    for(const change of [x=>x.writeUInt16LE(0x2201,cursorCall+4),
+        x=>x.writeUInt16LE(0xd001,cursorCall+4),x=>x.writeUInt16LE(0x9103,cursorCall+12),
+        x=>x.writeUInt16LE(0x46c0,initDefault+148)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).exports.has(ROM+cursor),false);
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }

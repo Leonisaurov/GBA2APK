@@ -389,6 +389,7 @@ function prepare(rom,fontPlans=[]){
         sites.set(ROM+p+14,"R[1]=NativeMenuText.renderer(g,R[0],R[2]);");
         targets.set(ROM+p+14,all);
     }
+    const defaultPrinters=new Set();
     // A second printer initializer reads packed font defaults directly
     // from the active selector. The setter/arena proof above is reused;
     // the row and each consumed field remain live, including font changes.
@@ -401,9 +402,37 @@ function prepare(rom,fontPlans=[]){
             !shape(f+92,[0x4308,0x7328,0x466c,0x7a19,0x0909,0x0109,0x4030,0x4308,0x7320,0x7a58])||
             !shape(f+124,[0x430a,0x7362,0x4669,0x7a58,0x0900,0x0100,0x4032,0x4302,0x734a,0x4668,0x4641,0x1c3a])||
             !shape(bl(f+148),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]))continue;
-        const slot=hex(lit(q));
+        const slot=hex(lit(q));defaultPrinters.add(f);
         for(const [offset,dest,field] of [[62,0,6],[68,0,7],[74,1,8],[98,1,8],[110,0,9],[130,0,9]])
             sites.set(ROM+f+offset,`R[${dest}]=NativeMenuText.attribute(g,R[3],g.rw(${slot}),${field});`);
+    }
+    if(defaultPrinters.size){
+        const {preservesArgument}=require("./sprite-layout");
+        for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+            if(!defaultPrinters.has(bl(p))||roots.size>=256)continue;
+            let stack=0;
+            for(let q=p-2;q>=Math.max(HEADER,p-40);q-=2){
+                const op=h(q);
+                if((op&0xf800)===0x9000&&(op&255)<3)stack|=1<<(op&255);
+                if((op&0xff00)===0x4a00){
+                    if(stack!==7)break;
+                    const address=lit(q);
+                    if(address===null||roots.has(address))break;
+                    const cap=Math.min(address+1024,...[...roots].filter(x=>x>address));
+                    const text=decode(rom,address,cap);
+                    if(!text||text.some(t=>[t.code,...t.operands].some((value,j)=>{
+                        const old=exports.get(t.address+j);return old&&old.expr!==value;
+                    })))break;
+                    roots.add(address);
+                    for(const t of text){
+                        exports.set(t.address,{expr:t.code,kind:t.kind});
+                        for(const [j,value] of t.operands.entries())exports.set(t.address+1+j,{expr:value,kind:"operand"});
+                    }
+                    break;
+                }
+                if(!preservesArgument(op,2))break;
+            }
+        }
     }
     // Newline and scrolling states read the same live row's line height.
     for(const p of find(rom,0xffff,0x7940,HEADER+14,rom.length-8)){
