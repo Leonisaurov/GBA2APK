@@ -418,6 +418,22 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.match(positions.sites.get(ROM+drawer+404),/subByte.*R\[3\]/);
     const badTail=Buffer.from(b);badTail.writeUInt16LE(0x4780,drawer+430);
     assert.equal(api.prepareSubsprites(badTail,avatars.records).sites.has(ROM+drawer+400),false);
+    const hw=Buffer.concat([b,Buffer.alloc(0x1000)]),dims=0x5a00+id*0x54,xdraw=drawer+244,yDraw=drawer+300,dimsPool=(drawer+368)&~3;
+    const shape=[0x6810,0x0301,0x0f89,0x0089,0x0380,0x0f80,0x0100,0x1809],
+        dimensions=[0x0808,0x1010,0x2020,0x4040,0x0810,0x0820,0x1020,0x2040,0x1008,0x2008,0x2010,0x4020];
+    for(const [d,r,q,suffix] of [[xdraw,0,dimsPool,[0x1809,0x7809,0x0609,0x1609]],[yDraw,2,dimsPool+4,[0x1889,0x7849,0x0609,0x1609]]]){
+        [...shape,0x4800|r<<8|((q-((d+4)&~3))/4),...suffix].forEach((v,i)=>hw.writeUInt16LE(v,d-16+2*i));
+        hw.writeUInt32LE(ROM+dims,q);
+    }
+    dimensions.forEach((v,i)=>hw.writeUInt32LE(v,dims+4*i));
+    const dimensionProof=x=>api.prepareSubsprites(x,avatars.records),axis=dimensionProof(hw);
+    assert.deepEqual(dimensions.map((_,i)=>axis.cells.get(ROM+dims+4*i)),dimensions);
+    assert.match(axis.sites.get(ROM+yDraw+4),/subByte\(g,R\[1\]\+1\)/);
+    assert.equal(axis.cells.has(ROM+dims+48),false);
+    for(const edit of [x=>x.writeUInt16LE(0x7809,yDraw+4),x=>x.writeUInt32LE(0x3020,dims+44),
+        x=>x.writeUInt32LE(ROM+dims+4,dimsPool+4),x=>x.writeUInt16LE(0x0fc9,xdraw-4)]){
+        const bad=Buffer.from(hw);edit(bad);assert.equal(dimensionProof(bad).cells.has(ROM+dims),false);
+    }
     for(const edit of [x=>x.writeUInt16LE(0x6101,setupSub),x=>x.writeUInt16LE(0x695a,drawer+46),
         x=>x.writeUInt32LE(ROM+subData+2,subTable+4),x=>x.writeUInt32LE(65,subTable)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(api.prepareSubsprites(bad,avatars.records).groups.size,0);

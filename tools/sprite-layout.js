@@ -637,6 +637,32 @@ function prepareSubsprites(rom,actors){
         }
         groups.set(addr,rows);
     }
+    let dimensions=0;
+    for(const f of renderers){
+        // OAM shape and size are independent two-bit selectors. Require
+        // both verified axes and the complete 3 by 4 hardware grid;
+        // the reserved shape is not part of this typed resource.
+        const axes=new Map(),before=[0x6810,0x0301,0x0f89,0x0089,0x0380,0x0f80,0x0100,0x1809];
+        for(let p=f+198;p<f+400&&ok(p,12);p+=2){
+            if(!eq(p-16,before))continue;
+            const isX=eq(p+2,[0x1809,0x7809,0x0609,0x1609]),
+                isY=eq(p+2,[0x1889,0x7849,0x0609,0x1609]);
+            if(!isX&&!isY)continue;
+            const base=lit(p,isX?0:2);if(base===null||base&3||!ok(base-ROM,48))continue;
+            const row=axes.get(base)||{};row[isX?"x":"y"]=p+4;axes.set(base,row);
+        }
+        for(const [base,{x,y}] of axes){
+            if(x===undefined||y===undefined||x>=y||dimensions>=16)continue;
+            const width=[[8,16,32,64],[16,32,32,64],[8,8,16,32]],
+                height=[[8,16,32,64],[8,8,16,32],[16,32,32,64]];
+            const expected=Array.from({length:12},(_,i)=>width[i>>>2][i&3]|height[i>>>2][i&3]<<8);
+            if(expected.some((v,i)=>w(base-ROM+4*i)!==v||cells.has(base+4*i)))continue;
+            dimensions++;
+            expected.forEach((v,i)=>cells.set(base+4*i,v));
+            sites.set(ROM+x,"R[1]=NativeSpriteLayout.subByte(g,R[1]);");
+            sites.set(ROM+y,"R[1]=NativeSpriteLayout.subByte(g,R[1]+1);");
+        }
+    }
     if(groups.size)for(const f of renderers){
         sites.set(ROM+f+58,"R[0]=NativeSpriteLayout.subWord(g,R[7]+4);");
         sites.set(ROM+f+96,"R[0]=NativeSpriteLayout.subByte(g,R[7]);");
@@ -785,7 +811,7 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
             lines.push("        return false;","    }");
         }
     }
-    if(subsprites?.groups.size){
+    if(subsprites?.cells.size||subsprites?.groups.size){
         const columns=new Map(subsprites.cells);
         for(const rows of subsprites.groups.values())for(const r of rows){columns.set(r.where,r.count);columns.set(r.where+4,r.child);}
         const words=[...columns].sort((a,b)=>a[0]-b[0]),groups=[];

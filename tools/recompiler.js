@@ -1673,7 +1673,7 @@ if (javaDir) {
   if(bgLayer&&(bgLayer.plans.length||bgTilemaps.maps.size))bgLayerModule.emit(javaDir,bgLayer.plans,bgTilemaps.maps);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
-  if(spriteLayout&&(spriteLayout.plans.length||indexedSprites.rows.size||actorSprites.records.size||subsprites.groups.size))
+  if(spriteLayout&&(spriteLayout.plans.length||indexedSprites.rows.size||actorSprites.records.size||subsprites.groups.size||subsprites.cells.size))
     spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors,spriteLayout.tagReads,actorSprites,subsprites);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
