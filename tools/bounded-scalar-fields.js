@@ -310,7 +310,7 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
             pairSlots=pairRegs.map(r=>slots.get(r));
             break;
         }
-        if(pairSite!==null)candidates.set(p,{tagSite,tagReg,desc,pairSite,baseReg,pairRegs,tagSlot,pairSlots,entry:p});
+        if(pairSite!==null)candidates.set(p,{tagSite,tagReg,desc,pairSite,baseReg,pairRegs,tagSlot,pairSlots,entry:p,savedMask:h(p)&255,frameRegister:reg(frame,8),stackArgumentOffset:saveBytes-anchor});
         if(candidates.size===48)break;
     }
     if(!candidates.size)return {sites:new Map(),count:0,plans:[]};
@@ -345,14 +345,18 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
             const op=h(q);
             if((op&0xe000)===0xe000||(op&0xf000)===0xd000)break;
             if((op&0xf8ff)!==0x9000)continue;
-            const prev=h(q-2);
-            if((prev&0xff00)===(0x9800|reg(op,8)<<8)&&(prev&255)){
-                slot=prev&255;handoff=q;
+            const supplied=reg(op,8);
+            for(let j=q-2;j>=Math.max(0xc0,q-8);j-=2){
+                const prev=h(j);
+                if((prev&0xff00)===(0x9800|supplied<<8)&&(prev&255)){
+                    slot=prev&255;handoff=q;break;
+                }
+                if(!preservesArgument(prev,supplied))break;
             }
             break;
         }
         if(handoff===null)continue;
-        for(let q=handoff-4;q>=Math.max(0xc4,handoff-4096);q-=2){
+        for(let q=handoff-4;q>=Math.max(0xc4,handoff-8192);q-=2){
             const store=h(q);
             if((store&0xf8ff)!==(0x9000|slot))continue;
             const r=reg(store,8),add=h(q-2),ldr=h(q-4),delta=add&255;
@@ -395,8 +399,12 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
             append(consumer.pairSite,base,`R[${b}]==${x(base)}`,
                 `R[${r0}]=${x(ROM+payload)};R[${r1}]=${length};R[${b}]+=8;`);
             descriptors.add(base);
-            if(!plans.some(p=>p.base===base&&p.consumer===consumer))
-                plans.push({base,payload:ROM+payload,length,tag,consumer});
+            let plan=plans.find(p=>p.base===base&&p.consumer===consumer);
+            if(!plan){
+                plan={base,payload:ROM+payload,length,tag,indexes:ROM+indexes,indexCount,consumer,calls:[]};
+                plans.push(plan);
+            }
+            if(plan.calls.length<512)plan.calls.push({call,handoff});
             break;
         }
     }
@@ -596,4 +604,120 @@ module.exports.tileUploadDimensions=function tileUploadDimensions(rom){
         if(++count===32)break;
     }
     return {sites,count};
+};
+
+// An atlas index (including its flags) is forwarded in stack argument
+// one alongside the proven atlas in argument zero. The base may survive
+// previous calls to the same renderer in a callee-saved register.
+module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
+    const {preservesArgument}=require("./sprite-layout"),find=require("./halfword-candidates"),ROM=0x08000000,
+        fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const r=(op,s)=>op>>>s&7,guards=new Map(),consumerMasks=new Map(),tables=new Map(),banks=[],indexed=new Map();
+    let capacity=8192;
+    const fromPool=(p,op)=>{const loc=((p+4)&~3)+4*(op&255);return fit(loc,4)?w(loc):null;};
+    if(!plans.length)return {sites:new Map(),banks};
+    function pushGuard(indexes,indexCount,site,build){
+        if(!tables.has(indexes)){
+            if(indexCount>capacity)return;
+            tables.set(indexes,banks.length);capacity-=indexCount;
+            banks.push(Array.from({length:indexCount},(_,i)=>h(indexes-ROM+2*i)));
+        }
+        const bank=tables.get(indexes),at=ROM+site;
+        if(!guards.has(at))guards.set(at,new Map());
+        const choices=guards.get(at);
+        if(choices.size>=16&&!choices.has(indexes))return;
+        const spec=build(bank,Math.min(indexCount,banks[bank].length));
+        if(spec)choices.set(indexes,spec);
+    }
+    for(const p of find(rom,0xfe00,0x5a00,0xc4,rom.length-5)){
+        const op=h(p),base=r(op,3),index=r(op,6),dest=op&7,ld=h(p-2),sh=h(p-4);
+        if(base===index||(ld&0xff00)!==(0x4800|base<<8)||(sh&0xf807)!==(0x0000|index)||
+            ![1,2,3,4].includes(sh>>>6&31)||h(p+2)!==(0x9001|dest<<8))continue;
+        const ref=fromPool(p-2,ld);
+        if(ref===null)continue;
+        if(!indexed.has(ref))indexed.set(ref,[]);
+        const choices=indexed.get(ref);
+        if(choices.length<128)choices.push({p,base,index,dest});
+    }
+    for(const plan of plans){
+        const {consumer,indexes,indexCount}=plan;
+        if(!consumerMasks.has(consumer)){
+            let mask=null;
+            for(let p=consumer.tagSite+2;p<=consumer.pairSite+512&&fit(p,8);p+=2){
+                const incoming=h(p),copy=h(p+2),ld=h(p+4),and=h(p+6),to=copy&7;
+                if((incoming&0xfff8)!==(0x6800|(consumer.stackArgumentOffset+4)<<4|consumer.frameRegister<<3)||
+                    copy!==((incoming&7)<<3|to)||(ld&0xf800)!==0x4800||r(ld,8)===to||
+                    and!==(0x4000|r(ld,8)<<3|to))continue;
+                const v=fromPool(p+4,ld);
+                if(![31,63,127,255,511,1023].includes(v))continue;
+                mask=v;break;
+            }
+            consumerMasks.set(consumer,mask);
+        }
+        const mask=consumerMasks.get(consumer);
+        if(mask===null||indexCount>mask+1)continue;
+        for(const {call,handoff} of plan.calls){
+            let read=null,baseReg,index,out;
+            for(let s=call-2;s>=handoff-10&&fit(s,2);s-=2){
+                const store=h(s);
+                if((store&0xe000)===0xe000||(store&0xf000)===0xd000)break;
+                if((store&0xf8ff)!==0x9001)continue;
+                const valueReg=r(store,8);
+                for(let q=s-2;q>=s-14&&fit(q,2);q-=2){
+                    const op=h(q),base=r(op,3);
+                    if((op&0xf807)===(0x8800|valueReg)){
+                        if(base>=4&&(consumer.savedMask&(1<<base))!==0){
+                            read=q;baseReg=base;out=valueReg;index=op>>>6&31;
+                        }
+                        break;
+                    }
+                    if(!preservesArgument(op,valueReg))break;
+                }
+                break;
+            }
+            if(read===null||index>=indexCount)continue;
+            let anchor=false;
+            for(let q=read-2;q>=Math.max(0xc2,read-256);q-=2){
+                const op=h(q);
+                if((op&0xff00)===(0x4800|baseReg<<8)){anchor=fromPool(q,op)===indexes;break;}
+                if((op&0xf800)===0xf800&&(h(q-2)&0xf800)===0xf000){
+                    const target=q+2+((h(q-2)<<21)>>9)+2*(op&2047);
+                    if(target!==consumer.entry)break;
+                    q-=2;continue;
+                }
+                if((op&0xff00)===(0x3000|baseReg<<8)&&(op&255)>0&&(op&255)<=64&&(op&1)===0)continue;
+                if(!preservesArgument(op,baseReg))break;
+            }
+            if(!anchor)continue;
+            const off=`(R[${baseReg}]-0x${indexes.toString(16)}u)`;
+            pushGuard(indexes,indexCount,read,(bank,n)=>{
+                const limit=2*(n-index-1);
+                if(limit<0)return null;
+                return {guard:`${off}>=0&&${off}<=${limit}&&(${off}&1)==0`,
+                    assignment:`R[${out}]=NativeSliceTiles.index${bank}((${off}>>>1)+${index});`};
+            });
+        }
+        for(const {p,base,index,dest} of indexed.get(indexes)??[]){
+            let called=false,slot0=false;
+            for(let q=p-6;q>=Math.max(0xc0,p-20);q-=2){
+                const op=h(q);
+                if((op&0xe000)===0xe000||(op&0xf000)===0xd000)break;
+                if((op&0xf8ff)===0x9000){slot0=true;break;}
+            }
+            if(!slot0)continue;
+            for(let q=p+4;q<=p+32&&fit(q,4);q+=2){
+                const hi=h(q),lo=h(q+2);
+                if((hi&0xf800)===0xf000&&(lo&0xf800)===0xf800){
+                    called=q+4+((hi<<21)>>9)+2*(lo&2047)===consumer.entry;break;
+                }
+                if((hi&0xe000)===0xe000||(hi&0xf000)===0xd000||(hi&0xf8ff)===0x9001)break;
+            }
+            if(!called)continue;
+            pushGuard(indexes,indexCount,p,(bank,n)=>({
+                guard:`R[${base}]==0x${indexes.toString(16)}u&&(R[${index}]&1)==0&&(R[${index}]>>>1)<${n}`,
+                assignment:`R[${dest}]=NativeSliceTiles.index${bank}(R[${index}]>>>1);`
+            }));
+        }
+    }
+    return {sites:new Map([...guards].map(([p,choices])=>[p,[...choices.values()]])),banks};
 };

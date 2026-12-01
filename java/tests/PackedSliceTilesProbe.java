@@ -14,6 +14,8 @@ public final class PackedSliceTilesProbe {
                 int expected=(227+7*(tile*stride+i)+31*fixture)&255;
                 if(g.rb(vram+i)!=expected)throw new AssertionError("packed byte mismatch");
             }
+            if(n>8&&(g.R[3]!=7||g.R[12]!=(fixture==0?0x2007:0x1007)))
+                throw new AssertionError("ordered tile attribute lost its live flag bits across the earlier draw call");
             if(g.rh(vram-2)!=0x7931||g.rh(vram+stride)!=0xbad1)
                 throw new AssertionError("changed a neighboring VRAM word");
             try{g.rb(payload);throw new AssertionError("unscoped resource read");}

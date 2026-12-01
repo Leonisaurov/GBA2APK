@@ -13,7 +13,7 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
     const put=(p,values)=>values.forEach((v,i)=>h(p+2*i,v));
     const call=(p,t)=>{const d=t-p-4;put(p,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);};
     const lit=(p,r,pool)=>h(p,0x4800|r<<8|(pool-((p+4)&~3))/4);
-    const ram=0x02000940,alternate=entry+(extended?0x58:0x40),pool=0x5c0,producer=entry+6,spill=3,loadPair=callee+22;
+    const ram=0x02000940,alternate=entry+(extended?0x80:0x40),pool=0x5c0,producer=entry+6,spill=3,loadPair=callee+22;
     w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59fc000);w(0x204,0xe12fff1c);w(0x208,ROM+entry+1);
     put(entry,[0xb090,0x2800,0xd100|((alternate-(entry+8))/2)]);
     w(pool,ROM+table-delta);w(pool+4,ram);lit(producer,0,pool);
@@ -24,8 +24,24 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         lit(q,2,ghost);w(ghost,ROM+(0x9000|slot)); // low halfword looks like STR to the live slot
         put(q+2,[0x3208,0x9200|slot+1,0xe000|((hand-(q+10))/2)]);
     }
-    put(hand,[0x9800|slot,0x9000,0x2100|tag]);
-    call(hand+6,callee);h(hand+10,0xe7fe);
+    const indexRegister=id?7:6,basePool=0x5d4,maskPool=0x5d8;
+    let firstRead=0,secondRead=0,registerRead=0;
+    if(extended){
+        lit(hand,indexRegister,basePool);w(basePool,ROM+attrs);
+        firstRead=hand+2;secondRead=hand+18;
+        function draw(at,index){
+            put(at,[0x8800|index<<6|indexRegister<<3|2,0x9800|slot,0x9000,0x9201,0x2100|tag]);
+            call(at+10,callee);
+        }
+        draw(firstRead,1);h(secondRead-2,0x300c|indexRegister<<8);draw(secondRead,1);
+        const tail=secondRead+14;
+        put(tail,[0x9800|slot,0x9000,0x2207,0x0052]);lit(tail+8,indexRegister,basePool);
+        registerRead=tail+10;
+        put(registerRead,[0x5a00|(2<<6)|(indexRegister<<3)|2,0x9201,0x2100|tag]);
+        call(registerRead+6,callee);h(registerRead+10,0xe7fe);
+    }else{
+        put(hand,[0x9800|slot,0x9000,0x2100|tag]);call(hand+6,callee);h(hand+10,0xe7fe);
+    }
     lit(alternate,0,pool+4);
     put(alternate+2,[0x9000,0x2109]);call(alternate+6,callee);h(alternate+10,0xe7fe);
     let saved=4;
@@ -38,19 +54,27 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         0x9001|r0<<8,0x9002|r1<<8,0x9800,0x9901,0x9a02,0xb008,0xbd00|mask]);
     for(let i=0;i<count;i++)h(attrs+2*i,extended?i|(i%7===0?(id?0x1000:0x2000):0):(id?0x4300:0x2000)+i);
     b.fill(0xa6,payload,payload+length);
-    const vram=0x06002340+0x100*id;
+    const vram=0x06002340+0x100*id,decodedStart=callee+28,
+        tileStart=decodedStart+(extended?12:0),packed=tileStart+8,
+        short=packed+12,long=short+14;
     if(tiles){
-        const destPool=0x5d0,start=callee+28,packed=start+8,short=packed+12,long=short+14;
-        const rows=id?0x9c:0x3c;
-        lit(start,6,destPool);w(destPool,vram);
-        put(start+2,[0x9605,0x465c,0x9d01]);
+        const destPool=0x5d0,rows=id?0x9c:0x3c;
+        if(extended){
+            put(decodedStart,[0x6800|(saved-frame+4)<<4|fp<<3,0x0003]);
+            lit(decodedStart+4,1,maskPool);w(maskPool,1023);
+            put(decodedStart+6,[0x400b,0x4684,0x9306]);
+        }
+        lit(tileStart,6,destPool);w(destPool,vram);
+        put(tileStart+2,[0x9605,0x465c,0x9d01]);
         put(packed,[0x0020,0x9900,0x4088,0x1828,0x2905,0xd106]);
         function path(at,num){
             put(at,[0x9e05,0x0031]);
             for(let n=0;n<num;n++)put(at+4+4*n,[0xc800|rows,0xc100|rows]);
         }
         path(short,2);h(short+12,0xe009);path(long,4);
-        put(long+20,[0x9800,0x9901,0x9a02,0xb008,0xbd00|mask]);
+        const done=long+20;
+        if(extended)h(done,0x9b06);
+        put(done+(extended?2:0),[0x9800,0x9901,0x9a02,0xb008,0xbd00|mask]);
         for(let i=0;i<length;i++)b[payload+i]=(227+7*i+31*id)&255;
     }
     w(table-8,ROM+attrs);w(table-4,count);w(table,ROM+payload);w(table+4,length);w(table+8,tag);
@@ -58,7 +82,7 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
     assert.equal(r.count,1);
     assert.deepEqual([...r.sites.keys()],[ROM+callee+8,ROM+loadPair]);
     for(const change of [
-        x=>x.writeUInt16LE(0x9000,hand), // lost caller slot
+        x=>x.writeUInt16LE(0x9000,producer+4), // lost caller slot
         x=>x.writeUInt16LE(0x46c0,callee+12), // no tested tag
         x=>x.writeUInt16LE(0x2000|r1<<8,loadPair+4), // clobbered length before its spill
         x=>x.writeUInt32LE(ROM+0xc00,table), // out of bounds
@@ -69,6 +93,12 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         assert.equal(prove(altered).count,0);
     }
     if(extended){
+        const ordinals=proof.taggedAtlasIndexLoads(b,r.plans);
+        assert.deepEqual([...ordinals.sites.keys()],[ROM+firstRead,ROM+secondRead,ROM+registerRead]);
+        assert.match(ordinals.sites.get(ROM+secondRead)[0].assignment,/NativeSliceTiles.index0/);
+        assert.equal(ordinals.banks[0][7],(id?0x1000:0x2000)|7);
+        const brokenMask=Buffer.from(b);brokenMask.writeUInt32LE(127,maskPool);
+        assert.equal(proof.taggedAtlasIndexLoads(brokenMask,prove(brokenMask).plans).sites.size,0);
         const unreferenced=Buffer.from(b);unreferenced.writeUInt16LE(0x46c0,producer+6);
         assert.equal(prove(unreferenced).count,0);
     }
@@ -76,9 +106,9 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         const copied=proof.taggedSliceTileCopies(b,r.plans);
         assert.equal(copied.count,1);assert.equal(copied.sites.size,2<<id);
         for(const mutate of [
-            x=>x.writeUInt16LE(0x9800,callee+34),
-            x=>x.writeUInt16LE(0x46c0,callee+46+6),
-            x=>x.writeUInt16LE(0xe000,callee+60),
+            x=>x.writeUInt16LE(0x9800,tileStart+6),
+            x=>x.writeUInt16LE(0x46c0,short+4),
+            x=>x.writeUInt16LE(0xe000,short+12),
             x=>x.writeUInt32LE(length-4,table+4)
         ]){
             const altered=Buffer.from(b);mutate(altered);
