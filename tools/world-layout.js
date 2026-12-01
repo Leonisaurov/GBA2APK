@@ -294,6 +294,58 @@ function prepare(rom){
             for(const [p,reg,ptr,delta,width] of uses)backgroundSites.set(p,{reg,ptr,delta,width});
             break;
         }
+        // Coordinate-trigger rows have a separate 16-byte stride and
+        // a variable/value or weather branch before the script return.
+        const coordinates=new Map(),coordinateRoots=new Set(),coordinateScans=[];
+        if(events.size)for(const p of find(rom,0xffff,0x68c1,HEADER+30,rom.length-73)){
+            const a=p-30;
+            if(!eq(a,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x0409,0x0c09,0x468a,0x0412,0x0c12,0x4691,
+                0x061b,0x0e1b,0x4698,0x6840,0x68c1,0x7887,0x2600,0x42be,0xda16,0x1c0d,0x1c2c,
+                0x8820,0x4550,0xd10c,0x8860,0x4548,0xd109,0x7920,0x4540,0xd001,0x2800,0xd104,0x1c28])||
+                !eq(a+72,[0x2800,0xd105,0x3410,0x3510,0x3601,0x42be,0xdbea,0x2000,0xbc38,0x4698,
+                    0x46a1,0x46aa,0xbcf0,0xbc02,0x4708]))continue;
+            const handler=jump(a+68);
+            if(!eq(handler,[0xb510,0x1c04,0x2c00,0xd016,0x68e1,0x2900,0xd103,0x79a0])||
+                !ok(jump(handler+16),2)||!eq(handler+20,[0xe00f,0x88e0,0x2800,0xd009,0x88e0])||
+                !ok(jump(handler+30),2)||!eq(handler+34,[0x0400,0x0c00,0x7a21,0x4288,0xd104,0x68e0,0xe003,0x1c08])||
+                !ok(jump(handler+50),2)||!eq(handler+54,[0x2000,0xbc10,0xbc02,0x4708]))continue;
+            const kinds=new Set();
+            for(const q of find(rom,0xf800,0xf000,HEADER+24,rom.length-20)){
+                if(jump(q)!==a||!eq(q-24,[0xb510])||(h(q-22)&0xff00)!==0x4c00||!headers.has(lit(q-22))||
+                    !eq(q-20,[0x8801,0x3907,0x0409,0x0c09,0x8842,0x3a07,0x0412,0x0c12,0x7903,0x1c20]))continue;
+                if(eq(q+4,[0x2800,0xd005])&&ok(jump(q+8),2)&&eq(q+12,[0x2001]))kinds.add(0);
+                if(eq(q+4,[0xbc10,0xbc02,0x4708]))kinds.add(1);
+            }
+            if(kinds.size!==2)continue;
+            coordinateScans.push({a,handler});
+            if(coordinateScans.length>=16)break;
+        }
+        if(coordinateScans.length){
+            const groups=new Map(),spans=[...events.keys()].sort((a,b)=>a-b);let valid=true;
+            for(const {counts,pointers} of events.values()){
+                const b=pointers[2],n=counts[2];
+                if(!n)continue;
+                if(!ptr(b,16*n)||b<first&&b+16*n>headerBegin||groups.has(b)&&groups.get(b)!==n){
+                    valid=false;break;
+                }
+                groups.set(b,n);
+            }
+            const ordered=[...groups].sort((a,b)=>a[0]-b[0]);
+            for(const [i,[b,n]] of ordered.entries()){
+                const end=b+16*n;
+                if(!valid||i&&b<ordered[i-1][0]+16*ordered[i-1][1]||spans.some(d=>d<end&&d+20>b)){
+                    valid=false;break;
+                }
+                for(let j=0;j<n;j++){
+                    const addr=b+16*j,p=addr-ROM,xy=w(p),condition=w(p+4),value=w(p+8),script=w(p+12);
+                    if(Math.abs((xy<<16)>>16)>2047||Math.abs(xy>>16)>2047||(condition&0xff00)||
+                        (value>>>16)!==0||(script!==0&&!ptr(script,1,0))){valid=false;break;}
+                    coordinates.set(addr,[xy,condition,value,script]);
+                    if(script)coordinateRoots.add(script);
+                }
+            }
+            if(!valid||coordinates.size>4096){coordinates.clear();coordinateRoots.clear();coordinateScans.length=0;}
+        }
         // Optional map-indexed resource catalogs use 20-byte records
         // containing a group/map selector and four resource pointers.
         // Cross-check selectors against the entire proved hierarchy.
@@ -768,7 +820,8 @@ function prepare(rom){
         const borders=new Map();
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,warps,backgrounds,backgroundRoots,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,warps,backgrounds,backgroundRoots,
+            coordinates,coordinateRoots,coordinateConsumers:coordinateScans.length>0,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -797,6 +850,16 @@ function prepare(rom){
             const get=descriptor?`NativeWorldLayout.event${descriptor==="pointer"?"Pointer":"Count"}${n}(g,R[${ptr}],3)`:
                 `NativeWorldLayout.background${n}(g,R[${ptr}]+${delta},${width})`;
             sites.set(ROM+a,`R[${reg}]=${get};`);
+        }
+        for(const {a,handler} of coordinateScans){
+            sites.set(ROM+a+30,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],2);`);
+            sites.set(ROM+a+32,`R[7]=NativeWorldLayout.eventCount${n}(g,R[0],2);`);
+            if(coordinates.size){
+                for(const [off,delta,width] of [[44,0,2],[50,2,2],[56,4,1]])
+                    sites.set(ROM+a+off,`R[0]=NativeWorldLayout.coordEvent${n}(g,R[4]+${delta},${width});`);
+                for(const [off,reg,delta,width] of [[8,1,12,4],[14,0,6,1],[22,0,6,2],[28,0,6,2],[38,1,8,1],[44,0,12,4]])
+                    sites.set(ROM+handler+off,`R[${reg}]=NativeWorldLayout.coordEvent${n}(g,R[4]+${delta},${width});`);
+            }
         }
         for(const [start,{reader:a}] of mapResources)for(const [off,dst,src] of [[6,1,0],[24,1,3],[38,1,3],[122,0,0]]){
             const field=off===38?1:0;
@@ -934,6 +997,22 @@ function emit(dir,plans){
             out.push(`static int background${i}(Game g,int p,int n){int i=java.util.Arrays.binarySearch(Q${i}A,p);if(i<0)i=-i-2;`,
                 `if(i>=0){int d=p-Q${i}A[i];if(n==1&&(d==4||d==5))return (Q${i}K[i]>>>((d&3)*8))&255;`,
                 `if(n==2&&(d==0||d==2))return (Q${i}XY[i]>>>(d*8))&65535;if(n==4&&d==8)return Q${i}D[i];}`,
+                "return n==4?g.rw(p):n==2?g.ldrh(p):g.rb(p);}");
+        }
+        if(p.coordinates?.size){
+            const rows=[...p.coordinates].sort((a,b)=>a[0]-b[0]),addresses=[] ,columns=[];
+            for(let j=0;j<rows.length;j+=128){
+                const a=rows.slice(j,j+128),k=addresses.length;
+                addresses.push(`coordA${i}_${k}()`);columns.push(`coordD${i}_${k}()`);
+                out.push(`private static int[] coordA${i}_${k}(){return new int[]{${a.map(([p])=>hex(p)).join(",")}};}`,
+                    `private static int[] coordD${i}_${k}(){return new int[]{${a.flatMap(([,r])=>r.map(hex)).join(",")}};}`);
+            }
+            out.push(`private static final int[] C${i}E=combine(new int[][]{${addresses.join(",")}},${rows.length});`,
+                `private static final int[][] C${i}D={${columns.join(",")}};`,
+                `static int coordEvent${i}(Game g,int p,int n){int i=java.util.Arrays.binarySearch(C${i}E,p);if(i<0)i=-i-2;`,
+                `if(i>=0){int d=p-C${i}E[i];if(d>=0&&d<16&&((n==1&&(d==4||d==6||d==8))||`,
+                `(n==2&&(d==0||d==2||d==6))||(n==4&&d==12))){int v=C${i}D[i>>>7][4*(i&127)+(d>>>2)];`,
+                "return n==4?v:(v>>>((d&3)*8))&(n==1?255:65535);}}",
                 "return n==4?g.rw(p):n==2?g.ldrh(p):g.rb(p);}");
         }
         if(p.mapResources.size){
