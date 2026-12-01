@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x3200),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x3700),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -416,6 +416,21 @@ for(const [id,loader,validator,table,count,dest] of [
     for(const m of [x=>x.writeUInt16LE(0xe000|(((splitStore-other-8)>>1)&2047),other+4),
         x=>x.writeUInt16LE(0x4700,other+4),x=>x.writeUInt16LE(0x00a4,split+10)]){
         const bad=Buffer.from(b);m(bad);assert.equal(proveSplit(bad),false);
+    }
+    const selected=0x3300+id*0x42,sreg=4+id,spool=(selected+40)&~3,
+        scene=[0x3520+id*0x34,0x3540+id*0x34],cbWriter=selected+70;
+    seq(selected,[0xb500|1<<sreg,0x2a00,0xd001,0,0xe002,0,0,0,0x1c00|sreg<<3,0x210a]);
+    ldr(selected+6,sreg,spool);w(spool,BASE+scene[0]+1);
+    ldr(selected+10,sreg,spool+4);w(spool+4,BASE+scene[1]+1);
+    bl(selected+12,cbWriter);h(cbWriter,0x4770);bl(selected+20,create);
+    seq(selected+24,[0xbc00|1<<sreg,0xbc01,0x4700]);
+    for(const q of scene)seq(q,[0xb500,0x2001,0xbd00]);
+    const roots=x=>api.discoverTaskTargets(x);
+    for(const q of scene)assert.ok(roots(b).has(BASE+q+1));
+    for(const edit of [x=>x.writeUInt16LE(0x2000|sreg<<8,selected+10),
+        x=>x.writeUInt32LE(BASE+scene[1],spool+4),x=>x.writeUInt16LE(0x1c08,selected+16)]){
+        const bad=Buffer.from(b);edit(bad);
+        for(const q of scene)assert.equal(roots(bad).has(BASE+q+1),false);
     }
     if(dir){
         fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);

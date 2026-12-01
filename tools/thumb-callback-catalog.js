@@ -693,6 +693,56 @@ function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
             !eq(f+36,[0x1c50,0x0600,0x0e02,0x2a0f,0xd9ec,0x2000,0xbc10,0xbc02,0x4708]))continue;
         lookup.add(f);
     }
+    const branchPublished=new Set(),preserves=require("./sprite-layout").preservesArgument;
+    function selectedArguments(call,reg){
+        const stop=call-4;
+        for(let entry=stop-2;entry>=Math.max(HEADER,stop-256);entry-=2){
+            if((h(entry)&0xff00)!==0xb500||(h(entry)&(1<<reg))===0)continue;
+            const queue=[],seen=new Map(),pools=new Set(),halves=new Set(),out=new Set();
+            let invalid=false;
+            const put=(p,value)=>{
+                if(p<entry||p>stop)return;
+                if(pools.has(p)||halves.has(p)){invalid=true;return;}
+                const values=seen.get(p)??new Set();
+                if(values.has(value))return;
+                if(values.size>=9){invalid=true;return;}
+                values.add(value);seen.set(p,values);queue.push([p,value]);
+            };
+            put(entry+2,null);
+            for(let i=0;i<queue.length&&i<2048&&!invalid;i++){
+                const [p,value]=queue[i];
+                if(p===stop){out.add(value);continue;}
+                const op=h(p);
+                if((op&0xf800)===0xf000){
+                    const to=bl(p);
+                    if(!ok(to,2)||to>=entry&&to<=stop||seen.has(p+2)||pools.has(p+2)){invalid=true;break;}
+                    halves.add(p+2);put(p+4,value);continue;
+                }
+                if((op&0xf800)===0xe000){put(p+4+((op<<21)>>20),value);continue;}
+                if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){
+                    put(p+4+((op<<24)>>23),value);put(p+2,value);continue;
+                }
+                if((op&0xff00)===0xbd00||op===0x4770)continue;
+                if((op&0xff00)===0x4700||(op&0xe000)===0xe000||(op&0xf000)===0xd000){invalid=true;break;}
+                if((op&0xff00)===(0x4800|reg<<8)){
+                    const pool=((p+4)&~3)+4*(op&255);
+                    if(!ok(pool,4)||seen.has(pool)||seen.has(pool+2)||halves.has(pool)||halves.has(pool+2)){
+                        invalid=true;break;
+                    }
+                    pools.add(pool);pools.add(pool+2);put(p+2,w(pool));continue;
+                }
+                const stays=(op&0xff00)===0xb000||preserves(op,reg);
+                put(p+2,stays?value:null);
+            }
+            if(invalid||queue.length>2048||out.size<2||out.size>8||out.has(null))continue;
+            const valid=[...out].every(x=>{
+                const q=x-BASE-1;
+                return (x&1)&&ok(q,4)&&(h(q)&0xff00)===0xb500&&!(q>=entry&&q<=call+4);
+            });
+            if(valid)return out;
+        }
+        return [];
+    }
     const objectReaders=new Set(),objectSetters=new Set();
     function isObjectTask(f){
         if(objectReaders.has(f))return true;
@@ -707,6 +757,10 @@ function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
     for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
         if(!writers.has(bl(p)))continue;
         const args=(h(p-2)&0xff00)===0x2100?p-4:(h(p-4)&0xff00)===0x2100?p-2:-1;
+        const mov=h(p-4),reg=mov>>>3&7;
+        if(args===p-4&&(mov&0xffc7)===0x1c00&&reg>=4&&branchPublished.size<96)
+            for(const target of selectedArguments(p,reg))branchPublished.add(target);
+
         // The task writer also accepts a priority preloaded earlier in
         // the caller; a final LDR r0 still proves its callback argument.
         let v=lit(args,0)??lit(p-2,0);
@@ -807,6 +861,7 @@ function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
         }
         if(targets.size>768)return new Set();
     }
+    for(const target of branchPublished)if(targets.size<1024){targets.add(target);flowTargets?.add(target);}
     return targets;
 }
 // The record endpoint contains a base/limit pair and a callback. Both
