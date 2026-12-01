@@ -15,6 +15,27 @@ const BANK_FIRST=[
     0x1e04,0xd101,ANY,ANY,0x9e01,0x002a,H,0x0030,ANY,ANY,0x0030,ANY,ANY,
     0x9b03,0x619c,ANY,ANY,H,ANY,ANY,
 ];
+// Same importer, starting immediately after the second group's count load.
+const GROUP_LISTS=[
+    0xa814,0x0019,0x4698,ANY,ANY,0x14b00,0xa814,0x0019,0x4699,ANY,
+    ANY,0x0001,0x0028,ANY,ANY,0x14900,0x0028,ANY,ANY,0x9e01,
+    0x0001,0x0030,ANY,ANY,0x0030,ANY,ANY,0x0028,ANY,ANY,
+    0xa814,ANY,ANY,0x4643,0x2b00,0xdd1b,0x2348,0x4453,0x0027,0x9404,
+    0x2600,0x469b,0x4654,0xcf08,0x469a,0x200c,ANY,ANY,0x4653,0x4659,
+    0x6083,ANY,ANY,0x6d23,0x3601,0x3301,0x6523,0x45b0,0xd1ef,0x4643,
+    0x46a2,0x9c04,0x009b,0x18e4,0xcc08,0xa814,0x0019,0x4698,ANY,ANY,
+    0x4649,0xa814,ANY,ANY,0x0001,0x0028,ANY,ANY,0x14900,0x0028,
+    ANY,ANY,0x9e01,0x0001,0x0030,ANY,ANY,0x0030,ANY,ANY,
+    0x0028,ANY,ANY,0xa814,ANY,ANY,0x2354,0x4453,0x4699,0x2600,
+    0x4643,0x42b3,0xdc01,ANY,ANY,0x4657,0xcc08,0x469a,0x200c,ANY,
+    ANY,0x4653,0x4649,0x6083,ANY,ANY,0x6dfb,0x3601,0x3301,0x65fb,
+    0x45b0,0xd1ef,0x46ba,ANY,ANY,
+];
+const COMMON_CALLS=[
+    [116,246],[128,254],[136,154,262,280],[144,270],[160,166,172,286,292,298],
+    [202,328],[212,338],[316,356],
+];
+const SCALAR_COPY=[0x2200,0x0011,0x58a6,0x3101,0x5086,0x3204,0x428b,0xd1f9,0xe763];
 const isAsciiBank=(a,w)=>w(a+4)===0x78616d2a&&w(a+8)===0x2a646f6d;
 const hex=x=>"0x"+(x>>>0).toString(16);
 
@@ -31,7 +52,8 @@ function gbfsEffectCatalog(rom,member){
         return p+4+(((((hi&2047)<<11)|(lo&2047))<<10)>>9);
     };
     const match=(p,pattern,literals)=>fit(p,2*pattern.length)&&pattern.every((x,i)=>x===ANY||
-        (x===H?(h(p+2*i)&0xff00)===literals[i]:h(p+2*i)===x));
+        (x>0xffff?(h(p+2*i)&0xff00)===(x&0xffff):
+            x===H?(h(p+2*i)&0xff00)===literals[i]:h(p+2*i)===x));
     // Check the bank container/index without importing any samples or modules.
     // https://github.com/devkitPro/maxmod/blob/master/include/mm_msl.h
     // https://github.com/devkitPro/maxmod/blob/master/include/mm_mas.h
@@ -61,12 +83,13 @@ function gbfsEffectCatalog(rom,member){
             const count=w(a+p),type=i===0?0:1; p+=4;
             if(!count||count>(len-p)/4)return null;
             const max=i===0?m.samples:m.modules;
+            const group=[];
             for(let j=0;j<count;j++,p+=4){
                 const id=w(a+p);
                 if(id>=max||seen[type].has(id))return null;
-                seen[type].add(id);
+                seen[type].add(id);group.push(id);
             }
-            list.push(count);
+            list.push(group);
         }
         return p===len&&seen[1].size===m.modules?list:null;
     }
@@ -82,13 +105,55 @@ function gbfsEffectCatalog(rom,member){
         if(!sibling)continue;
         const m=bank(sibling),marker=h(p+4)&255;
         if(!m||!marker)continue;
-        const sizes=ids(entry,marker,m);
-        if(!sizes||sites.has(ROM+p)||sites.has(ROM+code+20))continue;
+        const lists=ids(entry,marker,m);
+        if(!lists||sites.has(ROM+p)||sites.has(ROM+code+20))continue;
+        const sizes=lists.map(x=>x.length);
         const immutable=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}`;
         sites.set(ROM+p,{guard:`${immutable}&&R[0]==${hex(entry.payload)}&&R[1]==${hex(entry.ret)}`,
             assignment:`R[3]=${marker};`});
         sites.set(ROM+code+20,{guard:`${immutable}&&R[6]==${hex(entry.payload)}&&R[4]==R[6]`,
             assignment:`R[3]=${sizes[0]};`});
+        // The first list is copied into the original live destination. Later
+        // groups keep their original allocator and list-append calls. Their
+        // only specialization is an exact element load at proved addresses.
+        // Match every local branch and each mirrored call relationship;
+        // no load access is extended to another call site or to audio bytes.
+        const data=entry.payload+8,aCount=sizes[0],pairs=aCount>>>1;
+        const second=data+4*aCount,third=second+4+4*sizes[1];
+        const section=(rel,guard,assignment)=>sites.set(ROM+code+rel,{
+            guard:`${immutable}&&(${guard})`,assignment,
+        });
+        const encoded=(values,index)=>{
+            // IDs <=1023 are encoded as source-safe fixed Java code units
+            // U+0400..U+07FF; no raw audio or unrelated ROM data is retained.
+            const chars=values.map(n=>"\\u"+(n+0x400).toString(16).padStart(4,"0")).join("");
+            return `(((int)"${chars}".charAt(${index}))-0x400)`;
+        };
+        const known=(n,k)=>`R[${n}]>=0&&R[${n}]<${k}`;
+        const bulk=[72,100,108],scalar=match(code+398,SCALAR_COPY,{});
+        const groups=match(code+110,GROUP_LISTS,{})&&COMMON_CALLS.every(offsets=>{
+            const first=call(code+offsets[0]);
+            return fit(first,2)&&offsets.every(off=>call(code+off)===first);
+        });
+        if(bulk.every(rel=>!sites.has(ROM+code+rel))){
+            const source=`R[4]==${hex(data)}`;
+            if(pairs)section(72,`${source}&&R[12]==${aCount}&&R[0]==${pairs}&&${known(1,pairs)}&&R[6]==R[4]+8*R[1]&&R[7]==R[8]+8*R[1]`,
+                `R[2]=${encoded(lists[0],"2*R[1]")};R[3]=${encoded(lists[0],"2*R[1]+1")};R[6]+=8;`);
+            if(aCount&1)section(100,`${source}&&R[3]==${aCount}&&R[1]==${(aCount-1)*4}&&R[2]==R[4]+R[1]&&R[0]==R[8]`,
+                `R[2]=${lists[0][aCount-1]};`);
+            section(108,`R[4]==${hex(second)}&&R[3]==${aCount*4}`,`R[3]=${sizes[1]};R[4]+=4;`);
+            if(scalar&&!sites.has(ROM+code+402))
+                section(402,`${source}&&R[3]==${aCount}&&${known(1,aCount)}&&R[2]==4*R[1]`,
+                    `R[6]=${encoded(lists[0],"R[1]")};`);
+        }
+        if(groups&&[196,238,322].every(rel=>!sites.has(ROM+code+rel))){
+            section(196,`R[8]==${sizes[1]}&&${known(6,sizes[1])}&&R[7]==${hex(second+4)}+4*R[6]`,
+                `R[3]=${encoded(lists[1],"R[6]")};R[7]+=4;`);
+            section(238,`R[4]==${hex(third)}&&R[3]==${sizes[1]*4}`,
+                `R[3]=${sizes[2]};R[4]+=4;`);
+            section(322,`R[8]==${sizes[2]}&&${known(6,sizes[2])}&&R[4]==${hex(third+4)}+4*R[6]`,
+                `R[3]=${encoded(lists[2],"R[6]")};R[4]+=4;`);
+        }
         plans.push({site:ROM+p,countSite:ROM+code+20,marker,listCounts:sizes,
             bankSamples:m.samples,bankModules:m.modules});
     }

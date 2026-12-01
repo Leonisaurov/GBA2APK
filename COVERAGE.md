@@ -155,8 +155,10 @@ el uso de esos datos todavía requiere contratos de recurso separados.
 Por ejemplo, un catálogo de efectos ligado al banco Maxmod declara tres
 grupos de identificadores. La versión verificada valida extensiones,
 recuentos y referencias contra el banco asociado antes de devolver el
-marcador y el primer recuento en sus lectores exactos. Todavía no
-traduce las copias de las listas de identificadores ni del audio.
+marcador y los recuentos en sus lectores exactos. Las listas conservan
+las copias por pares, la última entrada impar y la ruta escalar, además
+de la reserva de memoria original. Se comparan memoria, punteros y flags
+con el arnés respaldado por ROM, sin traducir aún el audio Maxmod.
 
 Las lecturas de escalares ARM también conservan una dirección probada
 cuando se guarda y recupera de la pila. Se prueban desplazamientos

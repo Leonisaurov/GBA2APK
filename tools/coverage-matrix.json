@@ -78,6 +78,7 @@
         "gbfs-archive-lookup",
         "gbfs-member-lookup",
         "gbfs-effect-catalog",
+        "gbfs-catalog-lists",
         "word-loop-executable-ram",
         "ram-mixer-tables",
         "ram-mixer-pcm",
@@ -424,6 +425,9 @@
     "thumb-enum-tables": {
       "node": "tools/tests/thumb-enum-tables.js",
       "quick": true
+    },
+    "gbfs-catalog-lists": {
+      "bash": "java/check-gbfs-catalog-lists.sh"
     },
     "gbfs-effect-catalog": {
       "bash": "java/check-gbfs-effect-catalog.sh"
