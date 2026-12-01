@@ -8,6 +8,7 @@ public final class Game {
     public static final int W=240,H=160;
     static final int CPSR_T=32, N=0x80000000,Z=0x40000000,C=0x20000000,V=0x10000000;
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
+    private static final int IRQ_MASK=0x3fff;
     private static final int RECTANGULAR_WINDOW=0x80,OBJ_ALPHA=1<<16,OBJ_OPAQUE=1<<17,OBJ_MOSAIC=1<<18;
     private static final int RASTER_FIELDS=15,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,OBJ_MOSAIC_SAMPLE=14,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
@@ -173,7 +174,7 @@ public final class Game {
         if((keysControl&0x8000)==0&&keyIrqCondition(keysControl,~raw16(io,0x130)))flag(12);
         for(int i=0;i<budget;i++){
             if(waitKind!=0&&!irqInFlight()&&(CPSR&31)!=0x12){
-                int flags=raw16(io,0x202);
+                int flags=raw16(io,0x202)&IRQ_MASK;
                 int match=waitKind==1 ? flags&raw16(io,0x200) : flags&waitMask;
                 if(match==0){
                     // IntrWait still permits unrelated timer/sound IRQ handlers.
@@ -415,7 +416,7 @@ public final class Game {
     private boolean irqInFlight(){return irqResume<0;}
     private final int[] irqScratch=new int[5];
     private void irq() {
-        int pending=raw16(io,0x200)&raw16(io,0x202);
+        int pending=raw16(io,0x200)&raw16(io,0x202)&IRQ_MASK;
         // The current BIOS trampoline has one scratch frame. Keep
         // additional interrupts pending until the active handler returns.
         if(pending==0||(CPSR&0x80)!=0||(io[0x208]&1)==0||irqInFlight())return;
@@ -794,6 +795,9 @@ public final class Game {
                     // even after the channel stops.
                     int t=(off-0x100)>>2;return (timers[t]>>>((off&1)*8))&255;
                 }
+                if(off==0x201||off==0x203)return io[off]&0x3f;
+                if(off==0x208)return io[off]&1;
+                if(off==0x209)return 0;
                 return off<io.length ? io[off]&255 : 0;
             case 5:return palette[a&1023]&255;case 6:return vram[videoAddr(a)]&255;
             case 7:return oam[a&1023]&255;
@@ -1167,8 +1171,10 @@ public final class Game {
             if(keyIrqCondition(val,pressed)&&((val&0x8000)==0||val!=before))flag(12);
             return;
         }
-        if(off==0x202){put16(io,off,raw16(io,off)&~val);return;}
+        if(off==0x200){put16(io,off,val&IRQ_MASK);return;}
+        if(off==0x202){put16(io,off,raw16(io,off)&IRQ_MASK&~val);return;}
         if(off==0x204){put16(io,off,val&0x5fff);return;}
+        if(off==0x208){put16(io,off,val&1);return;}
         if(off>=0x102&&off<=0x10e&&(off&3)==2){
             int i=(off-0x102)/4,old=raw16(io,off);
             // Timer zero cannot select cascade; unused bits read zero.

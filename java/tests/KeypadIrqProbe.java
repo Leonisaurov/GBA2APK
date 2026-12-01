@@ -10,7 +10,36 @@ public final class KeypadIrqProbe {
     private static void pending(Game g,boolean wanted){
         if(((g.rh(REG_IF)&IRQ)!=0)!=wanted)throw new AssertionError("wrong keypad pending flag");
     }
+    private static void eq(int want,int actual,String label){
+        if(want!=actual)throw new AssertionError(label+": "+Integer.toHexString(actual));
+    }
+    private static void registers(){
+        Game g=new Game(new byte[0]);
+        int ie=IO+0x200,ime=IO+0x208;
+        g.wh(ie,0xffff);
+        eq(0x3fff,g.ldrh(ie),"IE unused bits");
+        g.wb(ie+1,0xe5);
+        eq(0x25ff,g.ldrh(ie),"IE high byte and reserved masking");
+        g.wh(ime,0xfffe);
+        eq(0,g.ldrh(ime),"IME has one bit");
+        g.wb(ime,0x83);g.wb(ime+1,0xff);
+        eq(1,g.ldrh(ime),"IME ignores reserved low/high writes");
+        g.wh(ime,0);
+        g.wh(IO+4,8);
+        g.wh(KEYCNT,0xc001);g.keys(1);
+        g.stepLogicFrame(700000);
+        eq(IRQ|1,g.ldrh(REG_IF),"key and VBlank can both remain pending with IME off");
+        g.wb(REG_IF+1,0x10);
+        eq(1,g.ldrh(REG_IF),"ACK in high byte must not clear low flags");
+        g.keys(0);g.keys(1);
+        g.wb(REG_IF,1);
+        eq(IRQ,g.ldrh(REG_IF),"ACK in low byte must not clear high flags");
+        g.ww(ie,(IRQ<<16)|0xffff);
+        eq(0x3fff,g.rw(ie),"one word updates IE and acknowledges IF without leaking reserved bits");
+        System.out.println("PASS IE/IF/IME halfword and byte masks, independent ACK lanes, and combined word access");
+    }
     public static void main(String[] args){
+        registers();
         Game g=new Game(new byte[0]);
         if(!Program.NO_CARTRIDGE)throw new AssertionError();
         count(g,0);
