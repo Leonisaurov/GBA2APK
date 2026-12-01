@@ -7,6 +7,7 @@ binarios de dependencias.
 
 - [Construir y verificar la fábrica](factory/README.md)
 - [Backend Java y banco JVM sin emulador](java/README.md)
+- [Pendientes de las apps generadas: estados y enlace local](ROADMAP.md)
 
 El perfil exacto de FireRed se selecciona por hash. No es un certificado
 de compatibilidad de toda la aventura ni de otras ediciones.
