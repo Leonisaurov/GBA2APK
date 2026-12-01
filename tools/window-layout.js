@@ -144,11 +144,28 @@ function prepare(rom){
         for(const r of rows)if(!e.rows.has(r.src))e.rows.set(r.src,[r]);
         e.single.add(dest);total+=count;
     }
+    // A menu setup wrapper slots its other arguments into the frame but
+    // forwards the live template in r0 to the independently proved adder.
+    const forwarders=new Map();
+    for(const p of find(rom,0xffff,0x4699,HEADER+16,rom.length-70)){
+        const f=p-16,invoke=f+64;
+        if(!shape(f,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb087,0x1c0e,0x4690,
+            0x4699,0x9c0f,0x9d10,0x9911,0x468a,0x0636,0x0e36,0x4641,
+            0x0609,0x0e09,0x4688,0x4649,0x0609,0x0e09,0x4689,0x0424,
+            0x0c24,0x062d,0x0e2d,0x4651,0x0609,0x0e09,0x468a])||
+            !shape(f+62,[0x4f00,0xf000,0xf800,0x7038,0x7838,0x2101,0x1c22,0x1c2b,0xf000,0xf800]))continue;
+        const dest=call(invoke),slot=lit(f+62)?.value;
+        if(!adders.has(dest)||!(slot>=EWRAM&&slot<END||slot>=0x03000000&&slot<0x03008000))continue;
+        forwarders.set(f,dest);
+    }
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-12)){
         if((h(p+2)&0xf800)!==0xf800)continue;
-        const dest=call(p),e=adders.get(dest),q=p-2;
-        if(!e||!shape(q,[0x4800]))continue;
-        const direct=shape(p+4,[0x83a8,0x0600,0x0e00,0xf000,0xf800]);
+        const invoke=call(p),relay=forwarders.get(invoke),dest=relay??invoke,e=adders.get(dest),q=p-(relay?18:2);
+        if(!e||!shape(q,[relay?0x4900:0x4800]))continue;
+        if(relay&&(!room(q,18)||!shape(q+2,[0x9000])||(h(q+4)&0xff00)!==0x2000||
+            !shape(q+6,[0x9001,0x9402,0x1c08])||
+            ![0x2100,0x2200,0x2300].every((v,i)=>(h(q+12+2*i)&0xff00)===v)))continue;
+        const direct=!!relay||shape(p+4,[0x83a8,0x0600,0x0e00,0xf000,0xf800]);
         let recorded=false;
         if(!direct&&shape(p+4,[0x4900])&&shape(p+16,[0x0600,0x0e00,0xf000,0xf800])&&room(p+6,20)){
             const scale=h(p+6),index=scale>>>3&7,row=scale&7,store=h(p+14),off=(store>>>6&31)*2,
@@ -166,7 +183,7 @@ function prepare(rom){
         }
         if(!direct&&!recorded)continue;
         const source=lit(q),at=source?.value-ROM;
-        if(!source||!room(at,8)||(at&3)||overlaps(at,8,source.slot,4)||overlaps(at,8,q,16)||
+        if(!source||!room(at,8)||(at&3)||overlaps(at,8,source.slot,4)||overlaps(at,8,q,p+4-q)||
             overlaps(at,8,dest,0x150)||e.rows.has(source.value)||total>=2048)continue;
         const [kind,x,y,width,height,palette]=Array.from({length:6},(_,i)=>b(at+i)),tile=h(at+6);
         if(kind>3||!width||!height||x+width>32||y+height>32||palette>15||tile+width*height>1024)continue;

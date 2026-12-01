@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../window-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x410,0x860,0x800]]){
-    const b=Buffer.alloc(0x1c00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x2300),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -134,6 +134,24 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
     for(const m of [x=>x.writeUInt16LE(0xd900,atBL+24),x=>x.writeUInt16LE(0x7808,atBL+14),
         x=>x.writeUInt16LE(0x1c40|(owner<<3),atBL+16),x=>x[bank+11]=31,x=>x.writeUInt32LE(0x03008000,batch+52)]){
         const bad=Buffer.from(b);m(bad);assert.equal(batchRows(bad).has(ROM+bank),false);
+    }
+    const wrapped=0x2100+id*0x74,relay=0x1ee0+id*0x78,wrSlot=(relay+100)&~3,
+        wrClient=0x2200+id*0x34,wrPool=(wrClient+28)&~3;
+    seq(relay,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb087,0x1c0e,0x4690,
+        0x4699,0x9c0f,0x9d10,0x9911,0x468a,0x0636,0x0e36,0x4641,
+        0x0609,0x0e09,0x4688,0x4649,0x0609,0x0e09,0x4689,0x0424,
+        0x0c24,0x062d,0x0e2d,0x4651,0x0609,0x0e09,0x468a]);
+    lit(relay+62,7,wrSlot,dest+131);bl(relay+64,adder);
+    seq(relay+68,[0x7038,0x7838,0x2101,0x1c22,0x1c2b]);bl(relay+78,adder);
+    lit(wrClient,1,wrPool,ROM+wrapped);
+    seq(wrClient+2,[0x9000,0x2005+id,0x9001,0x9402,0x1c08,0x2102,0x2200,0x2302]);bl(wrClient+18,relay);
+    seq(wrapped,[0x0200,0x0504+id,0x0f02,0x0101+id]);
+    const forwarded=rom=>api.prepare(rom).plans[0]?.rows.get(ROM+wrapped);
+    assert.equal(forwarded(b)?.[0].width,5);
+    for(const m of [x=>x.writeUInt16LE(0x4600,relay+14),
+        x=>x.writeUInt16LE(0x1c18,wrClient+10),x=>x.writeUInt16LE(0x0fff,wrapped+6),
+        x=>x.writeUInt16LE(0x2200,wrClient+4),x=>x.writeUInt32LE(0x04000000,wrSlot)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(forwarded(bad),undefined);
     }
     fs.writeFileSync(`${dir}/window-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/window-layout-${id}.expect`,[dest,ROM+src,fields.length,
