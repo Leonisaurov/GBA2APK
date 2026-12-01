@@ -667,6 +667,7 @@ public final class Game {
         put16(io,4,raw16(io,4)&7); // compare/IRQ selectors, not live status
         Arrays.fill(io,0xb0,0xe0,(byte)0);
         if(timedRamDma!=null)timedRamDma=new TimedDma();
+        if(timedVideoArmCount!=null)Arrays.fill(timedVideoArmCount,-1);
         Arrays.fill(dmaSrc,0);Arrays.fill(dmaDst,0);Arrays.fill(dmaRunning,false);
         Arrays.fill(dmaPcm,null);
         Arrays.fill(io,0x100,0x110,(byte)0);
@@ -1423,6 +1424,7 @@ public final class Game {
         }
         if(off>=0xba&&off<=0xde&&(off-0xba)%12==0&&(val&0x8000)!=0&&(old&0x8000)==0){
             int i=(off-0xba)/12;
+            if(timedVideoArmCount!=null)timedVideoArmCount[i]=dmaProgrammedCount(i);
             dmaSrc[i]=rw(0x04000000+off-10)&(i==0?0x7ffffff:0xfffffff);
             dmaDst[i]=rw(0x04000000+off-6)&(i==3?0xfffffff:0x7ffffff);
             dmaPcm[i]=null;
@@ -1549,6 +1551,7 @@ public final class Game {
     // Immediate, FIFO, display, EEPROM and nonresident transfers are not
     // arbitrated against this prototype; do not enable it in production.
     private TimedDma timedRamDma;
+    private int[] timedVideoArmCount;
     private int[] timedRamControl;
     private TimedDma.Bus timedRamBus;
     void enableExperimentalTimedRamDma(){
@@ -1569,30 +1572,92 @@ public final class Game {
             }
         };
     }
+    // Separate opt-in; normal rendering and previous RAM-only experiments
+    // keep their existing paths unless a diagnostic explicitly asks for this.
+    // The harness must not arm unrelated legacy DMA mid-transfer; this is
+    // not a model of mixed bus ownership or scanout over the destination.
+    void enableExperimentalTimedVideoDma(){
+        if(!Program.NO_CARTRIDGE)throw new IllegalStateException("experimental video DMA needs detached runtime");
+        enableExperimentalTimedRamDma();
+        if(timedVideoArmCount==null){
+            timedVideoArmCount=new int[4];Arrays.fill(timedVideoArmCount,-1);
+        }
+    }
     private static int ramDmaCycles(int address,int width){
-        return (address>>>24)==2?(width==4?6:3):1;
+        switch(address>>>24){
+            case 2:return width==4?6:3; // EWRAM, 2 waits per 16-bit lane
+            case 5:case 6:return width>>>1; // PRAM/VRAM, no PPU contention in admitted VBlank
+            default:return 1; // IWRAM, full-width access
+        }
+    }
+    private static boolean dmaPhysicalRange(int a,int step,int width,int count,int base,int end){
+        long last=a+(long)step*(count-1);
+        return Math.min(a,last)>=base&&Math.max(a,last)+width<=end;
     }
     private static boolean residentRamDmaRange(int a,int step,int width,int count){
-        long last=a+(long)step*(count-1),low=Math.min(a,last),high=Math.max(a,last)+width;
-        return low>=0x02000000&&high<=0x02040000||low>=0x03000000&&high<=0x03008000;
+        return dmaPhysicalRange(a,step,width,count,0x02000000,0x02040000)||
+            dmaPhysicalRange(a,step,width,count,0x03000000,0x03008000);
     }
-    private boolean scheduleOrdinaryRamDma(int i,int c){
+    private boolean videoDmaSourceIsMaterialized(int a,int step,int width,int count){
+        int last=a+step*(count-1);
+        int low=Math.min(a,last),end=Math.max(a,last)+width;
+        boolean internal=(a>>>24)==3;
+        int base=internal?0x03000000:0x02000000-0x8000;
+        return !intersectsDmaRange(missingIwram,low-base,end-base)&&
+            (!internal||!intersectsDmaRange(virtualCrtCode,low-base,end-base));
+    }
+    private static boolean intersectsDmaRange(java.util.BitSet spans,int low,int end){
+        int found=spans==null?-1:spans.nextSetBit(low);
+        return found>=0&&found<end;
+    }
+    private boolean uncontendedVBlankVideoDma(int i,int when,int s,int d,int ds,int unit,int count,int armedAtTrigger){
+        if(when!=1||cycle!=H*LINE||armedAtTrigger!=(1<<i))return false;
+        if(!dmaPhysicalRange(d,ds,unit,count,0x05000000,0x05000400)&&
+           !dmaPhysicalRange(d,ds,unit,count,0x06000000,0x06018000))return false;
+        // Without an arbitration contract for legacy DMA paths, even an
+        // armed contender for a different trigger makes this plan ineligible.
+        for(int other=0;other<4;other++)if(other!=i&&
+            timedRamDma.queued(other))return false;
+        long cost=TimedDma.ACTIVATE_CYCLES+TimedDma.ENTRY_CYCLES+TimedDma.EXIT_CYCLES+
+            (long)count*(ramDmaCycles(s,unit)+ramDmaCycles(d,unit));
+        // Leave the last line before visible rendering (VBlank flag clears at 227).
+        return cost<(227-H)*LINE;
+    }
+    private boolean scheduleOrdinaryRamDma(int i,int when,int c,int armedAtTrigger){
         if(timedRamDma==null)return false;
         if(timedRamDma.queued(i))return true;
         int unit=(c&0x400)!=0?4:2,s=dmaSrc[i]&~(unit-1),d=dmaDst[i]&~(unit-1);
         int sm=(c>>>7)&3,dm=(c>>>5)&3;
         if(sm==3)return false;
         int ss=sm==0?unit:sm==1?-unit:0,ds=dm==1?-unit:dm==2?0:unit;
-        int count=raw16(io,0xb8+12*i)&(i==3?0xffff:0x3fff);
-        if(count==0)count=i==3?65536:16384;
-        if(!residentRamDmaRange(s,ss,unit,count)||!residentRamDmaRange(d,ds,unit,count))return false;
+        int count=dmaProgrammedCount(i);
+        if(!(residentRamDmaRange(s,ss,unit,count)&&residentRamDmaRange(d,ds,unit,count))){
+            // This admission requires the count captured at the rising
+            // enable, not live CNT_L (writes while armed do not relatch).
+            // Repeat/reloaded destination and DREQ are separate policies.
+            if(timedVideoArmCount==null||(c&0x0a00)!=0)return false;
+            count=timedVideoArmCount[i];
+            if(count<1||!residentRamDmaRange(s,ss,unit,count)||
+                !videoDmaSourceIsMaterialized(s,ss,unit,count)||!uncontendedVBlankVideoDma(i,when,s,d,ds,unit,count,armedAtTrigger))return false;
+        }
         timedRamControl[i]=c;
         return timedRamDma.request(i,timedRamDma.now(),new TimedDma.Transfer(s,d,unit,count,ss,ds,dm==3));
     }
-    private void timedDma(int when){for(int i=0;i<4;i++){
-        int c=raw16(io,0xba+12*i);
-        if((c&0xb000)==(0x8000|when<<12)&&!scheduleOrdinaryRamDma(i,c))dma(i);
-    }}
+    private int dmaProgrammedCount(int i){
+        int count=raw16(io,0xb8+12*i)&(i==3?0xffff:0x3fff);
+        return count!=0?count:i==3?65536:16384;
+    }
+    private void timedDma(int when){
+        int armedAtTrigger=0;
+        // Take this snapshot before any earlier-priority legacy path can
+        // atomically complete and hide a real contender.
+        if(timedVideoArmCount!=null&&when==1)for(int i=0;i<4;i++)
+            if((raw16(io,0xba+12*i)&0x8000)!=0)armedAtTrigger|=1<<i;
+        for(int i=0;i<4;i++){
+            int c=raw16(io,0xba+12*i);
+            if((c&0xb000)==(0x8000|when<<12)&&!scheduleOrdinaryRamDma(i,when,c,armedAtTrigger))dma(i);
+        }
+    }
     private void displayDma(int line){
         final int reg=0xde;
         int c=raw16(io,reg);

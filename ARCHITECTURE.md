@@ -177,3 +177,11 @@ Un arnés experimental conecta bloques reanudables sin ROM con el reloj de
 cursor sobrevive un límite de cuadro sin repetir una escritura. El arnés
 rehúsa BIOS/IRQ en esta ruta y no estima los wait states reales de cada
 instrucción. Ningún APK activa por defecto esa ruta.
+
+Una segunda opción experimental admite DMA de RAM materializada a
+paleta o VRAM durante VBlank. Exige rango físico completo, configuración
+capturada al habilitar, una sola transferencia sin contendientes y
+terminación dentro del intervalo. Las pruebas distinguen 16/32 bits y
+rechazan repetición, espejos, HBlank, fuentes opacas y transferencias
+demasiado largas. El IRQ verifica el orden del modelo, no su ciclo
+exacto en consola; no se declara resuelto BGX ni se cambia la ruta normal.

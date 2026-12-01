@@ -217,6 +217,92 @@ public final class TimedDmaProbe {
         };
         cpu.stepLogicFrame(700000);if(seen[0]==0)throw new AssertionError("CPU never resumed");
     }
+    // Base regions: Nintendo AGB Programming Manual §§3.2, 12.
+    // Base wait table: https://github.com/mgba-emu/mgba/blob/master/src/gba/memory.c
+    // Event boundaries below test our model, not a console measurement.
+    private static void experimentalVBlankVideoDma()throws Exception{
+        final int blank=160*LINE,src=0x03000200,pram=0x05000100,vram=0x06001000;
+        Game palette=new Game(new byte[0]);
+        palette.wh(src,0x1234);palette.wh(src+2,0x5678);
+        palette.wh(pram-2,0x1555);palette.wh(pram+4,0x2222);
+        palette.enableExperimentalTimedVideoDma();
+        start(palette,1,src,pram,2,0xd000);
+        palette.ww(control(1)-6,pram+0x80); // enabled DMA uses old destination latch
+        palette.wh(control(1)-2,4); // and count from before the rising enable
+        run(palette,blank+4);eq(0,palette.ldrh(pram),"palette has no premature write");
+        run(palette,1);eq(0x1234,palette.ldrh(pram),"palette first 16-bit beat");
+        eq(0,palette.ldrh(pram+2),"palette second beat still pending");
+        run(palette,2);eq(0x5678,palette.ldrh(pram+2),"palette second 16-bit beat");
+        eq(0,palette.ldrh(IF),"IRQ cannot precede modeled finish");
+        run(palette,1);eq(0x200,palette.ldrh(IF),"palette finish requests DMA1 IRQ");
+        eq(0,palette.ldrh(pram+0x80),"new MMIO destination did not replace latch");
+        eq(0x1555,palette.ldrh(pram-2),"palette guard before");
+        eq(0x2222,palette.ldrh(pram+4),"palette guard after");
+
+        Game tiles=new Game(new byte[0]);tiles.enableExperimentalTimedVideoDma();
+        tiles.ww(SRC,0x13572468);tiles.ww(SRC+4,0x357968ae);
+        start(tiles,3,SRC+4,vram,2,0xd4a0);
+        run(tiles,blank+10);eq(0,tiles.rw(vram),"VRAM before first unit (6+2, lead 3)");
+        run(tiles,1);eq(0x357968ae,tiles.rw(vram),"VRAM first word");
+        eq(0,tiles.rw(vram-4),"decremented word still pending");
+        run(tiles,8);eq(0x13572468,tiles.rw(vram-4),"VRAM second word");
+        eq(0,tiles.ldrh(IF),"VRAM IRQ not early");
+        run(tiles,1);eq(0x800,tiles.ldrh(IF),"VRAM finish requests DMA3 IRQ");
+    }
+
+    private static void experimentalVideoAdmissionNegatives()throws Exception{
+        final int blank=160*LINE,src=0x03000200,pram=0x05000100,vram=0x06001000;
+        Game mixed=new Game(new byte[0]);mixed.enableExperimentalTimedVideoDma();
+        mixed.wh(src,0x777);start(mixed,0,src,pram,1,0xd000);start(mixed,1,src,DST,1,0xd000);
+        run(mixed,blank);
+        eq(0x777,mixed.ldrh(pram),"competing DMA cannot admit video timing");
+        eq(0,mixed.ldrh(DST),"existing RAM timing is unchanged");
+        run(mixed,8);eq(0x777,mixed.ldrh(DST),"RAM contender still completes");
+
+        Game bothVideo=new Game(new byte[0]);bothVideo.enableExperimentalTimedVideoDma();
+        bothVideo.wh(src,0x124);bothVideo.wh(src+2,0x235);
+        start(bothVideo,0,src,pram,1,0x9000);start(bothVideo,3,src+2,vram,1,0x9000);
+        run(bothVideo,blank);
+        eq(0x124,bothVideo.ldrh(pram),"first legacy contender commits");
+        eq(0x235,bothVideo.ldrh(vram),"second also falls back even after first completed atomically");
+
+        Game hblank=new Game(new byte[0]);hblank.enableExperimentalTimedVideoDma();
+        hblank.wh(src,0x777);start(hblank,2,src,vram,1,0xa000);run(hblank,1006);
+        eq(0x777,hblank.ldrh(vram),"visible HBlank contention remains unmodeled");
+
+        Game mirror=new Game(new byte[0]);mirror.enableExperimentalTimedVideoDma();
+        mirror.wh(src,0x555);mirror.wh(src+2,0x666);
+        start(mirror,2,src,0x050003fe,2,0x9000);run(mirror,blank);
+        eq(0x555,mirror.ldrh(0x050003fe),"physical end crossing declined");
+        eq(0x666,mirror.ldrh(0x05000000),"existing mirror path preserved");
+
+        Game late=new Game(new byte[0]);late.wh(src,0x333);
+        start(late,2,src,pram,1,0x9000);late.enableExperimentalTimedVideoDma();
+        run(late,blank);eq(0x333,late.ldrh(pram),"missing initial count latch rejects timed plan");
+
+        Game repeating=new Game(new byte[0]);repeating.enableExperimentalTimedVideoDma();
+        repeating.wh(src,0x222);start(repeating,2,src,pram,1,0x9260);
+        run(repeating,blank);eq(0x222,repeating.ldrh(pram),"repeat/reload policy remains legacy");
+
+        Game opaque=new Game(new byte[0]);opaque.enableExperimentalTimedVideoDma();
+        java.lang.reflect.Field missing=Game.class.getDeclaredField("missingIwram");
+        missing.setAccessible(true);
+        java.util.BitSet absent=new java.util.BitSet();
+        absent.set(src&0x7fff,(src&0x7fff)+2);
+        missing.set(opaque,absent);
+        start(opaque,2,src,pram,1,0x9000);
+        try{
+            run(opaque,blank);
+            throw new AssertionError("unmaterialized source entered timed DMA");
+        }catch(java.lang.reflect.InvocationTargetException expected){
+            if(!expected.getCause().getMessage().contains("dato IWRAM no convertido"))throw expected;
+        }
+        eq(0,opaque.ldrh(pram),"opaque source does not write palette");
+
+        Game tooLong=new Game(new byte[0]);tooLong.enableExperimentalTimedVideoDma();
+        tooLong.wh(src,0x444);start(tooLong,3,src,pram,0,0x9140);
+        run(tooLong,blank);eq(0x444,tooLong.ldrh(pram),"duration beyond VBlank declined");
+    }
     private static void translatedRegisterProgramming(){
         Game g=new Game(new byte[0]);
         g.wh(SRC,0x1111);g.wh(SRC+2,0x2222);
@@ -229,7 +315,7 @@ public final class TimedDmaProbe {
         if(!Program.NO_CARTRIDGE)throw new AssertionError("detached generated runtime required");
         advance=Game.class.getDeclaredMethod("advance",int.class);advance.setAccessible(true);
         immediate();oneVBlank();repeatedHBlank();partitionInvariant();deviceDeadlinePartition();deviceDeadlineTies();
-        displaySynchronization();specialTriggersStaySeparate();translatedRegisterProgramming();experimentalRamBeats();
-        System.out.println("PASS DMA on four channels, timed transfers, 160 display DMA rows, DREQ separation, translated ARM register writes and opt-in RAM bus arbitration");
+        displaySynchronization();specialTriggersStaySeparate();translatedRegisterProgramming();experimentalRamBeats();experimentalVBlankVideoDma();experimentalVideoAdmissionNegatives();
+        System.out.println("PASS DMA on four channels, timed transfers, 160 display DMA rows, DREQ separation, translated ARM register writes, opt-in RAM arbitration and conservative VBlank PRAM/VRAM timing");
     }
 }
