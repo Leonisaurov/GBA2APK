@@ -115,6 +115,35 @@ function prepare(rom){
             !shape(p+4,[0x6829,0x0074,0x3114,0x1909,0x8008]))continue;
         if(e.indexed.has(lit(q)?.value))e.indexSites.add(ROM+p-4);
     }
+    // An indexed initializer can construct each window in a counted
+    // loop, then write its returned ID to a parallel workspace byte.
+    for(const p of find(rom,0xf800,0xf000,HEADER+6,rom.length-27)){
+        if((h(p+2)&0xf800)!==0xf800)continue;
+        const dest=call(p),e=adders.get(dest),q=p-6;
+        if(!e||!room(q,32)||(h(p-4)&0xff00)!==0x4900||!shape(p-2,[0x1840]))continue;
+        const index=h(q)>>>3&7,work=h(p+4)>>>8&7;
+        if(index<4||work<4||index===work||h(q)!==(0x00c0|(index<<3))||
+            (h(p+4)&0xf800)!==0x4800||(h(p+8)&0xff00)!==0x4a00||
+            !shape(p+6,[0x6801|(work<<3)])||
+            !shape(p+10,[0x1889,0x1809|(index<<6),0x7008,0x1c40|(index<<3),0x0600,0x0e00|index])||
+            (h(p+22)&0xff00)!==(0x2800|(index<<8))||(h(p+24)&0xff00)!==0xd900||
+            p+28+((h(p+24)<<24)>>23)!==q)continue;
+        const source=lit(p-4),workspace=lit(p+4)?.value,field=lit(p+8)?.value,
+            count=(h(p+22)&255)+1,at=source?.value-ROM;
+        if(!source||count<2||count>32||total+count>2048||!room(at,8*count)||(at&3)||
+            !(workspace>=EWRAM&&workspace<=END-4||workspace>=0x03000000&&workspace<=0x03007ffc)||
+            (workspace&3)||field>0x8000||overlaps(at,8*count,source.slot,4)||
+            overlaps(at,8*count,q,32)||overlaps(at,8*count,dest,0x150))continue;
+        const rows=[];
+        for(let j=0;j<count;j++){
+            const off=at+8*j,[kind,x,y,width,height,palette]=Array.from({length:6},(_,k)=>b(off+k)),tile=h(off+6);
+            if(kind>3||!width||!height||x+width>32||y+height>32||palette>15||tile+width*height>1024)break;
+            rows.push({src:ROM+off,kind,x,y,width,height,palette,tile});
+        }
+        if(rows.length!==count)continue;
+        for(const r of rows)if(!e.rows.has(r.src))e.rows.set(r.src,[r]);
+        e.single.add(dest);total+=count;
+    }
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-12)){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const dest=call(p),e=adders.get(dest),q=p-2;

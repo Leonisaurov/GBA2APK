@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../window-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x410,0x860,0x800]]){
-    const b=Buffer.alloc(0x1900),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1c00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -120,6 +120,20 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
         x=>x.writeUInt16LE(0x8844,flow+26),x=>x.writeUInt32LE(dest+12,renderer+36),x=>x.writeUInt32LE(0x05000000,flow+44),
         x=>x.writeUInt16LE(0x4687,renderer+16),x=>x.writeUInt8(0,layout+4)]){
         const bad=Buffer.from(b);mutate(bad);assert.equal(registered(bad),false);
+    }
+    const batch=0x1970+id*0x50,bank=0x1ad0+id*0x40,number=3+id,
+        ix=4+id,owner=6+id,atBL=batch+6,storeBase=0x02024850+id*0x200;
+    seq(batch,[0x00c0|(ix<<3),0,0x1840]);lit(batch+2,1,batch+48,ROM+bank);
+    bl(atBL,adder);lit(atBL+4,owner,batch+52,storeBase);h(atBL+6,0x6801|(owner<<3));
+    lit(atBL+8,2,batch+56,14+id);
+    seq(atBL+10,[0x1889,0x1809|(ix<<6),0x7008,0x1c40|(ix<<3),0x0600,0x0e00|ix,
+        0x2800|(ix<<8)|(number-1),0xd900|(((batch-atBL-28)/2)&255)]);
+    for(let j=0;j<number;j++){w(bank+8*j,0x04020300|j);w(bank+8*j+4,0x00200304+256*j);}
+    const batchRows=rom=>api.prepare(rom).plans[0].rows;
+    assert.equal(Array.from({length:number},(_,j)=>batchRows(b).has(ROM+bank+8*j)).every(Boolean),true);
+    for(const m of [x=>x.writeUInt16LE(0xd900,atBL+24),x=>x.writeUInt16LE(0x7808,atBL+14),
+        x=>x.writeUInt16LE(0x1c40|(owner<<3),atBL+16),x=>x[bank+11]=31,x=>x.writeUInt32LE(0x03008000,batch+52)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(batchRows(bad).has(ROM+bank),false);
     }
     fs.writeFileSync(`${dir}/window-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/window-layout-${id}.expect`,[dest,ROM+src,fields.length,
