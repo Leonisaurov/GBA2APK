@@ -44,16 +44,28 @@ function collect(rom){
         armSites.push(p);
     }
     for(const p of armSites){
-        if(w(p)!==0xe5b53004||w(p-4)!==0xe2455004||w(p-8)!==0xe3a04000||
-            w(p-12)!==0x0a000007||w(p-16)!==0xe1b06146||w(p+4)!==0xe2844001||
-            w(p+8)!==0xe1a0e00f||w(p+12)!==0xe12fff13||w(p+16)!==0xe1560004||w(p+20)!==0x1afffff9)continue;
-        let sub=p-20;
-        if(w(sub)!==0xe0466005){
-            const q=armCall(sub),save=[0xe1a0c00d,0xe92ddff8,0xe24cb004,0xe24bd028,0xe89d6ff0,0xe12fff1e];
-            if(q===null||!save.every((op,i)=>w(q+4*i)===op)||w(sub-4)!==0xe0466005)continue;
-            sub-=4;
+        if(w(p)!==0xe5b53004||w(p-4)!==0xe2455004||w(p+4)!==0xe2844001||
+            w(p+8)!==0xe1a0e00f||w(p+12)!==0xe12fff13||w(p+16)!==0xe1560004)continue;
+        let upper=null,lower=null;
+        if(w(p+20)===0x1afffff9&&w(p-8)===0xe3a04000&&w(p-12)===0x0a000007&&w(p-16)===0xe1b06146){
+            let sub=p-20;
+            if(w(sub)!==0xe0466005){
+                const q=armCall(sub),save=[0xe1a0c00d,0xe92ddff8,0xe24cb004,0xe24bd028,0xe89d6ff0,0xe12fff1e];
+                if(q===null||!save.every((op,i)=>w(q+4*i)===op)||w(sub-4)!==0xe0466005)continue;
+                sub-=4;
+            }
+            upper=armLiteral(sub-8,6);lower=armLiteral(sub-4,5);
+        }else if(w(p+20)===0x8afffff9){
+            // Equivalent unsigned loop: compare the original array bounds
+            // instead of testing the shifted count, and use BHI after CMP.
+            if(w(p-24)===0xe1530005&&w(p-20)===0xe0436005&&w(p-16)===0x0a000008&&
+                w(p-12)===0xe3a04000&&w(p-8)===0xe1a06146){
+                upper=armLiteral(p-32,3);lower=armLiteral(p-28,5);
+            }else if(w(p-24)===0xe0436005&&w(p-20)===0xe1530005&&w(p-16)===0xe1a06146&&
+                w(p-12)===0x0a000007&&w(p-8)===0xe3a04000){
+                upper=armLiteral(p-28,3);lower=armLiteral(p-32,5);
+            }
         }
-        const upper=armLiteral(sub-8,6),lower=armLiteral(sub-4,5);
         if(upper!==null&&lower!==null&&upper>lower&&!(upper&3)&&!(lower&3)&&upper-lower<=128)
             destinations.set(lower+":"+upper,[lower,upper]);
         if(destinations.size>128)return new Map();

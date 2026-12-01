@@ -12,7 +12,7 @@ j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 node - "$d" "$root" <<'JS'
 const fs=require("node:fs"),assert=require("node:assert/strict"),dir=process.argv[2];
 const cb=require(process.argv[3]+"/tools/thumb-crt-callbacks"),R=0x08000000;
-for(let i=0;i<6;i++){
+for(let i=0;i<8;i++){
     const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const boot=0x100+i*12,t=0x200+i*0x30,cp=0x330+i*0x18,run=i>=4?0x680+(i-4)*0x80:0x3b0+i*0x28,veneer=0x4a0+i*4,
         a=0x500+i*0x20,z=a+8,src=0x780+i*0x20,ram=(i%2?0x03000000:0x02000000)+i*64+0x200;
@@ -31,6 +31,12 @@ for(let i=0;i<6;i++){
             0xe2844001,0xe1a0e00f,0xe12fff13,0xe1560004,0x1afffff9,
             0xe8bd4070,0xe12fff1e];
         if(i===5)op.splice(4,0,0);
+        if(i>=6){
+            const first=i===6?[0xe59f303c,0xe59f503c,0xe1530005,0xe0436005,0x0a000008,0xe3a04000,0xe1a06146]:
+                [0xe59f503c,0xe59f303c,0xe0436005,0xe1530005,0xe1a06146,0x0a000007,0xe3a04000];
+            op.splice(1,6,...first);
+            op[14]=0x8afffff9;
+        }
         op.forEach((v,j)=>w(run+j*4,v));
         if(i===5){
             const helper=0x464;
@@ -38,7 +44,7 @@ for(let i=0;i<6;i++){
             [0xe1a0c00d,0xe92ddff8,0xe24cb004,0xe24bd028,0xe89d6ff0,0xe12fff1e]
                 .forEach((v,j)=>w(helper+4*j,v));
         }
-        w(run+72,ram+8);w(run+76,ram);
+        w(run+72,i===7?ram:ram+8);w(run+76,i===7?ram+8:ram);
     }else{
         h(run,0xb500);lit(run+2,5,run+28,ram);lit(run+4,6,run+32,ram+8);
         [0x1b76,0x10b6,0xd006,0x2400,0xcd08,0x3401].forEach((v,j)=>h(run+6+2*j,v));
@@ -48,7 +54,7 @@ for(let i=0;i<6;i++){
     w(z,0xe2877000|6+i);w(z+4,0xe12fff1e);
     w(src,i&2?R+z:R+a+1);w(src+4,i&2?R+a+1:R+z);
     assert.equal(cb.collect(b).get(R+cp+10).length,1);
-    for(const [off,val,width] of [[src+4,0x06000000,4],[i<4?veneer:run+20+(i===5?4:0),0x4700,2],[cp+10,0xc902,2]]){
+    for(const [off,val,width] of [[src+4,0x06000000,4],[i<4?veneer:run+20+(i===5?4:i>=6?8:0),0x4700,2],[cp+10,0xc902,2]]){
         const wrong=Buffer.from(b);
         if(width===4)wrong.writeUInt32LE(val,off);else wrong.writeUInt16LE(val,off);
         assert.equal(cb.collect(wrong).size,0);
@@ -58,7 +64,7 @@ for(let i=0;i<6;i++){
 }
 JS
 if [[ ${1-} == --fixtures ]]; then exit 0; fi
-for n in 0 1 2 3 4 5;do
+for n in 0 1 2 3 4 5 6 7;do
     node "$root/tools/recompiler.js" "$d/crt-callbacks-$n.gba" 80 --java-dir "$d/g$n" --profile "$root/tools/profile-empty.json" --no-cartridge --typed-crt
     "${j}javac" --release 8 -d "$d/c$n" "$d/g$n/"*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ThumbCrtCallbackProbe.java"
     rm "$d/crt-callbacks-$n.gba";read -r -a x < "$d/crt-callbacks-$n.expect"
