@@ -13,7 +13,7 @@ Android y de experiencia de juego se registran por separado.
 | ARM7TDMI, ARM y Thumb | Inventario de las formas Thumb-1; oráculos de registros, flags, memoria y alineación; casos explícitos de bancos de registros y retornos de excepción. Se rechazan codificaciones posteriores cuando se distinguen de ARMv4T. | No se probaron exhaustivamente las combinaciones ARM, los casos impredecibles, las excepciones del hardware ni sus tiempos exactos. |
 | Flujo de control y código en RAM | Saltos indirectos cerrados, tablas de destinos, reubicación por DMA/CpuSet, enlaces entre ARM y Thumb, invalidación tras escrituras. En una copia mixta, las regiones cerradas pueden aislarse de las regiones no clasificadas. | Los destinos no acotados, los solapamientos ambiguos y el código generado o modificado arbitrariamente en RAM siguen abiertos. Una zona no clasificada no se entrega como datos ni se ejecuta. |
 | Recursos y estados raros | Formatos BIOS probados por separado. Dos ROMs sintéticas fuerzan una condición poco frecuente y comparan que se cargue el recurso correcto por código traducido. OBJ prueba las 16 paletas, 4/8 bpp, geometría, mapeo 1D/2D, volteo, transparencia y sustituciones de color. | Las pruebas no certifican el algoritmo de aparición de un shiny en un juego concreto. Faltan familias de tablas, fuentes y recursos compartidos o elegidos por lógica que todavía no se ha podido acotar. |
-| Sistemas de la consola | Pruebas separadas de interrupciones, gráficos, efectos y audio, entrada, SRAM, Flash y EEPROM. Las llamadas ArcTan y ArcTan2 se verifican en ARM y Thumb contra vectores de punto fijo separados. | No hay certificación de sincronización exacta; faltan más drivers y variantes de dispositivo. El protocolo de enlace y la UX Android se prueban aparte. |
+| Sistemas de la consola | Pruebas separadas de interrupciones, gráficos, efectos y audio, entrada, SRAM, Flash y EEPROM. Las llamadas ArcTan y ArcTan2 se verifican en ARM y Thumb contra vectores de punto fijo separados. Se prueba el reinicio de RAM, pantalla, DMA, temporizadores e interrupciones por máscara, incluido que un DMA programado no se dispare después de reiniciarlo. | No hay certificación de sincronización exacta; faltan más drivers y variantes de dispositivo, incluida la inicialización BIOS dedicada de sonido y SIO. El protocolo de enlace y la UX Android se prueban aparte. |
 | Validación externa | Pruebas de hardware públicas sin perfiles y títulos de cadenas de compilación distintas. FireRed se usa como una regresión breve, no como objetivo ni contador de compatibilidad. | ZenF aún detiene una lectura de metadatos de fuente. Apotris reveló copias mixtas de arranque; no se considera jugable por avanzar un bloque. Los resultados no equivalen a compatibilidad universal. |
 
 Fuentes de referencia para las pruebas: [resumen de instrucciones de Arm](https://developer.arm.com/documentation/dui0204/h/arm-and-thumb-instructions/instruction-summary),
@@ -29,6 +29,7 @@ node tools/coverage-suite.js --full /tmp/gba2apk-coverage.json
 bash java/check-forced-resource-variants.sh
 bash java/check-object-palette-variants.sh
 bash java/check-bios-angles.sh
+bash java/check-bios-reset.sh
 bash java/check-partial-crt-code-islands.sh
 ```
 

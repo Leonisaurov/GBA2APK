@@ -451,7 +451,7 @@ public final class Game {
                 if((R[0]&4)!=0)Arrays.fill(palette,(byte)0);
                 if((R[0]&8)!=0)Arrays.fill(vram,(byte)0);
                 if((R[0]&16)!=0)Arrays.fill(oam,(byte)0);
-                if((R[0]&128)!=0)resetVideoRegs();
+                if((R[0]&128)!=0)resetGeneralRegisters();
                 else put16(io,0,0x80);
                 return;
             case 2:waitKind=1;return;
@@ -519,6 +519,20 @@ public final class Game {
         io[0]= (byte)0x80;io[1]=0;
         Arrays.fill(io,8,0x56,(byte)0);
         for(int i=0x20;i<=0x36;i+=0x10){put16(io,i,0x100);put16(io,i+6,0x100);}
+        if(activeRaster!=null)Arrays.fill(activeRaster,AFFINE_CURSOR,AFFINE_CURSOR+4,0);
+    }
+    private void resetGeneralRegisters(){
+        // RegisterRamReset flag 7: LCD, DMA, timers and interrupt control,
+        // not the separate serial and sound flag groups.
+        resetVideoRegs();
+        put16(io,4,raw16(io,4)&7); // compare/IRQ selectors, not live status
+        Arrays.fill(io,0xb0,0xe0,(byte)0);
+        Arrays.fill(dmaSrc,0);Arrays.fill(dmaDst,0);Arrays.fill(dmaRunning,false);
+        Arrays.fill(dmaPcm,null);
+        Arrays.fill(io,0x100,0x110,(byte)0);
+        Arrays.fill(timers,0);Arrays.fill(timerTicks,0);
+        put16(io,0x200,0);put16(io,0x202,0);
+        put16(io,0x204,0);put16(io,0x208,0);
     }
     private static final int[] BIOS_SIN=makeBiosSin();
     private static int[] makeBiosSin(){

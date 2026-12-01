@@ -106,6 +106,7 @@
         "public-demo",
         "irq",
         "keypad-irq",
+        "bios-reset",
         "square-psg",
         "resource-contract"
       ],
@@ -246,6 +247,10 @@
     },
     "irq": {
       "bash": "java/check-irq-bootstrap.sh"
+    },
+    "bios-reset": {
+      "bash": "java/check-bios-reset.sh",
+      "quick": true
     },
     "keypad-irq": {
       "bash": "java/check-keypad-irq.sh",
