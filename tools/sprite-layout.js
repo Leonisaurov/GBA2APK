@@ -21,10 +21,10 @@ function preservesArgument(op,reg=0){
     return false;
 }
 function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
-    const eng=new Map(),entry=new Map(),plans=[],sites=new Map(),seeds=new Map(),effectSelectors=[],
+    const eng=new Map(),entry=new Map(),plans=[],sites=new Map(),seeds=new Map(),effectSelectors=[],tagReads=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const good=(p,n)=>p>=HEADER&&p+n<=rom.length;
-    if(!good(HEADER,0x158))return {plans,sites,seeds,effectSelectors};
+    if(!good(HEADER,0x158))return {plans,sites,seeds,effectSelectors,tagReads};
     const shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((v,i)=>{
         const mask=(v&0xf800)===0x4800?0xff00:v===0xf000||v===0xf800?0xf800:0xffff;
         return (h(p+2*i)&mask)===v;
@@ -44,7 +44,7 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
             !shape(fn+0x124,[0x4640,0x8841,0x4800,0x4281,0xd009,0x4641,0x8848,0xf000,0xf800]))continue;
         eng.set(fn,{fn,creators:new Map(),rows:new Map(),coordinates:new Map(),offsets:new Map(),shadowOam:new Map(),shadowAnimations:new Set()});
     }
-    if(!eng.size)return {plans,sites,seeds,effectSelectors};
+    if(!eng.size)return {plans,sites,seeds,effectSelectors,tagReads};
     for(const f of roots){
         if(!shape(f,[0xb5f0,0xb081,0x1c07,0x061b,0x0e1c,0x2300,0x4800,0x4684,0x040d,0x0416,0x0118,0x18c0,
             0x0080,0x4460,0x303e,0x7800,0x07c0,0x2800,0xd10c,0x9400,0x1c18,0x1c39,0x142a,0x1433,0xf000,0xf800]))continue;
@@ -58,7 +58,7 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
                 e.creators.set(f,rows.value);
         }
     }
-    if(!entry.size)return {plans,sites,seeds,effectSelectors};
+    if(!entry.size)return {plans,sites,seeds,effectSelectors,tagReads};
     // The sprite bank in a typed effect bundle can be bounded from both
     // sides: it follows the task factories, and all rows end exactly at a
     // verified indexed fade table of the same arity. Require two distinct
@@ -290,6 +290,25 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
             continue;
         if(e.offsets.size<64)e.offsets.set(ROM+p,{table:table.value,offsets:Array.from({length:count},(_,i)=>rom.readUInt8(base+i))});
     }
+    // The destructor reads the template again through the live object.
+    // Only expose these two tag fields when the shared release wrapper
+    // invokes both matching consumers and they really look up those tags.
+    for(const p of find(rom,0xffff,0x1c04,HEADER+2,rom.length-28)){
+        const root=p-2;
+        if(!shape(root,[0xb510,0x1c04,0xf000,0xf800,0x1c20,0xf000,0xf800,0x1c20,
+            0xf000,0xf800,0x1c20,0xf000,0xf800,0xbc10,0xbc01,0x4700]))continue;
+        const tiles=call(root+4),palette=call(root+10);
+        if(!shape(tiles,[0xb500,0x6942,0x8811,0x4800,0x4281,0xd002,0x1c08,0xf000,0xf800,0xbc01,0x4700])||
+            lit(tiles+6)?.value!==65535||
+            !shape(palette,[0xb500,0x6940,0x8840,0xf000,0xf800,0xbc01,0x4700]))continue;
+        const free=call(tiles+14),freePalette=call(palette+6);
+        if(!shape(free,[0xb5f0,0x4647,0xb480,0x0400,0x0c00,0xf000,0xf800,0x0600,0x0e04,0x2cff])||
+            !shape(freePalette,[0xb500,0x0400,0x0c00,0xf000,0xf800,0x0600,0x0e01,0x29ff,0xd004])||
+            !good(call(root+16),2)||!good(call(root+22),2))continue;
+        tagReads.set(ROM+tiles+4,'R[1]=NativeSpriteLayout.releaseTag(g,R[2],false);');
+        tagReads.set(ROM+palette+4,'R[0]=NativeSpriteLayout.releaseTag(g,R[0],true);');
+        if(tagReads.size>=32)break;
+    }
     for(const e of eng.values())if(e.rows.size){
         const i=plans.push(e)-1,f=(off,x)=>sites.set(ROM+e.fn+off,x);
         for(const [pc,reg,field] of [[0x60,0,4],[0x6c,0,8],[0x70,0,16],[0x76,0,20],
@@ -306,9 +325,9 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
         seeds.set(ROM+e.fn+0x76,[...new Set([...e.rows.values()].map(x=>x.callback).concat(
             [...e.shadowOam.values()].flatMap(rows=>[...rows.values()].map(x=>x.cb))))]);
     }
-    return {plans,sites,seeds,effectSelectors};
+    return {plans,sites,seeds,effectSelectors,tagReads};
 }
-function emit(dir,plans,indexed=null,effectSelectors=[]){
+function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map()){
     const descriptors=indexed?.rows??new Map();
     const lines=["package com.gba2apk.game;","final class NativeSpriteLayout {",
         "    private static int first(int y,int mode,int gfx,int mosaic,int color,int shape,int x,int matrix,int dims){",
@@ -352,6 +371,14 @@ function emit(dir,plans,indexed=null,effectSelectors=[]){
                 `        case ${hex(r.template)}:if(ptr==${hex(r.oam)})return hi?second(${r.second}):first(${r.first});break;`);
             lines.push("        } return g.rw(ptr+(hi?4:0));","   }");
         }
+    }
+    if(tagReads.size){
+        const typed=new Map();
+        for(const p of plans)for(const [a,r] of p.rows)typed.set(a,r);
+        lines.push("    static int releaseTag(Game g,int p,boolean pal){switch(p){");
+        for(const [addr,r] of typed)
+            lines.push(`        case ${hex(addr)}:return pal?${r.paletteTag}:${r.tileTag};`);
+        lines.push("        }return g.ldrh(p+(pal?2:0));","    }");
     }
     for(const [i,p] of effectSelectors.entries()){
         lines.push(`    private static final int[] EFFECT_SELECTOR${i}={${p.selectors.join(",")}};`,

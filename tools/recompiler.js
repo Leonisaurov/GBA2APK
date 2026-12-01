@@ -826,6 +826,7 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(objPivot&&objPivot.has(a))c=objPivot.get(a);
       if(q8Sine&&q8Sine.has(a))c=q8Sine.get(a);
+      if(spriteLayout?.plans.length&&spriteLayout.tagReads.has(a))c=spriteLayout.tagReads.get(a);
       if(spriteLayout&&spriteLayout.sites.has(a)){
         c=spriteLayout.sites.get(a);
         if(spriteLayout.seeds.has(a))for(const t of spriteLayout.seeds.get(a))seedTarget(t);
@@ -1591,7 +1592,7 @@ if (javaDir) {
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
   if(spriteLayout&&(spriteLayout.plans.length||indexedSprites.rows.size))
-    spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors);
+    spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors,spriteLayout.tagReads);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(spritePalette&&spritePalette.plans.length)spritePaletteModule.emit(javaDir,spritePalette.plans);

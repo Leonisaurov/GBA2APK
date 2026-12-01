@@ -265,6 +265,21 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         x=>x.writeUInt16LE(0x1c00,f+0x34),x=>x.writeUInt32LE(dest+68,allocPool)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(allocated(bad),false);
     }
+    const drop=0x3000+id*0xc,tiles=0x3030+id*8,palDrop=0x3060+id*8,
+        freeTiles=0x3090+id*4,freePal=0x30c0+id*4;
+    seq(drop,[0xb510,0x1c04,0,0,0x1c20,0,0,0x1c20,0,0,0x1c20,0,0,0xbc10,0xbc01,0x4700]);
+    bl(drop+4,tiles);bl(drop+10,palDrop);bl(drop+16,thunk);bl(drop+22,thunk);
+    seq(tiles,[0xb500,0x6942,0x8811,0,0x4281,0xd002,0x1c08,0,0,0xbc01,0x4700]);
+    const voidTag=(tiles+30)&~3;lit(tiles+6,0,voidTag,65535);bl(tiles+14,freeTiles);
+    seq(palDrop,[0xb500,0x6940,0x8840,0,0,0xbc01,0x4700]);bl(palDrop+6,freePal);
+    seq(freeTiles,[0xb5f0,0x4647,0xb480,0x0400,0x0c00,0,0,0x0600,0x0e04,0x2cff]);bl(freeTiles+10,thunk);
+    seq(freePal,[0xb500,0x0400,0x0c00,0,0,0x0600,0x0e01,0x29ff,0xd004]);bl(freePal+6,thunk);
+    assert.equal(api.prepare(b).tagReads.size,2);
+    for(const edit of [x=>x.writeUInt16LE(0x8841,tiles+4),x=>x.writeUInt32LE(0xfffe,voidTag),
+        x=>x.writeUInt16LE(0x8844,palDrop+4),x=>x.writeUInt16LE(0x29fe,freePal+14),
+        x=>x.writeUInt16LE(0x1c28,drop+8)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(api.prepare(bad).tagReads.size,0);
+    }
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
         ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text,shadow,ROM+oam].join(" ")+"\n");
