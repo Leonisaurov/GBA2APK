@@ -204,9 +204,15 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         const wideProof=x=>prove(x).plans.find(v=>v.base===ROM+wideRecord);
         assert.equal(wideProof(b)?.calls[0].call,wideCall);
         assert.equal(inspect(b).sites.has(ROM+wideLead),true);
+        if(id){
+            const alternateArg=Buffer.from(b);alternateArg.writeUInt16LE(0x002b,wideLead+10);
+            assert.equal(wideProof(alternateArg)?.calls[0].call,wideCall);
+            b.writeUInt16LE(0x002b,wideLead+10);
+        }
         for(const edit of [x=>x.writeUInt16LE(0x00c0,wideLead-4),x=>x.writeUInt32LE(ROM+attrs,widePool),
             x=>x.writeUInt16LE(0x8001,wideIndex+2),x=>x.writeUInt32LE(wideLength-32,wideRecord+4),
-            x=>x.writeUInt32LE(ROM+wideData+4,wideRecord),x=>x.writeUInt16LE(0x9500,wideLead-6)]){
+            x=>x.writeUInt32LE(ROM+wideData+4,wideRecord),x=>x.writeUInt16LE(0x9500,wideLead-6),
+            x=>x.writeUInt16LE(0x0030,wideLead+10)]){
             const bad=Buffer.from(b);edit(bad);assert.equal(wideProof(bad),undefined);
         }
     }

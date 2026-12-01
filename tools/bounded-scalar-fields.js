@@ -592,11 +592,13 @@ function spilledAtlasSelector(rom,call){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
     for(const len of [12,14]){
         const p=call-len;
-        if(!fit(p-8,12+len)||h(p)!==0x5a08||
+        if(!fit(p-8,12+len))continue;
+        const extra=h(p+10),third=extra===0x0022||len===12&&(extra&0xffe7)===0x0023;
+        if(h(p)!==0x5a08||
             (h(p-8)&0xf800)!==0x9800||h(p-6)!==(0x9000|(h(p-8)&0x700))||
             ![0x0040,0x0048].includes(h(p-4))||(h(p-2)&0xff00)!==0x4900||h(p+2)!==0x9001||
             (h(p+4)&0xff00)!==0xa900||h(p+6)!==0x3108||(h(p+8)&0xff00)!==0x9800||
-            h(p+10)!==0x0022||(len===14&&h(p+12)!==0x0033))continue;
+            !third||(len===14&&h(p+12)!==0x0033))continue;
         const pool=((p+2)&~3)+4*(h(p-2)&255);
         if(!fit(pool,4)||pool<p+len+4&&pool+4>p-8)continue;
         return {indexes:w(pool),pool,linear:true};
