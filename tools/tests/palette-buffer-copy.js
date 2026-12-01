@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../palette-buffer-copy");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0,0x410,0x570,0x700,160]]){
-    const b=Buffer.alloc(0x2200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x2700),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const bl=(p,to)=>{const x=to-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
     const lit=(p,reg,at,v)=>{h(p,0x4800|(reg<<8)|((at-((p+4)&~3))/4));w(at,v);};
     const a=0x02008400+id*0x1800,c=a+1024;
@@ -184,6 +184,27 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
     for(const edit of [x=>x.writeUInt16LE(0x1117,tagBank+tagCount*8+4),x=>x.writeUInt16LE(0x8000,tagColors+6),
         x=>x.writeUInt16LE(0x221f,uploader+36),x=>x.writeUInt16LE(0x1104,tagBank+12)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(api.prepare(bad).peekSites.has(ROM+uploader+24),false);
+    }
+    const allocCopy=0x2260+id*0x68,alloc=0x2360+id*0x6c,tagSearch=0x2480+id*0x64,
+        allocPool=(allocCopy+46)&~3,finderPool=(tagSearch+60)&~3,emptyPool=(alloc+50)&~3,allocColors=0x25e0+id*0x40;
+    seq(allocCopy,[0x2090+id,0x0140]);bl(allocCopy+4,alloc);
+    seq(allocCopy+8,[0x1c05,0x062d,0x0e2d]);lit(allocCopy+14,0,allocPool,ROM+allocColors);
+    h(allocCopy+16,0x0169);lit(allocCopy+18,2,allocPool+4,a+512);h(allocCopy+20,0x1889);
+    lit(allocCopy+22,2,allocPool+8,0x04000008);bl(allocCopy+24,wrap);h(allocCopy+28,0x1c28);bl(allocCopy+30,helper);
+    seq(alloc,[0xb510,0x0400,0x0c04]);lit(alloc+6,0,emptyPool,65535);bl(alloc+8,tagSearch);
+    seq(alloc+12,[0x0600,0x0e02,0x2aff,0xd009]);lit(alloc+20,1,emptyPool+4,0x03001c00+16*id);
+    seq(alloc+22,[0x0050,0x1840,0x8004,0x1c10,0xe004]);seq(alloc+40,[0x20ff,0xbc10,0xbc02,0x4708]);
+    seq(tagSearch,[0xb500,0x0400,0x0c02]);lit(tagSearch+6,0,finderPool,0x03003300);
+    seq(tagSearch+8,[0x7801,0x290f,0xd811]);lit(tagSearch+14,3,finderPool+4,0x03001c00+16*id);
+    seq(tagSearch+16,[0x0048,0x18c0,0x8800,0x4290,0xd106,0x1c08,0xe00a]);
+    seq(tagSearch+46,[0x290f,0xd9ee,0x20ff,0xbc02,0x4708]);
+    for(let j=0;j<16;j++)h(allocColors+2*j,(129*j+40+id)&32767);
+    const directAlloc=rom=>api.prepare(rom).plans[0][0].allocations?.get(ROM+allocCopy+29);
+    assert.deepEqual(directAlloc(b),{key:(ROM+allocColors)+":32",source:ROM+allocColors,dest:a+512});
+    for(const m of [x=>x.writeUInt32LE(0x04000009,allocPool+8),x=>x.writeUInt32LE(a,allocPool+4),
+        x=>x.writeUInt32LE(0x03001c20,finderPool+4),x=>x.writeUInt16LE(0x2910,tagSearch+46),
+        x=>x.writeUInt16LE(0x8000,allocColors+8)]){
+        const invalid=Buffer.from(b);m(invalid);assert.equal(directAlloc(invalid),undefined);
     }
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
     fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...exact].join(" ")+"\n");

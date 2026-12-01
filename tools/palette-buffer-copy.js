@@ -166,6 +166,41 @@ function prepare(rom,provedSpritePalettes=[]){
         contract.rows.set(key,{source:row.source,bytes,colors});
         if(++entries>256)return {plans:[],sites:new Map(),peekSites:new Map()};
     }
+    // A single OBJ shadow slot may be initialized immediately after
+    // allocating its tag, rather than through the paired copy routine.
+    // Prove the allocator's bounded slot search and the same shadow's
+    // upper half before admitting this independently scoped transfer.
+    for(const p of find(rom,0xffff,0x0169,HEADER+16,rom.length-14)){
+        const f=p-16;
+        if(!bounds(f,34)||(h(f)&0xff00)!==0x2000||
+            !shape(f+2,[0x0140,0xf000,0xf800,0x1c05,0x062d,0x0e2d,0x4800,0x0169,0x4a00,0x1889,
+                0x4a00,0xf000,0xf800,0x1c28,0xf000,0xf800]))continue;
+        const alloc=target(f+4),swi=target(f+24);
+        if(!shape(alloc,[0xb510,0x0400,0x0c04,0x4800,0xf000,0xf800,0x0600,0x0e02,0x2aff,0xd009,
+            0x4900,0x0050,0x1840,0x8004,0x1c10,0xe004])||
+            !shape(alloc+40,[0x20ff,0xbc10,0xbc02,0x4708])||literal(alloc+6)?.value!==65535)continue;
+        const finder=target(alloc+8);
+        if(!shape(finder,[0xb500,0x0400,0x0c02,0x4800,0x7801,0x290f,0xd811,0x4b00,0x0048,0x18c0,0x8800,0x4290,
+            0xd106,0x1c08,0xe00a])||!shape(finder+46,[0x290f,0xd9ee,0x20ff,0xbc02,0x4708])||
+            literal(finder+14)?.value!==literal(alloc+20)?.value)continue;
+        const src=literal(f+14),dst=literal(f+18),ctrl=literal(f+22),from=src?.value-ROM;
+        const shadow=[...origins.values()].find(o=>o.swi===swi&&dst?.value===o.a+512);
+        if(!shadow||!src||ctrl?.value!==0x04000008||(from&3)||!bounds(from,32)||
+            overlaps(from,32,f,34)||overlaps(from,32,alloc,48)||overlaps(from,32,finder,56)||
+            [src,dst,ctrl].some(r=>overlaps(from,32,r.slot,4)))continue;
+        const colors=[],rgb=k=>((k&31)<<3)|((k&31)>>>2);
+        for(let j=0;j<16;j++){
+            const x=h(from+2*j);
+            if(x&0x8000)break;
+            colors.push((rgb(x)<<16)|(rgb(x>>>5)<<8)|rgb(x>>>10));
+        }
+        if(colors.length!==16)continue;
+        const key=src.value+":32";
+        if(!shadow.rows.has(key)){shadow.rows.set(key,{source:src.value,bytes:32,colors});entries++;}
+        if(entries>256)return {plans:[],sites:new Map(),peekSites:new Map()};
+        shadow.allocations??=new Map();
+        shadow.allocations.set(ROM+f+29,{key,source:src.value,dest:dst.value});
+    }
     for(const c of origins.values())if(c.rows.size){
         if(!wrappers.has(c.swi))wrappers.set(c.swi,[]);
         wrappers.get(c.swi).push(c);
@@ -411,8 +446,13 @@ function emit(dir,plans,fadeColors=new Map(),unrolled=new Map(),indexedFade=[]){
             }
             lines.push("        return g.ldrh(p);","    }");
         }
-        lines.push(`    static boolean transfer${i}(Game g){`,"        int[] r=g.R;",
-            "        if(r[0]!=r[6]||r[2]!=r[5]||r[2]<1||r[2]>512||(r[1]&1)!=0)return false;",
+        lines.push(`    static boolean transfer${i}(Game g){`,"        int[] r=g.R;");
+        for(const variant of p)for(const [link,row] of variant.allocations??[]){
+            lines.push(`        if(r[14]==${hex(link)}&&r[0]==${hex(row.source)}&&r[2]==0x04000008&&`,
+                `           r[5]>=0&&r[5]<16&&r[1]==${hex(row.dest)}+32*r[5]){`,
+                `            writeColors(g,r[1],RGB${i}_${rows.get(row.key).index});return true;}`);
+        }
+        lines.push("        if(r[0]!=r[6]||r[2]!=r[5]||r[2]<1||r[2]>512||(r[1]&1)!=0)return false;",
             "        int start;","        switch(r[14]){");
         for(const variant of p)for(const [j,link] of variant.links.entries()){
             const base=hex(j?variant.b:variant.a);
@@ -427,10 +467,12 @@ function emit(dir,plans,fadeColors=new Map(),unrolled=new Map(),indexedFade=[]){
                 `            r[0]==${hex(row.source)}&&r[2]==${row.bytes/2})rgb=RGB${i}_${rows.get(key).index};`);
         }
         lines.push("        if(rgb==null)return false;",
-            "        for(int n=0;n<rgb.length;n++){int x=rgb[n];",
-            "            int packed=((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10)|((x>>>16)&0x8000);",
-            "            g.wh(r[1]+2*n,packed);","        }","        return true;","    }");
+            "        writeColors(g,r[1],rgb);return true;","    }");
     }
+    if(plans.length)lines.push("    private static void writeColors(Game g,int dest,int[] colors){",
+        "        for(int n=0;n<colors.length;n++){int x=colors[n];",
+        "            int packed=((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10)|((x>>>16)&0x8000);",
+        "            g.wh(dest+2*n,packed);","        }","    }");
     if(fadeColors.size){
         lines.push("    static int fadeColor(Game g,int p){switch(p){");
         for(const [address,color] of fadeColors)lines.push(`        case ${hex(address-30)}:return ${hex(color)};`);
