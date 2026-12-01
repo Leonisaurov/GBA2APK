@@ -842,3 +842,95 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
     }
     return {sites:new Map([...guards].map(([p,choices])=>[p,[...choices.values()]])),banks};
 };
+
+// ARM library copy plus its Thumb-facing wrapper. The relevant aligned
+// reads are the 32-byte burst and the word tail. Scope every read to the
+// verified call, including the caller's saved link and original destination.
+const ARM_REFERENCE_COPY=[
+    0xe3520006,0xda00002f,0xe0203001,0xe1b03f83,0x4a00002c,0x2a00001e,0xe2703004,0xe1b03f83,
+    0x44d13001,0x44c03001,0x42422001,0x20d130b2,0x20c030b2,0x22422002,0xe3520020,0xba000007,
+    0xe92d07f0,0xe2522020,0xa8b107f8,0xa8a007f8,0xcafffffb,0xe8bd07f0,0x012fff1e,0xe2822020,
+    0xe3520004,0xba00000a,0xe2522004,0xa4913004,0xa4803004,0xcafffffb,0x012fff1e,0xe1b02f82,
+    0x20d130b2,0x20c030b2,0x45d13000,0x45c03000,0xe12fff1e,0xe3100001,0x14d13001,0x14c03001,
+    0x12422001,0xe2522002,0xa0d130b2,0xa0c030b2,0xcafffffb,0x012fff1e,0xe2922002,0x15d13000,
+    0x15c03000,0xe12fff1e,0xe2522001,0xa4d13001,0xa4c03001,0xcafffffb,0xe12fff1e,
+    0xe92d4001,0xebffffc6,0xe8bd4001,0xe12fff1e
+];
+module.exports.armReferenceCopyBody=()=>ARM_REFERENCE_COPY.slice();
+module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
+    const find=require("./halfword-candidates"),ROM=0x08000000;
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const codeSize=4*ARM_REFERENCE_COPY.length,wrapperOffset=4*(ARM_REFERENCE_COPY.length-4);
+    const refs=new Map(),verified=new Map(),copies=[],strings=[];
+    function body(wrapper){
+        if(verified.has(wrapper))return verified.get(wrapper);
+        const start=wrapper-wrapperOffset;
+        let off=start-ROM,ok=(start&3)===0&&fit(off,codeSize);
+        if(!ok&&(start&3)===0){
+            const bank=banks.find(b=>start>=b.dest&&start+codeSize<=b.dest+b.bytes);
+            if(bank){
+                const delta=start-bank.dest,arm=new Set(bank.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>i.offset));
+                off=bank.source-ROM+delta;
+                ok=fit(off,codeSize)&&ARM_REFERENCE_COPY.every((_,i)=>arm.has(delta+4*i));
+            }
+        }
+        const found=ok&&ARM_REFERENCE_COPY.every((v,i)=>w(off+4*i)===v)?{wrapper,start,off}:null;
+        verified.set(wrapper,found);return found;
+    }
+    function literal(p,reg){
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|reg<<8))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return fit(q,4)?{q,address:w(q)}:null;
+    }
+    for(const p of find(rom,0xffff,0x4778,0xc0,rom.length-11)){
+        if((p&3)||![0xe7fd,0x46c0].includes(h(p+2))||w(p+4)!==0xe51ff004)continue;
+        const b=body(w(p+8));
+        if(b)refs.set(p,b);
+    }
+    if(!refs.size)return {copies,strings};
+    for(const p of find(rom,0xf800,0xf000,0xca,rom.length-3)){
+        const lo=h(p+2),dst=h(p-2),add=h(p-4),size=h(p-6),move=h(p-8);
+        if((lo&0xf800)!==0xf800||(dst&0xff00)!==0xa800||(add&0xff00)!==0x3100||
+            (size&0xff00)!==0x2200||(add&3))continue;
+        const b=refs.get(p+4+((h(p)<<21)>>9)+2*(lo&2047)),bytes=size&255;
+        if(!b||bytes<24||bytes>128||(bytes&3))continue;
+        let ref=literal(p-8,1);
+        if(!ref&&(move&0xff87)===0x4601){
+            const high=move>>>3&15;
+            if(high<8||high>11)continue;
+            for(let q=p-10;q>=Math.max(0xc2,p-208);q-=2){
+                const op=h(q);
+                if((op&0xfc00)!==0x4400||((op&7)|(op>>>4&8))!==high)continue;
+                if((op&0xff00)===0x4600)ref=literal(q-2,op>>>3&15);
+                break;
+            }
+        }
+        if(!ref)continue;
+        const source=ref.address+(add&255),off=source-ROM;
+        const overlap=(x,n,y,m)=>x<y+m&&y<x+n;
+        if((off&3)||!fit(off,bytes)||overlap(off,bytes,b.off,codeSize)||
+            overlap(off,bytes,ref.q,4)||overlap(off,bytes,p-8,12))continue;
+        const words=[],text=[],distinct=new Set();
+        for(let i=0;i<bytes;i+=4){
+            const addr=w(off+i),at=addr-ROM;let value="",letters=0;
+            for(let n=0;n<80&&fit(at+n,1);n++){
+                const c=rom.readUInt8(at+n);
+                if(c<32||c>126)break;
+                if(c>=65&&c<=90||c>=97&&c<=122)letters++;
+                value+=String.fromCharCode(c);
+            }
+            if(value.length<3||value.length===80||letters<2||!fit(at,value.length+1)||
+                rom.readUInt8(at+value.length)!==0||overlap(at,value.length+1,off,bytes)||
+                overlap(at,value.length+1,b.off,codeSize))break;
+            let readable=value.length+1;
+            while((at+readable)%4!==0&&fit(at+readable,1)&&rom.readUInt8(at+readable)===0&&
+                !overlap(at+readable,1,off,bytes)&&!overlap(at+readable,1,b.off,codeSize))readable++;
+            words.push(addr);text.push({address:addr,bytes:readable,text:value});distinct.add(addr);
+        }
+        if(words.length*4!==bytes||distinct.size<4)continue;
+        copies.push({source,returnLink:ROM+p+5,destDisp:4*(dst&255),wrapper:b.wrapper,start:b.start,words});
+        strings.push(...text);
+        if(copies.length===32)break;
+    }
+    return {copies,strings};
+};

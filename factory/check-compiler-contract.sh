@@ -60,6 +60,7 @@ node "$root/tools/tests/ram-copy-diamond.js" "$d/fixtures"
 node "$root/tools/tests/irq-dynamic-bank.js" "$d/fixtures"
 node "$root/tools/tests/bounded-scalar-fields.js" "$d/fixtures"
 node "$root/tools/tests/string-pointer-copies.js" "$d/fixtures"
+node "$root/tools/tests/scoped-string-copies.js" "$d/fixtures"
 node "$root/tools/tests/string-consumer-literals.js" "$d/fixtures"
 node "$root/tools/tests/tagged-slice-descriptors.js" "$d/fixtures"
 node "$root/tools/tests/tagged-slice-descriptors.js" "$d/fixtures" --tiles

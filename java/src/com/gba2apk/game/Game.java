@@ -867,9 +867,20 @@ public final class Game {
     int rh(int a){if(eepromPort(a))return 1;if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
     int ldrh(int a){int v=rh(a);return (a&1)==0 ? v : Integer.rotateRight(v,8);}
     int ldrsh(int a){return (a&1)==0 ? (short)rh(a) : (byte)rb(a);}
+    int copyStackWord(int offset){
+        int sp=R[13]+offset;
+        if((sp&3)!=0)return -1;
+        byte[] ram;
+        if(sp>=0x02000000&&sp<=0x0203fffc){ram=ewram;sp-=0x02000000;}
+        else if(sp>=0x03000000&&sp<=0x03007ffc){ram=iwram;sp-=0x03000000;}
+        else return -1;
+        return (ram[sp]&255)|(ram[sp+1]&255)<<8|(ram[sp+2]&255)<<16|ram[sp+3]<<24;
+    }
     int rw(int a){
         if(cartSave(a))return saveRead(a)*0x01010101;
-        int base=a&~3,v=Integer.rotateRight(rh(base)|(rh(base+2)<<16),(a&3)*8);
+        int v=Program.NO_CARTRIDGE&&(a>>>24==8||a>>>24==9)?Program.scopedStringWord(this,a):-1;
+        int base=a&~3;
+        if(v<0)v=Integer.rotateRight(rh(base)|(rh(base+2)<<16),(a&3)*8);
         if(wordObserver!=null)wordObserver.access(true,a,v);
         return v;
     }

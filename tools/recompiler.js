@@ -53,7 +53,7 @@ const sliceTiles=scalarModule?.taggedSliceTileCopies(rom,taggedSlices.plans);
 const atlasIndices=scalarModule?.taggedAtlasIndexLoads(rom,taggedSlices.plans);
 const tileLayouts=scalarModule?.pairedTileLayoutTables(rom);
 const uploadLayouts=scalarModule?.tileUploadDimensions(rom);
-const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText);
+
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
@@ -158,6 +158,8 @@ const thumbCrtCallbacks=typedCrtArg?require("./thumb-crt-callbacks"):null;
 const thumbCrtCallbackSites=thumbCrtCallbacks?thumbCrtCallbacks.collect(rom):new Map();
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true):[];
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
+const scopedStrings=scalarModule?.scopedStringCopies(rom,crtBanks)??{copies:[],strings:[]};
+const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText,scopedStrings.strings);
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
 const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
 const armStartupBanks=typedCrtArg?require("./crt-resource-audit").proveArmStartupBanks(rom,initRanges):[];
@@ -1702,7 +1704,7 @@ if (javaDir) {
     blocks.push({key,lines,ninstr:1,succs:[]});
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies);
   if(sliceTiles?.banks.length||atlasIndices?.banks.length){
     const out=["package com.gba2apk.game;","final class NativeSliceTiles {"];
     function emitBanks(banks,method,prefix){
@@ -1810,7 +1812,7 @@ if (javaDir) {
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0,pairedFifoOffsetTables:fifoOffsets?.count??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,
-        taggedSliceDescriptors:taggedSlices?.count??0,pairedTileLayoutTables:tileLayouts?.count??0,guardedTileUploadDimensions:uploadLayouts?.count??0,guardedPackedTileSlices:sliceTiles?.count??0,guardedAtlasIndexLoads:atlasIndices?.sites.size??0,typedCStringResources:new Set(stringResources.map(s=>s.address)).size,stringsProvedByConsumer:directText.length,windowLayoutGroups:windowLayout?.plans.length??0},
+        taggedSliceDescriptors:taggedSlices?.count??0,pairedTileLayoutTables:tileLayouts?.count??0,guardedTileUploadDimensions:uploadLayouts?.count??0,guardedPackedTileSlices:sliceTiles?.count??0,guardedAtlasIndexLoads:atlasIndices?.sites.size??0,typedCStringResources:new Set(stringResources.map(s=>s.address)).size,stringsProvedByConsumer:directText.length,scopedStringCopies:scopedStrings.copies.length,windowLayoutGroups:windowLayout?.plans.length??0},
       indirectCalls:{schedulerTargets:taskCallbackTargets.size,allocatedStateSites:boundedAllocatedStates?.size??0,
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,

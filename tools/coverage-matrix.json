@@ -49,6 +49,7 @@
         "arm-inline-scalar",
         "bounded-scalar-fields",
         "string-pointer-copies",
+        "scoped-string-copies",
         "crt",
         "crt-forwarder",
         "thumb-crt-callbacks",
@@ -236,6 +237,10 @@
     },
     "string-consumer-literals": {
       "bash": "java/check-string-consumer-literals.sh",
+      "quick": true
+    },
+    "scoped-string-copies": {
+      "bash": "java/check-scoped-string-copies.sh",
       "quick": true
     },
     "string-pointer-copies": {

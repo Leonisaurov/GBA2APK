@@ -47,7 +47,7 @@ function lower(line, key) {
   return line;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[]) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[]) {
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
@@ -132,6 +132,29 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
       "  }"
     ].join("\n");
   }
+  let scopedWords="  static int scopedStringWord(Game g,int address){return -1;}";
+  if(stringCopies.length){
+    const compiled=stringCopies.map((p,i)=>{
+      const n=p.words.length*4;
+      return [
+        `  private static final int[] COPY${i}={${p.words.map(hex).join(",")}};`,
+        `  private static int copy${i}(Game g,int a){`,
+        `    int off=a-${hex(p.source)},progress=g.R[1]-${hex(p.source)};`,
+        `    if(off<0||off>=${n}||progress<0||(progress&3)!=0||g.R[14]!=${hex(p.wrapper+8)})return -1;`,
+        `    int width=g.R[15]==${hex(p.start+0x50)}?32:g.R[15]==${hex(p.start+0x74)}?4:0;`,
+        `    if(width==0||progress>${n}-width||off<progress||off>=progress+width)return -1;`,
+        `    int stackBytes=width==32?36:8,dest=g.copyStackWord(stackBytes-8);`,
+        `    if(g.copyStackWord(stackBytes-4)!=${hex(p.returnLink)}||dest!=g.R[13]+stackBytes+${p.destDisp}||g.R[0]!=dest+progress)return -1;`,
+        `    if((dest&3)!=0||!(dest>=0x02000000&&dest<=0x02040000-${n}||dest>=0x03000000&&dest<=0x03008000-${n}))return -1;`,
+        `    return COPY${i}[off>>>2];`,
+        "  }"
+      ].join("\n");
+    });
+    scopedWords=compiled.concat("  static int scopedStringWord(Game g,int address){",
+      "    if((g.CPSR&32)!=0||(address&3)!=0)return -1; int v;",
+      ...stringCopies.map((_,i)=>`    if((v=copy${i}(g,address))>=0)return v;`),
+      "    return -1;", "  }").join("\n");
+  }
   fs.writeFileSync(path.join(dir,"Program.java"), `package ${qualified};
 public final class Program {
   public static final int ENTRY=${hex(entry)};
@@ -141,6 +164,7 @@ public final class Program {
   public static final boolean NO_CARTRIDGE=${!!noCartridge};
   static final int SAVE_KIND=${storage};
 ${typedText}
+${scopedWords}
   static int run(Game g,int k) {${stackFlashLoops?"int spent=NativeStackFlashLoops.run(g,k);if(spent>0)return spent;":""}${groups.length ? lookup(0,groups.length-1) : "return 0;"}}
 }\n`);
   console.error(`[java] ${blocks.length} bloques y ${groups.length} clases de código específico para la ROM`);
