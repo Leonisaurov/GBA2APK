@@ -314,6 +314,30 @@ function prepare(rom,world=[]){
         const right=pairs.reduceRight((z,r,i)=>`R[0]==${literal(shifts+i)}?${r.s}:${z}`,"g.rb(R[0])");
         sites.set(ROM+f+18,`R[0]=${m};`);sites.set(ROM+f+26,`R[0]=${right};`);
     }
+    // The packed high nibble selected by the caller indexes a compact
+    // correction for a signed position before storing its low byte.
+    const nibbleReaders=new Map();
+    for(const p of find(rom,0xffff,0x7800,HEADER+48,rom.length-16)){
+        const f=p-48;
+        if(!eq(f,[0xb530,0x0600,0x0e00,0x0612,0x0e12,0x1c0b,0x3329,0x2500,0x575d,0x8c4c])||
+            (h(f+20)&0xff00)!==0x4b00||
+            !eq(f+22,[0x1b64,0x881b,0x18e4,0x3408,0x23ff,0x401c,0x0924,0x2310,0x1b1b,0x045b])||
+            (h(p-6)&0xff00)!==0x4c00||
+            !eq(p-4,[0x1900,0x0c1b,0x7800,0x181b,0x18d2,0x3143,0x700a,0xbc30,0xbc01,0x4700]))continue;
+        const base=source(p-6),state=source(f+20),at=base-ROM;
+        if(state===null||state<0x02000000||state>0x0203fffe||state&1||
+            base===null||!ok(at,16)||at<f+64&&at+16>f)continue;
+        const cells=Array.from(rom.subarray(at,at+16));
+        if(new Set(cells).size<2)continue;
+        nibbleReaders.set(f,{p,base,cells});
+    }
+    if(nibbleReaders.size)for(const q of find(rom,0xf800,0xf000,HEADER+8,rom.length-3)){
+        if((h(q+2)&0xf800)!==0xf800||!eq(q-6,[0x0900,0x1c21,0x2201])||(h(q-8)&0xffc7)!==0x7ac0)continue;
+        const target=q+4+((h(q)<<21)>>9)+2*(h(q+2)&2047),r=nibbleReaders.get(target);
+        if(!r)continue;
+        const read=r.cells.reduceRight((body,v,i)=>`(R[0]==0x${(r.base+i).toString(16)}?${v}:${body})`,"g.rb(R[0])");
+        sites.set(ROM+r.p,`R[0]=${read};`);
+    }
     // This unsigned-byte classifier addresses the entire 256-entry
     // domain. Represent each semantic flag as a bitset and reject banks
     // that cannot be proved to hold the bounded one-hot categories.

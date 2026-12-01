@@ -275,3 +275,24 @@ for(const [f,bank,mask] of [[0x1b0,0x540,1],[0x220,0x667,4]]){
     }
 }
 console.log("PASS full byte-domain flag banks encoded as bounded logical bitsets");
+for(const [f,bank,call] of [[0x25c,0x685,0x502],[0x302,0x790,0x538]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const pool=(f+75)&~3,lit=(p,r,q,k)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,k);};
+    seq(f,[0xb530,0x0600,0x0e00,0x0612,0x0e12,0x1c0b,0x3329,0x2500,0x575d,0x8c4c]);
+    lit(f+20,3,pool,0x02001302);
+    seq(f+22,[0x1b64,0x881b,0x18e4,0x3408,0x23ff,0x401c,0x0924,0x2310,0x1b1b,0x045b]);
+    lit(f+42,4,pool+4,ROM+bank);
+    seq(f+44,[0x1900,0x0c1b,0x7800,0x181b,0x18d2,0x3143,0x700a,0xbc30,0xbc01,0x4700]);
+    seq(call-8,[0x7ae8,0x0900,0x1c21,0x2201]);
+    const rel=f-call-4;seq(call,[0xf000|(rel>>12&2047),0xf800|(rel>>1&2047)]);
+    for(let i=0;i<16;i++)b[bank+i]=i^0x1b;
+    const site=x=>prepare(x).sites.get(ROM+f+48);
+    assert.match(site(b),new RegExp((ROM+bank+15).toString(16)+"\\?20"));
+    assert.ok(!site(b).includes((ROM+bank+16).toString(16)));
+    for(const edit of [x=>x.writeUInt16LE(0x08c0,call-6),x=>x.writeUInt16LE(0x6800,f+48),
+        x=>x.writeUInt16LE(0x604a,f+56),x=>x.writeUInt32LE(ROM+f,pool+4)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(site(bad),undefined);
+    }
+}
+console.log("PASS all sixteen entries of the independently scoped positional lookup");
