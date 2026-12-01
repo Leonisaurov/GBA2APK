@@ -95,23 +95,41 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const hex=v=>"0x"+(v>>>0).toString(16)+"u",sites=new Map(),plans=[];
     const rangesOverlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    function move(op){
+        if((op&0xff00)===0x4600){
+            const dst=(op&7)|(op>>>4&8),src=op>>>3&15;
+            return dst<13&&src<13?{dst,src}:null;
+        }
+        if((op&0xffc0)===0||(op&0xffc0)===0x1c00)return {dst:op&7,src:op>>>3&7};
+        return null;
+    }
     for(const p of find(rom,0xf800,0x4800,0xc4,rom.length-8)){
-        const src=h(p)>>>8&7,multi=h(p+2),store=h(p+4),mask=multi&255, dst=store>>>8&7;
+        const src=h(p)>>>8&7;
+        let first=p+2,delta=0;
+        for(let i=0;i<2&&fit(first,2);i++){
+            const op=h(first),m=move(op);
+            if(m?.src===src&&m.dst>=8){first+=2;continue;}
+            if((op&0xff00)===(0x3000|src<<8)&&!delta&&(op&255)>0&&(op&3)===0){delta=op&255;first+=2;continue;}
+            break;
+        }
+        if(!fit(first,4))continue;
+        const multi=h(first),store=h(first+2),mask=multi&255,dst=store>>>8&7;
         if((multi&0xff00)!==(0xc800|src<<8)||(store&0xf8ff)!==(0xc000|mask)||
             src===dst||mask&(1<<src|1<<dst))continue;
         const registers=[];
         for(let r=0;r<8;r++)if(mask&(1<<r))registers.push(r);
         if(registers.length<2||registers.length>5)continue;
-        let op=h(p-2),spDst=dst;
-        // Optional copied SP-derived pointer with MOVS or ADD #0.
-        if((op&0xffc7)===dst||(op&0xffc7)===(0x1c00|dst)){
-            spDst=op>>>3&7;op=h(p-4);
+        let stack=null,spDst=dst,origin=p;
+        for(let q=p-2;q>=p-8&&fit(q,2);q-=2){
+            const op=h(q),m=move(op);
+            if(spDst<8&&(op&0xff00)===(0xa800|spDst<<8)){stack=4*(op&255);origin=q;break;}
+            if(!m||m.dst!==spDst)break;
+            spDst=m.src;
         }
-        if((op&0xff00)!==(0xa800|spDst<<8))continue;
-        const stack=4*(op&255),sourcePool=((p+4)&~3)+4*(h(p)&255);
-        if(!fit(sourcePool,4))continue;
-        const source=w(sourcePool)-ROM;
-        let q=p+2,n=0;
+        const sourcePool=((p+4)&~3)+4*(h(p)&255);
+        if(stack===null||!fit(sourcePool,4))continue;
+        const source=w(sourcePool)-ROM+delta;
+        let q=first,n=0;
         while(n<8&&fit(q,4)&&h(q)===multi&&h(q+2)===store){q+=4;n++;}
         if(n<2||n===8&&fit(q,4)&&h(q)===multi&&h(q+2)===store)continue;
         const tail=[];
@@ -122,7 +140,7 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
             tail.push({q,rd});q+=4;
         }
         const count=n*registers.length+tail.length,bytes=4*count;
-        if(count<4||count>32||(source&3)||!fit(source,bytes)||rangesOverlap(source,bytes,p-4,q-p+4)||
+        if(count<4||count>32||(source&3)||!fit(source,bytes)||rangesOverlap(source,bytes,origin,q-origin)||
             rangesOverlap(source,bytes,sourcePool,4)||plans.length===64)continue;
         const words=[],strings=[],distinct=new Set();
         for(let i=0;i<count;i++){
@@ -135,11 +153,11 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
                 text+=String.fromCharCode(ch);len++;
             }
             if(len<3||letters<2||len===80||!fit(at,len+1)||rom.readUInt8(at+len)!==0||
-                rangesOverlap(at,len+1,source,bytes)||rangesOverlap(at,len+1,p-4,q-p+4)||
+                rangesOverlap(at,len+1,source,bytes)||rangesOverlap(at,len+1,origin,q-origin)||
                 rangesOverlap(at,len+1,sourcePool,4))break;
             let readable=len+1;
             while((at+readable)%4!==0&&fit(at+readable,1)&&rom.readUInt8(at+readable)===0&&
-                !rangesOverlap(at+readable,1,source,bytes)&&!rangesOverlap(at+readable,1,p-4,q-p+4)&&
+                !rangesOverlap(at+readable,1,source,bytes)&&!rangesOverlap(at+readable,1,origin,q-origin)&&
                 !rangesOverlap(at+readable,1,sourcePool,4))readable++;
             words.push(addr);strings.push({address:addr,bytes:readable,text});distinct.add(addr);
         }
@@ -152,7 +170,7 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
         };
         for(let i=0;i<n;i++){
             const start=i*registers.length,piece=registers.map((r,j)=>`R[${r}]=${hex(words[start+j])};`).join("");
-            emit(p+2+4*i,start,piece,`R[${src}]+=${4*registers.length};`);
+            emit(first+4*i,start,piece,`R[${src}]+=${4*registers.length};`);
         }
         for(const [i,{q,rd}] of tail.entries()){
             const index=n*registers.length+i;
