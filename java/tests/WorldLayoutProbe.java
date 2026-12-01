@@ -90,6 +90,11 @@ final class WorldLayoutProbe {
         if(NativeWorldLayout.gridRow0(g,base))throw new AssertionError("invalid stride");
         eq(NativeWorldLayout.tileset0(g,layout,false),x[14]);
         eq(NativeWorldLayout.tileset0(g,layout,true),x[15]);
+        int cells=NativeWorldLayout.metatileBase0(g,x[15]);
+        for(int i=0;i<16;i++)eq(NativeWorldLayout.metatileCell0(g,cells+i*2),0xc800|i);
+        rejects(()->NativeWorldLayout.metatileCell0(g,cells+1));
+        rejects(()->NativeWorldLayout.metatileCell0(g,cells+32));
+
         eq(NativeWorldLayout.attributes0(g,x[15]),x[17]);
         eq(NativeWorldLayout.tileAttribute0(g,x[16]+4,layout,false),0x21e001);
         eq(NativeWorldLayout.tileAttribute0(g,x[17]+4,layout,true),0x21e041);

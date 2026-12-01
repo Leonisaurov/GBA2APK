@@ -465,7 +465,7 @@ function prepare(rom){
                         !ptr(tiles,16*cells,1)||!ptr(attr,4*cells)||animate&&(!(animate&1)||!ptr(animate-1,2,1))){
                         good=false;break;
                     }
-                    if(!members.has(set))members.set(set,{attr,graphics,colors,compressed:kindWord&1,kind,values:Array.from({length:cells},(_,i)=>w(attr-ROM+4*i))});
+                    if(!members.has(set))members.set(set,{attr,tiles,graphics,colors,compressed:kindWord&1,kind,values:Array.from({length:cells},(_,i)=>w(attr-ROM+4*i))});
                 }
                 if(!good)break;
             }
@@ -541,13 +541,52 @@ function prepare(rom){
                     paletteSources.push({helper,source,bytes});
             }
         }
+        // The map renderer selects an eight-halfword metatile from one
+        // of two validated tilesets and writes its component cells to
+        // three BG maps. Keep index, flips and palette bits exact.
+        const metatileReaders=[],rasterizers=new Map(),metatileCells=new Map();
+        if(sets.size)for(const q of find(rom,0xffff,0x68c5,HEADER+48,rom.length-34)){
+            const a=q-48;
+            if(!eq(a,[0xb5f0,0x4647,0xb480,0x1c05,0x1c16,0x1c1f,0x0409,0x0c09,0x4688,0x1c30,0x1c39])||
+                !ok(jump(a+22),2)||!eq(a+26,[0x0400,0x0c04,0x2080,0x00c0,0x4284,0xd900,0x2400])||
+                (h(a+40)&0xff00)!==0x4800||!eq(a+42,[0x4284,0xd804,0x6928,0x68c5,0xe007])||
+                !eq(a+56,[0x6968,0x68c5])||(h(a+60)&0xff00)!==0x4900||
+                !eq(a+62,[0x1860,0x0400,0x0c04,0x0430,0x1400,0x0439,0x1409])||
+                !eq(a+80,[0x0600,0x0e00,0x0121,0x1869,0x4642])||
+                !eq(a+94,[0xbc08,0x4698,0xbcf0,0xbc01,0x4700]))continue;
+            const split=lit(a+40)+1,cap=0x400;
+            if(split<2||split>=cap||lit(a+60)!==(-split>>>0)||[...sets.values()].some(t=>t.kind?t.values.length>cap-split:t.values.length!==split))continue;
+            const draw=jump(a+90);
+            if(!eq(draw,[0xb510,0x1c0c,0x0412,0x0c12,0x2801,0xd025,0x2801,0xdc02,0x2800,0xd051,0xe079,0x2802,0xd177])||
+                !eq(draw+0x11c,[0xbc10,0xbc01,0x4700]))continue;
+            const reads=[];
+            let okDraw=true;
+            for(const [start,mode,rd] of [[0x22,0,1],[0x60,0,1],[0x7c,4,1],[0xd8,0,1],[0xf4,4,0]]){
+                const expected=[0x8820|mode<<6|rd,0x8000|(rd?1:24),0x8860|mode<<6|rd,
+                    rd?0x8041:0x8058,rd?0x1c02:0x1c19,rd?0x3240:0x3140,
+                    0x88a0|mode<<6|rd,rd?0x8011:0x8008,rd?0x3042:0x3342,0x88e0|mode<<6|rd,rd?0x8001:0x8018];
+                if(!eq(draw+start,expected)){okDraw=false;break;}
+                for(const [j,d] of [0,4,12,18].entries())reads.push([start+d,rd,2*(mode+j)]);
+            }
+            if(!okDraw)continue;
+            metatileReaders.push(a);rasterizers.set(draw,reads);
+        }
+        if(rasterizers.size)for(const set of sets.values()){
+            const n=8*set.values.length,off=set.tiles-ROM;
+            if((metatileCells.get(set.tiles)?.length??0)<n)
+                metatileCells.set(set.tiles,Array.from({length:n},(_,i)=>h(off+2*i)));
+        }
+        const cellSpans=[...metatileCells].sort((a,b)=>a[0]-b[0]);
+        if(cellSpans.some(([addr],i)=>i>0&&addr<cellSpans[i-1][0]+2*cellSpans[i-1][1].length)){
+            metatileCells.clear();rasterizers.clear();metatileReaders.length=0;
+        }
         const ranges=[...grids.values()].sort((a,b)=>a.start-b.start);
         if(ranges.some((r,i)=>i&&r.start<ranges[i-1].start+2*ranges[i-1].w*ranges[i-1].h))
             grids.clear();
         const borders=new Map();
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,positions,grids,canvasReaders,sets,attributeReaders,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -593,6 +632,14 @@ function prepare(rom){
             sites.set(ROM+f+32,`R[0]=NativeWorldLayout.tilesetPalette${n}(g,R[4],false);`);
             for(const off of [48,88,110])sites.set(ROM+f+off,`R[0]=NativeWorldLayout.tilesetPalette${n}(g,R[4],true);`);
         }
+        for(const a of metatileReaders){
+            for(const [off,second] of [[46,false],[56,true]]){
+                sites.set(ROM+a+off,`R[0]=NativeWorldLayout.tileset${n}(g,R[5],${second});`);
+                sites.set(ROM+a+off+2,`R[5]=NativeWorldLayout.metatileBase${n}(g,R[0]);`);
+            }
+        }
+        for(const [draw,reads] of rasterizers)for(const [off,rd,d] of reads)
+            sites.set(ROM+draw+off,`R[${rd}]=NativeWorldLayout.metatileCell${n}(g,R[4]+${d});`);
         for(const a of attributeReaders){
             for(const [off,field,second] of [[22,16,false],[56,20,true]]){
                 sites.set(ROM+a+off,`R[0]=NativeWorldLayout.tileset${n}(g,R[4],${second});`);
@@ -742,6 +789,23 @@ function emit(dir,plans){
                 `int i=java.util.Arrays.binarySearch(TA${i},s);if(i<0)i=-i-2;`,
                 `if(i<0||w!=TW${i}[i])return false;int a=s-TA${i}[i];if(a<0||a%(2*w)!=0||a>=2*w*TH${i}[i])return false;`,
                 `int y=a/(2*w);int[][] z=GR${i}[i];for(int j=z[0][y];j<z[0][y+1];j++){int v=z[1+j/384][j%384];for(int n=v>>>16;n>0;n--){g.wh(d,v&65535);d+=2;}}return true;}`);
+        }
+        if(p.metatileCells?.size){
+            const all=[...p.metatileCells].sort((a,b)=>a[0]-b[0]),order=[...p.sets].sort((a,b)=>a[0]-b[0]);
+            out.push(`private static final int[] MT${i}={${order.map(([,r])=>hex(r.tiles)).join(",")}};`,
+                `private static final int[] MA${i}={${all.map(([p])=>hex(p)).join(",")}};`,
+                `private static final int[] MN${i}={${all.map(([,v])=>v.length).join(",")}};`);
+            for(const [j,[,values]] of all.entries()){
+                const chunks=[];
+                for(let k=0;k<values.length;k+=512)
+                    chunks.push(JSON.stringify(values.slice(k,k+512).map(v=>(v+0x10000).toString(16).slice(1)).join("")));
+                out.push(`private static String[] metatile${i}_${j}(){return new String[]{${chunks.join(",")}};}`);
+            }
+            out.push(`private static final String[][] MC${i}={${all.map((_,j)=>`metatile${i}_${j}()`).join(",")}};`,
+                `static int metatileBase${i}(Game g,int p){int i=java.util.Arrays.binarySearch(STA${i},p);return i>=0?MT${i}[i]:g.rw(p+12);}`,
+                `static int metatileCell${i}(Game g,int p){int i=java.util.Arrays.binarySearch(MA${i},p);if(i<0)i=-i-2;`,
+                `if(i<0)return g.ldrh(p);int d=p-MA${i}[i];if((d&1)!=0||d<0||d/2>=MN${i}[i])return g.ldrh(p);`,
+                `String s=MC${i}[i][d>>>10];int q=(d&1023)*2,v=0;for(int j=0;j<4;j++){char c=s.charAt(q+j);v=(v<<4)|(c<='9'?c-'0':c-'a'+10);}return v;}`);
         }
         if(p.sets.size){
             const l=[...p.layouts].sort((a,b)=>a[0]-b[0]),sets=[...p.sets].sort((a,b)=>a[0]-b[0]);
