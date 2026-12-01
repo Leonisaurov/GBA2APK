@@ -103,7 +103,7 @@ function prepare(rom){
                         !ptr(w(q+8),2*bw*bh,1)||!ptr(w(q+12),2*x*y,1)||!ptr(w(q+16),8)||!ptr(w(q+20),8)){
                         valid=false;break;
                     }
-                    layouts.set(layout,{width:x,height:y,bw,bh});
+                    layouts.set(layout,{width:x,height:y,bw,bh,primary:w(q+16),secondary:w(q+20)});
                 }
                 records.push([layout,events,script,connections,h(a+16)|(h(a+18)<<16),w(a+20),w(a+24)]);
                 addr+=28;
@@ -295,10 +295,51 @@ function prepare(rom){
                 rows.push(runs.length);grids.set(start,{start,w:l.width,h:l.height,runs,rows});
             }
         }
+        // The renderer partitions its packed metatile index into primary
+        // and secondary namespaces. Prove all referenced tilesets together
+        // and keep attribute arrays separate from graphics and palettes.
+        const sets=new Map(),attributeReaders=[];
+        for(const q of find(rom,0xffff,0x6960,HEADER+56,rom.length-28)){
+            const a=q-56;
+            if(!ok(a,88)||!eq(a,[0xb570,0x1c04,0x0409,0x0c0b,0x1c1d,0x0612,0x0e12,0x1c16])||
+                (h(a+16)&0xff00)!==0x4800||!eq(a+18,[0x4283,0xd808,0x6920,0x6941,0x0098,0x1840,0x6800,0x1c11,0xe011])||
+                (h(a+40)&0xff00)!==0x4800||!eq(a+42,[0x4283,0xd904,0x20ff,0xe00c])||
+                !eq(a+56,[0x6960,0x6941,0x00a8,0x1840])||(h(a+64)&0xff00)!==0x4900||
+                !eq(a+66,[0x1840,0x6800,0x1c31])||!ok(jump(a+72),2)||
+                !eq(a+76,[0xbc70,0xbc02,0x4708]))continue;
+            const cutoff=lit(a+16)+1,total=lit(a+40)+1;
+            if(cutoff<2||cutoff>1024||total<=cutoff||total>1024||lit(a+64)!==(-4*cutoff>>>0))continue;
+            let linked=false;
+            for(const x of find(rom,0xf800,0xf000,HEADER+6,rom.length-3)){
+                if(jump(x)===a&&(h(x-6)&0xff00)===0x4800&&headers.has(lit(x-6))&&eq(x-4,[0x6800,0x1c22])){
+                    linked=true;break;
+                }
+            }
+            if(!linked)continue;
+            const members=new Map();
+            let good=true;
+            for(const l of layouts.values()){
+                for(const [kind,set] of [l.primary,l.secondary].entries()){
+                    if(!ptr(set,24)){good=false;break;}
+                    const p=set-ROM,kindWord=w(p),graphics=w(p+4),colors=w(p+8),tiles=w(p+12),animate=w(p+16),attr=w(p+20),
+                        cells=(attr-tiles)/16;
+                    if((kindWord&~0x101)!==0||(kindWord>>>8)!==kind||!ptr(graphics,4)||!ptr(colors,32,1)||
+                        !Number.isInteger(cells)||cells<1||(kind?cells>total-cutoff:cells!==cutoff)||
+                        !ptr(tiles,16*cells,1)||!ptr(attr,4*cells)||animate&&(!(animate&1)||!ptr(animate-1,2,1))){
+                        good=false;break;
+                    }
+                    if(!members.has(set))members.set(set,{attr,values:Array.from({length:cells},(_,i)=>w(attr-ROM+4*i))});
+                }
+                if(!good)break;
+            }
+            if(!good||!members.size||members.size>96||[...members.values()].reduce((s,t)=>s+t.values.length,0)>32768)continue;
+            for(const [set,m] of members)sets.set(set,m);
+            attributeReaders.push(a);
+        }
         const ranges=[...grids.values()].sort((a,b)=>a.start-b.start);
         if(ranges.some((r,i)=>i&&r.start<ranges[i-1].start+2*ranges[i-1].w*ranges[i-1].h))
             grids.clear();
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,positions,grids,canvasReaders,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,positions,grids,canvasReaders,sets,attributeReaders,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -323,6 +364,14 @@ function prepare(rom){
             const at=ROM+frame.bios,options=copies.get(at)??[];
             options.push(`R[14]==${hexLiteral(frame.link)}&&NativeWorldLayout.gridRow${n}(g,${hexLiteral(frame.canvas)})`);
             copies.set(at,options);
+        }
+        for(const a of attributeReaders){
+            for(const [off,field,second] of [[22,16,false],[56,20,true]]){
+                sites.set(ROM+a+off,`R[0]=NativeWorldLayout.tileset${n}(g,R[4],${second});`);
+                sites.set(ROM+a+off+2,`R[1]=NativeWorldLayout.attributes${n}(g,R[0]);`);
+            }
+            for(const [off,second] of [[30,false],[68,true]])
+                sites.set(ROM+a+off,`R[0]=NativeWorldLayout.tileAttribute${n}(g,R[0],R[4],${second});`);
         }
         for(const a of readers){
             // LDS/STS copy preserves each original register, including
@@ -420,6 +469,29 @@ function emit(dir,plans){
                 `int i=java.util.Arrays.binarySearch(TA${i},s);if(i<0)i=-i-2;`,
                 `if(i<0||w!=TW${i}[i])return false;int a=s-TA${i}[i];if(a<0||a%(2*w)!=0||a>=2*w*TH${i}[i])return false;`,
                 `int y=a/(2*w);int[][] z=GR${i}[i];for(int j=z[0][y];j<z[0][y+1];j++){int v=z[1+j/384][j%384];for(int n=v>>>16;n>0;n--){g.wh(d,v&65535);d+=2;}}return true;}`);
+        }
+        if(p.sets.size){
+            const l=[...p.layouts].sort((a,b)=>a[0]-b[0]),sets=[...p.sets].sort((a,b)=>a[0]-b[0]);
+            out.push(`private static final int[] SLM${i}={${l.map(([a])=>hex(a)).join(",")}};`,
+                `private static final int[] SLO${i}={${l.flatMap(([,m])=>[hex(m.primary),hex(m.secondary)]).join(",")}};`,
+                `private static final int[] STA${i}={${sets.map(([a])=>hex(a)).join(",")}};`,
+                `private static final int[] STB${i}={${sets.map(([,s])=>hex(s.attr)).join(",")}};`,
+                `private static final int[] STN${i}={${sets.map(([,s])=>s.values.length).join(",")}};`);
+            const families=[];
+            for(const [j,[,s]] of sets.entries()){
+                const parts=[];
+                for(let k=0;k<s.values.length;k+=256)parts.push(s.values.slice(k,k+256));
+                for(const [k,v] of parts.entries())out.push(`private static int[] attributes${i}_${j}_${k}(){return new int[]{${v.map(hex).join(",")}};}`);
+                const name=`tileSet${i}_${j}`;
+                out.push(`private static int[][] ${name}(){return new int[][]{${parts.map((_,k)=>`attributes${i}_${j}_${k}()`).join(",")}};}`);
+                families.push(name);
+            }
+            out.push(`private static final int[][][] STV${i}={${families.map(name=>name+"()").join(",")}};`,
+                `static int tileset${i}(Game g,int p,boolean second){int i=java.util.Arrays.binarySearch(SLM${i},p);return i>=0?SLO${i}[2*i+(second?1:0)]:g.rw(p+(second?20:16));}`,
+                `static int attributes${i}(Game g,int p){int i=java.util.Arrays.binarySearch(STA${i},p);return i>=0?STB${i}[i]:g.rw(p+20);}`,
+                `static int tileAttribute${i}(Game g,int p,int l,boolean second){int i=java.util.Arrays.binarySearch(SLM${i},l);`,
+                `if(i>=0){int k=java.util.Arrays.binarySearch(STA${i},SLO${i}[2*i+(second?1:0)]);`,
+                `if(k>=0){int d=p-STB${i}[k];if(d>=0&&(d&3)==0&&d<4*STN${i}[k]){int n=d>>>2;return STV${i}[k][n>>>8][n&255];}}}return g.rw(p);}`);
         }
         const chunks=[];
         for(let k=0;k<p.records.length;k+=64)chunks.push(p.records.slice(k,k+64).flat());

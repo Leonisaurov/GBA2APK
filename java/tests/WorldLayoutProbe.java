@@ -49,6 +49,13 @@ final class WorldLayoutProbe {
         if(NativeWorldLayout.gridRow0(g,base))throw new AssertionError("unaligned grid row");
         g.R[0]=g.R[7]=grid;g.R[9]++;
         if(NativeWorldLayout.gridRow0(g,base))throw new AssertionError("invalid stride");
+        eq(NativeWorldLayout.tileset0(g,layout,false),x[14]);
+        eq(NativeWorldLayout.tileset0(g,layout,true),x[15]);
+        eq(NativeWorldLayout.attributes0(g,x[15]),x[17]);
+        eq(NativeWorldLayout.tileAttribute0(g,x[16]+4,layout,false),0x21e001);
+        eq(NativeWorldLayout.tileAttribute0(g,x[17]+4,layout,true),0x21e041);
+        rejects(()->NativeWorldLayout.tileAttribute0(g,x[17]+4,layout,false));
+        rejects(()->NativeWorldLayout.tileAttribute0(g,x[17]+8,layout,true));
         System.out.println("PASS generated world catalog, typed record fields, exact tile rows and read guards");
     }
 }
