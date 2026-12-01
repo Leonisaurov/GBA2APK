@@ -109,3 +109,36 @@ for(const [f,base,arena,n,m] of [[0x200,0x690,0x02001530,3,5],[0x288,0x7a2,0x030
     }
 }
 console.log("PASS dual bounded halfword initializers and shared arena fill");
+for(const [f,base,count,setter] of [[0x272,0x5c8,4,0x420],[0x320,0x6a4,7,0x512]]){
+    const rom=Buffer.alloc(0xa00),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v,p);
+    const seq=(p,v)=>v.forEach((x,i)=>h(p+2*i,x)),pool=(f+142)&~3;
+    const ref=(p,r,q,v)=>{h(p,0x4800|(r<<8)|((q-((p+4)&~3))/4));w(q,v);};
+    const call=(p,q)=>{const d=q-p-4;seq(p,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);};
+    seq(f,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x2200]);ref(f+12,0,pool,ROM+base);
+    seq(f+14,[0x4682,0x2100|count+24,0x0089,0x1c0d,0x00d0,0x1a80,0x0080,0x1c01,0x4451,
+        0x4688,0x4651,0x3108,0x1847]);
+    ref(f+40,1,pool+4,ROM+base+16);
+    seq(f+42,[0x1846,0x2400,0x3201,0x4691,0x4640,0x1901,0x7808,0x28ff,0xd003,0x7809,0x1868]);
+    for(const [d,i] of [[68,0x1939],[84,0x1931]])seq(f+d,[i,0x7808,0x28ff,0xd003,0x7809,0x1868]);
+    for(const d of [64,80,96])call(f+d,setter);
+    seq(f+100,[0x1c60,0x0600,0x0e04,0x2c07,0xd9e1,0x4649,0x0608,0x0e02,0x2a00|count-1,
+        0xd9ce,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc01,0x4700]);
+    seq(setter,[0xb510,0x0400,0x0c04,0x1c20]);call(setter+8,setter+64);h(setter+64,0x4770);
+    seq(setter+12,[0x1c02,0x2a00,0xd006,0x2007,0x4020,0x2101,0x4081,0x7810,0x4301,0x7011,
+        0x2000,0xbc10,0xbc02,0x4708]);
+    const ids=[];
+    for(let i=0;i<count;i++)for(let j=0;j<28;j++){
+        const v=j>=24?0x7b:(j%8===i?j+10:255);rom[base+i*28+j]=v;
+        if(j<24)ids.push(v);
+    }
+    const x=prepare(rom);
+    assert.deepEqual(x.flagSets.get(ROM+base),ids);
+    assert.deepEqual([...x.sites.keys()],[54,60,70,76,86,92].map(d=>ROM+f+d));
+    assert.equal(x.flagSets.get(ROM+base).includes(0x7b),false);
+    for(const edit of [x=>x.writeUInt32LE(ROM+base+24,pool+4),x=>x.writeUInt16LE(0xd9e2,f+108),
+        x=>x.writeUInt16LE(0x7010,setter+30),x=>x.writeUInt16LE(0x2a20,f+116),
+        x=>x.writeUInt16LE(0x1900,f+52)]){
+        const bad=Buffer.from(rom);edit(bad);assert.equal(prepare(bad).flagSets.size,0);
+    }
+}
+console.log("PASS counted flag-vector rows with excluded non-flag tails");

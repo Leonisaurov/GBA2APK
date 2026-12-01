@@ -4,7 +4,7 @@ const ROM=0x08000000,HEADER=0xc0;
 
 function prepare(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
-    const candidates=new Map(),sites=new Map(),tables=new Map(),memberships=new Map();
+    const candidates=new Map(),sites=new Map(),tables=new Map(),memberships=new Map(),flagSets=new Map();
     for(const p of find(rom,0xfe00,0x5800,HEADER+8,rom.length-8)){
         const load=h(p),dst=load&7,base=load>>>3&7,index=load>>>6&7,
             literal=h(p-2),right=h(p-4),left=h(p-6),add=h(p-8);
@@ -26,7 +26,7 @@ function prepare(rom){
         group.conflict||=group.count!==count;
         group.reads.push({p,dst,base,index,compare,store});
         candidates.set(source,group);
-        if(candidates.size>128)return {sites:new Map(),tables:new Map(),memberships:new Map()};
+        if(candidates.size>128)return {sites:new Map(),tables:new Map(),memberships:new Map(),flagSets:new Map()};
     }
     for(const [source,{count,reads,conflict}] of candidates){
         if(conflict||!reads.some(r=>r.compare)||!reads.some(r=>r.store)||reads.length>16)continue;
@@ -137,15 +137,46 @@ function prepare(rom){
             sites.set(ROM+q.at,`R[0]=NativeThumbEnumTables.member(g,R[0],0x${q.base.toString(16)});`);
         }
     }
-    return {sites,tables,memberships};
+    // A fixed row carries three same-width flag vectors and trailing
+    // unrelated fields. Prove all six reads, the row/column bounds and
+    // the consuming bit setter. Never export the unused row tail.
+    for(const p of find(rom,0xffff,0x1901,HEADER+52,rom.length-82)){
+        const f=p-52;
+        if(!ok(f,134)||!eq(f,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x2200])||
+            (h(f+12)&0xff00)!==0x4800||(h(f+16)&0xff00)!==0x2100||
+            !eq(f+14,[0x4682])||!eq(f+18,[0x0089,0x1c0d,0x00d0,0x1a80,0x0080,0x1c01,0x4451,
+                0x4688,0x4651,0x3108,0x1847])||(h(f+40)&0xff00)!==0x4900||
+            !eq(f+42,[0x1846,0x2400,0x3201,0x4691,0x4640,0x1901,0x7808,0x28ff,0xd003,0x7809,0x1868])||
+            !eq(f+68,[0x1939,0x7808,0x28ff,0xd003,0x7809,0x1868])||
+            !eq(f+84,[0x1931,0x7808,0x28ff,0xd003,0x7809,0x1868])||
+            !eq(f+100,[0x1c60,0x0600,0x0e04,0x2c07,0xd9e1,0x4649,0x0608,0x0e02])||
+            (h(f+116)&0xff00)!==0x2a00||!eq(f+118,[0xd9ce,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc01,0x4700]))continue;
+        const setter=bl(f+64),base=source(f+12),n=(h(f+116)&255)+1,at=base-ROM;
+        if(setter!==bl(f+80)||setter!==bl(f+96)||!eq(setter,[0xb510,0x0400,0x0c04,0x1c20])||
+            !ok(bl(setter+8),2)||!eq(setter+12,[0x1c02,0x2a00,0xd006,0x2007,0x4020,0x2101,0x4081,
+                0x7810,0x4301,0x7011,0x2000,0xbc10,0xbc02,0x4708])||
+            base===null||source(f+40)!==base+16||!ok(at,28*n)||n<2||n>32||
+            at<f+134&&at+28*n>f||flagSets.size>=16)continue;
+        const IDs=[];
+        for(let i=0;i<n;i++)for(let j=0;j<24;j++)IDs.push(rom.readUInt8(at+28*i+j));
+        if(!IDs.includes(255)||IDs.every(x=>x===255))continue;
+        flagSets.set(base,IDs);
+        for(const [off,dst] of [[54,0],[60,1],[70,0],[76,1],[86,0],[92,1]])
+            sites.set(ROM+f+off,`R[${dst}]=NativeThumbEnumTables.flagId(g,R[1],0x${base.toString(16)});`);
+    }
+    return {sites,tables,memberships,flagSets};
 }
 
-function emit(dir,memberships){
+function emit(dir,memberships,flagSets){
     const lines=["package com.gba2apk.game;","final class NativeThumbEnumTables {"];
     for(const [base,values] of memberships)lines.push(`private static final int[] M${base}={${values.join(",")}};`);
     lines.push("static int member(Game g,int p,int base){int d=p-base;if(d>=0&&(d&1)==0)switch(base){");
     for(const [base,values] of memberships)lines.push(`case ${base}:if(d<${values.length*2})return M${base}[d>>>1];break;`);
-    lines.push("}return g.ldrh(p);}","}");
+    lines.push("}return g.ldrh(p);}");
+    for(const [base,IDs] of flagSets)lines.push(`private static final int[] F${base}={${IDs.join(",")}};`);
+    lines.push("static int flagId(Game g,int p,int base){int d=p-base;if(d>=0&&d%28<24)switch(base){");
+    for(const [base,IDs] of flagSets)lines.push(`case ${base}:if(d<${IDs.length*28/24})return F${base}[d/28*24+d%28];break;`);
+    lines.push("}return g.rb(p);}","}");
     fs.writeFileSync(path.join(dir,"NativeThumbEnumTables.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
 module.exports={prepare,emit};

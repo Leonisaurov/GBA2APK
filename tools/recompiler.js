@@ -1595,7 +1595,7 @@ if (javaDir) {
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
   if(monoGlyphPlans.length||monoPacked.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans,monoPacked);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
-  if(thumbEnums?.memberships.size)thumbEnumModule.emit(javaDir,thumbEnums.memberships);
+  if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size))thumbEnumModule.emit(javaDir,thumbEnums.memberships,thumbEnums.flagSets);
   if(localThumbPlans.length||localThumbHelpers.length)localThumbModule.emit(javaDir,localThumbPlans,localThumbHelpers);
   if(biosVisualPlans.length||smallCopies?.plans.length)biosVisualModule.emit(javaDir,biosVisualPlans,biosVisualVeneers,smallCopies?.plans);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
