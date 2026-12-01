@@ -1,6 +1,7 @@
 "use strict";
 const fs=require("node:fs"),assert=require("node:assert/strict"),out=process.argv[2],ROM=0x08000000;
 const api=require("../crt-resource-audit");
+const {classify}=require("../cpuset-bank-audit");
 for(const [id,start,src,RAM,length] of [[0,0x240,0x1200,0x03000100,0x22e0],[1,0x2b0,0x1480,0x020011c0,0x20c0]]){
     const b=Buffer.alloc(0x4400),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const arm=RAM+0x20,thumb=RAM+0x91,opaque=RAM+0xd0,table=start+64,pool=start+116,export_=start+148;
@@ -24,6 +25,13 @@ for(const [id,start,src,RAM,length] of [[0,0x240,0x1200,0x03000100,0x22e0],[1,0x
     assert.deepEqual(row.bank.entryPoints,[arm,thumb]);assert.deepEqual(row.bank.ignored,[opaque]);
     assert.equal(row.bank.partial,true);assert.deepEqual(row.bank.spans,[0x20,0x28,0x90,0xa8]);
     assert.deepEqual(row.bank.literals,[0x40]);
+    const bank={source:ROM+src,dest:RAM,bytes:length,entryPoints:[thumb,RAM+0xc1]};
+    // A separate, exported Thumb function cannot skip the first entry's
+    // prologue by branching into the framed epilogue.
+    const branched=Buffer.from(b);
+    branched.writeUInt16LE(0xe000|(((0xa0-0xc4)/2)&2047),src+0xc0);
+    assert.ok(classify(branched,bank).findings.includes("entrada al interior de un marco Thumb"));
+    assert.ok(classify(b,{...bank,entryPoints:[thumb,RAM+0xa1]}).findings.includes("entrada al interior de un marco Thumb"));
     for(const edit of [x=>x.writeUInt32LE(0xe12fff17,src+0x24),
         x=>x.writeUInt16LE(0xb000,src+0x9c),x=>x.writeUInt16LE(0x9603,src+0x9a),
         x=>x.writeUInt16LE(0xe007,src+0x98)]){

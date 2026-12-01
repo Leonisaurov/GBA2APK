@@ -62,7 +62,9 @@ function classify(rom,bank,details=false){
     const start=bank.source-ROM,end=start+bank.bytes,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const roots=bank.entryPoints||[bank.dest|Number(thumbEntry)],queue=[],seen=new Map(),code=new Set(),literal=new Set(),
         entries=new Set(),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
-        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set(),guardedCalls=[];
+        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set(),guardedCalls=[],
+        incomingKeys=new Map(),framedReturns=new Map();
+    let originKey=null;
     function mayReturnAfterCall(pc,target,thumb){
         const key=target*2+Number(thumb);
         if(!closedLoops.has(key))closedLoops.set(key,closedLocalLoop(rom,start,end,target,thumb));
@@ -75,7 +77,7 @@ function classify(rom,bank,details=false){
             findings.add("destino fuera del banco");return;
         }
         if(entry)entries.add((bank.dest+p-start)|Number(thumb));
-        queue.push({p,thumb,prev,via});
+        queue.push({p,thumb,prev,via,originKey});
     }
     function pool(p){
         if(p<start||p+4>end||(p&3)){findings.add("literal fuera del banco");return;}
@@ -149,7 +151,11 @@ function classify(rom,bank,details=false){
                 if(form===0xf800||translateThumb(op,ROM+at,null)===null){invalid=true;break;}
                 put(at+2);
             }
-            if(reached&&!invalid&&work.length<=1024)return true;
+            if(reached&&!invalid&&work.length<=1024){
+                const frame=new Set([...seen.keys(),p-2,p].map(q=>2*q+1));
+                framedReturns.set(2*p+1,{entry:2*root+1,frame});
+                return true;
+            }
         }
         return false;
     }
@@ -178,7 +184,10 @@ function classify(rom,bank,details=false){
     }
     for(const address of roots)edge(start+(address&~1)-bank.dest,!!(address&1),null,true,"root");
     for(let cursor=0;cursor<queue.length;cursor++){
-        const {p,thumb,prev,via}=queue[cursor],key=p*2+Number(thumb);
+        const {p,thumb,prev,via,originKey:from}=queue[cursor],key=p*2+Number(thumb);
+        originKey=key;
+        if(!incomingKeys.has(key))incomingKeys.set(key,new Set());
+        incomingKeys.get(key).add(from);
         if(!origins.has(key))origins.set(key,new Set());
         origins.get(key).add(prev);
         if(details){
@@ -337,6 +346,15 @@ function classify(rom,bank,details=false){
             }
         }
         if(next)edge(p+width,thumb,p,false);
+    }
+    for(const [key,{entry,frame}] of framedReturns){
+        for(const node of frame){
+            if([...incomingKeys.get(node)??[]].some(from=>from!==entry&&!frame.has(from))){
+                findings.add("entrada al interior de un marco Thumb");
+                unresolved.add((bank.dest+((key-1)/2)-start)|1);
+                break;
+            }
+        }
     }
     const classified=code.size+Array.from(literal).filter(p=>!code.has(p)).length;
     return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
