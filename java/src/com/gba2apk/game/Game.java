@@ -193,6 +193,52 @@ public final class Game {
         activeRaster=raster;
         try{runFrame(budget,raster);}finally{activeRaster=null;}
     }
+    interface CheckpointProgram {
+        CpuCheckpoint.Result run(Game game,CpuCheckpoint cpu,CpuCheckpoint.Window window);
+    }
+    private CheckpointProgram checkpointProgram;
+    private CpuCheckpoint checkpointCpu;
+    // Test harness opts in by passing the generated method, without requiring
+    // ordinary generated Program classes or Android callers to implement it.
+    void enableExperimentalCpuCheckpoints(CheckpointProgram program){
+        if(!Program.NO_CARTRIDGE||checkpointProgram!=null||program==null)
+            throw new IllegalStateException("invalid experimental CPU attachment");
+        checkpointCpu=new CpuCheckpoint(CpuCheckpoint.Cursor.dispatch(R[15],(CPSR&CPSR_T)!=0));
+        checkpointProgram=program;
+    }
+    private void requireCheckpointMode(){
+        if(waitKind!=0||irqInFlight()||(CPSR&31)==0x12||raw16(io,0x208)!=0)
+            unsupported("IRQ/BIOS no disponible en CPU experimental");
+    }
+    private void runCheckpointWindow(int[] raster){
+        requireCheckpointMode();
+        final int deadline=nextDeviceWindow(FRAME-cycle);
+        final boolean[] retired={false};
+        CpuCheckpoint.Result result=checkpointProgram.run(this,checkpointCpu,new CpuCheckpoint.Window(){
+            public boolean admit(int pc,int modelCycles){
+                if(modelCycles>deadline)return false;
+                key=pc;
+                keysTrace[traceCount++&63]=key;
+                if(blockObserver!=null)blockObserver.accept(key);
+                return true;
+            }
+            public boolean retired(CpuCheckpoint.Cursor next,int modelCycles){
+                advance(modelCycles,raster);
+                retired[0]=true;
+                requireCheckpointMode();
+                // Recompute the window at every retirement; a store may have
+                // changed the device configuration or enqueued bus activity.
+                return true;
+            }
+        });
+        if(result==CpuCheckpoint.Result.MISSING)unsupported("bloque sin checkpoints experimentales");
+        if(retired[0])blocks++; // in this mode, one retired checkpoint per dispatch
+        else if(result==CpuCheckpoint.Result.YIELDED){
+            // Admission refused to cross a device edge: move the devices to
+            // the edge first, with the unexecuted instruction still pending.
+            advance(deadline,raster);
+        }else unsupported("checkpoint experimental sin progreso");
+    }
     private void runFrame(int budget,int[] raster){
         if(waitKind==3)return; // host can poll inputs again; the GBA clock stays frozen
         int t=serial,keysControl=raw16(io,0x132);
@@ -208,6 +254,11 @@ public final class Game {
 
             // Only this owner thread updates SIO state and IF, between CPU blocks.
             pollMultiplayer();
+            if(checkpointProgram!=null){
+                runCheckpointWindow(raster);
+                if(serial!=t){if(raster!=null)render(raster);return;}
+                continue;
+            }
             if(waitKind!=0&&!irqInFlight()&&(CPSR&31)!=0x12){
                 int flags=raw16(io,0x202)&IRQ_MASK;
                 int match=waitKind==1 ? flags&raw16(io,0x200) : flags&waitMask;
@@ -1832,25 +1883,29 @@ public final class Game {
     private void advance(int n,int[] raster){
         final int initialFrame=serial;
         while(n>0){
-            int pos=cycle%LINE;
-            int edge=pos<1006?1006-pos:LINE-pos;
-            int slice=Math.min(n,edge);
-            if(psgStream)slice=Math.min(slice,512-psgSampleTicks);
-            for(int i=0;i<4;i++){
-                int ctl=io[0x102+4*i]&255;
-                if((ctl&128)==0||(i>0&&(ctl&4)!=0))continue;
-                int untilOverflow=(65536-timers[i])*timerDivider(ctl)-timerTicks[i];
-                slice=Math.min(slice,Math.max(1,untilOverflow));
-            }
+            int slice=nextDeviceWindow(n);
             if(timedRamDma!=null){
-                long start=timedRamDma.now(),untilDma=timedRamDma.nextDeadline()-start;
-                slice=(int)Math.min(slice,untilDma);
+                long start=timedRamDma.now();
                 timedRamDma.before(start+slice,timedRamBus);
                 advanceDevices(slice,raster,initialFrame);
                 timedRamDma.through(start+slice,timedRamBus);
             }else advanceDevices(slice,raster,initialFrame);
             n-=slice;
         }
+    }
+    private int nextDeviceWindow(int n){
+        int pos=cycle%LINE;
+        int edge=pos<1006?1006-pos:LINE-pos;
+        int slice=Math.min(n,edge);
+        if(psgStream)slice=Math.min(slice,512-psgSampleTicks);
+        for(int i=0;i<4;i++){
+            int ctl=io[0x102+4*i]&255;
+            if((ctl&128)==0||(i>0&&(ctl&4)!=0))continue;
+            int untilOverflow=(65536-timers[i])*timerDivider(ctl)-timerTicks[i];
+            slice=Math.min(slice,Math.max(1,untilOverflow));
+        }
+        if(timedRamDma!=null)slice=(int)Math.min(slice,timedRamDma.nextDeadline()-timedRamDma.now());
+        return slice;
     }
     private static int timerDivider(int ctl){
         int rate=ctl&3;

@@ -20,7 +20,55 @@ public final class GeneratedCpuCheckpointProbe {
         }
     }
     private static void setup(Game g){
-        g.R[0]=11;g.R[1]=RAM;g.R[2]=THUMB|1;
+        g.R[0]=11;g.R[1]=RAM;g.R[2]=THUMB|1;g.R[3]=RAM+0x20;
+    }
+    private static void frameClock(){
+        Game g=new Game(new byte[0]);setup(g);
+        g.enableExperimentalTimedRamDma();
+        g.enableExperimentalCpuCheckpoints(Program::runCheckpoint);
+        // Make 4 ARM instructions occupy 1004..1008 and request a resident
+        // DMA at the HBlank at 1006. It acquires the bus exactly at BX retire.
+        g.cycle=1004;
+        int src=0x03000200;
+        g.wh(src,0x3333);g.wh(0x04000004,0x10);
+        g.ww(0x040000c8,src);g.ww(0x040000cc,RAM);g.ww(0x040000d0,0xe0000001);
+        final int[] seen={0};
+        g.blockObserver=k->{
+            if(k!=(THUMB|1)||seen[0]++!=0)return;
+            eq(0x3333,g.rw(RAM),"DMA store precedes first Thumb instruction");
+            eq(0x402,g.ldrh(0x04000202),"HBlank and completion IF remain visible");
+            // IWRAM halfword read (1), EWRAM halfword write (3), plus activation/setup/finish.
+            eq(1014,g.cycle,"CPU resumes at completion of the shared-bus transfer");
+        };
+        g.stepLogicFrame(300000);
+        eq(1,seen[0],"exact first Thumb checkpoint dispatch");
+        eq(0x3333,g.rw(RAM),"ARM store was not replayed after DMA");
+        eq(12,g.rw(RAM+4),"ARM successor executed");
+        eq(13,g.rw(RAM+0x24),"Thumb successor executed");
+        eq(1,g.serial,"device clock completed one frame");
+
+        Game after=new Game(new byte[0]);setup(after);
+        after.cycle=Game.FRAME-2;
+        after.enableExperimentalCpuCheckpoints(Program::runCheckpoint);
+        after.stepLogicFrame(2);
+        eq(ARM+8,after.R[15],"frame ends at a precise inner block checkpoint");
+        eq(0,after.rw(RAM+4),"pending store did not cross frame edge");
+        after.ww(RAM,0x4444);
+        after.stepLogicFrame(300000);
+        eq(0x4444,after.rw(RAM),"next frame resumed without repeating prefix");
+        eq(12,after.rw(RAM+4),"next frame retired pending store");
+        eq(2,after.serial,"both frames ran");
+
+        Game irq=new Game(new byte[0]);setup(irq);
+        irq.wh(0x04000208,1);
+        irq.enableExperimentalCpuCheckpoints(Program::runCheckpoint);
+        try{
+            irq.stepLogicFrame(10);
+            throw new AssertionError("prototype accepted an IRQ-enabled CPU");
+        }catch(IllegalStateException expected){
+            if(!expected.getMessage().contains("IRQ/BIOS no disponible"))throw expected;
+        }
+        eq(0,irq.rw(RAM),"no checkpoint effects when IRQ mode is refused");
     }
     public static void main(String[] args){
         Game g=new Game(new byte[0]);setup(g);
@@ -43,7 +91,6 @@ public final class GeneratedCpuCheckpointProbe {
         eq(116,g.rw(RAM),"resumed block does not repeat prefix");
         eq(12,g.rw(RAM+4),"deferred store executes after resume");
         eq(THUMB|1,cpu.next().key(),"generated BX interworking");
-        g.R[1]+=0x20;
         clock.breakAt=5;
         eq(Result.YIELDED,Program.runCheckpoint(g,cpu,clock),"callback requests boundary after Thumb store");
         eq(THUMB+2,cpu.next().pc,"Thumb halfword checkpoint");
@@ -69,6 +116,7 @@ public final class GeneratedCpuCheckpointProbe {
         eq(0,fallbackClock.now,"miss does not charge");
         if(Program.run(miss,UNPROVEN)<=0)throw new AssertionError("legacy dispatch should remain available");
         eq(42,miss.rw(RAM+8),"explicit legacy dispatch stays independent");
-        System.out.println("PASS generated ARM/Thumb checkpoint deferral and resume, BX, PC, and isolated legacy fallback");
+        frameClock();
+        System.out.println("PASS generated ARM/Thumb checkpoint deferral and resume, BX, PC, isolated fallback, shared DMA clock, and frame-boundary resume");
     }
 }

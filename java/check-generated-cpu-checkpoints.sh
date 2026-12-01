@@ -7,7 +7,7 @@ node - "$d/test.gba" "$d/profile.json" <<'NODE'
 const fs=require("node:fs"), b=Buffer.alloc(0x138);
 b.writeUInt32LE(0xea00002e);b[0xb2]=0x96;
 [0xe5810000,0xe2800001,0xe5810004,0xe12fff12].forEach((w,i)=>b.writeUInt32LE(w,0xc0+i*4));
-[0x6008,0x3001,0x6048,0xe7fe].forEach((w,i)=>b.writeUInt16LE(w,0x100+i*2));
+[0x6018,0x3001,0x6058,0xe7fe].forEach((w,i)=>b.writeUInt16LE(w,0x100+i*2));
 // Unsupported prefix + valid store: reject the whole block on checkpoint path.
 [0xe3a0002a,0xe5810008,0xeafffffe].forEach((w,i)=>b.writeUInt32LE(w,0x110+i*4));
 fs.writeFileSync(process.argv[2],b);

@@ -148,3 +148,9 @@ sin ROM. Devuelve `MISSING` antes de ejecutar cualquier bloque fuera
 del subconjunto; no combina un prefijo pausado con un bloque normal.
 Faltan acoplar el reloj del bus y las IRQ reales al bucle principal;
 la opción no modifica el comportamiento normal de la app.
+
+Un arnés experimental conecta bloques reanudables sin ROM con el reloj de
+`Game`: el DMA residente puede bloquear el próximo retiro en HBlank y el
+cursor sobrevive un límite de cuadro sin repetir una escritura. El arnés
+rehúsa BIOS/IRQ en esta ruta y no estima los wait states reales de cada
+instrucción. Ningún APK activa por defecto esa ruta.
