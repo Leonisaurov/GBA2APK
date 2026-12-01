@@ -1,0 +1,121 @@
+package com.gba2apk.game;
+
+import java.net.InetAddress;
+import java.util.ArrayDeque;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+public final class MultiplayerSessionProbe {
+    private static void check(boolean value,String what){if(!value)throw new AssertionError(what);}
+    private static final int MODE=MultiplayerSerial.MODE|MultiplayerSerial.IRQ;
+
+    private static final class Queue implements MultiplayerSession.Mailbox {
+        final ArrayDeque<byte[]> inbox=new ArrayDeque<>();
+        Queue peer;
+        boolean open=true;
+        @Override public boolean isOpen(){return open;}
+        @Override public boolean offer(byte[] b){return open&&peer.open&&peer.inbox.offer(b);}
+        @Override public byte[] poll(){return inbox.poll();}
+    }
+    private static final class Pair {
+        final Queue pm=new Queue(),cm=new Queue();
+        final MultiplayerSerial p=new MultiplayerSerial(false),c=new MultiplayerSerial(true);
+        final MultiplayerSession ps=new MultiplayerSession(p,false,pm),cs=new MultiplayerSession(c,true,cm);
+        Pair(){pm.peer=cm;cm.peer=pm;}
+        void enable(){
+            p.writeControl(MODE);ps.pump();cs.pump();cs.pump();
+            check(cs.isLive()&&!p.ready()&&!c.ready(),"one sided HELLO prepared early");
+            c.writeControl(MODE);cs.pump();ps.pump();
+            check(p.ready()&&c.ready(),"two way ready");
+        }
+    }
+    private static void words(MultiplayerSerial s, int p,int c){
+        check(s.readReceive(0)==p&&s.readReceive(1)==c&&s.readReceive(2)==0xffff&&s.readReceive(3)==0xffff,"round words");
+    }
+    private static void memory() {
+        Pair x=new Pair();x.enable();
+        check(!x.cs.startRound(),"child cannot start");
+        for(int i=0;i<5;i++){
+            int a=0xf012+i,b=0x10ff+i;
+            x.p.writeSend(a);x.c.writeSend(b);
+            check(x.p.writeControl(MODE|MultiplayerSerial.BUSY)&&x.ps.startRound()&&x.p.busy(),"parent starts");
+            check(!x.ps.startRound(),"second start while busy");
+            x.p.writeSend(0);
+            x.cs.pump();check(x.c.busy(),"child latched");
+            x.c.writeSend(0xffff);
+            x.ps.pump();check(!x.p.busy()&&x.c.busy(),"commit queued not yet received");
+            x.cs.pump();check(!x.c.busy(),"child committed");
+            words(x.p,a,b);words(x.c,a,b);
+            check(x.p.takeInterrupt()&&x.c.takeInterrupt()&&!x.c.takeInterrupt(),"IRQ once");
+        }
+        check(x.ps.startRound(),"open round before removal");x.cs.pump();x.pm.open=false;
+        x.ps.pump();check(!x.p.busy()&&!x.ps.isLive()&&(x.p.readControl()&MultiplayerSerial.ERROR)!=0,
+            "disconnect retires as error");
+        x.cs.disconnect();check(!x.c.busy(),"explicit disconnect aborts child");
+    }
+    private static void reconnect(){
+        Pair x=new Pair();x.enable();x.p.writeSend(0x1234);x.c.writeSend(0x4321);
+        check(x.ps.startRound(),"original stream");x.cs.pump();x.ps.pump();x.cs.pump();
+        Queue y=new Queue(),z=new Queue();y.peer=z;z.peer=y;
+        MultiplayerSession p=new MultiplayerSession(x.p,false,y),c=new MultiplayerSession(x.c,true,z);
+        p.pump();c.pump();p.pump();
+        check(x.p.ready()&&x.c.ready()&&!x.ps.isLive()&&!x.cs.isLive(),"fresh stream owns both ports");
+        x.ps.disconnect();x.cs.disconnect();
+        check(x.p.ready()&&x.c.ready(),"stale owner cannot detach the new stream");
+        x.p.writeSend(0xaabb);x.c.writeSend(0xccdd);
+        check(p.startRound(),"round numbers restart on new stream");
+        c.pump();p.pump();c.pump();words(x.p,0xaabb,0xccdd);words(x.c,0xaabb,0xccdd);
+        try{new MultiplayerSession(x.p,true,y);throw new AssertionError("wrong local role accepted");}
+        catch(IllegalArgumentException expected){}
+    }
+    private static void invalid(){
+        for(int kind=0;kind<7;kind++){
+            Pair x=new Pair();x.enable();check(x.ps.startRound(),"test open round");
+            byte[] f=x.cm.inbox.removeFirst();
+            if(kind==0)f=new byte[9];
+            if(kind==1)f[0]=2;
+            if(kind==2)f[2]=1;
+            if(kind==3)f[3]=1;
+            if(kind==4)f[7]=2;
+            if(kind==5)f[1]=3;
+            if(kind==6)f[7]=0;
+            x.cm.inbox.add(f);x.cs.pump();
+            check(!x.cs.isLive()&&!x.c.busy(),"reject malformed frame "+kind);
+        }
+        Pair x=new Pair();x.enable();x.ps.startRound();x.cs.pump();x.ps.pump();
+        byte[] commit=x.cm.inbox.remove();commit[9]^=1;x.cm.inbox.offer(commit);x.cs.pump();
+        check(!x.cs.isLive()&&!x.c.busy()&&(x.c.readControl()&MultiplayerSerial.ERROR)!=0,"bad commit aborts");
+    }
+    private static void await(BooleanSupplier tested, MultiplayerSession... sessions) throws Exception {
+        final long limit=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
+        while(!tested.getAsBoolean()){
+            for(MultiplayerSession s:sessions)s.pump();
+            if(System.nanoTime()-limit>=0)throw new AssertionError("session worker timed out");
+            Thread.sleep(1);
+        }
+    }
+    private static void tcp() throws Exception {
+        InetAddress localhost=InetAddress.getByName("127.0.0.1");
+        try(TcpLink.Listener listener=TcpLink.listen(localhost,0);
+            LinkMailbox parent=new LinkMailbox(TcpLink.connect(localhost,listener.port(),2000));
+            LinkMailbox child=new LinkMailbox(listener.accept())){
+            MultiplayerSerial p=new MultiplayerSerial(false),c=new MultiplayerSerial(true);
+            MultiplayerSession ps=new MultiplayerSession(p,false,parent),cs=new MultiplayerSession(c,true,child);
+            p.writeControl(MODE);c.writeControl(MODE);
+            await(()->p.ready()&&c.ready(),ps,cs);
+            for(int i=0;i<20;i++){
+                int a=i^0xb7a1,b=0x1234+i;
+                p.writeSend(a);c.writeSend(b);check(ps.startRound(),"TCP round");
+                await(()->!p.busy()&&!c.busy()&&c.readReceive(0)==a,ps,cs);
+                words(p,a,b);words(c,a,b);
+            }
+            check(ps.startRound(),"TCP interruption");
+            child.close();await(()->!ps.isLive(),ps);
+            check(!p.busy()&&(p.readControl()&MultiplayerSerial.ERROR)!=0,"TCP loss abort");
+        }
+    }
+    public static void main(String[] args) throws Exception{
+        memory();invalid();reconnect();tcp();
+        System.out.println("PASS 5 local rounds, 8 rejected frames, 20 TCP worker rounds, reconnect ownership and abort on disconnect");
+    }
+}

@@ -13,9 +13,17 @@ final class MultiplayerSerial {
     private final boolean child;
     private final int[] received={0xffff,0xffff,0xffff,0xffff};
     private int control,rcnt,send,latchedSend;
-    private long retired,active;
+    private long retired,active,sessionEpoch;
     private boolean peerReady,error,idKnown,interrupt;
     MultiplayerSerial(boolean child){this.child=child;}
+    boolean isChild(){return child;}
+    // Round numbers are scoped to a fresh stream, not the lifetime of Game.
+    long openSession(){
+        setPeerReady(false);
+        retired=0;
+        return ++sessionEpoch;
+    }
+    boolean ownsSession(long epoch){return sessionEpoch==epoch;}
     boolean enabled(){return (control&MODE_MASK)==MODE&&(rcnt&0x8000)==0;}
     boolean busy(){return active!=0;}
     boolean ready(){return enabled()&&peerReady;}

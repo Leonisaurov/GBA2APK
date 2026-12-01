@@ -21,7 +21,7 @@ public final class Factory {
     private static final String PCM_NAME="pcm-[0-9a-f]{8}-[01]\\.wav";
     private static final String PLACEHOLDER="com.gba2apk.install.g0000000000000000";
     private static final String[] GAME={"Game.java","TouchKeys.java","MainActivity.java","TimedDma.java",
-        "LinkConnection.java","TcpLink.java","BluetoothLink.java","MultiplayerSerial.java","WiredLinkSockets.java","UsbIpLink.java"};
+        "LinkConnection.java","TcpLink.java","BluetoothLink.java","MultiplayerSerial.java","WiredLinkSockets.java","UsbIpLink.java","LinkMailbox.java","MultiplayerSession.java"};
     public interface Progress { void report(String stage); }
     public interface Preflight {
         void verify(Path classes,List<Path> dex,Path resources,byte[] rom,Progress p) throws Exception;

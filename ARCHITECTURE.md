@@ -111,13 +111,6 @@ alcanza 111 de 240 escrituras al llegar a ella, con latencias explícitas
 de la prueba. También distingue prioridades y cancelación antes de
 adquirir el bus.
 
-Este núcleo aún no se enchufa a `Game`: el ejecutor actual hace los
-efectos de todo un bloque de CPU antes de cobrar sus ciclos. Para probar
-BGX hay que conectar el bus y sus esperas a un reloj común, introducir
-puntos de cesión en los bloques y verificar tanto la muestra de PPU
-como el orden de IRQ. No se cambia la ruta de DMA inmediata ni se declara
-arreglada la discrepancia de imagen hasta superar la comparación.
-
 Para los retornos de pila, el módulo separado `thumb-stack-provenance`
 sigue la identidad exacta de LR, los desplazamientos de SP y las
 escrituras a sus ranuras. En una unión del grafo solo conserva hechos
@@ -131,9 +124,8 @@ llamadas en regiones reales.
 de audio y los bordes de vídeo en orden cronológico. Así un temporizador
 activado por DMA en HBlank no recibe ciclos de antes de su activación.
 La regresión verifica el mismo estado con un tramo de reloj único o
-dividido y la relación entre desbordamiento y HBlank. El DMA conectado
-a `Game` todavía aplica una ráfaga atómica; la integración por escrituras
-y la cesión de CPU siguen siendo requisitos separados.
+dividido y la relación entre desbordamiento y HBlank. La ruta de DMA
+predeterminada de `Game` todavía aplica una ráfaga atómica.
 
 El arnés ya puede activar de forma experimental DMA RAM→RAM programado
 para HBlank o VBlank. Sus lecturas y escrituras avanzan con el reloj de
@@ -141,4 +133,7 @@ dispositivos, y el siguiente bloque traducido espera si el bus está
 ocupado. Hay pruebas de cruce de línea, de recarga, de cancelación y
 de IRQ después de la última escritura. En producción sigue apagado:
 aún no interrumpe un bloque en curso, no arbitra otros modos de DMA ni
-soluciona el caso BGX de escritura directa a registros de vídeo.
+soluciona el caso BGX de escritura directa a registros de vídeo. Para
+ese caso siguen pendientes las esperas de bus en bloques de CPU, la
+muestra al inicio de línea y la comprobación con el oráculo de imagen.
+La ruta de DMA inmediata no se modifica.

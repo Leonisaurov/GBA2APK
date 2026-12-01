@@ -47,6 +47,10 @@ app ni prueban que el guardado instantáneo de Android esté disponible.
   establecido por cable ([alcance y límites](java/USB-LINK.md)). La JVM
   verificó ida y vuelta y el adaptador compila con Android SDK. No crea
   la red ni ofrece un enlace USB-C directo universal.
+- [x] Probar una sesión de dos jugadores con rondas numeradas, mensajes
+  acotados, cancelación al perder el enlace y reconexión en otro flujo.
+  Pasó el intercambio entre dos estados GBA por TCP local sin bloquear el
+  hilo de juego.
 - [ ] Conectar el núcleo al bus SIO, con reloj del juego y sesiones que no
   bloqueen la CPU. Probar cada transporte entre dos teléfonos Android
   con una ROM pública y después un intercambio iniciado por un juego.

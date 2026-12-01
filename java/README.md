@@ -424,6 +424,10 @@ ni el reloj serie de GBA.
   el llamador solicita `BLUETOOTH_CONNECT` antes de iniciar la sesión; no
   hay escaneo, publicidad ni permiso de ubicación.
   [Documentación de Android](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions).
+- `UsbIpLink`: alternativa TCP cuando Android ya tiene una red IP por USB.
+  Usa una dirección local de esa red, nunca cambia a Wi-Fi en silencio.
+  El [alcance USB](USB-LINK.md) distingue esta opción de accesorios AOA y
+  de un cable de carga.
 - Ejecutar lectura, conexión y escucha en un hilo de I/O, no en el hilo de UI
   ni en el reloj del juego; el dueño del socket debe cerrarlo para cancelar.
   Pasar el transporte conectado a la capa de sesión es un trabajo aparte.
@@ -432,3 +436,23 @@ ni el reloj serie de GBA.
 inválidas, 600 mensajes en ida y vuelta por TCP loopback, EOF y cancelación
 de escucha; con `ANDROID_JAR` también compila el adaptador RFCOMM.
 No verifica Wi-Fi físico, Bluetooth físico ni una partida.
+
+### Sesión del puerto multijugador
+
+La sesión `MultiplayerSession` está separada de la UI y se ejecuta
+en el hilo dueño de `MultiplayerSerial`. Para un transporte conectado,
+`LinkMailbox` lee y escribe en dos trabajadores dedicados. Sus colas
+acotadas ofrecen y entregan mensajes sin esperar a los sockets. Se cierra
+el buzón explícitamente fuera del hilo de juego al salir o detectar un fallo.
+
+Los mensajes de sesión ocupan exactamente 10 bytes: versión, tipo, rol,
+un byte reservado cero, ronda de 32 bits y dato de 16 bits en big endian.
+Cada extremo anuncia primero su disponibilidad (`HELLO`); el padre
+solicita una ronda, el hijo captura su palabra y contesta, y el padre
+emite `COMMIT`. Solo se admite una ronda activa y números consecutivos.
+Una desconexión aborta la ronda pendiente en cada extremo; no hay rollback
+si un extremo ya la completó, ni reanudación de una sesión rota.
+
+`bash java/check-link-session.sh` verifica rondas y rechazos en memoria
+y sobre TCP local con trabajadores de I/O. No cablea la sesión a
+`Game`, no modela el tiempo por bit y no verifica juego entre teléfonos.
