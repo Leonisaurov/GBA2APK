@@ -93,6 +93,15 @@ final class WorldLayoutProbe {
         int animOwner=x[26+x[23]];
         eq(NativeWorldLayout.tilesetAnimation0(g,animOwner),x[27+x[23]]);
         eq(NativeWorldLayout.tilesetAnimation0(g,animOwner==x[14]?x[15]:x[14]),0);
+        int section=x[28+x[23]],sections=x[29+x[23]];
+        for(int i=0;i<sections;i++){
+            eq(NativeWorldLayout.sectionField0(g,section+16*i,section,0),12+i);
+            eq(NativeWorldLayout.sectionField0(g,section+16*i,section,1),i&1);
+            eq(NativeWorldLayout.sectionField0(g,section+16*i,section,2),0x8a0+i);
+            eq(NativeWorldLayout.sectionField0(g,section+16*i,section,4),x[30+x[23]]);
+        }
+        rejects(()->NativeWorldLayout.sectionField0(g,section+16*sections,section,0));
+
 
         int cells=NativeWorldLayout.metatileBase0(g,x[15]);
         for(int i=0;i<16;i++)eq(NativeWorldLayout.metatileCell0(g,cells+i*2),0xc800|i);

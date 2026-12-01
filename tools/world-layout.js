@@ -596,13 +596,75 @@ function prepare(rom){
                 current&1||limit!==current+2||cb&3||cb<=limit||cb-current>16)continue;
             animationReaders.push({a,secondary:h(a+22)===0x6940});
         }
+        // Map section entries combine two selector bytes, a halfword,
+        // a compressed graphics/map pair and an adjacent fixed color bank.
+        // Two independent readers must agree on the table and its count.
+        const sectionBanks=new Map(),sectionReaders=new Map(),sectionLookups=new Map(),sectionShapes=new Map();
+        if(layouts.size)for(const p of find(rom,0xffff,0x7810,HEADER+10,rom.length-32)){
+            const a=p-10;
+            if(!eq(a,[0xb500,0x0600,0x0e03,0x2100])||(h(a+8)&0xff00)!==0x4a00||
+                !eq(a+10,[0x7810,0x4298,0xd105,0x0608,0x0e00,0xe007])||
+                !eq(a+28,[0x3210,0x3101])||(h(a+32)&0xff00)!==0x2900||!eq(a+34,[0xd9f2])||
+                (h(a+36)&0xff00)!==0x2000||!eq(a+38,[0xbc02,0x4708]))continue;
+            const n=(h(a+32)&255)+1,base=lit(a+8);
+            if(n<2||n>64||(h(a+36)&255)!==n||!ptr(base,16*n)||sectionShapes.size>=16)continue;
+            sectionShapes.set(a,{base,n});
+        }
+        if(sectionShapes.size)for(const p of find(rom,0xf800,0xf000,HEADER+12,rom.length-55)){
+            const a=p-12,lookup=jump(p),model=sectionShapes.get(lookup);
+            if(!model||!eq(a,[0xb530,0x0600,0x0e00,0x0609,0x0e0c,0x1c25])||
+                !eq(a+16,[0x0600,0x0e00,0x1c01,0x2900|model.n,0xd010,0x2c02,0xd101,0x2001,0xe00d,0x2200])||
+                (h(a+36)&0xff00)!==0x4800||lit(a+36)!==model.base||
+                !eq(a+38,[0x0109,0x1809,0x7848,0x42a8,0xd100,0x2201,0x1c10,0xe003])||
+                !eq(a+60,[0x2000,0xbc30,0xbc02,0x4708]))continue;
+            const {base,n}=model,at=base-ROM,rows=[],ids=new Set(),decoded=new Map();
+            const shapeOf=src=>{
+                if(!decoded.has(src))decoded.set(src,require("./bios-visual-lowering").decodeLz77(rom,src));
+                return decoded.get(src);
+            };
+            let mapSize=-1;
+            for(let j=0;j<n;j++){
+                const q=at+16*j,id=rom.readUInt8(q),variant=rom.readUInt8(q+1),label=h(q+2),
+                    gfx=w(q+4),map=w(q+8),pal=w(q+12);
+                if(ids.has(id)||variant>1||!ptr(gfx,4)||!ptr(map,4)||!ptr(pal,64,1)||pal+64!==gfx)break;
+                const image=shapeOf(gfx),grid=shapeOf(map);
+                if(!image||!grid||image.size<64||image.size>0x10000||image.size&31||
+                    grid.size<16||grid.size>0x1000||grid.size&1||
+                    mapSize>=0&&mapSize!==grid.size||image.end>map-ROM||
+                    Array.from({length:32},(_,i)=>h(pal-ROM+2*i)).some(c=>c>=0x8000))break;
+                mapSize=grid.size;ids.add(id);rows.push([id|(variant<<8)|(label<<16),gfx,map,pal]);
+            }
+            if(rows.length!==n)continue;
+            sectionBanks.set(base,rows);sectionReaders.set(a,base);sectionLookups.set(lookup,base);
+        }
+        const sectionMembers=[];
+        if(sectionLookups.size)for(const p of find(rom,0xf800,0xf000,HEADER+6,rom.length-30)){
+            const a=p-6,base=sectionLookups.get(jump(p)),n=sectionBanks.get(base)?.length;
+            if(!n||!eq(a,[0xb500,0x0600,0x0e00])||
+                !eq(a+10,[0x0600,0x0e01,0x2900|n,0xd101,0x2000,0xe019])||
+                (h(a+22)&0xff00)!==0x4800||lit(a+22)!==base||
+                !eq(a+24,[0x0109,0x1809,0x884a,0x7848,0x2800,0xd109]))continue;
+            sectionMembers.push({a,base});
+        }
+        const sectionRenderers=[];
+        if(sectionLookups.size)for(const p of find(rom,0xf800,0xf000,HEADER+8,rom.length-136)){
+            const a=p-8,base=sectionLookups.get(jump(p)),n=sectionBanks.get(base)?.length;
+            if(!n||!eq(a,[0xb530,0xb081,0x0600,0x0e00])||
+                !eq(a+12,[0x0600,0x0e05,0x2d00|n,0xd039])||
+                (h(a+24)&0xff00)!==0x4c00||lit(a+24)!==base||
+                !eq(a+26,[0x012d,0x1c20,0x300c,0x1828,0x6800,0x21d0,0x2260])||
+                !ok(jump(a+40),2)||!eq(a+44,[0x3404,0x192c,0x6821,0x2400,0x9400,0x2000,0x2200,0x2300])||
+                !ok(jump(a+60),2)||(h(a+112)&0xff00)!==0x4800||lit(a+112)!==base||
+                !eq(a+114,[0x3008,0x1828,0x6801,0x2000,0x2200,0x2300])||!ok(jump(a+126),2))continue;
+            sectionRenderers.push({a,base});
+        }
         const ranges=[...grids.values()].sort((a,b)=>a.start-b.start);
         if(ranges.some((r,i)=>i&&r.start<ranges[i-1].start+2*ranges[i-1].w*ranges[i-1].h))
             grids.clear();
         const borders=new Map();
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -629,6 +691,19 @@ function prepare(rom){
         for(const {a,start} of rangeReaders)
             for(const [off,rd] of [[44,1],[62,0],[118,0]])
                 sites.set(ROM+a+off,`R[${rd}]=NativeWorldLayout.mapRange${n}(g,R[0],${hexLiteral(start)});`);
+        for(const [a,base] of sectionLookups)
+            sites.set(ROM+a+10,`R[0]=NativeWorldLayout.sectionField${n}(g,R[2],${hexLiteral(base)},0);`);
+        for(const [a,base] of sectionReaders)
+            sites.set(ROM+a+42,`R[0]=NativeWorldLayout.sectionField${n}(g,R[1],${hexLiteral(base)},1);`);
+        for(const {a,base} of sectionMembers){
+            sites.set(ROM+a+28,`R[2]=NativeWorldLayout.sectionField${n}(g,R[1],${hexLiteral(base)},2);`);
+            sites.set(ROM+a+30,`R[0]=NativeWorldLayout.sectionField${n}(g,R[1],${hexLiteral(base)},1);`);
+        }
+        for(const {a,base} of sectionRenderers){
+            sites.set(ROM+a+34,`R[0]=NativeWorldLayout.sectionField${n}(g,R[0]-12,${hexLiteral(base)},12);`);
+            sites.set(ROM+a+48,`R[1]=NativeWorldLayout.sectionField${n}(g,R[4]-4,${hexLiteral(base)},4);`);
+            sites.set(ROM+a+118,`R[1]=NativeWorldLayout.sectionField${n}(g,R[0]-8,${hexLiteral(base)},8);`);
+        }
         for(const [start,{reader:a}] of positions)for(const [off,dst,field] of [[26,1,0],[30,2,1],[38,4,2],[44,4,4]])
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.position${n}(g,R[5],${field},${hexLiteral(start)});`);
         if(grids.size)for(const [a,frame] of canvasReaders){
@@ -755,6 +830,16 @@ function emit(dir,plans){
             out.push(`static int mapRange${i}(Game g,int p,int b){int d=p-b;if(d>=0)switch(b){`);
             for(const [base,rows] of p.mapRanges)out.push(`case ${hex(base)}:if(d<${3*rows.length})return (MR${i}_${base}[d/3]>>>(8*(d%3)))&255;break;`);
             out.push("}return g.rb(p);}");
+        }
+        if(p.sectionBanks?.size){
+            for(const [base,rows] of p.sectionBanks)
+                out.push(`private static final int[] BS${i}_${base}={${rows.flat().map(hex).join(",")}};`);
+            out.push(`static int sectionField${i}(Game g,int p,int b,int f){int d=p-b;if(d>=0&&(d&15)==0)switch(b){`);
+            for(const [base,rows] of p.sectionBanks)out.push(
+                `case ${hex(base)}:if(d<${16*rows.length}){int[] a=BS${i}_${base};int j=d>>>2;`,
+                "if(f==0)return a[j]&255;if(f==1)return (a[j]>>>8)&255;if(f==2)return a[j]>>>16;",
+                "if(f==4||f==8||f==12)return a[j+(f>>>2)];}break;");
+            out.push("}return f<2?g.rb(p+f):f==2?g.ldrh(p+f):g.rw(p+f);}");
         }
         if(p.positions.size){
             for(const [base,{rows}] of p.positions){
