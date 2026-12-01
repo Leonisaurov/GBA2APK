@@ -1525,6 +1525,8 @@ if (javaDir) {
     }
     const lines=[`g.requireStartupCode(${address},${ins.width});`,
         `/* 0x${address.toString(16)}: instrucción trasladada */`];
+    const guard=bank.guardedCalls?.find(c=>c.offset===ins.offset);
+    if(guard)lines.push(`if(R[${guard.reg}]!=${guard.target}u)g.unsupported("destino de llamada RAM no comprobado");`);
     if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);
     lines.push(emitted.replace(/goto gba_dispatch;/g,"return;"));
     if(!flow.term)lines.push(`R[15]=${address+ins.width}u;`);

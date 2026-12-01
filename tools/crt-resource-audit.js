@@ -488,7 +488,7 @@ function proveExecutableBank(rom,bank){
     }
     if(bank.wordLoop&&(code.unclassifiedBytes!==0||literals[literals.length-1]!==bank.bytes-4||
         spans.some(x=>x&3)))return null; // The final r0 must remain the actual last loaded word.
-    return {...bank,spans,literals,values,instructions:code.instructions,externalTargets:code.externalTargets};
+    return {...bank,spans,literals,values,instructions:code.instructions,externalTargets:code.externalTargets,guardedCalls:code.guardedCalls};
 }
 function executableBankKey(bank){return `${bank.source}:${bank.dest}:${bank.bytes}`;}
 function proveArmStartupBanks(rom,initializers){

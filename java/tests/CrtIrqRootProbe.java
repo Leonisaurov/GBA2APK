@@ -13,6 +13,14 @@ public final class CrtIrqRootProbe {
             throw new AssertionError("IRQ did not execute the translated RAM handler");
         g.stepFrame(700000);
         if(g.rw(0x02000030)!=1)throw new AssertionError("unrequested IRQ");
+        int pointer=Integer.parseInt(args[1]);
+        if(pointer!=0){
+            g.keys(0);
+            g.ww(pointer,0x08000180);
+            g.keys(1);
+            try{g.stepFrame(700000);throw new AssertionError("changed call pointer was dispatched");}
+            catch(IllegalStateException e){if(!e.getMessage().contains("destino de llamada RAM no comprobado"))throw e;}
+        }
         System.out.println("PASS translated RAM IRQ registered by a Thumb installer is called and acknowledges IF");
     }
 }

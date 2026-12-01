@@ -32,7 +32,7 @@ function classify(rom,bank,details=false){
     const start=bank.source-ROM,end=start+bank.bytes,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const roots=bank.entryPoints||[bank.dest|Number(thumbEntry)],queue=[],seen=new Map(),code=new Set(),literal=new Set(),
         entries=new Set(),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
-        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set();
+        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set(),guardedCalls=[];
     function edge(p,thumb,prev=null,entry=true,via="edge"){
         if(p<start||p+(thumb?2:4)>end||(p&(thumb?1:3))){
             findings.add("destino fuera del banco");return;
@@ -155,6 +155,23 @@ function classify(rom,bank,details=false){
                         for(const [address,prior] of [[p-8,p-12],[p-4,p-8],[p,p-4]])links.set(address*2,prior);
                         pool(at);externalTargets.add(target);edge(p+4,false,null,true,"call-return");
                     }
+                }else if(cond===14&&bank.entryPoints&&rm<13&&adr===0xe28fe000&&p-12>=start&&p+8<=end&&
+                    w(p-8)===0xe52de004&&w(p+4)===0xe49de004&&
+                    ((w(p-12)&0xff7ff000)>>>0)===((0xe51f0000|(rm<<12))>>>0)&&
+                    origins.get((p-8)*2)?.size===1&&origins.get((p-8)*2).has(p-12)&&
+                    origins.get((p-4)*2)?.size===1&&origins.get((p-4)*2).has(p-8)){
+                    // Save LR with STR, form the link with ADD rather than
+                    // MOV, then reload LR after the called routine returns.
+                    const load=w(p-12),at=p-4+((load&0x800000)?1:-1)*(load&4095);
+                    const target=at>=start&&at+4<=end&&!(at&3)?w(at):0,addr=(target&~1)>>>0;
+                    if(addr<ROM+0xc0||addr-ROM+((target&1)?2:4)>rom.length||!(target&1)&&(addr&3)||
+                        addr>=bank.source&&addr<bank.source+bank.bytes){
+                        findings.add("llamada ARM externa inválida");unresolved.add(bank.dest+p-start);
+                    }else{
+                        for(const [address,prior] of [[p-8,p-12],[p-4,p-8],[p,p-4]])links.set(address*2,prior);
+                        pool(at);externalTargets.add(target);guardedCalls.push({offset:p-start,reg:rm,target});
+                        edge(p+4,false,null,true,"call-return");
+                    }
                 }else if(rm!==14){
                     findings.add("BX indirecto sin destino probado");unresolved.add(bank.dest+p-start);
                 }
@@ -179,7 +196,7 @@ function classify(rom,bank,details=false){
     const classified=code.size+Array.from(literal).filter(p=>!code.has(p)).length;
     return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
         entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),
-        ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns),externalTargets:Array.from(externalTargets),
+        ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns),externalTargets:Array.from(externalTargets),guardedCalls,
             callOnlyArm:instructions.filter(i=>!i.thumb&&incoming.get((start+i.offset)*2).size===1&&
                 incoming.get((start+i.offset)*2).has("call")).map(i=>i.offset)}:{}),
         scope:"solo diagnóstico; no instala código ni datos"};
