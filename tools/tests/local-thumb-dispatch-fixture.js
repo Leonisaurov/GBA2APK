@@ -264,3 +264,21 @@ for(const [start,n,rd,base] of [[0x240,84,0,1],[0x2a2,256,4,6]]){
     }
 }
 console.log("PASS full immediate-bounded 84- and 256-way Thumb switches");
+for(const [f,base,sel,zero,keep,rd,link,n] of [[0x254,0,1,1,2,0,1,6],[0x2be,3,5,0,6,4,7,9]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const cmp=f+8,pc=cmp+6,p=pc+6,ram=(p+7)&~3,pool=ram+4,t=pool+4,end=t+4*n,fail=end+4*n;
+    const l=(p,r,q)=>h(p,0x4800|r<<8|((q-((p+4)&~3))/4));
+    l(f,base,ram);w(ram,0x02001201+n);
+    h(f+2,0x2000|zero<<8);h(f+4,0x5600|zero<<6|base<<3|sel);
+    h(f+6,0x1c00|base<<3|keep);h(cmp,0x2800|sel<<8|n-1);h(cmp+2,0xd900);h(cmp+4,0xe000|((fail-cmp-8)/2));
+    h(pc,0x0080|sel<<3|rd);l(pc+2,link,pool);w(pool,ROM+t);
+    h(pc+4,0x1800|link<<6|rd<<3|rd);h(p,0x6800|rd<<3|rd);h(p+2,0x4687|rd<<3);
+    const targets=Array.from({length:n},(_,i)=>ROM+end+4*i);
+    targets.forEach((x,i)=>{w(t+4*i,x);h(x-ROM,0x2760+i);h(x-ROM+2,0xe7fe);});
+    assert.deepEqual(inspect(b,p),{rd,table:ROM+t,targets,fallback:ROM+fail});
+    for(const mutate of [x=>x.writeUInt16LE((b.readUInt16LE(f+2)|1),f+2),x=>x.writeUInt32LE(0x04000000,ram),
+        x=>x.writeUInt16LE(0x1c00|base<<3|sel,f+6),x=>x.writeUInt16LE(0x5a00|zero<<6|base<<3|sel,f+4)]){
+        const bad=Buffer.from(b);mutate(bad);assert.equal(inspect(bad,p),null);
+    }
+}
+console.log("PASS checked signed workspace-byte switches and distinct retained base registers");

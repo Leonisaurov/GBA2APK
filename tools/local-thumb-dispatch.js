@@ -115,6 +115,20 @@ exports.inspect=function(rom,p){
     // the table pointer. Permit exactly its controlled word, not arbitrary
     // bytes in the local constant pool.
     let prefixLiteral=-1,rowLiteral=-1;
+    // Signed workspace bytes frequently carry an explicit zero index:
+    // LDR base; MOV offset,#0; LDRSB selector,[base,offset]; keep base.
+    if(cmpAt>=0xc8){
+        const a=cmpAt-8,l=h(a),b=(l>>>8)&7,z=h(a+2),r=(z>>>8)&7,
+            keep=h(a+6),poolAt=((a+4)&~3)+4*(l&255);
+        if((l&0xf800)===0x4800&&(z&0xf8ff)===0x2000&&r!==b&&
+            h(a+4)===(0x5600|r<<6|b<<3|selector)&&
+            (keep&0xfff8)===(0x1c00|b<<3)&&(keep&7)!==selector&&
+            poolAt>=next&&poolAt+4<=pool){
+            const addr=w(poolAt);
+            if(addr>=0x02000000&&addr<0x02040000||addr>=0x03000000&&addr<0x03008000)
+                prefixLiteral=poolAt;
+        }
+    }
     for(const save of [0,2]){
         const a=cmpAt-save-4;
         if(cmpAt<0||a<0xc0)continue;
