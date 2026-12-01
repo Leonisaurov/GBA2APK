@@ -41,9 +41,11 @@ const crossWrap=[fixtures[0],fixtures[1]].map(f=>Object.assign({},f,{veneer:true
 const aliases=[fixtures[0],ramFixtures[3],bitFixtures[0],fastFixtures[1]]
     .map((f,i)=>({...f,alias:true,veneer:i>=2}));
 const innerRam=[ramFixtures[0],ramFixtures[3],fastFixtures[1]].map(f=>({...f,iwram:true}));
+const leafWrap=[fixtures[1],ramFixtures[3],huffFixtures[1],deltaFixtures[1],bitFixtures[1],fastFixtures[1]]
+    .map((f,i)=>({...f,veneer:true,leaf:0x360-2*i}));
 for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),huffFixtures,wrap(huffFixtures),
         deltaFixtures,wrap(deltaFixtures),bitFixtures,wrap(bitFixtures),fastFixtures,wrap(fastFixtures),
-        stackWrap,crossWrap,aliases,innerRam).entries()){
+        stackWrap,crossWrap,aliases,innerRam,leafWrap).entries()){
     const b=Buffer.alloc(0x41000),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p),
           thumb=f.thumb,gbaSrc=0x1400+i*0x40,relative=i*0x22,
           dest=f.iwram?(f.fast?0x03007ec0:0x03007ef8):f.fast?(f.wram?0x02010000:VIDEO)+2*relative:
@@ -79,11 +81,16 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     op(0xe3a03033,0x2333);
     const contractLiteral=contract?lit(2,contract):0;
     const renamed=f.alias?5:0;
-    const sourceLiteral=lit(renamed,ROM+gbaSrc),destLiteral=lit(f.alias?7:1,dest+(f.alias?4:0));
+    const sourceLiteral=lit(renamed,ROM+gbaSrc-(f.leaf?4:0)),destLiteral=lit(f.alias?7:1,dest+(f.alias?4:0));
     let moveSource=-1;
     if(f.alias){
         moveSource=pc;op(0xe1a00005,0x4628);
         op(0xe2471004,0x1f39);
+    }
+    if(f.leaf){
+        const delta=f.leaf-pc-4;
+        h(pc,0xf000|((delta>>12)&0x7ff));h(pc+2,0xf800|((delta>>1)&0x7ff));pc+=4;
+        h(f.leaf,0x3004);h(f.leaf+2,0x4770);
     }
     const swi=pc,stub=0x380,stubThumb=f.cross?!thumb:thumb,
         stubSwi=f.cross?0x3a0:stub+(f.stack?(thumb?2:4):0),
@@ -157,6 +164,26 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
             assert.equal(prove(invalid),null);
         }
     }
+    if(f.leaf){
+        assert.equal(p.source,ROM+gbaSrc);assert.equal(p.dest,dest);
+        for(const [offset,op] of [[0,0x6004],[0,0x6800],[0,0xd001],[0,0xe000],[2,0x4700]]){
+            const modified=Buffer.from(b);modified.writeUInt16LE(op,f.leaf+offset);
+            assert.equal(prove(modified),null,"no resource proof after an impure or nonreturning helper");
+        }
+        // Fill and BitUnPack accept an arbitrary source word on content
+        // alone, but must not repurpose the helper's live pointer cell.
+        if(f.fast||f.pack){
+            const alias=Buffer.from(b),literal=((f.leaf+4)&~3)+4;
+            alias.writeUInt16LE(0x4801,f.leaf);
+            alias.writeUInt32LE(ROM+literal,literal);
+            assert.equal(prove(alias),null);
+        }
+        if(f.fast){
+            const code=Buffer.from(b);
+            code.writeUInt32LE(ROM+(f.leaf&~3)-4,sourceLiteral);
+            assert.equal(prove(code),null,"an executable helper instruction is not a fill asset");
+        }
+    }
     if(f.veneer){
         const rows=veneers(b).get(2*stubSwi+Number(stubThumb)).rows;
         assert.deepEqual(rows.map(r=>r.link),[ROM+swi+4+Number(thumb),ROM+secondCall+4+Number(thumb)]);
@@ -192,7 +219,7 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
         const padding=Buffer.from(b);padding.writeUInt32LE(0x02040000-f.size+(f.alias?4:0),destLiteral);
         assert.equal(prove(padding),null);
     }
-    const short=Buffer.from(b);short.writeUInt32LE(ROM+b.length-(f.fast||f.pack?0:4),sourceLiteral);
+    const short=Buffer.from(b);short.writeUInt32LE(ROM+b.length-(f.fast||f.pack?0:4)-(f.leaf?4:0),sourceLiteral);
     short.writeUInt32LE((f.size<<8)|(f.rle?0x30:0x10),b.length-4);
     assert.equal(prove(short),null);
     if(!f.rle&&!f.wram&&!f.delta&&!f.fast){
@@ -221,7 +248,7 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
         }
     }
     if(f.pack){
-        const overlap=Buffer.from(b);overlap.writeUInt32LE(ROM+info,sourceLiteral);assert.equal(prove(overlap),null);
+        const overlap=Buffer.from(b);overlap.writeUInt32LE(ROM+info-(f.leaf?4:0),sourceLiteral);assert.equal(prove(overlap),null);
         const tooNarrow=Buffer.from(b);tooNarrow[info+3]=3;assert.equal(prove(tooNarrow),null);
         if(f.pack[1]!==32){
             const excess=Buffer.from(b);excess.writeUInt32LE(0x80000100,info+4);assert.equal(prove(excess),null);
@@ -232,7 +259,7 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     }
     if(f.fast){
         const tail=Buffer.from(b);tail.writeUInt32LE(contract+1,contractLiteral);assert.equal(prove(tail),null);
-        const misaligned=Buffer.from(b);misaligned.writeUInt32LE(ROM+gbaSrc+2,sourceLiteral);
+        const misaligned=Buffer.from(b);misaligned.writeUInt32LE(ROM+gbaSrc+2-(f.leaf?4:0),sourceLiteral);
         assert.equal(prove(misaligned),null);
     }
     fs.writeFileSync(dir+"/bios-"+i+".gba",b);
