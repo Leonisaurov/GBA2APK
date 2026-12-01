@@ -1327,6 +1327,20 @@ if (javaDir) {
     for (const sub of linked)top.push(sub);
   }
   for (const s of forced) { const sub=targetOf(s);if(sub)top.push(sub); }
+  // Hardware-proven interrupt handlers can preempt any ordinary path.
+  // Reserve their first direct edges fairly before a larger main or
+  // callback graph spends the translation budget on deep call chains.
+  const irqRoots=[...new Set(irqBoot?.records.flatMap(r=>r.callbackTargets)??[])];
+  if(irqRoots.length){
+    const irqPending=irqRoots.map(addr=>({addr:addr&~1,thumb:true}));
+    const irqCap=Math.min(maxBlocks,blocks.length+Math.min(320,Math.max(8,Math.floor(maxBlocks/16))));
+    let i=0;
+    for(;i<irqPending.length&&blocks.length<irqCap;i++){
+      const s=irqPending[i];
+      buildBlockTop(s.addr,s.thumb,irqPending);
+    }
+    top.push(...irqPending.slice(i));
+  }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
   const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
@@ -1699,7 +1713,12 @@ if (javaDir) {
         commands:scriptRecords?.plans.reduce((n,p)=>n+[...p.streams.values()].reduce((k,v)=>k+v.length,0),0)??0},
       worldLayout:{groupTables:worldLayout?.plans.length??0,
         headers:worldLayout?.plans.reduce((n,p)=>n+p.records.length,0)??0,
-        sizedLayouts:worldLayout?.plans.reduce((n,p)=>n+p.layouts.size,0)??0}
+        sizedLayouts:worldLayout?.plans.reduce((n,p)=>n+p.layouts.size,0)??0,
+        borderCells:worldLayout?.plans.reduce((n,p)=>n+p.borders.size,0)??0,
+        componentTiles:worldLayout?.plans.reduce((n,p)=>n+[...p.metatileCells.values()].reduce((k,rows)=>k+rows.length,0),0)??0,
+        mapPredicates:worldLayout?.plans.reduce((n,p)=>n+[...p.predicates.values()].filter(r=>r.lhs!==0).length,0)??0,
+        sectionDescriptors:worldLayout?.plans.reduce((n,p)=>n+[...p.sectionBanks.values()].reduce((k,rows)=>k+rows.length,0),0)??0,
+        compressedTileInputs:worldLayout?.tileSources.length??0,paletteInputs:worldLayout?.paletteSources.length??0}
     };
     fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});
   }
