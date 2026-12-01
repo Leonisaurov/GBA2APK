@@ -1030,6 +1030,19 @@ function buildBlockTop(addr, thumb, queue) {
             if(target!==null)seedTarget((target&~3)>>>0);
           }
         }
+        // An empty ARM register list transfers PC but computes addressing
+        // and writeback as though there were sixteen entries.
+        if(javaDir&&n>=3&&((instr&0xfe50ffff)>>>0)===0xe8100000){
+          const loadBase=(instr>>>16)&15,mov=romU32(off-4),store=romU32(off-8),base=mov&15,reg=(store>>>12)&15;
+          const up=(instr&0x00800000)!==0,pre=(instr&0x01000000)!==0;
+          const delta=up?(pre?4:0):(pre?-64:-60);
+          if(loadBase<15&&base<15&&base!==reg&&reg<15&&mov===(0xe1a00000|(loadBase<<12)|base)>>>0&&
+              ((store&0xff700000)>>>0)===0xe5000000&&((store>>>16)&15)===base&&
+              ((store&0x00800000)?1:-1)*(store&4095)===delta){
+            const target=armAdrTarget(romU32(off-12),a-12,reg);
+            if(target!==null)seedTarget((target&~3)>>>0);
+          }
+        }
         // STM/LDM use architectural register order, not the name of the
         // source register. Match the stored and loaded word across writeback.
         if(n>=2&&((instr&0xfe508000)>>>0)===0xe8108000){
