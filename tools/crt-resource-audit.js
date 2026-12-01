@@ -342,8 +342,8 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         if(result.length>64)return [];
     }
     // Word-copy CRT helpers used by toolchains that do not invoke BIOS.
-    // The root is exported through a literal load and an exact Thumb BL/BX
-    // veneer, not inferred from arbitrary words resembling RAM addresses.
+    // Roots come from an exact Thumb BL/BX veneer or a bounded IRQ
+    // vector installer, not arbitrary words resembling RAM addresses.
     const start=0xc0,stop=Math.min(rom.length,0x1000),copies=[],launchers=[];
     const linked=(p)=>{
         const hi=h(p),lo=h(p+2);
@@ -367,17 +367,42 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
             if(address!==null&&address>=0x02000000&&address<0x03008000)launchers.push({at:p,address,veneer});
         }
     }
+    const registrations=copies.length?thumbIrqRegistrations(rom):[];
     for(const p of copies){
         const entryPoints=[...new Set(launchers.filter(q=>q.at>p.at&&
             (q.address&~1)>=p.dest&&(q.address&~1)<p.dest+p.bytes&&(q.address&3)!==2&&
             !overlaps(p.source-ROM,p.bytes,q.at,6)&&!overlaps(p.source-ROM,p.bytes,q.veneer,2))
-            .map(q=>q.address))];
+            .map(q=>q.address).concat(registrations.filter(r=>r.handler>=p.dest&&r.handler+4<=p.dest+p.bytes&&
+                usableIrqRegistration(r,p.source-ROM,p.bytes)).map(r=>r.handler)))];
         if(entryPoints.length&&entryPoints.length<=32)result.push({...p,entryPoints,wordLoop:true});
         if(result.length>64)return [];
     }
     return result;
 }
 
+function thumbIrqRegistrations(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),out=[];
+    let irqScanned=0;
+    for(const q of candidateOffsets(rom,0xffff,0x4770,0xc6,rom.length-1)){
+        if(++irqScanned>65536)return [];
+        const p=q-6;
+        if(!fit(p,8))continue;
+        const a=h(p),b=h(p+2),store=h(p+4);
+        if((a&0xf800)!==0x4800||(b&0xf800)!==0x4800||(store&0xffc0)!==0x6000)continue;
+        const r0=(a>>>8)&7,r1=(b>>>8)&7,base=(store>>>3)&7,value=store&7;
+        if(r0===r1||!(r0===base&&r1===value||r1===base&&r0===value))continue;
+        const la=((p+4)&~3)+4*(a&255),lb=((p+6)&~3)+4*(b&255);
+        if([la,lb].some(at=>!fit(at,4)||overlaps(p,8,at,4)))continue;
+        if(w(base===r0?la:lb)!==0x03007ffc)continue;
+        const handler=w(value===r0?la:lb);
+        if((handler&3)===0)out.push({handler,site:p,literalSlots:[la,lb]});
+        if(out.length>128)return [];
+    }
+    return out;
+}
+function usableIrqRegistration(r,source,bytes){
+    return !overlaps(source,bytes,r.site,8)&&!r.literalSlots.some(at=>overlaps(source,bytes,at,4));
+}
 function exportedRamEntries(rom,source,dest,bytes){
     const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),o=source-ROM,roots=new Set();
     const within=v=>{
@@ -441,20 +466,8 @@ function exportedRamEntries(rom,source,dest,bytes){
         if(within(value))roots.add(value);
         if(roots.size>128)return [];
     }
-    let irqScanned=0;
-    for(const q of candidateOffsets(rom,0xffff,0x4770,0xc6,rom.length-1)){
-        if(++irqScanned>65536)return [];
-        const p=q-6;
-        if(!fit(p,8)||overlaps(o,bytes,p,8))continue;
-        const a=h(p),b=h(p+2),store=h(p+4);
-        if((a&0xf800)!==0x4800||(b&0xf800)!==0x4800||(store&0xffc0)!==0x6000)continue;
-        const r0=(a>>>8)&7,r1=(b>>>8)&7,base=(store>>>3)&7,value=store&7;
-        if(r0===r1||!(r0===base&&r1===value||r1===base&&r0===value))continue;
-        const la=((p+4)&~3)+4*(a&255),lb=((p+6)&~3)+4*(b&255);
-        if([la,lb].some(at=>!fit(at,4)||overlaps(o,bytes,at,4)||overlaps(p,8,at,4)))continue;
-        if(w(base===r0?la:lb)!==0x03007ffc)continue;
-        const handler=w(value===r0?la:lb);
-        if((handler&3)===0&&within(handler))roots.add(handler);
+    for(const registration of thumbIrqRegistrations(rom)){
+        if(usableIrqRegistration(registration,o,bytes)&&within(registration.handler))roots.add(registration.handler);
         if(roots.size>128)return [];
     }
     return [...roots].sort((a,b)=>a-b);
