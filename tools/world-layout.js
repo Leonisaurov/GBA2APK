@@ -22,17 +22,43 @@ function prepare(rom){
             if(jump(p)===getter)seeds.push({at:p+4,r:0,kind:3});
         }
         for(const {at,r,kind} of seeds){
-            const alias=Array(16).fill(0);alias[r]=kind;
-            for(let a=at;a<at+96&&ok(a,2)&&alias.some(Boolean);a+=2){
+            const entry=Array(16).fill(0),flow=new Map(),work=[];
+            entry[r]=kind;
+            const put=(p,values)=>{
+                if(p<at||p>=at+256||!ok(p,2))return;
+                const old=flow.get(p),next=old===undefined?values:values.map((v,k)=>v===old[k]?v:0);
+                if(old===undefined||next.some((v,k)=>v!==old[k])){flow.set(p,next);work.push(p);}
+            };
+            put(at,entry);
+            for(let i=0;i<work.length;i++){
+                const a=work[i],alias=flow.get(a),op=h(a),form=op&0xf800,d=op&7,r=op>>>3&7,field=op>>>6&31;
+                if(form===0xf000&&ok(jump(a),2)){
+                    const after=alias.map((v,k)=>k<4||k===12?0:v);
+                    if(jump(a)===getter)after[0]=3;
+                    put(a+4,after);continue;
+                }
+                if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){
+                    put(a+2,alias);put(a+4+((op<<24)>>23),alias);continue;
+                }
+                if(form===0xe000){put(a+4+((op<<21)>>20),alias);continue;}
+                if((op&0xe000)===0xe000||(op&0xf000)===0xd000||(op&0xff00)===0xbd00||
+                    (op&0xfc00)===0x4400&&((op>>>8&3)===3||((op&7)|(op>>>4&8))===15))continue;
+                const after=alias.slice();
+                if(form===0x6800)after[d]=hasEvents&&(alias[r]===1||alias[r]===3)&&field===1?2:0;
+                else if(form===0x7800||form===0x8800)after[d]=0;
+                else if(form===0x4800)after[op>>>8&7]=headers.has(lit(a))?1:0;
+                else if((op&0xffc0)===0x1c00||(op&0xffc0)===0)after[d]=alias[r];
+                else if((op&0xff00)===0x4600)after[d|(op>>>4&8)]=alias[op>>>3&15];
+                else for(let k=0;k<16;k++)if(alias[k]&&!preserves(op,k))after[k]=0;
+                put(a+2,after);
+            }
+            for(const [a,alias] of flow){
                 const op=h(a),form=op&0xf800,d=op&7,r=op>>>3&7,field=op>>>6&31;
-                if((op&0xe000)===0xe000||(op&0xf000)===0xd000||(op&0xf000)===0xb000||
-                    (op&0xf000)===0xc000||(op&0xfc00)===0x4400&&((op>>>8&3)===3||((op&7)|(op>>>4&8))===15))break;
                 if(form===0x6800){
                     if(hasEvents&&alias[r]===2&&field>=1&&field<=4)
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.eventPointer${i}(g,R[${r}],${field-1});`);
                     if(alias[r]===3&&field<7)
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.field${i}(g,R[${r}]+${4*field});`);
-                    alias[d]=hasEvents&&(alias[r]===1||alias[r]===3)&&field===1?2:0;
                 }else if(form===0x7800||form===0x8800){
                     if(hasEvents&&form===0x7800&&alias[r]===2&&field<4)
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.eventCount${i}(g,R[${r}],${field});`);
@@ -40,12 +66,6 @@ function prepare(rom){
                         const step=form===0x7800?1:2,fn=step===1?"fieldByte":"fieldHalf";
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.${fn}${i}(g,R[${r}]+${step*field});`);
                     }
-                    alias[d]=0;
-                }else if(form===0x4800)alias[op>>>8&7]=headers.has(lit(a))?1:0;
-                else if((op&0xffc0)===0x1c00)alias[d]=alias[r];
-                else if((op&0xff00)===0x4600)alias[d|(op>>>4&8)]=alias[op>>>3&15];
-                else{
-                    for(let k=0;k<16;k++)if(alias[k]&&!preserves(op,k))alias[k]=0;
                 }
             }
         }

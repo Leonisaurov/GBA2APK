@@ -40,6 +40,8 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     const traced=0xc20+arity.length*0x20,tpool=traced+40;
     lit(traced,4,tpool,0x02002300);
     seq(traced+2,[0x6862,0x1c16,0x78f5,0x6931,0x2601,0x78f3,0x4770]);
+    lit(traced+16,4,tpool,0x02002300);
+    seq(traced+18,[0x6863,0x2b00,0xd002,0x1c1e,0xe001,0x46c0,0x1c1e,0x7832,0x4770]);
     const lookup=0xd20+(arity.length-2)*0x140,lpool=(lookup+146)&~3,keys=0x1070+(arity.length-2)*0x90;
     seq(lookup,[0xb570,0x2400]);lit(lookup+4,0,lpool,R+keys);
     seq(lookup+6,[0x7801,0x1c05,0x29ff,0xd038]);lit(lookup+14,6,lpool+4,0x100+arity.length);
@@ -123,6 +125,9 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     assert.match(a.sites.get(R+traced+6),/R\[5\].*R\[6\],3/);
     assert.match(a.sites.get(R+traced+8),/R\[1\].*R\[6\],3/);
     assert.equal(a.sites.has(R+traced+12),false);
+    assert.match(a.sites.get(R+traced+32),/R\[2\].*eventCount.*R\[6\],0/);
+    const conflicting=Buffer.from(b);conflicting.writeUInt16LE(0x2600,traced+30);
+    assert.equal(prepare(conflicting).sites.has(R+traced+32),false);
     const noAlias=Buffer.from(b);noAlias.writeUInt32LE(0x02002304,tpool);
     assert.equal(prepare(noAlias).sites.has(R+traced+6),false);
     const branch=Buffer.from(b);branch.writeUInt16LE(0xe000,traced+4);
