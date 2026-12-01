@@ -770,8 +770,7 @@ function discoverSetterTargets(rom){
         const base=lit(p-2,r);
         if(base!==null&&isRam(base)&&isRam(base+disp))owners.add(base+disp);
     }
-    if(!owners.size)return targets;
-    for(const p of find(rom,0xff00,0x4900,HEADER,rom.length-5)){
+    if(owners.size)for(const p of find(rom,0xff00,0x4900,HEADER,rom.length-5)){
         const store=h(p+2),base=lit(p,1);
         const slot=base+4*(store>>>6&31);
         if(base===null||(store&0xf83f)!==0x6008||!owners.has(slot))continue;
@@ -786,7 +785,7 @@ function discoverSetterTargets(rom){
     // instead of calling a separate setter. Both literals are explicit
     // and must reach the exact store; an arbitrary pointer scan is not
     // enough to prioritize the target over unrelated blocks.
-    for(const p of find(rom,0xf83f,0x6008,HEADER+4,rom.length-2)){
+    if(owners.size)for(const p of find(rom,0xf83f,0x6008,HEADER+4,rom.length-2)){
         const scope=4*(h(p)>>>6&31);
         let slot=lit(p-4,1),target=lit(p-2,0);
         if(slot===null||target===null){slot=lit(p-2,1);target=lit(p-4,0);}
@@ -799,7 +798,7 @@ function discoverSetterTargets(rom){
     // The RAM receiver can survive several ordinary calls before a
     // direct callback assignment. Only a known consumer owns the word.
     const keeps=require("./sprite-layout").preservesArgument;
-    for(const p of find(rom,0xf800,0x6000,HEADER+6,rom.length-2)){
+    if(owners.size)for(const p of find(rom,0xf800,0x6000,HEADER+6,rom.length-2)){
         const op=h(p),r=op>>>3&7,t=op&7,disp=(op>>>6&31)*4,target=lit(p-2,t),entry=target-BASE-1;
         if(r<4||r===t||target===null||!(target&1)||!fits(entry,4)||(h(entry)&0xff00)!==0xb500)continue;
         for(let q=p-4;q>=Math.max(HEADER,p-80);q-=2){
@@ -826,6 +825,48 @@ function discoverSetterTargets(rom){
             if(valid&&reaches)targets.add(target);
             break;
         }
+        if(targets.size>512)return new Set();
+    }
+    // A producer may select one of two RAM record readers and only
+    // publish the pointer after its branches meet. Prove the two
+    // assignments, the shared consumer's indirect call, and the
+    // selected targets' access to the same record receiver.
+    const recordConsumers=new Set();
+    for(const p of find(rom,0xf83f,0x6820,HEADER+108,rom.length-6)){
+        const r=p-106,slot=h(p),disp=(slot>>>6&31)*4,base=lit(r,4);
+        if(!disp||base===null||!isRam(base)||!isRam(base+disp)||!eq(r-2,[0xb510])||
+            !eq(r+2,[0x7d60,0x2800,0xd037,0x2803,0xd11a])||
+            !eq(p-38,[0x894a])||!eq(p-20,[0x7d20,0x0080,0x1900,0x6800,0x6008,0x68a0,0x6048,0x68e0,0x6088,0x6888])||
+            !eq(bl(p+2),[0x4700])||!eq(p+6,[0x7d20,0x2101,0x4048,0x7520,0xbc10,0xbc01,0x4700]))continue;
+        recordConsumers.add(base+disp);
+        if(recordConsumers.size>64)break;
+    }
+    if(recordConsumers.size<=64&&recordConsumers.size)for(const p of find(rom,0xffc7,0x6001,HEADER+12,rom.length-18)){
+        const a=p-4,j=p+12,c=a-2,cond=h(c),jump=h(j);
+        if((cond&0xff00)!==0xd100||(jump&0xf800)!==0xe000||!eq(a-16,[0xb500,0xb083,0x9000,0x9101,0x9202])||
+            !eq(c-2,[0x4281])||lit(c-4,0)===null)continue;
+        const b=c+4+((cond<<24)>>23),merge=j+4+((jump<<21)>>20);
+        if(b<=j||b>j+80||merge!==b+16||!fits(merge,32)||
+            (h(merge)&0xf83f)!==0x6001||
+            !eq(merge+2,[0x1c01,0x9801,0x60c8,0x9800,0x6088,0x4668,0x7a00,0x7548,0x4668,0x7a40,0x7588,0x75c8,0xb003,0xbc01,0x4700]))continue;
+        const base=lit(a,0),disp=(h(merge)>>>6&31)*4;
+        if(base===null||!recordConsumers.has(base+disp)||lit(b,0)!==base)continue;
+        const tables=[],pair=[];let valid=true;
+        for(const s of [a,b]){
+            const origin=lit(s+2,1),count=h(s+6),shift=h(s+8),target=lit(s+14,1),f=target-BASE-1;
+            if(origin===null||(origin&1)||!isRam(origin&~3)||(count&0xff00)!==0x2200||
+                (shift&0xf83f)!==0x0012||(shift>>>6&31)>4||!eq(s+4,[0x6001])||
+                !eq(s+10,[0x1889,0x6041])||target===null||!(target&1)||!fits(f,22)||lit(f,0)!==base||
+                !eq(f+2,[0x6882,0x7d01,0x0108,0x1a40,0x01c0])||!eq(f+14,[0x1840])){valid=false;break;}
+            const span=(count&255)<<(shift>>>6&31),table=lit(f+12,1),read=h(f+16);
+            if(span===0||!isRam((origin+span-1)&~3)||table===null||table>=origin||origin-table>16||
+                !isRam(table)||![[0x8800,0x8010],[0x6800,0x6010]].some(([ld,st])=>read===ld&&eq(f+18,[st,0x4770]))){
+                valid=false;break;
+            }
+            tables.push(table);pair.push({target,read,origin});
+        }
+        if(valid&&tables[0]===tables[1]&&pair[0].read!==pair[1].read&&pair[0].origin!==pair[1].origin)
+            for(const v of pair)targets.add(v.target);
         if(targets.size>512)return new Set();
     }
     if(!setters.size)return targets;

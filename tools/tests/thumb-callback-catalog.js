@@ -684,3 +684,38 @@ for(const [id,f,writer,target] of [[0,0x270,0x3a0,0x600],[1,0x2a6,0x412,0x64c]])
     }
 }
 console.log("PASS callback receivers and producers in different callee-saved registers");
+for(const [f,consumer,h1,h2,veneer,record,table,count,shift,slot] of [
+    [0x1e0,0x390,0x4c0,0x50a,0x558,0x02002a00,0x02002004,48,2,16],
+    [0x254,0x3da,0x550,0x590,0x5d6,0x03006820,0x03004200,80,1,20]
+]){
+    const b=Buffer.alloc(0x800),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    const call=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    const a=f+16,j=a+16,c=a-2,other=a+36,merge=other+16,pool=(f+128)&~3;
+    seq(f,[0xb500,0xb083,0x9000,0x9101,0x9202]);lit(c-4,0,pool,0x41200001);
+    h(c-2,0x4281);h(c,0xd100|((other-c-4)/2));h(j,0xe000|((merge-j-4)/2));
+    for(const [i,s,t] of [[0,a,h1],[1,other,h2]]){
+        const q=pool+4+12*i;lit(s,0,q,record);lit(s+2,1,q+4,table+2+2*i);
+        seq(s+4,[0x6001,0x2200|count,0x0012|shift<<6,0x1889,0x6041]);
+        lit(s+14,1,q+8,BASE+t+1);
+        const tq=(t+26)&~3;lit(t,0,tq,record);
+        seq(t+2,[0x6882,0x7d01,0x0108,0x1a40,0x01c0]);
+        lit(t+12,1,tq+4,table);seq(t+14,[0x1840,...(i?[0x6800,0x6010]:[0x8800,0x8010]),0x4770]);
+    }
+    seq(merge,[0x6001|slot<<4,0x1c01,0x9801,0x60c8,0x9800,0x6088,0x4668,0x7a00,
+        0x7548,0x4668,0x7a40,0x7588,0x75c8,0xb003,0xbc01,0x4700]);
+    const r=consumer+2,p=r+106,rp=(p+24)&~3;
+    h(consumer,0xb510);lit(r,4,rp,record);seq(r+2,[0x7d60,0x2800,0xd037,0x2803,0xd11a]);
+    h(p-38,0x894a);seq(p-20,[0x7d20,0x0080,0x1900,0x6800,0x6008,0x68a0,0x6048,0x68e0,0x6088,0x6888]);
+    h(p,0x6820|slot<<4);call(p+2,veneer);seq(p+6,[0x7d20,0x2101,0x4048,0x7520,0xbc10,0xbc01,0x4700]);h(veneer,0x4700);
+    const targets=x=>[...api.discoverSetterTargets(x)].sort((a,b)=>a-b);
+    assert.deepEqual(targets(b),[BASE+h1+1,BASE+h2+1]);
+    for(const m of [x=>x.writeUInt16LE(0xd000|((other-c-4)/2),c),
+        x=>x.writeUInt16LE(0x6001|(slot+4)<<4,merge),x=>x.writeUInt16LE(0x4708,veneer),
+        x=>x.writeUInt16LE(0x8000,h1+18),x=>x.writeUInt32LE(record+4,(h2+26)&~3),
+        x=>x.writeUInt32LE(table+4,((h2+26)&~3)+4)]){
+        const bad=Buffer.from(b);m(bad);assert.deepEqual(targets(bad),[]);
+    }
+}
+console.log("PASS joined RAM record callbacks with independent call sinks, reader widths, and matching relocated receivers");
