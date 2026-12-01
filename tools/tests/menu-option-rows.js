@@ -62,17 +62,46 @@ function fixture(shift){
         word(base+8*i,B+label);word(base+8*i+4,B+action+1);
         words(action,0xb500);texts.push(B+label);actions.push(B+action+1);
     }
-    return {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions};
+    const d1=publish-554,d2=publish-36,descTable=base+80,neighbor=c+1848;
+    const [adapter,render,print,paint,bankA,bankB]=[0x1b00,0x1c00,0x1d00,0x1e00,0x1f00,0x2000].map(x=>x+shift);
+    for(const [site,tablePool,listPool,loadCursor,cursorPool] of [[d1,d1+38,d1+42,d1-60,d1+30],
+        [d2,d2+80,d2+84,d2-46,d2+72]]){
+        literal(site-14,2,tablePool,B+descTable);literal(site-12,1,listPool,list);
+        literal(loadCursor,4,cursorPool,cursor);words(site-10,0x7820,0x1840,0x7800,0x0080,0x1880,0x6800);
+    }
+    bl(d1+2,adapter);words(d2+2,0x2102);bl(d2+4,render);
+    words(adapter,0xb510,0x1c04);words(adapter+8,0x0600,0x0e00,0x2180,0x0089,0x22f0);
+    words(adapter+22,0x1c20,0x2102);bl(adapter+26,render);words(adapter+30,0xbc10,0xbc01,0x4700);
+    words(render,0xb530,0x1c04,0x0609,0x0e0d);words(render+12,0x1c20);bl(render+14,print);
+    words(render+18,0x2d00,0xd004);
+    words(print,0xb500,0xb085,0x1c02,0x4809,0x7800,0x2101,0x9100,0x9101,0x4907,0x9102,
+        0x2101,0x4249,0x9103,0x9204,0x2102,0x2202,0x2305);
+    bl(print+34,paint);words(print+38,0xb005,0xbc01,0x4700);
+    words(paint,0xb570,0x464e,0x4645,0xb460,0xb084,0x1c0d,0x990a,0x4688,0x990b,0x4689,
+        0x9e0c,0x990d,0x9c0e,0x9400);
+    literal(neighbor,1,neighbor+28,B+descTable+36);words(neighbor+2,0x2000,0x2201);bl(neighbor+6,bankA);
+    literal(neighbor+10,0,neighbor+32,B+descTable+40);bl(neighbor+12,bankB);
+    words(bankA,0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb084,0x1c0d);
+    words(bankB,0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb082,0x1c05);
+    const descriptions=[];
+    for(let i=0;i<9;i++){
+        const label=i===8?descriptions[3]-B:base+320+16*i;
+        rom.set([0xa1,0xa2,0,0xfe,0xbc,0xff],label);
+        word(descTable+4*i,B+label);descriptions.push(B+label);
+    }
+    return {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,
+        descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor};
 }
-let rejectedCount=0;
+let rejectedCount=0,companionRejected=0;
 for(const offset of [0,0x134]){
-    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions}=fixture(offset);
+    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor}=fixture(offset);
     const run=r=>prepare(r,new Set([expand]),decode);
     const {sites,roots,targets}=run(rom);
-    assert.deepEqual([...sites.keys()],[p,alt,c,publish+20].map(x=>B+x));
-    assert.deepEqual([...roots],texts);
+    assert.deepEqual([...sites.keys()],[p,alt,c,publish+20,d1,d2].map(x=>B+x));
+    assert.deepEqual([...roots],[...texts,...new Set(descriptions)]);
     assert.deepEqual([...targets],[[B+c,actions],[B+publish+20,actions]]);
-    const checks=[[p,1,0,0,texts],[alt,1,1,0,texts],[c,1,0,4,actions],[publish+20,0,0,4,actions]];
+    const checks=[[p,1,0,0,texts],[alt,1,1,0,texts],[c,1,0,4,actions],[publish+20,0,0,4,actions],
+        [d1,0,0,0,descriptions,descTable,4],[d2,0,0,0,descriptions,descTable,4]];
     if(process.argv[2]){
         const dir=path.join(process.argv[2],String(offset)),java=[
             "final class MenuOptionsProbe {",
@@ -80,28 +109,28 @@ for(const offset of [0,0x134]){
             "    static void eq(int a,int b){if(a!=b)throw new AssertionError(a+\" != \"+b);}",
         ];
         const main=[];
-        for(const [i,[site,to,addr,column,values]] of checks.entries()){
+        for(const [i,[site,to,addr,column,values,table=base,stride=8]] of checks.entries()){
             java.push(`    static void fn${i}(int[] R,G g){${sites.get(B+site)}}`);
-            for(let row=0;row<9;row++)main.push(`    R[${addr}]=${B+base+8*row+column};fn${i}(R,g);eq(R[${to}],${values[row]});`);
+            for(let row=0;row<9;row++)main.push(`    R[${addr}]=${B+table+stride*row+column};fn${i}(R,g);eq(R[${to}],${values[row]});`);
             main.push("    eq(g.count,0);");
-            for(const delta of [-8,1,2,4,72,80]){
-                const address=B+base+column+delta;
+            for(const delta of [-8,1,2,stride===8?4:3,9*stride,10*stride]){
+                const address=B+table+column+delta;
                 main.push(`    R[${addr}]=${address};fn${i}(R,g);eq(R[${to}],0x55);eq(g.last,${address});`);
             }
             main.push("    eq(g.count,6);g.count=0;");
         }
         java.push("  public static void main(String[] a){ int[] R=new int[16];G g=new G();",...main,
-            "    System.out.println(\"MenuOptionsProbe: 36 bounded reads, 24 original-read fallbacks\");", "  }", "}");
+            "    System.out.println(\"MenuOptionsProbe: 54 bounded reads, 36 original-read fallbacks\");", "  }", "}");
         fs.mkdirSync(dir);
         fs.writeFileSync(path.join(dir,"MenuOptionsProbe.java"),java.join("\n")+"\n");
     }
-    for(const [site,to,addr,column,values] of checks){
+    for(const [site,to,addr,column,values,table=base,stride=8] of checks){
         const R=new Int32Array(16);
         const g={rw(loc){assert.equal(loc,R[addr]);return 0x55;}};
         const lower=new Function("R","g",sites.get(B+site));
-        for(let i=0;i<9;i++){R[addr]=B+base+8*i+column;lower(R,g);assert.equal(R[to],values[i]);}
-        for(const wrong of [-8,1,2,4,72,80]){
-            R[addr]=B+base+column+wrong;lower(R,g);assert.equal(R[to],0x55);
+        for(let i=0;i<9;i++){R[addr]=B+table+stride*i+column;lower(R,g);assert.equal(R[to],values[i]);}
+        for(const wrong of [-8,1,2,stride===8?4:3,9*stride,10*stride]){
+            R[addr]=B+table+column+wrong;lower(R,g);assert.equal(R[to],0x55);
         }
     }
     for(const address of [p,p+4,alt,c,c+36,publish+20,recv+4,init+6,init+16,append+20,desc+118,base+4,
@@ -112,5 +141,14 @@ for(const offset of [0,0x134]){
         assert.deepEqual([x.sites.size,x.roots.size,x.targets.size],[0,0,0],address.toString(16));
         rejectedCount++;
     }
+    for(const address of [d1-14,d1-12,d1-60,d1,d1+2,d2,d2+4,adapter+26,render+14,print+28,paint+24,
+        neighbor+28,neighbor+32,descTable+1,descTable+12,descriptions[0]-B+5]){
+        const mod=Buffer.from(rom);
+        mod[address]^=1;
+        const x=run(mod);
+        assert.deepEqual([...x.sites.keys()],[p,alt,c,publish+20].map(t=>B+t),address.toString(16));
+        assert.deepEqual([...x.roots],texts);
+        companionRejected++;
+    }
 }
-console.log(`menu option rows: 2 relocations, 72 bounded reads, 48 original-read fallbacks, ${rejectedCount} mutation rejections`);
+console.log(`menu option rows: 2 relocations, 108 bounded reads, 72 original-read fallbacks, ${rejectedCount} all-catalog and ${companionRejected} companion-only mutation rejections`);

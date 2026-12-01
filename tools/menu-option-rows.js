@@ -80,14 +80,54 @@ function prepare(rom,expanders,decode){
         }
         if(labels.length!==len||new Set(actions).size!==len||literal(c+2,0)!==actions[0]||
             [p,alt,c,publish+20].some(q=>sites.has(BASE+q)))continue;
-        function lower(q,to,addr,offset,values){
-            const r=`R[${addr}]`,expr=values.reduceRight((s,v,i)=>`${r}==${hex(base+8*i+offset)}?${hex(v)}:${s}`,`g.rw(${r})`);
+        function lower(q,to,addr,offset,values,table=base,stride=8){
+            const r=`R[${addr}]`,expr=values.reduceRight((s,v,i)=>`${r}==${hex(table+stride*i+offset)}?${hex(v)}:${s}`,`g.rw(${r})`);
             sites.set(BASE+q,`R[${to}]=${expr};`);
             if(offset)targets.set(BASE+q,actions);
         }
         lower(p,1,0,0,labels);lower(alt,1,1,0,labels);
         lower(c,1,0,4,actions);lower(publish+20,0,0,4,actions);
         for(const label of labels)roots.add(label);
+        // The same validated IDs select the separate description table.
+        // Both readers agree on the underlying WRAM cursor/ID vector and
+        // the renderer ABI. The next independently used descriptor fences
+        // the exact allocation at one word per ID.
+        const d1=publish-554,d2=publish-36;
+        const table=literal(d1-14,2),dAt=table-BASE,dNext=dAt+4*len;
+        const select=[0x7820,0x1840,0x7800,0x0080,0x1880,0x6800];
+        if(table===null||table!==BASE+end+8||!fits(dAt,4*len+8)||
+            literal(d2-14,2)!==table||literal(d1-12,1)!==list||literal(d2-12,1)!==list||
+            literal(d1-60,4)!==cursor||literal(d2-46,4)!==cursor||
+            !eq(d1-10,...select)||!eq(d2-10,...select)||!eq(d2+2,0x2102)||
+            sites.has(BASE+d1)||sites.has(BASE+d2))continue;
+        const adapter=bl(d1+2),render=bl(d2+4);
+        if(!eq(adapter,0xb510,0x1c04)||!eq(adapter+8,0x0600,0x0e00,0x2180,0x0089,0x22f0)||
+            !eq(adapter+22,0x1c20,0x2102)||bl(adapter+26)!==render||
+            !eq(adapter+30,0xbc10,0xbc01,0x4700)||
+            !eq(render,0xb530,0x1c04,0x0609,0x0e0d)||!eq(render+12,0x1c20)||
+            !eq(render+18,0x2d00,0xd004))continue;
+        const print=bl(render+14),paint=bl(print+34);
+        if(!eq(print,0xb500,0xb085,0x1c02)||(h(print+6)&0xff00)!==0x4800||
+            !eq(print+8,0x7800,0x2101,0x9100,0x9101)||(h(print+16)&0xff00)!==0x4900||
+            !eq(print+18,0x9102,0x2101,0x4249,0x9103,0x9204,0x2102,0x2202,0x2305)||
+            !eq(print+38,0xb005,0xbc01,0x4700)||
+            !eq(paint,0xb570,0x464e,0x4645,0xb460,0xb084,0x1c0d,0x990a,0x4688,0x990b,0x4689,
+                0x9e0c,0x990d,0x9c0e,0x9400))continue;
+        const neighbor=c+1848;
+        if(literal(neighbor,1)!==BASE+dNext||!eq(neighbor+2,0x2000,0x2201)||
+            !eq(bl(neighbor+6),0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb084,0x1c0d)||
+            literal(neighbor+10,0)!==BASE+dNext+4||
+            !eq(bl(neighbor+12),0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb082,0x1c05))continue;
+        const desc=Array.from({length:len},(_,i)=>w(dAt+4*i));
+        const starts=[...new Set([...desc,...labels])].sort((a,b)=>a-b);
+        if(desc.some(text=>{
+            const limit=starts[starts.indexOf(text)+1]??text+192,t=decode(rom,text,Math.min(text+192,limit));
+            return !t||t.filter(x=>x.kind==="glyph"&&x.code!==0).length<2||
+                t.some(x=>x.address>=base&&x.address<BASE+dNext+8);
+        }))continue;
+        lower(d1,0,0,0,desc,table,4);lower(d2,0,0,0,desc,table,4);
+        for(const text of desc)roots.add(text);
+
     }
     return {sites,targets,roots};
 }
