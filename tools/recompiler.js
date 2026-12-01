@@ -305,6 +305,37 @@ function lowerWordLiteral(addr, rd, cond) {
     : `R[${rd}] = 0x${value.toString(16)}u;`;
   return cond===14 ? code : `if (gba_cond(0x${cond.toString(16)}, CPSR)) { ${code} }`;
 }
+// A bounded, skipped ARM literal island may be addressed by ADR and
+// read with several non-writing LDRs. Inline only each consumed scalar,
+// and preserve the real address check even for alternate entry paths.
+function lowerArmInlineScalar(off,ins,n){
+  const field=(op,base)=>((op&0xff700000)>>>0)===0xe5100000&&((op>>>16)&15)===base,
+    offset=op=>((op&0x00800000)?1:-1)*(op&4095),rn=(ins>>>16)&15,rd=(ins>>>12)&15;
+  if(rn>=15||rd>=15||!field(ins,rn))return null;
+  for(let k=1;k<=Math.min(n,4);k++){
+    const at=off-4*k,previous=romU32(at),base=armAdrTarget(previous,ROM_BASE+at,rn);
+    if(base!==null){
+      const p=base-ROM_BASE,which=p+offset(ins);
+      if((p&3)||(which&3)||p<0xc4||p>=at||which<0xc0||which+4>rom.length)return null;
+      let valid=false;
+      for(let start=p-4;start>=Math.max(0xc0,p-64);start-=4){
+        const branch=romU32(start);
+        if((branch>>>24)!==0xea)continue;
+        const end=start+8+4*((branch<<8)>>8);
+        if(end>p&&end<=at&&end-start<=68&&which>start&&which+4<=end){valid=true;break;}
+      }
+      if(!valid)return null;
+      const value=romU32(which);
+      // Scalars, MMIO and backup media addresses; arbitrary byte payloads
+      // and potential code pointers are not part of this resource family.
+      if(value>0xffff&&!(value>=0x04000000&&value<0x04000400)&&!(value>=0x0e000000&&value<0x10000000))return null;
+      translatedLiterals++;
+      return `R[${rd}] = R[${rn}]==0x${base.toString(16)}u ? 0x${value.toString(16)}u : gba_rw(R[${rn}]+(${offset(ins)}));`;
+    }
+    if(!field(previous,rn)||((previous>>>12)&15)>=15||((previous>>>12)&15)===rn)break;
+  }
+  return null;
+}
 // Propagación de una instrucción: un LDR literal seguido de LDR/LDRH
 // admite sustituir solo el campo constante, no el resto de la tabla.
 // La guarda mantiene el comportamiento si el segundo opcode es otro entry.
@@ -943,6 +974,7 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
+      if(noCartridge&&n>0&&prevAddr===a-4)c=lowerArmInlineScalar(off,instr,n)||c;
       if (javaDir && (instr & 0x0e000000) === 0x08000000) {
         const cc=instr>>>28, mask=instr&65535, load=(instr>>>20)&1;
         const control=(instr>>>20)&31, rn=(instr>>>16)&15;
