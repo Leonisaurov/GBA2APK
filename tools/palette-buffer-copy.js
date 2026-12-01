@@ -111,6 +111,46 @@ function prepare(rom,provedSpritePalettes=[]){
             overlaps(source.value-ROM,next.length*32,root,10))continue;
         for(let j=0;j<next.length;j++)selected.push({helper,source:source.value+32*j+offset,bytes});
     }
+    // A tag search and a mirrored sixteen-color upload independently
+    // identify pointer/tag records. The actual zero row ends the catalog;
+    // the search's comparison constant is not taken as a storage bound.
+    const tagPatches=new Map();
+    for(const p of find(rom,0xffff,0x0d40,HEADER+20,rom.length-34)){
+        const f=p-20;
+        if(!shape(f,[0xb510,0x1c0c,0x0400,0x0c00,0x0624,0x0e24,0xf000,0xf800,0x0600,0x4900,
+            0x0d40,0x1840,0x6800,0x0521,0x2280,0x0452,0x1889,0x0c09,0x2220,0xf000,0xf800,
+            0x1c20,0xf000,0xf800,0xbc10,0xbc01,0x4700]))continue;
+        const lookup=target(f+12),helper=target(f+38);
+        if(!origins.has(helper)||
+            !shape(lookup,[0xb570,0x0400,0x0c05,0x2200,0x4800,0x8881,0x4b00,0x1c04,0x4299,0xd015,
+                0x1c26,0x1c19,0x00d0,0x1980,0x8880,0x42a8,0xd106,0x1c10,0xe00d])||
+            !shape(lookup+48,[0x1c50,0x0600,0x0e02,0x00d0,0x1900,0x8880,0x4288,0xd1eb,
+                0x20ff,0xbc70,0xbc02,0x4708]))continue;
+        const ref=literal(f+18),again=literal(lookup+8),stop=literal(lookup+12);
+        if(!ref||!again||ref.value!==again.value||!stop||stop.value===0||stop.value>65535)continue;
+        const base=ref.value,at=base-ROM,rows=[],tags=new Set();
+        let ended=false;
+        if((at&3)||!bounds(at,16))continue;
+        for(let j=0;j<=48&&bounds(at+8*j,8);j++){
+            const a=at+8*j,src=w(a),tag=h(a+4),pad=h(a+6);
+            if(!src&&!tag&&!pad){ended=j>=2;break;}
+            const from=src-ROM;
+            if(j===48||pad||!tag||tag===stop.value||tags.has(tag)||(from&1)||!bounds(from,32)||
+                overlaps(from,32,f,54)||overlaps(from,32,lookup,72)||
+                Array.from({length:16},(_,k)=>h(from+2*k)).some(v=>v&0x8000))break;
+            tags.add(tag);rows.push({src,tag});
+        }
+        if(!ended||overlaps(at,8*(rows.length+1),f,54)||overlaps(at,8*(rows.length+1),lookup,72)||
+            rows.some(({src})=>overlaps(src-ROM,32,at,8*(rows.length+1))))continue;
+        for(const r of rows)selected.push({helper:ROM+helper,source:r.src,bytes:32});
+        const typed=(a,reg,field)=>rows.reduceRight((z,r,i)=>
+            `R[${a}]==${hex(base+8*i)}?${hex(r[field])}:${z}`,
+            reg===4?`g.ldrh(R[${a}]+4)`:`g.rw(R[${a}])`);
+        tagPatches.set(ROM+f+24,`R[0]=${typed(0,0,"src")};`);
+        for(const [off,dst] of [[10,1],[28,0],[58,0]])
+            tagPatches.set(ROM+lookup+off,`R[${dst}]=${typed(0,4,"tag")};`);
+    }
+    for(const [a,body] of tagPatches)peekSites.set(a,body);
     for(const row of [...provedSpritePalettes,...selected]){
         const contract=origins.get(row.helper-ROM),from=row.source-ROM,bytes=row.bytes;
         if(!contract||bytes<2||bytes>32||(bytes&1)||(from&1)||!bounds(from,bytes))continue;

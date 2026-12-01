@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../palette-buffer-copy");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0,0x410,0x570,0x700,160]]){
-    const b=Buffer.alloc(0x1c00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x2200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const bl=(p,to)=>{const x=to-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
     const lit=(p,reg,at,v)=>{h(p,0x4800|(reg<<8)|((at-((p+4)&~3))/4));w(at,v);};
     const a=0x02008400+id*0x1800,c=a+1024;
@@ -163,6 +163,28 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
     const cropped=Buffer.from(b);cropped.writeUInt32LE(0x00000810,bound);
     assert.equal(api.prepare(cropped).plans[0]?.[0]?.rows.has((ROM+from)+":"+n)??false,false);
     const exact=Array.from({length:n/2},(_,i)=>b.readUInt16LE(from+2*i));
+    const uploader=0x1c20+id*0x34,search=0x1d00+id*0x50,tagBank=0x1e00+id*0x48,
+        tagColors=0x2000+id*0x70,sPool=(search+76)&~3,uPool=(uploader+58)&~3,tagCount=2+id;
+    seq(uploader,[0xb510,0x1c0c,0x0400,0x0c00,0x0624,0x0e24]);bl(uploader+12,search);
+    h(uploader+16,0x0600);lit(uploader+18,1,uPool,ROM+tagBank);
+    seq(uploader+20,[0x0d40,0x1840,0x6800,0x0521,0x2280,0x0452,0x1889,0x0c09,0x2220]);
+    bl(uploader+38,helper);h(uploader+42,0x1c20);bl(uploader+44,helper);
+    seq(uploader+48,[0xbc10,0xbc01,0x4700]);
+    seq(search,[0xb570,0x0400,0x0c05,0x2200]);lit(search+8,0,sPool,ROM+tagBank);h(search+10,0x8881);
+    lit(search+12,3,sPool+4,0x11ff+id);
+    seq(search+14,[0x1c04,0x4299,0xd015,0x1c26,0x1c19,0x00d0,0x1980,0x8880,0x42a8,0xd106,0x1c10,0xe00d]);
+    seq(search+48,[0x1c50,0x0600,0x0e02,0x00d0,0x1900,0x8880,0x4288,0xd1eb,0x20ff,0xbc70,0xbc02,0x4708]);
+    for(let j=0;j<tagCount;j++){
+        w(tagBank+8*j,ROM+tagColors+32*j);h(tagBank+8*j+4,0x1104+j);
+        for(let i=0;i<16;i++)h(tagColors+32*j+2*i,((j+1)*153+i*117)&32767);
+    }
+    const indexedTags=api.prepare(b);
+    assert.match(indexedTags.peekSites.get(ROM+uploader+24),/g.rw/);
+    assert.equal(indexedTags.plans[0][0].rows.get((ROM+tagColors+32)+":32")?.colors.length,16);
+    for(const edit of [x=>x.writeUInt16LE(0x1117,tagBank+tagCount*8+4),x=>x.writeUInt16LE(0x8000,tagColors+6),
+        x=>x.writeUInt16LE(0x221f,uploader+36),x=>x.writeUInt16LE(0x1104,tagBank+12)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(api.prepare(bad).peekSites.has(ROM+uploader+24),false);
+    }
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
     fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...exact].join(" ")+"\n");
 }
