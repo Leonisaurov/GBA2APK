@@ -1351,7 +1351,10 @@ if (javaDir) {
   // before a large cartridge's speculative pointer scan can spend the budget.
   const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
-    ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(spriteLayoutModule?.registeredCallbacks(rom,spriteLayout.plans,
+    ...taskCallbackTargets,...(effectCallbacks?.targets??[]),
+    ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
+    ...Array.from(worldLayout?.targetsBySite.values()??[]).flatMap(s=>[...s]),
+    ...(spriteLayoutModule?.registeredCallbacks(rom,spriteLayout.plans,
       [...taskCallbackTargets,...Array.from(indexedTaskCatalog.values()).flatMap(p=>p.targets)])??[]),
     ...(thumbCallbacks?.discoverStateSlots(rom)??[]),...(windowLayout?.callbackTargets??[])]);
   const callbackEdges=[];
@@ -1705,7 +1708,7 @@ if (javaDir) {
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,windowLayoutGroups:windowLayout?.plans.length??0},
-      indirectCalls:{schedulerTargets:taskCallbackTargets.size,
+      indirectCalls:{schedulerTargets:taskCallbackTargets.size,allocatedStateSites:boundedAllocatedStates?.size??0,
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,
         irqRegistrationCandidates:noCartridge?require("./irq-table-lowering").collectRegistrations(rom).length:0,
