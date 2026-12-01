@@ -269,21 +269,20 @@ public final class MainActivity extends Activity {
         });
     }
     private void confirmLanPeer(final LanDiscovery discovery,LinkAttempt attempt,final InetAddress peer)throws IOException{
-        final CountDownLatch response=new CountDownLatch(1);
-        final java.util.concurrent.atomic.AtomicBoolean allowed=new java.util.concurrent.atomic.AtomicBoolean();
+        final LanDiscoveryPolicy.Consent response=new LanDiscoveryPolicy.Consent(20000);
         runOnUiThread(new Runnable(){public void run(){
             if(lan!=discovery||opening!=attempt||!foreground||!discovery.isLocalPeer(peer)){
-                response.countDown();return;
+                response.decide(false);return;
             }
             lanDialog(new AlertDialog.Builder(MainActivity.this).setTitle("¿Aceptar enlace Wi-Fi?")
                 .setMessage("El dispositivo "+peer.getHostAddress()+" quiere conectarse. Confirma que es el equipo esperado; el anuncio no verifica su identidad.")
                 .setPositiveButton("Aceptar",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){
-                    allowed.set(true);response.countDown();
-                }}).setNegativeButton("Rechazar",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){response.countDown();}})
-                .setOnDismissListener(new DialogInterface.OnDismissListener(){public void onDismiss(DialogInterface d){response.countDown();}}).create());
+                    response.decide(true);
+                }}).setNegativeButton("Rechazar",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){response.decide(false);}})
+                .setOnDismissListener(new DialogInterface.OnDismissListener(){public void onDismiss(DialogInterface d){response.decide(false);}}).create());
         }});
         try{
-            if(!response.await(20,TimeUnit.SECONDS)||!allowed.get()||attempt.isCancelled())
+            if(!response.await()||attempt.isCancelled())
                 throw new IOException("No se aceptó el dispositivo entrante");
         }catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new IOException("Enlace cancelado",stopped);}
     }

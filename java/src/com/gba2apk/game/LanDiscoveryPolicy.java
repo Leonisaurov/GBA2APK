@@ -1,6 +1,13 @@
 package com.gba2apk.game;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Locale;
 
 final class LanDiscoveryPolicy {
@@ -51,4 +58,51 @@ final class LanDiscoveryPolicy {
     // Admission only, not authenticated. Separate from the SIO session message version.
     static byte[] approval(){return new byte[]{'L','A','N',1};}
     static boolean approved(byte[] frame){return java.util.Arrays.equals(approval(),frame);}
+
+    /** One deadline for all bytes, rather than SO_TIMEOUT restarting after every successful read. */
+    static final class ApprovalInput extends InputStream {
+        private final Socket socket;
+        private final InputStream input;
+        private final long deadline;
+        private boolean limited=true;
+        ApprovalInput(Socket socket,int timeoutMs)throws IOException{
+            if(timeoutMs<=0)throw new IllegalArgumentException("Tiempo de espera inválido");
+            this.socket=socket;input=socket.getInputStream();
+            deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        }
+        private long left()throws SocketTimeoutException{
+            long ns=deadline-System.nanoTime();
+            if(ns<=0)throw new SocketTimeoutException("El anfitrión no confirmó a tiempo");
+            return ns;
+        }
+        private void limit()throws IOException{
+            if(limited)
+                socket.setSoTimeout((int)((left()+999999)/1000000));
+        }
+        @Override public int read()throws IOException{limit();return input.read();}
+        @Override public int read(byte[] b,int off,int len)throws IOException{limit();return input.read(b,off,len);}
+        void admit()throws IOException{
+            left();
+            socket.setSoTimeout(0);limited=false;
+        }
+    }
+
+    /** User confirmation is one-shot. A late button event cannot reverse cancel or dismiss. */
+    static final class Consent {
+        private final CountDownLatch resolved=new CountDownLatch(1);
+        private final AtomicReference<Boolean> allowed=new AtomicReference<>();
+        private final long deadline;
+        Consent(int timeoutMs){
+            if(timeoutMs<=0)throw new IllegalArgumentException("Tiempo de espera inválido");
+            deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        }
+        void decide(boolean accepted){
+            if(allowed.compareAndSet(null,accepted&&deadline-System.nanoTime()>0))resolved.countDown();
+        }
+        boolean await()throws InterruptedException{
+            long left=Math.max(0,deadline-System.nanoTime());
+            if(!resolved.await(left,TimeUnit.NANOSECONDS))decide(false);
+            return Boolean.TRUE.equals(allowed.get());
+        }
+    }
 }

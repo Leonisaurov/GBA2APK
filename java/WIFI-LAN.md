@@ -84,3 +84,10 @@ Una vez aprobado, cada juego debe activar su modo multijugador.
 Los casos JVM comprueban selección estricta de endpoint, IP manual,
 aceptación enmarcada, lectura de dirección entrante y timeout. Una
 compilación de la APK no verifica descubrimiento o juego por Wi-Fi físico.
+
+La espera de consentimiento del invitado tiene un plazo total para toda
+la trama, no un plazo que se renueva por byte. Un anfitrión silencioso
+o que entregue la trama a cuentagotas no puede prolongarla. Cancelación,
+rechazo y expiración no se revierten con pulsaciones tardías. Una oferta
+retirada antes de establecer TCP se rechaza; retirar el anuncio después
+de aceptar es normal y no invalida el consentimiento ya recibido.

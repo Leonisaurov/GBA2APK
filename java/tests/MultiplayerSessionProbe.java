@@ -104,6 +104,13 @@ public final class MultiplayerSessionProbe {
         words(parent,0xffff,0xffff);words(child,0xffff,0xffff);
     }
     private static void invalid(){
+        for(boolean bothChild:new boolean[]{false,true}){
+            Queue a=new Queue(),b=new Queue();a.peer=b;b.peer=a;
+            MultiplayerSerial as=new MultiplayerSerial(bothChild),bs=new MultiplayerSerial(bothChild);
+            MultiplayerSession aa=new MultiplayerSession(as,bothChild,a),bb=new MultiplayerSession(bs,bothChild,b);
+            as.writeControl(MODE);bs.writeControl(MODE);aa.pump();bb.pump();aa.pump();
+            check(!aa.isLive()&&!bb.isLive()&&!as.ready()&&!bs.ready(),"same-role peers rejected");
+        }
         for(int kind=0;kind<7;kind++){
             Pair x=new Pair();x.enable();check(x.ps.startRound(),"test open round");
             byte[] f=x.cm.inbox.removeFirst();

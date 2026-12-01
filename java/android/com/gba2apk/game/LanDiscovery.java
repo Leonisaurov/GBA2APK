@@ -223,17 +223,21 @@ public final class LanDiscovery implements Closeable {
         Socket socket=selected.getSocketFactory().createSocket();
         try{
             if(attempt!=null)attempt.own(socket);
+            if(chosen!=null&&endpoint!=chosen)
+                throw new IOException("La oferta dejó de estar disponible");
             socket.connect(new InetSocketAddress(ip,port),timeoutMs);
             if((chosen!=null&&endpoint!=chosen)||!peer(selected,ip))
                 throw new IOException("La red u oferta dejó de estar disponible");
             socket.setTcpNoDelay(true);
-            LinkConnection link=LinkConnection.over(socket.getInputStream(),socket.getOutputStream(),socket);
-            // UI join waits for the host's explicit consent before starting the SIO session clock.
-            if(attempt!=null){
-                socket.setSoTimeout(25000);
+            LanDiscoveryPolicy.ApprovalInput approval=attempt==null?null:
+                new LanDiscoveryPolicy.ApprovalInput(socket,25000);
+            LinkConnection link=LinkConnection.over(approval==null?socket.getInputStream():approval,
+                socket.getOutputStream(),socket);
+            // UI join waits for a complete consent frame within one absolute deadline.
+            if(approval!=null){
                 if(!LanDiscoveryPolicy.approved(link.receive()))
                     throw new IOException("El anfitrión no aceptó el enlace");
-                socket.setSoTimeout(0);
+                approval.admit();
                 if(!peer(selected,ip))throw new IOException("La Wi-Fi dejó de estar disponible");
             }
             return link;
