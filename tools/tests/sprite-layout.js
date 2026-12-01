@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x5800),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x6500),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -324,8 +324,26 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     seq(adjacent+26,[0x9403,0x4668]);seq(adjacent+74,[0x4668,0x8044,0x2100,0x2200,0x2300]);bl(adjacent+84,spriteCreate);
     seq(spriteCreate,[0xb5f0,0xb081,0x1c07]);seq(spriteCreate+38,[0x9400,0x1c18,0x1c39,0x142a,0x1433]);
     bl(spriteCreate+48,createCore);seq(createCore,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x4688]);
+    const forward=0x5900+id*0x80,inverse=forward+64,apply=inverse+68,ownership=0x5c00+id*0x80,
+        classifier=0x5e00+id*0x80,pairs=0x6000+id*0x80,state=0x02003600+id*32;
+    seq(forward,[0xb570,0x0600,0x0e05,0x0609,0x0e09,0x2200]);lit(forward+12,3,forward+40,ROM+pairs);
+    seq(forward+14,[0x0048,0x1840,0x0044,0x1c5e,0x0050,0x1901,0x18c8,0x7800,0x42a8,0xd104,0x1988,0x7800,0xe007]);
+    seq(forward+44,[0x1c50,0x0600,0x0e02,0x2a02,0xd9ef,0x2001,0xbc70,0xbc02,0x4708]);
+    h(inverse,0xb570);lit(inverse+2,0,inverse+40,state);seq(inverse+4,[0x7805,0x2200]);
+    lit(inverse+8,3,inverse+44,ROM+pairs);
+    seq(inverse+10,[0x79c1,0x0048,0x1840,0x0044,0x1c5e,0x0050,0x1901,0x1988,0x7800,0x4028,0x2800,
+        0xd006,0x18c8,0x7800,0xe009]);
+    seq(inverse+48,[0x1c50,0x0600,0x0e02,0x2a02,0xd9ec,0x2000,0xbc70,0xbc02,0x4708]);
+    seq(apply,[0xb530,0x1c0c,0x0600,0x0e00,0x0624,0x0e24]);
+    lit(apply+12,5,apply+44,state);h(apply+14,0x79e9);bl(apply+16,forward);seq(apply+20,[0x0600,0x0e00,0x4320,0x7869,0x4308,0x7068]);
+    lit(ownership,5,ownership+40,state);seq(ownership+2,[0x7168,0x7129]);lit(ownership+6,1,ownership+44,0x02003110);
+    seq(ownership+8,[0x00c4,0x1824,0x00a4,0x1864,0x7960]);bl(ownership+18,classifier);
+    seq(ownership+22,[0x71e8,0x7960,0x2120]);bl(ownership+28,apply);
+    seq(classifier,[0xb500,0x0600,0x0e00,0x280b,0xdc03,0x2807,0xdb01,0x2001,0xe000,0x2000,0xbc02,0x4708]);
+    const pairBytes=[id,1,id+2,4,id+4,16,id+9,1,id+10,4,id+11,16];
+    b.set([...pairBytes,88,99],pairs);
     const avatars=api.prepareActors(b);
-    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,22);
+    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,26);
     assert.equal(avatars.frameSites.get(ROM+actorReads+300),"R[2]=NativeSpriteLayout.actorImage(g,R[3],false);");
     assert.equal(avatars.frameSites.get(ROM+actorReads+302),"R[0]=NativeSpriteLayout.actorImage(g,R[3],true);");
     assert.equal(avatars.frameSites.has(ROM+actorReads+304),false);
@@ -335,6 +353,17 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.equal(avatars.sites.has(ROM+actorReads+296),false);
     assert.equal(avatars.sites.get(ROM+actorReads+286),"R[3]=NativeSpriteLayout.actorField(g,R[5],8,2);");
     assert.equal(avatars.stackImageTemplate,true);
+    for(const [pc,field] of [[forward+28,0],[forward+36,1],[inverse+26,1],[inverse+36,0]]){
+        const rc=new Int32Array(16),g={rb(v){assert.equal(v,rc[0]);return 255;}};
+        const read=new Function("R","g",avatars.sites.get(ROM+pc));
+        for(let i=0;i<6;i++){rc[0]=ROM+pairs+2*i+field;read(rc,g);assert.equal(rc[0],pairBytes[2*i+field]);}
+        for(const bad of [1-field,-2,12+field,14+field]){rc[0]=ROM+pairs+bad;read(rc,g);assert.equal(rc[0],255);}
+    }
+    for(const [at,v] of [[forward+50,0x2a03],[inverse+56,0xd9eb],[apply+26,0x7829],[ownership+22,0x71e9],
+        [classifier+14,0x2002],[pairs+2,0x0300],[pairs+7,0x0200]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(v,at);
+        assert.equal(api.prepareActors(bad).sites.has(ROM+forward+28),false,at.toString(16));
+    }
     assert.equal(avatars.stackAdjacentImageTemplate,true);
     for(const edit of [x=>x.writeUInt16LE(0xac07,adjacent+4),x=>x.writeUInt16LE(0x6041,adjacent+12),
         x=>x.writeUInt16LE(0x9402,adjacent+26),x=>x.writeUInt16LE(0x4669,adjacent+74),

@@ -534,6 +534,48 @@ function prepareActors(rom){
             !shape(bl(create+48),[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x4688]))continue;
         stackAdjacentImageTemplate=true;break;
     }
+    // Forward and reverse lookups translate the same three (ID, flag)
+    // pairs per avatar mode. Prove the loop and byte stride twice and
+    // link the live mode byte to its Boolean producer; never read past
+    // the two established modes even if corrupted RAM contains another.
+    for(const p of find(rom,0xffff,0x42a8,HEADER+30,rom.length-102)){
+        const f=p-30,g=f+64,apply=g+68;
+        if(!shape(f,[0xb570,0x0600,0x0e05,0x0609,0x0e09,0x2200])||(h(f+12)&0xff00)!==0x4b00||
+            !shape(f+14,[0x0048,0x1840,0x0044,0x1c5e,0x0050,0x1901,0x18c8,0x7800,0x42a8,0xd104,
+                0x1988,0x7800,0xe007])||!shape(f+44,[0x1c50,0x0600,0x0e02,0x2a02,0xd9ef,0x2001,0xbc70,0xbc02,0x4708])||
+            !shape(g,[0xb570])||(h(g+2)&0xff00)!==0x4800||!shape(g+4,[0x7805,0x2200])||(h(g+8)&0xff00)!==0x4b00||
+            !shape(g+10,[0x79c1,0x0048,0x1840,0x0044,0x1c5e,0x0050,0x1901,0x1988,0x7800,0x4028,0x2800,
+                0xd006,0x18c8,0x7800,0xe009])||
+            !shape(g+48,[0x1c50,0x0600,0x0e02,0x2a02,0xd9ec,0x2000,0xbc70,0xbc02,0x4708]))continue;
+        // The two adjacent state helpers agree on their mutable owner.
+        const state=literal(g+2)?.value,base=literal(f+12)?.value,at=base-ROM;
+        if(state===undefined||!(state>=0x02000000&&state+8<=0x02040000||state>=0x03000000&&state+8<=0x03008000)||
+            base===undefined||(at&1)||!ok(at,12)||ov(at,12,f,152)||literal(g+8)?.value!==base||
+            !shape(apply,[0xb530,0x1c0c,0x0600,0x0e00,0x0624,0x0e24])||
+            (h(apply+12)&0xff00)!==0x4d00||literal(apply+12)?.value!==state||
+            !shape(apply+14,[0x79e9])||bl(apply+16)!==f||
+            !shape(apply+20,[0x0600,0x0e00,0x4320,0x7869,0x4308,0x7068]))continue;
+        let owner=false;
+        for(const wr of find(rom,0xffff,0x71e8,HEADER+22,rom.length-16)){
+            if((h(wr-22)&0xff00)!==0x4d00||literal(wr-22)?.value!==state||
+                !shape(wr-20,[0x7168,0x7129])||(h(wr-16)&0xff00)!==0x4900||
+                !shape(wr-14,[0x00c4,0x1824,0x00a4,0x1864,0x7960])||
+                !shape(wr+2,[0x7960,0x2120])||bl(wr+6)!==apply)continue;
+            const b=bl(wr-4);
+            if(shape(b,[0xb500,0x0600,0x0e00,0x280b,0xdc03,0x2807,0xdb01,0x2001,0xe000,0x2000,0xbc02,0x4708])){
+                owner=true;break;
+            }
+        }
+        if(!owner)continue;
+        const values=Array.from({length:12},(_,i)=>rom.readUInt8(at+i));
+        const ids=values.filter((_,i)=>(i&1)===0),flags=values.filter((_,i)=>i&1);
+        if(new Set(ids).size!==6||ids.some(x=>x>63)||new Set(flags.slice(0,3)).size!==3||
+            flags.some((x,i)=>x<1||x>128||(x&(x-1))||x!==flags[i%3]))continue;
+        for(const [addr,field] of [[f+28,0],[f+36,1],[g+26,1],[g+36,0]]){
+            const expr=values.reduceRight((tail,v,i)=>(i&1)===field?`R[0]==${hex(base+i)}?${v}:${tail}`:tail,"g.rb(R[0])");
+            if(!sites.has(ROM+addr))sites.set(ROM+addr,`R[0]=${expr};`);
+        }
+    }
     return {records,tables,sites,frameSites,stackImageTemplate,stackAdjacentImageTemplate};
 }
 // A ROM image descriptor is indexed by an animation command, but also
