@@ -42,6 +42,7 @@
         "arm-dispatch",
         "thumb-dispatch",
         "thumb-callback-catalog",
+        "computed-bucket-vtables",
         "thumb-enum-tables",
         "iwram",
         "memory-ranges",
@@ -340,6 +341,10 @@
     },
     "cpuset-closed-flow": {
       "bash": "java/check-cpuset-bank.sh"
+    },
+    "computed-bucket-vtables": {
+      "bash": "java/check-computed-bucket-vtables.sh",
+      "quick": true
     },
     "thumb-callback-catalog": {
       "node": "tools/tests/thumb-callback-catalog.js",

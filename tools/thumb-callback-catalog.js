@@ -1864,6 +1864,26 @@ function objectMethods(rom){
         addObject(lit(p-14,1));
         if(roots.size>64)return {sites,tables,results,resultSites};
     }
+    // Another linked-list constructor derives the next link from a
+    // per-interrupt bucket rather than loading a constant next address.
+    // Require both link fields and receiver to be stored to the same node
+    // as the vtable, and prove the bucket itself is in ordinary WRAM.
+    for(const p of find(rom,0xffc0,0x60c0,HEADER+14,rom.length-1)){
+        if(!fit(p-14,16))continue;
+        const table=h(p)&7,node=(h(p)>>>3)&7,ldHead=h(p-12),head=ldHead>>>8&7,
+            move=h(p-10),link=move&7,add=h(p-8),bucket=add&255,prev=h(p-6);
+        if(new Set([table,node,head,link]).size!==4||(ldHead&0xff00)!==(0x4800|head<<8)||
+            ![head<<3|link,0x1c00|head<<3|link].includes(move)||
+            (add&0xff00)!==(0x3000|link<<8)||bucket<4||(bucket&3)||
+            (prev&0xfff8)!==(0x6000|node<<3)||(prev&7)===link||
+            h(p-4)!==(0x6040|node<<3|link)||(h(p-2)&0xfff8)!==(0x6080|node<<3))continue;
+        const base=lit(p-12,head);
+        if(base===null||(base&3)||
+            !(base>=0x02000000&&base+bucket+4<=0x02040000||
+              base>=0x03000000&&base+bucket+4<=0x03008000))continue;
+        addObject(lit(p-14,table));
+        if(roots.size>64)return {sites,tables,results,resultSites};
+    }
     const ordered=Array.from(roots).sort((a,b)=>a-b);
     for(const [i,base] of ordered.entries()){
         const p=base-BASE,end=i+1<ordered.length?ordered[i+1]-BASE:rom.length,methods=[];
