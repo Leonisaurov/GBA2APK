@@ -1589,6 +1589,7 @@ if (javaDir) {
     // Evidence from compilation alone; no trace or live RAM inspection.
     const ramTransfer=(bank,site,mechanism)=>({
       mechanism,copySite:site,source:bank.source,destination:bank.dest,bytes:bank.bytes,
+      ...(bank.argumentsFrom?{argumentsFrom:bank.argumentsFrom}:{}),
       entries:bank.entryPoints.map(address=>({address:address&~1,isa:address&1?"Thumb":"ARM"})),
     });
     summary.staticRamCode={

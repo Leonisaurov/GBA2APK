@@ -4,16 +4,16 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."&&pwd)
 d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 node "$root/tools/tests/late-ram-copy.js" "$d"
-for n in 0 1 2 3;do
+for n in 0 1 2 3 4 5 6 7;do
     node "$root/tools/recompiler.js" "$d/late-ram-$n.gba" 180 --java-dir "$d/g$n" --profile "$root/tools/profile-empty.json" --no-cartridge --typed-crt --audit "$d/a$n.json"
     read -r -a x < "$d/late-ram-$n.expect"
-    node - "$d/a$n.json" "${x[0]}" <<'JS'
+    node - "$d/a$n.json" "${x[0]}" "${x[2]}" <<'JS'
 const t=require(process.argv[2]).staticRamCode.transfers;
-if(t.length!==1||t[0].destination!==Number(process.argv[3])||
+if(t.length!==1||t[0].argumentsFrom!==process.argv[4]||t[0].destination!==Number(process.argv[3])||
    t[0].entries.length!==1||t[0].entries[0].isa!=="Thumb"||
    t[0].entries[0].address!==t[0].destination)throw Error("wrong static RAM proof");
 JS
     "${j}javac" --release 8 -d "$d/c$n" "$d/g$n/"*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/LateRamCopyProbe.java"
     rm "$d/late-ram-$n.gba";read -r -a x < "$d/late-ram-$n.expect"
-    "${j}java" -cp "$d/c$n" com.gba2apk.game.LateRamCopyProbe "${x[@]}"
+    "${j}java" -cp "$d/c$n" com.gba2apk.game.LateRamCopyProbe "${x[0]}" "${x[1]}"
 done

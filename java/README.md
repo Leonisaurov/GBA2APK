@@ -366,7 +366,10 @@ enlaza estáticamente la operación de copia (origen, destino y tamaño) con
 una entrada de ejecución (por ejemplo, una llamada Thumb a un puente
 `BX` cuyo registro carga el destino). Desensambla desde esa entrada
 con el modo ARM/Thumb correspondiente. Un valor que solo parezca una
-dirección de RAM no autoriza la ejecución.
+dirección de RAM no autoriza la ejecución. Si los argumentos se calculan
+en vez de cargarse directamente, se comprueba un tramo Thumb acotado con
+valores constantes; las lecturas indeterminadas y el flujo no analizado
+interrumpen esa prueba.
 
 Se puede comprobar antes de ejecutar cualquier cuadro:
 

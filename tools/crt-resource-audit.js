@@ -255,6 +255,39 @@ function initializeRanges(rom){
 // Associate a direct startup CpuSet/CpuFastSet bank (including a proven second
 // stage) with the veneers that export its RAM entry points. A candidate
 // is not dispatched until its reachable code and literal roles are proved.
+// Local constant expressions preceding a Thumb copy. Unknown input or
+// control flow ends the slice; runtime still checks all proven arguments.
+function thumbCopyConstants(rom,site){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length);
+    const values=Array(8).fill(null),pools=[];
+    let start=Math.max(0xc0,site-24);
+    const unary=(r,v,f)=>values[r]=v===null?null:f(v)>>>0;
+    const binary=(r,a,b,f)=>values[r]=a===null||b===null?null:f(a,b)>>>0;
+    for(let p=start;p<site;p+=2){
+        const op=h(p),dst=op&7,src=(op>>>3)&7,reg=(op>>>8)&7,k=op&255;
+        if((op&0xf800)===0x4800){
+            const q=((p+4)&~3)+4*k;
+            values[reg]=fit(q,4)?w(q):null;
+            if(fit(q,4))pools.push(q);
+        }else if((op&0xf800)===0xa000){
+            values[reg]=ROM+((p+4)&~3)+4*k;
+        }else if((op&0xf800)===0x2000)values[reg]=k;
+        else if((op&0xf800)===0x3000)unary(reg,values[reg],a=>a+k);
+        else if((op&0xf800)===0x3800)unary(reg,values[reg],a=>a-k);
+        else if((op&0xf800)===0x1800){
+            const n=(op>>>6)&7,b=op&0x0400?n:values[n];
+            binary(dst,values[src],b,(a,b)=>op&0x0200?a-b:a+b);
+        }else if((op&0xe000)===0&&(op&0x1800)!==0x1800){
+            const bits=(op>>>6)&31,mode=(op>>>11)&3;
+            unary(dst,values[src],v=>mode===0?v<<bits:mode===1?(bits?v>>>bits:0):
+                (bits?v>>bits:v>>31));
+        }else if((op&0xffc0)===0x4300)binary(dst,values[dst],values[src],(a,b)=>a|b);
+        else if(op!==0x46c0){values.fill(null);pools.length=0;start=p+2;}
+    }
+    if(values.slice(0,3).some(v=>v===null)||pools.some(p=>overlaps(p,4,start,site+2-start)))return null;
+    return {args:values.slice(0,3),start,pools};
+}
+
 function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
     const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),result=[];
     const ldr=(p,rd)=>{
@@ -296,7 +329,7 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         }
     }
     // A Thumb routine may install a bank later, after an input/state
-    // transition. The three literal arguments and exported bank roots
+    // transition. A bounded constant slice and exported bank roots
     // provide the same proof independently of placement in the ROM.
     const h=p=>rom.readUInt16LE(p);
     const loadThumb=(p,r)=>{
@@ -305,17 +338,22 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         return fit(q,4)?w(q):null;
     };
     for(const service of [0xdf0b,0xdf0c])for(const p of candidateOffsets(rom,0xffff,service,0xc6,rom.length-1)){
-        const source=loadThumb(p-6,0),dest=loadThumb(p-4,1),control=loadThumb(p-2,2),fast=service===0xdf0c;
-        if(source===null||dest===null||control===null||(source|dest)&3||
+        const fast=service===0xdf0c,literalArgs=[loadThumb(p-6,0),loadThumb(p-4,1),loadThumb(p-2,2)];
+        const direct=literalArgs.every(v=>v!==null),proof=direct?null:thumbCopyConstants(rom,p);
+        if(!direct&&!proof)continue;
+        const [source,dest,control]=direct?literalArgs:proof.args;
+        if((source|dest)&3||
             ((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)continue;
         const count=control&0x1fffff;
         if(fast&&(count&7))continue;
         const bytes=count*(fast||(control&0x04000000)?4:2),regionEnd=dest>=0x02000000&&dest<0x02040000?
             0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
         if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||!fit(source-ROM,bytes)||
-            overlaps(source-ROM,bytes,p-6,8))continue;
+            overlaps(source-ROM,bytes,proof?.start??p-6,p+2-(proof?.start??p-6))||
+            proof?.pools.some(at=>overlaps(source-ROM,bytes,at,4)))continue;
         const roots=exportedRamEntries(rom,source,dest,bytes);
-        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,mechanism:fast?"CpuFastSet":"CpuSet"});
+        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,
+            mechanism:fast?"CpuFastSet":"CpuSet",argumentsFrom:direct?"literal":"constant-slice"});
         if(result.length>64)return [];
     }
     // Immediate DMA3 may also install known code well after startup. Prove
