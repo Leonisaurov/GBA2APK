@@ -8,6 +8,7 @@ public final class Game {
     public static final int W=240,H=160;
     static final int CPSR_T=32, N=0x80000000,Z=0x40000000,C=0x20000000,V=0x10000000;
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
+    private static final int RECTANGULAR_WINDOW=0x80;
     private static final int RASTER_FIELDS=14,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private transient int[] activeRaster;
@@ -1621,7 +1622,8 @@ public final class Game {
             boolean v0=(ctrl&0x2000)!=0&&windowRange(y,y0),
                 v1=(ctrl&0x4000)!=0&&windowRange(y,y1);
             for(int x=0;x<W;x++)
-                windows[y*W+x]=v0&&windowRange(x,x0)?io[0x48]:v1&&windowRange(x,x1)?io[0x49]:io[0x4a];
+                windows[y*W+x]=(byte)(v0&&windowRange(x,x0)?(io[0x48]&63)|RECTANGULAR_WINDOW:
+                    v1&&windowRange(x,x1)?(io[0x49]&63)|RECTANGULAR_WINDOW:io[0x4a]&63);
         }
     }
     private static int effect(int c,int d,int a,int b){
@@ -1645,7 +1647,12 @@ public final class Game {
     private void render(int[] raster){
         int ctrl=raw16(io,0),mode=ctrl&7,back=raw16(palette,0);
         if((ctrl&128)!=0){Arrays.fill(rgb,-1);return;}
-        windowed=(ctrl&0x6000)!=0;if(windowed)defineWindows(ctrl,raster);
+        boolean objectWindow=(ctrl&0x9000)==0x9000;
+        windowed=(ctrl&0x6000)!=0||objectWindow;
+        if(windowed){
+            defineWindows(ctrl,raster);
+            if(objectWindow)objects(ctrl,mode,true);
+        }
         int fixedBlend=raw16(io,0x50)|(raw16(io,0x52)<<16),fixedY=io[0x54]&31;
         effects=raster==null&&usesColorEffects(fixedBlend);
         if(raster!=null)for(int y=0;y<H&&!effects;y++)effects=usesColorEffects(raster[y*RASTER_FIELDS+BLEND_SAMPLE]);
@@ -1658,7 +1665,7 @@ public final class Game {
             if(mode==2&&(ctrl&0x800)!=0)affine(3,raster);
         }
         boolean sprites=(ctrl&0x1000)!=0;
-        if(sprites){Arrays.fill(objPri,99);objects(ctrl,mode);}
+        if(sprites){Arrays.fill(objPri,99);objects(ctrl,mode,false);}
         for(int y=0;y<H;y++){
             int sample=y*RASTER_FIELDS+BLEND_SAMPLE,blend=raster==null?fixedBlend:raster[sample];
             int style=(blend>>>6)&3,fa=Math.min(16,(blend>>>16)&31),fb=Math.min(16,(blend>>>24)&31);
@@ -1764,11 +1771,12 @@ public final class Game {
     }
     private static final int[][] SW={{8,16,32,64},{16,32,32,64},{8,8,16,32}};
     private static final int[][] SH={{8,16,32,64},{8,8,16,32},{16,32,32,64}};
-    private void objects(int ctrl,int mode){
+    private void objects(int ctrl,int mode,boolean maskOnly){
         for(int i=0;i<128;i++){
             int a0=raw16(oam,i*8),a1=raw16(oam,i*8+2),a2=raw16(oam,i*8+4),shape=a0>>>14;
             boolean rot=(a0&0x100)!=0,doubled=rot&&(a0&0x200)!=0;
-            if(shape>=3||!rot&&(a0&0x200)!=0||(a0&0xc00)>=0x800)continue;
+            int objMode=(a0>>>10)&3;
+            if(shape>=3||!rot&&(a0&0x200)!=0||objMode==3||(objMode==2)!=maskOnly)continue;
             int s=a1>>>14,w=SW[shape][s],h=SH[shape][s];
             int bw=doubled?w*2:w,bh=doubled?h*2:h,ox=a1&511,oy=a0&255;
             if(ox>=256)ox-=512;if(oy+bh>256)oy-=256;
@@ -1793,7 +1801,9 @@ public final class Game {
                 int c=vram[address]&255;if(!deep)c=(c>>((u&1)*4))&15;
                 if(c!=0){
                     int dst=(oy+y)*W+ox+x;
-                    if(prio<objPri[dst]&&(!windowed||(windows[dst]&16)!=0)){
+                    if(maskOnly){
+                        if((windows[dst]&RECTANGULAR_WINDOW)==0)windows[dst]=(byte)(io[0x4b]&63);
+                    }else if(prio<objPri[dst]&&(!windowed||(windows[dst]&16)!=0)){
                         objPri[dst]=prio;
                         objColor[dst]=raw16(palette,512+2*(deep?c:((a2>>>12)*16+c)))|((a0&0x400)!=0?65536:0);
                     }
