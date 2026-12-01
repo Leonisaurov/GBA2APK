@@ -5,7 +5,7 @@
     {
       "id": "local-link",
       "domain": "Two-console multiplayer register state and local transports, independently of the executable Android app",
-      "gates": ["link-multiplayer-core", "usb-wired-link"],
+      "gates": ["link-multiplayer-core", "usb-wired-link", "link-transports"],
       "open": ["Game serial MMIO, timing, session, APK UI and physical two-device validation"]
     },
     {
@@ -231,6 +231,10 @@
     },
     "link-multiplayer-core": {
       "bash": "java/check-link-multiplayer-core.sh",
+      "quick": true
+    },
+    "link-transports": {
+      "bash": "java/check-link-transports.sh",
       "quick": true
     },
     "usb-wired-link": {

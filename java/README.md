@@ -405,3 +405,30 @@ local. Un programa abortado se marca
 como `blocked`, y completar cuadros sin oráculo figura como `ran-unverified`,
 no como aprobado. Un resultado distinto de `verified` produce código de salida 1.
 No se incluyen ROMs, capturas ni archivos generados en el repositorio.
+
+## Transporte de enlace local (sin conexión al juego)
+
+`LinkConnection` envuelve un par de streams de bytes fiables y ordenados con
+un recurso de cierre común. La trama es `GBL1`, longitud de 16 bits big endian
+y entre 1 y 4096 bytes. Un encabezado o tamaño inválido, o una trama truncada, cierra
+la conexión; un EOF entre tramas es un cierre limpio. No definen el estado
+ni el reloj serie de GBA.
+
+- `TcpLink`: escucha en una dirección de interfaz explícita y acepta un peer por
+  llamada; usa TCP local por IP y puerto, sin descubrimiento automático. No
+  abrir al público: TCP no proporciona autenticación, cifrado ni aprobación de
+  sesión. La UI futura deberá seleccionar la interfaz, confirmar el peer y
+  manejar errores o cancelación.
+- `BluetoothLink`: RFCOMM clásico seguro de Android, con UUID de servicio fijo y
+  dispositivos previamente emparejados en Ajustes. Para Android 12+,
+  el llamador solicita `BLUETOOTH_CONNECT` antes de iniciar la sesión; no
+  hay escaneo, publicidad ni permiso de ubicación.
+  [Documentación de Android](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions).
+- Ejecutar lectura, conexión y escucha en un hilo de I/O, no en el hilo de UI
+  ni en el reloj del juego; el dueño del socket debe cerrarlo para cancelar.
+  Pasar el transporte conectado a la capa de sesión es un trabajo aparte.
+
+`bash java/check-link-transports.sh` comprueba tramas fragmentadas, entradas
+inválidas, 600 mensajes en ida y vuelta por TCP loopback, EOF y cancelación
+de escucha; con `ANDROID_JAR` también compila el adaptador RFCOMM.
+No verifica Wi-Fi físico, Bluetooth físico ni una partida.

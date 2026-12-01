@@ -37,10 +37,12 @@ app ni prueban que el guardado instantáneo de Android esté disponible.
   de dos participantes: roles, palabra de 16 bits, recepción, inicio,
   cancelación e IRQ. El núcleo todavía no está conectado a `Game` ni
   supone temporización exacta del cable.
-- [ ] Recuperar Wi-Fi local. El prototipo histórico intercambió datos entre
-  procesos por TCP local y con LinkCable_basic; eso no prueba dos teléfonos.
-- [ ] Integrar Bluetooth como transporte alternativo para el mismo
-  protocolo; verificar emparejamiento y pérdidas de conexión.
+- [x] Probar intercambio de mensajes TCP local, con cierre y tramas
+  inválidas en dos procesos. Esto permite usar Wi-Fi local cuando la app
+  abre una sesión; aún no es una prueba entre teléfonos.
+- [x] Compilar el transporte de Bluetooth clásico RFCOMM para dispositivos
+  emparejados y con permiso. Faltan abrirlo en la interfaz y comprobarlo
+  entre teléfonos, incluida pérdida de enlace y reconexión.
 - [x] Probar el adaptador TCP de USB sobre una red IP que Android ya haya
   establecido por cable ([alcance y límites](java/USB-LINK.md)). La JVM
   verificó ida y vuelta y el adaptador compila con Android SDK. No crea
