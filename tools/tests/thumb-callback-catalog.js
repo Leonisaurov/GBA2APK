@@ -828,3 +828,50 @@ for(const [literal,get,base,handlers,veneer,r,a,b,n] of [
     }
 }
 console.log("PASS literal selector ranges proved across all exits, callback register allocations and Thumb return encodings");
+for(const [outer,first,second,veneer,phase,count] of [[0x230,0x3b4,0x4d0,0x580,22,3],[0x2aa&~3,0x420,0x51a,0x610,40,5]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,v)=>v.forEach((op,i)=>h(p+2*i,op));
+    const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    const call=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    seq(first,[0xb510,0x1c04,0,0x7f20,0x0080,0x1880,0x2300|phase,0x5eca,0x6800,
+        0x0092,0x1812,0x6812,0x1c20]);
+    call(first+26,veneer);seq(first+30,[0x0600,0x2800,0xd003]);lit(first+4,2,(first+60)&~3,BASE+outer);
+    seq(second,[0xb530,0x1c04,0x1c0d,0,0x7f20,0x0080,0x1840,0x2200|phase,0x5ea9,0x6800,
+        0x0089,0x1809,0x680a,0x1c20,0x1c29]);
+    call(second+30,veneer);seq(second+34,[0x0600,0x2800,0xd103]);lit(second+6,1,(second+60)&~3,BASE+outer);
+    h(veneer,0x4710);
+    const regular=veneer+24,terminal=veneer+48;
+    seq(regular,[0xb500,0x2000,0xbc02,0x4708]);seq(terminal,[0x2001,0x4770]);
+    const rows=[];let next=outer+4*count;
+    for(let i=0;i<count;i++){
+        const n=2+(i&1),last=i===count-1;
+        rows.push(next);
+        for(let j=0;j<n;j++)w(next+4*j,BASE+(j<n-1?regular:terminal)+1);
+        next+=4*n;
+        // A nearby, independently referenced array must not be
+        // attributed to the first phase row just because it is code-like.
+        if(i===0){
+            const other=(first+80)&~3;lit(other,3,other+20,BASE+next);h(other+2,0x6818);
+            for(let j=0;j<3;j++)w(next+4*j,BASE+regular+1);next+=12;
+        }
+        if(last)for(let j=0;j<3;j++)w(next+4*j,BASE+regular+1);
+    }
+    for(let i=0;i<count;i++)w(outer+4*i,BASE+rows[(i+1)%count]);
+    const base=BASE+outer,inspect=x=>api.nestedPhaseCallbacks(x),plan=inspect(b);
+    assert.deepEqual(plan.banks.get(base),[...rows.slice(1),rows[0]].map(v=>BASE+v));
+    assert.deepEqual(plan.nested.get(base),rows.map(v=>BASE+v));
+    assert.deepEqual(plan.sites.get(BASE+first+22),{base,reg:2,address:2,bankReg:0});
+    assert.deepEqual(plan.sites.get(BASE+second+24),{base,reg:2,address:1,bankReg:0});
+    for(const [i,row] of rows.entries())assert.equal(plan.banks.get(BASE+row).length,2+(i&1));
+    assert.deepEqual([...plan.targets].sort((a,b)=>a-b),[BASE+regular+1,BASE+terminal+1]);
+    for(const edit of [x=>x.writeUInt16LE(0x2200|phase+2,second+14),x=>x.writeUInt16LE(0x4708,veneer),
+        x=>x.writeUInt32LE(BASE+outer,outer),x=>x.writeUInt32LE(0,rows[1]+4),
+        x=>{for(let i=0;i<8;i++)x.writeUInt32LE(BASE+regular+1,rows[count-1]+4*i);}]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(inspect(bad).banks.size,0);
+    }
+    if(dir){
+        const out=require('path').join(dir,'nested-'+count);fs.mkdirSync(out,{recursive:true});
+        api.emit(out,[],null,null,plan.banks,plan.nested);
+    }
+}
+console.log("PASS reordered nested object callback directories and independently fenced child phase rows");

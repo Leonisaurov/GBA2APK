@@ -798,6 +798,106 @@ function pairedPredicateActions(rom){
     return {banks,sites,targets};
 }
 
+// A pair of independent object handlers indexes a dense table of row
+// references and then calls through a signed phase index. The first
+// physically referenced row closes the directory. Each child is
+// fenced by the next distinct row or an independent literal reference.
+function nestedPhaseCallbacks(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const candidates=new Map(),banks=new Map(),sites=new Map(),targets=new Set(),nested=new Map();
+    for(const p of find(rom,0xffff,0x6800,HEADER+18,rom.length-35)){
+        if(!eq(p-10,[0x7f20,0x0080]))continue;
+        let base,kind,inner,src;
+        if(eq(p-16,[0xb510,0x1c04])&&eq(p-6,[0x1880])&&(h(p-4)&0xff00)===0x2300&&
+            eq(p-2,[0x5eca])&&eq(p+2,[0x0092,0x1812,0x6812,0x1c20])&&eq(bl(p+10),[0x4710])&&
+            eq(p+14,[0x0600,0x2800])&&(h(p+18)&0xff00)===0xd000){
+            base=lit(p-12,2);kind=0;inner=p+6;src=2;
+        }else if(eq(p-18,[0xb530,0x1c04,0x1c0d])&&eq(p-6,[0x1840])&&(h(p-4)&0xff00)===0x2200&&
+            eq(p-2,[0x5ea9])&&eq(p+2,[0x0089,0x1809,0x680a,0x1c20,0x1c29])&&eq(bl(p+12),[0x4710])&&
+            eq(p+16,[0x0600,0x2800])&&(h(p+20)&0xff00)===0xd100){
+            base=lit(p-12,1);kind=1;inner=p+6;src=1;
+        }else continue;
+        // The register-offset load follows the immediate directly.
+        const phase=h(p-4)&255;
+        if(base===null||(base&3)||!ok(base-BASE,12)||phase<2||phase>62||(phase&1))continue;
+        const group=candidates.get(base)||[];
+        if(group.length<16)group.push({p,kind,inner,src,phase});
+        candidates.set(base,group);
+        if(candidates.size>32)return {banks,sites,targets,nested};
+    }
+    for(const [base,reads] of candidates){
+        if(reads.length>=16||new Set(reads.map(x=>x.kind)).size<2||new Set(reads.map(x=>x.phase)).size!==1)continue;
+        const at=base-BASE,rows=[];let first=Infinity,found=false;
+        for(let q=at;q<=first&&rows.length<=256;q+=4){
+            if(q===first){found=rows.length>=2;break;}
+            if(!ok(q,4))break;
+            const row=w(q)-BASE;
+            if(row<=q||row>at+4*256+0x2000||row&3||!ok(row,8))break;
+            first=Math.min(first,row);rows.push(row);
+        }
+        if(!found)continue;
+        const unique=[...new Set(rows)].sort((a,b)=>a-b),last=unique[unique.length-1];
+        const fences=new Set(unique);
+        for(const p of find(rom,0xf800,0x4800,HEADER,rom.length-4)){
+            const ptr=lit(p,h(p)>>>8&7),q=ptr-BASE;
+            // Accept only a literal read followed by an instruction
+            // which actually uses the selected address register.
+            if(q<first||q>last+24||(q&3)||fences.has(q))continue;
+            const op=h(p+2),reg=h(p)>>>8&7;
+            if((op&0xf800)===0x6800&&(op>>>3&7)===reg)fences.add(q);
+        }
+        const bounds=[...fences].sort((a,b)=>a-b),pages=new Map(),fns=new Set();
+        const kind=t=>{
+            const q=t-BASE-1;
+            if(!(t&1)||!ok(q,16)||q>=at&&q<last+24||Math.abs(q-reads[0].p)>0x20000)return 0;
+            const a=h(q);
+            if((a&0xff00)===0xb500&&translateThumb(a,BASE+q,h(q+2))!==null)return 1;
+            if(eq(q,[0x2001,0x4770]))return 2;
+            if((a&0xff00)===0x3100&&eq(q+2,[0x7808])&&(h(q+4)&0xff00)===0x2200&&
+                eq(q+6,[0x4310,0x7008,0x2001,0x4770]))return 2;
+            if(eq(q+2,[0x84c8,0x8e48,0x3001,0x8648,0x2000,0x4770])&&(a===0x2000||(a&0xff00)===0x4800))return 1;
+            if((a&0xf800)===0x7800||(a&0xf800)===0x3000||(a&0xf800)===0x0000){
+                for(let k=1;k<=7;k++){
+                    const op=h(q+2*k),top=op&0xf800;
+                    if(op===0x4770)return 1;
+                    if(![0,0x0800,0x2000,0x4000,0x7000,0x7800,0x8000].includes(top))break;
+                }
+            }
+            return 0;
+        };
+        for(const row of unique){
+            const next=bounds.find(q=>q>row),limit=Math.min(next?(next-row)/4:8,8),page=[];
+            let closed=next!==undefined&&next-row<=4*limit;
+            for(let i=0;i<limit&&ok(row+4*i,4);i++){
+                const v=w(row+4*i),tag=kind(v);
+                if(!tag){closed=true;break;}
+                page.push(v);
+                if(tag===2&&i>=1&&(!next||next-row>16)){closed=true;break;}
+            }
+            if(page.length<2||!closed)break;
+            pages.set(row+BASE,page);
+            for(const v of page)fns.add(v);
+        }
+        if(pages.size!==unique.length||banks.size+pages.size>512||
+            banks.has(base)||[...pages.keys()].some(q=>banks.has(q)))continue;
+        banks.set(base,rows.map(v=>v+BASE));nested.set(base,[...pages.keys()]);
+        for(const [q,page] of pages)banks.set(q,page);
+        for(const v of fns)targets.add(v);
+        for(const {p,inner,src} of reads){
+            sites.set(BASE+p,{base,reg:0,address:0});
+            sites.set(BASE+inner,{base,reg:2,address:src,bankReg:0});
+        }
+    }
+    return {banks,sites,targets,nested};
+}
+
 function effectCallbacks(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -865,7 +965,7 @@ function effectCallbacks(rom){
     for(const [p,site] of pairs.sites)if(merged.has(site.base)&&!sites.has(p))sites.set(p,site);
     return {banks,sites,targets};
 }
-function emit(dir,plans,objectTables,actorColumns,effectBanks){
+function emit(dir,plans,objectTables,actorColumns,effectBanks,nested){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
         if(p.address!==undefined){
@@ -895,6 +995,14 @@ function emit(dir,plans,objectTables,actorColumns,effectBanks){
         lines.push("        }return g.rw(p);","    }");
         for(const [base,a] of effectBanks)
             lines.push(`    private static final int[] EF${base}={${a.map(hex).join(",")}};`);
+    }
+    if(nested?.size){
+        lines.push("    static int nested(Game g,int p,int row,int outer){switch(outer){");
+        for(const [base,rows] of nested)
+            lines.push(`        case ${hex(base)}:if(java.util.Arrays.binarySearch(N${base},row)>=0)return effect(g,p,row);break;`);
+        lines.push("        }return g.rw(p);","    }");
+        for(const [base,rows] of nested)
+            lines.push(`    private static final int[] N${base}={${[...rows].sort((a,b)=>a-b).map(hex).join(",")}};`);
     }
     if(objectTables&&objectTables.tables.size){
         lines.push("    static int objectMethod(Game g,int p){switch(p){");
@@ -1446,4 +1554,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};

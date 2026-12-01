@@ -246,7 +246,15 @@ const taskFlowTargets=new Set(),taskWriters=new Map(),
 const boundedAllocatedStates=thumbCallbacks?.boundedAllocatedStates(rom,taskWriters);
 const publishedActorCatalog=thumbCallbacks?.publishedActorCatalog(rom);
 const stackCallbackCopies=thumbCallbacks?.stackCallbackCopies(rom);
-const effectCallbacks=thumbCallbacks?.effectCallbacks(rom);
+const effectCallbacks=thumbCallbacks?.effectCallbacks(rom),nestedPhaseCallbacks=thumbCallbacks?.nestedPhaseCallbacks(rom);
+if(nestedPhaseCallbacks)for(const [outer,rows] of nestedPhaseCallbacks.nested){
+  if([outer,...rows].some(a=>effectCallbacks.banks.has(a)))continue;
+  for(const a of [outer,...rows])effectCallbacks.banks.set(a,nestedPhaseCallbacks.banks.get(a));
+  for(const [site,plan] of nestedPhaseCallbacks.sites)if(plan.base===outer&&!effectCallbacks.sites.has(site))
+    effectCallbacks.sites.set(site,plan);
+  for(const a of rows)for(const target of nestedPhaseCallbacks.banks.get(a))effectCallbacks.targets.add(target);
+  (effectCallbacks.nested??=new Map()).set(outer,rows);
+}
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom,indexedTaskCatalog,indexedFade.plans):null;
@@ -783,8 +791,9 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(R[1]==${source}){${restore}R[1]+=${4*rows.length};}else{ ${c} }`;
       }
       if(effectCallbacks?.sites.has(a)){
-        const {base,reg,address=reg}=effectCallbacks.sites.get(a);
-        c=`R[${reg}]=NativeThumbCallbacks.effect(g,R[${address}],${base});`;
+        const {base,reg,address=reg,bankReg}=effectCallbacks.sites.get(a);
+        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.effect(g,R[${address}],${base});`:
+          `R[${reg}]=NativeThumbCallbacks.nested(g,R[${address}],R[${bankReg}],${base});`;
       }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
       if(spriteReset&&spriteReset.sites.has(a)){
@@ -1682,7 +1691,7 @@ if (javaDir) {
   if(audioPlayers&&audioPlayers.plans.length)audioPlayersModule.emit(javaDir,audioPlayers.plans);
   if(directSound&&directSound.plans.length)directSoundModule.emit(javaDir,directSound.plans);
   if(thumbCallbackPlans.length||objectMethods?.sites.size||publishedActorCatalog?.propertyReads.size||effectCallbacks?.banks.size)
-    thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods,publishedActorCatalog?.columns,effectCallbacks?.banks);
+    thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods,publishedActorCatalog?.columns,effectCallbacks?.banks,effectCallbacks?.nested);
   if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);
