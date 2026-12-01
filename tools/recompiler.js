@@ -794,8 +794,8 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(R[${sourceReg}]==${source}){${restore}R[${sourceReg}]+=${4*rows.length};}else{ ${c} }`;
       }
       if(effectCallbacks?.sites.has(a)){
-        const {base,reg,address=reg,bankReg,byte,half}=effectCallbacks.sites.get(a);
-        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.${half!==undefined?"effectHalf":byte?"effectByte":"effect"}(g,R[${address}],${half??base});`:
+        const {base,reg,address=reg,bankReg,byte,half,delta=0}=effectCallbacks.sites.get(a);
+        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.${half!==undefined?"effectHalf":byte?"effectByte":"effect"}(g,R[${address}]${delta?`+${delta}`:""},${half??base});`:
           `R[${reg}]=NativeThumbCallbacks.nested(g,R[${address}],R[${bankReg}],${base});`;
       }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
@@ -938,17 +938,17 @@ function buildBlockTop(addr, thumb, queue) {
       if(localThumbModule&&prevAddr===a-2&&
           (n>=3&&(half&0xf800)===0x6800||n>=2&&(half&0xf800)===0x5800)){
         let i=localThumbLoads.get(a);
-        if(i===undefined&&localThumbPlans.length<128){
+        if(i===undefined){
           const plan=localThumbModule.inspect(rom,off);
           if(plan){
             i=localThumbPlans.length;
             localThumbPlans.push(plan);localThumbLoads.set(a,i);
             for(const target of plan.targets)seedTarget(target|1);
             guardedThumbTransfers.add(a+(plan.movOffset||2));
-          }
+          }else localThumbLoads.set(a,-1);
         }
-        if(i!==undefined){
-          c=`NativeLocalThumbDispatch.target${i}(g);`;
+        if(i!==undefined&&i>=0){
+          c=`NativeLocalThumbDispatch.${localThumbModule.owner(i)}.target${i}(g);`;
           for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
         }
       }

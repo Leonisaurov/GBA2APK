@@ -1051,3 +1051,40 @@ for(const [f,base,firstCode,thunk,counts,order] of [
     }
 }
 console.log("PASS exact timing columns and reordered variable-length nested phase rows");
+for(const [one,two,run,bank,code,thunk,n] of [[0x26e,0x312,0x40a,0x760,0x5bc,0x666,2],[0x2c0,0x370,0x490,0x832&~3,0x640,0x6ee,3]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,r,q,v)=>{
+        h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);
+    };
+    const head=[0xb570,0x0600,0x0609,0x0e05,0x0e0c,0x2300];
+    for(const [q,op] of [[one,0x7890],[two,0x78d0]]){
+        seq(q-12,head);lit(q,1,(q+36)&~3,BASE+bank);
+        seq(q+2,[0x7808,0x2800,0xd019,0x1c0e,0x0058,0x18c0,0x0080,0x1982,0x7810,0x42a8,
+            0xd107,0x7850,0x42a0,0xd104,op,0xe00d]);
+        seq(q+40,[0x1c58,0x0600,0x0e03,0x0058,0x18c0,0x0080,0x1840,0x7800,0x2800,0xd1e6,0x2000,0xbc70,0xbc02,0x4708]);
+    }
+    const p=run-10,d=thunk-p-6;
+    seq(p-4,[0x1d18,0x1810,0x6800,0xf000|d>>12&2047,0xf800|d>>1&2047,0x2001,0xe01c]);h(thunk,0x4700);
+    lit(run,5,(run+72)&~3,BASE+bank);
+    seq(run+2,[0x0061,0x1908,0x0080,0x1940,0x7800,0x2800,0xd013,0x1c2b,0x1908,0x0082,0x18d1,0x7808,
+        0x42b8,0xd102,0x7848,0x42b0,0xd0e6,0x1c60,0x0600,0x0e04,0x0061,0x1908,0x0080,0x1940,0x7800,
+        0x2800,0xd1ec,0x2000,0xbcf0,0xbc02,0x4708]);
+    const fns=[code,code+12,code+24].map(a=>{seq(a,[0xb500,0x2001,0xbd00]);return BASE+a+1;});
+    const rows=[],slots=[];
+    for(let i=0;i<2*n;i++){
+        const reverse=i>=n,a=10+i%n,b=32;
+        const head=reverse?[b,a,0,1]:[a,b,1,0],row=[head.reduce((v,x,i)=>v|x<<(8*i),0),fns[+reverse],fns[2]];
+        rows.push(...row);slots.push(...head,...Array(8).fill(-1));row.forEach((v,j)=>w(bank+12*i+4*j,v));
+    }
+    slots.push(0);
+    const check=x=>api.transitionPairCatalog(x),plan=check(b),base=BASE+bank;
+    assert.deepEqual(plan.banks.get(base),rows);assert.deepEqual(plan.bytes.get(base),slots);
+    assert.deepEqual([...plan.targets].sort((a,b)=>a-b),fns);assert.equal(plan.sites.size,15);
+    assert.deepEqual(plan.sites.get(BASE+two+30),{base,reg:0,address:2,byte:true,delta:3});
+    for(const mutate of [x=>x.writeUInt8(64,bank+12*n),x=>x.writeUInt16LE(0x7890,two+30),
+        x=>x.writeUInt16LE(0x4708,thunk),x=>x.writeUInt32LE(fns[0],bank+24*n+4),
+        x=>x.writeUInt32LE(fns[0]-1,bank+4)]){
+        const bad=Buffer.from(b);mutate(bad);assert.equal(check(bad).banks.size,0);
+    }
+}
+console.log("PASS paired transition records, both flag columns, validated reverse edges and exact sentinel");

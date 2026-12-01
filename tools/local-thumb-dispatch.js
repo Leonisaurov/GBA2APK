@@ -271,9 +271,14 @@ exports.inspect=function(rom,p){
     return {rd,table:ROM+table,targets,fallback:fallback===null?null:ROM+fallback};
 };
 
+const owner=i=>"B"+(i>>>5);
+exports.owner=owner;
 exports.emit=function(dir,plans,helpers=[]){
     const out=["package com.gba2apk.game;","final class NativeLocalThumbDispatch {"];
     plans.forEach((p,i)=>{
+        // Keep the Java constant pool and per-class source size bounded
+        // without dropping later, independently proved switch sites.
+        if((i&31)===0)out.push(`static final class ${owner(i)} {`);
         const shift=p.values?p.scale:2,mask=(1<<shift)-1;
         out.push(`static void target${i}(Game g){int delta=g.R[${p.rd}]${p.values?"":"-"+HEX(p.table)};`,
             `if(delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
@@ -281,6 +286,7 @@ exports.emit=function(dir,plans,helpers=[]){
             `switch(delta>>>${shift}){`);
         (p.values||p.targets).forEach((target,n)=>out.push(`case ${n}:g.R[${p.rd}]=${HEX(target)};return;`));
         out.push('default:throw new AssertionError("selector Thumb");}}');
+        if((i&31)===31||i+1===plans.length)out.push("}");
     });
     helpers.forEach((h,i)=>{
         out.push(`static void helper${i}(Game g){switch(g.R[14]){`);

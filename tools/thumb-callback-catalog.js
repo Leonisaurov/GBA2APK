@@ -1118,6 +1118,65 @@ function timedPhaseCallbacks(rom){
     return {banks,sites,nested,half};
 }
 
+// Directional transition records supply two separately consumed flags
+// and two function slots. Require the same sentinel/stride in both
+// flag getters and in the indirect dispatch, not raw nearby pointers.
+function transitionPairCatalog(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const candidates=new Map(),banks=new Map(),bytes=new Map(),sites=new Map(),targets=new Set();
+    for(const p of find(rom,0xffff,0x7808,HEADER+14,rom.length-67)){
+        const q=p-2,base=lit(q,1);
+        if(base===null||(base&3)||!ok(base-BASE,36)||!eq(q-12,[0xb570,0x0600,0x0609,0x0e05,0x0e0c,0x2300])||
+            !eq(q+2,[0x7808,0x2800,0xd019,0x1c0e,0x0058,0x18c0,0x0080,0x1982,0x7810,0x42a8,0xd107,0x7850,0x42a0,0xd104])||
+            ![0x7890,0x78d0].includes(h(q+30))||!eq(q+32,[0xe00d])||
+            !eq(q+40,[0x1c58,0x0600,0x0e03,0x0058,0x18c0,0x0080,0x1840,0x7800,0x2800,0xd1e6,0x2000,0xbc70,0xbc02,0x4708]))continue;
+        const group=candidates.get(base)||[];
+        if(group.length<16)group.push(q);
+        candidates.set(base,group);
+        if(candidates.size>24)return {banks,bytes,sites,targets};
+    }
+    if(candidates.size)for(const p of find(rom,0xffff,0x6800,HEADER+4,rom.length-74)){
+        const q=p+10,base=lit(q,5),queries=candidates.get(base);
+        if(!queries||queries.length>=16||banks.has(base)||new Set(queries.map(q=>h(q+30))).size!==2||
+            !eq(p-4,[0x1d18,0x1810,0x6800])||!eq(bl(p+2),[0x4700])||!eq(p+6,[0x2001,0xe01c])||
+            !eq(q+2,[0x0061,0x1908,0x0080,0x1940,0x7800,0x2800,0xd013,0x1c2b,0x1908,0x0082,0x18d1,0x7808,
+                0x42b8,0xd102,0x7848,0x42b0,0xd0e6,0x1c60,0x0600,0x0e04,0x0061,0x1908,0x0080,0x1940,0x7800,
+                0x2800,0xd1ec,0x2000,0xbcf0,0xbc02,0x4708]))continue;
+        const at=base-BASE,words=[],tags=[],paths=new Set(),funcs=new Set();
+        let closed=false;
+        for(let i=0;i<=64&&ok(at+12*i,12);i++){
+            const a=at+12*i,head=w(a),one=w(a+4),two=w(a+8),x=head&255,y=head>>>8&255,
+                f=head>>>16&255,g=head>>>24;
+            if(!head&&!one&&!two){closed=i>=2;tags.push(0);break;}
+            if(!x||!y||x===y||f>3||g>3||paths.has(x+256*y)||
+                ![one,two].every(v=>{const t=v-BASE-1;return !!(v&1)&&ok(t,4)&&(h(t)&0xff00)===0xb500&&Math.abs(t-p)<0x8000;}))break;
+            paths.add(x+256*y);
+            funcs.add(one);funcs.add(two);words.push(head,one,two);
+            tags.push(x,y,f,g,-1,-1,-1,-1,-1,-1,-1,-1);
+        }
+        if(!closed||new Set([...paths].map(v=>((v>>>8)|(v&255)<<8)).filter(k=>paths.has(k))).size!==paths.size||
+            [...funcs].some(t=>overlaps(t-BASE-1,4,at,words.length*4+12)))continue;
+        const add=(p,reg,ptr,delta=0)=>sites.set(BASE+p,{base,reg,address:ptr,byte:true,delta});
+        banks.set(base,words);bytes.set(base,tags);
+        // The same base carries disjoint, width-specific views.
+        for(const t of funcs)targets.add(t);
+        sites.set(BASE+p,{base,reg:0,address:0});
+        for(const a of queries){
+            add(a+2,0,1);add(a+18,0,2);add(a+24,0,2,1);
+            add(a+30,0,2,h(a+30)===0x7890?2:3);add(a+54,0,0);
+        }
+        add(q+10,0,0);add(q+24,0,1);add(q+30,0,1,1);add(q+50,0,0);
+    }
+    return {banks,bytes,sites,targets};
+}
+
 function effectCallbacks(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -1129,14 +1188,14 @@ function effectCallbacks(rom){
         p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
     const banks=new Map(),sites=new Map(),targets=new Set(),palettes=new Set(),setup=new Map();
     function close(){
-        const inputs=[pairedPredicateActions(rom),movementClassifiers(rom)],bytes=new Map();
+        const inputs=[pairedPredicateActions(rom),movementClassifiers(rom),transitionPairCatalog(rom)],bytes=new Map();
         for(const group of inputs){
             const merged=new Set();
             for(const [base,rows] of group.banks)if(!banks.has(base)){
                 merged.add(base);banks.set(base,rows);
-                for(const t of rows)if(t)targets.add(t);
+                for(const t of rows)if(group.targets.has(t))targets.add(t);
             }
-            for(const [base,values] of group.bytes??[])if(!banks.has(base)&&!bytes.has(base)){
+            for(const [base,values] of group.bytes??[])if((!banks.has(base)||merged.has(base))&&!bytes.has(base)){
                 merged.add(base);bytes.set(base,values);
             }
             for(const [p,site] of group.sites)if(merged.has(site.base)&&!sites.has(p))sites.set(p,site);
@@ -1236,7 +1295,7 @@ function emit(dir,plans,objectTables,actorColumns,effectBanks,nested,effectBytes
     if(effectBytes?.size){
         lines.push("    static int effectByte(Game g,int p,int base){int d=p-base;if(d>=0)switch(base){");
         for(const [base,a] of effectBytes)
-            lines.push(`        case ${hex(base)}:if(d<${a.length})return CB${base}[d];break;`);
+            lines.push(`        case ${hex(base)}:if(d<${a.length}&&CB${base}[d]>=0)return CB${base}[d];break;`);
         lines.push("        }return g.rb(p);","    }");
         for(const [base,a] of effectBytes)
             lines.push(`    private static final int[] CB${base}={${a.join(",")}};`);
@@ -1313,6 +1372,15 @@ function discoverSetterTargets(rom){
             !eq(p+8,[0x1809,0x2000,0x7008,0x4770]))continue;
         const byte=base+((h(p+4)&255)<<((h(p+6)>>>6)&31));
         if(byte>=base&&isRam(byte&~3)&&!(byte>=slot&&byte<slot+4)&&(byte-base)<=4096)setters.add(p);
+    }
+    // A saved callback is executable when an independent adapter loads
+    // its exact mutable slot and passes it to a proved live setter.
+    // Discover those slots before validating their literal publishers.
+    if(setters.size)for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+        const op=h(p-2),r=op>>>3&7,disp=(op>>>6&31)*4,base=lit(p-4,r);
+        if(setters.has(bl(p))&&(op&0xf807)===0x6800&&base!==null&&isRam(base)&&isRam(base+disp))
+            owners.add(base+disp);
+        if(owners.size>192)return new Set();
     }
     // A publisher may assign the proved scheduler word directly
     // instead of calling a separate setter. Both literals are explicit
@@ -1803,4 +1871,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,timedPhaseCallbacks,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,transitionPairCatalog,timedPhaseCallbacks,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
