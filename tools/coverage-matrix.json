@@ -41,6 +41,7 @@
         "static-audit",
         "guarded-memory",
         "computed-thumb-register-targets",
+        "indirect-register-context",
         "relocated-holdouts",
         "arm-dispatch",
         "outlined-arm-dispatch",
@@ -195,6 +196,10 @@
     }
   ],
   "gates": {
+    "indirect-register-context": {
+      "node": "tools/tests/indirect-context.js",
+      "quick": true
+    },
     "computed-thumb-register-targets": {
       "bash": "java/check-computed-thumb-register-targets.sh"
     },

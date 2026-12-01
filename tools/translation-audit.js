@@ -78,15 +78,30 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         const exit=block.auditExit;
         if(!exit||exit.kind==="return")continue;
         const mode=block.key&1?"thumb":"arm",id=mode+":"+exit.site;
-        const item=bySite.get(id)??{site:exit.site,family:mode+"."+(exit.family??"other"),entryReachable:false};
+        const item=bySite.get(id)??{site:exit.site,family:mode+"."+(exit.family??"other"),entryReachable:false,
+            contexts:new Map()};
+        if(exit.targetContext){
+            const {register,preceding}=exit.targetContext,key=register+":"+preceding;
+            const old=item.contexts.get(key);
+            item.contexts.set(key,{register,preceding,entryReachable:!!old?.entryReachable||seen.has(block.key)});
+        }
         item.entryReachable||=seen.has(block.key);
         bySite.set(id,item);
     }
-    const familyCounts=new Map();
+    const familyCounts=new Map(),contextCounts=new Map();
+    let contextualSites=0;
+    const bank=r=>r<4?"r0-r3":r<8?"r4-r7":r<13?"r8-r12":r===13?"sp":r===14?"lr":"pc";
     for(const x of bySite.values()){
         const row=familyCounts.get(x.family)??{emittedSites:0,entryReachableSites:0};
         row.emittedSites++;if(x.entryReachable)row.entryReachableSites++;
         familyCounts.set(x.family,row);
+        if(x.contexts.size)contextualSites++;
+        for(const {register,preceding,entryReachable} of x.contexts.values()){
+            const k=x.family+"/"+bank(register)+"/"+preceding;
+            const count=contextCounts.get(k)??{emittedSites:0,entryReachableSites:0};
+            count.emittedSites++;if(entryReachable)count.entryReachableSites++;
+            contextCounts.set(k,count);
+        }
     }
     const suffixSites=[...bySite.values()].filter(x=>x.family==="thumb.bl-suffix"),
         provenSuffixes=new Set([...linkEdges.values()].map(x=>x.suffix));
@@ -120,6 +135,10 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
             indirectTransfers:{
                 scope:"unresolved indirect terminators in emitted blocks; no claims about undecoded code, conditional ARM exits or live coverage",
                 emittedSites:bySite.size,byFamily:Object.fromEntries([...familyCounts].sort()),
+                thumbRegisterContext:{
+                    scope:"local context only, not value provenance; a split site can have more than one predecessor context",
+                    sites:contextualSites,byContext:Object.fromEntries([...contextCounts].sort())
+                },
                 thumbLinkHalves:{
                     scope:"corroborated incoming paths and typed literal overlaps; neither excludes other callers",
                     suffixSites:suffixSites.length,
@@ -150,4 +169,27 @@ module.exports.indirectFamily=function(thumb,op){
         if((op&0x0c00f000)===0x0000f000)return "alu-pc";
     }
     return "other";
+};
+
+// Label an observed adjacent instruction only when it writes the actual
+// transfer register. This neither traces an alias nor claims dominance.
+module.exports.thumbTargetContext=function(op,previous){
+    const kind=op&0xff87;
+    if(kind!==0x4700&&kind!==0x4687)return null;
+    const register=(op>>>3)&15;
+    let preceding=previous===null?"block-entry":"no-adjacent-writer";
+    if(previous!==null){
+        const h=previous,d=h&7,n=(h>>>8)&7,format=h&0xf800;
+        if(format===0x4800&&n===register)preceding="pc-relative-load";
+        else if((format===0x6800||format===0x7800||format===0x8800)&&d===register||
+                (h&0xf000)===0x5000&&((h>>>9)&7)>=3&&d===register)preceding="memory-load";
+        else if(format===0x9800&&n===register||(h&0xff00)===0xbc00&&register<8&&(h&(1<<register)))
+            preceding="stack-load";
+        else if(format===0xc800&&register<8&&(h&(1<<register)))preceding="multiple-load";
+        else if((h&0xff00)===0x4600&&(d|((h>>>4)&8))===register||(h&0xffc0)===0&&d===register)
+            preceding="register-move";
+        else if((format===0x2000||format===0x3000||format===0x3800||format===0xa000)&&n===register||
+                 format===0x1800&&d===register)preceding="immediate-or-arithmetic";
+    }
+    return {register,preceding};
 };

@@ -85,3 +85,17 @@ un llamador se añade al grafo, pero otras entradas a la continuación
 siguen pendientes; una ruta comprobada no equivale a cubrir todas. Si la
 rutina puede leer RAM, escribir memoria o hacer otra llamada, se rechaza
 esa prueba en vez de inventar el resultado.
+
+El resumen se origina en el `BL` que el traductor ya decodificó y
+valida el prefijo de retorno hasta la transferencia. No depende del
+orden de recorrido ni de que la continuación ocupe un solo bloque.
+Se prueban tanto el retorno descubierto primero como el corte justo
+antes del salto, sin borrar las demás entradas no demostradas.
+
+La auditoría ahora separa los saltos por el registro de destino y la
+instrucción adyacente que efectivamente lo escribe. Esto orienta la
+siguiente prueba, pero no convierte una carga de pila en un retorno
+demostrado. En los cuatro programas de contraste se repitió `BX`
+después de una carga de pila como contexto frecuente. El próximo
+análisis de flujo debe distinguir retornos con enlace restaurado de
+destinos realmente calculados o cargados desde estructuras.

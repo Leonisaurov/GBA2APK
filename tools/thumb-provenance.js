@@ -153,4 +153,20 @@ function returnedRegister(rom,callerStart,callAt,site,reg){
     return result?.call?.at===callAt?{value:result.args[0],pools:result.pools,call:result.call}:null;
 }
 
-module.exports={copyArguments,literal,linearRegister,returnedRegister};
+// Starting only from a decoded direct BL, follow a bounded fall-through
+// across compiler block splits. The same strict semantic evaluator must
+// accept every instruction before a register transfer.
+function returnTransfer(rom,callerStart,callAt){
+    for(let at=callAt+4;at<=callAt+28&&valid(rom,at,2);at+=2){
+        const op=rom.readUInt16LE(at),kind=op&0xff87;
+        if(kind===0x4700||kind===0x4687){
+            const result=returnedRegister(rom,callerStart,callAt,at,(op>>>3)&15);
+            return result?{...result,at,isBx:kind===0x4700}:null;
+        }
+        if((op&0xe000)===0xe000||(op&0xf000)===0xd000||(op&0xff00)===0xbd00||
+           (op&0xff87)===0x4487||(op&0xf8ff)===0xc800)return null;
+    }
+    return null;
+}
+
+module.exports={copyArguments,literal,linearRegister,returnedRegister,returnTransfer};

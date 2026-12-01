@@ -23,3 +23,15 @@ assert.deepEqual(split.choices.map(x=>x.args),[[1,2,3],[1,4,5]]);
 h(0x104,0x4700);
 assert.deepEqual(copyArguments(b,0x110,[1,2]),{source:"branch-alternatives",choices:[]});
 console.log("PASS literal provenance, derived arguments and indivisible branch alternatives");
+
+const {returnTransfer}=require("../thumb-provenance");
+const call=0x100,leaf=0x180,delta=leaf-call-4;
+h(call,0xf000|((delta>>12)&2047));h(call+2,0xf800|((delta>>1)&2047));
+h(leaf,0x2008);h(leaf+2,0x4770);
+h(0x104,0x3003);h(0x106,0x46c0);h(0x108,0x4700);
+assert.equal(returnTransfer(b,call,call).value,11);
+h(0x104,0x4800); // PC-relative word overlaps the transfer instruction.
+assert.equal(returnTransfer(b,call,call),null);
+h(0x104,0xd000); // Even a branch to the transfer is not straight-line proof.
+assert.equal(returnTransfer(b,call,call),null);
+console.log("PASS leaf return summary rejects overlapping literals and conditional return prefixes");

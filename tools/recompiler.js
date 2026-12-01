@@ -55,8 +55,7 @@ const tileLayouts=scalarModule?.pairedTileLayoutTables(rom);
 const uploadLayouts=scalarModule?.tileUploadDimensions(rom);
 
 const guardedMemory=require("./guarded-memory").createGuardedMemory();
-const thumbProvenance=require("./thumb-provenance"),computedThumbTargets=new Map(),
-    directThumbContinuations=new Map();
+const thumbProvenance=require("./thumb-provenance"),computedThumbTargets=new Map();
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
@@ -1116,9 +1115,8 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
-      // Infer a local register value, or one available after a proven
-      // direct call from the decoded predecessor. Never change the original
-      // transfer; other entries to the continuation may still exist.
+      // Infer register targets from a known fall-through; never replace the
+      // actual transfer or infer values through an unknown read.
       if(fl.term==="dyn"&&(isBx||isMovPc)&&((half>>>3)&15)<8){
         const reg=(half>>>3)&15;
         let proof;
@@ -1128,18 +1126,13 @@ function buildBlockTop(addr, thumb, queue) {
           while(off-start<24&&seenLocal.has(ROM_BASE+start-2))start-=2;
           proof=thumbProvenance.linearRegister(rom,start,off,reg);
         }
-        const call=!proof&&directThumbContinuations.get(key);
-        const fromCall=call&&thumbProvenance.returnedRegister(rom,call.start,call.at,off,reg);
-        proof=proof||fromCall;
         if(proof){
           const raw=(isBx?proof.value:proof.value|1)>>>0;
           const aligned=raw&(raw&1?~1:~3),size=raw&1?2:4;
           if(aligned>=ROM_BASE+0xc0&&aligned-ROM_BASE+size<=erasedTail&&
               !proof.pools.some(p=>aligned-ROM_BASE<p+4&&p<aligned-ROM_BASE+size)&&seedTarget(raw)){
-            // One proven direct caller does not discharge other possible entries.
-            if(!fromCall)auditExit=null;
-            if(auditPath)computedThumbTargets.set(a,{site:a,target:(aligned|(raw&1))>>>0,kind:isBx?"bx":"mov-pc",
-                ...(fromCall?{source:"direct-leaf",call:ROM_BASE+fromCall.call.at,callee:ROM_BASE+fromCall.call.target}:{})});
+            auditExit=null;
+            if(auditPath)computedThumbTargets.set(a,{site:a,target:(aligned|(raw&1))>>>0,kind:isBx?"bx":"mov-pc"});
           }
         }
       }
@@ -1208,6 +1201,10 @@ function buildBlockTop(addr, thumb, queue) {
           seedTarget(isMovPc ? (target | 1) >>> 0 : target);
         }
       }
+      if(auditExit?.site===a&&auditExit.kind==="dynamic"){
+        const context=translationAudit.thumbTargetContext(half,prevAddr===a-2?romU16(off-2):null);
+        if(context)auditExit.targetContext=context;
+      }
       prevAddr = a;
       const adv = fl.pair ? 4 : 2;
       a = (a + adv) >>> 0;
@@ -1217,7 +1214,24 @@ function buildBlockTop(addr, thumb, queue) {
         if(fl.pair){
           let start=off;
           while(off-start<24&&seenLocal.has(ROM_BASE+start-2))start-=2;
-          directThumbContinuations.set(keyAt(a,true),{start,at:off});
+          // Summary edge from the decoded BL through its proven leaf and
+          // return fall-through. It is independent of CFG visitation order
+          // and never discharges other entries into the register transfer.
+          const trace=thumbProvenance.returnTransfer(rom,start,off);
+          if(trace){
+            const raw=(trace.isBx?trace.value:trace.value|1)>>>0;
+            const size=raw&1?2:4,offset=(raw&-size)-ROM_BASE;
+            if(offset>=0xc0&&offset+size<=erasedTail&&
+               !trace.pools.some(p=>offset<p+4&&p<offset+size)){
+              const edge={addr:(raw&-size)>>>0,thumb:size===2,viaReturn:true};
+              succs.push(edge);
+              if(auditPath){
+                const site=ROM_BASE+trace.at;
+                computedThumbTargets.set(site,{site,target:keyAt(edge.addr,edge.thumb),kind:trace.isBx?"bx":"mov-pc",
+                  source:"direct-leaf",call:ROM_BASE+off,callee:ROM_BASE+trace.call.target});
+              }
+            }
+          }
         }
         succs.push({ addr: a, thumb: true, local:true });
       }

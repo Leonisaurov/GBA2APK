@@ -4,7 +4,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."&&pwd)
 d=$(mktemp -d);trap 'rm -rf -- "$d"' EXIT
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 node "$root/tools/tests/computed-thumb-register-targets.js" "$d"
-for n in 0 1 2 3 4 5; do
+for n in 0 1 2 3 4 5 6 7; do
     read -r branch target marker stop call callee <"$d/target-$n.expect"
     for kind in target unknown; do
         node "$root/tools/recompiler.js" "$d/$kind-$n.gba" 64 --java-dir "$d/g-$kind-$n" \

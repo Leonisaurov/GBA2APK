@@ -39,3 +39,26 @@ for(const [id,rIn,rOut,kind,marker,start] of [[3,2,0,"thumb",0x51,0x200],[4,5,3,
     h(callee,0x6838|rOut); // a guest RAM load may not be assumed
     fs.writeFileSync(`${dir}/unknown-${id}.gba`,b);
 }
+
+// A statically visible but untaken conditional visits the continuation
+// before it discovers the BL predecessor. Translation must not depend on DFS order.
+for(const kind of ["target","unknown"]){
+    const b=fs.readFileSync(`${dir}/${kind}-3.gba`);
+    b.writeUInt32LE(ROM+0x1f9,0x118);
+    b.writeUInt16LE(0x2701,0x1f8);
+    b.writeUInt16LE(0xd004,0x1fa);
+    b.writeUInt16LE(0xe000,0x1fc);
+    fs.writeFileSync(`${dir}/${kind}-6.gba`,b);
+}
+fs.copyFileSync(`${dir}/target-3.expect`,`${dir}/target-6.expect`);
+
+// A separate route to the transfer makes it a known block start even
+// though normal execution returns just before it.
+for(const kind of ["target","unknown"]){
+    const b=fs.readFileSync(`${dir}/${kind}-3.gba`);
+    b.writeUInt32LE(ROM+0x1fd,0x118);
+    b.writeUInt16LE(0x2701,0x1fc);
+    b.writeUInt16LE(0xd003,0x1fe);
+    fs.writeFileSync(`${dir}/${kind}-7.gba`,b);
+}
+fs.copyFileSync(`${dir}/target-3.expect`,`${dir}/target-7.expect`);
