@@ -835,6 +835,17 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
+      // A Thumb return address may be intentionally manufactured with
+      // ADR/ADD and stored by PUSH {...,LR}, then consumed by POP {...,PC}.
+      if((half&0xff00)===0xbd00&&n>=4&&prevAddr===a-2&&romU16(off-2)===(0xb500|(half&255))){
+        const mov=romU16(off-4),add=romU16(off-6),adr=romU16(off-8),rm=(mov>>>3)&15;
+        if(rm<8&&(mov&0xff87)===0x4686&&(adr&0xff00)===(0xa000|(rm<<8))){
+          let adjustment=null;
+          if((add&0xff00)===(0x3000|(rm<<8)))adjustment=add&255;
+          else if((add&0xfe3f)===(0x1c00|(rm<<3)|rm))adjustment=(add>>>6)&7;
+          if(adjustment!==null)seedTarget(((((a-4)&~3)+4*(adr&255)+adjustment)|1)>>>0);
+        }
+      }
       // Common agbcc switch: LSL r0,#2; LDR r1,table; ADD r0,r0,r1;
       // LDR r0,[r0]; MOV pc,r0. Table entries are even but remain Thumb.
       if (half === 0x4687 && n>=4 && prevAddr===a-2 &&
@@ -986,6 +997,17 @@ function buildBlockTop(addr, thumb, queue) {
       if (fl.term === "dyn" && prevAddr === a - 4) {
         const bx=(instr & 0xFFFFFFF0)===(0xE12FFF10 | 0);
         const movPc=(instr & 0xFFFFFFF0)===(0xE1A0F000 | 0);
+        // An immediately stored ADR value can be read back with LDR pc.
+        // Seeds are possible successors only; the memory access still runs.
+        if(n>=2&&((instr&0xfe50f000)>>>0)===0xe410f000){
+          const store=romU32(off-4),reg=store>>>12&15,base=instr>>>16&15;
+          const offset=op=>(op&0x01000000)?((op&0x00800000)?1:-1)*(op&4095):0;
+          if(((store&0xff700000)>>>0)===0xe5000000&&base<15&&base!==reg&&reg<15&&
+              (store>>>16&15)===base&&offset(store)===offset(instr)){
+            const target=armAdrTarget(romU32(off-8),a-8,reg);
+            if(target!==null)seedTarget((target&~3)>>>0);
+          }
+        }
         if(bx||movPc){
           const r=instr&15;
           let previous=romU32(off-4),at=prevAddr;
