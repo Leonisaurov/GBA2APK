@@ -291,7 +291,7 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
                 !fit(source-ROM,bytes)||overlaps(source-ROM,bytes,entry,p+4-entry))continue;
             const entryPoints=exportedRamEntries(rom,source,dest,bytes);
             if(!entryPoints.length)continue;
-            const bank={source,dest,bytes,control,site:ROM+p,entryPoints};
+            const bank={source,dest,bytes,control,site:ROM+p,entryPoints,mechanism:fast?"CpuFastSet":"CpuSet"};
             result.push(bank);
         }
     }
@@ -315,7 +315,7 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||!fit(source-ROM,bytes)||
             overlaps(source-ROM,bytes,p-6,8))continue;
         const roots=exportedRamEntries(rom,source,dest,bytes);
-        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true});
+        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,mechanism:fast?"CpuFastSet":"CpuSet"});
         if(result.length>64)return [];
     }
     // Immediate DMA3 may also install known code well after startup. Prove
@@ -338,7 +338,7 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
             overlaps(source-ROM,bytes,p-12,14))continue;
         const roots=exportedRamEntries(rom,source,dest,bytes);
-        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,dma:{base,value}});
+        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,dma:{base,value},mechanism:"DMA3"});
         if(result.length>64)return [];
     }
     // Word-copy CRT helpers used by toolchains that do not invoke BIOS.
@@ -359,7 +359,7 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
             if(source!==null&&dest!==null&&end!==null&&!((source|dest|end)&3)&&end>dest&&end-dest<=0x2000&&
                 fit(source-ROM,end-dest)&&!overlaps(source-ROM,end-dest,p,10)&&!overlaps(source-ROM,end-dest,target,20)&&
                 (dest>=0x02000000&&end<=0x02040000||dest>=0x03000000&&end<=0x03007ffc))
-                copies.push({source,dest,bytes:end-dest,site:ROM+target+10,link:ROM+p+11,at:p,thumb:true});
+                copies.push({source,dest,bytes:end-dest,site:ROM+target+10,link:ROM+p+11,at:p,thumb:true,mechanism:"word-copy"});
         }
         const veneer=linked(p+2);
         if(veneer!==null&&h(veneer)===0x4718){
@@ -465,6 +465,29 @@ function exportedRamEntries(rom,source,dest,bytes){
             overlaps(o,bytes,pool,4)||overlaps(q-2,4,pool,4))continue;
         const value=w(pool);
         if(within(value))roots.add(value);
+        if(roots.size>128)return [];
+    }
+    // A Thumb call often uses a one-instruction BX veneer instead of
+    // branching directly to the RAM pointer. Resolve the register from its
+    // adjacent literal producer, optionally separated by a true ARMv4T NOP.
+    let callScanned=0;
+    for(const p of candidateOffsets(rom,0xf800,0xf000,0xc2,rom.length-3)){
+        if(++callScanned>65536)return [];
+        if(!fit(p,4))continue;
+        const hi=h(p),lo=h(p+2);
+        if((lo&0xf800)!==0xf800)continue;
+        const thunk=p+4+((hi<<21)>>9)+2*(lo&2047);
+        if(!fit(thunk,2))continue;
+        const bx=h(thunk),reg=(bx>>>3)&7;
+        if((bx&0xffc7)!==0x4700)continue;
+        const prod=h(p-2)===0x46c0?p-4:p-2;
+        if(!fit(prod,2)||overlaps(prod,p+4-prod,thunk,2)||
+            overlaps(o,bytes,prod,p+4-prod)||overlaps(o,bytes,thunk,2))continue;
+        const op=h(prod),pool=((prod+4)&~3)+4*(op&255);
+        if((op&0xff00)!==(0x4800|(reg<<8))||!fit(pool,4)||overlaps(o,bytes,pool,4)||
+            overlaps(prod,p+4-prod,pool,4)||overlaps(thunk,2,pool,4))continue;
+        const target=w(pool);
+        if(within(target))roots.add(target);
         if(roots.size>128)return [];
     }
     for(const registration of thumbIrqRegistrations(rom)){

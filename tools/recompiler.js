@@ -1586,6 +1586,18 @@ if (javaDir) {
     summary.profileInputs={seedCount:profile?.seeds.length??null,
       observedStarts:profile?.observed?.length??0,requestedRelocations:profile?.relocations.length??null,
       explicitThumbRange:!!profile?.thumbCodeRange};
+    // Evidence from compilation alone; no trace or live RAM inspection.
+    const ramTransfer=(bank,site,mechanism)=>({
+      mechanism,copySite:site,source:bank.source,destination:bank.dest,bytes:bank.bytes,
+      entries:bank.entryPoints.map(address=>({address:address&~1,isa:address&1?"Thumb":"ARM"})),
+    });
+    summary.staticRamCode={
+      scope:"bounded static proof only; a matching transfer must execute before dispatch is enabled",
+      transfers:armStartupBanks.map(p=>ramTransfer(p,p.site,p.mechanism)).concat(
+        typedCrt.flatMap(p=>p.rows.filter(r=>r.bank).map(r=>({
+          ...ramTransfer(r.bank,p.call,"CRT-table"),row:r.tableRow,
+        }))))
+    };
     summary.coverage.typedModels={
       scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
       graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,

@@ -3,7 +3,7 @@ const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("..
 const dir=process.argv[2];
 for(let n=0;n<10;n++){
     const i=n===9?7:n%8,multi=n>=8,b=Buffer.alloc(0x1200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
-    const boot=0x100+32*i,t=0x400+42*i,src=0xa00+32*i,pool=(t+96)&~3,veneer=pool+32;
+    const boot=0x100+32*i,t=0x400+42*i,src=0xa00+32*i,pool=(t+96)&~3;
     const arm=!!(i&4),wide=!!(i&2),dest=(i&1?0x02001400:0x03001500)+128*i,marker=0x72+i;
     const [base,rs,rd,rc]=Array.from({length:4},(_,r)=>(i+2*r+(r>>1))&7);
     const literal=(p,r,q,v)=>{h(p,0x4800|(r<<8)|((q-((p+4)&~3))/4));w(q,v);};
@@ -26,7 +26,6 @@ for(let n=0;n<10;n++){
         literal(second+12,2,pool2+12,0x04000008);h(second+14,0xdf0b);
         literal(second+16,3,pool2+16,dest+Number(!arm));bl(second+18,t+54);h(second+22,0xe7fe);
     }
-    [0xe7fd4778,0xe59fc000,0xe12fff1c,dest+Number(!arm)].forEach((v,j)=>w(veneer+4*j,v));
     if(arm){w(src,0xe3a07000|marker);w(src+4,0xe12fff1e);}
     else {h(src,0x2700|marker);h(src+2,0x4770);}
     const prove=x=>api.proveArmStartupBanks(x).filter(p=>p.dma);
@@ -50,8 +49,10 @@ for(let n=0;n<10;n++){
     const slot=r=>pool+4+4*((r+4-i%4)%4);
     for(const [offset,bad] of [[slot(3),control+0x00200000],[slot(3),control&0xffff0000],
         [slot(0),0x040000c8],[slot(1),ROM+b.length-4],[slot(3),control+0x10000000],
-        [veneer+12,0x04000000]]){
-        const m=Buffer.from(b);m.writeUInt32LE(bad>>>0,offset);assert.equal(prove(m).length,0);
+        [pool+20,0x04000000]]){
+        const m=Buffer.from(b);m.writeUInt32LE(bad>>>0,offset);
+        if(multi&&offset===pool+20)m.writeUInt32LE(bad>>>0,pool2+16);
+        assert.equal(prove(m).length,0);
     }
     fs.writeFileSync(`${dir}/dma-ram-${n}.gba`,b);
     fs.writeFileSync(`${dir}/dma-ram-${n}.expect`,`${dest} ${marker} ${arm?8:4} ${control&65535}\n`);

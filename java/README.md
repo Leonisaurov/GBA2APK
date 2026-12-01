@@ -361,6 +361,28 @@ También se prueba una instalación posterior al arranque: un programa
 Thumb espera una pulsación y después ejecuta CpuSet o CpuFastSet y salta
 al banco copiado. El banco no está disponible antes de esa transición.
 
+Ese descubrimiento no requiere jugar hasta la pulsación. El compilador
+enlaza estáticamente la operación de copia (origen, destino y tamaño) con
+una entrada de ejecución (por ejemplo, una llamada Thumb a un puente
+`BX` cuyo registro carga el destino). Desensambla desde esa entrada
+con el modo ARM/Thumb correspondiente. Un valor que solo parezca una
+dirección de RAM no autoriza la ejecución.
+
+Se puede comprobar antes de ejecutar cualquier cuadro:
+
+```sh
+node tools/recompiler.js entrada.gba 18000 --java-dir /ruta/nueva \
+  --profile tools/profile-empty.json --no-cartridge --typed-crt --audit informe.json
+```
+
+El campo `staticRamCode.transfers` enumera los sitios demostrados por
+el análisis estático de arranque/traslado: copia, rango y entradas
+ARM/Thumb. No es un inventario de todo el código dinámico ni una traza
+de juego. En ejecución se comprueban los argumentos y se habilita el
+código traducido al producirse la copia; sobrescribirlo lo invalida.
+Las trazas opcionales sirven para investigar caminos aún no demostrados,
+no como requisito de esta traducción anticipada.
+
 ### Cotejo independiente con ROMs públicas de prueba
 
 El arnés general tiene pruebas propias (`node tools/coverage-suite.js --full`).
