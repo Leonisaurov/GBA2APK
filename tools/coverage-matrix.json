@@ -48,6 +48,7 @@
         "crt",
         "crt-forwarder",
         "thumb-crt-callbacks",
+        "world-layout",
         "resource-contract"
       ],
       "open": [
@@ -242,6 +243,10 @@
     },
     "recovered-detached": {
       "bash": "java/check-recovered-detached.sh"
+    },
+    "world-layout": {
+      "node": "tools/tests/world-layout.js",
+      "quick": true
     },
     "resource-contract": {
       "bash": "factory/check-compiler-contract.sh"

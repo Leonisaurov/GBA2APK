@@ -1,0 +1,37 @@
+"use strict";
+const assert=require("node:assert/strict"),{prepare}=require("../world-layout"),R=0x08000000;
+for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
+    const b=Buffer.alloc(0x1000),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
+    const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
+        pool=(selector+24)&~3,rpool=(reader+68)&~3;
+    seq(selector,[0x0400,0x0409,0,0x0b80,0x1880,0x6800,0x0b89,0x1809,0x6808,0x4770]);
+    lit(selector+4,2,pool,R+table);
+    seq(reader,[0xb570,0,0,0x6829,0x2004,0x5608,0x0400,0x0c00,0x7949,0x0609,0x1609,0x0409,0x0c09]);
+    lit(reader+2,4,rpool,0x02002300);lit(reader+4,5,rpool+4,0x03002080);
+    const d=selector-reader-30;seq(reader+26,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);
+    seq(reader+30,[0x1c21,0xc84c,0xc14c,0xc84c,0xc14c,0x6800,0x6008,0x6829,0x8a60,0x8648]);
+    let index=0;
+    arity.forEach((count,k)=>{
+        w(table+4*k,R+rows+4*index);
+        for(let j=0;j<count;j++){
+            const rec=headers+28*index;
+            w(rows+4*index,R+rec);
+            [R+layout,R+0x6c0,R+0x6e3,0,0x00010118,0x30a0001,9+j].forEach((v,i)=>w(rec+4*i,v));
+            index++;
+        }
+    });
+    w(table+4*arity.length,0);
+    [4,6,R+0x5f0,R+0x600,R+0x640,R+0x660,0x0102].forEach((v,i)=>w(layout+4*i,v));
+    const a=prepare(b);
+    assert.equal(a.plans[0].records.length,n);
+    assert.equal(a.plans[0].groups.length,arity.length);
+    assert.deepEqual(a.sites.get(R+selector+16),"R[0]=NativeWorldLayout.header0(g,R[1],R[0]);");
+    assert.match(a.sites.get(R+reader+32),/R\[0\]\+=12/);
+    for(const m of [x=>x.writeUInt32LE(R+headers+32,rows+4),
+        x=>x.writeUInt32LE(0,layout+4),x=>x.writeUInt32LE(R+rows,table+4),
+        x=>x.writeUInt16LE(0xc84d,reader+32),x=>x.writeUInt32LE(0x06000000,rpool)]){
+        const fail=Buffer.from(b);m(fail);assert.equal(prepare(fail).plans.length,0);
+    }
+}
+console.log("PASS relocated world groups, all header record widths and bounded layouts");

@@ -1,0 +1,103 @@
+"use strict";
+const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-candidates");
+const ROM=0x08000000,HEADER=0xc0;
+
+function prepare(rom){
+    const plans=[],sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((op,i)=>h(p+2*i)===op);
+    const lit=p=>{const a=((p+4)&~3)+4*(h(p)&255);return ok(a,4)?w(a):null;};
+    const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const ptr=(v,n=4,mask=3)=>!(v&mask)&&ok(v-ROM,n);
+    for(const p of find(rom,0xffff,0x6808,HEADER+16,rom.length-3)){
+        const f=p-16;
+        if(!eq(f,[0x0400,0x0409])||(h(f+4)&0xff00)!==0x4a00||
+            !eq(f+6,[0x0b80,0x1880,0x6800,0x0b89,0x1809,0x6808,0x4770]))continue;
+        const base=lit(f+4),table=base-ROM;
+        if(!ptr(base,12)||table<f+20&&table+12>f)continue;
+        const readers=[];
+        for(const q of find(rom,0xffff,0xc14c,HEADER+34,rom.length-15)){
+            const a=q-34;
+            if(!eq(a,[0xb570])||!ok(a,54)||(h(a+2)&0xff00)!==0x4c00||(h(a+4)&0xff00)!==0x4d00||
+                !eq(a+6,[0x6829,0x2004,0x5608,0x0400,0x0c00,0x7949,0x0609,0x1609,0x0409,0x0c09])||
+                jump(a+26)!==f||!eq(a+30,[0x1c21,0xc84c,0xc14c,0xc84c,0xc14c,0x6800,0x6008])||
+                !eq(a+44,[0x6829,0x8a60,0x8648]))continue;
+            const ram=lit(a+2),slot=lit(a+4);
+            if(ram===null||slot===null||(ram|slot)&3||
+                !(ram>=0x02000000&&ram+28<=0x02040000||ram>=0x03000000&&ram+28<=0x03008000)||
+                !(slot>=0x02000000&&slot+4<=0x02040000||slot>=0x03000000&&slot+4<=0x03008000))continue;
+            readers.push(a);
+        }
+        if(!readers.length)continue;
+        const groups=[],offsets=[],first=w(table),firstOff=first-ROM;
+        if(!ptr(first)||firstOff>=table)continue;
+        let ended=false;
+        for(let i=0;i<=128&&ok(table+4*i,4);i++){
+            const v=w(table+4*i);
+            if(!ptr(v)||v>=base){
+                ended=i>=2&&i<=128&&(v===0||v<=1024);
+                break;
+            }
+            if(v<first||i&&v<=offsets.at(-1))break;
+            offsets.push(v);
+        }
+        if(!ended)continue;
+        const headerBegin=w(firstOff),records=[],layouts=new Map();
+        if(!ptr(headerBegin,28)||headerBegin>=first||((first-headerBegin)%28))continue;
+        let addr=headerBegin,valid=true;
+        for(let i=0;i<offsets.length&&valid;i++){
+            const col=offsets[i],end=offsets[i+1]??base,len=(end-col)/4;
+            if(len<1||len>128||records.length+len>1024){valid=false;break;}
+            groups.push(records.length);
+            for(let j=0;j<len;j++){
+                const value=w(col-ROM+4*j),a=value-ROM;
+                if(value!==addr||!ptr(value,28)||addr+28>first){valid=false;break;}
+                const layout=w(a),events=w(a+4),script=w(a+8),connections=w(a+12);
+                if(!ptr(layout,28)||layout>=headerBegin||!ptr(events,16)||!ptr(script,1,0)||
+                    !!connections&&!ptr(connections,8)||h(a+18)===0){valid=false;break;}
+                if(!layouts.has(layout)){
+                    const q=layout-ROM,x=w(q),y=w(q+4),bw=rom.readUInt8(q+24),bh=rom.readUInt8(q+25);
+                    if(x<1||y<1||x*y>0x5000||bw<1||bw>8||bh<1||bh>8||
+                        !ptr(w(q+8),2*bw*bh,1)||!ptr(w(q+12),2*x*y,1)||!ptr(w(q+16),8)||!ptr(w(q+20),8)){
+                        valid=false;break;
+                    }
+                    layouts.set(layout,{width:x,height:y,bw,bh});
+                }
+                records.push([layout,events,script,connections,h(a+16)|(h(a+18)<<16),w(a+20),w(a+24)]);
+                addr+=28;
+            }
+        }
+        if(!valid||addr!==first||records.length<3||plans.length>=4)continue;
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts})-1;
+        sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
+        sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
+        for(const a of readers){
+            // LDS/STS copy preserves each original register, including
+            // the advanced source and the game's distinct destination.
+            for(const [d,refs] of [[32,[2,3,6]],[36,[2,3,6]]]){
+                const body=refs.map((r,i)=>`R[${r}]=NativeWorldLayout.field${n}(g,(R[0]&~3)+${4*i});`);
+                sites.set(ROM+a+d,body.join("")+"R[0]+=12;");
+            }
+            sites.set(ROM+a+40,`R[0]=NativeWorldLayout.field${n}(g,R[0]);`);
+        }
+    }
+    return {plans,sites};
+}
+
+function emit(dir,plans){
+    const out=["package com.gba2apk.game;","final class NativeWorldLayout {"],hex=n=>"0x"+(n>>>0).toString(16);
+    for(const [i,p] of plans.entries()){
+        out.push(`private static final int[] G${i}={${p.offsets.map(hex).join(",")}};`,
+            `private static final int[] I${i}={${p.groups.join(",")},${p.records.length}};`,
+            `static int group${i}(Game g,int a){int d=a-${hex(p.base)};return (d&3)==0&&d>=0&&d<${p.groups.length*4}?G${i}[d>>>2]:g.rw(a);}`,
+            `static int header${i}(Game g,int a,int b){int d=a-b;if((d&3)==0&&d>=0){for(int j=0;j<G${i}.length;j++)if(G${i}[j]==b){int n=d>>>2;if(n<I${i}[j+1]-I${i}[j])return ${hex(p.headerBegin)}+28*(I${i}[j]+n);break;}}return g.rw(a);}`);
+        const chunks=[];
+        for(let k=0;k<p.records.length;k+=64)chunks.push(p.records.slice(k,k+64).flat());
+        out.push(`private static final int[][] H${i}={${chunks.map((_,j)=>`fields${i}_${j}()`).join(",")}};`);
+        for(const [j,values] of chunks.entries())out.push(`private static int[] fields${i}_${j}(){return new int[]{${values.map(hex).join(",")}};}`);
+        out.push(`static int field${i}(Game g,int a){int d=a-${hex(p.headerBegin)};if(d>=0&&d<${28*p.records.length}&&(d&3)==0){int r=d/28;return H${i}[r>>>6][7*(r&63)+(d%28)/4];}return g.rw(a);}`);
+    }
+    out.push("}");
+    fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
+}
+module.exports={prepare,emit};
