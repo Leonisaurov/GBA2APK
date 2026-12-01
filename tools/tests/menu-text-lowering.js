@@ -382,6 +382,14 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt32LE(ROM+out,prior),x=>x.writeUInt16LE(0x4770,bridge)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(api.prepare(bad).targets.has(ROM+comp+18),false);
     }
+    const queryPage=0xe730+id*0x28,queryPool=(queryPage+24)&~3;
+    h(queryPage,0xb510);lit(queryPage+2,4,queryPool);w(queryPool,ROM+tbl);bl(queryPage+4,prevPage);
+    seq(queryPage+8,[0x0600,0x0e00,0x1900,0x7800,0xbc10,0xbc02,0x4708]);
+    assert.match(api.prepare(b).sites.get(ROM+queryPage+14),/NativeMenuText.read/);
+    for(const edit of [x=>x.writeUInt32LE(ROM+tbl+1,queryPool),
+        x=>x.writeUInt16LE(0x18c0,queryPage+12),x=>x.writeUInt16LE(0x4770,queryPage+4)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(api.prepare(bad).sites.has(ROM+queryPage+14),false);
+    }
     const cross=0xe438+id*0x50,reader=cross+24,dense=0xe640+id*0x20,twocol=dense-2*(4+id);
     seq(cross,[0xb500,0x0600,0x0e00,0x0609,0x0e09]);bl(cross+10,reader);
     seq(cross+14,[0x0600,0x0e00,0xbc02,0x4708]);

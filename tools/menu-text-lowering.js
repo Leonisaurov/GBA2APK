@@ -451,6 +451,7 @@ function prepare(rom,fontPlans=[]){
             pageFns.set(records.get(ptr)-ROM-14,n);
         }
     }
+    const pageWidths=new Map();
     // Cursor geometry: the same proved page selector feeds the column
     // count and the fixed-stride coordinate table. Never export padding.
     for(const p of find(rom,0xffff,0x1900,HEADER+10,rom.length-29)){
@@ -473,8 +474,19 @@ function prepare(rom,fontPlans=[]){
             }
         }
         if(!ok||[...values].some(([a,x])=>exports.has(a)&&exports.get(a).expr!==x))continue;
+        pageWidths.set(counts,{reader,n});
         for(const [a,x] of values)exports.set(a,{expr:x,kind:"page-geometry"});
         for(const a of [p+2,p+22])sites.set(ROM+a,"R[0]=NativeMenuText.read(g,R[0]);");
+    }
+    // The same page count is queried independently by navigation.
+    // Require its checked selector again rather than inferring a read
+    // from otherwise unrelated code that happens to load this address.
+    if(pageWidths.size)for(const p of find(rom,0xffff,0x1900,HEADER+12,rom.length-9)){
+        const f=p-12;
+        if(!shape(f,[0xb510])||(h(f+2)&0xff00)!==0x4c00||
+            !shape(f+8,[0x0600,0x0e00,0x1900,0x7800,0xbc10,0xbc02,0x4708]))continue;
+        const v=pageWidths.get(lit(f+2));
+        if(v&&bl(f+4)===v.reader)sites.set(ROM+p+2,"R[0]=NativeMenuText.read(g,R[0]);");
     }
     // Mode crosswalks can use the same pair index as font dimensions,
     // but end at a separately consumed dense scalar map. Prove both.
