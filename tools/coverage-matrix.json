@@ -8,6 +8,7 @@
       "gates": [
         "instruction-inventory",
         "thumb-sp-arithmetic",
+        "arm-predication",
         "thumb-link-halves",
         "conditional-link",
         "arm-pc-immediate",
@@ -220,6 +221,10 @@
     },
     "compiler-module-closure": {
       "bash": "factory/check-module-closure.sh",
+      "quick": true
+    },
+    "arm-predication": {
+      "bash": "java/check-arm-predication.sh",
       "quick": true
     },
     "thumb-sp-arithmetic": {
