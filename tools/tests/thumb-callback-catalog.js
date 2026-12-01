@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x1d00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x2100),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -206,6 +206,24 @@ for(const [id,loader,validator,table,count,dest] of [
     assert.equal(api.discoverTaskTargets(b).has(BASE+third+1),true);
     const obsolete=Buffer.from(b);obsolete.writeUInt16LE(0x2400,rowBase+18);
     assert.equal(api.discoverTaskTargets(obsolete).has(BASE+third+1),false);
+    const saved=0x1d00+0x42*id,savedStore=saved+60,savedBase=(saved+80)&~3,
+        savedTarget=0x1f20+0x40*id,savedLink=BASE+savedTarget+1;
+    seq(saved,[0xb5f0,0x464f,0x4646,0xb4c0,0xb080|2+id,0x0600,0x0e07,0x00b8,0x19c0,0x00c0,0x4680]);
+    ldr(saved+22,0,savedBase);w(savedBase,dest+8);
+    seq(saved+24,[0x4681,0x2800,0xd009]); // skips the middle on one path
+    bl(saved+30,first);
+    seq(saved+34,[0x2201,0x1c00,0x2000,0x2000,0x2000,0x2000,0x2000,0x2000,0x2000]);
+    seq(savedStore-8,[0x4648,0x3808,0x4440]);
+    ldr(savedStore-2,1,savedBase+4);w(savedBase+4,savedLink);h(savedStore,0x6001);
+    seq(savedTarget,[0xb500,0x276d,0xbd00]);
+    assert.equal(api.discoverTaskTargets(b).has(savedLink),true);
+    for(const [at,value] of [[saved+34,0x4688],[saved+34,0x4700],[saved+28,0xd00b],
+        [saved+28,0xd000],[savedStore-6,0x3804],[saved+18,0x0080]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(value,at);
+        assert.equal(api.discoverTaskTargets(bad).has(savedLink),false,`mutated at ${at.toString(16)}`);
+    }
+    const otherBase=Buffer.from(b);otherBase.writeUInt32LE(dest+12,savedBase);
+    assert.equal(api.discoverTaskTargets(otherBase).has(savedLink),false);
     const node=0x1a00,methods=0x1a80,rx=0x1a40,nodeThunk=0x1a68,last=0x1ac0;
     ldr(node,1,node+28);w(node+28,BASE+methods);
     h(node+2,0x2201);ldr(node+4,0,node+32);w(node+32,0x03000600);
@@ -227,8 +245,10 @@ for(const [id,loader,validator,table,count,dest] of [
         const bad=Buffer.from(b);change(bad);
         assert.equal(api.objectMethods(bad).sites.has(BASE+rx+4),false);
     }
-    fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id,
-        BASE+task+1,0x94+id,BASE+methodTable,BASE+method1+1,BASE+method2+1,BASE+result,id,0x4000].join(" ")+"\n");
+    if(dir){
+        fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
+        fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id,
+            BASE+task+1,0x94+id,BASE+methodTable,BASE+method1+1,BASE+method2+1,BASE+result,id,0x4000].join(" ")+"\n");
+    }
 }
 console.log("PASS two relocated callback catalogs and rejecting mutations");

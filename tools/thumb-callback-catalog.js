@@ -251,6 +251,80 @@ function discoverSetterTargets(rom){
 }
 // Bounded Thumb scheduler arena: register/export only function pointers
 // published to a slot consumed by its independently verified BX veneer.
+function taskReplaceWithSavedBase(rom,store,readers){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const fit=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>fit(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const pool=((p+4)&~3)+4*(h(p)&255);
+        return fit(pool,4)?{pool,value:w(pool)}:null;
+    };
+    if(!eq(store-8,[0x4648,0x3808,0x4440])||!eq(store,[0x6001]))return null;
+    const cb=lit(store-2,1),start=cb?(cb.value&~1)-BASE:0;
+    if(!cb||!(cb.value&1)||!fit(start,4)||(h(start)&0xff00)!==0xb500)return null;
+    for(let f=store-32;f>=Math.max(HEADER,store-384);f-=2){
+        // GCC-style saved r8/r9 hold a scaled task index and arena+8.
+        // Match the register definitions and restore the base at the store.
+        if(!eq(f,[0xb5f0,0x464f,0x4646,0xb4c0])||(h(f+8)&0xff80)!==0xb080||
+            !eq(f+10,[0x0600,0x0e07,0x00b8,0x19c0,0x00c0,0x4680])||!eq(f+24,[0x4681]))continue;
+        const base=lit(f+22,0),begin=f+26;
+        if(!base||!readers.has(base.value-8)||start>=f&&start<=store||cb.pool>=f&&cb.pool<=store)continue;
+        // Check internal entry, branches and long-call halves instead of
+        // scanning the bytes linearly across literal pools. For direct ABI
+        // calls keep the fallthrough with the callee-saved registers. This
+        // evidence only adds a compilation seed; the guest writes, reads
+        // and performs BX with its real values as before.
+        const pending=[begin],visited=new Set(),trailing=new Set(),pools=[base.pool,cb.pool];
+        let complete=true;
+        while(pending.length&&complete){
+            const p=pending.pop();
+            if(p===store+2||visited.has(p))continue;
+            if(p<begin||p>store||trailing.has(p)||pools.some(q=>p>=q&&p<q+4)){
+                complete=false;break;
+            }
+            visited.add(p);
+            if(p===store)continue;
+            const op=h(p),suffix=p+2<=store?h(p+2):0;
+            if((op&0xf800)===0xf000&&(suffix&0xf800)===0xf800){
+                const t=p+4+((op<<21)>>9)+2*(suffix&2047);
+                if(!fit(t,2)||t>=f&&t<=store||visited.has(p+2)){complete=false;break;}
+                trailing.add(p+2);pending.push(p+4);continue;
+            }
+            if((op&0xf800)===0xe000){pending.push(p+4+((op<<21)>>20));continue;}
+            if((op&0xf000)===0xd000&&(op>>>8&15)<14)
+                pending.push(p+4+((op<<24)>>23));
+            else if((op&0xfc00)===0x4400){
+                const kind=op>>>8&3,rd=(op&7)|((op>>>4)&8);
+                if(kind===3||kind!==1&&(rd===8||rd===9||rd===15)){complete=false;break;}
+            }else if((op&0xf800)===0x4800){
+                const pool=((p+4)&~3)+4*(op&255);
+                if(!fit(pool,4)||visited.has(pool)||visited.has(pool+2)||
+                    trailing.has(pool)||trailing.has(pool+2)){complete=false;break;}
+                pools.push(pool);
+            }else if(op>=0xc000||translateThumb(op,BASE+p,null)===null){
+                // No SWI, indirect transfers, or unknown opcodes in the proof.
+                complete=false;break;
+            }
+            if((op&0xff00)===0xbd00){complete=false;break;}
+            pending.push(p+2);
+        }
+        if(complete&&visited.has(store)&&[0,2,4,6,8].every(d=>visited.has(store-d))){
+            // All continuation instructions must be entered through the
+            // beginning of the reconstruction, never via an inner branch.
+            const into=store-8;
+            const bypass=[...visited].some(p=>{
+                const op=h(p);
+                const t=(op&0xf800)===0xe000?p+4+((op<<21)>>20):
+                    (op&0xf000)===0xd000?p+4+((op<<24)>>23):-1;
+                return t>into&&t<=store;
+            });
+            if(!bypass)return cb.value;
+        }
+    }
+    return null;
+}
+
 function discoverTaskTargets(rom){
     const readers=new Set(),writers=new Set(),targets=new Set(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -284,6 +358,11 @@ function discoverTaskTargets(rom){
         writers.add(f);
     }
     if(!writers.size)return targets;
+    for(const p of find(rom,0xffff,0x6001,HEADER+32,rom.length-1)){
+        const v=taskReplaceWithSavedBase(rom,p,readers);
+        if(v!==null)targets.add(v);
+        if(targets.size>768)return new Set();
+    }
     const lookup=new Set();
     for(const p of find(rom,0xffff,0x4298,HEADER+24,rom.length-28)){
         const f=p-24;

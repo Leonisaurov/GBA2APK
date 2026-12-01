@@ -87,7 +87,7 @@ exports.inspect=function(rom,p){
     // LDRB-based switches may place a second, proven RAM literal alongside
     // the table pointer. Permit exactly its controlled word, not arbitrary
     // bytes in the local constant pool.
-    let prefixLiteral=-1;
+    let prefixLiteral=-1,rowLiteral=-1;
     for(const save of [0,2]){
         const a=cmpAt-save-4;
         if(cmpAt<0||a<0xc0)continue;
@@ -127,17 +127,44 @@ exports.inspect=function(rom,p){
                 prefixLiteral=slot;
         }
     }
-    if(prefixLiteral<0&&cmpAt>=0xca){
-        const q=cmpAt-10,load=h(q),mov=h(q+2),lsl=h(q+4),add=h(q+6),byte=h(q+8),
+    if(prefixLiteral<0&&cmpAt>=0xca)for(const save of [0,2]){
+        const q=cmpAt-10-save;
+        if(q<0xc0)continue;
+        const load=h(q),mov=h(q+2),lsl=h(q+4),add=h(q+6),byte=h(q+8),
             base=(load>>>8)&7,idx=(mov>>>8)&7,dst=add&7,c=(add>>>3)&7,d=(add>>>6)&7,
             shift=(lsl>>>6)&31,slot=((q+4)&~3)+4*(load&255);
+        if(save){
+            const copy=h(q+10);
+            if((copy&0xfff8)!==(0x1c00|(base<<3))||(copy&7)===selector||
+                base===selector||base===dst)continue;
+        }
         if((load&0xf800)===0x4800&&(mov&0xf800)===0x2000&&idx!==base&&
             (lsl&0xf83f)===(idx<<3|idx)&&shift<=6&&(add&0xfe00)===0x1800&&
             (c===base&&d===idx||c===idx&&d===base)&&byte===(0x7800|(dst<<3)|selector)){
             if(slot>=next&&slot+4<=pool){
                 const root=w(slot),addr=root+((mov&255)<<shift);
-                if(root>=0x02000000&&addr<0x02040000||root>=0x03000000&&addr<0x03008000)
+                if(root>=0x02000000&&addr<0x02040000||root>=0x03000000&&addr<0x03008000){
                     prefixLiteral=slot;
+                    // Another local literal can be shared with an adjacent
+                    // 40-byte record calculation (index * 5 * 8 + RAM base).
+                    // Require the complete calculation and a distinct slot.
+                    if(q>=0xca){
+                        const a=h(q-10),b=h(q-8),c=h(q-6),d=h(q-4),e=h(q-2);
+                        const scaled=a&7,from=(a>>>3)&7,rowOffset=c&7,r=(d>>>8)&7,out=e&7;
+                        const at=((q-4+4)&~3)+4*(d&255);
+                        if((a&0xffc0)===0x0080&&scaled!==from&&r!==rowOffset&&
+                            (b===(0x1800|(from<<6)|(scaled<<3)|scaled)||
+                             b===(0x1800|(scaled<<6)|(from<<3)|scaled))&&
+                            c===(0x00c0|(scaled<<3)|rowOffset)&&(d&0xf800)===0x4800&&
+                            (e===(0x1800|(r<<6)|(rowOffset<<3)|out)||
+                             e===(0x1800|(rowOffset<<6)|(r<<3)|out))&&at>=next&&at+4<=pool&&at!==slot){
+                            const row=w(at);
+                            if((row&3)===0&&(row>=0x02000000&&row+40<=0x02040000||
+                                row>=0x03000000&&row+40<=0x03008000))rowLiteral=at;
+                        }
+                    }
+                    break;
+                }
             }
         }
     }
@@ -155,7 +182,8 @@ exports.inspect=function(rom,p){
         prefixLiteral=slot;break;
     }
     for(let at=next;at<pool;at+=2)
-        if(at!==prefixLiteral&&at!==prefixLiteral+2&&h(at)!==0&&h(at)!==0x46c0)return null;
+        if(at!==prefixLiteral&&at!==prefixLiteral+2&&at!==rowLiteral&&at!==rowLiteral+2&&
+            h(at)!==0&&h(at)!==0x46c0)return null;
     const table=pool+(adr?0:4);
     if(!adr&&w(pool)!==ROM+table)return null;
     const n=cmpAt>=0?(h(cmpAt)&255)+1:(w(table)-ROM-table)/4;

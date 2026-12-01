@@ -145,3 +145,33 @@ for(const [id,sel,base,source,count,ptr] of [
     fs.writeFileSync(`${dir}/pool-switch-${id-12}.gba`,buf);
     fs.writeFileSync(`${dir}/pool-switch-${id-12}.expect`,[sel,ptr+field,first,fallback,...markers].join(" ")+"\n");
 }
+for(const [id,start,count,base,row] of [[2,0x260,5,0x03001700,0x03002000],[3,0x2ba,7,0x02014000,0x02009100]]){
+    const buf=Buffer.alloc(2048),h=(p,v)=>buf.writeUInt16LE(v,p),w=(p,v)=>buf.writeUInt32LE(v>>>0,p);
+    const q=start+10,cmp=q+12,p=cmp+12,next=p+4,slot=(next+3)&~3,pool=slot+8,table=pool+4,
+        first=table+count*4,fallback=first+count*4,imm=id===2?48:67,shift=id===2?3:2;
+    const lit=(p,r,s,v)=>{h(p,0x4800|(r<<8)|((s-((p+4)&~3))/4));w(s,v);};
+    w(0,0xea00007e);buf[0xb2]=0x96;
+    w(0x200,0xe59f7000);w(0x204,0xe12fff17);w(0x208,ROM+start+1);
+    h(start,0x0090);h(start+2,0x1880);h(start+4,id===2?0x00c6:0x00c0);
+    lit(start+6,7,slot,row);
+    h(start+8,id===2?0x19f5:0x19c5);
+    lit(q,0,slot+4,base);h(q+2,0x2100|imm);h(q+4,0x0009|(shift<<6));
+    h(q+6,0x1843);h(q+8,0x7819);h(q+10,0x1c04);
+    h(cmp,0x2900|(count-1));h(cmp+2,0xd900);h(cmp+4,0xe000|((fallback-cmp-8)/2));
+    h(p-6,0x0088);lit(p-4,1,pool,ROM+table);h(p-2,0x1840);h(p,0x6800);h(p+2,0x4687);
+    const targets=[],markers=[];
+    for(let i=0;i<count;i++){
+        const at=first+4*i;
+        targets.push(ROM+at);markers.push(0x50+i);w(table+4*i,ROM+at);
+        h(at,0x2750+i);h(at+2,0xe7fe);
+    }
+    h(fallback,0x277f);h(fallback+2,0xe7fe);
+    assert.deepEqual(inspect(buf,p),{rd:0,table:ROM+table,targets,fallback:ROM+fallback});
+    for(const mutate of [b=>b.writeUInt32LE(0x04000000,slot),b=>b.writeUInt16LE(0x0048,start),
+        b=>b.writeUInt16LE(0x1c01,q+10),b=>b.writeUInt16LE(0x1840,start+8),
+        b=>b.writeUInt32LE(0x03007ffc,slot+4),b=>b.writeUInt16LE(0x2900|count,cmp)]){
+        const bad=Buffer.from(buf);mutate(bad);assert.equal(inspect(bad,p),null);
+    }
+    fs.writeFileSync(`${dir}/pool-switch-${id}.gba`,buf);
+    fs.writeFileSync(`${dir}/pool-switch-${id}.expect`,[0,base+(imm<<shift),first,fallback,...markers].join(" ")+"\n");
+}

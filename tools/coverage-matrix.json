@@ -40,6 +40,7 @@
         "relocated-holdouts",
         "arm-dispatch",
         "thumb-dispatch",
+        "thumb-callback-catalog",
         "iwram",
         "memory-ranges",
         "arm-inline-scalar",
@@ -259,6 +260,10 @@
     },
     "cpuset-closed-flow": {
       "bash": "java/check-cpuset-bank.sh"
+    },
+    "thumb-callback-catalog": {
+      "node": "tools/tests/thumb-callback-catalog.js",
+      "quick": true
     },
     "table-executable-ram": {
       "bash": "java/check-crt-executable-banks.sh"
