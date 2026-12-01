@@ -324,6 +324,23 @@ function prepare(rom,fontPlans=[]){
             if((field&0xfff8)===(0x6880|(row<<3)))set(l+6,k,row,8,true);
         }
     }
+    // Closing a keyboard searches the entered string, with both the
+    // terminator bound and final insertion position using the same live
+    // layout pointer. The register holding its offset is carried across
+    // separate branches rather than reloaded immediately before each read.
+    if(keyboardMaps.size)for(const p of find(rom,0xffff,0x784a,HEADER+58,rom.length-49)){
+        const f=p-58;
+        if(!shape(f,[0xb530,0x2200])||(h(f+4)&0xff00)!==0x4900||(h(f+8)&0xff00)!==0x4c00||
+            !shape(f+6,[0x6808])||!shape(f+10,[0x1900,0x6800,0x1c0d,0xe026])||
+            !shape(f+28,[0x6809,0x20c0,0x0140,0x180b,0x1898,0x7800,0x2800,0xd011,0x28ff,0xd00f])||
+            (h(f+48)&0xff00)!==0x4a00||!shape(f+50,[0x1888,0x6800,0x1909,0x6809,0x784a,0x3201,0x0612,0x0e12])||
+            !shape(f+80,[0x1c50,0x0600,0x0e02,0x1c29,0x6808])||(h(f+90)&0xff00)!==0x4c00||
+            !shape(f+92,[0x1900,0x6800,0x7840,0x4282,0xd3da,0xbc30,0xbc01,0x4700]))continue;
+        const offset=lit(f+8),workspace=lit(f+4);
+        if(!keyboardMaps.has(workspace+":"+offset)||lit(f+90)!==offset)continue;
+        sites.set(ROM+p,"R[2]=NativeMenuText.keyboard(g,R[1],1,false);");
+        sites.set(ROM+f+96,"R[0]=NativeMenuText.keyboard(g,R[0],1,false);");
+    }
     const keyboardDispatch=(site,table,callbacks)=>{
         pages.set(table,callbacks);
         sites.set(ROM+site,`R[0]=NativeMenuText.callback(g,R[0],${hex(table)},${callbacks.length});`);

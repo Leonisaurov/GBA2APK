@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xf300),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xf500),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -405,6 +405,22 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     for(const change of [x=>x.writeUInt16LE(0x8e18,rowLookup+24),x=>x[action+2]=1,
         x=>x.writeUInt16LE(0xd1f6,mover+26),x=>x.writeUInt32LE(ROM+action+8,moverPool)]){
         const bad=Buffer.from(b);change(bad);assert.equal(proveAction(bad),undefined);
+    }
+    const closing=0xf300+id*0x50,closePool=(closing+108)&~3;
+    seq(closing,[0xb530,0x2200,0,0x6808,0,0x1900,0x6800,0x1c0d,0xe026]);
+    lit(closing+4,1,closePool);w(closePool,live);
+    lit(closing+8,4,closePool+4);w(closePool+4,rel);
+    seq(closing+28,[0x6809,0x20c0,0x0140,0x180b,0x1898,0x7800,0x2800,0xd011,0x28ff,0xd00f]);
+    lit(closing+48,2,closePool+8);w(closePool+8,rel+8);
+    seq(closing+50,[0x1888,0x6800,0x1909,0x6809,0x784a,0x3201,0x0612,0x0e12]);
+    seq(closing+80,[0x1c50,0x0600,0x0e02,0x1c29,0x6808]);
+    lit(closing+90,4,closePool+4);
+    seq(closing+92,[0x1900,0x6800,0x7840,0x4282,0xd3da,0xbc30,0xbc01,0x4700]);
+    const closeSites=rom=>[58,96].map(n=>api.prepare(rom).sites.get(ROM+closing+n));
+    assert(closeSites(b).every(x=>x&&x.includes("NativeMenuText.keyboard")));
+    for(const change of [x=>x.writeUInt16LE(0x2801,closing+40),
+        x=>x.writeUInt16LE(0x6808,closing+56),x=>x.writeUInt32LE(rel+8,closePool+4)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(closeSites(bad)[0],undefined);
     }
     const dispatch=0xe120+id*0x30,dPool=(dispatch+36)&~3,funcs=0xe240+id*0x20,bridge=0xe200,
         out=0xe280+id*0x30,callRoots=[ROM+out+1,ROM+out+9,ROM+out+17];
