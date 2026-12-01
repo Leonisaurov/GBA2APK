@@ -10,13 +10,16 @@ public final class LocalThumbDispatchProbe {
         byte[] rom=reference?Files.readAllBytes(Paths.get(args[1])):new byte[0];
         if(Program.NO_CARTRIDGE==reference)throw new AssertionError("modo de cartucho incorrecto");
         if(reference)args=Arrays.copyOfRange(args,2,args.length);
-        int rd=Integer.parseInt(args[0]),first=0x08000000+Integer.parseInt(args[1]);
+        int reg=Integer.parseInt(args[0]),rd=Math.abs(reg),first=0x08000000+Integer.parseInt(args[1]);
+        boolean word=reg<0;
         int fallback=Integer.parseInt(args[2]),count=args.length-3;
         for(int i=3;i<args.length;i++){
             int slot=i-3;
-            Game g=new Game(rom);g.R[2]=slot;g.stepFrame(700000);
-            if(g.R[7]!=Integer.parseInt(args[i])||g.R[rd]!=first+4*slot+(rd==14?1:0)||(g.CPSR&0x20)==0)
+            Game g=new Game(rom);g.R[2]=slot;if(word)g.R[1]=0x12345678;g.stepFrame(700000);
+            if(g.R[7]!=Integer.parseInt(args[i])||g.R[rd]!=first+4*slot+(rd==14&&!word?1:0)||(g.CPSR&0x20)==0)
                 throw new AssertionError("destino incorrecto para el selector "+slot);
+            if(word&&(g.R[0]!=slot||g.R[1]!=0x12345678||g.R[13]!=0x03007f00))
+                throw new AssertionError("la variante de palabra alteró r0/r1/sp");
             record(g,slot);
         }
         for(int slot:new int[]{-1,count}){

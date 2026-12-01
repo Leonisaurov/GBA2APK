@@ -175,3 +175,34 @@ for(const [id,start,count,base,row] of [[2,0x260,5,0x03001700,0x03002000],[3,0x2
     fs.writeFileSync(`${dir}/pool-switch-${id}.gba`,buf);
     fs.writeFileSync(`${dir}/pool-switch-${id}.expect`,[0,base+(imm<<shift),first,fallback,...markers].join(" ")+"\n");
 }
+for(const [id,p,alt] of [[14,0x22c,false],[15,0x22e,true]]){
+    const b=Buffer.alloc(2048),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const link=p+4,table=(link+3)&~3,helper=0x400,first=alt?0x2a0:0x1c0,fallback=0x2f0,n=4;
+    const api=require("../local-thumb-dispatch");
+    w(0,0xea00007e);b[0xb2]=0x96;
+    w(0x200,0xe59f0000);w(0x204,0xe12fff10);w(0x208,ROM+p-9);
+    h(p-10,0x4610);h(p-8,0x2b00);
+    // The normal body checks bounds; an independent branch intentionally
+    // bypasses the compare to exercise the typed read's live guard.
+    h(p-6,0xd101);h(p-4,0x2800|(n-1));h(p-2,0xd800|((fallback-p-2)/2));
+    const delta=helper-link;h(p,0xf000|((delta>>12)&2047));h(p+2,0xf800|((delta>>1)&2047));
+    const body=[0xb403,0x4671,alt?0x1c89:0x3102,0x0889,0x0080,0x0089,0x5808,
+        alt?0x1808:0x1840,0x4686,0xbc03,0x46f7];
+    body.forEach((v,i)=>h(helper+i*2,v));
+    const offsets=[],targets=[],markers=[];
+    for(let i=0;i<n;i++){
+        const at=first+4*i;
+        offsets.push(at-table);targets.push(ROM+at);markers.push(0x30+i);
+        w(table+4*i,at-table);h(at,0x2730+i);h(at+2,0xe7fe);
+    }
+    h(fallback,0x277f);h(fallback+2,0xe7fe);
+    const match=api.gccHelper(b,helper);
+    assert.equal(match.word,true);
+    assert.deepEqual(api.gccHelperCall(b,p,match),{link:ROM+link+1,table:ROM+table,targets,values:offsets,scale:2,word:true});
+    for(const word of [1,0,0x7fffffff,helper-table]){
+        const bad=Buffer.from(b);bad.writeUInt32LE(word,table);
+        assert.equal(api.gccHelperCall(bad,p,match),null);
+    }
+    fs.writeFileSync(`${dir}/thumb-local-word-${id-14}.gba`,b);
+    fs.writeFileSync(`${dir}/thumb-local-word-${id-14}.expect`,[-14,first,fallback,...markers].join(" ")+"\n");
+}

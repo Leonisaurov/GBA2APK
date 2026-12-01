@@ -678,8 +678,8 @@ function buildBlockTop(addr, thumb, queue) {
       let c = translateThumb(half, a, next);
       let thumbCaseCall=false;
       if(localThumbModule){
-        if(half===0x5609||half===0x5c09||half===0x5a09||half===0x5e09){
-          const helper=localThumbModule.gccHelper(rom,off-(half===0x5a09||half===0x5e09?10:8));
+        if(half===0x5609||half===0x5c09||half===0x5a09||half===0x5e09||half===0x5808){
+          const helper=localThumbModule.gccHelper(rom,off-(half===0x5808?12:half===0x5a09||half===0x5e09?10:8));
           if(helper){
             const i=registerThumbHelper(helper);
             if(i!==undefined)c=`NativeLocalThumbDispatch.helper${i}(g);`;
@@ -881,7 +881,8 @@ function buildBlockTop(addr, thumb, queue) {
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       const fl = thumbFlow(half, next);
-      if(auditPath&&fl.term==="dyn"&&!(n>=4&&prevAddr===a-2&&guardedThumbTransfers.has(a)))
+      if(auditPath&&fl.term==="dyn"&&!(n>=4&&prevAddr===a-2&&
+         (guardedThumbTransfers.has(a)||half===0x46f7&&localThumbHelperLoads.has(a-8))))
         auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic",
           family:translationAudit.indirectFamily(true,half)};
       if (fl && typeof fl.target === "function") {

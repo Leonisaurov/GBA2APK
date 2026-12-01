@@ -6,6 +6,14 @@ const ROM=0x08000000,HEX=n=>"0x"+(n>>>0).toString(16);
 // case, and the helper adjusts LR itself before returning with BX.
 exports.gccHelper=function(rom,start){
     if(start<0xc0||(start&1)||start+18>rom.length)return null;
+    // GCC libgcc/config/arm/lib1funcs.S: __gnu_thumb1_case_si.
+    // This variant reads a signed byte displacement from an aligned word,
+    // with the destination in r0, not the compact helpers' r1.
+    const word=[0xb403,0x4671,0x3102,0x0889,0x0080,0x0089,0x5808,0x1840,0x4686,0xbc03,0x46f7];
+    if(start+word.length*2<=rom.length&&word.every((op,i)=>{
+        const v=rom.readUInt16LE(start+2*i);
+        return v===op||i===2&&v===0x1c89||i===7&&v===0x1808;
+    }))return {start:ROM+start,end:ROM+start+word.length*2,load:ROM+start+12,scale:2,signed:true,word:true};
     const first=rom.readUInt16LE(start),scale=first===0xb403?1:0;
     const sig=scale?[0xb403,0x4671,0x0849,0x0040,0x0049,0,0x0049,0x448e,0xbc03,0x4770]:
         [0xb402,0x4671,0x0849,0x0049,0,0x0049,0x448e,0xbc02,0x4770];
@@ -22,21 +30,21 @@ exports.gccHelperCall=function(rom,p,helper){
     if((rom.readUInt16LE(p)&0xf800)!==0xf000||(rom.readUInt16LE(p+2)&0xf800)!==0xf800)return null;
     const cmp=rom.readUInt16LE(p-4),hi=rom.readUInt16LE(p-2);
     if((cmp&0xff00)!==0x2800||(hi&0xff00)!==0xd800)return null;
-    const count=(cmp&255)+1,table=p+4,step=1<<helper.scale,end=table+count*step,
+    const count=(cmp&255)+1,link=p+4,table=helper.word?(link+3)&~3:link,step=1<<helper.scale,end=table+count*step,
         fallback=p+2+((hi<<24)>>23);
     if(count<2||count>64||end>rom.length||fallback<end||fallback+2>rom.length)return null;
     const targets=[],values=[];
     const helperStart=helper.start-ROM,helperEnd=helper.end-ROM;
     for(let i=0;i<count;i++){
-        let v=helper.scale?rom.readUInt16LE(table+2*i):rom.readUInt8(table+i);
+        let v=helper.word?rom.readInt32LE(table+4*i):helper.scale?rom.readUInt16LE(table+2*i):rom.readUInt8(table+i);
         const range=helper.scale?65536:256;
-        if(helper.signed&&v>=range/2)v-=range;
-        const target=table+2*v;
-        if(target<0xc0||target+2>rom.length||
+        if(!helper.word&&helper.signed&&v>=range/2)v-=range;
+        const target=table+(helper.word?v:2*v);
+        if(target<0xc0||target+2>rom.length||(target&1)||
             (target>=p-4&&target<end)||(target>=helperStart&&target<helperEnd))return null;
         values.push(v);targets.push(ROM+target);
     }
-    return {link:ROM+table+1,table:ROM+table,targets,values,scale:helper.scale};
+    return {link:ROM+link+1,table:ROM+table,targets,values,scale:helper.scale,...(helper.word?{word:true}:{})};
 };
 function relative(rom,p){
     if(p<0xc8||p+8>rom.length)return null;
@@ -214,7 +222,7 @@ exports.emit=function(dir,plans,helpers=[]){
         out.push(`static void helper${i}(Game g){switch(g.R[14]){`);
         for(const c of h.calls.values()){
             out.push(`case ${HEX(c.link)}:if(g.R[1]==${HEX(c.table)})switch(g.R[0]){`);
-            c.values.forEach((v,n)=>out.push(`case ${n<<c.scale}:g.R[1]=${v};return;`));
+            c.values.forEach((v,n)=>out.push(`case ${n<<c.scale}:g.R[${c.word?0:1}]=${v};return;`));
             out.push("default:break;}break;");
         }
         out.push('default:break;}g.unsupported("selector fuera del helper de destinos Thumb");}');
