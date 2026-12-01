@@ -387,6 +387,25 @@ function discoverTaskTargets(rom){
         }
         if(targets.size>768)return new Set();
     }
+    for(const p of find(rom,0xffff,0x6020,HEADER+48,rom.length-4)){
+        const target=lit(p-2,0),f=target-BASE-1;
+        if(!(target&1)||!ok(f,4)||(h(f)&0xff00)!==0xb500||
+            !eq(p-6,[0x2020,0x81e0]))continue;
+        for(let q=p-18;q>=p-64;q-=2){
+            if(!readers.has(lit(q,0))||!eq(q+2,[0x4641,0x008c,0x4444,0x00e4,0x1824,0x7ca0]))continue;
+            // Retain the r4 row across calls and the field reset.
+            let valid=true;
+            for(let at=q+14;at<p-6;at+=2){
+                const op=h(at);
+                if(ok(bl(at),2)){at+=2;continue;}
+                if((op&0xff00)===0x4800||(op&0xf800)===0x2000&&(op>>>8&7)<4||
+                    (op&0xffc7)===0x6800||(op&0xf807)===0x8007||(op&0xff00)===0x3000)continue;
+                valid=false;break;
+            }
+            if(valid){targets.add(target);break;}
+        }
+        if(targets.size>768)return new Set();
+    }
     return targets;
 }
 // The record endpoint contains a base/limit pair and a callback. Both
@@ -441,13 +460,24 @@ function objectMethods(rom){
         return (x===0x4770||(x&0xfe00)===0xb400||(x&0xf800)===0x2000||
             (x&0xf800)===0x4800)&&translateThumb(x,BASE+p,h(p+2))!==null;
     }
+    function addObject(base){
+        const off=base-BASE;
+        if(base===null||(base&3)||!fit(off,20))return;
+        const [drop,size,align]=[off,off+4,off+8].map(w);
+        if((drop!==0&&!code(drop))||!align||(align&(align-1))||align>256||size>65535||size%align)return;
+        roots.add(base);
+    }
     for(const p of find(rom,0xffff,0x60e8,HEADER+6,rom.length-2)){
         if((h(p-4)&0xff00)!==0x9c00||!eq(p-2,[0x60ac]))continue;
-        const base=lit(p-6,0),off=base-BASE;
-        if(base===null||(base&3)||!fit(off,20))continue;
-        const [drop,size,align]=[off,off+4,off+8].map(w);
-        if((drop!==0&&!code(drop))||!align||(align&(align-1))||align>256||size>65535||size%align)continue;
-        roots.add(base);
+        addObject(lit(p-6,0));
+        if(roots.size>64)return {sites,tables,results,resultSites};
+    }
+    for(const p of find(rom,0xffff,0x60e1,HEADER+14,rom.length-2)){
+        // Linked interrupt nodes initialize their two link words before
+        // storing a tag/receiver at +8 and the method table at +12.
+        if(!eq(p-12,[0x2201])||lit(p-10,0)===null||
+            !eq(p-8,[0x2500,0x6025,0x6060,0x60a2]))continue;
+        addObject(lit(p-14,1));
         if(roots.size>64)return {sites,tables,results,resultSites};
     }
     const ordered=Array.from(roots).sort((a,b)=>a-b);
@@ -470,7 +500,7 @@ function objectMethods(rom){
         for(const methods of tables.values()){
             const t=methods[(offset-12)/4];if(t!==undefined)targets.add(t);
         }
-        if(targets.size)sites.set(BASE+p,{offset,reg,targets});
+        if(targets.size)sites.set(BASE+p,{offset,reg,baseReg:(h(p)>>>3)&7,targets});
     }
     for(const p of find(rom,0xf83f,0x6802,HEADER+2,rom.length-14)){
         if((h(p-2)&0xff00)!==0x9800||(h(p+2)&0xff00)!==0xad00||
@@ -482,6 +512,11 @@ function objectMethods(rom){
         if((h(p-2)&0xff00)!==0x9800||(h(p+2)&0xff00)!==0x9800||(h(p+4)&0xff00)!==0xa900||
             !eq(p+6,[0x9100,0x2400,0x0021])||(h(p+12)&0xff00)!==0x9a00||!eq(p+14,[0x0033]))continue;
         methodSite(p,5,p+16);
+    }
+    for(const p of find(rom,0xf83f,0x6809,HEADER+4,rom.length-6)){
+        const receiver=(h(p-2)>>>3)&7;
+        if(!eq(p-4,[0x6880|(receiver<<3),0x68c1|(receiver<<3)]))continue;
+        methodSite(p,1,p+2);
     }
     if(!sites.size)return {sites,tables,results,resultSites};
     // A vtable method builds a tagged result with a pointer to a {shift,

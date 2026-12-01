@@ -215,6 +215,7 @@ const objPivot=noCartridge?require("./obj-pivot-layout").prepare(rom):null;
 const q8Sine=noCartridge?require("./q8-sine-lowering").prepare(rom):null;
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom):null;
+const indexedSprites=spriteLayoutModule?spriteLayoutModule.prepareIndexedDescriptors(rom):null;
 const spriteAnimationsModule=spriteLayout&&spriteLayout.plans.length?require("./sprite-animations"):null;
 const spriteAnimations=spriteAnimationsModule?spriteAnimationsModule.prepare(rom,spriteLayout.plans):null;
 const spriteResetModule=oamTemplate&&oamTemplate.plans.length?require("./sprite-reset-template"):null;
@@ -672,7 +673,7 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(objectMethods?.sites.has(a)){
         const m=objectMethods.sites.get(a);
-        c=`R[${m.reg}]=NativeThumbCallbacks.objectMethod(g,R[0]+${m.offset});`;
+        c=`R[${m.reg}]=NativeThumbCallbacks.objectMethod(g,R[${m.baseReg}]+${m.offset});`;
         for(const to of m.targets)seedTarget(to);
       }
       if(objectMethods?.resultSites.has(a))c=objectMethods.resultSites.get(a);
@@ -681,6 +682,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
       if(spritePalette&&spritePalette.sites.has(a))c=spritePalette.sites.get(a);
+      if(indexedSprites?.sites.has(a))c=indexedSprites.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
         c=menuText.sites.get(a);
         for(const t of menuText.targets?.get(a)??[])seedTarget(t);
@@ -1321,6 +1323,8 @@ if (javaDir) {
     const flow=ins.thumb?thumbFlow(word,next):armFlow(word,address);
     let emitted=ins.thumb?translateThumb(word,address,next):translateARM(word,address);
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
+    if(!ins.thumb&&indexedSprites?.assets.size&&spriteLayoutModule.indexedCopyLoop(rom,bank,ins.offset))
+      emitted=`if(!g.cond(0xa)||!NativeSpriteLayout.readIndexedChunk(g)){ ${emitted} }`;
     if(mp2kMixer&&mp2kMixer.has(address)){
       const native=mp2kMixer.get(address);
       if(native.code!==undefined)emitted=native.code;
@@ -1372,7 +1376,8 @@ if (javaDir) {
   if(bgLayer&&(bgLayer.plans.length||bgTilemaps.maps.size))bgLayerModule.emit(javaDir,bgLayer.plans,bgTilemaps.maps);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
-  if(spriteLayout&&spriteLayout.plans.length)spriteLayoutModule.emit(javaDir,spriteLayout.plans);
+  if(spriteLayout&&(spriteLayout.plans.length||indexedSprites.rows.size))
+    spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(spritePalette&&spritePalette.plans.length)spritePaletteModule.emit(javaDir,spritePalette.plans);
@@ -1402,7 +1407,7 @@ if (javaDir) {
     summary.coverage.typedModels={
       scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
       graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,
-        spriteLayoutGroups:spriteLayout?.plans.length??0,allocatedLz77Assets:heapLz?.assets.size??0,
+        spriteLayoutGroups:spriteLayout?.plans.length??0,indexedSpriteDescriptors:indexedSprites?.rows.size??0,allocatedLz77Assets:heapLz?.assets.size??0,
         compressedSheetAssets:compressedSprites?.assets.size??0,
         rawSheetGroups:compressedSprites?.raw.rawPlans.length??0},
       audio:{playerGroups:audioPlayers?.plans.length??0,musicStreamsAccepted:mp2k?.accepted??0,

@@ -40,6 +40,12 @@ function prepare(rom){
         if((h(p-2)&0xff00)===0x4800){ref=lit(p-2);count=1;}
         else if(shape(p-6,[0x2500,0x4c00,0x1c20,0xf000,0xf800,0x3408,0x3501])&&
             (h(p+8)&0xff00)===0x2d00&&h(p+10)===0xd9f8){ref=lit(p-4);count=1+(h(p+8)&255);}
+        else if(shape(p-4,[0x4c00,0x1c20,0xf000,0xf800,0x1c20,0x3008,0xf000,0xf800,
+            0x3410,0x1c20,0xf000,0xf800])&&bl(p+8)===loader.start&&bl(p+16)===loader.start){
+            // One validated loader, three adjacent descriptors: the caller
+            // keeps the catalog base in r4, which the loader preserves.
+            ref=lit(p-4);count=3;
+        }
         if(!ref||count>32)continue;
         const base=ref.value-ROM,end=base+count*8;
         if((base&3)||!good(base,count*8)||overlaps(base,count*8,p-6,18)||

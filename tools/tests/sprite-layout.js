@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x1200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x3400),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -85,8 +85,77 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.deepEqual([...api.registeredCallbacks(b)],[ROM+next+1,ROM+guardedTarget+1,ROM+extendedTarget+1]);
     const wrongStride=Buffer.from(b);wrongStride.writeUInt16LE(0x00c6,extended+20);
     assert.equal(api.registeredCallbacks(wrongStride).has(ROM+extendedTarget+1),false);
+    const supply=0x2000+id*0x40,wrapper=0x2200,lookup=0x2280,consumer=0x2400,
+        list=0x2700+id*0x80,palette=0x2800+id*0x30,image0=0x2900,image1=0x2980,fields=consumer+0x70,
+        dim=0x2a00,loop=0x2b00;
+    lit(supply,0,supply+24,0x10+4*id);h(supply+2,0x4468);
+    lit(supply+4,1,supply+28,ROM+list);bl(supply+6,wrapper);
+    seq(wrapper,[0xb5f0,0xaf03,0xb091,0x0004,0x3020]);bl(wrapper+10,lookup);
+    seq(lookup,[0xb5f0,0xaf03,0xb097,0,0x910b,0x434a,0x0c11,0x4051]);
+    seq(lookup+0x50,[0xa811,0x9d08,0x0029,0x9a0b]);bl(lookup+0x58,consumer);
+    seq(consumer,[0xb5f0,0xaf03,0xb097,0x9006,0x9204,0x6812]);
+    for(const [i,v] of [0x9e3779b9,0x7feb352d,0x846ca68b].entries()){
+        lit(lookup+6+[0,10,18][i],2,lookup+0xa0+4*i,v);
+        lit(consumer+12+[0,10,18][i],0,consumer+0xc0+4*i,v);
+    }
+    seq(fields,[0x9b04,0x7b18,0x9010,0x0080,0,0x580a,0x685e,0x689c,0,0x2108,0x0028]);
+    lit(fields+8,1,consumer+0xec,ROM+dim);bl(fields+22,wrapper);w(dim,32);w(dim+4,128);
+    [ROM+palette,ROM+image0,32,0,ROM+palette,ROM+image1,128,1].forEach((v,i)=>w(list+4*i,v));
+    for(let j=0;j<16;j++)h(palette+2*j,(j*337+id*19)&32767);
+    for(let j=0;j<128;j++)b[image1+j]=(j*7+id*53)&255;
+    for(let j=0;j<32;j++)b[image0+j]=(j*9+id*17)&255;
+    const a32=[0xe92d07f0,0xe2522020,0xa8b107f8,0xa8a007f8,0xcafffffb,0xe8bd07f0,0x12fff1e];
+    a32.forEach((v,i)=>w(loop+4*i,v));
+    const indexed=api.prepareIndexedDescriptors(b);
+    assert.equal(indexed.rows.size,2);assert.equal(indexed.sites.size,5);assert.equal(indexed.assets.size,3);
+    assert.equal(api.indexedCopyLoop(b,{source:ROM+loop,bytes:28},8),true);
+    for(const mutation of [x=>x.writeUInt16LE(0x4008,lookup+14),x=>x.writeUInt32LE(64,list+24),
+        x=>x.writeUInt16LE(0x8000,palette+6),x=>x.writeUInt32LE(ROM+list,list+20)]){
+        const altered=Buffer.from(b);mutation(altered);assert.equal(api.prepareIndexedDescriptors(altered).rows.size,0);
+    }
+    const badSize=Buffer.from(b);badSize.writeUInt32LE(96,dim+4);
+    assert.equal(api.prepareIndexedDescriptors(badSize).sites.size,1);
+    const alteredStore=Buffer.from(b);alteredStore.writeUInt32LE(0xa8a007f0,loop+12);
+    assert.equal(api.indexedCopyLoop(alteredStore,{source:ROM+loop,bytes:28},8),false);
+    const triple=0x2c00,table=0x2e00;
+    lit(triple,0,triple+0x80,ROM+table);seq(triple+2,[0x4680,0x2110,0x2211,0x2302]);bl(triple+10,f);
+    seq(triple+0x20,[0x4640,0x3018,0x2110,0x2209,0x2303]);bl(triple+0x2a,f);
+    seq(triple+0x40,[0x2030,0x4480,0x4640,0x2118,0x220d,0x2301]);bl(triple+0x4c,f);
+    for(let i=0;i<3;i++)words.forEach((v,j)=>w(table+24*i+4*j,j===0?v+i:v));
+    const complete=api.prepare(b);
+    assert.equal(complete.plans[0].rows.size,4);
+    const badThird=Buffer.from(b);badThird.writeUInt16LE(0x2034,triple+0x40);
+    assert.equal(api.prepare(badThird).plans[0].rows.size,2);
+    const keyLoop=0x2f00,nameList=0x3140,text=0x3100,cmp=keyLoop+20,n=4,suffix=cmp+6*n+8;
+    lit(keyLoop-4,0,keyLoop+0x80,ROM+nameList);h(keyLoop-2,0xe005);
+    seq(keyLoop,[0x3014,0x1c76,0x2e02,0xd101]);bl(keyLoop+8,wrapper);
+    seq(keyLoop+12,[0x6842,0x2a04,0xd1f6,0x6805]);
+    for(let i=0;i<n;i++){
+        const at=cmp+6*i;seq(at,[0x782a+(i<<6),0x2a00|("Test".charCodeAt(i)),0xd100|(((keyLoop-at-8)/2)&255)]);
+    }
+    lit(suffix,0,keyLoop+0x80,ROM+nameList);
+    seq(suffix+2,[0x1980,0x68c1,0x2900,0xd101]);bl(suffix+10,wrapper);
+    seq(suffix+14,[0x001d,0x3008,0x6801]);
+    b.write("TestCase",text,"ascii");
+    [ROM+text,4,ROM+list,2,0,ROM+text+4,4,ROM+list+16,1,0].forEach((v,i)=>w(nameList+4*i,v));
+    const names=api.prepareIndexedDescriptors(b);
+    assert.equal(names.names.size,2);assert.equal(names.sites.size,13);
+    const badName=Buffer.from(b);badName.writeUInt32LE(3,nameList+12);
+    assert.equal(api.prepareIndexedDescriptors(badName).names.size,0);
+    const badGuard=Buffer.from(b);badGuard.writeUInt16LE(0xd200,cmp+4);
+    assert.equal(api.prepareIndexedDescriptors(badGuard).names.size,0);
+    const bReg=0x3220,write=bReg+70,leaf=0x32a0;
+    lit(bReg,6,bReg+116,dest);seq(bReg+2,[0x0139,0x19c9,0x0089,0x1989]);
+    seq(write-36,[0x0600,0x0e07,0x0139,0x19c9,0x0089,0x198a]);
+    seq(write-12,[0x221c,0x1992,0x4692,0x4451]);lit(write-4,3,bReg+120,ROM+leaf+1);
+    seq(write-2,[0x4699,0x600b]);
+    lit(leaf,3,leaf+24,dest);
+    seq(leaf+2,[0x212e,0x5e42,0x0111,0x1889,0x0089,0x18c9,0x312b,0x7809,0x84c1,0x4770]);
+    assert.equal(api.registeredCallbacks(b).has(ROM+leaf+1),true);
+    const wrongArena=Buffer.from(b);wrongArena.writeUInt32LE(dest+68,leaf+24);
+    assert.equal(api.registeredCallbacks(wrongArena).has(ROM+leaf+1),false);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
-        ROM+next+1,0x96+id].join(" ")+"\n");
+        ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text].join(" ")+"\n");
 }
 console.log("PASS two typed sprite layouts, OAM bounds, callbacks, independent argument work and 20 mutations");

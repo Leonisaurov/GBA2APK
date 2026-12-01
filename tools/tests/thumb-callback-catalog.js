@@ -198,6 +198,35 @@ for(const [id,loader,validator,table,count,dest] of [
     assert.equal(api.discoverTaskTargets(b).has(BASE+taken+1),true);
     const badExit=Buffer.from(b);badExit.writeUInt16LE(0xd000|(b.readUInt16LE(branch+26)&255),branch+26);
     assert.equal(api.discoverTaskTargets(badExit).has(BASE+taken+1),false);
+    const tailStore=0x1c36,rowBase=0x1c10,third=callback+16;
+    ldr(rowBase,0,pool2);seq(rowBase+2,[0x4641,0x008c,0x4444,0x00e4,0x1824,0x7ca0]);
+    bl(rowBase+14,first);seq(rowBase+18,[0x6828,0x8287,0x3014,0x2100,0x2202]);bl(rowBase+28,first);
+    seq(tailStore-6,[0x2020,0x81e0]);ldr(tailStore-2,0,pool2+12);h(tailStore,0x6020);
+    w(pool2+12,BASE+third+1);seq(third,[0xb500,0x27b2+id,0xbd00]);
+    assert.equal(api.discoverTaskTargets(b).has(BASE+third+1),true);
+    const obsolete=Buffer.from(b);obsolete.writeUInt16LE(0x2400,rowBase+18);
+    assert.equal(api.discoverTaskTargets(obsolete).has(BASE+third+1),false);
+    const node=0x1a00,methods=0x1a80,rx=0x1a40,nodeThunk=0x1a68,last=0x1ac0;
+    ldr(node,1,node+28);w(node+28,BASE+methods);
+    h(node+2,0x2201);ldr(node+4,0,node+32);w(node+32,0x03000600);
+    seq(node+6,[0x2500,0x6025,0x6060,0x60a2,0x60e1]);
+    w(methods,BASE+last+1);w(methods+4,0);w(methods+8,1);
+    [method1,method2,last].forEach((t,i)=>w(methods+12+4*i,BASE+t+1));
+    seq(last,[0x2012,0x4770]);
+    const owner=id?6:4;
+    seq(rx,[0x6880|(owner<<3),0x68c1|(owner<<3),0x6949]);
+    bl(rx+6,nodeThunk);h(nodeThunk,0x4708);
+    const linked=api.objectMethods(b);
+    assert.equal(linked.tables.get(BASE+methods)?.length,3);
+    assert.equal(linked.sites.get(BASE+rx+4)?.reg,1);
+    assert.equal(linked.sites.get(BASE+rx+4)?.baseReg,1);
+    assert.equal(linked.sites.get(BASE+rx+4)?.targets.has(BASE+last+1),true);
+    for(const change of [x=>x.writeUInt16LE(0x6061,node+10),
+        x=>x.writeUInt32LE(0x08000020,methods),x=>x.writeUInt16LE(0x4710,nodeThunk),
+        x=>x.writeUInt16LE(0x68c1|((owner+1)<<3),rx+2)]){
+        const bad=Buffer.from(b);change(bad);
+        assert.equal(api.objectMethods(bad).sites.has(BASE+rx+4),false);
+    }
     fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
     fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id,
         BASE+task+1,0x94+id,BASE+methodTable,BASE+method1+1,BASE+method2+1,BASE+result,id,0x4000].join(" ")+"\n");

@@ -106,8 +106,20 @@ function prepare(rom,fontPlans=[]){
             shape(p-28,[0x9102,0x2100,0x9103])&&(h(p-22)&0xff00)===0x4a00&&
             shape(p-20,[0x464b,0x19d9,0x1871,0x0089,0x1889,0x6809,0x9104,0x2102,0x2206,0x2300])&&
             shape(p+18,[0x1c70,0x0600,0x0e06,0x2e02,0xd9c1]);
-        if(!direct&&!indexed)continue;
-        const style=lit(p-(direct?16:30)),a=style-ROM;
+        const standalone=good(p-24,28)&&(h(p-18)&0xff00)===0x4900&&(h(p-12)&0xff00)===0x4900&&
+            shape(p-24,[0x2101,0x9100,0x9601])&&shape(p-16,[0x9102,0x9603])&&
+            shape(p-10,[0x6809,0x9104,0x2102,0x2203,0x2305]);
+        const selected=good(p-36,40)&&(h(p-28)&0xff00)===0x4900&&(h(p-22)&0xff00)===0x4a00&&
+            (h(p-20)&0xff00)===0x4c00&&shape(p-36,[0x2101,0x9100,0x2200,0x9201])&&
+            shape(p-26,[0x9102,0x9203])&&
+            shape(p-18,[0x6821,0x8a49,0x0089,0x1889,0x6809,0x9104,0x2102,0x2203,0x2305]);
+        if(!direct&&!indexed&&!standalone&&!selected)continue;
+        if(selected){
+            const state=lit(p-20);
+            if(state===null||(state&3)||!(state>=0x02000000&&state+4<=0x02040000||
+                state>=0x03000000&&state+4<=0x03008000))continue;
+        }
+        const style=lit(p-(direct?16:indexed?30:standalone?18:28)),a=style-ROM;
         if(!good(a,3)||colors.size>=128)continue;
         const rgb=Array.from({length:3},(_,i)=>rom.readUInt8(a+i));
         if(rgb.some(x=>x>=16))continue;
@@ -115,7 +127,7 @@ function prepare(rom,fontPlans=[]){
             const text=lit(p-10);if(text===null||!decode(rom,text))continue;
             roots.add(text);
         }else{
-            const table=lit(p-22),off=table-ROM,entries=[];
+            const table=lit(standalone?p-12:p-22),off=table-ROM,entries=[];
             if(table===null||(table&3)||!good(off,24))continue;
             let next=null;
             for(let i=0;i<24&&good(off+4*i,4);i++){
@@ -123,7 +135,8 @@ function prepare(rom,fontPlans=[]){
                 if(!tokens||tokens.length<8||next!==null&&text!==next)break;
                 entries.push(text);next=tokens.at(-1).address+1;
             }
-            if(entries.length<3||entries.length%3||entries.length===24||pages.size>=16)continue;
+            if(entries.length<3||entries.length%3||entries.length===24||pages.size>=16||
+                (standalone||selected)&&entries.length!==3)continue;
             entries.forEach(v=>roots.add(v));pages.set(table,entries);
             sites.set(ROM+p-10,"R[1]=NativeMenuText.page(g,R[1]);");
         }

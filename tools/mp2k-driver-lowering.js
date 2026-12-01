@@ -204,6 +204,21 @@ function prepare(rom,songs,mutableScores=[]){
             sites.set(ROM+q,`R[2]=NativeMp2kTrack.extension${i}_${id}(g,R[3]);`);
             result.targets.set(ROM+q,ext);
             put(q-12,3,2,0,ARG);
+            // Extension setters consume exactly one semantic argument and
+            // advance the verified stream cursor by one. Lower only leaves
+            // admitted by this independently validated dispatch table.
+            for(const t of new Set(ext)){
+                const f=(t&~1)-ROM;
+                if(shape(f,[0x6c08,0x7802])&&fit(f+4,2)&&
+                    (h(f+4)&0xf83f)===0x700a&&((h(f+4)>>>6)&31)>=24&&
+                    shape(f+6,[0x3001,0x6408,0x4770]))put(f+2,2,0,0,ARG);
+                if(shape(f,[0x6c08,0x7802,0x1c08])&&fit(f+6,2)&&
+                    (h(f+6)&0xff00)===0x3000&&(h(f+6)&255)>=32&&(h(f+6)&255)<64&&
+                    shape(f+8,[0x7002,0x6c08,0x3001,0x6408,0x4770]))put(f+2,2,0,0,ARG);
+                if(shape(f,[0x6c08,0x7800,0x1c0a])&&fit(f+6,2)&&
+                    (h(f+6)&0xff00)===0x3200&&(h(f+6)&255)>=32&&(h(f+6)&255)<64&&
+                    shape(f+8,[0x7010,0x6c08,0x3001,0x6408,0x4770]))put(f+2,0,0,0,ARG);
+            }
         }
         for(const q of setters)put(q,3,2,0,ARG);
         for(const {starts} of tables){

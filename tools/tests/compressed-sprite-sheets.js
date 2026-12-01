@@ -39,6 +39,18 @@ for(const [id,entry,fn,blit,wrap,src,book] of [
         x=>x.writeUInt32LE(ROM+src+1,book),x=>x.writeUInt8(48,src),x=>x.writeUInt16LE(0xdf12,wrap),
         x=>x.writeUInt16LE(0x88e0,after+2),x=>x.writeUInt16LE(0x9000,after+10)
     ]){const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad).plans.length,0);}
+    if(!id){
+        const replaced=Buffer.from(b),y=(p,v)=>replaced.writeUInt16LE(v,p),
+            branch=(p,d)=>{const x=d-p-4;y(p,0xf000|((x>>12)&2047));y(p+2,0xf800|((x>>1)&2047));};
+        const q=entry+0x60,pool=q+0x24;
+        replaced.fill(0,entry,entry+24);
+        [0x4c00|((pool-((q+4)&~3))/4),0x1c20,0,0,0x1c20,0x3008,0,0,0x3410,0x1c20].forEach((v,i)=>y(q+2*i,v));
+        replaced.writeUInt32LE(ROM+book,pool);
+        for(const step of [4,12,20])branch(q+step,fn);
+        assert.equal(api.prepare(replaced).plans[0]?.rows.size,3);
+        branch(q+20,wrap);
+        assert.equal(api.prepare(replaced).plans.length,0);
+    }
     const raw=0xd20+id*0x90,caller=0xe80+id*0x30,swi=0xf00+id*4,
         table=0x1100+id*0x60,rawSrc=0x1320+id*0x90,rawBytes=64+32*id,rawTag=30+id;
     ops(raw,[0xb570,0x1c05,0x88a8,0x0940,0,0,0x0404,0x1426,0x2e00,0xdb13,0x88e8,0x0c24,

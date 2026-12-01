@@ -163,6 +163,30 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         const x=Buffer.from(b);edit(x);
         assert.equal(api.prepare(x).exports.has(ROM+src),false);
     }
+    const one=0xbe00,choose=0xbe40,desc=0xbed0,list=0xbeb0,copy=0xbf20,state=0x02002400+4*id;
+    seq(one,[0x2101,0x9100,0x9601,0,0x9102,0x9603,0,0x6809,0x9104,0x2102,0x2203,0x2305]);
+    lit(one+6,1,one+32);w(one+32,ROM+desc);lit(one+12,1,one+36);w(one+36,ROM+list);bl(one+24,printer);
+    seq(choose,[0x2101,0x9100,0x2200,0x9201,0,0x9102,0x9203,0,0,0x6821,0x8a49,0x0089,0x1889,
+        0x6809,0x9104,0x2102,0x2203,0x2305]);
+    lit(choose+8,1,choose+44);w(choose+44,ROM+desc);
+    lit(choose+14,2,choose+48);w(choose+48,ROM+list);
+    lit(choose+16,4,choose+52);w(choose+52,state);bl(choose+36,printer);
+    b.set([2,3+id,5],desc);
+    for(let i=0;i<3;i++){
+        w(list+4*i,ROM+copy+8*i);
+        b.set([0x40+i,1,2,3,4,5,6,255],copy+8*i);
+    }
+    const opening=api.prepare(b);
+    assert.deepEqual(opening.pages.get(ROM+list),Array.from({length:3},(_,i)=>ROM+copy+8*i));
+    assert.deepEqual(opening.colors.get(ROM+desc),[2,3+id,5]);
+    assert.equal(opening.sites.has(ROM+one+14),true);
+    assert.equal(opening.sites.has(ROM+choose+26),true);
+    for(const alter of [x=>x.writeUInt32LE(0x04000100,choose+52),x=>x.writeUInt16LE(0x8a09,choose+20)]){
+        const x=Buffer.from(b);alter(x);
+        assert.equal(api.prepare(x).sites.has(ROM+choose+26),false);
+    }
+    const wrongStory=Buffer.from(b);wrongStory[list+4]++;
+    assert.equal(api.prepare(wrongStory).pages.has(ROM+list),false);
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes].join(" ")+"\n");
 }

@@ -71,6 +71,17 @@ function prepare(rom){
             const alternate=lit(q-8);
             if(alternate)refs.push([alternate,q-12]);
         }
+        if(shape(q+2,[0x4680,0x2110,0x2211,0x2302])&&p===q+10){
+            let second=-1;
+            for(let k=p+4;k<=p+64;k+=2)
+                if(shape(k,[0x4640,0x3018,0x2110,0x2209,0x2303,0xf000,0xf800])&&call(k+10)===call(p)){
+                    second=k;break;
+                }
+            if(second>=0)for(let k=second+14;k<=second+72;k+=2)
+                if(shape(k,[0x2030,0x4480,0x4640,0x2118,0x220d,0x2301,0xf000,0xf800])&&call(k+12)===call(p)){
+                    refs.push([{...ref,value:ref.value+24},q],[{...ref,value:ref.value+48},q]);break;
+                }
+        }
         for(const [ref,definition] of refs){
             if(!ref||ref.value&3||e.rows.has(ref.value))continue;
             const at=ref.value-ROM;
@@ -146,7 +157,8 @@ function prepare(rom){
     }
     return {plans,sites,seeds};
 }
-function emit(dir,plans){
+function emit(dir,plans,indexed=null){
+    const descriptors=indexed?.rows??new Map();
     const lines=["package com.gba2apk.game;","final class NativeSpriteLayout {",
         "    private static int first(int y,int mode,int gfx,int mosaic,int color,int shape,int x,int matrix,int dims){",
         "        return (y|(mode<<8)|(gfx<<10)|(mosaic<<12)|(color<<13)|(shape<<14))|((x|(matrix<<9)|(dims<<14))<<16);","    }",
@@ -187,6 +199,48 @@ function emit(dir,plans){
                 `        case ${hex(r.template)}:if(ptr==${hex(r.oam)})return hi?second(${r.second}):first(${r.first});break;`);
             lines.push("        } return g.rw(ptr+(hi?4:0));","   }");
         }
+    }
+    if(descriptors.size){
+        lines.push("    static int indexedField(Game g,int descriptor,int field){switch(descriptor){");
+        for(const [ptr,{palette,pixels,bytes,kind}] of descriptors)
+            lines.push(`        case ${hex(ptr)}:switch(field){case 0:return ${hex(palette)};case 4:return ${hex(pixels)};case 8:return ${bytes};case 12:return ${kind};}break;`);
+        lines.push("        }return field==12?g.rb(descriptor+12):g.rw(descriptor+field);","    }");
+        if(indexed.dimensions.size)lines.push(
+            "    static int indexedWidth(Game g,int p,int d,int base){if(p==base){if(d==0)return 32;if(d==4)return 128;}return g.rw(p+d);}");
+        if(indexed.names.size){
+            lines.push("    static int indexedNameField(Game g,int p,int field){switch(p){");
+            for(const [a,t] of indexed.names)lines.push(
+                `        case ${hex(a)}:switch(field){case 0:return ${hex(t.name)};case 4:return ${t.text.length};case 8:return ${hex(t.sprite)};case 12:return ${t.size};}break;`);
+            lines.push("        }return g.rw(p+field);","    }",
+                "    static int indexedNameByte(Game g,int p,int i){switch(p){");
+            const unique=new Map();
+            for(const t of indexed.names.values())if(!unique.has(t.name)||t.text.length>unique.get(t.name).text.length)
+                unique.set(t.name,t);
+            for(const t of unique.values()){
+                const escaped=JSON.stringify(String.fromCharCode(...t.text));
+                lines.push(`        case ${hex(t.name)}:if(i>=0&&i<${t.text.length})return ${escaped}.charAt(i);break;`);
+            }
+            lines.push("        }return g.rb(p+i);","    }");
+        }
+        const assets=[...indexed.assets];
+        for(const [i,[,item]] of assets.entries()){
+            if(item.palette)lines.push(`    private static final int[] PAL${i}={${item.palette.map(hex).join(",")}};`);
+            else lines.push(`    private static final String TILE${i}="${item.pixels}";`);
+        }
+        lines.push("    static boolean readIndexedChunk(Game g){int[] r=g.R;int d=r[0],p=r[1],left=r[2];",
+            "        if(((p|d)&3)!=0||left<0||left>96||(left&31)!=0||!(d>=0x2000000&&d<=0x2040000-32||",
+            "            d>=0x3000000&&d<=0x3008000-32||d>=0x5000000&&d<=0x5000400-32||d>=0x6000000&&d<=0x6018000-32))return false;");
+        for(const [i,[start,item]] of assets.entries()){
+            if(item.palette)lines.push(`        if(p==${hex(start)}&&left==0){for(int j=0;j<8;j++)r[3+j]=PAL${i}[j*2]|(PAL${i}[j*2+1]<<16);r[1]+=32;return true;}`);
+            else{
+                const n=item.pixels.length/2;
+                lines.push(`        if((p-${hex(start)})>=0&&(p-${hex(start)})+left==${n-32}){readPixels(r,TILE${i},2*(p-${hex(start)}));return true;}`);
+            }
+        }
+        lines.push("        return false;","    }",
+            "    private static void readPixels(int[] r,String tile,int start){for(int j=0;j<8;j++){int w=0;",
+            "        for(int n=0;n<8;n++)w|=Character.digit(tile.charAt(start+j*8+n),16)<<(4*n);r[3+j]=w;}r[1]+=32;}");
+
     }
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeSpriteLayout.java"),lines.join("\n")+"\n",{flag:"wx"});
@@ -242,6 +296,138 @@ function registeredCallbacks(rom){
         if((t&1)&&ok(off,4)&&(h(off)&0xff00)===0xb500)targets.add(t);
         if(targets.size>256)return new Set();
     }
+    for(const p of find(rom,0xffff,0x600b,HEADER+80,rom.length-8)){
+        if(!shape(p-12,[0x221c,0x1992,0x4692,0x4451])||!shape(p-2,[0x4699])||
+            !shape(p-36,[0x0600,0x0e07,0x0139,0x19c9,0x0089,0x198a]))continue;
+        const value=lit(p-4,3),cb=value-ROM-1,arena=lit(cb,3);
+        if(!arenas.has(arena)||!(value&1)||
+            !shape(cb+2,[0x212e,0x5e42,0x0111,0x1889,0x0089,0x18c9,0x312b,0x7809,0x84c1,0x4770]))continue;
+        let source=false;
+        for(let q=p-28;q>=p-88;q-=2)if(lit(q,6)===arena&&shape(q+2,[0x0139,0x19c9,0x0089,0x1989])){
+            source=true;break;
+        }
+        if(source)targets.add(value);
+        if(targets.size>256)return new Set();
+    }
     return targets;
 }
-module.exports={prepare,emit,registeredCallbacks};
+// Indexed-tileset descriptors consumed by a cache using their palette
+// pointer as a key. The wrapper and two consumers independently prove the
+// register flow; only this word at the consumer is exposed to the program.
+function prepareIndexedDescriptors(rom){
+    const rows=new Map(),sites=new Map(),assets=new Map(),dimensions=new Set(),names=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+        ok=(p,n)=>!(p&1)&&p>=HEADER&&p+n<=rom.length;
+    const seq=(p,a)=>ok(p,2*a.length)&&a.every((x,i)=>h(p+2*i)===x);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const a=((p+4)&~3)+4*(h(p)&255);return ok(a,4)?w(a):null;
+    };
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    for(const link of find(rom,0xffff,0x4468,HEADER+2,rom.length-9)){
+        const left=lit(link-2,0),table=lit(link+2,1),p=table-ROM,wrapper=bl(link+4);
+        if(left===null||left>0x2000||(left&3)||table===null||!ok(p,32)||p&3||
+            !seq(wrapper,[0xb5f0,0xaf03,0xb091,0x0004,0x3020]))continue;
+        const lookup=bl(wrapper+10),hash=[0x9e3779b9,0x7feb352d,0x846ca68b];
+        if(!seq(lookup,[0xb5f0,0xaf03,0xb097])||!ok(lookup,136)||
+            !seq(lookup+8,[0x910b,0x434a,0x0c11,0x4051])||
+            hash.some((v,i)=>lit(lookup+6+[0,10,18][i],2)!==v))continue;
+        for(let q=lookup+40;q<lookup+160&&ok(q,12);q+=2){
+            if(!seq(q,[0xa811,0x9d08,0x0029,0x9a0b]))continue;
+            const consumer=bl(q+8);
+            if(!seq(consumer,[0xb5f0,0xaf03,0xb097,0x9006,0x9204,0x6812])||
+                hash.some((v,i)=>lit(consumer+12+[0,10,18][i],0)!==v))continue;
+            const descriptors=[];
+            for(let j=0;j<33&&ok(p+16*j,16);j++){
+                const at=p+16*j,a=w(at),pix=w(at+4),bytes=w(at+8),kind=w(at+12);
+                if((a|pix)&3||!ok(a-ROM,32)||!ok(pix-ROM,bytes)||
+                    (kind!==0||bytes!==32)&&(kind!==1||bytes!==128)||
+                    a===pix||descriptors.length&&descriptors[0].palette!==a)break;
+                const palette=Array.from({length:16},(_,i)=>h(a-ROM+2*i));
+                if(palette.some(v=>v>32767)||palette.every(v=>v===palette[0]))break;
+                descriptors.push({at:ROM+at,palette:a,colors:palette,pixels:pix,bytes,kind});
+            }
+            if(descriptors.length<2||descriptors.length>32||rows.size+descriptors.length>128||
+                descriptors.some(d=>ov(d.palette-ROM,32,p,16*descriptors.length)||
+                    ov(d.pixels-ROM,d.bytes,p,16*descriptors.length)||ov(d.palette-ROM,32,d.pixels-ROM,d.bytes)))continue;
+            const types=new Map();
+            let valid=true;
+            for(const r of descriptors){
+                if(types.has(r.pixels)&&types.get(r.pixels)!==r.bytes||
+                    assets.has(r.palette)&&!assets.get(r.palette).palette||
+                    assets.has(r.pixels)&&assets.get(r.pixels).pixels?.length!==2*r.bytes){valid=false;break;}
+                types.set(r.pixels,r.bytes);
+            }
+            if(!valid)continue;
+            for(const {colors,...r} of descriptors){
+                rows.set(r.at,r);assets.set(r.palette,{palette:colors});
+                if(!assets.has(r.pixels)){
+                    let pixels="";
+                    for(let j=0;j<r.bytes;j++){
+                        const a=rom.readUInt8(r.pixels-ROM+j);
+                        pixels+=(a&15).toString(16)+(a>>>4).toString(16);
+                    }
+                    assets.set(r.pixels,{pixels});
+                }
+            }
+            sites.set(ROM+consumer+10,"R[2]=NativeSpriteLayout.indexedField(g,R[2],0);");
+            // Check the loader uses the dimensions/flags field to select
+            // the same 32-byte or 128-byte upload, then uses data and length.
+            for(let at=consumer+64;at<consumer+0x620&&ok(at,24);at+=2){
+                if(!seq(at,[0x9b04,0x7b18,0x9010,0x0080])||!seq(at+10,[0x580a,0x685e,0x689c])||
+                    !seq(at+18,[0x2108,0x0028])||!ok(bl(at+22),2))continue;
+                const dim=lit(at+8,1);
+                if(dim===null||dim&3||!ok(dim-ROM,8)||w(dim-ROM)!==32||w(dim-ROM+4)!==128)continue;
+                for(const [d,reg,f] of [[2,0,12],[12,6,4],[14,4,8]])
+                    sites.set(ROM+at+d,`R[${reg}]=NativeSpriteLayout.indexedField(g,R[3],${f});`);
+                dimensions.add(dim);
+                sites.set(ROM+at+10,`R[2]=NativeSpriteLayout.indexedWidth(g,R[1],R[0],${hex(dim)});`);
+            }
+        }
+    }
+    // A bounded slice of printable key names paired with indexed sprite
+    // ranges. Prove the stride, the selection count, and the actual byte
+    // consumers from code; the matcher does not assume any particular key.
+    for(const p of find(rom,0xffff,0x3014,HEADER+4,rom.length-24)){
+        if(!seq(p+2,[0x1c76])||!seq(p+6,[0xd101])||!ok(bl(p+8),2)||
+            !seq(p+12,[0x6842])||!ok(p+14,4)||h(p-2)!==0xe005||
+            (h(p+4)&0xff00)!==0x2e00||(h(p+14)&0xff00)!==0x2a00||h(p+16)!==0xd1f6)continue;
+        const count=h(p+4)&255,table=lit(p-4,0),off=table-ROM,n=h(p+14)&255;
+        if(table===null||table&3||count<2||count>24||n<2||n>32||!ok(off,20*count)||!seq(p+18,[0x6805]))continue;
+        const texts=[];
+        for(let i=0;i<count;i++){
+            const at=off+20*i,name=w(at),letters=w(at+4),sprite=w(at+8),size=w(at+12),padding=w(at+16),q=name-ROM;
+            if(letters<2||letters>64||q<HEADER||q+letters>off||size<1||size>16||padding||
+                !Array.from({length:size},(_,j)=>rows.has(sprite+16*j)).every(Boolean))break;
+            const text=Array.from({length:letters},(_,j)=>rom.readUInt8(q+j));
+            if(text.some(v=>v<32||v>=127))break;
+            texts.push({address:ROM+at,name,text,sprite,size});
+        }
+        if(texts.length!==count||names.size+texts.length>128||
+            !texts.some(t=>t.text.length===n))continue;
+        const cmp=p+20,end=cmp+6*n;
+        if(!ok(cmp,6*n)||Array.from({length:n},(_,i)=>{
+            const at=cmp+i*6,b=h(at+4);
+            return !seq(at,[0x782a+(i<<6)])||(h(at+2)&0xff00)!==0x2a00||(b&0xff00)!==0xd100||
+                at+8+((b<<24)>>23)!==p;
+        }).some(Boolean))continue;
+        const suffix=end+8;
+        if(!ok(suffix,20)||lit(suffix,0)!==table||
+            !seq(suffix+2,[0x1980,0x68c1,0x2900,0xd101])||!ok(bl(suffix+10),2)||
+            !seq(suffix+14,[0x001d,0x3008,0x6801]))continue;
+        for(const t of texts)names.set(t.address,t);
+        for(const [at,reg,r,d,field] of [[p+12,2,0,0,4],[p+18,5,0,0,0],
+                [suffix+4,1,0,0,12],[suffix+18,1,0,-8,8]])
+            sites.set(ROM+at,`R[${reg}]=NativeSpriteLayout.indexedNameField(g,R[${r}]+${d},${field});`);
+        for(let i=0;i<n;i++)
+            sites.set(ROM+cmp+6*i,`R[2]=NativeSpriteLayout.indexedNameByte(g,R[5],${i});`);
+    }
+    return {rows,sites,assets,dimensions,names};
+}
+function indexedCopyLoop(rom,bank,offset){
+    const at=bank.source-ROM+offset;
+    if(offset<8||offset+20>bank.bytes||at<HEADER||at+20>rom.length)return false;
+    const ops=[0xe92d07f0,0xe2522020,0xa8b107f8,0xa8a007f8,0xcafffffb,0xe8bd07f0,0x12fff1e];
+    return ops.every((v,i)=>rom.readUInt32LE(at-8+i*4)===v);
+}
+module.exports={prepare,emit,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};
