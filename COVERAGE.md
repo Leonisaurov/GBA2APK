@@ -124,6 +124,10 @@ ruta que conserva otro registro del grupo. Se comprueban las siete
 palabras, los dos avances de puntero y la resolución del diseño vivo.
 El cargador combinado reconoce las dos mitades del conjunto de mosaicos
 y sus paletas cuando comparten el encabezado y los lectores comprobados.
+La inicialización de un registro con dos mosaicos 4 bpp conserva sus
+copias de 32 bytes y los avances del bloque ARM trasladado. Se cotejan
+dos disposiciones con el arnés respaldado por ROM y se rechazan enlaces,
+índices, reservas y datos que no corresponden al par demostrado.
 La creación del sprite restaurado admite dos ubicaciones temporales
 del descriptor de imagen. Cada escritor se verifica por separado y
 se exigen el tamaño, la tupla de recursos y el tiempo de vida en pila.

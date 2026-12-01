@@ -120,6 +120,7 @@
         "paired-tile-layout-tables",
         "tile-upload-dimensions",
         "packed-slice-tiles",
+        "packed-tile-pair-copy",
         "mono-glyphs",
         "packed-glyphs",
         "menu-option-rows",
@@ -258,6 +259,9 @@
     "paired-fifo-offsets": {
       "bash": "java/check-paired-fifo-offsets.sh",
       "quick": true
+    },
+    "packed-tile-pair-copy": {
+      "bash": "java/check-packed-tile-pair-copy.sh"
     },
     "packed-slice-tiles": {
       "bash": "java/check-packed-slice-tiles.sh",
