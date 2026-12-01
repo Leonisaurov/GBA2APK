@@ -517,6 +517,40 @@ function publishedActorCatalog(rom){
 // immediately adjacent palette input.
 // A movement coordinator holds its third argument in a nonvolatile
 // register while updating the actor, then calls that same register.
+// Some sprite dispatchers materialize their callback vector on the
+// stack. The paired register-list copy and stack allocation define its
+// exact size; preserve the original indexing and real BX veneer.
+function stackCallbackCopies(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const sites=new Map(),targets=new Set();
+    for(const p of find(rom,0xff00,0xc900,HEADER+8,rom.length-25)){
+        const f=p-8,m=h(p)&255,regs=[];
+        if(m&7)continue;
+        for(let r=3;r<8;r++)if(m&1<<r)regs.push(r);
+        const n=regs.length,saved=m&0xf0;
+        if(n<2||n>5||!eq(f,[0xb500|saved,0xb080|n,0x466a])||(h(f+6)&0xff00)!==0x4900||
+            !eq(p+2,[0xc200|m])||(h(p+4)&0xff00)!==0x2200||(h(p+4)&255)<8||(h(p+4)&1)||
+            !eq(p+6,[0x5e81,0x0089,0x4469,0x6809])||!eq(jump(p+14),[0x4708])||
+            !eq(p+18,[0xb000|n,0xbc00|saved,0xbc01,0x4700]))continue;
+        const pool=((p+2)&~3)+4*(h(f+6)&255);
+        if(!ok(pool,4)||overlaps(pool,4,f,34))continue;
+        const source=w(pool),off=source-BASE;
+        if(source&3||!ok(off,n*4)||overlaps(off,n*4,f,34)||overlaps(off,n*4,pool,4))continue;
+        const rows=regs.map((reg,i)=>({reg,t:w(off+4*i)}));
+        if(new Set(rows.map(r=>r.t)).size<2||rows.some(({t})=>{
+            const a=t-BASE-1;
+            return !(t&1)||!ok(a,4)||overlaps(a,4,off,n*4)||overlaps(a,4,f,34)||
+                ![0xb500,0x4700].includes(h(a)&0xff00)||translateThumb(h(a),t-1,h(a+2))===null;
+        }))continue;
+        sites.set(BASE+p,{source,rows});
+        for(const {t} of rows)targets.add(t);
+        if(sites.size>=32)break;
+    }
+    return {sites,targets};
+}
 function forwardedActorTargets(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -1149,4 +1183,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};

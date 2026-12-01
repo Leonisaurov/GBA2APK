@@ -245,6 +245,7 @@ const taskFlowTargets=new Set(),taskWriters=new Map(),
     taskCallbackTargets=thumbCallbacks?.discoverTaskTargets(rom,taskFlowTargets,taskWriters)??new Set();
 const boundedAllocatedStates=thumbCallbacks?.boundedAllocatedStates(rom,taskWriters);
 const publishedActorCatalog=thumbCallbacks?.publishedActorCatalog(rom);
+const stackCallbackCopies=thumbCallbacks?.stackCallbackCopies(rom);
 const effectCallbacks=thumbCallbacks?.effectCallbacks(rom);
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
@@ -774,6 +775,11 @@ function buildBlockTop(addr, thumb, queue) {
           c=`R[${plan.result??1}]=NativeThumbCallbacks.flag${i}(g,R[${plan.address}]);`;
           for(const target of new Set(plan.targets))if(target)seedTarget(target);
         }
+      }
+      if(stackCallbackCopies?.sites.has(a)&&c!==null){
+        const {source,rows}=stackCallbackCopies.sites.get(a);
+        const restore=rows.map(({reg,t})=>`R[${reg}]=${t};`).join("");
+        c=`if(R[1]==${source}){${restore}R[1]+=${4*rows.length};}else{ ${c} }`;
       }
       if(effectCallbacks?.sites.has(a)){
         const {base,reg,address=reg}=effectCallbacks.sites.get(a);
@@ -1351,7 +1357,7 @@ if (javaDir) {
   // before a large cartridge's speculative pointer scan can spend the budget.
   const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
-    ...taskCallbackTargets,...(effectCallbacks?.targets??[]),
+    ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
     ...(thumbCallbacks?.forwardedActorTargets(rom)??[]),
     ...Array.from(worldLayout?.targetsBySite.values()??[]).flatMap(s=>[...s]),

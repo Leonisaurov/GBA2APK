@@ -643,3 +643,22 @@ for(const [f,p,leaf] of [[0x2e0,0x433,0x642],[0x350,0x4d1,0x6ae]]){
     }
 }
 console.log("PASS forwarded actor callback roots, including scalar-and-return leaves");
+for(const [f,bank,m] of [[0x29c,0x610,0x38],[0x364,0x6e0,0x78]]){
+    const b=Buffer.alloc(0x920),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),pool=(f+44)&~3,thunk=f+88;
+    const regs=[3,4,5,6,7].filter(r=>m&1<<r),n=regs.length,saved=m&0xf0;
+    seq(f,[0xb500|saved,0xb080|n,0x466a,0x4900|(pool-((f+10)&~3))/4,0xc900|m,0xc200|m,0x2230,
+        0x5e81,0x0089,0x4469,0x6809,0,0,0xb000|n,0xbc00|saved,0xbc01,0x4700]);
+    const rel=thunk-f-26;seq(f+22,[0xf000|(rel>>12&2047),0xf800|(rel>>1&2047)]);h(thunk,0x4708);
+    w(pool,BASE+bank);
+    const expected=regs.map((reg,i)=>{
+        const p=0x770+10*i,t=BASE+p+1;seq(p,[0xb500,0x2000+i,0xbd00]);w(bank+4*i,t);return {reg,t};
+    });
+    const model=rom=>api.stackCallbackCopies(rom);
+    assert.deepEqual(model(b).sites.get(BASE+f+8),{source:BASE+bank,rows:expected});
+    for(const edit of [x=>x.writeUInt16LE(0xc000|m,f+10),x=>x.writeUInt16LE(0x4700,thunk),
+        x=>x.writeUInt16LE(0xb080|n-1,f+2),x=>x.writeUInt32LE(expected[0].t-1,bank)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(model(bad).sites.size,0);
+    }
+}
+console.log("PASS exact stack callback vectors for two register-list widths");
