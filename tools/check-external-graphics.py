@@ -57,13 +57,15 @@ def compare(frame, expected):
             raise ValueError("expected a 240x160 PPM")
         pixels = source.convert("RGB").tobytes()
         actual = zip(pixels[0::3], pixels[1::3], pixels[2::3])
-    different = [i for i, (a, b) in enumerate(zip(actual, expected)) if a != b]
+    if len(expected) != W*H:
+        raise ValueError("expected one reference RGB tuple per pixel")
+    different = [(i, a, b) for i, (a, b) in enumerate(zip(actual, expected)) if a != b]
     result = {"verdict": "mismatch" if different else "verified",
               "pixels": W*H, "mismatches": len(different)}
     if different:
-        i = different[0]
+        i, rgb, reference = different[0]
         result["firstMismatch"] = dict(x=i % W, y=i // W,
-                                       expected=expected[i], actual=actual[i])
+                                       expected=reference, actual=rgb)
     return result
 
 
@@ -94,7 +96,9 @@ def main():
             transcript = out / "run.log"
             frames = [int(n) for n in re.findall(r"^FRAME (\d+)\b", transcript.read_text(), re.M)
                       ] if transcript.is_file() else []
-            if result.returncode or frames != list(range(1, FRAMES + 1)):
+            cartridge = out / "runtime-empty"
+            detached = cartridge.is_file() and cartridge.stat().st_size == 0
+            if result.returncode or not detached or frames != list(range(1, FRAMES + 1)):
                 results[name] = dict(verdict="blocked", completeFrames=len(frames))
             else:
                 results[name] = dict(**compare(out / "last.ppm", expected[name]),

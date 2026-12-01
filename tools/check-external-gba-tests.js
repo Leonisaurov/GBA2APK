@@ -56,8 +56,13 @@ try{
         const p=spawnSync("bash",[path.join(root,"java/probe-detached.sh"),inputFile,run,String(frames),
             path.join(root,"tools/profile-empty.json")],{env,encoding:"utf8",timeout:120000});
         const started=path.join(run,"run.log");
-        const completeFrames=fs.existsSync(started)?(fs.readFileSync(started,"utf8").match(/^FRAME /gm)||[]).length:0;
-        if(p.status!==0||p.error)results[name]={verdict:"blocked",stage:completeFrames||fs.existsSync(started)?"runtime":"translate-or-build",completeFrames};
+        const transcript=fs.existsSync(started)?fs.readFileSync(started,"utf8"):"";
+        const frameNumbers=[...transcript.matchAll(/^FRAME (\d+)\b/gm)].map(m=>Number(m[1]));
+        const completeFrames=frameNumbers.length;
+        const complete=completeFrames===frames&&frameNumbers.every((n,i)=>n===i+1);
+        const detached=fs.existsSync(path.join(run,"runtime-empty"))&&fs.statSync(path.join(run,"runtime-empty")).size===0;
+        if(p.status!==0||p.error||!complete||!detached)
+            results[name]={verdict:"blocked",stage:fs.existsSync(started)?"runtime":"translate-or-build",completeFrames};
         else if(successScreen.has(name)||name==="shades"||name==="stripes")
             results[name]={...checkPixels(name,path.join(run,"last.ppm"),inputBytes),completeFrames};
         else results[name]={verdict:"ran-unverified",completeFrames};
