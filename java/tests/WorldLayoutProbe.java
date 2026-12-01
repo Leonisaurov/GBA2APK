@@ -1,0 +1,51 @@
+package com.gba2apk.game;
+final class WorldLayoutProbe {
+    private static void eq(int actual,int expected){
+        if(actual!=expected)throw new AssertionError(actual+" != "+expected);
+    }
+    private static void rejects(Runnable f){
+        try{f.run();throw new AssertionError("unproved read was accepted");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("unexpected cartridge"))throw e;}
+    }
+    public static void main(String[] args){
+        Game g=new Game();int[] x=new int[args.length];
+        for(int i=0;i<x.length;i++)x[i]=Integer.parseInt(args[i]);
+        int table=x[0],group=x[1],header=x[2],layout=x[6],grid=x[7],events=x[8],trigger=x[9],keys=x[11],position=x[12],base=x[13];
+        eq(NativeWorldLayout.group0(g,table),group);
+        eq(NativeWorldLayout.group0(g,table+4),group+4*x[4]);
+        eq(NativeWorldLayout.header0(g,group+4*(x[4]-1),group),header+28*(x[4]-1));
+        rejects(()->NativeWorldLayout.header0(g,group+4*x[4],group));
+        rejects(()->NativeWorldLayout.group0(g,table+1));
+        eq(NativeWorldLayout.field0(g,header),layout);
+        eq(NativeWorldLayout.field0(g,header+28*(x[3]-1)+4),events);
+        rejects(()->NativeWorldLayout.field0(g,header+28*x[3]));
+        eq(NativeWorldLayout.layout0(g,x[5]+4,x[5]),0);
+        eq(NativeWorldLayout.eventCount0(g,events,0),3);
+        eq(NativeWorldLayout.eventPointer0(g,events,3),0);
+        rejects(()->NativeWorldLayout.eventCount0(g,events,4));
+        eq(NativeWorldLayout.trigger0(g,trigger),2);
+        int target=0;
+        for(int i=0;i<4;i++)target|=NativeWorldLayout.trigger0(g,trigger+i+1)<<(8*i);
+        eq(target,x[10]);
+        eq(NativeWorldLayout.trigger0(g,trigger+10),0);
+        rejects(()->NativeWorldLayout.trigger0(g,trigger+11));
+        eq(NativeWorldLayout.resourceKey0(g,keys+1,keys),1);
+        rejects(()->NativeWorldLayout.resourceKey0(g,keys+4,keys));
+        eq(NativeWorldLayout.position0(g,position,4,position),4);
+        rejects(()->NativeWorldLayout.position0(g,position+2,4,position));
+        eq(NativeWorldLayout.geometry0(g,layout,0,false),4);
+        eq(NativeWorldLayout.geometry0(g,layout,4,true),6);
+        eq(NativeWorldLayout.geometry0(g,layout,12,false),grid);
+        g.allowed=base;g.R[1]=g.R[4]=base;g.R[2]=g.R[8]=4;g.R[9]=38;
+        for(int y=0;y<6;y++){
+            g.R[0]=g.R[7]=grid+8*y;
+            if(!NativeWorldLayout.gridRow0(g,base))throw new AssertionError("recognized row denied");
+            for(int j=0;j<4;j++)eq(g.memory[j],0x1400+2*y+j/2);
+        }
+        g.R[0]=g.R[7]=grid+2;
+        if(NativeWorldLayout.gridRow0(g,base))throw new AssertionError("unaligned grid row");
+        g.R[0]=g.R[7]=grid;g.R[9]++;
+        if(NativeWorldLayout.gridRow0(g,base))throw new AssertionError("invalid stride");
+        System.out.println("PASS generated world catalog, typed record fields, exact tile rows and read guards");
+    }
+}

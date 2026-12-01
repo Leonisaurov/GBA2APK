@@ -1,5 +1,6 @@
 "use strict";
-const assert=require("node:assert/strict"),{prepare}=require("../world-layout"),R=0x08000000;
+const assert=require("node:assert/strict"),fs=require("node:fs"),{prepare,emit}=require("../world-layout"),R=0x08000000;
+const out=process.argv[2];
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
     const b=Buffer.alloc(0x1e00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
@@ -133,6 +134,12 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     for(const m of [x=>x.writeUInt8(2,labels+5),x=>x.writeUInt32LE(0x02000000,labels+1),
         x=>x.writeUInt16LE(0x3204,scriptPick+32)]){
         const bad=Buffer.from(b);m(bad);assert.equal(prepare(bad).plans[0].triggers.size,0);
+    }
+    if(out){
+        const d=`${out}/world-${arity.length}`;fs.mkdirSync(d);
+        emit(d,a.plans);
+        fs.writeFileSync(`${d}/expected.txt`,[R+table,R+rows,R+headers,n,arity[0],R+vector,R+layout,R+matrix,
+            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas].join(" ")+"\n");
     }
     for(const m of [x=>x.writeUInt32LE(R+headers+32,rows+4),
         x=>x.writeUInt32LE(0,layout+4),x=>x.writeUInt32LE(R+rows,table+4),

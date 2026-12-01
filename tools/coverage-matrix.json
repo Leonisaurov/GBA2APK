@@ -246,7 +246,7 @@
       "bash": "java/check-recovered-detached.sh"
     },
     "world-layout": {
-      "node": "tools/tests/world-layout.js",
+      "bash": "java/check-world-layout.sh",
       "quick": true
     },
     "script-records": {
