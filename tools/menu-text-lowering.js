@@ -184,6 +184,49 @@ function prepare(rom,fontPlans=[]){
         }
         if(source!==null&&dest!==null&&dest>=0x02000000&&dest<0x02040000&&decode(rom,source))roots.add(source);
     }
+    // Two preset-name banks share a bounded random selection, and a
+    // third bank supplies explicit choices. The consumer copies at most
+    // seven character bytes before terminating the mutable output.
+    for(const p of find(rom,0xffff,0x2a06,HEADER+0x72,rom.length-38)){
+        const f=p-0x72;
+        if(!shape(f,[0xb510,0x0600,0x0609,0x0e0a,0x2800,0xd11f])||
+            !shape(f+14,[0x6800,0x7a00,0x2800,0xd106])||!shape(f+24,[0xe005])||
+            !shape(f+0x2a,[0x0400,0x0c00])||
+            !shape(f+0x34,[0x0400,0x0b80,0x1900,0x6803])||
+            !shape(f+0x3e,[0x6804,0xe00c])||!shape(f+0x4e,[0x0090,0x1840,0x6803])||
+            !shape(f+0x56,[0x6800])||
+            !shape(f+0x5a,[0x1844,0x2200,0x7818,0x28ff,0xd00c,0x18a1,0x1898,0x7800,0x7008,
+                0x1c50,0x0600,0x0e02,0x2a06,0xd803,0x1898,0x7800,0x28ff,0xd1f2,0x2a07,0xd807,
+                0x21ff,0x18a0,0x7001,0x1c50,0x0600,0x0e02,0x2a07,0xd9f8,0xbc10,0xbc01,0x4700]))continue;
+        const lhs=f+22,rhs=f+0x24,other=f+0x4c;
+        if((h(lhs)&0xff00)!==0x4c00||(h(rhs)&0xff00)!==0x4c00||(h(other)&0xff00)!==0x4900||
+           (h(f+46)&0xff00)!==0x2100||!good(bl(f+0x26),2))continue;
+        const count=h(f+46)&255,mod=bl(f+48),left=lit(lhs),right=lit(rhs),explicit=lit(other);
+        if(count<2||count>32||(left&3)||right!==left+4*count||explicit!==right+4*count||
+            pages.size>13||!shape(mod,[0x2900,0xd058,0x2301,0x4288,0xd200,0x46f7,0xb410,0x2401])||
+            !shape(mod+48,[0x2200,0x4288,0xd300,0x1a40,0x084c,0x42a0,0xd305,0x1b00]))continue;
+        const groups=[],names=new Set(),validName=ptr=>{
+            if(ptr>=left)return false;
+            const raw=decode(rom,ptr,ptr+8);
+            return !!raw&&raw.every(t=>t.kind==="glyph"||t.kind==="end");
+        };
+        for(const base of [left,right,explicit]){
+            const entries=[],bound=base===explicit?16:count;let stop=false;
+            for(let j=0;j<bound&&good(base-ROM+4*j,4);j++){
+                const a=w(base-ROM+4*j);
+                if(!validName(a)){stop=!good(a-ROM,1);break;}
+                entries.push(a);names.add(a);
+            }
+            if(base===explicit?entries.length<2||!stop:entries.length!==count)break;
+            groups.push([base,entries]);
+        }
+        if(groups.length!==3||roots.size+names.size>256)continue;
+        for(const [base,entries] of groups)pages.set(base,entries);
+        for(const v of names)roots.add(v);
+        for(const off of [0x3a,0x52])sites.set(ROM+f+off,"R[3]=NativeMenuText.page(g,R[0]);");
+        sites.set(ROM+f+0x5e,"R[0]=NativeMenuText.read(g,R[3]);");
+        for(const off of [0x68,0x78])sites.set(ROM+f+off,"R[0]=NativeMenuText.read(g,R[0]);");
+    }
     if(roots.size>256)return {sites:new Map(),exports,icons,glyphWidths:new Map(),attributes:new Map()};
     const begins=[...roots].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){

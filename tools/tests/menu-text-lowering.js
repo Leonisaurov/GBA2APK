@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xd380),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xe100),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -264,6 +264,35 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt16LE(0xd001,cursorCall+4),x=>x.writeUInt16LE(0x9103,cursorCall+12),
         x=>x.writeUInt16LE(0x46c0,initDefault+148)]){
         const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).exports.has(ROM+cursor),false);
+    }
+    const preset=0xd520+id*0x32,bankSlot=(preset+0xa8)&~3,mod=0xd800+id*0x54,bank=0xda00+id*0x3c,
+        choices=3+id,lexicon=0xd940+id*0x30;
+    seq(preset,[0xb510,0x0600,0x0609,0x0e0a,0x2800,0xd11f,0x4800,0x6800,0x7a00,0x2800,0xd106,0,0xe005]);
+    lit(preset+22,4,bankSlot);w(bankSlot,ROM+bank);
+    lit(preset+0x24,4,bankSlot+4);w(bankSlot+4,ROM+bank+4*choices);
+    bl(preset+0x26,init);
+    seq(preset+0x2a,[0x0400,0x0c00,0x2100|choices]);bl(preset+48,mod);
+    seq(preset+0x34,[0x0400,0x0b80,0x1900,0x6803,0x4800,0x6804,0xe00c]);
+    lit(preset+0x4c,1,bankSlot+8);w(bankSlot+8,ROM+bank+8*choices);
+    seq(preset+0x4e,[0x0090,0x1840,0x6803,0x4800,0x6800,0x4900,0x1844,0x2200,0x7818,0x28ff,
+        0xd00c,0x18a1,0x1898,0x7800,0x7008,0x1c50,0x0600,0x0e02,0x2a06,0xd803,0x1898,0x7800,0x28ff,
+        0xd1f2,0x2a07,0xd807,0x21ff,0x18a0,0x7001,0x1c50,0x0600,0x0e02,0x2a07,0xd9f8,0xbc10,0xbc01,0x4700]);
+    seq(mod,[0x2900,0xd058,0x2301,0x4288,0xd200,0x46f7,0xb410,0x2401]);
+    seq(mod+48,[0x2200,0x4288,0xd300,0x1a40,0x084c,0x42a0,0xd305,0x1b00]);
+    for(let j=0;j<2*choices+3;j++){
+        w(bank+4*j,ROM+lexicon+4*j);b.set([0xa1+j+id,0xbb,0xc2,0xff],lexicon+4*j);
+    }
+    const getPresets=rom=>api.prepare(rom).pages.get(ROM+bank);
+    assert.deepEqual(getPresets(b),Array.from({length:choices},(_,i)=>ROM+lexicon+4*i));
+    assert.equal(api.prepare(b).pages.get(ROM+bank+8*choices).length,3);
+    assert.equal(api.prepare(b).exports.get(ROM+lexicon)?.expr,0xa1+id);
+    for(const change of [x=>x.writeUInt16LE(0x2101,preset+46),x=>x.writeUInt16LE(0x2a05,preset+0x72),
+        x=>x.writeUInt16LE(0xdf06,mod),x=>x[lexicon]=0xfc,x=>x.writeUInt32LE(ROM+lexicon,bank+8*choices+12)]){
+        const bad=Buffer.from(b);change(bad);
+        // A fourth valid row in the explicit bank is allowed if its own
+        // non-pointer endpoint still follows; an unterminated name is not.
+        if(bad.readUInt32LE(bank+8*choices+12)===ROM+lexicon)assert.equal(api.prepare(bad).pages.get(ROM+bank+8*choices).length,4);
+        else assert.equal(getPresets(bad),undefined);
     }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
