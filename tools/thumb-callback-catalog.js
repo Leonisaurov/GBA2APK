@@ -317,6 +317,43 @@ function inspectIndexedTask(rom,load,pairs,writers){
     return {load:BASE+load,base:BASE+base,targets,address:0,result:0};
 }
 
+// Compiler-generated unsigned dispatch with an explicit default and a
+// value returned in r0. The branch, scale and indirect veneer prove the
+// exact table extent. Both ordinary functions and leaf getters are valid.
+function inspectBoundedValueDispatch(rom,load){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    const f=load-12;
+    if((load&1)||!ok(f,30)||!eq(f,[0xb500])||(h(f+2)&0xff00)!==0x2800||
+        !eq(f+4,[0xd808])||(h(f+6)&0xff00)!==0x4900||!eq(f+8,[0x0080,0x1840,0x6800])||
+        (h(f+14)&0xf800)!==0xf000||(h(f+16)&0xf800)!==0xf800||!eq(f+18,[0xe002])||
+        (h(f+24)&0xff00)!==0x4800||!eq(f+26,[0xbc02,0x4708]))return null;
+    const ret=f+18+((h(f+14)<<21)>>9)+2*(h(f+16)&2047),n=(h(f+2)&255)+1,
+        lit=pool(f+6),fallback=pool(f+24);
+    if(!eq(ret,[0x4700])||overlaps(ret,2,f,30)||n<2||n>32||!ok(lit,4)||!ok(fallback,4)||
+        lit!==f+20||overlaps(fallback,4,f,30)||overlaps(fallback,4,ret,2))return null;
+    const base=w(lit)-BASE;
+    if((base&3)||!ok(base,4*n)||overlaps(base,4*n,f,30)||
+        overlaps(base,4*n,ret,2)||overlaps(base,4*n,fallback,4))return null;
+    const targets=[];
+    const validData=v=>v>=BASE+HEADER&&v<BASE+rom.length||
+        v>=0x02000000&&v<0x02040000||v>=0x03000000&&v<0x03008000;
+    if(!validData(w(fallback)))return null;
+    const disjoint=(p,k)=>ok(p,k)&&!overlaps(p,k,f,30)&&!overlaps(p,k,base,4*n)&&!overlaps(p,k,fallback,4)&&!overlaps(p,k,ret,2);
+    for(let i=0;i<n;i++){
+        const addr=w(base+4*i),q=addr-BASE-1;
+        if(!(addr&1)||!disjoint(q,4))return null;
+        if((h(q)&0xff00)===0x4800){
+            const a=pool(q);
+            if(!disjoint(a,4)||overlaps(a,4,q,4)||!validData(w(a))||
+                !eq(q+2,[0x4770])&&(!eq(q+2,[0x6800,0x4770])||(w(a)&3)))return null;
+        }else if((h(q)&0xff00)!==0xb500||translateThumb(h(q),BASE+q,h(q+2))===null)return null;
+        targets.push(addr);
+    }
+    return {load:BASE+load,base:BASE+base,targets,address:0,result:0};
+}
+
 function indexedTaskCatalog(rom,pairs,writers){
     const out=new Map();
     if(!pairs?.size||!writers?.size)return out;
@@ -732,4 +769,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};

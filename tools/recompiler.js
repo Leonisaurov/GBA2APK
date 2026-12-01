@@ -745,9 +745,9 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of new Set(thumbCallbackPlans[i].targets))seedTarget(target);
         }
       }
-      if(thumbCallbacks&&((half&0xffc7)===0x6801||half===0x6800&&indexedTaskCatalog?.has(a))){
+      if(thumbCallbacks&&((half&0xffc7)===0x6801||half===0x6800)){
         if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
-          const plan=half===0x6800?indexedTaskCatalog.get(a):
+          const plan=half===0x6800?indexedTaskCatalog?.get(a)||thumbCallbacks.inspectBoundedValueDispatch(rom,off):
             thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
             thumbCallbacks.inspectStateDispatch(rom,off)||thumbCallbacks.inspectLoopedStateDispatch(rom,off)||(taskWriters.size?(thumbCallbacks.inspectTaskStateDispatch(rom,off,taskWriters)||thumbCallbacks.inspectCompanionTaskDispatch(rom,off,taskWriters)):null);
           thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);

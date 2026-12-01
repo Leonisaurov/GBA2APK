@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x2c00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x2f00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -382,6 +382,26 @@ for(const [id,loader,validator,table,count,dest] of [
         x=>x.writeUInt16LE(0xb081,client+6),x=>x.writeUInt16LE(0x9500|stackSlot,client+4),
         x=>x.writeUInt16LE(0x6061,swap+2)]){
         const bad=Buffer.from(b);m(bad);assert.equal(proveRelay(bad),false);
+    }
+    const valueSwitch=0x2c00+id*0x54,valueTable=0x2d00+id*0x30,valueVeneer=0x2dd0+id*0x14,
+        valueCount=2+id,valuePool=(valueSwitch+32)&~3,valueRoots=[];
+    seq(valueSwitch,[0xb500,0x2800|valueCount-1,0xd808,0,0x0080,0x1840,0x6800]);
+    ldr(valueSwitch+6,1,valueSwitch+20);w(valueSwitch+20,BASE+valueTable);
+    bl(valueSwitch+14,valueVeneer);h(valueVeneer,0x4700);h(valueSwitch+18,0xe002);
+    ldr(valueSwitch+24,0,valuePool);w(valuePool,dest);seq(valueSwitch+26,[0xbc02,0x4708]);
+    for(let j=0;j<valueCount;j++){
+        const t=0x2e00+id*0x40+j*12;valueRoots.push(BASE+t+1);w(valueTable+4*j,BASE+t+1);
+        if(j===0){seq(t,[0x4800,0x4770]);w(t+4,dest+0x10);}
+        else if(j===1){seq(t,[0x4801,0x6800,0x4770]);w(t+8,dest+0x18);}
+        else seq(t,[0xb510,0x2030,0xbd10]);
+    }
+    const proveValue=rom=>api.inspectBoundedValueDispatch(rom,valueSwitch+12);
+    assert.deepEqual(proveValue(b),{load:BASE+valueSwitch+12,base:BASE+valueTable,
+        targets:valueRoots,address:0,result:0});
+    for(const m of [x=>x.writeUInt16LE(0xd807,valueSwitch+4),x=>x.writeUInt16LE(0x4708,valueVeneer),
+        x=>x.writeUInt16LE(0x2800|valueCount,valueSwitch+2),
+        x=>x.writeUInt32LE(BASE+valueSwitch+1,valueTable+4),x=>x.writeUInt32LE(0x04000000,valuePool)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(proveValue(bad),null);
     }
     if(dir){
         fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
