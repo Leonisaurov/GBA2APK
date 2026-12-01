@@ -141,6 +141,14 @@ for(const [id,f,call,src] of [[0,0x480,0x260,0x703],[1,0x4a2,0x298,0x765]]){
     assert.deepEqual(api.smallCopies(throughSp).plans,proof.plans);
     throughSp.writeUInt16LE(0x468f,call-2);
     assert.equal(api.smallCopies(throughSp).plans.length,0);
+    const stack=Buffer.from(b),put=(p,v)=>stack.writeUInt16LE(v,p),spill=11+id;
+    const ops=id?[0x466a,0x3228,0x9200|spill,0x4900,0x1c10,0x2200|size]:
+        [0x4669,0x3118,0x9100|spill,0x4900,0x9800|spill,0x2200|size];
+    ops.forEach((v,j)=>put(call-12+j*2,v));
+    put(call-6,0x4900|((slot-((call-2)&~3))/4));
+    assert.deepEqual(api.smallCopies(stack).plans,proof.plans);
+    put(call-4,id?0x1c18:0x9800|((spill+1)&255));
+    assert.equal(api.smallCopies(stack).plans.length,0);
     for(const m of [x=>x.writeUInt16LE(0x2210,call-2),x=>x.writeUInt16LE(0xa903,call-4),
         x=>x.writeUInt16LE(0x7018,read+2),x=>x.writeUInt32LE(ROM+read,slot)]){
         const bad=Buffer.from(b);m(bad);assert.equal(api.smallCopies(bad).sites.size,0);

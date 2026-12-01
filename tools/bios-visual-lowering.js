@@ -448,10 +448,37 @@ exports.smallCopies=function(rom){
     }
     if(!loops.size)return {sites,plans};
     const banks=new Map(),{preservesArgument}=require("./sprite-layout");
+    // Track stack-address provenance through low-register moves and
+    // temporary SP-relative spills. A computed pointer must still come
+    // from the caller's live stack, not just any WRAM register.
+    function stackArguments(start,end){
+        const regs=Array(8).fill(null),slots=new Map();
+        for(let q=start;q<end;q+=2){
+            const op=h(q),lo=op&7,rd=op>>>8&7,imm=op&255;
+            if(op===0x46c0)continue;
+            if((op&0xf800)===0xa800)regs[rd]=4*imm;
+            else if((op&0xfff8)===0x4668)regs[lo]=0;
+            else if((op&0xffc0)===0x1c00)regs[lo]=regs[op>>>3&7];
+            else if((op&0xf800)===0x3000)regs[rd]=regs[rd]===null?null:regs[rd]+imm;
+            else if((op&0xf800)===0x9000)slots.set(4*imm,regs[rd]);
+            else if((op&0xf800)===0x9800)regs[rd]=slots.get(4*imm)??null;
+            else {
+                if((op&0xf000)===0x5000||(op&0xe000)===0x6000||(op&0xf000)===0x8000)slots.clear();
+                if((op&0xe000)===0xe000||(op&0xf000)===0xd000||
+                    (op&0xf000)===0xc000||(op&0xf000)===0xb000||
+                    (op&0xfc00)===0x4400&&((op>>>8&3)===3||((op&7)|(op>>>4&8))>=13)){
+                    regs.fill(null);slots.clear();continue;
+                }
+                for(let r=0;r<8;r++)if(!preservesArgument(op,r))regs[r]=null;
+            }
+        }
+        return regs[0]!==null&&regs[0]>=0&&regs[0]<=1020;
+    }
     for(const p of candidates(rom,true,0xf800,0xf000,0xc0+6,rom.length-3)){
         const low=h(p+2),target=p+4+((h(p)<<21)>>9)+2*(low&2047);
         if((low&0xf800)!==0xf800||!loops.has(target))continue;
         let size=null,ref=null,dest=false,begin=p;
+        const stack=stackArguments(Math.max(0xc0,p-16),p);
         for(let q=p-2;q>=Math.max(0xc0,p-16);q-=2){
             const op=h(q);
             if((op&0xe000)===0xe000||(op&0xf000)===0xd000||
@@ -459,8 +486,8 @@ exports.smallCopies=function(rom){
             if((op&0xff00)===0x2200){if(size===null)size=op&255;}
             else if((op&0xff00)===0x4900){if(!ref)ref=literal(rom,q,true);}
             else if((op&0xff00)===0xa800||op===0x4668)dest=true;
-            else if(!ref&&!preservesArgument(op,1)||size===null&&!preservesArgument(op,2)||!dest&&!preservesArgument(op,0))break;
-            if(size!==null&&ref&&dest){begin=q;break;}
+            else if(!ref&&!preservesArgument(op,1)||size===null&&!preservesArgument(op,2)||!dest&&!stack&&!preservesArgument(op,0))break;
+            if(size!==null&&ref&&(dest||stack)){begin=stack?Math.max(0xc0,p-16):q;break;}
         }
         if(begin===p||size<1||size>15)continue;
         const src=ref.value-ROM,overlap=(a,n)=>src<a+n&&a<src+size;
