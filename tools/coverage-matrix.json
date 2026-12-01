@@ -152,6 +152,7 @@
         "vram-tile-pointer-tables",
         "vram-tile-atlas",
         "vram-selected-pages",
+        "vram-tile-dispatch",
         "mono-glyphs",
         "arm-nul-glyph",
         "packed-glyphs",
@@ -370,6 +371,10 @@
     },
     "paired-fifo-offsets": {
       "bash": "java/check-paired-fifo-offsets.sh",
+      "quick": true
+    },
+    "vram-tile-dispatch": {
+      "bash": "java/check-vram-tile-dispatch.sh",
       "quick": true
     },
     "vram-selected-pages": {

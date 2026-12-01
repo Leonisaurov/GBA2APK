@@ -181,7 +181,8 @@ const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[])
 const inlineAscii=scalarModule?.inlineAllocatedAscii(rom,crtBanks);
 const decimalPairs=typedCrtArg?require("./decimal-pair-copy").decimalPairCopy(rom,crtBanks,inlineAscii?.plans):null;
 const packedTilePairs=typedCrtArg?require("./packed-tile-pair-copy").packedTilePairCopy(rom,crtBanks):null;
-const vramUploads=typedCrtArg?require("./vram-tile-uploads").vramTileUploads(rom,crtBanks):null;
+const vramUploadModule=typedCrtArg?require("./vram-tile-uploads"):null;
+const vramUploads=vramUploadModule?.vramTileUploads(rom,crtBanks);
 const partialPalettes=typedCrtArg?require("./bgr555-partial-palette").partialBgr555(rom,crtBanks):null;
 const normalGamePak=typedCrtArg?require("./crt-resource-audit").normalGamePakProbe(rom,crtBanks):null;
 const erasedSlotScan=noCartridge?require("./crt-resource-audit").classicErasedSlotProbe(rom):null;
@@ -1862,6 +1863,7 @@ if (javaDir) {
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(ramMixerPcm?.groups.length)ramMixerPcmModule.emit(javaDir,rom,ramMixerPcm.groups);
+  if(vramUploads?.dispatches.length)vramUploadModule.emit(javaDir,vramUploads.dispatches);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
   if(typedCrt.length||initRanges.length||armStartupBanks.length)
     require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges,armStartupBanks);
