@@ -229,6 +229,31 @@ function prepare(rom,world=[]){
             sites.set(ROM+f+off,`R[${reg}]=${typed};`);
         }
     }
+    // The initializer reloads the SAME zero record every iteration.
+    // Its neighboring ROM words do not belong to this copy. Establish
+    // the destination count and stride from an independent occupied-slot scan.
+    for(const p of find(rom,0xffff,0xc8e0,HEADER+12,rom.length-18)){
+        const f=p-12;
+        if(!ok(f,32)||!eq(f,[0xb5f0])||(h(f+2)&0xff00)!==0x4c00||(h(f+4)&0xff00)!==0x4b00||
+            (h(f+6)&0xff00)!==0x2200||
+            !eq(f+8,[0x1c19,0x1c20,0xc8e0,0xc1e0,0x330c,0x3a01,0x2a00,0xdaf7,
+                0x2000,0xbcf0,0xbc02,0x4708]))continue;
+        const count=(h(f+6)&255)+1,src=source(f+2),dest=source(f+4),at=src-ROM;
+        if(count<2||count>64||src===null||(at&3)||!ok(at,12)||w(at)||w(at+4)||w(at+8)||
+            dest===null||(dest&3)||!(dest>=0x02000000&&dest+12*count<=0x02040000||
+                dest>=0x03000000&&dest+12*count<=0x03008000))continue;
+        let reader=false;
+        for(const q of find(rom,0xffff,0x7ac8,HEADER+2,rom.length-33)){
+            if((h(q-2)&0xff00)!==0x4900||source(q-2)!==dest||
+                !eq(q+2,[0x2800,0xd00b,0x1c60,0x0600,0x0e04,0x2c00|(count-1),0xd806,
+                    0x0060,0x1900,0x0080,0x1840,0x7ac0,0x2800,0xd1f3]))continue;
+            reader=true;break;
+        }
+        if(!reader)continue;
+        const code=[5,6,7].map((r,i)=>
+            `R[${r}]=R[0]==0x${src.toString(16)}?0:g.rw((R[0]&~3)+${4*i});`);
+        sites.set(ROM+p,code.join("")+"R[0]+=12;");
+    }
     // Relocated coordinates consist of three signed selector bytes
     // with a pad, then two signed halfwords. Prove the empty template
     // from its initializer and the separate writer's width/placement.

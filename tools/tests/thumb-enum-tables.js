@@ -198,3 +198,20 @@ for(const [f,caller,base,n] of [[0x274,0x340,0x5d0,2],[0x302,0x3f2,0x68a,4]]){
     }
 }
 console.log("PASS literal-backed composite ID query with explicit empty lists");
+for(const [f,sourceArena,storage,n] of [[0x220,0x840,0x02003458,8],[0x2a2,0x884,0x03006640,5]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,v)=>v.forEach((x,i)=>h(p+2*i,x)),pool=(f+36)&~3,e=f+0x60,epool=(e+40)&~3;
+    const l=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    h(f,0xb5f0);l(f+2,4,pool,ROM+sourceArena);l(f+4,3,pool+4,storage);
+    seq(f+6,[0x2200|n-1,0x1c19,0x1c20,0xc8e0,0xc1e0,0x330c,0x3a01,0x2a00,0xdaf7,
+        0x2000,0xbcf0,0xbc02,0x4708]);
+    l(e,1,epool,storage);seq(e+2,[0x7ac8,0x2800,0xd00b,0x1c60,0x0600,0x0e04,0x2c00|n-1,
+        0xd806,0x0060,0x1900,0x0080,0x1840,0x7ac0,0x2800,0xd1f3]);
+    w(sourceArena+12,0xfeedbeef); // must not be consumed by the repeated initializer.
+    assert.match(prepare(b).sites.get(ROM+f+12),/R\[0\]\+=12/);
+    for(const m of [x=>x.writeUInt32LE(1,sourceArena+8),x=>x.writeUInt32LE(storage+4,epool),
+        x=>x.writeUInt16LE(0x2c01,e+14),x=>x.writeUInt16LE(0x1c18,f+10)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(prepare(bad).sites.has(ROM+f+12),false);
+    }
+}
+console.log("PASS repeated zero-record initialization with independent slot-counter proof");
