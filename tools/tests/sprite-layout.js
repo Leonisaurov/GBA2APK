@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x4a00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x4e00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -376,6 +376,24 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.equal(api.prepareSubsprites(stand,avatars.records).groups.has(ROM+subTable),false);
     const malformed=Buffer.from(stand);malformed.writeUInt32LE(ROM+subData,subTable+4);
     assert.equal(api.prepareSubsprites(malformed,aRows).groups.has(ROM+subTable),false);
+    const reverse=0x4a00+id*0x82,creation=0x4c00+id*0x60,createPool=(creation+48)&~3,selector=0x4d00+16*id,
+        atRead=creation+(id?4:2),reversePool=(reverse+112)&~3;
+    seq(reverse,[0xb5f0,0x4647,0xb480,0xb081,0x1c07,0x061b,0x0e1e,0x233f,0,0x4680,
+        0x2001,0x4240,0x4684,0x040c,0x0415,0x0418,0x1401,0x0108,0x1840,0x0080,0x4440,0x303e,
+        0x7800,0x07c0,0x2800,0xd10d,0x0618,0x0e00,0x9600,0x1c39,0x1422,0x142b,0,0,0x0600,0x0e00,0xe009]);
+    lit(reverse+16,0,reversePool,dest);bl(reverse+64,builder);
+    seq(reverse+80,[0x1e48,0x0400,0x0c03,0x1400,0x4560,0xdce0,0x2040,0xb001,0xbc08,0x4698,0xbcf0,0xbc02,0x4708]);
+    lit(creation,0,createPool,ROM+selector);
+    if(id)h(creation+2,0x3008);
+    h(atRead,id?0x6800:0x6840);seq(atRead+2,[0x2124,0x2212,0x2301]);bl(atRead+8,reverse);
+    w(selector+(id?8:4),ROM+tpl);
+    const backwards=api.prepare(b);
+    assert(backwards.plans[0].creators.has(reverse));
+    assert.match(backwards.sites.get(ROM+atRead),/R\[0\].*g.rw/);
+    for(const change of [x=>x.writeUInt32LE(0x02000000,selector+(id?8:4)),x=>x.writeUInt16LE(0x233e,reverse+14),
+        x=>x.writeUInt16LE(0x3001,atRead+4),x=>x.writeUInt16LE(0xdce1,reverse+90)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).sites.has(ROM+atRead),false);
+    }
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
         ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text,shadow,ROM+oam].join(" ")+"\n");

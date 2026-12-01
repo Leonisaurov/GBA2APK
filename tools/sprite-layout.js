@@ -58,6 +58,20 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
                 e.creators.set(f,rows.value);
         }
     }
+    // The sibling allocator scans the same 68-byte arena backwards.
+    // Its row test, constructor and failure sentinel prove the same ABI.
+    for(const f of roots){
+        if(!shape(f,[0xb5f0,0x4647,0xb480,0xb081,0x1c07,0x061b,0x0e1e,0x233f,0x4800,0x4680,
+            0x2001,0x4240,0x4684,0x040c,0x0415,0x0418,0x1401,0x0108,0x1840,0x0080,0x4440,0x303e,
+            0x7800,0x07c0,0x2800,0xd10d,0x0618,0x0e00,0x9600,0x1c39,0x1422,0x142b,0xf000,0xf800,
+            0x0600,0x0e00,0xe009])||
+            !shape(f+80,[0x1e48,0x0400,0x0c03,0x1400,0x4560,0xdce0,0x2040,0xb001,0xbc08,0x4698,
+                0xbcf0,0xbc02,0x4708]))continue;
+        const e=eng.get(call(f+64)),rows=lit(f+16);
+        if(e&&rows&&(rows.value&3)===0&&rows.value>=0x02000000&&rows.value+65*68<0x02040000){
+            entry.set(f,e);e.creators.set(f,rows.value);
+        }
+    }
     if(!entry.size)return {plans,sites,seeds,effectSelectors,tagReads};
     // The sprite bank in a typed effect bundle can be bounded from both
     // sides: it follows the task factories, and all rows end exactly at a
@@ -95,6 +109,20 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
         for(let q=p-2;q>=p-42&&q>=HEADER;q-=2){
             const x=h(q);
             if((x&0xff00)===0x4800){ref=lit(q);definition=q;break;}
+            // GCC can fold a constant selector into the word load, or
+            // add it explicitly before loading. The real constructor
+            // still proves the selected object record below.
+            if((x&0xf83f)===0x6800&&good(q-4,6)){
+                const added=(h(q-2)&0xff00)===0x3000,from=q-(added?4:2);
+                if((h(from)&0xff00)!==0x4800)break;
+                const r=lit(from),delta=(x>>>6&31)*4+(added?(h(q-2)&255):0),
+                    address=r?.value+delta,index=address-ROM;
+                if(r&&!(index&3)&&good(index,4)&&!ov(index,4,from,p+4-from)&&!ov(index,4,r.a,4)){
+                    ref={...r,value:w(index),indexed:{at:q,address,delta: (x>>>6&31)*4}};
+                    definition=from;
+                }
+                break;
+            }
             if(preservesArgument(x))continue;
             break;
         }
@@ -146,7 +174,14 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
                 }
         }
         for(const [ref,definition] of refs){
-            if(!ref||ref.value&3||e.rows.has(ref.value))continue;
+            if(!ref||ref.value&3)continue;
+            const setupIndex=()=>{
+                if(!ref.indexed)return;
+                const {at,address,delta}=ref.indexed;
+                const index=delta?`R[0]+${delta}`:"R[0]";
+                sites.set(ROM+at,`R[0]=(${index})==${hex(address)}?${hex(ref.value)}:g.rw(${index});`);
+            };
+            if(e.rows.has(ref.value)){setupIndex();continue;}
             const at=ref.value-ROM;
             if(!good(at,24)||ov(at,24,e.fn,0x150)||ov(at,24,definition,p+4-definition)||ov(at,24,ref.a,4))continue;
             const oam=w(at+4),anims=w(at+8),images=w(at+12),affines=w(at+16),callback=w(at+20),ptr=oam-ROM;
@@ -163,6 +198,7 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
             e.rows.set(ref.value,{template:ref.value,tileTag:h(at),paletteTag:h(at+2),oam,anims,images,affines,callback,
                 first:[a&255,mode,gfx,(a>>>12)&1,(a>>>13)&1,shape,b&511,(b>>>9)&31,b>>>14],
                 second:[c&1023,(c>>>10)&3,c>>>12,d]});
+            setupIndex();
         }
     }
     for(const {task,base,count} of bundles){
