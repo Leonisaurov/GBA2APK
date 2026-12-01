@@ -441,6 +441,22 @@ function exportedRamEntries(rom,source,dest,bytes){
         if(within(value))roots.add(value);
         if(roots.size>128)return [];
     }
+    let irqScanned=0;
+    for(const q of candidateOffsets(rom,0xffff,0x4770,0xc6,rom.length-1)){
+        if(++irqScanned>65536)return [];
+        const p=q-6;
+        if(!fit(p,8)||overlaps(o,bytes,p,8))continue;
+        const a=h(p),b=h(p+2),store=h(p+4);
+        if((a&0xf800)!==0x4800||(b&0xf800)!==0x4800||(store&0xffc0)!==0x6000)continue;
+        const r0=(a>>>8)&7,r1=(b>>>8)&7,base=(store>>>3)&7,value=store&7;
+        if(r0===r1||!(r0===base&&r1===value||r1===base&&r0===value))continue;
+        const la=((p+4)&~3)+4*(a&255),lb=((p+6)&~3)+4*(b&255);
+        if([la,lb].some(at=>!fit(at,4)||overlaps(o,bytes,at,4)||overlaps(p,8,at,4)))continue;
+        if(w(base===r0?la:lb)!==0x03007ffc)continue;
+        const handler=w(value===r0?la:lb);
+        if((handler&3)===0&&within(handler))roots.add(handler);
+        if(roots.size>128)return [];
+    }
     return [...roots].sort((a,b)=>a-b);
 }
 function proveExecutableBank(rom,bank){

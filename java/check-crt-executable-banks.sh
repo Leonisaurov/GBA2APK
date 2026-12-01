@@ -11,3 +11,10 @@ for id in 0 1;do
     rm "$d/crt-ram-$id.gba";read -r -a a < "$d/crt-ram-$id.expect"
     "${j}java" -cp "$d/c$id" com.gba2apk.game.TableDrivenRamStartupProbe "${a[@]}"
 done
+node "$root/tools/tests/crt-irq-root.js" "$d"
+for id in 0 1;do
+    node "$root/tools/recompiler.js" "$d/crt-irq-$id.gba" 200 --java-dir "$d/irq-g$id" --profile "$root/tools/profile-empty.json" --no-cartridge --typed-crt
+    "${j}javac" --release 8 -d "$d/irq-c$id" "$d/irq-g$id/"*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/CrtIrqRootProbe.java"
+    rm "$d/crt-irq-$id.gba";read -r -a a < "$d/crt-irq-$id.expect"
+    "${j}java" -cp "$d/irq-c$id" com.gba2apk.game.CrtIrqRootProbe "${a[@]}"
+done
