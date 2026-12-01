@@ -20,8 +20,10 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         for(const line of block.lines??[]){
             const m=/^\s*\/\* 0x([0-9a-f]+):\s*(.*)$/i.exec(line);
             if(m){
-                const name=/^[a-z][a-z0-9.]*/i.exec(m[2]);
-                instructions[mode].set(parseInt(m[1],16),name?name[0].toLowerCase():"other");
+                const prefix=mode==="arm"?/^([a-z]{0,2}):\s*/i.exec(m[2]):null,
+                    text=prefix?m[2].slice(prefix[0].length):m[2];
+                const name=/^[a-z][a-z0-9.]*/i.exec(text),cond=prefix?(prefix[1]||"al").toLowerCase():null;
+                instructions[mode].set(parseInt(m[1],16),{name:name?name[0].toLowerCase():"other",cond});
             }
         }
         for(const successor of block.succs){
@@ -41,9 +43,13 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         externalDirectEdges:external.length,unloweredSites:unsupported.length};
     const instructionModes={};
     for(const [mode,sites] of Object.entries(instructions)){
-        const counts=new Map();
-        for(const name of sites.values())counts.set(name,(counts.get(name)??0)+1);
-        instructionModes[mode]={uniqueSites:sites.size,byMnemonic:Object.fromEntries([...counts].sort())};
+        const counts=new Map(),conditions=new Map();
+        for(const {name,cond} of sites.values()){
+            counts.set(name,(counts.get(name)??0)+1);
+            if(cond!==null)conditions.set(cond,(conditions.get(cond)??0)+1);
+        }
+        instructionModes[mode]={uniqueSites:sites.size,byMnemonic:Object.fromEntries([...counts].sort()),
+            ...(mode==="arm"?{byCondition:Object.fromEntries([...conditions].sort())}:{})};
     }
     // Inventory every emitted unresolved terminator, including callback-
     // rooted regions that entry-only traversal cannot see. Deduplicate

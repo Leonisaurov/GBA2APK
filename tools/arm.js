@@ -38,9 +38,19 @@ function helperARM(instr) {
 
 // Desensambla una instrucción ARM (texto, para comentarios/debug)
 function disasmARM(instr, pc) {
-  const c = condName((instr >> 28) & 0xf);
+  const field=(instr>>>28)&15,c=field===15?"NV":condName(field);
   if ((instr & 0x0ffffff0) === 0x012fff10) return `${c}: BX R${instr & 0xf}`;
-  if ((instr & 0x0FF00FF0) === 0x016F0F10) return `${c}: CLZ R${(instr>>12)&0xf}, R${instr&0xf}`;
+  if ((instr & 0x0FBF0FFF) === 0x010F0000)
+    return `${c}: MRS R${instr>>>12&15}, ${instr&0x00400000?"SPSR":"CPSR"}`;
+  if ((instr & 0x0FB0F000) === 0x0320F000 || (instr & 0x0FB0FFF0) === 0x0120F000)
+    return `${c}: MSR ${instr&0x00400000?"SPSR":"CPSR"}, ...`;
+  if ((instr & 0x0FC000F0) === 0x00000090)
+    return `${c}: ${instr&0x00200000?"MLA":"MUL"}${instr&0x00100000?"S":""} ...`;
+  if ((instr & 0x0F8000F0) === 0x00800090)
+    return `${c}: ${instr&0x00400000?"S":"U"}M${instr&0x00200000?"LAL":"ULL"}${instr&0x00100000?"S":""} ...`;
+  if ((instr & 0x0fb00ff0) === 0x01000090)
+    return `${c}: SWP${instr&0x00400000?"B":""} ...`;
+  if ((instr & 0x0f000000) === 0x0f000000)return `${c}: SWI #${instr&0xffffff}`;
   if ((instr & 0x0e000000) === 0x08000000) {
     const L = (instr >> 20) & 1, rn = (instr >> 16) & 0xf;
     const regs = []; for (let i=0;i<16;i++) if (instr & (1<<i)) regs.push(`R${i}`);
@@ -57,14 +67,15 @@ function disasmARM(instr, pc) {
     let o=(instr&0xffffff)<<2; if(o&0x02000000)o|=0xfc000000;
     return `${c}: ${L?"BL":"B"} 0x${((pc+8+o)>>>0).toString(16)}`;
   }
-  if ((instr & 0x0ff000f0) === 0x00000090) {
-    const A=(instr>>21)&1, rd=(instr>>16)&0xf, rn=(instr>>12)&0xf, rs=(instr>>8)&0xf, rm=instr&0xf;
-    return `${c}: MLA/MUL R${rd}, R${rm}, R${rs}, R${rn} (A=${A})`;
+  if ((instr & 0x0e000090) === 0x00000090 && (instr&0x60)){
+    const family=(instr&0x00100000)?["","LDRH","LDRSB","LDRSH"][instr>>>5&3]:((instr&0x60)===0x20?"STRH":"");
+    if(family)return `${c}: ${family} ...`;
   }
   if ((instr & 0x0c000000) === 0x00000000) {
     const names=["AND","EOR","SUB","RSB","ADD","ADC","SBC","RSC","TST","TEQ","CMP","CMN","ORR","MOV","BIC","MVN"];
     const op=names[(instr>>21)&0xf];
-    return `${c}: ${op}${(instr>>20)&1?"S":""} R${(instr>>12)&0xf}, R${(instr>>16)&0xf}, ...`;
+    const test=(instr>>>21&15)>=8&&(instr>>>21&15)<=11;
+    return `${c}: ${op}${!test&&(instr>>20)&1?"S":""} R${(instr>>12)&0xf}, R${(instr>>16)&0xf}, ...`;
   }
   return `${c}: .word 0x${(instr>>>0).toString(16)}`;
 }

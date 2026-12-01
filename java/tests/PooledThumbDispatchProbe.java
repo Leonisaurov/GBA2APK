@@ -23,7 +23,7 @@ public final class PooledThumbDispatchProbe {
         if(!reference){
             Game g=new Game(new byte[0]);g.R[v[0]]=0x08000000+v[2];
             try{
-                Class.forName("com.gba2apk.game.NativeLocalThumbDispatch")
+                Class.forName("com.gba2apk.game.NativeLocalThumbDispatch$B0")
                     .getDeclaredMethod("target0",Game.class).invoke(null,g);
                 throw new AssertionError("hueco aceptado");
             }catch(java.lang.reflect.InvocationTargetException e){

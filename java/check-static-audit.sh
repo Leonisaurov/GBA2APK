@@ -19,10 +19,19 @@ assert.equal(wide.completeGameProven,false);
 assert.ok(wide.coverage.instructions.modes.arm.uniqueSites>few.coverage.instructions.modes.arm.uniqueSites);
 for(const mode of Object.values(wide.coverage.instructions.modes))
     assert.equal(mode.uniqueSites,Object.values(mode.byMnemonic).reduce((a,b)=>a+b,0));
+assert.ok(wide.coverage.instructions.modes.arm.byMnemonic.ldr>0);
+assert.ok(wide.coverage.instructions.modes.arm.byCondition.al>0);
+assert.equal(wide.coverage.instructions.modes.arm.byMnemonic.al,undefined);
 for(const field of ["graphics","audio","text","startupAndMemory","indirectCalls"])
     assert.equal(typeof wide.coverage.typedModels[field],"object");
 assert.deepEqual(wide.profileInputs,{seedCount:0,observedStarts:0,requestedRelocations:0,explicitThumbRange:false});
 const audit=require(process.argv[4]+"/tools/translation-audit");
+const {disasmARM}=require(process.argv[4]+"/tools/arm"),site=0x08000400;
+const samples=[0x01d120d4,0xe10f2000,0x00100291,0xee000110,0xf2800001,0x13a00001];
+const asmBlock={key:site,succs:[],lines:samples.map((w,i)=>`/* 0x${(site+4*i).toString(16)}: ${disasmARM(w,site+4*i)} */`)};
+const modes=audit({entry:site,blocks:[asmBlock],discarded:new Set(),budget:100}).coverage.instructions.modes;
+assert.deepEqual(modes.arm.byMnemonic,{add:1,ldrsb:1,mov:1,mrs:1,muls:1,other:1});
+assert.deepEqual(modes.arm.byCondition,{al:2,eq:2,ne:1,nv:1});
 const f=audit.indirectFamily;
 for(const [thumb,op,label] of [
     [true,0x4708,"bx-register"],[true,0x4687,"mov-pc-register"],[true,0x44af,"add-pc-register"],
