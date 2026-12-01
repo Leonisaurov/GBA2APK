@@ -93,6 +93,9 @@ diseños y se conservan las lecturas estrictas para las demás llamadas.
 Los tres índices de la paleta de texto de ayuda solo se admiten si
 el envoltorio los pasa por la ranura comprobada de la pila y el
 renderizador usa las tres lecturas en campos de cuatro bits.
+Los adaptadores Thumb de texto también pueden dividir su prólogo al
+guardar un registro alto mediante LR. Se exige la restauración inversa
+en una ruta alcanzable; los bytes saltados no aportan evidencia.
 Los diálogos encadenados pueden publicar nuevas funciones en dos
 ranuras diferenciadas. Se prueban la escritura original, el estado
 ocupado y la lectura desde el despachador. Las ventanas que publican un

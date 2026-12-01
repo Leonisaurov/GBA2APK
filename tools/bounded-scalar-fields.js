@@ -489,6 +489,49 @@ module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
         if(fit(target,2))calls.set(p,target);
     }
     const called=new Set(calls.values());
+    // Thumb-1 saves a high callee register via LR because PUSH cannot
+    // encode R8-R11. The nearest PUSH {lr} can therefore be the second
+    // half of a frame and not the object method's called entry.
+    function splitSaveEntry(inner,invoke){
+        const entry=inner-4;
+        if(!called.has(entry)||!fit(entry,6)||h(inner)!==0xb500)return null;
+        const outer=h(entry),save=h(entry+2);
+        if((outer&0xff0f)!==0xb500||!(outer&0xf0)||(save&0xffe7)!==0x46c6)return null;
+        const high=8+((save>>>3)&3),lowMask=outer&0xf0;
+        let frame=0;
+        for(let q=inner+2;q<invoke;q+=2){
+            const op=h(q);
+            if(lowCopy(op))continue;
+            if((op&0xff80)!==0xb080||!(op&127)||frame)return null;
+            frame=op&127;
+        }
+        // Sequential validation is insufficient: bytes matching a
+        // restore can be a literal island. Find a reachable inverse frame
+        // restore after strlen using bounded local edges and call returns.
+        function restoresAt(q){
+            if(!fit(q,frame?12:10)||frame&&h(q)!==(0xb000|frame))return false;
+            const tail=q+(frame?2:0),pop=h(tail);
+            const r=[4,5,6,7].find(i=>pop===(0xbc00|1<<i)&&(lowMask&1<<i));
+            if(r===undefined||h(tail+2)!==(0x4680|r<<3|(high&7))||h(tail+4)!==(0xbc00|lowMask))return false;
+            const ret=h(tail+6),rr=[1,2,3].find(i=>ret===(0xbc00|1<<i));
+            return rr!==undefined&&h(tail+8)===(0x4700|rr<<3);
+        }
+        const queued=[invoke+4],seen=new Set();
+        while(queued.length){
+            const q=queued.pop();
+            if(q<invoke+4||q>invoke+224||!fit(q,2)||seen.has(q))continue;
+            seen.add(q);
+            if(restoresAt(q))return entry;
+            const op=h(q),kind=op>>>8;
+            if((op&0xf800)===0xe000){queued.push(q+4+((op<<21)>>20));continue;}
+            if(kind>=0xd0&&kind<0xde){queued.push(q+4+((op<<24)>>23),q+2);continue;}
+            if(calls.has(q)){queued.push(q+4);continue;}
+            if(kind>=0xde||(op&0xff00)===0xbd00||(op&0xff00)===0x4700||
+                (op&0xfd87)===0x4487)continue; // exception, POP PC, BX/BLX or high op writes PC
+            queued.push(q+2);
+        }
+        return null;
+    }
     for(const [p,target] of calls){
         if(!consumers.has(target)||consumers.get(target).argument!==0||consumers.get(target).wrapper)continue;
         let start=p-2;
@@ -512,6 +555,8 @@ module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
         if(complete&&readjusted&&regs[0]!==null&&fit(p+4,2)){
             const argument=regs[0],record={argument,end:p+4,wrapper:true};
             consumers.set(start,record);
+            const split=splitSaveEntry(start,p);
+            if(split!==null)consumers.set(split,record);
             // Object constructors may compute a small inline-buffer
             // pointer in a scratch register before saving their frame.
             for(let q=start-2;q>=Math.max(start-6,0xc0);q-=2){
