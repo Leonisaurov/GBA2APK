@@ -117,6 +117,20 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.routePair0(g,x[21]+x[24]*x[22],x[21],false));
         rejects(()->NativeWorldLayout.routePair0(g,x[21]+2,x[21],true));
         if(x[24]==8)rejects(()->NativeWorldLayout.routePair0(g,x[21]+4,x[21],false));
+        int pair=x[x.length-8],pairCount=x[x.length-7];
+        for(int i=0;i<pairCount;i++){
+            int row=pair+8*i;
+            eq(NativeWorldLayout.transitionPair0(g,row,pair,i,0),i%x[23]);
+            eq(NativeWorldLayout.transitionPair0(g,row,pair,i,2),i%2);
+            eq(NativeWorldLayout.transitionPair0(g,row,pair,i,4),(i+1)%x[23]);
+            eq(NativeWorldLayout.transitionPair0(g,row,pair,i,6),(i+1)%2);
+        }
+        rejects(()->NativeWorldLayout.transitionPair0(g,pair+8,pair,0,4));
+        rejects(()->NativeWorldLayout.transitionPair0(g,pair+8*pairCount,pair,pairCount,4));
+        rejects(()->NativeWorldLayout.transitionPair0(g,pair-8,pair,-1,0));
+        rejects(()->NativeWorldLayout.transitionPair0(g,pair,pair,0,1));
+        rejects(()->NativeWorldLayout.transitionPair0(g,pair,pair,0,8));
+        rejects(()->NativeWorldLayout.transitionPair0(g,pair,pair+2,0,4));
         for(int i=0;i<x[23];i++){
             int a=x[25]+3*i;
             eq(NativeWorldLayout.mapRange0(g,a,x[25]),i);

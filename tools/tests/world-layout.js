@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),{prepare,emit}=require("../world-layout"),R=0x08000000;
 const out=process.argv[2];
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
-    const b=Buffer.alloc(0x6300),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x7300),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
     const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
         pool=(selector+24)&~3,rpool=(reader+68)&~3;
@@ -297,7 +297,39 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const at=sectionBase+16*i;w(at,(0x8a0+i)<<16|(i&1)<<8|i+12);
         w(at+4,R+secGraphics);w(at+8,R+secMap);w(at+12,R+sectionColors);
     }
+    const left=0x6500+(arity.length-2)*0x42,right=0x6680+(arity.length-2)*0x68,
+        leftPool=(left+112)&~3,rightPool=(right+88)&~3,pair=0x6a00+(arity.length-2)*0x44,
+        pairCount=arity.length+2;
+    seq(left,[0xb570,0x2400]);lit(left+4,6,leftPool,stageSlot);lit(left+6,5,leftPool+4,R+pair);
+    seq(left+8,[0x6833,0x2104,0x5659,0x00e0,0x1942,0x8810,0x4281,0xd11f,0x2005,0x5618,0x8852,0x4290,0xd11a]);
+    seq(left+88,[0x1c60,0x0600,0x0e04,0x2c00|pairCount-1,0xd9d2,0xbc70,0xbc01,0x4700]);
+    seq(right,[0x683b,0x2204,0x569a]);lit(right+6,1,rightPool,R+pair);
+    seq(right+8,[0x00e8,0x1841,0x8888,0x4282,0xd13e,0x2005,0x5618,0x88ca,0x4290,0xd139,0x8808,0x8849]);
+    call(right+32,selector);h(right+36,0x7d01);h(right+144,0x4770);
+    for(let i=0;i<=pairCount;i++){
+        h(pair+8*i,i%arity.length);h(pair+8*i+2,i%2);
+        h(pair+8*i+4,(i+1)%arity.length);h(pair+8*i+6,(i+1)%2);
+    }
     const a=prepare(b);
+    const transition=a.plans[0].transitionPairs.get(R+pair);
+    assert.equal(transition.outgoing.length,pairCount);
+    assert.deepEqual(transition.incoming,Array.from({length:pairCount},(_,i)=>(i+1)%arity.length|(((i+1)%2)<<16)));
+    for(const [off,rd,d] of [[12,0,4],[22,2,6],[28,0,0],[30,1,2]])
+        assert.equal(a.sites.get(R+right+off),`R[${rd}]=R[7]==0x3002080?NativeWorldLayout.transitionPair0(g,R[1],0x${(R+pair).toString(16)},R[5],${d}):g.ldrh(R[1]+${d});`);
+    for(const edit of [x=>x.writeUInt16LE(0xd9d3,left+96),x=>x.writeUInt16LE(arity.length,pair+4),
+        x=>x.writeUInt16LE(24,pair+6),x=>x.writeUInt16LE(24,pair+2),
+        x=>x.writeUInt16LE(0x88c8,right+12),x=>x.writeUInt16LE(0xd138,right+26),
+        x=>x.writeUInt32LE(R+pair+8,rightPool),x=>x.writeUInt32LE(stageSlot+4,leftPool),x=>x.writeUInt16LE(0x4770,right+32),
+        x=>x.writeUInt16LE(0x7d41,right+36)]){
+        const bad=Buffer.from(b);edit(bad);
+        const p=prepare(bad);
+        assert.equal(p.plans[0].transitionPairs.has(R+pair),false);
+        assert.equal(p.sites.has(R+right+12),false);
+    }
+    const ambiguousBound=Buffer.from(b),duplicate=left+0x400;
+    b.copy(ambiguousBound,duplicate,left,left+124);
+    ambiguousBound.writeUInt16LE(0x2c00|pairCount-2,duplicate+94);
+    assert.equal(prepare(ambiguousBound).plans[0].transitionPairs.has(R+pair),false);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
     assert.deepEqual(a.sites.get(R+selector+16),"R[0]=NativeWorldLayout.header0(g,R[1],R[0]);");
@@ -326,7 +358,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         assert.equal(p.copies.has(R+burst+26),false);
     }
     for(const edit of [x=>x.writeUInt32LE(R+bg,events+4),x=>x.writeUInt16LE(0x28fe,collector+52),
-        x=>x.writeUInt32LE(R+0x62fc,events+4),x=>x.writeUInt16LE(0x7a54,collector+56)]){
+        x=>x.writeUInt32LE(R+0x72fc,events+4),x=>x.writeUInt16LE(0x7a54,collector+56)]){
         const invalid=Buffer.from(b);edit(invalid);
         assert.equal(prepare(invalid).plans[0].objectFields.size,0);
     }
@@ -410,7 +442,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     for(const edit of [x=>x.writeUInt16LE(0xd9d3,route+96),
         x=>x.writeUInt32LE(stageSlot+4,routePool),x=>x.writeUInt16LE(arity.length,routeBase+routeStride),
         x=>x.writeUInt16LE(12,routeBase+2)]){
-        const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).plans[0].routePairs.size,0);
+        const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).plans[0].routePairs.has(R+routeBase),false);
     }
     assert.match(a.sites.get(R+pred+16),/NativeWorldLayout.predicate/);
     for(const edit of [
@@ -475,7 +507,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const d=`${out}/world-${arity.length}`;fs.mkdirSync(d);
         emit(d,a.plans);
         fs.writeFileSync(`${d}/expected.txt`,[R+table,R+rows,R+headers,n,arity[0],R+vector,R+layout,R+matrix,
-            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity,(secondary?R+second:R+primary),R+animRoot+1,R+sectionBase,secN,R+secGraphics,R+warp,wx,wy,R+objectBase,R+bg,R+co].join(" ")+"\n");
+            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity,(secondary?R+second:R+primary),R+animRoot+1,R+sectionBase,secN,R+secGraphics,R+pair,pairCount,R+warp,wx,wy,R+objectBase,R+bg,R+co].join(" ")+"\n");
     }
     assert.match(a.sites.get(R+afterGet+6),/fieldByte.*R\[2\]\+23/);
     assert.match(a.sites.get(R+afterGet+8),/fieldHalf.*R\[2\]\+18/);

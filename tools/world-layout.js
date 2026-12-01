@@ -576,7 +576,42 @@ function prepare(rom){
             }
             if(rows.length!==n||new Set(rows).size<2)continue;
             if(!routePairs.has(start)||routePairs.get(start).rows.length<n)routePairs.set(start,{stride,rows});
-            routeReaders.push({a,start});
+            routeReaders.push({a,start,slot:lit(a+4),stride,n});
+        }
+        // A companion consumer uses the same bounded route bank in reverse:
+        // compare the second map and then pass the first map to the proved
+        // world getter. Require both columns of every row, not a guess from
+        // adjacent map-like words or a new extent based on a runtime index.
+        const transitionPairs=new Map(),transitionReaders=[];
+        const validMapPair=(g,m)=>g<groups.length&&m<(groups[g+1]??records.length)-groups[g];
+        for(const q of find(rom,0xffff,0x8888,HEADER+12,rom.length-25)){
+            const a=q-12;
+            if(!eq(a,[0x683b,0x2204,0x569a])||(h(a+6)&0xff00)!==0x4900||
+                !eq(a+8,[0x00e8,0x1841,0x8888,0x4282])||
+                !eq(q+6,[0x2005,0x5618,0x88ca,0x4290])||!eq(q+16,[0x8808,0x8849])||
+                !eq(q+24,[0x7d01]))continue;
+            const fail1=h(q+4),fail2=h(q+14),skip=q+8+((fail1<<24)>>23);
+            if((fail1&0xff00)!==0xd100||(fail2&0xff00)!==0xd100||!ok(skip,2)||skip<q+26||
+                skip!==q+18+((fail2<<24)>>23))continue;
+            const start=lit(a+6),known=routePairs.get(start),getter=jump(q+20);
+            if(known?.stride!==8||!eq(getter,[0x0400,0x0409])||!ok(getter+4,2)||
+                (h(getter+4)&0xff00)!==0x4a00||lit(getter+4)!==base||
+                !eq(getter+6,[0x0b80,0x1880,0x6800,0x0b89,0x1809,0x6808,0x4770]))continue;
+            const matches=routeReaders.filter(r=>r.start===start&&r.stride===8),n=known.rows.length,at=start-ROM,end=at+8*n;
+            const literal=((a+10)&~3)+4*(h(a+6)&255);
+            if(!matches.length||matches.some(r=>r.n!==n||r.slot!==matches[0].slot)||
+                at<q+26&&end>a||at<getter+20&&end>getter||at<literal+4&&end>literal||
+                start<base+4*groups.length&&start+8*n>headerBegin||
+                [...routePairs].some(([key,v])=>key!==start&&key<start+8*n&&key+v.stride*v.rows.length>start))continue;
+            const rows=[];
+            for(let i=0;i<n;i++){
+                const g=h(at+8*i+4),m=h(at+8*i+6);
+                if(!validMapPair(g,m))break;
+                rows.push(g|(m<<16));
+            }
+            if(rows.length!==n)continue;
+            transitionPairs.set(start,{outgoing:known.rows,incoming:rows});
+            transitionReaders.push({q,start,slot:matches[0].slot});
         }
         // A map-range family stores group, first map, and length. Prove
         // the three-byte row address, both nested loop counters, and the
@@ -918,7 +953,7 @@ function prepare(rom){
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
         const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,objectFields,objectRows,warps,backgrounds,backgroundRoots,
-            coordinates,coordinateRoots,coordinateConsumers:coordinateScans.length>0,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
+            coordinates,coordinateRoots,coordinateConsumers:coordinateScans.length>0,mapResources,triggers,predicates,predicateRoots,routePairs,transitionPairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -983,6 +1018,10 @@ function prepare(rom){
             sites.set(ROM+a+18,`R[0]=NativeWorldLayout.routePair${n}(g,R[2],${hexLiteral(start)},false);`);
             sites.set(ROM+a+28,`R[2]=NativeWorldLayout.routePair${n}(g,R[2],${hexLiteral(start)},true);`);
         }
+        for(const {q,start,slot} of transitionReaders)
+            for(const [off,rd,field] of [[0,0,4],[10,2,6],[16,0,0],[18,1,2]]){
+                sites.set(ROM+q+off,`R[${rd}]=R[7]==${hexLiteral(slot)}?NativeWorldLayout.transitionPair${n}(g,R[1],${hexLiteral(start)},R[5],${field}):g.ldrh(R[1]+${field});`);
+            }
         for(const {a,start} of rangeReaders)
             for(const [off,rd] of [[44,1],[62,0],[118,0]])
                 sites.set(ROM+a+off,`R[${rd}]=NativeWorldLayout.mapRange${n}(g,R[0],${hexLiteral(start)});`);
@@ -1198,6 +1237,14 @@ function emit(dir,plans){
             for(const [base,{stride,rows}] of p.routePairs)
                 out.push(`case ${hex(base)}:if(d<${rows.length*stride}&&(d&${stride-1})==0)return (Q${i}_${base}[d/${stride}]>>>(map?16:0))&65535;break;`);
             out.push("}return g.ldrh(p+(map?2:0));}");
+        }
+        if(p.transitionPairs?.size){
+            for(const [base,{incoming}] of p.transitionPairs)
+                out.push(`private static final int[] TP${i}_${base}={${incoming.map(hex).join(",")}};`);
+            out.push(`static int transitionPair${i}(Game g,int ptr,int base,int row,int field){if(row>=0&&(field&1)==0&&field>=0&&field<8)switch(base){`);
+            for(const [base,{incoming}] of p.transitionPairs)
+                out.push(`case ${hex(base)}:if(row<${incoming.length}&&ptr==base+8*row){int v=field<4?Q${i}_${base}[row]:TP${i}_${base}[row];return (v>>>((field&2)*8))&65535;}break;`);
+            out.push("}return g.ldrh(ptr+field);}");
         }
         if(p.mapRanges?.size){
             for(const [base,rows] of p.mapRanges)
