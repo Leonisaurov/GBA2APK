@@ -503,6 +503,40 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
                 result.push(p);
         if(result.length>64)return [];
     }
+    // ARM compilers can place SAD, DAD and CNT with one STMIA. Use the
+    // register-list order, not the order of the four literal producers.
+    const stmMask=0xffd00000,stmValue=0xe8800000,hasWordFilter=typeof rom.matchMaskedWords==="function";
+    const stmSites=hasWordFilter&&fit(0xd0,4)?rom.matchMaskedWords(stmMask,stmValue,0xd0,rom.length-3):[];
+    if(!hasWordFilter)for(let p=0xd0;fit(p,4);p+=4)if(((w(p)&stmMask)>>>0)===stmValue){
+        stmSites.push(p);
+        if(stmSites.length>65536)break;
+    }
+    for(const p of stmSites.length<=65536?stmSites:[]){
+        const op=w(p),base=op>>>16&15,writeback=(op&0x200000)!==0,regs=[];
+        if(base>12||(op&0xe000)||(op&(1<<base)))continue;
+        for(let r=0;r<=12;r++)if(op&(1<<r))regs.push(r);
+        if(regs.length!==3)continue;
+        const args=new Map(),pools=[];
+        for(let q=p-16;q<p;q+=4){
+            const ins=w(q),r=ins>>>12&15;
+            if(args.has(r)||!regs.includes(r)&&r!==base)break;
+            const v=ldr(q,r),pool=q+8+((ins&0x800000)?1:-1)*(ins&4095);
+            if(v===null||overlaps(pool,4,p-16,20))break;
+            args.set(r,v);pools.push(pool);
+        }
+        if(args.size!==4)continue;
+        const [port,source,dest,control]=[base,...regs].map(r=>args.get(r)),mode=control>>>16;
+        if(port!==0x040000d4||mode!==0x8000&&mode!==0x8400||(source|dest)&3)continue;
+        const bytes=(control&65535)*(mode===0x8400?4:2),limit=dest>=0x02000000&&dest<0x02040000?
+            0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
+        if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
+            overlaps(source-ROM,bytes,p-16,20)||pools.some(pool=>overlaps(source-ROM,bytes,pool,4)))continue;
+        const entryPoints=exportedRamEntries(rom,source,dest,bytes);
+        if(!entryPoints.length)continue;
+        result.push({source,dest,bytes,control,site:ROM+p,entryPoints,dma:{base,stm:regs,writeback},
+            mechanism:"DMA3",argumentsFrom:"arm-stm-literals"});
+        if(result.length>64)return [];
+    }
     // Word-copy CRT helpers used by toolchains that do not invoke BIOS.
     // Roots come from an exact Thumb BL/BX veneer or a bounded IRQ
     // vector installer, not arbitrary words resembling RAM addresses.
@@ -852,8 +886,10 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
             continue;
         }
         if(p.dma){
-            const {base,value}=p.dma;
-            out.push(`static boolean armBank${i}(Game g){return g.writeProvenDmaRamBank(g.R[${base}]+8,g.R[${value}],${hex(p.source)},${hex(p.dest)},${hex(p.control)},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});}`);
+            const {base,value,stm,writeback}=p.dma;
+            const data=`${hex(p.source)},${hex(p.dest)},${hex(p.control)},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}}`;
+            if(stm)out.push(`static boolean armBank${i}(Game g){return g.writeProvenDmaRamStm(${base},${stm.join(",")},${writeback},${data});}`);
+            else out.push(`static boolean armBank${i}(Game g){return g.writeProvenDmaRamBank(g.R[${base}]+8,g.R[${value}],${data});}`);
             continue;
         }
         out.push(`static boolean armBank${i}(Game g){int[] r=g.R;`,

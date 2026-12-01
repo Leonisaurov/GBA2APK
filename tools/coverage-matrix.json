@@ -74,6 +74,7 @@
         "ram-mixer-tables",
         "late-ram-copy",
         "dma-ram-copy",
+        "dma-arm-stm",
         "partial-crt-code-islands",
         "crt-reentrancy",
         "iwram",
@@ -409,6 +410,9 @@
     },
     "dma-ram-copy": {
       "bash": "java/check-dma-ram-copy.sh"
+    },
+    "dma-arm-stm": {
+      "bash": "java/check-dma-arm-stm.sh"
     },
     "late-ram-copy": {
       "bash": "java/check-late-ram-copy.sh",

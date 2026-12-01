@@ -1135,6 +1135,17 @@ public final class Game {
                 dest<0x03000000||dest>=0x03007ffc)return false;
         return writeProvenDmaRamBank(R[1]+8,R[0],source,dest,control,spans,offsets,values);
     }
+    boolean writeProvenDmaRamStm(int base,int srcReg,int dstReg,int ctlReg,boolean writeback,
+            int source,int dest,int control,int[] spans,int[] offsets,int[] values){
+        if(!Program.NO_CARTRIDGE||R[base]!=0x040000d4||R[srcReg]!=source||R[dstReg]!=dest||R[ctlReg]!=control||
+                typedDmaSrc!=-1||dmaRunning[3]||(raw16(io,0xde)&0x8000)!=0)return false;
+        ww(0x040000d4,source);
+        ww(0x040000d8,dest);
+        if(!writeProvenDmaRamBank(0x040000dc,control,source,dest,control,spans,offsets,values))
+            unsupported("configuración DMA3 cambió durante STMIA");
+        if(writeback)R[base]+=12;
+        return true;
+    }
     boolean writeProvenDmaRamBank(int register,int written,int source,int dest,int control,int[] spans,int[] offsets,int[] values){
         int mode=control>>>16;
         if(!Program.NO_CARTRIDGE||typedDmaSrc!=-1||dmaRunning[3]||register!=0x040000dc||written!=control||
