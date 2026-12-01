@@ -55,6 +55,7 @@ const tileLayouts=scalarModule?.pairedTileLayoutTables(rom);
 const uploadLayouts=scalarModule?.tileUploadDimensions(rom);
 
 const guardedMemory=require("./guarded-memory").createGuardedMemory();
+const thumbProvenance=require("./thumb-provenance"),computedThumbTargets=new Map();
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
@@ -1114,6 +1115,25 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
+      // Resolve register targets derived by ordinary Thumb constant operations
+      // in an already decoded fall-through, not only an adjacent literal.
+      // Keep the original instruction (and its interworking behavior) intact.
+      if(fl.term==="dyn"&&(isBx||isMovPc)&&prevAddr===a-2&&n>=2&&((half>>>3)&15)<8&&
+          (romU16(off-2)&0xff00)!==(0x4800|((half>>>3)&7)<<8)){
+        const reg=(half>>>3)&15;
+        let start=off-2;
+        while(off-start<24&&seenLocal.has(ROM_BASE+start-2))start-=2;
+        const proof=thumbProvenance.linearRegister(rom,start,off,reg);
+        if(proof){
+          const raw=(isBx?proof.value:proof.value|1)>>>0;
+          const aligned=raw&(raw&1?~1:~3),size=raw&1?2:4;
+          if(aligned>=ROM_BASE+0xc0&&aligned-ROM_BASE+size<=erasedTail&&
+              !proof.pools.some(p=>aligned-ROM_BASE<p+4&&p<aligned-ROM_BASE+size)&&seedTarget(raw)){
+            auditExit=null;
+            if(auditPath)computedThumbTargets.set(a,{site:a,target:(aligned|(raw&1))>>>0,kind:isBx?"bx":"mov-pc"});
+          }
+        }
+      }
       // A Thumb return address may be intentionally manufactured with
       // ADR/ADD and stored by PUSH {...,LR}, then consumed by POP {...,PC}.
       if((half&0xff00)===0xbd00&&n>=4&&prevAddr===a-2&&romU16(off-2)===(0xb500|(half&255))){
@@ -1845,6 +1865,8 @@ if (javaDir) {
       discardedTailEntrances:paddingStarts.size};
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
     summary.guardedMemory=guardedMemory.audit();
+    summary.computedThumbTargets={scope:"proven local fall-through only; original transfer is not rewritten",
+      sites:computedThumbTargets.size,examples:[...computedThumbTargets.values()].slice(0,24)};
     summary.profileInputs={seedCount:profile?.seeds.length??null,
       observedStarts:profile?.observed?.length??0,requestedRelocations:profile?.relocations.length??null,
       explicitThumbRange:!!profile?.thumbCodeRange};

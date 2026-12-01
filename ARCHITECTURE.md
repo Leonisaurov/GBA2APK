@@ -67,3 +67,11 @@ completa por separado; no arma argumentos combinando ramas incompatibles.
 Una carga literal que también caiga dentro del banco candidato se rechaza.
 Esto sigue siendo un análisis local y acotado: no resuelve valores
 arbitrarios producidos por otras funciones ni analiza ROMs completas.
+
+Ese análisis de constantes también se usa para encontrar destinos
+calculados de `BX` y `MOV PC` en una secuencia lineal ya decodificada.
+La salida conserva la instrucción y sus efectos; la prueba solo añade
+el destino al grafo. El modo de destino de `BX` sigue dependiendo del bit
+cero y `MOV PC` no cambia de modo. Una carga de origen desconocido no
+autoriza un destino. Siguen pendientes las procedencias entre funciones,
+los valores leídos de RAM y las alternativas con flujo no acotado.

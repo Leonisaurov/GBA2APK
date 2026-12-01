@@ -1,0 +1,21 @@
+"use strict";
+const fs=require("node:fs"),dir=process.argv[2],ROM=0x08000000;
+for(const [id,reg,kind,marker,start,target] of [
+    [0,4,"arm",0x42,0x1f0,0xe0],[1,6,"thumb",0x73,0x216,0xe4],[2,2,"mov",0x5c,0x248,0xe8],
+]){
+    const b=Buffer.alloc(0x600),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const boot=0x110,pool=0x2b0,base=0x07ffffff,bias=ROM+target+Number(kind==="thumb")-base;
+    w(0,0xea000000|((boot-8)>>2));b[0xb2]=0x96;
+    w(boot,0xe59f0000);w(boot+4,0xe12fff10);w(boot+8,ROM+start-1);
+    h(start-2,0x2900); // unrelated CMP; the register proof starts after this barrier
+    h(start,0x4800|reg<<8|((pool-((start+4)&~3))>>>2));w(pool,base);
+    h(start+2,0x3000|reg<<8|bias);
+    h(start+4,(kind==="mov"?0x4687:0x4700)|reg<<3);
+    if(kind==="arm"){w(target,0xe3a00000|marker);w(target+4,0xeafffffe);}
+    else{h(target,0x2000|marker);h(target+2,0xe7fe);}
+    fs.writeFileSync(`${dir}/target-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/target-${id}.expect`,[ROM+start+4,ROM+target+(kind==="arm"?0:1),marker,
+        ROM+target+(kind==="arm"?4:2)].join(" ")+"\n");
+    h(start+2,0x6838|reg); // unknown register data must kill the fact
+    fs.writeFileSync(`${dir}/unknown-${id}.gba`,b);
+}

@@ -40,6 +40,7 @@
       "gates": [
         "static-audit",
         "guarded-memory",
+        "computed-thumb-register-targets",
         "relocated-holdouts",
         "arm-dispatch",
         "outlined-arm-dispatch",
@@ -194,6 +195,9 @@
     }
   ],
   "gates": {
+    "computed-thumb-register-targets": {
+      "bash": "java/check-computed-thumb-register-targets.sh"
+    },
     "guarded-memory": {
       "node": "tools/tests/guarded-memory.js",
       "quick": true

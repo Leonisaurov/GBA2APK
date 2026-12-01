@@ -100,4 +100,15 @@ function copyArguments(rom,site,regs){
     return {source:"constant-slice",choices:local?[local]:[]};
 }
 
-module.exports={copyArguments,literal};
+// A decoded fall-through ending at a register transfer. The caller supplies
+// the already-decoded instruction interval, never an arbitrary address scan.
+function linearRegister(rom,start,site,reg){
+    if(!Number.isInteger(reg)||reg<0||reg>=8||!valid(rom,site,2)||
+       (start|site)&1||start<0xc0||site<=start||site-start>24)return null;
+    // After an unmodeled instruction, start from unknown registers. A
+    // fully reconstructed suffix needs no facts from before that barrier.
+    const result=constants(rom,site,[reg],[[start,site,false]]);
+    return result&&site-result.start>=4?{value:result.args[0],pools:result.pools}:null;
+}
+
+module.exports={copyArguments,literal,linearRegister};
