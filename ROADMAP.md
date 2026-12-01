@@ -18,8 +18,8 @@ prototipo anterior.
 
 ## Controles, estados y trucos
 
-- [ ] Pausar y reanudar desde el juego, además de la pausa ya existente al
-  enviar la app de Android a segundo plano.
+- [x] Pausar y reanudar desde el juego en Android. Conserva el guardado
+  ordinario y no pausa unilateralmente una sesión de enlace.
 - [ ] Guardar y cargar estados instantáneos en tres slots independientes.
   Validar versión, identidad del juego, integridad y recuperación después de
   cerrar la app. No sustituir ni sobrescribir el guardado normal del juego.

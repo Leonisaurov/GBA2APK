@@ -3,6 +3,12 @@
   "scope": "Translator contracts independent of game titles. A test passes only when its process exits successfully. Coverage of a contract is not coverage of every ROM that may use it.",
   "axes": [
     {
+      "id": "android-playback-control",
+      "domain": "Frame ownership, foreground lifecycle and pause versus local link",
+      "gates": ["app-pause"],
+      "open": ["Physical Android lifecycle, state slots, rewind and timing control"]
+    },
+    {
       "id": "local-link",
       "domain": "Two-console multiplayer register state and local transports, independently of the executable Android app",
       "gates": ["link-multiplayer-core", "usb-wired-link", "link-transports", "link-session", "link-game", "virtual-link", "link-attempt", "lan-discovery"],
@@ -233,6 +239,10 @@
     },
     "compiler-module-closure": {
       "bash": "factory/check-module-closure.sh",
+      "quick": true
+    },
+    "app-pause": {
+      "bash": "java/check-app-pause.sh",
       "quick": true
     },
     "link-multiplayer-core": {

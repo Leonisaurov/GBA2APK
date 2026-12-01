@@ -20,7 +20,7 @@ public final class Factory {
     private static final String SNEK_V11="953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140";
     private static final String PCM_NAME="pcm-[0-9a-f]{8}-[01]\\.wav";
     private static final String PLACEHOLDER="com.gba2apk.install.g0000000000000000";
-    private static final String[] GAME={"Game.java","TouchKeys.java","MainActivity.java","TimedDma.java","CpuCheckpoint.java",
+    private static final String[] GAME={"Game.java","GamePlayback.java","TouchKeys.java","MainActivity.java","TimedDma.java","CpuCheckpoint.java",
         "LinkConnection.java","TcpLink.java","BluetoothLink.java","MultiplayerSerial.java","WiredLinkSockets.java","UsbIpLink.java","UsbIpDiagnostic.java","UsbLinkMenu.java","LinkMailbox.java","MultiplayerSession.java","LinkAttempt.java","LanDiscovery.java","LanDiscoveryPolicy.java"};
     public interface Progress { void report(String stage); }
     public interface Preflight {

@@ -492,3 +492,18 @@ que el juego haya entrado al modo multijugador.
 `java/check-link-attempt.sh` verifica la propiedad del recurso y el cierre
 antes/durante una conexión cancelada. La compilación en Android no sustituye
 las pruebas físicas de permisos, emparejamiento y una partida.
+
+### Pausar y reanudar
+
+El botón nativo **Pausar / Reanudar** deja acabar el cuadro que ya estaba
+en ejecución y no admite otro hasta reanudar. Limpia los controles y el
+audio pendiente, y mantiene la escritura del guardado ordinario. La
+elección de pausa se conserva al volver de otra app o recrear esta
+actividad; no es un guardado instantáneo ni un slot.
+
+La pausa manual se rechaza mientras se está abriendo o usando un enlace,
+para no congelar a un participante unilateralmente. Para pausar,
+desconecta primero. Tampoco se inicia un enlace si el juego está pausado.
+Salir de la actividad sigue deteniendo el juego y cerrando el enlace.
+`bash java/check-app-pause.sh` verifica la política y carreras entre hilos;
+no verifica gestos ni el ciclo de vida de un teléfono real.

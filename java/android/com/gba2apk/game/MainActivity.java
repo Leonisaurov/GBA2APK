@@ -44,7 +44,9 @@ public final class MainActivity extends Activity {
     private int activeRate;
     private static final int LINK_PERMISSION=7213;
     private boolean foreground,requestingBluetooth;
-    private Button linkButton;
+    private Button linkButton,pauseButton;
+    private GamePlayback playback;
+    private static final String USER_PAUSED="gba.userPaused";
     private final ExecutorService linkOpen=Executors.newSingleThreadExecutor();
     private final ExecutorService linkClose=Executors.newSingleThreadExecutor();
     private LinkAttempt opening; // Activity UI thread
@@ -68,6 +70,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        playback=new GamePlayback(state!=null&&state.getBoolean(USER_PAUSED));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|
@@ -89,6 +92,10 @@ public final class MainActivity extends Activity {
             linkButton.setOnClickListener(new View.OnClickListener(){public void onClick(View v){showLinkMenu();}});
             FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);
             container.addView(linkButton,top);
+            pauseButton=new Button(this);
+            pauseButton.setOnClickListener(new View.OnClickListener(){public void onClick(View v){togglePause();}});
+            container.addView(pauseButton,new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START));
+            updatePauseUi();
             setContentView(container);
             worker=Executors.newSingleThreadScheduledExecutor();
         }catch(Exception e){
@@ -97,12 +104,21 @@ public final class MainActivity extends Activity {
         }
     }
     @Override public void onResume(){
-        super.onResume();foreground=true;if(worker==null)return;
+        super.onResume();foreground=true;playback.foreground(true);if(worker==null)return;
+        updatePauseUi();
+        if(!playback.userPaused())scheduleFrames();
+    }
+    private void cancelFrames(){
+        if(ticks!=null){ticks.cancel(false);ticks=null;}
+    }
+    private void scheduleFrames(){
+        cancelFrames(); // rebase host time on each explicit resume
         ticks=worker.scheduleWithFixedDelay(new Runnable(){
             long next=System.nanoTime();
             @Override public void run(){
                 long now=System.nanoTime();
                 if(now<next)return;
+                if(!playback.beginFrame()){next=now;return;}
                 next+=16_742_706L;
                 if(now-next>50_000_000L)next=now+16_742_706L;
                 try{
@@ -116,9 +132,35 @@ public final class MainActivity extends Activity {
                 }catch(RuntimeException ex){
                     view.error=ex.getMessage();view.postInvalidate();
                     throw ex; // Scheduled executor stops retrying the invalid block.
-                }
+                }finally{playback.endFrame();}
             }
         },0,2,TimeUnit.MILLISECONDS);
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(state);state.putBoolean(USER_PAUSED,playback.userPaused());
+    }
+    private void togglePause(){
+        if(!foreground||worker==null)return;
+        final boolean paused=!playback.userPaused();
+        if(!playback.pause(paused)){
+            notice("Cancela o desconecta el enlace antes de pausar.");return;
+        }
+        updatePauseUi();
+        if(paused){
+            cancelFrames();
+            worker.submit(new Runnable(){public void run(){
+                // Runs after any frame already admitted, before future frames on this worker.
+                game.keys(0);releaseSound();
+                while(game.drainAudio(pcm)>0){/* do not replay old samples on resume */}
+                persist(); // only ordinary cartridge save, no snapshot
+            }});
+        }else scheduleFrames();
+    }
+    private void updatePauseUi(){
+        if(view==null||pauseButton==null)return;
+        boolean paused=playback.userPaused();
+        view.controlsEnabled=!paused;
+        view.clear();pauseButton.setText(paused?"Reanudar":"Pausar");
     }
     private void notice(String text){Toast.makeText(this,text,Toast.LENGTH_LONG).show();}
     private void linkLost(LinkMailbox link){
@@ -356,9 +398,12 @@ public final class MainActivity extends Activity {
         }});
     }
 
-    // Shared entry point for Wi-Fi, Bluetooth and a later USB menu. Never invoked without an explicit user selection.
+    // Shared entry point for Wi-Fi, Bluetooth and USB over IP. Never invoked without an explicit user selection.
     void beginLink(boolean child,LinkOpener opener){
         if(!foreground||worker==null||opening!=null||connected!=null)return;
+        if(!playback.claimLink()){
+            clearLan();notice(playback.userPaused()?"Reanuda el juego antes de conectar.":"Espera a que cierre el enlace anterior.");return;
+        }
         LinkAttempt attempt=new LinkAttempt();opening=attempt;
         linkButton.setText(child?"Conectando…":"Esperando…");
         linkOpen.execute(new Runnable(){public void run(){
@@ -383,7 +428,7 @@ public final class MainActivity extends Activity {
                 closeLinkQuietly(attempt.cancel());
                 runOnUiThread(new Runnable(){public void run(){
                     if(opening==attempt){
-                        opening=null;clearLan();linkButton.setText("Enlace");
+                        opening=null;playback.releaseLink();clearLan();linkButton.setText("Enlace");
                         notice("No se pudo abrir el enlace: "+failed.getMessage());
                     }
                 }});
@@ -393,11 +438,12 @@ public final class MainActivity extends Activity {
     void stopLink(){
         clearLan();
         LinkAttempt attempt=opening;opening=null;
-        if(attempt!=null)closeLinkLater(attempt.cancel());
+        if(attempt!=null){closeLinkLater(attempt.cancel());playback.releaseLink();}
         LinkMailbox mailbox=connected;connected=null;
         if(mailbox!=null){
             if(worker!=null)worker.submit(new Runnable(){public void run(){
                 if(gameLink==mailbox){game.detachMultiplayer();gameLink=null;}
+                playback.releaseLink();
             }});
             closeLinkLater(mailbox);
         }
@@ -443,14 +489,14 @@ public final class MainActivity extends Activity {
         catch(IOException e){if(out!=null)saveFile.failWrite(out);android.util.Log.w("GBA2APK","No se pudo guardar",e);}
     }
     @Override public void onPause(){
-        foreground=false;stopLink();
+        foreground=false;playback.foreground(false);stopLink();
         if(view!=null)view.clear();
-        if(ticks!=null)ticks.cancel(false);
+        cancelFrames();
         if(worker!=null)worker.submit(new Runnable(){ public void run(){persist();releaseSound();} });
         super.onPause();
     }
     @Override public void onDestroy(){
-        foreground=false;stopLink();linkOpen.shutdownNow();linkClose.shutdown();
+        foreground=false;playback.foreground(false);stopLink();cancelFrames();linkOpen.shutdownNow();linkClose.shutdown();
         if(worker!=null)worker.shutdown();super.onDestroy();
     }
 
@@ -461,6 +507,7 @@ public final class MainActivity extends Activity {
         final Paint image=new Paint();
         final RectF screen=new RectF();
         volatile int mask;
+        boolean controlsEnabled=true; // View/UI thread only
         volatile int[] pixels;
         volatile String error;
         GameView(Context ctx){super(ctx);setFocusable(true);setFocusableInTouchMode(true);
@@ -490,6 +537,7 @@ public final class MainActivity extends Activity {
             c.restore();
         }
         @Override public boolean onTouchEvent(MotionEvent e){
+            if(!controlsEnabled){clear();return true;}
             int action=e.getActionMasked();
             if(action==MotionEvent.ACTION_CANCEL){clear();return true;}
             for(int i=0;i<e.getPointerCount();i++){
