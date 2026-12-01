@@ -103,6 +103,114 @@ function inspect(rom,p){
     return {site:ROM+p,bx:ROM+bx,rd,index,base:ROM+base,targets,grouped,
         continuation:veneerContinuation(rom,read,targets,p,bx,rd,first)};
 }
+function pcLiteral(rom,p,rd){
+    if(p<MIN||p+4>rom.length)return null;
+    const op=rom.readUInt32LE(p);
+    if((op&0xff7ff000)>>>0!==(0xe51f0000|(rd<<12))>>>0)return null;
+    const at=p+8+(op&0x800000?1:-1)*(op&4095);
+    return at>=MIN&&at+4<=rom.length&&!(at&3)?rom.readUInt32LE(at):null;
+}
+function sameRamWord(a){return a!==null&&!(a&3)&&((a>=0x02000000&&a<0x02040000)||(a>=0x03000000&&a<0x03008000));}
+function outlined(rom,p){
+    // ARM4: scale slot; resolve literal table; add; load target; MOV to PC.
+    // A separate, identifiable publisher and direct caller must agree on
+    // the selector's RAM field. Never infer length by scanning pointers.
+    const w=q=>rom.readUInt32LE(q),op=w(p),dst=(op>>>12)&15,addr=(op>>>16)&15;
+    if(dst>=13||addr>=13||dst===addr||p<MIN+12||
+        op!==(0xe5900000|(addr<<16)|(dst<<12))>>>0||
+        w(p-12)!==(0xe1a00100|(dst<<12)|dst)>>>0||
+        w(p-4)!==(0xe0800000|(addr<<16)|(addr<<12)|dst)>>>0||
+        w(p+4)!==(0xe1a0f000|dst)>>>0)return null;
+    const base=pcLiteral(rom,p-8,addr)-ROM,entry=p-12;
+    if(base<=p+4||(base&3)||base+8>rom.length)return null;
+    let field=null,caller=-1;
+    for(let q=Math.max(MIN,entry-4096);q<entry;q+=4){
+        const b=w(q+8);
+        if((b>>>24)!==0xeb||q+16+((b<<8)>>6)!==entry)continue;
+        const r=(w(q+4)>>>16)&15,val=pcLiteral(rom,q,r);
+        if(r>=13||r===dst||!sameRamWord(val)||
+            w(q+4)!==(0xe5900000|(r<<16)|(dst<<12))>>>0)continue;
+        if(field!==null&&field!==val)return null;
+        field=val;caller=q;
+    }
+    if(field===null)return null;
+    const slots=new Set(),reset=new Set();
+    let map=-1,extent=0;
+    for(let q=Math.max(MIN,caller-64);q+28<=entry;q+=4){
+        // Short direct publisher: select a remap word via byte cursor, derive
+        // selector field from the cursor word, then store the chosen slot byte.
+        const lit=w(q),ptr=(lit>>>12)&15,key=(w(q+8)>>>12)&15,
+            state=(w(q+4)>>>12)&15,value=(w(q+20)>>>12)&15,cur=pcLiteral(rom,q+4,state),
+            remap=pcLiteral(rom,q,ptr)-ROM;
+        if(ptr<13&&key<13&&state<13&&value<13&&ptr!==key&&ptr!==state&&state!==key&&state!==value&&
+            sameRamWord(cur)&&cur>field&&cur-field<=255&&
+            w(q+8)===(0xe5d00000|(state<<16)|(key<<12))>>>0&&
+            w(q+12)===(0xe2400000|(state<<16)|(state<<12)|(cur-field))>>>0&&
+            w(q+16)===(0xe0800100|(ptr<<16)|(ptr<<12)|key)>>>0&&
+            w(q+20)===(0xe5900000|(ptr<<16)|(value<<12))>>>0&&
+            ((w(q+24)&0xffff0000)>>>0===0xe3a00000)&&
+            ((w(q+24)>>>12)&15)<13&&
+            ((w(q+24)>>>12)&15)!==value&&((w(q+24)>>>12)&15)!==state&&
+            w(q+28)===(0xe5c00000|(state<<16)|(value<<12))>>>0&&
+            remap>=MIN&&remap<base&&(remap&3)===0&&(base-remap)<=64){
+            // The same cursor has a signed decrement/clamp-to-zero and
+            // increment/clamp-to-N producer. Condition flags must match.
+            const count=(base-remap)/4;
+            if(count<2||!cursorClamp(rom,q+32,entry,cur,count-1))continue;
+            if(map>=0&&map!==remap)return null;
+            map=remap;extent=count;
+        }
+        // Independent reset publisher: exact literal field, a harmless
+        // immediate to another register, then immediate selector and STRB.
+        const litReg=(lit>>>12)&15,first=w(q+4),second=w(q+8),n=(second>>>12)&15;
+        if(litReg<13&&n<13&&n!==litReg&&sameRamWord(pcLiteral(rom,q,litReg))&&
+            pcLiteral(rom,q,litReg)===field&&(first&0xffff0000)>>>0===0xe3a00000&&
+            ((first>>>12)&15)<13&&((first>>>12)&15)!==litReg&&
+            (second&0xffff0f00)>>>0===0xe3a00000&&
+            w(q+12)===(0xe5c00000|(litReg<<16)|(n<<12))>>>0&&(second&255)<32)reset.add(second&255);
+    }
+    if(map<0||reset.size!==1)return null;
+    for(let i=0;i<extent;i++){
+        const index=w(map+4*i);
+        if(index>=32||slots.has(index))return null;
+        slots.add(index);
+    }
+    for(const index of reset)slots.add(index);
+    let count=0;
+    for(const index of slots)if(index>=count)count=index+1;
+    if(base+4*count>rom.length)return null;
+    const targets=new Array(count).fill(null);
+    for(const index of slots){
+        const target=w(base+4*index),at=target-ROM;
+        if(at<MIN||at+4>rom.length||(at&3)||(at>=map&&at<base+4*count))return null;
+        targets[index]=target;
+    }
+    return {site:ROM+p,bx:ROM+p+4,rd:dst,index:dst,addr,base:ROM+base,targets,scaled:true,continuation:null};
+}
+function cursorClamp(rom,start,end,cur,max){
+    const w=q=>rom.readUInt32LE(q);
+    for(let q=start;q+56<end&&q<start+128;q+=4){
+        const ptr=(w(q)>>>12)&15,idx=(w(q+4)>>>12)&15;
+        if(ptr>=13||idx>=13||ptr===idx||pcLiteral(rom,q,ptr)!==cur||
+            w(q+4)!==(0xe5d00000|(ptr<<16)|(idx<<12))>>>0)continue;
+        const sub=(0xe2500001|(idx<<16)|(idx<<12))>>>0,add=(0xe2800001|(idx<<16)|(idx<<12))>>>0;
+        const low=(0x43a00000|(idx<<12))>>>0,cmp=(0xe3500000|(idx<<16)|max)>>>0,high=(0xc3a00000|(idx<<12)|max)>>>0,
+            store=(0xe5c00000|(ptr<<16)|(idx<<12))>>>0;
+        if(w(q+8)!==(0xe1a00000|((w(q+8)>>>12)&15)<<12|idx)>>>0||
+            ((w(q+8)>>>12)&15)===ptr||((w(q+8)>>>12)&15)>=13||
+            (w(q+12)&0xfff0f000)>>>0!==0xe3100000||w(q+16)!==0x0a000002||
+            w(q+20)!==sub||w(q+24)!==low||
+            (w(q+28)&0xffff0000)>>>0!==0x53a00000||((w(q+28)>>>12)&15)>=13||
+            ((w(q+28)>>>12)&15)===idx||((w(q+28)>>>12)&15)===ptr||
+            (w(q+32)&0xfff0f000)>>>0!==0xe3100000||w(q+36)!==0x0a000003||
+            w(q+40)!==add||w(q+44)!==cmp||w(q+48)!==high||
+            (w(q+52)&0xffff0000)>>>0!==0xd3a00000||((w(q+52)>>>12)&15)>=13||
+            ((w(q+52)>>>12)&15)===idx||((w(q+52)>>>12)&15)===ptr||
+            w(q+56)!==store)continue;
+        return true;
+    }
+    return false;
+}
 exports.find=function(rom){
     const plans=[];
     if(rom.length<MIN+32)return plans;
@@ -114,7 +222,7 @@ exports.find=function(rom){
         candidates.push(p);
     }
     for(const p of candidates){
-        const plan=inspect(rom,p);
+        const plan=inspect(rom,p)||outlined(rom,p);
         if(!plan)continue;
         if(plans.length>=64)return [];
         plans.push(plan);
@@ -125,7 +233,9 @@ exports.emit=function(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeLocalArmDispatch {"];
     plans.forEach((p,i)=>{
         out.push(`static void target${i}(Game g){`);
-        if(p.grouped)out.push(`int delta=g.R[${p.rd}]-${HEX(p.base)},slot=delta>>>2,part=g.R[${p.index}];`,
+        if(p.scaled)out.push(`int offset=g.R[${p.index}],slot=offset>>>2;`,
+            `if((offset&3)!=0||slot>=${p.targets.length}||g.R[${p.addr}]!=${HEX(p.base)}+offset){`);
+        else if(p.grouped)out.push(`int delta=g.R[${p.rd}]-${HEX(p.base)},slot=delta>>>2,part=g.R[${p.index}];`,
             `if((delta&3)!=0||slot>=${p.targets.length}||part<0||part>31||slot<part){`);
         else out.push(`int slot=g.R[${p.index}];`,
             `if(slot<0||slot>=${p.targets.length}||g.R[${p.rd}]!=${HEX(p.base)}+(slot<<2)){`);

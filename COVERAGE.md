@@ -31,6 +31,11 @@ Un salto Thumb puede calcular con PC tanto el índice de una tabla de
 medias palabras como el destino. La primera entrada de código acota la
 tabla y un caso debe reiniciar el selector leído. Se cotejan nueve
 destinos, sus registros y flags, y valores fuera de límite.
+Una tabla ARM separada del código conserva solo los índices que
+demuestran el publicador de selección y el de reinicio. Se cotejan
+nueve destinos en dos disposiciones y se rechazan huecos y accesos
+desalineados. Armwrestler cruza el salto, pero la prueba todavía se
+detiene en el lector de texto, antes de completar su menú.
 Otra variante conserva y limpia un campo de WRAM antes de un salto
 acotado. El literal de esa zona solo se admite si coinciden la lectura,
 la limpieza, el registro preservado y el inicializador llamado.

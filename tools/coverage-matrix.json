@@ -41,6 +41,7 @@
         "static-audit",
         "relocated-holdouts",
         "arm-dispatch",
+        "outlined-arm-dispatch",
         "thumb-dispatch",
         "pc-biased-thumb-dispatch",
         "thumb-callback-catalog",
@@ -240,6 +241,9 @@
     },
     "static-audit": {
       "bash": "java/check-static-audit.sh"
+    },
+    "outlined-arm-dispatch": {
+      "bash": "java/check-outlined-arm-dispatch.sh"
     },
     "arm-dispatch": {
       "bash": "java/check-local-arm-dispatch.sh"
