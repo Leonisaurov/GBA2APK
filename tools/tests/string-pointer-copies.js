@@ -103,3 +103,43 @@ for(const [id,fn,src,dst,anchor,scratch,frame,offset,regs,groups] of [
         [normalSP+offset,src,id,0,frame+24,...pointers].join(" ")+"\n");
 }
 console.log("PASS two long CFG string-reference catalogs and fourteen rejecting mutations");
+for(const [id,main,src,dst,tmp,base,n,regs,narrow,textAt] of [
+    [4,0x232,3,2,4,48,3,[0,1,5],[0,1],0],
+    [5,0x2b0,4,5,3,96,2,[0,1,2,6],[1,2,6],8],
+]){
+    const b=Buffer.alloc(0xc00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const mask=regs.reduce((a,r)=>a|(1<<r),0),small=narrow.reduce((a,r)=>a|(1<<r),0);
+    const source=0x510+id*0x14,pool=(main+0x80)&~3,first=main+6,last=first+4*n,count=n*regs.length+narrow.length;
+    w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59fc000);w(0x204,0xe12fff1c);w(0x208,ROM+main+1);
+    h(main,0xa800|(tmp<<8)|(base>>>2));h(main+2,(tmp<<3)|dst);
+    h(main+4,0x4800|(src<<8)|((pool-((main+8)&~3))/4));w(pool,ROM+source);
+    for(let p=first;p<last;p+=4){h(p,0xc800|(src<<8)|mask);h(p+2,0xc000|(dst<<8)|mask);}
+    h(last,0xc800|(src<<8)|small);h(last+2,0xc000|(dst<<8)|small);h(last+4,0xe7fe);
+    const ptrs=[];
+    for(let i=0;i<count;i++){
+        const p=0x710+id*0x10+16*i;
+        b.write(i===textAt?"ON":"Label "+id+"/"+i,p,"ascii");
+        w(source+4*i,ROM+p);ptrs.push(ROM+p);
+    }
+    const proof=parser(b);
+    assert.equal(proof.plans.length,1);assert.equal(proof.sites.size,n+1);
+    assert.equal(proof.plans[0].bytes,count*4);
+    assert.deepEqual(proof.plans[0].strings.map(s=>s.address),ptrs);
+    assert.equal(proof.plans[0].strings[textAt].text,"ON");
+    assert.match(proof.sites.get(ROM+last).assignment,new RegExp(`R\\[${src}\\]\\+=${4*narrow.length};$`));
+    function reject(m){const x=Buffer.from(b);m(x);assert.equal(parser(x).plans.length,0);}
+    reject(x=>x.writeUInt16LE(0xc000|(dst<<8)|(small^1),last+2)); // different register lists
+    reject(x=>x.writeUInt16LE(0xc000|(src<<8)|small,last+2));     // wrong destination writeback
+    reject(x=>x.writeUInt16LE(0xc800|(dst<<8)|small,last));       // wrong source writeback
+    reject(x=>{const wrong=small|0x80;x.writeUInt16LE(0xc800|(src<<8)|wrong,last);
+        x.writeUInt16LE(0xc000|(dst<<8)|wrong,last+2);});        // not a strict subset
+    reject(x=>{x.writeUInt16LE(0xc800|(src<<8)|small,last+4);
+        x.writeUInt16LE(0xc000|(dst<<8)|small,last+6);});        // narrow burst not terminal
+    reject(x=>{x[ptrs[textAt]-ROM+1]=0x21;});                    // two-letter case requires letters
+    reject(x=>{x.writeUInt32LE(ptrs[textAt],source+4*(textAt?0:1));}); // another short entry in same table
+    reject(x=>ptrs.forEach((p,i)=>{if(i!==textAt){x.fill(0,p-ROM,p-ROM+16);x.write("Identical",p-ROM,"ascii");}}));
+    fs.writeFileSync(dir+"/string-table-"+id+".gba",b);
+    fs.writeFileSync(dir+"/string-table-"+id+".expected",
+        [0x03007f00+base,src,id,0,ROM+source+4*count,dst,...ptrs].join(" ")+"\n");
+}
+console.log("PASS two mixed-burst string-reference catalogs and sixteen rejecting mutations");

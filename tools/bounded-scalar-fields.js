@@ -266,23 +266,41 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
     for(const first of find(rom,0xf800,0xc800,0xc2,rom.length-3)){
         const multi=h(first),store=h(first+2),mask=multi&255,src=multi>>>8&7,dst=store>>>8&7;
         if((store&0xf8ff)!==(0xc000|mask)||src===dst||mask&(1<<src|1<<dst))continue;
-        const registers=[];
-        for(let r=0;r<8;r++)if(mask&(1<<r))registers.push(r);
+        const list=m=>Array.from({length:8},(_,r)=>r).filter(r=>m&(1<<r));
+        const registers=list(mask);
         if(registers.length<2||registers.length>5)continue;
         const rd=backwards(first,src,false);
         if(!rd)continue;
         const source=rd.base,sourcePool=rd.pool;
-        let q=first,n=0;
-        while(n<8&&fit(q,4)&&h(q)===multi&&h(q+2)===store){q+=4;n++;}
-        if(n<2||n===8&&fit(q,4)&&h(q)===multi&&h(q+2)===store)continue;
+        let q=first,burstWords=0;
+        const bursts=[];
+        for(;bursts.length<8&&fit(q,4)&&h(q)===multi&&h(q+2)===store;q+=4){
+            bursts.push({q,start:burstWords,registers});
+            burstWords+=registers.length;
+        }
+        if(bursts.length<2||bursts.length===8&&fit(q,4)&&h(q)===multi&&h(q+2)===store)continue;
+        // Some initializers end a run with a final LDM/STM of fewer
+        // registers, rather than scalar LDR/STR pairs. The tail must use
+        // the same advancing bases and exactly the same strict subset
+        // on both sides, preserving ascending ARM register-list order.
+        const copyContinuation=p=>fit(p,4)&&((h(p)&0xff00)===(0xc800|src<<8)||
+            (h(p+2)&0xff00)===(0xc000|dst<<8))&&(h(p)&0xf800)===0xc800&&(h(p+2)&0xf800)===0xc000;
+        const narrow=copyContinuation(q);
+        if(narrow){
+            const last=h(q)&255,words=list(last);
+            if(bursts.length>=8||words.length<2||words.length>=registers.length||(last&~mask)||
+                h(q)!==(0xc800|src<<8|last)||h(q+2)!==(0xc000|dst<<8|last)||copyContinuation(q+4))continue;
+            bursts.push({q,start:burstWords,registers:words});
+            burstWords+=words.length;q+=4;
+        }
         const tail=[];
-        while(fit(q,4)&&tail.length<registers.length-1){
+        while(!narrow&&fit(q,4)&&tail.length<registers.length-1){
             const load=h(q),rd=load&7,save=h(q+2),off=tail.length;
             if(load!==(0x6800|off<<6|src<<3|rd)||save!==(0x6000|off<<6|dst<<3|rd)||
                 rd===dst||tail.some(t=>t.rd===src))break;
             tail.push({q,rd});q+=4;
         }
-        const count=n*registers.length+tail.length,bytes=4*count;
+        const count=burstWords+tail.length,bytes=4*count;
         if(count<4||count>32||(source&3)||!fit(source,bytes)||
             rangesOverlap(source,bytes,sourcePool,4)||plans.length===64)continue;
         const wr=backwards(first,dst,true)??longStack(first,dst,bytes);
@@ -290,6 +308,7 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
         const stack=wr.base,origin=Math.min(wr.site,rd.site);
         if(rangesOverlap(source,bytes,origin,q-origin))continue;
         const words=[],strings=[],distinct=new Set();
+        let abbreviation=false;
         for(let i=0;i<count;i++){
             const addr=w(source+4*i),at=addr-ROM;
             let len=0,letters=0,text="";
@@ -299,30 +318,34 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
                 if(ch>=65&&ch<=90||ch>=97&&ch<=122)letters++;
                 text+=String.fromCharCode(ch);len++;
             }
-            if(len<3||letters<2||len===80||!fit(at,len+1)||rom.readUInt8(at+len)!==0||
+            // Admit one two-letter abbreviation only within a larger,
+            // independently proved mixed-burst catalog of real labels.
+            const short=narrow&&count>=8&&len===2&&letters===2&&!abbreviation;
+            if((len<3&&!short)||letters<2||len===80||!fit(at,len+1)||rom.readUInt8(at+len)!==0||
                 rangesOverlap(at,len+1,source,bytes)||rangesOverlap(at,len+1,origin,q-origin)||
                 rangesOverlap(at,len+1,sourcePool,4))break;
             let readable=len+1;
             while((at+readable)%4!==0&&fit(at+readable,1)&&rom.readUInt8(at+readable)===0&&
                 !rangesOverlap(at+readable,1,source,bytes)&&!rangesOverlap(at+readable,1,origin,q-origin)&&
                 !rangesOverlap(at+readable,1,sourcePool,4))readable++;
+            if(short)abbreviation=true;
             words.push(addr);strings.push({address:addr,bytes:readable,text});distinct.add(addr);
         }
-        if(words.length!==count||distinct.size<4)continue;
-        const emit=(at,index,write,newSource="")=>{
-            const live=4*(newSource?index:n*registers.length),base=`R[${dst}]`,remaining=bytes-live;
+        if(words.length!==count||distinct.size<(abbreviation?8:4)||
+            abbreviation&&new Set(strings.map(({text})=>text)).size<8)continue;
+        const emit=(at,liveWords,write,newSource="")=>{
+            const live=4*liveWords,base=`R[${dst}]`,remaining=bytes-live;
             const guard=`R[${src}]==${hex(ROM+source+live)}&&${base}==R[13]+${stack+live}&&`+
                 `(${base}>=0x02000000&&${base}<=0x02040000-${remaining}||${base}>=0x03000000&&${base}<=0x03008000-${remaining})`+
                 (wr.frame?`&&(R[13]&3)==0&&(R[13]>=0x02000000&&R[13]<=0x02040000-${wr.frame}||R[13]>=0x03000000&&R[13]<=0x03008000-${wr.frame})`:"");
             sites.set(ROM+at,{guard,assignment:write+newSource});
         };
-        for(let i=0;i<n;i++){
-            const start=i*registers.length,piece=registers.map((r,j)=>`R[${r}]=${hex(words[start+j])};`).join("");
-            emit(first+4*i,start,piece,`R[${src}]+=${4*registers.length};`);
+        for(const {q,start,registers} of bursts){
+            const piece=registers.map((r,j)=>`R[${r}]=${hex(words[start+j])};`).join("");
+            emit(q,start,piece,`R[${src}]+=${4*registers.length};`);
         }
         for(const [i,{q,rd}] of tail.entries()){
-            const index=n*registers.length+i;
-            emit(q,index,`R[${rd}]=${hex(words[index])};`);
+            emit(q,burstWords,`R[${rd}]=${hex(words[burstWords+i])};`);
         }
         plans.push({source:ROM+source,bytes,strings});
     }
