@@ -8,8 +8,8 @@ public final class Game {
     public static final int W=240,H=160;
     static final int CPSR_T=32, N=0x80000000,Z=0x40000000,C=0x20000000,V=0x10000000;
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
-    private static final int RECTANGULAR_WINDOW=0x80;
-    private static final int RASTER_FIELDS=14,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,AFFINE_CURSOR=H*RASTER_FIELDS;
+    private static final int RECTANGULAR_WINDOW=0x80,OBJ_ALPHA=1<<16,OBJ_OPAQUE=1<<17,OBJ_MOSAIC=1<<18;
+    private static final int RASTER_FIELDS=15,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,OBJ_MOSAIC_SAMPLE=14,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private transient int[] activeRaster;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
@@ -1576,6 +1576,7 @@ public final class Game {
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
                     raster[line+BLEND_SAMPLE+1]=io[0x54]&31;
+                    raster[line+OBJ_MOSAIC_SAMPLE]=io[0x4d]&15;
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
                         raster[p]=raster[at];
@@ -1670,19 +1671,28 @@ public final class Game {
             if(mode==2&&(ctrl&0x800)!=0)affine(3,raster);
         }
         boolean sprites=(ctrl&0x1000)!=0;
-        if(sprites){Arrays.fill(objPri,99);objects(ctrl,mode,false);}
+        if(sprites){Arrays.fill(objPri,99);Arrays.fill(objColor,0);objects(ctrl,mode,false);}
+        int fixedMosaic=io[0x4d]&15;
         for(int y=0;y<H;y++){
             int sample=y*RASTER_FIELDS+BLEND_SAMPLE,blend=raster==null?fixedBlend:raster[sample];
             int style=(blend>>>6)&3,fa=Math.min(16,(blend>>>16)&31),fb=Math.min(16,(blend>>>24)&31);
             int fy=Math.min(16,raster==null?fixedY:raster[sample+1]);
             boolean colorFx=usesColorEffects(blend);
-            for(int i=y*W;i<(y+1)*W;i++){
+            int held=0,heldPriority=99,objMosaicH=1+(raster==null?fixedMosaic:raster[y*RASTER_FIELDS+OBJ_MOSAIC_SAMPLE]);
+            for(int i=y*W,x=0;x<W;i++,x++){
                 int top=priority[i],c=rgb[i],other=effects?bottomPri[i]:99,d=effects?bottomColor[i]:back;
                 boolean semi=false;
-                if(sprites&&objPri[i]!=99){
-                    int obj=objPri[i];
-                    if(obj<top){other=top;d=c;top=obj;c=objColor[i]&32767;semi=(objColor[i]&65536)!=0;}
-                    else if(obj<other){other=obj;d=objColor[i]&32767;}
+                if(sprites){
+                    int current=objColor[i],currentPriority=objPri[i];
+                    // Horizontal OBJ mosaic operates on the resolved layer.
+                    // A window hides the output, not the contents of the latch.
+                    if(((held&current)&OBJ_MOSAIC)==0||currentPriority<heldPriority||x%objMosaicH==0){
+                        held=current;heldPriority=currentPriority;
+                    }
+                    if((held&OBJ_OPAQUE)!=0&&(!windowed||(windows[i]&16)!=0)){
+                        if(heldPriority<top){other=top;d=c;top=heldPriority;c=held&32767;semi=(held&OBJ_ALPHA)!=0;}
+                        else if(heldPriority<other){other=heldPriority;d=held&32767;}
+                    }
                 }
                 if(colorFx&&(!windowed||(windows[i]&32)!=0)){
                     boolean first=(blend&(1<<layerOf(top)))!=0,second=(blend&(256<<layerOf(other)))!=0;
@@ -1781,7 +1791,8 @@ public final class Game {
             int a0=raw16(oam,i*8),a1=raw16(oam,i*8+2),a2=raw16(oam,i*8+4),shape=a0>>>14;
             boolean rot=(a0&0x100)!=0,doubled=rot&&(a0&0x200)!=0;
             int objMode=(a0>>>10)&3;
-            if(shape>=3||!rot&&(a0&0x200)!=0||objMode==3||(objMode==2)!=maskOnly)continue;
+            if(shape>=3||!rot&&(a0&0x200)!=0||objMode==3||(maskOnly&&objMode!=2)||
+                (!maskOnly&&objMode==2&&(ctrl&0x8000)==0))continue;
             int s=a1>>>14,w=SW[shape][s],h=SH[shape][s];
             int bw=doubled?w*2:w,bh=doubled?h*2:h,ox=a1&511,oy=a0&255;
             if(ox>=256)ox-=512;if(oy+bh>256)oy-=256;
@@ -1804,14 +1815,15 @@ public final class Game {
                 int t=base+(v>>>3)*stride+(u>>>3)*(deep?2:1);
                 int address=0x10000+(((t&1023)*32+(v&7)*(deep?8:4)+(deep?(u&7):(u&7)/2))&0x7fff);
                 int c=vram[address]&255;if(!deep)c=(c>>((u&1)*4))&15;
-                if(c!=0){
-                    int dst=(oy+y)*W+ox+x;
-                    if(maskOnly){
-                        if((windows[dst]&RECTANGULAR_WINDOW)==0)windows[dst]=(byte)(io[0x4b]&63);
-                    }else if(prio<objPri[dst]&&(!windowed||(windows[dst]&16)!=0)){
-                        objPri[dst]=prio;
-                        objColor[dst]=raw16(palette,512+2*(deep?c:((a2>>>12)*16+c)))|((a0&0x400)!=0?65536:0);
-                    }
+                int dst=(oy+y)*W+ox+x;
+                if(maskOnly){
+                    if(c!=0&&(windows[dst]&RECTANGULAR_WINDOW)==0)windows[dst]=(byte)(io[0x4b]&63);
+                }else if((objMode!=2||c==0)&&(prio<objPri[dst]||(objColor[dst]&OBJ_OPAQUE)==0)){
+                    int color=objColor[dst]&~OBJ_MOSAIC;
+                    if(c!=0)color=OBJ_OPAQUE|raw16(palette,512+2*(deep?c:((a2>>>12)*16+c)))|
+                        (objMode==1?OBJ_ALPHA:0);
+                    objPri[dst]=prio;
+                    objColor[dst]=color|((a0&0x1000)!=0?OBJ_MOSAIC:0);
                 }
             }
         }
