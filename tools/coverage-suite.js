@@ -1,10 +1,12 @@
 "use strict";
 const path=require("node:path"),fs=require("node:fs"),{spawnSync}=require("node:child_process");
+const {createHash}=require("node:crypto");
 const root=path.resolve(__dirname,"..");
 const matrix=require("./coverage-matrix.json");
-const [mode="--quick",out]=process.argv.slice(2);
-if(!["--quick","--full","--plan"].includes(mode)||process.argv.length>4||(mode==="--plan"&&out)){
-    console.error("Uso: node tools/coverage-suite.js [--quick|--full] [resultado.json] | --plan");
+const [mode="--quick",out,option]=process.argv.slice(2),resume=option==="--resume";
+if(!["--quick","--full","--plan"].includes(mode)||process.argv.length>5||
+    (option!==undefined&&(!resume||!out))||(mode==="--plan"&&out)){
+    console.error("Uso: node tools/coverage-suite.js [--quick|--full] [resultado.json [--resume]] | --plan");
     process.exit(2);
 }
 const axes=new Set(),used=new Set();
@@ -29,22 +31,67 @@ if(mode==="--plan"){
 const gates=Object.fromEntries(Object.entries(matrix.gates).map(([id,test])=>
     [id,{status:mode==="--quick"&&!test.quick?"not-run":"pending"}]));
 const start=Date.now(),progress=out?out+".progress.json":null;
+let priorElapsed=0,startedAt=new Date(start).toISOString();
+function fingerprint(){
+    const hash=createHash("sha256"),written=new Set();
+    const chunk=value=>{const data=Buffer.from(value);hash.update(String(data.length)+":");hash.update(data);};
+    function visit(file){
+        const loc=path.join(root,file),stat=fs.lstatSync(loc);
+        if(stat.isDirectory()){
+            for(const n of fs.readdirSync(loc).sort())visit(path.join(file,n));
+        }else if(stat.isFile()&&!written.has(file)){
+            written.add(file);chunk(file);chunk(String(stat.mode&0o111));chunk(fs.readFileSync(loc));
+        }else if(!stat.isFile())throw new Error("Fuente de prueba no regular: "+file);
+    }
+    for(const dir of ["tools","java","factory"])if(fs.existsSync(path.join(root,dir)))visit(dir);
+    for(const test of Object.values(matrix.gates))visit(test.node??test.bash);
+    for(const value of [process.version,process.platform,process.arch,process.execPath,
+        process.env.PATH??"",process.env.JAVA_HOME??"",process.env.NODE_OPTIONS??"",
+        process.env.JAVA_TOOL_OPTIONS??"",process.env.JDK_JAVA_OPTIONS??"",process.env._JAVA_OPTIONS??""])chunk(value);
+    const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
+    for(const [tool,arg] of [[java,"-version"],["bash","--version"],["python3","--version"],["cc","--version"]]){
+        const version=spawnSync(tool,[arg],{encoding:"utf8",timeout:5000});
+        for(const value of [String(version.status),version.stdout??"",version.stderr??"",version.error?.code??""])chunk(value);
+    }
+    return hash.digest("hex");
+}
+const sourceFingerprint=progress?fingerprint():null;
 function journal(current,create=false){
     if(!progress)return;
-    const body=JSON.stringify({version:matrix.version,mode,startedAt:new Date(start).toISOString(),
-        elapsedMs:Date.now()-start,complete:false,current,gates},null,2)+"\n";
+    const body=JSON.stringify({version:matrix.version,mode,sourceFingerprint,startedAt,
+        elapsedMs:priorElapsed+Date.now()-start,complete:false,current,gates},null,2)+"\n";
     if(create){
         if(fs.existsSync(out))throw new Error(`El resultado ya existe: ${out}`);
         fs.writeFileSync(progress,body,{flag:"wx"});
     }else{
-        const next=progress+".tmp";
-        fs.writeFileSync(next,body,{flag:"wx"});
-        fs.renameSync(next,progress);
+        const next=progress+"."+process.pid+".tmp";
+        try{fs.writeFileSync(next,body,{flag:"wx"});fs.renameSync(next,progress);}
+        finally{fs.rmSync(next,{force:true});}
     }
 }
-journal(null,true);
+if(resume){
+    if(fs.existsSync(out))throw new Error(`El resultado ya existe: ${out}`);
+    const saved=JSON.parse(fs.readFileSync(progress,"utf8"));
+    if(saved.complete!==false||saved.version!==matrix.version||saved.mode!==mode||
+        saved.sourceFingerprint!==sourceFingerprint||
+        JSON.stringify(Object.keys(saved.gates))!==JSON.stringify(Object.keys(gates))||
+        typeof saved.startedAt!=="string"||!Number.isSafeInteger(saved.elapsedMs)||saved.elapsedMs<0)
+        throw new Error("El diario no corresponde a este árbol, herramientas y modo");
+    priorElapsed=saved.elapsedMs;startedAt=saved.startedAt;
+    for(const [id,row] of Object.entries(saved.gates)){
+        const expected=gates[id].status;
+        if(expected==="not-run"?row.status!=="not-run":!["pending","running","pass","fail"].includes(row.status))
+            throw new Error("Estado inválido en el diario: "+id);
+        if(row.status==="pass"||row.status==="fail"){
+            if(!Number.isSafeInteger(row.ms)||row.ms<0||!Array.isArray(row.evidence)||!row.evidence.every(s=>typeof s==="string"))
+                throw new Error("Evidencia inválida en el diario: "+id);
+            gates[id]=row;
+        }
+    }
+    journal(null);
+}else journal(null,true);
 for(const [id,test] of Object.entries(matrix.gates)){
-    if(gates[id].status==="not-run")continue;
+    if(gates[id].status!=="pending")continue;
     gates[id]={status:"running"};
     journal(id);
     process.stderr.write(`[coverage] ${id}\n`);
@@ -62,7 +109,7 @@ for(const [id,test] of Object.entries(matrix.gates)){
     process.stderr.write(`  ${status} (${gates[id].ms} ms)\n`);
 }
 const blocked=Object.values(gates).filter(t=>t.status==="fail").length;
-const report={version:matrix.version,scope:matrix.scope,mode,elapsedMs:Date.now()-start,gates,
+const report={version:matrix.version,scope:matrix.scope,mode,sourceFingerprint,elapsedMs:priorElapsed+Date.now()-start,gates,
     axes:matrix.axes.map(axis=>{
         const verified=axis.gates.filter(id=>gates[id].status==="pass"),
             failed=axis.gates.filter(id=>gates[id].status==="fail"),notRun=axis.gates.filter(id=>gates[id].status==="not-run");
@@ -70,7 +117,8 @@ const report={version:matrix.version,scope:matrix.scope,mode,elapsedMs:Date.now(
     }),certifiesAllRoms:false,includesGameRuns:false,includesApkTests:false};
 const json=JSON.stringify(report,null,2)+"\n";
 if(out){
-    const final=progress+".final";
+    if(fingerprint()!==sourceFingerprint)throw new Error("El árbol o las herramientas cambiaron durante la ejecución");
+    const final=progress+"."+process.pid+".final";
     fs.writeFileSync(final,json,{flag:"wx"});
     try{fs.linkSync(final,out);}
     finally{fs.unlinkSync(final);}

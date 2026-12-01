@@ -14,7 +14,7 @@ async function main(){
             version:1,scope:"fixture",axes:[{id:"a",gates:Object.keys(tests),open:["none"]}],gates:tests
         }));
         const read=file=>JSON.parse(fs.readFileSync(here(file),"utf8"));
-        const run=(mode,out)=>spawnSync(process.execPath,[script,mode,here(out)],{encoding:"utf8",timeout:10000});
+        const run=(mode,out,...args)=>spawnSync(process.execPath,[script,mode,here(out),...args],{encoding:"utf8",timeout:10000});
         fs.writeFileSync(here("pass.js"),'console.log("PASS test evidence");');
         fs.writeFileSync(here("fail.js"),'console.error("fixture fails");process.exitCode=5;');
         configure({works:{node:"pass.js",quick:true},broken:{node:"fail.js"}});
@@ -27,7 +27,9 @@ async function main(){
         assert.notEqual(run("--full","quick.json").status,0);
         assert.equal(read("quick.json").mode,"--quick");
         fs.writeFileSync(here("slow.js"),"setTimeout(()=>{},3000);");
-        configure({first:{node:"pass.js"},second:{node:"slow.js"},third:{node:"pass.js"}});
+        const counter='require("node:fs").appendFileSync("count","x");console.log("PASS test evidence");';
+        fs.writeFileSync(here("once.js"),counter);
+        configure({first:{node:"once.js"},second:{node:"slow.js"},third:{node:"pass.js"}});
         const proc=processUnderTest=spawn(process.execPath,[script,"--full",here("interrupted.json")],{stdio:"ignore"});
         const stopped=once(proc,"exit");
         const deadline=Date.now()+2500;
@@ -52,7 +54,23 @@ async function main(){
         assert.equal(saved.gates.third.status,"pending");
         assert.notEqual(run("--full","interrupted.json").status,0);
         assert.deepEqual(read("interrupted.json.progress.json"),saved);
-        console.log("PASS coverage journal distinguishes completed, running and pending gates after interruption");
+        assert.match(saved.sourceFingerprint,/^[a-f0-9]{64}$/);
+        fs.appendFileSync(here("once.js"),"\n// changed source");
+        assert.match(run("--full","interrupted.json","--resume").stderr,/diario no corresponde/);
+        assert.deepEqual(read("interrupted.json.progress.json"),saved);
+        fs.writeFileSync(here("once.js"),counter);
+        assert.match(run("--quick","interrupted.json","--resume").stderr,/diario no corresponde/);
+        const resumed=run("--full","interrupted.json","--resume");
+        assert.equal(resumed.status,0,resumed.stderr);
+        assert.doesNotMatch(resumed.stderr,/\[coverage\] first/);
+        assert.match(resumed.stderr,/\[coverage\] second/);
+        assert.equal(fs.readFileSync(here("count"),"utf8"),"x");
+        const report=read("interrupted.json");
+        assert.equal(report.sourceFingerprint,saved.sourceFingerprint);
+        assert.deepEqual(report.gates.first,saved.gates.first);
+        assert.deepEqual(Object.values(report.gates).map(g=>g.status),["pass","pass","pass"]);
+        assert.equal(fs.existsSync(here("interrupted.json.progress.json")),false);
+        console.log("PASS coverage journal resumes interrupted gates without repeating verified ones or mixing source revisions");
     }finally{
         if(processUnderTest&&processUnderTest.exitCode===null&&processUnderTest.signalCode===null)
             processUnderTest.kill("SIGKILL");

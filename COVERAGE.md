@@ -94,6 +94,13 @@ Empaqueta temporalmente las fuentes del compilador, ejecuta la fábrica
 Rhino y Node con perfil vacío, y exige que todos los archivos generados
 coincidan byte por byte. No compila ni instala un APK.
 
+Para una matriz larga, ejecutar en una copia congelada:
+`bash tools/run-coverage-locked.sh --full /ruta/fuera/del/árbol/resultado.json`.
+Si se interrumpe, repetir el mismo comando con `--resume`. Se vuelven a
+correr solo las pruebas pendientes o interrumpidas. El diario no se
+reutiliza si cambian las fuentes, las versiones de herramientas
+comprobadas o el modo. El bloqueo evita dos escritores concurrentes.
+
 Las tablas de punteros a texto copiadas a la pila se siguen por el
 flujo alcanzable cuando su dirección se conserva lejos de la copia.
 La prueba no confunde un grupo de literales saltado con instrucciones,
