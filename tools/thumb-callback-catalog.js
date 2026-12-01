@@ -466,6 +466,40 @@ function inspectSelectorReturnDispatch(rom,load){
     return {load:BASE+load,base:BASE+base,targets,address:0,result:2};
 }
 
+// A one-based direction offset is retained across two independent
+// coordinate queries. The adjacent vectors are permutations of the same
+// distinct local classifiers, not one unbounded stream of code pointers.
+function inspectPairedDirections(rom,load){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const first=h(load)===0x6809,f=load-(first?22:54);
+    if(!ok(f,88)||!eq(f,[0xb5f0,0x0409,0x0c0e,0x0412,0x0c17,0x061b])||
+        (h(f+12)&0xff00)!==0x4900||(h(f+34)&0xff00)!==0x4c00||
+        !eq(f+14,[0x0d9b,0x1f1d,0x1869,0x7f80,0x6809])||
+        !eq(f+28,[0x0600,0x2800,0xd10f])||
+        !eq(f+36,[0x192c,0x0430,0x1400,0x0439,0x1409])||!ok(bl(f+46),2)||
+        !eq(f+50,[0x0600,0x0e00,0x6821])||!eq(bl(f+24),[0x4708])||bl(f+56)!==bl(f+24)||
+        !eq(f+60,[0x0600,0x2800,0xd006,0x2001,0xe005])||!eq(f+80,[0x2000,0xbcf0,0xbc02,0x4708]))return null;
+    const p=((f+16)&~3)+4*(h(f+12)&255),q=((f+38)&~3)+4*(h(f+34)&255);
+    if(!ok(p,4)||!ok(q,4)||p===q)return null;
+    const a=w(p)-BASE,b=w(q)-BASE,n=(b-a)/4;
+    if((a|b)&3||n<2||n>8||!Number.isInteger(n)||!ok(a,n*8)||overlaps(a,n*8,f,88))return null;
+    const read=x=>Array.from({length:n},(_,i)=>w(x+4*i)),one=read(a),two=read(b),keys=new Set(one);
+    if(keys.size!==n||new Set(two).size!==n||two.some(t=>!keys.has(t))||
+        !one.some((t,i)=>t!==two[i]))return null;
+    for(const t of one){
+        const q=t-BASE-1;
+        if(!(t&1)||!ok(q,26)||overlaps(q,26,a,8*n)||
+            !eq(q,[0xb500,0x0600,0x0e00])||
+            ![6,10,14].every(k=>(h(q+k)&0xff00)===0x2800)||
+            h(q+8)!==0xd003||h(q+12)!==0xd001||
+            !eq(q+16,[0xd101,0x2001,0xe000,0x2000,0xbc02,0x4708]))return null;
+    }
+    return {load:BASE+load,base:BASE+(first?a:b),targets:first?one:two,address:first?1:4};
+}
+
 function indexedTaskCatalog(rom,pairs,writers){
     const out=new Map();
     if(!pairs?.size||!writers?.size)return out;
@@ -1554,4 +1588,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};

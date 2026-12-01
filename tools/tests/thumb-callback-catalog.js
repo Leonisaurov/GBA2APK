@@ -875,3 +875,30 @@ for(const [outer,first,second,veneer,phase,count] of [[0x230,0x3b4,0x4d0,0x580,2
     }
 }
 console.log("PASS reordered nested object callback directories and independently fenced child phase rows");
+for(const [f,bank,code,thunk,n] of [[0x22c,0x6b0,0x4a0,0x590,3],[0x314,0x7b0,0x520,0x650,5]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,v)=>v.forEach((x,i)=>h(p+2*i,x));
+    const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    const bl=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    seq(f,[0xb5f0,0x0409,0x0c0e,0x0412,0x0c17,0x061b,0,0x0d9b,0x1f1d,0x1869,0x7f80,0x6809]);
+    bl(f+24,thunk);seq(f+28,[0x0600,0x2800,0xd10f,0,0x192c,0x0430,0x1400,0x0439,0x1409]);
+    bl(f+46,thunk+4);seq(f+50,[0x0600,0x0e00,0x6821]);bl(f+56,thunk);
+    seq(f+60,[0x0600,0x2800,0xd006,0x2001,0xe005]);seq(f+80,[0x2000,0xbcf0,0xbc02,0x4708]);
+    lit(f+12,1,f+72,BASE+bank);lit(f+34,4,f+76,BASE+bank+4*n);h(thunk,0x4708);h(thunk+4,0x4770);
+    const expected=[];
+    for(let i=0;i<n;i++){
+        const t=code+28*i;seq(t,[0xb500,0x0600,0x0e00,0x2820+i,0xd003,0x2850+i,0xd001,
+            0x2870+i,0xd101,0x2001,0xe000,0x2000,0xbc02,0x4708]);expected.push(BASE+t+1);
+    }
+    const reverse=[...expected].reverse();
+    expected.forEach((v,i)=>w(bank+4*i,v));reverse.forEach((v,i)=>w(bank+4*n+4*i,v));
+    for(const [d,s,t,r] of [[22,0,expected,1],[54,n*4,reverse,4]]){
+        assert.deepEqual(api.inspectPairedDirections(b,f+d),{load:BASE+f+d,base:BASE+bank+s,targets:t,address:r});
+    }
+    for(const edit of [x=>x.writeUInt16LE(0x1f0d,f+16),x=>x.writeUInt32LE(expected[0],bank+4*n),
+        x=>x.writeUInt32LE(BASE+bank+8,f+76),x=>x.writeUInt16LE(0xd000,code+8),
+        x=>x.writeUInt16LE(0x4700,thunk)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(api.inspectPairedDirections(bad,f+22),null);
+    }
+}
+console.log("PASS paired direction predicates with independently typed classifiers and order-preserving aliases");
