@@ -23,8 +23,19 @@ for(const [id,start,wrap,from] of [[0,0x280,0x420,0x610],[1,0x2c0,0x480,0x750]])
         x=>x.writeUInt16LE(0x4800,start+2),x=>x.writeUInt8(0x11,from),
         x=>x.writeUInt8(0x80,from+4),x=>x.writeUInt32LE(ROM+start, pool)
     ]){const bad=Buffer.from(b);m(bad);assert.equal(match(bad).length,0);}
+    const cellCall=start+0xb0,key=(cellCall+40)&~3,base=id?0x03001820:0x02034040,
+        cell=6-id,offReg=4+id,disp=0x318+id*24;
+    lit(cellCall,0,key,ROM+from);lit(cellCall+2,cell,key+4,base);
+    h(cellCall+4,0x6801|(cell<<3));lit(cellCall+6,offReg,key+8,disp);
+    h(cellCall+8,id?0x1841|(offReg<<3):0x1809|(offReg<<6));bl(cellCall+10,wrap);
+    const slotPlan=rom=>match(rom).find(x=>x.link===ROM+cellCall+15)?.plan;
+    assert.equal(slotPlan(b).memberSlot,base);assert.equal(slotPlan(b).delta,disp);
+    for(const m of [x=>x.writeUInt32LE(0x06000100,key+4),x=>x.writeUInt16LE(0x1809,cellCall+8),
+        x=>x.writeUInt16LE(0x6800|(cell<<3),cellCall+4),x=>x.writeUInt32LE(disp+1,key+8)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(slotPlan(bad),undefined);
+    }
     fs.writeFileSync(`${dir}/wram-member-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/wram-member-${id}.expect`,[delta,ROM+from,...values].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/wram-member-${id}.expect`,[delta,ROM+from,...values,base,disp,ROM+wrap,ROM+cellCall+15].join(" ")+"\n");
 }
 console.log("PASS two EWRAM member LZ77 modes and 14 rejecting mutations");
 for(const [id,loader,wrap,outer,arena] of [[0,0x360,0x500,0x240,0x03001120],[1,0x3a0,0x560,0x282,0x03002160]]){

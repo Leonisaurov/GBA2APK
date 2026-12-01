@@ -5,7 +5,7 @@ const SERVICES=[0x0c,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18];
 function argCount(service){return service===0x10||service===0x0c?3:2;}
 const hex=v=>"0x"+(v>>>0).toString(16);
 
-function literal(rom,p,thumb){
+function literal(rom,p,thumb,maxReg=2){
     let rd,addr;
     if(thumb){
         const w=rom.readUInt16LE(p);
@@ -16,7 +16,7 @@ function literal(rom,p,thumb){
         if((w&0xff7f0000)>>>0!==0xe51f0000)return null;
         rd=w>>>12&15;addr=p+8+((w&0x800000)?1:-1)*(w&4095);
     }
-    return rd<=2&&addr>=0xc0&&!(addr&3)&&addr+4<=rom.length?
+    return rd<=maxReg&&addr>=0xc0&&!(addr&3)&&addr+4<=rom.length?
         {rd,value:rom.readUInt32LE(addr),literal:addr}:null;
 }
 function decode(rom,p,rle,halfword){
@@ -261,26 +261,34 @@ function vramBaseCalls(rom,p,svc){
 function wramMemberCall(rom,p,svc){
     if(svc!==0x11||p<0xc8||p+4>rom.length)return null;
     const h=q=>rom.readUInt16LE(q);
-    let sourceAt,delta;
+    let sourceAt,delta,memberSlot=0,refs=[];
     if(h(p-4)===0x186c&&h(p-2)===0x1c21){
         const offset=literal(rom,p-6,true);
         if(!offset||offset.rd!==1)return null;
         sourceAt=p-8;delta=offset.value;
     }else if(h(p-4)===0x1c29&&(h(p-2)&0xff00)===0x3100){
         sourceAt=p-6;delta=h(p-2)&255;
-    }else return null;
+    }else{
+        if(p<0xca)return null;
+        const cell=literal(rom,p-8,true,7),offset=literal(rom,p-4,true,7);
+        if(!cell||!offset||cell.rd<3||offset.rd<3||(cell.value&3)||
+            !(cell.value>=EWRAM&&cell.value<=EWRAM_END-4||cell.value>=0x03000000&&cell.value<=0x03007ffc)||
+            h(p-6)!==(0x6801|(cell.rd<<3))||
+            ![0x1809|(offset.rd<<6),0x1841|(offset.rd<<3)].includes(h(p-2)))return null;
+        sourceAt=p-10;delta=offset.value;memberSlot=cell.value;refs=[cell.literal,offset.literal];
+    }
     if(delta===0||delta>0xffff||(delta&3))return null;
     const source=literal(rom,sourceAt,true);
     if(!source||source.rd!==0||(source.value&3))return null;
     const src=source.value-ROM,d=decode(rom,src,false,false);
     if(!d||!d.size||d.size>0x18000||src<source.literal+4&&d.end>source.literal||
-        src<p+4&&d.end>sourceAt)return null;
+        src<p+4&&d.end>sourceAt||refs.some(x=>src<x+4&&d.end>x))return null;
     if(sourceAt===p-8){
         const off=literal(rom,p-6,true);
         if(src<off.literal+4&&d.end>off.literal)return null;
     }
     return {source:source.value,dest:null,sourceEnd:ROM+d.end,info:0,data:d.data,
-        rle:false,halfword:false,clearR3:true,wramMember:true,delta};
+        rle:false,halfword:false,clearR3:true,wramMember:true,delta,memberSlot};
 }
 
 // Thumb tile loader: the outer call supplies a ROM asset and a zero copy
@@ -451,7 +459,9 @@ exports.emit=function(dir,plans,veneers=[]){
                 p.vramBase?
                 `g.R[2]==${hex(p.vramBase)}&&g.R[1]==g.R[2]+g.R[${p.offsetReg}]&&g.R[1]>=0x06000000&&g.R[1]<=${hex(VRAM_END-p.data.length)}&&(g.R[1]&1)==0`:
                 p.wramMember?
-                `g.R[5]>=0x02000000&&g.R[5]<=${hex(EWRAM_END-p.delta-p.data.length)}&&(g.R[5]&3)==0&&g.R[1]==g.R[5]+${p.delta}`:
+                (p.memberSlot?
+                    `g.R[1]>=${hex(EWRAM+p.delta)}&&g.R[1]<=${hex(EWRAM_END-p.data.length)}&&(g.R[1]&3)==0&&g.R[1]==g.rw(${hex(p.memberSlot)})+${p.delta}`:
+                    `g.R[5]>=0x02000000&&g.R[5]<=${hex(EWRAM_END-p.delta-p.data.length)}&&(g.R[5]&3)==0&&g.R[1]==g.R[5]+${p.delta}`):
                 p.tileLoader?
                 `g.R[10]==g.R[0]&&g.R[6]==0&&(g.R[9]&~3)==0&&g.R[1]>=0x02000000&&g.R[1]<=${hex(EWRAM_END-p.data.length)}&&(g.R[1]&3)==0&&g.R[1]==g.rw(${hex(p.arena+4)}+16*g.R[9])+32*(g.R[8]&65535)`:
                 `g.R[1]==${hex(p.dest)}`;
