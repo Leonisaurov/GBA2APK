@@ -256,7 +256,8 @@ const saveSectionModule=noCartridge?require("./save-section-layout"):null;
 const saveSections=saveSectionModule?saveSectionModule.prepare(rom):null;
 const oamModule=noCartridge?require("./oam-template"):null;
 const oamTemplate=oamModule?oamModule.prepare(rom):null;
-const objPivot=noCartridge?require("./obj-pivot-layout").prepare(rom):null;
+const objModule=noCartridge?require("./obj-pivot-layout"):null;
+const objPivot=objModule?.prepare(rom),objAllocationSizes=objModule?.allocationSizes(rom);
 const q8Sine=noCartridge?require("./q8-sine-lowering").prepare(rom):null;
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
 const lumaSites=paletteBufferModule?paletteBufferModule.prepareGray(rom):null;
@@ -927,6 +928,7 @@ function buildBlockTop(addr, thumb, queue) {
         for(const target of spriteAnimations.dispatchSeeds?.get(a)??[])seedTarget(target);
       }
       if(objPivot&&objPivot.has(a))c=objPivot.get(a);
+      if(objAllocationSizes?.has(a))c=objAllocationSizes.get(a);
       if(q8Sine&&q8Sine.has(a))c=q8Sine.get(a);
       if(spriteLayout?.plans.length&&spriteLayout.tagReads.has(a))c=spriteLayout.tagReads.get(a);
       if(spriteLayout&&spriteLayout.sites.has(a)){
@@ -1805,7 +1807,7 @@ if (javaDir) {
     summary.coverage.typedModels={
       scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
       graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,
-        spriteLayoutGroups:spriteLayout?.plans.length??0,indexedSpriteDescriptors:indexedSprites?.rows.size??0,allocatedLz77Assets:heapLz?.assets.size??0,
+        objAllocationSizeSites:objAllocationSizes?.size??0,spriteLayoutGroups:spriteLayout?.plans.length??0,indexedSpriteDescriptors:indexedSprites?.rows.size??0,allocatedLz77Assets:heapLz?.assets.size??0,
         compressedSheetAssets:compressedSprites?.assets.size??0,
         rawSheetGroups:compressedSprites?.raw.rawPlans.length??0},
       audio:{playerGroups:audioPlayers?.plans.length??0,musicStreamsAccepted:mp2k?.accepted??0,

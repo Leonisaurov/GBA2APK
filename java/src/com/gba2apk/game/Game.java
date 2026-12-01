@@ -879,6 +879,11 @@ public final class Game {
         int half=shape==0?4<<size:wide?8<<(size==0?0:size==3?2:1):4<<Math.max(0,size-1);
         return -half&255;
     }
+    int objAllocationBytes(int base,int offset,int expectedBase){
+        if(base!=expectedBase||offset<0||offset>=48||(offset&3)!=0)return rw(base+offset);
+        int size=(offset>>>2)&3;
+        return offset<16?32<<(2*size):64<<(size==3?4:size);
+    }
     private static final int[] Q8_SINE_QUARTER = q8SineQuarter();
     private static int[] q8SineQuarter(){
         int[] out=new int[65];

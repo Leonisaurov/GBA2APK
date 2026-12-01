@@ -26,4 +26,61 @@ function prepare(rom){
     }
     return sites;
 }
-module.exports={prepare};
+// A sprite heap consumes byte counts, not an arbitrary pointer table.
+// Validate the OBJ address or allocation ABI, then derive the sizes from
+// the three legal shape classes and four size codes (4 bits per pixel).
+const tilesBytes=i=>{
+    const size=i&3;
+    if(i<4)return 32<<(2*size);
+    return 64<<(size===3?4:size);
+};
+function allocationSizes(rom){
+    const out=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+        fit=(p,n)=>p>=HEADER&&p+n<=rom.length,overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    const match=(p,seq)=>fit(p,2*seq.length)&&seq.every((op,i)=>h(p+2*i)===op);
+    const call=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const literal=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const cell=((p+4)&~3)+4*(h(p)&255);
+        return fit(cell,4)?{cell,value:w(cell)}:null;
+    };
+    const ram=r=>r&&(r.value&3)===0&&r.value>=0x02000000&&r.value<0x02040000;
+    const releaseSink=[0xb5f0,0xaf03,0xb085,0x9303,0x2a04,0xb404,0xbc40,0xd800,0x2604,0x1e73,0x4033,0x1e5c,0x41a3];
+    const allocSink=[0xb5f0,0xaf03,0xb087,0x0006,0x2904,0xb402,0xbc20,0xd800,0x2504,0x1e6c,0x402c,0x1e60,0x4184];
+    function catalog(p,reg,rd,sink,start,last,refs){
+        const base=literal(p-2,reg),at=base?.value-ROM;
+        if(!base||!fit(at,48)||(at&3)||refs.some(r=>!r||overlap(at,48,r.cell,4))||
+            overlap(at,48,start,last+4-start)||overlap(at,48,sink,26))return;
+        for(let i=0;i<12;i++)if(w(at+4*i)!==tilesBytes(i))return;
+        out.set(ROM+p,`R[${rd}]=g.objAllocationBytes(R[${reg}],R[0],0x${base.value.toString(16)});`);
+    }
+    for(const p of find(rom,0xffff,0x5813,HEADER+22,rom.length-11)){
+        const field=h(p-6),obj=field>>>3&7;
+        const refcount=h(p-22)===(0x6800|obj<<3)||fit(p-24,2)&&h(p-24)===obj&&h(p-22)===0x6800;
+        if(!refcount||obj<4||field!==(0x7c00|obj<<3)||h(p-4)!==0x0080||
+            !match(p-20,[0x1e40,0x6000|obj<<3])||(h(p-16)&0xff00)!==0xd100||
+            !match(p-14,[0x68c0|obj<<3,0x0140])||h(p-8)!==0x1841)continue;
+        const vram=literal(p-10,1);
+        if(vram?.value!==0x06010000)continue;
+        const receiver=literal(p+2,(h(p+2)>>>8)&7);
+        if(!ram(receiver))continue;
+        let invoke,start;
+        if((h(p+2)&0xff00)===0x4e00&&match(p+4,[0x2208,0x0030])){invoke=p+8;start=p-24;}
+        else if(obj===5&&(h(p+2)&0xff00)===0x4800&&h(p+4)===0x9a01&&fit(p-44,24)&&
+            match(p-44,[0x2008,0x9001,0xe004,0x1c76,0x9804,0x4286,0xd100])&&
+            (h(p-30)&0xf800)===0xe000&&match(p-28,[0x00b0,0x9903,0x580d])){invoke=p+6;start=p-44;}
+        else continue;
+        const sink=call(invoke);
+        if(match(sink,releaseSink))catalog(p,2,3,sink,start,invoke,[vram,literal(p-2,2),receiver]);
+    }
+    for(const p of find(rom,0xffff,0x580a,HEADER+22,rom.length-15)){
+        const receiver=literal(p+6,5),invoke=p+12,sink=call(invoke);
+        if(!match(p-10,[0x9b04,0x7b18,0x9010,0x0080])||
+            !match(p+2,[0x685e,0x689c])||!match(p+8,[0x2108,0x0028])||
+            !ram(receiver)||!match(sink,allocSink))continue;
+        catalog(p,1,2,sink,p-10,invoke,[literal(p-2,1),receiver]);
+    }
+    return out;
+}
+module.exports={prepare,allocationSizes};

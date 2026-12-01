@@ -48,6 +48,7 @@ node "$root/tools/tests/sprite-layout.js" "$d/fixtures"
 node "$root/tools/tests/sprite-coordinates.js" "$d/fixtures"
 node "$root/tools/tests/sprite-animations.js" "$d/fixtures"
 node "$root/tools/tests/obj-pivot-layout.js" "$d/fixtures"
+node "$root/tools/tests/obj-allocation-sizes.js" "$d/fixtures"
 node "$root/tools/tests/q8-sine.js" "$d/fixtures"
 bash "$root/java/check-thumb-crt-callbacks.sh" --fixtures "$d/fixtures"
 bash "$root/java/check-crt-word-copy.sh" --fixtures "$d/fixtures"
@@ -296,6 +297,13 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ObjPivotLayoutProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.ObjPivotLayoutProbe "${expected[@]}"
+done
+for id in 0 1 2; do
+  name="obj-alloc-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ObjAllocationSizesProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.ObjAllocationSizesProbe "${expected[@]}"
 done
 for id in 0 1; do
   name="sprite-animations-$id"
