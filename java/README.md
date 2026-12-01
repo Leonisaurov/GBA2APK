@@ -507,3 +507,28 @@ desconecta primero. Tampoco se inicia un enlace si el juego está pausado.
 Salir de la actividad sigue deteniendo el juego y cerrando el enlace.
 `bash java/check-app-pause.sh` verifica la política y carreras entre hilos;
 no verifica gestos ni el ciclo de vida de un teléfono real.
+
+### Base de almacenamiento para estados instantáneos (JVM)
+
+`java/state/` contiene **solo el almacenamiento** de tres slots de estados
+opacos. Vive fuera de las fuentes que se empaquetan en la APK y no está
+conectado a una interfaz ni a la captura de `Game`. El directorio privado de
+pruebas usa `instant-states/<SHA-256 del cartucho>/slot-{1,2,3}.*`, separado
+de los archivos de guardado ordinario `.sav`.
+
+Cada generación valida versión de envoltorio, versión del estado, identidad
+de cartucho, número de slot, tamaño y SHA-256 de metadatos más contenido.
+El límite es 8 MiB por estado. Se sincronizan temporales antes de reemplazos
+atómicos dentro del mismo directorio y se conserva la última generación
+válida como respaldo. Una lectura recuperada se identifica sin reescribir
+el slot. Una generación incompatible no se interpreta, no se reemplaza
+a ciegas ni dispara un retroceso silencioso de versión.
+
+`bash java/check-instant-slots.sh` verifica el contrato en un sistema JVM
+con bloqueo de archivos, reemplazo atómico y sincronización de directorios.
+No es una prueba de almacenamiento Android. Para conectarlo después:
+definir un códec de estado estable que no dependa del arnés por reflexión;
+validar y aplicar una captura en el hilo dueño de `Game`, entre cuadros
+y sin conexión activa; probar el backend atómico en el almacenamiento de
+la app (incluido el Android mínimo) antes de mostrar los botones. Restaurar
+un estado no debe sobrescribir el guardado ordinario.

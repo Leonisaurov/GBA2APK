@@ -28,8 +28,9 @@ prototipo anterior.
 - [ ] Admitir códigos de trucos locales en formatos verificados. Mantenerlos
   desactivados por defecto; no ejecutar códigos no reconocidos.
 
-Este árbol cuenta con puntos de control en el arnés JVM. No son slots de la
-app ni prueban que el guardado instantáneo de Android esté disponible.
+Este árbol cuenta con puntos de control en el arnés JVM y un almacén
+aislado de tres slots con integridad y recuperación. No está conectado
+al estado de `Game` ni a la app publicada y no sustituye la partida normal.
 
 ## Enlace local entre dos juegos
 

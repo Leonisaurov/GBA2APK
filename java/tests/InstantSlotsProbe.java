@@ -1,0 +1,134 @@
+package com.gba2apk.game;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.stream.Stream;
+
+public final class InstantSlotsProbe {
+    private static final String A="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    private static final String B="a123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    private interface Action {void run()throws Exception;}
+    private static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
+    private static void fail(Class<? extends Throwable> type,Action action)throws Exception{
+        try{action.run();throw new AssertionError("expected "+type.getSimpleName());}
+        catch(Exception error){if(!type.isInstance(error))throw error;}
+    }
+    private static byte[] bytes(String s){return s.getBytes(StandardCharsets.UTF_8);}
+    private static void value(InstantSlots slot,int n,String payload,boolean recovered)throws Exception{
+        InstantSlots.Loaded loaded=slot.load(n);
+        check(loaded!=null&&loaded.recovered==recovered&&Arrays.equals(loaded.payload(),bytes(payload)),"slot "+n+" value");
+    }
+    private static Path item(Path p,String sha,int slot,String suffix){
+        return p.resolve("instant-states").resolve(sha).resolve("slot-"+slot+"."+suffix);
+    }
+    private static void basic(Path p)throws Exception{
+        Files.write(p.resolve(A+".sav"),bytes("cartridge"));
+        InstantSlots store=new InstantSlots(p,A.toUpperCase(Locale.ROOT),7);
+        check(store.load(1)==null&&store.load(2)==null&&store.load(3)==null,"three initially empty slots");
+        fail(IllegalArgumentException.class,()->store.load(0));
+        fail(IllegalArgumentException.class,()->store.save(4,bytes("x")));
+        fail(IllegalArgumentException.class,()->store.save(1,new byte[0]));
+        fail(IllegalArgumentException.class,()->store.save(1,new byte[InstantSlots.MAX_PAYLOAD+1]));
+        fail(IllegalArgumentException.class,()->new InstantSlots(p,"../out",7));
+        fail(IllegalArgumentException.class,()->new InstantSlots(p,A,0));
+        for(int i=1;i<=3;i++)store.save(i,bytes("slot"+i));
+        for(int i=1;i<=3;i++)value(store,i,"slot"+i,false);
+        byte[] returned=store.load(1).payload();returned[0]=0;
+        value(store,1,"slot1",false);
+        check(Arrays.equals(Files.readAllBytes(p.resolve(A+".sav")),bytes("cartridge")),"cartridge save untouched");
+    }
+    private static void recovery(Path p)throws Exception{
+        InstantSlots store=new InstantSlots(p,A,7);
+        Path main=item(p,A,1,"state"),backup=item(p,A,1,"previous");
+        store.save(1,bytes("first"));store.save(1,bytes("second"));
+        Path stranded=main.resolveSibling(".slot-1-interrupted.tmp");
+        Files.write(stranded,bytes("incomplete temp"));
+        value(store,1,"second",false);
+        byte[] damaged=Files.readAllBytes(main);damaged[damaged.length-1]^=0x40;
+        Files.write(main,damaged);value(store,1,"first",true);
+        check(Arrays.equals(Files.readAllBytes(main),damaged),"load does not rewrite primary");
+        Files.delete(main);value(store,1,"first",true);
+        store.save(1,bytes("repaired"));value(store,1,"repaired",false);
+        Files.write(main,bytes("truncated"));value(store,1,"first",true);
+        Files.write(backup,bytes("both truncated"));
+        fail(InstantSlots.CorruptSlotException.class,()->store.load(1));
+        store.save(1,bytes("third"));value(store,1,"third",false);
+        check(Files.exists(stranded),"staging files are not treated as generations");
+        store.save(1,bytes("fourth"));
+        try(OutputStream out=Files.newOutputStream(main,StandardOpenOption.APPEND)){out.write(4);}
+        value(store,1,"third",true);
+    }
+    private static void identity(Path p)throws Exception{
+        InstantSlots store=new InstantSlots(p,A,7),old=new InstantSlots(p,A,6),other=new InstantSlots(p,B,7);
+        store.save(1,bytes("new schema"));
+        Path main=item(p,A,1,"state");byte[] unmodified=Files.readAllBytes(main);
+        fail(InstantSlots.IncompatibleSlotException.class,()->old.load(1));
+        fail(InstantSlots.IncompatibleSlotException.class,()->old.save(1,bytes("clobber")));
+        check(Arrays.equals(unmodified,Files.readAllBytes(main)),"new schema protected on write");
+        check(other.load(1)==null,"namespace isolation");
+        Files.copy(main,item(p,B,1,"state"));
+        fail(InstantSlots.IncompatibleSlotException.class,()->other.load(1));
+        Files.copy(main,item(p,A,2,"state"));
+        fail(InstantSlots.IncompatibleSlotException.class,()->store.load(2));
+        store.save(1,bytes("latest"));
+        Files.delete(main);
+        fail(InstantSlots.IncompatibleSlotException.class,()->old.save(1,bytes("clobber backup")));
+        value(store,1,"new schema",true);
+    }
+    private static void specialPath(Path p)throws Exception{
+        InstantSlots store=new InstantSlots(p,A,7);check(store.load(2)==null,"init namespace");
+        Path target=p.resolve("unrelated.sav");Files.write(target,bytes("untouched"));
+        Files.createSymbolicLink(item(p,A,2,"state"),target);
+        fail(IOException.class,()->store.load(2));
+        fail(IOException.class,()->store.save(2,bytes("new")));
+        check(Arrays.equals(Files.readAllBytes(target),bytes("untouched")),"no symlink traversal");
+        byte[] boundary=new byte[InstantSlots.MAX_PAYLOAD];
+        boundary[0]=73;boundary[boundary.length-1]=29;
+        store.save(1,boundary);
+        check(Arrays.equals(store.load(1).payload(),boundary),"maximum valid payload");
+    }
+    private static void failedPublish(Path p)throws Exception{
+        InstantSlots store=new InstantSlots(p,A,7);store.save(3,bytes("old"));
+        Files.createDirectory(item(p,A,3,"previous"));
+        try{store.save(3,bytes("must not replace"));throw new AssertionError("simulated backup rename failure");}
+        catch(IOException expected){}
+        value(store,3,"old",false);
+        Path namespace=item(p,A,3,"state").getParent();
+        try(DirectoryStream<Path> staging=Files.newDirectoryStream(namespace,".slot-3-*.tmp")){
+            check(!staging.iterator().hasNext(),"failed transaction cleans staging");
+        }
+    }
+    private static void concurrent(Path p)throws Exception{
+        ExecutorService actors=Executors.newFixedThreadPool(2);
+        InstantSlots left=new InstantSlots(p,A,7),right=new InstantSlots(p,A,7);
+        left.save(1,bytes("before"));
+        try{
+            Future<?> a=actors.submit(()->{for(int i=0;i<8;i++){left.save(1,bytes("left"));}return null;});
+            Future<?> b=actors.submit(()->{for(int i=0;i<8;i++){
+                String word=new String(right.load(1).payload(),StandardCharsets.UTF_8);
+                check(word.equals("before")||word.equals("left")||word.equals("right"),"no partial generation");
+                right.save(1,bytes("right"));
+            }return null;});
+            a.get(10,TimeUnit.SECONDS);b.get(10,TimeUnit.SECONDS);
+        }finally{actors.shutdownNow();}
+    }
+    public static void main(String[] args)throws Exception{
+        Path p=Files.createTempDirectory("gba-instant-slots-");
+        try{
+            basic(Files.createDirectory(p.resolve("basic")));
+            recovery(Files.createDirectory(p.resolve("recovery")));
+            identity(Files.createDirectory(p.resolve("identity")));
+            failedPublish(Files.createDirectory(p.resolve("failed")));
+            specialPath(Files.createDirectory(p.resolve("paths")));
+            concurrent(Files.createDirectory(p.resolve("concurrent")));
+        }finally{
+            try(Stream<Path> paths=Files.walk(p)){
+                for(Path x:(Iterable<Path>)paths.sorted(Comparator.reverseOrder())::iterator)Files.delete(x);
+            }
+        }
+        System.out.println("PASS three opaque slots, SHA/version/hash, recovery, failed atomic publish and competing writers");
+    }
+}
