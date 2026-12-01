@@ -40,7 +40,8 @@ const noCartridge = process.argv.includes("--no-cartridge");
 function erasedCodeTail(){
   if(!noCartridge)return rom.length;
   let end=rom.length;
-  while(end>0xc0&&rom[end-1]===0xff)end--;
+  if(typeof rom.gbaErasedTailStart==="function")end=rom.gbaErasedTailStart();
+  else while(end>0xc0&&rom.readUInt8(end-1)===0xff)end--;
   return rom.length-end<0x1000?rom.length:Math.min(rom.length,((end+1)&~1)+4);
 }
 const erasedTail=erasedCodeTail(),paddingStarts=new Set();

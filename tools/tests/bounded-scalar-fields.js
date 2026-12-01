@@ -38,7 +38,9 @@ for(const [i,thumb,code,data] of [[0,false,0x220,0x420],[1,true,0x282,0x514]]){
     a.equal(run(ops,truncated).length,0);
     // The same bytes at a separate entry do not inherit prior registers.
     a.equal(proof(b)()[thumb?"thumb":"arm"](code+4*stride,thumb?0x8856:0xe1d260b2),null);
-    fs.writeFileSync(dir+"/"+i+".gba",b);
-    fs.writeFileSync(dir+"/"+i+".expected",[value,hw,word,alternate].join(" ")+"\n");
+    const compiled=Buffer.concat([b,Buffer.alloc(0x10000,255)]);
+    compiled.writeUInt32LE(ROM+0x4221,0x2f0);
+    fs.writeFileSync(dir+"/bounded-scalar-"+i+".gba",compiled);
+    fs.writeFileSync(dir+"/bounded-scalar-"+i+".expected",[value,hw,word,alternate].join(" ")+"\n");
 }
 console.log("PASS finite scalar field propagation and fail-closed mutations in ARM and Thumb");

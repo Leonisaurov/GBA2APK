@@ -26,6 +26,11 @@ for(const name of names){
     const bridge={
         detached:()=>true,snekAssets:()=>false,size:()=>rom.length,
         word:i=>rom.readUInt32LE(i),half:i=>rom.readUInt16LE(i),octet:i=>rom.readUInt8(i),
+        erasedTailStart:()=>{
+            let end=rom.length;
+            while(end>0xc0&&rom.readUInt8(end-1)===255)end--;
+            return end;
+        },
         pointerWords:words,indexOfAscii:s=>rom.indexOf(s,0,"ascii"),
         matchWords:(value,start,end)=>match(0xffffffff,value,start,end,4),
         matchMaskedWords:(mask,value,start,end)=>match(mask,value,start,end,4),

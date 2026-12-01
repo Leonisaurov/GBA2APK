@@ -36,8 +36,8 @@ module.exports=function boundedScalarFields(rom){
             if(!owner?.pointer||d===undefined||Math.abs(d)>255)return null;
             const at=u32(owner.value+d)-ROM;
             if(!fit(at,width)||(at&(width-1))||at<off+4&&at+width>off)return null;
-            const v=width===1?(signed?rom.readInt8(at):rom.readUInt8(at)):
-                width===2?(signed?rom.readInt16LE(at):rom.readUInt16LE(at)):rom.readUInt32LE(at);
+            const raw=width===1?rom.readUInt8(at):width===2?rom.readUInt16LE(at):rom.readUInt32LE(at);
+            const shift=32-8*width,v=signed?(raw<<shift)>>shift:raw;
             if(width===4&&v>0xffff)return null; // no code/asset pointers or byte blobs
             const guard=`R[${rn}]==${hex(owner.value)}`+(idx===null?"":`&&R[${idx}]==${hex(d)}`);
             return {guard,assignment:`R[${rd}]=${hex(v)};`,address:ROM+at,width};

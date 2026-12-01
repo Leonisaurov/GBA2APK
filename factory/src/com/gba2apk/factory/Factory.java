@@ -80,6 +80,11 @@ public final class Factory {
         public boolean detached(){return detached;}
         public boolean snekAssets(){return detached&&diagnosticProfile&&digest.equals(SNEK_V11);}
         public int octet(int i){return rom[i]&255;}
+        public int erasedTailStart(){
+            int i=rom.length;
+            while(i>0xc0&&rom[i-1]==(byte)255)i--;
+            return i;
+        }
         public int indexOfAscii(String s){
             byte[] token=s.getBytes(StandardCharsets.US_ASCII);
             if(token.length==0||token.length>32)throw new IllegalArgumentException("Marcador no válido");

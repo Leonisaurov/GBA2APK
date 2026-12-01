@@ -135,6 +135,7 @@
       "domain": "Detached execution, automatic profiles, generated Java parity and rejection of unclassified reads",
       "gates": [
         "checkpoint",
+        "compiler-module-closure",
         "relocated-holdouts",
         "record-cursors",
         "recovered-detached",
@@ -146,6 +147,10 @@
     }
   ],
   "gates": {
+    "compiler-module-closure": {
+      "bash": "factory/check-module-closure.sh",
+      "quick": true
+    },
     "instruction-inventory": {
       "node": "tools/tests/arm7tdmi-coverage.js",
       "quick": true

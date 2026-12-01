@@ -58,11 +58,19 @@ node "$root/tools/tests/crt-irq-root.js" "$d/fixtures"
 node "$root/tools/tests/late-ram-copy.js" "$d/fixtures"
 node "$root/tools/tests/ram-copy-diamond.js" "$d/fixtures"
 node "$root/tools/tests/irq-dynamic-bank.js" "$d/fixtures"
+node "$root/tools/tests/bounded-scalar-fields.js" "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
   "$root/factory/tests/CompilerFilesTest.java"
 "${j}java" -cp "$d/classes" com.gba2apk.factory.CompilerFilesTest "$d/staged" "$d/emitted/shim" "$d/accepted"
 
+for id in 0 1; do
+  name="bounded-scalar-$id"
+  read -r -a expected < "$d/fixtures/$name.expected"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/BoundedScalarFieldsProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.BoundedScalarFieldsProbe "${expected[@]}"
+done
 for id in 0 1; do
   name="callbacks-$id"
   read -r -a expected < "$d/fixtures/$name.expect"
