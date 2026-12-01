@@ -363,6 +363,32 @@ function prepare(rom,fontPlans=[]){
         for(const [a,x] of values)exports.set(a,{expr:x,kind:"page-geometry"});
         for(const a of [p+2,p+22])sites.set(ROM+a,"R[0]=NativeMenuText.read(g,R[0]);");
     }
+    // Mode crosswalks can use the same pair index as font dimensions,
+    // but end at a separately consumed dense scalar map. Prove both.
+    for(const p of find(rom,0xffff,0x7808,HEADER+38,rom.length-26)){
+        const f=p-14,next=f+24,caller=f-24;
+        if(!shape(f,[0x0600,0x0609,0x0e09])||(h(f+6)&0xff00)!==0x4a00||
+            !shape(f+8,[0x0dc0,0x1809,0x1889,0x7808,0x4770])||
+            !shape(caller,[0xb500,0x0600,0x0e00,0x0609,0x0e09])||bl(caller+10)!==f||
+            !shape(caller+14,[0x0600,0x0e00,0xbc02,0x4708])||
+            !shape(next,[0x0600,0x0e00])||(h(next+4)&0xff00)!==0x4900||
+            !shape(next+6,[0x1840,0x7800,0x4770]))continue;
+        const a=lit(f+6),b=lit(next+4),n=(b-a)/2;
+        if(!Number.isInteger(n)||n<2||n>16||(b&3)||!good(a-ROM,2*n))continue;
+        const bias=rom.readUInt8(a-ROM+1);
+        let len=0;
+        for(let j=4;j<=32&&good(b-ROM+j,4);j+=4){
+            const dst=w(b-ROM+j),d=dst-ROM-1;
+            if((dst&1)&&good(d,4)&&((h(d)&0xff00)===0xb500||h(d)===0x4770)){len=j;break;}
+        }
+        if(!len||bias<n||bias+n>len||Array.from({length:n},(_,i)=>
+            rom.readUInt8(a-ROM+2*i)!==i||rom.readUInt8(a-ROM+2*i+1)!==i+bias).some(Boolean))continue;
+        const raw=Array.from({length:2*n+len},(_,i)=>rom.readUInt8(a-ROM+i));
+        if(raw.some((v,i)=>v>=len||exports.has(a+i)&&exports.get(a+i).expr!==v))continue;
+        raw.forEach((v,i)=>exports.set(a+i,{expr:v,kind:"mode-crosswalk"}));
+        sites.set(ROM+p,"R[0]=NativeMenuText.read(g,R[1]);");
+        sites.set(ROM+next+8,"R[0]=NativeMenuText.read(g,R[0]);");
+    }
     function scan(start,end){
         for(let p=start;p<end;p+=2){
             if(!good(p,2))break;

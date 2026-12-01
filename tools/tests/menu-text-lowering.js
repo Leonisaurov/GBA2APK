@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xe400),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xe800),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -368,6 +368,23 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt16LE(0x7840,dispatch+14),x=>x.writeUInt32LE(ROM+out+16,funcs+8),
         x=>x.writeUInt32LE(ROM+out+1,funcs+12)]){
         const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).targets.has(ROM+dispatch+20),false);
+    }
+    const cross=0xe438+id*0x50,reader=cross+24,dense=0xe640+id*0x20,twocol=dense-2*(4+id);
+    seq(cross,[0xb500,0x0600,0x0e00,0x0609,0x0e09]);bl(cross+10,reader);
+    seq(cross+14,[0x0600,0x0e00,0xbc02,0x4708]);
+    seq(reader,[0x0600,0x0609,0x0e09,0,0x0dc0,0x1809,0x1889,0x7808,0x4770]);
+    const crossRefs=(reader+22)&~3;lit(reader+6,2,crossRefs);w(crossRefs,ROM+twocol);
+    seq(reader+24,[0x0600,0x0e00,0,0x1840,0x7800,0x4770]);
+    lit(reader+28,1,crossRefs+20);w(crossRefs+20,ROM+dense);
+    for(let i=0;i<4+id;i++)b.set([i,7+i],twocol+2*i);
+    for(let i=0;i<16;i++)b[dense+i]=(i+id)%7;
+    w(dense+16,ROM+init+1);
+    const crosswalk=rom=>api.prepare(rom).sites.get(ROM+reader+14);
+    assert.match(crosswalk(b),/NativeMenuText.read/);
+    assert.equal(api.prepare(b).exports.get(ROM+twocol+1)?.expr,7);
+    for(const change of [x=>x.writeUInt16LE(0x0d80,reader+8),x=>x[twocol+3]=2,
+        x=>x.writeUInt32LE(ROM+init,dense+16),x=>x[dense+15]=19]){
+        const bad=Buffer.from(b);change(bad);assert.equal(crosswalk(bad),undefined);
     }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
