@@ -473,6 +473,40 @@ function exportedRamEntries(rom,source,dest,bytes){
     }
     return [...roots].sort((a,b)=>a-b);
 }
+function greenSwapDmaPrefix(rom,bank,code){
+    // A boolean DMA data prefix can share a startup copy with an IRQ
+    // routine. Prove the device destination and exact transfer width/count,
+    // and classify only the two on/off halfword values (not an opaque copy).
+    const w=p=>rom.readUInt32LE(p),h=p=>rom.readUInt16LE(p),fit=(p,n)=>fits(p,n,rom.length);
+    const prefix=code.unclassifiedBytes,start=bank.source-ROM;
+    if(prefix<4||prefix>2048||(prefix&3)||code.instructions.some(x=>x.offset<prefix)||
+        code.literals.some(x=>x<prefix))return null;
+    const literal=(p,reg)=>{
+        const op=w(p);
+        if(((op&0xff7ff000)>>>0)!==((0xe51f0000|(reg<<12))>>>0))return null;
+        const at=p+8+((op&0x800000)?1:-1)*(op&4095);
+        return (at&3)===0&&fit(at,4)&&!overlaps(start,bank.bytes,at,4)?w(at):null;
+    };
+    const from=code.externalTargets.filter(target=>{
+        if(target&1)return false;
+        const p=target-ROM;
+        return fit(p,32)&&!overlaps(start,bank.bytes,p,32)&&
+            w(p)===0xe3a03301&&w(p+4)===0xe3a01381&&
+            literal(p+8,0)===bank.dest&&w(p+16)===0xe58300b0&&w(p+20)===0xe58310b4&&
+            w(p+24)===0xe58320b8&&w(p+28)===0xe12fff1e&&literal(p+12,2)!==null;
+    });
+    if(from.length!==1)return null;
+    const control=literal(from[0]-ROM+12,2),count=control&65535,length=count*2;
+    if(control>>>16!==0xa040||count<1||((length+3)&~3)!==prefix)return null;
+    const values=[];
+    for(let off=0;off<prefix;off+=2){
+        const word=h(start+off);
+        if(word!==0&&word!==65535)return null;
+        if((off&3)===0)values.push(word===0?0:65535);
+        else if(word!==0)values[values.length-1]=(values[values.length-1]|0xffff0000)>>>0;
+    }
+    return values;
+}
 function proveExecutableBank(rom,bank){
     if(bank.wordLoop&&bank.irqExport){
         const irqRegistrations=require("./irq-table-lowering").collectRegistrations(rom);
@@ -492,9 +526,17 @@ function proveExecutableBank(rom,bank){
         if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
         else spans.push(ins.offset,ins.offset+ins.width);
     }
-    if(bank.wordLoop&&(code.unclassifiedBytes!==0||literals[literals.length-1]!==bank.bytes-4||
-        spans.some(x=>x&3)))return null; // The final r0 must remain the actual last loaded word.
-    return {...bank,spans,literals,values,instructions:code.instructions,externalTargets:code.externalTargets,guardedCalls:code.guardedCalls};
+    if(bank.wordLoop&&(literals[literals.length-1]!==bank.bytes-4||spans.some(x=>x&3)))return null;
+    // The final r0 must remain the actual last loaded word. Typed prefix
+    // words are inserted in address order before the proven literal pool.
+    let typedDmaWords=0;
+    if(bank.wordLoop&&code.unclassifiedBytes!==0){
+        const prefix=greenSwapDmaPrefix(rom,bank,code);
+        if(prefix===null)return null;
+        typedDmaWords=prefix.length;
+        values.unshift(...prefix);literals.unshift(...prefix.map((_,i)=>4*i));
+    }
+    return {...bank,spans,literals,values,typedDmaWords,instructions:code.instructions,externalTargets:code.externalTargets,guardedCalls:code.guardedCalls};
 }
 function executableBankKey(bank){return `${bank.source}:${bank.dest}:${bank.bytes}`;}
 function proveArmStartupBanks(rom,initializers){
