@@ -257,7 +257,7 @@ function initializeRanges(rom){
 // is not dispatched until its reachable code and literal roles are proved.
 // Local constant expressions preceding a Thumb copy. Unknown input or
 // control flow ends the slice; runtime still checks all proven arguments.
-function thumbCopyConstants(rom,site){
+function thumbCopyConstants(rom,site,wanted){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length);
     const values=Array(8).fill(null),pools=[];
     let start=Math.max(0xc0,site-24);
@@ -284,8 +284,8 @@ function thumbCopyConstants(rom,site){
         }else if((op&0xffc0)===0x4300)binary(dst,values[dst],values[src],(a,b)=>a|b);
         else if(op!==0x46c0){values.fill(null);pools.length=0;start=p+2;}
     }
-    if(values.slice(0,3).some(v=>v===null)||pools.some(p=>overlaps(p,4,start,site+2-start)))return null;
-    return {args:values.slice(0,3),start,pools};
+    if(wanted.some(r=>values[r]===null)||pools.some(p=>overlaps(p,4,start,site+2-start)))return null;
+    return {args:wanted.map(r=>values[r]),start,pools};
 }
 
 function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
@@ -339,7 +339,7 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
     };
     for(const service of [0xdf0b,0xdf0c])for(const p of candidateOffsets(rom,0xffff,service,0xc6,rom.length-1)){
         const fast=service===0xdf0c,literalArgs=[loadThumb(p-6,0),loadThumb(p-4,1),loadThumb(p-2,2)];
-        const direct=literalArgs.every(v=>v!==null),proof=direct?null:thumbCopyConstants(rom,p);
+        const direct=literalArgs.every(v=>v!==null),proof=direct?null:thumbCopyConstants(rom,p,[0,1,2]);
         if(!direct&&!proof)continue;
         const [source,dest,control]=direct?literalArgs:proof.args;
         if((source|dest)&3||
@@ -368,15 +368,20 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
             const r=(h(q)>>>8)&7,v=loadThumb(q,r);
             if(v!==null)args.set(r,v);
         }
-        if(args.size!==4||args.get(base)!==0x040000d4)continue;
-        const source=args.get(srcReg),dest=args.get(dstReg),control=args.get(value),mode=control>>>16;
+        const regs=[base,srcReg,dstReg,value],direct=regs.every(r=>args.has(r)),
+            proof=direct?null:thumbCopyConstants(rom,p-4,regs);
+        if(!direct&&!proof)continue;
+        const [port,source,dest,control]=direct?regs.map(r=>args.get(r)):proof.args,mode=control>>>16;
+        if(port!==0x040000d4)continue;
         if(mode!==0x8000&&mode!==0x8400||(source|dest)&3)continue;
         const bytes=(control&65535)*(mode===0x8400?4:2),limit=dest>=0x02000000&&dest<0x02040000?
             0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
         if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
-            overlaps(source-ROM,bytes,p-12,14))continue;
+            overlaps(source-ROM,bytes,proof?.start??p-12,p+2-(proof?.start??p-12))||
+            proof?.pools.some(at=>overlaps(source-ROM,bytes,at,4)))continue;
         const roots=exportedRamEntries(rom,source,dest,bytes);
-        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,dma:{base,value},mechanism:"DMA3"});
+        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,dma:{base,value},
+            mechanism:"DMA3",argumentsFrom:direct?"literal":"constant-slice"});
         if(result.length>64)return [];
     }
     // Word-copy CRT helpers used by toolchains that do not invoke BIOS.
