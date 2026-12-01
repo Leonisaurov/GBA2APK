@@ -1,0 +1,103 @@
+"use strict";
+
+const ROM=0x08000000;
+const valid=(rom,p,n)=>p>=0xc0&&p+n<=rom.length;
+const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
+
+function literal(rom,at,reg){
+    if(!valid(rom,at,2))return null;
+    const op=rom.readUInt16LE(at);
+    if((op&0xff00)!==(0x4800|(reg<<8)))return null;
+    const pool=((at+4)&~3)+4*(op&255);
+    return valid(rom,pool,4)?{value:rom.readUInt32LE(pool),pool}:null;
+}
+
+// Direct producers and derived values expose the same pool evidence.
+function directEvidence(rom,start,end,regs){
+    if(end-start!==regs.length*2)return null;
+    const facts=new Map();
+    for(let at=start;at<end;at+=2){
+        if(!valid(rom,at,2))return null;
+        const r=(rom.readUInt16LE(at)>>>8)&7,fact=literal(rom,at,r);
+        if(!fact||facts.has(r)||overlaps(fact.pool,4,start,end+2-start))return null;
+        facts.set(r,fact);
+    }
+    if(regs.some(r=>!facts.has(r)))return null;
+    return {start,args:regs.map(r=>facts.get(r).value),pools:[...facts.values()].map(x=>x.pool)};
+}
+
+// Local constant expressions preceding a Thumb copy. Unknown input or
+// control flow ends the slice; runtime still checks all proven arguments.
+function constants(rom,site,wanted,path=null){
+    const h=p=>rom.readUInt16LE(p);
+    const values=Array(8).fill(null),pools=[];
+    let start=path?path[0][0]:Math.max(0xc0,site-24);
+    const unary=(r,v,f)=>values[r]=v===null?null:f(v)>>>0;
+    const binary=(r,a,b,f)=>values[r]=a===null||b===null?null:f(a,b)>>>0;
+    for(const [begin,end,strict] of path||[[start,site,false]])for(let p=begin;p<end;p+=2){
+        if(!valid(rom,p,2))return null;
+        const op=h(p),dst=op&7,src=(op>>>3)&7,reg=(op>>>8)&7,k=op&255;
+        if((op&0xf800)===0x4800){
+            const fact=literal(rom,p,reg);
+            values[reg]=fact?fact.value:null;
+            if(fact)pools.push(fact.pool);
+        }else if((op&0xf800)===0xa000){
+            values[reg]=ROM+((p+4)&~3)+4*k;
+        }else if((op&0xf800)===0x2000)values[reg]=k;
+        else if((op&0xf800)===0x3000)unary(reg,values[reg],a=>a+k);
+        else if((op&0xf800)===0x3800)unary(reg,values[reg],a=>a-k);
+        else if((op&0xf800)===0x1800){
+            const n=(op>>>6)&7,b=op&0x0400?n:values[n];
+            binary(dst,values[src],b,(a,b)=>op&0x0200?a-b:a+b);
+        }else if((op&0xe000)===0&&(op&0x1800)!==0x1800){
+            const bits=(op>>>6)&31,mode=(op>>>11)&3;
+            unary(dst,values[src],v=>mode===0?v<<bits:mode===1?(bits?v>>>bits:0):
+                (bits?v>>bits:v>>31));
+        }else if((op&0xffc0)===0x4300)binary(dst,values[dst],values[src],(a,b)=>a|b);
+        else if(op!==0x46c0){
+            if(strict)return null;
+            values.fill(null);pools.length=0;start=p+2;
+        }
+    }
+    if(wanted.some(r=>values[r]===null)||pools.some(p=>overlaps(p,4,start,site+2-start)))return null;
+    return {args:wanted.map(r=>values[r]),start,pools};
+}
+
+// Bounded forward diamond (conditional split and one unconditional merge).
+// Evaluate each path separately. Never merge registers from different arms.
+function diamond(rom,site,wanted){
+    const h=p=>rom.readUInt16LE(p),signed=(n,b)=>(n<<(32-b))>>(32-b),start=Math.max(0xc0,site-32);
+    for(let p=site-8;p>=start;p-=2){
+        const ins=h(p);
+        if((ins&0xf000)!==0xd000||((ins>>>8)&15)>=14)continue;
+        const other=p+4+2*signed(ins&255,8);
+        if(other<p+6||other>=site)continue;
+        const jump=other-2,b=h(jump);
+        if((b&0xf800)!==0xe000)continue;
+        const merge=jump+4+2*signed(b&2047,11);
+        if(merge<other+2||merge>site)continue;
+        const common=[[start,p,false]],tail=[[merge,site,true]];
+        const left=constants(rom,site,wanted,[...common,[p+2,jump,true],...tail]);
+        const right=constants(rom,site,wanted,[...common,[other,merge,true],...tail]);
+        // A matching diamond without two complete arguments is deliberately
+        // distinct from no diamond: don't fall back to its last arm.
+        return left&&right?[left,right]:[];
+    }
+    return null;
+}
+
+// `null` means no diamond; an empty result means a diamond was found
+// but not proved. Never substitute a straight-line proof for an open path.
+function copyArguments(rom,site,regs){
+    if(!Number.isInteger(site)||(site&1)||!valid(rom,site,2)||!regs.length||
+       new Set(regs).size!==regs.length||regs.some(r=>!Number.isInteger(r)||r<0||r>=8))
+        return {source:"invalid",choices:[]};
+    const alternatives=diamond(rom,site,regs);
+    if(alternatives!==null)return {source:"branch-alternatives",choices:alternatives};
+    const direct=directEvidence(rom,site-2*regs.length,site,regs);
+    if(direct)return {source:"literal",choices:[direct]};
+    const local=constants(rom,site,regs);
+    return {source:"constant-slice",choices:local?[local]:[]};
+}
+
+module.exports={copyArguments,literal};

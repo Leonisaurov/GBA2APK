@@ -27,6 +27,16 @@ for(let i=0;i<8;i++){
     const plan=api.proveArmStartupBanks(b);
     assert.equal(plan.length,1);assert.equal(plan[0].thumb,true);assert.equal(plan[0].site,ROM+copy);
     assert.equal(plan[0].argumentsFrom,computed?"constant-slice":"literal");
+    if(!computed){
+        const overlap=Buffer.from(b),bank=pool+24;
+        b.copy(overlap,bank,src,src+64);
+        overlap.writeUInt32LE(ROM+bank,pool+4);
+        const loadAt=t+12,argumentPool=bank+8;
+        overlap.writeUInt16LE(0x4a00|((argumentPool-((loadAt+4)&~3))>>>2),loadAt);
+        overlap.writeUInt32LE(fast?16:32,argumentPool);
+        // A Word serving as a copy argument cannot also be in this executable bank.
+        assert.equal(api.proveArmStartupBanks(overlap).length,0);
+    }
     const wrong=Buffer.from(b);wrong.writeUInt16LE(computed?0x6820:b.readUInt16LE(t+12)^0x0100,t+12);
     assert.equal(api.proveArmStartupBanks(wrong).length,0);
     const badExport=Buffer.from(b);badExport.writeUInt16LE(0x4700,bx);

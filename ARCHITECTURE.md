@@ -41,3 +41,29 @@ casos independientes, criterios de aceptación y un límite explícito.
 
 No se abre la ROM en ejecución, no se permite una copia genérica de
 cartucho como atajo y no se cuentan los casos pendientes como aprobados.
+
+## Línea base de compilación estática
+
+Se midió la primera revisión de la capa común con perfil vacío y salida
+sin cartucho. Se usaron FireRed, Apotris y Armwrestler como programas de
+contraste, sin trazar partidas. Las ROMs no se distribuyen.
+
+| Programa | Tope solicitado alcanzado | Saltos indirectos sin resolver desde la entrada (sin retornos) | Sitios con lecturas verificadas | Sitios con más de una regla |
+| --- | --- | ---: | ---: | ---: |
+| FireRed | Sí (84 000) | 490 | 39 | 0 |
+| Apotris | Sí (9 000) | 265 | 69 | 2 |
+| Armwrestler | No (9 000) | 8 | 0 | 0 |
+
+Estos conteos son candidatos de análisis, no porcentajes de compatibilidad.
+El tope de dos programas deja código sin examinar. Cero sitios protegidos
+significa que esa capa no intervino, no que todas las lecturas sean
+desconocidas. En los tres hay saltos Thumb por registro sin resolver; esa
+familia, junto con el rastreo de argumentos y de retornos, es una prioridad
+más defendible que el siguiente punto de bloqueo de un juego.
+
+El descubrimiento local de copias a RAM comparte un mismo análisis Thumb
+para CpuSet, CpuFastSet y DMA3. Conserva el origen literal y cada ruta
+completa por separado; no arma argumentos combinando ramas incompatibles.
+Una carga literal que también caiga dentro del banco candidato se rechaza.
+Esto sigue siendo un análisis local y acotado: no resuelve valores
+arbitrarios producidos por otras funciones ni analiza ROMs completas.

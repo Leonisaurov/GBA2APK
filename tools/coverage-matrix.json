@@ -92,6 +92,7 @@
         "word-loop-executable-ram",
         "ram-mixer-tables",
         "ram-mixer-pcm",
+        "thumb-provenance",
         "late-ram-copy",
         "dma-ram-copy",
         "dma-arm-stm",
@@ -540,6 +541,9 @@
     },
     "dma-arm-stm": {
       "bash": "java/check-dma-arm-stm.sh"
+    },
+    "thumb-provenance": {
+      "node": "tools/tests/thumb-provenance.js"
     },
     "late-ram-copy": {
       "bash": "java/check-late-ram-copy.sh",
