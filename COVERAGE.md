@@ -68,6 +68,11 @@ Las lecturas que no correspondan al campo y fila demostrados no se traducen.
 Las ventanas creadas bajo demanda admiten una plantilla aislada cuando
 la inicialización, el ID guardado en RAM y el renderizador coinciden.
 No se exponen las plantillas contiguas.
+Los bordes 4 bpp exportan solo los mosaicos seleccionados por la primera
+fila, una fila interior y la última fila del bucle comprobado. El relleno
+usa CpuSet de ocho palabras y solo se admite si la llamada, los índices
+y el destino calculado corresponden al búfer vigente. Se prueban dos
+diseños y se conservan las lecturas estrictas para las demás llamadas.
 
 Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.

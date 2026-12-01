@@ -111,6 +111,7 @@
         "mono-glyphs",
         "packed-glyphs",
         "menu-option-rows",
+        "window-border-tiles",
         "resource-contract"
       ],
       "open": [
@@ -316,6 +317,9 @@
     },
     "bios-graphics": {
       "bash": "java/check-bios-visual.sh"
+    },
+    "window-border-tiles": {
+      "bash": "java/check-window-border-tiles.sh"
     },
     "menu-option-rows": {
       "bash": "java/check-menu-option-rows.sh"

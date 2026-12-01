@@ -246,6 +246,8 @@ if(compressedSprites)compressedSprites.raw=compressedSpritesModule.prepareRaw(ro
 const heapLzModule=noCartridge&&biosVisualModule?require("./heap-lz77-assets"):null;
 const heapLz=heapLzModule?heapLzModule.prepare(rom,worldLayout?.tileSources):null;
 const windowModule=noCartridge?require("./window-layout"):null;
+const windowBorderModule=noCartridge?require("./window-border-tiles"):null;
+const windowBorder=windowBorderModule?.prepare(rom);
 const windowLayout=windowModule?windowModule.prepare(rom):null;
 const windowDecor=windowModule?windowModule.prepareDecorations(rom):null;
 const windowTemplates=windowModule?windowModule.prepareTemplates(rom):null;
@@ -787,6 +789,10 @@ function buildBlockTop(addr, thumb, queue) {
       if(noCartridge&&half===0xdf0b)c=lowerPaletteTransfer(off,true,n)||c;
       if(half===0xdf0b&&cpuSetSites.has(a)){
         const guard=cpuSetSites.get(a).map(i=>`NativeCpuSetBank.copy${i}(g)`).join("||");
+        c=`if(!(${guard})){ ${c} }`;
+      }
+      if(half===0xdf0b&&windowBorder?.sites.has(a)){
+        const guard=windowBorder.sites.get(a).map(i=>`NativeWindowBorderTiles.copy${i}(g)`).join("||");
         c=`if(!(${guard})){ ${c} }`;
       }
       if(paletteBuffer&&paletteBuffer.sites.has(a))c=`if(!${paletteBuffer.sites.get(a)}){ ${c} }`;
@@ -1767,6 +1773,7 @@ if (javaDir) {
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
   if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors,menuText.pages,menuText.cursorAtlases,menuText.fontMetrics,menuText.keyboards);
   if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length||windowTemplates.plans.length||windowFonts.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans,windowTemplates.plans,windowFonts.plans);
+  if(windowBorder?.plans.length)windowBorderModule.emit(javaDir,windowBorder.plans);
   if(bgLayer&&(bgLayer.plans.length||bgTilemaps.maps.size))bgLayerModule.emit(javaDir,bgLayer.plans,bgTilemaps.maps);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
@@ -1827,6 +1834,7 @@ if (javaDir) {
     summary.coverage.typedModels={
       scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
       graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,
+        windowBorderTransfers:windowBorder?.plans.length??0,
         objAllocationSizeSites:objAllocationSizes?.size??0,spriteLayoutGroups:spriteLayout?.plans.length??0,indexedSpriteDescriptors:indexedSprites?.rows.size??0,allocatedLz77Assets:heapLz?.assets.size??0,
         compressedSheetAssets:compressedSprites?.assets.size??0,
         rawSheetGroups:compressedSprites?.raw.rawPlans.length??0},
