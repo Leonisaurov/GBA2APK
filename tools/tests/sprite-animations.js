@@ -113,3 +113,46 @@ for(const [id,tpl,fn,newEntry] of [[0,0xa00,0x900,0x220],[1,0xb40,0x990,0x240]])
     fs.writeFileSync(`${dir}/sprite-animations-${id}.expect`,[ROM+table,ROM+one,ROM+two,id+19,tag,ROM+affTable,ROM+aff,id,ROM+dTable,...choices].join(" ")+"\n");
 }
 console.log("PASS two typed sprite animation streams, six consumer forms and 32 mutations");
+for(const [f,c,base,keysAt,seqAt,fields] of [
+    [0x280,0x410,0x748,0xa00,0xc00,[[1,3,0,2],[3,2,1,0],[7,0,4,3]]],
+    [0x334,0x538,0x852&~3,0xad0,0xd00,[[4,0,2,1],[5,1,6,3],[4,0,7,2],[3,0,5,1]]]
+]){
+    const rom=Buffer.alloc(0x1800),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v,p);
+    const ops=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const call=(p,t)=>{const d=t-p-4;ops(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    ops(f,[0xb500,0x1c02,0x4900,0xe007,0,0,0x6808,0x4290,0xd101,0x1c08,0xe004,
+        0x3108,0x6808,0x2800,0xd1f6,0x2000,0xbc02,0x4708]);
+    w(f+8,ROM+base);
+    ops(c-8,[0x1c20,0x302a,0x7002,0x68a0]);call(c,f);
+    ops(c+4,[0x1c21,0x312b,0x2800,0xd00a,0x780a,0x7903,0x429a,0xd101,0x79c0,0xe003,
+        0x7943,0x429a,0xd101,0x7980,0x7008,0xbc10,0xbc01,0x4700]);
+    const alias=c+0x70;
+    ops(alias-8,[0x1c20,0x302a,0x7002,0x68a0]);call(alias,f);
+    ops(alias+4,[0x1c02,0x2a00,0xd00a,0x7951,0x1c20,0x302b,0x7800,0x7913,0x4298,0xd800,0x7911,0x1c20]);
+    const actors=new Map(),rows=[];
+    for(const [i,bytes] of fields.entries()){
+        const key=keysAt+0x40*i,frames=seqAt-0x400+0x50*i;
+        for(let j=0;j<8;j++){
+            const from=frames+8*j;
+            w(key+4*j,ROM+from);w(from,((i+j+2)<<16)|(j+4));w(from+4,65535);
+        }
+        if(i<2)actors.set(ROM+0x1100+36*i,{refs:[ROM+0x1200,ROM+0x1240,ROM+key,ROM+0x1280,ROM+0x12c0]});
+        w(base+8*i,ROM+key);rom.set(bytes,base+8*i+4);rows.push({key:ROM+key,fields:bytes});
+    }
+    const discover=(x,known=actors)=>animations.prepare(x,[],known),p=discover(rom);
+    assert.deepEqual(p.families.get(ROM+base),rows);
+    assert.ok(p.pointers.has(rows[2].key));
+    assert.deepEqual([...p.sites.keys()].sort((a,b)=>a-b),[f+12,f+24,c+14,c+20,c+24,c+30,alias+10,alias+18,alias+24].map(p=>p+ROM).sort((a,b)=>a-b));
+    for(const edit of [x=>x.writeUInt16LE(0x3104,f+22),
+        x=>x.writeUInt32LE(1,base+8*fields.length+4),
+        x=>x.writeUInt32LE(ROM+keysAt,base+16),
+        x=>x.writeUInt32LE(0x1000010,seqAt-0x400+0x50*2)]){
+        const bad=Buffer.from(rom);edit(bad);assert.equal(discover(bad).families.size,0);
+    }
+    const brokenAlias=Buffer.from(rom);brokenAlias.writeUInt16LE(0x7950,alias+10);
+    assert.ok(discover(brokenAlias).families.has(ROM+base));assert.equal(discover(brokenAlias).sites.has(ROM+alias+24),false);
+    assert.equal(discover(rom,new Map([...actors].slice(0,1))).families.size,0);
+    const output=`${dir}/family-${fields.length}`;
+    fs.mkdirSync(output,{recursive:true});animations.emit(output,p);
+}
+console.log("PASS animation-family metadata with independent atlas keys, relocated byte fields and validated additional streams");

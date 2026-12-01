@@ -62,7 +62,8 @@ function prepare(rom,sprites,actors=new Map(),actorCallbacks=new Map()){
     const affineDispatch=[],dispatchSeeds=new Map();
     const direction=directions(rom,actorCallbacks);
     for(const [p,body] of direction.sites)sites.set(p,body);
-    const result={sites,pointers,frames,affinePointers,affineFrames,affineDispatch,dispatchSeeds,directions:direction.rows};
+    const families=new Map();
+    const result={sites,pointers,frames,affinePointers,affineFrames,affineDispatch,dispatchSeeds,directions:direction.rows,families};
     if(!sprites.length&&!actors.size||!valid(HEADER,72))return result;
     const tables=new Set(),affineTables=new Set();
     for(const p of sprites)for(const t of p.rows.values()){
@@ -102,6 +103,56 @@ function prepare(rom,sprites,actors=new Map(),actorCallbacks=new Map()){
             }
         }
         return null;
+    }
+    // Independently selected sprite metadata maps four animation IDs.
+    // Prove both the pointer-equality scan and the consumer's byte fields.
+    // A key not among the known sprite tables is accepted only after all
+    // the animation streams referenced by that record decode successfully.
+    const atlas=new Set(tables),finders=new Map();
+    for(const p of find(rom,0xffff,0x6808,HEADER+12,rom.length-14)){
+        const f=p-12;
+        if(!shape(f,[0xb500,0x1c02,0x4900,0xe007])||
+            !shape(p,[0x6808,0x4290,0xd101,0x1c08,0xe004,0x3108,0x6808,0x2800,0xd1f6,0x2000,0xbc02,0x4708]))continue;
+        const pool=((f+8)&~3),base=w(pool);
+        if((base&3)||!valid(base-ROM,24)||blocked(base-ROM,24))continue;
+        finders.set(f,{p,base});
+        if(finders.size>32){finders.clear();break;}
+    }
+    const requests=new Map();
+    if(finders.size)for(const c of find(rom,0xf800,0xf000,HEADER+4,rom.length-36)){
+        if((h(c+2)&0xf800)!==0xf800)continue;
+        const f=c+4+((h(c)<<21)>>9)+2*(h(c+2)&2047),root=finders.get(f);
+        if(!root||!shape(c-8,[0x1c20,0x302a,0x7002,0x68a0]))continue;
+        let reads;
+        if(shape(c+4,[0x1c21,0x312b,0x2800,0xd00a,0x780a,0x7903,0x429a,0xd101,0x79c0,
+            0xe003,0x7943,0x429a,0xd101,0x7980,0x7008]))
+            reads=[[14,3,0,4],[20,0,0,7],[24,3,0,5],[30,0,0,6]];
+        else if(shape(c+4,[0x1c02,0x2a00,0xd00a,0x7951,0x1c20,0x302b,0x7800,0x7913,0x4298,0xd800,0x7911,0x1c20]))
+            reads=[[10,1,2,5],[18,3,2,4],[24,1,2,4]];
+        else continue;
+        const list=requests.get(f)||[];
+        if(list.length<16)list.push({c,reads});requests.set(f,list);
+    }
+    for(const [f,calls] of requests){
+        if(calls.length===16||families.size>=16)continue;
+        const {p,base}=finders.get(f),at=base-ROM,known=new Set(),keys=new Set(),rows=[];
+        let complete=false;
+        for(let i=0;i<=24&&valid(at+8*i,8)&&!blocked(at+8*i,8);i++){
+            const row=at+8*i,key=w(row),table=key-ROM;
+            if(key===0){complete=i>=2&&known.size>=2&&w(row+4)===0;break;}
+            if(i===24||(key&3)||!valid(table,16)||keys.has(key)||Math.abs(table-at)>0x20000)break;
+            const fields=Array.from({length:4},(_,j)=>rom.readUInt8(row+4+j)),max=Math.max(...fields);
+            if(new Set(fields).size!==4||max>=16||!valid(table,4*(max+1))||
+                !Array.from({length:max+1},(_,j)=>decode(w(table+4*j),key)).every(Boolean))break;
+            keys.add(key);if(atlas.has(key))known.add(key);rows.push({key,fields});
+        }
+        if(!complete||overlaps(at,8*(rows.length+1),f,36)||
+            rows.some(({key})=>overlaps(at,8*(rows.length+1),key-ROM,4)))continue;
+        families.set(base,rows);
+        for(const key of keys)tables.add(key);
+        for(const q of [p,p+12])sites.set(ROM+q,`R[0]=NativeSpriteAnimations.familyKey(g,R[1],${base});`);
+        for(const {c,reads} of calls)for(const [off,reg,ptr,byte] of reads)
+            sites.set(ROM+c+off,`R[${reg}]=NativeSpriteAnimations.familyByte(g,R[${ptr}]+${byte},${base});`);
     }
     for(const t of tables){
         const base=t-ROM;
@@ -266,6 +317,20 @@ function emit(dir,p){
         for(const [base,a] of p.directions)lines.push(`        case ${hex(base)}:if(i>=0&&i<${a.length})return DIR${base}[i];break;`);
         lines.push("        }return g.rb(p);","    }");
         for(const [base,a] of p.directions)lines.push(`    private static final int[] DIR${base}={${a.join(",")}};`);
+    }
+    if(p.families?.size){
+        lines.push("    static int familyKey(Game g,int p,int base){int d=p-base;if(d>=0&&(d&7)==0)switch(base){");
+        for(const [base,rows] of p.families)
+            lines.push(`        case ${base}:if(d<=${8*rows.length})return K${base}[d>>>3];break;`);
+        lines.push("        }return g.rw(p);","    }",
+            "    static int familyByte(Game g,int p,int base){int d=p-base;if(d>=0&&(d&4)!=0)switch(base){");
+        for(const [base,rows] of p.families)
+            lines.push(`        case ${base}:if(d<${8*rows.length})return (F${base}[d>>>3]>>>((d&3)*8))&255;break;`);
+        lines.push("        }return g.rb(p);","    }");
+        for(const [base,rows] of p.families){
+            lines.push(`    private static final int[] K${base}={${[...rows.map(r=>hex(r.key)),0].join(",")}};`,
+                `    private static final int[] F${base}={${rows.map(r=>hex(r.fields.reduce((v,b,i)=>v|(b<<(8*i)),0))).join(",")}};`);
+        }
     }
     make("pointer",p.pointers,false,v=>hex(v));
     make("affinePointer",p.affinePointers??[],false,v=>hex(v));
