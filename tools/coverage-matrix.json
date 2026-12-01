@@ -26,7 +26,8 @@
         "alu-oracle",
         "multiply-oracle",
         "bus-oracle",
-        "block-oracle"
+        "block-oracle",
+        "banked-register-transfers"
       ],
       "open": [
         "coverage of architectural edge conditions is limited to the vectors exercised"
@@ -175,6 +176,10 @@
     },
     "block-oracle": {
       "bash": "java/check-detached-block.sh"
+    },
+    "banked-register-transfers": {
+      "bash": "java/check-banked-transfers.sh",
+      "quick": true
     },
     "static-audit": {
       "bash": "java/check-static-audit.sh"
