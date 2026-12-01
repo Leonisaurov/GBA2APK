@@ -445,6 +445,30 @@ function prepare(rom,world=[]){
         for(const [p,dst,src,signed] of reads)
             sites.set(ROM+p,`R[${dst}]=NativeThumbEnumTables.member(g,${src},0x${base.toString(16)}${signed?",true":""});`);
     }
+    // Some map queries use 32-bit signed coordinate pairs instead of
+    // actor halfwords. Verify both independent reads and their use as
+    // x/y arguments to a spatial bounds-checking function.
+    for(const p of find(rom,0xffff,0x6809,HEADER+16,rom.length-32)){
+        const f=p-16;
+        if(!eq(f,[0xb530])||(h(f+2)&0xff00)!==0x4900||
+            !eq(f+4,[0x680c,0x2100,0x5e63])||(h(f+10)&0xff00)!==0x4a00||
+            !eq(f+12,[0x00c0,0x1881,0x6809,0x3107,0x185b,0x2502,0x5f61,0x3204,0x1880,0x6800,0x3007,0x1809,0x1c18])||
+            !eq(f+42,[0x2101,0x4249,0x4288,0xd006,0x2001,0xe005]))continue;
+        const test=bl(f+38),receiver=source(f+2),base=source(f+10),at=base-ROM;
+        if(!eq(test,[0xb5f0,0x4647,0xb480,0x1c07,0x4688,0x2f00,0xdb18])||(h(test+14)&0xff00)!==0x4900||
+            !eq(test+16,[0x680a,0x4297,0xda14,0x4640,0x2800,0xdb11,0x6848])||
+            receiver===null||(receiver&3)||!(receiver>=0x02000000&&receiver<0x02040000||
+            receiver>=0x03000000&&receiver<0x03008000)||base===null||(base&3)||!ok(at,72)||at<f+54&&at+72>f)continue;
+        const words=Array.from({length:18},(_,i)=>w(at+4*i)|0),pairs=new Set();
+        if(words[0]||words[1]||words.some(v=>v<-1||v>1))continue;
+        for(let j=0;j<18;j+=2)pairs.add(3*words[j]+words[j+1]);
+        if(pairs.size!==9)continue;
+        for(const [point,reg,col] of [[p,1,0],[p+14,0,1]]){
+            const addr=`R[${reg}]`,body=Array.from({length:9},(_,i)=>i).reduceRight((tail,i)=>
+                `${addr}==0x${(base+8*i+4*col).toString(16)}?${words[2*i+col]}:${tail}`,`g.rw(${addr})`);
+            sites.set(ROM+point,`${addr}=${body};`);
+        }
+    }
     // This unsigned-byte classifier addresses the entire 256-entry
     // domain. Represent each semantic flag as a bitset and reject banks
     // that cannot be proved to hold the bounded one-hot categories.

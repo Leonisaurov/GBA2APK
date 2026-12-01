@@ -370,3 +370,25 @@ for(const [first,second,obj,bank,scale] of [[0x2a0,0x2ee,0x41c,0x6a4,4],[0x31a,0
     assert.ok(seen(brokenAlias).memberships.has(ROM+bank));assert.equal(seen(brokenAlias).sites.has(ROM+obj+20),false);
 }
 console.log("PASS all nine signed coordinate pairs, relocated scoped aliases, and invalid selector/record evidence");
+for(const [f,test,bank,s] of [[0x278,0x4a2,0x68c,1],[0x2ce,0x50c,0x758,-1]]){
+    const rom=Buffer.alloc(0x900),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v>>>0,p);
+    const seq=(p,v)=>v.forEach((x,i)=>h(p+2*i,x));
+    const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|((q-((p+4)&~3))/4));w(q,v);};
+    const pool=(f+72)&~3,p=f+16;
+    seq(f,[0xb530,0,0x680c,0x2100,0x5e63,0,0x00c0,0x1881,0x6809,0x3107,0x185b,0x2502,
+        0x5f61,0x3204,0x1880,0x6800,0x3007,0x1809,0x1c18]);
+    lit(f+2,1,pool,0x03004520);lit(f+10,2,pool+4,ROM+bank);
+    const d=test-f-42;seq(f+38,[0xf000|d>>12&2047,0xf800|d>>1&2047,0x2101,0x4249,0x4288,0xd006,0x2001,0xe005]);
+    seq(test,[0xb5f0,0x4647,0xb480,0x1c07,0x4688,0x2f00,0xdb18,0x4901,0x680a,0x4297,0xda14,0x4640,0x2800,0xdb11,0x6848]);
+    const data=[[0,0],[s,0],[-s,0],[s,1],[-s,-1],[0,1],[0,-1],[s,-1],[-s,1]].flat();
+    data.forEach((v,i)=>w(bank+4*i,v));w(bank+72,0xfedcba98);
+    const sites=x=>prepare(x).sites,k=ROM+p,result=sites(rom);
+    assert.match(result.get(k),new RegExp((ROM+bank+8).toString(16)+"\\?"+s+":"));
+    assert.match(result.get(k+14),new RegExp((ROM+bank+68).toString(16)+"\\?1:g.rw"));
+    assert.ok(!result.get(k).includes((ROM+bank+72).toString(16)));
+    for(const edit of [x=>x.writeUInt32LE(256,bank+68),x=>x.writeUInt32LE(0,bank+8),
+        x=>x.writeUInt16LE(0x3214,f+26),x=>x.writeUInt16LE(0xd814,test+20)]){
+        const bad=Buffer.from(rom);edit(bad);assert.equal(sites(bad).has(k),false);
+    }
+}
+console.log("PASS complete signed word coordinate grids and both axes at relocated map-query sites");
