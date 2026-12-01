@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../bg-layer-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,fn,src] of [[0,0x220,0x350,0x640],[1,0x220,0x3b0,0x750]]){
-    const b=Buffer.alloc(0xe00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,ops)=>ops.forEach((v,i)=>h(p+i*2,v));
     const bl=(p,to)=>{const dx=to-p-4;h(p,0xf000|((dx>>12)&2047));h(p+2,0xf800|((dx>>1)&2047));};
     const branch=(p,to)=>h(p,0xe000|(((to-p-4)>>1)&2047));
@@ -51,8 +51,8 @@ for(const [id,entry,fn,src] of [[0,0x220,0x350,0x640],[1,0x220,0x3b0,0x750]]){
         x=>x.writeUInt32LE(ROM+map+1,upload+32),x=>x.writeUInt16LE(0x2000,upload+2)]){
         const bad=Buffer.from(b);m(bad);assert.equal(api.prepareTilemaps(bad).maps.size,0);
     }
-    const writer=0xa40+id*0x70,blend=0xb50+id*0x44,blendPool=(blend+40)&~3,
-        writerPool=(writer+50)&~3,lanes=0xd20+id*0x24;
+    const writer=0xe30+id*0x50,blend=0xf70+id*0x44,blendPool=(blend+40)&~3,
+        writerPool=(writer+50)&~3,lanes=0x1140+id*0x24;
     lit(blend,0,blendPool,ROM+lanes);
     seq(blend+2,[0x8841,0x8882,0x4311,0x88c0,0x4301,0x2282,0x0152,0x1c10,0x4301,0x2050]);
     bl(blend+22,writer);
