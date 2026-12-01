@@ -369,6 +369,19 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt32LE(ROM+out+1,funcs+12)]){
         const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).targets.has(ROM+dispatch+20),false);
     }
+    const comp=dispatch-40,cp=(comp+28)&~3,cw=4+id,prior=funcs-4*cw;
+    h(comp,0xb500);lit(comp+2,1,cp);w(cp,ROM+prior);lit(comp+4,0,cp+4);w(cp+4,live);h(comp+6,0x6800);
+    lit(comp+8,2,cp+8);w(cp+8,rel+4);seq(comp+10,[0x1880,0x7800,0x0080,0x1840,0x6800]);
+    bl(comp+20,bridge);seq(comp+24,[0xbc01,0x4700]);
+    const siblings=Array.from({length:cw},(_,i)=>callRoots[i%callRoots.length]);
+    siblings.forEach((v,i)=>w(prior+4*i,v));
+    const both=api.prepare(b);
+    assert.deepEqual(both.targets.get(ROM+comp+18),siblings);
+    assert.match(both.sites.get(ROM+comp+18),new RegExp(`callback.*,${cw}\\)`));
+    for(const edit of [x=>x.writeUInt32LE(rel,cp+8),x=>x.writeUInt32LE(live+4,cp+4),
+        x=>x.writeUInt32LE(ROM+out,prior),x=>x.writeUInt16LE(0x4770,bridge)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(api.prepare(bad).targets.has(ROM+comp+18),false);
+    }
     const cross=0xe438+id*0x50,reader=cross+24,dense=0xe640+id*0x20,twocol=dense-2*(4+id);
     seq(cross,[0xb500,0x0600,0x0e00,0x0609,0x0e09]);bl(cross+10,reader);
     seq(cross+14,[0x0600,0x0e00,0xbc02,0x4708]);

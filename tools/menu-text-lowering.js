@@ -311,6 +311,11 @@ function prepare(rom,fontPlans=[]){
             if((field&0xfff8)===(0x6880|(row<<3)))set(l+6,k,row,8,true);
         }
     }
+    const keyboardDispatch=(site,table,callbacks)=>{
+        pages.set(table,callbacks);
+        sites.set(ROM+site,`R[0]=NativeMenuText.callback(g,R[0],${hex(table)},${callbacks.length});`);
+        targets.set(ROM+site,callbacks);
+    };
     // Load an indirect callback indexed by an already typed layout
     // field. The exact live layout and the BX consumer are independent
     // witnesses; dispatch still uses the game's original register.
@@ -327,9 +332,23 @@ function prepare(rom,fontPlans=[]){
         const callbacks=Array.from({length:count},(_,i)=>w(b+4*i));
         if(callbacks.some(a=>!(a&1)||!good(a-ROM-1,4)||
             (h(a-ROM-1)&0xff00)!==0xb500&&h(a-ROM-1)!==0x4770))continue;
-        pages.set(table,callbacks);
-        sites.set(ROM+p,"R[0]=NativeMenuText.page(g,R[0]);");
-        targets.set(ROM+p,callbacks);
+        keyboardDispatch(p,table,callbacks);
+        // A nearby companion dispatch indexes a byte in the same
+        // workspace, with its own table immediately preceding this one.
+        // Keep the two address ranges disjoint despite their adjacency.
+        for(let q=Math.max(HEADER,f-80);q<=f-28&&pages.size<16;q+=2){
+            if(!shape(q,[0xb500])||(h(q+2)&0xff00)!==0x4900||(h(q+4)&0xff00)!==0x4800||
+                (h(q+8)&0xff00)!==0x4a00||!shape(q+6,[0x6800])||
+                !shape(q+10,[0x1880,0x7800,0x0080,0x1840,0x6800])||
+                bl(q+20)!==bl(p+2)||!shape(q+24,[0xbc01,0x4700])||
+                lit(q+4)!==lit(f+4)||lit(q+8)!==lit(f+8)+4)continue;
+            const start=lit(q+2),n=(table-start)/4;
+            if(start===null||!Number.isInteger(n)||n<2||n>16||(start&3)||!good(start-ROM,n*4))continue;
+            const list=Array.from({length:n},(_,i)=>w(start-ROM+i*4));
+            if(list.some(a=>!(a&1)||!good(a-ROM-1,4)||
+                (h(a-ROM-1)&0xff00)!==0xb500&&h(a-ROM-1)!==0x4770))continue;
+            keyboardDispatch(q+18,start,list);break;
+        }
     }
     // A row printer uses the same page for a fill byte, packed color
     // style, and a rectangular matrix of strings. The loop fixes its row
@@ -836,6 +855,9 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
             lines.push(`        case ${hex(base)}:if(channel>=0&&channel<3)return (0x${(row[0]|row[1]<<4|row[2]<<8).toString(16)}>>>(4*channel))&15;break;`);
         lines.push("        }return g.rb(base+channel);","    }");
     }
+    if(pages?.size&&keyboards?.size)lines.push(
+        "    static int callback(Game g,int p,int base,int count){",
+        "        int offset=p-base;return offset>=0&&(offset&3)==0&&offset<count*4?page(g,p):g.rw(p);","    }");
     if(pages?.size){
         lines.push("    static int page(Game g,int p){switch(p){");
         for(const [base,rows] of pages)for(const [i,target] of rows.entries())
