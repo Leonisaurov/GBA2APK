@@ -240,6 +240,7 @@ const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprite
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom,indexedTaskCatalog,indexedFade.plans):null;
 const actorSprites=spriteLayoutModule?spriteLayoutModule.prepareActors(rom):null;
+const subsprites=spriteLayoutModule?spriteLayoutModule.prepareSubsprites(rom,actorSprites.records):null;
 const indexedSprites=spriteLayoutModule?spriteLayoutModule.prepareIndexedDescriptors(rom):null;
 const spriteAnimationsModule=spriteLayout&&(spriteLayout.plans.length||actorSprites.records.size)?require("./sprite-animations"):null;
 const spriteAnimations=spriteAnimationsModule?spriteAnimationsModule.prepare(rom,spriteLayout.plans,actorSprites.records):null;
@@ -807,6 +808,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(spritePalette&&spritePalette.sites.has(a))c=spritePalette.sites.get(a);
       if(indexedSprites?.sites.has(a))c=indexedSprites.sites.get(a);
       if(actorSprites?.sites.has(a))c=actorSprites.sites.get(a);
+      if(subsprites?.sites.has(a))c=subsprites.sites.get(a);
       if(actorSprites?.images?.sites.has(a))c=actorSprites.images.sites.get(a);
       if(actorSprites?.images?.art.size&&actorSprites.images.copies.has(a)){
         const proof=actorSprites.images.copies.get(a);
@@ -1601,8 +1603,8 @@ if (javaDir) {
   if(bgLayer&&(bgLayer.plans.length||bgTilemaps.maps.size))bgLayerModule.emit(javaDir,bgLayer.plans,bgTilemaps.maps);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
-  if(spriteLayout&&(spriteLayout.plans.length||indexedSprites.rows.size||actorSprites.records.size))
-    spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors,spriteLayout.tagReads,actorSprites);
+  if(spriteLayout&&(spriteLayout.plans.length||indexedSprites.rows.size||actorSprites.records.size||subsprites.groups.size))
+    spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors,spriteLayout.tagReads,actorSprites,subsprites);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(spritePalette&&(spritePalette.plans.length||spritePalette.tagPairs?.length))spritePaletteModule.emit(javaDir,spritePalette.plans,spritePalette.tagPairs);

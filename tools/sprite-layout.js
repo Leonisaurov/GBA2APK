@@ -450,7 +450,64 @@ function prepareActorImages(rom,actors,animation,layouts){
     }
     return {entries,sites,copies,art};
 }
-function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actors=null){
+// Subsprite layouts are passed by a verified setter, then drawn as
+// bounded rows of signed pixel offsets and packed tile attributes.
+function prepareSubsprites(rom,actors){
+    const groups=new Map(),cells=new Map(),sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;};
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const renderers=[];
+    for(const p of find(rom,0xffff,0x699a,HEADER+46,rom.length-320)){
+        const f=p-46;
+        if(!eq(f,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb087,0x1c03,0x9100,0x4690])||
+            !eq(f+36,[0x1c18,0x3042,0x7801,0x0689,0x0dc9,0x699a,0x1857,0x469c,0x9006,0x2f00,0xd002,
+                0x6878,0x2800,0xd10a])||
+            !eq(f+96,[0x7838,0x9003,0x78d0])||
+            !eq(f+198,[0x6878,0x464a,0x0096,0x1832,0x2000,0x5610,0x0400,0x0c04,0x2001,0x5610]))continue;
+        renderers.push(f);
+    }
+    if(!renderers.length)return {groups,cells,sites};
+    const sources=new Set([...actors.values()].map(x=>x.refs[1]));
+    for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+        if(!eq(bl(p),[0x6181,0x3042,0x2140,0x7001,0x4770]))continue;
+        const copy=h(p-2),src=lit((copy&0xffc7)===0x1c00?p-4:p-2,1);
+        if(src!==null)sources.add(src);
+    }
+    for(const addr of sources){
+        const a=addr-ROM,rows=[];let endChild=-1;
+        if((a&3)||!ok(a,8)||groups.size>=64)continue;
+        for(let j=0;j<16&&ok(a+8*j,8);j++){
+            const q=a+8*j,n=w(q),ptr=w(q+4),o=ptr-ROM;
+            if(n<1||n>64||(o&3)||!ok(o,n*4)||o+n*4>a)break;
+            endChild=Math.max(endChild,o+n*4);
+            rows.push({where:ROM+q,count:n,child:ptr});
+        }
+        if(!rows.length||rows.length>=16||endChild!==a||cells.size>4096)continue;
+        for(const r of rows)for(let j=0;j<r.count;j++){
+            const p=r.child+j*4,raw=w(p-ROM);cells.set(p,raw);
+        }
+        groups.set(addr,rows);
+    }
+    if(groups.size)for(const f of renderers){
+        sites.set(ROM+f+58,"R[0]=NativeSpriteLayout.subWord(g,R[7]+4);");
+        sites.set(ROM+f+96,"R[0]=NativeSpriteLayout.subByte(g,R[7]);");
+        // Only reads through the child register, inside the proved drawer.
+        for(let p=f+198;p<f+396&&ok(p,2);p+=2){
+            const op=h(p),rd=op&7,r=(op>>>3)&7,delta=op>>>6&31;
+            if(r!==2)continue;
+            if((op&0xf800)===0x6800)sites.set(ROM+p,`R[${rd}]=NativeSpriteLayout.subWord(g,R[2]+${4*delta});`);
+            else if((op&0xf800)===0x7800)sites.set(ROM+p,`R[${rd}]=NativeSpriteLayout.subByte(g,R[2]+${delta});`);
+            else if((op&0xfe00)===0x5600)sites.set(ROM+p,`R[${rd}]=(byte)NativeSpriteLayout.subByte(g,R[2]+R[${op>>>6&7}]);`);
+        }
+        sites.set(ROM+f+198,"R[0]=NativeSpriteLayout.subWord(g,R[7]+4);");
+    }
+    return {groups,cells,sites};
+}
+function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actors=null,subsprites=null){
     const descriptors=indexed?.rows??new Map();
     const lines=["package com.gba2apk.game;","final class NativeSpriteLayout {",
         "    private static int first(int y,int mode,int gfx,int mosaic,int color,int shape,int x,int matrix,int dims){",
@@ -547,6 +604,22 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
             lines.push(`    private static boolean actorUpload${i}(Game g,int link,int p,int n){`);
             for(const r of page)lines.push(`        if(p==${hex(r.from)}&&n==${r.bytes/2}){g.beginIndexedTileCopy(p,link,${r.bytes},new String[]{${r.tiles.map(v=>JSON.stringify(v)).join(",")}});return true;}`);
             lines.push("        return false;","    }");
+        }
+    }
+    if(subsprites?.groups.size){
+        const columns=new Map(subsprites.cells);
+        for(const rows of subsprites.groups.values())for(const r of rows){columns.set(r.where,r.count);columns.set(r.where+4,r.child);}
+        const words=[...columns].sort((a,b)=>a[0]-b[0]),groups=[];
+        for(let i=0;i<words.length;i+=48)groups.push(words.slice(i,i+48));
+        lines.push("    static int subByte(Game g,int p){int a=p&~3;");
+        for(const [i,g] of groups.entries())lines.push(`        if(a>=${hex(g[0][0])}&&a<=${hex(g.at(-1)[0])})return sub${i}(g,p,true);`);
+        lines.push("        return g.rb(p);","    }","    static int subWord(Game g,int p){");
+        for(const [i,g] of groups.entries())lines.push(`        if(p>=${hex(g[0][0])}&&p<=${hex(g.at(-1)[0])})return sub${i}(g,p,false);`);
+        lines.push("        return g.rw(p);","    }");
+        for(const [i,g] of groups.entries()){
+            lines.push(`    private static int sub${i}(Game g,int p,boolean byteRead){switch(byteRead?p&~3:p){`);
+            for(const [addr,v] of g)lines.push(`        case ${hex(addr)}:return byteRead?(${hex(v)}>>>(8*(p&3)))&255:${hex(v)};`);
+            lines.push("        }return byteRead?g.rb(p):g.rw(p);","    }");
         }
     }
     if(tagReads.size){
@@ -815,4 +888,4 @@ function indexedCopyLoop(rom,bank,offset){
     const ops=[0xe92d07f0,0xe2522020,0xa8b107f8,0xa8a007f8,0xcafffffb,0xe8bd07f0,0x12fff1e];
     return ops.every((v,i)=>rom.readUInt32LE(at-8+i*4)===v);
 }
-module.exports={prepare,emit,prepareActors,prepareActorImages,preservesArgument,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};
+module.exports={prepare,emit,prepareActors,prepareActorImages,prepareSubsprites,preservesArgument,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};

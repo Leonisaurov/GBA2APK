@@ -341,6 +341,25 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         x=>x.writeUInt32LE(0x05000200,registry+24)]){
         const bad=Buffer.from(b);m(bad);assert.equal(api.prepareActors(bad).records.size,0);
     }
+    const drawer=0x4700+id*0x30,ownerDraw=0x46a0+id*0xc,setupSub=0x46d0,subData=0x4900+id*0x20,
+        subCount=2+id,subTable=subData+4*subCount;
+    seq(setupSub,[0x6181,0x3042,0x2140,0x7001,0x4770]);
+    lit(ownerDraw,1,(ownerDraw+24)&~3,ROM+subTable);h(ownerDraw+2,0x1c28);bl(ownerDraw+4,setupSub);
+    seq(drawer,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb087,0x1c03,0x9100,0x4690]);
+    seq(drawer+36,[0x1c18,0x3042,0x7801,0x0689,0x0dc9,0x699a,0x1857,0x469c,0x9006,0x2f00,0xd002,
+        0x6878,0x2800,0xd10a]);
+    seq(drawer+96,[0x7838,0x9003,0x78d0]);
+    seq(drawer+198,[0x6878,0x464a,0x0096,0x1832,0x2000,0x5610,0x0400,0x0c04,0x2001,0x5610]);
+    for(let j=0;j<subCount;j++)w(subData+4*j,0x40abd8a1+j*0x102);
+    w(subTable,subCount);w(subTable+4,ROM+subData);
+    const positions=api.prepareSubsprites(b,avatars.records);
+    assert.deepEqual(positions.groups.get(ROM+subTable),[{where:ROM+subTable,count:subCount,child:ROM+subData}]);
+    assert.equal(positions.cells.get(ROM+subData+4),0x40abd9a3);
+    assert.match(positions.sites.get(ROM+drawer+208),/byte.*subByte/);
+    for(const edit of [x=>x.writeUInt16LE(0x6101,setupSub),x=>x.writeUInt16LE(0x695a,drawer+46),
+        x=>x.writeUInt32LE(ROM+subData+2,subTable+4),x=>x.writeUInt32LE(65,subTable)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(api.prepareSubsprites(bad,avatars.records).groups.size,0);
+    }
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
         ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text,shadow,ROM+oam].join(" ")+"\n");
