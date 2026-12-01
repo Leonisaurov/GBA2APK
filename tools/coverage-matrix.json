@@ -74,6 +74,7 @@
         "cpuset-closed-flow",
         "table-executable-ram",
         "normal-gamepak-probe",
+        "ordinary-cart-mode",
         "classic-erased-slot",
         "gbfs-archive-lookup",
         "gbfs-member-lookup",
@@ -448,6 +449,9 @@
     },
     "classic-erased-slot": {
       "bash": "java/check-classic-erased-slot.sh"
+    },
+    "ordinary-cart-mode": {
+      "bash": "java/check-ordinary-cart-mode.sh"
     },
     "normal-gamepak-probe": {
       "bash": "java/check-normal-gamepak-probe.sh"

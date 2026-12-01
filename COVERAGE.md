@@ -161,6 +161,10 @@ cartuchos Flash reprogramables siguen sin modelar. Una búsqueda
 reconocida de guardados adicionales en el extremo del cartucho conserva
 el valor comprobado de una zona borrada y el valor del bus fuera de la
 ROM. No concede lecturas generales ni sustituye un guardado activo.
+Una sonda adicional comprueba que el cartucho ordinario no cambió al
+intentar modificar su modo. Solo se traduce una lectura comprobada
+en ese cartucho inmutable; un flashcart activo permanece fuera de
+alcance. Se cotejan estado, registros, bus de entrada/salida y flags.
 La búsqueda inicial de un archivo GBFS reconoce su bucle Thumb de
 paso fijo, conserva el primer resultado válido y el estado de salida,
 y rechaza el primer encabezado si es inválido. Se prueban coincidencia,

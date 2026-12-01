@@ -1136,4 +1136,48 @@ function classicErasedSlotProbe(rom){
     return {sites,plans};
 }
 
-module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,classicErasedSlotProbe,emitJava};
+// Mode-select write/readback compiled for the immutable ordinary Game Pak.
+// This is not a SuperCard or flashcart protocol implementation: the actual
+// guest writes stay unchanged and are ignored by the read-only cart bus.
+function ordinaryCartModeProbe(rom){
+    const sites=new Map(),plans=[],result={sites,plans},size=rom.length,ROM=0x08000000;
+    if(![0x400000,0x800000,0x1000000,0x2000000].includes(size))return result;
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
+    const refs=new Map([[10,[3,0x04000052]],[12,[2,0x051f]],[16,[3,0x09fffffe]],
+        [18,[2,0xffffa55a]],[28,[1,null]],[50,[3,0x04000204]],[52,[2,0x4317]]]);
+    const ops=[
+        0x2380,0x2240,0x2105,0x04db,0x601a,0,0,0x801a,0,0,0x801a,0x801a,0x8019,0x8019,
+        0,0x700c,0x801a,0x801a,0x224c,0x801c,0x801c,0x780b,0x54b3,0x2b00,0xd102,
+        0,0,0x801a,
+    ];
+    const hex=v=>"0x"+(v>>>0).toString(16),width=2*ops.length;
+    const examined=rom.matchHalfwords?rom.matchHalfwords(0xffff,ops[0],0xc0,size-1):
+        (function*(){for(let p=0xc0;p+2<=size;p+=2)if(h(p)===ops[0])yield p;})();
+    for(const p of examined){
+        if(!fit(p,width+2)||!ops.every((v,i)=>!v||h(p+2*i)===v))continue;
+        const pools=[];
+        let slot=0,valid=true;
+        for(const [offset,[r,expected]] of refs){
+            const at=p+offset,x=h(at),ref=((at+4)&~3)+4*(x&255);
+            if(x>>>8!==0x48+r||ref<p+width||!fit(ref,4)){valid=false;break;}
+            const word=w(ref);
+            if(expected===null)slot=word;
+            else if(word!==expected){valid=false;break;}
+            pools.push(ref);
+        }
+        const target=slot-ROM;
+        if(!valid||!fit(target,2)||(target&3)||target>=p&&target<p+width||
+            pools.some(q=>target>=q&&target<q+4)||rom.readUInt8(target)!==0)continue;
+        // R4 must be the verified nonzero marker, so already-active boot
+        // variants/data don't get treated as this immutable zero result.
+        const scope=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&R[1]==${hex(slot)}&&R[2]==76&&R[3]==0x09fffffe&&R[4]==1&&`+
+            "((R[6]>=0x02000000&&R[6]<=0x0203ffb3)||(R[6]>=0x03000000&&R[6]<=0x03007fb3))";
+        const read=ROM+p+42;
+        sites.set(read,{guard:scope,assignment:"R[3]=0;"});
+        plans.push({address:ROM+p,read,target:slot,romBytes:size,mode:"ordinary-immutable"});
+        if(plans.length===32)break;
+    }
+    return result;
+}
+
+module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,classicErasedSlotProbe,ordinaryCartModeProbe,emitJava};
