@@ -188,6 +188,13 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     wcall(wrapper+22,selector);
     seq(wrapper+26,arity.length===2?[0xbc02,0x4708]:[0xbc40,0xbc08,0x4718]);
     wcall(wrapped,wrapper);seq(wrapped+4,[0x1c04,0x7d20,0x7de1,0x4770]);
+    const eventFlow=wrapper+0xd0;
+    lit(eventFlow,4,eventFlow+60,0x02002300);
+    seq(eventFlow+2,[0x6862,0x6892,0x00c9,0x1888,0x8843,0x4770]);
+    lit(eventFlow+16,4,eventFlow+60,0x02002300);
+    seq(eventFlow+18,[0x6862,0x68d2,0x320c,0x6810,0x4770]);
+    lit(eventFlow+32,4,eventFlow+60,0x02002300);
+    seq(eventFlow+34,[0x6862,0x6912,0x6890,0x4770]);
     const meta=0x1c00+(arity.length-2)*0x58,mp=(meta+88)&~3,metaCaller=0x1d00,
         primary=0x1d80,second=0x1da0,primaryTiles=0x1e00,secondTiles=0x1e80,
         limit=arity.length+1,limitAll=limit+3,primaryAttr=primaryTiles+16*limit,secondaryAttr=secondTiles+32;
@@ -449,6 +456,11 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const bad=Buffer.from(b);edit(bad);
         assert.equal(prepare(bad).sites.has(R+wrapped+6),false);
     }
+    assert.match(a.sites.get(R+eventFlow+10),/warp0.*R\[0\]\+2,2/);
+    assert.match(a.sites.get(R+eventFlow+24),/coordEvent0.*R\[2\]\+0,4/);
+    assert.match(a.sites.get(R+eventFlow+38),/background0.*R\[2\]\+8,4/);
+    const overwritten=Buffer.from(b);overwritten.writeUInt16LE(0x2200,eventFlow+22);
+    assert.equal(prepare(overwritten).sites.has(R+eventFlow+24),false);
     const truncated=Buffer.from(b);truncated.writeUInt16LE(0x2200,afterGet+4);
     assert.equal(prepare(truncated).sites.has(R+afterGet+6),false);
     for(const m of [x=>x.writeUInt32LE(R+headers+32,rows+4),

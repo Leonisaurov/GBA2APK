@@ -12,7 +12,7 @@ function prepare(rom){
     // Follow register provenance from the independently established
     // mutable header. Each instruction uses the live pointer, and unknown
     // control flow or an overwritten alias ends the proof.
-    function headerConsumers(headers,getter,i,hasEvents){
+    function headerConsumers(headers,getter,i,hasEvents,rows){
         const found=new Map(),preserves=require("./sprite-layout").preservesArgument;
         const seeds=[],returns=new Set([getter]),links=[];
         for(const p of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
@@ -77,7 +77,7 @@ function prepare(rom){
                 if(form===0x6800){
                     const owner=alias[r];
                     after[d]=(owner===1||owner===3)?field===0?4:hasEvents&&field===1?2:0:
-                        owner===4&&field===2?5:0;
+                        owner===4&&field===2?5:owner===2&&field>=2&&field<=4&&rows[field-2]?field+4:0;
                 }
                 else if(form===0x7800||form===0x8800)after[d]=0;
                 else if(form===0x4800)after[op>>>8&7]=headers.has(lit(a))?1:0;
@@ -85,8 +85,10 @@ function prepare(rom){
                 else if((op&0xff00)===0x4600)after[d|(op>>>4&8)]=alias[op>>>3&15];
                 else if((op&0xfe00)===0x1800){
                     const left=alias[r],right=alias[op>>>6&7];
-                    after[d]=(left===5&&right===0||left===0&&right===5)?5:0;
+                    after[d]=left>=5&&right===0?left:left===0&&right>=5?right:0;
                 }
+                else if((op&0xfe00)===0x1c00)after[d]=alias[r]>=6?alias[r]:0;
+                else if((op&0xf800)===0x3000){const d=op>>>8&7;if(alias[d]<6)after[d]=0;}
                 else for(let k=0;k<16;k++)if(alias[k]&&!preserves(op,k))after[k]=0;
                 put(a+2,after);
             }
@@ -99,6 +101,8 @@ function prepare(rom){
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.field${i}(g,R[${r}]+${4*field});`);
                     if(alias[r]===4&&field<6)
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.layoutInfo${i}(g,R[${r}],${4*field},4);`);
+                    if(alias[r]===7||alias[r]===8)
+                        found.set(ROM+a,`R[${d}]=NativeWorldLayout.${alias[r]===7?"coordEvent":"background"}${i}(g,R[${r}]+${4*field},4);`);
                 }else if(form===0x7800||form===0x8800){
                     if(hasEvents&&form===0x7800&&alias[r]===2&&field<4)
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.eventCount${i}(g,R[${r}],${field});`);
@@ -106,6 +110,10 @@ function prepare(rom){
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.layoutInfo${i}(g,R[${r}],${field},1);`);
                     if(alias[r]===5&&form===0x8800)
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.border${i}(g,R[${r}]+${2*field});`);
+                    if(alias[r]>=6&&alias[r]<=8){
+                        const step=form===0x7800?1:2,fun=["warp","coordEvent","background"][alias[r]-6];
+                        found.set(ROM+a,`R[${d}]=NativeWorldLayout.${fun}${i}(g,R[${r}]+${step*field},${step});`);
+                    }
                     if(alias[r]===3&&field*(form===0x7800?1:2)<28){
                         const step=form===0x7800?1:2,fn=step===1?"fieldByte":"fieldHalf";
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.${fn}${i}(g,R[${r}]+${step*field});`);
@@ -856,7 +864,8 @@ function prepare(rom){
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
         if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
-        for(const [address,code] of headerConsumers(headers,f,n,events.size>0))sites.set(address,code);
+        for(const [address,code] of headerConsumers(headers,f,n,events.size>0,
+            [warps.size,coordinates.size,backgrounds.size]))sites.set(address,code);
         if(events.size)for(const a of eventReaders){
             sites.set(ROM+a+22,`R[0]=NativeWorldLayout.eventCount${n}(g,R[0],0);`);
             sites.set(ROM+a+38,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],0);`);
