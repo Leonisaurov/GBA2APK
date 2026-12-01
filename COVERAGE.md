@@ -66,6 +66,9 @@ Las transferencias de paletas RGB15 a dos búferes conservan la paleta
 y su tamaño cuando ambos pasan por registros temporales, o cuando la
 longitud se calcula antes de cargar la dirección. Se verifican los bits
 de los colores, el tamaño y la región de destino, no un juego concreto.
+Las copias RGB15 desenrolladas también admiten los registros de índice
+y límite intercambiados en marcos grandes; se verifican los 16 accesos
+por fila y se vuelven a comprobar la longitud y el destino en ejecución.
 
 Fuentes de referencia para las pruebas: [resumen de instrucciones de Arm](https://developer.arm.com/documentation/dui0204/h/arm-and-thumb-instructions/instruction-summary),
 [intercambio de modos en ARMv4T](https://developer.arm.com/community/arm-community-blogs/b/architectures-and-processors-blog/posts/branch-and-call-sequences-explained),

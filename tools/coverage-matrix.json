@@ -96,6 +96,7 @@
         "bitmap-affine",
         "lcd-effects",
         "obj-palette-variants",
+        "palette-large-frame",
         "dynamic-bios-resources",
         "forced-resource-variants",
         "string-consumer-literals",
@@ -282,6 +283,9 @@
     "lcd-effects": {
       "bash": "java/check-lcd-effects.sh",
       "quick": true
+    },
+    "palette-large-frame": {
+      "bash": "java/check-palette-large-frame.sh"
     },
     "obj-palette-variants": {
       "bash": "java/check-object-palette-variants.sh",
