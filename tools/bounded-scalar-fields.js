@@ -538,6 +538,30 @@ module.exports.inlineAllocatedAscii=function inlineAllocatedAscii(rom,banks=[]){
         ops.set(ROM+p,{guard:guard(0),assignment:`R[${regs[0]}]=${hex(w(source))};R[${regs[1]}]=${hex(w(source+4))};R[${src}]+=8;`});
         ops.set(ROM+p+4,{guard:guard(8),assignment:`R[${temp}]=0;`});
         plans.push({source:marker.value,site:ROM+p,offset:off,size});
+        // Save the first source tail in a high register, then allocate
+        // another record along the bounded migration path. The earlier
+        // literal and live retained registers must agree at both reads.
+        const q=p+106;
+        if(plans.length<32&&src===0&&dst===3&&obj===5&&kept===6&&sizeReg===7&&
+            exact(p+8,[0x9b02,0x4680,0x601d])&&call(p+14)!==null&&
+            exact(p+18,[0x9b02,0x681b,0x781b,0x001a,0x3a4e,0x2400,0x2a03])&&
+            fit(p+32,84)&&(h(p+32)&0xff00)===0xd900&&exact(p+34,[0x3203,0x2a02,0xd801])&&
+            call(p+40)!==null&&exact(p+44,[0x2b53])&&(h(p+46)&0xff00)===0xd000&&
+            p+36+((h(p+32)<<24)>>23)===p+50+((h(p+46)<<24)>>23)&&
+            p+36+((h(p+32)<<24)>>23)>q+10&&
+            exact(p+48,[0x0038,0x2b52,0xd101])&&call(p+54)!==null&&call(p+58)===heap&&
+            exact(p+62,[0x0005,0x003a,0x0021])&&call(p+68)===fill&&
+            load(p+72,3)?.value===interior.value&&exact(p+74,[0x18ef,0x2210,0x0021,0x0038])&&
+            count.value===16&&interior.value+44<=size&&other.value+4<=size&&call(p+82)===fill&&
+            exact(p+86,[0x464b,0x613c,0x617c,0x61bc,0x61fc,0x623c,0x50ec])&&
+            load(p+100,3)?.value===off&&exact(p+102,[0x62bc,0x18eb,0xce06,0xc306,0x4642,0x7812,0x701a])&&
+            !overlap(source,9,p+8,q+10-p-8)){
+            const common=`Program.NO_CARTRIDGE&&R[8]==${hex(marker.value+8)}&&R[4]==0&&${live}`;
+            ops.set(ROM+q,{guard:`${common}&&R[6]==${hex(marker.value)}&&R[3]==${o}+${off}`,
+                assignment:`R[1]=${hex(w(source))};R[2]=${hex(w(source+4))};R[6]+=8;`});
+            ops.set(ROM+q+6,{guard:`${common}&&R[6]==R[8]&&R[2]==R[8]&&R[3]==${o}+${off+8}`,assignment:"R[2]=0;"});
+            plans.push({source:marker.value,site:ROM+q,offset:off,size});
+        }
         return true;
     }
     for(const p of find(rom,0xf800,0xc800,0xe0,rom.length-7)){

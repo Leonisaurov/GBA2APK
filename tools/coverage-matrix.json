@@ -54,6 +54,7 @@
         "string-pointer-copies",
         "inline-allocated-ascii",
         "reused-inline-ascii",
+        "retained-inline-ascii",
         "uniform-allocated-scalars",
         "scoped-string-copies",
         "crt",
@@ -284,6 +285,9 @@
     },
     "uniform-allocated-scalars": {
       "bash": "java/check-uniform-allocated-scalars.sh"
+    },
+    "retained-inline-ascii": {
+      "bash": "java/check-retained-inline-ascii.sh"
     },
     "reused-inline-ascii": {
       "bash": "java/check-reused-inline-ascii.sh"
