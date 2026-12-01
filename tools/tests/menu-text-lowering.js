@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xcd00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xd080),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -214,6 +214,21 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     assert.equal(api.prepare(b).exports.get(ROM+timings+2)?.expr,32);
     const badArrow=Buffer.from(b);badArrow.writeUInt8(127,timings+2);
     assert.equal(api.prepare(badArrow).exports.has(ROM+timings),false);
+    const legacy=0xcd00+id*0x26,headline=0xce80+id*0x52,short=0xcff2+id*7;
+    seq(legacy,[0xb570,0xb084,0x1c0c,0x9e08,0x9d09,0x990a]);
+    seq(legacy+20,[0x9100,0x4669,0x7108,0x4668,0x7144,0x7182,0x71c3]);
+    seq(legacy+82,[0x466a,0x7870,0x0100,0x240f,0x7310,0x7832,0x1c20]);
+    seq(legacy+106,[0x466a,0x78b0,0x0100,0x4021,0x4301,0x7351]);
+    seq(legacy+118,[0x4668,0x1c29,0x2200]);bl(legacy+124,init);
+    seq(headline,[0x6821,0x311c,0x9100,0x9701-id*256,0,0x9102,0x2102+id,0x2208+id,0x2301+id*8]);
+    const shortSlot=(headline+28)&~3;lit(headline+8,1,shortSlot);w(shortSlot,ROM+short);bl(headline+18,legacy);
+    b.set([0xb1+id,0xba,0x91,0xff],short);
+    assert.equal(api.prepare(b).exports.get(ROM+short)?.expr,0xb1+id);
+    for(const change of [x=>x.writeUInt16LE(0x9103,headline+10),x=>x.writeUInt16LE(0x9909,legacy+10),
+        x=>x.writeUInt16LE(0x2811,legacy+122),x=>x.writeUInt32LE(0x02006990,shortSlot),
+        x=>{x[short+3]=0xfc;x[short+4]=0xfe;} ]){
+        const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).exports.has(ROM+short),false);
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }

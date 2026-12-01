@@ -144,6 +144,23 @@ function prepare(rom,fontPlans=[]){
         for(const [off,rd,i] of [[76,0,1],[84,3,0],[100,0,2]])
             sites.set(ROM+f+off,`R[${rd}]=NativeMenuText.color(g,R[6],${i});`);
     }
+    // The older printer ABI passes text at stack offset 8. A literal in
+    // that slot is text only if the caller builds the other printer args
+    // and the callee consumes that exact stack slot as its text stream.
+    for(const p of find(rom,0xf800,0xf000,HEADER+18,rom.length-3)){
+        if(!shape(p-18,[0x6821,0x311c,0x9100])||(h(p-12)&0xf8ff)!==0x9001||
+            (h(p-10)&0xff00)!==0x4900||!shape(p-8,[0x9102])||
+            (h(p-6)&0xff00)!==0x2100||(h(p-4)&0xff00)!==0x2200||(h(p-2)&0xff00)!==0x2300)continue;
+        const f=bl(p);
+        if(!shape(f,[0xb570,0xb084,0x1c0c,0x9e08,0x9d09,0x990a])||
+            !shape(f+20,[0x9100,0x4669,0x7108,0x4668,0x7144,0x7182,0x71c3])||
+            !shape(f+82,[0x466a,0x7870,0x0100,0x240f,0x7310,0x7832,0x1c20])||
+            !shape(f+106,[0x466a,0x78b0,0x0100,0x4021,0x4301,0x7351])||
+            !shape(f+118,[0x4668,0x1c29,0x2200])||
+            !shape(bl(f+124),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]))continue;
+        const address=lit(p-10),text=address===null?null:decode(rom,address);
+        if(text&&text.length>=3&&text.some(t=>t.kind==="glyph"&&t.code!==0))roots.add(address);
+    }
     // Placeholder expansion proves a second typed text consumer. Its
     // source and destination can come from separate literal loads with
     // a comparison that skips expansion when they are the same buffer.
