@@ -641,6 +641,29 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt16LE(0x2300,measure+8),x=>x.writeUInt32LE(0x02004000,measurePool)]){
         const bad=Buffer.from(b);m(bad);assert.equal(measured(bad),undefined);
     }
+    const regPrinter=0xf200+id*0x98,regConsumer=0xf500+id*0x92,regCaller=0xf800+id*0x26,
+        regPool=(regCaller+33)&~3,regLabel=0xfc00+id*0x20;
+    seq(regPrinter,[0xb5f0,0x4647,0xb480,0xb084,0x9c0a,0x9d0b,0x9f0c]);
+    seq(regPrinter+30,[0x46a8,0x9200,0x466a,0x7110,0x4668,0x7141,0x7183,0x71c4,0x7203,0x7244]);
+    for(let q=50;q<142;q+=2)h(regPrinter+q,0x46c0);
+    seq(regPrinter+50,[0x7250,0x4669,0x7288]);
+    seq(regPrinter+142,[0x4668,0x4641,0x1c3a]);bl(regPrinter+148,regConsumer);
+    seq(regPrinter+152,[0x0400,0x0c00,0xb004,0xbc08,0x4698,0xbcf0,0xbc02,0x4708]);
+    seq(regConsumer,[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]);
+    seq(regConsumer+0x3c,[0x1c21,0x1c30,0xc88c,0xc18c,0x6800,0x6008,0x4660,0x6120]);
+    lit(regCaller,2,regPool);w(regPool,ROM+regLabel);
+    seq(regCaller+2,[0x4600|(id<<3),0x9000,0x9101,0x9302,0x2000|id,0x2102]);
+    bl(regCaller+14,regPrinter);
+    b.set([0xb9+id,0xff,0xd8,0xc1,0xff],regLabel);
+    const regText=rom=>api.prepare(rom).exports;
+    assert.equal(regText(b).get(ROM+regLabel)?.expr,0xb9+id);
+    assert.equal(regText(b).get(ROM+regLabel+1)?.expr,255);
+    assert.equal(regText(b).has(ROM+regLabel+2),false);
+    for(const edit of [x=>x.writeUInt16LE(0x2200,regCaller+2),x=>x.writeUInt16LE(0x9303,regCaller+8),
+        x=>x.writeUInt16LE(0x7010,regPrinter+50),x=>x.writeUInt16LE(0x6808,regConsumer+0x44),
+        x=>x.writeUInt16LE(0x9100,regPrinter+32)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(regText(bad).has(ROM+regLabel),false);
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }

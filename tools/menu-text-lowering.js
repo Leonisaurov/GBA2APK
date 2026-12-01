@@ -194,6 +194,55 @@ function prepare(rom,fontPlans=[]){
             shape(f+118,[0x4668,0x1c29,0x2200])&&
             shape(bl(f+124),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]);
     }
+    // This short wrapper passes text in R2, not in a stack argument.
+    // Its first descriptor word is preserved through the checked consumer.
+    // Select all literals that reach that argument unchanged, including
+    // one-character labels, without importing neighboring ROM strings.
+    const registerPrinters=new Set(),registerTexts=new Set(),
+        preserve=require("./sprite-layout").preservesArgument;
+    for(const f of find(rom,0xffff,0xb5f0,HEADER,rom.length-168)){
+        if(!shape(f,[0xb5f0,0x4647,0xb480,0xb084,0x9c0a,0x9d0b,0x9f0c])||
+            !shape(f+30,[0x46a8,0x9200,0x466a,0x7110,0x4668,0x7141,0x7183,0x71c4,0x7203,0x7244])||
+            !shape(f+142,[0x4668,0x4641,0x1c3a])||
+            !shape(f+152,[0x0400,0x0c00,0xb004,0xbc08,0x4698,0xbcf0,0xbc02,0x4708]))continue;
+        const aliased=new Set([2]);
+        let keepsText=true;
+        for(let q=f+50;q<f+142;q+=2){
+            const op=h(q),form=op&0xf800;
+            if(form===0x7000){
+                if(!aliased.has(op>>>3&7)||(op>>>6&31)<4){keepsText=false;break;}
+                continue;
+            }
+            const high=(op&0xff00)===0x4600,dest=(op&7)|(op>>>4&8),src=op>>>3&15;
+            if(high){
+                if(dest>=13){keepsText=false;break;}
+                if(src===13||aliased.has(src))aliased.add(dest);else aliased.delete(dest);
+                continue;
+            }
+            if(!(form<=0x1800||form===0x2000||form===0x4800||form===0x6800||form===0x7800||
+                (op&0xfc00)===0x4000)){keepsText=false;break;}
+            for(const r of [...aliased])if(!preserve(op,r))aliased.delete(r);
+        }
+        if(!keepsText)continue;
+        const consumer=bl(f+148);
+        if(!shape(consumer,[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d])||
+            !shape(consumer+0x3c,[0x1c21,0x1c30,0xc88c,0xc18c,0x6800,0x6008,0x4660,0x6120]))continue;
+        registerPrinters.add(f);
+    }
+    if(registerPrinters.size)for(const p of find(rom,0xf800,0xf000,HEADER+40,rom.length-3)){
+        if(!registerPrinters.has(bl(p)))continue;
+        let args=0;
+        for(let q=p-2;q>=p-40;q-=2){
+            const op=h(q);
+            if((op&0xf800)===0x9000&&(op&255)<3)args|=1<<(op&255);
+            if((op&0xff00)===0x4a00){
+                const source=lit(q),tokens=source===null?null:decode(rom,source);
+                if(args===7&&tokens?.some(t=>t.kind==="glyph"&&t.code!==0))registerTexts.add(source);
+                break;
+            }
+            if(!preserve(op,2))break;
+        }
+    }
     // The older printer ABI passes text at stack offset 8. A literal in
     // that slot is text only if the caller builds the other printer args
     // and the callee consumes that exact stack slot as its text stream.
@@ -653,7 +702,7 @@ function prepare(rom,fontPlans=[]){
         sites.set(ROM+p+8,`R[0]=R[0]==${hex(addr+24)}?${packed[6]}:g.rw(R[0]);`);
         if(roots.size+3<=256){roots.add(addr);for(const x of desc)roots.add(x);}
     }
-    const begins=[...roots].sort((a,b)=>a-b);
+    const begins=[...new Set([...roots,...(registerTexts.size<=80?registerTexts:[])])].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){
         const t=decode(rom,source,begins[i+1]??ROM+rom.length);if(!t)continue;
         for(const tok of t){
@@ -1159,7 +1208,7 @@ function prepare(rom,fontPlans=[]){
         if(glyphWidths.has(src)&&glyphTiles.has(src-32768))
             sites.set(ROM+p,"R[4]=NativeMenuText.width(g,R[0]);");
     }
-    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,rootCount:roots.size};
+    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,rootCount:begins.length};
 }
 function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
