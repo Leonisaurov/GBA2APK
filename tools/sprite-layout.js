@@ -188,14 +188,25 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
             function indirect(a){
                 return !(a&3)&&good(a-ROM,4)&&!(w(a-ROM)&3)&&good(w(a-ROM)-ROM,4)&&!ov(w(a-ROM)-ROM,4,at,24);
             }
-            if(images!==0||(oam&3)||!good(ptr,8)||ov(ptr,8,at,24)||!indirect(anims)||!indirect(affines)||
+            if((oam&3)||!good(ptr,8)||ov(ptr,8,at,24)||!indirect(anims)||!indirect(affines)||
                 !(callback&1)||!good(callback-ROM-1,2))continue;
             const cb=h(callback-ROM-1);
             if(cb!==0x4770&&(cb&0xfe00)!==0xb400)continue;
             const a=h(ptr),b=h(ptr+2),c=h(ptr+4),d=h(ptr+6),mode=(a>>>8)&3,gfx=(a>>>10)&3,shape=(a>>>14)&3;
             if(gfx===3||shape===3)continue;
+            const [width,height]=[
+                [[8,8],[16,16],[32,32],[64,64]],[[16,8],[32,8],[32,16],[64,32]],[[8,16],[8,32],[16,32],[32,64]]
+            ][shape][b>>>14];
+            const capacity=width*height*((a&0x2000)?1:.5);
+            if(images){
+                const q=images-ROM;
+                if((q&3)||!good(q,8)||ov(q,8,at,24)||ov(q,8,ptr,8)||ov(q,8,e.fn,0x150))continue;
+                const data=w(q)-ROM,size=h(q+4);
+                if(data&3||size<32||size>capacity||size&31||h(q+6)||!good(data,size)||
+                    ov(data,size,q,8)||ov(data,size,at,24))continue;
+            }
             if(++records>1024)return {plans:[],sites:new Map(),seeds:new Map()};
-            e.rows.set(ref.value,{template:ref.value,tileTag:h(at),paletteTag:h(at+2),oam,anims,images,affines,callback,
+            e.rows.set(ref.value,{template:ref.value,tileTag:h(at),paletteTag:h(at+2),oam,anims,images,affines,callback,capacity,
                 first:[a&255,mode,gfx,(a>>>12)&1,(a>>>13)&1,shape,b&511,(b>>>9)&31,b>>>14],
                 second:[c&1023,(c>>>10)&3,c>>>12,d]});
             setupIndex();
@@ -476,7 +487,10 @@ function prepareActorImages(rom,actors,animation,layouts){
     const entries=new Map(),sites=new Map(),copies=new Map(),art=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+i*2)===v);
-    for(const r of actors.values()){
+    const sources=[...actors.values()];
+    for(const layout of layouts)for(const r of layout.rows.values())if(r.images)
+        sources.push({addr:r.template,capacity:r.capacity,refs:[r.oam,0,r.anims,r.images,r.affines]});
+    for(const r of sources){
         const [,,,images]=r.refs,indices=new Set([0]);
         for(let i=0;i<32;i++){
             const cmd=animation?.pointers.get(r.refs[2]+4*i);
@@ -652,7 +666,7 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
             lines.push(`    private static int field${i}_${j}(Game g,int src,int off){`,"        switch(src){");
             for(const r of part)lines.push(`        case ${hex(r.template)}:switch(off){`,
                 `            case 0:return ${r.tileTag};case 2:return ${r.paletteTag};case 4:return ${hex(r.oam)};`,
-                `            case 8:return ${hex(r.anims)};case 12:return 0;case 16:return ${hex(r.affines)};case 20:return ${hex(r.callback)};`,
+                `            case 8:return ${hex(r.anims)};case 12:return ${hex(r.images)};case 16:return ${hex(r.affines)};case 20:return ${hex(r.callback)};`,
                 "        } break;");
             lines.push("        } return off<4?g.ldrh(src+off):g.rw(src+off);","    }",
                 `    private static int oam${i}_${j}(Game g,int src,int ptr,boolean hi){`,"        switch(src){");

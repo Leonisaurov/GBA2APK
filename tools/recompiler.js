@@ -252,7 +252,8 @@ const subsprites=spriteLayoutModule?spriteLayoutModule.prepareSubsprites(rom,act
 const indexedSprites=spriteLayoutModule?spriteLayoutModule.prepareIndexedDescriptors(rom):null;
 const spriteAnimationsModule=spriteLayout&&(spriteLayout.plans.length||actorSprites.records.size)?require("./sprite-animations"):null;
 const spriteAnimations=spriteAnimationsModule?spriteAnimationsModule.prepare(rom,spriteLayout.plans,actorSprites.records,publishedActorCatalog.sites):null;
-if(actorSprites?.records.size)actorSprites.images=spriteLayoutModule.prepareActorImages(rom,actorSprites.records,spriteAnimations,spriteLayout.plans);
+if(actorSprites&&(actorSprites.records.size||spriteLayout.plans.some(x=>[...x.rows.values()].some(r=>r.images))))
+  actorSprites.images=spriteLayoutModule.prepareActorImages(rom,actorSprites.records,spriteAnimations,spriteLayout.plans);
 const spriteResetModule=oamTemplate&&oamTemplate.plans.length?require("./sprite-reset-template"):null;
 const spriteReset=spriteResetModule?spriteResetModule.prepare(rom,oamTemplate.plans):null;
 const spritePaletteModule=noCartridge?require("./sprite-palette-catalog"):null;

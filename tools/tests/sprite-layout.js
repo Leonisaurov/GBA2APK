@@ -433,6 +433,19 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         x=>x.writeUInt16LE(0x3001,atRead+4),x=>x.writeUInt16LE(0xdce1,reverse+90)]){
         const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).sites.has(ROM+atRead),false);
     }
+    const withFrames=Buffer.from(b),imageAt=0x5170+id*8,pixels=0x51a0+id*32;
+    withFrames.writeUInt32LE(ROM+imageAt,tpl+12);
+    withFrames.writeUInt32LE(ROM+pixels,imageAt);
+    withFrames.writeUInt32LE(32,imageAt+4);withFrames[pixels]=0xe2;
+    const imageLayouts=api.prepare(withFrames).plans;
+    const img=imageLayouts.flatMap(x=>[...x.rows.values()]).find(x=>x.template===ROM+tpl);
+    assert.equal(img?.images,ROM+imageAt);
+    const staticImages=api.prepareActorImages(withFrames,new Map(),null,imageLayouts);
+    assert.deepEqual(staticImages.entries.get(ROM+imageAt),{addr:ROM+imageAt,from:ROM+pixels,bytes:32});
+    const noStatic=Buffer.from(withFrames);noStatic.writeUInt16LE(img.capacity+32,imageAt+4);
+    assert.ok(!api.prepare(noStatic).plans.some(x=>x.rows.has(ROM+tpl)));
+    const badPtr=Buffer.from(withFrames);badPtr.writeUInt32LE(ROM+tpl,imageAt);
+    assert.ok(!api.prepare(badPtr).plans.some(x=>x.rows.has(ROM+tpl)));
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
         ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text,shadow,ROM+oam].join(" ")+"\n");

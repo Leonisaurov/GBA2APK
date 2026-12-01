@@ -69,6 +69,7 @@ function prepare(rom,sprites,actors=new Map(),actorCallbacks=new Map()){
         tables.add(t.anims);
         affineTables.add(t.affines);
         protectedRanges.push([t.template-ROM,24],[t.affines-ROM,4],[t.oam-ROM,8]);
+        if(t.images)protectedRanges.push([t.images-ROM,8]);
     }
     for(const [addr,row] of actors){
         const [oam,subsprites,anims,images,affines]=row.refs;
