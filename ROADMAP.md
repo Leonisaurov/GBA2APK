@@ -51,9 +51,12 @@ app ni prueban que el guardado instantáneo de Android esté disponible.
   acotados, cancelación al perder el enlace y reconexión en otro flujo.
   Pasó el intercambio entre dos estados GBA por TCP local sin bloquear el
   hilo de juego.
-- [ ] Conectar el núcleo al bus SIO, con reloj del juego y sesiones que no
-  bloqueen la CPU. Probar cada transporte entre dos teléfonos Android
-  con una ROM pública y después un intercambio iniciado por un juego.
+- [x] Conectar de modo optativo el núcleo al bus SIO del juego y probar
+  los registros, interrupción y transferencia iniciada por código ARM
+  traducido en dos instancias de `Game` sin ROM, en memoria y por TCP local.
+- [ ] Añadir selección Android y simular cada transporte y casos de
+  permisos/desconexión contra el mismo flujo del juego. La exactitud
+  por bit y la interoperabilidad con teléfonos físicos quedan separadas.
 
 Mientras el enlace esté activo, mantener la velocidad normal y evitar cargas
 de estado, retroceso o trucos hasta tener una política de sincronización probada.

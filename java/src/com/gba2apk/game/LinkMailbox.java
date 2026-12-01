@@ -16,8 +16,10 @@ final class LinkMailbox implements MultiplayerSession.Mailbox,Closeable {
 
     LinkMailbox(LinkConnection link){
         this.link=link;
-        reader=worker("gba-link-reader",this::read);
-        writer=worker("gba-link-writer",this::write);
+        // The embedded Android Java compiler has no LambdaMetafactory
+        // in its SDK boot classpath; these are ordinary Java classes.
+        reader=worker("gba-link-reader",new Runnable(){public void run(){LinkMailbox.this.read();}});
+        writer=worker("gba-link-writer",new Runnable(){public void run(){LinkMailbox.this.write();}});
         reader.start();writer.start();
     }
     private static Thread worker(String name,Runnable work){

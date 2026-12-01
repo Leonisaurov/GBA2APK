@@ -456,3 +456,18 @@ si un extremo ya la completó, ni reanudación de una sesión rota.
 `bash java/check-link-session.sh` verifica rondas y rechazos en memoria
 y sobre TCP local con trabajadores de I/O. No cablea la sesión a
 `Game`, no modela el tiempo por bit y no verifica juego entre teléfonos.
+
+El runtime `Game` admite una sesión opt-in mediante
+`attachMultiplayer`/ `detachMultiplayer` en el hilo del juego. Solo
+intercepta el rango SIO multijugador cuando está seleccionado; las demás
+lecturas y escrituras mantienen la ruta anterior. El hilo del juego
+procesa la bandeja y publica el bit SIO de IF antes del siguiente bloque,
+nunca desde un trabajador de transporte. La conexión y una ronda viva
+no son estado serializable: no cargar puntos de control con una conexión
+activa. Aún no hay menú de conexión en la APK.
+
+`bash java/check-link-game.sh` ejecuta dos instancias `Game` en JVM sin
+ROM, con instrucciones traducidas que escriben los registros SIO. Comprueba
+el intercambio en memoria y por TCP loopback, IRQ, lecturas por byte/
+halfword/word, desconexión y conservación de la ruta sin enlace. El
+momento exacto del cable físico y los teléfonos son etapas distintas.

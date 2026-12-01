@@ -18,6 +18,10 @@ public final class Game {
         objPri=new int[W*H], objColor=new int[W*H];
     private final byte[] windows=new byte[W*H];
     private boolean windowed, effects;
+    private static final int SIO_DATA0=0x120,SIO_CONTROL=0x128,SIO_SEND=0x12a,SIO_RCNT=0x134,SIO_IRQ=7;
+    // Transport and protocol state belong to this live connection, not a cartridge checkpoint.
+    private transient MultiplayerSerial sioMultiplayer;
+    private transient MultiplayerSession sioSession;
     final byte[] rom, ewram=new byte[0x40000], iwram=new byte[0x8000], io=new byte[0x400],
         palette=new byte[1024], vram=new byte[0x18000], oam=new byte[1024], save;
     private final boolean flash,serialEeprom;
@@ -154,6 +158,28 @@ public final class Game {
         return (control&0x8000)!=0?match==mask:match!=0;
     }
     public int keysRegister(){return rh(0x04000130);}
+    /** Game-thread attachment. The caller owns and closes the transport off this thread. */
+    void attachMultiplayer(boolean child,MultiplayerSession.Mailbox mailbox){
+        java.util.Objects.requireNonNull(mailbox);
+        detachMultiplayer();
+        sioMultiplayer=new MultiplayerSerial(child);
+        sioMultiplayer.writeRcnt(raw16(io,SIO_RCNT));
+        sioMultiplayer.writeControl(raw16(io,SIO_CONTROL));
+        sioMultiplayer.writeSend(raw16(io,SIO_SEND));
+        sioSession=new MultiplayerSession(sioMultiplayer,child,mailbox);
+    }
+    void detachMultiplayer(){
+        if(sioSession==null)return;
+        sioSession.disconnect();
+        if(sioMultiplayer.takeInterrupt())flag(SIO_IRQ);
+        sioSession=null;sioMultiplayer=null;
+    }
+    private void pollMultiplayer(){
+        if(sioSession==null)return;
+        sioSession.pump();
+        if(sioMultiplayer.takeInterrupt())flag(SIO_IRQ);
+    }
+
     public void stepFrame(int budget) { stepFrame(budget,true); }
     // En diagnósticos sin comparación visual puede omitirse la composición
     // de píxeles; el reloj, las interrupciones y registros no cambian.
@@ -179,6 +205,8 @@ public final class Game {
                 if(serial!=t){if(raster!=null)render(raster);return;}
             }
 
+            // Only this owner thread updates SIO state and IF, between CPU blocks.
+            pollMultiplayer();
             if(waitKind!=0&&!irqInFlight()&&(CPSR&31)!=0x12){
                 int flags=raw16(io,0x202)&IRQ_MASK;
                 int match=waitKind==1 ? flags&raw16(io,0x200) : flags&waitMask;
@@ -826,6 +854,10 @@ public final class Game {
                     // even after the channel stops.
                     int t=(off-0x100)>>2;return (timers[t]>>>((off&1)*8))&255;
                 }
+                if(sioMultiplayer!=null&&sioMultiplayer.enabled()&&off>=SIO_DATA0&&off<SIO_SEND+2){
+                    int v=readMultiplayerHalf(off&~1);
+                    return (v>>>((off&1)*8))&255;
+                }
                 if(off==0x201||off==0x203)return io[off]&0x3f;
                 if(off==0x208)return io[off]&1;
                 if(off==0x209)return 0;
@@ -937,8 +969,11 @@ public final class Game {
                 if(off==0x202||off==0x203){io[off]&=~v;return;}
                 if(off==0x130||off==0x131||off==6||off==7)return;
                 if(off>=0x90&&off<0xa0){putWaveByte(off-0x90,v);return;}
-                setIo(off&~1,(off&1)==0?(raw16(io,off)&0xff00)|(v&255):
-                    (io[off-1]&255)|((v&255)<<8));
+                int half=off&~1;
+                // Never merge the BUSY/READY status bits into an unrelated guest write.
+                int old=sioMultiplayer!=null&&sioMultiplayer.enabled()&&half>=SIO_DATA0&&half<SIO_CONTROL?
+                    readMultiplayerHalf(half):raw16(io,half);
+                setIo(half,(off&1)==0?(old&0xff00)|(v&255):(old&255)|((v&255)<<8));
             }
             return;
         }
@@ -1217,7 +1252,31 @@ public final class Game {
     void putTypedCrtWords(int dest,int[] offset,int[] values){
         for(int i=0;i<offset.length;i++)ww(dest+offset[i],values[i]);
     }
+    private int readMultiplayerHalf(int off){
+        if(off==SIO_CONTROL)return sioMultiplayer.readControl();
+        if(off==SIO_SEND)return sioMultiplayer.readSend();
+        return sioMultiplayer.readReceive((off-SIO_DATA0)>>>1);
+    }
+    private boolean writeMultiplayerHalf(int off,int val){
+        if(sioMultiplayer==null)return false;
+        if(off==SIO_RCNT){sioMultiplayer.writeRcnt(val);return false;}
+        if(off==SIO_CONTROL){
+            boolean start=sioMultiplayer.writeControl(val);
+            if(!sioMultiplayer.enabled())return false;
+            // Store guest configuration only; live status is rendered by the SIO model.
+            put16(io,off,val&~MultiplayerSerial.BUSY);
+            if(start)sioSession.startRound();
+            return true;
+        }
+        if(off==SIO_SEND){sioMultiplayer.writeSend(val);return false;}
+        if(off>=SIO_DATA0&&off<SIO_CONTROL&&sioMultiplayer.enabled()){
+            sioMultiplayer.writeReceive((off-SIO_DATA0)>>>1,val);
+            return true;
+        }
+        return false;
+    }
     private void setIo(int off,int val) {
+        if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
         if(off==0x130||off==6)return;
         if(off==0x132){
             int before=raw16(io,off),pressed=(~raw16(io,0x130))&1023;

@@ -1,0 +1,98 @@
+package com.gba2apk.game;
+
+import java.net.InetAddress;
+import java.util.ArrayDeque;
+import java.util.function.BooleanSupplier;
+
+public final class MultiplayerGameProbe {
+    private static final int DATA=0x04000120, CTRL=0x04000128, SEND=0x0400012a, RCNT=0x04000134, IF=0x04000202;
+    private static final int MODE=MultiplayerSerial.MODE|MultiplayerSerial.IRQ, BUSY=MultiplayerSerial.BUSY,
+        READY=MultiplayerSerial.READY, ERROR=MultiplayerSerial.ERROR, IRQ=1<<7;
+    private static final int START_PC=0x080000d0;
+    private static final int P=0xca21,C=0x7e19;
+    private static void expect(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+    private static final class Queue implements MultiplayerSession.Mailbox {
+        final ArrayDeque<byte[]> data=new ArrayDeque<>();
+        Queue peer;
+        boolean open=true;
+        @Override public boolean isOpen(){return open;}
+        @Override public boolean offer(byte[] message){return open&&peer.open&&peer.data.offer(message);}
+        @Override public byte[] poll(){return data.poll();}
+    }
+    private static Game game(boolean child,MultiplayerSession.Mailbox mailbox,int word){
+        Game g=new Game(new byte[0]);g.R[0]=word;g.R[2]=MODE;
+        g.attachMultiplayer(child,mailbox);
+        return g;
+    }
+    private static void frame(Game g){g.stepLogicFrame(350000);}
+    private static void drive(Game a, Game b, BooleanSupplier done) throws Exception {
+        long limit=System.nanoTime()+4_000_000_000L;
+        while(!done.getAsBoolean()){
+            frame(a);frame(b);
+            if(System.nanoTime()-limit>=0)throw new AssertionError("game-thread session timed out");
+            Thread.sleep(1);
+        }
+    }
+    private static void start(Game p){
+        p.R[2]=MODE|BUSY;p.R[15]=START_PC;frame(p);
+        expect((p.rh(CTRL)&BUSY)!=0,"translated STRH starts serial transfer");
+        expect((p.rh(IF)&IRQ)==0,"IRQ not asserted in soliciting block");
+    }
+    private static void done(Game g,int p,int c){
+        expect(g.rw(DATA)==(c<<16|p)&&g.rw(DATA+4)==-1,"completed receive slots and empty participants");
+        expect(g.rb(DATA)==(p&255)&&g.rb(DATA+1)==(p>>>8),"byte view");
+        expect((g.rh(CTRL)&BUSY)==0&&(g.rh(IF)&IRQ)!=0,"busy cleared and SIO IF asserted");
+    }
+    private static void raw(){
+        Game g=new Game(new byte[0]);
+        g.ww(DATA,0x85a1ebea);g.wh(CTRL,MODE|BUSY);g.wb(SEND+1,0x7d);
+        expect(g.rw(DATA)==0x85a1ebea&&g.rh(CTRL)==(MODE|BUSY)&&g.rh(SEND)==0x7d00&&g.rh(IF)==0,
+            "legacy unconnected bus unchanged");
+        Queue here=new Queue(),there=new Queue();here.peer=there;there.peer=here;
+        g.attachMultiplayer(false,here);g.wh(RCNT,0x8000);
+        g.ww(DATA,0x7567c3ff);g.wh(CTRL,0x1000|BUSY);g.wh(SEND,0x98a2);
+        expect(g.rw(DATA)==0x7567c3ff&&g.rh(CTRL)==0x1080&&g.rh(SEND)==0x98a2&&g.rh(RCNT)==0x8000,
+            "other SIO modes retain raw bus");
+        frame(g);
+        expect(there.data.isEmpty(),"no network messages in other modes");
+        g.detachMultiplayer();
+    }
+    private static void memory() throws Exception {
+        Queue pm=new Queue(),cm=new Queue();pm.peer=cm;cm.peer=pm;
+        Game p=game(false,pm,P),c=game(true,cm,C);
+        drive(p,c,()->(p.rh(CTRL)&READY)!=0&&(c.rh(CTRL)&READY)!=0);
+        expect(p.rw(CTRL)==(P<<16|MODE|READY),"word view includes send and dynamic control");
+        expect((c.rb(CTRL)&MultiplayerSerial.CHILD)!=0,"child role bit");
+        c.wh(CTRL,MODE|BUSY);expect((c.rh(CTRL)&BUSY)==0&&pm.data.isEmpty(),"guest child cannot start");
+        c.wh(DATA,0x1234);c.wb(DATA+1,0x9f);
+        expect(c.rh(DATA)==0x9f34,"multi receive writes and byte merge");
+        start(p);p.wh(SEND,0xffff);
+        frame(c);expect((c.rh(CTRL)&BUSY)!=0&&c.rw(DATA)==-1,"child latches and clears slots");
+        c.wb(SEND,0x51);
+        expect((c.rh(IF)&IRQ)==0,"read/write cannot deliver IRQ without boundary");
+        frame(p);frame(c);done(p,P,C);done(c,P,C);
+        p.wb(IF,IRQ);c.wb(IF,IRQ);
+        p.wh(SEND,P+1);start(p);
+        cm.open=false;pm.open=false;frame(p);frame(c);
+        expect((p.rh(CTRL)&(READY|BUSY|ERROR))==ERROR&&(p.rh(IF)&IRQ)!=0,"disconnect is visible, pending round aborted");
+        p.wh(CTRL,0x1000);p.ww(DATA,0x87654321);
+        expect(p.rw(DATA)==0x87654321&&p.rh(CTRL)==0x1000,"leaving mode restores default IO");
+    }
+    private static void tcp() throws Exception {
+        InetAddress local=InetAddress.getByName("127.0.0.1");
+        try(TcpLink.Listener listener=TcpLink.listen(local,0);
+            LinkMailbox pm=new LinkMailbox(TcpLink.connect(local,listener.port(),2000));
+            LinkMailbox cm=new LinkMailbox(listener.accept())){
+            Game p=game(false,pm,P),c=game(true,cm,C);
+            drive(p,c,()->(p.rh(CTRL)&READY)!=0&&(c.rh(CTRL)&READY)!=0);
+            start(p);
+            drive(p,c,()->(p.rh(IF)&IRQ)!=0&&(c.rh(IF)&IRQ)!=0);
+            done(p,P,C);done(c,P,C);
+        }
+    }
+    public static void main(String[] args) throws Exception{
+        expect(Program.NO_CARTRIDGE,"detached output required");
+        raw();memory();tcp();
+        System.out.println("PASS translated SIO MMIO in two Game instances, IRQ boundary, and in-memory/TCP rounds without ROM");
+    }
+}
