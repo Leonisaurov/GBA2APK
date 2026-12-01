@@ -27,3 +27,37 @@ for(const [id,start,wrap,from] of [[0,0x280,0x420,0x610],[1,0x2c0,0x480,0x750]])
     fs.writeFileSync(`${dir}/wram-member-${id}.expect`,[delta,ROM+from,...values].join(" ")+"\n");
 }
 console.log("PASS two EWRAM member LZ77 modes and 14 rejecting mutations");
+for(const [id,loader,wrap,outer,arena] of [[0,0x360,0x500,0x240,0x03001120],[1,0x3a0,0x560,0x282,0x03002160]]){
+    const b=Buffer.alloc(0xe00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
+    const lit=(p,r,a,v)=>{h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));w(a,v);};
+    w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59f0000);w(0x204,0xe12fff10);w(0x208,ROM+outer+1);
+    const inner=loader+100,arenaSlot=loader+132;
+    [0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x468a,0x0600,0x0e04,0x46a1,
+        0x0417,0x0c3e,0x041b,0x0c1d,0x46a8].forEach((op,i)=>h(loader+i*2,op));
+    h(loader+28,0xe000|((inner-20-loader-32)/2));
+    lit(inner-20,0,arenaSlot,arena);
+    [0x464a,0x0111,0x3004,0x1809,0x4642,0x0150,0x6809,0x1809,0x4650]
+        .forEach((op,i)=>h(inner-18+2*i,op));
+    bl(inner,wrap);h(inner+4,0xe7fe);
+    h(wrap,0xdf11);h(wrap+2,0x4770);
+    const cases=[];
+    for(let n=0;n<2;n++){
+        const p=outer+n*20,slot=(outer+60)&~3,src=0x740+0x100*n+0x20*id,bytes=(n+1)*32;
+        lit(p,1,slot+4*n,ROM+src);h(p+2,0x2000|n);h(p+4,0x2200);h(p+6,0x2301);
+        bl(p+8,loader);h(p+12,n?0xe7fe:0xe002);
+        w(src,0x10|(bytes<<8));
+        for(let i=0,q=src+4;i<bytes;i++){if(!(i&7))b[q++]=0;b[q++]=(61+n*47+i*13+id)&255;}
+        cases.push([ROM+src,bytes]);
+    }
+    const match=rom=>api.veneers(rom).get(wrap*2+1)?.rows.filter(x=>x.plan.tileLoader)??[];
+    assert.deepEqual(match(b).map(({link,plan})=>[link,plan.source,plan.data.length,plan.arena]),
+        cases.map(([source,n])=>[ROM+inner+5,source,n,arena]));
+    for(const [p,v] of [[loader+10,0x4682],[inner-10,0x464b],[outer+4,0x2201],[wrap,0xdf12]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(v,p);
+        assert.equal(match(bad).length,p===outer+4?1:0);
+    }
+    fs.writeFileSync(`${dir}/tile-loader-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/tile-loader-${id}.expect`,[id,ROM+wrap,ROM+inner+5,arena,...cases.flat()].join(" ")+"\n");
+}
+console.log("PASS two relocated shared tile loaders, two streams each and rejecting mutations");

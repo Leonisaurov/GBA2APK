@@ -251,6 +251,47 @@ function wramMemberCall(rom,p,svc){
     return {source:source.value,dest:null,sourceEnd:ROM+d.end,info:0,data:d.data,
         rle:false,halfword:false,clearR3:true,wramMember:true,delta};
 }
+
+// Thumb tile loader: the outer call supplies a ROM asset and a zero copy
+// count. The shared loader preserves the asset in r10, computes the RAM
+// destination from its background descriptor, and invokes LZ77-WRAM.
+function tileLoaderCall(rom,p,svc){
+    if(svc!==0x11||p<0xd8)return null;
+    const h=q=>rom.readUInt16LE(q);
+    if(![0x4800,0x464a,0x0111,0x3004,0x1809,0x4642,0x0150,0x6809,0x1809,0x4650]
+        .every((op,i)=>i===0?(h(p-20)&0xff00)===op:h(p-20+2*i)===op))return null;
+    const arena=literal(rom,p-20,true);
+    if(!arena||(arena.value&3)||arena.value<0x03000000||arena.value+64>0x03007ffc)return null;
+    const entry=p-100;
+    if(entry<0xc0||![0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x468a,0x0600,0x0e04,0x46a1,
+        0x0417,0x0c3e,0x041b,0x0c1d,0x46a8].every((op,i)=>h(entry+2*i)===op))return null;
+    return {entry,p,arena};
+}
+
+function tileLoaderAsset(rom,c,loader){
+    const h=q=>rom.readUInt16LE(q),values=new Map();
+    for(let q=c-2;q>=Math.max(0xc0,c-10);q-=2){
+        const op=h(q),rd=op>>>8&7;
+        if(values.has(rd))break;
+        if((op&0xf800)===0x2000&&rd<=3)values.set(rd,{value:op&255});
+        else if((op&0xff00)===0x4900){
+            const source=literal(rom,q,true);
+            if(!source)break;
+            values.set(1,source);
+        }else break;
+        if(values.has(0)&&values.has(1)&&values.has(2)&&values.has(3)){
+            const source=values.get(1);
+            if(source.literal===undefined||values.get(2).value!==0||values.get(0).value>=4)return null;
+            const d=decode(rom,source.value-ROM,false,false),at=source.value-ROM;
+            if(!d||d.size>0x8000||(d.size&31)||
+                [[q,c+4],[loader.entry,loader.p+4],[source.literal,source.literal+4],
+                 [loader.arena.literal,loader.arena.literal+4]].some(([lo,hi])=>at<hi&&d.end>lo))return null;
+            return {source:source.value,sourceEnd:ROM+d.end,dest:null,info:0,data:d.data,
+                rle:false,halfword:false,clearR3:true,tileLoader:true,arena:loader.arena.value};
+        }
+    }
+    return null;
+}
 function candidates(rom,thumb,mask,value,start,end){
     if(start>=end)return [];
     if(thumb&&typeof rom.matchHalfwords==="function")return rom.matchHalfwords(mask,value,start,end);
@@ -301,6 +342,7 @@ exports.veneers=function(rom){
         }
     }
     let total=0,bytes=0;
+    const tileLoaders=new Map(),thumbCalls=[];
     if(!wrappers.size)return new Map();
     for(const thumb of [false,true]){
         const width=thumb?2:4;
@@ -311,10 +353,15 @@ exports.veneers=function(rom){
                 const hi=rom.readUInt16LE(p),lo=rom.readUInt16LE(p+2);
                 if((lo&0xf800)!==0xf800)continue;
                 dst=p+4+((hi<<21)>>9)+2*(lo&2047);
+                thumbCalls.push([p,dst]);
             }else dst=p+8+4*((rom.readUInt32LE(p)<<8)>>8);
             const direct=wrappers.get(2*dst+Number(thumb));
             const w=direct||crossRelay(rom,dst,thumb,wrappers);
             if(!w)continue;
+            if(thumb&&direct){
+                const loader=tileLoaderCall(rom,p,w.service);
+                if(loader){loader.wrapper=w;tileLoaders.set(loader.entry,loader);}
+            }
             const plan=callPlan(rom,p,thumb,w.service,4)||(thumb?(vramOffsetCall(rom,p,w.service)||wramMemberCall(rom,p,w.service)):null);
             if(!plan)continue;
             const overlaps=(start,end)=>(plan.source<ROM+end&&plan.sourceEnd>ROM+start)||
@@ -323,6 +370,15 @@ exports.veneers=function(rom){
             if(++total>128||(bytes+=plan.data.length)>0x40000)return new Map();
             w.rows.push({link:ROM+p+4+Number(thumb),plan});
         }
+    }
+    for(const [call,target] of thumbCalls){
+        const loader=tileLoaders.get(target);
+        if(!loader)continue;
+        const plan=tileLoaderAsset(rom,call,loader),w=loader.wrapper,link=ROM+loader.p+5;
+        if(!plan||plan.source<ROM+w.p+4&&plan.sourceEnd>ROM+w.entry||
+            w.rows.some(row=>row.link===link&&row.plan.source===plan.source))continue;
+        if(++total>128||(bytes+=plan.data.length)>0x40000)return new Map();
+        w.rows.push({link,plan});
     }
     const sites=new Map();
     for(const w of wrappers.values())sites.set(2*w.p+Number(w.thumb),w);
@@ -335,7 +391,7 @@ exports.emit=function(dir,plans,veneers=[]){
             out.push(`static void apply${i}(Game g){g.installFastFill(${hex(p.source)},${hex(p.dest)},${hex(p.control)},${hex(p.fill)});}`);
             return;
         }
-        const dynamic=p.vramOffset||p.wramMember;
+        const dynamic=p.vramOffset||p.wramMember||p.tileLoader;
         const dest=dynamic?"g.R[1]":hex(p.dest);
         const end=dynamic?`g.R[1]+${p.data.length}`:hex(p.destEnd);
         const zero=dynamic?end:hex(p.zeroFrom);
@@ -351,16 +407,24 @@ exports.emit=function(dir,plans,veneers=[]){
     });
     veneers.forEach((v,i)=>{
         out.push(`static void veneer${i}(Game g){switch(g.R[14]){`);
-        v.rows.forEach(r=>{
+        const rows=new Map();
+        for(const r of v.rows){if(!rows.has(r.link))rows.set(r.link,[]);rows.get(r.link).push(r);}
+        for(const [link,choices] of rows){
+          out.push(`case ${hex(link)}:`);
+          choices.forEach(r=>{
             const p=plans[r.index];
             const infoGuard=p.fast||p.info?`&&g.R[2]==${hex(p.fast?p.control:p.info)}`:"";
             const destGuard=p.vramOffset?
                 `g.R[6]==0x06000000&&g.R[1]==g.R[${p.offsetReg}]&&g.R[1]>=0x06000000&&g.R[1]<=${hex(VRAM_END-p.data.length)}&&(g.R[1]&1)==0`:
                 p.wramMember?
                 `g.R[5]>=0x02000000&&g.R[5]<=${hex(EWRAM_END-p.delta-p.data.length)}&&(g.R[5]&3)==0&&g.R[1]==g.R[5]+${p.delta}`:
+                p.tileLoader?
+                `g.R[10]==g.R[0]&&g.R[6]==0&&(g.R[9]&~3)==0&&g.R[1]>=0x02000000&&g.R[1]<=${hex(EWRAM_END-p.data.length)}&&(g.R[1]&3)==0&&g.R[1]==g.rw(${hex(p.arena+4)}+16*g.R[9])+32*(g.R[8]&65535)`:
                 `g.R[1]==${hex(p.dest)}`;
-            out.push(`case ${hex(r.link)}:if(g.R[0]==${hex(p.source)}&&${destGuard}${infoGuard}){apply${r.index}(g);return;}break;`);
-        });
+            out.push(`if(g.R[0]==${hex(p.source)}&&${destGuard}${infoGuard}){apply${r.index}(g);return;}`);
+          });
+          out.push("break;");
+        }
         out.push("default:break;}",
             `g.swi(${v.thumb?v.service:v.service<<16},${hex(ROM+v.p)});}`);
     });
