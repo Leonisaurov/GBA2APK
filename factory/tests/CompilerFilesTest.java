@@ -65,7 +65,8 @@ public final class CompilerFilesTest {
             if(unpackedFiles.count()<=32)throw new AssertionError("no ejercitó el límite anterior");
         }
         if(!Files.isRegularFile(unpacked.resolve("node-shim.js"))||
-           !Files.isRegularFile(unpacked.resolve("menu-text-lowering.js")))
+           !Files.isRegularFile(unpacked.resolve("menu-text-lowering.js"))||
+           !Files.isRegularFile(unpacked.resolve("menu-option-rows.js")))
             throw new AssertionError("faltaron módulos del paquete");
         reject(()->CompilerFiles.extract(new ByteArrayInputStream(full),unpacked));
         reject(()->CompilerFiles.extract(new ByteArrayInputStream(zip(null,"../Program.java")),unpacked));

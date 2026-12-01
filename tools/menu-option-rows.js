@@ -1,0 +1,94 @@
+"use strict";
+const find=require("./halfword-candidates");
+const BASE=0x08000000, HEADER=0xc0, hex=x=>"0x"+x.toString(16);
+
+// Paired {text, action} rows are used by two independent consumers of
+// the same menu IDs. The allocation ends at the next descriptor, and
+// all four producers emit constant IDs through the same RAM append leaf.
+function prepare(rom,expanders,decode){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const fits=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,...ops)=>!(p&1)&&fits(p,ops.length*2)&&ops.every((op,i)=>h(p+2*i)===op);
+    const bl=p=>fits(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800
+        ?p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const literal=(p,r)=>{
+        if(!fits(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const pool=((p+4)&~3)+4*(h(p)&255);
+        return fits(pool,4)?w(pool):null;
+    };
+    const isRam=(addr,count=1)=>addr!==null&&addr>=0x02000000&&addr+count<=0x02040000;
+    const sites=new Map(),targets=new Map(),roots=new Set();
+    if(!expanders.size)return {sites,targets,roots};
+    let bles;
+    for(const p of find(rom,0xffff,0x6801,HEADER+106,rom.length-1200)){
+        const f=p-106,alt=p-36,c=p+1074,publish=c-164,recv=publish-260;
+        if(!eq(f,0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb083,0x4680,0x0609,0x0e0e,0x7800,0x0600,0x1600,0x0400,0x0c02)||
+            !eq(f+30,0x4682)||(h(f+32)&0xff00)!==0x4900||!eq(f+34,0x4689)||
+            !eq(f+38,0x0410,0x1405,0x186c,0x7821,0x1c07,0x2903,0xd001,0x2908,0xd115)||
+            !eq(p-6,0x7820,0x00c0,0x4450,0x6801,0x4648)||!expanders.has(bl(p+4))||
+            !eq(alt-6,0x7821,0x00c9,0x4451,0x6809,0x012b,0x1b5b,0x041b,0x0c1b,0x2208)||
+            !eq(bl(alt+12),0xb5f0,0x4647,0xb480,0xb085,0x0600,0x0e00))continue;
+        const base=literal(f+28,0),list=literal(f+36,1),at=base-BASE,countSlot=literal(p+54,0);
+        if(base===null||(base&3)||!fits(at,24)||!isRam(list,9)||!isRam(countSlot)||!eq(p+56,0x7800,0x4281,0xda0b))continue;
+        if(!eq(c-20,0xb500)||(h(c-18)&0xff00)!==0x4900||
+            !eq(c-12,0x7800,0x1880,0x7800,0x00c0,0x3104,0x1840,0x6801)||
+            literal(c-18,1)!==base||literal(c-16,2)!==list||
+            !eq(c+4,0x4281,0xd10f))continue;
+        if(!eq(publish+8,0x7800,0x1880,0x7800,0x00c0,0x3104,0x1840,0x6800,0x6018)||
+            literal(publish+2,1)!==base||literal(publish+4,2)!==list||
+            literal(publish+6,0)!==literal(c-14,0))continue;
+        // R0 is first loaded by a literal at c-14; the following byte load
+        // and both consumers agree on the exact cursor and vector slots.
+        const cursor=literal(publish+6,0),active=literal(publish,3);
+        if(!isRam(cursor)||!isRam(active,4)||(active&3)||
+            literal(recv,0)!==active||!eq(recv+2,0x6800)||!eq(bl(recv+4),0x4700)||
+            !eq(recv+8,0x0600,0x0e00,0x2801,0xd102))continue;
+        const init=f-496,append=f-432,normal=append+28,mode1=append+112,mode2=append+160,mode3=append+196;
+        if(!eq(init,0xb500)||literal(init+2,0)!==countSlot||!eq(init+4,0x2100,0x7001)||
+            !eq(init+12,0x2801,0xd105)||bl(init+16)!==mode2||
+            !eq(init+32,0x2801,0xd102)||bl(init+36)!==mode3||
+            !eq(init+46,0x2801,0xd102)||bl(init+50)!==mode1||bl(init+56)!==normal||
+            !eq(init+60,0xbc01,0x4700))continue;
+        if(!eq(append,0xb500,0x1c02,0x0612,0x0e12)||
+            literal(append+8,0)!==list||literal(append+10,1)!==countSlot||
+            !eq(append+16,0xbc01,0x4700)||
+            !eq(bl(append+12),0x780b,0x18c0,0x7002,0x7808,0x3001,0x7008,0x4770))continue;
+        const producerSites=[normal+18,normal+38,normal+44,normal+50,normal+56,normal+62,normal+68,
+            ...Array.from({length:7},(_,i)=>mode1+4+6*i),
+            ...Array.from({length:5},(_,i)=>mode2+4+6*i),
+            ...Array.from({length:5},(_,i)=>mode3+4+6*i)];
+        const calls=(bles??=Array.from(find(rom,0xf800,0xf000,HEADER,rom.length-3))).filter(q=>bl(q)===append);
+        if(calls.length!==producerSites.length||calls.some((q,i)=>q!==producerSites[i])||
+            calls.some(q=>(h(q-2)&0xff00)!==0x2000)||!eq(normal,0xb500)||
+            !eq(normal+12,0x2801,0xd102)||!eq(normal+32,0x2801,0xd102)||!eq(normal+72,0xbc01,0x4700)||
+            ![mode1,mode2,mode3].every((q,i)=>eq(q,0xb500)&&eq(q+2+6*(i===0?7:5),0xbc01,0x4700)))continue;
+        const ids=new Set(calls.map(q=>h(q-2)&255)),len=ids.size;
+        if(len<3||len>16||Math.max(...ids)!==len-1||!fits(at,8*len+8)||!isRam(list,len)||countSlot>=list&&countSlot<list+len)continue;
+        const window=f-194;
+        if(literal(window,0)!==base+8*len||!eq(bl(window+2),0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb081)||
+            !eq(window+6,0x7020,0x7820))continue;
+        const end=at+8*len,labels=[],actions=[];
+        const labelStarts=[...new Set(Array.from({length:len},(_,i)=>w(at+8*i)))].sort((a,b)=>a-b);
+        if(at<c+778&&init<end+8)continue;
+        for(let i=0;i<len;i++){
+            const text=w(at+8*i),action=w(at+8*i+4),off=action-BASE-1;
+            const limit=labelStarts[labelStarts.indexOf(text)+1]??text+64,t=decode(rom,text,Math.min(text+64,limit));
+            if(!t||!t.some(x=>x.kind==="placeholder"||x.kind==="glyph"&&x.code!==0)||t.some(x=>x.address>=base&&x.address<BASE+end)||
+                !(action&1)||!fits(off,10)||off<c+48||off>c+768||
+                !(eq(off,0xb500)||literal(off,1)===active&&(h(off+2)&0xff00)===0x4800&&eq(off+4,0x6008,0x2000,0x4770)))break;
+            labels.push(text);actions.push(action);
+        }
+        if(labels.length!==len||new Set(actions).size!==len||literal(c+2,0)!==actions[0]||
+            [p,alt,c,publish+20].some(q=>sites.has(BASE+q)))continue;
+        function lower(q,to,addr,offset,values){
+            const r=`R[${addr}]`,expr=values.reduceRight((s,v,i)=>`${r}==${hex(base+8*i+offset)}?${hex(v)}:${s}`,`g.rw(${r})`);
+            sites.set(BASE+q,`R[${to}]=${expr};`);
+            if(offset)targets.set(BASE+q,actions);
+        }
+        lower(p,1,0,0,labels);lower(alt,1,1,0,labels);
+        lower(c,1,0,4,actions);lower(publish+20,0,0,4,actions);
+        for(const label of labels)roots.add(label);
+    }
+    return {sites,targets,roots};
+}
+module.exports={prepare};

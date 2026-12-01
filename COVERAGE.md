@@ -37,6 +37,11 @@ flujo alcanzable cuando su dirección se conserva lejos de la copia.
 La prueba no confunde un grupo de literales saltado con instrucciones,
 y admite una última copia múltiple de menos registros si conserva
 los mismos orígenes, destinos y actualización en ambos lados.
+Las tablas de opciones del menú mantienen separados el texto y la
+función que se llama. La lista real de opciones acota sus filas, y
+se verifican por separado el consumidor de texto y el de funciones.
+Las lecturas que no correspondan al campo y fila demostrados no se traducen.
+
 Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.
 Las guardas vuelven a comprobar el tamaño del bloque reservado y

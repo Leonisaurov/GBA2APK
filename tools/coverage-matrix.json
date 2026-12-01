@@ -109,6 +109,7 @@
         "packed-slice-tiles",
         "mono-glyphs",
         "packed-glyphs",
+        "menu-option-rows",
         "resource-contract"
       ],
       "open": [
@@ -314,6 +315,9 @@
     },
     "bios-graphics": {
       "bash": "java/check-bios-visual.sh"
+    },
+    "menu-option-rows": {
+      "bash": "java/check-menu-option-rows.sh"
     },
     "packed-glyphs": {
       "bash": "java/check-packed-glyphs.sh"

@@ -702,6 +702,12 @@ function prepare(rom,fontPlans=[]){
         sites.set(ROM+p+8,`R[0]=R[0]==${hex(addr+24)}?${packed[6]}:g.rw(R[0]);`);
         if(roots.size+3<=256){roots.add(addr);for(const x of desc)roots.add(x);}
     }
+    const menuOptions=require("./menu-option-rows").prepare(rom,expanders,decode);
+    if(![...menuOptions.sites].some(([pc])=>sites.has(pc))){
+        for(const [pc,code] of menuOptions.sites)sites.set(pc,code);
+        for(const [pc,callbacks] of menuOptions.targets)targets.set(pc,callbacks);
+        for(const text of menuOptions.roots)roots.add(text);
+    }
     const begins=[...new Set([...roots,...(registerTexts.size<=80?registerTexts:[])])].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){
         const t=decode(rom,source,begins[i+1]??ROM+rom.length);if(!t)continue;
