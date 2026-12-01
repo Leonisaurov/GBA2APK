@@ -35,6 +35,7 @@ const javaPos = process.argv.indexOf("--java-dir");
 const javaDir = javaPos < 0 ? null : process.argv[javaPos + 1];
 const noCartridge = process.argv.includes("--no-cartridge");
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
+const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
   throw new Error("--audit requiere salida Java y un archivo de informe nuevo");
 const resourceAudit=process.argv.indexOf("--resource-audit");
@@ -881,7 +882,8 @@ function buildBlockTop(addr, thumb, queue) {
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       const fl = thumbFlow(half, next);
       if(auditPath&&fl.term==="dyn"&&!(n>=4&&prevAddr===a-2&&guardedThumbTransfers.has(a)))
-        auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic"};
+        auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic",
+          family:translationAudit.indirectFamily(true,half)};
       if (fl && typeof fl.target === "function") {
         const t = fl.target(a) >>> 0;
         if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: true,
@@ -1085,7 +1087,8 @@ function buildBlockTop(addr, thumb, queue) {
       lines.push(`  R[15] = 0x${((a + 8) >>> 0).toString(16)}u;`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       const fl = armFlow(instr, a);
-      if(auditPath&&fl.term==="dyn"&&!guardedLocalTransfers.has(a))auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic"};
+      if(auditPath&&fl.term==="dyn"&&!guardedLocalTransfers.has(a))
+        auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit.indirectFamily(false,instr)};
       for (const t of fl.succ) if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: (t & 1) === 1 });
       else if(auditPath)auditExternal.push({site:a,target:t,kind:"direct-outside-rom"});
       /* Registro de enlaces: data-proc (no-test) que usa PC como fuente y escribe
@@ -1588,7 +1591,7 @@ if (javaDir) {
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);
   if(translatedPalettes)console.error(`[sin-cartucho] ${translatedPalettes} transferencias convertidas a colores RGB`);
   if(auditPath){
-    const summary=require("./translation-audit")({entry:entryTarget,blocks,discarded,budget:maxBlocks});
+    const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks});
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
     summary.profileInputs={seedCount:profile?.seeds.length??null,
       observedStarts:profile?.observed?.length??0,requestedRelocations:profile?.relocations.length??null,

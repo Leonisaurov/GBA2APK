@@ -45,13 +45,52 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         for(const name of sites.values())counts.set(name,(counts.get(name)??0)+1);
         instructionModes[mode]={uniqueSites:sites.size,byMnemonic:Object.fromEntries([...counts].sort())};
     }
+    // Inventory every emitted unresolved terminator, including callback-
+    // rooted regions that entry-only traversal cannot see. Deduplicate
+    // splits by instruction site and ISA, not by Java block address.
+    const bySite=new Map();
+    for(const block of blocks){
+        const exit=block.auditExit;
+        if(!exit||exit.kind==="return"||block.aliasOf!==undefined)continue;
+        const mode=block.key&1?"thumb":"arm",id=mode+":"+exit.site;
+        const item=bySite.get(id)??{family:mode+"."+(exit.family??"other"),entryReachable:false};
+        item.entryReachable||=seen.has(block.key);
+        bySite.set(id,item);
+    }
+    const familyCounts=new Map();
+    for(const x of bySite.values()){
+        const row=familyCounts.get(x.family)??{emittedSites:0,entryReachableSites:0};
+        row.emittedSites++;if(x.entryReachable)row.entryReachableSites++;
+        familyCounts.set(x.family,row);
+    }
     return {
         version:1,scope:"entry and emitted static edges only; no runtime proof",
         entry,budget,budgetReached:blocks.filter(x=>x.aliasOf===undefined).length>=budget,
         translatedBlocks:blocks.length,reachableEmittedBlocks:[...seen].filter(k=>code.has(k)).length,
         completeGameProven:false,findings,
-        coverage:{instructions:{scope:"unique emitted instruction addresses reached by the audited static graph",modes:instructionModes}},
+        coverage:{instructions:{scope:"unique emitted instruction addresses reached by the audited static graph",modes:instructionModes},
+            indirectTransfers:{
+                scope:"unresolved indirect terminators in emitted blocks; no claims about undecoded code, conditional ARM exits or live coverage",
+                emittedSites:bySite.size,byFamily:Object.fromEntries([...familyCounts].sort())
+            }},
         examples:{missingStaticEdges:[...missing.values()].slice(0,24),indirect:indirect.slice(0,24),
             externalDirectEdges:external.slice(0,24),unloweredSites:unsupported.slice(0,24)}
     };
+};
+
+module.exports.indirectFamily=function(thumb,op){
+    if(thumb){
+        if((op&0xf800)===0xf800)return "bl-suffix";
+        if((op&0xff87)===0x4700)return "bx-register";
+        if((op&0xff87)===0x4487)return "add-pc-register";
+        if((op&0xff87)===0x4687)return "mov-pc-register";
+        if((op&0xf8ff)===0xc800)return "ldm-empty-list-pc";
+        if((op&0xff00)===0xbd00)return "pop-pc";
+    }else{
+        if((op&0x0ffffff0)===0x012fff10)return "bx-register";
+        if((op&0x0c10f000)===0x0410f000)return (op&0x0f7f0000)===0x051f0000?"ldr-pc-literal":"ldr-pc-memory";
+        if((op&0x0e100000)===0x08100000)return "ldm-pc";
+        if((op&0x0c00f000)===0x0000f000)return "alu-pc";
+    }
+    return "other";
 };
