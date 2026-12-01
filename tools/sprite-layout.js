@@ -322,6 +322,30 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
         }
         if(pairs.length===count)e.coordinates.set(ROM+p,{table:table.value,pairs});
     }
+    // A sibling caller may form the same row with another index
+    // register. Share the independently bounded table, not a new scan
+    // for arbitrary coordinate-looking values past its final row.
+    const coordinateTables=new Map();
+    for(const e of eng.values())if(e.coordinates.size){
+        const byBase=new Map();
+        for(const row of e.coordinates.values()){
+            if(byBase.has(row.table)&&byBase.get(row.table)?.pairs.length!==row.pairs.length)
+                byBase.set(row.table,null);
+            else if(!byBase.has(row.table))byBase.set(row.table,row);
+        }
+        coordinateTables.set(e,byBase);
+    }
+    if(coordinateTables.size)for(const p of find(rom,0xffff,0x5ed1,HEADER+10,rom.length-11)){
+        const a=p-10,bl=p+8;
+        if(!shape(a,[0x4800,0x4900,0x0092,0x1852,0x2300,0x5ed1,0x2302,0x5ed2])||
+            (h(p+6)&0xfffc)!==0x2300||!shape(bl,[0xf000,0xf800]))continue;
+        const e=entry.get(call(bl)),template=lit(a),table=lit(a+2),row=coordinateTables.get(e)?.get(table?.value);
+        if(!row||!template||!e.rows.has(template.value))continue;
+        const base=row.table-ROM,bytes=row.pairs.length*4;
+        if(ov(base,bytes,a,22)||ov(base,bytes,template.a,4)||ov(base,bytes,table.a,4))continue;
+        row.siblings??=[];
+        if(row.siblings.length<32)row.siblings.push(ROM+p);
+    }
     for(const p of find(rom,0xffff,0x7809,HEADER+8,rom.length-70)){
         const a=p-8,producer=p+14,loop=p+66,
             stem=[0x4900,0x1861,0x220a,0x5eb0,0x7809,0x1840,0x2101,0x9100,0x4649,0x4642,0x1c3b,0xf000,0xf800];
@@ -361,9 +385,11 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
         for(const [pc,reg,field] of [[0x60,0,4],[0x6c,0,8],[0x70,0,16],[0x76,0,20],
             [0x92,1,0],[0x9e,0,12],[0xfe,0,0],[0x126,1,2],[0x130,0,2]])
             f(pc,`R[${reg}]=NativeSpriteLayout.field${i}(g,R[8],${field});`);
-        for(const [j,[pc,{table}]] of [...e.coordinates].entries()){
+        for(const [j,[pc,{siblings=[]}]] of [...e.coordinates].entries()){
             for(const [d,reg,ax,signed] of [[0,1,0,true],[4,2,2,true],[42,0,2,false]])
                 sites.set(pc+d,`R[${reg}]=NativeSpriteLayout.coord${i}_${j}(g,R[6],${ax},${signed});`);
+            for(const alternate of siblings)for(const [d,reg,ax] of [[0,1,0],[4,2,2]])
+                sites.set(alternate+d,`R[${reg}]=NativeSpriteLayout.coord${i}_${j}(g,R[2],${ax},true);`);
         }
         for(const [j,[pc]] of [...e.offsets].entries())
             sites.set(pc,`R[1]=NativeSpriteLayout.offset${i}_${j}(g,R[1],R[4]);`);

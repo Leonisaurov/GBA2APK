@@ -49,7 +49,23 @@ for(const [i,call,ctor,tpl,base] of [[0,0xc00,0x320,0xa00,0xcf0],[1,0xdc0,0x370,
         b=>b.writeUInt32LE(ROM+tpl,slot),b=>b.writeUInt16LE(0x1411,helper+36)]){
         const b=Buffer.from(rom);bad(b);assert.equal(inspectOffset(b).size,0);
     }
+    const sibling=0xa80+i*0x280,siblingPool=sibling+0x38,reader=sibling+10;
+    lit(sibling,0,siblingPool);lit(sibling+2,1,siblingPool+4);
+    w(siblingPool,ROM+tpl);w(siblingPool+4,ROM+base);
+    seq(sibling+4,[0x0092,0x1852,0x2300,0x5ed1,0x2302,0x5ed2,0x2303]);bl(sibling+18,ctor);
+    h(sibling+22,0xe7fe);
+    w(call+0x48,ROM+sibling+1); // explicit second entry for the Java probe
+    const siblings=r=>api.prepare(r).sites;
+    assert.deepEqual(inspect(rom).get(ROM+load).siblings,[ROM+reader]);
+    assert.match(siblings(rom).get(ROM+reader),/R\[2\],0,true/);
+    assert.match(siblings(rom).get(ROM+reader+4),/R\[2\],2,true/);
+    for(const [at,val,width] of [[siblingPool,ROM+tpl+4,4],[siblingPool+4,ROM+base+4,4],[sibling+4,0x00d2,2],
+        [reader+4,0x5ed1,2],[sibling+20,0xf800,2]]){
+        const bad=Buffer.from(rom);
+        if(width===4)bad.writeUInt32LE(val>>>0,at);else bad.writeUInt16LE(val,at);
+        assert.equal(siblings(bad).has(ROM+reader),false);
+    }
     fs.writeFileSync(`${dir}/sprite-coordinates-${i}.gba`,rom);
-    fs.writeFileSync(`${dir}/sprite-coordinates-${i}.expect`,[ROM+call,ROM+base,pairs.length,...pairs.flat(),ROM+offsets,row.length,...row,ROM+alternate,0x110+i].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/sprite-coordinates-${i}.expect`,[ROM+call,ROM+base,pairs.length,...pairs.flat(),ROM+offsets,row.length,...row,ROM+alternate,0x110+i,ROM+sibling+1].join(" ")+"\n");
 }
-console.log("PASS two bounded OBJ coordinate and byte offset groups and 24 rejecting mutations");
+console.log("PASS two bounded OBJ coordinate and byte offset groups, sibling callers and 34 rejecting mutations");
