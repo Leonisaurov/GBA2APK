@@ -1,5 +1,5 @@
 "use strict";
-const find=require("./halfword-candidates");
+const find=require("./halfword-candidates"),{translateThumb}=require("./arm.js");
 const BASE=0x08000000, HEADER=0xc0, hex=x=>"0x"+x.toString(16);
 
 // Paired {text, action} rows are used by two independent consumers of
@@ -135,13 +135,53 @@ function prepare(rom,expanders,decode){
                 !eq(third+6,0x0600,0x1601,0x2900,0xd009,0x2900,0xdc04,0x2001,0x4240,0x4281,0xd022,0xe027,
                     0x2901,0xd01f,0xe024))continue;
             managed.push(decision);
-            for(const pos of [third+54,third+80]){
-                const entry=literal(pos+2,0),off=entry-BASE-1;
-                if(literal(pos,1)===dialogSlot&&eq(pos+4,0x6008)&&
-                    entry!==null&&(entry&1)&&off>third&&off<third+0x180&&eq(off,0xb500))
-                    managed.push(entry);
+            // Follow only executable control flow of admitted children.
+            // A successor has to come either from a live direct literal
+            // store into this same callback slot or from a call to the
+            // independently proved text+callback writer.
+            const children=new Set([startDialog,returnDialog,decision]),queue=[third];
+            const accept=entry=>{
+                const t=entry-BASE-1;
+                if(entry===null||!(entry&1)||t<first||t>=first+1024||
+                    !eq(t,0xb500)&&!eq(t,0xb510)||children.size>=16||children.has(entry))return false;
+                children.add(entry);queue.push(t);managed.push(entry);return true;
+            };
+            while(queue.length){
+                const entry=queue.shift(),todo=[[entry,0]],seen=new Set();
+                const visit=(addr,follow=0)=>{
+                    const key=addr*3+follow;
+                    if(addr>=entry&&addr<entry+192&&fits(addr,4)&&!seen.has(key))todo.push([addr,follow]);
+                };
+                while(todo.length&&seen.size<288){
+                    const [pc,follow]=todo.pop(),key=pc*3+follow;
+                    if(seen.has(key))continue;
+                    seen.add(key);
+                    const op=h(pc);
+                    if((op&0xf800)===0xf000){
+                        const callee=bl(pc);
+                        if(callee<0)continue;
+                        if(callee===writerDialog&&follow===2){
+                            const message=literal(pc-4,0),next=literal(pc-2,1),tokens=decode(rom,message,message+192);
+                            if(tokens&&tokens.some(t=>t.kind==="glyph"&&t.code!==0)&&
+                                tokens.every(t=>t.address<base||t.address>=BASE+end+16+4*len)){
+                                const admitted=accept(next)||children.has(next);
+                                if(admitted)roots.add(message);
+                            }
+                        }
+                        visit(pc+4);continue;
+                    }
+                    if(op===0x6008&&follow===2&&literal(pc-4,1)===dialogSlot)
+                        accept(literal(pc-2,0));
+                    if((op&0xf800)===0xe000){visit(pc+4+((op<<21)>>20));continue;}
+                    if((op&0xf000)===0xd000){
+                        if((op>>>8&15)<14){visit(pc+4+((op<<24)>>23));visit(pc+2);}
+                        continue;
+                    }
+                    if((op&0xff87)===0x4700||(op&0xff00)===0xbd00||
+                        (op&0xff87)===0x4687||translateThumb(op,BASE+pc,h(pc+2))===null)continue;
+                    visit(pc+2,Math.min(follow+1,2));
+                }
             }
-
         }
         function lower(q,to,addr,offset,values,table=base,stride=8){
             const r=`R[${addr}]`,expr=values.reduceRight((s,v,i)=>`${r}==${hex(table+stride*i+offset)}?${hex(v)}:${s}`,`g.rw(${r})`);

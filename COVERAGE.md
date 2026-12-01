@@ -99,6 +99,9 @@ del resumen, tanto con posición de texto constante como en registro.
 Para un cuadro de confirmación, dos adaptadores verificados pueden
 compartir una plantilla y diferir solo en la selección inicial. Se
 prueban ambas variantes sin exponer el descriptor contiguo.
+Un diálogo también puede encadenar mensajes de estado y sus callbacks.
+Se confirman las ramas ejecutables y los argumentos antes de reconocer
+un sucesor; el programa conserva las publicaciones y las decisiones.
 
 Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.

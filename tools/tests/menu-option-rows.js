@@ -98,9 +98,18 @@ function fixture(shift){
     words(third,0xb500);bl(third+2,veneer);
     words(third+6,0x0600,0x1601,0x2900,0xd009,0x2900,0xdc04,0x2001,0x4240,0x4281,0xd022,0xe027,
         0x2901,0xd01f,0xe024);
+    words(third+34,0x4808,0x8800,0x2800,0xd001,0x2802,0xd103,0x4807,0x7800,0x2800,0xd10c);
+    words(third+60,0xe016);words(third+86,0xe009);
+    words(third+108,0x2000,0xbc02,0x4708);
     for(const [at,entry] of [[third+54,yes],[third+80,no]]){
         literal(at,1,(at+16)&~3,dialogSlot);literal(at+2,0,((at+16)&~3)+4,B+entry+1);words(at+4,0x6008);words(entry,0xb500);
     }
+    const terminal=yes+0x60,status=prompt+0x10;
+    literal(yes+2,0,yes+20,B+status);literal(yes+4,1,yes+24,B+terminal+1);
+    bl(yes+6,dialogWriter);words(yes+10,0x2000,0xbc02,0x4708);
+    words(no+2,0x2000,0xbc02,0x4708);
+    words(terminal,0xb500,0x2000,0xbc02,0x4708);
+    rom.set([0xb1,0xb2,0xff],status);
     const runner=recv-72,writer=recv-24,up=d2-78,handler=up-74;
     words(runner,0xb530,0x0600,0x0e05,0x00a8,0x1940,0x00c0);
     literal(runner+12,1,runner+32,0x03004100+shift);
@@ -147,16 +156,16 @@ function fixture(shift){
         word(descTable+4*i,B+label);descriptions.push(B+label);
     }
     return {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,
-        descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler,handoff,createHand,updateHand,initDialog,tick,first,second,third,yes,no,dialogWriter,prompt};
+        descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler,handoff,createHand,updateHand,initDialog,tick,first,second,third,yes,no,dialogWriter,prompt,terminal,status};
 }
-let rejectedCount=0,companionRejected=0,paletteRejected=0,handlerRejected=0,upRejected=0,followupRejected=0,dialogRejected=0;
+let rejectedCount=0,companionRejected=0,paletteRejected=0,handlerRejected=0,upRejected=0,followupRejected=0,dialogRejected=0,flowRejected=0;
 for(const offset of [0,0x134]){
-    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler,handoff,createHand,updateHand,initDialog,tick,first,second,third,yes,no,dialogWriter,prompt}=fixture(offset);
+    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb,up,runner,writer,handler,handoff,createHand,updateHand,initDialog,tick,first,second,third,yes,no,dialogWriter,prompt,terminal,status}=fixture(offset);
     const run=r=>prepare(r,new Set([expand]),decode);
     const {sites,roots,targets,colors,colorSites}=run(rom);
     assert.deepEqual([...sites.keys()],[p,alt,c,publish+20,d1,d2,up].map(x=>B+x));
-    assert.deepEqual([...roots],[B+prompt,...texts,...new Set(descriptions)]);
-    const followups=[createHand,updateHand,first,second,third,yes,no].map(t=>B+t+1);
+    assert.deepEqual([...roots],[B+prompt,B+status,...texts,...new Set(descriptions)]);
+    const followups=[createHand,updateHand,first,second,third,yes,no,terminal].map(t=>B+t+1);
     assert.deepEqual([...targets],[[B+c,[...actions,...followups]],[B+publish+20,[...actions,...followups]],[B+d1,[B+handler+1]]]);
     assert.deepEqual([...colors],[[B+style,rgb]]);
     assert.deepEqual([...colorSites],[[B+paint+0x4c,"R[0]=NativeMenuText.color(g,R[6],1);"],
@@ -225,7 +234,7 @@ for(const offset of [0,0x134]){
         mod[address]^=1;
         const x=run(mod);
         assert.deepEqual([...x.sites.keys()],[p,alt,c,publish+20].map(t=>B+t),address.toString(16));
-        assert.deepEqual([...x.roots],[B+prompt,...texts]);
+        assert.deepEqual([...x.roots],[B+prompt,B+status,...texts]);
         companionRejected++;
     }
     for(const mutate of [
@@ -268,13 +277,23 @@ for(const offset of [0,0x134]){
     }
     for(const address of [initDialog+10,initDialog+16,initDialog+32,initDialog+36,
         tick+22,tick+24,tick+40,tick+44,first+32,first+34,dialogWriter+36,dialogWriter+48,
-        dialogWriter+52,second+10,prompt+2]){
-        const mod=Buffer.from(rom);mod[address]^=1;
+        dialogWriter+52,second+10,prompt]){
+        const mod=Buffer.from(rom);if(address===prompt)mod[address]=0xfc;else mod[address]^=1;
         const x=run(mod);
         assert.deepEqual([...x.sites.keys()],[...sites.keys()],address.toString(16));
         assert.deepEqual(x.targets.get(B+c),[...actions,...followups.slice(0,2)]);
         assert.equal(x.roots.has(B+prompt),false);
         dialogRejected++;
     }
+    for(const mutate of [
+        r=>r.writeUInt16LE(0xe001,yes+2),r=>r.writeUInt16LE(0x4a02,yes+4),
+        r=>r[yes+24]^=1,r=>r[yes+6]^=1,r=>r[status]=0xfc,r=>r[terminal]^=1
+    ]){
+        const mod=Buffer.from(rom);mutate(mod);
+        const x=run(mod);
+        assert.deepEqual(x.targets.get(B+c),[...actions,...followups.slice(0,-1)]);
+        assert.equal(x.roots.has(B+status),false);
+        flowRejected++;
+    }
 }
-console.log(`menu option rows: 2 relocations, 126 bounded reads, 84 original-read fallbacks, ${rejectedCount} all-catalog, ${companionRejected} companion-only, ${paletteRejected} palette-only, ${handlerRejected} handler, ${upRejected} Up-only, ${followupRejected} action-successor, ${dialogRejected} dialog mutation rejections`);
+console.log(`menu option rows: 2 relocations, 126 bounded reads, 84 original-read fallbacks, ${rejectedCount} all-catalog, ${companionRejected} companion-only, ${paletteRejected} palette-only, ${handlerRejected} handler, ${upRejected} Up-only, ${followupRejected} action-successor, ${dialogRejected} dialog, ${flowRejected} reachable-flow mutation rejections`);
