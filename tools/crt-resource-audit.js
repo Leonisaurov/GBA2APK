@@ -553,24 +553,44 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         const op=w(p),base=op>>>16&15,value=op>>>12&15;
         if(base>12||value>12)continue;
         const pending=new Map(),resolved=new Map(),stores=new Set(),pools=[];
-        function need(r,roles){pending.set(r,(pending.get(r)||[]).concat(roles));}
-        need(base,["port"]);need(value,["control"]);
+        const need=(r,claims)=>pending.set(r,(pending.get(r)||[]).concat(claims));
+        const claim=role=>({role,eval:v=>v>>>0});
+        function assign(r,constant){
+            const claims=pending.get(r)||[];
+            for(const {role,eval:read} of claims){
+                const v=read(constant);
+                if(role==="port"&&v!==0x040000d4||resolved.has(role)&&resolved.get(role)!==v)return false;
+                resolved.set(role,v);
+            }
+            pending.delete(r);
+            return true;
+        }
+        need(base,[claim("port")]);need(value,[claim("control")]);
         for(let q=p-4;q>=Math.max(0xc0,p-48);q-=4){
             const ins=w(q),r=ins>>>12&15,n=ins>>>16&15,delta=ins&4095;
             if(((ins&0xfff00000)>>>0)===0xe5800000&&n<=12&&r<=12&&(delta===0||delta===4)&&!stores.has(delta)){
                 stores.add(delta);
-                need(n,["port"]);need(r,[delta===0?"source":"dest"]);
+                need(n,[claim("port")]);need(r,[claim(delta===0?"source":"dest")]);
             }else if(((ins&0xffff0ff0)>>>0)===0xe1a00000&&r<=12&&(ins&15)<=12){
                 if(pending.has(r)){const roles=pending.get(r);pending.delete(r);need(ins&15,roles);}
+            }else if(((ins&0xfe100000)>>>0)===0xe2000000&&r<=12&&n<=12){
+                const kind=ins>>>21&15,rot=(delta>>>8)*2,low=delta&255,
+                    constant=(low>>>rot|low<<((32-rot)&31))>>>0;
+                if(kind===13&&n===0){
+                    if(!assign(r,constant))break;
+                }else if([2,4,12,14].includes(kind)){
+                    if(pending.has(r)){
+                        const claims=pending.get(r);pending.delete(r);
+                        const apply=v=>(kind===2?v-constant:kind===4?v+constant:
+                            kind===12?v|constant:v&~constant)>>>0;
+                        need(n,claims.map(c=>({role:c.role,eval:v=>c.eval(apply(v))})));
+                    }
+                }else break;
             }else{
                 const constant=r<=12?ldr(q,r):null;
                 if(constant===null)break;
                 if(pending.has(r)){
-                    const roles=pending.get(r);
-                    if(roles.some(role=>role==="port"&&constant!==0x040000d4||
-                        resolved.has(role)&&resolved.get(role)!==constant))break;
-                    for(const role of roles)resolved.set(role,constant);
-                    pending.delete(r);
+                    if(!assign(r,constant))break;
                     pools.push(q+8+((ins&0x800000)?1:-1)*(ins&4095));
                 }
             }
