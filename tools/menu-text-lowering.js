@@ -548,11 +548,11 @@ function prepare(rom,fontPlans=[]){
     }
     // A byte-string copy into a typed RAM record consumes an immutable
     // terminated stream. Preserve its original stores and terminator.
+    const stringCopier=f=>shape(f,[0xb500,0x1c03,0xe002,0x701a,0x3301,0x3101,0x780a,0x1c10,
+        0x28ff,0xd1f8,0x20ff,0x7018,0x1c18,0xbc02,0x4708]);
     for(const p of find(rom,0xf800,0xf000,HEADER+10,rom.length-3)){
         const copier=bl(p);
-        if((h(p-2)&0xff00)!==0x4900||!shape(copier,[0xb500,0x1c03,0xe002,
-            0x701a,0x3301,0x3101,0x780a,0x1c10,0x28ff,0xd1f8,0x20ff,0x7018,
-            0x1c18,0xbc02,0x4708]))continue;
+        if((h(p-2)&0xff00)!==0x4900||!stringCopier(copier))continue;
         const literalDest=(h(p-4)&0xff00)===0x4800?lit(p-4):null,helper=bl(p-6);
         const ram=addr=>addr>=0x02000000&&addr<0x02040000||addr>=0x03000000&&addr<0x03008000;
         let typed=ram(literalDest);
@@ -567,6 +567,37 @@ function prepare(rom,fontPlans=[]){
         const label=lit(p-2),tokens=typed&&label!==null?decode(rom,label,label+128):null;
         if(!tokens||tokens.length<2||!tokens.some(t=>t.kind==="glyph"&&t.code!==0)||roots.size>=256)continue;
         roots.add(label);
+        sites.set(ROM+copier+12,"R[2]=NativeMenuText.read(g,R[1]);");
+    }
+    // A second family initializes an entire contiguous array of string
+    // members. Prove the shared live arena and fixed spacing from all
+    // calls, then validate each immutable source independently.
+    for(const p of find(rom,0xffff,0x6820,HEADER+4,rom.length-32)){
+        const f=p-4;
+        if(!shape(f,[0xb510])||(h(f+2)&0xff00)!==0x4c00)continue;
+        const arena=lit(f+2);
+        if(arena===null||(arena&3)||!(arena>=0x02000000&&arena<=0x0203fffc||
+            arena>=0x03000000&&arena<=0x03007ffc))continue;
+        const copier=bl(p+8);
+        if(!stringCopier(copier))continue;
+        const rows=[],offsets=[],lengths=[];
+        let ended=false,stride=null,next=null;
+        for(let j=0;j<=32;j++){
+            const a=p+12*j;
+            if(shape(a,[0xbc10,0xbc01,0x4700])){ended=j>=3;break;}
+            if(j===32||!good(a,12)||!shape(a,[0x6820])||(h(a+2)&0xff00)!==0x4900||
+                !shape(a+4,[0x1840])||(h(a+6)&0xff00)!==0x4900||bl(a+8)!==copier)break;
+            const dest=lit(a+2),label=lit(a+6),text=label===null?null:decode(rom,label,label+64);
+            if(dest===null||dest>0x8000||!text||next!==null&&label!==next||
+                !text.some(x=>x.kind==="glyph"&&x.code!==0))break;
+            if(j===1)stride=dest-offsets[0];
+            if(j>0&&(stride<2||stride>64||dest-offsets[j-1]!==stride))break;
+            next=text.at(-1).address+1;
+            rows.push(label);offsets.push(dest);lengths.push(next-label);
+        }
+        if(!ended||lengths.some(n=>n>stride)||rows[0]-ROM<p+12*rows.length+6&&next-ROM>f||
+            roots.size+rows.length>256)continue;
+        for(const label of rows)roots.add(label);
         sites.set(ROM+copier+12,"R[2]=NativeMenuText.read(g,R[1]);");
     }
     // Decimal formatting combines a table of powers of ten and a

@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0x10d00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0x11000),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -533,6 +533,24 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     for(const m of [x=>x.writeUInt32LE(offset+24,defPool+12),x=>x.writeUInt16LE(0xc830,def+18),
         x=>x.writeUInt32LE(0x03000504,position+16),x=>{x[position+27]=1;},x=>{x[position+11]=4;}]){
         const bad=Buffer.from(b);m(bad);assert.equal(named(bad).has(ROM+def+18),false);
+    }
+    const copierBatch=0x10d00+id*0x9c,batchPool=(copierBatch+76)&~3,
+        fieldTexts=0x10f00+id*0x24,fieldCount=3+id,fieldStride=12+id*8;
+    h(copierBatch,0xb510);lit(copierBatch+2,4,batchPool);w(batchPool,live);
+    const fixedFields=[];
+    for(let j=0;j<fieldCount;j++){
+        const q=copierBatch+4+12*j,field=batchPool+4+8*j,text=fieldTexts+4*j;
+        seq(q,[0x6820,0,0x1840]);lit(q+2,1,field);w(field,rel+j*fieldStride);
+        lit(q+6,1,field+4);w(field+4,ROM+text);
+        bl(q+8,copier);b.set([0xba,0xc2+id+j,0xb3,0xff],text);fixedFields.push(text);
+    }
+    seq(copierBatch+4+12*fieldCount,[0xbc10,0xbc01,0x4700]);
+    const initials=rom=>api.prepare(rom).exports;
+    assert(fixedFields.every(t=>initials(b).has(ROM+t)));
+    for(const edit of [x=>x.writeUInt32LE(rel+fieldStride+1,batchPool+12),
+        x=>x.writeUInt32LE(0x06000000,batchPool),x=>x.writeUInt32LE(ROM+fieldTexts+5,batchPool+16),
+        x=>x.writeUInt16LE(0x4600,copierBatch+4+12*fieldCount)]){
+        const bad=Buffer.from(b);edit(bad);assert(fixedFields.every(t=>!initials(bad).has(ROM+t)));
     }
     const dispatch=0xe120+id*0x30,dPool=(dispatch+36)&~3,funcs=0xe240+id*0x20,bridge=0xe200,
         out=0xe280+id*0x30,callRoots=[ROM+out+1,ROM+out+9,ROM+out+17];
