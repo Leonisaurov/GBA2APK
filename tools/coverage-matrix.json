@@ -28,6 +28,7 @@
         "arm-pc-immediate",
         "arm-rotated-literals",
         "arm-subword-literals",
+        "thumb-rotated-fields",
         "pc-local-slots",
         "pc-multi-slots",
         "interworking"
@@ -330,6 +331,10 @@
     },
     "reproducible-emission": {
       "bash": "java/check-reproducible-emission.sh",
+      "quick": true
+    },
+    "thumb-rotated-fields": {
+      "bash": "java/check-thumb-rotated-fields.sh",
       "quick": true
     },
     "arm-subword-literals": {

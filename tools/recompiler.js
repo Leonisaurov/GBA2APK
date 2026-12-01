@@ -412,13 +412,18 @@ function lowerPaletteTransfer(off, thumb, n) {
   translatedPalettes++;
   return `g.installRgbPalette(0x${(dest-0x05000000).toString(16)},new int[]{${colors.join(",")}});`;
 }
+function readRomUnsignedScalar(off,size){
+  const aligned=off-(off&(size-1));
+  if(off<0||aligned+size>rom.length)return null;
+  // ARM7TDMI rotates the aligned bus value within 32 bits even for
+  // an odd LDRH. No byte of the neighboring physical word is read.
+  const value=size===4?rom.readUInt32LE(aligned):size===2?rom.readUInt16LE(aligned):rom.readUInt8(aligned);
+  const shift=(off-aligned)*8;
+  return ((value>>>shift)|(value<<((32-shift)&31)))>>>0;
+}
 function lowerWordLiteral(addr, rd, cond) {
-  const aligned=(addr&~3)>>>0,off=aligned-ROM_BASE;
-  if(off<0||off+4>rom.length)return null;
-  // ARM7TDMI reads the aligned bus word and rotates it by the byte lane;
-  // reading from the unaligned file offset would pull in neighboring data.
-  const word=rom.readUInt32LE(off),shift=(addr&3)*8;
-  const value=((word>>>shift)|(word<<((32-shift)&31)))>>>0;
+  const aligned=(addr&~3)>>>0,value=readRomUnsignedScalar(addr-ROM_BASE,4);
+  if(value===null)return null;
   const body=rd===15?`R[15] = 0x${((value&~3)>>>0).toString(16)}u; goto gba_dispatch;`
     :`R[${rd}] = 0x${value.toString(16)}u;`;
   translatedLiterals++;
@@ -438,16 +443,14 @@ function lowerArmSubwordLiteral(pc,instr){
   const off=pc+8+(instr&0x800000?imm:-imm)-ROM_BASE;
   if(off<0||off>=rom.length)return null;
   let value;
-  if(type===0)value=rom.readUInt8(off);
-  else if(type===2)value=rom.readInt8(off);
+  if(type===0||type===1){
+    value=readRomUnsignedScalar(off,type===0?1:2);
+    if(value===null)return null;
+  }else if(type===2)value=rom.readInt8(off);
   else{
     const aligned=off&~1;
     if(aligned+2>rom.length)return null;
-    if(type===3)value=off&1?rom.readInt8(off):rom.readInt16LE(aligned);
-    else{
-      const word=rom.readUInt16LE(aligned);
-      value=off&1?(word>>>8)|(word<<24):word;
-    }
+    value=off&1?rom.readInt8(off):rom.readInt16LE(aligned);
   }
   translatedLiterals++;
   const body=`R[${rd}] = 0x${(value>>>0).toString(16)}u;`;
@@ -524,8 +527,8 @@ function lowerThumbLiteralField(off, ins) {
   const literal=((off+2)&~3)+(load&255)*4;
   if(literal+4>rom.length)return null;
   const ptr=rom.readUInt32LE(literal), delta=((ins>>>6)&31)*size, pos=ptr-0x08000000+delta;
-  if(pos<0||pos+size>rom.length||(pos&(size-1)))return null;
-  const value=size===4?rom.readUInt32LE(pos):size===2?rom.readUInt16LE(pos):rom.readUInt8(pos);
+  const value=readRomUnsignedScalar(pos,size);
+  if(value===null)return null;
   translatedLiterals++;
   return `if (R[${rn}] == 0x${ptr.toString(16)}u) { R[${rd}] = 0x${value.toString(16)}u; } else { R[${rd}] = gba_${size===4?"rw":size===2?"ldrh":"rb"}(R[${rn}]+${delta}); }`;
 }
