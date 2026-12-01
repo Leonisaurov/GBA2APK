@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."&&pwd)
-d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
+if [[ ${1-} == --fixtures ]]; then
+    [[ $# == 2 && -d $2 ]] || exit 2
+    d=$2
+else
+    [[ $# == 0 ]] || exit 2
+    d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
+fi
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 node - "$d" "$root" <<'JS'
 const fs=require("node:fs"),assert=require("node:assert/strict"),dir=process.argv[2];
@@ -47,13 +53,14 @@ for(let i=0;i<6;i++){
         if(width===4)wrong.writeUInt32LE(val,off);else wrong.writeUInt16LE(val,off);
         assert.equal(cb.collect(wrong).size,0);
     }
-    fs.writeFileSync(`${dir}/callbacks-${i}.gba`,b);
-    fs.writeFileSync(`${dir}/callbacks-${i}.expect`,[ram,9+2*i,b.readUInt32LE(src),b.readUInt32LE(src+4)].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/crt-callbacks-${i}.gba`,b);
+    fs.writeFileSync(`${dir}/crt-callbacks-${i}.expect`,[ram,9+2*i,b.readUInt32LE(src),b.readUInt32LE(src+4)].join(" ")+"\n");
 }
 JS
+if [[ ${1-} == --fixtures ]]; then exit 0; fi
 for n in 0 1 2 3 4 5;do
-    node "$root/tools/recompiler.js" "$d/callbacks-$n.gba" 80 --java-dir "$d/g$n" --profile "$root/tools/profile-empty.json" --no-cartridge --typed-crt
+    node "$root/tools/recompiler.js" "$d/crt-callbacks-$n.gba" 80 --java-dir "$d/g$n" --profile "$root/tools/profile-empty.json" --no-cartridge --typed-crt
     "${j}javac" --release 8 -d "$d/c$n" "$d/g$n/"*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/ThumbCrtCallbackProbe.java"
-    rm "$d/callbacks-$n.gba";read -r -a x < "$d/callbacks-$n.expect"
+    rm "$d/crt-callbacks-$n.gba";read -r -a x < "$d/crt-callbacks-$n.expect"
     "${j}java" -cp "$d/c$n" com.gba2apk.game.ThumbCrtCallbackProbe "${x[@]}"
 done

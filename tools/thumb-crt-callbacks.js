@@ -1,6 +1,6 @@
 "use strict";
 const find=require("./halfword-candidates");
-const {translateARM,translateThumb}=require("./arm");
+const {translateARM,translateThumb}=require("./arm.js");
 const ROM=0x08000000;
 function collect(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);

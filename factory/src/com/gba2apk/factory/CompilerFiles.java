@@ -19,7 +19,7 @@ final class CompilerFiles {
     private static final String[] INPUTS={
         "arm.js","recompiler.js","java_backend.js","profile.json","exec_seeds.json","iwram_relocs.json",
         "pcm-lowering.js","find-pcm-loaders.js","video-lowering.js","halfword-candidates.js",
-        "irq-table-lowering.js","crt-resource-audit.js","copied-interworking-proof.js","record-cursor-lowering.js",
+        "irq-table-lowering.js","crt-resource-audit.js","thumb-crt-callbacks.js","copied-interworking-proof.js","record-cursor-lowering.js",
         "mono-glyph-lowering.js","local-arm-dispatch.js","local-thumb-dispatch.js","bios-visual-lowering.js",
         "irq-bootstrap-lowering.js","cpuset-bank-audit.js","thumb-callback-catalog.js","direct-sound-tables.js","audio-player-descriptors.js","audio-sequence-template.js","dma-arm-bank.js","thumb-copy-loop-bank.js","stack-flash-reader.js","flash-catalog.js","palette-buffer-copy.js","oam-template.js","sprite-reset-template.js","save-section-layout.js","stack-flash-loops.js","bg-layer-layout.js","heap-lz77-assets.js","window-layout.js","song-catalog.js","compressed-sprite-sheets.js","sprite-palette-catalog.js","sprite-layout.js","obj-pivot-layout.js","sprite-animations.js","q8-sine-lowering.js","mp2k-track.js","mp2k-driver-lowering.js","mp2k-voices.js","frame-skin-catalog.js","menu-text-lowering.js",
         "snek-pcm.txt","snek-video.txt"
