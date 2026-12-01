@@ -189,10 +189,63 @@ function reentrancySlots(rom){
     return [...slots].filter(([,targets])=>targets.size>=2).map(([address])=>address);
 }
 
+// A nullable pointer slot is an initialized data word, not an instruction
+// or arbitrary RAM prefix. Prove the stack-spilled address, exact load,
+// null branch, and the guarded pointer's indexed field use.
+function nullableStartupSlots(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),slots=new Set();
+    const literal=(p,r)=>{
+        const x=h(p),pool=((p+4)&~3)+4*(x&255);
+        return x>>>8===0x48+r&&fits(pool,4,rom.length)?w(pool):null;
+    };
+    for(const p of candidateOffsets(rom,0xf800,0x9800,0xc4,rom.length-13)){
+        const r=h(p)>>>8&7,stack=h(p)&255,index=h(p+8)>>>8&7,dst=h(p+12)&7,
+            nullExit=p+10+2*((h(p+6)<<24)>>24);
+        if(h(p+2)!==(0x6800|r<<3|r)||h(p+4)!==(0x2800|r<<8)||
+            h(p+6)>>>8!==0xd0||nullExit<p+14||!fits(nullExit,2,rom.length)||
+            index===r||h(p+10)>>>8!==0x20||index===0||r===0||
+            h(p+12)!==(0x5800|index<<6|r<<3|dst))continue;
+        const field=literal(p+8,index);
+        if(field===null||field<4||field>0x1000||field&3)continue;
+        for(let q=p-2;q>=Math.max(0xc2,p-48);q-=2){
+            const x=h(q);
+            if(x>>>11===0x12){
+                if((x&255)!==stack)continue;
+                const reg=x>>>8&7,slot=literal(q-2,reg);
+                if(slot!==null&&!(slot&3)&&(slot>=0x02000000&&slot<=0x0203fffc||
+                    slot>=0x03000000&&slot<=0x03007efc)){
+                    slots.add(slot);
+                    if(slots.size>128)return new Set();
+                }
+                break;
+            }
+            // Only low-register arithmetic, safe high MOV and literal
+            // loads may intervene. No SP adjust, stores via aliases, BL
+            // or alternate entry/return is allowed in this local proof.
+            if(x>>>11===9||(x&0xe000)===0||(x&0xf800)===0x2000||
+                (x&0xfc00)===0x4000||((x&0xff00)===0x4600&&((x&7)|((x>>>4)&8))<13))continue;
+            break;
+        }
+    }
+    return slots;
+}
+function installNullableSlots(rom,bank,slots){
+    const nullableOffsets=[];
+    for(const address of slots){
+        const offset=address-bank.dest;
+        if(offset<0||offset+4>bank.bytes||rom.readUInt32LE(bank.source-ROM+offset)!==0||
+            bank.literals.some(q=>overlaps(offset,4,q,4))||
+            bank.instructions.some(i=>overlaps(offset,4,i.offset,i.width)))continue;
+        nullableOffsets.push(offset);
+    }
+    return nullableOffsets.length?{...bank,nullableOffsets}:bank;
+}
+
 function closedPlans(rom,allowPartial=false){
     const regions=crtRegions(rom), plans=[];
     if(!regions.length)return plans;
     const candidates=[];
+    let nullableSlots=null;
     for(const pc of candidateOffsets(rom,0xffff,0xb5f8,0xc0,
             Math.max(0xc0,Math.min(rom.length,0x02000000)-0x29))){
         const c=inspectFramePattern(rom,regions,ROM+pc+1);
@@ -232,7 +285,10 @@ function closedPlans(rom,allowPartial=false){
                     const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints};
                     const bank=(row.bytes<=0x2000?proveExecutableBank(rom,input):null)||
                         (allowPartial?proveIsolatedEntries(rom,input):null);
-                    if(bank){rows.push(Object.assign({},row,{bank}));continue;}
+                    if(bank){
+                        if(nullableSlots===null)nullableSlots=nullableStartupSlots(rom);
+                        rows.push(Object.assign({},row,{bank:installNullableSlots(rom,bank,nullableSlots)}));continue;
+                    }
                 }
             }
             const choices=candidates.filter(c=>c.source===row.source&&c.bank===row.destination);
@@ -845,7 +901,8 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
             }
             if(row.bank){
                 const b=row.bank;
-                methods.push(`private static void copy${i}_${j}(Game g){g.installTypedCrtBank(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes},new int[]{${b.spans.join(",")}},new int[]{${b.literals.join(",")}},new int[]{${b.values.map(hex).join(",")}});}`);
+                const offsets=b.literals.concat(b.nullableOffsets??[]),values=b.values.concat((b.nullableOffsets??[]).map(()=>0));
+                methods.push(`private static void copy${i}_${j}(Game g){g.installTypedCrtBank(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes},new int[]{${b.spans.join(",")}},new int[]{${offsets.join(",")}},new int[]{${values.map(hex).join(",")}});}`);
                 continue;
             }
             if(row.forwarders){

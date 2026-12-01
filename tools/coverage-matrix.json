@@ -82,6 +82,7 @@
         "uniform-allocated-scalars",
         "scoped-string-copies",
         "crt",
+        "nullable-crt-slot",
         "crt-forwarder",
         "thumb-crt-callbacks",
         "constructor-arrays",
@@ -455,6 +456,10 @@
     },
     "memory-ranges": {
       "bash": "java/check-memory-range-startup.sh"
+    },
+    "nullable-crt-slot": {
+      "bash": "java/check-nullable-crt-slot.sh",
+      "quick": true
     },
     "crt": {
       "bash": "java/check-typed-crt.sh"
