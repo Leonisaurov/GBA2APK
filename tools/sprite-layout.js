@@ -517,10 +517,19 @@ function prepareActorImages(rom,actors,animation,layouts){
     // A sprite graphics change sizes the current frame using the same
     // verified descriptor ABI as construction. Follow the sprite's live
     // image field into the size-in-tiles calculation and allocation flags.
-    if(entries.size)for(const p of find(rom,0xffff,0x8880,HEADER+2,rom.length-30)){
-        if(!shape(p-2,[0x68e0,0x8880,0x0940,0x0600,0x0e00,0x4682,0x1c27,0x373f,0x7839,0x2240,
-            0x4691,0x4648,0x4008,0x2800,0xd102,0x1c20]))continue;
-        sites.set(ROM+p,"R[0]=NativeSpriteLayout.actorImage(g,R[0],true);");
+    if(entries.size)for(const p of find(rom,0xffc0,0x8880,HEADER+18,rom.length-30)){
+        const op=h(p),image=op>>>3&7,size=op&7,src=h(p-2)>>>3&7;
+        if(h(p-2)!==(0x68c0|src<<3|image)||h(p+2)!==(0x0940|size<<3|size))continue;
+        const resize=shape(p-2,[0x68e0,0x8880,0x0940,0x0600,0x0e00,0x4682,0x1c27,0x373f,0x7839,0x2240,
+            0x4691,0x4648,0x4008,0x2800,0xd102,0x1c20]);
+        // The deallocator reads the old tile index from that same sprite,
+        // and computes the end of the run before its bounded bitmap loop.
+        const tile=h(p+4)&7,rev=h(p+8)&7,add=h(p+10),limit=add&7;
+        const release=(h(p+4)&0xfff8)===(0x8880|src<<3)&&h(p+6)===(0x0580|tile<<3|tile)&&
+            h(p+8)===(0x0d80|tile<<3|rev)&&
+            [0x1800|rev<<3|size<<6|limit,0x1800|size<<3|rev<<6|limit].includes(add)&&rev!==size&&
+            (h(p+14)&0xfff8)===(0x4280|(limit<<3))&&(h(p+16)&0xff00)===0xda00;
+        if(resize||release)sites.set(ROM+p,`R[${size}]=NativeSpriteLayout.actorImage(g,R[${image}],true);`);
     }
     // The frame queue publishes {source, VRAM target, byte length} and
     // a separate consumer passes the same fields to a verified CpuSet.

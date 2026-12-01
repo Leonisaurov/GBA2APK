@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x5200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x5300),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -341,10 +341,13 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     const resize=0x5110+id*0x20;
     seq(resize,[0x68e0,0x8880,0x0940,0x0600,0x0e00,0x4682,0x1c27,0x373f,0x7839,0x2240,
         0x4691,0x4648,0x4008,0x2800,0xd102,0x1c20]);
+    const releaseImage=0x5160+id*0x40;
+    seq(releaseImage,[0x68d8,0x8882,0x0952,0x8898,0x0580,0x0d81,0x1854,0x1c0b,0x42a3,0xda0e]);
     const images=api.prepareActorImages(b,avatars.records,actorAnims,api.prepare(b).plans);
     assert.equal(images.entries.size,2);assert.equal(images.entries.get(ROM+art+32)?.from,ROM+art+0x120);
     assert.match(images.sites.get(ROM+builder+0xa2),/actorImage/);
     assert.match(images.sites.get(ROM+resize+2),/actorImage.*true/);
+    assert.equal(images.sites.get(ROM+releaseImage+2),"R[2]=NativeSpriteLayout.actorImage(g,R[0],true);");
     const wrongShift=Buffer.from(b);wrongShift.writeUInt16LE(0x0980,resize+4);
     assert.equal(api.prepareActorImages(wrongShift,avatars.records,actorAnims,api.prepare(b).plans).sites.has(ROM+resize+2),false);
     const badImage=Buffer.from(b);badImage.writeUInt16LE(160,art+36);
@@ -439,7 +442,7 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         x=>x.writeUInt16LE(0x3001,atRead+4),x=>x.writeUInt16LE(0xdce1,reverse+90)]){
         const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).sites.has(ROM+atRead),false);
     }
-    const withFrames=Buffer.from(b),imageAt=0x5170+id*8,pixels=0x51a0+id*32;
+    const withFrames=Buffer.from(b),imageAt=0x5210+id*8,pixels=0x5250+id*32;
     withFrames.writeUInt32LE(ROM+imageAt,tpl+12);
     withFrames.writeUInt32LE(ROM+pixels,imageAt);
     withFrames.writeUInt32LE(32,imageAt+4);withFrames[pixels]=0xe2;
