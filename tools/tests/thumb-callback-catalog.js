@@ -451,7 +451,18 @@ for(const [id,n] of [[0,5],[1,11]]){
     const targets=Array.from({length:n},(_,i)=>i===1?0:BASE+root+8*(i%3)+1);
     targets.forEach((t,i)=>{w(base+4*i,t);b[bool+i]=i&1;b[values+i]=i%4+1;});
     for(let i=0;i<3;i++)seq(root+8*i,[0xb510,0x2000|i,0xbd10]);
-    const sites=api.publishedActorCatalog(b);
+    const other=0x6a2+id*0x26,otherPool=(other+14)&~3;
+    lit(other,3,otherPool,BASE+values);
+    seq(other+2,[0x7982,0x18d2,0x7812,0x4770]);
+    const {sites,columns,propertyReads}=api.publishedActorCatalog(b);
+    assert.deepEqual([...columns],[[BASE+bool,b.subarray(bool,values)],[BASE+values,b.subarray(values,values+n)]]);
+    assert.deepEqual([...propertyReads],[
+        [BASE+property+6,{base:BASE+values,address:0,dest:1}],
+        [BASE+property+34,{base:BASE+bool,address:0,dest:0}],
+        [BASE+other+6,{base:BASE+values,address:2,dest:2}]
+    ]);
+    const badRead=Buffer.from(b);badRead.writeUInt16LE(0x6812,other+6);
+    assert.equal(api.publishedActorCatalog(badRead).propertyReads.size,2);
     assert.deepEqual([...sites], [ctor+14,reset+24].map(p=>[BASE+p,{load:BASE+p,base:BASE+base,targets,address:1}]));
     for(const mutate of [
         x=>x.writeUInt16LE(0x6161,write+76),x=>x.writeUInt16LE(0x6041,reset+26),
@@ -459,7 +470,7 @@ for(const [id,n] of [[0,5],[1,11]]){
         x=>x.writeUInt32LE(BASE+root,base+4),x=>x.writeUInt32LE(0,base+4*(n-1)),
         x=>{x[bool+2]=2;},x=>{x[values+2]=16;}
     ]){
-        const bad=Buffer.from(b);mutate(bad);assert.equal(api.publishedActorCatalog(bad).size,0);
+        const bad=Buffer.from(b);mutate(bad);assert.equal(api.publishedActorCatalog(bad).sites.size,0);
     }
 }
 console.log("PASS independently bounded actor callback banks with sparse rows");

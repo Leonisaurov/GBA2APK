@@ -756,7 +756,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(thumbCallbacks&&((half&0xffc7)===0x6801||half===0x6800)){
         if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
           const plan=half===0x6800?indexedTaskCatalog?.get(a)||thumbCallbacks.inspectBoundedValueDispatch(rom,off):
-            publishedActorCatalog.get(a)||thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
+            publishedActorCatalog.sites.get(a)||thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
             thumbCallbacks.inspectStateDispatch(rom,off)||thumbCallbacks.inspectLoopedStateDispatch(rom,off)||(taskWriters.size?(thumbCallbacks.inspectTaskStateDispatch(rom,off,taskWriters)||thumbCallbacks.inspectCompanionTaskDispatch(rom,off,taskWriters)):null);
           thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);
           if(plan)thumbCallbackPlans.push(plan);
@@ -815,6 +815,10 @@ function buildBlockTop(addr, thumb, queue) {
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
       if(spritePalette&&spritePalette.sites.has(a))c=spritePalette.sites.get(a);
       if(indexedSprites?.sites.has(a))c=indexedSprites.sites.get(a);
+      if(publishedActorCatalog?.propertyReads.has(a)){
+        const {base,address,dest}=publishedActorCatalog.propertyReads.get(a);
+        c=`R[${dest}]=NativeThumbCallbacks.actorProperty(g,R[${address}],${base});`;
+      }
       if(actorSprites?.sites.has(a))c=actorSprites.sites.get(a);
       if(subsprites?.sites.has(a))c=subsprites.sites.get(a);
       if(actorSprites?.images?.sites.has(a))c=actorSprites.images.sites.get(a);
@@ -1637,7 +1641,8 @@ if (javaDir) {
   if(mp2k&&mp2k.sites.size)mp2kModule.emit(javaDir,mp2k.banks,rom,mp2kMixer);
   if(audioPlayers&&audioPlayers.plans.length)audioPlayersModule.emit(javaDir,audioPlayers.plans);
   if(directSound&&directSound.plans.length)directSoundModule.emit(javaDir,directSound.plans);
-  if(thumbCallbackPlans.length||objectMethods?.sites.size)thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods);
+  if(thumbCallbackPlans.length||objectMethods?.sites.size||publishedActorCatalog?.propertyReads.size)
+    thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods,publishedActorCatalog?.columns);
   if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);

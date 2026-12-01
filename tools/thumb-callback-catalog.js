@@ -379,7 +379,7 @@ function publishedActorCatalog(rom){
         if(!fit(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800)return -1;
         return p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
     };
-    const constructors=new Map(),resets=new Map(),properties=[],out=new Map();
+    const constructors=new Map(),resets=new Map(),properties=[],sites=new Map(),columns=new Map(),propertyReads=new Map();
     for(const p of find(rom,0xffff,0x6809,HEADER+14,rom.length-24)){
         if(eq(p-14,[0xb510,0x0400,0x0c00,0x0409])&&eq(p-4,[0x0b89,0x1909])&&eq(p+6,[0xbc10,0xbc01,0x4700])){
             const ptr=lit(p-6,4),f=bl(p+2);
@@ -428,15 +428,30 @@ function publishedActorCatalog(rom){
                 return !(t&1)||!fit(q,4)||overlaps(q,4,base,6*n)||spans.some(([s,l])=>overlaps(q,4,s,l))||
                     (h(q)&0xff00)!==0xb500||translateThumb(h(q),t-1,h(q+2))===null;
             }))continue;
-            candidates.push(targets);
+            candidates.push({targets,columns:[[yes.off,a],[value.off,b]]});
         }
-        if(candidates.length===1)for(const {p} of [ctor,reset])
-            out.set(BASE+p,{load:BASE+p,base:BASE+base,targets:candidates[0],address:1});
+        if(candidates.length!==1||columns.size>=32)continue;
+        const match=candidates[0];
+        if(match.columns.some(([off])=>columns.has(BASE+off)))continue;
+        for(const [off,data] of match.columns)columns.set(BASE+off,Buffer.from(data));
+        for(const {p} of [ctor,reset])sites.set(BASE+p,{load:BASE+p,base:BASE+base,targets:match.targets,address:1});
     }
-    return out;
+    // Close over all readers sharing the proved columns. Requiring the
+    // immediate byte selector, same two input registers at ADD, and byte
+    // result prevents promoting adjacent constants or word loads.
+    if(columns.size)for(const p of find(rom,0xf800,0x4800,HEADER,rom.length-8)){
+        const table=h(p)>>>8&7,src=lit(p,table),base=src?.off+BASE;
+        if(!columns.has(base))continue;
+        const read=h(p+2),add=h(p+4),last=h(p+6),idx=read&7,address=add&7;
+        if((read&0xf800)!==0x7800||idx===table||(add&0xfe00)!==0x1800||
+            ![(idx<<3)|(table<<6),(table<<3)|(idx<<6)].includes(add&0x01f8)||
+            (last&0xfff8)!==(0x7800|(address<<3)))continue;
+        propertyReads.set(BASE+p+6,{base,address,dest:last&7});
+    }
+    return {sites,columns,propertyReads};
 }
 
-function emit(dir,plans,objectTables){
+function emit(dir,plans,objectTables,actorColumns){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
         if(p.address!==undefined){
@@ -450,6 +465,14 @@ function emit(dir,plans,objectTables){
             `        int row=C${i}.length-remaining;`,
             `        if(row<0||row>=C${i}.length||source!=${hex(p.base)}+4*row)return g.rw(source);`,
             `        return C${i}[row];`, "    }");
+    }
+    if(actorColumns?.size){
+        lines.push("    static int actorProperty(Game g,int p,int source){int i=p-source;switch(source){");
+        for(const [base,a] of actorColumns)
+            lines.push(`        case ${hex(base)}:if(i>=0&&i<${a.length})return P${base}.charAt(i)-'A';break;`);
+        lines.push("        }return g.rb(p);","    }");
+        for(const [base,a] of actorColumns)
+            lines.push(`    private static final String P${base}="${Array.from(a,x=>String.fromCharCode(65+x)).join("")}";`);
     }
     if(objectTables&&objectTables.tables.size){
         lines.push("    static int objectMethod(Game g,int p){switch(p){");
