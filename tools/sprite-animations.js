@@ -1,18 +1,23 @@
 "use strict";
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0,hex=n=>"0x"+(n>>>0).toString(16);
-function prepare(rom,sprites){
+function prepare(rom,sprites,actors=new Map()){
     const sites=new Map(),pointers=new Map(),frames=new Map(),affinePointers=new Map(),affineFrames=new Map(),protectedRanges=[],
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
     const affineDispatch=[],dispatchSeeds=new Map();
     const result={sites,pointers,frames,affinePointers,affineFrames,affineDispatch,dispatchSeeds};
-    if(!sprites.length||!valid(HEADER,72))return result;
+    if(!sprites.length&&!actors.size||!valid(HEADER,72))return result;
     const tables=new Set(),affineTables=new Set();
     for(const p of sprites)for(const t of p.rows.values()){
         tables.add(t.anims);
         affineTables.add(t.affines);
         protectedRanges.push([t.template-ROM,24],[t.affines-ROM,4],[t.oam-ROM,8]);
+    }
+    for(const [addr,row] of actors){
+        const [oam,subsprites,anims,images,affines]=row.refs;
+        tables.add(anims);affineTables.add(affines);
+        protectedRanges.push([addr-ROM,36],[oam-ROM,8],[subsprites-ROM,8],[images-ROM,8],[affines-ROM,4]);
     }
     for(const p of sprites)for(const t of p.shadowAnimations??[])tables.add(t);
     for(const p of sprites)for(const a of p.shadowOam?.values()??[])for(const r of a.values())affineTables.add(r.affines);

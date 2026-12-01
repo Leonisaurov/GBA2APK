@@ -291,11 +291,22 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     for(let j=0;j<limit;j++){
         const at=registry+36*j;w(actorList+4*j,ROM+at);w(at,0x1100ffff+j*65536);h(at+6,128);
         h(at+8,16);h(at+10,32);
-        for(let k=0;k<5;k++)w(at+16+4*k,ROM+art+8*k);
+        [art,art+8,art+0x60,art+24,art+0x80].forEach((ref,k)=>w(at+16+4*k,ROM+ref));
     }
+    w(art,0x40080000);w(art+4,0x1000);
+    w(art+0x60,ROM+art+0x30);w(art+0x30,65535);
+    w(art+0x80,ROM+art+0x50);w(art+0x50,0x7fff);
     const avatars=api.prepareActors(b);
     assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,8);
     assert.deepEqual(avatars.tables.get(ROM+actorList),Array.from({length:limit},(_,j)=>ROM+registry+36*j));
+    const actorAnims=require("../sprite-animations").prepare(b,[],avatars.records);
+    assert.equal(actorAnims.pointers.get(ROM+art+0x60),ROM+art+0x30);
+    assert.equal(actorAnims.affinePointers.get(ROM+art+0x80),ROM+art+0x50);
+    const targetDir=require("node:path").join(dir,`actor-template-${id}`);
+    fs.mkdirSync(targetDir,{recursive:true});api.emit(targetDir,api.prepare(b).plans,null,[],new Map(),avatars);
+    const java=fs.readFileSync(require("node:path").join(targetDir,"NativeSpriteLayout.java"),"utf8");
+    assert.match(java,/return actorOam\(g,src,ptr,hi\)/);
+    assert.match(java,/int anim=g.rw\(src\+8\),image=g.rw\(src\+12\),affine=g.rw\(src\+16\)/);
     for(const m of [x=>x.writeUInt16LE(0xd800,choose+26),x=>x.writeUInt16LE(0x2100|limit,choose+28),
         x=>x.writeUInt16LE(0x69e0,compose+34),x=>x.writeUInt16LE(9,registry+8),
         x=>x.writeUInt32LE(0x05000200,registry+24)]){

@@ -403,7 +403,7 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
             lines.push(`        if(src==${hex(shadow)}&&ptr==${hex(r.oam)}&&g.rh(src)==${r.tileTag}&&g.rw(src+16)==${hex(r.affines)}&&g.rw(src+20)==${hex(r.cb)})return hi?second(${r.second}):first(${r.first});`);
         for(const [j,part] of groups.entries())lines.push(
             `        if(src>=${hex(part[0].template)}&&src<=${hex(part[part.length-1].template)})return oam${i}_${j}(g,src,ptr,hi);`);
-        lines.push("        return g.rw(ptr+(hi?4:0));","    }");
+        lines.push(actors?.records.size?"        return actorOam(g,src,ptr,hi);":"        return g.rw(ptr+(hi?4:0));","    }");
         for(const [j,part] of groups.entries()){
             lines.push(`    private static int field${i}_${j}(Game g,int src,int off){`,"        switch(src){");
             for(const r of part)lines.push(`        case ${hex(r.template)}:switch(off){`,
@@ -418,6 +418,17 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
         }
     }
     if(actors?.records.size){
+        lines.push("    static int actorOam(Game g,int src,int p,boolean hi){",
+            "        if((src&3)==0&&(src>=0x02000000&&src<=0x02040000-24||src>=0x03000000&&src<=0x03008000-24)&&g.rw(src+4)==p){",
+            "            int anim=g.rw(src+8),image=g.rw(src+12),affine=g.rw(src+16);");
+        const members=new Map();
+        for(const r of actors.records.values())
+            members.set([r.refs[0],...r.refs.slice(2)].join(":"),r);
+        for(const r of members.values())if(members.size<=1024){
+            const [o,,a,img,f]=r.refs;
+            lines.push(`            if(p==${hex(o)}&&anim==${hex(a)}&&image==${hex(img)}&&affine==${hex(f)})return hi?${hex(r.oam[1])}:${hex(r.oam[0])};`);
+        }
+        lines.push("        }return g.rw(p+(hi?4:0));","    }");
         lines.push("    static int actorLookup(Game g,int p){");
         for(const [base,ids] of actors.tables)lines.push(`        if(p>=${hex(base)}&&p<${hex(base+4*ids.length)}&&(p&3)==0)return A${base}[(p-${hex(base)})/4];`);
         lines.push("        return g.rw(p);","    }","    static int actorField(Game g,int p,int field){");
