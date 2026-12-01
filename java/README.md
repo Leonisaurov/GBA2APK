@@ -360,3 +360,22 @@ runtime.
 También se prueba una instalación posterior al arranque: un programa
 Thumb espera una pulsación y después ejecuta CpuSet o CpuFastSet y salta
 al banco copiado. El banco no está disponible antes de esa transición.
+
+### Cotejo independiente con ROMs públicas de prueba
+
+El arnés general tiene pruebas propias (`node tools/coverage-suite.js --full`).
+Para una comprobación separada, usa los binarios publicados por [GBA Tests](https://github.com/jsmolka/gba-tests/tree/a7113b67e63f83a9b321696ddd7042ccfad6c881).
+Coloca las ROMs seleccionadas en una carpeta local (por ejemplo, `ppu/shades.gba`
+y `ppu/stripes.gba` como `shades.gba` y `stripes.gba`):
+
+```sh
+node tools/check-external-gba-tests.js /ruta/a/roms shades stripes
+```
+
+El comando comprueba el SHA-256, traduce con perfil vacío, corre sin ROM y
+compara los colores RGB555 de todo el cuadro en `shades` y `stripes`. Puedes
+solicitar también `arm thumb memory sram flash64 flash128`; para esos programas
+aún no hay verificación automática del resultado. Un programa abortado se marca
+como `blocked`, y completar cuadros sin oráculo figura como `ran-unverified`,
+no como aprobado. Un resultado distinto de `verified` produce código de salida 1.
+No se incluyen ROMs, capturas ni archivos generados en el repositorio.
