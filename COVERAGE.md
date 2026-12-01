@@ -38,7 +38,9 @@ desalineados. Armwrestler cruza el salto y avanza hasta dibujar
 texto. Se comprueban las cadenas ASCII terminadas y su
 fuente de 8×8 mediante lectores ARM independientes, comparando
 los píxeles y los efectos en registros con el arnés con cartucho.
-Armwrestler completa dos cuadros; aún queda una tabla del menú.
+El catálogo de etiquetas comprueba el inicio, el límite y el avance
+de la fila antes de cargar cada puntero. Armwrestler abre su menú
+sin ROM; todavía no se ha completado su batería de instrucciones.
 Otra variante conserva y limpia un campo de WRAM antes de un salto
 acotado. El literal de esa zona solo se admite si coinciden la lectura,
 la limpieza, el registro preservado y el inicializador llamado.

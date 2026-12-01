@@ -92,6 +92,9 @@ const monoGlyphPlans=monoGlyphModule?monoGlyphModule.find(rom):[],monoGlyphRows=
 monoGlyphPlans.forEach((p,i)=>monoGlyphRows.set(p.site,i));
 const armNulText=monoGlyphModule?monoGlyphModule.findNulArm(rom):[],armNulLoads=new Map(),armNulRows=new Map();
 armNulText.forEach((p,i)=>{armNulLoads.set(p.site,i);armNulRows.set(p.glyphSite,i);});
+const armNulCatalogues=new Map();
+for(const p of armNulText)for(const c of p.catalogues)armNulCatalogues.set(c.site,armNulCatalogues.size);
+
 const monoPacked=monoGlyphModule?monoGlyphModule.findPacked(rom):[],monoPackedSites=new Map(monoPacked.map((p,i)=>[p.site,i]));
 const monoTextPlans=monoGlyphModule?monoGlyphModule.findText(rom,monoGlyphPlans):[],monoTextLoads=new Map();
 monoTextPlans.forEach((p,i)=>monoTextLoads.set(p.site,i));
@@ -1231,6 +1234,7 @@ function buildBlockTop(addr, thumb, queue) {
         if(p.continuation!==null)seedTarget(p.continuation);
         guardedLocalTransfers.add(p.bx);
       }
+      if(armNulCatalogues.has(a))c=`NativeArmNulText.label${armNulCatalogues.get(a)}(g);`;
       if(armNulLoads.has(a))c=`NativeArmNulText.char${armNulLoads.get(a)}(g);`;
       if(armNulRows.has(a))c=`NativeArmNulText.row${armNulRows.get(a)}(g);`;
       if(monoTextLoads.has(a))c=`NativeMonoGlyph.char${monoTextLoads.get(a)}(g);`;

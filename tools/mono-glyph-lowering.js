@@ -191,6 +191,16 @@ exports.findNulArm=function(rom){
         if(plan.size>8)return [];
     }
     if(!plan.size)return [];
+    function readLine(start){
+        let str="";
+        for(let n=0;n<=96&&start+n<rom.length;n++){
+            const c=rom.readUInt8(start+n);
+            if(c===0)return str;
+            if(c!==32&&(c<37||c>126))return "";
+            str+=String.fromCharCode(c);
+        }
+        return "";
+    }
     const calls=candidates(call,mask,MIN+24,rom.length-3,524288);
     const target=p=>p+8+((w(p)<<8)>>6),wrappers=new Map();
     for(const p of calls){
@@ -204,21 +214,23 @@ exports.findNulArm=function(rom){
         const t=target(p),printer=plan.get(t)||wrappers.get(t);
         if(!printer)continue;
         let start=-1;
-        for(let q=p-4;q>=p-16;q-=4){
+        for(let q=p-4;q>=Math.max(MIN,p-40);q-=4){
             start=literal(q,0);
             if(start>=0)break;
             const op=w(q),r=(op>>>12)&15;
-            if((op&0xffff0000)>>>0!==0xe3a00000||r<1||r>3)break;
+            if(r<1||r>=13)break;
+            // Straight-line coordinate setup may load a cursor byte and
+            // shift/add it into R1/R2, but must not touch the string R0.
+            if((op&0xffff0000)>>>0===0xe3a00000||
+                (op&0xff7f0000)>>>0===0xe51f0000||
+                ((op&0xfff00fff)>>>0===0xe5d00000&&((op>>>16)&15)<13)||
+                ((op&0xffff0010)>>>0===0xe1a00000&&(op&15)<13)||
+                ((op&0xfff00000)>>>0===0xe2800000&&((op>>>16)&15)<13))continue;
+            break;
         }
         if(start<printer.font+128||start>=rom.length||printer.messages.has(start))continue;
-        let str="",end=false;
-        for(let n=0;n<=96&&start+n<rom.length;n++){
-            const c=rom.readUInt8(start+n);
-            if(c===0){end=true;break;}
-            if(c!==32&&(c<37||c>126))break;
-            str+=String.fromCharCode(c);
-        }
-        if(end&&str)printer.messages.set(start,str);
+        const str=readLine(start);
+        if(str)printer.messages.set(start,str);
         if(printer.messages.size>256)return [];
     }
     const result=[];
@@ -239,17 +251,47 @@ exports.findNulArm=function(rom){
             bitmap.push(row);
         }
         if(bitmap.length!==count*8)continue;
-        const messages=[];
-        for(const [start,line] of p.messages){
-            let valid=true;
+        function valid(line){
             for(let i=0;i<line.length;i++){
                 const c=line.charCodeAt(i);
-                if(c!==32&&c-37>=count){valid=false;break;}
+                if(c!==32&&c-37>=count)return false;
             }
-            if(valid)messages.push({start:BASE+start,line});
+            return !!line;
         }
-        if(messages.some(m=>m.start===stop+BASE))result.push({site:p.site,glyphSite:p.glyphSite,
-            font:p.font+BASE,bitmap,messages});
+        const strings=new Map();
+        for(const [start,line] of p.messages)if(valid(line))strings.set(start,line);
+        // A row catalogue exists only when a fixed positive counter/stride
+        // and the consumer's exact post-increment load prove the extent.
+        // It cannot establish the independently witnessed font boundary.
+        const catalogues=[];
+        for(const l of calls){
+            if(plan.get(target(l))!==p||l<MIN+24||l+16>rom.length)continue;
+            const q=l-4,load=w(q),ptr=(load>>>16)&15,init=w(q-16),row=(init>>>12)&15,
+                step=w(q+8),limit=w(q+12),news=w(q-8);
+            if(ptr<4||ptr>=13||row<4||row>=13||row===ptr||
+                load!==(0xe4900004|(ptr<<16))>>>0||
+                (init&0xffff0f00)>>>0!==0xe3a00000||
+                (w(q-12)&0xfffff000)>>>0!==0xe3a01000||
+                news!==(0xe1a02000|row)>>>0||(w(q-4)&0xfffff000)>>>0!==0xe3a03000||
+                step!==(0xe2800008|(row<<16)|(row<<12))>>>0||
+                (limit&0xffffff00)>>>0!==(0xe3500000|(row<<16))>>>0||
+                w(q+16)!==0x1afffff7)continue;
+            const base=literal(q-20,ptr),first=init&255,last=limit&255,entries=(last-first)/8;
+            if(!Number.isInteger(entries)||entries<2||entries>20||last>160||
+                base<MIN||(base&3)||base+entries*4>p.font)continue;
+            const rows=[];
+            for(let i=0;i<entries;i++){
+                const start=w(base+4*i)-BASE,line=start>=stop&&start<rom.length?readLine(start):"";
+                if(!valid(line))break;
+                rows.push({start,line});
+            }
+            if(rows.length!==entries)continue;
+            if(catalogues.length>=16)return [];
+            for(const {start,line} of rows)strings.set(start,line);
+            catalogues.push({site:BASE+q,base:BASE+base,first,row,ptr,labels:rows.map(r=>BASE+r.start)});
+        }
+        if(strings.has(stop))result.push({site:p.site,glyphSite:p.glyphSite,font:p.font+BASE,bitmap,catalogues,
+            messages:Array.from(strings,([start,line])=>({start:BASE+start,line}))});
     }
     return result;
 };
@@ -267,6 +309,15 @@ exports.emitNulArm=function(dir,plans){
             'g.unsupported("par de píxeles fuera de la fuente ARM traducida");return;}',
             `int bits=PIXELS${i}.charAt(glyph*8+y)>>>(pair*2);g.R[1]=(bits&1)|((bits&2)<<7);g.R[10]=a+2;}`,
             `private static final String PIXELS${i}="${p.bitmap.map(b=>"\\u"+("0000"+(0x100+b).toString(16)).slice(-4)).join("")}";`);
+    }
+    let catalog=0;
+    for(const p of plans)for(const c of p.catalogues){
+        const i=catalog++;
+        out.push(`static void label${i}(Game g){int y=g.R[${c.row}]-${c.first},slot=y>>>3,a=g.R[${c.ptr}];`,
+            `if((y&7)!=0||slot>=${c.labels.length}||a!=${hex(c.base)}+slot*4){`,
+            'g.unsupported("fila fuera del catálogo de etiquetas ARM");return;}',
+            `g.R[0]=LABELS${i}[slot];g.R[${c.ptr}]=a+4;}`,
+            `private static final int[] LABELS${i}={${c.labels.map(hex).join(",")}};`);
     }
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeArmNulText.java"),out.join("\n")+"\n",{flag:"wx"});
