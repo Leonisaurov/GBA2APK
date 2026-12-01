@@ -145,8 +145,10 @@ function closedPlans(rom){
         for(const row of group){
             if(!row.bytes){rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;}
             if(row.role==="fill"){
-                if(w(row.source-ROM)!==0||row.bytes>0x40000){valid=false;break;}
-                rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;
+                if(row.bytes>0x40000){valid=false;break;}
+                // Bit 24 makes the source one scalar, independent of count.
+                // Embed that integer rather than a raw span of the cartridge.
+                rows.push(Object.assign({},row,{offsets:[],values:[],fillValue:w(row.source-ROM)}));continue;
             }
             // Linkers can emit initialized all-zero .data as a copy instead of
             // a fill. Only synthesize zeros if every word of that span agrees.
@@ -459,6 +461,10 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
         out.push(`static void copy${i}(Game g){switch(g.R[4]-12){`);
         for(const [j,row] of p.rows.entries()){
             out.push(`case ${hex(row.tableRow)}:copy${i}_${j}(g);return;`);
+            if(row.fillValue!==undefined){
+                methods.push(`private static void copy${i}_${j}(Game g){g.fillTypedCrtWords(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes},${hex(row.fillValue)});}`);
+                continue;
+            }
             if(row.bank){
                 const b=row.bank;
                 methods.push(`private static void copy${i}_${j}(Game g){g.installTypedCrtBank(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes},new int[]{${b.spans.join(",")}},new int[]{${b.literals.join(",")}},new int[]{${b.values.map(hex).join(",")}});}`);

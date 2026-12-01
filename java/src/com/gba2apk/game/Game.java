@@ -932,6 +932,11 @@ public final class Game {
         checkTypedCrtCopy(source,dest,control,bytes);
         for(int i=0;i<bytes;i+=4)ww(dest+i,0);
     }
+    void fillTypedCrtWords(int source,int dest,int control,int bytes,int value){
+        checkTypedCrtCopy(source,dest,control,bytes);
+        if((control&0xffe00000)!=0x85000000)unsupported("control CRT no corresponde a un relleno");
+        for(int i=0;i<bytes;i+=4)ww(dest+i,value);
+    }
     void installTypedCrtBank(int source,int dest,int control,int bytes,int[] code,int[] offsets,int[] values){
         checkTypedCrtCopy(source,dest,control,bytes);
         if((control&0xffe00000)!=0x84000000)unsupported("control CRT no corresponde a una copia de código");

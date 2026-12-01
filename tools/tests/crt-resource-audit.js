@@ -36,7 +36,7 @@ for(const [pc,at,src,dst] of [[0x500,0x1000,0x2000,0x03000400],[0x820,0x1600,0x2
     assert.equal(audit(unknown).catalogs.length,1);
     assert.deepEqual(closedPlans(unknown),[]);
     const notZero=Buffer.from(b);notZero.writeUInt32LE(2,src+0x80);
-    assert.deepEqual(closedPlans(notZero),[]);
+    assert.equal(closedPlans(notZero)[0].rows[1].fillValue,2);
     const [c]=r.catalogs;
     assert.deepEqual([c.consumer,c.bank,c.source,c.entries,c.parts,c.begin,c.end,c.status],
         [base+pc+1,dst,base+src,3,6,dst+0x20,dst+0x50,"structurally-typed-not-emitted"]);
