@@ -790,7 +790,9 @@ public final class Game {
                 if(off==4)return stat()&255;if(off==6)return row();if(off==7)return 0;
                 if(off>=0x90&&off<0xa0)return waveByte(off-0x90);
                 if(off>=0x100&&off<=0x10d&&(off&2)==0){
-                    int t=(off-0x100)>>2; if((io[0x102+4*t]&0x80)!=0)return (timers[t]>>>((off&1)*8))&255;
+                    // Writes change the reload latch, reads see the counter
+                    // even after the channel stops.
+                    int t=(off-0x100)>>2;return (timers[t]>>>((off&1)*8))&255;
                 }
                 return off<io.length ? io[off]&255 : 0;
             case 5:return palette[a&1023]&255;case 6:return vram[videoAddr(a)]&255;
@@ -1167,6 +1169,13 @@ public final class Game {
         }
         if(off==0x202){put16(io,off,raw16(io,off)&~val);return;}
         if(off==0x204){put16(io,off,val&0x5fff);return;}
+        if(off>=0x102&&off<=0x10e&&(off&3)==2){
+            int i=(off-0x102)/4,old=raw16(io,off);
+            // Timer zero cannot select cascade; unused bits read zero.
+            val&=i==0?0xc3:0xc7;
+            if((old&128)==0&&(val&128)!=0){timers[i]=raw16(io,off-2);timerTicks[i]=0;}
+            put16(io,off,val);return;
+        }
 
         if(off==0x84){
             int before=raw16(io,0x84)&0x80;
@@ -1208,9 +1217,6 @@ public final class Game {
         if(activeRaster!=null&&(off>=0x28&&off<=0x2e||off>=0x38&&off<=0x3e)){
             int bg=(off>>>4)-2,axis=(off>>>2)&1;
             activeRaster[AFFINE_CURSOR+bg*2+axis]=affineReference(off&~3);
-        }
-        if(off>=0x102&&off<=0x10e&&(off&3)==2&&(old&128)==0&&(val&128)!=0){
-            int i=(off-0x102)/4;timers[i]=raw16(io,off-2);timerTicks[i]=0;
         }
         if(off>=0xa0&&off<=0xa6){int ch=(off-0xa0)>>2;fifo(ch,(byte)val);fifo(ch,(byte)(val>>>8));}
         if(off==0x82){

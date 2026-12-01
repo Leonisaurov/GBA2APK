@@ -111,11 +111,12 @@
     },
     {
       "id": "audio-and-io",
-      "domain": "Key input, IRQ, DMA, PSG, PCM, sequences, waveforms and sample loading",
+      "domain": "Key input, IRQ, timers, DMA, PSG, PCM, sequences, waveforms and sample loading",
       "gates": [
         "public-demo",
         "irq",
         "keypad-irq",
+        "timer-registers",
         "bios-reset",
         "bios-low-power",
         "square-psg",
@@ -311,6 +312,10 @@
     },
     "keypad-irq": {
       "bash": "java/check-keypad-irq.sh",
+      "quick": true
+    },
+    "timer-registers": {
+      "bash": "java/check-timer-registers.sh",
       "quick": true
     },
     "square-psg": {
