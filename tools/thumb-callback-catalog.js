@@ -169,6 +169,38 @@ function inspectStateDispatch(rom,load){
     return null;
 }
 
+// A sprite state can immediately schedule the next state by returning
+// a nonzero byte. Verify the back edge and that each iteration reloads
+// the signed field from the original object argument.
+function inspectLoopedStateDispatch(rom,load){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v),f=load-14;
+    if((load&1)||!ok(f,34)||!eq(f,[0xb530,0x1c04])||
+        (h(f+4)&0xff00)!==0x4d00||(h(f+6)&0xff00)!==0x2100||(h(f+6)&1)||(h(f+6)&255)>64||
+        !eq(f+8,[0x5e60,0x0080,0x1940,0x6801,0x1c20])||
+        (h(f+18)&0xf800)!==0xf000||(h(f+20)&0xf800)!==0xf800||
+        !eq(f+22,[0x0600,0x2800,0xd1f4,0xbc30,0xbc01,0x4700]))return null;
+    const thunk=f+22+((h(f+18)<<21)>>9)+2*(h(f+20)&2047),pool=((f+8)&~3)+4*(h(f+4)&255);
+    if(!eq(thunk,[0x4708])||!ok(pool,4)||overlaps(pool,4,f,34))return null;
+    const base=w(pool)-BASE;if((base&3)||!ok(base,12))return null;
+    const targets=[];
+    for(let n=0;n<=16;n++){
+        const p=base+n*4;
+        if(!ok(p,4))return null;
+        const ptr=w(p),q=ptr-BASE-1;
+        if(ptr<BASE){
+            const size=(n+1)*4;
+            if(n<2||overlaps(base,size,f,34)||overlaps(base,size,pool,4)||overlaps(base,size,thunk,2)||
+                targets.some(a=>overlaps(base,size,a-BASE-1,4)))return null;
+            return {load:BASE+load,base:BASE+base,targets,address:0};
+        }
+        if(n===16||!(ptr&1)||!ok(q,4)||Math.abs(q-f)>0x12000||overlaps(q,4,f,34)||overlaps(q,4,pool,4)||
+            (h(q)&0xff00)!==0xb500&&!eq(q,[0x2000,0x4770]))return null;
+        targets.push(ptr);
+    }
+    return null;
+}
+
 // A task callback dispatches a signed state field from its own arena.
 // The catalog is terminated, and the independent scheduler still owns
 // the task ID, slot, and indirect veneer; do not guess through RAM.
@@ -627,4 +659,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectTaskStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};

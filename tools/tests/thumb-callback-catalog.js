@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x2400),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x2680),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -321,6 +321,20 @@ for(const [id,loader,validator,table,count,dest] of [
         x=>x.writeUInt32LE(BASE+stateSelect+1,stateList),x=>x.writeUInt16LE(0xdf05,stateSet+4),
         x=>x.writeUInt32LE(0x1204,stateList+8)]){
         const bad=Buffer.from(b);change(bad);assert.equal(proveState(bad),null);
+    }
+    const threaded=0x2440+id*0x52,threadPool=(threaded+44)&~3,queue=0x2540+id*0x30,
+        nextStep=0x2600+id*0xc,doneStep=0x2630+id*0xc;
+    seq(threaded,[0xb530,0x1c04,0,0x2110+2*id,0x5e60,0x0080,0x1940,0x6801,0x1c20]);
+    ldr(threaded+4,5,threadPool);w(threadPool,BASE+queue);
+    bl(threaded+18,dispatch);seq(threaded+22,[0x0600,0x2800,0xd1f4,0xbc30,0xbc01,0x4700]);
+    w(queue,BASE+nextStep+1);w(queue+4,BASE+doneStep+1);w(queue+8,0x00240119);
+    seq(nextStep,[0xb570,0x2001,0xbd70]);seq(doneStep,[0x2000,0x4770]);
+    const proveChain=rom=>api.inspectLoopedStateDispatch(rom,threaded+14);
+    assert.deepEqual(proveChain(b),{load:BASE+threaded+14,base:BASE+queue,targets:[BASE+nextStep+1,BASE+doneStep+1],address:0});
+    for(const change of [x=>x.writeUInt16LE(0xd1f6,threaded+26),x=>x.writeUInt16LE(0x4710,dispatch),
+        x=>x.writeUInt16LE(0x210f,threaded+6),x=>x.writeUInt32LE(BASE+queue+1,queue),
+        x=>x.writeUInt16LE(0x2001,doneStep)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(proveChain(bad),null);
     }
     if(dir){
         fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
