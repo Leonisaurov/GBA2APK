@@ -258,6 +258,10 @@ for id in 0 1; do
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/SpriteLayoutProbe.java"
   "${j}java" -cp "$d/$name" com.gba2apk.game.SpriteLayoutProbe "${expected[@]}"
+  actor="$d/fixtures/actor-template-$id"
+  read -r -a expected < "$actor/expected"
+  "${j}javac" --release 8 -cp "$d/$name" -d "$actor" "$actor/NativeSpriteLayout.java" "$root/java/tests/ActorStackTemplateProbe.java"
+  "${j}java" -cp "$actor:$d/$name" com.gba2apk.game.ActorStackTemplateProbe "${expected[@]}"
 done
 for id in 0 1; do
   name="obj-pivot-$id"

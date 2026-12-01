@@ -366,7 +366,7 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
 // Bounded actor-to-graphics selection. The unsigned range and fallback
 // come from the selector, while the consumer proves the actual struct ABI.
 function prepareActors(rom){
-    const records=new Map(),tables=new Map(),sites=new Map(),getters=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const records=new Map(),tables=new Map(),sites=new Map(),getters=new Set(),initializers=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
     const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
@@ -400,7 +400,7 @@ function prepareActors(rom){
         }
         if(ids.length!==count||records.size+look.size>1024)continue;
         for(const [addr,record] of look)records.set(addr,record);
-        tables.set(base.value,ids);getters.add(f);
+        tables.set(base.value,ids);getters.add(f);initializers.add(p-16);
         sites.set(ROM+f+36,"R[0]=NativeSpriteLayout.actorLookup(g,R[1]);");
         for(const [offset,field] of [[2,0],[6,2],[10,16],[14,24],[18,28],[22,32],[62,20]])
             if(offset!==62||shape(p+offset,[0x6968,0x6038]))
@@ -411,7 +411,7 @@ function prepareActors(rom){
     // outside the named fields continue to use exact hardware semantics.
     if(getters.size)for(const call of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
         if(!getters.has(bl(call)))continue;
-        const start=call+4,end=start+144,flow=new Map(),work=[];
+        const start=call+4,end=start+256,flow=new Map(),work=[];
         const put=(p,m)=>{
             if(p<start||p>=end||!ok(p,2))return;
             const old=flow.get(p),merged=old===undefined?m:m&old;
@@ -448,7 +448,26 @@ function prepareActors(rom){
             }
         }
     }
-    return {records,tables,sites};
+    // The actor constructor may prepare a size-only image descriptor next
+    // to its stack template. Its pointer is deliberately not the ROM image
+    // table, while the other three shape/animation fields remain unchanged.
+    let stackImageTemplate=false;
+    if(getters.size)for(const p of find(rom,0xffff,0x88fb,HEADER+24,rom.length-42)){
+        if(!shape(p-24,[0x2000,0x9008,0x4649,0x7848])||!getters.has(bl(p-16))||
+            !shape(p-12,[0x1c07,0xaa08,0x4648,0xa902])||
+            (h(p+2)&0xff00)!==0x4a00||literal(p+2)?.value!==0xffff0000||
+            !shape(p+4,[0xa909,0x6848,0x4010,0x4318,0x6048,0x9105,0x0424,0x1424,0x9400,
+                0x042d,0x142d,0x9501,0x4648,0xa902,0x1c32,0x4643])||!ok(bl(p+36),2))continue;
+        const stub=bl(p-4);
+        if(!shape(stub,[0xb530,0x1c04,0x1c0d,0x1c13,0x7860,0x7a61,0x1c2a])||
+            !shape(stub+18,[0xbc30,0xbc01,0x4700]))continue;
+        const wrapper=bl(stub+14);
+        if(!shape(wrapper,[0xb510,0x0400,0x0c00,0x0409])||
+            (h(wrapper+8)&0xff00)!==0x4c00||!shape(wrapper+10,[0x0b89,0x1909,0x6809])||
+            !initializers.has(bl(wrapper+16)))continue;
+        stackImageTemplate=true;break;
+    }
+    return {records,tables,sites,stackImageTemplate};
 }
 // A ROM image descriptor is indexed by an animation command, but also
 // by the allocator's fixed first-frame read. Derive this finite set of
@@ -652,6 +671,18 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
         for(const r of members.values())if(members.size<=1024){
             const [o,,a,img,f]=r.refs;
             lines.push(`            if(p==${hex(o)}&&anim==${hex(a)}&&image==${hex(img)}&&affine==${hex(f)})return hi?${hex(r.oam[1])}:${hex(r.oam[0])};`);
+        }
+        if(actors.stackImageTemplate){
+            const shapeKeys=new Map();
+            for(const r of actors.records.values())shapeKeys.set([r.refs[0],r.refs[2],r.refs[4],r.capacity].join(":"),r);
+            lines.push("            if(image==src+28&&src>=g.R[13]&&src-g.R[13]<=512&&",
+                "                (src<=0x02040000-36||src>=0x03000000&&src<=0x03008000-36)){",
+                "                int bytes=g.ldrh(image+4);");
+            for(const r of shapeKeys.values()){
+                const [o,,a,,f]=r.refs;
+                lines.push(`                if(p==${hex(o)}&&anim==${hex(a)}&&affine==${hex(f)}&&bytes==${r.capacity})return hi?${hex(r.oam[1])}:${hex(r.oam[0])};`);
+            }
+            lines.push("            }");
         }
         lines.push("        }return g.rw(p+(hi?4:0));","    }");
         lines.push("    static int actorLookup(Game g,int p){");

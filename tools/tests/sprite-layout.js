@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x4e00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x5200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -303,9 +303,28 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     seq(actorReads+4,[0x1c07,0x88fb,0x7b7c,0x6879,0x693a,0x2100]);
     bl(actorReads+16,thunk);
     seq(actorReads+20,[0x887a,0x8802,0x2a00,0xd001,0x887c,0xe000,0x887d,0x2700,0xbc08,0x4718]);
-    seq(actorReads+40,[0x2000,0x4770]);
+    bl(actorReads+40,choose);
+    h(actorReads+44,0x1c05);branch(actorReads+46,actorReads+190);
+    seq(actorReads+190,[0x892b,0x4770]);
+    const stackField=0x5000+id*0x66,actorStub=0x4e80+id*0x2c,actorWrapper=0x4f10+id*0x36,
+        sizeMask=(stackField+48)&~3;
+    seq(stackField-24,[0x2000,0x9008,0x4649,0x7848]);
+    bl(stackField-16,choose);
+    seq(stackField-12,[0x1c07,0xaa08,0x4648,0xa902]);bl(stackField-4,actorStub);
+    h(stackField,0x88fb);lit(stackField+2,2,sizeMask,0xffff0000);
+    seq(stackField+4,[0xa909,0x6848,0x4010,0x4318,0x6048,0x9105,0x0424,0x1424,0x9400,
+        0x042d,0x142d,0x9501,0x4648,0xa902,0x1c32,0x4643]);bl(stackField+36,builder);
+    seq(actorStub,[0xb530,0x1c04,0x1c0d,0x1c13,0x7860,0x7a61,0x1c2a]);
+    bl(actorStub+14,actorWrapper);seq(actorStub+18,[0xbc30,0xbc01,0x4700]);
+    seq(actorWrapper,[0xb510,0x0400,0x0c00,0x0409,0x4c09,0x0b89,0x1909,0x6809]);bl(actorWrapper+16,compose);
     const avatars=api.prepareActors(b);
-    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,14);
+    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,16);
+    assert.equal(avatars.sites.get(ROM+actorReads+190),"R[3]=NativeSpriteLayout.actorField(g,R[5],8,2);");
+    assert.equal(avatars.stackImageTemplate,true);
+    for(const edit of [x=>x.writeUInt16LE(0x9106,stackField+14),x=>x.writeUInt32LE(0x00ff0000,sizeMask),
+        x=>x.writeUInt16LE(0x7a21,actorStub+10),x=>x.writeUInt16LE(0x6808,actorWrapper+14)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(api.prepareActors(bad).stackImageTemplate,false);
+    }
     for(const [off,rd,field,width] of [[6,3,6,2],[8,4,13,1],[12,2,16,4],[20,2,2,2],[28,4,2,2],[32,5,2,2]])
         assert.equal(avatars.sites.get(ROM+actorReads+off),`R[${rd}]=NativeSpriteLayout.actorField(g,R[7],${field},${width});`);
     for(const off of [10,22,26,30])assert.equal(avatars.sites.has(ROM+actorReads+off),false);
@@ -350,6 +369,11 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     fs.mkdirSync(targetDir,{recursive:true});api.emit(targetDir,api.prepare(b).plans,null,[],new Map(),avatars);
     const java=fs.readFileSync(require("node:path").join(targetDir,"NativeSpriteLayout.java"),"utf8");
     assert.match(java,/return actorOam\(g,src,ptr,hi\)/);
+    assert.match(java,/image==src\+28&&src>=g.R\[13\]&&src-g.R\[13\]<=512/);
+    assert.match(java,/bytes==128.*return hi/);
+    fs.writeFileSync(require("node:path").join(targetDir,"expected"),[
+        (id?0x03000c80:0x02000b00),ROM+art,ROM+art+0x60,ROM+art+24,ROM+art+0x80,128,0x40080000,0x1000
+    ].join(" ")+"\n");
     assert.match(java,/int anim=g.rw\(src\+8\),image=g.rw\(src\+12\),affine=g.rw\(src\+16\)/);
     for(const m of [x=>x.writeUInt16LE(0xd800,choose+26),x=>x.writeUInt16LE(0x2100|limit,choose+28),
         x=>x.writeUInt16LE(0x69e0,compose+34),x=>x.writeUInt16LE(9,registry+8),
