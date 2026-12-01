@@ -7,12 +7,12 @@ for(const [i,thumb,code,data] of [[0,false,0x220,0x420],[1,true,0x282,0x514]]){
     w(0,0xea00007e);b[0xb2]=0x96;
     w(0x200,0xe59fc000);w(0x204,0xe12fff1c);w(0x208,ROM+code+Number(thumb));
     w(pool,ROM+data);
-    const alternate=ROM+code+(thumb?8:12)+Number(thumb);
+    const alternate=ROM+code+(thumb?14:12)+Number(thumb);
     w(pool-4,alternate); // the same load reached from a second block
     b.writeInt8(value,data+13);h(data+14,hw);w(data+16,word);
     w(data+20,0xfedcba98);
     const ops=thumb?
-        [0x4900|((pool-((code+4)&~3))/4),0x000a,0x320c,0x2301,0x56d5,0x8856,0x6857,0xe7fe]:
+        [0x4900|((pool-((code+4)&~3))/4),0x000a,0x320c,0x9201,0x2200,0x9a01,0x2301,0x56d5,0x8856,0x6857,0xe7fe]:
         [0xe59f1000|pool-code-8,0xe1a02001,0xe282200c,0xe1d250d1,0xe1d260b2,0xe5927004,0xeafffffe];
     const stride=thumb?2:4;
     ops.forEach((op,i)=>(thumb?h:w)(code+i*stride,op));
@@ -28,6 +28,10 @@ for(const [i,thumb,code,data] of [[0,false,0x220,0x420],[1,true,0x282,0x514]]){
     // ISA does a copy of arbitrary cartridge words become an export.
     const killed=ops.slice();killed[2]=thumb?0x405a:0x1282200c;
     a.equal(run(killed).length,0);
+    if(thumb){
+        const movedSp=ops.slice();movedSp[4]=0x4685;
+        a.equal(run(movedSp).length,0);
+    }
     const opaque=ops.slice();opaque[opaque.length-1]=thumb?0x6890:0xe5928008;
     a.equal(run(opaque).length,3);
     const truncated=Buffer.from(b);truncated.writeUInt32LE(ROM+b.length-12,pool);
