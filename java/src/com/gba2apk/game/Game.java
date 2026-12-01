@@ -1355,6 +1355,18 @@ public final class Game {
     }
     private void timedDma(int when){for(int i=0;i<4;i++){
         int c=raw16(io,0xba+12*i);if((c&0xb000)==(0x8000|when<<12))dma(i);}}
+    private void displayDma(int line){
+        final int reg=0xde;
+        int c=raw16(io,reg);
+        // DMA3 custom timing is display sync unless a Game Pak request is selected.
+        if((c&0xb800)!=0xb000||line<2||line>=H+2)return;
+        dma(3);
+        // This frame is finished at the last transfer, even with Repeat set.
+        if(line==H+1){
+            c=raw16(io,reg);
+            if((c&0xb800)==0xb000)put16(io,reg,c&0x7fff);
+        }
+    }
     private void fifo(int ch,int v){if(afHead[ch]-afTail[ch]<32)soundFifo[ch][afHead[ch]++&31]=v;}
     private static final class PcmClip {
         final int base;
@@ -1684,6 +1696,7 @@ public final class Game {
                 }
                 if((io[4]&16)!=0)flag(1);
                 if(lineNo<H)timedDma(2);
+                displayDma(lineNo);
             }
             if(after>=end){
                 int next=(lineNo+1)%228;

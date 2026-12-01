@@ -80,10 +80,69 @@ public final class TimedDmaProbe {
         eq(split.ldrh(DST),batch.ldrh(DST),"frame wrap cannot change a transfer when cycles are batched");
         eq(split.ldrh(IF),batch.ldrh(IF),"frame wrap cannot change the DMA IRQ when cycles are batched");
     }
+    private static void displaySynchronization()throws Exception{
+        final int vram=0x06000800,flags=0x800,lines=160,count=3;
+        Game g=new Game(new byte[0]);
+        for(int i=0;i<lines*count;i++)g.wh(SRC+2*i,0x6400+i);
+        g.wh(vram-2,0x1212);g.wh(vram+2*lines*count,0x3434);
+        // Same timing selector on channel zero must not become a DMA3 event.
+        start(g,0,SRC,DST,1,0xb200);
+        start(g,3,SRC,vram,count,0xf200);
+        run(g,2*LINE);
+        eq(0,g.ldrh(vram),"display DMA must skip scanlines zero and one");
+        eq(0,g.ldrh(IF),"no display DMA interrupt before scanline two");
+        run(g,LINE);
+        eq(0x6402,g.ldrh(vram+4),"first display row has the programmed count");
+        eq(0,g.ldrh(vram+6),"only one row per trigger");
+        eq(flags,g.ldrh(IF),"display DMA requests the channel three interrupt");
+        g.wh(IF,flags);
+        run(g,159*LINE);
+        for(int i=0;i<lines*count;i++)eq(0x6400+i,g.ldrh(vram+2*i),"display row data");
+        eq(0x1212,g.ldrh(vram-2),"neighbor before display range");
+        eq(0x3434,g.ldrh(vram+2*lines*count),"neighbor after display range");
+        eq(0,g.ldrh(DST),"custom timing on DMA0 did not copy");
+        eq(0,g.ldrh(control(3))&0x8000,"display DMA stops after line 161 despite repeat");
+        eq(flags,g.ldrh(IF),"repeat requests IRQ again");
+        g.wh(IF,flags);g.wh(SRC,0x9999);
+        run(g,FRAME);
+        eq(0x6400,g.ldrh(vram),"disabled display DMA must not transfer across frames");
+        eq(0,g.ldrh(IF),"no new interrupt without rearming");
+        start(g,3,SRC,vram,1,0xb200);
+        run(g,(228-162+3)*LINE);
+        eq(0x9999,g.ldrh(vram),"rearming during blanking uses new starting addresses");
+        eq(0x6401,g.ldrh(vram+2),"rearm selects new transfer count");
+    }
+    private static void specialTriggersStaySeparate()throws Exception{
+        Game g=new Game(new byte[0]);
+        g.ww(SRC,0x1c345678);g.ww(SRC+4,0x91234567);
+        // External request mode is not a request from the display.
+        start(g,3,SRC,DST,1,0xf800);
+        run(g,3*LINE);
+        eq(0,g.rw(DST),"display clock cannot assert Game Pak DREQ");
+        g.wh(control(3),0);
+        run(g,FRAME-3*LINE);
+        start(g,3,SRC,DST,2,0xf400);
+        run(g,3*LINE);
+        eq(0x1c345678,g.rw(DST),"32-bit display copy first word");
+        eq(0x91234567,g.rw(DST+4),"32-bit display copy second word");
+        g.wh(IF,0x800);
+        run(g,LINE);
+        eq(0,g.ldrh(IF),"non-repeating display transfer only fires once");
+        eq(0,g.ldrh(control(3))&0x8000,"one-shot display transfer disabled");
+    }
+    private static void translatedRegisterProgramming(){
+        Game g=new Game(new byte[0]);
+        g.wh(SRC,0x1111);g.wh(SRC+2,0x2222);
+        g.R[0]=SRC;g.R[1]=DST;g.R[2]=0xf0000002;g.R[3]=control(3)-10;
+        g.stepLogicFrame(700000);
+        eq(0x22221111,g.rw(DST),"translated ARM instruction programs the entire DMA3 transfer");
+        eq(0x800,g.ldrh(IF),"translated register path requests IRQ");
+    }
     public static void main(String[] args)throws Exception{
         if(!Program.NO_CARTRIDGE)throw new AssertionError("detached generated runtime required");
         advance=Game.class.getDeclaredMethod("advance",int.class);advance.setAccessible(true);
         immediate();oneVBlank();repeatedHBlank();partitionInvariant();
-        System.out.println("PASS DMA on four channels, 16/32-bit direction, alignment, IRQ, HBlank frame wrap and one-shot VBlank");
+        displaySynchronization();specialTriggersStaySeparate();translatedRegisterProgramming();
+        System.out.println("PASS DMA on four channels, timed transfers, 160 display DMA rows, DREQ separation and translated ARM register writes");
     }
 }
