@@ -1561,6 +1561,10 @@ function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
         // The task writer also accepts a priority preloaded earlier in
         // the caller; a final LDR r0 still proves its callback argument.
         let v=lit(args,0)??lit(p-2,0);
+        // An adjacent literal may be deliberately kept in a callee-saved
+        // register for later lookup. The copy into r0 and the priority
+        // write are the only intervening instructions.
+        if(v===null&&args===p-4&&(mov&0xffc7)===0x1c00&&reg>=4)v=lit(p-6,reg);
         if(v===null&&args===p-4&&ok(p-20,24)&&(mov&0xffc7)===0x1c00&&reg>=4){
             // A find-or-create helper keeps the callback in a callee-saved
             // register. Follow that same argument through both calls;

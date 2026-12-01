@@ -165,6 +165,20 @@ for(const [id,loader,validator,table,count,dest] of [
     assert.equal(api.discoverTaskTargets(b).has(BASE+preTarget+1),true);
     const badArgument=Buffer.from(b);badArgument.writeUInt16LE(b.readUInt16LE(preloaded)|0x100,preloaded);
     assert.equal(api.discoverTaskTargets(badArgument).has(BASE+preTarget+1),false);
+    const retained=Buffer.from(b),retainedReg=id?6:4;
+    retained.writeUInt16LE((b.readUInt16LE(preloaded)&0xf8ff)|retainedReg<<8,preloaded);
+    retained.writeUInt16LE(0x1c00|retainedReg<<3,preloaded+2);
+    retained.writeUInt16LE(0x2120+id*0x30,preloaded+4);
+    const dt=create-(preloaded+10);
+    retained.writeUInt16LE(0xf000|dt>>12&2047,preloaded+6);
+    retained.writeUInt16LE(0xf800|dt>>1&2047,preloaded+8);
+    assert.ok(api.discoverTaskTargets(retained).has(BASE+preTarget+1));
+    for(const mutate of [x=>x.writeUInt16LE(0x1c08|retainedReg<<3,preloaded+2),
+        x=>x.writeUInt16LE(0x2000,preloaded+4),x=>x.writeUInt32LE(BASE+preTarget,preloaded+12),
+        x=>x.writeUInt32LE(dest+4,create+84)]){
+        const bad=Buffer.from(retained);mutate(bad);
+        assert.ok(!api.discoverTaskTargets(bad).has(BASE+preTarget+1));
+    }
     const make=0x1610+0x40*id,invoke=0x1700+0x40*id,methodTable=0x1800+0x30*id,
         method1=0x1880+0x40*id,method2=method1+0x14,methodThunk=invoke+0x30;
     ldr(make,0,make+16);w(make+16,BASE+methodTable);seq(make+2,[0x9c46,0x60ac,0x60e8]);
