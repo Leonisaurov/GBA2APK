@@ -32,7 +32,7 @@ function decode(rom,source,limit=ROM+rom.length){
     return null;
 }
 function prepare(rom,fontPlans=[]){
-    const sites=new Map(),targets=new Map(),exports=new Map(),icons=new Map(),colors=new Map(),pages=new Map(),cursorAtlases=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),good=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const sites=new Map(),targets=new Map(),exports=new Map(),icons=new Map(),colors=new Map(),pages=new Map(),keyboards=new Map(),cursorAtlases=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),good=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
     const bl=p=>!good(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800?-1:p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
     const lit=p=>{
@@ -226,6 +226,56 @@ function prepare(rom,fontPlans=[]){
         for(const off of [0x3a,0x52])sites.set(ROM+f+off,"R[3]=NativeMenuText.page(g,R[0]);");
         sites.set(ROM+f+0x5e,"R[0]=NativeMenuText.read(g,R[3]);");
         for(const off of [0x68,0x78])sites.set(ROM+f+off,"R[0]=NativeMenuText.read(g,R[0]);");
+    }
+    // Keyboard/layout rows carry a length, option bits and a prompt.
+    // The selector is read from a live workspace byte; the resulting ROM
+    // record is stored into that same workspace slot. Keep both live.
+    for(const p of find(rom,0xffff,0x6018,HEADER+84,rom.length-24)){
+        const f=p-84,q=p-14;
+        if(!shape(f,[0xb570])||(h(f+2)&0xff00)!==0x4c00||(h(q-4)&0xff00)!==0x4d00||
+            (h(q)&0xff00)!==0x4a00||(h(q-46)&0xff00)!==0x4e00||
+            !shape(q-6,[0x6821])||!shape(q-2,[0x194b])||
+            !shape(q+2,[0x360e,0x1988,0x7800,0x0080,0x1880,0x6800,0x6018,0x7900])||
+            !shape(p+10,[0x6822,0x1950,0x6800,0x7841,0x00c9,0x20f0,0x1a40,0x1040,0x3006]))continue;
+        const workspace=lit(f+2),offset=lit(q-4),prev=lit(q-46),table=lit(q),base=table-ROM;
+        if(workspace===null||(workspace&3)||!(workspace>=0x02000000&&workspace+4<=0x02040000||
+            workspace>=0x03000000&&workspace+4<=0x03008000)||offset===null||(offset&3)||offset>0x4000||
+            prev+14!==offset||(base&3)||!good(base,12)||pages.size>=16)continue;
+        const ptrs=[],rows=new Map();
+        for(let j=0;j<16&&good(base+4*j,4);j++){
+            const a=w(base+4*j),v=a-ROM;
+            if(a===0)break;
+            if((a&3)||!good(v,12)||v+12>base)break;
+            if(!rows.has(a)){
+                const fields=Array.from({length:8},(_,k)=>rom.readUInt8(v+k)),text=w(v+8);
+                if(fields[0]!==0||fields[1]<1||fields[1]>16||fields[2]>7||fields[3]>1||fields[4]>1||
+                    fields.slice(5).some(Boolean)||!decode(rom,text,text+64))break;
+                rows.set(a,{fields,text});
+            }
+            ptrs.push(a);
+        }
+        const layout=[...rows.keys()].sort((a,b)=>a-b);
+        if(ptrs.length<2||!good(base+4*ptrs.length,4)||w(base+4*ptrs.length)!==0||
+            layout.some((a,i)=>a!==table-12*(layout.length-i)))continue;
+        pages.set(table,ptrs);
+        for(const [a,row] of rows){keyboards.set(a,row);roots.add(row.text);}
+        sites.set(ROM+p-2,"R[0]=NativeMenuText.page(g,R[0]);");
+        const set=(at,rd,reg,field,word=false)=>sites.set(ROM+at,
+            `R[${rd}]=NativeMenuText.keyboard(g,R[${reg}],${field},${word});`);
+        set(p+2,0,0,4);set(p+16,1,0,1);
+        // The same initializer can read the layout back after filling
+        // the workspace. r5 still holds the offset across the call.
+        if(good(p+56,14)&&good(bl(p+56),2)&&
+            shape(p+60,[0x6821,0x194d,0x6828,0x7800,0x2800]))set(p+66,0,0,0);
+        for(const l of find(rom,0xf800,0x4800,HEADER,rom.length-9)){
+            if(lit(l)!==offset)continue;
+            const r=h(l)>>>8&7,add=h(l+2),addr=add&7,load=h(l+4),row=load&7;
+            if((add&0xfe00)!==0x1800||((add>>>3&7)!==r&&(add>>>6&7)!==r)||
+                (load&0xfff8)!==(0x6800|(addr<<3)))continue;
+            const field=h(l+6),k=field&7;
+            if((field&0xf838)===(0x7800|(row<<3))&&(field>>>6&31)<8)set(l+6,k,row,field>>>6&31);
+            if((field&0xfff8)===(0x6880|(row<<3)))set(l+6,k,row,8,true);
+        }
     }
     if(roots.size>256)return {sites:new Map(),exports,icons,glyphWidths:new Map(),attributes:new Map()};
     const begins=[...roots].sort((a,b)=>a-b);
@@ -567,9 +617,9 @@ function prepare(rom,fontPlans=[]){
         if(glyphWidths.has(src)&&glyphTiles.has(src-32768))
             sites.set(ROM+p,"R[4]=NativeMenuText.width(g,R[0]);");
     }
-    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,rootCount:roots.size};
+    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,rootCount:roots.size};
 }
-function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics){
+function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
     lines.push("    static int read(Game g,int p){");
@@ -579,6 +629,15 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
         lines.push(`    private static int row${i}(Game g,int p){switch(p){`);
         for(const [addr,{expr}] of part)lines.push(`        case ${hex(addr)}:return ${expr};`);
         lines.push("        }return g.rb(p);","    }");
+    }
+    if(keyboards?.size){
+        lines.push("    static int keyboard(Game g,int p,int field,boolean word){switch(p){");
+        for(const [addr,r] of keyboards){
+            lines.push(`        case ${hex(addr)}:if(word&&field==8)return ${hex(r.text)};if(!word)switch(field){`);
+            for(const [k,v] of r.fields.entries())lines.push(`            case ${k}:return ${v};`);
+            lines.push("        }break;");
+        }
+        lines.push("        }return word?g.rw(p+field):g.rb(p+field);","    }");
     }
     if(fontMetrics?.size){
         lines.push("    static int metric(Game g,int p,int base){int i=p-base;switch(base){");

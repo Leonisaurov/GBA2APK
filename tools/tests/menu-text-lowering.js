@@ -294,6 +294,32 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         if(bad.readUInt32LE(bank+8*choices+12)===ROM+lexicon)assert.equal(api.prepare(bad).pages.get(ROM+bank+8*choices).length,4);
         else assert.equal(getPresets(bad),undefined);
     }
+    const keyboard=0xdf00+id*0x20,pick=keyboard+70,fieldsAt=(keyboard+0xd0)&~3,
+        descs=0xdc60+id*0x38,heading=0xdd84+id*0x1c,live=0x02009920+4*id,rel=0x164+4*id;
+    h(keyboard,0xb570);lit(keyboard+2,4,fieldsAt);w(fieldsAt,live);
+    lit(pick-46,6,fieldsAt+4);w(fieldsAt+4,rel-14);
+    seq(pick-6,[0x6821,0,0x194b,0,0x360e,0x1988,0x7800,0x0080,0x1880,0x6800,0x6018,0x7900]);
+    lit(pick-4,5,fieldsAt+8);w(fieldsAt+8,rel);lit(pick,2,fieldsAt+12);w(fieldsAt+12,ROM+descs);
+    seq(pick+24,[0x6822,0x1950,0x6800,0x7841,0x00c9,0x20f0,0x1a40,0x1040,0x3006]);
+    bl(pick+70,init);seq(pick+74,[0x6821,0x194d,0x6828,0x7800,0x2800]);
+    for(let j=0;j<3;j++){
+        const row=descs-12*(3-j),text=heading+j*8;
+        w(row,((4+j)<<8)|(j<<16));w(row+4,1);w(row+8,ROM+text);
+        w(descs+4*j,ROM+row);b.set([0xd1+j,0xba,0x91+id,0xff],text);
+    }
+    w(descs+12,ROM+descs-12);
+    const use=keyboard+0xa0;
+    lit(use,2,fieldsAt+16);w(fieldsAt+16,rel);
+    seq(use+2,[0x1889,0x6809,0x688a]);
+    const k=api.prepare(b);
+    assert.equal(k.keyboards.size,3);assert.equal(k.pages.get(ROM+descs).length,4);
+    assert.match(k.sites.get(ROM+use+6),/keyboard.*8,true/);
+    assert.match(k.sites.get(ROM+pick+80),/keyboard.*0,false/);
+    assert.equal(k.exports.get(ROM+heading)?.expr,0xd1);
+    for(const change of [x=>x.writeUInt32LE(0x05000000,fieldsAt),x=>x.writeUInt32LE(rel+2,fieldsAt+8),
+        x=>x.writeUInt32LE(ROM+descs-8,descs),x=>x[descs-35]=33,x=>x.writeUInt16LE(0x6808,pick+12)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).keyboards.size,0);
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }
