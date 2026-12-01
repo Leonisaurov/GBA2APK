@@ -243,6 +243,7 @@ const indexedFade=paletteBufferModule?paletteBufferModule.prepareIndexedFadeColo
 const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
 const taskFlowTargets=new Set(),taskWriters=new Map(),
     taskCallbackTargets=thumbCallbacks?.discoverTaskTargets(rom,taskFlowTargets,taskWriters)??new Set();
+const boundedAllocatedStates=thumbCallbacks?.boundedAllocatedStates(rom,taskWriters);
 const publishedActorCatalog=thumbCallbacks?.publishedActorCatalog(rom);
 const effectCallbacks=thumbCallbacks?.effectCallbacks(rom);
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
@@ -761,7 +762,7 @@ function buildBlockTop(addr, thumb, queue) {
         if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
           const plan=thumbCallbacks.inspectGuardedCall(rom,off)||(half===0x6800?
             indexedTaskCatalog?.get(a)||thumbCallbacks.inspectBoundedValueDispatch(rom,off):
-            (half&0xffc7)===0x6801&&(publishedActorCatalog.sites.get(a)||thumbCallbacks.inspectActorEventDispatch(rom,off)||thumbCallbacks.inspectFlagDispatch(rom,off)||
+            (half&0xffc7)===0x6801&&(publishedActorCatalog.sites.get(a)||boundedAllocatedStates?.get(a)||thumbCallbacks.inspectActorEventDispatch(rom,off)||thumbCallbacks.inspectFlagDispatch(rom,off)||
             thumbCallbacks.inspectSignedDispatch(rom,off)||thumbCallbacks.inspectStateDispatch(rom,off)||thumbCallbacks.inspectLoopedStateDispatch(rom,off)||
             (taskWriters.size?(thumbCallbacks.inspectTaskStateDispatch(rom,off,taskWriters)||thumbCallbacks.inspectCompanionTaskDispatch(rom,off,taskWriters)):null)));
           thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);

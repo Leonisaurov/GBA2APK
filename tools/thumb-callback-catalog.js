@@ -515,6 +515,52 @@ function publishedActorCatalog(rom){
 // A transition scheduler consumes four handlers per mode. Establish
 // the stride from both stages and the end from a separately published,
 // immediately adjacent palette input.
+function boundedAllocatedStates(rom,writers){
+    const out=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
+    const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    if(!writers.size)return out;
+    const arenas=new Set(writers.values()),assigned=new Map();
+    // An independent writer finds the exact task, clears its state block,
+    // and normalizes the first halfword to its declared state interval.
+    for(const p of find(rom,0xffff,0x29ff,HEADER+16,rom.length-54)){
+        const s=p-16,findId=jump(s+8),cfg=lit(s+6,0),arena=lit(findId+6,1);
+        if(cfg===null||!(cfg&1)||!arenas.has(arena)||lit(s+26,1)!==arena+8||
+            !eq(s,[0xb510,0x0600,0x0e04])||
+            !eq(s+12,[0x0600,0x0e01,0x29ff,0xd016,0x0088,0x1840,0x00c0])||
+            !eq(s+28,[0x1841,0x2200,0x1c08,0x301e,0x8002,0x3802,0x4288,0xdafb])||
+            (h(s+44)&0xff00)!==0x2c00||!eq(s+46,[0xd907,0x2000,0x8008,0xe005])||
+            !eq(s+64,[0x800c,0xbc10,0xbc01,0x4700])||
+            !eq(findId,[0xb500,0x1c03,0x2200])||
+            !eq(findId+8,[0x7908,0x2801,0xd108,0x6808,0x4298,0xd105,0x0610,0x0e00,0xe007])||
+            !eq(findId+32,[0x3128,0x3201,0x2a0f,0xddef,0x20ff,0xbc02,0x4708]))continue;
+        const count=(h(s+44)&255)+1,f=cfg-BASE-1;
+        if(count<2||count>32)continue;
+        const old=assigned.get(f);
+        assigned.set(f,old&&(old.count!==count||old.arena!==arena)?{conflict:true}:{count,arena});
+    }
+    for(const [f,{count,arena,conflict}] of assigned){
+        if(conflict)continue;
+        const p=f+26,base=lit(f+20,2),at=base-BASE;
+        if(!eq(f,[0xb500,0x0600,0x0e00])||lit(f+6,2)!==arena||
+            !eq(f+8,[0x0081,0x1809,0x00c9,0x1889,0x2208,0x5e89])||
+            !eq(f+22,[0x0089,0x1889,0x6809])||!eq(jump(f+28),[0x4708])||
+            !eq(f+32,[0xbc01,0x4700])||base===null||base&3||!ok(at,4*count)||
+            overlaps(at,4*count,f,36))continue;
+        const targets=Array.from({length:count},(_,i)=>w(at+4*i));
+        if(new Set(targets).size<2||targets.some(t=>{
+            const a=t-BASE-1;return !(t&1)||!ok(a,4)||overlaps(a,4,at,4*count)||
+                h(a)!==0x4770&&(h(a)&0xff00)!==0xb500;
+        }))continue;
+        out.set(BASE+p,{load:BASE+p,base,targets,address:1});
+    }
+    return out;
+}
 function effectCallbacks(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -1074,4 +1120,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,objectMethods,emit,MAX_PLANS};

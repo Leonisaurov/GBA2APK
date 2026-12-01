@@ -599,3 +599,30 @@ for(const [id,start,next,base,rows] of [[0,0x310,0x470,0xa00,3],[1,0x376,0x4b2,0
     }
 }
 console.log("PASS all handlers of independently bounded transition catalogs");
+for(const [id,f,start,base,rows] of [[0,0x284,0x3a0,0x840,4],[1,0x2da,0x436,0x920,8]]){
+    const b=Buffer.alloc(0xb00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const call=(p,t)=>{const x=t-p-4;seq(p,[0xf000|(x>>12&2047),0xf800|(x>>1&2047)]);};
+    const lit=(p,r,q,k)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,k);};
+    const lookup=0x5a0+id*28,lp=(lookup+28)&~3,fp=(f+40)&~3,sp=(start+76)&~3,
+        veneer=0x730,arena=0x03004200+id*0x500;
+    seq(f,[0xb500,0x0600,0x0e00,0,0x0081,0x1809,0x00c9,0x1889,0x2208,0x5e89,0,0x0089,0x1889,0x6809]);
+    lit(f+6,2,fp,arena);lit(f+20,2,fp+4,BASE+base);call(f+28,veneer);seq(f+32,[0xbc01,0x4700]);h(veneer,0x4708);
+    seq(start,[0xb510,0x0600,0x0e04]);lit(start+6,0,sp,BASE+f+1);call(start+8,lookup);
+    seq(start+12,[0x0600,0x0e01,0x29ff,0xd016,0x0088,0x1840,0x00c0]);lit(start+26,1,sp+4,arena+8);
+    seq(start+28,[0x1841,0x2200,0x1c08,0x301e,0x8002,0x3802,0x4288,0xdafb,0x2c00|rows-1,0xd907,
+        0x2000,0x8008,0xe005]);seq(start+64,[0x800c,0xbc10,0xbc01,0x4700]);
+    seq(lookup,[0xb500,0x1c03,0x2200,0,0x7908,0x2801,0xd108,0x6808,0x4298,0xd105,0x0610,0x0e00,0xe007]);
+    lit(lookup+6,1,lp,arena);seq(lookup+32,[0x3128,0x3201,0x2a0f,0xddef,0x20ff,0xbc02,0x4708]);
+    const root=0x790+id*16;seq(root,[0x4770,0x46c0]);seq(root+4,[0xb500,0x2001,0xbd00]);
+    const targets=Array.from({length:rows},(_,i)=>BASE+root+4*(i%2)+1);
+    targets.forEach((v,i)=>w(base+4*i,v));
+    const proof=rom=>api.boundedAllocatedStates(rom,new Map([[0x180,arena]]));
+    assert.deepEqual(proof(b).get(BASE+f+26),{load:BASE+f+26,base:BASE+base,targets,address:1});
+    for(const edit of [x=>x.writeUInt16LE(0x4700,veneer),x=>x.writeUInt16LE(0xd908,start+46),
+        x=>x.writeUInt32LE(arena+12,sp+4),x=>x.writeUInt16LE(0x3124,lookup+32),
+        x=>x.writeUInt32LE(targets[1]-1,base+4)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(proof(bad).size,0);
+    }
+}
+console.log("PASS allocation-state bounds from independent same-arena writers");
