@@ -34,6 +34,32 @@ El anuncio/controles de consentimiento Wi-Fi o USB no autentican por sí solos
 el juego o la identidad del usuario. Probar en red local privada y no aprobar
 un origen inesperado. Bluetooth selecciona un equipo emparejado conocido.
 
+## Si el cable crea una red pero no aparece en el selector
+
+El APK actual apunta a Android API 34. El selector exige que Android haga
+visible la red mediante `getAllNetworks()` y la etiquete explícitamente como
+`TRANSPORT_USB`. Hay dos causas distintas de una lista vacía:
+
+- Android documenta que una app con objetivo anterior a API 35 necesita
+  solicitar explícitamente `NET_CAPABILITY_LOCAL_NETWORK` para ver redes
+  con esa capacidad, entre ellas el lado que comparte por USB.
+  [Referencia de Android](https://developer.android.com/reference/android/net/NetworkCapabilities#NET_CAPABILITY_LOCAL_NETWORK).
+- El código de AOSP puede etiquetar interfaces del cliente de red por USB
+  como `TRANSPORT_ETHERNET` según la configuración del fabricante. El
+  selector USB actual no admite esa clasificación.
+  [Código de EthernetTracker en AOSP](https://android.googlesource.com/platform/packages/modules/Connectivity/+/2795a1afb0a2ce2e9c0e6d583b677c388d346353/service-t/src/com/android/server/ethernet/EthernetTracker.java).
+
+Para separar ambas causas en la prueba física, registrar primero la
+enumeración actual. Si se instrumenta una versión diagnóstica para API 35+
+o API 34 con extensión U 12+, comparar con una observación pasiva y acotada
+(`registerNetworkCallback` con `LOCAL_NETWORK`, sin activar una red ni pedir
+Internet). En ambos teléfonos registrar por separado el tipo anunciado, si
+hay dirección y si hay una ruta directa al par. Invertir el rol USB sin
+cambiar primero los roles del juego. Una red visible sólo por observación
+adicional o clasificada como Ethernet se registra como **límite de
+descubrimiento**, no como fallo de intercambio SIO. No habilitar selección
+automática de Ethernet, Wi-Fi ni datos móviles para completar el caso.
+
 ## Prueba común y resultados a registrar
 
 1. Abrir transporte con A anfitrión y B invitado; registrar qué muestra cada
