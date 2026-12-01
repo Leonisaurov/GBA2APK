@@ -338,9 +338,15 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     const actorAnims=require("../sprite-animations").prepare(b,[],avatars.records);
     assert.equal(actorAnims.pointers.get(ROM+art+0x60),ROM+art+0x30);
     assert.equal(actorAnims.affinePointers.get(ROM+art+0x80),ROM+art+0x50);
+    const resize=0x5110+id*0x20;
+    seq(resize,[0x68e0,0x8880,0x0940,0x0600,0x0e00,0x4682,0x1c27,0x373f,0x7839,0x2240,
+        0x4691,0x4648,0x4008,0x2800,0xd102,0x1c20]);
     const images=api.prepareActorImages(b,avatars.records,actorAnims,api.prepare(b).plans);
     assert.equal(images.entries.size,2);assert.equal(images.entries.get(ROM+art+32)?.from,ROM+art+0x120);
     assert.match(images.sites.get(ROM+builder+0xa2),/actorImage/);
+    assert.match(images.sites.get(ROM+resize+2),/actorImage.*true/);
+    const wrongShift=Buffer.from(b);wrongShift.writeUInt16LE(0x0980,resize+4);
+    assert.equal(api.prepareActorImages(wrongShift,avatars.records,actorAnims,api.prepare(b).plans).sites.has(ROM+resize+2),false);
     const badImage=Buffer.from(b);badImage.writeUInt16LE(160,art+36);
     assert.equal(api.prepareActorImages(badImage,avatars.records,actorAnims,api.prepare(badImage).plans).entries.size,1);
     const addFrame=0x4310+id*0x44,drawFrame=0x44a0+id*0x64,cartCopy=0x4670,

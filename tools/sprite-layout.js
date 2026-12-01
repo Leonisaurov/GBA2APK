@@ -514,6 +514,14 @@ function prepareActorImages(rom,actors,animation,layouts){
         if(shape(fn+0x9e,[0x68c8,0x60f8,0x8880,0x0940,0x0600,0x0e00]))
             sites.set(ROM+fn+0xa2,"R[0]=NativeSpriteLayout.actorImage(g,R[0],true);");
     }
+    // A sprite graphics change sizes the current frame using the same
+    // verified descriptor ABI as construction. Follow the sprite's live
+    // image field into the size-in-tiles calculation and allocation flags.
+    if(entries.size)for(const p of find(rom,0xffff,0x8880,HEADER+2,rom.length-30)){
+        if(!shape(p-2,[0x68e0,0x8880,0x0940,0x0600,0x0e00,0x4682,0x1c27,0x373f,0x7839,0x2240,
+            0x4691,0x4648,0x4008,0x2800,0xd102,0x1c20]))continue;
+        sites.set(ROM+p,"R[0]=NativeSpriteLayout.actorImage(g,R[0],true);");
+    }
     // The frame queue publishes {source, VRAM target, byte length} and
     // a separate consumer passes the same fields to a verified CpuSet.
     const lit=(p,r)=>{if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
