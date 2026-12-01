@@ -242,7 +242,7 @@ function initializeRanges(rom){
     return plans;
 }
 
-// Associate a direct startup CpuSet bank (including a proven second
+// Associate a direct startup CpuSet/CpuFastSet bank (including a proven second
 // stage) with the veneers that export its RAM entry points. A candidate
 // is not dispatched until its reachable code and literal roles are proved.
 function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
@@ -265,11 +265,16 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
     }
     for(const entry of entryPoints){
         for(let p=entry+12;p<=entry+32&&fit(p,4);p+=4){
-            if(w(p)!==0xef0b0000)continue;
+            const op=w(p),fast=op===0xef0c0000;
+            if(!fast&&op!==0xef0b0000)continue;
             const source=ldr(p-12,0),dest=ldr(p-8,1),control=ldr(p-4,2);
             if(source===null||dest===null||control===null||(source|dest)&3||
                 ((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)continue;
-            const bytes=(control&0x1fffff)*((control&0x04000000)?4:2);
+            const count=control&0x1fffff;
+            // FastSet transfers groups of eight words. Reject a rounded
+            // partial span instead of translating from a guessed size.
+            if(fast&&(count&7))continue;
+            const bytes=count*(fast||(control&0x04000000)?4:2);
             const regionEnd=dest>=0x02000000&&dest<0x02040000?0x02040000:
                 dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
             if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||

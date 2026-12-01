@@ -347,7 +347,7 @@ estado listo se aproxima y aún no se certifican tiempos de escritura
 físicos. Las pruebas no son evidencia de guardado en un juego concreto.
 
 El eje de RAM ejecutable comprueba IWRAM y EWRAM por separado. Para una
-copia de arranque mediante CpuSet, el traductor identifica las entradas
+copia de arranque mediante CpuSet o CpuFastSet, el traductor identifica las entradas
 ARM/Thumb exportadas, emite los bloques de forma anticipada y solo
 reconstruye literales demostrados. El arnés prueba rechazo antes de la
 copia y tras una escritura superpuesta o un borrado de RAM. Esto no
