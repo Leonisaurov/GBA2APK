@@ -155,3 +155,119 @@ exports.findText=function(rom,fonts){
     }
     return Array.from(printer.values()).filter(p=>p.messages.length);
 };
+
+// Null-terminated strings directly published by ARM literal callers to a
+// monochrome 8x8 framebuffer painter. The separate font ends at another
+// independently published NUL string. No general cart bytes are mapped.
+exports.findNulArm=function(rom){
+    const charLoad=0xe4d04001,w=p=>rom.readUInt32LE(p),mask=0xff000000,call=0xeb000000,plan=new Map();
+    const candidates=(value,bits,from,to,max)=>{
+        if(typeof rom.matchMaskedWords==="function")return rom.matchMaskedWords(bits,value,from,to);
+        const out=[];
+        for(let p=from;p<to;p+=4){
+            if((w(p)&bits)>>>0!==value)continue;
+            if(out.length>=max)return [];
+            out.push(p);
+        }
+        return out;
+    };
+    if(rom.length<MIN+128)return [];
+    const literal=(p,r)=>{
+        const op=w(p);
+        if((op&0xff7ff000)>>>0!==(0xe51f0000|(r<<12))>>>0)return -1;
+        const at=p+8+(op&0x800000?1:-1)*(op&4095);
+        return at>=MIN&&at+4<=rom.length&&(at&3)===0?w(at)-BASE:-1;
+    };
+    const core=[charLoad,0xe3540000,0x0a000015,0xe3540020,0x03a04000,0x12444025,
+        0xe08aa304,0xe1a07009,0xe2899008,0xe3a05008,0xe3a06004,0xe0da10b2,
+        0xe1a02421,0xe21110ff,0x11a01003,0xe21220ff,0x11a02003,0xe1811402,0xe0c710b2,
+        0xe2566001,0x1afffff5,0xe28770e8,0xe2555001,0x1afffff1,0xeaffffe5,0xe8bd07f0,0xe1a0f00e];
+    for(const p of candidates(charLoad,0xffffffff,MIN+24,rom.length-107,524288)){
+        const entry=p-24,font=literal(p-4,10);
+        if(font<p+core.length*4||(font&3)||font+128>rom.length||
+            ![0xe92d07f0,0xe3a090f0,0xe0090992,0xe0899001,0xe2899406].every((o,i)=>w(entry+4*i)===o)||
+            !core.every((o,i)=>w(p+4*i)===o))continue;
+        plan.set(entry,{site:BASE+p,glyphSite:BASE+p+44,font,messages:new Map()});
+        if(plan.size>8)return [];
+    }
+    if(!plan.size)return [];
+    const calls=candidates(call,mask,MIN+24,rom.length-3,524288);
+    const target=p=>p+8+((w(p)<<8)>>6),wrappers=new Map();
+    for(const p of calls){
+        const printer=plan.get(target(p));
+        // This simple wrapper passes the same R0 string to the printer
+        // before drawing the companion test/result label.
+        const wrapper=[0xe92d403f,0xe1a04001,0xe1a05002,0xe3a01010,0xe1a02008,0xe3a03003];
+        if(printer&&wrapper.every((o,i)=>w(p-24+4*i)===o))wrappers.set(p-24,printer);
+    }
+    for(const p of calls){
+        const t=target(p),printer=plan.get(t)||wrappers.get(t);
+        if(!printer)continue;
+        let start=-1;
+        for(let q=p-4;q>=p-16;q-=4){
+            start=literal(q,0);
+            if(start>=0)break;
+            const op=w(q),r=(op>>>12)&15;
+            if((op&0xffff0000)>>>0!==0xe3a00000||r<1||r>3)break;
+        }
+        if(start<printer.font+128||start>=rom.length||printer.messages.has(start))continue;
+        let str="",end=false;
+        for(let n=0;n<=96&&start+n<rom.length;n++){
+            const c=rom.readUInt8(start+n);
+            if(c===0){end=true;break;}
+            if(c!==32&&(c<37||c>126))break;
+            str+=String.fromCharCode(c);
+        }
+        if(end&&str)printer.messages.set(start,str);
+        if(printer.messages.size>256)return [];
+    }
+    const result=[];
+    for(const p of plan.values()){
+        let stop=rom.length;
+        for(const start of p.messages.keys())if(start<stop)stop=start;
+        const count=(stop-p.font)/64;
+        if(!Number.isInteger(count)||count<2||count>90)continue;
+        const bitmap=[];
+        for(let start=p.font;start<stop;start+=8){
+            let row=0;
+            for(let x=0;x<8;x++){
+                const v=rom.readUInt8(start+x);
+                if(v>1){row=-1;break;}
+                row|=v<<x;
+            }
+            if(row<0||start<p.font+64&&row!==0)break;
+            bitmap.push(row);
+        }
+        if(bitmap.length!==count*8)continue;
+        const messages=[];
+        for(const [start,line] of p.messages){
+            let valid=true;
+            for(let i=0;i<line.length;i++){
+                const c=line.charCodeAt(i);
+                if(c!==32&&c-37>=count){valid=false;break;}
+            }
+            if(valid)messages.push({start:BASE+start,line});
+        }
+        if(messages.some(m=>m.start===stop+BASE))result.push({site:p.site,glyphSite:p.glyphSite,
+            font:p.font+BASE,bitmap,messages});
+    }
+    return result;
+};
+exports.emitNulArm=function(dir,plans){
+    const out=["package com.gba2apk.game;","final class NativeArmNulText {"];
+    for(const [i,p] of plans.entries()){
+        out.push(`static void char${i}(Game g){int a=g.R[0]; switchText${i}(g,a);g.R[0]=a+1;}`,
+            `private static void switchText${i}(Game g,int a){`);
+        for(const {start,line} of p.messages)out.push(
+            `if(a>=${hex(start)}&&a<${hex(start+line.length)}){g.R[4]=${JSON.stringify(line)}.charAt(a-${hex(start)});return;}`,
+            `if(a==${hex(start+line.length)}){g.R[4]=0;return;}`);
+        out.push("g.R[4]=g.rb(a);}",
+            `static void row${i}(Game g){int glyph=g.R[4],y=8-g.R[5],pair=4-g.R[6],a=g.R[10];`,
+            `if(glyph<0||glyph>=${p.bitmap.length/8}||y<0||y>=8||pair<0||pair>=4||a!=${hex(p.font)}+glyph*64+y*8+pair*2){`,
+            'g.unsupported("par de píxeles fuera de la fuente ARM traducida");return;}',
+            `int bits=PIXELS${i}.charAt(glyph*8+y)>>>(pair*2);g.R[1]=(bits&1)|((bits&2)<<7);g.R[10]=a+2;}`,
+            `private static final String PIXELS${i}="${p.bitmap.map(b=>"\\u"+("0000"+(0x100+b).toString(16)).slice(-4)).join("")}";`);
+    }
+    out.push("}");
+    fs.writeFileSync(path.join(dir,"NativeArmNulText.java"),out.join("\n")+"\n",{flag:"wx"});
+};

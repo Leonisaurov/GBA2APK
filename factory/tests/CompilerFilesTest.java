@@ -41,7 +41,7 @@ public final class CompilerFilesTest {
         reject(()->CompilerFiles.read(inputs,"node-shim.js"));
         reject(()->CompilerFiles.write(out,"NativeLocalThumbDispatch.java","",false));
         Path nativeContracts=Files.createDirectory(out.resolve("native-contracts"));
-        for(String model:new String[]{"RamMixerPcm","ScriptRecords","ThumbEnumTables","WindowBorderTiles","WorldLayout"}){
+        for(String model:new String[]{"ArmNulText","RamMixerPcm","ScriptRecords","ThumbEnumTables","WindowBorderTiles","WorldLayout"}){
             String name="Native"+model+".java",source="// "+model+"\n";
             reject(()->CompilerFiles.write(nativeContracts,name,source,false));
             CompilerFiles.write(nativeContracts,name,source,true);

@@ -1,0 +1,28 @@
+"use strict";
+const fs=require("node:fs"),assert=require("node:assert/strict"),find=require("../mono-glyph-lowering").findNulArm,dir=process.argv[2];
+for(const [i,[entry,printer,font,x,y]] of [[0x240,0x380,0xa80,4,3],[0x44c,0x5a4,0x1384,18,22]].entries()){
+    const b=Buffer.alloc(0x3000),w=(p,v)=>b.writeUInt32LE(v>>>0,p),base=0x08000000,pool=printer+160,
+        text=font+4*64,other=text+32;
+    const lit=(p,r,a)=>0xe59f0000|(r<<12)|(a-p-8),call=(p,t)=>0xeb000000|(((t-p-8)>>2)&0xffffff),
+        put=(p,...ops)=>ops.forEach((op,n)=>w(p+4*n,op));
+    w(0,0xea000000|((entry-8)>>>2));b[0xb2]=0x96;
+    put(entry,lit(entry,0,pool+4),0xe3a01000|x,0xe3a02000|y,0xe3a0301f,call(entry+16,printer),0xeafffffe);
+    put(entry+48,lit(entry+48,0,pool+8),call(entry+52,printer));
+    put(pool,base+font,base+text,base+other);
+    put(printer,0xe92d07f0,0xe3a090f0,0xe0090992,0xe0899001,0xe2899406,lit(printer+20,10,pool),
+        0xe4d04001,0xe3540000,0x0a000015,0xe3540020,0x03a04000,0x12444025,
+        0xe08aa304,0xe1a07009,0xe2899008,0xe3a05008,0xe3a06004,0xe0da10b2,
+        0xe1a02421,0xe21110ff,0x11a01003,0xe21220ff,0x11a02003,0xe1811402,0xe0c710b2,
+        0xe2566001,0x1afffff5,0xe28770e8,0xe2555001,0x1afffff1,0xeaffffe5,0xe8bd07f0,0xe1a0f00e);
+    b.write("' &'",text,"ascii");b.write("&'",other,"ascii");
+    for(let glyph=1;glyph<4;glyph++)for(let row=0;row<8;row++)for(let col=0;col<8;col++)
+        b[font+glyph*64+row*8+col]=Number((row+(col+glyph)*glyph)%(glyph+2)===0);
+    const p=find(b);assert.equal(p.length,1);assert.deepEqual(p[0].messages.map(m=>m.line),["' &'","&'"]);
+    for(const [at,val] of [[printer+24,0xe5d04001],[printer+36,0xe3540001],[printer+68,0xe0da10b4],
+        [pool,base+font+4],[pool+4,base+text+1],[font,1],[font+64,2],
+        [entry+16,call(entry+16,printer+4)]]){
+        const copy=Buffer.from(b);copy.writeUInt32LE(val>>>0,at);assert.deepEqual(find(copy),[],"mutation "+at.toString(16));
+    }
+    const stem=dir+"/nul-"+i;fs.writeFileSync(stem+".gba",b);
+    fs.writeFileSync(stem+".args",[base+text,base+font,x,y].join(" ")+"\n");
+}

@@ -124,6 +124,7 @@
         "packed-slice-tiles",
         "packed-tile-pair-copy",
         "mono-glyphs",
+        "arm-nul-glyph",
         "packed-glyphs",
         "menu-option-rows",
         "window-border-tiles",
@@ -360,6 +361,9 @@
     },
     "packed-glyphs": {
       "bash": "java/check-packed-glyphs.sh"
+    },
+    "arm-nul-glyph": {
+      "bash": "java/check-arm-nul-glyph.sh"
     },
     "mono-glyphs": {
       "bash": "java/check-mono-glyph.sh"

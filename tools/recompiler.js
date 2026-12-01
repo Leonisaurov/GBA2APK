@@ -90,6 +90,8 @@ if(monoGlyphArg&&!noCartridge)throw new Error("--mono-glyphs requiere modo sin c
 const monoGlyphModule=monoGlyphArg?require("./mono-glyph-lowering"):null;
 const monoGlyphPlans=monoGlyphModule?monoGlyphModule.find(rom):[],monoGlyphRows=new Map();
 monoGlyphPlans.forEach((p,i)=>monoGlyphRows.set(p.site,i));
+const armNulText=monoGlyphModule?monoGlyphModule.findNulArm(rom):[],armNulLoads=new Map(),armNulRows=new Map();
+armNulText.forEach((p,i)=>{armNulLoads.set(p.site,i);armNulRows.set(p.glyphSite,i);});
 const monoPacked=monoGlyphModule?monoGlyphModule.findPacked(rom):[],monoPackedSites=new Map(monoPacked.map((p,i)=>[p.site,i]));
 const monoTextPlans=monoGlyphModule?monoGlyphModule.findText(rom,monoGlyphPlans):[],monoTextLoads=new Map();
 monoTextPlans.forEach((p,i)=>monoTextLoads.set(p.site,i));
@@ -1229,6 +1231,8 @@ function buildBlockTop(addr, thumb, queue) {
         if(p.continuation!==null)seedTarget(p.continuation);
         guardedLocalTransfers.add(p.bx);
       }
+      if(armNulLoads.has(a))c=`NativeArmNulText.char${armNulLoads.get(a)}(g);`;
+      if(armNulRows.has(a))c=`NativeArmNulText.row${armNulRows.get(a)}(g);`;
       if(monoTextLoads.has(a))c=`NativeMonoGlyph.char${monoTextLoads.get(a)}(g);`;
       if(monoGlyphRows.has(a))c=`NativeMonoGlyph.row${monoGlyphRows.get(a)}(g);`;
       if(monoPackedSites.has(a))c=`NativeMonoGlyph.packed${monoPackedSites.get(a)}(g);`;
@@ -1769,6 +1773,7 @@ if (javaDir) {
   if(typedCrt.length||initRanges.length||armStartupBanks.length)
     require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges,armStartupBanks);
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
+  if(armNulText.length)monoGlyphModule.emitNulArm(javaDir,armNulText);
   if(monoGlyphPlans.length||monoPacked.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans,monoPacked);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
   if(worldLayout?.plans.length)worldLayoutModule.emit(javaDir,worldLayout.plans);
