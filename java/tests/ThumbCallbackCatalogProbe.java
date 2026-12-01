@@ -11,7 +11,7 @@ public final class ThumbCallbackCatalogProbe {
     public static void main(String[] args){
         if(!Program.NO_CARTRIDGE)throw new AssertionError("necesita salida sin ROM");
         Game g=new Game(new byte[0]);
-        int base=Integer.parseInt(args[0]),dest=Integer.parseInt(args[1]),size=args.length-8;
+        int base=Integer.parseInt(args[0]),dest=Integer.parseInt(args[1]),size=args.length-14;
         g.ww(dest-4,0x11223344);
         g.ww(dest+4*size,0x55667788);
         g.stepFrame(700000);
@@ -28,12 +28,23 @@ public final class ThumbCallbackCatalogProbe {
         fails(()->NativeThumbCallbacks.read0(g,base,size-1));
         fails(()->NativeThumbCallbacks.read0(g,base+4*size,0));
         g.CPSR|=Game.CPSR_T;
-        for(int i=args.length-6;i<args.length;i+=2){
+        for(int i=args.length-12;i<args.length-6;i+=2){
             int target=Integer.parseInt(args[i]);
             g.R[14]=0x08000221;g.R[15]=target&~1;
             if(Program.run(g,target)==0||g.R[7]!=Integer.parseInt(args[i+1]))
                 throw new AssertionError("callback publicado sin traducir");
         }
-        System.out.println("PASS callback catalog, registered callback, scope and guard");
+        int methods=Integer.parseInt(args[args.length-6]);
+        for(int i=0;i<2;i++)
+            if(NativeThumbCallbacks.objectMethod(g,methods+12+4*i)!=Integer.parseInt(args[args.length-5+i]))
+                throw new AssertionError("tabla de métodos incorrecta");
+        fails(()->NativeThumbCallbacks.objectMethod(g,methods+8));
+        fails(()->NativeThumbCallbacks.objectMethod(g,methods+20));
+        int result=Integer.parseInt(args[args.length-3]);
+        for(int i=0;i<2;i++)
+            if(NativeThumbCallbacks.objectResultWord(g,result+4*i)!=Integer.parseInt(args[args.length-2+i]))
+                throw new AssertionError("resultado tipado incorrecto");
+        fails(()->NativeThumbCallbacks.objectResultWord(g,result+8));
+        System.out.println("PASS callback catalogs, typed object methods/results and read guards");
     }
 }

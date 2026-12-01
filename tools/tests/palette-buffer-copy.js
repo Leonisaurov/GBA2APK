@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../palette-buffer-copy");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0,0x410,0x570,0x700,160]]){
-    const b=Buffer.alloc(0x1800),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1c00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const bl=(p,to)=>{const x=to-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
     const lit=(p,reg,at,v)=>{h(p,0x4800|(reg<<8)|((at-((p+4)&~3))/4));w(at,v);};
     const a=0x02008400+id*0x1800,c=a+1024;
@@ -95,7 +95,29 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
         x=>x.writeUInt16LE(0x2011,arms+4),x=>x.writeUInt16LE(0x8b82,fade+6),
         x=>x.writeUInt16LE(0x8000,bank+8),x=>x.writeUInt32LE(ROM+x.length-120,get+88)
     ]){const faulty=Buffer.from(b);change(faulty);assert.equal(api.prepareFadeColors(faulty).colors.size,0);}
+    const unroll=0x1610+id*0x100,src=0x1920+id*0xc0,bytes=id?96:64,paletteSlot=29+id,limitSlot=47-id;
+    seq(unroll-56,[0x2005,0x0600,0x9000|paletteSlot]);
+    if(id){
+        seq(unroll-42,[0x2016,0x9008,0x9808,0x00c1,0x181a,0x910a,0x980a,0x3850,0x9000|limitSlot]);
+    }else seq(unroll-20,[0x2000|bytes,0x9000|limitSlot]);
+    h(unroll-6,0x9b00|paletteSlot);lit(unroll-4,4,unroll+0x54,ROM+src);h(unroll-2,0x9e00|limitSlot);
+    seq(unroll,[0x5b60,0x5358,0x1958,0x1961]);
+    for(let j=1;j<16;j++){
+        const r=j===15?1:2;
+        seq(unroll+4+4*j,[0x8808|(j<<6)|r,0x8000|(j<<6)|r]);
+    }
+    seq(unroll+68,[0x3520,0x42ae,0xd1da]);
+    const colors=Array.from({length:bytes/2},(_,i)=>i>=32?0:(i*537+id*511)&32767);
+    colors.forEach((x,i)=>h(src+2*i,x));h(src+bytes,0xffff);
+    const expanded=api.prepareUnrolledRows(b);
+    assert.equal(expanded.sites.size,16);assert.deepEqual(expanded.rows.get(ROM+src),colors);
+    for(const ch of [
+        x=>x.writeUInt16LE(0x3540,unroll+68),x=>x.writeUInt16LE(0x805a,unroll+10),
+        x=>x.writeUInt16LE(0x8000,src+bytes-2),x=>x.writeUInt16LE(0x2004,unroll-56),
+        x=>x.writeUInt16LE(0x9e01,unroll-2),x=>{if(id)x.writeUInt16LE(0x1801,unroll-34);
+            else x.writeUInt16LE(0x2041,unroll-20);}
+    ]){const bad=Buffer.from(b);ch(bad);assert.equal(api.prepareUnrolledRows(bad).sites.size,0);}
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,...palette].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...palette].join(" ")+"\n");
 }
-console.log("PASS two dual-buffer RGB15 paths and 24 rejecting mutations");
+console.log("PASS two dual-buffer RGB15 paths and bounded unrolled copies with rejecting mutations");

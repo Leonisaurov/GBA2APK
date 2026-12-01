@@ -4,7 +4,7 @@ public final class PaletteBufferCopyProbe {
         if(!Program.NO_CARTRIDGE)throw new AssertionError("necesita modo sin ROM");
         int[] v=new int[args.length];
         for(int i=0;i<v.length;i++)v[i]=Integer.parseInt(args[i]);
-        int len=v.length-6;
+        int len=v.length-8;
         for(int index:new int[]{0,9,512-len}){
             Game g=new Game(new byte[0]);g.R[3]=index;
             for(int k=0;k<2;k++)g.wh(v[k]+2*index-2,0x2f34);
@@ -12,7 +12,7 @@ public final class PaletteBufferCopyProbe {
             if(g.R[7]!=0x67||g.R[1]!=v[1]+index*2||g.R[2]!=len)
                 throw new AssertionError("alteró ABI CpuSet");
             for(int k=0;k<2;k++){
-                for(int i=0;i<len;i++)if(g.rh(v[k]+2*(index+i))!=v[i+6])
+                for(int i=0;i<len;i++)if(g.rh(v[k]+2*(index+i))!=v[i+8])
                     throw new AssertionError("paleta reconstruida distinta");
                 if(g.rh(v[k]+index*2-2)!=0x2f34)throw new AssertionError("escritura fuera de rango");
             }
@@ -26,7 +26,7 @@ public final class PaletteBufferCopyProbe {
         try{g.stepFrame(700000);throw new AssertionError("transferencia fuera de búfer");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         for(int i=0;i<len;i++)
-            if(NativePaletteBufferCopy.peek0(g,v[2]+2*i,v[2],v[0]+200,v[1]+200)!=v[i+6])
+            if(NativePaletteBufferCopy.peek0(g,v[2]+2*i,v[2],v[0]+200,v[1]+200)!=v[i+8])
                 throw new AssertionError("filtered RGB15 read");
         for(int[] bad:new int[][]{{v[2]+1,v[0],v[1]},{v[2]+2*len,v[0],v[1]},
                 {v[2],v[0]+1024,v[1]+1024},{v[2],v[0],v[1]+2}}){
@@ -37,6 +37,19 @@ public final class PaletteBufferCopyProbe {
             throw new AssertionError("wrong fade color");
         try{NativePaletteBufferCopy.fadeColor(g,v[4]+2);throw new AssertionError("unproven fade color");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        for(int row=0;row<v[7];row+=32)for(int i=0;i<16;i++){
+            int index=row/2+i;
+            int expected=index>=32?0:(index*537+v[5]*511)&32767;
+            if(NativePaletteBufferCopy.unrolledColor(g,v[6]+row+2*i,0x05000000,v[6],row,v[7])!=expected)
+                throw new AssertionError("wrong unrolled color");
+        }
+        for(int[] bad:new int[][]{{v[6]+v[7],0x05000000,v[6],v[7],v[7]},
+                {v[6]+1,0x05000000,v[6],0,v[7]}, {v[6],0x04000000,v[6],0,v[7]},
+                {v[6],0x05000000,v[6],0,v[7]+32}, {v[6]+32,0x05000000,v[6],0,v[7]}}){
+            try{NativePaletteBufferCopy.unrolledColor(g,bad[0],bad[1],bad[2],bad[3],bad[4]);
+                throw new AssertionError("unproven unrolled read");}
+            catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        }
         System.out.println("PASS RGB15 copies, movable fade palette, ABI and buffer bounds");
     }
 }

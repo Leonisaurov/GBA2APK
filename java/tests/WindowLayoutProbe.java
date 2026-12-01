@@ -22,6 +22,8 @@ public final class WindowLayoutProbe {
         }
         try{NativeWindowLayout.index0(g,table+8);throw new AssertionError("selector excedido");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
-        System.out.println("PASS window templates, indexed geometry, blank reset, sentinel and read guards");
+        int entry=v[k+6];g.CPSR|=Game.CPSR_T;g.R[14]=0x08000241;g.R[15]=entry&~1;
+        if(Program.run(g,entry)==0||g.R[7]!=v[k+7])throw new AssertionError("callback de ventana no traducido");
+        System.out.println("PASS window templates, indexed geometry, bounded callbacks and read guards");
     }
 }

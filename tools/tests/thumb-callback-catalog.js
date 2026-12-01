@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x1500),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x1d00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -138,8 +138,68 @@ for(const [id,loader,validator,table,count,dest] of [
     assert.equal(api.discoverTaskTargets(b).has(BASE+replacement+1),true);
     const changingStride=Buffer.from(b);changingStride.writeUInt16LE(0x0100,replace+6);
     assert.equal(api.discoverTaskTargets(changingStride).has(BASE+replacement+1),false);
+    const preloaded=0x1530+id*0x20,preTarget=0x1580+id*0x20;
+    ldr(preloaded,0,preloaded+12);w(preloaded+12,BASE+preTarget+1);bl(preloaded+2,create);
+    seq(preTarget,[0xb500,0x27bb+id,0xbd00]);
+    assert.equal(api.discoverTaskTargets(b).has(BASE+preTarget+1),true);
+    const badArgument=Buffer.from(b);badArgument.writeUInt16LE(b.readUInt16LE(preloaded)|0x100,preloaded);
+    assert.equal(api.discoverTaskTargets(badArgument).has(BASE+preTarget+1),false);
+    const make=0x1610+0x40*id,invoke=0x1700+0x40*id,methodTable=0x1800+0x30*id,
+        method1=0x1880+0x40*id,method2=method1+0x14,methodThunk=invoke+0x30;
+    ldr(make,0,make+16);w(make+16,BASE+methodTable);seq(make+2,[0x9c46,0x60ac,0x60e8]);
+    w(methodTable,0);w(methodTable+4,id?16:0);w(methodTable+8,id?8:1);
+    w(methodTable+12,BASE+method1+1);w(methodTable+16,BASE+method2+1);
+    seq(invoke,[0x9810,0x68c2,0xad0f,0x3520,0x0028,0x0021]);
+    bl(invoke+12,methodThunk);h(methodThunk,0x4710);
+    const result=0x1950+0x20*id,scale=invoke+0x48;
+    const send4=invoke+0x62;
+    seq(send4,[0x98f1,0x6905,0x98f0,0xa9ee,0x9100,0x2400,0x0021,0x9a99,0x0033]);
+    bl(send4+18,methodThunk+4);h(methodThunk+4,0x4728);
+    seq(method1,[0xb500,0x20a1,0xbd00]);seq(method2,[0x2100,0x7001,0,0x6041,0x4770]);
+    ldr(method2+4,1,method2+16);w(method2+16,BASE+result);w(result,id);w(result+4,0x4000);
+    seq(scale,[0x98f2,0x6801,0x6840,0x221f,0x400a,0x4090]);
+    const shapes=api.objectMethods(b);
+    assert.equal(shapes.sites.has(BASE+invoke+2),true);
+    assert.equal(shapes.sites.get(BASE+send4+2).reg,5);
+    const wrongLink=Buffer.from(b);wrongLink.writeUInt16LE(0x4718,methodThunk);
+    assert.equal(api.objectMethods(wrongLink).sites.has(BASE+invoke+2),false);
+    assert.equal(api.objectMethods(wrongLink).sites.has(BASE+send4+2),true);
+    assert.deepEqual(shapes.tables.get(BASE+methodTable),[BASE+method1+1,BASE+method2+1]);
+    assert.deepEqual(shapes.results.get(BASE+result),{shift:id,count:0x4000});
+    assert.equal(shapes.resultSites.has(BASE+scale+2),true);
+    const badScale=Buffer.from(b);badScale.writeUInt32LE(0x4001,result+4);
+    assert.equal(api.objectMethods(badScale).results.size,0);
+    for(const edit of [
+        x=>x.writeUInt32LE(3,methodTable+8),
+        x=>x.writeUInt32LE(BASE+method1,methodTable+12),x=>x.writeUInt16LE(0x60e9,make+6)
+    ]){const faulty=Buffer.from(b);edit(faulty);assert.equal(api.objectMethods(faulty).sites.size,0);}
+    const pub=0x1b00,callback=0x1c80,pool2=0x1cc0,base=pub-96;
+    const proof=[0x00bb,0x19d8,0x00c0,0x1844,0x8ce0,0x8a51,0x1840,0x2100,0x8250,0x0400,0x0c00,0x4699];
+    if(id){
+        ldr(base-2,1,pool2);seq(base,proof);w(pool2,dest);
+        ldr(pub-12,0,pool2);seq(pub-10,[0x464a,0x19d1,0x00c9,0x1809]);
+    }else{
+        seq(pub-40,[0x00ac,0x1960,0x00c0,0x1840]);
+        ldr(pub-10,0,pool2);w(pool2,dest);seq(pub-8,[0x1961,0x00c9,0x1809]);
+    }
+    ldr(pub-2,0,pool2+4);w(pool2+4,BASE+callback+1);h(pub,0x6008);
+    seq(callback,[0xb500,0x279a+id,0xbd00]);
+    assert.equal(api.discoverTaskTargets(b).has(BASE+callback+1),true);
+    for(const tweak of [x=>x.writeUInt32LE(dest+8,pool2),x=>x.writeUInt16LE(0x0100,id?base+4:pub-36),
+            x=>x.writeUInt16LE(id?0x4681:0x1981,id?pub-14:pub-8)]){
+        const bad=Buffer.from(b);tweak(bad);
+        assert.equal(api.discoverTaskTargets(bad).has(BASE+callback+1),false);
+    }
+    const branch=0x1b48,exit=0x1be0,taken=callback+8;
+    ldr(branch-2,1,pool2);seq(branch,[...proof,0x2802,0xd800|((exit-branch-30)/2)]);
+    seq(exit,[0x2001,0x4240,0x9100,0x2102,0x2200,0x2310]);bl(exit+12,first);
+    ldr(exit+16,0,pool2+8);w(pool2+8,BASE+taken+1);h(exit+18,0x6020);
+    seq(taken,[0xb500,0x279e+id,0xbd00]);
+    assert.equal(api.discoverTaskTargets(b).has(BASE+taken+1),true);
+    const badExit=Buffer.from(b);badExit.writeUInt16LE(0xd000|(b.readUInt16LE(branch+26)&255),branch+26);
+    assert.equal(api.discoverTaskTargets(badExit).has(BASE+taken+1),false);
     fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
     fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id,
-        BASE+task+1,0x94+id].join(" ")+"\n");
+        BASE+task+1,0x94+id,BASE+methodTable,BASE+method1+1,BASE+method2+1,BASE+result,id,0x4000].join(" ")+"\n");
 }
-console.log("PASS two relocated callback catalogs and 28 rejecting mutations");
+console.log("PASS two relocated callback catalogs and rejecting mutations");

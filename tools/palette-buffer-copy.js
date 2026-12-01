@@ -210,7 +210,75 @@ function prepareFadeColors(rom){
     return {sites,colors};
 }
 
-function emit(dir,plans,fadeColors=new Map()){
+// An unrolled loop alone does not prove the extent of its palette. Follow
+// its spilled destination and limit back to their constant producers.
+function prepareUnrolledRows(rom){
+    const sites=new Map(),rows=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lastStore=(p,slot)=>{
+        const stop=Math.max(HEADER,p-4096);
+        for(let q=p-2;q>=stop;q-=2){
+            const op=h(q);
+            if((op&0xf8ff)===(0x9000|slot))return {at:q,reg:op>>>8&7};
+            if((op&0xff00)===0xb500)return null;
+        }
+        return null;
+    };
+    const mov=(p,r)=>ok(p,2)&&(h(p)&0xff00)===(0x2000|(r<<8))?h(p)&255:null;
+    function limitAt(p){
+        const slot=h(p)&255,limit=lastStore(p,slot);
+        if(!limit)return null;
+        const {at,reg}=limit,n=mov(at-2,reg);
+        if(n!==null)return n;
+        // SUBS immediate applied to a spilled (MOVS imm << 3) value.
+        if(reg!==0||!ok(at-4,4)||(h(at-2)&0xff00)!==0x3800||(h(at-4)&0xff00)!==0x9800)return null;
+        const base=lastStore(at-4,h(at-4)&255);
+        if(!base||base.reg!==1)return null;
+        // Only cross stack traffic and arithmetic that cannot clobber r1,
+        // SP or control flow. Distances and local stack slots may vary.
+        const preservesR1=op=>{
+            if((op&0xf800)===0x4800||(op&0xf800)===0x9800)return (op>>>8&7)!==1;
+            if((op&0xf800)===0x9000)return true;
+            if((op&0xe000)===0x0000)return (op&7)!==1;
+            return false;
+        };
+        let shift=base.at-2;
+        const bound=Math.max(HEADER,shift-96);
+        for(;shift>=bound&&!eq(shift,[0x00c1]);shift-=2)if(!preservesR1(h(shift)))return null;
+        if(shift<bound||!ok(shift-2,4)||(h(shift-2)&0xff00)!==0x9800)return null;
+        const producer=lastStore(shift-2,h(shift-2)&255);
+        if(!producer||producer.reg!==0)return null;
+        const operand=mov(producer.at-2,0);
+        return operand===null?null:(operand<<3)-(h(at-2)&255);
+    }
+    for(const p of find(rom,0xffff,0x5b60,HEADER+6,rom.length-76)){
+        if((h(p-6)&0xff00)!==0x9b00||(h(p-4)&0xff00)!==0x4c00||(h(p-2)&0xff00)!==0x9e00||
+            !eq(p+2,[0x5358,0x1958,0x1961])||!eq(p+68,[0x3520,0x42ae,0xd1da]))continue;
+        const members=[];
+        for(let i=1;i<16;i++){
+            const reg=i===15?1:2,at=p+4+4*i;
+            if(!eq(at,[0x8808|(i<<6)|reg,0x8000|(i<<6)|reg]))break;
+            members.push({at,reg,i});
+        }
+        if(members.length!==15)continue;
+        const slot=((p+0)&~3)+4*(h(p-4)&255),data=ok(slot,4)?w(slot):null,off=data-ROM;
+        const bytes=limitAt(p-2),dst=lastStore(p-6,h(p-6)&255);
+        if(!dst||dst.reg!==0||!eq(dst.at-2,[0x0600]))continue;
+        const destMov=dst.at-4-((h(dst.at-4)&0xff00)===0x9000?2:0);
+        if(mov(destMov,0)!==5)continue;
+        if(data===null||(data&1)||!bytes||(bytes&31)||bytes>512||bytes<32||!ok(off,bytes)||
+            overlaps(off,bytes,p-6,82)||overlaps(off,bytes,slot,4)||rows.size>=64)continue;
+        const asset=Array.from({length:bytes/2},(_,i)=>h(off+2*i));
+        if(asset.some(v=>v>32767))continue;
+        rows.set(data,asset);
+        const emitRead=(reg,address)=>`R[${reg}]=NativePaletteBufferCopy.unrolledColor(g,${address},R[3],R[4],R[5],R[6]);`;
+        sites.set(ROM+p,emitRead(0,"R[4]+R[5]"));
+        for(const v of members)sites.set(ROM+v.at,emitRead(v.reg,`R[1]+${v.i*2}`));
+    }
+    return {sites,rows};
+}
+
+function emit(dir,plans,fadeColors=new Map(),unrolled=new Map()){
     const lines=["package com.gba2apk.game;","final class NativePaletteBufferCopy {"];
     for(const [i,p] of plans.entries()){
         const rows=new Map();
@@ -257,7 +325,14 @@ function emit(dir,plans,fadeColors=new Map()){
         for(const [address,color] of fadeColors)lines.push(`        case ${hex(address-30)}:return ${hex(color)};`);
         lines.push("        }return g.ldrh(p+30);","    }");
     }
+    if(unrolled.size){
+        lines.push("    static int unrolledColor(Game g,int p,int d,int base,int row,int bytes){if(d==0x05000000&&(p&1)==0&&(row&31)==0&&row>=0&&row<bytes){");
+        for(const [a,r] of unrolled)
+            lines.push(`        if(base==${hex(a)}&&bytes==${r.length*2}&&p>=base+row&&p<base+row+32)return ROW${a}[(p-base)/2];`);
+        lines.push("        }return g.ldrh(p);","    }");
+        for(const [a,r] of unrolled)lines.push(`    private static final int[] ROW${a}={${r.map(hex).join(",")}};`);
+    }
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativePaletteBufferCopy.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,prepareGray,prepareFadeColors,emit};
+module.exports={prepare,prepareGray,prepareFadeColors,prepareUnrolledRows,emit};

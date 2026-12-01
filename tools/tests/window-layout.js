@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../window-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x410,0x860,0x800]]){
-    const b=Buffer.alloc(0x1200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1500),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -93,9 +93,21 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
     assert.match(cleared.sites.get(ROM+drop+48),/R\[0\]=R\[0\]==0x[0-9a-f]+\?255:/);
     const wrongPointer=Buffer.from(b);wrongPointer.writeUInt32LE(ROM+blank+4,drop+132);
     assert.equal(api.prepare(wrongPointer).sites.has(ROM+drop+46),false);
+    const execute=0x1160+id*0x80,veneer=execute+0x50,callSite=0x1280+0x30*id,callback=0x1320+id*0x40;
+    seq(execute,[0xb570,0x4646,0xb440,0xb082,0x4688,0x0600,0x0e00,0,0x0041,0x1809,0x0089,
+        0x1889,0x680d,0x684e,0x7808,0x0a29,0x0609,0x0e09]);
+    lit(execute+14,2,execute+0x54,dest);
+    seq(execute+52,[0x0624,0x0e24,0x9401,0,0,0xb002,0xbc08,0x4698,0xbc70,0xbc01,0x4700]);
+    bl(execute+58,veneer);h(veneer,0x4740);
+    lit(callSite,1,callSite+0x20,ROM+callback+1);
+    if(id)h(callSite+2,0x1c28);
+    bl(callSite+(id?4:2),execute);seq(callback,[0xb500,0x279e+id,0xbd00]);
+    assert.deepEqual([...api.prepare(b).callbackTargets],[ROM+callback+1]);
+    const wrongVeneer=Buffer.from(b);wrongVeneer.writeUInt16LE(0x4710,veneer);
+    assert.equal(api.prepare(wrongVeneer).callbackTargets.size,0);
     fs.writeFileSync(`${dir}/window-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/window-layout-${id}.expect`,[dest,ROM+src,fields.length,
         ...fields.flatMap((_,i)=>[b.readInt32LE(src+8*i),b.readInt32LE(src+8*i+4)]),ROM+book,ROM+geometry,
-        b.readUInt32LE(geometry),b.readUInt32LE(geometry+4),expected[0][0],expected[0][1]].join(" ")+"\n");
+        b.readUInt32LE(geometry),b.readUInt32LE(geometry+4),expected[0][0],expected[0][1],ROM+callback+1,0x9e+id].join(" ")+"\n");
 }
 console.log("PASS bounded creation, indexed groups and clearing with the shared blank record");

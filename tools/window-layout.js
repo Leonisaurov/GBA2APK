@@ -4,7 +4,7 @@ const ROM=0x08000000,HEADER=0xc0,EWRAM=0x02000000,END=0x02040000;
 const overlaps=(p,n,q,m)=>p<q+m&&q<p+n;
 const hex=n=>"0x"+(n>>>0).toString(16);
 function prepare(rom){
-    const plans=[],sites=new Map(),engines=new Map(),
+    const plans=[],sites=new Map(),engines=new Map(),callbackTargets=new Set(),
         b=p=>rom.readUInt8(p),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const room=(p,n)=>p>=HEADER&&p+n<=rom.length;
     if(!room(HEADER,0x1aa))return {plans,sites};
@@ -39,6 +39,26 @@ function prepare(rom){
     }
     if(!engines.size)return {plans,sites};
     let total=0;
+    // Window callback executor: prove its 12-byte arena index and matching
+    // high-register BX veneer before discovering any supplied callback.
+    const executors=new Set();
+    for(const p of find(rom,0xffff,0x4688,HEADER+8,rom.length-66)){
+        const f=p-8;
+        if(!shape(f,[0xb570,0x4646,0xb440,0xb082,0x4688,0x0600,0x0e00,0x4a00,0x0041,0x1809,0x0089,
+            0x1889,0x680d,0x684e,0x7808,0x0a29,0x0609,0x0e09])||
+            !shape(f+52,[0x0624,0x0e24,0x9401,0xf000,0xf800,0xb002,0xbc08,0x4698,0xbc70,0xbc01,0x4700])||
+            !shape(call(f+58),[0x4740]))continue;
+        const ptr=lit(f+14);
+        if(ptr&&Array.from(engines.values()).some(e=>e.dest===ptr.value))executors.add(f);
+    }
+    if(executors.size)for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+        if((h(p+2)&0xf800)!==0xf800||!executors.has(call(p)))continue;
+        const mov=h(p-2),q=(mov&0xffc7)===0x1c00?p-4:p-2;
+        if((h(q)&0xff00)!==0x4900)continue;
+        const t=lit(q)?.value,f=t-ROM-1;
+        if((t&1)&&room(f,4)&&((h(f)&0xff00)===0xb500||h(f)===0x4770))callbackTargets.add(t);
+        if(callbackTargets.size>256){callbackTargets.clear();break;}
+    }
     const adders=new Map();
     for(const p of find(rom,0xffff,0x7807,HEADER+0x36,rom.length-0x124)){
         const f=p-0x36;
@@ -160,7 +180,7 @@ function prepare(rom){
         sites.set(ROM+p,`R[1]=R[0]==${hex(blank)}?0:g.rw(R[0]+4);`);
         sites.set(ROM+p+2,`R[0]=R[0]==${hex(blank)}?255:g.rw(R[0]);`);
     }
-    return {plans,sites};
+    return {plans,sites,callbackTargets};
 }
 // A standalone decorated window uses the same geometry as a list entry,
 // but sends its border rectangle to the tilemap before enabling the layer.

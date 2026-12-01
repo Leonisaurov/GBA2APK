@@ -169,7 +169,7 @@ function inspectStateDispatch(rom,load){
     return null;
 }
 
-function emit(dir,plans){
+function emit(dir,plans,objectTables){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
         if(p.address!==undefined){
@@ -183,6 +183,19 @@ function emit(dir,plans){
             `        int row=C${i}.length-remaining;`,
             `        if(row<0||row>=C${i}.length||source!=${hex(p.base)}+4*row)return g.rw(source);`,
             `        return C${i}[row];`, "    }");
+    }
+    if(objectTables&&objectTables.tables.size){
+        lines.push("    static int objectMethod(Game g,int p){switch(p){");
+        for(const [base,methods] of objectTables.tables)
+            for(const [i,target] of methods.entries())
+                lines.push(`        case ${hex(base+12+4*i)}:return ${hex(target)};`);
+        lines.push("        }return g.rw(p);","    }");
+    }
+    if(objectTables&&objectTables.results.size){
+        lines.push("    static int objectResultWord(Game g,int p){switch(p){");
+        for(const [base,r] of objectTables.results)
+            lines.push(`        case ${hex(base)}:return ${r.shift};case ${hex(base+4)}:return ${r.count};`);
+        lines.push("        }return g.rw(p);","    }");
     }
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeThumbCallbacks.java"),lines.join("\n")+"\n",{flag:"wx"});
@@ -293,7 +306,9 @@ function discoverTaskTargets(rom){
     for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
         if(!writers.has(bl(p)))continue;
         const args=(h(p-2)&0xff00)===0x2100?p-4:(h(p-4)&0xff00)===0x2100?p-2:-1;
-        let v=lit(args,0);
+        // The task writer also accepts a priority preloaded earlier in
+        // the caller; a final LDR r0 still proves its callback argument.
+        let v=lit(args,0)??lit(p-2,0);
         if(v===null&&ok(p-20,24)&&(h(p-2)&0xff00)===0x2100&&lookup.has(bl(p-16))&&
             eq(p-18,[0x1c20])&&eq(p-12,[0x0600,0x0e00,0x2801,0xd003,0x1c20])){
             // r4 is preserved by the validated lookup across this call.
@@ -328,6 +343,48 @@ function discoverTaskTargets(rom){
         if(index<2||(shift&0xffc7)!==0x0080||!eq(q+4,[0x1800|(index<<6),0x00c0,0x1840]))continue;
         const target=lit(p-2,1),f=target-BASE-1;
         if((target&1)&&ok(f,4)&&(h(f)&0xff00)===0xb500)targets.add(target);
+        if(targets.size>768)return new Set();
+    }
+    for(const p of find(rom,0xffff,0x6008,HEADER+60,rom.length-4)){
+        const direct=readers.has(lit(p-10,0))&&eq(p-8,[0x1961,0x00c9,0x1809]);
+        const preserved=readers.has(lit(p-12,0))&&eq(p-10,[0x464a,0x19d1,0x00c9,0x1809]);
+        if(!direct&&!preserved)continue;
+        let scaled=false;
+        for(let q=p-12;q>=p-(preserved?132:60);q-=2){
+            if(direct&&eq(q,[0x00ac,0x1960,0x00c0,0x1840])){scaled=true;break;}
+            // r9 keeps 4*index across calls in the AAPCS variant that
+            // uses r9 as a variable register. Verify the same arena.
+            if(preserved&&eq(q,[0x00bb,0x19d8,0x00c0,0x1844,0x8ce0,0x8a51,0x1840,
+                0x2100,0x8250,0x0400,0x0c00,0x4699])&&lit(q-2,1)===lit(p-12,0)){
+                const writesR9=(at)=>{
+                    const op=h(at);
+                    return (op&0xfc87)===0x4481&&((op>>>8&3)===0||(op>>>8&3)===2);
+                };
+                scaled=true;
+                for(let at=q+24;at<p-12;at+=2)if(writesR9(at)){scaled=false;break;}
+                if(scaled)break;
+            }
+        }
+        if(!scaled)continue;
+        const t=lit(p-2,0),f=t-BASE-1;
+        if((t&1)&&ok(f,4)&&(h(f)&0xff00)===0xb500)targets.add(t);
+        if(targets.size>768)return new Set();
+    }
+    for(const p of find(rom,0xffff,0x6020,HEADER+124,rom.length-4)){
+        const target=lit(p-2,0),f=target-BASE-1;
+        if(!(target&1)||!ok(f,4)||(h(f)&0xff00)!==0xb500)continue;
+        // The unsigned exit takes this branch with r4 still holding the
+        // task record. Validate both its early definition and the branch.
+        for(let q=p-40;q>=p-172;q-=2){
+            if(!readers.has(lit(q-2,1))||!eq(q,[0x00bb,0x19d8,0x00c0,0x1844,0x8ce0,
+                0x8a51,0x1840,0x2100,0x8250,0x0400,0x0c00,0x4699,0x2802]))continue;
+            const br=h(q+26);
+            if((br&0xff00)!==0xd800)continue;
+            const entry=q+30+((br<<24)>>23);
+            if(entry+18!==p||!eq(entry,[0x2001,0x4240,0x9100,0x2102,0x2200,0x2310])||
+                !ok(bl(entry+12),2))continue;
+            targets.add(target);break;
+        }
         if(targets.size>768)return new Set();
     }
     return targets;
@@ -365,4 +422,85 @@ function discoverStateSlots(rom){
     }
     return targets;
 }
-module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,emit,MAX_PLANS};
+
+// Rust-style fat object initialization followed by a typed method load.
+// The table is not made generally readable; only proven call sites may
+// recover a bounded method field. Keep data pointers and code roots distinct.
+function objectMethods(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const sites=new Map(),tables=new Map(),roots=new Set(),results=new Map(),resultSites=new Map();
+    const eq=(p,a)=>fit(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return fit(q,4)?w(q):null;
+    };
+    function code(t){
+        const p=t-BASE-1;
+        if(!(t&1)||!fit(p,4))return false;
+        const x=h(p);
+        return (x===0x4770||(x&0xfe00)===0xb400||(x&0xf800)===0x2000||
+            (x&0xf800)===0x4800)&&translateThumb(x,BASE+p,h(p+2))!==null;
+    }
+    for(const p of find(rom,0xffff,0x60e8,HEADER+6,rom.length-2)){
+        if((h(p-4)&0xff00)!==0x9c00||!eq(p-2,[0x60ac]))continue;
+        const base=lit(p-6,0),off=base-BASE;
+        if(base===null||(base&3)||!fit(off,20))continue;
+        const [drop,size,align]=[off,off+4,off+8].map(w);
+        if((drop!==0&&!code(drop))||!align||(align&(align-1))||align>256||size>65535||size%align)continue;
+        roots.add(base);
+        if(roots.size>64)return {sites,tables,results,resultSites};
+    }
+    const ordered=Array.from(roots).sort((a,b)=>a-b);
+    for(const [i,base] of ordered.entries()){
+        const p=base-BASE,end=i+1<ordered.length?ordered[i+1]-BASE:rom.length,methods=[];
+        for(let q=p+12;q+4<=end&&fit(q,4)&&methods.length<33;q+=4){
+            const t=w(q);
+            if(!code(t))break;
+            methods.push(t);
+        }
+        if(methods.length>=2&&methods.length<=32)tables.set(base,methods);
+    }
+    if(!tables.size)return {sites,tables,results,resultSites};
+    function methodSite(p,reg,call){
+        const offset=4*(h(p)>>>6&31);
+        if(offset<12||!fit(call,4)||(h(call)&0xf800)!==0xf000||(h(call+2)&0xf800)!==0xf800)return;
+        const thunk=call+4+((h(call)<<21)>>9)+2*(h(call+2)&2047);
+        if(!eq(thunk,[0x4700|(reg<<3)]))return;
+        const targets=new Set();
+        for(const methods of tables.values()){
+            const t=methods[(offset-12)/4];if(t!==undefined)targets.add(t);
+        }
+        if(targets.size)sites.set(BASE+p,{offset,reg,targets});
+    }
+    for(const p of find(rom,0xf83f,0x6802,HEADER+2,rom.length-14)){
+        if((h(p-2)&0xff00)!==0x9800||(h(p+2)&0xff00)!==0xad00||
+            (h(p+4)&0xff00)!==0x3500||![0x0028,0x1c28].includes(h(p+6))||
+            ![0x0021,0x1c21].includes(h(p+8)))continue;
+        methodSite(p,2,p+10);
+    }
+    for(const p of find(rom,0xf83f,0x6805,HEADER+2,rom.length-20)){
+        if((h(p-2)&0xff00)!==0x9800||(h(p+2)&0xff00)!==0x9800||(h(p+4)&0xff00)!==0xa900||
+            !eq(p+6,[0x9100,0x2400,0x0021])||(h(p+12)&0xff00)!==0x9a00||!eq(p+14,[0x0033]))continue;
+        methodSite(p,5,p+16);
+    }
+    if(!sites.size)return {sites,tables,results,resultSites};
+    // A vtable method builds a tagged result with a pointer to a {shift,
+    // power-of-two count} descriptor. The only reads lowered are the two
+    // members consumed by the masking and scaling sequence.
+    for(const methods of tables.values())for(const t of methods){
+        const f=t-BASE-1;
+        if(!eq(f,[0x2100,0x7001])||!eq(f+6,[0x6041,0x4770]))continue;
+        const data=lit(f+4,1),at=data-BASE;
+        if(data===null||data&3||!fit(at,8)||results.size>=64)continue;
+        const shift=w(at),count=w(at+4);
+        if(shift>8||count<16||count>0x40000||(count&(count-1))||count*2**shift>0x40000)continue;
+        results.set(data,{shift,count});
+    }
+    if(results.size)for(const p of find(rom,0xffff,0x6801,HEADER+2,rom.length-12)){
+        if((h(p-2)&0xff00)!==0x9800||!eq(p,[0x6801,0x6840,0x221f,0x400a,0x4090]))continue;
+        resultSites.set(BASE+p,"R[1]=NativeThumbCallbacks.objectResultWord(g,R[0]);");
+        resultSites.set(BASE+p+2,"R[0]=NativeThumbCallbacks.objectResultWord(g,R[0]+4);");
+    }
+    return {sites,tables,results,resultSites};
+}
+module.exports={inspect,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};

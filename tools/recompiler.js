@@ -226,6 +226,7 @@ const frameSkin=frameSkinModule?frameSkinModule.prepare(rom):null;
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
 const lumaSites=paletteBufferModule?paletteBufferModule.prepareGray(rom):null;
 const fadeColors=paletteBufferModule?paletteBufferModule.prepareFadeColors(rom):null;
+const paletteRows=paletteBufferModule?paletteBufferModule.prepareUnrolledRows(rom):null;
 const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom,[...(spritePalette?spritePalette.sources:[]),...(frameSkin?frameSkin.sources:[])]):null;
 const stackFlashLoopsModule=noCartridge?require("./stack-flash-loops"):null;
 const stackFlashLoops=stackFlashLoopsModule?stackFlashLoopsModule.prepare(rom):null;
@@ -243,6 +244,7 @@ const mp2k=mp2kModule?mp2kModule.prepare(rom,songCatalog.plans,audioSequences?au
 const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
 const directSound=directSoundModule?directSoundModule.prepare(rom):null;
 const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
+const objectMethods=thumbCallbacks?thumbCallbacks.objectMethods(rom):null;
 const thumbCallbackPlans=[], thumbCallbackSites=new Map();
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
 const mixerFields=startup&&startup.mixed?require("./mixer-table-lowering")(rom):null;
@@ -660,6 +662,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(paletteBuffer&&paletteBuffer.peekSites.has(a))c=paletteBuffer.peekSites.get(a);
       if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);
       if(fadeColors?.sites.has(a))c=fadeColors.sites.get(a);
+      if(paletteRows?.sites.has(a))c=paletteRows.sites.get(a);
       if(frameSkin&&frameSkin.sites.has(a))c=frameSkin.sites.get(a);
       if(frameSkin&&frameSkin.dma.has(a))c=`if(!${frameSkin.dma.get(a)}){ ${c} }`;
       if(songCatalog&&songCatalog.sites.has(a))c=songCatalog.sites.get(a);
@@ -667,6 +670,12 @@ function buildBlockTop(addr, thumb, queue) {
         c=mp2k.sites.get(a);
         if(mp2k.targets.has(a))for(const t of new Set(mp2k.targets.get(a)))seedTarget(t);
       }
+      if(objectMethods?.sites.has(a)){
+        const m=objectMethods.sites.get(a);
+        c=`R[${m.reg}]=NativeThumbCallbacks.objectMethod(g,R[0]+${m.offset});`;
+        for(const to of m.targets)seedTarget(to);
+      }
+      if(objectMethods?.resultSites.has(a))c=objectMethods.resultSites.get(a);
       if(audioPlayers&&audioPlayers.sites.has(a))c=audioPlayers.sites.get(a);
       if(directSound&&directSound.sites.has(a))c=directSound.sites.get(a);
       if(irqFields&&irqFields.has(a))c=irqFields.get(a);
@@ -1077,7 +1086,7 @@ if (javaDir) {
   const abiCallbacks=new Set([...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...(thumbCallbacks?.discoverTaskTargets(rom)??[]),...(spriteLayoutModule?.registeredCallbacks(rom)??[]),
-    ...(thumbCallbacks?.discoverStateSlots(rom)??[])]);
+    ...(thumbCallbacks?.discoverStateSlots(rom)??[]),...(windowLayout?.callbackTargets??[])]);
   const callbackEdges=[];
   const callbackBodies=[];
   function reserveCallbackBlock(address,thumb){
@@ -1367,7 +1376,8 @@ if (javaDir) {
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(spritePalette&&spritePalette.plans.length)spritePaletteModule.emit(javaDir,spritePalette.plans);
-  if(paletteBuffer&&(paletteBuffer.plans.length||fadeColors.colors.size))paletteBufferModule.emit(javaDir,paletteBuffer.plans,fadeColors.colors);
+  if(paletteBuffer&&(paletteBuffer.plans.length||fadeColors.colors.size||paletteRows.rows.size))
+    paletteBufferModule.emit(javaDir,paletteBuffer.plans,fadeColors.colors,paletteRows.rows);
   if(frameSkin&&frameSkin.plans.length)frameSkinModule.emit(javaDir,frameSkin.plans);
   if(flashCatalog&&flashCatalog.plans.length)flashCatalogModule.emit(javaDir,flashCatalog.plans);
   if(thumbLoopBank&&thumbLoopBank.plans.length)thumbLoopBankModule.emit(javaDir,thumbLoopBank.plans);
@@ -1378,7 +1388,7 @@ if (javaDir) {
   if(mp2k&&mp2k.sites.size)mp2kModule.emit(javaDir,mp2k.banks,rom,mp2kMixer);
   if(audioPlayers&&audioPlayers.plans.length)audioPlayersModule.emit(javaDir,audioPlayers.plans);
   if(directSound&&directSound.plans.length)directSoundModule.emit(javaDir,directSound.plans);
-  if(thumbCallbackPlans.length)thumbCallbacks.emit(javaDir,thumbCallbackPlans);
+  if(thumbCallbackPlans.length||objectMethods?.sites.size)thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods);
   if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);
@@ -1400,7 +1410,7 @@ if (javaDir) {
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,windowLayoutGroups:windowLayout?.plans.length??0},
       startupAndMemory:{typedCrtGroups:typedCrt.length,earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
-        installedInstructionBanks:installedBanks.length}
+        installedInstructionBanks:installedBanks.length,objectMethodTables:objectMethods?.tables.size??0}
     };
     fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});
   }
