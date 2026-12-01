@@ -34,6 +34,7 @@
       "domain": "Code discovery, PC-relative literals, indirect branches, initialized RAM and executable relocations",
       "gates": [
         "static-audit",
+        "relocated-holdouts",
         "arm-dispatch",
         "thumb-dispatch",
         "iwram",
@@ -90,6 +91,7 @@
       "domain": "Detached execution, automatic profiles, generated Java parity and rejection of unclassified reads",
       "gates": [
         "checkpoint",
+        "relocated-holdouts",
         "record-cursors",
         "recovered-detached",
         "resource-contract"
@@ -183,6 +185,10 @@
     },
     "dynamic-bios-resources": {
       "bash": "java/check-dynamic-bios-resources.sh"
+    },
+    "relocated-holdouts": {
+      "bash": "java/check-relocated-holdouts.sh",
+      "quick": true
     }
   }
 }
