@@ -81,6 +81,17 @@ for(const [id,start,wrap,base] of [[0,0x240,0x500,0x06000500],[1,0x282,0x580,0x0
         const x=Buffer.from(b);x.writeUInt32LE(op,pos);assert.equal(rows(x).length,expected);
     }
     const badBranch=Buffer.from(b);badBranch.writeUInt16LE(0xe009,start+2);assert.equal(rows(badBranch).length,1);
+    // Both directions, beyond the old local window. The caller's live
+    // destination proof stays the same; the source must be defined in its
+    // own branch predecessor rather than guessed from adjacent literals.
+    const distant=start+(id?0xfe:-0x40),distantSlot=(start+84+0x100*id)&~3,extra=0x9a0+id*64;
+    lit(distant,0,distantSlot,ROM+extra);
+    h(distant+2,0xe000|(((at+2-(distant+6))>>1)&2047));
+    w(extra,0x10|(bytes<<8));
+    for(let j=0,k=extra+4;j<bytes;j++){if(!(j&7))b[k++]=0;b[k++]=(j*5+id+63)&255;}
+    assert.deepEqual(rows(b).map(x=>x.plan.source),[ROM+src,ROM+alt,ROM+extra]);
+    const malformed=Buffer.from(b);malformed.writeUInt16LE(0x2100,distant);
+    assert.deepEqual(rows(malformed).map(x=>x.plan.source),[ROM+src,ROM+alt]);
     fs.writeFileSync(`${dir}/vram-base-${id}.gba`,b);
     fs.writeFileSync(`${dir}/vram-base-${id}.expect`,[id,ROM+wrap,ROM+p+5,base,reg,bytes,ROM+src,ROM+alt].join(" ")+"\n");
 }

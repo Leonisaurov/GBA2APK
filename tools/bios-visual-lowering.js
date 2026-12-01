@@ -245,10 +245,15 @@ function vramBaseCalls(rom,p,svc){
             halfword:true,rle:false,clearR3:true,vramBase:base.value,offsetReg:r});
     }
     note(p-6,p-4);
-    for(let q=p-8;q>=Math.max(0xc2,p-48);q-=2){
+    // Inspect the full reach of a Thumb B, in both directions. Distance
+    // is not a data bound: require each predecessor to load its own asset
+    // immediately before branching into this exact destination setup.
+    const branchToMerge=q=>{
         const branch=h(q);
         if((branch&0xf800)===0xe000&&q+4+((branch<<21)>>20)===p-4)note(q-2,q+2);
-    }
+    };
+    for(let q=p-8;q>=Math.max(0xc2,p-2054);q-=2)branchToMerge(q);
+    for(let q=p+4;q<=Math.min(rom.length-2,p+2040);q+=2)branchToMerge(q);
     return out;
 }
 // LZ77 into a field of a RAM object. Both layouts preserve an explicit
