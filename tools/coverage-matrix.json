@@ -93,6 +93,7 @@
       "gates": [
         "public-demo",
         "irq",
+        "keypad-irq",
         "square-psg",
         "resource-contract"
       ],
@@ -217,6 +218,10 @@
     },
     "irq": {
       "bash": "java/check-irq-bootstrap.sh"
+    },
+    "keypad-irq": {
+      "bash": "java/check-keypad-irq.sh",
+      "quick": true
     },
     "square-psg": {
       "bash": "java/check-psg-square.sh"

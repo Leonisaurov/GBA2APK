@@ -133,7 +133,17 @@ public final class Game {
         if(bytes.length!=save.length)throw new IllegalArgumentException("Guardado: tamaño incorrecto");
         System.arraycopy(bytes,0,save,0,save.length);
     }
-    public void keys(int mask) { put16(io,0x130,(~mask)&1023); }
+    public void keys(int mask) {
+        int before=(~raw16(io,0x130))&1023,pressed=mask&1023,control=raw16(io,0x132);
+        put16(io,0x130,(~pressed)&1023);
+        if(pressed!=before&&keyIrqCondition(control,pressed))flag(12);
+    }
+    private static boolean keyIrqCondition(int control,int pressed){
+        int mask=control&1023;
+        if((control&0x4000)==0||mask==0)return false;
+        int match=pressed&mask;
+        return (control&0x8000)!=0?match==mask:match!=0;
+    }
     public int keysRegister(){return rh(0x04000130);}
     public void stepFrame(int budget) { stepFrame(budget,true); }
     // En diagnósticos sin comparación visual puede omitirse la composición
@@ -148,7 +158,10 @@ public final class Game {
         try{runFrame(budget,raster);}finally{activeRaster=null;}
     }
     private void runFrame(int budget,int[] raster){
-        int t=serial;
+        int t=serial,keysControl=raw16(io,0x132);
+        // A held OR selection is rechecked once each frame. In AND
+        // mode the input update or selector write makes the request.
+        if((keysControl&0x8000)==0&&keyIrqCondition(keysControl,~raw16(io,0x130)))flag(12);
         for(int i=0;i<budget;i++){
             if(waitKind!=0&&(CPSR&31)!=0x12){
                 int flags=raw16(io,0x202);
@@ -1058,6 +1071,13 @@ public final class Game {
     }
     private void setIo(int off,int val) {
         if(off==0x130||off==6)return;
+        if(off==0x132){
+            int before=raw16(io,off),pressed=(~raw16(io,0x130))&1023;
+            val&=0xc3ff;
+            put16(io,off,val);
+            if(keyIrqCondition(val,pressed)&&((val&0x8000)==0||val!=before))flag(12);
+            return;
+        }
         if(off==0x202){put16(io,off,raw16(io,off)&~val);return;}
         if(off==0x204){put16(io,off,val&0x5fff);return;}
 
