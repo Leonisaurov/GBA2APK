@@ -36,6 +36,9 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     seq(collector+36,[0x6858,0x6841,0x464c,0x0060,0x4448,0x00c7,0x187a,0x7890]);
     const invoke=selector-collector-74;seq(collector+70,[0xf000|(invoke>>12&2047),0xf800|(invoke>>1&2047)]);
     w(events,0x103);w(events+4,R+0x6f0);w(events+8,R+0x710);
+    const traced=0xc20+arity.length*0x20,tpool=traced+40;
+    lit(traced,4,tpool,0x02002300);
+    seq(traced+2,[0x6862,0x1c16,0x78f5,0x6931,0x2601,0x78f3,0x4770]);
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -50,6 +53,13 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     const malformed=Buffer.from(b);malformed.writeUInt32LE(0,events+4);
     assert.equal(prepare(malformed).plans[0].events.size,0);
     assert.equal(prepare(malformed).sites.has(R+collector+22),false);
+    assert.match(a.sites.get(R+traced+6),/R\[5\].*R\[6\],3/);
+    assert.match(a.sites.get(R+traced+8),/R\[1\].*R\[6\],3/);
+    assert.equal(a.sites.has(R+traced+12),false);
+    const noAlias=Buffer.from(b);noAlias.writeUInt32LE(0x02002304,tpool);
+    assert.equal(prepare(noAlias).sites.has(R+traced+6),false);
+    const branch=Buffer.from(b);branch.writeUInt16LE(0xe000,traced+4);
+    assert.equal(prepare(branch).sites.has(R+traced+6),false);
     for(const m of [x=>x.writeUInt32LE(R+headers+32,rows+4),
         x=>x.writeUInt32LE(0,layout+4),x=>x.writeUInt32LE(R+rows,table+4),
         x=>x.writeUInt16LE(0xc84d,reader+32),x=>x.writeUInt32LE(0x06000000,rpool)]){

@@ -9,6 +9,36 @@ function prepare(rom){
     const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
         p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
     const ptr=(v,n=4,mask=3)=>!(v&mask)&&ok(v-ROM,n);
+    // Follow register provenance from the independently established
+    // mutable header. Each instruction uses the live pointer, and unknown
+    // control flow or an overwritten alias ends the proof.
+    function eventConsumers(headers,i){
+        const found=new Map(),preserves=require("./sprite-layout").preservesArgument;
+        for(const p of find(rom,0xf800,0x4800,HEADER,rom.length-4)){
+            if(!headers.has(lit(p)))continue;
+            const alias=Array(16).fill(0);alias[h(p)>>>8&7]=1;
+            for(let a=p+2;a<p+96&&ok(a,2)&&alias.some(Boolean);a+=2){
+                const op=h(a),form=op&0xf800,d=op&7,r=op>>>3&7,field=op>>>6&31;
+                if((op&0xe000)===0xe000||(op&0xf000)===0xd000||(op&0xf000)===0xb000||
+                    (op&0xf000)===0xc000||(op&0xfc00)===0x4400&&((op>>>8&3)===3||((op&7)|(op>>>4&8))===15))break;
+                if(form===0x6800){
+                    if(alias[r]===2&&field>=1&&field<=4)
+                        found.set(ROM+a,`R[${d}]=NativeWorldLayout.eventPointer${i}(g,R[${r}],${field-1});`);
+                    alias[d]=alias[r]===1&&field===1?2:0;
+                }else if(form===0x7800){
+                    if(alias[r]===2&&field<4)
+                        found.set(ROM+a,`R[${d}]=NativeWorldLayout.eventCount${i}(g,R[${r}],${field});`);
+                    alias[d]=0;
+                }else if(form===0x4800)alias[op>>>8&7]=headers.has(lit(a))?1:0;
+                else if((op&0xffc0)===0x1c00)alias[d]=alias[r];
+                else if((op&0xff00)===0x4600)alias[d|(op>>>4&8)]=alias[op>>>3&15];
+                else{
+                    for(let k=0;k<16;k++)if(alias[k]&&!preserves(op,k))alias[k]=0;
+                }
+            }
+        }
+        return found;
+    }
     for(const p of find(rom,0xffff,0x6808,HEADER+16,rom.length-3)){
         const f=p-16;
         if(!eq(f,[0x0400,0x0409])||(h(f+4)&0xff00)!==0x4a00||
@@ -118,6 +148,7 @@ function prepare(rom){
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
         if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
+        if(events.size)for(const [address,code] of eventConsumers(headers,n))sites.set(address,code);
         if(events.size)for(const a of eventReaders){
             sites.set(ROM+a+22,`R[0]=NativeWorldLayout.eventCount${n}(g,R[0],0);`);
             sites.set(ROM+a+38,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],0);`);
