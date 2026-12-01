@@ -638,7 +638,7 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
         const hi=h(p-2);
         return (hi&0xf800)===0xf000&&p+2+((hi<<21)>>9)+2*(lo&2047)===consumer.entry;
     }
-    function constantBefore(before,reg,consumer,floor,depth){
+    function valueBefore(before,reg,consumer,floor,depth){
         if(depth>5)return null;
         for(let p=before-2;p>=floor;p-=2){
             const op=h(p),fmt=op&0xf800;
@@ -650,8 +650,9 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
                 if(fmt===0x4800)return fromPool(p,op);
                 if(fmt===0x2000)return op&255;
                 if(fmt===0x3000){
-                    const v=constantBefore(p,reg,consumer,floor,depth+1);
-                    return v===null?null:(v+(op&255))>>>0;
+                    const v=valueBefore(p,reg,consumer,floor,depth+1);
+                    if(typeof v==="number")return (v+(op&255))>>>0;
+                    return v!==null&&(op&1)===0?v:null;
                 }
                 if(fmt===0x9800){
                     const slot=op&255;
@@ -659,7 +660,7 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
                         const store=h(q),kind=store&0xf800;
                         if(previousCall(q,consumer)){q-=2;continue;}
                         if(kind===0x9000){
-                            if((store&255)===slot)return constantBefore(q,r(store,8),consumer,floor,depth+1);
+                            if((store&255)===slot)return valueBefore(q,r(store,8),consumer,floor,depth+1);
                             continue;
                         }
                         if(!preservesArgument(store,13)||kind===0x6000||kind===0x7000||
@@ -669,9 +670,17 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
                 }
             }
             if((op&0xfe07)===(0x1800|reg)){
-                const left=constantBefore(p,r(op,3),consumer,floor,depth+1);
-                const right=constantBefore(p,r(op,6),consumer,floor,depth+1);
-                return left===null||right===null?null:(left+right)>>>0;
+                const left=valueBefore(p,r(op,3),consumer,floor,depth+1);
+                const right=valueBefore(p,r(op,6),consumer,floor,depth+1);
+                if(typeof left==="number"&&typeof right==="number")return (left+right)>>>0;
+                if(typeof left==="number"&&right?.aligned)return {atlas:left};
+                if(typeof right==="number"&&left?.aligned)return {atlas:right};
+                return null;
+            }
+            if(fmt===0&&(op&7)===reg){
+                const shift=op>>>6&31,v=valueBefore(p,r(op,3),consumer,floor,depth+1);
+                if(shift===0)return v;
+                return typeof v==="number"?(v<<shift)>>>0:{aligned:true};
             }
             if(!preservesArgument(op,reg))return null;
         }
@@ -687,8 +696,10 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
         return null;
     }
     const immediate=new Map(),entries=new Map(plans.map(plan=>[plan.consumer.entry,plan.consumer]));
-    for(const p of find(rom,0xf800,0x8800,0xc0,rom.length-3)){
-        const op=h(p),dest=op&7,base=r(op,3);
+    const possible=find(rom,0xf800,0x8800,0xc0,rom.length-3)
+        .concat(find(rom,0xfe00,0x5a00,0xc0,rom.length-3));
+    for(const p of possible){
+        const op=h(p),dest=op&7,base=r(op,3),index=(op&0xfe00)===0x5a00?r(op,6):null;
         for(let q=p+2;q<=p+8&&fit(q,2);q+=2){
             const next=h(q);
             if(next===(0x9001|dest<<8)){
@@ -697,8 +708,8 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
                     if(!immediate.has(consumer))immediate.set(consumer,[]);
                     const sites=immediate.get(consumer);
                     if(sites.length<512){
-                        const ptr=constantBefore(p,base,consumer,Math.max(0xc0,p-256),0);
-                        if(ptr!==null)sites.push({p,base,dest,disp:2*(op>>>6&31),ptr});
+                        const ptr=valueBefore(p,base,consumer,Math.max(0xc0,p-256),0);
+                        if(ptr!==null&&!ptr.aligned)sites.push({p,base,dest,index,disp:index===null?2*(op>>>6&31):0,ptr});
                     }
                 }
                 break;
@@ -775,14 +786,24 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
                     assignment:`R[${out}]=NativeSliceTiles.index${bank}((${off}>>>1)+${index});`};
             });
         }
-        for(const {p,base,dest,disp,ptr} of immediate.get(consumer)??[]){
-            // Retain a previously proven moving-window guard if available.
-            if(guards.get(ROM+p)?.has(indexes)||ptr<indexes||((ptr-indexes)&1)||ptr-indexes+disp>=2*indexCount)continue;
-            const offset=(ptr-indexes+disp)/2;
-            pushGuard(indexes,indexCount,p,(bank,n)=>offset<n?{
-                guard:`R[${base}]==0x${ptr.toString(16)}u`,
-                assignment:`R[${dest}]=NativeSliceTiles.index${bank}(${offset});`
-            }:null);
+        for(const {p,base,dest,index,disp,ptr} of immediate.get(consumer)??[]){
+            if(guards.get(ROM+p)?.has(indexes))continue; // preserve an existing moving-window proof
+            if(typeof ptr==="number"){
+                if(ptr<indexes||((ptr-indexes)&1)||ptr-indexes+disp>=2*indexCount)continue;
+            }else if(ptr.atlas!==indexes)continue;
+            pushGuard(indexes,indexCount,p,(bank,n)=>{
+                const off=`(R[${base}]-0x${indexes.toString(16)}u)`,moving=typeof ptr!=="number",
+                    baseGuard=moving?`${off}>=0&&(${off}&1)==0`:`R[${base}]==0x${ptr.toString(16)}u`,
+                    words=moving?`(${off}>>>1)`:String((ptr-indexes)/2);
+                if(index!==null){
+                    const ix=`R[${index}]`;
+                    return {guard:`${baseGuard}&&(${ix}&1)==0&&(${ix}>>>1)<${n}&&${words}<${n}-(${ix}>>>1)`,
+                        assignment:`R[${dest}]=NativeSliceTiles.index${bank}(${words}+(${ix}>>>1));`};
+                }
+                if(!moving&&(ptr-indexes+disp)>=2*n)return null;
+                return {guard:`${baseGuard}&&${words}<${n-disp/2}`,
+                    assignment:`R[${dest}]=NativeSliceTiles.index${bank}(${words}+${disp/2});`};
+            });
         }
         for(const {p,base,index,dest,fixed} of indexed.get(indexes)??[]){
             if(!fixed){

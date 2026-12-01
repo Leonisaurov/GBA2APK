@@ -13,7 +13,7 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
     const put=(p,values)=>values.forEach((v,i)=>h(p+2*i,v));
     const call=(p,t)=>{const d=t-p-4;put(p,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);};
     const lit=(p,r,pool)=>h(p,0x4800|r<<8|(pool-((p+4)&~3))/4);
-    const ram=0x02000940,alternate=entry+(extended?0xa0:0x40),pool=0x5c0,producer=entry+6,spill=3,loadPair=callee+22;
+    const ram=0x02000940,alternate=entry+(extended?0xc0:0x40),pool=0x5c0,producer=entry+6,spill=3,loadPair=callee+22;
     w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59fc000);w(0x204,0xe12fff1c);w(0x208,ROM+entry+1);
     put(entry,[0xb090,0x2800,0xd100|((alternate-(entry+8))/2)]);
     w(pool,ROM+table-delta);w(pool+4,ram);lit(producer,0,pool);
@@ -25,7 +25,7 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         put(q+2,[0x3208,0x9200|slot+1,0xe000|((hand-(q+10))/2)]);
     }
     const indexRegister=id?7:6,basePool=0x5d4,maskPool=0x5d8;
-    let firstRead=0,secondRead=0,registerRead=0,stackRead=0,stackSpill=0,stackDirect=0;
+    let firstRead=0,secondRead=0,registerRead=0,stackRead=0,stackSpill=0,stackDirect=0,dynamicRead=0;
     if(extended){
         lit(hand,indexRegister,basePool);w(basePool,ROM+attrs);
         firstRead=hand+2;secondRead=hand+18;
@@ -50,7 +50,11 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         stackDirect=calc+8;fromInterior(stackDirect,2);
         stackRead=stackDirect+16;
         const restore=id?indexRegister:2;h(stackRead-2,0x9800|restore<<8|save);
-        fromInterior(stackRead,restore);h(stackRead+14,0xe7fe);
+        fromInterior(stackRead,restore);
+        const moving=stackRead+14;
+        put(moving,[0x4652,0x0092]);lit(moving+4,indexRegister,basePool);
+        h(moving+6,0x1800|2<<6|indexRegister<<3|2);
+        dynamicRead=moving+8;fromInterior(dynamicRead,2);h(dynamicRead+14,0xe7fe);
     }else{
         put(hand,[0x9800|slot,0x9000,0x2100|tag]);call(hand+6,callee);h(hand+10,0xe7fe);
     }
@@ -107,10 +111,16 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
     if(extended){
         const ordinals=proof.taggedAtlasIndexLoads(b,r.plans);
         assert.deepEqual([...ordinals.sites.keys()].sort((a,b)=>a-b),
-            [ROM+firstRead,ROM+secondRead,ROM+registerRead,ROM+stackDirect,ROM+stackRead]);
+            [ROM+firstRead,ROM+secondRead,ROM+registerRead,ROM+stackDirect,ROM+stackRead,ROM+dynamicRead]);
         const overwritten=Buffer.from(b);overwritten.writeUInt16LE(0x9300|(slot+2),stackSpill);
         assert.equal(proof.taggedAtlasIndexLoads(overwritten,prove(overwritten).plans).sites.has(ROM+stackRead),false);
         assert.match(ordinals.sites.get(ROM+secondRead)[0].assignment,/NativeSliceTiles.index0/);
+        assert.match(ordinals.sites.get(ROM+dynamicRead)[0].guard,/>>>1/);
+        const unaligned=Buffer.from(b);
+        unaligned.writeUInt16LE(0x0012,dynamicRead-6); // unproved offset instead of a proven aligned shift
+        assert.equal(proof.taggedAtlasIndexLoads(unaligned,prove(unaligned).plans).sites.has(ROM+dynamicRead),false);
+        const unprovedCall=Buffer.from(b);unprovedCall.writeUInt16LE(0x46c0,stackDirect+10);
+        assert.equal(proof.taggedAtlasIndexLoads(unprovedCall,prove(unprovedCall).plans).sites.has(ROM+stackRead),false);
         assert.equal(ordinals.banks[0][7],(id?0x1000:0x2000)|7);
         const brokenMask=Buffer.from(b);brokenMask.writeUInt32LE(127,maskPool);
         assert.equal(proof.taggedAtlasIndexLoads(brokenMask,prove(brokenMask).plans).sites.size,0);
@@ -132,7 +142,7 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
     }
     const label=(extended?"extended-slice-":tiles?"packed-slice-":"tagged-slice-")+id;
     fs.writeFileSync(dir+"/"+label+".gba",b);
-    const fields=tiles?[tag,ROM+payload,length,vram,id]:[tag,ROM+payload,length,table+ROM,ram];
+    const fields=tiles?[tag,ROM+payload,length,vram,id,ROM+attrs]:[tag,ROM+payload,length,table+ROM,ram];
     fs.writeFileSync(dir+"/"+label+".expected",fields.join(" ")+"\n");
 }
 console.log(extended?"PASS extended ordinal atlases (1020 and 780 tiles); out-of-domain flags and broken coupling rejected":tiles?"PASS packed 32- and 64-byte tiles; 20 unproved alternatives rejected":"PASS two independent tagged slice layouts; 12 unproved alternatives rejected");
