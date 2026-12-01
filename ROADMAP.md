@@ -33,6 +33,10 @@ app ni prueban que el guardado instantáneo de Android esté disponible.
 
 ## Enlace local entre dos juegos
 
+Consulta la [matriz de validación Android](java/LINK-PLATFORM-VALIDATION.md)
+para separar las pruebas automatizadas del juego, las decisiones de permisos
+y los requisitos del cable.
+
 - [x] Probar por separado el estado de registros del modo multijugador GBA
   de dos participantes: roles, palabra de 16 bits, recepción, inicio,
   cancelación e IRQ. El núcleo todavía no está conectado a `Game` ni

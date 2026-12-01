@@ -406,7 +406,11 @@ como `blocked`, y completar cuadros sin oráculo figura como `ran-unverified`,
 no como aprobado. Un resultado distinto de `verified` produce código de salida 1.
 No se incluyen ROMs, capturas ni archivos generados en el repositorio.
 
-## Transporte de enlace local (sin conexión al juego)
+## Transporte de enlace local
+
+Consulta la [matriz de validación Android](LINK-PLATFORM-VALIDATION.md). El
+arnés puede activar el enlace en dos juegos traducidos, pero la interfaz de
+transporte Android aún no está expuesta en un menú.
 
 `LinkConnection` envuelve un par de streams de bytes fiables y ordenados con
 un recurso de cierre común. La trama es `GBL1`, longitud de 16 bits big endian
