@@ -8,6 +8,7 @@ public final class Game {
     public static final int W=240,H=160;
     static final int CPSR_T=32, N=0x80000000,Z=0x40000000,C=0x20000000,V=0x10000000;
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
+    private static final int RASTER_FIELDS=5,GREEN_SAMPLE=4;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
     private final int[] bottomPri=new int[W*H], bottomColor=new int[W*H],
         objPri=new int[W*H], objColor=new int[W*H];
@@ -141,7 +142,7 @@ public final class Game {
         int t=serial;
         // These are only the per-line samples for the frame returned by
         // this call. No extra state is needed in frame-boundary checkpoints.
-        boolean[] greenByLine=renderOutput?new boolean[H]:null;
+        int[] raster=renderOutput?new int[H*RASTER_FIELDS]:null;
         for(int i=0;i<budget;i++){
             if(waitKind!=0&&(CPSR&31)!=0x12){
                 int flags=raw16(io,0x202);
@@ -150,8 +151,8 @@ public final class Game {
                     // IntrWait still permits unrelated timer/sound IRQ handlers.
                     irq();
                     if((CPSR&31)!=0x12){
-                        advance(Math.min(32,FRAME-cycle),greenByLine);
-                        if(serial!=t){if(renderOutput)render(greenByLine); return;}
+                        advance(Math.min(32,FRAME-cycle),raster);
+                        if(serial!=t){if(renderOutput)render(raster); return;}
                         continue;
                     }
                 } else waitKind=0;
@@ -175,8 +176,8 @@ public final class Game {
             // attempted addresses separately via the observer/error trace.
             if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+Program.ROM_LENGTH)
                 romCoverage.set(key-0x08000000);
-            blocks++; advance(spent,greenByLine);
-            if(serial!=t){if(renderOutput)render(greenByLine); return;}
+            blocks++; advance(spent,raster);
+            if(serial!=t){if(renderOutput)render(raster); return;}
         }
         unsupported("límite de bloques por cuadro");
     }
@@ -1514,7 +1515,9 @@ public final class Game {
         if(sampled&&!psgStream)enqueueAudio(mix);
         if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}
     }
-    private void advance(int n,boolean[] greenByLine){
+    // Keep the logic-only cycle entry point used by the audio oracle.
+    private void advance(int n){advance(n,null);}
+    private void advance(int n,int[] raster){
         for(int i=0;i<4;i++) {
             int ctl=io[0x102+4*i]&255;if((ctl&128)==0||(i>0&&(ctl&4)!=0))continue;
             int rate=ctl&3,div=rate==0?1:rate==1?64:rate==2?256:1024;
@@ -1527,7 +1530,14 @@ public final class Game {
         while(old<after){
             int y=old/LINE, split=y*LINE+1006,end=(y+1)*LINE;
             if(old<split&&after>=split){
-                if(y<H&&greenByLine!=null&&serial==initialFrame)greenByLine[y]=(io[2]&1)!=0;
+                if(y<H&&raster!=null&&serial==initialFrame){
+                    int line=y*RASTER_FIELDS;
+                    for(int bg=0;bg<4;bg++){
+                        int offset=16+4*bg;
+                        raster[line+bg]=(raw16(io,offset)&511)|((raw16(io,offset+2)&511)<<9);
+                    }
+                    raster[line+GREEN_SAMPLE]=io[2]&1;
+                }
                 if((io[4]&16)!=0)flag(1);
                 if(y<H)timedDma(2);
             }
@@ -1586,7 +1596,7 @@ public final class Game {
     }
     private static int layerOf(int p){return p==99?5:(p&15)==0?4:(p&15)-1;}
     void render(){render(null);}
-    private void render(boolean[] greenByLine){
+    private void render(int[] raster){
         int ctrl=raw16(io,0),mode=ctrl&7,back=raw16(palette,0);
         if((ctrl&128)!=0){Arrays.fill(rgb,-1);return;}
         windowed=(ctrl&0x6000)!=0;if(windowed)defineWindows(ctrl);
@@ -1597,7 +1607,7 @@ public final class Game {
         if(effects){Arrays.fill(bottomPri,99);Arrays.fill(bottomColor,back);}
         if(mode>=3 && mode<=5 && (ctrl&0x400)!=0)bitmap(ctrl,mode);
         else if(mode<3){
-            for(int bg=0;bg<(mode==0?4:mode==1?2:0);bg++)if((ctrl&(0x100<<bg))!=0)tiles(bg);
+            for(int bg=0;bg<(mode==0?4:mode==1?2:0);bg++)if((ctrl&(0x100<<bg))!=0)tiles(bg,raster);
             if(mode!=0&&(ctrl&0x400)!=0)affine(2);
             if(mode==2&&(ctrl&0x800)!=0)affine(3);
         }
@@ -1621,7 +1631,7 @@ public final class Game {
         // Post-composition operation. HBlank DMA changes the next line;
         // writes during drawing are still represented by one sample per line.
         for(int y=0;y<H;y++){
-            if(!(greenByLine==null?(io[2]&1)!=0:greenByLine[y]))continue;
+            if(!(raster==null?(io[2]&1)!=0:raster[y*RASTER_FIELDS+GREEN_SAMPLE]!=0))continue;
             for(int i=y*W;i<(y+1)*W;i+=2){
                 int swap=(rgb[i]^rgb[i+1])&0x0000ff00;
                 rgb[i]^=swap;rgb[i+1]^=swap;
@@ -1655,15 +1665,16 @@ public final class Game {
             }
         }
     }
-    private void tiles(int bg) {
+    private void tiles(int bg,int[] raster) {
         int cfg=raw16(io,8+2*bg),size=cfg>>>14,cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
         int chr=(cfg>>>2&3)*0x4000, screen=(cfg>>>8&31)*0x800, p=((cfg&3)<<4)+bg+1;
         int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;boolean deep=(cfg&128)!=0;
         int mh=bgMosaic(cfg,0),mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
-            int yy=(mosaicAnchor(y,mv)+v)&(rows-1);
+            int scroll=raster==null?h|(v<<9):raster[y*RASTER_FIELDS+bg];
+            int yy=(mosaicAnchor(y,mv)+(scroll>>>9))&(rows-1),sx=scroll&511;
             for(int x=0;x<W;x++){
-                int xx=(mosaicAnchor(x,mh)+h)&(cols-1);
+                int xx=(mosaicAnchor(x,mh)+sx)&(cols-1);
                 int page=(xx>>>8)+(yy>>>8)*(cols>>>8), idx=((yy&255)>>>3)*32+((xx&255)>>>3);
                 int tile=raw16(vram,(screen+page*0x800+idx*2)&0xffff);
                 int tx=xx&7,ty=yy&7;if((tile&1024)!=0)tx=7-tx;if((tile&2048)!=0)ty=7-ty;
