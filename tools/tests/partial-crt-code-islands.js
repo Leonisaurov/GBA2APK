@@ -15,14 +15,18 @@ for(const [id,start,src,RAM,length] of [[0,0x240,0x1200,0x03000100,0x22e0],[1,0x
     [ROM+src,RAM,0x84000000|length/4,0,0,0].forEach((x,i)=>w(table+4*i,x));
     [0x46c04778,0xe51ff004,opaque].forEach((x,i)=>w(export_+4*i,x));
     w(src+0x20,0xe59f5018);w(src+0x24,0xe12fff1e);w(src+0x40,0x6754+id);
-    h(src+0x90,0x2667+id);h(src+0x92,0x4770);
+    const ret=id?0:1,thumbFrame=[0xb510,0x4644,0xb410,0xb081,0x2667+id,0x9600,
+        0xb001,0xbc04,0x4690,0xbc10,0xbc00|1<<ret,0x4700|ret<<3];
+    thumbFrame.forEach((word,i)=>h(src+0x90+2*i,word));
     w(src+0xd0,0xe12fff17);w(src+0x1018,0xf251197a);
     assert.equal(api.closedPlans(b).length,0);
     const row=api.closedPlans(b,true)[0].rows[0];
     assert.deepEqual(row.bank.entryPoints,[arm,thumb]);assert.deepEqual(row.bank.ignored,[opaque]);
-    assert.equal(row.bank.partial,true);assert.deepEqual(row.bank.spans,[0x20,0x28,0x90,0x94]);
+    assert.equal(row.bank.partial,true);assert.deepEqual(row.bank.spans,[0x20,0x28,0x90,0xa8]);
     assert.deepEqual(row.bank.literals,[0x40]);
-    for(const edit of [x=>x.writeUInt32LE(0xe12fff17,src+0x24),x=>x.writeUInt16LE(0x4708,src+0x92)]){
+    for(const edit of [x=>x.writeUInt32LE(0xe12fff17,src+0x24),
+        x=>x.writeUInt16LE(0xb000,src+0x9c),x=>x.writeUInt16LE(0x9603,src+0x9a),
+        x=>x.writeUInt16LE(0xe007,src+0x98)]){
         const bad=Buffer.from(b);edit(bad);
         const proof=api.closedPlans(bad,true)[0].rows[0].bank;
         assert.equal(proof.entryPoints.length,1);

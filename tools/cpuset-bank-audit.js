@@ -105,6 +105,54 @@ function classify(rom,bank,details=false){
         }
         return true;
     }
+    // Follow the saved-link frame through ordinary Thumb-1 control flow,
+    // not just an adjacent POP. Linker/compiler prologues may save high
+    // registers in a second PUSH and restore them in different registers.
+    function thumbFramedReturn(p,rm,prev){
+        if(!bank.entryPoints||rm>=8||prev!==p-2||p-4<start||h(p-2)!==(0xbc00|(1<<rm)))return false;
+        const candidates=roots.filter(r=>r&1).map(r=>start+(r&~1)-bank.dest)
+            .filter(q=>q<p-4&&p-q<=0x1800&&(h(q)&0xff00)===0xb500);
+        for(const root of candidates){
+            const popcount=v=>{let n=0;for(;v;v&=v-1)n++;return n;};
+            const seen=new Map(),work=[[root+2,4*(1+popcount(h(root)&255))]];
+            let reached=false,invalid=false;
+            for(let i=0;i<work.length&&!invalid&&i<1024;i++){
+                const [at,depth]=work[i];
+                if(at===p-2){if(depth!==4)invalid=true;else reached=true;continue;}
+                if(at===p||at<root+2||at+2>end||(at&1)||depth<4||depth>0x2000){invalid=true;break;}
+                if(seen.has(at)){if(seen.get(at)!==depth)invalid=true;continue;}
+                seen.set(at,depth);
+                const op=h(at),form=op&0xf800,put=(q,d=depth)=>work.push([q,d]);
+                if((op&0xfe00)===0xb400){put(at+2,depth+4*popcount(op&511));continue;}
+                if((op&0xff00)===0xbc00){
+                    const d=depth-4*popcount(op&255);
+                    // Another balanced POP; BX exit does not flow into
+                    // the selected return site.
+                    if(d===0&&at+4<=end&&[1,2,4,8,16,32,64,128].some(mask=>
+                        (op&255)===mask&&h(at+2)===(0x4700|((31-Math.clz32(mask))<<3))))continue;
+                    put(at+2,d);continue;
+                }
+                if((op&0xff00)===0xbd00)continue;
+                if((op&0xff00)===0xb000){put(at+2,depth+((op&128)?4:-4)*(op&127));continue;}
+                if(form===0x9000&&(op&255)*4===depth-4){invalid=true;break;}
+                if((op&0xfc00)===0x4400){
+                    const kind=(op>>>8)&3,rd=(op&7)|(op>>>4&8);
+                    if(kind===3||(rd===15&&kind!==1))continue;
+                    if(rd===13&&kind!==1){invalid=true;break;}
+                }
+                if(form===0xe000){put(at+4+2*signed(op&2047,11));continue;}
+                if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){put(at+4+2*signed(op&255,8));put(at+2);continue;}
+                if(form===0xf000){
+                    if(at+4>end||(h(at+2)&0xf800)!==0xf800){invalid=true;break;}
+                    put(at+4);continue;
+                }
+                if(form===0xf800||translateThumb(op,ROM+at,null)===null){invalid=true;break;}
+                put(at+2);
+            }
+            if(reached&&!invalid&&work.length<=1024)return true;
+        }
+        return false;
+    }
     function registeredCall(p){
         // This consumer selects a callback from an IRQ mask table. A matched
         // registration for another table is not a proof for this dispatcher.
@@ -170,7 +218,7 @@ function classify(rom,bank,details=false){
                 }else if(rm<8&&prev===p-2&&(h(prev)&0xff00)===(0xa000|(rm<<8))){
                     const t=((prev+4)&~3)+4*(h(prev)&255);
                     links.set(key,prev);edge(t,false);stateChanges.add(bank.dest+p-start);
-                }else if(thumbLeafReturn(p,rm,prev)){
+                }else if(thumbLeafReturn(p,rm,prev)||thumbFramedReturn(p,rm,prev)){
                     links.set(key,prev);
                 }else if(rm!==14){
                     const target=(bank.dest+p-start)|1;
