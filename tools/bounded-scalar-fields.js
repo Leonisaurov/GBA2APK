@@ -866,7 +866,7 @@ const ARM_REFERENCE_COPY=[
 ];
 module.exports.armReferenceCopyBody=()=>ARM_REFERENCE_COPY.slice();
 module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
-    const find=require("./halfword-candidates"),ROM=0x08000000;
+    const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000;
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const codeSize=4*ARM_REFERENCE_COPY.length,wrapperOffset=4*(ARM_REFERENCE_COPY.length-4);
     const refs=new Map(),verified=new Map(),copies=[],strings=[];
@@ -907,11 +907,17 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
             bytes=size&255;delta=add&255;destDisp=4*(dst&255);
             ref=literal(p-8,1);
         }else if((dst&0xf83f)===0x0012&&(size===0x4668||(size&0xff00)===0xa800)){
-            // movs r2,#base; optional stack adjustment;
+            // movs r2,#base; optional stack/frame setup;
             // mov r0,sp / add r0,sp,#disp; ldr r1,...;
             // lsls r2,r2,#shift. Multiply without wrapping before bounding.
-            const init=(move&0xff87)===0x4485?h(p-10):move;
-            if((init&0xff00)!==0x2200)continue;
+            let init=0;
+            for(let q=p-8;q>=Math.max(0xc0,p-18);q-=2){
+                const op=h(q);
+                if((op&0xff00)===0x2200){init=op;break;}
+                if((op&0xfe00)===0xb400&&(op&0x1ff))continue; // PUSH writes stack only.
+                if(!preservesArgument(op,2))break;
+            }
+            if(!init)continue;
             bytes=(init&255)*2**(dst>>>6&31);destDisp=size===0x4668?0:4*(size&255);
             ref=literal(p-4,1);
         }

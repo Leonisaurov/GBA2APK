@@ -7,7 +7,7 @@ public final class ScopedStringCopiesProbe {
         // destination at SP, leave a boundary marker below its scratch.
         int before=id==2?dest-40:dest-4;
         Game g=new Game(new byte[0]);
-        if(id==2)g.R[13]=dest;
+        if(id==2)g.R[13]=dest+4;
         g.ww(before,0x77711122);g.ww(dest+count*4,0x79913344);
         g.stepLogicFrame(700000);
         if(g.R[0]!=dest||g.rw(before)!=0x77711122||g.rw(dest+count*4)!=0x79913344)
