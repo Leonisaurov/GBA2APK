@@ -365,6 +365,77 @@ function indexedTaskCatalog(rom,pairs,writers){
     return out;
 }
 
+// An actor's movement byte selects a callback both on construction and on
+// reset. Two consumers prove the table is code, and two adjacent, separately
+// consumed byte columns prove the exact number of rows (including null slots).
+function publishedActorCatalog(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>fit(p,2*a.length)&&a.every((x,i)=>h(p+2*i)===x);
+    const lit=(p,reg)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|(reg<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return fit(q,4)?{q,off:w(q)-BASE}:null;
+    };
+    const bl=p=>{
+        if(!fit(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800)return -1;
+        return p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
+    };
+    const constructors=new Map(),resets=new Map(),properties=[],out=new Map();
+    for(const p of find(rom,0xffff,0x6809,HEADER+14,rom.length-24)){
+        if(eq(p-14,[0xb510,0x0400,0x0c00,0x0409])&&eq(p-4,[0x0b89,0x1909])&&eq(p+6,[0xbc10,0xbc01,0x4700])){
+            const ptr=lit(p-6,4),f=bl(p+2);
+            // R1 is preserved in callee-saved R6 until its conditional store
+            // at actor+20. The other path stores a separately loaded default.
+            if(ptr&&fit(f,88)&&eq(f,[0xb5f0,0x1c0e,0x1c14,0x1c1f,0x0600,0x0e00])&&
+                fit(bl(f+12),2)&&eq(f+16,[0x1c05,0x8828,0x8020,0x8868,0x8060,0x6928,0x6060,
+                    0x69a8,0x60a0,0x69e8,0x60e0,0x6a28,0x6120])&&fit(bl(f+42),2)&&
+                eq(f+46,[0x0600,0x0e00,0x2801,0xd00a])&&fit(bl(f+54),2)&&
+                eq(f+58,[0x0600,0x0e00,0x2801,0xd104])&&lit(f+66,0)&&
+                eq(f+68,[0x6160,0xe002,0x24e5,0x0811,0x6166,0x6968,0x6038,0xbcf0,0xbc01,0x4700])){
+                const entries=constructors.get(ptr.off)??[];
+                entries.push({p,pool:ptr.q,spans:[[p-14,26],[f,88]]});constructors.set(ptr.off,entries);
+            }
+        }
+        if(eq(p-22,[0x4660,0x7902,0x0110,0x1880,0x0080,0x1c22,0x321c,0x1880])&&
+            eq(p-4,[0x0089,0x1889])&&eq(p+2,[0x6001,0x4660,0x7901,0x0108,0x1840,0x0080,
+                0x1900,0x8603,0xbc10,0xbc01,0x4700])){
+            const ptr=lit(p-6,2),arena=lit(p-24,4);
+            if(ptr&&arena&&[2,3].includes((arena.off+BASE)>>>24)){
+                const entries=resets.get(ptr.off)??[];
+                entries.push({p,pool:ptr.q,spans:[[p-24,48]]});resets.set(ptr.off,entries);
+            }
+        }
+    }
+    for(const p of find(rom,0xffff,0x7800,HEADER+34,rom.length-6)){
+        if(!eq(p-4,[0x79a0,0x1840])||!eq(p+2,[0x2800,0xd019])||
+            !eq(p-32,[0x7a68,0x1840,0x7801,0x1c20,0x3020])||!eq(p-12,[0x1c20])||!fit(bl(p-10),2))continue;
+        const yes=lit(p-6,1),value=lit(p-34,1);
+        if(yes&&value&&value.off>yes.off)properties.push({yes,value,p});
+    }
+    for(const [base,ctors] of constructors){
+        if(ctors.length!==1||resets.get(base)?.length!==1||base&3)continue;
+        const reset=resets.get(base)[0],ctor=ctors[0],candidates=[];
+        for(const {yes,value,p} of properties){
+            const n=value.off-yes.off;
+            if(n<4||n>256||yes.off!==base+4*n||!fit(base,6*n))continue;
+            const a=rom.subarray(yes.off,value.off),b=rom.subarray(value.off,value.off+n);
+            if(!a.includes(0)||!a.includes(1)||a.some(x=>x>1)||!b.some(x=>x>1)||b.some(x=>x>15))continue;
+            const spans=[...ctor.spans,...reset.spans,[ctor.pool,4],[reset.pool,4],[yes.q,4],[value.q,4],[p-34,40]];
+            if(spans.some(([s,l])=>overlaps(s,l,base,6*n)))continue;
+            const targets=Array.from({length:n},(_,i)=>w(base+4*i));
+            if(!targets[0]||!targets[n-1]||new Set(targets.filter(Boolean)).size<3||targets.some(t=>{
+                if(!t)return false;
+                const q=t-BASE-1;
+                return !(t&1)||!fit(q,4)||overlaps(q,4,base,6*n)||spans.some(([s,l])=>overlaps(q,4,s,l))||
+                    (h(q)&0xff00)!==0xb500||translateThumb(h(q),t-1,h(q+2))===null;
+            }))continue;
+            candidates.push(targets);
+        }
+        if(candidates.length===1)for(const {p} of [ctor,reset])
+            out.set(BASE+p,{load:BASE+p,base:BASE+base,targets:candidates[0],address:1});
+    }
+    return out;
+}
+
 function emit(dir,plans,objectTables){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
@@ -769,4 +840,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,publishedActorCatalog,objectMethods,emit,MAX_PLANS};

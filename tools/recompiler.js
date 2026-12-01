@@ -243,6 +243,7 @@ const indexedFade=paletteBufferModule?paletteBufferModule.prepareIndexedFadeColo
 const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
 const taskFlowTargets=new Set(),taskWriters=new Map(),
     taskCallbackTargets=thumbCallbacks?.discoverTaskTargets(rom,taskFlowTargets,taskWriters)??new Set();
+const publishedActorCatalog=thumbCallbacks?.publishedActorCatalog(rom);
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom,indexedTaskCatalog,indexedFade.plans):null;
@@ -755,7 +756,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(thumbCallbacks&&((half&0xffc7)===0x6801||half===0x6800)){
         if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
           const plan=half===0x6800?indexedTaskCatalog?.get(a)||thumbCallbacks.inspectBoundedValueDispatch(rom,off):
-            thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
+            publishedActorCatalog.get(a)||thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
             thumbCallbacks.inspectStateDispatch(rom,off)||thumbCallbacks.inspectLoopedStateDispatch(rom,off)||(taskWriters.size?(thumbCallbacks.inspectTaskStateDispatch(rom,off,taskWriters)||thumbCallbacks.inspectCompanionTaskDispatch(rom,off,taskWriters)):null);
           thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);
           if(plan)thumbCallbackPlans.push(plan);
@@ -764,7 +765,7 @@ function buildBlockTop(addr, thumb, queue) {
         if(i!==undefined&&i>=0){
           const plan=thumbCallbackPlans[i];
           c=`R[${plan.result??1}]=NativeThumbCallbacks.flag${i}(g,R[${plan.address}]);`;
-          for(const target of new Set(plan.targets))seedTarget(target);
+          for(const target of new Set(plan.targets))if(target)seedTarget(target);
         }
       }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
