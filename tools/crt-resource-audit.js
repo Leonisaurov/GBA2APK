@@ -221,11 +221,14 @@ function closedPlans(rom,allowPartial=false){
             }
             let matches=true;
             for(let i=0;i<row.bytes;i+=4)if(w(row.source-ROM+i)!==(data.get(i)||0)){matches=false;break;}
-            if(!matches){if(!allowPartial){valid=false;break;}unresolved(row);continue;}
+            if(!matches&&!allowPartial){valid=false;break;}
             const entries=[];
-            data.forEach((v,k)=>{if(v!==0)entries.push([k,v]);});
+            // Proven zeros are writable fields too. In a mixed row
+            // nothing outside the modeled fields is silently zeroed.
+            data.forEach((v,k)=>{if(!matches||v!==0)entries.push([k,v]);});
             entries.sort((a,b)=>a[0]-b[0]);
-            rows.push(Object.assign({},row,{offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1])}));
+            rows.push(Object.assign({},row,{offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1]),
+                ...(!matches?{partialData:true}:{})}));
         }
         if((valid||allowPartial&&rows.length===group.length)&&rows.some(r=>r.bytes&&!r.unresolved))
             plans.push({call:boot,table:group[0].table,rows});
@@ -787,7 +790,7 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
                 chunks.push(`${name}(g);`);
                 methods.push(`private static void ${name}(Game g){g.putTypedCrtWords(${hex(row.destination)},new int[]{${row.offsets.slice(k,k+96).join(",")}},new int[]{${row.values.slice(k,k+96).map(hex).join(",")}});}`);
             }
-            methods.push(`private static void copy${i}_${j}(Game g){g.beginTypedCrtCopy(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes});${chunks.join("")}}`);
+            methods.push(`private static void copy${i}_${j}(Game g){g.${row.partialData?"beginPartialTypedCrtCopy":"beginTypedCrtCopy"}(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes});${chunks.join("")}}`);
         }
         out.push('default:g.unsupported("copia CRT fuera del catálogo traducido");}}');
     }

@@ -1177,6 +1177,57 @@ function transitionPairCatalog(rom){
     return {banks,bytes,sites,targets};
 }
 
+// Conventional preinit/init constructor arrays. Each loop has explicit
+// start/end symbols, exactly advances a word, and calls via its proved
+// r3 veneer. Empty arrays share the same cursor and are skipped.
+function initArrayCallbacks(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length,
+        eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const literal=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const banks=new Map(),sites=new Map(),targets=new Set();
+    for(const p of find(rom,0xffff,0xcd08,HEADER+18,rom.length-60)){
+        const f=p-18,thunk=bl(f+22);
+        if(!eq(f,[0xb570])||!eq(f+6,[0x1b5e,0xb082,0x10b6,0x42ab,0xd006,0x2400,0xcd08,0x3401])||
+            !eq(thunk,[0x4718])||!eq(f+26,[0x42a6,0xd8f9])||
+            !eq(f+34,[0x1b5e,0x10b6,0x42ab,0xd006,0x2400,0xcd08,0x3401])||bl(f+48)!==thunk||
+            !eq(f+52,[0x42a6,0xd8f9,0x2208,0x2100,0x4668])||!ok(bl(f+62),2)||
+            !eq(f+66,[0x2000,0x4669,0xaa01])||!ok(bl(f+72),2)||!ok(bl(f+76),2))continue;
+        const first=literal(f+4,5),split=literal(f+2,3),second=literal(f+30,3),again=literal(f+32,5);
+        if([first,split,again,second].some(v=>v===null||v&3)||banks.size>=15)continue;
+        const ranges=[[first,split,f+18],[again,second,f+44]].filter(([a,b])=>a!==b);
+        if(ranges.some(([a,b])=>a>b||b-a>256||!ok(a-BASE,b-a)||overlaps(a-BASE,b-a,f,80)||
+            overlaps(a-BASE,b-a,thunk,2))||ranges.length===2&&overlaps(first,split-first,again,second-again)&&
+            !(first===again&&split===second))continue;
+        const parsed=[];
+        for(const [a,b,site] of ranges){
+            const rows=[],at=a-BASE;
+            for(let j=0;j<b-a;j+=4){
+                const v=w(at+j),thumb=(v&1)!==0,q=(v&~1)-BASE,n=thumb?4:8;
+                if(!ok(q,n)||ranges.some(([s,e])=>overlaps(q,n,s-BASE,e-s))||overlaps(q,n,f,80))break;
+                if(thumb){
+                    if((h(q)&0xff00)!==0xb500&&!((h(q)&0xf800)===0x4800&&(h(q+2)&0xff00)===0xb500))break;
+                }else if((q&3)||((w(q)&0xffff4000)>>>0)!==0xe92d4000&&
+                    !(((w(q)&0xfff00000)>>>0)===0xe3a00000&&w(q+4)===0xe12fff1e))break;
+                rows.push(v);
+            }
+            if(rows.length!==(b-a)/4||banks.has(a)&&banks.get(a).length!==rows.length)break;
+            parsed.push({a,site,rows});
+        }
+        if(parsed.length!==ranges.length)continue;
+        for(const {a,site,rows} of parsed){
+            banks.set(a,rows);
+            sites.set(BASE+site,{base:a,reg:3,address:5,writeback:5});
+            for(const t of rows)targets.add(t);
+        }
+    }
+    return {banks,sites,targets};
+}
+
 function effectCallbacks(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -1188,7 +1239,7 @@ function effectCallbacks(rom){
         p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
     const banks=new Map(),sites=new Map(),targets=new Set(),palettes=new Set(),setup=new Map();
     function close(){
-        const inputs=[pairedPredicateActions(rom),movementClassifiers(rom),transitionPairCatalog(rom)],bytes=new Map();
+        const inputs=[pairedPredicateActions(rom),movementClassifiers(rom),transitionPairCatalog(rom),initArrayCallbacks(rom)],bytes=new Map();
         for(const group of inputs){
             const merged=new Set();
             for(const [base,rows] of group.banks)if(!banks.has(base)){
@@ -1871,4 +1922,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,transitionPairCatalog,timedPhaseCallbacks,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,transitionPairCatalog,initArrayCallbacks,timedPhaseCallbacks,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};

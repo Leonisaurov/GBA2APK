@@ -25,7 +25,7 @@ function fixture(pc,at,src,dst){
     }
     return b;
 }
-for(const [pc,at,src,dst] of [[0x500,0x1000,0x2000,0x03000400],[0x820,0x1600,0x2400,0x03000cbc]]){
+for(const [index,[pc,at,src,dst]] of [[0x500,0x1000,0x2000,0x03000400],[0x820,0x1600,0x2400,0x03000cbc]].entries()){
     const b=fixture(pc,at,src,dst), r=audit(b);
     assert.equal(r.regions.length,2);
     assert.equal(r.catalogs.length,1);
@@ -35,6 +35,11 @@ for(const [pc,at,src,dst] of [[0x500,0x1000,0x2000,0x03000400],[0x820,0x1600,0x2
     const unknown=Buffer.from(b);unknown.writeUInt32LE(1,src+0x54);
     assert.equal(audit(unknown).catalogs.length,1);
     assert.deepEqual(closedPlans(unknown),[]);
+    const row=closedPlans(unknown,true)[0].rows[0];
+    assert.equal(row.partialData,true);
+    assert.equal(row.offsets.length,15);
+    assert.equal(row.values[row.offsets.indexOf(0x4c)],0);
+    assert.ok(!row.offsets.includes(0x54));
     const notZero=Buffer.from(b);notZero.writeUInt32LE(2,src+0x80);
     assert.equal(closedPlans(notZero)[0].rows[1].fillValue,2);
     const [c]=r.catalogs;
@@ -51,6 +56,10 @@ for(const [pc,at,src,dst] of [[0x500,0x1000,0x2000,0x03000400],[0x820,0x1600,0x2
         const bad=Buffer.from(b);bad.writeUInt32LE(value>>>0,off);
         assert.equal(audit(bad).catalogs.length,0,off.toString(16));
     }
-    if(process.argv[2])fs.writeFileSync(process.argv[2],b);
+    if(process.argv[2]==="--partial-data"){
+        const d=process.argv[3];
+        fs.writeFileSync(`${d}/data-${index}.gba`,unknown);
+        fs.writeFileSync(`${d}/data-${index}.expected`,dst+"\n");
+    }else if(process.argv[2])fs.writeFileSync(process.argv[2],b);
 }
 console.log("PASS dos catálogos reubicados y 22 alteraciones rechazadas");

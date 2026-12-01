@@ -794,9 +794,11 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(R[${sourceReg}]==${source}){${restore}R[${sourceReg}]+=${4*rows.length};}else{ ${c} }`;
       }
       if(effectCallbacks?.sites.has(a)){
-        const {base,reg,address=reg,bankReg,byte,half,delta=0}=effectCallbacks.sites.get(a);
-        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.${half!==undefined?"effectHalf":byte?"effectByte":"effect"}(g,R[${address}]${delta?`+${delta}`:""},${half??base});`:
+        const {base,reg,address=reg,bankReg,byte,half,delta=0,writeback}=effectCallbacks.sites.get(a);
+        const addr=writeback===undefined?`R[${address}]${delta?`+${delta}`:""}`:`R[${address}]&~3`;
+        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.${half!==undefined?"effectHalf":byte?"effectByte":"effect"}(g,${addr},${half??base});`:
           `R[${reg}]=NativeThumbCallbacks.nested(g,R[${address}],R[${bankReg}],${base});`;
+        if(writeback!==undefined)c+=`R[${writeback}]+=4;`;
       }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
       if(spriteReset&&spriteReset.sites.has(a)){
@@ -1389,8 +1391,9 @@ if (javaDir) {
   // continuations of all verified callbacks, then expand their call graphs.
   const cap=Math.min(maxBlocks,blocks.length+Math.max(32,Math.min(1100,Math.floor(maxBlocks/8))));
   for(const t of abiCallbacks){
-    if(blocks.length>=cap){callbackEdges.push({addr:t&~1,thumb:true});continue;}
-    reserveCallbackBlock(t&~1,true);
+    const thumb=(t&1)!==0,addr=t&~(thumb?1:3);
+    if(blocks.length>=cap){callbackEdges.push({addr,thumb});continue;}
+    reserveCallbackBlock(addr,thumb);
   }
   let body=0;
   for(;body<callbackBodies.length&&blocks.length<cap;body++){
@@ -1723,6 +1726,10 @@ if (javaDir) {
           ...ramTransfer(r.bank,p.call,"CRT-table"),row:r.tableRow,
         }))))
     };
+    summary.staticRamData={scope:"only modeled fields are initialized; other reads remain rejected",
+      partialCopies:typedCrt.flatMap(p=>p.rows.filter(r=>r.partialData).map(r=>({
+        row:r.tableRow,copySite:p.call,destination:r.destination,bytes:r.bytes,
+        typedBytes:4*r.offsets.length,unclassifiedBytes:r.bytes-4*r.offsets.length})))};
     summary.coverage.typedModels={
       scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
       graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,
@@ -1737,8 +1744,8 @@ if (javaDir) {
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,
         irqRegistrationCandidates:noCartridge?require("./irq-table-lowering").collectRegistrations(rom).length:0,
-        typedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>!r.unresolved&&!r.bank?.partial).length,0),
-        partiallyTypedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.bank?.partial).length,0),
+        typedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>!r.unresolved&&!r.bank?.partial&&!r.partialData).length,0),
+        partiallyTypedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.bank?.partial||r.partialData).length,0),
         unclassifiedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.unresolved).length,0),
         earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,

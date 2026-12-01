@@ -49,6 +49,7 @@
         "crt",
         "crt-forwarder",
         "thumb-crt-callbacks",
+        "constructor-arrays",
         "world-layout",
         "script-records",
         "resource-contract"
@@ -302,6 +303,10 @@
     },
     "partial-crt-code-islands": {
       "bash": "java/check-partial-crt-code-islands.sh",
+      "quick": true
+    },
+    "constructor-arrays": {
+      "bash": "java/check-constructor-arrays.sh",
       "quick": true
     },
     "ram-mixer-tables": {

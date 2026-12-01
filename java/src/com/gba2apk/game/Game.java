@@ -938,6 +938,17 @@ public final class Game {
         checkTypedCrtCopy(source,dest,control,bytes);
         for(int i=0;i<bytes;i+=4)ww(dest+i,0);
     }
+    void beginPartialTypedCrtCopy(int source,int dest,int control,int bytes){
+        checkTypedCrtCopy(source,dest,control,bytes);
+        int region=dest>>>24;
+        if((control&0xffe00000)!=0x84000000||(region!=2&&region!=3)||bytes<=0)
+            unsupported("control CRT no corresponde a datos parciales");
+        int p=region==2?0x8000+(dest&0x3ffff):dest&0x7fff;
+        if(region==3)clearTypedCrtCode(p,p+bytes);
+        else if(preparedIwram!=null)preparedIwram.clear(p,p+bytes);
+        if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
+        missingIwram.set(p,p+bytes);
+    }
     void fillTypedCrtWords(int source,int dest,int control,int bytes,int value){
         checkTypedCrtCopy(source,dest,control,bytes);
         if((control&0xffe00000)!=0x85000000)unsupported("control CRT no corresponde a un relleno");
