@@ -42,7 +42,7 @@ function prepare(rom){
             !shape(fn+0x90,[0x4640,0x8801,0x4c00,0x0c20,0x4281,0xd12f,0x4641,0x68c8,0x60f8,0x8880])||
             !shape(fn+0xfc,[0x4641,0x8808,0xf000,0xf800,0x1c39,0x3140,0x8008])||
             !shape(fn+0x124,[0x4640,0x8841,0x4800,0x4281,0xd009,0x4641,0x8848,0xf000,0xf800]))continue;
-        eng.set(fn,{fn,rows:new Map(),coordinates:new Map(),offsets:new Map(),shadowOam:new Map()});
+        eng.set(fn,{fn,rows:new Map(),coordinates:new Map(),offsets:new Map(),shadowOam:new Map(),shadowAnimations:new Set()});
     }
     if(!eng.size)return {plans,sites,seeds};
     for(const f of roots){
@@ -132,7 +132,8 @@ function prepare(rom){
         if(!shape(p,[0x2c03,0xd900,0x2400,0x4b00,0x4a00,0x0060,0x1900,0x00c0,0x1c19,0x1880,
             0xc854,0xc154,0xc854,0xc154,0x805d,0x4800,0x6098]))continue;
         const shadow=lit(p+6),donor=lit(p+8),anim=lit(p+30);
-        if(!shadow||!donor||!anim||(shadow.value&3)||shadow.value<0x02000000||shadow.value+24>0x02040000||
+        if(!shadow||!donor||!anim||(anim.value&3)||!good(anim.value-ROM,4)||
+            (shadow.value&3)||shadow.value<0x02000000||shadow.value+24>0x02040000||
             (donor.value&3)||!good(donor.value-ROM,96)||ov(donor.value-ROM,96,p,34)||
             [shadow,donor,anim].some(x=>ov(donor.value-ROM,96,x.a,4)))continue;
         const rows=new Map();
@@ -151,7 +152,9 @@ function prepare(rom){
                 first:[a&255,a>>>8&3,a>>>10&3,a>>>12&1,a>>>13&1,a>>>14,b&511,b>>>9&31,b>>>14],
                 second:[c&1023,c>>>10&3,c>>>12,d]});
             if(n===3)for(const e of eng.values()){
-                if(e.shadowOam.size<8&&!e.shadowOam.has(shadow.value))e.shadowOam.set(shadow.value,rows);
+                if(e.shadowOam.size<8&&!e.shadowOam.has(shadow.value)){
+                    e.shadowOam.set(shadow.value,rows);e.shadowAnimations.add(anim.value);
+                }
             }
         }
     }

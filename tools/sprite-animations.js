@@ -11,6 +11,7 @@ function prepare(rom,sprites){
         tables.add(t.anims);
         protectedRanges.push([t.template-ROM,24],[t.affines-ROM,4],[t.oam-ROM,8]);
     }
+    for(const p of sprites)for(const t of p.shadowAnimations??[])tables.add(t);
     const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
     const blocked=(at,n)=>protectedRanges.some(([p,k])=>overlaps(at,n,p,k));
     function decode(addr,table){

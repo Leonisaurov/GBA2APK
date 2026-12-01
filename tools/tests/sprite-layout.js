@@ -158,10 +158,12 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     seq(create,[0x2c03,0xd900,0x2400,0,0,0x0060,0x1900,0x00c0,0x1c19,0x1880,
         0xc854,0xc154,0xc854,0xc154,0x805d,0,0x6098,0x4770]);
     lit(create+6,3,create+40,shadow);lit(create+8,2,create+44,ROM+donor);
-    lit(create+30,0,create+48,ROM+anim);
+    const shadowAnim=create+56;
+    lit(create+30,0,create+48,ROM+shadowAnim);w(shadowAnim,ROM+tpl+0x40);
     for(let n=0;n<4;n++)words.forEach((v,i)=>w(donor+24*n+4*i,i===0?v+n:v));
     const shadowMatch=x=>api.prepare(x).plans[0]?.shadowOam.get(shadow);
     assert.equal(shadowMatch(b)?.size,4);
+    assert.equal(require("../sprite-animations").prepare(b,api.prepare(b).plans).pointers.get(ROM+shadowAnim),ROM+tpl+0x40);
     for(const [offset,value] of [[create+2,0xd901],[create+20,0xc814],[donor+20,0x0200]]){
         const faulty=Buffer.from(b);faulty.writeUInt16LE(value,offset);
         assert.equal(shadowMatch(faulty),undefined);
