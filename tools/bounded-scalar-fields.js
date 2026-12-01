@@ -91,7 +91,7 @@ module.exports=function boundedScalarFields(rom){
 // LDM/STM pairs. Here the input is admitted as a typed catalog of C-string
 // references, never as an arbitrary array of 32-bit ROM words.
 module.exports.stringPointerCopies=function stringPointerCopies(rom){
-    const find=require("./halfword-candidates"),ROM=0x08000000;
+    const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000;
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const hex=v=>"0x"+(v>>>0).toString(16)+"u",sites=new Map(),plans=[];
     const rangesOverlap=(a,n,b,m)=>a<b+m&&b<a+n;
@@ -103,32 +103,40 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
         if((op&0xffc0)===0||(op&0xffc0)===0x1c00)return {dst:op&7,src:op>>>3&7};
         return null;
     }
-    for(const p of find(rom,0xf800,0x4800,0xc4,rom.length-8)){
-        const src=h(p)>>>8&7;
-        let first=p+2,delta=0;
-        for(let i=0;i<2&&fit(first,2);i++){
-            const op=h(first),m=move(op);
-            if(m?.src===src&&m.dst>=8){first+=2;continue;}
-            if((op&0xff00)===(0x3000|src<<8)&&!delta&&(op&255)>0&&(op&3)===0){delta=op&255;first+=2;continue;}
-            break;
+    function backwards(first,reg,stack){
+        let delta=0;
+        for(let q=first-2;q>=Math.max(0xc0,first-384);q-=2){
+            const op=h(q),m=move(op);
+            if(reg<8&&(op&0xff00)===((stack?0xa800:0x4800)|reg<<8)){
+                if(stack)return {base:4*(op&255)+delta,site:q};
+                const pool=((q+4)&~3)+4*(op&255);
+                return fit(pool,4)?{base:w(pool)-ROM+delta,pool,site:q}:null;
+            }
+            if(m?.dst===reg){reg=m.src;continue;}
+            if(reg<8&&(op&0xff00)===(0x3000|reg<<8)&&(op&3)===0){
+                delta+=op&255;if(delta>512)break;continue;
+            }
+            if((op&0xf800)===0xf800&&q>=0xc2&&(h(q-2)&0xf800)===0xf000){
+                if(reg<4||reg>11)break;
+                q-=2;continue;
+            }
+            // A callee-saved high alias can be installed before a
+            // branch. The emitted guard still checks the actual address
+            // (or the current stack and displacement) at every read.
+            if(reg>=8&&reg<=11&&(op&0xf000)!==0x4000)continue;
+            if(!preservesArgument(op,reg))break;
         }
-        if(!fit(first,4))continue;
-        const multi=h(first),store=h(first+2),mask=multi&255,dst=store>>>8&7;
-        if((multi&0xff00)!==(0xc800|src<<8)||(store&0xf8ff)!==(0xc000|mask)||
-            src===dst||mask&(1<<src|1<<dst))continue;
+        return null;
+    }
+    for(const first of find(rom,0xf800,0xc800,0xc2,rom.length-3)){
+        const multi=h(first),store=h(first+2),mask=multi&255,src=multi>>>8&7,dst=store>>>8&7;
+        if((store&0xf8ff)!==(0xc000|mask)||src===dst||mask&(1<<src|1<<dst))continue;
         const registers=[];
         for(let r=0;r<8;r++)if(mask&(1<<r))registers.push(r);
         if(registers.length<2||registers.length>5)continue;
-        let stack=null,spDst=dst,origin=p;
-        for(let q=p-2;q>=p-8&&fit(q,2);q-=2){
-            const op=h(q),m=move(op);
-            if(spDst<8&&(op&0xff00)===(0xa800|spDst<<8)){stack=4*(op&255);origin=q;break;}
-            if(!m||m.dst!==spDst)break;
-            spDst=m.src;
-        }
-        const sourcePool=((p+4)&~3)+4*(h(p)&255);
-        if(stack===null||!fit(sourcePool,4))continue;
-        const source=w(sourcePool)-ROM+delta;
+        const wr=backwards(first,dst,true),rd=backwards(first,src,false);
+        if(!wr||!rd)continue;
+        const stack=wr.base,source=rd.base,sourcePool=rd.pool,origin=Math.min(wr.site,rd.site);
         let q=first,n=0;
         while(n<8&&fit(q,4)&&h(q)===multi&&h(q+2)===store){q+=4;n++;}
         if(n<2||n===8&&fit(q,4)&&h(q)===multi&&h(q+2)===store)continue;

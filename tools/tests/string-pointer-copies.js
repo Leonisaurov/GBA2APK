@@ -9,12 +9,18 @@ for(const [id,main,source,stringStart,src,dst,scratch,regs,n,stack] of [
         pool=0x3e0,copy=main+(id?6:4),mask=regs.reduce((a,r)=>a|(1<<r),0);
     w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59fc000);w(0x204,0xe12fff1c);w(0x208,ROM+main+1);
     const move=(d,s)=>0x4600|(d&8)<<4|s<<3|(d&7);
+    const call=(p,t)=>{const d=t-p-4;h(p,0xf000|(d>>12&2047));h(p+2,0xf800|(d>>1&2047));};
     h(main,0xa800|scratch<<8|stack/4);
-    if(id){h(main+2,move(9,scratch));h(main+4,move(dst,9));}
-    else h(main+2,scratch<<3|dst);
-    h(copy,0x4800|src<<8|(pool-((copy+4)&~3))/4);w(pool,ROM+source-(id?36:0));
-    if(id){h(copy+2,move(11,src));h(copy+4,0x3000|src<<8|36);b.fill(0x91,source-36,source);}
-    const first=copy+(id?6:2);
+    const load=id?main+4:copy;
+    h(load,0x4800|src<<8|(pool-((load+4)&~3))/4);w(pool,ROM+source-(id?36:0));
+    if(id){
+        const helper=0x366;
+        h(main+2,move(9,scratch));h(main+6,move(11,src));call(main+8,helper);
+        h(helper,0x2020);h(helper+2,0x2119);h(helper+4,0x4770);
+        h(main+12,move(dst,9));h(main+14,move(src,11));h(main+16,0x3000|src<<8|36);
+        b.fill(0x91,source-36,source);
+    }else h(main+2,scratch<<3|dst);
+    const first=id?main+18:copy+2;
     for(let i=0;i<n;i++){h(first+i*4,0xc800|src<<8|mask);h(first+2+i*4,0xc000|dst<<8|mask);}
     const end=first+n*4;
     h(end,0x6800|src<<3|src);h(end+2,0x6000|dst<<3|src);h(end+4,0xe7fe);
@@ -35,12 +41,12 @@ for(const [id,main,source,stringStart,src,dst,scratch,regs,n,stack] of [
         assert.equal(parser(bad).plans.length,0);
     }
     if(id){
-        const mismatchedAlias=Buffer.from(b);mismatchedAlias.writeUInt16LE(move(dst,10),main+4);
+        const mismatchedAlias=Buffer.from(b);mismatchedAlias.writeUInt16LE(move(dst,10),main+12);
         assert.equal(parser(mismatchedAlias).plans.length,0);
-        const wrongOffset=Buffer.from(b);wrongOffset.writeUInt16LE(0x3020|src<<8,copy+4);
+        const wrongOffset=Buffer.from(b);wrongOffset.writeUInt16LE(0x3020|src<<8,main+16);
         assert.equal(parser(wrongOffset).plans.length,0);
     }
     fs.writeFileSync(dir+"/string-table-"+id+".gba",b);
     fs.writeFileSync(dir+"/string-table-"+id+".expected",[stack+0x03007f00,src,id,id?ROM+source-4:0,...pointers].join(" ")+"\n");
 }
-console.log("PASS two bounded unrolled string-reference catalogs and twelve rejecting mutations");
+console.log("PASS two bounded unrolled string-reference catalogs (one across a call) and twelve rejecting mutations");
