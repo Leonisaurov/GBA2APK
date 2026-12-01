@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x5300),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x5800),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -317,8 +317,15 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     seq(actorStub,[0xb530,0x1c04,0x1c0d,0x1c13,0x7860,0x7a61,0x1c2a]);
     bl(actorStub+14,actorWrapper);seq(actorStub+18,[0xbc30,0xbc01,0x4700]);
     seq(actorWrapper,[0xb510,0x0400,0x0c00,0x0409,0x4c09,0x0b89,0x1909,0x6809]);bl(actorWrapper+16,compose);
+    const adjacent=0x5410+id*0x40,adjacentPool=(adjacent+96)&~3,spriteCreate=0x5500+id*0x80,createCore=0x5660+id*0x50;
+    seq(adjacent-12,[0x2000,0x9008,0x7970]);bl(adjacent-6,choose);
+    seq(adjacent-2,[0x1c05,0x88ea]);lit(adjacent+2,1,adjacentPool,0xffff0000);
+    seq(adjacent+4,[0xac06,0x6860,0x4008,0x4310,0x6060,0x7970,0x79b1,0xab08,0x466a]);bl(adjacent+22,actorWrapper);
+    seq(adjacent+26,[0x9403,0x4668]);seq(adjacent+74,[0x4668,0x8044,0x2100,0x2200,0x2300]);bl(adjacent+84,spriteCreate);
+    seq(spriteCreate,[0xb5f0,0xb081,0x1c07]);seq(spriteCreate+38,[0x9400,0x1c18,0x1c39,0x142a,0x1433]);
+    bl(spriteCreate+48,createCore);seq(createCore,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x4688]);
     const avatars=api.prepareActors(b);
-    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,21);
+    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,22);
     assert.equal(avatars.frameSites.get(ROM+actorReads+300),"R[2]=NativeSpriteLayout.actorImage(g,R[3],false);");
     assert.equal(avatars.frameSites.get(ROM+actorReads+302),"R[0]=NativeSpriteLayout.actorImage(g,R[3],true);");
     assert.equal(avatars.frameSites.has(ROM+actorReads+304),false);
@@ -328,6 +335,15 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.equal(avatars.sites.has(ROM+actorReads+296),false);
     assert.equal(avatars.sites.get(ROM+actorReads+286),"R[3]=NativeSpriteLayout.actorField(g,R[5],8,2);");
     assert.equal(avatars.stackImageTemplate,true);
+    assert.equal(avatars.stackAdjacentImageTemplate,true);
+    for(const edit of [x=>x.writeUInt16LE(0xac07,adjacent+4),x=>x.writeUInt16LE(0x6041,adjacent+12),
+        x=>x.writeUInt16LE(0x9402,adjacent+26),x=>x.writeUInt16LE(0x4669,adjacent+74),
+        x=>x.writeUInt16LE(0x4600,adjacent+84),x=>x.writeUInt16LE(0x4680,createCore+10)]){
+        const bad=Buffer.from(b);edit(bad);
+        const out=api.prepareActors(bad);
+        assert.equal(out.stackAdjacentImageTemplate,false);
+        assert.equal(out.stackImageTemplate,true);
+    }
     for(const edit of [x=>x.writeUInt16LE(0x9106,stackField+14),x=>x.writeUInt32LE(0x00ff0000,sizeMask),
         x=>x.writeUInt16LE(0x7a21,actorStub+10),x=>x.writeUInt16LE(0x6808,actorWrapper+14)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(api.prepareActors(bad).stackImageTemplate,false);
@@ -385,7 +401,7 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     fs.mkdirSync(targetDir,{recursive:true});api.emit(targetDir,api.prepare(b).plans,null,[],new Map(),avatars);
     const java=fs.readFileSync(require("node:path").join(targetDir,"NativeSpriteLayout.java"),"utf8");
     assert.match(java,/return actorOam\(g,src,ptr,hi\)/);
-    assert.match(java,/image==src\+28&&src>=g.R\[13\]&&src-g.R\[13\]<=512/);
+    assert.match(java,/\(image==src\+28\|\|image==src\+24\)&&src>=g.R\[13\]&&src-g.R\[13\]<=512/);
     assert.match(java,/bytes==128.*return hi/);
     fs.writeFileSync(require("node:path").join(targetDir,"expected"),[
         (id?0x03000c80:0x02000b00),ROM+art,ROM+art+0x60,ROM+art+24,ROM+art+0x80,128,0x40080000,0x1000

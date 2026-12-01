@@ -32,7 +32,13 @@ public final class ActorStackTemplateProbe {
             NativeSpriteLayout.actorOam(g,template,oam,true)!=v[7])throw new AssertionError("stack actor template");
         g.wh(template+32,size+32);reject(g,template,oam);
         g.wh(template+32,size);g.R[13]=template-516;reject(g,template,oam);
-        g.R[13]=template-96;g.ww(template+12,template+24);reject(g,template,oam);
+        g.R[13]=template-96;g.ww(template+12,template+24);
+        g.ww(template+24,0x71ff);g.ww(template+28,0x99110000|size);
+        if(NativeSpriteLayout.actorOam(g,template,oam,false)!=v[6]||
+            NativeSpriteLayout.actorOam(g,template,oam,true)!=v[7])throw new AssertionError("adjacent actor template");
+        g.wh(template+28,size+32);reject(g,template,oam);
+        g.wh(template+28,size);g.ww(template+12,template+20);reject(g,template,oam);
+        g.ww(template+32,0xff230000|size);
         g.ww(template+12,template+28);g.ww(template+8,animation+4);reject(g,template,oam);
         System.out.println("PASS exact actor OAM with stack image descriptor and lifetime guards");
     }

@@ -517,7 +517,24 @@ function prepareActors(rom){
             !initializers.has(bl(wrapper+16)))continue;
         stackImageTemplate=true;break;
     }
-    return {records,tables,sites,frameSites,stackImageTemplate};
+    // Another constructor places the size-only descriptor immediately
+    // beyond the six-word stack template. Prove its own writer and the
+    // unchanged actor initializer/dispatcher before allowing +24.
+    let stackAdjacentImageTemplate=false;
+    if(getters.size)for(const p of find(rom,0xffff,0x88ea,HEADER+12,rom.length-90)){
+        if(!shape(p-12,[0x2000,0x9008,0x7970])||!getters.has(bl(p-6))||!shape(p-2,[0x1c05,0x88ea])||
+            (h(p+2)&0xff00)!==0x4900||literal(p+2)?.value!==0xffff0000||
+            !shape(p+4,[0xac06,0x6860,0x4008,0x4310,0x6060,0x7970,0x79b1,0xab08,0x466a])||
+            !shape(p+26,[0x9403,0x4668])||!shape(p+74,[0x4668,0x8044,0x2100,0x2200,0x2300]))continue;
+        const wrapper=bl(p+22),create=bl(p+84);
+        if(!shape(wrapper,[0xb510,0x0400,0x0c00,0x0409])||
+            (h(wrapper+8)&0xff00)!==0x4c00||!shape(wrapper+10,[0x0b89,0x1909,0x6809])||
+            !initializers.has(bl(wrapper+16))||!shape(create,[0xb5f0,0xb081,0x1c07])||
+            !shape(create+38,[0x9400,0x1c18,0x1c39,0x142a,0x1433])||
+            !shape(bl(create+48),[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x4688]))continue;
+        stackAdjacentImageTemplate=true;break;
+    }
+    return {records,tables,sites,frameSites,stackImageTemplate,stackAdjacentImageTemplate};
 }
 // A ROM image descriptor is indexed by an animation command, but also
 // by the allocator's fixed first-frame read. Derive this finite set of
@@ -768,10 +785,10 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
             const [o,,a,img,f]=r.refs;
             lines.push(`            if(p==${hex(o)}&&anim==${hex(a)}&&image==${hex(img)}&&affine==${hex(f)})return hi?${hex(r.oam[1])}:${hex(r.oam[0])};`);
         }
-        if(actors.stackImageTemplate){
-            const shapeKeys=new Map();
+        if(actors.stackImageTemplate||actors.stackAdjacentImageTemplate){
+            const shapeKeys=new Map(),stackOffsets=[...(actors.stackImageTemplate?[28]:[]),...(actors.stackAdjacentImageTemplate?[24]:[])];
             for(const r of actors.records.values())shapeKeys.set([r.refs[0],r.refs[2],r.refs[4],r.capacity].join(":"),r);
-            lines.push("            if(image==src+28&&src>=g.R[13]&&src-g.R[13]<=512&&",
+            lines.push(`            if((${stackOffsets.map(o=>`image==src+${o}`).join("||")})&&src>=g.R[13]&&src-g.R[13]<=512&&`,
                 "                (src<=0x02040000-36||src>=0x03000000&&src<=0x03008000-36)){",
                 "                int bytes=g.ldrh(image+4);");
             for(const r of shapeKeys.values()){

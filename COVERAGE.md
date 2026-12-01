@@ -122,6 +122,9 @@ terminador, los registros contiguos y las llamadas no relacionadas.
 La reapertura del mapa copia su encabezado verificado por una segunda
 ruta que conserva otro registro del grupo. Se comprueban las siete
 palabras, los dos avances de puntero y la resolución del diseño vivo.
+La creación del sprite restaurado admite dos ubicaciones temporales
+del descriptor de imagen. Cada escritor se verifica por separado y
+se exigen el tamaño, la tupla de recursos y el tiempo de vida en pila.
 
 Una cadena ASCII corta que inicializa un campo de un objeto reservado
 se traduce solo cuando se prueban el asignador, la longitud y el campo.
