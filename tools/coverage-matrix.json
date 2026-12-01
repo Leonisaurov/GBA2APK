@@ -27,6 +27,7 @@
         "conditional-link",
         "arm-pc-immediate",
         "arm-rotated-literals",
+        "arm-subword-literals",
         "pc-local-slots",
         "pc-multi-slots",
         "interworking"
@@ -57,6 +58,7 @@
       "domain": "Code discovery, PC-relative literals, indirect branches, initialized RAM and executable relocations",
       "gates": [
         "static-audit",
+        "reproducible-emission",
         "guarded-memory",
         "computed-thumb-register-targets",
         "indirect-register-context",
@@ -315,6 +317,14 @@
     },
     "pc-local-slots": {
       "bash": "java/check-pc-local-slots.sh"
+    },
+    "reproducible-emission": {
+      "bash": "java/check-reproducible-emission.sh",
+      "quick": true
+    },
+    "arm-subword-literals": {
+      "bash": "java/check-arm-subword-literals.sh",
+      "quick": true
     },
     "arm-rotated-literals": {
       "bash": "java/check-arm-rotated-literals.sh",

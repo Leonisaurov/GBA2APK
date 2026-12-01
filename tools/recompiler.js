@@ -424,6 +424,35 @@ function lowerWordLiteral(addr, rd, cond) {
   translatedLiterals++;
   return {aligned,value,code:cond===14?body:`if (gba_cond(0x${cond.toString(16)}, CPSR)) { ${body} }`};
 }
+function lowerArmSubwordLiteral(pc,instr){
+  const cond=instr>>>28,rd=(instr>>>12)&15;
+  if(cond===15||rd===15)return null;
+  let type,imm;
+  if((instr&0x0f7f0000)===0x055f0000){ // LDRB, immediate pre-indexed, no write-back
+    type=0;imm=instr&4095;
+  }else if((instr&0x0f7f0090)===0x015f0090){ // ARMv4T halfword/signed immediate
+    type=(instr>>>5)&3;
+    if(type===0)return null;
+    imm=((instr>>>4)&0xf0)|(instr&15);
+  }else return null;
+  const off=pc+8+(instr&0x800000?imm:-imm)-ROM_BASE;
+  if(off<0||off>=rom.length)return null;
+  let value;
+  if(type===0)value=rom.readUInt8(off);
+  else if(type===2)value=rom.readInt8(off);
+  else{
+    const aligned=off&~1;
+    if(aligned+2>rom.length)return null;
+    if(type===3)value=off&1?rom.readInt8(off):rom.readInt16LE(aligned);
+    else{
+      const word=rom.readUInt16LE(aligned);
+      value=off&1?(word>>>8)|(word<<24):word;
+    }
+  }
+  translatedLiterals++;
+  const body=`R[${rd}] = 0x${(value>>>0).toString(16)}u;`;
+  return cond===14?body:`if (gba_cond(0x${cond.toString(16)}, CPSR)) { ${body} }`;
+}
 function smallArmScalar(value){
   return value<=0xffff||value>=0x04000000&&value<0x04000400||value>=0x0e000000&&value<0x10000000;
 }
@@ -1288,6 +1317,7 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
+      if(noCartridge&&c===original&&c!==null)c=lowerArmSubwordLiteral(a,instr)??c;
       if(noCartridge&&n>0&&prevAddr===a-4)c=lowerArmInlineScalar(off,instr,n)||lowerArmMirroredScalar(off,instr,n)||c;
       if(javaDir)c=javaArmBlock(instr)??c;
       // LDR Rn,[PC,#imm] seguido de LDMIA Rn!,{PC} en el mismo bloque:
