@@ -308,7 +308,35 @@ function prepare(rom){
                 rows.push(g|(m<<16));
             }
             if(rows.length!==n||new Set(rows).size<2)continue;
-            routePairs.set(start,{stride,rows});routeReaders.push({a,start});
+            if(!routePairs.has(start)||routePairs.get(start).rows.length<n)routePairs.set(start,{stride,rows});
+            routeReaders.push({a,start});
+        }
+        // A map-range family stores group, first map, and length. Prove
+        // the three-byte row address, both nested loop counters, and the
+        // same saved-map receiver before accepting the full range bank.
+        const mapRanges=new Map(),rangeReaders=[];
+        for(const q of find(rom,0xffff,0xd3d5,HEADER+122,rom.length-24)){
+            const a=q-122;
+            if(!ok(a,148)||!eq(a,[0xb5f0,0x464f,0x4646,0xb4c0,0x2500])||(h(a+10)&0xff00)!==0x4800||
+                !eq(a+12,[0x4681,0x2002,0x4448,0x4680,0x2600,0x464c,0x0069,0x1948,0x4440,0x1c0f,0xe029])||
+                !eq(a+40,[0x194b,0x1918,0x7801])||(h(a+46)&0xff00)!==0x4800||!ramSlots.has(lit(a+46))||
+                !eq(a+48,[0x6802,0x2004,0x5610,0x4281,0xd116,0x1c60,0x1818,0x7800,0x1980,0x2105,0x5651,0x4288,0xd10e])||
+                !eq(a+104,[0x1c70,0x0600,0x0e06])||(h(a+110)&0xff00)!==0x4c00||
+                !eq(a+112,[0x1c39,0x1948,0x4440,0x7800,0x4286,0xd3d5,0x1c68,0x0600,0x0e05])||
+                (h(a+130)&0xff00)!==0x2d00||
+                !eq(a+132,[0xd9c6,0x2000,0xbc18,0x4698,0x46a1,0xbcf0,0xbc02,0x4708]))continue;
+            const start=lit(a+10),at=start-ROM,n=(h(a+130)&255)+1;
+            if(start!==lit(a+110)||n<2||n>64||!ptr(start,3*n,0)||at<a+148&&at+3*n>a||
+                mapRanges.size>=16&&!mapRanges.has(start))continue;
+            const rows=[];
+            for(let i=0;i<n;i++){
+                const q=at+3*i,g=rom.readUInt8(q),m=rom.readUInt8(q+1),span=rom.readUInt8(q+2);
+                if(g>=groups.length||!span||m+span>(groups[g+1]??records.length)-groups[g])break;
+                rows.push(g|(m<<8)|(span<<16));
+            }
+            if(rows.length!==n||new Set(rows).size<2)continue;
+            if(!mapRanges.has(start)||mapRanges.get(start).length<n)mapRanges.set(start,rows);
+            rangeReaders.push({a,start});
         }
         // Coordinates selected by one-based ID must be inside the
         // actual map dimensions, not just in a valid ROM address range.
@@ -434,7 +462,7 @@ function prepare(rom){
         const ranges=[...grids.values()].sort((a,b)=>a.start-b.start);
         if(ranges.some((r,i)=>i&&r.start<ranges[i-1].start+2*ranges[i-1].w*ranges[i-1].h))
             grids.clear();
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,predicates,predicateRoots,routePairs,positions,grids,canvasReaders,sets,attributeReaders,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,positions,grids,canvasReaders,sets,attributeReaders,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -458,6 +486,9 @@ function prepare(rom){
             sites.set(ROM+a+18,`R[0]=NativeWorldLayout.routePair${n}(g,R[2],${hexLiteral(start)},false);`);
             sites.set(ROM+a+28,`R[2]=NativeWorldLayout.routePair${n}(g,R[2],${hexLiteral(start)},true);`);
         }
+        for(const {a,start} of rangeReaders)
+            for(const [off,rd] of [[44,1],[62,0],[118,0]])
+                sites.set(ROM+a+off,`R[${rd}]=NativeWorldLayout.mapRange${n}(g,R[0],${hexLiteral(start)});`);
         for(const [start,{reader:a}] of positions)for(const [off,dst,field] of [[26,1,0],[30,2,1],[38,4,2],[44,4,4]])
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.position${n}(g,R[5],${field},${hexLiteral(start)});`);
         if(grids.size)for(const [a,frame] of canvasReaders){
@@ -554,6 +585,13 @@ function emit(dir,plans){
             for(const [base,{stride,rows}] of p.routePairs)
                 out.push(`case ${hex(base)}:if(d<${rows.length*stride}&&(d&${stride-1})==0)return (Q${i}_${base}[d/${stride}]>>>(map?16:0))&65535;break;`);
             out.push("}return g.ldrh(p+(map?2:0));}");
+        }
+        if(p.mapRanges?.size){
+            for(const [base,rows] of p.mapRanges)
+                out.push(`private static final int[] MR${i}_${base}={${rows.map(hex).join(",")}};`);
+            out.push(`static int mapRange${i}(Game g,int p,int b){int d=p-b;if(d>=0)switch(b){`);
+            for(const [base,rows] of p.mapRanges)out.push(`case ${hex(base)}:if(d<${3*rows.length})return (MR${i}_${base}[d/3]>>>(8*(d%3)))&255;break;`);
+            out.push("}return g.rb(p);}");
         }
         if(p.positions.size){
             for(const [base,{rows}] of p.positions){

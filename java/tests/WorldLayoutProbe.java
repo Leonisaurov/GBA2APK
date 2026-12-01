@@ -53,6 +53,14 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.routePair0(g,x[21]+x[24]*x[22],x[21],false));
         rejects(()->NativeWorldLayout.routePair0(g,x[21]+2,x[21],true));
         if(x[24]==8)rejects(()->NativeWorldLayout.routePair0(g,x[21]+4,x[21],false));
+        for(int i=0;i<x[23];i++){
+            int a=x[25]+3*i;
+            eq(NativeWorldLayout.mapRange0(g,a,x[25]),i);
+            eq(NativeWorldLayout.mapRange0(g,a+1,x[25]),0);
+            eq(NativeWorldLayout.mapRange0(g,a+2,x[25]),x[26+i]);
+        }
+        rejects(()->NativeWorldLayout.mapRange0(g,x[25]+3*x[23],x[25]));
+
 
 
         eq(NativeWorldLayout.resourceKey0(g,keys+1,keys),1);
