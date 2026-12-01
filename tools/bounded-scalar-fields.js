@@ -162,3 +162,91 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
     }
     return {sites,plans};
 };
+
+// A literal handed to a verified NUL-terminated byte consumer is another
+// independent source of text, even when a small ABI adapter moves an
+// argument before calling strlen. Do not infer a string from its bytes alone.
+module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
+    const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000;
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p);
+    const lowCopy=op=>{
+        if((op&0xffc0)===0||(op&0xfdc0)===0x1c00)return {rd:op&7,rs:op>>>3&7};
+        return null;
+    };
+    const calls=new Map(),consumers=new Map(),strings=new Map();
+    for(const p of find(rom,0xf8ff,0x2000,0xc0,rom.length-13)){
+        const index=h(p)>>>8&7,ld=h(p+2),value=ld&7;
+        if(index===0||value===0||value===index||ld!==(0x5c00|index<<6|value)||
+            h(p+4)!==(0x3001|index<<8)||h(p+6)!==(0x2800|value<<8)||
+            h(p+8)!==0xd1fb||h(p+10)!==(0x1e40|index<<3)||h(p+12)!==0x4770)continue;
+        consumers.set(p,{argument:0,end:p+14});
+        if(consumers.size===16)break;
+    }
+    if(!consumers.size)return [];
+    for(const p of find(rom,0xf800,0xf000,0xc0,rom.length-3)){
+        const lo=h(p+2);
+        if((lo&0xf800)!==0xf800)continue;
+        const target=p+4+((h(p)<<21)>>9)+2*(lo&2047);
+        if(fit(target,2))calls.set(p,target);
+    }
+    const called=new Set(calls.values());
+    for(const [p,target] of calls){
+        if(!consumers.has(target)||consumers.get(target).argument!==0||consumers.get(target).wrapper)continue;
+        let start=p-2;
+        while(start>=Math.max(0xc0,p-30)&&(h(start)&0xff00)!==0xb500)start-=2;
+        if(start<Math.max(0xc0,p-30))continue;
+        const regs=[0,1,2,3,null,null,null,null];
+        let complete=true,readjusted=false;
+        for(let q=start+2;q<p;q+=2){
+            const op=h(q),m=lowCopy(op);
+            if(m){regs[m.rd]=regs[m.rs];if(m.rd===0)readjusted=true;continue;}
+            if((op&0xff00)===0xb000)continue;
+            if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){
+                const next=q+4+((op<<24)>>23);
+                if(next>=p+4&&next<=p+256&&fit(next,2))continue;
+                complete=false;break;
+            }
+            let any=false;
+            for(let r=0;r<8;r++)if(preservesArgument(op,r))any=true;else regs[r]=null;
+            if(!any){complete=false;break;}
+        }
+        if(complete&&readjusted&&regs[0]!==null&&fit(p+4,2)){
+            const argument=regs[0],record={argument,end:p+4,wrapper:true};
+            consumers.set(start,record);
+            // Object constructors may compute a small inline-buffer
+            // pointer in a scratch register before saving their frame.
+            for(let q=start-2;q>=Math.max(start-6,0xc0);q-=2){
+                const op=h(q),m=lowCopy(op);
+                if(!(m||(op&0xf800)===0x3000)||!preservesArgument(op,argument))break;
+                if(called.has(q))consumers.set(q,record);
+            }
+        }
+        if(consumers.size>=32)break;
+    }
+    for(const [p,target] of calls){
+        const consumer=consumers.get(target);
+        if(!consumer)continue;
+        let reg=consumer.argument,literal=null;
+        for(let q=p-2;q>=Math.max(0xc0,p-24);q-=2){
+            const op=h(q),m=lowCopy(op);
+            if(m&&m.rd===reg){reg=m.rs;continue;}
+            if((op&0xff00)===(0x4800|reg<<8)){literal=((q+4)&~3)+4*(op&255);break;}
+            if(!preservesArgument(op,reg))break;
+        }
+        if(literal===null||!fit(literal,4)||literal>=p-24&&literal<p+4)continue;
+        const address=rom.readUInt32LE(literal),at=address-ROM;
+        if(strings.has(address)||!fit(at,1))continue;
+        let len=0,text="";
+        while(len<256&&fit(at+len,1)){
+            const ch=rom.readUInt8(at+len);
+            if(ch<32||ch>126){if(![9,10,13].includes(ch))break;}
+            text+=String.fromCharCode(ch);len++;
+        }
+        if(!len||len===256||!fit(at,len+1)||rom.readUInt8(at+len)!==0)continue;
+        const intersects=(q,end)=>at<end&&q<at+len+1;
+        if(intersects(p-24,p+4)||intersects(target,consumer.end)||intersects(literal,literal+4))continue;
+        strings.set(address,{address,bytes:len+1,text});
+        if(strings.size===512)break;
+    }
+    return [...strings.values()];
+};

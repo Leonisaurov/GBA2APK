@@ -97,7 +97,12 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     const mid=(lo+hi)>>1, edge=groups[mid].at(-1).key;
     return `if(Integer.compareUnsigned(k,${hex(edge)})<=0){${lookup(lo,mid)}}else{${lookup(mid+1,hi)}}`;
   };
-  const catalogs=[...new Map(strings.map(s=>[s.address,s])).values()].sort((a,b)=>a.address-b.address);
+  const textCatalog=new Map();
+  for(const row of strings){
+    const prior=textCatalog.get(row.address);
+    if(!prior||prior.bytes<row.bytes)textCatalog.set(row.address,row);
+  }
+  const catalogs=[...textCatalog.values()].sort((a,b)=>a.address-b.address);
   // Chunk table construction so the portable Java compiler never has to
   // emit a large initializer body for otherwise independent strings.
   let typedText="  static int stringResourceByte(int address){return -1;}";

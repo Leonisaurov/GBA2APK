@@ -94,6 +94,7 @@
         "obj-palette-variants",
         "dynamic-bios-resources",
         "forced-resource-variants",
+        "string-consumer-literals",
         "mono-glyphs",
         "packed-glyphs",
         "resource-contract"
@@ -206,6 +207,10 @@
     },
     "iwram": {
       "bash": "java/check-iwram.sh"
+    },
+    "string-consumer-literals": {
+      "bash": "java/check-string-consumer-literals.sh",
+      "quick": true
     },
     "string-pointer-copies": {
       "bash": "java/check-string-pointer-copies.sh",

@@ -47,6 +47,8 @@ function erasedCodeTail(){
 const erasedTail=erasedCodeTail(),paddingStarts=new Set();
 const scalarModule=noCartridge?require("./bounded-scalar-fields"):null;
 const newScalarProof=scalarModule?.(rom),scalarFieldSites=new Set(),pointerCopies=scalarModule?.stringPointerCopies(rom);
+const directText=scalarModule?.stringConsumerLiterals(rom)??[];
+const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText);
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
@@ -1691,7 +1693,7 @@ if (javaDir) {
     blocks.push({key,lines,ninstr:1,succs:[]});
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),pointerCopies?.plans.flatMap(p=>p.strings));
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources);
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
@@ -1781,7 +1783,7 @@ if (javaDir) {
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,
-        typedCStringResources:new Set(pointerCopies?.plans.flatMap(p=>p.strings.map(s=>s.address))??[]).size,windowLayoutGroups:windowLayout?.plans.length??0},
+        typedCStringResources:new Set(stringResources.map(s=>s.address)).size,stringsProvedByConsumer:directText.length,windowLayoutGroups:windowLayout?.plans.length??0},
       indirectCalls:{schedulerTargets:taskCallbackTargets.size,allocatedStateSites:boundedAllocatedStates?.size??0,
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,

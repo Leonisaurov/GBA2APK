@@ -60,6 +60,7 @@ node "$root/tools/tests/ram-copy-diamond.js" "$d/fixtures"
 node "$root/tools/tests/irq-dynamic-bank.js" "$d/fixtures"
 node "$root/tools/tests/bounded-scalar-fields.js" "$d/fixtures"
 node "$root/tools/tests/string-pointer-copies.js" "$d/fixtures"
+node "$root/tools/tests/string-consumer-literals.js" "$d/fixtures"
 node "$root/tools/tests/crt-resource-audit.js" --reentrancy "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
