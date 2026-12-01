@@ -569,6 +569,26 @@ function prepare(rom,fontPlans=[]){
         roots.add(label);
         sites.set(ROM+copier+12,"R[2]=NativeMenuText.read(g,R[1]);");
     }
+    // Decimal formatting combines a table of powers of ten and a
+    // glyph alphabet. Verify scales and the bounded digit lookup, not
+    // merely a word pattern near a string-copy call.
+    for(const p of find(rom,0xffff,0x6818,HEADER+20,rom.length-134)){
+        const f=p-20;
+        if(!shape(f,[0xb5f0,0x4647,0xb480,0x1c04,0x1c0e,0x061b])||(h(f+12)&0xff00)!==0x4800||
+            !shape(f+14,[0x0d9b,0x3b04,0x181b,0x6818])||
+            (h(f+42)&0xff00)!==0x4800||!shape(f+44,[0x4680,0x1c30,0x1c29])||
+            !shape(f+102,[0x2a09,0xd803,0x4646,0x1990,0x7800,0xe000,0x20ac,0x7018])||
+            !shape(f+130,[0x1c28,0x210a])||bl(f+50)!==bl(f+134)||!good(bl(f+50),2)||
+            !shape(f+138,[0x1c05,0x2d00,0xdcce,0x20ff,0x7020]))continue;
+        const base=lit(f+12),digits=lit(f+42),at=base-ROM,from=digits-ROM;
+        if(base===null||digits===null||(at&3)||!good(at,40)||!good(from,10)||digits+16!==base||
+            at<f+148&&at+40>f)continue;
+        const powers=Array.from({length:10},(_,i)=>10**i),glyphs=Array.from({length:10},(_,i)=>rom.readUInt8(from+i));
+        if(powers.some((x,i)=>w(at+4*i)!==x)||glyphs.some((x,i)=>x<0x40||x>=0xf7||x!==glyphs[0]+i))continue;
+        const selector=powers.reduceRight((s,x,i)=>`R[3]==${hex(base+4*i)}?${x}:${s}`,"g.rw(R[3])");
+        sites.set(ROM+p,`R[0]=${selector};`);
+        sites.set(ROM+f+110,`R[0]=R[6]==${hex(digits)}&&R[2]>=0&&R[2]<10&&R[0]==R[6]+R[2]?R[2]+${glyphs[0]}:g.rb(R[0]);`);
+    }
     const begins=[...roots].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){
         const t=decode(rom,source,begins[i+1]??ROM+rom.length);if(!t)continue;

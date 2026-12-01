@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0x10500),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0x10900),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -497,6 +497,23 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt32LE(0x04000000,mallocSlot),x=>x.writeUInt16LE(0x2a00,recordProvider+6),
         x=>x.writeUInt16LE(0x4901,copyCaller+2)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(copyStream(bad),undefined);
+    }
+    const decimal=0x10510+id*0x130,numberPool=(decimal+160)&~3,digits=0x10800+id*0x50,
+        divisor=digits+16,divide=0x107c0+id*0x10;
+    seq(decimal,[0xb5f0,0x4647,0xb480,0x1c04,0x1c0e,0x061b,0,0x0d9b,0x3b04,0x181b,0x6818]);
+    lit(decimal+12,0,numberPool);w(numberPool,ROM+divisor);
+    lit(decimal+42,0,numberPool+4);w(numberPool+4,ROM+digits);
+    seq(decimal+44,[0x4680,0x1c30,0x1c29]);bl(decimal+50,divide);
+    seq(decimal+102,[0x2a09,0xd803,0x4646,0x1990,0x7800,0xe000,0x20ac,0x7018]);
+    seq(decimal+130,[0x1c28,0x210a]);bl(decimal+134,divide);
+    seq(decimal+138,[0x1c05,0x2d00,0xdcce,0x20ff,0x7020]);h(divide,0x4770);
+    for(let j=0;j<10;j++){b[digits+j]=0xa1+id*16+j;w(divisor+4*j,10**j);}
+    const numberSites=rom=>api.prepare(rom).sites;
+    assert.match(numberSites(b).get(ROM+decimal+20),/1000000000/);
+    assert.match(numberSites(b).get(ROM+decimal+110),/R\[2\]<10/);
+    for(const edit of [x=>x.writeUInt32LE(99,divisor+8),x=>x[digits+3]=0xf8,
+        x=>x.writeUInt16LE(0x2a08,decimal+102),x=>x.writeUInt16LE(0x2109,decimal+132)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(numberSites(bad).has(ROM+decimal+20),false);
     }
     const dispatch=0xe120+id*0x30,dPool=(dispatch+36)&~3,funcs=0xe240+id*0x20,bridge=0xe200,
         out=0xe280+id*0x30,callRoots=[ROM+out+1,ROM+out+9,ROM+out+17];
