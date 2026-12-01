@@ -44,6 +44,7 @@ function erasedCodeTail(){
   return rom.length-end<0x1000?rom.length:Math.min(rom.length,((end+1)&~1)+4);
 }
 const erasedTail=erasedCodeTail(),paddingStarts=new Set();
+const newScalarProof=noCartridge?require("./bounded-scalar-fields")(rom):null,scalarFieldSites=new Set();
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
@@ -659,7 +660,14 @@ function buildBlockTop(addr, thumb, queue) {
     return;
   }
   visited.add(key);
-  const lines = [];
+  const lines = [], scalarProof=newScalarProof?.();
+  function scalarField(proof, original, selected, site){
+    if(proof&&original!==null&&original===selected){
+      if(auditPath)scalarFieldSites.add(((site&~1)|Number(thumb))>>>0);
+      return `if (${proof.guard}) { ${proof.assignment} } else { ${original} }`;
+    }
+    return selected;
+  }
   if(uiText&&uiText.used.has(key))
     lines.push(`NativeText.begin(g,0x${key.toString(16)}u,R[${uiText.used.get(key)}],R[14]);`);
   if(paletteCopy&&paletteCopy.entries.has(key))
@@ -720,7 +728,8 @@ function buildBlockTop(addr, thumb, queue) {
       let next = null;
       if ((half & 0xF800) === 0xF000 && inRom(off + 2)) next = romU16(off + 2);
       const asm = disasmThumb(half, a, next);
-      let c = translateThumb(half, a, next);
+      const original=translateThumb(half,a,next), field=scalarProof?.thumb(off,half);
+      let c=original;
       let thumbCaseCall=false;
       if(localThumbModule){
         if(half===0x5609||half===0x5c09||half===0x5a09||half===0x5e09||half===0x5808){
@@ -969,6 +978,7 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
         }
       }
+      c=scalarField(field,original,c,a);
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
@@ -1117,7 +1127,8 @@ function buildBlockTop(addr, thumb, queue) {
       // boundary and must not spend the block budget one word at a time.
       const armSwi=(instr>>>28)!==15&&(instr&0x0f000000)===0x0f000000;
       const asm = disasmARM(instr, a);
-      let c = translateARM(instr, a);
+      const original=translateARM(instr,a),field=scalarProof?.arm(off,instr);
+      let c=original;
       if(noCartridge&&instr===0xef0b0000)c=lowerPaletteTransfer(off,false,n)||c;
       if(instr===0xef0c0000||(instr>=0xef100000&&instr<=0xef180000&&(instr&0xffff)===0))
         c=lowerBiosVisual(off,false,n)||c;
@@ -1187,6 +1198,7 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(!(${known})){ ${c} }`;
         for(const i of banksAtSite)for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
       }
+      c=scalarField(field,original,c,a);
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
@@ -1741,6 +1753,8 @@ if (javaDir) {
         address:address&~1,isa:address&1?"Thumb":"ARM"})),
         unclassifiedBytes:bank.bytes-bank.instructions.reduce((sum,op)=>sum+op.width,0)-4*bank.literals.length}:{}),
     });
+    summary.boundedScalarFields={scope:"compiler candidates selected by original width-specific reads; not runtime reachability",
+      armSites:[...scalarFieldSites].filter(k=>!(k&1)).length,thumbSites:[...scalarFieldSites].filter(k=>k&1).length};
     summary.staticRamCode={
       scope:"bounded static proof only; a matching transfer must execute before dispatch is enabled",
       transfers:armStartupBanks.map(p=>ramTransfer(p,p.site,p.mechanism)).concat(

@@ -46,6 +46,7 @@
         "iwram",
         "memory-ranges",
         "arm-inline-scalar",
+        "bounded-scalar-fields",
         "crt",
         "crt-forwarder",
         "thumb-crt-callbacks",
@@ -197,6 +198,10 @@
     },
     "iwram": {
       "bash": "java/check-iwram.sh"
+    },
+    "bounded-scalar-fields": {
+      "bash": "java/check-bounded-scalar-fields.sh",
+      "quick": true
     },
     "arm-inline-scalar": {
       "bash": "java/check-arm-inline-scalar.sh"
