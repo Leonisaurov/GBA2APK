@@ -13,7 +13,6 @@ function record(op,thumb,mode,load,wb,rn,mask,empty=false){
 }
 for(const [mode,p,u] of [["ia",0,1],["ib",1,1],["da",0,0],["db",1,0]])
     for(const l of [0,1])for(const w of [0,1])for(const mask of [0x91,0x9,0x88,0x8101,0]){
-        if(mask===0&&mode!=="ia")continue; // Other empty ARM directions need a hardware reference.
         const op=0xe8000000|(p<<24)|(u<<23)|(w<<21)|(l<<20)|(3<<16)|mask;
         record(op,false,mode,l,w,3,mask,mask===0);
     }

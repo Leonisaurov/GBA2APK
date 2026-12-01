@@ -341,8 +341,13 @@ function classify(rom,bank,details=false){
                 const ret=(instr&0x0fffffff)===0x01a0f00e;
                 if(!ret)findings.add("control ARM indirecto");
                 next=cond!==14;
-            }else if((instr&0x0e108000)===0x08108000){
-                if(((instr>>>16)&15)!==13)findings.add("control ARM indirecto");
+            }else if(cond!==15&&(instr&0x0e100000)===0x08100000&&((instr&0x8000)||!(instr&65535))){
+                // Empty LDM also fetches a PC from memory. Unlike the
+                // ordinary LDM SP!,{...,PC} form, don't assume a return.
+                if(!(instr&65535)||((instr>>>16)&15)!==13){
+                    findings.add("control ARM indirecto");
+                    if(!(instr&65535))unresolved.add(bank.dest+p-start);
+                }
                 next=cond!==14;
             }
         }

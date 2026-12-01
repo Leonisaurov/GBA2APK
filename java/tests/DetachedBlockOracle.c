@@ -1,5 +1,7 @@
 /* ARM7TDMI ARM DDI 0210C, §4 block data transfer, and Thumb formats
- * 14/15. GBATEK supplements the GBA-specific empty-list behavior.
+ * 14/15. For ARM7TDMI empty lists, GBATEK and the NanoBoyAdvance
+ * ARM_BlockDataTransfer handler describe one PC transfer with a 64-byte
+ * base adjustment (when writeback is enabled), in each direction.
  * Inputs describe test cases rather than decoding the recompiled opcode. */
 #include <stdint.h>
 #include <stdio.h>

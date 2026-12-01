@@ -85,6 +85,11 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
     const armPlan={...plan,thumbEntry:false},closedArm=api.classify(arm,armPlan,true);
     assert.deepEqual(closedArm.nonReturningCalls,[{site:dest,target:dest+16,isa:"ARM"}]);
     assert.deepEqual(closedArm.instructions.map(x=>x.offset),[0,16]);
+    const emptyArm=Buffer.from(arm);emptyArm.writeUInt32LE(0xe8bd0000,src);
+    const dynamicArm=api.classify(emptyArm,armPlan,true);
+    assert(dynamicArm.findings.includes("control ARM indirecto"));
+    assert.deepEqual(dynamicArm.instructions.map(x=>x.offset),[0]);
+    assert.deepEqual(dynamicArm.unresolved,[dest]);
     arm.writeUInt32LE(0x0b000002,src); // BLEQ: still falls through if not taken
     assert(api.classify(arm,armPlan,true).instructions.some(x=>x.offset===4));
     arm.writeUInt32LE(0xeaffffff,src+16); // branch to +20; if it escapes, not proved

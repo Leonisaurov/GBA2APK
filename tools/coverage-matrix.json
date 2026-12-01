@@ -36,6 +36,7 @@
         "multiply-oracle",
         "bus-oracle",
         "block-oracle",
+        "arm-block-runtime-parity",
         "banked-register-transfers",
         "psr-modes"
       ],
@@ -310,6 +311,10 @@
     },
     "bus-oracle": {
       "bash": "java/check-detached-bus.sh",
+      "quick": true
+    },
+    "arm-block-runtime-parity": {
+      "bash": "java/check-arm-block-runtime-parity.sh",
       "quick": true
     },
     "block-oracle": {

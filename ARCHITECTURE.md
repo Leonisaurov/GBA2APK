@@ -8,6 +8,9 @@ casos independientes, criterios de aceptación y un límite explícito.
 
 ## Inventario
 
+El [inventario reproducible de instrucciones](java/ISA-COVERAGE.md) separa
+semántica diferencial, admisión, rutas de RAM y fidelidad temporal.
+
 | Área | Base que existe | Qué falta y cómo demostrarlo |
 | --- | --- | --- |
 | Decodificación ARM/Thumb | Inventario Thumb y comparaciones de instrucciones con registros, flags y memoria. | Barrer familias ARM con combinaciones de condiciones, registros, alineación y excepciones. Separar codificación rechazada, efecto incorrecto y tiempo desconocido. |

@@ -595,6 +595,15 @@ function sext(v, bits) { const m = 1 << (bits - 1); return ((v & (m - 1)) - (v &
 // Para cada instrucción se devuelve: {succ: [targets estáticos], term:
 // "uncond" | "cond" | "dyn" | null}. "uncond"/"dyn" terminan el bloque.
 
+// Java models the complete ARM7TDMI register-bank and transfer behavior in
+// Game.jblock. Use that same lowering for ROM, relifted and typed RAM code.
+function javaArmBlock(instr) {
+  if((instr&0x0e000000)!==0x08000000)return null;
+  const cc=instr>>>28,mask=instr&65535,load=(instr>>>20)&1,
+        control=(instr>>>20)&31,rn=(instr>>>16)&15;
+  return `if (gba_cond(0x${cc.toString(16)}, CPSR)) { gba_jblock(${control}, ${rn}, ${mask}); ${load&&((mask&0x8000)||!mask)?"return;":""} }`;
+}
+
 function armFlow(instr, addr) {
   const cond = (instr >> 28) & 0xf;
   const AL = cond === 0xe;
@@ -1276,11 +1285,7 @@ function buildBlockTop(addr, thumb, queue) {
         }
       }
       if(noCartridge&&n>0&&prevAddr===a-4)c=lowerArmInlineScalar(off,instr,n)||lowerArmMirroredScalar(off,instr,n)||c;
-      if (javaDir && (instr & 0x0e000000) === 0x08000000) {
-        const cc=instr>>>28, mask=instr&65535, load=(instr>>>20)&1;
-        const control=(instr>>>20)&31, rn=(instr>>>16)&15;
-        c=`if (gba_cond(0x${cc.toString(16)}, CPSR)) { gba_jblock(${control}, ${rn}, ${mask}); ${load&&((mask&0x8000)||!mask)?"return;":""} }`;
-      }
+      if(javaDir)c=javaArmBlock(instr)??c;
       // LDR Rn,[PC,#imm] seguido de LDMIA Rn!,{PC} en el mismo bloque:
       // dos lecturas estáticas de una tabla; incorpora solo el destino.
       if(noCartridge && ((instr&0xfff0ffff)>>>0)===0xe8b08000 && prevAddr===a-4){
@@ -1685,7 +1690,7 @@ if (blocks.length < maxBlocks) {
         result.push(line,`  ${code.replace(/goto gba_dispatch;/g,"return;")}`);
       }else{
         if(source+4>r.rom+r.len)return null;
-        const code=translateARM(romU32(off),addr);
+        const word=romU32(off),code=javaArmBlock(word)??translateARM(word,addr);
         if(code===null)return null;
         result.push(line,`  R[15] = 0x${((addr+8)>>>0).toString(16)}u;`,
           `  ${code.replace(/goto gba_dispatch;/g,"return;")}`);
@@ -1780,7 +1785,7 @@ if (javaDir) {
     visited.add(key);
     const word=ins.thumb?romU16(off):romU32(off),next=ins.thumb&&ins.width===4?romU16(off+2):null;
     const flow=ins.thumb?thumbFlow(word,next):armFlow(word,address);
-    let emitted=ins.thumb?translateThumb(word,address,next):translateARM(word,address);
+    let emitted=ins.thumb?translateThumb(word,address,next):(javaArmBlock(word)??translateARM(word,address));
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
     const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
     if(packedSample)emitted=packedSample;
