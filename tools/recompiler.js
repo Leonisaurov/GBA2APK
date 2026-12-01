@@ -1036,7 +1036,7 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
         }
       }
-      const pointerCopy=pointerCopies?.sites.get(a)??inlineAscii?.sites.get(a)??inlineAscii?.uniformSites.get(a)??tileLayouts?.sites.get(a)??uploadLayouts?.sites.get(a)??fifoOffsets?.sites.get(a)??erasedSlotScan?.sites.get(a)??ordinaryCartMode?.sites.get(a)??gbfsArchiveLookup?.sites.get(a)??gbfsMemberLookup?.sites.get(a)??gbfsEffect?.sites.get(a)??partialPalettes?.sites.get(a);
+      const pointerCopy=pointerCopies?.sites.get(a)??inlineAscii?.sites.get(a)??inlineAscii?.uniformSites.get(a)??tileLayouts?.sites.get(a)??uploadLayouts?.sites.get(a)??fifoOffsets?.sites.get(a)??erasedSlotScan?.sites.get(a)??ordinaryCartMode?.sites.get(a)??gbfsArchiveLookup?.sites.get(a)??gbfsMemberLookup?.sites.get(a)??gbfsEffect?.sites.get(a)??partialPalettes?.sites.get(a)??vramUploads?.tableSites.get(a);
       if(pointerCopy&&c===original&&c!==null)
         c=`if (${pointerCopy.guard}) { ${pointerCopy.assignment} } else { ${c} }`;
       const sliceFields=taggedSlices?.sites.get(a)??sliceTiles?.sites.get(a)??atlasIndices?.sites.get(a);
@@ -1895,6 +1895,7 @@ if (javaDir) {
         packedTilePairCopies:packedTilePairs?.plans.length??0,
         partialBgr555Palettes:partialPalettes?.plans.length??0,
         vramTileUploads:vramUploads?.plans.length??0,
+        vramTilePointerTables:vramUploads?.tablePlans.length??0,
         typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0,
         typedThumbEnumTables:thumbEnums?.tables.size??0,typedMembershipTables:thumbEnums?.memberships.size??0,typedRamMixerTables:ramMixerTables?.tables.size??0},
       persistence:{managedSramDescriptors:sramMedia?.media.size??0,managedSramReadSites:sramMedia?.sites.size??0},

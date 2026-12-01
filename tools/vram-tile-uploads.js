@@ -2,7 +2,7 @@
 const ROM=0x08000000,hex=x=>"0x"+(x>>>0).toString(16);
 const COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
 function vramTileUploads(rom,banks){
-    const sites=new Map(),plans=[],result={sites,plans},size=rom.length,
+    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],result={sites,plans,tableSites,tablePlans},size=rom.length,
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
     const entries=new Set(),scopes=new Map();
     for(const bank of banks||[]){
@@ -52,6 +52,31 @@ function vramTileUploads(rom,banks){
             q=next+4;
         }
         if(group.filter(x=>x.varied).length<3||group.some(x=>x.source-ROM<q&&x.source-ROM+x.n>p-12))continue;
+        const direct=group.slice();
+        if(fit(q,22)&&[0x0020,0x2220,0xcd02,0x3420].every((x,i)=>h(q+6+2*i)===x)&&
+            call(q+14)===v&&h(q+18)===0x42b4&&h(q+20)===0xd1f7){
+            const dst=literal(q,4),table=literal(q+2,5),end=literal(q+4,6),t=(table??0)-ROM;
+            const tiles=dst!==null&&end!==null?(end-dst)/32:0,tableBytes=4*tiles,tileBytes=32*tiles;
+            if(Number.isInteger(tiles)&&tiles>=2&&tiles<=16&&dst>=0x06010000&&end<=0x06018000&&!(dst&31)&&
+                fit(t,tableBytes)&&!(t&3)&&(t+tableBytes<=p-12||t>=q+22)){
+                const ptrs=Array.from({length:tiles},(_,i)=>w(t+4*i)),first=ptrs[0]-ROM;
+                if(fit(first,tileBytes)&&!(first&3)&&(first+tileBytes<=t||first>=t+tableBytes)&&
+                    (first+tileBytes<=p-12||first>=q+22)&&ptrs.every((a,i)=>a===ptrs[0]+32*i)){
+                    const colors=new Set();
+                    for(let i=0;i<tileBytes;i++){const x=b(first+i);colors.add(x&15);colors.add(x>>>4);}
+                    if(colors.size>=3&&(scopes.get(entry)?.length??0)+group.length+tiles<=32){
+                        const cursor=`(R[5]-${hex(table)})`;
+                        tableSites.set(ROM+q+10,{
+                            guard:`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&R[6]==${hex(end)}&&${cursor}>=0&&${cursor}<${tableBytes}&&(${cursor}&3)==0&&R[4]==${hex(dst)}+8*${cursor}&&R[0]==R[4]&&R[2]==32`,
+                            assignment:`R[1]=${hex(ptrs[0])}+8*${cursor};R[5]+=4;`,
+                        });
+                        for(let i=0;i<tiles;i++)group.push({link:(ROM+q+18)|1,source:ptrs[i],dst:dst+32*i,n:32,
+                            bytes:Array.from({length:32},(_,j)=>b(first+32*i+j))});
+                        tablePlans.push({entry,site:ROM+q+10,table,source:ptrs[0],destination:dst,tiles});
+                    }
+                }
+            }
+        }
         const cases=scopes.get(entry)||[];
         if(cases.length+group.length>32)continue;
         for(const c of group){
@@ -62,7 +87,7 @@ function vramTileUploads(rom,banks){
                 assignment:`int _u=${off};`+Array.from({length:8},(_,i)=>`R[${i+3}]=${word(i*4)};`).join("")+"R[1]+=32;"});
         }
         scopes.set(entry,cases);
-        plans.push({entry,first:ROM+group[0].start,copies:group.map(({link,source,dst,n})=>({link,source,dst,n}))});
+        plans.push({entry,first:ROM+group[0].start,copies:direct.map(({link,source,dst,n})=>({link,source,dst,n}))});
         if(plans.length===8)break;
     }
     for(const [entry,cs] of scopes)sites.set(entry+72,{
