@@ -286,6 +286,29 @@ function prepare(rom){
                 }
             }
         }
+        // Closed map-pair scans compare both selectors against the
+        // active saved location. Check every tuple against the same
+        // previously verified hierarchy, including repeated entries.
+        const routePairs=new Map(),routeReaders=[];
+        for(const q of find(rom,0xffff,0x8810,HEADER+18,rom.length-84)){
+            const a=q-18,loop=a+0x58;
+            if(!ok(a,104)||!eq(a,[0xb570,0x2400])||(h(a+4)&0xff00)!==0x4e00||!ramSlots.has(lit(a+4))||
+                (h(a+6)&0xff00)!==0x4d00||
+                !eq(a+8,[0x6833,0x2104,0x5659,0x00e0,0x1942,0x8810,0x4281,0xd11f,
+                    0x2005,0x5618,0x8852,0x4290,0xd11a])||
+                !eq(loop,[0x1c60,0x0600,0x0e04])||(h(loop+6)&0xff00)!==0x2c00||
+                !eq(loop+8,[0xd9d2,0xbc70,0xbc01,0x4700]))continue;
+            const start=lit(a+6),at=start-ROM,n=(h(loop+6)&255)+1;
+            if(n<2||n>128||!ptr(start,4*n)||at<a+104&&at+4*n>a||routePairs.size>=16&&!routePairs.has(start))continue;
+            const rows=[];
+            for(let i=0;i<n;i++){
+                const g=h(at+4*i),m=h(at+4*i+2);
+                if(g>=groups.length||m>=(groups[g+1]??records.length)-groups[g])break;
+                rows.push(g|(m<<16));
+            }
+            if(rows.length!==n||new Set(rows).size<2)continue;
+            routePairs.set(start,rows);routeReaders.push({a,start});
+        }
         // Coordinates selected by one-based ID must be inside the
         // actual map dimensions, not just in a valid ROM address range.
         const positions=new Map();
@@ -410,7 +433,7 @@ function prepare(rom){
         const ranges=[...grids.values()].sort((a,b)=>a.start-b.start);
         if(ranges.some((r,i)=>i&&r.start<ranges[i-1].start+2*ranges[i-1].w*ranges[i-1].h))
             grids.clear();
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,predicates,predicateRoots,positions,grids,canvasReaders,sets,attributeReaders,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers,predicates,predicateRoots,routePairs,positions,grids,canvasReaders,sets,attributeReaders,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -430,6 +453,10 @@ function prepare(rom){
         if(predicates.size)for(const a of predicateReaders)
             for(const [off,out,delta] of [[16,1,0],[18,0,1],[34,5,0],[36,0,1],[70,0,0],[72,1,1],[78,1,2],[84,1,3]])
                 sites.set(ROM+a+off,`R[${out}]=NativeWorldLayout.predicate${n}(g,R[6]+${delta});`);
+        for(const {a,start} of routeReaders){
+            sites.set(ROM+a+18,`R[0]=NativeWorldLayout.routePair${n}(g,R[2],${hexLiteral(start)},false);`);
+            sites.set(ROM+a+28,`R[2]=NativeWorldLayout.routePair${n}(g,R[2],${hexLiteral(start)},true);`);
+        }
         for(const [start,{reader:a}] of positions)for(const [off,dst,field] of [[26,1,0],[30,2,1],[38,4,2],[44,4,4]])
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.position${n}(g,R[5],${field},${hexLiteral(start)});`);
         if(grids.size)for(const [a,frame] of canvasReaders){
@@ -518,6 +545,13 @@ function emit(dir,plans){
             out.push(`static int predicate${i}(Game g,int p){int j=java.util.Arrays.binarySearch(C${i}A,p);if(j<0)j=-j-2;`,
                 `if(j>=0){int d=p-C${i}A[j],v=C${i}V[j];if(d<2||v!=0&&d<4)return (v>>>(d*8))&255;`,
                 `if(v!=0&&d<8)return (C${i}P[j]>>>((d-4)*8))&255;}return g.rb(p);}`);
+        }
+        if(p.routePairs?.size){
+            for(const [base,rows] of p.routePairs)
+                out.push(`private static final int[] Q${i}_${base}={${rows.map(hex).join(",")}};`);
+            out.push(`static int routePair${i}(Game g,int p,int b,boolean map){int d=p-b;if(d>=0&&(d&3)==0)switch(b){`);
+            for(const [base,rows] of p.routePairs)out.push(`case ${hex(base)}:if(d<${rows.length*4})return (Q${i}_${base}[d>>>2]>>>(map?16:0))&65535;break;`);
+            out.push("}return g.ldrh(p+(map?2:0));}");
         }
         if(p.positions.size){
             for(const [base,{rows}] of p.positions){
