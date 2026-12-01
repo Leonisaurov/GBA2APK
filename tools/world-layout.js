@@ -14,12 +14,42 @@ function prepare(rom){
     // control flow or an overwritten alias ends the proof.
     function headerConsumers(headers,getter,i,hasEvents){
         const found=new Map(),preserves=require("./sprite-layout").preservesArgument;
-        const seeds=[];
+        const seeds=[],returns=new Set([getter]),links=[];
+        for(const p of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
+            const q=jump(p);if(ok(q,2))links.push([p,q]);
+        }
+        // A straight-line adapter may prepare the two map indices and
+        // then return the proved getter's r0 unchanged. Verify the whole
+        // local entry/exit so a conditional call is not treated as a
+        // function-wide return type.
+        for(let round=0;round<2;round++){
+            const more=new Set();
+            for(const [p,q] of links){
+                if(!returns.has(q)||!ok(p+4,4))continue;
+                for(let a=p-2;a>=Math.max(HEADER,p-36);a-=2){
+                    const op=h(a),shape=op&0xf800;
+                    if((op&0xff00)===0xb500&&!(op&15)){
+                        const saved=op&255,k=p+4+(saved?2:0);
+                        if((!saved||eq(p+4,[0xbc00|saved]))&&
+                            [[0xbc02,0x4708],[0xbc04,0x4710],[0xbc08,0x4718]].some(x=>eq(k,x)))
+                            more.add(a);
+                        break;
+                    }
+                    if(shape===0x4800){
+                        const pool=((a+4)&~3)+4*(op&255);
+                        if(!ok(pool,4)||pool<p+8&&pool>=a)break;
+                    }else if(![0x0000,0x0800,0x1000,0x1800,0x2000,0x6800,0x7800,0x8800].includes(shape)&&
+                        (op&0xfe00)!==0x5600&&(op&0xfe00)!==0x5e00)break;
+                }
+            }
+            if(more.size>48)break;
+            for(const f of more)returns.add(f);
+        }
         for(const p of find(rom,0xf800,0x4800,HEADER,rom.length-4)){
             if(headers.has(lit(p)))seeds.push({at:p+2,r:h(p)>>>8&7,kind:1});
         }
-        for(const p of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
-            if(jump(p)===getter)seeds.push({at:p+4,r:0,kind:3});
+        for(const [p,q] of links){
+            if(returns.has(q))seeds.push({at:p+4,r:0,kind:3});
         }
         for(const {at,r,kind} of seeds){
             const entry=Array(16).fill(0),flow=new Map(),work=[];
@@ -34,7 +64,7 @@ function prepare(rom){
                 const a=work[i],alias=flow.get(a),op=h(a),form=op&0xf800,d=op&7,r=op>>>3&7,field=op>>>6&31;
                 if(form===0xf000&&ok(jump(a),2)){
                     const after=alias.map((v,k)=>k<4||k===12?0:v);
-                    if(jump(a)===getter)after[0]=3;
+                    if(returns.has(jump(a)))after[0]=3;
                     put(a+4,after);continue;
                 }
                 if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){

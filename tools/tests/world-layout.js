@@ -181,6 +181,13 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     const afterGet=canvasCaller+60;
     invokeAt(afterGet,selector);
     seq(afterGet+4,[0x1c02,0x7dd1,0x8a50,0x68d2,0x4770]);
+    const wrapper=(0x5c70+displaced)&~3,wrapped=wrapper+0x54;
+    h(wrapper,arity.length===2?0xb500:0xb540);
+    lit(wrapper+2,1,wrapper+36,arity.length===2?0x02003014:0x03002b00);
+    seq(wrapper+4,[0x2000,0x5608,0x0400,0x0c00,0x7849,0x0609,0x1609,0x0409,0x0c09]);
+    wcall(wrapper+22,selector);
+    seq(wrapper+26,arity.length===2?[0xbc02,0x4708]:[0xbc40,0xbc08,0x4718]);
+    wcall(wrapped,wrapper);seq(wrapped+4,[0x1c04,0x7d20,0x7de1,0x4770]);
     const meta=0x1c00+(arity.length-2)*0x58,mp=(meta+88)&~3,metaCaller=0x1d00,
         primary=0x1d80,second=0x1da0,primaryTiles=0x1e00,secondTiles=0x1e80,
         limit=arity.length+1,limitAll=limit+3,primaryAttr=primaryTiles+16*limit,secondaryAttr=secondTiles+32;
@@ -434,6 +441,14 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     assert.match(a.sites.get(R+afterGet+6),/fieldByte.*R\[2\]\+23/);
     assert.match(a.sites.get(R+afterGet+8),/fieldHalf.*R\[2\]\+18/);
     assert.match(a.sites.get(R+afterGet+10),/field0.*R\[2\]\+12/);
+    assert.match(a.sites.get(R+wrapped+6),/fieldByte.*R\[4\]\+20/);
+    assert.match(a.sites.get(R+wrapped+8),/fieldByte.*R\[4\]\+23/);
+    for(const edit of [x=>x.writeUInt16LE(0xd005,wrapper+16),
+        x=>x.writeUInt16LE(0x4700,wrapper+30+(arity.length===2?-2:0)),
+        x=>x.writeUInt16LE(0xbc01,wrapper+(arity.length===2?26:28))]){
+        const bad=Buffer.from(b);edit(bad);
+        assert.equal(prepare(bad).sites.has(R+wrapped+6),false);
+    }
     const truncated=Buffer.from(b);truncated.writeUInt16LE(0x2200,afterGet+4);
     assert.equal(prepare(truncated).sites.has(R+afterGet+6),false);
     for(const m of [x=>x.writeUInt32LE(R+headers+32,rows+4),
