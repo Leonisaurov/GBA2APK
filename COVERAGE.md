@@ -64,6 +64,13 @@ las 12 combinaciones válidas de forma y tamaño en 4 bpp cuando el
 consumidor y su tabla concuerdan. Se verifican tres formas de llamada,
 los límites del índice y la lectura normal si la base real está en RAM.
 
+Una sonda trasladada a RAM puede detectar un cartucho de solo lectura
+comprobado. Se reconstruye el salto de arranque solo en las lecturas
+de la comparación, no se ofrece lectura general de cabecera o ROM.
+Se comprueba que se conserve la máscara de interrupciones y se
+invaliden las instrucciones si se modifica la RAM. Las respuestas de
+cartuchos Flash reprogramables siguen sin modelar.
+
 Las lecturas de escalares ARM también conservan una dirección probada
 cuando se guarda y recupera de la pila. Se prueban desplazamientos
 positivos y negativos, y se invalida la prueba si el marco cambia o

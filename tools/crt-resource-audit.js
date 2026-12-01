@@ -976,4 +976,83 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeCrtData.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,emitJava};
+// The immutable cartridge image keeps its boot word in all ordinary read
+// modes. A detector can compare it before and after command writes without
+// exposing a general cartridge read. Match the complete detector (including
+// alternate hardware exits) only inside already-proved relocated Thumb code.
+function normalGamePakProbe(rom,banks){
+    const sites=new Map(),plans=[];
+    if(rom.length<0xc4)return {sites,plans};
+    const boot=rom.readUInt32LE(0);
+    if((boot>>>24)!==0xea)return {sites,plans}; // unconditional ARM B
+    const entry=8+((boot<<8)>>6);
+    if(entry<0xc0||entry+4>rom.length||(entry&3))return {sites,plans};
+    const reads=[[0x12,4],[0x1e,6],[0x72,6],[0x94,0]];
+    const constants=[[0,7,0x04000200],[0x28,4,0x08000058],[0x32,5,0x080000b2],
+                     [0x5c,0,0x08000aaa],[0x62,1,0x08000554]];
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const cc=(at,to,c)=>0xd000|c<<8|((to-at-4)>>1&255),
+          b=(at,to)=>0xe000|((to-at-4)>>1&2047);
+    const branch=new Map([
+        [0x26,cc(0x26,0x52,0)],[0x42,cc(0x42,-12,0)],[0x46,b(0x46,-12)],
+        [0x50,b(0x50,-12)],[0x7a,cc(0x7a,0xa4,1)],[0x9e,cc(0x9e,0x4e,0)],
+        [0xa2,b(0xa2,-12)],[0xa8,b(0xa8,-12)]
+    ]);
+    const groups=[
+        // Save IE and mask only VBlank. Compare the array word with the
+        // value after the short reset/ID protocol.
+        [0x02,[0x883a,0x2001,0x0013,0x4383,0x803b,0x2380,0x21ff,0x051b]],
+        [0x12,[0x681c,0x8019,0x46c0,0x2590,0x801d,0x46c0,0x681e,0x8019,0x46c0,0x42b4]],
+        // Alternate first response: read header marker, restore IE and
+        // report result. It remains unmodified and is not a detached ROM capability.
+        [0x2a,[0x3d4e,0x8025,0x46c0,0x2696]],
+        [0x34,[0x782d,0x8026,0x46c0,0x8019,0x46c0,0x803a,0x42b5]],
+        [0x44,[0x3003]],[0x4e,[0x2000]],
+        // Two longer unlock sequences must only branch on the same word
+        // equality. Neither may export raw chip IDs as a typed resource.
+        [0x52,[0x21f0,0x4689,0x8019,0x46c0,0x26a9]],
+        [0x5e,[0x8006,0x46c0]],
+        [0x64,[0x3e53,0x4688,0x800e,0x46c0,0x8005,0x46c0,0x4649,0x681e,0x8019,0x46c0,0x42b4]],
+        [0x7c,[0x8019,0x46c0,0x26aa,0x8006,0x46c0,0x4641,0x3e55,0x800e,0x46c0,0x8005,0x46c0,0x4649,
+               0x6818,0x8019,0x46c0,0x803a,0x4284]],
+        [0xa0,[0x2003]],[0xa4,[0x2002,0x803a]],
+        // Shared return: restore both low/high callee-saved registers and
+        // use the saved link. In the immutable case MOV R0,#0 precedes it.
+        [-12,[0xbcc0,0x46b9,0x46b0,0xbcf8,0xbc02,0x4708]]
+    ];
+    const opcodes=new Map(branch);
+    for(const [p,ops] of groups)ops.forEach((op,i)=>opcodes.set(p+2*i,op));
+    for(const bank of banks){
+        if(!bank.instructions?.length||!bank.literals?.length)continue;
+        const start=bank.source-ROM,end=start+bank.bytes;
+        if(start<0xc0||end>rom.length)continue;
+        const thumb=new Set(bank.instructions.filter(i=>i.thumb&&i.width===2).map(i=>i.offset)),
+            literals=new Set(bank.literals);
+        for(const offset of thumb){
+            const p=start+offset;
+            if(offset<12||p+0xaa>end||(h(p)&0xff00)!==0x4f00||
+                ![...opcodes].every(([j,value])=>thumb.has(offset+j)&&h(p+j)===value))continue;
+            let valid=true;
+            for(const [j,r,value] of constants){
+                const ins=h(p+j),at=(((offset+j+4)&~3)+4*(ins&255));
+                if(!thumb.has(offset+j)||(ins&0xff00)!==(0x4800|r<<8)||at<offset+0xaa||at+4>bank.bytes||
+                    !literals.has(at)||w(start+at)!==value){valid=false;break;}
+            }
+            if(!valid||reads.some(([j])=>sites.has(bank.dest+offset+j)))continue;
+            const lift=reads.map(([j,r])=>{
+                const address=bank.dest+offset+j;
+                sites.set(address,{
+                    guard:`Program.NO_CARTRIDGE&&Program.ENTRY==0x${(ROM+entry).toString(16)}u&&R[3]==0x08000000u`,
+                    // Reconstruct from the compiler's semantic boot entry,
+                    // not from arbitrary copied ROM or opcode bytes.
+                    assignment:`R[${r}]=0xea000000u|(((Program.ENTRY-0x08000008u)>>2)&0x00ffffffu);`
+                });
+                return address;
+            });
+            plans.push({address:bank.dest+offset,boot:ROM+entry,reads:lift,model:"immutable"});
+        }
+    }
+    return {sites,plans};
+}
+
+module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,emitJava};

@@ -159,6 +159,7 @@ const thumbCrtCallbacks=typedCrtArg?require("./thumb-crt-callbacks"):null;
 const thumbCrtCallbackSites=thumbCrtCallbacks?thumbCrtCallbacks.collect(rom):new Map();
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true):[];
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
+const normalGamePak=typedCrtArg?require("./crt-resource-audit").normalGamePakProbe(rom,crtBanks):null;
 const scopedStrings=scalarModule?.scopedStringCopies(rom,crtBanks)??{copies:[],strings:[]};
 const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText,scopedStrings.strings);
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
@@ -1685,6 +1686,8 @@ if (javaDir) {
     const flow=ins.thumb?thumbFlow(word,next):armFlow(word,address);
     let emitted=ins.thumb?translateThumb(word,address,next):translateARM(word,address);
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
+    const immutableRead=ins.thumb&&normalGamePak?.sites.get(address);
+    if(immutableRead)emitted=`if (${immutableRead.guard}) { ${immutableRead.assignment} } else { ${emitted} }`;
     if(!ins.thumb&&indexedSprites?.assets.size&&spriteLayoutModule.indexedCopyLoop(rom,bank,ins.offset))
       emitted=`if(!g.cond(0xa)||!NativeSpriteLayout.readIndexedChunk(g)){ ${emitted} }`;
     if(mp2kMixer&&mp2kMixer.has(address)){
@@ -1838,6 +1841,7 @@ if (javaDir) {
         irqRegistrationCandidates:noCartridge?require("./irq-table-lowering").collectRegistrations(rom).length:0,
         typedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>!r.unresolved&&!r.bank?.partial&&!r.partialData).length,0),
         partiallyTypedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.bank?.partial||r.partialData).length,0),
+        immutableGamePakProbes:normalGamePak?.plans.length??0,
         unclassifiedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.unresolved).length,0),
         earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,
