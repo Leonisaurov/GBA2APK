@@ -59,13 +59,40 @@ function prepare(rom){
         loaders.set(p,{start:p,after,swi,scratch:scratch?scratch.value:0,rows:new Map()});
     }
     if(!loaders.size)return {plans,reads,swis,assets};
+    const paired=new Map(),tagReaders=[];
+    for(const f of find(rom,0xffff,0xb530,HEADER,rom.length-44)){
+        if(!shape(f,[0xb530,0x0600,0x4900,0x0d45,0x186c,0x88e0,0xf000,0xf800,0x0400,0x4900,
+            0x4288,0xd106,0x1c20,0xf000,0xf800,0x4800,0x1828,0xf000,0xf800,0xbc30,0xbc01,0x4700]))continue;
+        const sheets=loaders.get(bl(f+26)),palettes=loaders.get(bl(f+34)),a=lit(f+4),b=lit(f+30),sentinel=lit(f+18);
+        if(!sheets?.allocated||!palettes?.palette||!a||!b||sentinel?.value!==0xffff0000||!good(bl(f+12),2))continue;
+        const count=(b.value-a.value)/8,s=a.value-ROM,p=b.value-ROM;
+        if(!Number.isInteger(count)||count<2||count>32||
+            !good(s,16*count)||(s&3)||overlaps(s,16*count,f,44)||
+            [a,b,sentinel].some(r=>overlaps(s,16*count,r.place,4))||
+            overlaps(s,16*count,sheets.start,54)||overlaps(s,16*count,palettes.start,50))continue;
+        let valid=true;
+        for(let i=0;i<count;i++){
+            const tag=h(s+i*8+6),bytes=h(s+i*8+4),obj=w(s+i*8),pal=w(p+i*8);
+            if(tag!==h(p+i*8+4)||h(p+i*8+6)||tag===65535||
+                bytes<32||bytes>32768||(bytes&31)||obj<ROM||pal<ROM){valid=false;break;}
+            const d=decodeLz77(rom,obj),v=decodeLz77(rom,pal);
+            if(!d||!v||d.size!==bytes||v.size!==32||v.data.some((x,i)=>(i&1)&&(x&128))||
+                overlaps(s,16*count,obj-ROM,d.end-(obj-ROM))||
+                overlaps(s,16*count,pal-ROM,v.end-(pal-ROM))){valid=false;break;}
+        }
+        if(!valid)continue;
+        paired.set(f+26,{ref:a,count});paired.set(f+34,{ref:b,count});
+        tagReaders.push({f,sheets,palettes,first:a.value,palette:b.value,count});
+        if(paired.size>=32)break;
+    }
     let totalBytes=0;
     for(const p of find(rom,0xf800,0xf000,HEADER+6,rom.length-11)){
         if((h(p+2)&0xf800)!==0xf800)continue;
         const loader=loaders.get(bl(p));
         if(!loader)continue;
         let ref=null,count=0,tagArg=null;
-        if(loader.split){
+        if(paired.has(p))({ref,count}=paired.get(p));
+        else if(loader.split){
             if(shape(p-14,[0x4c00,0x2000,0xf000,0xf800,0x1c01,0x1c20])&&
                 (h(p-2)&0xff00)===0x2200&&good(bl(p-10),2)){
                 ref=lit(p-14);count=1;tagArg=h(p-2)&255;
@@ -113,6 +140,9 @@ function prepare(rom){
         for(const [q,r,off] of fields)
             reads.set(ROM+q,`R[${r}]=NativeCompressedSpriteSheets.field${index}(g,R[${p.split?3:4}],${off});`);
         if(p.palette||p.allocated)reads.set(ROM+p.start+8,`R[0]=NativeCompressedSpriteSheets.header${index}(g,R[4],R[0]);`);
+        for(const r of tagReaders)if(r.sheets===p&&Array.from({length:r.count},(_,j)=>
+            p.rows.has(r.first+8*j)&&r.palettes.rows.has(r.palette+8*j)).every(Boolean))
+            reads.set(ROM+r.f+10,`R[0]=NativeCompressedSpriteSheets.field${index}(g,R[4],6);`);
         if(!swis.has(addr))swis.set(addr,[]);
         swis.get(addr).push(index);
         if(plans.length>=16)break;

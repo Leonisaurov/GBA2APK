@@ -126,6 +126,26 @@ for(const [id,start,fn,wrap,desc] of [[0,0x240,0x360,0x540,0x680],[1,0x282,0x3a0
     for(const [a,v] of [[desc+(obj?4:6),1],[pal,0x1010],[obj?fn+50:fn+62,0],[fn+8,0x7800],...(obj?[]:[[pal+6,0x80]])]){
         const x=Buffer.from(b);x.writeUInt16LE(v,a);assert.equal(scan(x).length,0);
     }
+    if(obj){
+        const palFn=fn+0x80,f=0x900,sheets=0xa00,palettes=sheets+24,colors=0xa80;
+        const literal=(p,r,a,v)=>{h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));w(a,v);};
+        ops(palFn,[0xb530,0xb082,0x1c04,0x6820,0x6800,0x0a00,0,0,0x1c05,0x2d00,
+            0xd014,0x6820,0x1c29,0,0,0x9500,0x88a2,0x4906,0x9801,0x4008,0x4310,0x9001,0x4668,0,0,0xe7fe]);
+        w(palFn+60,0xffff0000);bl(palFn+12,alloc);bl(palFn+26,wrap);bl(palFn+46,apply);
+        ops(f,[0xb530,0x0600,0,0x0d45,0x186c,0x88e0,0,0,0x0400,0,0x4288,0xd106,0x1c20,
+            0,0,0,0x1828,0,0,0xbc30,0xbc01,0x4700]);
+        literal(f+4,1,f+52,ROM+sheets);literal(f+18,1,f+56,0xffff0000);literal(f+30,0,f+60,ROM+palettes);
+        bl(f+12,apply);bl(f+26,fn);bl(f+34,palFn);
+        w(colors,0x2010);
+        for(let n=0,i=colors+4;n<32;n++){if(!(n&7))b[i++]=0;b[i++]=(n*3)&127;}
+        for(let n=0;n<3;n++){
+            w(sheets+8*n,ROM+pal);h(sheets+8*n+4,size);h(sheets+8*n+6,100+n);
+            w(palettes+8*n,ROM+colors);h(palettes+8*n+4,100+n);
+        }
+        assert.match(api.prepare(b).reads.get(ROM+f+10),/field/);
+        const wrong=Buffer.from(b);wrong.writeUInt16LE(99,palettes+12);
+        assert.equal(api.prepare(wrong).reads.has(ROM+f+10),false);
+    }
     fs.writeFileSync(`${dir}/palette-compressed-${id}.gba`,b);
     fs.writeFileSync(`${dir}/palette-compressed-${id}.expect`,[id,ROM+wrap,ROM+fn+31,ROM+desc,ROM+pal,tag,size].join(" ")+"\n");
 }
