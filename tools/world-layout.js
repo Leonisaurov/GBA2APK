@@ -294,20 +294,21 @@ function prepare(rom){
             const a=q-18,loop=a+0x58;
             if(!ok(a,104)||!eq(a,[0xb570,0x2400])||(h(a+4)&0xff00)!==0x4e00||!ramSlots.has(lit(a+4))||
                 (h(a+6)&0xff00)!==0x4d00||
-                !eq(a+8,[0x6833,0x2104,0x5659,0x00e0,0x1942,0x8810,0x4281,0xd11f,
-                    0x2005,0x5618,0x8852,0x4290,0xd11a])||
+                !eq(a+8,[0x6833,0x2104,0x5659])||![0x00a0,0x00e0].includes(h(a+14))||
+                !eq(a+16,[0x1942,0x8810,0x4281,0xd11f,0x2005,0x5618,0x8852,0x4290,0xd11a])||
                 !eq(loop,[0x1c60,0x0600,0x0e04])||(h(loop+6)&0xff00)!==0x2c00||
                 !eq(loop+8,[0xd9d2,0xbc70,0xbc01,0x4700]))continue;
-            const start=lit(a+6),at=start-ROM,n=(h(loop+6)&255)+1;
-            if(n<2||n>128||!ptr(start,4*n)||at<a+104&&at+4*n>a||routePairs.size>=16&&!routePairs.has(start))continue;
+            const start=lit(a+6),at=start-ROM,n=(h(loop+6)&255)+1,stride=1<<(h(a+14)>>>6&31);
+            if(n<2||n>128||!ptr(start,stride*n)||at<a+104&&at+stride*n>a||routePairs.size>=16&&!routePairs.has(start)||
+                routePairs.has(start)&&routePairs.get(start).stride!==stride)continue;
             const rows=[];
             for(let i=0;i<n;i++){
-                const g=h(at+4*i),m=h(at+4*i+2);
+                const g=h(at+stride*i),m=h(at+stride*i+2);
                 if(g>=groups.length||m>=(groups[g+1]??records.length)-groups[g])break;
                 rows.push(g|(m<<16));
             }
             if(rows.length!==n||new Set(rows).size<2)continue;
-            routePairs.set(start,rows);routeReaders.push({a,start});
+            routePairs.set(start,{stride,rows});routeReaders.push({a,start});
         }
         // Coordinates selected by one-based ID must be inside the
         // actual map dimensions, not just in a valid ROM address range.
@@ -547,10 +548,11 @@ function emit(dir,plans){
                 `if(v!=0&&d<8)return (C${i}P[j]>>>((d-4)*8))&255;}return g.rb(p);}`);
         }
         if(p.routePairs?.size){
-            for(const [base,rows] of p.routePairs)
+            for(const [base,{rows}] of p.routePairs)
                 out.push(`private static final int[] Q${i}_${base}={${rows.map(hex).join(",")}};`);
-            out.push(`static int routePair${i}(Game g,int p,int b,boolean map){int d=p-b;if(d>=0&&(d&3)==0)switch(b){`);
-            for(const [base,rows] of p.routePairs)out.push(`case ${hex(base)}:if(d<${rows.length*4})return (Q${i}_${base}[d>>>2]>>>(map?16:0))&65535;break;`);
+            out.push(`static int routePair${i}(Game g,int p,int b,boolean map){int d=p-b;if(d>=0)switch(b){`);
+            for(const [base,{stride,rows}] of p.routePairs)
+                out.push(`case ${hex(base)}:if(d<${rows.length*stride}&&(d&${stride-1})==0)return (Q${i}_${base}[d/${stride}]>>>(map?16:0))&65535;break;`);
             out.push("}return g.ldrh(p+(map?2:0));}");
         }
         if(p.positions.size){

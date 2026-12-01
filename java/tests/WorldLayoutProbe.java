@@ -47,11 +47,12 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.predicate0(g,end+2));
         rejects(()->NativeWorldLayout.predicate0(g,x[18]-1));
         for(int i=0;i<x[22];i++){
-            eq(NativeWorldLayout.routePair0(g,x[21]+4*i,x[21],false),i%x[23]);
-            eq(NativeWorldLayout.routePair0(g,x[21]+4*i,x[21],true),i%2);
+            eq(NativeWorldLayout.routePair0(g,x[21]+x[24]*i,x[21],false),i%x[23]);
+            eq(NativeWorldLayout.routePair0(g,x[21]+x[24]*i,x[21],true),i%2);
         }
-        rejects(()->NativeWorldLayout.routePair0(g,x[21]+4*x[22],x[21],false));
+        rejects(()->NativeWorldLayout.routePair0(g,x[21]+x[24]*x[22],x[21],false));
         rejects(()->NativeWorldLayout.routePair0(g,x[21]+2,x[21],true));
+        if(x[24]==8)rejects(()->NativeWorldLayout.routePair0(g,x[21]+4,x[21],false));
 
 
         eq(NativeWorldLayout.resourceKey0(g,keys+1,keys),1);
