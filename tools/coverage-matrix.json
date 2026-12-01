@@ -117,6 +117,7 @@
         "bios-reset",
         "bios-low-power",
         "square-psg",
+        "paired-fifo-offsets",
         "resource-contract"
       ],
       "open": [
@@ -211,6 +212,10 @@
     },
     "iwram": {
       "bash": "java/check-iwram.sh"
+    },
+    "paired-fifo-offsets": {
+      "bash": "java/check-paired-fifo-offsets.sh",
+      "quick": true
     },
     "packed-slice-tiles": {
       "bash": "java/check-packed-slice-tiles.sh",

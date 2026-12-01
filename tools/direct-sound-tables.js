@@ -142,3 +142,59 @@ function emit(dir,plans){
     fs.writeFileSync(path.join(dir,"NativeDirectSoundTables.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
 module.exports={find,prepare,emit};
+
+// Adjacent copies of a three-rate buffer-offset profile. A candidate is
+// tied to the byte selector, one FIFO DMA reconfiguration, and the
+// paired destination/enable writes. No sample memory becomes readable.
+module.exports.pairedFifoOffsets=function pairedFifoOffsets(rom){
+    const findHalf=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout");
+    const a=access(rom),h=a.h,w=p=>rom.readUInt32LE(p),r=(op,s)=>op>>>s&7,sites=new Map();
+    let count=0;
+    for(const p of findHalf(rom,0xffc0,0x0080,HEADER+28,rom.length-21)){
+        const shift=h(p),ix=shift&7,mode=r(shift,3),ld=h(p+2),table=r(ld,8),load=h(p+4),
+            out=load&7,add=h(p+6),source= r(add,3)===out?r(add,6):r(add,3),
+            mkS=h(p+8),wrS=h(p+10),move=h(p+12),fifo=move&7,sub=h(p+14),diff=sub&255,
+            mkD=h(p+16),wrD=h(p+18),enable=h(p+20),ctl=r(wrS,3),control=enable&7;
+        if(ix===mode||(ld&0xf800)!==0x4800||table===ix||table===ctl||
+            load!==(0x5800|ix<<6|table<<3|out)||(add&0xfe07)!==(0x1800|out)||
+            source===out||source===table||![r(add,3),r(add,6)].includes(out)||
+            (mkS&0xf8ff)!==0x2002||wrS!==(0x5000|r(mkS,8)<<6|ctl<<3|out)||
+            r(mkS,8)===out||r(mkS,8)===ctl||move!==(ctl<<3|fifo)||fifo===ctl||
+            (sub&0xff00)!==(0x3800|fifo<<8)||![34,38].includes(diff)||
+            (mkD&0xf8ff)!==0x2006||wrD!==(0x5000|r(mkD,8)<<6|ctl<<3|fifo)||
+            r(mkD,8)===fifo||r(mkD,8)===ctl||ctl===control||ctl===mode||(enable&0xfff8)!==(0x8180|ctl<<3))continue;
+        let byteMode=false,base=null,halfControl=null,liveCtl=true,liveControl=true;
+        for(let q=p-2;q>=p-46&&a.range(q-2,4);q-=2){
+            const op=h(q),prev=h(q-2);
+            if(base===null&&liveCtl&&(op&0xff00)===(0x4800|ctl<<8)&&h(q+2)>>>11===0x10&&r(h(q+2),3)===ctl)
+                base=a.literal(q)?.value??0;
+            if(halfControl===null&&liveControl&&(op&0xff00)===(0x4800|control<<8)&&h(q+2)===(0x8000|ctl<<3|control))
+                halfControl=a.literal(q)?.value??0;
+            if(!byteMode&&(op&0xfe07)===(0x5c00|mode)){
+                const k=r(op,6),disp=prev&255;
+                if((prev&0xff00)===(0x2000|k<<8)&&disp>=16&&disp<=120)
+                    byteMode=true;
+            }else if(!byteMode&&!preservesArgument(op,mode)){
+                // Instructions may set flags, but no unrelated write
+                // to the mode register may precede the shift.
+                break;
+            }
+            if(byteMode&&base!==null&&halfControl!==null)break;
+            if(!preservesArgument(op,ctl))liveCtl=false;
+            if(!preservesArgument(op,control))liveControl=false;
+        }
+        if(!byteMode||base!==0x040000c6||![0xb640,0xf640].includes(halfControl&65535))continue;
+        const l=a.literal(p+2),off=(l?.value??0)-BASE;
+        if((off&3)||!a.range(off-12,28)||overlaps(off-12,28,p-46,68)||
+            overlaps(off-12,28,l.address,4))continue;
+        const values=[w(off),w(off+4),w(off+8)];
+        if(values.some((v,i)=>v<64||v>4096||(v&15)!==0||i>0&&v<=values[i-1]||w(off-12+4*i)!==v)||
+            w(off+12)>=values[0])continue;
+        sites.set(BASE+p+4,{
+            guard:`R[${table}]==0x${l.value.toString(16)}u&&(R[${ix}]==0||R[${ix}]==4||R[${ix}]==8)`,
+            assignment:`R[${out}]=R[${ix}]==0?${values[0]}:R[${ix}]==4?${values[1]}:${values[2]};`
+        });
+        if(++count===16)break;
+    }
+    return {sites,count};
+};

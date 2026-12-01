@@ -309,6 +309,7 @@ const mp2kModule=songCatalog&&songCatalog.plans.length?require("./mp2k-driver-lo
 const mp2k=mp2kModule?mp2kModule.prepare(rom,songCatalog.plans,audioSequences?audioSequences.plans:[]):null;
 const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
 const directSound=directSoundModule?directSoundModule.prepare(rom):null;
+const fifoOffsets=directSoundModule?.pairedFifoOffsets(rom);
 const objectMethods=thumbCallbacks?thumbCallbacks.objectMethods(rom):null;
 const thumbCallbackPlans=[], thumbCallbackSites=new Map();
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
@@ -985,7 +986,7 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
         }
       }
-      const pointerCopy=pointerCopies?.sites.get(a)??tileLayouts?.sites.get(a);
+      const pointerCopy=pointerCopies?.sites.get(a)??tileLayouts?.sites.get(a)??fifoOffsets?.sites.get(a);
       if(pointerCopy&&c===original&&c!==null)
         c=`if (${pointerCopy.guard}) { ${pointerCopy.assignment} } else { ${c} }`;
       const sliceFields=taggedSlices?.sites.get(a)??sliceTiles?.sites.get(a);
@@ -1794,7 +1795,7 @@ if (javaDir) {
         compressedSheetAssets:compressedSprites?.assets.size??0,
         rawSheetGroups:compressedSprites?.raw.rawPlans.length??0},
       audio:{playerGroups:audioPlayers?.plans.length??0,musicStreamsAccepted:mp2k?.accepted??0,
-        musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
+        musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0,pairedFifoOffsetTables:fifoOffsets?.count??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,
         taggedSliceDescriptors:taggedSlices?.count??0,pairedTileLayoutTables:tileLayouts?.count??0,guardedPackedTileSlices:sliceTiles?.count??0,typedCStringResources:new Set(stringResources.map(s=>s.address)).size,stringsProvedByConsumer:directText.length,windowLayoutGroups:windowLayout?.plans.length??0},
