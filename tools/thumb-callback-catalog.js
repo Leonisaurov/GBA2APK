@@ -202,6 +202,17 @@ function inspectIndexedTask(rom,load,pairs,writers){
     return {load:BASE+load,base:BASE+base,targets,address:0,result:0};
 }
 
+function indexedTaskCatalog(rom,pairs,writers){
+    const out=new Map();
+    if(!pairs?.size||!writers?.size)return out;
+    for(const p of find(rom,0xffff,0x6800,HEADER+16,rom.length-24)){
+        const plan=inspectIndexedTask(rom,p,pairs,writers);
+        if(plan)out.set(plan.load,plan);
+        if(out.size>MAX_PLANS)return new Map();
+    }
+    return out;
+}
+
 function emit(dir,plans,objectTables){
     const lines=["package com.gba2apk.game;","final class NativeThumbCallbacks {"];
     for(const [i,p] of plans.entries()){
@@ -577,4 +588,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};

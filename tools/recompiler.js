@@ -228,8 +228,16 @@ const oamModule=noCartridge?require("./oam-template"):null;
 const oamTemplate=oamModule?oamModule.prepare(rom):null;
 const objPivot=noCartridge?require("./obj-pivot-layout").prepare(rom):null;
 const q8Sine=noCartridge?require("./q8-sine-lowering").prepare(rom):null;
+const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
+const lumaSites=paletteBufferModule?paletteBufferModule.prepareGray(rom):null;
+const fadeColors=paletteBufferModule?paletteBufferModule.prepareFadeColors(rom):null;
+const indexedFade=paletteBufferModule?paletteBufferModule.prepareIndexedFadeColors(rom):null;
+const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
+const taskFlowTargets=new Set(),taskWriters=new Map(),
+    taskCallbackTargets=thumbCallbacks?.discoverTaskTargets(rom,taskFlowTargets,taskWriters)??new Set();
+const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
-const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom):null;
+const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom,indexedTaskCatalog,indexedFade.plans):null;
 const indexedSprites=spriteLayoutModule?spriteLayoutModule.prepareIndexedDescriptors(rom):null;
 const spriteAnimationsModule=spriteLayout&&spriteLayout.plans.length?require("./sprite-animations"):null;
 const spriteAnimations=spriteAnimationsModule?spriteAnimationsModule.prepare(rom,spriteLayout.plans):null;
@@ -239,10 +247,6 @@ const spritePaletteModule=noCartridge?require("./sprite-palette-catalog"):null;
 const spritePalette=spritePaletteModule?spritePaletteModule.prepare(rom):null;
 const frameSkinModule=noCartridge?require("./frame-skin-catalog"):null;
 const frameSkin=frameSkinModule?frameSkinModule.prepare(rom):null;
-const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
-const lumaSites=paletteBufferModule?paletteBufferModule.prepareGray(rom):null;
-const fadeColors=paletteBufferModule?paletteBufferModule.prepareFadeColors(rom):null;
-const indexedFade=paletteBufferModule?paletteBufferModule.prepareIndexedFadeColors(rom):null;
 const paletteRows=paletteBufferModule?paletteBufferModule.prepareUnrolledRows(rom):null;
 const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom,[...(spritePalette?spritePalette.sources:[]),...(frameSkin?frameSkin.sources:[])]):null;
 const stackFlashLoopsModule=noCartridge?require("./stack-flash-loops"):null;
@@ -260,9 +264,6 @@ const mp2kModule=songCatalog&&songCatalog.plans.length?require("./mp2k-driver-lo
 const mp2k=mp2kModule?mp2kModule.prepare(rom,songCatalog.plans,audioSequences?audioSequences.plans:[]):null;
 const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
 const directSound=directSoundModule?directSoundModule.prepare(rom):null;
-const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
-const taskFlowTargets=new Set(),taskWriters=new Map(),
-    taskCallbackTargets=thumbCallbacks?.discoverTaskTargets(rom,taskFlowTargets,taskWriters)??new Set();
 const objectMethods=thumbCallbacks?thumbCallbacks.objectMethods(rom):null;
 const thumbCallbackPlans=[], thumbCallbackSites=new Map();
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
@@ -740,10 +741,9 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of new Set(thumbCallbackPlans[i].targets))seedTarget(target);
         }
       }
-      if(thumbCallbacks&&((half&0xffc7)===0x6801||half===0x6800&&
-          compressedSprites?.pairedCounts.size&&taskWriters.size)){
+      if(thumbCallbacks&&((half&0xffc7)===0x6801||half===0x6800&&indexedTaskCatalog?.has(a))){
         if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
-          const plan=half===0x6800?thumbCallbacks.inspectIndexedTask(rom,off,compressedSprites.pairedCounts,taskWriters):
+          const plan=half===0x6800?indexedTaskCatalog.get(a):
             thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
             thumbCallbacks.inspectStateDispatch(rom,off);
           thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);

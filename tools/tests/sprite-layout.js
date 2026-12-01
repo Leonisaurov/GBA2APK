@@ -49,6 +49,31 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         const bad=Buffer.from(b);bad.writeUInt16LE(op,entry+10);
         assert.equal(api.prepare(bad).plans.length,0);
     }
+    const count=3+id,bank=0x2980+id*0x70,taskBase=bank-count*4,
+        effectA=0x2700+id*0x70,effectB=effectA+0x80,gateA=effectA+34,gateB=effectB+40;
+    for(const fx of [effectA,effectB])seq(fx,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0]);
+    seq(gateA-8,[0x9c00,0x0060,0x1900,0x00c0]);lit(gateA,4,(gateA+28)&~3,ROM+bank);
+    h(gateA+2,0x1900);bl(gateA+4,f);
+    seq(gateB-12,[0x469a,0x4641,0x0048,0x4440,0x00c0,0x9004]);lit(gateB,0,(gateB+28)&~3,ROM+bank);
+    seq(gateB+2,[0x9a04,0x1810,0x9900,0x9a01,0x9b03]);bl(gateB+12,f);
+    for(let i=0;i<count;i++){
+        w(taskBase+4*i,ROM+(i%2?effectA:effectB)+1);
+        words.forEach((v,j)=>w(bank+24*i+4*j,j===0?v+i*65537:v));
+    }
+    const fadeBank=bank+count*24,fadeData=Array.from({length:count},(_,i)=>3000+100*i);
+    seq(fadeBank,fadeData);
+    const task=new Map([[ROM+0xa0,{base:ROM+taskBase,
+        targets:Array.from({length:count},(_,i)=>ROM+(i%2?effectA:effectB)+1)}]]);
+    const fadePlans=[{base:ROM+fadeBank,data:fadeData}];
+    const owned=(rom,ts=task,pals=fadePlans)=>[...api.prepare(rom,ts,pals).plans[0].rows.keys()].filter(x=>x>=ROM+bank);
+    assert.deepEqual(owned(b),Array.from({length:count},(_,i)=>ROM+bank+24*i));
+    assert.equal(owned(b,task,[{base:ROM+fadeBank+2,data:fadeData}]).length,0);
+    assert.equal(owned(b,task,[{base:ROM+fadeBank,data:fadeData.slice(1)}]).length,0);
+    assert.equal(owned(b,new Map()).length,0);
+    for(const change of [x=>x.writeUInt16LE(0x0080,gateA-8),x=>x.writeUInt16LE(0x9905,gateB+6),
+        x=>x.writeUInt16LE(0x4770,effectB)]){
+        const faulty=Buffer.from(b);change(faulty);assert.equal(owned(faulty).length,0);
+    }
     const runner=0xd00+0x140*id,put=runner+0x100,next=runner+0x200,thunk=runner+0x80;
     seq(runner,[0xb5f0,0x2600,0x2701,0x0130,0x1980,0x0080]);
     lit(runner+12,1,runner+76,dest);

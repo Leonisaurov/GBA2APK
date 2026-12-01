@@ -20,7 +20,7 @@ function preservesArgument(op,reg=0){
     if((op&0xf000)===0x9000)return !(op&0x800)||rd!==reg;
     return false;
 }
-function prepare(rom){
+function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
     const eng=new Map(),entry=new Map(),plans=[],sites=new Map(),seeds=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const good=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -52,6 +52,33 @@ function prepare(rom){
         if(e&&rows&&!(rows.value&3)&&rows.value>=0x02000000&&rows.value+65*68<0x02040000)entry.set(f,e);
     }
     if(!entry.size)return {plans,sites,seeds};
+    // The sprite bank in a typed effect bundle can be bounded from both
+    // sides: it follows the task factories, and all rows end exactly at a
+    // verified indexed fade table of the same arity. Require two distinct
+    // factory callbacks to pass a 24-byte-derived address to the constructor.
+    const owned=new Map(),fades=new Map(fadePlans.map(p=>[p.base,p.data.length]));
+    for(const task of taskCatalog.values()){
+        const count=task.targets.length,base=task.base+4*count,at=base-ROM,bytes=24*count;
+        if(fades.get(base+bytes)!==count||!good(at,bytes))continue;
+        const uses=new Map();
+        for(const target of new Set(task.targets)){
+            const f=target-ROM-1;
+            if(!shape(f,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0])||ov(f,36,at,bytes))continue;
+            for(let q=f+16;q<f+126&&good(q,20);q+=2){
+                const op=h(q);
+                if(((op&0xff00)!==0x4c00&&(op&0xff00)!==0x4800)||lit(q)?.value!==base)continue;
+                if(ov(at,bytes,lit(q).a,4))continue;
+                let p=-1;
+                if(shape(q-8,[0x9c00,0x0060,0x1900,0x00c0,0x4c00,0x1900,0xf000,0xf800]))p=q+4;
+                if(shape(q-12,[0x469a,0x4641,0x0048,0x4440,0x00c0,0x9004,0x4800,0x9a04,0x1810,
+                    0x9900,0x9a01,0x9b03,0xf000,0xf800]))p=q+12;
+                if(p<0||!entry.has(call(p)))continue;
+                uses.set(target,{p,q});break;
+            }
+        }
+        if(uses.size<2)continue;
+        for(const {p,q} of uses.values())owned.set(p,{base,count,q});
+    }
     let records=0;
     for(const p of find(rom,0xf800,0xf000,HEADER+8,rom.length-3)){
         if((h(p+2)&0xf800)!==0xf800)continue;
@@ -64,7 +91,13 @@ function prepare(rom){
             break;
         }
         const refs=ref?[[ref,definition]]:[],q=definition;
-        if(!ref){
+        const proof=owned.get(p);
+        if(proof){
+            refs.length=0;
+            const literal=lit(proof.q);
+            for(let n=0;n<proof.count;n++)refs.push([{...literal,value:proof.base+24*n},proof.q-12]);
+        }
+        if(!ref&&!proof){
             // A 24-byte template list walks a closed byte-indexed loop.
             // The following iteration update must branch back to the
             // same address calculation, not to a similar nearby loop.
@@ -87,13 +120,13 @@ function prepare(rom){
                 break;
             }
         }
-        if(ref&&good(q-12,12)&&(h(q-12)&0xf8ff)===0x2800&&(h(q-10)&0xff00)===0xd000&&
+        if(!proof&&ref&&good(q-12,12)&&(h(q-12)&0xf8ff)===0x2800&&(h(q-10)&0xff00)===0xd000&&
             q-6+((h(q-10)<<24)>>23)===q&&(h(q-8)&0xff00)===0x4800&&(h(q-6)&0xf800)===0xe000&&
             q-2+((h(q-6)<<21)>>20)===q+2){
             const alternate=lit(q-8);
             if(alternate)refs.push([alternate,q-12]);
         }
-        if(ref&&shape(q+2,[0x4680,0x2110,0x2211,0x2302])&&p===q+10){
+        if(!proof&&ref&&shape(q+2,[0x4680,0x2110,0x2211,0x2302])&&p===q+10){
             let second=-1;
             for(let k=p+4;k<=p+64;k+=2)
                 if(shape(k,[0x4640,0x3018,0x2110,0x2209,0x2303,0xf000,0xf800])&&call(k+10)===call(p)){
