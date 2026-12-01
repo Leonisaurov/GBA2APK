@@ -369,3 +369,71 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
     }
     return {sites:new Map([...fields].map(([p,choices])=>[ROM+p,[...choices.values()]])),count:descriptors.size};
 };
+
+// Two linked tile-layout columns: scale and a mask of scale*32-1.
+// Demand both halfword readers and their joined calculation, then lower
+// only even offsets within the corroborated prefix.
+module.exports.pairedTileLayoutTables=function pairedTileLayoutTables(rom){
+    const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000;
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const s=(op,shift)=>op>>>shift&7,sites=new Map();
+    const literal=p=>((p+4)&~3)+4*(h(p)&255);
+    let count=0;
+    for(const p of find(rom,0xffc0,0x0040,0xc0,rom.length-17)){
+        const sh=h(p),index=sh&7,ldA=h(p+2),halfA=h(p+4),mul=h(p+6),ldB=h(p+8),halfB=h(p+10),
+            and=h(p+12),shB=h(p+14),add=h(p+16),a=s(ldA,8),b=s(ldB,8),prod=halfA&7;
+        if(s(sh,3)!==index||(ldA&0xf800)!==0x4800||(ldB&0xf800)!==0x4800||
+            a===index||b===index||b===prod||prod===index||
+            halfA!==(0x5a00|index<<6|a<<3|prod)||halfB!==(0x5a00|index<<6|b<<3|index)||
+            (mul&0xffc7)!==(0x4340|prod)||s(mul,3)===prod||s(mul,3)===index||s(mul,3)===a||
+            (and&0xffc7)!==(0x4000|index)||[prod,index,b].includes(s(and,3))||
+            shB!==(0x0140|index<<3|index)||(add&0xfe00)!==0x1800||
+            !(s(add,3)===prod&&s(add,6)===index||s(add,3)===index&&s(add,6)===prod))continue;
+        let sourceChecked=false;
+        // A layout selector is loaded from an object field and compared
+        // before selecting a geometry mask. Reject a different producer
+        // that overwrites the selector after the comparison.
+        for(let q=p-2;q>=Math.max(0xc2,p-36);q-=2){
+            const op=h(q),prev=h(q-2);
+            if((op&0xff00)===(0x2800|index<<8)&&(op&255)>0&&(op&255)<=8&&
+                (prev&0xf807)===(0x8800|index)&&((prev>>>6)&31)!==0&&
+                (h(q+2)&0xf000)===0xd000&&((h(q+2)>>>8)&15)<14){
+                sourceChecked=true;break;
+            }
+            if((op&0xf000)===0xd000&&((op>>>8)&15)<14)continue;
+            if((op&0xf800)===0xe000&&q+4+((op<<21)>>20)<=p)continue;
+            if(!preservesArgument(op,index))break;
+        }
+        if(!sourceChecked)continue;
+        const la=literal(p+2),lb=literal(p+8);
+        if(!fit(la,4)||!fit(lb,4)||la===lb)continue;
+        const pa=w(la)-ROM,pb=w(lb)-ROM;
+        if((pa&1)||(pb&1)||pa===pb||!fit(pa,6)||!fit(pb,6))continue;
+        const alpha=[],beta=[],legal=v=>v===1||v===2||v===4||v===8;
+        let bounded=false;
+        for(let i=0;i<=8;i++){
+            if(!fit(pa+2*i,2)||!fit(pb+2*i,2))break;
+            const left=h(pa+2*i),right=h(pb+2*i);
+            if(!legal(left)||right!==32*left-1){
+                bounded=!legal(left)&&![31,63,127,255].includes(right);break;
+            }
+            if(i===8)break;
+            alpha.push(left);beta.push(right);
+        }
+        const n=alpha.length;
+        const overlaps=(addr,len,other,span)=>addr<other+span&&other<addr+len;
+        if(!bounded||![2,4,8].includes(n)||new Set(alpha).size<2||overlaps(pa,2*n,pb,2*n)||
+            [la,lb].some(l=>overlaps(pa,2*n,l,4)||overlaps(pb,2*n,l,4))||
+            [pa,pb].some(addr=>overlaps(addr,2*n,p-36,54)))continue;
+        const patch=(site,base,addr,dest,values)=>{
+            const ix=`R[${index}]`;
+            const str=values.slice(0,-1).map((v,i)=>`${ix}==${2*i}?${v}:`).join("")+values[n-1];
+            sites.set(ROM+site,{guard:`R[${base}]==0x${(ROM+addr).toString(16)}u&&(${ix}&1)==0&&(${ix}>>>1)<${n}`,
+                assignment:`R[${dest}]=${str};`});
+        };
+        patch(p+4,a,pa,prod,alpha);
+        patch(p+10,b,pb,index,beta);
+        if(++count===32)break;
+    }
+    return {sites,count};
+};
