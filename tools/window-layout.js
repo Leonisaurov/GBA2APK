@@ -165,7 +165,9 @@ function prepare(rom){
         if(relay&&(!room(q,18)||!shape(q+2,[0x9000])||(h(q+4)&0xff00)!==0x2000||
             !shape(q+6,[0x9001,0x9402,0x1c08])||
             ![0x2100,0x2200,0x2300].every((v,i)=>(h(q+12+2*i)&0xff00)===v)))continue;
-        const direct=!!relay||shape(p+4,[0x83a8,0x0600,0x0e00,0xf000,0xf800]);
+        const store=h(p+4),member=(store>>>6&31)*2,reg=store>>>3&7;
+        const direct=!!relay||(store&0xf807)===0x8000&&reg>=4&&member>=8&&member<40&&
+            shape(p+6,[0x0600,0x0e00,0xf000,0xf800]);
         let recorded=false;
         if(!direct&&shape(p+4,[0x4900])&&shape(p+16,[0x0600,0x0e00,0xf000,0xf800])&&room(p+6,20)){
             const scale=h(p+6),index=scale>>>3&7,row=scale&7,store=h(p+14),off=(store>>>6&31)*2,

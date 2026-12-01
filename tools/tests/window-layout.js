@@ -77,7 +77,7 @@ for(const [id,entry,start,src,blank] of [[0,0x240,0x350,0x720,0x700],[1,0x280,0x
     assert.equal(api.prepare(unknownIndex).sites.has(ROM+member+12),false);
     const lone=setup+0xb0,template=book+0x10;
     lit(lone,0,lone+20,ROM+template);bl(lone+2,adder);
-    seq(lone+6,[0x83a8,0x0600,0x0e00,0xf000,0xf800]);
+    seq(lone+6,[id?0x8378:0x83a8,0x0600,0x0e00,0xf000,0xf800]);
     w(template,0x0c010401);w(template+4,0x002f0307);
     assert.equal(api.prepare(b).plans[0].rows.has(ROM+template),true);
     const oversized=Buffer.from(b);oversized[template+3]=30;
