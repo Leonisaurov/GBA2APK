@@ -3,7 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-c
 const ROM=0x08000000,HEADER=0xc0,hexLiteral=n=>"0x"+(n>>>0).toString(16);
 
 function prepare(rom){
-    const plans=[],sites=new Map(),copies=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const plans=[],sites=new Map(),copies=new Map(),tileSources=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((op,i)=>h(p+2*i)===op);
     const lit=p=>{const a=((p+4)&~3)+4*(h(p)&255);return ok(a,4)?w(a):null;};
     const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
@@ -451,13 +451,44 @@ function prepare(rom){
                         !ptr(tiles,16*cells,1)||!ptr(attr,4*cells)||animate&&(!(animate&1)||!ptr(animate-1,2,1))){
                         good=false;break;
                     }
-                    if(!members.has(set))members.set(set,{attr,values:Array.from({length:cells},(_,i)=>w(attr-ROM+4*i))});
+                    if(!members.has(set))members.set(set,{attr,graphics,colors,compressed:kindWord&1,kind,values:Array.from({length:cells},(_,i)=>w(attr-ROM+4*i))});
                 }
                 if(!good)break;
             }
             if(!good||!members.size||members.size>96||[...members.values()].reduce((s,t)=>s+t.values.length,0)>32768)continue;
             for(const [set,m] of members)sets.set(set,m);
             attributeReaders.push(a);
+        }
+        // Link layout members to the tileset graphics loaders and their
+        // ordinary decompression queue, retaining the original VRAM work.
+        const tileWrappers=new Map(),tileConsumers=new Map();
+        if(sets.size)for(const q of find(rom,0xffbf,0x6900,HEADER+2,rom.length-18)){
+            const a=q-2,secondary=h(q)===0x6940;
+            if(![0x6900,0x6940].includes(h(q))||!eq(a,[0xb500])||
+                !eq(a+4,secondary?[0x21c0,0x0049,0x22a0,0x0092]:[0x21a0,0x0089,0x2200]))continue;
+            const call=a+(secondary?12:10),f=jump(call);
+            if(!eq(call+4,[0xbc01,0x4700])||
+                !eq(f,[0xb5f0,0xb081,0x1c03,0x0409,0x0c0c,0x1c26,0x0412,0x0c15,0x1c2f,
+                    0x2b00,0xd012,0x7818,0x2800,0xd107,0x6859,0x0562,0x0c12,0x2002,0x1c2b])||
+                !ok(jump(f+38),2)||!eq(f+42,[0xe007,0x6859,0x0172,0x2000,0x9000,0x2002,0x1c3b])||
+                !eq(f+60,[0xb001,0xbcf0,0xbc01,0x4700]))continue;
+            const queue=jump(f+56);
+            let heap=-1;
+            if(eq(queue,[0xb5f0,0x464f,0x4646,0xb4c0,0xb082,0x1c0c,0x1c16,0x9909,0x0600,0x0e00,0x4680,
+                0x041b,0x0c1b,0x4699,0x0609,0x0e0f])&&eq(queue+40,[0x1c20,0xa901]))heap=jump(queue+44);
+            if(eq(queue,[0xb5f0,0x4647,0xb480,0xb082,0x1c14,0x9a08,0x0600,0x0e07,0x041b,0x0c1b,0x4698,
+                0x0612,0x0e16,0x1c08,0xa901]))heap=jump(queue+30);
+            if(!eq(heap,[0xb530,0x1c05,0x7868,0x7008,0x78a8,0x7048,0x78e8,0x7088,0x2000,0x70c8,0x6808])||
+                !eq(jump(heap+36),[0xdf11,0x4770]))continue;
+            tileWrappers.set(a,{f,heap,secondary});
+        }
+        if(tileWrappers.size)for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+            const a=jump(p),t=tileWrappers.get(a);
+            if(!t||(h(p-4)&0xff00)!==0x4800||!headers.has(lit(p-4))||!eq(p-2,[0x6800]))continue;
+            tileConsumers.set(a,t);
+            for(const v of sets.values())if(v.kind===Number(t.secondary)&&v.compressed&&tileSources.length<256&&
+                !tileSources.some(x=>x.heap===t.heap&&x.source===v.graphics))
+                tileSources.push({heap:t.heap,source:v.graphics});
         }
         const ranges=[...grids.values()].sort((a,b)=>a.start-b.start);
         if(ranges.some((r,i)=>i&&r.start<ranges[i-1].start+2*ranges[i-1].w*ranges[i-1].h))
@@ -498,6 +529,11 @@ function prepare(rom){
             options.push(`R[14]==${hexLiteral(frame.link)}&&NativeWorldLayout.gridRow${n}(g,${hexLiteral(frame.canvas)})`);
             copies.set(at,options);
         }
+        for(const [a,{f,secondary}] of tileConsumers){
+            sites.set(ROM+a+2,`R[0]=NativeWorldLayout.tileset${n}(g,R[0],${secondary});`);
+            sites.set(ROM+f+22,`R[0]=NativeWorldLayout.tilesetGraphics${n}(g,R[3],false);`);
+            for(const off of [28,44])sites.set(ROM+f+off,`R[1]=NativeWorldLayout.tilesetGraphics${n}(g,R[3],true);`);
+        }
         for(const a of attributeReaders){
             for(const [off,field,second] of [[22,16,false],[56,20,true]]){
                 sites.set(ROM+a+off,`R[0]=NativeWorldLayout.tileset${n}(g,R[4],${second});`);
@@ -516,7 +552,7 @@ function prepare(rom){
             sites.set(ROM+a+40,`R[0]=NativeWorldLayout.field${n}(g,R[0]);`);
         }
     }
-    return {plans,sites,copies};
+    return {plans,sites,copies,tileSources};
 }
 
 function emit(dir,plans){
@@ -637,7 +673,10 @@ function emit(dir,plans){
                 `private static final int[] SLO${i}={${l.flatMap(([,m])=>[hex(m.primary),hex(m.secondary)]).join(",")}};`,
                 `private static final int[] STA${i}={${sets.map(([a])=>hex(a)).join(",")}};`,
                 `private static final int[] STB${i}={${sets.map(([,s])=>hex(s.attr)).join(",")}};`,
-                `private static final int[] STN${i}={${sets.map(([,s])=>s.values.length).join(",")}};`);
+                `private static final int[] STN${i}={${sets.map(([,s])=>s.values.length).join(",")}};`,
+                `private static final int[] STG${i}={${sets.map(([,s])=>hex(s.graphics)).join(",")}};`,
+                `private static final int[] STC${i}={${sets.map(([,s])=>s.compressed).join(",")}};`,
+                `static int tilesetGraphics${i}(Game g,int p,boolean ptr){int i=java.util.Arrays.binarySearch(STA${i},p);return i>=0?(ptr?STG${i}[i]:STC${i}[i]):ptr?g.rw(p+4):g.rb(p);}`);
             const families=[];
             for(const [j,[,s]] of sets.entries()){
                 const parts=[];

@@ -44,6 +44,13 @@ for(const [id,entry,parent,fn,alloc,wrap,src] of [
     assert.deepEqual(Array.from(api.prepare(b).assets.get(ROM+stackSrc).data),bytes);
     const wrongStack=Buffer.from(b);wrongStack.writeUInt16LE(0xa005,stackCall+2);
     assert.equal(api.prepare(wrongStack).assets.has(ROM+stackSrc),false);
+    const worldAsset=0xac0;
+    b.copy(b,worldAsset,src,src+4+len+Math.ceil(len/8));
+    assert.equal(api.prepare(b).assets.has(ROM+worldAsset),false);
+    assert.deepEqual(Array.from(api.prepare(b,[{heap:fn,source:ROM+worldAsset}]).assets.get(ROM+worldAsset).data),bytes);
+    assert.equal(api.prepare(b,[{heap:fn+2,source:ROM+worldAsset}]).assets.has(ROM+worldAsset),false);
+    const badWorld=Buffer.from(b);badWorld.writeUInt8(0x80,worldAsset+4);
+    assert.equal(api.prepare(badWorld,[{heap:fn,source:ROM+worldAsset}]).assets.has(ROM+worldAsset),false);
     fs.writeFileSync(`${dir}/heap-lz-${id}.gba`,b);
     fs.writeFileSync(`${dir}/heap-lz-${id}.expect`,[cell,visible,ROM+src,...bytes].join(" ")+"\n");
 }

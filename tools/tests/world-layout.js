@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),{prepare,emit}=require("../world-layout"),R=0x08000000;
 const out=process.argv[2];
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
-    const b=Buffer.alloc(0x2c00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x3600),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
     const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
         pool=(selector+24)&~3,rpool=(reader+68)&~3;
@@ -146,6 +146,25 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         [1|foreign*256,R+0x1f00,R+0x1f20,R+tiles,0,R+attrs].forEach((x,i)=>w(t+4*i,x));
         for(let j=0;j<n;j++)w(attrs+4*j,0x21e000+foreign*64+j);
     }
+    const tw=0x2d20+(arity.length-2)*0x46,caller=0x2e20,cload=0x2ee0,cqueue=0x3020,cheap=0x3140,cswi=0x3280;
+    const secondary=arity.length===3;
+    seq(tw,[0xb500,secondary?0x6940:0x6900]);
+    seq(tw+4,secondary?[0x21c0,0x0049,0x22a0,0x0092]:[0x21a0,0x0089,0x2200]);
+    call(tw+(secondary?12:10),cload);seq(tw+(secondary?16:14),[0xbc01,0x4700]);
+    lit(caller,0,caller+16,0x02002300);h(caller+2,0x6800);call(caller+4,tw);
+    seq(cload,[0xb5f0,0xb081,0x1c03,0x0409,0x0c0c,0x1c26,0x0412,0x0c15,0x1c2f,
+        0x2b00,0xd012,0x7818,0x2800,0xd107,0x6859,0x0562,0x0c12,0x2002,0x1c2b]);
+    call(cload+38,cswi);seq(cload+42,[0xe007,0x6859,0x0172,0x2000,0x9000,0x2002,0x1c3b]);
+    call(cload+56,cqueue);seq(cload+60,[0xb001,0xbcf0,0xbc01,0x4700]);
+    if(secondary){
+        seq(cqueue,[0xb5f0,0x4647,0xb480,0xb082,0x1c14,0x9a08,0x0600,0x0e07,0x041b,0x0c1b,0x4698,0x0612,0x0e16,0x1c08,0xa901]);
+        call(cqueue+30,cheap);
+    }else{
+        seq(cqueue,[0xb5f0,0x464f,0x4646,0xb4c0,0xb082,0x1c0c,0x1c16,0x9909,0x0600,0x0e00,0x4680,0x041b,0x0c1b,0x4699,0x0609,0x0e0f]);
+        seq(cqueue+40,[0x1c20,0xa901]);call(cqueue+44,cheap);
+    }
+    seq(cheap,[0xb530,0x1c05,0x7868,0x7008,0x78a8,0x7048,0x78e8,0x7088,0x2000,0x70c8,0x6808]);
+    call(cheap+36,cswi);seq(cswi,[0xdf11,0x4770]);
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -221,7 +240,14 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const bad=Buffer.from(b);m(bad);assert.equal(prepare(bad).plans[0].triggers.size,0);
     }
     assert.equal(a.plans[0].sets.size,2);
-    assert.deepEqual(a.plans[0].sets.get(R+second),{attr:R+secondaryAttr,values:[0x21e040,0x21e041]});
+    assert.deepEqual(a.plans[0].sets.get(R+second),{attr:R+secondaryAttr,graphics:R+0x1f00,colors:R+0x1f20,compressed:1,kind:1,values:[0x21e040,0x21e041]});
+    assert.deepEqual(a.tileSources,[{heap:cheap,source:R+0x1f00}]);
+    assert.match(a.sites.get(R+tw+2),new RegExp("tileset.*"+secondary));
+    assert.match(a.sites.get(R+cload+44),/tilesetGraphics.*true/);
+    for(const edit of [x=>x.writeUInt16LE(0xdf12,cswi),x=>x.writeUInt16LE(0x68d9,cload+44),
+        x=>x.writeUInt32LE(0x02002304,caller+16),x=>x.writeUInt16LE(0x7008,cheap+8)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).tileSources.length,0);
+    }
     assert.match(a.sites.get(R+meta+68),/tileAttribute.*true/);
     for(const m of [x=>x.writeUInt32LE(R+secondaryAttr+4,second+20),x=>x.writeUInt32LE(1,second),
         x=>x.writeUInt32LE(4,mp+8),x=>x.writeUInt32LE(0x02002304,metaCaller+16)]){

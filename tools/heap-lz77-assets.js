@@ -4,7 +4,7 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
 const ROM=0x08000000,HEADER=0xc0,END=0x02040000;
 const overlaps=(p,n,q,m)=>p<q+m&&q<p+n;
 const hex=n=>"0x"+(n>>>0).toString(16);
-function prepare(rom){
+function prepare(rom,tilesetGraphics=[]){
     const readers=new Map(),swis=new Map(),plans=[],assets=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     if(!ok(HEADER,64))return {readers,swis,plans,assets};
@@ -59,6 +59,10 @@ function prepare(rom){
             if((ins&0xf800)===0x2000&&((ins>>>8)&7)!==1)continue;
             break;
         }
+    }
+    for(const {heap,source} of tilesetGraphics){
+        const wrapper=roots.get(heap);
+        if(wrapper)note(wrapper,{slot:heap,value:source},heap,heap);
     }
     let total=0;
     for(const r of roots.values())for(const p of r.sources)if(!assets.has(p.source)){
