@@ -128,13 +128,14 @@ public final class MainActivity extends Activity {
     }
 
     private void showLinkMenu(){
-        String[] labels={"Anfitrión Bluetooth","Invitado Bluetooth","Diagnóstico Bluetooth","Ajustes Bluetooth","Wi-Fi local","Cancelar o desconectar"};
+        String[] labels={"Anfitrión Bluetooth","Invitado Bluetooth","Diagnóstico Bluetooth","Ajustes Bluetooth","Wi-Fi local","USB por red","Cancelar o desconectar"};
         new AlertDialog.Builder(this).setTitle("Enlace entre juegos · experimental")
             .setItems(labels,new DialogInterface.OnClickListener(){public void onClick(DialogInterface dialog,int index){
                 if(index==0||index==1)chooseBluetooth(index==1);
                 else if(index==2)diagnoseBluetooth();
                 else if(index==3)openBluetoothSettings();
                 else if(index==4)showLanMenu();
+                else if(index==5)UsbLinkMenu.show(MainActivity.this);
                 else{stopLink();notice("Enlace cancelado.");}
             }}).setNegativeButton("Cerrar",null).show();
     }

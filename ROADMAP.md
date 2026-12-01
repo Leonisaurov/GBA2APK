@@ -66,9 +66,10 @@ y los requisitos del cable.
 - [x] Ejecutar dos juegos traducidos en modo virtual Bluetooth y USB:
   una trama parcial no dispara IRQ y un corte aborta la ronda sin
   publicar palabras incompletas en los registros del juego.
-- [ ] Añadir selección USB Android y modo de depuración opcional; comprobar
-  permisos del sistema, compatibilidad física y temporización por bit
-  por separado de la prueba de aceptación JVM.
+- [x] Ofrecer diagnóstico y modo anfitrión/invitado USB IP desde el menú,
+  con selección de red, dirección manual y confirmación explícita.
+- [ ] Añadir modo de depuración Android y comprobar permisos del sistema,
+  compatibilidad física y temporización por bit por separado de la JVM.
 
 Mientras el enlace esté activo, mantener la velocidad normal y evitar cargas
 de estado, retroceso o trucos hasta tener una política de sincronización probada.
