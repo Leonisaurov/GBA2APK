@@ -305,7 +305,7 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     seq(actorReads+20,[0x887a,0x8802,0x2a00,0xd001,0x887c,0xe000,0x887d,0x2700,0xbc08,0x4718]);
     bl(actorReads+40,choose);
     h(actorReads+44,0x1c05);branch(actorReads+46,actorReads+190);
-    seq(actorReads+190,[0x892b,0x692a,0x7854,0x8853,0x6851,0x6890,0x4770]);
+    seq(actorReads+190,[0x892b,0x692a,0x7854,0x8853,0x6851,0x6890,0x69eb,0x681a,0x8898,0x88d9,0x4770]);
     const stackField=0x5000+id*0x66,actorStub=0x4e80+id*0x2c,actorWrapper=0x4f10+id*0x36,
         sizeMask=(stackField+48)&~3;
     seq(stackField-24,[0x2000,0x9008,0x4649,0x7848]);
@@ -318,7 +318,10 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     bl(actorStub+14,actorWrapper);seq(actorStub+18,[0xbc30,0xbc01,0x4700]);
     seq(actorWrapper,[0xb510,0x0400,0x0c00,0x0409,0x4c09,0x0b89,0x1909,0x6809]);bl(actorWrapper+16,compose);
     const avatars=api.prepareActors(b);
-    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,20);
+    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,21);
+    assert.equal(avatars.frameSites.get(ROM+actorReads+204),"R[2]=NativeSpriteLayout.actorImage(g,R[3],false);");
+    assert.equal(avatars.frameSites.get(ROM+actorReads+206),"R[0]=NativeSpriteLayout.actorImage(g,R[3],true);");
+    assert.equal(avatars.frameSites.has(ROM+actorReads+208),false);
     assert.equal(avatars.sites.get(ROM+actorReads+194),"R[4]=NativeSpriteLayout.actorOamField(g,R[2],1,1);");
     assert.equal(avatars.sites.get(ROM+actorReads+196),"R[3]=NativeSpriteLayout.actorOamField(g,R[2],2,2);");
     assert.equal(avatars.sites.get(ROM+actorReads+198),"R[1]=NativeSpriteLayout.actorOamField(g,R[2],4,4);");

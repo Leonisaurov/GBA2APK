@@ -827,6 +827,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(actorSprites?.sites.has(a))c=actorSprites.sites.get(a);
       if(subsprites?.sites.has(a))c=subsprites.sites.get(a);
       if(actorSprites?.images?.sites.has(a))c=actorSprites.images.sites.get(a);
+      if(actorSprites?.images?.entries.size&&actorSprites.frameSites.has(a))c=actorSprites.frameSites.get(a);
       if(actorSprites?.images?.art.size&&actorSprites.images.copies.has(a)){
         const proof=actorSprites.images.copies.get(a);
         c=`NativeSpriteLayout.actorUpload(g,${proof.link},${proof.base}); ${c}`;

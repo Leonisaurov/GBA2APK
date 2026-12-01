@@ -377,7 +377,7 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
 // Bounded actor-to-graphics selection. The unsigned range and fallback
 // come from the selector, while the consumer proves the actual struct ABI.
 function prepareActors(rom){
-    const records=new Map(),tables=new Map(),sites=new Map(),getters=new Set(),initializers=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const records=new Map(),tables=new Map(),sites=new Map(),frameSites=new Map(),getters=new Set(),initializers=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
     const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
@@ -423,17 +423,19 @@ function prepareActors(rom){
     if(getters.size)for(const call of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
         if(!getters.has(bl(call)))continue;
         const start=call+4,end=start+256,flow=new Map(),work=[];
+        const bit=(reg,type)=>1n<<BigInt(reg+13*type);
+        const volatile=15n|(15n<<13n)|(15n<<26n);
         const put=(p,m)=>{
             if(p<start||p>=end||!ok(p,2))return;
             const old=flow.get(p),merged=old===undefined?m:m&old;
             if(old!==merged){flow.set(p,merged);work.push(p);}
         };
-        put(start,1);
+        put(start,1n);
         for(let i=0;i<work.length;i++){
             const at=work[i],mask=flow.get(at),op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
             if(form===0xf000&&ok(bl(at),2)){
-                const kept=mask&~(15|(15<<13));
-                put(at+4,getters.has(bl(at))?kept|1:kept);continue;
+                const kept=mask&~volatile;
+                put(at+4,getters.has(bl(at))?kept|1n:kept);continue;
             }
             if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){
                 put(at+2,mask);
@@ -447,22 +449,29 @@ function prepareActors(rom){
             const dst=highMove?rd|(op>>>4&8):rd,from=highMove?op>>>3&15:src;
             const copy=(op&0xffc0)===0x1c00||(op&0xffc0)===0||highMove;
             let next=mask;
-            for(let r=0;r<13;r++)if((mask&(1<<r|1<<(r+13)))&&!preservesArgument(op,r))next&=~(1<<r|1<<(r+13));
-            if(copy&&from<13&&dst<13){
-                if(mask&1<<from)next|=1<<dst;
-                if(mask&1<<(from+13))next|=1<<(dst+13);
+            for(let r=0;r<13;r++){
+                const types=bit(r,0)|bit(r,1)|bit(r,2);
+                if((mask&types)&&!preservesArgument(op,r))next&=~types;
             }
-            if(form===0x6800&&(op>>>6&31)===4&&(mask&1<<src))next|=1<<(rd+13);
+            if(copy&&from<13&&dst<13)for(let type=0;type<3;type++)
+                if(mask&bit(from,type))next|=bit(dst,type);
+            if(form===0x6800&&(mask&bit(src,0))){
+                const field=op>>>6&31;
+                if(field===4)next|=bit(rd,1);
+                if(field===7)next|=bit(rd,2);
+            }
             put(at+2,next);
         }
         for(const [at,mask] of flow){
             const op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
             if([0x6800,0x7800,0x8800].includes(form)){
                 const width=form===0x6800?4:form===0x8800?2:1,field=width*(op>>>6&31);
-                if((mask&1<<src)&&(width<4?field+width<=14:field>=16&&field<=32)&&!sites.has(ROM+at))
+                if((mask&bit(src,0))&&(width<4?field+width<=14:field>=16&&field<=32)&&!sites.has(ROM+at))
                     sites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorField(g,R[${src}],${field},${width});`);
-                if((mask&1<<(src+13))&&field+width<=8&&!sites.has(ROM+at))
+                if((mask&bit(src,1))&&field+width<=8&&!sites.has(ROM+at))
                     sites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorOamField(g,R[${src}],${field},${width});`);
+                if((mask&bit(src,2))&&(field===0&&width===4||field===4&&width===2))
+                    frameSites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorImage(g,R[${src}],${field===4});`);
             }
         }
     }
@@ -485,7 +494,7 @@ function prepareActors(rom){
             !initializers.has(bl(wrapper+16)))continue;
         stackImageTemplate=true;break;
     }
-    return {records,tables,sites,stackImageTemplate};
+    return {records,tables,sites,frameSites,stackImageTemplate};
 }
 // A ROM image descriptor is indexed by an animation command, but also
 // by the allocator's fixed first-frame read. Derive this finite set of
