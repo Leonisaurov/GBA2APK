@@ -32,7 +32,7 @@ function decode(rom,source,limit=ROM+rom.length){
     return null;
 }
 function prepare(rom,fontPlans=[]){
-    const sites=new Map(),targets=new Map(),exports=new Map(),icons=new Map(),colors=new Map(),pages=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),good=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const sites=new Map(),targets=new Map(),exports=new Map(),icons=new Map(),colors=new Map(),pages=new Map(),cursorAtlases=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),good=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
     const bl=p=>!good(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800?-1:p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
     const lit=p=>{
@@ -188,6 +188,39 @@ function prepare(rom,fontPlans=[]){
     for(const f of expanders)for(const offset of [6,0x38,0x50,0xc0,0xc8,0xd0]){
         const op=h(f+offset);
         if((op&0xfff8)===0x7828)sites.set(ROM+f+offset,`R[${op&7}]=NativeMenuText.read(g,R[5]);`);
+    }
+    // Text cursor animation selects one of four X offsets from two
+    // bits of its live state. Decode only those four offsets at the
+    // proven bitmap consumer, not the neighboring cartridge bytes.
+    for(const p of find(rom,0xffff,0x780a,HEADER+12,rom.length-34)){
+        if(h(p-12)!==0x7928||(h(p-10)&0xff00)!==0x4a00||
+            !shape(p-8,[0x6831,0x0449,0x0f89,0x1889,0x780a,0x2180,0x9100,0x2110,0x9101,
+                0x7a29,0x9102,0x7a69,0x9103,0x210a,0x9104,0x210c,0x9105,0x1c19,0x2300]))continue;
+        const painter=bl(p+30),atlas=lit(p-10),at=atlas-ROM;
+        if(!shape(painter,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb089])||
+            !good(at,4)||at<p+34&&at+4>p-12)continue;
+        const x=Array.from({length:4},(_,i)=>rom.readUInt8(at+i));
+        if(x.some(v=>v>112||(v&7))||new Set(x).size<2||x.some((_,i)=>exports.has(atlas+i)))continue;
+        x.forEach((v,i)=>exports.set(atlas+i,{expr:v,kind:"text-cursor-x"}));
+        sites.set(ROM+p,"R[2]=NativeMenuText.read(g,R[1]);");
+        const left=p-24,right=p-14,leaf=bl(painter+158);
+        if(!good(left,12)||(h(left)&0xff00)!==0x4b00||(h(right)&0xff00)!==0x4b00||
+            !shape(left+2,[0xe003])||!shape(leaf+238,[0x7812,0x1c28,0x2101,0x4008,0x0080])||
+            !shape(leaf+404,[0x7812,0x1c28,0x4018,0x0080,0x4102]))continue;
+        for(const pix of [lit(left),lit(right)]){
+            if(pix===null||(pix&3)||cursorAtlases.size>=8)continue;
+            const area=new Map();
+            let complete=true;
+            for(const start of x)for(let y=0;y<12;y++)for(let k=start;k<start+10;k+=2){
+                const offset=((k>>>3)+16*(y>>>3))*32+(y&7)*4+(k>>>1&3),where=pix-ROM+offset;
+                if(!good(where,1)||where>=left&&where<p+34||where>=at&&where<at+4){complete=false;continue;}
+                area.set(offset,rom.readUInt8(where));
+            }
+            if(complete){
+                cursorAtlases.set(pix,area);
+                for(const off of [238,404])sites.set(ROM+leaf+off,"R[2]=NativeMenuText.tilePair(g,R[2]);");
+            }
+        }
     }
     // Keypad icons use the shared 13-row table of tile number/width/height.
     // Link all three independent accessors before accepting the geometry.
@@ -404,9 +437,9 @@ function prepare(rom,fontPlans=[]){
         if(glyphWidths.has(src)&&glyphTiles.has(src-32768))
             sites.set(ROM+p,"R[4]=NativeMenuText.width(g,R[0]);");
     }
-    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,rootCount:roots.size};
+    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,rootCount:roots.size};
 }
-function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages){
+function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
     lines.push("    static int read(Game g,int p){");
@@ -438,7 +471,13 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages){
         for(const [addr,{rows}] of icons)
             lines.push(`    private static final int[] P${addr}={${rows.flat().join(",")}};`,
                 `    private static int icon${addr}(int field){return P${addr}[field];}`);
-        const atlases=new Map([...icons.values()].filter(r=>r.area).map(r=>[r.atlas,r.area]));
+    }
+    {
+        const atlases=new Map([...icons.values()].filter(r=>r.area).map(r=>[r.atlas,new Map(r.area)]));
+        for(const [addr,area] of cursorAtlases??[]){
+            if(!atlases.has(addr))atlases.set(addr,new Map());
+            for(const [offset,value] of area)atlases.get(addr).set(offset,value);
+        }
         if(atlases.size){
             lines.push("    static int tilePair(Game g,int p){int v;");
             for(const [addr] of atlases)lines.push(`        v=atlas${addr}(p-${hex(addr)});if(v>=0)return v;`);

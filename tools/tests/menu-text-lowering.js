@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xc400),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xcd00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -200,7 +200,20 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         const bad=Buffer.from(b);bad.writeUInt16LE(value,pos);
         assert.equal(api.prepare(bad).exports.has(ROM+dialog),false);
     }
+    const arrow=0xc020+0x10*id,timings=arrow+48,arrowAtlas=0xc480+id*0x20,otherAtlas=arrowAtlas+0x400;
+    seq(arrow,[0x7928,0,0x6831,0x0449,0x0f89,0x1889,0x780a,0x2180,0x9100,0x2110,0x9101,
+        0x7a29,0x9102,0x7a69,0x9103,0x210a,0x9104,0x210c,0x9105,0x1c19,0x2300]);
+    lit(arrow+2,2,timings+4);w(timings+4,ROM+timings);w(timings,0x10201000+8*id);bl(arrow+42,wrap);
+    lit(arrow-12,3,timings+8);h(arrow-10,0xe003);w(timings+8,ROM+arrowAtlas);
+    lit(arrow-2,3,timings+12);w(timings+12,ROM+otherAtlas);
+    for(let i=0;i<800;i++){b[arrowAtlas+i]=(i*7+43+id)&255;b[otherAtlas+i]=(i*7+68+id)&255;}
+    const probe=ROM+arrowAtlas+64,proof=api.prepare(b).cursorAtlases;
+    assert.equal(proof.get(ROM+arrowAtlas).get(64),(64*7+43+id)&255);
+    assert.equal(proof.get(ROM+arrowAtlas).has(113),false);
+    assert.equal(api.prepare(b).exports.get(ROM+timings+2)?.expr,32);
+    const badArrow=Buffer.from(b);badArrow.writeUInt8(127,timings+2);
+    assert.equal(api.prepare(badArrow).exports.has(ROM+timings),false);
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }
 console.log("PASS typed button labels, controls, paired geometry and rejecting mutants");
