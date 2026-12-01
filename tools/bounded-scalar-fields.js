@@ -629,15 +629,93 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
         const spec=build(bank,Math.min(indexCount,banks[bank].length));
         if(spec)choices.set(indexes,spec);
     }
+    // Work backward through a small straight-line window. Only the
+    // verified renderer calls are transparent, and then only for saved
+    // registers or explicit caller stack slots.
+    function previousCall(p,consumer){
+        const lo=h(p);
+        if((lo&0xf800)!==0xf800||!fit(p-2,4))return false;
+        const hi=h(p-2);
+        return (hi&0xf800)===0xf000&&p+2+((hi<<21)>>9)+2*(lo&2047)===consumer.entry;
+    }
+    function constantBefore(before,reg,consumer,floor,depth){
+        if(depth>5)return null;
+        for(let p=before-2;p>=floor;p-=2){
+            const op=h(p),fmt=op&0xf800;
+            if(previousCall(p,consumer)){
+                if(!(consumer.savedMask&(1<<reg)))return null;
+                p-=2;continue;
+            }
+            if(r(op,8)===reg){
+                if(fmt===0x4800)return fromPool(p,op);
+                if(fmt===0x2000)return op&255;
+                if(fmt===0x3000){
+                    const v=constantBefore(p,reg,consumer,floor,depth+1);
+                    return v===null?null:(v+(op&255))>>>0;
+                }
+                if(fmt===0x9800){
+                    const slot=op&255;
+                    for(let q=p-2;q>=floor;q-=2){
+                        const store=h(q),kind=store&0xf800;
+                        if(previousCall(q,consumer)){q-=2;continue;}
+                        if(kind===0x9000){
+                            if((store&255)===slot)return constantBefore(q,r(store,8),consumer,floor,depth+1);
+                            continue;
+                        }
+                        if(!preservesArgument(store,13)||kind===0x6000||kind===0x7000||
+                            kind===0x8000||(store&0xf000)===0x5000&&(store>>>9&7)<3)break;
+                    }
+                    return null;
+                }
+            }
+            if((op&0xfe07)===(0x1800|reg)){
+                const left=constantBefore(p,r(op,3),consumer,floor,depth+1);
+                const right=constantBefore(p,r(op,6),consumer,floor,depth+1);
+                return left===null||right===null?null:(left+right)>>>0;
+            }
+            if(!preservesArgument(op,reg))return null;
+        }
+        return null;
+    }
+    function rendererAfterStore(store){
+        for(let q=store+2;q<=store+30&&fit(q,4);q+=2){
+            const hi=h(q),lo=h(q+2);
+            if((hi&0xf800)===0xf000&&(lo&0xf800)===0xf800)
+                return q+4+((hi<<21)>>9)+2*(lo&2047);
+            if((hi&0xe000)===0xe000||(hi&0xf000)===0xd000||(hi&0xf8ff)===0x9001)break;
+        }
+        return null;
+    }
+    const immediate=new Map(),entries=new Map(plans.map(plan=>[plan.consumer.entry,plan.consumer]));
+    for(const p of find(rom,0xf800,0x8800,0xc0,rom.length-3)){
+        const op=h(p),dest=op&7,base=r(op,3);
+        for(let q=p+2;q<=p+8&&fit(q,2);q+=2){
+            const next=h(q);
+            if(next===(0x9001|dest<<8)){
+                const consumer=entries.get(rendererAfterStore(q));
+                if(consumer){
+                    if(!immediate.has(consumer))immediate.set(consumer,[]);
+                    const sites=immediate.get(consumer);
+                    if(sites.length<512){
+                        const ptr=constantBefore(p,base,consumer,Math.max(0xc0,p-256),0);
+                        if(ptr!==null)sites.push({p,base,dest,disp:2*(op>>>6&31),ptr});
+                    }
+                }
+                break;
+            }
+            if(!preservesArgument(next,dest))break;
+        }
+    }
     for(const p of find(rom,0xfe00,0x5a00,0xc4,rom.length-5)){
         const op=h(p),base=r(op,3),index=r(op,6),dest=op&7,ld=h(p-2),sh=h(p-4);
-        if(base===index||(ld&0xff00)!==(0x4800|base<<8)||(sh&0xf807)!==(0x0000|index)||
-            ![1,2,3,4].includes(sh>>>6&31)||h(p+2)!==(0x9001|dest<<8))continue;
+        const fixed=(sh&0xff00)===(0x2000|index<<8)&&(sh&1)===0;
+        const shifted=(sh&0xf807)===index&&[1,2,3,4].includes(sh>>>6&31);
+        if(base===index||(ld&0xff00)!==(0x4800|base<<8)||!(fixed||shifted)||h(p+2)!==(0x9001|dest<<8))continue;
         const ref=fromPool(p-2,ld);
         if(ref===null)continue;
         if(!indexed.has(ref))indexed.set(ref,[]);
         const choices=indexed.get(ref);
-        if(choices.length<128)choices.push({p,base,index,dest});
+        if(choices.length<128)choices.push({p,base,index,dest,fixed});
     }
     for(const plan of plans){
         const {consumer,indexes,indexCount}=plan;
@@ -697,22 +775,26 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
                     assignment:`R[${out}]=NativeSliceTiles.index${bank}((${off}>>>1)+${index});`};
             });
         }
-        for(const {p,base,index,dest} of indexed.get(indexes)??[]){
-            let called=false,slot0=false;
-            for(let q=p-6;q>=Math.max(0xc0,p-20);q-=2){
-                const op=h(q);
-                if((op&0xe000)===0xe000||(op&0xf000)===0xd000)break;
-                if((op&0xf8ff)===0x9000){slot0=true;break;}
-            }
-            if(!slot0)continue;
-            for(let q=p+4;q<=p+32&&fit(q,4);q+=2){
-                const hi=h(q),lo=h(q+2);
-                if((hi&0xf800)===0xf000&&(lo&0xf800)===0xf800){
-                    called=q+4+((hi<<21)>>9)+2*(lo&2047)===consumer.entry;break;
+        for(const {p,base,dest,disp,ptr} of immediate.get(consumer)??[]){
+            // Retain a previously proven moving-window guard if available.
+            if(guards.get(ROM+p)?.has(indexes)||ptr<indexes||((ptr-indexes)&1)||ptr-indexes+disp>=2*indexCount)continue;
+            const offset=(ptr-indexes+disp)/2;
+            pushGuard(indexes,indexCount,p,(bank,n)=>offset<n?{
+                guard:`R[${base}]==0x${ptr.toString(16)}u`,
+                assignment:`R[${dest}]=NativeSliceTiles.index${bank}(${offset});`
+            }:null);
+        }
+        for(const {p,base,index,dest,fixed} of indexed.get(indexes)??[]){
+            if(!fixed){
+                let slot0=false;
+                for(let q=p-6;q>=Math.max(0xc0,p-20);q-=2){
+                    const op=h(q);
+                    if((op&0xe000)===0xe000||(op&0xf000)===0xd000)break;
+                    if((op&0xf8ff)===0x9000){slot0=true;break;}
                 }
-                if((hi&0xe000)===0xe000||(hi&0xf000)===0xd000||(hi&0xf8ff)===0x9001)break;
+                if(!slot0)continue;
             }
-            if(!called)continue;
+            if(rendererAfterStore(p+2)!==consumer.entry)continue;
             pushGuard(indexes,indexCount,p,(bank,n)=>({
                 guard:`R[${base}]==0x${indexes.toString(16)}u&&(R[${index}]&1)==0&&(R[${index}]>>>1)<${n}`,
                 assignment:`R[${dest}]=NativeSliceTiles.index${bank}(R[${index}]>>>1);`

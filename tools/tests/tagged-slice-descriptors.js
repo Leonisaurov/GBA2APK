@@ -13,7 +13,7 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
     const put=(p,values)=>values.forEach((v,i)=>h(p+2*i,v));
     const call=(p,t)=>{const d=t-p-4;put(p,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);};
     const lit=(p,r,pool)=>h(p,0x4800|r<<8|(pool-((p+4)&~3))/4);
-    const ram=0x02000940,alternate=entry+(extended?0x80:0x40),pool=0x5c0,producer=entry+6,spill=3,loadPair=callee+22;
+    const ram=0x02000940,alternate=entry+(extended?0xa0:0x40),pool=0x5c0,producer=entry+6,spill=3,loadPair=callee+22;
     w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59fc000);w(0x204,0xe12fff1c);w(0x208,ROM+entry+1);
     put(entry,[0xb090,0x2800,0xd100|((alternate-(entry+8))/2)]);
     w(pool,ROM+table-delta);w(pool+4,ram);lit(producer,0,pool);
@@ -25,7 +25,7 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         put(q+2,[0x3208,0x9200|slot+1,0xe000|((hand-(q+10))/2)]);
     }
     const indexRegister=id?7:6,basePool=0x5d4,maskPool=0x5d8;
-    let firstRead=0,secondRead=0,registerRead=0;
+    let firstRead=0,secondRead=0,registerRead=0,stackRead=0,stackSpill=0,stackDirect=0;
     if(extended){
         lit(hand,indexRegister,basePool);w(basePool,ROM+attrs);
         firstRead=hand+2;secondRead=hand+18;
@@ -35,10 +35,22 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         }
         draw(firstRead,1);h(secondRead-2,0x300c|indexRegister<<8);draw(secondRead,1);
         const tail=secondRead+14;
-        put(tail,[0x9800|slot,0x9000,0x2207,0x0052]);lit(tail+8,indexRegister,basePool);
+        put(tail,[0x9800|slot,0x9000,id?0x46c0:0x2207,id?0x220e:0x0052]);lit(tail+8,indexRegister,basePool);
         registerRead=tail+10;
         put(registerRead,[0x5a00|(2<<6)|(indexRegister<<3)|2,0x9201,0x2100|tag]);
-        call(registerRead+6,callee);h(registerRead+10,0xe7fe);
+        call(registerRead+6,callee);
+        const calc=registerRead+10,save=slot+2;
+        h(calc,0x220c);lit(calc+2,indexRegister,basePool);
+        put(calc+4,[0x1800|2<<6|indexRegister<<3|2,0x9200|save]);
+        stackSpill=calc+6;
+        function fromInterior(p,base){
+            put(p,[0x8842|base<<3,0x9800|slot,0x9000,0x9201,0x2100|tag]);
+            call(p+10,callee);
+        }
+        stackDirect=calc+8;fromInterior(stackDirect,2);
+        stackRead=stackDirect+16;
+        const restore=id?indexRegister:2;h(stackRead-2,0x9800|restore<<8|save);
+        fromInterior(stackRead,restore);h(stackRead+14,0xe7fe);
     }else{
         put(hand,[0x9800|slot,0x9000,0x2100|tag]);call(hand+6,callee);h(hand+10,0xe7fe);
     }
@@ -94,7 +106,10 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
     }
     if(extended){
         const ordinals=proof.taggedAtlasIndexLoads(b,r.plans);
-        assert.deepEqual([...ordinals.sites.keys()],[ROM+firstRead,ROM+secondRead,ROM+registerRead]);
+        assert.deepEqual([...ordinals.sites.keys()].sort((a,b)=>a-b),
+            [ROM+firstRead,ROM+secondRead,ROM+registerRead,ROM+stackDirect,ROM+stackRead]);
+        const overwritten=Buffer.from(b);overwritten.writeUInt16LE(0x9300|(slot+2),stackSpill);
+        assert.equal(proof.taggedAtlasIndexLoads(overwritten,prove(overwritten).plans).sites.has(ROM+stackRead),false);
         assert.match(ordinals.sites.get(ROM+secondRead)[0].assignment,/NativeSliceTiles.index0/);
         assert.equal(ordinals.banks[0][7],(id?0x1000:0x2000)|7);
         const brokenMask=Buffer.from(b);brokenMask.writeUInt32LE(127,maskPool);
