@@ -171,7 +171,39 @@ function prepare(rom){
             }
             if(closed)mapResources.set(start,{keys,reader:a});
         }
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources})-1;
+        // Map script triggers are short tagged pointer lists. Accept
+        // only complete lists from headers already proved above, and
+        // retain the interpreter's existing lookup and empty behavior.
+        const triggers=new Map(),triggerReaders=[];
+        for(const q of find(rom,0xffff,0x6882,HEADER+8,rom.length-54)){
+            const a=q-8;
+            if(!ok(a,62)||!eq(a,[0xb500,0x0600,0x0e01])||(h(a+6)&0xff00)!==0x4800||
+                !headers.has(lit(a+6))||!eq(a+8,[0x6882,0x2a00,0xd002,0x7810,0x2800,0xd103,0x2000,0xe010])||
+                !eq(a+28,[0x4288,0xd001,0x3205,0xe7f4,0x3201,0x7810,0x7851,0x0209,0x1840,
+                    0x7891,0x0409,0x1840,0x78d1,0x0609,0x1840,0xbc02,0x4708]))continue;
+            triggerReaders.push(a);
+        }
+        if(triggerReaders.length){
+            const visited=new Set();
+            for(const r of records){
+                const start=r[2];
+                if(visited.has(start))continue;
+                visited.add(start);
+                const members=[],tags=new Set();
+                let ended=false;
+                for(let j=0;j<=7;j++){
+                    const addr=start+5*j,q=addr-ROM;
+                    if(!ok(q,1))break;
+                    const tag=rom.readUInt8(q);
+                    if(tag===0){members.push({addr,tag,target:0});ended=true;break;}
+                    if(j===7||tag>7||tags.has(tag)||!ok(q,5)||!ptr(w(q+1),1,0))break;
+                    tags.add(tag);members.push({addr,tag,target:w(q+1)});
+                }
+                if(!ended){triggers.clear();break;}
+                for(const row of members)triggers.set(row.addr,row);
+            }
+        }
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources,triggers})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
         if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
@@ -183,6 +215,9 @@ function prepare(rom){
         for(const [start,{reader:a}] of mapResources)for(const [off,dst,src] of [[6,1,0],[24,1,3],[38,1,3],[122,0,0]]){
             const field=off===38?1:0;
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.resourceKey${n}(g,R[${src}]+${field},${hexLiteral(start)});`);
+        }
+        if(triggers.size)for(const a of triggerReaders)for(const [off,dst,field] of [[14,0,0],[38,0,0],[40,1,1],[46,1,2],[52,1,3]]){
+            sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.trigger${n}(g,R[2]+${field});`);
         }
         for(const a of readers){
             // LDS/STS copy preserves each original register, including
@@ -231,12 +266,25 @@ function emit(dir,plans){
                 out.push(`case ${hex(base)}:if(d<${20*keys.length})return (M${i}_${base}[d/20]>>>(8*(d%20)))&255;break;`);
             out.push("}return g.rb(p);}");
         }
+        if(p.triggers.size){
+            const data=[...p.triggers.values()].sort((a,b)=>a.addr-b.addr);
+            for(const [suffix,field] of [["A","addr"],["K","tag"],["P","target"]]){
+                const parts=[];
+                for(let j=0;j<data.length;j+=256)parts.push(data.slice(j,j+256));
+                for(const [j,part] of parts.entries())
+                    out.push(`private static int[] triggers${i}${suffix}${j}(){return new int[]{${part.map(row=>hex(row[field])).join(",")}};}`);
+                out.push(`private static final int[] T${i}${suffix}=combine(new int[][]{${parts.map((_,j)=>`triggers${i}${suffix}${j}()`).join(",")}},${data.length});`);
+            }
+            out.push(`static int trigger${i}(Game g,int p){int i=java.util.Arrays.binarySearch(T${i}A,p);if(i>=0)return T${i}K[i];`,
+                `i=-i-2;if(i<0||T${i}K[i]==0)return g.rb(p);int d=p-T${i}A[i];return d>=1&&d<=4?(T${i}P[i]>>>(8*(d-1)))&255:g.rb(p);}`);
+        }
         const chunks=[];
         for(let k=0;k<p.records.length;k+=64)chunks.push(p.records.slice(k,k+64).flat());
         out.push(`private static final int[][] H${i}={${chunks.map((_,j)=>`fields${i}_${j}()`).join(",")}};`);
         for(const [j,values] of chunks.entries())out.push(`private static int[] fields${i}_${j}(){return new int[]{${values.map(hex).join(",")}};}`);
         out.push(`static int field${i}(Game g,int a){int d=a-${hex(p.headerBegin)};if(d>=0&&d<${28*p.records.length}&&(d&3)==0){int r=d/28;return H${i}[r>>>6][7*(r&63)+(d%28)/4];}return g.rw(a);}`);
     }
+    if(plans.some(p=>p.triggers.size))out.push("private static int[] combine(int[][] a,int n){int[] r=new int[n];int k=0;for(int[] v:a){System.arraycopy(v,0,r,k,v.length);k+=v.length;}return r;}");
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }

@@ -47,6 +47,12 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     seq(lookup+108,[0x1c60,0x0400,0x0c04,0x00a0,0x1900,0x0080,0x1940,0x7800,0x28ff,0xd1c7]);
     lit(lookup+128,0,lpool+12,65535);seq(lookup+130,[0xbc70,0xbc02,0x4708]);
     w(keys,0x100);w(keys+4,R+0x6f0);w(keys+20,1);w(keys+28,R+0x710);w(keys+40,65535);
+    const scriptPick=0xf00+(arity.length-2)*0x40,scriptPool=(scriptPick+64)&~3,labels=0x6e3;
+    seq(scriptPick,[0xb500,0x0600,0x0e01]);lit(scriptPick+6,0,scriptPool,0x02002300);
+    seq(scriptPick+8,[0x6882,0x2a00,0xd002,0x7810,0x2800,0xd103,0x2000,0xe010]);
+    seq(scriptPick+28,[0x4288,0xd001,0x3205,0xe7f4,0x3201,0x7810,0x7851,0x0209,0x1840,0x7891,
+        0x0409,0x1840,0x78d1,0x0609,0x1840,0xbc02,0x4708]);
+    b[labels]=2;w(labels+1,R+0x733);b[labels+5]=arity.length+1;w(labels+6,R+0x746);b[labels+10]=0;
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -73,6 +79,13 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     for(const edit of [x=>x.writeUInt8(arity.length,keys),x=>x.writeUInt32LE(R+keys+20,keys+4),
         x=>x.writeUInt16LE(0x29fe,lookup+10),x=>x.writeUInt8(0xfe,keys+41)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).plans[0].mapResources.size,0);
+    }
+    assert.equal(a.plans[0].triggers.size,3);
+    assert.deepEqual(a.plans[0].triggers.get(R+labels),{addr:R+labels,tag:2,target:R+0x733});
+    assert.match(a.sites.get(R+scriptPick+52),/trigger.*R\[2\]\+3/);
+    for(const m of [x=>x.writeUInt8(2,labels+5),x=>x.writeUInt32LE(0x02000000,labels+1),
+        x=>x.writeUInt16LE(0x3204,scriptPick+32)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(prepare(bad).plans[0].triggers.size,0);
     }
     for(const m of [x=>x.writeUInt32LE(R+headers+32,rows+4),
         x=>x.writeUInt32LE(0,layout+4),x=>x.writeUInt32LE(R+rows,table+4),
