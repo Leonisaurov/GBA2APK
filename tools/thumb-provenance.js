@@ -28,16 +28,45 @@ function directEvidence(rom,start,end,regs){
 
 // Local constant expressions preceding a Thumb copy. Unknown input or
 // control flow ends the slice; runtime still checks all proven arguments.
-function constants(rom,site,wanted,path=null){
+function directCall(rom,at){
+    if(!valid(rom,at,4))return null;
+    const hi=rom.readUInt16LE(at),lo=rom.readUInt16LE(at+2);
+    if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800)return null;
+    const target=at+4+((hi<<21)>>9)+2*(lo&2047);
+    return valid(rom,target,2)?target:null;
+}
+
+// A direct leaf with no memory side effects, branches or calls. Low registers
+// are modeled individually rather than preserved by assuming an ABI.
+function leaf(rom,target,incoming,callerStart,callerEnd){
+    for(let end=target;end<=target+24&&valid(rom,end,2);end+=2){
+        if(rom.readUInt16LE(end)!==0x4770)continue;
+        if(overlaps(target,end+2-target,callerStart,callerEnd-callerStart))return null;
+        return constants(rom,end,[],[[target,end,true]],{incoming,allowCall:false});
+    }
+    return null;
+}
+
+function constants(rom,site,wanted,path=null,options={}){
     const h=p=>rom.readUInt16LE(p);
-    const values=Array(8).fill(null),pools=[];
+    let values=options.incoming?.slice()??Array(8).fill(null);
+    const pools=[];
+    let call=null;
     let start=path?path[0][0]:Math.max(0xc0,site-24);
     const unary=(r,v,f)=>values[r]=v===null?null:f(v)>>>0;
     const binary=(r,a,b,f)=>values[r]=a===null||b===null?null:f(a,b)>>>0;
     for(const [begin,end,strict] of path||[[start,site,false]])for(let p=begin;p<end;p+=2){
         if(!valid(rom,p,2))return null;
         const op=h(p),dst=op&7,src=(op>>>3)&7,reg=(op>>>8)&7,k=op&255;
-        if((op&0xf800)===0x4800){
+        if((op&0xf800)===0xf000&&options.allowCall&&p+4<=end&&!call){
+            const target=directCall(rom,p);
+            const result=target===null?null:leaf(rom,target,values,start,site+2);
+            if(!result){if(strict)return null;values.fill(null);pools.length=0;start=p+2;continue;}
+            values=result.values;
+            pools.push(...result.pools);
+            call={at:p,target};
+            p+=2;
+        }else if((op&0xf800)===0x4800){
             const fact=literal(rom,p,reg);
             values[reg]=fact?fact.value:null;
             if(fact)pools.push(fact.pool);
@@ -56,11 +85,11 @@ function constants(rom,site,wanted,path=null){
         }else if((op&0xffc0)===0x4300)binary(dst,values[dst],values[src],(a,b)=>a|b);
         else if(op!==0x46c0){
             if(strict)return null;
-            values.fill(null);pools.length=0;start=p+2;
+            values.fill(null);pools.length=0;call=null;start=p+2;
         }
     }
     if(wanted.some(r=>values[r]===null)||pools.some(p=>overlaps(p,4,start,site+2-start)))return null;
-    return {args:wanted.map(r=>values[r]),start,pools};
+    return {args:wanted.map(r=>values[r]),start,pools,values,call};
 }
 
 // Bounded forward diamond (conditional split and one unconditional merge).
@@ -93,11 +122,13 @@ function copyArguments(rom,site,regs){
        new Set(regs).size!==regs.length||regs.some(r=>!Number.isInteger(r)||r<0||r>=8))
         return {source:"invalid",choices:[]};
     const alternatives=diamond(rom,site,regs);
-    if(alternatives!==null)return {source:"branch-alternatives",choices:alternatives};
+    if(alternatives!==null)return {source:"branch-alternatives",choices:alternatives.map(({args,start,pools})=>({args,start,pools}))};
     const direct=directEvidence(rom,site-2*regs.length,site,regs);
     if(direct)return {source:"literal",choices:[direct]};
-    const local=constants(rom,site,regs);
-    return {source:"constant-slice",choices:local?[local]:[]};
+    const local=constants(rom,site,regs,null,{allowCall:true});
+    if(!local)return {source:"constant-slice",choices:[]};
+    const {args,start,pools,call}=local;
+    return {source:call?"direct-leaf":"constant-slice",choices:[{args,start,pools,...(call?{call}:{})}]};
 }
 
 // A decoded fall-through ending at a register transfer. The caller supplies
@@ -111,4 +142,15 @@ function linearRegister(rom,start,site,reg){
     return result&&site-result.start>=4?{value:result.args[0],pools:result.pools}:null;
 }
 
-module.exports={copyArguments,literal,linearRegister};
+// The caller identifies the exact BL edge and the decoded continuation.
+// Do not combine values from a different caller or infer an indirect call.
+function returnedRegister(rom,callerStart,callAt,site,reg){
+    if(!Number.isInteger(reg)||reg<0||reg>=8||!valid(rom,site,2)||
+       (callerStart|callAt|site)&1||callerStart<0xc0||callAt<callerStart||
+       callAt-callerStart>24||site<callAt+4||site-callAt>28)return null;
+    const result=constants(rom,site,[reg],[[callerStart,callAt,false],
+        [callAt,callAt+4,true],[callAt+4,site,true]],{allowCall:true});
+    return result?.call?.at===callAt?{value:result.args[0],pools:result.pools,call:result.call}:null;
+}
+
+module.exports={copyArguments,literal,linearRegister,returnedRegister};

@@ -1,9 +1,9 @@
 "use strict";
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../crt-resource-audit"),ROM=0x08000000;
 const dir=process.argv[2];
-for(let i=0;i<8;i++){
+for(let i=0;i<12;i++){
     const b=Buffer.alloc(0x1c00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
-    const computed=i>=4,fast=!!(i&2);
+    const computed=i>=4,leaf=i>=8,fast=!!(i&2);
     const entry=0x200+0x50*i,t=(i>=2?0x1430:0x430)+0x36*i,src=0xa00+0x40*i,pool=(t+96)&~3,
         dst=i&1?0x02001220+i*128:0x03001500+i*128,copy=t+(computed?26:14),call=copy+6,bx=t+60,marker=0x92+i;
     const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|((q-((p+4)&~3))/4));w(q,v);};
@@ -17,7 +17,11 @@ for(let i=0;i<8;i++){
     }else{
         lit(t+8,4,pool+4,ROM+src-16);h(t+10,0x0020);h(t+12,0x3010);
         lit(t+14,5,pool+8,dst+24);h(t+16,0x0029);h(t+18,0x3918);
-        h(t+20,fast?0x2204:0x2208);h(t+22,0x0092);h(t+24,0x46c0);
+        if(leaf){
+            bl(t+20,t+74);
+            h(t+74,fast?0x2204:0x2208);h(t+76,0x0092);h(t+78,0x4770);
+        }else{h(t+20,fast?0x2204:0x2208);h(t+22,0x0092);}
+        h(t+24,0x46c0);
     }
     h(copy,fast?0xdf0c:0xdf0b);
     if(i&1){lit(copy+4,2,pool+16,dst+1);h(copy+2,0x46c0);h(bx,0x4710);}
@@ -26,7 +30,13 @@ for(let i=0;i<8;i++){
     // No fake export: recovery must come from the actual late call.
     const plan=api.proveArmStartupBanks(b);
     assert.equal(plan.length,1);assert.equal(plan[0].thumb,true);assert.equal(plan[0].site,ROM+copy);
-    assert.equal(plan[0].argumentsFrom,computed?"constant-slice":"literal");
+    const source=leaf?"direct-leaf":computed?"constant-slice":"literal";
+    assert.equal(plan[0].argumentsFrom,source);
+    if(leaf){
+        const unknown=Buffer.from(b);
+        unknown.writeUInt16LE(0x683a,t+76);
+        assert.equal(api.proveArmStartupBanks(unknown).length,0);
+    }
     if(!computed){
         const overlap=Buffer.from(b),bank=pool+24;
         b.copy(overlap,bank,src,src+64);
@@ -44,5 +54,5 @@ for(let i=0;i<8;i++){
     const merePointer=Buffer.from(b);merePointer.writeUInt16LE(0x46c0,call);
     assert.equal(api.proveArmStartupBanks(merePointer).length,0);
     fs.writeFileSync(`${dir}/late-ram-${i}.gba`,b);
-    fs.writeFileSync(`${dir}/late-ram-${i}.expect`,`${dst} ${marker} ${computed?"constant-slice":"literal"}\n`);
+    fs.writeFileSync(`${dir}/late-ram-${i}.expect`,`${dst} ${marker} ${source}\n`);
 }

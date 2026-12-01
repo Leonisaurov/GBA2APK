@@ -75,3 +75,13 @@ el destino al grafo. El modo de destino de `BX` sigue dependiendo del bit
 cero y `MOV PC` no cambia de modo. Una carga de origen desconocido no
 autoriza un destino. Siguen pendientes las procedencias entre funciones,
 los valores leídos de RAM y las alternativas con flujo no acotado.
+
+La primera extensión entre funciones modela una llamada directa Thumb a
+una rutina corta que termina en `BX LR` sin ramas ni efectos externos.
+Interpreta los registros bajos que la rutina realmente usa o modifica,
+sin presumir que respeta un convenio de llamadas. Se usa para argumentos
+de copias y para destinos luego del retorno. Un destino corroborado desde
+un llamador se añade al grafo, pero otras entradas a la continuación
+siguen pendientes; una ruta comprobada no equivale a cubrir todas. Si la
+rutina puede leer RAM, escribir memoria o hacer otra llamada, se rechaza
+esa prueba en vez de inventar el resultado.

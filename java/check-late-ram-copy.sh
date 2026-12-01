@@ -4,7 +4,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."&&pwd)
 d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 node "$root/tools/tests/late-ram-copy.js" "$d"
-for n in 0 1 2 3 4 5 6 7;do
+for n in 0 1 2 3 4 5 6 7 8 9 10 11;do
     node "$root/tools/recompiler.js" "$d/late-ram-$n.gba" 180 --java-dir "$d/g$n" --profile "$root/tools/profile-empty.json" --no-cartridge --typed-crt --audit "$d/a$n.json"
     read -r -a x < "$d/late-ram-$n.expect"
     node - "$d/a$n.json" "${x[0]}" "${x[2]}" <<'JS'
