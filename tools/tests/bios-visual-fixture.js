@@ -45,7 +45,7 @@ const leafWrap=[fixtures[1],ramFixtures[3],huffFixtures[1],deltaFixtures[1],bitF
     .map((f,i)=>({...f,veneer:true,leaf:0x360-2*i}));
 for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),huffFixtures,wrap(huffFixtures),
         deltaFixtures,wrap(deltaFixtures),bitFixtures,wrap(bitFixtures),fastFixtures,wrap(fastFixtures),
-        stackWrap,crossWrap,aliases,innerRam,leafWrap).entries()){
+        stackWrap,crossWrap,aliases,innerRam,leafWrap,leafWrap.map(f=>({...f,veneer:false}))).entries()){
     const b=Buffer.alloc(0x41000),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p),
           thumb=f.thumb,gbaSrc=0x1400+i*0x40,relative=i*0x22,
           dest=f.iwram?(f.fast?0x03007ec0:0x03007ef8):f.fast?(f.wram?0x02010000:VIDEO)+2*relative:
@@ -166,6 +166,13 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     }
     if(f.leaf){
         assert.equal(p.source,ROM+gbaSrc);assert.equal(p.dest,dest);
+        if(!f.veneer){
+            assert.deepEqual(p.direct,{site:ROM+swi,service,link:ROM+swi+1});
+            const overlap=Buffer.from(b);
+            // End of the Thumb prefix follows an actual control split.
+            overlap.writeUInt16LE(0xd000,f.leaf);
+            assert.equal(inspect(overlap,swi,thumb,true),null);
+        }
         for(const [offset,op] of [[0,0x6004],[0,0x6800],[0,0xd001],[0,0xe000],[2,0x4700]]){
             const modified=Buffer.from(b);modified.writeUInt16LE(op,f.leaf+offset);
             assert.equal(prove(modified),null,"no resource proof after an impure or nonreturning helper");
@@ -266,6 +273,6 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
     const exp=[dest,f.fast?p.source:p.sourceEnd,p.destEnd,
         f.fast?f.fill:(f.rle||f.huff||f.delta||f.pack)?0x33:0,f.veneer?mirror:0,
         p.source,ROM+swi+4+Number(thumb),f.wram?1:0,service,contract,
-        f.stack?(ROM+secondCall+4+Number(thumb)):0,Number(stubThumb),...f.want];
+        f.stack?(ROM+secondCall+4+Number(thumb)):0,Number(stubThumb),p.direct?p.direct.link:0,...f.want];
     fs.writeFileSync(dir+"/bios-"+i+".expect",exp.map(n=>n.toString(16)).join(" ")+"\n");
 }

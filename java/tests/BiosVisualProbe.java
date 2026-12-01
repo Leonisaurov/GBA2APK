@@ -20,22 +20,38 @@ public final class BiosVisualProbe {
             verifyFill(g,e[0],e[2],e[3]);
             if(e[4]!=0)verifyFill(g,e[4],e[4]+e[2]-e[0],e[3]);
         }
-        for(int i=12;i<e.length;i++)
-            if(resource(g,e[0],i-12,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-12));
+        for(int i=13;i<e.length;i++)
+            if(resource(g,e[0],i-13,bytes)!=e[i])throw new AssertionError("datos/cola BIOS "+(i-13));
         if(e[4]!=0){
             if(g.R[0]!=e[1]||g.R[1]!=e[4]+e[2]-e[0])
                 throw new AssertionError("segundo llamador BIOS");
             if(((g.CPSR>>>5)&1)!=(e[6]&1))
                 throw new AssertionError("el retorno no restauró el modo del llamador");
-            for(int i=12;i<e.length;i++)
-                if(resource(g,e[0],i-12,bytes)!=resource(g,e[4],i-12,bytes))
-                    throw new AssertionError("datos del segundo llamador BIOS "+(i-12));
+            for(int i=13;i<e.length;i++)
+                if(resource(g,e[0],i-13,bytes)!=resource(g,e[4],i-13,bytes))
+                    throw new AssertionError("datos del segundo llamador BIOS "+(i-13));
             // All these calls still have a cartridge source. A valid RAM
             // decoder fallback does not authorize reading that cartridge.
             String error="cartucho no traducida";
             rejectVeneer(e[5],e[0],info,0x08000100|(e[6]&1),e[11]!=0,error);
             rejectVeneer(e[5],e[0]+2,info,e[6],e[11]!=0,error);
             if(info!=0)rejectVeneer(e[5],e[0],info+4,e[6],e[11]!=0,error);
+        }
+        if(e[12]!=0){
+            rejectDirect(e[5],e[0],info,e[12]^2,"cartucho no traducida");
+            rejectDirect(e[5],e[0]+2,info,e[12],"cartucho no traducida");
+            if(info!=0)rejectDirect(e[5],e[0],info^4,e[12],"cartucho no traducida");
+            if(service==0x12){
+                // A distinct arrival to the same SWI may use genuine
+                // writable RAM input; the original BIOS still handles it.
+                Game ram=new Game(new byte[0]);ram.CPSR|=0x20;
+                ram.R[0]=0x02000200;ram.R[1]=0x06001000;ram.R[14]=e[12]^2;
+                ram.ww(0x02000200,0x00000410);
+                ram.ww(0x02000204,0x56341200);
+                ram.wb(0x02000208,0x78);
+                NativeBiosVisual.class.getDeclaredMethod("direct0",Game.class).invoke(null,ram);
+                if(ram.rw(0x06001000)!=0x78563412)throw new AssertionError("perdió el SWI original para la otra entrada");
+            }
         }
         Game bad=new Game(new byte[0]);
         try{
@@ -72,6 +88,16 @@ public final class BiosVisualProbe {
     }
     private static int resource(Game g,int base,int i,boolean bytes){
         return bytes?g.rb(base+i):g.rh(base+i*2);
+    }
+    private static void rejectDirect(int source,int dest,int info,int link,String error)throws Exception{
+        Game g=new Game(new byte[0]);g.CPSR|=0x20;g.R[0]=source;g.R[1]=dest;g.R[2]=info;g.R[14]=link;
+        try{
+            NativeBiosVisual.class.getDeclaredMethod("direct0",Game.class).invoke(null,g);
+            throw new AssertionError("SWI BIOS aceptó una entrada sin prueba");
+        }catch(java.lang.reflect.InvocationTargetException ex){
+            Throwable cause=ex.getCause();
+            if(!(cause instanceof IllegalStateException)||!cause.getMessage().contains(error))throw ex;
+        }
     }
     private static void rejectVeneer(int source,int dest,int info,int link,boolean thumb,String error)throws Exception{
         Game g=new Game(new byte[0]);g.R[0]=source;g.R[1]=dest;g.R[2]=info;g.R[14]=link;

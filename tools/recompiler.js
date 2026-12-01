@@ -144,13 +144,17 @@ function lowerBiosVisual(off,thumb,n){
     if(!biosVisualModule)return null;
     const key=off*2+Number(thumb);
     const service=thumb?(romU16(off)&255):((romU32(off)>>>16)&255);
-    if(n>=((service===0x0c||service===0x10)?3:2)){
-        if(biosVisualSites.has(key))return `NativeBiosVisual.apply${biosVisualSites.get(key)}(g);`;
-        const plan=biosVisualModule.inspect(rom,off,thumb);
-        if(plan&&biosVisualPlans.length<128&&biosVisualBytes+plan.data.length<=0x40000){
-            const i=registerBiosVisual(plan);
-            biosVisualSites.set(key,i);
-            return `NativeBiosVisual.apply${i}(g);`;
+    const local=n>=((service===0x0c||service===0x10)?3:2);
+    const direct=biosVisualSites.get(key);
+    if(direct&&(local||direct.guarded))return direct.code;
+    const knownWrapper=biosKnownVeneers.has(key);
+    if(local||thumb&&!knownWrapper){
+        const plan=biosVisualModule.inspect(rom,off,thumb,!local);
+        if(plan&&(!plan.direct||!knownWrapper)&&biosVisualPlans.length<128&&biosVisualBytes+plan.data.length<=0x40000){
+            const i=registerBiosVisual(plan),guarded=!!plan.direct;
+            const code=`NativeBiosVisual.${guarded?"direct":"apply"}${i}(g);`;
+            biosVisualSites.set(key,{code,guarded});
+            return code;
         }
     }
     if(biosVeneerSites.has(key))return `NativeBiosVisual.veneer${biosVeneerSites.get(key)}(g);`;

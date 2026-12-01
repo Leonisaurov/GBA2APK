@@ -150,13 +150,17 @@ function decodeBitPack(rom,source,info){
     }
     return {data,end:source+length,size:data.length};
 }
-exports.inspect=function(rom,p,thumb){
+exports.inspect=function(rom,p,thumb,leafOnly=false){
     const width=thumb?2:4;
     if(p<0xc0+2*width||p+width>rom.length)return null;
     const raw=thumb?rom.readUInt16LE(p):rom.readUInt32LE(p);
     for(let i=0;i<SERVICES.length;i++){
         const n=SERVICES[i];
-        if(raw===(thumb?0xdf00+n:0xef000000+(n<<16)))return callPlan(rom,p,thumb,n,width);
+        if(raw!==(thumb?0xdf00+n:0xef000000+(n<<16)))continue;
+        const plan=callPlan(rom,p,thumb,n,width,leafOnly);
+        if(!plan)return null;
+        const {leafLink,...asset}=plan;
+        return leafLink?{...asset,direct:{site:ROM+p,service:n,link:leafLink}}:asset;
     }
     return null;
 };
@@ -211,12 +215,12 @@ function leafArguments(rom,p,count){
     let end=call.target;
     while(end<call.target+24&&rom.readUInt16LE(end)!==0x4770)end+=2;
     if(end+2>rom.length||rom.readUInt16LE(end)!==0x4770)return null;
-    return {first:start,values:args,pools,callee:[call.target,end+2]};
+    return {first:start,values:args,pools,callee:[call.target,end+2],leafLink:ROM+call.at+5};
 }
-function callPlan(rom,p,thumb,service,siteBytes){
-    const count=argCount(service),proof=callArguments(rom,p,thumb,count)||(thumb?leafArguments(rom,p,count):null);
+function callPlan(rom,p,thumb,service,siteBytes,leafOnly=false){
+    const count=argCount(service),proof=(!leafOnly&&callArguments(rom,p,thumb,count))||(thumb?leafArguments(rom,p,count):null);
     if(!proof)return null;
-    const {first,values,pools,callee}=proof;
+    const {first,values,pools,callee,leafLink}=proof;
     const source=values[0],dest=values[1],info=service===0x10?values[2]:0;
     const protectedRanges=[[first,p+siteBytes],...pools.map(a=>[a,a+4]),...(callee?[callee]:[])];
     if(service===0x0c){
@@ -227,7 +231,7 @@ function callPlan(rom,p,thumb,service,siteBytes){
             at<0xc0||at+4>rom.length||((source|dest)&3)||(!inRam&&!inVideo))return null;
         const overlaps=(a,b)=>at<b&&at+4>a;
         if(protectedRanges.some(([a,b])=>overlaps(a,b)))return null;
-        return {source,dest,control,sourceEnd:source+4,destEnd,data:[],fill:rom.readUInt32LE(at),fast:true};
+        return {source,dest,control,sourceEnd:source+4,destEnd,data:[],fill:rom.readUInt32LE(at),fast:true,...(leafLink?{leafLink}:{})};
     }
     const halfword=service===0x12||service===0x15||service===0x17||service===0x18,
         rle=service===0x14||service===0x15,huff=service===0x13;
@@ -246,7 +250,7 @@ function callPlan(rom,p,thumb,service,siteBytes){
         protectedRanges.some(([a,b])=>crosses(a,b)||contractCrosses(a,b))||
         (info&&crosses(info-ROM,info-ROM+8)))return null;
     return {source,dest,info,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),
-        rle,halfword,clearR3:service===0x11||service===0x12};
+        rle,halfword,clearR3:service===0x11||service===0x12,...(leafLink?{leafLink}:{})};
 }
 // Thumb LZ77-to-VRAM helper whose offsets come from halfword-sized
 // parameters. The tile data's source is fixed; the destination is selected
@@ -557,6 +561,10 @@ exports.smallCopies=function(rom){
 exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
     const out=["package com.gba2apk.game;","final class NativeBiosVisual {"];
     plans.forEach((p,i)=>{
+        if(p.direct){
+            const {site,service,link}=p.direct, infoGuard=p.fast||p.info?`&&g.R[2]==${hex(p.fast?p.control:p.info)}`:"";
+            out.push(`static void direct${i}(Game g){if(g.R[14]==${hex(link)}&&g.R[0]==${hex(p.source)}&&g.R[1]==${hex(p.dest)}${infoGuard})apply${i}(g);else g.swi(${service},${hex(site)});}`);
+        }
         if(p.fast){
             out.push(`static void apply${i}(Game g){g.installFastFill(${hex(p.source)},${hex(p.dest)},${hex(p.control)},${hex(p.fill)});}`);
             return;
