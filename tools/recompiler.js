@@ -128,7 +128,7 @@ const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
 const thumbCrtCallbacks=typedCrtArg?require("./thumb-crt-callbacks"):null;
 const thumbCrtCallbackSites=thumbCrtCallbacks?thumbCrtCallbacks.collect(rom):new Map();
-const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
+const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true):[];
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
 const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
@@ -1591,7 +1591,10 @@ if (javaDir) {
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,windowLayoutGroups:windowLayout?.plans.length??0},
-      startupAndMemory:{typedCrtGroups:typedCrt.length,earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
+      startupAndMemory:{typedCrtGroups:typedCrt.length,
+        typedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>!r.unresolved).length,0),
+        unclassifiedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.unresolved).length,0),
+        earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,objectMethodTables:objectMethods?.tables.size??0}
     };
     fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});

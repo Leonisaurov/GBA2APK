@@ -20,3 +20,17 @@ for id in 0 1 2; do
     read -r -a args < "$d/crt-zero-$id.expect"
     "${j}java" -cp "$d/zero-c-$id" com.gba2apk.game.CrtZeroProbe "${args[@]}"
 done
+node "$root/tools/tests/crt-partial.js" "$d"
+for id in 0 1; do
+    node "$root/tools/recompiler.js" "$d/crt-partial-$id.gba" 120 --java-dir "$d/partial-$id" \
+        --profile "$root/tools/profile-empty.json" --no-cartridge --typed-crt --audit "$d/audit-$id.json"
+    node - "$d/audit-$id.json" <<'JS'
+const a=require(process.argv[2]).coverage.typedModels.startupAndMemory;
+if(a.typedCrtRows!==2||a.unclassifiedCrtRows!==1)throw Error("Wrong startup audit counts");
+JS
+    "${j}javac" --release 8 -d "$d/partial-c-$id" "$d/partial-$id/"*.java "$root"/java/src/com/gba2apk/game/*.java \
+        "$root/java/tests/CrtPartialProbe.java"
+    rm "$d/crt-partial-$id.gba"
+    read -r -a args < "$d/crt-partial-$id.expect"
+    "${j}java" -cp "$d/partial-c-$id" com.gba2apk.game.CrtPartialProbe "${args[@]}"
+done

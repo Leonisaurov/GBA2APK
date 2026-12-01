@@ -123,10 +123,10 @@ function audit(rom) {
     return {scope:"structural evidence only; reachability, runtime writers and game completeness not proved",
         regions,catalogs};
 }
-// Publish a typed bank only if every nonzero initializer word can be
-// reconstructed from its schema. Zero words are checked, not inferred from
-// unrecognized bytes. Any unrelated nonzero row blocks the entire loop.
-function closedPlans(rom){
+// A row is recognized only if its semantics can be reconstructed. The
+// diagnostic closed plan still rejects any unknown row. Detached execution
+// may preserve known rows, but stops at the first unclassified copy.
+function closedPlans(rom,allowPartial=false){
     const regions=crtRegions(rom), plans=[];
     if(!regions.length)return plans;
     const candidates=[];
@@ -142,6 +142,7 @@ function closedPlans(rom){
         if(!group.length||regions.some(r=>r.call!==boot&&group.some(s=>s.bytes&&r.bytes&&
             overlaps(r.destination,r.bytes,s.destination,s.bytes))))continue;
         const rows=[];let valid=true;
+        const unresolved=row=>{valid=false;rows.push(Object.assign({},row,{unresolved:true}));};
         for(const row of group){
             if(!row.bytes){rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;}
             if(row.role==="fill"){
@@ -169,7 +170,7 @@ function closedPlans(rom){
                 }
             }
             const choices=candidates.filter(c=>c.source===row.source&&c.bank===row.destination);
-            if(choices.length!==1||row.bytes>4096){valid=false;break;}
+            if(choices.length!==1||row.bytes>4096){if(!allowPartial){valid=false;break;}unresolved(row);continue;}
             const c=choices[0],data=new Map();
             const add=(a,v)=>data.set(a-row.destination,v);
             for(const address of [c.selected,c.previous,c.clock])add(address,w(row.source-ROM+address-row.destination));
@@ -177,16 +178,16 @@ function closedPlans(rom){
                 add(slab.address+8*i,part.duration);
                 add(slab.address+8*i+4,part.duty);
             }
-            for(let i=0;i<row.bytes;i+=4)if(w(row.source-ROM+i)!==(data.get(i)||0)){
-                valid=false;break;
-            }
-            if(!valid)break;
+            let matches=true;
+            for(let i=0;i<row.bytes;i+=4)if(w(row.source-ROM+i)!==(data.get(i)||0)){matches=false;break;}
+            if(!matches){if(!allowPartial){valid=false;break;}unresolved(row);continue;}
             const entries=[];
             data.forEach((v,k)=>{if(v!==0)entries.push([k,v]);});
             entries.sort((a,b)=>a[0]-b[0]);
             rows.push(Object.assign({},row,{offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1])}));
         }
-        if(valid&&rows.some(r=>r.bytes))plans.push({call:boot,table:group[0].table,rows});
+        if((valid||allowPartial&&rows.length===group.length)&&rows.some(r=>r.bytes&&!r.unresolved))
+            plans.push({call:boot,table:group[0].table,rows});
     }
     return plans;
 }
@@ -460,6 +461,10 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
             'default:g.unsupported("fila CRT fuera del catálogo traducido");return;}g.R[4]+=12;}');
         out.push(`static void copy${i}(Game g){switch(g.R[4]-12){`);
         for(const [j,row] of p.rows.entries()){
+            if(row.unresolved){
+                out.push(`case ${hex(row.tableRow)}:g.unsupported("copia CRT no traducida: fuente ${hex(row.source)}, destino ${hex(row.destination)}, ${row.bytes} bytes");return;`);
+                continue;
+            }
             out.push(`case ${hex(row.tableRow)}:copy${i}_${j}(g);return;`);
             if(row.fillValue!==undefined){
                 methods.push(`private static void copy${i}_${j}(Game g){g.fillTypedCrtWords(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes},${hex(row.fillValue)});}`);
