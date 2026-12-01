@@ -249,6 +249,22 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     }
     const wrongSecond=Buffer.from(b);wrongSecond.writeUInt16LE(0x61e8,f1+6);
     assert.deepEqual(followups(wrongSecond),[true,false]);
+    const allocation=0x3600+id*0x38,afterAllocate=0x3690+id*0x20,allocPool=(allocation+64)&~3;
+    seq(f+0x34,[0x0600,0x0e00,0xe008]);
+    seq(f+0x40,[0x1c58,0x0600,0x0e03,0x2b3f,0xd9e4,0x2040,0xb001,0xbcf0,0xbc02,0x4708]);
+    h(allocation,0xb5f0);bl(allocation+2,f);seq(allocation+6,[0x0600,0x0e00,0x4682,0x2840,0xd00d]);
+    seq(allocation+16,[0x0104,0x4454,0x00a4,0]);lit(allocation+22,5,allocPool,dest);
+    seq(allocation+24,[0x351c,0x1964]);lit(allocation+28,0,allocPool+4,ROM+afterAllocate+1);
+    seq(allocation+30,[0x6020,0xbcf0,0xbc01,0x4700]);
+    seq(allocation+40,[0x2000,0xbcf0,0xbc01,0x4700]);
+    seq(afterAllocate,[0xb500,0x2771,0xbd00]);
+    const allocated=(rom,roots=[ROM+allocation+1])=>api.registeredCallbacks(rom,api.prepare(rom).plans,roots).has(ROM+afterAllocate+1);
+    assert.equal(allocated(b),true);
+    assert.equal(allocated(b,[]),false);
+    for(const edit of [x=>x.writeUInt16LE(0x010c,allocation+16),x=>x.writeUInt16LE(0x3518,allocation+24),
+        x=>x.writeUInt16LE(0x1c00,f+0x34),x=>x.writeUInt32LE(dest+68,allocPool)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(allocated(bad),false);
+    }
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
         ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text,shadow,ROM+oam].join(" ")+"\n");

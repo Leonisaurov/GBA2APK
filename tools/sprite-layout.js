@@ -42,14 +42,21 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
             !shape(fn+0x90,[0x4640,0x8801,0x4c00,0x0c20,0x4281,0xd12f,0x4641,0x68c8,0x60f8,0x8880])||
             !shape(fn+0xfc,[0x4641,0x8808,0xf000,0xf800,0x1c39,0x3140,0x8008])||
             !shape(fn+0x124,[0x4640,0x8841,0x4800,0x4281,0xd009,0x4641,0x8848,0xf000,0xf800]))continue;
-        eng.set(fn,{fn,rows:new Map(),coordinates:new Map(),offsets:new Map(),shadowOam:new Map(),shadowAnimations:new Set()});
+        eng.set(fn,{fn,creators:new Map(),rows:new Map(),coordinates:new Map(),offsets:new Map(),shadowOam:new Map(),shadowAnimations:new Set()});
     }
     if(!eng.size)return {plans,sites,seeds,effectSelectors};
     for(const f of roots){
         if(!shape(f,[0xb5f0,0xb081,0x1c07,0x061b,0x0e1c,0x2300,0x4800,0x4684,0x040d,0x0416,0x0118,0x18c0,
             0x0080,0x4460,0x303e,0x7800,0x07c0,0x2800,0xd10c,0x9400,0x1c18,0x1c39,0x142a,0x1433,0xf000,0xf800]))continue;
         const e=eng.get(call(f+0x30)),rows=lit(f+12);
-        if(e&&rows&&!(rows.value&3)&&rows.value>=0x02000000&&rows.value+65*68<0x02040000)entry.set(f,e);
+        if(e&&rows&&!(rows.value&3)&&rows.value>=0x02000000&&rows.value+65*68<0x02040000){
+            entry.set(f,e);
+            // The allocated-index proof also needs the actual return:
+            // forward the constructor row as u8, or return the 64 sentinel.
+            if(shape(f+0x34,[0x0600,0x0e00,0xe008])&&
+                shape(f+0x40,[0x1c58,0x0600,0x0e03,0x2b3f,0xd9e4,0x2040,0xb001,0xbcf0,0xbc02,0x4708]))
+                e.creators.set(f,rows.value);
+        }
     }
     if(!entry.size)return {plans,sites,seeds,effectSelectors};
     // The sprite bank in a typed effect bundle can be bounded from both
@@ -399,7 +406,7 @@ function emit(dir,plans,indexed=null,effectSelectors=[]){
 }
 // Registered sprite callbacks may change after construction. Link a
 // proven index calculation and write to the reader of the same pool.
-function registeredCallbacks(rom,layouts=[]){
+function registeredCallbacks(rom,layouts=[],taskRoots=[]){
     const arenas=new Set(),targets=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
@@ -477,9 +484,12 @@ function registeredCallbacks(rom,layouts=[]){
         if(source)targets.add(value);
         if(targets.size>256)return new Set();
     }
-    const roots=new Set(targets);
-    for(const g of layouts)for(const r of g.rows.values())roots.add(r.callback);
-    for(const t of require("./thumb-task-flow").spriteFollowups(rom,roots))targets.add(t);
+    const roots=new Set(targets),creators=new Map();
+    for(const g of layouts){
+        for(const r of g.rows.values())roots.add(r.callback);
+        for(const [f,a] of g.creators)if(arenas.has(a))creators.set(f,a);
+    }
+    for(const t of require("./thumb-task-flow").spriteFollowups(rom,roots,taskRoots,creators))targets.add(t);
     return targets;
 }
 // Indexed-tileset descriptors consumed by a cache using their palette
