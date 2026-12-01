@@ -298,8 +298,18 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     w(art+24,ROM+art+0x100);w(art+28,32);w(art+32,ROM+art+0x120);w(art+36,32);
     seq(builder+0xa4,[0x0940,0x0600,0x0e00]);
     w(art+0x80,ROM+art+0x50);w(art+0x50,0x7fff);
+    const actorReads=0x4cb0+id*0x38;
+    bl(actorReads,choose);
+    seq(actorReads+4,[0x1c07,0x88fb,0x7b7c,0x6879,0x693a,0x2100]);
+    bl(actorReads+16,thunk);
+    seq(actorReads+20,[0x887a,0x8802,0x2700,0x883b,0xd002,0x8801]);
     const avatars=api.prepareActors(b);
-    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,8);
+    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,12);
+    for(const [off,rd,field,width] of [[6,3,6,2],[8,4,13,1],[12,2,16,4],[20,2,2,2]])
+        assert.equal(avatars.sites.get(ROM+actorReads+off),`R[${rd}]=NativeSpriteLayout.actorField(g,R[7],${field},${width});`);
+    for(const off of [10,22,26,30])assert.equal(avatars.sites.has(ROM+actorReads+off),false);
+    const wrongOwner=Buffer.from(b);wrongOwner.writeUInt16LE(0x1c0f,actorReads+4);
+    assert.equal(api.prepareActors(wrongOwner).sites.has(ROM+actorReads+6),false);
     assert.deepEqual(avatars.tables.get(ROM+actorList),Array.from({length:limit},(_,j)=>ROM+registry+36*j));
     const actorAnims=require("../sprite-animations").prepare(b,[],avatars.records);
     assert.equal(actorAnims.pointers.get(ROM+art+0x60),ROM+art+0x30);

@@ -366,7 +366,7 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
 // Bounded actor-to-graphics selection. The unsigned range and fallback
 // come from the selector, while the consumer proves the actual struct ABI.
 function prepareActors(rom){
-    const records=new Map(),tables=new Map(),sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const records=new Map(),tables=new Map(),sites=new Map(),getters=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
     const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
@@ -395,16 +395,46 @@ function prepareActors(rom){
             if(refs.some(x=>(x&3)||!ok(x-ROM,8)||ov(x-ROM,8,a,4*count)||ov(x-ROM,8,q,36)))break;
             const o=refs[0]-ROM,o0=h(o),o1=h(o+2),o2=h(o+4),o3=h(o+6);
             if((o0>>>10&3)===3||(o0>>>14)===3)break;
-            look.set(addr,{addr,tile:h(q),palette:h(q+2),capacity:h(q+6),refs,oam:[o0|(o1<<16),o2|(o3<<16)]});
+            look.set(addr,{addr,tile:h(q),palette:h(q+2),capacity:h(q+6),header:Array.from({length:7},(_,i)=>h(q+2*i)),refs,oam:[o0|(o1<<16),o2|(o3<<16)]});
             ids.push(addr);
         }
         if(ids.length!==count||records.size+look.size>1024)continue;
         for(const [addr,record] of look)records.set(addr,record);
-        tables.set(base.value,ids);
+        tables.set(base.value,ids);getters.add(f);
         sites.set(ROM+f+36,"R[0]=NativeSpriteLayout.actorLookup(g,R[1]);");
         for(const [offset,field] of [[2,0],[6,2],[10,16],[14,24],[18,28],[22,32],[62,20]])
             if(offset!==62||shape(p+offset,[0x6968,0x6038]))
                 sites.set(ROM+p+offset,`R[0]=NativeSpriteLayout.actorField(g,R[5],${field});`);
+    }
+    // All direct calls to the descriptor registry return precisely the
+    // same record type. Track aliases through Thumb register moves and
+    // callee-saved registers, but stop at unproved control flow. Match the
+    // load width as well as the named field, so neighboring padding and
+    // unrelated memory keep ordinary memory semantics.
+    if(getters.size)for(const call of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
+        if(!getters.has(bl(call)))continue;
+        const aliases=new Set([0]);
+        for(let at=call+4;at<call+84&&ok(at,2)&&aliases.size;at+=2){
+            const op=h(at),rd=op&7,src=op>>>3&7,form=op&0xf800;
+            if(form===0xf000){
+                if(!ok(bl(at),2))break;
+                for(let r=0;r<4;r++)aliases.delete(r);
+                at+=2;continue;
+            }
+            if((op&0xe000)===0xe000||(op&0xf000)===0xd000||(op&0xfc00)===0x4400&&
+                ((op>>>8&3)===3||(op>>>8&3)!==1&&(rd|(op>>>4&8))===15))break;
+            const highMove=(op&0xff00)===0x4600;
+            const dst=highMove?rd|(op>>>4&8):rd,from=highMove?op>>>3&15:src;
+            const copy=(op&0xffc0)===0x1c00||(op&0xffc0)===0||highMove;
+            if(aliases.has(src)&&[0x6800,0x7800,0x8800].includes(form)){
+                const width=form===0x6800?4:form===0x8800?2:1,field=width*(op>>>6&31);
+                if((width<4?field+width<=14:field>=16&&field<=32)&&!sites.has(ROM+at))
+                    sites.set(ROM+at,`R[${rd}]=NativeSpriteLayout.actorField(g,R[${src}],${field},${width});`);
+            }
+            const known=copy&&aliases.has(from)&&dst<13;
+            for(const r of [...aliases])if(!preservesArgument(op,r))aliases.delete(r);
+            if(known)aliases.add(dst);
+        }
     }
     return {records,tables,sites};
 }
@@ -614,16 +644,21 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
         lines.push("        }return g.rw(p+(hi?4:0));","    }");
         lines.push("    static int actorLookup(Game g,int p){");
         for(const [base,ids] of actors.tables)lines.push(`        if(p>=${hex(base)}&&p<${hex(base+4*ids.length)}&&(p&3)==0)return A${base}[(p-${hex(base)})/4];`);
-        lines.push("        return g.rw(p);","    }","    static int actorField(Game g,int p,int field){");
+        lines.push("        return g.rw(p);","    }","    static int actorField(Game g,int p,int field){return actorField(g,p,field,field<14?2:4);}",
+            "    private static int actorRead(Game g,int p,int field,int width){return width==1?g.rb(p+field):width==2?g.ldrh(p+field):g.rw(p+field);}",
+            "    static int actorField(Game g,int p,int field,int width){");
         const sorted=[...actors.records].sort((a,b)=>a[0]-b[0]),groups=[];
         for(let i=0;i<sorted.length;i+=32)groups.push(sorted.slice(i,i+32));
-        for(const [i,g] of groups.entries())lines.push(`        if(p>=${hex(g[0][0])}&&p<=${hex(g.at(-1)[0])})return actorField${i}(g,p,field);`);
-        lines.push("        return field<=2?g.ldrh(p+field):g.rw(p+field);","    }");
+        for(const [i,g] of groups.entries())lines.push(`        if(p>=${hex(g[0][0])}&&p<=${hex(g.at(-1)[0])})return actorField${i}(g,p,field,width);`);
+        lines.push("        return actorRead(g,p,field,width);","    }");
         for(const [i,g] of groups.entries()){
-            lines.push(`    private static int actorField${i}(Game g,int p,int field){switch(p){`);
-            for(const [addr,r] of g)lines.push(`        case ${hex(addr)}:switch(field){case 0:return ${r.tile};case 2:return ${r.palette};`+
-                r.refs.map((v,j)=>`case ${16+4*j}:return ${hex(v)};`).join("")+"}break;");
-            lines.push("        }return field<=2?g.ldrh(p+field):g.rw(p+field);","    }");
+            lines.push(`    private static int actorField${i}(Game g,int p,int field,int width){switch(p){`);
+            for(const [addr,r] of g)lines.push(`        case ${hex(addr)}:`+
+                'if(width==1&&field>=0&&field<14){switch(field>>>1){'+
+                r.header.map((v,j)=>`case ${j}:return (${v}>>>(8*(field&1)))&255;`).join("")+
+                '}}if(width==2){switch(field){'+r.header.map((v,j)=>`case ${j*2}:return ${v};`).join("")+
+                '}}if(width==4){switch(field){'+r.refs.map((v,j)=>`case ${16+4*j}:return ${hex(v)};`).join("")+'}}break;');
+            lines.push("        }return actorRead(g,p,field,width);","    }");
         }
         for(const [base,ids] of actors.tables)lines.push(`    private static final int[] A${base}={${ids.map(hex).join(",")}};`);
     }
