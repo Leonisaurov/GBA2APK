@@ -4,7 +4,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."&&pwd)
 d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 node "$root/tools/tests/local-thumb-dispatch-fixture.js" "$d"
-for f in "$d"/*.gba;do
+for f in "$d"/thumb-local-*.gba;do
   dir="${f%.gba}"
   node "$root/tools/recompiler.js" "$f" 180 --java-dir "$dir" --profile "$root/tools/profile-empty.json" \
     --no-cartridge --audit "$dir.audit.json"

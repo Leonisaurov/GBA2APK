@@ -1,0 +1,62 @@
+package com.gba2apk.game;
+
+public final class DynamicBiosResourcesProbe {
+    private static final int SRC=0x02011200, DST=0x02012200;
+    private static void call(Game g,int service,int src,int dst,boolean thumb){
+        if(thumb)g.CPSR|=Game.CPSR_T;else g.CPSR&=~Game.CPSR_T;
+        g.R[0]=src;g.R[1]=dst;g.R[3]=0x3456;
+        g.swi(thumb?service:service<<16,0x08000420);
+    }
+    private static void equal(int a,int b){if(a!=b)throw new AssertionError(Integer.toHexString(a)+" != "+Integer.toHexString(b));}
+    private static void reject(Runnable op,String message){
+        try{op.run();}catch(IllegalStateException e){if(e.getMessage().contains(message))return;throw e;}
+        throw new AssertionError("entrada no rechazada: "+message);
+    }
+    public static void main(String[] ignored){
+        if(!Program.NO_CARTRIDGE)throw new AssertionError("prueba requiere JVM sin ROM");
+        for(boolean thumb:new boolean[]{false,true}){
+            Game g=new Game(new byte[0]);
+            for(int symbol:new int[]{4,8}){
+                g.ww(SRC,(8<<8)|0x20|symbol);
+                // Tree-size=1, root chooses two terminal leaves.
+                g.ww(SRC+4,(11<<24)|(3<<16)|(0xc0<<8)|1);
+                g.ww(SRC+8,0x96690000);
+                g.ww(DST-4,0xdeadbeef);g.ww(DST+8,0xdecafbad);
+                call(g,0x13,SRC,DST,thumb);
+                if(symbol==4){equal(g.rw(DST),0x3bb3b33b);equal(g.rw(DST+4),0xb33b3bb3);}
+                else{equal(g.rw(DST),0x0b03030b);equal(g.rw(DST+4),0x030b0b03);}
+                equal(g.R[0],SRC+12);equal(g.R[1],DST+8);equal(g.R[3],0x3456);
+                equal(g.rw(DST-4),0xdeadbeef);equal(g.rw(DST+8),0xdecafbad);
+            }
+            for(int svc:new int[]{0x16,0x17,0x18}){
+                int dest=svc==0x17?0x06000800:DST+32;
+                g.ww(SRC,(4<<8)|(svc==0x18?0x82:0x81));g.ww(SRC+4,0x80ff0201);
+                call(g,svc,SRC,dest,thumb);
+                equal(g.rw(dest),svc==0x18?0x83000201:0x82020301);
+                equal(g.R[0],SRC+8);equal(g.R[1],dest+4);equal(g.R[3],0x3456);
+            }
+            g.ww(SRC,0x482);g.ww(SRC+4,0x80ff0201);
+            call(g,0x18,SRC,0x06001000,thumb);equal(g.rw(0x06001000),0x83000201);
+            int info=SRC+32;
+            g.R[2]=info;
+            g.wb(SRC,0xe4);g.ww(info,0x08020001);g.ww(info+4,0x80000002);
+            call(g,0x10,SRC,DST,thumb);equal(g.rw(DST),0x05040302);
+            equal(g.R[0],SRC+1);equal(g.R[1],DST+4);equal(g.R[3],0x3456);
+            g.ww(info+4,2);
+            call(g,0x10,SRC,DST,thumb);equal(g.rw(DST),0x05040300);
+            g.ww(info,0x20080001);g.ww(info+4,0x7fffffff);
+            call(g,0x10,SRC,DST,thumb);equal(g.rw(DST),0x800000e3);
+            g.ww(info,0x08020001);g.ww(info+4,0x80000100);
+            reject(()->call(g,0x10,SRC,DST,thumb),"fuera de ancho");
+            equal(g.rw(DST),0x800000e3);
+            g.ww(SRC,0x424);g.ww(SRC+4,0x0b03ff01);g.ww(DST,0xaabbccdd);
+            reject(()->call(g,0x13,SRC,DST,thumb),"fuera de árbol");
+            equal(g.rw(DST),0xaabbccdd);
+            reject(()->call(g,0x13,0x08000400,DST,thumb),"cartucho no traducida");
+            g.ww(SRC,0x481);
+            reject(()->call(g,0x16,SRC,SRC+4,thumb),"superpuestos");
+            reject(()->call(g,0x17,SRC,0x06017fff,thumb),"alineación");
+        }
+        System.out.println("PASS dynamic RAM resources: BitUnPack, Huffman 4/8-bit and all three delta modes, ARM/Thumb and fail-closed bounds");
+    }
+}

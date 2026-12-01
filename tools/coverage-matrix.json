@@ -5,71 +5,184 @@
     {
       "id": "instruction-encoding",
       "domain": "ARM7TDMI v4T instruction encodings, mode switching, conditions and branch halves",
-      "gates": ["instruction-inventory", "thumb-link-halves", "conditional-link", "interworking"],
-      "open": ["ARM 32-bit encoding families are sampled, not enumerated", "reserved and unpredictable instructions, exceptional states and cycle-exact timing are not certified"]
+      "gates": [
+        "instruction-inventory",
+        "thumb-link-halves",
+        "conditional-link",
+        "interworking"
+      ],
+      "open": [
+        "ARM 32-bit encoding families are sampled, not enumerated",
+        "reserved and unpredictable instructions, exceptional states and cycle-exact timing are not certified"
+      ]
     },
     {
       "id": "instruction-execution",
       "domain": "Registers, NZCV, ALU, multiply, loads/writes, lists, byte order and alignment",
-      "gates": ["alu-oracle", "multiply-oracle", "bus-oracle", "block-oracle"],
-      "open": ["coverage of architectural edge conditions is limited to the vectors exercised"]
+      "gates": [
+        "alu-oracle",
+        "multiply-oracle",
+        "bus-oracle",
+        "block-oracle"
+      ],
+      "open": [
+        "coverage of architectural edge conditions is limited to the vectors exercised"
+      ]
     },
     {
       "id": "code-and-data",
       "domain": "Code discovery, PC-relative literals, indirect branches, initialized RAM and executable relocations",
-      "gates": ["static-audit", "arm-dispatch", "thumb-dispatch", "iwram", "memory-ranges", "crt", "crt-forwarder", "resource-contract"],
-      "open": ["arbitrary indirect targets, mixed initialization tables, self-modifying code and structures not proved from the input"]
+      "gates": [
+        "static-audit",
+        "arm-dispatch",
+        "thumb-dispatch",
+        "iwram",
+        "memory-ranges",
+        "crt",
+        "crt-forwarder",
+        "resource-contract"
+      ],
+      "open": [
+        "arbitrary indirect targets, mixed initialization tables, self-modifying code and structures not proved from the input"
+      ]
     },
     {
       "id": "graphics-and-text",
       "domain": "Tiles, maps, sprites, OAM, palettes, windows, scroll, decompression and glyph streams",
-      "gates": ["bios-graphics", "mono-glyphs", "resource-contract"],
-      "open": ["not all GBA rendering modes, effects, formats or frame timings are verified"]
+      "gates": [
+        "bios-graphics",
+        "dynamic-bios-resources",
+        "mono-glyphs",
+        "resource-contract"
+      ],
+      "open": [
+        "not all GBA rendering modes, effects, formats or frame timings are verified"
+      ]
     },
     {
       "id": "audio-and-io",
       "domain": "Key input, IRQ, DMA, PSG, PCM, sequences, waveforms and sample loading",
-      "gates": ["public-demo", "irq", "square-psg", "resource-contract"],
-      "open": ["cycle-accurate IRQ/DMA/APU behavior and all audio engines are not certified"]
+      "gates": [
+        "public-demo",
+        "irq",
+        "square-psg",
+        "resource-contract"
+      ],
+      "open": [
+        "cycle-accurate IRQ/DMA/APU behavior and all audio engines are not certified"
+      ]
     },
     {
       "id": "persistence",
       "domain": "Save media, bounded flash structures, reloading from disk and exact frame checkpoints",
-      "gates": ["save-media", "checkpoint", "resource-contract"],
-      "open": ["save and reload in a synthetic test are not equivalent to a game's own save flow"]
+      "gates": [
+        "save-media",
+        "checkpoint",
+        "resource-contract"
+      ],
+      "open": [
+        "EEPROM and other save media are not covered by this harness",
+        "save and reload in a synthetic test are not equivalent to a game's own save flow"
+      ]
     },
     {
       "id": "runtime-without-rom",
       "domain": "Detached execution, automatic profiles, generated Java parity and rejection of unclassified reads",
-      "gates": ["public-demo", "record-cursors", "recovered-detached", "resource-contract"],
-      "open": ["JVM harness only; installing, packaging and Android UX are not part of this suite"]
+      "gates": [
+        "checkpoint",
+        "record-cursors",
+        "recovered-detached",
+        "resource-contract"
+      ],
+      "open": [
+        "JVM harness only; installing, packaging and Android UX are not part of this suite"
+      ]
     }
   ],
   "gates": {
-    "instruction-inventory": {"node": "tools/tests/arm7tdmi-coverage.js", "quick": true},
-    "thumb-link-halves": {"bash": "java/check-thumb-link-halves.sh", "quick": true},
-    "conditional-link": {"bash": "java/check-arm-conditional-link.sh"},
-    "interworking": {"bash": "java/check-arm-startup-interworking.sh"},
-    "alu-oracle": {"bash": "java/check-detached-alu.sh", "quick": true},
-    "multiply-oracle": {"bash": "java/check-detached-multiply.sh"},
-    "bus-oracle": {"bash": "java/check-detached-bus.sh", "quick": true},
-    "block-oracle": {"bash": "java/check-detached-block.sh"},
-    "static-audit": {"bash": "java/check-static-audit.sh"},
-    "arm-dispatch": {"bash": "java/check-local-arm-dispatch.sh"},
-    "thumb-dispatch": {"bash": "java/check-local-thumb-dispatch.sh"},
-    "iwram": {"bash": "java/check-iwram.sh"},
-    "memory-ranges": {"bash": "java/check-memory-range-startup.sh"},
-    "crt": {"bash": "java/check-typed-crt.sh"},
-    "crt-forwarder": {"bash": "java/check-typed-crt-forwarder.sh"},
-    "bios-graphics": {"bash": "java/check-bios-visual.sh"},
-    "mono-glyphs": {"bash": "java/check-mono-glyph.sh"},
-    "public-demo": {"bash": "java/test.sh", "quick": true},
-    "irq": {"bash": "java/check-irq-bootstrap.sh"},
-    "square-psg": {"bash": "java/check-psg-square.sh"},
-    "save-media": {"bash": "java/check-saves.sh"},
-    "checkpoint": {"bash": "java/test-checkpoint.sh", "quick": true},
-    "record-cursors": {"bash": "java/check-record-cursor.sh"},
-    "recovered-detached": {"bash": "java/check-recovered-detached.sh"},
-    "resource-contract": {"bash": "factory/check-compiler-contract.sh"}
+    "instruction-inventory": {
+      "node": "tools/tests/arm7tdmi-coverage.js",
+      "quick": true
+    },
+    "thumb-link-halves": {
+      "bash": "java/check-thumb-link-halves.sh",
+      "quick": true
+    },
+    "conditional-link": {
+      "bash": "java/check-arm-conditional-link.sh"
+    },
+    "interworking": {
+      "bash": "java/check-arm-startup-interworking.sh"
+    },
+    "alu-oracle": {
+      "bash": "java/check-detached-alu.sh",
+      "quick": true
+    },
+    "multiply-oracle": {
+      "bash": "java/check-detached-multiply.sh"
+    },
+    "bus-oracle": {
+      "bash": "java/check-detached-bus.sh",
+      "quick": true
+    },
+    "block-oracle": {
+      "bash": "java/check-detached-block.sh"
+    },
+    "static-audit": {
+      "bash": "java/check-static-audit.sh"
+    },
+    "arm-dispatch": {
+      "bash": "java/check-local-arm-dispatch.sh"
+    },
+    "thumb-dispatch": {
+      "bash": "java/check-local-thumb-dispatch.sh"
+    },
+    "iwram": {
+      "bash": "java/check-iwram.sh"
+    },
+    "memory-ranges": {
+      "bash": "java/check-memory-range-startup.sh"
+    },
+    "crt": {
+      "bash": "java/check-typed-crt.sh"
+    },
+    "crt-forwarder": {
+      "bash": "java/check-typed-crt-forwarder.sh"
+    },
+    "bios-graphics": {
+      "bash": "java/check-bios-visual.sh"
+    },
+    "mono-glyphs": {
+      "bash": "java/check-mono-glyph.sh"
+    },
+    "public-demo": {
+      "bash": "java/test.sh",
+      "quick": true
+    },
+    "irq": {
+      "bash": "java/check-irq-bootstrap.sh"
+    },
+    "square-psg": {
+      "bash": "java/check-psg-square.sh"
+    },
+    "save-media": {
+      "bash": "java/check-detached-save-media.sh"
+    },
+    "checkpoint": {
+      "bash": "java/test-checkpoint.sh",
+      "quick": true
+    },
+    "record-cursors": {
+      "bash": "java/check-record-cursor.sh"
+    },
+    "recovered-detached": {
+      "bash": "java/check-recovered-detached.sh"
+    },
+    "resource-contract": {
+      "bash": "factory/check-compiler-contract.sh"
+    },
+    "dynamic-bios-resources": {
+      "bash": "java/check-dynamic-bios-resources.sh"
+    }
   }
 }

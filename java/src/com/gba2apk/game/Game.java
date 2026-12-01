@@ -437,8 +437,11 @@ public final class Game {
                 return;
             }
             case 0x0e:case 0x0f: affineSet(no==0x0f);return;
+            case 0x10: unpackBits();return;
             case 0x11:case 0x12: unpack(false,no==0x12);return;
+            case 0x13: unpackHuffman();return;
             case 0x14:case 0x15: unpack(true,no==0x15);return;
+            case 0x16:case 0x17:case 0x18: unpackDelta(no);return;
             default:unsupported("BIOS SWI "+Integer.toHexString(no)+" en "+Integer.toHexString(address));
         }
     }
@@ -532,6 +535,114 @@ public final class Game {
         if(halfword){
             for(int j=0;j<size;j+=2)wh(dst+j,(out[j]&255)|(j+1<size?(out[j+1]&255)<<8:0));
         }else for(int j=0;j<size;j++)wb(dst+j,out[j]);
+    }
+    // RAM-generated resources have no compile-time backing. Decode them
+    // with the same bounded format used by the static resource contracts.
+    // This path never opens an untranslated cartridge range.
+    private int biosBufferEnd(int p,boolean read){
+        if(p>=0x02000000&&p<0x02040000)return 0x02040000;
+        if(p>=0x03000000&&p<0x03007e00)return 0x03007e00;
+        if(p>=0x06000000&&p<0x06018000)return 0x06018000;
+        if(read&&p>=0x08000000&&p<0x0a000000){
+            if(Program.NO_CARTRIDGE){rb(p);return p;}
+            if(p-0x08000000<rom.length)return 0x08000000+rom.length;
+        }
+        unsupported("búfer BIOS fuera de memoria de recursos");return p;
+    }
+
+    private void unpackDelta(int service){
+        int from=R[0],to=R[1],sourceEnd=biosBufferEnd(from,true),destEnd=biosBufferEnd(to,false);
+        boolean word=service==0x18,half=service!=0x16;
+        if((from&3)!=0||sourceEnd-from<4||(half&&(to&1)!=0)||
+                (service==0x17&&to<0x06000000)||(service==0x16&&to>=0x06000000))
+            unsupported("alineación o destino del filtro BIOS");
+        int header=rw(from),bytes=header>>>8;
+        if((header&255)!=(word?0x82:0x81)||bytes==0||bytes>sourceEnd-from-4||bytes>destEnd-to||
+                (half&&(bytes&1)!=0))
+            unsupported("cabecera o tamaño de filtro BIOS");
+        int start=from+4,end=start+bytes;
+        if(start<to+bytes&&to<end)unsupported("búferes BIOS superpuestos");
+        int sum=0;
+        if(word){
+            for(int n=0;n<bytes;n+=2){sum=(sum+rh(start+n))&65535;wh(to+n,sum);}
+        }else if(half){
+            for(int n=0;n<bytes;n+=2){
+                int lo=(sum+rb(start+n))&255;
+                sum=(lo+rb(start+n+1))&255;wh(to+n,lo|(sum<<8));
+            }
+        }else{
+            for(int n=0;n<bytes;n++){sum=(sum+rb(start+n))&255;wb(to+n,sum);}
+        }
+        R[0]=end;R[1]=to+bytes;
+    }
+
+    private void unpackBits(){
+        int from=R[0],to=R[1],info=R[2],sourceEnd=biosBufferEnd(from,true),destEnd=biosBufferEnd(to,false);
+        if(((to|info)&3)!=0||biosBufferEnd(info,true)-info<8)
+            unsupported("alineación o cabecera BitUnPack BIOS");
+        int count=rh(info),srcWidth=rb(info+2),dstWidth=rb(info+3),encodedBias=rw(info+4);
+        if(srcWidth<1||srcWidth>8||(srcWidth&(srcWidth-1))!=0||dstWidth<srcWidth||dstWidth>32||
+                (dstWidth&(dstWidth-1))!=0)
+            unsupported("ancho BitUnPack BIOS fuera de rango");
+        int bytes=count*dstWidth/srcWidth;
+        if(count==0||count>sourceEnd-from||bytes>0x40000||bytes>destEnd-to||(bytes&3)!=0)
+            unsupported("tamaño BitUnPack BIOS fuera de rango");
+        int[] decoded=new int[bytes/4];
+        int at=0,bit=0,mask=(1<<srcWidth)-1;
+        long bias=encodedBias&0x7fffffffL,limit=1L<<dstWidth;
+        for(int i=0;i<count;i++){
+            int v=rb(from+i);
+            for(int k=0;k<8;k+=srcWidth){
+                int index=(v>>>k)&mask;
+                long value=index+((index!=0||encodedBias<0)?bias:0);
+                if(value>=limit)unsupported("valor BitUnPack BIOS fuera de ancho");
+                decoded[at]|=(int)value<<bit;
+                if((bit+=dstWidth)==32){bit=0;at++;}
+            }
+        }
+        for(int i=0;i<decoded.length;i++)ww(to+4*i,decoded[i]);
+        R[0]=from+count;R[1]=to+bytes;
+    }
+
+    private void unpackHuffman(){
+        int from=R[0],to=R[1],sourceEnd=biosBufferEnd(from,true),destEnd=biosBufferEnd(to,false);
+        if(((from|to)&3)!=0||sourceEnd-from<8)
+            unsupported("alineación o cabecera Huffman BIOS");
+        int header=rw(from),bits=header&15,bytes=header>>>8;
+        if((header&240)!=0x20||(bits!=4&&bits!=8)||bytes==0||(bytes&3)!=0||
+                bytes>0x40000||bytes>destEnd-to)
+            unsupported("cabecera o tamaño Huffman BIOS");
+        int root=from+5,stream=root+2*rb(from+4)+1;
+        if(stream<=root+2||(stream&3)!=0||stream>sourceEnd-4)
+            unsupported("árbol Huffman BIOS fuera de búfer");
+        // Forward-only tree edges, no arbitrary pointer chasing. Decode
+        // before writing so malformed streams leave the destination intact.
+        byte[] data=new byte[bytes];
+        int treeEnd=stream,current=root,remain=0,bitword=0,dst=0,low=0,depth=0;
+        boolean odd=false;
+        while(dst<bytes){
+            if(remain==0){
+                if(stream>sourceEnd-4)unsupported("flujo Huffman BIOS incompleto");
+                bitword=rw(stream);stream+=4;remain=32;
+            }
+            int branch=bitword>>>31,controls=rb(current);
+            int next=(current&~1)+2+2*(controls&63)+branch;
+            if(next<=current||next>=treeEnd||++depth>32)
+                unsupported("nodo Huffman BIOS fuera de árbol");
+            bitword<<=1;remain--;
+            if((controls&(128>>>branch))==0){current=next;continue;}
+            int symbol=rb(next);
+            if(symbol>=(1<<bits))unsupported("símbolo Huffman BIOS fuera de rango");
+            if(bits==8)data[dst++]=(byte)symbol;
+            else{
+                if(odd)data[dst++]=(byte)(low|(symbol<<4));
+                else low=symbol;
+                odd=!odd;
+            }
+            current=root;depth=0;
+        }
+        for(int i=0;i<bytes;i+=4)ww(to+i,(data[i]&255)|((data[i+1]&255)<<8)|((data[i+2]&255)<<16)|(data[i+3]<<24));
+        R[0]=stream;R[1]=to+bytes;
     }
     private int saveRead(int a){
         int off=a&0xffff;

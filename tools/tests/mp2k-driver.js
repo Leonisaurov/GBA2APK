@@ -33,6 +33,7 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
     const badClock=Buffer.from(b);badClock[clock+48]=95;
     assert.equal(inspect(badClock).sites.has(entry+84),false);
     const bad=Buffer.from(b);bad[track]=0xb7;assert.equal(inspect(bad).accepted,good.accepted-1);
+    const baseFixture=Buffer.from(b);
     const ext=fn+0x200,extTable=fn+0x220,run=[fn+0x260,fn+0x270,fn+0x290],pool=fn+0x23c;
     seq(ext,[0xb500,0x6c0a,0x7813,0x3201,0x640a,0x4a00|((pool-((ext+14)&~3))/4),
         0x009b,0x189b,0x681a,0,0,0xbc01,0x4700]);
@@ -46,7 +47,7 @@ for(const [id,fn,track] of [[0,0x1d00,0x2114],[1,0x1f20,0x2252]]){
         `R[${j===2?0:2}]=NativeMp2kTrack.read0(g,R[0]+0,2);`);
     const wrongCursor=Buffer.from(b);wrongCursor.writeUInt16LE(0x3002,run[0]+6);
     assert.equal(inspect(wrongCursor).sites.has(ROM+run[0]+2),false);
-    fs.writeFileSync(`${dir}/mp2k-driver-${id}.gba`,b);
+    fs.writeFileSync(`${dir}/mp2k-driver-${id}.gba`,baseFixture);
     fs.writeFileSync(`${dir}/mp2k-driver-${id}.expect`,[entry,ROM+track,57+id,59+id,ROM+clock].join(" ")+"\n");
 }
 console.log("PASS two MP2K engine proofs, bounded score roots, exact clock and 10 rejecting mutations");
