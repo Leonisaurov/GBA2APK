@@ -374,6 +374,32 @@ function prepare(rom,world=[]){
             `(R[${src}]==0x${(base+i).toString(16)}?${v}:${body})`,`g.rb(R[${src}])`);
         sites.set(ROM+at,`R[${dest}]=${code};`);
     }
+    // Two positional outcomes select one independent flag word from a
+    // local stack pair. Prove the bounded classifier and one-based index
+    // before reconstructing either of the ROM-to-stack reads.
+    for(const p of find(rom,0xffff,0x6841,HEADER+10,rom.length-56)){
+        const f=p-10;
+        if(!eq(f,[0xb530,0xb082,0x1c04,0x1c0d])||(h(f+8)&0xff00)!==0x4800||
+            !eq(f+10,[0x6841,0x6800,0x9000,0x9101,0x1c20])||!ok(f+20,4)||
+            (h(f+20)&0xf800)!==0xf000||(h(f+22)&0xf800)!==0xf800||
+            !eq(f+24,[0x0600,0x0e02,0x2a00,0xd013,0x78a1,0x0788,0x2800,0xdb14,0x2003,
+                0x4240,0x4008,0x2102,0x4308,0x70a0,0x1e50,0x0080,0x4468,0x6829,0x6800,0x4301,0x6029]))continue;
+        const scan=f+24+((h(f+20)<<21)>>9)+2*(h(f+22)&2047),call=scan+0x32;
+        if(!eq(scan,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x1c05,0x7968])||
+            !ok(call,4)||(h(call)&0xf800)!==0xf000||(h(call+2)&0xf800)!==0xf800||
+            !eq(scan+0x130,[0x2000,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc02,0x4708]))continue;
+        const bound=call+4+((h(call)<<21)>>9)+2*(h(call+2)&2047);
+        if(!eq(bound,[0xb510,0x0600,0x0e04,0x1c20])||
+            !eq(bound+12,[0x0600,0x2800,0xd001,0x2001,0xe008,0x1c20])||
+            !eq(bound+28,[0x0600,0x2800,0xd101,0x2000,0xe000,0x2002,0xbc10,0xbc02,0x4708]))continue;
+        const base=source(f+8),at=base-ROM;
+        if(base===null||base&3||!ok(at,8)||at<f+66&&at+8>f)continue;
+        const a=w(at),b=w(at+4);
+        if(a===b||![a,b].every(v=>v>0&&v<=128&&(v&(v-1))===0))continue;
+        const addr="0x"+base.toString(16);
+        sites.set(ROM+p,`R[1]=R[0]==${addr}?${b}:g.rw(R[0]+4);`);
+        sites.set(ROM+p+2,`R[0]=R[0]==${addr}?${a}:g.rw(R[0]);`);
+    }
     // This unsigned-byte classifier addresses the entire 256-entry
     // domain. Represent each semantic flag as a bitset and reject banks
     // that cannot be proved to hold the bounded one-hot categories.

@@ -317,3 +317,27 @@ for(const [f,bank,get] of [[0x324,0x650,0x7c0],[0x382,0x716,0x806]]){
     }
 }
 console.log("PASS paired nibble flag columns and independent bounded aliases");
+for(const [f,scan,bound,bank] of [[0x280,0x340,0x540,0x790],[0x2c6,0x3a0,0x5b2,0x834]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const call=(p,t)=>{const x=t-p-4;seq(p,[0xf000|x>>12&2047,0xf800|x>>1&2047]);};
+    const pool=(f+72)&~3;
+    seq(f,[0xb530,0xb082,0x1c04,0x1c0d,0x4800|(pool-((f+12)&~3))/4,0x6841,0x6800,0x9000,0x9101,0x1c20]);
+    w(pool,ROM+bank);call(f+20,scan);
+    seq(f+24,[0x0600,0x0e02,0x2a00,0xd013,0x78a1,0x0788,0x2800,0xdb14,0x2003,0x4240,0x4008,0x2102,0x4308,
+        0x70a0,0x1e50,0x0080,0x4468,0x6829,0x6800,0x4301,0x6029]);
+    seq(scan,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x1c05,0x7968]);call(scan+0x32,bound);
+    seq(scan+0x130,[0x2000,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc02,0x4708]);
+    seq(bound,[0xb510,0x0600,0x0e04,0x1c20]);
+    seq(bound+12,[0x0600,0x2800,0xd001,0x2001,0xe008,0x1c20]);
+    seq(bound+28,[0x0600,0x2800,0xd101,0x2000,0xe000,0x2002,0xbc10,0xbc02,0x4708]);
+    w(bank,16);w(bank+4,64);
+    const sites=x=>prepare(x).sites;
+    assert.match(sites(b).get(ROM+f+10),/\?64:g\.rw/);
+    assert.match(sites(b).get(ROM+f+12),/\?16:g\.rw/);
+    for(const edit of [x=>x.writeUInt32LE(48,bank+4),x=>x.writeUInt16LE(0x2004,bound+38),
+        x=>x.writeUInt16LE(0x1ed0,f+52),x=>x.writeUInt32LE(ROM+f,pool)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(sites(bad).has(ROM+f+12),false);
+    }
+}
+console.log("PASS positional stack flag pairs and rejecting selectors");
