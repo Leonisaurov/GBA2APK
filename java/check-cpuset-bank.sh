@@ -10,6 +10,7 @@ for f in "$d"/*.gba;do
     --no-cartridge --irq-bootstrap --audit "$dir.audit.json"
   "${j}javac" --release 8 -d "$dir/classes" "$dir"/*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/CpuSetBankProbe.java"
-  read -r bank < "$dir.expect"
-  "${j}java" -cp "$dir/classes" com.gba2apk.game.CpuSetBankProbe "$bank"
+  rm "$f"
+  read -r -a fixture < "$dir.expect"
+  "${j}java" -cp "$dir/classes" com.gba2apk.game.CpuSetBankProbe "${fixture[@]}"
 done

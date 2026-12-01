@@ -49,6 +49,40 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
     assert.deepEqual(returnThumb.entries,[dest+1,dest+9,dest+16,dest+25]);
     assert.deepEqual(returnThumb.findings,[]);
     assert.equal(api.installable(b).length,1);
+    const loop=Buffer.from(b),t=(p,v)=>loop.writeUInt16LE(v,src+p);
+    loop.fill(0,src,src+32);
+    t(0,0xf000);t(2,0xf806); // BL to +16
+    t(4,0x4780);              // invalid v4T, must not be decoded unless reachable
+    if(id){
+        t(16,0x4778);         // Thumb BX PC to an ARM loop
+        loop.writeUInt32LE(0xeafffffe,src+20);
+    }else{
+        t(16,0x2751);t(18,0x2f51);t(20,0xd0fd);t(22,0xe7fc);
+    }
+    const proved=api.classify(loop,plan,true);
+    assert.deepEqual(proved.nonReturningCalls,[{site:dest,target:dest+16,isa:"Thumb"}]);
+    assert.deepEqual(proved.findings,[]);
+    assert(!proved.instructions.some(x=>x.offset===4));
+    const independent=api.classify(loop,{...plan,entryPoints:[dest+1,dest+5]});
+    assert(independent.findings.includes("opcode no traducido"));
+    const returns=Buffer.from(loop);
+    if(id)returns.writeUInt32LE(0xe12fff1e,src+20);
+    else returns.writeUInt16LE(0x4770,src+22);
+    assert.deepEqual(api.classify(returns,plan).nonReturningCalls,[]);
+    assert(api.classify(returns,plan).findings.includes("opcode no traducido"));
+    const arm=Buffer.from(b);
+    arm.fill(0,src,src+32);
+    arm.writeUInt32LE(0xeb000002,src); // BL to +16
+    arm.writeUInt32LE(0xe12fff1e,src+4);
+    arm.writeUInt32LE(0xeafffffe,src+16);
+    const armPlan={...plan,thumbEntry:false},closedArm=api.classify(arm,armPlan,true);
+    assert.deepEqual(closedArm.nonReturningCalls,[{site:dest,target:dest+16,isa:"ARM"}]);
+    assert.deepEqual(closedArm.instructions.map(x=>x.offset),[0,16]);
+    arm.writeUInt32LE(0x0b000002,src); // BLEQ: still falls through if not taken
+    assert(api.classify(arm,armPlan,true).instructions.some(x=>x.offset===4));
+    arm.writeUInt32LE(0xeaffffff,src+16); // branch to +20; if it escapes, not proved
+    arm.writeUInt32LE(0xea000020,src+20);
+    assert.deepEqual(api.classify(arm,armPlan).nonReturningCalls,[]);
     if(process.argv[2]){
         const ret=copy+14;
         w(0,0xea00002e);b[0xb2]=0x96;
@@ -61,6 +95,9 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         }
         fs.writeFileSync(`${process.argv[2]}/cpuset-bank-${id}.gba`,b);
         fs.writeFileSync(`${process.argv[2]}/cpuset-bank-${id}.expect`,dest+"\n");
+        b.copy(loop,0,0,src);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");
     }
 }
 console.log("PASS dos productores CpuSet, ARM/Thumb, literales y límites");

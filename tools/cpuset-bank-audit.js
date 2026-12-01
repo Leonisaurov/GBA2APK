@@ -3,6 +3,36 @@ const find=require("./halfword-candidates"),{translateARM,translateThumb}=requir
 const ROM=0x08000000,IWRAM=0x03000000,VECTOR=0x03007ffc;
 const signed=(n,b)=>(n<<(32-b))>>(32-b);
 
+// Prove that every path in a small, in-bank control-flow graph stays in
+// that graph forever. Do not infer this from padding, names, or a single
+// backward branch. Calls, memory, indirect transfers and unknown opcodes
+// are deliberately outside this proof.
+function closedLocalLoop(rom,start,end,entry,thumb){
+    const pending=[[entry,thumb]],seen=new Set();
+    while(pending.length){
+        const [pc,t]=pending.pop(),key=pc*2+Number(t),width=t?2:4;
+        if(seen.has(key))continue;
+        if(seen.size===64||pc<start||pc+width>end||(pc&(width-1)))return false;
+        seen.add(key);
+        if(t){
+            const op=rom.readUInt16LE(pc);
+            if((op&0xf800)===0xe000)pending.push([pc+4+2*signed(op&2047,11),t]);
+            else if((op&0xf000)===0xd000&&((op>>>8)&15)<14)
+                pending.push([pc+4+2*signed(op&255,8),t],[pc+2,t]);
+            else if(op===0x4778)pending.push([(pc+4)&~3,false]);
+            else if(op<0x4000||op===0x46c0)pending.push([pc+2,t]);
+            else return false;
+        }else{
+            const op=rom.readUInt32LE(pc),cond=op>>>28;
+            // B but not BL, in a valid ARMv4T condition.
+            if(cond>=15||(op&0x0f000000)!==0x0a000000)return false;
+            pending.push([pc+8+4*signed(op&0xffffff,24),t]);
+            if(cond!==14)pending.push([pc+4,t]);
+        }
+    }
+    return true;
+}
+
 // Bound a Thumb CpuSet producer without a title, hash or fixed source address.
 function inspect(rom,p){
     const h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
@@ -28,11 +58,18 @@ function inspect(rom,p){
 }
 
 function classify(rom,bank,details=false){
-    const thumbEntry=bank.thumbEntry!==false;
+    const thumbEntry=bank.thumbEntry!==false,closedLoops=new Map(),nonReturningCalls=[];
     const start=bank.source-ROM,end=start+bank.bytes,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const roots=bank.entryPoints||[bank.dest|Number(thumbEntry)],queue=[],seen=new Map(),code=new Set(),literal=new Set(),
         entries=new Set(),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
         instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set(),guardedCalls=[];
+    function mayReturnAfterCall(pc,target,thumb){
+        const key=target*2+Number(thumb);
+        if(!closedLoops.has(key))closedLoops.set(key,closedLocalLoop(rom,start,end,target,thumb));
+        if(!closedLoops.get(key))return true;
+        nonReturningCalls.push({site:bank.dest+pc-start,target:bank.dest+target-start,isa:thumb?"Thumb":"ARM"});
+        return false;
+    }
     function edge(p,thumb,prev=null,entry=true,via="edge"){
         if(p<start||p+(thumb?2:4)>end||(p&(thumb?1:3))){
             findings.add("destino fuera del banco");return;
@@ -118,8 +155,10 @@ function classify(rom,bank,details=false){
         let next=true;
         if(thumb){
             if(pair){
-                edge(p+4+(signed(instr&2047,11)<<12)+2*(h(p+2)&2047),true);
-                edge(p+4,true);next=false;
+                const target=p+4+(signed(instr&2047,11)<<12)+2*(h(p+2)&2047);
+                edge(target,true);
+                if(mayReturnAfterCall(p,target,true))edge(p+4,true);
+                next=false;
             }else if((instr&0xf800)===0xe000){
                 edge(p+4+2*signed(instr&2047,11),true);next=false;
             }else if((instr&0xf000)===0xd000&&((instr>>8)&15)<14){
@@ -153,8 +192,9 @@ function classify(rom,bank,details=false){
         }else{
             const cond=instr>>>28;
             if((instr&0x0e000000)===0x0a000000&&cond!==15){
-                edge(p+8+4*signed(instr&0xffffff,24),false,null,true,(instr&0x01000000)?"call":"branch");
-                if(instr&0x01000000)edge(p+4,false);
+                const target=p+8+4*signed(instr&0xffffff,24);
+                edge(target,false,null,true,(instr&0x01000000)?"call":"branch");
+                if((instr&0x01000000)&&mayReturnAfterCall(p,target,false))edge(p+4,false);
                 next=cond!==14;
             }else if((instr&0x0ffffff0)===0x012fff10){
                 const rm=instr&15,adr=prev===p-4?w(prev):0,kind=(adr&0xfff00000)>>>0;
@@ -253,6 +293,7 @@ function classify(rom,bank,details=false){
     const classified=code.size+Array.from(literal).filter(p=>!code.has(p)).length;
     return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
         entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),
+        nonReturningCalls,
         ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns),externalTargets:Array.from(externalTargets),guardedCalls,
             callOnlyArm:instructions.filter(i=>!i.thumb&&incoming.get((start+i.offset)*2).size===1&&
                 incoming.get((start+i.offset)*2).has("call")).map(i=>i.offset)}:{}),

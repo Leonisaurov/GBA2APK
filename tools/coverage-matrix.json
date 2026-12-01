@@ -57,6 +57,7 @@
       "domain": "ARM/Thumb code copied from ROM to IWRAM or EWRAM, exported entries, interworking and invalidation",
       "gates": [
         "executable-ram",
+        "cpuset-closed-flow",
         "table-executable-ram",
         "word-loop-executable-ram",
         "late-ram-copy",
@@ -255,6 +256,9 @@
     "executable-ram": {
       "bash": "java/check-executable-ram.sh",
       "quick": true
+    },
+    "cpuset-closed-flow": {
+      "bash": "java/check-cpuset-bank.sh"
     },
     "table-executable-ram": {
       "bash": "java/check-crt-executable-banks.sh"

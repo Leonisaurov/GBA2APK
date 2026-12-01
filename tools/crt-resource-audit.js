@@ -157,6 +157,7 @@ function inspectCrtRamCode(rom,regions){
         result.unclassifiedBytes=code.unclassifiedBytes;
         result.findings=code.findings;
         result.unresolved=code.unresolved.sort((a,b)=>a-b);
+        if(code.nonReturningCalls.length)result.nonReturningCalls=code.nonReturningCalls;
         result.withinTranslationSizeLimit=bytes>=16&&bytes<=0x2000;
     }
     return candidates;
