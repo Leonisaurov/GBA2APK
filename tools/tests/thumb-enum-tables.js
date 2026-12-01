@@ -241,3 +241,21 @@ for(const [f,base,n,len] of [[0x224,0x660,3,6],[0x2c2,0x720,4,7]]){
     }
 }
 console.log("PASS repeated mode lookup and independently counted row copy");
+for(const [f,bank,widths] of [[0x240,0x640,[8,12,8,4]],[0x2b2,0x710,[2,9,3,7,11]]]){
+    const b=Buffer.alloc(0x880),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
+        pool=(f+40)&~3,shifts=bank+4*widths.length;
+    const seq=(p,v)=>v.forEach((x,i)=>h(p+2*i,x)),l=(p,r,a,v)=>{h(p,0x4800|r<<8|(a-((p+4)&~3))/4);w(a,v);};
+    seq(f,[0xb500,0x1c02,0x0609,0x0e0b,0x2b00|widths.length-1,0xd808]);
+    l(f+12,1,pool,ROM+bank);seq(f+14,[0x0098,0x1840,0x6800,0x4002]);
+    l(f+22,0,pool+4,ROM+shifts);seq(f+24,[0x1818,0x7800,0x40c2,0x1c10,0xbc02,0x4708]);
+    let shift=0;
+    for(const [i,width] of widths.entries()){b[shifts+i]=shift;w(bank+4*i,(2**width-1)<<shift);shift+=width;}
+    const proof=prepare(b);
+    assert.deepEqual([...proof.sites.keys()],[ROM+f+18,ROM+f+26]);
+    assert.match(proof.sites.get(ROM+f+26),/g.rb/);
+    for(const m of [x=>{x[shifts+1]--;},x=>x.writeUInt32LE(5,bank),
+        x=>x.writeUInt16LE(0x4102,f+28),x=>x.writeUInt32LE(ROM+shifts+1,pool+4)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(prepare(bad).sites.size,0);
+    }
+}
+console.log("PASS disjoint packed-field masks tied to their exact logical shifts");

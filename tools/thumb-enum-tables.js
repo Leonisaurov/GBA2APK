@@ -291,6 +291,29 @@ function prepare(rom,world=[]){
             sites.set(ROM+where,`R[0]=${tree};`);
         }
     }
+    // A packed-record reader pairs masks with right shifts. Recognize
+    // the entire non-overlapping bit partition, not an opaque word bank.
+    for(const p of find(rom,0xffff,0x4002,HEADER+20,rom.length-17)){
+        const f=p-20;
+        if(!ok(f,36)||!eq(f,[0xb500,0x1c02,0x0609,0x0e0b])||(h(f+8)&0xff00)!==0x2b00||
+            !eq(f+10,[0xd808])||(h(f+12)&0xff00)!==0x4900||!eq(f+14,[0x0098,0x1840,0x6800,0x4002])||
+            (h(f+22)&0xff00)!==0x4800||!eq(f+24,[0x1818,0x7800,0x40c2,0x1c10,0xbc02,0x4708]))continue;
+        const masks=source(f+12),shifts=source(f+22),at=masks-ROM,count=(h(f+8)&255)+1;
+        if(count<2||count>16||masks===null||(at&3)||shifts!==masks+count*4||!ok(at,5*count)||
+            at<f+36&&at+5*count>f)continue;
+        let offset=0;
+        const pairs=[];
+        for(let i=0;i<count;i++){
+            const v=w(at+4*i),s=rom.readUInt8(shifts-ROM+i),trim=v>>>s,width=32-Math.clz32(trim);
+            if(s!==offset||offset>=32||!trim||((trim&(trim+1))>>>0)!==0||(v>>>s<<s)>>>0!==v)break;
+            pairs.push({v,s});offset+=width;
+        }
+        if(pairs.length!==count||offset!==32)continue;
+        const literal=v=>"0x"+(v>>>0).toString(16);
+        const m=pairs.reduceRight((z,r,i)=>`R[0]==${literal(masks+4*i)}?${literal(r.v)}:${z}`,"g.rw(R[0])");
+        const right=pairs.reduceRight((z,r,i)=>`R[0]==${literal(shifts+i)}?${r.s}:${z}`,"g.rb(R[0])");
+        sites.set(ROM+f+18,`R[0]=${m};`);sites.set(ROM+f+26,`R[0]=${right};`);
+    }
     // Relocated coordinates consist of three signed selector bytes
     // with a pad, then two signed halfwords. Prove the empty template
     // from its initializer and the separate writer's width/placement.
