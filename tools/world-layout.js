@@ -239,6 +239,61 @@ function prepare(rom){
                 if(!warps.has(a)||!warps.has(end-8)){warps.clear();break;}
             }
         }
+        // Spatial interaction records use a different width from warps.
+        // Prove two independent callers, including one which dispatches
+        // the verified type byte before using script or packed data.
+        const backgrounds=new Map(),backgroundSites=new Map(),backgroundRoots=new Set();
+        if(events.size)for(const p of find(rom,0xffff,0x6904,HEADER+16,rom.length-64)){
+            const a=p-16;
+            if(!eq(a,[0xb5f0,0x0409,0x0c0f,0x0412,0x0c16,0x061b,0x0e1d,0x6840,0x6904,0x78c3,0x2200,
+                0x429a,0xd215,0x0050,0x1880,0x0080,0x1901,0x8808,0x42b8,0xd109,0x8848,0x42b0,0xd106,0x7908,
+                0x42a8,0xd001,0x2800,0xd101,0x1c08,0xe005,0x1c50,0x0600,0x0e02,0x429a,0xd3e9,0x2000,0xbcf0,0xbc02,0x4708]))continue;
+            const uses=[],kinds=new Set();
+            for(const q of find(rom,0xf800,0xf000,HEADER+22,rom.length-232)){
+                if(jump(q)!==a||(h(q-22)&0xff00)!==0x4c00||!headers.has(lit(q-22))||
+                    !eq(q-20,[0x8801,0x3907,0x0409,0x0c09,0x8842,0x3a07,0x0412,0x0c12,0x7903,0x1c20]))continue;
+                if(eq(q+4,[0x1c05,0x2d00,0xd02a,0x68a8,0x2800,0xd105])&&
+                    eq(q+36,[0x0600,0x0e02,0x7968,0x2807,0xd852,0x0080])&&
+                    [118,134,146,158].every((d,i)=>eq(q+d,[0x68a8,0x2100|[3,0,1,2][i]]))&&
+                    eq(q+224,[0x68a8,0xbcf0,0xbc02,0x4708])){
+                    uses.push([q+40,0,5,5,1],...[10,118,134,146,158,224].map(d=>[q+d,0,5,8,4]));
+                    kinds.add(0);
+                }else if(eq(q+4,[0x2800,0xd103,0x2000,0xe005])&&eq(q+16,[0x6880,0x2800,0xd100])){
+                    uses.push([q+16,0,0,8,4]);kinds.add(1);
+                }
+            }
+            if(kinds.size!==2||uses.length>=64)continue;
+            const groups=new Map(),rows=new Map(),scripts=new Set(),descriptors=[...events.keys()];
+            let valid=true;
+            for(const {counts,pointers} of events.values()){
+                const b=pointers[3],n=counts[3];
+                if(!n)continue;
+                if(!ptr(b,12*n)||b<first&&b+12*n>headerBegin||
+                    groups.has(b)&&groups.get(b)!==n){valid=false;break;}
+                groups.set(b,n);
+            }
+            const ordered=[...groups].sort((a,b)=>a[0]-b[0]);
+            for(const [i,[b,n]] of ordered.entries()){
+                const end=b+12*n;
+                if(!valid||i&&b<ordered[i-1][0]+12*ordered[i-1][1]||descriptors.some(d=>d<end&&d+20>b)){
+                    valid=false;break;
+                }
+                for(let j=0;j<n;j++){
+                    const addr=b+12*j,off=addr-ROM,xy=w(off),tag=w(off+4),data=w(off+8),kind=tag>>>8&255;
+                    if(Math.abs((xy<<16)>>16)>2047||Math.abs(xy>>16)>2047||(tag>>>16)!==0||kind>7||
+                        (kind!==7&&data!==0&&!ptr(data,1,0))){valid=false;break;}
+                    rows.set(addr,[xy,tag,data]);if(kind!==7&&data)scripts.add(data);
+                }
+            }
+            if(!valid||!rows.size||rows.size>4096)continue;
+            for(const r of rows)backgrounds.set(...r);
+            for(const s of scripts)backgroundRoots.add(s);
+            backgroundSites.set(a+16,{descriptor:"pointer",reg:4,ptr:0});
+            backgroundSites.set(a+18,{descriptor:"count",reg:3,ptr:0});
+            for(const [d,field,n] of [[34,0,2],[40,2,2],[46,4,1]])uses.push([a+d,0,1,field,n]);
+            for(const [p,reg,ptr,delta,width] of uses)backgroundSites.set(p,{reg,ptr,delta,width});
+            break;
+        }
         // Optional map-indexed resource catalogs use 20-byte records
         // containing a group/map selector and four resource pointers.
         // Cross-check selectors against the entire proved hierarchy.
@@ -713,7 +768,7 @@ function prepare(rom){
         const borders=new Map();
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,warps,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,warps,backgrounds,backgroundRoots,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -737,6 +792,11 @@ function prepare(rom){
                     [82,0,0,6,false],[90,0,0,5,false]])
                     sites.set(ROM+a+off,`R[${reg}]=${signed?"(byte)":""}NativeWorldLayout.warp${n}(g,R[${ptr}]+${d},1);`);
             }
+        }
+        for(const [a,{descriptor,reg,ptr,delta,width}] of backgroundSites){
+            const get=descriptor?`NativeWorldLayout.event${descriptor==="pointer"?"Pointer":"Count"}${n}(g,R[${ptr}],3)`:
+                `NativeWorldLayout.background${n}(g,R[${ptr}]+${delta},${width})`;
+            sites.set(ROM+a,`R[${reg}]=${get};`);
         }
         for(const [start,{reader:a}] of mapResources)for(const [off,dst,src] of [[6,1,0],[24,1,3],[38,1,3],[122,0,0]]){
             const field=off===38?1:0;
@@ -860,6 +920,21 @@ function emit(dir,plans){
                 `if(i>=0){int d=p-W${i}A[i];if(n==1&&d>=0&&d<8)return ((d<4?W${i}XY[i]:W${i}D[i])>>>((d&3)*8))&255;`,
                 `if(n==2&&(d==0||d==2))return (W${i}XY[i]>>>(d*8))&65535;}`,
                 "return n==2?g.ldrh(p):g.rb(p);}");
+        }
+        if(p.backgrounds?.size){
+            const rows=[...p.backgrounds].sort((a,b)=>a[0]-b[0]);
+            for(const [tag,data] of [["A",rows.map(r=>r[0])],["XY",rows.map(r=>r[1][0])],
+                ["K",rows.map(r=>r[1][1])],["D",rows.map(r=>r[1][2])]]){
+                const parts=[];
+                for(let j=0;j<data.length;j+=256)parts.push(data.slice(j,j+256));
+                for(const [j,part] of parts.entries())
+                    out.push(`private static int[] bg${i}${tag}${j}(){return new int[]{${part.map(hex).join(",")}};}`);
+                out.push(`private static final int[] Q${i}${tag}=combine(new int[][]{${parts.map((_,j)=>`bg${i}${tag}${j}()`).join(",")}},${data.length});`);
+            }
+            out.push(`static int background${i}(Game g,int p,int n){int i=java.util.Arrays.binarySearch(Q${i}A,p);if(i<0)i=-i-2;`,
+                `if(i>=0){int d=p-Q${i}A[i];if(n==1&&(d==4||d==5))return (Q${i}K[i]>>>((d&3)*8))&255;`,
+                `if(n==2&&(d==0||d==2))return (Q${i}XY[i]>>>(d*8))&65535;if(n==4&&d==8)return Q${i}D[i];}`,
+                "return n==4?g.rw(p):n==2?g.ldrh(p):g.rb(p);}");
         }
         if(p.mapResources.size){
             for(const [base,{keys}] of p.mapResources)
