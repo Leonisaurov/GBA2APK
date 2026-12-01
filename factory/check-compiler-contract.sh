@@ -63,6 +63,7 @@ node "$root/tools/tests/string-pointer-copies.js" "$d/fixtures"
 node "$root/tools/tests/string-consumer-literals.js" "$d/fixtures"
 node "$root/tools/tests/tagged-slice-descriptors.js" "$d/fixtures"
 node "$root/tools/tests/tagged-slice-descriptors.js" "$d/fixtures" --tiles
+node "$root/tools/tests/tagged-slice-descriptors.js" "$d/fixtures" --tiles --extended
 node "$root/tools/tests/computed-bucket-vtables.js" "$d/fixtures"
 node "$root/tools/tests/paired-fifo-offsets.js" "$d/fixtures"
 node "$root/tools/tests/paired-tile-layout-tables.js" "$d/fixtures"

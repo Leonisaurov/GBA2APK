@@ -1705,8 +1705,14 @@ if (javaDir) {
   if(sliceTiles?.banks.length){
     const out=["package com.gba2apk.game;","final class NativeSliceTiles {"];
     sliceTiles.banks.forEach((words,i)=>{
-      out.push(`static final int[] W${i}=bank${i}();`,
-        `private static int[] bank${i}(){return new int[]{${words.map(w=>"0x"+w.toString(16)).join(",")}};}`);
+      const parts=[];
+      for(let p=0;p<words.length;p+=512){
+        const f="bank"+i+"_"+parts.length,chunk=words.slice(p,p+512);
+        parts.push(f+"()");
+        out.push(`private static int[] ${f}(){return new int[]{${chunk.map(w=>"0x"+w.toString(16)).join(",")}};}`);
+      }
+      out.push(`private static final int[][] W${i}={${parts.join(",")}};`,
+        `static int word${i}(int offset){return W${i}[offset>>>9][offset&511];}`);
     });
     fs.writeFileSync(path.join(javaDir,"NativeSliceTiles.java"),out.concat("}").join("\n")+"\n");
   }

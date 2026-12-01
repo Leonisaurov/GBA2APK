@@ -318,6 +318,20 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
         if(!fields.has(site))fields.set(site,new Map());
         fields.get(site).set(base,{guard,assignment});
     };
+    function referencedSliceLiteral(q,slot){
+        const word=q&~3;
+        if(!fit(word,4))return false;
+        const candidate=w(word)-ROM;
+        if((candidate&3)||!fit(candidate,20))return false;
+        for(let p=word-8;p>=Math.max(0xc0,word-384);p-=2){
+            const op=h(p),r=reg(op,8),add=h(p+2),store=h(p+4),delta=add&255;
+            if((op&0xf800)!==0x4800||((p+4)&~3)+4*(op&255)!==word||
+                (add&0xff00)!==(0x3000|r<<8)||delta<8||delta>48||(delta&7)||
+                (store&0xff00)!==(0x9000|r<<8)||(store&255)===slot)continue;
+            return true;
+        }
+        return false;
+    }
     const x=v=>"0x"+(v>>>0).toString(16)+"u";
     for(const call of find(rom,0xf800,0xf000,0xc0,rom.length-3)){
         const lo=h(call+2);
@@ -343,7 +357,12 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
             if((store&0xf8ff)!==(0x9000|slot))continue;
             const r=reg(store,8),add=h(q-2),ldr=h(q-4),delta=add&255;
             if((add&0xff00)!==(0x3000|r<<8)||(ldr&0xff00)!==(0x4800|r<<8)||
-                delta<8||delta>48||(delta&7))break;
+                delta<8||delta>48||(delta&7)){
+                // A referenced literal can have the same low halfword
+                // as a stack store. Ignore that data, not a real writer.
+                if(referencedSliceLiteral(q,slot))continue;
+                break;
+            }
             const literal=(q&~3)+4*(ldr&255);
             if(!fit(literal,4)||rangesOverlap(literal,4,q-4,6))break;
             const record=w(literal)-ROM+delta;
@@ -351,17 +370,24 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
                 rangesOverlap(record-8,20,q-4,6)||rangesOverlap(record-8,20,target,consumer.pairSite-target+2))break;
             const indexes=w(record-8)-ROM,indexCount=w(record-4),payload=w(record)-ROM,
                 length=w(record+4),tag=w(record+8);
-            if((indexes&1)||indexCount<2||indexCount>64||!fit(indexes,indexCount*2)||
-                indexes+indexCount*2>record-8||(payload&3)||length<16||length>8192||(length&3)||
+            if((indexes&1)||indexCount<2||indexCount>1024||!fit(indexes,indexCount*2)||
+                indexes+indexCount*2>record-8||(payload&3)||length<16||length>65536||(length&3)||
                 !fit(payload,length)||payload+length>record-8||record-8-(payload+length)>32||
                 rangesOverlap(indexes,indexCount*2,payload,length)||tag<1||tag>16)break;
-            // The adjacent index slice has a directly verifiable ordinal
-            // sequence, possibly with flags in its upper bits.
-            const first=h(indexes);
-            if((first&255)!==0||first+indexCount>65536)break;
-            let ordered=true;
-            for(let i=1;i<indexCount;i++)if(h(indexes+2*i)!==first+i){ordered=false;break;}
-            if(!ordered)break;
+            // A compact ordinal slice may have a fixed upper tag.
+            // A larger atlas is only accepted if it is exactly one
+            // index per packed tile, with the index data adjoining the
+            // payload and only three auxiliary high bits allowed.
+            const first=h(indexes), atlas=(tag===5||tag===6)&&
+                length===indexCount*(1<<tag)&&(indexCount<=64||indexes+2*indexCount===payload);
+            let compact=indexCount<=64&&length<=8192&&(first&255)===0&&first+indexCount<=65536,
+                atlasOrdinals=atlas;
+            for(let i=0;i<indexCount&&(compact||atlasOrdinals);i++){
+                const value=h(indexes+2*i);
+                if(value!==first+i)compact=false;
+                if((value&0x0fff)!==i||(value&0x8000)!==0)atlasOrdinals=false;
+            }
+            if(!compact&&!atlasOrdinals)break;
             const base=ROM+record;
             if(descriptors.size===64&&!descriptors.has(base))break;
             append(consumer.tagSite,base,`R[${consumer.desc}]==${x(base)}`,`R[${consumer.tagReg}]=${tag};`);
@@ -451,7 +477,7 @@ module.exports.taggedSliceTileCopies=function taggedSliceTileCopies(rom,slices){
     const ROM=0x08000000,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,bits=n=>{let k=0;for(;n;n&=n-1)k++;return k;};
     const reg=(op,s)=>op>>>s&7,sites=new Map(),banks=[],bodies=new Map();
-    let budget=65536;
+    let budget=131072;
     for(const slice of slices){
         const {tag,length,payload,consumer}=slice,size=1<<tag;
         if(![5,6].includes(tag)||length%size||length>budget||consumer.tagSlot===null||
@@ -508,8 +534,8 @@ module.exports.taggedSliceTileCopies=function taggedSliceTileCopies(rom,slices){
         for(const {at,ptr,dst,regs,part} of body[tag]){
             if(!sites.has(ROM+at))sites.set(ROM+at,[]);
             const off=`(R[${ptr}]-0x${base}u)`,to=`R[${dst}]`;
-            const guard=`(${off}>>>0)<${length}&&(${off}&${size-1})==${part}&&(${to}&3)==0&&${to}>=0x06000000&&${to}<=0x06017ff0`;
-            const assignment=regs.map((r,i)=>`R[${r}]=NativeSliceTiles.W${bank}[(${off}>>>2)+${i}];`).join("")+`R[${ptr}]+=16;`;
+            const guard=`${off}>=0&&${off}<${length}&&(${off}&${size-1})==${part}&&(${to}&3)==0&&${to}>=0x06000000&&${to}<=0x06017ff0`;
+            const assignment=regs.map((r,i)=>`R[${r}]=NativeSliceTiles.word${bank}((${off}>>>2)+${i});`).join("")+`R[${ptr}]+=16;`;
             sites.get(ROM+at).push({guard,assignment});
         }
         banks.push(words);budget-=length;

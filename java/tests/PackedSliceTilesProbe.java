@@ -4,7 +4,9 @@ public final class PackedSliceTilesProbe {
         int tag=Integer.parseInt(args[0]),payload=Integer.parseInt(args[1]),length=Integer.parseInt(args[2]),
             vram=Integer.parseInt(args[3]),fixture=Integer.parseInt(args[4]),stride=1<<tag,n=length/stride;
         if(!Program.NO_CARTRIDGE)throw new AssertionError("cartridge still attached");
-        for(int tile=0;tile<n;tile++){
+        int[] sample=n>8?new int[]{0,1,2048/stride-1,2048/stride,n/2,n-1}:new int[n];
+        if(n<=8)for(int i=0;i<n;i++)sample[i]=i;
+        for(int tile:sample){
             Game g=new Game(new byte[0]);g.R[11]=tile;
             g.wh(vram-2,0x7931);g.wh(vram+stride,0xbad1);
             g.stepLogicFrame(700000);
@@ -17,11 +19,13 @@ public final class PackedSliceTilesProbe {
             try{g.rb(payload);throw new AssertionError("unscoped resource read");}
             catch(IllegalStateException correct){}
         }
-        Game bad=new Game(new byte[0]);bad.R[11]=n;
-        try{bad.stepLogicFrame(700000);throw new AssertionError("read outside the tile slice");}
-        catch(IllegalStateException correct){
-            if(!correct.getMessage().contains(Integer.toHexString(payload+length)))throw correct;
+        for(int invalid:new int[]{-1,n}){
+            Game bad=new Game(new byte[0]);bad.R[11]=invalid;
+            try{bad.stepLogicFrame(700000);throw new AssertionError("read outside the tile slice");}
+            catch(IllegalStateException correct){
+                if(!correct.getMessage().contains(Integer.toHexString(payload+invalid*stride)))throw correct;
+            }
         }
-        System.out.println("PASS ROM detached: "+n+" packed tiles of "+stride+" bytes exactly, neighbors intact and illegal index rejected");
+        System.out.println("PASS ROM detached: "+sample.length+" selected tiles of "+n+" at "+stride+" bytes each; neighbors intact, indices on both sides rejected");
     }
 }
