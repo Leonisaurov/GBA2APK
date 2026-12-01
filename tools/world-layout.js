@@ -68,9 +68,28 @@ function prepare(rom){
             }
         }
         if(!valid||addr!==first||records.length<3||plans.length>=4)continue;
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts})-1;
+        // An independent one-based lookup may carry the rest of the
+        // layout vector, including explicitly empty slots. Every header
+        // ID must refer to the identical layout, not just a valid pointer.
+        let layoutVector=null;
+        for(const reader of readers){
+            const get=jump(reader+50),slot=lit(reader+4);
+            if(!ok(get,38)||!eq(get,[0xb500])||(h(get+2)&0xff00)!==0x4800||lit(get+2)!==slot||
+                !eq(get+4,[0x6800,0x8e41,0x2900,0xd103,0x2000,0xe006])||
+                (h(get+20)&0xff00)!==0x4800||
+                !eq(get+22,[0x3901,0x0089,0x1809,0x6808,0xbc02,0x4708]))continue;
+            const start=lit(get+20),len=(headerBegin-start)/4;
+            if(start===null||len<1||len>1024||!Number.isInteger(len)||!ptr(start,len*4)||
+                records.some(row=>{const id=row[4]>>>16;return id>len||w(start-ROM+4*(id-1))!==row[0];}))continue;
+            const values=Array.from({length:len},(_,i)=>w(start-ROM+4*i));
+            if(values.some(v=>v!==0&&!ptr(v,28)))continue;
+            layoutVector={start,values,get:get+28};
+            break;
+        }
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
+        if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
         for(const a of readers){
             // LDS/STS copy preserves each original register, including
             // the advanced source and the game's distinct destination.
@@ -91,6 +110,11 @@ function emit(dir,plans){
             `private static final int[] I${i}={${p.groups.join(",")},${p.records.length}};`,
             `static int group${i}(Game g,int a){int d=a-${hex(p.base)};return (d&3)==0&&d>=0&&d<${p.groups.length*4}?G${i}[d>>>2]:g.rw(a);}`,
             `static int header${i}(Game g,int a,int b){int d=a-b;if((d&3)==0&&d>=0){for(int j=0;j<G${i}.length;j++)if(G${i}[j]==b){int n=d>>>2;if(n<I${i}[j+1]-I${i}[j])return ${hex(p.headerBegin)}+28*(I${i}[j]+n);break;}}return g.rw(a);}`);
+        if(p.layoutVector){
+            const {start,values}=p.layoutVector;
+            out.push(`private static final int[] L${i}={${values.map(hex).join(",")}};`,
+                `static int layout${i}(Game g,int a,int b){int d=a-b;return b==${hex(start)}&&d>=0&&(d&3)==0&&d<${4*values.length}?L${i}[d>>>2]:g.rw(a);}`);
+        }
         const chunks=[];
         for(let k=0;k<p.records.length;k+=64)chunks.push(p.records.slice(k,k+64).flat());
         out.push(`private static final int[][] H${i}={${chunks.map((_,j)=>`fields${i}_${j}()`).join(",")}};`);
