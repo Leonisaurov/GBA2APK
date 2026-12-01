@@ -1594,6 +1594,7 @@ if (javaDir) {
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,windowLayoutGroups:windowLayout?.plans.length??0},
       startupAndMemory:{typedCrtGroups:typedCrt.length,
+        irqRegistrationCandidates:noCartridge?require("./irq-table-lowering").collectRegistrations(rom).length:0,
         typedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>!r.unresolved).length,0),
         unclassifiedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.unresolved).length,0),
         earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,

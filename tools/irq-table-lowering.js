@@ -47,3 +47,67 @@ module.exports=function(rom){
     }
     return sites;
 };
+
+// Discover registrations without authorizing the indirect call. The writer
+// and the bounded call-site arguments must agree with the same RAM table.
+module.exports.collectRegistrations=function(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length,
+        result=[],setters=new Map(),veneers=new Map();
+    const signed=(n,b)=>(n<<(32-b))>>(32-b);
+    const branch=(p,v)=>p+4+2*signed(v&255,8);
+    for(const p of candidates(rom,0xffff,0x0002,0xc2,rom.length-3)){
+        const entry=p-2,head=h(entry),store=entry+0x92,tail=entry+0xa4;
+        if(!fit(entry,0xde)||(head&0xff00)!==0x4b00||h(entry+4)!==0x6858||h(entry+6)!==0xb510||
+            h(entry+8)!==0x2800||h(entry+12)!==0x4290||
+            ![0x240e,0x00e4,0x1918,0x5119,0x191b,0x605a,0xbc10,0xbc02,0x4708]
+                .every((v,i)=>h(store+2*i)===v))continue;
+        const at=((entry+4)&~3)+4*(head&255),table=fit(at,4)?w(at):0;
+        if((table&3)||table<0x03000000||table+16*8>0x03007ffc||at<entry+0xde)continue;
+        // Slot zero can go straight to the store with an already selected
+        // slot; all other comparisons must select the corresponding slot.
+        const setSlot=(q,i)=>{
+            if(!fit(q,4)||q<tail||q+4>at||h(q)!==(0x2400|i))return false;
+            const b=h(q+2);
+            return (b&0xf800)===0xe000&&q+6+2*signed(b&2047,11)===store+2;
+        };
+        const beq=(q)=>((h(q)&0xff00)===0xd000)?branch(q,h(q)):-1;
+        const zero=beq(entry+10);
+        if(!fit(zero,6)||zero<tail||zero+6>at||h(zero)!==0x0018||h(zero+2)!==0x2400||
+           (h(zero+4)&0xf800)!==0xe000||zero+8+2*signed(h(zero+4)&2047,11)!==store+6||
+           !(beq(entry+14)===zero||setSlot(beq(entry+14),0)))continue;
+        let valid=true;
+        for(let i=1;i<14;i++){
+            const q=entry+16+10*(i-1),target=beq(q+4);
+            if(h(q)!==0x6858+i*128||h(q+2)!==0x2800||
+                (h(q+6)!==0x4290&&h(q+6)!==0x4282)||target!==beq(q+8)||!setSlot(target,i)){valid=false;break;}
+        }
+        if(!valid)continue;
+        setters.set(entry,{setter:base+entry+1,table,slots:15});
+        if(setters.size>32)return [];
+    }
+    if(!setters.size)return result;
+    for(let p=0xc0;fit(p,12);p+=4){
+        if(w(p)!==0xe59fc000||w(p+4)!==0xe12fff1c)continue;
+        const t=w(p+8);
+        if((t&1)&&setters.has(t-base-1))veneers.set(p,setters.get(t-base-1));
+        if(veneers.size>128)return [];
+    }
+    for(let p=0xc8;fit(p,4);p+=4){
+        const op=w(p);
+        if(op>>>24!==0xeb)continue;
+        const known=veneers.get(p+8+4*signed(op&0xffffff,24));
+        if(!known)continue;
+        for(const [m,l] of [[p-8,p-4],[p-4,p-8]]){
+            const maskOp=w(m),ptrOp=w(l);
+            if(((maskOp&0xffffff00)>>>0)!==0xe3a00000||
+                ((ptrOp&0xff7ff000)>>>0)!==0xe51f1000)continue;
+            const mask=maskOp&255,at=l+8+((ptrOp&0x800000)?1:-1)*(ptrOp&4095);
+            if(!mask||(at&3)||!fit(at,4)||at>=p-8&&at<=p)continue;
+            const target=w(at),start=(target&~1)-base;
+            if(!fit(start,target&1?2:4)||(!(target&1)&&(start&3)))continue;
+            result.push({...known,mask,target,call:base+p});
+            if(result.length>128)return [];
+        }
+    }
+    return result;
+};

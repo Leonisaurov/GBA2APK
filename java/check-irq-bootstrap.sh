@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."&&pwd)
+node "$root/tools/tests/irq-registrations.js"
 d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 node "$root/tools/tests/irq-bootstrap-fixture.js" "$d"
