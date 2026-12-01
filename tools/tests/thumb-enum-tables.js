@@ -135,6 +135,19 @@ for(const [f,base,count,setter] of [[0x272,0x5c8,4,0x420],[0x320,0x6a4,7,0x512]]
     assert.deepEqual(x.flagSets.get(ROM+base),ids);
     assert.deepEqual([...x.sites.keys()],[54,60,70,76,86,92].map(d=>ROM+f+d));
     assert.equal(x.flagSets.get(ROM+base).includes(0x7b),false);
+    const router=0x850,routePool=0x908;
+    seq(router,[0xb570,0x24ff,0x2200]);ref(router+6,6,routePool,ROM+base-4);
+    ref(router+8,0,routePool+4,0x03005008);
+    seq(router+10,[0x6803,0x2504,0x575d,0x00d0,0x1a80,0x0080,0x1981,0x2000,0x5608,0x42a8,0xd107,
+        0x7849,0x0609,0x1609,0x2005,0x5618,0x4281,0xd100,0x1c14,0x1c50,0x0600,0x0e02,0x2a00|count-1,
+        0xd9ea,0x2cff,0xd00f]);
+    call(router+86,f);seq(router+94,[0xbc70,0xbc01,0x4700]);
+    for(let i=0;i<count;i++){rom[base+28*i-4]=i%2;rom[base+28*i-3]=i%2;}
+    const world=[{groups:[0,2],records:Array(7).fill(null)}];
+    assert.match(prepare(rom,world).sites.get(ROM+router+32),/g.rb/);
+    assert.equal(prepare(rom).sites.has(ROM+router+26),false);
+    const wrong=Buffer.from(rom);wrong[base-4]=3;
+    assert.equal(prepare(wrong,world).sites.has(ROM+router+26),false);
     for(const edit of [x=>x.writeUInt32LE(ROM+base+24,pool+4),x=>x.writeUInt16LE(0xd9e2,f+108),
         x=>x.writeUInt16LE(0x7010,setter+30),x=>x.writeUInt16LE(0x2a20,f+116),
         x=>x.writeUInt16LE(0x1900,f+52)]){

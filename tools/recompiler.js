@@ -82,7 +82,7 @@ const worldLayoutModule=noCartridge&&javaDir?require("./world-layout"):null;
 const worldLayout=worldLayoutModule?.prepare(rom);
 const scriptRecords=scriptRecordsModule?.prepare(rom,worldLayout?.plans);
 const thumbEnumModule=noCartridge&&javaDir?require("./thumb-enum-tables"):null;
-const thumbEnums=thumbEnumModule?.prepare(rom);
+const thumbEnums=thumbEnumModule?.prepare(rom,worldLayout?.plans);
 const localThumbModule=noCartridge&&javaDir?require("./local-thumb-dispatch"):null;
 const localThumbPlans=[],localThumbLoads=new Map(),guardedThumbTransfers=new Set();
 const localThumbHelpers=[],localThumbHelperLoads=new Map();

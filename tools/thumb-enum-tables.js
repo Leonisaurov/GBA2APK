@@ -2,7 +2,7 @@
 const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0;
 
-function prepare(rom){
+function prepare(rom,world=[]){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const candidates=new Map(),sites=new Map(),tables=new Map(),memberships=new Map(),flagSets=new Map();
     for(const p of find(rom,0xfe00,0x5800,HEADER+8,rom.length-8)){
@@ -200,6 +200,34 @@ function prepare(rom){
         flagSets.set(base,IDs);
         for(const [off,dst] of [[54,0],[60,1],[70,0],[76,1],[86,0],[92,1]])
             sites.set(ROM+f+off,`R[${dst}]=NativeThumbEnumTables.flagId(g,R[1],0x${base.toString(16)});`);
+    }
+    // The optional router consumes the two selector bytes directly
+    // ahead of each proved flag vector. Verify their map identities
+    // independently; unrelated two-byte fields remain inaccessible.
+    if(world.length&&flagSets.size)for(const p of find(rom,0xffff,0x5608,HEADER+26,rom.length-76)){
+        const f=p-26,worker=bl(f+86);
+        if(!ok(f,100)||!eq(f,[0xb570,0x24ff,0x2200])||(h(f+6)&0xff00)!==0x4e00||
+            (h(f+8)&0xff00)!==0x4800||!eq(f+10,[0x6803,0x2504,0x575d,0x00d0,0x1a80,0x0080,0x1981,0x2000,
+                0x5608,0x42a8,0xd107,0x7849,0x0609,0x1609,0x2005,0x5618,0x4281,0xd100,0x1c14,
+                0x1c50,0x0600,0x0e02])||(h(f+54)&0xff00)!==0x2a00||
+            !eq(f+56,[0xd9ea,0x2cff,0xd00f])||!eq(f+94,[0xbc70,0xbc01,0x4700])||
+            !ok(worker,42))continue;
+        const n=(h(f+54)&255)+1,base=source(f+6),slot=source(f+8),flags=flagSets.get(base+4),at=base-ROM;
+        if(base===null||!flags||flags.length!==24*n||!ok(at,28*n)||
+            (h(worker+12)&0xff00)!==0x4800||source(worker+12)!==base+4||slot===null||
+            !(slot>=0x02000000&&slot<=0x0203fffc||slot>=0x03000000&&slot<=0x03007ffc))continue;
+        const reads=[[],[]];
+        for(let i=0;i<n;i++){
+            const row=at+28*i,g=rom.readUInt8(row),m=rom.readUInt8(row+1);
+            if(!world.some(p=>g<p.groups.length&&m<(p.groups[g+1]??p.records.length)-p.groups[g]))break;
+            reads[0].push(g);reads[1].push(m);
+        }
+        if(reads[0].length!==n)continue;
+        for(const [i,off,reg] of [[0,26,0],[1,32,1]]){
+            const from=`R[1]${i?"+1":""}`,suffix=i?`g.rb(${from})`:`(byte)g.rb(${from})`;
+            const typed=reads[i].reduceRight((z,x,j)=>`R[1]==0x${(base+28*j).toString(16)}?${x}:${z}`,suffix);
+            sites.set(ROM+f+off,`R[${reg}]=${typed};`);
+        }
     }
     // Relocated coordinates consist of three signed selector bytes
     // with a pad, then two signed halfwords. Prove the empty template
