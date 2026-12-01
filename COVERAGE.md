@@ -163,6 +163,9 @@ cada transferencia; la lectura general de cartucho sigue cerrada.
 Las cargas por tabla deducen el número de mosaicos del rango de
 destino. Se ejercitan dos tamaños, seis y ocho, y se cotejan el
 orden, el avance de los punteros y las escrituras vecinas.
+Una carga grande comprueba también el borrado del mosaico reservado
+y los límites del atlas. Se comparan cargas de 40 y 124 mosaicos con
+la ejecución original; no se generaliza a copias arbitrarias.
 La creación del sprite restaurado admite dos ubicaciones temporales
 del descriptor de imagen. Cada escritor se verifica por separado y
 se exigen el tamaño, la tupla de recursos y el tiempo de vida en pila.

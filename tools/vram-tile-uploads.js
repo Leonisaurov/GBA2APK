@@ -1,15 +1,25 @@
 "use strict";
 const ROM=0x08000000,hex=x=>"0x"+(x>>>0).toString(16);
+// Aligned ARM memset tail. Verify the zero tile's actual callee as
+// well as the immediately following graphics upload.
+const FILL=[
+    0xe1a02c02,0xe1822422,0xe1822822,0xe1a03002,0xe3510040,0xba00000c,0xe92d03f0,0xe1a04002,
+    0xe1a05003,0xe1a06002,0xe1a07003,0xe1a08002,0xe1a09003,0xe2511020,0xa8a003fc,0xcafffffc,
+    0xe8bd03f0,0x012fff1e,0xe2811020,0xe2511008,0xa8a0000c,0xcafffffc,0x012fff1e,0xe2911004,
+    0xa4802004,0x012fff1e,0xe1b01f81,0x20c020b2,0x44c02001,0xe12fff1e,
+];
 const COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
 function vramTileUploads(rom,banks){
-    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],result={sites,plans,tableSites,tablePlans},size=rom.length,
+    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans},size=rom.length,
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
-    const entries=new Set(),scopes=new Map();
+    const entries=new Set(),fills=new Set(),scopes=new Map();
     for(const bank of banks||[]){
         const a=bank.source-ROM;
         if(!fit(a,bank.bytes))continue;
         const code=new Set(bank.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>i.offset));
         for(const at of code){
+            if(at+FILL.length*4<=bank.bytes&&w(a+at)===FILL[0]&&
+                FILL.every((x,j)=>code.has(at+4*j)&&w(a+at+4*j)===x))fills.add(bank.dest+at);
             const k=at-56;
             if(k>=0&&k+37*4<=bank.bytes&&COPY.slice(14,37).every((x,j)=>code.has(at+4*j)&&w(a+at+4*j)===x))
                 entries.add(bank.dest+k);
@@ -53,6 +63,7 @@ function vramTileUploads(rom,banks){
         }
         if(group.filter(x=>x.varied).length<3||group.some(x=>x.source-ROM<q&&x.source-ROM+x.n>p-12))continue;
         const direct=group.slice();
+        let tableVerified=false;
         if(fit(q,22)&&[0x0020,0x2220,0xcd02,0x3420].every((x,i)=>h(q+6+2*i)===x)&&
             call(q+14)===v&&h(q+18)===0x42b4&&h(q+20)===0xd1f7){
             const dst=literal(q,4),table=literal(q+2,5),end=literal(q+4,6),t=(table??0)-ROM;
@@ -72,8 +83,30 @@ function vramTileUploads(rom,banks){
                         });
                         for(let i=0;i<tiles;i++)group.push({link:(ROM+q+18)|1,source:ptrs[i],dst:dst+32*i,n:32,
                             bytes:Array.from({length:32},(_,j)=>b(first+32*i+j))});
+                        tableVerified=true;
                         tablePlans.push({entry,site:ROM+q+10,table,source:ptrs[0],destination:dst,tiles});
                     }
+                }
+            }
+        }
+        if(tableVerified&&fit(q+22,22)&&h(q+22)===0x2200&&h(q+24)===0x2120&&
+            (h(q+32)>>>8)===0x22&&h(q+36)===0x0112&&call(q+40)===v){
+            const fill=call(q+28),blank=literal(q+26,0),src=literal(q+34,1),dst=literal(q+38,0),
+                bytes=(h(q+32)&255)*16;
+            if(fit(fill,12)&&!(fill&3)&&w(fill)===0xe7fd4778&&w(fill+4)===0xe51ff004&&fills.has(w(fill+8))&&
+                blank>=0x06000000&&blank<0x06010000&&!(blank&31)&&dst===blank+32&&dst+bytes<=0x06010000&&
+                bytes>=1024&&bytes<=4096&&!(bytes&31)&&src!==null&&!(src&3)&&fit(src-ROM,bytes)&&
+                (src-ROM+bytes<=p-12||src-ROM>=q+44)&&(scopes.get(entry)?.length??0)+group.length<32){
+                const data=Array.from({length:bytes},(_,i)=>b(src-ROM+i)),colors=new Set(),diverse=new Set();
+                for(const x of data){colors.add(x&15);colors.add(x>>>4);}
+                for(let i=0;i<bytes;i+=32){
+                    const tile=data.slice(i,i+32);
+                    if(new Set(tile).size>=3)diverse.add(tile.join(","));
+                }
+                if(colors.size>=4&&diverse.size>=8){
+                    const link=(ROM+q+44)|1;
+                    group.push({link,source:src,dst,n:bytes,bytes:data});
+                    atlasPlans.push({entry,link,source:src,destination:dst,tiles:bytes/32});
                 }
             }
         }
@@ -81,10 +114,10 @@ function vramTileUploads(rom,banks){
         if(cases.length+group.length>32)continue;
         for(const c of group){
             const off=`(R[1]-${hex(c.source)})`,raw=c.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("");
-            const byte=j=>`(((int)"${raw}".charAt(_u+${j}))&255)`;
+            const byte=j=>`(((int)_asset.charAt(_u+${j}))&255)`;
             const word=j=>`(${byte(j)}|(${byte(j+1)}<<8)|(${byte(j+2)}<<16)|(${byte(j+3)}<<24))`;
             cases.push({guard:`R[14]==${hex(c.link)}&&${off}>=0&&${off}<=${c.n-32}&&(${off}&31)==0&&R[2]==${c.n-32}-${off}&&R[0]==${hex(c.dst)}+${off}`,
-                assignment:`int _u=${off};`+Array.from({length:8},(_,i)=>`R[${i+3}]=${word(i*4)};`).join("")+"R[1]+=32;"});
+                assignment:`int _u=${off};String _asset="${raw}";`+Array.from({length:8},(_,i)=>`R[${i+3}]=${word(i*4)};`).join("")+"R[1]+=32;"});
         }
         scopes.set(entry,cases);
         plans.push({entry,first:ROM+group[0].start,copies:direct.map(({link,source,dst,n})=>({link,source,dst,n}))});

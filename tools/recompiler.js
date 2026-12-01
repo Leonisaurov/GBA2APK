@@ -1895,6 +1895,7 @@ if (javaDir) {
         packedTilePairCopies:packedTilePairs?.plans.length??0,
         partialBgr555Palettes:partialPalettes?.plans.length??0,
         vramTileUploads:vramUploads?.plans.length??0,
+        vramTileAtlasUploads:vramUploads?.atlasPlans.length??0,
         vramTilePointerTables:vramUploads?.tablePlans.length??0,
         typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0,
         typedThumbEnumTables:thumbEnums?.tables.size??0,typedMembershipTables:thumbEnums?.memberships.size??0,typedRamMixerTables:ramMixerTables?.tables.size??0},

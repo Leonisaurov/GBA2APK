@@ -126,6 +126,7 @@
         "bgr555-partial-palette",
         "vram-tile-uploads",
         "vram-tile-pointer-tables",
+        "vram-tile-atlas",
         "mono-glyphs",
         "arm-nul-glyph",
         "packed-glyphs",
@@ -268,6 +269,9 @@
     "paired-fifo-offsets": {
       "bash": "java/check-paired-fifo-offsets.sh",
       "quick": true
+    },
+    "vram-tile-atlas": {
+      "bash": "java/check-vram-tile-atlas.sh"
     },
     "vram-tile-pointer-tables": {
       "bash": "java/check-vram-tile-pointer-tables.sh"
