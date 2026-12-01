@@ -746,6 +746,27 @@ for(const [f,bank,handlers,thunk,n] of [[0x1a4,0x690,0x4a0,0x580,3],[0x2a0,0x7d4
         x=>x.writeUInt32LE(BASE+bank+1,bank),x=>x.writeUInt16LE(0x46c0,p+56)]){
         const bad=Buffer.from(b);m(bad);assert.equal(inspect(bad),null);
     }
+    if(n>=4){
+        const a=f+0x130,s=a+34,twin=bank+0x50,lit=(p,r,q,v)=>{
+            h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);
+        };
+        const ap=(a+96)&~3;
+        seq(a,[0xb570,0xb081,0x0600,0x0e05,0x1c2e]);
+        lit(a+10,2,ap,0x02001300);lit(a+12,0,ap+4,0x03001340);
+        seq(a+14,[0x7941,0x00c8,0x1840,0x0080,0x1880,0x7f84]);
+        lit(s-8,1,ap+8,BASE+twin);seq(s-6,[0x1e68,0x0080,0x1840,0x6801,0x1c20]);call(s+4,thunk);
+        seq(s+8,[0x0600,0x2800,0xd13a,0x2d03,0xd10b,0x1c20]);call(s+20,thunk+4);
+        seq(s+24,[0x0600,0x2800,0xd132,0x1c20]);call(s+32,thunk+4);
+        seq(s+36,[0x0600,0x2800,0xd12c,0x2d04,0xd10b]);
+        targets.forEach((v,i)=>w(twin+4*i,v));
+        const plan=x=>api.movementClassifiers(x);
+        assert.deepEqual(plan(b).banks.get(BASE+twin),targets);
+        assert.deepEqual(plan(b).sites.get(BASE+s),{base:BASE+twin,reg:1,address:0});
+        for(const mutate of [x=>x.writeUInt32LE(targets[0],twin+4),x=>x.writeUInt16LE(0x46c0,inc+18),
+            x=>x.writeUInt16LE(0x0e01,s+26)]){
+            const bad=Buffer.from(b);mutate(bad);assert.equal(plan(bad).banks.has(BASE+twin),false);
+        }
+    }
 }
 console.log("PASS stack-counter predicate banks across lengths; adjacent live pointers are not included");
 for(const [f,alias,bank,code,veneer,n] of [[0x1a0,0x318,0x6a0,0x420,0x3d0,3],[0x23c,0x368,0x7c0,0x4a4,0x420,7]]){
@@ -926,3 +947,55 @@ for(const [f,geometric,veneer,bank,targets,n] of [[0x240,0x452,0x4b4,0x7a0,0x590
     }
 }
 console.log("PASS normalized two-domain direction banks and bounds-derived callback counts");
+for(const [f,bank,code,thunk,n] of [[0x24c,0x5b8,0x410,0x470,3],[0x320,0x654,0x481&~1,0x550,7]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p),
+        seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),pool=(f+72)&~3,col=bank+4*n;
+    const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    seq(f,[0xb5f0,0x1c1e,0x0612,0x0e15,0x2400,0,0x00a0,0x19c0,0x6801,0x1c28]);
+    const d=thunk-(f+24);seq(f+20,[0xf000|d>>12&2047,0xf800|d>>1&2047]);
+    seq(f+24,[0x0600,0x2800,0xd008,0,0x1820,0x7800,0x7030,0xe008]);
+    seq(f+48,[0x1c60,0x0600,0x0e04,0x2c00|n-1,0xd9e8,0xbcf0,0xbc01,0x4700]);h(thunk,0x4708);
+    lit(f+10,7,pool,BASE+bank);lit(f+30,0,pool+4,BASE+col);
+    const expected=[],classes=[];
+    for(let i=0;i<n;i++){
+        const t=code+6*i;expected.push(BASE+t+1);classes.push(n-i+4);
+        seq(t,[0x2000|i%2,0x4770]);w(bank+4*i,BASE+t+1);b[col+i]=classes[i];
+    }
+    const inspect=x=>api.movementClassifiers(x),p=inspect(b);
+    assert.deepEqual(p.banks.get(BASE+bank),expected);assert.deepEqual(p.bytes.get(BASE+col),classes);
+    assert.deepEqual(p.sites.get(BASE+f+34),{base:BASE+col,reg:0,address:0,byte:true});
+    for(const m of [x=>x.writeUInt16LE(0xd8e8,f+56),x=>x.writeUInt32LE(BASE+col+1,pool+4),
+        x=>x.writeUInt8(classes[0],col+1),x=>x.writeUInt32LE(expected[0],bank+4),x=>x.writeUInt16LE(0x7000,f+36)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(inspect(bad).banks.size,0);
+    }
+}
+console.log("PASS bounded classifier callbacks, verified result bytes, and independently equivalent copied banks");
+for(const [f,bank,leaves,callee,thunk,lo,hi] of [
+    [0x280,0x7a0,0x4e0,0x620,0x648,0xc8,0x48],[0x352,0x874,0x5a2,0x660,0x6fc,0x48,0x80]
+]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),p=f+26,pool=(f+96)&~3;
+    const call=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    const regs=m=>Array.from({length:8},(_,i)=>i).filter(i=>m&1<<i),a=regs(lo),c=regs(hi),n=a.length+c.length;
+    seq(f,[0xb5f0,0x4647,0xb480,0xb080|n,0x1c05,0x4688,0x1c1c,0x0612,0x0e12,0x0624,0x0e24,
+        0x4669,0x4800|((pool-((p+2)&~3))/4),0xc800|lo,0xc100|lo,0xc800|hi,0xc100|hi,
+        0x1c28,0x4641,0x1c23]);w(pool,BASE+bank);
+    call(p+14,callee);h(callee,0x4770);
+    seq(p+18,[0x00a4,0x466f,0x1939,0x7e28,0x0700,0x0f00,0x6809]);call(p+32,thunk);h(thunk,0x4708);
+    seq(p+36,[0x1c02,0x0612,0x0e12,0x1c28,0x4641]);call(p+46,callee);
+    seq(p+50,[0xb000|n,0xbc08,0x4698,0xbcf0,0xbc01,0x4700]);
+    const words=Array.from({length:n},(_,i)=>BASE+leaves+16*i+1);
+    words.forEach((v,i)=>{
+        w(bank+4*i,v);seq(leaves+16*i,[0x0600,0x0e00,0x4901,0x1840,0x7800,0x4770]);
+    });
+    const proof=x=>api.stackCallbackCopies(x),x=proof(b);
+    assert.deepEqual(x.sites.get(BASE+p),{source:BASE+bank,sourceReg:0,rows:a.map((reg,i)=>({reg,t:words[i]}))});
+    assert.deepEqual(x.sites.get(BASE+p+4),{source:BASE+bank+4*a.length,sourceReg:0,rows:c.map((reg,i)=>({reg,t:words[a.length+i]}))});
+    assert.deepEqual([...x.targets],words);
+    for(const edit of [x=>x.writeUInt16LE(0xc100|hi^8,p+6),x=>x.writeUInt16LE(0xb080|n+1,f+6),
+        x=>x.writeUInt16LE(0x4770,thunk),x=>x.writeUInt32LE(words[0]-1,bank+4*a.length),
+        x=>x.writeUInt16LE(0x4668,f+22)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(proof(bad).sites.size,0);
+    }
+}
+console.log("PASS two-segment stack copies preserve source increments, register masks and every callback entry");

@@ -786,13 +786,13 @@ function buildBlockTop(addr, thumb, queue) {
         }
       }
       if(stackCallbackCopies?.sites.has(a)&&c!==null){
-        const {source,rows}=stackCallbackCopies.sites.get(a);
+        const {source,rows,sourceReg=1}=stackCallbackCopies.sites.get(a);
         const restore=rows.map(({reg,t})=>`R[${reg}]=${t};`).join("");
-        c=`if(R[1]==${source}){${restore}R[1]+=${4*rows.length};}else{ ${c} }`;
+        c=`if(R[${sourceReg}]==${source}){${restore}R[${sourceReg}]+=${4*rows.length};}else{ ${c} }`;
       }
       if(effectCallbacks?.sites.has(a)){
-        const {base,reg,address=reg,bankReg}=effectCallbacks.sites.get(a);
-        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.effect(g,R[${address}],${base});`:
+        const {base,reg,address=reg,bankReg,byte}=effectCallbacks.sites.get(a);
+        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.${byte?"effectByte":"effect"}(g,R[${address}],${base});`:
           `R[${reg}]=NativeThumbCallbacks.nested(g,R[${address}],R[${bankReg}],${base});`;
       }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
@@ -1691,7 +1691,7 @@ if (javaDir) {
   if(audioPlayers&&audioPlayers.plans.length)audioPlayersModule.emit(javaDir,audioPlayers.plans);
   if(directSound&&directSound.plans.length)directSoundModule.emit(javaDir,directSound.plans);
   if(thumbCallbackPlans.length||objectMethods?.sites.size||publishedActorCatalog?.propertyReads.size||effectCallbacks?.banks.size)
-    thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods,publishedActorCatalog?.columns,effectCallbacks?.banks,effectCallbacks?.nested);
+    thumbCallbacks.emit(javaDir,thumbCallbackPlans,objectMethods,publishedActorCatalog?.columns,effectCallbacks?.banks,effectCallbacks?.nested,effectCallbacks?.bytes);
   if(screenMap&&screenMap.maps.length)require("./screen-map-lowering").emit(javaDir,screenMap.maps);
   if(uiText)require("./ui-text-lowering").emit(javaDir,uiText.records);
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);
