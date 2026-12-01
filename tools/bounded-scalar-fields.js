@@ -498,12 +498,57 @@ module.exports.inlineAllocatedAscii=function inlineAllocatedAscii(rom,banks=[]){
             }
         }
     }
+    function reusedInline(p,src,dst,regs){
+        const step=p-40;
+        if(!fit(step,48))return false;
+        const markerRead=h(p+4),temp=markerRead&7;
+        if(!exact(p+4,[0x7800|src<<3|temp,0x7000|dst<<3|temp])||temp===src||temp===dst)return false;
+        const obj=h(p-2)>>>3&7,kept=h(p-10)>>>3&7,sizeReg=h(step)>>>3&7;
+        const lanes=[src,dst,obj,kept,sizeReg];
+        if(obj<4||kept<4||sizeReg<4||new Set(lanes).size!==lanes.length||
+            regs.some(x=>x===obj||x===kept||x===sizeReg)||[obj,kept,sizeReg].includes(temp)||
+            !move(p-10,src,kept)||!add(p-2,dst,obj,dst))return false;
+        const marker=load(p-12,kept),other=load(p-8,dst),offset=load(p-4,dst),
+            total=load(step-2,sizeReg,true);
+        if(!marker||!offset||!other||!total||
+            !exact(p-6,[0x4680|dst<<3|1])||!move(step,0,sizeReg))return false;
+        const heap=call(step+2),fill=call(step+12),fill2=call(step+24),checked=heap===null?null:allocator(heap);
+        if(!checked||fill===null||fill!==fill2||
+           !move(step+6,obj,0)||!move(step+8,2,sizeReg)||!exact(step+10,[0x2100])||
+           !isFillVeneer(fill)&&!exact(fill,[0x2a00,0xd003,0x7001,0x3001,0x3a01,0xd1fb,0x4770]))return false;
+        const interior=load(step+16,dst),count=load(step+18,2,true);
+        if(!interior||!count||!count.value||!exact(step+20,[0x2100])||!add(step+22,0,obj,dst))return false;
+        const size=total.value,off=offset.value,source=marker.value-ROM;
+        if(size<12||size>0x10000||off+9>size||other.value>=size||interior.value+count.value>size||
+            (off&3)||(source&3)||!fit(source,9)||rom.readUInt8(source+8)!==0)return false;
+        let letters=0;
+        for(let i=0;i<8;i++){
+            const v=rom.readUInt8(source+i);
+            if(v<32||v>126)return false;
+            if(v>=65&&v<=90||v>=97&&v<=122)letters++;
+        }
+        if(letters<2||overlap(source,9,step-2,p+8-step+2)||checked.spans.some(([x,n])=>overlap(source,9,x,n))||
+            [marker,other,offset,total,interior,count].some(ref=>ref.pool&&
+                (overlap(source,9,ref.at,4)||overlap(ref.at,4,step-2,p+8-step+2))))return false;
+        const whole=((size+3)&~3)+8,o=`R[${obj}]`,hdr=`g.rw(${o}-4)`;
+        const chunk=x=>`((${x})>=${whole}&&(${x})<=${whole+8}&&((${x})&3)==0)`;
+        const live=`${o}>=0x02000008&&${o}<=0x02040000-${whole+4}&&(${o}&7)==0&&`+
+            `(${chunk(hdr)}||${hdr}==-4&&${chunk(`g.rw(${o}-8)`)})`;
+        const guard=j=>`Program.NO_CARTRIDGE&&R[${kept}]==${hex(marker.value)}&&R[${src}]==${hex(marker.value+j)}&&R[${dst}]==${o}+${off+j}&&${live}`;
+        ops.set(ROM+p,{guard:guard(0),assignment:`R[${regs[0]}]=${hex(w(source))};R[${regs[1]}]=${hex(w(source+4))};R[${src}]+=8;`});
+        ops.set(ROM+p+4,{guard:guard(8),assignment:`R[${temp}]=0;`});
+        plans.push({source:marker.value,site:ROM+p,offset:off,size});
+        return true;
+    }
     for(const p of find(rom,0xf800,0xc800,0xe0,rom.length-7)){
         const a=h(p),b=h(p+2),src=a>>>8&7,dst=b>>>8&7,mask=a&255;
         if(src===dst||(b&0xf8ff)!==(0xc000|mask)||(mask&(1<<src|1<<dst)))continue;
         const regs=Array.from({length:8},(_,r)=>r).filter(r=>mask&(1<<r));
         if(regs.length===3)uniform(p,src,dst,regs);
-        if(plans.length>=32||regs.length!==2||!exact(p+4,[0x7800|src<<3|src,0x7000|dst<<3|src]))continue;
+        if(plans.length>=32&&uniformPlans.length>=32)break;
+        if(plans.length>=32||regs.length!==2)continue;
+        if(reusedInline(p,src,dst,regs))continue;
+        if(!exact(p+4,[0x7800|src<<3|src,0x7000|dst<<3|src]))continue;
         const disp=load(p-6,dst),text=load(p-4,src);
         if(!disp||!text)continue;
         let obj=-1;
