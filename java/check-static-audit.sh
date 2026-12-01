@@ -75,9 +75,12 @@ assert.deepEqual(calls.sitesWithoutJavaFallback.map(s=>s.entryReachable),[true,f
 const src=require("node:fs").readFileSync(process.argv[4]+"/java/src/com/gba2apk/game/Game.java","utf8");
 const swi=src.slice(src.indexOf("    void swi("),src.indexOf("    private static final int[] ARC_COEFFICIENTS"));
 const runtime=[...swi.matchAll(/case (0x[0-9a-f]+|[0-9]+):/g)].map(m=>Number(m[1])).sort((a,b)=>a-b);
-const all=audit({entry:site,discarded:new Set(),budget:100,blocks:[{
+const allCalls=audit({entry:site,discarded:new Set(),budget:100,blocks:[{
     key:site,succs:[],auditBiosCalls:Array.from({length:256},(_,service)=>({site:site+4*service,service}))
-}]}).coverage.biosCalls.byService;
-assert.deepEqual(Object.entries(all).filter(([_,r])=>r.javaFallback!==null).map(([k])=>Number(k)),runtime);
+}]}).coverage.biosCalls;
+assert.equal(allCalls.emittedSites,43);
+assert.deepEqual(allCalls.outsideBiosTable,{armSites:213,thumbSites:0,entryReachableSites:213});
+assert.equal(allCalls.byService[0xff],undefined);
+assert.deepEqual(Object.entries(allCalls.byService).filter(([_,r])=>r.javaFallback!==null).map(([k])=>Number(k)),runtime);
 console.log("PASS faltantes por presupuesto, inventario separado y perfil vacío sin falsa compatibilidad");
 NODE

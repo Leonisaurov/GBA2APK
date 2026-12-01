@@ -34,6 +34,16 @@ const rom = fs.readFileSync(romPath);
 const javaPos = process.argv.indexOf("--java-dir");
 const javaDir = javaPos < 0 ? null : process.argv[javaPos + 1];
 const noCartridge = process.argv.includes("--no-cartridge");
+// A long erased suffix is not an unbounded sequence of standalone Thumb
+// BL halves. Keep alignment and the first possible half/link at the edge;
+// the ROM bytes remain available to independent resource proofs.
+function erasedCodeTail(){
+  if(!noCartridge)return rom.length;
+  let end=rom.length;
+  while(end>0xc0&&rom[end-1]===0xff)end--;
+  return rom.length-end<0x1000?rom.length:Math.min(rom.length,((end+1)&~1)+4);
+}
+const erasedTail=erasedCodeTail(),paddingStarts=new Set();
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
@@ -643,6 +653,11 @@ const ninstrOf = (ls) => ls.filter(l => l.trim().startsWith("/* 0x")).length;
 function buildBlockTop(addr, thumb, queue) {
   const key = ((addr & ~1) | (thumb ? 1 : 0)) >>> 0;
   if (visited.has(key) || discarded.has(key)) return;
+  if(erasedTail!==rom.length&&addr-ROM_BASE>=erasedTail){
+    paddingStarts.add(key);
+    discarded.add(key);
+    return;
+  }
   visited.add(key);
   const lines = [];
   if(uiText&&uiText.used.has(key))
@@ -693,7 +708,7 @@ function buildBlockTop(addr, thumb, queue) {
   const auditExternal=[];
   while (n < MAX_INSTR_PER_BLOCK && blocks.length < maxBlocks) {
     const off = a - ROM_BASE;
-    if (!inRom(off) || seenLocal.has(a >>> 0)) break;
+    if (!inRom(off) || off>=erasedTail || seenLocal.has(a >>> 0)) break;
     /* Corte en objetivo de rama: si la instrucción que VAMOS a leer es destino de
      * alguna rama conocida, ahí debe empezar un bloque propio. Sin esto el lazo
      * `bne 0x224` (dentro del bloque 0x220..0x226 de boot_test) hace que al volver
@@ -1098,6 +1113,9 @@ function buildBlockTop(addr, thumb, queue) {
     } else {
       if (off + 4 > rom.length) break;
       const instr = romU32(off) >>> 0;
+      // ARM7TDMI ignores NV. An all-ones padding word is not an SWI
+      // boundary and must not spend the block budget one word at a time.
+      const armSwi=(instr>>>28)!==15&&(instr&0x0f000000)===0x0f000000;
       const asm = disasmARM(instr, a);
       let c = translateARM(instr, a);
       if(noCartridge&&instr===0xef0b0000)c=lowerPaletteTransfer(off,false,n)||c;
@@ -1174,7 +1192,7 @@ function buildBlockTop(addr, thumb, queue) {
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
       lines.push(`  R[15] = 0x${((a + 8) >>> 0).toString(16)}u;`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
-      if(auditPath&&(instr&0x0f000000)===0x0f000000)auditBiosCalls.push({site:a,service:instr>>>16&255});
+      if(auditPath&&armSwi)auditBiosCalls.push({site:a,service:instr>>>16&255});
       const fl = armFlow(instr, a);
       if(auditPath&&fl.term==="dyn"&&!guardedLocalTransfers.has(a))
         auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit.indirectFamily(false,instr)};
@@ -1255,7 +1273,7 @@ function buildBlockTop(addr, thumb, queue) {
       }
       prevAddr = a;
       a = (a + 4) >>> 0;
-      if (javaDir && (instr & 0x0F000000) === 0x0F000000) {
+      if (javaDir && armSwi) {
         continuation={addr:a,returns:false};
         lines.push(`  R[15] = 0x${a.toString(16)}u;`);
         succs.push({ addr: a, thumb: false }); term = true; break;
@@ -1708,6 +1726,8 @@ if (javaDir) {
   if(translatedPalettes)console.error(`[sin-cartucho] ${translatedPalettes} transferencias convertidas a colores RGB`);
   if(auditPath){
     const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks});
+    summary.codeDiscovery={erasedTailStart:erasedTail===rom.length?null:ROM_BASE+erasedTail,
+      discardedTailEntrances:paddingStarts.size};
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
     summary.profileInputs={seedCount:profile?.seeds.length??null,
       observedStarts:profile?.observed?.length??0,requestedRelocations:profile?.relocations.length??null,

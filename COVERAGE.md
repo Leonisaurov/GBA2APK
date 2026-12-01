@@ -36,7 +36,11 @@ Usa un nombre de salida nuevo para cada auditoría. Conserva la revisión de
 Git, el estado de cada prueba y los motivos de rechazo. En la salida
 de `--audit`, `coverage.biosCalls` distingue llamadas SWI emitidas por
 ISA, sitios alcanzables en el grafo estático y servicios sin respaldo
-general en Java. No confunde la presencia del respaldo con la fidelidad
+general en Java. No cuenta el relleno ARM con condición NV como una
+llamada, y separa los valores fuera de la tabla BIOS oficial. El sufijo
+largo de cartucho rellenado con FF se excluye del descubrimiento de
+código, no del análisis de datos. Las entradas descartadas se reportan
+en `codeDiscovery`. No confunde la presencia del respaldo con la fidelidad
 de la rutina ni con haber ejecutado la llamada. No cuentes como
 cobertura código que el análisis solo vio como candidato. Para una ROM
 externa, comprueba por separado el arranque con perfil vacío, qué recursos

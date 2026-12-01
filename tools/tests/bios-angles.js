@@ -1,15 +1,21 @@
 "use strict";
 const fs=require("node:fs"),dir=process.argv[2],ROM=0x08000000,base=0x220;
 for(const [name,thumb] of [["arm",false],["thumb",true]]){
-    const b=Buffer.alloc(0x300),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x10300),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     w(0,0xea00007e);b[0xb2]=0x96;
     w(0x200,0xe59fc000);w(0x204,0xe12fff1c);w(0x208,ROM+base+Number(thumb));
     // Branch on a caller-provided selector so both distinct SWIs belong to the translated CFG.
     if(thumb){
         [0x2c00,0xd002,0xdf0a,0xe7fe,0x46c0,0xdf09,0xe7fe].forEach((op,i)=>h(base+2*i,op));
     }else{
-        [0xe3540000,0x0a000001,0xef0a0000,0xeafffffe,0xef090000,0xeafffffe].forEach((op,i)=>w(base+4*i,op));
+        [...Array(16).fill(0xffffffff),0xe3540000,0x0a000001,0xef0a0000,0xeafffffe,
+            0xef090000,0xeafffffe].forEach((op,i)=>w(base+4*i,op));
     }
+    // An unrelated odd pointer looks like a Thumb entry inside a long
+    // erased tail. This used to spend the remaining budget one BL suffix
+    // at a time, although there is no proven prefix anywhere in the tail.
+    w(0x2f0,ROM+0x4111);
+    b.fill(255,0x300);
     fs.writeFileSync(dir+"/"+name+".gba",b);
 }
 const signedWord=n=>BigInt.asIntN(32,n),mulShift=(a,b,n)=>signedWord(a*b)>>BigInt(n);

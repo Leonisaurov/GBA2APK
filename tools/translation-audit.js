@@ -91,9 +91,14 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
     const suffixSites=[...bySite.values()].filter(x=>x.family==="thumb.bl-suffix"),
         provenSuffixes=new Set([...linkEdges.values()].map(x=>x.suffix));
     const literalOverlap=suffixSites.filter(x=>wordLiterals.has(x.site&~3));
-    const biosByService={};
+    const biosByService={},outsideBiosTable={armSites:0,thumbSites:0,entryReachableSites:0};
     for(const x of biosSites.values()){
         const label=BIOS_FALLBACK.get(x.service),k=x.service;
+        if(k>0x2a){
+            outsideBiosTable[x.isa+"Sites"]++;
+            if(x.entryReachable)outsideBiosTable.entryReachableSites++;
+            continue;
+        }
         const row=biosByService[k]??{javaFallback:label??null,armSites:0,thumbSites:0,entryReachableSites:0};
         row[x.isa+"Sites"]++;
         if(x.entryReachable)row.entryReachableSites++;
@@ -107,8 +112,10 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         coverage:{instructions:{scope:"unique emitted instruction addresses reached by the audited static graph",modes:instructionModes},
             biosCalls:{
                 scope:"unique emitted SWI sites; Java fallback presence is not runtime reachability or hardware fidelity",
-                emittedSites:biosSites.size,byService:biosByService,
-                sitesWithoutJavaFallback:[...biosSites.values()].filter(x=>!BIOS_FALLBACK.has(x.service)).slice(0,24)
+                emittedSites:[...Object.values(biosByService)].reduce((n,r)=>n+r.armSites+r.thumbSites,0),
+                byService:biosByService,outsideBiosTable,
+                sitesWithoutJavaFallback:[...biosSites.values()].filter(x=>x.service<=0x2a&&!BIOS_FALLBACK.has(x.service))
+                    .sort((a,b)=>Number(b.entryReachable)-Number(a.entryReachable)||a.site-b.site).slice(0,24)
             },
             indirectTransfers:{
                 scope:"unresolved indirect terminators in emitted blocks; no claims about undecoded code, conditional ARM exits or live coverage",
