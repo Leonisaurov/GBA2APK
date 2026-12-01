@@ -8,7 +8,10 @@ volver al juego que reveló el fallo para comprobar que el cambio resuelve el
 problema original.
 
 La prioridad de esta etapa es la traducción general y su verificación con
-programas y juegos independientes. Las funciones de esta página se retoman
+programas y juegos independientes. Los recorridos de juego son regresiones
+cortas; los estados raros se fuerzan y se comparan de forma reproducible.
+El [inventario de brechas](COVERAGE.md) distingue cobertura, límites y
+pruebas de aceptación por familia. Las funciones de esta página se retoman
 cuando esa etapa deje margen; ninguna se da por entregada por existir en un
 prototipo anterior.
 

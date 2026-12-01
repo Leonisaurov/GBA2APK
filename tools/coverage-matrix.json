@@ -68,6 +68,7 @@
         "ram-mixer-tables",
         "late-ram-copy",
         "dma-ram-copy",
+        "partial-crt-code-islands",
         "iwram",
         "memory-ranges",
         "crt-forwarder",
@@ -87,6 +88,7 @@
         "lcd-effects",
         "obj-palette-variants",
         "dynamic-bios-resources",
+        "forced-resource-variants",
         "mono-glyphs",
         "packed-glyphs",
         "resource-contract"
@@ -216,6 +218,10 @@
       "bash": "java/check-object-palette-variants.sh",
       "quick": true
     },
+    "forced-resource-variants": {
+      "bash": "java/check-forced-resource-variants.sh",
+      "quick": true
+    },
     "bitmap-affine": {
       "bash": "java/check-bitmap-affine.sh"
     },
@@ -293,6 +299,10 @@
     },
     "table-executable-ram": {
       "bash": "java/check-crt-executable-banks.sh"
+    },
+    "partial-crt-code-islands": {
+      "bash": "java/check-partial-crt-code-islands.sh",
+      "quick": true
     },
     "ram-mixer-tables": {
       "node": "tools/tests/ram-mixer-tables.js",

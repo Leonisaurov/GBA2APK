@@ -1,0 +1,39 @@
+# Cobertura del traductor GBA2APK
+
+**Criterio de aceptación:** el resultado se mide por instrucciones,
+estructuras y estados verificados, no por cuánto se ha recorrido en un juego.
+El objetivo es traducir GBA a código para Android antes de distribuir
+el APK. El arnés comprueba Java sin cartucho en ejecución; las pruebas de
+Android y de experiencia de juego se registran por separado.
+
+## Qué verifica cada familia y qué sigue abierto
+
+| Familia | Evidencia reproducible | Brecha que sigue abierta |
+| --- | --- | --- |
+| ARM7TDMI, ARM y Thumb | Inventario de las formas Thumb-1; oráculos de registros, flags, memoria y alineación; casos explícitos de bancos de registros y retornos de excepción. Se rechazan codificaciones posteriores cuando se distinguen de ARMv4T. | No se probaron exhaustivamente las combinaciones ARM, los casos impredecibles, las excepciones del hardware ni sus tiempos exactos. |
+| Flujo de control y código en RAM | Saltos indirectos cerrados, tablas de destinos, reubicación por DMA/CpuSet, enlaces entre ARM y Thumb, invalidación tras escrituras. En una copia mixta, las regiones cerradas pueden aislarse de las regiones no clasificadas. | Los destinos no acotados, los solapamientos ambiguos y el código generado o modificado arbitrariamente en RAM siguen abiertos. Una zona no clasificada no se entrega como datos ni se ejecuta. |
+| Recursos y estados raros | Formatos BIOS probados por separado. Dos ROMs sintéticas fuerzan una condición poco frecuente y comparan que se cargue el recurso correcto por código traducido. OBJ prueba las 16 paletas, 4/8 bpp, geometría, mapeo 1D/2D, volteo, transparencia y sustituciones de color. | Las pruebas no certifican el algoritmo de aparición de un shiny en un juego concreto. Faltan familias de tablas, fuentes y recursos compartidos o elegidos por lógica que todavía no se ha podido acotar. |
+| Sistemas de la consola | Pruebas separadas de interrupciones, gráficos, efectos y audio, entrada, SRAM, Flash y EEPROM. | No hay certificación de sincronización exacta; faltan más drivers y variantes de dispositivo. El protocolo de enlace y la UX Android se prueban aparte. |
+| Validación externa | Pruebas de hardware públicas sin perfiles y títulos de cadenas de compilación distintas. FireRed se usa como una regresión breve, no como objetivo ni contador de compatibilidad. | ZenF aún detiene una lectura de metadatos de fuente. Apotris reveló copias mixtas de arranque; no se considera jugable por avanzar un bloque. Los resultados no equivalen a compatibilidad universal. |
+
+Fuentes de referencia para las pruebas: [resumen de instrucciones de Arm](https://developer.arm.com/documentation/dui0204/h/arm-and-thumb-instructions/instruction-summary),
+[intercambio de modos en ARMv4T](https://developer.arm.com/community/arm-community-blogs/b/architectures-and-processors-blog/posts/branch-and-call-sequences-explained)
+y [manual de programación AGB, recursos OBJ](https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf#page=61).
+
+## Cómo comprobarlo
+
+```sh
+node tools/coverage-suite.js --plan
+node tools/coverage-suite.js --full /tmp/gba2apk-coverage.json
+bash java/check-forced-resource-variants.sh
+bash java/check-object-palette-variants.sh
+bash java/check-partial-crt-code-islands.sh
+```
+
+Usa un nombre de salida nuevo para cada auditoría. Conserva la revisión de
+Git, el estado de cada prueba y los motivos de rechazo. No cuentes como
+cobertura código que el análisis solo vio como candidato. Para una ROM
+externa, comprueba por separado el arranque con perfil vacío, qué recursos
+se tradujeron, el estado forzado y qué sigue abierto. Para recursos de
+terceros, usa solo copias autorizadas y no subas ROMs, partidas ni
+artefactos privados derivados al repositorio.
