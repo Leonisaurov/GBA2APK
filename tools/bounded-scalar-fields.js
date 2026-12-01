@@ -12,7 +12,10 @@ module.exports=function boundedScalarFields(rom){
     return function block(){
         const facts=Array(15).fill(null),scratch=new Map();
         const invalidate=()=>{facts.fill(null);scratch.clear();};
-        const set=(rd,val)=>{if(rd<15)facts[rd]=val;else invalidate();};
+        const set=(rd,val)=>{
+            if(rd===13)scratch.clear();
+            if(rd<15)facts[rd]=val;else invalidate();
+        };
         const copy=(rd,rs,delta=0)=>{
             const f=facts[rs];
             set(rd,f&&f.depth<8&&Math.abs(delta)<=255?make(f.value+delta,f.pointer,f.depth+1):null);
@@ -72,6 +75,15 @@ module.exports=function boundedScalarFields(rom){
         function arm(off,op){
             const rd=op>>>12&15,rn=op>>>16&15;
             if((op>>>28)!==14||rd===15){invalidate();return null;}
+            // Word-aligned ARM spill/reload with no writeback. Keep the
+            // slot signed and invalidate it if the stack pointer moves.
+            if((op&0x0f6f0000)===0x050d0000){
+                const offset=op&4095,slot=(op&0x800000)?offset:-offset;
+                if((offset&3)||offset>1020){invalidate();return null;}
+                if(op&0x100000)set(rd,scratch.get(slot)??null);
+                else scratch.set(slot,facts[rd]);
+                return null;
+            }
             if((op&0x0f7f0000)===0x051f0000){literal(rd,off+8+((op&0x800000)?1:-1)*(op&4095));return null;}
             if((op&0x0fef0ff0)===0x01a00000){if(rd===13)invalidate();else copy(rd,op&15);return null;}
             if((op&0x0fef0000)===0x03a00000){set(rd,make(rotated(op)));return null;}
