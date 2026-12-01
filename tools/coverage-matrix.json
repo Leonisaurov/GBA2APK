@@ -11,6 +11,7 @@
         "conditional-link",
         "arm-pc-immediate",
         "pc-local-slots",
+        "pc-multi-slots",
         "interworking"
       ],
       "open": [
@@ -130,6 +131,9 @@
     "thumb-link-halves": {
       "bash": "java/check-thumb-link-halves.sh",
       "quick": true
+    },
+    "pc-multi-slots": {
+      "bash": "java/check-pc-multi-slots.sh"
     },
     "pc-local-slots": {
       "bash": "java/check-pc-local-slots.sh"

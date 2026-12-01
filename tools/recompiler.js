@@ -476,6 +476,15 @@ function armAdrTarget(instr, address, register) {
   return (address + 8 + (add ? value : -value)) >>> 0;
 }
 
+function blockSlot(op,reg){
+  const list=op&65535;
+  if(!(list&(1<<reg)))return null;
+  const count=bits16(list),up=(op&0x00800000)!==0,pre=(op&0x01000000)!==0;
+  const start=up?(pre?4:0):-(count-(pre?0:1))*4;
+  return {offset:start+4*bits16(list&((1<<reg)-1)),step:(op&0x00200000)?(up?1:-1)*4*count:0};
+}
+function bits16(x){let n=0;for(;x;x&=x-1)n++;return n;}
+
 function thumbFlow(half, next) {
   const h = half;
   if ((h & 0xF800) === 0xF800) return { term:"dyn", link:true };
@@ -846,6 +855,19 @@ function buildBlockTop(addr, thumb, queue) {
           if(adjustment!==null)seedTarget(((((a-4)&~3)+4*(adr&255)+adjustment)|1)>>>0);
         }
       }
+      // An empty Thumb LDM reads PC from its base. Follow a same-block
+      // ADR, immediate adjustment, STR and a zero-offset base alias.
+      if((half&0xf8ff)===0xc800&&n>=4&&prevAddr===a-2){
+        const mov=romU16(off-2),store=romU16(off-4),add=romU16(off-6),adr=romU16(off-8);
+        const reg=store&7,base=(store>>>3)&7,loadBase=(half>>>8)&7;
+        if(base!==reg&&(store&0xffc0)===0x6000&&mov===(0x1c00|(base<<3)|loadBase)&&
+            (adr&0xff00)===(0xa000|(reg<<8))){
+          let delta=null;
+          if((add&0xff00)===(0x3000|(reg<<8)))delta=add&255;
+          else if((add&0xfe3f)===(0x1c00|(reg<<3)|reg))delta=(add>>>6)&7;
+          if(delta!==null)seedTarget(((((a-4)&~3)+4*(adr&255)+delta)|1)>>>0);
+        }
+      }
       // Common agbcc switch: LSL r0,#2; LDR r1,table; ADD r0,r0,r1;
       // LDR r0,[r0]; MOV pc,r0. Table entries are even but remain Thumb.
       if (half === 0x4687 && n>=4 && prevAddr===a-2 &&
@@ -1006,6 +1028,19 @@ function buildBlockTop(addr, thumb, queue) {
               (store>>>16&15)===base&&offset(store)===offset(instr)){
             const target=armAdrTarget(romU32(off-8),a-8,reg);
             if(target!==null)seedTarget((target&~3)>>>0);
+          }
+        }
+        // STM/LDM use architectural register order, not the name of the
+        // source register. Match the stored and loaded word across writeback.
+        if(n>=2&&((instr&0xfe508000)>>>0)===0xe8108000){
+          const store=romU32(off-4),adr=romU32(off-8),reg=(adr>>>12)&15,base=(instr>>>16)&15;
+          if(((store&0xfe500000)>>>0)===0xe8000000&&base<15&&reg<15&&base!==reg&&
+              ((store>>>16)&15)===base&&((instr|store)&(1<<base))===0){
+            const dst=blockSlot(store,reg),src=blockSlot(instr,15);
+            if(dst&&src&&dst.offset===dst.step+src.offset){
+              const target=armAdrTarget(adr,a-8,reg);
+              if(target!==null)seedTarget((target&~3)>>>0);
+            }
           }
         }
         if(bx||movPc){
