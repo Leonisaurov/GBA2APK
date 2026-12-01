@@ -18,6 +18,16 @@ function prepare(rom){
         return good(place,4)?{place,value:w(place)}:null;
     };
     for(const p of find(rom,0xffff,0xb530,HEADER,rom.length-47)){
+        // Compressed palettes use an 8-byte descriptor too, but its
+        // second word is a tag. Allocation takes the length from LZ77.
+        if(shape(p,[0xb530,0xb082,0x1c04,0x6820,0x6800,0x0a00,0xf000,0xf800,0x1c05,0x2d00,
+            0xd014,0x6820,0x1c29,0xf000,0xf800,0x9500,0x88a2,0x4900,0x9801,0x4008,0x4310,
+            0x9001,0x4668,0xf000,0xf800])){
+            const alloc=bl(p+12),swi=bl(p+26),apply=bl(p+46),mask=lit(p+34);
+            if(good(alloc,2)&&good(apply,2)&&shape(swi,[0xdf11,0x4770])&&mask?.value===0xffff0000){
+                loaders.set(p,{start:p,after:p+30,swi,scratch:0,rows:new Map(),palette:true});continue;
+            }
+        }
         // A split loader accepts a descriptor plus a caller-provided work
         // buffer and tag. Its other branch uses a different table; scope
         // this plan to the exact descriptor read and the decompression
@@ -67,12 +77,13 @@ function prepare(rom){
             overlaps(base,count*8,ref.place,4)||overlaps(base,count*8,loader.start,loader.split?48:46))continue;
         const proposed=[];
         for(let at=base;at<end;at+=8){
-            const data=w(at),bytes=h(at+4),tag=h(at+6);
+            const data=w(at),bytes=loader.palette?32:h(at+4),tag=h(at+(loader.palette?4:6));
             if(bytes<32||bytes>32768||(bytes&31)||tag===65535||
-                tagArg!==null&&tag!==tagArg||(data&3)||!good(data-ROM,6))break;
+                tagArg!==null&&tag!==tagArg||loader.palette&&h(at+6)!==0||(data&3)||!good(data-ROM,6))break;
             const image=decodeLz77(rom,data);
             if(!image||image.size!==bytes||overlaps(base,count*8,data-ROM,image.end-(data-ROM))||
-                overlaps(loader.start,loader.split?48:46,data-ROM,image.end-(data-ROM)))break;
+                overlaps(loader.start,loader.palette?50:loader.split?48:46,data-ROM,image.end-(data-ROM))||
+                loader.palette&&image.data.some((v,i)=>(i&1)&&(v&128)))break;
             proposed.push({ptr:ROM+at,data,bytes,tag,image});
         }
         if(proposed.length!==count)continue;
@@ -87,9 +98,11 @@ function prepare(rom){
     }
     for(const p of loaders.values())if(p.rows.size){
         const index=plans.push(p)-1,addr=ROM+p.swi;
-        const fields=p.split?[[p.start+32,0,0]]:[[p.start+(p.scratch?6:8),0,0],[p.after+2,1,6],[p.after+6,0,4]];
+        const fields=p.palette?[[p.start+6,0,0],[p.start+22,0,0],[p.start+32,2,6]]:
+            p.split?[[p.start+32,0,0]]:[[p.start+(p.scratch?6:8),0,0],[p.after+2,1,6],[p.after+6,0,4]];
         for(const [q,r,off] of fields)
             reads.set(ROM+q,`R[${r}]=NativeCompressedSpriteSheets.field${index}(g,R[${p.split?3:4}],${off});`);
+        if(p.palette)reads.set(ROM+p.start+8,`R[0]=NativeCompressedSpriteSheets.header${index}(g,R[4],R[0]);`);
         if(!swis.has(addr))swis.set(addr,[]);
         swis.get(addr).push(index);
         if(plans.length>=16)break;
@@ -164,6 +177,11 @@ function emit(dir,prepared){
         lines.push("    };}");
     }
     for(const [i,p] of prepared.plans.entries()){
+        if(p.palette){
+            lines.push(`    static int header${i}(Game g,int pointer,int source){switch(pointer){`);
+            for(const r of p.rows.values())lines.push(`        case ${hex(r.ptr)}:if(source==${hex(r.data)})return ${(r.bytes<<8)|16};break;`);
+            lines.push("        }return g.rw(source);","    }");
+        }
         lines.push(`    static int field${i}(Game g,int pointer,int offset){`,"        switch(pointer){");
         for(const r of p.rows.values())lines.push(
             `            case ${hex(r.ptr)}:return offset==0?${hex(r.data)}:offset==4?${r.bytes}:offset==6?${r.tag}:g.ldrh(pointer+offset);`);

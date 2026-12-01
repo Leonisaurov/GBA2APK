@@ -232,6 +232,13 @@ for id in 0 1; do
   "${j}java" -cp "$d/$name" com.gba2apk.game.SplitSpriteLoaderProbe "${expected[@]}"
 done
 for id in 0 1; do
+  name="palette-compressed-$id"
+  read -r -a expected < "$d/fixtures/$name.expect"
+  "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
+    "$root/java/src/com/gba2apk/game/"*.java "$root/java/tests/CompressedPaletteProbe.java"
+  "${j}java" -cp "$d/$name" com.gba2apk.game.CompressedPaletteProbe "${expected[@]}"
+done
+for id in 0 1; do
   name="sprite-palettes-$id"
   read -r -a expected < "$d/fixtures/$name.expect"
   "${j}javac" --release 8 -d "$d/$name" "$d/emitted/shim/$name/"*.java \
