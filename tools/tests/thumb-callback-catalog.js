@@ -217,13 +217,30 @@ for(const [id,loader,validator,table,count,dest] of [
     ldr(savedStore-2,1,savedBase+4);w(savedBase+4,savedLink);h(savedStore,0x6001);
     seq(savedTarget,[0xb500,0x276d,0xbd00]);
     assert.equal(api.discoverTaskTargets(b).has(savedLink),true);
-    for(const [at,value] of [[saved+34,0x4688],[saved+34,0x4700],[saved+28,0xd00b],
+    for(const [at,value] of [[saved+34,0x4688],[saved+34,0x4700],[saved+28,0xd00c],
         [saved+28,0xd000],[savedStore-6,0x3804],[saved+18,0x0080]]){
         const bad=Buffer.from(b);bad.writeUInt16LE(value,at);
         assert.equal(api.discoverTaskTargets(bad).has(savedLink),false,`mutated at ${at.toString(16)}`);
     }
     const otherBase=Buffer.from(b);otherBase.writeUInt32LE(dest+12,savedBase);
     assert.equal(api.discoverTaskTargets(otherBase).has(savedLink),false);
+    // Independently placed low-register variant with a different STR base
+    // and choice of callback register, not a masked copy of the high form.
+    const low=0x1e00+0x42*id,lowPool=(low+64)&~3,lowTarget=savedTarget+0x14,
+        lowLink=BASE+lowTarget+1,lowStore=low+34;
+    seq(low,[0xb5e0,0x0084,0x1904,0x00e6]);
+    ldr(low+8,7,lowPool);w(lowPool,dest+8);
+    h(low+10,0x2800);h(low+12,0xd001);
+    bl(low+14,first);
+    seq(low+18,[0x1c3d,0x3d08,0x19ad,0x2202,0x3101,0x2001,0x2102]);
+    ldr(lowStore-2,3,lowPool+4);w(lowPool+4,lowLink);h(lowStore,0x602b);
+    seq(lowTarget,[0xb500,0x276f,0xbd00]);
+    assert.equal(api.discoverTaskTargets(b).has(lowLink),true);
+    for(const [at,value] of [[low+18,0x1c35],[low+20,0x3d04],[low+12,0xd003],
+        [low+6,0x00a6],[low+34,0x6033]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(value,at);
+        assert.equal(api.discoverTaskTargets(bad).has(lowLink),false,`low-register mutation at ${at.toString(16)}`);
+    }
     const node=0x1a00,methods=0x1a80,rx=0x1a40,nodeThunk=0x1a68,last=0x1ac0;
     ldr(node,1,node+28);w(node+28,BASE+methods);
     h(node+2,0x2201);ldr(node+4,0,node+32);w(node+32,0x03000600);

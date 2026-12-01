@@ -259,6 +259,7 @@ const mp2k=mp2kModule?mp2kModule.prepare(rom,songCatalog.plans,audioSequences?au
 const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
 const directSound=directSoundModule?directSoundModule.prepare(rom):null;
 const thumbCallbacks=noCartridge?require("./thumb-callback-catalog"):null;
+const taskFlowTargets=new Set(),taskCallbackTargets=thumbCallbacks?.discoverTaskTargets(rom,taskFlowTargets)??new Set();
 const objectMethods=thumbCallbacks?thumbCallbacks.objectMethods(rom):null;
 const thumbCallbackPlans=[], thumbCallbackSites=new Map();
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
@@ -1266,7 +1267,7 @@ if (javaDir) {
   // before a large cartridge's speculative pointer scan can spend the budget.
   const abiCallbacks=new Set([...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
-    ...(thumbCallbacks?.discoverTaskTargets(rom)??[]),...(spriteLayoutModule?.registeredCallbacks(rom)??[]),
+    ...taskCallbackTargets,...(spriteLayoutModule?.registeredCallbacks(rom)??[]),
     ...(thumbCallbacks?.discoverStateSlots(rom)??[]),...(windowLayout?.callbackTargets??[])]);
   const callbackEdges=[];
   const callbackBodies=[];
@@ -1615,6 +1616,8 @@ if (javaDir) {
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,windowLayoutGroups:windowLayout?.plans.length??0},
+      indirectCalls:{schedulerTargets:taskCallbackTargets.size,
+        schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,
         irqRegistrationCandidates:noCartridge?require("./irq-table-lowering").collectRegistrations(rom).length:0,
         typedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>!r.unresolved).length,0),
