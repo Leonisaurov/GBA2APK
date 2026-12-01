@@ -538,6 +538,23 @@ function prepareActors(rom){
     // pairs per avatar mode. Prove the loop and byte stride twice and
     // link the live mode byte to its Boolean producer; never read past
     // the two established modes even if corrupted RAM contains another.
+    let modePublishers;
+    function modeStates(){
+        if(modePublishers)return modePublishers;
+        modePublishers=new Map();
+        for(const wr of find(rom,0xffff,0x71e8,HEADER+22,rom.length-16)){
+            if((h(wr-22)&0xff00)!==0x4d00||
+                !shape(wr-20,[0x7168,0x7129])||(h(wr-16)&0xff00)!==0x4900||
+                !shape(wr-14,[0x00c4,0x1824,0x00a4,0x1864,0x7960])||
+                !shape(wr+2,[0x7960,0x2120]))continue;
+            const state=literal(wr-22)?.value,apply=bl(wr+6),b=bl(wr-4);
+            if(state===undefined||!ok(apply,2)||
+                !shape(b,[0xb500,0x0600,0x0e00,0x280b,0xdc03,0x2807,0xdb01,0x2001,0xe000,0x2000,0xbc02,0x4708]))continue;
+            if(!modePublishers.has(apply))modePublishers.set(apply,new Set());
+            modePublishers.get(apply).add(state);
+        }
+        return modePublishers;
+    }
     for(const p of find(rom,0xffff,0x42a8,HEADER+30,rom.length-102)){
         const f=p-30,g=f+64,apply=g+68;
         if(!shape(f,[0xb570,0x0600,0x0e05,0x0609,0x0e09,0x2200])||(h(f+12)&0xff00)!==0x4b00||
@@ -555,18 +572,7 @@ function prepareActors(rom){
             (h(apply+12)&0xff00)!==0x4d00||literal(apply+12)?.value!==state||
             !shape(apply+14,[0x79e9])||bl(apply+16)!==f||
             !shape(apply+20,[0x0600,0x0e00,0x4320,0x7869,0x4308,0x7068]))continue;
-        let owner=false;
-        for(const wr of find(rom,0xffff,0x71e8,HEADER+22,rom.length-16)){
-            if((h(wr-22)&0xff00)!==0x4d00||literal(wr-22)?.value!==state||
-                !shape(wr-20,[0x7168,0x7129])||(h(wr-16)&0xff00)!==0x4900||
-                !shape(wr-14,[0x00c4,0x1824,0x00a4,0x1864,0x7960])||
-                !shape(wr+2,[0x7960,0x2120])||bl(wr+6)!==apply)continue;
-            const b=bl(wr-4);
-            if(shape(b,[0xb500,0x0600,0x0e00,0x280b,0xdc03,0x2807,0xdb01,0x2001,0xe000,0x2000,0xbc02,0x4708])){
-                owner=true;break;
-            }
-        }
-        if(!owner)continue;
+        if(!modeStates().get(apply)?.has(state))continue;
         const values=Array.from({length:12},(_,i)=>rom.readUInt8(at+i));
         const ids=values.filter((_,i)=>(i&1)===0),flags=values.filter((_,i)=>i&1);
         if(new Set(ids).size!==6||ids.some(x=>x>63)||new Set(flags.slice(0,3)).size!==3||

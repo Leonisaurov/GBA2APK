@@ -793,18 +793,20 @@ function prepare(rom){
                 tileSources.push({heap:t.heap,source:v.graphics});
         }
         const combinedTileReaders=new Map();
+        // Index the owners once. A ROM with many matching loader shapes
+        // must not cause a whole-cartridge rescan for each candidate.
+        const combinedOwners=new Set();
+        if(tileWrappers.size)for(const q of find(rom,0xf800,0xf000,HEADER+10,rom.length-8)){
+            if(!eq(q-10,[0xb510])||!ok(jump(q-8),2)||(h(q-4)&0xff00)!==0x4c00||
+                !headers.has(lit(q-4))||!eq(q-2,[0x6820])||!eq(q+4,[0x6820])||!ok(jump(q+6),2))continue;
+            const target=jump(q);
+            if(ok(target,2))combinedOwners.add(target);
+        }
         if(tileWrappers.size)for(const p of find(rom,0xffff,0x6928,HEADER+8,rom.length-32)){
             const a=p-8,core=jump(a+18);
             const proof=[...tileWrappers.values()].find(t=>t.f===core);
-            if(!proof||jump(a+30)!==core||!eq(a,[0xb530,0x1c05,0x2d00,0xd00c,0x6928,0x24a0,0x00a4,0x1c21,0x2200])||
+            if(!proof||!combinedOwners.has(a)||jump(a+30)!==core||!eq(a,[0xb530,0x1c05,0x2d00,0xd00c,0x6928,0x24a0,0x00a4,0x1c21,0x2200])||
                 !eq(a+22,[0x6968,0x21c0,0x0049,0x1c22])||!eq(a+34,[0xbc30,0xbc01,0x4700]))continue;
-            let owner=false;
-            for(const q of find(rom,0xf800,0xf000,HEADER+10,rom.length-8)){
-                if(jump(q)!==a||!eq(q-10,[0xb510])||!ok(jump(q-8),2)||(h(q-4)&0xff00)!==0x4c00||
-                    !headers.has(lit(q-4))||!eq(q-2,[0x6820])||!eq(q+4,[0x6820])||!ok(jump(q+6),2))continue;
-                owner=true;break;
-            }
-            if(!owner)continue;
             combinedTileReaders.set(a,core);
             for(const v of sets.values())if(v.compressed&&tileSources.length<256&&
                 !tileSources.some(x=>x.heap===proof.heap&&x.source===v.graphics))
