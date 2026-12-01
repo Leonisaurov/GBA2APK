@@ -209,6 +209,32 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
             assert.equal(wideProof(alternateArg)?.calls[0].call,wideCall);
             b.writeUInt16LE(0x002b,wideLead+10);
         }
+        const diamond=(wideRecord+16)&~3,right=diamond+(id?0x20:0x18),join=right+2,
+            lhs=id?5:4,rhs=id?7:6,spilled=wideSlot+4,offsets=id?[64,120]:[38,110];
+        const uj=(at,to)=>0xe000|(((to-at-4)/2)&2047);
+        put(diamond,[0x2a00,0xd000|(((right-diamond-6)/2)&255),0x2000|rhs<<8|offsets[0],
+            uj(diamond+6,join)]);
+        h(right,0x2000|rhs<<8|offsets[1]);
+        const atlasRef=(diamond+0x60)&~3;
+        lit(join,lhs,atlasRef);w(atlasRef,ROM+attrs);
+        call(join+2,callee);
+        put(join+6,[0x1800|rhs<<6|lhs<<3|2,0x9200|spilled]);
+        const select=join+10;
+        put(select,[0x8852,0x9201,0x2100|tag]);call(select+6,callee);
+        put(select+10,[0x9b00|spilled,0x889a,0x9201,0x2100|tag]);call(select+18,callee);
+        const guards=inspect(b).sites;
+        for(const site of [select,select+12]){
+            const bound=guards.get(ROM+site)[0];
+            for(const offset of offsets)assert.ok(bound.guard.includes("0x"+(ROM+attrs+offset).toString(16)));
+            assert.match(bound.assignment,/NativeSliceTiles.index/);
+        }
+        for(const [edited,value] of [[diamond+2,0xd000],[diamond+6,uj(diamond+6,join+2)],
+            [diamond,0x46c0],[diamond+4,0x2000|rhs<<8|(offsets[0]+1)]]){
+            const altered=Buffer.from(b);altered.writeUInt16LE(value,edited);
+            const admits=inspect(altered).sites.get(ROM+select)?.[0];
+            assert.ok(!admits?.guard.includes("0x"+(ROM+attrs+offsets[0]).toString(16)));
+            assert.ok(admits?.guard.includes("0x"+(ROM+attrs+offsets[1]).toString(16)));
+        }
         for(const edit of [x=>x.writeUInt16LE(0x00c0,wideLead-4),x=>x.writeUInt32LE(ROM+attrs,widePool),
             x=>x.writeUInt16LE(0x8001,wideIndex+2),x=>x.writeUInt32LE(wideLength-32,wideRecord+4),
             x=>x.writeUInt32LE(ROM+wideData+4,wideRecord),x=>x.writeUInt16LE(0x9500,wideLead-6),

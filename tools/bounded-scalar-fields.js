@@ -1020,6 +1020,36 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
         const hi=h(p-2);
         return (hi&0xf800)===0xf000&&p+2+((hi<<21)>>9)+2*(lo&2047)===consumer.entry;
     }
+    function constantChoices(p,reg,floor){
+        const direct=h(p)&255,alts=new Set();
+        // A common selection layout jumps around an inline literal pool:
+        // CMP; Bcc right; MOVS a; B merge; [pool]; right: MOVS b; merge.
+        // Require both edges to converge on the observed definition.
+        for(let branch=p-2;branch>=Math.max(floor+6,p-64);branch-=2){
+            const jump=h(branch),other=h(branch-2),cond=h(branch-4),cmp=h(branch-6);
+            if((jump&0xf800)!==0xe000||branch+4+((jump<<21)>>20)!==p+2||
+                (other&0xff00)!==(0x2000|(reg<<8))||(cond&0xf000)!==0xd000||
+                (cond>>>8&15)>13||branch+((cond<<24)>>23)!==p||
+                !((cmp&0xffc0)===0x4280||(cmp&0xf800)===0x2800))continue;
+            let gap=branch+2;
+            if(gap<p&&(gap&2)){
+                if(h(gap)!==0x46c0)continue;
+                gap+=2;
+            }
+            if(gap<p&&(p-gap)%4!==0)continue;
+            alts.add(other&255);
+        }
+        if(alts.size!==1)return direct;
+        alts.add(direct);
+        return alts.size===1?direct:{choices:[...alts]};
+    }
+    const numbers=x=>typeof x==="number"?[x]:x?.choices??null;
+    function arithmetic(x,y,fn){
+        const a=numbers(x),b=numbers(y);
+        if(!a||!b||a.length>1&&b.length>1)return null;
+        const choices=[...new Set(a.flatMap(v=>b.map(w=>fn(v,w)>>>0)))];
+        return choices.length===1?choices[0]:{choices};
+    }
     function valueBefore(before,reg,consumer,floor,depth){
         if(depth>5)return null;
         for(let p=before-2;p>=floor;p-=2){
@@ -1030,10 +1060,10 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
             }
             if(r(op,8)===reg){
                 if(fmt===0x4800)return fromPool(p,op);
-                if(fmt===0x2000)return op&255;
+                if(fmt===0x2000)return constantChoices(p,reg,floor);
                 if(fmt===0x3000){
                     const v=valueBefore(p,reg,consumer,floor,depth+1);
-                    if(typeof v==="number")return (v+(op&255))>>>0;
+                    if(numbers(v))return arithmetic(v,op&255,(x,y)=>x+y);
                     return v!==null&&(op&1)===0?v:null;
                 }
                 if(fmt===0x9800){
@@ -1054,7 +1084,7 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
             if((op&0xfe07)===(0x1800|reg)){
                 const left=valueBefore(p,r(op,3),consumer,floor,depth+1);
                 const right=valueBefore(p,r(op,6),consumer,floor,depth+1);
-                if(typeof left==="number"&&typeof right==="number")return (left+right)>>>0;
+                if(numbers(left)&&numbers(right))return arithmetic(left,right,(x,y)=>x+y);
                 if(typeof left==="number"&&right?.aligned)return {atlas:left};
                 if(typeof right==="number"&&left?.aligned)return {atlas:right};
                 return null;
@@ -1062,7 +1092,7 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
             if(fmt===0&&(op&7)===reg){
                 const shift=op>>>6&31,v=valueBefore(p,r(op,3),consumer,floor,depth+1);
                 if(shift===0)return v;
-                return typeof v==="number"?(v<<shift)>>>0:{aligned:true};
+                return numbers(v)?arithmetic(v,shift,(x,y)=>x<<y):{aligned:true};
             }
             if(!preservesArgument(op,reg))return null;
         }
@@ -1170,19 +1200,20 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
         }
         for(const {p,base,dest,index,disp,ptr} of immediate.get(consumer)??[]){
             if(guards.get(ROM+p)?.has(indexes))continue; // preserve an existing moving-window proof
-            if(typeof ptr==="number"){
-                if(ptr<indexes||((ptr-indexes)&1)||ptr-indexes+disp>=2*indexCount)continue;
-            }else if(ptr.atlas!==indexes)continue;
+            const known=numbers(ptr),values=known?.filter(v=>v>=indexes&&!((v-indexes)&1)&&v-indexes+disp<2*indexCount);
+            if(known?values.length===0:ptr.atlas!==indexes)continue;
             pushGuard(indexes,indexCount,p,(bank,n)=>{
-                const off=`(R[${base}]-0x${indexes.toString(16)}u)`,moving=typeof ptr!=="number",
-                    baseGuard=moving?`${off}>=0&&(${off}&1)==0`:`R[${base}]==0x${ptr.toString(16)}u`,
-                    words=moving?`(${off}>>>1)`:String((ptr-indexes)/2);
+                const off=`(R[${base}]-0x${indexes.toString(16)}u)`,moving=!known,
+                    bound=values?.filter(v=>v-indexes+disp<2*n),
+                    baseGuard=moving?`${off}>=0&&(${off}&1)==0`:
+                        `(${bound.map(v=>`R[${base}]==0x${v.toString(16)}u`).join("||")})`,
+                    words=moving||bound.length!==1?`(${off}>>>1)`:String((bound[0]-indexes)/2);
+                if(!moving&&!bound.length)return null;
                 if(index!==null){
                     const ix=`R[${index}]`;
                     return {guard:`${baseGuard}&&(${ix}&1)==0&&(${ix}>>>1)<${n}&&${words}<${n}-(${ix}>>>1)`,
                         assignment:`R[${dest}]=NativeSliceTiles.index${bank}(${words}+(${ix}>>>1));`};
                 }
-                if(!moving&&(ptr-indexes+disp)>=2*n)return null;
                 return {guard:`${baseGuard}&&${words}<${n-disp/2}`,
                     assignment:`R[${dest}]=NativeSliceTiles.index${bank}(${words}+${disp/2});`};
             });
