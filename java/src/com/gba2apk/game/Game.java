@@ -1609,6 +1609,12 @@ public final class Game {
             }
             rgb[i]=argb(c);
         }
+        // Post-composition display operation; this frame renderer uses the
+        // final value of the register, not writes partway through a scanline.
+        if((io[2]&1)!=0)for(int i=0;i<rgb.length;i+=2){
+            int swap=(rgb[i]^rgb[i+1])&0x0000ff00;
+            rgb[i]^=swap;rgb[i+1]^=swap;
+        }
     }
     private void bitmap(int ctrl,int mode){
         int width=mode==5?160:240,height=mode==5?128:160,page=mode!=3&&(ctrl&16)!=0?0xa000:0;

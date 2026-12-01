@@ -30,7 +30,24 @@ public final class BitmapAffineProbe {
             if((((p>>>19)&31)|(((p>>>11)&31)<<5)|(((p>>>3)&31)<<10))!=c)
                 throw new AssertionError("bitmap mode "+mode+" pixel "+x+","+y+" actual="+Integer.toHexString(p)+" expected="+Integer.toHexString(c));
         }
+        int[] reference=pixels.clone();
+        // Nonzero reserved bits alone must not swap. Check a complete
+        // composition (including backdrop and selective brightness in mode 4).
+        for(int enable=0;enable<=1;enable++){
+            g.wh(0x04000002,0x55aa|enable);
+            g.render();
+            int[] actual=g.pixels();
+            for(int y=0;y<160;y++)for(int x=0;x<240;x++){
+                int i=y*240+x,c=reference[i],neighbor=reference[y*240+(x^enable)];
+                int expected=(c&~0xff00)|(neighbor&0xff00);
+                if(actual[i]!=expected)
+                    throw new AssertionError("green swap mode "+mode+" at "+x+","+y+" for bit "+enable);
+            }
+        }
+        g.wh(0x04000000,128);
+        g.render();
+        for(int c:g.pixels())if(c!=-1)throw new AssertionError("forced blank must remain white");
         if(!Program.NO_CARTRIDGE)throw new AssertionError("fixture retained cartridge");
-        System.out.println("PASS bitmap affine mode "+mode+": verified all 38400 pixels without a cartridge");
+        System.out.println("PASS bitmap affine mode "+mode+": verified all 38400 pixels and green swap without a cartridge");
     }
 }
