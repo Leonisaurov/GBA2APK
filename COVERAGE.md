@@ -61,6 +61,10 @@ declarados por cada emisor. También verifica que las clases de recursos
 solo puedan emitirse al traducir sin cartucho y que no se acepten nombres
 arbitrarios ni sobreescrituras. La equivalencia del compilador no implica
 haber generado o instalado un APK.
+El chequeo opcional `factory/check-rhino-syntax.sh babel.js rhino.jar`
+ejecuta la preparación de fuentes y analiza con el mismo motor y modo
+de la fábrica todos los módulos empaquetados. Cubre, entre otras
+variantes, las funciones flecha con parámetros de longitud variable.
 
 Las tablas de punteros a texto copiadas a la pila se siguen por el
 flujo alcanzable cuando su dirección se conserva lejos de la copia.
