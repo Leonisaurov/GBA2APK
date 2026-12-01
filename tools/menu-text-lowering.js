@@ -287,6 +287,34 @@ function prepare(rom,fontPlans=[]){
         }
     }
     if(!exports.size)return {sites:new Map(),exports,icons,glyphWidths:new Map(),attributes:new Map()};
+    // Two keyboard page selectors use paired permutations of a live
+    // state byte. Their shared workspace and adjacent tables bound them.
+    const permutations=new Map();
+    for(const p of find(rom,0xffff,0x1840,HEADER+12,rom.length-6)){
+        const f=p-12;
+        if((h(f)&0xff00)!==0x4900||(h(f+2)&0xff00)!==0x4800||(h(f+6)&0xff00)!==0x4a00||
+            !shape(f+4,[0x6800])||!shape(f+8,[0x1880,0x7800,0x1840,0x7800,0x4770]))continue;
+        const slot=lit(f+2),delta=lit(f+6),src=lit(f);
+        if(slot===null||(slot&3)||!(slot>=0x02000000&&slot<=0x0203fffc||slot>=0x03000000&&slot<=0x03007ffc)||
+            delta===null||delta>0x4000||src===null||!good(src-ROM,4))continue;
+        const key=slot+":"+delta;
+        if(!permutations.has(key))permutations.set(key,new Map());
+        permutations.get(key).set(src,ROM+p+2);
+    }
+    for(const records of permutations.values()){
+        if(records.size!==2)continue;
+        const [a,b]=[...records.keys()].sort((x,y)=>x-y),n=b-a,end=b+n-ROM;
+        if(n<2||n>8||(end&3)||!good(a-ROM,2*n+4)||
+            !(w(end)&1)||!good(w(end)-ROM-1,4))continue;
+        const groups=[a,b].map(ptr=>Array.from({length:n},(_,i)=>rom.readUInt8(ptr-ROM+i)));
+        if(groups.some(v=>new Set(v).size!==n||v.some(x=>x>=n))||
+            groups.every((v,i)=>v.every((x,j)=>x===groups[1-i][j])))continue;
+        for(const [i,ptr] of [a,b].entries()){
+            if(groups[i].some((v,j)=>exports.has(ptr+j)&&exports.get(ptr+j).expr!==v))continue;
+            groups[i].forEach((v,j)=>exports.set(ptr+j,{expr:v,kind:"page-state"}));
+            sites.set(records.get(ptr),"R[0]=NativeMenuText.read(g,R[0]);");
+        }
+    }
     function scan(start,end){
         for(let p=start;p<end;p+=2){
             if(!good(p,2))break;

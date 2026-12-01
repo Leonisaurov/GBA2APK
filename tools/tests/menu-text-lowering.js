@@ -320,6 +320,24 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt32LE(ROM+descs-8,descs),x=>x[descs-35]=33,x=>x.writeUInt16LE(0x6808,pick+12)]){
         const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).keyboards.size,0);
     }
+    const stateCount=3+id,permEnd=0xe0b0,perm=permEnd-2*stateCount,pickPage=0xde20+id*0x18,prevPage=pickPage+0x38;
+    const shifts=[Array.from({length:stateCount},(_,j)=>(j+1)%stateCount),Array.from({length:stateCount},(_,j)=>(j+stateCount-1)%stateCount)];
+    for(const [i,fn] of [pickPage,prevPage].entries()){
+        const pool=(fn+24)&~3;
+        lit(fn,1,pool);w(pool,ROM+perm+i*stateCount);lit(fn+2,0,pool+4);w(pool+4,live);
+        h(fn+4,0x6800);lit(fn+6,2,pool+8);w(pool+8,rel-8);
+        seq(fn+8,[0x1880,0x7800,0x1840,0x7800,0x4770]);
+        b.set(shifts[i],perm+i*stateCount);
+    }
+    w(permEnd,ROM+init+1);
+    const pagesMatch=rom=>api.prepare(rom).sites.get(ROM+prevPage+14);
+    assert.match(pagesMatch(b),/NativeMenuText.read/);
+    const stateExports=api.prepare(b).exports;
+    assert.deepEqual(shifts.flat().map((_,i)=>stateExports.get(ROM+perm+i)?.expr),shifts.flat());
+    for(const change of [x=>x[perm]=8,x=>x.writeUInt32LE(ROM+init,permEnd),
+        x=>x.writeUInt32LE(rel-9,((prevPage+24)&~3)+8),x=>x.writeUInt16LE(0x7801,pickPage+10)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(pagesMatch(bad),undefined);
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }
