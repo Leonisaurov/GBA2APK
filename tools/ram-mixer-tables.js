@@ -12,7 +12,7 @@ function prepare(rom,banks){
     if(!banks?.length)return {sites,tables};
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length,
         eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v),
-        entry=new Map();
+        entry=new Map(),rateBanks=new Map();
     for(const bank of banks)for(const ins of bank.instructions){
         if(ins.thumb)continue;
         const a=bank.source-ROM+ins.offset;
@@ -41,6 +41,46 @@ function prepare(rom,banks){
         const fallback="g.rw(R[2]+R[1])",select=v.reduceRight((s,x,i)=>`R[1]==${4*i}?${x}:${s}`,fallback);
         sites.set(ROM+p,`R[2]=R[2]==0x${base.toString(16)}?(${select}):${fallback};`);
         tables.set(base,v);
+        rateBanks.set(ROM+annex+16*n,{bank,n,v,annex});
+    }
+    // A second wrapper updates a fixed-point accumulator before the
+    // full and short mixers. These other columns have already been proved
+    // by the mirrored Annex geometry; still bind all four literal bases
+    // and both call veneers to that same executable bank.
+    const lit=(at,reg)=>{
+        if(!ok(at,2)||(h(at)&0xff00)!==(0x4800|(reg<<8)))return null;
+        const loc=((at+4)&~3)+4*(h(at)&255);
+        return ok(loc,4)?{loc,value:w(loc)}:null;
+    };
+    function member(call,bank){
+        if(!ok(call,4)||(h(call)&0xf800)!==0xf000||(h(call+2)&0xf800)!==0xf800)return null;
+        const t=call+4+((h(call)<<21)>>9)+2*(h(call+2)&2047);
+        if(!eq(t,[0x4778,0xe7fd])||(t&3)||!ok(t+4,8)||w(t+4)!==0xe51ff004)return null;
+        const off=w(t+8)-bank.dest;
+        return bank.instructions.some(ins=>ins.offset===off&&!ins.thumb)?{site:t,off}:null;
+    }
+    if(rateBanks.size)for(const p of find(rom,0xffff,0x5840,HEADER+14,rom.length-90)){
+        if(!eq(p-14,[0x000c,0x0005,0x2024,0x5c28,0x0081])||
+            !eq(p-2,[0x9102,0x5840,0x6861,0x68a6,0x1980,0x0a00,0x68bb,0x4281,0xd804,0x7e20,0x2800])||
+            !eq(p+38,[0x1109,0x9101,0x2b00,0xd007])||
+            !eq(p+48,[0x9b02,0x58cb,0x0011,0x9a01])||!eq(p+60,[0xe006])||
+            !eq(p+64,[0x9b02,0x58cb,0x0011,0x9a01])||
+            !eq(p+76,[0x7828,0x0080])||!eq(p+82,[0x5808,0x1830,0x60a0]))continue;
+        const main=lit(p-4,0),known=rateBanks.get(main?.value);
+        if(!known)continue;
+        const {bank,n,v,annex}=known,full=member(p+56,bank),short=member(p+72,bank),
+            refs=[main,lit(p+46,1),lit(p+62,1),lit(p+80,1)];
+        if(!full||!short||full.off===short.off||
+            refs.some((r,i)=>!r||r.value!==ROM+annex+4*n*[4,6,5,7][i]||
+                r.loc<annex+32*n&&r.loc+4>annex)||
+            [p-14,full.site,short.site].some((q,i)=>q<annex+32*n&&q+(i===0?104:12)>annex))continue;
+        for(const [i,offset,base,index,dst,rate] of [[0,0,0,1,0,true],[1,50,1,3,3,false],
+            [2,66,1,3,3,false],[3,82,1,0,0,true]]){
+            const read=`g.rw(R[${base}]+R[${index}])`,values=v.map(x=>rate?512*x:x);
+            const select=values.reduceRight((s,x,k)=>`R[${index}]==${4*k}?${x}:${s}`,read);
+            sites.set(ROM+p+offset,`R[${dst}]=R[${base}]==0x${refs[i].value.toString(16)}?(${select}):${read};`);
+            tables.set(refs[i].value,values);
+        }
     }
     return {sites,tables};
 }

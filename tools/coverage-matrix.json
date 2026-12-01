@@ -434,7 +434,7 @@
       "quick": true
     },
     "ram-mixer-tables": {
-      "node": "tools/tests/ram-mixer-tables.js",
+      "bash": "java/check-ram-mixer-tables.sh",
       "quick": true
     },
     "word-loop-executable-ram": {
