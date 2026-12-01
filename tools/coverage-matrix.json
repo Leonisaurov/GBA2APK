@@ -62,6 +62,7 @@
         "cpuset-closed-flow",
         "table-executable-ram",
         "word-loop-executable-ram",
+        "ram-mixer-tables",
         "late-ram-copy",
         "dma-ram-copy",
         "iwram",
@@ -272,6 +273,10 @@
     },
     "table-executable-ram": {
       "bash": "java/check-crt-executable-banks.sh"
+    },
+    "ram-mixer-tables": {
+      "node": "tools/tests/ram-mixer-tables.js",
+      "quick": true
     },
     "word-loop-executable-ram": {
       "bash": "java/check-crt-word-copy.sh",

@@ -136,6 +136,7 @@ const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[])
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
 const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
 const armStartupBanks=typedCrtArg?require("./crt-resource-audit").proveArmStartupBanks(rom,initRanges):[];
+const ramMixerTables=noCartridge&&javaDir?require("./ram-mixer-tables").prepare(rom,armStartupBanks):null;
 const armBankSites=new Map(),crtWordSites=new Map();
 for(const [i,p] of armStartupBanks.entries()){
   if(!p.wordLoop){
@@ -817,6 +818,7 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(smallCopies?.sites.has(a))c=smallCopies.sites.get(a);
       if(thumbEnums?.sites.has(a))c=thumbEnums.sites.get(a);
+      if(ramMixerTables?.sites.has(a))c=ramMixerTables.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
         c=menuText.sites.get(a);
         for(const t of menuText.targets?.get(a)??[])seedTarget(t);
@@ -1665,7 +1667,7 @@ if (javaDir) {
         earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,
         typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0,
-        typedThumbEnumTables:thumbEnums?.tables.size??0}
+        typedThumbEnumTables:thumbEnums?.tables.size??0,typedRamMixerTables:ramMixerTables?.tables.size??0}
     };
     fs.writeFileSync(auditPath,JSON.stringify(summary,null,2)+"\n",{flag:"wx"});
   }
