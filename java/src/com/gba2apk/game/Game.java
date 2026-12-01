@@ -139,6 +139,9 @@ public final class Game {
     private void stepFrame(int budget,boolean renderOutput) {
         if (budget<1) throw new IllegalArgumentException("Presupuesto inválido");
         int t=serial;
+        // These are only the per-line samples for the frame returned by
+        // this call. No extra state is needed in frame-boundary checkpoints.
+        boolean[] greenByLine=renderOutput?new boolean[H]:null;
         for(int i=0;i<budget;i++){
             if(waitKind!=0&&(CPSR&31)!=0x12){
                 int flags=raw16(io,0x202);
@@ -147,8 +150,8 @@ public final class Game {
                     // IntrWait still permits unrelated timer/sound IRQ handlers.
                     irq();
                     if((CPSR&31)!=0x12){
-                        advance(Math.min(32,FRAME-cycle));
-                        if(serial!=t){if(renderOutput)render(); return;}
+                        advance(Math.min(32,FRAME-cycle),greenByLine);
+                        if(serial!=t){if(renderOutput)render(greenByLine); return;}
                         continue;
                     }
                 } else waitKind=0;
@@ -172,8 +175,8 @@ public final class Game {
             // attempted addresses separately via the observer/error trace.
             if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+Program.ROM_LENGTH)
                 romCoverage.set(key-0x08000000);
-            blocks++; advance(spent);
-            if(serial!=t){if(renderOutput)render(); return;}
+            blocks++; advance(spent,greenByLine);
+            if(serial!=t){if(renderOutput)render(greenByLine); return;}
         }
         unsupported("límite de bloques por cuadro");
     }
@@ -1511,7 +1514,7 @@ public final class Game {
         if(sampled&&!psgStream)enqueueAudio(mix);
         if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}
     }
-    private void advance(int n){
+    private void advance(int n,boolean[] greenByLine){
         for(int i=0;i<4;i++) {
             int ctl=io[0x102+4*i]&255;if((ctl&128)==0||(i>0&&(ctl&4)!=0))continue;
             int rate=ctl&3,div=rate==0?1:rate==1?64:rate==2?256:1024;
@@ -1520,9 +1523,14 @@ public final class Game {
         }
         advanceSquare(n);
         int old=cycle, after=old+n;
+        final int initialFrame=serial;
         while(old<after){
             int y=old/LINE, split=y*LINE+1006,end=(y+1)*LINE;
-            if(old<split&&after>=split){if((io[4]&16)!=0)flag(1);if(y<160)timedDma(2);}
+            if(old<split&&after>=split){
+                if(y<H&&greenByLine!=null&&serial==initialFrame)greenByLine[y]=(io[2]&1)!=0;
+                if((io[4]&16)!=0)flag(1);
+                if(y<H)timedDma(2);
+            }
             if(after>=end){
                 int next=(y+1)%228;
                 if(next==160){if((io[4]&8)!=0)flag(0);timedDma(1);}
@@ -1577,7 +1585,8 @@ public final class Game {
         return out;
     }
     private static int layerOf(int p){return p==99?5:(p&15)==0?4:(p&15)-1;}
-    void render(){
+    void render(){render(null);}
+    private void render(boolean[] greenByLine){
         int ctrl=raw16(io,0),mode=ctrl&7,back=raw16(palette,0);
         if((ctrl&128)!=0){Arrays.fill(rgb,-1);return;}
         windowed=(ctrl&0x6000)!=0;if(windowed)defineWindows(ctrl);
@@ -1609,11 +1618,14 @@ public final class Game {
             }
             rgb[i]=argb(c);
         }
-        // Post-composition display operation; this frame renderer uses the
-        // final value of the register, not writes partway through a scanline.
-        if((io[2]&1)!=0)for(int i=0;i<rgb.length;i+=2){
-            int swap=(rgb[i]^rgb[i+1])&0x0000ff00;
-            rgb[i]^=swap;rgb[i+1]^=swap;
+        // Post-composition operation. HBlank DMA changes the next line;
+        // writes during drawing are still represented by one sample per line.
+        for(int y=0;y<H;y++){
+            if(!(greenByLine==null?(io[2]&1)!=0:greenByLine[y]))continue;
+            for(int i=y*W;i<(y+1)*W;i+=2){
+                int swap=(rgb[i]^rgb[i+1])&0x0000ff00;
+                rgb[i]^=swap;rgb[i+1]^=swap;
+            }
         }
     }
     private int bgMosaic(int cfg,int shift){

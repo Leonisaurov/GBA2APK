@@ -77,7 +77,7 @@
       "gates": [
         "bios-graphics",
         "bitmap-affine",
-        "bg-mosaic",
+        "lcd-effects",
         "dynamic-bios-resources",
         "mono-glyphs",
         "packed-glyphs",
@@ -195,8 +195,8 @@
     "crt-forwarder": {
       "bash": "java/check-typed-crt-forwarder.sh"
     },
-    "bg-mosaic": {
-      "bash": "java/check-bg-mosaic.sh",
+    "lcd-effects": {
+      "bash": "java/check-lcd-effects.sh",
       "quick": true
     },
     "bitmap-affine": {
