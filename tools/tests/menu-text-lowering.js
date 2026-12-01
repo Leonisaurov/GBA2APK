@@ -338,6 +338,23 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt32LE(rel-9,((prevPage+24)&~3)+8),x=>x.writeUInt16LE(0x7801,pickPage+10)]){
         const bad=Buffer.from(b);change(bad);assert.equal(pagesMatch(bad),undefined);
     }
+    const movement=0xe020+id*0x38,tbl=0xe0c0,coords=tbl+stateCount,geomPool=(movement+40)&~3;
+    lit(movement,4,geomPool);w(geomPool,ROM+tbl);bl(movement+2,prevPage);
+    seq(movement+6,[0x0600,0x0e00,0x1900,0x7800,0x4286,0xda13]);bl(movement+18,prevPage);
+    lit(movement+22,1,geomPool+4);w(geomPool+4,ROM+coords);
+    seq(movement+24,[0x0600,0x0d40,0x1830,0x1840,0x7800,0x3026]);
+    for(let i=0;i<stateCount;i++){
+        b[tbl+i]=3+i;
+        for(let j=0;j<3+i;j++)b[coords+8*i+j]=3+12*j+i;
+    }
+    const geometry=api.prepare(b);
+    assert.equal(geometry.exports.get(ROM+coords+8)?.expr,4);
+    assert.equal(geometry.exports.has(ROM+coords+3),false);
+    assert.match(geometry.sites.get(ROM+movement+32),/NativeMenuText.read/);
+    for(const change of [x=>x.writeUInt16LE(0x0d80,movement+26),x=>x[tbl]=9,
+        x=>x[coords+1]=3,x=>x.writeUInt32LE(ROM+coords+2,geomPool+4)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).exports.has(ROM+coords),false);
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }

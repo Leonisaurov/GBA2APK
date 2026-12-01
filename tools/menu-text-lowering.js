@@ -289,7 +289,7 @@ function prepare(rom,fontPlans=[]){
     if(!exports.size)return {sites:new Map(),exports,icons,glyphWidths:new Map(),attributes:new Map()};
     // Two keyboard page selectors use paired permutations of a live
     // state byte. Their shared workspace and adjacent tables bound them.
-    const permutations=new Map();
+    const permutations=new Map(),pageFns=new Map();
     for(const p of find(rom,0xffff,0x1840,HEADER+12,rom.length-6)){
         const f=p-12;
         if((h(f)&0xff00)!==0x4900||(h(f+2)&0xff00)!==0x4800||(h(f+6)&0xff00)!==0x4a00||
@@ -313,7 +313,33 @@ function prepare(rom,fontPlans=[]){
             if(groups[i].some((v,j)=>exports.has(ptr+j)&&exports.get(ptr+j).expr!==v))continue;
             groups[i].forEach((v,j)=>exports.set(ptr+j,{expr:v,kind:"page-state"}));
             sites.set(records.get(ptr),"R[0]=NativeMenuText.read(g,R[0]);");
+            pageFns.set(records.get(ptr)-ROM-14,n);
         }
+    }
+    // Cursor geometry: the same proved page selector feeds the column
+    // count and the fixed-stride coordinate table. Never export padding.
+    for(const p of find(rom,0xffff,0x1900,HEADER+10,rom.length-29)){
+        const f=p-10;
+        if((h(f)&0xff00)!==0x4c00||(h(p+12)&0xff00)!==0x4900||
+            !shape(p-4,[0x0600,0x0e00,0x1900,0x7800,0x4286,0xda13])||
+            !shape(p+14,[0x0600,0x0d40,0x1830,0x1840,0x7800,0x3026]))continue;
+        const reader=bl(f+2),n=pageFns.get(reader),counts=lit(f),coords=lit(p+12);
+        if(!n||bl(p+8)!==reader||coords!==counts+n||!good(counts-ROM,n+8*n))continue;
+        const widths=Array.from({length:n},(_,i)=>rom.readUInt8(counts-ROM+i)),values=new Map();
+        if(widths.some(x=>x<2||x>8))continue;
+        let ok=true;
+        for(let i=0;i<n;i++){
+            values.set(counts+i,widths[i]);
+            let last=-1;
+            for(let j=0;j<widths[i];j++){
+                const a=coords+8*i+j,x=rom.readUInt8(a-ROM);
+                if(x<=last||x>160){ok=false;break;}
+                last=x;values.set(a,x);
+            }
+        }
+        if(!ok||[...values].some(([a,x])=>exports.has(a)&&exports.get(a).expr!==x))continue;
+        for(const [a,x] of values)exports.set(a,{expr:x,kind:"page-geometry"});
+        for(const a of [p+2,p+22])sites.set(ROM+a,"R[0]=NativeMenuText.read(g,R[0]);");
     }
     function scan(start,end){
         for(let p=start;p<end;p+=2){
