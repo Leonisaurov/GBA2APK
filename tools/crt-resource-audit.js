@@ -261,13 +261,19 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
                 !fit(source-ROM,bytes)||overlaps(source-ROM,bytes,entry,p+4-entry))continue;
             const rootSet=new Set();
             const o=source-ROM;
-            const contains=v=>v>=dest&&v+4<=dest+bytes&&!(v&3);
+            const contains=v=>{
+                const a=v&~1,thumb=v&1;
+                return a>=dest&&a+(thumb?2:4)<=dest+bytes&&(thumb||!(a&3));
+            };
             const boot=8+4*((w(0)<<8)>>8);
             if(fit(boot,12)&&ldr(boot+4,1)===0x03007ffc&&w(boot+8)===0xe5810000&&contains(ldr(boot,0)))
                 rootSet.add(ldr(boot,0));
             for(let q=0xc0;q+12<=rom.length;q+=4){
-                if(w(q+4)!==0xe51ff004||![0xe7fd4778,0x46c04778].includes(w(q))||overlaps(o,bytes,q,12))continue;
-                const target=w(q+8);
+                if(![0xe7fd4778,0x46c04778].includes(w(q)))continue;
+                let target=null;
+                if(w(q+4)===0xe51ff004&&!overlaps(o,bytes,q,12)&&!(w(q+8)&1))target=w(q+8);
+                if(q+16<=rom.length&&w(q+4)===0xe59fc000&&w(q+8)===0xe12fff1c&&
+                    !overlaps(o,bytes,q,16))target=w(q+12);
                 if(contains(target))rootSet.add(target);
                 if(rootSet.size>128)break;
             }

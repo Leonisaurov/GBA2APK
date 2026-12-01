@@ -20,11 +20,14 @@ for(let id=0;id<2;id++){
         const p=stage+4*i,q=stage+48+4*i;
         w(p,0xe59f0000|(i<<12)|(q-p-8));w(q,v);
     });
-    w(stage+12,0xef0b0000);w(stage+16,0xe59f0024);w(stage+20,0xe1a0e00f);w(stage+24,0xe12fff10);w(stage+28,0xeafffffe);
+    w(stage+12,0xef0b0000);w(stage+16,0xe59f0024);w(stage+20,0xe1a0e00f);w(stage+24,0xe12fff10);
     w(stage+60,arm);
+    w(stage+28,0xe59f001c);w(stage+32,0xe1a0e00f);w(stage+36,0xe12fff10);w(stage+40,0xeafffffe);w(stage+64,arm+41);
     w(veneer,0x46c04778);w(veneer+4,0xe51ff004);w(veneer+8,arm);
+    w(veneer+24,0xe7fd4778);w(veneer+28,0xe59fc000);w(veneer+32,0xe12fff1c);w(veneer+36,arm+41);
     w(bank,0xe59f1018);w(bank+4,0xe92d4004);w(bank+8,0xe1a0e00f);w(bank+12,0xe12fff11);
     w(bank+16,0xe8bd4004);w(bank+20,0xe2877001);w(bank+24,0xe12fff1e);w(bank+32,ROM+handler+1);
+    [0xb510,0x2768+id,0xbc10,0xbc02,0x4708].forEach((v,i)=>h(bank+40+2*i,v));
     h(handler,0x275b);h(handler+2,0x4770);
     for(let i=0;i<3;i++)w(src+i*12+8,i);
     [0x02001000,0x02040000,0x03002000,0x03006000].forEach((v,i)=>{
@@ -37,7 +40,7 @@ for(let id=0;id<2;id++){
     const plan=api.initializeRanges(b);
     assert.equal(plan.length,1);assert.equal(plan[0].n,3);assert.equal(plan[0].records.length,2);
     const bankPlans=api.proveArmStartupBanks(b,plan);
-    assert.equal(bankPlans.length,1);assert.deepEqual(bankPlans[0].entryPoints,[arm]);
+    assert.equal(bankPlans.length,1);assert.deepEqual(bankPlans[0].entryPoints,[arm,arm+41]);
     assert.deepEqual(bankPlans[0].externalTargets,[ROM+handler+1]);
     const wrongPath=Buffer.from(b);
     wrongPath.writeUInt32LE(0x46c04778,veneer+12);wrongPath.writeUInt32LE(0xe51ff004,veneer+16);
@@ -62,7 +65,7 @@ final class Probe{
         int base=Integer.parseInt(args[0]),first=Integer.parseInt(args[1]),arm=Integer.parseInt(args[2]);
         Game g=new Game(new byte[0]);g.ww(base-4,0x12345678);g.ww(base+68,0x87654321);
         g.stepFrame(700000);
-        if(g.R[7]!=0x5c||g.rw(base-4)!=0x12345678||g.rw(base+68)!=0x87654321)
+        if(g.R[7]!=0x68+((arm-0x03001800)>>9)||g.rw(base-4)!=0x12345678||g.rw(base+68)!=0x87654321)
             throw new AssertionError("no completó o escribió fuera de la estructura");
         for(int i=0;i<3;i++)
             if(g.rw(base+12*i)!=0||g.rw(base+12*i+4)!=0||g.rw(base+12*i+8)!=i)
@@ -73,6 +76,7 @@ final class Probe{
                 throw new AssertionError("par de proveedores incorrecto");
         }
         g.requireStartupCode(arm,28);
+        g.requireStartupCode(arm+40,10);
         try{g.rw(arm);throw new AssertionError("código trasladado expuesto como datos");}
         catch(IllegalStateException expected){
             if(!expected.getMessage().contains("IWRAM"))throw expected;

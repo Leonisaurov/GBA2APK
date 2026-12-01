@@ -48,6 +48,26 @@ function classify(rom,bank,details=false){
             literal.add(p+i);
         }
     }
+    function thumbLeafReturn(p,rm,prev){
+        if(!bank.entryPoints||rm>=8||prev!==p-2||p-4<start||h(p-2)!==(0xbc00|(1<<rm)))return false;
+        const restore=h(p-4),mask=restore&255;
+        if((restore&0xff00)!==0xbc00||!mask||(mask&(1<<rm)))return false;
+        const candidates=roots.filter(r=>r&1).map(r=>start+(r&~1)-bank.dest).filter(q=>q<=p-4&&p-q<=128);
+        if(!candidates.length)return false;
+        const begin=Math.max(...candidates);
+        if(h(begin)!==(0xb500|mask))return false;
+        for(let q=begin+2;q<p-4;q+=2){
+            const op=h(q);
+            if((op&0xf600)===0xb400||(op&0xff00)===0xb000||(op&0xf800)>=0xf000||
+                (op&0xfc00)===0x4400||(op&0xff00)===0xdf00) return false;
+            const cond=(op&0xf000)===0xd000&&((op>>>8)&15)<14,branch=(op&0xf800)===0xe000;
+            if(cond||branch){
+                const t=q+4+2*signed(op&(cond?255:2047),cond?8:11);
+                if(t<begin+2||t>p-4)return false;
+            }
+        }
+        return true;
+    }
     for(const address of roots)edge(start+(address&~1)-bank.dest,!!(address&1),null,true,"root");
     for(let cursor=0;cursor<queue.length;cursor++){
         const {p,thumb,prev,via}=queue[cursor],key=p*2+Number(thumb);
@@ -88,6 +108,8 @@ function classify(rom,bank,details=false){
                 }else if(rm<8&&prev===p-2&&(h(prev)&0xff00)===(0xa000|(rm<<8))){
                     const t=((prev+4)&~3)+4*(h(prev)&255);
                     links.set(key,prev);edge(t,false);stateChanges.add(bank.dest+p-start);
+                }else if(thumbLeafReturn(p,rm,prev)){
+                    links.set(key,prev);
                 }else if(rm!==14){
                     const target=(bank.dest+p-start)|1;
                     findings.add("BX indirecto sin destino probado");unresolved.add(target);
