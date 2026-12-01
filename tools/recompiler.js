@@ -242,6 +242,7 @@ const actorSprites=spriteLayoutModule?spriteLayoutModule.prepareActors(rom):null
 const indexedSprites=spriteLayoutModule?spriteLayoutModule.prepareIndexedDescriptors(rom):null;
 const spriteAnimationsModule=spriteLayout&&(spriteLayout.plans.length||actorSprites.records.size)?require("./sprite-animations"):null;
 const spriteAnimations=spriteAnimationsModule?spriteAnimationsModule.prepare(rom,spriteLayout.plans,actorSprites.records):null;
+if(actorSprites?.records.size)actorSprites.images=spriteLayoutModule.prepareActorImages(rom,actorSprites.records,spriteAnimations,spriteLayout.plans);
 const spriteResetModule=oamTemplate&&oamTemplate.plans.length?require("./sprite-reset-template"):null;
 const spriteReset=spriteResetModule?spriteResetModule.prepare(rom,oamTemplate.plans):null;
 const spritePaletteModule=noCartridge?require("./sprite-palette-catalog"):null;
@@ -805,6 +806,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(spritePalette&&spritePalette.sites.has(a))c=spritePalette.sites.get(a);
       if(indexedSprites?.sites.has(a))c=indexedSprites.sites.get(a);
       if(actorSprites?.sites.has(a))c=actorSprites.sites.get(a);
+      if(actorSprites?.images?.sites.has(a))c=actorSprites.images.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
         c=menuText.sites.get(a);
         for(const t of menuText.targets?.get(a)??[])seedTarget(t);

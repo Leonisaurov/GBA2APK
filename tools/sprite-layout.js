@@ -359,7 +359,7 @@ function prepareActors(rom){
             if(refs.some(x=>(x&3)||!ok(x-ROM,8)||ov(x-ROM,8,a,4*count)||ov(x-ROM,8,q,36)))break;
             const o=refs[0]-ROM,o0=h(o),o1=h(o+2),o2=h(o+4),o3=h(o+6);
             if((o0>>>10&3)===3||(o0>>>14)===3)break;
-            look.set(addr,{addr,tile:h(q),palette:h(q+2),refs,oam:[o0|(o1<<16),o2|(o3<<16)]});
+            look.set(addr,{addr,tile:h(q),palette:h(q+2),capacity:h(q+6),refs,oam:[o0|(o1<<16),o2|(o3<<16)]});
             ids.push(addr);
         }
         if(ids.length!==count||records.size+look.size>1024)continue;
@@ -371,6 +371,39 @@ function prepareActors(rom){
                 sites.set(ROM+p+offset,`R[0]=NativeSpriteLayout.actorField(g,R[5],${field});`);
     }
     return {records,tables,sites};
+}
+// A ROM image descriptor is indexed by an animation command, but also
+// by the allocator's fixed first-frame read. Derive this finite set of
+// frame numbers before inspecting descriptors or their tile extents.
+function prepareActorImages(rom,actors,animation,layouts){
+    const entries=new Map(),sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+i*2)===v);
+    for(const r of actors.values()){
+        const [,,,images]=r.refs,indices=new Set([0]);
+        for(let i=0;i<32;i++){
+            const cmd=animation?.pointers.get(r.refs[2]+4*i);
+            if(cmd===undefined)break;
+            for(let j=0;j<128;j++){
+                const v=animation.frames.get(cmd+4*j);
+                if(!v||v.type>=2)break;
+                if(v.type===0&&v.v<64)indices.add(v.v);
+            }
+        }
+        for(const i of indices){
+            const addr=images+8*i,q=addr-ROM;
+            if(entries.has(addr)||!ok(q,8)||entries.size>=2048)continue;
+            const from=w(q),bytes=h(q+4),a=from-ROM;
+            if((from&3)||h(q+6)!==0||(bytes&31)||bytes<32||bytes>r.capacity||!ok(a,bytes)||
+                ov(a,bytes,q,8)||ov(a,bytes,r.addr-ROM,36))continue;
+            entries.set(addr,{addr,from,bytes});
+        }
+    }
+    if(entries.size)for(const {fn} of layouts){
+        if(shape(fn+0x9e,[0x68c8,0x60f8,0x8880,0x0940,0x0600,0x0e00]))
+            sites.set(ROM+fn+0xa2,"R[0]=NativeSpriteLayout.actorImage(g,R[0],true);");
+    }
+    return {entries,sites};
 }
 function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actors=null){
     const descriptors=indexed?.rows??new Map();
@@ -443,6 +476,18 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
             lines.push("        }return field<=2?g.ldrh(p+field):g.rw(p+field);","    }");
         }
         for(const [base,ids] of actors.tables)lines.push(`    private static final int[] A${base}={${ids.map(hex).join(",")}};`);
+    }
+    if(actors?.images?.entries.size){
+        const sorted=[...actors.images.entries].sort((a,b)=>a[0]-b[0]),groups=[];
+        for(let i=0;i<sorted.length;i+=40)groups.push(sorted.slice(i,i+40));
+        lines.push("    static int actorImage(Game g,int p,boolean size){");
+        for(const [i,g] of groups.entries())lines.push(`        if(p>=${hex(g[0][0])}&&p<=${hex(g.at(-1)[0])})return actorImage${i}(g,p,size);`);
+        lines.push("        return size?g.ldrh(p+4):g.rw(p);","    }");
+        for(const [i,g] of groups.entries()){
+            lines.push(`    private static int actorImage${i}(Game g,int p,boolean size){switch(p){`);
+            for(const [addr,r] of g)lines.push(`        case ${hex(addr)}:return size?${r.bytes}:${hex(r.from)};`);
+            lines.push("        }return size?g.ldrh(p+4):g.rw(p);","    }");
+        }
     }
     if(tagReads.size){
         const typed=new Map();
@@ -710,4 +755,4 @@ function indexedCopyLoop(rom,bank,offset){
     const ops=[0xe92d07f0,0xe2522020,0xa8b107f8,0xa8a007f8,0xcafffffb,0xe8bd07f0,0x12fff1e];
     return ops.every((v,i)=>rom.readUInt32LE(at-8+i*4)===v);
 }
-module.exports={prepare,emit,prepareActors,preservesArgument,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};
+module.exports={prepare,emit,prepareActors,prepareActorImages,preservesArgument,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};
