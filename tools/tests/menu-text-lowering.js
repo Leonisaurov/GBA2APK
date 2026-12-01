@@ -338,6 +338,15 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt32LE(rel-9,((prevPage+24)&~3)+8),x=>x.writeUInt16LE(0x7801,pickPage+10)]){
         const bad=Buffer.from(b);change(bad);assert.equal(pagesMatch(bad),undefined);
     }
+    const directPage=pickPage-32,directPool=(directPage+16)&~3,firstPages=perm-stateCount;
+    seq(directPage,[0x0600,0x0e00,0,0x1840,0x7800,0x4770]);lit(directPage+4,1,directPool);w(directPool,ROM+firstPages);
+    b.set(Array.from({length:stateCount},(_,j)=>stateCount-1-j),firstPages);
+    const direct=rom=>api.prepare(rom).sites.get(ROM+directPage+8);
+    assert.match(direct(b),/NativeMenuText.read/);
+    for(const edit of [x=>x[firstPages]=stateCount,x=>x.writeUInt32LE(ROM+perm,directPool),
+        x=>x.writeUInt16LE(0x4900,directPage+6)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(direct(bad),undefined);
+    }
     const movement=0xe020+id*0x38,tbl=0xe0c0,coords=tbl+stateCount,geomPool=(movement+40)&~3;
     lit(movement,4,geomPool);w(geomPool,ROM+tbl);bl(movement+2,prevPage);
     seq(movement+6,[0x0600,0x0e00,0x1900,0x7800,0x4286,0xda13]);bl(movement+18,prevPage);

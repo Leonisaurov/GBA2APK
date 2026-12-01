@@ -451,6 +451,22 @@ function prepare(rom,fontPlans=[]){
             pageFns.set(records.get(ptr)-ROM-14,n);
         }
     }
+    // A nearby direct-index helper may reorder the same page set without
+    // modifying the workspace. Its adjacent third permutation must have
+    // the identical arity and share the independent two-table proof.
+    for(const records of permutations.values()){
+        if(records.size!==2)continue;
+        const [a,b]=[...records.keys()].sort((x,y)=>x-y),n=b-a,f=records.get(a)-ROM-14,first=a-n;
+        if(pageFns.get(f)!==n||!good(first-ROM,n))continue;
+        const v=Array.from({length:n},(_,i)=>rom.readUInt8(first-ROM+i));
+        if(new Set(v).size!==n||v.some((x,i)=>x>=n||exports.has(first+i)&&exports.get(first+i).expr!==x))continue;
+        for(let p=Math.max(HEADER,f-64);p<=f+32&&good(p,12);p+=2){
+            if(!shape(p,[0x0600,0x0e00])||(h(p+4)&0xff00)!==0x4900||
+                !shape(p+6,[0x1840,0x7800,0x4770])||lit(p+4)!==first)continue;
+            v.forEach((x,i)=>exports.set(first+i,{expr:x,kind:"page-state"}));
+            sites.set(ROM+p+8,"R[0]=NativeMenuText.read(g,R[0]);");
+        }
+    }
     const pageWidths=new Map();
     // Cursor geometry: the same proved page selector feeds the column
     // count and the fixed-stride coordinate table. Never export padding.
