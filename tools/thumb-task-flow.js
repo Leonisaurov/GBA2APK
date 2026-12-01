@@ -26,8 +26,11 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null,s
         if((op&0xff00)!==0xbc00||mask===0||(mask&(mask-1)))return false;
         return h(p+2)===(0x4700|((31-Math.clz32(mask))<<3));
     }
-    function closedSpriteExit(p){
-        if(!spriteArg||p<=hi||p>hi+224)return false;
+    // A branch beyond the store is disjoint from this proof only if
+    // all of its local continuations stay beyond the store. This applies
+    // to scheduler rows and sprites alike; reject a reentry or indirect exit.
+    function closedForwardExit(p){
+        if(p<=hi||p>hi+224)return false;
         const pending=[[p,-1]],seen=new Set(),nonStarts=new Set();
         while(pending.length&&seen.size<256){
             const [at,restored]=pending.pop(),key=at*16+restored+1;
@@ -61,7 +64,7 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null,s
         return pending.length===0;
     }
     const push=(p,r)=>{
-        if(p===hi||returnsAfterStore(p)||closedSpriteExit(p))return;
+        if(p===hi||returnsAfterStore(p)||closedForwardExit(p))return;
         if(p<lo||p>=hi||(p&1)||halves.has(p)||literals.has(p)){valid=false;return;}
         const old=states.get(p);
         if(!old){states.set(p,r);pending.push(p);return;}

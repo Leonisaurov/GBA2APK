@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x2f00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x3200),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -402,6 +402,20 @@ for(const [id,loader,validator,table,count,dest] of [
         x=>x.writeUInt16LE(0x2800|valueCount,valueSwitch+2),
         x=>x.writeUInt32LE(BASE+valueSwitch+1,valueTable+4),x=>x.writeUInt32LE(0x04000000,valuePool)]){
         const bad=Buffer.from(b);m(bad);assert.equal(proveValue(bad),null);
+    }
+    const split=0x2f20+id*0x72,splitStore=split+26,other=split+82,
+        splitPool=(split+52)&~3,nextTask=0x3130+id*0x20;
+    seq(split,[0xb5f0,0x0600,0x0e00,0x0084,0x1824,0x00e4]);
+    ldr(split+12,5,splitPool);w(splitPool,dest);
+    seq(split+14,[0x1964,0x2900,0xd000|((other-split-22)/2),0x2201,0x2302]);
+    ldr(split+24,0,splitPool+4);w(splitPool+4,BASE+nextTask+1);
+    seq(splitStore,[0x6020,0xbcf0,0xbc01,0x4700]);
+    bl(other,first);seq(other+4,[0x2000,0xbcf0,0xbc01,0x4700]);seq(nextTask,[0xb510,0x2004,0xbd10]);
+    const proveSplit=rom=>api.discoverTaskTargets(rom).has(BASE+nextTask+1);
+    assert.equal(proveSplit(b),true);
+    for(const m of [x=>x.writeUInt16LE(0xe000|(((splitStore-other-8)>>1)&2047),other+4),
+        x=>x.writeUInt16LE(0x4700,other+4),x=>x.writeUInt16LE(0x00a4,split+10)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(proveSplit(bad),false);
     }
     if(dir){
         fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
