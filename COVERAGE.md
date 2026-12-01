@@ -78,7 +78,10 @@ comprobado. Se reconstruye el salto de arranque solo en las lecturas
 de la comparación, no se ofrece lectura general de cabecera o ROM.
 Se comprueba que se conserve la máscara de interrupciones y se
 invaliden las instrucciones si se modifica la RAM. Las respuestas de
-cartuchos Flash reprogramables siguen sin modelar.
+cartuchos Flash reprogramables siguen sin modelar. Una búsqueda
+reconocida de guardados adicionales en el extremo del cartucho conserva
+el valor comprobado de una zona borrada y el valor del bus fuera de la
+ROM. No concede lecturas generales ni sustituye un guardado activo.
 
 Las lecturas de escalares ARM también conservan una dirección probada
 cuando se guarda y recupera de la pila. Se prueban desplazamientos

@@ -73,6 +73,7 @@
         "cpuset-closed-flow",
         "table-executable-ram",
         "normal-gamepak-probe",
+        "classic-erased-slot",
         "word-loop-executable-ram",
         "ram-mixer-tables",
         "late-ram-copy",
@@ -410,6 +411,9 @@
     "thumb-enum-tables": {
       "node": "tools/tests/thumb-enum-tables.js",
       "quick": true
+    },
+    "classic-erased-slot": {
+      "bash": "java/check-classic-erased-slot.sh"
     },
     "normal-gamepak-probe": {
       "bash": "java/check-normal-gamepak-probe.sh"

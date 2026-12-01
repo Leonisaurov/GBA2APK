@@ -1055,4 +1055,84 @@ function normalGamePakProbe(rom,banks){
     return {sites,plans};
 }
 
-module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,emitJava};
+// A special-cart save import can test fixed end slots for one of two
+// version markers. For the exact immutable-cartridge geometry, expose
+// verified erased words and ordinary undriven-bus words only at those
+// compared loads. Never substitute a marker or claim an import occurred.
+function classicErasedSlotProbe(rom){
+    const sites=new Map(),plans=[],size=rom.length,fit=(p,n)=>p>=0xc0&&p+n<=size;
+    if(![0x400000,0x800000,0x1000000,0x2000000].includes(size))return {sites,plans};
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+        exact=(p,ops)=>fit(p,2*ops.length)&&ops.every((v,i)=>h(p+2*i)===v),
+        hex=n=>"0x"+(n>>>0).toString(16)+"u";
+    let tail;
+    const erasedStart=()=>{
+        if(tail!==undefined)return tail;
+        if(typeof rom.gbaErasedTailStart==="function")return tail=rom.gbaErasedTailStart();
+        tail=size;while(tail>0xc0&&rom.readUInt8(tail-1)===255)tail--;
+        return tail;
+    };
+    const jump=p=>{
+        if(!fit(p,2)||(h(p)&0xf800)!==0xe000)return null;
+        const at=p+4+((h(p)<<21)>>20);
+        return fit(at,2)?at:null;
+    };
+    const literal=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const at=((p+4)&~3)+4*(h(p)&255);
+        return fit(at,4)?{at,value:w(at)}:null;
+    };
+    const outside=(p,n,q,m)=>!overlaps(p,n,q,m);
+    for(const near of candidateOffsets(rom,0xffff,0x6811,0xc4,Math.min(size-73,0x2000000))){
+        const p=near-4,n=76;
+        if(!fit(p,n)||!exact(p+4,[0x6811,0x4299,0xd100])||h(p+12)!==0x6811||
+            !exact(p+16,[0x4291,0xd100]))continue;
+        const first=literal(p,2),a=literal(p+2,3),b=literal(p+14,2),t0=jump(p+10);
+        if(!first||!a||!b||t0===null||jump(p+20)!==t0||a.value===0||
+            a.value===0xffffffff||b.value!==a.value+1)continue;
+        const reserve=ROM+0x400000-first.value;
+        if(reserve<0x1000||reserve>0x100000||(reserve&(reserve-1)))continue;
+        const destinations=[t0],addresses=[first.value],refs=[first.at,a.at,b.at],
+            reads=[{site:p+4,base:2,rd:1,index:0},{site:p+12,base:2,rd:1,index:0}];
+        let ok=true;
+        for(let i=1,q=p+22;i<4;i++,q+=18){
+            const l=literal(q,1),t=jump(q+8),last=i===3;
+            if(!l||l.value!==ROM+(0x400000<<i)-reserve||t===null||jump(q+16)!==t||
+                !exact(q+2,[0x6808,0x4298,0xd100])||
+                !exact(q+10,last?[0x680b,0x4293,0xd100]:[0x6809,0x4291,0xd100])){
+                ok=false;break;
+            }
+            refs.push(l.at);addresses.push(l.value);destinations.push(t);
+            reads.push({site:q+2,base:1,rd:0,index:i},{site:q+10,base:1,rd:last?3:1,index:i});
+        }
+        if(!ok||new Set(destinations).size!==4)continue;
+        const consumer=t0+4,next=jump(consumer+4);
+        if(next===null||!outside(next,2,p,n)||!exact(consumer,[0x4653,0x6459]))continue;
+        for(const [i,t] of destinations.entries()){
+            if(!fit(t,6)||!outside(t,i?6:10,p,n)||(h(t)&0xff00)!==0x2100||
+                (h(t+2)&0xf83f)!==0x0009||((h(t)&255)*2**(h(t+2)>>>6&31))!==addresses[i]-ROM||
+                i&&jump(t+4)!==consumer){
+                ok=false;break;
+            }
+        }
+        if(!ok||refs.some(q=>!outside(q,4,p,n)||destinations.some((t,i)=>!outside(q,4,t,i?6:10)))||
+            reads.some(r=>sites.has(ROM+r.site))||erasedStart()>first.value-ROM)continue;
+        // mGBA GBALoad32's normal cartridge model first uses the 32 MiB
+        // Game Pak window, not modulo the input size. Outside installed
+        // ROM memory, the two 16-bit lanes retain address-derived data.
+        // https://github.com/mgba-emu/mgba/blob/master/src/gba/memory.c#L399-L409
+        const values=addresses.map(x=>(x-ROM)+4<=size?0xffffffff:
+            (((x>>>1)&65535)|((((x+2)>>>1)&65535)<<16))>>>0);
+        if(values.some(v=>v===a.value||v===b.value))continue;
+        for(const {site,base,rd,index} of reads){
+            const liveTags=index? `&&R[3]==${hex(a.value)}&&R[2]==${hex(b.value)}`:`&&R[3]==${hex(a.value)}`;
+            sites.set(ROM+site,{guard:`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&R[${base}]==${hex(addresses[index])}${liveTags}`,
+                assignment:`R[${rd}]=${hex(values[index])};`});
+        }
+        plans.push({address:ROM+p,reads:reads.map(r=>ROM+r.site),reservedBytes:reserve,romBytes:size,offsets:addresses.map(x=>x-ROM)});
+        if(plans.length>=32)break;
+    }
+    return {sites,plans};
+}
+
+module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,classicErasedSlotProbe,emitJava};
