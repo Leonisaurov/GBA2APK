@@ -1088,3 +1088,18 @@ for(const [one,two,run,bank,code,thunk,n] of [[0x26e,0x312,0x40a,0x760,0x5bc,0x6
     }
 }
 console.log("PASS paired transition records, both flag columns, validated reverse edges and exact sentinel");
+for(const [f,slot,disp] of [[0x210,0x02001450,0],[0x2c0,0x030044a0,8]]){
+    const b=Buffer.alloc(0x700),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const call=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    const bx=f+0x40,writer=f+0x80,leaf=f+0xc0;
+    seq(f,[0x4807,0x6800|(disp<<4),0x2800,0xd004]);call(f+8,bx);h(bx,0x4700);w(f+32,slot);
+    seq(writer,[0x4804,0x4905,0x6001|(disp<<4),0x4770]);w(writer+20,slot);w(writer+24,BASE+leaf+1);
+    h(leaf,0xb500);
+    assert.equal(api.discoverSetterTargets(b).has(BASE+leaf+1),true);
+    for(const [a,v] of [[writer,0x4904],[writer+4,0x6000],[f+4,0x2801],[bx,0x4708]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(v,a);
+        assert.equal(api.discoverSetterTargets(bad).has(BASE+leaf+1),false);
+    }
+}
+console.log("PASS reversed literal publisher for same independently owned slot, 2 relocations / 8 negatives");

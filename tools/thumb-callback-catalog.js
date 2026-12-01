@@ -1437,10 +1437,10 @@ function discoverSetterTargets(rom){
     // instead of calling a separate setter. Both literals are explicit
     // and must reach the exact store; an arbitrary pointer scan is not
     // enough to prioritize the target over unrelated blocks.
-    if(owners.size)for(const p of find(rom,0xf83f,0x6008,HEADER+4,rom.length-2)){
-        const scope=4*(h(p)>>>6&31);
-        let slot=lit(p-4,1),target=lit(p-2,0);
-        if(slot===null||target===null){slot=lit(p-2,1);target=lit(p-4,0);}
+    if(owners.size)for(const form of [0x6008,0x6001])for(const p of find(rom,0xf83f,form,HEADER+4,rom.length-2)){
+        const scope=4*(h(p)>>>6&31),receiver=(form>>>3)&7,argument=form&7;
+        let slot=lit(p-4,receiver),target=lit(p-2,argument);
+        if(slot===null||target===null){slot=lit(p-2,receiver);target=lit(p-4,argument);}
         if(slot===null||!owners.has(slot+scope)||target===null||!(target&1))continue;
         const t=target-BASE-1;
         if(!fits(t,4)||t>=p-4&&t<p+2)continue;
