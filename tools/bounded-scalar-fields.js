@@ -516,3 +516,58 @@ module.exports.taggedSliceTileCopies=function taggedSliceTileCopies(rom,slices){
     }
     return {sites,banks,count:banks.length};
 };
+
+// Tile upload sizes by layout selector. Unlike the halfword layout pairs,
+// these word counts are consumed with a separate 32/64-byte tile shift.
+module.exports.tileUploadDimensions=function tileUploadDimensions(rom){
+    const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),
+        ROM=0x08000000,fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const r=(op,s)=>op>>>s&7,sites=new Map();
+    let count=0;
+    for(const p of find(rom,0xffc0,0x0080,0xc0+38,rom.length-17)){
+        const ls=h(p),dim=ls&7,selector=r(ls,3),ld=h(p+2),table=r(ld,8),get=h(p+4),n=get&7,
+            shift=h(p+6),depth=r(shift,3),scale=h(p+8),combine=h(p+14),loadVram=h(p+12),vreg=r(loadVram,8),
+            tileOffset=h(p+10),target=tileOffset&7;
+        if((ld&0xf800)!==0x4800||table===dim||get!==(0x5800|dim<<6|table<<3|n)||
+            (shift&0xffc7)!==(0x4080|n)||depth===n||depth===table||
+            (scale&0xfff8)!==(0x0040|n<<3)||
+            (tileOffset&0xffc0)!==0x02c0||(loadVram&0xf800)!==0x9800||vreg===target||
+            combine!==(0x4300|vreg<<3|target)||h(p-2)!==(0x2005|depth<<8)||
+            (h(p-8)&0xf800)!==0xe000)continue;
+        let top=null;
+        for(let q=p-6;q>=p-14;q-=2){
+            if(h(q)!==(0x2006|depth<<8))continue;
+            const jump=h(q+2);
+            if((jump&0xf800)!==0xe000||q+6+((jump<<21)>>20)!==p)continue;
+            const cond=h(q-2);
+            if((cond&0xff00)!==0xd300||q+2+((cond<<24)>>23)!==p-2||h(q-4)!==(0x2802|selector<<8))continue;
+            for(let k=q-6;k>=q-12;k-=2){
+                const op=h(k);
+                if((op&0xf807)===(0x8800|selector)&&(op&0x07c0)){top=k;break;}
+                if(!preservesArgument(op,selector))break;
+            }
+            if(top!==null)break;
+        }
+        if(top===null)continue;
+        let vram=false;
+        for(let q=top-2;q>=p-36;q-=2){
+            const op=h(q),d=r(op,8);
+            if((op&0xf8ff)!==(0x9000|(loadVram&255)))continue;
+            vram=h(q-2)===(0x0640|d<<3|d)&&h(q-4)===(0x2003|d<<8);
+            break;
+        }
+        if(!vram)continue;
+        const literal=((p+6)&~3)+4*(ld&255);
+        if(!fit(literal,4))continue;
+        const at=w(literal)-ROM;
+        if((at&3)||!fit(at,20))continue;
+        let len=0;
+        while(len<=8&&fit(at+4*len,4)&&w(at+4*len)===(len&1?64:32))len++;
+        if(![4,8].includes(len)||!fit(at+4*len,4)||[32,64].includes(w(at+4*len))||
+            at+4*len>p-36&&at<p+18||at+4*len>literal&&at<literal+4)continue;
+        sites.set(ROM+p+4,{guard:`R[${table}]==0x${(ROM+at).toString(16)}u&&(R[${dim}]&3)==0&&(R[${dim}]>>>2)<${len}&&(R[${depth}]==5||R[${depth}]==6)`,
+            assignment:`R[${n}]=(R[${dim}]&4)==0?32:64;`});
+        if(++count===32)break;
+    }
+    return {sites,count};
+};

@@ -98,6 +98,7 @@
         "string-consumer-literals",
         "tagged-slice-descriptors",
         "paired-tile-layout-tables",
+        "tile-upload-dimensions",
         "packed-slice-tiles",
         "mono-glyphs",
         "packed-glyphs",
@@ -219,6 +220,10 @@
     },
     "packed-slice-tiles": {
       "bash": "java/check-packed-slice-tiles.sh",
+      "quick": true
+    },
+    "tile-upload-dimensions": {
+      "bash": "java/check-tile-upload-dimensions.sh",
       "quick": true
     },
     "paired-tile-layout-tables": {

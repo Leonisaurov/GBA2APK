@@ -66,6 +66,7 @@ node "$root/tools/tests/tagged-slice-descriptors.js" "$d/fixtures" --tiles
 node "$root/tools/tests/computed-bucket-vtables.js" "$d/fixtures"
 node "$root/tools/tests/paired-fifo-offsets.js" "$d/fixtures"
 node "$root/tools/tests/paired-tile-layout-tables.js" "$d/fixtures"
+node "$root/tools/tests/tile-upload-dimensions.js" "$d/fixtures"
 node "$root/tools/tests/crt-resource-audit.js" --reentrancy "$d/fixtures"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d/fixtures" "$d/emitted"
 "${j}javac" --release 8 -d "$d/classes" "$root/factory/src/com/gba2apk/factory/CompilerFiles.java" \
