@@ -308,3 +308,33 @@ sin solapamientos, literales tipados y un llamador CpuSet con argumentos
 comprobados. El código se vuelve a traducir para su ubicación en RAM.
 Los demás bytes se marcan como no convertidos; una escritura a código
 instalado lo invalida.
+
+## Cobertura general y validación de juegos
+
+La [matriz de cobertura](../tools/coverage-matrix.json) separa contratos
+verificables con entradas sintéticas de recorridos en juegos concretos:
+
+```sh
+node tools/coverage-suite.js --plan
+node tools/coverage-suite.js --quick /tmp/gba2apk-quick.json
+node tools/coverage-suite.js --full /tmp/gba2apk-full.json
+```
+
+La matriz registra por separado aprobado, fallido y no ejecutado. Los
+oráculos C contrastan resultados de instrucciones y bus. La auditoría de
+codificación enumera los 65.536 valores Thumb y comprueba muestras de cada
+familia ARM por condición; admitir una codificación no demuestra semántica
+correcta ni tiempos exactos. El contrato de recursos verifica, en JVM y
+sin construir APK, estructuras de arranque, gráficos, texto, audio y
+persistencia con fixtures positivos y negativos. El informe señala las
+áreas no verificadas; no existe una cifra única de compatibilidad.
+
+Para validar un juego, compilar originalmente con el perfil vacío y
+registrar SHA-256, secuencia de entrada, hitos visibles, primer fallo y
+los bloques **realmente ejecutados**. Usar `java/probe-detached.sh` con
+`GBA2APK_KEYS`, `GBA2APK_SNAPSHOT_FRAMES` y `GBA2APK_COVERAGE_FILE`. Repetir
+trayectorias desde el cuadro guardado con `GBA2APK_RESUME` para probarlas
+por separado. Verificar el guardado del propio juego y su reapertura en
+otra JVM; un checkpoint del arnés no lo sustituye. La salida de la prueba
+no acredita etapas no recorridas. Una ROM, su partida y sus gráficos
+generados permanecen fuera del repositorio.

@@ -548,10 +548,14 @@ function translateThumb(half, addr, nextHalf) {
     return `{ uint32_t _dest=R[14] + ${(h&0x7ff)*2}u; R[14]=${(addr+2)|1}u; R[15]=_dest & ~1u; goto gba_dispatch; }`;
   }
   if ((h & 0xF800) === 0xF000) {
-    if (nextHalf === undefined || nextHalf === null) return null;
-    nextHalf &= 0xffff;
-    if ((nextHalf & 0xF800) !== 0xF800) return null;               // 11101 (BLX) no es v4T
-    const immH = h & 0x7ff, immL = nextHalf & 0x7ff;
+    const immH = h & 0x7ff;
+    // ARMv4T can execute each halfword separately. Adjacent halves may
+    // still use the fused form, but an isolated high half only writes LR.
+    if (nextHalf == null || (nextHalf & 0xF800) !== 0xF800) {
+      const high = (tpc(addr) + (sext(immH, 11) << 12)) >>> 0;
+      return `R[14] = 0x${hex32(high)};`;
+    }
+    const immL = nextHalf & 0x7ff;
     const off = ((sext(immH, 11) << 12) + (immL << 1)) | 0;
     const tgt = (tpc(addr) + off) >>> 0;
     return `R[14] = ${tpc(addr) | 1}u; R[15] = 0x${hex32(tgt & ~1)}; goto gba_dispatch;`;
@@ -630,6 +634,7 @@ function disasmThumb(half, addr, nextHalf) {
     const off = ((sext(h & 0x7ff, 11) << 12) + ((nextHalf & 0x7ff) << 1)) | 0;
     return "BL 0x" + ((tpc(addr) + off) >>> 0).toString(16);
   }
+  if ((h & 0xF800) === 0xF000) return `BL.HIGH #${sext(h & 0x7ff,11) << 12}`;
   return `.hword 0x${h.toString(16).padStart(4, "0")}`;
 }
 
