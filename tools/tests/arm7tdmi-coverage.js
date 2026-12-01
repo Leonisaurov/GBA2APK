@@ -70,9 +70,23 @@ for(const [name,words] of Object.entries(arm)){
 }
 for(const [form,word] of Object.entries({
     "coprocessor-operation":0xee000110,"coprocessor-transfer":0xed900100,
-    "post-v4t-clz":0xe16f0f11,"post-v4t-blx-register":0xe12fff31
+    "post-v4t-clz":0xe16f0f11,"post-v4t-blx-register":0xe12fff31,"post-v4t-bkpt":0xe1200070,
+    "post-v4t-ldrd":0xe1c120d0,"post-v4t-strd":0xe1c120f0,
+    "reserved-register-offset":0xe7910012
 }))result.arm.outsideGbaScope.push({form,word:word.toString(16),admitted:translateARM(word,PC&~3)!==null});
 if(process.argv.includes("--json"))process.stdout.write(JSON.stringify(result,null,2)+"\n");
 else console.log(`Thumb: ${result.thumb.classified} form encodings, ${result.thumb.missing.length} holes, ${result.thumb.admittedOutsideInventory.count} decoder admissions outside this inventory. ARM: ${Object.values(result.arm.representativeForms).reduce((a,b)=>a+b.admitted,0)} accepted representative condition/opcode pairs.`);
 assert.equal(result.thumb.missing.length,0);
+assert.equal(result.thumb.admittedOutsideInventory.count,0);
 assert(Object.values(result.arm.representativeForms).every(x=>x.missing.length===0),"ARM representative families missing");
+for(const {form,word} of result.arm.outsideGbaScope)for(let cond=0;cond<15;cond++){
+    const opcode=((parseInt(word,16)&0x0fffffff)|(cond<<28))>>>0;
+    assert.equal(translateARM(opcode,PC&~3),null,`${form}, cond ${cond}`);
+}
+for(let rm=0;rm<16;rm++){
+    for(let rd=0;rd<16;rd++)for(let cond=0;cond<15;cond++)
+        assert.equal(translateARM(((cond<<28)|0x016f0f10|(rd<<12)|rm)>>>0,PC&~3),null);
+    assert.notEqual(translateThumb(0x4700|rm<<3,PC,null),null);
+    for(let reserved=1;reserved<8;reserved++)assert.equal(translateThumb(0x4700|rm<<3|reserved,PC,null),null);
+}
+if(!process.argv.includes("--json"))console.log("PASS ARMv4T boundary: later and reserved encodings do not alias valid GBA operations");

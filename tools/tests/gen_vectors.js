@@ -52,7 +52,8 @@ function memSeedFor(idx){
 // data-processing: bits 27-26=00, opcode variado
 function genDP(){
   const opcode = rnd() & 0xF;
-  const S = (rnd() & 1);
+  const flagChoice = rnd() & 1;
+  const S = opcode >= 8 && opcode <= 11 ? 1 : flagChoice;
   const rn = rnd() & 0xF;
   // rd en 0..14: evitar PC como destino (la semántica de bit0 al escribir R15
   // es ambigua y no interesa probar el ALU aquí).
@@ -210,14 +211,6 @@ function genBX(){
   return ((cond << 28) | 0x012fff10 | rm) >>> 0;
 }
 
-// CLZ Rd, Rm — bits27-20=00010110, rd bits15-12, 1111, rm. Excluir rd==15 (PC).
-function genCLZ(){
-  const cond = rnd() % 15;
-  const rd = rnd() % 15;
-  const rm = rnd() % 16;
-  return ((cond << 28) | 0x016f0000 | (rd << 12) | rm) >>> 0;
-}
-
 // SWP / SWPB
 function genSWP(){  const cond = rnd() % 15;
   const B = rnd() & 1;
@@ -354,7 +347,7 @@ for (let i = 0; i < N; i++){
                           if (g.regoff) over.push({r: g.rm, v: (rnd32() & 0x7F)}); }
   else if (bucket === 14){ kind = "arm"; instr = genB(); }
   else if (bucket === 15){ kind = "arm"; instr = genBX(); }
-  else if (bucket === 16){ kind = "arm"; instr = genCLZ(); }
+  else if (bucket === 16){ kind = "arm"; instr = genDP(); }
   // ---- Thumb ----
   else if (bucket === 18){ kind = "thumb"; thumb = true; instr = genTShift(); }
   else if (bucket === 19){ kind = "thumb"; thumb = true; instr = genTAddSub(); }

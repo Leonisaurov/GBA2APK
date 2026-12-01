@@ -92,15 +92,6 @@ function translateARM(instr, addr) {
       `{ CPSR = (CPSR & ~CPSR_T) | ((R[${rm}] & 1u) ? CPSR_T : 0u); R[15] = R[${rm}] & ~1u; goto gba_dispatch; }`);
   }
 
-  // CLZ — encoding real: 0x016F0F10 (máscara estándar 0x0FF00FF0). Antes se
-  // usaba la máscara de MRS (0x010f0000), que nunca casaba con CLZ: la
-  // traducción caía al catch-all DP y se decodificaba como una op aritmética
-  // que leía R15 como Rn (flags y registro corruptos en silencio).
-  if ((instr & 0x0FF00FF0) === 0x016F0F10) {
-    const rd = (instr >> 12) & 0xf, rm = instr & 0xf;
-    return withCond(instr, `R[${rd}] = gba_clz(R[${rm}]);`);
-  }
-
   // MRS / MSR (transferencia de estado PSR) — con bancos de modo implementados.
   if ((instr & 0x0FBF0FFF) === 0x010F0000) {  // MRS Rd, CPSR/SPSR
     const rd = (instr >> 12) & 0xf, spsr = (instr >> 22) & 1;
@@ -200,6 +191,7 @@ function translateARM(instr, addr) {
   // LDR / STR (single data transfer)
   if ((instr & 0x0c000000) === 0x04000000) {
     const I=(instr>>25)&1, P=(instr>>24)&1, U=(instr>>23)&1, B=(instr>>22)&1, W=(instr>>21)&1, L=(instr>>20)&1;
+    if (I && (instr & 0x10)) return null; // reserved register-offset space in ARMv4T
     const rn=(instr>>16)&0xf, rd=(instr>>12)&0xf;
     const sign = U ? "+" : "-";
     // Guardamos el registro base en un temporal ANTES de la operación de memoria
@@ -240,6 +232,7 @@ function translateARM(instr, addr) {
     const P=(instr>>24)&1, U=(instr>>23)&1, I=(instr>>22)&1, W=(instr>>21)&1, L=(instr>>20)&1;
     const rn=(instr>>16)&0xf, rd=(instr>>12)&0xf;
     const SH=(instr>>5)&3;
+    if(!L && SH!==1)return null; // no signed stores or later doubleword transfers on ARM7TDMI
     const sign = U ? "+" : "-";
     // Base y offset por registro elevados a temporales ANTES de la operación de
     // memoria: si Rm==Rd (o Rn==Rd con writeback) la carga pisaría el valor y el
@@ -274,6 +267,9 @@ function translateARM(instr, addr) {
   if ((instr & 0x0c000000) === 0x00000000) {
     const opcode = (instr >> 21) & 0xf, S = (instr >> 20) & 1;
     const isTest = opcode >= 8 && opcode <= 11;
+    // TST/TEQ/CMP/CMN require S. Miscellaneous encodings that do not
+    // set it (including later CLZ and BLX) must not fall through to ALU.
+    if(isTest&&!S || !(instr&0x02000000)&&(instr&0x90)===0x90)return null;
     const rd = (instr >> 12) & 0xf;
     if (rd === 15 && !isTest) {
       if (S) return withCond(instr, `gba_dp_exc(0x${hex32(instr)}); return;`);
@@ -405,7 +401,7 @@ function translateThumb(half, addr, nextHalf) {
       return `R[${rd}] = R[${rm}];`;
     }
     // op 3: BX (H1=0) / BLX reg (H1=1 — ARMv5, inexistente en ARM7TDMI)
-    if (H1 === 0) {
+    if (H1 === 0 && (h&7)===0) {
       // Veneer Thumb → ARM del linker: BX PC lee la dirección de esta
       // instrucción + 4, no el R15 del dispatcher (inicio de bloque).
       if (rm === 15)
