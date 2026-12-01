@@ -471,7 +471,7 @@ function prepareSubsprites(rom,actors){
         renderers.push(f);
     }
     if(!renderers.length)return {groups,cells,sites};
-    const sources=new Set([...actors.values()].map(x=>x.refs[1]));
+    const actorSources=new Set([...actors.values()].map(x=>x.refs[1])),sources=new Set(actorSources);
     for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
         if(!eq(bl(p),[0x6181,0x3042,0x2140,0x7001,0x4770]))continue;
         const copy=h(p-2),src=lit((copy&0xffc7)===0x1c00?p-4:p-2,1);
@@ -482,6 +482,10 @@ function prepareSubsprites(rom,actors){
         if((a&3)||!ok(a,8)||groups.size>=64)continue;
         for(let j=0;j<16&&ok(a+8*j,8);j++){
             const q=a+8*j,n=w(q),ptr=w(q+4),o=ptr-ROM;
+            // Actors may reserve row zero for the ordinary sprite path.
+            if(j===0&&n===0&&ptr===0&&actorSources.has(addr)){
+                rows.push({where:ROM+q,count:0,child:0});continue;
+            }
             if(n<1||n>64||(o&3)||!ok(o,n*4)||o+n*4>a)break;
             endChild=Math.max(endChild,o+n*4);
             rows.push({where:ROM+q,count:n,child:ptr});

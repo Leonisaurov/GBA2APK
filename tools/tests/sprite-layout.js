@@ -367,6 +367,15 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         x=>x.writeUInt32LE(ROM+subData+2,subTable+4),x=>x.writeUInt32LE(65,subTable)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(api.prepareSubsprites(bad,avatars.records).groups.size,0);
     }
+    const stand=Buffer.from(b),aRows=new Map(avatars.records),firstActor=aRows.values().next().value;
+    aRows.set(firstActor.addr,{...firstActor,refs:[firstActor.refs[0],ROM+subTable,...firstActor.refs.slice(2)]});
+    stand.writeUInt32LE(0,subTable);stand.writeUInt32LE(0,subTable+4);
+    stand.writeUInt32LE(subCount,subTable+8);stand.writeUInt32LE(ROM+subData,subTable+12);
+    const hybrid=api.prepareSubsprites(stand,aRows).groups.get(ROM+subTable);
+    assert.equal(hybrid.length,2);assert.equal(hybrid[0].child,0);assert.equal(hybrid[1].count,subCount);
+    assert.equal(api.prepareSubsprites(stand,avatars.records).groups.has(ROM+subTable),false);
+    const malformed=Buffer.from(stand);malformed.writeUInt32LE(ROM+subData,subTable+4);
+    assert.equal(api.prepareSubsprites(malformed,aRows).groups.has(ROM+subTable),false);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
         ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text,shadow,ROM+oam].join(" ")+"\n");
