@@ -1616,14 +1616,20 @@ public final class Game {
             rgb[i]^=swap;rgb[i+1]^=swap;
         }
     }
+    private int bgMosaic(int cfg,int shift){
+        return (cfg&64)==0?1:((io[0x4c]>>>shift)&15)+1;
+    }
+    private static int mosaicAnchor(int at,int size){return size==1?at:at-at%size;}
     private void bitmap(int ctrl,int mode){
         int width=mode==5?160:240,height=mode==5?128:160,page=mode!=3&&(ctrl&16)!=0?0xa000:0;
         int pa=(short)raw16(io,0x20),pb=(short)raw16(io,0x22),pc=(short)raw16(io,0x24),pd=(short)raw16(io,0x26);
-        int ox=(rw(0x04000028)<<4)>>4,oy=(rw(0x0400002c)<<4)>>4,p=((raw16(io,12)&3)<<4)+3;
+        int cfg=raw16(io,12),ox=(rw(0x04000028)<<4)>>4,oy=(rw(0x0400002c)<<4)>>4,p=((cfg&3)<<4)+3;
+        int mh=bgMosaic(cfg,0),mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
-            int ix=ox+y*pb,iy=oy+y*pd;
+            int sy=mosaicAnchor(y,mv),ix=ox+sy*pb,iy=oy+sy*pd;
             for(int x=0;x<W;x++,ix+=pa,iy+=pc){
-                int u=ix>>8,v=iy>>8;
+                int phase=mh==1?0:x%mh;
+                int u=(ix-phase*pa)>>8,v=(iy-phase*pc)>>8;
                 // Bitmap BG2 is transparent outside its dimensions, even
                 // when the overflow flag would wrap a tiled affine BG.
                 if(u<0||u>=width||v<0||v>=height)continue;
@@ -1641,14 +1647,18 @@ public final class Game {
         int cfg=raw16(io,8+2*bg),size=cfg>>>14,cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
         int chr=(cfg>>>2&3)*0x4000, screen=(cfg>>>8&31)*0x800, p=((cfg&3)<<4)+bg+1;
         int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;boolean deep=(cfg&128)!=0;
-        for(int y=0;y<H;y++)for(int x=0;x<W;x++){
-            int xx=(x+h)&(cols-1),yy=(y+v)&(rows-1);
-            int page=(xx>>>8)+(yy>>>8)*(cols>>>8), idx=((yy&255)>>>3)*32+((xx&255)>>>3);
-            int tile=raw16(vram,(screen+page*0x800+idx*2)&0xffff);
-            int tx=xx&7,ty=yy&7;if((tile&1024)!=0)tx=7-tx;if((tile&2048)!=0)ty=7-ty;
-            int a=(chr+(tile&1023)*(deep?64:32)+ty*(deep?8:4)+(deep?tx:tx/2))&0xffff;
-            int value=vram[a]&255; if(!deep)value=(value>>((tx&1)*4))&15;
-            if(value!=0){int index=deep?value:(tile>>>12)*16+value;pixel(x,y,raw16(palette,index*2),p);}
+        int mh=bgMosaic(cfg,0),mv=bgMosaic(cfg,4);
+        for(int y=0;y<H;y++){
+            int yy=(mosaicAnchor(y,mv)+v)&(rows-1);
+            for(int x=0;x<W;x++){
+                int xx=(mosaicAnchor(x,mh)+h)&(cols-1);
+                int page=(xx>>>8)+(yy>>>8)*(cols>>>8), idx=((yy&255)>>>3)*32+((xx&255)>>>3);
+                int tile=raw16(vram,(screen+page*0x800+idx*2)&0xffff);
+                int tx=xx&7,ty=yy&7;if((tile&1024)!=0)tx=7-tx;if((tile&2048)!=0)ty=7-ty;
+                int a=(chr+(tile&1023)*(deep?64:32)+ty*(deep?8:4)+(deep?tx:tx/2))&0xffff;
+                int value=vram[a]&255; if(!deep)value=(value>>((tx&1)*4))&15;
+                if(value!=0){int index=deep?value:(tile>>>12)*16+value;pixel(x,y,raw16(palette,index*2),p);}
+            }
         }
     }
     private void affine(int bg){
@@ -1658,10 +1668,12 @@ public final class Game {
         int ox=(rw(0x04000000+off+8)<<4)>>4,oy=(rw(0x04000000+off+12)<<4)>>4;
         int size=128<<(cfg>>>14),chr=(cfg>>>2&3)*0x4000,map=(cfg>>>8&31)*0x800;
         boolean wrap=(cfg&0x2000)!=0;
+        int mh=bgMosaic(cfg,0),mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
-            int ix=ox+y*pb,iy=oy+y*pd;
+            int sy=mosaicAnchor(y,mv),ix=ox+sy*pb,iy=oy+sy*pd;
             for(int x=0;x<W;x++,ix+=pa,iy+=pc){
-                int u=ix>>8,v=iy>>8;
+                int phase=mh==1?0:x%mh;
+                int u=(ix-phase*pa)>>8,v=(iy-phase*pc)>>8;
                 if(wrap){u&=size-1;v&=size-1;}
                 else if(u<0||u>=size||v<0||v>=size)continue;
                 int tile=vram[(map+(v>>>3)*(size>>>3)+(u>>>3))&65535]&255;
