@@ -12,22 +12,34 @@ function prepare(rom){
     // Follow register provenance from the independently established
     // mutable header. Each instruction uses the live pointer, and unknown
     // control flow or an overwritten alias ends the proof.
-    function eventConsumers(headers,i){
+    function headerConsumers(headers,getter,i,hasEvents){
         const found=new Map(),preserves=require("./sprite-layout").preservesArgument;
-        for(const p of find(rom,0xf800,0x4800,HEADER,rom.length-4)){
-            if(!headers.has(lit(p)))continue;
-            const alias=Array(16).fill(0);alias[h(p)>>>8&7]=1;
-            for(let a=p+2;a<p+96&&ok(a,2)&&alias.some(Boolean);a+=2){
+        const seeds=[];
+        if(hasEvents)for(const p of find(rom,0xf800,0x4800,HEADER,rom.length-4)){
+            if(headers.has(lit(p)))seeds.push({at:p+2,r:h(p)>>>8&7,kind:1});
+        }
+        for(const p of find(rom,0xf800,0xf000,HEADER,rom.length-3)){
+            if(jump(p)===getter)seeds.push({at:p+4,r:0,kind:3});
+        }
+        for(const {at,r,kind} of seeds){
+            const alias=Array(16).fill(0);alias[r]=kind;
+            for(let a=at;a<at+96&&ok(a,2)&&alias.some(Boolean);a+=2){
                 const op=h(a),form=op&0xf800,d=op&7,r=op>>>3&7,field=op>>>6&31;
                 if((op&0xe000)===0xe000||(op&0xf000)===0xd000||(op&0xf000)===0xb000||
                     (op&0xf000)===0xc000||(op&0xfc00)===0x4400&&((op>>>8&3)===3||((op&7)|(op>>>4&8))===15))break;
                 if(form===0x6800){
-                    if(alias[r]===2&&field>=1&&field<=4)
+                    if(hasEvents&&alias[r]===2&&field>=1&&field<=4)
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.eventPointer${i}(g,R[${r}],${field-1});`);
-                    alias[d]=alias[r]===1&&field===1?2:0;
-                }else if(form===0x7800){
-                    if(alias[r]===2&&field<4)
+                    if(alias[r]===3&&field<7)
+                        found.set(ROM+a,`R[${d}]=NativeWorldLayout.field${i}(g,R[${r}]+${4*field});`);
+                    alias[d]=hasEvents&&(alias[r]===1||alias[r]===3)&&field===1?2:0;
+                }else if(form===0x7800||form===0x8800){
+                    if(hasEvents&&form===0x7800&&alias[r]===2&&field<4)
                         found.set(ROM+a,`R[${d}]=NativeWorldLayout.eventCount${i}(g,R[${r}],${field});`);
+                    if(alias[r]===3&&field*(form===0x7800?1:2)<28){
+                        const step=form===0x7800?1:2,fn=step===1?"fieldByte":"fieldHalf";
+                        found.set(ROM+a,`R[${d}]=NativeWorldLayout.${fn}${i}(g,R[${r}]+${step*field});`);
+                    }
                     alias[d]=0;
                 }else if(form===0x4800)alias[op>>>8&7]=headers.has(lit(a))?1:0;
                 else if((op&0xffc0)===0x1c00)alias[d]=alias[r];
@@ -291,7 +303,7 @@ function prepare(rom){
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
         if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
-        if(events.size)for(const [address,code] of eventConsumers(headers,n))sites.set(address,code);
+        for(const [address,code] of headerConsumers(headers,f,n,events.size>0))sites.set(address,code);
         if(events.size)for(const a of eventReaders){
             sites.set(ROM+a+22,`R[0]=NativeWorldLayout.eventCount${n}(g,R[0],0);`);
             sites.set(ROM+a+38,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],0);`);
@@ -414,6 +426,8 @@ function emit(dir,plans){
         out.push(`private static final int[][] H${i}={${chunks.map((_,j)=>`fields${i}_${j}()`).join(",")}};`);
         for(const [j,values] of chunks.entries())out.push(`private static int[] fields${i}_${j}(){return new int[]{${values.map(hex).join(",")}};}`);
         out.push(`static int field${i}(Game g,int a){int d=a-${hex(p.headerBegin)};if(d>=0&&d<${28*p.records.length}&&(d&3)==0){int r=d/28;return H${i}[r>>>6][7*(r&63)+(d%28)/4];}return g.rw(a);}`);
+        out.push(`static int fieldByte${i}(Game g,int a){int d=a-${hex(p.headerBegin)};return d>=0&&d<${28*p.records.length}?(field${i}(g,a&~3)>>>(8*(d&3)))&255:g.rb(a);}`,
+            `static int fieldHalf${i}(Game g,int a){int d=a-${hex(p.headerBegin)};return d>=0&&d<${28*p.records.length}&&(d&1)==0?(field${i}(g,a&~3)>>>(8*(d&3)))&65535:g.ldrh(a);}`);
     }
     if(plans.some(p=>p.triggers.size))out.push("private static int[] combine(int[][] a,int n){int[] r=new int[n];int k=0;for(int[] v:a){System.arraycopy(v,0,r,k,v.length);k+=v.length;}return r;}");
     out.push("}");

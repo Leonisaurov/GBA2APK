@@ -87,6 +87,9 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     seq(copyGrid+62,[0x444c,0x19bf,0x3d01,0x2d00,0xd1f5,0xbc18,0x4698,0x46a1,0xbcf0,0xbc01,0x4700]);
     seq(swi,[0xdf0c,0x4770,0xdf0b,0x4770]);lit(canvasCaller,0,callPool,0x02002300);invokeAt(canvasCaller+2,canvasInit);
     for(let i=0;i<24;i++)h(matrix+2*i,0x1400+(i>>1));
+    const afterGet=canvasCaller+60;
+    invokeAt(afterGet,selector);
+    seq(afterGet+4,[0x1c02,0x7dd1,0x8a50,0x68d2,0x4770]);
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -141,6 +144,11 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         fs.writeFileSync(`${d}/expected.txt`,[R+table,R+rows,R+headers,n,arity[0],R+vector,R+layout,R+matrix,
             R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas].join(" ")+"\n");
     }
+    assert.match(a.sites.get(R+afterGet+6),/fieldByte.*R\[2\]\+23/);
+    assert.match(a.sites.get(R+afterGet+8),/fieldHalf.*R\[2\]\+18/);
+    assert.match(a.sites.get(R+afterGet+10),/field0.*R\[2\]\+12/);
+    const truncated=Buffer.from(b);truncated.writeUInt16LE(0x2200,afterGet+4);
+    assert.equal(prepare(truncated).sites.has(R+afterGet+6),false);
     for(const m of [x=>x.writeUInt32LE(R+headers+32,rows+4),
         x=>x.writeUInt32LE(0,layout+4),x=>x.writeUInt32LE(R+rows,table+4),
         x=>x.writeUInt16LE(0xc84d,reader+32),x=>x.writeUInt32LE(0x06000000,rpool)]){

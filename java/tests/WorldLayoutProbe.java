@@ -18,6 +18,9 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.group0(g,table+1));
         eq(NativeWorldLayout.field0(g,header),layout);
         eq(NativeWorldLayout.field0(g,header+28*(x[3]-1)+4),events);
+        eq(NativeWorldLayout.fieldByte0(g,header+23),3);
+        eq(NativeWorldLayout.fieldHalf0(g,header+18),1);
+        rejects(()->NativeWorldLayout.fieldHalf0(g,header+19));
         rejects(()->NativeWorldLayout.field0(g,header+28*x[3]));
         eq(NativeWorldLayout.layout0(g,x[5]+4,x[5]),0);
         eq(NativeWorldLayout.eventCount0(g,events,0),3);
