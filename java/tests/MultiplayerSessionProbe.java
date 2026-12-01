@@ -68,6 +68,41 @@ public final class MultiplayerSessionProbe {
         try{new MultiplayerSession(x.p,true,y);throw new AssertionError("wrong local role accepted");}
         catch(IllegalArgumentException expected){}
     }
+    private static final class FakeClock implements MultiplayerSession.Clock {
+        long now;
+        public long nowNanos(){return now;}
+    }
+    private static void deadlines(){
+        Queue a=new Queue(),b=new Queue();a.peer=b;b.peer=a;
+        MultiplayerSerial parent=new MultiplayerSerial(false),child=new MultiplayerSerial(true);
+        FakeClock clock=new FakeClock();
+        clock.now=Long.MAX_VALUE-5;
+        MultiplayerSession host=new MultiplayerSession(parent,false,a,clock,10,5);
+        clock.now+=100;host.pump();check(host.isLive(),"no deadline before selecting multiplayer");
+        parent.writeControl(MODE);host.pump();clock.now+=9;host.pump();
+        check(host.isLive()&&!parent.ready(),"HELLO still pending");
+        clock.now++;host.pump();
+        check(!host.isLive()&&!parent.takeInterrupt(),"HELLO timeout does not create a transfer IRQ");
+
+        a=new Queue();b=new Queue();a.peer=b;b.peer=a;
+        host=new MultiplayerSession(parent,false,a,clock,10,5);
+        MultiplayerSession guest=new MultiplayerSession(child,true,b,clock,10,5);
+        child.writeControl(MODE);
+        host.pump();guest.pump();host.pump();
+        clock.now+=10_000;host.pump();guest.pump();
+        check(parent.ready()&&child.ready(),"idle timeout must not kill a ready connection");
+        clock.now=Long.MAX_VALUE-2;
+        parent.writeSend(0x1111);child.writeSend(0x2222);
+        check(host.startRound(),"round with wrap");guest.pump();
+        clock.now+=4;guest.pump();
+        check(parent.busy()&&child.busy()&&!child.takeInterrupt(),"deadline ahead after wrap");
+        clock.now++;host.pump();guest.pump();
+        check(!host.isLive()&&!guest.isLive()&&!parent.busy()&&!child.busy(),"valid but delayed frames cannot retire after timeout");
+        check((parent.readControl()&MultiplayerSerial.ERROR)!=0&&(child.readControl()&MultiplayerSerial.ERROR)!=0,
+            "round timeout releases BUSY and sets error");
+        check(parent.takeInterrupt()&&child.takeInterrupt()&&!child.takeInterrupt(),"timeout IRQ exactly once");
+        words(parent,0xffff,0xffff);words(child,0xffff,0xffff);
+    }
     private static void invalid(){
         for(int kind=0;kind<7;kind++){
             Pair x=new Pair();x.enable();check(x.ps.startRound(),"test open round");
@@ -115,7 +150,7 @@ public final class MultiplayerSessionProbe {
         }
     }
     public static void main(String[] args) throws Exception{
-        memory();invalid();reconnect();tcp();
-        System.out.println("PASS 5 local rounds, 8 rejected frames, 20 TCP worker rounds, reconnect ownership and abort on disconnect");
+        memory();invalid();reconnect();deadlines();tcp();
+        System.out.println("PASS 5 local rounds, 8 rejected frames, 20 TCP worker rounds, reconnect ownership, deadlines and abort on disconnect");
     }
 }
