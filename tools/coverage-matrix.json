@@ -47,6 +47,7 @@
         "memory-ranges",
         "arm-inline-scalar",
         "bounded-scalar-fields",
+        "string-pointer-copies",
         "crt",
         "crt-forwarder",
         "thumb-crt-callbacks",
@@ -204,6 +205,10 @@
     },
     "iwram": {
       "bash": "java/check-iwram.sh"
+    },
+    "string-pointer-copies": {
+      "bash": "java/check-string-pointer-copies.sh",
+      "quick": true
     },
     "bounded-scalar-fields": {
       "bash": "java/check-bounded-scalar-fields.sh",

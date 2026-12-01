@@ -86,3 +86,75 @@ module.exports=function boundedScalarFields(rom){
         return {thumb,arm};
     };
 };
+
+// A compiler can expand a local array initializer into multiple matching
+// LDM/STM pairs. Here the input is admitted as a typed catalog of C-string
+// references, never as an arbitrary array of 32-bit ROM words.
+module.exports.stringPointerCopies=function stringPointerCopies(rom){
+    const find=require("./halfword-candidates"),ROM=0x08000000;
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const hex=v=>"0x"+(v>>>0).toString(16)+"u",sites=new Map(),plans=[];
+    const rangesOverlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    for(const p of find(rom,0xf800,0x4800,0xc4,rom.length-8)){
+        const src=h(p)>>>8&7,multi=h(p+2),store=h(p+4),mask=multi&255, dst=store>>>8&7;
+        if((multi&0xff00)!==(0xc800|src<<8)||(store&0xf8ff)!==(0xc000|mask)||
+            src===dst||mask&(1<<src|1<<dst))continue;
+        const registers=[];
+        for(let r=0;r<8;r++)if(mask&(1<<r))registers.push(r);
+        if(registers.length<2||registers.length>5)continue;
+        let op=h(p-2),spDst=dst;
+        // Optional copied SP-derived pointer with MOVS or ADD #0.
+        if((op&0xffc7)===dst||(op&0xffc7)===(0x1c00|dst)){
+            spDst=op>>>3&7;op=h(p-4);
+        }
+        if((op&0xff00)!==(0xa800|spDst<<8))continue;
+        const stack=4*(op&255),sourcePool=((p+4)&~3)+4*(h(p)&255);
+        if(!fit(sourcePool,4))continue;
+        const source=w(sourcePool)-ROM;
+        let q=p+2,n=0;
+        while(n<8&&fit(q,4)&&h(q)===multi&&h(q+2)===store){q+=4;n++;}
+        if(n<2||n===8&&fit(q,4)&&h(q)===multi&&h(q+2)===store)continue;
+        const tail=[];
+        while(fit(q,4)&&tail.length<registers.length-1){
+            const load=h(q),rd=load&7,save=h(q+2),off=tail.length;
+            if(load!==(0x6800|off<<6|src<<3|rd)||save!==(0x6000|off<<6|dst<<3|rd)||
+                rd===dst||tail.some(t=>t.rd===src))break;
+            tail.push({q,rd});q+=4;
+        }
+        const count=n*registers.length+tail.length,bytes=4*count;
+        if(count<4||count>32||(source&3)||!fit(source,bytes)||rangesOverlap(source,bytes,p-4,q-p+4)||
+            rangesOverlap(source,bytes,sourcePool,4)||plans.length===64)continue;
+        const words=[],strings=[],distinct=new Set();
+        for(let i=0;i<count;i++){
+            const addr=w(source+4*i),at=addr-ROM;
+            let len=0,letters=0;
+            while(len<80&&fit(at+len,1)){
+                const ch=rom.readUInt8(at+len);
+                if(ch<32||ch>126)break;
+                if(ch>=65&&ch<=90||ch>=97&&ch<=122)letters++;
+                len++;
+            }
+            if(len<3||letters<2||len===80||!fit(at,len+1)||rom.readUInt8(at+len)!==0||
+                rangesOverlap(at,len+1,source,bytes)||rangesOverlap(at,len+1,p-4,q-p+4)||
+                rangesOverlap(at,len+1,sourcePool,4))break;
+            words.push(addr);strings.push({address:addr,bytes:len+1});distinct.add(addr);
+        }
+        if(words.length!==count||distinct.size<4)continue;
+        const emit=(at,index,write,newSource="")=>{
+            const live=4*(newSource?index:n*registers.length),base=`R[${dst}]`,remaining=bytes-live;
+            const guard=`R[${src}]==${hex(ROM+source+live)}&&${base}==R[13]+${stack+live}&&`+
+                `(${base}>=0x02000000&&${base}<=0x02040000-${remaining}||${base}>=0x03000000&&${base}<=0x03008000-${remaining})`;
+            sites.set(ROM+at,{guard,assignment:write+newSource});
+        };
+        for(let i=0;i<n;i++){
+            const start=i*registers.length,piece=registers.map((r,j)=>`R[${r}]=${hex(words[start+j])};`).join("");
+            emit(p+2+4*i,start,piece,`R[${src}]+=${4*registers.length};`);
+        }
+        for(const [i,{q,rd}] of tail.entries()){
+            const index=n*registers.length+i;
+            emit(q,index,`R[${rd}]=${hex(words[index])};`);
+        }
+        plans.push({source:ROM+source,bytes,strings});
+    }
+    return {sites,plans};
+};

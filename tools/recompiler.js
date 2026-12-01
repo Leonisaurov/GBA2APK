@@ -45,7 +45,8 @@ function erasedCodeTail(){
   return rom.length-end<0x1000?rom.length:Math.min(rom.length,((end+1)&~1)+4);
 }
 const erasedTail=erasedCodeTail(),paddingStarts=new Set();
-const newScalarProof=noCartridge?require("./bounded-scalar-fields")(rom):null,scalarFieldSites=new Set();
+const scalarModule=noCartridge?require("./bounded-scalar-fields"):null;
+const newScalarProof=scalarModule?.(rom),scalarFieldSites=new Set(),pointerCopies=scalarModule?.stringPointerCopies(rom);
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
@@ -979,6 +980,9 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
         }
       }
+      const pointerCopy=pointerCopies?.sites.get(a);
+      if(pointerCopy&&c===original&&c!==null)
+        c=`if (${pointerCopy.guard}) { ${pointerCopy.assignment} } else { ${c} }`;
       c=scalarField(field,original,c,a);
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
@@ -1776,7 +1780,7 @@ if (javaDir) {
       audio:{playerGroups:audioPlayers?.plans.length??0,musicStreamsAccepted:mp2k?.accepted??0,
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
-        fontAttributeTables:menuText?.attributes.size??0,windowLayoutGroups:windowLayout?.plans.length??0},
+        fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,windowLayoutGroups:windowLayout?.plans.length??0},
       indirectCalls:{schedulerTargets:taskCallbackTargets.size,allocatedStateSites:boundedAllocatedStates?.size??0,
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,
