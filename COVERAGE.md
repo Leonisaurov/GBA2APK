@@ -31,6 +31,9 @@ Un salto Thumb puede calcular con PC tanto el índice de una tabla de
 medias palabras como el destino. La primera entrada de código acota la
 tabla y un caso debe reiniciar el selector leído. Se cotejan nueve
 destinos, sus registros y flags, y valores fuera de límite.
+Una variante Thumb usa una base literal y una tabla de destinos pares.
+Se conservan el salto por defecto y el modo Thumb de MOV PC; las
+pruebas comparan todos los índices de dos tablas y sus límites.
 Una tabla ARM separada del código conserva solo los índices que
 demuestran el publicador de selección y el de reinicio. Se cotejan
 nueve destinos en dos disposiciones y se rechazan huecos y accesos

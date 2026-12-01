@@ -44,6 +44,7 @@
         "outlined-arm-dispatch",
         "thumb-dispatch",
         "pc-biased-thumb-dispatch",
+        "indexed-absolute-thumb-dispatch",
         "thumb-callback-catalog",
         "thumb-phase-chain",
         "computed-bucket-vtables",
@@ -256,6 +257,9 @@
     },
     "thumb-phase-chain": {
       "bash": "java/check-thumb-phase-chain.sh"
+    },
+    "indexed-absolute-thumb-dispatch": {
+      "bash": "java/check-indexed-absolute-thumb-dispatch.sh"
     },
     "pc-biased-thumb-dispatch": {
       "bash": "java/check-pc-biased-thumb-dispatch.sh"

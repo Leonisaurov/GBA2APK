@@ -130,10 +130,37 @@ function pcBiasedHalfword(rom,p){
     return {rd,table:ROM+table,targets,values,scale:1,movOffset:4,indexBias:ROM+bias,fallback:null};
 }
 
+// A resident literal can point to a separate absolute address table.
+// The unsigned bound and explicit local default close it; MOV PC (not
+// BX) consumes even addresses without leaving Thumb state on ARM7TDMI.
+function indexedAbsolute(rom,p){
+    if(p<0xca||p+4>rom.length)return null;
+    const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),fit=(q,n)=>q>=0xc0&&q+n<=rom.length;
+    const load=h(p),rd=load&7,base=(load>>>3)&7,ix=(load>>>6)&7,
+        shift=h(p-2),selector=(shift>>>3)&7,ld=h(p-4),cmp=h(p-10),skip=h(p-6);
+    if(rd!==ix||rd===base||h(p+2)!==(0x4687|(rd<<3))||
+        (shift&0xffc7)!==(0x0080|rd)||(ld&0xff00)!==(0x4800|(base<<8))||
+        (cmp&0xff00)!==(0x2800|(selector<<8))||h(p-8)!==0xd900||(skip&0xf800)!==0xe000)return null;
+    const n=(cmp&255)+1,fallback=p-2+((skip<<21)>>20),pool=(p&~3)+4*(ld&255);
+    if(n<2||n>64||fallback<p+4||fallback>p+0x800||!fit(fallback,2)||pool<p+4||!fit(pool,4))return null;
+    const baseValue=w(pool),table=baseValue-ROM,end=table+4*n;
+    if((table&3)||!fit(table,4*n)||table<fallback+2&&end>p-10||table<pool+4&&end>pool)return null;
+    const targets=[];
+    for(let i=0;i<n;i++){
+        const target=w(table+4*i),off=target-ROM;
+        if((off&1)||off<p+4||off>fallback||!fit(off,2)||off>=pool&&off<pool+4)return null;
+        const edge=h(off);
+        if((edge&0xf800)===0xf800||edge===0||edge===0xffff)return null;
+        targets.push(target);
+    }
+    if(new Set(targets).size<2)return null;
+    return {rd,baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
+}
+
 exports.inspect=function(rom,p){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
-    if((h(p)&0xf800)===0x5800)return relative(rom,p);
+    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??relative(rom,p);
     if((h(p)&0xf800)===0x8800)return pcBiasedHalfword(rom,p);
     const shift=h(p-6),literal=h(p-4),sum=h(p-2),rd=shift&7;
     const form=literal&0xf800,adr=form===0xa000;
@@ -347,8 +374,9 @@ exports.emit=function(dir,plans,helpers=[]){
         // without dropping later, independently proved switch sites.
         if((i&31)===0)out.push(`static final class ${owner(i)} {`);
         const shift=p.values?p.scale:2,mask=(1<<shift)-1;
+        const baseGuard=p.baseReg===undefined?"":`g.R[${p.baseReg}]!=${HEX(p.table)}||`;
         out.push(`static void target${i}(Game g){int delta=g.R[${p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
-            `if(delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
+            `if(${baseGuard}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
             'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
             `switch(delta>>>${shift}){`);
         (p.values||p.targets).forEach((target,n)=>out.push(`case ${n}:g.R[${p.rd}]=${HEX(target)};return;`));
