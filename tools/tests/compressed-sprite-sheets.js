@@ -3,7 +3,7 @@ const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("..
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,fn,blit,wrap,src,book] of [
     [0,0x250,0x380,0x500,0x5a0,0x800,0x720],[1,0x2b0,0x410,0x5b0,0x680,0xa80,0x920]]){
-    const b=Buffer.alloc(0x1800),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x1e00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const ops=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
     const lit=(p,r,a,v)=>{h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));w(a,v);};
@@ -70,6 +70,23 @@ for(const [id,entry,fn,blit,wrap,src,book] of [
         m=>m.writeUInt16LE(0x2102,caller),m=>m.writeUInt16LE(0xdf0c,swi),
         m=>m.writeUInt32LE(0x06018000,raw+56),m=>m.writeUInt32LE(ROM+table,table)
     ]){const faulty=Buffer.from(b);change(faulty);assert.equal(api.prepareRaw(faulty).rawPlans.length,0);}
+    const lst=0x1540+id*0x50,rowsAt=0x1760+id*0x48,invoke=0x1820+id*0x24,
+        count2=3+id,art=0x1a20+id*0x20;
+    ops(lst,[0xb530,0x1c05,0x2400,0x6828,0x2800,0xd00b,0x00e0,0x1828]);bl(lst+16,raw);
+    ops(lst+20,[0x1c60,0x0600,0x0e04,0x00e0,0x1940,0x6800,0x2800,0xd1f3,0xbc30,0xbc01,0x4700]);
+    lit(invoke,0,invoke+12,ROM+rowsAt);bl(invoke+2,lst);
+    for(let j=0;j<count2;j++){
+        w(rowsAt+8*j,ROM+art+96*j);h(rowsAt+8*j+4,32+32*(j%3));h(rowsAt+8*j+6,0x44+j);
+        b.fill(0x11+j,art+96*j,art+96*(j+1));
+    }
+    const catalog=x=>api.prepareRaw(x).rawPlans[0];
+    assert.equal(catalog(b).size,count2+3);
+    assert.equal(catalog(b).get(ROM+rowsAt+8*count2).data,0);
+    assert.match(api.prepareRaw(b).sites.get(ROM+lst+30).replace,/raw0.*0/);
+    for(const change of [x=>x.writeUInt32LE(1,rowsAt+8*count2+4),x=>x.writeUInt16LE(0xd1f0,lst+34),
+        x=>x.writeUInt16LE(0x44,rowsAt+14),x=>x.writeUInt32LE(ROM+rowsAt,rowsAt)]) {
+        const bad=Buffer.from(b);change(bad);assert.equal(catalog(bad).size,2);
+    }
     fs.writeFileSync(`${dir}/sprite-sheets-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-sheets-${id}.expect`,[id,results,scratch,ROM+book,ROM+table,ROM+rawSrc,rawBytes,rawTag,...rows.flat()].join(" ")+"\n");
 }

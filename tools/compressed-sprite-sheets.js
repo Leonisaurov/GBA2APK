@@ -173,26 +173,59 @@ function prepareRaw(rom){
         loaders.set(f,new Map());
     }
     if(!loaders.size)return {sites,rawPlans};
+    const lists=new Map(),enabled=new Map();
+    for(const q of find(rom,0xffff,0x6828,HEADER+6,rom.length-36)){
+        const f=q-6,loader=bl(f+16);
+        if(!loaders.has(loader)||!shape(f,[0xb530,0x1c05,0x2400,0x6828,0x2800,0xd00b,0x00e0,0x1828])||
+            !shape(f+20,[0x1c60,0x0600,0x0e04,0x00e0,0x1940,0x6800,0x2800,0xd1f3,0xbc30,0xbc01,0x4700]))continue;
+        lists.set(f,loader);
+    }
+    const encodeArt=(start,bytes)=>{
+        const chunks=[];
+        for(let j=0;j<bytes;j+=1024){
+            let pixels="";
+            for(let k=j;k<Math.min(bytes,j+1024);k++){
+                const packed=rom.readUInt8(start+k);
+                pixels+=(packed&15).toString(16)+(packed>>>4).toString(16);
+            }
+            chunks.push(pixels);
+        }
+        return chunks;
+    };
+    if(lists.size)for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-5)){
+        const list=bl(p),loader=lists.get(list);
+        if(loader===undefined||!check(p-2,0))continue;
+        const base=lit(p-2)-ROM,rows=loaders.get(loader),limit=64-rows.size;
+        if((base&3)||limit<3||!good(base,24))continue;
+        const entries=[],tags=new Set();let sent=-1,total=0;
+        for(let i=0;i<limit&&good(base+8*i,8);i++){
+            const q=base+8*i,data=w(q),bytes=h(q+4),tag=h(q+6),start=data-ROM;
+            if(!data&&!bytes&&!tag){sent=q;break;}
+            if((data&3)||bytes<32||bytes>0x8000||(bytes&31)||tag===65535||tags.has(tag)||
+                !good(start,bytes)||overlaps(start,bytes,p-2,6)||overlaps(start,bytes,list,42)||
+                overlaps(start,bytes,loader,68)||(total+=bytes)>0x10000)break;
+            tags.add(tag);entries.push({desc:ROM+q,data,bytes,tag,chunks:encodeArt(start,bytes)});
+        }
+        const ref=((p+2)&~3)+4*(h(p-2)&255);
+        if(sent<0||entries.length<2||overlaps(base,sent+8-base,p-2,6)||
+            overlaps(base,sent+8-base,list,42)||overlaps(base,sent+8-base,loader,68)||
+            overlaps(base,sent+8-base,ref,4)||
+            entries.some(e=>overlaps(e.data-ROM,e.bytes,base,sent+8-base)||overlaps(e.data-ROM,e.bytes,ref,4)))continue;
+        for(const e of entries)rows.set(e.desc,e);
+        rows.set(ROM+sent,{desc:ROM+sent,data:0,bytes:0,tag:0,chunks:[]});
+        enabled.set(list,loader);
+    }
     for(const p of find(rom,0xf800,0xf000,HEADER+10,rom.length-5)){
         const rows=loaders.get(bl(p));
         if(!rows||!shape(p-10,[0x2101,0x4008,0x00c0])||!check(p-4,1)||!shape(p-2,[0x1840]))continue;
         const base=lit(p-4)-ROM;
-        if(base&3||!good(base,24)||w(base+16)!==0||w(base+20)!==0||rows.size>=32)continue;
+        if(base&3||!good(base,24)||w(base+16)!==0||w(base+20)!==0||rows.size>=63)continue;
         const entries=[];
         for(let i=0;i<2;i++){
             const q=base+8*i,data=w(q),bytes=h(q+4),tag=h(q+6),start=data-ROM;
             if((data&3)||bytes<32||bytes>1024||(bytes&31)||tag===65535||!good(start,bytes)||
                 overlaps(start,bytes,base,24)||overlaps(start,bytes,p-10,14))break;
-            const chunks=[];
-            for(let j=0;j<bytes;j+=1024){
-                let pixels="";
-                for(let k=j;k<Math.min(bytes,j+1024);k++){
-                    const packed=rom.readUInt8(start+k);
-                    pixels+=(packed&15).toString(16)+(packed>>>4).toString(16);
-                }
-                chunks.push(pixels);
-            }
-            entries.push({desc:ROM+q,data,bytes,tag,chunks});
+            entries.push({desc:ROM+q,data,bytes,tag,chunks:encodeArt(start,bytes)});
         }
         if(entries.length===2&&entries[0].tag===entries[1].tag&&entries[0].bytes===entries[1].bytes)
             for(const e of entries)rows.set(e.desc,e);
@@ -202,6 +235,10 @@ function prepareRaw(rom){
         for(const [off,r,field] of [[4,0,4],[20,0,6],[24,2,4],[34,0,0],[42,2,4]])
             sites.set(ROM+f+off,{replace:`R[${r}]=NativeCompressedSpriteSheets.raw${i}(g,R[5],${field});`});
         sites.set(ROM+f+46,{before:`NativeCompressedSpriteSheets.copyRaw${i}(g,${hex(ROM+f+51)});`});
+        for(const [list,loader] of enabled)if(loader===f){
+            sites.set(ROM+list+6,{replace:`R[0]=NativeCompressedSpriteSheets.raw${i}(g,R[5],0);`});
+            sites.set(ROM+list+30,{replace:`R[0]=NativeCompressedSpriteSheets.raw${i}(g,R[0],0);`});
+        }
     }
     return {sites,rawPlans};
 }
