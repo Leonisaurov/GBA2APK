@@ -23,6 +23,7 @@
         "thumb-empty-stack-transfer",
         "arm-predication",
         "thumb-link-halves",
+        "thumb-relift-link-boundary",
         "conditional-link",
         "arm-pc-immediate",
         "pc-local-slots",
@@ -291,6 +292,10 @@
     },
     "instruction-inventory": {
       "node": "tools/tests/arm7tdmi-coverage.js",
+      "quick": true
+    },
+    "thumb-relift-link-boundary": {
+      "bash": "java/check-thumb-relift-link-boundary.sh",
       "quick": true
     },
     "thumb-link-halves": {

@@ -1683,11 +1683,21 @@ if (blocks.length < maxBlocks) {
       if(!m)continue;
       const source=parseInt(m[1],16),off=source-ROM_BASE, addr=(source+delta)>>>0;
       if(thumb){
-        const h=romU16(off), wantsPair=(h&0xf800)===0xf000, next=wantsPair?romU16(off+2):null;
-        if(source+(wantsPair?4:2)>r.rom+r.len)return null;
+        const end=r.rom+r.len;
+        if(source+2>end||off+2>rom.length)return null;
+        const h=romU16(off),prefix=(h&0xf800)===0xf000;
+        const next=prefix&&source+4<=end&&off+4<=rom.length?romU16(off+2):null;
         const code=translateThumb(h,addr,next);
         if(code===null)return null;
         result.push(line,`  ${code.replace(/goto gba_dispatch;/g,"return;")}`);
+        if(prefix&&source+2===end){
+          // The Thumb BL high half independently sets LR. An adjacent
+          // suffix in the ROM is not evidence that it was copied to RAM.
+          // Materialize the next PC and let the normal dispatcher require
+          // an independently translated continuation.
+          result.push(`  R[15] = 0x${((addr+2)>>>0).toString(16)}u;`,"  return;");
+          return result;
+        }
       }else{
         if(source+4>r.rom+r.len)return null;
         const word=romU32(off),code=javaArmBlock(word)??translateARM(word,addr);
@@ -1739,7 +1749,7 @@ if (blocks.length < maxBlocks) {
       lines.unshift(`NativeTiles.begin(g,0x${newKey.toString(16)}u,R[0],R[1],R[2],R[14]);`);
     if(startup&&startup.mixed||irqBoot&&irqBoot.relocs.length){
       let end=newKey&~1;
-      for(const line of b.lines){
+      for(const line of lines){
         const m=/^\s*\/\* 0x([0-9a-f]+):/.exec(line);
         if(m)end=Math.max(end,parseInt(m[1],16)+delta+((b.key&1)?2:4));
       }
