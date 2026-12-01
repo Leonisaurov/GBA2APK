@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../palette-buffer-copy");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0,0x410,0x570,0x700,160]]){
-    const b=Buffer.alloc(0x2700),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x2f00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const bl=(p,to)=>{const x=to-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
     const lit=(p,reg,at,v)=>{h(p,0x4800|(reg<<8)|((at-((p+4)&~3))/4));w(at,v);};
     const a=0x02008400+id*0x1800,c=a+1024;
@@ -171,7 +171,7 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
     bl(uploader+38,helper);h(uploader+42,0x1c20);bl(uploader+44,helper);
     seq(uploader+48,[0xbc10,0xbc01,0x4700]);
     seq(search,[0xb570,0x0400,0x0c05,0x2200]);lit(search+8,0,sPool,ROM+tagBank);h(search+10,0x8881);
-    lit(search+12,3,sPool+4,0x11ff+id);
+    lit(search+12,3,sPool+4,0x11fe+id);
     seq(search+14,[0x1c04,0x4299,0xd015,0x1c26,0x1c19,0x00d0,0x1980,0x8880,0x42a8,0xd106,0x1c10,0xe00d]);
     seq(search+48,[0x1c50,0x0600,0x0e02,0x00d0,0x1900,0x8880,0x4288,0xd1eb,0x20ff,0xbc70,0xbc02,0x4708]);
     for(let j=0;j<tagCount;j++){
@@ -205,6 +205,47 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
         x=>x.writeUInt32LE(0x03001c20,finderPool+4),x=>x.writeUInt16LE(0x2910,tagSearch+46),
         x=>x.writeUInt16LE(0x8000,allocColors+8)]){
         const invalid=Buffer.from(b);m(invalid);assert.equal(directAlloc(invalid),undefined);
+    }
+    const variantSize=3+id,variantBook=[0x2a80+id*0x14,0x2b70+id*0x20],slotColumns=0x2d20+id*8,
+        selectorRAM=a+0x260,namespace=0x1100+id*2,renderTag=0x1104,variantStop=0x11fe+id,
+        variantRead=[0x2716+id*0x40,0x281a+id*0x58];
+    b.set([1,7,2,3,255,255],slotColumns);
+    const cond=(p,d,c)=>h(p,0xd000|(c<<8)|(((d-p-4)/2)&255));
+    const jump=(p,d)=>h(p,0xe000|(((d-p-4)/2)&2047));
+    for(const [i,p] of variantRead.entries()){
+        const pool=(p+53)&~3,tail=p+66+4*i,catalog=variantBook[i];
+        seq(p-12,[0x1c20,0x1c29,0,0,0x2300,0,0x8808,0,0x4290]);
+        bl(p-8,uploader);lit(p-2,1,pool,ROM+catalog);lit(p+2,2,pool+4,variantStop);
+        cond(p+6,tail+16,0);lit(p+8,0,pool+8,ROM+slotColumns);
+        seq(p+10,[0x182d,0x1c16,0x00da,0x1850,0x8800,0x42a0]);
+        cond(p+22,tail,1);
+        seq(p+24,[0x3104,0x1851,0,0x7800,0x6809,0x0040,0x1840,0x8800,0x7829]);
+        lit(p+28,0,pool+12,selectorRAM);bl(p+42,uploader);jump(p+46,tail+16);
+        seq(tail,[0x1c58,0x0600,0x0e03,0x00d8,0x1840,0x8800,0x42b0,0,0xbc70,0xbc01,0x4700]);
+        cond(tail+14,p+14,1);
+        for(let j=0;j<2;j++){
+            const vec=catalog-(j+1)*2*variantSize;
+            for(let k=0;k<variantSize;k++)h(vec+2*k,renderTag+i+j+k);
+            h(catalog+8*j,namespace+4*i+j);w(catalog+8*j+4,ROM+vec);
+        }
+        h(catalog+16,variantStop);
+    }
+    const variantSites=rom=>require("../palette-buffer-copy").prepare(rom).peekSites;
+    const variants=variantSites(b);
+    for(const [i,p] of variantRead.entries()){
+        for(const j of [0,18,32,38,40,76+4*i])assert.ok(variants.has(ROM+p+j),`missing typed variant site ${i}/${j}`);
+        assert.equal(variants.has(ROM+p+78+4*i),false);
+        assert.match(variants.get(ROM+p+32),/g.rw\(R\[1\]\)/);
+        assert.match(variants.get(ROM+p+38),/g.ldrh\(R\[0\]\)/);
+        assert.match(variants.get(ROM+p+40),/g.rb\(R\[5\]\)/);
+    }
+    for(const edit of [
+        x=>x.writeUInt16LE(variantStop^4,variantBook[0]+16),x=>x.writeUInt16LE(namespace,variantBook[0]+8),
+        x=>x.writeUInt32LE(selectorRAM+1,((variantRead[0]+53)&~3)+12),x=>x[slotColumns+4]=0xfe,
+        x=>x.writeUInt16LE(0x6009,variantRead[1]+32),
+        x=>x.writeUInt32LE(ROM+variantBook[0]-1,variantBook[0]+4)
+    ]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(variantSites(bad).has(ROM+variantRead[0]),false);
     }
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
     fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...exact,ROM+allocColors,ROM+allocCopy+29].join(" ")+"\n");

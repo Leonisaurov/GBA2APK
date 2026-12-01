@@ -114,7 +114,7 @@ function prepare(rom,provedSpritePalettes=[]){
     // A tag search and a mirrored sixteen-color upload independently
     // identify pointer/tag records. The actual zero row ends the catalog;
     // the search's comparison constant is not taken as a storage bound.
-    const tagPatches=new Map();
+    const tagPatches=new Map(),tagUploaders=new Map();
     for(const p of find(rom,0xffff,0x0d40,HEADER+20,rom.length-34)){
         const f=p-20;
         if(!shape(f,[0xb510,0x1c0c,0x0400,0x0c00,0x0624,0x0e24,0xf000,0xf800,0x0600,0x4900,
@@ -143,12 +143,83 @@ function prepare(rom,provedSpritePalettes=[]){
         if(!ended||overlaps(at,8*(rows.length+1),f,54)||overlaps(at,8*(rows.length+1),lookup,72)||
             rows.some(({src})=>overlaps(src-ROM,32,at,8*(rows.length+1))))continue;
         for(const r of rows)selected.push({helper:ROM+helper,source:r.src,bytes:32});
+        tagUploaders.set(f,{stop:stop.value,sourceTags:tags});
         const typed=(a,reg,field)=>rows.reduceRight((z,r,i)=>
             `R[${a}]==${hex(base+8*i)}?${hex(r[field])}:${z}`,
             reg===4?`g.ldrh(R[${a}]+4)`:`g.rw(R[${a}])`);
         tagPatches.set(ROM+f+24,`R[0]=${typed(0,0,"src")};`);
         for(const [off,dst] of [[10,1],[28,0],[58,0]])
             tagPatches.set(ROM+lookup+off,`R[${dst}]=${typed(0,4,"tag")};`);
+    }
+    // An upload may substitute a palette tag according to a state byte.
+    // The checked loop binds the record type and sentinel; the adjacent
+    // variant vectors and the same RAM selector bind the parallel tables.
+    const variants=new Map();
+    const branch=p=>p+4+((h(p)<<24)>>23);
+    for(const p of find(rom,0xffff,0x8808,HEADER+30,rom.length-63)){
+        if(!shape(p-12,[0x1c20,0x1c29,0xf000,0xf800,0x2300,0x4900,0x8808,0x4a00,0x4290])||
+            !shape(p+8,[0x4800,0x182d,0x1c16,0x00da,0x1850,0x8800,0x42a0])||
+            !shape(p+24,[0x3104,0x1851,0x4800,0x7800,0x6809,0x0040,0x1840,0x8800,0x7829,0xf000,0xf800]))continue;
+        const upload=tagUploaders.get(target(p-8));
+        if(!upload||target(p+42)!==target(p-8))continue;
+        const tail=branch(p+22);
+        if(![p+66,p+70].includes(tail)||!bounds(tail,22)||
+            !shape(tail,[0x1c58,0x0600,0x0e03,0x00d8,0x1840,0x8800,0x42b0])||
+            (h(tail+14)&0xff00)!==0xd100||branch(tail+14)!==p+14||
+            !shape(tail+16,[0xbc70,0xbc01,0x4700])||
+            (h(p+6)&0xff00)!==0xd000||branch(p+6)!==tail+16||
+            (h(p+22)&0xff00)!==0xd100||(h(p+46)&0xf800)!==0xe000||
+            p+50+((h(p+46)<<21)>>20)!==tail+16)continue;
+        const table=literal(p-2),end=literal(p+2),slots=literal(p+8),state=literal(p+28);
+        if(!table||!end||!slots||!state||end.value!==upload.stop||
+            state.value<EWRAM||state.value>=END||table.value&3)continue;
+        const rows=new Map(),keys=new Set(),sources=new Set(),k=table.value-ROM;
+        const normal=v=>v!==upload.stop&&(v>>>8)===(upload.stop>>>8);
+        let endRow=-1;
+        for(let i=0;i<33&&bounds(k+8*i,8);i++){
+            const q=k+8*i,key=h(q),src=w(q+4);
+            if(key===upload.stop&&h(q+2)===0&&src===0){endRow=q;rows.set(ROM+q,{key,src});break;}
+            if(i===32||!normal(key)||h(q+2)!==0||keys.has(key)||(src&1)||src>=table.value||
+                !bounds(src-ROM,4))break;
+            rows.set(ROM+q,{key,src});keys.add(key);sources.add(src);
+        }
+        const n=(table.value-Math.max(...sources))/2;
+        if(endRow<0||keys.size<2||sources.size<2||!Number.isInteger(n)||n<2||n>8||
+            overlaps(k,endRow-k+8,p-12,tail+22-(p-12)))continue;
+        const values=new Map();
+        for(const src of sources){
+            if((table.value-src)%(2*n)||overlaps(src-ROM,2*n,p-12,tail+22-(p-12)))break;
+            for(let j=0;j<n;j++){
+                const a=src+2*j,v=h(a-ROM);
+                if(!normal(v))break;
+                values.set(a,v);
+            }
+        }
+        if(values.size!==sources.size*n||![...values.values()].some(k=>upload.sourceTags.has(k)))continue;
+        const off=slots.value-ROM,bytes=[];
+        if(!bounds(off,4))continue;
+        for(let i=0;i<32&&bounds(off+i,2);i++){
+            const x=rom.readUInt8(off+i);
+            if(x>15)break;
+            bytes.push([slots.value+i,x]);
+        }
+        if(bytes.length<2||bytes.length>=32||!bounds(off+bytes.length,2)||h(off+bytes.length)!==65535||
+            overlaps(off,bytes.length+2,k,endRow-k+8))continue;
+        const group=variants.get(state.value)??[];
+        group.push({p,tail,n,rows,bytes,values,table:table.value,upload:target(p-8)});variants.set(state.value,group);
+    }
+    const inline=(map,addr,otherwise)=>[...map].reduceRight((z,[k,v])=>`(${addr}==${hex(k)}?${hex(v)}:${z})`,otherwise);
+    for(const group of variants.values()){
+        if(group.length!==2||group[0].table===group[1].table||group[0].n!==group[1].n||
+            group[0].upload!==group[1].upload||group[0].bytes[0][0]!==group[1].bytes[0][0])continue;
+        for(const {p,tail,rows,bytes,values} of group){
+            const half=(site,reg,out,map)=>tagPatches.set(ROM+site,`R[${out}]=${inline(map,`R[${reg}]`,`g.ldrh(R[${reg}])`)};`);
+            const keys=[...rows].map(([a,v])=>[a,v.key]),vectors=[...rows].map(([a,v])=>[a+4,v.src]);
+            half(p,1,0,keys);half(p+18,0,0,keys);half(tail+10,0,0,keys);
+            half(p+38,0,0,values);
+            tagPatches.set(ROM+p+32,`R[1]=${inline(vectors,"R[1]","g.rw(R[1])")};`);
+            tagPatches.set(ROM+p+40,`R[1]=${inline(bytes,"R[5]","g.rb(R[5])")};`);
+        }
     }
     for(const [a,body] of tagPatches)peekSites.set(a,body);
     for(const row of [...provedSpritePalettes,...selected]){
