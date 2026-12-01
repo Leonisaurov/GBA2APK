@@ -334,6 +334,30 @@ function prepare(rom,fontPlans=[]){
         attributes.set(src,rows);
         for(const t of list)sites.set(t.p,`R[0]=NativeMenuText.attribute(g,R[${t.base}],${hex(src)},${t.field});`);
     }
+    const fontMetrics=new Map(),metricReaders=new Map(),uses=new Map();
+    // A second reader uses width/height pairs rather than the 12-byte
+    // font rows. The two banks are adjacent; geometry and the null font
+    // slot must agree before lifting any of the pairs.
+    for(const p of find(rom,0xffff,0x7808,HEADER+14,rom.length-4)){
+        if(!shape(p-14,[0x0600,0x0609,0x0e09])||(h(p-8)&0xff00)!==0x4a00||
+            !shape(p-6,[0x0dc0,0x1809,0x1889,0x7808,0x4770]))continue;
+        const source=lit(p-8),rows=attributes.get(source-96),base=source-ROM;
+        if(!rows||!good(base,2*rows.length)||metricReaders.size>=16)continue;
+        const v=Array.from({length:rows.length*2},(_,i)=>rom.readUInt8(base+i));
+        if(rows.some(({cb,bytes},i)=>cb?v[2*i]<1||v[2*i]>bytes[0]||v[2*i+1]!==bytes[1]:v[2*i]||v[2*i+1]))
+            continue;
+        metricReaders.set(p-14,{p,source,v});
+    }
+    if(metricReaders.size)for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+        const f=bl(p),proof=metricReaders.get(f);
+        if(!proof||(h(p-4)&0xff00)!==0x2000||(h(p-2)&0xfffe)!==0x2100||
+            (h(p-4)&255)>=proof.v.length/2||!proof.v[2*(h(p-4)&255)+(h(p-2)&1)])continue;
+        uses.set(f,proof);
+    }
+    for(const {p,source,v} of uses.values()){
+        fontMetrics.set(source,v);
+        sites.set(ROM+p,`R[0]=NativeMenuText.metric(g,R[1],${hex(source)});`);
+    }
     // The live font selector is initialized through a setter. Prove the
     // initializer, shared RAM slot, indexed row and indirect consumer together.
     const selectors=new Map();
@@ -455,9 +479,9 @@ function prepare(rom,fontPlans=[]){
         if(glyphWidths.has(src)&&glyphTiles.has(src-32768))
             sites.set(ROM+p,"R[4]=NativeMenuText.width(g,R[0]);");
     }
-    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,rootCount:roots.size};
+    return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,rootCount:roots.size};
 }
-function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases){
+function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
     lines.push("    static int read(Game g,int p){");
@@ -467,6 +491,13 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
         lines.push(`    private static int row${i}(Game g,int p){switch(p){`);
         for(const [addr,{expr}] of part)lines.push(`        case ${hex(addr)}:return ${expr};`);
         lines.push("        }return g.rb(p);","    }");
+    }
+    if(fontMetrics?.size){
+        lines.push("    static int metric(Game g,int p,int base){int i=p-base;switch(base){");
+        for(const [base,v] of fontMetrics)
+            lines.push(`        case ${hex(base)}:if(i>=0&&i<${v.length})return M${base}[i];break;`);
+        lines.push("        }return g.rb(p);","    }");
+        for(const [base,v] of fontMetrics)lines.push(`    private static final int[] M${base}={${v.join(",")}};`);
     }
     if(colors?.size){
         lines.push("    static int color(Game g,int base,int channel){switch(base){");

@@ -229,6 +229,18 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>{x[short+3]=0xfc;x[short+4]=0xfe;} ]){
         const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).exports.has(ROM+short),false);
     }
+    const sizing=0xcf40+id*0x24,sizingSite=0xcfc0+id*0x10,base=fonts+96;
+    seq(sizing,[0x0600,0x0609,0x0e09,0,0x0dc0,0x1809,0x1889,0x7808,0x4770]);
+    const loc=(sizing+24)&~3;lit(sizing+6,2,loc);w(loc,ROM+base);
+    seq(sizingSite,[0x2002+id,0x2100+id]);bl(sizingSite+4,sizing);
+    const sizes=Array.from({length:8},(_,i)=>i===7?[0,0]:[5+i%3,8+id]).flat();b.set(sizes,base);
+    const rulers=api.prepare(b);
+    assert.deepEqual(rulers.fontMetrics.get(ROM+base),sizes);
+    assert.match(rulers.sites.get(ROM+sizing+14),/NativeMenuText\.metric/);
+    for(const change of [x=>x.writeUInt32LE(ROM+base+2,loc),x=>x.writeUInt16LE(0x0d80,sizing+8),
+        x=>x[base+1]=17,x=>x[base+14]=1,x=>x.writeUInt16LE(0x2102,sizingSite+2)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).fontMetrics.size,0);
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }
