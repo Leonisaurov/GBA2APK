@@ -1,0 +1,74 @@
+"use strict";
+const ROM=0x08000000,hex=x=>"0x"+(x>>>0).toString(16);
+const COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
+function vramTileUploads(rom,banks){
+    const sites=new Map(),plans=[],result={sites,plans},size=rom.length,
+        h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
+    const entries=new Set(),scopes=new Map();
+    for(const bank of banks||[]){
+        const a=bank.source-ROM;
+        if(!fit(a,bank.bytes))continue;
+        const code=new Set(bank.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>i.offset));
+        for(const at of code){
+            const k=at-56;
+            if(k>=0&&k+37*4<=bank.bytes&&COPY.slice(14,37).every((x,j)=>code.has(at+4*j)&&w(a+at+4*j)===x))
+                entries.add(bank.dest+k);
+        }
+    }
+    if(!entries.size)return result;
+    const literal=(p,r)=>{
+        const x=h(p),q=((p+4)&~3)+4*(x&255);
+        return x>>>8===0x48+r&&fit(q,4)?w(q):null;
+    };
+    const call=p=>{
+        if(!fit(p,4))return -1;
+        const hi=h(p),lo=h(p+2);
+        if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800)return -1;
+        return p+4+(((((hi&2047)<<11)|(lo&2047))<<10)>>9);
+    };
+    const found=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x3220,0xc8,size-1):
+        (function*(){for(let p=0xc8;p+2<=size;p+=2)if(h(p)===0x3220)yield p;})();
+    for(const p of found){
+        if(!fit(p-12,18)||literal(p-12,3)!==0x0400001c||h(p-10)!==0x801a||
+            literal(p-8,3)!==0x0400001e||h(p-4)!==0x801a)continue;
+        const v=call(p+2);
+        if(!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8)-56))continue;
+        const entry=w(v+8)-56,group=[];
+        function upload(start,source,dst,n,follow){
+            if(source===null||dst===null||source&3||dst&31||n<32||n>512||n&31||
+                !fit(source-ROM,n)||dst<0x06000000||dst+n>0x06010000||call(follow)!==v)return false;
+            const bytes=Array.from({length:n},(_,i)=>b(source-ROM+i)),colors=new Set();
+            for(const x of bytes){colors.add(x&15);colors.add(x>>>4);}
+            const varied=colors.size>=2;
+            group.push({start,link:(ROM+follow+4)|1,source,dst,n,bytes,varied});
+            return true;
+        }
+        if(!upload(p-6,literal(p-6,1),literal(p-2,0),32,p+2))continue;
+        let q=p+6;
+        while(group.length<16&&fit(q,12)&&(h(q)>>>8)===0x22){
+            let next=q+6,n=h(q)&255;
+            if(h(next)===0x0052){n*=2;next+=2;}
+            if(!upload(q,literal(q+2,1),literal(q+4,0),n,next))break;
+            q=next+4;
+        }
+        if(group.filter(x=>x.varied).length<3||group.some(x=>x.source-ROM<q&&x.source-ROM+x.n>p-12))continue;
+        const cases=scopes.get(entry)||[];
+        if(cases.length+group.length>32)continue;
+        for(const c of group){
+            const off=`(R[1]-${hex(c.source)})`,raw=c.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("");
+            const byte=j=>`(((int)"${raw}".charAt(_u+${j}))&255)`;
+            const word=j=>`(${byte(j)}|(${byte(j+1)}<<8)|(${byte(j+2)}<<16)|(${byte(j+3)}<<24))`;
+            cases.push({guard:`R[14]==${hex(c.link)}&&${off}>=0&&${off}<=${c.n-32}&&(${off}&31)==0&&R[2]==${c.n-32}-${off}&&R[0]==${hex(c.dst)}+${off}`,
+                assignment:`int _u=${off};`+Array.from({length:8},(_,i)=>`R[${i+3}]=${word(i*4)};`).join("")+"R[1]+=32;"});
+        }
+        scopes.set(entry,cases);
+        plans.push({entry,first:ROM+group[0].start,copies:group.map(({link,source,dst,n})=>({link,source,dst,n}))});
+        if(plans.length===8)break;
+    }
+    for(const [entry,cs] of scopes)sites.set(entry+72,{
+        guard:`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&g.cond(10)&&(${cs.map(x=>`(${x.guard})`).join("||")})`,
+        assignment:cs.map(x=>`if(${x.guard}){${x.assignment}}`).join("else "),
+    });
+    return result;
+}
+module.exports={vramTileUploads};

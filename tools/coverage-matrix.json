@@ -124,6 +124,7 @@
         "packed-slice-tiles",
         "packed-tile-pair-copy",
         "bgr555-partial-palette",
+        "vram-tile-uploads",
         "mono-glyphs",
         "arm-nul-glyph",
         "packed-glyphs",
@@ -266,6 +267,9 @@
     "paired-fifo-offsets": {
       "bash": "java/check-paired-fifo-offsets.sh",
       "quick": true
+    },
+    "vram-tile-uploads": {
+      "bash": "java/check-vram-tile-uploads.sh"
     },
     "bgr555-partial-palette": {
       "bash": "java/check-bgr555-partial-palette.sh"

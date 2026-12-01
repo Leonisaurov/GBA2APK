@@ -170,6 +170,7 @@ const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[])
 const inlineAscii=scalarModule?.inlineAllocatedAscii(rom,crtBanks);
 const decimalPairs=typedCrtArg?require("./decimal-pair-copy").decimalPairCopy(rom,crtBanks,inlineAscii?.plans):null;
 const packedTilePairs=typedCrtArg?require("./packed-tile-pair-copy").packedTilePairCopy(rom,crtBanks):null;
+const vramUploads=typedCrtArg?require("./vram-tile-uploads").vramTileUploads(rom,crtBanks):null;
 const partialPalettes=typedCrtArg?require("./bgr555-partial-palette").partialBgr555(rom,crtBanks):null;
 const normalGamePak=typedCrtArg?require("./crt-resource-audit").normalGamePakProbe(rom,crtBanks):null;
 const erasedSlotScan=noCartridge?require("./crt-resource-audit").classicErasedSlotProbe(rom):null;
@@ -1718,7 +1719,7 @@ if (javaDir) {
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
     const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
     if(packedSample)emitted=packedSample;
-    const immutableReads=ins.thumb?[normalGamePak?.sites.get(address)]:[partialPalettes?.armSites.get(address),packedTilePairs?.sites.get(address),decimalPairs?.sites.get(address)];
+    const immutableReads=ins.thumb?[normalGamePak?.sites.get(address)]:[partialPalettes?.armSites.get(address),packedTilePairs?.sites.get(address),decimalPairs?.sites.get(address),vramUploads?.sites.get(address)];
     for(const immutableRead of immutableReads)if(immutableRead)emitted=`if (${immutableRead.guard}) { ${immutableRead.assignment} } else { ${emitted} }`;
     if(!ins.thumb&&indexedSprites?.assets.size&&spriteLayoutModule.indexedCopyLoop(rom,bank,ins.offset))
       emitted=`if(!g.cond(0xa)||!NativeSpriteLayout.readIndexedChunk(g)){ ${emitted} }`;
@@ -1893,6 +1894,7 @@ if (javaDir) {
         wrappedMarkerCopies:decimalPairs?.markerPlans.length??0,
         packedTilePairCopies:packedTilePairs?.plans.length??0,
         partialBgr555Palettes:partialPalettes?.plans.length??0,
+        vramTileUploads:vramUploads?.plans.length??0,
         typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0,
         typedThumbEnumTables:thumbEnums?.tables.size??0,typedMembershipTables:thumbEnums?.memberships.size??0,typedRamMixerTables:ramMixerTables?.tables.size??0},
       persistence:{managedSramDescriptors:sramMedia?.media.size??0,managedSramReadSites:sramMedia?.sites.size??0},

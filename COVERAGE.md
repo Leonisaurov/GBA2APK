@@ -156,6 +156,10 @@ Las copias parciales BGR555 preservan tres colores por fila, tanto
 desde una serie de paletas hasta un registro de trabajo como desde
 una paleta hasta tres ranuras OBJ. No trasladan los bytes de relleno y
 coexisten con los mosaicos que usan el mismo lector ARM trasladado.
+Las cargas 4 bpp directas a VRAM mantienen el orden original, incluso
+si una escritura posterior sobrescribe mosaicos previos. Los límites,
+la alineación del destino y el sitio de llamada se verifican para
+cada transferencia; la lectura general de cartucho sigue cerrada.
 La creación del sprite restaurado admite dos ubicaciones temporales
 del descriptor de imagen. Cada escritor se verifica por separado y
 se exigen el tamaño, la tupla de recursos y el tiempo de vida en pila.
