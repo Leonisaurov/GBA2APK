@@ -432,6 +432,18 @@ for(const [id,loader,validator,table,count,dest] of [
         const bad=Buffer.from(b);edit(bad);
         for(const q of scene)assert.equal(roots(bad).has(BASE+q+1),false);
     }
+    const lookupRelay=0x35c0+id*0x4c,lookupRoot=0x36a0+id*0x18,lookupRef=(lookupRelay+44)&~3,
+        relayReg=5+id,cmpAt=lookupRelay+10+2*id;
+    ldr(lookupRelay,relayReg,lookupRef);w(lookupRef,BASE+lookupRoot+1);
+    seq(lookupRelay+2,[0x1c00|relayReg<<3]);bl(lookupRelay+4,locate);h(lookupRelay+8,0x0600);
+    if(id)h(lookupRelay+10,0x0e04);
+    seq(cmpAt,[id?0x2c00:0x2800,0xd104,0x1c00|relayReg<<3,0x2150]);bl(cmpAt+8,create);
+    seq(lookupRoot,[0xb500,0x2000,0xbd00]);
+    assert.ok(roots(b).has(BASE+lookupRoot+1));
+    for(const edit of [x=>x.writeUInt16LE(0xd102,cmpAt+2),x=>x.writeUInt16LE(0x1c20,cmpAt+4),
+        x=>x.writeUInt16LE(0x1c10,lookupRelay+2),x=>x.writeUInt32LE(BASE+lookupRoot,lookupRef)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(roots(bad).has(BASE+lookupRoot+1),false);
+    }
     if(dir){
         fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
         fs.writeFileSync(`${dir}/callbacks-${id}.expect`,[BASE+table,dest,...targets,BASE+target+1,0x78+id,BASE+second+1,0x81+id,

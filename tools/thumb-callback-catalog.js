@@ -836,10 +836,18 @@ function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
         // The task writer also accepts a priority preloaded earlier in
         // the caller; a final LDR r0 still proves its callback argument.
         let v=lit(args,0)??lit(p-2,0);
-        if(v===null&&ok(p-20,24)&&(h(p-2)&0xff00)===0x2100&&lookup.has(bl(p-16))&&
-            eq(p-18,[0x1c20])&&eq(p-12,[0x0600,0x0e00,0x2801,0xd003,0x1c20])){
-            // r4 is preserved by the validated lookup across this call.
-            v=lit(p-20,4);
+        if(v===null&&args===p-4&&ok(p-20,24)&&(mov&0xffc7)===0x1c00&&reg>=4){
+            // A find-or-create helper keeps the callback in a callee-saved
+            // register. Follow that same argument through both calls;
+            // the guard may long-skip the allocation.
+            const cmp=h(p-8),guard=h(p-6),idx=cmp>>>8&7,
+                hasShift=(h(p-10)&0xfff8)===0x0e00,
+                check=p-(hasShift?16:14);
+            if((cmp&0xf8ff)===0x2800||(cmp&0xf8ff)===0x2801){
+                const g=guard&255;
+                if((guard&0xfe00)===0xd000&&g>=3&&g<=32&&(hasShift?idx===(h(p-10)&7)&&idx!==reg:idx===0)&&
+                    eq(check-2,[mov])&&lookup.has(bl(check))&&eq(check+4,[0x0600]))v=lit(check-4,reg);
+            }
         }
         const t=v-BASE-1;
         if(!(v&1)||!ok(t,4)||t>=p-4&&t<=p+4)continue;
