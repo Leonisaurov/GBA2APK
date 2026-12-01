@@ -68,6 +68,19 @@ for(const [id,loader,wrap,outer,arena] of [[0,0x360,0x500,0x240,0x03001120],[1,0
         const bad=Buffer.from(b);bad.writeUInt16LE(v,p);
         assert.equal(match(bad).length,p===outer+4?1:0);
     }
+    const rel=0x5e0+id*0x26,above=0x660+id*0x32,asset=0xb00+id*0x40,
+        srcPool=(above+32)&~3,tileSize=32+id*32;
+    [0xb500,0x0600,0x0e00,0x2200,0x2300].forEach((op,j)=>h(rel+2*j,op));
+    bl(rel+10,loader);h(rel+14,0xbc01);h(rel+16,0x4700);
+    lit(above,1,srcPool,ROM+asset);h(above+2,0x2000|id);bl(above+4,rel);
+    w(asset,0x10|(tileSize<<8));
+    for(let i=0,p=asset+4;i<tileSize;i++){if(!(i&7))b[p++]=0;b[p++]=(61+i*5+id)&255;}
+    const admitted=rom=>match(rom).some(x=>x.plan.source===ROM+asset);
+    assert.equal(admitted(b),true);
+    for(const m of [x=>x.writeUInt16LE(0x2201,rel+6),x=>x.writeUInt16LE(0x4708,rel+16),
+        x=>x.writeUInt16LE(0x2004,above+2),x=>x.writeUInt32LE(0x02031000,srcPool)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(admitted(bad),false);
+    }
     fs.writeFileSync(`${dir}/tile-loader-${id}.gba`,b);
     fs.writeFileSync(`${dir}/tile-loader-${id}.expect`,[id,ROM+wrap,ROM+inner+5,arena,...cases.flat()].join(" ")+"\n");
 }

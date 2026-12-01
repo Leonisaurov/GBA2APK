@@ -307,8 +307,8 @@ function tileLoaderCall(rom,p,svc){
     return {entry,p,arena};
 }
 
-function tileLoaderAsset(rom,c,loader){
-    const h=q=>rom.readUInt16LE(q),values=new Map();
+function tileLoaderAsset(rom,c,loader,relay=-1){
+    const h=q=>rom.readUInt16LE(q),values=new Map(relay<0?[]:[[2,{value:0}],[3,{value:0}]]);
     for(let q=c-2;q>=Math.max(0xc0,c-10);q-=2){
         const op=h(q),rd=op>>>8&7;
         if(values.has(rd))break;
@@ -324,7 +324,7 @@ function tileLoaderAsset(rom,c,loader){
             const d=decode(rom,source.value-ROM,false,false),at=source.value-ROM;
             if(!d||d.size>0x8000||(d.size&31)||
                 [[q,c+4],[loader.entry,loader.p+4],[source.literal,source.literal+4],
-                 [loader.arena.literal,loader.arena.literal+4]].some(([lo,hi])=>at<hi&&d.end>lo))return null;
+                 [loader.arena.literal,loader.arena.literal+4],...(relay<0?[]:[[relay,relay+18]])].some(([lo,hi])=>at<hi&&d.end>lo))return null;
             return {source:source.value,sourceEnd:ROM+d.end,dest:null,info:0,data:d.data,
                 rle:false,halfword:false,clearR3:true,tileLoader:true,arena:loader.arena.value};
         }
@@ -411,10 +411,20 @@ exports.veneers=function(rom){
             }
         }
     }
+    // A thin wrapper forwards the original asset, normalizes the
+    // background index, and supplies the two zero arguments itself.
+    const tileRelays=new Map(),h=p=>rom.readUInt16LE(p);
     for(const [call,target] of thumbCalls){
-        const loader=tileLoaders.get(target);
+        const loader=tileLoaders.get(target),f=call-10;
+        if(!loader||f<0xc0||call+8>rom.length||
+            ![0xb500,0x0600,0x0e00,0x2200,0x2300].every((v,i)=>h(f+2*i)===v)||
+            h(call+4)!==0xbc01||h(call+6)!==0x4700)continue;
+        tileRelays.set(f,loader);
+    }
+    for(const [call,target] of thumbCalls){
+        const direct=tileLoaders.get(target),loader=direct||tileRelays.get(target);
         if(!loader)continue;
-        const plan=tileLoaderAsset(rom,call,loader),w=loader.wrapper,link=ROM+loader.p+5;
+        const plan=tileLoaderAsset(rom,call,loader,direct?-1:target),w=loader.wrapper,link=ROM+loader.p+5;
         if(!plan||plan.source<ROM+w.p+4&&plan.sourceEnd>ROM+w.entry||
             w.rows.some(row=>row.link===link&&row.plan.source===plan.source))continue;
         if(++total>128||(bytes+=plan.data.length)>0x40000)return new Map();
