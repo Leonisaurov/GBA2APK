@@ -1,12 +1,68 @@
 "use strict";
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0,hex=n=>"0x"+(n>>>0).toString(16);
-function prepare(rom,sprites,actors=new Map()){
+// Consecutive direction getters return one byte to the verified animation
+// setter. The spacing of their independent literals gives the actual
+// number of direction slots (which may be smaller than the packed field).
+function directions(rom,actorCallbacks=new Map()){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const getters=new Map(),anchored=new Set(),sites=new Map(),rows=new Map();
+    for(const f of find(rom,0xffff,0x0600,HEADER,rom.length-16)){
+        if(!shape(f,[0x0600,0x0e00,0x4901,0x1840,0x7800,0x4770])||!ok(f+12,4))continue;
+        const src=w(f+12);
+        if(ok(src-ROM,4))getters.set(f,src);
+    }
+    if(getters.size)for(const p of find(rom,0xf800,0xf000,HEADER+6,rom.length-15)){
+        const f=bl(p);
+        if(!getters.has(f)||!shape(p-4,[0x0700,0x0f00])||(h(p-6)&0xffc7)!==0x7e00||
+            !shape(p+4,[0x1c01,0x0609,0x0e09])||(h(p+10)&0xffc7)!==0x1c00)continue;
+        const to=bl(p+12);
+        if(shape(to,[0x1c02,0x322a,0x7011,0x303f,0x7801,0x2204,0x4311,0x2211,0x4252,0x4011,0x7001,0x4770])||
+            actorCallbacks.has(ROM+to+44)&&shape(to,[0xb510,0x4684,0x0609,0x0e09,0x2300,0x7181]))
+            anchored.add(f);
+    }
+    const valid=(src,n)=>{
+        if(!ok(src-ROM,n))return null;
+        const r=Array.from(rom.subarray(src-ROM,src-ROM+n));
+        return r[0]===r[1]&&new Set(r).size>=3&&Math.max(...r)<128&&Math.max(...r)-Math.min(...r)<=7?r:null;
+    };
+    for(const [f,base] of getters){
+        if(getters.has(f-16)||!getters.has(f+16))continue;
+        const n=getters.get(f+16)-base;
+        if(n<4||n>16)continue;
+        const bank=[];
+        let complete=true;
+        for(let p=f;getters.has(p)&&bank.length<=32;p+=16){
+            const src=getters.get(p),r=valid(src,n);
+            if(src!==base+bank.length*n||!r||src-ROM<f+16&&src-ROM+n>f){complete=false;break;}
+            bank.push({p,src,r});
+        }
+        if(!complete||bank.length<3||bank.length>32||bank.filter(({p})=>anchored.has(p)).length<2||rows.size>=128)continue;
+        // The adjacent prefix of the same direction bank is sometimes
+        // reached through a noncontiguous accessor; require its own caller.
+        for(const [p,src] of getters){
+            if(src!==base+bank.length*n||!anchored.has(p)||bank.some(x=>x.p===p))continue;
+            const r=valid(src,n);if(r){bank.push({p,src,r});break;}
+        }
+        const end=base+bank.length*n;
+        if(base-ROM<f+16*bank.length&&end-ROM>f)continue;
+        for(const {p,src,r} of bank){
+            rows.set(src,r);sites.set(ROM+p+8,`R[0]=NativeSpriteAnimations.direction(g,R[0],${src});`);
+        }
+    }
+    return {sites,rows};
+}
+function prepare(rom,sprites,actors=new Map(),actorCallbacks=new Map()){
     const sites=new Map(),pointers=new Map(),frames=new Map(),affinePointers=new Map(),affineFrames=new Map(),protectedRanges=[],
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
     const affineDispatch=[],dispatchSeeds=new Map();
-    const result={sites,pointers,frames,affinePointers,affineFrames,affineDispatch,dispatchSeeds};
+    const direction=directions(rom,actorCallbacks);
+    for(const [p,body] of direction.sites)sites.set(p,body);
+    const result={sites,pointers,frames,affinePointers,affineFrames,affineDispatch,dispatchSeeds,directions:direction.rows};
     if(!sprites.length&&!actors.size||!valid(HEADER,72))return result;
     const tables=new Set(),affineTables=new Set();
     for(const p of sprites)for(const t of p.rows.values()){
@@ -204,6 +260,12 @@ function emit(dir,p){
             lines.push(`        } return ${fallback};}`);
         }
     }
+    if(p.directions?.size){
+        lines.push("    static int direction(Game g,int p,int base){int i=p-base;switch(base){");
+        for(const [base,a] of p.directions)lines.push(`        case ${hex(base)}:if(i>=0&&i<${a.length})return DIR${base}[i];break;`);
+        lines.push("        }return g.rb(p);","    }");
+        for(const [base,a] of p.directions)lines.push(`    private static final int[] DIR${base}={${a.join(",")}};`);
+    }
     make("pointer",p.pointers,false,v=>hex(v));
     make("affinePointer",p.affinePointers??[],false,v=>hex(v));
     const affine=new Map();
@@ -226,4 +288,4 @@ function emit(dir,p){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeSpriteAnimations.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit};
+module.exports={prepare,emit,directions};

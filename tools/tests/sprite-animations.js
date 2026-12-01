@@ -3,7 +3,7 @@ const fs=require("node:fs"),assert=require("node:assert/strict"),layout=require(
     animations=require("../sprite-animations");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,tpl,fn,newEntry] of [[0,0xa00,0x900,0x220],[1,0xb40,0x990,0x240]]){
-    const b=fs.readFileSync(`${dir}/sprite-layout-${id}.gba`),h=(p,v)=>b.writeUInt16LE(v,p),
+    const b=Buffer.concat([fs.readFileSync(`${dir}/sprite-layout-${id}.gba`),Buffer.alloc(0x1000)]),h=(p,v)=>b.writeUInt16LE(v,p),
         w=(p,v)=>b.writeUInt32LE(v>>>0,p),seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const table=tpl+0x50,a=tpl+0x24+4,b0=tpl+0x38,tag=0x00eb;
     // Separate command streams with a finite frame/end and a repeat/back-jump.
@@ -81,6 +81,34 @@ for(const [id,tpl,fn,newEntry] of [[0,0xa00,0x900,0x220],[1,0xb40,0x990,0x240]])
     assert.deepEqual(check(b).dispatchSeeds.get(ROM+d+28),choices);
     const badDispatch=Buffer.from(b);badDispatch.writeUInt16LE(0xdd02,d+10);
     assert.equal(check(badDispatch).dispatchSeeds.size,0);
+    const selectors=0x5300+id*0x24,expectBank=0x5500+id*0x2e,callers=0x5800+id*0x54,
+        isolated=0x56c0+id*0x18,setter=0x5920+id*0x40,n=5+id,variants=3+id;
+    const call=(p,t)=>{const x=t-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|((x>>1)&2047)]);};
+    seq(setter,[0x1c02,0x322a,0x7011,0x303f,0x7801,0x2204,0x4311,0x2211,0x4252,0x4011,0x7001,0x4770]);
+    const directionsExpected=[];
+    for(let i=0;i<=variants;i++){
+        const q=i===variants?isolated:selectors+i*16,row=expectBank+n*i;
+        seq(q,[0x0600,0x0e00,0x4901,0x1840,0x7800,0x4770]);w(q+12,ROM+row);
+        const data=Array.from({length:n},(_,j)=>4*i+(j===0?0:(j-1)%4));
+        b.set(data,row);directionsExpected.push([ROM+row,data]);
+        if(i>1&&i!==variants)continue;
+        const at=callers+0x20*i;
+        seq(at,[0x7e20,0x0700,0x0f00]);call(at+6,q);
+        seq(at+10,[0x1c01,0x0609,0x0e09,0x1c20]);call(at+18,setter);
+    }
+    const directions=rom=>animations.directions(rom);
+    assert.deepEqual([...directions(b).rows],directionsExpected);
+    assert.equal(directions(b).sites.size,variants+1);
+    for(const edit of [
+        x=>x.writeUInt32LE(ROM+expectBank+n+1,selectors+28),
+        x=>{x[expectBank+2*n+2]=0xf0;},
+        x=>x.writeUInt16LE(0x6801,setter+8),
+        x=>x.writeUInt16LE(0x0640,callers+2)
+    ]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(directions(bad).sites.size,0);
+    }
+    const noTail=Buffer.from(b);noTail.writeUInt16LE(0x0640,callers+0x20*variants+2);
+    assert.equal(directions(noTail).sites.size,variants);
     fs.writeFileSync(`${dir}/sprite-animations-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-animations-${id}.expect`,[ROM+table,ROM+one,ROM+two,id+19,tag,ROM+affTable,ROM+aff,id,ROM+dTable,...choices].join(" ")+"\n");
 }
