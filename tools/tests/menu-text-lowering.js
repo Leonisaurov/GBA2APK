@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xe800),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xec00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -385,6 +385,31 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     for(const change of [x=>x.writeUInt16LE(0x0d80,reader+8),x=>x[twocol+3]=2,
         x=>x.writeUInt32LE(ROM+init,dense+16),x=>x[dense+15]=19]){
         const bad=Buffer.from(b);change(bad);assert.equal(crosswalk(bad),undefined);
+    }
+    const many=0xe830+id*0x64,ink=0xe970+id*0x18,textPool=(many+100)&~3,
+        baseFill=0xea00+id*0x24,baseStyle=baseFill+4,grid=0xeb00,
+        columns=2+id,lines=3+id;
+    seq(ink,[0xb530,0xb081,0x0600,0x0e00,0x0609,0x0e09]);
+    seq(many,[0xb5f0,0x4647,0xb480,0xb083,0x0600,0x0e06,0x0609,0x0e0d]);
+    lit(many+16,0,textPool);w(textPool,ROM+baseFill);seq(many+18,[0x1828,0x7801,0x1c30]);bl(many+24,ink);
+    h(many+28,0x2400);lit(many+30,1,textPool+4);w(textPool+4,ROM+baseStyle);
+    seq(many+32,[0x00a8,0x1840,0x6807]);lit(many+38,0,textPool+8);w(textPool+8,ROM+grid);
+    seq(many+40,[0x4680,0x0123,0x3301,0x061b,0x0e1b,0x9700,0x2000,0x9001,0x00a0,
+        0x0129,0x1840,0x4440,0x6800,0x9002,0x1c30,0x2101,0x2200]);bl(many+74,legacy);
+    seq(many+78,[0x1c60,0x0600,0x0e04,0x2c00|(lines-1),0xd9e8]);
+    for(let j=0;j<columns;j++){
+        const sty=baseFill-4*(j+1);w(baseStyle+4*j,ROM+sty);b.set([j+1,3+j,id+6,0],sty);b[baseFill+j]=0xdd+j;
+    }
+    for(let j=0;j<columns*lines;j++){
+        w(grid+4*j,ROM+grid+0x60+4*j);b.set([0xcd+id,0xcc,0xc8,0xff],grid+0x60+4*j);
+    }
+    const gridSet=rom=>api.prepare(rom).pages.get(ROM+grid);
+    assert.equal(gridSet(b).length,columns*lines);
+    assert.equal(api.prepare(b).colors.get(ROM+baseFill-4)[2],id+6);
+    for(const change of [x=>x.writeUInt16LE(0xd9e9,many+86),x=>x[baseFill-1]=18,
+        x=>x.writeUInt32LE(ROM+grid+0x62,grid+4),x=>x.writeUInt16LE(0x6900,legacy+10),
+        x=>x.writeUInt16LE(0x4441,many+62)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(gridSet(bad),undefined);
     }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");

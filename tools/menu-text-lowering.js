@@ -144,6 +144,14 @@ function prepare(rom,fontPlans=[]){
         for(const [off,rd,i] of [[76,0,1],[84,3,0],[100,0,2]])
             sites.set(ROM+f+off,`R[${rd}]=NativeMenuText.color(g,R[6],${i});`);
     }
+    function legacyPrinter(f){
+        return shape(f,[0xb570,0xb084,0x1c0c,0x9e08,0x9d09,0x990a])&&
+            shape(f+20,[0x9100,0x4669,0x7108,0x4668,0x7144,0x7182,0x71c3])&&
+            shape(f+82,[0x466a,0x7870,0x0100,0x240f,0x7310,0x7832,0x1c20])&&
+            shape(f+106,[0x466a,0x78b0,0x0100,0x4021,0x4301,0x7351])&&
+            shape(f+118,[0x4668,0x1c29,0x2200])&&
+            shape(bl(f+124),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]);
+    }
     // The older printer ABI passes text at stack offset 8. A literal in
     // that slot is text only if the caller builds the other printer args
     // and the callee consumes that exact stack slot as its text stream.
@@ -152,12 +160,7 @@ function prepare(rom,fontPlans=[]){
             (h(p-10)&0xff00)!==0x4900||!shape(p-8,[0x9102])||
             (h(p-6)&0xff00)!==0x2100||(h(p-4)&0xff00)!==0x2200||(h(p-2)&0xff00)!==0x2300)continue;
         const f=bl(p);
-        if(!shape(f,[0xb570,0xb084,0x1c0c,0x9e08,0x9d09,0x990a])||
-            !shape(f+20,[0x9100,0x4669,0x7108,0x4668,0x7144,0x7182,0x71c3])||
-            !shape(f+82,[0x466a,0x7870,0x0100,0x240f,0x7310,0x7832,0x1c20])||
-            !shape(f+106,[0x466a,0x78b0,0x0100,0x4021,0x4301,0x7351])||
-            !shape(f+118,[0x4668,0x1c29,0x2200])||
-            !shape(bl(f+124),[0xb5f0,0x1c06,0x4694,0x0609,0x0e0d]))continue;
+        if(!legacyPrinter(f))continue;
         const address=lit(p-10),text=address===null?null:decode(rom,address);
         if(text&&text.length>=3&&text.some(t=>t.kind==="glyph"&&t.code!==0))roots.add(address);
     }
@@ -298,6 +301,55 @@ function prepare(rom,fontPlans=[]){
         pages.set(table,callbacks);
         sites.set(ROM+p,"R[0]=NativeMenuText.page(g,R[0]);");
         targets.set(ROM+p,callbacks);
+    }
+    // A row printer uses the same page for a fill byte, packed color
+    // style, and a rectangular matrix of strings. The loop fixes its row
+    // count; the adjacent style table independently fixes its page count.
+    for(const p of find(rom,0xffff,0x7801,HEADER+20,rom.length-70)){
+        const f=p-20;
+        if(!shape(f,[0xb5f0,0x4647,0xb480,0xb083,0x0600,0x0e06,0x0609,0x0e0d])||
+            (h(f+16)&0xff00)!==0x4800||!shape(f+18,[0x1828,0x7801,0x1c30])||
+            !shape(bl(f+24),[0xb530,0xb081,0x0600,0x0e00,0x0609,0x0e09])||
+            !shape(f+28,[0x2400])||(h(f+30)&0xff00)!==0x4900||
+            !shape(f+32,[0x00a8,0x1840,0x6807])||(h(f+38)&0xff00)!==0x4800||
+            !shape(f+40,[0x4680,0x0123,0x3301,0x061b,0x0e1b,0x9700,0x2000,0x9001,0x00a0,
+                0x0129,0x1840,0x4440,0x6800,0x9002,0x1c30,0x2101,0x2200])||
+            !legacyPrinter(bl(f+74))||!shape(f+78,[0x1c60,0x0600,0x0e04])||
+            (h(f+84)&0xff00)!==0x2c00||(h(f+86)&0xff00)!==0xd900||
+            f+90+((h(f+86)<<24)>>23)!==f+42)continue;
+        const fill=lit(f+16),style=lit(f+30),strings=lit(f+38),rowCount=(h(f+84)&255)+1;
+        if(style===null||fill===null||strings===null||fill>=style||style-fill>8||
+            ((style|fill|strings)&3)||rowCount<2||rowCount>8||pages.size>14)continue;
+        const styles=[],names=[];let ended=false,next=null;
+        for(let i=0;i<=8&&good(style-ROM+4*i,4);i++){
+            const a=w(style-ROM+4*i),q=a-ROM;
+            if(!good(q,4)||a>=fill||(a&3)||rom.readUInt8(q+3)||
+                [0,1,2].some(j=>rom.readUInt8(q+j)>15)){ended=true;break;}
+            if(i===8)break;
+            styles.push(a);
+        }
+        if(!ended||styles.length<2||((fill+styles.length+3)&~3)!==style||
+            !good(fill-ROM,style-fill)||!good(strings-ROM,4*rowCount*styles.length))continue;
+        for(let j=styles.length;j<style-fill;j++)if(rom.readUInt8(fill-ROM+j))ended=false;
+        if(!ended)continue;
+        for(let i=0;i<styles.length*rowCount;i++){
+            const a=w(strings-ROM+4*i),tokens=decode(rom,a,a+64);
+            if(!tokens||tokens.length<4||next!==null&&a!==next)break;
+            names.push(a);next=tokens.at(-1).address+1;
+        }
+        if(names.length!==styles.length*rowCount||roots.size+names.length>256)continue;
+        const printer=bl(f+74);
+        pages.set(style,styles);pages.set(strings,names);
+        names.forEach(v=>roots.add(v));
+        styles.forEach((v,i)=>{
+            colors.set(v,Array.from({length:3},(_,j)=>rom.readUInt8(v-ROM+j)));
+            exports.set(fill+i,{expr:rom.readUInt8(fill-ROM+i),kind:"row-fill"});
+        });
+        for(const [offset,r,j] of [[84,0,1],[92,2,0],[108,0,2]])
+            sites.set(ROM+printer+offset,`R[${r}]=NativeMenuText.color(g,R[6],${j});`);
+        sites.set(ROM+p,"R[1]=NativeMenuText.read(g,R[0]);");
+        sites.set(ROM+f+36,"R[7]=NativeMenuText.page(g,R[0]);");
+        sites.set(ROM+f+64,"R[0]=NativeMenuText.page(g,R[0]);");
     }
     if(roots.size>256)return {sites:new Map(),exports,icons,glyphWidths:new Map(),attributes:new Map()};
     const begins=[...roots].sort((a,b)=>a-b);
