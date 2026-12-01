@@ -58,6 +58,10 @@ Se prueban cuatro entradas, límites fuera del rango y dos combinaciones
 de atributos. Un descriptor pequeño conservado en un marco grande
 requiere además que el selector activo apunte a su misma tabla; se
 verifican longitud, puntero, etiqueta y la copia exacta del mosaico.
+También se traducen atlas más largos si la llamada entrega por
+separado el descriptor y el índice. Se requiere que la tabla ordinal
+sea contigua a los mosaicos y que su recuento coincida con los bytes
+del recurso. Se prueban dos formas de entrega y el último índice.
 
 Las reservas y liberaciones de mosaicos OBJ reconstruyen el tamaño de
 las 12 combinaciones válidas de forma y tamaño en 4 bpp cuando el

@@ -141,7 +141,8 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
         }
     }
     const compact=0x650+id*0x50,compactData=table+16,compactPool=(compact+44)&~3,compactAt=compact+20;
-    let farRecord=0,farData=0;
+    let farRecord=0,farData=0,wideRecord=0,wideData=0;
+    const wideCount=34+id*4;
     if(extended){
         const flags=id?0x9800:0x7000;
         // Add a separate resolved selector, not a field of the existing atlas.
@@ -163,7 +164,7 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
             assert.equal(inspect(bad).sites.has(ROM+compactAt),false);
         }
         const head=table+0x70,far=table+0x2800+id*0x180,ref=(head+44)&~3,descriptorRef=ref+4;
-        farData=(far+0x388)&~3;farRecord=farData+4*(1<<tag)+8;
+        farData=(far+0x680)&~3;farRecord=farData+4*(1<<tag)+8;
         const spill=0x76+id;
         put(head,[0xb5f0,0xaf03,0,0x44b5,0,0x3008,0x9000|spill]);
         lit(head+4,6,ref);w(ref,(-0x800-id*4)>>>0);
@@ -185,10 +186,33 @@ for(const [id,entry,callee,smallTable,smallPayload,smallLength,baseTag,smallAttr
             x=>x.writeUInt32LE(ROM+attrs,farPool),x=>x.writeUInt32LE(3,farRecord-4)]){
             const bad=Buffer.from(b);edit(bad);assert.equal(farProof(bad),undefined);
         }
+        const wide=far+0x550,wideLead=wide+0x24,widePool=(wide+0x65)&~3,wideIndex=(wide+0x3c8)&~3,
+            wideLength=wideCount*(1<<tag),wideSlot=spill+3,wideRef=descriptorRef+4,wideCall=wideLead+(id?12:14);
+        wideData=wideIndex+2*wideCount;assert.equal(wideData&3,0);
+        wideRecord=wideData+wideLength+8;
+        lit(head+14,0,wideRef);w(wideRef,ROM+wideRecord-8);
+        put(head+16,[0x3008,0x9000|wideSlot]);
+        put(wideLead-8,[0x9800|(id?0:0x100)|wideSlot,id?0x9000:0x9100,id?0x0048:0x0040,0,
+            0x5a08,0x9001,0xa987,0x3108,0x9873,0x0022]);
+        lit(wideLead-2,1,widePool);w(widePool,ROM+wideIndex);
+        if(!id)h(wideLead+12,0x0033);
+        call(wideCall,callee);
+        for(let j=0;j<wideCount;j++)h(wideIndex+2*j,((j%8)<<12)|j);
+        for(let j=0;j<wideLength;j++)b[wideData+j]=(137+23*j+id)&255;
+        w(wideRecord-8,ROM+wideIndex);w(wideRecord-4,wideCount);
+        w(wideRecord,ROM+wideData);w(wideRecord+4,wideLength);w(wideRecord+8,tag);
+        const wideProof=x=>prove(x).plans.find(v=>v.base===ROM+wideRecord);
+        assert.equal(wideProof(b)?.calls[0].call,wideCall);
+        assert.equal(inspect(b).sites.has(ROM+wideLead),true);
+        for(const edit of [x=>x.writeUInt16LE(0x00c0,wideLead-4),x=>x.writeUInt32LE(ROM+attrs,widePool),
+            x=>x.writeUInt16LE(0x8001,wideIndex+2),x=>x.writeUInt32LE(wideLength-32,wideRecord+4),
+            x=>x.writeUInt32LE(ROM+wideData+4,wideRecord),x=>x.writeUInt16LE(0x9500,wideLead-6)]){
+            const bad=Buffer.from(b);edit(bad);assert.equal(wideProof(bad),undefined);
+        }
     }
     const label=(extended?"extended-slice-":tiles?"packed-slice-":"tagged-slice-")+id;
     fs.writeFileSync(dir+"/"+label+".gba",b);
-    const fields=tiles?[tag,ROM+payload,length,vram,id,ROM+attrs,...(extended?[ROM+compactAt-13,ROM+compactData,ROM+callee+1,ROM+farRecord,ROM+farData]:[])]:[tag,ROM+payload,length,table+ROM,ram];
+    const fields=tiles?[tag,ROM+payload,length,vram,id,ROM+attrs,...(extended?[ROM+compactAt-13,ROM+compactData,ROM+callee+1,ROM+farRecord,ROM+farData,ROM+wideRecord,ROM+wideData,wideCount]:[])]:[tag,ROM+payload,length,table+ROM,ram];
     fs.writeFileSync(dir+"/"+label+".expected",fields.join(" ")+"\n");
 }
 console.log(extended?"PASS extended ordinal atlases (1020 and 780 tiles); out-of-domain flags and broken coupling rejected":tiles?"PASS packed 32- and 64-byte tiles; 20 unproved alternatives rejected":"PASS two independent tagged slice layouts; 12 unproved alternatives rejected");

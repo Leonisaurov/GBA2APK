@@ -585,6 +585,24 @@ function compactTileSelector(rom,p,renderer){
     if(!flags||![1,2,3].every(i=>h(base+2*i)===(flags|i)))return null;
     return {indexes,pool};
 }
+// A caller may independently forward a packed atlas index and its
+// descriptor from different stack slots. The descriptor itself must
+// prove the index count, layout, and payload before the long frame is used.
+function spilledAtlasSelector(rom,call){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    for(const len of [12,14]){
+        const p=call-len;
+        if(!fit(p-8,12+len)||h(p)!==0x5a08||
+            (h(p-8)&0xf800)!==0x9800||h(p-6)!==(0x9000|(h(p-8)&0x700))||
+            ![0x0040,0x0048].includes(h(p-4))||(h(p-2)&0xff00)!==0x4900||h(p+2)!==0x9001||
+            (h(p+4)&0xff00)!==0xa900||h(p+6)!==0x3108||(h(p+8)&0xff00)!==0x9800||
+            h(p+10)!==0x0022||(len===14&&h(p+12)!==0x0033))continue;
+        const pool=((p+2)&~3)+4*(h(p-2)&255);
+        if(!fit(pool,4)||pool<p+len+4&&pool+4>p-8)continue;
+        return {indexes:w(pool),pool,linear:true};
+    }
+    return null;
+}
 function largeDescriptorFrame(rom,at,slot){
     const fit=(q,n)=>q>=0xc0&&q+n<=rom.length,h=q=>rom.readUInt16LE(q);
     for(let q=at-6;q>=Math.max(0xc0,at-0x8000);q-=2){
@@ -706,7 +724,7 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
             break;
         }
         if(handoff===null)continue;
-        const selector=compactTileSelector(rom,call-12,target),
+        const selector=compactTileSelector(rom,call-12,target)??spilledAtlasSelector(rom,call),
             frame=selector?largeDescriptorFrame(rom,handoff,slot):null,
             originalFloor=Math.max(0xc4,handoff-8192),
             floor=frame?Math.min(originalFloor,frame.start+8):originalFloor;
@@ -746,9 +764,10 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
                 if((value&0x0fff)!==i||(value&0x8000)!==0)atlasOrdinals=false;
             }
             const fromFar=q<originalFloor;
-            const smallLinked=selector&&indexCount===4&&indexes+ROM===selector.indexes&&
+            const smallLinked=selector&&!selector.linear&&indexCount===4&&indexes+ROM===selector.indexes&&
                 (tag===5||tag===6)&&length===4*(1<<tag);
-            if(fromFar&&(!smallLinked||rangesOverlap(payload,length,frame.start,call+4-frame.start)||
+            const linearLinked=selector?.linear&&atlasOrdinals&&indexes+ROM===selector.indexes&&indexes+2*indexCount===payload;
+            if(fromFar&&(!(smallLinked||linearLinked)||rangesOverlap(payload,length,frame.start,call+4-frame.start)||
                 rangesOverlap(record-8,20,frame.start,call+4-frame.start)||
                 rangesOverlap(payload,length,frame.ref,4)||rangesOverlap(record-8,20,frame.ref,4)||
                 rangesOverlap(payload,length,selector.pool,4)||rangesOverlap(record-8,20,selector.pool,4)))break;

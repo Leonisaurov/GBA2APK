@@ -49,19 +49,24 @@ public final class PackedSliceTilesProbe {
             }
         }
         if(args.length>=11){
-            int reader=Integer.parseInt(args[8]),record=Integer.parseInt(args[9]),raw=Integer.parseInt(args[10]),done=0x08000200;
-            Game g=new Game(new byte[0]);g.CPSR|=Game.CPSR_T;g.R[15]=reader&~1;g.R[14]=done|1;
-            g.R[1]=tag;g.R[11]=2;
-            g.ww(g.R[13],record);g.ww(g.R[13]+4,2|(fixture==0?0x7000:0x9800));
-            g.wh(vram-2,0x3142);g.wh(vram+stride,0x7190);
-            for(int i=0;i<40&&g.pc()!=done;i++)
-                if(Program.run(g,g.pc()|1)==0)throw new AssertionError("missing far renderer block");
-            if(g.pc()!=done||g.R[0]!=tag||g.R[1]!=raw||g.R[2]!=4*stride||
-                g.rh(vram-2)!=0x3142||g.rh(vram+stride)!=0x7190)
-                throw new AssertionError("far descriptor ABI or bounds");
-            for(int i=0;i<stride;i++)
-                if(g.rb(vram+i)!=((19+17*(2*stride+i)+fixture)&255))
-                    throw new AssertionError("far descriptor tile byte "+i);
+            int reader=Integer.parseInt(args[8]),done=0x08000200;
+            for(int layout=0;layout<(args.length>=14?2:1);layout++){
+                int record=Integer.parseInt(args[9+2*layout]),raw=Integer.parseInt(args[10+2*layout]),
+                    count=layout==0?4:Integer.parseInt(args[13]),index=layout==0?2:count-1;
+                Game g=new Game(new byte[0]);g.CPSR|=Game.CPSR_T;g.R[15]=reader&~1;g.R[14]=done|1;
+                g.R[1]=tag;g.R[11]=index;
+                g.ww(g.R[13],record);g.ww(g.R[13]+4,index|(fixture==0?0x7000:0x9800));
+                g.wh(vram-2,0x3142);g.wh(vram+stride,0x7190);
+                for(int i=0;i<40&&g.pc()!=done;i++)
+                    if(Program.run(g,g.pc()|1)==0)throw new AssertionError("missing far renderer block");
+                if(g.pc()!=done||g.R[0]!=tag||g.R[1]!=raw||g.R[2]!=count*stride||
+                    g.rh(vram-2)!=0x3142||g.rh(vram+stride)!=0x7190)
+                    throw new AssertionError("far descriptor ABI or bounds");
+                for(int i=0;i<stride;i++){
+                    int expected=((layout==0?19+17*(index*stride+i):137+23*(index*stride+i))+fixture)&255;
+                    if(g.rb(vram+i)!=expected)throw new AssertionError("far descriptor tile byte "+i);
+                }
+            }
         }
         System.out.println("PASS ROM detached: "+sample.length+" selected tiles of "+n+" at "+stride+" bytes each; neighbors intact, indices on both sides rejected");
     }
