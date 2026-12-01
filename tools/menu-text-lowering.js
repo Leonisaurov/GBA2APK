@@ -77,6 +77,19 @@ function prepare(rom,fontPlans=[]){
         widths.add(p);
     }
     if(!widths.size)return {sites,exports,icons,glyphWidths:new Map(),attributes:new Map()};
+    // Measuring a static string is another independently proved text
+    // consumer. Include both direct and high-register-forwarded literals.
+    for(const p of find(rom,0xf800,0xf000,HEADER+10,rom.length-3)){
+        if(!widths.has(bl(p))||(h(p-2)&0xff00)!==0x2200)continue;
+        let address=null;
+        for(const [r0,r1] of [[p-6,p-4],[p-4,p-6]])
+            if((h(r0)&0xff00)===0x2000&&(h(r1)&0xff00)===0x4900)address=lit(r1);
+        const store=h(p-8),load=h(p-4),low=store>>>3&15,hi=(store&7)|(store>>>4&8);
+        if(address===null&&(store&0xff00)===0x4600&&(load&0xff00)===0x4600&&
+            low<8&&hi>=8&&hi<=12&&((load&7)|(load>>>4&8))===1&&(load>>>3&15)===hi&&
+            (h(p-10)&0xff00)===(0x4800|(low<<8))&&(h(p-6)&0xff00)===0x2000)address=lit(p-10);
+        if(address!==null&&decode(rom,address))roots.add(address);
+    }
     const helpLabels=new Set();
     for(const p of find(rom,0xf800,0xf000,HEADER+36,rom.length-60)){
         const f=p-36;

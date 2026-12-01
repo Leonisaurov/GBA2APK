@@ -424,6 +424,18 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt16LE(0x4441,many+62)]){
         const bad=Buffer.from(b);change(bad);assert.equal(gridSet(bad),undefined);
     }
+    const measure=0xce00+id*0x18,measurePool=(measure+24)&~3,labelBytes=0xeba0+id*8,
+        fromReg=id?3:0,kept=8+id;
+    lit(measure,fromReg,measurePool);w(measurePool,ROM+labelBytes);
+    seq(measure+2,[0x4600|((kept&8)<<4)|(kept&7)|(fromReg<<3),0x2000|id,
+        0x4601|(kept<<3),0x2200]);bl(measure+10,fn);
+    b.set([0xc1+id,0xbf,0xff],labelBytes);
+    const measured=rom=>api.prepare(rom).exports.get(ROM+labelBytes);
+    assert.equal(measured(b)?.expr,0xc1+id);
+    for(const m of [x=>x.writeUInt16LE(0x4601|((kept+1)<<3),measure+6),
+        x=>x.writeUInt16LE(0x2300,measure+8),x=>x.writeUInt32LE(0x02004000,measurePool)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(measured(bad),undefined);
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
 }
