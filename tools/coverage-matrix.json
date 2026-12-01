@@ -26,6 +26,7 @@
         "thumb-relift-link-boundary",
         "conditional-link",
         "arm-pc-immediate",
+        "arm-rotated-literals",
         "pc-local-slots",
         "pc-multi-slots",
         "interworking"
@@ -313,6 +314,10 @@
     },
     "pc-local-slots": {
       "bash": "java/check-pc-local-slots.sh"
+    },
+    "arm-rotated-literals": {
+      "bash": "java/check-arm-rotated-literals.sh",
+      "quick": true
     },
     "arm-pc-immediate": {
       "bash": "java/check-arm-pc-immediate.sh",

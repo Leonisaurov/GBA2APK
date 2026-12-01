@@ -413,13 +413,16 @@ function lowerPaletteTransfer(off, thumb, n) {
   return `g.installRgbPalette(0x${(dest-0x05000000).toString(16)},new int[]{${colors.join(",")}});`;
 }
 function lowerWordLiteral(addr, rd, cond) {
-  const off = addr - 0x08000000;
-  if (off < 0 || off+4 > rom.length || (addr & 3)) return null;
+  const aligned=(addr&~3)>>>0,off=aligned-ROM_BASE;
+  if(off<0||off+4>rom.length)return null;
+  // ARM7TDMI reads the aligned bus word and rotates it by the byte lane;
+  // reading from the unaligned file offset would pull in neighboring data.
+  const word=rom.readUInt32LE(off),shift=(addr&3)*8;
+  const value=((word>>>shift)|(word<<((32-shift)&31)))>>>0;
+  const body=rd===15?`R[15] = 0x${((value&~3)>>>0).toString(16)}u; goto gba_dispatch;`
+    :`R[${rd}] = 0x${value.toString(16)}u;`;
   translatedLiterals++;
-  const value=rom.readUInt32LE(off)>>>0;
-  const code = rd===15 ? `R[15] = 0x${((value&~3)>>>0).toString(16)}u; goto gba_dispatch;`
-    : `R[${rd}] = 0x${value.toString(16)}u;`;
-  return cond===14 ? code : `if (gba_cond(0x${cond.toString(16)}, CPSR)) { ${code} }`;
+  return {aligned,value,code:cond===14?body:`if (gba_cond(0x${cond.toString(16)}, CPSR)) { ${body} }`};
 }
 function smallArmScalar(value){
   return value<=0xffff||value>=0x04000000&&value<0x04000400||value>=0x0e000000&&value<0x10000000;
@@ -822,7 +825,7 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(noCartridge && (half&0xf800)===0x4800){
         const address=((a+4)&~3)+((half&255)*4),lowered=lowerWordLiteral(address,(half>>>8)&7,14);
-        if(lowered){c=lowered;if(auditPath)auditLiteralReads.push(address);}
+        if(lowered){c=lowered.code;if(auditPath)auditLiteralReads.push(lowered.aligned);}
       }
       if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
       if(noCartridge&&half===0xdf0b)c=lowerPaletteTransfer(off,true,n)||c;
@@ -1277,10 +1280,10 @@ function buildBlockTop(addr, thumb, queue) {
         const address=a+8+((instr&0x800000)?1:-1)*(instr&4095),rd=(instr>>>12)&15;
         const lowered=lowerWordLiteral(address,rd,instr>>>28);
         if(lowered){
-          c=lowered;
-          if(auditPath)auditLiteralReads.push(address);
+          c=lowered.code;
+          if(auditPath)auditLiteralReads.push(lowered.aligned);
           if(rd===15){
-            const target=(romU32(address-ROM_BASE)&~3)>>>0;
+            const target=(lowered.value&~3)>>>0;
             if(target>=ROM_BASE&&inRom(target-ROM_BASE))succs.push({addr:target,thumb:false});
           }
         }
