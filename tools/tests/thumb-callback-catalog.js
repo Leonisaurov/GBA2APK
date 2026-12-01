@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x2a00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x2c00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -366,6 +366,22 @@ for(const [id,loader,validator,table,count,dest] of [
         x=>x.writeUInt16LE(0x210f,threaded+6),x=>x.writeUInt32LE(BASE+queue+1,queue),
         x=>x.writeUInt16LE(0x2001,doneStep)]){
         const bad=Buffer.from(b);change(bad);assert.equal(proveChain(bad),null);
+    }
+    const relay=0x2a10+id*0x62,relayPool=(relay+52)&~3,stackSlot=id+1,
+        client=0x2b00+id*0x32,clientPool=(client+32)&~3,lastFn=0x2bc0+id*0x14,cbReg=id*3;
+    seq(relay,[0xb5f0,0x4647,0xb480,0x4688,0x0600,0x0e07,0x0412,0x0c15,0x041b,0x0c1e]);
+    ldr(relay+20,4,relayPool);w(relayPool,dest);
+    seq(relay+22,[0x20e8+id,0x0140]);bl(relay+26,first);
+    seq(relay+30,[0x6020,0x2800,0xd105,0x9806+stackSlot]);bl(relay+38,swap);h(relay+42,0xe010);
+    ldr(client,cbReg,clientPool);w(clientPool,BASE+lastFn+1);
+    seq(client+2,[0x9000|cbReg<<8|stackSlot,0x9500,0x2003,0x2300]);bl(client+10,relay);
+    seq(lastFn,[0xb530,0x2014,0xbd30]);
+    const proveRelay=rom=>api.discoverSetterTargets(rom).has(BASE+lastFn+1);
+    assert.equal(proveRelay(b),true);
+    for(const m of [x=>x.writeUInt16LE(0x9806,relay+36),x=>x.writeUInt16LE(0xb4c0,relay+4),
+        x=>x.writeUInt16LE(0xb081,client+6),x=>x.writeUInt16LE(0x9500|stackSlot,client+4),
+        x=>x.writeUInt16LE(0x6061,swap+2)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(proveRelay(bad),false);
     }
     if(dir){
         fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);

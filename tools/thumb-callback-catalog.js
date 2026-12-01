@@ -399,10 +399,39 @@ function discoverSetterTargets(rom){
         if(byte>=base&&isRam(byte&~3)&&!(byte>=slot&&byte<slot+4)&&(byte-base)<=4096)setters.add(p);
     }
     if(!setters.size)return targets;
-    for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
-        if(!setters.has(bl(p)))continue;
-        const target=lit(p-2,0),t=target-BASE-1;
-        if(!(target&1)||!fits(t,4)||t>=p-2&&t<=p+4)continue;
+    // A stack-passed return callback is another producer of a verified
+    // scheduler slot. Prove the callee's incoming stack displacement
+    // against its actual pushes before admitting the caller's literal.
+    const stackRelays=new Map();
+    for(const p of find(rom,0xff00,0x9800,HEADER+36,rom.length-8)){
+        const f=p-36,push=h(f),take=h(f+4);
+        if((push&0xff0f)!==0xb500||(take&0xff0f)!==0xb400||
+            !eq(f+2,[0x4647])||!eq(f+6,[0x4688,0x0600,0x0e07,0x0412,0x0c15,0x041b,0x0c1e])||
+            !isRam(lit(f+20,4))||(h(f+22)&0xff00)!==0x2000||!eq(f+24,[0x0140])||
+            !fits(bl(f+26),2)||!eq(f+30,[0x6020,0x2800,0xd105])||!setters.has(bl(p+2))||
+            (h(p+6)&0xf800)!==0xe000)continue;
+        if((push&0xf0)!==0xf0||(take&0xf0)!==0x80)continue;
+        const count=1+[push&255,take&255].map(n=>n.toString(2).replace(/0/g,"").length).reduce((a,b)=>a+b,0);
+        const slot=(h(p)&255)-count;
+        if(slot>=0&&slot<=4)stackRelays.set(f,slot);
+    }
+    for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+        const call=bl(p);
+        let target=null;
+        if(setters.has(call))target=lit(p-2,0);
+        else if(stackRelays.has(call)){
+            const slot=stackRelays.get(call);
+            for(let q=p-2;q>=Math.max(HEADER+2,p-12);q-=2){
+                const ins=h(q);
+                if((ins&0xf800)===0x9000&&(ins&255)===slot){
+                    target=lit(q-2,(ins>>>8)&7);break;
+                }
+                if((ins&0xf800)===0x9000)continue; // proven disjoint stack word
+                if((ins&0xf800)!==0x2000&&!eq(q,[0x46c0])&&(ins&0xffc0)!==0x1c00)break;
+            }
+        }
+        const t=target-BASE-1;
+        if(!(target&1)||!fits(t,4)||t>=p-12&&t<=p+4)continue;
         if((h(t)&0xff00)===0xb500||h(t)===0x4770)targets.add(target);
         if(targets.size>256)return new Set();
     }
