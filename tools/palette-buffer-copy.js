@@ -224,7 +224,7 @@ function prepare(rom,provedSpritePalettes=[]){
     for(const [a,body] of tagPatches)peekSites.set(a,body);
     for(const row of [...provedSpritePalettes,...selected]){
         const contract=origins.get(row.helper-ROM),from=row.source-ROM,bytes=row.bytes;
-        if(!contract||bytes<2||bytes>32||(bytes&1)||(from&1)||!bounds(from,bytes))continue;
+        if(!contract||bytes<2||bytes>1024||(bytes&1)||(from&1)||!bounds(from,bytes))continue;
         const key=row.source+":"+bytes;
         if(contract.rows.has(key))continue;
         const rgb=k=>((k&31)<<3)|((k&31)>>>2),colors=[];

@@ -165,6 +165,18 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     }
     seq(cheap,[0xb530,0x1c05,0x7868,0x7008,0x78a8,0x7048,0x78e8,0x7088,0x2000,0x70c8,0x6808]);
     call(cheap+36,cswi);seq(cswi,[0xdf11,0x4770]);
+    const pw=0x3300+(arity.length-2)*0x22,pcaller=0x3360,plink=0x33a0,pload=0x3400,pupload=0x3520;
+    seq(pw,[0xb500,secondary?0x6940:0x6900]);
+    seq(pw+4,secondary?[0x2170,0x22c0]:[0x2100,0x22e0]);
+    call(pw+8,pload);seq(pw+12,[0xbc01,0x4700]);
+    lit(pcaller,0,pcaller+16,0x02002300);h(pcaller+2,0x6800);call(pcaller+4,pw);
+    seq(pload,[0xb5f0,0x4647,0xb480,0xb081,0x1c04,0x0409,0x0c0d,0x46a8,0x0416,0x0c37,0x1c3a,0x2100,
+        0x4668,0x8001,0x2c00,0xd02e,0x7860,0x2800,0xd116,0x4668,0x1c29,0x2202]);
+    call(pload+44,pupload);
+    seq(pload+48,[0x68a0,0x3002,0x3501,0x042d,0x0c2d,0x1ebc,0x0422,0x0c12,0x1c29]);
+    call(pload+66,pupload);seq(pload+84,[0x2801,0xd10a,0x68a0,0x30e0,0x1c29,0x1c3a]);call(pload+96,pupload);
+    seq(pload+110,[0x68a0,0x4641]);seq(pload+126,[0xb001,0xbc08,0x4698,0xbcf0,0xbc01,0x4700]);
+    seq(pupload,[0xb570,0x1c06,0x1c0c,0x1c15,0x0424,0x042d,0x0be4]);h(plink,0x4770);
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -242,6 +254,12 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     assert.equal(a.plans[0].sets.size,2);
     assert.deepEqual(a.plans[0].sets.get(R+second),{attr:R+secondaryAttr,graphics:R+0x1f00,colors:R+0x1f20,compressed:1,kind:1,values:[0x21e040,0x21e041]});
     assert.deepEqual(a.tileSources,[{heap:cheap,source:R+0x1f00}]);
+    assert.deepEqual(a.paletteSources,[{helper:R+pupload,source:R+0x1f20+(secondary?224:2),bytes:secondary?192:222}]);
+    assert.match(a.sites.get(R+pload+88),/tilesetPalette.*true/);
+    for(const edit of [x=>x.writeUInt16LE(0x30df,pload+90),x=>x.writeUInt32LE(0x02002304,pcaller+16),
+        x=>x.writeUInt16LE(0x0422,pupload+12)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).paletteSources.length,0);
+    }
     assert.match(a.sites.get(R+tw+2),new RegExp("tileset.*"+secondary));
     assert.match(a.sites.get(R+cload+44),/tilesetGraphics.*true/);
     for(const edit of [x=>x.writeUInt16LE(0xdf12,cswi),x=>x.writeUInt16LE(0x68d9,cload+44),

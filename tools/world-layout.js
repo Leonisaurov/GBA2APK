@@ -3,7 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-c
 const ROM=0x08000000,HEADER=0xc0,hexLiteral=n=>"0x"+(n>>>0).toString(16);
 
 function prepare(rom){
-    const plans=[],sites=new Map(),copies=new Map(),tileSources=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const plans=[],sites=new Map(),copies=new Map(),tileSources=[],paletteSources=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((op,i)=>h(p+2*i)===op);
     const lit=p=>{const a=((p+4)&~3)+4*(h(p)&255);return ok(a,4)?w(a):null;};
     const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
@@ -490,6 +490,43 @@ function prepare(rom){
                 !tileSources.some(x=>x.heap===t.heap&&x.source===v.graphics))
                 tileSources.push({heap:t.heap,source:v.graphics});
         }
+        // The companion palette loader binds the correct half-bank
+        // lengths and link to the shared mirrored GPU color upload.
+        const paletteWrappers=new Map(),paletteConsumers=new Map();
+        if(sets.size)for(const q of find(rom,0xffbf,0x6900,HEADER+2,rom.length-16)){
+            const a=q-2,secondary=h(q)===0x6940;
+            if(!eq(a,[0xb500])||![0x6900,0x6940].includes(h(q))||
+                !eq(a+4,secondary?[0x2170,0x22c0]:[0x2100,0x22e0])||!eq(a+12,[0xbc01,0x4700]))continue;
+            const f=jump(a+8),helper=jump(f+44);
+            if(!eq(f,[0xb5f0,0x4647,0xb480,0xb081,0x1c04,0x0409,0x0c0d,0x46a8,0x0416,0x0c37,0x1c3a,0x2100,
+                    0x4668,0x8001,0x2c00,0xd02e,0x7860,0x2800,0xd116,0x4668,0x1c29,0x2202])||
+                !eq(f+48,[0x68a0,0x3002,0x3501,0x042d,0x0c2d,0x1ebc,0x0422,0x0c12,0x1c29])||
+                !eq(f+84,[0x2801,0xd10a,0x68a0,0x30e0,0x1c29,0x1c3a])||
+                !eq(f+110,[0x68a0,0x4641])||!eq(f+126,[0xb001,0xbc08,0x4698,0xbcf0,0xbc01,0x4700])||
+                helper!==jump(f+66)||helper!==jump(f+96)||
+                !eq(helper,[0xb570,0x1c06,0x1c0c,0x1c15,0x0424,0x042d,0x0be4]))continue;
+            paletteWrappers.set(a,{f,helper,secondary});
+        }
+        const paletteLinked=new Set();
+        if(paletteWrappers.size)for(const p of find(rom,0xf800,0xf000,HEADER+4,rom.length-3)){
+            if((h(p-4)&0xff00)!==0x4800||!headers.has(lit(p-4))||!eq(p-2,[0x6800]))continue;
+            const a=jump(p);
+            if(paletteWrappers.has(a)){paletteLinked.add(a);continue;}
+            if(!eq(a,[0xb510,0x1c04,0x2c00,0xd004])||!eq(a+12,[0x1c20])||
+                !eq(a+18,[0xbc10,0xbc01,0x4700]))continue;
+            const primary=jump(a+8),secondary=jump(a+14),l=paletteWrappers.get(primary),r=paletteWrappers.get(secondary);
+            if(!l||!r||l.secondary||!r.secondary||l.f!==r.f)continue;
+            paletteLinked.add(primary);paletteLinked.add(secondary);
+        }
+        for(const a of paletteLinked){
+            const t=paletteWrappers.get(a);paletteConsumers.set(a,t);
+            for(const v of sets.values())if(v.kind===Number(t.secondary)){
+                const source=v.colors+(t.secondary?224:2),bytes=t.secondary?192:222,at=source-ROM,helper=ROM+t.helper;
+                if(ptr(source,bytes,1)&&!Array.from({length:bytes/2},(_,j)=>h(at+2*j)).some(v=>v>=0x8000)&&
+                    paletteSources.length<128&&!paletteSources.some(x=>x.helper===helper&&x.source===source&&x.bytes===bytes))
+                    paletteSources.push({helper,source,bytes});
+            }
+        }
         const ranges=[...grids.values()].sort((a,b)=>a.start-b.start);
         if(ranges.some((r,i)=>i&&r.start<ranges[i-1].start+2*ranges[i-1].w*ranges[i-1].h))
             grids.clear();
@@ -534,6 +571,11 @@ function prepare(rom){
             sites.set(ROM+f+22,`R[0]=NativeWorldLayout.tilesetGraphics${n}(g,R[3],false);`);
             for(const off of [28,44])sites.set(ROM+f+off,`R[1]=NativeWorldLayout.tilesetGraphics${n}(g,R[3],true);`);
         }
+        for(const [a,{f,secondary}] of paletteConsumers){
+            sites.set(ROM+a+2,`R[0]=NativeWorldLayout.tileset${n}(g,R[0],${secondary});`);
+            sites.set(ROM+f+32,`R[0]=NativeWorldLayout.tilesetPalette${n}(g,R[4],false);`);
+            for(const off of [48,88,110])sites.set(ROM+f+off,`R[0]=NativeWorldLayout.tilesetPalette${n}(g,R[4],true);`);
+        }
         for(const a of attributeReaders){
             for(const [off,field,second] of [[22,16,false],[56,20,true]]){
                 sites.set(ROM+a+off,`R[0]=NativeWorldLayout.tileset${n}(g,R[4],${second});`);
@@ -552,7 +594,7 @@ function prepare(rom){
             sites.set(ROM+a+40,`R[0]=NativeWorldLayout.field${n}(g,R[0]);`);
         }
     }
-    return {plans,sites,copies,tileSources};
+    return {plans,sites,copies,tileSources,paletteSources};
 }
 
 function emit(dir,plans){
@@ -676,6 +718,9 @@ function emit(dir,plans){
                 `private static final int[] STN${i}={${sets.map(([,s])=>s.values.length).join(",")}};`,
                 `private static final int[] STG${i}={${sets.map(([,s])=>hex(s.graphics)).join(",")}};`,
                 `private static final int[] STC${i}={${sets.map(([,s])=>s.compressed).join(",")}};`,
+                `private static final int[] STP${i}={${sets.map(([,s])=>hex(s.colors)).join(",")}};`,
+                `private static final int[] STK${i}={${sets.map(([,s])=>s.kind).join(",")}};`,
+                `static int tilesetPalette${i}(Game g,int p,boolean ptr){int i=java.util.Arrays.binarySearch(STA${i},p);return i>=0?(ptr?STP${i}[i]:STK${i}[i]):ptr?g.rw(p+8):g.rb(p+1);}`,
                 `static int tilesetGraphics${i}(Game g,int p,boolean ptr){int i=java.util.Arrays.binarySearch(STA${i},p);return i>=0?(ptr?STG${i}[i]:STC${i}[i]):ptr?g.rw(p+4):g.rb(p);}`);
             const families=[];
             for(const [j,[,s]] of sets.entries()){

@@ -247,6 +247,13 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
     ]){
         const bad=Buffer.from(b);edit(bad);assert.equal(variantSites(bad).has(ROM+variantRead[0]),false);
     }
+    const worldSource=0x2df0,worldBytes=id?192:222;
+    for(let i=0;i<worldBytes/2;i++)h(worldSource+2*i,(i*23+19)&0x7fff);
+    const world=[{helper:ROM+helper,source:ROM+worldSource,bytes:worldBytes}];
+    assert.equal(api.prepare(b,world).plans.flatMap(x=>x).flatMap(x=>[...x.rows.values()])
+        .find(r=>r.source===ROM+worldSource)?.colors.length,worldBytes/2);
+    const invalidColors=Buffer.from(b);invalidColors.writeUInt16LE(0x8000,worldSource+worldBytes-2);
+    assert.equal(api.prepare(invalidColors,world).plans.flatMap(x=>x).some(x=>x.rows.has((ROM+worldSource)+":"+worldBytes)),false);
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
     fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...exact,ROM+allocColors,ROM+allocCopy+29].join(" ")+"\n");
 }
