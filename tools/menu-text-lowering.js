@@ -546,6 +546,29 @@ function prepare(rom,fontPlans=[]){
             if(label!==null&&decode(rom,label,label+64))roots.add(label);
         }
     }
+    // A byte-string copy into a typed RAM record consumes an immutable
+    // terminated stream. Preserve its original stores and terminator.
+    for(const p of find(rom,0xf800,0xf000,HEADER+10,rom.length-3)){
+        const copier=bl(p);
+        if((h(p-2)&0xff00)!==0x4900||!shape(copier,[0xb500,0x1c03,0xe002,
+            0x701a,0x3301,0x3101,0x780a,0x1c10,0x28ff,0xd1f8,0x20ff,0x7018,
+            0x1c18,0xbc02,0x4708]))continue;
+        const literalDest=(h(p-4)&0xff00)===0x4800?lit(p-4):null,helper=bl(p-6);
+        const ram=addr=>addr>=0x02000000&&addr<0x02040000||addr>=0x03000000&&addr<0x03008000;
+        let typed=ram(literalDest);
+        if(!typed&&shape(helper,[0xb500,0x0600,0x0e02])&&(h(helper+6)&0xff00)===0x2a00&&
+            (h(helper+6)&255)>=2&&(h(helper+6)&255)<=63&&
+            shape(helper+8,[0xd901,0x2000,0xe006])&&(h(helper+14)&0xff00)===0x4800&&
+            shape(helper+16,[0x00d1,0x1889])&&(h(helper+20)&0xff00)===0x4a00&&
+            shape(helper+22,[0x1889,0x6800,0x1840,0xbc02,0x4708])){
+            const arena=lit(helper+14),offset=lit(helper+20);
+            typed=ram(arena)&&!(arena&3)&&offset!==null&&offset<=0x10000&&!(offset&3);
+        }
+        const label=lit(p-2),tokens=typed&&label!==null?decode(rom,label,label+128):null;
+        if(!tokens||tokens.length<2||!tokens.some(t=>t.kind==="glyph"&&t.code!==0)||roots.size>=256)continue;
+        roots.add(label);
+        sites.set(ROM+copier+12,"R[2]=NativeMenuText.read(g,R[1]);");
+    }
     const begins=[...roots].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){
         const t=decode(rom,source,begins[i+1]??ROM+rom.length);if(!t)continue;

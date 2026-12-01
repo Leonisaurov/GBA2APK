@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0x10200),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0x10500),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -480,6 +480,23 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     for(const change of [x=>x.writeUInt16LE(0xd9ec,choiceRead+32),x=>x.writeUInt16LE(0x7100,choicePrinter+36),
         x=>x.writeUInt32LE(0x02000000,choicesAt),x=>x.writeUInt32LE(ROM+choicesAt+4,choicePool+8)]){
         const bad=Buffer.from(b);change(bad);assert.equal(choiceList(bad).sites.has(ROM+choiceRead),false);
+    }
+    const copier=0x10200+id*0x40,copyCaller=copier+40,recordProvider=0x10300+id*0x40,
+        mallocSlot=(recordProvider+32)&~3,copyLabel=0x10400+id*0x18,copyLit=(copyCaller+20)&~3;
+    seq(copier,[0xb500,0x1c03,0xe002,0x701a,0x3301,0x3101,0x780a,0x1c10,0x28ff,0xd1f8,
+        0x20ff,0x7018,0x1c18,0xbc02,0x4708]);
+    seq(recordProvider,[0xb500,0x0600,0x0e02,0x2a0b+id,0xd901,0x2000,0xe006,0,
+        0x00d1,0x1889,0,0x1889,0x6800,0x1840,0xbc02,0x4708]);
+    lit(recordProvider+14,0,mallocSlot);w(mallocSlot,live);lit(recordProvider+20,2,mallocSlot+4);w(mallocSlot+4,rel*4);
+    bl(copyCaller,recordProvider);lit(copyCaller+4,1,copyLit);w(copyLit,ROM+copyLabel);bl(copyCaller+6,copier);
+    b.set([0xbb+id,0xc8,0xff],copyLabel);
+    const copyStream=rom=>api.prepare(rom).exports.get(ROM+copyLabel)?.expr;
+    assert.equal(copyStream(b),0xbb+id);
+    assert.match(api.prepare(b).sites.get(ROM+copier+12),/NativeMenuText.read/);
+    for(const edit of [x=>x.writeUInt16LE(0x7808,copier+12),
+        x=>x.writeUInt32LE(0x04000000,mallocSlot),x=>x.writeUInt16LE(0x2a00,recordProvider+6),
+        x=>x.writeUInt16LE(0x4901,copyCaller+2)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(copyStream(bad),undefined);
     }
     const dispatch=0xe120+id*0x30,dPool=(dispatch+36)&~3,funcs=0xe240+id*0x20,bridge=0xe200,
         out=0xe280+id*0x30,callRoots=[ROM+out+1,ROM+out+9,ROM+out+17];
