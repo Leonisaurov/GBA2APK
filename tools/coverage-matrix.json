@@ -75,6 +75,7 @@
         "normal-gamepak-probe",
         "classic-erased-slot",
         "gbfs-archive-lookup",
+        "gbfs-member-lookup",
         "word-loop-executable-ram",
         "ram-mixer-tables",
         "ram-mixer-pcm",
@@ -418,6 +419,9 @@
     "thumb-enum-tables": {
       "node": "tools/tests/thumb-enum-tables.js",
       "quick": true
+    },
+    "gbfs-member-lookup": {
+      "bash": "java/check-gbfs-member-lookup.sh"
     },
     "gbfs-archive-lookup": {
       "bash": "java/check-gbfs-archive-lookup.sh"

@@ -120,9 +120,13 @@ ROM. No concede lecturas generales ni sustituye un guardado activo.
 La búsqueda inicial de un archivo GBFS reconoce su bucle Thumb de
 paso fijo, conserva el primer resultado válido y el estado de salida,
 y rechaza el primer encabezado si es inválido. Se prueban coincidencia,
-ausencia y encabezado malformado. Solo se traducen las lecturas de esa
-búsqueda: falta traducir la selección de miembros y su contenido, y el
-avance estático de la búsqueda no conserva su tiempo por ciclo.
+ausencia y encabezado malformado. El avance estático de la búsqueda
+no conserva su tiempo por ciclo. En directorios pequeños y ordenados,
+una consulta Thumb comprobada por nombre conserva la copia de la
+clave y la búsqueda binaria. Se prueban dos ubicaciones y coincidencias
+exactas, ausentes y por prefijo (estas últimas no son coincidencias).
+El puntero del miembro puede devolverse sin exponer sus datos al bus;
+el uso de esos datos todavía requiere contratos de recurso separados.
 
 Las lecturas de escalares ARM también conservan una dirección probada
 cuando se guarda y recupera de la pila. Se prueban desplazamientos
