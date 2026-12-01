@@ -169,6 +169,45 @@ function inspectStateDispatch(rom,load){
     return null;
 }
 
+// A task callback dispatches a signed state field from its own arena.
+// The catalog is terminated, and the independent scheduler still owns
+// the task ID, slot, and indirect veneer; do not guess through RAM.
+function inspectTaskStateDispatch(rom,load,writers){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const f=load-28;
+    if((load&1)||!ok(f,38)||!eq(f,[0xb500,0x1c01,0x0609,0x0e09])||
+        (h(f+8)&0xff00)!==0x4b00||(h(f+10)&0xff00)!==0x4a00||
+        !eq(f+12,[0x0088,0x1840,0x00c0,0x1880])||(h(f+20)&0xff00)!==0x2200||
+        (h(f+20)&255)<8||(h(f+20)&255)>38||(h(f+20)&1)||
+        !eq(f+22,[0x5e81,0x0089,0x18c9,0x6809])||
+        (h(f+30)&0xf800)!==0xf000||(h(f+32)&0xf800)!==0xf800||!eq(f+34,[0xbc01,0x4700]))return null;
+    const thunk=f+34+((h(f+30)<<21)>>9)+2*(h(f+32)&2047);
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    const source=pool(f+8),slot=pool(f+10);
+    if(!eq(thunk,[0x4708])||!ok(source,4)||!ok(slot,4)||slot===source||overlaps(source,4,f,38)||
+        overlaps(slot,4,f,38)||![...writers.values()].includes(w(slot)))return null;
+    const base=w(source)-BASE,targets=[];
+    if((base&3)||!ok(base,12))return null;
+    for(let i=0;i<=16;i++){
+        const pos=base+4*i;
+        if(!ok(pos,4))return null;
+        const v=w(pos),a=(v&~1)-BASE;
+        if(!v){
+            if(i<2||overlaps(base,4*(i+1),f,38)||overlaps(base,4*(i+1),source,4)||
+                overlaps(base,4*(i+1),slot,4)||overlaps(base,4*(i+1),thunk,2)||
+                targets.some(t=>overlaps(base,4*(i+1),(t&~1)-BASE,6)))return null;
+            return {load:BASE+load,base:BASE+base,targets,address:1};
+        }
+        if(i===16||!(v&1)||!ok(a,6)||Math.abs(a-f)>0x10000||overlaps(a,6,f,38)||
+            overlaps(a,6,source,4)||overlaps(a,6,slot,4))return null;
+        if((h(a)&0xff00)!==0xb500&&h(a)!==0x4770&&
+            ((h(a)&0xff00)!==0x2100||(h(a+2)&0xf83f)!==0x8001||h(a+4)!==0x4770))return null;
+        targets.push(v);
+    }
+    return null;
+}
+
 // A single selector reaches both the typed asset loader and a task
 // table. Bound the table by the paired assets and by the first non-entry.
 function inspectIndexedTask(rom,load,pairs,writers){
@@ -588,4 +627,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectTaskStateDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,objectMethods,emit,MAX_PLANS};

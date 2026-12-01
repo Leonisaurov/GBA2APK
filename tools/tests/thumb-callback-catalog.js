@@ -4,7 +4,7 @@ const [dir]=process.argv.slice(2),BASE=0x08000000;
 for(const [id,loader,validator,table,count,dest] of [
     [0,0x280,0x310,0x500,4,0x02000400],[1,0x2c2,0x240,0x508,7,0x03000428]
 ]){
-    const b=Buffer.alloc(0x2100),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x2400),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     function bl(p,to){
         const rel=to-p-4;
         h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
@@ -303,6 +303,24 @@ for(const [id,loader,validator,table,count,dest] of [
         x=>x.writeUInt16LE(0x68c1|((owner+1)<<3),rx+2)]){
         const bad=Buffer.from(b);change(bad);
         assert.equal(api.objectMethods(bad).sites.has(BASE+rx+4),false);
+    }
+    const stateSelect=0x2120+id*0x36,statePool=(stateSelect+48)&~3,
+        stateList=0x2240+id*0x24,stateSet=0x22a0+id*0x10,stateWork=0x22e0+id*0x14;
+    seq(stateSelect,[0xb500,0x1c01,0x0609,0x0e09,0,0,0x0088,0x1840,0x00c0,0x1880,
+        0x2208+id*6,0x5e81,0x0089,0x18c9,0x6809]);
+    ldr(stateSelect+8,3,statePool);w(statePool,BASE+stateList);
+    ldr(stateSelect+10,2,statePool+4);w(statePool+4,dest);
+    bl(stateSelect+30,dispatch);seq(stateSelect+34,[0xbc01,0x4700]);
+    w(stateList,BASE+stateSet+1);w(stateList+4,BASE+stateWork+1);
+    seq(stateSet,[0x2100,0x8141,0x4770]);seq(stateWork,[0xb500,0x2700,0xbd00]);
+    const proveState=rom=>{const writers=new Map();api.discoverTaskTargets(rom,null,writers);
+        return api.inspectTaskStateDispatch(rom,stateSelect+28,writers);};
+    assert.deepEqual(proveState(b),{load:BASE+stateSelect+28,base:BASE+stateList,
+        targets:[BASE+stateSet+1,BASE+stateWork+1],address:1});
+    for(const change of [x=>x.writeUInt32LE(dest+4,statePool+4),x=>x.writeUInt16LE(0x5a81,stateSelect+22),
+        x=>x.writeUInt32LE(BASE+stateSelect+1,stateList),x=>x.writeUInt16LE(0xdf05,stateSet+4),
+        x=>x.writeUInt32LE(0x1204,stateList+8)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(proveState(bad),null);
     }
     if(dir){
         fs.writeFileSync(`${dir}/callbacks-${id}.gba`,b);
