@@ -55,3 +55,29 @@ for(const [f,list,slot,values] of [
     }
 }
 console.log("PASS sentinel-terminated composite IDs with bounded halfword reads");
+for(const [f,list,test,n] of [[0x1c0,0x582,0x310,1],[0x244,0x668,0x3da,3]]){
+    const rom=Buffer.alloc(0x900),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v,p),
+        seq=(p,v)=>v.forEach((o,i)=>h(p+2*i,o)),pool=(f+80)&~3,testPool=(test+64)&~3,
+        ref=(p,r,pool,v)=>{h(p,0x4800|r<<8|(pool-((p+4)&~3))/4);w(pool,v);},
+        call=(p,q)=>{const d=q-p-4;seq(p,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);};
+    seq(f,[0xb570,0x2400]);call(f+4,test+72);h(test+72,0x4770);
+    ref(f+8,1,pool,ROM+list);
+    seq(f+10,[0x8808,0x2800,0xd01b,0x8848,0x2800,0xd018,0x1c0d,0x1cae,0x00a1,
+        0x1948,0x8800,0x1989,0x8809]);call(f+36,test);
+    seq(f+40,[0x0600,0x0e00,0x2801,0xd10b,0x1c60,0x0600,0x0e04,0x00a1,0x1948,0x8800,
+        0x2800,0xd003,0x1988,0x8800,0x2800,0xd1e8,0xbc70,0xbc01,0x4700]);
+    seq(test,[0xb5f0,0x0400,0x0c04,0x0409,0x0c0d,0x2300]);
+    ref(test+12,6,testPool,0x03005000);seq(test+14,[0x6832,0x0099,0x1850,0x27a6,0x00bf,0x19c0,0x8800,0x42a0,0xd111]);
+    seq(test+44,[0x0400,0x0c00,0x1941]);ref(test+50,0,testPool+4,512+4*n);
+    seq(test+52,[0x4281,0xdd21]);
+    const records=Array.from({length:n},(_,i)=>[4+i*3,1+i]).flat().concat([0,0]);seq(list,records);
+    const proof=prepare(rom);
+    assert.deepEqual(proof.memberships.get(ROM+list),records);
+    assert.deepEqual([...proof.sites.keys()],[10,16,30,34,58,66].map(d=>ROM+f+d));
+    for(const m of [x=>x.writeUInt16LE(0, list+2),x=>x.writeUInt16LE(1000,list),
+        x=>x.writeUInt16LE(0x8808,f+16),x=>x.writeUInt16LE(0x2800,test+52),
+        x=>x.writeUInt16LE(1,list+4*n)]){
+        const bad=Buffer.from(rom);m(bad);assert.equal(prepare(bad).memberships.size,0);
+    }
+}
+console.log("PASS independently typed halfword-pair catalogs with zero-pair termination");

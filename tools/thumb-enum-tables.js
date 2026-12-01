@@ -71,6 +71,37 @@ function prepare(rom){
         for(const [off,reg] of [[24,2],[36,2],[64,1]])
             sites.set(ROM+f+off,`R[0]=NativeThumbEnumTables.member(g,R[${reg}],0x${base.toString(16)});`);
     }
+    // A fixed-width pair list is type-checked by an independent record
+    // comparator. Follow the limit from that comparator, use the pair
+    // sentinel, and scope the halfword reads to this original caller.
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    for(const p of find(rom,0xffff,0x8848,HEADER+16,rom.length-62)){
+        const f=p-16,test=bl(f+36);
+        if(!eq(f,[0xb570,0x2400])||!ok(bl(f+4),2)||(h(f+8)&0xff00)!==0x4900||
+            !eq(f+10,[0x8808,0x2800,0xd01b,0x8848,0x2800,0xd018,0x1c0d,0x1cae,0x00a1,
+                0x1948,0x8800,0x1989,0x8809])||
+            !eq(f+40,[0x0600,0x0e00,0x2801,0xd10b,0x1c60,0x0600,0x0e04,0x00a1,0x1948,0x8800,
+                0x2800,0xd003,0x1988,0x8800,0x2800,0xd1e8,0xbc70,0xbc01,0x4700])||
+            !ok(test,56)||!eq(test,[0xb5f0,0x0400,0x0c04,0x0409,0x0c0d,0x2300])||
+            (h(test+12)&0xff00)!==0x4e00||!eq(test+14,[0x6832,0x0099,0x1850,0x27a6,0x00bf,0x19c0,0x8800,0x42a0,0xd111])||
+            !eq(test+44,[0x0400,0x0c00,0x1941])||(h(test+50)&0xff00)!==0x4800||
+            !eq(test+52,[0x4281,0xdd21]))continue;
+        const max=source(test+50),base=source(f+8),at=base-ROM,values=[];
+        if(max===null||max<16||max>9999||(at&1)||!ok(at,8)||memberships.has(base)||memberships.size>=32)continue;
+        let ended=false;
+        for(let j=0;j<=32&&ok(at+4*j,4);j++){
+            const k=h(at+4*j),v=h(at+4*j+2);
+            if(k===0&&v===0){values.push(k,v);ended=j>=1;break;}
+            if(j===32||k===0||k>max||v===0||v>max)break;
+            values.push(k,v);
+        }
+        if(!ended||at<f+80&&at+2*values.length>f||at<test+56&&at+2*values.length>test)continue;
+        memberships.set(base,values);
+        for(const [off,dst,src] of [[10,0,"R[1]"],[16,0,"R[1]+2"],[30,0,"R[0]"],[34,1,"R[1]"],
+            [58,0,"R[0]"],[66,0,"R[0]"]])
+            sites.set(ROM+f+off,`R[${dst}]=NativeThumbEnumTables.member(g,${src},0x${base.toString(16)});`);
+    }
     return {sites,tables,memberships};
 }
 
