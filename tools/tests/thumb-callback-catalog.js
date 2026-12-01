@@ -719,3 +719,32 @@ for(const [f,consumer,h1,h2,veneer,record,table,count,shift,slot] of [
     }
 }
 console.log("PASS joined RAM record callbacks with independent call sinks, reader widths, and matching relocated receivers");
+for(const [f,bank,handlers,thunk,n] of [[0x1a4,0x690,0x4a0,0x580,3],[0x2a0,0x7d4,0x530,0x5ec,6]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const call=(p,q)=>{const d=q-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    const p=f+42,inc=p+62,pool=p+58;
+    seq(f,[0xb5f0,0x464f,0x4646,0xb4c0,0xb081,0x1c05,0x7fa8,0x4680,0x2100,0x4668,0x8001,0x2601,
+        0x4900|((pool-((f+28)&~3))/4),0x4689,0x466c,0x466f,0x3702,0x2100,0x5e60,0x0080,0x4448,0x6801,0x4640]);
+    call(p+4,thunk);h(thunk,0x4708);
+    seq(p+8,[0x0600,0x2800,0xd017,0x7e28,0x0900,0x4286,0xd113,0x8a28,0x8020,0x8a68,0x8038,0x1c30,0x4669,0x1c3a]);
+    call(p+36,thunk+4);seq(p+40,[0x7ee8,0x2100,0x5e62,0x2100,0x5e7b,0x1c31]);
+    call(p+52,thunk+4);h(p+56,0xe00e);w(pool,BASE+bank);
+    seq(inc,[0x8821,0x3101,0x8021,0x1c70,0x0600,0x0e06,0x0409,0x1409,0x2900|n-1,0xddd2,0x7ee8]);
+    call(inc+22,thunk+4);h(thunk+4,0x4770);
+    seq(inc+26,[0xb001,0xbc18,0x4698,0x46a1,0xbcf0,0xbc01,0x4700]);
+    const targets=[];
+    for(let i=0;i<=n;i++){
+        const t=handlers+22*i;w(bank+4*i,BASE+t+1);
+        seq(t,[0xb500,0x0600,0x0e00,0x2800|(25+i*2),0xd001,0x2000,0xe000,0x2001,0xbc02,0x4708]);
+        if(i<n)targets.push(BASE+t+1);
+    }
+    const inspect=x=>api.inspectStackPredicateLoop(x,p);
+    assert.deepEqual(inspect(b),{load:BASE+p,base:BASE+bank,address:0,targets});
+    for(const m of [x=>x.writeUInt16LE(0x3102,inc+2),x=>x.writeUInt16LE(0xdcd2,inc+18),
+        x=>x.writeUInt16LE(0x4700,thunk),x=>x.writeUInt16LE(0x2819,handlers+28),
+        x=>x.writeUInt32LE(BASE+bank+1,bank),x=>x.writeUInt16LE(0x46c0,p+56)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(inspect(bad),null);
+    }
+}
+console.log("PASS stack-counter predicate banks across lengths; adjacent live pointers are not included");

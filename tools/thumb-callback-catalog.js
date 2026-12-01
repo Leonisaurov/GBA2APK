@@ -354,6 +354,40 @@ function inspectBoundedValueDispatch(rom,load){
     return {load:BASE+load,base:BASE+base,targets,address:0,result:0};
 }
 
+// A zero-initialized stack counter dispatches predicate functions until
+// one accepts the input or the original signed loop limit is reached.
+// Bound the bank from the induction variable, not the next ROM word:
+// another unrelated callback bank can immediately follow this one.
+function inspectStackPredicateLoop(rom,load){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const f=load-42,inc=load+62,tail=inc+20,pool=load+58;
+    if((load&1)||!ok(f,144)||!eq(f,[0xb5f0,0x464f,0x4646,0xb4c0,0xb081,0x1c05,0x7fa8,
+        0x4680,0x2100,0x4668,0x8001,0x2601])||(h(f+24)&0xff00)!==0x4900||
+        ((f+28)&~3)+4*(h(f+24)&255)!==pool||
+        !eq(f+26,[0x4689,0x466c,0x466f,0x3702,0x2100,0x5e60,0x0080,0x4448,0x6801,0x4640])||
+        !eq(bl(load+4),[0x4708])||
+        !eq(load+8,[0x0600,0x2800,0xd017,0x7e28,0x0900,0x4286,0xd113,0x8a28,0x8020,0x8a68,0x8038,
+            0x1c30,0x4669,0x1c3a])||!ok(bl(load+36),2)||
+        !eq(load+40,[0x7ee8,0x2100,0x5e62,0x2100,0x5e7b,0x1c31])||
+        !ok(bl(load+52),2)||!eq(load+56,[0xe00e])||
+        !eq(inc,[0x8821,0x3101,0x8021,0x1c70,0x0600,0x0e06,0x0409,0x1409])||
+        (h(inc+16)&0xff00)!==0x2900||!eq(inc+18,[0xddd2])||!eq(tail,[0x7ee8])||
+        !ok(bl(tail+2),2)||!eq(tail+6,[0xb001,0xbc18,0x4698,0x46a1,0xbcf0,0xbc01,0x4700]))return null;
+    const n=(h(inc+16)&255)+1,base=w(pool)-BASE,targets=[],cases=new Set();
+    if(n<2||n>16||(base&3)||!ok(base,n*4)||overlaps(base,n*4,f,144))return null;
+    for(let i=0;i<n;i++){
+        const v=w(base+4*i),q=v-BASE-1;
+        if(!(v&1)||!ok(q,20)||overlaps(q,20,base,4*n)||overlaps(q,20,f,144)||
+            !eq(q,[0xb500,0x0600,0x0e00])||(h(q+6)&0xff00)!==0x2800||
+            !eq(q+8,[0xd001,0x2000,0xe000,0x2001,0xbc02,0x4708])||cases.has(h(q+6)))return null;
+        cases.add(h(q+6));targets.push(v);
+    }
+    return {load:BASE+load,base:BASE+base,targets,address:0};
+}
+
 function indexedTaskCatalog(rom,pairs,writers){
     const out=new Map();
     if(!pairs?.size||!writers?.size)return out;
@@ -1266,4 +1300,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
