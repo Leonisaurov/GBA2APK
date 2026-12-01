@@ -402,20 +402,27 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
             const r=(h(q)>>>8)&7,v=loadThumb(q,r);
             if(v!==null)args.set(r,v);
         }
-        const regs=[base,srcReg,dstReg,value],direct=regs.every(r=>args.has(r)),
-            proof=direct?null:thumbCopyConstants(rom,p-4,regs);
-        if(!direct&&!proof)continue;
-        const [port,source,dest,control]=direct?regs.map(r=>args.get(r)):proof.args,mode=control>>>16;
-        if(port!==0x040000d4)continue;
-        if(mode!==0x8000&&mode!==0x8400||(source|dest)&3)continue;
-        const bytes=(control&65535)*(mode===0x8400?4:2),limit=dest>=0x02000000&&dest<0x02040000?
-            0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
-        if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
-            overlaps(source-ROM,bytes,proof?.start??p-12,p+2-(proof?.start??p-12))||
-            proof?.pools.some(at=>overlaps(source-ROM,bytes,at,4)))continue;
-        const roots=exportedRamEntries(rom,source,dest,bytes);
-        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,dma:{base,value},
-            mechanism:"DMA3",argumentsFrom:direct?"literal":"constant-slice"});
+        const regs=[base,srcReg,dstReg,value],diamond=thumbCopyDiamond(rom,p-4,regs);
+        const direct=diamond===null&&regs.every(r=>args.has(r));
+        const local=diamond===null&&!direct?thumbCopyConstants(rom,p-4,regs):null;
+        const choices=diamond??(direct?[{args:regs.map(r=>args.get(r)),start:p-12,pools:[]}]:local?[local]:[]);
+        const atSite=[];
+        for(const proof of choices){
+            const [port,source,dest,control]=proof.args,mode=control>>>16;
+            if(port!==0x040000d4||mode!==0x8000&&mode!==0x8400||(source|dest)&3)break;
+            const bytes=(control&65535)*(mode===0x8400?4:2),limit=dest>=0x02000000&&dest<0x02040000?
+                0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
+            if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
+                overlaps(source-ROM,bytes,proof.start,p+2-proof.start)||
+                proof.pools.some(at=>overlaps(source-ROM,bytes,at,4)||overlaps(at,4,p-4,6)))break;
+            const roots=exportedRamEntries(rom,source,dest,bytes);
+            if(!roots.length)break;
+            atSite.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,dma:{base,value},
+                mechanism:"DMA3",argumentsFrom:diamond?"branch-alternatives":direct?"literal":"constant-slice"});
+        }
+        if(atSite.length===choices.length)
+            for(const p of atSite)if(!result.some(q=>q.site===p.site&&q.source===p.source&&q.dest===p.dest&&q.control===p.control))
+                result.push(p);
         if(result.length>64)return [];
     }
     // Word-copy CRT helpers used by toolchains that do not invoke BIOS.

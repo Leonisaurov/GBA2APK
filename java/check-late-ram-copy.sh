@@ -18,7 +18,7 @@ JS
     "${j}java" -cp "$d/c$n" com.gba2apk.game.LateRamCopyProbe "${x[0]}" "${x[1]}"
 done
 node "$root/tools/tests/ram-copy-diamond.js" "$d"
-for n in 0 1;do
+for n in 0 1 2 3;do
     node "$root/tools/recompiler.js" "$d/ram-diamond-$n.gba" 180 --java-dir "$d/diamond-g$n" \
         --profile "$root/tools/profile-empty.json" --no-cartridge --typed-crt --audit "$d/diamond-a$n.json"
     node - "$d/diamond-a$n.json" <<'JS'
