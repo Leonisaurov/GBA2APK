@@ -242,6 +242,7 @@ const frameSkin=frameSkinModule?frameSkinModule.prepare(rom):null;
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
 const lumaSites=paletteBufferModule?paletteBufferModule.prepareGray(rom):null;
 const fadeColors=paletteBufferModule?paletteBufferModule.prepareFadeColors(rom):null;
+const indexedFade=paletteBufferModule?paletteBufferModule.prepareIndexedFadeColors(rom):null;
 const paletteRows=paletteBufferModule?paletteBufferModule.prepareUnrolledRows(rom):null;
 const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom,[...(spritePalette?spritePalette.sources:[]),...(frameSkin?frameSkin.sources:[])]):null;
 const stackFlashLoopsModule=noCartridge?require("./stack-flash-loops"):null;
@@ -781,6 +782,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(paletteBuffer&&paletteBuffer.peekSites.has(a))c=paletteBuffer.peekSites.get(a);
       if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);
       if(fadeColors?.sites.has(a))c=fadeColors.sites.get(a);
+      if(indexedFade?.sites.has(a))c=indexedFade.sites.get(a);
       if(paletteRows?.sites.has(a))c=paletteRows.sites.get(a);
       if(frameSkin&&frameSkin.sites.has(a))c=frameSkin.sites.get(a);
       if(frameSkin&&frameSkin.dma.has(a))c=`if(!${frameSkin.dma.get(a)}){ ${c} }`;
@@ -1592,8 +1594,8 @@ if (javaDir) {
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(spritePalette&&spritePalette.plans.length)spritePaletteModule.emit(javaDir,spritePalette.plans);
-  if(paletteBuffer&&(paletteBuffer.plans.length||fadeColors.colors.size||paletteRows.rows.size))
-    paletteBufferModule.emit(javaDir,paletteBuffer.plans,fadeColors.colors,paletteRows.rows);
+  if(paletteBuffer&&(paletteBuffer.plans.length||fadeColors.colors.size||paletteRows.rows.size||indexedFade.plans.length))
+    paletteBufferModule.emit(javaDir,paletteBuffer.plans,fadeColors.colors,paletteRows.rows,indexedFade.plans);
   if(frameSkin&&frameSkin.plans.length)frameSkinModule.emit(javaDir,frameSkin.plans);
   if(flashCatalog&&flashCatalog.plans.length)flashCatalogModule.emit(javaDir,flashCatalog.plans);
   if(thumbLoopBank&&thumbLoopBank.plans.length)thumbLoopBankModule.emit(javaDir,thumbLoopBank.plans);

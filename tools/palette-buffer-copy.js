@@ -210,6 +210,68 @@ function prepareFadeColors(rom){
     return {sites,colors};
 }
 
+// Direct color selectors differ from whole-palette fade selectors: they
+// read one halfword and pass it to a verified RGB15 channel blend. Only
+// lower the productive prefix of a corroborated color table; the black or
+// non-RGB15 boundary and every unrecognized address retain the normal read.
+function prepareIndexedFadeColors(rom){
+    const sites=new Map(),plans=[],groups=new Map(),cores=new Map(),
+        h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,a.length*2)&&a.every((x,i)=>h(p+2*i)===x);
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const ram=p=>p>=EWRAM&&p+1024<=END&&(p&1)===0;
+    const lit=(p,r)=>ok(p,2)&&(h(p)&0xff00)===(0x4800|(r<<8))?((p+4)&~3)+4*(h(p)&255):-1;
+    function verified(p){
+        if(cores.has(p))return cores.get(p);
+        const a=lit(p+38,0),b=lit(p+42,1);
+        const valid=eq(p,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb081,0x0400,0x0c00,0x4680,
+            0x0409,0x0c09,0x468c,0x0612,0x0e17,0x4668,0x8003,0x2600,0x4566])&&
+            eq(p+46,[0x4640,0x1835,0x042d,0x0bed,0x4651,0x1868,0x6803,0x06dc,0x059a,0x045b,
+            0x444d,0x0ee4,0x9900,0x06c8,0x0ec0,0x1b00,0x4378,0x1100,0x1824,0x0ed2,0x0588,0x0ec0,
+            0x1a80,0x4378,0x1100,0x1812,0x0152,0x4314,0x0edb,0x0449,0x0ec9,0x1ac9,0x1c08,
+            0x4378,0x1100,0x181b,0x029b,0x431c,0x802c,0x1c70,0x0400,0x0c06,0x4566,0xd3d3,
+            0xb001,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc01,0x4700])&&
+            eq(p+36,[0xd22f])&&eq(p+40,[0x4682])&&eq(p+44,[0x4689])&&ok(a,4)&&ok(b,4)&&
+            !overlaps(a,4,p,150)&&!overlaps(b,4,p,150)&&ram(w(a))&&ram(w(b))&&w(b)===w(a)+1024;
+        cores.set(p,valid);
+        return valid;
+    }
+    for(const p of find(rom,0xffff,0x880b,HEADER+8,rom.length-11)){
+        if(!eq(p+2,[0x2110]))continue;
+        let style=-1,reg,at;
+        if(eq(p-2,[0x1889])&&(h(p-4)&0xffc7)===0x0041&&
+            (eq(p+4,[0x2200])||eq(p+4,[0x2210]))){
+            at=lit(p-6,2);style=h(p+4)&255;reg=2;
+        }else if(eq(p-2,[0x18c9])&&(h(p-4)&0xffc7)===0x0041&&(h(p-8)&0xffc7)===0x7a02){
+            at=lit(p-6,3);style=32;reg=3;
+        }else continue;
+        const dest=bl(p+(reg===2?6:4));
+        if(!ok(at,4)||overlaps(at,4,p-8,18)||!verified(dest))continue;
+        const base=w(at)-ROM;
+        if((base&1)||!ok(base,8)||overlaps(base,8,at,4)||overlaps(base,8,p-8,18)||overlaps(base,8,dest,150))continue;
+        if(!groups.has(base))groups.set(base,[]);
+        groups.get(base).push({p,at,style,dest});
+    }
+    for(const [base,readers] of groups){
+        if(plans.length>=16||![0,16,32].every(style=>readers.some(x=>x.style===style)))continue;
+        const data=[];
+        for(let i=0;i<=32&&ok(base+2*i,2);i++){
+            const value=h(base+2*i);
+            if(!value||value>=0x8000){
+                if(i<3||readers.some(r=>overlaps(base,2*i,r.at,4)||overlaps(base,2*i,r.p-8,18)||
+                    overlaps(base,2*i,r.dest,150)))break;
+                const j=plans.push({base:ROM+base,data})-1;
+                for(const r of readers)sites.set(ROM+r.p,`R[3]=NativePaletteBufferCopy.indexedFade${j}(g,R[1]);`);
+                break;
+            }
+            if(i===32)break;
+            data.push(value);
+        }
+    }
+    return {sites,plans};
+}
+
 // An unrolled loop alone does not prove the extent of its palette. Follow
 // its spilled destination and limit back to their constant producers.
 function prepareUnrolledRows(rom){
@@ -278,7 +340,7 @@ function prepareUnrolledRows(rom){
     return {sites,rows};
 }
 
-function emit(dir,plans,fadeColors=new Map(),unrolled=new Map()){
+function emit(dir,plans,fadeColors=new Map(),unrolled=new Map(),indexedFade=[]){
     const lines=["package com.gba2apk.game;","final class NativePaletteBufferCopy {"];
     for(const [i,p] of plans.entries()){
         const rows=new Map();
@@ -325,6 +387,12 @@ function emit(dir,plans,fadeColors=new Map(),unrolled=new Map()){
         for(const [address,color] of fadeColors)lines.push(`        case ${hex(address-30)}:return ${hex(color)};`);
         lines.push("        }return g.ldrh(p+30);","    }");
     }
+    for(const [i,t] of indexedFade.entries()){
+        lines.push(`    private static final int[] INDEXED_FADE${i}={${t.data.map(hex).join(",")}};`,
+            `    static int indexedFade${i}(Game g,int p){int offset=p-${hex(t.base)};`,
+            `        if(offset>=0&&(offset&1)==0&&offset<${2*t.data.length})return INDEXED_FADE${i}[offset/2];`,
+            "        return g.ldrh(p);","    }");
+    }
     if(unrolled.size){
         lines.push("    static int unrolledColor(Game g,int p,int d,int base,int row,int bytes){if(d==0x05000000&&(p&1)==0&&(row&31)==0&&row>=0&&row<bytes){");
         for(const [a,r] of unrolled)
@@ -335,4 +403,4 @@ function emit(dir,plans,fadeColors=new Map(),unrolled=new Map()){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativePaletteBufferCopy.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,prepareGray,prepareFadeColors,prepareUnrolledRows,emit};
+module.exports={prepare,prepareGray,prepareFadeColors,prepareIndexedFadeColors,prepareUnrolledRows,emit};
