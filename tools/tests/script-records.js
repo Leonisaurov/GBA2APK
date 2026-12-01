@@ -31,6 +31,40 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
     assert.equal(v.plans[0].streams.get(ROM+stream).length,3);
     assert.deepEqual([...v.targets],[ROM+handler+1,ROM+end+1]);
     assert.equal(v.plans[0].bytes.has(ROM+stream+7),false);
+    const word=0x800+id*0x50,compare=word+0x48,relational=compare+0x38,then=relational+0x40,
+        predicates=then+0x40,push=then+0x64,ret=push+0x28,pop=ret+0x18,popField=pop+0x18,
+        cmpOp=10+id,callOp=14+id,retOp=20+id,narrowOp=25+id,narrow=popField+0x22,
+        graph=stream+0x20,child=graph+16;
+    seq(word,[0xb570,0x1c03,0x6898,0x7806,0x3001,0x6098,0x7805,0x1c42,0x609a,0x7844,0x1c51,
+        0x6099,0x7850,0x3101,0x6099,0x0200,0x1900,0x0200,0x1940,0x0200,0x1980,0xbc70,0xbc02,0x4708]);
+    seq(compare,[0xb530,0x1c04]);bl(compare+4,read);seq(compare+8,[0x0400,0x0c00]);bl(compare+12,bit);
+    seq(compare+16,[0x8805,0x1c20]);bl(compare+20,read);seq(compare+24,[0x1c01,0x0409,0x0c09,0x1c28]);
+    bl(compare+32,relational);seq(compare+36,[0x70a0,0x2000,0xbc30,0xbc02,0x4708]);
+    seq(relational,[0xb500,0x0400,0x0c00,0x0409,0x0c09,0x4288,0xd201,0x2000,0xe004,
+        0x4288,0xd001,0x2002,0xe000,0x2001,0xbc02,0x4708]);
+    seq(then,[0xb530,0x1c05,0x68a8,0x7804,0x3001,0x60a8,0x1c28]);bl(then+14,word);
+    h(then+18,0x1c02);lit(then+20,1,(then+56)&~3,ROM+predicates);
+    seq(then+22,[0x0060,0x1900,0x78ab,0x18c0,0x1840,0x7800,0x2801,0xd103,0x1c28,0x1c11]);bl(then+42,push);
+    seq(then+46,[0x2000,0xbc30,0xbc02,0x4708]);
+    rom.set([1,0,0,0,1,0,0,0,1,1,1,0,0,1,1,1,0,1],predicates);
+    seq(push,[0xb530,0x1c04,0x1c0d,0x68a1]);bl(push+8,stop);seq(push+12,[0x60a5,0xbc30,0xbc01,0x4700]);
+    h(ret,0xb500);bl(ret+2,pop);seq(ret+6,[0x2000,0xbc02,0x4708]);seq(pop,[0xb510,0x1c04]);
+    bl(pop+4,popField);seq(pop+8,[0x60a0,0xbc10,0xbc01,0x4700]);
+    seq(popField,[0xb500,0x1c02,0x7810,0x2800,0xd008,0x3801,0x7010]);
+    h(narrow,0xb500);bl(narrow+2,read);seq(narrow+6,[0x0400,0x0c00]);bl(narrow+10,bit);
+    seq(narrow+14,[0x0600,0x0e00]);bl(narrow+18,stop);seq(narrow+22,[0x2000,0xbc02,0x4708]);
+    for(const [i,a] of [[cmpOp,compare],[callOp,then],[retOp,ret],[narrowOp,narrow]])w(table+4*i,ROM+a+1);
+    rom.set([cmpOp,3,64,18,0,callOp,1,0,0,0,0,close],graph);w(graph+7,ROM+child);
+    rom.set([narrowOp,id+1,0,retOp],child);
+    const world=[{triggers:new Map([[ROM+graph,{tag:3,target:ROM+graph}]])}];
+    const admitted=prepare(rom,world);
+    assert.deepEqual(admitted.plans[0].streams.get(ROM+graph).map(x=>x.kind),["compare","call-if","end","narrow","return"]);
+    assert.equal(admitted.sites.has(ROM+word+12),true);
+    assert.equal(admitted.plans[0].bytes.has(ROM+graph+12),false);
+    for(const alter of [x=>x.writeUInt32LE(ROM+graph+9,graph+7),x=>x.writeUInt8(6,graph+6),
+        x=>x.writeUInt8(0,predicates+9),x=>x.writeUInt16LE(0x6030,pop+8)]){
+        const bad=Buffer.from(rom);alter(bad);assert.equal(prepare(bad,world).plans[0].streams.has(ROM+graph),false);
+    }
     for(const mutate of [x=>x.writeUInt16LE(0x4770,veneer),
         x=>x.writeUInt16LE(0x7800,read+10),x=>x.writeUInt8(255,stream+6),
         x=>x.writeUInt32LE(ROM+end,table+4*close),x=>x.writeUInt32LE(ROM+stream+1,cPool)]){

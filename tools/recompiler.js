@@ -78,9 +78,9 @@ if(localArmDispatchArg&&!noCartridge)throw new Error("--local-arm-dispatch requi
 const localArmModule=localArmDispatchArg?require("./local-arm-dispatch"):null;
 const localArmPlans=localArmModule?localArmModule.find(rom):[],localArmLoads=new Map();
 const scriptRecordsModule=noCartridge&&javaDir?require("./script-records"):null;
-const scriptRecords=scriptRecordsModule?.prepare(rom);
 const worldLayoutModule=noCartridge&&javaDir?require("./world-layout"):null;
 const worldLayout=worldLayoutModule?.prepare(rom);
+const scriptRecords=scriptRecordsModule?.prepare(rom,worldLayout?.plans);
 const thumbEnumModule=noCartridge&&javaDir?require("./thumb-enum-tables"):null;
 const thumbEnums=thumbEnumModule?.prepare(rom);
 const localThumbModule=noCartridge&&javaDir?require("./local-thumb-dispatch"):null;
