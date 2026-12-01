@@ -447,19 +447,27 @@ exports.smallCopies=function(rom){
             eq(p,[0x7818,0x7020,0x3301,0x3401,0x3a01,0x428a,0xd1f8,0x1c28,0xbd30]))loops.add(f);
     }
     if(!loops.size)return {sites,plans};
-    const banks=new Map();
+    const banks=new Map(),{preservesArgument}=require("./sprite-layout");
     for(const p of candidates(rom,true,0xf800,0xf000,0xc0+6,rom.length-3)){
         const low=h(p+2),target=p+4+((h(p)<<21)>>9)+2*(low&2047);
         if((low&0xf800)!==0xf800||!loops.has(target))continue;
-        const size=h(p-2)&255;
-        if((h(p-2)&0xff00)!==0x2200||(h(p-4)&0xff00)!==0xa800||size<1||size>15)continue;
-        const ref=literal(rom,p-6,true);
-        if(!ref||ref.rd!==1)continue;
+        let size=null,ref=null,dest=false,begin=p;
+        for(let q=p-2;q>=Math.max(0xc0,p-16);q-=2){
+            const op=h(q);
+            if((op&0xe000)===0xe000||(op&0xf000)===0xd000||
+                (op&0xfc00)===0x4400&&((op>>>8&3)===3||((op&7)|(op>>>4&8))===15))break;
+            if((op&0xff00)===0x2200){if(size===null)size=op&255;}
+            else if((op&0xff00)===0x4900){if(!ref)ref=literal(rom,q,true);}
+            else if((op&0xff00)===0xa800||op===0x4668)dest=true;
+            else if(!ref&&!preservesArgument(op,1)||size===null&&!preservesArgument(op,2)||!dest&&!preservesArgument(op,0))break;
+            if(size!==null&&ref&&dest){begin=q;break;}
+        }
+        if(begin===p||size<1||size>15)continue;
         const src=ref.value-ROM,overlap=(a,n)=>src<a+n&&a<src+size;
-        if(!fits(src,size)||overlap(target,94)||overlap(p-6,10)||overlap(ref.literal,4))continue;
+        if(!fits(src,size)||overlap(target,94)||overlap(begin,p+4-begin)||overlap(ref.literal,4))continue;
         if(!banks.has(target))banks.set(target,[]);
         const rows=banks.get(target);
-        if(rows.length<64)rows.push({source:ref.value,link:ROM+p+5,values:Array.from({length:size},(_,i)=>rom.readUInt8(src+i))});
+        if(rows.length<256)rows.push({source:ref.value,link:ROM+p+5,values:Array.from({length:size},(_,i)=>rom.readUInt8(src+i))});
     }
     for(const [f,rows] of banks)if(rows.length&&plans.length<8){
         const i=plans.push(rows)-1;
@@ -516,14 +524,22 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
             `g.swi(${v.thumb?v.service:v.service<<16},${hex(ROM+v.p)});}`);
     });
     for(const [i,rows] of smallCopies.entries()){
-        out.push(`static int smallCopy${i}(Game g){int[] r=g.R;switch(r[14]){`);
-        for(const [j,t] of rows.entries()){
-            const n=t.values.length;
-            out.push(`case ${hex(t.link)}:{int d=r[3]-${hex(t.source)};`,
-                `if(d>=0&&d<${n}&&r[4]==r[5]+d&&r[2]==${n-1}-d&&(r[5]>=0x02000000&&r[5]<=0x02040000-${n}||r[5]>=0x03000000&&r[5]<=0x03008000-${n}))return S${i}_${j}[d];break;}`);
+        const ordered=rows.slice().sort((a,b)=>a.link-b.link),slices=[];
+        for(let j=0;j<ordered.length;j+=32)slices.push(ordered.slice(j,j+32));
+        out.push(`static int smallCopy${i}(Game g){int link=g.R[14];`);
+        for(const [k,part] of slices.entries())out.push(
+            `if(link>=${hex(part[0].link)}&&link<=${hex(part.at(-1).link)})return smallCopy${i}_${k}(g);`);
+        out.push("return g.rb(g.R[3]);}");
+        for(const [k,part] of slices.entries()){
+            out.push(`private static int smallCopy${i}_${k}(Game g){int[] r=g.R;switch(r[14]){`);
+            for(const [j,t] of part.entries()){
+                const n=t.values.length;
+                out.push(`case ${hex(t.link)}:{int d=r[3]-${hex(t.source)};`,
+                    `if(d>=0&&d<${n}&&r[4]==r[5]+d&&r[2]==${n-1}-d&&(r[5]>=0x02000000&&r[5]<=0x02040000-${n}||r[5]>=0x03000000&&r[5]<=0x03008000-${n}))return S${i}_${k}_${j}[d];break;}`);
+            }
+            out.push("}return g.rb(r[3]);}");
+            for(const [j,t] of part.entries())out.push(`private static final int[] S${i}_${k}_${j}={${t.values.join(",")}};`);
         }
-        out.push("}return g.rb(r[3]);}");
-        for(const [j,t] of rows.entries())out.push(`private static final int[] S${i}_${j}={${t.values.join(",")}};`);
     }
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeBiosVisual.java"),out.join("\n")+"\n",{flag:"wx"});

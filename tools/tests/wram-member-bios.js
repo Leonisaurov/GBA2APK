@@ -135,9 +135,29 @@ for(const [id,f,call,src] of [[0,0x480,0x260,0x703],[1,0x4a2,0x298,0x765]]){
     const proof=api.smallCopies(b);
     assert.deepEqual(proof.plans[0],[{source:ROM+src,link:ROM+call+5,values}]);
     assert.match(proof.sites.get(ROM+read),/NativeBiosVisual.smallCopy/);
+    const throughSp=Buffer.from(b);
+    throughSp.writeUInt16LE(0x4668,call-2);
+    throughSp.writeUInt16LE(0x2200|size,call-4);
+    assert.deepEqual(api.smallCopies(throughSp).plans,proof.plans);
+    throughSp.writeUInt16LE(0x468f,call-2);
+    assert.equal(api.smallCopies(throughSp).plans.length,0);
     for(const m of [x=>x.writeUInt16LE(0x2210,call-2),x=>x.writeUInt16LE(0xa903,call-4),
         x=>x.writeUInt16LE(0x7018,read+2),x=>x.writeUInt32LE(ROM+read,slot)]){
         const bad=Buffer.from(b);m(bad);assert.equal(api.smallCopies(bad).sites.size,0);
     }
 }
 console.log("PASS guarded small by-value constants through the real byte tail");
+{
+    const b=Buffer.alloc(0x3000),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
+        f=0x480,read=f+76,n=108,seq=(p,a)=>a.forEach((x,i)=>h(p+2*i,x));
+    seq(f,[0xb530,0x1c05,0x1c2c,0x1c0b,0x2a0f,0xd919]);
+    seq(read-14,[0x1c0c,0x3a01,0x2001,0x4240,0x4282,0xd007,0x1c01]);
+    seq(read,[0x7818,0x7020,0x3301,0x3401,0x3a01,0x428a,0xd1f8,0x1c28,0xbd30]);
+    for(let j=0;j<n;j++){
+        const q=0x600+32*j,p=q+6,v=f-p-4;
+        seq(q,[0x4903,0x4668,0x2203,0xf000|((v>>12)&2047),0xf800|((v>>1)&2047)]);
+        w(q+16,ROM+0x2000+4*j);
+    }
+    const restored=api.smallCopies(b).plans[0];
+    assert.equal(restored.length,n);assert.equal(restored.at(-1).source,ROM+0x2000+4*(n-1));
+}
