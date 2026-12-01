@@ -8,7 +8,7 @@ public final class Game {
     public static final int W=240,H=160;
     static final int CPSR_T=32, N=0x80000000,Z=0x40000000,C=0x20000000,V=0x10000000;
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
-    private static final int RASTER_FIELDS=12,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,AFFINE_CURSOR=H*RASTER_FIELDS;
+    private static final int RASTER_FIELDS=14,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private transient int[] activeRaster;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
@@ -1548,6 +1548,8 @@ public final class Game {
                     }
                     raster[line+GREEN_SAMPLE]=io[2]&1;
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
+                    raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
+                    raster[line+BLEND_SAMPLE+1]=io[0x54]&31;
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
                         raster[p]=raster[at];
@@ -1618,14 +1620,15 @@ public final class Game {
         return out;
     }
     private static int layerOf(int p){return p==99?5:(p&15)==0?4:(p&15)-1;}
+    private static boolean usesColorEffects(int blend){return (blend&0x3f80)!=0;}
     void render(){render(null);}
     private void render(int[] raster){
         int ctrl=raw16(io,0),mode=ctrl&7,back=raw16(palette,0);
         if((ctrl&128)!=0){Arrays.fill(rgb,-1);return;}
         windowed=(ctrl&0x6000)!=0;if(windowed)defineWindows(ctrl,raster);
-        int blend=raw16(io,0x50),style=(blend>>>6)&3;
-        int fa=Math.min(16,io[0x52]&31),fb=Math.min(16,io[0x53]&31),fy=Math.min(16,io[0x54]&31);
-        effects=(blend&0x3f00)!=0||style>=2;
+        int fixedBlend=raw16(io,0x50)|(raw16(io,0x52)<<16),fixedY=io[0x54]&31;
+        effects=raster==null&&usesColorEffects(fixedBlend);
+        if(raster!=null)for(int y=0;y<H&&!effects;y++)effects=usesColorEffects(raster[y*RASTER_FIELDS+BLEND_SAMPLE]);
         Arrays.fill(rgb,back);Arrays.fill(priority,99);
         if(effects){Arrays.fill(bottomPri,99);Arrays.fill(bottomColor,back);}
         if(mode>=3 && mode<=5 && (ctrl&0x400)!=0)bitmap(ctrl,mode,raster);
@@ -1636,20 +1639,26 @@ public final class Game {
         }
         boolean sprites=(ctrl&0x1000)!=0;
         if(sprites){Arrays.fill(objPri,99);objects(ctrl,mode);}
-        for(int i=0;i<rgb.length;i++){
-            int top=priority[i],c=rgb[i],other=effects?bottomPri[i]:99,d=effects?bottomColor[i]:back;
-            boolean semi=false;
-            if(sprites&&objPri[i]!=99){
-                int obj=objPri[i];
-                if(obj<top){other=top;d=c;top=obj;c=objColor[i]&32767;semi=(objColor[i]&65536)!=0;}
-                else if(obj<other){other=obj;d=objColor[i]&32767;}
+        for(int y=0;y<H;y++){
+            int sample=y*RASTER_FIELDS+BLEND_SAMPLE,blend=raster==null?fixedBlend:raster[sample];
+            int style=(blend>>>6)&3,fa=Math.min(16,(blend>>>16)&31),fb=Math.min(16,(blend>>>24)&31);
+            int fy=Math.min(16,raster==null?fixedY:raster[sample+1]);
+            boolean colorFx=usesColorEffects(blend);
+            for(int i=y*W;i<(y+1)*W;i++){
+                int top=priority[i],c=rgb[i],other=effects?bottomPri[i]:99,d=effects?bottomColor[i]:back;
+                boolean semi=false;
+                if(sprites&&objPri[i]!=99){
+                    int obj=objPri[i];
+                    if(obj<top){other=top;d=c;top=obj;c=objColor[i]&32767;semi=(objColor[i]&65536)!=0;}
+                    else if(obj<other){other=obj;d=objColor[i]&32767;}
+                }
+                if(colorFx&&(!windowed||(windows[i]&32)!=0)){
+                    boolean first=(blend&(1<<layerOf(top)))!=0,second=(blend&(256<<layerOf(other)))!=0;
+                    if((semi||style==1&&first)&&second)c=effect(c,d,fa,fb);
+                    else if(!semi&&first&&style>=2)c=brightness(c,fy,style==2);
+                }
+                rgb[i]=argb(c);
             }
-            if(effects&&(!windowed||(windows[i]&32)!=0)){
-                boolean first=(blend&(1<<layerOf(top)))!=0,second=(blend&(256<<layerOf(other)))!=0;
-                if((semi||style==1&&first)&&second)c=effect(c,d,fa,fb);
-                else if(!semi&&first&&style>=2)c=brightness(c,fy,style==2);
-            }
-            rgb[i]=argb(c);
         }
         // Post-composition operation. HBlank DMA changes the next line;
         // writes during drawing are still represented by one sample per line.
