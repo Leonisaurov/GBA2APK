@@ -30,16 +30,22 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     lit(getter+2,0,gpool,stageSlot);lit(getter+20,0,gpool+4,R+vector);
     seq(getter+22,[0x3901,0x0089,0x1809,0x6808,0xbc02,0x4708]);
     w(vector,R+layout);w(vector+4,0);w(vector+8,R+layout);
-    const collector=0x780+0x180*(arity.length-2),epool=(collector+76)&~3,events=0x6c0;
+    const collector=0x4ec0+0x52*(arity.length-2),epool=(collector+76)&~3,events=0x6c0;
     seq(collector,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb082,0x2000,0x4681,0x4680]);
     lit(collector+18,1,epool,0x02002300);seq(collector+20,[0x6848,0x7800,0x4581,0xd300,0xe085]);
     lit(collector+30,2,epool+4,stageSlot);h(collector+32,0x4692);lit(collector+34,3,epool,0x02002300);
     seq(collector+36,[0x6858,0x6841,0x464c,0x0060,0x4448,0x00c7,0x187a,0x7890]);
     seq(collector+52,[0x28ff,0xd159,0x7a14,0x7b15,0x9500,0x7b92,0x9201,0x1c10,0x1c29]);
     const objectBase=0x6180+(arity.length-2)*0x60;
-    for(let i=0;i<3;i++)for(const [field,value] of [[2,255-i],[8,0x14+i],[12,0x31+i],[14,0x72+i]])
+    for(let i=0;i<3;i++)for(const [field,value] of [[2,i===1?0:255-i],[8,0x14+i],[12,0x31+i],[14,0x72+i]])
         b[objectBase+24*i+field]=value;
     const invoke=selector-collector-74;seq(collector+70,[0xf000|(invoke>>12&2047),0xf800|(invoke>>1&2047)]);
+    const burst=collector+236,spawn=objectBase+24,destOffset=arity.length===2?0x08e0:0x0600;
+    seq(burst,[0x4650,0x6801,0x4643,0x0058,0x4440,0x00c0,0x1809,0x2400|destOffset/16,0x0124,
+        0x1909,0x1c10,0xc864,0xc164,0xc838,0xc138]);
+    b[spawn]=5;b[spawn+1]=24;h(spawn+4,0xfff5);h(spawn+6,0x21);
+    b[spawn+9]=6;b[spawn+10]=0xc7;
+    w(spawn+16,R+0x733);h(spawn+20,0x291);
     w(events,0x02020103);w(events+4,R+objectBase);w(events+8,R+0x710);
     const displaced=(arity.length-2)*0x40,warpScan=0x4b20+displaced,warpAdapter=0x4c00+displaced,
         warpApply=0x4cf0+displaced,tWarp=0x4e40+displaced,warp=0x710;
@@ -305,6 +311,20 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     assert.deepEqual([...a.plans[0].objectFields.keys()],[R+objectBase,R+objectBase+24,R+objectBase+48]);
     assert.match(a.sites.get(R+collector+50),/objectByte0.*R\[2\],2/);
     assert.match(a.sites.get(R+collector+62),/R\[2\].*objectByte0.*R\[2\],14/);
+    assert.deepEqual([...a.plans[0].objectRows.keys()],[R+spawn]);
+    assert.deepEqual(a.plans[0].objectRows.get(R+spawn),{localId:5,graphicsId:24,x:-11,y:33,
+        elevation:0x15,movement:6,rangeX:7,rangeY:12,trainer:0x32,trainerRange:0x73,script:R+0x733,flag:0x291});
+    assert.ok(a.copies.get(R+burst+22)?.[0].endsWith(`,${destOffset},false)`));
+    assert.ok(a.copies.get(R+burst+26)?.[0].endsWith(`,${destOffset},true)`));
+    assert.equal(a.copies.has(R+collector+108),false);
+    for(const edit of [x=>x.writeUInt16LE(0xc165,burst+24),x=>x.writeUInt16LE(0xc86c,burst+22),
+        x=>x.writeUInt16LE(0x0140,burst+16),x=>x.writeUInt8(1,spawn+11),x=>x.writeUInt8(255,spawn+2),
+        x=>x.writeUInt32LE(0x02000000,spawn+16),x=>x.writeUInt16LE(1,spawn+22)]){
+        const invalid=Buffer.from(b);edit(invalid);
+        const p=prepare(invalid);
+        assert.equal(p.copies.has(R+burst+22),false);
+        assert.equal(p.copies.has(R+burst+26),false);
+    }
     for(const edit of [x=>x.writeUInt32LE(R+bg,events+4),x=>x.writeUInt16LE(0x28fe,collector+52),
         x=>x.writeUInt32LE(R+0x62fc,events+4),x=>x.writeUInt16LE(0x7a54,collector+56)]){
         const invalid=Buffer.from(b);edit(invalid);

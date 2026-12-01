@@ -28,7 +28,7 @@ final class WorldLayoutProbe {
         eq(NativeWorldLayout.eventPointer0(g,events,0),obj);
         for(int i=0;i<3;i++){
             int row=obj+24*i;
-            eq(NativeWorldLayout.objectByte0(g,row,2),255-i);
+            eq(NativeWorldLayout.objectByte0(g,row,2),i==1?0:255-i);
             eq(NativeWorldLayout.objectByte0(g,row,8),0x14+i);
             eq(NativeWorldLayout.objectByte0(g,row,12),0x31+i);
             eq(NativeWorldLayout.objectByte0(g,row,14),0x72+i);
@@ -36,6 +36,28 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.objectByte0(g,obj+72,2));
         rejects(()->NativeWorldLayout.objectByte0(g,obj+1,2));
         rejects(()->NativeWorldLayout.objectByte0(g,obj,3));
+        int save=0x02004000,arenaOffset=x[3]==5?0x8e0:0x0600,addr=obj+24,dst=save+arenaOffset+24;
+        g.R[9]=1;g.R[8]=1;g.R[0]=addr;g.R[1]=dst;
+        if(!NativeWorldLayout.objectBurst0(g,events,save,arenaOffset,false))throw new AssertionError("first burst");
+        eq(g.R[0],addr+12);eq(g.R[1],dst);
+        eq(g.R[2],0x1805);eq(g.R[5],0x0021fff5);eq(g.R[6],0x00c70615);
+        g.R[1]+=12;
+        if(!NativeWorldLayout.objectBurst0(g,events,save,arenaOffset,true))throw new AssertionError("tail burst");
+        eq(g.R[0],addr+24);eq(g.R[1],dst+12);
+        eq(g.R[3],0x00730032);eq(g.R[4],x[10]);eq(g.R[5],0x291);
+        for(int[] bad:new int[][]{
+            {events+4,save,arenaOffset,1,1,addr,dst},{events,save,arenaOffset,1,1,addr+1,dst},
+            {events,save,arenaOffset,1,1,addr,dst+4},{events,save,arenaOffset,3,1,addr,dst},
+            {events,save,arenaOffset,0,0,obj,save+arenaOffset},{events,save,arenaOffset,1,2,addr,dst},
+            {events,0x0203fff0,arenaOffset,1,1,addr,dst},{events,0x06000000,arenaOffset,1,1,addr,dst},
+            {events,save,arenaOffset,Integer.MAX_VALUE,Integer.MAX_VALUE,addr,dst},
+            {events,save,arenaOffset,1,1,addr+12,dst}}){
+            g.R[9]=bad[3];g.R[8]=bad[4];g.R[0]=bad[5];g.R[1]=bad[6];
+            final int[] before=g.R.clone();
+            if(NativeWorldLayout.objectBurst0(g,bad[0],bad[1],bad[2],false)||
+                !java.util.Arrays.equals(before,g.R))throw new AssertionError("unproved burst mutated registers");
+        }
+
         eq(NativeWorldLayout.eventPointer0(g,events,3),bg);
         eq(NativeWorldLayout.eventCount0(g,events,3),2);
         eq((short)NativeWorldLayout.background0(g,bg,2),-8);

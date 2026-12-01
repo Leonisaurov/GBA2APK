@@ -20,6 +20,10 @@ Los eventos de objetos del mapa conservan cuatro campos de un byte
 en registros de 24 bytes, a partir de un descriptor y lector comprobados.
 Las pruebas rechazan una fila vecina, un campo fuera del contrato y
 un catálogo que se solapa con otro tipo de evento.
+La copia de un objeto normal reconstruye sus seis palabras tipadas
+en dos ráfagas y conserva los avances de origen y destino. El índice
+y el rango de destino se vuelven a verificar en las dos lecturas.
+Los clones procedentes de otro mapa no se admiten por este contrato.
 
 Las tablas de punteros a texto copiadas a la pila se siguen por el
 flujo alcanzable cuando su dirección se conserva lejos de la copia.
