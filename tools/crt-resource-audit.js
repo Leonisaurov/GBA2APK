@@ -121,7 +121,45 @@ function audit(rom) {
         }
     }
     return {scope:"structural evidence only; reachability, runtime writers and game completeness not proved",
-        regions,catalogs};
+        regions,catalogs,ramCodeCandidates:inspectCrtRamCode(rom,regions)};
+}
+
+// The release planner has stricter limits than the diagnostic. Report why a
+// large linker section is not ready instead of treating it as either opaque
+// data or an executable image. Never use these findings as dispatch seeds.
+function inspectCrtRamCode(rom,regions){
+    const classify=require("./cpuset-bank-audit").classify;
+    const candidates=[];
+    let diagnosedBytes=0,scans=0;
+    for(const row of regions){
+        const memoryRegion=row.destination>>>24;
+        if(row.role!=="copy"||!row.bytes||(memoryRegion!==2&&memoryRegion!==3))continue;
+        const {source,destination,bytes,control,tableRow}=row;
+        const result={tableRow,source,destination,bytes};
+        candidates.push(result);
+        if(bytes>0x8000||diagnosedBytes+bytes>0x40000){
+            result.status="diagnostic-budget-exceeded";continue;
+        }
+        diagnosedBytes+=bytes;
+        let zero=true;
+        for(let p=source-ROM;p<source-ROM+bytes;p+=4)
+            if(rom.readUInt32LE(p)!==0){zero=false;break;}
+        if(zero){result.status="zero-filled-copy";continue;}
+        if(scans>=24){result.status="diagnostic-budget-exceeded";continue;}
+        scans++;
+        const entryPoints=exportedRamEntries(rom,source,destination,bytes);
+        if(!entryPoints.length){result.status="no-recognized-control-flow-anchors";continue;}
+        const code=classify(rom,{source,dest:destination,bytes,control,entryPoints});
+        result.status=code.findings.length?"candidate-with-unresolved-control-flow":"candidate-with-decoded-control-flow";
+        result.anchors=entryPoints.map(target=>({address:(target&~1)>>>0,isa:target&1?"Thumb":"ARM"}));
+        result.codeBytes=code.reachableCodeBytes;
+        result.literalBytes=code.literalBytes;
+        result.unclassifiedBytes=code.unclassifiedBytes;
+        result.findings=code.findings;
+        result.unresolved=code.unresolved.sort((a,b)=>a-b);
+        result.withinTranslationSizeLimit=bytes>=16&&bytes<=0x2000;
+    }
+    return candidates;
 }
 // A row is recognized only if its semantics can be reconstructed. The
 // diagnostic closed plan still rejects any unknown row. Detached execution

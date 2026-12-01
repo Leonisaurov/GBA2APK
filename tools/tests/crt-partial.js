@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),fs=require("node:fs"),{closedPlans}=require("../crt-resource-audit");
+const assert=require("node:assert/strict"),fs=require("node:fs"),{audit,closedPlans}=require("../crt-resource-audit");
 const dir=process.argv[2],ROM=0x08000000;
 for(let i=0;i<2;i++){
     const rom=Buffer.alloc(0x900),w=(at,...words)=>words.forEach((v,j)=>rom.writeUInt32LE(v>>>0,at+4*j));
@@ -11,6 +11,10 @@ for(let i=0;i<2;i++){
     w(src,0x33bbccdd);
     w(src+0x10,0x7cc87747,0x21761a68,0x9e4261aa,0x9a4cc440);
     w(src+0x20,0x12344321);
+    const numeric=Buffer.from(rom);numeric.writeUInt32LE(dst+0x21,0x700);
+    assert.deepEqual(audit(numeric).ramCodeCandidates.map(r=>r.status),["no-recognized-control-flow-anchors"]);
+    numeric.fill(0,src+0x10,src+0x20);
+    assert.deepEqual(audit(numeric).ramCodeCandidates.map(r=>r.status),["zero-filled-copy"]);
     assert.deepEqual(closedPlans(rom),[]);
     const p=closedPlans(rom,true);
     assert.equal(p.length,1);

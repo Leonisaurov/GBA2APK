@@ -27,6 +27,25 @@ for(let i=0;i<2;i++){
     [0xb510,0x2772+i,0xbc10,0xbc04,0x4710].forEach((v,j)=>h(source1+2*j,v));
     const planned=api.closedPlans(b);
     assert.equal(planned.length,1);assert.deepEqual(planned[0].rows.map(r=>r.bank?.entryPoints??[]),[[arm],[thumb+1],[]]);
+    const evidence=api.audit(b).ramCodeCandidates;
+    assert.deepEqual(evidence.map(r=>[r.status,r.anchors,r.codeBytes,r.literalBytes,r.unclassifiedBytes]),[
+        ["candidate-with-decoded-control-flow",[{address:arm,isa:"ARM"}],12,4,48],
+        ["candidate-with-decoded-control-flow",[{address:thumb,isa:"Thumb"}],10,0,54]]);
+    const computed=Buffer.from(b);computed.writeUInt32LE(0xe12fff14,source0+8);
+    const [unresolved]=api.audit(computed).ramCodeCandidates;
+    assert.equal(unresolved.status,"candidate-with-unresolved-control-flow");
+    assert.deepEqual(unresolved.unresolved,[arm+8]);
+    const large=Buffer.alloc(0x5000);b.copy(large);
+    large.writeUInt32LE(0x84000801,table+8);
+    large.writeUInt32LE(ROM+0x4000,table+12);
+    large.copy(large,0x4000,source1,source1+64);
+    // Make the RAM banks disjoint; diagnostic sizing must not be mistaken for
+    // approval to translate the large image.
+    if(arm<thumb&&arm+0x2004>thumb)throw Error("fixture overlaps");
+    const [largeCandidate]=api.audit(large).ramCodeCandidates;
+    assert.equal(largeCandidate.status,"candidate-with-decoded-control-flow");
+    assert.equal(largeCandidate.withinTranslationSizeLimit,false);
+    assert.deepEqual(api.closedPlans(large),[]);
     assert.equal(api.proveArmStartupBanks(b).length,0);
     for(const tweak of [x=>x.writeUInt32LE(arm+4,table+16),x=>{x.writeUInt32LE(1,fill);x.writeUInt32LE(0x84000004,table+32);},
         x=>x.writeUInt32LE(0xe12fff14,source0+8)]){
