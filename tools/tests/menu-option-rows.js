@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {prepare}=require("../menu-option-rows");
-const {decode}=require("../menu-text-lowering");
+const {decode,emit}=require("../menu-text-lowering");
 const B=0x08000000;
 function fixture(shift){
     const rom=Buffer.alloc(0x3600+shift,0xee),f=0x800+shift,p=f+106,
@@ -79,6 +79,13 @@ function fixture(shift){
     bl(print+34,paint);words(print+38,0xb005,0xbc01,0x4700);
     words(paint,0xb570,0x464e,0x4645,0xb460,0xb084,0x1c0d,0x990a,0x4688,0x990b,0x4689,
         0x9e0c,0x990d,0x9c0e,0x9400);
+    const style=base+700,ink=shift===0?0:3,rgb=[ink,10,15-ink];
+    literal(print+16,1,print+48,B+style);
+    rom.set([...rgb,16],style);
+    words(paint+28,0x466c,0x7120,0x4668,0x7145,0x7182,0x71c3,0x466a,0x7980,0x7210,0x4668,0x79c0,
+        0x7250,0x4668,0x4642,0x7282,0x464a,0x72c2,0x7b23,0x2210,0x4252,0x1c10,0x4018,0x7320,
+        0x466b,0x7870,0x0100,0x250f,0x7318,0x7833,0x1c28,0x4018,0x7b63,0x401a,0x4302,0x7362,
+        0x466b,0x78b0,0x0100,0x402a,0x4302,0x735a);
     literal(neighbor,1,neighbor+28,B+descTable+36);words(neighbor+2,0x2000,0x2201);bl(neighbor+6,bankA);
     literal(neighbor+10,0,neighbor+32,B+descTable+40);bl(neighbor+12,bankB);
     words(bankA,0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb084,0x1c0d);
@@ -90,16 +97,19 @@ function fixture(shift){
         word(descTable+4*i,B+label);descriptions.push(B+label);
     }
     return {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,
-        descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor};
+        descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb};
 }
-let rejectedCount=0,companionRejected=0;
+let rejectedCount=0,companionRejected=0,paletteRejected=0;
 for(const offset of [0,0x134]){
-    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor}=fixture(offset);
+    const {rom,expand,p,alt,c,publish,recv,init,append,desc,base,texts,actions,descTable,descriptions,d1,d2,adapter,render,print,paint,neighbor,style,rgb}=fixture(offset);
     const run=r=>prepare(r,new Set([expand]),decode);
-    const {sites,roots,targets}=run(rom);
+    const {sites,roots,targets,colors,colorSites}=run(rom);
     assert.deepEqual([...sites.keys()],[p,alt,c,publish+20,d1,d2].map(x=>B+x));
     assert.deepEqual([...roots],[...texts,...new Set(descriptions)]);
     assert.deepEqual([...targets],[[B+c,actions],[B+publish+20,actions]]);
+    assert.deepEqual([...colors],[[B+style,rgb]]);
+    assert.deepEqual([...colorSites],[[B+paint+0x4c,"R[0]=NativeMenuText.color(g,R[6],1);"],
+        [B+paint+0x54,"R[3]=NativeMenuText.color(g,R[6],0);"],[B+paint+0x64,"R[0]=NativeMenuText.color(g,R[6],2);"]]);
     const checks=[[p,1,0,0,texts],[alt,1,1,0,texts],[c,1,0,4,actions],[publish+20,0,0,4,actions],
         [d1,0,0,0,descriptions,descTable,4],[d2,0,0,0,descriptions,descTable,4]];
     if(process.argv[2]){
@@ -123,6 +133,23 @@ for(const offset of [0,0x134]){
             "    System.out.println(\"MenuOptionsProbe: 54 bounded reads, 36 original-read fallbacks\");", "  }", "}");
         fs.mkdirSync(dir);
         fs.writeFileSync(path.join(dir,"MenuOptionsProbe.java"),java.join("\n")+"\n");
+        emit(dir,new Map(),new Map(),new Map(),new Map(),new Map(),colors);
+        fs.writeFileSync(path.join(dir,"MenuPaletteProbe.java"),[
+            "package com.gba2apk.game;",
+            "final class Game { int count,last; int rb(int a){count++;last=a;return 255;} }",
+            "final class MenuPaletteProbe {",
+            "  static void check(boolean b){if(!b)throw new AssertionError();}",
+            `  public static void main(String[] a){Game g=new Game();int p=${B+style};`,
+            `    int[] expect={${rgb.join(",")}};`,
+            "    for(int i=0;i<3;i++)check(NativeMenuText.color(g,p,i)==expect[i]);",
+            "    check(g.count==0);",
+            "    for(int[] v:new int[][]{{p,-1},{p,3},{p,4},{p-1,1},{p+1,2},{p+3,0}}){",
+            "      check(NativeMenuText.color(g,v[0],v[1])==255&&g.last==v[0]+v[1]);}",
+            "    check(g.count==6);",
+            "    System.out.println(\"MenuPaletteProbe: 3 shared color channels, 6 exact byte fallbacks\");",
+            "  }",
+            "}"
+        ].join("\n")+"\n");
     }
     for(const [site,to,addr,column,values,table=base,stride=8] of checks){
         const R=new Int32Array(16);
@@ -150,5 +177,18 @@ for(const offset of [0,0x134]){
         assert.deepEqual([...x.roots],texts);
         companionRejected++;
     }
+    for(const mutate of [
+        b=>b[style]=16,b=>b[style+1]=16,b=>b[style+2]=16,
+        b=>b.writeUInt32LE(B+base,print+48),b=>b.writeUInt32LE(B+paint,print+48),
+        b=>b.writeUInt32LE(texts[0],print+48),b=>b.writeUInt32LE(B+rom.length-2,print+48),
+        b=>b[paint+48]^=1,b=>b[paint+0x4c]^=1,b=>b[paint+0x54]^=1,b=>b[paint+0x64]^=1,b=>b[paint+0x6c]^=1
+    ]){
+        const mod=Buffer.from(rom);mutate(mod);
+        const x=run(mod);
+        assert.deepEqual([...x.sites.keys()],[...sites.keys()]);
+        assert.deepEqual([...x.roots],[...roots]);
+        assert.equal(x.colors.size+x.colorSites.size,0);
+        paletteRejected++;
+    }
 }
-console.log(`menu option rows: 2 relocations, 108 bounded reads, 72 original-read fallbacks, ${rejectedCount} all-catalog and ${companionRejected} companion-only mutation rejections`);
+console.log(`menu option rows: 2 relocations, 108 bounded reads, 72 original-read fallbacks, ${rejectedCount} all-catalog, ${companionRejected} companion-only, ${paletteRejected} palette-only mutation rejections`);

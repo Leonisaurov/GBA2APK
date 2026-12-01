@@ -707,6 +707,12 @@ function prepare(rom,fontPlans=[]){
         for(const [pc,code] of menuOptions.sites)sites.set(pc,code);
         for(const [pc,callbacks] of menuOptions.targets)targets.set(pc,callbacks);
         for(const text of menuOptions.roots)roots.add(text);
+        const newStyles=[...menuOptions.colors.keys()].filter(style=>!colors.has(style));
+        if(colors.size+newStyles.length<=128&&
+            ![...menuOptions.colorSites].some(([pc,code])=>sites.has(pc)&&sites.get(pc)!==code)){
+            for(const [style,rgb] of menuOptions.colors)colors.set(style,rgb);
+            for(const [pc,code] of menuOptions.colorSites)sites.set(pc,code);
+        }
     }
     const begins=[...new Set([...roots,...(registerTexts.size<=80?registerTexts:[])])].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){

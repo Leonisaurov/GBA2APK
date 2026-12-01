@@ -17,8 +17,8 @@ function prepare(rom,expanders,decode){
         return fits(pool,4)?w(pool):null;
     };
     const isRam=(addr,count=1)=>addr!==null&&addr>=0x02000000&&addr+count<=0x02040000;
-    const sites=new Map(),targets=new Map(),roots=new Set();
-    if(!expanders.size)return {sites,targets,roots};
+    const sites=new Map(),targets=new Map(),roots=new Set(),colors=new Map(),colorSites=new Map();
+    if(!expanders.size)return {sites,targets,roots,colors,colorSites};
     let bles;
     for(const p of find(rom,0xffff,0x6801,HEADER+106,rom.length-1200)){
         const f=p-106,alt=p-36,c=p+1074,publish=c-164,recv=publish-260;
@@ -127,8 +127,30 @@ function prepare(rom,expanders,decode){
         }))continue;
         lower(d1,0,0,0,desc,table,4);lower(d2,0,0,0,desc,table,4);
         for(const text of desc)roots.add(text);
+        // print forwards a palette pointer in its third stack argument.
+        // After the painter's pushes/frame, that exact slot is SP+48
+        // (R6); prove all three byte loads and their nibble stores before
+        // adding this independently owned triplet to the shared emitter.
+        const style=literal(print+16,1),palette=style-BASE;
+        if(style===null||!fits(palette,3)||(palette<dNext+8&&at<palette+3)||
+            [f,adapter,render,print,paint].some(q=>palette<q+0x88&&q<palette+3)||
+            !eq(paint+28,0x466c,0x7120,0x4668,0x7145,0x7182,0x71c3,0x466a,0x7980,
+                0x7210,0x4668,0x79c0,0x7250,0x4668,0x4642,0x7282,0x464a,0x72c2,
+                0x7b23,0x2210,0x4252,0x1c10,0x4018,0x7320,0x466b,0x7870,
+                0x0100,0x250f,0x7318,0x7833,0x1c28,0x4018,0x7b63,0x401a,0x4302,0x7362,
+                0x466b,0x78b0,0x0100,0x402a,0x4302,0x735a))continue;
+        const entries=Array.from({length:3},(_,i)=>rom.readUInt8(palette+i));
+        if(entries.some(v=>v>15)||colors.size>=32)continue;
+        if(starts.some(text=>{
+            const limit=starts[starts.indexOf(text)+1]??text+192,t=decode(rom,text,Math.min(text+192,limit));
+            return t&&t[0].address<style+3&&style<=t.at(-1).address;
+        }))continue;
+        colors.set(style,entries);
+        for(const [off,rd,channel] of [[0x4c,0,1],[0x54,3,0],[0x64,0,2]])
+            colorSites.set(BASE+paint+off,`R[${rd}]=NativeMenuText.color(g,R[6],${channel});`);
+
 
     }
-    return {sites,targets,roots};
+    return {sites,targets,roots,colors,colorSites};
 }
 module.exports={prepare};
