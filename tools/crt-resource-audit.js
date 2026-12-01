@@ -308,6 +308,29 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true});
         if(result.length>64)return [];
     }
+    // Immediate DMA3 may also install known code well after startup. Prove
+    // the three stores and their constant producers before classifying bytes.
+    for(const p of candidateOffsets(rom,0xffc0,0x6080,0xcc,rom.length-1)){
+        const op=h(p),base=(op>>>3)&7,value=op&7;
+        const srcOp=h(p-4),dstOp=h(p-2),srcReg=srcOp&7,dstReg=dstOp&7;
+        if(srcOp!==(0x6000|(base<<3)|srcReg)||dstOp!==(0x6040|(base<<3)|dstReg)||
+            new Set([base,srcReg,dstReg,value]).size!==4)continue;
+        const args=new Map();
+        for(let q=p-12;q<p-4;q+=2){
+            const r=(h(q)>>>8)&7,v=loadThumb(q,r);
+            if(v!==null)args.set(r,v);
+        }
+        if(args.size!==4||args.get(base)!==0x040000d4)continue;
+        const source=args.get(srcReg),dest=args.get(dstReg),control=args.get(value),mode=control>>>16;
+        if(mode!==0x8000&&mode!==0x8400||(source|dest)&3)continue;
+        const bytes=(control&65535)*(mode===0x8400?4:2),limit=dest>=0x02000000&&dest<0x02040000?
+            0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
+        if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
+            overlaps(source-ROM,bytes,p-12,14))continue;
+        const roots=exportedRamEntries(rom,source,dest,bytes);
+        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,dma:{base,value}});
+        if(result.length>64)return [];
+    }
     return result;
 }
 
@@ -406,11 +429,17 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
             `initialWord(g,p,${hex(r.startGetter)});initialWord(g,p+4,${hex(r.endGetter)});initialWord(g,p+8,0);initialWord(g,p+12,0);p+=16;`);
         out.push("return true;}");
     }
-    for(const [i,p] of armBanks.entries())
+    for(const [i,p] of armBanks.entries()){
+        if(p.dma){
+            const {base,value}=p.dma;
+            out.push(`static boolean armBank${i}(Game g){return g.writeProvenDmaRamBank(g.R[${base}]+8,g.R[${value}],${hex(p.source)},${hex(p.dest)},${hex(p.control)},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});}`);
+            continue;
+        }
         out.push(`static boolean armBank${i}(Game g){int[] r=g.R;`,
             `if(r[0]!=${hex(p.source)}||r[1]!=${hex(p.dest)}||r[2]!=${hex(p.control)})return false;`,
             `g.installTypedRamBank(${hex(p.dest)},${p.bytes},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});`,
             "return true;}");
+    }
     if(initializers.length)out.push("static void initialWord(Game g,int p,int v){g.wh(p,v);g.wh(p+2,v>>>16);}");
     for(const method of methods)out.push(method);
     out.push("}");

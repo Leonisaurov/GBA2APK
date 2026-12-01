@@ -985,9 +985,14 @@ public final class Game {
         return true;
     }
     boolean writeTypedDmaBank(int source,int dest,int control,int[] spans,int[] offsets,int[] values){
-        final int register=0x040000dc;
-        if(!Program.NO_CARTRIDGE||typedDmaSrc!=-1||dmaRunning[3]||R[1]!=0x040000d4||R[0]!=control||
-            R[2]!=dest||(control>>>16)!=0x8000||rw(0x040000d4)!=source||rw(0x040000d8)!=dest||
+        if(R[1]!=0x040000d4||R[2]!=dest||(control>>>16)!=0x8000||
+                dest<0x03000000||dest>=0x03007ffc)return false;
+        return writeProvenDmaRamBank(R[1]+8,R[0],source,dest,control,spans,offsets,values);
+    }
+    boolean writeProvenDmaRamBank(int register,int written,int source,int dest,int control,int[] spans,int[] offsets,int[] values){
+        int mode=control>>>16;
+        if(!Program.NO_CARTRIDGE||typedDmaSrc!=-1||dmaRunning[3]||register!=0x040000dc||written!=control||
+            mode!=0x8000&&mode!=0x8400||rw(0x040000d4)!=source||rw(0x040000d8)!=dest||
             (raw16(io,0xde)&0x8000)!=0)return false;
         typedDmaSrc=source;typedDmaDst=dest;typedDmaControl=control;
         typedDmaSpans=spans;typedDmaOffsets=offsets;typedDmaValues=values;
@@ -1178,9 +1183,9 @@ public final class Game {
                 put16(io,ch+10,c&0x7fff);
                 return;
             }
-            if(i==3&&c==0x8000&&s==typedDmaSrc&&d==typedDmaDst&&count==(typedDmaControl&0xffff)){
+            if(i==3&&typedDmaSrc!=-1&&c==(typedDmaControl>>>16)&&s==typedDmaSrc&&d==typedDmaDst&&count==(typedDmaControl&0xffff)){
                 final int bytes=count*unit;
-                installTypedIwramBank(d,bytes,typedDmaSpans,typedDmaOffsets,typedDmaValues);
+                installTypedRamBank(d,bytes,typedDmaSpans,typedDmaOffsets,typedDmaValues);
                 dmaSrc[i]=s+bytes;dmaDst[i]=d+bytes;
                 put16(io,ch+10,c&0x7fff);
                 return;

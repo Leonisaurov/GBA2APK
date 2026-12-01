@@ -54,6 +54,7 @@
         "executable-ram",
         "table-executable-ram",
         "late-ram-copy",
+        "dma-ram-copy",
         "iwram",
         "memory-ranges",
         "crt-forwarder",
@@ -61,7 +62,7 @@
       ],
       "open": [
         "arbitrary generated or self-modifying code, indirect destinations without proof, and unclassified data sharing a copied bank",
-        "copies with unknown source or executable bytes synthesized by the running game are out of scope for these proofs"
+        "other DMA modes, copies with unknown source, and executable bytes synthesized by the running game are out of scope for these proofs"
       ]
     },
     {
@@ -217,6 +218,9 @@
     },
     "table-executable-ram": {
       "bash": "java/check-crt-executable-banks.sh"
+    },
+    "dma-ram-copy": {
+      "bash": "java/check-dma-ram-copy.sh"
     },
     "late-ram-copy": {
       "bash": "java/check-late-ram-copy.sh",
