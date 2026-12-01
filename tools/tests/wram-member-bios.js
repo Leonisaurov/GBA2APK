@@ -120,3 +120,24 @@ for(const [id,start,wrap,base] of [[0,0x240,0x500,0x06000500],[1,0x282,0x580,0x0
     fs.writeFileSync(`${dir}/vram-base-${id}.expect`,[id,ROM+wrap,ROM+p+5,base,reg,bytes,ROM+src,ROM+alt].join(" ")+"\n");
 }
 console.log("PASS two relinked VRAM destinations with branched LZ77 sources");
+for(const [id,f,call,src] of [[0,0x480,0x260,0x703],[1,0x4a2,0x298,0x765]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
+        slot=(call+18)&~3,size=3+id*4,read=f+76;
+    const seq=(p,a)=>a.forEach((x,i)=>h(p+2*i,x));
+    seq(f,[0xb530,0x1c05,0x1c2c,0x1c0b,0x2a0f,0xd919]);
+    seq(read-14,[0x1c0c,0x3a01,0x2001,0x4240,0x4282,0xd007,0x1c01]);
+    seq(read,[0x7818,0x7020,0x3301,0x3401,0x3a01,0x428a,0xd1f8,0x1c28,0xbd30]);
+    const v=f-call-4;seq(call,[0xf000|((v>>12)&2047),0xf800|((v>>1)&2047)]);
+    h(call-6,0x4900|((slot-((call-2)&~3))/4));w(slot,ROM+src);
+    seq(call-4,[0xa803+id,0x2200|size]);
+    const values=Array.from({length:size},(_,i)=>(i*79+id+52)&255);
+    b.set(values,src);
+    const proof=api.smallCopies(b);
+    assert.deepEqual(proof.plans[0],[{source:ROM+src,link:ROM+call+5,values}]);
+    assert.match(proof.sites.get(ROM+read),/NativeBiosVisual.smallCopy/);
+    for(const m of [x=>x.writeUInt16LE(0x2210,call-2),x=>x.writeUInt16LE(0xa903,call-4),
+        x=>x.writeUInt16LE(0x7018,read+2),x=>x.writeUInt32LE(ROM+read,slot)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(api.smallCopies(bad).sites.size,0);
+    }
+}
+console.log("PASS guarded small by-value constants through the real byte tail");

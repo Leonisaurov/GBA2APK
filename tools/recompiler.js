@@ -95,6 +95,7 @@ const biosVisualArg=process.argv.includes("--bios-visual");
 if(biosVisualArg&&!noCartridge)throw new Error("--bios-visual requiere modo sin cartucho");
 const biosVisualModule=biosVisualArg?require("./bios-visual-lowering"):null;
 const biosVisualPlans=[],biosVisualSites=new Map(),biosVisualVeneers=[],biosVeneerSites=new Map();
+const smallCopies=biosVisualModule?.smallCopies(rom);
 const biosKnownVeneers=biosVisualModule?biosVisualModule.veneers(rom):new Map();
 let biosVisualBytes=0;
 function registerBiosVisual(plan){
@@ -807,6 +808,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(indexedSprites?.sites.has(a))c=indexedSprites.sites.get(a);
       if(actorSprites?.sites.has(a))c=actorSprites.sites.get(a);
       if(actorSprites?.images?.sites.has(a))c=actorSprites.images.sites.get(a);
+      if(smallCopies?.sites.has(a))c=smallCopies.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
         c=menuText.sites.get(a);
         for(const t of menuText.targets?.get(a)??[])seedTarget(t);
@@ -1583,7 +1585,7 @@ if (javaDir) {
   if(monoGlyphPlans.length||monoPacked.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans,monoPacked);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
   if(localThumbPlans.length||localThumbHelpers.length)localThumbModule.emit(javaDir,localThumbPlans,localThumbHelpers);
-  if(biosVisualPlans.length)biosVisualModule.emit(javaDir,biosVisualPlans,biosVisualVeneers);
+  if(biosVisualPlans.length||smallCopies?.plans.length)biosVisualModule.emit(javaDir,biosVisualPlans,biosVisualVeneers,smallCopies?.plans);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);

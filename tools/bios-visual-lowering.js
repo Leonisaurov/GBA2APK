@@ -434,7 +434,40 @@ exports.veneers=function(rom){
     for(const w of wrappers.values())sites.set(2*w.p+Number(w.thumb),w);
     return sites;
 };
-exports.emit=function(dir,plans,veneers=[]){
+// Small by-value constants copied with a known byte-tail memcpy.
+// Keep the copy loop, stack writes and byte-wise register state intact.
+exports.smallCopies=function(rom){
+    const sites=new Map(),plans=[],loops=new Set(),h=p=>rom.readUInt16LE(p);
+    const fits=(p,n)=>p>=0xc0&&p+n<=rom.length,
+        eq=(p,a)=>fits(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
+    for(const p of candidates(rom,true,0xffff,0x7818,0xc0+76,rom.length-18)){
+        const f=p-76;
+        if(eq(f,[0xb530,0x1c05,0x1c2c,0x1c0b,0x2a0f,0xd919])&&
+            eq(p-14,[0x1c0c,0x3a01,0x2001,0x4240,0x4282,0xd007,0x1c01])&&
+            eq(p,[0x7818,0x7020,0x3301,0x3401,0x3a01,0x428a,0xd1f8,0x1c28,0xbd30]))loops.add(f);
+    }
+    if(!loops.size)return {sites,plans};
+    const banks=new Map();
+    for(const p of candidates(rom,true,0xf800,0xf000,0xc0+6,rom.length-3)){
+        const low=h(p+2),target=p+4+((h(p)<<21)>>9)+2*(low&2047);
+        if((low&0xf800)!==0xf800||!loops.has(target))continue;
+        const size=h(p-2)&255;
+        if((h(p-2)&0xff00)!==0x2200||(h(p-4)&0xff00)!==0xa800||size<1||size>15)continue;
+        const ref=literal(rom,p-6,true);
+        if(!ref||ref.rd!==1)continue;
+        const src=ref.value-ROM,overlap=(a,n)=>src<a+n&&a<src+size;
+        if(!fits(src,size)||overlap(target,94)||overlap(p-6,10)||overlap(ref.literal,4))continue;
+        if(!banks.has(target))banks.set(target,[]);
+        const rows=banks.get(target);
+        if(rows.length<64)rows.push({source:ref.value,link:ROM+p+5,values:Array.from({length:size},(_,i)=>rom.readUInt8(src+i))});
+    }
+    for(const [f,rows] of banks)if(rows.length&&plans.length<8){
+        const i=plans.push(rows)-1;
+        sites.set(ROM+f+76,`R[0]=NativeBiosVisual.smallCopy${i}(g);`);
+    }
+    return {sites,plans};
+};
+exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
     const out=["package com.gba2apk.game;","final class NativeBiosVisual {"];
     plans.forEach((p,i)=>{
         if(p.fast){
@@ -482,6 +515,16 @@ exports.emit=function(dir,plans,veneers=[]){
         out.push("default:break;}",
             `g.swi(${v.thumb?v.service:v.service<<16},${hex(ROM+v.p)});}`);
     });
+    for(const [i,rows] of smallCopies.entries()){
+        out.push(`static int smallCopy${i}(Game g){int[] r=g.R;switch(r[14]){`);
+        for(const [j,t] of rows.entries()){
+            const n=t.values.length;
+            out.push(`case ${hex(t.link)}:{int d=r[3]-${hex(t.source)};`,
+                `if(d>=0&&d<${n}&&r[4]==r[5]+d&&r[2]==${n-1}-d&&(r[5]>=0x02000000&&r[5]<=0x02040000-${n}||r[5]>=0x03000000&&r[5]<=0x03008000-${n}))return S${i}_${j}[d];break;}`);
+        }
+        out.push("}return g.rb(r[3]);}");
+        for(const [j,t] of rows.entries())out.push(`private static final int[] S${i}_${j}={${t.values.join(",")}};`);
+    }
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeBiosVisual.java"),out.join("\n")+"\n",{flag:"wx"});
 };
