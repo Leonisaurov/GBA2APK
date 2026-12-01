@@ -296,3 +296,24 @@ for(const [f,bank,call] of [[0x25c,0x685,0x502],[0x302,0x790,0x538]]){
     }
 }
 console.log("PASS all sixteen entries of the independently scoped positional lookup");
+for(const [f,bank,get] of [[0x324,0x650,0x7c0],[0x382,0x716,0x806]]){
+    const b=Buffer.alloc(0x930),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const pool=(f+74)&~3,gp=(get+12)&~3;
+    const lit=(p,r,q,k)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,k);};
+    lit(f,1,pool,ROM+bank+16);
+    seq(f+2,[0x7ae2,0x0612,0x0f10,0x1840,0x7800,0x1c2c,0x3442,0x213f,0x4001,0x7823,0x2040,0x4240,0x4018,0x4308,0x7020]);
+    lit(f+32,0,pool+4,ROM+bank);
+    seq(f+34,[0x0f12,0x1812,0x2003,0x7811,0x4001,0x0089,0x796a,0x200d,0x4240,0x4010,0x4308,
+        0x7168,0xbc30,0xbc01,0x4700]);
+    lit(get,1,gp,ROM+bank);seq(get+2,[0x1840,0x7800,0x4770]);
+    for(let i=0;i<16;i++){b[bank+i]=i%3;b[bank+16+i]=i*3;}
+    const scopes=rom=>prepare(rom).sites;
+    assert.deepEqual([...scopes(b).keys()].sort((a,b)=>a-b),[ROM+f+10,ROM+f+40,ROM+get+4]);
+    assert.match(scopes(b).get(ROM+f+10),/R\[0\].*g\.rb\(R\[0\]\)/);
+    for(const edit of [x=>x.writeUInt16LE(0x0ed0,f+6),x=>x.writeUInt8(4,bank+15),
+        x=>x.writeUInt8(64,bank+31),x=>x.writeUInt32LE(ROM+bank+17,pool)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(scopes(bad).size,0);
+    }
+}
+console.log("PASS paired nibble flag columns and independent bounded aliases");

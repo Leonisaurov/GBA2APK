@@ -338,6 +338,42 @@ function prepare(rom,world=[]){
         const read=r.cells.reduceRight((body,v,i)=>`(R[0]==0x${(r.base+i).toString(16)}?${v}:${body})`,"g.rb(R[0])");
         sites.set(ROM+r.p,`R[0]=${read};`);
     }
+    // Packed actor state uses a nibble to select two parallel flag
+    // columns. Bound both columns by the live register shifts, then
+    // lower the other readers of those same proven spans.
+    const flagColumns=new Map();
+    for(const p of find(rom,0xffff,0x7811,HEADER+40,rom.length-20)){
+        if(!eq(p-6,[0x0f12,0x1812,0x2003])||(h(p-8)&0xff00)!==0x4800||
+            !eq(p+2,[0x4001,0x0089,0x796a,0x200d,0x4240,0x4010,0x4308,0x7168,0xbc30,0xbc01,0x4700])||
+            (h(p-40)&0xff00)!==0x4900||!eq(p-38,[0x7ae2,0x0612,0x0f10,0x1840,0x7800,0x1c2c,0x3442,
+                0x213f,0x4001,0x7823,0x2040,0x4240,0x4018,0x4308,0x7020]))continue;
+        const low=source(p-8),high=source(p-40),at=low-ROM;
+        if(low===null||high!==low+16||!ok(at,32)||at<p+24&&at+32>p-40||flagColumns.size>=16)continue;
+        const l=Array.from({length:16},(_,i)=>rom.readUInt8(at+i)),
+            r=Array.from({length:16},(_,i)=>rom.readUInt8(at+16+i));
+        if(l.some(v=>v>3)||r.some(v=>v>63)||new Set(l).size<2||new Set(r).size<2)continue;
+        flagColumns.set(low,{values:l,low:true});flagColumns.set(high,{values:r,low:false});
+        const read=(base,reg)=>flagColumns.get(base).values.reduceRight((body,v,i)=>
+            `(R[${reg}]==0x${(base+i).toString(16)}?${v}:${body})`,`g.rb(R[${reg}])`);
+        sites.set(ROM+p,`R[1]=${read(low,2)};`);
+        sites.set(ROM+p-30,`R[0]=${read(high,0)};`);
+    }
+    if(flagColumns.size)for(const p of find(rom,0xf800,0x4800,HEADER,rom.length-14)){
+        const base=source(p),bank=flagColumns.get(base);if(!bank)continue;
+        const op=h(p)&0xff00;
+        let at=-1,src=0,dest=0;
+        if(bank.low&&op===0x4900&&eq(p+2,[0x1840,0x7800,0x4770]))at=p+4;
+        if(bank.low&&op===0x4a00&&eq(p+2,[0x1889,0x2303,0x780a,0x401a,0x0092,0x7943])){
+            at=p+6;src=1;dest=2;
+        }
+        if(!bank.low&&op===0x4a00&&eq(p+2,[0x188a,0x7812,0x2342,0x181b,0x469c,0x233f])){
+            at=p+4;src=2;dest=2;
+        }
+        if(at<0)continue;
+        const code=bank.values.reduceRight((body,v,i)=>
+            `(R[${src}]==0x${(base+i).toString(16)}?${v}:${body})`,`g.rb(R[${src}])`);
+        sites.set(ROM+at,`R[${dest}]=${code};`);
+    }
     // This unsigned-byte classifier addresses the entire 256-entry
     // domain. Represent each semantic flag as a bitset and reject banks
     // that cannot be proved to hold the bounded one-hot categories.
