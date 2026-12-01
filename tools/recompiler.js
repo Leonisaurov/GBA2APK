@@ -238,6 +238,7 @@ const taskFlowTargets=new Set(),taskWriters=new Map(),
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom,indexedTaskCatalog,indexedFade.plans):null;
+const actorSprites=spriteLayoutModule?spriteLayoutModule.prepareActors(rom):null;
 const indexedSprites=spriteLayoutModule?spriteLayoutModule.prepareIndexedDescriptors(rom):null;
 const spriteAnimationsModule=spriteLayout&&spriteLayout.plans.length?require("./sprite-animations"):null;
 const spriteAnimations=spriteAnimationsModule?spriteAnimationsModule.prepare(rom,spriteLayout.plans):null;
@@ -803,6 +804,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(irqBoot&&irqBoot.sites.has(a))c=irqBoot.sites.get(a);
       if(spritePalette&&spritePalette.sites.has(a))c=spritePalette.sites.get(a);
       if(indexedSprites?.sites.has(a))c=indexedSprites.sites.get(a);
+      if(actorSprites?.sites.has(a))c=actorSprites.sites.get(a);
       if(menuText&&menuText.sites.has(a)){
         c=menuText.sites.get(a);
         for(const t of menuText.targets?.get(a)??[])seedTarget(t);
@@ -1591,8 +1593,8 @@ if (javaDir) {
   if(bgLayer&&(bgLayer.plans.length||bgTilemaps.maps.size))bgLayerModule.emit(javaDir,bgLayer.plans,bgTilemaps.maps);
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
-  if(spriteLayout&&(spriteLayout.plans.length||indexedSprites.rows.size))
-    spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors,spriteLayout.tagReads);
+  if(spriteLayout&&(spriteLayout.plans.length||indexedSprites.rows.size||actorSprites.records.size))
+    spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors,spriteLayout.tagReads,actorSprites);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(spritePalette&&spritePalette.plans.length)spritePaletteModule.emit(javaDir,spritePalette.plans);

@@ -327,7 +327,52 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
     }
     return {plans,sites,seeds,effectSelectors,tagReads};
 }
-function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map()){
+// Bounded actor-to-graphics selection. The unsigned range and fallback
+// come from the selector, while the consumer proves the actual struct ABI.
+function prepareActors(rom){
+    const records=new Map(),tables=new Map(),sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const literal=p=>{const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?{slot:q,value:w(q)}:null;};
+    for(const p of find(rom,0xffff,0x1c05,HEADER+16,rom.length-29)){
+        if(!shape(p-16,[0xb5f0,0x1c0e,0x1c14,0x1c1f,0x0600,0x0e00])||
+            !shape(p,[0x1c05,0x8828,0x8020,0x8868,0x8060,0x6928,0x6060,0x69a8,0x60a0,0x69e8,
+                0x60e0,0x6a28,0x6120]))continue;
+        const f=bl(p-4);
+        if(!shape(f,[0xb500,0x0600,0x0e01,0x29ef,0xd906,0x1c08,0x3010,0x0600,0x0e00])||
+            !ok(bl(f+18),2)||!shape(f+22,[0x1c01])||!ok(f+24,18)||
+            (h(f+24)&0xff00)!==0x2900||!shape(f+26,[0xd900])||
+            (h(f+28)&0xff00)!==0x2100||(h(f+30)&0xff00)!==0x4800||
+            !shape(f+32,[0x0089,0x1809,0x6808,0xbc02,0x4708]))continue;
+        const count=(h(f+24)&255)+1,fallback=h(f+28)&255,base=literal(f+30),a=base?.value-ROM;
+        if(count<2||fallback>=count||!base||(a&3)||!ok(a,4*count)||ov(a,4*count,f,42)||
+            ov(a,4*count,p-16,44)||ov(a,4*count,base.slot,4)||tables.size>=8)continue;
+        const ids=[],look=new Map();
+        for(let j=0;j<count;j++){
+            const addr=w(a+4*j),q=addr-ROM;
+            if((q&3)||!ok(q,36)||ov(q,36,a,4*count)||ov(q,36,f,42)||ov(q,36,p-16,44)||
+                ![8,16,32,64,128].includes(h(q+8))||![8,16,32,64,128].includes(h(q+10))||
+                h(q+6)<32||h(q+6)>0x8000||(h(q+6)&31)||h(q+14)!==0)break;
+            const refs=Array.from({length:5},(_,j)=>w(q+16+4*j));
+            if(refs.some(x=>(x&3)||!ok(x-ROM,8)||ov(x-ROM,8,a,4*count)||ov(x-ROM,8,q,36)))break;
+            const o=refs[0]-ROM,o0=h(o),o1=h(o+2),o2=h(o+4),o3=h(o+6);
+            if((o0>>>10&3)===3||(o0>>>14)===3)break;
+            look.set(addr,{addr,tile:h(q),palette:h(q+2),refs,oam:[o0|(o1<<16),o2|(o3<<16)]});
+            ids.push(addr);
+        }
+        if(ids.length!==count||records.size+look.size>1024)continue;
+        for(const [addr,record] of look)records.set(addr,record);
+        tables.set(base.value,ids);
+        sites.set(ROM+f+36,"R[0]=NativeSpriteLayout.actorLookup(g,R[1]);");
+        for(const [offset,field] of [[2,0],[6,2],[10,16],[14,24],[18,28],[22,32],[62,20]])
+            if(offset!==62||shape(p+offset,[0x6968,0x6038]))
+                sites.set(ROM+p+offset,`R[0]=NativeSpriteLayout.actorField(g,R[5],${field});`);
+    }
+    return {records,tables,sites};
+}
+function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actors=null){
     const descriptors=indexed?.rows??new Map();
     const lines=["package com.gba2apk.game;","final class NativeSpriteLayout {",
         "    private static int first(int y,int mode,int gfx,int mosaic,int color,int shape,int x,int matrix,int dims){",
@@ -371,6 +416,22 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map()){
                 `        case ${hex(r.template)}:if(ptr==${hex(r.oam)})return hi?second(${r.second}):first(${r.first});break;`);
             lines.push("        } return g.rw(ptr+(hi?4:0));","   }");
         }
+    }
+    if(actors?.records.size){
+        lines.push("    static int actorLookup(Game g,int p){");
+        for(const [base,ids] of actors.tables)lines.push(`        if(p>=${hex(base)}&&p<${hex(base+4*ids.length)}&&(p&3)==0)return A${base}[(p-${hex(base)})/4];`);
+        lines.push("        return g.rw(p);","    }","    static int actorField(Game g,int p,int field){");
+        const sorted=[...actors.records].sort((a,b)=>a[0]-b[0]),groups=[];
+        for(let i=0;i<sorted.length;i+=32)groups.push(sorted.slice(i,i+32));
+        for(const [i,g] of groups.entries())lines.push(`        if(p>=${hex(g[0][0])}&&p<=${hex(g.at(-1)[0])})return actorField${i}(g,p,field);`);
+        lines.push("        return field<=2?g.ldrh(p+field):g.rw(p+field);","    }");
+        for(const [i,g] of groups.entries()){
+            lines.push(`    private static int actorField${i}(Game g,int p,int field){switch(p){`);
+            for(const [addr,r] of g)lines.push(`        case ${hex(addr)}:switch(field){case 0:return ${r.tile};case 2:return ${r.palette};`+
+                r.refs.map((v,j)=>`case ${16+4*j}:return ${hex(v)};`).join("")+"}break;");
+            lines.push("        }return field<=2?g.ldrh(p+field):g.rw(p+field);","    }");
+        }
+        for(const [base,ids] of actors.tables)lines.push(`    private static final int[] A${base}={${ids.map(hex).join(",")}};`);
     }
     if(tagReads.size){
         const typed=new Map();
@@ -638,4 +699,4 @@ function indexedCopyLoop(rom,bank,offset){
     const ops=[0xe92d07f0,0xe2522020,0xa8b107f8,0xa8a007f8,0xcafffffb,0xe8bd07f0,0x12fff1e];
     return ops.every((v,i)=>rom.readUInt32LE(at-8+i*4)===v);
 }
-module.exports={prepare,emit,preservesArgument,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};
+module.exports={prepare,emit,prepareActors,preservesArgument,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};

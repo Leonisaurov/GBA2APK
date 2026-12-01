@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),api=require("../sprite-layout");
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x370,0x680,0xb40]]){
-    const b=Buffer.alloc(0x3c00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const b=Buffer.alloc(0x4200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const branch=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
     const bl=(p,d)=>{const x=d-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -279,6 +279,27 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         x=>x.writeUInt16LE(0x8844,palDrop+4),x=>x.writeUInt16LE(0x29fe,freePal+14),
         x=>x.writeUInt16LE(0x1c28,drop+8)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(api.prepare(bad).tagReads.size,0);
+    }
+    const compose=0x3ce0+id*0x38,choose=0x3de0+id*0x44,actorList=0x3ed0+id*0x40,
+        registry=0x3f80+id*0x80,art=0x40b0,limit=3+id;
+    seq(compose,[0xb5f0,0x1c0e,0x1c14,0x1c1f,0x0600,0x0e00]);bl(compose+12,choose);
+    seq(compose+16,[0x1c05,0x8828,0x8020,0x8868,0x8060,0x6928,0x6060,0x69a8,0x60a0,
+        0x69e8,0x60e0,0x6a28,0x6120]);seq(compose+78,[0x6968,0x6038]);
+    seq(choose,[0xb500,0x0600,0x0e01,0x29ef,0xd906,0x1c08,0x3010,0x0600,0x0e00]);bl(choose+18,thunk);
+    seq(choose+22,[0x1c01,0x2900|(limit-1),0xd900,0x2100|id,0,0x0089,0x1809,0x6808,0xbc02,0x4708]);
+    lit(choose+30,0,(choose+48)&~3,ROM+actorList);
+    for(let j=0;j<limit;j++){
+        const at=registry+36*j;w(actorList+4*j,ROM+at);w(at,0x1100ffff+j*65536);h(at+6,128);
+        h(at+8,16);h(at+10,32);
+        for(let k=0;k<5;k++)w(at+16+4*k,ROM+art+8*k);
+    }
+    const avatars=api.prepareActors(b);
+    assert.equal(avatars.records.size,limit);assert.equal(avatars.sites.size,8);
+    assert.deepEqual(avatars.tables.get(ROM+actorList),Array.from({length:limit},(_,j)=>ROM+registry+36*j));
+    for(const m of [x=>x.writeUInt16LE(0xd800,choose+26),x=>x.writeUInt16LE(0x2100|limit,choose+28),
+        x=>x.writeUInt16LE(0x69e0,compose+34),x=>x.writeUInt16LE(9,registry+8),
+        x=>x.writeUInt32LE(0x05000200,registry+24)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(api.prepareActors(bad).records.size,0);
     }
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
