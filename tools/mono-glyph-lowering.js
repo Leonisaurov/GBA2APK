@@ -50,7 +50,22 @@ exports.find=function(rom){
     }
     return plans;
 };
-exports.emit=function(dir,plans,text=[]){
+// A separate 8x8 resource form loads two packed 4-row halves for the
+// renderer. Prove the local consumer and that the bounded table is data
+// at the cartridge tail, not an arbitrary readable cartridge range.
+exports.findPacked=function(rom){
+    const p=rom.length-GLYPHS*ROWS-16,font=p+16,w=at=>rom.readUInt32LE(at);
+    if(p<MIN+20||(p&3)||w(p)!==0xe893000c)return [];
+    const adr=w(p-8),call=w(p+4);
+    if(w(p-20)!==0xe92d400e||w(p-16)!==0xe2422020||w(p-12)!==0xe1a02182||
+        (adr&0xfffff000)>>>0!==0xe28f3000||w(p-4)!==0xe0833002||
+        (call>>>24)!==0xeb||w(p+8)!==0xe2800008||w(p+12)!==0xe8bd800e)return [];
+    const consumer=p+12+4*((call<<8)>>8);
+    if(p+imm(adr)!==font||consumer<MIN||consumer+4>p-20||
+        (w(consumer)&0xffff0000)>>>0!==0xe92d0000||w(font)!==0||w(font+4)!==0)return [];
+    return [{site:BASE+p,base:BASE+font,read:(i,half)=>w(font+i*ROWS+4*half)}];
+};
+exports.emit=function(dir,plans,text=[],packed=[]){
     const out=["package com.gba2apk.game;","final class NativeMonoGlyph {"];
     plans.forEach((p,i)=>{
         out.push(`static void row${i}(Game g){int glyph=g.R[2],row=8-g.R[6];`,
@@ -63,6 +78,15 @@ exports.emit=function(dir,plans,text=[]){
             for(let r=ROWS-1;r>=0;r--)x+=("0"+p.read(c,r).toString(16)).slice(-2);
             out.push("0x"+x+"L,");
         }
+        out.push("};");
+    });
+    packed.forEach((p,i)=>{
+        out.push(`static void packed${i}(Game g){int slot=g.R[2];`,
+            `if(slot<0||slot>=${GLYPHS*ROWS}||(slot&7)!=0||g.R[3]!=${hex(p.base)}+slot){`,
+            'g.unsupported("glifo empaquetado fuera de la fuente traducida");return;}',
+            `g.R[2]=PACKED${i}[slot>>>2];g.R[3]=PACKED${i}[(slot>>>2)+1];}`,
+            `private static final int[] PACKED${i}={`);
+        for(let c=0;c<GLYPHS;c++)out.push(`${hex(p.read(c,0))},${hex(p.read(c,1))},`);
         out.push("};");
     });
     text.forEach((printer,i)=>{

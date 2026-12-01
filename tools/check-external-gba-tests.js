@@ -18,22 +18,36 @@ if(!input||new Set(selected).size!==selected.length||selected.some(n=>!Object.ha
     console.error("Uso: node tools/check-external-gba-tests.js directorio [arm thumb memory shades stripes sram flash64 flash128]");
     process.exit(2);
 }
-function checkPixels(name,file){
+const successScreen=new Set(["arm","thumb","sram","flash64","flash128"]);
+const expectedMessage="All tests passed";
+function checkPixels(name,file,inputBytes){
     const bytes=fs.readFileSync(file),header=Buffer.from("P6\n240 160\n255\n"),n=240*160;
     if(bytes.length!==header.length+n*3||!bytes.subarray(0,header.length).equals(header))
         throw new Error("Formato inesperado de captura");
     let mismatches=0;
     for(let i=0,j=header.length;i<n;i++,j+=3){
-        const x=i%240,value=name==="shades"?(2*Math.floor(x/16))<<10:((x>>3)&1)?0x6290:0x560b;
+        const x=i%240,y=Math.floor(i/240);
+        let value;
+        if(successScreen.has(name)){
+            const col=x-56,row=y-76;
+            let dark=false;
+            if(col>=0&&col<expectedMessage.length*8&&row>=0&&row<8){
+                const glyph=expectedMessage.charCodeAt(col>>3)-32;
+                const bits=inputBytes[inputBytes.length-768+glyph*8+row];
+                dark=(bits&(1<<(col&7)))!==0;
+            }
+            value=dark?0:0x7fff;
+        }else value=name==="shades"?(2*Math.floor(x/16))<<10:((x>>3)&1)?0x6290:0x560b;
         if(bytes[j]>>>3!==(value&31)||bytes[j+1]>>>3!==((value>>>5)&31)||bytes[j+2]>>>3!==(value>>>10))
             mismatches++;
     }
     return {verdict:mismatches?"mismatch":"verified",pixels:n,mismatches};
 }
-const out=fs.mkdtempSync(path.join(os.tmpdir(),"gba2apk-external-tests-")),results={},frames=8;
+const out=fs.mkdtempSync(path.join(os.tmpdir(),"gba2apk-external-tests-")),results={};
 try{
     for(const name of selected){
-        const inputFile=path.resolve(input,name+".gba"),hash=crypto.createHash("sha256").update(fs.readFileSync(inputFile)).digest("hex");
+        const inputFile=path.resolve(input,name+".gba"),inputBytes=fs.readFileSync(inputFile),frames=successScreen.has(name)?90:8;
+        const hash=crypto.createHash("sha256").update(inputBytes).digest("hex");
         if(hash!==cases[name])throw new Error(`SHA-256 incorrecto: ${name}`);
         const run=path.join(out,name);
         // Do not inherit interactive keys, saves, captures or snapshots.
@@ -44,9 +58,10 @@ try{
         const started=path.join(run,"run.log");
         const completeFrames=fs.existsSync(started)?(fs.readFileSync(started,"utf8").match(/^FRAME /gm)||[]).length:0;
         if(p.status!==0||p.error)results[name]={verdict:"blocked",stage:completeFrames||fs.existsSync(started)?"runtime":"translate-or-build",completeFrames};
-        else if(name==="shades"||name==="stripes")results[name]={...checkPixels(name,path.join(run,"last.ppm")),completeFrames};
+        else if(successScreen.has(name)||name==="shades"||name==="stripes")
+            results[name]={...checkPixels(name,path.join(run,"last.ppm"),inputBytes),completeFrames};
         else results[name]={verdict:"ran-unverified",completeFrames};
     }
 }finally{fs.rmSync(out,{recursive:true,force:true});}
-console.log(JSON.stringify({source:`https://github.com/jsmolka/gba-tests/tree/${revision}`,profile:"empty",cartridgeAtRuntime:false,requestedFrames:frames,results},null,2));
+console.log(JSON.stringify({source:`https://github.com/jsmolka/gba-tests/tree/${revision}`,profile:"empty",cartridgeAtRuntime:false,results},null,2));
 if(Object.values(results).some(r=>r.verdict!=="verified"))process.exitCode=1;

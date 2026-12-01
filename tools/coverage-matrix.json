@@ -76,6 +76,7 @@
         "bios-graphics",
         "dynamic-bios-resources",
         "mono-glyphs",
+        "packed-glyphs",
         "resource-contract"
       ],
       "open": [
@@ -189,6 +190,9 @@
     },
     "bios-graphics": {
       "bash": "java/check-bios-visual.sh"
+    },
+    "packed-glyphs": {
+      "bash": "java/check-packed-glyphs.sh"
     },
     "mono-glyphs": {
       "bash": "java/check-mono-glyph.sh"
