@@ -392,3 +392,65 @@ for(const [f,test,bank,s] of [[0x278,0x4a2,0x68c,1],[0x2ce,0x50c,0x758,-1]]){
     }
 }
 console.log("PASS complete signed word coordinate grids and both axes at relocated map-query sites");
+for(const [f,fn,bank,count,mask] of [[0x1e0,0x350,0x674,4,0x4000],[0x272,0x430,0x788,8,0x8000]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,v)=>v.forEach((x,i)=>h(p+2*i,x)),pool=(f+58)&~3,p=f+12;
+    const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    seq(f,[0x9887,0x1c54,0x9983,0x9102,0x0040,0,0x5a08,0x9001,0xa8e4,0x3098,0,0x4469,0x9b81]);
+    lit(p-2,1,pool,ROM+bank);lit(p+8,1,pool+4,0x13e0);
+    const d=fn-(p+18);seq(p+14,[0xf000|d>>12&2047,0xf800|d>>1&2047]);
+    seq(fn,[0xb5f0,0xaf03,0xb098,0x9110,0x0005,0x68be,0x7a34,0xa81d,0x7004,0x7ca9,0xa81e,0x7001,
+        0x940c,0x428c,0xd000,0xe2ec,0x201f,0x4010]);
+    for(let i=0;i<count;i++)h(bank+2*i,mask+i);
+    h(bank+2*count,0x1350);
+    const inspect=x=>prepare(x),v=inspect(b);
+    assert.deepEqual(v.memberships.get(ROM+bank),Array.from({length:count},(_,i)=>mask+i));
+    assert.match(v.sites.get(ROM+p),/member\(g,R\[1\]\+R\[0\]/);
+    for(const m of [x=>x.writeUInt16LE(mask+5,bank+4),x=>x.writeUInt16LE(0x5a09,p),
+        x=>x.writeUInt16LE(0x1c09,p+10),x=>x.writeUInt16LE(0x200f,fn+32),
+        x=>x.writeUInt32LE(0x401,pool+4)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(inspect(bad).memberships.has(ROM+bank),false);
+    }
+}
+console.log("PASS ordinal halfword attribute columns for independent stack and renderer layouts");
+for(const [atlas,fn,base,stride,imm,shift] of [[0x258,0x210,0x780,32,3,1],[0x310,0x2c6,0x8c4,48,4,2]]){
+    const b=Buffer.alloc(0x1100),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,v)=>v.forEach((x,i)=>h(p+2*i,x)),n=(imm<<shift)+1;
+    const literal=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    const bl=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    seq(fn,[0xb500,0x0400,0x0c01,0x2000|imm,shift<<6,0x4281,0xd801,0x1c08,0xe000,0x2000,0xbc02,0x4708]);
+    seq(atlas,[0xb500,0x0400,0x0c00]);bl(atlas+6,fn);
+    seq(atlas+10,[0x0400,0x0c00,0x2100|stride,0x4348,0,0x1840,0xbc02,0x4708]);
+    literal(atlas+18,1,atlas+32,ROM+base);
+    const schema=[[2,1],[3,1],[6,2],[10,2],[16,4],[24,1]];
+    const reads=[];
+    for(const [i,[off,width]] of schema.entries()){
+        const f=atlas+48+44*i,mul=f+18;
+        seq(f,[0xb510,0x0400,0x0c00]);literal(f+6,4,(f+36)&~3,ROM+base);bl(f+8,fn);
+        seq(f+12,[0x0400,0x0c00,0x2100|stride,0x4348]);
+        const pad=width===4?off:0,extra=width===4;
+        seq(mul+2,[(extra?0x3400|pad:0x1900),...(extra?[0x1900]:[]),([0,0x7800,0x8800,0,0x6800][width])|((off-pad)/width)<<6,
+            0xbc10,0xbc02,0x4708]);
+        reads.push(mul+(extra?6:4));
+        for(let j=0;j<n;j++){
+            const p=base+stride*j+off,v=width===4?ROM+0x600+(j%3)*4:7+2*j+i;
+            if(width===4)w(p,v);else if(width===2)h(p,v);else b[p]=v;
+        }
+    }
+    const inspect=x=>prepare(x),proof=inspect(b).recordBanks.get(ROM+base);
+    assert.equal(proof.stride,stride);assert.equal(proof.n,n);
+    assert.deepEqual([...proof.values.keys()],schema.map(x=>x[0]));
+    assert.equal(proof.values.get(16).column.at(-1),ROM+0x600+(n-1)%3*4);
+    assert.equal(proof.values.get(6).column.at(-1),9+2*(n-1));
+    reads.forEach(a=>assert.match(inspect(b).sites.get(ROM+a),/NativeThumbEnumTables.record/));
+    for(const edit of [x=>x.writeUInt16LE(0xd800,fn+12),x=>x.writeUInt16LE(0x1c00,atlas+20),
+        x=>x.writeUInt16LE(0x6801,reads[4]),x=>x.writeUInt32LE(0x8017000,base+16),
+        x=>x.writeUInt16LE(0x8840,reads[3])]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(inspect(bad).recordBanks.has(ROM+base),false);
+    }
+    const dst=process.argv[2];if(dst){
+        const fs=require("fs"),dir=dst+"/"+n;fs.mkdirSync(dir,{recursive:true});
+        const all=inspect(b);require("../thumb-enum-tables").emit(dir,all.memberships,all.flagSets,all.bitBanks,all.recordBanks);
+    }
+}
+console.log("PASS normalized strided catalogs across independently typed widths, schema field offsets and bounds guards");

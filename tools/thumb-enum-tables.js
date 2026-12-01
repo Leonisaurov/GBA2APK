@@ -4,7 +4,7 @@ const ROM=0x08000000,HEADER=0xc0;
 
 function prepare(rom,world=[]){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
-    const candidates=new Map(),sites=new Map(),tables=new Map(),memberships=new Map(),flagSets=new Map(),bitBanks=new Map();
+    const candidates=new Map(),sites=new Map(),tables=new Map(),memberships=new Map(),flagSets=new Map(),bitBanks=new Map(),recordBanks=new Map();
     for(const p of find(rom,0xfe00,0x5800,HEADER+8,rom.length-8)){
         const load=h(p),dst=load&7,base=load>>>3&7,index=load>>>6&7,
             literal=h(p-2),right=h(p-4),left=h(p-6),add=h(p-8);
@@ -26,7 +26,7 @@ function prepare(rom,world=[]){
         group.conflict||=group.count!==count;
         group.reads.push({p,dst,base,index,compare,store});
         candidates.set(source,group);
-        if(candidates.size>128)return {sites:new Map(),tables:new Map(),memberships:new Map(),flagSets:new Map(),bitBanks:new Map()};
+        if(candidates.size>128)return {sites:new Map(),tables:new Map(),memberships:new Map(),flagSets:new Map(),bitBanks:new Map(),recordBanks:new Map()};
     }
     for(const [source,{count,reads,conflict}] of candidates){
         if(conflict||!reads.some(r=>r.compare)||!reads.some(r=>r.store)||reads.length>16)continue;
@@ -520,10 +520,94 @@ function prepare(rom,world=[]){
         sites.set(ROM+p,`R[1]=R[0]==${ref}?0xffffffff:g.rw(R[0]+4);`);
         sites.set(ROM+p+2,`R[0]=R[0]==${ref}?0x00ffffff:g.rw(R[0]);`);
     }
-    return {sites,tables,memberships,flagSets,bitBanks};
+    // A spilled ordinal is encoded as an ordered halfword attribute
+    // column and passed in a stack descriptor to a width-aware renderer.
+    // Accept only a closed sequence, and retain ordinary reads outside it.
+    for(const p of find(rom,0xffff,0x5a08,HEADER+12,rom.length-20)){
+        if((h(p-12)&0xff00)!==0x9800||(h(p-10)&0xffc7)!==0x1c44||
+            (h(p-8)&0xff00)!==0x9900||(h(p-6)&0xff00)!==0x9100||h(p-4)!==0x0040||(h(p-2)&0xff00)!==0x4900||
+            (h(p+2)&0xff00)!==0x9000||(h(p+4)&0xff00)!==0xa800||(h(p+6)&0xff00)!==0x3000||
+            (h(p+8)&0xff00)!==0x4900||h(p+10)!==0x4469||(h(p+12)&0xff00)!==0x9b00)continue;
+        const call=bl(p+14),frame=source(p+8),base=source(p-2),at=base-ROM;
+        if(!eq(call,[0xb5f0,0xaf03])||(h(call+4)&0xff80)!==0xb080||
+            !eq(call+6,[0x9110,0x0005,0x68be,0x7a34,0xa81d,0x7004,0x7ca9,0xa81e,0x7001,0x940c,0x428c,0xd000])||
+            !eq(call+32,[0x201f,0x4010])||frame===null||(frame&3)||frame<1024||frame>32768||
+            base===null||(at&1)||!ok(at,8)||memberships.has(base))continue;
+        const mask=h(at),entries=[];
+        if(![0x2000,0x4000,0x8000].includes(mask))continue;
+        let closed=false;
+        for(let i=0;i<=16&&ok(at+2*i,2);i++){
+            const v=h(at+2*i);
+            if(v!==mask+i){closed=i===4||i===8||i===16;break;}
+            if(i===16)break;
+            entries.push(v);
+        }
+        if(!closed||overlapsRecord(at,entries.length*2,p-12,30)||overlapsRecord(at,entries.length*2,call,38))continue;
+        memberships.set(base,entries);
+        sites.set(ROM+p,`R[0]=NativeThumbEnumTables.member(g,R[1]+R[0],${base});`);
+    }
+    // A bounded index normalizer, independent row-address getter and
+    // several width-specific readers jointly prove a strided catalog.
+    // Emit only accessed fields, never unused text/padding/graphics.
+    const atlas=new Map(),anchors=new Set();
+    const limit=f=>{
+        if(!eq(f,[0xb500,0x0400,0x0c01])||(h(f+6)&0xff00)!==0x2000||
+            (h(f+8)&0xf83f)!==0||!eq(f+10,[0x4281,0xd801,0x1c08,0xe000,0x2000,0xbc02,0x4708]))return 0;
+        const shift=h(f+8)>>>6&31,n=shift<=4?((h(f+6)&255)<<shift)+1:0;
+        return n>=3&&n<=1024?n:0;
+    };
+    for(const p of find(rom,0xffff,0x4348,HEADER+18,rom.length-20)){
+        if((h(p-2)&0xff00)!==0x2100)continue;
+        const stride=h(p-2)&255;if(stride<16||stride>96||(stride&3))continue;
+        if(eq(p-16,[0xb500,0x0400,0x0c00])&&eq(p-6,[0x0400,0x0c00])&&(h(p+2)&0xff00)===0x4900&&
+            eq(p+4,[0x1840,0xbc02,0x4708])){
+            const fn=bl(p-10),base=source(p+2);
+            if(base!==null&&(base&3)===0&&limit(fn))anchors.add([base,fn,stride].join(":"));
+            continue;
+        }
+        const f=p-18;
+        if(!eq(f,[0xb510,0x0400,0x0c00])||(h(f+6)&0xff00)!==0x4c00||!eq(f+12,[0x0400,0x0c00]))continue;
+        const fn=bl(f+8),base=source(f+6);
+        if(base===null||(base&3))continue;
+        let k=p+2,pad=0;
+        if((h(k)&0xff00)===0x3400){pad=h(k)&255;k+=2;}
+        if(!eq(k,[0x1900]))continue;k+=2;
+        if((h(k)&0xff00)===0x3000){pad+=h(k)&255;k+=2;}
+        const op=h(k),form=op&0xf800,width=form===0x7800?1:form===0x8800?2:form===0x6800?4:0,
+            off=pad+(op>>>6&31)*width,n=limit(fn);
+        if(!width||(op&63)!==0||!n||(off&(width-1))||off+width>stride||
+            !eq(k+2,[0xbc10,0xbc02,0x4708])||!ok(base-ROM,stride*n)||overlapsRecord(base-ROM,stride*n,f,k-f+8))continue;
+        const key=[base,fn,stride].join(":"),group=atlas.get(key)||{base,stride,n,views:[]};
+        if(group.views.length<64)group.views.push({k,off,width});
+        atlas.set(key,group);
+        if(atlas.size>=32)break;
+    }
+    function overlapsRecord(a,n,b,m){return a<b+m&&b<a+n;}
+    for(const [key,{base,stride,n,views}] of atlas){
+        const kinds=new Set(views.map(v=>v.width));
+        if(!anchors.has(key)||kinds.size!==3||views.length<5||views.length>=64||recordBanks.has(base))continue;
+        const values=new Map(),bytes=new Set();let valid=true;
+        for(const {off,width} of views){
+            if(values.get(off)?.width===width)continue;
+            if(Array.from({length:width},(_,i)=>off+i).some(k=>bytes.has(k))){valid=false;break;}
+            const column=[];
+            for(let i=0;i<n;i++){
+                const at=base-ROM+i*stride+off,v=width===4?w(at):width===2?h(at):rom.readUInt8(at);
+                if(width===4&&v!==0&&!ok(v-ROM,1)){valid=false;break;}
+                column.push(v);
+            }
+            if(!valid)break;
+            for(let i=0;i<width;i++)bytes.add(off+i);
+            values.set(off,{width,column});
+        }
+        if(!valid||values.size<5)continue;
+        recordBanks.set(base,{stride,n,values});
+        for(const {k,off,width} of views)sites.set(ROM+k,`R[0]=NativeThumbEnumTables.record(g,R[0]+${(h(k)>>>6&31)*width},${base},${off},${width});`);
+    }
+    return {sites,tables,memberships,flagSets,bitBanks,recordBanks};
 }
 
-function emit(dir,memberships,flagSets,bitBanks){
+function emit(dir,memberships,flagSets,bitBanks,recordBanks){
     const lines=["package com.gba2apk.game;","final class NativeThumbEnumTables {"];
     for(const [base,values] of memberships)lines.push(`private static final int[] M${base}={${values.join(",")}};`);
     lines.push("static int member(Game g,int p,int base){return member(g,p,base,false);}",
@@ -538,7 +622,23 @@ function emit(dir,memberships,flagSets,bitBanks){
         lines.push(`private static final int[] B${base}={${bits.flat().map(v=>"0x"+(v>>>0).toString(16)).join(",")}};`);
     lines.push("static int bitByte(Game g,int p,int base){int d=p-base;if(d>=0&&d<256)switch(base){");
     for(const [base] of bitBanks??[])lines.push(`case ${base}:{int k=d>>>5,b=d&31,v=0;for(int f=0;f<4;f++)v|=((B${base}[8*f+k]>>>b)&1)<<f;return v;}`);
-    lines.push("}return g.rb(p);}","}");
+    lines.push("}return g.rb(p);}");
+    if(recordBanks?.size){
+        for(const [base,{values}] of recordBanks)for(const [off,{column}] of values){
+            const parts=[];
+            for(let j=0;j<column.length;j+=128)parts.push(column.slice(j,j+128));
+            for(const [j,a] of parts.entries())lines.push(`private static int[] C${base}_${off}_${j}(){return new int[]{${a.join(",")}};}`);
+            lines.push(`private static final int[][] C${base}_${off}={${parts.map((_,j)=>`C${base}_${off}_${j}()`).join(",")}};`);
+        }
+        lines.push("static int record(Game g,int p,int b,int off,int n){int d=p-b-off;if(d>=0)switch(b){");
+        for(const [base,{stride,n,values}] of recordBanks){
+            lines.push(`case ${base}:if(d<${stride*n}&&d%${stride}==0){int i=d/${stride};switch(off){`);
+            for(const [off,{width}] of values)lines.push(`case ${off}:if(n==${width})return C${base}_${off}[i>>>7][i&127];break;`);
+            lines.push("}}break;");
+        }
+        lines.push("}return n==4?g.rw(p):n==2?g.ldrh(p):g.rb(p);}");
+    }
+    lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeThumbEnumTables.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
 module.exports={prepare,emit};
