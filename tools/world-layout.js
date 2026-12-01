@@ -204,6 +204,12 @@ function prepare(rom){
         // pairs. Inventory the descriptors as a family, and enable a
         // consumer only when it reaches the same mutable header arena.
         const eventReaders=[],events=new Map(),headers=new Set(readers.map(a=>lit(a+2)));
+        function objectShape(a){
+            const target=jump(a+70);
+            return eq(a+52,[0x28ff,0xd159,0x7a14,0x7b15,0x9500,0x7b92,0x9201,0x1c10,0x1c29])&&
+                eq(target,[0x0400,0x0409])&&eq(target+6,[0x0b80,0x1880,0x6800,0x0b89,0x1809,0x6808,0x4770])&&
+                (h(target+4)&0xff00)===0x4a00&&ptr(lit(target+4));
+        }
         for(const q of find(rom,0xffff,0x4581,HEADER+24,rom.length-26)){
             const a=q-24;
             if(!eq(a,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb082,0x2000,0x4681,0x4680])||
@@ -211,8 +217,8 @@ function prepare(rom){
                 !eq(a+20,[0x6848,0x7800,0x4581,0xd300,0xe085])||
                 (h(a+30)&0xff00)!==0x4a00||!eq(a+32,[0x4692])||(h(a+34)&0xff00)!==0x4b00||
                 lit(a+34)!==lit(a+18)||!eq(a+36,[0x6858,0x6841,0x464c,0x0060,0x4448,0x00c7,0x187a,0x7890]))continue;
-            if(jump(a+70)===f)
-                eventReaders.push(a);
+            const old=jump(a+70)===f;
+            if(old||objectShape(a))eventReaders.push(a);
         }
         if(eventReaders.length){
             for(const row of records){
@@ -226,6 +232,33 @@ function prepare(rom){
                     events.clear();break;
                 }
                 events.set(key,{counts,pointers});
+            }
+        }
+        // This consumer computes 24 * index from the proved object-event
+        // count, then reads graphics and narrow placement fields. Never
+        // export whole records or grant access to unrelated consumers.
+        const objectReaders=eventReaders.filter(objectShape),objectFields=new Map();
+        if(events.size&&objectReaders.length){
+            const groups=new Map(),intervals=[];
+            for(const [address,{counts,pointers}] of events){
+                intervals.push([address,20]);
+                for(const [i,width] of [[1,8],[2,16],[3,12]])if(counts[i])intervals.push([pointers[i],counts[i]*width]);
+                if(!counts[0])continue;
+                const start=pointers[0],count=counts[0];
+                if(!groups.has(start))groups.set(start,count);
+                else if(groups.get(start)!==count)groups.set(start,0);
+            }
+            const sorted=[...groups].filter(([,n])=>n).sort((a,b)=>a[0]-b[0]);
+            for(const [i,[start,count]] of sorted.entries()){
+                const end=start+24*count;
+                if(!ptr(start,24*count)||(start<first&&end>headerBegin)||
+                    i&&sorted[i-1][0]+24*sorted[i-1][1]>start||i+1<sorted.length&&sorted[i+1][0]<end||
+                    intervals.some(([at,n])=>at<end&&start<at+n)||
+                    objectReaders.some(a=>start<ROM+a+88&&ROM+a<end))continue;
+                for(let j=0;j<count;j++){
+                    const at=start+24*j;
+                    objectFields.set(at,[2,8,12,14].reduce((v,k,n)=>v|rom.readUInt8(at-ROM+k)<<(8*n),0));
+                }
             }
         }
         // A warp scan receives a map header from its signed-position
@@ -858,7 +891,7 @@ function prepare(rom){
         const borders=new Map();
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,warps,backgrounds,backgroundRoots,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,objectFields,warps,backgrounds,backgroundRoots,
             coordinates,coordinateRoots,coordinateConsumers:coordinateScans.length>0,mapResources,triggers,predicates,predicateRoots,routePairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
@@ -870,6 +903,9 @@ function prepare(rom){
             sites.set(ROM+a+22,`R[0]=NativeWorldLayout.eventCount${n}(g,R[0],0);`);
             sites.set(ROM+a+38,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],0);`);
         }
+        if(objectFields.size)for(const a of objectReaders)
+            for(const [site,reg,field] of [[50,0,2],[56,4,8],[58,5,12],[62,2,14]])
+                sites.set(ROM+a+site,`R[${reg}]=NativeWorldLayout.objectByte${n}(g,R[2],${field});`);
         if(warps.size){
             for(const a of warpScans){
                 sites.set(ROM+a+16,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],1);`);
@@ -1008,6 +1044,17 @@ function emit(dir,plans){
             const ix=`java.util.Arrays.binarySearch(E${i},b)`;
             out.push(`static int eventCount${i}(Game g,int b,int f){int i=${ix};return i>=0&&f>=0&&f<4?(ED${i}[i>>>6][5*(i&63)]>>>(f*8))&255:g.rb(b+f);}`,
                 `static int eventPointer${i}(Game g,int b,int f){int i=${ix};return i>=0&&f>=0&&f<4?ED${i}[i>>>6][5*(i&63)+1+f]:g.rw(b+4+f*4);}`);
+        }
+        if(p.objectFields?.size){
+            const rows=[...p.objectFields].sort((a,b)=>a[0]-b[0]),parts=[];
+            for(let off=0;off<rows.length;off+=128)parts.push(rows.slice(off,off+128));
+            for(const [j,part] of parts.entries())
+                out.push(`private static int[] objectData${i}_${j}(){return new int[]{${part.flat().map(hex).join(",")}};}`);
+            out.push(`private static final int[] OB${i}=combine(new int[][]{${parts.map((_,j)=>`objectData${i}_${j}()`).join(",")}},${rows.length*2});`,
+                `static int objectByte${i}(Game g,int base,int field){int lo=0,hi=${rows.length};`,
+                "int n=field==2?0:field==8?1:field==12?2:field==14?3:-1;",
+                `if(n>=0)while(lo<hi){int mid=(lo+hi)>>>1,key=OB${i}[2*mid];if(key<base)lo=mid+1;else if(key>base)hi=mid;else return (OB${i}[2*mid+1]>>>(8*n))&255;}`,
+                "return g.rb(base+field);}");
         }
         if(p.warps?.size){
             const rows=[...p.warps].sort((a,b)=>a[0]-b[0]);

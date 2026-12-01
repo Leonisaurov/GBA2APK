@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),{prepare,emit}=require("../world-layout"),R=0x08000000;
 const out=process.argv[2];
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
-    const b=Buffer.alloc(0x6100),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x6300),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
     const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
         pool=(selector+24)&~3,rpool=(reader+68)&~3;
@@ -35,8 +35,12 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     lit(collector+18,1,epool,0x02002300);seq(collector+20,[0x6848,0x7800,0x4581,0xd300,0xe085]);
     lit(collector+30,2,epool+4,stageSlot);h(collector+32,0x4692);lit(collector+34,3,epool,0x02002300);
     seq(collector+36,[0x6858,0x6841,0x464c,0x0060,0x4448,0x00c7,0x187a,0x7890]);
+    seq(collector+52,[0x28ff,0xd159,0x7a14,0x7b15,0x9500,0x7b92,0x9201,0x1c10,0x1c29]);
+    const objectBase=0x6180+(arity.length-2)*0x60;
+    for(let i=0;i<3;i++)for(const [field,value] of [[2,255-i],[8,0x14+i],[12,0x31+i],[14,0x72+i]])
+        b[objectBase+24*i+field]=value;
     const invoke=selector-collector-74;seq(collector+70,[0xf000|(invoke>>12&2047),0xf800|(invoke>>1&2047)]);
-    w(events,0x02020103);w(events+4,R+0x6f0);w(events+8,R+0x710);
+    w(events,0x02020103);w(events+4,R+objectBase);w(events+8,R+0x710);
     const displaced=(arity.length-2)*0x40,warpScan=0x4b20+displaced,warpAdapter=0x4c00+displaced,
         warpApply=0x4cf0+displaced,tWarp=0x4e40+displaced,warp=0x710;
     const wcall=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
@@ -296,8 +300,16 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     const mismatch=Buffer.from(b);mismatch.writeUInt32LE(R+layout+4,vector);
     assert.equal(prepare(mismatch).plans[0].layoutVector,null);
     assert.equal(prepare(mismatch).sites.has(R+getter+28),false);
-    assert.deepEqual(a.plans[0].events.get(R+events),{counts:[3,1,2,2],pointers:[R+0x6f0,R+0x710,R+co,R+bg]});
+    assert.deepEqual(a.plans[0].events.get(R+events),{counts:[3,1,2,2],pointers:[R+objectBase,R+0x710,R+co,R+bg]});
     assert.match(a.sites.get(R+collector+22),/NativeWorldLayout.eventCount/);
+    assert.deepEqual([...a.plans[0].objectFields.keys()],[R+objectBase,R+objectBase+24,R+objectBase+48]);
+    assert.match(a.sites.get(R+collector+50),/objectByte0.*R\[2\],2/);
+    assert.match(a.sites.get(R+collector+62),/R\[2\].*objectByte0.*R\[2\],14/);
+    for(const edit of [x=>x.writeUInt32LE(R+bg,events+4),x=>x.writeUInt16LE(0x28fe,collector+52),
+        x=>x.writeUInt32LE(R+0x62fc,events+4),x=>x.writeUInt16LE(0x7a54,collector+56)]){
+        const invalid=Buffer.from(b);edit(invalid);
+        assert.equal(prepare(invalid).plans[0].objectFields.size,0);
+    }
     assert.deepEqual(a.plans[0].warps.get(R+warp),[(wx&65535)|wy<<16,0x81fe0204]);
     assert.match(a.sites.get(R+warpScan+16),/eventPointer0.*R\[0\],1/);
     assert.match(a.sites.get(R+warpApply+38),/\(byte\).*warp0.*R\[4\]\+7/);
@@ -443,7 +455,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const d=`${out}/world-${arity.length}`;fs.mkdirSync(d);
         emit(d,a.plans);
         fs.writeFileSync(`${d}/expected.txt`,[R+table,R+rows,R+headers,n,arity[0],R+vector,R+layout,R+matrix,
-            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity,(secondary?R+second:R+primary),R+animRoot+1,R+sectionBase,secN,R+secGraphics,R+warp,wx,wy,R+bg,R+co].join(" ")+"\n");
+            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity,(secondary?R+second:R+primary),R+animRoot+1,R+sectionBase,secN,R+secGraphics,R+warp,wx,wy,R+objectBase,R+bg,R+co].join(" ")+"\n");
     }
     assert.match(a.sites.get(R+afterGet+6),/fieldByte.*R\[2\]\+23/);
     assert.match(a.sites.get(R+afterGet+8),/fieldHalf.*R\[2\]\+18/);

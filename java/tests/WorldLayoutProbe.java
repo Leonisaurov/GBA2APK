@@ -24,7 +24,18 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.field0(g,header+28*x[3]));
         eq(NativeWorldLayout.layout0(g,x[5]+4,x[5]),0);
         eq(NativeWorldLayout.eventCount0(g,events,0),3);
-        int bg=x[x.length-2],co=x[x.length-1];
+        int obj=x[x.length-3],bg=x[x.length-2],co=x[x.length-1];
+        eq(NativeWorldLayout.eventPointer0(g,events,0),obj);
+        for(int i=0;i<3;i++){
+            int row=obj+24*i;
+            eq(NativeWorldLayout.objectByte0(g,row,2),255-i);
+            eq(NativeWorldLayout.objectByte0(g,row,8),0x14+i);
+            eq(NativeWorldLayout.objectByte0(g,row,12),0x31+i);
+            eq(NativeWorldLayout.objectByte0(g,row,14),0x72+i);
+        }
+        rejects(()->NativeWorldLayout.objectByte0(g,obj+72,2));
+        rejects(()->NativeWorldLayout.objectByte0(g,obj+1,2));
+        rejects(()->NativeWorldLayout.objectByte0(g,obj,3));
         eq(NativeWorldLayout.eventPointer0(g,events,3),bg);
         eq(NativeWorldLayout.eventCount0(g,events,3),2);
         eq((short)NativeWorldLayout.background0(g,bg,2),-8);
@@ -47,10 +58,10 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.coordEvent0(g,co+5,1));
         rejects(()->NativeWorldLayout.coordEvent0(g,co+8,4));
         rejects(()->NativeWorldLayout.eventCount0(g,events,4));
-        int warp=x[x.length-5];
+        int warp=x[x.length-6];
         eq(NativeWorldLayout.eventPointer0(g,events,1),warp);
-        eq((short)NativeWorldLayout.warp0(g,warp,2),x[x.length-4]);
-        eq((short)NativeWorldLayout.warp0(g,warp+2,2),x[x.length-3]);
+        eq((short)NativeWorldLayout.warp0(g,warp,2),x[x.length-5]);
+        eq((short)NativeWorldLayout.warp0(g,warp+2,2),x[x.length-4]);
         eq(NativeWorldLayout.warp0(g,warp+4,1),4);
         eq(NativeWorldLayout.warp0(g,warp+5,1),2);
         eq((byte)NativeWorldLayout.warp0(g,warp+6,1),-2);
