@@ -124,6 +124,7 @@
       "domain": "Tiles, maps, sprites, OAM, palettes, windows, scroll, decompression and glyph streams",
       "gates": [
         "bios-graphics",
+        "bios-visual-branches",
         "bios-angles",
         "bitmap-affine",
         "lcd-effects",
@@ -422,6 +423,10 @@
     },
     "bios-angles": {
       "bash": "java/check-bios-angles.sh",
+      "quick": true
+    },
+    "bios-visual-branches": {
+      "bash": "java/check-bios-visual-branches.sh",
       "quick": true
     },
     "bios-graphics": {

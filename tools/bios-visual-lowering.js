@@ -219,8 +219,10 @@ function leafArguments(rom,p,count){
 }
 function callPlan(rom,p,thumb,service,siteBytes,leafOnly=false){
     const count=argCount(service),proof=(!leafOnly&&callArguments(rom,p,thumb,count))||(thumb?leafArguments(rom,p,count):null);
-    if(!proof)return null;
-    const {first,values,pools,callee,leafLink}=proof;
+    return proof?assetPlan(rom,p,service,siteBytes,proof):null;
+}
+function assetPlan(rom,p,service,siteBytes,proof){
+    const count=argCount(service),{first,values,pools,callee,leafLink}=proof;
     const source=values[0],dest=values[1],info=service===0x10?values[2]:0;
     const protectedRanges=[[first,p+siteBytes],...pools.map(a=>[a,a+4]),...(callee?[callee]:[])];
     if(service===0x0c){
@@ -252,6 +254,21 @@ function callPlan(rom,p,thumb,service,siteBytes,leafOnly=false){
     return {source,dest,info,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),
         rle,halfword,clearR3:service===0x11||service===0x12,...(leafLink?{leafLink}:{})};
 }
+// Same wrapper link, different whole argument tuples. A discovered but
+// incomplete diamond must not silently degrade into its final arm.
+function branchPlans(rom,p,service){
+    const regs=Array.from({length:argCount(service)},(_,i)=>i);
+    const {source,choices}=copyArguments(rom,p,regs);
+    if(source!=="branch-alternatives")return null;
+    if(choices.length!==2)return [];
+    const first=Math.min(...choices.map(c=>c.start)),pools=[...new Set(choices.flatMap(c=>c.pools))];
+    const plans=choices.map(({args})=>assetPlan(rom,p,service,4,{first,values:args,pools}));
+    if(plans.some(plan=>!plan))return [];
+    const [left,right]=plans;
+    return left.source===right.source&&left.dest===right.dest&&left.info===right.info&&left.control===right.control?
+        [left]:plans;
+}
+
 // Thumb LZ77-to-VRAM helper whose offsets come from halfword-sized
 // parameters. The tile data's source is fixed; the destination is selected
 // at runtime and never allowed outside mapped VRAM.
@@ -457,11 +474,17 @@ exports.veneers=function(rom){
                 const loader=tileLoaderCall(rom,p,w.service);
                 if(loader){loader.wrapper=w;tileLoaders.set(loader.entry,loader);}
             }
-            const plan=callPlan(rom,p,thumb,w.service,4)||(thumb?(vramOffsetCall(rom,p,w.service)||wramMemberCall(rom,p,w.service)):null);
-            for(const record of plan?[plan]:thumb?vramBaseCalls(rom,p,w.service):[]){
+            const branches=thumb?branchPlans(rom,p,w.service):null;
+            const plan=branches===null?(callPlan(rom,p,thumb,w.service,4)||
+                (thumb?(vramOffsetCall(rom,p,w.service)||wramMemberCall(rom,p,w.service)):null)):null;
+            const rows=branches??(plan?[plan]:thumb?vramBaseCalls(rom,p,w.service):[]);
+            const valid=rows.filter(record=>{
                 const overlaps=(start,end)=>(record.source<ROM+end&&record.sourceEnd>ROM+start)||
                     (record.info&&record.info<ROM+end&&record.info+8>ROM+start);
-                if(overlaps(w.entry,w.p+(w.thumb?4:8))||(!direct&&overlaps(dst,dst+(thumb?8:12))))continue;
+                return !overlaps(w.entry,w.p+(w.thumb?4:8))&&(direct||!overlaps(dst,dst+(thumb?8:12)));
+            });
+            if(branches!==null&&valid.length!==branches.length)continue;
+            for(const record of valid){
                 if(++total>128||(bytes+=record.data.length)>0x40000)return new Map();
                 w.rows.push({link:ROM+p+4+Number(thumb),plan:record});
             }
