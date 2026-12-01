@@ -147,8 +147,9 @@ function lowerBiosVisual(off,thumb,n){
     const local=n>=((service===0x0c||service===0x10)?3:2);
     const direct=biosVisualSites.get(key);
     if(direct&&(local||direct.guarded))return direct.code;
-    const knownWrapper=biosKnownVeneers.has(key);
-    if(local||thumb&&!knownWrapper){
+    const knownWrapper=biosKnownVeneers.get(key);
+    const branches=thumb&&!knownWrapper?biosVisualModule.directBranches(rom,off,service):null;
+    if(!branches&&(local||thumb&&!knownWrapper)){
         const plan=biosVisualModule.inspect(rom,off,thumb,!local);
         if(plan&&(!plan.direct||!knownWrapper)&&biosVisualPlans.length<128&&biosVisualBytes+plan.data.length<=0x40000){
             const i=registerBiosVisual(plan),guarded=!!plan.direct;
@@ -158,13 +159,13 @@ function lowerBiosVisual(off,thumb,n){
         }
     }
     if(biosVeneerSites.has(key))return `NativeBiosVisual.veneer${biosVeneerSites.get(key)}(g);`;
-    const proof=biosKnownVeneers.get(key);
+    const proof=knownWrapper||branches;
     if(!proof||!proof.rows.length||biosVisualPlans.length+proof.rows.length>128||
        biosVisualBytes+proof.rows.reduce((n,r)=>n+r.plan.data.length,0)>0x40000)return null;
     const i=biosVisualVeneers.length;
     biosVeneerSites.set(key,i);
     const rows=proof.rows.map(r=>({link:r.link,index:registerBiosVisual(r.plan)}));
-    biosVisualVeneers.push({thumb,p:off,service:proof.service,rows});
+    biosVisualVeneers.push({thumb,p:off,service:proof.service,direct:proof.direct,rows});
     return `NativeBiosVisual.veneer${i}(g);`;
 }
 const typedCrtArg=process.argv.includes("--typed-crt");

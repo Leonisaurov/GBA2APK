@@ -25,5 +25,14 @@ public final class BiosVisualBranchesProbe {
         }
         if(mixed.rw(dest[0])!=0||mixed.rw(dest[1])!=0)
             throw new AssertionError("mixed arguments wrote memory");
+        if(args[1].equals("direct-branch")){
+            final int raw=0x02000200,output=0x02000300;
+            Game ram=new Game(new byte[0]);ram.CPSR|=0x20;
+            ram.R[0]=raw;ram.R[1]=output;
+            ram.ww(raw,0x00000410);ram.ww(raw+4,0x56341200);ram.wb(raw+8,0x78);
+            NativeBiosVisual.class.getDeclaredMethod("veneer0",Game.class).invoke(null,ram);
+            if(ram.rw(output)!=0x78563412||ram.rw(dest[0])!=0||ram.rw(dest[1])!=0)
+                throw new AssertionError("unrelated RAM source did not retain original SWI");
+        }
     }
 }

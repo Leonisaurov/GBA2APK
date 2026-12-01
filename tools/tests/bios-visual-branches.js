@@ -29,4 +29,14 @@ const cross=Buffer.from(b);cross.writeUInt32LE(0x02040000,0x304);
 assert.equal(plans(cross).length,0,"reject the complete group if one output exceeds RAM");
 const equal=Buffer.from(b);equal.writeUInt32LE(rom+src[0],0x308);equal.writeUInt32LE(dst[0],0x30c);
 assert.equal(plans(equal).length,1,"equivalent paths do not duplicate the resource");
-for(let i=0;i<2;i++){h(start,0x2701-i);fs.writeFileSync(`${dir}/bios-branch-${i}.gba`,b);}
+for(let i=0;i<2;i++){
+    h(start,0x2701-i);fs.writeFileSync(`${dir}/bios-branch-${i}.gba`,b);
+    const direct=Buffer.from(b);
+    direct.writeUInt16LE(0xdf11,call);direct.writeUInt16LE(0xe7fe,call+2);
+    direct.fill(0,wrapper,wrapper+4);
+    fs.writeFileSync(`${dir}/bios-direct-branch-${i}.gba`,direct);
+    if(i===0){
+        const bad=Buffer.from(direct);bad[src[0]]=0x30;
+        fs.writeFileSync(`${dir}/bios-direct-incomplete.gba`,bad);
+    }
+}

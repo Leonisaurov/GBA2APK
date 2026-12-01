@@ -256,18 +256,26 @@ function assetPlan(rom,p,service,siteBytes,proof){
 }
 // Same wrapper link, different whole argument tuples. A discovered but
 // incomplete diamond must not silently degrade into its final arm.
-function branchPlans(rom,p,service){
+function branchPlans(rom,p,service,siteBytes=4){
     const regs=Array.from({length:argCount(service)},(_,i)=>i);
     const {source,choices}=copyArguments(rom,p,regs);
     if(source!=="branch-alternatives")return null;
     if(choices.length!==2)return [];
     const first=Math.min(...choices.map(c=>c.start)),pools=[...new Set(choices.flatMap(c=>c.pools))];
-    const plans=choices.map(({args})=>assetPlan(rom,p,service,4,{first,values:args,pools}));
+    const plans=choices.map(({args})=>assetPlan(rom,p,service,siteBytes,{first,values:args,pools}));
     if(plans.some(plan=>!plan))return [];
     const [left,right]=plans;
     return left.source===right.source&&left.dest===right.dest&&left.info===right.info&&left.control===right.control?
         [left]:plans;
 }
+
+// A direct SWI has no call link to check. Its instruction address and
+// the full live argument tuple are the guard, not a synthetic LR.
+exports.directBranches=function(rom,p,service){
+    if(!SERVICES.includes(service)||(p&1)||p<0xc0||p+2>rom.length||rom.readUInt16LE(p)!==0xdf00+service)return null;
+    const plans=branchPlans(rom,p,service,2);
+    return plans===null?null:{thumb:true,p,service,direct:true,rows:plans.map(plan=>({plan}))};
+};
 
 // Thumb LZ77-to-VRAM helper whose offsets come from halfword-sized
 // parameters. The tile data's source is fixed; the destination is selected
@@ -607,11 +615,11 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
         out.push("};");
     });
     veneers.forEach((v,i)=>{
-        out.push(`static void veneer${i}(Game g){switch(g.R[14]){`);
+        out.push(`static void veneer${i}(Game g){${v.direct?"":"switch(g.R[14]){"}`);
         const rows=new Map();
         for(const r of v.rows){if(!rows.has(r.link))rows.set(r.link,[]);rows.get(r.link).push(r);}
         for(const [link,choices] of rows){
-          out.push(`case ${hex(link)}:`);
+          if(!v.direct)out.push(`case ${hex(link)}:`);
           choices.forEach(r=>{
             const p=plans[r.index];
             const infoGuard=p.fast||p.info?`&&g.R[2]==${hex(p.fast?p.control:p.info)}`:"";
@@ -628,10 +636,10 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
                 `g.R[1]==${hex(p.dest)}`;
             out.push(`if(g.R[0]==${hex(p.source)}&&${destGuard}${infoGuard}){apply${r.index}(g);return;}`);
           });
-          out.push("break;");
+          if(!v.direct)out.push("break;");
         }
-        out.push("default:break;}",
-            `g.swi(${v.thumb?v.service:v.service<<16},${hex(ROM+v.p)});}`);
+        if(!v.direct)out.push("default:break;}");
+        out.push(`g.swi(${v.thumb?v.service:v.service<<16},${hex(ROM+v.p)});}`);
     });
     for(const [i,rows] of smallCopies.entries()){
         const ordered=rows.slice().sort((a,b)=>a.link-b.link),slices=[];
