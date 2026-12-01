@@ -661,6 +661,11 @@ function buildBlockTop(addr, thumb, queue) {
           seedTarget(p.callback);
         }
       }
+      if(armBankSites.has(a)&&c!==null&&armStartupBanks[armBankSites.get(a)].thumb){
+        const i=armBankSites.get(a);
+        c=`if(!NativeCrtData.armBank${i}(g)){ ${c} }`;
+        for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
+      }
       if(paletteBuffer&&paletteBuffer.peekSites.has(a))c=paletteBuffer.peekSites.get(a);
       if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);
       if(fadeColors?.sites.has(a))c=fadeColors.sites.get(a);
@@ -936,7 +941,7 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(!NativeCrtData.initialize${i}(g)){ ${c} }`;
         for(const r of initRanges[i].records){seedTarget(r.startGetter);seedTarget(r.endGetter);}
       }
-      if(armBankSites.has(a)&&c!==null){
+      if(armBankSites.has(a)&&c!==null&&!armStartupBanks[armBankSites.get(a)].thumb){
         const i=armBankSites.get(a);
         c=`if(!NativeCrtData.armBank${i}(g)){ ${c} }`;
         for(const target of armStartupBanks[i].externalTargets)seedTarget(target);

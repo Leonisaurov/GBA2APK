@@ -285,6 +285,29 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
             result.push(bank);
         }
     }
+    // A Thumb routine may install a bank later, after an input/state
+    // transition. The three literal arguments and exported bank roots
+    // provide the same proof independently of placement in the ROM.
+    const h=p=>rom.readUInt16LE(p);
+    const loadThumb=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return fit(q,4)?w(q):null;
+    };
+    for(const service of [0xdf0b,0xdf0c])for(const p of candidateOffsets(rom,0xffff,service,0xc6,rom.length-1)){
+        const source=loadThumb(p-6,0),dest=loadThumb(p-4,1),control=loadThumb(p-2,2),fast=service===0xdf0c;
+        if(source===null||dest===null||control===null||(source|dest)&3||
+            ((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)continue;
+        const count=control&0x1fffff;
+        if(fast&&(count&7))continue;
+        const bytes=count*(fast||(control&0x04000000)?4:2),regionEnd=dest>=0x02000000&&dest<0x02040000?
+            0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
+        if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||!fit(source-ROM,bytes)||
+            overlaps(source-ROM,bytes,p-6,8))continue;
+        const roots=exportedRamEntries(rom,source,dest,bytes);
+        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true});
+        if(result.length>64)return [];
+    }
     return result;
 }
 

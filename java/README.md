@@ -357,3 +357,6 @@ ambas RAM. Sus filas solo se aceptan cuando prueban las entradas de
 ejecución, los destinos, los literales y los rellenos. Los bytes que no
 se clasifican como instrucciones o datos conocidos no se exponen al
 runtime.
+También se prueba una instalación posterior al arranque: un programa
+Thumb espera una pulsación y después ejecuta CpuSet o CpuFastSet y salta
+al banco copiado. El banco no está disponible antes de esa transición.

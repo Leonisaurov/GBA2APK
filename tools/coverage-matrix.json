@@ -53,13 +53,15 @@
       "gates": [
         "executable-ram",
         "table-executable-ram",
+        "late-ram-copy",
         "iwram",
         "memory-ranges",
         "crt-forwarder",
         "resource-contract"
       ],
       "open": [
-        "arbitrary generated or self-modifying code, indirect destinations without proof, and unclassified data sharing a copied bank"
+        "arbitrary generated or self-modifying code, indirect destinations without proof, and unclassified data sharing a copied bank",
+        "copies with unknown source or executable bytes synthesized by the running game are out of scope for these proofs"
       ]
     },
     {
@@ -215,6 +217,10 @@
     },
     "table-executable-ram": {
       "bash": "java/check-crt-executable-banks.sh"
+    },
+    "late-ram-copy": {
+      "bash": "java/check-late-ram-copy.sh",
+      "quick": true
     }
   }
 }
