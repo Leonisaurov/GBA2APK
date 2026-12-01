@@ -48,3 +48,30 @@ hardware. La comparación externa de FuzzARM se ejecuta por separado.
 
 Referencias primarias: [manual ARM7TDMI, formatos de instrucciones](https://documentation-service.arm.com/static/5e8e1323fd977155116a3129#page=41)
 y [modelo de transferencias múltiples ARM de NanoBoyAdvance](https://github.com/nba-emu/NanoBoyAdvance/blob/master/src/nba/src/arm/handlers/handler32.inl#L511-L622).
+
+## Qué significa «sin interpretar opcodes» en la ruta desligada
+
+- `Program.run` recibe PC y estado ARM/Thumb ya reunidos en una clave.
+  Los métodos por bloque se emiten al traducir. Un caso ausente devuelve
+  cero; no hay búsqueda del siguiente opcode en los bytes de la ROM o RAM.
+  El cursor optativo de checkpoints también busca métodos previamente
+  emitidos, esta vez por clave e índice de instrucción.
+- `Game` aplica las primitivas de CPU, memoria y dispositivo a las que
+  llaman esos métodos. Los bancos de código en RAM comprueban instalación
+  y vigencia; ni escribir opcodes válidos ni tener una marca sin una
+  entrada emitida hace que una dirección se ejecute.
+- Hay primitivas Java escritas a mano, como el trampolín IRQ y el lector
+  Flash exacto. En modo desligado el lector Flash sólo se ejecuta si su
+  instalación previamente reconocida dejó la marca y el rango preparado.
+  Las variantes Flash de copia/verificación usan Java generado y marcas
+  acotadas. En el modo **con ROM**, el lector exacto puede comparar dos
+  opcodes, y el adaptador histórico de FireRed compara una imagen
+  conocida antes de llamar a otro bloque ya traducido. Ese adaptador
+  está deshabilitado en modo desligado. Una variante declarada de
+  reubicación ARM también puede comprobar igualdad con una de dos
+  codificaciones previstas, sin decodificador general.
+- La prueba `java/check-detached-no-opcode-fallback.sh` borra la ROM,
+  confirma el caso positivo emitido y luego exige rechazo sin cambios en
+  los registros para opcodes ARM y Thumb crudos en RAM, una firma Flash
+  sin marca y una marca sin bloque Java. Esto acredita el comportamiento
+  de esas rutas, no una revisión externa de todo artefacto Android.

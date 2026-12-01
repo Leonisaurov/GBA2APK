@@ -221,6 +221,7 @@
         "relocated-holdouts",
         "record-cursors",
         "recovered-detached",
+        "detached-no-opcode-fallback",
         "resource-contract"
       ],
       "open": [
@@ -599,6 +600,10 @@
     },
     "record-cursors": {
       "bash": "java/check-record-cursor.sh"
+    },
+    "detached-no-opcode-fallback": {
+      "bash": "java/check-detached-no-opcode-fallback.sh",
+      "quick": true
     },
     "recovered-detached": {
       "bash": "java/check-recovered-detached.sh"
