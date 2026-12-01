@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs"),assert=require("node:assert/strict"),
     api=require("../crt-resource-audit"),ROM=0x08000000,dir=process.argv[2];
-for(let i=0;i<2;i++){
+for(let i=0;i<3;i++){
     const b=Buffer.alloc(0x1200),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const entry=0x240+i*0x48,table=entry+64,pool=entry+136,export0=entry+168,
         a=0x02003400+i*0x100,z=0x03004500+i*0x100,zero=0x02008120+i*0x100,
@@ -23,11 +23,12 @@ for(let i=0;i<2;i++){
         [0x46c04778,0xe51ff004,arm,0xe7fd4778,0xe59fc000,0xe12fff1c,thumb+1]
             .forEach((v,j)=>w(export0+4*j,v));
     }
-    const returnToRom=ROM+0xb40+i;
-    w(source0,0xe59f6008);w(source0+4,0xe59f2008);w(source0+8,0xe12fff12);
+    const literalTail=i===2,returnToRom=ROM+0xb40+Number(i===1);
+    w(source0,0xe59f6008);w(source0+4,literalTail?0xe1a00000:0xe59f2008);
+    w(source0+8,literalTail?0xe59ff004:0xe12fff12);
     w(source0+16,0x6543+i);w(source0+20,returnToRom);
-    if(i){h(0xb40,0x253a);h(0xb42,0x4770);}
-    else {w(0xb40,0xe3a05039);w(0xb44,0xe12fff1e);}
+    if(i===1){h(0xb40,0x253a);h(0xb42,0x4770);}
+    else {w(0xb40,0xe3a05039+i);w(0xb44,0xe12fff1e);}
     [0xb510,0x2772+i,0xbc10,0xbc04,0x4710].forEach((v,j)=>h(source1+2*j,v));
     const planned=api.closedPlans(b);
     assert.equal(planned.length,1);assert.deepEqual(planned[0].rows.map(r=>r.bank?.entryPoints??[]),[[arm],[thumb+1],[]]);
@@ -40,15 +41,22 @@ for(let i=0;i<2;i++){
     assert.equal(unresolved.status,"candidate-with-unresolved-control-flow");
     assert.deepEqual(unresolved.unresolved,[arm+8]);
     assert.deepEqual(planned[0].rows[0].bank.externalTargets,[returnToRom]);
-    assert.deepEqual(planned[0].rows[0].bank.guardedCalls,[{offset:8,reg:2,target:returnToRom}]);
-    for(const target of [arm,ROM+source0,ROM+0xb42,ROM+0x1270]){
+    assert.deepEqual(planned[0].rows[0].bank.guardedCalls,
+        [literalTail?{offset:8,literalOffset:20,target:returnToRom}:{offset:8,reg:2,target:returnToRom}]);
+    for(const target of [arm,ROM+source0,ROM+0xb42,ROM+0x1270,...(literalTail?[ROM+0xb41]:[])]){
         const invalid=Buffer.from(b);invalid.writeUInt32LE(target,source0+20);
         assert.equal(api.closedPlans(invalid).length,0);
     }
     const alternate=Buffer.from(b);
     alternate.writeUInt32LE(0x46c04778,0xc0);alternate.writeUInt32LE(0xe51ff004,0xc4);
     alternate.writeUInt32LE(arm+8,0xc8);
-    assert.equal(api.closedPlans(alternate).length,0); // entry directly at BX
+    assert.equal(api.closedPlans(alternate).length,literalTail?1:0); // LDR PC needs no predecessor
+    if(literalTail){
+        for(const op of [0x159ff004,0xe5dff004,0xe49ff004]){
+            const unsupported=Buffer.from(b);unsupported.writeUInt32LE(op,source0+8);
+            assert.equal(api.closedPlans(unsupported).length,0);
+        }
+    }
     const large=Buffer.alloc(0x5000);b.copy(large);
     large.writeUInt32LE(ROM+0x1600,table);
     large.writeUInt32LE(0x84000801,table+8);
@@ -77,5 +85,5 @@ for(let i=0;i<2;i++){
         }
     }
     fs.writeFileSync(`${dir}/crt-ram-${i}.gba`,b);
-    fs.writeFileSync(`${dir}/crt-ram-${i}.expect`,[arm,thumb,zero,0x39+i,0x72+i,0x6543+i].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/crt-ram-${i}.expect`,[arm,thumb,zero,0x39+i,0x72+i,0x6543+i,Number(literalTail)].join(" ")+"\n");
 }

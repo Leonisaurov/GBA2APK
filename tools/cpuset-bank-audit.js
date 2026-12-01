@@ -223,8 +223,19 @@ function classify(rom,bank,details=false){
                 }
                 next=cond!==14;
             }else if((instr&0x0f7f0000)===0x051f0000){
-                pool(p+8+((instr&0x800000)?1:-1)*(instr&4095));
-                if((instr>>>12&15)===15){findings.add("lectura ARM indirecta al PC");next=cond!==14;}
+                const at=p+8+((instr&0x800000)?1:-1)*(instr&4095);
+                pool(at);
+                if((instr>>>12&15)===15){
+                    const target=at>=start&&at+4<=end&&!(at&3)?w(at):0;
+                    // Unlike BX, loading PC on ARM7TDMI does not switch ISA.
+                    // Accept only an unconditional, aligned ROM destination.
+                    if(cond===14&&bank.entryPoints&&target>=ROM+0xc0&&!(target&3)&&target-ROM+4<=rom.length&&
+                        !(target>=bank.source&&target<bank.source+bank.bytes)){
+                        externalTargets.add(target);
+                        guardedCalls.push({offset:p-start,literalOffset:at-start,target});
+                    }else findings.add("lectura ARM indirecta al PC");
+                    next=cond!==14;
+                }
             }else if((instr&0x0c10f000)===0x0410f000){
                 findings.add("lectura ARM indirecta al PC");next=cond!==14;
             }else if((instr&0x0c000000)===0&&((instr>>>12)&15)===15&&
