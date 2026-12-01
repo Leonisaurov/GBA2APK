@@ -44,6 +44,22 @@ public final class BiosVisualProbe {
         }catch(IllegalStateException ex){
             if(!ex.getMessage().contains("no pertenece"))throw ex;
         }
+        if((e[0]>>>24)==3){
+            final int boundary=0x03007f00,at=boundary-4;
+            Game edge=new Game(new byte[0]);
+            edge.R[0]=e[5];edge.R[1]=at;edge.R[2]=info;
+            edge.ww(at,0x12345678);edge.ww(boundary,0x9876abcd);
+            try{
+                if(service==0x0c)edge.installFastFill(e[5],at,info,e[3]);
+                else edge.installBiosDecoded(e[5],at,0,e[1],boundary+1,boundary+1,
+                    false,false,false,new String[]{"0001020304"});
+                throw new AssertionError("se permitió invadir la zona de pila/vectores");
+            }catch(IllegalStateException ex){
+                if(!ex.getMessage().contains("no pertenece"))throw ex;
+            }
+            if(edge.rw(at)!=0x12345678||edge.rw(boundary)!=0x9876abcd)
+                throw new AssertionError("el rechazo produjo una escritura parcial");
+        }
         try(OutputStream out=new BufferedOutputStream(Files.newOutputStream(Paths.get(args[0])))){
             out.write("P6\n240 160\n255\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             for(int c:g.pixels()){out.write(c>>>16);out.write(c>>>8);out.write(c);}

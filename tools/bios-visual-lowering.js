@@ -1,6 +1,8 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
 const ROM=0x08000000,VRAM=0x06000000,VRAM_END=0x06018000,EWRAM=0x02000000,EWRAM_END=0x02040000;
+const IWRAM=0x03000000,IWRAM_SAFE_END=0x03007f00;
+const inWorkRam=(dest,end)=>end>dest&&(dest>=EWRAM&&end<=EWRAM_END||dest>=IWRAM&&end<=IWRAM_SAFE_END);
 const SERVICES=[0x0c,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18];
 function argCount(service){return service===0x10||service===0x0c?3:2;}
 const hex=v=>"0x"+(v>>>0).toString(16);
@@ -206,7 +208,7 @@ function callPlan(rom,p,thumb,service,siteBytes){
     if(service===0x0c){
         const control=loads[2].value,words=control&0xfffff,at=source-ROM;
         const destEnd=dest+4*words;
-        const inRam=dest>=EWRAM&&destEnd<=EWRAM_END, inVideo=dest>=VRAM&&destEnd<=VRAM_END;
+        const inRam=inWorkRam(dest,destEnd),inVideo=dest>=VRAM&&destEnd<=VRAM_END;
         if((control&0xfff00000)!==0x01000000||!words||(words&7)||words>0x6000||
             at<0xc0||at+4>rom.length||((source|dest)&3)||(!inRam&&!inVideo))return null;
         const overlaps=(a,b)=>at<b&&at+4>a;
@@ -215,8 +217,8 @@ function callPlan(rom,p,thumb,service,siteBytes){
     }
     const halfword=service===0x12||service===0x15||service===0x17||service===0x18,
         rle=service===0x14||service===0x15,huff=service===0x13;
-    const start=halfword?VRAM:EWRAM,end=halfword?VRAM_END:EWRAM_END;
-    if(dest<start||dest>=end||(halfword&&(dest&1))||((huff||count===3)&&(dest&3)))return null;
+    if(!(halfword?dest>=VRAM&&dest<VRAM_END:inWorkRam(dest,dest+1))||
+        (halfword&&(dest&1))||((huff||count===3)&&(dest&3)))return null;
     const d=count===3?decodeBitPack(rom,source-ROM,info-ROM):
         huff?decodeHuffman(rom,source-ROM):service>=0x16?decodeDelta(rom,source-ROM,service):
         decode(rom,source-ROM,rle,halfword);
@@ -226,7 +228,8 @@ function callPlan(rom,p,thumb,service,siteBytes){
     const zeroFrom=dest+(halfword?(d.size+1)&~1:d.size);
     const crosses=(a,b)=>source-ROM<b&&d.end>a;
     const contractCrosses=(a,b)=>info&&info-ROM<b&&info-ROM+8>a;
-    if(destEnd>end||crosses(first,p+siteBytes)||contractCrosses(first,p+siteBytes)||
+    if(!(halfword?dest>=VRAM&&destEnd<=VRAM_END:inWorkRam(dest,destEnd))||
+        crosses(first,p+siteBytes)||contractCrosses(first,p+siteBytes)||
         (info&&crosses(info-ROM,info-ROM+8)))return null;
     for(const a of loads)if(crosses(a.literal,a.literal+4)||contractCrosses(a.literal,a.literal+4))return null;
     return {source,dest,info,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),

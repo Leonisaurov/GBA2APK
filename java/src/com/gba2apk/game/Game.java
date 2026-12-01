@@ -595,11 +595,16 @@ public final class Game {
         }
     }
 
+    // Do not lower writes into the reserved BIOS stack/vector page.
+    private static boolean biosWorkRam(int start,int end){
+        return end>start&&(start>=0x02000000&&end<=0x02040000||start>=0x03000000&&end<=0x03007f00);
+    }
+
     void installBiosDecoded(int source,int dest,int info,int sourceEnd,int destEnd,int zeroFrom,
                             boolean rle,boolean halfword,boolean clearR3,String[] data){
-        int start=halfword?0x06000000:0x02000000,end=halfword?0x06018000:0x02040000;
-        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||(info!=0&&R[2]!=info)||dest<start||destEnd>end||
-                destEnd<=dest||(halfword&&(dest&1)!=0))
+        boolean fits=halfword?dest>=0x06000000&&destEnd<=0x06018000&&destEnd>dest&&(dest&1)==0:
+            biosWorkRam(dest,destEnd);
+        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||(info!=0&&R[2]!=info)||!fits)
             unsupported("transferencia BIOS no pertenece al recurso traducido");
         int at=dest,pending=0;
         for(String group:data)for(int p=0;p<group.length();p+=2){
@@ -622,8 +627,7 @@ public final class Game {
         if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||R[2]!=control||
                 (control&0xfff00000)!=0x01000000||words==0||(words&7)!=0||words>0x6000||
                 ((source|dest)&3)!=0||
-                !(dest>=0x02000000&&dest<0x02040000&&end<=0x02040000||
-                  dest>=0x06000000&&dest<0x06018000&&end<=0x06018000))
+                !(biosWorkRam(dest,end)||dest>=0x06000000&&end>dest&&end<=0x06018000))
             unsupported("relleno BIOS no pertenece al recurso traducido");
         for(int addr=dest;addr<end;addr+=4)ww(addr,value);
         R[1]=end;R[3]=value;

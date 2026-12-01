@@ -20,7 +20,9 @@ Las llamadas BIOS directas y a través de envoltorios conservan sus
 argumentos cuando el programa mueve un puntero por un registro temporal
 o calcula la dirección de destino. El análisis exige un literal
 demostrable y conserva los controles de solapamiento, tamaño y RAM.
-Se prueban LZ77, RLE, BitUnPack y el relleno de CpuFastSet.
+Se prueban LZ77, RLE, BitUnPack y el relleno de CpuFastSet. También se
+verifican LZ77, RLE y relleno a la RAM interna, al borde de la zona
+reservada de pila/vectores y sin aceptar espejos.
 
 Las transferencias de paletas RGB15 a dos búferes conservan la paleta
 y su tamaño cuando ambos pasan por registros temporales, o cuando la

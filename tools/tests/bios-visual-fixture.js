@@ -40,12 +40,13 @@ const stackWrap=[fixtures[0],ramFixtures[3],bitFixtures[1],fastFixtures[0]]
 const crossWrap=[fixtures[0],fixtures[1]].map(f=>Object.assign({},f,{veneer:true,cross:true}));
 const aliases=[fixtures[0],ramFixtures[3],bitFixtures[0],fastFixtures[1]]
     .map((f,i)=>({...f,alias:true,veneer:i>=2}));
+const innerRam=[ramFixtures[0],ramFixtures[3],fastFixtures[1]].map(f=>({...f,iwram:true}));
 for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),huffFixtures,wrap(huffFixtures),
         deltaFixtures,wrap(deltaFixtures),bitFixtures,wrap(bitFixtures),fastFixtures,wrap(fastFixtures),
-        stackWrap,crossWrap,aliases).entries()){
+        stackWrap,crossWrap,aliases,innerRam).entries()){
     const b=Buffer.alloc(0x41000),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p),
           thumb=f.thumb,gbaSrc=0x1400+i*0x40,relative=i*0x22,
-          dest=f.fast?(f.wram?0x02010000:VIDEO)+2*relative:
+          dest=f.iwram?(f.fast?0x03007ec0:0x03007ef8):f.fast?(f.wram?0x02010000:VIDEO)+2*relative:
               f.huff||f.pack?0x02010000+2*relative:f.wram?0x02010001+relative:VIDEO+relative,
           service=f.fast?0x0c:f.pack?0x10:f.delta||(f.huff?0x13:(f.rle?0x14:0x11)+(f.wram?0:1)),
           info=f.pack?gbaSrc+0x20:0,contract=f.fast?(0x01000000|f.fast):f.pack?ROM+info:0;
@@ -174,11 +175,17 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
         }
     }
     assert.equal(p.sourceEnd,ROM+sourceEnd);
-    const other=Buffer.from(b);other.writeUInt32LE(f.fast?0x03000000:f.wram?VIDEO:0x02000000,destLiteral);assert.equal(prove(other),null);
+    const other=Buffer.from(b);other.writeUInt32LE(f.fast?0x04000000:f.wram?VIDEO:0x02000000,destLiteral);assert.equal(prove(other),null);
     const bad=Buffer.from(b);
     if(f.fast)bad.writeUInt32LE(8,contractLiteral);
     else if(f.pack)bad[info+2]=3;else bad[gbaSrc]^=1;
     assert.equal(prove(bad),null);
+    if(f.iwram){
+        const reserved=Buffer.from(b);reserved.writeUInt32LE(dest+8,destLiteral);
+        assert.equal(prove(reserved),null);
+        const mirror=Buffer.from(b);mirror.writeUInt32LE(dest+0x8000,destLiteral);
+        assert.equal(prove(mirror),null);
+    }
     const clobber=Buffer.from(b);clobber.fill(0,swi-(thumb?2:4),swi);assert.equal(prove(clobber),null);
     const over=Buffer.from(b);over.writeUInt32LE((f.wram?0x0203ffff:VIDEO+0x17ffe)+(f.alias?4:0),destLiteral);assert.equal(prove(over),null);
     if(f.wram&&f.rle){
