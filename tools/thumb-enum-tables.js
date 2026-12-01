@@ -400,6 +400,51 @@ function prepare(rom,world=[]){
         sites.set(ROM+p,`R[1]=R[0]==${addr}?${b}:g.rw(R[0]+4);`);
         sites.set(ROM+p+2,`R[0]=R[0]==${addr}?${a}:g.rw(R[0]);`);
     }
+    // Coordinate updates consume a complete signed direction grid.
+    // Require independent consumers (plain and scaled additions), then
+    // lower all proved aliases, including signed tests and object writes.
+    // The byte index can exceed the proved grid; preserve the normal read
+    // in that case instead of clamping or treating adjacent bytes as data.
+    const grids=new Map(),gridReaders=[];
+    for(const p of find(rom,0xf800,0x4800,HEADER+4,rom.length-44)){
+        const base=source(p),at=base-ROM;
+        if(base===null||(at&3)||!ok(at,36)||at<p+44&&at+36>p-4)continue;
+        const op=h(p)&0xff00,reads=[];let kind=-1;
+        if(op===0x4b00&&eq(p-4,[0xb510,0x0600])&&eq(p+2,[0x0d80,0x18c0,0x8803])){
+            const a=p+8,shift=(h(a)&0xfe3f)===0x001b?(h(a)>>>6&7):0,q=a+(shift?2:0);
+            if(!eq(q,[0x880c,0x191b,0x800b,0x8840])||
+                shift&&h(q+8)!==(shift<<6)||
+                !eq(q+8+(shift?2:0),[0x8811,0x1840,0x8010,0xbc10,0xbc01,0x4700]))continue;
+            reads.push([p+6,3,"R[0]"],[q+6,0,"R[0]+2"]);kind=shift?1:0;
+        }else if(op===0x4900&&eq(p+2,[0x0d80,0x1845,0x2000,0x5e29,0x2900,0xdd04])&&
+            eq(p+38,[0x2002,0x5e29,0x2900,0xdd04])){
+            reads.push([p+8,1,"R[5]+R[0]",true],[p+40,1,"R[5]+R[0]",true]);
+        }else if(op===0x4a00&&eq(p-2,[0x0609])&&eq(p+2,[0x0d89,0x1889,0x880a])){
+            // Same delta pair updates two adjacent object halfwords.
+            const tails=[
+                [0x8c03,0x18d2,0x8402,0x8849,0x8c42,0x1889,0x8441,0x4770],
+                ...[1,2,3].map(n=>[0x0012|n<<6,0x8c03,0x18d2,0x8402,0x8849,0x0009|n<<6,0x8c42,0x1889,0x8441,0x4770]),
+                [0x0053,0x18d2,0x8c03,0x18d2,0x8402,0x8849,0x004a,0x1889,0x8c42,0x1889,0x8441,0x4770]];
+            const tail=tails.find(a=>eq(p+8,a));if(!tail)continue;
+            reads.push([p+6,2,"R[1]"],[p+8+2*tail.indexOf(0x8849),1,"R[1]+2"]);
+        }else continue;
+        if(!grids.has(base)){
+            const values=Array.from({length:18},(_,j)=>h(at+2*j)),pairs=new Set();
+            if(grids.size>=16||values[0]!==0||values[1]!==0||values.some(v=>![0,1,65535].includes(v)))continue;
+            for(let j=0;j<18;j+=2)pairs.add(values[j]+65536*values[j+1]);
+            if(pairs.size!==9)continue;
+            grids.set(base,{values,kinds:new Set()});
+        }
+        if(kind>=0)grids.get(base).kinds.add(kind);
+        gridReaders.push({base,reads});
+    }
+    for(const {base,reads} of gridReaders){
+        const {values,kinds}=grids.get(base);
+        if(kinds.size!==2)continue;
+        memberships.set(base,values);
+        for(const [p,dst,src,signed] of reads)
+            sites.set(ROM+p,`R[${dst}]=NativeThumbEnumTables.member(g,${src},0x${base.toString(16)}${signed?",true":""});`);
+    }
     // This unsigned-byte classifier addresses the entire 256-entry
     // domain. Represent each semantic flag as a bitset and reject banks
     // that cannot be proved to hold the bounded one-hot categories.
@@ -457,9 +502,10 @@ function prepare(rom,world=[]){
 function emit(dir,memberships,flagSets,bitBanks){
     const lines=["package com.gba2apk.game;","final class NativeThumbEnumTables {"];
     for(const [base,values] of memberships)lines.push(`private static final int[] M${base}={${values.join(",")}};`);
-    lines.push("static int member(Game g,int p,int base){int d=p-base;if(d>=0&&(d&1)==0)switch(base){");
-    for(const [base,values] of memberships)lines.push(`case ${base}:if(d<${values.length*2})return M${base}[d>>>1];break;`);
-    lines.push("}return g.ldrh(p);}");
+    lines.push("static int member(Game g,int p,int base){return member(g,p,base,false);}",
+        "static int member(Game g,int p,int base,boolean signed){int d=p-base;if(d>=0&&(d&1)==0)switch(base){");
+    for(const [base,values] of memberships)lines.push(`case ${base}:if(d<${values.length*2}){int v=M${base}[d>>>1];return signed?(short)v:v;}break;`);
+    lines.push("}return signed?g.ldrsh(p):g.ldrh(p);}");
     for(const [base,IDs] of flagSets)lines.push(`private static final int[] F${base}={${IDs.join(",")}};`);
     lines.push("static int flagId(Game g,int p,int base){int d=p-base;if(d>=0&&d%28<24)switch(base){");
     for(const [base,IDs] of flagSets)lines.push(`case ${base}:if(d<${IDs.length*28/24})return F${base}[d/28*24+d%28];break;`);

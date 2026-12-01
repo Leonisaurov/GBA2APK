@@ -341,3 +341,32 @@ for(const [f,scan,bound,bank] of [[0x280,0x340,0x540,0x790],[0x2c6,0x3a0,0x5b2,0
     }
 }
 console.log("PASS positional stack flag pairs and rejecting selectors");
+for(const [first,second,obj,bank,scale] of [[0x2a0,0x2ee,0x41c,0x6a4,4],[0x31a,0x3a0,0x49a,0x750,2]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const lit=(p,r,q)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,ROM+bank);};
+    for(const [f,s] of [[first,0],[second,scale]]){
+        seq(f,[0xb510,0x0600,0,0x0d80,0x18c0,0x8803,...(s?[0x001b|s<<6]:[]),
+            0x880c,0x191b,0x800b,0x8840,...(s?[s<<6]:[]),
+            0x8811,0x1840,0x8010,0xbc10,0xbc01,0x4700]);
+        lit(f+4,3,(f+40)&~3);
+    }
+    seq(obj,[0x0609,0,0x0d89,0x1889,0x880a,0x0053,0x18d2,0x8c03,0x18d2,0x8402,
+        0x8849,0x004a,0x1889,0x8c42,0x1889,0x8441,0x4770]);lit(obj+2,2,(obj+44)&~3);
+    const data=[[0,0],[-1,-1],[0,1],[1,-1],[0,-1],[1,1],[-1,0],[-1,1],[1,0]].flat().map(v=>v&65535);
+    seq(bank,data);h(bank+36,0x1234);
+    const sign=obj+72;
+    seq(sign+2,[0x0d80,0x1845,0x2000,0x5e29,0x2900,0xdd04]);
+    seq(sign+38,[0x2002,0x5e29,0x2900,0xdd04]);lit(sign,1,(sign+56)&~3);
+    const seen=x=>prepare(x),proof=seen(b);
+    assert.deepEqual(proof.memberships.get(ROM+bank),data);
+    for(const p of [first+10,first+18,second+10,second+20,obj+8,obj+20,sign+8,sign+40])assert.ok(proof.sites.has(ROM+p));
+    assert.match(proof.sites.get(ROM+sign+40),/,true\)/);
+    for(const mutate of [x=>x.writeUInt16LE(2,bank+34),x=>x.writeUInt16LE(0xffff,bank),
+        x=>x.writeUInt16LE(0x0040,second+22),x=>x.writeUInt32LE(ROM+first,(first+40)&~3)]){
+        const bad=Buffer.from(b);mutate(bad);assert.equal(seen(bad).memberships.has(ROM+bank),false);
+    }
+    const brokenAlias=Buffer.from(b);brokenAlias.writeUInt16LE(0x4444,obj+32);
+    assert.ok(seen(brokenAlias).memberships.has(ROM+bank));assert.equal(seen(brokenAlias).sites.has(ROM+obj+20),false);
+}
+console.log("PASS all nine signed coordinate pairs, relocated scoped aliases, and invalid selector/record evidence");
