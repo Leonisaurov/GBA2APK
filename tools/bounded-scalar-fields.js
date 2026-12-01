@@ -897,12 +897,25 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
     }
     if(!refs.size)return {copies,strings};
     for(const p of find(rom,0xf800,0xf000,0xca,rom.length-3)){
-        const lo=h(p+2),dst=h(p-2),add=h(p-4),size=h(p-6),move=h(p-8);
-        if((lo&0xf800)!==0xf800||(dst&0xff00)!==0xa800||(add&0xff00)!==0x3100||
-            (size&0xff00)!==0x2200||(add&3))continue;
-        const b=refs.get(p+4+((h(p)<<21)>>9)+2*(lo&2047)),bytes=size&255;
-        if(!b||bytes<24||bytes>128||(bytes&3))continue;
-        let ref=literal(p-8,1);
+        const lo=h(p+2);
+        if((lo&0xf800)!==0xf800)continue;
+        const b=refs.get(p+4+((h(p)<<21)>>9)+2*(lo&2047));
+        if(!b)continue;
+        const dst=h(p-2),add=h(p-4),size=h(p-6),move=h(p-8);
+        let ref=null,delta=0,destDisp=0,bytes=0;
+        if((dst&0xff00)===0xa800&&(add&0xff00)===0x3100&&(size&0xff00)===0x2200&&!(add&3)){
+            bytes=size&255;delta=add&255;destDisp=4*(dst&255);
+            ref=literal(p-8,1);
+        }else if((dst&0xf83f)===0x0012&&(size===0x4668||(size&0xff00)===0xa800)){
+            // movs r2,#base; optional stack adjustment;
+            // mov r0,sp / add r0,sp,#disp; ldr r1,...;
+            // lsls r2,r2,#shift. Multiply without wrapping before bounding.
+            const init=(move&0xff87)===0x4485?h(p-10):move;
+            if((init&0xff00)!==0x2200)continue;
+            bytes=(init&255)*2**(dst>>>6&31);destDisp=size===0x4668?0:4*(size&255);
+            ref=literal(p-4,1);
+        }
+        if(bytes<24||bytes>1024||(bytes&3))continue;
         if(!ref&&(move&0xff87)===0x4601){
             const high=move>>>3&15;
             if(high<8||high>11)continue;
@@ -914,7 +927,7 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
             }
         }
         if(!ref)continue;
-        const source=ref.address+(add&255),off=source-ROM;
+        const source=ref.address+delta,off=source-ROM;
         const overlap=(x,n,y,m)=>x<y+m&&y<x+n;
         if((off&3)||!fit(off,bytes)||overlap(off,bytes,b.off,codeSize)||
             overlap(off,bytes,ref.q,4)||overlap(off,bytes,p-8,12))continue;
@@ -927,16 +940,17 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
                 if(c>=65&&c<=90||c>=97&&c<=122)letters++;
                 value+=String.fromCharCode(c);
             }
-            if(value.length<3||value.length===80||letters<2||!fit(at,value.length+1)||
+            if((value.length!==0&&(value.length<3||letters<2))||value.length===80||!fit(at,value.length+1)||
                 rom.readUInt8(at+value.length)!==0||overlap(at,value.length+1,off,bytes)||
                 overlap(at,value.length+1,b.off,codeSize))break;
             let readable=value.length+1;
             while((at+readable)%4!==0&&fit(at+readable,1)&&rom.readUInt8(at+readable)===0&&
                 !overlap(at+readable,1,off,bytes)&&!overlap(at+readable,1,b.off,codeSize))readable++;
-            words.push(addr);text.push({address:addr,bytes:readable,text:value});distinct.add(addr);
+            words.push(addr);text.push({address:addr,bytes:readable,text:value});
+            if(value.length)distinct.add(addr);
         }
         if(words.length*4!==bytes||distinct.size<4)continue;
-        copies.push({source,returnLink:ROM+p+5,destDisp:4*(dst&255),wrapper:b.wrapper,start:b.start,words});
+        copies.push({source,returnLink:ROM+p+5,destDisp,wrapper:b.wrapper,start:b.start,words});
         strings.push(...text);
         if(copies.length===32)break;
     }
