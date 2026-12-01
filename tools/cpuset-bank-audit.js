@@ -30,9 +30,9 @@ function inspect(rom,p){
 function classify(rom,bank,details=false){
     const thumbEntry=bank.thumbEntry!==false;
     const start=bank.source-ROM,end=start+bank.bytes,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
-    const queue=[{p:start,thumb:thumbEntry,prev:null,via:"root"}],seen=new Map(),code=new Set(),literal=new Set(),
-        entries=new Set([bank.dest|Number(thumbEntry)]),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
-        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map();
+    const roots=bank.entryPoints||[bank.dest|Number(thumbEntry)],queue=[],seen=new Map(),code=new Set(),literal=new Set(),
+        entries=new Set(),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
+        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set();
     function edge(p,thumb,prev=null,entry=true,via="edge"){
         if(p<start||p+(thumb?2:4)>end||(p&(thumb?1:3))){
             findings.add("destino fuera del banco");return;
@@ -48,8 +48,11 @@ function classify(rom,bank,details=false){
             literal.add(p+i);
         }
     }
+    for(const address of roots)edge(start+(address&~1)-bank.dest,!!(address&1),null,true,"root");
     for(let cursor=0;cursor<queue.length;cursor++){
         const {p,thumb,prev,via}=queue[cursor],key=p*2+Number(thumb);
+        if(!origins.has(key))origins.set(key,new Set());
+        origins.get(key).add(prev);
         if(details){
             if(!incoming.has(key))incoming.set(key,new Set());
             incoming.get(key).add(via);
@@ -117,6 +120,19 @@ function classify(rom,bank,details=false){
                         target=prev+8+(kind===0xe2800000?delta:-delta),intoThumb=(target&1)!==0;
                     links.set(key,prev);edge(target&~1,intoThumb);
                     if(intoThumb)stateChanges.add(bank.dest+p-start);
+                }else if(cond===14&&bank.entryPoints&&rm<13&&adr===0xe1a0e00f&&p-12>=start&&
+                    ((w(p-8)&0xffff0000)>>>0)===0xe92d0000&&(w(p-8)&(1<<14))&&
+                    ((w(p-12)&0xff7ff000)>>>0)===((0xe51f0000|(rm<<12))>>>0)&&
+                    origins.has((p-8)*2)&&origins.get((p-8)*2).size===1&&origins.get((p-8)*2).has(p-12)&&
+                    origins.has((p-4)*2)&&origins.get((p-4)*2).size===1&&origins.get((p-4)*2).has(p-8)){
+                    const load=w(p-12),at=p-4+((load&0x800000)?1:-1)*(load&4095);
+                    const target=at>=start&&at+4<=end&&!(at&3)?w(at):0;
+                    if(target<ROM+0xc0||target-ROM+4>rom.length||(target&1)===0&&(target&3)){
+                        findings.add("llamada ARM externa inválida");unresolved.add(bank.dest+p-start);
+                    }else{
+                        for(const [address,prior] of [[p-8,p-12],[p-4,p-8],[p,p-4]])links.set(address*2,prior);
+                        pool(at);externalTargets.add(target);edge(p+4,false,null,true,"call-return");
+                    }
                 }else if(rm!==14){
                     findings.add("BX indirecto sin destino probado");unresolved.add(bank.dest+p-start);
                 }
@@ -141,7 +157,7 @@ function classify(rom,bank,details=false){
     const classified=code.size+Array.from(literal).filter(p=>!code.has(p)).length;
     return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
         entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),
-        ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns),
+        ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns),externalTargets:Array.from(externalTargets),
             callOnlyArm:instructions.filter(i=>!i.thumb&&incoming.get((start+i.offset)*2).size===1&&
                 incoming.get((start+i.offset)*2).has("call")).map(i=>i.offset)}:{}),
         scope:"solo diagnóstico; no instala código ni datos"};

@@ -128,6 +128,8 @@ if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cart
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
 const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
+const armStartupBanks=initRanges.length?require("./crt-resource-audit").proveArmStartupBanks(rom,initRanges):[];
+const armBankSites=new Map(armStartupBanks.map((p,i)=>[p.site,i]));
 const typedCall=new Map(),typedRow=new Map();
 typedCrt.forEach((p,i)=>{typedCall.set(p.call,i);typedRow.set(p.call-8,i);});
 const crtForwarders=[];
@@ -918,6 +920,11 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(!NativeCrtData.initialize${i}(g)){ ${c} }`;
         for(const r of initRanges[i].records){seedTarget(r.startGetter);seedTarget(r.endGetter);}
       }
+      if(armBankSites.has(a)&&c!==null){
+        const i=armBankSites.get(a);
+        c=`if(!NativeCrtData.armBank${i}(g)){ ${c} }`;
+        for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
+      }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
@@ -1295,7 +1302,7 @@ if (javaDir) {
     if(missingCrtKey||crtForwarders.some(f=>!keys.has(f.destination)))
       throw new Error("Faltan bloques comprobados del puente CRT en la compilación");
   }
-  const installedBanks=cpuSetPlans.concat(dmaArm?dmaArm.plans:[],thumbLoopBank?thumbLoopBank.plans:[]);
+  const installedBanks=cpuSetPlans.concat(dmaArm?dmaArm.plans:[],thumbLoopBank?thumbLoopBank.plans:[],armStartupBanks);
   const mp2kMixer=mp2k?mp2kModule.mixer(rom,cpuSetPlans,mp2k.banks):null;
   for(const bank of installedBanks)for(const ins of bank.instructions){
     const address=bank.dest+ins.offset,key=address|Number(ins.thumb),off=bank.source-ROM_BASE+ins.offset;
@@ -1338,7 +1345,8 @@ if (javaDir) {
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
-  if(typedCrt.length||initRanges.length)require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges);
+  if(typedCrt.length||initRanges.length||armStartupBanks.length)
+    require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges,armStartupBanks);
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
   if(monoGlyphPlans.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans);
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);

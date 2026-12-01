@@ -234,7 +234,72 @@ function initializeRanges(rom){
     return plans;
 }
 
-function emitJava(dir,plans,initializers=[]){
+// Diagnostic only: associate a second startup stage's IWRAM CpuSet bank
+// with the actual ARM interworking veneers that export its entry points.
+// A discovered bank is not writable/dispatchable until all uses are proved.
+function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
+    const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),result=[];
+    const ldr=(p,rd)=>{
+        if(!fit(p,4))return null;
+        const op=w(p);
+        if(((op&0xff7ff000)>>>0)!==((0xe51f0000|(rd<<12))>>>0))return null;
+        const q=p+8+((op&0x800000)?1:-1)*(op&4095);
+        return !(q&3)&&fit(q,4)?w(q):null;
+    };
+    for(const init of initializers){
+        const handoff=init.site-ROM+4;
+        if(!fit(handoff,8)||(w(handoff+4)&0xfffffff0)!==(0xe12fff10|0))continue;
+        const reg=w(handoff+4)&15,entry=ldr(handoff,reg)-ROM;
+        if((entry&3)||!fit(entry,24))continue;
+        for(let p=entry+12;p<=entry+32&&fit(p,4);p+=4){
+            if(w(p)!==0xef0b0000)continue;
+            const source=ldr(p-12,0),dest=ldr(p-8,1),control=ldr(p-4,2);
+            if(source===null||dest===null||control===null||(source|dest)&3||
+                ((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)continue;
+            const bytes=(control&0x1fffff)*((control&0x04000000)?4:2);
+            if(bytes<32||bytes>0x2000||dest<0x03000000||dest+bytes>0x03007ffc||
+                !fit(source-ROM,bytes)||overlaps(source-ROM,bytes,entry,p+4-entry))continue;
+            const rootSet=new Set();
+            const o=source-ROM;
+            const contains=v=>v>=dest&&v+4<=dest+bytes&&!(v&3);
+            const boot=8+4*((w(0)<<8)>>8);
+            if(fit(boot,12)&&ldr(boot+4,1)===0x03007ffc&&w(boot+8)===0xe5810000&&contains(ldr(boot,0)))
+                rootSet.add(ldr(boot,0));
+            for(let q=0xc0;q+12<=rom.length;q+=4){
+                if(w(q+4)!==0xe51ff004||![0xe7fd4778,0x46c04778].includes(w(q))||overlaps(o,bytes,q,12))continue;
+                const target=w(q+8);
+                if(contains(target))rootSet.add(target);
+                if(rootSet.size>128)break;
+            }
+            if(!rootSet.size||rootSet.size>128)continue;
+            const bank={source,dest,bytes,control,site:ROM+p,entryPoints:Array.from(rootSet).sort((a,b)=>a-b)};
+            result.push(bank);
+        }
+    }
+    return result;
+}
+
+function proveArmStartupBanks(rom,initializers){
+    const audit=require("./cpuset-bank-audit"),candidates=discoverArmStartupBanks(rom,initializers),plans=[];
+    for(const bank of candidates){
+        const code=audit.classify(rom,bank,true);
+        if(code.findings.length||code.unclassifiedBytes<0||!code.instructions.length||
+            candidates.some(other=>other!==bank&&overlaps(other.dest,other.bytes,bank.dest,bank.bytes)))continue;
+        const literals=code.literals.slice().sort((a,b)=>a-b),values=literals.map(p=>rom.readUInt32LE(bank.source-ROM+p));
+        const valid=v=>v<=65535||v>=ROM&&v-ROM<rom.length||v>=0x02000000&&v<=0x02040000||
+            v>=0x03000000&&v<=0x03008000||v>=0x04000000&&v<0x04000400||v===((v&255)*0x01010101)>>>0;
+        if(values.some(v=>!valid(v)))continue;
+        const spans=[];
+        for(const ins of code.instructions.slice().sort((a,b)=>a.offset-b.offset)){
+            if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
+            else spans.push(ins.offset,ins.offset+ins.width);
+        }
+        plans.push({...bank,spans,literals,values,instructions:code.instructions,externalTargets:code.externalTargets});
+    }
+    return plans;
+}
+
+function emitJava(dir,plans,initializers=[],armBanks=[]){
     const fs=require("node:fs"),path=require("node:path"),out=["package com.gba2apk.game;","final class NativeCrtData {"],
         hex=v=>"0x"+(v>>>0).toString(16), methods=[];
     for(const [i,p] of plans.entries()){
@@ -268,9 +333,14 @@ function emitJava(dir,plans,initializers=[]){
             `initialWord(g,p,${hex(r.startGetter)});initialWord(g,p+4,${hex(r.endGetter)});initialWord(g,p+8,0);initialWord(g,p+12,0);p+=16;`);
         out.push("return true;}");
     }
+    for(const [i,p] of armBanks.entries())
+        out.push(`static boolean armBank${i}(Game g){int[] r=g.R;`,
+            `if(r[0]!=${hex(p.source)}||r[1]!=${hex(p.dest)}||r[2]!=${hex(p.control)})return false;`,
+            `g.installTypedIwramBank(${hex(p.dest)},${p.bytes},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});`,
+            "return true;}");
     if(initializers.length)out.push("static void initialWord(Game g,int p,int v){g.wh(p,v);g.wh(p+2,v>>>16);}");
     for(const method of methods)out.push(method);
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeCrtData.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,emitJava};
+module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,emitJava};
