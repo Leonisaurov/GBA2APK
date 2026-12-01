@@ -78,3 +78,40 @@ for(const id of [2,3,4,5]){
         0,0,value,1].join(" ")+"\n");
 }
 console.log("PASS four ARM separate-store DMA3 producers and 24 refusing mutations");
+
+for(const thumb of [false,true]){
+    const id=thumb?7:6,code=Buffer.alloc(0xc00),put=(p,v)=>code.writeUInt32LE(v>>>0,p),
+        start=0x300,src=0xa00,pool=0x380,dest=thumb?0x03002000:0x02002000,
+        count=thumb?16:8,control=thumb?0x8000:0x8400,port=0x040000d4,marker=0x7f+Number(thumb);
+    let at=start;
+    const emit=v=>{const p=at;put(p,v);at+=4;return p;};
+    const load=(r,ptr)=>emit(0xe59f0000|r<<12|(ptr-at-8));
+    put(0,0xea000000|(start-8)/4);code[0xb2]=0x96;
+    [port,ROM+src,dest,0xdead0000|count,0xabcd0000|control,dest+Number(thumb)]
+        .forEach((v,i)=>put(pool+4*i,v));
+    load(4,pool);
+    const source=()=>{load(2,pool+4);return emit(0xe5842000);};
+    const destination=()=>{load(2,pool+8);return emit(0xe5842004);};
+    const setCount=()=>{load(2,pool+12);return emit(0xe1c420b8);};
+    let srcStore,countStore,dstStore;
+    if(!thumb){srcStore=source();dstStore=destination();countStore=setCount();}
+    else{countStore=setCount();dstStore=destination();srcStore=source();}
+    load(2,pool+16);
+    const site=emit(0xe1c420ba);
+    load(12,pool+20);emit(0xe1a0e00f);emit(0xe12fff1c);emit(0xeafffffe);
+    if(thumb){code.writeUInt16LE(0x2600|marker,src);code.writeUInt16LE(0x4770,src+2);}
+    else{put(src,0xe3a06000|marker);put(src+4,0xe12fff1e);}
+    const prove=b=>api.proveArmStartupBanks(b).filter(p=>p.dma),plans=prove(code);
+    assert.equal(plans.length,1);
+    assert.equal(plans[0].argumentsFrom,"arm-strh-slice");assert.equal(plans[0].site,ROM+site);
+    assert.equal(plans[0].bytes,32);assert.equal(plans[0].control,(control<<16|count)>>>0);
+    assert.deepEqual(plans[0].entryPoints,[dest+Number(thumb)]);
+    for(const [slot,v] of [[pool,port-12],[pool+8,0x03007ff4],[pool+12,0],[pool+16,control|0x1000],
+        [countStore,0xe5842008],[site,0xe1a00000],[srcStore,0x05842000],[dstStore,0xe5842000],
+        [pool+20,0x02003000]]){
+        const bad=Buffer.from(code);bad.writeUInt32LE(v>>>0,slot);assert.equal(prove(bad).length,0);
+    }
+    fs.writeFileSync(out+"/stm-"+id+".gba",code);
+    fs.writeFileSync(out+"/stm-"+id+".expect",[dest,marker,thumb?4:8,4,port,count,ROM+src,0,0,2,2].join(" ")+"\n");
+}
+console.log("PASS two ARM STRH DMA3 count/control producers and 18 refusing mutations");

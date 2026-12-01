@@ -1147,14 +1147,22 @@ public final class Game {
         return true;
     }
     boolean writeProvenDmaRamBank(int register,int written,int source,int dest,int control,int[] spans,int[] offsets,int[] values){
+        if(register!=0x040000dc||written!=control)return false;
+        return commitProvenDmaRamBank(false,source,dest,control,spans,offsets,values);
+    }
+    boolean writeProvenDmaRamHalf(int register,int written,int source,int dest,int control,int[] spans,int[] offsets,int[] values){
+        if(register!=0x040000de||(written&65535)!=(control>>>16)||raw16(io,0xdc)!=(control&65535))return false;
+        return commitProvenDmaRamBank(true,source,dest,control,spans,offsets,values);
+    }
+    private boolean commitProvenDmaRamBank(boolean half,int source,int dest,int control,int[] spans,int[] offsets,int[] values){
         int mode=control>>>16;
-        if(!Program.NO_CARTRIDGE||typedDmaSrc!=-1||dmaRunning[3]||register!=0x040000dc||written!=control||
+        if(!Program.NO_CARTRIDGE||typedDmaSrc!=-1||dmaRunning[3]||
             mode!=0x8000&&mode!=0x8400||rw(0x040000d4)!=source||rw(0x040000d8)!=dest||
             (raw16(io,0xde)&0x8000)!=0)return false;
         typedDmaSrc=source;typedDmaDst=dest;typedDmaControl=control;
         typedDmaSpans=spans;typedDmaOffsets=offsets;typedDmaValues=values;
         try {
-            ww(register,control);
+            if(half)wh(0x040000de,mode);else ww(0x040000dc,control);
         } finally {
             typedDmaSrc=-1;typedDmaDst=typedDmaControl=0;
             typedDmaSpans=typedDmaOffsets=typedDmaValues=NO_DMA_FIELDS;

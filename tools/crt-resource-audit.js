@@ -549,12 +549,16 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
     // Separate ARM stores need not keep all three values live at once.
     // Trace operands backwards at their individual use, so a compiler can
     // reuse a scratch register or move a constant through an alias.
-    for(const p of armSites(0xfff00fff,0xe5800008,0xd0)){
-        const op=w(p),base=op>>>16&15,value=op>>>12&15;
+    // CNT can be programmed as a word or as a count followed by a
+    // width-preserving STRH to the enable/control register.
+    const wordControl=armSites(0xfff00fff,0xe5800008,0xd0),
+        halfControl=armSites(0xfff00fff,0xe1c000ba,0xd8);
+    for(const p of [...wordControl,...halfControl]){
+        const op=w(p),base=op>>>16&15,value=op>>>12&15,half=(op&4095)===0xba;
         if(base>12||value>12)continue;
         const pending=new Map(),resolved=new Map(),stores=new Set(),pools=[];
         const need=(r,claims)=>pending.set(r,(pending.get(r)||[]).concat(claims));
-        const claim=role=>({role,eval:v=>v>>>0});
+        const claim=(role,halfword=false)=>({role,eval:v=>halfword?v&65535:v>>>0});
         function assign(r,constant){
             const claims=pending.get(r)||[];
             for(const {role,eval:read} of claims){
@@ -565,12 +569,15 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
             pending.delete(r);
             return true;
         }
-        need(base,[claim("port")]);need(value,[claim("control")]);
+        need(base,[claim("port")]);need(value,[claim("control",half)]);
         for(let q=p-4;q>=Math.max(0xc0,p-48);q-=4){
             const ins=w(q),r=ins>>>12&15,n=ins>>>16&15,delta=ins&4095;
             if(((ins&0xfff00000)>>>0)===0xe5800000&&n<=12&&r<=12&&(delta===0||delta===4)&&!stores.has(delta)){
                 stores.add(delta);
                 need(n,[claim("port")]);need(r,[claim(delta===0?"source":"dest")]);
+            }else if(half&&((ins&0xfff00fff)>>>0)===0xe1c000b8&&n<=12&&r<=12&&!stores.has(8)){
+                stores.add(8);
+                need(n,[claim("port")]);need(r,[claim("count",true)]);
             }else if(((ins&0xffff0ff0)>>>0)===0xe1a00000&&r<=12&&(ins&15)<=12){
                 if(pending.has(r)){const roles=pending.get(r);pending.delete(r);need(ins&15,roles);}
             }else if(((ins&0xfe100000)>>>0)===0xe2000000&&r<=12&&n<=12){
@@ -594,9 +601,10 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
                     pools.push(q+8+((ins&0x800000)?1:-1)*(ins&4095));
                 }
             }
-            if(!pending.size&&stores.size===2){
-                const plan=armDmaPlan(p,q,pools,resolved.get("source"),resolved.get("dest"),resolved.get("control"),
-                    {base,value},"arm-str-slice");
+            if(!pending.size&&stores.size===(half?3:2)){
+                const control=half?(resolved.get("control")<<16|resolved.get("count"))>>>0:resolved.get("control");
+                const plan=armDmaPlan(p,q,pools,resolved.get("source"),resolved.get("dest"),control,
+                    {base,value,half},half?"arm-strh-slice":"arm-str-slice");
                 if(plan)result.push(plan);
                 if(result.length>64)return [];
                 break;
@@ -952,10 +960,10 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
             continue;
         }
         if(p.dma){
-            const {base,value,stm,writeback}=p.dma;
+            const {base,value,stm,writeback,half}=p.dma;
             const data=`${hex(p.source)},${hex(p.dest)},${hex(p.control)},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}}`;
             if(stm)out.push(`static boolean armBank${i}(Game g){return g.writeProvenDmaRamStm(${base},${stm.join(",")},${writeback},${data});}`);
-            else out.push(`static boolean armBank${i}(Game g){return g.writeProvenDmaRamBank(g.R[${base}]+8,g.R[${value}],${data});}`);
+            else out.push(`static boolean armBank${i}(Game g){return g.${half?"writeProvenDmaRamHalf":"writeProvenDmaRamBank"}(g.R[${base}]+${half?10:8},g.R[${value}],${data});}`);
             continue;
         }
         out.push(`static boolean armBank${i}(Game g){int[] r=g.R;`,
