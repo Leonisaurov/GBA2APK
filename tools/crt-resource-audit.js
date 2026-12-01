@@ -234,9 +234,9 @@ function initializeRanges(rom){
     return plans;
 }
 
-// Diagnostic only: associate a second startup stage's IWRAM CpuSet bank
-// with the actual ARM interworking veneers that export its entry points.
-// A discovered bank is not writable/dispatchable until all uses are proved.
+// Associate a direct startup CpuSet bank (including a proven second
+// stage) with the veneers that export its RAM entry points. A candidate
+// is not dispatched until its reachable code and literal roles are proved.
 function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
     const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),result=[];
     const ldr=(p,rd)=>{
@@ -246,18 +246,25 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         const q=p+8+((op&0x800000)?1:-1)*(op&4095);
         return !(q&3)&&fit(q,4)?w(q):null;
     };
+    if(!fit(0xc0,4)||(w(0)>>>24)!==0xea)return result;
+    const boot=8+4*((w(0)<<8)>>8),entryPoints=new Set();
+    if(!(boot&3)&&fit(boot,24))entryPoints.add(boot);
     for(const init of initializers){
-        const handoff=init.site-ROM+4;
-        if(!fit(handoff,8)||(w(handoff+4)&0xfffffff0)!==(0xe12fff10|0))continue;
-        const reg=w(handoff+4)&15,entry=ldr(handoff,reg)-ROM;
-        if((entry&3)||!fit(entry,24))continue;
+        const at=init.site-ROM+4;
+        if(!fit(at,8)||(w(at+4)&0xfffffff0)!==(0xe12fff10|0))continue;
+        const reg=w(at+4)&15,entry=ldr(at,reg)-ROM;
+        if(!(entry&3)&&fit(entry,24))entryPoints.add(entry);
+    }
+    for(const entry of entryPoints){
         for(let p=entry+12;p<=entry+32&&fit(p,4);p+=4){
             if(w(p)!==0xef0b0000)continue;
             const source=ldr(p-12,0),dest=ldr(p-8,1),control=ldr(p-4,2);
             if(source===null||dest===null||control===null||(source|dest)&3||
                 ((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)continue;
             const bytes=(control&0x1fffff)*((control&0x04000000)?4:2);
-            if(bytes<32||bytes>0x2000||dest<0x03000000||dest+bytes>0x03007ffc||
+            const regionEnd=dest>=0x02000000&&dest<0x02040000?0x02040000:
+                dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
+            if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||
                 !fit(source-ROM,bytes)||overlaps(source-ROM,bytes,entry,p+4-entry))continue;
             const rootSet=new Set();
             const o=source-ROM;
@@ -265,7 +272,6 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
                 const a=v&~1,thumb=v&1;
                 return a>=dest&&a+(thumb?2:4)<=dest+bytes&&(thumb||!(a&3));
             };
-            const boot=8+4*((w(0)<<8)>>8);
             if(fit(boot,12)&&ldr(boot+4,1)===0x03007ffc&&w(boot+8)===0xe5810000&&contains(ldr(boot,0)))
                 rootSet.add(ldr(boot,0));
             for(let q=0xc0;q+12<=rom.length;q+=4){
@@ -342,7 +348,7 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
     for(const [i,p] of armBanks.entries())
         out.push(`static boolean armBank${i}(Game g){int[] r=g.R;`,
             `if(r[0]!=${hex(p.source)}||r[1]!=${hex(p.dest)}||r[2]!=${hex(p.control)})return false;`,
-            `g.installTypedIwramBank(${hex(p.dest)},${p.bytes},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});`,
+            `g.installTypedRamBank(${hex(p.dest)},${p.bytes},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});`,
             "return true;}");
     if(initializers.length)out.push("static void initialWord(Game g,int p,int v){g.wh(p,v);g.wh(p+2,v>>>16);}");
     for(const method of methods)out.push(method);

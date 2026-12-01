@@ -128,7 +128,7 @@ if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cart
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
 const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
-const armStartupBanks=initRanges.length?require("./crt-resource-audit").proveArmStartupBanks(rom,initRanges):[];
+const armStartupBanks=typedCrtArg?require("./crt-resource-audit").proveArmStartupBanks(rom,initRanges):[];
 const armBankSites=new Map(armStartupBanks.map((p,i)=>[p.site,i]));
 const typedCall=new Map(),typedRow=new Map();
 typedCrt.forEach((p,i)=>{typedCall.set(p.call,i);typedRow.set(p.call-8,i);});

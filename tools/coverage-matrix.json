@@ -44,7 +44,21 @@
         "resource-contract"
       ],
       "open": [
-        "arbitrary indirect targets, mixed initialization tables, self-modifying code and structures not proved from the input"
+        "arbitrary indirect targets, mixed initialization tables and structures not proved from the input"
+      ]
+    },
+    {
+      "id": "executable-ram",
+      "domain": "ARM/Thumb code copied from ROM to IWRAM or EWRAM, exported entries, interworking and invalidation",
+      "gates": [
+        "executable-ram",
+        "iwram",
+        "memory-ranges",
+        "crt-forwarder",
+        "resource-contract"
+      ],
+      "open": [
+        "arbitrary generated or self-modifying code, indirect destinations without proof, and unclassified data sharing a copied bank"
       ]
     },
     {
@@ -193,6 +207,10 @@
     },
     "eeprom-media": {
       "bash": "java/check-eeprom.sh"
+    },
+    "executable-ram": {
+      "bash": "java/check-executable-ram.sh",
+      "quick": true
     }
   }
 }

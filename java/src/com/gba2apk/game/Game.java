@@ -412,7 +412,11 @@ public final class Game {
                 return;
             }
             case 1:
-                if((R[0]&1)!=0)Arrays.fill(ewram,(byte)0);
+                if((R[0]&1)!=0){
+                    Arrays.fill(ewram,(byte)0);
+                    if(preparedIwram!=null)preparedIwram.clear(0x8000,0x48000);
+                    if(missingIwram!=null)missingIwram.clear(0x8000,0x48000);
+                }
                 if((R[0]&2)!=0){Arrays.fill(iwram,0,0x7e00,(byte)0);clearTypedCrtCode(0,0x7e00);}
                 if((R[0]&4)!=0)Arrays.fill(palette,(byte)0);
                 if((R[0]&8)!=0)Arrays.fill(vram,(byte)0);
@@ -689,7 +693,10 @@ public final class Game {
     int rb(int a){
         int off;
         switch((a>>>24)&15){
-            case 2:return ewram[a&0x3ffff]&255;
+            case 2:
+                if(missingIwram!=null&&missingIwram.get(0x8000+(a&0x3ffff)))
+                    unsupported("dato EWRAM no convertido: 0x"+Integer.toHexString(a));
+                return ewram[a&0x3ffff]&255;
             case 3:
                 if(virtualCrtCode!=null&&virtualCrtCode.get(a&0x7fff))
                     unsupported("lectura de opcode CRT traducido");
@@ -803,7 +810,13 @@ public final class Game {
     }
     private void store(int a,int v) {
         switch((a>>>24)&15) {
-            case 2:ewram[a&0x3ffff]=(byte)v;break;
+            case 2:{
+                int at=a&0x3ffff,key=0x8000+at;
+                ewram[at]=(byte)v;
+                if(preparedIwram!=null)preparedIwram.clear(key);
+                if(missingIwram!=null)missingIwram.clear(key);
+                break;
+            }
             case 3:
                 if(lockedCrtBank!=null&&lockedCrtBank.get(a&0x7fff))
                     unsupported("reescritura de puente CRT traducido");
@@ -862,9 +875,10 @@ public final class Game {
         pendingIwram=-1;
     }
     void requireStartupCode(int addr,int bytes){
-        int p=addr&0x7fff;
+        boolean ext=(addr>>>24)==2;
+        int p=ext?0x8000+(addr&0x3ffff):addr&0x7fff;
         if(preparedIwram==null||preparedIwram.nextClearBit(p)<p+bytes)
-            unsupported("rutina IWRAM todavía no preparada");
+            unsupported((ext?"rutina EWRAM":"rutina IWRAM")+" todavía no preparada");
     }
     void armIrqCodeCopy(int src,int dst,int bytes,int[] offsets,int[] values){
         if(!Program.NO_CARTRIDGE||bytes<4||dst<0x03000000||dst+bytes>0x03007ffc||
@@ -890,9 +904,15 @@ public final class Game {
         installTypedIwramBank(dest,bytes,code,offsets,values);
     }
     void installTypedIwramBank(int dest,int bytes,int[] code,int[] offsets,int[] values){
-        if(!Program.NO_CARTRIDGE||dest<0x03000000||dest>0x03007ffc-bytes||(dest&3)!=0||
+        if(dest<0x03000000||dest>=0x03007ffc)unsupported("banco trasladado IWRAM inválido");
+        installTypedRamBank(dest,bytes,code,offsets,values);
+    }
+    void installTypedRamBank(int dest,int bytes,int[] code,int[] offsets,int[] values){
+        final boolean ext=dest>=0x02000000&&dest<0x02040000;
+        if(!Program.NO_CARTRIDGE||(!ext&&dest<0x03000000)||
+                dest>(ext?0x02040000:0x03007ffc)-bytes||(dest&3)!=0||
                 bytes<=0||bytes>0x2000||code.length==0||(code.length&1)!=0||offsets.length!=values.length)
-            unsupported("banco trasladado IWRAM inválido");
+            unsupported("banco trasladado RAM inválido");
         int end=0;
         for(int i=0;i<code.length;i+=2){
             if(code[i]<end||code[i+1]<=code[i]||code[i+1]>bytes)
@@ -904,11 +924,15 @@ public final class Game {
             for(int i=0;i<code.length;i+=2)
                 if(off<code[i+1]&&off+4>code[i])unsupported("literal IWRAM solapado con código");
         }
-        int p=dest&0x7fff;
+        // The existing validity maps use separate cells for EWRAM and
+        // IWRAM, preserving the JVM checkpoint schema for old runs.
+        int p=ext?0x8000+(dest&0x3ffff):dest&0x7fff;
         if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
         if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
-        Arrays.fill(detachedFlashReaders,p>>>2,(p+bytes+3)>>>2,false);
-        for(int k=p>>>1;k<(p+bytes+1)>>>1;k++)clearStackFlashLoopAt(k);
+        if(!ext){
+            Arrays.fill(detachedFlashReaders,p>>>2,(p+bytes+3)>>>2,false);
+            for(int k=p>>>1;k<(p+bytes+1)>>>1;k++)clearStackFlashLoopAt(k);
+        }
         preparedIwram.clear(p,p+bytes);missingIwram.set(p,p+bytes);
         for(int i=0;i<offsets.length;i++)ww(dest+offsets[i],values[i]);
         for(int i=0;i<code.length;i+=2)preparedIwram.set(p+code[i],p+code[i+1]);
@@ -989,6 +1013,10 @@ public final class Game {
     }
     private void clearTypedCrtCode(int from,int to){
         if(virtualCrtCode!=null){virtualCrtCode.clear(from,to);lockedCrtBank.clear(from,to);}
+        if(preparedIwram!=null)preparedIwram.clear(from,to);
+        if(missingIwram!=null)missingIwram.clear(from,to);
+        Arrays.fill(detachedFlashReaders,from>>>2,(to+3)>>>2,false);
+        for(int p=from>>>1;p<(to+1)>>>1;p++)clearStackFlashLoopAt(p);
     }
     void requireTypedCrtCode(int address,int bytes){
         int p=address-0x03000000;
