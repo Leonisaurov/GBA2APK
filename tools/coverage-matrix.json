@@ -108,6 +108,7 @@
         "irq",
         "keypad-irq",
         "bios-reset",
+        "bios-low-power",
         "square-psg",
         "resource-contract"
       ],
@@ -252,6 +253,10 @@
     },
     "irq": {
       "bash": "java/check-irq-bootstrap.sh"
+    },
+    "bios-low-power": {
+      "bash": "java/check-bios-low-power.sh",
+      "quick": true
     },
     "bios-reset": {
       "bash": "java/check-bios-reset.sh",

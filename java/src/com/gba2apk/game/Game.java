@@ -96,6 +96,7 @@ public final class Game {
         sp[0x13]=0x03007fe0; sp[0x12]=0x03007fa0;
         R[13]=0x03007f00; R[15]=Program.ENTRY;
         resetVideoRegs();
+        put16(io,0x88,0x200);
         keys(0);
     }
     private static boolean hasMarker(byte[] rom,String marker) {
@@ -137,7 +138,13 @@ public final class Game {
     public void keys(int mask) {
         int before=(~raw16(io,0x130))&1023,pressed=mask&1023,control=raw16(io,0x132);
         put16(io,0x130,(~pressed)&1023);
-        if(pressed!=before&&keyIrqCondition(control,pressed))flag(12);
+        if(pressed!=before&&keyIrqCondition(control,pressed)){
+            if(waitKind==3){
+                // Keypad wake is asynchronous in Stop, independent of IME.
+                // It does not set IF while the system clock is stopped.
+                if((raw16(io,0x200)&0x1000)!=0)waitKind=0;
+            }else flag(12);
+        }
     }
     private static boolean keyIrqCondition(int control,int pressed){
         int mask=control&1023;
@@ -159,6 +166,7 @@ public final class Game {
         try{runFrame(budget,raster);}finally{activeRaster=null;}
     }
     private void runFrame(int budget,int[] raster){
+        if(waitKind==3)return; // host can poll inputs again; the GBA clock stays frozen
         int t=serial,keysControl=raw16(io,0x132);
         // A held OR selection is rechecked once each frame. In AND
         // mode the input update or selector write makes the request.
@@ -199,6 +207,7 @@ public final class Game {
                 romCoverage.set(key-0x08000000);
             blocks++; advance(spent,raster);
             if(serial!=t){if(raster!=null)render(raster); return;}
+            if(waitKind==3)return;
         }
         unsupported("límite de bloques por cuadro");
     }
@@ -455,6 +464,7 @@ public final class Game {
                 else put16(io,0,0x80);
                 return;
             case 2:waitKind=1;return;
+            case 3:waitKind=3;return;
             case 4:case 5:
                 waitMask=no==5?1:R[1]&0x3fff;
                 if(waitMask==0)unsupported("IntrWait sin máscara");
@@ -486,6 +496,11 @@ public final class Game {
             case 0x13: unpackHuffman();return;
             case 0x14:case 0x15: unpack(true,no==0x15);return;
             case 0x16:case 0x17:case 0x18: unpackDelta(no);return;
+            case 0x19:
+                // Final BIOS output bias; the analogue ramp and PWM
+                // resampling are outside this host PCM model.
+                put16(io,0x88,(raw16(io,0x88)&0xc000)|(R[0]==0?0:0x200));
+                return;
             default:unsupported("BIOS SWI "+Integer.toHexString(no)+" en "+Integer.toHexString(address));
         }
     }
@@ -1163,6 +1178,7 @@ public final class Game {
             }
             return;
         }
+        if(off==0x88){put16(io,off,val&0xc3ff);return;}
         if(off>=0x90&&off<0xa0){
             putWaveByte(off-0x90,val);putWaveByte(off-0x8f,val>>>8);return;
         }
