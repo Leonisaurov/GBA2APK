@@ -365,6 +365,33 @@ function indexedTaskCatalog(rom,pairs,writers){
     return out;
 }
 
+// A U8 argument guarded by an unsigned count calls a Thumb bank through
+// an interworking veneer. Register choice is not part of the ABI proof.
+function inspectGuardedCall(rom,p){
+    const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),ok=(q,n)=>q>=HEADER&&q+n<=rom.length;
+    const f=p-16;
+    if(!ok(f,26)||h(f)!==0xb500||h(f+2)!==0x0600||(h(f+4)&0xfff8)!==0x0e00)return null;
+    const idx=h(f+4)&7,cmp=h(f+6),count=(cmp&255)+1,lit=h(f+10),table=lit>>>8&7;
+    if(idx===table||(cmp&0xff00)!==(0x2800|idx<<8)||count<2||count>32||
+        h(f+8)!==0xd805||(lit&0xf800)!==0x4800||h(f+12)!==(0x0080|idx<<3|idx))return null;
+    const add=h(f+14),address=add&7,left=add>>>3&7,right=add>>>6&7,result=h(p)&7;
+    if((add&0xfe00)!==0x1800||!((left===idx&&right===table)||(left===table&&right===idx))||
+        h(p)!==(0x6800|address<<3|result)||(h(p+2)&0xf800)!==0xf000||(h(p+4)&0xf800)!==0xf800||
+        h(p+6)!==0xbc01||h(p+8)!==0x4700)return null;
+    const veneer=p+6+((h(p+2)<<21)>>9)+2*(h(p+4)&2047);
+    if(!ok(veneer,2)||h(veneer)!==(0x4700|result<<3))return null;
+    const pool=((f+14)&~3)+4*(lit&255);
+    if(!ok(pool,4)||overlaps(pool,4,f,26))return null;
+    const base=w(pool)-BASE,len=count*4;
+    if(base&3||!ok(base,len)||[ [f,26],[pool,4],[veneer,2] ].some(([a,l])=>overlaps(base,len,a,l)))return null;
+    const targets=Array.from({length:count},(_,i)=>w(base+4*i));
+    if(new Set(targets).size<2||targets.some(t=>{
+        const q=t-BASE-1;
+        return !(t&1)||!ok(q,4)||overlaps(q,4,base,len)||overlaps(q,4,f,26)||overlaps(q,4,pool,4)||
+            (h(q)&0xff00)!==0xb500||translateThumb(h(q),t-1,h(q+2))===null;
+    }))return null;
+    return {load:BASE+p,base:BASE+base,targets,address,result};
+}
 // A bitmask drives every callback row once. Derive the table length
 // from the unsigned loop limit and prove the exact indirect-call veneer.
 function inspectActorEventDispatch(rom,p){
@@ -896,4 +923,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,publishedActorCatalog,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,objectMethods,emit,MAX_PLANS};

@@ -498,3 +498,24 @@ for(const [f,bank,n] of [[0x252,0x640,4],[0x330,0x718,8]]){
     }
 }
 console.log("PASS full masked-event callback catalogs with verified dispatch");
+for(const [f,bank,n,idx,table,addr,dest] of [
+    [0x256,0x670,5,1,0,1,0],[0x33c,0x780,9,3,5,4,2]
+]){
+    const b=Buffer.alloc(0x920),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),pool=(f+36)&~3,veneer=f+60,root=f+112;
+    seq(f,[0xb500,0x0600,0x0e00|idx,0x2800|idx<<8|n-1,0xd805,
+        0x4800|table<<8|(pool-((f+14)&~3))/4,0x0080|idx<<3|idx,0x1800|idx<<3|table<<6|addr,
+        0x6800|addr<<3|dest,0,0,0xbc01,0x4700]);
+    const rel=veneer-f-22;
+    seq(f+18,[0xf000|(rel>>12&2047),0xf800|(rel>>1&2047)]);h(veneer,0x4700|dest<<3);
+    w(pool,BASE+bank);
+    const targets=Array.from({length:n},(_,i)=>BASE+root+8*i+1);
+    for(const [i,x] of targets.entries()){w(bank+4*i,x);seq(root+8*i,[0xb500,0x2000|i,0xbd00]);}
+    const inspect=rom=>api.inspectGuardedCall(rom,f+16);
+    assert.deepEqual(inspect(b),{load:BASE+f+16,base:BASE+bank,targets,address:addr,result:dest});
+    for(const edit of [x=>x.writeUInt16LE(0xd905,f+8),x=>x.writeUInt16LE(0x4700|8*((dest+1)%8),veneer),
+        x=>x.writeUInt16LE(0x0080|idx<<3|((idx+1)%8),f+12),x=>x.writeUInt32LE(targets[n-1]-1,bank+4*(n-1))]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(inspect(bad),null);
+    }
+}
+console.log("PASS guarded direct Thumb calls with different address and result registers");
