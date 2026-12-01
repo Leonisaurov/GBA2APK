@@ -532,3 +532,19 @@ validar y aplicar una captura en el hilo dueño de `Game`, entre cuadros
 y sin conexión activa; probar el backend atómico en el almacenamiento de
 la app (incluido el Android mínimo) antes de mostrar los botones. Restaurar
 un estado no debe sobrescribir el guardado ordinario.
+
+### Diagnóstico de límites de línea afín
+
+`bash java/check-visible-affine-boundary.sh` compara la evolución actual de
+`Game` con el modelo aislado. La prueba documenta dos diferencias: una escritura
+CPU que llega tras el inicio de la línea afecta la muestra de esa línea, y la
+ruta actual aplica la ráfaga DMA entera al comenzar HBlank. El modo
+`--require-line-latch` exige la nueva semántica y falla hasta que exista una
+implementación productiva. El diagnóstico no se cuenta como prueba de
+fidelidad en la matriz.
+
+`bash java/check-visible-affine-cpu.sh` verifica por separado el modelo
+experimental de escrituras CPU con instantes de entrega explícitos. Abarca
+las coordenadas BG2/BG3, palabras divididas entre líneas y ambos órdenes
+posibles en un empate. No mide ciclos de CPU, no altera DMA y no elige el
+orden de empate del hardware.

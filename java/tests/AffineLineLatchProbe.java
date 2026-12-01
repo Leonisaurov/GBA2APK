@@ -23,7 +23,7 @@ public final class AffineLineLatchProbe {
         }
         public void complete(int id,int src,int dst,long tick){}
     }
-    private static int observableOrigin(int beats){
+    static int observableOrigin(int beats){
         AffineLineLatch a=new AffineLineLatch();
         TimedDma dma=new TimedDma();
         int[] values=new int[beats];

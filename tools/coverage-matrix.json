@@ -59,6 +59,7 @@
       "gates": [
         "static-audit",
         "reproducible-emission",
+        "reproducible-typed-resources",
         "guarded-memory",
         "computed-thumb-register-targets",
         "indirect-register-context",
@@ -179,6 +180,7 @@
         "timed-dma",
         "timed-dma-core",
         "affine-line-latch",
+        "visible-affine-cpu-model",
         "cpu-checkpoint-core",
         "generated-cpu-checkpoints",
         "bios-reset",
@@ -317,6 +319,14 @@
     },
     "pc-local-slots": {
       "bash": "java/check-pc-local-slots.sh"
+    },
+    "reproducible-typed-resources": {
+      "bash": "java/check-reproducible-resources.sh",
+      "quick": true
+    },
+    "visible-affine-cpu-model": {
+      "bash": "java/check-visible-affine-cpu.sh",
+      "quick": true
     },
     "reproducible-emission": {
       "bash": "java/check-reproducible-emission.sh",
