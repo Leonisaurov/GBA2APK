@@ -504,6 +504,33 @@ function prepare(rom,fontPlans=[]){
         const v=pageWidths.get(lit(f+2));
         if(v&&bl(f+4)===v.reader)sites.set(ROM+p+2,"R[0]=NativeMenuText.read(g,R[0]);");
     }
+    // A character matrix has eight bytes per row and four rows per
+    // page. Bind it to the independently verified page selector and
+    // adjacent column-count bytes, excluding unselectable padding.
+    if(pageWidths.size)for(const p of find(rom,0xffff,0x7820,HEADER+38,rom.length-9)){
+        const f=p-38;
+        if(!shape(f,[0xb570,0x1c04,0x1c0d,0x0424,0x0c24,0x042d,0x0c2d])||
+            (h(f+14)&0xff00)!==0x4e00||
+            !shape(f+20,[0x0424,0x1424,0x042d,0x136d,0x1964,0x0600,0x0cc0,0x1824,0x19a4,0x7820,
+                0xbc70,0xbc02,0x4708]))continue;
+        const base=lit(f+14),reader=bl(f+16),n=pageFns.get(reader);
+        if(base===null||!n||!good(base-ROM,32*n))continue;
+        const counts=base+32*n,proof=pageWidths.get(counts);
+        if(!proof||proof.reader!==reader||proof.n!==n)continue;
+        const values=new Map();
+        let widths=0;
+        for(let i=0;i<n;i++){
+            const w=rom.readUInt8(counts-ROM+i);
+            widths|=w<<(4*i);
+            for(let r=0;r<4;r++)for(let c=0;c<w;c++){
+                const a=base+32*i+8*r+c;
+                values.set(a,rom.readUInt8(a-ROM));
+            }
+        }
+        if([...values].some(([a,v])=>v>=0xf7||exports.has(a)&&exports.get(a).expr!==v))continue;
+        for(const [a,v] of values)exports.set(a,{expr:v,kind:"keyboard-cell"});
+        sites.set(ROM+p,`R[0]=NativeMenuText.keyCell(g,R[4],R[0],R[5],${hex(base)},${n},${hex(widths>>>0)});`);
+    }
     // Mode crosswalks can use the same pair index as font dimensions,
     // but end at a separately consumed dense scalar map. Prove both.
     for(const p of find(rom,0xffff,0x7808,HEADER+38,rom.length-26)){
@@ -874,6 +901,10 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
         for(const [addr,{expr}] of part)lines.push(`        case ${hex(addr)}:return ${expr};`);
         lines.push("        }return g.rb(p);","    }");
     }
+    lines.push("    static int keyCell(Game g,int p,int page,int row,int base,int pages,int widths){",
+        "        int col=p-base-page-row;",
+        "        return page>=0&&page<32*pages&&(page&31)==0&&row>=0&&row<32&&(row&7)==0",
+        "            &&col>=0&&col<((widths>>>(page>>>3))&15)?read(g,p):g.rb(p);","    }");
     if(keyboards?.size){
         lines.push("    static int keyboard(Game g,int p,int field,boolean word){switch(p){");
         for(const [addr,r] of keyboards){

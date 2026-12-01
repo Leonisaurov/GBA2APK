@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xec00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xef00),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -347,7 +347,7 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
         x=>x.writeUInt16LE(0x4900,directPage+6)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(direct(bad),undefined);
     }
-    const movement=0xe020+id*0x38,tbl=0xe0c0,coords=tbl+stateCount,geomPool=(movement+40)&~3;
+    const movement=0xe020+id*0x38,tbl=0xee00+id*0x40,coords=tbl+stateCount,geomPool=(movement+40)&~3;
     lit(movement,4,geomPool);w(geomPool,ROM+tbl);bl(movement+2,prevPage);
     seq(movement+6,[0x0600,0x0e00,0x1900,0x7800,0x4286,0xda13]);bl(movement+18,prevPage);
     lit(movement+22,1,geomPool+4);w(geomPool+4,ROM+coords);
@@ -363,6 +363,21 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     for(const change of [x=>x.writeUInt16LE(0x0d80,movement+26),x=>x[tbl]=9,
         x=>x[coords+1]=3,x=>x.writeUInt32LE(ROM+coords+2,geomPool+4)]){
         const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).exports.has(ROM+coords),false);
+    }
+    const keysAt=tbl-32*stateCount,readCell=0xec10+id*0x48,cellPool=(readCell+48)&~3;
+    seq(readCell,[0xb570,0x1c04,0x1c0d,0x0424,0x0c24,0x042d,0x0c2d]);
+    lit(readCell+14,6,cellPool);w(cellPool,ROM+keysAt);bl(readCell+16,prevPage);
+    seq(readCell+20,[0x0424,0x1424,0x042d,0x136d,0x1964,0x0600,0x0cc0,0x1824,0x19a4,0x7820,0xbc70,0xbc02,0x4708]);
+    for(let i=0;i<32*stateCount;i++)b[keysAt+i]=0x80+(i+id)%96;
+    const proveCells=rom=>api.prepare(rom);
+    const fixed=proveCells(b);
+    assert.match(fixed.sites.get(ROM+readCell+38),/NativeMenuText.keyCell/);
+    assert.equal(fixed.exports.get(ROM+keysAt+32+24+2)?.kind,"keyboard-cell");
+    assert.equal(fixed.exports.has(ROM+keysAt+4),false);
+    for(const change of [x=>x.writeUInt16LE(0x0d00,readCell+32),
+        x=>x.writeUInt32LE(ROM+keysAt-8,cellPool),x=>{x[keysAt+32+24+2]=0xfc;},
+        x=>x.writeUInt16LE(0x7801,prevPage+10)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(proveCells(bad).sites.has(ROM+readCell+38),false);
     }
     const dispatch=0xe120+id*0x30,dPool=(dispatch+36)&~3,funcs=0xe240+id*0x20,bridge=0xe200,
         out=0xe280+id*0x30,callRoots=[ROM+out+1,ROM+out+9,ROM+out+17];
