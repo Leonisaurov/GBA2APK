@@ -42,6 +42,45 @@ function handler(rom,source,bytes,callbackTable){
     return {bytes,codeBytes:end-at,offsets:Array.from(pool.keys(),p=>p-at),values:Array.from(pool.values())};
 }
 
+// A timer installer publishes its timeout callback through an output
+// argument. Admit only an actual boot wrapper whose dereferenced output
+// is inside this independently established copied IRQ table.
+function timerCallbacks(rom,table){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    const eq=(p,...ops)=>!(p&1)&&fit(p,2*ops.length)&&ops.every((op,i)=>h(p+2*i)===op);
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return fit(q,4)?w(q):null;
+    };
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const ordinaryRam=(v,width,align=1)=>v!==null&&!(v&(align-1))&&
+        (v>=0x02000000&&v<=0x02040000-width||v>=IWRAM&&v<=0x03008000-width)&&
+        (v+width<=table||v>=table+56);
+    const targets=new Set();
+    for(const pc of find(rom,0xffff,0x6801,0xc4,rom.length-12)){
+        if(!eq(pc-4,0xb500)||(h(pc+2)&0xfffc)!==0x2000||!eq(pc+8,0xbc01,0x4700))continue;
+        const ref=lit(pc-2,0),po=ref-ROM;
+        if(ref===null||(po&3)||!fit(po,4))continue;
+        const output=w(po);
+        if(output<table||output>=table+56||((output-table)&3))continue;
+        const f=bl(pc+4);
+        if(!eq(f,0xb500,0x1c0a,0x0600,0x0e01,0x2903,0xd813)||
+            !eq(f+14,0x7001)||!eq(f+18,0x7800,0x0080)||!eq(f+24,0x18c0,0x6008)||
+            !eq(f+30,0x6010,0x2000,0xe008)||!eq(f+52,0x2001,0xbc02,0x4708))continue;
+        const selector=lit(f+12,0),mmio=lit(f+22,3),savedReg=lit(f+16,1),cb=lit(f+28,0),a=cb-ROM-1;
+        if(cb===null||!(cb&1)||mmio!==0x04000100||!ordinaryRam(selector,1)||!ordinaryRam(savedReg,4,4)||
+            selector>=savedReg&&selector<savedReg+4||!eq(a,0xb500)||
+            !eq(a+4,0x8808,0x2800,0xd008,0x8808,0x3801,0x8008,0x0400,0x2800,0xd102)||
+            !eq(a+24,0x2001,0x7008,0xbc01,0x4700))continue;
+        const left=lit(a+2,1),flag=lit(a+22,1);
+        if(!ordinaryRam(left,2,2)||!ordinaryRam(flag,1)||flag>=left&&flag<left+2)continue;
+        targets.add(cb);
+        if(targets.size>4)return [];
+    }
+    return [...targets];
+}
+
 exports.inspect=function(rom,p){
     const h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
     if(p<0xc0+28||p+8>rom.length||
@@ -66,6 +105,7 @@ exports.inspect=function(rom,p){
     const inside=(address,length)=>address>=ROM+0xc0&&address+length<=ROM+rom.length;
     const callbackTargets=targets.every(t=>(t&1)&&inside(t-1,2)&&
         !(t-1>=catalog&&t-1<catalog+56)&&!(t-1>=source&&t-1<source+proof.codeBytes))?[...new Set(targets)]:[];
+    if(callbackTargets.length)for(const t of timerCallbacks(rom,callbacks))if(!callbackTargets.includes(t))callbackTargets.push(t);
     return Object.assign(proof,{source,dest,control,site:ROM+p,callbackTargets});
 };
 

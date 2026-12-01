@@ -34,6 +34,35 @@ for(const [id,bank,dest] of [[0,0x400,0x03002000],[1,0x540,0x03002200]]){
     ]){
         const bad=Buffer.from(b);mutation(bad);assert.equal(api.inspect(bad,run),null);
     }
+    const stub=0x740+id*0x20,native=0x7a0+id*0x20,timer=0x840+id*0x20,output=stub+20;
+    const seq=(p,ops)=>ops.forEach((op,i)=>h(p+2*i,op));
+    const setLit=(p,r,slot,value)=>{h(p,0x4800|r<<8|((slot-((p+4)&~3))/4));w(slot,value);};
+    const link=(p,d)=>{const delta=d-p-4;seq(p,[0xf000|((delta>>12)&2047),0xf800|((delta>>1)&2047)]);};
+    h(stub,0xb500);setLit(stub+2,0,stub+16,ROM+output);seq(stub+4,[0x6801,0x2001+id]);link(stub+8,native);
+    seq(stub+12,[0xbc01,0x4700]);w(output,callbacks+4*(6+id));
+    seq(native,[0xb500,0x1c0a,0x0600,0x0e01,0x2903,0xd813]);
+    setLit(native+12,0,native+36,0x030028a0);h(native+14,0x7001);
+    setLit(native+16,1,native+40,0x030028a4);seq(native+18,[0x7800,0x0080]);
+    setLit(native+22,3,native+44,0x04000100);seq(native+24,[0x18c0,0x6008]);
+    setLit(native+28,0,native+48,ROM+timer+1);seq(native+30,[0x6010,0x2000,0xe008]);
+    seq(native+52,[0x2001,0xbc02,0x4708]);
+    h(timer,0xb500);setLit(timer+2,1,timer+32,0x030028b0);
+    seq(timer+4,[0x8808,0x2800,0xd008,0x8808,0x3801,0x8008,0x0400,0x2800,0xd102]);
+    setLit(timer+22,1,timer+36,0x030028b4);seq(timer+24,[0x2001,0x7008,0xbc01,0x4700]);
+    assert.deepEqual(api.inspect(b,run).callbackTargets,[ROM+0x341,ROM+timer+1]);
+    for(const mutation of [
+        x=>x.writeUInt16LE(0x6800,stub+4),x=>x.writeUInt16LE(0x2004,stub+6),
+        x=>x.writeUInt32LE(callbacks+56,output),x=>x.writeUInt32LE(callbacks+1,output),
+        x=>x.writeUInt16LE(0x2904,native+8),x=>x.writeUInt32LE(0x04000200,native+44),
+        x=>x.writeUInt16LE(0x6000,native+30),x=>x.writeUInt32LE(ROM+timer,native+48),
+        x=>x.writeUInt16LE(0x8000,timer+14),x=>x.writeUInt32LE(0x030028b1,timer+32),
+        x=>x.writeUInt32LE(callbacks,timer+36),x=>x.writeUInt32LE(0x030028b1,timer+36)
+    ]){
+        const bad=Buffer.from(b);mutation(bad);
+        assert.deepEqual(api.inspect(bad,run).callbackTargets,[ROM+0x341]);
+    }
     fs.writeFileSync(`${dir}/irq-boot-${id}.gba`,b);
     fs.writeFileSync(`${dir}/irq-boot-${id}.expect`,[dest,callbacks,0x03007100+id*4].join(" ")+"\n");
 }
+
+console.log("PASS timer callback output bound to the copied IRQ table: 2 relocations, 24 mutation rejections");
