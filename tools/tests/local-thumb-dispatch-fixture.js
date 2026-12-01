@@ -206,3 +206,24 @@ for(const [id,p,alt] of [[14,0x22c,false],[15,0x22e,true]]){
     fs.writeFileSync(`${dir}/thumb-local-word-${id-14}.gba`,b);
     fs.writeFileSync(`${dir}/thumb-local-word-${id-14}.expect`,[-14,first,fallback,...markers].join(" ")+"\n");
 }
+for(const [start,sel,tmp,offReg,owner,count] of [[0x240,0,0,1,3,5],[0x2a2,4,5,6,2,7]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
+        cmp=start+10,p=cmp+10,pool=(p+7)&~3,dispatch=pool+8,table=dispatch+4,end=table+4*count,
+        fail=end+4*count,args=0x02002600+32*sel,delta=88+sel;
+    const lit=(p,r,s,v)=>{h(p,0x4800|(r<<8)|((s-((p+4)&~3))/4));w(s,v);};
+    lit(start,owner,pool,args);h(start+2,0x6800|(owner<<3)|tmp);lit(start+4,offReg,pool+4,delta);
+    h(start+6,0x1800|(offReg<<6)|(tmp<<3)|sel);h(start+8,0x7800|(sel<<3)|sel);
+    h(cmp,0x2800|(sel<<8)|(count-1));h(cmp+2,0xd800|((fail-cmp-6)/2));
+    h(p-6,0x0080|(sel<<3)|sel);lit(p-4,7,dispatch,ROM+table);
+    h(p-2,0x1800|(7<<6)|(sel<<3)|sel);h(p,0x6800|(sel<<3)|sel);h(p+2,0x4687|(sel<<3));
+    const targets=Array.from({length:count},(_,i)=>ROM+end+4*i);
+    targets.forEach((v,i)=>{w(table+4*i,v);h(v-ROM,0x2721+i);h(v-ROM+2,0xe7fe);});
+    h(fail,0x277f);
+    assert.deepEqual(inspect(b,p),{rd:sel,table:ROM+table,targets,fallback:ROM+fail});
+    for(const m of [x=>x.writeUInt32LE(0x05000100,pool),x=>x.writeUInt32LE(0x10000,pool+4),
+        x=>x.writeUInt16LE(0x8800|(owner<<3)|tmp,start+2),x=>x.writeUInt16LE(0x1900|(tmp<<3)|sel,start+6),
+        x=>x.writeUInt16LE(0x2800|(((sel+1)&7)<<8)|(count-1),cmp)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(inspect(bad,p),null);
+    }
+}
+console.log("PASS workspace-byte dispatch with two independently proved pool literals");

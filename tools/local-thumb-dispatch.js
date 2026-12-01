@@ -195,6 +195,26 @@ exports.inspect=function(rom,p){
             }
         }
     }
+    // The index may be a byte of a mutable workspace object. Prove
+    // both local pool words through the actual LDR/dereference/add/LDRB
+    // sequence; neither pool word is admitted merely because it is nearby.
+    if(prefixLiteral<0&&cmpAt>=0xca){
+        const a=cmpAt-10,first=h(a),deref=h(a+2),second=h(a+4),add=h(a+6),byte=h(a+8),
+            r=(first>>>8)&7,ptr=deref&7,s=(second>>>8)&7,d=add&7,
+            x=(add>>>3)&7,y=(add>>>6)&7;
+        const addr=((a+4)&~3)+4*(first&255),offs=((a+8)&~3)+4*(second&255);
+        if((first&0xf800)===0x4800&&(second&0xf800)===0x4800&&ptr!==s&&
+            (deref&0xfff8)===(0x6800|(r<<3))&&(add&0xfe00)===0x1800&&
+            (x===ptr&&y===s||x===s&&y===ptr)&&
+            (byte&0xf83f)===(0x7800|(d<<3)|selector)&&addr!==offs&&
+            addr>=next&&addr+4<=pool&&offs>=next&&offs+4<=pool){
+            const slot=w(addr),disp=w(offs);
+            if((slot&3)===0&&disp+((byte>>>6)&31)<=0xffff&&
+                (slot>=0x02000000&&slot<=0x0203fffc||slot>=0x03000000&&slot<=0x03007ffc)){
+                prefixLiteral=addr;rowLiteral=offs;
+            }
+        }
+    }
     // Arithmetic immediately before a bounded switch can use a second local
     // constant. Accept only a proven sign-subtraction literal, with the
     // equivalent shift width fixed by its direct consumer.
