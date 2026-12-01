@@ -550,6 +550,57 @@ module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
     return [...strings.values()];
 };
 
+// Compact selectors can independently link a small descriptor to the same renderer.
+function compactTileSelector(rom,p,renderer){
+    const {preservesArgument}=require("./sprite-layout"),ROM=0x08000000,
+        fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p);
+    if(!fit(p-14,30)||h(p)!==0x5a08)return null;
+    const eq=(at,ops)=>fit(at,2*ops.length)&&ops.every((v,i)=>h(at+2*i)===v);
+    if((h(p-14)&0xff00)!==0x9800||(h(p-12)&0xff00)!==0x9a00||h(p-10)!==0x1c54||
+        (h(p-8)&0xff00)!==0x9900||h(p-6)!==0x9100||
+        h(p-4)!==0x0040||(h(p-2)&0xff00)!==0x4900||
+        h(p+2)!==0x9001||(h(p+4)&0xff00)!==0xa900||h(p+6)!==0x3108||
+        (h(p+8)&0xff00)!==0x9800||(h(p+10)&0xff00)!==0x9b00||
+        !fit(p+12,4)||(h(p+12)&0xf800)!==0xf000||(h(p+14)&0xf800)!==0xf800||
+        p+16+((h(p+12)<<21)>>9)+2*(h(p+14)&2047)!==renderer)return null;
+    let checked=false;
+    for(let q=p+16;q<=p+0xf0&&fit(q,4);q+=2){
+        if(!eq(q-2,[0x1c48,0x2803,0xd901]))continue;
+        const start=q+8;
+        for(let at=start;at<=start+48&&fit(at,2);at+=2){
+            const op=h(at);
+            if((op&0xf800)===0xe000){
+                if(at+4+((op<<21)>>20)===p-12)checked=true;
+                break;
+            }
+            if(!preservesArgument(op,0))break;
+        }
+        if(checked)break;
+    }
+    if(!checked)return null;
+    const pool=((p+2)&~3)+4*(h(p-2)&255),indexes=fit(pool,4)?rom.readUInt32LE(pool):0,base=indexes-ROM;
+    if(!fit(base,8)||(base&1)||base<p+16&&base+8>p-14||
+        base<pool+4&&base+8>pool||h(base)!==0)return null;
+    const flags=h(base+2)&0xfc00;
+    if(!flags||![1,2,3].every(i=>h(base+2*i)===(flags|i)))return null;
+    return {indexes,pool};
+}
+function largeDescriptorFrame(rom,at,slot){
+    const fit=(q,n)=>q>=0xc0&&q+n<=rom.length,h=q=>rom.readUInt16LE(q);
+    for(let q=at-6;q>=Math.max(0xc0,at-0x8000);q-=2){
+        if((h(q)&0xff00)!==0xb500)continue;
+        if(h(q+2)!==0xaf03||(h(q+4)&0xf800)!==0x4800)return null;
+        const reg=(h(q+4)>>>8)&7;
+        if(h(q+6)!==(0x4485|(reg<<3)))return null;
+        const ref=((q+8)&~3)+4*(h(q+4)&255);
+        if(!fit(ref,4)||ref<q+8&&ref+4>q)return null;
+        const bytes=-(rom.readUInt32LE(ref)|0);
+        if(bytes<1024||bytes>0x4000||(bytes&3)||4*slot+4>bytes)return null;
+        return {start:q,ref};
+    }
+    return null;
+}
+
 // Tagged byte slices passed as the first stack argument. Admission requires
 // a caller that builds the address from a literal and hands it to a consumer
 // that compares the tag and reads the two slice words. Payload remains opaque.
@@ -655,7 +706,11 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
             break;
         }
         if(handoff===null)continue;
-        for(let q=handoff-4;q>=Math.max(0xc4,handoff-8192);q-=2){
+        const selector=compactTileSelector(rom,call-12,target),
+            frame=selector?largeDescriptorFrame(rom,handoff,slot):null,
+            originalFloor=Math.max(0xc4,handoff-8192),
+            floor=frame?Math.min(originalFloor,frame.start+8):originalFloor;
+        for(let q=handoff-4;q>=floor;q-=2){
             const store=h(q);
             if((store&0xf8ff)!==(0x9000|slot))continue;
             const r=reg(store,8),add=h(q-2),ldr=h(q-4),delta=add&255;
@@ -690,7 +745,14 @@ module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
                 if(value!==first+i)compact=false;
                 if((value&0x0fff)!==i||(value&0x8000)!==0)atlasOrdinals=false;
             }
-            if(!compact&&!atlasOrdinals)break;
+            const fromFar=q<originalFloor;
+            const smallLinked=selector&&indexCount===4&&indexes+ROM===selector.indexes&&
+                (tag===5||tag===6)&&length===4*(1<<tag);
+            if(fromFar&&(!smallLinked||rangesOverlap(payload,length,frame.start,call+4-frame.start)||
+                rangesOverlap(record-8,20,frame.start,call+4-frame.start)||
+                rangesOverlap(payload,length,frame.ref,4)||rangesOverlap(record-8,20,frame.ref,4)||
+                rangesOverlap(payload,length,selector.pool,4)||rangesOverlap(record-8,20,selector.pool,4)))break;
+            if(!compact&&!atlasOrdinals&&!smallLinked)break;
             const base=ROM+record;
             if(descriptors.size===64&&!descriptors.has(base))break;
             append(consumer.tagSite,base,`R[${consumer.desc}]==${x(base)}`,`R[${consumer.tagReg}]=${tag};`);
@@ -1121,36 +1183,11 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
             }));
         }
     }
-    // Compact index selectors are not part of an atlas descriptor. A
-    // checked index edge and the same proved renderer bound them instead.
-    const eq=(p,ops)=>fit(p,2*ops.length)&&ops.every((v,i)=>h(p+2*i)===v);
     for(const p of find(rom,0xffff,0x5a08,0xd0,rom.length-15)){
-        if((h(p-14)&0xff00)!==0x9800||(h(p-12)&0xff00)!==0x9a00||h(p-10)!==0x1c54||
-            (h(p-8)&0xff00)!==0x9900||h(p-6)!==0x9100||
-            h(p-4)!==0x0040||(h(p-2)&0xff00)!==0x4900||
-            h(p+2)!==0x9001||(h(p+4)&0xff00)!==0xa900||h(p+6)!==0x3108||
-            (h(p+8)&0xff00)!==0x9800||(h(p+10)&0xff00)!==0x9b00||
-            !entries.has(rendererAfterStore(p+2)))continue;
-        let checked=false;
-        for(let q=p+16;q<=p+0xf0&&fit(q,4);q+=2){
-            if(!eq(q-2,[0x1c48,0x2803,0xd901]))continue;
-            const start=q+8;
-            for(let at=start;at<=start+48&&fit(at,2);at+=2){
-                const op=h(at);
-                if((op&0xf800)===0xe000){
-                    if(at+4+((op<<21)>>20)===p-12)checked=true;
-                    break;
-                }
-                if(!preservesArgument(op,0))break;
-            }
-            if(checked)break;
-        }
-        if(!checked)continue;
-        const pool=((p+2)&~3)+4*(h(p-2)&255),indexes=fromPool(p-2,h(p-2)),base=indexes-ROM;
-        if(!fit(base,8)||(base&1)||base<p+16&&base+8>p-14||
-            base<pool+4&&base+8>pool||h(base)!==0)continue;
-        const flags=h(base+2)&0xfc00;
-        if(!flags||![1,2,3].every(i=>h(base+2*i)===(flags|i)))continue;
+        const target=rendererAfterStore(p+2);
+        const compact=entries.has(target)?compactTileSelector(rom,p,target):null;
+        if(!compact)continue;
+        const {indexes}=compact;
         pushGuard(indexes,4,p,(bank,n)=>({
             guard:`R[1]==0x${indexes.toString(16)}u&&(R[0]&1)==0&&(R[0]>>>1)<${Math.min(4,n)}`,
             assignment:`R[0]=NativeSliceTiles.index${bank}(R[0]>>>1);`

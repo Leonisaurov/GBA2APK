@@ -50,7 +50,10 @@ y se prueba el rechazo del índice que sigue a la última fila.
 
 Los selectores compactos de mosaico conservan el índice y sus bits de
 atributos si un salto acotado y el renderizador confirman su uso.
-Se prueban cuatro entradas, límites fuera del rango y dos paletas de bits.
+Se prueban cuatro entradas, límites fuera del rango y dos combinaciones
+de atributos. Un descriptor pequeño conservado en un marco grande
+requiere además que el selector activo apunte a su misma tabla; se
+verifican longitud, puntero, etiqueta y la copia exacta del mosaico.
 
 Las reservas y liberaciones de mosaicos OBJ reconstruyen el tamaño de
 las 12 combinaciones válidas de forma y tamaño en 4 bpp cuando el
