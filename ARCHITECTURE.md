@@ -6,6 +6,26 @@ prueba que solo termina o que supera una escena no demuestra ese
 contrato. La unidad de trabajo será una clase de comportamiento con
 casos independientes, criterios de aceptación y un límite explícito.
 
+## Criterio de traducción y adaptación
+
+1. **Entender la estructura:** distinguir instrucciones, entradas a código
+   copiado a RAM, tablas, metadatos y recursos por sus productores y
+   consumidores. Conservar unidades, límites, formato y caminos de control.
+   Un literal vecino no prueba qué rama se ejecutó ni qué recurso eligió.
+2. **Traducir la función:** emitir instrucciones del juego como código
+   ejecutable de Android y representar los recursos verificados por tipo,
+   no volcar segmentos de ROM como respaldo. Relacionar cada lectura o
+   efecto con su origen, formato y destino, incluida la selección dinámica
+   entre alternativas demostradas.
+3. **Adaptar el contexto:** si Android provee otra interfaz, conservar el
+   comportamiento observable por el juego. Por ejemplo, el enlace preserva
+   palabras, roles y terminación del puerto GBA, pero su transporte es
+   una sesión Android local. La adaptación no elimina ni inventa efectos.
+4. **Verificar o declarar el límite:** comparar traducciones, estados y
+   casos negativos; usar juegos distintos como contraste, nunca como
+   motivo para una excepción por dirección o título. No distribuir una
+   ROM con un intérprete ni encubrir una región que no se pudo traducir.
+
 ## Inventario
 
 El [inventario reproducible de instrucciones](java/ISA-COVERAGE.md) separa
