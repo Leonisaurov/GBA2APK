@@ -70,9 +70,11 @@ estricta de entradas permitidas y borra las copias de la ROM y del
 paquete traductor antes de compilar. La batería de regresión prueba además
 entradas nuevas sin perfil, copias de inicialización y puentes entre ARM y
 Thumb sin cartucho. También comprueba que se rechace una lectura sin traducir.
-No arranca Android. En un teléfono la
-fábrica usa el cargador DEX de Android y Android Keystore, que también
-requieren verificación allí. El APK de la fábrica y los de salida no contienen
+El test inspecciona además los manifiestos binarios de ambos APK con
+`aapt2`: permisos de Link, límites de SDK, actividad lanzadora y política
+de copias. No arranca Android ni prueba que el sistema conceda permisos,
+que ART reaccione igual al cargador aislado de la JVM o que el hardware
+negocie Bluetooth y USB. No se necesitan teléfonos para repetir el arnés. El APK de la fábrica y los de salida no contienen
 bibliotecas NDK. A diferencia de `apkc`, el dispositivo no necesita un JDK
 completo ni ejecutar un AAPT binario: el manifiesto base se enlaza al construir
 la fábrica, y el teléfono ejecuta ECJ, Rhino, D8 y el firmador como bibliotecas.

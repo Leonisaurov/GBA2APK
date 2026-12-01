@@ -44,6 +44,7 @@ digest=$(sha256sum "$rom" | cut -c1-16)
 grep -F "name='com.gba2apk.install.g$digest'" "$tmp/badging.txt"
 grep -F "name='com.gba2apk.game.MainActivity'" "$tmp/badging.txt"
 "$sdk/apksigner" verify --verbose "$out"
+bash "$root/factory/check-android-package-contract.sh" "$sdk/aapt2" "$factory" "$out"
 if [[ ${GBA2APK_FACTORY_DETACHED:-0} == 1 ]];then
   python3 - "$out" <<'PYZIP'
 import re,sys,zipfile

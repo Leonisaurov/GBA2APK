@@ -16,6 +16,26 @@ pruebas de aceptación por familia. Las funciones de esta página se retoman
 cuando esa etapa deje margen; ninguna se da por entregada por existir en un
 prototipo anterior.
 
+## Validación principal sin teléfonos
+
+Las regresiones deben poder ejecutarse sin Androids físicos. Separar tres
+tipos de evidencia:
+
+1. **Comportamiento:** instrucciones y estado GBA comparados con oráculos,
+   reinicio y replay reproducibles, fallos inducidos y condiciones límite.
+2. **Integración simulada:** rutas y ciclos de vida controlados, dos juegos
+   autónomos intercambiando datos, fragmentación, permisos denegados, pérdida
+   de conexión y reconexión. Distinguir TCP real en host de adaptadores
+   virtuales Bluetooth y USB.
+3. **Artefacto Android:** compilar, firmar e inspeccionar los APK sintéticos
+   con el SDK. La presencia de un permiso, una Activity o DEX válido no
+   equivale a ejecutar la app en ART. Si hay un entorno Android virtual
+   reproducible, registrar esa evidencia por separado.
+
+La ausencia de teléfonos no detiene el desarrollo ni convierte el arnés en
+prueba de hardware. Compatibilidad con radios, cables y variantes de sistema
+queda como incertidumbre explícita, no como tarea obligatoria del usuario.
+
 ## Controles, estados y trucos
 
 - [x] Pausar y reanudar desde el juego en Android. Conserva el guardado
@@ -36,8 +56,8 @@ al estado de `Game` ni a la app publicada y no sustituye la partida normal.
 
 Consulta la [matriz de validación Android](java/LINK-PLATFORM-VALIDATION.md)
 para separar las pruebas automatizadas del juego, las decisiones de permisos
-y los requisitos del cable. La [lista de aceptación en dos teléfonos](java/LINK-ACCEPTANCE.md)
-detalla cómo cerrar los tres transportes con permisos, intercambio y reconexión.
+y los requisitos del cable. El [protocolo de contraste físico](java/LINK-ACCEPTANCE.md)
+queda como referencia opcional, no como bloqueo para la validación principal.
 
 - [x] Probar por separado el estado de registros del modo multijugador GBA
   de dos participantes: roles, palabra de 16 bits, recepción, inicio,
@@ -46,10 +66,10 @@ detalla cómo cerrar los tres transportes con permisos, intercambio y reconexió
 - [x] Añadir Wi-Fi LAN sin USB: el anfitrión anuncia voluntariamente, el
   invitado ve las partidas y elige una, y el anfitrión confirma la conexión.
   Sólo usa la red Wi-Fi seleccionada; también admite IP manual si no aparece
-  el anuncio. Queda la prueba de descubrimiento en teléfonos reales.
+  el anuncio. El descubrimiento del sistema no se confirma con el arnés.
 - [x] Añadir el menú de Bluetooth clásico para pares emparejados, con
   permiso explícito, diagnóstico de radio y validación del peer elegido.
-  Faltan pruebas de permisos y conexión física entre teléfonos.
+  La concesión real del permiso y la radio no se validan en host.
 - [x] Probar el adaptador TCP de USB sobre una red IP que Android ya haya
   establecido por cable ([alcance y límites](java/USB-LINK.md)). La JVM
   verificó ida y vuelta, la política de diagnóstico y la compilación con
@@ -70,8 +90,9 @@ detalla cómo cerrar los tres transportes con permisos, intercambio y reconexió
   publicar palabras incompletas en los registros del juego.
 - [x] Ofrecer diagnóstico y modo anfitrión/invitado USB IP desde el menú,
   con selección de red, dirección manual y confirmación explícita.
-- [ ] Añadir modo de depuración Android y comprobar permisos del sistema,
-  compatibilidad física y temporización por bit por separado de la JVM.
+- [ ] Ampliar las pruebas de decisiones de permisos, descubrimiento y estado
+  del enlace con adaptadores controlados. La compatibilidad física y la
+  temporización por bit quedan fuera de la evidencia del arnés.
 
 Mientras el enlace esté activo, mantener la velocidad normal y evitar cargas
 de estado, retroceso o trucos hasta tener una política de sincronización probada.
