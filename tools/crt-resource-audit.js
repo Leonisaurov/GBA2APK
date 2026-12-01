@@ -505,13 +505,28 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
     }
     // ARM compilers can place SAD, DAD and CNT with one STMIA. Use the
     // register-list order, not the order of the four literal producers.
-    const stmMask=0xffd00000,stmValue=0xe8800000,hasWordFilter=typeof rom.matchMaskedWords==="function";
-    const stmSites=hasWordFilter&&fit(0xd0,4)?rom.matchMaskedWords(stmMask,stmValue,0xd0,rom.length-3):[];
-    if(!hasWordFilter)for(let p=0xd0;fit(p,4);p+=4)if(((w(p)&stmMask)>>>0)===stmValue){
-        stmSites.push(p);
-        if(stmSites.length>65536)break;
-    }
-    for(const p of stmSites.length<=65536?stmSites:[]){
+    const armSites=(mask,value,start)=>{
+        if(!fit(start,4))return [];
+        const hostFilter=typeof rom.matchMaskedWords==="function",
+            sites=hostFilter?rom.matchMaskedWords(mask,value,start,rom.length-3):[];
+        if(!hostFilter)for(let p=start;fit(p,4);p+=4)if(((w(p)&mask)>>>0)===value){
+            sites.push(p);
+            if(sites.length>65536)return [];
+        }
+        return sites.length<=65536?sites:[];
+    };
+    const armDmaPlan=(p,start,pools,source,dest,control,dma,argumentsFrom)=>{
+        const mode=control>>>16;
+        if(mode!==0x8000&&mode!==0x8400||(source|dest)&3)return null;
+        const bytes=(control&65535)*(mode===0x8400?4:2),limit=dest>=0x02000000&&dest<0x02040000?
+            0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
+        if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
+            overlaps(source-ROM,bytes,start,p+4-start)||
+            pools.some(pool=>overlaps(source-ROM,bytes,pool,4)||overlaps(start,p+4-start,pool,4)))return null;
+        const entryPoints=exportedRamEntries(rom,source,dest,bytes);
+        return entryPoints.length?{source,dest,bytes,control,site:ROM+p,entryPoints,dma,mechanism:"DMA3",argumentsFrom}:null;
+    };
+    for(const p of armSites(0xffd00000,0xe8800000,0xd0)){
         const op=w(p),base=op>>>16&15,writeback=(op&0x200000)!==0,regs=[];
         if(base>12||(op&0xe000)||(op&(1<<base)))continue;
         for(let r=0;r<=12;r++)if(op&(1<<r))regs.push(r);
@@ -525,17 +540,48 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
             args.set(r,v);pools.push(pool);
         }
         if(args.size!==4)continue;
-        const [port,source,dest,control]=[base,...regs].map(r=>args.get(r)),mode=control>>>16;
-        if(port!==0x040000d4||mode!==0x8000&&mode!==0x8400||(source|dest)&3)continue;
-        const bytes=(control&65535)*(mode===0x8400?4:2),limit=dest>=0x02000000&&dest<0x02040000?
-            0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
-        if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
-            overlaps(source-ROM,bytes,p-16,20)||pools.some(pool=>overlaps(source-ROM,bytes,pool,4)))continue;
-        const entryPoints=exportedRamEntries(rom,source,dest,bytes);
-        if(!entryPoints.length)continue;
-        result.push({source,dest,bytes,control,site:ROM+p,entryPoints,dma:{base,stm:regs,writeback},
-            mechanism:"DMA3",argumentsFrom:"arm-stm-literals"});
+        const [port,source,dest,control]=[base,...regs].map(r=>args.get(r));
+        if(port!==0x040000d4)continue;
+        const plan=armDmaPlan(p,p-16,pools,source,dest,control,{base,stm:regs,writeback},"arm-stm-literals");
+        if(plan)result.push(plan);
         if(result.length>64)return [];
+    }
+    // Separate ARM stores need not keep all three values live at once.
+    // Trace operands backwards at their individual use, so a compiler can
+    // reuse a scratch register or move a constant through an alias.
+    for(const p of armSites(0xfff00fff,0xe5800008,0xd0)){
+        const op=w(p),base=op>>>16&15,value=op>>>12&15;
+        if(base>12||value>12)continue;
+        const pending=new Map(),resolved=new Map(),stores=new Set(),pools=[];
+        function need(r,roles){pending.set(r,(pending.get(r)||[]).concat(roles));}
+        need(base,["port"]);need(value,["control"]);
+        for(let q=p-4;q>=Math.max(0xc0,p-48);q-=4){
+            const ins=w(q),r=ins>>>12&15,n=ins>>>16&15,delta=ins&4095;
+            if(((ins&0xfff00000)>>>0)===0xe5800000&&n<=12&&r<=12&&(delta===0||delta===4)&&!stores.has(delta)){
+                stores.add(delta);
+                need(n,["port"]);need(r,[delta===0?"source":"dest"]);
+            }else if(((ins&0xffff0ff0)>>>0)===0xe1a00000&&r<=12&&(ins&15)<=12){
+                if(pending.has(r)){const roles=pending.get(r);pending.delete(r);need(ins&15,roles);}
+            }else{
+                const constant=r<=12?ldr(q,r):null;
+                if(constant===null)break;
+                if(pending.has(r)){
+                    const roles=pending.get(r);
+                    if(roles.some(role=>role==="port"&&constant!==0x040000d4||
+                        resolved.has(role)&&resolved.get(role)!==constant))break;
+                    for(const role of roles)resolved.set(role,constant);
+                    pending.delete(r);
+                    pools.push(q+8+((ins&0x800000)?1:-1)*(ins&4095));
+                }
+            }
+            if(!pending.size&&stores.size===2){
+                const plan=armDmaPlan(p,q,pools,resolved.get("source"),resolved.get("dest"),resolved.get("control"),
+                    {base,value},"arm-str-slice");
+                if(plan)result.push(plan);
+                if(result.length>64)return [];
+                break;
+            }
+        }
     }
     // Word-copy CRT helpers used by toolchains that do not invoke BIOS.
     // Roots come from an exact Thumb BL/BX veneer or a bounded IRQ

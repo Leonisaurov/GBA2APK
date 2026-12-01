@@ -21,14 +21,19 @@ public final class DmaArmStmProbe {
         g.wh(dest+((dest>>>24)==2?0x40000:0x8000),0);
         sealed(()->g.requireStartupCode(dest,used),"todavía no preparada");
         Game wrong=new Game(new byte[0]);
+        boolean split=args.length==11;
+        int originalSrc=split?source:0,originalDst=split?dest+4:0;
+        if(split){wrong.ww(0x040000d4,originalSrc);wrong.ww(0x040000d8,originalDst);}
         wrong.R[base]=0x040000d4;
-        wrong.R[Integer.parseInt(args[7])]=source;
-        wrong.R[Integer.parseInt(args[8])]=dest+4;
+        if(!split){
+            wrong.R[Integer.parseInt(args[7])]=source;
+            wrong.R[Integer.parseInt(args[8])]=dest+4;
+        }
         wrong.R[Integer.parseInt(args[9])]=(count==8?0x84000000:0x80000000)|count;
-        if(NativeCrtData.armBank0(wrong)||wrong.rw(0x040000d4)!=0||wrong.rw(0x040000d8)!=0||
+        if(NativeCrtData.armBank0(wrong)||wrong.rw(0x040000d4)!=originalSrc||wrong.rw(0x040000d8)!=originalDst||
             wrong.rw(0x040000dc)!=0||wrong.R[base]!=0x040000d4)
             throw new AssertionError("stale live destination allowed partial execution");
         sealed(()->wrong.requireStartupCode(dest,used),"todavía no preparada");
-        System.out.println("PASS translated ARM STMIA copies and executes a known bank; writeback and mirror invalidation verified");
+        System.out.println("PASS translated ARM "+(split?"STR setup":"STMIA")+" installs a known bank; bus guards and mirror invalidation verified");
     }
 }
