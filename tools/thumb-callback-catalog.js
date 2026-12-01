@@ -365,6 +365,39 @@ function indexedTaskCatalog(rom,pairs,writers){
     return out;
 }
 
+// A bitmask drives every callback row once. Derive the table length
+// from the unsigned loop limit and prove the exact indirect-call veneer.
+function inspectActorEventDispatch(rom,p){
+    const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),ok=(q,n)=>q>=HEADER&&q+n<=rom.length;
+    const eq=(q,a)=>ok(q,a.length*2)&&a.every((v,i)=>h(q+2*i)===v);
+    const lit=(q,r)=>{
+        if(!ok(q,2)||(h(q)&0xff00)!==(0x4800|(r<<8)))return null;
+        const slot=((q+4)&~3)+4*(h(q)&255);return ok(slot,4)?{slot,value:w(slot)}:null;
+    };
+    const f=p-40;
+    if(!ok(f,70)||!eq(f,[0xb530])||!eq(f+4,[0x7844,0x2c00,0xd01a,0x2500,0x2001,0x4020,0x2800,0xd00c])||
+        !eq(p-18,[0x00aa,0x1812])||!eq(p-12,[0x7941,0x00c8,0x1840,0x0080])||!eq(p-2,[0x1840,0x6811])||
+        (h(p+2)&0xf800)!==0xf000||(h(p+4)&0xf800)!==0xf800||
+        !eq(p+6,[0x1c68,0x0600,0x0e05,0x0864])||
+        (h(p+14)&0xff00)!==0x2d00||!eq(p+16,[0xd9e8])||
+        !eq(p+20,[0x2000,0x7048,0xbc30,0xbc01,0x4700]))return null;
+    const thunk=p+6+((h(p+2)<<21)>>9)+2*(h(p+4)&2047);
+    const table=lit(p-20,0),state=lit(f+2,0),objects=lit(p-4,1),count=(h(p+14)&255)+1;
+    if(!eq(thunk,[0x4708])||!table||!state||!objects||count<2||count>8||
+        lit(p-14,0)?.value!==state.value||lit(p+18,1)?.value!==state.value||
+        ![state.value,objects.value].every(v=>v>=0x02000000&&v<0x0203fff0))return null;
+    const base=table.value-BASE,len=4*count;
+    if(base&3||!ok(base,len)||overlaps(base,len,f,70)||overlaps(base,len,table.slot,4)||overlaps(base,len,thunk,2))return null;
+    const targets=Array.from({length:count},(_,i)=>w(base+4*i));
+    if(new Set(targets).size<2||targets.some(t=>{
+        const at=t-BASE-1;
+        if(!(t&1)||!ok(at,4)||overlaps(at,4,base,len)||overlaps(at,4,f,70))return true;
+        const x=h(at);
+        return !(x===0x4770||(x&0xff00)===0xb500||(x&0xf800)===0x4800)||
+            translateThumb(x,t-1,h(at+2))===null;
+    }))return null;
+    return {load:BASE+p,base:table.value,targets,address:2};
+}
 // An actor's movement byte selects a callback both on construction and on
 // reset. Two consumers prove the table is code, and two adjacent, separately
 // consumed byte columns prove the exact number of rows (including null slots).
@@ -863,4 +896,4 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,publishedActorCatalog,objectMethods,emit,MAX_PLANS};
+module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,publishedActorCatalog,objectMethods,emit,MAX_PLANS};

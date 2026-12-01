@@ -757,7 +757,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(thumbCallbacks&&((half&0xffc7)===0x6801||half===0x6800)){
         if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
           const plan=half===0x6800?indexedTaskCatalog?.get(a)||thumbCallbacks.inspectBoundedValueDispatch(rom,off):
-            publishedActorCatalog.sites.get(a)||thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
+            publishedActorCatalog.sites.get(a)||thumbCallbacks.inspectActorEventDispatch(rom,off)||thumbCallbacks.inspectFlagDispatch(rom,off)||thumbCallbacks.inspectSignedDispatch(rom,off)||
             thumbCallbacks.inspectStateDispatch(rom,off)||thumbCallbacks.inspectLoopedStateDispatch(rom,off)||(taskWriters.size?(thumbCallbacks.inspectTaskStateDispatch(rom,off,taskWriters)||thumbCallbacks.inspectCompanionTaskDispatch(rom,off,taskWriters)):null);
           thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);
           if(plan)thumbCallbackPlans.push(plan);

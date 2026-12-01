@@ -474,3 +474,27 @@ for(const [id,n] of [[0,5],[1,11]]){
     }
 }
 console.log("PASS independently bounded actor callback banks with sparse rows");
+for(const [f,bank,n] of [[0x252,0x640,4],[0x330,0x718,8]]){
+    const b=Buffer.alloc(0x910),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const pool=(f+78)&~3,state=0x02006000,arena=0x02008000,thunk=f+140,root=f+180;
+    const lit=(p,r,q,k)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,k);};
+    seq(f,[0xb530,0,0x7844,0x2c00,0xd01a,0x2500,0x2001,0x4020,0x2800,0xd00c,
+        0,0x00aa,0x1812,0,0x7941,0x00c8,0x1840,0x0080,0,0x1840,0x6811,0,0,
+        0x1c68,0x0600,0x0e05,0x0864,0x2d00|(n-1),0xd9e8,0,0x2000,0x7048,0xbc30,0xbc01,0x4700]);
+    lit(f+2,0,pool,state);lit(f+26,0,pool,state);lit(f+58,1,pool,state);
+    lit(f+20,0,pool+4,BASE+bank);lit(f+36,1,pool+8,arena);
+    const rel=thunk-f-46;seq(f+42,[0xf000|(rel>>12&2047),0xf800|(rel>>1&2047)]);
+    h(thunk,0x4708);
+    seq(root,[0xb500,0xbc01,0x4700]);seq(root+8,[0x4800,0x4770]);
+    const targets=Array.from({length:n},(_,i)=>BASE+root+8*(i%2)+1);
+    targets.forEach((x,i)=>w(bank+4*i,x));
+    const inspect=rom=>api.inspectActorEventDispatch(rom,f+40);
+    assert.deepEqual(inspect(b),{load:BASE+f+40,base:BASE+bank,targets,address:2});
+    for(const edit of [x=>x.writeUInt16LE(0x4710,thunk),x=>x.writeUInt16LE(0xd9e9,f+56),
+        x=>x.writeUInt16LE(0x2d08,f+54),x=>x.writeUInt32LE(targets[1]-1,bank+4),
+        x=>x.writeUInt32LE(0x04000000,pool)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(inspect(bad),null);
+    }
+}
+console.log("PASS full masked-event callback catalogs with verified dispatch");
