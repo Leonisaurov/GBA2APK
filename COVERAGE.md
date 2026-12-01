@@ -33,7 +33,11 @@ bash java/check-partial-crt-code-islands.sh
 ```
 
 Usa un nombre de salida nuevo para cada auditoría. Conserva la revisión de
-Git, el estado de cada prueba y los motivos de rechazo. No cuentes como
+Git, el estado de cada prueba y los motivos de rechazo. En la salida
+de `--audit`, `coverage.biosCalls` distingue llamadas SWI emitidas por
+ISA, sitios alcanzables en el grafo estático y servicios sin respaldo
+general en Java. No confunde la presencia del respaldo con la fidelidad
+de la rutina ni con haber ejecutado la llamada. No cuentes como
 cobertura código que el análisis solo vio como candidato. Para una ROM
 externa, comprueba por separado el arranque con perfil vacío, qué recursos
 se tradujeron, el estado forzado y qué sigue abierto. Para recursos de

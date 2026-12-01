@@ -61,5 +61,23 @@ assert.equal(suffix.suffixSites,2);
 assert.equal(suffix.suffixSitesOverlappingWordLiteral,1);
 assert.equal(suffix.entryGraphSuffixSitesOverlappingWordLiteral,1);
 assert.equal(suffix.suffixSitesWithProvenIncomingLink,1);
+const calls=audit({entry:site,discarded:new Set(),budget:100,blocks:[
+    {key:site,succs:[{addr:site+8,thumb:true}],auditBiosCalls:[{site,service:9}]},
+    {key:site+9,succs:[],auditBiosCalls:[{site:site+12,service:9},{site:site+14,service:0x26}]},
+    {key:site+13,succs:[],auditBiosCalls:[{site:site+12,service:9},{site:site+14,service:0x26}]},
+    {key:site+20,succs:[],auditBiosCalls:[{site:site+20,service:0x26}]}
+]}).coverage.biosCalls;
+assert.equal(calls.emittedSites,4);
+assert.deepEqual(calls.byService[9],{javaFallback:"ArcTan",armSites:1,thumbSites:1,entryReachableSites:2});
+assert.deepEqual(calls.byService[0x26],{javaFallback:null,armSites:1,thumbSites:1,entryReachableSites:1});
+assert.deepEqual(calls.sitesWithoutJavaFallback.map(s=>s.entryReachable),[true,false]);
+// Fail if a fallback is added or removed without updating the inventory.
+const src=require("node:fs").readFileSync(process.argv[4]+"/java/src/com/gba2apk/game/Game.java","utf8");
+const swi=src.slice(src.indexOf("    void swi("),src.indexOf("    private static final int[] ARC_COEFFICIENTS"));
+const runtime=[...swi.matchAll(/case (0x[0-9a-f]+|[0-9]+):/g)].map(m=>Number(m[1])).sort((a,b)=>a-b);
+const all=audit({entry:site,discarded:new Set(),budget:100,blocks:[{
+    key:site,succs:[],auditBiosCalls:Array.from({length:256},(_,service)=>({site:site+4*service,service}))
+}]}).coverage.biosCalls.byService;
+assert.deepEqual(Object.entries(all).filter(([_,r])=>r.javaFallback!==null).map(([k])=>Number(k)),runtime);
 console.log("PASS faltantes por presupuesto, inventario separado y perfil vacío sin falsa compatibilidad");
 NODE

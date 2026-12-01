@@ -689,7 +689,7 @@ function buildBlockTop(addr, thumb, queue) {
    * destino se siembra como bloque propio. `branchTargets` se llena en un pre-pase. */
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
   let auditExit=null,auditUnsupported=null;
-  const guardedLocalTransfers=new Set(),auditLiteralReads=[],auditThumbLinks=[];
+  const guardedLocalTransfers=new Set(),auditLiteralReads=[],auditThumbLinks=[],auditBiosCalls=[];
   const auditExternal=[];
   while (n < MAX_INSTR_PER_BLOCK && blocks.length < maxBlocks) {
     const off = a - ROM_BASE;
@@ -957,6 +957,7 @@ function buildBlockTop(addr, thumb, queue) {
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
+      if(auditPath&&(half&0xff00)===0xdf00)auditBiosCalls.push({site:a,service:half&255});
       const fl = thumbFlow(half, next);
       if(auditPath&&fl.term==="dyn"&&!(n>=4&&prevAddr===a-2&&
          (guardedThumbTransfers.has(a)||half===0x46f7&&localThumbHelperLoads.has(a-8))))
@@ -1173,6 +1174,7 @@ function buildBlockTop(addr, thumb, queue) {
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
       lines.push(`  R[15] = 0x${((a + 8) >>> 0).toString(16)}u;`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
+      if(auditPath&&(instr&0x0f000000)===0x0f000000)auditBiosCalls.push({site:a,service:instr>>>16&255});
       const fl = armFlow(instr, a);
       if(auditPath&&fl.term==="dyn"&&!guardedLocalTransfers.has(a))
         auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit.indirectFamily(false,instr)};
@@ -1292,7 +1294,7 @@ function buildBlockTop(addr, thumb, queue) {
     succs.push({ addr: a >>> 0, thumb, local:true });
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
-    auditLiteralReads,auditThumbLinks });
+    auditLiteralReads,auditThumbLinks,auditBiosCalls });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
     branchTargets.add(k);

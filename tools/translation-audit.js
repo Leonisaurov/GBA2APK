@@ -1,5 +1,14 @@
 "use strict";
 
+// Java fallback dispatch in Game.swi. This records presence, not fidelity;
+// a proven static lowering may handle a particular site independently.
+const BIOS_FALLBACK=new Map(Object.entries({
+    0:"SoftReset",1:"RegisterRamReset",2:"Halt",4:"IntrWait",5:"VBlankIntrWait",
+    6:"Div",7:"DivArm",8:"Sqrt",9:"ArcTan",10:"ArcTan2",11:"CpuSet",12:"CpuFastSet",
+    14:"BgAffineSet",15:"ObjAffineSet",16:"BitUnPack",17:"LZ77Wram",18:"LZ77Vram",19:"Huffman",
+    20:"RleWram",21:"RleVram",22:"Diff8Wram",23:"Diff8Vram",24:"Diff16"
+}).map(([n,label])=>[Number(n),label]));
+
 module.exports=function translationAudit({entry,blocks,discarded,budget}){
     const code=new Map(blocks.map(b=>[b.key,b]));
     const seen=new Set(), stack=[entry];
@@ -54,12 +63,18 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
     // Inventory every emitted unresolved terminator, including callback-
     // rooted regions that entry-only traversal cannot see. Deduplicate
     // splits by instruction site and ISA, not by Java block address.
-    const bySite=new Map(),wordLiterals=new Set(),linkEdges=new Map();
+    const bySite=new Map(),wordLiterals=new Set(),linkEdges=new Map(),biosSites=new Map();
     for(const block of blocks){
         if(block.aliasOf!==undefined)continue;
         for(const address of block.auditLiteralReads??[])wordLiterals.add(address);
         for(const edge of block.auditThumbLinks??[])
             linkEdges.set(`${edge.producer}:${edge.suffix}:${edge.target}`,edge);
+        for(const {site,service} of block.auditBiosCalls??[]){
+            const isa=block.key&1?"thumb":"arm",id=isa+":"+site;
+            const row=biosSites.get(id)??{site,service,isa,entryReachable:false};
+            row.entryReachable||=seen.has(block.key);
+            biosSites.set(id,row);
+        }
         const exit=block.auditExit;
         if(!exit||exit.kind==="return")continue;
         const mode=block.key&1?"thumb":"arm",id=mode+":"+exit.site;
@@ -76,12 +91,25 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
     const suffixSites=[...bySite.values()].filter(x=>x.family==="thumb.bl-suffix"),
         provenSuffixes=new Set([...linkEdges.values()].map(x=>x.suffix));
     const literalOverlap=suffixSites.filter(x=>wordLiterals.has(x.site&~3));
+    const biosByService={};
+    for(const x of biosSites.values()){
+        const label=BIOS_FALLBACK.get(x.service),k=x.service;
+        const row=biosByService[k]??{javaFallback:label??null,armSites:0,thumbSites:0,entryReachableSites:0};
+        row[x.isa+"Sites"]++;
+        if(x.entryReachable)row.entryReachableSites++;
+        biosByService[k]=row;
+    }
     return {
         version:1,scope:"entry and emitted static edges only; no runtime proof",
         entry,budget,budgetReached:blocks.filter(x=>x.aliasOf===undefined).length>=budget,
         translatedBlocks:blocks.length,reachableEmittedBlocks:[...seen].filter(k=>code.has(k)).length,
         completeGameProven:false,findings,
         coverage:{instructions:{scope:"unique emitted instruction addresses reached by the audited static graph",modes:instructionModes},
+            biosCalls:{
+                scope:"unique emitted SWI sites; Java fallback presence is not runtime reachability or hardware fidelity",
+                emittedSites:biosSites.size,byService:biosByService,
+                sitesWithoutJavaFallback:[...biosSites.values()].filter(x=>!BIOS_FALLBACK.has(x.service)).slice(0,24)
+            },
             indirectTransfers:{
                 scope:"unresolved indirect terminators in emitted blocks; no claims about undecoded code, conditional ARM exits or live coverage",
                 emittedSites:bySite.size,byFamily:Object.fromEntries([...familyCounts].sort()),
