@@ -9,8 +9,8 @@ const hex=x=>"0x"+(x>>>0).toString(16);
 // byte paths remain in the guest. All its rejected alignment alternatives
 // remain original too. Relocations are relative to the verified installed bank.
 const ARM_COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
-function decimalPairCopy(rom,banks){
-    const plans=[],sites=new Map(),result={plans,sites},n=rom.length;
+function decimalPairCopy(rom,banks,inlinePlans=[]){
+    const plans=[],sites=new Map(),markerPlans=[],result={plans,sites,markerPlans},n=rom.length;
     if(!banks?.length)return result;
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p);
     const fit=(p,len)=>p>=0xc0&&p<=n-len,overlaps=(a,x,b,y)=>a<b+y&&b<a+x;
@@ -78,6 +78,55 @@ function decimalPairCopy(rom,banks){
                 assignment:cases.length===1?cases[0].assignment:cases.map(x=>`if(${x.guard}){${x.assignment}}`).join("else ")});
         }
         plans.push({wrapper:outer,entry,callers:calls.length,bytes:SIZE,reads:[72,108,136].map(r=>entry+r)});
+    }
+    // This wrapper is shared by the decimal formatter. Merge alternative
+    // guarded loads here; choosing one entire site before testing its guard
+    // would mask a second legitimate caller of the same ARM implementation.
+    function alternative(site,guard,assignment){
+        const previous=sites.get(site);
+        sites.set(site,previous?{
+            guard:`(${previous.guard})||(${guard})`,
+            assignment:`if(${previous.guard}){${previous.assignment}}else{${assignment}}`,
+        }:{guard,assignment});
+    }
+    if(!inlinePlans.length)return result;
+    const markers=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x2209,0xc8,n-1):
+        (function*(){for(let p=0xc8;p+2<=n;p+=2)if(h(p)===0x2209)yield p;})();
+    for(const mid of markers){
+        const p=mid-8;
+        if(!fit(p,22)||h(p)!==0x465b||h(p+2)!==0x6818||h(p+4)>>>8!==0x4b||
+            h(p+6)!==0x469c||h(p+10)>>>8!==0x49||h(p+12)!==0x4460||
+            h(p+18)>>>8!==0x4a||h(p+20)!==0x4694)continue;
+        const v=call(p+14);
+        if(!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004)continue;
+        const variant=variants.get(w(v+8));
+        if(!variant)continue;
+        const refs=[4,10,18].map(j=>((p+j+4)&~3)+4*(h(p+j)&255));
+        if(refs.some(q=>q<p+22||!fit(q,4)))continue;
+        const [off,src,after]=refs.map(q=>w(q)),t=src-ROM;
+        const witness=inlinePlans.find(x=>x.source===src&&x.offset===off&&x.size>=off+9&&x.size<=0x10000);
+        if(!witness||!fit(t,9)||(t&3)||(off&3)||b(t+8)!==0||after>=witness.size||
+            refs.some(q=>overlaps(t,9,q,4))||overlaps(t,9,p,22)||overlaps(t,9,v,12)||
+            overlaps(t,9,variant.body,ARM_COPY.length*4))continue;
+        let letters=0,ascii=true;
+        for(let j=0;j<8;j++){
+            const x=b(t+j);
+            if(x<32||x>126){ascii=false;break;}
+            if(x>=65&&x<=90||x>=97&&x<=122)letters++;
+        }
+        if(!ascii||letters<2)continue;
+        const {entry,link}=variant,caller=(ROM+p+18)|1,whole=((witness.size+3)&~3)+8;
+        const obj="g.rw(R[11])",header=`g.rw(${obj}-4)`,chunk=x=>`((${x})>=${whole}&&(${x})<=${whole+8}&&((${x})&3)==0)`;
+        const far=`(R[11]&3)==0&&((R[11]>=0x02000000&&R[11]<=0x0203fffc)||(R[11]>=0x03000000&&R[11]<=0x03007ffc))`;
+        const live=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${n}&&R[14]==${hex(link)}&&${atStack(0,8)}&&${far}&&`+
+            `g.rw(R[13]+4)==${hex(caller)}&&R[12]==${off}&&${obj}>=0x02000008&&${obj}<=0x02040000-${whole+4}&&(${obj}&7)==0&&`+
+            `(${chunk(header)}||${header}==-4&&${chunk(`g.rw(${obj}-8)`)})&&g.rw(R[13])==${obj}+${off}`;
+        const idx=`(R[1]-${hex(src)})`,same=`R[0]==g.rw(R[13])+${idx}`;
+        alternative(entry+108,`${live}&&g.cond(10)&&${same}&&(${idx}==0||${idx}==4)&&R[2]==5-${idx}`,
+            `R[3]=${idx}==0?${hex(w(t))}:${hex(w(t+4))};R[1]+=4;`);
+        alternative(entry+136,`${live}&&g.cond(4)&&${same}&&${idx}==8&&R[2]==0x80000000`,"R[3]=0;");
+        markerPlans.push({source:src,caller,offset:off,bytes:9,entry});
+        if(markerPlans.length===8)break;
     }
     return result;
 }

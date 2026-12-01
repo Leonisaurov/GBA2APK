@@ -159,7 +159,7 @@ const thumbCrtCallbackSites=thumbCrtCallbacks?thumbCrtCallbacks.collect(rom):new
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true):[];
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
 const inlineAscii=scalarModule?.inlineAllocatedAscii(rom,crtBanks);
-const decimalPairs=typedCrtArg?require("./decimal-pair-copy").decimalPairCopy(rom,crtBanks):null;
+const decimalPairs=typedCrtArg?require("./decimal-pair-copy").decimalPairCopy(rom,crtBanks,inlineAscii?.plans):null;
 const packedTilePairs=typedCrtArg?require("./packed-tile-pair-copy").packedTilePairCopy(rom,crtBanks):null;
 const normalGamePak=typedCrtArg?require("./crt-resource-audit").normalGamePakProbe(rom,crtBanks):null;
 const erasedSlotScan=noCartridge?require("./crt-resource-audit").classicErasedSlotProbe(rom):null;
@@ -1875,6 +1875,7 @@ if (javaDir) {
         earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,
         decimalPairCopies:decimalPairs?.plans.length??0,
+        wrappedMarkerCopies:decimalPairs?.markerPlans.length??0,
         packedTilePairCopies:packedTilePairs?.plans.length??0,
         typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0,
         typedThumbEnumTables:thumbEnums?.tables.size??0,typedMembershipTables:thumbEnums?.memberships.size??0,typedRamMixerTables:ramMixerTables?.tables.size??0},

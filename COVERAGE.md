@@ -222,6 +222,9 @@ La copia de la tabla canónica de pares decimales se deriva de los
 dígitos, no de una ventana de ROM. Se verifica el llamador, la pila y
 el bloque ARM trasladado. El código conserva la copia por ráfaga,
 palabras y el cero final, sin autorizar otras copias del cartucho.
+La misma rutina puede servir a un marcador de guardado ya clasificado.
+Cada llamador conserva su propia condición en las cargas compartidas;
+las pruebas ejercen ambos recursos con un solo bloque trasladado.
 
 Las lecturas de escalares ARM también conservan una dirección probada
 cuando se guarda y recupera de la pila. Se prueban desplazamientos

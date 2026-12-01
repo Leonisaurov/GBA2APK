@@ -86,6 +86,7 @@
         "gbfs-catalog-lists",
         "maxmod-bank-header",
         "decimal-pair-copy",
+        "wrapped-marker-copy",
         "word-loop-executable-ram",
         "ram-mixer-tables",
         "ram-mixer-pcm",
@@ -448,6 +449,9 @@
     "thumb-enum-tables": {
       "node": "tools/tests/thumb-enum-tables.js",
       "quick": true
+    },
+    "wrapped-marker-copy": {
+      "bash": "java/check-wrapped-marker-copy.sh"
     },
     "decimal-pair-copy": {
       "bash": "java/check-decimal-pair-copy.sh"
