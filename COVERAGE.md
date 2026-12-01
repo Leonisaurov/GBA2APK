@@ -88,6 +88,11 @@ El chequeo opcional `factory/check-rhino-syntax.sh babel.js rhino.jar`
 ejecuta la preparación de fuentes y analiza con el mismo motor y modo
 de la fábrica todos los módulos empaquetados. Cubre, entre otras
 variantes, las funciones flecha con parámetros de longitud variable.
+Para comparar también la ejecución real del compilador, usar
+`factory/check-rhino-emitter.sh dependencias apksigner.jar entrada.gba máximo`.
+Empaqueta temporalmente las fuentes del compilador, ejecuta la fábrica
+Rhino y Node con perfil vacío, y exige que todos los archivos generados
+coincidan byte por byte. No compila ni instala un APK.
 
 Las tablas de punteros a texto copiadas a la pila se siguen por el
 flujo alcanzable cuando su dirección se conserva lejos de la copia.
