@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),{prepare}=require("../world-layout"),R=0x08000000;
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
-    const b=Buffer.alloc(0x1000),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x1400),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
     const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
         pool=(selector+24)&~3,rpool=(reader+68)&~3;
@@ -39,6 +39,14 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     const traced=0xc20+arity.length*0x20,tpool=traced+40;
     lit(traced,4,tpool,0x02002300);
     seq(traced+2,[0x6862,0x1c16,0x78f5,0x6931,0x2601,0x78f3,0x4770]);
+    const lookup=0xd20+(arity.length-2)*0x140,lpool=(lookup+146)&~3,keys=0x1070+(arity.length-2)*0x90;
+    seq(lookup,[0xb570,0x2400]);lit(lookup+4,0,lpool,R+keys);
+    seq(lookup+6,[0x7801,0x1c05,0x29ff,0xd038]);lit(lookup+14,6,lpool+4,0x100+arity.length);
+    seq(lookup+16,[0x00a0,0x1900,0x0080,0x1943,0x7819]);lit(lookup+26,0,lpool+8,stageSlot);
+    seq(lookup+28,[0x6802,0x2004,0x5610,0x4281,0xd122,0x7859,0x2005,0x5610,0x4281,0xd11d]);
+    seq(lookup+108,[0x1c60,0x0400,0x0c04,0x00a0,0x1900,0x0080,0x1940,0x7800,0x28ff,0xd1c7]);
+    lit(lookup+128,0,lpool+12,65535);seq(lookup+130,[0xbc70,0xbc02,0x4708]);
+    w(keys,0x100);w(keys+4,R+0x6f0);w(keys+20,1);w(keys+28,R+0x710);w(keys+40,65535);
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -60,6 +68,12 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     assert.equal(prepare(noAlias).sites.has(R+traced+6),false);
     const branch=Buffer.from(b);branch.writeUInt16LE(0xe000,traced+4);
     assert.equal(prepare(branch).sites.has(R+traced+6),false);
+    assert.deepEqual(a.plans[0].mapResources.get(R+keys).keys,[0x100,1,65535]);
+    assert.match(a.sites.get(R+lookup+38),/resourceKey.*R\[3\]\+1/);
+    for(const edit of [x=>x.writeUInt8(arity.length,keys),x=>x.writeUInt32LE(R+keys+20,keys+4),
+        x=>x.writeUInt16LE(0x29fe,lookup+10),x=>x.writeUInt8(0xfe,keys+41)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(prepare(bad).plans[0].mapResources.size,0);
+    }
     for(const m of [x=>x.writeUInt32LE(R+headers+32,rows+4),
         x=>x.writeUInt32LE(0,layout+4),x=>x.writeUInt32LE(R+rows,table+4),
         x=>x.writeUInt16LE(0xc84d,reader+32),x=>x.writeUInt32LE(0x06000000,rpool)]){

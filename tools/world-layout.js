@@ -1,6 +1,6 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-candidates");
-const ROM=0x08000000,HEADER=0xc0;
+const ROM=0x08000000,HEADER=0xc0,hexLiteral=n=>"0x"+(n>>>0).toString(16);
 
 function prepare(rom){
     const plans=[],sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -144,7 +144,34 @@ function prepare(rom){
                 events.set(key,{counts,pointers});
             }
         }
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events})-1;
+        // Optional map-indexed resource catalogs use 20-byte records
+        // containing a group/map selector and four resource pointers.
+        // Cross-check selectors against the entire proved hierarchy.
+        const mapResources=new Map(),ramSlots=new Set(readers.map(a=>lit(a+4)));
+        for(const q of find(rom,0xffff,0x29ff,HEADER+10,rom.length-124)){
+            const a=q-10;
+            if(!ok(a,136)||!eq(a,[0xb570,0x2400])||(h(a+4)&0xff00)!==0x4800||
+                !eq(a+6,[0x7801,0x1c05,0x29ff,0xd038])||(h(a+14)&0xff00)!==0x4e00||
+                !eq(a+16,[0x00a0,0x1900,0x0080,0x1943,0x7819])||(h(a+26)&0xff00)!==0x4800||
+                !ramSlots.has(lit(a+26))||!eq(a+28,[0x6802,0x2004,0x5610,0x4281,0xd122,0x7859,0x2005,0x5610,0x4281,0xd11d])||
+                !eq(a+108,[0x1c60,0x0400,0x0c04,0x00a0,0x1900,0x0080,0x1940,0x7800,0x28ff,0xd1c7])||
+                (h(a+128)&0xff00)!==0x4800||lit(a+128)!==65535||
+                !eq(a+130,[0xbc70,0xbc02,0x4708]))continue;
+            const start=lit(a+4);
+            if(!ptr(start,40)||mapResources.has(start)||mapResources.size>=8)continue;
+            let closed=false;
+            const keys=[];
+            for(let j=0;j<=256&&ok(start-ROM+20*j,20);j++){
+                const q0=start-ROM+20*j,g=rom.readUInt8(q0),m=rom.readUInt8(q0+1),
+                    r=Array.from({length:4},(_,i)=>w(q0+4+4*i));
+                if(g===255&&m===255&&r.every(x=>!x)&&h(q0+2)===0){keys.push(65535);closed=j>=2;break;}
+                if(j===256||g>=groups.length||m>=(groups[g+1]??records.length)-groups[g]||h(q0+2)!==0||
+                    r.every(x=>!x)||r.some(x=>x!==0&&(!ptr(x,8)||x>=start)))break;
+                keys.push(g|(m<<8));
+            }
+            if(closed)mapResources.set(start,{keys,reader:a});
+        }
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events,mapResources})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
         if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
@@ -152,6 +179,10 @@ function prepare(rom){
         if(events.size)for(const a of eventReaders){
             sites.set(ROM+a+22,`R[0]=NativeWorldLayout.eventCount${n}(g,R[0],0);`);
             sites.set(ROM+a+38,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],0);`);
+        }
+        for(const [start,{reader:a}] of mapResources)for(const [off,dst,src] of [[6,1,0],[24,1,3],[38,1,3],[122,0,0]]){
+            const field=off===38?1:0;
+            sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.resourceKey${n}(g,R[${src}]+${field},${hexLiteral(start)});`);
         }
         for(const a of readers){
             // LDS/STS copy preserves each original register, including
@@ -191,6 +222,14 @@ function emit(dir,plans){
             const ix=`java.util.Arrays.binarySearch(E${i},b)`;
             out.push(`static int eventCount${i}(Game g,int b,int f){int i=${ix};return i>=0&&f>=0&&f<4?(ED${i}[i>>>6][5*(i&63)]>>>(f*8))&255:g.rb(b+f);}`,
                 `static int eventPointer${i}(Game g,int b,int f){int i=${ix};return i>=0&&f>=0&&f<4?ED${i}[i>>>6][5*(i&63)+1+f]:g.rw(b+4+f*4);}`);
+        }
+        if(p.mapResources.size){
+            for(const [base,{keys}] of p.mapResources)
+                out.push(`private static final int[] M${i}_${base}={${keys.join(",")}};`);
+            out.push(`static int resourceKey${i}(Game g,int p,int b){int d=p-b;if(d>=0&&d%20<2)switch(b){`);
+            for(const [base,{keys}] of p.mapResources)
+                out.push(`case ${hex(base)}:if(d<${20*keys.length})return (M${i}_${base}[d/20]>>>(8*(d%20)))&255;break;`);
+            out.push("}return g.rb(p);}");
         }
         const chunks=[];
         for(let k=0;k<p.records.length;k+=64)chunks.push(p.records.slice(k,k+64).flat());
