@@ -9,6 +9,7 @@
         "instruction-inventory",
         "thumb-link-halves",
         "conditional-link",
+        "arm-pc-immediate",
         "interworking"
       ],
       "open": [
@@ -127,6 +128,10 @@
     },
     "thumb-link-halves": {
       "bash": "java/check-thumb-link-halves.sh",
+      "quick": true
+    },
+    "arm-pc-immediate": {
+      "bash": "java/check-arm-pc-immediate.sh",
       "quick": true
     },
     "conditional-link": {

@@ -435,6 +435,19 @@ function armFlow(instr, addr) {
     if (AL) return { term: "uncond", succ: [target] };
     return { term: null, succ: [target] };            // condicional: continúa y añade destino
   }
+  // ADD/SUB pc,pc,#imm derives a closed address from the architectural
+  // ARM PC. An S form may restore T from SPSR: retain both aligned slices
+  // for the Java backend and leave the mode switch to instruction semantics.
+  if(cond!==15&&(instr&0x0e0ff000)===0x020ff000){
+    const op=(instr>>>21)&15;
+    if(op===2||op===4){
+      const n=instr&255,rot=(instr>>>8&15)*2,value=((n>>>rot)|(n<<((32-rot)&31)))>>>0;
+      const target=(addr+8+(op===4?value:-value))>>>0;
+      const succ=[(target&~3)>>>0];
+      if(javaDir&&(instr&0x00100000)!==0)succ.push((target|1)>>>0);
+      return {term:AL?"uncond":null,succ};
+    }
+  }
   // BX Rm (AL: siempre salta — destino indirecto)
   if ((instr & 0x0ffffff0) === 0x012fff10 && AL) return { term: "dyn", succ: [] };
   // LDR con Rd=15 (AL): salto indirecto
