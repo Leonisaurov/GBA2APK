@@ -1576,13 +1576,8 @@ public final class Game {
         effects=(blend&0x3f00)!=0||style>=2;
         Arrays.fill(rgb,back);Arrays.fill(priority,99);
         if(effects){Arrays.fill(bottomPri,99);Arrays.fill(bottomColor,back);}
-        if(mode>=3 && mode<=5 && (ctrl&0x400)!=0){
-            int limitX=mode==5?160:240,limitY=mode==5?128:160,page=mode!=3&&(ctrl&16)!=0?0xa000:0;
-            for(int y=0;y<limitY;y++)for(int x=0;x<limitX;x++){
-                int pos=y*limitX+x,c=mode==4?raw16(palette,(vram[page+pos]&255)*2):raw16(vram,page+pos*2);
-                pixel(x,y,c,((raw16(io,12)&3)<<4)+3);
-            }
-        }else if(mode<3){
+        if(mode>=3 && mode<=5 && (ctrl&0x400)!=0)bitmap(ctrl,mode);
+        else if(mode<3){
             for(int bg=0;bg<(mode==0?4:mode==1?2:0);bg++)if((ctrl&(0x100<<bg))!=0)tiles(bg);
             if(mode!=0&&(ctrl&0x400)!=0)affine(2);
             if(mode==2&&(ctrl&0x800)!=0)affine(3);
@@ -1603,6 +1598,27 @@ public final class Game {
                 else if(!semi&&first&&style>=2)c=brightness(c,fy,style==2);
             }
             rgb[i]=argb(c);
+        }
+    }
+    private void bitmap(int ctrl,int mode){
+        int width=mode==5?160:240,height=mode==5?128:160,page=mode!=3&&(ctrl&16)!=0?0xa000:0;
+        int pa=(short)raw16(io,0x20),pb=(short)raw16(io,0x22),pc=(short)raw16(io,0x24),pd=(short)raw16(io,0x26);
+        int ox=(rw(0x04000028)<<4)>>4,oy=(rw(0x0400002c)<<4)>>4,p=((raw16(io,12)&3)<<4)+3;
+        for(int y=0;y<H;y++){
+            int ix=ox+y*pb,iy=oy+y*pd;
+            for(int x=0;x<W;x++,ix+=pa,iy+=pc){
+                int u=ix>>8,v=iy>>8;
+                // Bitmap BG2 is transparent outside its dimensions, even
+                // when the overflow flag would wrap a tiled affine BG.
+                if(u<0||u>=width||v<0||v>=height)continue;
+                int pos=v*width+u,c;
+                if(mode==4){
+                    int index=vram[page+pos]&255;
+                    if(index==0)continue;
+                    c=raw16(palette,index*2);
+                }else c=raw16(vram,page+pos*2);
+                pixel(x,y,c,p);
+            }
         }
     }
     private void tiles(int bg) {

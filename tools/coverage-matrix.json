@@ -75,6 +75,7 @@
       "domain": "Tiles, maps, sprites, OAM, palettes, windows, scroll, decompression and glyph streams",
       "gates": [
         "bios-graphics",
+        "bitmap-affine",
         "dynamic-bios-resources",
         "mono-glyphs",
         "packed-glyphs",
@@ -191,6 +192,9 @@
     },
     "crt-forwarder": {
       "bash": "java/check-typed-crt-forwarder.sh"
+    },
+    "bitmap-affine": {
+      "bash": "java/check-bitmap-affine.sh"
     },
     "bios-graphics": {
       "bash": "java/check-bios-visual.sh"
