@@ -4,7 +4,7 @@ const ROM=0x08000000,HEADER=0xc0;
 
 function prepare(rom,world=[]){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
-    const candidates=new Map(),sites=new Map(),tables=new Map(),memberships=new Map(),flagSets=new Map();
+    const candidates=new Map(),sites=new Map(),tables=new Map(),memberships=new Map(),flagSets=new Map(),bitBanks=new Map();
     for(const p of find(rom,0xfe00,0x5800,HEADER+8,rom.length-8)){
         const load=h(p),dst=load&7,base=load>>>3&7,index=load>>>6&7,
             literal=h(p-2),right=h(p-4),left=h(p-6),add=h(p-8);
@@ -26,7 +26,7 @@ function prepare(rom,world=[]){
         group.conflict||=group.count!==count;
         group.reads.push({p,dst,base,index,compare,store});
         candidates.set(source,group);
-        if(candidates.size>128)return {sites:new Map(),tables:new Map(),memberships:new Map(),flagSets:new Map()};
+        if(candidates.size>128)return {sites:new Map(),tables:new Map(),memberships:new Map(),flagSets:new Map(),bitBanks:new Map()};
     }
     for(const [source,{count,reads,conflict}] of candidates){
         if(conflict||!reads.some(r=>r.compare)||!reads.some(r=>r.store)||reads.length>16)continue;
@@ -314,6 +314,30 @@ function prepare(rom,world=[]){
         const right=pairs.reduceRight((z,r,i)=>`R[0]==${literal(shifts+i)}?${r.s}:${z}`,"g.rb(R[0])");
         sites.set(ROM+f+18,`R[0]=${m};`);sites.set(ROM+f+26,`R[0]=${right};`);
     }
+    // This unsigned-byte classifier addresses the entire 256-entry
+    // domain. Represent each semantic flag as a bitset and reject banks
+    // that cannot be proved to hold the bounded one-hot categories.
+    for(const p of find(rom,0xffff,0x7801,HEADER+10,rom.length-20)){
+        const f=p-10;
+        if(!ok(f,34)||!eq(f,[0xb500,0x0600,0x0e00])||(h(f+6)&0xff00)!==0x4900||
+            !eq(f+8,[0x1840,0x7801])||(h(f+12)&0xff00)!==0x2000||
+            !eq(f+14,[0x4008,0x2800,0xd103,0x2000,0xe002])||
+            !eq(f+28,[0x2001,0xbc02,0x4708]))continue;
+        const mask=h(f+12)&255,base=source(f+6),at=base-ROM;
+        if(![1,2,4,8].includes(mask)||base===null||!ok(at,256)||
+            at<f+34&&at+256>f||(!bitBanks.has(base)&&bitBanks.size>=16))continue;
+        const bitsets=Array.from({length:4},()=>Array(8).fill(0));
+        let entries=0,valid=true;
+        for(let j=0;j<256;j++){
+            const v=rom.readUInt8(at+j);
+            if(v===0)continue;
+            if(v>8||(v&(v-1))!==0){valid=false;break;}
+            bitsets[31-Math.clz32(v)][j>>>5]|=1<<(j&31);entries++;
+        }
+        if(!valid||entries<2||entries>=128||!bitsets[31-Math.clz32(mask)].some(Boolean))continue;
+        bitBanks.set(base,bitsets);
+        sites.set(ROM+p,`R[1]=NativeThumbEnumTables.bitByte(g,R[0],0x${base.toString(16)});`);
+    }
     // Relocated coordinates consist of three signed selector bytes
     // with a pad, then two signed halfwords. Prove the empty template
     // from its initializer and the separate writer's width/placement.
@@ -341,10 +365,10 @@ function prepare(rom,world=[]){
         sites.set(ROM+p,`R[1]=R[0]==${ref}?0xffffffff:g.rw(R[0]+4);`);
         sites.set(ROM+p+2,`R[0]=R[0]==${ref}?0x00ffffff:g.rw(R[0]);`);
     }
-    return {sites,tables,memberships,flagSets};
+    return {sites,tables,memberships,flagSets,bitBanks};
 }
 
-function emit(dir,memberships,flagSets){
+function emit(dir,memberships,flagSets,bitBanks){
     const lines=["package com.gba2apk.game;","final class NativeThumbEnumTables {"];
     for(const [base,values] of memberships)lines.push(`private static final int[] M${base}={${values.join(",")}};`);
     lines.push("static int member(Game g,int p,int base){int d=p-base;if(d>=0&&(d&1)==0)switch(base){");
@@ -353,6 +377,11 @@ function emit(dir,memberships,flagSets){
     for(const [base,IDs] of flagSets)lines.push(`private static final int[] F${base}={${IDs.join(",")}};`);
     lines.push("static int flagId(Game g,int p,int base){int d=p-base;if(d>=0&&d%28<24)switch(base){");
     for(const [base,IDs] of flagSets)lines.push(`case ${base}:if(d<${IDs.length*28/24})return F${base}[d/28*24+d%28];break;`);
+    lines.push("}return g.rb(p);}");
+    for(const [base,bits] of bitBanks??[])
+        lines.push(`private static final int[] B${base}={${bits.flat().map(v=>"0x"+(v>>>0).toString(16)).join(",")}};`);
+    lines.push("static int bitByte(Game g,int p,int base){int d=p-base;if(d>=0&&d<256)switch(base){");
+    for(const [base] of bitBanks??[])lines.push(`case ${base}:{int k=d>>>5,b=d&31,v=0;for(int f=0;f<4;f++)v|=((B${base}[8*f+k]>>>b)&1)<<f;return v;}`);
     lines.push("}return g.rb(p);}","}");
     fs.writeFileSync(path.join(dir,"NativeThumbEnumTables.java"),lines.join("\n")+"\n",{flag:"wx"});
 }

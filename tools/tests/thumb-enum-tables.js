@@ -259,3 +259,19 @@ for(const [f,bank,widths] of [[0x240,0x640,[8,12,8,4]],[0x2b2,0x710,[2,9,3,7,11]
     }
 }
 console.log("PASS disjoint packed-field masks tied to their exact logical shifts");
+for(const [f,bank,mask] of [[0x1b0,0x540,1],[0x220,0x667,4]]){
+    const b=Buffer.alloc(0x900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
+        seq=(p,v)=>v.forEach((x,i)=>h(p+2*i,x)),pool=(f+24)&~3;
+    seq(f,[0xb500,0x0600,0x0e00,0,0x1840,0x7801,0x2000|mask,0x4008,0x2800,0xd103,0x2000,0xe002]);
+    h(f+6,0x4900|(pool-((f+10)&~3))/4);w(pool,ROM+bank);
+    seq(f+28,[0x2001,0xbc02,0x4708]);b[bank]=mask;b[bank+31]=2;b[bank+255]=8;
+    const proof=prepare(b);
+    assert.equal(proof.bitBanks.get(ROM+bank)[3][7]>>>0,0x80000000);
+    assert.equal(proof.bitBanks.get(ROM+bank)[31-Math.clz32(mask)][0],1);
+    assert.match(proof.sites.get(ROM+f+10),/bitByte/);
+    for(const m of [x=>x.writeUInt8(3,bank+255),x=>x.writeUInt16LE(0x2003,f+12),
+        x=>x.writeUInt16LE(0x0c00,f+4),x=>x.writeUInt32LE(0x02005000,pool)]){
+        const bad=Buffer.from(b);m(bad);assert.equal(prepare(bad).bitBanks.size,0);
+    }
+}
+console.log("PASS full byte-domain flag banks encoded as bounded logical bitsets");

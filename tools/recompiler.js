@@ -1605,7 +1605,7 @@ if (javaDir) {
   if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
   if(worldLayout?.plans.length)worldLayoutModule.emit(javaDir,worldLayout.plans);
   if(scriptRecords?.plans.length)scriptRecordsModule.emit(javaDir,scriptRecords.plans);
-  if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size))thumbEnumModule.emit(javaDir,thumbEnums.memberships,thumbEnums.flagSets);
+  if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size||thumbEnums.bitBanks.size))thumbEnumModule.emit(javaDir,thumbEnums.memberships,thumbEnums.flagSets,thumbEnums.bitBanks);
   if(localThumbPlans.length||localThumbHelpers.length)localThumbModule.emit(javaDir,localThumbPlans,localThumbHelpers);
   if(biosVisualPlans.length||smallCopies?.plans.length)biosVisualModule.emit(javaDir,biosVisualPlans,biosVisualVeneers,smallCopies?.plans);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
