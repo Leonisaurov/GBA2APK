@@ -217,7 +217,8 @@ function closedPlans(rom,allowPartial=false){
             // a fill. Only synthesize zeros if every word of that span agrees.
             if(row.bytes<=0x40000){
                 let nonzero=false;
-                for(let p=row.source-ROM,end=p+row.bytes;p<end;p+=4)
+                const start=row.source-ROM,end=start+row.bytes;
+                for(let p=start;p<end;p+=4)
                     if(w(p)!==0){nonzero=true;break;}
                 if(!nonzero){rows.push(Object.assign({},row,{offsets:[],values:[]}));continue;}
             }
