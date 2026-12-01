@@ -236,6 +236,14 @@ for(const [id,loader,validator,table,count,dest] of [
     ldr(lowStore-2,3,lowPool+4);w(lowPool+4,lowLink);h(lowStore,0x602b);
     seq(lowTarget,[0xb500,0x276f,0xbd00]);
     assert.equal(api.discoverTaskTargets(b).has(lowLink),true);
+    // An early exit can jump just beyond the publishing store, but
+    // must end in a returning epilogue without re-entering its body.
+    const early=Buffer.from(b),tail=lowStore+4;
+    early.writeUInt16LE(0xd000|((tail-low-16)/2),low+12);
+    [0xb001,0xbc30,0xbc01,0x4700].forEach((op,i)=>early.writeUInt16LE(op,tail+2*i));
+    assert.equal(api.discoverTaskTargets(early).has(lowLink),true);
+    early.writeUInt16LE(0x4708,tail+6);
+    assert.equal(api.discoverTaskTargets(early).has(lowLink),false);
     for(const [at,value] of [[low+18,0x1c35],[low+20,0x3d04],[low+12,0xd003],
         [low+6,0x00a6],[low+34,0x6033]]){
         const bad=Buffer.from(b);bad.writeUInt16LE(value,at);

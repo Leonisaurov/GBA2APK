@@ -15,8 +15,19 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas){
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
     const states=new Map(),pending=[],halves=new Set(),literals=new Set();
     let valid=true;
+    function returnsAfterStore(p){
+        if(p<=hi||p>hi+24||!fit(p,2))return false;
+        if((h(p)&0xff80)===0xb000)p+=2; // release local stack frame
+        if(!fit(p,2))return false;
+        if((h(p)&0xff00)===0xbd00)return true;
+        if((h(p)&0xff00)===0xbc00&&h(p)&255)p+=2;
+        if(!fit(p,4))return false;
+        const op=h(p),mask=op&255;
+        if((op&0xff00)!==0xbc00||mask===0||(mask&(mask-1)))return false;
+        return h(p+2)===(0x4700|((31-Math.clz32(mask))<<3));
+    }
     const push=(p,r)=>{
-        if(p===hi)return;
+        if(p===hi||returnsAfterStore(p))return;
         if(p<lo||p>=hi||(p&1)||halves.has(p)||literals.has(p)){valid=false;return;}
         const old=states.get(p);
         if(!old){states.set(p,r);pending.push(p);return;}
