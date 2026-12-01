@@ -117,6 +117,7 @@
         "irq",
         "keypad-irq",
         "timer-registers",
+        "timed-dma",
         "bios-reset",
         "bios-low-power",
         "square-psg",
@@ -316,6 +317,10 @@
     },
     "timer-registers": {
       "bash": "java/check-timer-registers.sh",
+      "quick": true
+    },
+    "timed-dma": {
+      "bash": "java/check-timed-dma.sh",
       "quick": true
     },
     "square-psg": {

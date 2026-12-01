@@ -1652,10 +1652,10 @@ public final class Game {
         int old=cycle, after=old+n;
         final int initialFrame=serial;
         while(old<after){
-            int y=old/LINE, split=y*LINE+1006,end=(y+1)*LINE;
+            int y=old/LINE,lineNo=y%228,split=y*LINE+1006,end=(y+1)*LINE;
             if(old<split&&after>=split){
-                if(y<H&&raster!=null&&serial==initialFrame){
-                    int line=y*RASTER_FIELDS;
+                if(lineNo<H&&raster!=null&&serial==initialFrame){
+                    int line=lineNo*RASTER_FIELDS;
                     for(int bg=0;bg<4;bg++){
                         int offset=16+4*bg;
                         raster[line+bg]=(raw16(io,offset)&511)|((raw16(io,offset+2)&511)<<9);
@@ -1677,10 +1677,10 @@ public final class Game {
                     }
                 }
                 if((io[4]&16)!=0)flag(1);
-                if(y<H)timedDma(2);
+                if(lineNo<H)timedDma(2);
             }
             if(after>=end){
-                int next=(y+1)%228;
+                int next=(lineNo+1)%228;
                 if(next==160){if((io[4]&8)!=0)flag(0);timedDma(1);}
                 if(next==(io[5]&255)&&(io[4]&32)!=0)flag(2);
                 if(next==0)serial++;
