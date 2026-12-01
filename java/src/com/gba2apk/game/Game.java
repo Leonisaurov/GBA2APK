@@ -8,7 +8,9 @@ public final class Game {
     public static final int W=240,H=160;
     static final int CPSR_T=32, N=0x80000000,Z=0x40000000,C=0x20000000,V=0x10000000;
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
-    private static final int RASTER_FIELDS=5,GREEN_SAMPLE=4;
+    private static final int RASTER_FIELDS=11,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,AFFINE_CURSOR=H*RASTER_FIELDS;
+    // A work buffer of stepFrame only; checkpoints are between calls.
+    private transient int[] activeRaster;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
     private final int[] bottomPri=new int[W*H], bottomColor=new int[W*H],
         objPri=new int[W*H], objColor=new int[W*H];
@@ -139,10 +141,14 @@ public final class Game {
     void stepLogicFrame(int budget) { stepFrame(budget,false); }
     private void stepFrame(int budget,boolean renderOutput) {
         if (budget<1) throw new IllegalArgumentException("Presupuesto inválido");
+        int[] raster=renderOutput?new int[AFFINE_CURSOR+4]:null;
+        if(raster!=null)for(int bg=0;bg<2;bg++)for(int axis=0;axis<2;axis++)
+            raster[AFFINE_CURSOR+bg*2+axis]=affineReference(0x28+bg*16+axis*4);
+        activeRaster=raster;
+        try{runFrame(budget,raster);}finally{activeRaster=null;}
+    }
+    private void runFrame(int budget,int[] raster){
         int t=serial;
-        // These are only the per-line samples for the frame returned by
-        // this call. No extra state is needed in frame-boundary checkpoints.
-        int[] raster=renderOutput?new int[H*RASTER_FIELDS]:null;
         for(int i=0;i<budget;i++){
             if(waitKind!=0&&(CPSR&31)!=0x12){
                 int flags=raw16(io,0x202);
@@ -152,7 +158,7 @@ public final class Game {
                     irq();
                     if((CPSR&31)!=0x12){
                         advance(Math.min(32,FRAME-cycle),raster);
-                        if(serial!=t){if(renderOutput)render(raster); return;}
+                        if(serial!=t){if(raster!=null)render(raster); return;}
                         continue;
                     }
                 } else waitKind=0;
@@ -177,7 +183,7 @@ public final class Game {
             if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+Program.ROM_LENGTH)
                 romCoverage.set(key-0x08000000);
             blocks++; advance(spent,raster);
-            if(serial!=t){if(renderOutput)render(raster); return;}
+            if(serial!=t){if(raster!=null)render(raster); return;}
         }
         unsupported("límite de bloques por cuadro");
     }
@@ -1091,6 +1097,10 @@ public final class Game {
             return;
         }
         int old=raw16(io,off);put16(io,off,val);
+        if(activeRaster!=null&&(off>=0x28&&off<=0x2e||off>=0x38&&off<=0x3e)){
+            int bg=(off>>>4)-2,axis=(off>>>2)&1;
+            activeRaster[AFFINE_CURSOR+bg*2+axis]=affineReference(off&~3);
+        }
         if(off>=0x102&&off<=0x10e&&(off&3)==2&&(old&128)==0&&(val&128)!=0){
             int i=(off-0x102)/4;timers[i]=raw16(io,off-2);timerTicks[i]=0;
         }
@@ -1537,6 +1547,16 @@ public final class Game {
                         raster[line+bg]=(raw16(io,offset)&511)|((raw16(io,offset+2)&511)<<9);
                     }
                     raster[line+GREEN_SAMPLE]=io[2]&1;
+                    for(int bg=0;bg<2;bg++){
+                        int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
+                        raster[p]=raster[at];
+                        raster[p+1]=raster[at+1];
+                        raster[p+2]=raw16(io,off)|(raw16(io,off+4)<<16);
+                        // Advance the internal reference *before* DMA.
+                        // A HBlank reference write replaces the next origin.
+                        raster[at]=signedReference(raster[at]+(short)raw16(io,off+2));
+                        raster[at+1]=signedReference(raster[at+1]+(short)raw16(io,off+6));
+                    }
                 }
                 if((io[4]&16)!=0)flag(1);
                 if(y<H)timedDma(2);
@@ -1605,11 +1625,11 @@ public final class Game {
         effects=(blend&0x3f00)!=0||style>=2;
         Arrays.fill(rgb,back);Arrays.fill(priority,99);
         if(effects){Arrays.fill(bottomPri,99);Arrays.fill(bottomColor,back);}
-        if(mode>=3 && mode<=5 && (ctrl&0x400)!=0)bitmap(ctrl,mode);
+        if(mode>=3 && mode<=5 && (ctrl&0x400)!=0)bitmap(ctrl,mode,raster);
         else if(mode<3){
             for(int bg=0;bg<(mode==0?4:mode==1?2:0);bg++)if((ctrl&(0x100<<bg))!=0)tiles(bg,raster);
-            if(mode!=0&&(ctrl&0x400)!=0)affine(2);
-            if(mode==2&&(ctrl&0x800)!=0)affine(3);
+            if(mode!=0&&(ctrl&0x400)!=0)affine(2,raster);
+            if(mode==2&&(ctrl&0x800)!=0)affine(3,raster);
         }
         boolean sprites=(ctrl&0x1000)!=0;
         if(sprites){Arrays.fill(objPri,99);objects(ctrl,mode);}
@@ -1642,13 +1662,17 @@ public final class Game {
         return (cfg&64)==0?1:((io[0x4c]>>>shift)&15)+1;
     }
     private static int mosaicAnchor(int at,int size){return size==1?at:at-at%size;}
-    private void bitmap(int ctrl,int mode){
+    private static int signedReference(int value){return (value<<4)>>4;}
+    private int affineReference(int off){return signedReference(raw16(io,off)|(raw16(io,off+2)<<16));}
+    private void bitmap(int ctrl,int mode,int[] raster){
         int width=mode==5?160:240,height=mode==5?128:160,page=mode!=3&&(ctrl&16)!=0?0xa000:0;
-        int pa=(short)raw16(io,0x20),pb=(short)raw16(io,0x22),pc=(short)raw16(io,0x24),pd=(short)raw16(io,0x26);
-        int cfg=raw16(io,12),ox=(rw(0x04000028)<<4)>>4,oy=(rw(0x0400002c)<<4)>>4,p=((cfg&3)<<4)+3;
+        int dx=raw16(io,0x20)|(raw16(io,0x24)<<16),pb=(short)raw16(io,0x22),pd=(short)raw16(io,0x26);
+        int cfg=raw16(io,12),ox=affineReference(0x28),oy=affineReference(0x2c),p=((cfg&3)<<4)+3;
         int mh=bgMosaic(cfg,0),mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
-            int sy=mosaicAnchor(y,mv),ix=ox+sy*pb,iy=oy+sy*pd;
+            int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+AFFINE_SAMPLE;
+            int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
+            int step=raster==null?dx:raster[y*RASTER_FIELDS+AFFINE_SAMPLE+2],pa=(short)step,pc=step>>16;
             for(int x=0;x<W;x++,ix+=pa,iy+=pc){
                 int phase=mh==1?0:x%mh;
                 int u=(ix-phase*pa)>>8,v=(iy-phase*pc)>>8;
@@ -1684,16 +1708,17 @@ public final class Game {
             }
         }
     }
-    private void affine(int bg){
+    private void affine(int bg,int[] raster){
         int off=0x20+(bg-2)*0x10,cfg=raw16(io,8+bg*2),p=((cfg&3)<<4)+bg+1;
-        int pa=(short)raw16(io,off),pb=(short)raw16(io,off+2),
-            pc=(short)raw16(io,off+4),pd=(short)raw16(io,off+6);
-        int ox=(rw(0x04000000+off+8)<<4)>>4,oy=(rw(0x04000000+off+12)<<4)>>4;
+        int dx=raw16(io,off)|(raw16(io,off+4)<<16),pb=(short)raw16(io,off+2),pd=(short)raw16(io,off+6);
+        int ox=affineReference(off+8),oy=affineReference(off+12),sample=AFFINE_SAMPLE+(bg-2)*3;
         int size=128<<(cfg>>>14),chr=(cfg>>>2&3)*0x4000,map=(cfg>>>8&31)*0x800;
         boolean wrap=(cfg&0x2000)!=0;
         int mh=bgMosaic(cfg,0),mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
-            int sy=mosaicAnchor(y,mv),ix=ox+sy*pb,iy=oy+sy*pd;
+            int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+sample;
+            int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
+            int step=raster==null?dx:raster[y*RASTER_FIELDS+sample+2],pa=(short)step,pc=step>>16;
             for(int x=0;x<W;x++,ix+=pa,iy+=pc){
                 int phase=mh==1?0:x%mh;
                 int u=(ix-phase*pa)>>8,v=(iy-phase*pc)>>8;

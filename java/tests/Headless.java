@@ -23,7 +23,7 @@ public final class Headless {
     private static final String TRACE_VERSION="GBA2APK test snapshot 2";
     private static Field[] snapshotFields(Game g){
         return java.util.Arrays.stream(Game.class.getDeclaredFields())
-            .filter(f->!Modifier.isStatic(f.getModifiers())&&!java.util.Arrays.asList("rom","romCoverage",
+            .filter(f->!Modifier.isStatic(f.getModifiers())&&!Modifier.isTransient(f.getModifiers())&&!java.util.Arrays.asList("rom","romCoverage",
                 "audioResources","pcmCache","blockObserver","wordObserver","iwramReadObserver").contains(f.getName()))
             // Keep the legacy schema byte-identical for non-EEPROM builds.
             .filter(f->g.hasEeprom()||!f.getName().startsWith("eeprom")&&!f.getName().equals("serialEeprom"))
