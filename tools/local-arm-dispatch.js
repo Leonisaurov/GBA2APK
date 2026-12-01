@@ -135,7 +135,7 @@ function outlined(rom,p){
     }
     if(field===null)return null;
     const slots=new Set(),reset=new Set();
-    let map=-1,extent=0;
+    let publisher=null;
     for(let q=Math.max(MIN,caller-64);q+28<=entry;q+=4){
         // Short direct publisher: select a remap word via byte cursor, derive
         // selector field from the cursor word, then store the chosen slot byte.
@@ -157,8 +157,8 @@ function outlined(rom,p){
             // increment/clamp-to-N producer. Condition flags must match.
             const count=(base-remap)/4;
             if(count<2||!cursorClamp(rom,q+32,entry,cur,count-1))continue;
-            if(map>=0&&map!==remap)return null;
-            map=remap;extent=count;
+            if(publisher!==null)return null;
+            publisher={site:ROM+q+20,map:remap,extent:count,field,ptr,key,state,value,slots:[]};
         }
         // Independent reset publisher: exact literal field, a harmless
         // immediate to another register, then immediate selector and STRB.
@@ -169,11 +169,12 @@ function outlined(rom,p){
             (second&0xffff0f00)>>>0===0xe3a00000&&
             w(q+12)===(0xe5c00000|(litReg<<16)|(n<<12))>>>0&&(second&255)<32)reset.add(second&255);
     }
-    if(map<0||reset.size!==1)return null;
+    if(publisher===null||reset.size!==1)return null;
+    const {map,extent}=publisher;
     for(let i=0;i<extent;i++){
         const index=w(map+4*i);
         if(index>=32||slots.has(index))return null;
-        slots.add(index);
+        slots.add(index);publisher.slots.push(index);
     }
     for(const index of reset)slots.add(index);
     let count=0;
@@ -185,7 +186,7 @@ function outlined(rom,p){
         if(at<MIN||at+4>rom.length||(at&3)||(at>=map&&at<base+4*count))return null;
         targets[index]=target;
     }
-    return {site:ROM+p,bx:ROM+p+4,rd:dst,index:dst,addr,base:ROM+base,targets,scaled:true,continuation:null};
+    return {site:ROM+p,bx:ROM+p+4,rd:dst,index:dst,addr,base:ROM+base,targets,scaled:true,continuation:null,publisher};
 }
 function cursorClamp(rom,start,end,cur,max){
     const w=q=>rom.readUInt32LE(q);
@@ -242,6 +243,14 @@ exports.emit=function(dir,plans){
         out.push('g.unsupported("selector fuera de la tabla de destinos ARM");return;}','switch(slot){');
         p.targets.forEach((target,n)=>{if(target!==null)out.push(`case ${n}:g.R[${p.rd}]=${HEX(target)};return;`);});
         out.push('default:g.unsupported("destino de salto no traducido");}}');
+        if(p.publisher){
+            const c=p.publisher;
+            out.push(`static void select${i}(Game g){int slot=g.R[${c.key}],addr=g.R[${c.ptr}];`,
+                `if(slot<0||slot>=${c.slots.length}||addr!=${HEX(ROM+c.map)}+slot*4||g.R[${c.state}]!=${HEX(c.field)}){`,
+                'g.unsupported("fila fuera del selector de destinos ARM");return;}',
+                `g.R[${c.value}]=SELECT${i}[slot];}`,
+                `private static final int[] SELECT${i}={${c.slots.join(",")}};`);
+        }
     });
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeLocalArmDispatch.java"),out.join("\n")+"\n",{flag:"wx"});

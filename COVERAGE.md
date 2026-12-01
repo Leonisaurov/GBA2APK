@@ -40,7 +40,9 @@ fuente de 8×8 mediante lectores ARM independientes, comparando
 los píxeles y los efectos en registros con el arnés con cartucho.
 El catálogo de etiquetas comprueba el inicio, el límite y el avance
 de la fila antes de cargar cada puntero. Armwrestler abre su menú
-sin ROM; todavía no se ha completado su batería de instrucciones.
+sin ROM y arranca la primera prueba de ALU: 24 cuadros y sus trazas
+coinciden con el arnés JVM con cartucho. La segunda selección
+todavía queda fuera de la tabla demostrada.
 Otra variante conserva y limpia un campo de WRAM antes de un salto
 acotado. El literal de esa zona solo se admite si coinciden la lectura,
 la limpieza, el registro preservado y el inicializador llamado.

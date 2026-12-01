@@ -119,7 +119,11 @@ function registerThumbHelper(h){
   }
   return i;
 }
-localArmPlans.forEach((p,i)=>localArmLoads.set(p.site,i));
+const localArmPublishers=new Map();
+localArmPlans.forEach((p,i)=>{
+  localArmLoads.set(p.site,i);
+  if(p.publisher)localArmPublishers.set(p.publisher.site,i);
+});
 const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
 if(cartFetchTiming&&!javaDir)throw new Error("--cart-fetch-timing requiere salida Java");
 const biosVisualArg=process.argv.includes("--bios-visual");
@@ -1228,6 +1232,7 @@ function buildBlockTop(addr, thumb, queue) {
           }
         }
       }
+      if(localArmPublishers.has(a))c=`NativeLocalArmDispatch.select${localArmPublishers.get(a)}(g);`;
       if(localArmLoads.has(a)){
         const i=localArmLoads.get(a),p=localArmPlans[i];
         c=`NativeLocalArmDispatch.target${i}(g);`;

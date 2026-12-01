@@ -33,6 +33,8 @@ for(const [i,[origin,dst,ptr,cur,key,val,field,remap,keys,reset]] of [
         put(at-base,mov(mark,0x30+slot),0xeafffffe);
     }
     const plans=D.find(b);assert.equal(plans.length,1);assert.deepEqual(plans[0].targets,want);
+    assert.deepEqual(plans[0].publisher.slots,keys);
+    assert.equal(plans[0].publisher.site,base+publisher+20);
     for(const [at,v] of [[consumer,0xe1a00000|(dst<<12)|dst],[consumer+16,0xe12fff10|dst],
         [caller+8,0xe1a00000],[lpool,0x04000000],[publisher+28,0xe5c00000|(cur<<16)|(val<<12)|1],
         [clamp+52,0xe3a00000|(key<<12)],[clamp+44,0xe3500000|(key<<16)|15],[remap,32],
@@ -41,6 +43,6 @@ for(const [i,[origin,dst,ptr,cur,key,val,field,remap,keys,reset]] of [
     }
     const stem=dir+"/outlined-"+i;
     fs.writeFileSync(stem+".gba",b);
-    fs.writeFileSync(stem+".args",[dst,ptr,field,base+table,Math.max(...cases)+1,
+    fs.writeFileSync(stem+".args",[dst,ptr,field,base+table,Math.max(...cases)+1,base+remap,key,cur,val,keys.length,...keys,
         ...cases.flatMap((slot,n)=>[slot,base+remap+0x180+8*n])].join(" ")+"\n");
 }
