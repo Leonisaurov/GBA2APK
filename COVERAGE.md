@@ -31,6 +31,9 @@ Un salto Thumb puede calcular con PC tanto el índice de una tabla de
 medias palabras como el destino. La primera entrada de código acota la
 tabla y un caso debe reiniciar el selector leído. Se cotejan nueve
 destinos, sus registros y flags, y valores fuera de límite.
+Otra variante conserva y limpia un campo de WRAM antes de un salto
+acotado. El literal de esa zona solo se admite si coinciden la lectura,
+la limpieza, el registro preservado y el inicializador llamado.
 
 Los pares de transición se leen en los dos sentidos solo cuando el
 recorrido original acota el número de filas y los dos identificadores

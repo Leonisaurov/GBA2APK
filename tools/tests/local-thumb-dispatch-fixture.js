@@ -282,3 +282,31 @@ for(const [f,base,sel,zero,keep,rd,link,n] of [[0x254,0,1,1,2,0,1,6],[0x2be,3,5,
     }
 }
 console.log("PASS checked signed workspace-byte switches and distinct retained base registers");
+for(const [start,selector,keeper,count,delta] of [[0x240,4,6,6,32],[0x2b2,5,7,9,44]]){
+    const b=Buffer.alloc(0xa00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
+        cmp=start+18,p=cmp+10,ram=(p+7)&~3,pool=ram+4,t=pool+4,end=t+4*count,fail=end+4*count,helper=0x600,
+        workspace=selector===4?0x03003800:0x02003500;
+    const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const lit=(p,r,pool,v)=>{h(p,0x4800|r<<8|((pool-((p+4)&~3))/4));w(pool,v);};
+    const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|((x>>1)&2047)]);};
+    seq(start,[0xb500|(1<<selector)|(1<<keeper),0x0600,0x0e00|selector]);
+    lit(start+6,1,ram,workspace);
+    seq(start+8,[0x6808|((delta/4)<<6)|keeper,0x2000,0x6008|((delta/4)<<6)]);bl(start+14,helper);
+    seq(helper,[0xb530,0x4b15,0x4815,0x4a16,0x8811,0x6800,0x1840,0x6018,0x8850,0x8098]);
+    h(cmp,0x2800|selector<<8|count-1);h(cmp+2,0xd800|((fail-cmp-6)/2));
+    h(p-6,0x0080|selector<<3);lit(p-4,1,pool,ROM+t);
+    seq(p-2,[0x1840,0x6800,0x4687]);h(fail,0x277f);
+    const targets=Array.from({length:count},(_,i)=>ROM+end+4*i);
+    targets.forEach((a,i)=>{w(t+4*i,a);seq(a-ROM,[0x2720+i,0xe7fe]);});
+    assert.deepEqual(inspect(b,p),{rd:0,table:ROM+t,targets,fallback:ROM+fail});
+    for(const mutate of [
+        x=>x.writeUInt16LE(0xb501,start),x=>x.writeUInt16LE(0x0e04^selector,start+4),
+        x=>x.writeUInt16LE(b.readUInt16LE(start+8)^64,start+8),x=>x.writeUInt16LE(0x2001,start+10),
+        x=>x.writeUInt16LE(b.readUInt16LE(start+12)^64,start+12),x=>x.writeUInt16LE(0x4600,start+14),
+        x=>x.writeUInt16LE(0x6000,helper+14),x=>x.writeUInt32LE(0x03008000-delta,ram),
+        x=>x.writeUInt32LE(workspace|1,ram),x=>x.writeUInt32LE(ROM+t+1,t+4)
+    ]){
+        const bad=Buffer.from(b);mutate(bad);assert.equal(inspect(bad,p),null);
+    }
+}
+console.log("PASS same-WRAM-field pre-switch retain/clear in 2 relocations, 20 negative mutations");

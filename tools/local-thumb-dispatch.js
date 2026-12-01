@@ -283,6 +283,32 @@ exports.inspect=function(rom,p){
         if(w(slot)!==((-(1<<shift))>>>0))continue;
         prefixLiteral=slot;break;
     }
+    // A framed routine may preserve and clear one WRAM field before
+    // switching on its already normalized argument. The bounded case
+    // table is unchanged; prove the one extra, aligned pool word via both
+    // of its same-field accesses and the called record initializer.
+    if(prefixLiteral<0&&cmpAt>=0xd2&&fallback!==null){
+        const q=cmpAt-12,begin=q-6,head=h(begin),load=h(q),baseReg=(load>>>8)&7,
+            fieldRead=h(q+2),keep=fieldRead&7,zeroOp=h(q+4),zero=(zeroOp>>>8)&7,
+            field=(fieldRead>>>6)&31,slot=((q+4)&~3)+4*(load&255),hi=h(q+8),lo=h(q+10);
+        if(selector>=4&&keep>=4&&selector!==keep&&(head&0xff00)===0xb500&&
+            (head&((1<<selector)|(1<<keep)))===((1<<selector)|(1<<keep))&&
+            h(begin+2)===0x0600&&h(begin+4)===(0x0e00|selector)&&
+            (load&0xf800)===0x4800&&baseReg!==zero&&baseReg!==keep&&baseReg!==selector&&
+            (fieldRead&0xf838)===(0x6800|(baseReg<<3))&&field>0&&
+            (zeroOp&0xf8ff)===0x2000&&zero!==selector&&zero!==keep&&
+            h(q+6)===(0x6000|(field<<6)|(baseReg<<3)|zero)&&
+            (hi&0xf800)===0xf000&&(lo&0xf800)===0xf800&&slot>=next&&slot+4<=pool){
+            const addr=w(slot),callee=q+12+((hi<<21)>>9)+2*(lo&2047);
+            if(!(addr&3)&&(addr>=0x02000000&&addr+4*field+4<=0x02040000||
+                addr>=0x03000000&&addr+4*field+4<=0x03008000)&&
+                callee>=0xc0&&callee+20<=rom.length&&(h(callee)&0xff00)===0xb500&&
+                (h(callee+2)&0xff00)===0x4b00&&(h(callee+4)&0xff00)===0x4800&&
+                (h(callee+6)&0xff00)===0x4a00&&
+                [0x8811,0x6800,0x1840,0x6018,0x8850,0x8098].every((op,i)=>h(callee+8+2*i)===op))
+                prefixLiteral=slot;
+        }
+    }
     for(let at=next;at<pool;at+=2)
         if(at!==prefixLiteral&&at!==prefixLiteral+2&&at!==rowLiteral&&at!==rowLiteral+2&&
             h(at)!==0&&h(at)!==0x46c0)return null;
