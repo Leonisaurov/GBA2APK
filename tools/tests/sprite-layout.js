@@ -49,7 +49,7 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         const bad=Buffer.from(b);bad.writeUInt16LE(op,entry+10);
         assert.equal(api.prepare(bad).plans.length,0);
     }
-    const count=3+id,bank=0x2980+id*0x70,taskBase=bank-count*4,
+    const count=4+4*id,bank=0x2980+id*0x70,taskBase=bank-count*4,
         effectA=0x2700+id*0x70,effectB=effectA+0x80,gateA=effectA+34,gateB=effectB+40;
     for(const fx of [effectA,effectB])seq(fx,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0]);
     seq(gateA-8,[0x9c00,0x0060,0x1900,0x00c0]);lit(gateA,4,(gateA+28)&~3,ROM+bank);
@@ -73,6 +73,26 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     for(const change of [x=>x.writeUInt16LE(0x0080,gateA-8),x=>x.writeUInt16LE(0x9905,gateB+6),
         x=>x.writeUInt16LE(0x4770,effectB)]){
         const faulty=Buffer.from(b);change(faulty);assert.equal(owned(faulty).length,0);
+    }
+    const selectorBase=taskBase-count,anims=selectorBase-16,assign=0x2ce0+id*0x20,
+        aUse=effectA+72,bUse=effectB+76,selectorVals=Array.from({length:count},(_,i)=>(i+id)&3);
+    for(let i=0;i<4;i++)w(anims+i*4,ROM+anims-4*(4-i));
+    selectorVals.forEach((v,i)=>b[selectorBase+i]=v);
+    for(let i=0;i<count;i++)w(bank+24*i+8,ROM+anims);
+    seq(assign,[0x1c02,0x322a,0x7011,0x303f,0x7801,0x2204,0x4311,0x2211,0x4252,0x4011,0x7001,0x4770]);
+    lit(aUse,0,(aUse+24)&~3,ROM+selectorBase);
+    seq(aUse+2,[0x9900,0x1808,0x7801,0x1c38]);bl(aUse+10,assign);
+    lit(bUse,id,(bUse+32)&~3,ROM+selectorBase);
+    seq(bUse+2,id?[0x1840,0x4682]:[0x1809,0x468a]);
+    seq(bUse+12,[0x4653,0x7819,0x1c28]);bl(bUse+18,assign);
+    const findSelectors=rom=>api.prepare(rom,task,fadePlans);
+    const lowering=findSelectors(b);
+    assert.deepEqual(lowering.effectSelectors,[{base:ROM+selectorBase,selectors:selectorVals}]);
+    assert.match(lowering.sites.get(ROM+aUse+6),/effectSelector0\(g,R\[0\]/);
+    assert.match(lowering.sites.get(ROM+bUse+14),/effectSelector0\(g,R\[3\]/);
+    for(const change of [x=>x.writeUInt8(4,selectorBase),x=>x.writeUInt16LE(0x4682,bUse+8),
+        x=>x.writeUInt16LE(0x4770,assign+4),x=>x.writeUInt32LE(ROM+anims,anims+4)]){
+        const bad=Buffer.from(b);change(bad);assert.equal(findSelectors(bad).effectSelectors.length,0);
     }
     const runner=0xd00+0x140*id,put=runner+0x100,next=runner+0x200,thunk=runner+0x80;
     seq(runner,[0xb5f0,0x2600,0x2701,0x0130,0x1980,0x0080]);

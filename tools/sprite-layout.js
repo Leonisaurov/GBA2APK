@@ -21,10 +21,10 @@ function preservesArgument(op,reg=0){
     return false;
 }
 function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
-    const eng=new Map(),entry=new Map(),plans=[],sites=new Map(),seeds=new Map(),
+    const eng=new Map(),entry=new Map(),plans=[],sites=new Map(),seeds=new Map(),effectSelectors=[],
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const good=(p,n)=>p>=HEADER&&p+n<=rom.length;
-    if(!good(HEADER,0x158))return {plans,sites,seeds};
+    if(!good(HEADER,0x158))return {plans,sites,seeds,effectSelectors};
     const shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((v,i)=>{
         const mask=(v&0xf800)===0x4800?0xff00:v===0xf000||v===0xf800?0xf800:0xffff;
         return (h(p+2*i)&mask)===v;
@@ -44,19 +44,19 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
             !shape(fn+0x124,[0x4640,0x8841,0x4800,0x4281,0xd009,0x4641,0x8848,0xf000,0xf800]))continue;
         eng.set(fn,{fn,rows:new Map(),coordinates:new Map(),offsets:new Map(),shadowOam:new Map(),shadowAnimations:new Set()});
     }
-    if(!eng.size)return {plans,sites,seeds};
+    if(!eng.size)return {plans,sites,seeds,effectSelectors};
     for(const f of roots){
         if(!shape(f,[0xb5f0,0xb081,0x1c07,0x061b,0x0e1c,0x2300,0x4800,0x4684,0x040d,0x0416,0x0118,0x18c0,
             0x0080,0x4460,0x303e,0x7800,0x07c0,0x2800,0xd10c,0x9400,0x1c18,0x1c39,0x142a,0x1433,0xf000,0xf800]))continue;
         const e=eng.get(call(f+0x30)),rows=lit(f+12);
         if(e&&rows&&!(rows.value&3)&&rows.value>=0x02000000&&rows.value+65*68<0x02040000)entry.set(f,e);
     }
-    if(!entry.size)return {plans,sites,seeds};
+    if(!entry.size)return {plans,sites,seeds,effectSelectors};
     // The sprite bank in a typed effect bundle can be bounded from both
     // sides: it follows the task factories, and all rows end exactly at a
     // verified indexed fade table of the same arity. Require two distinct
     // factory callbacks to pass a 24-byte-derived address to the constructor.
-    const owned=new Map(),fades=new Map(fadePlans.map(p=>[p.base,p.data.length]));
+    const owned=new Map(),bundles=[],fades=new Map(fadePlans.map(p=>[p.base,p.data.length]));
     for(const task of taskCatalog.values()){
         const count=task.targets.length,base=task.base+4*count,at=base-ROM,bytes=24*count;
         if(fades.get(base+bytes)!==count||!good(at,bytes))continue;
@@ -78,6 +78,7 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
         }
         if(uses.size<2)continue;
         for(const {p,q} of uses.values())owned.set(p,{base,count,q});
+        bundles.push({task,base,count,uses});
     }
     let records=0;
     for(const p of find(rom,0xf800,0xf000,HEADER+8,rom.length-3)){
@@ -156,6 +157,59 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
                 first:[a&255,mode,gfx,(a>>>12)&1,(a>>>13)&1,shape,b&511,(b>>>9)&31,b>>>14],
                 second:[c&1023,(c>>>10)&3,c>>>12,d]});
         }
+    }
+    for(const {task,base,count} of bundles){
+        const rows=Array.from({length:count},(_,i)=>{
+            for(const g of eng.values())if(g.rows.has(base+24*i))return g.rows.get(base+24*i);
+            return null;
+        });
+        if(rows.some(r=>!r||r.anims!==rows[0].anims))continue;
+        const byteBase=task.base-count,anim=rows[0].anims,entries=(byteBase-anim)/4;
+        if(entries<2||entries>32||!Number.isInteger(entries)||!good(anim-ROM,4*entries+count))continue;
+        const selectors=Array.from({length:count},(_,i)=>rom.readUInt8(byteBase-ROM+i));
+        if(selectors.some(x=>x>=entries)||
+            Array.from({length:entries},(_,i)=>w(anim-ROM+4*i)).some(a=>a&3||!good(a-ROM,4)||a>=anim))continue;
+        const used=new Map(),ownerReads=new Set();
+        const roots=[...new Set(task.targets)].map(a=>a-ROM-1).sort((a,b)=>a-b);
+        const setter=p=>shape(p,[0x1c02,0x322a,0x7011,0x303f,0x7801,0x2204,0x4311,0x2211,0x4252,0x4011,0x7001,0x4770]);
+        const loadBase=(p,r)=>shape(p,[0x4800|(r<<8)])&&lit(p)?.value===byteBase&&
+            !ov(lit(p).a,4,anim-ROM,4*entries+count);
+        for(const [i,f] of roots.entries()){
+            const limit=Math.min(f+184,roots[i+1]??rom.length);
+            for(let q=f+16;q<limit&&good(q,32);q+=2){
+                let read=-1,reg=0;
+                if(loadBase(q,0)){
+                    if(shape(q+2,[0x9900,0x1808,0x7801,0x1c38,0xf000,0xf800]))read=q+6;
+                    if(shape(q+2,[0x4440,0x7801,0x1c28,0xf000,0xf800])||
+                       shape(q+2,[0x4448,0x7801,0x1c28,0xf000,0xf800]))read=q+4;
+                }
+                const literalReg=(h(q)>>>8)&7;
+                if((literalReg===0||literalReg===1)&&loadBase(q,literalReg)&&
+                   shape(q+2,[0x1800|(literalReg<<6)|((literalReg^1)<<3)|(literalReg^1),0x4682|((literalReg^1)<<3)])){
+                    // r10 preserves the shifted address across calls.
+                    for(let a=q+6;a<Math.min(limit,q+64)&&good(a,10);a+=2){
+                        if((h(a)&0xfc87)===0x4482&&((h(a)>>>8&3)===0||(h(a)>>>8&3)===2))break;
+                        if(shape(a,[0x4653,0x7819,0x1c28,0xf000,0xf800])&&setter(call(a+6))){
+                            read=a+2;reg=3;break;
+                        }
+                    }
+                }
+                if(read<0||!setter(call(read+4)))continue;
+                used.set(read,{reg,offset:0});ownerReads.add(f);
+            }
+        }
+        if(ownerReads.size<2)continue;
+        // Also allow a literal, constant-index read into the same setter.
+        for(const p of find(rom,0xf83f,0x7801,HEADER+2,rom.length-9)){
+            const offset=h(p)>>>6&31;
+            if(offset>=count||!loadBase(p-2,0)||(h(p+2)&0xffc7)!==0x1c00||
+                !shape(p+4,[0xf000,0xf800])||!setter(call(p+4)))continue;
+            used.set(p,{reg:0,offset});
+        }
+        if(effectSelectors.length>=16)break;
+        const j=effectSelectors.push({base:byteBase,selectors})-1;
+        for(const [p,{reg,offset}] of used)
+            sites.set(ROM+p,`R[1]=NativeSpriteLayout.effectSelector${j}(g,R[${reg}]+${offset});`);
     }
     // Some callers copy a selected ROM template to an EWRAM shadow and
     // patch its tag and animation reference before passing it to the
@@ -245,9 +299,9 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
         seeds.set(ROM+e.fn+0x76,[...new Set([...e.rows.values()].map(x=>x.callback).concat(
             [...e.shadowOam.values()].flatMap(rows=>[...rows.values()].map(x=>x.cb))))]);
     }
-    return {plans,sites,seeds};
+    return {plans,sites,seeds,effectSelectors};
 }
-function emit(dir,plans,indexed=null){
+function emit(dir,plans,indexed=null,effectSelectors=[]){
     const descriptors=indexed?.rows??new Map();
     const lines=["package com.gba2apk.game;","final class NativeSpriteLayout {",
         "    private static int first(int y,int mode,int gfx,int mosaic,int color,int shape,int x,int matrix,int dims){",
@@ -291,6 +345,12 @@ function emit(dir,plans,indexed=null){
                 `        case ${hex(r.template)}:if(ptr==${hex(r.oam)})return hi?second(${r.second}):first(${r.first});break;`);
             lines.push("        } return g.rw(ptr+(hi?4:0));","   }");
         }
+    }
+    for(const [i,p] of effectSelectors.entries()){
+        lines.push(`    private static final int[] EFFECT_SELECTOR${i}={${p.selectors.join(",")}};`,
+            `    static int effectSelector${i}(Game g,int p){int index=p-${hex(p.base)};`,
+            `        if(index>=0&&index<EFFECT_SELECTOR${i}.length)return EFFECT_SELECTOR${i}[index];`,
+            "        return g.rb(p);","    }");
     }
     if(descriptors.size){
         lines.push("    static int indexedField(Game g,int descriptor,int field){switch(descriptor){");
