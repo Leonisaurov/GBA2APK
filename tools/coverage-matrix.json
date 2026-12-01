@@ -162,6 +162,7 @@
         "timer-registers",
         "timed-dma",
         "timed-dma-core",
+        "cpu-checkpoint-core",
         "bios-reset",
         "bios-low-power",
         "square-psg",
@@ -462,6 +463,10 @@
     },
     "timer-registers": {
       "bash": "java/check-timer-registers.sh",
+      "quick": true
+    },
+    "cpu-checkpoint-core": {
+      "bash": "java/check-cpu-checkpoint-core.sh",
       "quick": true
     },
     "timed-dma-core": {

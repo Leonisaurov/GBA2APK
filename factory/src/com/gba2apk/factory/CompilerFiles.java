@@ -26,7 +26,7 @@ final class CompilerFiles {
     };
     private static final String NATIVE="Native(ArmNulText|Pcm|Video|CrtData|RecordCursor|MonoGlyph|LocalArmDispatch|LocalThumbDispatch|BiosVisual|IrqBoot|CpuSetBank|ThumbCallbacks|DirectSoundTables|AudioPlayerDescriptors|AudioSequenceTemplate|DmaArmBank|ThumbCopyLoopBank|FlashCatalog|PaletteBufferCopy|OamTemplate|SpriteResetTemplate|SaveSectionLayout|StackFlashLoops|BgLayerLayout|HeapLz77Assets|WindowLayout|SongCatalog|CompressedSpriteSheets|SpritePaletteCatalog|SpriteLayout|SpriteAnimations|Mp2kTrack|FrameSkin|MenuText|SliceTiles|RamMixerPcm|ScriptRecords|ThumbEnumTables|WindowBorderTiles|WorldLayout)\\.java";
     private static final String[] BUNDLE_RUNTIME={
-        "node-shim.js","android.jar","ChildManifest.xml","Game.java","TouchKeys.java","MainActivity.java","TimedDma.java",
+        "node-shim.js","android.jar","ChildManifest.xml","Game.java","TouchKeys.java","MainActivity.java","TimedDma.java","CpuCheckpoint.java",
         "LinkConnection.java","TcpLink.java","BluetoothLink.java","MultiplayerSerial.java","WiredLinkSockets.java","UsbIpLink.java","LinkMailbox.java","MultiplayerSession.java"
     };
     private CompilerFiles(){}

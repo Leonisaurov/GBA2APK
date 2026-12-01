@@ -137,3 +137,9 @@ soluciona el caso BGX de escritura directa a registros de vídeo. Para
 ese caso siguen pendientes las esperas de bus en bloques de CPU, la
 muestra al inicio de línea y la comprobación con el oráculo de imagen.
 La ruta de DMA inmediata no se modifica.
+
+`CpuCheckpoint` prueba de forma aislada el contrato de cesión: devuelve
+un resultado de pausa distinto de bloque ausente, decide antes del efecto,
+y conserva el PC arquitectónico y el modo ARM/Thumb como punto de
+reanudación. Comparte ese punto con una interrupción simulada sin repetir
+escrituras. Todavía no hay conexión con el Java emitido ni con IRQ real.
