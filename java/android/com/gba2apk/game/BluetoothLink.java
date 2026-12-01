@@ -8,6 +8,7 @@ import android.os.Build;
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /** Secure Android Classic Bluetooth RFCOMM; only already paired devices, no scan. */
@@ -20,7 +21,22 @@ public final class BluetoothLink {
             != PackageManager.PERMISSION_GRANTED;
     }
 
+    enum State { NO_RADIO, PERMISSION, DISABLED, NO_PAIRED_DEVICES, READY }
+    static State state(Context context) {
+        if(!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH))return State.NO_RADIO;
+        BluetoothManager manager=context.getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter=manager==null?null:manager.getAdapter();
+        if(adapter==null)return State.NO_RADIO;
+        if(needsPermission(context))return State.PERMISSION;
+        if(!adapter.isEnabled())return State.DISABLED;
+        return adapter.getBondedDevices().isEmpty()?State.NO_PAIRED_DEVICES:State.READY;
+    }
+    static Set<BluetoothDevice> paired(Context context)throws IOException{
+        return adapter(context).getBondedDevices();
+    }
     private static BluetoothAdapter adapter(Context context) throws IOException {
+        if(!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH))
+            throw new IOException("Este equipo no ofrece Bluetooth clásico");
         if (needsPermission(context)) throw new IOException("Permiso de dispositivos cercanos no concedido");
         BluetoothManager manager = context.getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
@@ -66,9 +82,12 @@ public final class BluetoothLink {
     public static final class Listener implements Closeable {
         private final BluetoothServerSocket server;
         private Listener(BluetoothServerSocket server) { this.server = server; }
-        public LinkConnection accept() throws IOException {
-            BluetoothSocket socket = server.accept();
+        public LinkConnection accept() throws IOException {return accept(null,0);}
+        LinkConnection accept(String peer,int timeoutMs) throws IOException {
+            BluetoothSocket socket = timeoutMs==0?server.accept():server.accept(timeoutMs);
             try {
+                if(peer!=null&&!peer.equalsIgnoreCase(socket.getRemoteDevice().getAddress()))
+                    throw new IOException("El dispositivo no coincide con el seleccionado");
                 return wrap(socket);
             } catch (IOException | RuntimeException failure) {
                 closeFailed(socket, failure);

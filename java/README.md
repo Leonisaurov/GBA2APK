@@ -468,10 +468,27 @@ lecturas y escrituras mantienen la ruta anterior. El hilo del juego
 procesa la bandeja y publica el bit SIO de IF antes del siguiente bloque,
 nunca desde un trabajador de transporte. La conexión y una ronda viva
 no son estado serializable: no cargar puntos de control con una conexión
-activa. Aún no hay menú de conexión en la APK.
+activa. El menú experimental se describe abajo.
 
 `bash java/check-link-game.sh` ejecuta dos instancias `Game` en JVM sin
 ROM, con instrucciones traducidas que escriben los registros SIO. Comprueba
 el intercambio en memoria y por TCP loopback, IRQ, lecturas por byte/
 halfword/word, desconexión y conservación de la ruta sin enlace. El
 momento exacto del cable físico y los teléfonos son etapas distintas.
+
+### Conexión Bluetooth en Android
+
+En dos teléfonos ya emparejados desde Ajustes, abre **Enlace**: el primero
+elige **Anfitrión Bluetooth**, el segundo **Invitado Bluetooth**, y ambos
+seleccionan al otro teléfono. Desde Android 12 el permiso se pide solo al
+elegir una función Bluetooth activa; tras concederlo, vuelve a **Enlace**
+para seleccionar el otro equipo. Denegarlo no abre un socket; cancelar aborta el intento en curso.
+**Diagnóstico Bluetooth** distingue hardware, permiso, radio y emparejamiento
+sin abrir una conexión. **Cancelar o desconectar** y salir de la actividad
+cierran recursos fuera del hilo principal; el juego recibe/desconecta la
+sesión solo en su hilo. La indicación de transporte conectado no significa
+que el juego haya entrado al modo multijugador.
+
+`java/check-link-attempt.sh` verifica la propiedad del recurso y el cierre
+antes/durante una conexión cancelada. La compilación en Android no sustituye
+las pruebas físicas de permisos, emparejamiento y una partida.

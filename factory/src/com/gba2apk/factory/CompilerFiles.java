@@ -27,7 +27,7 @@ final class CompilerFiles {
     private static final String NATIVE="Native(ArmNulText|Pcm|Video|CrtData|RecordCursor|MonoGlyph|LocalArmDispatch|LocalThumbDispatch|BiosVisual|IrqBoot|CpuSetBank|ThumbCallbacks|DirectSoundTables|AudioPlayerDescriptors|AudioSequenceTemplate|DmaArmBank|ThumbCopyLoopBank|FlashCatalog|PaletteBufferCopy|OamTemplate|SpriteResetTemplate|SaveSectionLayout|StackFlashLoops|BgLayerLayout|HeapLz77Assets|WindowLayout|SongCatalog|CompressedSpriteSheets|SpritePaletteCatalog|SpriteLayout|SpriteAnimations|Mp2kTrack|FrameSkin|MenuText|SliceTiles|RamMixerPcm|ScriptRecords|ThumbEnumTables|WindowBorderTiles|WorldLayout)\\.java";
     private static final String[] BUNDLE_RUNTIME={
         "node-shim.js","android.jar","ChildManifest.xml","Game.java","TouchKeys.java","MainActivity.java","TimedDma.java","CpuCheckpoint.java",
-        "LinkConnection.java","TcpLink.java","BluetoothLink.java","MultiplayerSerial.java","WiredLinkSockets.java","UsbIpLink.java","UsbIpDiagnostic.java","LinkMailbox.java","MultiplayerSession.java"
+        "LinkConnection.java","TcpLink.java","BluetoothLink.java","MultiplayerSerial.java","WiredLinkSockets.java","UsbIpLink.java","UsbIpDiagnostic.java","LinkMailbox.java","MultiplayerSession.java","LinkAttempt.java"
     };
     private CompilerFiles(){}
     // This is the actual Factory path. Never select data by game code,

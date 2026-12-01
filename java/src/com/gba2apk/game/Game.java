@@ -168,6 +168,7 @@ public final class Game {
         sioMultiplayer.writeSend(raw16(io,SIO_SEND));
         sioSession=new MultiplayerSession(sioMultiplayer,child,mailbox);
     }
+    boolean multiplayerSessionLive(){return sioSession!=null&&sioSession.isLive();}
     void detachMultiplayer(){
         if(sioSession==null)return;
         sioSession.disconnect();

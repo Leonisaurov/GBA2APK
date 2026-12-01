@@ -44,9 +44,9 @@ y los requisitos del cable.
 - [x] Probar intercambio de mensajes TCP local, con cierre y tramas
   inválidas en dos procesos. Esto permite usar Wi-Fi local cuando la app
   abre una sesión; aún no es una prueba entre teléfonos.
-- [x] Compilar el transporte de Bluetooth clásico RFCOMM para dispositivos
-  emparejados y con permiso. Faltan abrirlo en la interfaz y comprobarlo
-  entre teléfonos, incluida pérdida de enlace y reconexión.
+- [x] Añadir el menú de Bluetooth clásico para pares emparejados, con
+  permiso explícito, diagnóstico de radio y validación del peer elegido.
+  Faltan pruebas de permisos y conexión física entre teléfonos.
 - [x] Probar el adaptador TCP de USB sobre una red IP que Android ya haya
   establecido por cable ([alcance y límites](java/USB-LINK.md)). La JVM
   verificó ida y vuelta, la política de diagnóstico y la compilación con
