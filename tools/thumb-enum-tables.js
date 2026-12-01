@@ -102,6 +102,43 @@ function prepare(rom){
             [58,0,"R[0]"],[66,0,"R[0]"]])
             sites.set(ROM+f+off,`R[${dst}]=NativeThumbEnumTables.member(g,${src},0x${base.toString(16)});`);
     }
+    // The same composite-ID query may take its source as an argument
+    // rather than a literal inside the loop. Verify each literal wrapper
+    // before exporting that list, including explicitly empty vectors.
+    for(const p of find(rom,0xffff,0x8810,HEADER+26,rom.length-44)){
+        const f=p-26;
+        if(!ok(f,72)||!eq(f,[0xb510,0x1c02])||(h(f+4)&0xff00)!==0x4800||
+            !eq(f+6,[0x6800,0x2104,0x5641,0x0209,0x7940,0x0600,0x1600,0x1840,0x0400,0x0c03,0x8810])||
+            (h(f+28)&0xff00)!==0x4900||
+            !eq(f+30,[0x4288,0xd00e,0x1c0c,0x1c11,0x8808,0x4298,0xd105,0x2001,0xe008])||
+            !eq(f+56,[0x3102,0x8808,0x42a0,0xd1f2,0x2000,0xbc10,0xbc02,0x4708])||
+            source(f+28)!==65535)continue;
+        const slot=source(f+4);
+        if(slot===null||(slot&3)||!(slot>=0x02000000&&slot<=0x0203fffc||slot>=0x03000000&&slot<=0x03007ffc))continue;
+        const lists=[];
+        for(const a of find(rom,0xff00,0x4800,HEADER+2,rom.length-9)){
+            if(!eq(a-2,[0xb500])||bl(a+2)!==f||!eq(a+6,[0xbc02,0x4708]))continue;
+            const base=source(a),at=base-ROM,values=[];
+            if(base===null||(at&1)||!ok(at,2)||at<f+72&&at+2>f||memberships.has(base)||
+                memberships.size+lists.length>=32||lists.includes(base))continue;
+            let ended=false;
+            for(let j=0;j<=96&&ok(at+2*j,2);j++){
+                const v=h(at+2*j);
+                if(v===65535){values.push(v);ended=true;break;}
+                if(j===96||(v&0x8080)||values.includes(v))break;
+                values.push(v);
+            }
+            if(!ended||at<f+72&&at+2*values.length>f)continue;
+            lists.push(base);memberships.set(base,values);
+        }
+        if(!lists.length)continue;
+        for(const [off,reg] of [[26,2],[38,1],[58,1]]){
+            const r=`R[${reg}]`,expr=lists.reduceRight((z,base)=>
+                `${r}>=0x${base.toString(16)}&&${r}<0x${(base+memberships.get(base).length*2).toString(16)}?
+                NativeThumbEnumTables.member(g,${r},0x${base.toString(16)}):${z}`,`g.ldrh(${r})`);
+            sites.set(ROM+f+off,`R[0]=${expr};`.replace(/\s+/g," "));
+        }
+    }
     // A pair of adjacent counted halfword initializers writes fields in
     // the same live arena. The independent adjoining fill proves the
     // limits of the destination members as well as the original copies.

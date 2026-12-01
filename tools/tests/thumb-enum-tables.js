@@ -161,3 +161,27 @@ for(const [f,base,arena,slot] of [[0x210,0x5e4,0x02002700,0x03006120],[0x286,0x6
     }
 }
 console.log("PASS shared null coordinate template and exact record field widths");
+for(const [f,caller,base,n] of [[0x274,0x340,0x5d0,2],[0x302,0x3f2,0x68a,4]]){
+    const rom=Buffer.alloc(0x980),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v,p);
+    const seq=(p,v)=>v.forEach((o,i)=>h(p+2*i,o)),pool=(f+78)&~3;
+    const ref=(p,r,a,v)=>{h(p,0x4800|r<<8|(a-((p+4)&~3))/4);w(a,v);};
+    const call=(p,q)=>{const d=q-p-4;seq(p,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);};
+    seq(f,[0xb510,0x1c02]);ref(f+4,0,pool,0x03005120);
+    seq(f+6,[0x6800,0x2104,0x5641,0x0209,0x7940,0x0600,0x1600,0x1840,0x0400,0x0c03,0x8810]);
+    ref(f+28,1,pool+4,65535);seq(f+30,[0x4288,0xd00e,0x1c0c,0x1c11,0x8808,0x4298,0xd105,0x2001,0xe008]);
+    seq(f+56,[0x3102,0x8808,0x42a0,0xd1f2,0x2000,0xbc10,0xbc02,0x4708]);
+    const first=Array.from({length:n},(_,i)=>0x100*i+7).concat(65535),end=base+first.length*2;
+    seq(base,first);h(end,65535);
+    for(const [p,a] of [[caller,base],[caller+30,end]]){
+        h(p,0xb500);ref(p+2,0,(p+16)&~3,ROM+a);call(p+4,f);seq(p+8,[0xbc02,0x4708]);
+    }
+    const proof=prepare(rom);
+    assert.deepEqual(proof.memberships.get(ROM+base),first);
+    assert.deepEqual(proof.memberships.get(ROM+end),[65535]);
+    assert.deepEqual([...proof.sites.keys()],[26,38,58].map(a=>ROM+f+a));
+    for(const m of [x=>x.writeUInt16LE(0xd1f3,f+62),x=>x.writeUInt16LE(0x4700,caller+10),
+        x=>x.writeUInt16LE(0x8007,base)]){
+        const bad=Buffer.from(rom);m(bad);assert.equal(prepare(bad).memberships.has(ROM+base),false);
+    }
+}
+console.log("PASS literal-backed composite ID query with explicit empty lists");
