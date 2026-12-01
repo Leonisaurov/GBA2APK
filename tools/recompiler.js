@@ -166,6 +166,7 @@ const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[])
 const inlineAscii=scalarModule?.inlineAllocatedAscii(rom,crtBanks);
 const decimalPairs=typedCrtArg?require("./decimal-pair-copy").decimalPairCopy(rom,crtBanks,inlineAscii?.plans):null;
 const packedTilePairs=typedCrtArg?require("./packed-tile-pair-copy").packedTilePairCopy(rom,crtBanks):null;
+const partialPalettes=typedCrtArg?require("./bgr555-partial-palette").partialBgr555(rom,crtBanks):null;
 const normalGamePak=typedCrtArg?require("./crt-resource-audit").normalGamePakProbe(rom,crtBanks):null;
 const erasedSlotScan=noCartridge?require("./crt-resource-audit").classicErasedSlotProbe(rom):null;
 const ordinaryCartMode=noCartridge?require("./crt-resource-audit").ordinaryCartModeProbe(rom):null;
@@ -1030,7 +1031,7 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
         }
       }
-      const pointerCopy=pointerCopies?.sites.get(a)??inlineAscii?.sites.get(a)??inlineAscii?.uniformSites.get(a)??tileLayouts?.sites.get(a)??uploadLayouts?.sites.get(a)??fifoOffsets?.sites.get(a)??erasedSlotScan?.sites.get(a)??ordinaryCartMode?.sites.get(a)??gbfsArchiveLookup?.sites.get(a)??gbfsMemberLookup?.sites.get(a)??gbfsEffect?.sites.get(a);
+      const pointerCopy=pointerCopies?.sites.get(a)??inlineAscii?.sites.get(a)??inlineAscii?.uniformSites.get(a)??tileLayouts?.sites.get(a)??uploadLayouts?.sites.get(a)??fifoOffsets?.sites.get(a)??erasedSlotScan?.sites.get(a)??ordinaryCartMode?.sites.get(a)??gbfsArchiveLookup?.sites.get(a)??gbfsMemberLookup?.sites.get(a)??gbfsEffect?.sites.get(a)??partialPalettes?.sites.get(a);
       if(pointerCopy&&c===original&&c!==null)
         c=`if (${pointerCopy.guard}) { ${pointerCopy.assignment} } else { ${c} }`;
       const sliceFields=taggedSlices?.sites.get(a)??sliceTiles?.sites.get(a)??atlasIndices?.sites.get(a);
@@ -1712,8 +1713,8 @@ if (javaDir) {
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
     const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
     if(packedSample)emitted=packedSample;
-    const immutableRead=ins.thumb?normalGamePak?.sites.get(address):decimalPairs?.sites.get(address)??packedTilePairs?.sites.get(address);
-    if(immutableRead)emitted=`if (${immutableRead.guard}) { ${immutableRead.assignment} } else { ${emitted} }`;
+    const immutableReads=ins.thumb?[normalGamePak?.sites.get(address)]:[partialPalettes?.armSites.get(address),packedTilePairs?.sites.get(address),decimalPairs?.sites.get(address)];
+    for(const immutableRead of immutableReads)if(immutableRead)emitted=`if (${immutableRead.guard}) { ${immutableRead.assignment} } else { ${emitted} }`;
     if(!ins.thumb&&indexedSprites?.assets.size&&spriteLayoutModule.indexedCopyLoop(rom,bank,ins.offset))
       emitted=`if(!g.cond(0xa)||!NativeSpriteLayout.readIndexedChunk(g)){ ${emitted} }`;
     if(mp2kMixer&&mp2kMixer.has(address)){
@@ -1886,6 +1887,7 @@ if (javaDir) {
         decimalPairCopies:decimalPairs?.plans.length??0,
         wrappedMarkerCopies:decimalPairs?.markerPlans.length??0,
         packedTilePairCopies:packedTilePairs?.plans.length??0,
+        partialBgr555Palettes:partialPalettes?.plans.length??0,
         typedBooleanDmaWords:installedBanks.reduce((n,p)=>n+(p.typedDmaWords||0),0),objectMethodTables:objectMethods?.tables.size??0,
         typedThumbEnumTables:thumbEnums?.tables.size??0,typedMembershipTables:thumbEnums?.memberships.size??0,typedRamMixerTables:ramMixerTables?.tables.size??0},
       persistence:{managedSramDescriptors:sramMedia?.media.size??0,managedSramReadSites:sramMedia?.sites.size??0},

@@ -123,6 +123,7 @@
         "tile-upload-dimensions",
         "packed-slice-tiles",
         "packed-tile-pair-copy",
+        "bgr555-partial-palette",
         "mono-glyphs",
         "arm-nul-glyph",
         "packed-glyphs",
@@ -265,6 +266,9 @@
     "paired-fifo-offsets": {
       "bash": "java/check-paired-fifo-offsets.sh",
       "quick": true
+    },
+    "bgr555-partial-palette": {
+      "bash": "java/check-bgr555-partial-palette.sh"
     },
     "packed-tile-pair-copy": {
       "bash": "java/check-packed-tile-pair-copy.sh"

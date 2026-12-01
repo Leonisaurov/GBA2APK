@@ -1,0 +1,104 @@
+"use strict";
+const ROM=0x08000000,ANY=0xffff,LIT=0xfffe,hex=x=>"0x"+(x>>>0).toString(16);
+const OWNER=[
+    LIT,0x4694,LIT,0x9403,0x0034,0x9b01,0x4463,0x4698,LIT,0x4699,LIT,0x469a,LIT,LIT,
+    0x9302,0x4646,0x9d02,0x0029,0x0030,0x2203,0x3520,ANY,ANY,0x3606,0x42a5,0xd1f6,
+    0x4648,0x2206,0x4651,ANY,ANY,0x2320,0x469c,0x330a,0x44e1,0x469c,0x44e0,0x45b9,0xd1e7,
+];
+const SLICE=[
+    0xb510,0x2a05,0xd911,0x1c03,0x404b,0x07db,0xd20d,0x07c3,0xd304,0x880b,0x8003,0x3002,0x3102,
+    0x3a01,0x07d4,0x0852,LIT,ANY,ANY,0x0fe2,0xd006,0x3a01,0xd304,0x0052,0x5a8b,0x5283,0x3a02,0xd2fb,
+    0xbc10,0xbc08,0x4718,
+];
+const ARM_COPY=require("./bounded-scalar-fields").armReferenceCopyBody().slice(41,50);
+function partialBgr555(rom,banks){
+    const sites=new Map(),armSites=new Map(),plans=[],result={sites,armSites,plans},size=rom.length;
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p<=size-n,
+        exact=(p,x)=>fit(p,2*x.length)&&x.every((v,j)=>v===ANY||v===LIT||h(p+2*j)===v),
+        overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    const entries=new Set();
+    for(const bank of banks||[]){
+        const at=bank.source-ROM;
+        if(!fit(at,bank.bytes))continue;
+        const regs=new Set(bank.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>i.offset));
+        for(const i of regs){
+            if(i+ARM_COPY.length*4<=bank.bytes&&w(at+i)===ARM_COPY[0]&&
+                ARM_COPY.every((x,j)=>regs.has(i+4*j)&&w(at+i+4*j)===x))entries.add(bank.dest+i);
+        }
+    }
+    if(!entries.size)return result;
+    const call=p=>{
+        if(!fit(p,4))return -1;
+        const hi=h(p),lo=h(p+2);
+        if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800)return -1;
+        return p+4+(((((hi&2047)<<11)|(lo&2047))<<10)>>9);
+    };
+    const ldr=(p,r)=>{
+        if(!fit(p,2)||h(p)>>>8!==0x48+r)return null;
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return fit(q,4)?{q,value:w(q)}:null;
+    };
+    function records(a,count){
+        const o=a-ROM;
+        if(!fit(o,32*count)||(o&1))return null;
+        const out=[];
+        for(let i=0;i<count;i++){
+            const row=Array.from({length:16},(_,j)=>h(o+i*32+2*j));
+            if(row.some((x,j)=>x>32767||j>=8&&x!==0)||new Set(row.slice(0,3)).size!==3||
+                row.slice(0,3).every(x=>x===0))return null;
+            out.push(row.slice(0,3));
+        }
+        return out;
+    }
+    const candidates=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x4694,0xc2,size-1):
+        (function*(){for(let p=0xc2;p+2<=size;p+=2)if(h(p)===0x4694)yield p;})();
+    function append(map,pc,c){
+        const prior=map.get(pc);
+        if(!prior){map.set(pc,c);return;}
+        map.set(pc,{guard:`(${prior.guard})||(${c.guard})`,assignment:`if(${prior.guard}){${prior.assignment}}else{${c.assignment}}`});
+    }
+    for(const pos of candidates){
+        const p=pos-2,limit=p+2*OWNER.length;
+        if(!exact(p,OWNER))continue;
+        const refs=[[0,2],[4,6],[16,3],[20,3],[24,3],[26,7]].map(([off,reg])=>ldr(p+off,reg));
+        if(refs.some(x=>!x||x.q<limit))continue;
+        const [dest,end,pal,secondary,base,palEnd]=refs.map(x=>x.value),count=(end-base)/32;
+        if(count!==7||(dest&1)||dest<0x20||dest>0x4000||pal<0x05000200||palEnd>0x05000400||
+            (pal&31)||palEnd-pal!==96||overlap(base,224,secondary,32))continue;
+        if([[base,224],[secondary,32]].some(([s,n])=>overlap(s-ROM,n,p,limit-p)||refs.some(x=>overlap(s-ROM,n,x.q,4))))continue;
+        const first=records(base,7),second=records(secondary,1);
+        if(!first||!second)continue;
+        const leaf=call(p+42),v=call(p+58);
+        // Count three takes the exact small backward halfword loop: the
+        // large-copy path and all unrelated callers remain untranslated.
+        if(!exact(leaf,SLICE)||!ldr(leaf+32,3)||call(leaf+34)<0||!fit(v,12)||(v&3)||
+            w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8)))continue;
+        const arm=w(v+8),lr1=(ROM+p+46)|1,lr2=(ROM+p+62)|1;
+        const immutable=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}`;
+        const validStack=(d)=>`(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=${hex(0x0203fffc-d)})||(R[13]>=0x03000000&&R[13]<=${hex(0x03007ffc-d)}))`;
+        const owner=d=>{
+            const o=`g.rw(R[13]+${d})`,hd=`g.rw(${o}-4)`,min=((dest+126+3)&~3)+8;
+            const chunk=x=>`(${x}>=${min}&&${x}<=${min+1024}&&(${x}&3)==0)`;
+            return `${validStack(d)}&&${o}>=0x02000008&&${o}<=0x02040000-${min+1028}&&(${o}&7)==0&&`+
+                `(${chunk(hd)}||${hd}==-4&&${chunk(`g.rw(${o}-8)`)})&&R[9]>=${hex(pal)}&&R[9]<${hex(palEnd)}&&((R[9]-${hex(pal)})&31)==0&&`+
+                `R[8]==${o}+${dest}+42*((R[9]-${hex(pal)})>>5)&&R[7]==${hex(palEnd)}&&R[10]==${hex(secondary)}`;
+        };
+        const narrow=(values,index)=>values.reduceRight((a,v,i)=>`(${index}==${i}?${v}:${a})`,"0");
+        const row=`(R[1]-${hex(base)})`;
+        append(sites,ROM+leaf+48,{
+            guard:`${immutable}&&R[14]==${hex(lr1)}&&${owner(12)}&&g.rw(R[13]+4)==${hex(lr1)}&&R[4]==${hex(end)}&&R[5]==R[1]+32&&`+
+                `${row}>=0&&${row}<224&&(${row}&31)==0&&R[0]==R[6]&&R[0]==R[8]+6*(${row}>>5)&&(R[2]==0||R[2]==2||R[2]==4)`,
+            assignment:`R[3]=${narrow(first.flat(),`(3*(${row}>>5)+(R[2]>>1))`)};`,
+        });
+        const step=`(R[1]-${hex(secondary)})`;
+        append(armSites,arm+4,{
+            guard:`${immutable}&&R[14]==${hex(lr2)}&&g.cond(10)&&${owner(4)}&&R[5]==${hex(end)}&&R[6]==R[8]+42&&`+
+                `(${step}==0||${step}==2||${step}==4)&&R[2]==4-${step}&&R[0]==R[9]+${step}`,
+            assignment:`R[3]=${narrow(second[0],`(${step}>>1)`)};R[1]+=2;`,
+        });
+        plans.push({caller:ROM+p,thumb:ROM+leaf+48,arm:arm+4,primary:base,secondary,rows:7,bytesPerRow:6});
+        if(plans.length===8)break;
+    }
+    return result;
+}
+module.exports={partialBgr555};

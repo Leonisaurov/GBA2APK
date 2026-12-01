@@ -1,0 +1,40 @@
+"use strict";
+const fs=require("node:fs"),assert=require("node:assert/strict"),ROM=0x08000000,out=process.argv[2];
+const crt=require("../crt-resource-audit"),prep=require("../bgr555-partial-palette").partialBgr555;
+for(const [id,p,leaf,v,tileFn,off,base,secondary,pal] of [
+    [0,0x1900,0x1b00,0x740,0x4c0,0x466,0xf00,0x1030,0x05000200],
+    [1,0x1922,0x1b42,0x860,0x556,0x478,0x1052,0xf60,0x05000260],
+]){
+    const b=fs.readFileSync(`${out}/packed-tiles-${id}.gba`),refs=(p+0xa0)&~3,stub=0x1d40,stop=p+78;
+    const h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),seq=(p,...a)=>a.forEach((v,i)=>h(p+2*i,v));
+    const bl=(p,t)=>{const d=(t-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    const lit=(p,r,at,val)=>{h(p,0x4800|r<<8|((at-((p+4)&~3))>>>2));w(at,val);};
+    const tileHalt=tileFn-26;
+    bl(tileHalt,p);
+    seq(p,0,0x4694,0,0x9403,0x0034,0x9b01,0x4463,0x4698,0,0x4699,0,0x469a,0,0,
+        0x9302,0x4646,0x9d02,0x0029,0x0030,0x2203,0x3520,0,0,0x3606,0x42a5,0xd1f6,
+        0x4648,0x2206,0x4651,0,0,0x2320,0x469c,0x330a,0x44e1,0x469c,0x44e0,0x45b9,0xd1e7,0xe7fe);
+    [[0,2,off],[4,6,ROM+base+224],[16,3,pal],[20,3,ROM+secondary],[24,3,ROM+base],[26,7,pal+96]]
+        .forEach(([j,r,val],i)=>lit(p+j,r,refs+i*4,val));
+    bl(p+42,leaf);bl(p+58,v);
+    seq(leaf,0xb510,0x2a05,0xd911,0x1c03,0x404b,0x07db,0xd20d,0x07c3,0xd304,0x880b,0x8003,0x3002,0x3102,
+        0x3a01,0x07d4,0x0852,0,0,0,0x0fe2,0xd006,0x3a01,0xd304,0x0052,0x5a8b,0x5283,0x3a02,0xd2fb,
+        0xbc10,0xbc08,0x4718);
+    h(stub,0x4770);bl(leaf+34,stub);lit(leaf+32,3,(leaf+0x80)&~3,0x03002ef0);
+    const color=(r,c)=>((1+id*4+r+c*2)*321)&32767;
+    for(let r=0;r<7;r++)for(let c=0;c<7;c++)h(base+32*r+2*c,color(r,c));
+    for(let c=0;c<7;c++)h(secondary+c*2,color(8,c));
+    const banks=x=>crt.closedPlans(x,true).flatMap(g=>g.rows.flatMap(r=>r.bank?[r.bank]:[])),model=x=>prep(x,banks(x));
+    const a=model(b);assert.equal(a.plans.length,1);assert.equal(a.armSites.size,1);assert.equal(a.sites.size,1);
+    for(const mutate of [
+        x=>x.writeUInt16LE(0x8001,base+4),x=>x.writeUInt16LE(0x43,secondary+20),
+        x=>x.writeUInt32LE(ROM+base+192,refs+4),x=>x.writeUInt32LE(pal+64,refs+20),
+        x=>x.writeUInt16LE(0x2204,p+38),x=>x.writeUInt16LE(0x2208,p+54),
+        x=>x.writeUInt16LE(0x5acb,leaf+48),
+    ]){const x=Buffer.from(b);mutate(x);assert.equal(model(x).plans.length,0);}
+    fs.writeFileSync(`${out}/partial-palette-${id}.gba`,b);
+    fs.writeFileSync(`${out}/partial-palette-${id}.expect`,[ROM+p,ROM+stop,ROM+base,ROM+secondary,off,pal,id].join(" ")+"\n");
+    const original=Buffer.from(b);original.writeUInt32LE(ROM+(id===0?0xb00:0xc00),v+8);
+    fs.writeFileSync(`${out}/partial-palette-${id}.ref`,original);
+}
+console.log("PASS two relocated palette owners spanning both bounded physical ranges and 14 negative witnesses");
