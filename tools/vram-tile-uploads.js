@@ -110,8 +110,13 @@ function vramTileUploads(rom,banks){
                 }
             }
         }
+        if(!addCases(entry,group))continue;
+        plans.push({entry,first:ROM+group[0].start,copies:direct.map(({link,source,dst,n})=>({link,source,dst,n}))});
+        if(plans.length===8)break;
+    }
+    function addCases(entry,group){
         const cases=scopes.get(entry)||[];
-        if(cases.length+group.length>32)continue;
+        if(cases.length+group.length>32)return false;
         for(const c of group){
             const off=`(R[1]-${hex(c.source)})`,raw=c.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("");
             const byte=j=>`(((int)_asset.charAt(_u+${j}))&255)`;
@@ -120,13 +125,71 @@ function vramTileUploads(rom,banks){
                 assignment:`int _u=${off};String _asset="${raw}";`+Array.from({length:8},(_,i)=>`R[${i+3}]=${word(i*4)};`).join("")+"R[1]+=32;"});
         }
         scopes.set(entry,cases);
-        plans.push({entry,first:ROM+group[0].start,copies:direct.map(({link,source,dst,n})=>({link,source,dst,n}))});
-        if(plans.length===8)break;
+        return true;
+    }
+    // A bounded Thumb dispatch may select a page through separate literal
+    // producers which merge into a single descriptor publication and copy.
+    // Never treat the literal adjacent to the shared tail as dominating it.
+    for(const {entry,rows,first} of selectedTilePages(rom,fit,literal,call,entries,banks||[])){
+        if(!addCases(entry,rows))continue;
+        plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
     for(const [entry,cs] of scopes)sites.set(entry+72,{
         guard:`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&g.cond(10)&&(${cs.map(x=>`(${x.guard})`).join("||")})`,
         assignment:cs.map(x=>`if(${x.guard}){${x.assignment}}`).join("else "),
     });
+    return result;
+}
+function selectedTilePages(rom,fit,literal,call,entries,banks){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),result=[];
+    const branch=p=>(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    const found=rom.matchHalfwords?rom.matchHalfwords(0xffff,0xd900,0xc2,rom.length-1):
+        (function*(){for(let p=0xc2;p+2<=rom.length;p+=2)if(h(p)===0xd900)yield p;})();
+    for(const yes of found){
+        const p=yes-2;
+        if(!fit(p,14)||(h(p)&0xf800)!==0x2800)continue;
+        const fallback=branch(p+4);
+        if(!fit(fallback,2)||fallback>=p&&fallback<p+14)continue;
+        const index=(h(p)>>>8)&7,count=(h(p)&255)+1,tr=(h(p+6)>>>8)&7,t=(literal(p+6,tr)??0)-ROM;
+        if(count<3||count>32||index===tr||!fit(t,4*count)||t&3||h(p+8)!==(0x0080|index<<3|index)||
+           h(p+10)!==(0x5800|index<<6|tr<<3|index)||h(p+12)!==(0x4687|index<<3))continue;
+        const targets=Array.from({length:count},(_,i)=>w(t+4*i)-ROM);
+        if(targets.some(q=>!fit(q,2)||(q&1)))continue;
+        const byTail=new Map();
+        for(const q of targets){
+            if(!fit(q,8)||(q&1))continue;
+            const temp=h(q)>>>8&7,base=literal(q,temp),seed=literal(q+2,1),mov=h(q+4),tail=branch(q+6);
+            if(temp<3||base===null||base&3||
+                !(base>=0x02000000&&base<=0x0203fffc||base>=0x03000000&&base<=0x03007efc)||
+                seed===null||tail<0||(mov&0xffc0)!==0x4680||((mov>>>3)&7)!==temp||(mov&7)>=5)continue;
+            if(!byTail.has(tail))byTail.set(tail,[]);
+            byTail.get(tail).push({q,temp,seed});
+        }
+        for(const [q,producers] of byTail){
+            if(producers.length<2||!fit(q,16)||(h(q)>>>8)!==0x22||
+                (h(q+4)>>>8)!==0x39||(h(q+8)>>>8)!==0x39||(h(q+10)&0xf83f)!==0x0012)continue;
+            const n=(h(q)&255)*(1<<((h(q+10)>>>6)&31)),dst=literal(q+6,0),v=call(q+12);
+            if(n<64||n>4096||(n&31)||dst===null||dst<0x06000000||dst+n>0x06010000||dst&31||
+                !fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8)-56))continue;
+            const entry=w(v+8)-56,off=(h(q+4)&255)+(h(q+8)&255),rows=[],seen=new Set();
+            const protectedRanges=[[p,14],[pool(p+6),4],[t,4*count],[q,16],[pool(q+6),4],[v,12],
+                ...targets.map(at=>[at,2]),...producers.flatMap(({q:at})=>[[at,8],[pool(at),4],[pool(at+2),4]]),
+                ...banks.map(k=>[k.source-ROM,k.bytes])];
+            for(const pr of producers){
+                const source=pr.seed-off,a=source-ROM;
+                if(h(q+2)!==(0x6001|pr.temp<<3)||source&3||!fit(a,n)||
+                    protectedRanges.some(([s,m])=>a<s+m&&s<a+n))break;
+                if(seen.has(source))continue;
+                seen.add(source);
+                rows.push({link:(ROM+q+16)|1,source,dst,n,bytes:Array.from({length:n},(_,i)=>rom.readUInt8(a+i))});
+            }
+            if(rows.length>=2&&rows.length===producers.length){
+                result.push({entry,first:p,rows});
+                if(result.length>=8)return result;
+            }
+        }
+    }
     return result;
 }
 module.exports={vramTileUploads};
