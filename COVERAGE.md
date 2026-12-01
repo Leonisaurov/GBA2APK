@@ -114,6 +114,12 @@ cartuchos Flash reprogramables siguen sin modelar. Una búsqueda
 reconocida de guardados adicionales en el extremo del cartucho conserva
 el valor comprobado de una zona borrada y el valor del bus fuera de la
 ROM. No concede lecturas generales ni sustituye un guardado activo.
+La búsqueda inicial de un archivo GBFS reconoce su bucle Thumb de
+paso fijo, conserva el primer resultado válido y el estado de salida,
+y rechaza el primer encabezado si es inválido. Se prueban coincidencia,
+ausencia y encabezado malformado. Solo se traducen las lecturas de esa
+búsqueda: falta traducir la selección de miembros y su contenido, y el
+avance estático de la búsqueda no conserva su tiempo por ciclo.
 
 Las lecturas de escalares ARM también conservan una dirección probada
 cuando se guarda y recupera de la pila. Se prueban desplazamientos

@@ -161,6 +161,7 @@ const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true)
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
 const normalGamePak=typedCrtArg?require("./crt-resource-audit").normalGamePakProbe(rom,crtBanks):null;
 const erasedSlotScan=noCartridge?require("./crt-resource-audit").classicErasedSlotProbe(rom):null;
+const gbfsArchiveLookup=noCartridge?require("./gbfs-archive-lookup").classicGbfsLookup(rom):null;
 const scopedStrings=scalarModule?.scopedStringCopies(rom,crtBanks)??{copies:[],strings:[]};
 const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText,scopedStrings.strings);
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
@@ -1016,7 +1017,7 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
         }
       }
-      const pointerCopy=pointerCopies?.sites.get(a)??inlineAscii?.sites.get(a)??tileLayouts?.sites.get(a)??uploadLayouts?.sites.get(a)??fifoOffsets?.sites.get(a)??erasedSlotScan?.sites.get(a);
+      const pointerCopy=pointerCopies?.sites.get(a)??inlineAscii?.sites.get(a)??tileLayouts?.sites.get(a)??uploadLayouts?.sites.get(a)??fifoOffsets?.sites.get(a)??erasedSlotScan?.sites.get(a)??gbfsArchiveLookup?.sites.get(a);
       if(pointerCopy&&c===original&&c!==null)
         c=`if (${pointerCopy.guard}) { ${pointerCopy.assignment} } else { ${c} }`;
       const sliceFields=taggedSlices?.sites.get(a)??sliceTiles?.sites.get(a)??atlasIndices?.sites.get(a);
@@ -1852,6 +1853,7 @@ if (javaDir) {
         partiallyTypedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.bank?.partial||r.partialData).length,0),
         immutableGamePakProbes:normalGamePak?.plans.length??0,
         classicErasedSlotScans:erasedSlotScan?.plans.length??0,
+        classicGbfsArchiveLookups:gbfsArchiveLookup?.plans.length??0,
         unclassifiedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.unresolved).length,0),
         earlyMemoryRangeTables:initRanges.length,closedIrqInstallers:irqBoot?.records.length??0,
         installedInstructionBanks:installedBanks.length,tableDrivenCodeBanks:crtBanks.length,
