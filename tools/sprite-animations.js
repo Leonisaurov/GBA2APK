@@ -5,7 +5,8 @@ function prepare(rom,sprites){
     const sites=new Map(),pointers=new Map(),frames=new Map(),affinePointers=new Map(),affineFrames=new Map(),protectedRanges=[],
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
-    const result={sites,pointers,frames,affinePointers,affineFrames};
+    const affineDispatch=[],dispatchSeeds=new Map();
+    const result={sites,pointers,frames,affinePointers,affineFrames,affineDispatch,dispatchSeeds};
     if(!sprites.length||!valid(HEADER,72))return result;
     const tables=new Set(),affineTables=new Set();
     for(const p of sprites)for(const t of p.rows.values()){
@@ -109,6 +110,26 @@ function prepare(rom,sprites){
             if(!shape(p,[0x6911,0x0080,0x1840,0x785a,0x6801,0x00d0,0x1840,0x3808,0x2700,0x5fc1]))continue;
             link(p+8,1,0);cmd(p+18,1,0,0,2,true);
         }
+        const constant=p=>{
+            const at=((p+4)&~3)+4*(h(p)&255);return valid(at,4)?w(at):null;
+        };
+        for(const p of find(rom,0xffff,0x680a,HEADER+28,rom.length-9)){
+            if(!shape(p-28,[0x2203,0x2000,0x5e09])||(h(p-22)&0xff00)!==0x4800||
+                constant(p-22)!==0x7ffc||!shape(p-20,[0x4281,0xdd03])||
+                (h(p-16)&0xff00)!==0x4a00||constant(p-16)!==0xffff8003||
+                !shape(p-14,[0x1888,0x0400,0x0c02])||(h(p-8)&0xff00)!==0x4800||
+                !shape(p-6,[0x0411,0x1389,0x1809,0x680a,0x1c28,0x1c21])||
+                (h(p+6)&0xf800)!==0xf000||(h(p+8)&0xf800)!==0xf800)continue;
+            const bx=p+10+((h(p+6)<<21)>>9)+2*(h(p+8)&2047),base=constant(p-8),at=base-ROM;
+            if(!shape(bx,[0x4710])||(at&3)||!valid(at,16)||overlaps(at,16,p-28,38))continue;
+            const targets=Array.from({length:4},(_,i)=>w(at+4*i));
+            if(new Set(targets).size!==4||targets.some(t=>!(t&1)||!valid(t-ROM-1,4)||
+                overlaps(at,16,t-ROM-1,4)||(h(t-ROM-1)&0xfe00)!==0xb400))continue;
+            const i=affineDispatch.push({base,targets})-1;
+            add(p,`R[2]=NativeSpriteAnimations.affineDispatch${i}(g,R[1]);`);
+            dispatchSeeds.set(ROM+p,targets);
+            if(affineDispatch.length>=16)break;
+        }
     }
     if(!pointers.size)return result;
     const ptr=r=>`R[${r}]=NativeSpriteAnimations.pointer(g,R[${r}]);`;
@@ -187,6 +208,11 @@ function emit(dir,p){
     const affineFallback="width==1?g.rb(p):g.ldrh(p)";
     make("affineValue",affine,true,([v,width])=>`width==${width}?${v}:(${affineFallback})`,affineFallback);
     lines.push("    static int affinePart(Game g,int p,int offset,int bytes){return affineValue(g,p+offset,bytes);}");
+    for(const [i,dispatch] of (p.affineDispatch??[]).entries()){
+        lines.push(`    static int affineDispatch${i}(Game g,int p){switch(p-${hex(dispatch.base)}){`);
+        for(const [j,t] of dispatch.targets.entries())lines.push(`        case ${j*4}:return ${hex(t)};`);
+        lines.push("        }return g.rw(p);","    }");
+    }
     make("word",p.frames,true,r=>{
         if(r.type===0)return `${r.v}|(width==4?${r.flags}<<16:0)`;
         const op=[0,65533,65534,65535][r.type];

@@ -815,7 +815,10 @@ function buildBlockTop(addr, thumb, queue) {
       if(bgLayer&&bgLayer.sites.has(a))c=bgLayer.sites.get(a);
       if(bgTilemaps?.sites.has(a))c=bgTilemaps.sites.get(a);
       if(saveSections&&saveSections.sites.has(a))c=saveSections.sites.get(a);
-      if(spriteAnimations&&spriteAnimations.sites.has(a))c=spriteAnimations.sites.get(a);
+      if(spriteAnimations&&spriteAnimations.sites.has(a)){
+        c=spriteAnimations.sites.get(a);
+        for(const target of spriteAnimations.dispatchSeeds?.get(a)??[])seedTarget(target);
+      }
       if(objPivot&&objPivot.has(a))c=objPivot.get(a);
       if(q8Sine&&q8Sine.has(a))c=q8Sine.get(a);
       if(spriteLayout&&spriteLayout.sites.has(a)){

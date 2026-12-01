@@ -69,7 +69,19 @@ for(const [id,tpl,fn,newEntry] of [[0,0xa00,0x900,0x220],[1,0xb40,0x990,0x240]])
         const bad=Buffer.from(b);bad.writeUInt16LE(v,at);
         assert.equal(check(bad).affinePointers.has(ROM+affTable),false);
     }
+    const d=0x3600+id*0x100,dTable=d+80,thunk=d+110;
+    const literal=(p,r,s,k)=>{h(p,0x4800|r<<8|((s-((p+4)&~3))/4));w(s,k);};
+    seq(d,[0x2203,0x2000,0x5e09,0,0x4281,0xdd03,0,0x1888,0x0400,0x0c02,
+        0,0x0411,0x1389,0x1809,0x680a,0x1c28,0x1c21]);
+    literal(d+6,0,d+60,0x7ffc);literal(d+12,2,d+64,0xffff8003);literal(d+20,0,d+68,ROM+dTable);
+    const hop=thunk-(d+38);seq(d+34,[0xf000|((hop>>12)&2047),0xf800|((hop>>1)&2047)]);
+    h(thunk,0x4710);
+    const choices=[];
+    for(let i=0;i<4;i++){const f=thunk+6+6*i;w(dTable+4*i,ROM+f+1);seq(f,[0xb500,0x2000+i,0xbd00]);choices.push(ROM+f+1);}
+    assert.deepEqual(check(b).dispatchSeeds.get(ROM+d+28),choices);
+    const badDispatch=Buffer.from(b);badDispatch.writeUInt16LE(0xdd02,d+10);
+    assert.equal(check(badDispatch).dispatchSeeds.size,0);
     fs.writeFileSync(`${dir}/sprite-animations-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/sprite-animations-${id}.expect`,[ROM+table,ROM+one,ROM+two,id+19,tag,ROM+affTable,ROM+aff,id].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/sprite-animations-${id}.expect`,[ROM+table,ROM+one,ROM+two,id+19,tag,ROM+affTable,ROM+aff,id,ROM+dTable,...choices].join(" ")+"\n");
 }
 console.log("PASS two typed sprite animation streams, six consumer forms and 32 mutations");

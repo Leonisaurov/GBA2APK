@@ -30,6 +30,10 @@ public final class SpriteAnimationProbe {
             throw new AssertionError("incorrect affine fields");
         try{NativeSpriteAnimations.affinePart(affine,v[6],0,1);throw new AssertionError("affine width ignored");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        for(int i=0;i<4;i++)if(NativeSpriteAnimations.affineDispatch0(affine,v[8]+4*i)!=v[9+i])
+            throw new AssertionError("wrong affine handler");
+        try{NativeSpriteAnimations.affineDispatch0(affine,v[8]+16);throw new AssertionError("affine command out of range");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         System.out.println("PASS translated sprite animation pointer, commands, signed reads and fallback guards");
     }
 }
