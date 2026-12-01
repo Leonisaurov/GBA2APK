@@ -63,3 +63,24 @@ ni AP. En Android, probar anuncio voluntario, lista, elección, desaparición
 al retirar, cancelación durante resolución, descenso/cambio de Wi-Fi y
 dos teléfonos en red de invitados con aislamiento (se espera que falle
 sin intentar otra ruta).
+
+## Menú Android
+
+En **Enlace > Wi-Fi local**, el anfitrión pulsa **Anunciar partida**:
+solo entonces se abre una escucha en la IPv4 Wi-Fi existente y un puerto
+efímero. Android publica el anuncio y también muestra la IP y puerto
+para usar si multicast está bloqueado. El invitado elige **Buscar partidas**
+y selecciona una de la lista; si se pierde el anuncio, desaparece. Puede
+usar **IP manual**, que solo acepta una IPv4 de la subred Wi-Fi actual
+y no busca DNS ni cambia de red.
+
+El anfitrión debe aceptar la IP entrante antes de entregar el socket al
+juego. El invitado espera esa aceptación por el mismo transporte, en el
+trabajador de I/O, antes de iniciar la sesión. Es un control de consentimiento,
+no autenticación ni cifrado: usar solo entre equipos de una red confiable.
+Salir, rechazar o cancelar cierra el socket y el anuncio o búsqueda.
+Una vez aprobado, cada juego debe activar su modo multijugador.
+
+Los casos JVM comprueban selección estricta de endpoint, IP manual,
+aceptación enmarcada, lectura de dirección entrante y timeout. Una
+compilación de la APK no verifica descubrimiento o juego por Wi-Fi físico.

@@ -203,21 +203,47 @@ public final class LanDiscovery implements Closeable {
     }
     /** Call on the I/O worker; socket binds to the validated Wi-Fi, not the default route. */
     public LinkConnection connect(InetAddress ip,int port,int timeoutMs) throws IOException{
+        return connect(ip,port,timeoutMs,null);
+    }
+    LinkConnection connect(InetAddress ip,int port,int timeoutMs,LinkAttempt attempt) throws IOException{
         Endpoint chosen=endpoint;
         Network selected=chosen==null?null:chosen.offer.network;
-        if(timeoutMs<=0||ip==null||chosen==null||!ip.equals(chosen.address)||port!=chosen.port||!peer(selected,ip))
+        if(chosen==null||!chosen.address.equals(ip)||port!=chosen.port)
             throw new IOException("Falta seleccionar y resolver una oferta Wi-Fi vigente");
+        return dial(selected,ip,port,timeoutMs,chosen,attempt);
+    }
+    /** UI selects this exact Wi-Fi before collecting a manual IPv4 address. */
+    LinkConnection connectManual(InetAddress ip,int port,int timeoutMs,LinkAttempt attempt)throws IOException{
+        return dial(network,ip,port,timeoutMs,null,attempt);
+    }
+    private LinkConnection dial(Network selected,InetAddress ip,int port,int timeoutMs,Endpoint chosen,
+            LinkAttempt attempt)throws IOException{
+        if(timeoutMs<=0||ip==null||!LanDiscoveryPolicy.port(port)||!peer(selected,ip))
+            throw new IOException("La dirección no pertenece a esta red Wi-Fi");
         Socket socket=selected.getSocketFactory().createSocket();
         try{
+            if(attempt!=null)attempt.own(socket);
             socket.connect(new InetSocketAddress(ip,port),timeoutMs);
-            if(endpoint!=chosen)throw new IOException("La oferta dejó de estar disponible");
+            if((chosen!=null&&endpoint!=chosen)||!peer(selected,ip))
+                throw new IOException("La red u oferta dejó de estar disponible");
             socket.setTcpNoDelay(true);
-            return LinkConnection.over(socket.getInputStream(),socket.getOutputStream(),socket);
+            LinkConnection link=LinkConnection.over(socket.getInputStream(),socket.getOutputStream(),socket);
+            // UI join waits for the host's explicit consent before starting the SIO session clock.
+            if(attempt!=null){
+                socket.setSoTimeout(25000);
+                if(!LanDiscoveryPolicy.approved(link.receive()))
+                    throw new IOException("El anfitrión no aceptó el enlace");
+                socket.setSoTimeout(0);
+                if(!peer(selected,ip))throw new IOException("La Wi-Fi dejó de estar disponible");
+            }
+            return link;
         }catch(IOException|RuntimeException failure){
             try{socket.close();}catch(IOException close){failure.addSuppressed(close);}
             throw failure;
         }
     }
+    /** UI diagnostic/approval only; never creates an outbound socket. */
+    boolean isLocalPeer(InetAddress ip){return peer(network,ip);}
     private void post(Runnable r){main.post(r);}
     private void error(final Events e,final String text,final int code){post(new Runnable(){public void run(){
         if(!closed)failed(e,text+" ("+code+")");

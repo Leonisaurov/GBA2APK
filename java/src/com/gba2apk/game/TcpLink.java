@@ -51,11 +51,22 @@ public final class TcpLink {
         try { owner.close(); } catch (IOException close) { failure.addSuppressed(close); }
     }
 
+    static final class Incoming {
+        final InetAddress peer;
+        final LinkConnection connection;
+        Incoming(InetAddress peer,LinkConnection connection){this.peer=peer;this.connection=connection;}
+    }
     public static final class Listener implements Closeable {
         private final ServerSocket server;
         private Listener(ServerSocket server) { this.server = server; }
         public int port() { return server.getLocalPort(); }
         public LinkConnection accept() throws IOException { return wrap(server.accept()); }
+        Incoming acceptPeer(int timeoutMs)throws IOException {
+            if(timeoutMs<=0)throw new IllegalArgumentException("Tiempo de espera inválido");
+            server.setSoTimeout(timeoutMs);
+            Socket socket=server.accept();
+            return new Incoming(socket.getInetAddress(),wrap(socket));
+        }
         @Override public void close() throws IOException { server.close(); }
     }
 }

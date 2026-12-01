@@ -29,4 +29,26 @@ final class LanDiscoveryPolicy {
         byte[] b=value.getAddress();
         return (b[0]&255)<<24|(b[1]&255)<<16|(b[2]&255)<<8|(b[3]&255);
     }
+    // Numeric form only: this manual path must never invoke DNS.
+    static java.net.InetAddress parseIpv4(String text){
+        String[] parts=text.split("\\.",-1);
+        if(parts.length!=4)return null;
+        byte[] bytes=new byte[4];
+        for(int i=0;i<4;i++){
+            String part=parts[i];
+            if(part.length()==0||part.length()>3)return null;
+            int n=0;
+            for(int j=0;j<part.length();j++){
+                char ch=part.charAt(j);if(ch<'0'||ch>'9')return null;
+                n=n*10+ch-'0';
+            }
+            if(n>255)return null;
+            bytes[i]=(byte)n;
+        }
+        try{return java.net.InetAddress.getByAddress(bytes);}
+        catch(java.net.UnknownHostException impossible){throw new AssertionError(impossible);}
+    }
+    // Admission only, not authenticated. Separate from the SIO session message version.
+    static byte[] approval(){return new byte[]{'L','A','N',1};}
+    static boolean approved(byte[] frame){return java.util.Arrays.equals(approval(),frame);}
 }

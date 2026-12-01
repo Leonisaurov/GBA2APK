@@ -7,6 +7,6 @@ src="$root/src/com/gba2apk/game"
 "${j}javac" --release 8 -d "$d" "$src/LanDiscoveryPolicy.java" "$root/tests/LanDiscoveryPolicyProbe.java"
 "${j}java" -cp "$d" com.gba2apk.game.LanDiscoveryPolicyProbe
 if [[ $# -gt 0 ]]; then
-  "${j}javac" --release 8 -cp "$1:$d" -d "$d" "$src/LinkConnection.java" "$root/android/com/gba2apk/game/LanDiscovery.java"
+  "${j}javac" --release 8 -cp "$1:$d" -d "$d" "$src/LinkConnection.java" "$src/LinkAttempt.java" "$root/android/com/gba2apk/game/LanDiscovery.java"
   echo "PASS Android SDK compile: LanDiscovery"
 fi

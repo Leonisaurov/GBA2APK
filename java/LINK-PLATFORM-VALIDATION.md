@@ -4,8 +4,8 @@ La prueba de aceptación portable ejecuta **dos juegos traducidos sin ROM**.
 Un cable virtual aplica las mismas tramas y estados del enlace, introduce
 fragmentación y cortes, y permite comprobar palabras de los registros,
 BUSY y la interrupción que ve la CPU. No sustituye la elección del peer
-ni conceder permisos en Android. Los APK actuales solo incluyen los
-adaptadores y permisos; todavía no tienen selector de enlace.
+ni conceder permisos en Android. Los APK actuales incluyen selección para Bluetooth y Wi-Fi LAN; USB aún
+no tiene selector en ese menú.
 
 ## Tres capas y sus oráculos
 

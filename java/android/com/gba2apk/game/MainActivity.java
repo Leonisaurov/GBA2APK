@@ -20,7 +20,12 @@ import android.widget.TextView;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ArrayAdapter;
 import java.io.*;
+import java.net.InetAddress;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -45,6 +50,9 @@ public final class MainActivity extends Activity {
     private LinkAttempt opening; // Activity UI thread
     private volatile LinkMailbox connected; // I/O workers never mutate Game
     private LinkMailbox gameLink; // game executor only
+    private LanDiscovery lan; // UI thread only
+    private AlertDialog lanDialog;
+    private List<LanDiscovery.Offer> lanOffers=new ArrayList<>();
 
     interface LinkOpener { LinkConnection open(LinkAttempt attempt)throws IOException; }
 
@@ -120,12 +128,13 @@ public final class MainActivity extends Activity {
     }
 
     private void showLinkMenu(){
-        String[] labels={"Anfitrión Bluetooth","Invitado Bluetooth","Diagnóstico Bluetooth","Ajustes Bluetooth","Cancelar o desconectar"};
+        String[] labels={"Anfitrión Bluetooth","Invitado Bluetooth","Diagnóstico Bluetooth","Ajustes Bluetooth","Wi-Fi local","Cancelar o desconectar"};
         new AlertDialog.Builder(this).setTitle("Enlace entre juegos · experimental")
             .setItems(labels,new DialogInterface.OnClickListener(){public void onClick(DialogInterface dialog,int index){
                 if(index==0||index==1)chooseBluetooth(index==1);
                 else if(index==2)diagnoseBluetooth();
                 else if(index==3)openBluetoothSettings();
+                else if(index==4)showLanMenu();
                 else{stopLink();notice("Enlace cancelado.");}
             }}).setNegativeButton("Cerrar",null).show();
     }
@@ -195,7 +204,159 @@ public final class MainActivity extends Activity {
         else notice("Permiso no concedido; no abrí una conexión Bluetooth.");
     }
 
-    // Shared entry point for a later USB/LAN menu. Never invoked without an explicit user selection.
+    private void showLanMenu(){
+        if(opening!=null||connected!=null){
+            notice("Cancela o desconecta el enlace actual primero.");return;
+        }
+        new AlertDialog.Builder(this).setTitle("Wi-Fi local")
+            .setItems(new String[]{"Anunciar partida","Buscar partidas","Introducir IP y puerto"},
+                new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int choice){
+                    if(choice==0)announceLan();
+                    else if(choice==1)browseLan();
+                    else manualLan();
+                }}).setNegativeButton("Cancelar",null).show();
+    }
+    private void clearLan(){
+        if(lanDialog!=null){AlertDialog dialog=lanDialog;lanDialog=null;dialog.dismiss();}
+        if(lan!=null){LanDiscovery discovery=lan;lan=null;discovery.close();}
+        lanOffers=new ArrayList<>();
+    }
+    private void lanDialog(AlertDialog dialog){
+        if(lanDialog!=null)lanDialog.dismiss();
+        lanDialog=dialog;dialog.show();
+    }
+    private LanDiscovery prepareLan(){
+        clearLan();
+        if(!foreground||opening!=null||connected!=null)return null;
+        LanDiscovery discovery=new LanDiscovery(this);
+        try{discovery.wifiAddress();lan=discovery;return discovery;}
+        catch(IOException|RuntimeException unavailable){
+            discovery.close();notice("Wi-Fi local no disponible: "+unavailable.getMessage());return null;
+        }
+    }
+
+    private void announceLan(){
+        final LanDiscovery discovery=prepareLan();
+        if(discovery==null)return;
+        final InetAddress local;
+        try{local=discovery.wifiAddress();}
+        catch(IOException failure){clearLan();notice(failure.getMessage());return;}
+        beginLink(false,new LinkOpener(){public LinkConnection open(LinkAttempt attempt)throws IOException{
+            final TcpLink.Incoming incoming;
+            try(TcpLink.Listener server=attempt.own(TcpLink.listen(local,0))){
+                final int port=server.port();
+                runOnUiThread(new Runnable(){public void run(){publishLan(discovery,attempt,local,port);}});
+                incoming=server.acceptPeer(60000);
+                attempt.completed(incoming.connection);
+            }
+            confirmLanPeer(discovery,attempt,incoming.peer);
+            incoming.connection.send(LanDiscoveryPolicy.approval());
+            return incoming.connection;
+        }});
+    }
+    private void publishLan(final LanDiscovery discovery,LinkAttempt attempt,InetAddress local,int port){
+        if(lan!=discovery||opening!=attempt||!foreground)return;
+        final String direct="IP y puerto manuales: "+local.getHostAddress()+":"+port;
+        final AlertDialog info=new AlertDialog.Builder(this).setTitle("Anunciar partida")
+            .setMessage("Escuchando en Wi-Fi. "+direct)
+            .setNegativeButton("Cancelar",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){stopLink();}})
+            .setOnCancelListener(new DialogInterface.OnCancelListener(){public void onCancel(DialogInterface d){stopLink();}}).create();
+        lanDialog(info);
+        discovery.advertise(port,new LanDiscovery.Events(){
+            public void onAdvertised(String id){if(lanDialog==info)info.setMessage("Partida "+id+" anunciada. "+direct);}
+            public void onOffers(List<LanDiscovery.Offer> ignored){}
+            public void onError(String error){if(lanDialog==info)info.setMessage(error+". El invitado puede usar "+direct);}
+        });
+    }
+    private void confirmLanPeer(final LanDiscovery discovery,LinkAttempt attempt,final InetAddress peer)throws IOException{
+        final CountDownLatch response=new CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicBoolean allowed=new java.util.concurrent.atomic.AtomicBoolean();
+        runOnUiThread(new Runnable(){public void run(){
+            if(lan!=discovery||opening!=attempt||!foreground||!discovery.isLocalPeer(peer)){
+                response.countDown();return;
+            }
+            lanDialog(new AlertDialog.Builder(MainActivity.this).setTitle("¿Aceptar enlace Wi-Fi?")
+                .setMessage("El dispositivo "+peer.getHostAddress()+" quiere conectarse. Confirma que es el equipo esperado; el anuncio no verifica su identidad.")
+                .setPositiveButton("Aceptar",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){
+                    allowed.set(true);response.countDown();
+                }}).setNegativeButton("Rechazar",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){response.countDown();}})
+                .setOnDismissListener(new DialogInterface.OnDismissListener(){public void onDismiss(DialogInterface d){response.countDown();}}).create());
+        }});
+        try{
+            if(!response.await(20,TimeUnit.SECONDS)||!allowed.get()||attempt.isCancelled())
+                throw new IOException("No se aceptó el dispositivo entrante");
+        }catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new IOException("Enlace cancelado",stopped);}
+    }
+
+    private void browseLan(){
+        final LanDiscovery discovery=prepareLan();
+        if(discovery==null)return;
+        final ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1);
+        final ListView list=new ListView(this);list.setAdapter(adapter);
+        final AlertDialog browse=new AlertDialog.Builder(this).setTitle("Buscando partidas Wi-Fi…").setView(list)
+            .setNegativeButton("Cancelar",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){stopLink();}})
+            .setNeutralButton("IP manual",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){manualLan();}})
+            .setOnCancelListener(new DialogInterface.OnCancelListener(){public void onCancel(DialogInterface d){stopLink();}}).create();
+        list.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener(){
+            public void onItemClick(android.widget.AdapterView<?> items,View item,int position,long id){
+                if(lan!=discovery||opening!=null||position<0||position>=lanOffers.size())return;
+                LanDiscovery.Offer chosen=lanOffers.get(position);
+                browse.setTitle("Resolviendo "+chosen.label+"…");list.setEnabled(false);
+                discovery.resolve(chosen,new LanDiscovery.Resolve(){
+                    public void onResolved(InetAddress ip,int port){
+                        if(lan!=discovery||!foreground)return;
+                        browse.dismiss();if(lanDialog==browse)lanDialog=null;
+                        beginLink(true,new LinkOpener(){public LinkConnection open(LinkAttempt attempt)throws IOException{
+                            return discovery.connect(ip,port,5000,attempt);
+                        }});
+                    }
+                    public void onError(String message){
+                        if(lan==discovery){browse.setTitle(message);list.setEnabled(true);}
+                    }
+                });
+            }});
+        lanDialog(browse);
+        discovery.browse(new LanDiscovery.Events(){
+            public void onAdvertised(String ignored){}
+            public void onOffers(List<LanDiscovery.Offer> offers){
+                if(lan!=discovery)return;
+                lanOffers=offers;adapter.clear();
+                for(LanDiscovery.Offer offer:offers)adapter.add(offer.label);
+                if(list.isEnabled())browse.setTitle(offers.isEmpty()?"Sin partidas en esta Wi-Fi":"Elige una partida");
+            }
+            public void onError(String message){if(lan==discovery)browse.setTitle(message);}
+        });
+    }
+
+    private void manualLan(){
+        final LanDiscovery discovery=prepareLan();
+        if(discovery==null)return;
+        LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);
+        final EditText ip=new EditText(this),port=new EditText(this);
+        ip.setHint("IP IPv4 del anfitrión");ip.setSingleLine(true);
+        port.setHint("Puerto");port.setSingleLine(true);port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        fields.addView(ip);fields.addView(port);
+        final AlertDialog manual=new AlertDialog.Builder(this).setTitle("Unirse por IP en esta Wi-Fi").setView(fields)
+            .setPositiveButton("Conectar",null)
+            .setNegativeButton("Cancelar",new DialogInterface.OnClickListener(){public void onClick(DialogInterface d,int w){stopLink();}})
+            .setOnCancelListener(new DialogInterface.OnCancelListener(){public void onCancel(DialogInterface d){stopLink();}}).create();
+        lanDialog(manual);
+        manual.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener(){public void onClick(View v){
+            final InetAddress address;final int tcpPort;
+            try{
+                address=LanDiscoveryPolicy.parseIpv4(ip.getText().toString().trim());
+                tcpPort=Integer.parseInt(port.getText().toString().trim());
+                if(address==null||!LanDiscoveryPolicy.port(tcpPort)||!discovery.isLocalPeer(address))
+                    throw new IllegalArgumentException();
+            }catch(IllegalArgumentException invalid){notice("Introduce una IPv4 de esta Wi-Fi y un puerto válido.");return;}
+            manual.dismiss();if(lanDialog==manual)lanDialog=null;
+            beginLink(true,new LinkOpener(){public LinkConnection open(LinkAttempt attempt)throws IOException{
+                return discovery.connectManual(address,tcpPort,5000,attempt);
+            }});
+        }});
+    }
+
+    // Shared entry point for Wi-Fi, Bluetooth and a later USB menu. Never invoked without an explicit user selection.
     void beginLink(boolean child,LinkOpener opener){
         if(!foreground||worker==null||opening!=null||connected!=null)return;
         LinkAttempt attempt=new LinkAttempt();opening=attempt;
@@ -208,7 +369,7 @@ public final class MainActivity extends Activity {
                     if(opening!=attempt||!foreground||!attempt.take(link)){
                         closeLinkLater(link);return;
                     }
-                    opening=null;
+                    opening=null;clearLan();
                     LinkMailbox mailbox=new LinkMailbox(link);connected=mailbox;
                     worker.submit(new Runnable(){public void run(){
                         if(connected==mailbox&&mailbox.isOpen()){
@@ -222,7 +383,7 @@ public final class MainActivity extends Activity {
                 closeLinkQuietly(attempt.cancel());
                 runOnUiThread(new Runnable(){public void run(){
                     if(opening==attempt){
-                        opening=null;linkButton.setText("Enlace");
+                        opening=null;clearLan();linkButton.setText("Enlace");
                         notice("No se pudo abrir el enlace: "+failed.getMessage());
                     }
                 }});
@@ -230,6 +391,7 @@ public final class MainActivity extends Activity {
         }});
     }
     void stopLink(){
+        clearLan();
         LinkAttempt attempt=opening;opening=null;
         if(attempt!=null)closeLinkLater(attempt.cancel());
         LinkMailbox mailbox=connected;connected=null;

@@ -47,6 +47,22 @@ public final class LinkTransportProbe {
         }
     }
 
+    private static void inboundPeer() throws Exception{
+        InetAddress local=InetAddress.getByName("127.0.0.1");
+        try(TcpLink.Listener endpoint=TcpLink.listen(local,0)){
+            try{endpoint.acceptPeer(30);throw new AssertionError("accept did not time out");}
+            catch(SocketTimeoutException expected){}
+            try(LinkConnection guest=TcpLink.connect(local,endpoint.port(),1500)){
+                TcpLink.Incoming incoming=endpoint.acceptPeer(1500);
+                try(LinkConnection host=incoming.connection){
+                    if(!local.equals(incoming.peer))throw new AssertionError("accept lost peer address");
+                    byte[] decision={'L','A','N',1};host.send(decision);
+                    equal(decision,guest.receive());
+                }
+            }
+        }
+    }
+
     private static void tcp() throws Exception {
         InetAddress local = InetAddress.getByName("127.0.0.1");
         ExecutorService workers = Executors.newFixedThreadPool(2);
@@ -88,6 +104,7 @@ public final class LinkTransportProbe {
         malformed(new byte[]{0x47, 0x42, 0x4c, 0x31, 0, 0});
         malformed(new byte[]{0x47, 0x42, 0x4c, 0x31, 16, 1});
         malformed(new byte[]{0x47, 0x42, 0x4c, 0x31, 0, 2, 7});
+        inboundPeer();
         tcp();
         System.out.println("PASS trama fragmentada, versión y límites, 600 mensajes TCP locales y cierre");
     }

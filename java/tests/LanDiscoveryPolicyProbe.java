@@ -22,6 +22,13 @@ public final class LanDiscoveryPolicyProbe {
         check(!LanDiscoveryPolicy.peer(ip(224,0,0,1),24,ip(224,0,0,2)));
         check(!LanDiscoveryPolicy.peer(local,0,ip(192,168,1,34)));
         check(LanDiscoveryPolicy.peer(ip(10,0,0,4),31,ip(10,0,0,5)));
-        System.out.println("PASS NSD service ID/type, port and private on-link IPv4 endpoint admission");
+        check(LanDiscoveryPolicy.parseIpv4("192.168.1.21").equals(local));
+        check(LanDiscoveryPolicy.parseIpv4("192.168.1.256")==null);
+        check(LanDiscoveryPolicy.parseIpv4("127.1")==null);
+        check(LanDiscoveryPolicy.parseIpv4("HOST.local")==null);
+        check(LanDiscoveryPolicy.parseIpv4("192.168.1.-1")==null);
+        check(LanDiscoveryPolicy.approved(LanDiscoveryPolicy.approval()));
+        check(!LanDiscoveryPolicy.approved(null)&&!LanDiscoveryPolicy.approved(new byte[]{'L','A','N',2}));
+        System.out.println("PASS NSD service ID/type, port, private on-link IPv4, numeric manual IP and consent framing");
     }
 }

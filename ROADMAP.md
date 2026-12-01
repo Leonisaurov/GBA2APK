@@ -41,9 +41,10 @@ y los requisitos del cable.
   de dos participantes: roles, palabra de 16 bits, recepción, inicio,
   cancelación e IRQ. El núcleo todavía no está conectado a `Game` ni
   supone temporización exacta del cable.
-- [x] Probar intercambio de mensajes TCP local, con cierre y tramas
-  inválidas en dos procesos. Esto permite usar Wi-Fi local cuando la app
-  abre una sesión; aún no es una prueba entre teléfonos.
+- [x] Añadir Wi-Fi LAN sin USB: el anfitrión anuncia voluntariamente, el
+  invitado ve las partidas y elige una, y el anfitrión confirma la conexión.
+  Sólo usa la red Wi-Fi seleccionada; también admite IP manual si no aparece
+  el anuncio. Queda la prueba de descubrimiento en teléfonos reales.
 - [x] Añadir el menú de Bluetooth clásico para pares emparejados, con
   permiso explícito, diagnóstico de radio y validación del peer elegido.
   Faltan pruebas de permisos y conexión física entre teléfonos.
@@ -65,7 +66,7 @@ y los requisitos del cable.
 - [x] Ejecutar dos juegos traducidos en modo virtual Bluetooth y USB:
   una trama parcial no dispara IRQ y un corte aborta la ronda sin
   publicar palabras incompletas en los registros del juego.
-- [ ] Añadir selección Android y modo de depuración opcional; comprobar
+- [ ] Añadir selección USB Android y modo de depuración opcional; comprobar
   permisos del sistema, compatibilidad física y temporización por bit
   por separado de la prueba de aceptación JVM.
 
