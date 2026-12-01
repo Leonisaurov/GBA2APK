@@ -231,6 +231,24 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         const damaged=Buffer.from(b);damaged.writeUInt16LE(value,at);
         assert.equal(api.registeredCallbacks(damaged).has(ROM+highCb+1),false);
     }
+    const f1=0x3ba0+id*4,f2=0x3be0+id*4,tail=highCb+48,src=4+id;
+    seq(highCb,[0xb570,0x1c00|src,0x2800,0xd000|((tail-highCb-10)/2)]);
+    bl(highCb+8,thunk);
+    lit(highCb+12,1,(highCb+56)&~3,ROM+f1+1);h(highCb+14,0x61c1|(src<<3));
+    seq(highCb+16,[0xbc70,0xbc01,0x4700]);
+    seq(tail,[0x8010,0xbc70,0xbc01,0x4700]);
+    seq(f1,[0xb510,0x1c04]);lit(f1+4,0,f1+20,ROM+f2+1);
+    seq(f1+6,[0x61e0,0xbc10,0xbc01,0x4700]);
+    seq(f2,[0xb500,0x2030,0xbd00]);
+    const followups=x=>{const ts=api.registeredCallbacks(x);return [ts.has(ROM+f1+1),ts.has(ROM+f2+1)];};
+    assert.deepEqual(followups(b),[true,true]);
+    for(const edit of [x=>x.writeUInt16LE(0x1c08|src,highCb+2),
+        x=>x.writeUInt16LE(0x6201|(src<<3),highCb+14),x=>x.writeUInt16LE(0x4708,tail+6),
+        x=>x.writeUInt16LE(0x2101,highCb+12)]){
+        const bad=Buffer.from(b);edit(bad);assert.deepEqual(followups(bad),[false,false]);
+    }
+    const wrongSecond=Buffer.from(b);wrongSecond.writeUInt16LE(0x61e8,f1+6);
+    assert.deepEqual(followups(wrongSecond),[true,false]);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-layout-${id}.expect`,[dest,ROM+tpl,a,q,ROM+anim,ROM+affine,ROM+cb+1,3+id,7+id,0x50+id,
         ROM+next+1,0x96+id,ROM+list,ROM+palette,ROM+image0,ROM+image1,ROM+dim,id,ROM+nameList,ROM+text,shadow,ROM+oam].join(" ")+"\n");

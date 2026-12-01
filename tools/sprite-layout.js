@@ -399,7 +399,7 @@ function emit(dir,plans,indexed=null,effectSelectors=[]){
 }
 // Registered sprite callbacks may change after construction. Link a
 // proven index calculation and write to the reader of the same pool.
-function registeredCallbacks(rom){
+function registeredCallbacks(rom,layouts=[]){
     const arenas=new Set(),targets=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>ok(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
@@ -477,6 +477,9 @@ function registeredCallbacks(rom){
         if(source)targets.add(value);
         if(targets.size>256)return new Set();
     }
+    const roots=new Set(targets);
+    for(const g of layouts)for(const r of g.rows.values())roots.add(r.callback);
+    for(const t of require("./thumb-task-flow").spriteFollowups(rom,roots))targets.add(t);
     return targets;
 }
 // Indexed-tileset descriptors consumed by a cache using their palette

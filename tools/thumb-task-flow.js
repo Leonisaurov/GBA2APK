@@ -10,7 +10,7 @@ const same=(x,y)=>x===y||x&&y&&x[0]===y[0]&&x[1]===y[1];
 // Bounded dataflow from a Thumb function entry into all its store paths.
 // Direct calls use the ABI: r0-r3/r12/LR lose their facts, r4-r11
 // survive. This provides translation seeds only, not a dispatch rewrite.
-function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null){
+function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null,spriteArg=false){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),lo=entry,hi=store+2;
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
     const states=new Map(),pending=[],halves=new Set(),literals=new Set();
@@ -26,8 +26,22 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null){
         if((op&0xff00)!==0xbc00||mask===0||(mask&(mask-1)))return false;
         return h(p+2)===(0x4700|((31-Math.clz32(mask))<<3));
     }
+    function linearSpriteExit(p){
+        if(!spriteArg||p<=hi||p>hi+160)return false;
+        let restored=-1;
+        for(let n=0;n<24&&fit(p,2);n++,p+=2){
+            const op=h(p),mask=op&255;
+            if(op===0x4770||(op&0xff00)===0xbd00)return true;
+            if((op&0xff00)===0x4700)return restored>=0&&op===(0x4700|(restored<<3));
+            restored=-1;
+            if((op&0xff00)===0xbc00&&mask){if(!(mask&(mask-1)))restored=31-Math.clz32(mask);continue;}
+            const high=(op&0xfc00)===0x4400&&(op>>>8&3)<3&&((op&7)|((op>>>4)&8))!==15;
+            if(!(op<0x4400||high||(op>=0x4800&&op<0xa000)||(op&0xff80)===0xb000))return false;
+        }
+        return false;
+    }
     const push=(p,r)=>{
-        if(p===hi||returnsAfterStore(p))return;
+        if(p===hi||returnsAfterStore(p)||linearSpriteExit(p))return;
         if(p<lo||p>=hi||(p&1)||halves.has(p)||literals.has(p)){valid=false;return;}
         const old=states.get(p);
         if(!old){states.set(p,r);pending.push(p);return;}
@@ -110,7 +124,8 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null){
         push(p+2,r);
     }
     const state=states.get(store),address=state?.[baseReg],target=state?.[valueReg];
-    if(!valid||pending.length||address?.[0]!==40||!arenas.has(address[1])||target?.[0]!==0)return null;
+    if(!valid||pending.length||target?.[0]!==0)return null;
+    if(spriteArg?(address?.[0]!==1||address[1]!==0):(address?.[0]!==40||!arenas.has(address[1])))return null;
     const k=target[1],f=(k&~1)-ROM;
     return (k&1)&&fit(f,4)&&(h(f)&0xff00)===0xb500?k:null;
 }
@@ -138,4 +153,29 @@ exports.find=function(rom,store,arenas,writers=null){
         }
     }
     return null;
+};
+
+
+// Registered sprites receive their own row as r0, not a task index.
+// Discover replacement callbacks transitively along proved field writes.
+exports.spriteFollowups=function(rom,roots){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    const seen=new Set(roots),out=new Set(),pending=[...seen];
+    if(pending.length>1024)return out;
+    for(let j=0;j<pending.length;j++){
+        const from=pending[j]-ROM-1;
+        if(!fit(from,8)||(h(from)&0xff00)!==0xb500)continue;
+        for(let p=from+4;p<from+640&&fit(p,2);p+=2){
+            const op=h(p);
+            if((op&0xffc0)!==0x61c0)continue; // STR Rx,[Ry,#28]
+            const addr=op>>>3&7,src=op&7,load=h(p-2),pool=((p+2)&~3)+4*(load&255);
+            if((load&0xff00)!==(0x4800|(src<<8))||!fit(pool,4))continue;
+            const val=w(pool),to=(val&~1)-ROM;
+            if(!(val&1)||!fit(to,4)||seen.has(val)||(h(to)&0xff00)!==0xb500)continue;
+            if(reachesTaskStore(rom,from,p,addr,src,null,null,true)!==val)continue;
+            seen.add(val);out.add(val);pending.push(val);
+            if(pending.length>1024)return new Set();
+        }
+    }
+    return out;
 };
