@@ -26,6 +26,10 @@ flujo alcanzable cuando su dirección se conserva lejos de la copia.
 La prueba no confunde un grupo de literales saltado con instrucciones,
 y admite una última copia múltiple de menos registros si conserva
 los mismos orígenes, destinos y actualización en ambos lados.
+Una cadena ASCII corta que inicializa un campo de un objeto reservado
+se traduce solo cuando se prueban el asignador, la longitud y el campo.
+Las guardas vuelven a comprobar el tamaño del bloque reservado y
+no admiten un destino desalineado ni una escritura parcial.
 
 Dos consumidores de coordenadas OBJ pueden compartir una tabla acotada:
 se verifica que usen el mismo constructor y un descriptor demostrado,

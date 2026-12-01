@@ -352,6 +352,116 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
     return {sites,plans};
 };
 
+// A local initializer copies two words and their terminating NUL into a
+// fixed field of a heap allocation. Lift those two reads, not a generic
+// cartridge memcpy or a guessed writable address.
+module.exports.inlineAllocatedAscii=function inlineAllocatedAscii(rom){
+    const find=require("./halfword-candidates"),ROM=0x08000000,ops=new Map(),plans=[],allocators=new Map();
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    const exact=(p,list)=>fit(p,list.length*2)&&list.every((o,i)=>h(p+2*i)===o);
+    const hex=x=>"0x"+(x>>>0).toString(16)+"u";
+    const load=(p,r,mov=false)=>{
+        if(!fit(p,2))return null;
+        const op=h(p);
+        if(mov&&(op&0xff00)===(0x2000|r<<8))return {value:op&255,at:p};
+        const at=((p+4)&~3)+4*(op&255);
+        return (op&0xff00)===(0x4800|r<<8)&&fit(at,4)?{value:w(at),at,pool:true}:null;
+    };
+    const call=p=>{
+        if(!fit(p,4))return null;
+        const a=h(p),b=h(p+2);
+        if((a&0xf800)!==0xf000||(b&0xf800)!==0xf800)return null;
+        const q=p+4+((a<<21)>>9)+2*(b&2047);
+        return fit(q,2)?q:null;
+    };
+    const move=(p,d,s)=>fit(p,2)&&[s<<3|d,0x1c00|s<<3|d,0x4600|s<<3|d].includes(h(p));
+    const add=(p,d,a,b)=>fit(p,2)&&[0x1800|b<<6|a<<3|d,0x1800|a<<6|b<<3|d].includes(h(p));
+    function allocator(entry){
+        if(allocators.has(entry))return allocators.get(entry);
+        allocators.set(entry,null);
+        // Checked new-wrapper ABI: normalize zero, retry/signal on failure,
+        // and return the nonzero result of the same heap allocator.
+        if(!exact(entry,[0xb510,0x1e04,0xd100,0x3401,0x0020])||
+            !exact(entry+14,[0x2800,0xd002,0xbc10,0xbc02,0x4708])||
+            !exact(entry+28,[0x2800,0xd101])||!exact(entry+40,[0xe7ee,0x4700])||
+            call(entry+24)===null||call(entry+32)===null||call(entry+36)!==entry+42)return null;
+        const malloc=call(entry+10);
+        if(malloc===null||!exact(malloc,[0xb510])||!exact(malloc+4,[0x0001,0x6818])||
+            !exact(malloc+12,[0xbc10,0xbc02,0x4708]))return null;
+        const heap=load(malloc+2,3),core=call(malloc+8);
+        if(!heap||(heap.value&3)||!((heap.value>=0x02000000&&heap.value<=0x0203fffc)||
+            (heap.value>=0x03000000&&heap.value<=0x03007ffc))||core===null)return null;
+        // This particular small allocator uses a word-sized chunk length
+        // and a signed -4 marker if aligning the returned address skipped
+        // an extra word. Verify its size rounding, return geometry, fresh
+        // allocation store, and the return edge carrying the size marker.
+        if(!exact(core,[0xb5f7,0x2203,0x1ccb,0x4393,0x3308,0x0005,0x001f,0x2b0c,0xd234,0x270c,0x42b9,0xd833])||
+            !exact(core+0x7c,[0x2b00,0xdac9,0x230c,0x602b,0x2000,0xbcfe,0xbc02,0x4708])||
+            !exact(core+0x96,[0x6027,0x19e2])||
+            !exact(core+0xba,[0x0020,0x2207,0x300b,0x1d23,0x4390,0x1ac2,0x4298,0xd0dd,0x1a1b,0x50a3,0xe7da])||
+            !exact(core+0xfa,[0x6007,0xe7da]))return null;
+        const proof={spans:[[entry,44],[malloc,18],[core,0xfe],[heap.at,4]]};
+        allocators.set(entry,proof);return proof;
+    }
+    for(const p of find(rom,0xf800,0xc800,0xe0,rom.length-7)){
+        const a=h(p),b=h(p+2),src=a>>>8&7,dst=b>>>8&7,mask=a&255;
+        if(src===dst||(b&0xf8ff)!==(0xc000|mask)||(mask&(1<<src|1<<dst)))continue;
+        const regs=Array.from({length:8},(_,r)=>r).filter(r=>mask&(1<<r));
+        if(regs.length!==2||!exact(p+4,[0x7800|src<<3|src,0x7000|dst<<3|src]))continue;
+        const disp=load(p-6,dst),text=load(p-4,src);
+        if(!disp||!text)continue;
+        let obj=-1;
+        for(let r=4;r<=7;r++)if(r!==src&&r!==dst&&!(mask&(1<<r))&&add(p-2,dst,r,dst))obj=r;
+        if(obj<0)continue;
+        const srcOff=text.value-ROM,offset=disp.value;
+        if((srcOff&3)||(offset&3)||!fit(srcOff,9)||rom.readUInt8(srcOff+8)!==0||offset>0x10000)continue;
+        let alpha=0;
+        for(let i=0;i<8;i++){
+            const ch=rom.readUInt8(srcOff+i);
+            if(ch<32||ch>126){alpha=-100;break;}
+            if(ch>=65&&ch<=90||ch>=97&&ch<=122)alpha++;
+        }
+        if(alpha<2)continue;
+
+        // Identify the allocation, alias of its result, and bounded zero
+        // initialization. A second write is admitted only on the same
+        // helper with an exact interior constant offset and count.
+        const end=p-6;let fill=call(end-4),put=end-4,second=null;
+        if(fill===null)continue;
+        let sizeLoad=load(put-2,2,true);
+        if(!sizeLoad||!exact(put-4,[0x2100])){
+            let i=-1;
+            for(let r=0;r<8;r++)if(r!==obj&&r!==1&&r!==2&&add(put-2,0,obj,r))i=r;
+            const start=load(put-8,i),count=load(put-6,2,true);
+            if(i<0||!start||!count||!exact(put-4,[0x2100])||call(put-12)!==fill)continue;
+            second={start,count};put-=12;sizeLoad=load(put-2,2,true);
+        }
+        if(!sizeLoad||!exact(put-4,[0x2100])||!move(put-6,obj,0))continue;
+        const begin=put-12,requested=load(begin,0,true),alloc=call(put-10);
+        if(alloc===null||alloc===fill||!requested||requested.value!==sizeLoad.value||
+            requested.value<12||requested.value>0x10000||offset+9>requested.value)continue;
+        const size=requested.value,proof=allocator(alloc);
+        if(!proof||second&&(!second.count.value||second.start.value+second.count.value>size))continue;
+        const refs=[disp,text,requested,sizeLoad,...(second?[second.start,second.count]:[])];
+        if(overlap(srcOff,9,begin,p+8-begin)||proof.spans.some(([a,n])=>overlap(a,n,srcOff,9))||
+            refs.some(r=>r.pool&&(overlap(r.at,4,srcOff,9)||overlap(r.at,4,begin,p+8-begin))))continue;
+        const whole=((size+3)&~3)+8,v=`R[${obj}]`,header=`g.rw(${v}-4)`;
+        // Free-list blocks can retain one or two spare words if a split
+        // would leave less than the allocator's minimum 12-byte block.
+        const chunk=x=>`((${x})>=${whole}&&(${x})<=${whole+8}&&((${x})&3)==0)`;
+        const base=`(${v}>=0x02000008&&${v}<=0x02040000-${whole+4}&&(${v}&7)==0&&`+
+            `(${chunk(header)}||${header}==-4&&${chunk(`g.rw(${v}-8)`)}))`;
+        const guard=j=>`R[${src}]==${hex(text.value+j)}&&R[${dst}]==${v}+${offset+j}&&${base}`;
+        ops.set(ROM+p,{guard:guard(0),assignment:
+            `R[${regs[0]}]=${hex(w(srcOff))};R[${regs[1]}]=${hex(w(srcOff+4))};R[${src}]+=8;`});
+        ops.set(ROM+p+4,{guard:guard(8),assignment:`R[${src}]=0;`});
+        plans.push({source:text.value,site:ROM+p,offset,size});
+        if(plans.length>=32)break;
+    }
+    return {sites:ops,plans};
+};
+
 // A literal handed to a verified NUL-terminated byte consumer is another
 // independent source of text, even when a small ABI adapter moves an
 // argument before calling strlen. Do not infer a string from its bytes alone.

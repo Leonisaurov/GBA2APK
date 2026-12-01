@@ -50,6 +50,7 @@
         "arm-inline-scalar",
         "bounded-scalar-fields",
         "string-pointer-copies",
+        "inline-allocated-ascii",
         "scoped-string-copies",
         "crt",
         "crt-forwarder",
@@ -256,6 +257,9 @@
     "scoped-string-copies": {
       "bash": "java/check-scoped-string-copies.sh",
       "quick": true
+    },
+    "inline-allocated-ascii": {
+      "bash": "java/check-inline-allocated-ascii.sh"
     },
     "string-pointer-copies": {
       "bash": "java/check-string-pointer-copies.sh",

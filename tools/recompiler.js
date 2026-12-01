@@ -48,6 +48,7 @@ const erasedTail=erasedCodeTail(),paddingStarts=new Set();
 const scalarModule=noCartridge?require("./bounded-scalar-fields"):null;
 const newScalarProof=scalarModule?.(rom),scalarFieldSites=new Set(),pointerCopies=scalarModule?.stringPointerCopies(rom);
 const directText=scalarModule?.stringConsumerLiterals(rom)??[];
+const inlineAscii=scalarModule?.inlineAllocatedAscii(rom);
 const taggedSlices=scalarModule?.taggedSliceDescriptors(rom);
 const sliceTiles=scalarModule?.taggedSliceTileCopies(rom,taggedSlices.plans);
 const atlasIndices=scalarModule?.taggedAtlasIndexLoads(rom,taggedSlices.plans);
@@ -992,7 +993,7 @@ function buildBlockTop(addr, thumb, queue) {
           for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
         }
       }
-      const pointerCopy=pointerCopies?.sites.get(a)??tileLayouts?.sites.get(a)??uploadLayouts?.sites.get(a)??fifoOffsets?.sites.get(a);
+      const pointerCopy=pointerCopies?.sites.get(a)??inlineAscii?.sites.get(a)??tileLayouts?.sites.get(a)??uploadLayouts?.sites.get(a)??fifoOffsets?.sites.get(a);
       if(pointerCopy&&c===original&&c!==null)
         c=`if (${pointerCopy.guard}) { ${pointerCopy.assignment} } else { ${c} }`;
       const sliceFields=taggedSlices?.sites.get(a)??sliceTiles?.sites.get(a)??atlasIndices?.sites.get(a);
@@ -1814,6 +1815,7 @@ if (javaDir) {
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0,pairedFifoOffsetTables:fifoOffsets?.count??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,
+        inlineAllocatedAsciiCopies:inlineAscii?.plans.length??0,
         taggedSliceDescriptors:taggedSlices?.count??0,pairedTileLayoutTables:tileLayouts?.count??0,guardedTileUploadDimensions:uploadLayouts?.count??0,guardedPackedTileSlices:sliceTiles?.count??0,guardedAtlasIndexLoads:atlasIndices?.sites.size??0,typedCStringResources:new Set(stringResources.map(s=>s.address)).size,stringsProvedByConsumer:directText.length,scopedStringCopies:scopedStrings.copies.length,windowLayoutGroups:windowLayout?.plans.length??0},
       indirectCalls:{schedulerTargets:taskCallbackTargets.size,allocatedStateSites:boundedAllocatedStates?.size??0,
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
