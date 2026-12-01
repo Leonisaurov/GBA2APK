@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xd080),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xd380),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -240,6 +240,20 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     for(const change of [x=>x.writeUInt32LE(ROM+base+2,loc),x=>x.writeUInt16LE(0x0d80,sizing+8),
         x=>x[base+1]=17,x=>x[base+14]=1,x=>x.writeUInt16LE(0x2102,sizingSite+2)]){
         const bad=Buffer.from(b);change(bad);assert.equal(api.prepare(bad).fontMetrics.size,0);
+    }
+    const initDefault=0xd100+id*0x22,sel=(initDefault+168)&~3;
+    seq(initDefault,[0xb5f0,0x4647,0xb480,0xb084,0x9c0a,0x9d0b,0x9f0c,0x0609,0x0e09,0x061b,0x0e1b]);
+    seq(initDefault+38,[0x4668,0x7141,0x7183,0x71c4,0x7203,0x7244]);
+    lit(initDefault+50,0,sel);w(sel,selector);
+    seq(initDefault+52,[0x6800,0x004b,0x185b,0x009b,0x181b,0x7998,0x7290,0x4669,0x79d8,0x72c8,0x466d,0x7a19]);
+    seq(initDefault+92,[0x4308,0x7328,0x466c,0x7a19,0x0909,0x0109,0x4030,0x4308,0x7320,0x7a58]);
+    seq(initDefault+124,[0x430a,0x7362,0x4669,0x7a58,0x0900,0x0100,0x4032,0x4302,0x734a,0x4668,0x4641,0x1c3a]);
+    bl(initDefault+148,init);
+    const defaults=rom=>{const sites=api.prepare(rom).sites;return [62,68,74,98,110,130].map(off=>sites.get(ROM+initDefault+off));};
+    assert(defaults(b).every(x=>x&&x.includes(`g.rw(0x${selector.toString(16)})`)));
+    for(const change of [x=>x.writeUInt32LE(selector+4,sel),x=>x.writeUInt16LE(0x185a,initDefault+56),
+        x=>x.writeUInt16LE(0x7a18,initDefault+98),x=>x.writeUInt16LE(0x8708,initDefault+124),x=>x.writeUInt16LE(0x46c0,initDefault+148)]){
+        const bad=Buffer.from(b);change(bad);assert(defaults(bad).every(x=>x===undefined));
     }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
     fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog,ROM+timings,probe].join(" ")+"\n");
