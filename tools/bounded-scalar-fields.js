@@ -250,3 +250,122 @@ module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
     }
     return [...strings.values()];
 };
+
+// Tagged byte slices passed as the first stack argument. Admission requires
+// a caller that builds the address from a literal and hands it to a consumer
+// that compares the tag and reads the two slice words. Payload remains opaque.
+module.exports.taggedSliceDescriptors=function taggedSliceDescriptors(rom){
+    const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000;
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const rangesOverlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    const candidates=new Map(),fields=new Map(),descriptors=new Set();
+    const bits=n=>{let count=0;for(;n;n&=n-1)count++;return count;};
+    const reg=(op,s)=>op>>>s&7;
+    for(const p of find(rom,0xff00,0xb500,0xc0,rom.length-14)){
+        const frame=h(p+2),alloc=h(p+4);
+        if((frame&0xf800)!==0xa800||(alloc&0xff80)!==0xb080||!(alloc&127))continue;
+        const saveBytes=4*(1+bits(h(p)&255)),anchor=4*(frame&255);
+        if(saveBytes<12||anchor>saveBytes||saveBytes-anchor>124)continue;
+        let tagSite=null,tagReg,desc,comparison=false,spill=null;
+        for(let q=p+6;q<=p+16&&fit(q,4);q+=2){
+            const incoming=h(q),low=h(q+2);
+            if((incoming&0xfff8)!==(0x6800|(saveBytes-anchor)<<4|reg(frame,8)<<3))continue;
+            desc=reg(incoming,0);
+            if((low&0xfff8)!==(0x7a00|desc<<3)||reg(low,0)===desc)continue;
+            tagSite=q+2;tagReg=reg(low,0);break;
+        }
+        if(tagSite===null)continue;
+        let liveTag=true;
+        for(let q=tagSite+2;q<=tagSite+64&&fit(q,4);q+=2){
+            const op=h(q);
+            if(liveTag&&(op&0xffc0)===0x4280&&(reg(op,0)===tagReg||reg(op,3)===tagReg)&&
+                reg(op,0)!==reg(op,3)&&(h(q+2)&0xf000)===0xd000&&((h(q+2)>>>8)&15)<14)
+                comparison=true;
+            if((op&0xff00)===(0x9000|desc<<8)){spill=op&255;break;}
+            const flow=(op&0xe000)===0xe000||(op&0xf000)===0xd000;
+            if(!flow&&!preservesArgument(op,desc))break;
+            if(!flow&&!preservesArgument(op,tagReg))liveTag=false;
+        }
+        if(!comparison||spill===null||4*spill>=4*(alloc&127))continue;
+        let pairSite=null,baseReg,pairRegs;
+        for(let q=tagSite+6;q<=tagSite+1024&&fit(q,26);q+=2){
+            const reload=h(q),pair=h(q+2),base=reg(reload,8),mask=pair&255;
+            if((reload&0xf8ff)!==(0x9800|spill)||(pair&0xff00)!==(0xc800|base<<8)||
+                bits(mask)!==2||mask&(1<<base))continue;
+            // Both fields must independently flow into local storage.
+            let stored=0,live=mask;
+            for(let i=q+4;i<=q+24;i+=2){
+                const op=h(i);
+                if((op&0xf800)===0x9000&&4*(op&255)<4*(alloc&127))stored|=live&(1<<reg(op,8));
+                if(stored===mask)break;
+                for(let r=0;r<8;r++)if((live&(1<<r))&&!preservesArgument(op,r))live&=~(1<<r);
+            }
+            if((stored&mask)!==mask)continue;
+            pairSite=q+2;baseReg=base;pairRegs=[];
+            for(let r=0;r<8;r++)if(mask&(1<<r))pairRegs.push(r);
+            break;
+        }
+        if(pairSite!==null)candidates.set(p,{tagSite,tagReg,desc,pairSite,baseReg,pairRegs});
+        if(candidates.size===48)break;
+    }
+    if(!candidates.size)return {sites:new Map(),count:0};
+    const append=(site,base,guard,assignment)=>{
+        if(!fields.has(site))fields.set(site,new Map());
+        fields.get(site).set(base,{guard,assignment});
+    };
+    const x=v=>"0x"+(v>>>0).toString(16)+"u";
+    for(const call of find(rom,0xf800,0xf000,0xc0,rom.length-3)){
+        const lo=h(call+2);
+        if((lo&0xf800)!==0xf800)continue;
+        const target=call+4+((h(call)<<21)>>9)+2*(lo&2047),consumer=candidates.get(target);
+        if(!consumer)continue;
+        let handoff=null,slot;
+        // The closest outgoing write must copy a live caller stack slot
+        // to argument zero. Do not walk backwards past a call or branch.
+        for(let q=call-2;q>=Math.max(0xc2,call-36);q-=2){
+            const op=h(q);
+            if((op&0xe000)===0xe000||(op&0xf000)===0xd000)break;
+            if((op&0xf8ff)!==0x9000)continue;
+            const prev=h(q-2);
+            if((prev&0xff00)===(0x9800|reg(op,8)<<8)&&(prev&255)){
+                slot=prev&255;handoff=q;
+            }
+            break;
+        }
+        if(handoff===null)continue;
+        for(let q=handoff-4;q>=Math.max(0xc4,handoff-4096);q-=2){
+            const store=h(q);
+            if((store&0xf8ff)!==(0x9000|slot))continue;
+            const r=reg(store,8),add=h(q-2),ldr=h(q-4),delta=add&255;
+            if((add&0xff00)!==(0x3000|r<<8)||(ldr&0xff00)!==(0x4800|r<<8)||
+                delta<8||delta>48||(delta&7))break;
+            const literal=(q&~3)+4*(ldr&255);
+            if(!fit(literal,4)||rangesOverlap(literal,4,q-4,6))break;
+            const record=w(literal)-ROM+delta;
+            if((record&3)||!fit(record-8,20)||rangesOverlap(record-8,20,literal,4)||
+                rangesOverlap(record-8,20,q-4,6)||rangesOverlap(record-8,20,target,consumer.pairSite-target+2))break;
+            const indexes=w(record-8)-ROM,indexCount=w(record-4),payload=w(record)-ROM,
+                length=w(record+4),tag=w(record+8);
+            if((indexes&1)||indexCount<2||indexCount>64||!fit(indexes,indexCount*2)||
+                indexes+indexCount*2>record-8||(payload&3)||length<16||length>8192||(length&3)||
+                !fit(payload,length)||payload+length>record-8||record-8-(payload+length)>32||
+                rangesOverlap(indexes,indexCount*2,payload,length)||tag<1||tag>16)break;
+            // The adjacent index slice has a directly verifiable ordinal
+            // sequence, possibly with flags in its upper bits.
+            const first=h(indexes);
+            if((first&255)!==0||first+indexCount>65536)break;
+            let ordered=true;
+            for(let i=1;i<indexCount;i++)if(h(indexes+2*i)!==first+i){ordered=false;break;}
+            if(!ordered)break;
+            const base=ROM+record;
+            if(descriptors.size===64&&!descriptors.has(base))break;
+            append(consumer.tagSite,base,`R[${consumer.desc}]==${x(base)}`,`R[${consumer.tagReg}]=${tag};`);
+            const r0=consumer.pairRegs[0],r1=consumer.pairRegs[1],b=consumer.baseReg;
+            append(consumer.pairSite,base,`R[${b}]==${x(base)}`,
+                `R[${r0}]=${x(ROM+payload)};R[${r1}]=${length};R[${b}]+=8;`);
+            descriptors.add(base);
+            break;
+        }
+    }
+    return {sites:new Map([...fields].map(([p,choices])=>[ROM+p,[...choices.values()]])),count:descriptors.size};
+};

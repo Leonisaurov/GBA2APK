@@ -1,0 +1,48 @@
+"use strict";
+const assert=require("node:assert/strict"),fs=require("node:fs"),dir=process.argv[2],
+    prove=require("../bounded-scalar-fields").taggedSliceDescriptors,ROM=0x08000000;
+for(const [id,entry,callee,table,payload,length,tag,attrs,count,delta,fp,desc,tr,pb,r0,r1,mask,slot] of [
+    [0,0x240,0x400,0x840,0x7f8,0x40,5,0x690,4,8,7,6,4,0,2,3,0xf0,8],
+    [1,0x302,0x4a2,0x9b0,0x928,0x80,7,0x734,7,16,5,7,4,3,0,2,0xb0,13]
+]){
+    const b=Buffer.alloc(0xc00),w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
+    const put=(p,values)=>values.forEach((v,i)=>h(p+2*i,v));
+    const call=(p,t)=>{const d=t-p-4;put(p,[0xf000|(d>>12&2047),0xf800|(d>>1&2047)]);};
+    const lit=(p,r,pool)=>h(p,0x4800|r<<8|(pool-((p+4)&~3))/4);
+    const ram=0x02000940,alternate=entry+0x40,pool=0x5c0,producer=entry+6,spill=3,loadPair=callee+22;
+    w(0,0xea00007e);b[0xb2]=0x96;w(0x200,0xe59fc000);w(0x204,0xe12fff1c);w(0x208,ROM+entry+1);
+    put(entry,[0xb090,0x2800,0xd100|((alternate-(entry+8))/2)]);
+    w(pool,ROM+table-delta);w(pool+4,ram);lit(producer,0,pool);
+    put(producer+2,[0x3000|delta,0x9000|slot,0x9800|slot,0x9000,0x2100|tag]);
+    call(producer+12,callee);h(producer+16,0xe7fe);
+    lit(alternate,0,pool+4);
+    put(alternate+2,[0x9000,0x2109]);call(alternate+6,callee);h(alternate+10,0xe7fe);
+    let saved=4;
+    for(let m=mask;m;m&=m-1)saved+=4;
+    const frame=8,multi=(1<<r0)|(1<<r1);
+    put(callee,[0xb500|mask,0xa800|fp<<8|frame/4,0xb088,
+        0x6800|(saved-frame)<<4|fp<<3|desc,0x7a00|desc<<3|tr,
+        0x4280|(1<<3)|tr,0xd000,0x46c0,0x9000|tr<<8,
+        0x9000|desc<<8|spill,0x9800|pb<<8|spill,0xc800|pb<<8|multi,
+        0x9001|r0<<8,0x9002|r1<<8,0x9800,0x9901,0x9a02,0xb008,0xbd00|mask]);
+    for(let i=0;i<count;i++)h(attrs+2*i,(id?0x4300:0x2000)+i);
+    b.fill(0xa6,payload,payload+length);
+    w(table-8,ROM+attrs);w(table-4,count);w(table,ROM+payload);w(table+4,length);w(table+8,tag);
+    const r=prove(b);
+    assert.equal(r.count,1);
+    assert.deepEqual([...r.sites.keys()],[ROM+callee+8,ROM+loadPair]);
+    for(const change of [
+        x=>x.writeUInt16LE(0x9000,producer+6), // lost caller slot
+        x=>x.writeUInt16LE(0x46c0,callee+12), // no tested tag
+        x=>x.writeUInt16LE(0x2000|r1<<8,loadPair+4), // clobbered length before its spill
+        x=>x.writeUInt32LE(ROM+0xc00,table), // out of bounds
+        x=>x.writeUInt16LE(0x9010,attrs+2), // ordinal discontinuity
+        x=>x.writeUInt32LE(tag+0x100,table+8) // high flags not proved
+    ]){
+        const altered=Buffer.from(b);change(altered);
+        assert.equal(prove(altered).count,0);
+    }
+    fs.writeFileSync(dir+"/tagged-slice-"+id+".gba",b);
+    fs.writeFileSync(dir+"/tagged-slice-"+id+".expected",[tag,ROM+payload,length,table+ROM,ram].join(" ")+"\n");
+}
+console.log("PASS two independent tagged slice layouts; 12 unproved alternatives rejected");

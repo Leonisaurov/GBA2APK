@@ -95,6 +95,7 @@
         "dynamic-bios-resources",
         "forced-resource-variants",
         "string-consumer-literals",
+        "tagged-slice-descriptors",
         "mono-glyphs",
         "packed-glyphs",
         "resource-contract"
@@ -207,6 +208,10 @@
     },
     "iwram": {
       "bash": "java/check-iwram.sh"
+    },
+    "tagged-slice-descriptors": {
+      "bash": "java/check-tagged-slice-descriptors.sh",
+      "quick": true
     },
     "string-consumer-literals": {
       "bash": "java/check-string-consumer-literals.sh",

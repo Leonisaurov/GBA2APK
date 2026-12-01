@@ -48,6 +48,7 @@ const erasedTail=erasedCodeTail(),paddingStarts=new Set();
 const scalarModule=noCartridge?require("./bounded-scalar-fields"):null;
 const newScalarProof=scalarModule?.(rom),scalarFieldSites=new Set(),pointerCopies=scalarModule?.stringPointerCopies(rom);
 const directText=scalarModule?.stringConsumerLiterals(rom)??[];
+const taggedSlices=scalarModule?.taggedSliceDescriptors(rom);
 const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText);
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
 const translationAudit=auditPath?require("./translation-audit"):null;
@@ -985,6 +986,9 @@ function buildBlockTop(addr, thumb, queue) {
       const pointerCopy=pointerCopies?.sites.get(a);
       if(pointerCopy&&c===original&&c!==null)
         c=`if (${pointerCopy.guard}) { ${pointerCopy.assignment} } else { ${c} }`;
+      const sliceFields=taggedSlices?.sites.get(a);
+      if(sliceFields&&c===original&&c!==null)
+        c=sliceFields.map(f=>`if (${f.guard}) { ${f.assignment} } else `).join("")+`{ ${c} }`;
       c=scalarField(field,original,c,a);
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
@@ -1783,7 +1787,7 @@ if (javaDir) {
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
         fontAttributeTables:menuText?.attributes.size??0,stackStringPointerTables:pointerCopies?.plans.length??0,
-        typedCStringResources:new Set(stringResources.map(s=>s.address)).size,stringsProvedByConsumer:directText.length,windowLayoutGroups:windowLayout?.plans.length??0},
+        taggedSliceDescriptors:taggedSlices?.count??0,typedCStringResources:new Set(stringResources.map(s=>s.address)).size,stringsProvedByConsumer:directText.length,windowLayoutGroups:windowLayout?.plans.length??0},
       indirectCalls:{schedulerTargets:taskCallbackTargets.size,allocatedStateSites:boundedAllocatedStates?.size??0,
         schedulerFlowTargets:[...taskFlowTargets].filter(t=>taskCallbackTargets.has(t)).length},
       startupAndMemory:{typedCrtGroups:typedCrt.length,
