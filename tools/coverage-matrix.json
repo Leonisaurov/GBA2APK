@@ -45,6 +45,7 @@
         "arm-inline-scalar",
         "crt",
         "crt-forwarder",
+        "thumb-crt-callbacks",
         "resource-contract"
       ],
       "open": [
@@ -184,6 +185,9 @@
     },
     "crt": {
       "bash": "java/check-typed-crt.sh"
+    },
+    "thumb-crt-callbacks": {
+      "bash": "java/check-thumb-crt-callbacks.sh"
     },
     "crt-forwarder": {
       "bash": "java/check-typed-crt-forwarder.sh"

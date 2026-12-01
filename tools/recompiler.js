@@ -126,6 +126,8 @@ function lowerBiosVisual(off,thumb,n){
 }
 const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
+const thumbCrtCallbacks=typedCrtArg?require("./thumb-crt-callbacks"):null;
+const thumbCrtCallbackSites=thumbCrtCallbacks?thumbCrtCallbacks.collect(rom):new Map();
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom):[];
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
@@ -747,6 +749,11 @@ function buildBlockTop(addr, thumb, queue) {
         const i=armBankSites.get(a);
         c=`if(!NativeCrtData.armBank${i}(g)){ ${c} }`;
         for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
+      }
+      if(thumbCrtCallbackSites.has(a)){
+        const alternatives=thumbCrtCallbacks.guard(thumbCrtCallbackSites.get(a));
+        c=alternatives.map(x=>`if(${x.condition}){ ${x.body} }else `).join("")+`{ ${c} }`;
+        for(const a of alternatives)seedTarget(a.target);
       }
       if(paletteBuffer&&paletteBuffer.peekSites.has(a))c=paletteBuffer.peekSites.get(a);
       if(lumaSites&&lumaSites.has(a))c=lumaSites.get(a);
