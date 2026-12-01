@@ -86,10 +86,42 @@ function prepare(rom){
             layoutVector={start,values,get:get+28};
             break;
         }
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector})-1;
+        // Each referenced event descriptor has four count/pointer
+        // pairs. Inventory the descriptors as a family, and enable a
+        // consumer only when it reaches the same mutable header arena.
+        const eventReaders=[],events=new Map(),headers=new Set(readers.map(a=>lit(a+2)));
+        for(const q of find(rom,0xffff,0x4581,HEADER+24,rom.length-26)){
+            const a=q-24;
+            if(!eq(a,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb082,0x2000,0x4681,0x4680])||
+                (h(a+18)&0xff00)!==0x4900||!headers.has(lit(a+18))||
+                !eq(a+20,[0x6848,0x7800,0x4581,0xd300,0xe085])||
+                (h(a+30)&0xff00)!==0x4a00||!eq(a+32,[0x4692])||(h(a+34)&0xff00)!==0x4b00||
+                lit(a+34)!==lit(a+18)||!eq(a+36,[0x6858,0x6841,0x464c,0x0060,0x4448,0x00c7,0x187a,0x7890]))continue;
+            if(jump(a+70)===f)
+                eventReaders.push(a);
+        }
+        if(eventReaders.length){
+            for(const row of records){
+                const key=row[1],q=key-ROM;
+                if(events.has(key))continue;
+                if(!ptr(key,20)){events.clear();break;}
+                const counts=Array.from({length:4},(_,i)=>rom.readUInt8(q+i));
+                const pointers=Array.from({length:4},(_,i)=>w(q+4+4*i));
+                if(counts.some((count,i)=>count>128||(!count)!==(!pointers[i])||
+                    count&&!ptr(pointers[i],count*4))){
+                    events.clear();break;
+                }
+                events.set(key,{counts,pointers});
+            }
+        }
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,layoutVector,events})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
         if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
+        if(events.size)for(const a of eventReaders){
+            sites.set(ROM+a+22,`R[0]=NativeWorldLayout.eventCount${n}(g,R[0],0);`);
+            sites.set(ROM+a+38,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],0);`);
+        }
         for(const a of readers){
             // LDS/STS copy preserves each original register, including
             // the advanced source and the game's distinct destination.
@@ -114,6 +146,20 @@ function emit(dir,plans){
             const {start,values}=p.layoutVector;
             out.push(`private static final int[] L${i}={${values.map(hex).join(",")}};`,
                 `static int layout${i}(Game g,int a,int b){int d=a-b;return b==${hex(start)}&&d>=0&&(d&3)==0&&d<${4*values.length}?L${i}[d>>>2]:g.rw(a);}`);
+        }
+        if(p.events.size){
+            const order=[...p.events].sort((a,b)=>a[0]-b[0]);
+            out.push(`private static final int[] E${i}={${order.map(([a])=>hex(a)).join(",")}};`);
+            const slices=[];
+            for(let j=0;j<order.length;j+=64)slices.push(order.slice(j,j+64));
+            out.push(`private static final int[][] ED${i}={${slices.map((_,j)=>`events${i}_${j}()`).join(",")}};`);
+            for(const [j,rows] of slices.entries()){
+                const words=rows.flatMap(([,r])=>[r.counts.reduce((v,x,k)=>v|(x<<(8*k)),0),...r.pointers]);
+                out.push(`private static int[] events${i}_${j}(){return new int[]{${words.map(hex).join(",")}};}`);
+            }
+            const ix=`java.util.Arrays.binarySearch(E${i},b)`;
+            out.push(`static int eventCount${i}(Game g,int b,int f){int i=${ix};return i>=0&&f>=0&&f<4?(ED${i}[i>>>6][5*(i&63)]>>>(f*8))&255:g.rb(b+f);}`,
+                `static int eventPointer${i}(Game g,int b,int f){int i=${ix};return i>=0&&f>=0&&f<4?ED${i}[i>>>6][5*(i&63)+1+f]:g.rw(b+4+f*4);}`);
         }
         const chunks=[];
         for(let k=0;k<p.records.length;k+=64)chunks.push(p.records.slice(k,k+64).flat());

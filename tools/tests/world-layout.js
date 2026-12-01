@@ -29,6 +29,13 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     lit(getter+2,0,gpool,stageSlot);lit(getter+20,0,gpool+4,R+vector);
     seq(getter+22,[0x3901,0x0089,0x1809,0x6808,0xbc02,0x4708]);
     w(vector,R+layout);w(vector+4,0);w(vector+8,R+layout);
+    const collector=0x780+0x180*(arity.length-2),epool=(collector+76)&~3,events=0x6c0;
+    seq(collector,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0xb082,0x2000,0x4681,0x4680]);
+    lit(collector+18,1,epool,0x02002300);seq(collector+20,[0x6848,0x7800,0x4581,0xd300,0xe085]);
+    lit(collector+30,2,epool+4,stageSlot);h(collector+32,0x4692);lit(collector+34,3,epool,0x02002300);
+    seq(collector+36,[0x6858,0x6841,0x464c,0x0060,0x4448,0x00c7,0x187a,0x7890]);
+    const invoke=selector-collector-74;seq(collector+70,[0xf000|(invoke>>12&2047),0xf800|(invoke>>1&2047)]);
+    w(events,0x103);w(events+4,R+0x6f0);w(events+8,R+0x710);
     const a=prepare(b);
     assert.equal(a.plans[0].records.length,n);
     assert.equal(a.plans[0].groups.length,arity.length);
@@ -38,6 +45,11 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     const mismatch=Buffer.from(b);mismatch.writeUInt32LE(R+layout+4,vector);
     assert.equal(prepare(mismatch).plans[0].layoutVector,null);
     assert.equal(prepare(mismatch).sites.has(R+getter+28),false);
+    assert.deepEqual(a.plans[0].events.get(R+events),{counts:[3,1,0,0],pointers:[R+0x6f0,R+0x710,0,0]});
+    assert.match(a.sites.get(R+collector+22),/NativeWorldLayout.eventCount/);
+    const malformed=Buffer.from(b);malformed.writeUInt32LE(0,events+4);
+    assert.equal(prepare(malformed).plans[0].events.size,0);
+    assert.equal(prepare(malformed).sites.has(R+collector+22),false);
     for(const m of [x=>x.writeUInt32LE(R+headers+32,rows+4),
         x=>x.writeUInt32LE(0,layout+4),x=>x.writeUInt32LE(R+rows,table+4),
         x=>x.writeUInt16LE(0xc84d,reader+32),x=>x.writeUInt32LE(0x06000000,rpool)]){
