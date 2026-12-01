@@ -481,13 +481,14 @@ function translateThumb(half, addr, nextHalf) {
   // THUMB.12 get relative address (ADR): 1010 s rrr iiiiiiii — sin flags
   if ((h & 0xF000) === 0xA000) {
     const sel = (h >> 11) & 1, rd = (h >> 8) & 7, imm = (h & 0xff) << 2;
-    return sel ? `R[${rd}] = (R[13] + ${imm}) & ~3u;` : `R[${rd}] = ${((tpc(addr) & ~3) + imm) >>> 0}u;`;
+    // Only the PC operand is aligned; ordinary SP arithmetic preserves its low bits.
+    return sel ? `R[${rd}] = R[13] + ${imm};` : `R[${rd}] = ${((tpc(addr) & ~3) + imm) >>> 0}u;`;
   }
 
   // THUMB.13 add offset to SP: 1011 0000 s iiiiiiii — sin flags
   if ((h & 0xFF00) === 0xB000) {
     const sign = (h >> 7) & 1, imm = (h & 0x7f) << 2;
-    return `R[13] = (R[13] ${sign ? "-" : "+"} ${imm}) & ~3u;`;
+    return `R[13] = R[13] ${sign ? "-" : "+"} ${imm};`;
   }
 
   // THUMB.14 push/pop: 1011 L 10 P list(8)

@@ -7,6 +7,7 @@
       "domain": "ARM7TDMI v4T instruction encodings, mode switching, conditions and branch halves",
       "gates": [
         "instruction-inventory",
+        "thumb-sp-arithmetic",
         "thumb-link-halves",
         "conditional-link",
         "arm-pc-immediate",
@@ -219,6 +220,10 @@
     },
     "compiler-module-closure": {
       "bash": "factory/check-module-closure.sh",
+      "quick": true
+    },
+    "thumb-sp-arithmetic": {
+      "bash": "java/check-thumb-sp-arithmetic.sh",
       "quick": true
     },
     "instruction-inventory": {
