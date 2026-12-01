@@ -748,3 +748,47 @@ for(const [f,bank,handlers,thunk,n] of [[0x1a4,0x690,0x4a0,0x580,3],[0x2a0,0x7d4
     }
 }
 console.log("PASS stack-counter predicate banks across lengths; adjacent live pointers are not included");
+for(const [f,alias,bank,code,veneer,n] of [[0x1a0,0x318,0x6a0,0x420,0x3d0,3],[0x23c,0x368,0x7c0,0x4a4,0x420,7]]){
+    const b=Buffer.alloc(0xb00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p);
+    const seq=(p,v)=>v.forEach((op,i)=>h(p+2*i,op));
+    const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);w(q,v);};
+    const bl=(p,t)=>{const d=t-p-4;seq(p,[0xf000|d>>12&2047,0xf800|d>>1&2047]);};
+    const area=0x02001004+n*16,objects=0x03002a50+n*32,p=f+34,q=alias+8;
+    seq(f,[0xb5f0,0xb081]);lit(f+4,3,f+84,area);
+    seq(f+6,[0x7819,0x2020,0x4008,0x2800,0xd12f]);lit(f+16,2,f+88,objects);
+    seq(f+18,[0x7959,0x00c8,0x1840,0x0080,0x1880,0x7f87,0x2600]);
+    lit(p-2,0,f+92,BASE+bank);
+    seq(p,[0x6801,0x1c02,0x2900,0xd02e,0x2500,0x1c2c,0x18a0,0x6801,0x1c38,0x9200]);bl(p+20,veneer);
+    seq(p+24,[0x0600,0x9a00,0x2800,0xd10e,0x3508,0x3601,0x18a8,0x6800]);
+    lit(p+40,2,f+92,BASE+bank);seq(p+42,[0x2800,0xd1ed,0xe01a]);
+    lit(p+62,0,f+108,area);seq(p+64,[0x8387,0x1d10,0x1828,0xe011]);
+    h(p+78,0x2600);lit(p+80,0,f+160,BASE+bank);
+    seq(p+82,[0x6801,0x1c02,0x2900,0xd005,0x1c11,0x3108,0x3601,0x6808,0x2800,0xd1fa,0x00f0,0x1d11,0x1840,0x6800]);
+    bl(p+110,veneer+4);seq(p+114,[0x0600,0x0e00,0xb001,0xbcf0,0xbc02,0x4708]);
+    seq(alias,[0xb5f0,0x0600,0x0e06]);lit(q-2,1,alias+60,BASE+bank);
+    seq(q,[0x6808,0x2800,0xd013,0x1c0c,0x1c27,0x2500,0x6821,0x1c30]);bl(q+16,veneer);
+    seq(q+20,[0x0600,0x2800,0xd004,0x1d38,0x1828,0x6800]);bl(q+32,veneer+4);
+    seq(q+36,[0x3408,0x3508,0x6820,0x2800,0xd1ee,0xbcf0,0xbc01,0x4700]);
+    h(veneer,0x4708);h(veneer+4,0x4700);
+    const values=[];
+    for(let i=0;i<=n;i++){
+        const t=code+24*i,a=code+0x100+4*i;
+        if(i<n)seq(t,[0xb500,0x0600,0x0e00,0x2820|i,0xd001,0x2000,0xe000,0x2001,0xbc02,0x4708]);
+        seq(a,[0x2000|i%2,0x4770]);
+        const row=[i<n?BASE+t+1:0,BASE+a+1];values.push(...row);
+        row.forEach((v,j)=>w(bank+8*i+4*j,v));
+    }
+    const base=BASE+bank,inspect=x=>api.effectCallbacks(x),plan=inspect(b);
+    assert.deepEqual(plan.banks.get(base),values);
+    assert.deepEqual([...plan.targets].sort((a,b)=>a-b),values.filter(Boolean).sort((a,b)=>a-b));
+    assert.deepEqual([...plan.sites.keys()],[p,p+14,p+38,p+82,p+96,p+108,q,q+12,q+30,q+40].map(x=>x+BASE));
+    assert.deepEqual(plan.sites.get(BASE+p+96),{base,reg:0,address:1});
+    for(const edit of [x=>x.writeUInt32LE(0,bank+8*n+4),x=>x.writeUInt16LE(0x3104,p+92),
+        x=>x.writeUInt16LE(0x3504,p+32),x=>x.writeUInt16LE(0x4708,veneer+4),
+        x=>x.writeUInt32LE(BASE+bank+1,bank+8)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(inspect(bad).banks.has(base),false);
+    }
+    const badAlias=Buffer.from(b);badAlias.writeUInt16LE(0x3404,q+36);
+    assert.ok(inspect(badAlias).banks.has(base));assert.equal(inspect(badAlias).sites.has(BASE+q),false);
+}
+console.log("PASS sentinel predicate/action pairs including the fallback and all bounded aliases");

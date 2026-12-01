@@ -658,6 +658,68 @@ function boundedAllocatedStates(rom,writers){
     }
     return out;
 }
+// Interleaved predicate/action records have an executable fallback
+// in the sentinel row. Prove both loops and the final action call:
+// a stream of valid pointers alone is not evidence of this layout.
+function pairedPredicateActions(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return ok(q,4)?w(q):null;
+    };
+    const bl=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const banks=new Map(),sites=new Map(),targets=new Set();
+    function record(base,rows){
+        for(const [p,reg,address] of rows)sites.set(BASE+p,{base,reg,address});
+    }
+    for(const p of find(rom,0xffff,0x6801,HEADER+34,rom.length-130)){
+        const f=p-34,area=lit(f+4,3),objects=lit(f+16,2),base=lit(p-2,0),at=base-BASE;
+        const ram=n=>n!==null&&(n&3)===0&&(n>=0x02000000&&n<0x02040000||n>=0x03000000&&n<0x03008000);
+        if(!ram(area)||!ram(objects)||area===objects||base===null||at&3||!ok(at,24)||
+            lit(p+40,2)!==base||lit(p+62,0)!==area||lit(p+80,0)!==base||banks.size>=16||
+            !eq(f,[0xb5f0,0xb081])||!eq(f+6,[0x7819,0x2020,0x4008,0x2800,0xd12f])||
+            !eq(f+18,[0x7959,0x00c8,0x1840,0x0080,0x1880,0x7f87,0x2600])||
+            !eq(p,[0x6801,0x1c02,0x2900,0xd02e,0x2500,0x1c2c,0x18a0,0x6801,0x1c38,0x9200])||
+            !eq(bl(p+20),[0x4708])||!eq(p+24,[0x0600,0x9a00,0x2800,0xd10e,0x3508,0x3601,0x18a8,0x6800])||
+            !eq(p+42,[0x2800,0xd1ed,0xe01a])||!eq(p+64,[0x8387,0x1d10,0x1828,0xe011])||
+            !eq(p+78,[0x2600])||!eq(p+82,[0x6801,0x1c02,0x2900,0xd005,0x1c11,0x3108,0x3601,0x6808,0x2800,0xd1fa,
+                0x00f0,0x1d11,0x1840,0x6800])||
+            !eq(bl(p+110),[0x4700])||!eq(p+114,[0x0600,0x0e00,0xb001,0xbcf0,0xbc02,0x4708]))continue;
+        const values=[],spans=[];
+        for(let i=0;i<=48&&ok(at+8*i,8);i++){
+            const pred=w(at+8*i),act=w(at+8*i+4),q=pred-BASE-1,a=act-BASE-1;
+            const disjoint=(t,n)=>ok(t,n)&&Math.abs(t-f)<0x10000&&!overlaps(t,n,f,164)&&
+                !overlaps(t,n,at,8*(i+1));
+            if(!(act&1)||!disjoint(a,4)||(h(a)&0xff00)!==0xb500&&
+                !eq(a,[0x2000,0x4770])&&!eq(a,[0x2001,0x4770]))break;
+            if(!pred){
+                if(i<2||overlaps(at,8*(i+1),f,164)||spans.some(([q,n])=>overlaps(q,n,at,8*(i+1))))break;
+                values.push(0,act);banks.set(base,values);
+                record(base,[[p,1,0],[p+14,1,0],[p+38,0,0],[p+82,1,0],[p+96,0,1],[p+108,0,0]]);
+                for(const v of values)if(v)targets.add(v);
+                break;
+            }
+            if(i===48||!(pred&1)||!disjoint(q,4)||
+                !eq(q,[0x2000,0x4770])&&!eq(q,[0x2001,0x4770])&&
+                !(disjoint(q,20)&&eq(q,[0xb500,0x0600,0x0e00])&&(h(q+6)&0xff00)===0x2800&&
+                    eq(q+8,[0xd001,0x2000,0xe000,0x2001,0xbc02,0x4708])))break;
+            values.push(pred,act);
+            spans.push([q,(h(q)&0xff00)===0xb500?20:4],[a,4]);
+        }
+    }
+    if(banks.size)for(const p of find(rom,0xffff,0x6808,HEADER+8,rom.length-50)){
+        const base=lit(p-2,1);
+        if(!banks.has(base)||!eq(p-8,[0xb5f0,0x0600,0x0e06])||
+            !eq(p+2,[0x2800,0xd013,0x1c0c,0x1c27,0x2500,0x6821,0x1c30])||!eq(bl(p+16),[0x4708])||
+            !eq(p+20,[0x0600,0x2800,0xd004,0x1d38,0x1828,0x6800])||!eq(bl(p+32),[0x4700])||
+            !eq(p+36,[0x3408,0x3508,0x6820,0x2800,0xd1ee,0xbcf0,0xbc01,0x4700]))continue;
+        record(base,[[p,0,1],[p+12,1,4],[p+30,0,0],[p+40,0,4]]);
+    }
+    return {banks,sites,targets};
+}
+
 function effectCallbacks(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -676,7 +738,7 @@ function effectCallbacks(rom){
         if(Array.from({length:16},(_,j)=>h(from-BASE+2*j)).some(u=>u>=0x8000))continue;
         palettes.add(from);
     }
-    if(!palettes.size)return {banks,sites,targets};
+    if(!palettes.size)return pairedPredicateActions(rom);
     for(const p of find(rom,0xffff,0x6800,HEADER+36,rom.length-20)){
         const a=p-36;
         if(!eq(a,[0xb510,0x0600,0x0e04])||!eq(a+8,[0x21d9,0x00c9,0x1850,0x7800,0x2800,0xd011])||
@@ -717,6 +779,12 @@ function effectCallbacks(rom){
             lit(p+10,2)===null||!eq(p+12,[0x1880,0x7800,0x0080,0x1840,0x6800])||!eq(jump(p+22),[0x4700]))continue;
         sites.set(BASE+p,{base:baseB,reg:0,address:1});sites.set(BASE+p+20,{base:baseB,reg:0,address:0});
     }
+    const pairs=pairedPredicateActions(rom),merged=new Set();
+    for(const [base,rows] of pairs.banks)if(!banks.has(base)){
+        merged.add(base);banks.set(base,rows);
+        for(const t of rows)if(t)targets.add(t);
+    }
+    for(const [p,site] of pairs.sites)if(merged.has(site.base)&&!sites.has(p))sites.set(p,site);
     return {banks,sites,targets};
 }
 function emit(dir,plans,objectTables,actorColumns,effectBanks){
