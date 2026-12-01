@@ -99,3 +99,21 @@ demostrado. En los cuatro programas de contraste se repitió `BX`
 después de una carga de pila como contexto frecuente. El próximo
 análisis de flujo debe distinguir retornos con enlace restaurado de
 destinos realmente calculados o cargados desde estructuras.
+
+## Paso de temporización verificado de forma aislada
+
+El núcleo `TimedDma` separa activación, lectura, escritura y finalización,
+y conserva el cursor de cada canal. Su interfaz permite intercalar el
+siguiente evento de bus con un corte de PPU o temporizador, además de
+copiar el estado entre la lectura y la escritura. La prueba incluye una
+ráfaga corta que termina antes de la próxima línea y una larga que solo
+alcanza 111 de 240 escrituras al llegar a ella, con latencias explícitas
+de la prueba. También distingue prioridades y cancelación antes de
+adquirir el bus.
+
+Este núcleo aún no se enchufa a `Game`: el ejecutor actual hace los
+efectos de todo un bloque de CPU antes de cobrar sus ciclos. Para probar
+BGX hay que conectar el bus y sus esperas a un reloj común, introducir
+puntos de cesión en los bloques y verificar tanto la muestra de PPU
+como el orden de IRQ. No se cambia la ruta de DMA inmediata ni se declara
+arreglada la discrepancia de imagen hasta superar la comparación.
