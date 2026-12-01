@@ -257,13 +257,13 @@ function initializeRanges(rom){
 // is not dispatched until its reachable code and literal roles are proved.
 // Local constant expressions preceding a Thumb copy. Unknown input or
 // control flow ends the slice; runtime still checks all proven arguments.
-function thumbCopyConstants(rom,site,wanted){
+function thumbCopyConstants(rom,site,wanted,path=null){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length);
     const values=Array(8).fill(null),pools=[];
-    let start=Math.max(0xc0,site-24);
+    let start=path?path[0][0]:Math.max(0xc0,site-24);
     const unary=(r,v,f)=>values[r]=v===null?null:f(v)>>>0;
     const binary=(r,a,b,f)=>values[r]=a===null||b===null?null:f(a,b)>>>0;
-    for(let p=start;p<site;p+=2){
+    for(const [begin,end,strict] of path||[[start,site,false]])for(let p=begin;p<end;p+=2){
         const op=h(p),dst=op&7,src=(op>>>3)&7,reg=(op>>>8)&7,k=op&255;
         if((op&0xf800)===0x4800){
             const q=((p+4)&~3)+4*k;
@@ -282,10 +282,36 @@ function thumbCopyConstants(rom,site,wanted){
             unary(dst,values[src],v=>mode===0?v<<bits:mode===1?(bits?v>>>bits:0):
                 (bits?v>>bits:v>>31));
         }else if((op&0xffc0)===0x4300)binary(dst,values[dst],values[src],(a,b)=>a|b);
-        else if(op!==0x46c0){values.fill(null);pools.length=0;start=p+2;}
+        else if(op!==0x46c0){
+            if(strict)return null;
+            values.fill(null);pools.length=0;start=p+2;
+        }
     }
     if(wanted.some(r=>values[r]===null)||pools.some(p=>overlaps(p,4,start,site+2-start)))return null;
     return {args:wanted.map(r=>values[r]),start,pools};
+}
+
+// Bounded forward diamond (conditional split and one unconditional merge).
+// Evaluate each path separately. Never merge registers from different arms.
+function thumbCopyDiamond(rom,site,wanted){
+    const h=p=>rom.readUInt16LE(p),signed=(n,b)=>(n<<(32-b))>>(32-b),start=Math.max(0xc0,site-32);
+    for(let p=site-8;p>=start;p-=2){
+        const ins=h(p);
+        if((ins&0xf000)!==0xd000||((ins>>>8)&15)>=14)continue;
+        const other=p+4+2*signed(ins&255,8);
+        if(other<p+6||other>=site)continue;
+        const jump=other-2,b=h(jump);
+        if((b&0xf800)!==0xe000)continue;
+        const merge=jump+4+2*signed(b&2047,11);
+        if(merge<other+2||merge>site)continue;
+        const common=[[start,p,false]],tail=[[merge,site,true]];
+        const left=thumbCopyConstants(rom,site,wanted,[...common,[p+2,jump,true],...tail]);
+        const right=thumbCopyConstants(rom,site,wanted,[...common,[other,merge,true],...tail]);
+        // A matching diamond without two complete arguments is deliberately
+        // distinct from no diamond: don't fall back to its last arm.
+        return left&&right?[left,right]:[];
+    }
+    return null;
 }
 
 function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
@@ -339,21 +365,29 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
     };
     for(const service of [0xdf0b,0xdf0c])for(const p of candidateOffsets(rom,0xffff,service,0xc6,rom.length-1)){
         const fast=service===0xdf0c,literalArgs=[loadThumb(p-6,0),loadThumb(p-4,1),loadThumb(p-2,2)];
-        const direct=literalArgs.every(v=>v!==null),proof=direct?null:thumbCopyConstants(rom,p,[0,1,2]);
-        if(!direct&&!proof)continue;
-        const [source,dest,control]=direct?literalArgs:proof.args;
-        if((source|dest)&3||
-            ((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)continue;
-        const count=control&0x1fffff;
-        if(fast&&(count&7))continue;
-        const bytes=count*(fast||(control&0x04000000)?4:2),regionEnd=dest>=0x02000000&&dest<0x02040000?
-            0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
-        if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||!fit(source-ROM,bytes)||
-            overlaps(source-ROM,bytes,proof?.start??p-6,p+2-(proof?.start??p-6))||
-            proof?.pools.some(at=>overlaps(source-ROM,bytes,at,4)))continue;
-        const roots=exportedRamEntries(rom,source,dest,bytes);
-        if(roots.length)result.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,
-            mechanism:fast?"CpuFastSet":"CpuSet",argumentsFrom:direct?"literal":"constant-slice"});
+        const diamond=thumbCopyDiamond(rom,p,[0,1,2]);
+        const direct=diamond===null&&literalArgs.every(v=>v!==null);
+        const local=diamond===null&&!direct?thumbCopyConstants(rom,p,[0,1,2]):null;
+        const choices=diamond??(direct?[{args:literalArgs,start:p-6,pools:[]}]:local?[local]:[]);
+        const atSite=[];
+        for(const proof of choices){
+            const [source,dest,control]=proof.args;
+            if((source|dest)&3||((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)break;
+            const count=control&0x1fffff;
+            if(fast&&(count&7))break;
+            const bytes=count*(fast||(control&0x04000000)?4:2),regionEnd=dest>=0x02000000&&dest<0x02040000?
+                0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
+            if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||!fit(source-ROM,bytes)||
+                overlaps(source-ROM,bytes,proof.start,p+2-proof.start)||
+                proof.pools.some(at=>overlaps(source-ROM,bytes,at,4)))break;
+            const roots=exportedRamEntries(rom,source,dest,bytes);
+            if(!roots.length)break;
+            atSite.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,
+                mechanism:fast?"CpuFastSet":"CpuSet",argumentsFrom:diamond?"branch-alternatives":direct?"literal":"constant-slice"});
+        }
+        if(atSite.length===choices.length)
+            for(const p of atSite)if(!result.some(q=>q.site===p.site&&q.source===p.source&&q.dest===p.dest&&q.control===p.control))
+                result.push(p);
         if(result.length>64)return [];
     }
     // Immediate DMA3 may also install known code well after startup. Prove

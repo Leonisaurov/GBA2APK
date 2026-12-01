@@ -135,7 +135,10 @@ const rangeSites=new Map(initRanges.map((p,i)=>[p.site,i]));
 const armStartupBanks=typedCrtArg?require("./crt-resource-audit").proveArmStartupBanks(rom,initRanges):[];
 const armBankSites=new Map(),crtWordSites=new Map();
 for(const [i,p] of armStartupBanks.entries()){
-  if(!p.wordLoop){armBankSites.set(p.site,i);continue;}
+  if(!p.wordLoop){
+    if(!armBankSites.has(p.site))armBankSites.set(p.site,[]);
+    armBankSites.get(p.site).push(i);continue;
+  }
   for(const [site,store] of [[p.site,false],[p.site+2,true]]){
     if(!crtWordSites.has(site))crtWordSites.set(site,[]);
     crtWordSites.get(site).push({i,store});
@@ -752,10 +755,11 @@ function buildBlockTop(addr, thumb, queue) {
           seedTarget(p.callback);
         }
       }
-      if(armBankSites.has(a)&&c!==null&&armStartupBanks[armBankSites.get(a)].thumb){
-        const i=armBankSites.get(a);
-        c=`if(!NativeCrtData.armBank${i}(g)){ ${c} }`;
-        for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
+      const banksAtSite=armBankSites.get(a)?.filter(i=>!!armStartupBanks[i].thumb===true);
+      if(banksAtSite?.length&&c!==null){
+        const known=banksAtSite.map(i=>`NativeCrtData.armBank${i}(g)`).join("||");
+        c=`if(!(${known})){ ${c} }`;
+        for(const i of banksAtSite)for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
       }
       if(thumbCrtCallbackSites.has(a)){
         const alternatives=thumbCrtCallbacks.guard(thumbCrtCallbackSites.get(a));
@@ -1068,10 +1072,11 @@ function buildBlockTop(addr, thumb, queue) {
         c=`if(!NativeCrtData.initialize${i}(g)){ ${c} }`;
         for(const r of initRanges[i].records){seedTarget(r.startGetter);seedTarget(r.endGetter);}
       }
-      if(armBankSites.has(a)&&c!==null&&!armStartupBanks[armBankSites.get(a)].thumb){
-        const i=armBankSites.get(a);
-        c=`if(!NativeCrtData.armBank${i}(g)){ ${c} }`;
-        for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
+      const banksAtSite=armBankSites.get(a)?.filter(i=>!!armStartupBanks[i].thumb===false);
+      if(banksAtSite?.length&&c!==null){
+        const known=banksAtSite.map(i=>`NativeCrtData.armBank${i}(g)`).join("||");
+        c=`if(!(${known})){ ${c} }`;
+        for(const i of banksAtSite)for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
       }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
