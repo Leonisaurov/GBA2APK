@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0,EWRAM=0x02000000,END=0x02040000;
-const hex=n=>"0x"+n.toString(16);
+const hex=n=>"0x"+(n>>>0).toString(16);
 const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom,provedSpritePalettes=[]){
     const plans=[],sites=new Map(),peekSites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
@@ -58,14 +58,23 @@ function prepare(rom,provedSpritePalettes=[]){
         if((from&1)||!bounds(from,bytes)||overlaps(from,bytes,origin,p+4-origin)||
             overlaps(from,bytes,src.slot,4)||overlaps(from,bytes,contract.start,46)||
             overlaps(from,bytes,contract.swi,4))continue;
-        const colors=[];
+        const colors=[],span=Array.from({length:bytes/2},(_,i)=>h(from+2*i));
         const rgb=k=>((k&31)<<3)|((k&31)>>>2);
-        for(let d=0;d<bytes;d+=2){
-            const v=h(from+d);
-            if(v&0x8000)break;
-            colors.push((rgb(v)<<16)|(rgb(v>>>5)<<8)|rgb(v>>>10));
+        const firstHigh=span.findIndex(x=>x>=0x8000);
+        if(firstHigh>=0){
+            // A whole-palette transfer can extend into the following
+            // aligned compression stream. Prove its header and complete
+            // syntax independently; do not accept an untyped high-bit
+            // word as the start or extend the lowered read past its count.
+            let proven=false;
+            for(let d=32;d<=2*firstHigh&&d<bytes;d+=32){
+                if(!bounds(from+d,4)||rom.readUInt8(from+d)!==0x10)continue;
+                const lz=require("./bios-visual-lowering").decodeLz77(rom,src.value+d);
+                if(lz&&lz.end>=from+bytes){proven=true;break;}
+            }
+            if(!proven)continue;
         }
-        if(colors.length!==bytes/2)continue;
+        for(const v of span)colors.push(((v&0x8000)<<16)|(rgb(v)<<16)|(rgb(v>>>5)<<8)|rgb(v>>>10));
         const key=src.value+":"+bytes;
         if(contract.rows.has(key))continue;
         contract.rows.set(key,{source:src.value,bytes,colors});
@@ -358,7 +367,7 @@ function emit(dir,plans,fadeColors=new Map(),unrolled=new Map(),indexedFade=[]){
                 const match=[...variant.rows.values()].filter(x=>x.source===source).sort((a,b)=>b.bytes-a.bytes)[0],
                     index=rows.get(source+":"+match.bytes).index;
                 lines.push(`        if(source==${hex(source)}&&d<${match.bytes}&&a>=${hex(variant.a)}&&a<${hex(variant.a+1024)}){`,
-                    `            int x=RGB${i}_${index}[d>>>1];return ((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10);}`);
+                    `            int x=RGB${i}_${index}[d>>>1];return ((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10)|((x>>>16)&0x8000);}`);
             }
             lines.push("        return g.ldrh(p);","    }");
         }
@@ -379,7 +388,7 @@ function emit(dir,plans,fadeColors=new Map(),unrolled=new Map(),indexedFade=[]){
         }
         lines.push("        if(rgb==null)return false;",
             "        for(int n=0;n<rgb.length;n++){int x=rgb[n];",
-            "            int packed=((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10);",
+            "            int packed=((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10)|((x>>>16)&0x8000);",
             "            g.wh(r[1]+2*n,packed);","        }","        return true;","    }");
     }
     if(fadeColors.size){

@@ -147,7 +147,23 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
         x=>x.writeUInt16LE(0xd3d2,blend+132),x=>x.writeUInt16LE(0,theme+2),
         x=>x.writeUInt32LE(ROM+theme+2,(reads[2]+17)&~3)
     ]){const bad=Buffer.from(b);change(bad);assert.equal(api.prepareIndexedFadeColors(bad).plans.length,0);}
+    // A transfer spanning the next independently valid compressed asset
+    // must preserve the whole halfword, including its ignored color bit.
+    const n=id?96:72,bound=from+(id?64:32),payload=192;
+    h(sizeSite,0x2200|(id?n/2:n)); // id 1 already scales this byte count by two.
+    for(let q=from;q<bound;q+=2)h(q,(q*17+id*23)&32767);
+    w(bound,0x10|(payload<<8));
+    for(let j=0,k=bound+4;j<payload;j++){if(!(j&7))b[k++]=0;b[k++]=(j*5+192+id)&255;}
+    const mixed=api.prepare(b).plans[0][0].rows.get((ROM+from)+":"+n);
+    assert(mixed.colors.some(x=>x<0));
+    const damaged=Buffer.from(b);damaged[bound]=0x11;
+    assert.equal(api.prepare(damaged).plans[0]?.[0]?.rows.has((ROM+from)+":"+n)??false,false);
+    const early=Buffer.from(b);early.writeUInt16LE(0x8001,from+2);
+    assert.equal(api.prepare(early).plans[0]?.[0]?.rows.has((ROM+from)+":"+n)??false,false);
+    const cropped=Buffer.from(b);cropped.writeUInt32LE(0x00000810,bound);
+    assert.equal(api.prepare(cropped).plans[0]?.[0]?.rows.has((ROM+from)+":"+n)??false,false);
+    const exact=Array.from({length:n/2},(_,i)=>b.readUInt16LE(from+2*i));
     fs.writeFileSync(`${dir}/palette-buffer-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...palette].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/palette-buffer-${id}.expect`,[a,c,ROM+from,ROM+helper+27,ROM+bank,id,ROM+src,bytes,...exact].join(" ")+"\n");
 }
 console.log("PASS two dual-buffer RGB15 paths, indexed color selectors and bounded unrolled copies with rejecting mutations");
