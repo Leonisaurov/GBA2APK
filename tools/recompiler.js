@@ -1005,7 +1005,8 @@ function buildBlockTop(addr, thumb, queue) {
       if(startup&&startup.storeSites.has(a))
         c='g.writeStartupWord(R[2],R[0]); R[2] += 4;';
       if(localThumbModule&&prevAddr===a-2&&
-          (n>=3&&(half&0xf800)===0x6800||n>=2&&(half&0xf800)===0x5800)){
+          (n>=3&&(half&0xf800)===0x6800||n>=2&&(half&0xf800)===0x5800||
+           n>=4&&(half&0xf800)===0x8800&&(romU16(off-2)&0xfff8)===0x4478)){
         let i=localThumbLoads.get(a);
         if(i===undefined){
           const plan=localThumbModule.inspect(rom,off);

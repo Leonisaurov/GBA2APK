@@ -90,10 +90,51 @@ function relative(rom,p){
     return {rd,table:ROM+table,targets,values,scale,movOffset:6,fallback:ROM+fallback};
 }
 
+// A local Thumb switch can index halfwords using a biased PC twice:
+// first the data address, then a relative code address. The first
+// landing closes its inline table; a real case resets the selector byte.
+function pcBiasedHalfword(rom,p){
+    if(p<0xca||p+8>rom.length)return null;
+    const h=q=>rom.readUInt16LE(q),load=h(p),rd=load&7,ls=0x0040|(rd<<3)|rd;
+    if((load&0xf83f)!==(0x8800|(rd<<3)|rd)||h(p-2)!==(0x4478|rd)||
+        h(p+2)!==ls||h(p+4)!==(0x4487|(rd<<3)))return null;
+    const shift=p-(h(p-4)===0x46c0?6:4),zero=h(shift-2),reg=(zero>>>8)&7,
+        byte=h(shift-4),owner=(byte>>>3)&7,field=(byte>>>6)&31;
+    if(h(shift)!==ls||(zero&0xf8ff)!==0x2000||reg===rd||reg===owner||rd===owner||
+        (byte&0xf807)!==(0x7800|rd))return null;
+    const next=p+6,bias=p+2,table=bias+2*((load>>>6)&31),landingBias=p+8;
+    if(table<next||table-next>6||table+4>rom.length)return null;
+    for(let a=next;a<table;a+=2)if(h(a)!==0&&h(a)!==0x46c0)return null;
+    let end=rom.length,at=table;
+    const targets=[],values=[];
+    for(;at<end&&values.length<16;at+=2){
+        if(at+2>rom.length)return null;
+        const v=h(at),target=landingBias+2*v;
+        if(target<at+2||target+2>rom.length||target-table>0x1000)return null;
+        end=Math.min(end,target);
+        values.push(v);targets.push(ROM+target);
+    }
+    if(at!==end||values.length<2)return null;
+    function resets(target){
+        const reset=0x7000|(field<<6)|(owner<<3)|reg;
+        for(let q=target-ROM,i=0;i<4&&q+2<=rom.length;i++,q+=2){
+            const op=h(q),d=(op>>>8)&7;
+            if(op===reset)return true;
+            if((op&0xf800)===0x2000&&d!==owner&&d!==reg)continue;
+            if((op&0xf800)===0x7000)continue;
+            return false;
+        }
+        return false;
+    }
+    if(!targets.some(resets))return null;
+    return {rd,table:ROM+table,targets,values,scale:1,movOffset:4,indexBias:ROM+bias,fallback:null};
+}
+
 exports.inspect=function(rom,p){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
     if((h(p)&0xf800)===0x5800)return relative(rom,p);
+    if((h(p)&0xf800)===0x8800)return pcBiasedHalfword(rom,p);
     const shift=h(p-6),literal=h(p-4),sum=h(p-2),rd=shift&7;
     const form=literal&0xf800,adr=form===0xa000;
     if((shift&0xffc0)!==0x0080||(form!==0x4800&&!adr))return null;
@@ -280,7 +321,7 @@ exports.emit=function(dir,plans,helpers=[]){
         // without dropping later, independently proved switch sites.
         if((i&31)===0)out.push(`static final class ${owner(i)} {`);
         const shift=p.values?p.scale:2,mask=(1<<shift)-1;
-        out.push(`static void target${i}(Game g){int delta=g.R[${p.rd}]${p.values?"":"-"+HEX(p.table)};`,
+        out.push(`static void target${i}(Game g){int delta=g.R[${p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
             `if(delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
             'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
             `switch(delta>>>${shift}){`);
