@@ -745,11 +745,13 @@ function buildBlockTop(addr, thumb, queue) {
       if(thumbCallbacks&&half===0x6813){
         if(!thumbCallbackSites.has(a)&&thumbCallbackPlans.length<thumbCallbacks.MAX_PLANS){
           const plan=thumbCallbacks.inspect(rom,off);
-          thumbCallbackSites.set(a,plan?thumbCallbackPlans.length:-1);
-          if(plan)thumbCallbackPlans.push(plan);
+          if(plan){
+            thumbCallbackSites.set(a,thumbCallbackPlans.length);
+            thumbCallbackPlans.push(plan);
+          }
         }
         const i=thumbCallbackSites.get(a);
-        if(i!==undefined&&i>=0){
+        if(i!==undefined&&i>=0&&thumbCallbackPlans[i].address===undefined){
           c=`R[3]=NativeThumbCallbacks.read${i}(g,R[2],R[1]);`;
           for(const target of new Set(thumbCallbackPlans[i].targets))seedTarget(target);
         }
@@ -765,7 +767,7 @@ function buildBlockTop(addr, thumb, queue) {
           if(plan)thumbCallbackPlans.push(plan);
         }
         const i=thumbCallbackSites.get(a);
-        if(i!==undefined&&i>=0){
+        if(i!==undefined&&i>=0&&thumbCallbackPlans[i].address!==undefined){
           const plan=thumbCallbackPlans[i];
           c=`R[${plan.result??1}]=NativeThumbCallbacks.flag${i}(g,R[${plan.address}]);`;
           for(const target of new Set(plan.targets))if(target)seedTarget(target);
