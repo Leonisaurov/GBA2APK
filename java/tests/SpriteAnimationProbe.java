@@ -19,6 +19,17 @@ public final class SpriteAnimationProbe {
             try{NativeSpriteAnimations.pointer(g,v[0]+8);throw new AssertionError("unknown cart pointer");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }
+        Game affine=new Game(new byte[0]);
+        if(NativeSpriteAnimations.affinePointer(affine,v[5])!=v[6]||
+            (short)NativeSpriteAnimations.affinePart(affine,v[6],0,2)!=-102+v[7]||
+            NativeSpriteAnimations.affinePart(affine,v[6],2,2)!=258||
+            NativeSpriteAnimations.affinePart(affine,v[6],4,1)!=18||
+            NativeSpriteAnimations.affinePart(affine,v[6],5,1)!=66||
+            NativeSpriteAnimations.affinePart(affine,v[6]+8,0,2)!=0x7ffd||
+            NativeSpriteAnimations.affinePart(affine,v[6]+16,0,2)!=0x7ffe)
+            throw new AssertionError("incorrect affine fields");
+        try{NativeSpriteAnimations.affinePart(affine,v[6],0,1);throw new AssertionError("affine width ignored");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         System.out.println("PASS translated sprite animation pointer, commands, signed reads and fallback guards");
     }
 }

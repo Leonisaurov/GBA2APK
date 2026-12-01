@@ -57,7 +57,19 @@ for(const [id,tpl,fn,newEntry] of [[0,0xa00,0x900,0x220],[1,0xb40,0x990,0x240]])
         x.writeUInt16LE(0x46c0,loc+2*(anchor+span));
         assert.equal(check(x).sites.size,3);
     }
+    const aff=0x3300+id*0x40,affTable=0x33c0+id*0x10,checkAt=fn+100;
+    w(tpl+16,ROM+affTable);w(affTable,ROM+aff);
+    seq(aff,[0xff9a+id,0x102,0x4212,0,0x7ffd,3,0,0,0x7ffe,0,0,0]);
+    seq(checkAt,[0x6930,0x6800,0x2200,0x5e81,0x4770]);
+    const affine=check(b);
+    assert.equal(affine.affinePointers.get(ROM+affTable),ROM+aff);
+    assert.equal(affine.affineFrames.size,3);
+    assert.match(affine.sites.get(ROM+checkAt+2),/affinePointer/);
+    for(const [at,v] of [[aff+6,1],[aff+18,7],[aff+14,1]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(v,at);
+        assert.equal(check(bad).affinePointers.has(ROM+affTable),false);
+    }
     fs.writeFileSync(`${dir}/sprite-animations-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/sprite-animations-${id}.expect`,[ROM+table,ROM+one,ROM+two,id+19,tag].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/sprite-animations-${id}.expect`,[ROM+table,ROM+one,ROM+two,id+19,tag,ROM+affTable,ROM+aff,id].join(" ")+"\n");
 }
 console.log("PASS two typed sprite animation streams, six consumer forms and 32 mutations");
