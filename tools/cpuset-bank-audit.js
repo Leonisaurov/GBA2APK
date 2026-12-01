@@ -195,6 +195,21 @@ function classify(rom,bank,details=false){
                         pool(at);externalTargets.add(target);guardedCalls.push({offset:p-start,reg:rm,target});
                         edge(p+4,false,null,true,"call-return");
                     }
+                }else if(cond===14&&bank.entryPoints&&rm<13&&
+                    ((adr&0xff7ff000)>>>0)===((0xe51f0000|(rm<<12))>>>0)){
+                    // A copied linker veneer can tail-branch back to ROM.
+                    // The preceding unconditional word load must dominate
+                    // BX; a direct entry at BX invalidates that proof.
+                    const at=p+4+((adr&0x800000)?1:-1)*(adr&4095);
+                    const target=at>=start&&at+4<=end&&!(at&3)?w(at):0,addr=(target&~1)>>>0;
+                    if(addr<ROM+0xc0||addr-ROM+((target&1)?2:4)>rom.length||
+                        (!(target&1)&&(addr&3))||addr>=bank.source&&addr<bank.source+bank.bytes){
+                        findings.add("salto ARM externo inválido");unresolved.add(bank.dest+p-start);
+                    }else{
+                        links.set(key,prev);pool(at);externalTargets.add(target);
+                        guardedCalls.push({offset:p-start,reg:rm,target});
+                        if(target&1)stateChanges.add(bank.dest+p-start);
+                    }
                 }else if(rm!==14){
                     const targets=(instr===0xe12fff12&&prev===p-4)?registeredCall(p):null;
                     if(targets){

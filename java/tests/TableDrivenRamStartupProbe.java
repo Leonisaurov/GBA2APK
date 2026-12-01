@@ -13,6 +13,9 @@ public final class TableDrivenRamStartupProbe {
             throw new AssertionError("the CRT did not execute both banks or clobbered their neighbor");
         for(int i=0;i<16;i+=4)if(g.rw(v[2]+i)!=0)throw new AssertionError("missing zero fill");
         g.requireStartupCode(v[0],12);g.requireStartupCode(v[1],10);
-        System.out.println("PASS table-driven CRT installs one ARM bank and one Thumb bank, in IWRAM/EWRAM, and clears only the declared range");
+        g.R[2]=v[1]|1;
+        try{Program.run(g,v[0]+8);throw new AssertionError("unproved RAM veneer target accepted");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("destino de llamada RAM no comprobado"))throw e;}
+        System.out.println("PASS CRT installs ARM and Thumb in IWRAM/EWRAM, preserves adjacent RAM, and guards the tail branch back to ROM");
     }
 }

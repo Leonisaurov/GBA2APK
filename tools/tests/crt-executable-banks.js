@@ -23,20 +23,36 @@ for(let i=0;i<2;i++){
         [0x46c04778,0xe51ff004,arm,0xe7fd4778,0xe59fc000,0xe12fff1c,thumb+1]
             .forEach((v,j)=>w(export0+4*j,v));
     }
-    w(source0,0xe3a05039+i);w(source0+4,0xe59f6004);w(source0+8,0xe12fff1e);w(source0+16,0x6543+i);
+    const returnToRom=ROM+0xb40+i;
+    w(source0,0xe59f6008);w(source0+4,0xe59f2008);w(source0+8,0xe12fff12);
+    w(source0+16,0x6543+i);w(source0+20,returnToRom);
+    if(i){h(0xb40,0x253a);h(0xb42,0x4770);}
+    else {w(0xb40,0xe3a05039);w(0xb44,0xe12fff1e);}
     [0xb510,0x2772+i,0xbc10,0xbc04,0x4710].forEach((v,j)=>h(source1+2*j,v));
     const planned=api.closedPlans(b);
     assert.equal(planned.length,1);assert.deepEqual(planned[0].rows.map(r=>r.bank?.entryPoints??[]),[[arm],[thumb+1],[]]);
     const evidence=api.audit(b).ramCodeCandidates;
     assert.deepEqual(evidence.map(r=>[r.status,r.anchors,r.codeBytes,r.literalBytes,r.unclassifiedBytes]),[
-        ["candidate-with-decoded-control-flow",[{address:arm,isa:"ARM"}],12,4,48],
+        ["candidate-with-decoded-control-flow",[{address:arm,isa:"ARM"}],12,8,44],
         ["candidate-with-decoded-control-flow",[{address:thumb,isa:"Thumb"}],10,0,54]]);
     const computed=Buffer.from(b);computed.writeUInt32LE(0xe12fff14,source0+8);
     const [unresolved]=api.audit(computed).ramCodeCandidates;
     assert.equal(unresolved.status,"candidate-with-unresolved-control-flow");
     assert.deepEqual(unresolved.unresolved,[arm+8]);
+    assert.deepEqual(planned[0].rows[0].bank.externalTargets,[returnToRom]);
+    assert.deepEqual(planned[0].rows[0].bank.guardedCalls,[{offset:8,reg:2,target:returnToRom}]);
+    for(const target of [arm,ROM+source0,ROM+0xb42,ROM+0x1270]){
+        const invalid=Buffer.from(b);invalid.writeUInt32LE(target,source0+20);
+        assert.equal(api.closedPlans(invalid).length,0);
+    }
+    const alternate=Buffer.from(b);
+    alternate.writeUInt32LE(0x46c04778,0xc0);alternate.writeUInt32LE(0xe51ff004,0xc4);
+    alternate.writeUInt32LE(arm+8,0xc8);
+    assert.equal(api.closedPlans(alternate).length,0); // entry directly at BX
     const large=Buffer.alloc(0x5000);b.copy(large);
+    large.writeUInt32LE(ROM+0x1600,table);
     large.writeUInt32LE(0x84000801,table+8);
+    b.copy(large,0x1600,source0,source0+64);
     large.writeUInt32LE(ROM+0x4000,table+12);
     large.copy(large,0x4000,source1,source1+64);
     // Make the RAM banks disjoint; diagnostic sizing must not be mistaken for
