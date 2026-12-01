@@ -3,10 +3,10 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom){
-    const plans=[],sites=new Map(),sources=[],loaders=new Map(),lists=new Map(),
+    const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
-    if(!valid(HEADER,78))return {plans,sites,sources};
+    if(!valid(HEADER,78))return {plans,sites,sources,tagPairs};
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>{
         const mask=(v&0xf800)===0x4800?0xff00:v===0xf000||v===0xf800?0xf800:0xffff;
         return (h(p+2*i)&mask)===v;
@@ -28,7 +28,7 @@ function prepare(rom){
         if(!tag||tag.addr!==65535||!ram||ram.addr<0x03000000||ram.addr>0x03007fdc||(ram.addr&1))continue;
         loaders.set(fn,{fn,helper:ROM+bl(leaf+14),rows:new Map(),lists:new Set(),leaf});
     }
-    if(!loaders.size)return {plans,sites,sources};
+    if(!loaders.size)return {plans,sites,sources,tagPairs};
     const calls=[];
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3))
         if((h(p+2)&0xf800)===0xf800)calls.push({p,dest:bl(p)});
@@ -99,6 +99,29 @@ function prepare(rom){
             loader.rows.set(r.addr,r);
         }
     }
+    // This initializer applies matched palette and tile tags to one
+    // sprite. The two consumers prove which halfwords are tags; their
+    // adjacent arrays and consistent pairing provide the shared bound.
+    const palFinders=new Set([...loaders.keys()].map(f=>bl(f+6)));
+    for(const p of find(rom,0xffff,0x8800,HEADER+22,rom.length-42)){
+        const f=p-22;
+        if(!shape(f,[0xb570,0x4646,0xb440,0x1c05,0x1c0e,0x4690,0x062d,0x0e2d,0x4800,0x006c,0x1820,
+            0x8800,0xf000,0xf800,0x0100,0x4641,0x794a,0x210f,0x4011,0x4301,0x4640,0x7141,0x4800,0x1824,
+            0x8820,0xf000,0xf800,0x1c31,0x3140,0x8008])||!palFinders.has(bl(f+24)))continue;
+        const lookup=bl(f+50),a=lit(f+16),b=lit(f+44);
+        if(!shape(lookup,[0xb500,0x0400,0x0c00,0xf000,0xf800,0x0600,0x0e01,0x29ff,0xd006,
+            0x4800,0x0089,0x1809,0x8808,0xe002])||
+            !shape(bl(lookup+6),[0xb500,0x0400,0x0c02,0x2100,0x4b00,0x0048,0x18c0,0x8800,0x4290,0xd103]))continue;
+        const count=(b?.addr-a?.addr)/2,base=a?.addr-ROM;
+        if(!Number.isInteger(count)||count<2||count>16||(base&1)||!valid(base,4*count)||
+            overlap(base,4*count,f,60)||overlap(base,4*count,a.at,4)||overlap(base,4*count,b.at,4)||tagPairs.length>=16)continue;
+        const left=Array.from({length:count},(_,i)=>h(base+2*i)),right=Array.from({length:count},(_,i)=>h(base+2*(count+i)));
+        const delta=right[0]-left[0];
+        if(!delta||new Set(left).size!==count||left.some((v,i)=>v===65535||right[i]===65535||right[i]-v!==delta))continue;
+        const j=tagPairs.push({base:a.addr,left,right})-1;
+        sites.set(ROM+p,`R[0]=NativeSpritePaletteCatalog.tag${j}(g,R[0],false);`);
+        sites.set(ROM+f+48,`R[0]=NativeSpritePaletteCatalog.tag${j}(g,R[4],true);`);
+    }
     for(const p of loaders.values())if(p.rows.size){
         const i=plans.push(p)-1;
         for(const [off,rd,field] of [[4,0,true],[42,1,true],[46,0,false]])
@@ -108,14 +131,20 @@ function prepare(rom){
         for(const f of p.lookups??[])for(const [off,r] of [[10,1],[28,0],[58,0]])
             sites.set(ROM+f+off,`R[${r}]=NativeSpritePaletteCatalog.field${i}(g,R[0],true);`);
     }
-    return {plans,sites,sources};
+    return {plans,sites,sources,tagPairs};
 }
-function emit(dir,plans){
+function emit(dir,plans,tagPairs=[]){
     const out=["package com.gba2apk.game;","final class NativeSpritePaletteCatalog {"];
     for(const [i,p] of plans.entries()){
         out.push(`    static int field${i}(Game g,int address,boolean tag){`,"        switch(address){");
         for(const r of p.rows.values())out.push(`            case ${hex(r.addr)}:return tag?${r.tag}:${hex(r.data)};`);
         out.push("        } return tag?g.ldrh(address+4):g.rw(address);","    }");
+    }
+    for(const [i,t] of tagPairs.entries()){
+        out.push(`    private static final int[] TAG${i}={${t.left.concat(t.right).join(",")}};`,
+            `    static int tag${i}(Game g,int p,boolean tiles){int d=p-${hex(t.base)}-(tiles?${2*t.left.length}:0);`,
+            `        if(d>=0&&d<${2*t.left.length}&&(d&1)==0)return TAG${i}[d/2+(tiles?${t.left.length}:0)];`,
+            "        return g.ldrh(p);","    }");
     }
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeSpritePaletteCatalog.java"),out.join("\n")+"\n",{flag:"wx"});

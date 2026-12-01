@@ -1601,7 +1601,7 @@ if (javaDir) {
     spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors,spriteLayout.tagReads,actorSprites);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
-  if(spritePalette&&spritePalette.plans.length)spritePaletteModule.emit(javaDir,spritePalette.plans);
+  if(spritePalette&&(spritePalette.plans.length||spritePalette.tagPairs?.length))spritePaletteModule.emit(javaDir,spritePalette.plans,spritePalette.tagPairs);
   if(paletteBuffer&&(paletteBuffer.plans.length||fadeColors.colors.size||paletteRows.rows.size||indexedFade.plans.length))
     paletteBufferModule.emit(javaDir,paletteBuffer.plans,fadeColors.colors,paletteRows.rows,indexedFade.plans);
   if(frameSkin&&frameSkin.plans.length)frameSkinModule.emit(javaDir,frameSkin.plans);

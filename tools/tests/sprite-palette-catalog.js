@@ -4,7 +4,7 @@ const fs=require("node:fs"),assert=require("node:assert/strict"),catalog=require
 const dir=process.argv[2],ROM=0x08000000;
 for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
     [0,0x340,0x960,0,0xa00,0xb00,0xb80,0xc80],[1,0x410,0x980,0xa00,0xb00,0xc00,0xc80,0xd80]]){
-    const b=Buffer.alloc(0x1600);fs.readFileSync(`${dir}/palette-buffer-${id}.gba`).copy(b,0,0,0xf00);
+    const b=Buffer.alloc(0x1a00);fs.readFileSync(`${dir}/palette-buffer-${id}.gba`).copy(b,0,0,0xf00);
     const w=(p,v)=>b.writeUInt32LE(v>>>0,p),h=(p,v)=>b.writeUInt16LE(v,p);
     const ops=(p,a)=>a.forEach((v,i)=>h(p+2*i,v));
     const bl=(p,to)=>{const x=to-p-4;h(p,0xf000|((x>>12)&2047));h(p+2,0xf800|((x>>1)&2047));};
@@ -67,6 +67,24 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         x=>x.writeUInt32LE(stop,indexBook+4),x=>x.writeUInt16LE(0x800f,shade+20),
         x=>x.writeUInt32LE(1,indexBook+variants*8+4)]){
         const bad=Buffer.from(b);change(bad);assert.equal(lookup(bad),undefined);
+    }
+    const duo=0x1610+id*0x46,tagPool=(duo+76)&~3,tiles=0x1720+id*0x40,tileMap=0x1800+id*0x24,
+        tags=0x1910+id*0x22,tagsN=3+id;
+    ops(duo,[0xb570,0x4646,0xb440,0x1c05,0x1c0e,0x4690,0x062d,0x0e2d,0,0x006c,0x1820,
+        0x8800,0,0,0x0100,0x4641,0x794a,0x210f,0x4011,0x4301,0x4640,0x7141,0,0x1824,0x8820,
+        0,0,0x1c31,0x3140,0x8008]);
+    lit(duo+16,0,tagPool,ROM+tags);lit(duo+44,0,tagPool+4,ROM+tags+2*tagsN);
+    bl(duo+24,finder);bl(duo+50,tiles);
+    ops(tiles,[0xb500,0x0400,0x0c00,0,0,0x0600,0x0e01,0x29ff,0xd006,0x4800,0x0089,0x1809,0x8808,0xe002]);
+    bl(tiles+6,tileMap);
+    ops(tileMap,[0xb500,0x0400,0x0c02,0x2100,0x4b00,0x0048,0x18c0,0x8800,0x4290,0xd103]);
+    const left=Array.from({length:tagsN},(_,i)=>3+i*2),right=left.map(x=>x+40);
+    ops(tags,left.concat(right));
+    assert.deepEqual(catalog.prepare(b).tagPairs,[{base:ROM+tags,left,right}]);
+    for(const edit of [x=>x.writeUInt16LE(0x8809,duo+22),x=>x.writeUInt16LE(0x0080,duo+18),
+        x=>x.writeUInt32LE(ROM+tags+1,tagPool+4),x=>x.writeUInt16LE(65535,tags+2),
+        x=>x.writeUInt16LE(4,tags+2*tagsN)]){
+        const bad=Buffer.from(b);edit(bad);assert.equal(catalog.prepare(bad).tagPairs.length,0);
     }
     fs.writeFileSync(`${dir}/sprite-palettes-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-palettes-${id}.expect`,[ram,a,ROM+book,...expected].join(" ")+"\n");
