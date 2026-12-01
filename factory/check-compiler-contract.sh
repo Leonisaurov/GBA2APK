@@ -5,6 +5,7 @@ d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
 mkdir "$d/staged" "$d/fixtures" "$d/emitted"
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 bash "$root/factory/stage-compiler.sh" "$d/staged"
+node "$root/factory/tests/check-module-closure.js" "$d/staged"
 node "$root/tools/tests/local-thumb-dispatch-fixture.js" "$d/fixtures"
 node "$root/tools/tests/thumb-mask-switch.js" "$d/fixtures"
 node "$root/tools/tests/bios-visual-fixture.js" "$d/fixtures"

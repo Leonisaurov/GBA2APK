@@ -1,0 +1,41 @@
+"use strict";
+const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
+const bundle=process.argv[2],root=path.resolve(__dirname,"../..");
+const read=p=>fs.readFileSync(p,"utf8");
+const unique=(values,label)=>{
+    const out=new Set(values);assert.equal(out.size,values.length,label+" has duplicates");return out;
+};
+const shim=read(path.join(bundle,"node-shim.js"));
+const loader=shim.match(/if\(\[(.*?)\]\.indexOf\(n\)>=0\)/s);
+assert.ok(loader,"packaged module loader list");
+const modules=unique(JSON.parse("["+loader[1]+"]").map(name=>{
+    assert.match(name,/^\.\/[a-z0-9_.-]+$/i);
+    return name.slice(2)+(name.endsWith(".js")?"":".js");
+}),"loader list");
+const java=read(path.join(root,"factory/src/com/gba2apk/factory/CompilerFiles.java"));
+const inputs=java.match(/String\[\] INPUTS=\{([^}]+)\};/s);
+assert.ok(inputs,"packaged Java input list");
+const platform=unique([...inputs[1].matchAll(/"([^"]+)"/g)].map(m=>m[1]),"Java inputs");
+const staged=new Set(fs.readdirSync(bundle));
+const expected=new Set(platform);
+expected.add("node-shim.js");
+assert.deepEqual(staged,expected,"stage-compiler.sh and CompilerFiles.java disagree");
+assert.deepEqual(modules,new Set([...staged].filter(f=>f.endsWith(".js")&&f!=="node-shim.js"&&f!=="recompiler.js")),
+    "the JS loader must permit precisely the staged source modules");
+
+// These paths require CLI-only audit or trace flags that node-shim never
+// passes. Keep the exceptions scoped to their importing file.
+const cliOnly=new Set(["translation-audit","palette-copy-lowering","tile-copy-lowering","startup-data-lowering",
+    "mixer-table-lowering","screen-map-lowering","ui-text-lowering"].map(name=>"recompiler.js:"+name+".js"));
+const used=new Set();
+for(const file of [...modules,"recompiler.js"]){
+    const source=read(path.join(bundle,file));
+    for(const [,name] of source.matchAll(/\brequire\(\s*["']\.\/([\w.-]+)["']\s*\)/g)){
+        const dep=name.endsWith(".js")?name:name+".js";
+        const edge=file+":"+dep;
+        if(cliOnly.has(edge)){used.add(edge);continue;}
+        assert.ok(modules.has(dep),`missing dependency ${file} → ${dep}`);
+    }
+}
+assert.deepEqual(used,cliOnly,"stale CLI-only dependency exception");
+console.log(`PASS staged compiler registry and static imports agree (${modules.size} modules)`);
