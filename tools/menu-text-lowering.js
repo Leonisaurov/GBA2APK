@@ -144,6 +144,28 @@ function prepare(rom,fontPlans=[]){
         for(const [off,rd,i] of [[76,0,1],[84,3,0],[100,0,2]])
             sites.set(ROM+f+off,`R[${rd}]=NativeMenuText.color(g,R[6],${i});`);
     }
+    // Placeholder expansion proves a second typed text consumer. Its
+    // source and destination can come from separate literal loads with
+    // a comparison that skips expansion when they are the same buffer.
+    const expanders=new Set();
+    for(const f of find(rom,0xffff,0xb530,HEADER,rom.length-0xec)){
+        if(shape(f,[0xb530,0x1c04,0x1c0d,0x782a,0x3501,0x1c10,0x38fa,0x2805])&&
+            shape(f+0x4c,[0x7022,0x3401,0x782a,0x3501,0x7022])&&
+            shape(f+0xe0,[0x20ff,0x7020,0x1c20,0xbc30,0xbc02,0x4708])&&bl(f+0x44)===f)
+            expanders.add(f);
+    }
+    for(const p of find(rom,0xf800,0xf000,HEADER+12,rom.length-3)){
+        if(!expanders.has(bl(p)))continue;
+        let source=null,dest=null;
+        if((h(p-12)&0xff00)===0x4a00&&(h(p-10)&0xff00)===0x4d00&&
+            shape(p-8,[0x42aa])&&(h(p-6)&0xff00)===0xd000&&
+            h(p-6)%256>=3&&good(p-2+2*(h(p-6)&255),2)&&(h(p-6)&255)<128&&shape(p-4,[0x1c28,0x1c11])){
+            source=lit(p-12);dest=lit(p-10);
+        }else for(const [a,b] of [[p-4,p-2],[p-2,p-4]]){
+            if((h(a)&0xff00)===0x4900&&(h(b)&0xff00)===0x4800){source=lit(a);dest=lit(b);break;}
+        }
+        if(source!==null&&dest!==null&&dest>=0x02000000&&dest<0x02040000&&decode(rom,source))roots.add(source);
+    }
     if(roots.size>256)return {sites:new Map(),exports,icons,glyphWidths:new Map(),attributes:new Map()};
     const begins=[...roots].sort((a,b)=>a-b);
     for(const [i,source] of begins.entries()){
@@ -163,6 +185,10 @@ function prepare(rom,fontPlans=[]){
         }
     }
     for(const p of widths)scan(p,p+0x24a);
+    for(const f of expanders)for(const offset of [6,0x38,0x50,0xc0,0xc8,0xd0]){
+        const op=h(f+offset);
+        if((op&0xfff8)===0x7828)sites.set(ROM+f+offset,`R[${op&7}]=NativeMenuText.read(g,R[5]);`);
+    }
     // Keypad icons use the shared 13-row table of tile number/width/height.
     // Link all three independent accessors before accepting the geometry.
     for(const p of find(rom,0xffff,0x0d80,HEADER+4,rom.length-14)){

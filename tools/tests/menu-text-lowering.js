@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=process.argv[2];
 for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,0x960,0x490,0x350,0xe20,0xe90]]){
-    const b=Buffer.alloc(0xc000),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
+    const b=Buffer.alloc(0xc400),w=(a,v)=>b.writeUInt32LE(v>>>0,a),h=(a,v)=>b.writeUInt16LE(v,a),
         seq=(p,ops)=>ops.forEach((v,n)=>h(p+2*n,v));
     const lit=(p,r,a)=>h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));
     const bl=(p,d)=>{const x=d-p-4;seq(p,[0xf000|((x>>12)&2047),0xf800|(x>>1&2047)]);};
@@ -187,7 +187,20 @@ for(const [id,fn,button,start,src,met] of [[0,0x880,0x430,0x310,0xd10,0xe08],[1,
     }
     const wrongStory=Buffer.from(b);wrongStory[list+4]++;
     assert.equal(api.prepare(wrongStory).pages.has(ROM+list),false);
+    const expander=0xc080+4*id,caller=0xc220+4*id,dialog=0xc300+16*id;
+    seq(expander,[0xb530,0x1c04,0x1c0d,0x782a,0x3501,0x1c10,0x38fa,0x2805]);
+    bl(expander+0x44,expander);
+    seq(expander+0x4c,[0x7022,0x3401,0x782a,0x3501,0x7022]);
+    seq(expander+0xe0,[0x20ff,0x7020,0x1c20,0xbc30,0xbc02,0x4708]);
+    lit(caller,2,caller+28);lit(caller+2,5,caller+32);w(caller+28,ROM+dialog);w(caller+32,0x02007300);
+    seq(caller+4,[0x42aa,0xd004,0x1c28,0x1c11]);bl(caller+12,expander);
+    b.set([0xb4+id,0xfd,1,0xfe,0xca,0xff],dialog);
+    assert.equal(api.prepare(b).exports.get(ROM+dialog)?.expr,0xb4+id);
+    for(const [pos,value] of [[expander+6,0x782b],[caller+6,0xd001],[caller+10,0x1c01]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(value,pos);
+        assert.equal(api.prepare(bad).exports.has(ROM+dialog),false);
+    }
     fs.writeFileSync(`${dir}/menu-text-${id}.gba`,b);
-    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes].join(" ")+"\n");
+    fs.writeFileSync(`${dir}/menu-text-${id}.expect`,[ROM+fn+0x22a,ROM+src,ROM+met,ROM+attr,id,ROM+fonts,ROM+cb+1,ROM+atlas,ROM+glyphs,ROM+colors,ROM+style,ROM+phrase,ROM+matrix,ROM+first,...bytes,ROM+dialog].join(" ")+"\n");
 }
 console.log("PASS typed button labels, controls, paired geometry and rejecting mutants");

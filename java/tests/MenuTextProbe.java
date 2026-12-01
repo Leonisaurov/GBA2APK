@@ -2,7 +2,7 @@ package com.gba2apk.game;
 public final class MenuTextProbe {
     public static void main(String[] args){
         int load=Integer.parseInt(args[0]),src=Integer.parseInt(args[1]),metrics=Integer.parseInt(args[2]);
-        for(int j=14;j<args.length;j++){
+        for(int j=14;j<args.length-1;j++){
             int expected=Integer.parseInt(args[j]),p=src+j-14;
             Game g=new Game(new byte[0]);g.R[4]=p;g.R[15]=load;g.CPSR|=32;
             if(Program.run(g,load|1)==0||g.R[0]!=expected||NativeMenuText.read(g,p)!=expected)
@@ -12,7 +12,7 @@ public final class MenuTextProbe {
         for(int i=0;i<13;i++)if(NativeMenuText.icon(g,metrics+4*i,metrics,0)!=i*2||
            NativeMenuText.icon(g,metrics+4*i,metrics,2)!=8*(1+i%3)||
            NativeMenuText.icon(g,metrics+4*i,metrics,3)!=12)throw new AssertionError("button geometry");
-        for(int p:new int[]{src-1,src+args.length-14}){
+        for(int p:new int[]{src-1,src+args.length-15}){
             try{NativeMenuText.read(g,p);throw new AssertionError("unproven text");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }
@@ -62,6 +62,10 @@ public final class MenuTextProbe {
         }
         try{NativeMenuText.page(g,matrix+24);throw new AssertionError("out-of-range page");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        int dialog=Integer.parseInt(args[args.length-1]);
+        for(int i=0;i<6;i++)
+            if(NativeMenuText.read(g,dialog+i)!=new int[]{0xb4+variant,0xfd,1,0xfe,0xca,0xff}[i])
+                throw new AssertionError("placeholder text reader contract");
         System.out.println("PASS detached pages and text, colors, widths, typed icon/font pixels");
     }
 }
