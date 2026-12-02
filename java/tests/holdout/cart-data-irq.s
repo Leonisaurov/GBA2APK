@@ -42,25 +42,43 @@ branch_key: .word measure+use_thumb
 measure:
     movs r3,#0
     str r2,[r4]
-    .rept 12
+.macro read_one
     ldr r6, cartridge_word
     nop
     str r6,[r7,#12]
     adds r3,#1
-    .endr
-    ldr r0, finish_key
-    bx r0
+.endm
 .else
 .arm
 measure:
     mov r3,#0
     str r2,[r4]
-    .rept 12
+.macro read_one
     ldr r6, cartridge_word
     nop
     str r6,[r7,#12]
     add r3,r3,#1
-    .endr
+.endm
+.endif
+.rept 3
+    read_one
+.endr
+cut_three:
+.rept 3
+    read_one
+.endr
+cut_six:
+.rept 3
+    read_one
+.endr
+cut_nine:
+.rept 3
+    read_one
+.endr
+.if use_thumb
+    ldr r0, finish_key
+    bx r0
+.else
     b finish
 .endif
 .align 2
@@ -100,4 +118,15 @@ irq_handler:
     bx lr
 .org 0x700
 cartridge_word: .word 0x5aa57491
+/* None of these instructions is reached by the guest. Seeding them
+ * before traversal adds block entries without modifying the measured path. */
+.org 0x750
+.if use_thumb
+.thumb
+.else
+.arm
+.endif
+seed_three: b cut_three
+seed_six:   b cut_six
+seed_nine:  b cut_nine
 .org 0x800

@@ -88,3 +88,21 @@ Las cargas literales probadas se convierten en valores tipados durante
 AOT: no hay lecturas de una ROM oculta en Java. El bloque largo y la
 ausencia de prefetch real impiden inferir la latencia exacta. Este
 diagnóstico no aísla su contribución relativa ni acredita hardware.
+
+**Control de cortes:** el mismo binario enlazado contiene tres ramas
+que el invitado no ejecuta. Se incluyen como entradas de diagnóstico
+sólo al traducir la variante partida, lo que fuerza claves Java
+después de las lecturas 3, 6 y 9. El arnés verifica que estas claves
+no existan en el Java unido y que sí existan en el partido. mGBA
+ejecuta el mismo binario una vez por pareja: no se agrega un salto
+ejecutado ni cambia la secuencia de opcodes medida.
+
+Con las dos configuraciones WAITCNT, Java fetch ARM pasa de ver IRQ
+después de 12 cargas a verla después de 9. Java normal ARM y las
+dos modalidades Thumb se quedan en 12; sus cortes previos no bastan
+para observar un IRQ ya pendiente en estas mediciones. Los controles
+funcionales siguen iguales. Comparar los dos Java aísla el efecto
+de la partición del coste de instrucciones adicionales del invitado.
+No separa las decisiones del planificador de los costes Java
+que también pueden cambiar con la partición (el muestreo del timer
+normal ARM difiere incluso cuando ambos terminan con 12 lecturas).
