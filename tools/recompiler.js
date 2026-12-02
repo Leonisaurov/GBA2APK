@@ -1839,7 +1839,7 @@ if (javaDir) {
     const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
     if(packedSample)emitted=packedSample;
     const immutableReads=ins.thumb?[["immutable-cart",normalGamePak?.sites.get(address)]]:[
-      ["vram-upload",vramUploads?.sites.get(address)],["decimal-or-marker",decimalPairs?.sites.get(address)],
+      ["vram-upload",vramUploads?.sites.get(address)],["indexed-halfword-grid",vramUploads?.gridSites.get(address)],["decimal-or-marker",decimalPairs?.sites.get(address)],
       ["packed-tile-pair",packedTilePairs?.sites.get(address)],["partial-palette",partialPalettes?.armSites.get(address)]];
     emitted=guardedMemory.lower(emitted,immutableReads,auditPath?`ram-${ins.thumb?"thumb":"arm"}:${address}`:undefined);
     if(!ins.thumb&&indexedSprites?.assets.size&&spriteLayoutModule.indexedCopyLoop(rom,bank,ins.offset))
@@ -1901,7 +1901,8 @@ if (javaDir) {
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(ramMixerPcm?.groups.length)ramMixerPcmModule.emit(javaDir,rom,ramMixerPcm.groups);
-  if(vramUploads?.dispatches.length)vramUploadModule.emit(javaDir,vramUploads.dispatches);
+  if(vramUploads&&(vramUploads.dispatches.length||vramUploads.gridPlans.length))
+    vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
   if(typedCrt.length||initRanges.length||armStartupBanks.length)
     require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges,armStartupBanks);
@@ -2032,6 +2033,7 @@ if (javaDir) {
         wrappedMarkerCopies:decimalPairs?.markerPlans.length??0,
         packedTilePairCopies:packedTilePairs?.plans.length??0,
         partialBgr555Palettes:partialPalettes?.plans.length??0,
+        indexedHalfwordGrids:vramUploads?.gridPlans.length??0,
         vramTileUploads:vramUploads?.plans.length??0,
         vramTileAtlasUploads:vramUploads?.atlasPlans.length??0,
         vramTilePointerTables:vramUploads?.tablePlans.length??0,

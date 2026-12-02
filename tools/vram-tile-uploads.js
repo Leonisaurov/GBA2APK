@@ -12,7 +12,7 @@ const FILL=[
 ];
 const COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
 function vramTileUploads(rom,banks){
-    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[]},size=rom.length,
+    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map()},size=rom.length,
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
     const entries=new Set(),fills=new Set(),scopes=new Map();
     let totalRows=0;
@@ -134,6 +134,13 @@ function vramTileUploads(rom,banks){
         for(const group of reuse)if(addCases(entry,group))rows.push(...group);
         plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
+    result.gridPlans=indexedHalfwordGrids(rom,fit,literal,call,entries);
+    result.gridPlans.forEach((plan,i)=>{
+        const key=plan.entry+72,rows=result.gridSites.get(key)||[];
+        rows.push({guard:`Program.NO_CARTRIDGE&&g.cond(10)&&NativeVramTiles.Grid${i}.matches(g)`,
+                   assignment:`NativeVramTiles.Grid${i}.apply(g);`});
+        result.gridSites.set(key,rows);
+    });
     for(const [entry,rows] of scopes){
         const i=result.dispatches.length;
         result.dispatches.push(rows);
@@ -143,6 +150,57 @@ function vramTileUploads(rom,banks){
         });
     }
     return result;
+}
+// A stack-carried, 32-byte record of a connected 4x4 halfword grid. The
+// neighboring indexed tables establish the record count, not a ROM title
+// or the first plausible bytes at the effective address.
+function indexedHalfwordGrids(rom,fit,literal,call,entries){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),plans=[];
+    const at=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x2220,0xc0,rom.length-1):
+        (function*(){for(let p=0xc0;p+2<=rom.length;p+=2)if(h(p)===0x2220)yield p;})();
+    for(const marker of at){
+        const p=marker+2;
+        if(!fit(p-102,136)||h(p-6)!==0x9901||h(p-4)!==0x4640||
+           h(p-100)!==0x0164||h(p-52)!==0x1965||h(p-48)!==0x9501)continue;
+        const v=call(p);
+        if(!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8)-56))continue;
+        // Four related catalog bases are each indexed by the same scaled R4.
+        const siblings=[-102,-94,-88,-82].map((off,i)=>{
+            const at=p+off,add=at+(i===0?4:2);
+            return h(add)===0x18e3&&h(add+2)===0x9302+i?literal(at,3):null;
+        });
+        const source=literal(p-58,5);
+        if(source===null||siblings.some(x=>x===null))continue;
+        const sorted=siblings.concat(source).sort((a,b)=>a-b),stride=sorted[1]-sorted[0],count=stride/32;
+        if(count<4||count>64||!Number.isInteger(count)||sorted.some((x,i)=>x!==sorted[0]+i*stride))continue;
+        // The caller reloads its stack slot, allocates/forwards 32 bytes,
+        // then walks halfwords from the copied buffer, not pixels in VRAM.
+        if([0x2500,0x4483,0x465f,0x46ab,0x465b,0x003c,0x005d,0x4445,0x3c80,0x882b,0x2b00]
+            .some((x,i)=>h(p+12+i*2)!==x))continue;
+        function validGrid(base){
+            const from=base-ROM;
+            if((base&3)||!fit(from,stride)||!(from+stride<=p-102||from>=p+34))return false;
+            for(let j=0;j<count;j++){
+                let bits=0,occupied=0;
+                for(let i=0;i<16;i++){
+                    const x=h(from+j*32+i*2);
+                    if(!x)continue;
+                    if(x>0x01ff||(x&15)!==1)return false;
+                    bits|=1<<i;occupied++;
+                }
+                if(occupied!==4)return false;
+                let reached=bits&-bits;
+                for(let i=0;i<3;i++)reached|=bits&((reached&0xeeee)>>>1|(reached&0x7777)<<1|reached>>>4|reached<<4);
+                if(reached!==bits)return false;
+            }
+            return true;
+        }
+        if(!sorted.every(validGrid))continue;
+        plans.push({source,count,entry:w(v+8)-56,link:(ROM+p+4)|1,
+            bytes:Array.from({length:stride},(_,i)=>rom.readUInt8(source-ROM+i))});
+        if(plans.length===8)break;
+    }
+    return plans;
 }
 function selectedTilePages(rom,fit,literal,call,entries,banks){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),result=[];
@@ -218,7 +276,7 @@ function selectedTilePages(rom,fit,literal,call,entries,banks){
 // A return-address search narrows the candidate group before checking the
 // original R0/R1/R2 and the optional published pointer. No program state is
 // changed by a match. Assets that are exact slices reuse the original data.
-function emit(dir,dispatches){
+function emit(dir,dispatches,gridPlans=[]){
     const out=["package com.gba2apk.game;","final class NativeVramTiles {"];
     dispatches.forEach((pending,index)=>{
         const rows=pending.slice().sort((a,b)=>a.link-b.link||a.source-b.source||a.dst-b.dst),assets=[];
@@ -249,6 +307,26 @@ static void apply(Game g){
     String data=ASSETS[row[6]];
     for(int i=3;i<=10;i++,off+=4)r[i]=
         (data.charAt(off)&255)|((data.charAt(off+1)&255)<<8)|((data.charAt(off+2)&255)<<16)|((data.charAt(off+3)&255)<<24);
+    r[1]+=32;
+}
+}`);
+    });
+    gridPlans.forEach((plan,index)=>{
+        out.push(`static final class Grid${index}{`,
+            'private static final String BYTES="'+plan.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'";',
+            `static boolean matches(Game g){
+    int[] r=g.R;
+    if(r[14]!=${hex(plan.link)}||r[2]!=0||(r[0]&3)!=0||(r[13]&3)!=0)return false;
+    if(!(r[0]>=0x02000000&&r[0]<=0x0203ffe0||r[0]>=0x03000000&&r[0]<=0x03007fe0))return false;
+    int off=r[1]-${hex(plan.source)};
+    return off>=0&&off<=BYTES.length()-32&&(off&31)==0&&
+        (r[13]>=0x02000000&&r[13]<=0x0203ffdc||r[13]>=0x03000000&&r[13]<=0x03007fdc)&&
+        g.rw(r[13]+32)==r[1];
+}
+static void apply(Game g){
+    int[] r=g.R;int off=r[1]-${hex(plan.source)};
+    for(int i=3;i<=10;i++,off+=4)r[i]=(BYTES.charAt(off)&255)|((BYTES.charAt(off+1)&255)<<8)|
+        ((BYTES.charAt(off+2)&255)<<16)|((BYTES.charAt(off+3)&255)<<24);
     r[1]+=32;
 }
 }`);
