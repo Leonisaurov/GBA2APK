@@ -3,6 +3,7 @@
 // Produce only call-site-owned read plans; the original stores, flags,
 // loop, writeback, and zero-size path are deliberately not replaced.
 const find=require("./halfword-candidates");
+const {keyRepeatStartupRecords}=require("./crt-resource-audit");
 const ROM=0x08000000, MAX_BYTES=4096;
 function describe(rom){
     const plans=[],fit=(p,n)=>Number.isInteger(p)&&p>=0&&p+n<=rom.length;
@@ -111,7 +112,17 @@ function collect(rom){
     // The allocator slice is generated from its separately proved schema.
     if(rows.some(r=>r.layout!=="legacy")){
         const data=rows.find(r=>r.section==="data"&&r.bytes);
-        return data?newlibBins(rom,data):[];
+        if(!data)return [];
+        const plans=newlibBins(rom,data);
+        for(const dst of keyRepeatStartupRecords(rom,{source:data.src,destination:data.dst,bytes:data.bytes},true)){
+            const src=data.src+dst-data.dst,at=src-ROM;
+            // Canonical libtonc defaults only. Runtime reads and setter
+            // writes are unchanged, including after pause/save/restore.
+            if(rom.readUInt32LE(at)!==0x03ff0000||rom.readUInt32LE(at+4)!==0x001e3c3c||
+                plans.some(p=>dst<p.end&&p.dst<dst+8))continue;
+            plans.push({site:data.site,link:data.link,src,dst,end:dst+8,copyEnd:data.end,kind:"toncRepeat"});
+        }
+        return plans;
     }
     if(rows.some(r=>r.bytes>MAX_BYTES))return [];
     return rows.filter(r=>r.bytes).map(({site,link,src,dst,end,bytes})=>
@@ -127,6 +138,11 @@ function emitJava(dir,plans){
         ?`static int word${i}(int index){
 if(index<0||index>=258)throw new IllegalStateException("Newlib malloc bin fuera de rango");
 return index<2?0:${p.dst}+8*((index-2)>>>1);}`
+        :p.kind==="toncRepeat"
+        ?`static int word${i}(int index){
+if(index==0)return 0x03ff0000;
+if(index==1)return 0x001e3c3c;
+throw new IllegalStateException("Tonc keypad repeat fuera de rango");}`
         :`static int word${i}(int index){switch(index){
 ${p.words.map((v,k)=>`case ${k}:return 0x${v.toString(16)};`).join("\n")}
 default:throw new IllegalStateException("GNU CRT word fuera de rango");}}`).join("\n");

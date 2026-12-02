@@ -216,27 +216,45 @@ function xoshiroStartupStates(rom,row){
 // Mixed .data copies may initialize a mutable keypad-repeat record.
 // Prove the hardware input, previous/current key state, mask, decrement,
 // reload and output stores as one corridor; only its two words are typed.
-function keyRepeatStartupRecords(rom,row){
+function keyRepeatStartupRecords(rom,row,compact=false){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p);
     const start=row.destination,end=start+row.bytes,src=row.source-ROM,result=new Set();
     if((start&3)||start<0x03000000||end>0x03007ffc)return result;
-    const shape=[null,null,0x8811,0xb510,0x8019,null,0x881b,0x43db,0x2000,0x059b,0x0d9b,0x8013,
-        null,0x8010,0x7950,0x2800,0xd00d,0x8854,0x4059,0x4221,0xd10c,0x7911,0x3901,0x0609,
-        0x0e09,0x7111,0xd103,0x7991,0x401c,0x7111,0x8014,0xbc10,0xbc01,0x4700,0x8013,0x7110,0xe7f9];
-    const rd=new Map([[0,2],[1,3],[5,3],[12,2]]);
+    const shape=compact
+        ?[0xb510,null,0x8811,null,0x8051,0x881b,0x43db,0x2000,0x059b,0x0d9b,0x8013,
+            null,0x8010,0x7950,0x2800,0xd00d,0x8854,0x4059,0x4221,0xd10c,0x7911,0x3901,0x0609,
+            0x0e09,0x7111,0xd103,0x7991,0x4023,0x7111,0x8013,0xbc10,0xbc01,0x4700,0x7110,0x8013,0xe7f9]
+        :[null,null,0x8811,0xb510,0x8019,null,0x881b,0x43db,0x2000,0x059b,0x0d9b,0x8013,
+            null,0x8010,0x7950,0x2800,0xd00d,0x8854,0x4059,0x4221,0xd10c,0x7911,0x3901,0x0609,
+            0x0e09,0x7111,0xd103,0x7991,0x401c,0x7111,0x8014,0xbc10,0xbc01,0x4700,0x8013,0x7110,0xe7f9];
+    const rd=new Map(compact?[[1,2],[3,3],[11,2]]:[[0,2],[1,3],[5,3],[12,2]]);
     const size=2*shape.length;
     const halfRam=a=>a!==null&&!(a&1)&&(a>=0x02000000&&a<=0x0203fffe||a>=0x03000000&&a<=0x03007ffa);
-    for(const read of candidateOffsets(rom,0xffff,0x7950,0xc0+28,rom.length-(size-28)+1)){
-        const p=read-28;
+    const anchor=compact?26:28;
+    for(const read of candidateOffsets(rom,0xffff,0x7950,0xc0+anchor,rom.length-(size-anchor)+1)){
+        const p=read-anchor;
         if(overlaps(src,row.bytes,p,size)||!shape.every((op,i)=>op===null?
             h(p+2*i)>>>8===(0x48|rd.get(i)):h(p+2*i)===op))continue;
         const literal=i=>{
             const pc=p+2*i,pool=((pc+4)&~3)+4*(h(pc)&255);
             return pool>=p+size&&pool+4<=rom.length&&!overlaps(src,row.bytes,pool,4)?w(pool):null;
         };
-        const cur=literal(0),prev=literal(1),base=literal(12);
-        if(literal(5)!==0x04000130||base===null||(base&3)||base<start||base+8>end||
+        const cur=literal(compact?1:0),prev=compact?cur+2:literal(1),base=literal(compact?11:12);
+        if(literal(compact?3:5)!==0x04000130||base===null||(base&3)||base<start||base+8>end||
             !halfRam(cur)||!halfRam(prev)||cur===prev||overlaps(cur,2,base,8)||overlaps(prev,2,base,8))continue;
+        if(compact){
+            // This libtonc form places the read and both setters after
+            // key_wait; all three must resolve to the same record.
+            const setter=(q,ops)=>{
+                if(!fits(q,2+2*ops.length,rom.length)||overlaps(src,row.bytes,q,2+2*ops.length))return false;
+                const word=h(q),pool=((q+4)&~3)+4*(word&255);
+                return word>>>8===0x4b&&pool>=q+2+2*ops.length&&pool+4<=rom.length&&
+                    !overlaps(src,row.bytes,pool,4)&&w(pool)===base&&ops.every((op,i)=>h(q+2+2*i)===op);
+            };
+            if(!setter(p+0x78,[0x881b,0x4018,0x4770])||
+                !setter(p+0x84,[0x0580,0x0d80,0x8058,0x4770])||
+                !setter(p+0x94,[0x0600,0x0e00,0x7158,0x7199,0x7118,0x4770]))continue;
+        }
         const a=src+(base-start),mask=h(a+2),counter=b(a+4),gate=b(a+5),reload=b(a+6);
         if(h(a)!==0||(mask&~0x3ff)!==0||!gate||!reload||counter>Math.max(gate,reload)||b(a+7)!==0)continue;
         result.add(base);
@@ -1713,4 +1731,4 @@ function ordinaryCartModeProbe(rom){
     return result;
 }
 
-module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,clippedPackedGlyphRows,classicErasedSlotProbe,ordinaryCartModeProbe,emitJava};
+module.exports={keyRepeatStartupRecords,crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,clippedPackedGlyphRows,classicErasedSlotProbe,ordinaryCartModeProbe,emitJava};

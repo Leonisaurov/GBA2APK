@@ -163,3 +163,32 @@ for(const shift of [0,0x60]){
     }
 }
 console.log("PASS newlib allocator bin formula, two relocated consumers, exact range and malformed/unowned rejection");
+
+for(const shift of [0,0x60]){
+    const b=linkedFixture(shift,0x1200),data=describe(b)[0],q=0x380+shift;
+    const dst=data.dst+0x80+shift,src=data.src+dst-data.dst,at=src-0x08000000;
+    const seq=(at,words)=>words.forEach((v,i)=>b.writeUInt16LE(v,q+at+2*i));
+    seq(0,[0xb510,0x4a11,0x8811,0x4b11,0x8051,0x881b,0x43db,0x2000,0x059b,0x0d9b,0x8013,
+        0x4a0e,0x8010,0x7950,0x2800,0xd00d,0x8854,0x4059,0x4221,0xd10c,0x7911,0x3901,0x0609,
+        0x0e09,0x7111,0xd103,0x7991,0x4023,0x7111,0x8013,0xbc10,0xbc01,0x4700,0x7110,0x8013,0xe7f9]);
+    for(const [i,value] of [[0x48,0x03000100],[0x4c,0x04000130],[0x50,dst],
+        [0x80,dst],[0x90,dst],[0xa4,dst]])b.writeUInt32LE(value,q+i);
+    seq(0x78,[0x4b01,0x881b,0x4018,0x4770]);
+    seq(0x84,[0x4b02,0x0580,0x0d80,0x8058,0x4770]);
+    seq(0x94,[0x4b03,0x0600,0x0e00,0x7158,0x7199,0x7118,0x4770]);
+    b.writeUInt32LE(0x03ff0000,at);b.writeUInt32LE(0x001e3c3c,at+4);
+    assert.deepEqual(collect(b),[{site:data.site,link:data.link,src,dst,end:dst+8,
+        copyEnd:data.end,kind:"toncRepeat"}]);
+    const cond=require("../thumb-gnu-startup-copy").guard(collect(b)).slice(3).split("){")[0];
+    const test=new Function("R",`return ${cond};`);
+    for(const offset of [-4,0,2,4,8]){
+        const r=[];r[14]=data.link;r[4]=data.end;
+        r[2]=dst+offset;r[1]=src+offset;r[3]=data.end-r[2];
+        assert.equal(test(r),offset===0||offset===4);
+    }
+    for(const [p,v,n] of [[q+0x4c,0x04000132,4],[q+0x90,dst+4,4],[q+0x9c,0x7198,2],
+        [at,0x03ff0001,4],[at+4,0x011e3c3c,4],[at+4,0x001e3c3b,4]]){
+        const bad=Buffer.from(b);bad.writeUIntLE(v,p,n);assert.deepEqual(collect(bad),[]);
+    }
+}
+console.log("PASS canonical Tonc key repeat, two relocated associations, and rejection of neighbors or variant fields");
