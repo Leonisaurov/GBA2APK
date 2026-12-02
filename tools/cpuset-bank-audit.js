@@ -308,7 +308,10 @@ function classify(rom,bank,details=false){
             }
         }else{
             const cond=instr>>>28;
-            if((instr&0x0e000000)===0x0a000000&&cond!==15){
+            if(cond===15){
+                // ARMv4T NV never executes. It cannot name a copied
+                // bank entry, a live literal, or an indirect frontier.
+            }else if((instr&0x0e000000)===0x0a000000){
                 const target=p+8+4*signed(instr&0xffffff,24);
                 edge(target,false,null,true,(instr&0x01000000)?"call":"branch");
                 if((instr&0x01000000)&&mayReturnAfterCall(p,target,false))edge(p+4,false);
@@ -397,22 +400,26 @@ function classify(rom,bank,details=false){
                         !(target>=bank.source&&target<bank.source+bank.bytes)){
                         externalTargets.add(target);
                         guardedCalls.push({offset:p-start,literalOffset:at-start,target});
-                    }else findings.add("lectura ARM indirecta al PC");
+                    }else{
+                        findings.add("lectura ARM indirecta al PC");
+                        unresolved.add(bank.dest+p-start);
+                    }
                     next=cond!==14;
                 }
             }else if((instr&0x0c10f000)===0x0410f000){
-                findings.add("lectura ARM indirecta al PC");next=cond!==14;
+                findings.add("lectura ARM indirecta al PC");
+                unresolved.add(bank.dest+p-start);next=cond!==14;
             }else if((instr&0x0c000000)===0&&((instr>>>12)&15)===15&&
                      ![8,9,10,11].includes((instr>>>21)&15)){
                 const ret=(instr&0x0fffffff)===0x01a0f00e;
                 if(!ret)findings.add("control ARM indirecto");
                 next=cond!==14;
-            }else if(cond!==15&&(instr&0x0e100000)===0x08100000&&((instr&0x8000)||!(instr&65535))){
+            }else if((instr&0x0e100000)===0x08100000&&((instr&0x8000)||!(instr&65535))){
                 // Empty LDM also fetches a PC from memory. Unlike the
                 // ordinary LDM SP!,{...,PC} form, don't assume a return.
                 if(!(instr&65535)||((instr>>>16)&15)!==13){
                     findings.add("control ARM indirecto");
-                    if(!(instr&65535))unresolved.add(bank.dest+p-start);
+                    unresolved.add(bank.dest+p-start);
                 }
                 next=cond!==14;
             }

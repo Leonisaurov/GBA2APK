@@ -111,6 +111,34 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert.deepEqual(ordinary.findings,[]);
         assert.deepEqual(ordinary.instructions.map(x=>x.offset),[0,2,4]);
     }
+    // All four address modes, with and without writeback: empty LDM
+    // transfers PC, whereas empty STM stores PC and follows through.
+    for(const mode of [0,0x00800000,0x01000000,0x01800000])for(const wb of [0,0x00200000]){
+        const x=Buffer.from(arm);
+        x.writeUInt32LE(0xe12fff1e,src+4);
+        for(const [op,stops] of [[0xe8110000,true],[0xe8010000,false],[0x08110000,false],[0xf8110000,false]]){
+            x.writeUInt32LE((op|mode|wb)>>>0,src);
+            const model=api.classify(x,armPlan,true);
+            assert.deepEqual(model.instructions.map(i=>i.offset),stops?[0]:[0,4]);
+            const canLoad=(op>>>28)!==15&&(op&0x00100000)!==0;
+            assert.deepEqual(model.unresolved,canLoad?[dest]:[]);
+        }
+    }
+    // Predication retains both edges; NV cannot perform a memory access
+    // or consume a literal. Nonempty LDM via a general base is not a return.
+    for(const [op,pending,literals] of [
+        [0xf12fff13,false,[]],[0xf591f000,false,[]],[0xf59ff000,false,[]],
+        [0xf5910000,false,[]],[0xf1a0f003,false,[]],[0x1591f000,true,[]],
+        [0x159ff000,true,[8]],[0x18b18003,true,[]]
+    ]){
+        const x=Buffer.from(arm);
+        x.writeUInt32LE(op>>>0,src);x.writeUInt32LE(0xe12fff1e,src+4);
+        const model=api.classify(x,armPlan,true);
+        assert.deepEqual(model.instructions.map(i=>i.offset),[0,4]);
+        assert.deepEqual(model.unresolved,pending?[dest]:[],"opcode "+op.toString(16));
+        assert.deepEqual(model.literals,literals);
+        assert.equal(model.findings.length>0,pending);
+    }
     if(process.argv[2]){
         const ret=copy+14;
         w(0,0xea00002e);b[0xb2]=0x96;
