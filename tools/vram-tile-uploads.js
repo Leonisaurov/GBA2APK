@@ -618,8 +618,14 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
         const second=eq(p-26,0x22ac,0x005b,0x50f7)&&literal(p-20,3)!==null&&
             eq(p-18,0x83ab,0x84ab)&&literal(p-14,3)!==null&&eq(p-12,0x3108,0x622b,0x0052)&&
             eq(p-4,0x50b1,0x3a39,0x6819)&&eq(p+4,0x3aff)&&eq(p+10,0x003a,0x23a6,0x3a10,0x005b,0x50f2);
-        if(!first&&!second)continue;
-        const slot=literal(p-(first?8:6),3),dst=literal(p+(first?-2:2),0),callSite=p+(first?4:6),q=call(callSite);
+        // An overlay reuses the same published tile, but materializes
+        // the count directly rather than sharing the adjacent arithmetic.
+        const overlay=eq(p-8,0x683b,0x932d)&&eq(p-2,0x2220)&&
+            eq(p+8,0x2280)&&literal(p+10,3)!==null&&eq(p+12,0x81b3,0x82b3)&&
+            literal(p+16,3)!==null&&eq(p+18,0x6133);
+        if(!first&&!second&&!overlay)continue;
+        const slot=literal(p-(first?8:second?6:4),3),dst=literal(p+(first?-2:2),0),
+            callSite=p+(first||overlay?4:6),q=call(callSite);
         if(!fit(q,12)||(q&3)||
             w(q)!==0xe7fd4778||w(q+4)!==0xe51ff004||!entries.has(w(q+8)-56)||
             slot===null||(slot&3)||slot<0x03000000||slot>0x03007ffc||
@@ -659,7 +665,8 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
             const off=source-ROM;
             if(rows.some(r=>r.source===source))continue;
             const protectedRanges=[[p-26,46],[q,12],[pool(lp),4],[sw.table-ROM,sw.targets.length*4],
-                [jump-16,20],...selected.map(x=>[x.lo,12]),...banks.map(b=>[b.source-ROM,b.bytes])];
+                [jump-16,20],...(overlay?[p-4,p+2,p+10,p+16].map(at=>[pool(at),4]):[]),
+                ...selected.map(x=>[x.lo,12]),...banks.map(b=>[b.source-ROM,b.bytes])];
             if((off&3)||!fit(off,32)||protectedRanges.some(([a,n])=>off<a+n&&a<off+32))break;
             const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(off+i));
             rows.push({link:(ROM+callSite+4)|1,source,dst,n:32,bytes,live:{carrier:3,slot}});
