@@ -26,3 +26,15 @@ should change to a parity assertion if active-raster restore is
 implemented. Exact visual save/rewind should remain at published
 frame boundaries until the runtime can explicitly persist or
 reject an in-progress renderer.
+
+The same script also captures eight cycles before line 160, with a one-word
+one-shot VBlank DMA3 into VRAM and Timer0 about to overflow into cascaded
+Timer1. It stores the checkpoint in slot 2, compares the uninterrupted
+run with a fresh Java process, and restores/replays again in that process.
+A cycle before the edge, no transfer or IRQ is visible. At the edge the
+word and both distinct IF bits appear. After acknowledgement and a
+changed source word, the next timer period only raises Timer1 IRQ; DMA
+remains disabled, so a duplicate transfer cannot hide behind the same
+data. This is a pending-trigger checkpoint, not a snapshot inside a DMA
+beat or an active renderer, and neither equivalent Android playback nor
+interrupt-handler execution is claimed.

@@ -20,3 +20,6 @@ node "$root/tools/recompiler.js" "$d/fixture.gba" 32 --java-dir "$d/gen" --profi
  "$root/java/state/com/gba2apk/game/InstantSlots.java" "$root/java/tests/Headless.java" "$root/java/tests/MidframeHardwareReplayProbe.java"
 rm "$d/fixture.gba"
 timeout 20 "${j}java" -cp "$d/classes" com.gba2apk.game.MidframeHardwareReplayProbe "$d"
+for step in capture replay; do
+ timeout 20 "${j}java" -cp "$d/classes" com.gba2apk.game.MidframeHardwareReplayProbe "$d" "$step"
+done

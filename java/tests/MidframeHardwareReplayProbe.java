@@ -82,8 +82,45 @@ public final class MidframeHardwareReplayProbe {
         need(exact[90*240+1]==resumed[90*240+1],"later undisturbed lines still agree");
         System.out.println("KNOWN LIMIT: an in-progress captured raster loses prior visible samples in diagnostic restore");
     }
+    private static final int DST=VRAM+0x100,SRC=RAM+0x100,
+        DMA3=IO+0xd4, CTRL=IO+0xde, IF=IO+0x202, IRQS=(1<<11)|(1<<4);
+    private static void hardwareEdge(Game g)throws Exception{
+        advance(g,7);
+        need(g.rh(IO+6)==159&&g.rw(DST)==0&&(g.rh(IF)&IRQS)==0,"one cycle before DMA and cascaded IRQ");
+        advance(g,1);
+        need(g.rh(IO+6)==160&&g.rw(DST)==0x12345678&&(g.rh(IF)&IRQS)==IRQS,
+            "VBlank transfers DMA and Timer0 overflow cascades Timer1 on same cycle");
+        need((g.rh(CTRL)&0x8000)==0,"one-shot DMA is disabled");
+        g.wh(IF,IRQS);g.ww(SRC,0x89abcdef);
+        advance(g,7);
+        need(g.rw(DST)==0x12345678&&(g.rh(IF)&IRQS)==0,"acknowledgment and no DMA replay");
+        advance(g,1);
+        need(g.rw(DST)==0x12345678&&(g.rh(IF)&IRQS)==(1<<4),
+            "next timer period interrupts, but DMA cannot transfer again");
+    }
+    private static void hardwareEdgeReplay(Path dir,boolean capture)throws Exception{
+        Path state=dir.resolve("pending-dma-timer.state");
+        InstantSlots slots=new InstantSlots(dir,Program.ROM_SHA256,1);
+        Game g=new Game(new byte[0]);
+        if(capture){
+            advance(g,Game.LINE*160-8);
+            g.ww(SRC,0x12345678);g.ww(DMA3,SRC);g.ww(DMA3+4,DST);
+            g.wh(DMA3+8,1);g.wh(CTRL,0xd400);
+            g.wh(IO+0x104,0xffff);g.wh(IO+0x106,0xc4);
+            g.wh(IO+0x100,0xfff8);g.wh(IO+0x102,0x80);
+            Headless.checkpoint(g,state,true);slots.save(2,Files.readAllBytes(state));Files.delete(state);
+            hardwareEdge(g);
+        }else{
+            Files.write(state,slots.load(2).payload());
+            Headless.checkpoint(g,state,false);hardwareEdge(g);
+            Headless.checkpoint(g,state,false);hardwareEdge(g);
+            System.out.println("PASS one-shot VBlank DMA and cascaded Timer1 IRQ: continuous, new JVM, warm replay");
+        }
+    }
     public static void main(String[] args)throws Exception{
         need(Program.NO_CARTRIDGE,"must be detached");
-        Path tmp=Paths.get(args[0]);quiescentReplay(tmp);activeRasterLimit(tmp);
+        Path tmp=Paths.get(args[0]);
+        if(args.length>1){hardwareEdgeReplay(tmp,args[1].equals("capture"));return;}
+        quiescentReplay(tmp);activeRasterLimit(tmp);
     }
 }
