@@ -72,15 +72,19 @@
         "thumb-dispatch",
         "pc-biased-thumb-dispatch",
         "indexed-absolute-thumb-dispatch",
+        "thumb-gcc-branch-guards",
         "inline-published-thumb-dispatch",
         "semantic-ram-tables",
         "thumb-callback-catalog",
         "thumb-phase-chain",
         "computed-bucket-vtables",
         "thumb-enum-tables",
+        "thumb-delay-selector",
         "iwram",
         "memory-ranges",
         "arm-inline-scalar",
+        "arm-derived-word",
+        "arm-derived-writeback",
         "bounded-scalar-fields",
         "string-pointer-copies",
         "inline-allocated-ascii",
@@ -126,6 +130,7 @@
         "dma-ram-copy",
         "dma-arm-stm",
         "partial-crt-code-islands",
+        "crt-packed-lane-scalar",
         "crt-reentrancy",
         "iwram",
         "memory-ranges",
@@ -157,6 +162,10 @@
         "packed-slice-tiles",
         "packed-tile-pair-copy",
         "bgr555-partial-palette",
+        "rolling-bgr555",
+        "paired-pram-colors",
+        "settings-vram-tile",
+        "tagged-renderer-row-atlas",
         "vram-tile-uploads",
         "vram-tile-pointer-tables",
         "vram-tile-atlas",
@@ -425,6 +434,10 @@
       "bash": "java/check-semantic-ram-tables.sh",
       "quick": true
     },
+    "thumb-gcc-branch-guards": {
+      "bash": "java/check-thumb-gcc-branch-guards.sh",
+      "quick": true
+    },
     "indexed-absolute-thumb-dispatch": {
       "bash": "java/check-indexed-absolute-thumb-dispatch.sh"
     },
@@ -457,6 +470,22 @@
     },
     "vram-tile-uploads": {
       "bash": "java/check-vram-tile-uploads.sh"
+    },
+    "rolling-bgr555": {
+      "node": "tools/tests/rolling-bgr555.js",
+      "quick": true
+    },
+    "paired-pram-colors": {
+      "node": "tools/tests/paired-pram-colors.js",
+      "quick": true
+    },
+    "settings-vram-tile": {
+      "node": "tools/tests/settings-vram-tile.js",
+      "quick": true
+    },
+    "tagged-renderer-row-atlas": {
+      "bash": "tools/tests/check-tagged-renderer-row-atlas.sh",
+      "quick": true
     },
     "bgr555-partial-palette": {
       "bash": "java/check-bgr555-partial-palette.sh"
@@ -506,6 +535,14 @@
     },
     "bounded-scalar-fields": {
       "bash": "java/check-bounded-scalar-fields.sh",
+      "quick": true
+    },
+    "arm-derived-word": {
+      "bash": "java/check-arm-derived-word.sh",
+      "quick": true
+    },
+    "arm-derived-writeback": {
+      "bash": "java/check-arm-derived-writeback.sh",
       "quick": true
     },
     "arm-inline-scalar": {
@@ -673,6 +710,10 @@
       "node": "tools/tests/thumb-callback-catalog.js",
       "quick": true
     },
+    "thumb-delay-selector": {
+      "node": "tools/tests/thumb-delay-selector.js",
+      "quick": true
+    },
     "thumb-enum-tables": {
       "node": "tools/tests/thumb-enum-tables.js",
       "quick": true
@@ -712,6 +753,10 @@
     },
     "crt-reentrancy": {
       "bash": "java/check-crt-reentrancy.sh",
+      "quick": true
+    },
+    "crt-packed-lane-scalar": {
+      "node": "tools/tests/crt-packed-lane-scalar.js",
       "quick": true
     },
     "partial-crt-code-islands": {
