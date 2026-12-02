@@ -10,7 +10,7 @@ public final class Game {
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
     private static final int IRQ_MASK=0x3fff;
     private static final int RECTANGULAR_WINDOW=0x80,OBJ_ALPHA=1<<16,OBJ_OPAQUE=1<<17,OBJ_MOSAIC=1<<18;
-    private static final int RASTER_FIELDS=16,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,MOSAIC_CHAR_SAMPLE=14,DISPLAY_SAMPLE=15,BITMAP_PAGE_BIT=1<<26,AFFINE_WRAP_BIT=1<<27,AFFINE_CURSOR=H*RASTER_FIELDS;
+    private static final int RASTER_FIELDS=16,GREEN_MAP_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,MOSAIC_CHAR_SAMPLE=14,DISPLAY_SAMPLE=15,BITMAP_PAGE_BIT=1<<26,AFFINE_WRAP_BIT=1<<27,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private transient int[] activeRaster;
@@ -2114,15 +2114,17 @@ public final class Game {
                         int offset=16+4*bg;
                         raster[line+bg]=(raw16(io,offset)&511)|((raw16(io,offset+2)&511)<<9);
                     }
-                    raster[line+GREEN_SAMPLE]=io[2]&1;
                     // Bits 0..1 are sample status, 2..17 the backdrop,
                     // 18..25 the BG priorities, 26 the bitmap page, and 27..28 affine wrap.
-                    int priorities=0,charBases=0;
+                    int priorities=0,charBases=0,mapBases=0;
                     for(int bg=0;bg<4;bg++){
                         int config=io[8+bg*2]&15;
                         priorities|=(config&3)<<(bg*2);
                         charBases|=(config>>>2)<<(bg*2);
+                        mapBases|=(io[9+bg*2]&31)<<(bg*5);
                     }
+                    // Green Swap in bit 0, text map bases in bits 1..20.
+                    raster[line+GREEN_MAP_SAMPLE]=(mapBases<<1)|(io[2]&1);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
                     int wrap=((io[0x0d]>>>5)&1)|(((io[0x0f]>>>5)&1)<<1);
                     raster[line+DISPLAY_SAMPLE]=bitmapPage|(wrap*AFFINE_WRAP_BIT)|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
@@ -2309,7 +2311,7 @@ public final class Game {
             // Forced blank is white output, not a layer or a blend input.
             // Only this bit is sampled; other DISPCNT bits still use final state.
             if(forcedBlank(ctrl,raster,y)){Arrays.fill(drawPixels,y*W,(y+1)*W,-1);continue;}
-            if(!(raster==null?(io[2]&1)!=0:raster[y*RASTER_FIELDS+GREEN_SAMPLE]!=0))continue;
+            if(!(raster==null?(io[2]&1)!=0:(raster[y*RASTER_FIELDS+GREEN_MAP_SAMPLE]&1)!=0))continue;
             for(int i=y*W;i<(y+1)*W;i+=2){
                 int swap=(drawPixels[i]^drawPixels[i+1])&0x0000ff00;
                 drawPixels[i]^=swap;drawPixels[i+1]^=swap;
@@ -2366,15 +2368,15 @@ public final class Game {
     }
     private void tiles(int bg,int[] raster) {
         int cfg=raw16(io,8+2*bg),size=cfg>>>14,cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
-        int screen=(cfg>>>8&31)*0x800;
         int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;boolean deep=(cfg&128)!=0;
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
             int mh=bgHorizontalMosaic(cfg,raster,y);
             int line=y*RASTER_FIELDS;
-            int selector=raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0?
-                cfg>>>2&3:raster[line+MOSAIC_CHAR_SAMPLE]>>>(8+2*bg)&3;
-            int chr=selector*0x4000,p=bgRenderPriority(cfg,bg,raster,y);
+            boolean sampled=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0;
+            int selector=sampled?raster[line+MOSAIC_CHAR_SAMPLE]>>>(8+2*bg)&3:cfg>>>2&3;
+            int mapBase=sampled?raster[line+GREEN_MAP_SAMPLE]>>>(1+5*bg)&31:cfg>>>8&31;
+            int chr=selector*0x4000,screen=mapBase*0x800,p=bgRenderPriority(cfg,bg,raster,y);
             int scroll=raster==null?h|(v<<9):raster[line+bg];
             int yy=(mosaicAnchor(y,mv)+(scroll>>>9))&(rows-1),sx=scroll&511;
             byte[] colors=layerPalette(raster,y);
