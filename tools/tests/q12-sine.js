@@ -1,0 +1,52 @@
+"use strict";
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const api=require("../q8-sine-lowering"),ROM=0x08000000;
+const wrapped=[
+    {ops:[0x2380,0x3406,0x009b,0x429c,0xdb00,0x2400,null,0x0062,0x5ed3,0x12db],literal:6,read:8,rd:3},
+    {ops:[0x9b0e,0x3306,0x001a,0x930e,0x2380,0x009b,0x429a,0xdb01,0x2300,0x930e,0x9a0e,null,0x0052,0x5ed4,0x12e3],literal:11,read:13,rd:4},
+];
+const reference=Array.from({length:512},(_,i)=>Math.trunc(4096*Math.sin(i*Math.PI/256)));
+const java=fs.readFileSync(require("node:path").resolve(__dirname,"../../java/src/com/gba2apk/game/Game.java"),"utf8");
+const quarter=java.match(/Q12_SINE_QUARTER=\{([\s\d,]+)\}/)[1].trim().split(",").filter(a=>a.trim()).map(Number);
+assert.deepEqual(quarter,reference.slice(0,129));
+for(const [a,b,table] of [[0x200,0x346,0x502],[0x316,0x238,0x660]]){
+    const image=Buffer.alloc(0xc00),base=ROM+table;
+    for(let i=0;i<512;i++)image.writeInt16LE(reference[i],table+2*i);
+    image.writeUInt32LE(0xbeefaced,table+1024);
+    for(const [i,p] of [a,b].entries()){
+        const f=wrapped[i],pc=p+2*f.literal,pool=(p+0x40)&~3;
+        f.ops.forEach((op,n)=>image.writeUInt16LE(op??(0x4b00|((pool-((pc+4)&~3))/4)),p+2*n));
+        image.writeUInt32LE(base,pool);
+    }
+    const both=api.prepareQ12(image);
+    assert.equal(both.size,2);
+    assert.equal(api.prepare(image).size,0); // Q8 never consumes Q12
+    for(const [i,p] of [a,b].entries()){
+        const f=wrapped[i], site=ROM+p+2*f.read;
+        assert.equal(both.get(site),`R[${f.rd}]=g.q12SineHalf(R[3],R[2],0x${base.toString(16)});`);
+        for(const [position,value] of [
+            [f.read,0x5ad0|f.rd], // LDRH, not LDRSH
+            [f.read+1, f.ops[f.read+1]-0x800], // LSR, not ASR
+            [i===0?4:7,0xda00], // different signed/unsigned branch path
+            [i===0?5:8,0x2301], // no reset to exact zero
+        ]){
+            const wrong=Buffer.from(image);wrong.writeUInt16LE(value,p+2*position);
+            assert.equal(api.prepareQ12(wrong).has(site),false);
+        }
+        const wrongBase=Buffer.from(image);wrongBase.writeUInt32LE(base+2,(p+0x40)&~3);
+        assert.equal(api.prepareQ12(wrongBase).has(site),false);
+    }
+    for(const i of [128,255,256,384,511]){
+        const wrong=Buffer.from(image);wrong.writeInt16LE(reference[i]+1,table+2*i);
+        assert.equal(api.prepareQ12(wrong).size,0);
+    }
+    const changedNeighbor=Buffer.from(image);changedNeighbor.writeUInt32LE(0xcafe0bad,table+1024);
+    assert.deepEqual(api.prepareQ12(changedNeighbor),both);
+    for(let i=0;i<512;i++){
+        const phase=i&255,q=quarter[phase<=128?phase:256-phase],sample=i>=256&&q?-q:q;
+        assert.equal(sample,reference[i]);
+    }
+}
+assert.equal(reference[384]>>11,-2);
+assert.notEqual(reference[384]>>>11,-2);
+console.log("PASS two relocated signed Q12 paths, 512 samples and scoped fallback");

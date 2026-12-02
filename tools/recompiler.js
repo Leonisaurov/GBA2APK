@@ -297,7 +297,8 @@ const oamModule=noCartridge?require("./oam-template"):null;
 const oamTemplate=oamModule?oamModule.prepare(rom):null;
 const objModule=noCartridge?require("./obj-pivot-layout"):null;
 const objPivot=objModule?.prepare(rom),objAllocationSizes=objModule?.allocationSizes(rom);
-const q8Sine=noCartridge?require("./q8-sine-lowering").prepare(rom):null;
+const sineLowering=noCartridge?require("./q8-sine-lowering"):null;
+const q8Sine=sineLowering?.prepare(rom),q12Sine=sineLowering?.prepareQ12(rom);
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
 const lumaSites=paletteBufferModule?paletteBufferModule.prepareGray(rom):null;
 const fadeColors=paletteBufferModule?paletteBufferModule.prepareFadeColors(rom):null;
@@ -1158,6 +1159,7 @@ function buildBlockTop(addr, thumb, queue) {
       if(objPivot&&objPivot.has(a))c=objPivot.get(a);
       if(objAllocationSizes?.has(a))c=objAllocationSizes.get(a);
       if(q8Sine&&q8Sine.has(a))c=q8Sine.get(a);
+      if(q12Sine?.has(a))c=q12Sine.get(a);
       if(spriteLayout?.plans.length&&spriteLayout.tagReads.has(a))c=spriteLayout.tagReads.get(a);
       if(spriteLayout&&spriteLayout.sites.has(a)){
         c=spriteLayout.sites.get(a);

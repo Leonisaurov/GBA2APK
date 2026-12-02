@@ -58,4 +58,33 @@ function prepare(rom){
     for(const [site,code] of sites)if(code===null)sites.delete(site);
     return sites;
 }
-module.exports={prepare};
+// Distinct signed Q12 family. Match the update, signed threshold branch,
+// exact reset to zero (not modulo), indexed LDRSH, and arithmetic shift.
+// Keep all those instructions except the proven signed load untouched.
+function prepareQ12(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),sites=new Map(),tables=new Map();
+    const quarter=Array.from({length:129},(_,i)=>i===128?4096:Math.trunc(4096*Math.sin(i*Math.PI/256)));
+    const expected=Array.from({length:512},(_,i)=>{
+        const phase=i&255, v=quarter[phase<=128?phase:256-phase];
+        return (i<256?v:-v)&65535;
+    });
+    const families=[
+        {ops:[0x2380,0x3406,0x009b,0x429c,0xdb00,0x2400,null,0x0062,0x5ed3,0x12db],literal:6,read:8,rd:3},
+        {ops:[0x9b0e,0x3306,0x001a,0x930e,0x2380,0x009b,0x429a,0xdb01,0x2300,0x930e,0x9a0e,null,0x0052,0x5ed4,0x12e3],literal:11,read:13,rd:4},
+    ];
+    for(const f of families)for(const p of find(rom,0xffff,f.ops[0],HEADER,rom.length-2*f.ops.length+1)){
+        const hi=p+2*f.ops.length;
+        if(!f.ops.every((op,i)=>op===null||h(p+2*i)===op))continue;
+        const pc=p+2*f.literal, load=h(pc),pool=((pc+4)&~3)+4*(load&255);
+        if((load>>>8)!==0x4b||pool<hi||pool+4>rom.length)continue;
+        const base=w(pool),begin=base-ROM,end=begin+1024;
+        const intersect=(lo,hi)=>begin<hi&&lo<end;
+        if(begin<HEADER||(begin&1)||end>rom.length||intersect(p,hi)||intersect(pool,pool+4))continue;
+        if(!tables.has(base))tables.set(base,expected.every((word,i)=>h(begin+2*i)===word));
+        if(!tables.get(base))continue;
+        sites.set(ROM+p+2*f.read,`R[${f.rd}]=g.q12SineHalf(R[3],R[2],0x${base.toString(16)});`);
+        if(sites.size>64)return new Map();
+    }
+    return sites;
+}
+module.exports={prepare,prepareQ12};
