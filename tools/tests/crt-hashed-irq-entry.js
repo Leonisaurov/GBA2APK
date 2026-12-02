@@ -140,5 +140,33 @@ for(const [handlerOffset,publisher,vector] of [[0x120,0x600,0x03fffffc],[0x1a0,0
         assert.equal(plan(bad).vblank.queueLoop,false);
         assert.ok(!plan(bad).instructions.some(x=>x.offset===cb+0xc2));
     }
+
+    for(let i=0x120;i<0x1ae;i+=2)h(code+i,0x46c0);
+    [0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf8,0xbc01,0x4700]
+        .forEach((x,i)=>h(code+0xac+2*i,x));
+    h(code+0x120,0x344c);h(code+0x122,0x79a3);
+    lit(code+0x124,5,code+0x1ec,owner);h(code+0x126,0x2b00);h(code+0x128,0xd051);
+    lit(code+0x1ce,6,code+0x1f0,owner+4);h(code+0x1d0,0xe7c0);
+    h(code+0x168,0x2b00);h(code+0x16a,0xd01c);
+    const mixer=0x280;
+    for(const site of [0x186,0x1a8]){
+        h(code+site,0xf000);h(code+site+2,0xf800|((mixer-site-4)/2));
+    }
+    h(code+0x1ac,0xe77e);
+    w(code+mixer,0xe7fd4778);w(code+mixer+4,0xea000000);
+    w(code+mixer+12,0xe12fff1e);
+    const audio=plan(b);
+    assert.ok(audio.vblank.audio);
+    assert.ok(audio.entryPoints.includes(dest+cb+mixer+1));
+    assert.ok(audio.instructions.some(x=>x.offset===cb+0xba&&x.thumb));
+    assert.ok(audio.instructions.some(x=>x.offset===cb+mixer+12&&!x.thumb));
+    assert.ok(!audio.instructions.some(x=>x.offset===cb+0x12a||x.offset===cb+0x18a));
+    for(const [q,op,wide] of [
+        [0xba,0x4708,false], [0x1aa,0xf800,false],
+        [mixer+12,0xe12fff13,true], [0x1d0,0xe7c1,false],
+    ]){
+        const bad=Buffer.from(b);if(wide)bad.writeUInt32LE(op>>>0,code+q);else bad.writeUInt16LE(op,code+q);
+        assert.ok(!plan(bad).vblank.audio);
+    }
 }
-console.log('PASS 2 relocated CRT IRQ publishers and 12 incompatible vector/table/body mutations; 2 VBlank frontiers, 2 owner calls, 2 constant interworking veneers, 2 queue loops, 32 negatives');
+console.log('PASS 2 relocated CRT IRQ publishers and 12 incompatible vector/table/body mutations; 2 VBlank frontiers, 2 owner calls, 2 constant interworking veneers, 2 queue and audio paths, 40 negatives');

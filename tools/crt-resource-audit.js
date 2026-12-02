@@ -285,6 +285,7 @@ function closedPlans(rom,allowPartial=false){
                 const entryPoints=exportedRamEntries(rom,row.source,row.destination,row.bytes);
                 if(irqEntry!==null&&!entryPoints.includes(irqEntry))entryPoints.push(irqEntry);
                 if(vblank&&!entryPoints.includes(vblank.entry))entryPoints.push(vblank.entry);
+                if(vblank?.audio&&!entryPoints.includes(vblank.audio.mixer))entryPoints.push(vblank.audio.mixer);
                 if(entryPoints.length){
                     const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints,crtTable:true,irqEntry,vblank};
                     const bank=(row.bytes<=0x2000?proveExecutableBank(rom,input):null)||
@@ -773,8 +774,32 @@ function crtVblankPrefix(rom,row,irq){
     ];
     const queueLoop=!!setupCall&&h(at+0xa6)===0x7f23&&h(at+0xa8)===0x2b00&&
         h(at+0xaa)===0xd10a&&queueBody.every((op,i)=>h(at+0xc2+2*i)===op);
-    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],ownerCall,setupCall,queueLoop,
-        boundaries:[...(ownerCall?[]:[0x38]),0x9a,0xac,queueLoop?0x120:0xc2,...(setupCall?[]:[0x1c8])]};
+    let audio=null;
+    const epilogue=[0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf8,0xbc01,0x4700];
+    if(queueLoop&&
+       [0x344c,0x79a3].every((x,i)=>h(at+0x120+2*i)===x)&&
+       (h(at+0x124)&0xff00)===0x4d00&&h(at+0x126)===0x2b00&&h(at+0x128)===0xd051&&
+       (h(at+0x1ce)&0xff00)===0x4e00&&h(at+0x1d0)===0xe7c0&&
+       h(at+0x168)===0x2b00&&h(at+0x16a)===0xd01c&&h(at+0x1ac)===0xe77e&&
+       epilogue.every((x,i)=>h(at+0xac+2*i)===x)){
+        const sites=[0x186,0x1a8], targets=sites.map(p=>{
+            const first=h(at+p),second=h(at+p+2);
+            return (first&0xf800)===0xf000&&(second&0xf800)===0xf800?
+                p+4+((first<<21)>>9)+2*(second&2047):null;
+        });
+        const off=targets[0],q=at+(off??0);
+        if(off!==null&&off===targets[1]&&off>=0x226&&base+off+8<=row.bytes&&!(q&3)&&
+           w(q)===0xe7fd4778&&(w(q+4)>>>24)===0xea){
+            const arm=base+off+12+((w(q+4)<<8)>>6);
+            const mixer=row.destination+base+off+1;
+            if(arm>=0&&arm+4<=row.bytes&&!(arm&3)&&
+               proveExecutableBank(rom,{source:row.source,dest:row.destination,bytes:row.bytes,entryPoints:[mixer],crtTable:true}))
+                audio={sites,veneer:off,mixer,returnBx:0xba};
+        }
+    }
+    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],ownerCall,setupCall,queueLoop,audio,
+        boundaries:[...(ownerCall?[]:[0x38]),0x9a,...(audio?[0x12a,0x18a]:[0xac,queueLoop?0x120:0xc2]),
+            ...(setupCall?[]:[0x1c8])]};
 }
 function exportedRamEntries(rom,source,dest,bytes){
     const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),o=source-ROM,roots=new Set();
