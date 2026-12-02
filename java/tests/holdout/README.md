@@ -252,24 +252,32 @@ en mitad de una instrucción, ni un guardado Android de producción.
 ## Diagnóstico del tiempo de reanudación tras DMA HBlank a BG2X
 
 `bash java/check-affine-hblank-dma-resume-oracle.sh /ruta/al/mgba_libretro.so`
-construye tres guests ARM independientes (control desarmado, una y cuatro
-medias palabras), idénticos salvo el conteo. Los tres miden el timer en la
-primera lectura que hace la CPU tras detectar HBlank de la línea 16 y
-publican el IF de DMA0 en memoria. No se comparte estado entre variantes;
-el emisor Java usa perfil vacío y elimina la ROM antes de ejecutar. Está
-separado de la sonda de ventana/beat del planificador; no es un requisito
-de paridad.
+construye seis guests ARM independientes, combinando destino fijo BG2X o
+IWRAM con control desarmado, una y cuatro medias palabras. Cambiar el
+destino conserva las instrucciones y direcciones del polling. Los seis
+miden el timer en la primera lectura que hace la CPU tras detectar
+HBlank de la línea 16 y publican el IF de DMA0 y una lectura de la celda
+IWRAM de control. El emisor Java usa perfil vacío y elimina la ROM antes
+de ejecutar. La ruta experimental de RAM se prueba por separado del
+default; no habilita la ruta experimental MMIO.
 
-| Conteo | 0 | 1 | 4 | Δ 4−1 |
+| Motor / destino | 0 | 1 | 4 | Δ 4−1 |
 | --- | ---: | ---: | ---: | ---: |
-| mGBA libretro (snapshot del núcleo probado) | 935 | 939 | 945 | 6 |
-| Java AOT, sin ROM en ejecución | 1022 | 1022 | 1022 | 0 |
+| mGBA BG2X | 935 | 939 | 945 | 6 |
+| mGBA IWRAM | 935 | 939 | 945 | 6 |
+| Java AOT, default, ambos destinos | 1022 | 1022 | 1022 | 0 |
+| Java AOT, opt-in RAM temporizada, ambos destinos | 1022 | 1022 | 1022 | 0 |
 
-En ambos casos IF de DMA0 fue 0, 0x100 y 0x100 respectivamente. SHA-256
-del núcleo de referencia probado:
-`1ebfd9fe60ead75a5f949b617775a38febffd0cc13ac4f0eef14ab9cc1b6602f`.
+En todos los casos IF de DMA0 fue 0, 0x100 y 0x100 respectivamente; IWRAM
+publicó 0, 0x100 o 0x400 sólo cuando era destino. SHA-256 del núcleo de
+referencia: `1ebfd9fe60ead75a5f949b617775a38febffd0cc13ac4f0eef14ab9cc1b6602f`.
 
 La comparación de interés es la diferencia **dentro** de cada motor. Los
-valores absolutos incluyen las fases de CPU/polling y no se atribuyen
-al DMA. No se observa el muestreo por punto, la cronología de escrituras
-individuales, el renderizador ni hardware real. No se conserva el binario.
+valores absolutos incluyen fases de CPU/polling. La igualdad de la
+diferencia entre destinos en mGBA no demuestra que todos los accesos MMIO
+tengan el coste de RAM. El cero de Java incluso en el control RAM
+temporizado, donde una prueba directa del reloj sí separa los beats,
+impide usar esta medida para ajustar costes por destino sin aislar antes
+el momento en que la CPU observa HBlank y DMA. No se observa el muestreo
+por punto, la cronología de escrituras individuales, el renderer ni
+hardware real. No se conserva el binario.

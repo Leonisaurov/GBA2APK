@@ -25,6 +25,8 @@ boot:
     bl sample
     str r2, [r10]
     str r3, [r10, #4]
+    ldrh r0, [r9, #0x80]
+    str r0, [r10, #8]
     mov r0, #0x7c000000
     orr r0, r0, #0x00590000
     orr r0, r0, #0x2a00
@@ -45,7 +47,11 @@ line:
     add r4, r8, #0x200
     mov r2, #0x100
     strh r2, [r4, #2]
+    .if ram_destination
+    add r5, r9, #0x80
+    .else
     add r5, r8, #0x28
+    .endif
     str r9, [r8, #0xb0]
     str r5, [r8, #0xb4]
     cmp r1, #0
