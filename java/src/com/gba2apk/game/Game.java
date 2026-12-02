@@ -613,6 +613,11 @@ public final class Game {
                 int count=R[2]&0x1fffff;
                 if(no==0x0c)count=(count+7)&~7;
                 if(count>0x40000)unsupported("BIOS bloque supera el límite");
+                // A high source is not a mirror selected by its low
+                // region nibble. The BIOS open-bus value is unsupported
+                // until modeled; stop before modifying the destination.
+                if(count!=0&&(R[0]>>>24)>=0x10)
+                    unsupported("BIOS SWI "+Integer.toHexString(no)+" origen alto no modelado: 0x"+Integer.toHexString(R[0]));
                 int step=word?4:2,s=R[0]&~(step-1),d=R[1]&~(step-1);
                 for(int i=0;i<count;i++,d+=step){
                     int v=word?rw(s):rh(s);
