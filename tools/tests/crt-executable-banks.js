@@ -57,6 +57,29 @@ for(let i=0;i<3;i++){
             assert.equal(api.closedPlans(unsupported).length,0);
         }
     }
+    if(i){
+        const delayed=Buffer.from(b),thunk=export0+32,bl=export0+8,ptr=export0+40;
+        const put=(x,at,v)=>x.writeUInt16LE(v,at);
+        put(delayed,export0,0x4f00|((ptr-((export0+4)&~3))/4));
+        [0x0023,0x1da0,0x44e0].forEach((v,j)=>put(delayed,export0+2+2*j,v));
+        const off=thunk-bl-4;
+        put(delayed,bl,0xf000|((off>>12)&2047));put(delayed,bl+2,0xf800|((off>>1)&2047));
+        put(delayed,bl+4,0x4770);put(delayed,thunk,0x4738);delayed.writeUInt32LE(thumb+1,ptr);
+        const exports=x=>api.closedPlans(x).flatMap(plan=>plan.rows.flatMap(row=>row.bank?.entryPoints??[]));
+        assert.ok(exports(delayed).includes(thumb+1));
+        for(const [site,op] of [
+            [export0+2,0x2701], // MOVS clobbers R7
+            [export0+4,0x46a7], // high MOV clobbers R7
+            [export0+6,0xe000], // control flow
+            [export0+6,0x6018], // memory write is not register-only
+            [thunk,0x4730],     // veneer reads R6
+        ]){
+            const bad=Buffer.from(delayed);put(bad,site,op);
+            assert.ok(!exports(bad).includes(thumb+1));
+        }
+        const outside=Buffer.from(delayed);outside.writeUInt32LE(thumb+65,ptr);
+        assert.ok(!exports(outside).includes(thumb+1));
+    }
     const large=Buffer.alloc(0x5000);b.copy(large);
     large.writeUInt32LE(ROM+0x1600,table);
     large.writeUInt32LE(0x84000801,table+8);

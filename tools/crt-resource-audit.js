@@ -1027,7 +1027,16 @@ function exportedRamEntries(rom,source,dest,bytes){
     }
     // A Thumb call often uses a one-instruction BX veneer instead of
     // branching directly to the RAM pointer. Resolve the register from its
-    // adjacent literal producer, optionally separated by a true ARMv4T NOP.
+    // literal producer through at most three register-only instructions.
+    const preservesThunkArgument=(op,reg)=>{
+        if(op===0x46c0)return true;
+        if(op<0x1800)return (op&7)!==reg; // shifts, including MOVS
+        if(op<0x2000)return (op&7)!==reg; // ADD/SUB register or imm3
+        if(op<0x4000)return (op&0xf800)===0x2800||((op>>>8)&7)!==reg;
+        if((op&0xfc00)!==0x4400)return false;
+        const kind=(op>>>8)&3,src=(op>>>3)&15,dst=(op&7)|((op>>>4)&8);
+        return (kind===0||kind===2)&&src<15&&dst<13&&dst!==reg;
+    };
     let callScanned=0;
     for(const p of candidateOffsets(rom,0xf800,0xf000,0xc2,rom.length-3)){
         if(++callScanned>65536)return [];
@@ -1038,7 +1047,8 @@ function exportedRamEntries(rom,source,dest,bytes){
         if(!fit(thunk,2))continue;
         const bx=h(thunk),reg=(bx>>>3)&7;
         if((bx&0xffc7)!==0x4700)continue;
-        const prod=h(p-2)===0x46c0?p-4:p-2;
+        let prod=p-2;
+        for(let gap=0;gap<3&&fit(prod,2)&&preservesThunkArgument(h(prod),reg);gap++)prod-=2;
         if(!fit(prod,2)||overlaps(prod,p+4-prod,thunk,2)||
             overlaps(o,bytes,prod,p+4-prod)||overlaps(o,bytes,thunk,2))continue;
         const op=h(prod),pool=((prod+4)&~3)+4*(op&255);
