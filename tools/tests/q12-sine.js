@@ -50,3 +50,24 @@ for(const [a,b,table] of [[0x200,0x346,0x502],[0x316,0x238,0x660]]){
 assert.equal(reference[384]>>11,-2);
 assert.notEqual(reference[384]>>>11,-2);
 console.log("PASS two relocated signed Q12 paths, 512 samples and scoped fallback");
+
+for(const [p,table] of [[0x212,0x604],[0x316,0x5a0]]){
+    const img=Buffer.alloc(0xc00),base=ROM+table, pool=(p+0x80)&~3;
+    for(let i=0;i<512;i++)img.writeInt16LE(reference[i],table+2*i);
+    img.writeUInt32LE(base,pool);
+    const a=[0x80da,0x83da,null,0x0042,0x5ed2,0x0053,0x189b,0x131b,0x2b03,0xd100],
+        b=[0x68e2,null,0x0052,0x5ed0,0x22f8,0x7a26,0x00b3,0x18e3,0x589a,0x4692,0x22f0,0x589b,0x3308,0x0fdf,0x18ff,0x12c0];
+    for(const [ops,at,read,shift,rd] of [[a,p,4,7,2],[b,p+0x40,3,15,0]]){
+        ops.forEach((op,i)=>img.writeUInt16LE(op??(0x4b00|((pool-((at+2*i+4)&~3))/4)),at+2*i));
+        const site=ROM+at+2*read;
+        assert.equal(api.prepareQ12(img).get(site),`R[${rd}]=g.q12SineHalf(R[3],R[2],0x${base.toString(16)});`);
+        for(const i of [0,read,shift]){
+            const corrupt=Buffer.from(img);corrupt.writeUInt16LE(ops[i]^0x800,at+2*i);
+            assert.equal(api.prepareQ12(corrupt).has(site),false);
+        }
+        const corrupt=Buffer.from(img);corrupt.writeUInt16LE(1,table+1022);
+        assert.equal(api.prepareQ12(corrupt).has(site),false);
+    }
+    assert.equal(api.prepareQ12(img).size,2);
+}
+console.log("PASS relocated Q12 fixed-point object consumers and exact signed operands");
