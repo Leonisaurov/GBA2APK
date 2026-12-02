@@ -46,8 +46,8 @@ const SCALAR_COPY=[0x2200,0x0011,0x58a6,0x3101,0x5086,0x3204,0x428b,0xd1f9,0xe76
 const isAsciiBank=(a,w)=>w(a+4)===0x78616d2a&&w(a+8)===0x2a646f6d;
 const hex=x=>"0x"+(x>>>0).toString(16);
 
-function gbfsEffectCatalog(rom,member){
-    const plans=[],sites=new Map(),headerPlans=[],result={plans,sites,headerPlans};
+function gbfsEffectCatalog(rom,member,crtBanks=[]){
+    const plans=[],sites=new Map(),armSites=new Map(),headerPlans=[],eventBankOwners=[],result={plans,sites,armSites,headerPlans,eventBankOwners};
     const bindings=member?.bindings||[];
     if(bindings.length<2)return result;
     const size=rom.length,fit=(p,n)=>p>=0&&p<=size-n,h=p=>rom.readUInt16LE(p),
@@ -136,6 +136,36 @@ function gbfsEffectCatalog(rom,member){
                 guard:`${owner}&&(${bodies})&&${live}${writeback}`,assignment:`R[${dst}]=${selected};`});
         }
     }
+    // Exact installed ARM corridor: function entry, context load, instrument
+    // count read, and continuation. No RAM bytes are decoded at runtime.
+    const playerShape=[
+        0xe92d4ff0,0xe3a07001,0xe3a0e000,0xe3a08028,0xe5903014,0xe5d34001,
+        0xe59f310c,0xe5901024,0xe5936000,0xe59f3104,0xe5d0c018,0xe5831004,
+    ];
+    const playerSites=new Set();
+    for(const bank of crtBanks){
+        const p=bank.source-ROM;
+        if((bank.dest&3)||(p&3)||bank.dest<0x03000000||bank.dest+bank.bytes>0x03008000||
+            !fit(p,bank.bytes))continue;
+        const arm=new Set((bank.instructions||[]).filter(x=>x.width===4&&!x.thumb).map(x=>x.offset));
+        for(const off of arm){
+            if((off&3)||off<0||off+4*playerShape.length>bank.bytes)continue;
+            if(playerShape.every((x,j)=>arm.has(off+4*j)&&w(p+off+4*j)===x))
+                playerSites.add(bank.dest+off+20);
+        }
+    }
+    function modulePlayer(rows,binding,m,immutable,ptr,bound){
+        const head=rows.map(x=>`R[3]==${hex(ROM+x.body)}`).join("||");
+        const owner=`${immutable}&&(R[0]&3)==0&&`+
+            '((R[0]>=0x02000000&&R[0]<=0x0203ffe8)||(R[0]>=0x03000000&&R[0]<=0x03007fe8))&&g.rw(R[0]+20)==R[3]'+
+            `&&g.rw(${hex(ptr)})==${hex(binding.payload)}&&g.rw(${hex(bound)})==${m.modules}`;
+        const selected=rows.reduceRight((rest,x)=>`(R[3]==${hex(ROM+x.body)}?${b(x.body+1)}:${rest})`,"0");
+        for(const site of playerSites){
+            const guard=`${owner}&&(${head})`,assignment=`R[4]=${selected};`, prior=armSites.get(site);
+            armSites.set(site,prior?{guard:`(${prior.guard})||(${guard})`,
+                assignment:`if(${prior.guard}){${prior.assignment}}else{${assignment}}`}:{guard,assignment});
+        }
+    }
     // Authorize only actually consumed module header fields after the
     // matched player initialization. Never expose module/stream bytes.
     function moduleMetadata(p,binding,m,immutable,ptr,bound){
@@ -154,6 +184,12 @@ function gbfsEffectCatalog(rom,member){
             return Array.from({length:orders},(_,i)=>b(a+76+i)).every(v=>v<patterns||v===254||v===255);
         });
         if(!rows.length)return;
+        // Only ownership and source bounds are exported; the event compiler must
+        // prove the typed representation of each stream independently.
+        if(!eventBankOwners.some(x=>x.bankSlot===ptr&&x.bankCountSlot===bound&&x.bankAddress===binding.payload))
+            eventBankOwners.push({bankSlot:ptr,bankCountSlot:bound,bankAddress:binding.payload,moduleCount:m.modules,
+                modules:rows.map(({body,bytes})=>({address:ROM+body,bytes}))});
+        modulePlayer(rows,binding,m,immutable,ptr,bound);
         const owned=`${immutable}&&g.rw(${hex(ptr)})==${hex(binding.payload)}&&g.rw(${hex(bound)})==${m.modules}&&`+
             '(R[5]&3)==0&&((R[5]>=0x02000000&&R[5]<=0x0203ffe8)||(R[5]>=0x03000000&&R[5]<=0x03007fe8))&&g.rw(R[5]+20)==R[6]';
         const belongs=rows.map(x=>`R[6]==${hex(ROM+x.body)}`).join("||");

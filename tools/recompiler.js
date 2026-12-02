@@ -189,7 +189,7 @@ const erasedSlotScan=noCartridge?require("./crt-resource-audit").classicErasedSl
 const ordinaryCartMode=noCartridge?require("./crt-resource-audit").ordinaryCartModeProbe(rom):null;
 const gbfsArchiveLookup=noCartridge?require("./gbfs-archive-lookup").classicGbfsLookup(rom):null;
 const gbfsMemberLookup=gbfsArchiveLookup?require("./gbfs-member-lookup").classicGbfsMembers(rom,gbfsArchiveLookup):null;
-const gbfsEffect=gbfsMemberLookup?require("./gbfs-effect-catalog").gbfsEffectCatalog(rom,gbfsMemberLookup):null;
+const gbfsEffect=gbfsMemberLookup?require("./gbfs-effect-catalog").gbfsEffectCatalog(rom,gbfsMemberLookup,crtBanks):null;
 const scopedStrings=scalarModule?.scopedStringCopies(rom,crtBanks)??{copies:[],strings:[]};
 const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText,scopedStrings.strings);
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
@@ -2003,7 +2003,7 @@ if (javaDir) {
     if(glyphMetric)emitted=glyphMetric;
     const immutableReads=ins.thumb?[["immutable-cart",normalGamePak?.sites.get(address)]]:[
       ["vram-upload",vramUploads?.sites.get(address)],["indexed-halfword-grid",vramUploads?.gridSites.get(address)],["connected-tile-atlas",vramUploads?.edgeSites.get(address)],["tile-pointer-row-copy",vramUploads?.pointerSites.get(address)],["decimal-or-marker",decimalPairs?.sites.get(address)],
-      ["packed-tile-pair",packedTilePairs?.sites.get(address)],["partial-palette",partialPalettes?.armSites.get(address)]];
+      ["packed-tile-pair",packedTilePairs?.sites.get(address)],["partial-palette",partialPalettes?.armSites.get(address)],["gbfs-player-header",gbfsEffect?.armSites.get(address)]];
     emitted=guardedMemory.lower(emitted,immutableReads,auditPath?`ram-${ins.thumb?"thumb":"arm"}:${address}`:undefined);
     if(!ins.thumb&&indexedSprites?.assets.size&&spriteLayoutModule.indexedCopyLoop(rom,bank,ins.offset))
       emitted=`if(!g.cond(0xa)||!NativeSpriteLayout.readIndexedChunk(g)){ ${emitted} }`;
