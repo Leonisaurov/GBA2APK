@@ -77,8 +77,8 @@ function classify(rom,bank,details=false){
             findings.add("destino fuera del banco");return;
         }
         if(bank.partialVblank){
-            const {base,boundaries,ownerCall,setupCall}=bank.partialVblank,local=p-start-base;
-            const allowed=thumb?((local>=0&&local<0xc2)||(local>=0x1ae&&local<(setupCall?0x1ce:0x1c8))||
+            const {base,boundaries,ownerCall,setupCall,queueLoop}=bank.partialVblank,local=p-start-base;
+            const allowed=thumb?((local>=0&&local<(queueLoop?0x120:0xc2))||(local>=0x1ae&&local<(setupCall?0x1ce:0x1c8))||
                     local===ownerCall?.veneer||local===setupCall?.veneer)
                 :setupCall&&[4,8].some(delta=>local===setupCall.veneer+delta);
             if(!allowed||boundaries.includes(local)){

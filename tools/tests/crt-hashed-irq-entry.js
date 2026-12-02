@@ -122,5 +122,23 @@ for(const [handlerOffset,publisher,vector] of [[0x120,0x600,0x03fffffc],[0x1a0,0
         assert.ok(!rejected.instructions.some(x=>x.offset===cb+0x1c8));
         assert.ok(!rejected.externalTargets.includes(setupTarget));
     }
+    h(code+0x94,0xd007);
+    [0x7f23,0x2b00,0xd10a].forEach((x,i)=>h(code+0xa6+2*i,x));
+    [
+        0x6a63,0x4699,0x6aa3,0x0022,0x4698,0x2101,0x2300,0x468b,0x469c,0x6a25,
+        0x322c,0xe00b,0x2000,0x00f9,0x1bc9,0x0089,0x4441,0x7448,0x75c8,0x8010,
+        0x3301,0x3202,0x2b10,0xd014,0x4659,0x4099,0x420d,0xd0f7,0x7817,0x3f01,
+        0xd3f4,0x013e,0x46b2,0x464e,0x4650,0x5980,0x2800,0xdbe5,0x4660,0x3301,
+        0x4308,0x4684,0x3202,0x2b10,0xd1ea,0x4663,0x6223,
+    ].forEach((x,i)=>h(code+0xc2+2*i,x));
+    const loop=plan(b);
+    assert.ok(loop.vblank.queueLoop);
+    assert.ok(loop.instructions.some(x=>x.offset===cb+0x11e));
+    assert.ok(!loop.instructions.some(x=>x.offset===cb+0x120));
+    for(const [q,op] of [[0xee,0x2b11],[0x11a,0xd1eb],[0x11e,0x6263]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(op,code+q);
+        assert.equal(plan(bad).vblank.queueLoop,false);
+        assert.ok(!plan(bad).instructions.some(x=>x.offset===cb+0xc2));
+    }
 }
-console.log('PASS 2 relocated CRT IRQ publishers and 12 incompatible vector/table/body mutations; 2 VBlank frontiers, 2 owner calls, 2 constant interworking veneers, 26 negatives');
+console.log('PASS 2 relocated CRT IRQ publishers and 12 incompatible vector/table/body mutations; 2 VBlank frontiers, 2 owner calls, 2 constant interworking veneers, 2 queue loops, 32 negatives');
