@@ -70,6 +70,16 @@ public final class CpuSetBankProbe {
             System.out.println("PASS copied ARM literal/BXNE guards live targets only when taken");
             return;
         }
+        if(args.length>1&&args[1].equals("movloop")){
+            int entry=bank+Integer.parseInt(args[2]);
+            if(!Program.NO_CARTRIDGE||(g.pc()!=entry&&g.pc()!=entry+4)||
+                (g.CPSR&32)==0||g.R[14]!=((bank+4)|1)||g.R[7]==0x49)
+                throw new AssertionError("nonreturning Thumb BL left its copied loop or changed the live link");
+            reject(()->g.requireStartupCode(bank+4,2),"todavía no preparada");
+            reject(()->g.requireStartupCode(entry+2,2),"todavía no preparada");
+            System.out.println("PASS copied Thumb BL never returns from MOV PC,PC local loop");
+            return;
+        }
         if(args.length>1&&args[1].equals("addpc")){
             int target=bank+Integer.parseInt(args[2]);
             if(!Program.NO_CARTRIDGE||g.R[0]!=Integer.parseInt(args[3])||

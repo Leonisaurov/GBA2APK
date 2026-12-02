@@ -280,6 +280,14 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert.deepEqual(api.installable(armLit)[0].guardedCalls,[{offset:12,reg:2,target:raw,condition:1}]);
         fs.writeFileSync(`${process.argv[2]}/cpuset-armlit-${id}.gba`,armLit);
         fs.writeFileSync(`${process.argv[2]}/cpuset-armlit-${id}.expect`,[dest,"armlit",raw,ROM+ret+1].join(" ")+"\n");
+        const movLoop=Buffer.from(b),movEntry=16+2*id;
+        movLoop.fill(0,src,src+32);
+        const ml=(at,op)=>movLoop.writeUInt16LE(op,src+at);
+        ml(0,0xf000);ml(2,0xf800|((movEntry-4)>>1));ml(4,0x4780);
+        ml(movEntry,0x46ff);ml(movEntry+2,0x4780);ml(movEntry+4,0xe7fc);
+        assert.deepEqual(api.installable(movLoop)[0].instructions.map(i=>i.offset),[0,movEntry,movEntry+4]);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-movloop-${id}.gba`,movLoop);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-movloop-${id}.expect`,[dest,"movloop",movEntry].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");

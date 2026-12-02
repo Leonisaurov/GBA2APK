@@ -20,6 +20,7 @@ function closedLocalLoop(rom,start,end,entry,thumb){
             else if((op&0xf000)===0xd000&&((op>>>8)&15)<14)
                 pending.push([pc+4+2*signed(op&255,8),t],[pc+2,t]);
             else if(op===0x4778)pending.push([(pc+4)&~3,false]);
+            else if(op===0x46ff)pending.push([pc+4,true]); // MOV PC,PC keeps Thumb and the halfword phase
             else if(op<0x4000||op===0x46c0)pending.push([pc+2,t]);
             else return false;
         }else{
