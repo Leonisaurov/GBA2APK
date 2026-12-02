@@ -65,3 +65,26 @@ tanto la fase de arranque y el coste del trabajo previo son fuentes
 identificables de desfase; el reloj de cartucho optativo no iguala
 la referencia. No se localiza una única causa microarquitectónica
 ni se cambia configuración, semillas o ROMs de juegos.
+
+## Lecturas de datos GamePak próximas a Timer0 IRQ
+
+`bash java/check-cart-data-irq.sh /ruta/a/mgba_libretro.so` mide
+cuatro binarios GNU (ARM/Thumb y WAITCNT 0014/4014). El código ARM
+publica un vector, arma Timer0 y ejecuta doce cargas literales de
+datos del cartucho, con un contador de progreso. El invitado observa
+la primera IRQ entregada, publica el contador y el temporizador y
+deshabilita el timer. No se simula una interrupción desde el arnés.
+
+El valor leído, 12 lecturas totales, confirmación de IF y firma
+terminal coinciden en mGBA y las dos modalidades Java sin cartucho.
+El instante observable no coincide:
+
+| Modo de lectura | mGBA 0014→4014, lecturas antes de IRQ | Java normal | Java fetch optativo |
+| --- | --- | --- | --- |
+| ARM | 3→5 | 12→12 | 12→12 |
+| Thumb | 5→7 | 12→12 | 12→12 |
+
+Las cargas literales probadas se convierten en valores tipados durante
+AOT: no hay lecturas de una ROM oculta en Java. El bloque largo y la
+ausencia de prefetch real impiden inferir la latencia exacta. Este
+diagnóstico no aísla su contribución relativa ni acredita hardware.
