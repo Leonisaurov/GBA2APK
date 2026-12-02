@@ -476,12 +476,63 @@ function inlinePublishedAbsolute(rom,p){
     return {rd:dest,indexReg:ix,baseReg:base,table:ROM+table,targets,values,scale:2,movOffset:6,fallback:null};
 }
 
+// Two selectors in the same framed draw corridor share five resident
+// jump targets. The late cases all call the same helper with the same
+// stack-owned receiver, and branch back to the common default/join.
+// Prove both tables together; neither an even pointer nor adjacency
+// alone makes the data executable.
+function pairedDrawAbsolute(rom,p){
+    const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),
+        fit=(q,n)=>q>=0xc0&&q+n<=rom.length,
+        eq=(q,...ops)=>fit(q,2*ops.length)&&ops.every((op,j)=>h(q+2*j)===op),
+        overlap=(p,n,q,m)=>p<q+m&&q<p+n;
+    const cond=(at,c)=>fit(at,2)&&(h(at)&0xff00)===(0xd000|c<<8)?at+4+((h(at)<<24)>>23):-1;
+    const b=at=>fit(at,2)&&(h(at)&0xf800)===0xe000?at+4+((h(at)<<21)>>20):-1;
+    const bl=at=>fit(at,4)&&(h(at)&0xf800)===0xf000&&(h(at+2)&0xf800)===0xf800?
+        at+4+((h(at)<<21)>>9)+2*(h(at+2)&2047):-1;
+    function lit(p,reg){
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|reg<<8))return null;
+        const pool=((p+4)&~3)+4*(h(p)&255);
+        return fit(pool,4)?{pool,value:w(pool)}:null;
+    }
+    function pair(a){
+        const j=a+32,fall=cond(a-6,8);
+        if(!fit(a-10,46)||(h(a-10)&0xff00)!==0x9b00||!eq(a-8,0x2b04)||
+            fall<j+4||fall>j+0x100||fall!==cond(j-6,8)||!fit(fall,2)||
+            !eq(a-2,0x009b,0x58d3,0x469f,0x4643,0x681a,0x23a6,0x011b,0x58d3,0x2b04)||
+            cond(j-16,1)!==fall||!eq(j-12,0x681b,0x3b01,0x2b04)||!eq(j-2,0x009b,0x58d3,0x469f))return null;
+        const left=lit(a-4,2),right=lit(j-4,2),selector=lit(j-14,3);
+        if(!left||!right||!selector||(selector.value&3)||selector.value<0x03000000||selector.value>0x03007ffc)return null;
+        const tiles=[left,right].map(x=>x.value-ROM),stack=4*(h(a-10)&255);
+        if((tiles[0]&3)||tiles[1]!==tiles[0]+20||!fit(tiles[0],40)||
+            overlap(tiles[0],40,a-10,fall-a+12)||
+            [left,right,selector].some(x=>overlap(x.pool,4,a-10,fall-a+2)||overlap(x.pool,4,tiles[0],40)))return null;
+        const targets=Array.from({length:5},(_,i)=>w(tiles[0]+4*i));
+        if(targets.some((x,i)=>x!==w(tiles[1]+4*i))||new Set(targets).size!==5||targets[0]-ROM+8!==fall)return null;
+        const first=targets[0]-ROM,helper=bl(first+4),receiver=h(first+2);
+        if((receiver&0xff00)!==0x9800||((receiver&255)*4)===stack||!fit(helper,2)||
+            (h(helper)&0xfe00)!==0xb400)return null;
+        if(!targets.every((t,i)=>{
+            const q=t-ROM,source=lit(q,1);
+            if((q&1)||q<j+4||q>j+0x800||!source||!fit(source.value-ROM,1)||
+                !eq(q+2,receiver)||bl(q+4)!==helper||
+                [left,right,selector,source].some(m=>overlap(m.pool,4,q,i===0?8:10))||
+                overlap(tiles[0],40,q,i===0?8:10)||overlap(tiles[0],40,source.pool,4))return false;
+            return i===0||q>fall&&b(q+8)===fall;
+        }))return null;
+        const info=a===p?{selectorStack:stack}:{selectorWord:selector.value};
+        return {rd:3,baseReg:2,table:ROM+(a===p?tiles[0]:tiles[1]),targets,values:targets,scale:2,
+            movOffset:2,fallback:ROM+fall,originalReadOnMiss:true,...info};
+    }
+    return pair(p)??pair(p-32);
+}
+
 exports.inspectScaledBeforeBound=scaledBeforeBoundAbsolute;
 
 exports.inspect=function(rom,p){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
-    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??scaledBeforeBoundAbsolute(rom,p)??retainedAbsolute(rom,p)??stackTableAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
+    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??scaledBeforeBoundAbsolute(rom,p)??retainedAbsolute(rom,p)??stackTableAbsolute(rom,p)??pairedDrawAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
     if((h(p)&0xf800)===0x8800)return pcBiasedHalfword(rom,p);
     const shift=h(p-6),literal=h(p-4),sum=h(p-2),rd=shift&7;
     const form=literal&0xf800,adr=form===0xa000;
@@ -699,8 +750,12 @@ exports.emit=function(dir,plans,helpers=[]){
         const retained=p.highBaseReg===undefined?"":`g.R[${p.highBaseReg}]!=${HEX(p.table)}||g.R[${p.selectorReg}]!=(delta>>>2)||`;
         const stack=p.stackOffset===undefined?"":`g.R[${p.selectorReg}]!=(delta>>>2)||(g.R[13]&3)!=0||`+
             `!((g.R[13]>=0x02000000&&g.R[13]<=0x02040000-${p.stackOffset+4})||(g.R[13]>=0x03000000&&g.R[13]<=0x03008000-${p.stackOffset+4}))||g.copyStackWord(${p.stackOffset})!=${HEX(p.table)}||`;
+        const selector=p.selectorStack!==undefined?`(g.R[13]&3)!=0||`+
+            `!((g.R[13]>=0x02000000&&g.R[13]<=0x02040000-${p.selectorStack+4})||(g.R[13]>=0x03000000&&g.R[13]<=0x03008000-${p.selectorStack+4}))||`+
+            `g.copyStackWord(${p.selectorStack})!=(delta>>>2)||`:p.selectorWord!==undefined?
+            `g.rw(${HEX(p.selectorWord)})!=((delta>>>2)+1)||`:"";
         out.push(`static void target${i}(Game g){int delta=g.R[${p.indexReg??p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
-            `if(${baseGuard}${retained}${stack}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
+            `if(${baseGuard}${retained}${stack}${selector}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
             p.originalReadOnMiss
                 ?`g.R[${p.rd}]=g.rw(g.R[${p.baseReg}]+delta);return;}`
                 :'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
