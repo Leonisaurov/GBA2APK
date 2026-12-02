@@ -1,0 +1,26 @@
+# Fronteras generales de traducción AOT
+
+Auditoría del código en 17b0141. Los casos siguientes no requieren recorrer
+juegos ni conservar el cartucho al ejecutar. «No demostrado» no significa que
+una instrucción carezca de traducción en todas las rutas: puede ser un problema
+de localización de código, destino, instalación, contexto o recursos.
+
+| Orden | Frontera y ruta actual | Prueba de admisión y controles |
+| --- | --- | --- |
+| 1 | **Flujo indirecto con predicado o con más de un predecesor.** `armFlow` separa salto incondicional de la caída; sus predicados no prueban el PC de destino. El nuevo campo de auditoría conserva por separado rama potencial y retorno. `local-arm-dispatch.js`, `local-thumb-dispatch.js` y las pruebas locales de pila resuelven corredores reconocidos, no una propagación global de punteros. | Generar un diamante en dos disposiciones independientes: ambos productores brindan punteros cerrados, después un tercero no dominado o sobrescrito. Verificar casos predicado cierto/falso, modo ARM/Thumb de la dirección y que el alternativo abierto no se convierta en arista probada. `java/check-static-audit.sh` cubre la distinción de conteo, no prueba el destino. |
+| 2 | **Código instalado y sus entradas.** `cpuset-bank-audit.js` y `crt-resource-audit.js` reconocen productores de copia y subconjuntos de flujo. La corrección de LDM vacío demuestra que admisión de opcode en `arm.js` no implica que el clasificador de copia reconozca su efecto PC. Copias fragmentadas, salida fuera del tramo e instalaciones mutuamente excluyentes necesitan sus propias demostraciones. | Mismo programa mínimo ARM/Thumb en ROM, IWRAM y EWRAM; traslado de dos tramos y dos entradas. Cambiar anchura/último byte/orden, alias y sobrescritura del inicio o medio mediante CPU y DMA. Un tramo aislado probado no autoriza vecinos, literal ni segundo banco con otro origen. Control añadido: LDM vacío con 8 bases, dos reubicaciones y listas no vacías. |
+| 3 | **Semántica ARM/Thumb compartida entre rutas.** `arm.js` emite instrucciones; la salida de bloques ARM llama `Game.jblock`; las transferencias que escriben PC y cambian modo requieren que análisis y runtime coincidan. La matriz ISA mide carga, alineación, flags, bancos, retornos y pruebas parciales de listas. No agota ARM ni verifica cronología de accesos. | Ampliar `java/check-arm-block-runtime-parity.sh` con mismas formas de carga, predicado, alias y PC en entrada directa y RAM instalada; cruzar lista vacía, LDR/H/SH desalineados, shifts 0/31/32/33/255 y modos con/sin SPSR. Dejar separados oráculo de registros final y traza por acceso de bus; comprobar que una instrucción inhibida no efectúe ningún acceso. |
+| 4 | **Prueba de recurso en varios sitios y contextos.** `bios-visual-lowering.js` ya tiene codecs para BIOS y algunas pruebas de tuplas por rama o helper; descargar correctamente la carga no demuestra que todos sus consumidores/longitudes/destinos se conozcan. `guarded-memory.js` conserva la lectura original cuando el guardia no coincide; el modo desligado debe rechazarla determinísticamente si no hay otra representación probada. | Dos compresiones equivalentes y dos disposiciones del productor, seleccionar una rama poco frecuente forzada por un fixture. Casos retenidos: fuente cortada, entrada alternativa en medio, solapamiento con literal o instrucciones, longitud que rebasa destino, alias de destino y consumidor con anchura incorrecta. Comparar bytes/píxeles y efectos fuera del recurso; denegar lecturas vecinas, no copiar intervalos de ROM. |
+| 5 | **Distinguir desconocido de no alcanzado.** `translation-audit.js` cuenta grafo ROM y algunos sitios emitidos; las aristas relift no se auditan como si fueran ROM, y los bancos comprobados tienen su informe propio. Un informe sin fallos de un recorrido no cubre callback, resto de bancos ni datos sin clasificar. | Construir un cuadro por ROM, relift y banco instalado, con raíces identificadas y cada frontera clasificada como estática cerrada, predicada abierta, retorno convencional, instalación no probada, ambigüedad código/datos o recurso no probado. Ensayar banco no instalado, callback sin raíz y agotamiento de presupuesto; los tres deben tener etiquetas diferentes, no «compatible». |
+
+## Aceptación mínima
+
+- Positivo y control negativo por familia; al menos un holdout con disposición,
+  registros o instrucciones equivalentes distintos del ejemplo que motivó la regla.
+- La raíz, modo, aristas y bytes autorizados se comprueban durante la traducción.
+  En Java se verifican procedencia/estado vivo y se conserva la semántica original;
+  no se decodifican opcodes ni se amplían permisos por haber alcanzado un cuadro.
+- Publicar por separado admisión estática, equivalencia del efecto, funcionamiento
+  sin ROM y resultado de dispositivos. `node tools/check-isa-inventory.js --plan`
+  lista pruebas sin ejecutarlas. Una ejecución de título es un holdout de
+  integración, no una métrica exhaustiva de arquitectura.
