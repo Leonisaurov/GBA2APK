@@ -77,6 +77,10 @@ mkdir -p "$d/maxmod-effect-memory-fixture"
 node "$root/tools/tests/maxmod-effect-memory.js" "$d/maxmod-effect-memory-fixture"
 "${j}javac" --release 8 -d "$d/maxmod-effect-memory-fixture" "$d/maxmod-effect-memory-fixture/"*.java
 "${j}java" -cp "$d/maxmod-effect-memory-fixture" com.gba2apk.game.MaxmodEffectMemoryProbe
+mkdir -p "$d/maxmod-pcm-fixture"
+node "$root/tools/tests/maxmod-msl-pcm.js" "$d/maxmod-pcm-fixture"
+"${j}javac" --release 8 -d "$d/maxmod-pcm-fixture" "$d/maxmod-pcm-fixture/"*.java
+"${j}java" -cp "$d/maxmod-pcm-fixture" com.gba2apk.game.MaxmodPcmProbe
 bash "$root/java/check-thumb-crt-callbacks.sh" --fixtures "$d/fixtures"
 bash "$root/java/check-crt-word-copy.sh" --fixtures "$d/fixtures"
 node "$root/tools/tests/crt-zero.js" "$d/fixtures"

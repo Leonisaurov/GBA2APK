@@ -199,6 +199,8 @@ const maxmodSample=maxmodSampleModule?.prepare(rom,maxmodDirectory,crtBanks);
 const maxmodPitchModule=noCartridge?require("./maxmod-pitch"):null;
 const maxmodPitch=maxmodPitchModule?.prepare(rom,crtBanks);
 const maxmodEffectMemory=crtBanks.length?require("./maxmod-effect-memory").prepare(rom,crtBanks):null;
+const maxmodPcmModule=gbfsEffect?.eventBankOwners.length?require("./maxmod-msl-pcm"):null;
+const maxmodPcm=maxmodPcmModule?.prepare(rom,gbfsEffect.eventBankOwners,crtBanks);
 const scopedStrings=scalarModule?.scopedStringCopies(rom,crtBanks)??{copies:[],strings:[]};
 const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText,scopedStrings.strings);
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
@@ -2056,6 +2058,8 @@ if (javaDir) {
       ["packed-tile-pair",packedTilePairs?.sites.get(address)],["partial-palette",partialPalettes?.armSites.get(address)],["gbfs-player-header",gbfsEffect?.armSites.get(address)]];
     if(ins.thumb&&maxmodSample?.sites.size)
       immutableReads.push(["maxmod-sample",maxmodSample.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
+    if(!ins.thumb&&maxmodPcm?.sites.size)
+      immutableReads.push(["maxmod-pcm",maxmodPcm.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
     if(!ins.thumb&&maxmodEffectMemory?.sites.size)
       immutableReads.push(["maxmod-effect-memory",maxmodEffectMemory.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
     if(!ins.thumb&&maxmodPitch?.sites.size)
@@ -2108,6 +2112,7 @@ if (javaDir) {
   maxmodInstrumentModule?.emit(javaDir,maxmodInstrument);
   maxmodSampleModule?.emit(javaDir,maxmodSample);
   maxmodPitchModule?.emit(javaDir,maxmodPitch);
+  maxmodPcmModule?.emit(javaDir,rom,maxmodPcm);
   if(sliceTiles?.banks.length||atlasIndices?.banks.length){
     const out=["package com.gba2apk.game;","final class NativeSliceTiles {"];
     function emitBanks(banks,method,prefix){
