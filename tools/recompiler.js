@@ -937,7 +937,7 @@ const keyAt = (addr, isThumb) => (((addr >>> 0) & ~1) | (isThumb ? 1 : 0)) >>> 0
 const ninstrOf = (ls) => ls.filter(l => l.trim().startsWith("/* 0x")).length;
 
 // BFS iterativo (evita desbordar la pila de JS en grafos grandes).
-function buildBlockTop(addr, thumb, queue) {
+function buildBlockTop(addr, thumb, queue, auditRoot) {
   const key = ((addr & ~1) | (thumb ? 1 : 0)) >>> 0;
   // A speculative scan may have seen this address before the actual
   // predecessor was emitted. Retry only the prior size rejection.
@@ -1770,7 +1770,7 @@ function buildBlockTop(addr, thumb, queue) {
     succs.push({ addr: a >>> 0, thumb, local:true, directThumbReturn:retainLongThumb });
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
-    auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms });
+    auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
     branchTargets.add(k);
@@ -1800,7 +1800,7 @@ function drain(queue, stop, phase) {
   while (stack.length && blocks.length < stop) {
     const s = stack.pop();
     const local = [];
-    buildBlockTop(s.addr, s.thumb, local);
+    buildBlockTop(s.addr, s.thumb, local, s.auditRoot);
     for(let i=local.length-1;i>=0;i--)stack.push(local[i]);
   }
   notePendingDirect(stack,phase,stop);
@@ -1937,7 +1937,7 @@ if (blocks.length < maxBlocks) {
       // Beyond the cap no decode runs. Don't mark its key discarded: a
       // previously discovered direct edge may still point to this root.
       if(blocks.length>=maxBlocks)break;
-      buildBlockTop(s.addr,true,todo);
+      buildBlockTop(s.addr,true,todo,auditPath?"likely-callback-pointer":undefined);
     }
     // This tier has thousands of independent roots; a single deep subtree
     // must not consume the budget before the first edges of other roots.
@@ -1954,7 +1954,7 @@ if (blocks.length < maxBlocks) {
   // order without retaining millions of speculative roots in memory.
   if(blocks.length<maxBlocks)for(const w of pointers()){
     if(prioritized.has(w))continue;
-    drain([{addr:w&~1,thumb:!!(w&1)}],undefined,"pointer-scan");
+    drain([{addr:w&~1,thumb:!!(w&1),auditRoot:auditPath?"pointer-scan":undefined}],undefined,"pointer-scan");
     examined++;
     if(blocks.length>=maxBlocks)break;
   }

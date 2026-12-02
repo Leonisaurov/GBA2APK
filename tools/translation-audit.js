@@ -110,6 +110,25 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
         item.entryReachable||=seen.has(block.key);
         bySite.set(id,item);
     }
+    // Report coexistence with a lowered word literal, not a reason to
+    // discard code: direct evidence and a typed read can both be real.
+    const overlapEntries=new Map();
+    for(const b of blocks){
+        const word=b.key&~3;
+        if(b.aliasOf===undefined&&wordLiterals.has(word)){
+            overlapEntries.set(b.key,{key:b.key,word,root:b.auditRoot??null,
+                entryGraph:seen.has(b.key),encodedIncoming:false});
+        }
+    }
+    if(overlapEntries.size)for(const b of blocks){
+        if(b.aliasOf!==undefined)continue;
+        for(const s of b.succs){
+            if(!s.auditDirect)continue;
+            const key=(s.addr&~1)|Number(s.thumb),row=overlapEntries.get(key);
+            if(row&&key!==b.key)row.encodedIncoming=true;
+        }
+    }
+    const overlap=[...overlapEntries.values()];
     const predicated=[...predicatedArms.values()].sort((a,b)=>a.site-b.site),
         predicatedFamily=new Map();
     for(const x of predicated){
@@ -158,6 +177,13 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
                 scope:"direct encoded successors that remained pending at a recorded phase limit and are still absent",
                 emittedOrigins:pending.length,uniqueTargets:new Set(pending.map(x=>x.target)).size,
                 entryGraphTargets:budgetTruncated.length,examples:pending.slice(0,24)
+            },
+            literalEntryOverlaps:{
+                scope:"emitted block entry shares a lowered word literal; neither excludes code nor proves execution",
+                emittedEntries:overlap.length,
+                pointerRootsOutsideEntryGraphWithoutEncodedIncoming:overlap.filter(r=>
+                    r.root&&!r.entryGraph&&!r.encodedIncoming).length,
+                examples:overlap.slice(0,24)
             },
             biosCalls:{
                 scope:"unique emitted SWI sites; Java fallback presence is not runtime reachability or hardware fidelity",
