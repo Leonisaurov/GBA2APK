@@ -112,3 +112,24 @@ for(const [i,mutate] of [
     assert(!plan.records.some(r=>r.src===BASE+t.endSrc),"must not admit mutated " +i);
 }
 console.log("PASS auto video sequential tile destinations: two relocated layouts and six rejected cursor proofs");
+function interiorMap(shift,index,delta){
+    const t=mapFixture(shift,index),at=t.at;
+    const lit=(p,r,q,n)=>{t.h(p,0x4800|(r<<8)|((q-((p+4)&~3))>>2));t.w(q,n);};
+    lit(at+6,2,at+0x24,delta);t.h(at+8,0x1889);
+    lit(at+10,3,at+0x20,BASE+t.loader);t.h(at+12,0x469e);t.h(at+14,0xf800);
+    return t;
+}
+for(const [shift,index,delta] of [[0,1,0x34c],[0x100,3,0x448]]){
+    const t=interiorMap(shift,index,delta),plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    const entry=plan.records.find(r=>r.src===BASE+t.mapSrc);
+    assert.equal(entry.dest,0x0600f800-0x800*index+delta);
+    assert.equal(entry.kind,"map");
+}
+for(const mutate of [
+    t=>t.w(t.at+0x24,0x34e), t=>t.w(t.at+0x24,0x800), t=>t.w(t.at+0x24,0x7fc),
+    t=>t.h(t.at+8,0x18c9), t=>t.w(t.table+4,0x0600f800),
+]){
+    const t=interiorMap(0,1,0x34c);mutate(t);
+    assert(!v.prepare(t.b,v.discover(t.b),{verifyLayout:true}).records.some(r=>r.src===BASE+t.mapSrc));
+}
+console.log("PASS auto video interior map destination: two relocated offsets and five rejected controls");

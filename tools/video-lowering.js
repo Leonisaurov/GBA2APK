@@ -72,24 +72,28 @@ exports.discover=function(rom){
     }
     for(const at of calls){
         if(h(at-2)!==0x469e)continue;
-        const indexed=layout&&(h(at-6)&0xf83f)===0x6809;
-        const start=at-(indexed?10:8),src=load(start,0),destArg=load(start+2,1),target=load(at-4,3);
+        const offsetMap=layout&&at>=0xca&&h(at-6)===0x1889&&(h(at-10)&0xf83f)===0x6809;
+        const indexed=offsetMap||layout&&(h(at-6)&0xf83f)===0x6809;
+        const start=at-(offsetMap?14:indexed?10:8),src=load(start,0),destArg=load(start+2,1),target=load(at-4,3);
+        const delta=offsetMap?load(at-8,2):0;
+        if(delta===null||(delta&3)||delta>=2048)continue;
         if(src===null||destArg===null||target===null||!entries.has(target|1)||target&1)continue;
         const off=src-base,ncode=at+2-start;
-        const pools=[slot(start),slot(start+2),slot(at-4)];
-        if(new Set(pools).size!==3||pools.some(q=>overlap(q,4,start,ncode))||
+        const pools=[slot(start),slot(start+2),slot(at-4),...(offsetMap?[slot(at-8)]:[])];
+        if(new Set(pools).size!==pools.length||pools.some(q=>overlap(q,4,start,ncode))||
             (off&3)||(destArg&3)||!mapped(off,4)||h(off)!==0)continue;
         const len=h(off+2)*4;
         if(!len||!mapped(off,4+len)||overlap(off,4+len,start,ncode)||
             overlap(off,4+len,target-base,op.length*2)||pools.some(q=>overlap(off,4+len,q,4)))continue;
         let dest=destArg;
         if(indexed){
-            const table=destArg-base,index=(h(at-6)>>>6)&31;
+            const table=destArg-base,index=(h(start+4)>>>6)&31;
             if(index>=4||!mapped(table,16)||overlap(table,16,off,4+len)||overlap(table,16,start,ncode)||
                 pools.some(q=>overlap(table,16,q,4))||overlap(table,16,target-base,op.length*2))continue;
             const screen=cfg.map(v=>0x06000000+((v>>>8)&31)*2048);
             if(screen.some((address,i)=>w(table+4*i)!==address)||(mode&(0x100<<index))===0)continue;
-            dest=screen[index];
+            if(delta+len>2048)continue;
+            dest=screen[index]+delta;
             if(classify(dest,len,mode,cfg)!=="map")continue;
         }else if(!classify(dest,len,mode,cfg))continue;
         if(!add(target,src,dest,len,classify(dest,len,mode,cfg)))return "";
