@@ -1,6 +1,7 @@
 package com.gba2apk.game;
 
 import java.lang.reflect.Method;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -82,6 +83,44 @@ public final class MidframeHardwareReplayProbe {
         need(exact[90*240+1]==resumed[90*240+1],"later undisturbed lines still agree");
         System.out.println("KNOWN LIMIT: an in-progress captured raster loses prior visible samples in diagnostic restore");
     }
+    private static void guardedRaster(Path tmp)throws Exception{
+        Game prior=atMidline();
+        Path state=tmp.resolve("guarded-raster.state");
+        Headless.checkpointOutsideRaster(prior,state,true);
+        byte[] payload=Files.readAllBytes(state);
+        InstantSlots slots=new InstantSlots(tmp,Program.ROM_SHA256,1);
+        slots.save(3,payload);
+        Game candidate=new Game(new byte[0]),reference=new Game(new byte[0]);
+        candidate.wh(IO,0x0483);reference.wh(IO,0x0483);
+        reference.blockObserver=pc->{if(reference.rh(IO+6)==80)reference.wh(IO,0x0403);};
+        boolean[] witnessed={false};
+        candidate.blockObserver=pc->{
+            if(witnessed[0]||candidate.rh(IO+6)!=80)return;
+            witnessed[0]=true;
+            candidate.wh(IO,0x0403);
+            int clock=candidate.cycle,pcBefore=candidate.pc();
+            for(boolean capture:new boolean[]{true,false}){
+                try{
+                    Headless.checkpointOutsideRaster(candidate,state,capture);
+                    if(capture)slots.save(3,Files.readAllBytes(state));
+                    throw new AssertionError("active raster operation accepted");
+                }catch(IOException e){
+                    need(e.getMessage().contains("raster activo"),"guard must take precedence over file work");
+                }catch(Exception e){throw new AssertionError(e);}
+                need(candidate.cycle==clock&&candidate.pc()==pcBefore&&candidate.rh(IO)==0x0403,
+                    "rejection before mutating game state");
+            }
+        };
+        reference.stepFrame(700000);candidate.stepFrame(700000);
+        need(witnessed[0]&&Arrays.equals(candidate.pixels(),reference.pixels())&&
+            candidate.pixels()[1]==0xffffffff&&candidate.pixels()[90*240+1]==0xff000000,
+            "guard leaves historical/updated raster output exactly unchanged");
+        need(Arrays.equals(payload,Files.readAllBytes(state))&&Arrays.equals(payload,slots.load(3).payload())&&
+            !slots.load(3).recovered,"guard leaves prior committed checkpoint and slot intact");
+        Headless.checkpointOutsideRaster(candidate,state,false);
+        need(candidate.rh(IO+6)==77&&candidate.cycle==prior.cycle,"offline restore still accepted");
+        System.out.println("PASS active raster capture/restore rejected before Game, file, or slot mutation");
+    }
     private static final int DST=VRAM+0x100,SRC=RAM+0x100,
         DMA3=IO+0xd4, CTRL=IO+0xde, IF=IO+0x202, IRQS=(1<<11)|(1<<4);
     private static void hardwareEdge(Game g)throws Exception{
@@ -121,6 +160,6 @@ public final class MidframeHardwareReplayProbe {
         need(Program.NO_CARTRIDGE,"must be detached");
         Path tmp=Paths.get(args[0]);
         if(args.length>1){hardwareEdgeReplay(tmp,args[1].equals("capture"));return;}
-        quiescentReplay(tmp);activeRasterLimit(tmp);
+        quiescentReplay(tmp);activeRasterLimit(tmp);guardedRaster(tmp);
     }
 }

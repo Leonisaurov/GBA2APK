@@ -29,6 +29,17 @@ public final class Headless {
             .filter(f->g.hasEeprom()||!f.getName().startsWith("eeprom")&&!f.getName().equals("serialEeprom"))
             .sorted(java.util.Comparator.comparing(Field::getName)).toArray(Field[]::new);
     }
+    /**
+     * Opt-in diagnostic guard for callers that do not permit losing
+     * transient visible rows. Call only on the Game owner, never in parallel
+     * with a mutable Game; the legacy diagnostic path is unchanged.
+     */
+    static void checkpointOutsideRaster(Game g,Path path,boolean write)throws Exception{
+        Field raster=Game.class.getDeclaredField("activeRaster");
+        raster.setAccessible(true);
+        if(raster.get(g)!=null)throw new IOException("Punto de control durante raster activo no admitido");
+        checkpoint(g,path,write);
+    }
     static void checkpoint(Game g,Path path,boolean write)throws Exception{
         if(write){
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();

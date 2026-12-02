@@ -38,3 +38,16 @@ remains disabled, so a duplicate transfer cannot hide behind the same
 data. This is a pending-trigger checkpoint, not a snapshot inside a DMA
 beat or an active renderer, and neither equivalent Android playback nor
 interrupt-handler execution is claimed.
+
+The opt-in `Headless.checkpointOutsideRaster` diagnostic adapter refuses
+both capture and restore whenever called on the owner thread while
+`Game.activeRaster` is non-null, before opening or replacing any file or
+mutating Game. It deliberately rejects the whole active render, not merely
+the demonstrated scanline; no attempt is made to reconstruct missing
+visible samples. The fixture first commits a valid quiet checkpoint and
+slot, attempts both operations during the observed line-80 transition,
+then compares the exact final frame with an uninterrupted twin and checks
+that both the checkpoint bytes and slot remain intact. Outside the render,
+a restore still succeeds. The guard does not retroactively identify
+legacy diagnostic snapshots captured inside a frame, nor is it wired into
+Android, gameplay slots, or the normal battery save.
