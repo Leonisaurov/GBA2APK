@@ -116,6 +116,30 @@ function prepare(rom){
         if(terms.length)sites.set(ROM+p,{code:`R[3]=(${live})?(${terms.join("")}g.rw(R[3]+4)):g.rw(R[3]+4);`,targets});
         if(sites.size>64)return {sites:new Map(),tables};
     }
+    // A concrete update may compare a slot to a direct implementation,
+    // retaining the indirect call for a different live receiver. Prove
+    // the entry, exact operand and both sides of the devirtualization.
+    for(const [base,proof] of tables){
+        if(proof.update===null)continue;
+        const p=proof.update-ROM-1,at=p+20,t=w(base-ROM+8);
+        if(!eq(p,0xb570,0x0004,0x2501)||lit(p+6,3)===null||
+            !eq(p+8,0xb09a,0x701d)||!fit(bl(p+12),2)||!eq(at-4,0x6823)||
+            lit(at-2,2)!==t||!eq(at,0x689b,0x4293)||!fit(at+4,2))continue;
+        const op=h(at+4),slow=at+8+((op<<24)>>23);
+        if((op&0xff00)!==0xd100||slow<=at+8||!eq(slow,0x0020)||
+            !eq(bl(slow+2),0x4718)||!eq(slow+6,0x2800)||
+            !fit(slow+8,2)||(h(slow+8)&0xff00)!==0xd000)continue;
+        const yes=slow+12+((h(slow+8)<<24)>>23),no=b(slow+10);
+        if(yes<=at+6||yes>=slow||no<=at+6||no>=slow||yes===no)continue;
+        // A shared implementation may have more than one independently
+        // proved address point, but must agree on the comparison target.
+        const prior=sites.get(ROM+at);
+        const exact=`R[3]==${hex(base)}&&R[2]==${hex(t)}&&${ram(4,4)}&&g.rw(R[4])==R[3]`;
+        const terms=prior&&prior.receiverTerms?[...prior.receiverTerms,exact]:[exact];
+        if(prior&&!prior.receiverTerms)continue;
+        sites.set(ROM+at,{code:`R[3]=(${terms.map(x=>"("+x+")").join("||")})?${hex(t)}:g.rw(R[3]+8);`,
+            receiverTerms:terms,targets:new Set([t])});
+    }
     return {sites,tables};
 }
 module.exports={prepare};

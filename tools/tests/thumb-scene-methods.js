@@ -106,3 +106,31 @@ for(const n of [0,1]){
     }
 }
 console.log("PASS relocated scene update at exactly slot +4 with live owner, selector and scheduler predecessor");
+
+for(const n of [0,1]){
+    const {rom,methods,v,thunk}=fixture(n),p=methods+0x40,at=p+20,slow=p+64,
+        target=ROM+methods+9,base=ROM+v,owner=n?0x02004000:0x03001240,
+        seq=(p,...ops)=>ops.forEach((x,i)=>rom.writeUInt16LE(x,p+2*i)),
+        word=(p,value)=>rom.writeUInt32LE(value,p);
+    const bl=(p,t)=>{const d=(t-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    word(v+4,ROM+p+1);word(p+0x90,0x02001400);word(p+0x94,target);
+    seq(p,0xb570,0x0004,0x2501,0x4b22,0xb09a,0x701d);bl(p+12,methods);
+    seq(at-4,0x6823,0x4a20,0x689b,0x4293,0xd112);
+    seq(slow,0x0020);bl(slow+2,thunk);seq(slow+6,0x2800,0xd0ee,0xe7ef);
+    const m=prepare(rom).sites.get(ROM+at);
+    assert.deepEqual([...m.targets],[target]);
+    const get=new Function("R","g",m.code);
+    const R=[0,0,target,base,owner],run=expected=>{get(R,{rw:a=>a===owner?base:77});assert.equal(R[3],expected);};
+    run(target);
+    for(const [i,x] of [[2,target+4],[3,base+4],[4,owner+4],[4,owner+1]]){
+        R[2]=target;R[3]=base;R[4]=owner;R[i]=x;run(77);
+    }
+    for(const [address,bytes,value] of [
+        [p+2,2,0x0005],[p+0x94,4,target+4],[at,2,0x68db],[at+4,2,0xd012],
+        [slow,2,0x0028],[slow+6,2,0x2900],[slow+8,2,0xd1ee],[thunk,2,0x4708],
+    ]){
+        const bad=Buffer.from(rom);bad["writeUInt"+(8*bytes)+"LE"](value,address);
+        assert.equal(prepare(bad).sites.has(ROM+at),false);
+    }
+}
+console.log("PASS relocated scene selector at exactly slot +8 with direct/virtual arms and live receiver");
