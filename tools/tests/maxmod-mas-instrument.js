@@ -30,7 +30,7 @@ for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],
     const p=prepare(b);
     assert.equal(p.sites.size,4);
     const a=ROM+body+compact,m=ROM+body+mapped;
-    assert.deepEqual(p.records.get(a),{index:0,kind:"single",sample:2,fields:{body:ROM+body,table:ROM+body+276,action:0,envelopes:0,pan:0}});
+    assert.deepEqual(p.records.get(a),{index:0,kind:"single",sample:2,fields:{body:ROM+body,table:ROM+body+276,volume:0,fade:0,action:0,envelopes:0,pan:0,volumeEnvelopeBytes:-1}});
     assert.deepEqual(p.records.get(m).lanes[119],{note:0,sample:2});
     const keys=[4,0x18,0x30,0x40].map(d=>[bank.source,bank.dest,enter+d].join(":"));
     assert(keys.every(k=>p.sites.has(k)));
@@ -67,15 +67,33 @@ for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],
         const bad=Buffer.from(b);bad.writeUInt16LE(v,vs+off);
         assert.equal(prepare(bad,[bank,vb]).sites.size,4);
     }
+    const direct=0xa20,fade=0xa64,gain=0xaa0;
+    for(const [at,pre,after] of [
+        [direct,[0x4651],[0x2101,0x0002,0x7943,0x4681,0x320c,0x420b,0xd06d,0x7b07,0x19d3,0x9303,0x4643]],
+        [fade,[0x4651,0x0030],[0x88a3,0x7842,0x1a9b,0x43da,0x17d2,0x4013,0x80a3,0x7d61,0x465f,0x2900]],
+        [gain,[0x4651,0x0030],[0x464b,0x4641,0x79da,0x4b27,0x7a1b,0x4353,0x7802,0x4353,0x7932,0x0709,0xd501]],
+    ]){
+        pre.forEach((v,i)=>h(at-2*pre.length+2*i,v));after.forEach((v,i)=>h(at+4+2*i,v));
+        const disp=(instrumentFn-at-4)>>1;
+        h(at,0xf000|((disp>>11)&2047));h(at+2,0xf800|(disp&2047));
+    }
+    b[body+compact]=85;b[body+compact+1]=37;
+    const qq=prepare(b,[bank,vb]);
+    assert.deepEqual([...qq.directSites.keys()],[ROM+direct+8,ROM+direct+18,ROM+fade+6,ROM+gain+16]);
+    assert.equal(qq.records.get(m).fields.volumeEnvelopeBytes,12);
+    for(const [at,n] of [[direct+8,0x7983],[fade-4,0x4659],[gain+2,0xffff]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(n,at);
+        assert.equal(prepare(bad,[bank,vb]).directSites.size,at===direct+8?2:3);
+    }
     if(!outDir||instrumentFn!==0x200)continue;
-    api.emit(outDir,q);
+    api.emit(outDir,qq);
     fs.writeFileSync(path.join(outDir,"MaxmodInstrumentProbe.java"),`
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
 class Game { int[] R=new int[16]; int count=1,body=${ROM+body},table=${ROM+body+276},slot=1;
  int rw(int a){return a==${owner.bankSlot}?${owner.bankAddress}:a==${owner.bankCountSlot}?count:
    a==0x03003014?body:a==0x03003008?table:0;}
- int rb(int a){if(a!=0x03003109)throw new AssertionError(a);return slot;}}
+ int rb(int a){if(a!=0x03003109&&a!=0x03003112)throw new AssertionError(a);return slot;}}
 class MaxmodInstrumentProbe {
  static void eq(int a,int b){if(a!=b)throw new AssertionError(a+" != "+b);}
  public static void main(String[] args){
@@ -105,6 +123,17 @@ class MaxmodInstrumentProbe {
   g.slot=2;eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},0),-1);g.slot=1;
   g.table+=4;eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},0),-1);g.table-=4;
   g.body+=4;eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},0),-1);g.body-=4;
+  int directRet=${(ROM+direct+4)|1};g.R[14]=directRet;
+  eq(NativeMaxmodInstrument.metadata(g,compact,player,ch,1,directRet,0),0);
+  eq(NativeMaxmodInstrument.metadata(g,compact,player,ch,1,directRet,1),-1);
+  eq(NativeMaxmodInstrument.metadata(g,compact,player,ch,1,directRet,2),37);
+  eq(NativeMaxmodInstrument.metadata(g,compact,player,ch,1,directRet,3),85);
+  eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,1,directRet,1),-1);
+  g.slot=2;
+  eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,2,directRet,0),1);
+  eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,2,directRet,1),12);
+  eq(NativeMaxmodInstrument.metadata(g,mapped+12,player,ch,2,directRet,1),-1);
+  eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,1,directRet,1),-1);
   g.R[14]=ret;
   g.count=2;eq(NativeMaxmodInstrument.selector(g,compact,0,ret,0),-1);
   System.out.println("PASS JVM compact/sample and mapped/note operands with rejection outside owner/slot");

@@ -1,5 +1,5 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path");
+const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-candidates");
 const ROM=0x08000000,hex=x=>"0x"+x.toString(16);
 function descriptors(rom,plan){
     const records=new Map(),b=p=>rom.readUInt8(p),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
@@ -15,7 +15,8 @@ function descriptors(rom,plan){
             }
             if(cursor<0||cursor>limit)continue;
             const selector=h(p+8),compact=!!(selector&0x8000);
-            const fields={body,table:body+276,action:b(p+4),envelopes:b(p+5),pan:b(p+6)};
+            const fields={body,table:body+276,volume:b(p),fade:b(p+1),action:b(p+4),envelopes:b(p+5),pan:b(p+6),
+                volumeEnvelopeBytes:(b(p+5)&1)!==0?b(p+12):-1};
             if(records.has(body+off))return new Map();
             if(compact){
                 const sample=selector&0x7fff;
@@ -67,9 +68,40 @@ function voiceSites(rom,directory,bank,sites){
     }
     return found;
 }
+// Fixed metadata read only by checked direct calls to the owned
+// directory helper. The mixer owns a different voice layout from the
+// copied player: its active instrument is the byte at voice+18.
+function directMetadataSites(rom,directory){
+    const sites=new Map(),h=p=>rom.readUInt16LE(p);
+    const forms=[
+        {pre:[0x4651],body:[0x2101,0x0002,0x7943,0x4681,0x320c,0x420b,0xd06d,0x7b07,0x19d3,0x9303,0x4643],
+            fields:[[8,3,0],[18,7,1]]},
+        {pre:[0x4651,0x0030],body:[0x88a3,0x7842,0x1a9b,0x43da,0x17d2,0x4013,0x80a3,0x7d61,0x465f,0x2900],
+            fields:[[6,2,2]]},
+        {pre:[0x4651,0x0030],body:[0x464b,0x4641,0x79da,null,0x7a1b,0x4353,0x7802,0x4353,0x7932,0x0709,0xd501],
+            fields:[[16,2,3]]},
+    ];
+    for(const p of find(rom,0xf800,0xf000,0xc4,rom.length-25)){
+        const hi=h(p),lo=h(p+2);
+        if((lo&0xf800)!==0xf800||
+            !directory.instrumentFunctions.has(ROM+p+4+((hi<<21)>>9)+2*(lo&2047)))continue;
+        for(const f of forms){
+            if(p+4+2*f.body.length>rom.length||
+                !f.pre.every((op,i)=>h(p-2*f.pre.length+2*i)===op)||
+                !f.body.every((op,i)=>op===null?(h(p+4+2*i)&0xff00)===0x4b00:h(p+4+2*i)===op))continue;
+            const ret=hex((ROM+p+4)|1);
+            for(const [delta,rd,role] of f.fields){
+                const call=`NativeMaxmodInstrument.metadata(g,R[0],R[6],R[4],R[10],${ret},${role})`;
+                sites.set(ROM+p+delta,{guard:`${call}>=0`,assignment:`R[${rd}]=${call};`});
+            }
+            if(sites.size>32)return new Map();
+        }
+    }
+    return sites;
+}
 function prepare(rom,directory,banks){
     const sites=new Map();
-    if(!directory?.instrumentFunctions?.size)return {sites};
+    if(!directory?.instrumentFunctions?.size)return {sites,directSites:new Map()};
     const records=descriptors(rom,directory),w=p=>rom.readUInt32LE(p);
     let voice=false;
     if(!records.size)return {sites};
@@ -105,23 +137,33 @@ function prepare(rom,directory,banks){
             if(sites.size>32)return {sites:new Map()};
         }
     }
-    return {sites,records,owner:directory.owner,voice};
+    return {sites,directSites:directMetadataSites(rom,directory),records,owner:directory.owner,voice};
 }
 function emit(dir,plan){
-    if(!plan?.sites.size)return;
-    const {records,owner,voice}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodInstrument {"];
+    if(!plan?.sites.size&&!plan?.directSites?.size)return;
+    const {records,owner,voice,directSites}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodInstrument {"];
     out.push(`private static boolean owner(Game g,int ret){return Program.NO_CARTRIDGE&&g.R[14]==ret&&`+
         `g.rw(${hex(owner.bankSlot)})==${hex(owner.bankAddress)}&&g.rw(${hex(owner.bankCountSlot)})==${owner.moduleCount};}`);
+    if(voice||directSites?.size)out.push("private static boolean ram(int p){return (p&3)==0&&((p>=0x02000000&&p<=0x0203ffe8)||"+
+        "(p>=0x03000000&&p<=0x03007fe8));}");
     if(voice){
-        out.push("private static boolean ram(int p){return (p&3)==0&&((p>=0x02000000&&p<=0x0203ffe8)||"+
-            "(p>=0x03000000&&p<=0x03007fe8));}",
-            "static int voice(Game g,int base,int player,int channel,int ret,int role){",
+        out.push("static int voice(Game g,int base,int player,int channel,int ret,int role){",
             "if(!owner(g,ret)||!ram(player)||!ram(channel))return -1;",
             "int body=g.rw(player+20),table=g.rw(player+8),slot=g.rb(channel+9);switch(base){");
         for(const [addr,{index,fields:f}] of records){
             if(f.action>3)continue;
             out.push(`case ${hex(addr)}:if(slot!=${index+1}||body!=${hex(f.body)}||table!=${hex(f.table)})return -1;`,
                 `return role==0?${f.action}:role==1?${f.envelopes}:role==2?${f.pan}:-1;`);
+        }
+        out.push("default:return -1;}}");
+    }
+    if(directSites?.size){
+        out.push("static int metadata(Game g,int base,int player,int channel,int slot,int ret,int role){",
+            "if(!owner(g,ret)||!ram(player)||!ram(channel)||g.rb(channel+18)!=slot)return -1;",
+            "int body=g.rw(player+20),table=g.rw(player+8);switch(base){");
+        for(const [addr,{index,fields:f}] of records){
+            out.push(`case ${hex(addr)}:if(slot!=${index+1}||body!=${hex(f.body)}||table!=${hex(f.table)})return -1;`,
+                `return role==0?${f.envelopes}:role==1?${f.volumeEnvelopeBytes}:role==2?${f.fade}:role==3?${f.volume}:-1;`);
         }
         out.push("default:return -1;}}");
     }
