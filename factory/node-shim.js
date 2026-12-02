@@ -9,22 +9,28 @@
   function paged(start,end,load,newFilter){
     const values={};
     values[Symbol.iterator]=function(){
-      let cursor=start,index=0,page=[];
-      const accept=newFilter?newFilter():null, iterator={};
+      var state={cursor:start,index:0,page:[]};
+      var accept=newFilter?newFilter():null,iterator={};
+      var maximum=Math.ceil((end-start)/131072);
       iterator.next=function(){
-        for(;;){
-          while(index<page.length){
-            const value=page[index++];
+        for(var scans=0;scans<=maximum;scans++){
+          // Capture the index in explicit state rather than an increment
+          // expression scoped to the interpreted closure.
+          while(state.index<state.page.length){
+            var value=state.page[state.index];
+            state.index=state.index+1;
             if(!accept||accept(value))return {value:value,done:false};
           }
-          if(cursor>=end)return {done:true};
-          const to=Math.min(end,cursor+131072);
-          page=JSON.parse(String(load(cursor,to)));
-          index=0;
-          cursor=to;
+          if(state.cursor>=end)return {done:true};
+          var from=state.cursor,to=Math.min(end,from+131072);
+          if(!(to>from))throw Error("La página no avanzó");
+          state.cursor=to;
+          state.index=0;
+          state.page=JSON.parse(String(load(from,to)));
         }
+        throw Error("Demasiadas páginas consecutivas");
       };
-      iterator.return=function(){cursor=end;page=[];return {done:true};};
+      iterator.return=function(){state.cursor=end;state.page=[];return {done:true};};
       iterator[Symbol.iterator]=function(){return iterator;};
       return iterator;
     };
@@ -45,11 +51,13 @@
     // Limits are properties of individual recognizers, not of the bridge.
     if(max===undefined)return matches;
     const out=[],it=matches[Symbol.iterator]();
-    for(var entry=it.next();!entry.done;entry=it.next()){
-      if(out.length===max){it.return();return [];}
+    for(var step=0;step<=max;step++){
+      var entry=it.next();
+      if(entry.done)return out;
+      if(step===max){it.return();return [];}
       out.push(entry.value);
     }
-    return out;
+    throw Error("Límite de reconocimiento inválido");
   }
   function pointerWords(){
     const base=0x08000000,end=romSize&~3;

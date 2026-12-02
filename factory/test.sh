@@ -24,7 +24,7 @@ mkdir -p "$tmp/classes" "$(dirname "$out")"
 "$JAVA_HOME/bin/javac" --release 8 -cp "$cp" -d "$tmp/classes" \
   "$root"/factory/src/com/gba2apk/factory/*.java "$root"/factory/tests/FactoryCli.java \
   "$root"/factory/tests/FactoryRhinoPagingProbe.java
-"$JAVA_HOME/bin/java" -cp "$tmp/classes:$cp" com.gba2apk.factory.FactoryRhinoPagingProbe \
+timeout --kill-after=5s 45s "$JAVA_HOME/bin/java" -cp "$tmp/classes:$cp" com.gba2apk.factory.FactoryRhinoPagingProbe \
   "$tmp/compiler.zip" "$tmp/rhino-paging"
 
 # A desktop JAR would hide missing APK assets by supplying its own resources.

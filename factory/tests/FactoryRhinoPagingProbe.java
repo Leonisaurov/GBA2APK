@@ -34,15 +34,20 @@ public final class FactoryRhinoPagingProbe {
         String probe=
             "var fs=require('fs'),r=fs.readFileSync('rom.gba');\n"+
             "function list(xs){var i=xs[Symbol.iterator](),a=[];"+
-            "for(var s=i.next();!s.done;s=i.next())a.push(s.value);return a.join(',');}\n"+
-            "var w=r.matchWords(0x08000004,0,r.length-3);\n"+
-            "var tests=[list(w),list(w),r.matchWords(0x08000004,0,r.length-3,2).length,"+
-            "r.matchWords(0x08000004,0,r.length-3,1).length,"+
-            "list(r.matchHalfwords(65535,0xabcd,1,r.length-1)),list(r.gbaPointerWords()),"+
-            "r.readInt8("+ (2*PAGE+4) +"),r.readInt16LE("+ (2*PAGE+4) +")];\n"+
+            "for(var n=0;n<16;n++){var s=i.next();if(s.done)return a.join(',');"+
+            "a.push(s.value);}throw Error('paging probe did not terminate');}\n"+
+            "var w=r.matchWords(0x08000004,0,r.length-3),tests=[];\n"+
+            "console.error('Rhino paging probe: word traversal');tests.push(list(w),list(w));\n"+
+            "console.error('Rhino paging probe: word limit');"+
+            "tests.push(r.matchWords(0x08000004,0,r.length-3,2).length);"+
+            "tests.push(r.matchWords(0x08000004,0,r.length-3,1).length);\n"+
+            "console.error('Rhino paging probe: halfword traversal');"+
+            "tests.push(list(r.matchHalfwords(65535,0xabcd,1,r.length-1)));\n"+
+            "console.error('Rhino paging probe: pointer traversal');tests.push(list(r.gbaPointerWords()));\n"+
+            "tests.push(r.readInt8("+ (2*PAGE+4) +"),r.readInt16LE("+ (2*PAGE+4) +"));\n"+
             "fs.writeFileSync('Program.java',tests.join('|'));\n";
         Files.write(input.resolve("recompiler.js"),probe.getBytes(StandardCharsets.UTF_8));
-        Factory.emit(new Factory.Bridge(rom,input,output,"",s->{},true,false),input,20);
+        Factory.emit(new Factory.Bridge(rom,input,output,"",System.out::println,true,false),input,20);
         String actual=new String(Files.readAllBytes(output.resolve("Program.java")),StandardCharsets.UTF_8);
         String words=(PAGE-4)+","+(PAGE+4);
         String expected=words+"|"+words+"|2|0|"+(PAGE-6)+","+(PAGE*2+4)+"|"+
