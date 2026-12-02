@@ -228,6 +228,29 @@ function prepare(rom,crtBanks=[]){
         sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+60);`,
             targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
     }
+    // A derived update uses the same base menu update, but overrides
+    // the bounded extent used by the active list cursor.
+    for(const [base,proof] of tables){
+        if(proof.superPoint===undefined||proof.update===null||!fit(base-ROM,56)||!fit(proof.superPoint-ROM,56))continue;
+        const parent=w(proof.superPoint-ROM+4)-ROM-1,wrapped=proof.update-ROM-1,
+            target=w(base-ROM+52),leaf=target-ROM-1,baseExtent=w(proof.superPoint-ROM+52);
+        if(!eq(wrapped+22,0x0020)||bl(wrapped+24)!==parent||
+            !eq(parent,0xb5f0,0x46de,0x4657,0x464e,0x4645,0x2201,0xb5e0)||
+            !(target&1)||!(baseExtent&1)||!eq(baseExtent-ROM-1,0x2098,0x4770)||
+            !eq(leaf,0x23ed,0x5cc3,0x425a,0x4153,0x2094,0x425b,0x4018,0x3004,0x4770))continue;
+        const reads=[];
+        for(let at=parent+24;at+18<Math.min(rom.length,parent+0x300);at+=2){
+            if(eq(at-16,0x0059,0x18c9,0x0089,0x18c9,0x9b00,0x18cd,0x683b,0x0038,0x6b5b)&&
+                eq(bl(at+2),0x4718)&&eq(at+6,0x2107,0x9b01,0x681b,0x6e22,0x9303,0x599b))reads.push(at);
+        }
+        if(reads.length!==1)continue;
+        const at=reads[0],prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        const check=`R[3]==${hex(base)}&&R[0]==R[7]&&${ram(7,238)}&&g.rw(R[7])==R[3]`;
+        options.push({base,check,target});
+        sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+52);`,
+            targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+    }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install
     // bank together with the exact child member and local call veneer.
