@@ -33,6 +33,9 @@ function updaterSites(rom,dir){
         typeof op==="number"?h(p+2*i)===op:(h(p+2*i)&0xff00)===op.h);
     const litReg=h=>({h});
     const forms=[
+        {before:[0xb5f0,0x46c6,0xb500,0x0006,0x000f,0x4698,0x9d06,0x2a00,0xd027,0x7d51,0x0028],
+            after:[0x4643,0x8841,0x79da,0x0028,litReg(0x4b00)],
+            projected:[[6,1,2]],player:5,channel:2},
         {before:[0x7d61,0x465f,0x2900,0xd043,0x0030],
             after:[0x8902,0x2a00,0xd01a,0x89a3,0x189b,0x2280,0x0212,0x4293,0xdd00,0x0013,0x81a3,
                 0x7942,0x4353,0x89e1,0x7982,0x1852], projected:[[4,2,3],[26,2,4],[32,2,5]]},
@@ -61,7 +64,7 @@ function updaterSites(rom,dir){
                 if(!validExternal||pool<0xc0||pool+4>rom.length||rom.readUInt32LE(pool)!==65535)continue;
             }
             for(const [d,rd,role] of form.projected){
-                const fn=`NativeMaxmodSample.updater(g,R[0],R[6],R[4],${hex((ROM+p+4)|1)},${role})`;
+                const fn=`NativeMaxmodSample.updater(g,R[0],R[${form.player??6}],R[${form.channel??4}],${hex((ROM+p+4)|1)},${role})`;
                 sites.set(ROM+p+d,{guard:`${role===7?"R[2]==65535&&":""}${fn}>=0`,assignment:`R[${rd}]=${fn};`});
             }
             if(form.external&&provedDirectory){

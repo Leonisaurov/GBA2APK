@@ -68,6 +68,18 @@ for(const [helper,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],[0x3a0
     h(0xe8,20);h(0xea,1);owner.sampleOffsets.forEach((off,i)=>w(0xe8+12+4*i,off));
     b.set([9,11,43],body+317);h(body+320,244);
     const directPlan=prepare(b);
+    const quarter=vol+0x38;
+    const before=[0xb5f0,0x46c6,0xb500,0x0006,0x000f,0x4698,0x9d06,0x2a00,0xd027,0x7d51,0x0028];
+    direct(quarter,helper,before,[0x4643,0x8841,0x79da,0x0028,0x4b19]);
+    const newSite=ROM+quarter+6, quarterPlan=prepare(b),read=quarterPlan.updater.sites.get(newSite);
+    assert.equal(quarterPlan.updater.sites.size,8);
+    assert.ok(read.guard.includes("R[0],R[5],R[2],"));
+    assert.match(read.assignment,/^R\[1\]=/);
+    for(const [at,op] of [[quarter-14,0x9c06],[quarter-4,0x7d59],[quarter+6,0x8801],[quarter+8,0x789a]]){
+        const q=Buffer.from(b);q.writeUInt16LE(op,at);assert.ok(!prepare(q).updater.sites.has(newSite));
+    }
+    // Keep existing matrix independent of this positive corridor.
+    h(quarter+6,0x8801);
     assert.equal(directPlan.updater.samples,20);
     assert.deepEqual([...directPlan.updater.sites.keys()],[ROM+vib+4,ROM+vib+26,ROM+vib+32,
         ROM+ext+6,ROM+ext+24,ROM+pitch+14,ROM+vol+8]);
@@ -75,7 +87,7 @@ for(const [helper,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],[0x3a0
         const bad=Buffer.from(b);bad.writeUInt16LE(n,at);assert.equal(prepare(bad).updater.sites.size,count);
     }
     if(!outDir||helper!==0x200)continue;
-    api.emit(outDir,directPlan);
+    api.emit(outDir,quarterPlan);
     fs.writeFileSync(path.join(outDir,"MaxmodSampleProbe.java"),`
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
@@ -122,6 +134,9 @@ class MaxmodSampleProbe {
    eq(NativeMaxmodSample.externalOffset(g,bank,bank+8+4*19,player,ch,extRet),-1);
    eq(NativeMaxmodSample.externalOffset(g,bank+4,bank+8+4*18,player,ch,extRet),-1);
    g.slot=2;eq(NativeMaxmodSample.externalOffset(g,bank,bank+8+4*18,player,ch,extRet),-1);
+   g.R[14]=${(ROM+quarter+4)|1};g.slot=2;
+   eq(NativeMaxmodSample.updater(g,c,player,ch,g.R[14],2),65535);
+   eq(NativeMaxmodSample.updater(g,c,player,ch,g.R[14]+2,2),-1);
    System.out.println("PASS JVM sample frequency/volume/panning only at exact live module slot");
  }
 }
