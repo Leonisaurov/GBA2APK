@@ -10,7 +10,7 @@ public final class Game {
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
     private static final int IRQ_MASK=0x3fff;
     private static final int RECTANGULAR_WINDOW=0x80,OBJ_ALPHA=1<<16,OBJ_OPAQUE=1<<17,OBJ_MOSAIC=1<<18;
-    private static final int RASTER_FIELDS=16,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,H_MOSAIC_SAMPLE=14,DISPLAY_SAMPLE=15,BITMAP_PAGE_BIT=1<<26,AFFINE_CURSOR=H*RASTER_FIELDS;
+    private static final int RASTER_FIELDS=16,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,H_MOSAIC_SAMPLE=14,DISPLAY_SAMPLE=15,BITMAP_PAGE_BIT=1<<26,AFFINE_WRAP_BIT=1<<27,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private transient int[] activeRaster;
@@ -2116,11 +2116,12 @@ public final class Game {
                     }
                     raster[line+GREEN_SAMPLE]=io[2]&1;
                     // Bits 0..1 are sample status, 2..17 the backdrop,
-                    // 18..25 the BG priorities, and 26 the bitmap page.
+                    // 18..25 the BG priorities, 26 the bitmap page, and 27..28 affine wrap.
                     int priorities=0;
                     for(int bg=0;bg<4;bg++)priorities|=(io[8+bg*2]&3)<<(bg*2);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
-                    raster[line+DISPLAY_SAMPLE]=bitmapPage|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
+                    int wrap=((io[0x0d]>>>5)&1)|(((io[0x0f]>>>5)&1)<<1);
+                    raster[line+DISPLAY_SAMPLE]=bitmapPage|(wrap*AFFINE_WRAP_BIT)|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
                     if(raster==activeRaster)paletteRowsSampled=lineNo+1;
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
@@ -2386,9 +2387,10 @@ public final class Game {
         int dx=raw16(io,off)|(raw16(io,off+4)<<16),pb=(short)raw16(io,off+2),pd=(short)raw16(io,off+6);
         int ox=affineReference(off+8),oy=affineReference(off+12),sample=AFFINE_SAMPLE+(bg-2)*3;
         int size=128<<(cfg>>>14),chr=(cfg>>>2&3)*0x4000,map=(cfg>>>8&31)*0x800;
-        boolean wrap=(cfg&0x2000)!=0;
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
+            int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
+            boolean wrap=(display&3)==0?(cfg&0x2000)!=0:(display&(AFFINE_WRAP_BIT<<(bg-2)))!=0;
             int mh=bgHorizontalMosaic(cfg,raster,y),p=bgRenderPriority(cfg,bg,raster,y);
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+sample;
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
