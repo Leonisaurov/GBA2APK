@@ -119,3 +119,47 @@ assert.deepEqual(p.byFamily["bx-register"],{emittedSites:3,entryGraphSites:3,ret
 assert.ok(r.coverage.instructions.modes.arm.byMnemonic.str>0,"false-predicate path not discarded");
 console.log("PASS conditional ARM PC writes counted separately; NV, closed PC-relative target and PC stores not counted");
 NODE
+node - "$d" <<'NODE'
+const fs=require("node:fs"),dir=process.argv[2];
+for(const variant of ["budget","rejected","speculative"]){
+    const b=Buffer.alloc(0x400),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    w(0,0xea00007e);b[0xb2]=0x96;
+    w(0x200,variant==="speculative"?0xeafffffe:0xea00001e); // B 0x280
+    w(0x280,variant==="rejected"?0xe7910012:0xeafffffe);
+    if(variant==="speculative"){
+        w(0x300,0xeafffffe);w(0x304,0xeafffffe);
+        w(0x350,0x08000300);w(0x354,0x08000304);
+    }
+    fs.writeFileSync(dir+"/"+variant+".gba",b);
+}
+NODE
+for spec in budget:1 rejected:2 speculative:2;do
+    mode=${spec%:*};budget=${spec#*:}
+    node "$root/tools/recompiler.js" "$d/$mode.gba" "$budget" --java-dir "$d/g-$mode" \
+        --profile "$root/tools/profile-empty.json" --no-cartridge --audit "$d/$mode.json"
+done
+node - "$d/budget.json" "$d/rejected.json" "$d/speculative.json" "$root/tools/translation-audit" <<'NODE'
+const assert=require("node:assert/strict"),[cut,decode,spec,report]=process.argv.slice(2).map(require);
+assert.equal(cut.findings.missingStaticEdges,1);
+assert.equal(cut.findings.budgetTruncatedDirectTargets,1);
+assert.deepEqual(cut.examples.budgetTruncatedDirectTargets,[{
+    from:0x08000200,site:0x08000200,target:0x08000280,discarded:false,isa:"arm",
+    phase:"entry-and-proven-roots",limit:1,reason:"budget-truncated"
+}]);
+assert.equal(decode.findings.budgetTruncatedDirectTargets,0);
+assert.equal(decode.findings.rejectedDecoderTargets,1);
+assert.equal(decode.findings.unloweredSites,1);
+assert.equal(decode.examples.rejectedDecoderTargets[0].reason,"decoder-rejected");
+assert.equal(spec.budgetReached,true);
+assert.equal(spec.findings.budgetTruncatedDirectTargets,0);
+assert.equal(spec.coverage.directBudgetFrontier.uniqueTargets,0);
+// A reachable direct edge with no matching queue evidence remains unknown,
+// even if the budget has been reached. A later-emitted edge is not missing.
+const site=0x08000200,target=0x08000280;
+const from={key:site,succs:[{addr:target,thumb:false,auditDirect:{from:site,site}}]};
+const base={entry:site,blocks:[from],discarded:new Set(),budget:1};
+assert.equal(report(base).findings.unclassifiedMissingEdges,1);
+const pending=new Map([[site+":"+site+":"+target,{from:site,site,target,isa:"arm",phase:"declared-relocation",limit:1}]]);
+assert.equal(report({...base,blocks:[from,{key:target,succs:[]}],pendingDirectAtLimit:pending}).coverage.directBudgetFrontier.uniqueTargets,0);
+console.log("PASS pending direct edge, explicit decoder rejection, speculation and eventually emitted target counted separately");
+NODE

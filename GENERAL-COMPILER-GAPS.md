@@ -24,3 +24,14 @@ de localización de código, destino, instalación, contexto o recursos.
   sin ROM y resultado de dispositivos. `node tools/check-isa-inventory.js --plan`
   lista pruebas sin ejecutarlas. Una ejecución de título es un holdout de
   integración, no una métrica exhaustiva de arquitectura.
+
+## Cómo leer el límite de bloques
+
+`budgetReached` no explica por qué falta una clave. El informe distingue
+`budgetTruncatedDirectTargets` (arista directa con origen, ISA y fase
+registrados cuando quedó pendiente, aún sin emitir), `rejectedDecoderTargets`
+(la primera instrucción no se tradujo), y `unclassifiedMissingEdges` (sin
+causa demostrada). El segundo también figura en `unloweredSites`.
+El frente global `coverage.directBudgetFrontier` además incluye orígenes
+emitidos fuera del grafo de entrada. No contabiliza raíces sueltas de un
+perfil ni punteros especulativos como destinos directos.

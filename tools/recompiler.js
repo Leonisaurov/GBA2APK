@@ -893,6 +893,7 @@ const discarded = new Set();          // trayectorias que no dieron bloque (no r
 // se adivina ARM/Thumb en un pre-pase: se usan los destinos que el traductor ya
 // calcula, que son exactos.
 const branchTargets = new Set();
+const pendingDirectAtLimit = new Map(), rejectedDecodeStarts=new Map();
 const keyAt = (addr, isThumb) => (((addr >>> 0) & ~1) | (isThumb ? 1 : 0)) >>> 0;
 const ninstrOf = (ls) => ls.filter(l => l.trim().startsWith("/* 0x")).length;
 
@@ -925,6 +926,8 @@ function buildBlockTop(addr, thumb, queue) {
    * destino una instrucción fuera de sitio: regresión medida en boot_test).
    * El SWI recibe la PC par, que es exactamente lo que el BIOS devuelve. */
   let n = 0, succs = [];
+  const directEdge=(addr,thumb,site,local=false)=>({addr,thumb,...(local?{local}:{}),
+    ...(auditPath?{auditDirect:{from:key,site}}:{})});
   const seedTarget = (target) => {
     if (target !== null && target >= ROM_BASE && inRom(target - ROM_BASE)){
       succs.push({ addr: target & (target & 1 ? ~1 : ~3), thumb: !!(target & 1) });
@@ -1269,8 +1272,7 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if (fl && typeof fl.target === "function") {
         const t = fl.target(a) >>> 0;
-        if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: true,
-          local:(!fl.term&&(half&0xf000)===0xd000) });   // BL/B inmediatos Thumb conservan estado
+        if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push(directEdge(t&~1,true,a,!fl.term&&(half&0xf000)===0xd000));   // BL/B inmediatos Thumb conservan estado
         else if(auditPath)auditExternal.push({site:a,target:t|1,kind:"direct-outside-rom"});
       }
       // Thumb indirect BL from a literal via LR (compiler/linker trampolines).
@@ -1573,7 +1575,7 @@ function buildBlockTop(addr, thumb, queue) {
           family:translationAudit.indirectFamily(false,instr)});
       if(auditPath&&fl.term==="dyn"&&!guardedLocalTransfers.has(a))
         auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit.indirectFamily(false,instr)};
-      for (const t of fl.succ) if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: (t & 1) === 1 });
+      for (const t of fl.succ) if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push(directEdge(t&~1,(t&1)===1,a));
       else if(auditPath)auditExternal.push({site:a,target:t,kind:"direct-outside-rom"});
       /* Registro de enlaces: data-proc (no-test) que usa PC como fuente y escribe
        * un registro ≠ PC → `MOV R14,PC`, `ADD R14,PC,#0`, `ADD Rd,PC,#imm`... */
@@ -1680,7 +1682,10 @@ function buildBlockTop(addr, thumb, queue) {
    * emitían con la línea de comentario como único contenido, que es justo la
    * «clave (dato) vacía ejecutada en bucle» documentada el 2026-10-20. */
   const ninstrReal = ninstrOf(lines);
-  if (lines.length === 0 || ninstrReal === 0) { discarded.add(key); return; }  // (dato) puro: la clave NO debe existir (UNDEF honesto, no bucle)
+  if (lines.length === 0 || ninstrReal === 0) {
+    if(auditUnsupported!==null)rejectedDecodeStarts.set(key,auditUnsupported);
+    discarded.add(key);return;
+  }  // (dato) puro: la clave NO debe existir (UNDEF honesto, no bucle)
   if (!term && n >= MAX_INSTR_PER_BLOCK) { discarded.add(key); return; }
   if (!term && inRom((a >>> 0) - ROM_BASE)) {
     continuation={addr:a,returns:true};
@@ -1701,7 +1706,18 @@ function buildBlockTop(addr, thumb, queue) {
 // Recorrido con sucesores insertados justo detrás del nodo actual: se agota primero
 // el grafo de llamadas cercano al entry y luego las semillas de punteros, en
 // orden de ROM (el código de arranque está al principio).
-function drain(queue, stop) {
+function notePendingDirect(queue,phase,limit,start=0) {
+  if(!auditPath||blocks.length<limit)return;
+  for(let i=start;i<queue.length;i++){
+    const sub=queue[i],origin=sub.auditDirect;
+    if(!origin)continue; // no attribution to raw roots or guessed pointers
+    const target=keyAt(sub.addr,sub.thumb);
+    if(visited.has(target)||discarded.has(target))continue;
+    const id=origin.from+":"+origin.site+":"+target;
+    pendingDirectAtLimit.set(id,{...origin,target,isa:sub.thumb?"thumb":"arm",phase,limit});
+  }
+}
+function drain(queue, stop, phase) {
   if (stop === undefined) stop = maxBlocks;
   const stack=queue.slice().reverse();
   while (stack.length && blocks.length < stop) {
@@ -1710,6 +1726,7 @@ function drain(queue, stop) {
     buildBlockTop(s.addr, s.thumb, local);
     for(let i=local.length-1;i>=0;i--)stack.push(local[i]);
   }
+  notePendingDirect(stack,phase,stop);
 }
 // A mapped RAM entry must be discovered even if it has no ROM-side caller.
 if (javaDir) {
@@ -1719,7 +1736,7 @@ if (javaDir) {
     const addr = parseInt(entry.rom, 16) >>> 0, thumb = !!entry.thumb;
     if (addr < ROM_BASE || addr - ROM_BASE + (thumb ? 2 : 4) > rom.length) continue;
     const cap = Math.min(maxBlocks, blocks.length + Math.max(4, Math.min(128, Math.floor(maxBlocks / 20))), Math.floor(maxBlocks / 2));
-    drain([{ addr: addr & (thumb ? ~1 : ~3), thumb }], cap);
+    drain([{ addr: addr & (thumb ? ~1 : ~3), thumb }], cap,"declared-relocation");
   }
 }
 // Fase A2: semillas FORZADAS, leídas de tools/exec_seeds.json.
@@ -1800,7 +1817,7 @@ if (javaDir) {
   top.push(...callbackBodies.slice(body));
   top.push(...callbackEdges);
   if (top.length > 1) console.error(`[recomp] semillas forzadas: ${top.length - 1}`);
-  drain(top);
+  drain(top,undefined,"entry-and-proven-roots");
 }
 
 // Fase B: sembrado conservador — todo word del ROM que parezca puntero a
@@ -1849,13 +1866,15 @@ if (blocks.length < maxBlocks) {
     for (const s of callbacks) buildBlockTop(s.addr,true,todo);
     // This tier has thousands of independent roots; a single deep subtree
     // must not consume the budget before the first edges of other roots.
-    for(let i=0;i<todo.length&&blocks.length<maxBlocks;i++){
+    let i=0;
+    for(;i<todo.length&&blocks.length<maxBlocks;i++){
       const sub=todo[i];
       buildBlockTop(sub.addr,sub.thumb,todo);
     }
+    notePendingDirect(todo,"likely-callbacks",maxBlocks,i);
   }
   console.error(`[recomp] semillas de punteros: ${seeds.length}; bloques previos: ${blocks.length}`);
-  drain(seeds);
+  drain(seeds,undefined,"pointer-scan");
 }
 
 // ---------------------------------------------------------------------------
@@ -2162,7 +2181,8 @@ if (javaDir) {
   if(noCartridge)console.error(`[sin-cartucho] ${translatedLiterals} cargas literales traducidas; no se conserva la ROM`);
   if(translatedPalettes)console.error(`[sin-cartucho] ${translatedPalettes} transferencias convertidas a colores RGB`);
   if(auditPath){
-    const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks});
+    const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks,
+      pendingDirectAtLimit,rejectedDecodeStarts});
     summary.codeDiscovery={erasedTailStart:erasedTail===rom.length?null:ROM_BASE+erasedTail,
       discardedTailEntrances:paddingStarts.size};
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};

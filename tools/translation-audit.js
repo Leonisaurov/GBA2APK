@@ -9,7 +9,7 @@ const BIOS_FALLBACK=new Map(Object.entries({
     20:"RleWram",21:"RleVram",22:"Diff8Wram",23:"Diff8Vram",24:"Diff16",25:"SoundBias (register endpoint)"
 }).map(([n,label])=>[Number(n),label]));
 
-module.exports=function translationAudit({entry,blocks,discarded,budget}){
+module.exports=function translationAudit({entry,blocks,discarded,budget,pendingDirectAtLimit=new Map(),rejectedDecodeStarts=new Map()}){
     const code=new Map(blocks.map(b=>[b.key,b]));
     const seen=new Set(), stack=[entry];
     const missing=new Map(), indirect=[], external=[], unsupported=[];
@@ -37,16 +37,33 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         }
         for(const successor of block.succs){
             const target=(successor.addr&~1)|Number(successor.thumb);
-            if(!code.has(target)&&!missing.has(target))
-                missing.set(target,{from:key,target,discarded:discarded.has(target)});
-            else if(!seen.has(target)&&code.has(target))stack.push(target);
+            if(!code.has(target)){
+                const row=missing.get(target)??{from:key,target,discarded:discarded.has(target)};
+                if(rejectedDecodeStarts.has(target)){
+                    row.reason="decoder-rejected";
+                    row.site=rejectedDecodeStarts.get(target);
+                    row.isa=target&1?"thumb":"arm";
+                }else if(!row.discarded&&successor.auditDirect){
+                    const pending=pendingDirectAtLimit.get(key+":"+successor.auditDirect.site+":"+target);
+                    if(pending)Object.assign(row,pending,{reason:"budget-truncated"});
+                }
+                missing.set(target,row);
+            }else if(!seen.has(target))stack.push(target);
         }
         if(block.auditExit)indirect.push({block:key,...block.auditExit});
         if(block.auditUnsupported!==null&&block.auditUnsupported!==undefined)
             unsupported.push({block:key,site:block.auditUnsupported});
         for(const target of block.auditExternal??[])external.push({block:key,...target});
     }
+    const missingRows=[...missing.values()],budgetTruncated=missingRows.filter(r=>r.reason==="budget-truncated"),
+        decodeRejected=missingRows.filter(r=>r.reason==="decoder-rejected");
+    for(const r of decodeRejected)unsupported.push({block:r.target,site:r.site});
+    const pending=[...pendingDirectAtLimit.values()].filter(p=>!code.has(p.target)&&!discarded.has(p.target)&&
+        code.has(p.from)&&!rejectedDecodeStarts.has(p.target));
     const findings={missingStaticEdges:missing.size,
+        budgetTruncatedDirectTargets:budgetTruncated.length,
+        rejectedDecoderTargets:decodeRejected.length,
+        unclassifiedMissingEdges:missing.size-budgetTruncated.length-decodeRejected.length,
         unresolvedIndirect:indirect.filter(x=>x.kind!=="return").length,
         indirectReturns:indirect.filter(x=>x.kind==="return").length,
         externalDirectEdges:external.length,unloweredSites:unsupported.length};
@@ -137,6 +154,11 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         translatedBlocks:blocks.length,reachableEmittedBlocks:[...seen].filter(k=>code.has(k)).length,
         completeGameProven:false,findings,
         coverage:{instructions:{scope:"unique emitted instruction addresses reached by the audited static graph",modes:instructionModes},
+            directBudgetFrontier:{
+                scope:"direct encoded successors that remained pending at a recorded phase limit and are still absent",
+                emittedOrigins:pending.length,uniqueTargets:new Set(pending.map(x=>x.target)).size,
+                entryGraphTargets:budgetTruncated.length,examples:pending.slice(0,24)
+            },
             biosCalls:{
                 scope:"unique emitted SWI sites; Java fallback presence is not runtime reachability or hardware fidelity",
                 emittedSites:[...Object.values(biosByService)].reduce((n,r)=>n+r.armSites+r.thumbSites,0),
@@ -167,7 +189,9 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
                     examples:[...linkEdges.values()].slice(0,24)
                 }
             }},
-        examples:{missingStaticEdges:[...missing.values()].slice(0,24),indirect:indirect.slice(0,24),
+        examples:{missingStaticEdges:missingRows.slice(0,24),
+            budgetTruncatedDirectTargets:budgetTruncated.slice(0,24),
+            rejectedDecoderTargets:decodeRejected.slice(0,24),indirect:indirect.slice(0,24),
             externalDirectEdges:external.slice(0,24),unloweredSites:unsupported.slice(0,24)}
     };
 };
