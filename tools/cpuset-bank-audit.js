@@ -77,15 +77,18 @@ function classify(rom,bank,details=false){
             findings.add("destino fuera del banco");return;
         }
         if(bank.partialVblank){
-            const {base,boundaries}=bank.partialVblank,local=p-start-base;
-            if(!thumb||!((local>=0&&local<0xc2)||(local>=0x1ae&&local<0x1c8))||
+            const {base,boundaries,ownerCall}=bank.partialVblank,local=p-start-base;
+            if(!thumb||!((local>=0&&local<0xc2)||(local>=0x1ae&&local<0x1c8)||local===ownerCall?.veneer)||
                 boundaries.includes(local)){
                 unresolved.add((bank.dest+p-start)|Number(thumb));
                 return;
             }
+            if(local===ownerCall?.veneer&&originKey!==2*(start+base+ownerCall.site)+1){
+                findings.add("entrada alternativa al callback VBlank");return;
+            }
             // Reaching another instruction inside this bounded prefix is
             // fine, but no unknown branch/BL is copied into the frontier.
-            if((h(p)&0xf800)===0xf000){findings.add("llamada no tipada en prefijo VBlank");return;}
+            if((h(p)&0xf800)===0xf000&&local!==ownerCall?.site){findings.add("llamada no tipada en prefijo VBlank");return;}
         }
         if(entry)entries.add((bank.dest+p-start)|Number(thumb));
         queue.push({p,thumb,prev,via,originKey});
@@ -239,6 +242,13 @@ function classify(rom,bank,details=false){
                 }else if(rm<8&&prev===p-2&&(h(prev)&0xff00)===(0xa000|(rm<<8))){
                     const t=((prev+4)&~3)+4*(h(prev)&255);
                     links.set(key,prev);edge(t,false);stateChanges.add(bank.dest+p-start);
+                }else if(rm===3&&bank.partialVblank?.ownerCall&&
+                    p-start===bank.partialVblank.base+bank.partialVblank.ownerCall.veneer&&
+                    from===2*(start+bank.partialVblank.base+bank.partialVblank.ownerCall.site)+1){
+                    // Keep the guest BL/BX and its actual Thumb LR. Only the
+                    // published owner's exact callback can use this veneer.
+                    const {target}=bank.partialVblank.ownerCall;
+                    externalTargets.add(target);guardedCalls.push({offset:p-start,reg:3,target});
                 }else if(thumbLeafReturn(p,rm,prev)||thumbFramedReturn(p,rm,prev)){
                     links.set(key,prev);
                 }else if(rm!==14){

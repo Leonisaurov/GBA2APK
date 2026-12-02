@@ -20,7 +20,7 @@ for(const [handlerOffset,publisher,vector] of [[0x120,0x600,0x03fffffc],[0x1a0,0
     h(publisher,0x2300);lit(publisher+2,2,publisher+68,table);
     lit(publisher+4,1,publisher+72,0x04000208);h(publisher+6,0x800b);
     for(let i=0;i<16;i++)h(publisher+8+2*i,0x6013|i<<6);
-    lit(publisher+56,3,publisher+76,handler);lit(publisher+58,2,publisher+100,vector);
+    lit(publisher+56,3,publisher+104,handler);lit(publisher+58,2,publisher+100,vector);
     h(publisher+60,0x6013);
     const plan=x=>crt.closedPlans(x,true)[0].rows[0].bank;
     const accepted=plan(b),bx=handler+88;
@@ -81,5 +81,22 @@ for(const [handlerOffset,publisher,vector] of [[0x120,0x600,0x03fffffc],[0x1a0,0
     const alias=Buffer.from(b),aliasAt=code+0x58,pool=code+0x1e8;
     alias.writeUInt16LE(0x4800|((pool-((aliasAt+4)&~3))/4),aliasAt);
     assert.ok(!plan(alias).entryPoints.includes(dest+cb+1));
+
+    const owner=dest+0x2800, resume=0x08000a01;
+    // Same owner field offsets, independently relocated external producer.
+    lit(publisher-40,2,publisher+108,owner);h(publisher-38,0x4693);
+    h(call-10,0x465a);lit(call-8,3,publisher+112,resume);h(call-2,0x6153);
+    h(resume-0x08000000-1,0x4770);
+    lit(code+0xa,4,code+0x1d4,owner);
+    [0x6963,0x2b00,0xd001].forEach((x,i)=>h(code+0x32+2*i,x));
+    h(code+0x38,0xf000);h(code+0x3a,0xf800|((0x224-0x3c)/2));h(code+0x224,0x4718);
+    const scoped=plan(b);
+    assert.ok(scoped.instructions.some(x=>x.offset===cb+0x38&&x.width===4));
+    assert.ok(scoped.instructions.some(x=>x.offset===cb+0x3c));
+    assert.deepEqual(scoped.guardedCalls.find(x=>x.offset===cb+0x224),{offset:cb+0x224,reg:3,target:resume});
+    for(const [q,op] of [[publisher-38,0x469b],[call-2,0x6113],[code+0x224,0x4720],[code+0x32,0x6923]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(op,q);
+        assert.ok(!plan(bad).guardedCalls.some(x=>x.offset===cb+0x224));
+    }
 }
-console.log('PASS 2 relocated CRT IRQ publishers and 12 incompatible vector/table/body mutations; 2 VBlank frontiers and 10 negatives');
+console.log('PASS 2 relocated CRT IRQ publishers and 12 incompatible vector/table/body mutations; 2 VBlank frontiers, 2 guarded RGB-owner calls, 18 negatives');

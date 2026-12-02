@@ -719,7 +719,7 @@ function crtVblankPrefix(rom,row,irq){
     if(!fit(setter,32)||!setterHead.every((x,i)=>h(setter+2*i)===x)||
        lit(setter+10,3)!==0x09af0000||lit(setter+14,2)!==table)return null;
     const base=(entry&~1)-row.destination, at=start+base;
-    if(base<0||base+0x224>row.bytes||!fit(at,0x224)||
+    if(base<0||base+0x226>row.bytes||!fit(at,0x226)||
        ![0xb5f8,0x46de,0x4657,0x464e,0x4645].every((x,i)=>h(at+2*i)===x)||
        ![0x7a23,0xb5e0,0x2b00,0xd00e].every((x,i)=>h(at+12+2*i)===x))return null;
     // Only the exact dual-channel halfword control and DMA0 control word
@@ -733,8 +733,22 @@ function crtVblankPrefix(rom,row,irq){
        lit(at+0x22,1)!==0x040000c6||lit(at+0x24,3)!==0x040000d2||
        h(at+0x2e)!==0x800a||h(at+0x30)!==0x801a||
        lit(at+0x76,3)!==0x040000b0||h(at+0x86)!==0x609a)return null;
-    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],
-        boundaries:[0x38,0x9a,0xac,0xc2,0x1c8]};
+    let ownerCall=null;
+    const owner=lit(at+0xa,4), ptr=lit(call-8,3), pub=call-10;
+    if(owner!==null&&owner>=0x03000000&&owner+24<=0x03007ffc&&!(owner&3)&&
+       ptr!==null&&(ptr&1)&&fit((ptr&~1)-ROM,2)&&
+       !overlaps(start,row.bytes,(ptr&~1)-ROM,2)&&h(pub)===0x465a&&h(call-2)===0x6153&&
+       [0x6963,0x2b00,0xd001].every((x,i)=>h(at+0x32+2*i)===x)){
+        const bl=h(at+0x38),second=h(at+0x3a),callee=0x3c+((bl<<21)>>9)+2*(second&2047);
+        const owners=[];
+        for(let p=Math.max(0xc0,pub-512);p+4<=pub;p+=2)
+            if(h(p+2)===0x4693&&lit(p,2)===owner)owners.push(p);
+        if(owners.length===1&&(bl&0xf800)===0xf000&&(second&0xf800)===0xf800&&
+           callee===0x224&&h(at+callee)===0x4718)
+            ownerCall={site:0x38,veneer:callee,target:ptr};
+    }
+    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],ownerCall,
+        boundaries:[...(ownerCall?[]:[0x38]),0x9a,0xac,0xc2,0x1c8]};
 }
 function exportedRamEntries(rom,source,dest,bytes){
     const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),o=source-ROM,roots=new Set();
