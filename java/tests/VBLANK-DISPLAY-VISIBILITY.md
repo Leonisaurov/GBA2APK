@@ -9,8 +9,8 @@ transition. The oracle has a stable red field and a subsequent green
 field; the detached runtime's observer additionally anchors the write
 to the **end of its own second visible field**, before asserting the
 presentation. Thus a global host startup frame-number offset does not
-explain the failure. Current result: 38,400 green pixels in the field
-whose visible scanlines had no BG0. Remains opt-in, expected red.
+explain the failure. Before the fix, all 38,400 pixels in
+that field were incorrectly green. The corrected frame is solid red.
 
 Evidence from the official ZenF startup previously tested: its Java F4
 block observer first reached VBlank at line 160, cycle 197122,
@@ -22,11 +22,13 @@ the earlier display-enable register, eliminates all 1126 differences.
 This is causal evidence for post-display state leaking into deferred
 composition, not a claim that all startup phases now align.
 
-Possible next experiment: finalize a visible raster when the PPU
-crosses to VBlank, immediately before VBlank DMA and before any
-guest can change state for the subsequent visible field. It must
-present once, keep the existing audio/IRQ ordering, avoid re-render
-at the frame wrap if a visible result is already available, and
-treat partial/no-raster/logic-only calls explicitly. This would
-not by itself recover mid-visible VRAM changes or sub-line effects.
-No runtime changes in this reproduction.
+The runtime composes the completed visible raster on entry to VBlank,
+before the VBlank interrupt request or DMA, and publishes it at wrap.
+The same probe checks that VBlank DMA changes live palette memory without
+recoloring the already drawn field, the interrupt still becomes pending,
+and logic-only steps advance time while retaining the prior capture.
+A later rendering step publishes at wrap, not while the guest is in VBlank.
+A restored/diagnostic step that starts after the entry edge cannot recover
+the unseen visible state and retains its existing wrap fallback. This
+fix does not reproduce arbitrary mid-visible VRAM changes or sub-line
+effects within the deferred renderer.

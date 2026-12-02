@@ -12,7 +12,9 @@ public final class Game {
     private static final int RECTANGULAR_WINDOW=0x80,OBJ_ALPHA=1<<16,OBJ_OPAQUE=1<<17,OBJ_MOSAIC=1<<18;
     private static final int RASTER_FIELDS=16,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,OBJ_MOSAIC_SAMPLE=14,DISPLAY_SAMPLE=15,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
+    private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private transient int[] activeRaster;
+    private transient int[] completedVisible, drawPixels;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
     private final int[] bottomPri=new int[W*H], bottomColor=new int[W*H],
         objPri=new int[W*H], objColor=new int[W*H];
@@ -187,7 +189,7 @@ public final class Game {
     void stepLogicFrame(int budget) { stepFrame(budget,false); }
     private void stepFrame(int budget,boolean renderOutput) {
         if (budget<1) throw new IllegalArgumentException("Presupuesto inválido");
-        int[] raster=renderOutput?new int[AFFINE_CURSOR+4]:null;
+        int[] raster=renderOutput?new int[VISIBLE_COMPLETE+1]:null;
         if(raster!=null)for(int bg=0;bg<2;bg++)for(int axis=0;axis<2;axis++)
             raster[AFFINE_CURSOR+bg*2+axis]=affineReference(0x28+bg*16+axis*4);
         activeRaster=raster;
@@ -266,14 +268,14 @@ public final class Game {
             while(timedRamDma!=null&&timedRamDma.busBusy()){
                 long delta=timedRamDma.nextDeadline()-timedRamDma.now();
                 advance((int)Math.min(delta,FRAME-cycle),raster);
-                if(serial!=t){if(raster!=null)render(raster);return;}
+                if(serial!=t){publishVisible(raster);return;}
             }
 
             // Only this owner thread updates SIO state and IF, between CPU blocks.
             pollMultiplayer();
             if(checkpointProgram!=null){
                 runCheckpointWindow(raster);
-                if(serial!=t){if(raster!=null)render(raster);return;}
+                if(serial!=t){publishVisible(raster);return;}
                 continue;
             }
             if(waitKind!=0&&!irqInFlight()&&(CPSR&31)!=0x12){
@@ -284,7 +286,7 @@ public final class Game {
                     irq();
                     if(!irqInFlight()&&(CPSR&31)!=0x12){
                         advance(Math.min(32,FRAME-cycle),raster);
-                        if(serial!=t){if(raster!=null)render(raster); return;}
+                        if(serial!=t){publishVisible(raster); return;}
                         continue;
                     }
                 } else waitKind=0;
@@ -310,7 +312,7 @@ public final class Game {
             if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+Program.ROM_LENGTH)
                 romCoverage.set(key-0x08000000);
             blocks++; advance(spent,raster);
-            if(serial!=t){if(raster!=null)render(raster); return;}
+            if(serial!=t){publishVisible(raster); return;}
             if(waitKind==3)return;
         }
         unsupported("límite de bloques por cuadro");
@@ -2061,7 +2063,17 @@ public final class Game {
             }
             if(after>=end){
                 int next=(lineNo+1)%228;
-                if(next==160){if((io[4]&8)!=0)flag(0);timedDma(1);}
+                if(next==H){
+                    // Finish deferred composition before anything in VBlank
+                    // can modify its backing display state. Publish at wrap.
+                    if(raster!=null&&raster==activeRaster&&serial==initialFrame&&raster[VISIBLE_COMPLETE]==0){
+                        if(completedVisible==null)completedVisible=new int[W*H];
+                        renderInto(raster,completedVisible);
+                        raster[VISIBLE_COMPLETE]=1;
+                    }
+                    if((io[4]&8)!=0)flag(0);
+                    timedDma(1);
+                }
                 if(next==(io[5]&255)&&(io[4]&32)!=0)flag(2);
                 if(next==0)serial++;
             }
@@ -2077,8 +2089,8 @@ public final class Game {
         int layer=(p&15)-1;
         if(windowed&&(windows[i]&(1<<layer))==0)return;
         if(p<priority[i]){
-            if(effects){bottomPri[i]=priority[i];bottomColor[i]=rgb[i];}
-            priority[i]=p;rgb[i]=color;
+            if(effects){bottomPri[i]=priority[i];bottomColor[i]=drawPixels[i];}
+            priority[i]=p;drawPixels[i]=color;
         }else if(effects&&p<bottomPri[i]){
             bottomPri[i]=p;bottomColor[i]=color;
         }
@@ -2120,13 +2132,23 @@ public final class Game {
         int sample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
         return sample==0?(ctrl&128)!=0:sample==2;
     }
+    private void publishVisible(int[] raster){
+        if(raster==null)return;
+        if(raster[VISIBLE_COMPLETE]!=0)System.arraycopy(completedVisible,0,rgb,0,rgb.length);
+        else render(raster); // Diagnostic/resumed step began after entry to VBlank.
+    }
     void render(){render(null);}
-    private void render(int[] raster){
+    private void render(int[] raster){renderInto(raster,rgb);}
+    private void renderInto(int[] raster,int[] target){
+        drawPixels=target;
+        try{compose(raster);}finally{drawPixels=null;}
+    }
+    private void compose(int[] raster){
         int ctrl=raw16(io,0),mode=ctrl&7,back=raw16(palette,0);
         if((ctrl&128)!=0){
             int y=0;
             while(y<H&&forcedBlank(ctrl,raster,y))y++;
-            if(y==H){Arrays.fill(rgb,-1);return;}
+            if(y==H){Arrays.fill(drawPixels,-1);return;}
         }
         boolean objectWindow=(ctrl&0x9000)==0x9000;
         windowed=(ctrl&0x6000)!=0||objectWindow;
@@ -2137,7 +2159,7 @@ public final class Game {
         int fixedBlend=raw16(io,0x50)|(raw16(io,0x52)<<16),fixedY=io[0x54]&31;
         effects=raster==null&&usesColorEffects(fixedBlend);
         if(raster!=null)for(int y=0;y<H&&!effects;y++)effects=usesColorEffects(raster[y*RASTER_FIELDS+BLEND_SAMPLE]);
-        Arrays.fill(rgb,back);Arrays.fill(priority,99);
+        Arrays.fill(drawPixels,back);Arrays.fill(priority,99);
         if(effects){Arrays.fill(bottomPri,99);Arrays.fill(bottomColor,back);}
         if(mode>=3 && mode<=5 && (ctrl&0x400)!=0)bitmap(ctrl,mode,raster);
         else if(mode<3){
@@ -2155,7 +2177,7 @@ public final class Game {
             boolean colorFx=usesColorEffects(blend);
             int held=0,heldPriority=99,objMosaicH=1+(raster==null?fixedMosaic:raster[y*RASTER_FIELDS+OBJ_MOSAIC_SAMPLE]);
             for(int i=y*W,x=0;x<W;i++,x++){
-                int top=priority[i],c=rgb[i],other=effects?bottomPri[i]:99,d=effects?bottomColor[i]:back;
+                int top=priority[i],c=drawPixels[i],other=effects?bottomPri[i]:99,d=effects?bottomColor[i]:back;
                 boolean semi=false;
                 if(sprites){
                     int current=objColor[i],currentPriority=objPri[i];
@@ -2174,7 +2196,7 @@ public final class Game {
                     if((semi||style==1&&first)&&second)c=effect(c,d,fa,fb);
                     else if(!semi&&first&&style>=2)c=brightness(c,fy,style==2);
                 }
-                rgb[i]=argb(c);
+                drawPixels[i]=argb(c);
             }
         }
         // Post-composition operation. HBlank DMA changes the next line;
@@ -2182,11 +2204,11 @@ public final class Game {
         for(int y=0;y<H;y++){
             // Forced blank is white output, not a layer or a blend input.
             // Only this bit is sampled; other DISPCNT bits still use final state.
-            if(forcedBlank(ctrl,raster,y)){Arrays.fill(rgb,y*W,(y+1)*W,-1);continue;}
+            if(forcedBlank(ctrl,raster,y)){Arrays.fill(drawPixels,y*W,(y+1)*W,-1);continue;}
             if(!(raster==null?(io[2]&1)!=0:raster[y*RASTER_FIELDS+GREEN_SAMPLE]!=0))continue;
             for(int i=y*W;i<(y+1)*W;i+=2){
-                int swap=(rgb[i]^rgb[i+1])&0x0000ff00;
-                rgb[i]^=swap;rgb[i+1]^=swap;
+                int swap=(drawPixels[i]^drawPixels[i+1])&0x0000ff00;
+                drawPixels[i]^=swap;drawPixels[i+1]^=swap;
             }
         }
     }

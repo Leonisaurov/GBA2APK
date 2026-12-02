@@ -10,6 +10,36 @@ public final class VBlankDisplayVisibilityProbe {
     private static int count(int[] pixels,int value){
         int n=0; for(int pixel:pixels)if(pixel==value)n++; return n;
     }
+    private static void dmaAndHeadless(){
+        Game g=new Game(new byte[0]);
+        g.stepFrame(700000);
+        g.wh(0x02000000,0x7c00); // one blue backdrop halfword
+        g.ww(0x040000b0,0x02000000); // DMA0 from EWRAM
+        g.ww(0x040000b4,0x05000000); // to palette entry 0
+        g.wh(0x040000b8,1);
+        g.wh(0x040000ba,0x9000); // enabled, on VBlank, no repeat
+        g.wh(0x04000004,8); // VBlank IRQ request
+        g.stepFrame(700000);
+        demand(g.rh(0x05000000)==0x7c00,"VBlank DMA completed");
+        demand((g.rh(0x04000202)&1)!=0,"VBlank interrupt requested");
+        demand(count(g.pixels(),RED)==g.pixels().length,"VBlank DMA recolored completed field");
+        int[] observed={0};
+        g.blockObserver=pc->{
+            if(g.rh(VCOUNT)>=160&&observed[0]!=g.frames()){
+                int[] visible=g.pixels();
+                demand(visible[0]==RED&&visible[visible.length-1]==RED,
+                    "published pixels changed before the frame wrapped");
+                observed[0]=g.frames();
+            }
+        };
+        g.stepLogicFrame(700000); // the green field must not be published
+        demand(g.frames()==3&&observed[0]==2&&count(g.pixels(),RED)==g.pixels().length,
+            "logic-only frame must advance clock without publishing a frame");
+        g.stepFrame(700000);
+        demand(g.frames()==4&&observed[0]==3&&count(g.pixels(),GREEN)==g.pixels().length,
+            "capture must publish the next completed visible field at wrap");
+        System.out.println("PASS VBlank DMA/IRQ ordering, previous-frame capture and logic-only clock");
+    }
     public static void main(String[] args){
         demand(Program.NO_CARTRIDGE,"guest must be detached");
         Game g=new Game(new byte[0]);
@@ -31,5 +61,6 @@ public final class VBlankDisplayVisibilityProbe {
         demand(count(early,RED)==early.length,
             "VBlank retroactively recolored already drawn lines: "+count(early,GREEN)+" green pixels");
         System.out.println("PASS enabled background only affects the following visible field");
+        dmaAndHeadless();
     }
 }
