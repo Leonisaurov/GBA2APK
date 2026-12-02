@@ -24,38 +24,43 @@ final class EmittedFrameProbe {
         g.ww(0x040000bc,0x03000100);g.ww(0x040000c0,0x040000a0);g.wh(0x040000c6,0xb640);
         g.wh(0x04000082,0x0300);g.wh(0x04000100,65536-deadline);g.wh(0x04000102,0x80);
     }
-    static void success(Game g){
+    static void success(Game g,boolean nested){
         g.stepLogicFrame(700000);
         eq(g.rw(ROW+8),0x7a,"original AOT frame body");
         eq(g.R[13],SP,"ordinary POP recovers SP");
         eq(g.R[4],0xdeadcafe,"ordinary POP recovers r4");
         eq(g.R[5],0xbeefcafe,"ordinary POP recovers r5");
         eq(g.R[0],LINK,"final POP recovers saved Thumb link");
+        eq(g.R[14],nested?0x0800014d:LINK,"live LR follows the real BL");
         eq(g.pc(),LINK&~1,"ordinary exact BX return");
         System.out.println("TIMING "+g.blocks()+" "+g.cycle+" "+g.frames());
     }
     public static void main(String[] args)throws Exception{
+        boolean nested=args.length>2&&"nested".equals(args[2]);
+        final int CHILD=0x08000181,CONT=0x0800014d;
+        final int beforeReturn=9;
+        final int nextKey=nested?CONT:POP;
         Game good=fresh();
-        if(args[0].equals("fifo"))fifo(good,10);
-        success(good);
+        if(args[0].equals("fifo"))fifo(good,nested?13:10);
+        success(good,nested);
         if(args[0].equals("baseline"))return;
         if(args[0].equals("fifo")){
             if(good.dmaSrc[1]<=0x03000100)throw new AssertionError("FIFO never ran");
-            Game deadline=fresh();fifo(deadline,9);
-            failed(deadline,POP);
+            Game deadline=fresh();fifo(deadline,beforeReturn);
+            failed(deadline,nextKey);
             eq(deadline.rw(ROW+8),0x7a,"boundary retires and charges genuine body");
             eq(deadline.dmaSrc[1],0x03000110,"genuine refill triggered at denied boundary");
             eq(deadline.R[13],SP-12,"expiry never starts POP");
-            Game irq=fresh();fifo(irq,80);irq.cycle=160*Game.LINE-9;
+            Game irq=fresh();fifo(irq,80);irq.cycle=160*Game.LINE-beforeReturn;
             irq.wh(0x04000004,8);irq.wh(0x04000200,1);irq.ww(0x03007ffc,0x080001e0);
             failed(irq,0x080001e0);
             eq(irq.CPSR&31,0x12,"actual hardware scheduler accepted VBlank");
             eq(irq.rw(ROW+8),0x7a,"interruption occurred after private body before epilogue");
-            eq(Program.run(irq,POP),0,"no private continuation survives IRQ");
+            eq(Program.run(irq,nextKey),0,"no private continuation survives IRQ");
             System.out.println("PASS framed FIFO margin, real refill on expiry, actual IRQ revocation");
             return;
         }
-        for(int k:new int[]{ENTRY,OTHER,POP}){
+        for(int k:nested?new int[]{ENTRY,OTHER,POP,CHILD,CONT}:new int[]{ENTRY,OTHER,POP}){
             Game forge=fresh();forge.R[15]=k&~1;
             eq(JavaBlock0.run(forge,k),0,"removed from global shard switch");
             eq(Program.run(forge,k),0,"no membership-only authority");
@@ -67,14 +72,42 @@ final class EmittedFrameProbe {
         Game alias=fresh();alias.R[13]+=0x8000;failed(alias,ENTRY);
         Game overlap=fresh();overlap.R[13]=ROW+12;failed(overlap,ENTRY);
         eq(overlap.rw(ROW+4),ENTRY,"stack cannot overwrite callback owner");
-        Game split=fresh();split.cycle=Game.FRAME-9;
+        if(nested){
+            // Test-only staging uses the real emitted CALL, scheduler and
+            // private BL to mint a child permit. Inject bad state before the
+            // next dispatch; never fabricate a capability.
+            for(int kind=0;kind<4;kind++){
+                Game injected=fresh();
+                java.lang.reflect.Field frame=Game.class.getDeclaredField("privateLeafFrame");
+                frame.setAccessible(true);frame.setBoolean(injected,true);
+                int[] real={CALL,0x08000121,ENTRY};
+                for(int key:real){
+                    injected.key=key;
+                    if(Program.run(injected,key)<=0)throw new AssertionError("staging did not retire "+key);
+                    injected.blocks++;
+                }
+                eq(injected.pc(),CHILD&~1,"genuine BL went to independent child");
+                eq(injected.R[14],CONT,"genuine BL set exact inner link");
+                int forced=CHILD;
+                if(kind==0){forced=CONT;injected.R[15]=CONT&~1;} // pretend the BX LR retired without running child
+                if(kind==1)injected.R[14]+=2;
+                if(kind==2)injected.R[13]-=4;
+                if(kind==3)injected.ww(SP-4,CONT); // corrupt outer saved link, despite valid live LR
+                injected.key=forced;
+                eq(Program.run(injected,forced),0,"reject fake nested retirement/link/stack");
+                eq(injected.rw(ROW+8),0,"rejected child did not write");
+                injected.key=CHILD;
+                eq(Program.run(injected,CHILD),0,"failure consumes witness");
+            }
+        }
+        Game split=fresh();split.cycle=Game.FRAME-beforeReturn;
         split.stepLogicFrame(700000);
-        eq(split.pc(),POP&~1,"original frame boundary before epilogue");
+        eq(split.pc(),nextKey&~1,"original frame boundary before epilogue");
         java.nio.file.Path state=java.nio.file.Paths.get(args[1]);
         Headless.checkpoint(split,state,true);
         Game loaded=fresh();Headless.checkpoint(loaded,state,false);
-        failed(loaded,POP);
-        Headless.checkpoint(split,state,false);failed(split,POP);
+        failed(loaded,nextKey);
+        Headless.checkpoint(split,state,false);failed(split,nextKey);
         System.out.println("PASS scoped Thumb frame: exact AOT stack/return, private keys, denied branch, canonical stack, frame cut");
     }
 }

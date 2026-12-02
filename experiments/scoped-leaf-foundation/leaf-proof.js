@@ -124,13 +124,23 @@ function scopedEmitterPlan(rom,blocks,spec,translate) {
     const slot=((load>>>6)&31)*4;
     if(slot+4>spec.rowSize)return null;
     if(spec.framed!==undefined&&typeof spec.framed!=="boolean")return null;
-    if(!spec.framed&&spec.denyEdge!==undefined)return null;
+    if(!spec.framed&&(spec.denyEdge!==undefined||spec.callLeaf!==undefined))return null;
     const r=blocks.find(b=>b.key===spec.entry),s=blocks.find(b=>b.key===spec.scheduler),c=blocks.find(b=>b.key===spec.caller);
     if(!r||!s||!c||!blocks.some(b=>b.key===((caller+4)|1))||
        !c.succs.some(e=>e.thumb&&e.addr===sch)||
        r.aliasOf!==undefined||s.aliasOf!==undefined||c.aliasOf!==undefined||
        (!spec.framed&&r.succs.length)||s.succs.length)return null;
-    const inside=pc=>pc>=entry&&pc<entry+spec.bytes;
+    const leaf=spec.callLeaf;
+    if(leaf!==undefined&&(!leaf||!tagged(leaf.entry)||!Number.isInteger(leaf.bytes)||
+       leaf.bytes<2||leaf.bytes>128||(leaf.bytes&1)||addr(leaf.entry)+leaf.bytes>max||
+       overlaps(addr(leaf.entry),addr(leaf.entry)+leaf.bytes,entry,entry+spec.bytes)||
+       overlaps(addr(leaf.entry),addr(leaf.entry)+leaf.bytes,sch,sch+4)||
+       overlaps(addr(leaf.entry),addr(leaf.entry)+leaf.bytes,caller,caller+4)))return null;
+    const leafInside=pc=>leaf!==undefined&&pc>=addr(leaf.entry)&&pc<addr(leaf.entry)+leaf.bytes;
+    const inside=pc=>pc>=entry&&pc<entry+spec.bytes||leafInside(pc);
+    const leafBlock=leaf===undefined?null:blocks.find(b=>b.key===leaf.entry);
+    if(leaf!==undefined&&(!leafBlock||leafBlock.succs.length||
+       blocks.filter(b=>leafInside(addr(b.key))).length!==1))return null;
     const privateBlocks=blocks.filter(b=>spec.framed?inside(addr(b.key)):b===r);
     if(privateBlocks.some(b=>!(b.key&1)||b.aliasOf!==undefined))return null;
     const others=blocks.filter(b=>!privateBlocks.includes(b));
@@ -138,12 +148,17 @@ function scopedEmitterPlan(rom,blocks,spec,translate) {
         const here=/^\s*\/\* 0x([0-9a-f]+):/i.exec(l);
         return here&&inside(parseInt(here[1],16));
     })))return null;
+    const common={schedulerEdge:spec.scheduler,objectSize:spec.rowSize,reads:spec.reads,writes:spec.writes,
+        publicKeys:others.map(b=>b.key),conflicts:[[sch,sch+4],[caller,caller+4]]};
+    const slotWrite=site=>site.kind==="write"&&overlaps(site.mem.at,site.mem.at+site.mem.width,slot,slot+4);
+    const leafProof=leaf&&proveLeafThumb(rom.subarray(addr(leaf.entry)-base,addr(leaf.entry)-base+leaf.bytes),
+                                      {...common,start:addr(leaf.entry),entry:leaf.entry});
+    if(leaf&&(!leafProof||leafProof.sites.some(site=>site.kind==="conditional"||site.kind==="branch"||
+       slotWrite(site))))return null;
     const proof=(spec.framed?proveFramedThumb:proveLeafThumb)(rom.subarray(entry-base,entry-base+spec.bytes),
-        {start:entry,entry:spec.entry,schedulerEdge:spec.scheduler,objectSize:spec.rowSize,
-         reads:spec.reads,writes:spec.writes,publicKeys:others.map(b=>b.key),callees:[],
-         conflicts:[[sch,sch+4],[caller,caller+4]]});
-    if(!proof||proof.sites.some(site=>(!spec.framed&&(site.kind==="conditional"||site.kind==="branch"))||
-       site.kind==="write"&&overlaps(site.mem.at,site.mem.at+site.mem.width,slot,slot+4)))return null;
+        {...common,start:entry,entry:spec.entry,callees:leafProof?[leafProof]:[]});
+    if(!proof||proof.calls.length!==(leafProof?1:0)||
+       proof.sites.some(site=>(!spec.framed&&(site.kind==="conditional"||site.kind==="branch"))||slotWrite(site)))return null;
     // Extract the exact canonical lowering; allow no extra guards, special
     // resource actions or structural rewrites in any proved block.
     function exact(b,sites){
@@ -155,50 +170,63 @@ function scopedEmitterPlan(rom,blocks,spec,translate) {
         });
     }
     if(!exact(s,[sch,sch+2])||!exact(c,[caller]))return null;
+    if(leafBlock&&!exact(leafBlock,leafProof.sites.map(x=>x.pc)))return null;
+    const ordinaryCall=proof.calls[0];
     let frameBlocks=null;
     if(spec.framed){
         const sites=new Map(proof.sites.map(x=>[x.pc,x])), visited=new Set();
-        const pcMap=new Map(privateBlocks.map(b=>[addr(b.key),b]));
-        if(pcMap.size!==privateBlocks.length||pcMap.size<2)return null;
+        const frameOnly=privateBlocks.filter(b=>b!==leafBlock);
+        const pcMap=new Map(frameOnly.map(b=>[addr(b.key),b]));
+        if(pcMap.size!==frameOnly.length||pcMap.size<2)return null;
         const requested=spec.denyEdge;
         if(requested!==undefined&&(!Array.isArray(requested)||requested.length!==2||
                requested.some(k=>!tagged(k)||!pcMap.has(addr(k)))))return null;
         let rejected=false;
         frameBlocks=[];
-        for(const b of privateBlocks){
+        for(const b of frameOnly){
             const lines=b.lines.filter(line=>line.trim()).map(line=>line.trim());
             const begin=addr(b.key), picks=[], outgoing=new Set();
-            let k=0,at=begin,ends=false;
+            let k=0,at=begin,ends=false,innerLink=0,innerTarget=0;
             while(k+1<lines.length){
                 const site=sites.get(at);
                 if(!site||visited.has(at)||(at!==begin&&pcMap.has(at)))return null;
-                const code=translate(get16(at),at,null);
+                const code=translate(get16(at),at,site.kind==="call-proved-leaf"?get16(at+2):null);
                 if(code===null||!lines[k].startsWith("/* 0x"+at.toString(16)+": ")||
                     lines[k+1]!==code.replace(/goto gba_dispatch;/g,"return;"))return null;
                 k+=2;visited.add(at);picks.push(site);
                 if(site.kind==="return-saved-r0"){ends=true;break;}
+                if(site.kind==="call-proved-leaf"){
+                    // The caller block ends exactly at the ordinary BL. Keep
+                    // its model-declared continuation private, but do not mint
+                    // it until the separately checked BX LR actually retires.
+                    if(at!==ordinaryCall.pc||!pcMap.has(addr(ordinaryCall.continuation)))return null;
+                    innerLink=ordinaryCall.continuation;innerTarget=ordinaryCall.entry;
+                    outgoing.add(addr(ordinaryCall.entry));break;
+                }
                 if(site.kind==="branch"){outgoing.add(site.edges[0]);break;}
                 if(site.kind==="conditional")outgoing.add(site.edges[1]);
                 at=site.edges[0];
             }
             if(!picks.length||picks[0].spIn!==(b===r?0:-12))return null;
             const last=picks.at(-1);
-            if(!ends&&last.kind!=="branch"){
+            if(!ends&&!innerLink&&last.kind!=="branch"){
                 if(k+1!==lines.length||
                     lines[k].replace(/\s+/g,"")!==`R[15]=0x${at.toString(16)}u;`)return null;
                 k++;outgoing.add(at);
             }
-            if(k!==lines.length||(!ends&&picks.some(x=>x.kind.startsWith("restore-")))||
-                (ends&&outgoing.size!==0)||[...outgoing].some(to=>!pcMap.has(to)||to<=begin)||
-                b.succs.some(e=>!e.thumb||!outgoing.has(e.addr)))return null;
+            if((ordinaryCall&&outgoing.has(addr(ordinaryCall.continuation)))||k!==lines.length||(!ends&&picks.some(x=>x.kind.startsWith("restore-")))||
+                (ends&&outgoing.size!==0)||[...outgoing].some(to=>to!==addr(innerTarget)&&(!pcMap.has(to)||to<=begin))||
+                b.succs.some(e=>!e.thumb||(!outgoing.has(e.addr)&&(!innerLink||e.addr!==addr(innerLink)))))return null;
             const next=[...outgoing].map(pc=>pc|1).filter(to=>{
                 if(requested&&b.key===requested[0]&&to===requested[1]){rejected=true;return false;}
                 return true;
             });
             if(!ends&&!next.length)return null;
-            frameBlocks.push(Object.freeze({key:b.key,ends,next:Object.freeze(next)}));
+            frameBlocks.push(Object.freeze({key:b.key,ends,next:Object.freeze(next),innerLink,innerTarget}));
         }
         if(visited.size!==sites.size||(requested&&!rejected))return null;
+        if(leafBlock)frameBlocks.push(Object.freeze({key:leaf.entry,ends:false,leafReturn:ordinaryCall.continuation,
+                    next:Object.freeze([ordinaryCall.continuation])}));
         frameBlocks=Object.freeze(frameBlocks);
     }else if(!exact(r,proof.sites.map(x=>x.pc)))return null;
     return Object.freeze({entry:spec.entry,scheduler:spec.scheduler,caller:spec.caller,row:spec.row,

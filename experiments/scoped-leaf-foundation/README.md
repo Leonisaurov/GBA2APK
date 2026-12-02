@@ -143,7 +143,7 @@ This does not certify a particular game or a multiblock/stack callback.
 
 ### Separate multiblock frame opt-in
 
-Adding `"framed": true` admits a proved, already translated forward region
+Adding only `"framed": true` admits a proved, already translated forward region
 with the exact stack prologue and epilogue described above, **without calls**.
 Every block boundary, Thumb instruction and inter-block transfer is checked
 against the ordinary recompiler output. Every region key is removed from the
@@ -168,3 +168,25 @@ branch, forged duplicate entry, invalid encoded escape, stack alias/overlap,
 fresh and same-instance frame restore, FIFO deadline and real VBlank IRQ.
 No commercial ROM data, nested ordinary call, retained-writer certificate,
 or game-specific behavior is part of this emitted fixture.
+
+### Single independently proved inner call
+
+The optional `callLeaf: {entry, bytes}` selects one independently proved,
+already translated, straight-line Thumb child. Its loads/stores stay within
+the enclosing row contract; it cannot touch the callback slot, the frame,
+the hardware, or any unclassified memory. The child ends at genuine
+`BX LR`; the real emitted BL/return change guest registers and consume the
+ordinary emitted cycle charges. The child and the one exact continuation are
+both absent from global dispatch. The continuation has no alternative
+admitted incoming edge and is minted only after the admitted child returns.
+The saved *outer* link and the live *inner* LR are checked independently;
+as on GBA, POP/BX returns to the saved outer link without undoing the inner
+BL's change to the live LR. Every edge reuses the same frame/IRQ/FIFO proof.
+
+Run `bash experiments/scoped-leaf-foundation/check-framed-emitted.sh . nested`
+to test the normal pipeline with no ROM at runtime, matching default
+timing/return, and refusal for a forged continuation (including after
+genuine BL but without genuine child retirement), wrong live LR, wrong SP or
+saved outer link, forbidden child write, expiry, IRQ, and frame restore.
+This does not certify retained-writer discovery, an arbitrary child, multiple
+calls or FireRed.

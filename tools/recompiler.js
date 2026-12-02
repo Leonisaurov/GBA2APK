@@ -52,7 +52,9 @@ const kickTables=scalarModule?.kickTables(rom),coordinatePairs=scalarModule?.per
 const cLocaleCase=scalarModule?.cLocaleCaseConversion(rom);
 const toncSine=scalarModule?.toncSineSamples(rom);
 const compactActionModule=noCartridge?require("./compact-action-lists"):null;
-const compactActions=compactActionModule?.prepare(rom);
+const compactActionCfg=process.argv.includes("--compact-action-cfg");
+if(compactActionCfg&&(!noCartridge||!javaDir))throw Error("--compact-action-cfg requiere Java sin cartucho");
+const compactActions=compactActionModule?.prepare(rom,compactActionCfg);
 const taggedSlices=scalarModule?.taggedSliceDescriptors(rom);
 const sliceTiles=scalarModule?.taggedSliceTileCopies(rom,taggedSlices.plans);
 const atlasIndices=scalarModule?.taggedAtlasIndexLoads(rom,taggedSlices.plans);

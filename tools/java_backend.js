@@ -318,11 +318,12 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     for(const f of frameShards.filter(x=>x.i===i)){
       const k=hex(f.key),edges=`privateEdges${f.n}`;
       src.push(`private static final int[] ${edges}=new int[]{${f.next.map(hex).join(",")}};`);
+      const extra=f.innerLink||f.leafReturn?`,${hex(f.innerLink||0)},${hex(f.innerTarget||0)},${!!f.leafReturn}`:"";
       src.push(`static int runPrivateFrame${f.n}(Game g) {
         Game.PrivateFrame permit=g.enterPrivateFrame(${k},${leafArgs});
         if(permit==null)return 0;
         f${f.n}(g);
-        g.advancePrivateFrame(permit,${k},${leafArgs},${experimentalLeaf.fifoDeadline},${f.ends},${edges});
+        g.advancePrivateFrame(permit,${k},${leafArgs},${experimentalLeaf.fifoDeadline},${f.ends},${edges}${extra});
         return ${f.cycles};
       }`);
     }

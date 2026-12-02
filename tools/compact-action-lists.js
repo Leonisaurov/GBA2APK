@@ -1,7 +1,7 @@
 "use strict";
 // Numeric meanings of the IDs and the owner's direction/variant remain open.
 const ROM=0x08000000;
-function inspect(b,load){
+function inspect(b,load,provePages=false){
     const fit=(p,n)=>Number.isInteger(p)&&p>=0xc0&&p+n<=b.length,h=p=>b.readUInt16LE(p),w=p=>b.readUInt32LE(p),
         eq=(p,ops)=>fit(p,2*ops.length)&&ops.every((v,i)=>v===null||h(p+2*i)===v),
         lit=(p,r)=>{if(!fit(p,2)||h(p)>>>8!==0x48+r)return null;
@@ -42,6 +42,22 @@ function inspect(b,load){
     const targets=Array.from({length:7},(_,i)=>w(control+4*i)-ROM);
     if(!targets.includes(p)||!fit(defaultArm,2)||new Set(targets).size<2||targets.some(x=>
         (x&1)||x<sw+14||x>sw+0x400||!fit(x,2)||(h(x)&0xf800)===0xf800))return null;
+    // The preceding producer leaves the original selector in r2. On
+    // each table arm, prove exactly what reaches the arithmetic join:
+    // the fixed signed remainder sequence above, no writes, or MOVS 0
+    // followed by an unconditional direct branch to the same join.
+    let pages;
+    if(provePages){
+        const join=p+18;
+        pages=targets.map(t=>{
+            if(t===p)return "parity";
+            if(t===join)return "identity";
+            if(t>=p&&t<p+78||off<t+4&&t<off+bytes||control<t+4&&t<control+28)return null;
+            if(!eq(t,[0x2200,null])||(h(t+2)&0xf800)!==0xe000||branch(t+2)!==join)return null;
+            return "zero";
+        });
+        if(pages.some(x=>!x))return null;
+    }
     if(shape.v<0x20||shape.v>0x2000||subtype.v<0x20||subtype.v>0x2000||
        ((shape.v|subtype.v)&3)||shape.v===subtype.v)return null;
     const rows=[];
@@ -51,7 +67,7 @@ function inspect(b,load){
         rows.push(Object.freeze(e===-1?row:row.slice(0,e+1)));
     }
     if(new Set(rows.map(x=>x.join())).size<8||!rows.some(r=>r.includes(7)))return null;
-    return {base:data.v,shapeSlot:shape.v,subtypeSlot:subtype.v,selectorSlot:selector.v,variantTable:slot.v,rows,load:ROM+load,targets};
+    return {base:data.v,shapeSlot:shape.v,subtypeSlot:subtype.v,selectorSlot:selector.v,variantTable:slot.v,rows,load:ROM+load,targets,...(pages?{pages}:{})};
 }
 function rowOperand(plan,source,owner,liveOwner,index,readWord){
     if(!plan||(owner&3)!==0||owner!==liveOwner||!Number.isInteger(index)||index<0||index>=4)return null;
@@ -69,16 +85,18 @@ function rowOperand(plan,source,owner,liveOwner,index,readWord){
         if(!Number.isInteger(state))return null;
         if(state!==-1){priority=i;break;}
     }
-    const kind=subtype+priority,row=(selector&1)*10+kind;
+    const kind=subtype+priority,policy=plan.pages?.[shape]??"parity";
+    const page=policy==="zero"?0:policy==="identity"?selector:selector&1;
+    const row=page*10+kind;
     if(kind<0||kind>=10||source!==plan.base+160*shape+4*row)return null;
     const commands=plan.rows[shape*40+row];
     return index<commands.length?commands[index]:null;
 }
 
-function prepare(rom){
+function prepare(rom,provePages=false){
     const plans=[],sites=new Map(),find=require("./halfword-candidates");
     for(const load of find(rom,0xffff,0x5d9c,0x132,rom.length-29)){
-        const plan=inspect(rom,load);
+        const plan=inspect(rom,load,provePages);
         if(!plan)continue;
         const call=`NativeCompactActionLists.read${plans.length}(g)`;
         plans.push(plan);sites.set(plan.load,{guard:`${call}>=0`,assignment:`R[4]=${call};`});
@@ -96,6 +114,7 @@ function emit(dir,{plans}){
         // Typed list of numeric IDs, with a non-ID for bytes never read after
         // the terminator. No padding byte or other cartridge data is embedded.
         const lists=plan.rows.map(r=>r.join("").padEnd(4,"-")).join("");
+        const pages=plan.pages?.map(x=>x==="zero"?0:x==="identity"?1:2).join("");
         out.push(`private static final String COMMANDS${i}="${lists}";`,`
 static int read${i}(Game g){
     int[] r=g.R;
@@ -110,7 +129,9 @@ static int read${i}(Game g){
     for(int i=0;i<4;i++)if(g.rw(record+4*i)!=-1){priority=i;break;}
     int kind=subtype+priority;
     if(kind<0||kind>=10)return -1;
-    int offset=160*shape+40*(selector&1)+4*kind;
+    ${pages?`int policy="${pages}".charAt(shape)-'0';
+    int page=policy==0?0:policy==1?selector:(selector&1);
+    `:''}int offset=160*shape+40*${pages?'page':'(selector&1)'}+4*kind;
     if(r[8]!=${base}+offset)return -1;
     int id=COMMANDS${i}.charAt(offset+cursor)-'0';
     return id>=0&&id<=7?id:-1;

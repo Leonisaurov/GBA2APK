@@ -280,13 +280,15 @@ public final class Game {
         return a!=null&&a.frame==serial&&a.block==blocks&&key==next&&
             a.next==next&&a.target==target&&a.row==row&&a.size==size&&a.slot==slot&&a.link==link&&
             (!a.fifoDeadline||(cycle==a.readyCycle&&cycle<a.expiresCycle))&&
-            privateLeafState(next,target,row,size,slot,link,a.fifoDeadline);
+            privateLeafState(next,target,row,size,slot,a.stack==null?link:a.stack.liveLink,a.fifoDeadline);
     }
     // Frame-only proof object. It exists in at most one next-block grant
     // or as a Java local while the exact admitted block is executing.
     static final class PrivateFrame {
-        final int sp,r4,r5;
-        private PrivateFrame(int sp,int r4,int r5){this.sp=sp;this.r4=r4;this.r5=r5;}
+        final int sp,r4,r5,liveLink;
+        private PrivateFrame(int sp,int r4,int r5,int liveLink){
+            this.sp=sp;this.r4=r4;this.r5=r5;this.liveLink=liveLink;
+        }
     }
     PrivateFrame enterPrivateFrame(int k,int entry,int row,int size,int slot,int link){
         PrivateLeaf a=privateLeaf;
@@ -298,7 +300,7 @@ public final class Game {
             if(prior!=null||(sp&3)!=0||!residentRamDmaRange(bottom,4,4,3)||
                !workRamSourceIsMaterialized(bottom,4,4,3)||(bottom<row+size&&row<sp))
                 return null;
-            return new PrivateFrame(sp,R[4],R[5]);
+            return new PrivateFrame(sp,R[4],R[5],link);
         }
         return privateStackIntact(prior,link)?prior:null;
     }
@@ -309,17 +311,24 @@ public final class Game {
     }
     void advancePrivateFrame(PrivateFrame stack,int k,int entry,int row,int size,int slot,int link,
                              boolean fifoDeadline,boolean ends,int[] allowed){
+        advancePrivateFrame(stack,k,entry,row,size,slot,link,fifoDeadline,ends,allowed,0,0,false);
+    }
+    void advancePrivateFrame(PrivateFrame stack,int k,int entry,int row,int size,int slot,int link,
+                             boolean fifoDeadline,boolean ends,int[] allowed,int innerLink,int innerTarget,boolean returning){
         if(ends){
-            if(R[13]!=stack.sp||R[4]!=stack.r4||R[5]!=stack.r5||R[0]!=link||R[14]!=link||
+            if(R[13]!=stack.sp||R[4]!=stack.r4||R[5]!=stack.r5||R[0]!=link||R[14]!=stack.liveLink||
                 R[15]!=(link&~1)||(CPSR&63)!=0x3f||rw(row+slot)!=entry)
                 unsupported("retorno de marco privado no comprobado");
             return;
         }
         int next=R[15]|1;
-        if(!privateStackIntact(stack,link))return;
+        if(!privateStackIntact(stack,link)||returning&&next!=stack.liveLink)return;
+        if(innerLink!=0&&next==innerTarget)stack=new PrivateFrame(stack.sp,stack.r4,stack.r5,innerLink);
         for(int candidate:allowed)if(next==candidate){
-            mintPrivateLeaf(k,next,entry,row,size,slot,link,fifoDeadline);
-            if(privateLeaf!=null)privateLeaf.stack=stack;
+            if(privateLeaf==null&&key==k&&privateLeafState(next,entry,row,size,slot,stack.liveLink,fifoDeadline)){
+                privateLeaf=new PrivateLeaf(next,entry,row,size,slot,link,serial,blocks+1,fifoDeadline);
+                privateLeaf.stack=stack;
+            }
             return;
         }
     }
