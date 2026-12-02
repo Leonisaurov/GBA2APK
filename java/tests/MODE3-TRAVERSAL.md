@@ -77,3 +77,13 @@ at F105 neutral still had cell 5, Left had cells 4 and 12, and Right
 had cells 7 and 12. Thus these are two completed, distinct observed
 moves, not a shared unchanged image. This is not an assertion about
 every input sequence or Android packaging/device behavior.
+
+The same cold no-cartridge holdout also covers vertical inputs. With
+the same Start and release indices above, use either `80:40,81:0`
+(Up) or `80:80,81:0` (Down) in both engines. At F105 each route
+matched all 38,400 RGB5 pixels against its own mGBA reference; the
+two game images differed from each other and from the neutral
+control. At F80 both runs had one type-1 tile at cell 5. At F105
+Up had cells 1 and 12 and Down had cells 12 and 13; the saved neutral
+control retained cell 5. No compiler changes were needed. These
+are single-move holdouts, not coverage of merges or later gameplay.
