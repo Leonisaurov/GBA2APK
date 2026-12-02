@@ -51,6 +51,43 @@ public final class Mp2kMixerProbe {
         for(int i=0;i<12;i++)
             if(got[i]!=128*(aSamples[i]+bSamples[i]))throw new AssertionError("mixed FIFO sample "+i+": "+got[i]);
     }
+    // This explicitly exposes the physical scratch as a hardware consumer
+    // can observe it. The decoder is the test transcription above, not a
+    // translated guest instruction stream. Main proves the actual emitted
+    // replacement supplies zero for the unowned operand bytes.
+    static byte[] captureScratch(Game g,int scratch,int dest,byte[] decoded){
+        final int canary = 0xaa, io = 0x04000000;
+        g.wb(scratch - 1,canary);
+        g.wb(scratch + 64,canary);
+        g.wb(dest - 1,canary);
+        g.wb(dest + 64,canary);
+        for(int i=0;i<64;i++){
+            g.wb(scratch + i,decoded[64+i]);
+            g.wb(dest + i,0xcd);
+        }
+        g.ww(io+0xd4,scratch);
+        g.ww(io+0xd8,dest);
+        g.wh(io+0xdc,16);
+        g.wh(io+0xde,0x8400); // DMA3, immediate, 16 words
+        byte[] visible = new byte[64];
+        for(int i=0;i<64;i++){
+            visible[i]=(byte)g.rb(dest+i);
+            if(visible[i]!=decoded[64+i])throw new AssertionError("DMA scratch read "+i);
+        }
+        if(g.rb(dest-1)!=canary||g.rb(dest+64)!=canary||
+           g.rb(scratch-1)!=canary||g.rb(scratch+64)!=canary)
+            throw new AssertionError("scratch copy crossed its 64-byte interval");
+        return visible;
+    }
+    static void checkScratch(byte[] projected,byte[] full){
+        for(int at:new int[]{0x03002100,0x030034c0}){
+            byte[] a=captureScratch(new Game(new byte[0]),at,0x02004100,projected);
+            byte[] b=captureScratch(new Game(new byte[0]),at,0x02004100,full);
+            for(int i=0;i<4;i++)
+                if(a[i]!=b[i])throw new AssertionError("first four outputs should be invariant");
+            if(a[4]==b[4])throw new AssertionError("DMA failed to expose the first unowned scratch output");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Game g=new Game(new byte[0]);int wave=0x08001000,ram=0x02003100,count=2137;
         if(!Program.NO_CARTRIDGE||NativeMp2kTrack.waveHeader0(g,wave,12)!=count||
@@ -94,7 +131,8 @@ public final class Mp2kMixerProbe {
         }
         try{NativeMp2kTrack.dpcmByte0(g,wave,dpcm+16);throw new AssertionError("different DPCM voice");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        checkScratch(decoded,alternate);
         fifoBoundary(g,wave,count,decoded);
-        System.out.println("PASS MP2K WaveData, PCM8 guard, DPCM logical lookahead and synthetic RAM-to-dual-FIFO boundary");
+        System.out.println("PASS MP2K WaveData, PCM8 guard, DPCM logical lookahead and physical scratch DMA visibility, synthetic RAM-to-dual-FIFO boundary");
     }
 }
