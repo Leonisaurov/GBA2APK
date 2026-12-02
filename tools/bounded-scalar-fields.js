@@ -1672,7 +1672,7 @@ const ARM_REFERENCE_COPY=[
 module.exports.armReferenceCopyBody=()=>ARM_REFERENCE_COPY.slice();
 // The small-string range constructor writes its own terminator. Its source
 // is [first,last), not a C string, so retain exactly the witnessed span.
-function scopedRangeStrings(rom,refs,find){
+function scopedRangeStrings(rom,refs,find,armSites){
     const ROM=0x08000000,fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),
         w=p=>rom.readUInt32LE(p),eq=(p,ops)=>fit(p,ops.length*2)&&ops.every((v,i)=>h(p+i*2)===v);
     const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
@@ -1710,6 +1710,53 @@ function scopedRangeStrings(rom,refs,find){
         if(text.size>64)return [];
     }
     if(!consumers.size)return [...text.values()];
+    // Short [begin,end) strings whose owner points an object into its
+    // own stack frame. The ARM byte loop specializes only this complete
+    // call chain; do not export the label as a global cartridge resource.
+    const literal=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const pool=((p+4)&~3)+4*(h(p)&255);
+        return fit(pool,4)?{pool,end:w(pool)}:null;
+    };
+    const hx=n=>"0x"+(n>>>0).toString(16);
+    for(const p of find(rom,0xf800,0xf000,0xcc,rom.length-3)){
+        const ctor=bl(p),ref=consumers.get(ctor);
+        if(!ref||!eq(p-12,[0x465b])||!eq(p-4,[0x2300]))continue;
+        const store=h(p-8),obj=store&255,derivation=h(p-6),length=(derivation>>>6)&7;
+        if((store&0xff00)!==0x9300||obj<4||obj>248||h(p-2)!==(0xa800|obj)||
+           (derivation&0xfe3f)!==0x1e11||length<2||length>6)continue;
+        const floor=Math.max(0xc0,p-0x400),load=h(p-10);
+        let end=literal(p-10,2),slot=-1,buffer=-1;
+        if((load&0xff00)===0x9a00&&(load&255)<obj){
+            slot=load&255;
+            for(let q=p-14;q>=floor;q-=2){
+                if(h(q+2)!==(0x9300|slot))continue;
+                const proof=literal(q,3);
+                if(!proof)continue;
+                if(end){end=null;break;}
+                end=proof;
+            }
+        }
+        for(let q=p-14;q>=floor;q-=2)if(eq(q,[0xab00|obj+2,0x469b])){buffer=q;break;}
+        if(!end||buffer<0)continue;
+        const first=end.end-ROM-length;
+        const spans=[[end.pool,4],[buffer,p+4-buffer],[ctor,0x4e],[ref.off,ARM_REFERENCE_COPY.length*4]];
+        if(!fit(first,length)||spans.some(([a,n])=>first<a+n&&a<first+length))continue;
+        const chars=Array.from({length},(_,i)=>rom.readUInt8(first+i));
+        if(chars.some(c=>c<32||c>126)||chars.filter(c=>c>=65&&c<=90||c>=97&&c<=122).length<2)continue;
+        const owner=24+4*obj,dest=owner+8,src=ROM+first,off=`(R[1]-${hx(src)})`,sp="R[13]",limit=dest+length+1;
+        const guard=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${rom.length}&&g.cond(10)&&R[14]==${hx(ref.wrapper+8)}&&`+
+            `(${sp}&3)==0&&((${sp}>=0x02000000&&${sp}<=${hx(0x02040000-limit)})||(${sp}>=0x03000000&&${sp}<=${hx(0x03008000-limit)}))&&`+
+            `R[6]==${sp}+${owner}&&R[11]==${sp}+${dest}&&g.rw(R[6])==R[11]&&g.rw(${sp})==R[11]&&`+
+            `g.rw(${sp}+4)==${hx(ROM+ctor+0x45)}&&g.rw(${sp}+20)==${hx(ROM+p+5)}&&R[4]==${length}&&R[5]==${hx(src)}&&`+
+            (slot<0?"":`g.rw(${sp}+${24+4*slot})==${hx(end.end)}&&`)+
+            `${off}>=0&&${off}<${length}&&R[2]==${length-1}-${off}&&R[0]==R[11]+${off}`;
+        const label=JSON.stringify(String.fromCharCode(...chars));
+        const site=ref.start+4*(ARM_REFERENCE_COPY.length-8);
+        if(!armSites.has(site))armSites.set(site,[]);
+        const cases=armSites.get(site);
+        if(cases.length<16)cases.push({guard,assignment:`R[3]=${label}.charAt(${off});R[1]++;`});
+    }
     // One transient-text frame publishes two range ends before either
     // draw path. Match both writes and the independently verified range
     // constructor, so READY/GO-shaped labels retain only their six bytes.
@@ -1779,7 +1826,7 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
     const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000;
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const codeSize=4*ARM_REFERENCE_COPY.length,wrapperOffset=4*(ARM_REFERENCE_COPY.length-4);
-    const refs=new Map(),verified=new Map(),copies=[],strings=[];
+    const refs=new Map(),verified=new Map(),copies=[],strings=[],armSites=new Map();
     function body(wrapper){
         if(verified.has(wrapper))return verified.get(wrapper);
         const start=wrapper-wrapperOffset;
@@ -1805,8 +1852,8 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
         const b=body(w(p+8));
         if(b)refs.set(p,b);
     }
-    if(!refs.size)return {copies,strings};
-    if([...refs.values()].some(b=>b.typedBank))strings.push(...scopedRangeStrings(rom,refs,find));
+    if(!refs.size)return {copies,strings,armSites};
+    if([...refs.values()].some(b=>b.typedBank))strings.push(...scopedRangeStrings(rom,refs,find,armSites));
     const eq=(p,...ops)=>fit(p,ops.length*2)&&ops.every((v,i)=>h(p+i*2)===v);
     const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
         p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
@@ -1898,7 +1945,7 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
         strings.push(...text);
         if(copies.length===32)break;
     }
-    return {copies,strings};
+    return {copies,strings,armSites};
 };
 
 // Level curves are numeric binary32 values, not readable cartridge data.
