@@ -105,7 +105,7 @@ public final class MultiplayerGameProbe {
     private static void mixedWidthControl()throws Exception{
         Queue pm=new Queue(),cm=new Queue();pm.peer=cm;cm.peer=pm;
         Game p=new Game(new byte[0]),c=new Game(new byte[0]);
-        p.R[15]=START_PC+4;c.R[15]=START_PC+4; // translated no-op branch loop
+        p.R[15]=0x080000e0;c.R[15]=0x080000e0; // translated status loop, no SIO writes
         p.wh(CTRL,0x1000);c.wh(CTRL,0x1000); // attach before multiplayer
         p.attachMultiplayer(false,pm);c.attachMultiplayer(true,cm);
         p.ww(DATA,0x325489ab);p.wb(CTRL,BUSY|2);
@@ -139,6 +139,27 @@ public final class MultiplayerGameProbe {
         frame(c);frame(p);frame(c);
         done(p,0x6a5b,0x5577);done(c,0x6a5b,0x5577);
         p.detachMultiplayer();c.detachMultiplayer();
+    }
+    private static void translatedErrorFeedback()throws Exception{
+        final int marker=0x020004a0;
+        Queue pm=new Queue(),cm=new Queue();pm.peer=cm;cm.peer=pm;
+        Game p=game(false,pm,P),c=game(true,cm,C);
+        drive(p,c,()->(p.rh(CTRL)&READY)!=0&&(c.rh(CTRL)&READY)!=0);
+        start(p);frame(c);frame(p);frame(c);done(p,P,C);done(c,P,C);
+        expect(p.rb(marker)==0&&c.rb(marker)==0,"successful guest paths do not report error");
+        p.wb(IF,IRQ);c.wb(IF,IRQ);
+        start(p);frame(c);
+        expect((p.rh(CTRL)&BUSY)!=0&&(c.rh(CTRL)&BUSY)!=0&&p.rb(marker)==0&&c.rb(marker)==0,
+            "guest must not confuse pending transfer with error");
+        pm.open=cm.open=false;
+        frame(p);frame(c);
+        for(Game player:new Game[]{p,c}){
+            expect(player.rb(marker)==0x2a&&player.rw(DATA)==-1&&(player.rh(IF)&IRQ)!=0,
+                "translated ARM guest consumed SIOCNT error and did not publish receive data");
+            player.wb(IF,IRQ);player.detachMultiplayer();frame(player);
+            expect(player.rb(marker)==0x2a&&(player.rh(IF)&IRQ)==0,
+                "guest observed the failure before teardown; disconnect does not raise it again");
+        }
     }
     private static void tcp() throws Exception {
         InetAddress local=InetAddress.getByName("127.0.0.1");
@@ -264,7 +285,7 @@ public final class MultiplayerGameProbe {
     public static void main(String[] args) throws Exception{
         expect(Program.NO_CARTRIDGE,"detached output required");
         if(args.length==2&&args[0].equals("--checkpoint")){restoreAcrossLink(Paths.get(args[1]));return;}
-        raw();memory();mixedWidthControl();controlAfterDetach();tcp();batteryAcrossReconnect(Paths.get(args[0]));
+        raw();memory();translatedErrorFeedback();mixedWidthControl();controlAfterDetach();tcp();batteryAcrossReconnect(Paths.get(args[0]));
         for(VirtualMultiplayerCable.Transport transport:VirtualMultiplayerCable.Transport.values())virtual(transport);
         System.out.println("PASS translated SIO MMIO in two Game instances, IRQ boundary, and in-memory/TCP/virtual rounds with warm reconnect/cold SRAM reload without ROM");
     }
