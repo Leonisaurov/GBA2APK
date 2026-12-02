@@ -1,0 +1,85 @@
+"use strict";
+const find=require("./halfword-candidates");
+const {translateThumb}=require("./arm");
+const ROM=0x08000000,HEADER=0xc0,hex=x=>"0x"+x.toString(16);
+
+// C++ address points are not raw tables. Prove a typed object producer,
+// then emit only the two methods accessed by a closed replacement corridor.
+function prepare(rom){
+    const sites=new Map(),tables=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const fit=(p,n)=>Number.isInteger(p)&&p>=HEADER&&p+n<=rom.length;
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+i*2)===x);
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return fit(q,4)?w(q):null;
+    };
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const first=(ptr,impl=false)=>{
+        if(!(ptr&1))return false;
+        const p=ptr-ROM-1;
+        if(!fit(p,4))return false;
+        const op=h(p);
+        return ((op&0xfe00)===0xb400||(op&0xf800)===0x4800||!impl&&(op===0x4770||(op&0xf800)===0x2000))&&
+            translateThumb(op,ptr-1,h(p+2))!==null;
+    };
+    function name(ptr){
+        const p=ptr-ROM;
+        if(!fit(p,3))return false;
+        let n=0,i=0;
+        while(i<3&&fit(p+i,1)&&rom.readUInt8(p+i)>=48&&rom.readUInt8(p+i)<=57){
+            n=n*10+rom.readUInt8(p+i++)-48;
+        }
+        if(!i||!n||n>96||!fit(p+i,n+1)||rom.readUInt8(p+i+n)!==0)return false;
+        for(let j=0;j<n;j++){
+            const v=rom.readUInt8(p+i+j);
+            if(!(v>=65&&v<=90||v>=97&&v<=122||v===95||j>0&&v>=48&&v<=57))return false;
+        }
+        return true;
+    }
+    function vtable(v){
+        const p=v-ROM;
+        if((p&3)||!fit(p-8,52)||w(p-8)!==0)return null;
+        const type=w(p-4)-ROM;
+        if((type&3)||!fit(type,12)||type>=p-8&&type<p+44||!fit(w(type)-ROM,4)||!name(w(type+4)))return null;
+        const parent=w(type+8)-ROM;
+        if((parent&3)||!fit(parent,8)||parent===type||parent>=p-8&&parent<p+44||
+            !fit(w(parent)-ROM,4)||!name(w(parent+4))||w(parent+4)===w(type+4))return null;
+        for(let i=0;i<11;i++){
+            const t=w(p+4*i),off=(t&~1)-ROM;
+            if(!first(t,i===3||i===10)||off>=p-8&&off<p+44)return null;
+        }
+        return {replace:w(p+12),release:w(p+40)};
+    }
+    let scanned=0;
+    for(const p of find(rom,0xffff,0x6023,HEADER+10,rom.length-21)){
+        if(++scanned>65536)return {tables:new Map(),sites};
+        // Allocated object r4: publish offset-zero vptr, initialize +4 to
+        // own interior +12, then zero a run of shared bool member fields.
+        if(!eq(p+2,0x0023,0x330c,0x2500,0x6063,0x232c,0x0021,0x7325,0x54e5,0x331c,0x54e5)||
+            bl(p-6)<HEADER||!fit(bl(p-6),2)||!eq(p-8,0x2100))continue;
+        const base=lit(p-2,3);
+        if(base===null||tables.has(base))continue;
+        const proof=vtable(base);
+        if(proof)tables.set(base,proof);
+        if(tables.size>12)return {sites,tables:new Map()};
+    }
+    if(!tables.size)return {sites,tables};
+    for(const p of find(rom,0xffff,0x68db,HEADER+40,rom.length-6)){
+        // Saved publication owner, same +24 field loaded for the old
+        // receiver (null-checked) and stored for the new receiver.
+        if(!eq(p-40,0x465b,0x6998,0x2800,0xd003,0x6803,0x6a9b)||
+            !eq(p-16,0x0020,0x69e3,0x3010)||!eq(p-24,0x69a3,0x2b00,0xd100)||!eq(p-6,0x465b,0x6198,0x6803))continue;
+        const old=p-30,thunk=bl(p+2);
+        if(!eq(thunk,0x4718)||bl(old+2)!==thunk||bl(p-6-4)!==thunk)continue;
+        for(const [at,offset,field] of [[p,12,"replace"],[old,40,"release"]]){
+            const natural=`g.rw(R[3]+${offset})`,targets=new Set(),terms=[];
+            for(const [base,proof] of tables){terms.push(`R[3]==${hex(base)}?${hex(proof[field])}:`);targets.add(proof[field]);}
+            sites.set(ROM+at,{code:`R[3]=${terms.join("")}${natural};`,targets});
+        }
+        if(sites.size>64)return {sites:new Map(),tables};
+    }
+    return {sites,tables};
+}
+module.exports={prepare};

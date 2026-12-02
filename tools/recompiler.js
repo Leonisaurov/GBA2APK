@@ -363,6 +363,7 @@ const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
 const directSound=directSoundModule?directSoundModule.prepare(rom):null;
 const fifoOffsets=directSoundModule?.pairedFifoOffsets(rom);
 const objectMethods=thumbCallbacks?thumbCallbacks.objectMethods(rom):null;
+const sceneMethods=thumbCallbacks?require("./thumb-scene-methods").prepare(rom):null;
 const thumbCallbackPlans=[], thumbCallbackSites=new Map();
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
 const mixerFields=startup&&startup.mixed?require("./mixer-table-lowering")(rom):null;
@@ -1091,6 +1092,11 @@ function buildBlockTop(addr, thumb, queue) {
       if(objectMethods?.sites.has(a)){
         const m=objectMethods.sites.get(a);
         c=`R[${m.reg}]=NativeThumbCallbacks.objectMethod(g,R[${m.baseReg}]+${m.offset});`;
+        for(const to of m.targets)seedTarget(to);
+      }
+      if(sceneMethods?.sites.has(a)){
+        const m=sceneMethods.sites.get(a);
+        c=m.code;
         for(const to of m.targets)seedTarget(to);
       }
       if(objectMethods?.resultSites.has(a))c=objectMethods.resultSites.get(a);
