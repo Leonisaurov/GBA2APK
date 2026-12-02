@@ -89,7 +89,7 @@ AOT: no hay lecturas de una ROM oculta en Java. El bloque largo y la
 ausencia de prefetch real impiden inferir la latencia exacta. Este
 diagnóstico no aísla su contribución relativa ni acredita hardware.
 
-**Control de cortes:** el mismo binario enlazado contiene tres ramas
+**Control de cortes (medición inicial con recarga `ff80` en ambas modalidades):** el mismo binario enlazado contiene tres ramas
 que el invitado no ejecuta. Se incluyen como entradas de diagnóstico
 sólo al traducir la variante partida, lo que fuerza claves Java
 después de las lecturas 3, 6 y 9. El arnés verifica que estas claves
@@ -106,3 +106,22 @@ de la partición del coste de instrucciones adicionales del invitado.
 No separa las decisiones del planificador de los costes Java
 que también pueden cambiar con la partición (el muestreo del timer
 normal ARM difiere incluso cuando ambos terminan con 12 lecturas).
+
+**Cortes escalares automáticos (optativos):**
+`--no-cartridge --cart-fetch-timing --irq-scalar-boundaries`
+agrega oportunidades de atender IRQ cada cuatro instrucciones ya
+traducidas de un bloque escalar ROM autocontenido. No cambia el
+planificador ni activa una ruta de interpretación. No divide bancos
+trasladados, bloques con prólogos/reemplazos de recursos, efectos
+no clasificados o entradas internas en conflicto. La cola de IRQ
+puede volver a una clave ARM/Thumb real, con PC de la siguiente
+instrucción y sin reiniciar el bloque.
+
+El holdout usa recarga `ff80` en ARM y `ffc0` en Thumb para que
+el reloj fetch existente alcance el plazo dentro de ambos bloques
+(y no para reproducir un juego). Con WAITCNT 0014 y 4014, Java fetch
+unido ve 12/12 cargas antes de IRQ, el control manual 9/12 y la
+variante automática 7/12. mGBA observa ARM 3/5 y Thumb 2/4 con estos
+umbrales. JVM confirma una sola entrada en la rutina, las 12 cargas,
+sus valores y el retorno al PC/mode ARM esperado. No se ha corregido
+el prefetch ni el reloj predeterminado y no se reclama latencia exacta.

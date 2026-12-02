@@ -33,7 +33,7 @@ waitcnt: .word 0x04000204
 wait_value: .word wait_value_arg
 timer: .word 0x04000100
 irq: .word 0x04000200
-initial_timer: .word 0x00c0ff80
+initial_timer: .word 0x00c00000+timer_reload
 branch_key: .word measure+use_thumb
 
 .org 0x300

@@ -108,11 +108,79 @@ function isPcSet(line,pc){
   return !!m&&Number(m[1])===pc;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false) {
+// Optional additional hardware-observation boundaries around already
+// emitted, straight-line scalar effects. No runtime opcode decoding.
+function irqScalarCuts(blocks,rom){
+  const keys=new Set(blocks.map(b=>b.key)),result=[];
+  for(const b of blocks){
+    const thumb=!!(b.key&1),width=thumb?2:4,base=b.key&~1;
+    const parts=[];
+    let current=null,valid=b.aliasOf===undefined&&base>=0x08000000;
+    if(valid)for(const line of b.lines){
+      const m=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
+      if(m){
+        const pc=Number(m[1]);
+        if(pc!==base+width*parts.length){valid=false;break;}
+        current={pc,lines:[line]};parts.push(current);
+      }else if(current)current.lines.push(line);
+      else if(line.trim()){valid=false;break;}
+    }
+    if(!valid||parts.length<=4||parts.some(p=>p.pc-0x08000000+width>rom.length||
+      p.lines.some(l=>/Native|requireStartupCode|requireTypedCrtCode/.test(l)))){
+      result.push(b);continue;
+    }
+    const safe=p=>{
+      const off=p.pc-0x08000000,w=thumb?rom.readUInt16LE(off):rom.readUInt32LE(off);
+      const scalar=thumb?
+        (w&0xf800)===0x4800||(w&0xf800)===0x6000||(w&0xe000)===0x2000||w===0x46c0:
+        w>>>28===14&&((w&0x0f7f0000)===0x051f0000&&(w>>>12&15)<13||
+          (w&0x0ff00000)===0x05800000&&(w>>>16&15)<13&&(w>>>12&15)<13||
+          (w&0x0e000000)===0x02000000&&[2,4,13].includes(w>>>21&15)&&(w>>>12&15)<13||
+          w===0xe1a00000);
+      if(!scalar)return false;
+      const body=p.lines.slice(1).map(l=>lower(l,b.key).trim()).filter(Boolean);
+      if(!thumb&&body.shift()!==`R[15] = ${hex(p.pc+8)};`)return false;
+      if(!thumb&&w===0xe1a00000)return body.length===1&&
+        body[0]==="g.alu(13,0,0,g.shift(0,0,0,false),false,false,false);";
+      return body.length===1&&
+        /^R\[(?:[0-9]|1[0-2])\] = (?:0x[0-9a-f]+|R\[0\]|R\[8\]);$|^g\.alu\((?:2|4|13),\d+,\d+,g\.imm\(\d+,\d+\),(?:true|false),false,false\);$|^\{ int _b\d+=R\[\d+\]; g\.ww\(\(_b\d+ \+ \d+\), R\[\d+\]\); \}$|^g\.ww\(\(\(R\[\d+\] \+ \d+\) & ~0x3\), R\[\d+\]\);$/.test(body[0]);
+    };
+    const body=parts.slice(0,-1);
+    const tail=parts[parts.length-1],off=tail.pc-0x08000000;
+    const op=thumb?rom.readUInt16LE(off):rom.readUInt32LE(off);
+    const tailLines=tail.lines.slice(1).map(l=>lower(l,b.key).trim()).filter(Boolean);
+    if(!thumb&&tailLines.shift()!==`R[15] = ${hex(tail.pc+8)};`){
+      result.push(b);continue;
+    }
+    // Only stand-alone scalar effects followed by a bare branch/BX. In
+    // particular do not add dispatch keys into a proof that spans the cut.
+    const terminal=tailLines.length===1&&(thumb?
+      ((op&0xf800)===0xe000&&/^R\[15\] = 0x[0-9a-f]+; if\(g\.endBlock\(\)\)return;$/.test(tailLines[0])||
+      (op&0xff87)===0x4700&&/^\{ int _bx\d+=R\[\d+\] & 0x1; g\.CPSR = .+; R\[15\] = R\[\d+\] & ~0x1; if\(g\.endBlock\(\)\)return; \}$/.test(tailLines[0])) :
+      (op>>>24)===0xea&&/^R\[15\] = 0x[0-9a-f]+; if\(g\.endBlock\(\)\)return;$/.test(tailLines[0]));
+    if(!terminal||!body.every(safe)){result.push(b);continue;}
+    const boundary=[0];
+    for(let i=4;i<parts.length;i+=4)boundary.push(i);
+    if(boundary.slice(1).some(i=>keys.has(parts[i].pc|Number(thumb)))){
+      result.push(b);continue;
+    }
+    boundary.push(parts.length);
+    for(let j=1;j<boundary.length;j++){
+      const from=boundary[j-1],to=boundary[j],key=parts[from].pc|Number(thumb);
+      keys.add(key);
+      const lines=parts.slice(from,to).flatMap(p=>p.lines);
+      if(to<parts.length)lines.push(`R[15] = ${hex(parts[to].pc)};`);
+      result.push({...b,key,lines});
+    }
+  }
+  return result;
+}
+
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false) {
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
-  const sorted = blocks.slice().sort((a,b) => (a.key>>>0) - (b.key>>>0));
+  const sorted = (irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
   const groups = [];
   for (let i=0;i<sorted.length;i+=128) groups.push(sorted.slice(i,i+128));
   for (let i=0;i<groups.length;i++) {

@@ -128,6 +128,10 @@ localArmPlans.forEach((p,i)=>{
 });
 const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
 const cpuCheckpoints=process.argv.includes("--cpu-checkpoints");
+const irqScalarBoundaries=process.argv.includes("--irq-scalar-boundaries");
+if(irqScalarBoundaries&&(!javaDir||!noCartridge||!cartFetchTiming||cpuCheckpoints))
+  throw new Error("--irq-scalar-boundaries requiere Java sin cartucho y --cart-fetch-timing");
+
 if(cpuCheckpoints&&(!javaDir||cartFetchTiming))
   throw new Error("--cpu-checkpoints requiere Java sin temporización de fetch de cartucho");
 
@@ -2121,7 +2125,7 @@ if (javaDir) {
     blocks.push({key,lines,ninstr:1,succs:[]});
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries);
   if(maxmodEvents?.emit)maxmodEvents.emit(javaDir);
   maxmodDirectoryModule?.emit(javaDir,maxmodDirectory);
   maxmodInstrumentModule?.emit(javaDir,maxmodInstrument);

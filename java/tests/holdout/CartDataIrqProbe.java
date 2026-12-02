@@ -3,7 +3,10 @@ final class CartDataIrqProbe {
     public static void main(String[] args){
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
         Game g=new Game(new byte[0]);
+        int[] interrupts={0};
+        g.blockObserver=key->{if(key==0x08000600)interrupts[0]++;};
         g.stepLogicFrame(700000);
+        if(interrupts[0]!=1||(g.CPSR&Game.CPSR_T)!=0)throw new AssertionError("IRQ not delivered once or wrong final ISA");
         if(g.pc()!=Integer.parseInt(args[0],16)||g.rw(0x02000a14)!=0x7c592ab1)
             throw new AssertionError("did not complete");
         int[] offsets={0,4,8,12,16,20,0x3c,0x40,0x44,0x48};

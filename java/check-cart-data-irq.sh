@@ -12,7 +12,9 @@ source="$root/java/tests/holdout"
 for thumb in 0 1;do
     for wait in 0014 4014;do
         id="$thumb-$wait"
-        "${arm}as" --defsym "use_thumb=$thumb" --defsym "wait_value_arg=0x$wait" "$source/cart-data-irq.s" -o "$d/sample.o"
+        reload=0xff80
+        if [[ $thumb == 1 ]];then reload=0xffc0;fi
+        "${arm}as" --defsym "timer_reload=$reload" --defsym "use_thumb=$thumb" --defsym "wait_value_arg=0x$wait" "$source/cart-data-irq.s" -o "$d/sample.o"
         "${arm}ld" -Ttext 0x08000000 -o "$d/sample.elf" "$d/sample.o"
         "${arm}objcopy" -O binary "$d/sample.elf" "$d/sample.gba"
         terminal=$("${arm}nm" "$d/sample.elf" | awk '$3=="terminal"{print $1}')
@@ -32,21 +34,27 @@ for thumb in 0 1;do
         for mode in default fetch;do
             timing=()
             if [[ $mode == fetch ]];then timing=(--cart-fetch-timing);fi
-            for layout in joined split;do
+            layouts=(joined split)
+            if [[ $mode == fetch ]];then layouts+=(auto);fi
+            for layout in "${layouts[@]}";do
                 profile="$root/tools/profile-empty.json"
                 if [[ $layout == split ]];then profile="$d/cut.json";fi
+                boundary=()
+                if [[ $layout == auto ]];then boundary=(--irq-scalar-boundaries);fi
                 node "$root/tools/recompiler.js" "$d/sample.gba" 90 --java-dir "$d/j-$id-$mode-$layout" \
-                    --profile "$profile" --no-cartridge "${timing[@]}"
+                    --profile "$profile" --no-cartridge "${timing[@]}" "${boundary[@]}"
                 for key in "${cuts[@]}";do
                     hex=$(printf %x "$key")
                     if [[ $layout == split ]];then grep -Fq "case 0x$hex:" "$d/j-$id-$mode-$layout"/JavaBlock*.java
-                    else ! grep -Fq "case 0x$hex:" "$d/j-$id-$mode-$layout"/JavaBlock*.java;fi
+                    elif [[ $layout == joined ]];then ! grep -Fq "case 0x$hex:" "$d/j-$id-$mode-$layout"/JavaBlock*.java;fi
                 done
             done
         done
         rm "$d/sample.gba" "$d/sample.o" "$d/sample.elf"
         for mode in default fetch;do
-            for layout in joined split;do
+            layouts=(joined split)
+            if [[ $mode == fetch ]];then layouts+=(auto);fi
+            for layout in "${layouts[@]}";do
                 "${compiler[@]}" -d "$d/c-$id-$mode-$layout" "$d/j-$id-$mode-$layout/"*.java \
                     "$root"/java/src/com/gba2apk/game/*.java "$source/CartDataIrqProbe.java"
                 "${j}java" -cp "$d/c-$id-$mode-$layout" com.gba2apk.game.CartDataIrqProbe "$terminal" > "$d/java-$id-$mode-$layout"
@@ -62,7 +70,10 @@ for thumb,isa in enumerate(("ARM","Thumb")):
     for wait in ("0014","4014"):
         suffix=f"{thumb}-{wait}"
         rows=[("mGBA",f"ref-{suffix}")]+[(f"{mode}/{layout}",f"java-{suffix}-{mode}-{layout}")
-            for mode in ("default","fetch") for layout in ("joined","split")]
+            for mode,layout in (("default","joined"),("default","split"),("fetch","joined"),("fetch","split"),("fetch","auto"))]
+        a=(d/f"java-{suffix}-fetch-joined").read_text().split()
+        b=(d/f"java-{suffix}-fetch-auto").read_text().split()
+        assert int(b[6],16)<int(a[6],16),f"no earlier observable IRQ in {isa}/{wait}"
         for tag,path in rows:
             irq,flags,seen,last,final,sig,completed,total,_,_=(int(x,16) for x in (d/path).read_text().split())
             assert flags&8 and last==0x5aa57491 and total==12 and 0<=completed<=total and sig==0x7c592ab1,(tag,isa,wait)
