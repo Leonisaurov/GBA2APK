@@ -143,6 +143,20 @@ public final class VisibleAffineBoundaryProbe {
             }
         }
     }
+    private static void slopeWriteAcrossBlank(int blankOffset)throws Exception{
+        Runtime r=new Runtime();
+        r.game.wh(0x04000022,0x100);  // PB before HBlank
+        r.through(HBLANK+blankOffset);
+        r.game.wh(0x04000022,0x300);  // new signed fractional advance for following rows
+        r.through(2*LINE+HBLANK);
+        eq(0,r.line(0),"PB write cannot retroactively change row zero origin");
+        int expectedGameLine1=blankOffset<0?0x300:0x100;
+        int expectedSourceModelLine1=0x300; // NBA advances at physical end of line
+        eq(expectedGameLine1,r.line(1),"legacy PB line 1 offset");
+        eq(expectedGameLine1+0x300,r.line(2),"legacy PB line 2 carry");
+        System.out.printf("PB at HBlank%+d: Game next x=0x%x, NBA source policy x=0x%x%n",
+            blankOffset,r.line(1),expectedSourceModelLine1);
+    }
     public static void main(String[] args)throws Exception{
         boolean strict=args.length==1&&args[0].equals("--require-line-latch");
         if(args.length>0&&!strict)throw new IllegalArgumentException("expected --require-line-latch");
@@ -152,6 +166,7 @@ public final class VisibleAffineBoundaryProbe {
         if(!Program.NO_CARTRIDGE)throw new AssertionError("diagnostic must be detached");
         splitWrite(LINE-1,true,strict);splitWrite(LINE,true,strict);
         splitWrite(LINE,false,strict);splitWrite(LINE+1,false,strict);
+        if(!strict){slopeWriteAcrossBlank(-1);slopeWriteAcrossBlank(32);}
         scheduledBurst(4,strict);scheduledBurst(240,strict);indexedTransparency(strict);
         System.out.println(strict?"PASS live Game latching contract":"PASS reproduced and distinguished legacy HBlank samples");
     }
