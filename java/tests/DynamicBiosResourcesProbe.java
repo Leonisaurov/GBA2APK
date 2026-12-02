@@ -12,6 +12,42 @@ public final class DynamicBiosResourcesProbe {
         try{op.run();}catch(IllegalStateException e){if(e.getMessage().contains(message))return;throw e;}
         throw new AssertionError("entrada no rechazada: "+message);
     }
+    private static void packedBounds(Game g,boolean thumb){
+        final int edge=0x02040000, base=edge-0x40000, sentinel=0x3a4b5c81;
+        g.ww(base,sentinel);
+        g.ww(edge-8,0x430);g.wh(edge-4,0x5c81);
+        call(g,0x14,edge-8,DST,thumb);
+        equal(g.rw(DST),0x5c5c5c5c);equal(g.rw(base),sentinel);
+        g.ww(SRC,0x430);g.wh(SRC+4,0x5c82); // Preserve oversized-RLE clipping.
+        call(g,0x14,SRC,edge-4,thumb);
+        equal(g.rw(edge-4),0x5c5c5c5c);equal(g.rw(base),sentinel);
+        reject(()->call(g,0x14,SRC,edge-2,thumb),"destino de compresión");
+        equal(g.rw(base),sentinel);equal(g.rw(edge-4),0x5c5c5c5c);
+
+        g.ww(edge-4,0x430);g.ww(DST,0xdeadbeef);
+        reject(()->call(g,0x14,edge-4,DST,thumb),"flujo de compresión");
+        equal(g.rw(DST),0xdeadbeef);equal(g.rw(base),sentinel);
+        g.ww(edge-8,0x510);g.ww(edge-4,0x00107740); // One literal, match with distance one.
+        call(g,0x11,edge-8,DST,thumb);
+        equal(g.rw(DST),0x77777777);equal(g.rb(DST+4),0x77);
+        g.ww(edge-4,0x00776220); // Two literals, match missing byte two.
+        g.ww(DST,0xdeadbeef);g.wb(DST+4,0x88);
+        reject(()->call(g,0x11,edge-8,DST,thumb),"flujo de compresión");
+        equal(g.rw(DST),0xdeadbeef);equal(g.rb(DST+4),0x88);equal(g.rw(base),sentinel);
+        g.ww(SRC,0x330);g.wh(SRC+4,0x5c80);
+        g.ww(0x06017ffc,0x12345678);g.ww(0x06010000,0x01020304);
+        call(g,0x15,SRC,0x06017ffc,thumb);
+        equal(g.rw(0x06017ffc),0x005c5c5c);equal(g.rw(0x06010000),0x01020304);
+        reject(()->call(g,0x15,SRC,0x06017ffe,thumb),"destino de compresión");
+        equal(g.rw(0x06017ffc),0x005c5c5c);equal(g.rw(0x06010000),0x01020304);
+
+        int stack=g.R[13],input=stack-16;
+        g.ww(input,0x430);g.wh(input+4,0x5c81);g.ww(stack,0x23456789);
+        call(g,0x14,input,stack-4,thumb);
+        equal(g.rw(stack-4),0x5c5c5c5c);equal(g.rw(input),0x430);
+        reject(()->call(g,0x14,input,stack-2,thumb),"destino de compresión");
+        equal(g.rw(stack-4),0x5c5c5c5c);equal(g.rw(stack),0x23456789);
+    }
     public static void main(String[] ignored){
         if(!Program.NO_CARTRIDGE)throw new AssertionError("prueba requiere JVM sin ROM");
         for(boolean thumb:new boolean[]{false,true}){
@@ -56,7 +92,8 @@ public final class DynamicBiosResourcesProbe {
             g.ww(SRC,0x481);
             reject(()->call(g,0x16,SRC,SRC+4,thumb),"superpuestos");
             reject(()->call(g,0x17,SRC,0x06017fff,thumb),"alineación");
+            packedBounds(g,thumb);
         }
-        System.out.println("PASS dynamic RAM resources: BitUnPack, Huffman 4/8-bit and all three delta modes, ARM/Thumb and fail-closed bounds");
+        System.out.println("PASS dynamic RAM resources: BitUnPack, Huffman 4/8-bit, delta, LZ77 and RLE bounds, ARM/Thumb");
     }
 }

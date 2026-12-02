@@ -750,23 +750,45 @@ public final class Game {
         R[1]=end;R[3]=value;
     }
 
+    private int packedByte(int src,int limit){
+        if(limit!=0&&src>=limit)unsupported("flujo de compresión BIOS fuera de búfer");
+        return rb(src);
+    }
+    private int packedBufferEnd(int address,boolean read){
+        // A guest can construct a packed resource in its system stack. Use
+        // the same upper boundary as biosWorkRam, below BIOS/IRQ stack space.
+        if(address>=0x03000000&&address<0x03007f00)return 0x03007f00;
+        return biosBufferEnd(address,read);
+    }
+
     private void unpack(boolean rle,boolean halfword){
-        int src=R[0],dst=R[1], header=rw(src);
+        int src=R[0],dst=R[1],sourceEnd=0;
+        if(Program.NO_CARTRIDGE){
+            sourceEnd=packedBufferEnd(src,true);
+            if((src&3)!=0||sourceEnd-src<4)unsupported("cabecera de compresión BIOS fuera de búfer");
+        }
+        int header=rw(src);
         int size=header>>>8;
         if((header&255)!=(rle?0x30:0x10)||size>0x40000)
             unsupported("cabecera o tamaño de compresión BIOS fuera de rango");
+        if(Program.NO_CARTRIDGE&&size!=0){
+            int destEnd=packedBufferEnd(dst,false),stored=halfword?(size+1)&~1:size;
+            if((halfword&&(dst&1)!=0)||stored>destEnd-dst)
+                unsupported("destino de compresión BIOS fuera de búfer");
+        }
         byte[] out=new byte[size];
         src+=4;int p=0;
         while(p<size) {
-            int flags=rb(src++);
+            int flags=packedByte(src++,sourceEnd);
             if(rle){
                 int n=(flags&127)+((flags&128)!=0?3:1);
-                if((flags&128)!=0){byte value=(byte)rb(src++);while(n-->0&&p<size)out[p++]=value;}
-                else while(n-->0&&p<size)out[p++]=(byte)rb(src++);
+                if((flags&128)!=0){byte value=(byte)packedByte(src++,sourceEnd);while(n-->0&&p<size)out[p++]=value;}
+                else while(n-->0&&p<size)out[p++]=(byte)packedByte(src++,sourceEnd);
             }else for(int bit=128;bit>0&&p<size;bit>>>=1){
-                if((flags&bit)==0)out[p++]=(byte)rb(src++);
+                if((flags&bit)==0)out[p++]=(byte)packedByte(src++,sourceEnd);
                 else{
-                    int a=rb(src++),b=rb(src++), n=(a>>>4)+3, dist=((a&15)<<8)+b+1;
+                    if(sourceEnd!=0&&sourceEnd-src<2)unsupported("flujo de compresión BIOS fuera de búfer");
+                    int a=packedByte(src++,sourceEnd),b=packedByte(src++,sourceEnd), n=(a>>>4)+3, dist=((a&15)<<8)+b+1;
                     if(dist>p)unsupported("referencia LZ77 inválida");
                     while(n-->0&&p<size){out[p]=out[p-dist];p++;}
                 }
