@@ -18,6 +18,7 @@ try{
         ["literal-misaligned",0x2c0,false,(b,w)=>{w(0x200,0xe59f30fa);w(0x300,base+0x2c0);},false],
         ["literal-writeback",0x2c0,false,(b,w)=>{w(0x200,0xe5bf30f8);w(0x300,base+0x2c0);},false],
         ["literal-in-header",0x2c0,false,(b,w)=>{w(0x200,0xe51f314c);w(0xbc,base+0x2c0);},false],
+        ["literal-at-fallthrough",0x2c0,false,(b,w)=>{w(0x200,0xe59f3000);w(0x208,base+0x2c0);},false],
         ["literal-target-self",0x2c0,false,(b,w)=>{w(0x200,0xe59f30f8);w(0x300,base+0x300);},false],
     ]){
         const rom=Buffer.alloc(0x400),w=(p,v)=>rom.writeUInt32LE(v>>>0,p);
@@ -43,5 +44,5 @@ try{
             if(process.argv[2])fs.cpSync(out,path.join(process.argv[2],name),{recursive:true});
         }
     }
-    console.log("PASS predicated ADR or literal LDR/BX discovers aligned ARM and Thumb targets and rejects nine unproved forms");
+    console.log("PASS predicated ADR or literal LDR/BX discovers aligned ARM and Thumb targets and rejects ten unproved forms");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

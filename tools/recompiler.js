@@ -1624,7 +1624,7 @@ function buildBlockTop(addr, thumb, queue) {
           const literal=producer+8+((op&0x800000)?1:-1)*(op&4095);
           const pos=literal-ROM_BASE;
           if((literal&3)===0&&pos>=0xc0&&pos+4<=erasedTail&&
-              (literal+4<=producer||literal>=a+4)){
+              (literal+4<=producer||literal>=a+8)){
             pool=literal;
             target=romU32(pos);
           }
