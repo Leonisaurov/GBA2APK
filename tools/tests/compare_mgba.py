@@ -13,7 +13,17 @@ parser.add_argument("--stable", type=int, default=0, help="mínimo de cuadros fi
 parser.add_argument("--rgb5", action="store_true", help="comparar los cinco bits altos de cada canal GBA")
 parser.add_argument("--keys", default="", help="replay índice de cuadro cero-based:máscara GBA hex")
 parser.add_argument("--capture-frames", default="", help="capturar estos cuadros completados (1-based) en una carpeta nueva en vez de comparar el PPM final")
+parser.add_argument("--save-file", type=Path,
+                    help="cargar un prefijo SRAM local en memoria de respaldo libretro (sin escribir el archivo)")
 args = parser.parse_args()
+save_seed = None
+if args.save_file is not None:
+    if not args.save_file.is_file():
+        parser.error("se necesita un archivo SRAM local legible")
+    with args.save_file.open("rb") as src:
+        save_seed = src.read(131073)
+    if not 1 <= len(save_seed) <= 131072:
+        parser.error("tamaño de SRAM inválido (1..131072 bytes)")
 capture = set()
 if args.capture_frames:
     try:
@@ -119,6 +129,17 @@ def ppm(frame):
 stable_count = 0
 previous = None
 try:
+    if save_seed is not None:
+        save_ram = 0  # RETRO_MEMORY_SAVE_RAM
+        core.retro_get_memory_size.argtypes = [c.c_uint]
+        core.retro_get_memory_size.restype = c.c_size_t
+        core.retro_get_memory_data.argtypes = [c.c_uint]
+        core.retro_get_memory_data.restype = c.c_void_p
+        size = core.retro_get_memory_size(save_ram)
+        dest = core.retro_get_memory_data(save_ram)
+        if not dest or size < len(save_seed):
+            raise SystemExit("El núcleo no expone memoria de respaldo suficiente")
+        c.memmove(dest, save_seed, len(save_seed))
     for frame in range(args.frames):
         keymask = keys.get(frame, keymask)
         last, video_error = None, None
