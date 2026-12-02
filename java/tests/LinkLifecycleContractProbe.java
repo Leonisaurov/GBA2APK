@@ -109,7 +109,7 @@ public final class LinkLifecycleContractProbe {
     }
     private static final class Backend {
         final CountDownLatch readStarted=new CountDownLatch(1),releaseRead=new CountDownLatch(1),
-            closed=new CountDownLatch(1);
+            closed=new CountDownLatch(1), releaseClose=new CountDownLatch(1);
         final AtomicInteger closeCount=new AtomicInteger();
         final LinkMailbox mailbox;
         Backend(boolean security,boolean writeFailure){
@@ -127,7 +127,13 @@ public final class LinkLifecycleContractProbe {
                 @Override public void write(int b)throws IOException{
                     if(writeFailure)fail(security);
                 }
-            },()->{closeCount.incrementAndGet();releaseRead.countDown();closed.countDown();}));
+            },()->{
+                closeCount.incrementAndGet();closed.countDown();
+                try{
+                    if(!releaseClose.await(3,TimeUnit.SECONDS))throw new AssertionError("close release deadline");
+                }catch(InterruptedException closing){Thread.currentThread().interrupt();}
+                finally{releaseRead.countDown();}
+            }));
         }
         static void fail(boolean security)throws IOException{
             if(security)throw new SecurityException("modeled permission revoked");
@@ -155,7 +161,11 @@ public final class LinkLifecycleContractProbe {
             if(writer)check(old.mailbox.offer(new byte[]{1}),"failed to enqueue write");
             else old.releaseRead.countDown();
             await(old.closed,"failed backend didn't close");
-            check(!old.mailbox.isOpen()&&!old.mailbox.offer(new byte[]{2}),"dead mailbox still accepts writes");
+            try{
+                boolean openWhileClosing=old.mailbox.isOpen();
+                boolean acceptedWhileClosing=old.mailbox.offer(new byte[]{2});
+                check(!openWhileClosing&&!acceptedWhileClosing,"dead mailbox still accepts writes");
+            }finally{old.releaseClose.countDown();}
             for(String name:new String[]{"reader","writer"}){
                 java.lang.reflect.Field field=LinkMailbox.class.getDeclaredField(name);
                 field.setAccessible(true);
@@ -174,7 +184,7 @@ public final class LinkLifecycleContractProbe {
             check(current.get()==failed,"mailbox does not detach Activity/owner by itself");
             // 3. Explicit owner teardown and replacement precede the queued callback.
             current.set(null);failed.close();
-            fresh=new Backend(false,false);
+            fresh=new Backend(false,false);fresh.releaseClose.countDown();
             await(fresh.readStarted,"replacement reader did not start");
             current.set(fresh.mailbox);
             queuedLoss.run();
@@ -183,7 +193,7 @@ public final class LinkLifecycleContractProbe {
             failed.close();
             check(old.closeCount.get()==1,"failure and late owner closed backend twice");
         }finally{
-            if(old!=null)old.mailbox.close();
+            if(old!=null){old.releaseClose.countDown();old.mailbox.close();}
             if(fresh!=null)fresh.mailbox.close();
             Thread.setDefaultUncaughtExceptionHandler(prior);
         }

@@ -25,8 +25,10 @@ final class LinkMailbox implements MultiplayerSession.Mailbox,Closeable {
     private static Thread worker(String name,Runnable work){
         Thread t=new Thread(work,name);t.setDaemon(true);return t;
     }
-    @Override public boolean isOpen(){return open.get();}
-    @Override public boolean offer(byte[] bytes){return open.get()&&outbound.offer(bytes);}
+    // Framing can mark the wire closed before an I/O fault unwinds into
+    // the mailbox worker, especially if the transport cleanup blocks.
+    @Override public boolean isOpen(){return open.get()&&link.isOpen();}
+    @Override public boolean offer(byte[] bytes){return isOpen()&&outbound.offer(bytes);}
     @Override public byte[] poll(){return inbound.poll();}
     private void read(){
         try{

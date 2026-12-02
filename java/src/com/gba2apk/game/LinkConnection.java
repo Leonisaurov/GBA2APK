@@ -71,6 +71,9 @@ public final class LinkConnection implements Closeable {
         }
     }
 
+    /** Lock-free view; false as soon as logical close starts, before owner cleanup. */
+    boolean isOpen(){return !closed.get();}
+
     private void checkOpen() throws IOException {
         if (closed.get()) throw new IOException("Enlace cerrado");
     }
