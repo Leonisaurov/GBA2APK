@@ -25,6 +25,10 @@ function closedLocalLoop(rom,start,end,entry,thumb){
             else return false;
         }else{
             const op=rom.readUInt32LE(pc),cond=op>>>28;
+            // Exact ARM no-op or unpredicated BX of the +8 pipeline PC.
+            // Neither changes registers (except PC) or the instruction set.
+            if(op===0xe1a00000){pending.push([pc+4,false]);continue;}
+            if(op===0xe12fff1f){pending.push([pc+8,false]);continue;}
             // B but not BL, in a valid ARMv4T condition.
             if(cond>=15||(op&0x0f000000)!==0x0a000000)return false;
             pending.push([pc+8+4*signed(op&0xffffff,24),t]);
