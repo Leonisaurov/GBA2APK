@@ -18,8 +18,9 @@ for(const [start,dest,reg,site,pool,land,thumb] of [[0x440,0x03001300,2,0,36,20,
         assert(classify(m,bank).findings.length);
     for(const entries of [[dest+site,dest+site+4],[dest+site+4,dest+site]])
         assert(classify(rom,{...bank,entryPoints:entries}).findings.length,"alternative predecessor");
+    assert(classify(mut(site+4,(bx&0x0fffffff)|0xe0000000),bank).findings.length,"unconditional branch not in this proof");
     const nv=classify(mut(site+4,bx|0xe0000000),bank,true);
     assert.deepEqual(nv.findings,[]);assert.deepEqual(nv.guardedCalls,[]);
     assert.deepEqual(nv.instructions.map(i=>i.offset),[site,site+4,site+8]);
 }
-console.log("PASS copied ARM LDR literal/BXNE, two modes, both PC-literal directions and sixteen refusals");
+console.log("PASS copied ARM LDR literal/BXNE, two modes, both PC-literal directions and eighteen refusals");

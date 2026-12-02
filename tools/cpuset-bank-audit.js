@@ -391,7 +391,9 @@ function classify(rom,bank,details=false){
                 next=cond!==14;
             }else if((instr&0x0ffffff0)===0x012fff10){
                 const rm=instr&15,adr=prev===p-4?w(prev):0,kind=(adr&0xfff00000)>>>0;
-                const localLiteral=armLocalLiteralTarget(p,rm,adr);
+                // This proof is for the newly supported predicated branch.
+                // Keep the existing unconditional bank-admission rules.
+                const localLiteral=cond<14?armLocalLiteralTarget(p,rm,adr):null;
                 if(rm===15){
                     edge(p+8,false,null,true,"branch");
                 }else if((cond===14||rm<13)&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
@@ -408,8 +410,7 @@ function classify(rom,bank,details=false){
                     // on the predicate's taken path, before changing PC/T.
                     links.set(key,prev);pool(localLiteral.at);
                     edge(localLiteral.target,localLiteral.thumb);
-                    guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value,
-                        ...(cond===14?{}:{condition:cond})});
+                    guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value,condition:cond});
                     if(localLiteral.thumb)stateChanges.add(bank.dest+p-start);
                 }else if(cond===14&&bank.entryPoints&&rm<13&&adr===0xe1a0e00f&&p-12>=start&&
                     ((w(p-8)&0xffff0000)>>>0)===0xe92d0000&&(w(p-8)&(1<<14))&&
