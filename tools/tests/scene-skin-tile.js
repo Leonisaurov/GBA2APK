@@ -124,6 +124,29 @@ for(let n=0;n<2;n++){
     const pair=prep(isolated);
     assert.deepEqual(pair.dispatches.map(x=>x.length),[5,5]);
     const legacy=pair.dispatches[0];
+    // Inline shadow-update consumer, independently placed after one
+    // legacy and one framed-dialog route. All source refs remain shared.
+    const both=Buffer.from(isolated),shadow=0x2800,
+        shadowLit=0x03004300+n*0x80,put=(a,...ops)=>ops.forEach((op,j)=>both.writeUInt16LE(op,a+2*j)),
+        l=(a,reg,pool,value)=>{put(a,0x4800|(reg<<8)|((pool-((a+4)&~3))>>2));both.writeUInt32LE(value>>>0,pool);};
+    put(shadow-12,0x6023,0x7013,0xab30,0x930e);
+    l(shadow-4,3,shadow+0x60,slot);put(shadow-2,0x2220,0x6819);
+    l(shadow+2,0,shadow+0x64,dst);
+    const delta=(q-shadow-8)>>1;put(shadow+4,0xf000|((delta>>11)&2047),0xf800|(delta&2047));
+    l(shadow+8,4,shadow+0x68,shadowLit);l(shadow+10,3,shadow+0x6c,0xfffffcff);
+    put(shadow+12,0x8922,0x401a,0x2380,0x009b,0x4313,0x8123,0xab32,0x9330);
+    const withShadow=prep(both);
+    assert.deepEqual(withShadow.dispatches[0],legacy);
+    assert.deepEqual(withShadow.dispatches.map(x=>x.length),[5,10]);
+    assert.ok(withShadow.dispatches[1].filter(x=>x.link===ROM+shadow+9)
+        .every(x=>x.live.carrier===3&&x.live.slot===slot&&x.dst===dst&&x.n===32));
+    assert.equal(withShadow.dispatches[1].filter(x=>x.link===ROM+shadow+9).length,5);
+    for(const [a,v,size] of [[shadow-2,0x2221,2],[shadow+0x68,0x040000d4,4],[shadow+0x6c,0xfffffdff,4],
+        [shadow+22,0x812b,2],[shadow+0x60,slot+4,4],[shadow+0x64,dst+1,4]]){
+        const bad=Buffer.from(both);bad["writeUInt"+(size*8)+"LE"](v>>>0,a);
+        assert.deepEqual(prep(bad).dispatches,pair.dispatches);
+    }
+
     // Start with a clean template copy of the dialog saved before the overlay.
     const template=Buffer.from(isolated);
     function duplicateDialog(at){

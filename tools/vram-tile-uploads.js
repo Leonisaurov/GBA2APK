@@ -650,10 +650,18 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
         // The dialog variant reads the same published OBJ tile, then
         // calls a separate framed draw helper instead of updating OAM
         // inline. Preserve both continuations and the same 32-byte ABI.
-        const dialog=!first&&!second&&!overlay&&eq(p-6,0x2400)&&eq(p-2,0x2220)&&fit(p+8,18)&&
+        const dialogDraw=!first&&!second&&!overlay&&eq(p-6,0x2400)&&eq(p-2,0x2220)&&fit(p+8,18)&&
             eq(call(p+8),0xb5f0,0x4657,0x46de,0x464e,0x4645,0xb5e0)&&
             eq(p+12,0x2d00,0xd127,0x22a6)&&literal(p+18,3)===0x03000000&&
             eq(p+20,0x681b,0x0112,0x589a,0x2a04);
+        // A second dialog consumer edits one attribute in the IWRAM
+        // OAM shadow after the same tile copy. Its complete corridor
+        // must prove the direct 32-byte count and the continuation.
+        const shadow=literal(p+8,4),shadowMask=literal(p+10,3);
+        const dialogShadow=!first&&!second&&!overlay&&!dialogDraw&&eq(p-12,0x6023,0x7013,0xab30,0x930e)&&
+            eq(p-2,0x2220)&&shadow!==null&&!(shadow&3)&&shadow>=0x03000000&&shadow<=0x03007fec&&
+            shadowMask===0xfffffcff&&eq(p+12,0x8922,0x401a,0x2380,0x009b,0x4313,0x8123,0xab32,0x9330);
+        const dialog=dialogDraw||dialogShadow;
         if(!first&&!second&&!overlay&&!dialog)continue;
         const slot=literal(p-(first?8:second?6:4),3),dst=literal(p+(first?-2:2),0),
             callSite=p+(first||overlay||dialog?4:6),q=call(callSite);
@@ -697,7 +705,8 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
             if(rows.some(r=>r.source===source))continue;
             const protectedRanges=[[p-26,46],[q,12],[pool(lp),4],[sw.table-ROM,sw.targets.length*4],
                 [jump-16,20],...(overlay?[p-4,p+2,p+10,p+16].map(at=>[pool(at),4]):[]),
-                ...(dialog?[[p+20,8],[call(p+8),12],...[p-4,p+2,p+18].map(at=>[pool(at),4])]:[]),
+                ...(dialogDraw?[[p+20,8],[call(p+8),12],...[p-4,p+2,p+18].map(at=>[pool(at),4])]:[]),
+                ...(dialogShadow?[[p+20,8],...[p-4,p+2,p+8,p+10].map(at=>[pool(at),4])]:[]),
                 ...selected.map(x=>[x.lo,12]),...banks.map(b=>[b.source-ROM,b.bytes])];
             if((off&3)||!fit(off,32)||protectedRanges.some(([a,n])=>off<a+n&&a<off+32))break;
             const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(off+i));
