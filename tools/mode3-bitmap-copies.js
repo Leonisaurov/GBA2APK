@@ -38,13 +38,16 @@ const MOVE_HEAD=[
     0x9013,0x59a8,0x9511,0x00a5,0x9014,0x59a8,0x940d,0x9512,0x9015,
 ];
 
+const DIGIT_SHAPE=[0xffff,0x881f,0x1c26,0x437e,0x4698,0x1bae,0xab00,0x00a5,
+            0x195d,0x23b4,0x469a,0x682b,0x4650,0x4358,0x1c31,0x4440,0x464a,
+            0xffff,0xffff,0x19f6,0x3d04,0x3c01,0xd2f3,0xb00a,0xbc1c,0x4690,0x4699,0x46a2,0xbcf0,0xbc01,0x4700];
 const ROM=0x08000000,MAX_PIXELS=192*1024;
 const ROLES=[[0x0c,"width"],[0x1e,"height"],[0x112,"word"],[0x13a,"tailIndexed"],[0x184,"tail"]];
 const hex=n=>"0x"+(n>>>0).toString(16);
 
 function collect(rom){
     const entries=[],images=[],sites=new Map(),byBase=new Map(),owners=new Map();
-    const result={images,sites,owners,grids:[],atlases:[],indexedConsumers:[],traversals:[],moveTraversals:[],redraws:[]},size=rom.length;
+    const result={images,sites,owners,grids:[],atlases:[],indexedConsumers:[],traversals:[],moveTraversals:[],redraws:[],digitAtlases:[]},size=rom.length;
     const fit=(p,n)=>p>=0xc0&&p+n<=size,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const match=(mask,value)=>rom.matchHalfwords?rom.matchHalfwords(mask,value,0xc0,size-1):
         (function*(){for(let p=0xc0;p+2<=size;p+=2)if((h(p)&mask)===value)yield p;})();
@@ -52,7 +55,7 @@ function collect(rom){
         if(!(t&3)&&fit(t,BODY.length*2)&&BODY.every((v,i)=>h(t+2*i)===v))entries.push(t);
     if(!entries.length)return result;
     const entrySet=new Set(entries);
-    const constructors=new Map(),consumerCounts=new Map(),updateCounts=new Map();
+    const constructors=new Map(),consumerCounts=new Map(),updateCounts=new Map(),glyphCounts=new Map();
     const ldr=(p,reg)=>{
         if(!fit(p,2)||(h(p)>>>8)!==0x48+reg)return null;
         const literal=((p+4)&~3)+4*(h(p)&255);
@@ -285,8 +288,33 @@ function collect(rom){
         for(let tile=0;tile<members;tile++)
             candidates.push([call,{base:grid.bank+tile*grid.stride,q:p,literal:bank.literal,target,atlas,tile,redraw:true}]);
     }
-    for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile,update,redraw}] of candidates){
-        const counts=update||redraw?updateCounts:consumerCounts,count=counts.get(target)??0;
+    // Decimal digits are separate images, not an unbounded extension
+    // of the board atlas. The caller walks ten full-word stack digits.
+    for(const site of match(0xffff,0x881f)){
+        const p=site-2,call=p+34;
+        const shape=DIGIT_SHAPE;
+        const src=ldr(p,3),stride=180;
+        if(!src||!fit(p,shape.length*2)||!shape.every((v,i)=>v===0xffff||h(p+2*i)===v)||
+            (h(call)&0xf800)!==0xf000||(h(call+2)&0xf800)!==0xf800)continue;
+        const target=call+4+((h(call)<<21)>>9)+((h(call+2)&2047)<<1);
+        const at=src.value-ROM,end=at+10*stride;
+        if(!entrySet.has(target)||(at&3)||!fit(at,10*stride)||
+            intersects(at,end,p,p+2*shape.length)||intersects(at,end,src.literal,src.literal+4)||
+            entries.some(t=>intersects(at,end,t,t+BODY.length*2)))continue;
+        let valid=true;
+        for(let digit=0;digit<10&&valid;digit++){
+            const o=at+digit*stride;
+            if(h(o)!==8||h(o+2)!==11){valid=false;break;}
+            for(let q=o+4;q<o+stride;q+=2)if(h(q)&0x8000){valid=false;break;}
+        }
+        if(!valid)continue;
+        const glyphs={base:src.value,stride,count:10,link:ROM+call+5};
+        result.digitAtlases.push(glyphs);
+        for(let tile=0;tile<10;tile++)
+            candidates.push([call,{base:src.value+tile*stride,q:p,literal:src.literal,target,glyphs,tile}]);
+    }
+    for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile,update,redraw,glyphs}] of candidates){
+        const counts=glyphs?glyphCounts:update||redraw?updateCounts:consumerCounts,count=counts.get(target)??0;
         if(count>=32||prior!==undefined&&!owners.has(ROM+prior+5))continue;
         // The update consumer may never introduce a new image.
         if((update||redraw)&&!byBase.has(base))continue;
@@ -307,7 +335,7 @@ function collect(rom){
             index=images.length;images.push({base,end:ROM+end,columns,rows,colors});
             byBase.set(base,index);total+=cells;
         }
-        const link=ROM+p+5,owner={link,index,base,aliasReg,atlas,tile,update,redraw};
+        const link=ROM+p+5,owner={link,index,base,aliasReg,atlas,tile,update,redraw,glyphs};
         if(!owners.has(link))owners.set(link,{entry:ROM+target,...owner});
         counts.set(target,count+1);
         for(const [offset,role] of ROLES){
@@ -401,7 +429,7 @@ function expression(site,fallback){
     const address=role==="word"?"R[1]":role==="tailIndexed"?"(R[3]+R[5])":"R[3]";
     const mode=role==="word"?4:2,rd=role==="tailIndexed"?1:3;
     const stackAt=bytes=>`(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=${hex(0x02040000-bytes)})||(R[13]>=0x03000000&&R[13]<=${hex(0x03008000-bytes)}))`;
-    const guards=site.owners.map(({link,index,base,aliasReg,atlas,tile,update,redraw})=>{
+    const guards=site.owners.map(({link,index,base,aliasReg,atlas,tile,update,redraw,glyphs})=>{
         const sourceToken=header?`R[0]==${hex(base)}`:
             `${stackAt(96)}&&g.rw(R[13]+92)==R[14]&&g.rw(R[13]+44)==${hex(base+4)}`;
         // The prologue saved the original r4-r7 before using them as
@@ -409,7 +437,12 @@ function expression(site,fallback){
         const savedAt=(role==="width"?16:76)+4*(aliasReg-4);
         const alias=aliasReg===undefined?"":`&&${role==="width"?stackAt(36):header?stackAt(96):"true"}&&g.rw(R[13]+${savedAt})==${hex(base)}`;
         let selected="";
-        if(update){
+        if(glyphs){
+            const k=role==="width"?0:60,callee=36+k;
+            const position=`g.rw(R[13]+${16+k})`,slot=`g.rw(R[13]+${20+k})`;
+            selected=`&&${stackAt(callee+40)}&&g.rw(R[13]+${k})==${hex(glyphs.base)}&&g.rw(R[13]+${8+k})==${glyphs.stride}`+
+                `&&${position}>=0&&${position}<10&&${slot}==R[13]+${callee}+4*${position}&&g.rw(${slot})==${tile}`;
+        }else if(update){
             const {cell,coords,x,y,dx,dy,columns,rows}=atlas.grid,k=role==="width"?0:60;
             const xOrigin=header?"R[1]":`(g.rw(R[13]+16)-${dx})`;
             const yOrigin=header?"R[2]":`(g.rw(R[13]+12)-${dy})`;
@@ -482,4 +515,4 @@ final class NativeMode3Bitmaps {
 }
 `);
 }
-module.exports={collect,expression,emitJava,blitterShape:()=>BODY.slice(),traversalShape:()=>TRAVERSAL_BODY.slice(),moveShape:()=>MOVE_HEAD.slice(),permutationTable};
+module.exports={collect,expression,emitJava,blitterShape:()=>BODY.slice(),traversalShape:()=>TRAVERSAL_BODY.slice(),moveShape:()=>MOVE_HEAD.slice(),digitShape:()=>DIGIT_SHAPE.slice(),permutationTable};

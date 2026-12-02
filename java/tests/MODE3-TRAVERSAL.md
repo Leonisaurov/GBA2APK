@@ -102,3 +102,18 @@ cartridge attached as a diagnostic only, that same Java input replay
 completes F145 and matches mGBA pixel for pixel (RGB5). No detached
 post-merge rendering, subsequent spawning, or chain-merge coverage is
 implied by this result.
+
+The decimal glyph lowering resolves the detached merge redraw.
+`bash java/check-mode3-decimal-glyphs.sh` verifies ten complete
+8×11 RGB555 images at 180 bytes per record, the exact Thumb decimal
+draw loop and its BL, and the live saved base, stride, decimal value
+and slot in the caller's frame. An eleventh image of the same geometry
+is deliberately rejected, as are wrong digit, slot, base and LR.
+Both relocated fixture layouts admit exactly ten records.
+
+With this lowering, the cold detached merge above reaches F145 and
+matches all 38,400 RGB5 pixels of the independent mGBA result.
+The JVM board has type 2 at cell 0 and a newly spawned type 1 at
+cell 9, while the no-merge control still has type 1 at cells 4
+and 12. No RNG or save behavior was modified. Multiple successive
+merges and Android execution are not covered.
