@@ -3,13 +3,25 @@
   if(!Array.prototype.at) Array.prototype.at=function(n){return this[n<0?this.length+n:n];};
   const path={join:function(){return Array.prototype.join.call(arguments,"/");},
     basename:function(x){return x.substring(x.lastIndexOf("/")+1);}};
-  const rom={length:Number(bridge.size()),
+  const romSize=Number(bridge.size());
+  function* halfwordMatches(mask,value,start,end){
+    // Match the bridge's exclusive end and even address alignment while
+    // keeping peak JSON/JS allocation independent of total match count.
+    if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<start||end>romSize-1)
+      throw Error("Búsqueda fuera de ROM");
+    for(let from=start;from<end;){
+      const to=Math.min(end,from+131072);
+      yield* JSON.parse(String(bridge.matchHalfwords(mask,value,from,to)));
+      from=to;
+    }
+  }
+  const rom={length:romSize,
     readUInt32LE:function(i){return Number(bridge.word(i));},
     readInt32LE:function(i){return Number(bridge.word(i))|0;},
     readUInt16LE:function(i){return Number(bridge.half(i));},
     matchMaskedWords:function(mask,value,start,end){return JSON.parse(String(bridge.matchMaskedWords(mask,value,start,end)));},
     matchWords:function(value,start,end){return JSON.parse(String(bridge.matchWords(value,start,end)));},
-    matchHalfwords:function(mask,value,start,end){return JSON.parse(String(bridge.matchHalfwords(mask,value,start,end)));},
+    matchHalfwords:halfwordMatches,
     readUInt8:function(i){return Number(bridge.octet(i));},
     writePcmWav:function(name,start,count,rate){bridge.writePcmWav(name,start,count,rate);},
     indexOf:function(s){return Number(bridge.indexOfAscii(s));},

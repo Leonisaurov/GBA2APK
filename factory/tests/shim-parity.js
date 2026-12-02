@@ -20,7 +20,10 @@ for(const name of names){
         const found=[];
         for(let i=start;i<end;i+=step){
             const valueAt=step===4?rom.readUInt32LE(i):rom.readUInt16LE(i);
-            if(((valueAt&mask)>>>0)===value)found.push(i);
+            if(((valueAt&mask)>>>0)===value){
+                if(found.length===524288)throw Error("bridge match cap reached");
+                found.push(i);
+            }
         }
         return JSON.stringify(found);
     };
