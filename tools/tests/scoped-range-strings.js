@@ -223,9 +223,9 @@ for(let i=0;i<2;i++){
     }
 }
 console.log("PASS both paired short dialog labels, stack owners, byte limits, and live mutation fallback");
-for(const d of [0,0x82]){
+for(const d of [0,0x82,0x84]){
     const {b,ctor,bank,src}=fixture(0),p=0x1300+d,peer=p-0x34,frame=p-0x25e,
-        pool=0x1690,first=src+0x120,second=first+0x10,a=p+0x52,z=p+0x88,third=first+0x20,fourth=first+0x30;
+        pool=0x1690,first=src+0x120,second=first+0x10,a=p+0x52,z=p+0x88,third=first+0x20,fourth=first+0x30+(d===0x82?2:d===0x84?1:0);
     const h=(a,v)=>b.writeUInt16LE(v,a),seq=(a,...ops)=>ops.forEach((op,n)=>h(a+2*n,op));
     const bl=(a,q)=>{const v=q-a-4;seq(a,0xf000|(v>>12&2047),0xf800|(v>>1&2047));};
     const lit=(a,q,t)=>{h(a,0x4a00|((q-((a+4)&~3))/4));b.writeUInt32LE(ROM+t,q);};
@@ -245,10 +245,13 @@ for(const d of [0,0x82]){
         seq(q+12,0x981a,0x42b0,0xd003,0x68a1,0x3101);bl(q+22,0x1624);
         seq(q+26,[0x0038,0x0038,0x4640,0x465a][i],y,x);bl(q+32,0x1628);b.write(labels[i]+"! neighbor",s);
     }
-    const pick=x=>scopedStringCopies(x,[bank]).armSites.get(bank.dest+204)??[];
-    const cases=pick(b);assert.equal(cases.length,4);
+    const sites=x=>scopedStringCopies(x,[bank]).armSites;
+    const pick=x=>sites(x).get(bank.dest+204)??[];
+    const late=x=>[27,32,34,42,47].flatMap(k=>sites(x).get(bank.dest+4*k)??[]);
+    const cases=pick(b);assert.equal(cases.length,(fourth&1)?4:3);
     assert.equal(scopedStringCopies(b,[bank]).strings.some(s=>[ROM+first,ROM+second,ROM+third,ROM+fourth].includes(s.address)),false);
     for(const [i,q,s] of [[0,peer,first],[1,p,second],[2,a,third],[3,z,fourth]]){
+        if(i===3&&!(fourth&1))continue;
         const c=cases[i],src=ROM+s,n=labels[i].length,sp=0x03005000,dst=sp+136,R=Array(16).fill(0);
         const P={NO_CARTRIDGE:true,ROM_LENGTH:b.length},mem=new Map([[sp,dst],[sp+4,ROM+ctor+0x45],
             [sp+8,sp+128],[sp+16,dst],[sp+20,ROM+q+5],[sp+128,dst]]);
@@ -268,6 +271,24 @@ for(const d of [0,0x82]){
     for(const [x,v] of [[a-18,0x23a4],[z-8,0x1f91],[a+4,0x0038],[z+10,0xf800],[p+62,0xe700]]){
         const c=Buffer.from(b);c.writeUInt16LE(v,x);assert.equal(pick(c).length,2);
     }
-    const blocked=Buffer.from(b);blocked[second+1]=0;assert.equal(pick(blocked).length,3);
+    const lane=late(b),ranges=(fourth&1)?[]:(fourth&3)?[[0,2,5,10],[2,2,3,10],[4,2,1,10],[6,1,1,1]]:
+        [[0,4,3,10],[4,2,-2147483648,2],[6,1,-2147483648,4]];
+    assert.equal(lane.length,ranges.length);
+    for(const [i,[offset,width,count,cc]] of ranges.entries()){
+        const src=ROM+fourth,sp=0x03005000,dst=sp+136,R=Array(16).fill(0),
+            P={NO_CARTRIDGE:true,ROM_LENGTH:b.length},
+            mem=new Map([[sp,dst],[sp+4,ROM+ctor+0x45],[sp+8,sp+128],[sp+16,dst],[sp+20,ROM+z+5],[sp+128,dst]]);
+        const item=lane[i],use=new Function("R","g","Program",`if(${item.guard.replace('0x80000000','-2147483648')}){${item.assignment}return true;}return false;`);
+        let flags=cc;
+        const g={rw:a=>mem.get(a)??0,cond:x=>x===flags};
+        Object.assign(R,{0:dst+offset,1:src+offset,2:count,4:7,5:src,6:sp+128,13:sp,14:bank.dest+228});
+        assert.equal(use(R,g,P),true);
+        assert.equal(R[3],b.readUIntLE(fourth+offset,width));
+        assert.equal(R[1],src+offset+(width===1?0:width));
+        R[1]=src+offset;flags^=1;assert.equal(use(R,g,P),false);flags=cc;
+        R[1]=src+7;R[0]=dst+7;assert.equal(use(R,g,P),false,"no reads at the first adjacent byte");
+        R[1]=src+offset;R[0]=dst+offset;R[2]++;assert.equal(use(R,g,P),false);
+    }
+    const blocked=Buffer.from(b);blocked[second+1]=0;assert.equal(pick(blocked).length,(fourth&1)?3:2);
 }
 console.log("PASS four sequential short ranges through R7 and R8, two Thumb-pool alignments, saved frame ownership and strict fallback");

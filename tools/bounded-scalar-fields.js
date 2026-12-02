@@ -1847,15 +1847,34 @@ function scopedRangeStrings(rom,refs,find,armSites){
                 .some(([a,n])=>first<a+n&&a<first+length))continue;
             const chars=Array.from({length},(_,i)=>rom.readUInt8(first+i));
             if(chars.some(c=>c<32||c>126)||chars.filter(c=>c>=65&&c<=90||c>=97&&c<=122).length<2)continue;
-            const sp="R[13]",src=ROM+first,off=`(R[1]-${hx(src)})`,site=ref.start+4*(ARM_REFERENCE_COPY.length-8);
-            const guard=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${rom.length}&&g.cond(10)&&R[14]==${hx(ref.wrapper+8)}&&`+
+            const sp="R[13]",src=ROM+first,off=`(R[1]-${hx(src)})`;
+            const guard=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${rom.length}&&R[14]==${hx(ref.wrapper+8)}&&`+
                 `(${sp}&3)==0&&((${sp}>=0x02000000&&${sp}<=${hx(0x02040000-limit)})||(${sp}>=0x03000000&&${sp}<=${hx(0x03008000-limit)}))&&`+
                 `R[6]==${sp}+${owner}&&g.rw(${sp}+8)==R[6]&&g.rw(${sp}+16)==${sp}+${dest}&&g.rw(R[6])==${sp}+${dest}&&g.rw(${sp})==${sp}+${dest}&&`+
-                `g.rw(${sp}+4)==${hx(ROM+ctor+0x45)}&&g.rw(${sp}+20)==${hx(ROM+call+5)}&&R[4]==${length}&&R[5]==${hx(src)}&&`+
-                `${off}>=0&&${off}<${length}&&R[2]==${length-1}-${off}&&R[0]==${sp}+${dest}+${off}`;
-            if(!armSites.has(site))armSites.set(site,[]);
-            const cases=armSites.get(site),label=JSON.stringify(String.fromCharCode(...chars));
-            if(cases.length<16)cases.push({guard,assignment:`R[3]=${label}.charAt(${off});R[1]++;`});
+                `g.rw(${sp}+4)==${hx(ROM+ctor+0x45)}&&g.rw(${sp}+20)==${hx(ROM+call+5)}&&R[4]==${length}&&R[5]==${hx(src)}&&R[0]==${sp}+${dest}+${off}`;
+
+            const emit=(index,cond,cursor,value,increment)=>{
+                const site=ref.start+4*index;
+                if(!armSites.has(site))armSites.set(site,[]);
+                const cases=armSites.get(site);
+                if(cases.length<16)cases.push({guard:`${guard}&&g.cond(${cond})&&${cursor}`,
+                    assignment:`R[3]=${value};${increment?`R[1]+=${increment};`:""}`});
+            };
+            if(length<=6||(src&1)){
+                const label=JSON.stringify(String.fromCharCode(...chars));
+                emit(51,10,`${off}>=0&&${off}<${length}&&R[2]==${length-1}-${off}`,`${label}.charAt(${off})`,1);
+            }else if(!(src&3)){
+                // At length seven an aligned source goes through one word,
+                // then LSLS leaves N=C=1 and R2=0x80000000 for both tail loads.
+                emit(27,10,`${off}==0&&R[2]==3`,hx(w(first)),4);
+                emit(32,2,`${off}==4&&R[2]==0x80000000`,hx(h(first+4)),2);
+                emit(34,4,`${off}==6&&R[2]==0x80000000`,hx(chars[6]),0);
+            }else{
+                // Equal parity but unequal word alignment uses the halfword
+                // loop. Its final byte is read without updating R1.
+                for(let j=0;j<6;j+=2)emit(42,10,`${off}==${j}&&R[2]==${5-j}`,hx(h(first+j)),2);
+                emit(47,1,`${off}==6&&R[2]==1`,hx(chars[6]),0);
+            }
         }
     }
     // One transient-text frame publishes two range ends before either
