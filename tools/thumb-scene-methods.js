@@ -1025,6 +1025,54 @@ function stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h}){
             `(R[4]&3)==0&&((firstState>=0x02000000&&endStates<=0x02040000)||(firstState>=0x03000000&&endStates<=0x03008000))&&`+
             `g.rw(R[4]-4)==R[0]){R[3]=${hex(update)};}else{R[3]=g.rw(R[3]+20);}`;
         sites.set(ROM+tick,{code:`if(${frameTick}){${insideTick}}else{R[3]=g.rw(R[3]+20);}`,targets:new Set([update])});
+
+        // A separate owner loop compares the newly created state's
+        // descriptor with a sibling lazy-published descriptor. Resolve
+        // only this direct call, never install a global strcmp reader.
+        let compares=0;
+        for(const mov of find(rom,0xffff,0x0031,HEADER+64,rom.length-8)){
+            if(++compares>65536||sites.size>24)break;
+            const call=mov+2,compare=bl(call),pub=b(call-46);
+            if(lit(call-62,5)!==owner||!eq(call-60,0x002e,0x3640,0x0030)||bl(call-54)!==flag||
+                !eq(call-50,0x2800,0xd000)||!eq(call-44,0x6be2,0x6c23,0x6c6e,0x2500,0x429a)||
+                cond(call-34,1)!==call-14||!eq(call-14,0x00ab,0x589b,0x69d8,0x2800,0xd100)||
+                !fit(b(call-4),2)||!eq(call+4,0x2800)||cond(call+6,0)!==call-30||
+                !eq(call-30,0x6be2,0x6c23,0x3501,0x1a9b,0x109b,0x429d)||
+                !eq(pub+2,0x0030,0x646b)||bl(pub+6)!==stamp||b(pub+10)!==call-44||
+                !eq(compare,0x0003,0xb510,0x2001,0x4299,0xd00f,0x685a,0x7813,0x2000,0x2b2a,0xd00a,
+                    0x6849,0x780b,0x3b2a,0x4258,0x4143,0x0010,0x18c9)||
+                !eq(bl(compare+34),0x7802,0x780b,0x2a00,0xd003,0x3001,0x3101,0x429a,0xd0f7,0x1ad0,0x4770)||
+                !eq(compare+38,0x4243,0x4158,0xbc10,0xbc02,0x4708)||sites.has(ROM+call))continue;
+            const sibling=lit(pub,3),sr=sibling-ROM,siblingName=rtti(sibling,12),sp=classParts(siblingName);
+            if(!sp||sp.tail!=="E"||sp.ns!==child.ns||sibling===stateType||
+                w(sr)!==w(stateType-ROM)||w(sr+8)!==w(stateType-ROM+8))continue;
+            // Their proven grammar excludes the '*' marker on both
+            // names. Evaluate the exact unsigned strcmp terminal result
+            // AOT; no name or prefix is emitted as a runtime resource.
+            let k=0;
+            while(k<childName.length&&k<siblingName.length&&childName.charCodeAt(k)===siblingName.charCodeAt(k))k++;
+            const left=k<childName.length?childName.charCodeAt(k):0,
+                right=k<siblingName.length?siblingName.charCodeAt(k):0;
+            const link=hex((ROM+call+4)|1),after=hex(ROM+call+4);
+            // PUSH/POP in the original helper leaves its two saved words
+            // in RAM. Reproduce that post-state and the exact NEG/ADC
+            // that form its boolean, including flags.
+            const guard=`Program.NO_CARTRIDGE&&R[0]==${hex(stateType)}&&R[1]==${hex(sibling)}&&R[6]==R[1]&&R[5]>=0&&`+
+                `${ram(3,36)}&&${ram(4,68)}&&(R[13]&3)==0&&`+
+                `((R[13]>=0x02000008&&R[13]<=0x02040000)||(R[13]>=0x03000008&&R[13]<=0x03008000))&&`+
+                `(g.rw(${hex(owner+64)})&1)!=0&&g.rw(${hex(owner+68)})==R[1]&&g.rw(R[4]+40)==${hex(owner+92)}&&`+
+                `g.rw(${hex(owner+92)})==${hex(point)}&&g.rw(R[3])==${hex(state)}&&g.rw(R[3]+28)==R[0]&&`+
+                `g.rw(R[3]+32)==${hex(namePointer)}`;
+            const cursor=`int firstState=g.rw(R[4]+60),endStates=g.rw(R[4]+64);`+
+                `if((firstState&3)==0&&(endStates&3)==0&&firstState<endStates&&`+
+                `((firstState>=0x02000000&&endStates<=0x02040000)||(firstState>=0x03000000&&endStates<=0x03008000))&&`+
+                `R[5]<((endStates-firstState)>>2)&&g.rw(firstState+(R[5]<<2))==R[3]){`+
+                `g.ww(R[13]-8,R[4]);g.ww(R[13]-4,${link});R[1]=${link};R[2]=${left};R[0]=${left-right};`+
+                `g.alu(3,0,3,g.imm(0,0),true,false,false);g.alu(5,0,0,g.shift(3,0,0,false),true,false,false);`+
+                `R[14]=${hex((ROM+compare+38)|1)};R[15]=${after};}`;
+            sites.set(ROM+call,{code:`R[14]=${link};R[15]=${hex(ROM+compare)};if(${guard}){${cursor}}goto gba_dispatch;`,
+                targets:new Set([(ROM+compare)|1,(ROM+call+4)|1])});
+        }
     }
     return sites;
 }
