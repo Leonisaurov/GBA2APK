@@ -83,6 +83,10 @@ jobs:
           node java/tests/fixture.js "$SMOKE_WORK/fixture.gba"
           sha256sum "$SMOKE_WORK/fixture.gba" | cut -c1-16 > "$SMOKE_WORK/fixture-id"
           rm -- "$SMOKE_WORK/fixture.gba"
+      - name: Reserve disk space for the ephemeral Android device
+        timeout-minutes: 2
+        run: bash factory/ci/reserve-avd-space.sh
+
       - name: Install and exercise the translated APK under ART
         timeout-minutes: 10
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
