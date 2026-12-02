@@ -45,22 +45,36 @@ exports.gccHelper=function(rom,start){
 };
 
 exports.gccHelperCall=function(rom,p,helper){
-    if(p<0xc4||p+4>rom.length)return null;
-    if((rom.readUInt16LE(p)&0xf800)!==0xf000||(rom.readUInt16LE(p+2)&0xf800)!==0xf800)return null;
-    const cmp=rom.readUInt16LE(p-4),hi=rom.readUInt16LE(p-2);
-    if((cmp&0xff00)!==0x2800||(hi&0xff00)!==0xd800)return null;
-    const count=(cmp&255)+1,link=p+4,table=helper.word?(link+3)&~3:link,step=1<<helper.scale,end=table+count*step,
-        fallback=p+2+((hi<<24)>>23);
-    if(count<2||count>64||end>rom.length||fallback<end||fallback+2>rom.length)return null;
-    const targets=[],values=[];
+    if(p<0xc4||(p&1)||p+4>rom.length)return null;
+    const h=x=>rom.readUInt16LE(x),first=h(p),second=h(p+2);
+    if((first&0xf800)!==0xf000||(second&0xf800)!==0xf800)return null;
     const helperStart=helper.start-ROM,helperEnd=helper.end-ROM;
+    if(p+4+((first<<21)>>9)+2*(second&2047)!==helperStart)return null;
+    const prior=h(p-2);
+    let guard=p-4, fallback;
+    if((prior&0xff00)===0xd800){
+        fallback=p+2+((prior<<24)>>23);
+    }else if(helper.scale===1&&p>=0xc6&&h(p-4)===0xd900&&(prior&0xf800)===0xe000){
+        // CMP R0,#limit; BLS directly to BL (PC is already p);
+        // the other successor takes an unconditional branch to default.
+        guard=p-6;
+        fallback=p+2+((prior<<21)>>20);
+    }else return null;
+    const cmp=h(guard);
+    if((cmp&0xff00)!==0x2800)return null;
+    const count=(cmp&255)+1,link=p+4,table=helper.word?(link+3)&~3:link,
+        step=1<<helper.scale,end=table+count*step;
+    const forbidden=target=>target<0xc0||target+2>rom.length||(target&1)||
+        (target>=guard&&target<end)||(target>=helperStart&&target<helperEnd);
+    if(count<2||count>64||end>rom.length||forbidden(fallback)||
+        (helper.scale!==1&&fallback<end)||(helperStart<end&&helperEnd>guard))return null;
+    const targets=[],values=[];
     for(let i=0;i<count;i++){
-        let v=helper.word?rom.readInt32LE(table+4*i):helper.scale?rom.readUInt16LE(table+2*i):rom.readUInt8(table+i);
+        let v=helper.word?rom.readInt32LE(table+4*i):helper.scale?h(table+2*i):rom.readUInt8(table+i);
         const range=helper.scale?65536:256;
         if(!helper.word&&helper.signed&&v>=range/2)v-=range;
         const target=table+(helper.word?v:2*v);
-        if(target<0xc0||target+2>rom.length||(target&1)||
-            (target>=p-4&&target<end)||(target>=helperStart&&target<helperEnd))return null;
+        if(forbidden(target))return null;
         values.push(v);targets.push(ROM+target);
     }
     return {link:ROM+link+1,table:ROM+table,targets,values,scale:helper.scale,...(helper.word?{word:true}:{})};
