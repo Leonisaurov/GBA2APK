@@ -40,6 +40,12 @@ jobs:
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           df -h "$LINK_WORK"
+          # The emulator's dynamic linker requires this even with -no-audio.
+          if ! ldconfig -p | grep -F 'libpulse.so.0' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libpulse0
+          fi
+          ldconfig -p | grep -F 'libpulse.so.0'
           sdkmanager --sdk_root="$ANDROID_HOME" 'emulator' 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-34;default;x86_64'
           bash java/tests/android-link/build.sh "$LINK_WORK/link-probe.apk"
       - name: Discover two Android devices and exchange words over virtual Wi-Fi
