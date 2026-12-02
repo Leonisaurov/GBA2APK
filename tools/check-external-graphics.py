@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import signal
 import subprocess
 import tempfile
 
@@ -69,6 +70,21 @@ def compare(frame, expected):
     return result
 
 
+def run_probe(command, env, limit):
+    # Killing only the shell permits a JVM/compiler descendant to keep
+    # working while the next corpus case starts. Isolate this guest process
+    # group so the deadline applies to its children as well.
+    with subprocess.Popen(command, env=env, start_new_session=True) as process:
+        try:
+            return process.wait(timeout=limit), False
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            return process.wait(), True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rom_directory", type=Path)
@@ -90,13 +106,8 @@ def main():
         for name, rom in roms.items():
             out = Path(temp) / name
             env["GBA2APK_EXPECT_ROM_SHA256"] = ROM_HASHES[name]
-            timeout = False
-            try:
-                result = subprocess.run(["bash", str(ROOT / "java/probe-detached.sh"),
-                                         str(rom), str(out), str(FRAMES)],
-                                        env=env, timeout=120, check=False)
-            except subprocess.TimeoutExpired:
-                timeout = True
+            code, timeout = run_probe(["bash", str(ROOT / "java/probe-detached.sh"),
+                                       str(rom), str(out), str(FRAMES)], env, 120)
             transcript = out / "run.log"
             frames = [int(n) for n in re.findall(r"^FRAME (\d+)\b",
                       transcript.read_text(errors="replace"), re.M)] if transcript.is_file() else []
@@ -105,7 +116,7 @@ def main():
             detached = cartridge.is_file() and cartridge.stat().st_size == 0
             if timeout:
                 results[name] = dict(verdict="blocked", stage="timeout", **count)
-            elif result.returncode or not detached or frames != list(range(1, FRAMES + 1)):
+            elif code or not detached or frames != list(range(1, FRAMES + 1)):
                 results[name] = dict(verdict="blocked", stage="execution", **count)
             else:
                 # A bad artifact is not a measured pixel mismatch. Keep
