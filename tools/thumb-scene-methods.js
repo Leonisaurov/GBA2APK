@@ -344,6 +344,41 @@ function prepare(rom,crtBanks=[]){
         sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+44);`,
             targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
     }
+    // A nested options builder publishes a widget with its own RTTI
+    // and virtual ABI. The list walker can query exactly its boolean
+    // member while visiting a live node, never arbitrary widget slots.
+    for(const [base,proof] of tables){
+        const ancestor=proof.optionAncestor;
+        if(ancestor===undefined||!fit(base-ROM,48)||!fit(ancestor-ROM,48))continue;
+        const p=w(ancestor-ROM+12)-ROM-1,at=p+0x122,
+            b=w(base-ROM+44)-ROM-1,alloc=bl(b+18),root=lit(b+0x2c,3);
+        if(!sites.get(ROM+p+0x78)?.inheritedOptions?.some(o=>o.base===base)||root===null||
+            !eq(b+16,0x2030)||!eq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020)||
+            !fit(bl(alloc+10),2)||!eq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708)||
+            !eq(b+0x20,0x0005,0x9310,0x4650,0x2300)||!eq(b+0x46,0x9501)||
+            !eq(b+0x30,0x4699,0x3350)||!eq(b+0x8c,0x464b,0x9d01,0x3368,0x602b)||
+            !eq(at-4,0x68a0,0x6803,0x699b)||bl(at+2)!==bl(p+0x7a)||
+            !eq(at+6,0x2800,0xd0f1,0x4643,0x681a))continue;
+        const v=root+104,off=v-ROM;
+        if(!fit(off-8,44)||(off&3)||w(off-8)!==0)continue;
+        const type=w(off-4)-ROM;
+        if(!fit(type,12)||(type&3)||!fit(w(type)-ROM,4)||!name(w(type+4)))continue;
+        const parent=w(type+8)-ROM;
+        if(!fit(parent,8)||(parent&3)||parent===type||!fit(w(parent)-ROM,4)||!name(w(parent+4))||
+            w(type+4)===w(parent+4))continue;
+        if(Array.from({length:9},(_,i)=>w(off+4*i)).some(t=>{
+            const k=t-ROM-1;
+            return !(t&1)||!fit(k,4)||k>=off-8&&k<off+36||translateThumb(h(k),t-1,h(k+2))===null;
+        }))continue;
+        const target=w(off+24),f=target-ROM-1;
+        if(!eq(f,0x2001,0x4770))continue;
+        const check=`R[3]==${hex(v)}&&${ram(4,12)}&&${ram(0,4)}&&g.rw(R[4]+8)==R[0]&&g.rw(R[0])==R[3]`;
+        const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        options.push({base:v,check,target});
+        sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+24);`,
+            targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+    }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install
     // bank together with the exact child member and local call veneer.

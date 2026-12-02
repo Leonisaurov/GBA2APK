@@ -373,6 +373,16 @@ for(let n=0;n<2;n++){
     bl(at-16,thunk);seq(at-12,0xab04,0x469b,0x0037,0x6833,0x0031,0x4658,0x6adb);bl(at+2,thunk);
     seq(at+6,0x6a74,0x3724,0x42bc,0xd006);
     seq(builder,0xb5f0,0x464e,0x46de,0x4657,0x4645,0xb5e0,0x4680,0xb0b9,0x2030);
+    const widget=0x2680+0x20*n,widgetType=0x26d0,widgetName=0x26e0,boolean=0x26c8,query=grandReplace+0x122;
+    bl(builder+18,alloc);seq(builder+0x20,0x0005,0x9310,0x4650,0x2300);h(builder+0x46,0x9501);
+    lit(builder+0x2c,3,builder+0xb0,ROM+widget-104);seq(builder+0x30,0x4699,0x3350);
+    seq(builder+0x8c,0x464b,0x9d01,0x3368,0x602b);
+    w(widget-8,0);w(widget-4,ROM+widgetType);
+    w(widgetType,ROM+0x100);w(widgetType+4,ROM+widgetName);w(widgetType+8,ROM+type);
+    image.write("7Chooser",widgetName,"ascii");
+    for(let j=0;j<9;j++)w(widget+4*j,ROM+methods+4*j+1);
+    w(widget+24,ROM+boolean+1);seq(boolean,0x2001,0x4770);
+    seq(query-4,0x68a0,0x6803,0x699b);bl(query+2,thunk);seq(query+6,0x2800,0xd0f1,0x4643,0x681a);
     const built=prepare(image),site=built.sites.get(ROM+at);
     assert.deepEqual([...site.targets],[ROM+builder+1]);
     const f=new Function("g","R",site.code),R=[],obj=0x02003400;
@@ -382,6 +392,16 @@ for(let n=0;n<2;n++){
     for(const a of [mid+44,at-12,at+2,builder+12]){
         const bad=Buffer.from(image);bad[a]^=1;
         assert.equal(prepare(bad).sites.has(ROM+at),false);
+    }
+    const hit=built.sites.get(ROM+query),node=0x02003600;
+    assert.deepEqual([...hit.targets],[ROM+boolean+1]);
+    const fn=new Function("R","g",hit.code);
+    R[4]=node;R[0]=obj;R[3]=ROM+widget;
+    fn(R,{rw:a=>a===node+8?obj:a===obj?ROM+widget:77});assert.equal(R[3],ROM+boolean+1);
+    R[3]=ROM+widget;fn(R,{rw:a=>a===node+8?obj+4:77});assert.equal(R[3],77);
+    for(const at of [builder+0x90,query-4,widgetType+8,boolean]){
+        const bad=Buffer.from(image);bad[at]^=1;
+        assert.equal(prepare(bad).sites.has(ROM+query),false);
     }
     const p0=prepare(image).tables;
     assert.deepEqual([...p0.keys()],[ROM+leaf]);assert.equal(p0.get(ROM+leaf).update,ROM+u+1);
