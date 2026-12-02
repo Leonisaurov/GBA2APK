@@ -159,26 +159,30 @@ accesos a una ROM ausente.
 
 ## Prototipo fuera de producción: espera de datos AOT
 
-`bash java/check-aot-data-wait.sh /ruta/a/mgba_libretro.so` construye
-tres binarios ARM con 16 cargas en las mismas direcciones de
-instrucción. Cambia sólo la carga: literal GamePak anulada por EQ,
-palabra IWRAM por registro, o literal GamePak incondicional. WAITCNT
-es `0014`, sin prefetch; dos ramas comunes aseguran que el reloj
-JVM avance entre habilitar y leer el temporizador.
+`bash java/check-aot-data-wait.sh /ruta/a/mgba_libretro.so` construye doce
+ROM sintéticas: ARM o Thumb, WAITCNT `0014` o `4014`, y tres rutas de
+16 instrucciones. En ARM la ruta sin acceso usa EQ falso; en Thumb un
+salto toma un carril de NOP y deja las cargas literales en un carril
+dormido, sin predicar la carga. Los otros dos carriles ejecutan 16 cargas
+de palabra IWRAM por registro o de GamePak literal. Se compara el dato
+guardado y luego el temporizador. Java ejecuta sin ROM y con la opción
+experimental de coste de fetch, sin el modelo de datos.
 
-| Medición | EQ anulada | IWRAM | GamePak |
+| Modo / WAITCNT | Desviado, IWRAM y GamePak en mGBA | Java fetch | Residuos |
 | --- | --- | --- | --- |
-| mGBA | 137 | 169 | 249 |
-| Java fetch sin cartucho | 138 | 138 | 138 |
-| Delta del modelo AOT offline | 0 | +32 | +112 |
+| ARM / 0014 | 137, 169, 249 | 138, 138, 138 | 0, 0, 0 |
+| ARM / 4014 | 137, 169, 249 | 138, 138, 138 | 0, 0, 0 |
+| Thumb / 0014 | 78, 142, 222 | 50, 52, 52 | 0, +30, +30 |
+| Thumb / 4014 | 75, 75, 219 | 50, 52, 52 | 0, -34, +30 |
 
-El prototipo verifica los sitios emitidos y retiene predicado, anchura
-y dirección de un literal tipado (aunque el valor sea Java constante),
-o el registro base leído en vivo. En este rango de prueba, una carga
-tomada cuesta un ciclo interno más una palabra IWRAM o una espera
-GamePak N+S, para +2/+7 por carga. Un EQ falso no genera espera.
-Controles: el mismo EQ con Z=1 sí cobra, y sustituir el base por MMIO
-sale del modelo sin fingir una espera. Las diferencias mGBA son un
-oráculo para este conjunto acotado: no validan prefetch, bus mixto,
-Thumb, múltiples, DMA ni momento exacto de IRQ. El metadato no se
-emite ni se usa en producción; la JVM conserva sus valores y tiempos.
+Los residuos descuentan el diferencial Java y la referencia de datos
+**sin prefetch** (0/+32/+112). El modelo offline verifica código Java
+emitido, predicado ARM, anchura y origen literal/registro; sólo modela
+WAITCNT `0014` (un ciclo interno más una palabra IWRAM o GamePak N+S).
+MMIO y el modo prefetch están fuera de ese modelo. Sin prefetch, Thumb
+conserva la diferencia GamePak−IWRAM de +80, pero ya no coincide al
+comparar una carga con un NOP. Al activar prefetch, mGBA reduce el
+diferencial IWRAM−NOP de +64 a 0 sin reducir GamePak−NOP (+144 en ambos
+casos). Se deja como diagnóstico: ni el coste Java de ruta ni este
+control determinan por separado arbitraje, recarga de pipeline o IRQ;
+no hay predicción de prefetch ni cambio de producción.

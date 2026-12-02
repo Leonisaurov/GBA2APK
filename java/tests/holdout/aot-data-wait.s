@@ -19,8 +19,46 @@ boot:
     ldr r1, enable
     mov r6,#0
     cmp r6,#1        /* Z=0; EQ must neither read nor write. */
+    .if thumb_test
+    ldr r2, thumb_entry
+    bx r2
+    .thumb_func
+thumb_start:
+    str r1,[r4]
+    cmp r6,#1
+    beq skipped_path
+    .if kind==0
+    b skipped_path
+    .else
+    b timed_load
+    .endif
+    .else
     str r1,[r4]
     b timed_load
+    .endif
+    .if thumb_test
+    .org 0x280
+timed_load:
+    .rept 16
+    .if kind==1
+    ldr r6,[r5]
+    .else
+    ldr r6,value
+    .endif
+    .endr
+    b thumb_done
+    .org 0x2c0
+skipped_path:
+    .rept 16
+    nop
+    .endr
+    b thumb_done
+thumb_done:
+    ldr r2, arm_entry
+    bx r2
+    .arm
+    .align 2
+    .else
 timed_load:
     .rept 16
     .if kind==0
@@ -32,6 +70,7 @@ timed_load:
     .endif
     .endr
     b sample
+    .endif
 sample:
     ldrh r0,[r4]
     str r0,[r7]
@@ -48,7 +87,11 @@ report: .word 0x02000b00
 timer: .word 0x04000100
 iwram: .word 0x03002000
 waitcnt: .word 0x04000204
-wait_value: .word 0x0014
+wait_value: .word wait_value_arg
+.if thumb_test
+thumb_entry: .word thumb_start
+arm_entry: .word sample
+.endif
 enable: .word 0x00800000
 value: .word 0x5aa53819
 .org 0x400
