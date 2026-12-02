@@ -66,6 +66,12 @@ hblank:
     ldrh r2, [r8, #4]
     tst r2, #2
     beq hblank
+    .if split_poll
+    b resume
+    .else
+    nop
+    .endif
+resume:
     add r5, r8, #0x100
     ldrh r2, [r5]
     ldrh r3, [r4, #2]

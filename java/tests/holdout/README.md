@@ -252,21 +252,29 @@ en mitad de una instrucción, ni un guardado Android de producción.
 ## Diagnóstico del tiempo de reanudación tras DMA HBlank a BG2X
 
 `bash java/check-affine-hblank-dma-resume-oracle.sh /ruta/al/mgba_libretro.so`
-construye seis guests ARM independientes, combinando destino fijo BG2X o
-IWRAM con control desarmado, una y cuatro medias palabras. Cambiar el
-destino conserva las instrucciones y direcciones del polling. Los seis
+construye doce guests ARM independientes, combinando destino fijo BG2X o
+IWRAM con control desarmado, una y cuatro medias palabras más dos variantes de frontera de bloque. Cambiar el
+destino conserva las instrucciones y direcciones del polling. Todos
 miden el timer en la primera lectura que hace la CPU tras detectar
 HBlank de la línea 16 y publican el IF de DMA0 y una lectura de la celda
 IWRAM de control. El emisor Java usa perfil vacío y elimina la ROM antes
 de ejecutar. La ruta experimental de RAM se prueba por separado del
 default; no habilita la ruta experimental MMIO.
 
-| Motor / destino | 0 | 1 | 4 | Δ 4−1 |
-| --- | ---: | ---: | ---: | ---: |
-| mGBA BG2X | 935 | 939 | 945 | 6 |
-| mGBA IWRAM | 935 | 939 | 945 | 6 |
-| Java AOT, default, ambos destinos | 1022 | 1022 | 1022 | 0 |
-| Java AOT, opt-in RAM temporizada, ambos destinos | 1022 | 1022 | 1022 | 0 |
+Se cambia en una sola instrucción, inmediatamente después del BEQ de
+polling: NOP o rama ARM tomada a la instrucción siguiente. Conserva
+direcciones y semántica del guest, pero la rama real tiene coste propio.
+El traductor emite 5 bloques con NOP y 6 con rama.
+
+| Motor (ambos destinos) | NOP: 0 / 1 / 4 | Rama: 0 / 1 / 4 | Δ 4−1 para NOP / rama |
+| --- | --- | --- | --- |
+| mGBA | 941 / 945 / 951 | 955 / 959 / 965 | 6 / 6 |
+| Java AOT default | 1022 / 1022 / 1022 | 1048 / 1048 / 1048 | 0 / 0 |
+| Java AOT, opt-in RAM temporizada | 1022 / 1022 / 1022 | 1048 / 1048 / 1048 | 0 / 0 |
+
+El corte adicional sí cambia las lecturas absolutas, pero no recupera
+la diferencia de DMA. No prueba que toda granularidad de bloques sea
+irrelevante: sólo elimina este único corte como explicación suficiente.
 
 En todos los casos IF de DMA0 fue 0, 0x100 y 0x100 respectivamente; IWRAM
 publicó 0, 0x100 o 0x400 sólo cuando era destino. SHA-256 del núcleo de
