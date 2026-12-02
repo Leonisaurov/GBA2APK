@@ -72,6 +72,8 @@
         "thumb-dispatch",
         "pc-biased-thumb-dispatch",
         "indexed-absolute-thumb-dispatch",
+        "inline-published-thumb-dispatch",
+        "semantic-ram-tables",
         "thumb-callback-catalog",
         "thumb-phase-chain",
         "computed-bucket-vtables",
@@ -414,6 +416,14 @@
     },
     "thumb-phase-chain": {
       "bash": "java/check-thumb-phase-chain.sh"
+    },
+    "inline-published-thumb-dispatch": {
+      "bash": "tools/tests/check-inline-published-thumb-dispatch.sh",
+      "quick": true
+    },
+    "semantic-ram-tables": {
+      "bash": "java/check-semantic-ram-tables.sh",
+      "quick": true
     },
     "indexed-absolute-thumb-dispatch": {
       "bash": "java/check-indexed-absolute-thumb-dispatch.sh"

@@ -178,15 +178,15 @@ function stackTableAbsolute(rom,p){
     const slot=(isLoad(a)?a:b)&255,cmp=h(p-8),hi=h(p-6);
     if((cmp&0xff00)!==(0x2800|(slSource<<8))||(hi&0xff00)!==0xd800)return null;
     const count=(cmp&255)+1,fall=p-2+((hi<<24)>>23);
-    if(count<2||count>32||fall<p+4||fall>p+0x400||!fit(fall,2))return null;
+    if(count<2||count>32||(fall>=p-8&&fall<p+4)||fall<p-0x100||fall>p+0x400||!fit(fall,2))return null;
     let table=-1,pool=-1;
-    for(let q=p-12;q>=Math.max(0xc0,p-160);q-=2){
+    for(let q=p-12;q>=Math.max(0xc0,p-384);q-=2){
         const load=h(q),r=(load>>>8)&7;
         if((load&0xf800)!==0x4800||h(q+2)!==(0x9000|r<<8|slot))continue;
         const literal=((q+4)&~3)+4*(load&255);
         if(literal<p+4||!fit(literal,4))continue;
         const addr=w(literal)-ROM;
-        if(!fit(addr,count*4)||(addr&3)||addr<=p+0x400&&addr+count*4>p-160||
+        if(!fit(addr,count*4)||(addr&3)||addr<=p+0x400&&addr+count*4>p-384||
            addr<literal+4&&addr+count*4>literal)continue;
         if(table>=0&&table!==addr)return null;
         table=addr;pool=literal;
@@ -195,14 +195,14 @@ function stackTableAbsolute(rom,p){
     const targets=[];
     for(let i=0;i<count;i++){
         const v=w(table+4*i),off=v-ROM;
-        if((off&1)||off<p+4||off>p+0x400||!fit(off,2)||off>=pool&&off<pool+4)return null;
+        if((off&1)||(off<p+4&&off!==fall)||off>p+0x400||!fit(off,2)||off>=pool&&off<pool+4)return null;
         const edge=h(off);
         if((edge&0xf800)===0xf800||edge===0||edge===0xffff)return null;
         targets.push(v);
     }
     if(new Set(targets).size<2)return null;
     return {rd:dst,indexReg:index,baseReg:base,table:ROM+table,targets,values:targets,
-        scale:2,movOffset:2,fallback:ROM+fall};
+        scale:2,movOffset:2,fallback:ROM+fall,originalReadOnMiss:true};
 }
 
 // Bounded inline absolute words with corroborating local selector publishers.
@@ -472,7 +472,9 @@ exports.emit=function(dir,plans,helpers=[]){
         const baseGuard=p.baseReg===undefined?"":`g.R[${p.baseReg}]!=${HEX(p.table)}||`;
         out.push(`static void target${i}(Game g){int delta=g.R[${p.indexReg??p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
             `if(${baseGuard}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
-            'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
+            p.originalReadOnMiss
+                ?`g.R[${p.rd}]=g.rw(g.R[${p.baseReg}]+delta);return;}`
+                :'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
             `switch(delta>>>${shift}){`);
         (p.values||p.targets).forEach((target,n)=>out.push(`case ${n}:g.R[${p.rd}]=${HEX(target)};return;`));
         out.push('default:throw new AssertionError("selector Thumb");}}');

@@ -1,13 +1,15 @@
 package com.gba2apk.game;
 
-// The generated helpers have no cartridge access. This fixture's only
-// observable bus read is the live frame slot used to guard the grid copy.
+// The guarded helpers have no cartridge. A stack-table miss preserves the
+// original bus read; this stub distinguishes readable RAM from an unmapped word.
 class Game {
     final int[] R=new int[16];
-    int spill;
+    int spill,reads;
     int rw(int address){
-        if(address!=R[13]+32)throw new AssertionError("unexpected native bus read");
-        return spill;
+        reads++;
+        if(address==R[13]+32)return spill;
+        if(address==0x0200010c)return 0x08000430;
+        throw new IllegalStateException("untranslated bus word");
     }
     void unsupported(String reason){throw new IllegalStateException(reason);}
 }
@@ -38,6 +40,11 @@ public final class SemanticRamTablesProbe {
         eq(3*4,g.R[4],"index register unchanged");
         g.R[3]=0x08000a24;expectReject(()->NativeLocalThumbDispatch.B0.target1(g));
         g.R[3]=0x08000a20;g.R[4]=20;expectReject(()->NativeLocalThumbDispatch.B0.target1(g));
+        int testedReads=g.reads;
+        g.R[3]=0x02000100;g.R[4]=12;
+        NativeLocalThumbDispatch.B0.target1(g);
+        eq(0x08000430,g.R[3],"unmatched table uses original emitted bus read");
+        eq(testedReads+1,g.reads,"one original bus access on mismatch");
         System.out.println("PASS generated grid packing and both Thumb table registers/guards");
     }
 }
