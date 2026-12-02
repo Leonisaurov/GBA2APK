@@ -190,8 +190,14 @@ function vramTileUploads(rom,banks){
         result.gridSites.set(key,rows);
     });
     const connected=connectedTileAtlases(rom,result.gridPlans,fit,literal,call);
-    result.edgePlans=connected.edges.concat(taggedTileRows(rom,fit,literal));result.pointerPlans=connected.pointers;
+    result.edgePlans=connected.edges.concat(taggedTileRows(rom,fit,literal),switchedTileRows(rom,fit,literal,call,fastEntries,banks||[]));result.pointerPlans=connected.pointers;
     result.edgePlans.forEach((plan,i)=>{
+        if(plan.switched){
+            const source=`((R[5]>=0x02000000&&R[5]<=0x0203fffe)||(R[5]>=0x03000000&&R[5]<=0x03007ffe))&&(R[5]&1)==0`;
+            result.edgeLookupSites.set(plan.site,{guard:`Program.NO_CARTRIDGE&&R[2]==${hex(plan.map)}&&R[3]>=0&&R[3]<${2*plan.indices.length}&&(R[3]&1)==0&&${source}&&2*(g.rh(R[5])>>>4)==R[3]`,
+                assignment:`R[1]=NativeVramTiles.Edge${i}.index(R[3]>>>1);`});
+            return;
+        }
         if(plan.lookupOnly){
             result.edgeLookupSites.set(plan.site,{guard:`Program.NO_CARTRIDGE&&NativeVramTiles.Edge${i}.matchesIndex(g)`,
                 assignment:`R[3]=NativeVramTiles.Edge${i}.index(R[3]>>>1);`});
@@ -246,6 +252,13 @@ function vramTileUploads(rom,banks){
             assignment:`NativeVramTiles.Site${i}.apply(g);`,
         });
     }
+    result.edgePlans.forEach((plan,i)=>{
+        if(!plan.switched||!plan.fastEntry)return;
+        const key=plan.fastEntry+16,own=`Program.NO_CARTRIDGE&&NativeVramTiles.Edge${i}.fast(g)>=0`,
+            apply=`NativeVramTiles.Edge${i}.apply(g);`,prior=sites.get(key);
+        sites.set(key,prior?{guard:`(${own})||(${prior.guard})`,
+            assignment:`if(${own}){${apply}}else{${prior.assignment}}`}:{guard:own,assignment:apply});
+    });
     return result;
 }
 // Setup disarms a display layer, uploads two equal, adjacent OBJ pages,
@@ -965,6 +978,49 @@ function taggedTileRows(rom,fit,literal){
     }
     return out;
 }
+// Four artwork routes under a bounded switch share a tag permutation.
+function switchedTileRows(rom,fit,literal,call,fastEntries,banks){
+    const find=require("./halfword-candidates"),recognize=require("./local-thumb-dispatch").inspect,
+        h=p=>rom.readUInt16LE(p),out=[];
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((op,i)=>h(p+2*i)===op);
+    const br=p=>fit(p,2)&&(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
+    for(const p of find(rom,0xffff,0x468f,0xd4,rom.length-0x39)){
+        const sw=recognize(rom,p-2),test=p-24;
+        if(sw?.highBaseReg===undefined||!eq(test,0x882b,0x2b00,0xd017,0x683a,0x6a92,0x3a07)||
+            !eq(p+30,0x3502,0x3620,0x42ac,0xd1e0))continue;
+        const arms=[];
+        for(const target of new Set(sw.targets)){
+            const q=target-ROM,map=literal(q,2);
+            if(map===null||!eq(q+2,0x111b,0x005b,0x5a99)||!eq(q+10,0x0149)||
+                literal(q+8,3)===null)continue;
+            const join=br(q+12);
+            if(join===-1&&!eq(q+12,0x18c9,0x2208,0x0030))continue;
+            if(join!==-1&&!eq(join,0x18c9,0x2208,0x0030))continue;
+            arms.push({q,map,asset:literal(q+8,3),join:join===-1?q+12:join});
+        }
+        if(arms.length<3||!arms.every(x=>x.map===arms[0].map&&x.join===arms[0].join)||
+            literal(arms[0].join+6,3)===null||!fit(call(arms[0].join+8),2)||br(arms[0].join+12)!==p+30)continue;
+        const {map}=arms[0],off=map-ROM,indices=boundedPermutation(h,fit,off,32),size=2*indices.length;
+        if((off&1)||!fit(off,size)||indices.length<8||off<sw.table-ROM+sw.values.length*4&&off+size>sw.table-ROM)continue;
+        const join=arms[0].join,hook=call(join+8),fastEntry=literal(join+6,3),span=indices.length*32;
+        const sorted=arms.map(x=>x.asset-ROM).sort((a,b)=>a-b),blocked=[[off,size],[sw.table-ROM,4*sw.values.length],
+            [test,Math.max(join,...arms.map(a=>a.q))+16-test],[hook,2],
+            ...arms.flatMap(a=>[a.q,a.q+8]).concat(join+6).map(q=>[((q+4)&~3)+4*(h(q)&255),4]),
+            ...banks.map(b=>[b.source-ROM,b.bytes])];
+        const validFast=eq(hook,0x4718)&&fastEntries.has(fastEntry)&&sorted.every((from,i)=>
+            !(from&3)&&fit(from,span)&&(!i||from>=sorted[i-1]+span)&&
+            !blocked.some(([q,n])=>from<q+n&&q<from+span));
+        for(const {q,asset} of arms){
+            const row={switched:true,map,indices,site:ROM+q+6};
+            if(validFast)Object.assign(row,{asset,fastEntry,link:(ROM+join+12)|1,
+                bytes:Array.from({length:span},(_,i)=>rom.readUInt8(asset-ROM+i))});
+            out.push(row);
+        }
+        if(out.length>32)return [];
+    }
+    return out;
+}
+
 // Exact tile-atlas fan-in: one temporary allocation, closed source arms,
 // seven piece IDs and the same four-rotation walker. Tile bytes are never
 // available to a generic cart load or a different image destination.
@@ -1340,6 +1396,30 @@ static void apply(Game g){
 }`);
     });
     edgePlans.forEach((plan,index)=>{
+        if(plan.switched){
+            out.push(`static final class Edge${index}{private static final int[] INDICES={${plan.indices.join(",")}};`,
+                "static int index(int i){return INDICES[i];}");
+            if(plan.fastEntry)out.push(
+                'private static final String TILES="'+plan.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'";',
+                `static int fast(Game g){
+    int[] r=g.R;
+    if(r[14]!=${hex(plan.link)}||r[2]!=1||r[12]!=0||r[3]!=${hex(plan.fastEntry)}||
+      r[0]!=r[6]||r[0]<0x06010000||r[0]>0x06017fe0||(r[0]&31)!=0||
+      (r[5]&1)!=0||!(r[5]>=0x02000000&&r[5]<=0x0203fffe||r[5]>=0x03000000&&r[5]<=0x03007ffe)||
+      r[4]-r[5]<=0||r[4]-r[5]>8)return -1;
+    int tag=g.rh(r[5])>>>4;
+    if(tag>=INDICES.length)return -1;
+    int offset=32*INDICES[tag];
+    return r[1]==${hex(plan.asset)}+offset?offset:-1;
+}
+static void apply(Game g){
+    int[] r=g.R;int at=fast(g);
+    for(int i=3;i<=10;i++,at+=4)r[i]=(TILES.charAt(at)&255)|((TILES.charAt(at+1)&255)<<8)|
+        ((TILES.charAt(at+2)&255)<<16)|((TILES.charAt(at+3)&255)<<24);
+    r[1]+=32;
+}`);
+            out.push("}");return;
+        }
         if(plan.lookupOnly){
             out.push(`static final class Edge${index}{`,
                 `private static final int[] INDICES={${plan.indices.join(",")}};`,
