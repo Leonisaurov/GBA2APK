@@ -73,6 +73,47 @@ public final class MultiplayerSessionProbe {
             words(x.p,0x1234,0xabcd); // a round already retired at parent stays retired
         }
     }
+    private static void replayedRoundFrames(){
+        for(int type=0;type<3;type++){
+            Pair x=new Pair();x.enable();
+            x.p.writeSend(0x1122);x.c.writeSend(0x3344);
+            check(x.ps.startRound(),"first round starts");
+            byte[] oldRequest=x.cm.inbox.element().clone();
+            x.cs.pump();
+            byte[] oldReply=x.pm.inbox.element().clone();
+            x.ps.pump();
+            byte[] oldCommit=x.cm.inbox.element().clone();
+            x.cs.pump();
+            words(x.p,0x1122,0x3344);words(x.c,0x1122,0x3344);
+            check(x.p.takeInterrupt()&&x.c.takeInterrupt(),"first round's IRQ acknowledged");
+
+            // Same payload words: checking only the word or frame shape
+            // cannot distinguish the old valid frame from its successor.
+            check(x.ps.startRound(),"second round starts");
+            Queue wire=x.cm;
+            MultiplayerSession session=x.cs;
+            MultiplayerSerial serial=x.c;
+            byte[] replay=oldRequest;
+            if(type!=0)x.cs.pump();
+            if(type==1){wire=x.pm;session=x.ps;serial=x.p;replay=oldReply;}
+            if(type==2){x.ps.pump();replay=oldCommit;}
+            check(wire.inbox.size()==1,"valid successor already queued");
+            wire.inbox.addFirst(replay);
+            session.pump();
+            check(!session.isLive()&&!serial.ready()&&!serial.busy()&&wire.inbox.size()==1,
+                "stale frame retires session without consuming valid successor "+type);
+            session.pump();
+            check(wire.inbox.size()==1,"terminal session cannot consume later valid frame");
+            if(type==0){
+                words(serial,0x1122,0x3344);
+                check(!serial.takeInterrupt(),"duplicate REQUEST cannot invent a transfer or IRQ while idle");
+            }else{
+                words(serial,0xffff,0xffff);
+                check((serial.readControl()&MultiplayerSerial.ERROR)!=0&&serial.takeInterrupt()&&!serial.takeInterrupt(),
+                    "duplicate response/commit aborts pending transfer exactly once");
+            }
+        }
+    }
     private static void reconnect(){
         Pair x=new Pair();x.enable();x.p.writeSend(0x1234);x.c.writeSend(0x4321);
         check(x.ps.startRound(),"original stream");x.cs.pump();x.ps.pump();x.cs.pump();
@@ -177,7 +218,7 @@ public final class MultiplayerSessionProbe {
         }
     }
     public static void main(String[] args) throws Exception{
-        memory();closeDuringPoll();invalid();reconnect();deadlines();tcp();
-        System.out.println("PASS 5 local rounds, 8 rejected frames, 20 TCP worker rounds, reconnect ownership, deadlines and abort on disconnect");
+        memory();replayedRoundFrames();closeDuringPoll();invalid();reconnect();deadlines();tcp();
+        System.out.println("PASS 5 local rounds, 8 rejected frames, 3 stale valid frames, 20 TCP worker rounds, reconnect ownership, deadlines and abort on disconnect");
     }
 }
