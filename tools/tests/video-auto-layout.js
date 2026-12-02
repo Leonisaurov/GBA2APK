@@ -285,3 +285,31 @@ for(const [mutation,wanted] of [
     assert.equal(rows.length,wanted);
 }
 console.log("PASS explicit local BG rewrite and three adjacent loader calls in two layouts, four rejected boundaries");
+function branchToSibling(shift,index){
+    const t=mapFixture(shift,index),at=0x430+shift,sibling=t.mapSrc+4+128*4;
+    const lit=(p,r,q,n)=>{t.h(p,0x4800|(r<<8)|((q-((p+4)&~3))>>2));t.w(q,n);};
+    [0x2900,0xd109,0,0x8842,0x3201,0x0092,0x1880,0,0,0x469e,0xf800,0xe004,
+        0,0,0,0x469e,0xf800].forEach((x,i)=>t.h(at+2*i,x));
+    lit(at+4,0,at+0x48,BASE+t.mapSrc);
+    lit(at+14,1,at+0x4c,0x06000000);lit(at+16,3,at+0x50,BASE+t.loader);
+    lit(at+24,0,at+0x54,BASE+t.src);lit(at+26,1,at+0x58,0x06000000);
+    lit(at+28,3,at+0x5c,BASE+t.loader);
+    t.h(sibling,0);t.h(sibling+2,16);
+    return {...t,at,sibling};
+}
+for(const [shift,index] of [[0,1],[0x100,3]]){
+    const t=branchToSibling(shift,index),plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    const r=plan.records.find(row=>row.src===BASE+t.sibling);
+    assert(r&&r.kind==="tiles8"&&r.dest===0x06000000&&r.count===16);
+}
+for(const mutate of [
+    t=>t.h(t.at+2,0xd108), t=>t.h(t.at+8,0x3200),
+    t=>t.h(t.mapSrc+2,129), t=>t.h(t.sibling+2,32),
+    t=>t.w(t.at+0x58,0x06000040), t=>t.w(t.at+0x48,BASE+t.palette),
+    t=>t.h(t.at+10,0x0052),
+]){
+    const t=branchToSibling(0,1);mutate(t);
+    const p=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    assert(!p.records.some(r=>r.src===BASE+t.sibling));
+}
+console.log("PASS adjacent packed source: exact prior map, sibling header and common alternate in two layouts; seven negative controls");

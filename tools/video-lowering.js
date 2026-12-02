@@ -291,6 +291,32 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
         if(prior&&overlap(off,4+len,second-base,4+prior.len))continue;
         if(!add(target,src,dest,len,root.kind,rootKey))return "";
     }
+    // A branch selects either a proved tile asset or the record directly
+    // after a proved packed map. The preceding record's word count and its
+    // header are both included; the two arms must target the same tileset.
+    if(layout)for(const at of calls){
+        const start=at-16,span=34,begin=start-4;
+        if(localOnly.has(at)||!mapped(begin,span)||h(begin)!==0x2900||h(start-2)!==0xd109||
+            h(start+2)!==0x8842||h(start+4)!==0x3201||h(start+6)!==0x0092||h(start+8)!==0x1880||
+            h(at-2)!==0x469e||h(at+2)!==0xe004||h(at+10)!==0x469e||h(at+12)!==0xf800)continue;
+        const previous=load(start,0),dest=load(start+10,1),target=load(at-4,3);
+        const other=load(at+4,0),otherDest=load(at+6,1),otherTarget=load(at+8,3);
+        if(previous===null||dest===null||target===null||(target&1)||!entries.has(target|1)||
+            other===null||otherDest!==dest||otherTarget!==target)continue;
+        const otherKey=recordKey(target,other,dest),root=proven.get(otherKey);
+        if(!root||root.predecessor!==null||!root.kind.startsWith("tiles"))continue;
+        const prefix=target+":"+previous+":";
+        const maps=[...proven.entries()].filter(([key,v])=>key.startsWith(prefix)&&v.kind==="map"&&v.predecessor===null);
+        if(!maps.length||maps.some(([,map])=>map.len!==maps[0][1].len))continue;
+        const off=previous-base+4+maps[0][1].len,src=base+off;
+        const pools=[start,start+10,at-4,at+4,at+6,at+8].map(slot);
+        if(!mapped(off,4)||h(off)!==0||pools.some(p=>overlap(p,4,begin,span)))continue;
+        const len=h(off+2)*4;
+        if(len!==root.len||!mapped(off,4+len)||classify(dest,len,mode,cfg)!==root.kind||
+            overlap(off,4+len,begin,span)||overlap(off,4+len,target-base,op.length*2)||
+            pools.some(p=>overlap(p,4,off,4+len)))continue;
+        if(!add(target,src,dest,len,root.kind,otherKey))return "";
+    }
     return Array.from(rows).sort().join("\n");
 };
 
