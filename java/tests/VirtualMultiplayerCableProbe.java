@@ -122,6 +122,44 @@ public final class VirtualMultiplayerCableProbe {
         words(p,0x4321,0x7654);words(c,0x4321,0x7654);
         check(p.takeInterrupt()&&c.takeInterrupt()&&!p.takeInterrupt()&&!c.takeInterrupt(),"fresh completion IRQs");
     }
+    private static void receivePressure(VirtualMultiplayerCable.Transport transport){
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;
+        VirtualMultiplayerCable cable=new VirtualMultiplayerCable(transport,d,d,1,16);
+        MultiplayerSerial p=new MultiplayerSerial(false),c=new MultiplayerSerial(true);
+        MultiplayerSession ps=new MultiplayerSession(p,false,cable.parent),cs=new MultiplayerSession(c,true,cable.child);
+        p.writeControl(MODE);c.writeControl(MODE);ps.pump();cs.pump();tick(cable,ps,cs,2);
+        p.writeSend(0x7337);c.writeSend(0x8844);
+        check(ps.startRound(),"round before receive pressure");
+        cable.tick();cs.pump();
+        check(p.busy()&&c.busy()&&!p.takeInterrupt()&&!c.takeInterrupt(),"both endpoints waiting, reply queued");
+        // Own-wire sender queue refuses its newest item at capacity. A
+        // paused reader can separately fill the remote receiver over time.
+        for(int i=0;i<31;i++)check(cable.child.offer(new byte[]{(byte)i}),"fill beside reply "+i);
+        check(!cable.child.offer(new byte[]{99})&&cable.parent.isOpen(),"sender capacity is nonblocking");
+        for(int i=0;i<32;i++)cable.tick(); // deliberately do not drain parent
+        check(cable.parent.isOpen()&&cable.child.isOpen(),"exact receiver capacity does not close");
+        check(cable.child.offer(new byte[]{99}),"sender has space again");
+        cable.tick();
+        check(!cable.parent.isOpen()&&!cable.child.isOpen()&&cable.parent.poll()==null&&cable.child.poll()==null,
+            "receive pressure cuts both directions and discards even the previously valid reply");
+        ps.pump();cs.pump();
+        for(MultiplayerSerial port:new MultiplayerSerial[]{p,c}){
+            check(!port.busy()&&!port.ready()&&(port.readControl()&MultiplayerSerial.ERROR)!=0,
+                "outstanding transfer ends as error");
+            words(port,0xffff,0xffff);
+            check(port.takeInterrupt()&&!port.takeInterrupt(),"one failure IRQ");
+        }
+        check(!cable.parent.offer(new byte[]{5})&&!cable.child.offer(new byte[]{5}),"old transport remains closed");
+
+        VirtualMultiplayerCable next=new VirtualMultiplayerCable(transport,d,d,1,16);
+        MultiplayerSession p2=new MultiplayerSession(p,false,next.parent),c2=new MultiplayerSession(c,true,next.child);
+        p2.pump();c2.pump();tick(next,p2,c2,2);
+        p.writeSend(0x1337);c.writeSend(0x2424);
+        check(p2.startRound(),"explicit fresh connection after pressure");
+        tick(next,p2,c2,3);words(p,0x1337,0x2424);words(c,0x1337,0x2424);
+        check(p.takeInterrupt()&&c.takeInterrupt()&&!p.takeInterrupt()&&!c.takeInterrupt(),"fresh completion only");
+    }
     private static void ordering(){
         VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
         d.permitted=d.paired=true;
@@ -168,11 +206,11 @@ public final class VirtualMultiplayerCableProbe {
             "only compatible transfer signals completion");
     }
     public static void main(String[] args){
-        admission();quickModeExit(BLUETOOTH,false);quickModeExit(USB_IP,true);ordering();
+        admission();receivePressure(BLUETOOTH);receivePressure(USB_IP);quickModeExit(BLUETOOTH,false);quickModeExit(USB_IP,true);ordering();
         exercise(BLUETOOTH);exercise(USB_IP);cutCommitThenSwitch();
         for(VirtualMultiplayerCable.Transport transport:new VirtualMultiplayerCable.Transport[]{BLUETOOTH,USB_IP}){
             incompatibleHello(transport,false);incompatibleHello(transport,true);
         }
-        System.out.println("PASS virtual Bluetooth/USB admission, latency, ordered framing, mid-reply/COMMIT cuts, IRQ, incompatible HELLO, and reconnection");
+        System.out.println("PASS virtual Bluetooth/USB admission, latency, ordered framing, mid-reply/COMMIT cuts, IRQ, incompatible HELLO, receive pressure, and reconnection");
     }
 }
