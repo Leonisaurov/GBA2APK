@@ -345,7 +345,7 @@ for(let n=0;n<2;n++){
 console.log("PASS relocated base-to-derived scene publications and exact child dispatch targets");
 
 for(let n=0;n<2;n++){
-    const {rom,v,type,methods,alloc,clear,thunk}=fixture(n),image=Buffer.alloc(0x4a00),p=0x1800+0x80*n,
+    const {rom,v,type,methods,alloc,clear,thunk}=fixture(n),image=Buffer.alloc(0x5200),p=0x1800+0x80*n,
         mid=0x2200+0x40*n,leaf=0x2300+0x40*n,midType=0x2400,leafType=0x2420,u=0x4100,mt=0x2450,lt=0x2468;
     rom.copy(image);
     const h=(p,v)=>image.writeUInt16LE(v,p),w=(p,v)=>image.writeUInt32LE(v,p),
@@ -494,6 +494,22 @@ for(let n=0;n<2;n++){
     seq(redrawLabel-84,0xad22);seq(redrawLabel-18,0x4643,0x009c,0x23ac,0x444c,0x58e3,0x469a);
     seq(redrawLabel-6,0x68b9,0x680b,0x0028,0x695b);bl(redrawLabel+2,thunk);
     seq(redrawLabel+6,0x4650,0x0029);bl(redrawLabel+10,methods);seq(redrawLabel+14,0x6828,0x9b03,0x4298,0xd003);
+    const start=child+0x5da,handler=0x4e00;
+    w(leaf+68,ROM+handler+1);
+    seq(handler,0xb5f0,0x2324,0x4657,0x4682,0x46de,0x464e,0x4645,0x4453,0x469b,0x2300,
+        0xb5e0,0x6a46,0xb0a7,0x9311,0x930f,0x930e,0x9310,0xac12,0xad18,0x455e,0xd100,0xe000);
+    seq(start-16,0x2386,0x33ff,0x5ce2,0x2a00,0xd100,0xe000,0x6823,0x0020,0x6c5b);
+    bl(start+2,thunk);seq(start+6,0xe000,0x2200,0x60e2);
+    const getter=0x4f00;
+    w(widget+16,ROM+getter+1);w(sibling+16,ROM+getter+1);seq(getter,0x6840,0x4770);
+    seq(handler+0x2c,0xab1a,0x4699);lit(handler+0x30,3,handler+0x80,ROM+methods);
+    seq(handler+0x32,0x930d,0x68b1,0x680b,0x0020,0x681b);bl(handler+0x3c,thunk);
+    seq(handler+0x40,0x68b0,0x6803,0x691b);bl(handler+0x46,thunk);
+    seq(handler+0x4a,0x464b,0x6821,0x6862,0x900c,0x602b,0x0028);
+    const profile=handler+0x166;
+    seq(profile-16,0x2238);lit(profile-14,1,profile+0x32,ROM+methods);seq(profile-12,0x0028);bl(profile-10,methods);
+    seq(profile-6,0x4653,0x681b,0x4650,0x6c1b);bl(profile+2,thunk);
+    seq(profile+6,0x0006,0x2806,0xd100,0xe000,0x2809,0xd000,0xe000);
     const built=prepare(image),site=built.sites.get(ROM+at);
     assert.deepEqual([...site.targets],[ROM+builder+1]);
     const f=new Function("g","R",site.code),R=[],obj=0x02003400;
@@ -647,6 +663,20 @@ for(let n=0;n<2;n++){
     assert.deepEqual([...redrawLabels.targets],[ROM+label+1,ROM+siblingLabel+1]);
     const wrongLabel=Buffer.from(image);wrongLabel[redrawLabel-84]^=1;
     assert(!prepare(wrongLabel).sites.has(ROM+redrawLabel));
+    const startHook=built.sites.get(ROM+start),doStart=new Function("R","g",startHook.code);
+    assert.deepEqual([...startHook.targets],[ROM+handler+1]);
+    R[3]=ROM+leaf;R[0]=R[4]=obj;
+    doStart(R,{rw:a=>a===obj?ROM+leaf:77,rb:a=>a===obj+389?1:0});assert.equal(R[3],ROM+handler+1);
+    R[3]=ROM+leaf;doStart(R,{rw:a=>a===obj?ROM+leaf:77,rb:()=>0});assert.equal(R[3],77);
+    const badStart=Buffer.from(image);badStart[start-2]^=1;
+    assert(!prepare(badStart).sites.has(ROM+start));
+    assert.deepEqual([...built.sites.get(ROM+handler+0x3a).targets],[ROM+display+1,ROM+siblingShow+1]);
+    assert.deepEqual([...built.sites.get(ROM+handler+0x44).targets],[ROM+getter+1]);
+    const oddGetter=Buffer.from(image);oddGetter[getter]^=1;
+    assert(!prepare(oddGetter).sites.has(ROM+handler+0x44));
+    assert.deepEqual([...built.sites.get(ROM+profile).targets],[ROM+flag+1]);
+    const badProfile=Buffer.from(image);badProfile[profile-2]^=1;
+    assert(!prepare(badProfile).sites.has(ROM+profile));
     const p0=prepare(image).tables;
     assert.deepEqual([...p0.keys()],[ROM+leaf]);assert.equal(p0.get(ROM+leaf).update,ROM+u+1);
     for(const [a,value,width] of [[p-0x2a2,0xf000,2],[p-0xae,0x6022,2],[p-2,0x0021,2],

@@ -144,6 +144,57 @@ function pcBiasedHalfword(rom,p){
     return {rd,table:ROM+table,targets,values,scale:1,movOffset:4,indexBias:ROM+bias,fallback:null};
 }
 
+// Some GCC switches put the default continuation before the later
+// case bodies. Keep the old immediate fence for ordinary tables; for the
+// alternate layout require an explicit default case, a matched function
+// frame, and a bounded control-flow path from every case back to its join
+// or the same frame epilogue. A nearby decodable address is not enough.
+function reconvergingAbsolute(rom,cmp,p,fallback,targets,pool){
+    const h=q=>rom.readUInt16LE(q),fit=(q,n)=>q>=0xc0&&q+n<=rom.length,
+        eq=(q,...ops)=>fit(q,ops.length*2)&&ops.every((v,i)=>h(q+2*i)===v);
+    if(fallback>p+0x40||!targets.includes(ROM+fallback))return false;
+    let owner=-1,frame=0;
+    for(let q=cmp-14;q>=Math.max(0xc0,cmp-0x1000);q-=2){
+        if(!eq(q,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0)||(h(q+12)&0xff80)!==0xb080||(h(q+12)&127)===0)continue;
+        if(owner>=0)return false;
+        owner=q;frame=h(q+12)&127;
+    }
+    if(owner<0)return false;
+    let exit=-1;
+    for(let q=fallback;q<=Math.min(rom.length-18,fallback+0x80);q+=2){
+        if(!eq(q,0xb000|frame,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0))continue;
+        const r=[0,1,2,3].find(r=>eq(q+14,0xbc00|1<<r,0x4700|r<<3));
+        if(r===undefined||exit>=0)return false;
+        exit=q;
+    }
+    if(exit<0)return false;
+    const limit=p+0x800;
+    if(targets.some(t=>t-ROM>limit))return false;
+    const join=start=>{
+        const todo=[start],seen=new Set();
+        for(let i=0;i<todo.length;i++){
+            const q=todo[i];
+            if(q<p+4||q>limit||q>=pool&&q<pool+4||seen.has(q)||!fit(q,2))continue;
+            if(q===exit||q===fallback)return true;
+            if(seen.size>=1536)return false;
+            seen.add(q);
+            const op=h(q),top=op&0xf800;
+            if(top===0xe000){todo.push(q+4+((op<<21)>>20));continue;}
+            if((op&0xf000)===0xd000){
+                if((op&0x0f00)<0x0e00)todo.push(q+4+((op<<24)>>23),q+2);
+                continue;
+            }
+            if(top===0xf000){if(fit(q,4)&&(h(q+2)&0xf800)===0xf800)todo.push(q+4);continue;}
+            if(top===0xf800||(op&0xff00)===0x4700||(op&0xfd87)===0x4487||
+                (op&0xff00)===0xbd00||(op&0xfe00)===0xb400||
+                (op&0xff00)===0xbc00||op===0||op===0xffff)continue;
+            todo.push(q+2);
+        }
+        return false;
+    };
+    return [...new Set(targets)].every(t=>join(t-ROM));
+}
+
 // A resident literal can point to a separate absolute address table.
 // The unsigned bound and explicit local default close it; MOV PC (not
 // BX) consumes even addresses without leaving Thumb state on ARM7TDMI.
@@ -167,12 +218,13 @@ function indexedAbsolute(rom,p){
     const targets=[];
     for(let i=0;i<n;i++){
         const target=w(table+4*i),off=target-ROM;
-        if((off&1)||off<p+4||off>fallback||!fit(off,2)||off>=pool&&off<pool+4)return null;
+        if((off&1)||off<p+4||off>p+0x800||!fit(off,2)||off>=pool&&off<pool+4)return null;
         const edge=h(off);
         if((edge&0xf800)===0xf800||edge===0||edge===0xffff)return null;
         targets.push(target);
     }
-    if(new Set(targets).size<2)return null;
+    if(new Set(targets).size<2||targets.some(t=>t-ROM>fallback)&&
+        (!direct||!reconvergingAbsolute(rom,cmpAt,p,fallback,targets,pool)))return null;
     return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
 }
 

@@ -507,6 +507,29 @@ function prepare(rom,crtBanks=[]){
             sites.set(ROM+at,{code:`R[3]=${displays.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]);`,
                 targets:new Set(displays.map(x=>x.target)),inheritedOptions:displays});
         }
+        const enter=fit(base-ROM,72)?w(base-ROM+68)-ROM-1:-1;
+        if(!eq(enter,0xb5f0,0x2324,0x4657,0x4682,0x46de,0x464e,0x4645,0x4453,0x469b,0x2300,
+            0xb5e0,0x6a46,0xb0a7,0x9311,0x930f,0x930e,0x9310,0xac12,0xad18,0x455e,0xd100)||
+            !eq(enter+0x2c,0xab1a,0x4699)||lit(enter+0x30,3)===null||
+            !eq(enter+0x32,0x930d,0x68b1,0x680b,0x0020,0x681b)||!eq(bl(enter+0x3c),0x4718)||
+            !eq(enter+0x40,0x68b0,0x6803,0x691b)||bl(enter+0x46)!==bl(enter+0x3c)||
+            !eq(enter+0x4a,0x464b,0x6821,0x6862,0x900c,0x602b,0x0028))continue;
+        const variants=[{base:v,display,method16:w(off+16)},...siblingWidgets.filter(s=>s.base!==v&&s.meta===w(type)&&s.parent===ROM+parent)
+            .map(s=>({...s,method16:w(s.base-ROM+16)}))];
+        for(const [s,slot,receiver] of [[enter+0x3a,0,1],[enter+0x44,16,0]]){
+            const existing=sites.get(ROM+s),rows=existing?.inheritedOptions??[];
+            if(existing&&!existing.inheritedOptions)continue;
+            for(const option of variants){
+                const target=slot===0?option.display:option.method16,body=target-ROM-1;
+                if(!target||rows.some(x=>x.base===option.base)||slot===16&&
+                    !eq(body,0x6840,0x4770)&&!eq(body,0x0003,0x6840,0x695a,0x4290,0xdc07,0x68db))continue;
+                const check=`R[3]==${hex(option.base)}&&${ram(6,12)}&&${ram(receiver,4)}&&g.rw(R[6]+8)==R[${receiver}]&&g.rw(R[${receiver}])==R[3]`+
+                    (slot===0?`&&R[0]==R[4]&&R[4]==R[13]+72&&${ram(13,88)}`:"");
+                rows.push({base:option.base,check,target});
+            }
+            if(rows.length)sites.set(ROM+s,{code:`R[3]=${rows.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+${slot});`,
+                targets:new Set(rows.map(x=>x.target)),inheritedOptions:rows});
+        }
     }
     // Once built, concrete option entries can be finalized by three
     // routes through the same bounded ancestor method, preserving the
@@ -669,6 +692,29 @@ function prepare(rom,crtBanks=[]){
         lookups.push({base,check:args,target:lookup});
         sites.set(ROM+next,{code:`R[3]=${lookups.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+72);`,
             targets:new Set(lookups.map(x=>x.target)),inheritedOptions:lookups});
+        const start=body+0x5da,begin=w(base-ROM+68),handler=begin-ROM-1;
+        if(!(begin&1)||!eq(handler,0xb5f0,0x2324,0x4657,0x4682,0x46de,0x464e,0x4645,0x4453,0x469b,0x2300,
+            0xb5e0,0x6a46,0xb0a7,0x9311,0x930f,0x930e,0x9310,0xac12,0xad18,0x455e,0xd100)||
+            !fit(b(handler+42),2)||!eq(start-16,0x2386,0x33ff,0x5ce2,0x2a00,0xd100)||
+            !fit(b(start-6),2)||!eq(start-4,0x6823,0x0020,0x6c5b)||
+            !eq(bl(start+2),0x4718)||!fit(b(start+6),2)||!eq(start+8,0x2200,0x60e2))continue;
+        const existing=sites.get(ROM+start),starters=existing?.inheritedOptions??[];
+        if(existing&&!existing.inheritedOptions)continue;
+        const state=`R[3]==${hex(base)}&&R[0]==R[4]&&${ram(4,390)}&&g.rb(R[4]+389)!=0&&g.rw(R[4])==R[3]`;
+        starters.push({base,check:state,target:begin});
+        sites.set(ROM+start,{code:`R[3]=${starters.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+68);`,
+            targets:new Set(starters.map(x=>x.target)),inheritedOptions:starters});
+        const profile=handler+0x166;
+        if(!eq(profile-16,0x2238)||lit(profile-14,1)===null||!eq(profile-12,0x0028)||!fit(bl(profile-10),2)||
+            !eq(profile-6,0x4653,0x681b,0x4650,0x6c1b)||bl(profile+2)!==bl(start+2)||
+            !eq(profile+6,0x0006,0x2806,0xd100)||!fit(b(profile+12),2)||
+            !eq(profile+14,0x2809,0xd000)||!fit(b(profile+18),2))continue;
+        const prior=sites.get(ROM+profile),flags=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        const matched=`R[3]==${hex(base)}&&R[0]==R[10]&&${ram(0,4)}&&g.rw(R[0])==R[3]`;
+        flags.push({base,check:matched,target:kind});
+        sites.set(ROM+profile,{code:`R[3]=${flags.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+64);`,
+            targets:new Set(flags.map(x=>x.target)),inheritedOptions:flags});
     }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install

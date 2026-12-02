@@ -189,6 +189,7 @@ const mode3Bitmaps=mode3Copy?.collect(rom);
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true):[];
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
 const inlineAscii=scalarModule?.inlineAllocatedAscii(rom,crtBanks);
+const levelCurves=scalarModule?.levelCurves(rom);
 const decimalPairs=typedCrtArg?require("./decimal-pair-copy").decimalPairCopy(rom,crtBanks,inlineAscii?.plans):null;
 const packedTilePairs=typedCrtArg?require("./packed-tile-pair-copy").packedTilePairCopy(rom,crtBanks):null;
 const vramUploadModule=typedCrtArg?require("./vram-tile-uploads"):null;
@@ -1263,7 +1264,7 @@ function buildBlockTop(addr, thumb, queue) {
         if(field&&auditPath)scalarFieldSites.add((a|1)>>>0);
         c=guardedMemory.lower(c,[
           ["pointer-copy",pointerCopies?.sites.get(a)],["allocated-ascii",inlineAscii?.sites.get(a)],
-          ["uniform-scalars",inlineAscii?.uniformSites.get(a)],["paired-tile-layout",tileLayouts?.sites.get(a)],
+          ["uniform-scalars",inlineAscii?.uniformSites.get(a)],["bounded-level-curve",levelCurves?.get(a)],["paired-tile-layout",tileLayouts?.sites.get(a)],
           ["tile-upload-dimensions",uploadLayouts?.sites.get(a)],["fifo-offsets",fifoOffsets?.sites.get(a)],
           ["erased-save-slot",erasedSlotScan?.sites.get(a)],["ordinary-cart-mode",ordinaryCartMode?.sites.get(a)],
           ["gbfs-archive",gbfsArchiveLookup?.sites.get(a)],["gbfs-member",gbfsMemberLookup?.sites.get(a)],

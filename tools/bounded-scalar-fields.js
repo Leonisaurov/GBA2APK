@@ -1701,12 +1701,39 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
     }
     if(!refs.size)return {copies,strings};
     if([...refs.values()].some(b=>b.typedBank))strings.push(...scopedRangeStrings(rom,refs,find));
+    const eq=(p,...ops)=>fit(p,ops.length*2)&&ops.every((v,i)=>h(p+i*2)===v);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const overlaps=(x,n,y,m)=>x<y+m&&y<x+n;
     for(const p of find(rom,0xf800,0xf000,0xca,rom.length-3)){
         const lo=h(p+2);
         if((lo&0xf800)!==0xf800)continue;
         const b=refs.get(p+4+((h(p)<<21)>>9)+2*(lo&2047));
         if(!b)continue;
         const dst=h(p-2),add=h(p-4),size=h(p-6),move=h(p-8);
+        // The settings branch initializes a complete fixed-width scalar
+        // record before publishing its RAM fields. Neither the vtable
+        // before it nor the constants after it belong to this copy.
+        const from=literal(p-4,1),form=p-0x15c;
+        if(b.typedBank&&from&&eq(p-14,0x6836,0x455e,0xd000)&&
+            eq(p-6,0x2238)&&eq(p-2,0x0028)&&
+            eq(form,0xb5f0,0x2324,0x4657,0x4682,0x46de,0x464e,0x4645,0x4453,0x469b,0x2300,
+              0xb5e0,0x6a46,0xb0a7,0x9311,0x930f,0x930e,0x9310,0xac12,0xad18,0x455e,0xd100)&&
+            eq(p+4,0x4653,0x681b,0x4650,0x6c1b)&&eq(bl(p+12),0x4718)&&
+            eq(p+16,0x0006,0x2806,0xd100)&&eq(p+30,0x2201,0x632a,0x2200)&&
+            eq(p+38,0x636a,0x681b,0x9a0f,0x606a)){
+            const f=from.address-ROM;
+            if(!(f&3)&&fit(f,56)&&!overlaps(f,56,form,p+44-form)&&
+                !overlaps(f,56,from.q,4)&&!overlaps(f,56,b.off,codeSize)){
+                const fields=Array.from({length:14},(_,j)=>w(f+4*j));
+                if(fields.slice(0,3).every(v=>v===0)&&fields.slice(3,7).every(v=>v>0&&v<=32)&&
+                    fields[7]>=16&&fields[7]<=1024&&fields.slice(8,13).every(v=>v===0)&&fields[13]<=1){
+                    copies.push({source:from.address,returnLink:ROM+p+5,destDisp:96,wrapper:b.wrapper,start:b.start,words:fields});
+                    if(copies.length===32)break;
+                    continue;
+                }
+            }
+        }
         let ref=null,delta=0,destDisp=0,bytes=0;
         if((dst&0xff00)===0xa800&&(add&0xff00)===0x3100&&(size&0xff00)===0x2200&&!(add&3)){
             bytes=size&255;delta=add&255;destDisp=4*(dst&255);
@@ -1766,4 +1793,51 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
         if(copies.length===32)break;
     }
     return {copies,strings};
+};
+
+// Level curves are numeric binary32 values, not readable cartridge data.
+// Proof identifies the original bounded Thumb load, the compact mode/state
+// selector, and the RAM publication. Emit Java floats rounded back to
+// the exact 32-bit result; preserve flags, original store and fallback.
+module.exports.levelCurves=function levelCurves(rom){
+    const find=require("./halfword-candidates"),ROM=0x08000000,sites=new Map();
+    const h=p=>rom.readUInt16LE(p),fit=(p,n)=>Number.isInteger(p)&&p>=0xc0&&p+n<=rom.length,
+        eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>x===null||h(p+2*i)===x);
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return fit(q,4)?{pool:q,value:rom.readUInt32LE(q)}:null;
+    };
+    const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
+    const hex=x=>"0x"+x.toString(16);
+    for(const p of find(rom,0xffff,0x6dda,0xe0,rom.length-9)){
+        if(!eq(p-0x5a,0xb5f8,0x23a6,0x011b,0x58c3,0x0004,0x2b01,0xd017)||
+            !eq(p-28,null,0x58e3,0x2b01,0xd013,null,0x58e3,0x2b00,0xd00b)||
+            !eq(p-10,0x2b13,0xdc24,0x3b01,0x009b,0x18d3,0x6dda,null,0x50e2,0xbcf8,0xbc01,0x4700))continue;
+        const owner=lit(p-20,3),publication=lit(p+2,3);
+        if(owner===null||publication===null||owner.value>0x3ffc||publication.value>0x3ffc||
+            (owner.value&3)||(publication.value&3)||owner.value===publication.value)continue;
+        function row(at,origin,offset,count,lower){
+            if(origin===null)return;
+            const base=origin.value+offset,f=base-ROM;
+            if((f&3)||!fit(f,4*count)||overlaps(f,4*count,origin.pool,4)||overlaps(f,4*count,p-0x5a,p+12-(p-0x5a)))return;
+            const vals=Array.from({length:count},(_,i)=>rom.readFloatLE(f+i*4));
+            if(vals.some((v,i)=>!Number.isFinite(v)||v<0.001||v>64||i>0&&v<vals[i-1])||
+                vals[0]===vals.at(-1))return;
+            const root=`R[4]>=0x02000000&&R[4]<=${hex(0x02040000-owner.value-4)}||R[4]>=0x03000000&&R[4]<=${hex(0x03008000-owner.value-4)}`,
+                delta=`(R[3]-${hex(origin.value)})`,idx=`(${delta}>>>2)`;
+            const guard=`(R[4]&3)==0&&(${root})&&${delta}>=0&&${delta}<${count*4}&&(${delta}&3)==0&&g.rw(R[4]+${owner.value})`;
+            sites.set(ROM+at,{guard:guard+(lower===0?`>=${idx}&&(${idx}==29||g.rw(R[4]+${owner.value})==${idx})`:`==${idx}+1`),
+                assignment:`switch(${idx}){${vals.map((v,i)=>`case ${i}:R[2]=Float.floatToRawIntBits(${v}f);break;`).join("")}default:throw new AssertionError("level curve");}`});
+        }
+        row(p,lit(p-12,2),92,19,1);
+        // A sibling caps the same producer against 29, then uses a second
+        // curve without subtracting one. Recheck the exact cap and stride.
+        const s=p-36,a=lit(s-16,3),write=lit(s+2,3);
+        if(a!==null&&write!==null&&a.value===owner.value&&write.value===publication.value&&
+            eq(s-14,0x58c3,null,0x2b1d,0xdd00,0x231d,0x009b,0x18d3,0x6e5a,null,0x50e2))
+            row(s,lit(s-12,2),100,30,0);
+        if(sites.size>48)return new Map();
+    }
+    return sites;
 };

@@ -83,3 +83,22 @@ for(let i=0;i<2;i++){
     h(p-8,0x1f91);assert.equal(got(),undefined);
 }
 console.log("PASS exact five-byte stack-backed button labels without reading the NUL");
+for(let i=0;i<2;i++){
+    const {b,veneer,bank,alloc}=fixture(i*0x100),p=0x1100+i*0x40,form=p-0x15c,pool=p+0x40,addr=0x1300+i*0x80;
+    const h=(p,v)=>b.writeUInt16LE(v,p),seq=(p,...ops)=>ops.forEach((v,n)=>h(p+2*n,v));
+    const bl=(p,q)=>{const d=(q-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    seq(form,0xb5f0,0x2324,0x4657,0x4682,0x46de,0x464e,0x4645,0x4453,0x469b,0x2300,
+        0xb5e0,0x6a46,0xb0a7,0x9311,0x930f,0x930e,0x9310,0xac12,0xad18,0x455e,0xd100);
+    seq(p-14,0x6836,0x455e,0xd000,0xe000,0x2238,0x4900|((pool-(p&~3))/4),0x0028);
+    b.writeUInt32LE(ROM+addr,pool);bl(p,veneer);
+    seq(p+4,0x4653,0x681b,0x4650,0x6c1b);seq(alloc,0x4718);bl(p+12,alloc);
+    seq(p+16,0x0006,0x2806,0xd100);
+    seq(p+30,0x2201,0x632a,0x2200);seq(p+38,0x636a,0x681b,0x9a0f,0x606a);
+    const words=[0,0,0,4,1,2,8,i?192:256,0,0,0,0,0,i];
+    words.forEach((v,j)=>b.writeUInt32LE(v,addr+4*j));b.writeUInt32LE(0x7fffffff,addr+56);
+    const got=()=>scopedStringCopies(b,[bank]).copies.find(x=>x.source===ROM+addr);
+    assert.deepEqual(got()?.words,words);assert.equal(got().destDisp,96);assert.equal(got().returnLink,ROM+p+5);
+    b.writeUInt32LE(0x080000c0,addr+20);assert.equal(got(),undefined);
+    b.writeUInt32LE(2,addr+20);h(form+36,0xad19);assert.equal(got(),undefined);
+}
+console.log("PASS exact stack-owned scalar defaults and excluded neighboring record");
