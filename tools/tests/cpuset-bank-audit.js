@@ -228,6 +228,16 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
             modeSource:"SPSR",targetSource:"memory",proof:"unproved"}]);
         fs.writeFileSync(`${process.argv[2]}/cpuset-exception-${id}.gba`,exception);
         fs.writeFileSync(`${process.argv[2]}/cpuset-exception-${id}.expect`,[dest,"exception"].join(" ")+"\n");
+        const addPc=Buffer.from(b),addSite=2+id*2,addDelta=8+id*3,addTarget=addSite+4+(addDelta&~1);
+        addPc.fill(0,src,src+32);
+        const addH=(at,op)=>addPc.writeUInt16LE(op,src+at);
+        if(id)addH(0,0x46c0);
+        addH(addSite-2,0x2300|addDelta);addH(addSite,0x449f);
+        addH(addSite+2,0x24ee);addH(addTarget,0x2068+id);addH(addTarget+2,0x4770);
+        assert(api.installable(addPc)[0].instructions.some(ins=>ins.offset===addTarget&&ins.thumb));
+        assert(!api.installable(addPc)[0].instructions.some(ins=>ins.offset===addSite+2));
+        fs.writeFileSync(`${process.argv[2]}/cpuset-addpc-${id}.gba`,addPc);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-addpc-${id}.expect`,[dest,"addpc",addTarget,0x68+id,addDelta].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");

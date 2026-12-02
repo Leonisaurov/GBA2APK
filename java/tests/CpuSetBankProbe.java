@@ -29,6 +29,16 @@ public final class CpuSetBankProbe {
             System.out.println("PASS copied predicated ARM BX enters Thumb only when taken");
             return;
         }
+        if(args.length>1&&args[1].equals("addpc")){
+            int target=bank+Integer.parseInt(args[2]);
+            if(!Program.NO_CARTRIDGE||g.R[0]!=Integer.parseInt(args[3])||
+                g.R[3]!=Integer.parseInt(args[4])||g.R[4]!=(bank|1)||g.R[7]!=0x49||(g.CPSR&32)==0)
+                throw new AssertionError("ADD PC used the wrong phase/mode or executed the skipped canary");
+            g.requireStartupCode(target,2);
+            reject(()->g.requireStartupCode(target-2,2),"todavía no preparada");
+            System.out.println("PASS copied Thumb MOVS; ADD PC preserves phase and live producer");
+            return;
+        }
         if(args.length>1&&args[1].equals("exception")){
             if(!Program.NO_CARTRIDGE||g.R[7]!=0x49||(g.CPSR&32)==0)
                 throw new AssertionError("cold untaken exception return did not preserve the caller");

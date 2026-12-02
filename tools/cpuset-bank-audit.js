@@ -260,7 +260,7 @@ function classify(rom,bank,details=false){
             incoming.get(key).add(via);
         }
         if(seen.has(key)){
-            if(links.has(key)&&links.get(key)!==prev)findings.add("BX alcanzable sin definición contigua");
+            if(links.has(key)&&links.get(key)!==prev)findings.add("transferencia alcanzable sin definición contigua");
             continue;
         }
         seen.set(key,true);
@@ -345,6 +345,13 @@ function classify(rom,bank,details=false){
                     }
                 }
                 next=false;
+            }else if((instr&0xffc7)===0x4487&&prev===p-2&&
+                (h(prev)&0xff00)===(0x2000|((instr>>>3)&7)<<8)){
+                // An adjacent MOVS fixes ADD PC's displacement. Keep the
+                // producer, NZ flags and ADD itself; only add its exact
+                // Thumb entry. Another incoming edge invalidates this.
+                links.set(key,prev);
+                edge(p+4+(h(prev)&0xfe),true);next=false;
             }else if(instr===0x46ff){
                 // MOV PC,PC reads architectural Thumb PC (+4). Unlike
                 // BX PC, it keeps Thumb state and bit 1 of the fetch.
