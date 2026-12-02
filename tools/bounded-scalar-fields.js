@@ -1662,6 +1662,32 @@ function scopedRangeStrings(rom,refs,find){
         if(text.size>64)return [];
     }
     if(!consumers.size)return [...text.values()];
+    // One transient-text frame publishes two range ends before either
+    // draw path. Match both writes and the independently verified range
+    // constructor, so READY/GO-shaped labels retain only their six bytes.
+    for(const p of find(rom,0xf800,0xf000,0x16c,rom.length-0x2f2)){
+        const reference=consumers.get(bl(p));
+        if(!reference||!eq(p-12,[0x2300,0x9a02])||!eq(p-6,[0xa810,0xad12,0x9510])||
+            !eq(p+4,[0x4643,0x2107,0x17da,0x17fb,0x400a,0x4019,0x4442,0x19c9])||
+            !eq(p-0xa0,[0x9304])||!eq(p-0x9c,[0x9302])||!fit(bl(p-0x9a),2))continue;
+        const second=p+0x2dc;
+        if(!eq(second-12,[0x2300,0x9a04])||!eq(second-6,[0xa810,0xae12,0x9610])||
+            bl(second)!==bl(p)||!eq(second+4,[0x4643,0x2107,0x17da,0x17fb,0x400a,0x4019,0x4442,0x19c9]))continue;
+        const lit=(q,r)=>{
+            if(!fit(q,2)||(h(q)&0xff00)!==(0x4800|r<<8))return null;
+            const pool=((q+4)&~3)+4*(h(q)&255);
+            return fit(pool,4)?{pool,value:w(pool)-ROM}:null;
+        };
+        for(const [begin,end] of [[lit(p-8,1),lit(p-0x9e,3)],[lit(second-8,1),lit(p-0xa2,3)]]){
+            if(begin===null||end===null||end.value-begin.value!==6||!fit(begin.value,6))continue;
+            const first=begin.value,overlap=(a,n)=>first<a+n&&a<first+6;
+            if(overlap(p-0xa2,second+20-(p-0xa2))||overlap(begin.pool,4)||overlap(end.pool,4)||
+                overlap(reference.off,ARM_REFERENCE_COPY.length*4))continue;
+            const chars=Array.from({length:6},(_,j)=>rom.readUInt8(first+j));
+            if(chars.some(x=>x<32||x>126)||chars.filter(x=>x>=65&&x<=90||x>=97&&x<=122).length<2)continue;
+            if(text.size<64)text.set(ROM+first,{address:ROM+first,bytes:6,text:String.fromCharCode(...chars)});
+        }
+    }
     for(const p of find(rom,0xf800,0xf000,0xd8,rom.length-3)){
         const reference=consumers.get(bl(p));
         if(!reference)continue;

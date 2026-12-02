@@ -102,3 +102,22 @@ for(let i=0;i<2;i++){
     b.writeUInt32LE(2,addr+20);h(form+36,0xad19);assert.equal(got(),undefined);
 }
 console.log("PASS exact stack-owned scalar defaults and excluded neighboring record");
+for(let i=0;i<2;i++){
+    const {b,ctor,bank,src}=fixture(i*0x100),p=0x1000+i*0x40,s=p+0x2dc,ready=src+0xc0,go=ready+8,pool=p+0x100;
+    const h=(p,v)=>b.writeUInt16LE(v,p),seq=(p,...ops)=>ops.forEach((v,n)=>h(p+2*n,v));
+    const bl=(a,q)=>{const d=(q-a-4)>>1;seq(a,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    const lit=(p,r,q,v)=>{h(p,0x4800|r<<8|(q-((p+4)&~3))/4);b.writeUInt32LE(v,q);};
+    lit(p-0xa2,3,pool,ROM+go+6);seq(p-0xa0,0x9304);lit(p-0x9e,3,pool+4,ROM+ready+6);seq(p-0x9c,0x9302);bl(p-0x9a,ctor);
+    seq(p-12,0x2300,0x9a02);lit(p-8,1,pool+8,ROM+ready);seq(p-6,0xa810,0xad12,0x9510);bl(p,ctor);
+    seq(s-12,0x2300,0x9a04);lit(s-8,1,s+0x50,ROM+go);seq(s-6,0xa810,0xae12,0x9610);bl(s,ctor);
+    for(const at of [p,s])seq(at+4,0x4643,0x2107,0x17da,0x17fb,0x400a,0x4019,0x4442,0x19c9);
+    const text=["LISTO?","  VA  "];
+    b.write(text[0]+"\0",ready);b.write(text[1]+"\0",go);
+    const pick=x=>scopedStringCopies(x,[bank]).strings.filter(x=>x.address===ROM+ready||x.address===ROM+go);
+    assert.deepEqual(pick(b),[ready,go].map((a,j)=>({address:ROM+a,bytes:6,text:text[j]})));
+    b[ready+6]=0x7f;assert.equal(pick(b).length,2); // copy writes its own terminator
+    const wrongEnd=Buffer.from(b);wrongEnd.writeUInt32LE(ROM+ready+7,pool+4);
+    assert.deepEqual(pick(wrongEnd),[{address:ROM+go,bytes:6,text:text[1]}]);
+    h(p-0xa0,0x9305);assert.equal(pick(b).length,0);
+}
+console.log("PASS both relocated six-byte countdown labels and their exact stack-bound extents");

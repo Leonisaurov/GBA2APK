@@ -770,6 +770,18 @@ for(let i=0;i<2;i++){
 
     const badDraw=Buffer.from(rom);badDraw[draw+20]^=1;
     assert(!copied(badDraw).targets.has(ROM+draw+1));
+    const up=draw+0xb0,sched=0x1f40,branch=sched+0x40;
+    w(v+4,ROM+up+1);
+    lit(up,2,up+0x60,0x03002200);seq(up+2,0x6d53,0x3301,0xb510,0x6553,0x2330);
+    lit(up+12,2,up+0x64,0x03002280);seq(up+14,0x5cd1,0x0004,0x2900,0xd10a,0x23a4,0x005b,0x5ce3,0x0020,0x2b00,0xd011);
+    bl(up+34,q.methods);
+    seq(sched-6,0x465b,0x6998,0x6803,0x685b);bl(sched+2,q.thunk);
+    seq(sched+6,0x4b05,0x881e,0x464b);bl(branch-10,q.methods);
+    seq(branch-6,0x6e6a,0x2a00,0xd100,0xe000|(((sched-6-branch-4)>>1)&2047));
+    const update=prepare(rom).sites.get(ROM+sched);
+    assert(update.targets.has(ROM+up+1));
+    const badUpdate=Buffer.from(rom);badUpdate[up+6]^=1;
+    assert(!prepare(badUpdate).sites.get(ROM+sched)?.targets.has(ROM+up+1));
     const plan=()=>prepare(rom).sites.get(ROM+q.load);
     assert(plan().targets.has(ROM+f+1));
     assert(!prepare(rom).sites.get(ROM+q.load-30).targets.has(ROM+f+1));

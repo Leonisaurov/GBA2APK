@@ -163,7 +163,13 @@ function prepare(rom,crtBanks=[]){
         const draw=eq(irq,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0)&&
             lit(irq+12,4)!==null&&eq(irq+14,0x6803,0x44a5,0x689b,0x4683)&&fit(bl(irq+22),2)&&
             eq(irq+26,0x2800,0xd106)?proof.irq:null;
-        largeScenes.set(v,{replace:proof.replace,irq:draw});
+        const u=proof.update===null?-1:proof.update-ROM-1,clock=lit(u,2),settings=lit(u+12,2);
+        const slot=a=>a!==null&&a>=0x03000000&&a<=0x03007ffc&&!(a&3);
+        const update=slot(clock)&&slot(settings)&&clock!==settings&&
+            eq(u+2,0x6d53,0x3301,0xb510,0x6553,0x2330)&&
+            eq(u+14,0x5cd1,0x0004,0x2900,0xd10a,0x23a4,0x005b,0x5ce3,0x0020,0x2b00,0xd011)&&
+            fit(bl(u+34),2)?proof.update:null;
+        largeScenes.set(v,{replace:proof.replace,irq:draw,update});
         if(largeScenes.size>16){largeScenes.clear();break;}
     }
     if(!tables.size&&!largeScenes.size)return {sites:selectorRows(rom),tables,copied};
@@ -219,7 +225,7 @@ function prepare(rom,crtBanks=[]){
         }
         if(predecessors!==1)continue;
         const terms=[],targets=new Set(),live=`${ram(11,28)}&&${ram(0,4)}&&g.rw(R[11]+24)==R[0]&&g.rw(R[0])==R[3]`;
-        for(const [base,proof] of tables){
+        for(const [base,proof] of [...tables,...largeScenes]){
             if(proof.update===null)continue;
             terms.push(`R[3]==${hex(base)}?${hex(proof.update)}:`);targets.add(proof.update);
         }
