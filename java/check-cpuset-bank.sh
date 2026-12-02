@@ -22,5 +22,6 @@ for f in "$d"/*.gba;do
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/CpuSetBankProbe.java"
   rm "$f"
   read -r -a fixture < "$dir.expect"
+  node "$root/tools/tests/check-installed-exception-report.js" "$dir.audit.json" "${fixture[@]}"
   "${j}java" -cp "$dir/classes" com.gba2apk.game.CpuSetBankProbe "${fixture[@]}"
 done

@@ -2099,11 +2099,17 @@ if (javaDir) {
   const maxmodEventsModule=maxmodOwners.length?require("./maxmod-mas-rows"):null;
   const maxmodCopied=maxmodEventsModule?require("./cpuset-bank-audit").maxmodEventSites(rom,crtBanks):[];
   const maxmodEvents=maxmodEventsModule?.prepareOwnedEventSites(rom,maxmodOwners,maxmodCopied);
+  const installedExceptionReturns=[];
   for(const bank of installedBanks)for(const ins of bank.instructions){
     const address=bank.dest+ins.offset,key=address|Number(ins.thumb),off=bank.source-ROM_BASE+ins.offset;
     if(visited.has(key))throw Error("Bancos IWRAM solapados");
     visited.add(key);
     const word=ins.thumb?romU16(off):romU32(off),next=ins.thumb&&ins.width===4?romU16(off+2):null;
+    if(auditPath&&!ins.thumb&&word>>>28!==15&&((word&0x0e508000)>>>0)===0x08508000){
+      installedExceptionReturns.push({site:address,condition:word>>>28,baseReg:(word>>>16)&15,
+        writeback:!!(word&0x00200000),registerMask:word&0xffff,
+        targetSource:"memory",modeSource:"SPSR",proof:"unproved"});
+    }
     const flow=ins.thumb?thumbFlow(word,next):armFlow(word,address);
     let emitted=ins.thumb?translateThumb(word,address,next):(javaArmBlock(word)??translateARM(word,address));
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
@@ -2288,6 +2294,10 @@ if (javaDir) {
     };
     summary.boundedScalarFields={scope:"compiler candidates selected by original width-specific reads; not runtime reachability",
       armSites:[...scalarFieldSites].filter(k=>!(k&1)).length,thumbSites:[...scalarFieldSites].filter(k=>k&1).length};
+    summary.installedRamExceptionReturns={
+      scope:"emitted ARM LDM^ sites, not executed paths or proof of target address and ISA",
+      total:installedExceptionReturns.length,sites:installedExceptionReturns.slice(0,24)
+    };
     summary.staticRamCode={
       scope:"bounded static proof only; a matching transfer must execute before dispatch is enabled",
       transfers:armStartupBanks.map(p=>ramTransfer(p,p.site,p.mechanism)).concat(
