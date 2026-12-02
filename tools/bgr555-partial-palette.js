@@ -169,6 +169,46 @@ function partialBgr555(rom,banks){
         plans.push({caller:ROM+p,arm:w(v+8)+4,source:source.value,rows:32,width:16,calls:calls.length+fixed.length});
         if(plans.length>=10)break;
     }
+    // Paired five-color ranges, selected by the same live settings byte.
+    // Preserve the literal AND semantics, including offsets 4 and 16, not
+    // only the two values observed for boolean settings.
+    const paired=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x2734,0xc0,size-1):
+        (function*(){for(let p=0xc0;p+2<=size;p+=2)if(h(p)===0x2734)yield p;})();
+    for(const p of paired){
+        if(!fit(p-84,166)||!exact(p,[0x2734,0x2614,0x682b,0x5dd9,0x4249,LIT,0x4031,0x310a,0x1861,0x220a]))continue;
+        const declared=ldr(p-84,5),base=ldr(p+10,4);
+        if(!declared||!base||(base.value&1)||!fit(base.value-ROM,40)||
+            !(declared.value>=0x02000000&&declared.value<=0x0203fffc||declared.value>=0x03000000&&declared.value<=0x03007ffc)||
+            (declared.value&3)||overlap(base.value-ROM,40,p-84,166)||
+            overlap(base.value-ROM,40,declared.q,4)||overlap(base.value-ROM,40,base.q,4))continue;
+        const cases=[
+            [22,10,0x050001e0,[0x220a]],
+            [42,10,0x050003e0,[0x682b,0x5dd9,0x4249,0x4031,0x310a,0x1861,0x220a]],
+            [60,0,0x050001c0,[0x682b,0x5dd9,0x4249,0x4031,0x1861,0x220a]],
+            [78,0,0x050003c0,[0x682b,0x5ddb,0x425b,0x401e,0x19a1,0x220a]],
+        ];
+        const v=call(p+22);
+        if(!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8))||
+           cases.some(([at,,dst,ops])=>!exact(p+at-2-2*ops.length,ops)||ldr(p+at-2,0)?.value!==dst||call(p+at)!==v))continue;
+        const at=base.value-ROM,colors=Array.from({length:20},(_,i)=>h(at+2*i));
+        if(colors.some(x=>x>0x7fff)||new Set(colors).size<4||
+           [0,5,10,15].some(i=>colors[i]!==0||colors[i+1]!==0))continue;
+        const slot=`g.rw(R[5])`,field=`((-g.rb(${slot}+52))&20)`,guards=cases.map(([at,part,dst])=>{
+            const delta=`(R[0]-${hex(dst)})`,lr=(ROM+p+at+4)|1;
+            return `R[14]==${hex(lr)}&&${delta}>=0&&${delta}<10&&(${delta}&1)==0&&`+
+              `R[2]==8-${delta}&&R[1]==R[4]+${part}+${field}+${delta}`;
+        });
+        const data=colors.map(x=>`\\u01${(x&255).toString(16).padStart(2,"0")}\\u01${(x>>>8).toString(16).padStart(2,"0")}`).join("");
+        append(armSites,w(v+8)+4,{
+            guard:`Program.NO_CARTRIDGE&&g.cond(10)&&R[4]==${hex(base.value)}&&R[5]==${hex(declared.value)}&&`+
+              `((${slot}>=0x02000000&&${slot}<=0x0203ffcb)||(${slot}>=0x03000000&&${slot}<=0x03007fcb))&&`+
+              `(${guards.map(x=>`(${x})`).join("||")})`,
+            assignment:`String _bpc="${data}";int _pc=R[1]-${hex(base.value)};`+
+                `R[3]=(_bpc.charAt(_pc)&255)|((_bpc.charAt(_pc+1)&255)<<8);R[1]+=2;`,
+        });
+        plans.push({caller:ROM+p,arm:w(v+8)+4,source:base.value,rows:4,width:5,calls:4});
+        if(plans.length>=12)break;
+    }
     return result;
 }
 module.exports={partialBgr555};
