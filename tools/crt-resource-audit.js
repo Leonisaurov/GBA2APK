@@ -345,6 +345,7 @@ function closedPlans(rom,allowPartial=false){
                 if(irqEntry!==null&&!entryPoints.includes(irqEntry))entryPoints.push(irqEntry);
                 if(vblank&&!entryPoints.includes(vblank.entry))entryPoints.push(vblank.entry);
                 if(vblank?.audio&&!entryPoints.includes(vblank.audio.mixer))entryPoints.push(vblank.audio.mixer);
+                if(vblank?.auxAudio&&!entryPoints.includes(vblank.auxAudio.entry))entryPoints.push(vblank.auxAudio.entry);
                 if(entryPoints.length){
                     const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints,crtTable:true,irqEntry,vblank};
                     const bank=(row.bytes<=0x2000?proveExecutableBank(rom,input):null)||
@@ -858,9 +859,62 @@ function crtVblankPrefix(rom,row,irq){
                 audio={sites,veneer:off,mixer,returnBx:0xba};
         }
     }
-    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],ownerCall,setupCall,queueLoop,audio,
-        boundaries:[...(ownerCall?[]:[0x38]),0x9a,...(audio?[0x12a,0x18a]:[0xac,queueLoop?0x120:0xc2]),
+    const auxAudio=audio?crtAudioAux(rom,row,irq,at,base):null;
+    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],ownerCall,setupCall,queueLoop,audio,auxAudio,
+        boundaries:[...(ownerCall?[]:[0x38]),0x9a,...(audio?[0x12a,...(auxAudio?[]:[0x18a])]:[0xac,queueLoop?0x120:0xc2]),
             ...(setupCall?[]:[0x1c8])]};
+}
+function crtAudioAux(rom,row,irq,at,base){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),start=row.source-ROM,
+        fit=(p,n)=>p>=0xc0&&p+n<=rom.length, inside=(p,n)=>p>=start&&p+n<=start+row.bytes;
+    const bl=p=>{
+        if(!fit(p,4))return null;
+        const hi=h(p),lo=h(p+2);
+        return (hi&0xf800)===0xf000&&(lo&0xf800)===0xf800?p+4+((hi<<21)>>9)+2*(lo&2047):null;
+    };
+    const literal=(p,rd)=>{
+        if(!fit(p,2))return null;
+        const op=h(p),pool=((p+4)&~3)+4*(op&255);
+        return (op&0xff00)===(0x4800|rd<<8)&&fit(pool,4)?{pool,value:w(pool)}:null;
+    };
+    const publish=irq.store-66;
+    if(!fit(publish,6)||h(publish)!==0x9e03||h(publish+4)!==0x64b3)return null;
+    const callback=literal(publish+2,3)?.value;
+    if(callback===undefined||!(callback&1)||!fit((callback&~1)-ROM,2))return null;
+    const from=bl(at+0x18a);
+    if(from===null||!inside(from,0x3e8)||
+       ![0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0].every((x,i)=>h(from+2*i)===x))return null;
+    const published=[];
+    for(let q=Math.max(0xc0,publish-512);q+4<=publish;q+=2){
+        const o=literal(q,3)?.value;
+        if(o!==undefined&&o>=0x03000000&&o+76<=0x03007ffc&&!(o&3)&&h(q+2)===0x9303)published.push(o+72);
+    }
+    const branchBases=[from+0x32,from+0x382],sites=branchBases.map(p=>p+14);
+    const slots=branchBases.map(p=>{
+        if(![0x681b,0x2b00,0xd004].every((x,i)=>h(p+2+2*i)===x)||
+           (h(p+8)&0xff00)!==0x4a00||h(p+10)!==0x202c||h(p+12)!==0x7811)return null;
+        return literal(p,3)?.value;
+    });
+    const veneer=bl(sites[0]);
+    if(!slots[0]||slots[0]!==slots[1]||!published.includes(slots[0])||
+       veneer===null||veneer!==bl(sites[1])||!inside(veneer,2)||h(veneer)!==0x4718)return null;
+    const loads=[from+0x11a,from+0x14c],a=literal(loads[0],2),b=literal(loads[1],1);
+    if(!a||!b||a.pool!==b.pool||a.value!==0x7fffffff||
+       ![0x8903,0x188a,0x045b,0x0052,0x0c5b,0x1882,0x5cd3].every((x,i)=>h(loads[0]+2+2*i)===x)||
+       ![0x468c,0x79eb,0x8902,0x4463,0x0452,0x005b,0x0c52,0x18c3].every((x,i)=>h(loads[1]+2+2*i)===x))return null;
+    // This separate ARM reader scales an already selected record index.
+    // Match its literal, multiply, base addition and terminal typed byte
+    // access; no unmodeled cart data or dereference is admitted here.
+    const stride=[];
+    for(let p=start;p+16<=start+row.bytes;p+=4){
+        if(w(p)!==0xe59fe020||w(p+4)!==0xe000009e||w(p+8)!==0xe0833122||w(p+12)!==0xe5d332c5||
+           !inside(p+40,4)||w(p+40)!==0x00020ab0)continue;
+        stride.push({load:p-start,pool:p+40-start});
+    }
+    if(stride.length!==1||!inside(a.pool,4))return null;
+    const aux={entry:row.destination+from-start+1,sites:sites.map(p=>p-start),veneer:veneer-start,target:callback,
+        reads:[{pool:a.pool-start,loads:loads.map(p=>p-start)}, {pool:stride[0].pool,loads:[stride[0].load]}]};
+    return proveExecutableBank(rom,{source:row.source,dest:row.destination,bytes:row.bytes,entryPoints:[aux.entry],crtTable:true,auxAudio:aux})?aux:null;
 }
 function exportedRamEntries(rom,source,dest,bytes){
     const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),o=source-ROM,roots=new Set();
@@ -1071,8 +1125,23 @@ function proveExecutableBank(rom,bank){
         }
         if(used.size!==vram.length)return null;
     }
+    if(bank.auxAudio){
+        const start=bank.source-ROM;
+        for(const {pool,loads} of bank.auxAudio.reads){
+            const actual=code.instructions.filter(({offset,thumb})=>{
+                if(thumb){
+                    const op=rom.readUInt16LE(start+offset);
+                    return (op&0xf800)===0x4800&&((offset+4)&~3)+4*(op&255)===pool;
+                }
+                const op=rom.readUInt32LE(start+offset);
+                return (op&0x0f7f0000)===0x051f0000&&offset+8+((op&0x800000)?1:-1)*(op&4095)===pool;
+            }).map(x=>x.offset);
+            if(actual.length!==loads.length||!loads.every(x=>actual.includes(x)))return null;
+        }
+    }
     if(values.some((v,i)=>!valid(v)&&!packedLaneScalar(rom,bank,code,literals[i])&&
-        !bank.partialVblank?.scalars.includes(literals[i])&&!bank.clippedText?.vram?.includes(literals[i])))return null;
+        !bank.partialVblank?.scalars.includes(literals[i])&&!bank.clippedText?.vram?.includes(literals[i])&&
+        !bank.auxAudio?.reads.some(x=>x.pool===literals[i])))return null;
     const spans=[];
     for(const ins of code.instructions.slice().sort((a,b)=>a.offset-b.offset)){
         if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
@@ -1168,6 +1237,7 @@ function proveIsolatedEntries(rom,bank){
     for(const entry of bank.entryPoints){
         const input={...bank,entryPoints:[entry]};
         let plan=proveExecutableBank(rom,input)||
+            (entry===bank.vblank?.auxAudio?.entry?proveExecutableBank(rom,{...input,auxAudio:bank.vblank.auxAudio}):null)||
             (entry===bank.vblank?.entry?proveExecutableBank(rom,{...input,partialVblank:bank.vblank}):null);
         if(!plan){
             const clippedText=clippedTextPrefix(rom,bank,entry);

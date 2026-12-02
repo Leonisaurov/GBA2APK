@@ -91,12 +91,13 @@ function classify(rom,bank,details=false){
             }
         }
         if(bank.partialVblank){
-            const {base,boundaries,ownerCall,setupCall,queueLoop,audio}=bank.partialVblank,local=p-start-base;
+            const {base,boundaries,ownerCall,setupCall,queueLoop,audio,auxAudio}=bank.partialVblank,local=p-start-base;
             const allowed=thumb?((local>=0&&local<(audio?0x12a:queueLoop?0x120:0xc2))||
                     (audio&&local>=0x154&&local<0x1ae)||(local>=0x1ae&&local<(audio?0x1d2:setupCall?0x1ce:0x1c8))||
                     local===ownerCall?.veneer||local===setupCall?.veneer)
                 :setupCall&&[4,8].some(delta=>local===setupCall.veneer+delta);
             if(audio&&local===audio.veneer&&audio.sites.some(site=>originKey===2*(start+base+site)+1))return;
+            if(auxAudio&&bank.dest+p-start+1===auxAudio.entry&&originKey===2*(start+base+0x18a)+1)return;
             if(!allowed||boundaries.includes(local)){
                 unresolved.add((bank.dest+p-start)|Number(thumb));
                 return;
@@ -111,7 +112,11 @@ function classify(rom,bank,details=false){
             }
             // Reaching another instruction inside this bounded prefix is
             // fine, but no unknown branch/BL is copied into the frontier.
-            if(thumb&&(h(p)&0xf800)===0xf000&&local!==ownerCall?.site&&local!==setupCall?.site&&!audio?.sites.includes(local)){findings.add("llamada no tipada en prefijo VBlank");return;}
+            if(thumb&&(h(p)&0xf800)===0xf000&&local!==ownerCall?.site&&local!==setupCall?.site&&!audio?.sites.includes(local)&&!(auxAudio&&local===0x18a)){findings.add("llamada no tipada en prefijo VBlank");return;}
+        }
+        if(bank.auxAudio&&p-start===bank.auxAudio.veneer&&
+            (!thumb||!bank.auxAudio.sites.some(site=>originKey===2*(start+site)+1))){
+            findings.add("entrada alternativa a callback de audio");return;
         }
         if(entry)entries.add((bank.dest+p-start)|Number(thumb));
         queue.push({p,thumb,prev,via,originKey});
@@ -277,6 +282,9 @@ function classify(rom,bank,details=false){
                     // The validated Thumb epilogue uses real POP/BX;
                     // never substitute the linked PC or synthesize a return.
                     links.set(key,prev);
+                }else if(rm===3&&bank.auxAudio&&p-start===bank.auxAudio.veneer){
+                    const {target}=bank.auxAudio;
+                    externalTargets.add(target);guardedCalls.push({offset:p-start,reg:3,target});
                 }else if(thumbLeafReturn(p,rm,prev)||thumbFramedReturn(p,rm,prev)){
                     links.set(key,prev);
                 }else if(rm!==14){
