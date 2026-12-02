@@ -25,7 +25,62 @@ function classify(dest,len,mode,cfg){
     if((off-chosen.addr)%size||len%size)return null;
     return "tiles"+chosen.depth;
 }
-exports.prepare=function(rom,observations){
+// Recover a packed-video call only when code supplies its source and target
+// and LCD setup independently witnesses how its destination is interpreted.
+// The emitted guard also checks the live configuration: binary matches are
+// not a dominance proof and a game may reconfigure layers after startup.
+exports.discover=function(rom){
+    const entries=new Set(exports.loaders(rom));
+    if(!entries.size)return "";
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const mapped=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    const slot=(p)=>((p+4)&~3)+4*(h(p)&255);
+    const load=(p,r)=>mapped(p,2)&&(h(p)&0xff00)===(0x4800|(r<<8))&&mapped(slot(p),4)?w(slot(p)):null;
+    const form=(p,ops)=>mapped(p,ops.length*2)&&ops.every((op,i)=>{
+        const kind=op&0xf800;
+        const mask=(op&255)===0&&(kind===0x4800||kind===0x2000)?0xff00:0xffff;
+        return (h(p+2*i)&mask)===op;
+    });
+    const low=[0x4800,0x2100,0x7041,0x2100,0x7201,0x4800,0x2100,0x7281,0x7301,0x7381];
+    const high=[0x4800,0x4900,0x4a00,0x5242,0x3102,0x2200,0x5242,0x3102,0x2200,0x3102,0x5242,
+        0x2100,0x7241,0x2100,0x72c1,0x2100,0x7341,0x2100,0x73c1];
+    const lowSetup=new Set(),highSetup=new Set();
+    for(const p of candidateOffsets(rom,0xff00,0x4800,0xc0,rom.length-1)){
+        if(load(p,0)!==0x04000000)continue;
+        if(form(p,low)&&load(p+10,0)===0x04000000){
+            const mode=(h(p+2)&255)<<8;
+            if(mode!==0&&(mode&0xf0ff)===0)lowSetup.add([mode,h(p+6)&255,h(p+12)&255].join(":"));
+        }
+        if(form(p,high)){
+            const highBytes=[22,26,30,34].map(off=>h(p+off)&255);
+            // This plan models only one screen block per BG.
+            if(highBytes.every(b=>b<32)&&new Set(highBytes).size===4)highSetup.add(highBytes.join(":"));
+        }
+    }
+    const layout=lowSetup.size===1&&highSetup.size===1;
+    const [mode,bg0,bgn]=layout?[...lowSetup][0].split(":").map(Number):[0,0,0];
+    const cfg=layout?[...highSetup][0].split(":").map((v,i)=>(Number(v)<<8)|(i===0?bg0:bgn)):[0,0,0,0];
+    const overlap=(a,n,b,m)=>a<b+m&&b<a+n, rows=new Set();
+    const f=(v,n)=>v.toString(16).padStart(n,"0");
+    for(const at of candidateOffsets(rom,0xffff,0xf800,0xc8,rom.length-1)){
+        if(h(at-2)!==0x469e)continue;
+        const start=at-8,src=load(start,0),dest=load(start+2,1),target=load(start+4,3);
+        if(src===null||dest===null||target===null||!entries.has(target|1)||target&1)continue;
+        const off=src-base;
+        const pools=[slot(start),slot(start+2),slot(start+4)];
+        if(new Set(pools).size!==3||pools.some(q=>overlap(q,4,start,10))||
+            (off&3)||(dest&3)||!mapped(off,4)||h(off)!==0)continue;
+        const len=h(off+2)*4;
+        if(!len||!mapped(off,4+len)||overlap(off,4+len,start,10)||
+            overlap(off,4+len,target-base,op.length*2)||pools.some(q=>overlap(off,4+len,q,4)))continue;
+        if(!classify(dest,len,mode,cfg))continue;
+        rows.add([f(target|1,8),f(src,8),f(dest,8),f(mode,4),...cfg.map(v=>f(v,4))].join(" "));
+        if(rows.size>64)return "";
+    }
+    return Array.from(rows).sort().join("\n");
+};
+
+exports.prepare=function(rom,observations,{verifyLayout=false}={}){
     const entries=new Set(exports.loaders(rom)),sites=new Map(),records=new Map(), conflicted=new Set();
     for(const row of observations.trim().split(/\r?\n/)){
         if(!/^(?:[\da-f]{8} ){3}(?:[\da-f]{4} ){4}[\da-f]{4}(?: [\da-f]{8})?$/.test(row))throw Error("Observación de vídeo inválida: "+row);
@@ -39,7 +94,7 @@ exports.prepare=function(rom,observations){
             ? classify(staged,len,mode,cfg) : null;
         const kind=staged ? actual==="map"?"map":null : classify(dest,len,mode,cfg), key=src+":"+dest;
         if(!kind||(records.has(key)&&records.get(key).kind!==kind))conflicted.add(key);
-        if(kind&&!conflicted.has(key))records.set(key,{src,dest,off,count,kind});
+        if(kind&&!conflicted.has(key))records.set(key,{src,dest,off,count,kind,...(verifyLayout&&kind!=="palette"?{layout:{mode,cfg}}:{})});
     }
     for(const key of conflicted)records.delete(key);
     if(records.size){
@@ -120,7 +175,7 @@ exports.prepare=function(rom,observations){
 };
 exports.emit=function(dir,rom,records){
     const j=["package com.gba2apk.game;","final class NativeVideo {",
-        "private static int asset(int src,int dest){"]; 
+        "private static int asset(Game g,int src,int dest){"];
     let emitted=0;
     for(const r of records){
         const start=r.off+4,length=r.count*4, words=[];
@@ -148,15 +203,17 @@ exports.emit=function(dir,rom,records){
             }
         }
         r.id=emitted++;
-        j.push(`if(src==${hex(r.src)}&&dest==${hex(r.dest)})return ${r.id};`);
+        const guard=r.layout?[`(g.rh(0x04000000)&0x0f07)==${hex(r.layout.mode&0x0f07)}`,
+            ...r.layout.cfg.map((v,i)=>`(g.rh(${hex(0x04000008+2*i)})&0xdf8c)==${hex(v&0xdf8c)}`)].map(v=>`&&${v}`).join(""):"";
+        j.push(`if(src==${hex(r.src)}&&dest==${hex(r.dest)}${guard})return ${r.id};`);
         r.letters=words.join("");
     }
     const active=records.filter(r=>r.id!==undefined);
     j.push("return -1;}",
-        "static int header(Game g,int src,int dest,int offset){ int id=asset(src,dest); if(id<0)return g.ldrh(src+offset); if(offset==0)return 0; switch(id){");
+        "static int header(Game g,int src,int dest,int offset){ int id=asset(g,src,dest); if(id<0)return g.ldrh(src+offset); if(offset==0)return 0; switch(id){");
     for(const r of active)j.push(`case ${r.id}:return ${r.count};`);
     j.push("default:throw new AssertionError();}}",
-        "static int word(Game g,int src,int dest,int offset){int id=asset(src-4,dest); if(id<0)return g.rw(src+offset); if(offset<0||(offset&3)!=0)throw new IllegalStateException(\"Offset gráfico inválido\"); switch(id){");
+        "static int word(Game g,int src,int dest,int offset){int id=asset(g,src-4,dest); if(id<0)return g.rw(src+offset); if(offset<0||(offset&3)!=0)throw new IllegalStateException(\"Offset gráfico inválido\"); switch(id){");
     for(const r of active){
         const width=r.kind==="palette"?12:r.kind==="map"?10:8, step=width*256;
         j.push(`case ${r.id}: if(offset/4>=${r.count})break; return decode(D${r.id}[offset/1024],(offset%1024)/4*${width},${["palette","map","tiles4","tiles8"].indexOf(r.kind)});`);
