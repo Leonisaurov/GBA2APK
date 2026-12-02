@@ -958,6 +958,28 @@ function stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h}){
         // The length-prefixed nested descriptor grammar above starts
         // with N, so its first character is not the optional '*' marker.
         site(f+22,`R[3]=(${live}&&R[0]==${hex(namePointer)})?78:g.rb(R[0]);`);
+
+        // Open the state returned by create(), not the factory. Its
+        // pointer stays in callee-saved R4 through the two proved RTTI
+        // getters and the optional list growth call. Verify that both
+        // edges of the growth check converge before the virtual open.
+        if(!fit(r,12))continue;
+        const grow=bl(c+0x86),open=c+0x78,entry=w(r+8),body=entry-ROM-1;
+        if(!first(entry,true)||
+            !eq(body,0xb5f0,0x46d6,0x464f,0x4646,0xb5c0,0x6a43,0x681b,0xb0a0)||
+            !eq(c+0x36,0x6c31,0x6c73,0x6220,0x9406,0x4299)||cond(c+0x40,0)!==c+0x80||
+            !eq(c+0x42,0xc110,0x6431,0x6b73,0x2b00)||cond(c+0x4a,0)!==c+0x74||
+            !eq(c+0x4c,0x0030,0x9406,0x6bb3,0xa906,0x302c)||bl(c+0x56)!==thunk||
+            !eq(c+0x74,0x6823,0x0020,0x689b)||bl(c+0x7a)!==thunk||b(c+0x7e)!==b(c+0x5a)||
+            b(c+0x5a)<c-256||b(c+0x5a)>=s||
+            !eq(c+0x80,0x0030,0xaa06,0x303c)||b(c+0x8a)!==c+0x46||
+            !eq(grow,0xb5f0,0x4645,0x4657,0x464e,0x46de,0xb5e0,0x6806,0x6845,0x4688)||
+            !eq(grow+0x76,0xb003,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700)||
+            sites.has(ROM+open))continue;
+        const created=`Program.NO_CARTRIDGE&&R[3]==${hex(state)}&&R[0]==R[4]&&${ram(4,36)}&&${ram(6,44)}&&`+
+            `g.rw(R[6]+40)==${hex(owner+92)}&&g.rw(${hex(owner+92)})==${hex(point)}&&g.rw(R[4])==R[3]&&`+
+            `g.rw(R[4]+28)==${hex(stateType)}&&g.rw(R[4]+32)==${hex(namePointer)}`;
+        sites.set(ROM+open,{code:`R[3]=(${created})?${hex(entry)}:g.rw(R[3]+8);`,targets:new Set([entry])});
     }
     return sites;
 }
