@@ -173,6 +173,16 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert.deepEqual(api.installable(tagged)[0].instructions.map(ins=>ins.offset),[0,2,4,target,target+2]);
         fs.writeFileSync(`${process.argv[2]}/cpuset-tagged-${id}.gba`,tagged);
         fs.writeFileSync(`${process.argv[2]}/cpuset-tagged-${id}.expect`,[dest,"tagged",target,0x62+id].join(" ")+"\n");
+        const literalBranch=Buffer.from(b);
+        literalBranch.fill(0,src,src+32);
+        literalBranch.writeUInt16LE(0x4b06,src);          // LDR r3,[PC,#24], pool +28
+        literalBranch.writeUInt16LE(0x4718,src+2);         // BX r3
+        literalBranch.writeUInt32LE(0xe3a00067+id,src+16);
+        literalBranch.writeUInt32LE(0xe12fff1e,src+20);
+        literalBranch.writeUInt32LE(dest+16,src+28);
+        assert.deepEqual(api.installable(literalBranch)[0].guardedCalls,[{offset:2,reg:3,target:dest+16}]);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-literal-${id}.gba`,literalBranch);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-literal-${id}.expect`,[dest,"literal",0x67+id].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");

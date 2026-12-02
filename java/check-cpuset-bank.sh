@@ -6,6 +6,7 @@ j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 if command -v "${j}javac" >/dev/null;then compiler=("${j}javac" --release 8)
 else compiler=("${j}java" com.sun.tools.javac.Main -source 8 -target 8);fi
 node "$root/tools/tests/copied-thumb-tagged-adr.js"
+node "$root/tools/tests/copied-thumb-literal-bx.js"
 node "$root/tools/tests/cpuset-bank-audit.js" "$d"
 for f in "$d"/*.gba;do
   dir="${f%.gba}"
