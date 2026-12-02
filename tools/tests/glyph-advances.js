@@ -95,6 +95,46 @@ try{
             const copied={thumb:true,width:2,offset:8+off};
             assert.match(api.relocatedGlyphMetric(withAtlas,bank,copied),new RegExp(`,${row},${split}\\);`));
         }
+        const onlyFirst=Buffer.from(b);
+        // Independent atlas-loop fixture: silence the second renderer so
+        // no static row can leak in through its unrolled consumers.
+        onlyFirst.writeUInt16LE(0,renderB+2);
+        const loopOps=[
+            0x920b,0x960d,0x4491,0x250f,0x0002,0x4666,0x4640,0x940c,
+            0x9104,0x970e,0xe004,0x9b04,0x3201,0x3604,0x429a,0xd039,
+            0x6833,0x2b00,0xd0f7,0x9c07,0x10d1,0x4249,0x4021,0x9c08,
+            0x46a0,0x4488,0x2800,0xd0ee,0x4654,0x9301,0x4643,0x2100,
+            0x4690,0x4014,0x9f06,0x9302,0x9403,0x9605,0x9a01,0x002c,
+            0x413a,0x4014,0x4215,0xd012,0x9b02,0x464a,0x469c,0x1856,
+            0x9b03,0x10f2,0x4462,0x469c,0x4653,0x401e,0x465b,0x00b6,
+            0x40b4,0x00d2,0x4462,0x0092,0x58d6,0x4334,0x50d4,0x3101,
+            0x3704,0x4288,0xdce2,0x4642,0x9e05,0x9b04,0x3201,0x3604,
+            0x429a,0xd1c5,0x9b0a,0x469c,0x9f0e,0x4467,0x787b,0x9a0b,
+            0x3301,0x9c0c,0x18d2,0x9b09,0x3401,0x9e0d,0x42a3,0xd18b,
+        ];
+        loopOps.forEach((op,i)=>onlyFirst.writeUInt16LE(op,renderA+0x64+2*i));
+        const loopPool=(renderA+0x120)&~3;
+        for(const [pc,literal,value] of [[renderA,loopPool,base],[renderA+4,loopPool+4,atlas]]){
+            onlyFirst.writeUInt16LE(0x4a00|((literal-((pc+4)&~3))/4),pc);
+            onlyFirst.writeUInt32LE(value,literal);
+        }
+        const loop=api.prepareGlyphAdvances(onlyFirst);
+        assert.equal(loop.sites.size,5);
+        assert.match(loop.sites.get(ROM+renderA+0x84),/glyphLoopRow\(g,R\[6\],R\[2\],/);
+        assert.match(loop.sites.get(ROM+renderA+0x100),/glyphAdvance\(g,R\[7\],R\[12\],/);
+        assert.equal(loop.atlasRows.get(atlas).length,752);
+        assert.equal(loop.atlasRows.get(atlas).at(-1),b.readUInt32LE(source+752*4-4));
+        for(const [at,op] of [[0x7e,0x3608],[0x84,0x6873],[0xf6,0xd1c6],[0x100,0x783b]]){
+            const bad=Buffer.from(onlyFirst);bad.writeUInt16LE(op,renderA+at);
+            const rejected=api.prepareGlyphAdvances(bad);
+            assert.equal(rejected.sites.has(ROM+renderA+0x84),false);
+            assert.equal(rejected.atlasRows.size,0);
+            assert.equal(rejected.sites.size,3,"width and shift readers still proved");
+        }
+        const loopBank={source:ROM+renderA-8,dest:0x03004800|(renderA&3),bytes:0x130};
+        const loopIns={thumb:true,width:2,offset:8+0x84};
+        assert.match(api.relocatedGlyphMetric(loop,loopBank,loopIns),/glyphLoopRow/);
+        assert.equal(api.relocatedGlyphMetric(loop,{...loopBank,bytes:0x12c},loopIns),null);
         const out=path.join(dir,String(p));fs.mkdirSync(out);
         api.emit(out,new Map(),new Map(),new Map(),new Map(),
             new Map(),new Map(),new Map(),new Map(),new Map(),new Map(),withAtlas.banks,withAtlas.offsets,withAtlas.atlasRows);
@@ -106,6 +146,8 @@ try{
         assert.match(java,new RegExp(shifts.join("")));
         assert.match(java,/row>=0&&row<8&&\(\(cursor&7\)!=0\)==split&&d>=0&&d<3008&&\(d&31\)==0/);
         assert.match(java,/return g\.rw\(address\+\(row<<2\)\)/);
+        assert.match(java,/row>=0&&row<8&&d>=0&&d<3008&&\(d&31\)==\(row<<2\)/);
+        assert.match(java,/return g\.rw\(address\);/);
         assert.doesNotMatch(java,/deadf00d/i);
     }
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
