@@ -46,11 +46,58 @@ public final class DetachedSaveMediaProbe {
             Files.deleteIfExists(pending);
         }
     }
+    private static void flashPending(Path battery,boolean capture)throws Exception{
+        final int first=0x3334,other=0x3335;
+        Path state=battery.resolveSibling("pending-flash.state");
+        InstantSlots slots=new InstantSlots(battery.getParent(),Program.ROM_SHA256,1);
+        if(capture){
+            Game source=new Game(new byte[0]);
+            // Seed neighboring data, then arm one program-data bus write.
+            program(source,other,0x7f);flash(source,0xa0);
+            expect(read(source,first),255);expect(read(source,other),0x7f);
+            Headless.checkpoint(source,state,true);
+            slots.save(1,Files.readAllBytes(state));
+            Files.delete(state);
+            // Independent uninterrupted witness for the same externally visible operation.
+            write(source,first,0xf3);write(source,first,0x0f);
+            expect(read(source,first),0xf3);expect(read(source,other),0x7f);
+            Files.write(battery.resolveSibling("pending-flash.expected"),source.save());
+            return;
+        }
+        Files.write(state,slots.load(1).payload(),StandardOpenOption.CREATE_NEW);
+        Path expected=battery.resolveSibling("pending-flash.expected");
+        Game resumed=new Game(new byte[0]);
+        Headless.checkpoint(resumed,state,false);
+        expect(read(resumed,first),255);
+        expect(read(resumed,other),0x7f);
+        Game rawOnly=new Game(new byte[0]);
+        rawOnly.loadSave(resumed.save());
+        write(rawOnly,first,0xf3);
+        expect(read(rawOnly,first),255); // raw battery never includes the command latch
+        // Neutral poll leaves the operation armed but does not program any data.
+        resumed.stepLogicFrame(350000);
+        expect(read(resumed,first),255);
+        for(int attempt=0;attempt<2;attempt++){
+            write(resumed,first,0xf3);
+            expect(read(resumed,first),0xf3);
+            write(resumed,first,0x0f);
+            expect(read(resumed,first),0xf3); // would become 0x03 if latch replayed
+            if(!Arrays.equals(resumed.save(),Files.readAllBytes(expected)))
+                throw new AssertionError("checkpoint replay changed Flash outside the pending write");
+            if(attempt==0){
+                program(resumed,other,0x31);expect(read(resumed,other),0x31);
+                Headless.checkpoint(resumed,state,false);
+                expect(read(resumed,first),255);expect(read(resumed,other),0x7f);
+            }
+        }
+        System.out.println("PASS Flash pending program-data write commits exactly once in cold restore and warm replay");
+    }
     public static void main(String[] argv)throws Exception{
         int mode=Integer.parseInt(argv[0]);
         if(!Program.NO_CARTRIDGE)throw new AssertionError("save-media requires no-ROM runtime");
         expect(Program.SAVE_KIND,mode);
         Game g=new Game(new byte[0]);
+        if(mode==1)flashPending(Paths.get(argv[2]),argv[1].equals("write"));
         if(argv[1].equals("write")){
             expect(read(g,A),255);
             if(mode==0){write(g,A,0x3c);write(g,A,0x5a);write(g,B,0);}
