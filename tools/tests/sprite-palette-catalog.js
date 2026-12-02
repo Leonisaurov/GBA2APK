@@ -163,6 +163,13 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
             {addr:ROM+tail,data:0x00fe030a,tag:20},
             {addr:ROM+tail+8,data:0x00fd02f5,tag:pairAsset&65535},
         ]);
+        const byteView=b=>({length:b.length,readUInt8:b.readUInt8.bind(b),
+            readUInt16LE:b.readUInt16LE.bind(b),readUInt32LE:b.readUInt32LE.bind(b)});
+        assert.deepEqual(aliases(byteView(image)),aliases());
+        for(const reserved of [3,7,11]){
+            const bad=Buffer.from(image);bad[tail+reserved]=1;
+            assert.deepEqual(aliases(byteView(bad)),[]);
+        }
         assert.deepEqual(aliases(image,new Map()),[]);
         // Preserve an interior projection of the compressed table, but
         // never its final cross-type projection or an unproved key. No

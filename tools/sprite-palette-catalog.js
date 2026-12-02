@@ -91,7 +91,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
         const ref=lit(f);
         if(!ref||!valid(ref.addr-ROM,12)||ref.addr&3||!pairedLayouts.has(ref.addr+12)||
             overlap(ref.addr-ROM,12,f-50,110)||overlap(ref.addr-ROM,12,ref.at,4))continue;
-        if([3,7,11].some(i=>rom[ref.addr-ROM+i]!==0))continue;
+        if([3,7,11].some(i=>rom.readUInt8(ref.addr-ROM+i)!==0))continue;
         typedTriplets.add(ref.addr);
     }
     for(const {p,dest} of calls){
