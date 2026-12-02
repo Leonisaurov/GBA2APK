@@ -1057,8 +1057,22 @@ function proveExecutableBank(rom,bank){
         }
         if(safeScalars.size!==scalars.length)return null;
     }
+    if(bank.clippedText?.vram){
+        const {vram,vramLoads}=bank.clippedText,start=bank.source-ROM,used=new Set();
+        for(const {offset,thumb} of code.instructions){
+            if(!thumb)continue; // the three exact veneers use separate ROM-function literals
+            const op=rom.readUInt16LE(start+offset);
+            if((op&0xf800)!==0x4800)continue;
+            const pool=((offset+4)&~3)+4*(op&255),index=vram.indexOf(pool);
+            if(index>=0){
+                if(offset!==vramLoads[index])return null;
+                used.add(pool);
+            }
+        }
+        if(used.size!==vram.length)return null;
+    }
     if(values.some((v,i)=>!valid(v)&&!packedLaneScalar(rom,bank,code,literals[i])&&
-        !bank.partialVblank?.scalars.includes(literals[i])))return null;
+        !bank.partialVblank?.scalars.includes(literals[i])&&!bank.clippedText?.vram?.includes(literals[i])))return null;
     const spans=[];
     for(const ins of code.instructions.slice().sort((a,b)=>a.offset-b.offset)){
         if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
@@ -1112,7 +1126,30 @@ function clippedTextPrefix(rom,bank,entry){
            calls.some(c=>overlaps(q-start,16,c.veneer,16)))return null;
         calls.push({site:base+site,veneer:q-start});
     }
-    return {base,bytes,calls};
+    let normal=null;
+    // The normal rendering loop closes at the saved-frame tail. Verify the
+    // two packed tile destination constructions and leave the assertion
+    // edge outside even when its bytes look like valid Thumb instructions.
+    const load=(delta,reg)=>{
+        const p=at+delta,op=h(p),pool=((p+4)&~3)+4*(op&255);
+        return (op&0xff00)===(0x4800|reg<<8)&&pool>=at+0x330&&pool+4<=start+bank.bytes?pool:null;
+    };
+    const known=(offset,ops)=>ops.every((op,i)=>h(at+offset+2*i)===op);
+    if(base+0x330<=bank.bytes&&
+        known(0x11e,[0x9904,0x468c,0x9b05,0x4463,0x785b,0x3301,0x18ff,0x9b03,0x3201,0x4293,0xd191,
+            0xb00f,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700])&&
+        known(0x90,[0x4461,0x46b3,0x0149,0x00a6,0x9600,0x1808])&&
+        known(0xa8,[0x6804,0x4321,0x6001])&&
+        known(0x16e,[0x40b5,0x46a1,0x681c,0x3d01,0x4449])&&
+        known(0x1a6,[0x680c,0x46a2,0x464c,0x4655,0x432c,0x600c])&&h(at+0x32e)===0xe6f6){
+        const left=load(0x8e,0),right=load(0x16c,4);
+        if(left!==null&&right!==null&&left!==right){
+            const dst=w(left);
+            if(dst>=0x06010000&&dst<=0x06017fc0&&!(dst&31)&&w(right)===dst+32)
+                normal={bytes:0x330,vram:[left-start,right-start],vramLoads:[base+0x8e,base+0x16c]};
+        }
+    }
+    return {base,bytes,calls,normal};
 }
 function proveIsolatedEntries(rom,bank){
     const limit=24;
@@ -1134,7 +1171,10 @@ function proveIsolatedEntries(rom,bank){
             (entry===bank.vblank?.entry?proveExecutableBank(rom,{...input,partialVblank:bank.vblank}):null);
         if(!plan){
             const clippedText=clippedTextPrefix(rom,bank,entry);
-            if(clippedText)plan=proveExecutableBank(rom,{...input,clippedText});
+            if(clippedText){
+                if(clippedText.normal)plan=proveExecutableBank(rom,{...input,clippedText:{...clippedText,...clippedText.normal}});
+                if(!plan)plan=proveExecutableBank(rom,{...input,clippedText});
+            }
         }
         if(plan)parts.push({entry,plan,marks:marks(plan),conflict:false});
     }
