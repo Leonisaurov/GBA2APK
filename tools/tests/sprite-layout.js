@@ -340,6 +340,28 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         x=>x.writeUInt16LE(0x1c0c,setter+8),
         x=>x.writeUInt16LE(0x1c00,f+0x34)
     ]){const bad=Buffer.from(b);edit(bad);assert.equal(installedByOwner(bad),false);}
+    // Checked allocation keeps the row base in R0 and encodes +28
+    // directly in STR. The returned byte may normalize into another register.
+    const fieldAlloc=0x5d00+id*0x60,fieldTarget=0x5e00+id*0x20,result=1+id,
+        ownerStore=0x6220+((id+1)<<6);
+    seq(fieldAlloc,[0xb510,0x1c04,0,0,0x0600,0x0e00|result,0x2840|(result<<8),0xd00e,
+        0x0100|(result<<3),0x1800|(result<<6),0x0080,0,0x1840,ownerStore,0,0x61c1,0xe007,
+        0,0,0,0,0,0,0x2000,ownerStore,0xbc10,0xbc01,0x4700]);
+    bl(fieldAlloc+4,f);lit(fieldAlloc+22,1,fieldAlloc+36,dest);
+    lit(fieldAlloc+28,1,fieldAlloc+40,ROM+fieldTarget+1);
+    seq(fieldTarget,[0xb510,0x2001,0xbc10,0xbc02,0x4708]);
+    const installedAtField=x=>api.registeredCallbacks(x,api.prepare(x).plans).has(ROM+fieldTarget+1);
+    assert.equal(installedAtField(b),true);
+    for(const edit of [
+        x=>x.writeUInt16LE(0x2841|(result<<8),fieldAlloc+12), // wrong sentinel
+        x=>x.writeUInt16LE(0xd10e,fieldAlloc+14), // opposite branch
+        x=>x.writeUInt16LE(0xd006,fieldAlloc+14), // guard path can rejoin at store
+        x=>x.writeUInt16LE(0x4600,fieldAlloc+12), // compare no longer dominates
+        x=>x.writeUInt16LE(0x00c0,fieldAlloc+20), // wrong stride
+        x=>x.writeUInt16LE(0x6181,fieldAlloc+30), // wrong field
+        x=>x.writeUInt32LE(dest+68,fieldAlloc+36), // wrong arena
+        x=>x.writeUInt16LE(0x1c00,f+0x34) // unproved allocator
+    ]){const bad=Buffer.from(b);edit(bad);assert.equal(installedAtField(bad),false);}
     const drop=0x3000+id*0xc,tiles=0x3030+id*8,palDrop=0x3060+id*8,
         freeTiles=0x3090+id*4,freePal=0x30c0+id*4;
     seq(drop,[0xb510,0x1c04,0,0,0x1c20,0,0,0x1c20,0,0,0x1c20,0,0,0xbc10,0xbc01,0x4700]);

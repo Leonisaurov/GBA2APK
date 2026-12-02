@@ -71,7 +71,7 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null,s
         const merged=old.map((x,i)=>same(x,r[i])?x:null);
         if(merged.some((x,i)=>!same(x,old[i]))){states.set(p,merged);pending.push(p);}
     };
-    const initial=Array(15).fill(null);
+    const initial=Array(17).fill(null),needsSpriteGuard=spriteArg==="allocatedGuarded";
     // Model the argument for the independently recognised scheduler's byte
     // row-ID domain, not for arbitrary direct callers of the same function.
     if(!writers)initial[0]=val(1,0);
@@ -81,6 +81,8 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null,s
         const p=pending.pop(),r=states.get(p).slice(),op=h(p);
         if(p===store)continue;
         const rd=op&7,rs=(op>>>3)&7,rx=(op>>>6)&7,kind=op&0xf800;
+        const comparedIndex=r[16];
+        r[16]=null;
         if(kind===0xf000){
             if(p+4>hi||(h(p+2)&0xf800)!==0xf800||states.has(p+2)||literals.has(p+2)){valid=false;break;}
             const t=p+4+((op<<21)>>9)+2*(h(p+2)&2047);
@@ -90,13 +92,16 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null,s
                 // Each creator can return a different ID. Forget earlier
                 // ID-derived aliases before tracking the new result.
                 for(let i=0;i<r.length;i++)if(r[i]?.[0])r[i]=null;
-                r[0]=val(1,0);
+                r[0]=val(1,0);r[15]=null;
             }
             push(p+4,r);continue;
         }
         if(kind===0xe000){push(p+4+((op<<21)>>20),r);continue;}
         if((op&0xf000)===0xd000&&(op>>>8&15)<14){
-            push(p+4+((op<<24)>>23),r);
+            push(p+4+((op<<24)>>23),r.slice());
+            // The verified creator returns 0..63 or 64. Only the
+            // fallthrough of an exact BEQ after CMP index,#64 excludes 64.
+            if(needsSpriteGuard&&(op&0xff00)===0xd000&&comparedIndex)r[15]=cn(1);
         }else if(kind===0x4800){
             const at=((p+4)&~3)+4*(op&255);
             if(!fit(at,4)||states.has(at)||states.has(at+2)||halves.has(at)||halves.has(at+2)){valid=false;break;}
@@ -113,7 +118,9 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null,s
             const x=(op&0x0400)?cn(rx):r[rx];
             r[rd]=add(r[rs],(op&0x0200)?mul(x,-1):x);
         }else if(kind===0x2000)r[(op>>>8)&7]=cn(op&255);
-        else if(kind===0x2800){}
+        else if(kind===0x2800){
+            if(needsSpriteGuard&&(op&255)===64&&same(r[(op>>>8)&7],val(1,0)))r[16]=cn(1);
+        }
         else if(kind===0x3000||kind===0x3800){
             const d=(op>>>8)&7;r[d]=add(r[d],cn(kind===0x3000?op&255:-(op&255)));
         }else if((op&0xfc00)===0x4400){
@@ -150,7 +157,9 @@ function reachesTaskStore(rom,entry,store,baseReg,valueReg,arenas,writers=null,s
     const state=states.get(store),address=state?.[baseReg],target=state?.[valueReg];
     if(!valid||pending.length||target?.[0]!==0)return null;
     if(spriteArg===true?(address?.[0]!==1||address[1]!==0):
-        spriteArg==="allocated"?(address?.[0]!==68||!arenas.has(address[1]-28)):
+        spriteArg==="allocated"||needsSpriteGuard?
+            (address?.[0]!==68||!arenas.has(address[1]-(needsSpriteGuard?0:28))||
+                needsSpriteGuard&&!state?.[15]):
         (address?.[0]!==40||!arenas.has(address[1])))return null;
     const k=target[1],f=(k&~1)-ROM;
     return (k&1)&&fit(f,4)&&(h(f)&0xff00)===0xb500?k:null;
@@ -191,7 +200,7 @@ exports.spriteFollowups=function(rom,roots,allocatedFrom=[],creators=new Map()){
         const find=require("./halfword-candidates");
         for(const p of find(rom,0xf800,0xf000,0xc0+4,rom.length-9)){
             const suffix=h(p+2),n=h(p+4)&7;
-            if((suffix&0xf800)!==0xf800||h(p+4)!==(0x0600|n)||h(p+6)!==(0x0e00|(n<<3)|n)||
+            if((suffix&0xf800)!==0xf800||h(p+4)!==(0x0600|n)||(h(p+6)&0xfff8)!==(0x0e00|(n<<3))||
                 !creators.has(p+4+((h(p)<<21)>>9)+2*(suffix&2047)))continue;
             // This root is only a starting point for the proof, not an
             // emitted entry. Preserve the verified index through the full
@@ -213,8 +222,8 @@ exports.spriteFollowups=function(rom,roots,allocatedFrom=[],creators=new Map()){
             const op=h(p);
             // Either write [sprite argument,#28], or write a computed
             // address in the callback slot of the independently proved arena.
-            const direct=(op&0xffc0)===0x61c0&&seen.has(pending[j]),
-                computed=(op&0xffc0)===0x6000&&arenas.size!==0;
+            const field=(op&0xffc0)===0x61c0,direct=field&&seen.has(pending[j]),
+                computed=(field||(op&0xffc0)===0x6000)&&arenas.size!==0;
             if(!direct&&!computed)continue;
             const addr=op>>>3&7,src=op&7,load=h(p-2),pool=((p+2)&~3)+4*(load&255);
             if((load&0xff00)!==(0x4800|(src<<8))||!fit(pool,4))continue;
@@ -222,7 +231,7 @@ exports.spriteFollowups=function(rom,roots,allocatedFrom=[],creators=new Map()){
             if(!(val&1)||!fit(to,4)||seen.has(val)||(h(to)&0xff00)!==0xb500)continue;
             if(!(direct&&reachesTaskStore(rom,from,p,addr,src,null,null,true)===val)&&
                 !(computed&&[...arenas].some(arena=>
-                    reachesTaskStore(rom,from,p,addr,src,new Set([arena]),creators,"allocated")===val)))continue;
+                    reachesTaskStore(rom,from,p,addr,src,new Set([arena]),creators,field?"allocatedGuarded":"allocated")===val)))continue;
             seen.add(val);out.add(val);pending.push(val);
             if(pending.length>2048)return new Set();
         }
