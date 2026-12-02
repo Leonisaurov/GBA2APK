@@ -198,6 +198,7 @@ const maxmodSampleModule=maxmodDirectory?.sampleFunctions?.size?require("./maxmo
 const maxmodSample=maxmodSampleModule?.prepare(rom,maxmodDirectory,crtBanks);
 const maxmodPitchModule=crtBanks.length?require("./maxmod-pitch"):null;
 const maxmodPitch=maxmodPitchModule?.prepare(rom,crtBanks);
+const maxmodEffectMemory=crtBanks.length?require("./maxmod-effect-memory").prepare(rom,crtBanks):null;
 const scopedStrings=scalarModule?.scopedStringCopies(rom,crtBanks)??{copies:[],strings:[]};
 const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText,scopedStrings.strings);
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
@@ -2022,6 +2023,8 @@ if (javaDir) {
       ["packed-tile-pair",packedTilePairs?.sites.get(address)],["partial-palette",partialPalettes?.armSites.get(address)],["gbfs-player-header",gbfsEffect?.armSites.get(address)]];
     if(ins.thumb&&maxmodSample?.sites.size)
       immutableReads.push(["maxmod-sample",maxmodSample.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
+    if(!ins.thumb&&maxmodEffectMemory?.sites.size)
+      immutableReads.push(["maxmod-effect-memory",maxmodEffectMemory.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
     if(!ins.thumb&&maxmodPitch?.sites.size)
       immutableReads.push(["maxmod-pitch",maxmodPitch.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
     if(maxmodInstrument?.sites.size)

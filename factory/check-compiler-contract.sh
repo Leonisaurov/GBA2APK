@@ -73,6 +73,10 @@ mkdir -p "$d/maxmod-pitch-fixture"
 node "$root/tools/tests/maxmod-pitch.js" "$d/maxmod-pitch-fixture"
 "${j}javac" --release 8 -d "$d/maxmod-pitch-fixture" "$d/maxmod-pitch-fixture/"*.java
 "${j}java" -cp "$d/maxmod-pitch-fixture" com.gba2apk.game.MaxmodPitchProbe
+mkdir -p "$d/maxmod-effect-memory-fixture"
+node "$root/tools/tests/maxmod-effect-memory.js" "$d/maxmod-effect-memory-fixture"
+"${j}javac" --release 8 -d "$d/maxmod-effect-memory-fixture" "$d/maxmod-effect-memory-fixture/"*.java
+"${j}java" -cp "$d/maxmod-effect-memory-fixture" com.gba2apk.game.MaxmodEffectMemoryProbe
 bash "$root/java/check-thumb-crt-callbacks.sh" --fixtures "$d/fixtures"
 bash "$root/java/check-crt-word-copy.sh" --fixtures "$d/fixtures"
 node "$root/tools/tests/crt-zero.js" "$d/fixtures"
