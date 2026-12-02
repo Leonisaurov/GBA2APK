@@ -248,3 +248,40 @@ for(const mutate of [
     assert(!v.prepare(t.b,v.discover(t.b),{verifyLayout:true}).records.some(r=>r.src===BASE+t.mapSrc));
 }
 console.log("PASS auto video staged maps: paired four-row copy loop and bounded length in two layouts, six negative controls");
+function explicitRewrite(shift){
+    const t=fixture(shift,true),setup=0x420+shift,assets=[0x750,0x800,0x890].map(p=>p+shift);
+    const lit=(p,r,q,n)=>{t.h(p,0x4800|(r<<8)|((q-((p+4)&~3))>>2));t.w(q,n);};
+    const seq=(p,ops)=>ops.forEach((v,i)=>t.h(p+2*i,v));
+    seq(setup,[0,0x210f,0x7041,0x2102,0x7201,0x2100,0x7281,0x2103,0x7301,0x2101,0x7381,
+        0,0x83c1,0x2100,0x8301]);
+    lit(setup,0,setup+0x90,0x04000000);lit(setup+22,1,setup+0x94,0xfffd);
+    const a=setup+30,b=a+10,c=b+18;
+    lit(a,0,setup+0x98,BASE+assets[0]);lit(a+2,1,setup+0x9c,0x06000600);
+    lit(a+4,3,setup+0xa0,BASE+t.loader);seq(a+6,[0x469e,0xf800]);
+    for(const [i,at] of [b,c].entries()){
+        const pool=setup+0xa4+i*24;
+        lit(at,0,pool,BASE+assets[0]);seq(at+2,[0x8840,0x0080]);
+        lit(at+6,1,pool+4,0x06000600);t.h(at+8,0x1809);
+        let p=at+10;
+        if(i){lit(p,0,pool+8,BASE+assets[1]);seq(p+2,[0x8840,0x0080,0x1809]);p+=8;}
+        lit(p,0,pool+12,BASE+assets[i+1]);lit(p+2,3,pool+16,BASE+t.loader);
+        seq(p+4,[0x469e,0xf800]);
+    }
+    assets.forEach(off=>{t.h(off,0);t.h(off+2,16);});
+    return {...t,setup,a,nextCall:b,c,assets};
+}
+for(const shift of [0,0x100]){
+    const t=explicitRewrite(shift),plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    const rows=t.assets.map(p=>plan.records.find(r=>r.src===BASE+p));
+    assert(rows.every((r,i)=>r.kind==="tiles4"&&r.dest===0x06000600+i*64));
+    assert.deepEqual(rows[0].layout.cfg,[0x1f02,0x1e00,0x1d03,0x1c01]);
+}
+for(const [mutation,wanted] of [
+    [t=>t.h(t.setup+20,0x7281),0], [t=>t.w(t.setup+0x90,0x04000004),0],
+    [t=>t.h(t.nextCall,0xe000),1], [t=>t.h(t.c+16,0x1849),2],
+]){
+    const t=explicitRewrite(0);mutation(t);
+    const rows=v.prepare(t.b,v.discover(t.b),{verifyLayout:true}).records.filter(r=>t.assets.includes(r.src-BASE)&&r.layout?.cfg[0]===0x1f02);
+    assert.equal(rows.length,wanted);
+}
+console.log("PASS explicit local BG rewrite and three adjacent loader calls in two layouts, four rejected boundaries");

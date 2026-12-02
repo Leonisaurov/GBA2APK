@@ -62,6 +62,7 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
     const cfg=layout?[...highSetup][0].split(":").map((v,i)=>(Number(v)<<8)|(i===0?bg0:bgn)):[0,0,0,0];
     if(layout&&layoutModes){
         layoutModes.add(mode);
+        layoutModes.config=cfg.join(":");
         const toggle=[0x4900,0x2200,0x784b,0x4013,0x2b00,0xd001,0x2200,0xe000,0x2200,0x704a];
         for(const p of candidateOffsets(rom,0xff00,0x4900,0xc0,rom.length-19)){
             if(!mapped(p,20)||load(p,1)!==0x04000000)continue;
@@ -109,14 +110,62 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
     const f=(v,n)=>v.toString(16).padStart(n,"0");
     const calls=candidateOffsets(rom,0xffff,0xf800,0xc8,rom.length-1);
     const recordKey=(target,src,dest)=>target+":"+src+":"+dest;
-    function add(target,src,dest,len,kind,predecessor=null,atMode=mode,staged=0){
+    function add(target,src,dest,len,kind,predecessor=null,atMode=mode,staged=0,config=cfg){
         const key=recordKey(target,src,dest);
-        if(!proven.has(key))proven.set(key,{len,kind,predecessor});
-        rows.add([f(target|1,8),f(src,8),f(dest,8),f(atMode,4),...cfg.map(v=>f(v,4)),...(staged?[f(staged,8)]:[])].join(" "));
+        if(config===cfg&&!proven.has(key))proven.set(key,{len,kind,predecessor});
+        rows.add([f(target|1,8),f(src,8),f(dest,8),f(atMode,4),...config.map(v=>f(v,4)),...(staged?[f(staged,8)]:[])].join(" "));
         return rows.size<=64;
     }
+    // A new, fully written BG byte-layout applies only to the immediate
+    // chain of scoped loader calls following this straight-line setup.
+    const localOnly=new Set(), rewrite=[0x4800,0x2100,0x7041,0x2100,0x7201,0x2100,0x7281,0x2100,0x7301,
+        0x2100,0x7381,0x4900,0x83c1,0x2100,0x8301];
+    if(layout)for(const setup of candidateOffsets(rom,0xff00,0x4800,0xc0,rom.length-29)){
+        if(!form(setup,rewrite)||load(setup,0)!==0x04000000||(h(setup+26)&255)!==0)continue;
+        const atMode=(h(setup+2)&255)<<8,scroll=load(setup+22,1);
+        if(atMode!==mode||scroll===null||scroll>>>16!==0&&scroll>>>16!==0xffff)continue;
+        const config=[6,10,14,18].map((at,i)=>(cfg[i]&0xff00)|(h(setup+at)&255));
+        if(config.every((x,i)=>x===cfg[i]))continue;
+        const prior=new Map();
+        let start=setup+30;
+        for(let step=0;step<4;step++){
+            if(!mapped(start,10))break;
+            let src=load(start,0),dest=load(start+2,1),at=start+8,pointers=[start,start+2];
+            let firstKey=null;
+            if(src===null)break;
+            if(dest===null){
+                if(!mapped(start,18)||h(start+2)!==0x8840||h(start+4)!==0x0080||h(start+8)!==0x1809)break;
+                const origin=load(start+6,1),r=prior.get(src+":"+origin);
+                if(origin===null||!r||r.root!==null||!r.kind.startsWith("tiles"))break;
+                firstKey=src+":"+origin;dest=origin+r.len;at=start+16;
+                pointers=[start,start+6,start+10];
+                if(mapped(start,26)&&h(start+12)===0x8840&&h(start+14)===0x0080&&h(start+16)===0x1809){
+                    const second=load(start+10,0),p=prior.get(second+":"+dest);
+                    if(second===null||!p||p.root!==firstKey||p.kind!==r.kind)break;
+                    dest+=p.len;at=start+24;pointers.push(start+18);
+                }
+                src=load(at-6,0);
+                if(src===null)break;
+            }
+            const target=load(at-4,3),off=src-base,span=at+2-start;
+            if(target===null||!entries.has(target|1)||(target&1)||h(at-2)!==0x469e||h(at)!==0xf800||
+                (off&3)||(dest&3)||!mapped(off,4)||h(off)!==0)break;
+            const len=h(off+2)*4,kind=classify(dest,len,atMode,config);
+            if(!len||!kind||!mapped(off,4+len)||overlap(off,4+len,setup,at+2-setup)||
+                overlap(off,4+len,target-base,op.length*2)||[...pointers,at-4].map(slot).some(q=>
+                    overlap(q,4,start,span)||overlap(q,4,off,4+len)))break;
+            if(firstKey&&prior.get(firstKey).kind!==kind)break;
+            const key=src+":"+dest;
+            prior.set(key,{len,kind,root:firstKey});
+            if(kind!=="palette"){
+                localOnly.add(at);
+                if(!add(target,src,dest,len,kind,null,atMode,0,config))return "";
+            }
+            start=at+2;
+        }
+    }
     for(const at of calls){
-        if(h(at-2)!==0x469e)continue;
+        if(localOnly.has(at)||h(at-2)!==0x469e)continue;
         const offsetMap=layout&&at>=0xca&&h(at-6)===0x1889&&(h(at-10)&0xf83f)===0x6809;
         const indexed=offsetMap||layout&&(h(at-6)&0xf83f)===0x6809;
         const start=at-(offsetMap?14:indexed?10:8),src=load(start,0),destArg=load(start+2,1),target=load(at-4,3);
@@ -213,6 +262,7 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
     // the destination. Require the exact owned records, not just plausible
     // words at source addresses, and do not feed newly proved rows as roots.
     if(layout)for(const prefixes of [1,2])for(const at of calls){
+        if(localOnly.has(at))continue;
         const start=at-(prefixes===1?16:24);
         const codeSize=at+2-start;
         if(!mapped(start,codeSize)||h(at-2)!==0x469e||
@@ -312,7 +362,7 @@ exports.prepare=function(rom,observations,{verifyLayout=false}={}){
             for(const [site,java] of sourceSites)sites.set(site,java);
             for(const record of records.values())if(record.layout){
                 const {mode,cfg}=record.layout;
-                const alternatives=[...layoutModes].filter(other=>other!==mode&&
+                const alternatives=(cfg.join(":")===layoutModes.config?[...layoutModes]:[]).filter(other=>other!==mode&&
                     classify(record.dest,record.count*4,other,cfg)===record.kind);
                 if(alternatives.length)record.layout.alternatives=alternatives;
             }
