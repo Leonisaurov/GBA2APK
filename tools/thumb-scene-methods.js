@@ -1,6 +1,6 @@
 "use strict";
 const find=require("./halfword-candidates");
-const {translateThumb}=require("./arm");
+const {translateThumb}=require("./arm.js");
 const ROM=0x08000000,HEADER=0xc0,hex=x=>"0x"+x.toString(16);
 
 // C++ address points are not raw tables. Prove a typed object producer,
