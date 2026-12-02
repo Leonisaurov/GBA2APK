@@ -18,6 +18,18 @@ public final class IndexedAbsoluteThumbDispatchProbe {
                 throw new AssertionError("wrong case, fallback, or Thumb state");
             System.out.printf("%d %x %x %x\n",i,g.R[0],g.R[rd],g.CPSR);
         }
+        if(a.length>8){
+            // LSL #2 discards the top bits. The scaled guard observes that
+            // wrap; a CMP on the surviving original input must not.
+            Game g=new Game(rom);g.R[selector]=0x40000002;
+            for(int j=0;j<30&&g.R[15]!=done;j++){
+                int key=(g.R[15]&~1)|((g.CPSR&Game.CPSR_T)!=0?1:0);
+                if(Program.run(g,key)==0)throw new AssertionError("missing wrapped selector");
+            }
+            if(g.R[15]!=done||g.R[0]!=(a[8].equals("shift")?0x32:0x78))
+                throw new AssertionError("wrong wrapped selector");
+            System.out.printf("wrap %x %x %x%n",g.R[0],g.R[rd],g.CPSR);
+        }
         if(Program.NO_CARTRIDGE){
             Game g=new Game(rom);g.R[index]=0;g.R[base]=table+4;
             reject(g);

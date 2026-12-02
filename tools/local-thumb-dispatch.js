@@ -257,6 +257,39 @@ function indexedAbsolute(rom,p){
     return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
 }
 
+// LSL #2; CMP; BLS over one explicit default B; LDR literal;
+// LDR word [base,index]; MOV PC. This form compares either the original
+// selector (still live) or its unsigned byte displacement after LSL.
+function scaledBeforeBoundAbsolute(rom,p){
+    if(p<0xca||p+4>rom.length)return null;
+    const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),fit=(q,n)=>q>=0xc0&&q+n<=rom.length;
+    const op=h(p),rd=op&7,base=op>>>3&7,ix=op>>>6&7,
+        lsl=h(p-10),input=lsl>>>3&7,cmp=h(p-8),checked=cmp>>>8&7,
+        skip=h(p-4),ld=h(p-2);
+    if((op&0xf800)!==0x5800||base===ix||(lsl&0xffc7)!==(0x0080|ix)||
+        (cmp&0xf800)!==0x2800||(checked!==ix&&checked!==input)||
+        h(p-6)!==0xd900||(skip&0xf800)!==0xe000||
+        (ld&0xff00)!==(0x4800|base<<8)||h(p+2)!==(0x4687|rd<<3))return null;
+    const count=(checked===ix?(cmp&255)>>>2:cmp&255)+1,
+        fallback=p+((skip<<21)>>20),pool=((p+2)&~3)+4*(ld&255);
+    if(count<2||count>64||fallback<p+4||fallback>p+0x800||!fit(fallback,2)||
+        pool<p+4||!fit(pool,4)||fallback>=pool&&fallback<pool+4)return null;
+    const table=w(pool)-ROM,end=table+4*count;
+    if((table&3)||!fit(table,4*count)||table<p+4&&end>p-10||
+       table<pool+4&&end>pool||table<fallback+2&&end>fallback)return null;
+    const targets=[];
+    for(let at=table;at<end;at+=4){
+        const target=w(at),off=target-ROM;
+        if((off&1)||off<p+4||off>fallback||!fit(off,2)||
+           off<end&&off+2>table||off<pool+4&&off+2>pool||
+           h(off)===0||h(off)===0xffff||(h(off)&0xf800)===0xf800)return null;
+        targets.push(target);
+    }
+    if(new Set(targets).size<2)return null;
+    return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:ROM+table,targets,values:targets,
+        scale:2,movOffset:2,fallback:ROM+fallback};
+}
+
 // Switch base restored from a high register; targets share a local join.
 function retainedAbsolute(rom,p){
     if(p<0xce||p+4>rom.length)return null;
@@ -407,10 +440,12 @@ function inlinePublishedAbsolute(rom,p){
     return {rd:dest,indexReg:ix,baseReg:base,table:ROM+table,targets,values,scale:2,movOffset:6,fallback:null};
 }
 
+exports.inspectScaledBeforeBound=scaledBeforeBoundAbsolute;
+
 exports.inspect=function(rom,p){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
-    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??retainedAbsolute(rom,p)??stackTableAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
+    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??scaledBeforeBoundAbsolute(rom,p)??retainedAbsolute(rom,p)??stackTableAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
     if((h(p)&0xf800)===0x8800)return pcBiasedHalfword(rom,p);
     const shift=h(p-6),literal=h(p-4),sum=h(p-2),rd=shift&7;
     const form=literal&0xf800,adr=form===0xa000;
