@@ -1318,7 +1318,36 @@ function prepare(rom,fontPlans=[]){
     }
     return {sites,targets,exports,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,rootCount:begins.length};
 }
-function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards){
+
+// Printable-ASCII spacing from the Thumb counted-string width routine.
+// Read only the second byte of the paired record. The space arm of the
+// same function uses an immediate +6 and does not consume this resource.
+function prepareGlyphAdvances(rom){
+    const sites=new Map(), banks=new Map();
+    const h=p=>rom.readUInt16LE(p), w=p=>rom.readUInt32LE(p);
+    const prefix=[0xb570,0x6844,0x0001,0x2c00,0xdd20,0x2200,0x2000];
+    const suffix=[0x1c65,0xe008,0x3b20,0x005b,0x18f3,0x785b,0x3201,0x3301,
+        0x18c0,0x42a2,0xd009,0x4295,0xd00a,0x680b,0x5c9b,0x2b20,0xd1f0,
+        0x3201,0x3006,0x42a2,0xd1f5,0xbc70,0xbc02,0x4708];
+    const codeBytes=2*(prefix.length+1+suffix.length)+16;
+    for(const p of find(rom,0xffff,0xb570,HEADER,rom.length-codeBytes+1)){
+        if(!prefix.every((op,i)=>h(p+2*i)===op))continue;
+        const pc=p+2*prefix.length, load=h(pc);
+        if((load&0xff00)!==0x4e00||!suffix.every((op,i)=>h(pc+2+2*i)===op))continue;
+        const pool=((pc+4)&~3)+4*(load&255);
+        if(pool<p+codeBytes||pool+4>rom.length)continue;
+        const base=w(pool), start=base-ROM, end=start+190;
+        const overlaps=(lo,hi)=>start<hi&&lo<end;
+        if(start<HEADER||(start&1)||end>rom.length||overlaps(p,p+codeBytes)||overlaps(pool,pool+4))continue;
+        const widths=Array.from({length:94},(_,i)=>rom.readUInt8(start+3+2*i));
+        if(widths.some(x=>x<1||x>8)||new Set(widths).size<2)continue;
+        banks.set(base,widths);
+        sites.set(ROM+p+26,`R[3]=NativeMenuText.glyphAdvance(g,R[3],R[6],${hex(base)});`);
+        if(sites.size>16)return {sites:new Map(),banks:new Map()};
+    }
+    return {sites,banks};
+}
+function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,glyphAdvances){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
     lines.push("    static int read(Game g,int p){");
@@ -1341,6 +1370,14 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
             lines.push("        }break;");
         }
         lines.push("        }return word?g.rw(p+field):g.rb(p+field);","    }");
+    }
+    if(glyphAdvances?.size){
+        lines.push("    static int glyphAdvance(Game g,int address,int base,int expected){",
+            "        int d=address-expected;",
+            "        if(base==expected&&d>=2&&d<=188&&(d&1)==0)switch(expected){");
+        for(const [bank,widths] of glyphAdvances)
+            lines.push(`        case ${hex(bank)}:return "${widths.join("")}".charAt((d>>>1)-1)-'0';`);
+        lines.push("        }return g.rb(address+1);","    }");
     }
     if(fontMetrics?.size){
         lines.push("    static int metric(Game g,int p,int base){int i=p-base;switch(base){");
@@ -1440,4 +1477,4 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeMenuText.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,decode,emit,directiveReads};
+module.exports={prepareGlyphAdvances,prepare,decode,emit,directiveReads};
