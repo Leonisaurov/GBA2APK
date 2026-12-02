@@ -564,8 +564,10 @@ public final class Game {
     // Unchanged frames and repeated writes during one HBlank allocate nothing.
     // Index zero for the backdrop is recorded independently in DISPLAY_SAMPLE.
     private void preserveLayerPalette(){
-        if(activeRaster==null||activeRaster[VISIBLE_COMPLETE]!=0||
-            paletteRowsSampled==paletteRowsPreserved)return;
+        // Some diagnostics inject a read-only sample vector (without the
+        // frame-completion slot). It does not own mutable layer history.
+        if(activeRaster==null||paletteRowsSampled==paletteRowsPreserved||
+            activeRaster.length<=VISIBLE_COMPLETE||activeRaster[VISIBLE_COMPLETE]!=0)return;
         if(historicalLayerPalettes==null)historicalLayerPalettes=new byte[H][];
         Arrays.fill(historicalLayerPalettes,paletteRowsPreserved,paletteRowsSampled,palette.clone());
         paletteRowsPreserved=paletteRowsSampled;
