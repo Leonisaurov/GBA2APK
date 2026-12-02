@@ -31,7 +31,11 @@ function ownedPcm(rom,owner){
         for(let j=0;j<4;j++)if(b(data+length+j)!==(loop!==0xffffffff&&loop>=4?b(data+length-loop+j):128))return [];
         total+=length+4;
         if(total>LIMIT)return [];
-        samples.push({data,address:ROM+data,length,loop:loop|0,rate:h(p+18)});prev=o;
+        // mmutil aligns the next MSL entry independently of the four
+        // logical interpolation bytes. Prove only canonical fill; other
+        // bytes remain unreadable even though the sample body is valid.
+        const aligned=end===((last+3)&~3)&&Array.from({length:end-last},(_,i)=>b(last+i)).every(x=>x===0xba);
+        samples.push({data,address:ROM+data,length,loop:loop|0,rate:h(p+18),wordExtent:(aligned?end:last)-data});prev=o;
     }
     return samples;
 }
@@ -164,6 +168,7 @@ function emit(dir,rom,plan){
     out.push(`private static final int[] B={${samples.map(s=>hex(s.address)).join(",")}};`,
         `private static final int[] N={${samples.map(s=>s.length).join(",")}};`,
         `private static final int[] L={${samples.map(s=>s.loop).join(",")}};`,
+        `private static final int[] P={${samples.map(s=>s.wordExtent).join(",")}};`,
         "private static final String[][] D={");
     for(const s of samples){
         const chunk=[];
@@ -190,12 +195,14 @@ function emit(dir,rom,plan){
         "if((source&3)!=0||source<0x08000000||!ram(sp,40)||g.rw(sp+36)!=channel)return -1;",
         "int base=g.rw(sp+28),i=headerIndex(g,base,channel),start=(base+(g.rw(sp+16)>>>12))&~3;",
         "int relative=source-base,advance=source-start;",
-        "return i>=0&&relative>=0&&relative<=N[i]+4-n&&advance>=0&&advance<=392-n&&dest==scratch+advance?i:-1;}",
+        "boolean fits=i>=0&&relative>=0&&(relative<=N[i]+4-n||n==4&&relative<N[i]+4&&relative<=P[i]-4);",
+        "return fits&&advance>=0&&advance<=392-n&&dest==scratch+advance?i:-1;}",
         "private static int digit(int c){return c>='a'?c-'a'+26:c>='A'?c-'A':c>='0'?c-'0'+52:c=='+'?62:63;}",
         "static int read(int i,int k){String z=D[i][k/3072];int p=k%3072,j=(p/3)<<2;",
         "int v=digit(z.charAt(j))<<18|digit(z.charAt(j+1))<<12|digit(z.charAt(j+2))<<6|digit(z.charAt(j+3));",
         "return (v>>>(16-8*(p%3)))&255;}",
-        "static int word(int i,int a){int k=a-B[i];return read(i,k)|read(i,k+1)<<8|read(i,k+2)<<16|read(i,k+3)<<24;}}");
+        "private static int wordByte(int i,int k){if(k>=N[i]+4&&k<P[i])return 0xba;return read(i,k);}",
+        "static int word(int i,int a){int k=a-B[i];return wordByte(i,k)|wordByte(i,k+1)<<8|wordByte(i,k+2)<<16|wordByte(i,k+3)<<24;}}");
     if(plan.thumbSites?.size){
         const closing=out.pop();out.push(closing.slice(0,-1),
             `private static final int[] RATE={${samples.map(s=>s.rate).join(",")}};`,

@@ -33,10 +33,11 @@ for(const [source,entry,dest,start,scratch] of [[0x280,0x20,0x03001000,0x1900,0x
     h(start,2);h(start+2,1);
     for(const [i,x] of [0x40,0x84,0xe8].entries())w(start+12+4*i,x);
     for(const [i,x] of owner.sampleOffsets.entries()){
-        const n=i===0?44:76,loop=i===0?0xffffffff:12,p=start+x,dat=p+20;
+        const n=i===0?42:76,loop=i===0?0xffffffff:12,p=start+x,dat=p+20;
         w(p,n+16);rom[p+4]=1;rom[p+5]=24;w(p+8,n);w(p+12,loop);h(p+18,543+i);
         for(let j=0;j<n;j++)rom[dat+j]=i===0?j:80+j;
         for(let j=0;j<4;j++)rom[dat+n+j]=i===0?128:rom[dat+n-loop+j];
+        if(i===0)rom.fill(0xba,dat+n+4,dat+n+6);
     }
     const fx=source===0x280?0x2000:0x1f00,fxRead=fx+156;
     const fxSeq=(p,ops)=>ops.forEach((op,i)=>h(p+2*i,op));
@@ -88,7 +89,11 @@ for(const [source,entry,dest,start,scratch] of [[0x280,0x20,0x03001000,0x1900,0x
         const bad=Buffer.from(rom);bad[at]^=1;assert.equal(prep(bad).thumbSites.size,0);
     }
     assert.equal(plan.sites.size,38);assert.equal(plan.samples.length,2);
-    assert.deepEqual(plan.samples.map(q=>[q.length,q.loop]),[[44,-1],[76,12]]);
+    assert.deepEqual(plan.samples.map(q=>[q.length,q.loop]),[[42,-1],[76,12]]);
+    assert.equal(plan.samples[0].wordExtent,48);
+    const dirty=Buffer.from(rom);dirty[start+0x40+20+46]=0x7f;
+    assert.equal(prep(dirty).samples[0].wordExtent,46); // don't accept unknown filler
+
     for(const offset of [source+entry+0xf0,source+entry+0x2ec,source+entry+0x238,start+0x40+5,
         start+0x84+12,start+0x84+20+76,start+0x84+16]){
         const bad=Buffer.from(rom);bad[offset]^=1;
@@ -123,13 +128,16 @@ class MaxmodPcmProbe {
     scratch=${scratch},ch=g.chn,sp=0x03002700;
   eq(NativeMaxmodPcm.headerIndex(g,first,ch),0);
   eq(NativeMaxmodPcm.headerIndex(g,second,ch),-1);
-  eq(NativeMaxmodPcm.length(0),44);eq(NativeMaxmodPcm.loop(0),-1);
+  eq(NativeMaxmodPcm.length(0),42);eq(NativeMaxmodPcm.loop(0),-1);
   eq(NativeMaxmodPcm.length(1),76);eq(NativeMaxmodPcm.loop(1),12);
-  for(int i=0;i<44;i++)eq(NativeMaxmodPcm.read(0,i),i);
-  for(int i=44;i<48;i++)eq(NativeMaxmodPcm.read(0,i),128);
+  for(int i=0;i<42;i++)eq(NativeMaxmodPcm.read(0,i),i);
+  for(int i=42;i<46;i++)eq(NativeMaxmodPcm.read(0,i),128);
   for(int i=0;i<76;i++)eq(NativeMaxmodPcm.read(1,i),80+i);
   for(int i=76;i<80;i++)eq(NativeMaxmodPcm.read(1,i),144+i-76);
   eq(NativeMaxmodPcm.word(0,first),0x03020100);
+  eq(NativeMaxmodPcm.word(0,first+44),0xbaba8080);
+  eq(NativeMaxmodPcm.fetchIndex(g,first+40,ch,sp,scratch+40,scratch,8),-1); // no widened multiword carry
+
   eq(NativeMaxmodPcm.fetchIndex(g,first,ch,sp,scratch,scratch,40),0);
   eq(NativeMaxmodPcm.fetchIndex(g,first+40,ch,sp,scratch+40,scratch,4),0);
   eq(NativeMaxmodPcm.fetchIndex(g,first+44,ch,sp,scratch+44,scratch,4),0);
@@ -141,8 +149,8 @@ class MaxmodPcmProbe {
   g.phase=1<<12;eq(NativeMaxmodPcm.fetchIndex(g,first,ch,sp,scratch,scratch,40),0);
   g.phase=8<<12;eq(NativeMaxmodPcm.fetchIndex(g,first,ch,sp,scratch,scratch,40),-1);
   g.phase=0;g.saved=ch+4;eq(NativeMaxmodPcm.fetchIndex(g,first,ch,sp,scratch,scratch,40),-1);g.saved=ch;
-  eq(NativeMaxmodPcm.directIndex(g,first,sp,47,6016),0);
-  eq(NativeMaxmodPcm.directIndex(g,first,sp,48,6016),-1);
+  eq(NativeMaxmodPcm.directIndex(g,first,sp,45,6016),0);
+  eq(NativeMaxmodPcm.directIndex(g,first,sp,46,6016),-1);
   eq(NativeMaxmodPcm.directIndex(g,first,sp,4,6015),-1);
   eq(NativeMaxmodPcm.effectId(g,0x03002500,1),1);
   eq(NativeMaxmodPcm.effectOffset(1),0x84);eq(NativeMaxmodPcm.effectRate(1),544);
