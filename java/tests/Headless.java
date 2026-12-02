@@ -260,14 +260,14 @@ public final class Headless {
         check(g.rw(0x03000000)==0x12345678&&(g.rh(0x04000202)&0x800)!=0,"DMA3 copia e indica IRQ");
         g.wh(0x04000082,0x0300);g.ww(0x040000a0,0xff);g.ww(0x04000100,0x0080fffe);
         frame(g,buttons);short[] samples=new short[1];
-        check(g.drainAudio(samples)==1&&samples[0]==-128,"Direct Sound: PCM producido en Java");
+        check(g.drainAudio(samples)==1&&samples[0]==-64,"Direct Sound: FIFO A al 50% produce PCM en Java");
         Game gdma=new Game(bytes);
         gdma.ww(0x02000200,0x000000fe);
         gdma.ww(0x040000c8,0x02000200);gdma.ww(0x040000cc,0x040000a4);
         gdma.ww(0x040000d0,0xb6400000);
         gdma.wh(0x04000082,0x7000);gdma.ww(0x04000104,0x0080fffe);
         gdma.stepFrame(700000);
-        check(gdma.drainAudio(samples)==1&&samples[0]==-256,"DMA2 alimenta FIFO B con timer 1");
+        check(gdma.drainAudio(samples)==1&&samples[0]==-128,"DMA2 alimenta FIFO B al 50% con timer 1");
         g.ww(0x02001000,0x00000910);
         g.wb(0x02001004,0x10);g.wb(0x02001005,'A');g.wb(0x02001006,'B');g.wb(0x02001007,'C');
         g.wb(0x02001008,0x30);g.wb(0x02001009,2);
