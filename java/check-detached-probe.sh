@@ -13,11 +13,22 @@ node - "$d/input.gba" <<'NODE'
 const b=Buffer.alloc(0x300);
 b.writeUInt32LE(0xea00007e,0);
 b[0xb2]=0x96;
-b.writeUInt32LE(0xeafffffe,0x200);
+// Neutral loops; holding A takes a deliberate untranslated EWRAM destination.
+const code=[0xe59f0018,0xe1d010b0,0xe3110001,0x0a000001,0xeafffffa,
+            0xe1a00000,0xe3a00402,0xe12fff10,0x04000130];
+code.forEach((op,i)=>b.writeUInt32LE(op,0x200+4*i));
 require("node:fs").writeFileSync(process.argv[2],b);
 NODE
 RECOMP_BLOCKS=100 bash "$root/java/probe-detached.sh" "$d/input.gba" "$d/probe" 2
+ready='GBA2APK_DETACHED_READY'
 marker='GBA2APK_DETACHED_COMPLETE frames=2'
+ready_before_frame(){
+    # The JVM can print launch diagnostics on stderr before guest startup.
+    awk -v ready="$ready" '$0 == ready { seen=1 } /^FRAME 1 / { exit !seen }
+        END { if (!seen) exit 1 }' "$1"
+}
+ready_before_frame "$d/probe/run.log"
+[[ "$(grep -Fxc "$ready" "$d/probe/run.log")" == 1 ]]
 grep -Fxq "$marker" "$d/probe/run.log"
 grep -Fq 'Completó los cuadros solicitados' "$d/probe/status.txt"
 test ! -s "$d/probe/runtime-empty" && test -s "$d/probe/last.ppm"
@@ -33,16 +44,29 @@ expect_failure(){
 }
 headless "$d/normal-classes" "$d/input.gba" --raw 2 >"$d/normal.log"
 grep -q '^FRAME 2 ' "$d/normal.log"
-! grep -Fq 'GBA2APK_DETACHED_COMPLETE' "$d/normal.log"
+! grep -Fq 'GBA2APK_DETACHED_' "$d/normal.log"
 expect_failure "$d/normal-strict.log" env GBA2APK_REQUIRE_DETACHED=1 "${j}java" \
     -cp "$d/normal-classes" com.gba2apk.game.Headless "$d/probe/runtime-empty" --raw 2
 grep -Fq 'clases sin cartucho y entrada de cero bytes' "$d/normal-strict.log"
+! grep -Fxq "$ready" "$d/normal-strict.log"
 expect_failure "$d/nonempty.log" env GBA2APK_REQUIRE_DETACHED=1 "${j}java" \
     -cp "$d/probe/classes" com.gba2apk.game.Headless "$d/input.gba" --raw 2
 grep -Fq 'clases sin cartucho y entrada de cero bytes' "$d/nonempty.log"
+! grep -Fxq "$ready" "$d/nonempty.log"
+expect_failure "$d/bad-keys.log" env GBA2APK_REQUIRE_DETACHED=1 GBA2APK_KEYS=2:1 "${j}java" \
+    -cp "$d/probe/classes" com.gba2apk.game.Headless "$d/probe/runtime-empty" --raw 2
+grep -Fq 'Entrada fuera de rango' "$d/bad-keys.log"
+! grep -Fxq "$ready" "$d/bad-keys.log"
 expect_failure "$d/after-frames.log" env GBA2APK_REQUIRE_DETACHED=1 "${j}java" \
     -cp "$d/probe/classes" com.gba2apk.game.Headless "$d/probe/runtime-empty" --raw 2 "$d"
+ready_before_frame "$d/after-frames.log"
 grep -q '^FRAME 2 ' "$d/after-frames.log"
+expect_failure "$d/guest-stop.log" env GBA2APK_REQUIRE_DETACHED=1 GBA2APK_KEYS=1:1 "${j}java" \
+    -cp "$d/probe/classes" com.gba2apk.game.Headless "$d/probe/runtime-empty" --raw 2
+ready_before_frame "$d/guest-stop.log"
+grep -q '^FRAME 1 ' "$d/guest-stop.log"
+! grep -q '^FRAME 2 ' "$d/guest-stop.log"
+grep -Fq 'bloque sin traducir PC=2000000' "$d/guest-stop.log"
 # A launcher that exits zero but loses the completion line must not
 # leave a success status in the cold probe.
 mkdir -p "$d/launcher/bin"
@@ -63,4 +87,4 @@ fi
 expect_failure "$d/no-marker.log" env JAVA_HOME="$d/launcher" RECOMP_BLOCKS=100 \
     bash "$root/java/probe-detached.sh" "$d/input.gba" "$d/no-marker" 2
 grep -Fq 'No se confirmó la ejecución desligada' "$d/no-marker/status.txt"
-echo 'PASS contrato compilado y archivo vacío; modo normal intacto; sin marcador tras error de salida'
+echo 'PASS arranque verificado antes de FRAME 1, configuraciones inválidas sin READY, salida fallida sin COMPLETE y modo normal intacto'

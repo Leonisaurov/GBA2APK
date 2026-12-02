@@ -208,6 +208,7 @@ public final class Headless {
                     throw new IllegalArgumentException("Cuadro de snapshot inválido");
             }
             TouchKeys replayKeys=new TouchKeys();
+            if(requireDetached)System.out.println("GBA2APK_DETACHED_READY");
             try {
                 for(int i=g.frames();i<permittedFrames;i++){
                     Integer state=script.get(i);
