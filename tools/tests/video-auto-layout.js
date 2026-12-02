@@ -163,3 +163,35 @@ for(const mutate of [
     assert(!p.sites.has(BASE+t.at)&&!p.records.some(r=>r.src>=BASE+t.mapSrc));
 }
 console.log("PASS auto video source catalog: 4 equal maps, no fifth, two layouts and five rejected shapes");
+function animatedTiles(shift,eight){
+    const t=fixture(shift,eight),fun=0x490+shift,table=t.src+0x1c0,src=t.src+0x280;
+    const lit=(p,r,q,n)=>{t.h(p,0x4800|(r<<8)|((q-((p+4)&~3))>>2));t.w(q,n);};
+    const ops=[0xb500,0xb4f0,0,0x7c25,0x7c66,0x1c28,0x0080,0,0x583f,0x2f00,0xd102,
+        0x2000,0x6120,0xe7f3,0x2e00,0xd104,0x1c38,0,0,0x469e,0xf800];
+    ops.forEach((v,i)=>t.h(fun+2*i,v));
+    lit(fun+4,4,fun+0x38,0x02000600);lit(fun+14,7,fun+0x3c,BASE+table);
+    lit(fun+34,1,fun+0x40,0x06000200);lit(fun+36,3,fun+0x44,BASE+t.loader);
+    for(let i=0;i<6;i++){
+        const p=src+i*68;t.h(p,0);t.h(p+2,16);t.w(table+4*i,BASE+p);
+    }
+    t.w(table+20,0);t.w(table+24,BASE+src); // neighbor after sentinel
+    return {...t,fun,table,frameSrc:src};
+}
+for(const [shift,eight] of [[0,true],[0x100,false]]){
+    const t=animatedTiles(shift,eight),plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    const r=plan.records.filter(r=>r.src>=BASE+t.frameSrc);
+    assert(r.length===5&&r.every((row,i)=>row.src===BASE+t.frameSrc+68*i&&row.kind===(eight?"tiles8":"tiles4")));
+    const java=plan.sites.get(BASE+t.fun+16);
+    assert(java.includes("R[0]==20 ? 0x0")&&!java.includes("R[0]==24")&&java.endsWith("g.rw(R[7]+R[0]);"));
+}
+for(const mutate of [
+    t=>t.w(t.table+20,BASE+t.frameSrc),
+    t=>t.h(t.fun+18,0x2e00), t=>t.h(t.fun+24,0x6160),
+    t=>t.w(t.table+8,BASE+t.frameSrc+4*68),
+    t=>t.h(t.frameSrc+68+2,15),
+]){
+    const t=animatedTiles(0,true);mutate(t);
+    const p=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    assert(!p.sites.has(BASE+t.fun+16)&&!p.records.some(r=>r.src>=BASE+t.frameSrc));
+}
+console.log("PASS auto video animation catalog: 5 ordered frames and one sentinel in two layouts, 5 rejected controls");

@@ -129,6 +129,34 @@ exports.discover=function(rom,sourceSites=null){
             `R[0] = `+group.map((p,i)=>`R[1]==${hex(sourceTable)} && R[0]==${i*4} ? ${hex(base+p)} : `).join("")+
             "g.rw(R[1]+R[0]);");
     }
+    // Frame selector which restarts on a zero pointer, then forwards a
+    // non-null frame to the same proved packed loader and tile destination.
+    const animation=[0xb500,0xb4f0,0x4c00,0x7c25,0x7c66,0x1c28,0x0080,0x4f00,0x583f,0x2f00,
+        0xd102,0x2000,0x6120,0xe7f3,0x2e00,0xd104,0x1c38,0x4900,0x4b00,0x469e,0xf800];
+    if(layout)for(const at of calls){
+        const start=at-40,codeSize=42;
+        if(!form(start,animation))continue;
+        const counter=load(start+4,4),sourceTable=load(start+14,7),dest=load(at-6,1),target=load(at-4,3);
+        if(counter===null||sourceTable===null||dest===null||target===null||!entries.has(target|1)||
+            (target&1)||(counter&3)||(dest&3)||counter<0x02000000||counter+20>0x02040000)continue;
+        const table=sourceTable-base;
+        const pools=[start+4,start+14,at-6,at-4].map(slot);
+        const protectedRanges=[[start,codeSize],[target-base,op.length*2],...pools.map(p=>[p,4])];
+        const blocked=(p,n)=>protectedRanges.some(([a,m])=>overlap(a,m,p,n));
+        if((table&3)||!mapped(table,24)||blocked(table,24)||w(table+20)!==0||
+            pools.some(p=>overlap(p,4,start,codeSize)))continue;
+        const src=w(table),off=src-base;
+        if((off&3)||!mapped(off,4)||h(off)!==0)continue;
+        const len=h(off+2)*4,stride=4+len,kind=classify(dest,len,mode,cfg);
+        if(!len||kind!=="tiles4"&&kind!=="tiles8"||!mapped(off,5*stride)||
+            blocked(off,5*stride)||overlap(off,5*stride,table,24))continue;
+        const group=Array.from({length:5},(_,i)=>off+i*stride);
+        if(group.some((p,i)=>w(table+4*i)!==base+p||h(p)!==0||h(p+2)*4!==len))continue;
+        for(const p of group)if(!add(target,base+p,dest,len,kind))return "";
+        if(sourceSites)sourceSites.set(base+start+16,
+            `R[7] = `+[...group.map(p=>base+p),0].map((ptr,i)=>
+                `R[7]==${hex(sourceTable)} && R[0]==${i*4} ? ${hex(ptr)} : `).join("")+"g.rw(R[7]+R[0]);");
+    }
     // Appending up to two already witnessed packed tile ranges may advance
     // the destination. Require the exact owned records, not just plausible
     // words at source addresses, and do not feed newly proved rows as roots.
