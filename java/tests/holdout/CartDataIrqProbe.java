@@ -11,6 +11,20 @@ final class CartDataIrqProbe {
             throw new AssertionError("did not complete");
         int[] offsets={0,4,8,12,16,20,0x3c,0x40,0x44,0x48};
         for(int i=0;i<offsets.length;i++)System.out.printf(java.util.Locale.ROOT,"%s%08x",i==0?"":" ",g.rw(0x02000a00+offsets[i]));
-        System.out.println();
+        // Isolate the existing dispatch accounting: exercise the identical
+        // guest instructions, but do not advance timers or deliver IRQs.
+        Game isolated=new Game(new byte[0]);
+        int charge=0;boolean measure=false;
+        for(int n=0;n<256;n++){
+            int pc=isolated.pc();
+            if(pc==0x08000300)measure=true;
+            if(pc==0x08000500)break;
+            int used=Program.run(isolated,pc|((isolated.CPSR&Game.CPSR_T)!=0?1:0));
+            if(used<=0)throw new AssertionError("missing isolated dispatch");
+            if(measure)charge+=used;
+        }
+        if(isolated.pc()!=0x08000500||isolated.R[3]!=12||isolated.rw(0x02000a0c)!=0x5aa57491)
+            throw new AssertionError("isolated control changed guest instructions");
+        System.out.printf(java.util.Locale.ROOT," %08x%n",charge);
     }
 }

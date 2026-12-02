@@ -41,40 +41,50 @@ branch_key: .word measure+use_thumb
 .thumb
 measure:
     movs r3,#0
+timer_start:
     str r2,[r4]
-.macro read_one
+.macro read_one id
+dense_load_\id:
     ldr r6, cartridge_word
+dense_nop_\id:
     nop
+dense_write_\id:
     str r6,[r7,#12]
+dense_inc_\id:
     adds r3,#1
 .endm
 .else
 .arm
 measure:
     mov r3,#0
+timer_start:
     str r2,[r4]
-.macro read_one
+.macro read_one id
+dense_load_\id:
     ldr r6, cartridge_word
+dense_nop_\id:
     nop
+dense_write_\id:
     str r6,[r7,#12]
+dense_inc_\id:
     add r3,r3,#1
 .endm
 .endif
-.rept 3
-    read_one
-.endr
+    read_one 0
+    read_one 1
+    read_one 2
 cut_three:
-.rept 3
-    read_one
-.endr
+    read_one 3
+    read_one 4
+    read_one 5
 cut_six:
-.rept 3
-    read_one
-.endr
+    read_one 6
+    read_one 7
+    read_one 8
 cut_nine:
-.rept 3
-    read_one
-.endr
+    read_one 9
+    read_one 10
+    read_one 11
 .if use_thumb
     ldr r0, finish_key
     bx r0
@@ -129,4 +139,11 @@ cartridge_word: .word 0x5aa57491
 seed_three: b cut_three
 seed_six:   b cut_six
 seed_nine:  b cut_nine
-.org 0x800
+seed_dense_timer: b timer_start
+.irp id,0,1,2,3,4,5,6,7,8,9,10,11
+seed_dense_load_\id: b dense_load_\id
+seed_dense_nop_\id: b dense_nop_\id
+seed_dense_write_\id: b dense_write_\id
+seed_dense_inc_\id: b dense_inc_\id
+.endr
+.org 0x900

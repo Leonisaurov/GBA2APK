@@ -125,3 +125,34 @@ variante automática 7/12. mGBA observa ARM 3/5 y Thumb 2/4 con estos
 umbrales. JVM confirma una sola entrada en la rutina, las 12 cargas,
 sus valores y el retorno al PC/mode ARM esperado. No se ha corregido
 el prefetch ni el reloj predeterminado y no se reclama latencia exacta.
+
+**Control denso y coste de despacho:** con `GBA2APK_IRQ_DENSE=1`
+se habilita además un perfil exclusivamente de diagnóstico que fuerza
+un corte por instrucción de la secuencia medida. No se ejecutan las
+ramas de ese perfil. El arnés suma también los costes devueltos por
+`Program.run` para el camino completo hasta el final de la medida,
+en una JVM separada que no avanza dispositivos ni entrega IRQs.
+
+Los cuatro cortes Java fetch (unido, manual, automático y denso)
+suman **206 ARM / 106 Thumb** para ambos WAITCNT. Aun así, los
+contadores al entregar la IRQ son **12, 9, 7, 7**, respectivamente.
+El corte por instrucción mueve otra vez el valor visto del timer
+pero no reduce las siete cargas. El control descubre además que el
+redondeo por bloque del modo predeterminado añade una unidad ARM
+al partir manualmente (65→66); en Thumb queda 61→61. No se mide
+tiempo de CPU del host.
+
+En este caso, el coste de despacho optativo sólo contabiliza fetch
+de instrucciones sin prefetch; el valor tipado no aplica la espera
+del acceso literal de datos GamePak que sí ejecuta mGBA. El resto
+de la discrepancia no se elimina agregando cortes, y no se atribuye
+por completo a una sola parte (también quedan la interacción de la
+cola de prefetch y la entrada al IRQ). Siguiente paso general:
+anotar AOT los accesos de datos demostrados aun cuando su valor sea
+Java constante; combinar esos accesos con fetch y WAITCNT en una
+línea temporal optativa, avanzar dispositivos al retiro y verificar
+la admisión de IRQ con el siguiente PC. Antes de ampliar cobertura
+o habilitar predeterminados, contrastar datos ROM frente a RAM,
+WAITCNT con/sin prefetch, dirección y anchura, predicado inhibido y
+los modos de IRQ. No cambiar el valor de ninguna carga ni emular
+accesos a una ROM ausente.
