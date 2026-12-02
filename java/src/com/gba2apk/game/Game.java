@@ -2331,6 +2331,10 @@ public final class Game {
     private static final int[][] SW={{8,16,32,64},{16,32,32,64},{8,8,16,32}};
     private static final int[][] SH={{8,16,32,64},{8,8,16,32},{16,32,32,64}};
     private void objects(int ctrl,int mode,boolean maskOnly){
+        // This vertical phase uses the captured register state, not the
+        // horizontal resolved-layer latch. Mid-frame MOSAIC changes require
+        // a separate hardware phase oracle.
+        int mosaicHeight=1+((io[0x4d]>>>4)&15);
         for(int i=0;i<128;i++){
             int a0=raw16(oam,i*8),a1=raw16(oam,i*8+2),a2=raw16(oam,i*8+4),shape=a0>>>14;
             boolean rot=(a0&0x100)!=0,doubled=rot&&(a0&0x200)!=0;
@@ -2348,14 +2352,17 @@ public final class Game {
             if(mode>=3&&base<512)continue;
             if(deep)base&=~1;
             int stride=one?(w/8)*(deep?2:1):32;
-            for(int y=Math.max(0,-oy),ys=Math.min(bh,H-oy);y<ys;y++)
+            for(int y=Math.max(0,-oy),ys=Math.min(bh,H-oy);y<ys;y++){
+              // Keep the true output bounds and Y. Sample a screen-aligned
+              // line, clamped to this OBJ's top, before either transform.
+              int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,mosaicHeight)-oy);
               for(int x=Math.max(0,-ox),xs=Math.min(bw,W-ox);x<xs;x++){
                 int u,v;
                 if(rot){
-                    int dx=x-bw/2,dy=y-bh/2;
+                    int dx=x-bw/2,dy=sampleY-bh/2;
                     u=((a*dx+b*dy)>>8)+w/2;v=((cMat*dx+d*dy)>>8)+h/2;
                     if(u<0||u>=w||v<0||v>=h)continue;
-                }else{u=(a1&0x1000)!=0?w-1-x:x;v=(a1&0x2000)!=0?h-1-y:y;}
+                }else{u=(a1&0x1000)!=0?w-1-x:x;v=(a1&0x2000)!=0?h-1-sampleY:sampleY;}
                 int t=base+(v>>>3)*stride+(u>>>3)*(deep?2:1);
                 int address=0x10000+(((t&1023)*32+(v&7)*(deep?8:4)+(deep?(u&7):(u&7)/2))&0x7fff);
                 int c=vram[address]&255;if(!deep)c=(c>>((u&1)*4))&15;
@@ -2369,6 +2376,7 @@ public final class Game {
                     objPri[dst]=prio;
                     objColor[dst]=color|((a0&0x1000)!=0?OBJ_MOSAIC:0);
                 }
+              }
             }
         }
     }
