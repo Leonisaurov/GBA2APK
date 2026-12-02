@@ -2189,3 +2189,70 @@ module.exports.cLocaleCaseConversion=function(rom){
     }
     return sites;
 };
+
+// Tonc's 512-sample signed 4.12 sine LUT:
+// https://www.coranac.com/tonc/text/fixed.htm
+// Match every sample, then lower the verified signed fetch to StrictMath.
+// The table is not emitted, and the original signed post-shift remains.
+module.exports.toncSineSamples=function(rom){
+    const ROM=0x08000000,sites=new Map(),tables=new Map(),find=require("./halfword-candidates");
+    const fit=(p,n)=>Number.isInteger(p)&&p>=0xc0&&p+n<=rom.length,
+        h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const eq=(p,...ops)=>fit(p,ops.length*2)&&ops.every((x,i)=>h(p+2*i)===x);
+    const literal=(p,reg)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|reg<<8))return null;
+        const pool=((p+4)&~3)+4*(h(p)&255);
+        return fit(pool,4)?{pool,base:w(pool)}:null;
+    };
+    const b=p=>fit(p,2)&&(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
+    const hex=x=>"0x"+x.toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    function table(lit,start,end){
+        if(!lit)return false;
+        const s=lit.base-ROM;
+        if((s&1)||!fit(s,1024)||overlap(s,1024,lit.pool,4)||overlap(s,1024,start,end-start))return false;
+        if(!tables.has(s)){
+            let exact=true;
+            for(let i=0;i<512;i++){
+                if((h(s+i*2)<<16>>16)!==Math.trunc(4096*Math.sin(i*(Math.PI/256)))){exact=false;break;}
+            }
+            tables.set(s,exact);
+        }
+        return tables.get(s);
+    }
+    function emit(p,input,base,dst,direct,extra){
+        const r=`R[${input}]`;
+        sites.set(ROM+p,{
+            guard:`Program.NO_CARTRIDGE&&R[${base}]==${hex(direct)}&&${r}>=0&&${r}<=1022&&(${r}&1)==0${extra}`,
+            assignment:`R[${dst}]=(int)(4096.0*StrictMath.sin(${r}*(StrictMath.PI/512.0)));`,
+        });
+    }
+    let scanned=0;
+    for(const p of find(rom,0xfe00,0x5e00,0xc4,rom.length-3)){
+        if(++scanned>65536||sites.size>64)return new Map();
+        const op=h(p),dst=op&7,r0=op>>>3&7,r1=op>>>6&7,shift=h(p-2);
+        if(r0===r1||(shift&0xffc0)!==0x0040)continue;
+        const index=shift&7,phase=shift>>>3&7;
+        if(index!==r0&&index!==r1)continue;
+        const base=index===r0?r1:r0,post=h(p+2);
+        // ASRS of the signed sample; reject unsigned, unrelated or
+        // differently consumed loads even if their data happens to fit.
+        if((post&0xfff8)!==(0x12c0|dst<<3))continue;
+        const lit=literal(p-4,base);
+        if(phase!==base&&table(lit,p-4,p+4)){
+            const link=phase===index?"":`&&R[${phase}]==(R[${index}]>>>1)`;
+            emit(p,index,base,dst,lit.base,link);
+            continue;
+        }
+        // Framed dialog: SP+56 owns the table; SP+0 retains a +6 clock
+        // that wraps at 512 before this saved-phase corridor.
+        const producer=p-0x2ce,tick=p-0xd4,source=literal(producer,3);
+        if(op!==0x5e9b||!eq(p-6,0x9b00,0x9a0e,0x005b)||!eq(p+2,0x12db,0x4699)||
+            !eq(producer+2,0x930e,0xaf18)||!eq(tick,0x9b00,0x3306,0x001a,0x9300,0x2380,0x009b,0x429a,0xda00)||
+            !eq(tick+18,0x2300,0x9300)||b(tick+16)!==producer+6||b(tick+22)!==producer+6||
+            !table(source,producer,p+6))continue;
+        emit(p,index,base,dst,source.base,
+            `&&(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=0x0203ffc4)||(R[13]>=0x03000000&&R[13]<=0x03007fc4))&&`+
+            `g.rw(R[13]+56)==${hex(source.base)}&&g.rw(R[13])==(R[${index}]>>>1)`);
+    }
+    return sites;
+};

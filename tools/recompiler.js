@@ -50,6 +50,7 @@ const newScalarProof=scalarModule?.(rom),scalarFieldSites=new Set(),pointerCopie
 const directText=scalarModule?.stringConsumerLiterals(rom)??[];
 const kickTables=scalarModule?.kickTables(rom),coordinatePairs=scalarModule?.periodicCoordinatePairs(rom);
 const cLocaleCase=scalarModule?.cLocaleCaseConversion(rom);
+const toncSine=scalarModule?.toncSineSamples(rom);
 const compactActionModule=noCartridge?require("./compact-action-lists"):null;
 const compactActions=compactActionModule?.prepare(rom);
 const taggedSlices=scalarModule?.taggedSliceDescriptors(rom);
@@ -1331,7 +1332,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
           ["gbfs-effects",gbfsEffect?.sites.get(a)],["maxmod-directory",maxmodDirectory?.sites.get(a)],["maxmod-instrument-direct",maxmodInstrument?.directSites?.get(a)],["maxmod-sample-direct",maxmodSample?.updater?.sites.get(a)],["maxmod-ui-effect",maxmodPcm?.thumbSites?.get(a)],["maxmod-sine",maxmodPitch?.sine?.get(a)],["maxmod-fraction",maxmodPitch?.fraction?.sites.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
           ["vram-tile-table",vramUploads?.tableSites.get(a)],["connected-tile-index",vramUploads?.edgeLookupSites.get(a)],["tile-pointer-row",vramUploads?.pointerLookupSites.get(a)],["tagged-slice",taggedSlices?.sites.get(a)],
           ["packed-slice",sliceTiles?.sites.get(a)],["atlas-index",atlasIndices?.sites.get(a)],
-          ["compact-action-lists",compactActions?.sites.get(a)],["signed-displacement-pairs",kickTables?.get(a)],["periodic-coordinate-pairs",coordinatePairs?.get(a)],["c-locale-case",cLocaleCase?.get(a)],["scalar-field",field],
+          ["compact-action-lists",compactActions?.sites.get(a)],["signed-displacement-pairs",kickTables?.get(a)],["periodic-coordinate-pairs",coordinatePairs?.get(a)],["c-locale-case",cLocaleCase?.get(a)],["tonc-sine",toncSine?.get(a)],["scalar-field",field],
         ],auditPath?`thumb:${a}`:undefined);
       }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
