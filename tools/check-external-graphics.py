@@ -90,19 +90,33 @@ def main():
         for name, rom in roms.items():
             out = Path(temp) / name
             env["GBA2APK_EXPECT_ROM_SHA256"] = ROM_HASHES[name]
-            result = subprocess.run(["bash", str(ROOT / "java/probe-detached.sh"),
-                                     str(rom), str(out), str(FRAMES)],
-                                    env=env, timeout=120, check=False)
+            timeout = False
+            try:
+                result = subprocess.run(["bash", str(ROOT / "java/probe-detached.sh"),
+                                         str(rom), str(out), str(FRAMES)],
+                                        env=env, timeout=120, check=False)
+            except subprocess.TimeoutExpired:
+                timeout = True
             transcript = out / "run.log"
-            frames = [int(n) for n in re.findall(r"^FRAME (\d+)\b", transcript.read_text(), re.M)
-                      ] if transcript.is_file() else []
+            frames = [int(n) for n in re.findall(r"^FRAME (\d+)\b",
+                      transcript.read_text(errors="replace"), re.M)] if transcript.is_file() else []
+            count = dict(completeFrames=len(frames))
             cartridge = out / "runtime-empty"
             detached = cartridge.is_file() and cartridge.stat().st_size == 0
-            if result.returncode or not detached or frames != list(range(1, FRAMES + 1)):
-                results[name] = dict(verdict="blocked", completeFrames=len(frames))
+            if timeout:
+                results[name] = dict(verdict="blocked", stage="timeout", **count)
+            elif result.returncode or not detached or frames != list(range(1, FRAMES + 1)):
+                results[name] = dict(verdict="blocked", stage="execution", **count)
             else:
-                results[name] = dict(**compare(out / "last.ppm", expected[name]),
-                                     completeFrames=len(frames))
+                # A bad artifact is not a measured pixel mismatch. Keep
+                # untrustworthy reference/configuration errors fatal.
+                reference = expected[name]
+                if len(reference) != W*H:
+                    raise ValueError("expected one reference RGB tuple per pixel")
+                try:
+                    results[name] = dict(**compare(out / "last.ppm", reference), **count)
+                except (OSError, ValueError):
+                    results[name] = dict(verdict="blocked", stage="artifact", **count)
     print(json.dumps({"source": SOURCE, "profile": "empty", "cartridgeAtRuntime": False,
                       "results": results}, indent=2))
     return int(any(row["verdict"] != "verified" for row in results.values()))
