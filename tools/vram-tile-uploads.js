@@ -12,7 +12,7 @@ const FILL=[
 ];
 const COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
 function vramTileUploads(rom,banks){
-    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map(),edgePlans:[],edgeSites:new Map(),edgeLookupSites:new Map()},size=rom.length,
+    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map(),edgePlans:[],edgeSites:new Map(),edgeLookupSites:new Map(),pointerPlans:[],pointerSites:new Map(),pointerLookupSites:new Map()},size=rom.length,
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
     const entries=new Set(),fills=new Set(),scopes=new Map();
     let totalRows=0;
@@ -141,7 +141,8 @@ function vramTileUploads(rom,banks){
                    assignment:`NativeVramTiles.Grid${i}.apply(g);`});
         result.gridSites.set(key,rows);
     });
-    result.edgePlans=connectedTileAtlases(rom,result.gridPlans,fit,literal,call);
+    const connected=connectedTileAtlases(rom,result.gridPlans,fit,literal,call);
+    result.edgePlans=connected.edges;result.pointerPlans=connected.pointers;
     result.edgePlans.forEach((plan,i)=>{
         const key=plan.entry+72,rows=result.edgeSites.get(key)||[];
         rows.push({guard:`Program.NO_CARTRIDGE&&g.cond(10)&&NativeVramTiles.Edge${i}.matches(g)`,
@@ -150,6 +151,16 @@ function vramTileUploads(rom,banks){
         result.edgeLookupSites.set(plan.site,{
             guard:`Program.NO_CARTRIDGE&&R[2]==${hex(plan.map)}&&R[3]>=0&&R[3]<${2*plan.indices.length}&&(R[3]&1)==0`,
             assignment:`R[1]=NativeVramTiles.Edge${i}.index(R[3]>>>1);`,
+        });
+    });
+    result.pointerPlans.forEach((plan,i)=>{
+        const key=plan.entry+72,rows=result.pointerSites.get(key)||[];
+        rows.push({guard:`Program.NO_CARTRIDGE&&g.cond(10)&&NativeVramTiles.Pointer${i}.matches(g)`,
+                   assignment:`NativeVramTiles.Pointer${i}.apply(g);`});
+        result.pointerSites.set(key,rows);
+        result.pointerLookupSites.set(plan.site,{
+            guard:`Program.NO_CARTRIDGE&&R[3]==${hex(plan.base)}&&R[2]>=0&&R[2]<64&&(R[2]&3)==0&&R[9]>=0&&R[9]<7&&((R[2]>>>2)&7)==R[9]`,
+            assignment:`R[1]=NativeVramTiles.Pointer${i}.pointer(R[2]>>>2);`,
         });
     });
     for(const [entry,rows] of scopes){
@@ -235,7 +246,7 @@ function indexedHalfwordGrids(rom,fit,literal,call,entries){
 // A closed local switch consumes a connected-grid record, then each
 // connected skin uses the same permutation from edge code to tile index.
 function connectedTileAtlases(rom,gridPlans,fit,literal,call){
-    const h=p=>rom.readUInt16LE(p),out=[];
+    const h=p=>rom.readUInt16LE(p),out=[],pointers=[];
     for(const grid of gridPlans){
         if(grid.slot!==1)continue;
         const owner=grid.callSite;
@@ -277,10 +288,36 @@ function connectedTileAtlases(rom,gridPlans,fit,literal,call){
                 (a<ROM+p+0x400&&a+bytes>ROM+owner-102)))continue;
             for(const arm of arms)out.push({...arm,map:stackMap,indices,entry:grid.entry,
                 bytes:Array.from({length:bytes},(_,i)=>rom.readUInt8(arm.asset-ROM+i))});
+            // Two selector arms share a second layout: an 8-wide pointer
+            // row for each mode, and only the first seven columns can be
+            // selected by the owner loop. Each pointer selects one 4bpp tile.
+            if(h(owner-56)===0x9306){
+                const pointerTable=literal(owner-60,3);
+                for(const absolute of targets){
+                    const a=absolute-ROM,ref=(pointerTable??0)-ROM;
+                    if(!fit(a,20)||!fit(ref,64)||(ref&3)||
+                        ![0x00d2,0x9b06,0x444a,0x0092,0x58d1,0x0020,0x2220].every((x,i)=>h(a+2*i)===x)||
+                        call(a+14)!==call(owner)||a+18!==arms[0].tail)continue;
+                    // R9 counts pieces; the same owner advances and tests it
+                    // against seven before the loop is revisited.
+                    const bump=a+18+66;
+                    if(!fit(bump-6,12)||h(bump-6)!==0x44e1||h(bump)!==0x464b||h(bump+2)!==0x2b07||
+                        (h(bump+4)&0xff00)!==0xd100)continue;
+                    const ptrs=Array.from({length:16},(_,i)=>rom.readUInt32LE(ref+4*i));
+                    const start=Math.min(...ptrs),size=16*32;
+                    if(!fit(start-ROM,size)||(start&3)||new Set(ptrs).size!==16||
+                       ptrs.some(x=>x<start||x>=start+size||((x-start)&31)!==0)||
+                       (start<pointerTable+64&&start+size>pointerTable)||
+                       (start<ROM+p+0x400&&start+size>ROM+owner-102))continue;
+                    pointers.push({site:absolute+8,link:(absolute+18)|1,base:pointerTable,start,ptrs,entry:grid.entry,
+                        bytes:Array.from({length:size},(_,i)=>rom.readUInt8(start-ROM+i))});
+                    break;
+                }
+            }
             break;
         }
     }
-    return out;
+    return {edges:out,pointers};
 }
 function selectedTilePages(rom,fit,literal,call,entries,banks){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),result=[];
@@ -356,7 +393,7 @@ function selectedTilePages(rom,fit,literal,call,entries,banks){
 // A return-address search narrows the candidate group before checking the
 // original R0/R1/R2 and the optional published pointer. No program state is
 // changed by a match. Assets that are exact slices reuse the original data.
-function emit(dir,dispatches,gridPlans=[],edgePlans=[]){
+function emit(dir,dispatches,gridPlans=[],edgePlans=[],pointerPlans=[]){
     const out=["package com.gba2apk.game;","final class NativeVramTiles {"];
     dispatches.forEach((pending,index)=>{
         const rows=pending.slice().sort((a,b)=>a.link-b.link||a.source-b.source||a.dst-b.dst),assets=[];
@@ -424,6 +461,25 @@ static boolean matches(Game g){
 }
 static void apply(Game g){
     int[] r=g.R;int off=r[1]-${hex(plan.asset)};
+    for(int i=3;i<=10;i++,off+=4)r[i]=(TILES.charAt(off)&255)|((TILES.charAt(off+1)&255)<<8)|
+        ((TILES.charAt(off+2)&255)<<16)|((TILES.charAt(off+3)&255)<<24);
+    r[1]+=32;
+}
+}`);
+    });
+    pointerPlans.forEach((plan,index)=>{
+        out.push(`static final class Pointer${index}{`,
+            'private static final String TILES="'+plan.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'";',
+            `private static final int[] PTRS={${plan.ptrs.map(hex).join(",")}};
+static int pointer(int i){return PTRS[i];}
+static boolean matches(Game g){
+    int[] r=g.R;
+    return r[14]==${hex(plan.link)}&&r[2]==0&&r[0]==r[4]&&
+        r[0]>=0x06010000&&r[0]<=0x06017fe0&&(r[0]&31)==0&&r[9]>=0&&r[9]<7&&
+        (r[1]==PTRS[r[9]]||r[1]==PTRS[r[9]+8]);
+}
+static void apply(Game g){
+    int[] r=g.R;int off=r[1]-${hex(plan.start)};
     for(int i=3;i<=10;i++,off+=4)r[i]=(TILES.charAt(off)&255)|((TILES.charAt(off+1)&255)<<8)|
         ((TILES.charAt(off+2)&255)<<16)|((TILES.charAt(off+3)&255)<<24);
     r[1]+=32;

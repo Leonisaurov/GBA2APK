@@ -45,6 +45,14 @@ public final class SemanticRamTablesProbe {
         NativeLocalThumbDispatch.B0.target1(g);
         eq(0x08000430,g.R[3],"unmatched table uses original emitted bus read");
         eq(testedReads+1,g.reads,"one original bus access on mismatch");
+        g.R[9]=2;g.R[0]=g.R[4]=0x06010200;g.R[2]=0;g.R[14]=0x080090f1;
+        g.R[1]=NativeVramTiles.Pointer0.pointer(2);
+        eq(0x080069c0,g.R[1],"permuted pointer table preserves address");
+        if(!NativeVramTiles.Pointer0.matches(g))throw new AssertionError("valid pointer tile refused");
+        NativeVramTiles.Pointer0.apply(g);
+        eq(0x080069e0,g.R[1],"tile pointer writeback");
+        g.R[1]=NativeVramTiles.Pointer0.pointer(1);
+        if(NativeVramTiles.Pointer0.matches(g))throw new AssertionError("tile from unrelated column accepted");
         System.out.println("PASS generated grid packing and both Thumb table registers/guards");
     }
 }

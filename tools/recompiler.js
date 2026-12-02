@@ -1102,7 +1102,7 @@ function buildBlockTop(addr, thumb, queue) {
           ["erased-save-slot",erasedSlotScan?.sites.get(a)],["ordinary-cart-mode",ordinaryCartMode?.sites.get(a)],
           ["gbfs-archive",gbfsArchiveLookup?.sites.get(a)],["gbfs-member",gbfsMemberLookup?.sites.get(a)],
           ["gbfs-effects",gbfsEffect?.sites.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
-          ["vram-tile-table",vramUploads?.tableSites.get(a)],["connected-tile-index",vramUploads?.edgeLookupSites.get(a)],["tagged-slice",taggedSlices?.sites.get(a)],
+          ["vram-tile-table",vramUploads?.tableSites.get(a)],["connected-tile-index",vramUploads?.edgeLookupSites.get(a)],["tile-pointer-row",vramUploads?.pointerLookupSites.get(a)],["tagged-slice",taggedSlices?.sites.get(a)],
           ["packed-slice",sliceTiles?.sites.get(a)],["atlas-index",atlasIndices?.sites.get(a)],
           ["scalar-field",field],
         ],auditPath?`thumb:${a}`:undefined);
@@ -1839,7 +1839,7 @@ if (javaDir) {
     const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
     if(packedSample)emitted=packedSample;
     const immutableReads=ins.thumb?[["immutable-cart",normalGamePak?.sites.get(address)]]:[
-      ["vram-upload",vramUploads?.sites.get(address)],["indexed-halfword-grid",vramUploads?.gridSites.get(address)],["connected-tile-atlas",vramUploads?.edgeSites.get(address)],["decimal-or-marker",decimalPairs?.sites.get(address)],
+      ["vram-upload",vramUploads?.sites.get(address)],["indexed-halfword-grid",vramUploads?.gridSites.get(address)],["connected-tile-atlas",vramUploads?.edgeSites.get(address)],["tile-pointer-row-copy",vramUploads?.pointerSites.get(address)],["decimal-or-marker",decimalPairs?.sites.get(address)],
       ["packed-tile-pair",packedTilePairs?.sites.get(address)],["partial-palette",partialPalettes?.armSites.get(address)]];
     emitted=guardedMemory.lower(emitted,immutableReads,auditPath?`ram-${ins.thumb?"thumb":"arm"}:${address}`:undefined);
     if(!ins.thumb&&indexedSprites?.assets.size&&spriteLayoutModule.indexedCopyLoop(rom,bank,ins.offset))
@@ -1901,8 +1901,8 @@ if (javaDir) {
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(ramMixerPcm?.groups.length)ramMixerPcmModule.emit(javaDir,rom,ramMixerPcm.groups);
-  if(vramUploads&&(vramUploads.dispatches.length||vramUploads.gridPlans.length||vramUploads.edgePlans.length))
-    vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans,vramUploads.edgePlans);
+  if(vramUploads&&(vramUploads.dispatches.length||vramUploads.gridPlans.length||vramUploads.edgePlans.length||vramUploads.pointerPlans.length))
+    vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans,vramUploads.edgePlans,vramUploads.pointerPlans);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
   if(typedCrt.length||initRanges.length||armStartupBanks.length)
     require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges,armStartupBanks);

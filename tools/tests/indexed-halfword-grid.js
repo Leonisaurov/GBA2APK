@@ -39,12 +39,20 @@ function fixture(mutator){
     // A distinct local eight-way switch routes to four connected-tile
     // arms, including one map that is recovered from a stack slot.
     const sw=p+52,table=0x3200,map=0x3100,tail=p+0xf0;
-    const targets=[p+0x170,p+0x170,p+0x178,p+0x178,p+0x180,p+0x198,p+0x1b0,p+0x1c8];
+    const targets=[tail-18,tail-18,p+0x178,p+0x178,p+0x180,p+0x198,p+0x1b0,p+0x1c8];
     literal(p-64,3,ROM+table,6);h(p-62,0x9300);
     literal(p-54,3,ROM+map,7);h(p-50,0x9307);
     [0x3a07,0x2a07,0xd810,0x9800,0x0091,0x5841,0x468f].forEach((x,i)=>h(sw-10+2*i,x));
     targets.forEach((addr,i)=>w(table+4*i,ROM+addr));
-    h(targets[0],0x2001);h(targets[2],0x2002);
+    const pointerTable=0x2900,pointerData=0x6800;
+    literal(p-60,3,ROM+pointerTable,9);h(p-56,0x9306);
+    const ptrArm=targets[0],pd=(v-ptrArm-18)>>1;
+    [0x00d2,0x9b06,0x444a,0x0092,0x58d1,0x0020,0x2220].forEach((x,i)=>h(ptrArm+2*i,x));
+    h(ptrArm+14,0xf000|((pd>>11)&2047));h(ptrArm+16,0xf800|(pd&2047));
+    h(tail+60,0x44e1);h(tail+66,0x464b);h(tail+68,0x2b07);h(tail+70,0xd19f);
+    for(let i=0;i<16;i++)w(pointerTable+4*i,ROM+pointerData+32*((i*7)&15));
+    for(let i=0;i<512;i++)b[pointerData+i]=(1+i*5)&255;
+    h(targets[2],0x2002);
     h(tail,0x3420);h(tail+2,0x3502);
     [3,1,4,5,0,6,7,2].forEach((x,i)=>h(map+2*i,x));
     for(let i=0;i<4;i++){
@@ -77,5 +85,8 @@ assert.equal(result.edgePlans.length,4);
 assert.equal(result.edgePlans[0].indices.length,8);
 assert.equal(fixture((b,h)=>h(0x3100,10)).edgePlans.length,0,"unclosed index permutation");
 assert.equal(fixture((b,h)=>h(p+0x180+12,0x2210)).edgePlans.length,3,"non-32-byte arm rejected");
-if(process.argv[2])emit(process.argv[2],result.dispatches,result.gridPlans,result.edgePlans);
+assert.equal(result.pointerPlans.length,1);
+assert.equal(result.pointerPlans[0].ptrs.length,16);
+assert.equal(fixture((b,h,w)=>w(0x2900,ROM+0x6801)).pointerPlans.length,0,"rejects non-tile pointer");
+if(process.argv[2])emit(process.argv[2],result.dispatches,result.gridPlans,result.edgePlans,result.pointerPlans);
 console.log("PASS relocated indexed halfword grids, exact row bytes, and rejected lookalikes");
