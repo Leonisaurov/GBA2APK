@@ -1,0 +1,55 @@
+name: Android two-AVD Wi-Fi Link (opt-in)
+on:
+  push:
+    branches: [respaldo-gba2apk-2026-11-30]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gba2apk-android-link-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  wifi-link:
+    if: >-
+      github.repository == 'Leonisaurov/GBA2APK' &&
+      github.ref == 'refs/heads/respaldo-gba2apk-2026-11-30' &&
+      (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run-android-link]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare SDK, build synthetic APK, require KVM
+        timeout-minutes: 10
+        run: |
+          set -Eeuo pipefail
+          export LINK_WORK="${RUNNER_TEMP:?}/gba2apk-android-link"
+          export JAVA_HOME="${JAVA_HOME_21_X64:?GitHub JDK 21 missing}"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+          tools=
+          while IFS= read -r candidate; do
+            if [[ -x "$candidate/sdkmanager" && -x "$candidate/avdmanager" ]]; then tools="$candidate"; break; fi
+          done < <(printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin"; printf '%s\n' "$ANDROID_HOME"/cmdline-tools/[0-9]*/bin | sort -Vr)
+          test -n "$tools"
+          printf 'LINK_WORK=%s\nJAVA_HOME=%s\nANDROID_HOME=%s\n' "$LINK_WORK" "$JAVA_HOME" "$ANDROID_HOME" >> "$GITHUB_ENV"
+          printf '%s\n' "$tools" "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          export PATH="$tools:$JAVA_HOME/bin:$PATH"
+          mkdir -p "$LINK_WORK/diag"
+          exec > >(tee "$LINK_WORK/diag/sdk-build.log") 2>&1
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          df -h "$LINK_WORK"
+          sdkmanager --sdk_root="$ANDROID_HOME" 'emulator' 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-34;default;x86_64'
+          bash java/tests/android-link/build.sh "$LINK_WORK/link-probe.apk"
+      - name: Discover two Android devices and exchange words over virtual Wi-Fi
+        timeout-minutes: 12
+        run: bash java/tests/android-link/run-two-avds.sh "$LINK_WORK" "$LINK_WORK/link-probe.apk"
+      - name: Preserve synthetic diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-two-avd-link
+          path: ${{ runner.temp }}/gba2apk-android-link/diag/*.log
+          if-no-files-found: ignore
+          retention-days: 7
