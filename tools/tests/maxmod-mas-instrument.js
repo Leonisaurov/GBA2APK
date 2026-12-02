@@ -95,14 +95,46 @@ for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],
         const bad=Buffer.from(b);bad.writeUInt16LE(n,at);
         assert.equal(prepare(bad,[bank,vb]).directSites.size,count);
     }
+    const evalStart=0xc20,evalDest=0x03006000+(dest&0xff0),blThunk=0x9d8,pool=0xbec,ev=[0xb5f0,0x4647,0x46ce,0x4689,0xb580,0x0005,0x9807,0x0019,
+        0x4684,0x464b,0x781c,0x4663,0x1ca6,0x00b7,0x46b8,0x19d7,
+        0x78bf,0x8828,0x067f,0x0cff,0x601f,0x2800,0xd11f,0x7897,
+        0x42a7,0xd103,0x8028,0x7854,0x2002,0xe007,0x7917,0x42a7,
+        0xd10c,0x7dcb,0x07db,0xd509,0x8028,0x78d4,0x464b,0x701c,
+        0xbcc0,0x46b9,0x46b0,0xbcf0,0xbc02,0x4708,0x7953,0x3b01,
+        0x041b,0x0c1b,0x429c,0xd109,0x2300,0x802b,0xe7e4,0x4643,
+        0x5e9b,0x4343,0x10db,0x19db,0x4667,0x603b,0x00b6,0x1992,
+        0x8852,0x3001,0x0400,0x0c00,0x09d2,0x4282,0xd103,0x2000,
+        0x3401,0x0624,0x0e24,0x8028,0xe7ce];
+    const grown=Buffer.alloc(0xd00);b.copy(grown);
+    grown.writeUInt16LE(0x4738,blThunk);
+    for(const [call,tail] of [[direct+0x2c,[0x0023,0x1da0,0x3118]],[direct+0x74,[0x3008,0x44e0]]]){
+        const prod=call-2*(tail.length+1),imm=(pool-((prod+4)&~3))>>2;
+        grown.writeUInt16LE(0x4f00|imm,prod);
+        tail.forEach((v,i)=>grown.writeUInt16LE(v,prod+2+2*i));
+    }
+    grown.writeUInt32LE(evalDest+1,pool);
+    ev.forEach((v,i)=>grown.writeUInt16LE(v,evalStart+2*i));
+    grown.writeUInt16LE(0xff83,body+mapped+22); // packed point, not just low seven bits
+    grown.writeInt16LE(-32768,body+mapped+20);
+    const eb={source:ROM+evalStart,dest:evalDest,bytes:0xa0,
+        instructions:ev.map((_,i)=>({offset:2*i,width:2,thumb:true}))};
+    const typed=prepare(grown,[bank,vb,eb]);
+    assert.deepEqual([...typed.envelopeReturns.values()],[0,1]);
+    assert.equal(typed.sites.size,15);
+    for(const [at,value] of [[blThunk,0x4730],[evalStart+32,0x787f],[evalStart+112,0x5e9c]]){
+        const wrong=Buffer.from(grown);wrong.writeUInt16LE(value,at);
+        assert.equal(prepare(wrong,[bank,vb,eb]).envelopeReturns.size,0);
+    }
+    const evalRet=(ROM+direct+0x30)|1;
     if(!outDir||instrumentFn!==0x200)continue;
-    api.emit(outDir,qq);
+    api.emit(outDir,typed);
     fs.writeFileSync(path.join(outDir,"MaxmodInstrumentProbe.java"),`
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
-class Game { int[] R=new int[16]; int count=1,body=${ROM+body},table=${ROM+body+276},slot=1;
+class Game { int[] R=new int[16]; int count=1,body=${ROM+body},table=${ROM+body+276},slot=1,originalReturn=0;
  int rw(int a){return a==${owner.bankSlot}?${owner.bankAddress}:a==${owner.bankCountSlot}?count:
-   a==0x03003014?body:a==0x03003008?table:0;}
+   a==0x03003014?body:a==0x03003008?table:
+   a==0x03003218?originalReturn:a==0x03003208?0x03003100:a==0x03003210?0x03003000:0;}
  int rb(int a){if(a!=0x03003109&&a!=0x03003112)throw new AssertionError(a);return slot;}}
 class MaxmodInstrumentProbe {
  static void eq(int a,int b){if(a!=b)throw new AssertionError(a+" != "+b);}
@@ -144,6 +176,14 @@ class MaxmodInstrumentProbe {
   eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,2,directRet,1),12);
   eq(NativeMaxmodInstrument.metadata(g,mapped+12,player,ch,2,directRet,1),-1);
   eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,1,directRet,1),-1);
+  g.originalReturn=${evalRet};
+  eq(NativeMaxmodInstrument.evaluate(g,mapped,mapped+12,mapped+22,0,0x03003200,2,0),0x83);
+  eq(NativeMaxmodInstrument.evaluate(g,mapped,mapped+12,mapped+22,0,0x03003200,2,7),0xff83);
+  eq(NativeMaxmodInstrument.evaluate(g,mapped,mapped+12,mapped+20,0,0x03003200,2,6),-32768);
+  eq(NativeMaxmodInstrument.evaluate(g,mapped,mapped+12,mapped+26,1,0x03003200,2,0),-65536);
+  eq(NativeMaxmodInstrument.evaluate(g,mapped,mapped+24,mapped+34,0,0x03003200,2,0),-65536);
+  eq(NativeMaxmodInstrument.evaluate(g,mapped,mapped+12,mapped+22,0,0x03003204,2,0),-65536);
+  eq(NativeMaxmodInstrument.evaluate(g,mapped,mapped+12,mapped+22,0,0x03003200,1,0),-65536);
   eq(NativeMaxmodInstrument.envelopeHeader(g,mapped,mapped+24,player,ch,2,directRet,1),12);
   eq(NativeMaxmodInstrument.envelopeHeader(g,mapped,mapped+36,player,ch,2,directRet,2),1);
   eq(NativeMaxmodInstrument.envelopeHeader(g,mapped,mapped+12,player,ch,2,directRet,1),-1);

@@ -12,7 +12,12 @@ function descriptors(rom,plan){
             const envelopeHeaders=[];
             for(let lane=0;lane<3;lane++)if(b(p+5)&(1<<lane)){
                 if(cursor+8>limit||b(p+cursor)!==8+4*b(p+cursor+5)){cursor=-1;break;}
-                envelopeHeaders[lane]={offset:cursor,bytes:b(p+cursor),filter:b(p+cursor+6)};
+                envelopeHeaders[lane]={offset:cursor,bytes:b(p+cursor),filter:b(p+cursor+6),loopStart:b(p+cursor+1),loopEnd:b(p+cursor+2),
+                    sustainStart:b(p+cursor+3),sustainEnd:b(p+cursor+4),
+                    nodes:Array.from({length:b(p+cursor+5)},(_,i)=>{
+                        const at=p+cursor+8+4*i,point=h(at+2);
+                        return {time:point>>>7,value:point&127,slope:rom.readInt16LE(at)};
+                    })};
                 cursor+=b(p+cursor);
             }
             if(cursor<0||cursor>limit)continue;
@@ -73,7 +78,7 @@ function voiceSites(rom,directory,bank,sites){
 // Fixed metadata read only by checked direct calls to the owned
 // directory helper. The mixer owns a different voice layout from the
 // copied player: its active instrument is the byte at voice+18.
-function directMetadataSites(rom,directory){
+function directMetadataSites(rom,directory,evaluators){
     const sites=new Map(),h=p=>rom.readUInt16LE(p);
     const forms=[
         {pre:[0x4651],body:[0x2101,0x0002,0x7943,0x4681,0x320c,0x420b,0xd06d,0x7b07,0x19d3,0x9303,0x4643],
@@ -98,6 +103,18 @@ function directMetadataSites(rom,directory){
         if(p+0x9e>rom.length||!sequence(p+0x4e,pan)||!sequence(p+0x86,pitch))return;
         const evalVolume=localCall(p+0x2c),evalPan=localCall(p+0x74);
         if(evalVolume===null||evalVolume!==evalPan)return;
+        for(const [call,lane] of [[p+0x2c,0],[p+0x74,1]]){
+            const before=h(call-2),ldr=(before&0xff00)===0x4f00?call-2:
+                before===0x44e0&&h(call-4)===0x3008&&(h(call-6)&0xff00)===0x4f00?call-6:
+                before===0x3118&&h(call-4)===0x1da0&&h(call-6)===0x0023&&(h(call-8)&0xff00)===0x4f00?call-8:null;
+            if(ldr===null||h(evalVolume)!==0x4738)continue;
+            const pool=((ldr+4)&~3)+4*(h(ldr)&255);
+            if(pool+4>rom.length||pool>=ldr&&pool<call+4)continue;
+            const target=rom.readUInt32LE(pool);
+            const list=evaluators.get(target)??[];
+            list.push({ret:(ROM+call+4)|1,lane,caller:ROM+p});
+            evaluators.set(target,list);
+        }
         const returns=[4,0x30,0x78].map(d=>`R[14]==${hex((ROM+p+d)|1)}`);
         for(const [off,extra] of [[0x50,returns.slice(0,2)],[0x8e,returns]]){
             const call="NativeMaxmodInstrument.metadata(g,R[9],R[6],R[4],R[10],R[14],0)";
@@ -126,6 +143,51 @@ function directMetadataSites(rom,directory){
         }
     }
     return sites;
+}
+function envelopeEvalSites(rom,banks,evaluators,sites,directSites){
+    // Exact evaluator ABI, including original LR save and loop-point/index arithmetic.
+    const shape=[0xb5f0,0x4647,0x46ce,0x4689,0xb580,0x0005,0x9807,0x0019,
+        0x4684,0x464b,0x781c,0x4663,0x1ca6,0x00b7,0x46b8,0x19d7,
+        0x78bf,0x8828,0x067f,0x0cff,0x601f,0x2800,0xd11f,0x7897,
+        0x42a7,0xd103,0x8028,0x7854,0x2002,0xe007,0x7917,0x42a7,
+        0xd10c,0x7dcb,0x07db,0xd509,0x8028,0x78d4,0x464b,0x701c,
+        0xbcc0,0x46b9,0x46b0,0xbcf0,0xbc02,0x4708,0x7953,0x3b01,
+        0x041b,0x0c1b,0x429c,0xd109,0x2300,0x802b,0xe7e4,0x4643,
+        0x5e9b,0x4343,0x10db,0x19db,0x4667,0x603b,0x00b6,0x1992,
+        0x8852,0x3001,0x0400,0x0c00,0x09d2,0x4282,0xd103,0x2000,
+        0x3401,0x0624,0x0e24,0x8028,0xe7ce];
+    const ops=[[16,7,"R[2]","R[7]+2",0],[23,7,"R[2]","R[2]+2",1],
+        [27,4,"R[2]","R[2]+1",2],[30,7,"R[2]","R[2]+4",3],
+        [37,4,"R[2]","R[2]+3",4],[46,3,"R[2]","R[2]+5",5],
+        [56,3,"R[2]","R[3]+R[2]",6],[64,2,"R[2]-R[6]","R[2]+2",7]];
+    const returns=new Map();
+    for(const {source,dest,bytes,instructions} of banks){
+        if(source-ROM<0xc0||source-ROM+bytes>rom.length)continue;
+        const thumb=new Set(instructions?.filter(x=>x.thumb&&x.width===2).map(x=>x.offset));
+        for(const [target,callers] of evaluators){
+            const off=(target&~1)-dest;
+            if(!(target&1)||off<0||off+2*shape.length>bytes||
+                !shape.every((op,i)=>thumb.has(off+2*i)&&rom.readUInt16LE(source-ROM+off+2*i)===op))continue;
+            for(const {ret,lane,caller} of callers){
+                returns.set(ret,lane);
+                // The checked epilogue returns through R1, not LR. Its LR
+                // still holds the instrument operand copied from caller R9.
+                const after=lane===0?[0x50,0x58,0x8e,0x98]:[0x8e,0x98];
+                for(const delta of after){
+                    const key=caller+delta,old=directSites.get(key);
+                    if(!old)continue;
+                    const mark=old.guard.indexOf(")&&");
+                    directSites.set(key,{...old,guard:old.guard.slice(0,mark)+
+                        "||R[14]==R[9])"+old.guard.slice(mark+1)});
+                }
+            }
+            for(const [i,rd,base,address,kind] of ops){
+                const call=`NativeMaxmodInstrument.evaluate(g,R[14],${base},${address},R[4],R[13],R[10],${kind})`;
+                sites.set(`${source}:${dest}:${off+2*i}`,{guard:`${call}!=-65536`,assignment:`R[${rd}]=${call};`});
+            }
+        }
+    }
+    return returns;
 }
 function prepare(rom,directory,banks){
     const sites=new Map();
@@ -165,13 +227,16 @@ function prepare(rom,directory,banks){
             if(sites.size>32)return {sites:new Map()};
         }
     }
-    return {sites,directSites:directMetadataSites(rom,directory),records,owner:directory.owner,voice};
+    const evaluators=new Map(),directSites=directMetadataSites(rom,directory,evaluators),
+        envelopeReturns=envelopeEvalSites(rom,banks,evaluators,sites,directSites);
+    return {sites,directSites,records,owner:directory.owner,voice,envelopeReturns};
 }
 function emit(dir,plan){
     if(!plan?.sites.size&&!plan?.directSites?.size)return;
-    const {records,owner,voice,directSites}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodInstrument {"];
-    out.push(`private static boolean owner(Game g,int ret){return Program.NO_CARTRIDGE&&g.R[14]==ret&&`+
+    const {records,owner,voice,directSites,envelopeReturns}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodInstrument {"];
+    out.push(`private static boolean bank(Game g){return Program.NO_CARTRIDGE&&`+
         `g.rw(${hex(owner.bankSlot)})==${hex(owner.bankAddress)}&&g.rw(${hex(owner.bankCountSlot)})==${owner.moduleCount};}`);
+    out.push("private static boolean owner(Game g,int ret){return g.R[14]==ret&&bank(g);}");
     if(voice||directSites?.size)out.push("private static boolean ram(int p){return (p&3)==0&&((p>=0x02000000&&p<=0x0203ffe8)||"+
         "(p>=0x03000000&&p<=0x03007fe8));}");
     if(voice){
@@ -206,6 +271,31 @@ function emit(dir,plan){
             out.push("return -1;");
         }
         out.push("default:return -1;}}");
+    }
+    if(envelopeReturns?.size){
+        out.push("static int evaluate(Game g,int instrument,int envelope,int address,int node,int sp,int slot,int role){",
+            "final int missing=-65536;if(!bank(g)||!ram(sp)||sp==0x0203ffe8||sp==0x03007fe8)return missing;",
+            "int lane;switch(g.rw(sp+24)){");
+        for(const [ret,lane] of envelopeReturns)out.push(`case ${hex(ret)}:lane=${lane};break;`);
+        out.push("default:return missing;}int channel=g.rw(sp+8),player=g.rw(sp+16);",
+            "if(!ram(player)||!ram(channel)||g.rb(channel+18)!=slot)return missing;",
+            "int body=g.rw(player+20),table=g.rw(player+8);switch(instrument){");
+        for(const [addr,{index,fields:f}] of records){
+            if(!f.envelopeHeaders.some(e=>e.nodes.length))continue;
+            out.push(`case ${hex(addr)}:if(slot!=${index+1}||body!=${hex(f.body)}||table!=${hex(f.table)})return missing;`);
+            for(const [lane,e] of f.envelopeHeaders.entries()){
+                if(!e?.nodes.length||![...envelopeReturns.values()].includes(lane))continue;
+                out.push(`if(lane==${lane}&&envelope==${hex(addr+e.offset)}){`,
+                    `if(role>=1&&role<=5){int d=role==1?2:role==2?1:role==3?4:role==4?3:5;`,
+                    `return address==envelope+d?(role==1?${e.loopEnd}:role==2?${e.loopStart}:role==3?${e.sustainEnd}:role==4?${e.sustainStart}:${e.nodes.length}):missing;}`,
+                    `if(node<0||node>=${e.nodes.length})return missing;`,
+                    `if(address!=envelope+4*node+(role==6?8:10))return missing;switch(node){`);
+                for(const [i,n] of e.nodes.entries())out.push(`case ${i}:return role==0?${(n.time<<7|n.value)&255}:role==6?${n.slope}:role==7?${n.time<<7|n.value}:missing;`);
+                out.push("default:return missing;}}");
+            }
+            out.push("return missing;");
+        }
+        out.push("default:return missing;}}");
     }
     out.push("static int selector(Game g,int base,int index,int ret,int mode){if(!owner(g,ret))return -1;switch(base){");
     for(const [addr,r] of records)out.push(r.kind==="single"?
