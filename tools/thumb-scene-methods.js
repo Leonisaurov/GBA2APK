@@ -138,7 +138,7 @@ function prepare(rom,crtBanks=[]){
             tables.has(base)||lit(p-0x182,3)!==ancestor)continue;
         const proof=vtable(base),superClass=vtable(superPoint,true),grand=vtable(ancestor,true);
         if(!proof||!superClass||!grand||proof.parent!==superClass.type||superClass.parent!==grand.type)continue;
-        proof.superPoint=superPoint;proof.superReplace=superClass.replace;
+        proof.superPoint=superPoint;proof.superReplace=superClass.replace;proof.optionAncestor=ancestor;
         const update=w(base-ROM+4)-ROM-1;
         if(eq(update,0x22c4,0xb5f0,0x0052,0x5883,0x0004,0xb087,0x2b00,0xdd12))
             proof.update=ROM+update+1;
@@ -323,6 +323,26 @@ function prepare(rom,crtBanks=[]){
         endOptions.push({base,check,target:finish});
         sites.set(ROM+end,{code:`R[3]=${endOptions.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+8);`,
             targets:new Set(endOptions.map(x=>x.target)),inheritedOptions:endOptions});
+    }
+    // A concrete option list fills the inherited abstract builder,
+    // invoked on the same receiver and a smaller stack output struct.
+    for(const [base,proof] of tables){
+        const ancestor=proof.optionAncestor;
+        if(ancestor===undefined||!fit(base-ROM,48)||!fit(ancestor-ROM,48)||!fit(proof.superPoint-ROM,48)||
+            w(ancestor-ROM+44)!==0||w(proof.superPoint-ROM+44)!==0)continue;
+        const p=w(ancestor-ROM+12)-ROM-1,q=proof.replace-ROM-1,at=p+0x78,target=w(base-ROM+44),leaf=target-ROM-1;
+        if(!(target&1)||!eq(q,0xb570,0x2220,0x0004)||
+            !eq(q+0x7a,0x0020,0x5359)||bl(q+0x7e)!==p||
+            !eq(p,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0x2260,0xb08b)||!eq(p+18,0x0006)||
+            !eq(at-12,0xab04,0x469b,0x0037,0x6833,0x0031,0x4658,0x6adb)||
+            !eq(at+6,0x6a74,0x3724,0x42bc,0xd006)||!eq(bl(at+2),0x4718)||bl(at-16)!==bl(at+2)||
+            !eq(leaf,0xb5f0,0x464e,0x46de,0x4657,0x4645,0xb5e0,0x4680,0xb0b9,0x2030))continue;
+        const check=`R[3]==${hex(base)}&&R[1]==R[6]&&R[11]==R[13]+16&&R[0]==R[11]&&${ram(13,32)}&&${ram(6,4)}&&g.rw(R[6])==R[3]`;
+        const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        options.push({base,check,target});
+        sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+44);`,
+            targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
     }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install

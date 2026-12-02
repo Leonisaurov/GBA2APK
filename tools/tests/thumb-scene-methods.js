@@ -345,7 +345,7 @@ for(let n=0;n<2;n++){
 console.log("PASS relocated base-to-derived scene publications and exact child dispatch targets");
 
 for(let n=0;n<2;n++){
-    const {rom,v,type,methods,alloc,clear}=fixture(n),image=Buffer.alloc(0x3000),p=0x1800+0x80*n,
+    const {rom,v,type,methods,alloc,clear,thunk}=fixture(n),image=Buffer.alloc(0x3000),p=0x1800+0x80*n,
         mid=0x2200+0x40*n,leaf=0x2300+0x40*n,midType=0x2400,leafType=0x2420,u=0x2800,mt=0x2450,lt=0x2468;
     rom.copy(image);
     const h=(p,v)=>image.writeUInt16LE(v,p),w=(p,v)=>image.writeUInt32LE(v,p),
@@ -366,6 +366,23 @@ for(let n=0;n<2;n++){
     image.write("6Middle",mt,"ascii");image.write("4Leaf",lt,"ascii");
     for(const a of [v,mid]){w(a+36,0);w(a+40,0);}
     w(leaf+4,ROM+u+1);seq(u,0x22c4,0xb5f0,0x0052,0x5883,0x0004,0xb087,0x2b00,0xdd12);
+    const grandReplace=0x2890,concrete=0x2500,at=grandReplace+0x78,builder=0x2700;
+    w(v+12,ROM+grandReplace+1);w(leaf+12,ROM+concrete+1);w(leaf+44,ROM+builder+1);
+    seq(concrete,0xb570,0x2220,0x0004);seq(concrete+0x7a,0x0020,0x5359);bl(concrete+0x7e,grandReplace);
+    seq(grandReplace,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0x2260,0xb08b);h(grandReplace+18,0x0006);
+    bl(at-16,thunk);seq(at-12,0xab04,0x469b,0x0037,0x6833,0x0031,0x4658,0x6adb);bl(at+2,thunk);
+    seq(at+6,0x6a74,0x3724,0x42bc,0xd006);
+    seq(builder,0xb5f0,0x464e,0x46de,0x4657,0x4645,0xb5e0,0x4680,0xb0b9,0x2030);
+    const built=prepare(image),site=built.sites.get(ROM+at);
+    assert.deepEqual([...site.targets],[ROM+builder+1]);
+    const f=new Function("g","R",site.code),R=[],obj=0x02003400;
+    R[0]=R[11]=0x03002410;R[13]=0x03002400;R[1]=R[6]=obj;R[3]=ROM+leaf;
+    f({rw:a=>{assert.equal(a,obj);return ROM+leaf;}},R);assert.equal(R[3],ROM+builder+1);
+    R[3]=ROM+leaf;R[0]+=4;f({rw:a=>{assert.equal(a,ROM+leaf+44);return 77;}},R);assert.equal(R[3],77);
+    for(const a of [mid+44,at-12,at+2,builder+12]){
+        const bad=Buffer.from(image);bad[a]^=1;
+        assert.equal(prepare(bad).sites.has(ROM+at),false);
+    }
     const p0=prepare(image).tables;
     assert.deepEqual([...p0.keys()],[ROM+leaf]);assert.equal(p0.get(ROM+leaf).update,ROM+u+1);
     for(const [a,value,width] of [[p-0x2a2,0xf000,2],[p-0xae,0x6022,2],[p-2,0x0021,2],
