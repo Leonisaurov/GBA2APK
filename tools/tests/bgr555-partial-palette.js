@@ -62,9 +62,26 @@ for(const [id,p,leaf,v,tileFn,off,base,secondary,pal] of [
         assert.equal(use(R,{cond:()=>true},program),false);assert.deepEqual(R,before);
     }
     assert.equal(use(regs(0),{cond:()=>false},program),false);
+    // BG and OBJ share physically aligned RGB555 slots. Check both
+    // endpoints of BG, both banks around the seam, and all 16 reads.
+    for(const bg of [0x05000000,0x050001e0]){
+        const image=Buffer.from(full);
+        image.writeUInt32LE(bg,pool+4);
+        const bgPlan=model(image);
+        assert.equal(bgPlan.plans.find(x=>x.source===source)?.destination,bg);
+        const lift=bgPlan.armSites.get(armSite),check=new Function('R','g','Program',
+            `if(${lift.guard}){${lift.assignment};return true;}return false;`);
+        for(let i=0;i<16;i++){
+            const R=regs(2*i);R[0]=bg+2*i;
+            assert.equal(check(R,{cond:c=>c===10},program),true);
+            assert.equal(R[3],colors[i]);assert.equal(R[1],source+2*i+2);
+        }
+        const R=regs(0); // same caller/source, but runtime destination crossed to OBJ
+        assert.equal(check(R,{cond:()=>true},program),false);
+    }
     for(const [position,word,wide] of [
         [p2,0x221e,false],[pool,source+1,true],[pool+4,0x05000382,true],
-        [pool+4,0x05000400,true],[src+2,0x8000,false],[p2+8,0xf800,false],
+        [pool+4,0x05000400,true],[pool+4,0x04ffffe0,true],[pool+4,0x050001f0,true],[src+2,0x8000,false],[p2+8,0xf800,false],
     ]){
         const bad=Buffer.from(full);
         if(wide)bad.writeUInt32LE(word,position);else bad.writeUInt16LE(word,position);

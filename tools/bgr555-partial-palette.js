@@ -245,7 +245,7 @@ function partialBgr555(rom,banks){
         plans.push({caller:ROM+p,arm:w(v+8)+4,source:base.value,rows:4,width:5,calls:4});
         if(plans.length>=12)break;
     }
-    // A constant-linked constructor copies one complete OBJ palette slot.
+    // A constant-linked constructor copies one complete BG/OBJ palette slot.
     // The existing ARM routine still performs every write, loop and flag
     // effect; only its guarded 16-bit source read is materialized.
     const fullCandidates=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x2220,0xc0,size-1):
@@ -255,7 +255,7 @@ function partialBgr555(rom,banks){
         const s=ldr(p+2,1),d=ldr(p+4,0),v=call(p+6);
         if(!s||!d||!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8)))continue;
         const src=s.value-ROM,dst=d.value,arm=w(v+8);
-        if(!fit(src,32)||(src&1)||dst<0x05000200||dst+32>0x05000400||(dst&31)||
+        if(!fit(src,32)||(src&1)||dst<0x05000000||dst+32>0x05000400||(dst&31)||
            [p,v,s.q,d.q].some((q,i)=>overlap(src,32,q,[10,12,4,4][i])))continue;
         const colors=Array.from({length:16},(_,i)=>h(src+2*i));
         if(colors.some(x=>x&0x8000)||new Set(colors).size<4)continue;
