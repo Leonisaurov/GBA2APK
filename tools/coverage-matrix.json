@@ -59,6 +59,7 @@
       "domain": "Code discovery, PC-relative literals, indirect branches, initialized RAM and executable relocations",
       "gates": [
         "static-audit",
+        "lazy-pointer-roots",
         "rust-diagnostic-structure",
         "audit-static-vs-runtime",
         "reproducible-emission",
@@ -292,6 +293,10 @@
     },
     "relative-thumb-live-base": {
       "bash": "java/check-relative-thumb-base-shared.sh",
+      "quick": true
+    },
+    "lazy-pointer-roots": {
+      "node": "tools/tests/lazy-pointer-roots.js",
       "quick": true
     },
     "audit-static-vs-runtime": {

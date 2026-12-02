@@ -1884,39 +1884,31 @@ if (javaDir) {
 // código (impar=Thumb alineado a 2, par=ARM alineado a 4). Las entradas de
 // dato que resulten no forman bloque (el traductor aborta en "(dato)").
 if (blocks.length < maxBlocks) {
-  const seeds = [], callbacks=[];
+  const callbacks=[];
   const codeRange=javaDir&&profile&&profile.thumbCodeRange;
   const low=codeRange?Number(codeRange[0]):0,high=codeRange?Number(codeRange[1]):0;
+  const hasPriorityRange=low<high;
   const prioritized=new Set();
-  function addPointer(w) {
-    if (w >= ROM_BASE && w < ROM_BASE + rom.length) {
-      /* Solo palabras alineadas: leer punteros con acceso desalineado convierte
-       * los segundos halfwords de un BL Thumb en pseudo-punteros. Medido en
-       * FireRed: el BL de 0x080003ac se parte en 0x081e3bf0+2, y sus bytes
-       * b5 47 (un `BX LR`) se leen como 0x080003a5 → se crea una clave Thumb
-       * desalineada cuyo bloque es (dato) vacío: el dispatcher la ejecuta en
-       * bucle infinito sin ejecutar nada (pantalla negra con UNDEF=0). */
-      if (w & 1) {
-        const t = (w & ~1) >>> 0;
-        const off=t-ROM_BASE;
-        if (t>=low&&t<high&&off+2<=rom.length) {
-          const op=rom.readUInt16LE(off);
-          if ((op&0xff00)===0xb500||op===0x4770) {
-            if (!prioritized.has(w)) {
-              prioritized.add(w);
-              callbacks.push({addr:t,thumb:true});
-            }
-            return;
-          }
-        }
-        seeds.push({ addr: t, thumb: true });
-      } else if (((w - ROM_BASE) & 3) === 0) seeds.push({ addr: w >>> 0, thumb: false });
+  function* pointers(){
+    if(typeof rom.gbaPointerWords==="function"){
+      yield* rom.gbaPointerWords();
+    }else{
+      // Unaligned reads turn Thumb halfwords into false pointer candidates.
+      for(let off=0;off+4<=rom.length;off+=4){
+        const w=rom.readUInt32LE(off);
+        if(w>=ROM_BASE&&w<ROM_BASE+rom.length&&(w&3)!==2)yield w;
+      }
     }
   }
-  if (typeof rom.gbaPointerWords === "function") {
-    for (const w of rom.gbaPointerWords()) addPointer(w);
-  } else {
-    for (let off = 0; off + 4 <= rom.length; off += 4) addPointer(rom.readUInt32LE(off));
+  if(hasPriorityRange)for(const w of pointers()){
+    if(!(w&1))continue;
+    const t=w&~1,off=t-ROM_BASE;
+    if(t<low||t>=high||off+2>rom.length)continue;
+    const op=rom.readUInt16LE(off);
+    if(((op&0xff00)===0xb500||op===0x4770)&&!prioritized.has(w)){
+      prioritized.add(w);
+      callbacks.push({addr:t,thumb:true});
+    }
   }
   if (callbacks.length) {
     console.error(`[recomp] comienzos Thumb probables: ${callbacks.length}; bloques previos: ${blocks.length}`);
@@ -1933,8 +1925,17 @@ if (blocks.length < maxBlocks) {
     }
     notePendingDirect(todo,"likely-callbacks",maxBlocks,i);
   }
-  console.error(`[recomp] semillas de punteros: ${seeds.length}; bloques previos: ${blocks.length}`);
-  drain(seeds,undefined,"pointer-scan");
+  let examined=0;
+  // drain() visits a seed and its edges before the next seed; raw roots
+  // have no parent edge to report at the cap. Keep the same discovery
+  // order without retaining millions of speculative roots in memory.
+  if(blocks.length<maxBlocks)for(const w of pointers()){
+    if(prioritized.has(w))continue;
+    drain([{addr:w&~1,thumb:!!(w&1)}],undefined,"pointer-scan");
+    examined++;
+    if(blocks.length>=maxBlocks)break;
+  }
+  console.error(`[recomp] semillas de punteros examinadas: ${examined}; bloques: ${blocks.length}`);
 }
 
 // ---------------------------------------------------------------------------
