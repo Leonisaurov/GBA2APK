@@ -139,6 +139,9 @@ function vramTileUploads(rom,banks){
     for(const {entry,row,first} of sceneObjPairs(rom,fit,literal,call,entries,banks||[])){
         if(addCases(entry,[row]))plans.push({entry,first:ROM+first,copies:[row].map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
+    for(const {entry,rows,first} of sceneSkinTiles(rom,fit,literal,call,entries,banks||[])){
+        if(addCases(entry,rows))plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
+    }
     // A bounded Thumb dispatch may select a page through separate literal
     // producers which merge into a single descriptor publication and copy.
     // Never treat the literal adjacent to the shared tail as dominating it.
@@ -289,6 +292,67 @@ function sceneObjPairs(rom,fit,literal,call,entries,banks){
             return new Set(tile).size<4||colors.size<3||!colors.has(0);
         })||bytes.slice(0,32).every((x,i)=>x===bytes[i+32]))continue;
         out.push({entry:w(q+8)-56,first:p,row:{link:(ROM+p+12)|1,source,dst,n,bytes}});
+        if(out.length>8)return [];
+    }
+    return out;
+}
+// The adjacent scene upload reads one tile selected by a closed skin
+// switch. Recover its published assets, not arbitrary ROM pointers in RAM.
+function sceneSkinTiles(rom,fit,literal,call,entries,banks){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=[];
+    const find=require("./halfword-candidates"),inspect=require("./local-thumb-dispatch").inspect;
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    const branch=p=>(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
+    for(const p of find(rom,0xffff,0x6819,0xde,rom.length-8)){
+        const slot=literal(p-8,3),dst=literal(p-2,0),q=call(p+4);
+        if(!eq(p-24,0x22d0,0x4699,0x50e7)||literal(p-18,3)===null||
+            !eq(p-16,0x83b3,0x84b3)||literal(p-12,3)===null||!eq(p-10,0x6233)||
+            !eq(p-6,0x3108,0x50a1)||!eq(p,0x6819,0x3ab0)||!fit(q,12)||(q&3)||
+            w(q)!==0xe7fd4778||w(q+4)!==0xe51ff004||!entries.has(w(q+8)-56)||
+            slot===null||(slot&3)||slot<0x03000000||slot>0x03007ffc||
+            dst===null||(dst&31)||dst<0x06010000||dst>0x06017fe0)continue;
+        const layouts=[];
+        for(const jump of find(rom,0xffff,0x469f,0xd0,rom.length-1)){
+            const sw=inspect(rom,jump-2);
+            if(!sw||sw.targets.length<4||sw.targets.length>24||!sw.targets.includes(sw.fallback))continue;
+            const targets=[...new Set(sw.targets)],selected=[];
+            const fromArm=q0=>{
+                // Either direct publication, or a bounded OBJ page loop
+                // with its own linked copy before the shared tile store.
+                if(eq(q0+2,0x4698)&&eq(q0+8,0x0028,0x2220,0xcf02,0x3520)&&
+                    call(q0+16)===q&&eq(q0+20,0x4545,0xd1f7))q0+=24;
+                if(literal(q0,3)!==slot)return null;
+                let lp=null;
+                if(eq(q0+2,0x469a,0x4652)&&eq(q0+8,0x6013))lp=q0+6;
+                else if(eq(q0+2,0x469a)&&eq(q0+6,0x22c0,0x6019))lp=q0+4;
+                else if(eq(q0+4,0x469a)&&eq(branch(q0+6),0x22c0,0x6019))lp=q0+2;
+                if(lp===null)return null;
+                const v=literal(lp,lp===q0+6?3:1);
+                return v===null?null:{source:v,lp,lo:q0};
+            };
+            for(const t of targets){
+                const at=t-ROM;
+                if(!fit(at,38))break;
+                const result=fromArm(at);
+                if(!result)break;
+                selected.push(result);
+            }
+            if(selected.length===targets.length&&selected.length>=4)layouts.push({selected,sw,jump});
+            if(layouts.length>1)break;
+        }
+        if(layouts.length!==1)continue;
+        const {selected,sw,jump}=layouts[0], rows=[];
+        for(const {source,lp} of selected){
+            const off=source-ROM;
+            if(rows.some(r=>r.source===source))continue;
+            const protectedRanges=[[p-24,34],[q,12],[pool(lp),4],[sw.table-ROM,sw.targets.length*4],
+                [jump-16,20],...selected.map(x=>[x.lo,12]),...banks.map(b=>[b.source-ROM,b.bytes])];
+            if((off&3)||!fit(off,32)||protectedRanges.some(([a,n])=>off<a+n&&a<off+32))break;
+            const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(off+i));
+            rows.push({link:(ROM+p+8)|1,source,dst,n:32,bytes,live:{carrier:3,slot}});
+        }
+        if(rows.length===new Set(selected.map(r=>r.source)).size)out.push({entry:w(q+8)-56,rows,first:p});
         if(out.length>8)return [];
     }
     return out;
