@@ -233,6 +233,44 @@ exports.findNulArm=function(rom){
         if(str)printer.messages.set(start,str);
         if(printer.messages.size>256)return [];
     }
+    // A result wrapper can draw a short fixed-stride suffix chosen by its
+    // caller. Require its exact R2 save/restore and address-construction
+    // path; an array contributes only individually witnessed indices.
+    function indexedSuffixes(printer,stop){
+        const witnessed=[];
+        for(const [entry,owner] of wrappers){
+            if(owner!==printer||entry+0x77>=rom.length||w(entry+0x1c)!==0xe1a02005)continue;
+            const suffixes=[];
+            for(const [rel,gate,x] of [[0x20,0xe3140102,64],[0x48,0xe3140101,40]]){
+                const begin=entry+rel,l=begin+36;
+                if(w(begin+4)!==gate||w(begin+8)!==0x0a000007||
+                    w(begin+16)!==0xe0800102||w(begin+20)!==0xe0800002||
+                    w(begin+24)!==(0xe3a01000|x)>>>0||
+                    w(begin+28)!==0xe1a02008||w(begin+32)!==0xe3a03003||
+                    (w(l)>>>24)!==0xeb||plan.get(target(l))!==printer)continue;
+                const base=literal(begin+12,0);
+                if(base<stop||base+5>rom.length)continue;
+                suffixes.push(base);
+            }
+            if(suffixes.length!==2||suffixes[0]>=suffixes[1])continue;
+            const [first,second]=suffixes;
+            for(const l of calls){
+                if(target(l)!==entry||l<MIN+12||!printer.messages.has(literal(l-4,0))||
+                    (w(l-8)&0xfffff000)>>>0!==0xe3811000||
+                    (w(l-12)&0xffffff00)>>>0!==0xe3a02000)continue;
+                const index=w(l-12)&255;
+                if(index>=16)continue;
+                for(const [base,limit] of [[first,second],[second,Math.min(...[...printer.messages.keys()].filter(a=>a>second),rom.length)]]){
+                    // An independently published endpoint proves the boundary.
+                    const start=base+5*index;
+                    if(limit===rom.length||start+5>limit||rom.readUInt8(start+4)!==0)continue;
+                    const line=readLine(start);
+                    if(line.length===4)witnessed.push({start,line});
+                }
+            }
+        }
+        return witnessed;
+    }
     const result=[];
     for(const p of plan.values()){
         let stop=rom.length;
@@ -260,6 +298,7 @@ exports.findNulArm=function(rom){
         }
         const strings=new Map();
         for(const [start,line] of p.messages)if(valid(line))strings.set(start,line);
+        for(const {start,line} of indexedSuffixes(p,stop))if(valid(line))strings.set(start,line);
         // A row catalogue exists only when a fixed positive counter/stride
         // and the consumer's exact post-increment load prove the extent.
         // It cannot establish the independently witnessed font boundary.

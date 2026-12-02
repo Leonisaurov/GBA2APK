@@ -36,6 +36,36 @@ for(const [i,[entry,printer,font,x,y]] of [[0x240,0x380,0xa80,4,3],[0x44c,0x5a4,
         const copy=Buffer.from(b);copy.writeUInt32LE(val>>>0,at);const plan=find(copy);
         assert.equal(plan.length,1);assert.deepEqual(plan[0].catalogues,[],"catalogue mutation "+at.toString(16));
     }
+    // Only slot 1 is witnessed, although adjacent slot 0 also fits.
+    const indexed=Buffer.from(b),wi=(p,v)=>indexed.writeUInt32LE(v>>>0,p),
+        wrap=0x2000+i*0x100,caller=wrap+0x80,rowA=text+72,rowB=text+82,endText=text+92,
+        publish=caller+0x20,putI=(p,...ops)=>ops.forEach((op,n)=>wi(p+n*4,op));
+    putI(wrap,0xe92d403f,0xe1a04001,0xe1a05002,0xe3a01010,0xe1a02008,0xe3a03003,call(wrap+0x18,printer),0xe1a02005);
+    for(const [rel,gate,x,address,poolSlot] of [[0x20,0xe3140102,64,rowA,wrap+0xc0],[0x48,0xe3140101,40,rowB,wrap+0xc4]]){
+        const at=wrap+rel;
+        putI(at,0xe3a05048,gate,0x0a000007,lit(at+12,0,poolSlot),0xe0800102,0xe0800002,
+            0xe3a01000|x,0xe1a02008,0xe3a03003,call(at+36,printer));
+        wi(poolSlot,base+address);
+    }
+    putI(caller,0xe3a02001,0xe3811002,lit(caller+8,0,wrap+0xc8),call(caller+12,wrap));
+    wi(wrap+0xc8,base+text);
+    putI(publish,lit(publish,0,wrap+0xcc),call(publish+4,printer));
+    wi(wrap+0xcc,base+endText);
+    indexed.set([38,39,39,39,0,39,38,38,39,0],rowA);
+    indexed.set([38,39,39,38,0,38,38,39,38,0],rowB);
+    indexed.write("&&",endText,"ascii");
+    function slots(bytes){
+        const [result]=find(bytes);
+        assert.ok(result,"font and original strings remain recognized");
+        return result.messages.filter(m=>m.start>=base+rowA&&m.start<base+endText).map(m=>m.start);
+    }
+    assert.deepEqual(slots(indexed),[base+rowA+5,base+rowB+5]);
+    for(const [at,value] of [[caller,0xe3a02002],[caller+4,0xe3812002],[wrap+0x1c,0xe1a02006],[wrap+0x34,0xe0800003]]){
+        const altered=Buffer.from(indexed);altered.writeUInt32LE(value>>>0,at);
+        assert.deepEqual(slots(altered),[],"bad witness "+at.toString(16));
+    }
+    const noNul=Buffer.from(indexed);noNul[rowA+9]=38;
+    assert.deepEqual(slots(noNul),[base+rowB+5]);
     const stem=dir+"/nul-"+i;fs.writeFileSync(stem+".gba",b);
     fs.writeFileSync(stem+".args",[base+text,base+font,x,y,cx,first,base+catalog,counter,cursor].join(" ")+"\n");
 }
