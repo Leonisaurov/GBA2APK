@@ -18,3 +18,14 @@ se revoca sólo esa autorización. La JVM se ejecuta tras quitar el binario.
 El core mGBA de confianza es opcional. Compara las mismas diez palabras
 publicadas por el programa, incluidos los cuatro centinelas y la firma
 terminal; no certifica temporización, GPU, audio ni rendimiento.
+
+## Accesos escalares impares en espejos de WRAM
+
+`bash java/check-scalar-ram-mirrors.sh [ruta/a/mgba_libretro.so]` construye
+cuatro variantes independientes: ARM y Thumb, cada uno en el último byte
+de un espejo de EWRAM (`0207ffff`) o IWRAM (`0300ffff`). Comprueba la
+rotación de LDR/LDRH, la extensión de LDRSH, la alineación de STR/STRH, la
+visibilidad por la dirección canónica y dos canarios vecinos. La firma se
+construye en ejecución, de modo que no existe como constante en el ROM.
+La JVM también revisa PC/modo terminal tras borrar su cartucho; mGBA
+contrasta los diez valores publicados, no los ciclos.
