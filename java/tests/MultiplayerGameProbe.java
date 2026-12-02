@@ -1,6 +1,10 @@
 package com.gba2apk.game;
 
 import java.net.InetAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.ArrayDeque;
 import java.util.function.BooleanSupplier;
 
@@ -113,10 +117,55 @@ public final class MultiplayerGameProbe {
             expect((g.rh(CTRL)&(READY|BUSY|ERROR))==ERROR&&(g.rh(IF)&IRQ)!=0&&g.rw(DATA)==-1,
                 "guest sees cut/error/IRQ and no completed data");
     }
+    private static void batteryAcrossReconnect(Path workspace)throws Exception{
+        final int battery=0x0e000000,work=0x02000500;
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;
+        VirtualMultiplayerCable original=new VirtualMultiplayerCable(VirtualMultiplayerCable.Transport.BLUETOOTH,d,d,1,16);
+        Game p=game(false,original.parent,P),c=game(true,original.child,C);
+        p.wb(battery+17,0x31);c.wb(battery+17,0x84);
+        p.ww(work,0x20010109);c.ww(work,0x20020109);
+        Path hostFile=workspace.resolve("synthetic-host.sav"),guestFile=workspace.resolve("synthetic-guest.sav");
+        byte[] initialHost=p.save(),initialGuest=c.save();
+        Files.write(hostFile,initialHost);Files.write(guestFile,initialGuest);
+        frame(p);frame(c);original.tick();frame(p);frame(c);
+        expect((p.rh(CTRL)&READY)!=0&&(c.rh(CTRL)&READY)!=0,"virtual pair established");
+        // A normal cartridge write while linked changes only its owner's
+        // battery buffer; the exported copies are independently owned.
+        c.wb(battery+29,0xb7);
+        byte[] savedGuest=c.save();
+        expect(initialGuest[29]==(byte)0xff&&savedGuest[29]==(byte)0xb7&&p.rb(battery+29)==0xff,"ordinary guest save is isolated");
+        Files.write(guestFile,savedGuest);
+        start(p);original.tick();frame(c);
+        expect((c.rh(CTRL)&BUSY)!=0,"guest latched before removal");
+        original.cut();frame(p);frame(c);
+        p.detachMultiplayer();c.detachMultiplayer();
+        expect(Arrays.equals(p.save(),initialHost)&&Arrays.equals(c.save(),savedGuest),"drop/detach did not change battery");
+
+        VirtualMultiplayerCable next=new VirtualMultiplayerCable(VirtualMultiplayerCable.Transport.USB_IP,d,d,1,16);
+        p.attachMultiplayer(false,next.parent);c.attachMultiplayer(true,next.child);
+        p.wh(CTRL,MODE);c.wh(CTRL,MODE);
+        p.wh(SEND,0x568a);c.wh(SEND,0xc388);
+        p.wb(IF,IRQ);c.wb(IF,IRQ);
+        frame(p);frame(c);next.tick();frame(p);frame(c);
+        expect((p.rh(CTRL)&READY)!=0&&(c.rh(CTRL)&READY)!=0,"fresh link on the same game objects");
+        start(p);
+        for(int i=0;i<4;i++){next.tick();frame(p);frame(c);}
+        done(p,0x568a,0xc388);done(c,0x568a,0xc388);
+        expect(p.rw(work)==0x20010109&&c.rw(work)==0x20020109,"warm reconnect preserved live game state");
+        expect(Arrays.equals(p.save(),initialHost)&&Arrays.equals(c.save(),savedGuest),"new round leaves both battery images unchanged");
+        expect(Arrays.equals(Files.readAllBytes(hostFile),initialHost)&&Arrays.equals(Files.readAllBytes(guestFile),savedGuest),"separate persisted images preserved");
+
+        Game coldHost=new Game(new byte[0]),coldGuest=new Game(new byte[0]);
+        coldHost.loadSave(Files.readAllBytes(hostFile));coldGuest.loadSave(Files.readAllBytes(guestFile));
+        expect(coldHost.rb(battery+17)==0x31&&coldGuest.rb(battery+17)==0x84&&coldGuest.rb(battery+29)==0xb7,"independent cold battery reloads");
+        for(Game g:new Game[]{coldHost,coldGuest})
+            expect(g.rw(work)==0&&g.rh(CTRL)==0&&g.rh(IF)==0&&!g.multiplayerSessionLive(),"battery reload does not restore volatile link or work RAM");
+    }
     public static void main(String[] args) throws Exception{
         expect(Program.NO_CARTRIDGE,"detached output required");
-        raw();memory();tcp();
+        raw();memory();tcp();batteryAcrossReconnect(Paths.get(args[0]));
         for(VirtualMultiplayerCable.Transport transport:VirtualMultiplayerCable.Transport.values())virtual(transport);
-        System.out.println("PASS translated SIO MMIO in two Game instances, IRQ boundary, and in-memory/TCP/virtual rounds without ROM");
+        System.out.println("PASS translated SIO MMIO in two Game instances, IRQ boundary, and in-memory/TCP/virtual rounds with warm reconnect/cold SRAM reload without ROM");
     }
 }
