@@ -249,6 +249,14 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert(api.installable(regPc)[0].instructions.some(ins=>ins.offset===24&&!ins.thumb));
         fs.writeFileSync(`${process.argv[2]}/cpuset-regpc-${id}.gba`,regPc);
         fs.writeFileSync(`${process.argv[2]}/cpuset-regpc-${id}.expect`,[dest,"armpc",24,ROM+ret+1].join(" ")+"\n");
+        const alias=Buffer.from(b),aliasReg=id?11:1;
+        alias.fill(0,src,src+32);
+        alias.writeUInt16LE(0x4670|(aliasReg&7)|((aliasReg&8)<<4),src);
+        alias.writeUInt16LE(0x4700|(aliasReg<<3),src+2);
+        alias.writeUInt16LE(0x24ee,src+4); // canary if real BX fell through
+        assert.deepEqual(api.installable(alias)[0].instructions.map(i=>i.offset),[0,2]);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-alias-${id}.gba`,alias);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-alias-${id}.expect`,[dest,"alias",aliasReg,ROM+ret+1].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");

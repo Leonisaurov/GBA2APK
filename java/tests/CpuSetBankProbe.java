@@ -29,6 +29,21 @@ public final class CpuSetBankProbe {
             System.out.println("PASS copied predicated ARM BX enters Thumb only when taken");
             return;
         }
+        if(args.length>1&&args[1].equals("alias")){
+            int reg=Integer.parseInt(args[2]),link=Integer.parseInt(args[3]);
+            if(!Program.NO_CARTRIDGE||g.R[7]!=0x49||g.R[4]!=(bank|1)||g.R[reg]!=link||(g.CPSR&32)==0)
+                throw new AssertionError("copied aliased LR did not return to the live Thumb caller");
+            reject(()->g.requireStartupCode(bank+4,2),"todavía no preparada");
+            // Replay the emitted instructions with an ARM return address.
+            // No code is seeded there; compare exact CPU state before dispatch.
+            int armReturn=0x08000400;
+            g.R[15]=bank;g.R[14]=armReturn;
+            if(Program.run(g,bank|1)==0||Program.run(g,(bank+2)|1)==0||
+                g.R[reg]!=armReturn||g.pc()!=armReturn||(g.CPSR&32)!=0)
+                throw new AssertionError("copied aliased LR did not switch to the live ARM return");
+            System.out.println("PASS copied Thumb MOV Rm,LR; BX Rm uses live LR and both modes");
+            return;
+        }
         if(args.length>1&&args[1].equals("addpc")){
             int target=bank+Integer.parseInt(args[2]);
             if(!Program.NO_CARTRIDGE||g.R[0]!=Integer.parseInt(args[3])||

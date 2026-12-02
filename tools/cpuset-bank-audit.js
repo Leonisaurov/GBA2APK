@@ -332,6 +332,10 @@ function classify(rom,bank,details=false){
                 }else if(rm===3&&bank.auxAudio&&p-start===bank.auxAudio.veneer){
                     const {target}=bank.auxAudio;
                     externalTargets.add(target);guardedCalls.push({offset:p-start,reg:3,target});
+                }else if(rm<13&&prev===p-2&&h(prev)===(0x4670|(rm&7)|((rm&8)<<4))){
+                    // MOV Rm,LR; BX Rm is the same live return as BX LR,
+                    // but only when no other incoming edge skips MOV.
+                    links.set(key,prev);
                 }else if(thumbLeafReturn(p,rm,prev)||thumbFramedReturn(p,rm,prev)){
                     links.set(key,prev);
                 }else if(rm!==14){
