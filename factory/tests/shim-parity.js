@@ -10,11 +10,12 @@ for(const name of names){
     const file=path.join(fixtures,name),rom=fs.readFileSync(file),stem=path.basename(name,".gba");
     const jsDir=path.join(out,"shim",stem),nodeDir=path.join(out,"node",stem);
     fs.mkdirSync(jsDir,{recursive:true});
-    const words=()=>{const result=new Set();
-        for(let i=0;i+4<=rom.length;i+=4){
+    const words=(start,end)=>{const result=[];
+        assert.ok(start>=0&&end>=start&&end<=(rom.length&~3)&&(start&3)===0&&(end&3)===0&&end-start<=131072);
+        for(let i=start;i<end;i+=4){
             const v=rom.readUInt32LE(i),offset=v-0x08000000;
-            if(offset>=0&&offset<rom.length&&(v&3)!==2)result.add(v);
-        }return JSON.stringify(Array.from(result));};
+            if(offset>=0&&offset<rom.length&&(v&3)!==2)result.push(v);
+        }return JSON.stringify(result);};
     const match=(mask,value,start,end,step)=>{
         assert.ok(start>=0&&end>=start&&end<=rom.length-step+1);
         const found=[];

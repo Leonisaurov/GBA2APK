@@ -19,6 +19,27 @@
     };
     return matches;
   }
+  function pointerWords(){
+    const base=0x08000000, end=romSize&~3;
+    const pointers={};
+    pointers[Symbol.iterator]=function*(){
+      // Preserve the first appearance of each raw pointer, including its
+      // ARM/Thumb tag, without putting the entire ROM's matches in one JSON.
+      const seen=new Uint8Array(Math.ceil(romSize/8));
+      for(let from=0;from<end;){
+        const to=Math.min(end,from+131072);
+        const page=JSON.parse(String(bridge.pointerWords(from,to)));
+        for(const address of page){
+          const offset=address-base, byte=offset>>>3, bit=1<<(offset&7);
+          if(seen[byte]&bit)continue;
+          seen[byte]|=bit;
+          yield address;
+        }
+        from=to;
+      }
+    };
+    return pointers;
+  }
   const rom={length:romSize,
     readUInt32LE:function(i){return Number(bridge.word(i));},
     readInt32LE:function(i){return Number(bridge.word(i))|0;},
@@ -30,7 +51,7 @@
     writePcmWav:function(name,start,count,rate){bridge.writePcmWav(name,start,count,rate);},
     indexOf:function(s){return Number(bridge.indexOfAscii(s));},
     gbaErasedTailStart:function(){return Number(bridge.erasedTailStart());},
-    gbaPointerWords:function(){return JSON.parse(String(bridge.pointerWords()));},
+    gbaPointerWords:pointerWords,
     slice:function(a,b){return {toString:function(){return String(bridge.ascii(a,b));}};}};
   const fs={
     readFileSync:function(p,enc){

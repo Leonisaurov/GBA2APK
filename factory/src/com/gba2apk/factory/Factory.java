@@ -139,17 +139,17 @@ public final class Factory {
         public int size(){return rom.length;}
         public long word(int i){return Integer.toUnsignedLong(half(i)|(half(i+2)<<16));}
         public int half(int i){return (rom[i]&255)|((rom[i+1]&255)<<8);}
-        public String pointerWords() throws IOException{
-            final int base=0x08000000, end=base+rom.length;
+        public String pointerWords(int start,int end) throws IOException{
+            if(start<0||end<start||end>(rom.length&~3)||(start&3)!=0||
+                    (end&3)!=0||end-start>131072)throw new IOException("Búsqueda de punteros fuera de ROM");
+            final int base=0x08000000, limit=base+rom.length;
             StringBuilder out=new StringBuilder("[");
-            BitSet seen=new BitSet(rom.length);
             int count=0;
-            for(int i=0;i+4<=rom.length;i+=4){
+            for(int i=start;i<end;i+=4){
                 int value=half(i)|(half(i+2)<<16);
-                if(value<base||value>=end||(value&3)==2||seen.get(value-base))continue;
-                if(++count>524288)throw new IOException("La ROM contiene demasiados punteros candidatos");
-                if(count>1)out.append(',');
-                out.append(value);seen.set(value-base);
+                if(value<base||value>=limit||(value&3)==2)continue;
+                if(++count>1)out.append(',');
+                out.append(value);
             }
             return out.append(']').toString();
         }
