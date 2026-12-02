@@ -133,3 +133,39 @@ for(let i=0;i<2;i++){
     rom[s+3]=0x6e;assert.equal(actual().length,0);
 }
 console.log("PASS two exact clock-format arms with relocation, wrong branch and format negatives");
+for(let i=0;i<2;i++){
+    const b=Buffer.alloc(0x1300),d=i*0x82,start=0x660+d,caller=0x260+d,strlen=0x480+d,
+        copy=0xa80+4*i,pool=(caller+0x40)&~3,src=0xd80+0x90*i,text=i?"Fixed prefix: ":"Another prefix: ";
+    const h=(p,v)=>b.writeUInt16LE(v,p),seq=(p,...ops)=>ops.forEach((v,j)=>h(p+2*j,v));
+    const bl=(p,target)=>{const s=(target-p-4)>>1;seq(p,0xf000|(s>>11&2047),0xf800|(s&2047));};
+    seq(start,0xb5f0,0x464e,0x4645,0x46de,0x4657,0xb5e0,0x0016,0x0004,0xb085,0x0008,0x9103);
+    bl(start+0x16,strlen);
+    seq(start+0x1a,0x6833,0x9302,0x2308,0x4699,0x44a1,0x464b,0x6877,0x6023,0x2300,0x6063,0x7223,
+        0x183b,0x0005,0x4698,0x2b0f,0xd807);
+    seq(start+0xa0,0xd332,0x2d00,0xd008,0x0030,0x4458,0x2d01,0xd056,0x002a,0x9903);
+    bl(start+0xb2,copy);
+    seq(start+0xb6,0x6826,0x4653,0x4652,0x6063,0x2300,0x54b3);
+    seq(start+0x15c,0x9b03,0x781b,0x7003,0x6826,0xe7a8);
+    seq(strlen,0x2300,0x5cc2,0x3301,0x2a00,0xd1fb,0x1e58,0x4770);
+    seq(copy,0x4778,0xe7fd,0xf004,0xe51f,0x2010,0x0300);
+    seq(caller,0x4900|((pool-((caller+4)&~3))/4),0x9a10,0xa84a);bl(caller+6,start);
+    b.writeUInt32LE(ROM+src,pool);
+    b.write(text+"\0Not a prefix merely because it is adjacent\0",src);
+    assert.deepEqual(prove(b),[{address:ROM+src,bytes:text.length+1,text}]);
+    const bads=[
+        x=>x.writeUInt16LE(0x4a00|((pool-((caller+4)&~3))/4),caller), // wrong C-string register
+        x=>x.writeUInt16LE(0x9102,start+0x14), // wrong saved prefix slot
+        x=>x.writeUInt16LE(0x9803,start+0xb0), // wrong counted copy source argument
+        x=>x.writeUInt16LE(0xd055,start+0xac), // wrong single-byte branch target
+        x=>x.writeUInt16LE(0x9b02,start+0x15c), // wrong one-byte copy slot
+        x=>x.writeUInt16LE(0x2a01,strlen+6), // not a NUL measurement
+        x=>x.writeUInt16LE(0x4600,copy), // no interworking copy veneer
+        x=>{x[src+text.length]=0x01;}, // declared prefix lacks NUL
+        x=>x.writeUInt32LE(ROM+strlen,pool), // code alias as source
+    ];
+    for(const mutate of bads){
+        const bad=Buffer.from(b);mutate(bad);
+        assert.equal(prove(bad).length,0);
+    }
+}
+console.log("PASS exact C-string prefixes concatenated with counted text, 2 layouts and 18 rejected variants");
