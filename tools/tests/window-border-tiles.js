@@ -51,6 +51,20 @@ for(const [id,shift,middle,last] of [[0,0,4,12],[1,0x244,7,15]]){
         neg.writeUInt16LE(val,a);
         assert.equal(prepare(neg).plans.length,0,a.toString(16));
     }
+    const unchanged=Buffer.from(rom),getOps=[0xb500,0x0600,0x0e02,0x0609,0x0e08,0x2807,0xd866,0x0080];
+    for(const [distance,expected] of [[16,1],[4,0]]){
+        const place=source-distance;
+        hs(place,...getOps);bl(f+20,place);bl(f+32,place);
+        assert.equal(prepare(rom).plans.length,expected,"atlas versus complete getter proof");
+        unchanged.copy(rom);
+    }
+    for(const [distance,expected] of [[4,1],[0,0]]){
+        const nearby=source-0x80;
+        hs(nearby,0xb500,0x1c01);lit(nearby+4,0,source-distance,heap);
+        hs(nearby+6,0x6800);hs(nearby+12,0xbc02,0x4708);bl(f+44,nearby);
+        assert.equal(prepare(rom).plans.length,expected,"atlas versus allocation heap literal");
+        unchanged.copy(rom);
+    }
     if(process.argv[2]){
         const d=path.join(process.argv[2],String(id));
         fs.mkdirSync(d);emit(d,plans);
@@ -60,4 +74,4 @@ for(const [id,shift,middle,last] of [[0,0,4,12],[1,0x244,7,15]]){
         fs.writeFileSync(path.join(fixtures,`window-border-${id}.gba`),rom);
     }
 }
-console.log("window border: 2 relocated plans; 44 static negative mutations rejected");
+console.log("window border: 2 relocated plans; 48 static negative mutations rejected");

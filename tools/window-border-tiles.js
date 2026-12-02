@@ -25,12 +25,12 @@ function prepare(rom){
                 0x4649,0x0608,0x0e05,0x42bd,0xd3db,0x9800,0x0542,0x0c12,0x4650,0x4641,0x2300)||
             !eq(f+160,0xb002,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc01,0x4700))continue;
         const getter=bl(f+20),alloc=bl(f+44),free=bl(f+156),transfer=bl(f+150),veneer=bl(invoke);
-        const heap=literal(alloc+4,0)?.value;
+        const allocHeap=literal(alloc+4,0),freeHeap=literal(free+4,0),heap=allocHeap?.value;
         if(heap===undefined||(heap&3)||!(heap>=0x02000000&&heap<=0x0203fffc||heap>=0x03000000&&heap<=0x03007ffc)||
             !eq(f+154,0x4640)||getter!==bl(f+32)||!eq(getter,0xb500,0x0600,0x0e02,0x0609,0x0e08,0x2807,0xd866,0x0080)||
             !eq(alloc,0xb500,0x1c01)||(h(alloc+4)&0xff00)!==0x4800||!eq(alloc+6,0x6800)||
             !eq(alloc+12,0xbc02,0x4708)||!eq(free,0xb500,0x1c01)||(h(free+4)&0xff00)!==0x4800||
-            !eq(free+6,0x6800)||!eq(free+12,0xbc01,0x4700)||heap!==literal(free+4,0)?.value||
+            !eq(free+6,0x6800)||!eq(free+12,0xbc01,0x4700)||heap!==freeHeap?.value||
             !eq(transfer,0xb570,0x1c0e,0x0600,0x0e04,0x0415,0x041b,0x0c1a,0x2d00)||
             !eq(veneer,0xdf0b,0x4770))continue;
         const middle=h(p-8),last=h(p-2),ref=literal(p+2,1),count=literal(p+16,2),base=ref?.value-ROM;
@@ -39,7 +39,8 @@ function prepare(rom){
         const m=middle&255,z=last&255;
         if(m===0||z<=m||z>=32||!fit(base,(z+1)*32)||spans(base,(z+1)*32,f,176)||
             spans(base,(z+1)*32,ref.slot,4)||spans(base,(z+1)*32,count.slot,4)||
-            [getter,alloc,free,transfer,veneer].some(a=>spans(base,(z+1)*32,a,4)))continue;
+            [[getter,16],[alloc,16],[free,16],[transfer,16],[veneer,4],[allocHeap.slot,4],[freeHeap.slot,4]]
+                .some(([a,n])=>spans(base,(z+1)*32,a,n)))continue;
         const tiles=[0,m,z].map(index=>{
             // One uncompressed, packed 8x8 four-bit tile at each proved
             // selector. No bytes from intervening atlas rows are emitted.
