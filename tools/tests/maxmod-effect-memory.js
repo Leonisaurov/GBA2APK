@@ -29,9 +29,23 @@ for(const [p,v,lit,source,entry,dest,map] of [
     const near=Buffer.from(b);near[map+30]=0x71;
     assert.deepEqual(proof(near),plan);
     assert.equal(proof(b,{...bank,source:bank.source+4}).size,0);
+    const alt=Buffer.from(b),previous=p+0x100,altPool=previous+32,altMap=map+0x41,
+        putH=(at,v)=>alt.writeUInt16LE(v,at);
+    [0x3535,0x0628,0x0e00,0xd002,0x0680,0x0e00,0x7320,0x0032,0x0021,0xe016].forEach((op,i)=>putH(previous-20+2*i,op));
+    putH(previous,0x221a);putH(previous+2,0x4900|((altPool-((previous+6)&~3))/4));
+    putH(previous+4,0xe000|(((p+4-previous-8)>>1)&2047));
+    alt.writeUInt32LE(ROM+altMap,altPool);
+    for(let i=0;i<26;i++)alt[altMap+i]=i%2?255:i%9;
+    const withAlt=proof(alt);
+    assert.equal(withAlt.size,3);
+    for(const at of [previous,previous+4,altPool,altMap+25]){
+        const wrong=Buffer.from(alt);wrong[at]^=1;
+        assert.equal(proof(wrong).size,2);
+    }
+    const neighbor=Buffer.from(alt);neighbor[altMap+26]=0xf0;assert.deepEqual(proof(neighbor),withAlt);
     if(!out||source!==0x300)continue;
     const fn=n=>{
-        const {guard,assignment}=plan.get(key(n))[0];
+        const {guard,assignment}=withAlt.get(key(n))[0];
         return `static boolean f${n}(Game g){int[] R=g.R;if(${guard}){${assignment}return true;}return false;}`;
     };
     const words=Array.from({length:7},(_,i)=>b.readUInt32LE(map+4*i)|0),half=b.readUInt16LE(map+28);
@@ -44,6 +58,7 @@ class Game {int[] R=new int[16];int flags=10,caller=${(ROM+p+10)|1};
 class MaxmodEffectMemoryProbe {
  ${fn(108)}
  ${fn(128)}
+ ${fn(204)}
  static void yes(boolean p){if(!p)throw new AssertionError();}
  public static void main(String[] args){
   Game g=new Game();int[] R=g.R;int base=${ROM+map};R[13]=0x03001000;R[14]=${outer+8};
@@ -57,6 +72,13 @@ class MaxmodEffectMemoryProbe {
   R[1]=base+28;R[0]=R[13]+51;yes(!f128(g));
   R[0]=R[13]+52;g.caller+=2;yes(!f128(g));g.caller-=2;
   R[14]+=4;yes(!f128(g));R[14]-=4;R[2]=1;yes(!f128(g));
+  int alt=${ROM+altMap};
+  g.flags=10;
+  for(int i=0;i<26;i++){R[0]=R[13]+24+i;R[1]=alt+i;R[2]=25-i;
+    yes(f204(g)&&R[1]==alt+i+1&&R[3]==((i%2)!=0?255:i%9));}
+  R[0]=R[13]+50;R[1]=alt+26;R[2]=-1;yes(!f204(g));
+  R[0]=R[13]+24;R[1]=alt;R[2]=26;yes(!f204(g));
+  R[2]=25;g.caller+=2;yes(!f204(g));g.caller-=2;g.flags=2;yes(!f204(g));
   System.out.println("PASS exact seven words and two-byte tail, wrong caller or cadence rejected");
  }
 }

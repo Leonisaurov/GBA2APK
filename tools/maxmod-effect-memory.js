@@ -61,6 +61,29 @@ function prepare(rom,banks){
             guard:`${owner}&&g.cond(2)&&${idx}==28&&R[2]==0`,
             assignment:`R[3]=${hex(word(28,2))};R[1]+=2;`,
         });
+        // Alternate tracker mode joins the same copy after choosing a
+        // 26-slot map. An odd source and word-aligned stack use LDRBGE.
+        const altLead=[0x3535,0x0628,0x0e00,0xd002,0x0680,0x0e00,0x7320,0x0032,0x0021,0xe716];
+        for(let q=Math.max(end+20,p+32);q<=Math.min(p+2048,rom.length-6);q+=2){
+            if(h(q)!==0x221a||h(q+2)>>>8!==0x49||(h(q+4)&0xf800)!==0xe000||
+                q+8+((h(q+4)<<21)>>20)!==p+4||
+                !altLead.every((v,i)=>i===9?(h(q-2)&0xf800)===0xe000:h(q-20+2*i)===v))continue;
+            const ap=((q+6)&~3)+4*(h(q+2)&255);
+            if(!fit(ap,4)||ap<q+6)continue;
+            const alternate=w(ap),ar=alternate-ROM,n=26;
+            if(!(ar&1)||!fit(ar,n)||overlap(ar,n,s,SLOTS)||overlap(ar,n,ap,4)||
+                overlap(ar,n,q-20,26)||overlap(ar,n,p-2*before.length,end-(p-2*before.length))||
+                overlap(ar,n,veneer,12)||overlap(ar,n,inst.start,4*ARM_COPY.length))continue;
+            const slots=Array.from({length:n},(_,i)=>rom.readUInt8(ar+i));
+            if(!slots.includes(255)||new Set(slots.filter(v=>v!==255)).size<2||slots.some(v=>v!==255&&v>16))continue;
+            const off=`(R[1]-${hex(alternate)})`,
+                guard=owner.replaceAll(idx,off);
+            const digits=slots.map(v=>"\\u"+(v+0x400).toString(16).padStart(4,"0")).join("");
+            append(`${inst.source}:${inst.dest}:${inst.off+204}`,{
+                guard:`${guard}&&g.cond(10)&&${off}>=0&&${off}<${n}&&R[2]==${n-1}-${off}`,
+                assignment:`R[3]="${digits}".charAt(${off})-0x400;R[1]++;`,
+            });
+        }
         if([...sites.values()].some(a=>a.length>8))return {sites:new Map()};
     }
     return {sites};
