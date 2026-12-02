@@ -49,3 +49,31 @@ edge. A Right control begins changing the board (from one occupied
 cell to temporarily all zero) but stops before completing the move,
 on a later order access at 08001984 in dispatch block 08000fda.
 Neither path establishes a completed, visually matching move.
+
+## Completed Left/Right moves with phase-matched startup input
+
+The movement destination lowering separately proves the three observed
+load sites that read an indexed lane during a move. The table literal,
+live board, saved direction, current line, aligned index and same-line
+bounds must agree. Next-line words and other aligned but unowned
+orders are not authorized. The redraw lowering proves a separate
+full-board loop with postincremented RAM cursor, matched x/y cursor,
+old bank base, stride and the live cell type. It reuses the existing
+atlas; the compiler does not acquire any other resource region.
+
+`bash java/check-mode3-redraw.sh` exercises exact redraw pixels and
+rejects the next coordinate pair, a changed saved cursor and the
+adjacent image's type. The movement fixtures also exercise the three
+variable destination loads at two positions and both directions.
+
+The independent official ROM holdout used zero-based Start press and
+release at `31:8,32:0` (translated JVM) versus `40:8,41:0` (mGBA).
+These inputs independently give the same original startup seed; no
+RNG behavior is changed. The two optional suffixes, identical in both
+engines, are `80:20,81:0` (Left) or `80:10,81:0` (Right). All
+three runs reached F105 with exactly 38,400 matching RGB5 pixels.
+The live JVM board before input had type 1 at cell 5 for all paths;
+at F105 neutral still had cell 5, Left had cells 4 and 12, and Right
+had cells 7 and 12. Thus these are two completed, distinct observed
+moves, not a shared unchanged image. This is not an assertion about
+every input sequence or Android packaging/device behavior.

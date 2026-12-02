@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),mode=require("../mode3-bitmap-copies");
 const ROM=0x08000000,RAM=0x03000200;
-function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,traversal=false,move=false}){
+function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,traversal=false,move=false,redraw=false}){
     const b=Buffer.alloc(0x1400),h=(p,v)=>b.writeUInt16LE(v,p+shift),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
     b.writeUInt32LE((0xea000000|((0xc0+shift-8)>>2))>>>0,0);b[0xb2]=0x96;
     w(0xc0,0xe59fd008);w(0xc4,0xe59f0008);w(0xc8,0xe12fff10);
@@ -12,7 +12,7 @@ function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,travers
     words.forEach((v,i)=>h(0x100+2*i,v));
     const bl=(p,d)=>{const imm=(d-p-4)>>1;h(p,0xf000|((imm>>11)&2047));h(p+2,0xf800|(imm&2047));};
     bl(0x122,0x200);
-    const bank=atlas?0x600:0x400,stride=atlas?4+2*dx*dy:0x18;
+    const bank=atlas?(redraw?0x700:0x600):0x400,stride=atlas?4+2*dx*dy:0x18;
     for(const [i,[p,reg,v]] of [[0x100,5,RAM],[0x108,3,ROM+bank+shift],
         [0x10a,6,ROM+0x500+shift],[0x10c,7,stride],[0x10e,4,0x04000006]].entries()){
         const at=0x160+i*4;
@@ -64,6 +64,17 @@ function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,travers
         }
         h(p+0x6c,0x4770);
         w(0xd4,ROM+p+0x3f+shift);
+        if(redraw){
+            const q=p+0x1c0;
+            [0x9d17,0x4c00,0x2040,0x6025,0x1980,0x1c35,0x4c00,0x4f00,0x4e00,0x4681,
+             0xcd01,0x4370,0x6821,0x6862,0x1838,0x3108,0x3208,0xf000,0xf800,0x3408,0x454d,0xd1f3,0xe7fe]
+                .forEach((v,i)=>h(q+2*i,v));
+            l(q+2,4,0x1040,0x03000100);
+            l(q+12,4,0x1044,ROM+0x500+shift);
+            l(q+14,7,0x1048,ROM+bank+shift);
+            l(q+16,6,0x104c,stride);bl(q+34,0x200);
+            w(0xd4,ROM+q+21+shift);
+        }
     }
     return b;
 }
@@ -175,7 +186,20 @@ for(const shift of [0,0x40]){
         assert.equal(mode.collect(bad).moveTraversals.length,0);
     }
 }
+for(const shift of [0,0x40]){
+    const b=fixture({...shapes[0],dx:4,dy:2,shift,traversal:true,move:true,atlas:true,redraw:true}),r=mode.collect(b);
+    assert.equal(r.redraws.length,1);
+    assert.equal(r.images.length,2,"redraw may not add a new image");
+    assert.equal(r.sites.get(ROM+0xfd8+shift).role,"redrawX");
+    assert.equal(r.sites.get(ROM+0xfda+shift).role,"redrawY");
+    for(const [at,val,n] of [[0xfd4,0xc501,2],[0xfe2,0xe000,2],[0x1044,ROM+0x508+shift,4]]){
+        const bad=Buffer.from(b);bad.writeUIntLE(val,at+shift,n);
+        assert.equal(mode.collect(bad).redraws.length,0);
+        assert.equal(mode.collect(bad).traversals.length,1);
+    }
+}
 if(process.argv[2])fs.writeFileSync(process.argv[2],fixture(
+    process.argv[3]==="--redraw"?{...shapes[0],dx:4,dy:2,traversal:true,move:true,atlas:true,redraw:true}:
     ["--traversal","--move"].includes(process.argv[3])?
         {...shapes[0],traversal:true,move:process.argv[3]==="--move"}:
     ["--atlas","--indexed"].includes(process.argv[3])?
