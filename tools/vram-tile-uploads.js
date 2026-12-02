@@ -1003,7 +1003,24 @@ function pieceTileAtlases(rom,fit,literal,call,entries,banks){
             tileAtlas.push(bytes);
         }
         if(tileAtlas.length!==bases.length)continue;
-        out.push({entry:w(hook+8)-56,link:(ROM+upload+4)|1,bases,tileAtlas});
+        const single=[];
+        // A second, non-looping renderer selects the same five atlas
+        // bases, then copies one indexed tile into its saved allocation.
+        for(const q of find(rom,0xffff,0x00ad,0xdc,rom.length-46)){
+            if(!eq(q-10,0xb083,0x2020,0x589e)||!fit(call(q-4),2)||
+                !eq(q,0x00ad,0x19ed,0x9000,0x016d,0x2e03,0xd100)||
+                !eq(q+14,0xdd00)||!eq(q+18,0x2e01,0xd100)||!eq(q+24,0x2e02,0xd100)||
+                !eq(q+32,0x1869,0x9e00,0x2220,0x0030)||call(q+40)!==hook)continue;
+            const join=q+34,high=branch(q+16),alts=[branch(q+12),branch(q+22),branch(q+28)];
+            if(!eq(high,0x2e04,0xd000)||branch(high+4)!==q+30)continue;
+            alts.push(high+6);
+            if(alts.some(a=>!fit(a,6)||!eq(a+2,0x1869)||branch(a+4)!==join))continue;
+            const selected=[literal(q+30,1),...alts.map(a=>literal(a,1))];
+            if(new Set(selected).size!==bases.length||selected.some(b=>!bases.includes(b)))continue;
+            single.push((ROM+q+44)|1);
+            if(single.length>8)break;
+        }
+        out.push({entry:w(hook+8)-56,link:(ROM+upload+4)|1,bases,tileAtlas,single:single.length<=8?single:[]});
         if(out.length>8)return [];
     }
     return out;
@@ -1254,9 +1271,18 @@ static void apply(Game g){
                 "private static final String[] TILES={",...plan.tileAtlas.map(b=>'"'+b.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'",'),"};",
                 `private static int variant(Game g){
     int[] r=g.R;
-    if(r[14]!=${hex(plan.link)}||r[2]!=0||r[0]!=r[6]||(r[0]&3)!=0||r[10]!=BASE[0]||r[11]<0||r[11]>=7||r[7]<0||r[7]>=4||
+    if(r[2]!=0||r[0]!=r[6]||(r[0]&3)!=0||r[7]<0||r[7]>=4||
         !(r[0]>=0x02000000&&r[0]<=0x0203ffe0||r[0]>=0x03000000&&r[0]<=0x03007fe0))return -1;
-    int offset=32*(4*r[11]+r[7]);
+    int offset;
+    if(r[14]==${hex(plan.link)}){
+        if(r[10]!=BASE[0]||r[11]<0||r[11]>=7)return -1;
+        offset=32*(4*r[11]+r[7]);
+    }${plan.single?.length?`else if(${plan.single.map(ret=>`r[14]==${hex(ret)}`).join("||")}){
+        int sp=r[13];
+        if((sp&3)!=0||!(sp>=0x02000000&&sp<=0x0203ffe0||sp>=0x03000000&&sp<=0x03007fe0)||
+          r[0]!=g.rw(sp+28)||r[5]<0||r[5]>=896||(r[5]&127)!=32*r[7])return -1;
+        offset=r[5];
+    }`:""}else return -1;
     for(int i=0;i<BASE.length;i++)if(r[1]==BASE[i]+offset)return i;
     return -1;
 }
