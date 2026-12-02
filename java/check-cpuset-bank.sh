@@ -9,6 +9,7 @@ node "$root/tools/tests/copied-thumb-tagged-adr.js"
 node "$root/tools/tests/copied-thumb-literal-bx.js"
 node "$root/tools/tests/copied-thumb-movpc.js"
 node "$root/tools/tests/copied-arm-pc-relative.js"
+node "$root/tools/tests/copied-thumb-leaf-lr-slot.js"
 node "$root/tools/tests/cpuset-bank-audit.js" "$d"
 for f in "$d"/*.gba;do
   dir="${f%.gba}"

@@ -147,8 +147,14 @@ function classify(rom,bank,details=false){
         if(!candidates.length)return false;
         const begin=Math.max(...candidates);
         if(h(begin)!==(0xb500|mask))return false;
+        let linkWord=0;
+        for(let bits=mask;bits;bits&=bits-1)linkWord++;
         for(let q=begin+2;q<p-4;q+=2){
             const op=h(q);
+            // With this flat frame SP never changes before the restore.
+            // PUSH places LR after its low registers; STR SP-relative to
+            // that word invalidates the return proof, like the CFG path.
+            if((op&0xf800)===0x9000&&(op&255)===linkWord)return false;
             if((op&0xf600)===0xb400||(op&0xff00)===0xb000||(op&0xf800)>=0xf000||
                 (op&0xfc00)===0x4400||(op&0xff00)===0xdf00) return false;
             const cond=(op&0xf000)===0xd000&&((op>>>8)&15)<14,branch=(op&0xf800)===0xe000;
