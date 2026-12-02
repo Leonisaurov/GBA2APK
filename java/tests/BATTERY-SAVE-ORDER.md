@@ -27,3 +27,13 @@ backend explicitly models an atomic, failure-preserving replacement. This
 is not a durability test, activity recreation test on Android, format
 change, or a MainActivity integration. Completing reads uses detached byte
 arrays; callbacks must not block the storage worker.
+
+A separate experimental publication gate checks the identity of the startup
+request on the serial lifecycle executor. Retiring an owner invalidates its
+startup result, not the shared save write. The probe forces a successful read
+already queued when the old owner retires, delayed retirement after a new
+request, and a superseded read failure. No stale callback starts a game or
+reports an error. The current owner still receives success, genuine absence
+or failure distinctly. It assumes a serial, non-inline lifecycle executor
+that remains available to drain callbacks; it does not handle a process
+death or wire up the Android activity.

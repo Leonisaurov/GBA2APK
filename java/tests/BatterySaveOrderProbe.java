@@ -22,8 +22,11 @@ public final class BatterySaveOrderProbe {
     }
     static final class MemStore implements BatterySaveOrder.Store {
         final Map<Path,byte[]> values=new HashMap<>();
-        boolean fail;
-        public byte[] read(Path key){return values.get(key);}
+        boolean fail,failRead;
+        public byte[] read(Path key)throws IOException{
+            if(failRead){failRead=false;throw new IOException("modeled corrupt save");}
+            return values.get(key);
+        }
         public void write(Path key,byte[] data)throws IOException{
             if(fail){fail=false;throw new IOException("replacement not committed");}
             values.put(key,data.clone());
@@ -37,6 +40,55 @@ public final class BatterySaveOrderProbe {
     static void fails(CompletionStage<?> stage){
         try{stage.toCompletableFuture().join();throw new AssertionError("missing failure");}
         catch(CompletionException e){check(e.getCause() instanceof IOException,"wrong failure");}
+    }
+    private static void recreatedStartup(){
+        Path path=Paths.get("battery/cart.sav");
+        Manual lifecycle=new Manual(),io=new Manual();
+        MemStore backend=new MemStore();
+        BatterySaveOrder order=new BatterySaveOrder(io,backend);
+        BatteryStartupOwner gate=new BatteryStartupOwner(order,lifecycle);
+        int[] loaded={0},failed={0};
+        BatterySaveOrder.Capture finalSave=order.reserve(path);
+        BatteryStartupOwner.Ticket old=gate.start(path,(save,error)->{
+            throw new AssertionError("departed owner tried to start a game");
+        });
+        check(io.pending.isEmpty()&&lifecycle.pending.isEmpty(),"no UI read before final capture");
+        finalSave.captured(new byte[]{3});
+        io.tick();io.tick(); // retiring before or after I/O both forbid publication
+        gate.retire(old);
+        BatteryStartupOwner.Ticket latest=gate.start(path,(save,error)->{
+            check(error==null&&save[0]==3,"replacement did not get previous owner's commit");
+            loaded[0]++;
+        });
+        gate.retire(old); // delayed destruction cannot invalidate latest
+        io.tick();
+        check(loaded[0]==0&&lifecycle.pending.size()==2,"publication runs only on owner executor");
+        lifecycle.tick();lifecycle.tick();
+        check(loaded[0]==1,"latest starts once, stale success ignored");
+        gate.retire(latest);
+
+        backend.failRead=true;
+        gate.start(path,(save,error)->{throw new AssertionError("superseded read error reached UI");});
+        io.tick(); // callback pending with failure
+        gate.start(path,(save,error)->{
+            check(error==null&&save[0]==3,"new success after stale read error");
+            loaded[0]++;
+        });
+        io.tick();lifecycle.tick();lifecycle.tick();
+        check(loaded[0]==2,"superseded error cannot replace current game");
+        backend.failRead=true;
+        gate.start(path,(save,error)->{
+            check(save==null&&error!=null,"current read failure is surfaced, not treated as no save");
+            failed[0]++;
+        });
+        io.tick();lifecycle.tick();
+        check(failed[0]==1&&lifecycle.pending.isEmpty(),"current error publishes once");
+        gate.start(Paths.get("battery/missing.sav"),(save,error)->{
+            check(save==null&&error==null,"missing new save is an ordinary empty start");
+            loaded[0]++;
+        });
+        io.tick();lifecycle.tick();
+        check(loaded[0]==3,"missing save and read error are distinct outcomes");
     }
     public static void main(String[] args){
         Path oldPath=Paths.get("battery/subdir/../cart.sav"),newPath=Paths.get("battery/cart.sav"),
@@ -86,6 +138,7 @@ public final class BatterySaveOrderProbe {
         }
         io.tick();equalsByte(afterRejection,5);
         check(io.pending.isEmpty()&&oldGame.pending.isEmpty(),"no continuation leaked");
-        System.out.println("PASS asynchronous battery ordering: commit, write/capture failure, path isolation");
+        recreatedStartup();
+        System.out.println("PASS asynchronous battery ordering and recreation publication: commit, failure, path isolation, stale callbacks");
     }
 }
