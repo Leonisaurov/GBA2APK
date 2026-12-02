@@ -5,7 +5,7 @@ const ROM=0x08000000;
 function fixture(variant){
     const S=variant?0x352:0x210,C=S+0xa2,T=S+0xf0,tail=C+0x60,pool=S+0x1a0-(S&3);
     const check=variant?0x810:0x800,clear=check+0x30,mark=check+0x60,thunk=check+0x80,
-        make=check+0xa0,alloc=check+0xf0,callee=check+0x140,method0=callee+0x10,method1=callee+0x20;
+        make=check+0xa0,alloc=check+0xf0,callee=check+0x140,method0=callee+0x30,method1=callee+0x90;
     const v=variant?0xe10:0xe00,state=v+0x40,type=v+0x80,parent=v+0x98,stateType=v+0xb0;
     const live=variant?0x03001c90:0x03001000;
     const rom=Buffer.alloc(0x1400);
@@ -47,7 +47,18 @@ function fixture(variant){
     seq(make+0x20,0x6003,0xbc10,0xbc02,0x4708);
     seq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020);bl(alloc+10,callee);
     seq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708);
-    seq(callee,0x4770,0x46c0);seq(method0,0xb570,0x4770);seq(method1,0xb570,0x4770);
+    seq(callee,0x4770,0x46c0);
+    function getter(entry,readName){
+        const init=entry+(readName?38:26);
+        seq(entry,0xb570);lit(entry+2,4,entry+0x40);word(entry+0x40,live);
+        seq(entry+4,0x0025,0x3548,0x0028);bl(entry+10,check);
+        seq(entry+14,0x2800);bc(entry+16,init,1);
+        if(readName)seq(entry+18,0x6ce3,0x6858,0x7803,0x3b2a,0x425a,0x4153,0x18c0,0xbc70,0xbc02,0x4708);
+        else seq(entry+18,0x6ce0,0xbc70,0xbc02,0x4708);
+        lit(init,3,entry+0x44);word(entry+0x44,ROM+stateType);
+        seq(init+2,0x0028,0x64e3);bl(init+6,mark);b(init+10,entry+18);
+    }
+    getter(method0,false);getter(method1,true);
     for(const [point,t] of [[v,type],[state,stateType]]){
         word(point-8,0);word(point-4,ROM+t);
         word(point,ROM+method0+1);word(point+4,ROM+method1+1);word(point+8,ROM+make+1);
@@ -118,3 +129,64 @@ for(const variant of [0,1]){
     }
 }
 console.log("PASS two relocated HSM factory dispatch corridors 30 rejected shape adversaries and 42 live guard controls");
+
+
+for(const variant of [0,1]){
+    const f=fixture(variant),pointerPC=ROM+f.method1+20,markerPC=pointerPC+2,
+        plans=prepare(f.rom).sites,descriptor=ROM+f.stateType,name=ROM+f.stateName;
+    assert(plans.has(pointerPC)&&plans.has(markerPC),`RTTI name reads, layout ${variant}`);
+    assert(!plans.has(markerPC+2),"do not translate additional name bytes");
+    for(const pc of [pointerPC,markerPC])assert.equal(plans.get(pc).targets.size,0,"RTTI data is not a control root");
+    const load=new Function("R","g","Program",plans.get(pointerPC).code),
+        head=new Function("R","g","Program",plans.get(markerPC).code);
+    function live(){
+        return {R:[name,0,0,descriptor,f.live,f.live+72],Program:{NO_CARTRIDGE:true},
+            mem:new Map([[f.live+72,3],[f.live+76,descriptor]])};
+    }
+    {
+        const {R,mem,Program}=live(),g={
+            rw:a=>{assert(mem.has(a),"positive must not read raw descriptor");return mem.get(a);},
+            rb:()=>assert.fail("positive must not read raw name bytes"),
+        };
+        R[0]=0;load(R,g,Program);assert.equal(R[0],name);
+        head(R,g,Program);assert.equal(R[3],0x4e);
+    }
+    for(const mutation of [
+        ({R})=>{R[3]+=4;},({R})=>{R[4]+=4;},({R})=>{R[5]+=4;},
+        ({mem})=>mem.set(f.live+72,2),({mem})=>mem.set(f.live+76,descriptor+4),
+        ({Program})=>{Program.NO_CARTRIDGE=false;},
+    ]){
+        {
+            const state=live(),{R,mem,Program}=state;mutation(state);
+            const raw=R[3]+4;
+            load(R,{rw:a=>{if(mem.has(a))return mem.get(a);assert.equal(a,raw);return 0x1234;}},Program);
+            assert.equal(R[0],0x1234);
+        }
+        {
+            const state=live(),{R,mem,Program}=state;mutation(state);
+            head(R,{rw:a=>{assert(mem.has(a));return mem.get(a);},rb:a=>{assert.equal(a,name);return 0x2a;}},Program);
+            assert.equal(R[3],0x2a);
+        }
+    }
+    {
+        const {R,mem,Program}=live();
+        R[0]+=1;
+        head(R,{rw:a=>{assert(mem.has(a));return mem.get(a);},rb:a=>{assert.equal(a,name+1);return 0x2a;}},Program);
+        assert.equal(R[3],0x2a,"name pointer mismatch must not manufacture N");
+    }
+    const h=(b,p,v)=>b.writeUInt16LE(v,p),w=(b,p,v)=>b.writeUInt32LE(v,p);
+    for(const [label,alter] of [
+        ["identity getter publishes a different type",b=>w(b,f.method0+0x44,ROM+f.type)],
+        ["name getter publishes a different type",b=>w(b,f.method1+0x44,ROM+f.type)],
+        ["identity getter publishes to a different field",b=>h(b,f.method0+30,0x64a3)],
+        ["name getter publishes to a different field",b=>h(b,f.method1+42,0x64a3)],
+        ["getter checks another singleton",b=>w(b,f.method1+0x40,f.live+4)],
+        ["publisher loop returns to wrong instruction",b=>h(b,f.method0+36,0xe000)],
+        ["marker uses different destination register",b=>h(b,f.method1+22,0x7802)],
+    ]){
+        const b=Buffer.from(f.rom);alter(b);const bad=prepare(b).sites;
+        assert(!bad.has(pointerPC)&&!bad.has(markerPC),label);
+        for(const [o,m] of slots)assert.deepEqual([...bad.get(ROM+f.C+o).targets],[ROM+f[m]+1],label);
+    }
+}
+console.log("PASS two relocated RTTI pointer/marker pairs, 14 rejected shapes and 26 live guard controls");
