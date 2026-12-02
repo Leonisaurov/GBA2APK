@@ -90,6 +90,25 @@ function prepare(rom,owners,banks){
                         "NativeMaxmodPcm.neutralWord(g,R[10],R[12],R[13])";
                     put(0x2a8,`(${silent})||(${metadata.guard})`,
                         `if(${silent}){R[2]=0x80;R[10]+=4;}else{ ${metadata.assignment} }`);
+
+                    // Maxmod's neutral atom has no PCM envelope. The
+                    // linked mixer nevertheless enters its ordinary two
+                    // comparisons. Project only their observable NZCV:
+                    // SHIFT is non-S, CMP operands are compared with 0;
+                    // both loaded forms are negative nonzero, so -1 is
+                    // comparator-equivalent even after LSL#12. Each R1
+                    // dies at the next LDR or the proved reset MOV. Keep
+                    // instruction/cycle accounting and all branches.
+                    if(off>=20&&eq(-20,[0xe92d4001,w(s+off-16),0xe8bd4001,0xe12fff1e])&&
+                        (w(s+off-16)>>>24)===0xeb&&(w(s+off-16)<<12)<0){
+                        const end=`R[0]==0&&R[3]==0&&R[4]==0&&R[7]==0&&R[9]==0&&R[10]==${hex(ptr)}&&`+
+                            "NativeMaxmodPcm.neutralEnd(g,R[12])";
+                        for(const delta of [0x358,0x368]){
+                            const normal=sites.get(`${source}:${dest}:${off+delta}`);
+                            put(delta,`(${end})||(${normal.guard})`,
+                                `if(${end}){R[1]=-1;}else{ ${normal.assignment} }`);
+                        }
+                    }
                 }
             }
             for(const delta of SINGLE){
@@ -137,6 +156,7 @@ function emit(dir,rom,plan){
         "static int directIndex(Game g,int source,int sp,int phase,int rate){",
         "if(rate<6016||source<0x08000000||!ram(sp,12))return -1;",
         "int i=headerIndex(g,source,g.rw(sp+8));return i>=0&&phase>=0&&phase<N[i]+4?i:-1;}",
+        "static boolean neutralEnd(Game g,int channel){return (g.CPSR&0x80)!=0&&ram(channel,16)&&g.rw(channel)==0x80000000;}",
         "static boolean neutralWord(Game g,int pointer,int channel,int sp){",
         "return ram(channel,16)&&ram(sp,40)&&g.rw(sp+16)==0&&g.rw(sp+24)==0&&",
         "    g.rw(sp+28)==pointer&&g.rw(sp+36)==channel&&g.rw(channel)==0x80000000;}",

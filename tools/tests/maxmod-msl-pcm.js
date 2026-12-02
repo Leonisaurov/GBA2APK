@@ -43,6 +43,25 @@ for(const [source,entry,dest,start,scratch] of [[0x280,0x20,0x03001000,0x1900,0x
     seq(0x384,[0xe3a01102,0xe58c1000,0xe59fa124,0xe3a09000,0xe3a07000,
         0xe1b03004,0xda000002,0xe3a04000,0xe3a01000,0xeaffff96]);
     w(source+entry+0x4b8,dest+entry-4);w(source+entry-4,128);
+    seq(-20,[0xe92d4001,0xebffffcf,0xe8bd4001,0xe12fff1e]);
+    const endKey=d=>`${bank.source}:${bank.dest}:${entry+d}`;
+    const endProof=prep(rom).sites;
+    for(const d of [0x358,0x368]){
+        assert.ok(endProof.get(endKey(d)).guard.includes("neutralEnd"));
+        const other=Buffer.from(rom);
+        other.writeUInt32LE(0xeb000001,source+entry-16); // branch whose shifted sign disagrees
+        assert.ok(!prep(other).sites.get(endKey(d)).guard.includes("neutralEnd"));
+    }
+    const nzcv=x=>(x<0?8:0)|(x===0?4:0)|2; // exact ARM CMP x,0: no borrow, no overflow
+    const tail=(length,loop)=>{
+        // Registers differ only while R1 is dead into the next CMP.
+        const lengthFlags=nzcv(length<<12),loopFlags=nzcv(loop|0);
+        assert.ok(lengthFlags&8);assert.ok(loopFlags&8);
+        return {lengthFlags,loopFlags,R1:0x80000000,R3:0,R4:0,R7:0,R9:0,
+            stores:[[0,0x80000000],[4,0]],path:["CMP length","skip GT","CMP loop","take MI","reset","finish"]};
+    };
+    assert.deepEqual(tail(-1,-1),tail(0xebffffcf,0xe8bd4001));
+    assert.notEqual(nzcv(0),nzcv(-1<<12));
     const key=`${bank.source}:${bank.dest}:${entry+0x2a8}`;
     assert.ok(prep(rom).sites.get(key).guard.includes("neutralWord"));
     for(const damage of [entry-4,entry+0x388,entry+0x3a8,entry+0x4b8]){
@@ -67,7 +86,7 @@ for(const [source,entry,dest,start,scratch] of [[0x280,0x20,0x03001000,0x1900,0x
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
 class Game {
- int own=${plan.samples[0].address},base=own,phase=0,resetRate=0,chn=0x03002600,saved=chn,count=2;
+ int CPSR=0x9f,own=${plan.samples[0].address},base=own,phase=0,resetRate=0,chn=0x03002600,saved=chn,count=2;
  int rw(int a){
   switch(a){
   case ${owner.bankSlot}:return ${owner.bankAddress};
@@ -110,7 +129,10 @@ class MaxmodPcmProbe {
   eq(NativeMaxmodPcm.directIndex(g,first,sp,48,6016),-1);
   eq(NativeMaxmodPcm.directIndex(g,first,sp,4,6015),-1);
   g.count=1;eq(NativeMaxmodPcm.directIndex(g,first,sp,4,6016),-1);
+  if(NativeMaxmodPcm.neutralEnd(g,ch))throw new AssertionError("live voice is not reset");
   g.own=0x80000000;g.base=${dest+entry-4};
+  g.CPSR=0x1f;if(NativeMaxmodPcm.neutralEnd(g,ch))throw new AssertionError("interrupt visible temporary");g.CPSR=0x9f;
+  if(!NativeMaxmodPcm.neutralEnd(g,ch)||NativeMaxmodPcm.neutralEnd(g,ch+1))throw new AssertionError("reset owner");
   if(!NativeMaxmodPcm.neutralWord(g,g.base,ch,sp))throw new AssertionError("owned neutral word");
   if(NativeMaxmodPcm.neutralWord(g,g.base+4,ch,sp))throw new AssertionError("neighbor not neutral");
   if(NativeMaxmodPcm.neutralWord(g,g.base,ch,sp+1))throw new AssertionError("misaligned stack");
