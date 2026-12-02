@@ -517,6 +517,55 @@ function lowerArmInlineScalar(off,ins,n){
   }
   return null;
 }
+// A straight-line, bounded ARM slice may carry a literal address through
+// a non-flag-setting ADD/SUB immediate or an unshifted MOV. A conditional
+// overwrite is not assumed to happen: the original bus load remains the
+// fallback whenever the effective base differs. Never seed dispatch here.
+function lowerArmDerivedLiteral(off,ins,n){
+  const load=op=>((op&0x0f700000)>>>0)===0x05100000;
+  const literal=op=>((op&0xff7f0000)>>>0)===0xe51f0000;
+  const delta=op=>(op&0x800000?1:-1)*(op&4095);
+  const rn=(ins>>>16)&15,rd=(ins>>>12)&15,condition=ins>>>28;
+  if(condition!==14||rn===15||rd===15||!load(ins))return null;
+  let wanted=rn,adjust=0,derived=false;
+  for(let k=1;k<=Math.min(n,8);k++){
+    const at=off-4*k,op=romU32(at),cond=op>>>28,dest=(op>>>12)&15,src=(op>>>16)&15;
+    if(cond===15||dest===15)return null;
+    if(literal(op)&&dest===wanted){
+      const literalOff=at+8+delta(op);
+      if(literalOff<0||literalOff+4>rom.length||(literalOff&3))return null;
+      const pointer=romU32(literalOff);
+      if(pointer<ROM_BASE||pointer-ROM_BASE>=rom.length)return null;
+      if(!derived&&delta(ins)===0)return null; // existing aligned adjacency
+      const base=(pointer+adjust)>>>0,pos=base+delta(ins)-ROM_BASE;
+      const value=readRomUnsignedScalar(pos,4);
+      if(value===null)return null;
+      translatedLiterals++;
+      return `R[${rd}] = R[${rn}]==0x${base.toString(16)}u ? 0x${value.toString(16)}u : gba_rw(R[${rn}]+(${delta(ins)}));`;
+    }
+    if(load(op)){if(dest===wanted)return null;continue;}
+    // Only data-processing immediate and the simple unshifted register forms
+    // below; reject branches, writeback, transfers, multiply, and mode changes.
+    const alu=(op>>>21)&15,immediate=(op&0x02000000)!==0,
+      simple=(op&0x0e000ff0)===0,
+      data=immediate&&(op&0x0c000000)===0||simple&&(alu===10||alu===13);
+    if(!data)return null;
+    if(alu===10&&(op&0x00100000))continue; // CMP cannot write tracked register
+    if(alu!==2&&alu!==4&&alu!==12&&alu!==13)return null;
+    if(dest!==wanted)continue;
+    if(cond!==14){
+      if(alu===13&&!(op&0x00100000))continue; // runtime base guard covers the other arm
+      return null;
+    }
+    if(op&0x00100000)return null;
+    if(alu===13&&simple){wanted=op&15;if(wanted===15)return null;derived=true;continue;}
+    if((alu!==2&&alu!==4)||!immediate||src===15)return null;
+    const rot=((op>>>8)&15)*2,byte=op&255,value=((byte>>>rot)|(byte<<((32-rot)&31)))>>>0;
+    if(value>0xff||Math.abs(adjust+(alu===2?-value:value))>0xff)return null;
+    adjust+=alu===2?-value:value;wanted=src;derived=true;
+  }
+  return null;
+}
 // Propagación de una instrucción: un LDR literal seguido de LDR/LDRH/LDRB
 // admite sustituir solo el campo constante, no el resto de la tabla.
 // La guarda mantiene el comportamiento si el segundo opcode es otro entry.
@@ -1323,7 +1372,7 @@ function buildBlockTop(addr, thumb, queue) {
         }
       }
       if(noCartridge&&c===original&&c!==null)c=lowerArmSubwordLiteral(a,instr)??c;
-      if(noCartridge&&n>0&&prevAddr===a-4)c=lowerArmInlineScalar(off,instr,n)||lowerArmMirroredScalar(off,instr,n)||c;
+      if(noCartridge&&n>0&&prevAddr===a-4)c=lowerArmInlineScalar(off,instr,n)||lowerArmMirroredScalar(off,instr,n)||(c===original?lowerArmDerivedLiteral(off,instr,n):null)||c;
       if(javaDir)c=javaArmBlock(instr)??c;
       // LDR Rn,[PC,#imm] seguido de LDMIA Rn!,{PC} en el mismo bloque:
       // dos lecturas estáticas de una tabla; incorpora solo el destino.
