@@ -1,8 +1,42 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path");
+const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-candidates");
 const ROM=0x08000000,hex=x=>"0x"+x.toString(16);
 const LINEAR=Array.from({length:120},(_,n)=>Math.round(2048*Math.pow(2,n/12)));
 const AMIGA=[13696,12928,12192,11520,10848,10240,9664,9120,8608,8128,7680,7256];
+const Q6=Array.from({length:65},(_,n)=>Math.round(64*Math.sin(n*Math.PI/128)));
+const wave=n=>{const x=n&127,v=Q6[x<=64?x:128-x];return n<128?v:-v;};
+function sineSites(rom){
+    const sites=new Map(),checked=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const forms=[
+        {base:4,phase:3,dst:4,read:2,before:[0x7b0c,0x191b,0x061b,0x0e1b,0x734b],
+            after:[0x56e4,0x7acb,0x4363,0x7e12,0x1219,0x2b00,0xda05,0x4249]},
+        {base:1,phase:2,dst:2,read:6,before:[0x7982,0x1852,0x0612],
+            after:[0x0e12,0x81e2,0x568a,0x4353,0x7e32,0x15d9,0x2b00,0xdb4c]},
+        {base:3,phase:1,dst:1,read:4,before:[0x79a1,0x092b,0x009b,0x185b,0x71a3],
+            after:[0x79a1,0x5659,0x230f,0x402b,0x434b,0x099b,0x0712,0xd500]},
+    ];
+    for(const f of forms)for(const p of find(rom,0xff00,0x4800|(f.base<<8),0xca,rom.length-17)){
+        if(!f.before.every((op,i)=>h(p-2*f.before.length+2*i)===op)||
+            !f.after.every((op,i)=>h(p+2+2*i)===op))continue;
+        const pool=((p+4)&~3)+4*(h(p)&255),end=p+2+2*f.after.length;
+        if(pool<end||pool+4>rom.length)continue;
+        const base=w(pool),b=base-ROM;
+        const intersects=(lo,hi)=>b+256>lo&&b<hi;
+        if(b<0xc0||b+256>rom.length||intersects(p-2*f.before.length,end)||intersects(pool,pool+4))continue;
+        if(!checked.has(base)){
+            let exact=true;
+            for(let k=0;k<256&&exact;k++)exact=rom.readUInt8(b+k)===(wave(k)&255);
+            checked.set(base,exact);
+        }
+        if(!checked.get(base))continue;
+        sites.set(ROM+p+f.read,{
+            guard:`R[${f.base}]==${hex(base)}&&R[${f.phase}]>=0&&R[${f.phase}]<256`,
+            assignment:`R[${f.dst}]=NativeMaxmodPitch.sine(R[${f.phase}]);`,
+        });
+        if(sites.size>32)return new Map();
+    }
+    return sites;
+}
 // This linked Maxmod variant places period, semitone, modulo and octave
 // projections together. Verify all entries before substituting four operands.
 function prepare(rom,banks){
@@ -47,15 +81,17 @@ function prepare(rom,banks){
             if(sites.size>64)return {sites:new Map()};
         }
     }
-    return {sites,used};
+    return {sites,used,sine:sineSites(rom)};
 }
 function emit(dir,plan){
-    if(!plan?.sites.size)return;
+    if(!plan?.sites.size&&!plan?.sine?.size)return;
     const out=["package com.gba2apk.game;","final class NativeMaxmodPitch {"];
     for(const [name,values] of [["linear",LINEAR],["amiga",AMIGA]])if(plan.used.has(name)){
         out.push(`private static final int[] T_${name}={${values.join(",")}};`,
             `static int ${name}(int index){return T_${name}[index];}`);
     }
+    if(plan.sine?.size)out.push(`private static final byte[] Q6={${Q6.join(",")}};`,
+        "static int sine(int n){int p=n&127,v=Q6[p<=64?p:128-p];return n<128?v:-v;}");
     fs.writeFileSync(path.join(dir,"NativeMaxmodPitch.java"),out.concat("}").join("\n")+"\n",{flag:"wx"});
 }
 module.exports={prepare,emit};

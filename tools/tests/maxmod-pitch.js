@@ -9,7 +9,7 @@ const words=[
 const st3=[13696,12928,12192,11520,10848,10240,9664,9120,8608,8128,7680,7256];
 for(const [source,entry,dest,data] of [[0x248,0x20,0x03000400,0x500],[0x458,0x1c,0x03001000,0xbc]]){
     // Move a truly valid base past the cartridge header.
-    const start=data===0xbc?0xc4:data,base=ROM+start,b=Buffer.alloc(0x900);
+    const start=data===0xbc?0xc4:data,base=ROM+start,b=Buffer.alloc(0xc00);
     const h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     words.forEach((v,i)=>w(source+entry+4*i,v));
     w(source+entry+88,base);w(source+entry+92,133808);
@@ -18,6 +18,17 @@ for(const [source,entry,dest,data] of [[0x248,0x20,0x03000400,0x500],[0x458,0x1c
     for(let i=0;i<109;i++)b[start+600+i]=i%12;
     for(let i=0;i<30;i++)b[start+709+i]=Math.floor(i/3);
     b[start+739]=0xe7;
+    const wave=source===0x248?0x900:0xa02,forms=[
+        [0x800,4,2,[0x7b0c,0x191b,0x061b,0x0e1b,0x734b],[0x56e4,0x7acb,0x4363,0x7e12,0x1219,0x2b00,0xda05,0x4249]],
+        [0x840,1,6,[0x7982,0x1852,0x0612],[0x0e12,0x81e2,0x568a,0x4353,0x7e32,0x15d9,0x2b00,0xdb4c]],
+        [0x880,3,4,[0x79a1,0x092b,0x009b,0x185b,0x71a3],[0x79a1,0x5659,0x230f,0x402b,0x434b,0x099b,0x0712,0xd500]],
+    ];
+    for(let i=0;i<256;i++)b[wave+i]=Math.round(64*Math.sin(i*Math.PI/128))&255;
+    for(const [at,reg,,pre,post] of forms){
+        pre.forEach((v,i)=>h(at-2*pre.length+2*i,v));post.forEach((v,i)=>h(at+2+2*i,v));
+        h(at,0x4800|(reg<<8)|(((at+0x28)-((at+4)&~3))/4));w(at+0x28,ROM+wave);
+    }
+    b[wave+256]=77;
     const instructions=words.map((_,i)=>({offset:entry+4*i,width:4,thumb:false}));
     const bank={source:ROM+source,dest,bytes:entry+96,instructions};
     const setup=(image,owner=bank)=>api.prepare(image,[owner]);
@@ -30,6 +41,15 @@ for(const [source,entry,dest,data] of [[0x248,0x20,0x03000400,0x500],[0x458,0x1c
     assert.deepEqual(setup(outside).sites,p.sites);
     assert.equal(setup(b,{...bank,source:bank.source+4}).sites.size,0);
     assert.equal(setup(b,{...bank,instructions:instructions.filter(i=>i.offset!==entry+20)}).sites.size,0);
+    assert.equal(p.sine.size,3);
+    for(const [at,,read] of forms){
+        const bad=Buffer.from(b);bad[at+read]^=0x02;
+        assert.equal(setup(bad).sine.size,2);
+    }
+    const corrupted=Buffer.from(b);corrupted[wave+255]^=1;
+    assert.equal(setup(corrupted).sine.size,0);
+    const adjacent=Buffer.from(b);adjacent[wave+256]^=1;
+    assert.deepEqual(setup(adjacent).sine,p.sine);
     if(!out||source!==0x248)continue;
     api.emit(out,p);
     function wrapper(i,off){
@@ -40,6 +60,10 @@ for(const [source,entry,dest,data] of [[0x248,0x20,0x03000400,0x500],[0x458,0x1c
 package com.gba2apk.game;
 class MaxmodPitchProbe {
  ${[20,32,48,64].map((v,i)=>wrapper(i,v)).join("\n ")}
+ ${forms.map(([at,,read],i)=>{
+    const {guard,assignment}=p.sine.get(ROM+at+read);
+    return `static boolean s${i}(int[] R){if(${guard}){${assignment}return true;}return false;}`;
+  }).join("\n ")}
  static void need(boolean ok){if(!ok)throw new AssertionError();}
  public static void main(String[] args){
    int[] R=new int[16];int base=${base};
@@ -55,6 +79,15 @@ class MaxmodPitchProbe {
    R[3]=base;R[0]=base+4;need(!f1(R));
    R[14]=base+576;R[0]=8;need(!f2(R));
    R[3]=base+1;need(!f3(R));
+   int table=${ROM+wave};
+   for(int i=0;i<256;i++){
+      int val=(int)Math.round(64*Math.sin(i*Math.PI/128));
+      R[4]=table;R[3]=i;need(s0(R)&&R[4]==val);
+      R[1]=table;R[2]=i;need(s1(R)&&R[2]==val);
+      R[3]=table;R[1]=i;need(s2(R)&&R[1]==val);
+   }
+   R[4]=table;R[3]=256;need(!s0(R));R[3]=-1;need(!s0(R));
+   R[1]=table+1;R[2]=90;need(!s1(R));
    System.out.println("PASS exact linear, semitone, modulo and octave ARM period operands");
  }
 }
