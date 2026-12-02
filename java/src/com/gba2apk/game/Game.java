@@ -2115,9 +2115,11 @@ public final class Game {
                         raster[line+bg]=(raw16(io,offset)&511)|((raw16(io,offset+2)&511)<<9);
                     }
                     raster[line+GREEN_SAMPLE]=io[2]&1;
-                    // Low two bits: absent (0), visible (1), forced blank (2).
-                    // Entry zero is the backdrop itself, independently of tile transparency.
-                    raster[line+DISPLAY_SAMPLE]=(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
+                    // Bits 0..1 are sample status, 2..17 the backdrop,
+                    // and 18..25 the priority for each text background.
+                    int priorities=0;
+                    for(int bg=0;bg<4;bg++)priorities|=(io[8+bg*2]&3)<<(bg*2);
+                    raster[line+DISPLAY_SAMPLE]=(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
                     if(raster==activeRaster)paletteRowsSampled=lineNo+1;
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
@@ -2262,7 +2264,7 @@ public final class Game {
         for(int y=0;y<H;y++){
             int sample=y*RASTER_FIELDS+BLEND_SAMPLE,blend=raster==null?fixedBlend:raster[sample];
             int displaySample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
-            int rowBack=(displaySample&3)==0?back:displaySample>>>2;
+            int rowBack=(displaySample&3)==0?back:(displaySample>>>2)&65535;
             int style=(blend>>>6)&3,fa=Math.min(16,(blend>>>16)&31),fb=Math.min(16,(blend>>>24)&31);
             int fy=Math.min(16,raster==null?fixedY:raster[sample+1]&31);
             boolean colorFx=usesColorEffects(blend);
@@ -2349,12 +2351,16 @@ public final class Game {
     }
     private void tiles(int bg,int[] raster) {
         int cfg=raw16(io,8+2*bg),size=cfg>>>14,cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
-        int chr=(cfg>>>2&3)*0x4000, screen=(cfg>>>8&31)*0x800, p=((cfg&3)<<4)+bg+1;
+        int chr=(cfg>>>2&3)*0x4000, screen=(cfg>>>8&31)*0x800;
         int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;boolean deep=(cfg&128)!=0;
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
             int mh=bgHorizontalMosaic(cfg,raster,y);
-            int scroll=raster==null?h|(v<<9):raster[y*RASTER_FIELDS+bg];
+            int line=y*RASTER_FIELDS;
+            int display=raster==null?0:raster[line+DISPLAY_SAMPLE];
+            int priority=(display&3)==0?cfg&3:(display>>>(18+2*bg))&3;
+            int p=(priority<<4)+bg+1;
+            int scroll=raster==null?h|(v<<9):raster[line+bg];
             int yy=(mosaicAnchor(y,mv)+(scroll>>>9))&(rows-1),sx=scroll&511;
             byte[] colors=layerPalette(raster,y);
             for(int x=0;x<W;x++){
