@@ -11,18 +11,22 @@ const FILL=[
     0xa4802004,0x012fff1e,0xe1b01f81,0x20c020b2,0x44c02001,0xe12fff1e,
 ];
 const COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
+const FAST_TILE_COPY=[0xe202c007,0xe1b021a2,0x0a000005,0xe92d07f0,0xe8b107f8,0xe8a007f8,0xe2522001,
+    0x8afffffb,0xe8bd07f0,0xe25cc001,0x28b10008,0x28a00008,0x8afffffb,0xe12fff1e];
 const PALETTE_COPY=[0xe2522002,0xa0d130b2,0xa0c030b2,0xcafffffb,0x012fff1e,
     0xe2922002,0x15d13000,0x15c03000,0xe12fff1e];
 function vramTileUploads(rom,banks){
     const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map(),edgePlans:[],edgeSites:new Map(),edgeLookupSites:new Map(),pointerPlans:[],pointerSites:new Map(),pointerLookupSites:new Map()},size=rom.length,
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
-    const entries=new Set(),fills=new Set(),halves=new Set(),scopes=new Map();
+    const entries=new Set(),fills=new Set(),halves=new Set(),fastEntries=new Set(),fastScopes=new Map(),scopes=new Map();
     let totalRows=0;
     for(const bank of banks||[]){
         const a=bank.source-ROM;
         if(!fit(a,bank.bytes))continue;
         const code=new Set(bank.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>i.offset));
         for(const at of code){
+            if(at+FAST_TILE_COPY.length*4<=bank.bytes&&w(a+at)===FAST_TILE_COPY[0]&&
+                FAST_TILE_COPY.every((x,j)=>code.has(at+4*j)&&w(a+at+4*j)===x))fastEntries.add(bank.dest+at);
             if(at+PALETTE_COPY.length*4<=bank.bytes&&w(a+at)===PALETTE_COPY[0]&&
                 PALETTE_COPY.every((x,j)=>code.has(at+4*j)&&w(a+at+4*j)===x))halves.add(bank.dest+at);
             if(at+FILL.length*4<=bank.bytes&&w(a+at)===FILL[0]&&
@@ -32,7 +36,7 @@ function vramTileUploads(rom,banks){
                 entries.add(bank.dest+k);
         }
     }
-    if(!entries.size)return result;
+    if(!entries.size&&!fastEntries.size)return result;
     const literal=(p,r)=>{
         const x=h(p),q=((p+4)&~3)+4*(x&255);
         return x>>>8===0x48+r&&fit(q,4)?w(q):null;
@@ -148,6 +152,27 @@ function vramTileUploads(rom,banks){
     for(const {entry,rows,first} of sceneSkinTiles(rom,fit,literal,call,entries,banks||[])){
         if(addCases(entry,rows))plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
+    const skins=boardSkinSelectors(rom,fit,literal,call,entries,banks||[]);
+    for(const [site,proof] of skins.sites)if(!tableSites.has(site))tableSites.set(site,proof);
+    for(const {entry,first,row} of skins.rows)if(addCases(entry,[row]))
+        plans.push({entry,first:ROM+first,copies:[{link:row.link,source:row.source,dst:row.dst,n:row.n}]});
+    for(const [site,proof] of boardDisplaySelectors(rom,fit,literal))
+        if(!tableSites.has(site))tableSites.set(site,proof);
+    for(const [site,proof] of stackTileAssembly(rom,fit,literal,call,entries,banks||[]))
+        if(!tableSites.has(site))tableSites.set(site,proof);
+    for(const {entry,rows,first,table} of sceneBoardTiles(rom,fit,literal,call,entries,banks||[])){
+        if(!addCases(entry,rows))continue;
+        const copies=rows.flatMap(({link,source,dst,n,repeat=1})=>Array.from({length:repeat},(_,k)=>({link,source,dst:dst+32*k,n})));
+        plans.push({entry,first:ROM+first,copies});
+        if(table){
+            const cursor=`(R[6]-${hex(table.table)})`;
+            tableSites.set(table.site,{
+                guard:`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&R[7]==${hex(table.end)}&&${cursor}>=0&&${cursor}<${4*table.tiles}&&(${cursor}&3)==0&&R[5]==${hex(table.destination)}+8*${cursor}&&R[0]==R[5]&&R[2]==32`,
+                assignment:`R[1]=${hex(table.source)}+8*${cursor};R[6]+=4;`,
+            });
+            const {end,...metadata}=table;tablePlans.push(metadata);
+        }
+    }
     // A bounded Thumb dispatch may select a page through separate literal
     // producers which merge into a single descriptor publication and copy.
     // Never treat the literal adjacent to the shared tail as dominating it.
@@ -195,11 +220,29 @@ function vramTileUploads(rom,banks){
         if(!addCases(entry,rows))continue;
         plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
+    const fastTiles=fastSceneTiles(rom,fit,literal,call,fastEntries,banks||[]);
+    for(const {entry,rows,first} of fastTiles){
+        const pending=fastScopes.get(entry)||[];
+        if(pending.length+rows.length>16)continue;
+        pending.push(...rows);fastScopes.set(entry,pending);
+        plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
+    }
+    for(const {entry,rows,first} of stackSceneTiles(rom,fit,literal,call,entries,banks||[],fastTiles)){
+        if(addCases(entry,rows))plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n,stack:true}))});
+    }
     for(const [entry,rows] of scopes){
         const i=result.dispatches.length;
         result.dispatches.push(rows);
         sites.set(entry+72,{
             guard:`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&g.cond(10)&&NativeVramTiles.Site${i}.find(g)>=0`,
+            assignment:`NativeVramTiles.Site${i}.apply(g);`,
+        });
+    }
+    for(const [entry,rows] of fastScopes){
+        const i=result.dispatches.length;
+        result.dispatches.push(rows);
+        sites.set(entry+16,{
+            guard:`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&NativeVramTiles.Site${i}.find(g)>=0`,
             assignment:`NativeVramTiles.Site${i}.apply(g);`,
         });
     }
@@ -435,6 +478,337 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
 // A stack-carried, 32-byte record of a connected 4x4 halfword grid. The
 // neighboring indexed tables establish the record count, not a ROM title
 // or the first plausible bytes at the effective address.
+function boardSkinSelectors(rom,fit,literal,call,entries,banks){
+    const find=require("./halfword-candidates"),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),sites=new Map(),rows=[];
+    const eq=(p,...ops)=>fit(p,ops.length*2)&&ops.every((x,i)=>h(p+2*i)===x);
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    for(const p of find(rom,0xffff,0x5c52,0xec,rom.length-0xc4)){
+        if(!eq(p-40,0xb5f0)||literal(p-38,1)!==0x03000000||
+            !eq(p-36,0x46de,0x4657,0x464e,0x4645,0x6808,0x21a6,0xb5e0)||
+            !eq(p-20,0x0109,0x68db,0x5841,0x6d1a,0xb085,0x290d,0xd05b,0x290a,0xd059)||
+            !eq(p,0x5c52,0x9202,0x22fc,0x589b,0x2b00,0xd05c,0x2b02,0xd05e))continue;
+        const addr=literal(p-2,1),off=(addr??0)-ROM;
+        if(addr===null||(off&3)!==3||!fit(off,9)||off<p+16&&p-40<off+9||
+            off<pool(p-2)+4&&pool(p-2)<off+9)continue;
+        const vals=Array.from({length:6},(_,i)=>rom.readUInt8(off+i));
+        if(vals[0]!==0||vals.some((v,i)=>i>0&&(v<=vals[i-1]||(v&1)||v>160))||
+            [6,7,8].some(i=>rom.readUInt8(off+i)!==0))continue;
+        function site(at,max){
+            sites.set(ROM+at,{guard:`Program.NO_CARTRIDGE&&R[1]==${hex(addr)}&&R[2]>=0&&R[2]<=${max}`,
+                assignment:`switch(R[2]){${vals.slice(0,max+1).map((v,i)=>`case ${i}:R[2]=${v};break;`).join("")}default:throw new AssertionError("skin index");}`});
+        }
+        site(p,5);
+        if(eq(p+0xb2,0x2a03,0xdda3,0x2203)&&literal(p+0xb8,1)===addr&&
+            eq(p+0xba,0x5c52,0x9202,0x22fc,0x589b,0x2b00,0xd1a2))site(p+0xba,3);
+        const source=literal(p+16,3),dst=literal(p+30,0),hook=call(p+36),a=(source??0)-ROM;
+        if(source===null||(source&3)||!fit(a,32)||dst===null||(dst&31)||dst<0x06010000||dst>0x06017fe0||
+            !eq(p+18,0x001a,0x9301,0x2120,0x468c,0x4462,0x4693)||!eq(p+32,0x2220,0x4659)||
+            !fit(hook,12)||(hook&3)||w(hook)!==0xe7fd4778||w(hook+4)!==0xe51ff004||!entries.has(w(hook+8)-56))continue;
+        const from=source+32,f=a+32;
+        if(!fit(f,32)||[[off,9],[p-40,80],[hook,12],...[p+16,p+30].map(x=>[pool(x),4]),...banks.map(b=>[b.source-ROM,b.bytes])]
+             .some(([k,n])=>f<k+n&&k<f+32))continue;
+        const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(f+i)),ink=new Set(bytes.flatMap(v=>[v>>>4,v&15]));
+        if(ink.size<2)continue;
+        rows.push({entry:w(hook+8)-56,first:p,row:{source:from,dst,n:32,bytes,link:(ROM+p+40)|1}});
+        const u=p+0x28;
+        const base=fit(p+0x64,2)?literal(p+0x64,3):null,
+            strip=fit(p+0x88,2)?literal(p+0x88,7):null,initial=fit(p+0x54,2)?literal(p+0x54,7):null;
+        if(initial===dst+32&&initial+96<=0x06018000&&base!==null&&base>=0x06010000&&base+0x8000<=0x06018000&&!(base&0x7fff)&&strip!==null&&!(strip&31)&&
+            strip>=0x06010000&&strip+128<=0x06018000&&call(p+0x70)===hook&&call(p+0x90)===hook&&
+            eq(u,0x21e4,0x9b01,0x0089,0x001a,0x4689,0x000e,0x2160,0x3280,0x468c,0x9203,0x001a,
+                0x4462,0x4690,0x2240,0x4694,0x2401,0x2500,0x4463,0x469a)&&
+            eq(p+0x5e,0x4651,0x2403,0x0020)&&eq(p+0x66,0x469c,0x4448,0x0140,0x2220,0x4460)&&
+            eq(p+0x74,0x3501,0x3604,0x2d04,0xd049,0x46b1,0x2d03,0xd000,0xe0fd,0x4641,0x2400)&&
+            eq(p+0x8a,0x0038,0x2220,0x3401)&&eq(p+0x94,0x3720,0x2c04,0xd0ec)&&
+            eq(p+0xa4,0x2d03,0xd102,0x9903,0x2b00,0xd1d9,0x9901,0xe7eb)){
+            const guards=[[p-40,0xdc],[hook,12],[off,9],...[p+16,p+30,p+0x54,p+0x64,p+0x88].map(a=>[pool(a),4]),
+                ...banks.map(b=>[b.source-ROM,b.bytes])];
+            for(const [offset,relative,to,repeat,lane] of [
+                [0x70,64,base+912*32,16,2],[0x70,128,base+912*32,16,5],
+                [0x90,0,strip,4,1],[0x90,96,strip,4,1],[0x90,128,strip,4,1],
+                [0x90,0,initial,3,3],
+            ]){
+                const q=a+relative;
+                if(!fit(q,32)||guards.some(([x,n])=>q<x+n&&x<q+32))continue;
+                const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(q+i));
+                rows.push({entry:w(hook+8)-56,first:p+offset,row:{source:source+relative,dst:to,n:32,bytes,
+                    link:(ROM+p+offset+4)|1,repeat,skinLane:lane}});
+            }
+            const middle=p+0x280;
+            if(fit(middle+12,2)&&literal(middle,3)===dst&&eq(middle+2,0x469c,0x01ef,0x2400,0x9901,0x4467,0xe6fd)&&
+                fit(a,32)){
+                const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(a+i));
+                rows.push({entry:w(hook+8)-56,first:middle,row:{source,dst,bytes,n:32,link:(ROM+p+0x94)|1,repeat:12,skinLane:4}});
+            }
+            const stripe=p+0x136,max=vals.at(-1)>>>3;
+            if(max>=1&&max<=20&&fit(p+0x1c4,2)&&
+                eq(stripe,0x9b02,0x10da,0x401d,0x2303,0x4692,0x2600,0x4698,0x2a00,0xd03e,0x9503,0x4643,
+                    0x4033,0x009b,0x4699,0x10b4,0x343a,0x0127)&&literal(p+0x158,3)===base&&
+                eq(p+0x15a,0x444f,0x017f,0x18fd,0x2e00,0xd000,0xe08a,0x0028,0x2220,0x4659)&&call(p+0x16c)===hook&&
+                literal(p+0x170,3)===base+32&&eq(p+0x172,0x18fd,0x2701,0x2300,0x0032,0x2108,0x438a)&&
+                eq(p+0x18a,0x0028,0x2220,0x9901)&&call(p+0x190)===hook&&eq(p+0x194,0x3701,0x3520,0x1efb,0x425a,0x4153)&&
+                eq(p+0x1ac,0x9901,0x0028,0x2220,0x3701)&&call(p+0x1b4)===hook&&
+                eq(p+0x1b8,0x3520,0x2f04,0xd1ec,0x3601,0x45b2,0xd1c2)){
+                const froms=[[0x16c,32,6],[0x190,0,7],[0x1b4,0,8]];
+                if(eq(p+0x256,0x9901,0x3160,0xe7a8))froms.push([0x1b4,96,8]);
+                if(eq(p+0x1a6,0x9901,0x3140,0xe059)&&eq(p+0x25c,0x9901,0x3180)&&
+                    literal(p+0x260,3)===base+96&&eq(p+0x262,0x469c,0x0120,0x4448,0x0140,0x2220,0x4460,0x3601)&&
+                    call(p+0x270)===hook&&eq(p+0x274,0x45b2,0xd000,0xe767))
+                    froms.push([0x270,64,9],[0x270,128,9]);
+                const fence=[[p-40,0x2aa],[hook,12],[off,9],...[p+16,p+30,p+0x158,p+0x170,p+0x260].map(k=>[pool(k),4]),
+                    ...banks.map(b=>[b.source-ROM,b.bytes])];
+                for(const [offset,relative,lane] of froms){
+                    const u=a+relative;
+                    if(!fit(u,32)||fence.some(([k,n])=>u<k+n&&k<u+32))continue;
+                    rows.push({entry:w(hook+8)-56,first:p+offset,row:{source:source+relative,dst:base+928*32,n:32,
+                        bytes:Array.from({length:32},(_,i)=>rom.readUInt8(u+i)),repeat:lane===6?1:4*max,skinLane:lane,skinMax:max,
+                        link:(ROM+p+offset+4)|1}});
+                }
+            }
+        }
+
+        if(rows.length>16||sites.size>32)return {sites:new Map(),rows:[]};
+    }
+    return {sites,rows};
+}
+
+// The board display selects one of seven bounded cell offsets using
+// a one-based RAM field. The preceding default remains an actual code
+// branch, and adjacent words are not part of this integer catalog.
+function boardDisplaySelectors(rom,fit,literal){
+    const find=require("./halfword-candidates"),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=new Map();
+    const eq=(p,...ops)=>fit(p,ops.length*2)&&ops.every((x,i)=>h(p+2*i)===x);
+    for(const p of find(rom,0xffff,0x6b53,0xde,rom.length-440)){
+        if(!eq(p-22,0x4643,0x0019,0x2202,0x6a0b,0x3b01,0x4692,0x2b06,0xd804)||
+            !eq(p-4,0x009b,0x18d2,0x6b53,0x469a,0x465b,0x2507,0x2238,0x5e9b)||
+            !eq(p+0x1ac,0x4655,0x041b,0x0c1b,0x18ed,0x8015,0x464d,0x18ed,0x8055))continue;
+        const addr=literal(p-6,2),q=(addr??0)-ROM+52;
+        if(addr===null||!fit(q,28)||(q&3)||q<p+0x1bc&&p-22<q+28)continue;
+        const values=Array.from({length:7},(_,i)=>w(q+4*i));
+        if(values.some(v=>v>255)||new Set(values).size<4)continue;
+        const delta=`(R[2]-${hex(addr)})`;
+        const guard=`Program.NO_CARTRIDGE&&${delta}>=0&&${delta}<28&&(${delta}&3)==0&&R[3]==${delta}&&`+
+            `(R[1]&3)==0&&(R[1]>=0x02000000&&R[1]<=0x0203ffdc||R[1]>=0x03000000&&R[1]<=0x03007fdc)&&`+
+            `g.rw(R[1]+32)==(${delta}>>>2)+1`;
+        out.set(ROM+p,{guard,assignment:`switch(${delta}>>>2){${values.map((v,i)=>`case ${i}:R[3]=${v};break;`).join("")}default:throw new AssertionError("display selector");}`});
+        if(out.size>32)return new Map();
+    }
+    return out;
+}
+
+// This writer assembles a 4bpp tile from eight rows, each using four
+// byte loads before its exact packed word store. Translate only those
+// loads, retaining the destination stores and the later VRAM copy.
+function stackTileAssembly(rom,fit,literal,call,entries,banks){
+    const find=require("./halfword-candidates"),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=new Map();
+    const eq=(p,ops)=>fit(p,ops.length*2)&&ops.every((x,i)=>h(p+2*i)===x);
+    const byte=(reg,off)=>0x7818|off<<6|reg,pool=p=>((p+4)&~3)+4*(h(p)&255);
+    for(const p of find(rom,0xffff,0x7f5a,0xc2,rom.length-194)){
+        const base=p-2,source=literal(base,3),off=(source??0)-ROM,upload=call(base+0xba),dst=literal(base+0xb8,0);
+        if(source===null||(source&3)||!fit(off,32)||!fit(upload,12)||(upload&3)||
+            w(upload)!==0xe7fd4778||w(upload+4)!==0xe51ff004||!entries.has(w(upload+8)-56)||
+            dst===null||(dst&31)||dst<0x06010000||dst>0x06017fe0||
+            !eq(base+0xb2,[0x0001,0x61c3,0x2220])||
+            [[base,0xbe],[upload,12],[pool(base),4],[pool(base+0xb8),4],...banks.map(b=>[b.source-ROM,b.bytes])]
+                .some(([q,n])=>off<q+n&&q<off+32))continue;
+        const rows=[],push=(q,offset,rd)=>rows.push([q,offset,rd]);
+        let q=p,valid=true;
+        for(let j=0;j<7;j++){
+            const x=28-4*j,swap=j===6;
+            if(!eq(q,[byte(swap?1:2,x+(swap?0:1)),byte(swap?2:1,x+(swap?1:0)),
+                0x0212,0x430a,byte(1,x+2),0x0409,0x4311,byte(2,x+3)])){valid=false;break;}
+            push(q,x+(swap?0:1),swap?1:2);push(q+2,x+(swap?1:0),swap?2:1);push(q+8,x+2,1);push(q+14,x+3,2);
+            q+=16;
+            if(j===1){if(!eq(q,[0x9800])){valid=false;break;}q+=2;}
+            if(!eq(q,[0x0612,0x430a,j===0?0x9212:0x6002|(j<<6)])){valid=false;break;}
+            q+=6;
+        }
+        if(!valid||!eq(q,[byte(1,1),byte(2,0),0x0209,0x4311,byte(2,2),byte(3,3),0x0412,0x430a,0x061b,0x4313]))continue;
+        push(q,1,1);push(q+2,0,2);push(q+8,2,2);push(q+10,3,3);
+        const ink=new Set(Array.from({length:32},(_,i)=>rom.readUInt8(off+i)).flatMap(x=>[x&15,x>>>4]));
+        if(ink.size<3||!ink.has(0))continue;
+        for(const [at,i,rd] of rows)out.set(ROM+at,{guard:`Program.NO_CARTRIDGE&&R[3]==${hex(source)}`,
+            assignment:`R[${rd}]=${rom.readUInt8(off+i)};`});
+        if(out.size>256)return new Map();
+    }
+    return out;
+}
+
+// A scene installs a strip of OBJ tile pages plus a separated border
+// tile. Preserve the aliquot slices, destinations and original ARM copy
+// instruction. The loop destination is carried through the counted
+// four-tile inner and bounded outer progression, never an unbounded range.
+function fastSceneTiles(rom,fit,literal,call,entries,banks){
+    if(!entries.size)return [];
+    const find=require("./halfword-candidates"),h=p=>rom.readUInt16LE(p),out=[];
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    for(const p of find(rom,0xffff,0x2208,0xcc,rom.length-19)){
+        if(!eq(p+2,0x0021)||!eq(p+6,0x9301)||!eq(call(p+8),0x4718)||
+            !eq(p+12,0x2d00)||!eq(p+14,0xd001)&&!eq(p+14,0xd000))continue;
+        const source=literal(p-4,4),entry=literal(p-2,3),dst=literal(p+4,0),off=(source??0)-ROM;
+        if(!entries.has(entry)||source===null||(source&3)||!fit(off,32)||
+            dst===null||(dst&31)||dst<0x06010000||dst>0x06017fe0||
+            [[p-4,20],[call(p+8),2],...[p-4,p-2,p+4].map(a=>[pool(a),4]),...banks.map(b=>[b.source-ROM,b.bytes])]
+                .some(([a,n])=>off<a+n&&a<off+32))continue;
+        const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(off+i)),ink=new Set(bytes.flatMap(x=>[x>>>4,x&15]));
+        if(ink.size<3||!ink.has(0))continue;
+        const rows=[{link:(ROM+p+12)|1,source,dst,n:32,bytes,fast:true}];
+        const route=p+36,branch=route+4;
+        if(eq(route,0x2f00,0xd100)&&fit(branch,2)&&(h(branch)&0xf800)===0xe000){
+            const q=branch+4+((h(branch)<<21)>>20),to=fit(q+8,2)?literal(q+8,0):null,o=off+192;
+            if(eq(q,0x0021,0x2208,0x31c0,0x9b01)&&call(q+10)===call(p+8)&&
+                eq(q+14,0x23dc,0x4699,0x2313,0x469a)&&to!==null&&!(to&31)&&to>=0x06010000&&to<=0x06017fe0&&
+                fit(o,32)&&![[p-4,44],[q,22],[pool(q+8),4],[call(q+10),2],...banks.map(b=>[b.source-ROM,b.bytes])]
+                    .some(([a,n])=>o<a+n&&a<o+32)){
+                const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(o+i)),ink=new Set(bytes.flatMap(v=>[v&15,v>>>4]));
+                if(ink.size>=3&&ink.has(0))rows.push({link:(ROM+q+14)|1,source:source+192,dst:to,n:32,bytes,fast:true});
+                const fill=fit(q+0x56,2)?literal(q+0x56,3):null,
+                    middle=fit(q+0x32,2)?literal(q+0x32,1):null,full=fit(q+0x16,2)?literal(q+0x16,3):null;
+                if(fill!==null&&fill===literal(q+0x26,3)&&fill>=0x06010000&&fill+256*32<=0x06018000&&!(fill&0x3ff)&&
+                    middle===source+32&&full===source+96&&eq(q+0x18,0x469b,0x9b01,0x2612,0x4698,0x9702,0xe00e)&&
+                    eq(q+0x24,0x0020)&&eq(q+0x28,0x469c,0x4448,0x19c0,0x0140,0x2208)&&eq(q+0x34,0x4460)&&
+                    eq(call(q+0x36),0x4740)&&eq(q+0x3a,0x3e01,0x2e00,0xd100)&&
+                    eq(q+0x42,0x4653,0x2703,0x1b9b,0x109c,0x00a4,0x401f,0x42b5,0xdbe8,0xd033,0x0020)&&
+                    eq(q+0x58,0x469c,0x4448,0x19c0,0x0140,0x2208,0x4659,0x4460)&&
+                    call(q+0x66)===call(q+0x36)&&eq(q+0x6a,0xe7e6)){
+                    const reserved=[[q,108],[p-4,44],[call(q+0x66),2],
+                        ...[q+0x16,q+0x26,q+0x32,q+0x56].map(a=>[pool(a),4]),...banks.map(b=>[b.source-ROM,b.bytes])];
+                    for(const [offset,src] of [[0x36,middle],[0x66,full]]){
+                        const a=src-ROM;
+                        if(!fit(a,32)||reserved.some(([p,n])=>a<p+n&&p<a+32))continue;
+                        const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(a+i)),ink=new Set(bytes.flatMap(v=>[v&15,v>>>4]));
+                        if(ink.size<3)continue;
+                        rows.push({link:(ROM+q+offset+4)|1,source:src,dst:fill+221*32,n:32,bytes,fast:true,
+                            repeat:18,fastOwner:entry});
+                    }
+                }
+
+            }
+        }
+        out.push({entry,first:p,rows});
+        if(out.length>16)return [];
+    }
+    return out;
+}
+
+// A caller first uploads one tile, then takes a non-adjacent tile from
+// the same literal producer into its own mutable stack buffer. The
+// destination is never substituted with VRAM or replaced by the source.
+function stackSceneTiles(rom,fit,literal,call,entries,banks,proofs){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=[];
+    const eq=(p,...ops)=>fit(p,ops.length*2)&&ops.every((x,i)=>h(p+2*i)===x);
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    for(const x of proofs){
+        const p=x.first+20,src=x.rows[0].source+256,off=src-ROM,veneer=call(p+12);
+        if(!eq(p,0xab12,0x1c61,0x2220,0x0018,0x31ff,0x9300)||!fit(veneer,12)||(veneer&3)||
+            w(veneer)!==0xe7fd4778||w(veneer+4)!==0xe51ff004||!entries.has(w(veneer+8)-56)||
+            !eq(p+16,0x2f00,0xd100)||!fit(p+20,2)||(h(p+20)&0xf800)!==0xe000||
+            !fit(off,32)||[[x.first-4,44],[veneer,12],[pool(x.first-4),4],...banks.map(b=>[b.source-ROM,b.bytes])]
+                .some(([a,n])=>off<a+n&&a<off+32))continue;
+        const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(off+i)),ink=new Set(bytes.flatMap(x=>[x>>>4,x&15]));
+        if(ink.size<3||!ink.has(0))continue;
+        out.push({entry:w(veneer+8)-56,first:p,rows:[{link:(ROM+p+16)|1,source:src,dst:72,n:32,bytes,stack:true}]});
+    }
+    return out;
+}
+
+function sceneBoardTiles(rom,fit,literal,call,entries,banks){
+    const find=require("./halfword-candidates"),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=[];
+    const eq=(p,...ops)=>fit(p,ops.length*2)&&ops.every((x,i)=>x===null||h(p+i*2)===x);
+    const pool=p=>((p+4)&~3)+4*(h(p)&255),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    const descriptors=[[0,10,512],[14,24,384],[28,34,128],[38,46,256],[50,58,256],[62,68,128],[72,80,384],[84,90,128]];
+    for(const p of find(rom,0xffff,0x2280,0x104,rom.length-130)){
+        if(!eq(p-0x44,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0)||
+            !eq(p-6,0xcd0f)||!fit(call(p-4),2)||!eq(p,0x2280,null,null,0x0029,0x0092)||
+            !eq(p+14,0x22c0,0x0029,null,0x3580,0x0052)||
+            !eq(p+28,0x2280,0x0029,null)||!eq(p+38,0x2280,0x0029,null,0x0052)||
+            !eq(p+50,0x2280,0x0029,null,0x0052)||!eq(p+62,0x2280,0x0029,null)||
+            !eq(p+72,0x22c0,0x0029,null,0x0052)||!eq(p+84,0x2280)||
+            !eq(p+94,null,0x46a1,0x001c,null,null,0x0035,0x3d80,0x0028,0x2220,0x0021,0x3520)||
+            !eq(p+120,0x42ae,0xd1f7,0x3680,0x42be,0xd1f2))continue;
+        const hook=call(p+10);
+        if(!fit(hook,12)||(hook&3)||w(hook)!==0xe7fd4778||w(hook+4)!==0xe51ff004||
+            !entries.has(w(hook+8)-56)||descriptors.some(([,at])=>call(p+at)!==hook)||call(p+116)!==hook)continue;
+        const source=literal(p+2,5),short=literal(p+86,1),border=literal(p+94,3),stop=literal(p+102,7),firstLimit=literal(p+100,6);
+        if(source===null||short===null||border!==source-32||firstLimit===null||stop===null||
+            (firstLimit&127)||(stop&127)||firstLimit<0x06010080||stop<=firstLimit||stop>0x06018000||
+            stop-firstLimit>1280||overlap(source,512,short,128)||overlap(border,32,short,128))continue;
+        const pi=[2,4,18,32,42,54,66,76,86,88,94,100,102],protect=[[p-0x44,0xc6],[hook,12],...pi.map(j=>[pool(p+j),4]),...banks.map(b=>[b.source-ROM,b.bytes])];
+        const paint=(start,n)=>{
+            const a=start-ROM;
+            if((a&3)||!fit(a,n)||protect.some(([q,k])=>overlap(a,n,q,k)))return null;
+            const bytes=Array.from({length:n},(_,j)=>rom.readUInt8(a+j)),colors=new Set(bytes.flatMap(x=>[x&15,x>>>4]));
+            return colors.size>=3&&colors.has(0)?bytes:null;
+        };
+        const rows=[];
+        for(let j=0;j<descriptors.length;j++){
+            const [start,at,n]=descriptors[j],dst=literal(p+start+4,0),
+                from=j<=1?source:j<7?source+128:short,bytes=paint(from,n);
+            if(dst===null||(dst&31)||dst<0x06010000||dst+n>0x06018000||!bytes||
+                (j>0&&j<7&&rows.at(-1).dst+rows.at(-1).n!==dst)||
+                overlap(dst,n,firstLimit-128,stop-firstLimit))break;
+            rows.push({link:(ROM+p+at+4)|1,source:from,dst,n,bytes});
+        }
+        if(rows.length!==descriptors.length||rows.slice(0,7).some(r=>overlap(r.dst,r.n,rows[7].dst,rows[7].n)))continue;
+        const tile=paint(border,32);
+        if(!tile)continue;
+        rows.push({link:(ROM+p+120)|1,source:border,dst:firstLimit-128,n:32,bytes:tile,repeat:(stop-firstLimit)/32});
+        const entry=w(hook+8)-56;
+        out.push({entry,first:p,rows});
+        const q=p+0x82;
+        if(!eq(q,0x464c,0x2501,0x2703,null,0x003b,0x10a8,0x303c,0x402b,0x0080,0x18c0,null,0x469c,0x0140,
+            0x2220,0x0031,0x4460,0x3501)||!eq(q+38,0x2d0b,0xd1ee,0x0031,0x2220,null,0x3120)||
+            !eq(q+54,0x0031,0x2220,null,0x3140)||!eq(q+66,0x4643,0x68da,0x23e8,0x58d0)||!fit(call(q+74),2)||
+            !eq(q+84,0x0028,0x2220,0xce02,0x3520)||!eq(q+96,0x42bd,0xd1f7,0x2280,null,0x0052)||
+            [34,50,62,92,108].some(k=>call(q+k)!==hook))continue;
+        const frame=literal(q+6,6),obj=literal(q+20,3),left=literal(q+46,0),right=literal(q+58,0),
+            d0=literal(q+78,5),d1=literal(q+82,7),pointers=literal(q+80,6),texture=literal(q+102,1),dest=literal(q+106,0);
+        const t=(pointers??0)-ROM,tc=(d1!==null&&d0!==null)?(d1-d0)/32:0,
+            destFits=(d,n)=>d!==null&&!(d&31)&&d>=0x06010000&&d+n<=0x06018000;
+        if(obj===null||(obj&0x3ff)||!destFits(obj,0x2000)||!destFits(left,384)||!destFits(d0,32*tc)||!destFits(dest,256)||
+            left!==obj+32*240||right!==left+352||!Number.isInteger(tc)||tc<2||tc>16||(t&3)||!fit(t,4*tc)||
+            [frame,texture].some(x=>x===null))continue;
+        protect.push([q,112],...[6,20,46,58,78,80,82,102,106].map(j=>[pool(q+j),4]));
+        if(protect.some(([a,n])=>overlap(t,4*tc,a,n)))continue;
+        protect.push([t,4*tc]);
+        const ptrs=Array.from({length:tc},(_,k)=>w(t+4*k));
+        if(ptrs.some((src,k)=>src!==ptrs[0]+32*k))continue;
+        const more=[
+            {at:34,source:frame,dst:left+32,n:32,repeat:10},
+            {at:50,source:frame+32,dst:left,n:32},
+            {at:62,source:frame+64,dst:right,n:32},
+            ...ptrs.map((source,k)=>({at:92,source,dst:d0+32*k,n:32})),
+            {at:108,source:texture,dst:dest,n:256},
+        ];
+        const packed=paint(ptrs[0],32*tc);
+        if(!packed||[[left,384],[d0,32*tc],[dest,256]].some(([a,n],i,all)=>all.slice(i+1).some(([b,m])=>overlap(a,n,b,m))))continue;
+        for(const r of more){
+            r.link=(ROM+q+r.at+4)|1;
+            r.bytes=r.at===92?packed.slice(r.source-ptrs[0],r.source-ptrs[0]+32):paint(r.source,r.n);
+        }
+        if(more.some(r=>!r.bytes))continue;
+        const optional=q+0xc6;
+        if(eq(optional,0x234a,0x33ff,0x5ce3,0x2b00,0xd100)&&fit(optional+10,2)&&(h(optional+10)&0xf800)===0xe000&&
+            eq(optional+16,0x682a,0x58d3,0x2780)&&eq(optional+24,0x00bf,0x6793)&&
+            eq(optional+32,0x4690,0x003a)&&call(optional+36)===hook&&
+            eq(optional+42,0xabff,0x33b8,0x6019)){
+            const detail=literal(optional+28,1),finalDest=literal(optional+30,0),state=literal(optional+22,2),fixed=literal(optional+40,1),
+                sourceRam=literal(optional+12,5),wordOffset=literal(optional+14,3);
+            if(detail!==null&&destFits(finalDest,512)&&state!==null&&state>=0x03000000&&state<=0x03007ffc&&!(state&3)&&
+                fixed!==null&&fixed>=0x03000000&&fixed<=0x03007ffc&&!(fixed&3)&&sourceRam===0x03000000&&
+                wordOffset!==null&&wordOffset>=4&&wordOffset<=0x1ffc&&!(wordOffset&3)&&
+                rows.concat(more).every(r=>!overlap(r.dst,r.n*(r.repeat??1),finalDest,512))){
+                protect.push([optional,48],...[12,14,22,28,30,40].map(j=>[pool(optional+j),4]));
+                const bytes=paint(detail,512);
+                if(bytes)more.push({link:(ROM+optional+40)|1,source:detail,dst:finalDest,n:512,bytes});
+            }
+        }
+        out.push({entry,first:q,rows:more,table:{entry,site:ROM+q+88,table:pointers,source:ptrs[0],destination:d0,tiles:tc,end:d1}});
+        if(out.length>8)return [];
+    }
+    return out;
+}
 function indexedHalfwordGrids(rom,fit,literal,call,entries){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),plans=[];
     const at=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x2220,0xc0,rom.length-1):
@@ -772,7 +1146,7 @@ function emit(dir,dispatches,gridPlans=[],edgePlans=[],pointerPlans=[]){
         out.push(`static final class Site${index}{`,"private static final int[][] ROWS={");
         for(const r of rows){
             const a=assets.findIndex(a=>r.source>=a.source&&r.source+r.n<=a.source+a.n);
-            out.push(`{${hex(r.link)},${hex(r.source)},${hex(r.dst)},${r.n},${r.live?.carrier??-1},${hex(r.live?.slot??0)},${a},${r.source-assets[a].source}},`);
+            out.push(`{${hex(r.link)},${hex(r.source)},${hex(r.dst)},${r.n},${r.live?.carrier??-1},${hex(r.live?.slot??0)},${a},${r.source-assets[a].source},${r.repeat??1},${r.fast?1:0},${r.stack?1:0},${hex(r.fastOwner??0)},${r.skinLane??0},${r.skinMax??0}},`);
         }
         out.push("};","private static final String[] ASSETS={");
         for(const a of assets)out.push('"'+a.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'",');
@@ -781,8 +1155,41 @@ function emit(dir,dispatches,gridPlans=[],edgePlans=[],pointerPlans=[]){
     int lo=0,hi=ROWS.length;
     while(lo<hi){int mid=(lo+hi)>>>1;if(ROWS[mid][0]<r[14])lo=mid+1;else hi=mid;}
     for(int i=lo;i<ROWS.length&&ROWS[i][0]==r[14];i++){
-        int[] row=ROWS[i];int off=r[1]-row[1];
-        if(off>=0&&off<=row[3]-32&&(off&31)==0&&r[2]==row[3]-32-off&&r[0]==row[2]+off&&
+        int[] row=ROWS[i];int off=r[1]-row[1],dest=row[2];
+        if(row[10]!=0){
+            int sp=r[13],n=28+dest+row[3];
+            if((sp&3)!=0||!(sp>=0x02000000&&sp<=0x02040000-n||sp>=0x03000000&&sp<=0x03008000-n)||
+                g.rw(sp+28)!=sp+28+dest)continue;
+            dest+=sp+28;
+        }
+        int spread=r[0]-dest-off;
+        if(row[11]!=0){
+            int sp=r[13],idx=19-r[6];
+            if((sp&3)!=0||!(sp>=0x02000000&&sp<=0x0203ffdc||sp>=0x03000000&&sp<=0x03007fdc)||
+                r[8]!=row[11]||g.rw(sp+32)!=row[11]||r[9]!=220||idx<1||idx>18||r[4]+r[7]!=idx||
+                spread!=32*(idx-1))continue;
+        }
+        if(row[12]==1&&(r[7]!=r[0]||r[4]!=spread/32+1))continue;
+        if(row[12]>=6&&row[12]<9){
+            int col=row[12]==6?0:row[12]==7?r[7]:r[7]-1;
+            if(r[6]<0||r[10]<1||r[10]>row[13]||r[6]>=r[10]||col<0||col>3||r[5]!=r[0]||
+                spread!=32*(4*r[6]+col)||row[12]==6&&(r[6]!=0||r[11]!=row[1]))continue;
+        }
+        if(row[12]==9){
+            int rowIndex=r[6]-1;
+            if(rowIndex<0||r[10]<1||r[10]>row[13]||rowIndex>=r[10]||r[4]!=58+(rowIndex>>>2)||r[9]!=4*(rowIndex&3)||
+                spread!=32*(4*rowIndex+3))continue;
+        }
+        if(row[12]==4&&(r[7]!=r[0]||r[5]<1||r[5]>2||r[4]<1||r[4]>4||spread!=128*r[5]+32*(r[4]-1)))continue;
+        if(row[12]==3&&(r[7]!=r[0]||r[4]!=spread/32+2||r[5]!=0||r[9]!=912))continue;
+        if(row[12]==5){
+            int sp=r[13];
+            if(r[5]!=3||r[9]!=924||(sp&3)!=0||
+                !(sp>=0x02000000&&sp<=0x0203ffd4||sp>=0x03000000&&sp<=0x03007fd4)||g.rw(sp+40)!=row[1])continue;
+        }
+        if((row[12]==2||row[12]==5)&&(r[4]!=3||r[9]<912||r[9]>924||(r[9]&3)!=0||spread!=32*(r[9]-909)))continue;
+        if(off>=0&&off<=row[3]-32&&(off&31)==0&&spread>=0&&spread<32*row[8]&&(spread&31)==0&&
+            (row[9]!=0?r[12]==0&&r[2]==(row[3]-off)/32:r[2]==row[3]-32-off)&&
             (row[4]<0||r[row[4]]==row[5]&&g.rw(row[5])==row[1]))return i;
     }
     return -1;

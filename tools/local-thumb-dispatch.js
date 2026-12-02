@@ -152,16 +152,42 @@ function pcBiasedHalfword(rom,p){
 function reconvergingAbsolute(rom,cmp,p,fallback,targets,pool){
     const h=q=>rom.readUInt16LE(q),fit=(q,n)=>q>=0xc0&&q+n<=rom.length,
         eq=(q,...ops)=>fit(q,ops.length*2)&&ops.every((v,i)=>h(q+2*i)===v);
-    if(fallback>p+0x40||!targets.includes(ROM+fallback))return false;
-    let owner=-1,frame=0;
-    for(let q=cmp-14;q>=Math.max(0xc0,cmp-0x1000);q-=2){
-        if(!eq(q,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0)||(h(q+12)&0xff80)!==0xb080||(h(q+12)&127)===0)continue;
-        if(owner>=0)return false;
-        owner=q;frame=h(q+12)&127;
+    if(fallback>p+0x100||!targets.includes(ROM+fallback))return false;
+    let frame=0;
+    const savedHigh=new Set([0x46de,0x4657,0x464e,0x4645]);
+    function splitFrame(q){
+        const saved=new Set();
+        for(let r=q+2;r<=Math.min(q+18,cmp-2);r+=2){
+            const op=h(r);
+            if(op===0xb5e0){
+                if(saved.size!==savedHigh.size)return 0;
+                for(let s=r+2;s<=Math.min(r+14,cmp-2);s+=2){
+                    const x=h(s);
+                    if((x&0xff80)===0xb080)return x&127;
+                    if((x&0xf800)===0||((x&0xfa00)===0x5800)||((x&0xffc0)===0x0000))continue;
+                    return 0;
+                }
+                return 0;
+            }
+            if(savedHigh.has(op)){if(saved.has(op))return 0;saved.add(op);continue;}
+            // Only read/arithmetic into scratch regs or move to an
+            // already saved high register before the second push.
+            if((op&0xf800)===0x4800&&((op>>>8)&7)<5||
+               (op&0xf800)===0x6800&&(op&7)<5||
+               (op&0xf800)===0x2000&&((op>>>8)&7)<5||
+               op===0x4698&&saved.has(0x4645))continue;
+            return 0;
+        }
+        return 0;
     }
-    if(owner<0)return false;
+    for(let q=cmp-14;q>=Math.max(0xc0,cmp-0x1000);q-=2){
+        if(h(q)!==0xb5f0)continue;
+        frame=splitFrame(q);
+        if(frame)break;
+    }
+    if(!frame)return false;
     let exit=-1;
-    for(let q=fallback;q<=Math.min(rom.length-18,fallback+0x80);q+=2){
+    for(let q=fallback;q<=Math.min(rom.length-18,p+0x800);q+=2){
         if(!eq(q,0xb000|frame,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0))continue;
         const r=[0,1,2,3].find(r=>eq(q+14,0xbc00|1<<r,0x4700|r<<3));
         if(r===undefined||exit>=0)return false;

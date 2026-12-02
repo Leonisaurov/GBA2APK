@@ -774,12 +774,44 @@ module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
             text+=String.fromCharCode(c);
         }
     }
+    const formatCore=target=>eq(target,0xb408,0xb404,0x46ec,0xb4f0,0x4644,0x464d,0x4656,0xb570,0x46e2,0x780c,0x3101,
+        0x2c25,0xd00b,0x7004,0x3001,0x2c00,0xd1f7)&&
+        eq(target+0x32,0x2500,0x2620,0x46a8,0x46b1,0x780c,0x3101,0x2c64,0xd01f,0x2c73,0xd012);
+    for(const [p,target] of calls){
+        const entry=p-14,producer=entry+2;
+        if(!formatCore(target)||!eq(entry,0xb5f0)||!fit(producer,2)||(h(producer)&0xff00)!==0x4b00||
+            !eq(entry+4,0xb0a3,0x000a,0x0004,0x0019,0xa812)||
+            !eq(p+4,0xad02,0xa812,0x9500)||consumers.get(calls.get(p+10))?.argument!==0||
+            !eq(p+14,0xab12,0x181a,0xa912,0x2300,0x4668)||!calls.has(p+24))continue;
+        const pool=((producer+4)&~3)+4*(h(producer)&255);
+        if(!fit(pool,4)||pool>=entry&&pool<p+28)continue;
+        const address=rom.readUInt32LE(pool),off=address-ROM;
+        if(fit(off,3)&&!(off<p+28&&entry<off+3||off<pool+4&&pool<off+3)&&
+            rom.readUInt8(off)===0x25&&rom.readUInt8(off+1)===0x64&&rom.readUInt8(off+2)===0&&strings.size<512)
+            strings.set(address,{address,bytes:3,text:"%d"});
+    }
+    for(const [p,target] of calls){
+        if(!formatCore(target)||!eq(p-12,0xaf02,0x9100,0x464b,0x4642,0x0029,0x0038)||
+            !eq(p+4,0x0026,0x2300,0x3608,0x0038,0x6026,0x6063,0x7223,0x4698)||
+            consumers.get(calls.get(p+20))?.argument!==0||!eq(p+24,0x0005,0x280f,0xd81d))continue;
+        const forms=[[p-14,5,"%02d:%02d.%02d"]];
+        const other=p+0x54;
+        if(eq(other-6,0x464b,0x0038)&&calls.get(other)===target&&eq(other+4,0xe7d4))
+            forms.push([other-2,1,"%02d:%02d"]);
+        for(const [producer,r,text] of forms){
+            if(!fit(producer,2)||(h(producer)&0xff00)!==(0x4800|r<<8))continue;
+            const pool=((producer+4)&~3)+4*(h(producer)&255);
+            if(!fit(pool,4)||pool>=p-14&&pool<p+28||pool>=other-6&&pool<other+6)continue;
+            const address=rom.readUInt32LE(pool),off=address-ROM,n=text.length+1;
+            if(!fit(off,n)||off<other+6&&p-14<off+n||off<pool+4&&pool<off+n)continue;
+            if(rom.subarray(off,off+n).toString("latin1")===text+"\x00"&&strings.size<512)
+                strings.set(address,{address,bytes:n,text});
+        }
+    }
     for(const [p,target] of calls){
         // A formatted list row keeps its template in a stack slot across
         // render calls. Keep the exact token string, not the label table.
-        if(!eq(target,0xb408,0xb404,0x46ec,0xb4f0,0x4644,0x464d,0x4656,0xb570,0x46e2,0x780c,0x3101,
-            0x2c25,0xd00b,0x7004,0x3001,0x2c00,0xd1f7)||
-            !eq(target+0x32,0x2500,0x2620,0x46a8,0x46b1,0x780c,0x3101,0x2c64,0xd01f,0x2c73,0xd012)||
+        if(!formatCore(target)||
             !eq(p-16,0x9305,0x2301,0x469c,0x44e3,0x465a,0x9909,0x0023,0x9804)||
             !eq(p+4,0x6b3b,0x4699,0x4653,0x9804,0x602b)||consumers.get(calls.get(p+14))?.argument!==0)continue;
         const producer=p-0xdc;

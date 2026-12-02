@@ -97,5 +97,33 @@ for(let i=0;i<2;i++){
     assert.deepEqual(get(),[{address:ROM+s,bytes:text.length+1,text}]);
     h(q+18,0x9609);assert.deepEqual(get(),[]);h(q+18,0);
     rom.write("%n. %.8s\0",s);assert.deepEqual(get(),[]);
+    const e=0x500+d,ep=e+14,cell=e+0x80,number=s+0x80;
+    seq(e,0xb5f0,0x4b00|((cell-((e+6)&~3))/4),0xb0a3,0x000a,0x0004,0x0019,0xa812);
+    rom.writeUInt32LE(ROM+number,cell);rom.write("%d\0neighbor",number);
+    bl(ep,t);seq(ep+4,0xad02,0xa812,0x9500);bl(ep+10,z);seq(ep+14,0xab12,0x181a,0xa912,0x2300,0x4668);bl(ep+24,z);
+    const getNumeric=()=>prove(rom).find(x=>x.address===ROM+number);
+    assert.deepEqual(getNumeric(),{address:ROM+number,bytes:3,text:"%d"});
+    h(e+10,0x0018);assert.equal(getNumeric(),undefined);
+
 }
 console.log("PASS bounded formatted-row template, exact NUL and overwritten stack rejection");
+for(let i=0;i<2;i++){
+    const rom=Buffer.alloc(0x1000),d=0x80*i,p=0x700+d,t=0x200+d,z=0x300+d,s=0xc00+d,b=p+0x54,pool=p+0xc0;
+    const h=(a,v)=>rom.writeUInt16LE(v,a),seq=(a,...v)=>v.forEach((x,j)=>h(a+2*j,x));
+    const bl=(a,b)=>{const n=(b-a-4)>>1;seq(a,0xf000|((n>>11)&2047),0xf800|(n&2047));};
+    const lit=(p,r,a,v)=>{h(p,0x4800|r<<8|(a-((p+4)&~3))/4);rom.writeUInt32LE(v,a);};
+    seq(z,0x2300,0x5cc2,0x3301,0x2a00,0xd1fb,0x1e58,0x4770);
+    seq(t,0xb408,0xb404,0x46ec,0xb4f0,0x4644,0x464d,0x4656,0xb570,0x46e2,0x780c,0x3101,0x2c25,
+        0xd00b,0x7004,0x3001,0x2c00,0xd1f7);
+    seq(t+0x32,0x2500,0x2620,0x46a8,0x46b1,0x780c,0x3101,0x2c64,0xd01f,0x2c73,0xd012);
+    lit(p-14,5,pool,ROM+s);seq(p-12,0xaf02,0x9100,0x464b,0x4642,0x0029,0x0038);bl(p,t);
+    seq(p+4,0x0026,0x2300,0x3608,0x0038,0x6026,0x6063,0x7223,0x4698);bl(p+20,z);seq(p+24,0x0005,0x280f,0xd81d);
+    seq(b-6,0x464b,0x0038);lit(b-2,1,pool+4,ROM+s+16);bl(b,t);seq(b+4,0xe7d4);
+    const cases=[[s,"%02d:%02d.%02d"],[s+16,"%02d:%02d"]];
+    for(const [a,text] of cases)rom.write(text+"\0",a);
+    const actual=()=>prove(rom).filter(x=>cases.some(([a])=>x.address===ROM+a));
+    assert.deepEqual(actual(),cases.map(([a,text])=>({address:ROM+a,bytes:text.length+1,text})));
+    h(b+4,0xe7d3);assert.equal(actual().length,1);
+    rom[s+3]=0x6e;assert.equal(actual().length,0);
+}
+console.log("PASS two exact clock-format arms with relocation, wrong branch and format negatives");

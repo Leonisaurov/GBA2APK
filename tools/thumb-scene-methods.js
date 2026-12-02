@@ -145,7 +145,26 @@ function prepare(rom,crtBanks=[]){
         tables.set(base,proof);
         if(tables.size>12)return {sites,tables:new Map(),copied};
     }
-    if(!tables.size)return {sites:selectorRows(rom),tables,copied};
+    const largeScenes=new Map();
+    for(const p of find(rom,0xffff,0xc608,HEADER+26,rom.length-29)){
+        const ctor=p-26,alloc=bl(p-8),v=lit(p-2,3),proof=v===null?null:vtable(v);
+        if(!proof||largeScenes.has(v)||
+            !eq(ctor,0xb5f0,0x46de,0x4657,0x464e,0x4645,0x20cc,0xb5e0,0x00c0,0xb083)||
+            !eq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020)||!fit(bl(alloc+10),2)||
+            !eq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708)||!eq(p-4,0x0006)||
+            !eq(p+2,0x23a4,0x005b,0x469b)||lit(p+8,3)===null||
+            !eq(p+10,0x4698,0x2328,0x469a,0x331c,0x0005,0x2400,0x4699)||
+            lit(p+24,7)===null||!eq(p+26,0x4483,0x0033,0x3308,0x0030,0x6033))continue;
+        const method=proof.replace-ROM-1;
+        if(!eq(method,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0)||lit(method+12,4)===null||
+            !eq(method+14,0x44a5,0x0004)||!fit(bl(method+18),2)||
+            lit(method+22,3)===null||!eq(method+24,0x781b,0x2b00,0xd000)||!fit(b(method+30),2))continue;
+        largeScenes.set(v,proof.replace);
+        if(largeScenes.size>16){largeScenes.clear();break;}
+    }
+    if(!tables.size&&!largeScenes.size)return {sites:selectorRows(rom),tables,copied};
+    const ram=(r,n)=>`(R[${r}]&3)==0&&((R[${r}]>=0x02000000&&R[${r}]<=${hex(0x02040000-n)})||`+
+        `(R[${r}]>=0x03000000&&R[${r}]<=${hex(0x03008000-n)}))`;
     for(const p of find(rom,0xffff,0x68db,HEADER+40,rom.length-6)){
         // Saved publication owner, same +24 field loaded for the old
         // receiver (null-checked) and stored for the new receiver.
@@ -162,7 +181,11 @@ function prepare(rom,crtBanks=[]){
         for(const [at,offset,field] of [[p,12,"replace"],[old,40,"release"]]){
             const natural=`g.rw(R[3]+${offset})`,targets=new Set(),terms=[];
             for(const [base,proof] of tables){terms.push(`R[3]==${hex(base)}?${hex(proof[field])}:`);targets.add(proof[field]);}
-            sites.set(ROM+at,{code:`R[3]=${terms.join("")}${natural};`,targets});
+            if(field==="replace")for(const [base,target] of largeScenes){
+                terms.push(`(R[3]==${hex(base)}&&${ram(11,28)}&&${ram(0,4)}&&g.rw(R[11]+24)==R[0]&&g.rw(R[0])==R[3])?${hex(target)}:`);
+                targets.add(target);
+            }
+            if(terms.length)sites.set(ROM+at,{code:`R[3]=${terms.join("")}${natural};`,targets});
         }
         if(sites.size>64)return {sites:new Map(),tables,copied};
     }
@@ -170,8 +193,6 @@ function prepare(rom,crtBanks=[]){
     // owner's +24 and slot +4 is fetched before the exact BX r3 thunk.
     // Prove a local predecessor which checks the scheduler field and
     // branches into this corridor, not just a coincidental LDR +4 pattern.
-    const ram=(r,n)=>`(R[${r}]&3)==0&&((R[${r}]>=0x02000000&&R[${r}]<=${hex(0x02040000-n)})||`+
-        `(R[${r}]>=0x03000000&&R[${r}]<=${hex(0x03008000-n)}))`;
     for(const p of find(rom,0xffff,0x685b,HEADER+6,rom.length-15)){
         if(!eq(p-6,0x465b,0x6998,0x6803,0x685b)||!eq(bl(p+2),0x4718)||
             (h(p+6)&0xff00)!==0x4b00||!eq(p+8,0x881e,0x464b))continue;

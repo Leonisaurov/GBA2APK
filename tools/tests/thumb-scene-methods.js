@@ -722,3 +722,36 @@ for(let n=0;n<2;n++){
     }
 }
 console.log("PASS relocated nested concrete scene with two staged abstract bases and closed methods");
+for(let i=0;i<2;i++){
+    const q=fixture(i),rom=Buffer.alloc(0x2200),ctor=0x1300+i*0x80,p=ctor+26,v=0x1800+i*0x80,
+        ty=v+0x40,name=v+0x50,f=0x1a00+i*0x80,obj=0x02008004,owner=0x02007000;
+    q.rom.copy(rom);
+    const h=(a,x)=>rom.writeUInt16LE(x,a),w=(a,x)=>rom.writeUInt32LE(x,a),seq=(a,...v)=>v.forEach((x,j)=>h(a+2*j,x));
+    const bl=(a,b)=>{const d=(b-a-4)>>1;seq(a,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    const lit=(a,r,cell,x)=>{h(a,0x4800|r<<8|(cell-((a+4)&~3))/4);w(cell,x);};
+    w(v-8,0);w(v-4,ROM+ty);w(ty,ROM+0x100);w(ty+4,ROM+name);w(ty+8,ROM+q.type);rom.write("12WideGameView",name);
+    for(let j=0;j<11;j++)w(v+j*4,rom.readUInt32LE(q.v+j*4));
+    w(v+12,ROM+f+1);
+    seq(ctor,0xb5f0,0x46de,0x4657,0x464e,0x4645,0x20cc,0xb5e0,0x00c0,0xb083);
+    bl(p-8,q.alloc);seq(p-4,0x0006);
+    lit(p-2,3,ctor+0xa0,ROM+v);seq(p,0xc608,0x23a4,0x005b,0x469b);
+    lit(p+8,3,ctor+0xa4,0);seq(p+10,0x4698,0x2328,0x469a,0x331c,0x0005,0x2400,0x4699);
+    lit(p+24,7,ctor+0xa8,0);seq(p+26,0x4483,0x0033,0x3308,0x0030,0x6033);
+    seq(f,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0);
+    lit(f+12,4,f+0x40,0);seq(f+14,0x44a5,0x0004);bl(f+18,q.methods);
+    lit(f+22,3,f+0x44,0);seq(f+24,0x781b,0x2b00,0xd000,0xe000);
+    const plan=()=>prepare(rom).sites.get(ROM+q.load);
+    assert(plan().targets.has(ROM+f+1));
+    assert(!prepare(rom).sites.get(ROM+q.load-30).targets.has(ROM+f+1));
+    const forward=new Function("R","g",plan().code);
+    const R=[];R[11]=owner;R[0]=obj;R[3]=ROM+v;
+    const rd=a=>a===owner+24?obj:a===obj?ROM+v:79;
+    forward(R,{rw:rd});assert.equal(R[3],ROM+f+1);
+    R[3]=ROM+v;forward(R,{rw:a=>a===owner+24?obj+4:rd(a)});assert.equal(R[3],79);
+    for(const at of [ctor+16,p,f+26]){
+        const before=rom[at];rom[at]^=1;
+        assert(!plan().targets.has(ROM+f+1));
+        rom[at]=before;
+    }
+}
+console.log("PASS independently allocated large scene replacement uses exact published live receiver");
