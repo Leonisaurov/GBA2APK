@@ -134,3 +134,31 @@ for(const n of [0,1]){
     }
 }
 console.log("PASS relocated scene selector at exactly slot +8 with direct/virtual arms and live receiver");
+
+for(const n of [0,1]){
+    const {rom,methods,v}=fixture(n),origin=n?0xc00:0xe00,dest=n?0x03001200:0x03000800,owner=n?0x03004300:0x03003f00,
+        off=0x48,thunk=0x60,start=4,base=ROM+v,result=ROM+methods+1,
+        seq=(p,...ops)=>ops.forEach((x,i)=>rom.writeUInt16LE(x,origin+p+2*i));
+    seq(start,0xb5f8,0x46de,0x4657,0x464e,0x4645,0x4c18,0x7a23,0xb5e0,0x2b00,0xd00e);
+    rom.writeUInt32LE(owner,origin+0x70);
+    seq(off-14,0x781a,0x2a00,0xd006,0x2200,0x69a0,0x701a,0x6803,0x681b,
+        0xf000,0xf809);
+    seq(thunk,0x4718);
+    const at=(offset,width=2)=>({offset,width,thumb:true});
+    const bank={source:ROM+origin,dest,bytes:0x80,entryPoints:[dest+start+1],
+        instructions:[...[0,2,4,6,8,10,12,14].map(i=>at(off-i)),at(off+2,4),at(thunk)]};
+    const proof=prepare(rom,[bank]).copied,m=proof.get(`${bank.source}:${dest}:${off}`);
+    assert.equal(proof.size,1);assert.deepEqual([...m.targets],[result]);
+    const R=[];R[0]=0x02001000;R[3]=base;R[4]=owner;
+    const get=new Function("R","g",m.code),words=new Map([[owner+24,R[0]],[R[0],base]]);
+    get(R,{rw:a=>{assert.ok(words.has(a));return words.get(a);}});assert.equal(R[3],result);
+    const fallback={rw:a=>words.get(a)??77};
+    for(const [i,x] of [[0,0x02002000],[3,base+4],[4,owner+4]]){
+        R[0]=0x02001000;R[3]=base;R[4]=owner;R[i]=x;get(R,fallback);assert.equal(R[3],77);
+    }
+    assert.equal(prepare(rom,[{...bank,source:bank.source+4}]).copied.size,0);
+    assert.equal(prepare(rom,[{...bank,entryPoints:[bank.entryPoints[0]&~1]}]).copied.size,0);
+    assert.equal(prepare(rom,[{...bank,instructions:bank.instructions.slice(0,-1)}]).copied.size,0);
+    seq(off-6,0x69e0);assert.equal(prepare(rom,[bank]).copied.size,0);
+}
+console.log("PASS relocated copied-Thumb scene interrupt slot zero, exact child and code provenance");

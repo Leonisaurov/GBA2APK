@@ -383,7 +383,7 @@ const directSoundModule=noCartridge?require("./direct-sound-tables"):null;
 const directSound=directSoundModule?directSoundModule.prepare(rom):null;
 const fifoOffsets=directSoundModule?.pairedFifoOffsets(rom);
 const objectMethods=thumbCallbacks?thumbCallbacks.objectMethods(rom):null;
-const sceneMethods=thumbCallbacks?require("./thumb-scene-methods").prepare(rom):null;
+const sceneMethods=thumbCallbacks?require("./thumb-scene-methods").prepare(rom,crtBanks):null;
 const thumbCallbackPlans=[], thumbCallbackSites=new Map();
 const irqFields=noCartridge?require("./irq-table-lowering")(rom):null;
 const mixerFields=startup&&startup.mixed?require("./mixer-table-lowering")(rom):null;
@@ -1804,6 +1804,7 @@ if (javaDir) {
     ...Array.from(worldLayout?.targetsBySite.values()??[]).flatMap(s=>[...s]),
     ...(spriteLayoutModule?.registeredCallbacks(rom,spriteLayout.plans,
       [...taskCallbackTargets,...Array.from(indexedTaskCatalog.values()).flatMap(p=>p.targets)])??[]),
+    ...Array.from(sceneMethods?.copied.values()??[]).flatMap(m=>[...m.targets]),
     ...(thumbCallbacks?.discoverStateSlots(rom)??[]),...(windowLayout?.callbackTargets??[])]);
   const callbackEdges=[];
   const callbackBodies=[];
@@ -2061,6 +2062,8 @@ if (javaDir) {
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
     const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
     if(packedSample)emitted=packedSample;
+    const copiedScene=ins.thumb&&sceneMethods?.copied.get(`${bank.source}:${bank.dest}:${ins.offset}`);
+    if(copiedScene)emitted=copiedScene.code;
     const glyphMetric=menuTextModule?.relocatedGlyphMetric(glyphAdvances,bank,ins);
     if(glyphMetric)emitted=glyphMetric;
     const immutableReads=ins.thumb?[["immutable-cart",normalGamePak?.sites.get(address)]]:[

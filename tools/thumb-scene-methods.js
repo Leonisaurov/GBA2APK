@@ -5,8 +5,8 @@ const ROM=0x08000000,HEADER=0xc0,hex=x=>"0x"+x.toString(16);
 
 // C++ address points are not raw tables. Prove a typed object producer,
 // then emit only the methods accessed by proved lifecycle corridors.
-function prepare(rom){
-    const sites=new Map(),tables=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+function prepare(rom,crtBanks=[]){
+    const sites=new Map(),copied=new Map(),tables=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const fit=(p,n)=>Number.isInteger(p)&&p>=HEADER&&p+n<=rom.length;
     const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+i*2)===x);
     const lit=(p,r)=>{
@@ -51,11 +51,11 @@ function prepare(rom){
             const t=w(p+4*i),off=(t&~1)-ROM;
             if(!first(t,i===3||i===10)||off>=p-8&&off<p+44)return null;
         }
-        return {replace:w(p+12),release:w(p+40),update:first(w(p+4),true)?w(p+4):null};
+        return {irq:w(p),replace:w(p+12),release:w(p+40),update:first(w(p+4),true)?w(p+4):null};
     }
     let scanned=0;
     for(const p of find(rom,0xffff,0x6023,HEADER+20,rom.length-21)){
-        if(++scanned>65536)return {tables:new Map(),sites};
+        if(++scanned>65536)return {tables:new Map(),sites,copied};
         // Allocated object r4: publish offset-zero vptr, initialize +4 to
         // own interior +12, then zero a run of shared bool member fields.
         if(!eq(p+2,0x0023,0x330c,0x2500,0x6063,0x232c,0x0021,0x7325,0x54e5,0x331c,0x54e5)||
@@ -71,9 +71,9 @@ function prepare(rom){
         if(base===null||tables.has(base))continue;
         const proof=vtable(base);
         if(proof)tables.set(base,proof);
-        if(tables.size>12)return {sites,tables:new Map()};
+        if(tables.size>12)return {sites,tables:new Map(),copied};
     }
-    if(!tables.size)return {sites,tables};
+    if(!tables.size)return {sites,tables,copied};
     for(const p of find(rom,0xffff,0x68db,HEADER+40,rom.length-6)){
         // Saved publication owner, same +24 field loaded for the old
         // receiver (null-checked) and stored for the new receiver.
@@ -92,7 +92,7 @@ function prepare(rom){
             for(const [base,proof] of tables){terms.push(`R[3]==${hex(base)}?${hex(proof[field])}:`);targets.add(proof[field]);}
             sites.set(ROM+at,{code:`R[3]=${terms.join("")}${natural};`,targets});
         }
-        if(sites.size>64)return {sites:new Map(),tables};
+        if(sites.size>64)return {sites:new Map(),tables,copied};
     }
     // Separate update corridor: the same published child is loaded from
     // owner's +24 and slot +4 is fetched before the exact BX r3 thunk.
@@ -114,7 +114,7 @@ function prepare(rom){
             terms.push(`R[3]==${hex(base)}?${hex(proof.update)}:`);targets.add(proof.update);
         }
         if(terms.length)sites.set(ROM+p,{code:`R[3]=(${live})?(${terms.join("")}g.rw(R[3]+4)):g.rw(R[3]+4);`,targets});
-        if(sites.size>64)return {sites:new Map(),tables};
+        if(sites.size>64)return {sites:new Map(),tables,copied};
     }
     // A concrete update may compare a slot to a direct implementation,
     // retaining the indirect call for a different live receiver. Prove
@@ -140,6 +140,38 @@ function prepare(rom){
         sites.set(ROM+at,{code:`R[3]=(${terms.map(x=>"("+x+")").join("||")})?${hex(t)}:g.rw(R[3]+8);`,
             receiverTerms:terms,targets:new Set([t])});
     }
-    return {sites,tables};
+    // IRQ consumes the same constructor-proved child, via a copied
+    // Thumb address point (slot zero). Match proven source and install
+    // bank together with the exact child member and local call veneer.
+    for(const bank of crtBanks){
+        const origin=bank.source-ROM;
+        if(!fit(origin,bank.bytes)||((bank.source^bank.dest)&3))continue;
+        const ins=new Map(bank.instructions.filter(i=>i.thumb).map(i=>[i.offset,i.width]));
+        for(const entry of bank.entryPoints){
+            if(!(entry&1))continue;
+            const start=(entry&~1)-bank.dest,p=origin+start;
+            if(start<0||start+20>bank.bytes)continue;
+            if(!eq(p,0xb5f8,0x46de,0x4657,0x464e,0x4645)||!eq(p+12,0x7a23,0xb5e0,0x2b00,0xd00e))continue;
+            const baseOwner=lit(p+10,4);
+            if(baseOwner===null||(baseOwner&3)||baseOwner<0x03000000||baseOwner>0x03007fe4)continue;
+            const lp=((p+14)&~3)+4*(h(p+10)&255);
+            if(lp<origin||lp+4>origin+bank.bytes)continue;
+            for(let off=start+20;off+8<=Math.min(start+512,bank.bytes);off+=2){
+                const at=origin+off,thunk=bl(at+2);
+                if(!eq(at-14,0x781a,0x2a00,0xd006,0x2200,0x69a0,0x701a,0x6803,0x681b)||
+                    !eq(thunk,0x4718)||ins.get(thunk-origin)!==2||ins.get(off+2)!==4||
+                    ![0,2,4,6,8,10,12,14].every(i=>ins.get(off-i)===2))continue;
+                const terms=[], targets=new Set();
+                for(const [base,proof] of tables){
+                    terms.push(`R[3]==${hex(base)}?${hex(proof.irq)}:`);
+                    targets.add(proof.irq);
+                }
+                if(terms.length)copied.set(`${bank.source}:${bank.dest}:${off}`,{
+                    code:`R[3]=(R[4]==${hex(baseOwner)}&&${ram(0,4)}&&g.rw(R[4]+24)==R[0]&&g.rw(R[0])==R[3])?(${terms.join("")}g.rw(R[3])):g.rw(R[3]);`,
+                    targets});
+            }
+        }
+    }
+    return {sites,tables,copied};
 }
 module.exports={prepare};
