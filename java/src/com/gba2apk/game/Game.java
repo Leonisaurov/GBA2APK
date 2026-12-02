@@ -1474,6 +1474,16 @@ public final class Game {
             if((val&0x800)!=0){afHead[0]=afTail[0]=heldPcm[0]=0;}
             if((val&0x8000)!=0){afHead[1]=afTail[1]=heldPcm[1]=0;}
             put16(io,off,val&~0x8800);
+            if(!psgStream&&(val&0x300)!=0&&(val&0x3000)!=0&&
+                    ((val>>>10)&1)!=((val>>>14)&1)){
+                // Two independent timers update held PCM. Use the existing
+                // common DAC stream, not one host sample per timer overflow.
+                psgSampleTicks=(cycle+serial*FRAME)&511;
+                synchronized(audio){
+                    if(timerAudioRate(old)!=PSG_RATE)pcmHead=pcmTail=0;
+                    psgStream=true;
+                }
+            }
         }
         if(off>=0xba&&off<=0xde&&(off-0xba)%12==0&&(val&0x8000)!=0&&(old&0x8000)==0){
             int i=(off-0xba)/12;
@@ -1949,7 +1959,7 @@ public final class Game {
         psgSequencer=(psgSequencer+1)&7;
     }
     private void advanceSquare(int n){
-        if(!psgStream)return; // preserve timer-clocked Direct Sound in old builds
+        if(!psgStream)return; // keep simple timer-clocked Direct Sound unchanged
         while(n>0){
             int slice=Math.min(n,512-psgSampleTicks);
             n-=slice;psgSampleTicks+=slice;
@@ -1992,8 +2002,10 @@ public final class Game {
         return sample*((sound&(4<<fifo))!=0?128:64);
     }
     public int audioRate(){
-        if(psgStream)return PSG_RATE;
-        int sound=raw16(io,0x82),timer=(sound&0x300)!=0?(sound>>>10)&1:(sound>>>14)&1;
+        return psgStream?PSG_RATE:timerAudioRate(raw16(io,0x82));
+    }
+    private int timerAudioRate(int sound){
+        int timer=(sound&0x300)!=0?(sound>>>10)&1:(sound>>>14)&1;
         int ctl=io[0x102+timer*4]&3,div=ctl==0?1:ctl==1?64:ctl==2?256:1024;
         return 16_777_216/((65536-raw16(io,0x100+timer*4))*div);
     }
