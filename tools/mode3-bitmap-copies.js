@@ -27,7 +27,7 @@ const hex=n=>"0x"+(n>>>0).toString(16);
 
 function collect(rom){
     const entries=[],images=[],sites=new Map(),byBase=new Map(),owners=new Map();
-    const result={images,sites,owners},size=rom.length;
+    const result={images,sites,owners,grids:[]},size=rom.length;
     const fit=(p,n)=>p>=0xc0&&p+n<=size,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const match=(mask,value)=>rom.matchHalfwords?rom.matchHalfwords(mask,value,0xc0,size-1):
         (function*(){for(let p=0xc0;p+2<=size;p+=2)if((h(p)&mask)===value)yield p;})();
@@ -36,6 +36,48 @@ function collect(rom){
     if(!entries.length)return result;
     const entrySet=new Set(entries);
     const constructors=new Map(),consumerCounts=new Map();
+    const ldr=(p,reg)=>{
+        if(!fit(p,2)||(h(p)>>>8)!==0x48+reg)return null;
+        const literal=((p+4)&~3)+4*(h(p)&255);
+        return fit(literal,4)?{literal,value:w(literal)}:null;
+    };
+    // The loop has two separately proved cursors: live cells and the
+    // read-only x/y projection. Its BL must call this same blitter.
+    for(const p of match(0xffff,0x4699)){
+        const entry=p-6;
+        if(!fit(entry,52))continue;
+        const exact=[[4,0x195b],[16,0x4698],[18,0x682b],[20,0x1c38],[22,0x4358],
+            [24,0x6831],[26,0x6872],[28,0x4440],[30,0x3108],[32,0x3208],
+            [38,0x8823],[40,0x2b9f],[42,0xd8fc],[44,0x8823],[46,0x2b9f],[48,0xd9fc]];
+        if(!exact.every(([a,v])=>h(entry+a)===v)||!fit(entry+50,8)||
+            ![0x3504,0x3608,0x454d,0xd1eb].every((v,i)=>h(entry+50+i*2)===v))continue;
+        const cell=ldr(entry,5),pixels=ldr(entry+8,3),coords=ldr(entry+10,6),
+            spacing=ldr(entry+12,7),vcount=ldr(entry+14,4);
+        if(!cell||!pixels||!coords||!spacing||vcount?.value!==0x04000006||
+            (h(entry+2)&0xff00)!==0x2300)continue;
+        const bytes=h(entry+2)&255,count=bytes>>>2,table=coords.value-ROM,at=entry+34;
+        if(bytes<16||(bytes&3)||!fit(table,count*8)||(table&3)||(cell.value&3)||
+            ![[0x02000000,0x02040000],[0x03000000,0x03008000]].some(([lo,hi])=>cell.value>=lo&&cell.value+bytes<=hi)||
+            (h(at)&0xf800)!==0xf000||(h(at+2)&0xf800)!==0xf800)continue;
+        const target=at+4+((h(at)<<21)>>9)+((h(at+2)&2047)<<1);
+        if(!entrySet.has(target))continue;
+        if([cell,pixels,coords,spacing,vcount].some(x=>table<x.literal+4&&x.literal<table+count*8)||
+            (table<entry+58&&entry<table+count*8)||
+            entries.some(t=>table<t+BODY.length*2&&t<table+count*8))continue;
+        const x=w(table),y=w(table+4),dx=w(table+8)-x;
+        let columns=1;while(columns<count&&w(table+columns*8+4)===y)columns++;
+        if(columns<2||columns===count||count%columns)continue;
+        const dy=w(table+columns*8+4)-y,rows=count/columns;
+        if(dx<=0||dy<=0||x+dx*(columns-1)+8>=240||y+dy*(rows-1)+8>=160)continue;
+        if(!Array.from({length:count},(_,i)=>w(table+8*i)===x+(i%columns)*dx&&
+            w(table+8*i+4)===y+Math.floor(i/columns)*dy).every(Boolean))continue;
+        const grid={coords:coords.value,cell:cell.value,bytes,count,columns,rows,x,y,dx,dy,
+            link:ROM+at+5,entry:ROM+target,bank:pixels.value,stride:spacing.value};
+        if(sites.has(ROM+entry+24)||sites.has(ROM+entry+26))continue;
+        result.grids.push(grid);
+        sites.set(ROM+entry+24,{role:"gridX",grid});
+        sites.set(ROM+entry+26,{role:"gridY",grid});
+    }
     // The immediate local proof allows only straight MOV x/y between
     // LDR R0 literal and the BL. No modeled indirect image selection.
     for(const p of match(0xf800,0xf000)){
@@ -118,7 +160,17 @@ function collect(rom){
     return result;
 }
 function expression(site,fallback){
-    const role=site.role,header=role==="width"||role==="height";
+    const role=site.role;
+    if(role==="gridX"||role==="gridY"){
+        const {cell,bytes,coords,columns,x,y,dx,dy}=site.grid;
+        const row=`((R[5]-${hex(cell)})>>>2)`,off=role==="gridX"?`${x}+(${row}%${columns})*${dx}`:
+            `${y}+(${row}/${columns})*${dy}`;
+        return `if(R[5]>=${hex(cell)}&&R[5]<${hex(cell+bytes)}&&((R[5]-${hex(cell)})&3)==0&&
+            R[6]==${hex(coords)}+2*(R[5]-${hex(cell)})&&R[9]==${hex(cell+bytes)}){
+            R[${role==="gridX"?1:2}]=${off};
+        }else { ${fallback} }`;
+    }
+    const header=role==="width"||role==="height";
     const address=role==="word"?"R[1]":role==="tailIndexed"?"(R[3]+R[5])":"R[3]";
     const mode=role==="word"?4:2,rd=role==="tailIndexed"?1:3;
     const stackAt=bytes=>`(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=${hex(0x02040000-bytes)})||(R[13]>=0x03000000&&R[13]<=${hex(0x03008000-bytes)}))`;
