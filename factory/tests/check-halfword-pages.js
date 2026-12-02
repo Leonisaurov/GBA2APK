@@ -8,9 +8,11 @@ const source=`
 const rom=require("fs").readFileSync("rom.gba");
 const write=(name,values)=>require("fs").writeFileSync(name,JSON.stringify(values));
 write("even",Array.from(rom.matchHalfwords(65535,8736,2,rom.length-1)));
-write("odd",Array.from(rom.matchHalfwords(65535,8736,1,rom.length-2)));
+const odd=rom.matchHalfwords(65535,8736,1,rom.length-2);
+write("odd",Array.from(odd));
+write("repeated",Array.from(odd));
 write("end",Array.from(rom.matchHalfwords(65535,8736,rom.length-1,rom.length-1)));
-const short=rom.matchHalfwords(65535,8736,1,rom.length-1);
+const short=rom.matchHalfwords(65535,8736,1,rom.length-1)[Symbol.iterator]();
 write("first",short.next().value);
 short.return();
 let rejected=false;try{Array.from(rom.matchHalfwords(65535,8736,2,rom.length));}catch(e){rejected=true;}
@@ -28,7 +30,8 @@ compile.runInNewContext({blockLimit:20,bridge:{
         return JSON.stringify(known.filter(n=>n>=from&&n<to));
     }
 }});
-assert.deepEqual(out,{even:known,odd:known,end:[],first:2,rejected:true});
+assert.deepEqual(out,{even:known,odd:known,repeated:known,end:[],first:2,rejected:true});
 assert.deepEqual(touched,[[2,PAGE+2],[PAGE+2,2*PAGE+2],[2*PAGE+2,size-1],
+    [1,PAGE+1],[PAGE+1,2*PAGE+1],[2*PAGE+1,size-2],
     [1,PAGE+1],[PAGE+1,2*PAGE+1],[2*PAGE+1,size-2],[1,PAGE+1]]);
-console.log("PASS three pages with aligned and odd starts, excluded ends, and no fetch after early exit");
+console.log("PASS three pages with aligned and odd starts, excluded ends, repeatable iteration, and no fetch after early exit");

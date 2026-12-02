@@ -4,16 +4,20 @@
   const path={join:function(){return Array.prototype.join.call(arguments,"/");},
     basename:function(x){return x.substring(x.lastIndexOf("/")+1);}};
   const romSize=Number(bridge.size());
-  function* halfwordMatches(mask,value,start,end){
+  function halfwordMatches(mask,value,start,end){
     // Match the bridge's exclusive end and even address alignment while
     // keeping peak JSON/JS allocation independent of total match count.
     if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<start||end>romSize-1)
       throw Error("Búsqueda fuera de ROM");
-    for(let from=start;from<end;){
-      const to=Math.min(end,from+131072);
-      yield* JSON.parse(String(bridge.matchHalfwords(mask,value,from,to)));
-      from=to;
-    }
+    const matches={};
+    matches[Symbol.iterator]=function*(){
+      for(let from=start;from<end;){
+        const to=Math.min(end,from+131072);
+        yield* JSON.parse(String(bridge.matchHalfwords(mask,value,from,to)));
+        from=to;
+      }
+    };
+    return matches;
   }
   const rom={length:romSize,
     readUInt32LE:function(i){return Number(bridge.word(i));},
