@@ -1807,6 +1807,47 @@ function scopedRangeStrings(rom,refs,find,armSites){
             if(cases.length<16)cases.push({guard,assignment:`R[3]=${label}.charAt(${off});R[1]++;`});
         }
     }
+    // Sequential short strings share an inline temporary with an explicit
+    // lifetime (construct, assign, check inline pointer, maybe release).
+    // The saved caller registers prove the same owner even after the
+    // constructor repurposes R4/R6. Keep the two ranges private to the byte loop.
+    for(const p of find(rom,0xf800,0xf000,0x320,rom.length-36)){
+        const ctor=bl(p),ref=consumers.get(ctor),peer=p-0x34;
+        if(!ref||bl(peer)!==ctor||
+            !eq(peer-8,[0x2300,0x1f11,0x0020,0x961a])||
+            !eq(p-16,[0x238a])||!eq(p-12,[0x009b,0x1f51,0x0020,0x18ef,0x2300,0x961a]))continue;
+        const frame=p-0x25e;
+        if(!eq(frame,[0xb5f0,0x4645,0x4657,0x464e,0x46de,0xb5e0,0x0007])||
+            !eq(frame+16,[0x4698,0x781b,0xb0a1,0x37bd,0x0005,0x37ff,0xac1a,0xae1c,0x2b00,0xd100])||
+            !fit(frame+36,2)||(h(frame+36)&0xf800)!==0xe000||
+            frame+40+((h(frame+36)<<21)>>20)!==peer-10)continue;
+        for(const q of [peer,p]){
+            if(!eq(q+4,[0x0038,0x0021])||!eq(q+12,[0x981a,0x42b0,0xd003,0x68a1,0x3101])||
+                !fit(bl(q+8),2)||!fit(bl(q+22),2)){break;}
+            if(q===peer)continue;
+            if(bl(peer+8)!==bl(p+8)||bl(peer+22)!==bl(p+22)||
+                !eq(peer+26,[0x0038,0x2258,0x2160])||!eq(p+26,[0x0038,0x2260,0x2170])||
+                !fit(bl(p+32),2)||bl(peer+32)!==bl(p+32))continue;
+            for(const [call,lit,length] of [[peer,peer-10,4],[p,p-14,5]]){
+                const end=literal(lit,2);
+                if(!end)continue;
+                const first=end.end-ROM-length,owner=128,dest=136,limit=dest+length+1;
+                if(!fit(first,length)||[[frame,p+36-frame],[end.pool,4],[ctor,0x4e],[ref.off,ARM_REFERENCE_COPY.length*4]]
+                    .some(([a,n])=>first<a+n&&a<first+length))continue;
+                const chars=Array.from({length},(_,i)=>rom.readUInt8(first+i));
+                if(chars.some(c=>c<32||c>126)||chars.filter(c=>c>=65&&c<=90||c>=97&&c<=122).length<2)continue;
+                const sp="R[13]",src=ROM+first,off=`(R[1]-${hx(src)})`,site=ref.start+4*(ARM_REFERENCE_COPY.length-8);
+                const guard=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${rom.length}&&g.cond(10)&&R[14]==${hx(ref.wrapper+8)}&&`+
+                    `(${sp}&3)==0&&((${sp}>=0x02000000&&${sp}<=${hx(0x02040000-limit)})||(${sp}>=0x03000000&&${sp}<=${hx(0x03008000-limit)}))&&`+
+                    `R[6]==${sp}+${owner}&&g.rw(${sp}+8)==R[6]&&g.rw(${sp}+16)==${sp}+${dest}&&g.rw(R[6])==${sp}+${dest}&&g.rw(${sp})==${sp}+${dest}&&`+
+                    `g.rw(${sp}+4)==${hx(ROM+ctor+0x45)}&&g.rw(${sp}+20)==${hx(ROM+call+5)}&&R[4]==${length}&&R[5]==${hx(src)}&&`+
+                    `${off}>=0&&${off}<${length}&&R[2]==${length-1}-${off}&&R[0]==${sp}+${dest}+${off}`;
+                if(!armSites.has(site))armSites.set(site,[]);
+                const cases=armSites.get(site),label=JSON.stringify(String.fromCharCode(...chars));
+                if(cases.length<16)cases.push({guard,assignment:`R[3]=${label}.charAt(${off});R[1]++;`});
+            }
+        }
+    }
     // One transient-text frame publishes two range ends before either
     // draw path. Match both writes and the independently verified range
     // constructor, so READY/GO-shaped labels retain only their six bytes.
