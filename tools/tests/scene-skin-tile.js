@@ -75,5 +75,21 @@ for(let n=0;n<2;n++){
     const after=Buffer.from(b);
     after[assets[1]+32]=0x71;
     assert.deepEqual(prep(after).dispatches,overlay.dispatches,"next tile is not part of transfer");
+    // A framed draw continuation can reuse the same closed producer.
+    b.fill(0,p-26,p+0x30);
+    const draw=p+0x100;
+    h(p-6,0x2400);lit(p-4,3,p+0x88,slot);seq(p-2,0x2220,0x6819);
+    lit(p+2,0,p+0x8c,dst);bl(p+4,q);bl(p+8,draw);
+    seq(p+12,0x2d00,0xd127,0x22a6);lit(p+18,3,p+0x98,0x03000000);
+    seq(p+20,0x681b,0x0112,0x589a,0x2a04);
+    seq(draw,0xb5f0,0x4657,0x46de,0x464e,0x4645,0xb5e0);
+    const dialog=prep(b);
+    assert.deepEqual(dialog.plans[0].copies.map(({link,source,dst,n})=>[link,source,dst,n]),
+        assets.map(a=>[ROM+p+9,ROM+a,dst,32]));
+    for(const [at,value,width] of [[p-2,0x221f,2],[p+8,0x46c0,2],[draw,0xb570,2],
+        [p+0x98,0x03000004,4],[d+0xa4,ROM+draw,4],[p+0x8c,0x06017001,4]]){
+        const bad=Buffer.from(b);bad["writeUInt"+(width*8)+"LE"](value,at);
+        assert.equal(prep(bad).plans.length,0,"invalid dialog source, continuation or destination");
+    }
 }
 console.log("PASS relocated closed skin tile publishers, owner, alternate arithmetic, overlay and neighbor guards");

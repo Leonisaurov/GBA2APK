@@ -625,9 +625,16 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
         const overlay=eq(p-8,0x683b,0x932d)&&eq(p-2,0x2220)&&
             eq(p+8,0x2280)&&literal(p+10,3)!==null&&eq(p+12,0x81b3,0x82b3)&&
             literal(p+16,3)!==null&&eq(p+18,0x6133);
-        if(!first&&!second&&!overlay)continue;
+        // The dialog variant reads the same published OBJ tile, then
+        // calls a separate framed draw helper instead of updating OAM
+        // inline. Preserve both continuations and the same 32-byte ABI.
+        const dialog=eq(p-6,0x2400)&&eq(p-2,0x2220)&&fit(p+8,18)&&
+            eq(call(p+8),0xb5f0,0x4657,0x46de,0x464e,0x4645,0xb5e0)&&
+            eq(p+12,0x2d00,0xd127,0x22a6)&&literal(p+18,3)===0x03000000&&
+            eq(p+20,0x681b,0x0112,0x589a,0x2a04);
+        if(!first&&!second&&!overlay&&!dialog)continue;
         const slot=literal(p-(first?8:second?6:4),3),dst=literal(p+(first?-2:2),0),
-            callSite=p+(first||overlay?4:6),q=call(callSite);
+            callSite=p+(first||overlay||dialog?4:6),q=call(callSite);
         if(!fit(q,12)||(q&3)||
             w(q)!==0xe7fd4778||w(q+4)!==0xe51ff004||!entries.has(w(q+8)-56)||
             slot===null||(slot&3)||slot<0x03000000||slot>0x03007ffc||
@@ -668,6 +675,7 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
             if(rows.some(r=>r.source===source))continue;
             const protectedRanges=[[p-26,46],[q,12],[pool(lp),4],[sw.table-ROM,sw.targets.length*4],
                 [jump-16,20],...(overlay?[p-4,p+2,p+10,p+16].map(at=>[pool(at),4]):[]),
+                ...(dialog?[[p+20,8],[call(p+8),12],...[p-4,p+2,p+18].map(at=>[pool(at),4])]:[]),
                 ...selected.map(x=>[x.lo,12]),...banks.map(b=>[b.source-ROM,b.bytes])];
             if((off&3)||!fit(off,32)||protectedRanges.some(([a,n])=>off<a+n&&a<off+32))break;
             const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(off+i));
