@@ -12,8 +12,11 @@ function put(site,...ops){ops.forEach((op,n)=>w(site+4*n,op));w(site+0x20,base+0
 put(0x300,0xe59f0018,0xe2402003,0xe1a03000,0xe5b00000,0xe5b24003,0xeafffffe);
 put(0x340,0xe59f0018,0xe5b00002,0xeafffffe);
 put(0x380,0xe59f0018,0xe2402003,0x11a02004,0xe5b23004,0xeafffffe);
+put(0x400,0xe59f0018,0xe28000ce,0xe53000ce,0xeafffffe);
+put(0x440,0xe59f0018,0xe2800004,0xe5300002,0xeafffffe);
+put(0x480,0xe59f2018,0xe2822001,0xe5320001,0xeafffffe);
 fs.writeFileSync(d+"/fixture.gba",rom);
-fs.writeFileSync(d+"/fixture.json",JSON.stringify({seeds:[0x300,0x340,0x380].map(x=>base+x),relocations:[]}));
+fs.writeFileSync(d+"/fixture.json",JSON.stringify({seeds:[0x300,0x340,0x380,0x400,0x440,0x480].map(x=>base+x),relocations:[]}));
 JS
 for mode in attached detached; do
   flags=(); [[ $mode == attached ]] || flags+=(--no-cartridge)

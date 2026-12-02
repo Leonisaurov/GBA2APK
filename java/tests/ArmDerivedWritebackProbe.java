@@ -33,6 +33,13 @@ public final class ArmDerivedWritebackProbe {
         Game skipped=execute(rom,0x08000380,true);
         equal("ROM result with conditional clobber skipped",skipped.R[3],Integer.rotateRight(WORD,8));
         equal("pre-indexed ROM base writeback",skipped.R[2],BASE+1);
+        equal("ADD #206 then descending alias",
+            execute(rom,0x08000400,false).R[0],WORD);
+        equal("descending alias lane +2",
+            execute(rom,0x08000440,false).R[0],Integer.rotateRight(WORD,16));
+        Game descending=execute(rom,0x08000480,false);
+        equal("descending distinct Rn",descending.R[2],BASE);
+        equal("descending distinct Rd",descending.R[0],WORD);
         System.out.println("PASS ARM pre-indexed literal/derived writeback, flags and fallback");
     }
 }

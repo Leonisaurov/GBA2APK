@@ -523,15 +523,20 @@ function lowerArmInlineScalar(off,ins,n){
 // fallback whenever the effective base differs. Never seed dispatch here.
 function lowerArmDerivedLiteral(off,ins,n){
   const load=op=>((op&0x0f700000)>>>0)===0x05100000;
-  const preWrite=op=>((op&0xfff00000)>>>0)===0xe5b00000;
+  const preWrite=op=>((op&0xff700000)>>>0)===0xe5300000;
   const literal=op=>((op&0xff7f0000)>>>0)===0xe51f0000;
   const delta=op=>(op&0x800000?1:-1)*(op&4095);
   const rn=(ins>>>16)&15,rd=(ins>>>12)&15,condition=ins>>>28;
   const writeback=preWrite(ins);
   if(condition!==14||rn===15||rd===15||(!load(ins)&&!writeback))return null;
-  // Rn==Rd is architecturally unpredictable. Preserve only the two exact
-  // exercised opcodes, for which the mGBA and existing Java paths agree.
-  if(writeback&&(rn===rd?(ins!==0xe5b00000&&ins!==0xe5b00002):delta(ins)<1||delta(ins)>4))return null;
+  // Rn==Rd is architecturally unpredictable; admit only opcodes witnessed
+  // by mGBA and the existing Java model. For descending distinct-reg loads
+  // also keep the exact observed opcode rather than broadening the family.
+  if(writeback){
+    if(rn===rd){
+      if(ins!==0xe5b00000&&ins!==0xe5b00002&&ins!==0xe5300002&&ins!==0xe53000ce)return null;
+    }else if(ins!==0xe5320001&&(delta(ins)<1||delta(ins)>4))return null;
+  }
   let wanted=rn,adjust=0,derived=false;
   for(let k=1;k<=Math.min(n,8);k++){
     const at=off-4*k,op=romU32(at),cond=op>>>28,dest=(op>>>12)&15,src=(op>>>16)&15;
@@ -541,6 +546,7 @@ function lowerArmDerivedLiteral(off,ins,n){
       if(literalOff<0||literalOff+4>rom.length||(literalOff&3))return null;
       const pointer=romU32(literalOff);
       if(pointer<ROM_BASE||pointer-ROM_BASE>=rom.length)return null;
+      if(ins===0xe53000ce&&(!derived||adjust!==206))return null;
       if(!derived&&!writeback&&delta(ins)===0)return null; // existing aligned adjacency
       const base=(pointer+adjust)>>>0,pos=base+delta(ins)-ROM_BASE;
       const value=readRomUnsignedScalar(pos,4);

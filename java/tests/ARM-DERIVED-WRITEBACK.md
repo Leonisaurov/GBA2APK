@@ -39,3 +39,15 @@ performs the original read and updates Rn only if it succeeds. The
 original ARMwrestler failure at entry 0x080010d0 is bypassed; a later
 block 0x08001128 in the same displayed frame now reaches a descending
 writeback variant, which this change deliberately leaves unmodified.
+
+The follow-up mGBA probe also verified e53000ce after ADD #206, e5300002
+at a rotated lane and e5320001 with a separate base. Only these three
+descending opcodes were added. The -206 case additionally requires the
++206 derived address witness; fallbacks and writeback ordering remain
+the same. The two alias results remain narrowly emulator-observed, not
+general hardware guarantees.
+
+The ARMwrestler second selection now crosses block 0x08001128. It reaches
+another unsupported cartridge load within the same displayed frame 9,
+in block 0x08001184: a register-offset LDR, not an immediate writeback
+variant. This extension deliberately does not implement that family.

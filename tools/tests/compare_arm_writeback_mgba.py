@@ -44,9 +44,15 @@ program = [
     0xe5880008, 0xe588200c,
     literal(12, 2), 0xe5b20001, # rotated lane +1, distinct destination
     0xe5880010, 0xe5882014,
-    0xe3a050e5, 0xe5885018, # signature at EWRAM plus 24
-    0xe3a050a7, 0xe588501c,
-    0xe3a0509b, 0xe5885020,
+    literal(16, 0), 0xe28000ce, 0xe53000ce, # exact ADD +206/LDR -206 alias
+    0xe5880018,
+    literal(20, 0), 0xe2800004, 0xe5300002, # exact descending alias lane +2
+    0xe588001c,
+    literal(24, 2), 0xe2822001, 0xe5320001, # exact distinct descending base +1
+    0xe5880020, 0xe5882024,
+    0xe3a050e5, 0xe5885028, # signature at EWRAM plus 40
+    0xe3a050a7, 0xe588502c,
+    0xe3a0509b, 0xe5885030,
     0xe3a05000, 0xeafffffe, # no residual signature words in registers
 
 ]
@@ -78,16 +84,17 @@ try:
         sig = struct.pack("<3I", 0xe5, 0xa7, 0x9b)
         raw = state.raw
         at = raw.find(sig)
-        if at < 24 or raw.find(sig, at + 1) >= 0:
+        if at < 40 or raw.find(sig, at + 1) >= 0:
             raise SystemExit("mGBA state did not contain a unique guest completion signature")
-        actual = struct.unpack_from("<6I", raw, at - 24)
+        actual = struct.unpack_from("<10I", raw, at - 40)
     finally:
         core.retro_unload_game()
 finally:
     core.retro_deinit()
 
 print("mGBA pre-index writeback:", " ".join(f"{value:08x}" for value in actual))
-expected = (0xd34f8701, 0x8701d34f, 0xd34f8701, 0x08000200, 0x01d34f87, 0x08000201)
+expected = (0xd34f8701, 0x8701d34f, 0xd34f8701, 0x08000200, 0x01d34f87, 0x08000201,
+            0xd34f8701, 0x8701d34f, 0xd34f8701, 0x08000200)
 if actual != expected:
     raise SystemExit("mGBA differs from the Java attached model on this fixture")
 print("PASS mGBA concurs for these exact opcodes; no ARM7 hardware claim")
