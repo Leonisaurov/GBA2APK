@@ -528,7 +528,12 @@ function lowerArmDerivedLiteral(off,ins,n){
   const delta=op=>(op&0x800000?1:-1)*(op&4095);
   const rn=(ins>>>16)&15,rd=(ins>>>12)&15,condition=ins>>>28;
   const writeback=preWrite(ins);
-  if(condition!==14||rn===15||rd===15||(!load(ins)&&!writeback))return null;
+  // This pair uses a locally initialized R4=2 and immediate shift. It is
+  // not a runtime index into a retained vector of cartridge bytes.
+  const indexed=ins===0xe79000a4||ins===0xe7920104;
+  const actualDelta=indexed?(ins===0xe79000a4?1:8):delta(ins);
+  const originalOffset=indexed?(ins===0xe79000a4?"((R[4] >> 1) & 0x7fffffffu)":"(R[4] << 2)"):`(${actualDelta})`;
+  if(condition!==14||rn===15||rd===15||(!load(ins)&&!writeback&&!indexed))return null;
   // Rn==Rd is architecturally unpredictable; admit only opcodes witnessed
   // by mGBA and the existing Java model. For descending distinct-reg loads
   // also keep the exact observed opcode rather than broadening the family.
@@ -537,22 +542,30 @@ function lowerArmDerivedLiteral(off,ins,n){
       if(ins!==0xe5b00000&&ins!==0xe5b00002&&ins!==0xe5300002&&ins!==0xe53000ce)return null;
     }else if(ins!==0xe5320001&&(delta(ins)<1||delta(ins)>4))return null;
   }
-  let wanted=rn,adjust=0,derived=false;
+  let wanted=rn,adjust=0,derived=false,indexProved=!indexed;
   for(let k=1;k<=Math.min(n,8);k++){
     const at=off-4*k,op=romU32(at),cond=op>>>28,dest=(op>>>12)&15,src=(op>>>16)&15;
     if(cond===15||dest===15)return null;
+    if(!indexProved){
+      if(op===0xe3a04002){indexProved=true;continue;}
+      if(dest===4)return null;
+    }
+    if(indexed&&op===0xe79000a4&&wanted===2)continue; // first exact load writes only R0
     if(literal(op)&&dest===wanted){
       const literalOff=at+8+delta(op);
       if(literalOff<0||literalOff+4>rom.length||(literalOff&3))return null;
       const pointer=romU32(literalOff);
       if(pointer<ROM_BASE||pointer-ROM_BASE>=rom.length)return null;
       if(ins===0xe53000ce&&(!derived||adjust!==206))return null;
-      if(!derived&&!writeback&&delta(ins)===0)return null; // existing aligned adjacency
-      const base=(pointer+adjust)>>>0,pos=base+delta(ins)-ROM_BASE;
+      if(!indexProved||indexed&&(!derived||adjust!==-actualDelta))return null;
+      if(!derived&&!writeback&&!indexed&&actualDelta===0)return null; // existing aligned adjacency
+      const base=(pointer+adjust)>>>0,pos=base+actualDelta-ROM_BASE;
+      if(indexed&&(pos&3)!==0)return null; // only the witnessed aligned lanes
       const value=readRomUnsignedScalar(pos,4);
       if(value===null)return null;
       translatedLiterals++;
-      const read=`R[${rd}] = R[${rn}]==0x${base.toString(16)}u ? 0x${value.toString(16)}u : gba_rw(R[${rn}]+(${delta(ins)}));`;
+      const guard=`R[${rn}]==0x${base.toString(16)}u`+(indexed?" && R[4]==2":"");
+      const read=`R[${rd}] = ${guard} ? 0x${value.toString(16)}u : gba_rw(R[${rn}]+${originalOffset});`;
       // The read (and possible failure) happens before writeback. If Rn and
       // Rd are distinct, assigning Rd cannot alter the original base.
       return writeback&&rn!==rd?`${read} R[${rn}] = R[${rn}]+(${delta(ins)});`:read;
