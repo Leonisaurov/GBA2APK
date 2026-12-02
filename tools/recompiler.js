@@ -1553,7 +1553,21 @@ function buildBlockTop(addr, thumb, queue) {
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       if(auditPath&&armSwi)auditBiosCalls.push({site:a,service:instr>>>16&255});
       const fl = armFlow(instr, a);
-      if(auditPath&&fl.predicatedIndirect&&!guardedLocalTransfers.has(a))
+      let closedPredicatedVeneer=false;
+      if(fl.predicatedIndirect&&(instr&0x0ffffff0)===0x012fff10&&(instr&15)<14&&
+          n>=2&&prevAddr===a-4&&seenLocal.has(a-8)&&
+          (romU32(off-4)===0xe1a0e00f||romU32(off-4)===0xe28fe000)){
+        // Both the destination and link are built unconditionally in
+        // this decoded block. A separate entry at the BX stays unresolved.
+        const target=armAdrTarget(romU32(off-8),a-8,instr&15);
+        if(target!==null&&(target&1)&&target>=ROM_BASE+0xc1&&
+            (target&~1)-ROM_BASE+2<=erasedTail&&((target&~1)<a-8||(target&~1)>=a+4)&&
+            off+8<=erasedTail){
+          succs.push({addr:target&~1,thumb:true},{addr:a+4,thumb:false});
+          closedPredicatedVeneer=true;
+        }
+      }
+      if(auditPath&&fl.predicatedIndirect&&!closedPredicatedVeneer&&!guardedLocalTransfers.has(a))
         auditPredicatedArms.push({site:a,condition:instr>>>28,
           kind:(instr&0x0fffffff)===0x012fff1e?"return":"dynamic",
           family:translationAudit.indirectFamily(false,instr)});
