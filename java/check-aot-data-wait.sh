@@ -38,6 +38,7 @@ for mode in (0,1):
         tag=f"{mode}-{wait}-{kind}"
         m=[int(x,16) for x in (d/f"ref-{tag}").read_text().split()]
         j=(d/f"java-{tag}").read_text().split()
+        assert m[9]==int(j[2],16)==8,("non-cartridge guest execution",mode,wait,kind)
         expect=0 if kind==0 else 0x5aa53819
         assert m[1]==int(j[1],16)==expect,(mode,wait,kind)
         ref.append(m[0]);jvm.append(int(j[0]));aot.append(int((d/f"aot-{tag}").read_text()))
@@ -49,9 +50,6 @@ for mode in (0,1):
     residual=[r-j-a for r,j,a in zip(dr,dj,aot)]
     print("Residual after fetch-only and data reference:",residual)
     if wait=="0x14":
-        if mode==0:
-            assert residual==[0,0,0],(mode,wait,ref,jvm)
-        else:
-            assert dj[1]==dj[2] and dr[2]-dr[1]==aot[2]-aot[1],(mode,wait,ref,jvm)
+        assert dj[1]==dj[2] and dr[2]-dr[1]==aot[2]-aot[1],(mode,wait,ref,jvm)
 
 PY

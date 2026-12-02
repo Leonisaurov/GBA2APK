@@ -166,12 +166,17 @@ salto toma un carril de NOP y deja las cargas literales en un carril
 dormido, sin predicar la carga. Los otros dos carriles ejecutan 16 cargas
 de palabra IWRAM por registro o de GamePak literal. Se compara el dato
 guardado y luego el temporizador. Java ejecuta sin ROM y con la opción
-experimental de coste de fetch, sin el modelo de datos.
+experimental de coste de fetch, sin el modelo de datos. Cada variante
+fuerza el arranque mGBA en cartucho (imagen superior a 256 KiB) y
+comprueba por un testigo del PC leído por el huésped que ejecuta en
+`0x08xxxxxx`. Una imagen corta con esta cabecera sintética se
+autodetectaba como multiboot en mGBA; en esa ruta ARM un literal PC
+se leía desde EWRAM y no medía GamePak.
 
 | Modo / WAITCNT | Desviado, IWRAM y GamePak en mGBA | Java fetch | Residuos |
 | --- | --- | --- | --- |
-| ARM / 0014 | 137, 169, 249 | 138, 138, 138 | 0, 0, 0 |
-| ARM / 4014 | 137, 169, 249 | 138, 138, 138 | 0, 0, 0 |
+| ARM / 0014 | 97, 161, 241 | 138, 138, 138 | 0, +32, +32 |
+| ARM / 4014 | 94, 94, 238 | 138, 138, 138 | 0, -32, +32 |
 | Thumb / 0014 | 78, 142, 222 | 50, 52, 52 | 0, +30, +30 |
 | Thumb / 4014 | 75, 75, 219 | 50, 52, 52 | 0, -34, +30 |
 
@@ -179,7 +184,7 @@ Los residuos descuentan el diferencial Java y la referencia de datos
 **sin prefetch** (0/+32/+112). El modelo offline verifica código Java
 emitido, predicado ARM, anchura y origen literal/registro; sólo modela
 WAITCNT `0014` (un ciclo interno más una palabra IWRAM o GamePak N+S).
-MMIO y el modo prefetch están fuera de ese modelo. Sin prefetch, Thumb
+MMIO y el modo prefetch están fuera de ese modelo. Sin prefetch, ARM y Thumb
 conserva la diferencia GamePak−IWRAM de +80, pero ya no coincide al
 comparar una carga con un NOP. Al activar prefetch, mGBA reduce el
 diferencial IWRAM−NOP de +64 a 0 sin reducir GamePak−NOP (+144 en ambos

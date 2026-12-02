@@ -75,6 +75,9 @@ sample:
     ldrh r0,[r4]
     str r0,[r7]
     str r6,[r7,#4]
+    mov r1,pc
+    mov r1,r1,lsr #24
+    str r1,[r7,#0x48]
     mov r0,#0x7c000000
     orr r0,r0,#0x00590000
     orr r0,r0,#0x2a00
@@ -94,4 +97,6 @@ arm_entry: .word sample
 .endif
 enable: .word 0x00800000
 value: .word 0x5aa53819
-.org 0x400
+/* Do not let mGBA auto-detect this logo-less image as multiboot. */
+.org 0x40000
+.byte 0
