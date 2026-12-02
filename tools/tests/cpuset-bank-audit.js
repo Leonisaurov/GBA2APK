@@ -95,6 +95,22 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
     arm.writeUInt32LE(0xeaffffff,src+16); // branch to +20; if it escapes, not proved
     arm.writeUInt32LE(0xea000020,src+20);
     assert.deepEqual(api.classify(arm,armPlan).nonReturningCalls,[]);
+    // Independently relocate this test into each installed bank. Every
+    // empty Thumb LDM reads an unknown PC; the following bytes may be data.
+    for(let rn=0;rn<8;rn++){
+        const emptyThumb=Buffer.from(b);
+        emptyThumb.writeUInt16LE(0xc800|(rn<<8),src);
+        emptyThumb.writeUInt16LE(0x2201,src+2);
+        emptyThumb.writeUInt16LE(0x4770,src+4);
+        const open=api.classify(emptyThumb,plan,true);
+        assert(open.findings.includes("control Thumb indirecto"),"empty LDM R"+rn);
+        assert.deepEqual(open.instructions.map(x=>x.offset),[0]);
+        assert.deepEqual(open.unresolved,[dest|1]);
+        emptyThumb.writeUInt16LE(0xc801|(rn<<8),src);
+        const ordinary=api.classify(emptyThumb,plan,true);
+        assert.deepEqual(ordinary.findings,[]);
+        assert.deepEqual(ordinary.instructions.map(x=>x.offset),[0,2,4]);
+    }
     if(process.argv[2]){
         const ret=copy+14;
         w(0,0xea00002e);b[0xb2]=0x96;

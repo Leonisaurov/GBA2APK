@@ -301,8 +301,10 @@ function classify(rom,bank,details=false){
             }else if((instr&0xff00)===0xbd00)next=false;
             else if((instr&0xf800)===0x4800)pool(((p+4)&~3)+4*(instr&255));
             else if((instr&0xff87)===0x4687||(instr&0xff87)===0x4487||
-                    instr===0xc800||instr===0xbc00||(instr&0xf800)===0xf800){
-                findings.add("control Thumb indirecto");next=false;
+                    (instr&0xf8ff)===0xc800||instr===0xbc00||(instr&0xf800)===0xf800){
+                findings.add("control Thumb indirecto");
+                if((instr&0xf8ff)===0xc800)unresolved.add((bank.dest+p-start)|1);
+                next=false;
             }
         }else{
             const cond=instr>>>28;
