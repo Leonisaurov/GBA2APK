@@ -33,7 +33,7 @@ for(const [helper,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],[0x3a0
     const prepare=(image,banks=[bank])=>api.prepare(image,directory.prepare(image,[owner]),banks);
     const p=prepare(b),a=ROM+body+312,c=ROM+body+324,table=ROM+body+280;
     assert.equal(p.sites.size,3);assert.equal(p.records.size,2);
-    assert.deepEqual(p.records.get(a),{body:ROM+body,table,index:0,volume:63,pan:192,frequencyQuarter:2090});
+    assert.deepEqual(p.records.get(a),{body:ROM+body,table,index:0,volume:63,pan:192,frequencyQuarter:2090,extra:{vibRate:0,vibDepth:0,vibSpeed:0,globalVolume:0,externalId:18}});
     assert.equal(p.records.get(c).frequencyQuarter,65535);
     for(const [at,v,expect] of [[bankStart+frequency+4,0x8801,2],[bankStart+volPan+8,0x7883,1],
         [bankStart+veneer,0x4770,0]]){
@@ -45,18 +45,46 @@ for(const [helper,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],[0x3a0
         const got=prepare(bad);assert.equal(got.records.has(a),false);
         assert.equal(got.records.has(c),true);
     }
+    const vib=0xa00,ext=0xa50,pitch=0xad0,vol=pitch+0x3c,inst=helper+0x40;
+    [0x4b04,0x469c,0x6883,0x4461,0x0089,0x6940,0x58cb,0x18c0,0x4770,0x46c0]
+        .forEach((v,i)=>h(inst+2*i,v));w(inst+20,0x3fffffff);
+    function direct(at,fg,pre,post){
+        pre.forEach((v,i)=>h(at-2*pre.length+2*i,v));post.forEach((v,i)=>h(at+4+2*i,v));
+        const x=(fg-at-4)>>1;h(at,0xf000|((x>>11)&2047));h(at+2,0xf800|(x&2047));
+    }
+    direct(vib,helper,[0x7d61,0x465f,0x2900,0xd043,0x0030],
+        [0x8902,0x2a00,0xd01a,0x89a3,0x189b,0x2280,0x0212,0x4293,0xdd00,0x0013,0x81a3,
+            0x7942,0x4353,0x89e1,0x7982,0x1852]);
+    const lit=0xa90,litOp=0x4a00|((lit-((ext+8)&~3))/4);w(lit,65535);
+    direct(ext,helper,[0x7d61,0x4393,0x75e3,0x2900,0xd014,0x0030],
+        [litOp,0x8943,0x3018,0x4293,0xd007,0x4a5b,0x3302,0x6810,0x009b,0x18c3,0x685b,0x18c0,0x3014,0x6038]);
+    direct(pitch,helper,[0xe7b0,0x0030],
+        [0x7e33,0x4681,0x4698,0x075b,0xd546,0x8843,0x0a2d,0x009b,0x435d,0x4b3b,
+            0x781b,0x0a2d,0x2b00,0xd103,0x4b39,0x681b]);
+    direct(vol,inst,[0x4651,0x0030],[0x464b,0x4641,0x79da,0x4b27,0x7a1b,0x4353,0x7802,0x4353]);
+    h(0xe8,20);h(0xea,1);
+    b.set([9,11,43],body+317);h(body+320,244);
+    const directPlan=prepare(b);
+    assert.equal(directPlan.updater.samples,20);
+    assert.deepEqual([...directPlan.updater.sites.keys()],[ROM+vib+4,ROM+vib+26,ROM+vib+32,
+        ROM+ext+6,ROM+pitch+14,ROM+vol+8]);
+    for(const [at,n,count] of [[vib+26,0x7903,3],[lit,65534,5],[vol+2,0xf800,5],[pitch+14,0x8803,4]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(n,at);assert.equal(prepare(bad).updater.sites.size,count);
+    }
     if(!outDir||helper!==0x200)continue;
-    api.emit(outDir,p);
+    api.emit(outDir,directPlan);
     fs.writeFileSync(path.join(outDir,"MaxmodSampleProbe.java"),`
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
-class Game {int[] R=new int[16];int body=${ROM+body},table=${table},count=1;
+class Game {int[] R=new int[16];int body=${ROM+body},table=${table},count=1,samples=20,slot=1;
  int rw(int p){
    if(p==${owner.bankSlot})return ${owner.bankAddress};
    if(p==${owner.bankCountSlot})return count;
+   if(p==${owner.bankSlot+4})return samples;
    if(p==0x03003014)return body;
    if(p==0x0300300c)return table;
-   throw new AssertionError(p);}}
+   throw new AssertionError(p);}
+ int rb(int a){if(a!=0x03003115)throw new AssertionError(a);return slot;}}
 class MaxmodSampleProbe {
  static void eq(int a,int b){if(a!=b)throw new AssertionError(a+" != "+b);}
  public static void main(String[] args){
@@ -73,6 +101,17 @@ class MaxmodSampleProbe {
    g.body+=4;eq(NativeMaxmodSample.field(g,a,0,player,ret,0),-1);g.body-=4;
    g.table+=4;eq(NativeMaxmodSample.field(g,a,0,player,ret,1),-1);g.table-=4;
    g.count=0;eq(NativeMaxmodSample.field(g,a,0,player,ret,2),-1);
+   g.count=1;int ch=0x03003100,retDirect=${(ROM+vib+4)|1};g.R[14]=retDirect;
+   eq(NativeMaxmodSample.updater(g,a,player,ch,retDirect,3),244);
+   eq(NativeMaxmodSample.updater(g,a,player,ch,retDirect,4),9);
+   eq(NativeMaxmodSample.updater(g,a,player,ch,retDirect,5),11);
+   eq(NativeMaxmodSample.updater(g,a,player,ch,retDirect,6),43);
+   eq(NativeMaxmodSample.updater(g,a,player,ch,retDirect,7),18);
+   eq(NativeMaxmodSample.updater(g,c,player,ch,retDirect,7),-1);
+   g.slot=2;eq(NativeMaxmodSample.updater(g,c,player,ch,retDirect,7),-1);g.slot=1;
+   g.samples=18;eq(NativeMaxmodSample.updater(g,a,player,ch,retDirect,7),-1);g.samples=20;
+   eq(NativeMaxmodSample.updater(g,a+12,player,ch,retDirect,3),-1);
+   eq(NativeMaxmodSample.updater(g,a,player,ch,retDirect+2,3),-1);
    System.out.println("PASS JVM sample frequency/volume/panning only at exact live module slot");
  }
 }

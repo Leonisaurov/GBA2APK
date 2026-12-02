@@ -1,5 +1,5 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path");
+const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-candidates");
 const ROM=0x08000000,hex=x=>"0x"+x.toString(16);
 function sampleDescriptors(rom,dir){
     const records=new Map(),b=p=>rom.readUInt8(p),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
@@ -12,14 +12,63 @@ function sampleDescriptors(rom,dir){
             // Inline samples (0xffff) require a separate extent/format proof;
             // this resource does not expose PCM or an MSL-global address.
             if((at&3)||next-off!==12||h(at+10)===0xffff)continue;
-            const volume=b(at),pan=b(at+1),frequencyQuarter=h(at+2);
+            const volume=b(at),pan=b(at+1),frequencyQuarter=h(at+2),
+                extra={vibRate:h(at+8),vibDepth:b(at+5),vibSpeed:b(at+6),globalVolume:b(at+7),externalId:h(at+10)};
             if(volume>64||!frequencyQuarter)continue;
             const addr=body+off;
             if(records.has(addr)||records.size===512)return new Map();
-            records.set(addr,{body,table,index,volume,pan,frequencyQuarter});
+            records.set(addr,{body,table,index,volume,pan,frequencyQuarter,extra});
         }
     }
     return records;
+}
+function updaterSites(rom,dir){
+    const sites=new Map(),h=p=>rom.readUInt16LE(p);
+    const call=p=>{
+        if(p<0xc0||p+4>rom.length)return null;
+        const hi=h(p),lo=h(p+2);
+        return (hi&0xf800)===0xf000&&(lo&0xf800)===0xf800?ROM+p+4+((hi<<21)>>9)+2*(lo&2047):null;
+    };
+    const matches=(p,ops)=>p>=0xc0&&p+2*ops.length<=rom.length&&ops.every((op,i)=>
+        typeof op==="number"?h(p+2*i)===op:(h(p+2*i)&0xff00)===op.h);
+    const litReg=h=>({h});
+    const forms=[
+        {before:[0x7d61,0x465f,0x2900,0xd043,0x0030],
+            after:[0x8902,0x2a00,0xd01a,0x89a3,0x189b,0x2280,0x0212,0x4293,0xdd00,0x0013,0x81a3,
+                0x7942,0x4353,0x89e1,0x7982,0x1852], projected:[[4,2,3],[26,2,4],[32,2,5]]},
+        {before:[0x7d61,0x4393,0x75e3,0x2900,0xd014,0x0030],
+            after:[litReg(0x4a00),0x8943,0x3018,0x4293,0xd007,litReg(0x4a00),0x3302,0x6810,0x009b,0x18c3,
+                0x685b,0x18c0,0x3014,0x6038], projected:[[6,3,7]], external:true},
+        {before:[0xe7b0,0x0030],
+            after:[0x7e33,0x4681,0x4698,0x075b,0xd546,0x8843,0x0a2d,0x009b,0x435d,litReg(0x4b00),
+                0x781b,0x0a2d,0x2b00,0xd103,litReg(0x4b00),0x681b], projected:[[14,3,2]], alias:true},
+    ];
+    const a=dir.owner.bankAddress-ROM,n=a>=0xc0&&a+4<=rom.length?rom.readUInt16LE(a):0;
+    const validExternal=n>0&&n<=1024-dir.owner.moduleCount&&rom.readUInt16LE(a+2)===dir.owner.moduleCount;
+    for(const p of find(rom,0xf800,0xf000,0xc4,rom.length-6)){
+        if(!dir.sampleFunctions.has(call(p)))continue;
+        for(const form of forms){
+            if(!matches(p-2*form.before.length,form.before)||!matches(p+4,form.after))continue;
+            if(form.external){
+                const pool=((p+8)&~3)+4*(h(p+4)&255);
+                if(!validExternal||pool<0xc0||pool+4>rom.length||rom.readUInt32LE(pool)!==65535)continue;
+            }
+            for(const [d,rd,role] of form.projected){
+                const fn=`NativeMaxmodSample.updater(g,R[0],R[6],R[4],${hex((ROM+p+4)|1)},${role})`;
+                sites.set(ROM+p+d,{guard:`${role===7?"R[2]==65535&&":""}${fn}>=0`,assignment:`R[${rd}]=${fn};`});
+            }
+            if(form.alias){
+                const link=p+0x3c;
+                if(dir.instrumentFunctions.has(call(link))&&matches(link-4,[0x4651,0x0030])&&
+                    matches(link+4,[0x464b,0x4641,0x79da,litReg(0x4b00),0x7a1b,0x4353,0x7802,0x4353])){
+                    const fn=`NativeMaxmodSample.updater(g,R[9],R[6],R[4],${hex((ROM+link+4)|1)},6)`;
+                    sites.set(ROM+link+8,{guard:`R[3]==R[9]&&${fn}>=0`,assignment:`R[2]=${fn};`});
+                }
+            }
+            if(sites.size>32)return {sites:new Map(),samples:0};
+        }
+    }
+    return {sites,samples:validExternal?n:0};
 }
 function prepare(rom,dir,banks){
     const sites=new Map();
@@ -60,11 +109,11 @@ function prepare(rom,dir,banks){
             if(sites.size>32)return {sites:new Map()};
         }
     }
-    return {sites,records,owner:dir.owner};
+    return {sites,records,owner:dir.owner,updater:updaterSites(rom,dir)};
 }
 function emit(dir,plan){
-    if(!plan?.sites.size)return;
-    const {records,owner}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodSample {"];
+    if(!plan?.sites.size&&!plan?.updater?.sites.size)return;
+    const {records,owner,updater}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodSample {"];
     out.push("static int field(Game g,int address,int index,int player,int ret,int role){",
         "if(!Program.NO_CARTRIDGE||g.R[14]!=ret||(player&3)!=0||"+
         "!((player>=0x02000000&&player<=0x0203ffe8)||(player>=0x03000000&&player<=0x03007fe8)))return -1;",
@@ -75,7 +124,24 @@ function emit(dir,plan){
         out.push(`case ${hex(address)}:if(body==${hex(r.body)}&&table==${hex(r.table)}&&index==${4*r.index})record=0x${(value>>>0).toString(16)};break;`);
     }
     out.push("default:return -1;}",
-        "return record==-1?-1:role==0?(record&255):role==1?(record>>>8)&255:role==2?record>>>16:-1;}}");
+        "return record==-1?-1:role==0?(record&255):role==1?(record>>>8)&255:role==2?record>>>16:-1;}");
+    if(updater?.sites.size){
+        out.push("private static boolean ram(int q){return (q&3)==0&&((q>=0x02000000&&q<=0x0203ffe8)||"+
+            "(q>=0x03000000&&q<=0x03007fe8));}",
+            "static int updater(Game g,int address,int player,int channel,int ret,int role){",
+            "if(!Program.NO_CARTRIDGE||g.R[14]!=ret||!ram(player)||!ram(channel))return -1;",
+            `if(g.rw(${hex(owner.bankSlot)})!=${hex(owner.bankAddress)}||g.rw(${hex(owner.bankCountSlot)})!=${owner.moduleCount})return -1;`,
+            "int body=g.rw(player+20),table=g.rw(player+12),index=g.rb(channel+21)-1;switch(address){");
+        for(const [addr,r] of records){
+            const {vibRate,vibDepth,vibSpeed,globalVolume,externalId}=r.extra;
+            const id=externalId<updater.samples?
+                `(g.rw(${hex(owner.bankSlot+4)})==${updater.samples}?${externalId}:-1)`:"-1";
+            out.push(`case ${hex(addr)}:if(body!=${hex(r.body)}||table!=${hex(r.table)}||index!=${r.index})return -1;`,
+                `return role==2?${r.frequencyQuarter}:role==3?${vibRate}:role==4?${vibDepth}:role==5?${vibSpeed}:role==6?${globalVolume}:role==7?${id}:-1;`);
+        }
+        out.push("default:return -1;}}");
+    }
+    out.push("}");
     fs.writeFileSync(path.join(dir,"NativeMaxmodSample.java"),out.join("\n")+"\n",{flag:"wx"});
 }
 module.exports={prepare,emit};
