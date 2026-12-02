@@ -182,7 +182,7 @@ function vramTileUploads(rom,banks){
         plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
     result.gridPlans=indexedHalfwordGrids(rom,fit,literal,call,entries)
-        .concat(orientedCellCatalogs(rom,fit,literal,call,entries));
+        .concat(orientedCellCatalogs(rom,fit,literal,call,entries),pieceTileAtlases(rom,fit,literal,call,entries,banks||[]));
     result.gridPlans.forEach((plan,i)=>{
         const key=plan.entry+72,rows=result.gridSites.get(key)||[];
         rows.push({guard:`Program.NO_CARTRIDGE&&g.cond(10)&&NativeVramTiles.Grid${i}.matches(g)`,
@@ -965,6 +965,50 @@ function taggedTileRows(rom,fit,literal){
     }
     return out;
 }
+// Exact tile-atlas fan-in: one temporary allocation, closed source arms,
+// seven piece IDs and the same four-rotation walker. Tile bytes are never
+// available to a generic cart load or a different image destination.
+function pieceTileAtlases(rom,fit,literal,call,entries,banks){
+    const find=require("./halfword-candidates"),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=[];
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    const branch=p=>fit(p,2)&&(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
+    const tileCount=7*4,span=tileCount*32;
+    for(const p of find(rom,0xffff,0x469a,0xdc,rom.length-280)){
+        const entry=p-70,upload=p+50,tail=p+46;
+        if(!eq(entry,0xb5f8,0x46de,0x4657,0x4645,0x464e,0xb5e0,0x0005,0x4681,0x2201)||
+            !eq(p-2,0x2700,0x469a,0x464b,0x68db,0x469b,0x2020)||!fit(call(p+10),2)||
+            !eq(p+14,0x465b,0x0099,0x4643,0x19c9,0x0006,0x0149,0x2b03,0xd100)||
+            !eq(p+32,0xdc64,0x2b01,0xd067,0x2b02,0xd15e)||
+            !eq(tail-2,0x18c9,0x2220,0x0030)||!eq(upload+4,0x0031,0x2300,0x01ba,0x444a,0x8808)||
+            !eq(upload+0x92,0x2b04,0xd1ba,0x0030,0x3701)||!fit(call(upload+0x9a),2)||
+            !eq(upload+0x9e,0x3404,0x3510,0x2f04,0xd194))continue;
+        const first=literal(p-4,3),normal=literal(p+42,3),arms=[upload+0xbe,upload+0xc4,upload+0xca];
+        if(first===null||normal===null||!eq(upload+0xb6,0x4451)||branch(upload+0xb8)!==tail||
+            !eq(upload+0xba,0x2b04,0xd1fb)||arms.some(a=>!eq(a+2,0x18c9)||branch(a+4)!==tail))continue;
+        const hook=call(upload),bases=[first,normal,...arms.map(a=>literal(a,3))];
+        if(!fit(hook,12)||(hook&3)||w(hook)!==0xe7fd4778||w(hook+4)!==0xe51ff004||!entries.has(w(hook+8)-56)||
+            bases.some(v=>v===null||(v&3)))continue;
+        const order=bases.slice().sort((a,b)=>a-b);
+        if(order.some((a,i)=>i>0&&a!==order[0]+span*i)||order.at(-1)!==first)continue;
+        const deny=[[entry,upload+0xd0-entry],[hook,12],...[p-4,p+42,...arms].map(a=>[pool(a),4]),
+            ...banks.map(b=>[b.source-ROM,b.bytes])];
+        const tileAtlas=[];
+        for(const a of bases){
+            const off=a-ROM;
+            if(!fit(off,span)||deny.some(([q,n])=>off<q+n&&q<off+span))break;
+            const bytes=Array.from({length:span},(_,i)=>rom.readUInt8(off+i)),
+                tiles=new Set(Array.from({length:tileCount},(_,i)=>bytes.slice(32*i,32*i+32).join(",")));
+            if(tiles.size<7)break;
+            tileAtlas.push(bytes);
+        }
+        if(tileAtlas.length!==bases.length)continue;
+        out.push({entry:w(hook+8)-56,link:(ROM+upload+4)|1,bases,tileAtlas});
+        if(out.length>8)return [];
+    }
+    return out;
+}
+
 function connectedTileAtlases(rom,gridPlans,fit,literal,call){
     const h=p=>rom.readUInt16LE(p),out=[],pointers=[];
     for(const grid of gridPlans){
@@ -1205,6 +1249,28 @@ static void apply(Game g){
 }`);
     });
     gridPlans.forEach((plan,index)=>{
+        if(plan.tileAtlas){
+            out.push(`static final class Grid${index}{`,`private static final int[] BASE={${plan.bases.map(hex).join(",")}};`,
+                "private static final String[] TILES={",...plan.tileAtlas.map(b=>'"'+b.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'",'),"};",
+                `private static int variant(Game g){
+    int[] r=g.R;
+    if(r[14]!=${hex(plan.link)}||r[2]!=0||r[0]!=r[6]||(r[0]&3)!=0||r[10]!=BASE[0]||r[11]<0||r[11]>=7||r[7]<0||r[7]>=4||
+        !(r[0]>=0x02000000&&r[0]<=0x0203ffe0||r[0]>=0x03000000&&r[0]<=0x03007fe0))return -1;
+    int offset=32*(4*r[11]+r[7]);
+    for(int i=0;i<BASE.length;i++)if(r[1]==BASE[i]+offset)return i;
+    return -1;
+}
+static boolean matches(Game g){return variant(g)>=0;}
+static void apply(Game g){
+    int[] r=g.R;int k=variant(g),offset=r[1]-BASE[k];String data=TILES[k];
+    for(int i=3;i<=10;i++,offset+=4)r[i]=(data.charAt(offset)&255)|((data.charAt(offset+1)&255)<<8)|
+        ((data.charAt(offset+2)&255)<<16)|((data.charAt(offset+3)&255)<<24);
+    r[1]+=32;
+}
+}`);
+            return;
+        }
+
         if(plan.records){
             out.push(`static final class Grid${index}{`,`private static final int[] CELLS={${plan.records.flat().join(",")}};`,
                 `static boolean matches(Game g){
