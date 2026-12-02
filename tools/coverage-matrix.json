@@ -86,6 +86,7 @@
         "split-stack-thumb-dispatch",
         "compact-action-lists",
         "thumb-scene-methods",
+        "hsm-factory-vtable",
         "thumb-gcc-branch-guards",
         "inline-published-thumb-dispatch",
         "semantic-ram-tables",
@@ -571,6 +572,10 @@
     },
     "thumb-scene-methods": {
       "node": "tools/tests/thumb-scene-methods.js",
+      "quick": true
+    },
+    "hsm-factory-vtable": {
+      "node": "tools/tests/hsm-factory-vtable.js",
       "quick": true
     },
     "indexed-absolute-thumb-dispatch": {
