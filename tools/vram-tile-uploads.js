@@ -139,6 +139,9 @@ function vramTileUploads(rom,banks){
     for(const {entry,row,first} of sceneObjPairs(rom,fit,literal,call,entries,banks||[])){
         if(addCases(entry,[row]))plans.push({entry,first:ROM+first,copies:[row].map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
+    for(const {entry,rows,first} of optionListBgTiles(rom,fit,literal,call,entries,banks||[])){
+        if(addCases(entry,rows))plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
+    }
     for(const {entry,row,first} of optionListObjTiles(rom,fit,literal,call,entries,banks||[])){
         if(addCases(entry,[row]))plans.push({entry,first:ROM+first,copies:[row].map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
@@ -295,6 +298,34 @@ function sceneObjPairs(rom,fit,literal,call,entries,banks){
             return new Set(tile).size<4||colors.size<3||!colors.has(0);
         })||bytes.slice(0,32).every((x,i)=>x===bytes[i+32]))continue;
         out.push({entry:w(q+8)-56,first:p,row:{link:(ROM+p+12)|1,source,dst,n,bytes}});
+        if(out.length>8)return [];
+    }
+    return out;
+}
+// A staged option-list parent installs adjacent BG character bands.
+// Both uploads have independently literal, nonoverlapping sources.
+function optionListBgTiles(rom,fit,literal,call,entries,banks){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=[];
+    const find=require("./halfword-candidates"),pool=p=>((p+4)&~3)+4*(h(p)&255);
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
+    for(const p of find(rom,0xffff,0x2260,0xcc,rom.length-34)){
+        if(!eq(p-12,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0x2260,0xb08b)||!eq(p+6,0x0006)||
+            !eq(p+16,0x2240,0x0019)||!eq(p+22,0x9302)||!eq(p+30,0x077b,0xd000))continue;
+        const q=call(p+10),owner=literal(p+28,7);
+        if(call(p+24)!==q||!fit(q,12)||(q&3)||w(q)!==0xe7fd4778||w(q+4)!==0xe51ff004||
+            !entries.has(w(q+8)-56)||owner===null||(owner&3)||owner<0x03000000||owner>0x03007ffc)continue;
+        const rows=[],protectedRanges=[[p-12,48],[q,12],
+            ...[p+4,p+8,p+14,p+20,p+28].map(a=>[pool(a),4]),...banks.map(b=>[b.source-ROM,b.bytes])];
+        for(const [source,dst,n,link] of [[literal(p+4,1),literal(p+8,0),96,p+14],
+            [literal(p+14,3),literal(p+20,0),64,p+28]]){
+            const off=source-ROM;
+            if(source===null||(source&3)||!fit(off,n)||dst===null||(dst&31)||dst<0x06000000||dst+n>0x06010000||
+                protectedRanges.some(([a,len])=>off<a+len&&a<off+n))break;
+            const bytes=Array.from({length:n},(_,i)=>rom.readUInt8(off+i));
+            if(new Set(bytes).size<4)break;
+            protectedRanges.push([off,n]);rows.push({link:(ROM+link)|1,source,dst,n,bytes});
+        }
+        if(rows.length===2&&rows[0].dst+96===rows[1].dst)out.push({entry:w(q+8)-56,first:p,rows});
         if(out.length>8)return [];
     }
     return out;

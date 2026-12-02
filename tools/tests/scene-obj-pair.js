@@ -59,5 +59,23 @@ public class PairProbe{
     for(const at of [p+8,p+22,p+34,pool+12]){
         const bad=Buffer.from(b);bad[at]^=1;assert.equal(fn(bad).plans.length,0);
     }
+
+    const gb=p+0x200, gp=pool+0x220,ga=a+0x220,gbSrc=ga+0x80,bgDest=0x06008800+i*0x100;
+    seq(gb-12,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0x2260,0xb08b);
+    const c1=(veneer-gb-14)>>1,c2=(veneer-gb-28)>>1;
+    lit(gb+4,1,gp,ROM+ga);h(gb+6,0x0006);lit(gb+8,0,gp+4,bgDest);
+    seq(gb+10,0xf000|((c1>>11)&2047),0xf800|(c1&2047));
+    lit(gb+14,3,gp+8,ROM+gbSrc);seq(gb+16,0x2240,0x0019);lit(gb+20,0,gp+12,bgDest+96);
+    seq(gb+22,0x9302,0xf000|((c2>>11)&2047),0xf800|(c2&2047));
+    lit(gb+28,7,gp+16,owner);seq(gb+30,0x077b,0xd000);
+    for(let j=0;j<96;j++)b[ga+j]=0x24+(j%12);for(let j=0;j<64;j++)b[gbSrc+j]=0x50+(j%13);
+    const bands=fn(b).plans.find(x=>x.first===ROM+gb);
+    assert.deepEqual(bands?.copies,[
+        {source:ROM+ga,dst:bgDest,link:ROM+gb+15,n:96},{source:ROM+gbSrc,dst:bgDest+96,link:ROM+gb+29,n:64},
+    ]);
+    for(const [q,x,size] of [[gb+16,0x2220,2],[gp+12,bgDest+64,4],[gp+8,ROM+ga+16,4]]){
+        const bad=Buffer.from(b);bad["writeUInt"+(8*size)+"LE"](x,q);
+        assert.ok(!fn(bad).plans.find(x=>x.first===ROM+gb));
+    }
 }
-console.log("PASS exact linked one- and two-tile OBJ uploads in two relocated scenes");
+console.log("PASS exact linked alternative OBJ and adjacent BG uploads in two relocated scenes");
