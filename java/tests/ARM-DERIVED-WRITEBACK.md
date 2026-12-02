@@ -1,8 +1,8 @@
-# ARM pre-indexed literal writeback: intentional RED reproduction
+# ARM pre-indexed literal writeback: bounded detached lowering
 
 Run `JAVA_HOME=/path/to/jdk bash java/check-arm-derived-writeback.sh`.
-The ROM-backed control passes; detached aborts at the first pre-indexed
-literal load. Do not add to a green gate until fixed.
+The ROM-backed control passes; detached formerly aborted at the first
+pre-indexed literal load and now passes the synthetic case.
 
 In the second ARMwrestler selection, the exception PC 0x080010d0 is a
 block entry. The first consumer that actually fails is opcode e5b00000
@@ -18,7 +18,7 @@ side effects. Preserve the current backend's ordering: for distinct
 Rn/Rd update base only after a successful checked/fallback read; for
 alias leave the loaded value as the backend already does. This is
 parity with the project's convention, not a hardware claim for
-architecturally unpredictable alias cases. No recompiler changes.
+architecturally unpredictable alias cases.
 
 Independent oracle:
 `python3 tools/tests/compare_arm_writeback_mgba.py /path/to/trusted/mgba_libretro.so`.
@@ -30,3 +30,12 @@ e5b20003 and e5b20001 produced the expected data and distinct base
 writeback. This evidence is specific to these cases on the independent
 mGBA model. It is not physical ARM7 evidence and does not establish a
 general rule for architecturally unpredictable alias cases.
+
+The lowering only admits unconditional, ascending, immediate ARM word
+loads with pre-indexed writeback. For Rd==Rn it admits only the two exact
+opcodes tested in mGBA. For distinct Rn/Rd the allowed positive immediate
+is 1–4 and the prior address proof remains required. The fallback
+performs the original read and updates Rn only if it succeeds. The
+original ARMwrestler failure at entry 0x080010d0 is bypassed; a later
+block 0x08001128 in the same displayed frame now reaches a descending
+writeback variant, which this change deliberately leaves unmodified.

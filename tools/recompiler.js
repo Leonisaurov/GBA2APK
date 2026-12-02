@@ -523,10 +523,15 @@ function lowerArmInlineScalar(off,ins,n){
 // fallback whenever the effective base differs. Never seed dispatch here.
 function lowerArmDerivedLiteral(off,ins,n){
   const load=op=>((op&0x0f700000)>>>0)===0x05100000;
+  const preWrite=op=>((op&0xfff00000)>>>0)===0xe5b00000;
   const literal=op=>((op&0xff7f0000)>>>0)===0xe51f0000;
   const delta=op=>(op&0x800000?1:-1)*(op&4095);
   const rn=(ins>>>16)&15,rd=(ins>>>12)&15,condition=ins>>>28;
-  if(condition!==14||rn===15||rd===15||!load(ins))return null;
+  const writeback=preWrite(ins);
+  if(condition!==14||rn===15||rd===15||(!load(ins)&&!writeback))return null;
+  // Rn==Rd is architecturally unpredictable. Preserve only the two exact
+  // exercised opcodes, for which the mGBA and existing Java paths agree.
+  if(writeback&&(rn===rd?(ins!==0xe5b00000&&ins!==0xe5b00002):delta(ins)<1||delta(ins)>4))return null;
   let wanted=rn,adjust=0,derived=false;
   for(let k=1;k<=Math.min(n,8);k++){
     const at=off-4*k,op=romU32(at),cond=op>>>28,dest=(op>>>12)&15,src=(op>>>16)&15;
@@ -536,16 +541,22 @@ function lowerArmDerivedLiteral(off,ins,n){
       if(literalOff<0||literalOff+4>rom.length||(literalOff&3))return null;
       const pointer=romU32(literalOff);
       if(pointer<ROM_BASE||pointer-ROM_BASE>=rom.length)return null;
-      if(!derived&&delta(ins)===0)return null; // existing aligned adjacency
+      if(!derived&&!writeback&&delta(ins)===0)return null; // existing aligned adjacency
       const base=(pointer+adjust)>>>0,pos=base+delta(ins)-ROM_BASE;
       const value=readRomUnsignedScalar(pos,4);
       if(value===null)return null;
       translatedLiterals++;
-      return `R[${rd}] = R[${rn}]==0x${base.toString(16)}u ? 0x${value.toString(16)}u : gba_rw(R[${rn}]+(${delta(ins)}));`;
+      const read=`R[${rd}] = R[${rn}]==0x${base.toString(16)}u ? 0x${value.toString(16)}u : gba_rw(R[${rn}]+(${delta(ins)}));`;
+      // The read (and possible failure) happens before writeback. If Rn and
+      // Rd are distinct, assigning Rd cannot alter the original base.
+      return writeback&&rn!==rd?`${read} R[${rn}] = R[${rn}]+(${delta(ins)});`:read;
     }
-    if(load(op)){if(dest===wanted)return null;continue;}
+    if(load(op)||preWrite(op)){
+      if(dest===wanted||preWrite(op)&&src===wanted)return null;
+      continue;
+    }
     // Only data-processing immediate and the simple unshifted register forms
-    // below; reject branches, writeback, transfers, multiply, and mode changes.
+    // below; reject remaining transfers, branches, multiply, and mode changes.
     const alu=(op>>>21)&15,immediate=(op&0x02000000)!==0,
       simple=(op&0x0e000ff0)===0,
       data=immediate&&(op&0x0c000000)===0||simple&&(alu===10||alu===13);
