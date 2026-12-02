@@ -49,6 +49,9 @@ main_thumb:
     movs r1, #1
     cmp r1, #1          /* Z=C=1 */
     strh r1,[r0]        /* deliver the already-pending request */
+    .ifdef hold_return
+    b decision           /* intentional dispatch boundary for the saved return PC */
+    .endif
 decision:
     beq restored_z
     ldr r2, z_clear
@@ -86,6 +89,14 @@ irq_handler:
     mov lr, pc
     bx r3
 arm_continuation:
+    .ifdef hold_return
+    /* Stay in the real IRQ until after the next frame boundary. */
+    ldr r0, vcount_port
+hold_irq:
+    ldrh r2,[r0]
+    cmp r2,#160
+    bhs hold_irq
+    .endif
     mov r0, #0x72
     str r0, [r7,#0x3c]
     mov r0, #0x7c000000
@@ -98,6 +109,9 @@ arm_continuation:
     bx lr
 .align 2
 irq_regs_late: .word 0x04000200
+    .ifdef hold_return
+vcount_port: .word 0x04000006
+    .endif
 
 .org 0x500
 .thumb

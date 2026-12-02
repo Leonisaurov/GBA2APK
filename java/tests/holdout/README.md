@@ -226,3 +226,25 @@ cada productor, una escritura que alcance el slot y un SPSR
 sobrescrito o desconocido. Sembrar sólo código Java, sin reescribir
 LDM, sus efectos ni el origen de PC/SPSR en ejecución. No se modifica
 el traductor en este diagnóstico.
+
+## Snapshot JVM quiescente con IRQ en curso
+
+`bash java/check-irq-checkpoint-replay.sh` recompila dos variantes
+GNU del fixture IRQ y elimina el cartucho antes de arrancar Java.
+El huésped acepta una IRQ pendiente, pasa por su callback Thumb y
+por diseño espera en el handler ARM a que VCOUNT vuelva al área
+visible. En F1, ya fuera de `stepLogicFrame`, el PC todavía apunta
+al bucle IRQ, el callback ya escribió su canario y el retorno
+aún no sucedió. La prueba guarda ese estado diagnóstico con
+`Headless.checkpoint`, continúa la JVM original y compara con
+otra JVM que empieza sólo desde el snapshot.
+
+Se exige que coincidan registros, los bancos SP/LR/SPSR y
+FIQ/no-FIQ, CPSR/R15, IE/IF/IME, canarios, contador total y
+despachos ARM/Thumb. Ambos caminos alcanzan la misma
+primera entrada Thumb después de un único retorno IRQ en F2,
+con la variante original o con Z invertido, y con IF ya
+consumido. El siguiente VBlank sí vuelve a poner IF con IME=0
+y no repite el retorno. Es una comparación del JVM contra
+su ejecución continua, no una medición de hardware, captura
+en mitad de una instrucción, ni un guardado Android de producción.
