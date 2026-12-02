@@ -30,5 +30,23 @@ try{
             isa:"arm",phase:"pointer-scan",limit:3
         }]:[]);
     }
-    console.log("PASS dense speculative roots preserve depth-first discovery and priority callback budget");
+    const narrow=Buffer.alloc(0x800);
+    narrow.writeUInt32LE(0xea00007e,0);narrow[0xb2]=0x96;
+    narrow.writeUInt32LE(0xeafffffe,0x200);
+    narrow.writeUInt32LE(base+0x311,0x100);narrow.writeUInt32LE(base+0x341,0x104);
+    narrow.writeUInt16LE(0xb500,0x310);narrow.writeUInt16LE(0xe015,0x312);
+    narrow.writeUInt16LE(0x4770,0x340);
+    const short=path.join(tmp,"narrow.gba"),profile=path.join(tmp,"narrow.profile.json"),audit=short+".json";
+    fs.writeFileSync(short,narrow);
+    fs.writeFileSync(profile,JSON.stringify({seeds:[],relocations:[],thumbCodeRange:[base+0x300,base+0x400]}));
+    const run=spawnSync(process.execPath,[path.resolve(__dirname,"../recompiler.js"),short,"2","--java-dir",
+        short+".java","--profile",profile,"--no-cartridge","--audit",audit],{encoding:"utf8"});
+    assert.equal(run.status,0,run.stderr);
+    const report=JSON.parse(fs.readFileSync(audit,"utf8"));
+    assert.equal(report.translatedBlocks,2);
+    assert.equal(report.coverage.directBudgetFrontier.entryGraphTargets,0);
+    assert.deepEqual(report.coverage.directBudgetFrontier.examples,[{
+        from:base+0x311,site:base+0x312,target:base+0x341,isa:"thumb",phase:"likely-callbacks",limit:2
+    }]);
+    console.log("PASS dense speculative roots preserve order and budget, including a truncated callback edge");
 }finally{fs.rmSync(tmp,{force:true,recursive:true});}

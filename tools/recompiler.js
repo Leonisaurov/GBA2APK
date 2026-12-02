@@ -1915,7 +1915,12 @@ if (blocks.length < maxBlocks) {
     const todo=[];
     // Reserve an entry for each likely callback before spending the rest on
     // any one call graph. The explicit profile retains first priority.
-    for (const s of callbacks) buildBlockTop(s.addr,true,todo);
+    for (const s of callbacks){
+      // Beyond the cap no decode runs. Don't mark its key discarded: a
+      // previously discovered direct edge may still point to this root.
+      if(blocks.length>=maxBlocks)break;
+      buildBlockTop(s.addr,true,todo);
+    }
     // This tier has thousands of independent roots; a single deep subtree
     // must not consume the budget before the first edges of other roots.
     let i=0;
