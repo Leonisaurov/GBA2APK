@@ -1004,6 +1004,27 @@ function stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h}){
             `((firstState>=0x02000000&&endStates<=0x02040000)||(firstState>=0x03000000&&endStates<=0x03008000))&&`+
             `g.rw(endStates-4)==R[1]){R[3]=${hex(transition)};}else{R[3]=g.rw(R[3]+16);}`;
         sites.set(ROM+step,{code:`if(${frame}){${inside}}else{R[3]=g.rw(R[3]+16);}`,targets:new Set([transition])});
+
+        // Once the transition settles, the same owner's vector is
+        // traversed forwards. Here R6 has writeback (+68 from owner)
+        // and R4 is the post-incremented cursor, not the state itself.
+        const tick=join+0x22;
+        if(!fit(r,24)||!eq(join+12,0x2c00,0xd100)||!fit(b(join+16),2)||
+            !eq(join+18,0x2800)||cond(join+20,1)!==join+4||
+            !eq(join+22,0x363c,0xce30,0x42ac)||cond(join+28,0)!==join+44||
+            !eq(join+30,0xcc01,0x6803,0x695b)||bl(join+36)!==thunk||
+            !eq(join+40,0x42a5)||cond(join+42,1)!==join+30||sites.has(ROM+tick))continue;
+        const update=w(r+20);
+        if(!(update&1)||!eq(update-ROM-1,0x4770))continue;
+        const frameTick=`Program.NO_CARTRIDGE&&R[3]==${hex(state)}&&${ram(0,36)}&&(R[6]&3)==0&&`+
+            `((R[6]>=0x02000044&&R[6]<=0x02040000)||(R[6]>=0x03000044&&R[6]<=0x03008000))&&`+
+            `g.rw(R[6]-28)==${hex(owner+92)}&&g.rw(${hex(owner+92)})==${hex(point)}&&g.rw(R[0])==R[3]&&`+
+            `g.rw(R[0]+28)==${hex(stateType)}&&g.rw(R[0]+32)==${hex(namePointer)}`;
+        const insideTick=`int firstState=g.rw(R[6]-8),endStates=g.rw(R[6]-4);`+
+            `if((firstState&3)==0&&(endStates&3)==0&&firstState<R[4]&&R[4]<=endStates&&R[5]==endStates&&`+
+            `(R[4]&3)==0&&((firstState>=0x02000000&&endStates<=0x02040000)||(firstState>=0x03000000&&endStates<=0x03008000))&&`+
+            `g.rw(R[4]-4)==R[0]){R[3]=${hex(update)};}else{R[3]=g.rw(R[3]+20);}`;
+        sites.set(ROM+tick,{code:`if(${frameTick}){${insideTick}}else{R[3]=g.rw(R[3]+20);}`,targets:new Set([update])});
     }
     return sites;
 }
