@@ -18,7 +18,9 @@ prototipo anterior.
 
 ## Validación principal sin teléfonos
 
-Las regresiones deben poder ejecutarse sin Androids físicos. Separar tres
+Las regresiones deben poder ejecutarse sin Androids físicos. El [registro de
+evidencia Android](java/ANDROID-VALIDATION.md) enlaza el contrato oficial, las
+pruebas y las brechas por función. Separar tres
 tipos de evidencia:
 
 1. **Comportamiento:** instrucciones y estado GBA comparados con oráculos,
