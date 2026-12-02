@@ -190,6 +190,8 @@ const ordinaryCartMode=noCartridge?require("./crt-resource-audit").ordinaryCartM
 const gbfsArchiveLookup=noCartridge?require("./gbfs-archive-lookup").classicGbfsLookup(rom):null;
 const gbfsMemberLookup=gbfsArchiveLookup?require("./gbfs-member-lookup").classicGbfsMembers(rom,gbfsArchiveLookup):null;
 const gbfsEffect=gbfsMemberLookup?require("./gbfs-effect-catalog").gbfsEffectCatalog(rom,gbfsMemberLookup,crtBanks):null;
+const maxmodDirectoryModule=gbfsEffect?.eventBankOwners.length?require("./maxmod-mas-directory"):null;
+const maxmodDirectory=maxmodDirectoryModule?.prepare(rom,gbfsEffect.eventBankOwners);
 const scopedStrings=scalarModule?.scopedStringCopies(rom,crtBanks)??{copies:[],strings:[]};
 const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText,scopedStrings.strings);
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
@@ -1235,7 +1237,7 @@ function buildBlockTop(addr, thumb, queue) {
           ["tile-upload-dimensions",uploadLayouts?.sites.get(a)],["fifo-offsets",fifoOffsets?.sites.get(a)],
           ["erased-save-slot",erasedSlotScan?.sites.get(a)],["ordinary-cart-mode",ordinaryCartMode?.sites.get(a)],
           ["gbfs-archive",gbfsArchiveLookup?.sites.get(a)],["gbfs-member",gbfsMemberLookup?.sites.get(a)],
-          ["gbfs-effects",gbfsEffect?.sites.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
+          ["gbfs-effects",gbfsEffect?.sites.get(a)],["maxmod-directory",maxmodDirectory?.sites.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
           ["vram-tile-table",vramUploads?.tableSites.get(a)],["connected-tile-index",vramUploads?.edgeLookupSites.get(a)],["tile-pointer-row",vramUploads?.pointerLookupSites.get(a)],["tagged-slice",taggedSlices?.sites.get(a)],
           ["packed-slice",sliceTiles?.sites.get(a)],["atlas-index",atlasIndices?.sites.get(a)],
           ["scalar-field",field],
@@ -2050,6 +2052,7 @@ if (javaDir) {
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints);
   if(maxmodEvents?.emit)maxmodEvents.emit(javaDir);
+  maxmodDirectoryModule?.emit(javaDir,maxmodDirectory);
   if(sliceTiles?.banks.length||atlasIndices?.banks.length){
     const out=["package com.gba2apk.game;","final class NativeSliceTiles {"];
     function emitBanks(banks,method,prefix){

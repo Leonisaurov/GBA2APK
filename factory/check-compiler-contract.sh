@@ -57,6 +57,10 @@ mkdir -p "$d/maxmod-event-fixture"
 node "$root/tools/tests/maxmod-event-lowering.js" "$d/maxmod-event-fixture"
 "${j}javac" --release 8 -d "$d/maxmod-event-fixture" "$d/maxmod-event-fixture/"*.java
 "${j}java" -cp "$d/maxmod-event-fixture" com.gba2apk.game.MaxmodEventProbe
+mkdir -p "$d/maxmod-directory-fixture"
+node "$root/tools/tests/maxmod-mas-directory.js" "$d/maxmod-directory-fixture"
+"${j}javac" --release 8 -d "$d/maxmod-directory-fixture" "$d/maxmod-directory-fixture/"*.java
+"${j}java" -cp "$d/maxmod-directory-fixture" com.gba2apk.game.MaxmodDirectoryProbe
 bash "$root/java/check-thumb-crt-callbacks.sh" --fixtures "$d/fixtures"
 bash "$root/java/check-crt-word-copy.sh" --fixtures "$d/fixtures"
 node "$root/tools/tests/crt-zero.js" "$d/fixtures"
