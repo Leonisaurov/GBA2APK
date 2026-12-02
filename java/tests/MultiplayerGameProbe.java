@@ -162,8 +162,50 @@ public final class MultiplayerGameProbe {
         for(Game g:new Game[]{coldHost,coldGuest})
             expect(g.rw(work)==0&&g.rh(CTRL)==0&&g.rh(IF)==0&&!g.multiplayerSessionLive(),"battery reload does not restore volatile link or work RAM");
     }
+    private static void restoreAcrossLink(java.nio.file.Path dir)throws Exception{
+        final int address=0x02000020,background=0x5432ab01;
+        Queue pm=new Queue(),cm=new Queue();pm.peer=cm;cm.peer=pm;
+        Game p=game(false,pm,P),c=game(true,cm,C);
+        drive(p,c,()->(p.rh(CTRL)&READY)!=0&&(c.rh(CTRL)&READY)!=0);
+        p.ww(address,background);
+        start(p);frame(c);
+        expect((c.rh(CTRL)&BUSY)!=0&&(p.rh(IF)&IRQ)==0&&!pm.data.isEmpty(),
+            "round pending with child reply not yet consumed");
+        java.nio.file.Path state=dir.resolve("checkpoint.state");
+        Headless.checkpoint(p,state,true);
+        InstantSlots slots=new InstantSlots(dir,Program.ROM_SHA256,1);
+        slots.save(1,java.nio.file.Files.readAllBytes(state));
+        java.nio.file.Files.write(state,slots.load(1).payload());
+        Game cold=new Game(new byte[0]);
+        Headless.checkpoint(cold,state,false);
+        expect(cold.rw(address)==background&&!cold.multiplayerSessionLive()&&
+            (cold.rh(CTRL)&(READY|BUSY|ERROR))==0&&(cold.rh(IF)&IRQ)==0,
+            "cold pending checkpoint loses active link and does not model an abort");
+
+        p.ww(address,0xfedc0987);
+        Headless.checkpoint(p,state,false);
+        expect(p.rw(address)==background&&p.multiplayerSessionLive()&&
+            (p.rh(CTRL)&BUSY)!=0&&!pm.data.isEmpty(),
+            "warm checkpoint rewinds RAM but leaves the live transport and its queued reply");
+
+        p.detachMultiplayer();c.detachMultiplayer();pm.open=cm.open=false;
+        expect(!p.multiplayerSessionLive()&&(p.rh(CTRL)&(READY|BUSY|ERROR))==0&&
+            (p.rh(IF)&IRQ)!=0,"detach pending round first, producing a guest-visible IRQ");
+        int rawData=p.rw(DATA),rawSend=p.rh(SEND),rawControl=p.rh(CTRL);
+        Headless.checkpoint(p,state,true);
+        slots.save(2,java.nio.file.Files.readAllBytes(state));
+        java.nio.file.Files.write(state,slots.load(2).payload());
+        Headless.checkpoint(cold,state,false);
+        expect(!cold.multiplayerSessionLive()&&cold.rw(address)==background&&
+            cold.rh(CTRL)==rawControl&&cold.rw(DATA)==rawData&&cold.rh(SEND)==rawSend&&
+            (cold.rh(IF)&IRQ)!=0,"post-detach snapshot carries guest I/O/IF but not an epoch");
+        cold.wb(IF,IRQ);frame(cold);
+        expect((cold.rh(IF)&IRQ)==0&&!cold.multiplayerSessionLive(),"no stale link IRQ reassertion");
+        System.out.println("PASS detached Link snapshot; KNOWN LIMIT checkpoint crosses live session without preserving it");
+    }
     public static void main(String[] args) throws Exception{
         expect(Program.NO_CARTRIDGE,"detached output required");
+        if(args.length==2&&args[0].equals("--checkpoint")){restoreAcrossLink(Paths.get(args[1]));return;}
         raw();memory();tcp();batteryAcrossReconnect(Paths.get(args[0]));
         for(VirtualMultiplayerCable.Transport transport:VirtualMultiplayerCable.Transport.values())virtual(transport);
         System.out.println("PASS translated SIO MMIO in two Game instances, IRQ boundary, and in-memory/TCP/virtual rounds with warm reconnect/cold SRAM reload without ROM");
