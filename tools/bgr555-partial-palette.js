@@ -99,6 +99,55 @@ function partialBgr555(rom,banks){
         plans.push({caller:ROM+p,thumb:ROM+leaf+48,arm:arm+4,primary:base,secondary,rows:7,bytesPerRow:6});
         if(plans.length===8)break;
     }
+    // Two rows of BGR555 palettes, advanced in lock-step across both
+    // PRAM banks. The owner's six exact call shapes decide which portion
+    // of each row is copied. Only the resident ARM halfword load changes.
+    const rotating=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x465b,0xc2,size-1):
+        (function*(){for(let p=0xc2;p+2<=size;p+=2)if(h(p)===0x465b)yield p;})();
+    for(const p of rotating){
+        if(!fit(p-8,170)||!exact(p-8,[0x2b01,0xd801,0x021b,0x469b,0x465b,0x005d,LIT,0x26a0,0x469a,0x2400,LIT,0x4455,0x04f6]))continue;
+        const source=ldr(p+4,3),second=ldr(p+12,7);
+        if(!source||!second||second.value!==0x05000200||(source.value&1))continue;
+        const table=source.value-ROM;
+        if(!fit(table,1024)||overlap(table,1024,p-8,170)||
+           overlap(table,1024,source.q,4)||overlap(table,1024,second.q,4))continue;
+        if(!exact(p+64,[0x3401,0x3620,0x3520,0x3720,0x2c07,0xdde4,0x2c09,0xddf7])||
+           !exact(p+102,[0x2c10,0xd1eb]))continue;
+        const calls=[
+            [46,8,8,0x000,[0x2308,0x4699,0x0030,0x44a9,0x2208,0x4649,0x3008]],
+            [60,8,8,0x200,[0x2382,0x009b,0x2208,0x4649,0x18f0]],
+            [86,32,0,0x000,[0x2220,0x0029,0x0030]],
+            [98,32,0,0x200,[0x2220,0x0029,0x0038]],
+            [146,16,0,0x000,[0x2210,0x0029,0x0030]],
+            [156,16,0,0x200,[0x2210,0x0029,0x0038]],
+        ];
+        const v=call(p+calls[0][0]);
+        if(!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||
+            !entries.has(w(v+8))||calls.some(([at,,, ,proof])=>!exact(p+at-2*proof.length,proof)||call(p+at)!==v))continue;
+        let occupied=0,valid=true;
+        for(let row=0;row<32;row++){
+            const colors=Array.from({length:16},(_,i)=>h(table+32*row+2*i));
+            if(colors[0]!==0||colors.some(x=>x>0x7fff)){valid=false;break;}
+            if(new Set(colors).size>=3)occupied++;
+        }
+        if(!valid||occupied<16)continue;
+        const bg="(R[6]-0x05000000)",guards=calls.map(([at,n,part,dst])=>{
+            const delta=`(R[1]-R[5]-${part})`,lr=(ROM+p+at+4)|1,
+                 allowed=n===32?`${bg}>=320`:`${bg}<256`;
+            return `R[14]==${hex(lr)}&&${allowed}&&${delta}>=0&&${delta}<${n}&&(${delta}&1)==0&&`+
+              `R[2]==${n-2}-${delta}&&R[0]==R[6]+${dst+part}+${delta}`;
+        });
+        const data=Array.from({length:1024},(_,i)=>"\\u01"+rom.readUInt8(table+i).toString(16).padStart(2,"0")).join("");
+        append(armSites,w(v+8)+4,{
+            guard:`Program.NO_CARTRIDGE&&g.cond(10)&&R[10]==${hex(source.value)}&&`+
+              `(R[11]==0||R[11]==256)&&${bg}>=0&&${bg}<512&&(${bg}&31)==0&&R[7]==R[6]+512&&`+
+              `R[5]==${hex(source.value)}+2*R[11]+${bg}&&(${guards.map(x=>`(${x})`).join("||")})`,
+            assignment:`String _bgr="${data}";int _pi=R[1]-${hex(source.value)};`+
+                `R[3]=(_bgr.charAt(_pi)&255)|((_bgr.charAt(_pi+1)&255)<<8);R[1]+=2;`,
+        });
+        plans.push({caller:ROM+p,arm:w(v+8)+4,source:source.value,rows:32,width:16,calls:calls.length});
+        if(plans.length>=10)break;
+    }
     return result;
 }
 module.exports={partialBgr555};
