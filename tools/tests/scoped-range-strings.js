@@ -225,7 +225,7 @@ for(let i=0;i<2;i++){
 console.log("PASS both paired short dialog labels, stack owners, byte limits, and live mutation fallback");
 for(const d of [0,0x82]){
     const {b,ctor,bank,src}=fixture(0),p=0x1300+d,peer=p-0x34,frame=p-0x25e,
-        pool=0x1690,first=src+0x120,second=first+0x10;
+        pool=0x1690,first=src+0x120,second=first+0x10,a=p+0x52,z=p+0x88,third=first+0x20,fourth=first+0x30;
     const h=(a,v)=>b.writeUInt16LE(v,a),seq=(a,...ops)=>ops.forEach((op,n)=>h(a+2*n,op));
     const bl=(a,q)=>{const v=q-a-4;seq(a,0xf000|(v>>12&2047),0xf800|(v>>1&2047));};
     const lit=(a,q,t)=>{h(a,0x4a00|((q-((a+4)&~3))/4));b.writeUInt32LE(ROM+t,q);};
@@ -234,16 +234,21 @@ for(const d of [0,0x82]){
     lit(peer-10,pool,first+4);lit(p-14,pool+4,second+5);
     seq(peer-8,0x2300,0x1f11,0x0020,0x961a);
     seq(p-16,0x238a);seq(p-12,0x009b,0x1f51,0x0020,0x18ef,0x2300,0x961a);
-    const labels=d?["Post","St'ay"]:["Past","Fresh"];
-    for(const [i,q,s,y,x] of [[0,peer,first,0x2258,0x2160],[1,p,second,0x2260,0x2170]]){
-        bl(q,ctor);seq(q+4,0x0038,0x0021);bl(q+8,0x1620);
+    seq(p+36,0x2378,0x469b,0x3b08,0x469a,0x2300,0x4699,0x3303,0x9301,0x4643,0x781b,
+        0x2706,0x2b00,0xd000,0xe709);
+    seq(a-18,0x23a5,0x009b,0x4698);lit(a-12,pool+8,third+6);seq(a-10,0x2300,0x1f91,0x0020,0x44a8,0x961a);
+    seq(z-18,0x23c0,0x009b,0x4698);lit(z-12,pool+12,fourth+7);seq(z-10,0x2300,0x1fd1,0x0020,0x44a8,0x961a);
+    const labels=d?["Post","St'ay","Supper","Letters"]:["Past","Fresh","Return","Copy me"];
+    for(const [i,q,s,y,x] of [[0,peer,first,0x2258,0x2160],[1,p,second,0x2260,0x2170],
+        [2,a,third,0x4652,0x2160],[3,z,fourth,0x2170,0x4640]]){
+        bl(q,ctor);seq(q+4,i<2?0x0038:0x4640,0x0021);bl(q+8,0x1620);
         seq(q+12,0x981a,0x42b0,0xd003,0x68a1,0x3101);bl(q+22,0x1624);
-        seq(q+26,0x0038,y,x);bl(q+32,0x1628);b.write(labels[i]+"! neighbor",s);
+        seq(q+26,[0x0038,0x0038,0x4640,0x465a][i],y,x);bl(q+32,0x1628);b.write(labels[i]+"! neighbor",s);
     }
     const pick=x=>scopedStringCopies(x,[bank]).armSites.get(bank.dest+204)??[];
-    const cases=pick(b);assert.equal(cases.length,2);
-    assert.equal(scopedStringCopies(b,[bank]).strings.some(s=>[ROM+first,ROM+second].includes(s.address)),false);
-    for(const [i,q,s] of [[0,peer,first],[1,p,second]]){
+    const cases=pick(b);assert.equal(cases.length,4);
+    assert.equal(scopedStringCopies(b,[bank]).strings.some(s=>[ROM+first,ROM+second,ROM+third,ROM+fourth].includes(s.address)),false);
+    for(const [i,q,s] of [[0,peer,first],[1,p,second],[2,a,third],[3,z,fourth]]){
         const c=cases[i],src=ROM+s,n=labels[i].length,sp=0x03005000,dst=sp+136,R=Array(16).fill(0);
         const P={NO_CARTRIDGE:true,ROM_LENGTH:b.length},mem=new Map([[sp,dst],[sp+4,ROM+ctor+0x45],
             [sp+8,sp+128],[sp+16,dst],[sp+20,ROM+q+5],[sp+128,dst]]);
@@ -260,6 +265,9 @@ for(const d of [0,0x82]){
         [peer+10,0xf800],[p+14,0x42b8],[p+34,0xf800]]){
         const c=Buffer.from(b);c.writeUInt16LE(value,a);assert.equal(pick(c).length,0);
     }
-    const blocked=Buffer.from(b);blocked[second+1]=0;assert.equal(pick(blocked).length,1);
+    for(const [x,v] of [[a-18,0x23a4],[z-8,0x1f91],[a+4,0x0038],[z+10,0xf800],[p+62,0xe700]]){
+        const c=Buffer.from(b);c.writeUInt16LE(v,x);assert.equal(pick(c).length,2);
+    }
+    const blocked=Buffer.from(b);blocked[second+1]=0;assert.equal(pick(blocked).length,3);
 }
-console.log("PASS sequential short ranges, two Thumb-pool alignments, saved frame ownership and strict fallback");
+console.log("PASS four sequential short ranges through R7 and R8, two Thumb-pool alignments, saved frame ownership and strict fallback");

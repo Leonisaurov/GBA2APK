@@ -1821,31 +1821,41 @@ function scopedRangeStrings(rom,refs,find,armSites){
             !eq(frame+16,[0x4698,0x781b,0xb0a1,0x37bd,0x0005,0x37ff,0xac1a,0xae1c,0x2b00,0xd100])||
             !fit(frame+36,2)||(h(frame+36)&0xf800)!==0xe000||
             frame+40+((h(frame+36)<<21)>>20)!==peer-10)continue;
-        for(const q of [peer,p]){
-            if(!eq(q+4,[0x0038,0x0021])||!eq(q+12,[0x981a,0x42b0,0xd003,0x68a1,0x3101])||
-                !fit(bl(q+8),2)||!fit(bl(q+22),2)){break;}
-            if(q===peer)continue;
-            if(bl(peer+8)!==bl(p+8)||bl(peer+22)!==bl(p+22)||
-                !eq(peer+26,[0x0038,0x2258,0x2160])||!eq(p+26,[0x0038,0x2260,0x2170])||
-                !fit(bl(p+32),2)||bl(peer+32)!==bl(p+32))continue;
-            for(const [call,lit,length] of [[peer,peer-10,4],[p,p-14,5]]){
-                const end=literal(lit,2);
-                if(!end)continue;
-                const first=end.end-ROM-length,owner=128,dest=136,limit=dest+length+1;
-                if(!fit(first,length)||[[frame,p+36-frame],[end.pool,4],[ctor,0x4e],[ref.off,ARM_REFERENCE_COPY.length*4]]
-                    .some(([a,n])=>first<a+n&&a<first+length))continue;
-                const chars=Array.from({length},(_,i)=>rom.readUInt8(first+i));
-                if(chars.some(c=>c<32||c>126)||chars.filter(c=>c>=65&&c<=90||c>=97&&c<=122).length<2)continue;
-                const sp="R[13]",src=ROM+first,off=`(R[1]-${hx(src)})`,site=ref.start+4*(ARM_REFERENCE_COPY.length-8);
-                const guard=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${rom.length}&&g.cond(10)&&R[14]==${hx(ref.wrapper+8)}&&`+
-                    `(${sp}&3)==0&&((${sp}>=0x02000000&&${sp}<=${hx(0x02040000-limit)})||(${sp}>=0x03000000&&${sp}<=${hx(0x03008000-limit)}))&&`+
-                    `R[6]==${sp}+${owner}&&g.rw(${sp}+8)==R[6]&&g.rw(${sp}+16)==${sp}+${dest}&&g.rw(R[6])==${sp}+${dest}&&g.rw(${sp})==${sp}+${dest}&&`+
-                    `g.rw(${sp}+4)==${hx(ROM+ctor+0x45)}&&g.rw(${sp}+20)==${hx(ROM+call+5)}&&R[4]==${length}&&R[5]==${hx(src)}&&`+
-                    `${off}>=0&&${off}<${length}&&R[2]==${length-1}-${off}&&R[0]==${sp}+${dest}+${off}`;
-                if(!armSites.has(site))armSites.set(site,[]);
-                const cases=armSites.get(site),label=JSON.stringify(String.fromCharCode(...chars));
-                if(cases.length<16)cases.push({guard,assignment:`R[3]=${label}.charAt(${off});R[1]++;`});
-            }
+        const pair=[peer,p],assign=bl(p+8),release=bl(p+22),place=bl(p+32);
+        const finish=(q,reg)=>eq(q+4,[reg,0x0021])&&eq(q+12,[0x981a,0x42b0,0xd003,0x68a1,0x3101])&&
+            bl(q+8)===assign&&bl(q+22)===release&&bl(q)===ctor;
+        if(!fit(assign,2)||!fit(release,2)||!fit(place,2)||!pair.every(q=>finish(q,0x0038))||
+            !eq(peer+26,[0x0038,0x2258,0x2160])||!eq(p+26,[0x0038,0x2260,0x2170])||
+            bl(peer+32)!==place)continue;
+        const ranges=[[peer,peer-10,4],[p,p-14,5]];
+        // The same frame has a second pair after a mode check. Both
+        // operations assign through the same helper and destroy the same
+        // local, but address the destination through high register R8.
+        const a=p+0x52,b=p+0x88;
+        const tail=(q,disp,sub)=>eq(q-18,[disp,0x009b,0x4698])&&
+            eq(q-10,[0x2300,sub,0x0020,0x44a8,0x961a])&&finish(q,0x4640);
+        const more=eq(p+36,[0x2378,0x469b,0x3b08,0x469a,0x2300,0x4699,0x3303,0x9301,
+            0x4643,0x781b,0x2706,0x2b00,0xd000,0xe709])&&tail(a,0x23a5,0x1f91)&&
+            tail(b,0x23c0,0x1fd1)&&eq(a+26,[0x4640,0x4652,0x2160])&&
+            eq(b+26,[0x465a,0x2170,0x4640])&&bl(a+32)===place&&bl(b+32)===place;
+        if(more)ranges.push([a,a-12,6],[b,b-12,7]);
+        for(const [call,lit,length] of ranges){
+            const end=literal(lit,2);
+            if(!end)continue;
+            const first=end.end-ROM-length,owner=128,dest=136,limit=dest+length+1;
+            if(!fit(first,length)||[[frame,(more?b:p)+36-frame],[end.pool,4],[ctor,0x4e],[ref.off,ARM_REFERENCE_COPY.length*4]]
+                .some(([a,n])=>first<a+n&&a<first+length))continue;
+            const chars=Array.from({length},(_,i)=>rom.readUInt8(first+i));
+            if(chars.some(c=>c<32||c>126)||chars.filter(c=>c>=65&&c<=90||c>=97&&c<=122).length<2)continue;
+            const sp="R[13]",src=ROM+first,off=`(R[1]-${hx(src)})`,site=ref.start+4*(ARM_REFERENCE_COPY.length-8);
+            const guard=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${rom.length}&&g.cond(10)&&R[14]==${hx(ref.wrapper+8)}&&`+
+                `(${sp}&3)==0&&((${sp}>=0x02000000&&${sp}<=${hx(0x02040000-limit)})||(${sp}>=0x03000000&&${sp}<=${hx(0x03008000-limit)}))&&`+
+                `R[6]==${sp}+${owner}&&g.rw(${sp}+8)==R[6]&&g.rw(${sp}+16)==${sp}+${dest}&&g.rw(R[6])==${sp}+${dest}&&g.rw(${sp})==${sp}+${dest}&&`+
+                `g.rw(${sp}+4)==${hx(ROM+ctor+0x45)}&&g.rw(${sp}+20)==${hx(ROM+call+5)}&&R[4]==${length}&&R[5]==${hx(src)}&&`+
+                `${off}>=0&&${off}<${length}&&R[2]==${length-1}-${off}&&R[0]==${sp}+${dest}+${off}`;
+            if(!armSites.has(site))armSites.set(site,[]);
+            const cases=armSites.get(site),label=JSON.stringify(String.fromCharCode(...chars));
+            if(cases.length<16)cases.push({guard,assignment:`R[3]=${label}.charAt(${off});R[1]++;`});
         }
     }
     // One transient-text frame publishes two range ends before either
