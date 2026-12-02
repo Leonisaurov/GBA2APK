@@ -4,6 +4,43 @@ const fs=require("node:fs"),path=require("node:path");
 const findPcmLoaders=require("./find-pcm-loaders");
 const hex=n=>"0x"+(n>>>0).toString(16), BASE=0x08000000;
 
+// Derive an initial descriptor from an exact Thumb outgoing call. The
+// complete callee shape is already verified by findPcmLoaders. Only project
+// its typed metadata and WAV; never expose the ROM range on the guest bus.
+exports.discover=function(rom){
+    const loaders=new Map(findPcmLoaders(rom).map(loader=>[loader.entry&~1,loader.channel]));
+    if(!loaders.size)return "";
+    const tags=new Set(), h=p=>rom.readUInt16LE(p), w=p=>rom.readUInt32LE(p);
+    const mapped=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    const overlap=([a,n],[b,m])=>a<b+m&&b<a+n;
+    const literal=p=>((p+4)&~3)+4*(h(p)&255);
+    for(const call of candidateOffsets(rom,0xffff,0xf800,0xc6,rom.length-1)){
+        const start=call-6;
+        if (!mapped(start,8)||h(call-2)!==0x469e||(h(start)&0xff00)!==0x4800||
+            (h(start+2)&0xff00)!==0x4b00)continue;
+        const descriptorSlot=literal(start),targetSlot=literal(start+2);
+        const code=[start,8],pools=[[descriptorSlot,4],[targetSlot,4]];
+        if(descriptorSlot===targetSlot||pools.some(([p,n])=>!mapped(p,n)||overlap([p,n],code)))continue;
+        const target=w(targetSlot);
+        const channel=loaders.get(target);
+        if(channel===undefined)continue;
+        const reserved=[code,...pools,[target-BASE,60]], seen=new Set(),rows=[];
+        let current=w(descriptorSlot);
+        while(current!==0&&!seen.has(current)&&rows.length<32){
+            const off=current-BASE;
+            if((off&3)||!mapped(off,16))break;
+            const freq=rom.readInt32LE(off),count=w(off+4),src=w(off+8)-BASE,next=w(off+12);
+            const header=[off,16],payload=[src,count];
+            if(freq>=0||freq< -65535||count===0||(count&3)||(src&3)||!mapped(src,count)||
+                overlap(header,payload)||reserved.some(r=>overlap(r,header)||overlap(r,payload)))break;
+            rows.push(off);seen.add(current);reserved.push(header,payload);current=next;
+        }
+        if(!rows.length||current!==0&&!seen.has(current))continue;
+        for(const off of rows)tags.add(channel+" "+off.toString(16).padStart(8,"0"));
+    }
+    return Array.from(tags).sort().join("\n");
+};
+
 exports.prepare=function(rom,observations){
     const records=[], sites=new Map(), seen=new Set();
     const loaders=findPcmLoaders(rom);
