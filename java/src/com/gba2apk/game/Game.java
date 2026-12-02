@@ -604,6 +604,11 @@ public final class Game {
             case 9:biosArcTan(R[0]);return;
             case 0x0a:biosArcTan2();return;
             case 0x0b:case 0x0c: {
+                // CpuSet/FastSet decline source regions below EWRAM before
+                // touching the destination. This is not a generic unmapped
+                // bus rule; high invalid regions require a separate model.
+                // mGBA 0.10.5: src/gba/bios.c, GBA_SWI_CPU_SET/FastSet.
+                if((R[0]>>>24)<2)return;
                 boolean word=no==0x0c||(R[2]&0x04000000)!=0, fill=(R[2]&0x01000000)!=0;
                 int count=R[2]&0x1fffff;
                 if(no==0x0c)count=(count+7)&~7;
