@@ -131,8 +131,26 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
                 layout.tiles.has(layout.base+8*i)&&layout.palettes.has(layout.paletteBase+8*i)).every(Boolean)){
             const defs=[[next,w(next-ROM),h(next-ROM+4)],[next+8,w(next-ROM+8),first.data&65535]];
             const tags=new Set([...seen,...defs.map(r=>r[2])]);
-            if(tags.size===rows.length+2&&defs.every(([,data,tag])=>data!==0&&(data>>>24)<2&&tag!==65535))
+            if(tags.size===rows.length+2&&defs.every(([,data,tag])=>data!==0&&(data>>>24)<2&&tag!==65535)){
                 for(const [addr,data,tag] of defs)loader.rows.set(addr,{addr,data,tag});
+                // The scan is four bytes out of phase with the counted
+                // compressed sheets. Its next source is the sheet's
+                // size/tag word and its next key comes from the following
+                // sheet's pointer. Only project the leading same-key run
+                // inside one typed table. The guest still runs the original
+                // tag lookup; if it actually requests a BIOS copy from a
+                // high source, the runtime rejects the unmodeled bus.
+                for(let i=0;i+1<layout.count;i++){
+                    const addr=layout.base+8*i, sheet=layout.tiles.get(addr), after=layout.tiles.get(addr+8);
+                    if(sheet?.ptr!==addr||after?.ptr!==addr+8||
+                        !Number.isInteger(sheet.tag)||sheet.tag<0||sheet.tag>=65535||
+                        !Number.isInteger(sheet.bytes)||sheet.bytes<32||sheet.bytes>32768||
+                        (sheet.bytes&31)||!valid(after.data-ROM,4))break;
+                    const data=((sheet.tag<<16)|sheet.bytes)>>>0, tag=after.data&65535;
+                    if((data>>>24)<0x10||tag!==defs[1][2]||loader.rows.has(addr+4))break;
+                    loader.rows.set(addr+4,{addr:addr+4,data,tag});
+                }
+            }
         }
         for(const row of rows){
             if(!loader.rows.has(row.addr))sources.push({helper:loader.helper,source:row.data,bytes:32});

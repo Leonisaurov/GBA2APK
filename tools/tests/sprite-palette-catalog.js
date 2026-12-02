@@ -149,6 +149,23 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
             {addr:ROM+tail+8,data:0x00fd02f5,tag:pairAsset&65535},
         ]);
         assert.deepEqual(aliases(image,new Map()),[]);
+        // Preserve an interior projection of the compressed table, but
+        // never its final cross-type projection or an unproved key. No
+        // cartridge reader or fake low-source asset is produced.
+        const ext=(x=image, firstTag=0x9876, nextData=pairAsset, contiguous=true)=>{
+            const meta=paired.get(pairBase);
+            const tileRows=new Map([[pairBase,{ptr:pairBase,data:pairAsset,tag:firstTag,bytes:32}],
+                [pairBase+8,{ptr:pairBase+(contiguous?8:12),data:nextData,tag:0x9877,bytes:64}]]);
+            const p=catalog.prepare(x,typed,new Map([[pairBase,{...meta,tiles:tileRows}]]));
+            return {rows:p.plans.flatMap(o=>[...o.rows.values()]).filter(r=>r.addr>=pairBase+4&&r.addr<=pairBase+12),p};
+        };
+        const projected=ext();
+        assert.deepEqual(projected.rows,[{addr:pairBase+4,data:0x98760020,tag:pairAsset&65535}]);
+        assert(!projected.p.sources.some(s=>s.source===0x98760020));
+        assert.deepEqual(ext(image,0x0876).rows,[]); // mapped/ordinary omitted
+        assert.deepEqual(ext(image,0x9876,pairAsset+4).rows,[]); // different next key
+        assert.deepEqual(ext(image,0x9876,pairAsset,false).rows,[]); // nonsequential row
+
         for(const edit of [
             x=>x.writeUInt16LE(0x2f03,signed+56), // longer iteration
             x=>x.writeUInt16LE(0x0079,signed+2), // wrong record stride
