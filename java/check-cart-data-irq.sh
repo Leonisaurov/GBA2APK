@@ -93,7 +93,8 @@ for thumb,isa in enumerate(("ARM","Thumb")):
         assert int(b[6],16)<int(a[6],16),f"no earlier observable IRQ in {isa}/{wait}"
         for tag,path in rows:
             words=(d/path).read_text().split()
-            irq,flags,seen,last,final,sig,completed,total,_,_=(int(x,16) for x in words[:10])
+            irq,flags,seen,last,final,sig,completed,total,_,bank=(int(x,16) for x in words[:10])
+            assert bank==8,("non-cartridge guest execution",tag,isa,wait,bank)
             if tag!="mGBA":
                 charge=int(words[10],16)
                 if "/" in tag:

@@ -100,6 +100,9 @@ finish:
     str r3,[r7,#0x40]
     ldrh r0,[r4]
     str r0,[r7,#16]
+    mov r0,pc
+    mov r0,r0,lsr #24
+    str r0,[r7,#0x48]
 poll_irq:
     ldr r0,[r7,#4]
     cmp r0,#0
@@ -146,4 +149,5 @@ seed_dense_nop_\id: b dense_nop_\id
 seed_dense_write_\id: b dense_write_\id
 seed_dense_inc_\id: b dense_inc_\id
 .endr
-.org 0x900
+.org 0x40000
+.byte 0
