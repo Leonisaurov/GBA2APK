@@ -2,11 +2,11 @@
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
-function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map()){
+function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map(),animationPointers=new Map()){
     const catalogTermination={canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
         nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0};
     const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
-        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
+        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -22,6 +22,10 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
             !valid(addr-ROM,4))return null;
         const word=(lo|(hi<<16))>>>0;
         return w(addr-ROM)===word?word:null;
+    };
+    const animationPointer=addr=>{
+        const target=animationPointers.get(addr);
+        return Number.isInteger(target)&&valid(addr-ROM,4)&&w(addr-ROM)===target&&animWord(target)!==null?target:null;
     };
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>{
         const mask=(v&0xf800)===0x4800?0xff00:v===0xf000||v===0xf800?0xf800:0xffff;
@@ -245,9 +249,32 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
                             // source falls below EWRAM, not a ROM pointer.
                             for(let q=at+12,n=0;n<32;q+=8,n++){
                                 const data=animWord(q),next=animWord(q+4);
-                                if(data===null||data===0||data>=0x02000000||next===null||loader.rows.has(q))break;
-                                loader.rows.set(q,{addr:q,data,tag:next&65535});
+                                if(data===null||data===0||data>=0x02000000||loader.rows.has(q))break;
+                                if(next!==null){
+                                    loader.rows.set(q,{addr:q,data,tag:next&65535});
+                                    catalogBoundaries.animationBoundaryAliasesLowered++;
+                                    continue;
+                                }
+                                // Only an actual terminal command can
+                                // bridge to the proved pointer table.
+                                const tableHead=animationPointer(q+4);
+                                if(animationFrames.get(q)?.type!==3||tableHead!==at+8)break;
+                                loader.rows.set(q,{addr:q,data,tag:tableHead&65535});
                                 catalogBoundaries.animationBoundaryAliasesLowered++;
+                                for(let p=q+8,i=0;i<16;p+=8,i++){
+                                    const source=animationPointer(p),tag=animationPointer(p+4);
+                                    if(source===null||tag===null||loader.rows.has(p)||sources.length>=512)break;
+                                    // Not a palette asset by location. The
+                                    // actual halfword copy is typed only
+                                    // if all 32 bytes can be reconstructed
+                                    // as independently decoded commands.
+                                    const packed=Array.from({length:8},(_,j)=>animWord(source+4*j));
+                                    if(packed.some(x=>x===null))break;
+                                    loader.rows.set(p,{addr:p,data:source,tag:tag&65535});
+                                    sources.push({helper:loader.helper,source,bytes:32,typedWords:packed});
+                                    catalogBoundaries.animationPointerSourcesLowered++;
+                                }
+                                break;
                             }
                         }
                     }

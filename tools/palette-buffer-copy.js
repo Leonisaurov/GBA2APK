@@ -246,11 +246,13 @@ function prepare(rom,provedSpritePalettes=[]){
         if(!contract||bytes<2||bytes>1024||(bytes&1)||(from&1)||!bounds(from,bytes))continue;
         const key=row.source+":"+bytes;
         if(contract.rows.has(key))continue;
-        const rgb=k=>((k&31)<<3)|((k&31)>>>2),colors=[];
+        const rgb=k=>((k&31)<<3)|((k&31)>>>2),colors=[],typed=row.typedWords;
+        if(typed&&((from&3)||bytes!==32||typed.length!==8||
+            typed.some((word,i)=>!Number.isInteger(word)||word!==w(from+4*i))))continue;
         for(let d=0;d<bytes;d+=2){
-            const v=h(from+d);
-            if(v&0x8000)break;
-            colors.push((rgb(v)<<16)|(rgb(v>>>5)<<8)|rgb(v>>>10));
+            const v=typed?(typed[d>>>2]>>>((d&2)*8))&65535:h(from+d);
+            if(!typed&&(v&0x8000))break;
+            colors.push(((v&0x8000)<<16)|(rgb(v)<<16)|(rgb(v>>>5)<<8)|rgb(v>>>10));
         }
         if(colors.length!==bytes/2)continue;
         contract.rows.set(key,{source:row.source,bytes,colors});

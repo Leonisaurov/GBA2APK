@@ -210,10 +210,10 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
                 [tileEnd,{ptr:tileEnd,data:pairAsset,tag:0x9877,bytes:64}]]),
             palettes:new Map([[pairPal,{ptr:pairPal,data:palAsset}],[pairPal+8,{ptr:pairPal+8,data:palAsset}]]),
         };
-        const inspect=(rom,layout=meta,frames)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]),frames);
+        const inspect=(rom,layout=meta,frames,pointers)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]),frames,pointers);
         const exact=inspect(cat);
         assert.deepEqual(exact.catalogBoundaries,{boundedPrefixes:1,crossTypeUnlowered:0,
-            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,
+            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,
             crossTypeSourceClasses:{unmappedHigh:1,low:0,mapped:0}});
         const boundary=exact.plans.find(q=>q.rows.has(tileEnd+4)).rows.get(tileEnd+4);
         assert.deepEqual(boundary,{addr:tileEnd+4,data:0x98770040,tag:palAsset&65535});
@@ -243,6 +243,19 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         assert.equal(inspect(adjacent,full,new Map([...commands].slice(1))).catalogBoundaries.animationBoundaryAliasesLowered,0);
         const badCommand=Buffer.from(adjacent);badCommand[abs(pairPal+20)]^=1;
         assert.equal(inspect(badCommand,full,commands).catalogBoundaries.animationBoundaryAliasesLowered,1);
+        const table=pairPal+48,head=pairPal+16,withPointers=Buffer.from(adjacent),frames=new Map(commands);
+        for(let i=3;i<=7;i++){
+            const offset=head+i*4,type=i===7?3:0,v=i===7?0:3,flags=i===7?0:2;
+            withPointers.writeUInt32LE(type===3?65535:v|(flags<<16),abs(offset));
+            frames.set(offset,{offset,type,v,flags});
+        }
+        const pointers=new Map([0,4,8].map(d=>[table+d,head]));
+        for(const [at,value] of pointers)withPointers.writeUInt32LE(value,abs(at));
+        const bridge=inspect(withPointers,full,frames,pointers);
+        assert.equal(bridge.catalogBoundaries.animationPointerSourcesLowered,1);
+        assert(bridge.sources.some(row=>row.source===head&&row.typedWords.length===8&&row.typedWords[7]===65535));
+        const missing=new Map(frames);missing.delete(head+4*2);
+        assert.equal(inspect(withPointers,full,missing,pointers).catalogBoundaries.animationPointerSourcesLowered,0);
         for(const off of [pairPal+4,pairPal+8]){
             const bad=Buffer.from(pairRows);bad[abs(off)]^=1;
             assert.equal(inspect(bad,full).catalogBoundaries.interiorPaletteAliasesLowered,0);
