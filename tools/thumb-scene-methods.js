@@ -933,6 +933,31 @@ function stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h}){
             const live=`Program.NO_CARTRIDGE&&R[3]==${hex(point)}&&R[0]==${receiver}&&${ram(6,44)}&&g.rw(R[6]+40)==R[0]&&g.rw(R[0])==R[3]`;
             sites.set(ROM+at,{code:`R[3]=(${live})?${hex(target)}:g.rw(R[3]+${4*lane});`,targets:new Set([target])});
         }
+
+        // The other two factory slots lazily publish the same descriptor
+        // returned by the created state's address point. Prove both
+        // publishers, then admit just the C++ type_info::name() pointer
+        // and its leading-marker read, not the rest of the name bytes.
+        const stateType=w(r-4),namePointer=w(stateType-ROM+4),f=targets[1]-ROM-1,id=targets[0]-ROM-1;
+        const nameInit=cond(f+16,1),idInit=cond(id+16,1),stamp=bl(branch+6);
+        const initPath=(from,to)=>{
+            return lit(from,3)===stateType&&eq(from+2,0x0028,0x64e3)&&
+                bl(from+6)===stamp&&b(from+10)===to;
+        };
+        const getter=(f)=>eq(f,0xb570)&&lit(f+2,4)===owner&&eq(f+4,0x0025,0x3548,0x0028)&&
+            bl(f+10)===flag&&eq(f+14,0x2800);
+        if(!getter(f)||!getter(id)||nameInit!==f+38||idInit!==id+26||
+            !initPath(nameInit,f+18)||!initPath(idInit,id+18)||
+            !eq(id+18,0x6ce0,0xbc70,0xbc02,0x4708)||
+            !eq(f+18,0x6ce3,0x6858,0x7803,0x3b2a,0x425a,0x4153,0x18c0,0xbc70,0xbc02,0x4708)||
+            sites.has(ROM+f+20)||sites.has(ROM+f+22))continue;
+        const live=`Program.NO_CARTRIDGE&&R[4]==${hex(owner)}&&R[5]==${hex(owner+72)}&&R[3]==${hex(stateType)}&&`+
+            `(g.rw(R[5])&1)!=0&&g.rw(R[4]+76)==R[3]`;
+        const site=(at,code)=>sites.set(ROM+at,{code,targets:new Set()});
+        site(f+20,`R[0]=(${live})?${hex(namePointer)}:g.rw(R[3]+4);`);
+        // The length-prefixed nested descriptor grammar above starts
+        // with N, so its first character is not the optional '*' marker.
+        site(f+22,`R[3]=(${live}&&R[0]==${hex(namePointer)})?78:g.rb(R[0]);`);
     }
     return sites;
 }
