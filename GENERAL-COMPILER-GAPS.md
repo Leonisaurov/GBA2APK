@@ -35,3 +35,15 @@ causa demostrada). El segundo también figura en `unloweredSites`.
 El frente global `coverage.directBudgetFrontier` además incluye orígenes
 emitidos fuera del grafo de entrada. No contabiliza raíces sueltas de un
 perfil ni punteros especulativos como destinos directos.
+
+`bash java/check-pointer-budget-order.sh` muestra dos situaciones distintas:
+la llamada alcanzable por aristas estáticas desde la entrada se emite antes
+del rastreo de punteros; un callback cuyo origen WRAM no está demostrado
+puede quedar sin emitir al invertir sólo el orden de los punteros
+especulativos. Tras descubrir una raíz especulativa, el compilador ya
+recorre sus aristas directas antes de tomar el siguiente puntero.
+No cambiar la prioridad global para dar preferencia a un candidato crudo.
+Una regla futura sólo debe promover un destino si demuestra el productor,
+el consumidor, la misma palabra, ausencia de sobrescritura/otras entradas
+y el modo; se mantendrían primero las reservas IRQ y de reubicación
+existentes. Este holdout no introduce esa nueva prueba de procedencia.
