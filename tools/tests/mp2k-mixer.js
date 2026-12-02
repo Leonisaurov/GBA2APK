@@ -38,6 +38,19 @@ assert.deepEqual(proof.get(dest+decode+56),{dpcm:0});
 assert.match(proof.get(dest+decode+96).code,/dpcmDelta/);
 assert.match(proof.get(dest+format+20).code,/waveFormat/);
 assert.match(proof.get(dest+312).code,/waveFormat/);
+// The DPCM helper must not overwrite its own code or PC-relative literals.
+// Non-overlapping placements that touch either boundary still prove.
+for(const [scratch, expected] of [
+    [dest+decode-64,16],[dest+decode-60,11],[dest+decode,11],
+    [dest+decode+132,11],[dest+decode+136,11],[dest+decode+140,16],
+]){
+    const x=Buffer.from(image);
+    x.writeUInt32LE(scratch,source+decode+132);
+    const sites=api.mixer(x,[bank],banks);
+    assert.equal(sites.size,expected,`scratch placement ${scratch.toString(16)}`);
+    assert.equal(sites.has(dest+decode+56),expected===16);
+    assert.equal(sites.has(dest+84),true,"independent PCM path retained");
+}
 const wrongTable=Buffer.from(image);wrongTable[mask+8]=193;
 assert.equal(api.mixer(wrongTable,[bank],banks).size,11);
 assert.deepEqual(proof.get(dest+84),{sample:0,lookahead:false});

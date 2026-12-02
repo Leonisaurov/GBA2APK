@@ -303,6 +303,11 @@ function mixer(rom,installed,banks){
                     dpcm.some((op,j)=>indices.get(q+4*j)?.thumb!==false||w(start+q+4*j)!==op))continue;
                 const scratch=w(start+q+132),lookup=w(start+q+136),off=lookup-ROM;
                 if(scratch<0x03000000||scratch+64>0x03008000||(scratch&3)||off<HEADER||off+16>rom.length)continue;
+                // The exact decoder assumes its own instructions and two
+                // PC-relative literals survive the 64-byte scratch write.
+                // A self-overlapping placement is not a typed DPCM helper.
+                const code=bank.dest+q;
+                if(scratch<code+140&&code<scratch+64)continue;
                 const delta=i=>{const n=i<8?i:i-16;return (n<0?-n*n:n*n)&255;};
                 if(!Array.from({length:16},(_,j)=>rom.readUInt8(off+j)===delta(j)).every(Boolean))continue;
                 for(const d of [56,64,72])put(q+d,{dpcm:id});
