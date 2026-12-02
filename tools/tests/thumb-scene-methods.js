@@ -405,6 +405,13 @@ for(let n=0;n<2;n++){
     seq(flag,0x2001,0x4770);
     seq(shown+0x7e,0x23be,0x005b,0x58e2,0x3b04,0x58e1,0x6823,0x0020,0x6c9b);bl(shown+0x8e,thunk);
     seq(shown+0x92,0x6823,0x9008,0x6c1b,0x0020);bl(shown+0x9a,thunk);seq(shown+0x9e,0x0005,0x280d,0xd100);
+    const render=shown+0x2e4,label=0x2840;
+    w(widget+20,ROM+label+1);seq(label,0xb510,0x694b,0x0004,0x6848,0x4298,0xdc1c,0x68cb);
+    seq(shown,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb0a9,0x0004);
+    seq(render-6,0x68b9,0x680b,0xa816,0x695b);bl(render+2,thunk);seq(render+6,0x23b6,0x005b,0x58e0,0x3304);
+    for(const [d,t] of [[0x368,[0x2301,0x4058]],[0x640,[0x2800,0xd001]]]){
+        const q=shown+d;seq(q-8,0x4543,0xd108,0x68b8,0x6803,0x699b);bl(q+2,thunk);seq(q+6,...t);
+    }
     const built=prepare(image),site=built.sites.get(ROM+at);
     assert.deepEqual([...site.targets],[ROM+builder+1]);
     const f=new Function("g","R",site.code),R=[],obj=0x02003400;
@@ -455,6 +462,16 @@ for(let n=0;n<2;n++){
     for(const at of [builder+0x90,query-4,widgetType+8,boolean]){
         const bad=Buffer.from(image);bad[at]^=1;
         assert.equal(prepare(bad).sites.has(ROM+query),false);
+    }
+    for(const [site,method,receiver] of [[render,label,1],[shown+0x368,boolean,0],[shown+0x640,boolean,0]]){
+        const hit=built.sites.get(ROM+site),select=new Function("R","g",hit.code);
+        assert.deepEqual([...hit.targets],[ROM+method+1]);
+        R[7]=node;R[13]=0x03002400;R[0]=R[13]+88;R[receiver]=obj;R[3]=ROM+widget;
+        const state={rw:a=>a===node+8?obj:a===obj?ROM+widget:77};
+        select(R,state);assert.equal(R[3],ROM+method+1);
+        R[3]=ROM+widget;R[receiver]+=4;select(R,state);assert.equal(R[3],77);
+        const bad=Buffer.from(image);bad[site-2]^=1;
+        assert.equal(prepare(bad).sites.has(ROM+site),false);
     }
     const p0=prepare(image).tables;
     assert.deepEqual([...p0.keys()],[ROM+leaf]);assert.equal(p0.get(ROM+leaf).update,ROM+u+1);

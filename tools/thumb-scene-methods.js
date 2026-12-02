@@ -378,6 +378,32 @@ function prepare(rom,crtBanks=[]){
         options.push({base:v,check,target});
         sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+24);`,
             targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+
+        // The separately linked renderer uses two other ABI schedules
+        // on its owned node. Distinguish the local string output from
+        // the boolean query, still using the same proved object.
+        const irq=proof.irq-ROM-1,render=irq+0x2e4,label=w(off+20),labelLeaf=label-ROM-1,
+            thunk=bl(render+2);
+        if(!eq(irq,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb0a9,0x0004)||
+            !eq(render-6,0x68b9,0x680b,0xa816,0x695b)||!eq(thunk,0x4718)||
+            !eq(render+6,0x23b6,0x005b,0x58e0,0x3304)||
+            !(label&1)||!eq(labelLeaf,0xb510,0x694b,0x0004,0x6848,0x4298,0xdc1c,0x68cb))continue;
+        for(const [s,offset,method,receiver,stack] of [
+            [render,20,label,1,true],
+            [irq+0x368,24,target,0,false],
+            [irq+0x640,24,target,0,false],
+        ]){
+            if(!stack&&(!eq(s-8,0x4543,0xd108,0x68b8,0x6803,0x699b)||bl(s+2)!==thunk||
+                !(eq(s+6,0x2301,0x4058)||eq(s+6,0x2800,0xd001))))continue;
+            const live=`R[3]==${hex(v)}&&${ram(7,12)}&&${ram(receiver,4)}&&g.rw(R[7]+8)==R[${receiver}]&&g.rw(R[${receiver}])==R[3]`+
+                (stack?`&&R[0]==R[13]+88&&${ram(13,104)}`:"");
+            const already=sites.get(ROM+s),rows=already?.inheritedOptions??[];
+            if(already&&!already.inheritedOptions)continue;
+            // Several option scenes can own the same widget class.
+            if(!rows.some(x=>x.base===v))rows.push({base:v,check:live,target:method});
+            sites.set(ROM+s,{code:`R[3]=${rows.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+${offset});`,
+                targets:new Set(rows.map(x=>x.target)),inheritedOptions:rows});
+        }
     }
     // Once built, concrete option entries can be finalized by three
     // routes through the same bounded ancestor method, preserving the
