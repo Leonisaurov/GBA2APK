@@ -72,6 +72,7 @@
         "thumb-dispatch",
         "pc-biased-thumb-dispatch",
         "indexed-absolute-thumb-dispatch",
+        "thumb-scene-methods",
         "thumb-gcc-branch-guards",
         "inline-published-thumb-dispatch",
         "semantic-ram-tables",
@@ -83,6 +84,7 @@
         "iwram",
         "memory-ranges",
         "arm-inline-scalar",
+        "arm-derived-register-word",
         "arm-derived-word",
         "arm-derived-writeback",
         "bounded-scalar-fields",
@@ -130,6 +132,7 @@
         "dma-ram-copy",
         "dma-arm-stm",
         "partial-crt-code-islands",
+        "stack-word-materialization",
         "crt-semantic-admissions",
         "crt-reentrancy",
         "iwram",
@@ -156,12 +159,17 @@
         "dynamic-bios-resources",
         "forced-resource-variants",
         "string-consumer-literals",
+        "scoped-range-strings",
+        "glyph-advances",
+        "immutable-sprite-directory",
         "tagged-slice-descriptors",
         "paired-tile-layout-tables",
         "tile-upload-dimensions",
         "packed-slice-tiles",
         "packed-tile-pair-copy",
         "bgr555-partial-palette",
+        "scanline-bgr555",
+        "paired-obj-pages",
         "rolling-bgr555",
         "paired-pram-colors",
         "settings-vram-tile",
@@ -188,6 +196,7 @@
       "gates": [
         "public-demo",
         "irq",
+        "mutable-irq",
         "keypad-irq",
         "timer-registers",
         "timed-dma",
@@ -438,6 +447,10 @@
       "bash": "java/check-thumb-gcc-branch-guards.sh",
       "quick": true
     },
+    "thumb-scene-methods": {
+      "node": "tools/tests/thumb-scene-methods.js",
+      "quick": true
+    },
     "indexed-absolute-thumb-dispatch": {
       "bash": "java/check-indexed-absolute-thumb-dispatch.sh"
     },
@@ -487,6 +500,14 @@
       "bash": "tools/tests/check-tagged-renderer-row-atlas.sh",
       "quick": true
     },
+    "scanline-bgr555": {
+      "node": "tools/tests/scanline-bgr555.js",
+      "quick": true
+    },
+    "paired-obj-pages": {
+      "node": "tools/tests/paired-obj-pages.js",
+      "quick": true
+    },
     "bgr555-partial-palette": {
       "bash": "java/check-bgr555-partial-palette.sh"
     },
@@ -507,6 +528,18 @@
     },
     "tagged-slice-descriptors": {
       "bash": "java/check-tagged-slice-descriptors.sh",
+      "quick": true
+    },
+    "scoped-range-strings": {
+      "node": "tools/tests/scoped-range-strings.js",
+      "quick": true
+    },
+    "glyph-advances": {
+      "node": "tools/tests/glyph-advances.js",
+      "quick": true
+    },
+    "immutable-sprite-directory": {
+      "bash": "tools/tests/check-sprite-directory-immutable.sh",
       "quick": true
     },
     "string-consumer-literals": {
@@ -543,6 +576,10 @@
     },
     "arm-derived-writeback": {
       "bash": "java/check-arm-derived-writeback.sh",
+      "quick": true
+    },
+    "arm-derived-register-word": {
+      "bash": "java/check-arm-derived-register-word.sh",
       "quick": true
     },
     "arm-inline-scalar": {
@@ -610,6 +647,10 @@
     },
     "public-demo": {
       "bash": "java/test.sh",
+      "quick": true
+    },
+    "mutable-irq": {
+      "bash": "java/check-mutable-irq.sh",
       "quick": true
     },
     "irq": {
@@ -757,6 +798,10 @@
     },
     "crt-semantic-admissions": {
       "bash": "java/check-crt-semantic-admissions.sh",
+      "quick": true
+    },
+    "stack-word-materialization": {
+      "bash": "java/check-stack-word-materialization.sh",
       "quick": true
     },
     "partial-crt-code-islands": {
