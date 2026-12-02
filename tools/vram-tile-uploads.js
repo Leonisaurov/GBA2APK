@@ -1,6 +1,6 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
-const MAX_ROWS_PER_COPY=128,MAX_BYTES_PER_COPY=0x40000,MAX_ROWS_TOTAL=512;
+const MAX_ROWS_PER_COPY=128,MAX_BYTES_PER_COPY=0x40000,MAX_ROWS_TOTAL=512,MAX_DIALOG_ROWS_PER_COPY=32;
 const ROM=0x08000000,hex=x=>"0x"+(x>>>0).toString(16);
 // Aligned ARM memset tail. Verify the zero tile's actual callee as
 // well as the immediately following graphics upload.
@@ -155,7 +155,9 @@ function vramTileUploads(rom,banks){
     for(const {entry,row,first} of optionListObjTiles(rom,fit,literal,call,entries,banks||[])){
         if(addCases(entry,[row]))plans.push({entry,first:ROM+first,copies:[row].map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
-    for(const {entry,rows,first} of sceneSkinTiles(rom,fit,literal,call,entries,banks||[])){
+    const skinCopies=sceneSkinTiles(rom,fit,literal,call,entries,banks||[]);
+    for(const {entry,rows,first,dialog} of skinCopies){
+        if(dialog)continue;
         if(addCases(entry,rows))plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
     const skins=boardSkinSelectors(rom,fit,literal,call,entries,banks||[]);
@@ -268,6 +270,26 @@ function vramTileUploads(rom,banks){
         sites.set(key,prior?{guard:`(${own})||(${prior.guard})`,
             assignment:`if(${own}){${apply}}else{${prior.assignment}}`}:{guard:own,assignment:apply});
     });
+    // A newly proved dialog must not spend the original copier budget
+    // before established families are considered. Its separately bounded
+    // table is tried only after the legacy table; all rows still share the
+    // overall budget, and each dialog remains an all-or-nothing proof.
+    const dialogScopes=new Map();
+    for(const {entry,rows,first,dialog} of skinCopies){
+        if(!dialog)continue;
+        const pending=dialogScopes.get(entry)||[];
+        if(pending.length+rows.length>MAX_DIALOG_ROWS_PER_COPY||totalRows+rows.length>MAX_ROWS_TOTAL)continue;
+        pending.push(...rows);dialogScopes.set(entry,pending);totalRows+=rows.length;
+        plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
+    }
+    for(const [entry,rows] of dialogScopes){
+        const i=result.dispatches.length,key=entry+72,prior=sites.get(key);
+        result.dispatches.push(rows);
+        const guard=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&g.cond(10)&&NativeVramTiles.Site${i}.find(g)>=0`,
+            assignment=`NativeVramTiles.Site${i}.apply(g);`;
+        sites.set(key,prior?{guard:`(${prior.guard})||(${guard})`,
+            assignment:`if(${prior.guard}){${prior.assignment}}else{${assignment}}`}:{guard,assignment});
+    }
     result.pagePlans=ownedObjectPages(rom,banks||[]);
     for(const [i,plan] of result.pagePlans.entries()){
         for(const arm of plan.arms){
@@ -608,7 +630,7 @@ function optionListObjTiles(rom,fit,literal,call,entries,banks){
 // The adjacent scene upload reads one tile selected by a closed skin
 // switch. Recover its published assets, not arbitrary ROM pointers in RAM.
 function sceneSkinTiles(rom,fit,literal,call,entries,banks){
-    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=[];
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=[],dialogs=[];
     const find=require("./halfword-candidates"),inspect=require("./local-thumb-dispatch").inspect;
     const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
     const pool=p=>((p+4)&~3)+4*(h(p)&255);
@@ -628,7 +650,7 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
         // The dialog variant reads the same published OBJ tile, then
         // calls a separate framed draw helper instead of updating OAM
         // inline. Preserve both continuations and the same 32-byte ABI.
-        const dialog=eq(p-6,0x2400)&&eq(p-2,0x2220)&&fit(p+8,18)&&
+        const dialog=!first&&!second&&!overlay&&eq(p-6,0x2400)&&eq(p-2,0x2220)&&fit(p+8,18)&&
             eq(call(p+8),0xb5f0,0x4657,0x46de,0x464e,0x4645,0xb5e0)&&
             eq(p+12,0x2d00,0xd127,0x22a6)&&literal(p+18,3)===0x03000000&&
             eq(p+20,0x681b,0x0112,0x589a,0x2a04);
@@ -681,10 +703,15 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
             const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(off+i));
             rows.push({link:(ROM+callSite+4)|1,source,dst,n:32,bytes,live:{carrier:3,slot}});
         }
-        if(rows.length===new Set(selected.map(r=>r.source)).size)out.push({entry:w(q+8)-56,rows,first:p});
+        if(rows.length===new Set(selected.map(r=>r.source)).size){
+            const group={entry:w(q+8)-56,rows,first:p,dialog};
+            if(dialog){if(dialogs.length<=8)dialogs.push(group);}
+            else out.push(group);
+        }
         if(out.length>8)return [];
     }
-    return out;
+    return out.concat(dialogueCandidates());
+    function dialogueCandidates(){return dialogs.length<=8?dialogs:[];}
 }
 // A stack-carried, 32-byte record of a connected 4x4 halfword grid. The
 // neighboring indexed tables establish the record count, not a ROM title

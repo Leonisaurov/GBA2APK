@@ -86,6 +86,67 @@ for(let n=0;n<2;n++){
     const dialog=prep(b);
     assert.deepEqual(dialog.plans[0].copies.map(({link,source,dst,n})=>[link,source,dst,n]),
         assets.map(a=>[ROM+p+9,ROM+a,dst,32]));
+    // The dialog table must not replace or consume slots in previously
+    // admitted dispatches. Reuse the four proven assets with distinct links.
+    const isolated=Buffer.alloc(0x6000);b.copy(isolated);
+    const clone=(at)=>{
+        b.copy(isolated,at-8,p-8,p+28);
+        b.copy(isolated,at+0x88,p+0x88,p+0x9c);
+        b.copy(isolated,at+0x100,draw,draw+12);
+        const emitBL=(loc,target)=>{
+            const delta=(target-loc-4)>>1;
+            isolated.writeUInt16LE(0xf000|((delta>>11)&2047),loc);
+            isolated.writeUInt16LE(0xf800|(delta&2047),loc+2);
+        };
+        emitBL(at+4,q);emitBL(at+8,at+0x100);
+    };
+    // Keep established caller as an overlay and add a fifth distinct tile
+    // to the switch. The fallback remains one of the proved arms.
+    const keep=0x2600, extra=d+0x68, extraPool=d+0xc0, extraAsset=0x1d00+n*0x40;
+    // Copy the current dialog out of the original slot before restoring it.
+    isolated.fill(0,p-26,p+0x30);
+    clone(keep);
+    b.fill(0,p-26,p+0x30);
+    seq(p-8,0x683b,0x932d);lit(p-4,3,p+0x88,slot);
+    seq(p-2,0x2220,0x6819);lit(p+2,0,p+0x8c,dst);bl(p+4,q);
+    h(p+8,0x2280);lit(p+10,3,p+0x90,0x5070);seq(p+12,0x81b3,0x82b3);
+    lit(p+16,3,p+0x94,0x02000200);h(p+18,0x6133);
+    b.copy(isolated,p-26,p-26,p+0x30);
+    b.copy(isolated,p+0x88,p+0x88,p+0x98);
+    isolated.writeUInt16LE(0x2b04,d-8);
+    isolated.writeUInt16LE(0xd800|((extra-d+2)>>1),d-6);
+    isolated.writeUInt16LE(0x4b00|((extraPool-((extra+4)&~3))/4),extra);
+    isolated.writeUInt16LE(0x469a,extra+2);isolated.writeUInt16LE(0x4652,extra+4);
+    isolated.writeUInt16LE(0x4b00|((extraPool+4-((extra+10)&~3))/4),extra+6);
+    isolated.writeUInt16LE(0x6013,extra+8);
+    isolated.writeUInt32LE(slot,extraPool);isolated.writeUInt32LE(ROM+extraAsset,extraPool+4);
+    isolated.writeUInt32LE(ROM+extra,table+16);
+    const pair=prep(isolated);
+    assert.deepEqual(pair.dispatches.map(x=>x.length),[5,5]);
+    const legacy=pair.dispatches[0];
+    // Start with a clean template copy of the dialog saved before the overlay.
+    const template=Buffer.from(isolated);
+    function duplicateDialog(at){
+        template.copy(isolated,at-8,keep-8,keep+28);
+        template.copy(isolated,at+0x88,keep+0x88,keep+0x9c);
+        template.copy(isolated,at+0x100,keep+0x100,keep+0x10c);
+        for(const [loc,target] of [[at+4,q],[at+8,at+0x100]]){
+            const delta=(target-loc-4)>>1;
+            isolated.writeUInt16LE(0xf000|((delta>>11)&2047),loc);
+            isolated.writeUInt16LE(0xf800|(delta&2047),loc+2);
+        }
+    }
+    for(let j=0;j<6;j++)duplicateDialog(0x3000+j*0x140);
+    const capped=prep(isolated);
+    assert.deepEqual(capped.dispatches[0],legacy,"legacy rows stay exact when dialog exceeds per-copier row quota");
+    assert.equal(capped.dispatches[1].length,30);
+    assert.ok(capped.dispatches[1].every(x=>x.link!==ROM+0x3000+5*0x140+9),"no partial overflow group");
+    for(let j=6;j<8;j++)duplicateDialog(0x3000+j*0x140);
+    assert.deepEqual(prep(isolated).dispatches,[legacy],"too many dialog proofs drop only the new family");
+    b.set(template.subarray(keep-8,keep+28),p-8);
+    b.set(template.subarray(keep+0x88,keep+0x9c),p+0x88);
+    // Restore the exact original relative calls while retaining the negative fixture.
+    bl(p+4,q);bl(p+8,draw);
     for(const [at,value,width] of [[p-2,0x221f,2],[p+8,0x46c0,2],[draw,0xb570,2],
         [p+0x98,0x03000004,4],[d+0xa4,ROM+draw,4],[p+0x8c,0x06017001,4]]){
         const bad=Buffer.from(b);bad["writeUInt"+(width*8)+"LE"](value,at);
