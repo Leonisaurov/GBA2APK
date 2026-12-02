@@ -77,18 +77,25 @@ function classify(rom,bank,details=false){
             findings.add("destino fuera del banco");return;
         }
         if(bank.partialVblank){
-            const {base,boundaries,ownerCall}=bank.partialVblank,local=p-start-base;
-            if(!thumb||!((local>=0&&local<0xc2)||(local>=0x1ae&&local<0x1c8)||local===ownerCall?.veneer)||
-                boundaries.includes(local)){
+            const {base,boundaries,ownerCall,setupCall}=bank.partialVblank,local=p-start-base;
+            const allowed=thumb?((local>=0&&local<0xc2)||(local>=0x1ae&&local<(setupCall?0x1ce:0x1c8))||
+                    local===ownerCall?.veneer||local===setupCall?.veneer)
+                :setupCall&&[4,8].some(delta=>local===setupCall.veneer+delta);
+            if(!allowed||boundaries.includes(local)){
                 unresolved.add((bank.dest+p-start)|Number(thumb));
                 return;
             }
             if(local===ownerCall?.veneer&&originKey!==2*(start+base+ownerCall.site)+1){
                 findings.add("entrada alternativa al callback VBlank");return;
             }
+            if(setupCall){
+                const v=setupCall.veneer, need=local===v?2*(start+base+setupCall.site)+1:
+                    local===v+4?2*(start+base+v)+1:local===v+8?2*(start+base+v+4):null;
+                if(need!==null&&originKey!==need){findings.add("entrada alternativa a puente VBlank");return;}
+            }
             // Reaching another instruction inside this bounded prefix is
             // fine, but no unknown branch/BL is copied into the frontier.
-            if((h(p)&0xf800)===0xf000&&local!==ownerCall?.site){findings.add("llamada no tipada en prefijo VBlank");return;}
+            if(thumb&&(h(p)&0xf800)===0xf000&&local!==ownerCall?.site&&local!==setupCall?.site){findings.add("llamada no tipada en prefijo VBlank");return;}
         }
         if(entry)entries.add((bank.dest+p-start)|Number(thumb));
         queue.push({p,thumb,prev,via,originKey});

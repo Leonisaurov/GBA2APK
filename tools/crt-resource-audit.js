@@ -747,8 +747,23 @@ function crtVblankPrefix(rom,row,irq){
            callee===0x224&&h(at+callee)===0x4718)
             ownerCall={site:0x38,veneer:callee,target:ptr};
     }
-    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],ownerCall,
-        boundaries:[...(ownerCall?[]:[0x38]),0x9a,0xac,0xc2,0x1c8]};
+    let setupCall=null;
+    if(ownerCall&&h(at+0x48)===0xd100&&h(at+0x4a)===0xe0bd&&h(at+0x1cc)===0xe73e){
+        // Cold path branches to BL and resumes by branching back into the
+        // validated prefix. The linker veneer has a complete immutable
+        // Thumb→ARM→Thumb shape, unlike the dynamic object callback.
+        const bl=h(at+0x1c8),second=h(at+0x1ca),
+            veneer=0x1cc+((bl<<21)>>9)+2*(second&2047), q=at+veneer;
+        if((bl&0xf800)===0xf000&&(second&0xf800)===0xf800&&
+           veneer>=0x226&&base+veneer+16<=row.bytes&&(q&3)===0&&
+           w(q)===0xe7fd4778&&w(q+4)===0xe59fc000&&w(q+8)===0xe12fff1c){
+            const target=w(q+12);
+            if((target&1)&&fit((target&~1)-ROM,2)&&!overlaps(start,row.bytes,(target&~1)-ROM,2))
+                setupCall={site:0x1c8,veneer};
+        }
+    }
+    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],ownerCall,setupCall,
+        boundaries:[...(ownerCall?[]:[0x38]),0x9a,0xac,0xc2,...(setupCall?[]:[0x1c8])]};
 }
 function exportedRamEntries(rom,source,dest,bytes){
     const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),o=source-ROM,roots=new Set();
@@ -928,7 +943,13 @@ function proveExecutableBank(rom,bank){
         const start=bank.source-ROM,{scalars,scalarLoads}=bank.partialVblank;
         const safeScalars=new Set();
         for(const {offset,thumb} of code.instructions){
-            if(!thumb)return null;
+            if(!thumb){
+                const {setupCall,base}=bank.partialVblank;
+                if(!setupCall||![4,8].some(delta=>offset===base+setupCall.veneer+delta))return null;
+                // The veneer reads only its own distinct checked ROM target literal.
+                if(scalars.includes(base+setupCall.veneer+12))return null;
+                continue;
+            }
             const op=rom.readUInt16LE(start+offset);
             if((op&0xf800)!==0x4800)continue;
             const pool=((offset+4)&~3)+4*(op&255),index=scalars.indexOf(pool);
