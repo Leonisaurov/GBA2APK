@@ -111,7 +111,18 @@ function fixture(variant,compareCase=null){
         seq(strcmp,0x7802,0x780b,0x2a00,0xd003,0x3001,0x3101,0x429a,0xd0f7,0x1ad0,0x4770);
         word(sibling,ROM+0xc00);word(sibling+4,ROM+siblingName);word(sibling+8,ROM+parent);
         rom.write(compareCase+"\0",siblingName,"ascii");
-        extra={call,cmp,strcmp,pub,pubPool,sibling,siblingName};
+        const call2=0x1b40+variant*0x42,setup2=call2-0xc4,pub2=call2+0x48,pool2=(pub2+0x40)&~3,
+            init2=live+0x188;
+        seq(setup2,0x9b12);lit(setup2+2,0,pool2);word(pool2,init2);
+        seq(setup2+4,0x681d);bl(setup2+6,check);seq(setup2+10,0x2800,0xd000);b(setup2+14,pub2);
+        seq(setup2+16,0x4653,0x6edb,0x6bea,0x469b,0x6c2b,0x2600,0x4293);bc(setup2+30,call2-16,1);
+        seq(pub2,0x4652);lit(pub2+2,3,pool2+4);word(pool2+4,ROM+sibling);
+        lit(pub2+4,0,pool2);seq(pub2+6,0x66d3);bl(pub2+8,mark);b(pub2+12,setup2+16);
+        seq(call2-30,0x6bea,0x6c2b,0x3601,0x1a9b,0x109b,0x429e);
+        bc(call2-18,pub2,2);seq(call2-16,0x00b3,0x589b,0x69d8,0x2800,0xd101);
+        bl(call2-6,callee);seq(call2-2,0x4659);
+        bl(call2,cmp);seq(call2+4,0x2800);bc(call2+6,call2-30,0);
+        extra={call,cmp,strcmp,pub,pubPool,sibling,siblingName,call2,pub2,setup2,pool2,init2};
     }
     return {rom,S,C,T,pool,check,clear,mark,thunk,make,alloc,method0,method1,v,state,type,parent,stateType,stateName,live,...extra};
 }
@@ -311,3 +322,43 @@ for(const variant of [0,1])for(const [name,left,diff] of [
     }
 }
 console.log("PASS relocated RTTI comparison: equal and both mismatch directions, flags, saved words, BL fallback, 30 static and 66 runtime controls");
+
+for(const variant of [0,1]){
+    const f=fixture(variant,"N4Game6DaringE"),pc=ROM+f.call2,link=(pc+4)|1,compare=ROM+f.cmp;
+    const plan=prepare(f.rom).sites.get(pc);
+    assert.deepEqual([...(plan?.targets??[])],[compare|1,link]);
+    const run=new Function("R","g","Program",plan.code.replace(/\bint /g,"let ").replace("goto gba_dispatch;","return;")),
+        owner=0x02003200,frameOwner=0x03003200,vector=0x02006000,child=0x02002000,shadow=0x03004000,
+        right=ROM+f.sibling,left=ROM+f.stateType,sp=variant?0x02007800:0x03007800;
+    function sample(mutate){
+        const writes=[],ops=[],R=Array(16).fill(0),P={NO_CARTRIDGE:true};
+        Object.assign(R,{0:left,1:right,3:child,4:shadow,5:owner,6:1,10:f.live,11:right,13:sp});
+        const M=new Map([[f.live+108,right],[f.init2,1],[sp+72,frameOwner],[frameOwner,owner],
+            [owner+40,f.live+92],[f.live+92,ROM+f.v],[child,ROM+f.state],[child+28,left],[child+32,ROM+f.stateName],
+            [owner+60,vector],[owner+64,vector+8],[vector+4,child]]);
+        if(mutate)mutate(R,M,P);
+        run(R,{rw:q=>M.get(q)??0,ww:(q,v)=>writes.push([q,v]),imm:()=>0,shift:r=>R[r],
+            alu:(op,rs,rd,value)=>{ops.push(op);R[rd]=op===3?value-R[rs]:R[rs]+value;}},P);
+        return {R,writes,ops};
+    }
+    const yes=sample();
+    assert.deepEqual(yes.writes,[[sp-8,shadow],[sp-4,link]]);
+    assert.deepEqual(yes.ops,[3,5]);
+    assert.deepEqual([yes.R[0],yes.R[1],yes.R[2],yes.R[3],yes.R[14],yes.R[15]],[0,link,65,3,(compare+38)|1,pc+4]);
+    for(const mutate of [
+        R=>R[10]+=4,R=>R[11]+=4,R=>R[6]=2,R=>R[6]=-1,R=>R[5]+=4,R=>R[13]+=2,
+        (_,M)=>M.set(f.live+108,right+4),(_,M)=>M.set(f.init2,0),(_,M)=>M.set(sp+72,frameOwner+4),
+        (_,M)=>M.set(sp+72,0x04000000),(_,M)=>M.set(frameOwner,owner+4),
+        (_,M)=>M.set(vector+4,child+4),(_,M)=>M.set(owner+40,f.live+96),
+        (_,M,P)=>P.NO_CARTRIDGE=false,
+    ]){
+        const no=sample(mutate);
+        assert.deepEqual([no.R[14],no.R[15],no.writes,no.ops],[link,compare,[],[]]);
+    }
+    for(const [address,op] of [[f.setup2,0x9b11],[f.setup2+18,0x6e9b],[f.pub2+6,0x66d2],
+        [f.call2-2,0x4651],[f.call2-16,0x00ab]]){
+        const bad=Buffer.from(f.rom);bad.writeUInt16LE(op,address);
+        assert(!prepare(bad).sites.has(pc));
+    }
+}
+console.log("PASS framed RTTI caller: two layouts, exact compare effects, 28 live fallbacks and 10 structural negatives");
