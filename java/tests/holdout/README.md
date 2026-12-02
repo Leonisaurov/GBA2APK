@@ -191,3 +191,38 @@ diferencial IWRAM−NOP de +64 a 0 sin reducir GamePak−NOP (+144 en ambos
 casos). Se deja como diagnóstico: ni el coste Java de ruta ni este
 control determinan por separado arbitraje, recarga de pipeline o IRQ;
 no hay predicción de prefetch ni cambio de producción.
+
+## Diagnóstico optativo: destino de LDM^ y SPSR
+
+`bash java/check-arm-ldm-spsr.sh /ruta/a/mgba_libretro.so` compara un
+retorno de excepción sintetizado: código GNU en cartucho, modo IRQ,
+`LDMIA r4!,{r0,sp,lr,pc}^`, dirección PC **par** en un marco EWRAM y
+SPSR con T=1. El [ARM Architecture Reference Manual, DDI 0100I, LDM
+(3)](https://speetis.fei.tuke.sk/MikroprocesorovaTechnika/_materialy/Cortex/ARM_ref_manual.pdf#page=190)
+explica la restauración del estado desde SPSR para ARMv4T; no se deduce
+Thumb del bit 0 de la palabra del marco.
+
+El huésped verifica cartucho con PC en 0x08, conserva los SP/LR de
+System y verifica las palabras nuevas de los bancos IRQ, los flags
+restaurados, la carga de R0 y el writeback. Un LDM predicado falso
+precede al retorno; su base no cambia. mGBA obtiene los mismos diez
+resultados en ambos binarios. Java sin ROM coincide si hay una semilla
+Thumb impar en una palabra no leída. Si esa única palabra se hace
+cero, el compilador ya no emite la entrada Thumb correcta en
+`08000278`; el script clasifica la brecha y retorna 1. El arnés compara
+las imágenes byte a byte salvo dicha palabra no usada.
+
+Estrategia acotada para una futura semilla: comprobar en todos los
+caminos entrantes un modo de excepción concreto y una escritura
+dominante del SPSR de ese mismo banco, con T conocido. Probar también
+el productor del slot PC exacto que consume el LDM (base, modo de
+direccionamiento y posición de PC en lista), y que ni la base ni
+esa palabra puedan cambiar entre el productor y el consumidor. En
+esta muestra, `MSR CPSR_c` selecciona IRQ, un `STMIA` local escribe
+el slot PC desde un literal tipado y `MSR SPSR_fc` recibe un literal
+con T=1, sin llamadas. Fuera de esa prueba, devolver frontera
+indirecta sin adivinar: incluir entradas alternativas que omiten
+cada productor, una escritura que alcance el slot y un SPSR
+sobrescrito o desconocido. Sembrar sólo código Java, sin reescribir
+LDM, sus efectos ni el origen de PC/SPSR en ejecución. No se modifica
+el traductor en este diagnóstico.
