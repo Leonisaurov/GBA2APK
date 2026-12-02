@@ -20,7 +20,7 @@ for(const [id,head,start,n,rd,base,src,ix,table,scaled] of [
     const targets=Array.from({length:n},(_,i)=>ROM+start+16+4*i);
     targets.forEach((v,i)=>{w(table+4*i,v);h(v-ROM,0x2030+i);branch(v-ROM+2,done);});
     h(def,0x2078);branch(def+2,done);h(done,0xe7fe);
-    assert.deepEqual(inspect(b,p),{rd,indexReg:ix,baseReg:base,table:ROM+table,targets,values:targets,scale:2,movOffset:2,fallback:ROM+def});
+    assert.deepEqual(inspect(b,p),{rd,indexReg:ix,baseReg:base,table:ROM+table,targets,values:targets,scale:2,movOffset:2,fallback:ROM+def,scaledBeforeBound:scaled?"shifted":"original"});
     for(const [k,edit] of [
         x=>x.writeUInt16LE(0x4700|rd<<3,p+2),x=>x.writeUInt16LE(0xd901,start+4),
         x=>x.writeUInt16LE(0x00c0|src<<3|ix,start),

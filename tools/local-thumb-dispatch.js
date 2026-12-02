@@ -287,7 +287,7 @@ function scaledBeforeBoundAbsolute(rom,p){
     }
     if(new Set(targets).size<2)return null;
     return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:ROM+table,targets,values:targets,
-        scale:2,movOffset:2,fallback:ROM+fallback};
+        scale:2,movOffset:2,fallback:ROM+fallback,scaledBeforeBound:checked===ix?"shifted":"original"};
 }
 
 // Switch base restored from a high register; targets share a local join.

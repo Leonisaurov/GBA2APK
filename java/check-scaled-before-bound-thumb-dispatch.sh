@@ -12,8 +12,18 @@ for id in 0 1;do
     for mode in attached detached;do
         opts=();profile="$d/scaled-absolute-$id.profile.json"
         if [[ $mode == detached ]];then opts+=(--no-cartridge);profile="$root/tools/profile-empty.json";fi
-        node "$root/tools/recompiler.js" "$rom" 80 --java-dir "$d/g-$id-$mode" --profile "$profile" "${opts[@]}"
-        if [[ $mode == detached ]];then rm "$rom";fi
+        node "$root/tools/recompiler.js" "$rom" 80 --java-dir "$d/g-$id-$mode" --profile "$profile" "${opts[@]}" --audit "$d/audit-$id-$mode.json"
+        if [[ $mode == detached ]];then
+            node - "$d/audit-$id-$mode.json" "$id" <<'NODE'
+const assert=require("node:assert/strict"),report=require(process.argv[2]);
+const original=process.argv[3]==="1", n=original?9:7;
+const families=report.thumbTables.families;
+assert.deepEqual(families[original?"scaled-original-bound-absolute-word":"scaled-shifted-bound-absolute-word"],
+  {sites:1,tableSlots:n,uniqueTargets:n,emittedTargets:n});
+assert.equal(families["bounded-absolute-word"],undefined);
+NODE
+            rm "$rom"
+        fi
         "${compiler[@]}" -d "$d/c-$id-$mode" "$d/g-$id-$mode/"*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/IndexedAbsoluteThumbDispatchProbe.java"
         "${j}java" -cp "$d/c-$id-$mode" com.gba2apk.game.IndexedAbsoluteThumbDispatchProbe "$rom" "${bits[@]}" >"$d/$id-$mode.txt"
     done
