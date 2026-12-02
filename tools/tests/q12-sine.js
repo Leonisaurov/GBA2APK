@@ -111,3 +111,33 @@ for(let n=0;n<2;n++){
     image.writeInt16LE(4095,table+256);assert.equal(api.prepareQ12(image).size,0);
 }
 console.log("PASS six additional relocated signed scene-phase consumers and whole-table/neighbor guards");
+
+for(const [pub,read,table] of [[0x240,0x360,0x604],[0x288,0x418,0x6b6]]){
+    const image=Buffer.alloc(0x1100),base=ROM+table, pool=(read+0x70)&~3,
+        lit=0x4b00|((pool-((pub+12)&~3))/4),put=(at,seq)=>seq.forEach((op,i)=>image.writeUInt16LE(op,at+i*2));
+    const lanes=[0x9a03,0x0412,0x0dd2,0x0050,0x3280,0x9c0c,0x05d2,0x0d92,0x5f00,0x3b01,0x5f12,
+        0x3bff,0x0014,0x435c,0x0149,0x4451,0x1324,0x80cc,0x4244,0x4363,0x131b,0x81cb,0x4643,
+        0x1100,0x1112,0x82c8,0x83ca];
+    put(pub,[0x46da,0x4693,0x4b20,0x4699,lit,0x930c]);
+    put(read,lanes);
+    reference.forEach((v,i)=>image.writeInt16LE(v,table+2*i));image.writeUInt32LE(base,pool);
+    const both=api.prepareQ12(image);
+    assert.deepEqual([...both],[[ROM+read+16,`R[0]=g.q12SineHalf(R[4],R[0],0x${base.toString(16)});`],
+                                 [ROM+read+20,`R[2]=g.q12SineHalf(R[4],R[2],0x${base.toString(16)});`]]);
+    for(const [at,v] of [[pub+10,0x930d],[read+10,0x9c0d],[read+8,0x3240],[read+14,0x0d52],
+        [read+16,0x5b00],[read+20,0x5b12],[read+32,0x0b24],[read+52,0x834a],[table+768,0]]){
+        const bad=Buffer.from(image);bad.writeUInt16LE(v,at);assert.equal(api.prepareQ12(bad).size,0);
+    }
+    const bad=Buffer.from(image);bad.writeUInt32LE(base+2,pool);assert.equal(api.prepareQ12(bad).size,0);
+    const neighbor=Buffer.from(image);neighbor.writeUInt16LE(0xface,table+1024);
+    assert.deepEqual(api.prepareQ12(neighbor),both);
+    for(const phase of [0,1,128,257,383,384,511]){
+        const expectedX=reference[phase],expectedY=reference[(phase+128)&511];
+        const param=(phase<<7)|127, x=((param<<16)>>>23)*2,
+            y=((((param<<16)>>>23)+128)<<23)>>>22;
+        assert.equal(image.readInt16LE(table+x),expectedX);
+        assert.equal(image.readInt16LE(table+y),expectedY);
+    }
+}
+assert.ok(java.includes("if(base!=expected||offset<0||offset>=1024||(offset&1)!=0)return ldrsh(base+offset);"));
+console.log("PASS relocated stack-published affine Q12 sine/cosine, exact wrapping, alternate stack and signed access guards");

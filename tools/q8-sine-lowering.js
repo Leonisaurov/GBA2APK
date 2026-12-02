@@ -81,6 +81,16 @@ function prepareQ12(rom){
         {ops:[0x6de2,null,0x0052,0x5ed3,0x12d8,0x6da3,0x881a],literal:1,read:3,rd:3},
         {ops:[0x4649,0x0052,0x588a,null,0x0052,0x5ed0,0x12c0],literal:3,read:5,rd:0},
     ];
+    function checkedTable(base){
+        const begin=base-ROM;
+        if(begin<HEADER||(begin&1)||begin+1024>rom.length)return false;
+        if(!tables.has(base))tables.set(base,expected.every((word,i)=>h(begin+2*i)===word));
+        return tables.get(base);
+    }
+    function addRead(at,code){
+        const prev=sites.get(at);
+        sites.set(at,prev!==undefined&&prev!==code?null:code);
+    }
     for(const f of families)for(const p of find(rom,0xffff,f.ops[0],HEADER,rom.length-2*f.ops.length+1)){
         const hi=p+2*f.ops.length;
         if(!f.ops.every((op,i)=>op===null||h(p+2*i)===op))continue;
@@ -89,11 +99,38 @@ function prepareQ12(rom){
         const base=w(pool),begin=base-ROM,end=begin+1024;
         const intersect=(lo,hi)=>begin<hi&&lo<end;
         if(begin<HEADER||(begin&1)||end>rom.length||intersect(p,hi)||intersect(pool,pool+4))continue;
-        if(!tables.has(base))tables.set(base,expected.every((word,i)=>h(begin+2*i)===word));
-        if(!tables.get(base))continue;
-        sites.set(ROM+p+2*f.read,`R[${f.rd}]=g.q12SineHalf(R[3],R[2],0x${base.toString(16)});`);
+        if(!checkedTable(base))continue;
+        addRead(ROM+p+2*f.read,`R[${f.rd}]=g.q12SineHalf(R[3],R[2],0x${base.toString(16)});`);
         if(sites.size>64)return new Map();
     }
+    // Object affine matrix: both lanes share a stack-published base. The
+    // second coordinate wraps by construction instead of using the adjacent
+    // ROM. Require all four signed outputs and the exact phase extraction.
+    const affine=[0x9a03,0x0412,0x0dd2,0x0050,0x3280,0x9c0c,0x05d2,0x0d92,0x5f00,0x3b01,0x5f12,
+        0x3bff,0x0014,0x435c,0x0149,0x4451,0x1324,0x80cc,0x4244,0x4363,0x131b,0x81cb,0x4643,
+        0x1100,0x1112,0x82c8,0x83ca];
+    for(const p of find(rom,0xffff,affine[0],HEADER,rom.length-2*affine.length+1)){
+        const end=p+2*affine.length;
+        if(!affine.every((op,i)=>h(p+2*i)===op))continue;
+        const candidates=new Set();
+        for(let a=Math.max(HEADER,p-1024);a+12<p;a+=2){
+            if(h(a)!==0x46da||h(a+2)!==0x4693||h(a+6)!==0x4699||h(a+10)!==0x930c)continue;
+            const load=h(a+8), pool=((a+12)&~3)+4*(load&255);
+            if((h(a+4)>>>8)!==0x4b||(load>>>8)!==0x4b||pool<end||pool+4>rom.length)continue;
+            const base=w(pool),lo=base-ROM,hi=lo+1024;
+            if((lo<pool+4&&pool<hi)||(lo<end&&a<hi)||!checkedTable(base))continue;
+            candidates.add(base);
+        }
+        if(candidates.size!==1)continue;
+        const base=[...candidates][0].toString(16);
+        // The runtime also compares R4 to the catalog base, including when
+        // some other path overwrote the stack slot. False guards use the
+        // original signed halfword load and effective address.
+        addRead(ROM+p+16,`R[0]=g.q12SineHalf(R[4],R[0],0x${base});`);
+        addRead(ROM+p+20,`R[2]=g.q12SineHalf(R[4],R[2],0x${base});`);
+        if(sites.size>64)return new Map();
+    }
+    for(const [site,code] of sites)if(code===null)sites.delete(site);
     return sites;
 }
 module.exports={prepare,prepareQ12};
