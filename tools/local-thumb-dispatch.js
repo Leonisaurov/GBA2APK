@@ -363,10 +363,12 @@ function stackTableAbsolute(rom,p){
     const sl=isLoad(a)?b:isLoad(b)?a:-1,slSource=(sl>>>3)&7;
     const slPattern=(sl&0xffc7)===(0x0080|index);
     if(!slPattern||slSource===base||isLoad(a)===isLoad(b))return null;
-    const slot=(isLoad(a)?a:b)&255,cmp=h(p-8),hi=h(p-6);
-    if((cmp&0xff00)!==(0x2800|(slSource<<8))||(hi&0xff00)!==0xd800)return null;
-    const count=(cmp&255)+1,fall=p-2+((hi<<24)>>23);
-    if(count<2||count>32||(fall>=p-8&&fall<p+4)||fall<p-0x100||fall>p+0x400||!fit(fall,2))return null;
+    const slot=(isLoad(a)?a:b)&255,hi=h(p-6),split=p>=0xca&&(hi&0xf800)===0xe000&&h(p-8)===0xd900;
+    const first=p-(split?10:8),cmp=h(first),limit=split?0x500:0x400;
+    if((cmp&0xff00)!==(0x2800|(slSource<<8))||
+       (split?slSource===index:(hi&0xff00)!==0xd800))return null;
+    const count=(cmp&255)+1,fall=p-2+(split?((hi<<21)>>20):((hi<<24)>>23));
+    if(count<2||count>32||(fall>=first&&fall<p+4)||fall<p-0x100||fall>p+limit||!fit(fall,2))return null;
     let table=-1,pool=-1;
     for(let q=p-12;q>=Math.max(0xc0,p-384);q-=2){
         const load=h(q),r=(load>>>8)&7;
@@ -374,7 +376,7 @@ function stackTableAbsolute(rom,p){
         const literal=((q+4)&~3)+4*(load&255);
         if(literal<p+4||!fit(literal,4))continue;
         const addr=w(literal)-ROM;
-        if(!fit(addr,count*4)||(addr&3)||addr<=p+0x400&&addr+count*4>p-384||
+        if(!fit(addr,count*4)||(addr&3)||addr<=p+limit&&addr+count*4>p-384||
            addr<literal+4&&addr+count*4>literal)continue;
         if(table>=0&&table!==addr)return null;
         table=addr;pool=literal;
@@ -383,14 +385,14 @@ function stackTableAbsolute(rom,p){
     const targets=[];
     for(let i=0;i<count;i++){
         const v=w(table+4*i),off=v-ROM;
-        if((off&1)||(off<p+4&&off!==fall)||off>p+0x400||!fit(off,2)||off>=pool&&off<pool+4)return null;
+        if((off&1)||(off<p+4&&off!==fall)||off>p+limit||!fit(off,2)||off>=pool&&off<pool+4)return null;
         const edge=h(off);
         if((edge&0xf800)===0xf800||edge===0||edge===0xffff)return null;
         targets.push(v);
     }
     if(new Set(targets).size<2)return null;
     return {rd:dst,indexReg:index,baseReg:base,table:ROM+table,targets,values:targets,
-        scale:2,movOffset:2,fallback:ROM+fall,originalReadOnMiss:true};
+        scale:2,movOffset:2,fallback:ROM+fall,...(split?{stackOffset:slot*4,selectorReg:slSource}:{}),originalReadOnMiss:true};
 }
 
 // Bounded inline absolute words with corroborating local selector publishers.
@@ -661,8 +663,10 @@ exports.emit=function(dir,plans,helpers=[]){
         const shift=p.values?p.scale:2,mask=(1<<shift)-1;
         const baseGuard=p.baseReg===undefined?"":`g.R[${p.baseReg}]!=${HEX(p.table)}||`;
         const retained=p.highBaseReg===undefined?"":`g.R[${p.highBaseReg}]!=${HEX(p.table)}||g.R[${p.selectorReg}]!=(delta>>>2)||`;
+        const stack=p.stackOffset===undefined?"":`g.R[${p.selectorReg}]!=(delta>>>2)||(g.R[13]&3)!=0||`+
+            `!((g.R[13]>=0x02000000&&g.R[13]<=0x02040000-${p.stackOffset+4})||(g.R[13]>=0x03000000&&g.R[13]<=0x03008000-${p.stackOffset+4}))||g.rw(g.R[13]+${p.stackOffset})!=${HEX(p.table)}||`;
         out.push(`static void target${i}(Game g){int delta=g.R[${p.indexReg??p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
-            `if(${baseGuard}${retained}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
+            `if(${baseGuard}${retained}${stack}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
             p.originalReadOnMiss
                 ?`g.R[${p.rd}]=g.rw(g.R[${p.baseReg}]+delta);return;}`
                 :'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
