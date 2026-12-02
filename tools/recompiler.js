@@ -194,6 +194,8 @@ const maxmodDirectoryModule=gbfsEffect?.eventBankOwners.length?require("./maxmod
 const maxmodDirectory=maxmodDirectoryModule?.prepare(rom,gbfsEffect.eventBankOwners);
 const maxmodInstrumentModule=maxmodDirectory?.instrumentFunctions?.size?require("./maxmod-mas-instrument"):null;
 const maxmodInstrument=maxmodInstrumentModule?.prepare(rom,maxmodDirectory,crtBanks);
+const maxmodSampleModule=maxmodDirectory?.sampleFunctions?.size?require("./maxmod-mas-sample"):null;
+const maxmodSample=maxmodSampleModule?.prepare(rom,maxmodDirectory,crtBanks);
 const scopedStrings=scalarModule?.scopedStringCopies(rom,crtBanks)??{copies:[],strings:[]};
 const stringResources=(pointerCopies?.plans.flatMap(p=>p.strings)??[]).concat(directText,scopedStrings.strings);
 const initRanges=typedCrtArg?require("./crt-resource-audit").initializeRanges(rom):[];
@@ -2012,6 +2014,8 @@ if (javaDir) {
     const immutableReads=ins.thumb?[["immutable-cart",normalGamePak?.sites.get(address)]]:[
       ["vram-upload",vramUploads?.sites.get(address)],["indexed-halfword-grid",vramUploads?.gridSites.get(address)],["connected-tile-atlas",vramUploads?.edgeSites.get(address)],["tile-pointer-row-copy",vramUploads?.pointerSites.get(address)],["decimal-or-marker",decimalPairs?.sites.get(address)],
       ["packed-tile-pair",packedTilePairs?.sites.get(address)],["partial-palette",partialPalettes?.armSites.get(address)],["gbfs-player-header",gbfsEffect?.armSites.get(address)]];
+    if(ins.thumb&&maxmodSample?.sites.size)
+      immutableReads.push(["maxmod-sample",maxmodSample.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
     if(!ins.thumb&&maxmodInstrument?.sites.size)
       immutableReads.push(["maxmod-instrument",maxmodInstrument.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
     if(!ins.thumb&&maxmodEvents?.size)
@@ -2058,6 +2062,7 @@ if (javaDir) {
   if(maxmodEvents?.emit)maxmodEvents.emit(javaDir);
   maxmodDirectoryModule?.emit(javaDir,maxmodDirectory);
   maxmodInstrumentModule?.emit(javaDir,maxmodInstrument);
+  maxmodSampleModule?.emit(javaDir,maxmodSample);
   if(sliceTiles?.banks.length||atlasIndices?.banks.length){
     const out=["package com.gba2apk.game;","final class NativeSliceTiles {"];
     function emitBanks(banks,method,prefix){

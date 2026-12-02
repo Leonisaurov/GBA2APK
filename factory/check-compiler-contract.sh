@@ -65,6 +65,10 @@ mkdir -p "$d/maxmod-instrument-fixture"
 node "$root/tools/tests/maxmod-mas-instrument.js" "$d/maxmod-instrument-fixture"
 "${j}javac" --release 8 -d "$d/maxmod-instrument-fixture" "$d/maxmod-instrument-fixture/"*.java
 "${j}java" -cp "$d/maxmod-instrument-fixture" com.gba2apk.game.MaxmodInstrumentProbe
+mkdir -p "$d/maxmod-sample-fixture"
+node "$root/tools/tests/maxmod-mas-sample.js" "$d/maxmod-sample-fixture"
+"${j}javac" --release 8 -d "$d/maxmod-sample-fixture" "$d/maxmod-sample-fixture/"*.java
+"${j}java" -cp "$d/maxmod-sample-fixture" com.gba2apk.game.MaxmodSampleProbe
 bash "$root/java/check-thumb-crt-callbacks.sh" --fixtures "$d/fixtures"
 bash "$root/java/check-crt-word-copy.sh" --fixtures "$d/fixtures"
 node "$root/tools/tests/crt-zero.js" "$d/fixtures"
