@@ -11,7 +11,7 @@
     {
       "id": "local-link",
       "domain": "Two-console multiplayer register state and local transports, independently of the executable Android app",
-      "gates": ["link-multiplayer-core", "usb-wired-link", "usb-discovery", "link-transports", "link-session", "link-game", "link-diagnostic", "virtual-link", "link-attempt", "lan-discovery"],
+      "gates": ["link-multiplayer-core", "usb-wired-link", "usb-discovery", "link-transports", "link-session", "link-game", "link-diagnostic", "link-lifecycle-contract", "virtual-link", "link-attempt", "lan-discovery"],
       "open": ["Bit-level timing, Android transport selection UI and physical two-device validation"]
     },
     {
@@ -279,6 +279,10 @@
     },
     "usb-discovery": {
       "bash": "java/check-usb-discovery.sh",
+      "quick": true
+    },
+    "link-lifecycle-contract": {
+      "bash": "java/check-link-lifecycle-contract.sh",
       "quick": true
     },
     "link-diagnostic": {

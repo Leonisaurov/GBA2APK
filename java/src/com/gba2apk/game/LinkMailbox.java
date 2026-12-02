@@ -34,16 +34,16 @@ final class LinkMailbox implements MultiplayerSession.Mailbox,Closeable {
                 byte[] b=link.receive();
                 if(b==null||!inbound.offer(b))break;
             }
-        }catch(IOException expected){}
+        }catch(IOException|SecurityException expected){}
         finally{stop();}
     }
     private void write(){
         try{while(open.get())link.send(outbound.take());}
-        catch(IOException|InterruptedException expected){}
+        catch(IOException|InterruptedException|SecurityException expected){}
         finally{stop();}
     }
     private void stop(){
-        try{close();}catch(IOException expected){}
+        try{close();}catch(IOException|SecurityException expected){}
     }
     /** Close outside the game/UI thread; closes the transport and unblocks both workers. */
     @Override public void close() throws IOException {

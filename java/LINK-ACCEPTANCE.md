@@ -144,3 +144,41 @@ reales, RFCOMM, rutas USB de un fabricante o radios/cables. El
 loopback TCP real es un control adicional, no una certificación de
 Wi-Fi física. Si no hay teléfonos disponibles, ésta es la evidencia
 reproducible; no marcar la matriz física como aprobada.
+
+### Contrato de coordinación de la Activity (sin Android)
+
+`bash java/check-link-lifecycle-contract.sh` ensaya intercalados explícitos
+de callbacks tardíos con las clases reales `LinkAttempt`, `LinkConnection`
+y `GamePlayback`. El modelo no compila ni instancia `MainActivity`:
+ejercita el contrato de comparación por identidad y encolado de esa
+clase, no el orden del Looper ni una revocación física. Comprueba un
+resultado posterior a pause/destroy, un intento reemplazado, una
+notificación tardía de pérdida, el fallo de apertura que corresponde
+a un permiso retirado, un attach encolado invalidado y el cierre único
+del recurso subyacente aunque se ordene cerrar dos veces.
+
+En el código Android la salida de primer plano se corta en `onPause`
+(no depende de `onStop`); `onDestroy` repite la limpieza y conserva una
+salida fuera de UI si llega un resultado después de cerrar el executor.
+La respuesta a permiso sólo muestra un mensaje: no reabre un socket ni
+elige otro peer. Puede notificar tarde porque ese callback no comprueba
+foreground. La apertura consulta otra vez el permiso; después de
+conectar, no hay un observador propio de revocación: la implementación
+reacciona si el SO/session provoca error o cierre, no promete detectar
+toda revocación de forma inmediata. Este probe no certifica esas rutas
+del SO ni el cierre físico de RFCOMM.
+
+La variante en sesión activa usa `LinkMailbox` real y un backend JVM
+controlado por latches: pone el reader en espera, dispara una excepción
+al leer o al escribir, confirma cierre subyacente único y ausencia de
+nuevos envíos, y entrega la notificación de pérdida después de instalar
+un reemplazo. La notificación antigua no toca el reemplazo. El orden
+de ese callback sigue siendo un modelo de Activity, no Android real.
+
+El mailbox trata `IOException` y `SecurityException` del transporte como
+pérdida de enlace: se cierra una sola vez y los hilos de I/O finalizan
+sin propagar la excepción. El dueño puede detectar el cierre; un aviso
+tardío no cierra una sesión de reemplazo. Se verificó con excepciones
+inducidas en lectura y escritura, no con una revocación real de Android.
+Una plataforma que no notifique ningún error sobre el socket ya abierto
+requeriría una política u observador de permiso separado.
