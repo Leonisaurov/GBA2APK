@@ -200,7 +200,7 @@ for(let n=0;n<2;n++){
 console.log("PASS relocated scene-choice descriptors and live bounds, with no mutable list reads admitted");
 
 for(let n=0;n<2;n++){
-    const {rom,methods,v,type,alloc,clear,load}=fixture(n),p=0xfee-n*0x1b0,
+    const {rom,methods,v,type,alloc,clear,load,thunk}=fixture(n),p=0xfee-n*0x1b0,
         image=Buffer.alloc(0x2200),base=0x1800+n*0x200,newType=base+0x80,
         name=newType+0x20,pool=(p+0x100)&~3,body=base+0xc0;
     rom.copy(image);
@@ -221,9 +221,26 @@ for(let n=0;n<2;n++){
     for(let i=0;i<11;i++)w(base+4*i,ROM+methods+4*i+1);
     w(base+4,ROM+body+1);seq(body,0x23ed,0xb5f0,0x5cc3,0x0004,0xb087,0x2b00,0xd103);
     w(base+12,ROM+body+0x41);seq(body+0x40,0xb5f0,0x4770);
+    const parent=0x1200+n*0x100,at=parent+0x64,target=body+0x140;
+    w(base+44,ROM+target+1);w(v+44,ROM+target+1);w(v+12,ROM+parent+1);seq(target,0xb5f0,0x4770);
+    seq(parent,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb09f,0x0004);
+    bl(at-14,thunk);seq(at-10,0xab18,0x469a,0x6823,0x0021,0x4650,0x6adb);bl(at+2,thunk);
+    seq(at+6,0x2324,0x4698,0x44a0,0x4640);
+    seq(body+0x40+0x66,0x23ed,0x2200,0x54fa,0x0038);bl(body+0x40+0x6e,parent);
     const plan=prepare(image);
     assert.equal(plan.tables.size,2);assert.equal(plan.tables.get(ROM+base).update,ROM+body+1);
     assert.ok(plan.sites.get(ROM+load).targets.has(ROM+body+0x41));
+    const slot=plan.sites.get(ROM+at),R=[],lookup=new Function("R","g",slot.code),obj=0x02004100;
+    assert.deepEqual([...slot.targets],[ROM+target+1]);
+    R[13]=0x03004200; R[0]=R[13]+96;R[1]=R[4]=obj;R[3]=ROM+base;
+    lookup(R,{rw:a=>{assert.equal(a,obj);return ROM+base;}});assert.equal(R[3],ROM+target+1);
+    R[0]+=4;R[3]=ROM+base;lookup(R,{rw:a=>{assert.equal(a,ROM+base+44);return 77;}});assert.equal(R[3],77);
+    for(const [a,value,width] of [[v+44,ROM+methods+1,4],[at-6,0x6863,2],[at-14,0x46c0,2],
+        [body+0x40+0x6c,0x0030,2]]){
+        const bad=Buffer.from(image);bad["writeUInt"+(8*width)+"LE"](value,a);
+        assert.equal(prepare(bad).sites.has(ROM+at),false);
+    }
+
     for(const [a,v,n] of [[p,0x6062,2],[p-0x76,0x2101,2],[p-0x38,0xf000,2],
         [newType+8,ROM+newType,4],[base-8,4,4]]){
         const bad=Buffer.from(image);bad["writeUInt"+(8*n)+"LE"](v,a);

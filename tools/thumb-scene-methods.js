@@ -90,6 +90,8 @@ function prepare(rom,crtBanks=[]){
         if(base===null||superPoint===null||base===superPoint||tables.has(base))continue;
         const proof=vtable(base),superClass=vtable(superPoint);
         if(!proof||!superClass||proof.parent!==superClass.type)continue;
+        proof.superPoint=superPoint;
+        proof.superReplace=superClass.replace;
         const update=w(base-ROM+4)-ROM-1;
         // Derived update uses a genuine Thumb framed entry after loading
         // a byte-field index (not a veneer or a data pointer).
@@ -164,6 +166,25 @@ function prepare(rom,crtBanks=[]){
         if(prior&&!prior.receiverTerms)continue;
         sites.set(ROM+at,{code:`R[3]=(${terms.map(x=>"("+x+")").join("||")})?${hex(t)}:g.rw(R[3]+8);`,
             receiverTerms:terms,targets:new Set([t])});
+    }
+    // A derived scene delegates its replacement to the base, whose
+    // method invokes the identical inherited stack-builder at slot +44.
+    // Do not treat the rest of the address point as a readable table.
+    for(const [base,proof] of tables){
+        if(proof.superPoint===undefined||!fit(base-ROM,48)||!fit(proof.superPoint-ROM,48))continue;
+        const current=proof.replace-ROM-1,parent=proof.superReplace-ROM-1,at=parent+0x64,
+            target=w(base-ROM+44);
+        if(target!==w(proof.superPoint-ROM+44)||!first(target,true)||
+            !eq(current+0x66,0x23ed,0x2200,0x54fa,0x0038)||bl(current+0x6e)!==parent||
+            !eq(parent,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb09f,0x0004)||
+            !eq(at-10,0xab18,0x469a,0x6823,0x0021,0x4650,0x6adb)||
+            !eq(at+6,0x2324,0x4698,0x44a0,0x4640)||!eq(bl(at+2),0x4718)||bl(at-14)!==bl(at+2))continue;
+        const check=`R[3]==${hex(base)}&&R[1]==R[4]&&R[0]==R[13]+96&&${ram(13,112)}&&${ram(4,4)}&&g.rw(R[4])==R[3]`;
+        const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        options.push({check,target});
+        sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+44);`,
+            targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
     }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install
