@@ -1775,6 +1775,38 @@ function scopedRangeStrings(rom,refs,find,armSites){
         const cases=armSites.get(site);
         if(cases.length<16)cases.push({guard,assignment:`R[3]=${label}.charAt(${off});R[1]++;`});
     }
+    // A framed dialog keeps its inline receiver in R5 and buffer in
+    // callee-saved R7. Recover the two end publications and their exact
+    // short-span copies without making either label a global ROM string.
+    for(const p of find(rom,0xf800,0xf000,0x19c,rom.length-26)){
+        const ctor=bl(p),ref=consumers.get(ctor),firstCall=p-0x26;
+        if(!ref||!eq(p-0xdc,[0xad16])||!eq(p-0xd8,[0x9a0f,0x0019,0x0028,0x4698])||
+            !eq(bl(p-0xd0),[0x0003,0x3308,0xb570,0x0004,0x1e0d,0x6003,0xd00c,0x0008])||!eq(p-0x72,[0x9305])||!eq(p-0x6c,[0x4643,0x3306,0x9303])||
+            !eq(p-0x5e,[0xaf18])||!fit(bl(p-0x5c),2)||
+            !eq(firstCall-10,[0x9a03,0x2300,0x1f91,0x0028,0x602f])||bl(firstCall)!==ctor||
+            !eq(p-10,[0x9a05,0x2300,0x1f11,0x0028,0x602f])||
+            !eq(firstCall+4,[0x0028,0x220c,0x210b])||!eq(p+4,[0x0028,0x2210,0x210e])||
+            !fit(bl(p+10),2)||bl(firstCall+10)!==bl(p+10)||
+            !eq(firstCall+14,[0x6828,0x42b8,0xd003])||!eq(p+14,[0x6828,0x42b8,0xd003]))continue;
+        const start0=literal(p-0xda,3),end1=literal(p-0x74,3);
+        if(!start0||!end1)continue;
+        for(const [caller,from,length,slot] of [[firstCall,{end:start0.end+6,pool:start0.pool},6,3],[p,end1,4,5]]){
+            const first=from.end-ROM-length,sp="R[13]",owner=112,dest=120,limit=dest+length+1;
+            if(!fit(first,length)||[[p-0xdc,0xf0],[from.pool,4],[ctor,0x4e],[ref.off,ARM_REFERENCE_COPY.length*4]]
+                .some(([a,n])=>first<a+n&&a<first+length))continue;
+            const chars=Array.from({length},(_,i)=>rom.readUInt8(first+i));
+            if(chars.some(c=>c<32||c>126)||chars.filter(c=>c>=65&&c<=90||c>=97&&c<=122).length<2)continue;
+            const src=ROM+first,off=`(R[1]-${hx(src)})`,site=ref.start+4*(ARM_REFERENCE_COPY.length-8);
+            const guard=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${rom.length}&&g.cond(10)&&R[14]==${hx(ref.wrapper+8)}&&`+
+                `(${sp}&3)==0&&((${sp}>=0x02000000&&${sp}<=${hx(0x02040000-limit)})||(${sp}>=0x03000000&&${sp}<=${hx(0x03008000-limit)}))&&`+
+                `R[6]==${sp}+${owner}&&R[7]==${sp}+${dest}&&g.rw(R[6])==R[7]&&g.rw(${sp})==R[7]&&`+
+                `g.rw(${sp}+4)==${hx(ROM+ctor+0x45)}&&g.rw(${sp}+20)==${hx(ROM+caller+5)}&&R[4]==${length}&&R[5]==${hx(src)}&&`+
+                `g.rw(${sp}+${24+4*slot})==${hx(from.end)}&&${off}>=0&&${off}<${length}&&R[2]==${length-1}-${off}&&R[0]==R[7]+${off}`;
+            if(!armSites.has(site))armSites.set(site,[]);
+            const cases=armSites.get(site),label=JSON.stringify(String.fromCharCode(...chars));
+            if(cases.length<16)cases.push({guard,assignment:`R[3]=${label}.charAt(${off});R[1]++;`});
+        }
+    }
     // One transient-text frame publishes two range ends before either
     // draw path. Match both writes and the independently verified range
     // constructor, so READY/GO-shaped labels retain only their six bytes.
