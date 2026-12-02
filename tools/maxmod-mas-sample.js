@@ -45,6 +45,13 @@ function updaterSites(rom,dir){
     ];
     const a=dir.owner.bankAddress-ROM,n=a>=0xc0&&a+4<=rom.length?rom.readUInt16LE(a):0;
     const validExternal=n>0&&n<=1024-dir.owner.moduleCount&&rom.readUInt16LE(a+2)===dir.owner.moduleCount;
+    const offsets=dir.owner.sampleOffsets;
+    const provedDirectory=validExternal&&Array.isArray(offsets)&&offsets.length===n&&
+        Number.isInteger(dir.owner.bankBytes)&&dir.owner.bankBytes<=rom.length-a&&
+        12+4*(n+dir.owner.moduleCount)<=dir.owner.bankBytes&&offsets.every((off,i)=>
+            Number.isInteger(off)&&!(off&3)&&off>=12+4*(n+dir.owner.moduleCount)&&
+            off<=dir.owner.bankBytes-20&&(i===0||off>offsets[i-1])&&rom.readUInt32LE(a+12+4*i)===off);
+    let externalDirectory=false;
     for(const p of find(rom,0xf800,0xf000,0xc4,rom.length-6)){
         if(!dir.sampleFunctions.has(call(p)))continue;
         for(const form of forms){
@@ -57,6 +64,14 @@ function updaterSites(rom,dir){
                 const fn=`NativeMaxmodSample.updater(g,R[0],R[6],R[4],${hex((ROM+p+4)|1)},${role})`;
                 sites.set(ROM+p+d,{guard:`${role===7?"R[2]==65535&&":""}${fn}>=0`,assignment:`R[${rd}]=${fn};`});
             }
+            if(form.external&&provedDirectory){
+                const pointerLoad=p+14,pool=((pointerLoad+4)&~3)+4*(h(pointerLoad)&255);
+                if(pool>=p+4+2*form.after.length&&pool+4<=rom.length&&rom.readUInt32LE(pool)===dir.owner.bankSlot){
+                    const fn=`NativeMaxmodSample.externalOffset(g,R[0],R[3],R[6],R[4],${hex((ROM+p+4)|1)})`;
+                    sites.set(ROM+p+24,{guard:`R[2]==${hex(dir.owner.bankSlot)}&&${fn}>=0`,assignment:`R[3]=${fn};`});
+                    externalDirectory=true;
+                }
+            }
             if(form.alias){
                 const link=p+0x3c;
                 if(dir.instrumentFunctions.has(call(link))&&matches(link-4,[0x4651,0x0030])&&
@@ -68,7 +83,7 @@ function updaterSites(rom,dir){
             if(sites.size>32)return {sites:new Map(),samples:0};
         }
     }
-    return {sites,samples:validExternal?n:0};
+    return {sites,samples:validExternal?n:0,offsets:externalDirectory?offsets:[]};
 }
 function prepare(rom,dir,banks){
     const sites=new Map();
@@ -140,6 +155,28 @@ function emit(dir,plan){
                 `return role==2?${r.frequencyQuarter}:role==3?${vibRate}:role==4?${vibDepth}:role==5?${vibSpeed}:role==6?${globalVolume}:role==7?${id}:-1;`);
         }
         out.push("default:return -1;}}");
+        if(updater.offsets?.length){
+            const bodies=new Map();
+            for(const r of records.values()){
+                const p=bodies.get(r.body)??{table:r.table,ids:[]};
+                while(p.ids.length<=r.index)p.ids.push(-1);
+                p.ids[r.index]=r.extra.externalId<updater.samples?r.extra.externalId:-1;
+                bodies.set(r.body,p);
+            }
+            out.push(`private static final int[] MSL={${updater.offsets.join(",")}};`,
+                "static int externalOffset(Game g,int bank,int base,int player,int channel,int ret){",
+                `if(!Program.NO_CARTRIDGE||g.R[14]!=ret||bank!=${hex(owner.bankAddress)}||!ram(player)||!ram(channel))return -1;`,
+                `if(g.rw(${hex(owner.bankSlot)})!=bank||g.rw(${hex(owner.bankSlot+4)})!=${updater.samples}||g.rw(${hex(owner.bankCountSlot)})!=${owner.moduleCount})return -1;`,
+                "int d=base-bank-8,slot=g.rb(channel+21)-1,body=g.rw(player+20),table=g.rw(player+12);",
+                `if(d<0||(d&3)!=0||d>=${4*updater.samples}||slot<0)return -1;`,
+                "int id=d>>>2;switch(body){");
+            for(const [body,p] of bodies)out.push(
+                `case ${hex(body)}:return table==${hex(p.table)}&&slot<${p.ids.length}&&S${body}[slot]==id?MSL[id]:-1;`);
+            out.push("default:return -1;}}");
+            for(const [body,p] of bodies)
+                out.push(`private static final short[] S${body}={${p.ids.join(",")}};`);
+        }
+
     }
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeMaxmodSample.java"),out.join("\n")+"\n",{flag:"wx"});

@@ -70,7 +70,7 @@ function gbfsEffectCatalog(rom,member,crtBanks=[]){
         const samples=h(a),modules=h(a+2),count=samples+modules;
         if(!samples||!modules||count>1024||12+4*count>n)return null;
         let prev=0;
-        const moduleOffsets=[],moduleRecords=[];
+        const moduleOffsets=[],moduleRecords=[],sampleOffsets=[];
         for(let i=0;i<count;i++){
             const off=w(a+12+i*4),end=i+1<count?w(a+16+i*4):n;
             if((off&3)||off<12+4*count||off<=prev||off>n-20||end>n||end-off<20)return null;
@@ -78,9 +78,10 @@ function gbfsEffectCatalog(rom,member,crtBanks=[]){
             if(b(a+off+4)!==(i<samples?1:0)||b(a+off+5)!==24||bytes<12||bytes>end-off-8||end-off-8-bytes>3)
                 return null;
             if(i>=samples){moduleOffsets.push(off);moduleRecords.push({body:a+off+8,bytes});}
+            else sampleOffsets.push(off);
             prev=off;
         }
-        return {samples,modules,moduleOffsets,moduleRecords};
+        return {samples,modules,moduleOffsets,moduleRecords,sampleOffsets};
     }
     const encodedBytes=(values,index)=>{
         const chars=values.map(n=>"\\u"+(n+0x400).toString(16).padStart(4,"0")).join("");
@@ -188,6 +189,7 @@ function gbfsEffectCatalog(rom,member,crtBanks=[]){
         // prove the typed representation of each stream independently.
         if(!eventBankOwners.some(x=>x.bankSlot===ptr&&x.bankCountSlot===bound&&x.bankAddress===binding.payload))
             eventBankOwners.push({bankSlot:ptr,bankCountSlot:bound,bankAddress:binding.payload,moduleCount:m.modules,
+                bankBytes:binding.size,sampleOffsets:m.sampleOffsets,
                 modules:rows.map(({body,bytes})=>({address:ROM+body,bytes}))});
         modulePlayer(rows,binding,m,immutable,ptr,bound);
         const owned=`${immutable}&&g.rw(${hex(ptr)})==${hex(binding.payload)}&&g.rw(${hex(bound)})==${m.modules}&&`+

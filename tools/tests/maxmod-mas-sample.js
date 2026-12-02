@@ -28,7 +28,8 @@ for(const [helper,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],[0x3a0
     offsets.forEach((v,i)=>w(body+276+4*i,v));
     b.set([63,192],body+312);h(body+314,2090);h(body+322,18);
     b.set([27,64],body+324);h(body+326,65535);h(body+334,0x1234);
-    const owner={bankSlot:0x03002100,bankCountSlot:0x03002108,bankAddress:ROM+0xe8,moduleCount:1,
+    const owner={bankSlot:0x03002100,bankCountSlot:0x03002108,bankAddress:ROM+0xe8,moduleCount:1,bankBytes:0x600,
+        sampleOffsets:Array.from({length:20},(_,i)=>0x100+20*i),
         modules:[{address:ROM+body,bytes:0x300}]};
     const prepare=(image,banks=[bank])=>api.prepare(image,directory.prepare(image,[owner]),banks);
     const p=prepare(b),a=ROM+body+312,c=ROM+body+324,table=ROM+body+280;
@@ -55,20 +56,22 @@ for(const [helper,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],[0x3a0
     direct(vib,helper,[0x7d61,0x465f,0x2900,0xd043,0x0030],
         [0x8902,0x2a00,0xd01a,0x89a3,0x189b,0x2280,0x0212,0x4293,0xdd00,0x0013,0x81a3,
             0x7942,0x4353,0x89e1,0x7982,0x1852]);
-    const lit=0xa90,litOp=0x4a00|((lit-((ext+8)&~3))/4);w(lit,65535);
+    const lit=0xa90,bankPtr=0xa94,litOp=0x4a00|((lit-((ext+8)&~3))/4);
+    const pointerOp=0x4a00|((bankPtr-((ext+18)&~3))/4);
+    w(lit,65535);w(bankPtr,owner.bankSlot);
     direct(ext,helper,[0x7d61,0x4393,0x75e3,0x2900,0xd014,0x0030],
-        [litOp,0x8943,0x3018,0x4293,0xd007,0x4a5b,0x3302,0x6810,0x009b,0x18c3,0x685b,0x18c0,0x3014,0x6038]);
+        [litOp,0x8943,0x3018,0x4293,0xd007,pointerOp,0x3302,0x6810,0x009b,0x18c3,0x685b,0x18c0,0x3014,0x6038]);
     direct(pitch,helper,[0xe7b0,0x0030],
         [0x7e33,0x4681,0x4698,0x075b,0xd546,0x8843,0x0a2d,0x009b,0x435d,0x4b3b,
             0x781b,0x0a2d,0x2b00,0xd103,0x4b39,0x681b]);
     direct(vol,inst,[0x4651,0x0030],[0x464b,0x4641,0x79da,0x4b27,0x7a1b,0x4353,0x7802,0x4353]);
-    h(0xe8,20);h(0xea,1);
+    h(0xe8,20);h(0xea,1);owner.sampleOffsets.forEach((off,i)=>w(0xe8+12+4*i,off));
     b.set([9,11,43],body+317);h(body+320,244);
     const directPlan=prepare(b);
     assert.equal(directPlan.updater.samples,20);
     assert.deepEqual([...directPlan.updater.sites.keys()],[ROM+vib+4,ROM+vib+26,ROM+vib+32,
-        ROM+ext+6,ROM+pitch+14,ROM+vol+8]);
-    for(const [at,n,count] of [[vib+26,0x7903,3],[lit,65534,5],[vol+2,0xf800,5],[pitch+14,0x8803,4]]){
+        ROM+ext+6,ROM+ext+24,ROM+pitch+14,ROM+vol+8]);
+    for(const [at,n,count] of [[vib+26,0x7903,4],[lit,65534,5],[vol+2,0xf800,6],[pitch+14,0x8803,5],[bankPtr,0x2104,6]]){
         const bad=Buffer.from(b);bad.writeUInt16LE(n,at);assert.equal(prepare(bad).updater.sites.size,count);
     }
     if(!outDir||helper!==0x200)continue;
@@ -112,6 +115,13 @@ class MaxmodSampleProbe {
    g.samples=18;eq(NativeMaxmodSample.updater(g,a,player,ch,retDirect,7),-1);g.samples=20;
    eq(NativeMaxmodSample.updater(g,a+12,player,ch,retDirect,3),-1);
    eq(NativeMaxmodSample.updater(g,a,player,ch,retDirect+2,3),-1);
+   int extRet=${(ROM+ext+4)|1},bank=${owner.bankAddress};g.R[14]=extRet;g.slot=1;
+   eq(NativeMaxmodSample.externalOffset(g,bank,bank+8+4*18,player,ch,extRet),0x100+20*18);
+   eq(NativeMaxmodSample.externalOffset(g,bank,bank+8+4*20,player,ch,extRet),-1);
+   eq(NativeMaxmodSample.externalOffset(g,bank,bank+8+4*18+1,player,ch,extRet),-1);
+   eq(NativeMaxmodSample.externalOffset(g,bank,bank+8+4*19,player,ch,extRet),-1);
+   eq(NativeMaxmodSample.externalOffset(g,bank+4,bank+8+4*18,player,ch,extRet),-1);
+   g.slot=2;eq(NativeMaxmodSample.externalOffset(g,bank,bank+8+4*18,player,ch,extRet),-1);
    System.out.println("PASS JVM sample frequency/volume/panning only at exact live module slot");
  }
 }
