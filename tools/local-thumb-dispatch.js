@@ -162,10 +162,53 @@ function indexedAbsolute(rom,p){
     return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
 }
 
+// A switch can recover a resident table from its own stack frame. The
+// publication is structural evidence of the candidate, not a claim of
+// dominance: verify the recovered base at the actual load.
+function stackTableAbsolute(rom,p){
+    if(p<0xce||p+4>rom.length)return null;
+    const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),fit=(q,n)=>q>=0xc0&&q+n<=rom.length;
+    const inst=h(p),dst=inst&7,base=(inst>>>3)&7,index=(inst>>>6)&7;
+    if((inst&0xfe00)!==0x5800||base===index||h(p+2)!==(0x4687|dst<<3))return null;
+    const a=h(p-4),b=h(p-2);
+    const isLoad=x=>(x&0xff00)===(0x9800|(base<<8));
+    const sl=isLoad(a)?b:isLoad(b)?a:-1,slSource=(sl>>>3)&7;
+    const slPattern=(sl&0xffc7)===(0x0080|index);
+    if(!slPattern||slSource===base||isLoad(a)===isLoad(b))return null;
+    const slot=(isLoad(a)?a:b)&255,cmp=h(p-8),hi=h(p-6);
+    if((cmp&0xff00)!==(0x2800|(slSource<<8))||(hi&0xff00)!==0xd800)return null;
+    const count=(cmp&255)+1,fall=p-2+((hi<<24)>>23);
+    if(count<2||count>32||fall<p+4||fall>p+0x400||!fit(fall,2))return null;
+    let table=-1,pool=-1;
+    for(let q=p-12;q>=Math.max(0xc0,p-160);q-=2){
+        const load=h(q),r=(load>>>8)&7;
+        if((load&0xf800)!==0x4800||h(q+2)!==(0x9000|r<<8|slot))continue;
+        const literal=((q+4)&~3)+4*(load&255);
+        if(literal<p+4||!fit(literal,4))continue;
+        const addr=w(literal)-ROM;
+        if(!fit(addr,count*4)||(addr&3)||addr<=p+0x400&&addr+count*4>p-160||
+           addr<literal+4&&addr+count*4>literal)continue;
+        if(table>=0&&table!==addr)return null;
+        table=addr;pool=literal;
+    }
+    if(table<0)return null;
+    const targets=[];
+    for(let i=0;i<count;i++){
+        const v=w(table+4*i),off=v-ROM;
+        if((off&1)||off<p+4||off>p+0x400||!fit(off,2)||off>=pool&&off<pool+4)return null;
+        const edge=h(off);
+        if((edge&0xf800)===0xf800||edge===0||edge===0xffff)return null;
+        targets.push(v);
+    }
+    if(new Set(targets).size<2)return null;
+    return {rd:dst,indexReg:index,baseReg:base,table:ROM+table,targets,values:targets,
+        scale:2,movOffset:2,fallback:ROM+fall};
+}
+
 exports.inspect=function(rom,p){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
-    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??relative(rom,p);
+    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??stackTableAbsolute(rom,p)??relative(rom,p);
     if((h(p)&0xf800)===0x8800)return pcBiasedHalfword(rom,p);
     const shift=h(p-6),literal=h(p-4),sum=h(p-2),rd=shift&7;
     const form=literal&0xf800,adr=form===0xa000;
