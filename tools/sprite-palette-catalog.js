@@ -3,10 +3,12 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
+    const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
+        interiorSameKeyAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
-    if(!valid(HEADER,78))return {plans,sites,sources,tagPairs};
+    if(!valid(HEADER,78))return {plans,sites,sources,tagPairs,catalogBoundaries};
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>{
         const mask=(v&0xf800)===0x4800?0xff00:v===0xf000||v===0xf800?0xf800:0xffff;
         return (h(p+2*i)&mask)===v;
@@ -28,7 +30,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
         if(!tag||tag.addr!==65535||!ram||ram.addr<0x03000000||ram.addr>0x03007fdc||(ram.addr&1))continue;
         loaders.set(fn,{fn,helper:ROM+bl(leaf+14),rows:new Map(),lists:new Set(),leaf});
     }
-    if(!loaders.size)return {plans,sites,sources,tagPairs};
+    if(!loaders.size)return {plans,sites,sources,tagPairs,catalogBoundaries};
     const calls=[];
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3))
         if((h(p+2)&0xf800)===0xf800)calls.push({p,dest:bl(p)});
@@ -126,9 +128,28 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
         // low sources; the guest still performs its tag writes and loops.
         const next=pal.addr+8*rows.length, layout=pairedLayouts.get(next+12);
         const first=layout?.tiles.get(next+12);
+        catalogBoundaries.boundedPrefixes++;
+        let crossType=false;
         if(typedTriplets.has(next)&&first&&layout.count>=2&&
             Array.from({length:layout.count},(_,i)=>
                 layout.tiles.has(layout.base+8*i)&&layout.palettes.has(layout.paletteBase+8*i)).every(Boolean)){
+            // Classify only the two independently typed edges of the
+            // same would-be descriptor. The read straddles a tile size/tag
+            // word and the beginning of the next (palette) pointer. Never
+            // report the guest's pointer, tag, bytes, or inferred execution.
+            const lastAddr=layout.base+(layout.count-1)*8,last=layout.tiles.get(lastAddr),
+                head=layout.palettes.get(layout.paletteBase);
+            if(layout.paletteBase===lastAddr+8&&last?.ptr===lastAddr&&head?.ptr===layout.paletteBase&&
+                valid(lastAddr-ROM,12)&&Number.isInteger(last.bytes)&&last.bytes>=32&&last.bytes<=32768&&
+                (last.bytes&31)===0&&Number.isInteger(last.tag)&&last.tag>=0&&last.tag<65535&&
+                valid(head.data-ROM,4)&&w(layout.paletteBase-ROM)===head.data){
+                const projected=((last.tag<<16)|last.bytes)>>>0;
+                if(w(lastAddr+4-ROM)===projected){
+                    crossType=true;catalogBoundaries.crossTypeUnlowered++;
+                    const key=projected>>>24;
+                    catalogBoundaries.crossTypeSourceClasses[key>=16?"unmappedHigh":key<2?"low":"mapped"]++;
+                }
+            }
             const defs=[[next,w(next-ROM),h(next-ROM+4)],[next+8,w(next-ROM+8),first.data&65535]];
             const tags=new Set([...seen,...defs.map(r=>r[2])]);
             if(tags.size===rows.length+2&&defs.every(([,data,tag])=>data!==0&&(data>>>24)<2&&tag!==65535)){
@@ -149,9 +170,11 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
                     const data=((sheet.tag<<16)|sheet.bytes)>>>0, tag=after.data&65535;
                     if((data>>>24)<0x10||tag!==defs[1][2]||loader.rows.has(addr+4))break;
                     loader.rows.set(addr+4,{addr:addr+4,data,tag});
+                    catalogBoundaries.interiorSameKeyAliasesLowered++;
                 }
             }
         }
+        if(!crossType)catalogBoundaries.unclassifiedAfterPrefix++;
         for(const row of rows){
             if(!loader.rows.has(row.addr))sources.push({helper:loader.helper,source:row.data,bytes:32});
             loader.rows.set(row.addr,row);
@@ -226,7 +249,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
         for(const f of p.lookups??[])for(const [off,r] of [[10,1],[28,0],[58,0]])
             sites.set(ROM+f+off,`R[${r}]=NativeSpritePaletteCatalog.field${i}(g,R[0],true);`);
     }
-    return {plans,sites,sources,tagPairs};
+    return {plans,sites,sources,tagPairs,catalogBoundaries};
 }
 function emit(dir,plans,tagPairs=[]){
     const out=["package com.gba2apk.game;","final class NativeSpritePaletteCatalog {"];

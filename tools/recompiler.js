@@ -2227,6 +2227,11 @@ if (javaDir) {
         address:address&~1,isa:address&1?"Thumb":"ARM"})),
         unclassifiedBytes:bank.bytes-bank.instructions.reduce((sum,op)=>sum+op.width,0)-4*bank.literals.length}:{}),
     });
+    summary.typedCatalogBoundaries={
+      scope:"static evidence from proved palette consumers and neighboring layouts; not reachability or BIOS behavior",
+      ...(spritePalette?.catalogBoundaries??{boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
+        interiorSameKeyAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}})
+    };
     summary.boundedScalarFields={scope:"compiler candidates selected by original width-specific reads; not runtime reachability",
       armSites:[...scalarFieldSites].filter(k=>!(k&1)).length,thumbSites:[...scalarFieldSites].filter(k=>k&1).length};
     summary.staticRamCode={

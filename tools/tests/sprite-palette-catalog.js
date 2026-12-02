@@ -166,6 +166,33 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         assert.deepEqual(ext(image,0x9876,pairAsset+4).rows,[]); // different next key
         assert.deepEqual(ext(image,0x9876,pairAsset,false).rows,[]); // nonsequential row
 
+        // Full typed record commitment by both producers. It crosses the
+        // tile/palette boundary after one same-key interior projection.
+        const cat=Buffer.from(image), guard=paired.get(pairBase);
+        const tileEnd=pairBase+8, palAsset=pairAsset+0x80;
+        const abs=addr=>addr-ROM;
+        cat.writeUInt32LE(pairAsset,abs(tileEnd));
+        cat.writeUInt32LE(0x98770040,abs(tileEnd+4));
+        cat.writeUInt32LE(palAsset,abs(pairPal));
+        const meta={...guard,
+            tiles:new Map([[pairBase,{ptr:pairBase,data:pairAsset,tag:0x9876,bytes:32}],
+                [tileEnd,{ptr:tileEnd,data:pairAsset,tag:0x9877,bytes:64}]]),
+            palettes:new Map([[pairPal,{ptr:pairPal,data:palAsset}],[pairPal+8,{ptr:pairPal+8,data:palAsset}]]),
+        };
+        const inspect=(rom,layout=meta)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]));
+        const exact=inspect(cat);
+        assert.deepEqual(exact.catalogBoundaries,{boundedPrefixes:1,crossTypeUnlowered:1,
+            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,
+            crossTypeSourceClasses:{unmappedHigh:1,low:0,mapped:0}});
+        assert(!exact.plans.some(q=>q.rows.has(tileEnd+4))); // still unsupported
+        const bad=Buffer.from(cat);bad.writeUInt16LE(65,abs(tileEnd+4));
+        for(const candidate of [inspect(bad),inspect(cat,{...meta,paletteBase:pairPal+8}),
+            catalog.prepare(cat,typed,new Map())]){
+            assert.equal(candidate.catalogBoundaries.crossTypeUnlowered,0);
+            assert.equal(candidate.catalogBoundaries.unclassifiedAfterPrefix,1);
+        }
+
+
         for(const edit of [
             x=>x.writeUInt16LE(0x2f03,signed+56), // longer iteration
             x=>x.writeUInt16LE(0x0079,signed+2), // wrong record stride
