@@ -36,3 +36,23 @@ span 32 JVM frames and 35–38 reference frames in the measured intervals.
 The early title fade before JVM F99 still has states without a pixel-exact
 reference match in this comparison; no global rendering or timing parity
 is established.
+
+### Early fade diagnosis
+
+The early RGB5 differences are now explained by darken rounding, not a
+missing image or transfer. Matching by visible BLDY coefficient rather
+than frame index puts the first non-black stage at JVM F4 / mGBA F6
+(coefficient 15). At this point the full palette and VRAM CRC32 agree,
+as do DISPCNT, BGCNT, BLDCNT and the effective low-nine-bit scroll values.
+
+Using the shared fully visible frame (JVM F34 / mGBA F41) as input, the
+17 stages for coefficients 16 through 0 reproduce every observed pixel.
+For input component `c`, the JVM computes `c - floor(c*y/16)` for every
+channel. The tested mGBA 0.10.5 binary computes that in the low packed
+channel, while its masked shifted channels produce
+`floor(c*(16-y)/16)`. See the
+[mGBA _darken implementation](https://github.com/mgba-emu/mgba/blob/0.10.5/src/gba/renderers/software-private.h#L248-L267).
+Observed differences are at most one RGB5 level in red and green and
+zero in blue; both endpoints match exactly. This locates a reference
+renderer arithmetic difference, not an independent GBA hardware ruling.
+No production brightness behavior was changed.
