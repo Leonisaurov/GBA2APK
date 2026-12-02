@@ -233,6 +233,52 @@ function partialBgr555(rom,banks){
         plans.push({caller:ROM+p,arm:arm+4,source:s.value,destination:dst,rows:1,bytesPerRow:32});
         if(plans.length>=24)break;
     }
+    // A scene chooses between a static 160-line default and a separate
+    // calculated gradient. Recognize the default only with a VCOUNT-to-PRAM
+    // consumer of the same IWRAM buffer. Keep all ARM loop/store/writeback
+    // effects: materialize just each proved halfword at the original load.
+    const scanShape=[LIT,0x881a,0x2a9f,0xd806,0x881a,LIT,0x0052,0x5ad2,0x23a0,0x04db,0x801a,0x4770];
+    const find=(op,start)=>rom.matchHalfwords?rom.matchHalfwords(0xffff,op,start,size-1):
+        (function*(){for(let at=start;at+2<=size;at+=2)if(h(at)===op)yield at;})();
+    const iwram=(a,n)=>(a&3)===0&&a>=0x03000000&&a<=0x03008000-n;
+    const consumers=new Map();
+    for(const x of find(0x2a9f,0xc4)){
+        const p=x-4;
+        if(!exact(p,scanShape))continue;
+        const vcount=ldr(p,3),buffer=ldr(p+10,3);
+        if(vcount?.value!==0x04000006||!buffer||!iwram(buffer.value,320)||
+           vcount.q<p+24||buffer.q<p+24)continue;
+        const d=buffer.value;
+        consumers.set(d,consumers.has(d)?null:{p,vcount,buffer});
+        if(consumers.size>=64)break;
+    }
+    if(consumers.size)for(const p of find(0x22a0,0xcc)){
+        if(!exact(p-12,[LIT,0x681a,0x23e8,0x58d0,0x2800,0xd118,0x22a0,LIT,LIT,0x0052,ANY,ANY,0x2184]))continue;
+        const slot=ldr(p-12,3),s=ldr(p+2,1),d=ldr(p+4,0),v=call(p+8),alternative=p+50;
+        if(!slot||!iwram(slot.value,4)||!s||!d||!fit(v,12)||(v&3)||
+           w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8)))continue;
+        const dest=d.value,consumer=consumers.get(dest),src=s.value-ROM,arm=w(v+8),dynamic=call(alternative);
+        if(!consumer||(src&1)||!fit(src,320)||!fit(alternative+4,2)||!fit(dynamic,2)||
+           [slot,s,d].some(x=>x.q<alternative+6)||h(alternative+4)!==0xe7e9)continue;
+        const spans=[[p-12,26],[alternative,6],[dynamic,2],[v,12],[consumer.p,24],
+                     ...[slot,s,d,consumer.vcount,consumer.buffer].map(x=>[x.q,4])];
+        if(spans.some(([at,n])=>overlap(src,320,at,n))||(slot.value>=dest&&slot.value<dest+320)||
+           (banks||[]).some(bank=>overlap(src,320,bank.source-ROM,bank.bytes)))continue;
+        const colors=Array.from({length:160},(_,i)=>h(src+2*i));
+        if(colors.some(c=>c>0x7fff)||new Set(colors).size<2)continue;
+        // Offset each typed color into a safe UTF-16 range (no Java string
+        // delimiters/line terminators, not a general ROM byte resolver).
+        const samples=colors.map(c=>"\\u"+(c+256).toString(16).padStart(4,"0")).join("");
+        const delta=`(R[1]-${hex(s.value)})`,lr=(ROM+p+12)|1;
+        append(armSites,arm+4,{
+            guard:`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&g.cond(10)&&R[14]==${hex(lr)}&&`+
+                `${delta}>=0&&${delta}<320&&(${delta}&1)==0&&R[0]==${hex(dest)}+${delta}&&R[2]==318-${delta}`,
+            assignment:`String _scanBgr="${samples}";R[3]=_scanBgr.charAt(${delta}>>1)-256;R[1]+=2;`,
+        });
+        plans.push({kind:"scanline-bgr555",caller:ROM+p,arm:arm+4,source:s.value,destination:dest,
+                    consumer:ROM+consumer.p,samples:160});
+        if(plans.length>=28)break;
+    }
     return result;
 }
 module.exports={partialBgr555};
