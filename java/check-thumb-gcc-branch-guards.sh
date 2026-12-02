@@ -35,10 +35,16 @@ for(const [id,k] of [[10,'unsigned'],[11,'signed']]){
 JS
 for k in unsigned signed; do
   node "$root/tools/recompiler.js" "$d/$k.gba" 180 --java-dir "$d/$k" \
-    --profile "$root/tools/profile-empty.json" --no-cartridge
+    --profile "$root/tools/profile-empty.json" --no-cartridge --audit "$d/$k.audit.json"
   rm "$d/$k.gba"
   "${j}javac" --release 8 -d "$d/classes-$k" "$d/$k/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/LocalThumbDispatchProbe.java"
   read -ra e < "$d/$k.expect"
+  node - "$d/$k.audit.json" "$k" <<'JS'
+const a=require(process.argv[2]),assert=require("node:assert/strict");
+const signed=process.argv[3]==="signed",expected=signed?3:6;
+assert.deepEqual(a.thumbTables.families[`gcc-${signed?"signed":"unsigned"}-halfword`],
+    {sites:1,tableSlots:expected,uniqueTargets:expected,emittedTargets:expected});
+JS
   "${j}java" -cp "$d/classes-$k" com.gba2apk.game.LocalThumbDispatchProbe "${e[@]}"
 done

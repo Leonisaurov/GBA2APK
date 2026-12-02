@@ -117,7 +117,7 @@ function registerThumbHelper(h){
   let i=localThumbHelperLoads.get(h.load);
   if(i===undefined&&localThumbHelpers.length<64){
     i=localThumbHelpers.length;
-    localThumbHelpers.push({calls:new Map()});localThumbHelperLoads.set(h.load,i);
+    localThumbHelpers.push({calls:new Map(),signed:h.signed});localThumbHelperLoads.set(h.load,i);
   }
   return i;
 }
@@ -2057,6 +2057,32 @@ if (javaDir) {
           scope:"static CpuSet sites emitted as an RGB palette operation; not executed path counts"}},
       typedStructuresEvidence:"coverage.typedModels",
       wholeGameLogicRecovered:false
+    };
+    // Static sites can have repeated entries or point at an omitted block.
+    // Keep table slots, unique targets and actually emitted entry points apart.
+    const classifyThumbTable=p=>p.originalReadOnMiss?"stack-absolute-word":
+      p.values&&p.scale===2&&p.movOffset===6?"inline-absolute-word":
+      p.values&&p.scale===2?"bounded-absolute-word":
+      p.indexBias!==undefined?"pc-biased-halfword":
+      p.values?(p.scale===0?"relative-byte":"relative-halfword"):"local-address-table";
+    const thumbTableCounts=new Map();
+    const accountThumbTable=(kind,rows)=>{
+      let row=thumbTableCounts.get(kind);
+      if(!row)thumbTableCounts.set(kind,row={sites:0,tableSlots:0,uniqueTargets:new Set()});
+      row.sites++;row.tableSlots+=rows.length;
+      for(const target of rows)row.uniqueTargets.add((target|1)>>>0);
+    };
+    for(const plan of localThumbPlans)accountThumbTable(classifyThumbTable(plan),plan.targets);
+    for(const helper of localThumbHelpers)for(const call of helper.calls.values())
+      accountThumbTable(call.word?"gcc-signed-word":
+        `gcc-${helper.signed?"signed":"unsigned"}-${call.scale===1?"halfword":"byte"}`,call.targets);
+    const emittedKeys=new Set(blocks.map(b=>b.key>>>0));
+    summary.thumbTables={
+      scope:"statically recognized local dispatch tables and GCC calls in compiler discovery, not runtime reachability or complete inventory",
+      families:Object.fromEntries(Array.from(thumbTableCounts).sort(([a],[b])=>a.localeCompare(b)).map(([kind,row])=>[
+        kind,{sites:row.sites,tableSlots:row.tableSlots,uniqueTargets:row.uniqueTargets.size,
+            emittedTargets:[...row.uniqueTargets].filter(t=>emittedKeys.has(t)).length}
+      ]))
     };
     summary.coverage.typedModels={
       scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
