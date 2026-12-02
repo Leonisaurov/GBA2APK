@@ -14,6 +14,8 @@ public final class Game {
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private transient int[] activeRaster;
+    private transient byte[][] historicalLayerPalettes;
+    private transient int paletteRowsSampled,paletteRowsPreserved;
     private transient int[] completedVisible, drawPixels;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
     private final int[] bottomPri=new int[W*H], bottomColor=new int[W*H],
@@ -193,7 +195,9 @@ public final class Game {
         if(raster!=null)for(int bg=0;bg<2;bg++)for(int axis=0;axis<2;axis++)
             raster[AFFINE_CURSOR+bg*2+axis]=affineReference(0x28+bg*16+axis*4);
         activeRaster=raster;
-        try{runFrame(budget,raster);}finally{activeRaster=null;}
+        try{runFrame(budget,raster);}finally{
+            activeRaster=null;historicalLayerPalettes=null;paletteRowsSampled=paletteRowsPreserved=0;
+        }
     }
     interface CheckpointProgram {
         CpuCheckpoint.Result run(Game game,CpuCheckpoint cpu,CpuCheckpoint.Window window);
@@ -552,12 +556,32 @@ public final class Game {
         psr((CPSR&~63)|0x92);
         R[14]=IRQ_RETURN; R[15]=handler&~3;
     }
+    private void writePaletteHalf(int offset,int value){
+        if(offset>=2&&raw16(palette,offset)!=(value&65535))preserveLayerPalette();
+        put16(palette,offset,value);
+    }
+    // Clone the pre-write palette only for finished rows not yet preserved.
+    // Unchanged frames and repeated writes during one HBlank allocate nothing.
+    // Index zero for the backdrop is recorded independently in DISPLAY_SAMPLE.
+    private void preserveLayerPalette(){
+        if(activeRaster==null||activeRaster[VISIBLE_COMPLETE]!=0||
+            paletteRowsSampled==paletteRowsPreserved)return;
+        if(historicalLayerPalettes==null)historicalLayerPalettes=new byte[H][];
+        Arrays.fill(historicalLayerPalettes,paletteRowsPreserved,paletteRowsSampled,palette.clone());
+        paletteRowsPreserved=paletteRowsSampled;
+    }
+    private byte[] layerPalette(int[] raster,int row){
+        if(raster!=null&&raster==activeRaster&&historicalLayerPalettes!=null&&
+            historicalLayerPalettes[row]!=null&&(raster[row*RASTER_FIELDS+DISPLAY_SAMPLE]&3)!=0)
+            return historicalLayerPalettes[row];
+        return palette;
+    }
     void installRgbPalette(int dest,int[] colors){
         if(dest<0||(dest&1)!=0||dest+2*colors.length>palette.length)
             throw new IllegalArgumentException("Paleta generada fuera de rango");
         for(int i=0;i<colors.length;i++){
             int c=colors[i];
-            put16(palette,dest+2*i,((c>>>19)&31)|(((c>>>11)&31)<<5)|(((c>>>3)&31)<<10));
+            writePaletteHalf(dest+2*i,((c>>>19)&31)|(((c>>>11)&31)<<5)|(((c>>>3)&31)<<10));
         }
     }
 
@@ -583,7 +607,7 @@ public final class Game {
                     if(missingIwram!=null)missingIwram.clear(0x8000,0x48000);
                 }
                 if((R[0]&2)!=0){Arrays.fill(iwram,0,0x7e00,(byte)0);clearTypedCrtCode(0,0x7e00);}
-                if((R[0]&4)!=0)Arrays.fill(palette,(byte)0);
+                if((R[0]&4)!=0){preserveLayerPalette();Arrays.fill(palette,(byte)0);}
                 if((R[0]&8)!=0)Arrays.fill(vram,(byte)0);
                 if((R[0]&16)!=0)Arrays.fill(oam,(byte)0);
                 if((R[0]&128)!=0)resetGeneralRegisters();
@@ -1083,7 +1107,7 @@ public final class Game {
     }
     void wb(int a,int v) {
         int region=(a>>>24)&15;
-        if(region==5){put16(palette,a&1022,(v&255)*257);return;}
+        if(region==5){writePaletteHalf(a&1022,(v&255)*257);return;}
         if(region==6){int p=videoAddr(a)&~1;if(p<((io[0]&7)>=3?0x14000:0x10000))put16(vram,p,(v&255)*257);return;}
         if(region==7)return;
         if(region==4) {
@@ -1120,7 +1144,12 @@ public final class Game {
                 if(missingIwram!=null)missingIwram.clear(a&0x7fff);
                 if(preparedIwram!=null)preparedIwram.clear(a&0x7fff);
                 break;
-            case 5:palette[a&1023]=(byte)v;break;case 6:vram[videoAddr(a)]=(byte)v;break;
+            case 5:{
+                int offset=a&1023;
+                if(offset>=2&&palette[offset]!=(byte)v)preserveLayerPalette();
+                palette[offset]=(byte)v;break;
+            }
+            case 6:vram[videoAddr(a)]=(byte)v;break;
             case 7:oam[a&1023]=(byte)v;break;
             case 14:case 15:saveWrite(a,v);break;
         }
@@ -2087,6 +2116,7 @@ public final class Game {
                     // Low two bits: absent (0), visible (1), forced blank (2).
                     // Entry zero is the backdrop itself, independently of tile transparency.
                     raster[line+DISPLAY_SAMPLE]=(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
+                    if(raster==activeRaster)paletteRowsSampled=lineNo+1;
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
                     raster[line+BLEND_SAMPLE+1]=io[0x54]&31;
@@ -2199,7 +2229,7 @@ public final class Game {
         windowed=(ctrl&0x6000)!=0||objectWindow;
         if(windowed){
             defineWindows(ctrl,raster);
-            if(objectWindow)objects(ctrl,mode,true);
+            if(objectWindow)objects(ctrl,mode,true,raster);
         }
         int fixedBlend=raw16(io,0x50)|(raw16(io,0x52)<<16),fixedY=io[0x54]&31;
         effects=raster==null&&usesColorEffects(fixedBlend);
@@ -2213,7 +2243,7 @@ public final class Game {
             if(mode==2&&(ctrl&0x800)!=0)affine(3,raster);
         }
         boolean sprites=(ctrl&0x1000)!=0;
-        if(sprites){Arrays.fill(objPri,99);Arrays.fill(objColor,0);objects(ctrl,mode,false);}
+        if(sprites){Arrays.fill(objPri,99);Arrays.fill(objColor,0);objects(ctrl,mode,false,raster);}
         int fixedMosaic=io[0x4d]&15;
         for(int y=0;y<H;y++){
             int sample=y*RASTER_FIELDS+BLEND_SAMPLE,blend=raster==null?fixedBlend:raster[sample];
@@ -2278,6 +2308,7 @@ public final class Game {
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+AFFINE_SAMPLE;
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
             int step=raster==null?dx:raster[y*RASTER_FIELDS+AFFINE_SAMPLE+2],pa=(short)step,pc=step>>16;
+            byte[] colors=layerPalette(raster,y);
             for(int x=0;x<W;x++,ix+=pa,iy+=pc){
                 int phase=mh==1?0:x%mh;
                 int u=(ix-phase*pa)>>8,v=(iy-phase*pc)>>8;
@@ -2288,7 +2319,7 @@ public final class Game {
                 if(mode==4){
                     int index=vram[page+pos]&255;
                     if(index==0)continue;
-                    c=raw16(palette,index*2);
+                    c=raw16(colors,index*2);
                 }else c=raw16(vram,page+pos*2);
                 pixel(x,y,c,p);
             }
@@ -2302,6 +2333,7 @@ public final class Game {
         for(int y=0;y<H;y++){
             int scroll=raster==null?h|(v<<9):raster[y*RASTER_FIELDS+bg];
             int yy=(mosaicAnchor(y,mv)+(scroll>>>9))&(rows-1),sx=scroll&511;
+            byte[] colors=layerPalette(raster,y);
             for(int x=0;x<W;x++){
                 int xx=(mosaicAnchor(x,mh)+sx)&(cols-1);
                 int page=(xx>>>8)+(yy>>>8)*(cols>>>8), idx=((yy&255)>>>3)*32+((xx&255)>>>3);
@@ -2309,7 +2341,7 @@ public final class Game {
                 int tx=xx&7,ty=yy&7;if((tile&1024)!=0)tx=7-tx;if((tile&2048)!=0)ty=7-ty;
                 int a=(chr+(tile&1023)*(deep?64:32)+ty*(deep?8:4)+(deep?tx:tx/2))&0xffff;
                 int value=vram[a]&255; if(!deep)value=(value>>((tx&1)*4))&15;
-                if(value!=0){int index=deep?value:(tile>>>12)*16+value;pixel(x,y,raw16(palette,index*2),p);}
+                if(value!=0){int index=deep?value:(tile>>>12)*16+value;pixel(x,y,raw16(colors,index*2),p);}
             }
         }
     }
@@ -2324,6 +2356,7 @@ public final class Game {
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+sample;
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
             int step=raster==null?dx:raster[y*RASTER_FIELDS+sample+2],pa=(short)step,pc=step>>16;
+            byte[] colors=layerPalette(raster,y);
             for(int x=0;x<W;x++,ix+=pa,iy+=pc){
                 int phase=mh==1?0:x%mh;
                 int u=(ix-phase*pa)>>8,v=(iy-phase*pc)>>8;
@@ -2331,13 +2364,13 @@ public final class Game {
                 else if(u<0||u>=size||v<0||v>=size)continue;
                 int tile=vram[(map+(v>>>3)*(size>>>3)+(u>>>3))&65535]&255;
                 int c=vram[(chr+tile*64+(v&7)*8+(u&7))&65535]&255;
-                if(c!=0)pixel(x,y,raw16(palette,c*2),p);
+                if(c!=0)pixel(x,y,raw16(colors,c*2),p);
             }
         }
     }
     private static final int[][] SW={{8,16,32,64},{16,32,32,64},{8,8,16,32}};
     private static final int[][] SH={{8,16,32,64},{8,8,16,32},{16,32,32,64}};
-    private void objects(int ctrl,int mode,boolean maskOnly){
+    private void objects(int ctrl,int mode,boolean maskOnly,int[] raster){
         // This vertical phase uses the captured register state, not the
         // horizontal resolved-layer latch. Mid-frame MOSAIC changes require
         // a separate hardware phase oracle.
@@ -2363,6 +2396,7 @@ public final class Game {
               // Keep the true output bounds and Y. Sample a screen-aligned
               // line, clamped to this OBJ's top, before either transform.
               int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,mosaicHeight)-oy);
+              byte[] colors=maskOnly?null:layerPalette(raster,oy+y);
               for(int x=Math.max(0,-ox),xs=Math.min(bw,W-ox);x<xs;x++){
                 int u,v;
                 if(rot){
@@ -2378,7 +2412,7 @@ public final class Game {
                     if(c!=0&&(windows[dst]&RECTANGULAR_WINDOW)==0)windows[dst]=(byte)(io[0x4b]&63);
                 }else if((objMode!=2||c==0)&&(prio<objPri[dst]||(objColor[dst]&OBJ_OPAQUE)==0)){
                     int color=objColor[dst]&~OBJ_MOSAIC;
-                    if(c!=0)color=OBJ_OPAQUE|raw16(palette,512+2*(deep?c:((a2>>>12)*16+c)))|
+                    if(c!=0)color=OBJ_OPAQUE|raw16(colors,512+2*(deep?c:((a2>>>12)*16+c)))|
                         (objMode==1?OBJ_ALPHA:0);
                     objPri[dst]=prio;
                     objColor[dst]=color|((a0&0x1000)!=0?OBJ_MOSAIC:0);
