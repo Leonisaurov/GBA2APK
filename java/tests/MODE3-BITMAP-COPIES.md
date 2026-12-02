@@ -26,3 +26,22 @@ an unproven caller selecting bitmap 0802bf14 in frame 46. Neither that
 caller nor subsequent gameplay was admitted by this patch. Stop there
 rather than granting access simply because another caller happens to
 own that same image. No APK/phone behavior is claimed.
+
+## Callee-saved Thumb alias callers
+
+A second admitted caller shape has an immediate PC-literal load of a
+callee-saved r4–r7, two immediate coordinate setup instructions and
+an exact zero-offset Thumb register copy into r0 before BL. The
+runtime checks the original alias saved on the stack, not the
+blitter's reused work register. A second call is admitted only after
+the exact same blitter returns, a constrained zero-selector branch,
+and an exact new copy from that same saved alias. A malformed branch
+or a mismatched alias cannot access the asset. The nonzero control
+path still skips the second draw.
+
+In the independent Start replay, this crosses both prior unproved
+calls to the small menu bitmap in frame 46; the remaining blocker
+is now a different non-bitmap read, x/y coordinate words at 08001854
+from 08000b76 (block PC). Frames 43 and 45 do not match same-number
+mGBA RGB5 screenshots; the replay does not yet establish parity or
+gameplay. No input path reaches the later movement event.

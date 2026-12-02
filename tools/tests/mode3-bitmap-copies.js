@@ -9,9 +9,11 @@ function fixture(shift){
     w(0xd0,0x03007f00);w(0xd4,ROM+0x101+shift);
     const bl=(p,d)=>{const x=(d-p-4)>>1;h(p,0xf000|((x>>11)&2047));h(p+2,0xf800|(x&2047));};
     h(0x100,0x2101);h(0x102,0x2202);h(0x104,0x480e);bl(0x106,0x200);
-    h(0x10a,0x2106);h(0x10c,0x2205);h(0x10e,0x480d);bl(0x110,0x200);
-    h(0x114,0xe7fe);
-    w(0x140,ROM+0x400+shift);w(0x144,ROM+0x410+shift);
+    h(0x10a,0x4f0e);h(0x10c,0x2106);h(0x10e,0x1c38);h(0x110,0x2205);bl(0x112,0x200);
+    h(0x116,0x4b0c);h(0x118,0x6818);h(0x11a,0x2800);h(0x11c,0xd000);h(0x11e,0xe006);
+    h(0x120,0x1c38);h(0x122,0x2108);h(0x124,0x2207);bl(0x126,0x200);
+    h(0x12a,0xe7fe);h(0x12e,0xe7fe);
+    w(0x140,ROM+0x400+shift);w(0x144,ROM+0x410+shift);w(0x148,0x03000200);
     m.blitterShape().forEach((v,i)=>h(0x200+2*i,v));
     for(const [i,[p,width,height]] of [[0x400,3,2],[0x410,4,1]].entries()){
         h(p,width);h(p+2,height);pixels[i].forEach((v,j)=>h(p+4+2*j,v));
@@ -22,11 +24,15 @@ function fixture(shift){
 for(const shift of [0,0x40]){
     const b=fixture(shift),plans=m.collect(b);
     assert.equal(plans.images.length,2);
-    assert.equal(plans.owners.size,2);
+    assert.equal(plans.owners.size,3);
+    assert.equal(plans.owners.get(ROM+shift+0x10b).aliasReg,undefined);
+    assert.equal(plans.owners.get(ROM+shift+0x117).aliasReg,7);
+    assert.equal(plans.owners.get(ROM+shift+0x12b).aliasReg,7);
     assert.deepEqual(plans.images.map(x=>x.colors),pixels);
     assert.deepEqual([...plans.sites.values()].map(x=>x.role),["width","height","word","tailIndexed","tail"]);
-    for(const [p,v,expected] of [[0x20c,0x8843,0],[0x106,0xf100,1],[0x404,0x8400,1],
-        [0x104,0x4800,1],[0x400,241,1]]){
+    for(const [p,v,expected] of [[0x20c,0x8843,0],[0x106,0xf100,2],[0x404,0x8400,2],
+        [0x104,0x4800,2],[0x400,241,2],[0x10a,0x4e0e,1],[0x10e,0x1c30,1],[0x110,0xe000,1],
+        [0x118,0x6018,2],[0x11c,0xd001,2],[0x11e,0xe000,2],[0x120,0x1c30,2]]){
         const bad=Buffer.from(b);bad.writeUInt16LE(v,p+shift);
         assert.equal(m.collect(bad).owners.size,expected);
     }

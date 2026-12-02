@@ -52,19 +52,49 @@ function collect(rom){
             }
             break;
         }
+        // An alternate straight caller preserves the literal in r4-r7:
+        // LDR rn,[pc,...]; MOVS r1,#x; ADDS r0,rn,#0; MOVS r2,#y.
+        // Match this exact sequence, not a broader backwards search.
+        if(!source&&fit(p-8,8)&&(h(p-6)&0xff00)===0x2100&&
+            (h(p-4)&0xffc7)===0x1c00&&(h(p-2)&0xff00)===0x2200){
+            const q=p-8,aliasReg=(h(p-4)>>3)&7,op=h(q);
+            if(aliasReg>=4&&(op>>>8)===0x48+aliasReg){
+                const literal=((q+4)&~3)+4*(op&255);
+                if(fit(literal,4))source={base:w(literal),literal,q,aliasReg};
+            }
+        }
+        // The same exact blitter restores r4-r7 on each return. A
+        // second call can reuse the alias only along this proved
+        // zero-selector continuation (the nonzero edge leaves it).
+        const prior=p-0x14,first=constructors.get(prior);
+        if(!source&&first?.target===target&&first.aliasReg>=4&&
+            (h(prior+4)&0xff00)===0x4b00&&h(prior+6)===0x6818&&
+            h(prior+8)===0x2800&&h(prior+10)===0xd000&&
+            (h(prior+12)&0xf800)===0xe000&&
+            h(prior+14)===(0x1c00|(first.aliasReg<<3))&&
+            (h(prior+16)&0xff00)===0x2100&&(h(prior+18)&0xff00)===0x2200){
+            const q=prior+4,selector=((q+4)&~3)+4*(h(q)&255);
+            const branch=prior+16+((h(prior+12)<<21)>>20);
+            if(fit(selector,4)&&fit(branch,2)&&(branch<first.q||branch>=p+4)){
+                const slot=w(selector);
+                if(!(slot&3)&&((slot>=0x02000000&&slot<=0x0203fffc)||(slot>=0x03000000&&slot<=0x03007ffc)))
+                    source={base:first.base,literal:first.literal,q:first.q,aliasReg:first.aliasReg,prior,selector};
+            }
+        }
         if(!source)continue;
         constructors.set(p,{...source,target});
     }
     let total=0;
     const intersects=(a,b,c,d)=>a<d&&c<b;
-    for(const [p,{base,literal,q,target}] of constructors){
+    for(const [p,{base,literal,q,target,aliasReg,prior,selector}] of constructors){
         const count=consumerCounts.get(target)??0;
-        if(count>=32)continue;
+        if(count>=32||prior!==undefined&&!owners.has(ROM+prior+5))continue;
         const at=base-ROM;
         if((at&3)||!fit(at,4))continue;
         const columns=h(at),rows=h(at+2),cells=columns*rows,end=at+4+cells*2;
         if(columns<1||columns>240||rows<1||rows>160||end>size||
             intersects(at,end,q,p+4)||intersects(at,end,literal,literal+4)||
+            (selector!==undefined&&intersects(at,end,selector,selector+4))||
             entries.some(t=>intersects(at,end,t,t+BODY.length*2)))continue;
         let index=byBase.get(base);
         if(index===undefined){
@@ -76,7 +106,7 @@ function collect(rom){
             index=images.length;images.push({base,end:ROM+end,columns,rows,colors});
             byBase.set(base,index);total+=cells;
         }
-        const link=ROM+p+5,owner={link,index,base};
+        const link=ROM+p+5,owner={link,index,base,aliasReg};
         owners.set(link,{entry:ROM+target,...owner});
         consumerCounts.set(target,count+1);
         for(const [offset,role] of ROLES){
@@ -91,10 +121,15 @@ function expression(site,fallback){
     const role=site.role,header=role==="width"||role==="height";
     const address=role==="word"?"R[1]":role==="tailIndexed"?"(R[3]+R[5])":"R[3]";
     const mode=role==="word"?4:2,rd=role==="tailIndexed"?1:3;
-    const guards=site.owners.map(({link,index,base})=>{
+    const stackAt=bytes=>`(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=${hex(0x02040000-bytes)})||(R[13]>=0x03000000&&R[13]<=${hex(0x03008000-bytes)}))`;
+    const guards=site.owners.map(({link,index,base,aliasReg})=>{
         const sourceToken=header?`R[0]==${hex(base)}`:
-            `(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=0x0203ffa0)||(R[13]>=0x03000000&&R[13]<=0x03007fa0))&&g.rw(R[13]+92)==R[14]&&g.rw(R[13]+44)==${hex(base+4)}`;
-        const sourceGuard=`R[14]==${hex(link)}&&${sourceToken}`;
+            `${stackAt(96)}&&g.rw(R[13]+92)==R[14]&&g.rw(R[13]+44)==${hex(base+4)}`;
+        // The prologue saved the original r4-r7 before using them as
+        // work registers. Width runs before the extra 60-byte local frame.
+        const savedAt=(role==="width"?16:76)+4*(aliasReg-4);
+        const alias=aliasReg===undefined?"":`&&${role==="width"?stackAt(36):header?stackAt(96):"true"}&&g.rw(R[13]+${savedAt})==${hex(base)}`;
+        const sourceGuard=`R[14]==${hex(link)}&&${sourceToken}${alias}`;
         if(header)return `if(${sourceGuard}){R[3]=NativeMode3Bitmaps.${role}(${index});}else `;
         return `if(${sourceGuard}&&NativeMode3Bitmaps.contains(${index},${address},${mode})){
             R[${role==="word"?5:rd}]=NativeMode3Bitmaps.read(${index},${address},${mode});${role==="word"?"R[1]+=4;":""}
