@@ -217,6 +217,17 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert(api.installable(predBx)[0].instructions.some(ins=>ins.offset===predDest&&ins.thumb));
         fs.writeFileSync(`${process.argv[2]}/cpuset-predbx-${id}.gba`,predBx);
         fs.writeFileSync(`${process.argv[2]}/cpuset-predbx-${id}.expect`,[dest,"predbx",predDest,ROM+ret+1].join(" ")+"\n");
+        const exception=Buffer.from(b);
+        exception.fill(0,src,src+32);
+        exception.writeUInt16LE(0x4778,src);
+        exception.writeUInt32LE(0xe3500001,src+4); // CMP r0,#1 (cold takes the ordinary exit)
+        exception.writeUInt32LE(0x18fd8001,src+8); // LDMNEIA sp!,{r0,pc}^
+        exception.writeUInt32LE(0xe12fff1e,src+12);
+        assert.deepEqual(api.installable(exception)[0].exceptionReturns,[{site:dest+8,
+            condition:1,baseReg:13,writeback:true,registerMask:0x8001,
+            modeSource:"SPSR",targetSource:"memory",proof:"unproved"}]);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-exception-${id}.gba`,exception);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-exception-${id}.expect`,[dest,"exception"].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");

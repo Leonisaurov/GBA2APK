@@ -29,6 +29,21 @@ public final class CpuSetBankProbe {
             System.out.println("PASS copied predicated ARM BX enters Thumb only when taken");
             return;
         }
+        if(args.length>1&&args[1].equals("exception")){
+            if(!Program.NO_CARTRIDGE||g.R[7]!=0x49||(g.CPSR&32)==0)
+                throw new AssertionError("cold untaken exception return did not preserve the caller");
+            for(int saved:new int[]{0xa000001f,0x6000003f}){
+                g.psr(0x1f);g.R[13]=0x03007ee0;g.R[14]=0x66;
+                g.psr(0x92);g.R[13]=0x03007b00;g.spsr[0x12]=saved;
+                g.ww(0x03007b00,0xa5a52322);g.ww(0x03007b04,bank+12);
+                g.R[15]=bank+8;
+                if(Program.run(g,bank+8)==0||g.pc()!=bank+12||g.CPSR!=saved||g.R[0]!=0xa5a52322||
+                    g.R[13]!=0x03007ee0||g.R[14]!=0x66||g.sp[0x12]!=0x03007b08)
+                    throw new AssertionError("wrong PC, SPSR.T, loaded register or banked SP");
+            }
+            System.out.println("PASS copied ARM LDM^ restores both modes from SPSR using one even PC");
+            return;
+        }
         if(args.length>1&&args[1].equals("armpc")){
             if(!Program.NO_CARTRIDGE||g.R[0]!=0x21||g.R[7]!=0x49||(g.CPSR&32)==0)
                 throw new AssertionError("untaken ARM predicate did not return through fallthrough");

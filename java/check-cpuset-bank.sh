@@ -12,6 +12,7 @@ node "$root/tools/tests/copied-arm-pc-relative.js"
 node "$root/tools/tests/copied-arm-predicated-bx.js"
 node "$root/tools/tests/copied-thumb-leaf-lr-slot.js"
 node "$root/tools/tests/copied-thumb-leaf-cfg.js"
+node "$root/tools/tests/copied-arm-ldm-spsr-audit.js"
 node "$root/tools/tests/cpuset-bank-audit.js" "$d"
 for f in "$d"/*.gba;do
   dir="${f%.gba}"

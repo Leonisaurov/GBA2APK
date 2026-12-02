@@ -63,7 +63,7 @@ function classify(rom,bank,details=false){
     const roots=bank.entryPoints||[bank.dest|Number(thumbEntry)],queue=[],seen=new Map(),code=new Set(),literal=new Set(),
         entries=new Set(),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
         instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set(),guardedCalls=[],
-        incomingKeys=new Map(),framedReturns=new Map();
+        incomingKeys=new Map(),framedReturns=new Map(),exceptionReturns=[];
     let originKey=null;
     function mayReturnAfterCall(pc,target,thumb){
         const key=target*2+Number(thumb);
@@ -479,6 +479,13 @@ function classify(rom,bank,details=false){
                 if(!ret)findings.add("control ARM indirecto");
                 next=cond!==14;
             }else if((instr&0x0e100000)===0x08100000&&((instr&0x8000)||!(instr&65535))){
+                // A syntactically ordinary stack epilogue can restore
+                // the ISA from SPSR. Report this separate frontier; do
+                // not infer a target mode from the loaded PC bit zero.
+                if((instr&0x00408000)===0x00408000)exceptionReturns.push({
+                    site:bank.dest+p-start,condition:cond,baseReg:(instr>>>16)&15,
+                    writeback:!!(instr&0x00200000),registerMask:instr&0xffff,
+                    modeSource:"SPSR",targetSource:"memory",proof:"unproved"});
                 // Empty LDM also fetches a PC from memory. Unlike the
                 // ordinary LDM SP!,{...,PC} form, don't assume a return.
                 if(!(instr&65535)||((instr>>>16)&15)!==13){
@@ -501,7 +508,7 @@ function classify(rom,bank,details=false){
     }
     const classified=code.size+Array.from(literal).filter(p=>!code.has(p)).length;
     return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
-        entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),
+        entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),exceptionReturns,
         nonReturningCalls,
         ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns),externalTargets:Array.from(externalTargets),guardedCalls,
             callOnlyArm:instructions.filter(i=>!i.thumb&&incoming.get((start+i.offset)*2).size===1&&
