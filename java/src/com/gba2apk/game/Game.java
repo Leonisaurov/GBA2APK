@@ -291,9 +291,11 @@ public final class Game {
                 continue;
             }
             if(waitKind!=0&&!irqInFlight()&&(CPSR&31)!=0x12){
-                int flags=raw16(io,0x202)&IRQ_MASK;
-                int match=waitKind==1 ? flags&raw16(io,0x200) : flags&waitMask;
-                if(match==0){
+                // HALT wakes on enabled hardware requests; BIOS IntrWait
+                // only completes on the separate flags published by a handler.
+                boolean wake=waitKind==1 ? (raw16(io,0x202)&raw16(io,0x200)&IRQ_MASK)!=0 :
+                    consumeBiosWaitFlags();
+                if(!wake){
                     // IntrWait still permits unrelated timer/sound IRQ handlers.
                     irq();
                     if(!irqInFlight()&&(CPSR&31)!=0x12){
@@ -550,6 +552,14 @@ public final class Game {
     // Executable GBA bus addresses do not use bit 31. Keep the in-flight
     // bit with the return address so the debugger checkpoint layout is stable.
     private int irqResume;
+    private static final int BIOS_IRQ_FLAGS=0x03007ff8;
+    private boolean consumeBiosWaitFlags(){
+        int flags=rh(BIOS_IRQ_FLAGS),matched=flags&waitMask;
+        if(matched==0)return false;
+        wh(BIOS_IRQ_FLAGS,flags&~matched);
+        return true;
+    }
+
     private boolean irqInFlight(){return irqResume<0;}
     private final int[] irqScratch=new int[5];
     private void irq() {
@@ -628,7 +638,7 @@ public final class Game {
             case 4:case 5:
                 waitMask=no==5?1:R[1]&0x3fff;
                 if(waitMask==0)unsupported("IntrWait sin máscara");
-                if(no==5||R[0]!=0)put16(io,0x202,raw16(io,0x202)&~waitMask);
+                if(no==5||R[0]!=0)consumeBiosWaitFlags();
                 put16(io,0x208,1);waitKind=2;return;
             case 6:case 7: {
                 int a=R[no==6?0:1], b=R[no==6?1:0];
