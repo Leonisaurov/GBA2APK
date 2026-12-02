@@ -131,6 +131,26 @@ public final class CpuSetBankProbe {
             System.out.println("PASS copied Thumb MOV PC,PC preserves halfword phase and skips canary");
             return;
         }
+        if(args.length>1&&args[1].equals("movLit")){
+            int target=bank+Integer.parseInt(args[2]);
+            if(!Program.NO_CARTRIDGE||g.R[7]!=0x49||g.R[0]!=Integer.parseInt(args[3])||
+                (g.R[3]&~1)!=target||(g.CPSR&32)==0)
+                throw new AssertionError("wrong cold Thumb literal destination");
+            for(int val:new int[]{target,target|1,target+2,0x08000201}){
+                g.ww(bank+28,val);g.R[15]=bank;
+                if(Program.run(g,bank|1)==0||g.R[3]!=val||g.pc()!=bank+2)
+                    throw new AssertionError("literal read did not preserve live guest value");
+                if((val&~1)==target){
+                    if(Program.run(g,(bank+2)|1)==0||g.pc()!=target||(g.CPSR&32)==0)
+                        throw new AssertionError("MOV PC must preserve phase and ignore bit 0");
+                }else{
+                    reject(()->Program.run(g,(bank+2)|1),"destino de llamada RAM no comprobado");
+                    if((g.CPSR&32)==0||g.pc()!=bank+2)throw new AssertionError("guard executed the denied branch");
+                }
+            }
+            System.out.println("PASS copied Thumb literal MOV PC ignores bit 0 but guards other addresses");
+            return;
+        }
         if(args.length>1&&args[1].equals("literalThumb")){
             int target=bank+Integer.parseInt(args[2]);
             if(!Program.NO_CARTRIDGE||g.R[7]!=0x49||g.R[0]!=Integer.parseInt(args[3])||

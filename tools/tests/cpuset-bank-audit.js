@@ -288,6 +288,12 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert.deepEqual(api.installable(movLoop)[0].instructions.map(i=>i.offset),[0,movEntry,movEntry+4]);
         fs.writeFileSync(`${process.argv[2]}/cpuset-movloop-${id}.gba`,movLoop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-movloop-${id}.expect`,[dest,"movloop",movEntry].join(" ")+"\n");
+        const movLit=Buffer.from(literalThumb),movAddress=dest+litTarget;
+        movLit.writeUInt16LE(0x469f,src+2); // MOV PC,r3, not BX
+        movLit.writeUInt32LE(movAddress|id,src+28);
+        assert.deepEqual(api.installable(movLit)[0].guardedCalls,[{offset:2,reg:3,targets:[movAddress,movAddress|1]}]);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-mov-lit-${id}.gba`,movLit);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-mov-lit-${id}.expect`,[dest,"movLit",litTarget,0x78+id].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");

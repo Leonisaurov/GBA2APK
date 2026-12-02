@@ -8,6 +8,7 @@ else compiler=("${j}java" com.sun.tools.javac.Main -source 8 -target 8);fi
 node "$root/tools/tests/copied-thumb-tagged-adr.js"
 node "$root/tools/tests/copied-thumb-literal-bx.js"
 node "$root/tools/tests/copied-thumb-literal-thumb.js"
+node "$root/tools/tests/copied-thumb-mov-literal-pc.js"
 node "$root/tools/tests/copied-thumb-movpc.js"
 node "$root/tools/tests/copied-thumb-noreturn-movpc.js"
 node "$root/tools/tests/copied-thumb-lr-alias.js"

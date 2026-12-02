@@ -135,12 +135,12 @@ function classify(rom,bank,details=false){
             literal.add(p+i);
         }
     }
-    function thumbLocalLiteralTarget(p,rm,prev){
+    function thumbLocalLiteralTarget(p,rm,prev,keepThumb=false){
         if(rm>=8||prev!==p-2||((start^bank.dest)&3)!==0||
             (h(prev)&0xff00)!==(0x4800|(rm<<8)))return null;
         const at=((prev+4)&~3)+4*(h(prev)&255);
         if(at<start||at+4>end)return null;
-        const value=w(at),thumb=!!(value&1),width=thumb?2:4,address=(value&~1)>>>0,
+        const value=w(at),thumb=keepThumb||!!(value&1),width=thumb?2:4,address=(value&~1)>>>0,
             target=start+address-bank.dest;
         if((address&(width-1))!==0||target<start||target+width>end||
             target<at+4&&target+width>at)return null;
@@ -372,6 +372,16 @@ function classify(rom,bank,details=false){
                 // Thumb entry. Another incoming edge invalidates this.
                 links.set(key,prev);
                 edge(p+4+(h(prev)&0xfe),true);next=false;
+            }else if((instr&0xffc7)===0x4687){
+                const rm=(instr>>>3)&7,local=thumbLocalLiteralTarget(p,rm,prev,true);
+                if(local){
+                    // Unlike BX, MOV PC ignores bit 0 and never switches ISA.
+                    // Keep the live RAM load and permit only the same address.
+                    const addr=local.value&~1;
+                    links.set(key,prev);edge(local.target,true);
+                    guardedCalls.push({offset:p-start,reg:rm,targets:[addr,addr|1]});
+                }else findings.add("control Thumb indirecto");
+                next=false;
             }else if(instr===0x46ff){
                 // MOV PC,PC reads architectural Thumb PC (+4). Unlike
                 // BX PC, it keeps Thumb state and bit 1 of the fetch.
