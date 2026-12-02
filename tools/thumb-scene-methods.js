@@ -980,6 +980,30 @@ function stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h}){
             `g.rw(R[6]+40)==${hex(owner+92)}&&g.rw(${hex(owner+92)})==${hex(point)}&&g.rw(R[4])==R[3]&&`+
             `g.rw(R[4]+28)==${hex(stateType)}&&g.rw(R[4]+32)==${hex(namePointer)}`;
         sites.set(ROM+open,{code:`R[3]=(${created})?${hex(entry)}:g.rw(R[3]+8);`,targets:new Set([entry])});
+
+        // The common continuation sends the same owner's embedded state
+        // vector to its transition routine. Its first iteration takes
+        // the last live state and passes a stack result to one virtual
+        // hook. Other virtual offsets require their own receiver proof.
+        const join=b(c+0x7e),dispatch=bl(join+8),step=dispatch+34;
+        if(!fit(r,20)||!eq(c-22,0x0035,0x6bf2,0x6c33,0x6236,0x3520,0x429a)||
+            !eq(join,0x24fa,0x00a4,0x0028,0x3c01)||
+            !eq(dispatch,0xb5f0,0x46c6,0xb500,0x69c3,0x6a02,0x0004,0x2501,0xb088,0x429a,0xd100)||
+            !fit(b(dispatch+20),2)||
+            !eq(dispatch+22,0x00ae,0x199b,0x3b04,0x6819,0x680b,0xa802,0x691b)||bl(step+2)!==thunk||
+            !eq(step+6,0x466b,0x7a1b,0x2b02)||sites.has(ROM+step))continue;
+        const transition=w(r+16),impl=transition-ROM-1;
+        if(!(transition&1)||!eq(impl,0x6a4b,0x681b,0xb570,0x0004,0x2b00)||
+            cond(impl+10,0)<=impl+10||!fit(cond(impl+10,0),2))continue;
+        const frame=`Program.NO_CARTRIDGE&&R[3]==${hex(state)}&&${ram(4,36)}&&${ram(1,36)}&&${ram(13,56)}&&`+
+            `R[0]==R[13]+8&&g.rw(R[13]+52)==${hex((ROM+join+12)|1)}&&g.rw(R[4]+8)==${hex(owner+92)}&&`+
+            `g.rw(${hex(owner+92)})==${hex(point)}&&g.rw(R[1])==R[3]&&g.rw(R[1]+28)==${hex(stateType)}&&`+
+            `g.rw(R[1]+32)==${hex(namePointer)}&&R[5]==1&&R[6]==4`;
+        const inside=`int firstState=g.rw(R[4]+28),endStates=g.rw(R[4]+32);`+
+            `if((firstState&3)==0&&(endStates&3)==0&&firstState<endStates&&`+
+            `((firstState>=0x02000000&&endStates<=0x02040000)||(firstState>=0x03000000&&endStates<=0x03008000))&&`+
+            `g.rw(endStates-4)==R[1]){R[3]=${hex(transition)};}else{R[3]=g.rw(R[3]+16);}`;
+        sites.set(ROM+step,{code:`if(${frame}){${inside}}else{R[3]=g.rw(R[3]+16);}`,targets:new Set([transition])});
     }
     return sites;
 }
