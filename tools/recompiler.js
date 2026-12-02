@@ -2309,7 +2309,7 @@ if (javaDir) {
     };
     // Static sites can have repeated entries or point at an omitted block.
     // Keep table slots, unique targets and actually emitted entry points apart.
-    const classifyThumbTable=p=>p.originalReadOnMiss?"stack-absolute-word":
+    const classifyThumbTable=p=>p.highBaseReg!==undefined?"retained-absolute-word":p.originalReadOnMiss?"stack-absolute-word":
       p.values&&p.scale===2&&p.movOffset===6?"inline-absolute-word":
       p.values&&p.scale===2?"bounded-absolute-word":
       p.indexBias!==undefined?"pc-biased-halfword":

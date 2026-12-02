@@ -254,6 +254,66 @@ function indexedAbsolute(rom,p){
     return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
 }
 
+// Switch base restored from a high register; targets share a local join.
+function retainedAbsolute(rom,p){
+    if(p<0xce||p+4>rom.length)return null;
+    const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),fit=(q,n)=>q>=0xc0&&q+n<=rom.length;
+    const inst=h(p),rd=inst&7,base=(inst>>>3)&7,ix=(inst>>>6)&7,
+        restore=h(p-4),high=(restore>>>3)&15,shift=h(p-2),sel=(shift>>>3)&7;
+    if(base===ix||ix===sel||base===sel||high<8||high>11||restore!==(0x4600|high<<3|base)||
+        h(p+2)!==(0x4687|rd<<3)||(shift&0xffc7)!==(0x0080|ix)||
+        h(p-8)!==0xd900||(h(p-6)&0xf800)!==0xe000||
+        (h(p-10)&0xff00)!==(0x2800|sel<<8))return null;
+    const n=(h(p-10)&255)+1,fall=p-2+((h(p-6)<<21)>>20);
+    if(n<2||n>32||!fit(fall,2)||fall<p+4||fall>p+512)return null;
+    let table=-1,pool=-1;
+    for(let q=p-14;q>=Math.max(0xc0,p-96);q-=2){
+        const ld=h(q),r=(ld>>>8)&7,at=((q+4)&~3)+4*(ld&255);
+        if((ld&0xf800)!==0x4800||h(q+2)!==(0x4680|(r<<3)|(high&7))||at<=fall||!fit(at,4))continue;
+        const target=w(at)-ROM;
+        if((target&3)||!fit(target,4*n)||target<p+512&&target+4*n>p-96||
+            target<at+4&&target+4*n>at)continue;
+        if(table>=0)return null;
+        table=target;pool=at;
+    }
+    if(table<0)return null;
+    const targets=Array.from({length:n},(_,i)=>w(table+4*i)-ROM);
+    const valid=q=>!(q&1)&&q>=p+4&&q<=p+512&&fit(q,2)&&!(q>=pool&&q<pool+4);
+    if(!targets.includes(fall)||new Set(targets).size<2||targets.some(q=>!valid(q)||
+        h(q)===0||h(q)===0xffff||(h(q)&0xf800)===0xf800))return null;
+    const edge=q=>{
+        const op=h(q),top=op&0xf800;
+        if(top===0xe000)return [q+4+((op<<21)>>20)];
+        if((op&0xf000)===0xd000)return (op&0x0f00)<0x0e00?[q+4+((op<<24)>>23),q+2]:[];
+        if(top===0xf000)return valid(q+2)&&(h(q+2)&0xf800)===0xf800?[q+4]:[];
+        if(top>=0xf800||(op&0xff00)===0x4700||(op&0xfd87)===0x4487||(op&0xff00)===0xbd00||
+            (op&0xfe00)===0xb400||(op&0xff00)===0xbc00||op===0||op===0xffff)return [];
+        return [q+2];
+    };
+    let join=-1;
+    for(let q=fall;q<fall+24&&valid(q);){
+        const next=edge(q);
+        if((h(q)&0xf800)===0xe000){join=next[0];break;}
+        if(next.length!==1||next[0]<=q)break;
+        q=next[0];
+    }
+    if(!valid(join)||join>=fall||targets.includes(join))return null;
+    function reaches(start){
+        const seen=new Set(),todo=[start];
+        for(let i=0;i<todo.length;i++){
+            const q=todo[i];
+            if(q===join)return true;
+            if(!valid(q)||seen.has(q)||seen.size>=256)continue;
+            seen.add(q);todo.push(...edge(q));
+        }
+        return false;
+    }
+    if(![...new Set(targets)].every(reaches))return null;
+    const values=targets.map(q=>ROM+q);
+    return {rd,indexReg:ix,baseReg:base,highBaseReg:high,selectorReg:sel,table:ROM+table,
+        targets:values,values,scale:2,movOffset:2,fallback:ROM+fall,originalReadOnMiss:true};
+}
+
 // A switch can recover a resident table from its own stack frame. The
 // publication is structural evidence of the candidate, not a claim of
 // dominance: verify the recovered base at the actual load.
@@ -347,7 +407,7 @@ function inlinePublishedAbsolute(rom,p){
 exports.inspect=function(rom,p){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
-    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??stackTableAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
+    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??retainedAbsolute(rom,p)??stackTableAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
     if((h(p)&0xf800)===0x8800)return pcBiasedHalfword(rom,p);
     const shift=h(p-6),literal=h(p-4),sum=h(p-2),rd=shift&7;
     const form=literal&0xf800,adr=form===0xa000;
@@ -562,8 +622,9 @@ exports.emit=function(dir,plans,helpers=[]){
         if((i&31)===0)out.push(`static final class ${owner(i)} {`);
         const shift=p.values?p.scale:2,mask=(1<<shift)-1;
         const baseGuard=p.baseReg===undefined?"":`g.R[${p.baseReg}]!=${HEX(p.table)}||`;
+        const retained=p.highBaseReg===undefined?"":`g.R[${p.highBaseReg}]!=${HEX(p.table)}||g.R[${p.selectorReg}]!=(delta>>>2)||`;
         out.push(`static void target${i}(Game g){int delta=g.R[${p.indexReg??p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
-            `if(${baseGuard}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
+            `if(${baseGuard}${retained}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
             p.originalReadOnMiss
                 ?`g.R[${p.rd}]=g.rw(g.R[${p.baseReg}]+delta);return;}`
                 :'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
