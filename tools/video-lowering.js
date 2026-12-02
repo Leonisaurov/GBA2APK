@@ -73,13 +73,46 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
         }
     }
     const overlap=(a,n,b,m)=>a<b+m&&b<a+n, rows=new Set(), proven=new Map();
+    const stagingCopies=new Map(), stagingModes=new Set();
+    if(layout){
+        const stagedSetup=[0x4800,0x7800,0x2100,0x4008,0x2800,0xd100,0x4800,0x2100,0x7041,
+            0x4800,0x4b00,0x469e,0xf800];
+        for(const at of candidateOffsets(rom,0xffff,0x7041,0xd0,rom.length-9)){
+            const p=at-16;
+            if(!mapped(p,26)||load(p,0)!==0x04000130||load(at-4,0)!==0x04000000||
+                !stagedSetup.every((v,i)=>(h(p+2*i)&([0,2,5,6,7,9,10].includes(i)?0xff00:0xffff))===v))continue;
+            const button=h(p+4)&255,mask=h(at-2)&255;
+            if(!button||(button&(button-1))||!mask||mask===(mode>>>8)||(mask&~(mode>>>8))!==0)continue;
+            stagingModes.add(mask<<8);
+        }
+        const copy=[0xb4f0,0x2700,0x4c00,0x4d00,0x1c3e,0x00b6,0x2200,0x4b00,0x4800,0x3010,
+            0x5dc0,0x2800,0xd00b,0x59a0,0x2800,0xd008,0x59a9,0x2900,0xd005,0x5886,0x508e,
+            0x3204,0x429a,0xd000,0xe7f9,0x3701,0x2f04,0xd000,0xe7e6,0xbcf0,0x4770];
+        for(const p of candidateOffsets(rom,0xffff,0xb4f0,0xc0,rom.length-61)){
+            if(!form(p,copy))continue;
+            const from=load(p+4,4),to=load(p+6,5),size=load(p+14,3),dirty=load(p+16,0);
+            if(from===null||to===null||size===null||dirty===null||
+                !size||(size&3)||size>2048||dirty<0x02000000||dirty+20>0x02040000)continue;
+            const s=from-base,d=to-base;
+            if((s&3)||(d&3)||!mapped(s,16)||!mapped(d,16)||overlap(s,16,d,16)||
+                overlap(s,16,p,62)||overlap(d,16,p,62)||
+                [p+4,p+6,p+14,p+16].map(slot).some(q=>overlap(q,4,s,16)||overlap(q,4,d,16)))continue;
+            const ram=Array.from({length:4},(_,i)=>w(s+4*i)),screen=cfg.map(v=>0x06000000+((v>>>8)&31)*2048);
+            if(ram.some((address,i)=>address<0x03000000||address+size>0x03008000||(address&0x7ff)!==0||
+                screen[i]!==w(d+4*i))||new Set(ram).size!==4)continue;
+            const candidate={ram,screen,size,d};
+            if(stagingCopies.has(s)&&JSON.stringify(stagingCopies.get(s))!==JSON.stringify(candidate))
+                stagingCopies.set(s,null);
+            else stagingCopies.set(s,candidate);
+        }
+    }
     const f=(v,n)=>v.toString(16).padStart(n,"0");
     const calls=candidateOffsets(rom,0xffff,0xf800,0xc8,rom.length-1);
     const recordKey=(target,src,dest)=>target+":"+src+":"+dest;
-    function add(target,src,dest,len,kind,predecessor=null){
+    function add(target,src,dest,len,kind,predecessor=null,atMode=mode,staged=0){
         const key=recordKey(target,src,dest);
         if(!proven.has(key))proven.set(key,{len,kind,predecessor});
-        rows.add([f(target|1,8),f(src,8),f(dest,8),f(mode,4),...cfg.map(v=>f(v,4))].join(" "));
+        rows.add([f(target|1,8),f(src,8),f(dest,8),f(atMode,4),...cfg.map(v=>f(v,4)),...(staged?[f(staged,8)]:[])].join(" "));
         return rows.size<=64;
     }
     for(const at of calls){
@@ -103,6 +136,13 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
             if(index>=4||!mapped(table,16)||overlap(table,16,off,4+len)||overlap(table,16,start,ncode)||
                 pools.some(q=>overlap(table,16,q,4))||overlap(table,16,target-base,op.length*2))continue;
             const screen=cfg.map(v=>0x06000000+((v>>>8)&31)*2048);
+            const copied=stagingCopies.get(table);
+            if(copied&&!offsetMap&&stagingModes.size===1&&len<=copied.size&&
+                !overlap(copied.d,16,off,4+len)&&!overlap(copied.d,16,start,ncode)&&
+                !pools.some(q=>overlap(copied.d,16,q,4))&&classify(copied.screen[index],len,mode,cfg)==="map"){
+                if(!add(target,src,copied.ram[index],len,"map",null,[...stagingModes][0],copied.screen[index]))return "";
+                continue;
+            }
             if(screen.some((address,i)=>w(table+4*i)!==address)||(mode&(0x100<<index))===0)continue;
             if(delta+len>2048)continue;
             dest=screen[index]+delta;
@@ -215,7 +255,7 @@ exports.prepare=function(rom,observations,{verifyLayout=false}={}){
         const count=rom.readUInt16LE(off+2), len=count*4;
         if(!count||off+4+len>rom.length)continue;
         const actual=staged && dest>=0x03000000 && dest+len<=0x03008000
-            ? classify(staged,len,mode,cfg) : null;
+            ? classify(staged,len,verifyLayout?mode|0x0f00:mode,cfg) : null;
         const kind=staged ? actual==="map"?"map":null : classify(dest,len,mode,cfg), key=src+":"+dest;
         if(!kind||(records.has(key)&&records.get(key).kind!==kind))conflicted.add(key);
         if(kind&&!conflicted.has(key))records.set(key,{src,dest,off,count,kind,...(verifyLayout&&kind!=="palette"?{layout:{mode,cfg}}:{})});

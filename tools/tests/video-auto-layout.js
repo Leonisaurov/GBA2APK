@@ -217,3 +217,34 @@ for(const mutate of [
     assert.equal(plan.records.find(r=>r.src===BASE+t.src).layout.alternatives,undefined);
 }
 console.log("PASS auto video alternate displayed layers only for observed masks and identical resource kinds");
+function stagedMap(shift,index){
+    const t=mapFixture(shift,index),p=0x420+shift,key=0x4b0+shift,from=t.src+0x1c0;
+    const lit=(at,r,q,n)=>{t.h(at,0x4800|(r<<8)|((q-((at+4)&~3))>>2));t.w(q,n);};
+    const seq=(at,ops)=>ops.forEach((v,i)=>t.h(at+2*i,v));
+    seq(p,[0xb4f0,0x2700,0,0,0x1c3e,0x00b6,0x2200,0,0,0x3010,0x5dc0,0x2800,0xd00b,
+        0x59a0,0x2800,0xd008,0x59a9,0x2900,0xd005,0x5886,0x508e,
+        0x3204,0x429a,0xd000,0xe7f9,0x3701,0x2f04,0xd000,0xe7e6,0xbcf0,0x4770]);
+    lit(p+4,4,p+0x48,BASE+from);lit(p+6,5,p+0x4c,BASE+t.table);
+    lit(p+14,3,p+0x50,512);lit(p+16,0,p+0x54,0x02000100);
+    for(let i=0;i<4;i++)t.w(from+4*i,0x03000000+2048*i);
+    t.w(t.at+0x1c,BASE+from);
+    seq(key,[0,0x7800,0x2108,0x4008,0x2800,0xd105,0,0x2103,0x7041,0,0,0x469e,0xf800]);
+    lit(key,0,key+0x30,0x04000130);lit(key+12,0,key+0x34,0x04000000);
+    lit(key+18,0,key+0x38,BASE+t.palette);lit(key+20,3,key+0x3c,BASE+t.loader);
+    return {...t,p,key,from};
+}
+for(const [shift,index] of [[0,2],[0x100,3]]){
+    const t=stagedMap(shift,index),tags=v.discover(t.b),plan=v.prepare(t.b,tags,{verifyLayout:true});
+    const r=plan.records.find(entry=>entry.src===BASE+t.mapSrc);
+    assert.equal(r.kind,"map");assert.equal(r.dest,0x03000000+2048*index);assert.equal(r.layout.mode,0x0300);
+    assert(tags.includes((0x0600f800-2048*index).toString(16).padStart(8,"0")));
+}
+for(const mutate of [
+    t=>t.h(t.p+40,0x504e), t=>t.h(t.p+52,0x2f05),
+    t=>t.w(t.p+0x50,508),t=>t.w(t.from+12,0x03001100),
+    t=>t.w(t.table+8,0x0600d800),t=>t.w(t.key+0x30,0x04000132),
+]){
+    const t=stagedMap(0,2);mutate(t);
+    assert(!v.prepare(t.b,v.discover(t.b),{verifyLayout:true}).records.some(r=>r.src===BASE+t.mapSrc));
+}
+console.log("PASS auto video staged maps: paired four-row copy loop and bounded length in two layouts, six negative controls");
