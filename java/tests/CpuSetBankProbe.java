@@ -95,6 +95,21 @@ public final class CpuSetBankProbe {
             System.out.println("PASS copied Thumb MOV PC,PC preserves halfword phase and skips canary");
             return;
         }
+        if(args.length>1&&args[1].equals("literalThumb")){
+            int target=bank+Integer.parseInt(args[2]);
+            if(!Program.NO_CARTRIDGE||g.R[7]!=0x49||g.R[0]!=Integer.parseInt(args[3])||
+                g.R[3]!=(target|1)||(g.CPSR&32)==0)
+                throw new AssertionError("wrong Thumb phase or missed copied literal target");
+            for(int bad:new int[]{target,(target+2)|1,0x08000201}){
+                g.ww(bank+28,bad);g.R[15]=bank;
+                if(Program.run(g,bank|1)==0||g.R[3]!=bad||g.pc()!=bank+2)
+                    throw new AssertionError("literal read did not preserve live guest value");
+                reject(()->Program.run(g,(bank+2)|1),"destino de llamada RAM no comprobado");
+                if((g.CPSR&32)==0||g.pc()!=bank+2)throw new AssertionError("guard executed the denied branch");
+            }
+            System.out.println("PASS copied mutable Thumb literal to Thumb preserves phase and raw target tag");
+            return;
+        }
         if(args.length>1&&args[1].equals("literal")){
             if(!Program.NO_CARTRIDGE||g.R[7]!=0x49||g.R[0]!=Integer.parseInt(args[2])||
                 g.R[3]!=bank+16||(g.CPSR&32)==0)

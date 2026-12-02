@@ -257,6 +257,14 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert.deepEqual(api.installable(alias)[0].instructions.map(i=>i.offset),[0,2]);
         fs.writeFileSync(`${process.argv[2]}/cpuset-alias-${id}.gba`,alias);
         fs.writeFileSync(`${process.argv[2]}/cpuset-alias-${id}.expect`,[dest,"alias",aliasReg,ROM+ret+1].join(" ")+"\n");
+        const literalThumb=Buffer.from(literalBranch),litTarget=id?18:16;
+        literalThumb.fill(0,src+16,src+24);
+        literalThumb.writeUInt16LE(0x2078+id,src+litTarget);
+        literalThumb.writeUInt16LE(0x4770,src+litTarget+2);
+        literalThumb.writeUInt32LE((dest+litTarget)|1,src+28);
+        assert.deepEqual(api.installable(literalThumb)[0].guardedCalls,[{offset:2,reg:3,target:(dest+litTarget)|1}]);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-literal-thumb-${id}.gba`,literalThumb);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-literal-thumb-${id}.expect`,[dest,"literalThumb",litTarget,0x78+id].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");

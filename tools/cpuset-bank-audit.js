@@ -130,14 +130,16 @@ function classify(rom,bank,details=false){
             literal.add(p+i);
         }
     }
-    function thumbLocalLiteralArm(p,rm,prev){
+    function thumbLocalLiteralTarget(p,rm,prev){
         if(rm>=8||prev!==p-2||((start^bank.dest)&3)!==0||
             (h(prev)&0xff00)!==(0x4800|(rm<<8)))return null;
         const at=((prev+4)&~3)+4*(h(prev)&255);
         if(at<start||at+4>end)return null;
-        const value=w(at),target=start+value-bank.dest;
-        if((value&3)!==0||target<start||target+4>end||target<at+4&&target+4>at)return null;
-        return {value,target};
+        const value=w(at),thumb=!!(value&1),width=thumb?2:4,address=(value&~1)>>>0,
+            target=start+address-bank.dest;
+        if((address&(width-1))!==0||target<start||target+width>end||
+            target<at+4&&target+width>at)return null;
+        return {value,target,thumb};
     }
     function thumbLeafReturn(p,rm,prev){
         if(!bank.entryPoints||rm>=8||prev!==p-2||p-4<start||h(p-2)!==(0xbc00|(1<<rm)))return false;
@@ -286,7 +288,7 @@ function classify(rom,bank,details=false){
             }else if((instr&0xf000)===0xd000&&((instr>>8)&15)<14){
                 edge(p+4+2*signed(instr&255,8),true);
             }else if((instr&0xff87)===0x4700){
-                const rm=(instr>>>3)&15,localLiteralArm=thumbLocalLiteralArm(p,rm,prev);
+                const rm=(instr>>>3)&15,localLiteral=thumbLocalLiteralTarget(p,rm,prev);
                 if(rm===15){
                     edge((p+4)&~3,false);stateChanges.add(bank.dest+p-start);
                 }else if(rm<8&&prev===p-2&&(h(prev)&0xff00)===(0xa000|(rm<<8))){
@@ -302,12 +304,12 @@ function classify(rom,bank,details=false){
                     // The guest still executes both producers and BX.
                     const t=(p&~3)+4*(h(p-4)&255)+(h(prev)&2);
                     links.set(prev*2+1,p-4);links.set(key,prev);edge(t,true);
-                }else if(localLiteralArm){
+                }else if(localLiteral){
                     // A variable RAM literal is not a runtime guarantee:
                     // keep the guest load and guard the live BX register.
-                    links.set(key,prev);edge(localLiteralArm.target,false);
-                    stateChanges.add(bank.dest+p-start);
-                    guardedCalls.push({offset:p-start,reg:rm,target:localLiteralArm.value});
+                    links.set(key,prev);edge(localLiteral.target,localLiteral.thumb);
+                    if(!localLiteral.thumb)stateChanges.add(bank.dest+p-start);
+                    guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value});
                 }else if(rm===3&&bank.partialVblank?.ownerCall&&
                     p-start===bank.partialVblank.base+bank.partialVblank.ownerCall.veneer&&
                     (from===2*(start+bank.partialVblank.base+bank.partialVblank.ownerCall.site)+1||
