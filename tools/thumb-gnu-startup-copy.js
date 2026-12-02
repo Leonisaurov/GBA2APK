@@ -3,7 +3,7 @@
 // Produce only call-site-owned read plans; the original stores, flags,
 // loop, writeback, and zero-size path are deliberately not replaced.
 const ROM=0x08000000, MAX_BYTES=4096;
-function collect(rom){
+function describe(rom){
     const plans=[],fit=(p,n)=>Number.isInteger(p)&&p>=0&&p+n<=rom.length;
     const w=p=>rom.readUInt32LE(p),h=p=>rom.readUInt16LE(p);
     const seq=(p,ops)=>fit(p,ops.length*2)&&ops.every((v,i)=>h(p+i*2)===v);
@@ -17,36 +17,67 @@ function collect(rom){
         const at=((p+4)&~3)+4*(h(p)&255);
         return fit(at,4)?{at,value:w(at)}:null;
     };
-    const first=armB(0),arm=armB(first),t=arm+0x28,loop=t+0x92;
+    const first=armB(0),arm=armB(first),t=arm+0x28;
+    const loop=bl(t+0x42),clear=bl(t+0x24),variant=loop-t;
     if(arm<0||!fit(arm,0x28)||w(arm)!==0xe3a00301||w(arm+4)!==0xe5800208||
         w(arm+8)!==0xe3a00012||w(arm+12)!==0xe129f000||(w(arm+16)>>>12)!==0xe59fd||
         w(arm+20)!==0xe3a0001f||w(arm+24)!==0xe129f000||(w(arm+28)>>>12)!==0xe59fd||
         w(arm+32)!==0xe28f0001||w(arm+36)!==0xe12fff10)return plans;
+    if(![0x92,0x94].includes(variant)||clear!==loop-20)return plans;
+    if(variant===0x94){
+        // The extra halfword is real code, not padding: require the
+        // linked heap publication, common BX veneer, and reset footer.
+        const tail=t+0x68,stub=clear+18,poolEnd=loop+20;
+        const heapPtr=lit(tail,1),heapEnd=lit(tail+2,0),constructors=lit(tail+6,3),main=lit(tail+16,3);
+        const codeRef=a=>a&&a.at>=poolEnd&&((a.value&1)||!(a.value&3))&&
+            (a.value&~1)-ROM>=poolEnd&&fit((a.value&~1)-ROM,(a.value&1)?2:4);
+        if(!heapPtr||!heapEnd||heapPtr.at<poolEnd||heapEnd.at<poolEnd||
+           (heapPtr.value&3)||heapPtr.value<0x03000000||heapPtr.value>=0x03007ffc||
+           (heapEnd.value&3)||heapEnd.value<0x02000000||heapEnd.value>0x02040000||
+           !codeRef(constructors)||!codeRef(main)||constructors.value===main.value||
+           !seq(tail+4,[0x6008])||bl(tail+8)!==stub||
+           !seq(tail+12,[0x2000,0x2100])||
+           bl(tail+18)!==stub||!seq(tail+22,[0xdf00]))return plans;
+    }
     if(!lit(t,0)||!lit(t+0x10,3)||!lit(t+0x28,0)||!lit(t+0x2a,1)||!lit(t+0x32,0)||!lit(t+0x34,1)||
         !seq(t+2,[0x0140,0xd20b,0x4678,0x0140,0xd30d,0x2202,0x0612])||
         !seq(t+0x12,[0x1a9b,0x1c16,0x0091])||bl(t+0x18)!==loop+2||
-        !seq(t+0x1c,[0x4730,0x2140,0x0309,0x01c8])||bl(t+0x24)!==t+0x7e||
-        !seq(t+0x2c,[0x1a09])||bl(t+0x2e)!==t+0x7e||
-        !seq(t+0x36,[0x1a09])||bl(t+0x38)!==t+0x7e||
-        !seq(t+0x7e,[0x2203,0x1889,0x4391,0xd003,0x2200,0xc004,0x3904,0xd1fc,0x4770,0x4718])||
+        !seq(t+0x1c,[0x4730,0x2140,0x0309,0x01c8])||bl(t+0x24)!==clear||
+        !seq(t+0x2c,[0x1a09])||bl(t+0x2e)!==clear||
+        !seq(t+0x36,[0x1a09])||bl(t+0x38)!==clear||
+        !seq(clear,[0x2203,0x1889,0x4391,0xd003,0x2200,0xc004,0x3904,0xd1fc,0x4770,0x4718])||
         !seq(loop,[0x1aa3,0x2003,0x181b,0x4383,0xd003,0xc901,0xc201,0x3b04,0xd1fb,0x4770]))return plans;
     if(!lit(t+0x50,2)||!lit(t+0x52,1)||!seq(t+0x54,[0x1a53,0xd002])||
         !lit(t+0x58,2)||bl(t+0x5a)!==loop+2)return plans;
     // Prove all three fixed-layout linker-initializer callers before
     // admitting any. The separate conditional size-taking call is not
     // lowered here and continues to fail closed for cartridge bytes.
-    for(const offset of [0x3c,0x46,0x5e]){
+    for(const [offset,section] of [[0x3c,"data"],[0x46,"iwram"],[0x5e,"ewram"]]){
         const p=t+offset,a=lit(p,1),b=lit(p+2,2),e=lit(p+4,4);
         if(bl(p+6)!==loop||!a||!b||!e||[a,b,e].some(x=>x.at<loop+20))return [];
         const src=a.value,dst=b.value,end=e.value,n=end-dst;
-        if(((src|dst|end)&3)||n<0||n>MAX_BYTES||
+        if(((src|dst|end)&3)||n<0||
             ![[0x02000000,0x02040000],[0x03000000,0x03008000]].some(([lo,hi])=>dst>=lo&&end<=hi)||
             src-ROM<loop+20||!fit(src-ROM,n))return [];
-        if(!n)continue;
-        const words=Array.from({length:n/4},(_,i)=>w(src-ROM+4*i));
-        plans.push({site:ROM+loop+10,link:ROM+p+11,src,dst,end,words});
+        if(variant===0x94){
+            if(section==="iwram"&&dst>>>24!==3||section==="ewram"&&dst>>>24!==2||dst>>>24===3&&end>0x03007ffc)
+                return [];
+            if(n&&plans.some(a=>a.bytes&&(src<a.src+a.bytes&&a.src<src+n||dst<a.end&&a.dst<end)))
+                return [];
+        }
+        plans.push({site:ROM+loop+10,link:ROM+p+11,src,dst,end,bytes:n,section,
+            layout:variant===0x92?"legacy":"devkitarm-heap-and-constructors"});
     }
     return plans;
+}
+function collect(rom){
+    const rows=describe(rom);
+    // Discovering an exact linker copy does not classify its contents.
+    // Do not route the newer linker layout (or a mixed/large bank) into
+    // the legacy raw-word lowering before data and callbacks are closed.
+    if(rows.some(r=>r.layout!=="legacy"||r.bytes>MAX_BYTES))return [];
+    return rows.filter(r=>r.bytes).map(({site,link,src,dst,end,bytes})=>
+        ({site,link,src,dst,end,words:Array.from({length:bytes/4},(_,k)=>rom.readUInt32LE(src-ROM+4*k))}));
 }
 function guard(plans){
     return plans.map((p,i)=>
@@ -63,4 +94,4 @@ ${methods}
 }
 `);
 }
-module.exports={collect,guard,emitJava};
+module.exports={describe,collect,guard,emitJava};

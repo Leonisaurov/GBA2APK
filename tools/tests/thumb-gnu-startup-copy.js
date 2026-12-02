@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),fs=require("node:fs"),{collect}=require("../thumb-gnu-startup-copy");
+const assert=require("node:assert/strict"),fs=require("node:fs"),{collect,describe}=require("../thumb-gnu-startup-copy");
 function fixture(shift=0){
     const b=Buffer.alloc(2048),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
     b.writeUInt32LE((0xea000000|((0xc0+shift-8)/4))>>>0,0);b[0xb2]=0x96;
@@ -45,5 +45,45 @@ for(const shift of [0,0x40]){
         assert.deepEqual(collect(changed),[]);
     }
 }
+// Real devkitARM footer has heap publication and a shared BX veneer
+// for constructors/main, shifting both helpers by one halfword.
+function linkedFixture(shift,bytes){
+    const b=Buffer.alloc(0x2800),old=fixture(shift);
+    old.copy(b);
+    const h=(pc,v)=>b.writeUInt16LE(v,pc+shift),w=(pc,v)=>b.writeUInt32LE(v>>>0,pc+shift);
+    old.copy(b,0x188+shift,0x186+shift,0x1ae+shift);
+    for(const p of [0x122,0x12e,0x138,0x142,0x14c,0x156,0x164,0x16e])
+        h(p,b.readUInt16LE(p+shift)+1);
+    [0x4923,0x4824,0x6008,0x4b24,0xf000,0xf80f,0x2000,0x2100,0x4b22,0xf000,0xf80a,0xdf00]
+        .forEach((v,k)=>h(0x170+2*k,v));
+    const src=0x08000500+shift;
+    [0x03000624,0x02040000,0x08000301+shift,0x08000341+shift]
+        .forEach((v,j)=>w(0x200+4*j,v));
+    [src+16,0x03000628,0x03000628+bytes,src,0x03000000,0x03000010,
+        src+16+bytes,src+16+bytes,0x03000628+bytes,src+16+bytes,0x02000000,0x02000000]
+        .forEach((v,j)=>w(0x1d0+4*j,v));
+    // An ARM word and Thumb targets appear in different sections, but
+    // even this compiler-owned layout does not automatically type them.
+    w(0x500,0xe12fff1e);w(0x510,0x08000301+shift);w(0x514,0x08000341+shift);
+    return b;
+}
+for(const [shift,bytes] of [[0,0x17f4],[0x60,0x1200]]){
+    const b=linkedFixture(shift,bytes),rows=describe(b);
+    assert.deepEqual(rows.map(r=>[r.section,r.bytes,r.site,r.link]),[
+        ["data",bytes,0x080001a6+shift,0x0800014f+shift],
+        ["iwram",16,0x080001a6+shift,0x08000159+shift],
+        ["ewram",0,0x080001a6+shift,0x08000171+shift]]);
+    assert.deepEqual(collect(b),[],"mixed/unclassified data and code must not get a read lease");
+    for(const [p,value,width] of [[0x174,0x6009,2],[0x17a,0xf810,2],[0x186,0xdf01,2],
+        [0x1a6,0xc905,2],[0x1d0,0x08000512+shift,4],[0x1d8,0x03008000,4],
+        [0x1dc,0x08000510+shift,4],[0x1e0,0x02000000,4],[0x204,0x07000400,4],
+        [0x20c,0x08000301+shift,4]]){
+        const changed=Buffer.from(b);changed.writeUIntLE(value,p+shift,width);
+        assert.deepEqual(describe(changed),[]);
+        assert.deepEqual(collect(changed),[]);
+    }
+}
+assert.deepEqual(collect(linkedFixture(0,64)),[],"new small mixed layout remains fail-closed");
+console.log("PASS 2 relocated devkitARM linker layouts, 20 structural negatives, and no mixed-data read lease");
 if(process.argv[2])fs.writeFileSync(process.argv[2],fixture());
 console.log("PASS relocated dual-destination GNU CRT, bounded words, modified routes/ranges rejected");
