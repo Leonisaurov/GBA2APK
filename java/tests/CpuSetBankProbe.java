@@ -44,6 +44,32 @@ public final class CpuSetBankProbe {
             System.out.println("PASS copied Thumb MOV Rm,LR; BX Rm uses live LR and both modes");
             return;
         }
+        if(args.length>1&&args[1].equals("armlit")){
+            int raw=Integer.parseInt(args[2]),target=raw&~1,link=Integer.parseInt(args[3]);
+            if(!Program.NO_CARTRIDGE||g.R[0]!=0x29||g.R[7]!=0x49||(g.CPSR&32)==0)
+                throw new AssertionError("untaken BXNE did not preserve fallthrough");
+            g.R[0]=0;g.R[15]=bank;boolean visited=false;
+            for(int i=0;i<12&&(g.pc()|1)!=link;i++){
+                boolean thumb=(g.CPSR&32)!=0;
+                if(g.pc()==target){if(thumb!=((raw&1)!=0))throw new AssertionError("wrong target ISA");visited=true;}
+                if(Program.run(g,g.pc()|(thumb?1:0))==0)throw new AssertionError("untranslated branch");
+            }
+            if(!visited||g.R[0]!=0x4b||g.R[2]!=raw||g.pc()!=(link&~1)||(g.CPSR&32)==0)
+                throw new AssertionError("wrong copied target or return");
+            for(int bad:new int[]{raw^1,raw+4,0x08000200}){
+                g.ww(bank+36,bad);
+                for(boolean taken:new boolean[]{false,true}){
+                    g.CPSR=taken?0x1f:0x4000001f;g.R[15]=bank+8;
+                    if(Program.run(g,bank+8)==0||g.R[2]!=bad||g.pc()!=bank+12)
+                        throw new AssertionError("literal read did not preserve the live guest value");
+                    if(taken)reject(()->Program.run(g,bank+12),"destino de llamada RAM no comprobado");
+                    else if(Program.run(g,bank+12)==0||g.pc()!=bank+16||(g.CPSR&32)!=0)
+                        throw new AssertionError("false predicate ran a guard or changed mode");
+                }
+            }
+            System.out.println("PASS copied ARM literal/BXNE guards live targets only when taken");
+            return;
+        }
         if(args.length>1&&args[1].equals("addpc")){
             int target=bank+Integer.parseInt(args[2]);
             if(!Program.NO_CARTRIDGE||g.R[0]!=Integer.parseInt(args[3])||

@@ -265,6 +265,21 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert.deepEqual(api.installable(literalThumb)[0].guardedCalls,[{offset:2,reg:3,target:(dest+litTarget)|1}]);
         fs.writeFileSync(`${process.argv[2]}/cpuset-literal-thumb-${id}.gba`,literalThumb);
         fs.writeFileSync(`${process.argv[2]}/cpuset-literal-thumb-${id}.expect`,[dest,"literalThumb",litTarget,0x78+id].join(" ")+"\n");
+        const armLit=Buffer.from(b),raw=(dest+24)|id;
+        armLit.fill(0,src,src+40);
+        const alw=(at,op)=>armLit.writeUInt32LE(op>>>0,src+at);
+        armLit.writeUInt16LE(0x4778,src);
+        alw(4,0xe3500001);alw(8,0xe59f2014);alw(12,0x112fff12); // LDR r2; BXNE r2
+        alw(16,0xe3a00029);alw(20,0xe12fff1e);
+        if(id){
+            armLit.writeUInt16LE(0x204b,src+24);armLit.writeUInt16LE(0x4770,src+26);
+        }else{alw(24,0xe3a0004b);alw(28,0xe12fff1e);}
+        alw(36,raw);
+        const ctrlAt=(copy&~3)+(b.readUInt16LE(copy-2)&255)*4;
+        armLit.writeUInt32LE(0x0400000a,ctrlAt);
+        assert.deepEqual(api.installable(armLit)[0].guardedCalls,[{offset:12,reg:2,target:raw,condition:1}]);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-armlit-${id}.gba`,armLit);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-armlit-${id}.expect`,[dest,"armlit",raw,ROM+ret+1].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");

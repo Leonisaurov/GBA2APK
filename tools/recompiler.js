@@ -2203,7 +2203,8 @@ if (javaDir) {
         const known=extra?.length?`&&!(${extra.map(x=>`(${x})`).join("||")})`:"";
         return `(R[14]!=${o.link}u||(${notTarget(o.targets)}${known}))`;
       }).join("&&"):notTarget(guard.targets||[guard.target]);
-      lines.push(`if(${denied})g.unsupported("destino de llamada RAM no comprobado");`);
+      const failure=guard.condition===undefined?denied:`g.cond(${guard.condition})&&(${denied})`;
+      lines.push(`if(${failure})g.unsupported("destino de llamada RAM no comprobado");`);
     }
     if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);
     lines.push(emitted.replace(/goto gba_dispatch;/g,"return;"));

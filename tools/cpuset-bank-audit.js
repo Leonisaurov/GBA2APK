@@ -141,6 +141,15 @@ function classify(rom,bank,details=false){
             target<at+4&&target+width>at)return null;
         return {value,target,thumb};
     }
+    function armLocalLiteralTarget(p,rm,producer){
+        if(rm>=13||((producer&0xff7ff000)>>>0)!==((0xe51f0000|(rm<<12))>>>0))return null;
+        const at=p+4+((producer&0x800000)?1:-1)*(producer&4095);
+        if(at<start||at+4>end||(at&3))return null;
+        const value=w(at),thumb=!!(value&1),width=thumb?2:4,addr=(value&~1)>>>0,
+            target=start+addr-bank.dest;
+        if((addr&(width-1))||target<start||target+width>end||target<at+4&&target+width>at)return null;
+        return {at,target,value,thumb};
+    }
     function thumbLeafReturn(p,rm,prev){
         if(!bank.entryPoints||rm>=8||prev!==p-2||p-4<start||h(p-2)!==(0xbc00|(1<<rm)))return false;
         const restore=h(p-4),mask=restore&255;
@@ -382,6 +391,7 @@ function classify(rom,bank,details=false){
                 next=cond!==14;
             }else if((instr&0x0ffffff0)===0x012fff10){
                 const rm=instr&15,adr=prev===p-4?w(prev):0,kind=(adr&0xfff00000)>>>0;
+                const localLiteral=armLocalLiteralTarget(p,rm,adr);
                 if(rm===15){
                     edge(p+8,false,null,true,"branch");
                 }else if((cond===14||rm<13)&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
@@ -393,6 +403,14 @@ function classify(rom,bank,details=false){
                         target=prev+8+(kind===0xe2800000?delta:-delta),intoThumb=(target&1)!==0;
                     links.set(key,prev);edge(target&~1,intoThumb);
                     if(intoThumb)stateChanges.add(bank.dest+p-start);
+                }else if(localLiteral){
+                    // The slot is mutable. Validate the live register only
+                    // on the predicate's taken path, before changing PC/T.
+                    links.set(key,prev);pool(localLiteral.at);
+                    edge(localLiteral.target,localLiteral.thumb);
+                    guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value,
+                        ...(cond===14?{}:{condition:cond})});
+                    if(localLiteral.thumb)stateChanges.add(bank.dest+p-start);
                 }else if(cond===14&&bank.entryPoints&&rm<13&&adr===0xe1a0e00f&&p-12>=start&&
                     ((w(p-8)&0xffff0000)>>>0)===0xe92d0000&&(w(p-8)&(1<<14))&&
                     ((w(p-12)&0xff7ff000)>>>0)===((0xe51f0000|(rm<<12))>>>0)&&
