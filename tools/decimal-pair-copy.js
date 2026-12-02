@@ -42,33 +42,47 @@ function decimalPairCopy(rom,banks,inlinePlans=[]){
     const candidates=rom.matchHalfwords?rom.matchHalfwords(0xffff,0xae01,0xc0,n-1):
         (function*(){for(let p=0xc0;p+2<=n;p+=2)if(h(p)===0xae01)yield p;})();
     for(const p of candidates){
-        if(!fit(p,16)||h(p+2)!==0x22c9||h(p+4)!==0x0030||h(p+6)>>>8!==0x49||
-            h(p+12)!==0x2c63||(h(p+14)&0xff80)!==0xd900||!fit(p+18+2*(h(p+14)&127),2))continue;
-        const v=call(p+8);
+        if(!fit(p,16))continue;
+        let load,branch,at,length,invoke;
+        if(h(p+2)===0x22c9&&h(p+4)===0x0030&&h(p+6)>>>8===0x49){
+            load=p+6;invoke=p+8;branch=p+14;at=p;length=16;
+        }else if(fit(p-14,32)&&h(p+2)===0x0030&&h(p+4)>>>8===0x49&&h(p+6)===0x32c9&&h(p+8)===0x685d&&
+            [0x2200,0x195b,0x701a,0x4653,0x681b,0x4698,0x4653].every((op,i)=>h(p-14+2*i)===op)){
+            // Register-scheduled variant: MOV R2,#0 lives before the
+            // stack receiver and literal loads; ADD R2,#201 remains exact.
+            load=p+4;invoke=p+10;branch=p+16;at=p-14;length=32;
+        }else continue;
+        if(h(branch-2)!==0x2c63||(h(branch)&0xff80)!==0xd900||!fit(branch+4+2*(h(branch)&127),2))continue;
+        const v=call(invoke);
         if(!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004)continue;
         const variant=variants.get(w(v+8));
         if(!variant||variant.calls.length===8)continue;
-        const ref=((p+10)&~3)+4*(h(p+6)&255);
-        if(ref<p+16||!fit(ref,4))continue;
+        const ref=((load+4)&~3)+4*(h(load)&255);
+        if(ref<at+length||!fit(ref,4))continue;
         const src=w(ref),t=src-ROM;
-        if(!fit(t,SIZE)||(t&3)||b(t+SIZE-1)!==0||overlaps(t,SIZE,p,16)||overlaps(t,SIZE,v,12)||
+        if(!fit(t,SIZE)||(t&3)||b(t+SIZE-1)!==0||overlaps(t,SIZE,at,length)||overlaps(t,SIZE,v,12)||
             overlaps(t,SIZE,ref,4)||overlaps(t,SIZE,variant.body,ARM_COPY.length*4))continue;
         let exact=true;
         for(let k=0;k<formatDigits.length;k++)if(b(t+k)!==formatDigits.charCodeAt(k)){exact=false;break;}
         if(!exact)continue;
-        variant.calls.push({link:(ROM+p+12)|1,src});
+        variant.calls.push({link:(ROM+invoke+4)|1,src});
     }
     for(const {entry,outer,link,calls} of variants.values()){
         if(!calls.length)continue;
+        const sources=new Map();
+        for(const {src,link:caller} of calls){
+            if(!sources.has(src))sources.set(src,[]);
+            sources.get(src).push(caller);
+        }
         for(const lane of [
             {rel:72,pred:10,bytes:32,base:40,frame:28,position:d=>`${d}>=0&&${d}<=160&&(${d}&31)==0&&R[2]==169-${d}`},
             {rel:108,pred:10,bytes:4,base:12,frame:0,position:d=>`(${d}==192||${d}==196)&&R[2]==197-${d}`},
             {rel:136,pred:4,bytes:1,base:12,frame:0,position:d=>`${d}==200&&R[2]==0x80000000`},
         ]){
             const common=`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${n}&&g.cond(${lane.pred})&&R[14]==${hex(link)}&&${atStack(lane.base,SIZE)}&&g.rw(R[13]+${lane.frame})==R[13]+${lane.base}`;
-            const cases=calls.map(c=>{
-                const idx=`(R[1]-${hex(c.src)})`;
-                const guard=`g.rw(R[13]+${lane.frame+4})==${hex(c.link)}&&R[0]==R[13]+${lane.base}+${idx}&&${lane.position(idx)}`;
+            const cases=Array.from(sources,([src,callers])=>{
+                const idx=`(R[1]-${hex(src)})`,links=callers.map(c=>`g.rw(R[13]+${lane.frame+4})==${hex(c)}`);
+                const guard=`${links.length===1?links[0]:"("+links.join("||")+")"}&&R[0]==R[13]+${lane.base}+${idx}&&${lane.position(idx)}`;
                 let assignment=lane.bytes===1?"R[3]=0;":
                     Array.from({length:lane.bytes/4},(_,j)=>`R[${j+3}]=${word("(_digits+"+(j*4)+")")};`).join("")+`R[1]+=${lane.bytes};`;
                 if(lane.bytes>1)assignment=`int _digits=${idx};${assignment}`;
