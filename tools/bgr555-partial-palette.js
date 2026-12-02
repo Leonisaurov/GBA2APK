@@ -137,15 +137,36 @@ function partialBgr555(rom,banks){
             return `R[14]==${hex(lr)}&&${allowed}&&${delta}>=0&&${delta}<${n}&&(${delta}&1)==0&&`+
               `R[2]==${n-2}-${delta}&&R[0]==R[6]+${dst+part}+${delta}`;
         });
+        // Other branches of the same owner use the same atlas but copy
+        // a selected entire row to fixed PRAM destinations. Keep them
+        // separate from the rolling R6/R7 progression.
+        const fixedCalls=[
+            [562,4,[-10,[0x0164,0x4454,0x0021,0x2220]],0x05000100],
+            [572,4,[-6,[0x2220,0x0021]],0x05000300],
+            [592,4,[-12,[0x445c,0x0064,0x4454,0x0021,0x2220]],0x05000100],
+            [602,4,[-6,[0x0021,0x2220]],0x05000300],
+            [758,5,[-16,[0x021b,0x0121,0x1859,0x0049,0x4451,0x000d,0x2220]],0x05000100],
+            [768,5,[-6,[0x2220,0x0029]],0x05000300],
+        ];
+        // The emitted owner guards must agree with the actual local LDR,
+        // arithmetic and relocated veneer. A ROM address alone isn't proof.
+        const fixed=[];
+        for(const [at,reg,[back,ops],dst] of fixedCalls){
+            const site=p+at;
+            if(!exact(site+back,ops)||ldr(site-2,0)?.value!==dst||call(site)!==v)continue;
+            const origin=`(R[${reg}]-${hex(source.value)})`,delta=`(R[1]-R[${reg}])`;
+            fixed.push(`(R[14]==${hex((ROM+site+4)|1)}&&${origin}>=0&&${origin}<=992&&(${origin}&31)==0&&`+
+              `${delta}>=0&&${delta}<32&&(${delta}&1)==0&&R[2]==30-${delta}&&R[0]==${hex(dst)}+${delta})`);
+        }
         const data=Array.from({length:1024},(_,i)=>"\\u01"+rom.readUInt8(table+i).toString(16).padStart(2,"0")).join("");
         append(armSites,w(v+8)+4,{
             guard:`Program.NO_CARTRIDGE&&g.cond(10)&&R[10]==${hex(source.value)}&&`+
-              `(R[11]==0||R[11]==256)&&${bg}>=0&&${bg}<512&&(${bg}&31)==0&&R[7]==R[6]+512&&`+
-              `R[5]==${hex(source.value)}+2*R[11]+${bg}&&(${guards.map(x=>`(${x})`).join("||")})`,
+              `(((R[11]==0||R[11]==256)&&${bg}>=0&&${bg}<512&&(${bg}&31)==0&&R[7]==R[6]+512&&`+
+              `R[5]==${hex(source.value)}+2*R[11]+${bg}&&(${guards.map(x=>`(${x})`).join("||")}))${fixed.length?"||"+fixed.join("||"):""})`,
             assignment:`String _bgr="${data}";int _pi=R[1]-${hex(source.value)};`+
                 `R[3]=(_bgr.charAt(_pi)&255)|((_bgr.charAt(_pi+1)&255)<<8);R[1]+=2;`,
         });
-        plans.push({caller:ROM+p,arm:w(v+8)+4,source:source.value,rows:32,width:16,calls:calls.length});
+        plans.push({caller:ROM+p,arm:w(v+8)+4,source:source.value,rows:32,width:16,calls:calls.length+fixed.length});
         if(plans.length>=10)break;
     }
     return result;
