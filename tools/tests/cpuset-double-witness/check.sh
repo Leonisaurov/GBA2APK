@@ -5,7 +5,7 @@ cd -- "$(dirname -- "$0")"
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 export PYTHONDONTWRITEBYTECODE=1
-for source in 0x16000100 0x01000100 0x02010700; do
+for source in 0x16000100 0x7f000100 0x80000100 0xd6000100 0x01000100 0x02010700; do
     python3 make_guest.py "$t/fixture.gba" "$source"
     GBA2APK_READ_BINARY_GRID=1 python3 run_reference.py "$core" "$t/fixture.gba" "$t" > "$t/$source"
 done
@@ -22,7 +22,9 @@ guard=0x4567
 assert [high[i] for i in (0,17,18,35)]==[guard]*4
 first,second=high[1:17],high[19:35]
 assert first==second and first[0]!=first[1] and first==first[:2]*8,high
+assert read('0x7f000100')==high
+assert read('0x80000100')==read('0xd6000100')==[guard]*36
 assert read('0x01000100')==[guard]*36
 assert read('0x02010700')==([guard]+list(range(0x55d2,0x55d2+16))+[guard])*2
-print('PASS double Thumb CpuSet, 16 halfwords/destination: high alternates, low preserves, WRAM copies')
+print('PASS double Thumb CpuSet, 16 halfwords/destination: high below bit 31 alternates, high with bit 31 and low preserve, WRAM copies')
 PY
