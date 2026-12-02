@@ -193,6 +193,18 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert(!api.installable(movePc)[0].instructions.some(ins=>ins.offset===site+2));
         fs.writeFileSync(`${process.argv[2]}/cpuset-movpc-${id}.gba`,movePc);
         fs.writeFileSync(`${process.argv[2]}/cpuset-movpc-${id}.expect`,[dest,"movpc",pcLanding,0x72+id].join(" ")+"\n");
+        const pcRelative=Buffer.from(b),opSite=id?20:8,pcCase=id?12:24;
+        pcRelative.fill(0,src,src+32);
+        pcRelative.writeUInt16LE(0x4778,src);
+        const armWord=(at,op)=>pcRelative.writeUInt32LE(op>>>0,src+at);
+        armWord(4,0xe3500001); // CMP r0,#1
+        if(id)armWord(8,0xea000001); // enter the backwards switch at +20
+        armWord(opSite,id?0x124ff010:0x128ff008);
+        armWord(opSite+4,0xe3a00021);armWord(opSite+8,0xe12fff1e);
+        armWord(pcCase,0xe3a00043);armWord(pcCase+4,0xe12fff1e);
+        assert(api.installable(pcRelative)[0].instructions.some(ins=>ins.offset===pcCase&&!ins.thumb));
+        fs.writeFileSync(`${process.argv[2]}/cpuset-armpc-${id}.gba`,pcRelative);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-armpc-${id}.expect`,[dest,"armpc",pcCase,ROM+ret+1].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");

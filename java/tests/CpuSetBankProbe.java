@@ -13,6 +13,22 @@ public final class CpuSetBankProbe {
         Game unrelated=new Game(new byte[0]);unrelated.R[1]=bank;unrelated.R[14]=0x08000401;
         if(NativeCpuSetBank.copy0(unrelated))throw new AssertionError("se aceptó un llamador no probado");
         g.stepFrame(700000);
+        if(args.length>1&&args[1].equals("armpc")){
+            if(!Program.NO_CARTRIDGE||g.R[0]!=0x21||g.R[7]!=0x49||(g.CPSR&32)==0)
+                throw new AssertionError("untaken ARM predicate did not return through fallthrough");
+            int target=bank+Integer.parseInt(args[2]),link=Integer.parseInt(args[3]);
+            g.R[0]=0;g.R[15]=bank;
+            boolean found=false;
+            for(int i=0;i<10&&(g.pc()|1)!=link;i++){
+                boolean thumb=(g.CPSR&32)!=0;
+                if(g.pc()==target){if(thumb)throw new AssertionError("wrong predicate destination ISA");found=true;}
+                if(Program.run(g,g.pc()| (thumb?1:0))==0)throw new AssertionError("missing ARM bank branch");
+            }
+            if(!found||g.R[0]!=0x43||g.pc()!=(link&~1)||(g.CPSR&32)==0)
+                throw new AssertionError("taken ARM predicate changed destination, marker or ARM-to-Thumb return");
+            System.out.println("PASS copied PC-relative ARM arithmetic, taken and untaken, no ROM");
+            return;
+        }
         if(args.length>1&&args[1].equals("movpc")){
             int target=bank+Integer.parseInt(args[2]);
             if(!Program.NO_CARTRIDGE||g.R[0]!=Integer.parseInt(args[3])||g.R[4]!=(bank|1)||

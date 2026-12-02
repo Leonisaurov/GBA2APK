@@ -450,6 +450,15 @@ function classify(rom,bank,details=false){
             }else if((instr&0x0c10f000)===0x0410f000){
                 findings.add("lectura ARM indirecta al PC");
                 unresolved.add(bank.dest+p-start);next=cond!==14;
+            }else if((instr&0x0e1ff000)===0x020ff000&&
+                       ((instr>>>21&15)===2||(instr>>>21&15)===4)){
+                // Immediate ADD/SUB of architectural PC with S clear
+                // predicts a position inside this copy, not a ROM address.
+                // The real instruction still controls predicate and result.
+                const byte=instr&255,rotate=(instr>>>8&15)*2,
+                    delta=((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0;
+                const target=p+8+((instr>>>21&15)===4?delta:-delta);
+                edge(target,false);next=cond!==14;
             }else if((instr&0x0c000000)===0&&((instr>>>12)&15)===15&&
                      ![8,9,10,11].includes((instr>>>21)&15)){
                 const ret=(instr&0x0fffffff)===0x01a0f00e;
