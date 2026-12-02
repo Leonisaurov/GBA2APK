@@ -141,3 +141,40 @@ for(const [pub,read,table] of [[0x240,0x360,0x604],[0x288,0x418,0x6b6]]){
 }
 assert.ok(java.includes("if(base!=expected||offset<0||offset>=1024||(offset&1)!=0)return ldrsh(base+offset);"));
 console.log("PASS relocated stack-published affine Q12 sine/cosine, exact wrapping, alternate stack and signed access guards");
+
+const sceneCorridors=[
+    [[0x9b0f,0x3306,0x001a,0x930f,0x2380,0x009b,0x429a,0xdb01,0x2300,0x930f,0x9a0f,null,0x0052,0x5ed6,null,0x22ce,0x81a3,0x2300,0x12f6],11,13,18,6,3,2,14],
+    [[0x2280,0x6c33,0x3306,0x0092,0x4293,0xdb00,0x2300,null,0x6433,0x005b,0x5e9b,0x12d8,0x6b73,0x9001],7,10,11,3,2,3],
+    [[0x22b2,0x4445,0x46a8,0x0ff3,0x199b,0x0052,0x58a2,0x105b,0x4498,null,0x0052,0x5ed0,0x0033,0x3308,0x0fde,0x18f6,0x12c0,0x1076,0x1836],9,11,16,0,3,2],
+    [[0x9b04,null,0x005b,0x5ed5,0x12ed,0x0028,0x9213],1,3,4,5,2,3],
+];
+for(const [start,table] of [[0x200,0x904],[0x286,0xa16]]){
+    const image=Buffer.alloc(0x1200),expected=new Map(),base=ROM+table;
+    reference.forEach((v,i)=>image.writeInt16LE(v,table+2*i));
+    for(const [i,[ops,li,read,shift,rd,b,o,other]] of sceneCorridors.entries()){
+        const at=start+0x90*i,pool=(at+0x70)&~3;
+        const literal=(pc,r,target)=>(0x4800|r<<8)|((target-((pc+4)&~3))/4);
+        ops.forEach((v,j)=>image.writeUInt16LE(v??literal(at+2*j,j===li?b:3,j===li?pool:pool+4),at+2*j));
+        image.writeUInt32LE(base,pool);
+        image.writeUInt32LE(0x12345678,pool+4);
+        const site=ROM+at+2*read;
+        expected.set(site,`R[${rd}]=g.q12SineHalf(R[${b}],R[${o}],0x${base.toString(16)});`);
+        for(const [index,opcode] of [[0,ops[0]^1],[read,ops[read]^0x400],[shift,ops[shift]^0x800],[read-1,ops[read-1]^0x40]]){
+            const invalid=Buffer.from(image);invalid.writeUInt16LE(opcode,at+index*2);
+            assert.equal(api.prepareQ12(invalid).has(site),false);
+        }
+        if(other!==undefined){
+            const invalid=Buffer.from(image);
+            invalid.writeUInt16LE(literal(at+2*other,3,pool),at+2*other);
+            assert.equal(api.prepareQ12(invalid).has(site),false);
+        }
+    }
+    assert.deepEqual(api.prepareQ12(image),expected);
+    for(const index of [128,256,511]){
+        const invalid=Buffer.from(image);invalid.writeInt16LE(reference[index]+1,table+index*2);
+        assert.equal(api.prepareQ12(invalid).size,0);
+    }
+    image.writeUInt16LE(0xffff,table+1024);
+    assert.deepEqual(api.prepareQ12(image),expected);
+}
+console.log("PASS four Q12 scene offset forms in two layouts; guarded sources, lanes, shifts and neighbors");

@@ -80,6 +80,12 @@ function prepareQ12(rom){
         {ops:[0x2705,0x9c01,0x6922,null,0x0052,0x5ed0,0x12c0,0x1945],literal:3,read:5,rd:0},
         {ops:[0x6de2,null,0x0052,0x5ed3,0x12d8,0x6da3,0x881a],literal:1,read:3,rd:3},
         {ops:[0x4649,0x0052,0x588a,null,0x0052,0x5ed0,0x12c0],literal:3,read:5,rd:0},
+        // Signed scene offsets sourced from a wrapped stack/owner phase,
+        // a scaled owner field, or a caller's stack phase respectively.
+        {ops:[0x9b0f,0x3306,0x001a,0x930f,0x2380,0x009b,0x429a,0xdb01,0x2300,0x930f,0x9a0f,null,0x0052,0x5ed6,null,0x22ce,0x81a3,0x2300,0x12f6],literal:11,read:13,rd:6,extraLiteral:[14,3]},
+        {ops:[0x2280,0x6c33,0x3306,0x0092,0x4293,0xdb00,0x2300,null,0x6433,0x005b,0x5e9b,0x12d8,0x6b73,0x9001],literal:7,read:10,rd:3,baseReg:2,offsetReg:3},
+        {ops:[0x22b2,0x4445,0x46a8,0x0ff3,0x199b,0x0052,0x58a2,0x105b,0x4498,null,0x0052,0x5ed0,0x0033,0x3308,0x0fde,0x18f6,0x12c0,0x1076,0x1836],literal:9,read:11,rd:0},
+        {ops:[0x9b04,null,0x005b,0x5ed5,0x12ed,0x0028,0x9213],literal:1,read:3,rd:5,baseReg:2,offsetReg:3},
     ];
     function checkedTable(base){
         const begin=base-ROM;
@@ -95,12 +101,19 @@ function prepareQ12(rom){
         const hi=p+2*f.ops.length;
         if(!f.ops.every((op,i)=>op===null||h(p+2*i)===op))continue;
         const pc=p+2*f.literal, load=h(pc),pool=((pc+4)&~3)+4*(load&255);
-        if((load>>>8)!==0x4b||pool<hi||pool+4>rom.length)continue;
+        const baseReg=f.baseReg??3, offsetReg=f.offsetReg??2;
+        if((load>>>8)!==0x48+baseReg||pool<hi||pool+4>rom.length)continue;
+        let extraPool=-4;
+        if(f.extraLiteral){
+            const [i,r]=f.extraLiteral, a=p+2*i,v=h(a);
+            extraPool=((a+4)&~3)+4*(v&255);
+            if((v>>>8)!==0x48+r||extraPool<hi||extraPool+4>rom.length||extraPool===pool)continue;
+        }
         const base=w(pool),begin=base-ROM,end=begin+1024;
         const intersect=(lo,hi)=>begin<hi&&lo<end;
-        if(begin<HEADER||(begin&1)||end>rom.length||intersect(p,hi)||intersect(pool,pool+4))continue;
+        if(begin<HEADER||(begin&1)||end>rom.length||intersect(p,hi)||intersect(pool,pool+4)||intersect(extraPool,extraPool+4))continue;
         if(!checkedTable(base))continue;
-        addRead(ROM+p+2*f.read,`R[${f.rd}]=g.q12SineHalf(R[3],R[2],0x${base.toString(16)});`);
+        addRead(ROM+p+2*f.read,`R[${f.rd}]=g.q12SineHalf(R[${baseReg}],R[${offsetReg}],0x${base.toString(16)});`);
         if(sites.size>64)return new Map();
     }
     // Object affine matrix: both lanes share a stack-published base. The
