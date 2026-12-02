@@ -175,6 +175,8 @@
         "scanline-bgr555",
         "visible-affine-boundary",
         "paired-obj-pages",
+        "owned-obj-pages",
+        "ram-packed-obj-dma",
         "rolling-bgr555",
         "paired-pram-colors",
         "settings-vram-tile",
@@ -267,6 +269,14 @@
     },
     "relative-thumb-live-base": {
       "bash": "java/check-relative-thumb-base-shared.sh",
+      "quick": true
+    },
+    "owned-obj-pages": {
+      "bash": "java/check-owned-page-catalog.sh",
+      "quick": true
+    },
+    "ram-packed-obj-dma": {
+      "bash": "java/check-ram-packed-obj-dma.sh",
       "quick": true
     },
     "compact-action-lists": {
@@ -776,7 +786,8 @@
       "quick": true
     },
     "cpuset-closed-flow": {
-      "bash": "java/check-cpuset-bank.sh"
+      "bash": "java/check-cpuset-bank.sh",
+      "quick": true
     },
     "computed-bucket-vtables": {
       "bash": "java/check-computed-bucket-vtables.sh",
