@@ -20,7 +20,7 @@ for(const [handlerOffset,publisher,vector] of [[0x120,0x600,0x03fffffc],[0x1a0,0
     h(publisher,0x2300);lit(publisher+2,2,publisher+68,table);
     lit(publisher+4,1,publisher+72,0x04000208);h(publisher+6,0x800b);
     for(let i=0;i<16;i++)h(publisher+8+2*i,0x6013|i<<6);
-    lit(publisher+56,3,publisher+76,handler);lit(publisher+58,2,publisher+80,vector);
+    lit(publisher+56,3,publisher+76,handler);lit(publisher+58,2,publisher+100,vector);
     h(publisher+60,0x6013);
     const plan=x=>crt.closedPlans(x,true)[0].rows[0].bank;
     const accepted=plan(b),bx=handler+88;
@@ -33,7 +33,7 @@ for(const [handlerOffset,publisher,vector] of [[0x120,0x600,0x03fffffc],[0x1a0,0
     assert.deepEqual(localized.findings,[]);
     assert.deepEqual(Array.from(localized.unresolved),[bx]);
     for(const [position,word,wide] of [
-        [publisher+60,0x6012,false], [publisher+80,0x03fffff8,true],
+        [publisher+60,0x6012,false], [publisher+100,0x03fffff8,true],
         [publisher+68,table+4,true], [publisher+8,0x6053,false],
         [source+handlerOffset+36,0xe3a00408,true],
         [source+handlerOffset+0x6c,0x08000101,true],
@@ -42,5 +42,44 @@ for(const [handlerOffset,publisher,vector] of [[0x120,0x600,0x03fffffc],[0x1a0,0
         if(wide)m.writeUInt32LE(word>>>0,position);else m.writeUInt16LE(word,position);
         assert.ok(!plan(m).entryPoints.includes(handler));
     }
+
+    // Synthetic callback frontiers: emit normal Thumb instructions but
+    // keep all unproved BLs and epilogues absent. Opaque words are each
+    // accepted only at their exact MMIO consumers.
+    const cb=0x360, code=source+cb, setter=0x900, call=publisher+88;
+    h(call-6,0x0020);lit(call-4,1,publisher+96,dest+cb+1);
+    const delta=setter-(call+4);
+    h(call,0xf000|((delta>>12)&2047));h(call+2,0xf800|((delta>>1)&2047));
+    [0x2800,0xd008,0x1e43,0x4218,0xd105,0x4b03,0x4343,0x4a03,0x0f1b,0x009b,0x5099,0x4770]
+        .forEach((x,i)=>h(setter+2*i,x));
+    w(setter+24,0x09af0000);w(setter+28,table);
+    for(let i=0;i<=0xc4;i+=2)h(code+i,0x46c0);
+    [0xb5f8,0x46de,0x4657,0x464e,0x4645].forEach((x,i)=>h(code+2*i,x));
+    [0x7a23,0xb5e0,0x2b00,0xd00e].forEach((x,i)=>h(code+12+2*i,x));
+    lit(code+0x22,1,code+0x1d8,0x040000c6);
+    lit(code+0x24,3,code+0x1dc,0x040000d2);
+    lit(code+0x2c,2,code+0x1e0,0xffffb600);
+    h(code+0x2e,0x800a);h(code+0x30,0x801a);
+    h(code+0x32,0xd003); // sibling path can reach the second DMA; first reaches BL frontier
+    h(code+0x38,0xf000);h(code+0x3a,0xf800);
+    lit(code+0x76,3,code+0x1e4,0x040000b0);
+    lit(code+0x84,2,code+0x1e8,0xa2600001);
+    h(code+0x86,0x609a);h(code+0x9a,0xf000);h(code+0x9c,0xf800);
+    const partial=plan(b);
+    assert.ok(partial.entryPoints.includes(dest+cb+1));
+    assert.ok(!partial.instructions.some(x=>x.offset===cb+0x38||x.offset===cb+0x9a));
+    for(const [q,val,wide] of [
+        [setter+24,0x19af0000,true],
+        [code+0x2e,0x800b,false],
+        [code+0x1e8,0xa2600002,true],
+        [code+0x58,0xf000,false],
+    ]){
+        const m=Buffer.from(b);
+        if(wide)m.writeUInt32LE(val>>>0,q);else m.writeUInt16LE(val,q);
+        assert.ok(!plan(m).entryPoints.includes(dest+cb+1));
+    }
+    const alias=Buffer.from(b),aliasAt=code+0x58,pool=code+0x1e8;
+    alias.writeUInt16LE(0x4800|((pool-((aliasAt+4)&~3))/4),aliasAt);
+    assert.ok(!plan(alias).entryPoints.includes(dest+cb+1));
 }
-console.log('PASS 2 relocated CRT IRQ publishers and 12 incompatible vector/table/body mutations');
+console.log('PASS 2 relocated CRT IRQ publishers and 12 incompatible vector/table/body mutations; 2 VBlank frontiers and 10 negatives');

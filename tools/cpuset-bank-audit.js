@@ -76,6 +76,17 @@ function classify(rom,bank,details=false){
         if(p<start||p+(thumb?2:4)>end||(p&(thumb?1:3))){
             findings.add("destino fuera del banco");return;
         }
+        if(bank.partialVblank){
+            const {base,boundaries}=bank.partialVblank,local=p-start-base;
+            if(!thumb||!((local>=0&&local<0xc2)||(local>=0x1ae&&local<0x1c8))||
+                boundaries.includes(local)){
+                unresolved.add((bank.dest+p-start)|Number(thumb));
+                return;
+            }
+            // Reaching another instruction inside this bounded prefix is
+            // fine, but no unknown branch/BL is copied into the frontier.
+            if((h(p)&0xf800)===0xf000){findings.add("llamada no tipada en prefijo VBlank");return;}
+        }
         if(entry)entries.add((bank.dest+p-start)|Number(thumb));
         queue.push({p,thumb,prev,via,originKey});
     }

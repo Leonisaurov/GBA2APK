@@ -280,11 +280,13 @@ function closedPlans(rom,allowPartial=false){
             if(bridge){rows.push(Object.assign({},row,{forwarders:bridge.forwarders}));continue;}
             if(row.destination>=0x02000000&&row.destination<0x04000000&&row.bytes>=16&&
                 row.bytes<=(allowPartial?0x8000:0x2000)){
-                const irqEntry=crtHashedIrqEntry(rom,row);
+                const irq=crtHashedIrqEntry(rom,row),irqEntry=irq?.entry??null;
+                const vblank=irq&&crtVblankPrefix(rom,row,irq);
                 const entryPoints=exportedRamEntries(rom,row.source,row.destination,row.bytes);
                 if(irqEntry!==null&&!entryPoints.includes(irqEntry))entryPoints.push(irqEntry);
+                if(vblank&&!entryPoints.includes(vblank.entry))entryPoints.push(vblank.entry);
                 if(entryPoints.length){
-                    const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints,crtTable:true,irqEntry};
+                    const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints,crtTable:true,irqEntry,vblank};
                     const bank=(row.bytes<=0x2000?proveExecutableBank(rom,input):null)||
                         (allowPartial?proveIsolatedEntries(rom,input):null);
                     if(bank){
@@ -694,9 +696,45 @@ function crtHashedIrqEntry(rom,row){
         const clear=store-60;
         if(h(clear)!==0x2300||literal(clear+2,2)!==table||
            literal(clear+4,1)!==0x04000208||h(clear+6)!==0x800b)continue;
-        if(Array.from({length:16},(_,i)=>h(clear+8+2*i)===(0x6013|i<<6)).every(Boolean))return entry;
+        if(Array.from({length:16},(_,i)=>h(clear+8+2*i)===(0x6013|i<<6)).every(Boolean))return {entry,table,store};
     }
     return null;
+}
+// Identify the registered callback, then give the ordinary bank classifier
+// only a deliberately bounded portion. Boundary PCs remain unprepared;
+// all emitted loads/stores/branches are still the original instructions.
+function crtVblankPrefix(rom,row,irq){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),start=row.source-ROM;
+    const {store,table}=irq, call=store+28;
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    if(!fit(store,32)||h(call-6)!==0x0020)return null; // r0 supplied independently by startup
+    const lit=(p,r)=>{
+        const op=h(p),at=((p+4)&~3)+4*(op&255);
+        return (op&0xff00)===(0x4800|(r<<8))&&fit(at,4)?w(at):null;
+    };
+    const link=h(call),tail=h(call+2), entry=lit(call-4,1);
+    if((link&0xf800)!==0xf000||(tail&0xf800)!==0xf800||entry===null||!(entry&1))return null;
+    const setter=call+4+((link<<21)>>9)+2*(tail&2047);
+    const setterHead=[0x2800,0xd008,0x1e43,0x4218,0xd105,0x4b03,0x4343,0x4a03,0x0f1b,0x009b,0x5099,0x4770];
+    if(!fit(setter,32)||!setterHead.every((x,i)=>h(setter+2*i)===x)||
+       lit(setter+10,3)!==0x09af0000||lit(setter+14,2)!==table)return null;
+    const base=(entry&~1)-row.destination, at=start+base;
+    if(base<0||base+0x224>row.bytes||!fit(at,0x224)||
+       ![0xb5f8,0x46de,0x4657,0x464e,0x4645].every((x,i)=>h(at+2*i)===x)||
+       ![0x7a23,0xb5e0,0x2b00,0xd00e].every((x,i)=>h(at+12+2*i)===x))return null;
+    // Only the exact dual-channel halfword control and DMA0 control word
+    // may be materialized from otherwise opaque pools.
+    const scalar=(d,r,value)=>{
+        const p=at+d,op=h(p),pool=((p+4)&~3)+4*(op&255);
+        return lit(p,r)===value&&pool>=start&&pool+4<=start+row.bytes?pool-start:null;
+    };
+    const half=scalar(0x2c,2,0xffffb600), word=scalar(0x84,2,0xa2600001);
+    if(half===null||word===null||
+       lit(at+0x22,1)!==0x040000c6||lit(at+0x24,3)!==0x040000d2||
+       h(at+0x2e)!==0x800a||h(at+0x30)!==0x801a||
+       lit(at+0x76,3)!==0x040000b0||h(at+0x86)!==0x609a)return null;
+    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],
+        boundaries:[0x38,0x9a,0xac,0xc2,0x1c8]};
 }
 function exportedRamEntries(rom,source,dest,bytes){
     const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),o=source-ROM,roots=new Set();
@@ -872,7 +910,23 @@ function proveExecutableBank(rom,bank){
         v>=0x03000000&&v<=0x03008000||v>=0x04000000&&v<0x04000400||v===((v&255)*0x01010101)>>>0||
         bank.wordLoop&&(v>=0x05000000&&v<0x05000400||v>=0x06000000&&v<0x06018000||
             v>=0x07000000&&v<0x07000400||((v>>>29)===5&&(v&65535)>0&&(v&65535)<=0x4000&&!(v&0x18000000)));
-    if(values.some((v,i)=>!valid(v)&&!packedLaneScalar(rom,bank,code,literals[i])))return null;
+    if(bank.partialVblank){
+        const start=bank.source-ROM,{scalars,scalarLoads}=bank.partialVblank;
+        const safeScalars=new Set();
+        for(const {offset,thumb} of code.instructions){
+            if(!thumb)return null;
+            const op=rom.readUInt16LE(start+offset);
+            if((op&0xf800)!==0x4800)continue;
+            const pool=((offset+4)&~3)+4*(op&255),index=scalars.indexOf(pool);
+            if(index>=0){
+                if(offset!==scalarLoads[index])return null;
+                safeScalars.add(pool);
+            }
+        }
+        if(safeScalars.size!==scalars.length)return null;
+    }
+    if(values.some((v,i)=>!valid(v)&&!packedLaneScalar(rom,bank,code,literals[i])&&
+        !bank.partialVblank?.scalars.includes(literals[i])))return null;
     const spans=[];
     for(const ins of code.instructions.slice().sort((a,b)=>a.offset-b.offset)){
         if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
@@ -909,7 +963,9 @@ function proveIsolatedEntries(rom,bank){
     };
     const parts=[];
     for(const entry of bank.entryPoints){
-        const plan=proveExecutableBank(rom,{...bank,entryPoints:[entry]});
+        const input={...bank,entryPoints:[entry]};
+        const plan=proveExecutableBank(rom,input)||
+            (entry===bank.vblank?.entry?proveExecutableBank(rom,{...input,partialVblank:bank.vblank}):null);
         if(plan)parts.push({entry,plan,marks:marks(plan),conflict:false});
     }
     for(const [i,first] of parts.entries())for(const second of parts.slice(i+1)){
