@@ -210,10 +210,10 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
                 [tileEnd,{ptr:tileEnd,data:pairAsset,tag:0x9877,bytes:64}]]),
             palettes:new Map([[pairPal,{ptr:pairPal,data:palAsset}],[pairPal+8,{ptr:pairPal+8,data:palAsset}]]),
         };
-        const inspect=(rom,layout=meta,frames,pointers)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]),frames,pointers);
+        const inspect=(rom,layout=meta,frames,pointers,selectors)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]),frames,pointers,selectors);
         const exact=inspect(cat);
         assert.deepEqual(exact.catalogBoundaries,{boundedPrefixes:1,crossTypeUnlowered:0,
-            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,
+            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,
             crossTypeSourceClasses:{unmappedHigh:1,low:0,mapped:0}});
         const boundary=exact.plans.find(q=>q.rows.has(tileEnd+4)).rows.get(tileEnd+4);
         assert.deepEqual(boundary,{addr:tileEnd+4,data:0x98770040,tag:palAsset&65535});
@@ -255,6 +255,18 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         assert.equal(bridge.catalogBoundaries.animationPointerSourcesLowered,2);
         assert(bridge.sources.some(row=>row.source===head&&row.typedWords.length===8&&row.typedWords[7]===65535));
         assert(bridge.sources.some(row=>row.source===head+4&&row.typedWords[7]===head));
+        const nextOwner=Buffer.from(withPointers),owner=table+24,more=new Map(pointers);
+        more.set(table+20,head);nextOwner.writeUInt32LE(head,abs(table+20));
+        const selectors=[0,0,0,5,1,2,3,3,5,5,4,4];
+        selectors.forEach((v,i)=>nextOwner.writeUInt8(v,abs(owner)+i));
+        const end=inspect(nextOwner,full,frames,more,[{base:owner,selectors}]);
+        const emitted=end.plans.find(q=>q.rows.has(tileEnd+4)).rows;
+        assert.deepEqual(emitted.get(table+20),{addr:table+20,data:head,tag:0});
+        assert.deepEqual(emitted.get(table+28),{addr:table+28,data:0x03030201,tag:0x0505});
+        assert.equal(end.catalogBoundaries.selectorBoundaryAliasesLowered,2);
+        assert(!emitted.has(table+36));
+        nextOwner[abs(owner)+1]^=1;
+        assert.equal(inspect(nextOwner,full,frames,more,[{base:owner,selectors}]).catalogBoundaries.selectorBoundaryAliasesLowered,0);
         const missing=new Map(frames);missing.delete(head+4*2);
         assert.equal(inspect(withPointers,full,missing,pointers).catalogBoundaries.animationPointerSourcesLowered,0);
         for(const off of [pairPal+4,pairPal+8]){

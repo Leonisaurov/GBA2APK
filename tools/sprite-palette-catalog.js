@@ -2,11 +2,11 @@
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
-function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map(),animationPointers=new Map()){
+function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map(),animationPointers=new Map(),effectSelectors=[]){
     const catalogTermination={canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
         nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0};
     const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
-        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
+        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -23,6 +23,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
         const word=(lo|(hi<<16))>>>0;
         return w(addr-ROM)===word?word:null;
     };
+    const selectors=new Map(effectSelectors.filter(x=>x.selectors?.length===12).map(x=>[x.base,x.selectors]));
     const animationPointer=addr=>{
         const target=animationPointers.get(addr);
         return Number.isInteger(target)&&valid(addr-ROM,4)&&w(addr-ROM)===target&&animWord(target)!==null?target:null;
@@ -263,7 +264,26 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
                                 catalogBoundaries.animationBoundaryAliasesLowered++;
                                 for(let p=q+8,i=0;i<16;p+=8,i++){
                                     const source=animationPointer(p),tag=animationPointer(p+4);
-                                    if(source===null||tag===null||loader.rows.has(p)||sources.length>=512)break;
+                                    if(source===null||loader.rows.has(p)||sources.length>=512)break;
+                                    if(tag===null){
+                                        // At the end of the pointer list, the
+                                        // next owner is a separately proved
+                                        // selector, not another animation.
+                                        const start=p+4,bytes=selectors.get(start);
+                                        if(i>=2&&bytes&&valid(start-ROM,12)&&bytes.every((v,j)=>
+                                            Number.isInteger(v)&&v>=0&&v<=255&&rom.readUInt8(start-ROM+j)===v)){
+                                            loader.rows.set(p,{addr:p,data:source,tag:bytes[0]|bytes[1]<<8});
+                                            catalogBoundaries.selectorBoundaryAliasesLowered++;
+                                            const addr=p+8,data=(bytes[4]|bytes[5]<<8|bytes[6]<<16|bytes[7]<<24)>>>0;
+                                            // Preserve the actual IWRAM read;
+                                            // never supply a cached payload.
+                                            if(data>>>24===3&&!loader.rows.has(addr)){
+                                                loader.rows.set(addr,{addr,data,tag:bytes[8]|bytes[9]<<8});
+                                                catalogBoundaries.selectorBoundaryAliasesLowered++;
+                                            }
+                                        }
+                                        break;
+                                    }
                                     // Not a palette asset by location. The
                                     // actual halfword copy is typed only
                                     // if all 32 bytes can be reconstructed
