@@ -54,6 +54,14 @@ function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,travers
         ].entries())l(p+off,reg,p+0x200+4*i,value);
         [0x2310,0x3410,0x3101,0x3710,0x9200,0x449b,0x9401,0x2904,0xd000,0xe73e]
             .forEach((v,i)=>h(p+0x1ac+2*i,v));
+        for(const [off,rd,ops] of [
+            [0x9c,5,[0x0080,0x0124,0x900e,0x5928,0x0084,0x59a5]],
+            [0x104,5,[0x00a4,0x5928,0x0084,0x59a5,0x46a0]],
+            [0x166,0,[0x4655,0x00ad,0x5944,0x00a5,0x59a8]],
+        ]){
+            l(p+off,rd,p+0x200,ROM+0x500+shift+8*columns*rows);
+            ops.forEach((v,i)=>h(p+off+2*(i+1),v));
+        }
         h(p+0x6c,0x4770);
         w(0xd4,ROM+p+0x3f+shift);
     }
@@ -142,6 +150,24 @@ for(const shape of [
 for(const shift of [0,0x40]){
     const b=fixture({...shapes[0],shift,traversal:true,move:true}),a=mode.collect(b);
     assert.equal(a.moveTraversals.length,1);
+    const destinations=[...a.sites.values()].filter(x=>x.role==="moveDestination");
+    assert.equal(destinations.length,3);
+    for(const site of destinations){
+        const g={direction:0,rw(){return this.direction;}};
+        const emit=new Function("g","R",mode.expression(site,"R[15]=-1;"));
+        for(const [direction,row,lane,answer] of [[4,1,2,6],[8,3,0,3]]){
+            g.direction=direction;
+            const run=off=>{
+                const R=Array(16).fill(0);R[1]=row;R[6]=RAM;R[13]=0x03007e00;
+                R[site.baseReg]=site.table;R[site.indexReg]=off;
+                emit(g,R);return R;
+            };
+            const start=16*(direction+row);
+            assert.equal(run(start+4*lane)[site.rd],answer);
+            assert.equal(run(start+16)[15],-1);
+            assert.equal(run(start+4*lane+1)[15],-1);
+        }
+    }
     assert.deepEqual([...a.sites.values()].filter(x=>x.role==="moveTraversal").map(x=>x.lane),[0,1,2,3]);
     for(const [at,width,op] of [[0xfac+6,2,0x370f],[0xe40,2,0x683c],[0x1004,4,ROM+0x584+shift]]){
         const bad=Buffer.from(b);bad.writeUIntLE(op,at+shift,width);

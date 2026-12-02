@@ -248,6 +248,20 @@ function collect(rom){
         reads.forEach(([offset,baseReg,rd],lane)=>{
             sites.set(ROM+p+offset,{role:"moveTraversal",table:plan.table,grid:plan.grid,baseReg,rd,lane});
         });
+        for(const [offset,baseReg,indexReg,rd,body] of [
+            [0x9c,5,4,0,[0xffff,0x0080,0x0124,0x900e,0x5928,0x0084,0x59a5]],
+            [0x104,5,4,0,[0xffff,0x00a4,0x5928,0x0084,0x59a5,0x46a0]],
+            [0x166,0,5,4,[0xffff,0x4655,0x00ad,0x5944,0x00a5,0x59a8]],
+        ]){
+            const q=p+offset,ref=ldr(q,baseReg);
+            if(!ref||ref.value!==plan.table||!fit(q,body.length*2)||
+                !body.every((v,i)=>v===0xffff||h(q+2*i)===v)||
+                intersects(start,end,ref.literal,ref.literal+4))continue;
+            const inside=body.findIndex(v=>v===0x5928||v===0x5944),site=ROM+q+inside*2;
+            if(!sites.has(site))sites.set(site,{role:"moveDestination",table:plan.table,
+                grid:plan.grid,baseReg,indexReg,rd});
+        }
+
     }
     for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile,update}] of candidates){
         const counts=update?updateCounts:consumerCounts,count=counts.get(target)??0;
@@ -312,6 +326,16 @@ function expression(site,fallback){
             R[6]==${hex(coords)}+2*(R[5]-${hex(cell)})&&R[9]==${hex(cell+bytes)}){
             R[${role==="gridX"?1:2}]=${off};
         }else { ${fallback} }`;
+    }
+    if(role==="moveDestination"){
+        const {grid,table,baseReg,indexReg,rd}=site,order="g.rw(R[13]+88)",off=`R[${indexReg}]`;
+        const rowStart=`(16*(R[1]+${order}))`,lane=`((${off}-${rowStart})>>>2)`;
+        const i=`(R[1]*4+${lane})`;
+        const val=`(${order}==0?${lane}*4+R[1]:${order}==4?${i}:${order}==8?15-${i}:(3-${lane})*4+R[1])`;
+        return `if(R[6]==${hex(grid.cell)}&&R[${baseReg}]==${hex(table)}&&R[1]>=0&&R[1]<4&&(R[13]&3)==0&&
+            ((R[13]>=0x02000000&&R[13]<=0x0203ff78)||(R[13]>=0x03000000&&R[13]<=0x03007f78))&&
+            ${order}>=0&&${order}<16&&(${order}&3)==0&&${off}>=${rowStart}&&
+            ${off}<${rowStart}+16&&(${off}&3)==0){R[${rd}]=${val};}else { ${fallback} }`;
     }
     if(role==="moveTraversal"){
         const {grid,table,lane,baseReg,rd}=site,order="g.rw(R[13]+88)",i=`(R[1]*4+${lane})`;
