@@ -1299,7 +1299,7 @@ function buildBlockTop(addr, thumb, queue) {
           ["tile-upload-dimensions",uploadLayouts?.sites.get(a)],["fifo-offsets",fifoOffsets?.sites.get(a)],
           ["erased-save-slot",erasedSlotScan?.sites.get(a)],["ordinary-cart-mode",ordinaryCartMode?.sites.get(a)],
           ["gbfs-archive",gbfsArchiveLookup?.sites.get(a)],["gbfs-member",gbfsMemberLookup?.sites.get(a)],
-          ["gbfs-effects",gbfsEffect?.sites.get(a)],["maxmod-directory",maxmodDirectory?.sites.get(a)],["maxmod-instrument-direct",maxmodInstrument?.directSites?.get(a)],["maxmod-sample-direct",maxmodSample?.updater?.sites.get(a)],["maxmod-ui-effect",maxmodPcm?.thumbSites?.get(a)],["maxmod-sine",maxmodPitch?.sine?.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
+          ["gbfs-effects",gbfsEffect?.sites.get(a)],["maxmod-directory",maxmodDirectory?.sites.get(a)],["maxmod-instrument-direct",maxmodInstrument?.directSites?.get(a)],["maxmod-sample-direct",maxmodSample?.updater?.sites.get(a)],["maxmod-ui-effect",maxmodPcm?.thumbSites?.get(a)],["maxmod-sine",maxmodPitch?.sine?.get(a)],["maxmod-fraction",maxmodPitch?.fraction?.sites.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
           ["vram-tile-table",vramUploads?.tableSites.get(a)],["connected-tile-index",vramUploads?.edgeLookupSites.get(a)],["tile-pointer-row",vramUploads?.pointerLookupSites.get(a)],["tagged-slice",taggedSlices?.sites.get(a)],
           ["packed-slice",sliceTiles?.sites.get(a)],["atlas-index",atlasIndices?.sites.get(a)],
           ["scalar-field",field],
