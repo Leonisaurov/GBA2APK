@@ -67,6 +67,8 @@
   const rom={length:romSize,
     readUInt32LE:function(i){return Number(bridge.word(i));},
     readInt32LE:function(i){return Number(bridge.word(i))|0;},
+    readInt16LE:function(i){return Number(bridge.half(i))<<16>>16;},
+    readInt8:function(i){return Number(bridge.octet(i))<<24>>24;},
     readUInt16LE:function(i){return Number(bridge.half(i));},
     matchMaskedWords:maskedWordMatches,
     matchWords:function(value,start,end,max){return maskedWordMatches(0xffffffff,value,start,end,max);},
