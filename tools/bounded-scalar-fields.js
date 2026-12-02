@@ -1839,11 +1839,36 @@ function scopedRangeStrings(rom,refs,find,armSites){
             tail(b,0x23c0,0x1fd1)&&eq(a+26,[0x4640,0x4652,0x2160])&&
             eq(b+26,[0x465a,0x2170,0x4640])&&bl(a+32)===place&&bl(b+32)===place;
         if(more)ranges.push([a,a-12,6],[b,b-12,7]);
+        // The mode loop can return to two earlier locals in the same
+        // frame. The destructor is now called directly on the stack
+        // object rather than expressed as an inline pointer check.
+        const c=p-0x8e,d=p-0x5e,branch=b+42,drop=bl(c+16);
+        const loop=more&&eq(branch-6,[0x464b,0x2b00,0xd100])&&fit(branch,2)&&
+            (h(branch)&0xf800)===0xe000&&branch+4+((h(branch)<<21)>>20)===c-20;
+        if(loop&&fit(drop,2)&&bl(d+14)===drop&&bl(c)===ctor&&bl(d)===ctor&&bl(c+8)===assign&&bl(d+8)===assign&&
+            eq(c-20,[0x23db,0x009b,0x4698])&&eq(c-12,[0x2300,0x1f11,0x44a8,0x0020,0x961a,0x370b])&&
+            eq(c+4,[0x0021,0x4640])&&eq(c+12,[0x00ff,0x0020])&&
+            eq(c+20,[0x003a,0x4640,0x2160])&&bl(c+26)===place&&
+            eq(d-18,[0x23f6,0x009b,0x469c])&&eq(d-10,[0x4465,0x1f11,0x2300,0x0020,0x961a])&&
+            eq(d+4,[0x0021,0x0028])&&eq(d+12,[0x0020])&&
+            eq(d+18,[0x003a,0x2170,0x0028,0x3208])&&bl(d+26)===place&&eq(d+30,[0xe078]))
+            ranges.push([c,c-14,4],[d,d-12,4]);
+        // A nonzero early selector takes the same two-owner operations
+        // before the other rendering branch.
+        const e=frame+0x42,f=frame+0x76;
+        if(eq(frame+40,[0x681a,0x23b6,0x005b,0x5cd3,0x4699,0x2b00,0xd100,0xe0f3])&&
+            eq(e-8,[0x2300,0x1f11,0x0020,0x961a])&&finish(e,0x0038)&&
+            eq(e+26,[0x0038,0x2270,0x2160])&&bl(e+32)===place&&
+            eq(f-16,[0x238a])&&eq(f-12,[0x009b,0x1fd1,0x0020,0x18ef,0x2300,0x961a])&&
+            finish(f,0x0038)&&eq(f+26,[0x0038,0x2278,0x2170])&&bl(f+32)===place)
+            ranges.push([e,e-10,4],[f,f-14,7]);
+
+
         for(const [call,lit,length] of ranges){
             const end=literal(lit,2);
             if(!end)continue;
             const first=end.end-ROM-length,owner=128,dest=136,limit=dest+length+1;
-            if(!fit(first,length)||[[frame,(more?b:p)+36-frame],[end.pool,4],[ctor,0x4e],[ref.off,ARM_REFERENCE_COPY.length*4]]
+            if(!fit(first,length)||[[frame,(more?b+44:p+36)-frame],[end.pool,4],[ctor,0x4e],[ref.off,ARM_REFERENCE_COPY.length*4]]
                 .some(([a,n])=>first<a+n&&a<first+length))continue;
             const chars=Array.from({length},(_,i)=>rom.readUInt8(first+i));
             if(chars.some(c=>c<32||c>126)||chars.filter(c=>c>=65&&c<=90||c>=97&&c<=122).length<2)continue;

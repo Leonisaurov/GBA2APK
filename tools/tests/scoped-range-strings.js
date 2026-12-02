@@ -225,7 +225,7 @@ for(let i=0;i<2;i++){
 console.log("PASS both paired short dialog labels, stack owners, byte limits, and live mutation fallback");
 for(const d of [0,0x82,0x84]){
     const {b,ctor,bank,src}=fixture(0),p=0x1300+d,peer=p-0x34,frame=p-0x25e,
-        pool=0x1690,first=src+0x120,second=first+0x10,a=p+0x52,z=p+0x88,third=first+0x20,fourth=first+0x30+(d===0x82?2:d===0x84?1:0);
+        pool=0x1600,first=src+0x120,second=first+0x10,a=p+0x52,z=p+0x88,third=first+0x20,fourth=first+0x30+(d===0x82?2:d===0x84?1:0);
     const h=(a,v)=>b.writeUInt16LE(v,a),seq=(a,...ops)=>ops.forEach((op,n)=>h(a+2*n,op));
     const bl=(a,q)=>{const v=q-a-4;seq(a,0xf000|(v>>12&2047),0xf800|(v>>1&2047));};
     const lit=(a,q,t)=>{h(a,0x4a00|((q-((a+4)&~3))/4));b.writeUInt32LE(ROM+t,q);};
@@ -290,5 +290,35 @@ for(const d of [0,0x82,0x84]){
         R[1]=src+offset;R[0]=dst+offset;R[2]++;assert.equal(use(R,g,P),false);
     }
     const blocked=Buffer.from(b);blocked[second+1]=0;assert.equal(pick(blocked).length,(fourth&1)?3:2);
+    const c=p-0x8e,m=p-0x5e,branch=z+42,fifth=first+0x50,sixth=first+0x60;
+    seq(branch-6,0x464b,0x2b00,0xd100,0xe000|(((c-20-branch-4)>>1)&2047));
+    seq(c-20,0x23db,0x009b,0x4698);lit(c-14,pool+16,fifth+4);
+    seq(c-12,0x2300,0x1f11,0x44a8,0x0020,0x961a,0x370b);bl(c,ctor);
+    seq(c+4,0x0021,0x4640);bl(c+8,0x1620);seq(c+12,0x00ff,0x0020);bl(c+16,0x162c);
+    seq(c+20,0x003a,0x4640,0x2160);bl(c+26,0x1628);
+    seq(m-18,0x23f6,0x009b,0x469c);lit(m-12,pool+20,sixth+4);
+    seq(m-10,0x4465,0x1f11,0x2300,0x0020,0x961a);bl(m,ctor);
+    seq(m+4,0x0021,0x0028);bl(m+8,0x1620);seq(m+12,0x0020);bl(m+14,0x162c);
+    seq(m+18,0x003a,0x2170,0x0028,0x3208);bl(m+26,0x1628);seq(m+30,0xe078);
+    b.write("Here! neighbor",fifth);b.write("Away? neighbor",sixth);
+    const existing=cases.length;
+    assert.equal(pick(b).length,existing+2);
+    const e=frame+0x42,f=frame+0x76,seventh=first+0x70,eighth=first+0x81;
+    seq(frame+40,0x681a,0x23b6,0x005b,0x5cd3,0x4699,0x2b00,0xd100,0xe0f3);
+    lit(e-10,0x14a0,seventh+4);seq(e-8,0x2300,0x1f11,0x0020,0x961a);
+    seq(f-16,0x238a);lit(f-14,0x14a4,eighth+7);seq(f-12,0x009b,0x1fd1,0x0020,0x18ef,0x2300,0x961a);
+    for(const [q,y,x] of [[e,0x2270,0x2160],[f,0x2278,0x2170]]){
+        bl(q,ctor);seq(q+4,0x0038,0x0021);bl(q+8,0x1620);
+        seq(q+12,0x981a,0x42b0,0xd003,0x68a1,0x3101);bl(q+22,0x1624);
+        seq(q+26,0x0038,y,x);bl(q+32,0x1628);
+    }
+    b.write("Then! neighbor",seventh);b.write("Forward neighbor",eighth);
+    assert.equal(pick(b).length,existing+4);
+    const path=Buffer.from(b);path.writeUInt16LE(0xd101,frame+52);assert.equal(pick(path).length,existing+2);
+
+    for(const [off,k] of [[branch,0xe000],[m+16,0xf800],[c+24,0x2170]]){
+        const wrong=Buffer.from(b);wrong.writeUInt16LE(k,off);assert.equal(pick(wrong).length,existing+2);
+    }
+
 }
-console.log("PASS four sequential short ranges through R7 and R8, two Thumb-pool alignments, saved frame ownership and strict fallback");
+console.log("PASS eight scoped short ranges through R7 and R8, two Thumb-pool alignments, saved frame ownership and strict fallback");
