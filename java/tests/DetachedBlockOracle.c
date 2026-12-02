@@ -9,9 +9,9 @@
 #include <string.h>
 #define RAM UINT32_C(0x02001000)
 int main(void){
-    uint32_t key,mask;unsigned ld,wb,rn,offset,empty;char mode[3];
-    while(scanf("%" SCNx32 " %2s %u %u %u %" SCNx32 " %u %u",
-                 &key,mode,&ld,&wb,&rn,&mask,&offset,&empty)==8){
+    uint32_t key,mask;unsigned ld,wb,rn,offset,empty,cond,z;char mode[3];
+    while(scanf("%" SCNx32 " %2s %u %u %u %" SCNx32 " %u %u %u %u",
+                 &key,mode,&ld,&wb,&rn,&mask,&offset,&empty,&cond,&z)==10){
         uint32_t r[16],words[48];
         const unsigned thumb=key&1;
         const uint32_t address=key&~UINT32_C(1);
@@ -27,20 +27,26 @@ int main(void){
         uint32_t first=base,next=base;
         if(mode[0]=='i'){if(mode[1]=='b')first+=4;next+=distance;}
         else{first-=distance;next-=distance;if(mode[1]=='a')first+=4;}
-        unsigned slot=(first-RAM)/4;
-        for(unsigned i=0;i<n;i++,slot++){
+        unsigned slot=(first-RAM)/4,accesses=0;
+        uint32_t addresses[16],values[16];
+        const unsigned execute=cond==14||(cond==0&&z)||(cond==1&&!z);
+        if(execute)for(unsigned i=0;i<n;i++,slot++){
             const unsigned which=ordered[i];
             if(ld)r[which]=which==15?words[slot]&~(thumb?1u:3u):words[slot];
             // Empty Thumb STM stores the pipelined PC plus one halfword.
             // mGBA 0.10.5 src/gba/memory.c: STM_LOOP empty-mask case.
             else if(which==15)words[slot]=address+(thumb?6:12);
             else words[slot]=(which==rn&&wb&&i!=0)?next:r[which];
+            addresses[accesses]=RAM+4*slot;
+            values[accesses++]=words[slot];
         }
-        if(wb&&(!ld||!(mask&(1u<<rn))))r[rn]=next;
+        if(execute&&wb&&(!ld||!(mask&(1u<<rn))))r[rn]=next;
         printf("%" PRIx32,key);
         for(unsigned i=0;i<16;i++)printf(" %08" PRIx32,r[i]);
-        printf(" %08x",0x1f|(thumb?32:0));
+        printf(" %08x",0x1f|(thumb?32:0)|(z?0x40000000:0));
         for(unsigned i=0;i<48;i++)printf(" %08" PRIx32,words[i]);
+        printf(" |");
+        for(unsigned i=0;i<accesses;i++)printf(" %c:%08" PRIx32 ":%08" PRIx32,ld?'r':'w',addresses[i],values[i]);
         putchar('\n');
     }
     return !feof(stdin);
