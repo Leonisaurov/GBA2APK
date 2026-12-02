@@ -238,6 +238,17 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert(!api.installable(addPc)[0].instructions.some(ins=>ins.offset===addSite+2));
         fs.writeFileSync(`${process.argv[2]}/cpuset-addpc-${id}.gba`,addPc);
         fs.writeFileSync(`${process.argv[2]}/cpuset-addpc-${id}.expect`,[dest,"addpc",addTarget,0x68+id,addDelta].join(" ")+"\n");
+        const regPc=Buffer.from(b),rm=id?8:6,amount=id?1:2;
+        regPc.fill(0,src,src+32);
+        regPc.writeUInt16LE(0x4778,src);
+        const rp=(at,op)=>regPc.writeUInt32LE(op>>>0,src+at);
+        rp(4,0xe3500001);rp(8,0xe3a00000|rm<<12|(4>>>amount));
+        rp(12,0x108ff000|amount<<7|rm); // ADDNE pc,pc,Rm,LSL #amount
+        rp(16,0xe3a00021);rp(20,0xe12fff1e);
+        rp(24,0xe3a00043);rp(28,0xe12fff1e);
+        assert(api.installable(regPc)[0].instructions.some(ins=>ins.offset===24&&!ins.thumb));
+        fs.writeFileSync(`${process.argv[2]}/cpuset-regpc-${id}.gba`,regPc);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-regpc-${id}.expect`,[dest,"armpc",24,ROM+ret+1].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");
