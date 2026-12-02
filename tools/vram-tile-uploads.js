@@ -136,6 +136,9 @@ function vramTileUploads(rom,banks){
         if(bgRows.length&&addCases(entry,bgRows))
             plans.push({entry,first:ROM+first+34,copies:bgRows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
+    for(const {entry,row,first} of sceneObjPairs(rom,fit,literal,call,entries,banks||[])){
+        if(addCases(entry,[row]))plans.push({entry,first:ROM+first,copies:[row].map(({link,source,dst,n})=>({link,source,dst,n}))});
+    }
     // A bounded Thumb dispatch may select a page through separate literal
     // producers which merge into a single descriptor publication and copy.
     // Never treat the literal adjacent to the shared tail as dominating it.
@@ -258,6 +261,35 @@ function pairedObjPages(rom,fit,literal,call,entries,halves,banks){
             bgRows.length=0;
         out.push({entry,first:p,rows,bgRows});
         if(out.length===8)break;
+    }
+    return out;
+}
+// The list scene's descriptor-install loop ends in an exact two-tile
+// OBJ upload. Width, destination and the actual ARM copy owner are proved.
+function sceneObjPairs(rom,fit,literal,call,entries,banks){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const find=require("./halfword-candidates");
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x),out=[];
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    for(const p of find(rom,0xffff,0x2240,0xc8,rom.length-32)){
+        if(!eq(p-8,0x3703,0x3618,0x2b0f,0xd1c9)||!eq(p+6,0x9c04)||
+            !eq(p+14,0x2284,0x003e,0x23cc,0x3e18,0x01d2,0x0039,0x61b2))continue;
+        const q=call(p+8),source=literal(p+2,1),dst=literal(p+4,0),owner=literal(p+12,7),
+            off=source-ROM,n=64;
+        if(!fit(q,12)||(q&3)||w(q)!==0xe7fd4778||w(q+4)!==0xe51ff004||
+            !entries.has(w(q+8)-56)||source===null||(source&3)||!fit(off,n)||
+            dst===null||(dst&31)||dst<0x06010000||dst+n>0x06018000||
+            owner===null||(owner&3)||owner<0x03000000||owner+16>0x03008000)continue;
+        const protectedRanges=[[p-8,36],[q,12],...[p+2,p+4,p+12].map(a=>[pool(a),4]),
+            ...banks.map(b=>[b.source-ROM,b.bytes])];
+        if(protectedRanges.some(([a,len])=>off<a+len&&a<off+n))continue;
+        const bytes=Array.from({length:n},(_,i)=>rom.readUInt8(off+i));
+        if([0,32].some(i=>{
+            const tile=bytes.slice(i,i+32),colors=new Set(tile.flatMap(x=>[x&15,x>>>4]));
+            return new Set(tile).size<4||colors.size<3||!colors.has(0);
+        })||bytes.slice(0,32).every((x,i)=>x===bytes[i+32]))continue;
+        out.push({entry:w(q+8)-56,first:p,row:{link:(ROM+p+12)|1,source,dst,n,bytes}});
+        if(out.length>8)return [];
     }
     return out;
 }

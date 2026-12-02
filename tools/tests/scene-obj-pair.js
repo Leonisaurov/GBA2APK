@@ -1,0 +1,53 @@
+"use strict";
+const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
+const {vramTileUploads,emit}=require("../vram-tile-uploads"),COPY=require("../bounded-scalar-fields").armReferenceCopyBody();
+const ROM=0x08000000;
+for(let i=0;i<2;i++){
+    const b=Buffer.alloc(0x2000),p=0x600+0x20*i,pool=p+0x80,a=0x1300+0x80*i,entry=0x03001100+0x100*i,
+        owner=0x03004000+i*0x80,dest=0x06010020+0x40*i,veneer=0xc00,link=ROM+p+13;
+    const h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p),
+        seq=(p,...a)=>a.forEach((op,j)=>h(p+2*j,op)),
+        lit=(p,r,q,v)=>{h(p,0x4800|(r<<8)|((q-((p+4)&~3))/4));w(q,v);};
+    COPY.forEach((op,j)=>w(0x300+4*j,op));
+    const banks=[{source:ROM+0x300,dest:entry,bytes:COPY.length*4,
+        instructions:COPY.map((op,j)=>({offset:j*4,width:4,thumb:false}))}];
+    seq(p-8,0x3703,0x3618,0x2b0f,0xd1c9,0x2240);lit(p+2,1,pool,ROM+a);lit(p+4,0,pool+4,dest);
+    const d=(veneer-(p+12))>>1;seq(p+6,0x9c04,0xf000|((d>>11)&2047),0xf800|(d&2047));
+    lit(p+12,7,pool+8,owner);seq(p+14,0x2284,0x003e,0x23cc,0x3e18,0x01d2,0x0039,0x61b2);
+    w(veneer,0xe7fd4778);w(veneer+4,0xe51ff004);w(veneer+8,entry+56);
+    for(let j=0;j<64;j++)b[a+j]=((j+i)%5)*16+(((j>>>2)+i)%9);
+    const fn=x=>vramTileUploads(x,banks),plan=fn(b),row=plan.plans[0]?.copies[0];
+    assert.deepEqual(row,{source:ROM+a,dst:dest,link,n:64});
+    for(const [at,value,sz] of [[p-6,0x361c,2],[p,0x2220,2],[pool+4,0x06000020,4],
+        [veneer+8,entry+60,4],[pool+8,0x040000d4,4]]){
+        const x=Buffer.from(b);x["writeUInt"+8*sz+"LE"](value,at);
+        assert.equal(fn(x).plans.length,0);
+    }
+    const copy=Buffer.from(b);b.copy(copy,a+32,a,a+32);assert.equal(fn(copy).plans.length,0);
+    const neighbor=Buffer.from(b);neighbor[a+64]=0x4a;assert.deepEqual(fn(neighbor).dispatches,plan.dispatches);
+    if(process.argv[2]){
+        const folder=path.join(process.argv[2],String(i));fs.mkdirSync(folder,{recursive:true});
+        emit(folder,plan.dispatches);
+        fs.writeFileSync(path.join(folder,"PairProbe.java"),`package com.gba2apk.game;
+class Game{final int[] R=new int[16];int rw(int address){throw new AssertionError("unrelated");}}
+public class PairProbe{
+ public static void main(String[] a){
+  Game g=new Game();int[] r=g.R;
+  int start=${ROM+a},destination=${dest};
+  for(int i=0;i<2;i++){
+   r[0]=destination+32*i;r[1]=start+32*i;r[2]=32-32*i;r[14]=${link};
+   if(NativeVramTiles.Site0.find(g)<0)throw new AssertionError("miss");
+   NativeVramTiles.Site0.apply(g);
+   int[] want={${Array.from({length:16},(_,j)=>"0x"+b.readUInt32LE(a+4*j).toString(16)).join(",")}};
+   for(int j=0;j<8;j++)if(r[3+j]!=want[i*8+j])throw new AssertionError("word");
+  }
+  r[0]=destination+64;r[1]=start+64;r[2]=0;
+  if(NativeVramTiles.Site0.find(g)>=0)throw new AssertionError("outside the pair");
+  r[0]=destination;r[1]=start;r[2]=32;r[14]+=2;
+  if(NativeVramTiles.Site0.find(g)>=0)throw new AssertionError("wrong caller");
+ }
+}
+`);
+    }
+}
+console.log("PASS exact two-tile OBJ upload in two relocated scenes");
