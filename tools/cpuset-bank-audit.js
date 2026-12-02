@@ -333,6 +333,10 @@ function classify(rom,bank,details=false){
                     }
                 }
                 next=false;
+            }else if(instr===0x46ff){
+                // MOV PC,PC reads architectural Thumb PC (+4). Unlike
+                // BX PC, it keeps Thumb state and bit 1 of the fetch.
+                edge(p+4,true);next=false;
             }else if((instr&0xff00)===0xbd00)next=false;
             else if((instr&0xf800)===0x4800)pool(((p+4)&~3)+4*(instr&255));
             else if((instr&0xff87)===0x4687||(instr&0xff87)===0x4487||

@@ -13,6 +13,16 @@ public final class CpuSetBankProbe {
         Game unrelated=new Game(new byte[0]);unrelated.R[1]=bank;unrelated.R[14]=0x08000401;
         if(NativeCpuSetBank.copy0(unrelated))throw new AssertionError("se aceptó un llamador no probado");
         g.stepFrame(700000);
+        if(args.length>1&&args[1].equals("movpc")){
+            int target=bank+Integer.parseInt(args[2]);
+            if(!Program.NO_CARTRIDGE||g.R[0]!=Integer.parseInt(args[3])||g.R[4]!=(bank|1)||
+                g.R[7]!=0x49||(g.CPSR&32)==0)
+                throw new AssertionError("MOV PC,PC changed phase, state or executed the skipped canary");
+            g.requireStartupCode(target,2);
+            reject(()->g.requireStartupCode(target-2,2),"todavía no preparada");
+            System.out.println("PASS copied Thumb MOV PC,PC preserves halfword phase and skips canary");
+            return;
+        }
         if(args.length>1&&args[1].equals("literal")){
             if(!Program.NO_CARTRIDGE||g.R[7]!=0x49||g.R[0]!=Integer.parseInt(args[2])||
                 g.R[3]!=bank+16||(g.CPSR&32)==0)

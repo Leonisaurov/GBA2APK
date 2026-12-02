@@ -183,6 +183,16 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert.deepEqual(api.installable(literalBranch)[0].guardedCalls,[{offset:2,reg:3,target:dest+16}]);
         fs.writeFileSync(`${process.argv[2]}/cpuset-literal-${id}.gba`,literalBranch);
         fs.writeFileSync(`${process.argv[2]}/cpuset-literal-${id}.expect`,[dest,"literal",0x67+id].join(" ")+"\n");
+        const movePc=Buffer.from(b),site=id*2,pcLanding=site+4;
+        movePc.fill(0,src,src+32);
+        movePc.writeUInt16LE(0x46c0,src);
+        movePc.writeUInt16LE(0x46ff,src+site);
+        movePc.writeUInt16LE(0x24ee,src+site+2);
+        movePc.writeUInt16LE(0x2072+id,src+pcLanding);
+        movePc.writeUInt16LE(0x4770,src+pcLanding+2);
+        assert(!api.installable(movePc)[0].instructions.some(ins=>ins.offset===site+2));
+        fs.writeFileSync(`${process.argv[2]}/cpuset-movpc-${id}.gba`,movePc);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-movpc-${id}.expect`,[dest,"movpc",pcLanding,0x72+id].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");
