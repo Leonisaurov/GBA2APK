@@ -1013,7 +1013,7 @@ public final class Game {
     int ldrsh(int a){return (a&1)==0 ? (short)rh(a) : (byte)rb(a);}
     int copyStackWord(int offset){
         int sp=R[13]+offset;
-        if((sp&3)!=0)return -1;
+        if((sp&3)!=0||!residentRamDmaRange(sp,0,4,1)||!workRamSourceIsMaterialized(sp,0,4,1))return -1;
         byte[] ram;
         if(sp>=0x02000000&&sp<=0x0203fffc){ram=ewram;sp-=0x02000000;}
         else if(sp>=0x03000000&&sp<=0x03007ffc){ram=iwram;sp-=0x03000000;}
@@ -1598,7 +1598,7 @@ public final class Game {
         return dmaPhysicalRange(a,step,width,count,0x02000000,0x02040000)||
             dmaPhysicalRange(a,step,width,count,0x03000000,0x03008000);
     }
-    private boolean videoDmaSourceIsMaterialized(int a,int step,int width,int count){
+    private boolean workRamSourceIsMaterialized(int a,int step,int width,int count){
         int last=a+step*(count-1);
         int low=Math.min(a,last),end=Math.max(a,last)+width;
         boolean internal=(a>>>24)==3;
@@ -1638,7 +1638,7 @@ public final class Game {
             if(timedVideoArmCount==null||(c&0x0a00)!=0)return false;
             count=timedVideoArmCount[i];
             if(count<1||!residentRamDmaRange(s,ss,unit,count)||
-                !videoDmaSourceIsMaterialized(s,ss,unit,count)||!uncontendedVBlankVideoDma(i,when,s,d,ds,unit,count,armedAtTrigger))return false;
+                !workRamSourceIsMaterialized(s,ss,unit,count)||!uncontendedVBlankVideoDma(i,when,s,d,ds,unit,count,armedAtTrigger))return false;
         }
         timedRamControl[i]=c;
         return timedRamDma.request(i,timedRamDma.now(),new TimedDma.Transfer(s,d,unit,count,ss,ds,dm==3));
