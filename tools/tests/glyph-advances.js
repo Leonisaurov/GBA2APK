@@ -51,6 +51,18 @@ try{
         for(const [address,kind] of [[renderA+0x46,"glyphAdvance"],[renderA+0x5c,"glyphShift"],
             [renderB+0x34,"glyphShift"],[renderB+0xe2,"glyphAdvance"]])
             assert.match(combined.sites.get(ROM+address),new RegExp(kind));
+        const bank={source:ROM+renderB-8,dest:0x03000be0|(renderB&3),bytes:0x118};
+        const inst={thumb:true,width:2,offset:8+0x34};
+        assert.equal(api.relocatedGlyphMetric(combined,bank,inst),combined.sites.get(ROM+renderB+0x34));
+        assert.equal(api.relocatedGlyphMetric(combined,{...bank,dest:bank.dest+0x104},inst),
+            combined.sites.get(ROM+renderB+0x34)); // different RAM address, same proven owner
+        for(const [wrongOwner,wrongInst] of [
+            [{...bank,source:bank.source+4},inst], // same runtime PC, different ROM opcode
+            [{...bank,source:bank.source+12},{...inst,offset:inst.offset-12}], // same ROM opcode, clipped owner
+            [{...bank,bytes:0x100},inst], // excludes the literal pool
+            [{...bank,dest:bank.dest+2},inst], // changed PC alignment
+            [bank,{...inst,thumb:false}],[bank,{...inst,width:4}],
+        ])assert.equal(api.relocatedGlyphMetric(combined,wrongOwner,wrongInst),null);
         assert.deepEqual(combined.offsets.get(base),shifts);
         for(const [address,value,count] of [[renderA+0x40,0x9d0b,3],[renderB+0xda,0x9906,3],
             [renderA+0x5c,0x5dad,3],[renderB+0x34,0x5c45,3],[start+188,0x0804,1]]){

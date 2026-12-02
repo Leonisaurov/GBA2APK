@@ -1345,7 +1345,7 @@ function prepareGlyphAdvances(rom){
         sites.set(ROM+p+26,`R[3]=NativeMenuText.glyphAdvance(g,R[3],R[6],${hex(base)});`);
         if(sites.size>16)return {sites:new Map(),banks:new Map()};
     }
-    const offsets=new Map();
+    const offsets=new Map(),relocated=new Map();
     const renderer=[
         {start:0x920a, pre:2, length:0x64, table:0, atlas:4,
             shape:[null,0x920a,null,0x9211,0x2207,0x2700,0x9316,0x464b,0x4692,null,0x2400,0x4693,0x9114,0x3a,0x9515,0x9317,0xe004,0x9b09,0x3401,0x3206,0x42a3,0xd073,0x6873,0x42a3,0xd200,0xe0ad,0x6833,0x5d1b,0x1f,0x3f20,0x2b20,0xd0f0,0x9d0a,0x7f,0x19e9,0x7849,0x4688,0x9911,0x468c,0x3b21,0x15b,0x990f,0x449c,0x9b10,0x8,0x4699,0x5ded,0x3108,0xad,0x9506],
@@ -1357,7 +1357,7 @@ function prepareGlyphAdvances(rom){
     const readLiteral=(pc,rd,hi)=>{
         const op=h(pc), pool=((pc+4)&~3)+4*(op&255);
         if((op>>>8)!==(0x48|rd)||pool<hi||pool+4>rom.length)return null;
-        return w(pool);
+        return {value:w(pool),end:pool+4};
     };
     if(banks.size)for(const r of renderer){
         for(const x of find(rom,0xffff,r.start,HEADER+2,rom.length-r.length+3)){
@@ -1366,20 +1366,33 @@ function prepareGlyphAdvances(rom){
             if(r.tail&&!([0x9904,0x468c,0x9b05,0x4463,0x785b,0x3301,0x18ff,0x9b03,0x3201,0x4293]
                 .every((op,i)=>h(p+0xda+2*i)===op)))continue;
             const rd=r.table===0?2:3;
-            const base=readLiteral(p+r.table,rd,hi), atlas=readLiteral(p+r.atlas,rd,hi);
-            if(!banks.has(base)||atlas===null)continue;
+            const metrics=readLiteral(p+r.table,rd,hi), tiles=readLiteral(p+r.atlas,rd,hi);
+            if(!metrics||!tiles||!banks.has(metrics.value))continue;
+            const base=metrics.value,atlas=tiles.value;
             const a=atlas-ROM,b=base-ROM;
             if(a<HEADER||(a&3)||a+94*32>rom.length||
                 (a<b+190&&b<a+94*32)||(a<hi&&p<a+94*32)||(b<hi&&p<b+190))continue;
             const values=Array.from({length:94},(_,i)=>rom.readUInt8(b+2+2*i));
             if(values.some(v=>v>3))continue;
             offsets.set(base,values);
-            for(const [kind,[at,d,address,reg]] of [["glyphAdvance",r.width],["glyphShift",r.shift]])
-                sites.set(ROM+p+at,`R[${d}]=NativeMenuText.${kind}(g,${address},R[${reg}],${hex(base)});`);
+            for(const [kind,[at,d,address,reg]] of [["glyphAdvance",r.width],["glyphShift",r.shift]]){
+                const site=ROM+p+at;
+                sites.set(site,`R[${d}]=NativeMenuText.${kind}(g,${address},R[${reg}],${hex(base)});`);
+                relocated.set(site,{start:ROM+p,end:ROM+Math.max(metrics.end,tiles.end)});
+            }
             if(sites.size>24)return {sites:new Map(),banks:new Map(),offsets:new Map()};
         }
     }
-    return {sites,banks,offsets};
+    return {sites,banks,offsets,relocated};
+}
+// RAM PCs are not identities: a copy plan must cover both the renderer and
+// its PC-relative metric/atlas literals at the same alignment.
+function relocatedGlyphMetric(plan,bank,ins){
+    if(!ins.thumb||ins.width!==2||!Number.isInteger(ins.offset)||(ins.offset&1)||ins.offset<0||
+        ins.offset+2>bank.bytes||((bank.dest^bank.source)&3))return null;
+    const site=bank.source+ins.offset,owner=plan?.relocated?.get(site);
+    if(!owner||bank.source>owner.start||bank.source+bank.bytes<owner.end)return null;
+    return plan.sites.get(site)??null;
 }
 function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,glyphAdvances,glyphShifts){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
@@ -1519,4 +1532,4 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeMenuText.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepareGlyphAdvances,prepare,decode,emit,directiveReads};
+module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads};
