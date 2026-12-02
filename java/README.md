@@ -577,3 +577,12 @@ un segundo R antes de colocar no altera la cola, y que un intercambio con
 el recuadro ocupado recupera la pieza sin consumir otra de la cola.
 La rama de control no pulsa R. Compara F799–900 en ambas ramas con los
 mismos límites de imagen: sólo se omite el pequeño cronómetro.
+
+`bash java/check-apotris-gameplay.sh --restart APOTRIS.gba MGBA_LIBRETRO.so CLASSPATH DIRECTORIO_NUEVO`
+reutiliza las clases ya compiladas. Arranca con cartucho de 0 bytes, sin
+save ni snapshot; provoca Game Over, selecciona Done, confirma el récord,
+elige Play Again y comprueba READY, tablero vacío, marcador cero y pieza
+nueva. Dos corridas prueban que Izquierda desplaza la pieza ocho píxeles y
+que el desplazamiento persiste al soltar. El movimiento se compara por
+separado en JVM y mGBA; no se exige que la nueva pieza o la cola sean
+idénticas. No certifica paridad visual ni ejecuta Android.
