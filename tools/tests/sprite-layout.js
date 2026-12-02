@@ -189,13 +189,14 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.equal(api.prepareIndexedDescriptors(badName).names.size,0);
     const badGuard=Buffer.from(b);badGuard.writeUInt16LE(0xd200,cmp+4);
     assert.equal(api.prepareIndexedDescriptors(badGuard).names.size,0);
+    b.write("test",text+4,"ascii");
     const clone=0x6200+id*0x100,end=clone+20+6*n;
     lit(clone-4,0,clone+0x80,ROM+nameList);h(clone-2,0xe005);
     seq(clone,[0x3014,0x1c6d,0x2d02,0xd101]);bl(clone+8,wrapper);
     seq(clone+12,[0x6841,0x2904,0xd1f6,0x6801]);
     for(let i=0;i<n;i++){
         const at=clone+20+6*i,reg=i+1===n?1:2;
-        seq(at,[0x7808|(i<<6)|reg,0x2800|(reg<<8)|"Test".charCodeAt(i),0xd100|(((clone-at-8)/2)&255)]);
+        seq(at,[0x7808|(i<<6)|reg,0x2800|(reg<<8)|"test".charCodeAt(i),0xd100|(((clone-at-8)/2)&255)]);
     }
     seq(end,[0x9863,0x4345]);lit(end+4,0,clone+0x80,ROM+nameList);
     seq(end+6,[0x1940,0x68c2,0x9d62,0x69e9,0x428a,0xd801]);bl(end+18,wrapper);
@@ -204,11 +205,40 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.equal(alternate.sites.size,21);assert.equal(alternate.names.size,2);
     assert.equal(alternate.sites.get(ROM+clone+12),"R[1]=NativeSpriteLayout.indexedNameField(g,R[0]+0,4);");
     assert.equal(alternate.sites.get(ROM+end-6),"R[1]=NativeSpriteLayout.indexedNameByte(g,R[1],3);");
-    for(const [off,value] of [[clone+4,0x2d03],[clone+22,0x2a61],[clone+20,0x7809],
+    for(const [off,value] of [[clone+4,0x2d03],[clone+28,0x2a45],[clone+20,0x7809],
             [end+16,0xd901],[end+24,0x00c9],[end+26,0x6801]]){
         const bad=Buffer.from(b);bad.writeUInt16LE(value,off);
         assert.equal(api.prepareIndexedDescriptors(bad).sites.size,13);
     }
+    const directory=dir+"/directory-"+id;
+    fs.mkdirSync(directory,{recursive:true});api.emit(directory,[],alternate);
+    const build=(name,lengthAt,nameAt,bytes,len,dst)=>{
+        const out=["static int "+name+"(Game g,String key){int[] R=g.R;",
+            "for(int row=0;row<2;row++){R[0]="+(ROM+nameList)+"+20*row;",
+            alternate.sites.get(ROM+lengthAt),"if(R["+len+"]!=key.length())continue;",
+            alternate.sites.get(ROM+nameAt)];
+        for(let i=0;i<n;i++)out.push(alternate.sites.get(ROM+bytes+6*i),
+            "if(R["+dst(i)+"]!=key.charAt("+i+"))continue;");
+        return out.concat("return row;}return -1;}").join("\n");
+    };
+    fs.writeFileSync(directory+"/QueryProbe.java",[
+        "package com.gba2apk.game;",
+        'final class Game { int[] R=new int[16]; int fallback; int last; int rb(int a){last=a;fallback++;if(a>=0x08000000)throw new IllegalStateException("ROM absent");return 55;} int rw(int a){return rb(a);} }',
+        "public final class QueryProbe {",
+        build("legacy",keyLoop+12,keyLoop+18,cmp,2,()=>2),
+        build("alternate",clone+12,clone+18,clone+20,1,i=>i+1===n?1:2),
+        'static void deny(Runnable fn){try{fn.run();throw new AssertionError("ROM access unexpectedly admitted");}catch(IllegalStateException e){if(!e.getMessage().equals("ROM absent"))throw e;}}',
+        "public static void main(String[] ignored){Game g=new Game();",
+        'if(legacy(g,"Test")!=0||alternate(g,"test")!=1||legacy(g,"tEst")!=-1||alternate(g,"TEST")!=-1||g.fallback!=0)throw new AssertionError("counted case-sensitive directory");',
+        "int table="+(ROM+nameList)+",first="+(ROM+text)+",last=first+4; ",
+        "if(NativeSpriteLayout.indexedNameField(g,table,8)!="+(ROM+list)+"||NativeSpriteLayout.indexedNameField(g,table+20,12)!=1)throw new AssertionError();",
+        "deny(()->NativeSpriteLayout.indexedNameByte(g,first,4)); if(g.last!=last)throw new AssertionError();",
+        "deny(()->NativeSpriteLayout.indexedNameByte(g,last,-1)); deny(()->NativeSpriteLayout.indexedNameByte(g,first+1,0));",
+        "deny(()->NativeSpriteLayout.indexedNameField(g,table+4,0)); deny(()->NativeSpriteLayout.indexedNameField(g,table+40,4));",
+        "deny(()->NativeSpriteLayout.indexedNameField(g,table,16)); deny(()->g.rb(first));",
+        "if(NativeSpriteLayout.indexedNameByte(g,0x02000000,4)!=55||g.last!=0x02000004||g.fallback!=8)throw new AssertionError();",
+        'System.out.println("PASS both counted query variants, exact case, 7 denied raw/overbound operations and ordinary RAM fallback");}}'
+    ].join("\n"));
     const bReg=0x3220,write=bReg+70,leaf=0x32a0;
     lit(bReg,6,bReg+116,dest);seq(bReg+2,[0x0139,0x19c9,0x0089,0x1989]);
     seq(write-36,[0x0600,0x0e07,0x0139,0x19c9,0x0089,0x198a]);
