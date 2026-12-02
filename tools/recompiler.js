@@ -265,7 +265,9 @@ if(profile&&profile.armNopSites!==undefined){
 const pcmArg=process.argv.indexOf("--pcm-observations");
 if(pcmArg!==-1&&(!noCartridge||!process.argv[pcmArg+1]))
   throw new Error("--pcm-observations requiere un archivo de traza y modo sin cartucho");
-const pcm=pcmArg===-1?null:require("./pcm-lowering").prepare(rom,fs.readFileSync(process.argv[pcmArg+1],"utf8"));
+const pcmModule=noCartridge?require("./pcm-lowering"):null;
+const pcmEvidence=pcmArg!==-1?fs.readFileSync(process.argv[pcmArg+1],"utf8"):pcmModule?.discover(rom);
+const pcm=(pcmArg!==-1||pcmEvidence)?pcmModule.prepare(rom,pcmEvidence):null;
 const videoArg=process.argv.indexOf("--video-observations");
 if(videoArg!==-1&&(!noCartridge||!process.argv[videoArg+1]))
   throw new Error("--video-observations requiere un archivo de traza y modo sin cartucho");
@@ -2298,7 +2300,7 @@ if (javaDir) {
     fs.writeFileSync(path.join(javaDir,"NativeSliceTiles.java"),out.concat("}").join("\n")+"\n");
   }
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
-  if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
+  if(pcm)pcmModule.emit(javaDir,rom,pcm.records);
   if(ramMixerPcm?.groups.length)ramMixerPcmModule.emit(javaDir,rom,ramMixerPcm.groups);
   if(vramUploads&&(vramUploads.dispatches.length||vramUploads.gridPlans.length||vramUploads.edgePlans.length||vramUploads.pointerPlans.length||vramUploads.pagePlans.length||vramUploads.neighborPlans.length))
     vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans,vramUploads.edgePlans,vramUploads.pointerPlans,vramUploads.pagePlans,vramUploads.neighborPlans);
@@ -2466,6 +2468,7 @@ if (javaDir) {
         compressedSheetAssets:compressedSprites?.assets.size??0,
         rawSheetGroups:compressedSprites?.raw.rawPlans.length??0},
       audio:{playerGroups:audioPlayers?.plans.length??0,musicStreamsAccepted:mp2k?.accepted??0,
+        directPcmDescriptors:pcm?.records.length??0,directPcmEvidence:pcm?(pcmArg===-1?"static-loader-call":"diagnostic-observations"):"none",
         relocatedPcmReadSites:ramMixerPcm?.sites.size??0,relocatedPcmSamples:ramMixerPcm?.groups.flat().length??0,
         musicStreamCandidates:mp2k?.roots??0,typedDirectSoundGroups:directSound?.plans.length??0,pairedFifoOffsetTables:fifoOffsets?.count??0},
       text:{staticStreams:menuText?.rootCount??0,fontGlyphBanks:menuText?.glyphTiles?.size??0,
