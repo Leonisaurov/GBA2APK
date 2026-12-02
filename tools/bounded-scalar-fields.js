@@ -1575,6 +1575,46 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
         const fail=p-4+((h(p-8)<<21)>>9)+2*(h(p-6)&2047);
         return fit(fail,2)&&fail!==consumer.entry;
     }
+    // A split row walk can use a pointer biased before a second atlas
+    // so the same global row/stride survives both sides of the split.
+    // Require its sibling to have a full ordinary tiledRows proof and
+    // verify the shared renderer tail, bias preparation and both bounds.
+    for(const p of find(rom,0xffff,0x5a20,0xc0+48,rom.length-18)){
+        if(!fit(p-32,44)||(h(p-32)&0xff00)!==0x2900||(h(p-30)&0xff00)!==0xd900||
+           (h(p-8)&0xff00)!==0x9800||h(p-6)!==0x9000||(h(p-4)&0xff00)!==0x2000||
+           h(p-2)!==0x4348||h(p+2)!==0x9001||(h(p+4)&0xff00)!==0x4900||
+           h(p+6)!==0x4469||(h(p+8)&0xff00)!==0x9800||(h(p+10)&0xf800)!==0xe000)continue;
+        const sibling=p-18+((h(p-30)<<24)>>23),tail=p+14+((h(p+10)<<21)>>20);
+        if(!fit(tail,6)||h(tail)!==0x002a||!fit(sibling-18,74)||tail!==sibling+10||
+           (h(sibling-18)&0xff00)!==0x4e00||(h(sibling-16)&0xff00)!==0x9c00||
+           h(sibling+20)!==0x1ca4)continue;
+        const siblingEntry=rendererAfterStore(sibling+2),consumer=entries.get(siblingEntry);
+        if(!consumer)continue;
+        const stride=h(p-4)&255,first=(h(p-32)&255)+1,slot=h(sibling-16)&255;
+        const previous=fromPool(sibling-18,h(sibling-18));
+        if(!plans.some(a=>a.consumer.entry===siblingEntry&&a.indexes===previous&&
+           tiledRows(sibling,consumer,previous,a.indexCount)?.stride===stride))continue;
+        let proof=null;
+        for(let q=sibling-20;q>=Math.max(0xc0,sibling-4096);q-=2){
+            if(h(q)!==(0x9000|slot)||(h(q-6)&0xff00)!==0x4800||
+               (h(q-4)&0xff00)!==0x4900||h(q-2)!==0x1808)continue;
+            const indexes=fromPool(q-4,h(q-4)),delta=fromPool(q-6,h(q-6));
+            if(delta===null||(delta|0)!==-first*stride||
+               !plans.some(a=>a.consumer.entry===siblingEntry&&a.indexes===indexes&&
+                    a.indexCount>stride/2&&a.indexCount%(stride/2)===0))continue;
+            if(proof!==null){proof=null;break;}
+            proof=indexes;
+        }
+        if(proof===null)continue;
+        for(const a of plans)if(a.indexes===proof&&a.consumer.entry===siblingEntry&&a.indexCount%(stride/2)===0){
+            const base=(proof-first*stride)>>>0,cols=stride/2,rows=a.indexCount/cols;
+            const col=`(R[4]-0x${base.toString(16)}u)`;
+            pushGuard(proof,a.indexCount,p,(bank,n)=>n!==a.indexCount?null:{
+                guard:`${col}>=0&&${col}<${stride}&&(${col}&1)==0&&R[1]>=${first}&&R[1]<${first+rows}&&R[0]==R[1]*${stride}`,
+                assignment:`R[0]=NativeSliceTiles.index${bank}((R[1]-${first})*${cols}+(${col}>>>1));`
+            });
+        }
+    }
     const scoped=new Map();
     for(const op of [0x5a30,0x5a20])for(const p of find(rom,0xffff,op,0xd8,rom.length-3)){
         if(!fit(p+2,2)||h(p+2)!==0x9001)continue;
