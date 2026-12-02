@@ -9,14 +9,16 @@ function descriptors(rom,plan){
             const limit=(instruments[index+1]??firstSample)-off,p=s+off;
             if((p&3)||limit<12||h(p+10)!==0)continue;
             let cursor=12;
+            const envelopeHeaders=[];
             for(let lane=0;lane<3;lane++)if(b(p+5)&(1<<lane)){
                 if(cursor+8>limit||b(p+cursor)!==8+4*b(p+cursor+5)){cursor=-1;break;}
+                envelopeHeaders[lane]={offset:cursor,bytes:b(p+cursor),filter:b(p+cursor+6)};
                 cursor+=b(p+cursor);
             }
             if(cursor<0||cursor>limit)continue;
             const selector=h(p+8),compact=!!(selector&0x8000);
             const fields={body,table:body+276,volume:b(p),fade:b(p+1),action:b(p+4),envelopes:b(p+5),pan:b(p+6),
-                volumeEnvelopeBytes:(b(p+5)&1)!==0?b(p+12):-1};
+                volumeEnvelopeBytes:envelopeHeaders[0]?.bytes??-1,envelopeHeaders};
             if(records.has(body+off))return new Map();
             if(compact){
                 const sample=selector&0x7fff;
@@ -75,12 +77,37 @@ function directMetadataSites(rom,directory){
     const sites=new Map(),h=p=>rom.readUInt16LE(p);
     const forms=[
         {pre:[0x4651],body:[0x2101,0x0002,0x7943,0x4681,0x320c,0x420b,0xd06d,0x7b07,0x19d3,0x9303,0x4643],
-            fields:[[8,3,0],[18,7,1]]},
+            fields:[[8,3,0],[18,7,1]],aliases:true},
         {pre:[0x4651,0x0030],body:[0x88a3,0x7842,0x1a9b,0x43da,0x17d2,0x4013,0x80a3,0x7d61,0x465f,0x2900],
             fields:[[6,2,2]]},
         {pre:[0x4651,0x0030],body:[0x464b,0x4641,0x79da,null,0x7a1b,0x4353,0x7802,0x4353,0x7932,0x0709,0xd501],
             fields:[[16,2,3]]},
     ];
+    function localCall(p){
+        if(p<0xc0||p+4>rom.length)return null;
+        const hi=h(p),lo=h(p+2);
+        if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800)return null;
+        const q=p+4+((hi<<21)>>9)+2*(lo&2047);
+        return q>=0xc0&&q+2<=rom.length?q:null;
+    }
+    function followEnvelopeAliases(p){
+        const pan=[0x464b,0x795b,0x079b,0xd519,0x9b03,0x781b,0x4698,0x9b03,0x0021,0x469c,0x0020,0xab05,
+            0x4662,0x9300,0x3119,0x0023,null,0x3008,0x44e0];
+        const pitch=[0x4643,0x9303,0x464b,0x2204,0x795b,0x4690,0x4213,0xd042,0x9b03,0x799b,0x2b00,0xd13e];
+        const sequence=(at,shape)=>shape.every((op,i)=>op===null?(h(at+2*i)&0xff00)===0x4f00:h(at+2*i)===op);
+        if(p+0x9e>rom.length||!sequence(p+0x4e,pan)||!sequence(p+0x86,pitch))return;
+        const evalVolume=localCall(p+0x2c),evalPan=localCall(p+0x74);
+        if(evalVolume===null||evalVolume!==evalPan)return;
+        const returns=[4,0x30,0x78].map(d=>`R[14]==${hex((ROM+p+d)|1)}`);
+        for(const [off,extra] of [[0x50,returns.slice(0,2)],[0x8e,returns]]){
+            const call="NativeMaxmodInstrument.metadata(g,R[9],R[6],R[4],R[10],R[14],0)";
+            sites.set(ROM+p+off,{guard:`(${extra.join("||")})&&R[3]==R[9]&&${call}>=0`,assignment:`R[3]=${call};`});
+        }
+        for(const [off,lane,extra] of [[0x58,1,returns.slice(0,2)],[0x98,2,returns]]){
+            const call=`NativeMaxmodInstrument.envelopeHeader(g,R[9],R[3],R[6],R[4],R[10],R[14],${lane})`;
+            sites.set(ROM+p+off,{guard:`(${extra.join("||")})&&${call}>=0`,assignment:`R[3]=${call};`});
+        }
+    }
     for(const p of find(rom,0xf800,0xf000,0xc4,rom.length-25)){
         const hi=h(p),lo=h(p+2);
         if((lo&0xf800)!==0xf800||
@@ -94,6 +121,7 @@ function directMetadataSites(rom,directory){
                 const call=`NativeMaxmodInstrument.metadata(g,R[0],R[6],R[4],R[10],${ret},${role})`;
                 sites.set(ROM+p+delta,{guard:`${call}>=0`,assignment:`R[${rd}]=${call};`});
             }
+            if(f.aliases)followEnvelopeAliases(p);
             if(sites.size>32)return new Map();
         }
     }
@@ -164,6 +192,18 @@ function emit(dir,plan){
         for(const [addr,{index,fields:f}] of records){
             out.push(`case ${hex(addr)}:if(slot!=${index+1}||body!=${hex(f.body)}||table!=${hex(f.table)})return -1;`,
                 `return role==0?${f.envelopes}:role==1?${f.volumeEnvelopeBytes}:role==2?${f.fade}:role==3?${f.volume}:-1;`);
+        }
+        out.push("default:return -1;}}",
+            "static int envelopeHeader(Game g,int base,int address,int player,int channel,int slot,int ret,int kind){",
+            "if(!owner(g,ret)||!ram(player)||!ram(channel)||g.rb(channel+18)!=slot)return -1;",
+            "int body=g.rw(player+20),table=g.rw(player+8);switch(base){");
+        for(const [addr,{index,fields:f}] of records){
+            const {envelopeHeaders:e}=f;
+            if(!e[1]&&!e[2])continue;
+            out.push(`case ${hex(addr)}:if(slot!=${index+1}||body!=${hex(f.body)}||table!=${hex(f.table)})return -1;`);
+            if(e[1])out.push(`if(kind==1&&address==${hex(addr+e[1].offset)})return ${e[1].bytes};`);
+            if(e[2])out.push(`if(kind==2&&address==${hex(addr+e[2].offset)})return ${e[2].filter};`);
+            out.push("return -1;");
         }
         out.push("default:return -1;}}");
     }

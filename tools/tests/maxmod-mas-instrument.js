@@ -7,7 +7,7 @@ const caller=[
     0xe3540000,0xe5c53007,0x11a03423,0x15c43015
 ];
 for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],[0x3a0,0x1b0,0x03000030,0x620]]){
-    const b=Buffer.alloc(0xb00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0xc00),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     [0x4b04,0x469c,0x6883,0x4461,0x0089,0x6940,0x58cb,0x18c0,0x4770,0x46c0].forEach((v,i)=>h(instrumentFn+2*i,v));
     w(instrumentFn+20,0x3fffffff);
     const enter=0x20,veneer=0xb0,ret=dest+enter+4;
@@ -17,11 +17,13 @@ for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],
     const instructions=[enter,...caller.map((_,i)=>enter+4+4*i),veneer,veneer+4]
         .map(offset=>({offset,width:4,thumb:false}));
     const bank={source:ROM+bankStart,dest,bytes:0xc0,instructions};
-    const compact=304,mapped=316,mapOffset=24,sm=mapped+mapOffset+240;
+    const compact=304,mapped=316,mapOffset=48,sm=mapped+mapOffset+240;
     b.set([1,2,2,1],body);
     [compact,mapped,sm,sm+12,sm+24].forEach((v,i)=>w(body+276+4*i,v));
     h(body+compact+8,0x8002);
-    b[body+mapped+5]=1;b[body+mapped+12]=12;b[body+mapped+17]=1; // one-node volume envelope
+    b[body+mapped+5]=7; // one node in each of volume, pan and pitch
+    for(const off of [12,24,36]){b[body+mapped+off]=12;b[body+mapped+off+5]=1;}
+    b[body+mapped+36+6]=1;
     h(body+mapped+8,mapOffset);
     for(let i=0;i<120;i++)h(body+mapped+mapOffset+2*i,((i&1)+1)*256+119-i);
     const owner={bankSlot:0x03002100,bankCountSlot:0x03002108,bankAddress:ROM+0xe8,moduleCount:1,
@@ -30,7 +32,7 @@ for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],
     const p=prepare(b);
     assert.equal(p.sites.size,4);
     const a=ROM+body+compact,m=ROM+body+mapped;
-    assert.deepEqual(p.records.get(a),{index:0,kind:"single",sample:2,fields:{body:ROM+body,table:ROM+body+276,volume:0,fade:0,action:0,envelopes:0,pan:0,volumeEnvelopeBytes:-1}});
+    assert.deepEqual(p.records.get(a),{index:0,kind:"single",sample:2,fields:{body:ROM+body,table:ROM+body+276,volume:0,fade:0,action:0,envelopes:0,pan:0,volumeEnvelopeBytes:-1,envelopeHeaders:[]}});
     assert.deepEqual(p.records.get(m).lanes[119],{note:0,sample:2});
     const keys=[4,0x18,0x30,0x40].map(d=>[bank.source,bank.dest,enter+d].join(":"));
     assert(keys.every(k=>p.sites.has(k)));
@@ -67,7 +69,7 @@ for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],
         const bad=Buffer.from(b);bad.writeUInt16LE(v,vs+off);
         assert.equal(prepare(bad,[bank,vb]).sites.size,4);
     }
-    const direct=0xa20,fade=0xa64,gain=0xaa0;
+    const direct=0xa20,fade=0xb20,gain=0xb60;
     for(const [at,pre,after] of [
         [direct,[0x4651],[0x2101,0x0002,0x7943,0x4681,0x320c,0x420b,0xd06d,0x7b07,0x19d3,0x9303,0x4643]],
         [fade,[0x4651,0x0030],[0x88a3,0x7842,0x1a9b,0x43da,0x17d2,0x4013,0x80a3,0x7d61,0x465f,0x2900]],
@@ -77,13 +79,21 @@ for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],
         const disp=(instrumentFn-at-4)>>1;
         h(at,0xf000|((disp>>11)&2047));h(at+2,0xf800|(disp&2047));
     }
+    const pan=[0x464b,0x795b,0x079b,0xd519,0x9b03,0x781b,0x4698,0x9b03,0x0021,0x469c,0x0020,0xab05,
+        0x4662,0x9300,0x3119,0x0023,0x4fa4,0x3008,0x44e0];
+    const pitch=[0x4643,0x9303,0x464b,0x2204,0x795b,0x4690,0x4213,0xd042,0x9b03,0x799b,0x2b00,0xd13e];
+    pan.forEach((v,i)=>h(direct+0x4e+2*i,v));pitch.forEach((v,i)=>h(direct+0x86+2*i,v));
+    for(const at of [direct+0x2c,direct+0x74]){
+        const disp=(0x9d8-at-4)>>1;h(at,0xf000|((disp>>11)&2047));h(at+2,0xf800|(disp&2047));
+    }
     b[body+compact]=85;b[body+compact+1]=37;
     const qq=prepare(b,[bank,vb]);
-    assert.deepEqual([...qq.directSites.keys()],[ROM+direct+8,ROM+direct+18,ROM+fade+6,ROM+gain+16]);
+    assert.deepEqual([...qq.directSites.keys()],[ROM+direct+8,ROM+direct+18,ROM+direct+0x50,
+        ROM+direct+0x8e,ROM+direct+0x58,ROM+direct+0x98,ROM+fade+6,ROM+gain+16]);
     assert.equal(qq.records.get(m).fields.volumeEnvelopeBytes,12);
-    for(const [at,n] of [[direct+8,0x7983],[fade-4,0x4659],[gain+2,0xffff]]){
+    for(const [at,n,count] of [[direct+8,0x7983,2],[fade-4,0x4659,7],[gain+2,0xffff,7],[direct+0x50,0x799b,4],[direct+0x74,0xf380,4]]){
         const bad=Buffer.from(b);bad.writeUInt16LE(n,at);
-        assert.equal(prepare(bad,[bank,vb]).directSites.size,at===direct+8?2:3);
+        assert.equal(prepare(bad,[bank,vb]).directSites.size,count);
     }
     if(!outDir||instrumentFn!==0x200)continue;
     api.emit(outDir,qq);
@@ -101,17 +111,17 @@ class MaxmodInstrumentProbe {
   eq(NativeMaxmodInstrument.selector(g,compact,0,ret,0),0x8002);
   eq((byte)(NativeMaxmodInstrument.selector(g,compact,0,ret,0)>>>8),-128);
   eq(NativeMaxmodInstrument.selector(g,compact,0,ret,2),-1);
-  eq(NativeMaxmodInstrument.selector(g,mapped,4,ret,2),24);
+  eq(NativeMaxmodInstrument.selector(g,mapped,4,ret,2),48);
   eq(NativeMaxmodInstrument.selector(g,mapped,4,ret,1),-1);
   eq(NativeMaxmodInstrument.selector(g,compact,4,ret,0),-1);
   eq(NativeMaxmodInstrument.selector(g,compact+1,0,ret,0),-1);
-  for(int note=0;note<120;note++)eq(NativeMaxmodInstrument.notePair(g,mapped+2*note,4,note,24,ret),
+  for(int note=0;note<120;note++)eq(NativeMaxmodInstrument.notePair(g,mapped+2*note,4,note,48,ret),
     ((note&1)+1)*256+119-note);
-  eq(NativeMaxmodInstrument.notePair(g,mapped-2,4,-1,24,ret),-1);
-  eq(NativeMaxmodInstrument.notePair(g,mapped+240,4,120,24,ret),-1);
-  eq(NativeMaxmodInstrument.notePair(g,mapped+2,4,0,24,ret),-1);
-  eq(NativeMaxmodInstrument.notePair(g,mapped,4,0,28,ret),-1);
-  eq(NativeMaxmodInstrument.notePair(g,mapped,0,0,24,ret),-1);
+  eq(NativeMaxmodInstrument.notePair(g,mapped-2,4,-1,48,ret),-1);
+  eq(NativeMaxmodInstrument.notePair(g,mapped+240,4,120,48,ret),-1);
+  eq(NativeMaxmodInstrument.notePair(g,mapped+2,4,0,48,ret),-1);
+  eq(NativeMaxmodInstrument.notePair(g,mapped,4,0,52,ret),-1);
+  eq(NativeMaxmodInstrument.notePair(g,mapped,0,0,48,ret),-1);
   g.R[14]+=4;eq(NativeMaxmodInstrument.selector(g,compact,0,ret,0),-1);g.R[14]=ret;
   g.R[14]=${vret};int player=0x03003000,ch=0x03003100;
   eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},0),3);
@@ -130,10 +140,15 @@ class MaxmodInstrumentProbe {
   eq(NativeMaxmodInstrument.metadata(g,compact,player,ch,1,directRet,3),85);
   eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,1,directRet,1),-1);
   g.slot=2;
-  eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,2,directRet,0),1);
+  eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,2,directRet,0),7);
   eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,2,directRet,1),12);
   eq(NativeMaxmodInstrument.metadata(g,mapped+12,player,ch,2,directRet,1),-1);
   eq(NativeMaxmodInstrument.metadata(g,mapped,player,ch,1,directRet,1),-1);
+  eq(NativeMaxmodInstrument.envelopeHeader(g,mapped,mapped+24,player,ch,2,directRet,1),12);
+  eq(NativeMaxmodInstrument.envelopeHeader(g,mapped,mapped+36,player,ch,2,directRet,2),1);
+  eq(NativeMaxmodInstrument.envelopeHeader(g,mapped,mapped+12,player,ch,2,directRet,1),-1);
+  eq(NativeMaxmodInstrument.envelopeHeader(g,mapped,mapped+26,player,ch,2,directRet,1),-1);
+  eq(NativeMaxmodInstrument.envelopeHeader(g,mapped,mapped+36,player,ch,2,directRet,1),-1);
   g.R[14]=ret;
   g.count=2;eq(NativeMaxmodInstrument.selector(g,compact,0,ret,0),-1);
   System.out.println("PASS JVM compact/sample and mapped/note operands with rejection outside owner/slot");
