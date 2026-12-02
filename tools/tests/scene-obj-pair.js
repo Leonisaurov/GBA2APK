@@ -49,5 +49,15 @@ public class PairProbe{
 }
 `);
     }
+
+    seq(p-2,0xb570,0x2220,0x0004);lit(p+4,1,pool,ROM+a);lit(p+6,0,pool+4,dest);h(p+8,0xb086);
+    const one=(veneer-p-14)>>1;seq(p+10,0xf000|((one>>11)&2047),0xf800|(one&2047),0x23ca);
+    lit(p+16,2,pool+8,owner);seq(p+18,0x005b,0x50e2,0x0013,0x2650,0x2180,0x3b50,0x5b9d);
+    lit(p+32,0,pool+12,0xfffffcff);seq(p+34,0x0089,0x4005,0x430d,0x539d,0x0016,0x25cc,0x3608,0x006d,0x5166);
+    const asset=fn(b).plans[0]?.copies[0];
+    assert.deepEqual(asset,{source:ROM+a,dst:dest,link:ROM+p+15,n:32});
+    for(const at of [p+8,p+22,p+34,pool+12]){
+        const bad=Buffer.from(b);bad[at]^=1;assert.equal(fn(bad).plans.length,0);
+    }
 }
-console.log("PASS exact two-tile OBJ upload in two relocated scenes");
+console.log("PASS exact linked one- and two-tile OBJ uploads in two relocated scenes");

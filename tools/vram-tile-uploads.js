@@ -139,6 +139,9 @@ function vramTileUploads(rom,banks){
     for(const {entry,row,first} of sceneObjPairs(rom,fit,literal,call,entries,banks||[])){
         if(addCases(entry,[row]))plans.push({entry,first:ROM+first,copies:[row].map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
+    for(const {entry,row,first} of optionListObjTiles(rom,fit,literal,call,entries,banks||[])){
+        if(addCases(entry,[row]))plans.push({entry,first:ROM+first,copies:[row].map(({link,source,dst,n})=>({link,source,dst,n}))});
+    }
     for(const {entry,rows,first} of sceneSkinTiles(rom,fit,literal,call,entries,banks||[])){
         if(addCases(entry,rows))plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
@@ -292,6 +295,32 @@ function sceneObjPairs(rom,fit,literal,call,entries,banks){
             return new Set(tile).size<4||colors.size<3||!colors.has(0);
         })||bytes.slice(0,32).every((x,i)=>x===bytes[i+32]))continue;
         out.push({entry:w(q+8)-56,first:p,row:{link:(ROM+p+12)|1,source,dst,n,bytes}});
+        if(out.length>8)return [];
+    }
+    return out;
+}
+// An option-list initializer installs one OBJ tile and then updates
+// a specific packed attribute lane. Keep the graphics exact and scoped.
+function optionListObjTiles(rom,fit,literal,call,entries,banks){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=[];
+    const find=require("./halfword-candidates"),pool=p=>((p+4)&~3)+4*(h(p)&255);
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
+    for(const p of find(rom,0xffff,0x2220,0xca,rom.length-48)){
+        if(!eq(p-2,0xb570,0x2220,0x0004)||!eq(p+8,0xb086)||!eq(p+14,0x23ca)||
+            !eq(p+18,0x005b,0x50e2,0x0013,0x2650,0x2180,0x3b50,0x5b9d)||
+            !eq(p+34,0x0089,0x4005,0x430d,0x539d,0x0016,0x25cc,0x3608,0x006d,0x5166)||
+            literal(p+32,0)!==0xfffffcff)continue;
+        const source=literal(p+4,1),dst=literal(p+6,0),slot=literal(p+16,2),q=call(p+10),
+            off=source-ROM,n=32;
+        if(!fit(q,12)||(q&3)||w(q)!==0xe7fd4778||w(q+4)!==0xe51ff004||!entries.has(w(q+8)-56)||
+            source===null||(source&3)||!fit(off,n)||dst===null||(dst&31)||dst<0x06010000||dst>0x06017fe0||
+            slot===null||(slot&3)||slot<0x03000000||slot>0x03007ffc)continue;
+        if([[p-2,56],[q,12],...[p+4,p+6,p+16,p+32].map(a=>[pool(a),4]),
+            ...banks.map(b=>[b.source-ROM,b.bytes])].some(([a,len])=>off<a+len&&a<off+n))continue;
+        const bytes=Array.from({length:n},(_,i)=>rom.readUInt8(off+i)),
+            shades=new Set(bytes.flatMap(x=>[x&15,x>>>4]));
+        if(shades.size<4||!shades.has(0))continue;
+        out.push({entry:w(q+8)-56,first:p,row:{link:(ROM+p+14)|1,source,dst,n,bytes}});
         if(out.length>8)return [];
     }
     return out;
