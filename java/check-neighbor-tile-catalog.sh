@@ -8,3 +8,9 @@ for fixture in "$d/"*; do
     "${j}javac" --release 8 -d "$fixture" "$fixture/"*.java
     "${j}java" -cp "$fixture" com.gba2apk.game.Probe
 done
+mkdir "$d/ids"
+node "$root/tools/tests/neighbor-tile-ids.js" "$d/ids"
+for fixture in "$d/ids/"*; do
+    "${j}javac" --release 8 -d "$fixture" "$fixture/"*.java
+    "${j}java" -cp "$fixture" com.gba2apk.game.TileIdProbe
+done

@@ -274,11 +274,20 @@ function vramTileUploads(rom,banks){
             assignment:`if(${own}){${apply}}else{${prior.assignment}}`}:{guard:own,assignment:apply});
     }
     result.neighborPlans=neighborTilePlans(rom);
-    result.neighborPlans.forEach((p,i)=>p.reads.forEach(site=>{
-        if(result.tableSites.has(site.pc))return;
-        const read=`NativeVramTiles.Neighbor${i}.descriptor(g,${site.owner},${site.index})`;
-        result.tableSites.set(site.pc,{guard:`Program.NO_CARTRIDGE&&${read}>=0`,assignment:`R[5]=${read};`});
-    }));
+    result.neighborPlans.forEach((p,i)=>{
+        p.reads.forEach(site=>{
+            if(result.tableSites.has(site.pc))return;
+            const read=`NativeVramTiles.Neighbor${i}.descriptor(g,${site.owner},${site.index})`;
+            result.tableSites.set(site.pc,{guard:`Program.NO_CARTRIDGE&&${read}>=0`,assignment:`R[5]=${read};`});
+        });
+        p.idReads?.forEach(site=>{
+            if(result.tableSites.has(site.pc))return;
+            const base=site.slot!==undefined?`g.copyStackWord(${site.slot})`:site.idx!==undefined?`R[${site.addr}]-R[${site.idx}]`:`R[${site.carrier}]`;
+            const method=site.graphics?"graphicsTileId":"mapTileId";
+            const read=`NativeVramTiles.Neighbor${i}.${method}(R[${site.addr}],${base})`;
+            result.tableSites.set(site.pc,{guard:`Program.NO_CARTRIDGE&&${read}>=0`,assignment:`R[${site.rd}]=${read};`});
+        });
+    });
     return result;
 }
 // Four-neighbor connectivity selects one of 16 packed tile/flip descriptors
@@ -322,7 +331,58 @@ function neighborTilePlans(rom){
         candidates.push({base:catalog.v,entries,reads});
         if(candidates.length>8)return [];
     }
-    return candidates.filter(p=>p.reads.every(r=>candidates.filter(q=>q.reads.some(s=>s.pc===r.pc)).length===1));
+    return candidates.filter(p=>p.reads.every(r=>candidates.filter(q=>q.reads.some(s=>s.pc===r.pc)).length===1))
+        .map(p=>({...p,...neighborTileIds(rom,p.base)}));
+}
+// Separate lane of the same proven object: 24 unsigned tile IDs, in
+// permutation order. Reads may feed a map cell (+128), or form an address
+// into an independent graphics resource (*32); no graphics bytes authorized.
+function neighborTileIds(b,base){
+    const find=require("./halfword-candidates"),h=p=>b.readUInt16LE(p),w=p=>b.readUInt32LE(p),off=base-ROM,start=off+52,
+        fit=(p,n)=>p>=0xc0&&p+n<=b.length,
+        eq=(p,ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>x===null||h(p+2*i)===x),
+        literal=(p,r)=>{if(!fit(p,2)||h(p)>>>8!==0x48+r)return null;
+            const k=((p+4)&~3)+4*(h(p)&255);return fit(k,4)&&!(off<k+4&&k<off+164)?w(k):null;};
+    if(!fit(start,48))return {};
+    const ids=Array.from({length:24},(_,i)=>h(start+2*i));
+    if(new Set(ids).size!==24||ids.some(x=>x>=24))return {};
+    const forms=[
+        {ops:[0x24f7,0x44cc,0x00a4,0x45a4,0xd807,null,0x46a4,0x111b,0x005b,0x4463,0x8e9b,0x3380,0x001d],read:10,lit:[5,4],addr:3,rd:3,carrier:12},
+        {ops:[0x00a4,0x45a1,0xd808,null,0x46a1,0x2480,0x46a2,0x1136,0x0076,0x444e,0x8eb6,0x44b2],read:10,lit:[3,4],addr:6,rd:6,carrier:9},
+        {ops:[0x20f7,0x3c0b,0x0080,0x4284,0xd807,0x9807,0x4680,0x1109,0x0049,0x4441,0x8e89,0x3180,0x4688],read:10,slot:28,pub:[null,0x1b86,0x9207],pr:2,addr:1,rd:1},
+        {ops:[0x25f7,0x3f0b,0x00ad,0x42af,0xd806,null,0x1100,0x0040,0x183f,0x8eb8,0x3080,0x4681],read:9,lit:[5,7],addr:7,rd:0,idx:0},
+        {ops:[0x390b,0x2701,0x00a4,0x42a1,0xd806,0x9906,0x4688,0x111b,0x005b,0x4443,0x8e9f,0x3780],read:10,slot:24,pub:[null,0x9306,0x4b32,0x469c],pr:3,addr:3,rd:7},
+        {ops:[0x9a02,0x4694,0x111b,0x005b,0x4463,0x8e99,null,0x0149,0x18c9,0x2208,0x0030],read:5,slot:8,pub:[null,null,0x9302,0x464b,0x46d9,0x46a3],pr:3,addr:3,rd:1,graphics:true,gfx:[6,3]},
+        {ops:[null,0x111b,0x005b,0x18d2,0x8e91,null,0x0149],read:4,lit:[0,2],addr:2,rd:1,idx:3,graphics:true,gfx:[5,3],shared:true},
+    ];
+    const idReads=[];
+    for(const f of forms){
+        for(const ins of find(b,0xffff,f.ops[f.read],0xc0,b.length-1)){
+            const p=ins-2*f.read,end=p+2*f.ops.length;
+            if(!eq(p,f.ops)||off<end&&p<off+164)continue;
+            if(f.graphics){
+                const [i,r]=f.gfx,g=literal(p+2*i,r);
+                if(g===null||(g&3)||!fit(g-ROM,24*32)||off<g-ROM+24*32&&g-ROM<off+164)continue;
+                if(f.shared){
+                    if(!fit(end,2)||(h(end)&0xf800)!==0xe000)continue;
+                    const target=end+4+((h(end)<<21)>>20);
+                    if(!eq(target,[0x18c9,0x2208,0x0030]))continue;
+                }
+            }
+            if(f.lit){
+                if(literal(p+2*f.lit[0],f.lit[1])!==base)continue;
+            }else{
+                let owners=0;
+                for(let a=Math.max(0xc0,p-512);a+2*f.pub.length<=p;a+=2){
+                    if(eq(a,f.pub)&&literal(a,f.pr)===base&&!(off<a+2*f.pub.length&&a<off+164))owners++;
+                }
+                if(owners!==1)continue;
+            }
+            idReads.push({pc:ROM+ins,...f});
+            if(idReads.length>16)return {};
+        }
+    }
+    return {ids,idReads};
 }
 function ownedObjectPages(rom,banks){
     const plans=[],find=require("./halfword-candidates");
@@ -1698,8 +1758,14 @@ static void apply(Game g){
     if(off<0||off>=64||(off&3)!=0||r[12]!=address||r[carrier]!=${hex(p.base)}||
        g.copyStackWord(64)!=${hex(p.base)}||r[column]<0||r[column]>=1024)return -1;
     return CELLS[off>>>2];
-}
-}`);
+}`,
+            ...(p.idReads?.length?[`private static final short[] IDS={${p.ids.join(",")}};
+static int mapTileId(int address,int base){return tileId(address,base);}
+static int graphicsTileId(int address,int base){return tileId(address,base);}
+private static int tileId(int address,int base){
+    int i=address-base;
+    return base==${hex(p.base)}&&i>=0&&i<48&&(i&1)==0?IDS[i>>>1]:-1;
+}`]:[]),"}");
     });
     fs.writeFileSync(path.join(dir,"NativeVramTiles.java"),out.concat("}").join("\n")+"\n",{flag:"wx"});
 }
@@ -1709,3 +1775,5 @@ module.exports.inspectOwnedPages=inspectOwnedPages;
 module.exports.ownedObjectPages=ownedObjectPages;
 
 module.exports.neighborTilePlans=neighborTilePlans;
+
+module.exports.neighborTileIds=neighborTileIds;
