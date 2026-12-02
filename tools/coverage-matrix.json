@@ -23,6 +23,7 @@
         "thumb-empty-stack-transfer",
         "arm-predication",
         "arm-predicated-adr-tail",
+        "arm-literal-pc-evidence",
         "thumb-link-halves",
         "thumb-relift-link-boundary",
         "conditional-link",
@@ -297,6 +298,10 @@
     },
     "relative-thumb-live-base": {
       "bash": "java/check-relative-thumb-base-shared.sh",
+      "quick": true
+    },
+    "arm-literal-pc-evidence": {
+      "node": "tools/tests/arm-literal-pc-evidence.js",
       "quick": true
     },
     "arm-predicated-adr-tail": {

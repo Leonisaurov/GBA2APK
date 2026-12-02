@@ -1531,7 +1531,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
       const armSwi=(instr>>>28)!==15&&(instr&0x0f000000)===0x0f000000;
       const asm = disasmARM(instr, a);
       const original=translateARM(instr,a),field=scalarProof?.arm(off,instr);
-      let c=original;
+      let c=original,provedPcLiteral=null;
       if(noCartridge&&instr===0xef0b0000)c=lowerPaletteTransfer(off,false,n)||c;
       if(instr===0xef0c0000||(instr>=0xef100000&&instr<=0xef180000&&(instr&0xffff)===0))
         c=lowerBiosVisual(off,false,n)||c;
@@ -1546,6 +1546,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
           if(rd===15){
             const target=(lowered.value&~3)>>>0;
             if(target>=ROM_BASE&&inRom(target-ROM_BASE))succs.push({addr:target,thumb:false});
+            if(auditPath&&address===lowered.aligned&&address>=ROM_BASE+0xc0&&address-ROM_BASE+4<=erasedTail&&
+                target>=ROM_BASE+0xc0&&target-ROM_BASE+4<=erasedTail&&target!==address&&address!==a&&
+                ((instr>>>28)===14||address!==a+4))
+              provedPcLiteral={edge:succs[succs.length-1],code:c};
           }
         }
       }
@@ -1610,6 +1614,14 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       if(auditPath&&armSwi)auditBiosCalls.push({site:a,service:instr>>>16&255});
       const fl = armFlow(instr, a);
+      const closedPcLiteral=provedPcLiteral!==null&&provedPcLiteral.code===c;
+      if(closedPcLiteral){
+        // Do not seed an extra route or change ordering; the literal
+        // successor above is the first edge added for this instruction.
+        const edge=provedPcLiteral.edge;
+        edge.auditDirect={from:key,site:a};
+        edge.auditRoute={kind:"rom-literal-target",condition:instr>>>28};
+      }
       let closedPredicatedVeneer=false;
       if(fl.predicatedIndirect&&(instr&0x0ffffff0)===0x012fff10&&(instr&15)<14&&
           n>=1&&prevAddr===a-4&&off+8<=erasedTail){
@@ -1642,11 +1654,11 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
           }
         }
       }
-      if(auditPath&&fl.predicatedIndirect&&!closedPredicatedVeneer&&!guardedLocalTransfers.has(a))
+      if(auditPath&&fl.predicatedIndirect&&!closedPcLiteral&&!closedPredicatedVeneer&&!guardedLocalTransfers.has(a))
         auditPredicatedArms.push({site:a,condition:instr>>>28,
           kind:(instr&0x0fffffff)===0x012fff1e?"return":"dynamic",
           family:translationAudit.indirectFamily(false,instr)});
-      if(auditPath&&fl.term==="dyn"&&!guardedLocalTransfers.has(a))
+      if(auditPath&&fl.term==="dyn"&&!closedPcLiteral&&!guardedLocalTransfers.has(a))
         auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit.indirectFamily(false,instr)};
       for(let i=0;i<fl.succ.length;i++){
         const t=fl.succ[i],b=(instr&0x0e000000)===0x0a000000;
