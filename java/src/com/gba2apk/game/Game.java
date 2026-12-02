@@ -2116,7 +2116,7 @@ public final class Game {
                     }
                     raster[line+GREEN_SAMPLE]=io[2]&1;
                     // Bits 0..1 are sample status, 2..17 the backdrop,
-                    // 18..25 the text BG priorities, and 26 the bitmap page.
+                    // 18..25 the BG priorities, and 26 the bitmap page.
                     int priorities=0;
                     for(int bg=0;bg<4;bg++)priorities|=(io[8+bg*2]&3)<<(bg*2);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
@@ -2323,16 +2323,21 @@ public final class Game {
     private static int mosaicAnchor(int at,int size){return size==1?at:at-at%size;}
     private static int signedReference(int value){return (value<<4)>>4;}
     private int affineReference(int off){return signedReference(raw16(io,off)|(raw16(io,off+2)<<16));}
+    private static int bgRenderPriority(int cfg,int bg,int[] raster,int y){
+        int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
+        int priority=(display&3)==0?cfg&3:(display>>>(18+2*bg))&3;
+        return (priority<<4)+bg+1;
+    }
     private void bitmap(int ctrl,int mode,int[] raster){
         int width=mode==5?160:240,height=mode==5?128:160;
         int dx=raw16(io,0x20)|(raw16(io,0x24)<<16),pb=(short)raw16(io,0x22),pd=(short)raw16(io,0x26);
-        int cfg=raw16(io,12),ox=affineReference(0x28),oy=affineReference(0x2c),p=((cfg&3)<<4)+3;
+        int cfg=raw16(io,12),ox=affineReference(0x28),oy=affineReference(0x2c);
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
             int mh=bgHorizontalMosaic(cfg,raster,y);
             int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
             boolean secondPage=(display&3)==0?(ctrl&16)!=0:(display&BITMAP_PAGE_BIT)!=0;
-            int page=mode!=3&&secondPage?0xa000:0;
+            int page=mode!=3&&secondPage?0xa000:0,p=bgRenderPriority(cfg,2,raster,y);
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+AFFINE_SAMPLE;
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
             int step=raster==null?dx:raster[y*RASTER_FIELDS+AFFINE_SAMPLE+2],pa=(short)step,pc=step>>16;
@@ -2361,9 +2366,7 @@ public final class Game {
         for(int y=0;y<H;y++){
             int mh=bgHorizontalMosaic(cfg,raster,y);
             int line=y*RASTER_FIELDS;
-            int display=raster==null?0:raster[line+DISPLAY_SAMPLE];
-            int priority=(display&3)==0?cfg&3:(display>>>(18+2*bg))&3;
-            int p=(priority<<4)+bg+1;
+            int p=bgRenderPriority(cfg,bg,raster,y);
             int scroll=raster==null?h|(v<<9):raster[line+bg];
             int yy=(mosaicAnchor(y,mv)+(scroll>>>9))&(rows-1),sx=scroll&511;
             byte[] colors=layerPalette(raster,y);
@@ -2379,14 +2382,14 @@ public final class Game {
         }
     }
     private void affine(int bg,int[] raster){
-        int off=0x20+(bg-2)*0x10,cfg=raw16(io,8+bg*2),p=((cfg&3)<<4)+bg+1;
+        int off=0x20+(bg-2)*0x10,cfg=raw16(io,8+bg*2);
         int dx=raw16(io,off)|(raw16(io,off+4)<<16),pb=(short)raw16(io,off+2),pd=(short)raw16(io,off+6);
         int ox=affineReference(off+8),oy=affineReference(off+12),sample=AFFINE_SAMPLE+(bg-2)*3;
         int size=128<<(cfg>>>14),chr=(cfg>>>2&3)*0x4000,map=(cfg>>>8&31)*0x800;
         boolean wrap=(cfg&0x2000)!=0;
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
-            int mh=bgHorizontalMosaic(cfg,raster,y);
+            int mh=bgHorizontalMosaic(cfg,raster,y),p=bgRenderPriority(cfg,bg,raster,y);
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+sample;
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
             int step=raster==null?dx:raster[y*RASTER_FIELDS+sample+2],pa=(short)step,pc=step>>16;
