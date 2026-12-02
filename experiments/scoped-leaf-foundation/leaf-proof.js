@@ -102,3 +102,56 @@ function prove(code, spec, framed){
     return plan;
 }
 module.exports={proveLeafThumb,proveFramedThumb,isProvedFrame:p=>provedFrames.has(p)};
+
+// First opt-in adapter: no new translation root, no extra block or call
+// inside private entry, and no claim of retained-owner discovery.
+function scopedEmitterPlan(rom,blocks,spec,translate) {
+    const base=0x08000000,max=base+rom.length;
+    const tagged=k=>u32(k)&&(k&1)&&k>=base+0xc1&&k<max;
+    const get16=pc=>pc>=base&&pc+2<=max?rom.readUInt16LE(pc-base):-1;
+    const addr=k=>k&~1;
+    if(!spec||!tagged(spec.entry)||!tagged(spec.caller)||!tagged(spec.scheduler)||
+       new Set([spec.entry,spec.caller,spec.scheduler]).size!==3||
+       !Number.isInteger(spec.bytes)||spec.bytes<2||spec.bytes>128||(spec.bytes&1)||
+       addr(spec.entry)+spec.bytes>max||!Number.isInteger(spec.rowSize)||
+       spec.rowSize<4||spec.rowSize>256||!u32(spec.row)||(spec.row&3)||
+       spec.row<0x02000000||spec.row+spec.rowSize>0x02040000)return null;
+    const sch=addr(spec.scheduler),caller=addr(spec.caller),entry=addr(spec.entry);
+    const load=get16(sch),branch=get16(sch+2),hi=get16(caller),lo=get16(caller+2);
+    if((load&0xf83f)!==0x6801||branch!==0x4708||
+       (hi>>>11)!==30||(lo>>>11)!==31||
+       caller+4+((hi<<21>>21)<<12)+(lo&0x7ff)*2!==sch)return null;
+    const slot=((load>>>6)&31)*4;
+    if(slot+4>spec.rowSize)return null;
+    const r=blocks.find(b=>b.key===spec.entry),s=blocks.find(b=>b.key===spec.scheduler),c=blocks.find(b=>b.key===spec.caller);
+    if(!r||!s||!c||!blocks.some(b=>b.key===((caller+4)|1))||
+       !c.succs.some(e=>e.thumb&&e.addr===sch)||
+       r.aliasOf!==undefined||s.aliasOf!==undefined||c.aliasOf!==undefined||
+       r.succs.length||s.succs.length)return null;
+    const others=blocks.filter(b=>b!==r);
+    const inside=pc=>pc>=entry&&pc<entry+spec.bytes;
+    if(others.some(b=>b.succs.some(e=>inside(e.addr))||b.lines.some(l=>{
+        const here=/^\s*\/\* 0x([0-9a-f]+):/i.exec(l);
+        return here&&inside(parseInt(here[1],16));
+    })))return null;
+    const proof=proveLeafThumb(rom.subarray(entry-base,entry-base+spec.bytes),
+        {start:entry,entry:spec.entry,schedulerEdge:spec.scheduler,objectSize:spec.rowSize,
+         reads:spec.reads,writes:spec.writes,publicKeys:others.map(b=>b.key),
+         conflicts:[[sch,sch+4],[caller,caller+4]]});
+    if(!proof||proof.sites.some(site=>site.kind==="conditional"||site.kind==="branch"||
+       site.kind==="write"&&overlaps(site.mem.at,site.mem.at+site.mem.width,slot,slot+4)))return null;
+    // Extract the exact canonical lowering; allow no extra guards, special
+    // resource actions or structural rewrites in these two proved blocks.
+    function exact(b,sites){
+        const lines=b.lines.filter(line=>line.trim()).map(line=>line.trim());
+        return lines.length===2*sites.length&&sites.every((pc,i)=>{
+            const op=translate(get16(pc),pc,(get16(pc)>>>11)===30?get16(pc+2):null);
+            return op!==null&&lines[2*i].startsWith("/* 0x"+pc.toString(16)+": ")&&
+                lines[2*i+1]===op.replace(/goto gba_dispatch;/g,"return;");
+        });
+    }
+    if(!exact(r,proof.sites.map(x=>x.pc))||!exact(s,[sch,sch+2])||!exact(c,[caller]))return null;
+    return Object.freeze({entry:spec.entry,scheduler:spec.scheduler,caller:spec.caller,row:spec.row,
+        rowSize:spec.rowSize,slot,link:(caller+4)|1});
+}
+module.exports.scopedEmitterPlan=scopedEmitterPlan;

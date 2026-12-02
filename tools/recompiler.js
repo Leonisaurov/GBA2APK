@@ -134,6 +134,19 @@ localArmPlans.forEach((p,i)=>{
 const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
 const cpuCheckpoints=process.argv.includes("--cpu-checkpoints");
 const irqScalarBoundaries=process.argv.includes("--irq-scalar-boundaries");
+const irqTimerMmioBoundaries=process.argv.includes("--irq-timer-mmio-boundaries");
+const scopeArg=process.argv.indexOf("--experimental-scoped-leaf");
+const iwramByteCopyTiming=process.argv.includes("--iwram-byte-copy-timing");
+if(iwramByteCopyTiming&&(scopeArg!==-1||irqTimerMmioBoundaries||irqScalarBoundaries))
+  throw new Error("--iwram-byte-copy-timing es incompatible con el alcance de hojas o las particiones IRQ experimentales");
+if(irqTimerMmioBoundaries&&scopeArg!==-1)
+  throw new Error("--irq-timer-mmio-boundaries y --experimental-scoped-leaf son incompatibles");
+if(irqTimerMmioBoundaries&&(!javaDir||!noCartridge||!cartFetchTiming||cpuCheckpoints||irqScalarBoundaries))
+  throw new Error("--irq-timer-mmio-boundaries requiere Java sin cartucho y --cart-fetch-timing, sin otra partición experimental");
+if(iwramByteCopyTiming&&(!javaDir||!noCartridge||cartFetchTiming||cpuCheckpoints))
+  throw new Error("--iwram-byte-copy-timing requiere Java sin cartucho ni otros modelos de ciclo");
+let iwramByteCopyTimedSites=0;
+
 if(irqScalarBoundaries&&(!javaDir||!noCartridge||!cartFetchTiming||cpuCheckpoints))
   throw new Error("--irq-scalar-boundaries requiere Java sin cartucho y --cart-fetch-timing");
 
@@ -141,6 +154,11 @@ if(cpuCheckpoints&&(!javaDir||cartFetchTiming))
   throw new Error("--cpu-checkpoints requiere Java sin temporización de fetch de cartucho");
 
 if(cartFetchTiming&&!javaDir)throw new Error("--cart-fetch-timing requiere salida Java");
+if(scopeArg!==-1&&(!noCartridge||!javaDir||cartFetchTiming||cpuCheckpoints||detachedCodeArg!==-1||
+     profile.seeds.length||profile.relocations.length||profile.observed?.length||
+     !process.argv[scopeArg+1]||process.argv[scopeArg+1].startsWith("--")))
+  throw new Error("--experimental-scoped-leaf requiere salida Java sin cartucho, modo ordinario y perfil vacío");
+
 const biosVisualArg=process.argv.includes("--bios-visual");
 if(biosVisualArg&&!noCartridge)throw new Error("--bios-visual requiere modo sin cartucho");
 const biosVisualModule=biosVisualArg?require("./bios-visual-lowering"):null;
@@ -2193,6 +2211,38 @@ if (javaDir) {
   const maxmodCopied=maxmodEventsModule?require("./cpuset-bank-audit").maxmodEventSites(rom,crtBanks):[];
   const maxmodEvents=maxmodEventsModule?.prepareOwnedEventSites(rom,maxmodOwners,maxmodCopied);
   const installedExceptionReturns=[],installedBiosCalls=[];
+  // This deliberately scoped experiment meters the existing single ARM
+  // instruction dispatches of a proved IWRAM byte-copy kernel. Use the
+  // guest's live addresses before the emitted effects, not ROM identities
+  // or a cycle multiplier. Other addressing/transfer forms stay legacy.
+  const bankByteCopyCosts=new Map();
+  if(iwramByteCopyTiming)for(const bank of installedBanks){
+    if(bank.dest<0x03000000||bank.dest+bank.bytes>0x03008000)continue;
+    const costs=new Map();
+    const arm=new Set(bank.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>i.offset));
+    const word=i=>rom.readUInt32LE(bank.source-ROM_BASE+i);
+    const loadInside=(reg,adjust)=>`Integer.compareUnsigned(g.R[${reg}]${adjust},0x02000000)>=0&&Integer.compareUnsigned(g.R[${reg}]${adjust},0x02040000)<0`;
+    const storeInside=(reg,adjust)=>`Integer.compareUnsigned(g.R[${reg}]${adjust},0x03000000)>=0&&Integer.compareUnsigned(g.R[${reg}]${adjust},0x03008000)<0`;
+    for(const at of arm){
+      if(![4,8,12].every(n=>arm.has(at+n)))continue;
+      const first=word(at),second=word(at+4),third=word(at+8),branch=word(at+12);
+      const predicated=((first&0xfff00fff)>>>0)===0xe2500001;
+      const l=predicated?second:first,w=predicated?third:second,dec=predicated?first:third;
+      if(((l&0xfff00fff)>>>0)!==(predicated?0xa4d00001:0xe4d00001)||
+          ((w&0xfff00fff)>>>0)!==(predicated?0xa4c00001:0xe4c00001)||
+          branch!==0xcafffffb&&branch!==0xe1a00000)continue;
+      const source=(l>>>16)&15,dest=(w>>>16)&15,byte=(l>>>12)&15,count=(dec>>>12)&15;
+      if(((w>>>12)&15)!==byte||new Set([source,dest,byte,count]).size!==4||
+          Math.max(source,dest,byte,count)>12||dec!==((0xe2500001|(count<<16)|(count<<12))>>>0))continue;
+      const start=bank.dest+at;
+      const predicate=predicated?"g.cond(10)&&":"";
+      costs.set(start+(predicated?4:0),`(${predicate}${loadInside(source,"")}&&${storeInside(dest,"")}) ? 5 : 1`);
+      costs.set(start+(predicated?8:4),`(${predicate}${loadInside(source,"-1")}&&${storeInside(dest,"")}) ? 2 : 1`);
+      if(branch===0xcafffffb)
+        costs.set(start+12,`(${loadInside(source,"-1")}&&${storeInside(dest,"-1")}&&g.cond(12)) ? 3 : 1`);
+    }
+    if(costs.size)bankByteCopyCosts.set(bank,costs);
+  }
   for(const bank of installedBanks)for(const ins of bank.instructions){
     const address=bank.dest+ins.offset,key=address|Number(ins.thumb),off=bank.source-ROM_BASE+ins.offset;
     if(visited.has(key))throw Error("Bancos IWRAM solapados");
@@ -2277,10 +2327,19 @@ if (javaDir) {
     if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);
     lines.push(emitted.replace(/goto gba_dispatch;/g,"return;"));
     if(!flow.term)lines.push(`R[15]=${address+ins.width}u;`);
-    blocks.push({key,lines,ninstr:1,succs:[]});
+    const byteCopyCycles=!ins.thumb?bankByteCopyCosts.get(bank)?.get(key):undefined;
+    if(byteCopyCycles!==undefined)iwramByteCopyTimedSites++;
+    blocks.push(byteCopyCycles===undefined?{key,lines,ninstr:1,succs:[]}:
+      {key,lines,ninstr:1,succs:[],byteCopyCycles});
+  }
+  let experimentalLeaf=null;
+  if(scopeArg!==-1){
+    const spec=JSON.parse(fs.readFileSync(process.argv[scopeArg+1],"utf8"));
+    experimentalLeaf=require("../experiments/scoped-leaf-foundation/leaf-proof").scopedEmitterPlan(rom,blocks,spec,translateThumb);
+    if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf);
   if(maxmodEvents?.emit)maxmodEvents.emit(javaDir);
   maxmodDirectoryModule?.emit(javaDir,maxmodDirectory);
   maxmodInstrumentModule?.emit(javaDir,maxmodInstrument);
@@ -2380,6 +2439,9 @@ if (javaDir) {
       discardedTailEntrances:paddingStarts.size};
     summary.saveMedia=require("./java_backend").saveMedia(rom,noCartridge);
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
+    if(iwramByteCopyTiming)summary.timing={model:"iwram-arm-byte-copy-retire",
+      scope:"canonical EWRAM to IWRAM ARM postindexed byte loop, legacy budget elsewhere",
+      timedSites:iwramByteCopyTimedSites,cycleExact:false};
     summary.guardedMemory=guardedMemory.audit();
     summary.computedThumbTargets={scope:"local fall-through, direct leaf continuation or branch candidates; original transfer is not rewritten",
       sites:computedThumbTargets.size,examples:[...computedThumbTargets.values()].slice(0,24)};

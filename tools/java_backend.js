@@ -202,23 +202,114 @@ function irqScalarCuts(blocks,rom){
   return result;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false) {
+// Opt-in retirement around a proven timer MMIO access in a plain Thumb
+// block. Literal provenance just chooses a boundary: the original guest
+// load/store and its registers still run, including on an interrupt return.
+function irqTimerMmioCuts(blocks,rom){
+  const keys=new Set(blocks.map(b=>b.key)),out=[],ROM=0x08000000;
+  for(const b of blocks){
+    const pc=b.key&~1,parts=[];
+    let current=null,ok=b.aliasOf===undefined&&(b.key&1)!==0&&pc>=ROM;
+    if(ok)for(const line of b.lines){
+      const m=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
+      if(m){
+        const at=Number(m[1]);
+        if(at!==pc+parts.length*2||at+2-ROM>rom.length){ok=false;break;}
+        current={at,lines:[line]};parts.push(current);
+      }else if(current)current.lines.push(line);
+      else if(line.trim()){ok=false;break;}
+    }
+    // Reject auxiliary effects, handwritten wrappers, and unknown fallthroughs.
+    if(!ok||parts.length<3||parts.length>32){out.push(b);continue;}
+    const get=p=>rom.readUInt16LE(p.at-ROM);
+    const body=p=>p.lines.slice(1).map(l=>lower(l,b.key).trim()).filter(Boolean);
+    const tail=parts[parts.length-1],tailOp=get(tail),terminal=body(tail);
+    const branch=/^R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(terminal[0]||"");
+    if(terminal.length!==1||!((tailOp&0xf800)===0xe000&&branch&&
+      Number(branch[1])===tail.at+4+((tailOp<<21)>>20)||
+      (tailOp&0xff87)===0x4700&&/^\{ int _bx\d+=R\[\d+\] & 0x1; g\.CPSR = .+; R\[15\] = R\[\d+\] & ~0x1; if\(g\.endBlock\(\)\)return; \}$/.test(terminal[0]))){
+      out.push(b);continue;
+    }
+    const literal=new Array(8).fill(null),bounds=new Set([0,parts.length]);
+    for(let j=0;ok&&j<parts.length-1;j++){
+      const p=parts[j],op=get(p),code=body(p),v=code[0];
+      if(code.length!==1){ok=false;break;}
+      if((op&0xf800)===0x4800){
+        const rd=(op>>>8)&7,at=(((p.at+4)&~3)+(op&255)*4)-ROM;
+        if(at<0||at+4>rom.length||at<pc-ROM+parts.length*2&&at+4>pc-ROM){ok=false;break;}
+        const n=rom.readUInt32LE(at);
+        if(v!==`R[${rd}] = ${hex(n)};`){ok=false;break;}
+        literal[rd]=n;
+      }else if((op&0xe000)===0x2000){
+        // Exact MOV/CMP/ADD/SUB immediate. Do not transport pointer
+        // provenance through any register mutation, even a known constant.
+        const type=(op>>>11)&3,rd=(op>>>8)&7,n=op&255,
+              operation=[13,10,4,2][type];
+        if(v!==`g.alu(${operation},${rd},${rd},g.imm(${n},0),true,false,false);`){
+          ok=false;break;
+        }
+        if(type!==1)literal[rd]=null;
+      }else if((op&0xf800)===0x6000||(op&0xf000)===0x8000){
+        const half=(op&0xf000)===0x8000,read=half&&(op&0x800)!==0,
+              rb=(op>>>3)&7,rd=op&7,width=half?2:4,disp=((op>>>6)&31)*width;
+        const base=literal[rb],ea=base===null?null:base+disp;
+        if(ea===null||ea<0x04000100||ea+width>0x04000110||(ea&(width-1))!==0||
+            (read&&ea!==0x04000100)){ok=false;break;}
+        const expression=read?`R[${rd}] = g.ldrh((R[${rb}] + ${disp}));`:
+            half?`g.wh((R[${rb}] + ${disp}), (short)R[${rd}]);`:
+            `g.ww(((R[${rb}] + ${disp}) & ~0x3), R[${rd}]);`;
+        if(v!==expression){ok=false;break;}
+        if(read)literal[rd]=null;
+        bounds.add(j);bounds.add(j+1);
+      }else ok=false;
+    }
+    // No splitting if a new dispatch key would conflict with an existing
+    // entry. Wholly-permitted blocks only: no half-cut fallback at runtime.
+    const cuts=[...bounds].sort((a,b)=>a-b);
+    if(!ok||cuts.length<3||cuts.slice(1,-1).some(j=>keys.has(parts[j].at|1))){
+      out.push(b);continue;
+    }
+    for(let i=1;i<cuts.length;i++){
+      const begin=cuts[i-1],end=cuts[i],key=parts[begin].at|1,
+            lines=parts.slice(begin,end).flatMap(p=>p.lines);
+      if(end<parts.length)lines.push(`R[15] = ${hex(parts[end].at)};`);
+      keys.add(key);out.push({...b,key,lines,ninstr:end-begin});
+    }
+  }
+  return out;
+}
+
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null) {
+  if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
+  if(experimentalLeaf&&(!noCartridge||cartFetchTiming||cpuCheckpoints||irqScalarBoundaries))
+    throw Error("alcance experimental requiere despacho Java ordinario sin cartucho");
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
-  const sorted = (irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
+  const sorted = (irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
   const groups = [];
   for (let i=0;i<sorted.length;i+=128) groups.push(sorted.slice(i,i+128));
+  let privateShard=null;
+  const leafArgs=experimentalLeaf?[experimentalLeaf.entry,experimentalLeaf.row,experimentalLeaf.rowSize,experimentalLeaf.slot,experimentalLeaf.link].map(hex).join(","):null;
   for (let i=0;i<groups.length;i++) {
     const group=groups[i];
     const src = [`package ${qualified};\nimport static ${qualified}.Game.*;\nfinal class JavaBlock${i} {`,
       "static int run(Game g, int key) { switch (key) {"];
     for (let n=0;n<group.length;n++){
       const b=group[n];
-      src.push(cartFetchTiming?`case ${hex(b.key)}: g.startFetchBlock(); f${n}(g); return g.endFetchBlock();`:
+      if(experimentalLeaf&&b.key===experimentalLeaf.entry){
+        if(privateShard!==null)throw Error("entrada de alcance experimental duplicada");
+        privateShard={i,n,cycles:Math.max(1,Math.round(b.ninstr*1.2))};
+        continue;
+      }
+      src.push(b.byteCopyCycles!==undefined?
+        `case ${hex(b.key)}: { int cost = ${b.byteCopyCycles}; f${n}(g); return cost; }`:
+        cartFetchTiming?`case ${hex(b.key)}: g.startFetchBlock(); f${n}(g); return g.endFetchBlock();`:
         `case ${hex(b.key)}: f${n}(g); return ${Math.max(1, Math.round(b.ninstr * (b.key&1 ? 1.2 : 1.3)))};`);
     }
     src.push("default: return 0; }}");
+    if(privateShard?.i===i)
+      src.push(`static int runPrivateLeaf(Game g) { if(!g.takePrivateLeaf(${hex(experimentalLeaf.entry)},${leafArgs}))return 0; f${privateShard.n}(g); return ${privateShard.cycles}; }`);
     for (let n=0;n<group.length;n++) {
       const b=group[n];
       src.push(`static void f${n}(Game g) { int[] R = g.R;\n`);
@@ -331,6 +422,26 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
       ...stringCopies.map((_,i)=>`    if((v=copy${i}(g,address))>=0)return v;`),
       "    return -1;", "  }").join("\n");
   }
+  if(experimentalLeaf&&privateShard===null)throw Error("entrada de alcance experimental ausente");
+  const ordinaryRun=(stackFlashLoops?"int spent=NativeStackFlashLoops.run(g,k);if(spent>0)return spent;":"")+
+    (groups.length?lookup(0,groups.length-1):"return 0;");
+  const dispatch=experimentalLeaf?`
+  static int run(Game g,int k){
+    if(k==${hex(experimentalLeaf.entry)})
+      return JavaBlock${privateShard.i}.runPrivateLeaf(g);
+    if(k==${hex(experimentalLeaf.scheduler)}){
+      boolean armed=g.takePrivateLeaf(k,${leafArgs});
+      int ticks=runOrdinary(g,k);
+      if(armed&&ticks>0)g.mintPrivateLeaf(k,${hex(experimentalLeaf.entry)},${leafArgs});
+      return ticks;
+    }
+    g.revokePrivateLeaf();
+    int ticks=runOrdinary(g,k);
+    if(k==${hex(experimentalLeaf.caller)}&&ticks>0)g.mintPrivateLeaf(k,${hex(experimentalLeaf.scheduler)},${leafArgs});
+    return ticks;
+  }
+  private static int runOrdinary(Game g,int k) {${ordinaryRun}}`:
+    `  static int run(Game g,int k) {${ordinaryRun}}`;
   fs.writeFileSync(path.join(dir,"Program.java"), `package ${qualified};
 public final class Program {
   public static final int ENTRY=${hex(entry)};
@@ -350,7 +461,7 @@ ${cpuCheckpoints?`  static CpuCheckpoint.Result runCheckpoint(Game g,CpuCheckpoi
   private static CpuCheckpoint.Instruction lookupCheckpoint(Game g,int k,int index){
     ${groups.length?lookup(0,groups.length-1,true):"return null;"}
   }
-`:""}  static int run(Game g,int k) {${stackFlashLoops?"int spent=NativeStackFlashLoops.run(g,k);if(spent>0)return spent;":""}${groups.length ? lookup(0,groups.length-1) : "return 0;"}}
+`:""}${dispatch}
 }\n`);
   console.error(`[java] ${blocks.length} bloques y ${groups.length} clases de código específico para la ROM`);
 };

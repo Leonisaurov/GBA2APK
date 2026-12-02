@@ -21,12 +21,18 @@ boot:
     ldr r4,=0x02000400
     ldr r5,=0x04000100       /* timer 0, no prescaler; no timer IRQ */
     ldr r0,=0x03002000
+.if variant == 4
+    ldr r1,=0x03002800       /* unsupported source region stays legacy */
+.else
     ldr r1,=0x02000600
+.endif
     ldr r3,=0x6542e187
     str r3,[r1]
     ldr r3,=0xa5a5a5a5
     str r3,[r0]
-.if variant == 0 || variant == 3
+.if variant == 10 || variant == 11
+    mov r2,#0
+.elseif variant == 0 || variant == 3 || variant == 6 || variant == 9
     mov r2,#1
 .else
     mov r2,#4
@@ -56,7 +62,29 @@ end: b end
 .ltorg
 .org 0x400
 bank:
-.if variant == 2
+.if variant == 8
+    .rept 4
+    subs r2,r2,#1
+    ldrbge r3,[r1],#1
+    strbge r3,[r0],#1
+    nop
+    .endr
+.elseif variant >= 6
+predicated_loop:
+    subs r2,r2,#1
+.if variant == 11
+    nop
+    nop
+.else
+    ldrbge r3,[r1],#1
+    strbge r3,[r0],#1
+.endif
+.if variant == 9 || variant == 11
+    nop
+.else
+    bgt predicated_loop
+.endif
+.elseif variant == 2
     .rept 4
     ldrb r3,[r1],#1
     strb r3,[r0],#1
@@ -70,6 +98,8 @@ loop:
     subs r2,r2,#1
 .if variant == 3
     nop
+.elseif variant == 5
+    bne loop                 /* same data effects, an unadmitted branch form */
 .else
     bgt loop
 .endif

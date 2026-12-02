@@ -191,13 +191,59 @@ public final class Game {
     void stepLogicFrame(int budget) { stepFrame(budget,false); }
     private void stepFrame(int budget,boolean renderOutput) {
         if (budget<1) throw new IllegalArgumentException("Presupuesto inválido");
+        revokePrivateLeaf();
         int[] raster=renderOutput?new int[VISIBLE_COMPLETE+1]:null;
         if(raster!=null)for(int bg=0;bg<2;bg++)for(int axis=0;axis<2;axis++)
             raster[AFFINE_CURSOR+bg*2+axis]=affineReference(0x28+bg*16+axis*4);
         activeRaster=raster;
+        privateLeafFrame=true;
         try{runFrame(budget,raster);}finally{
+            revokePrivateLeaf();
+            privateLeafFrame=false;
             activeRaster=null;historicalLayerPalettes=null;paletteRowsSampled=paletteRowsPreserved=0;
         }
+    }
+    // Opt-in emitted leaf callbacks only. A grant cannot cross the boundary
+    // of an owner-thread stepFrame call, where snapshot capture/restore is
+    // allowed. These fields never enter the diagnostic snapshot schema.
+    private transient boolean privateLeafFrame;
+    private transient PrivateLeaf privateLeaf;
+    private static final class PrivateLeaf {
+        final int next,target,row,size,slot,link,frame,block;
+        PrivateLeaf(int next,int target,int row,int size,int slot,int link,int frame,int block){
+            this.next=next;this.target=target;this.row=row;this.size=size;this.slot=slot;this.link=link;
+            this.frame=frame;this.block=block;
+        }
+    }
+    void revokePrivateLeaf(){privateLeaf=null;}
+    private boolean privateLeafQuiet(){
+        if(!privateLeafFrame||!Program.NO_CARTRIDGE||(CPSR&63)!=0x3f||irqInFlight()||waitKind!=0||
+                checkpointProgram!=null||timedRamDma!=null||sioMultiplayer!=null||sioSession!=null||
+                blockObserver!=null||wordObserver!=null||iwramReadObserver!=null||romCoverage!=null||
+                raw16(io,0x208)!=0||(raw16(io,0x200)&raw16(io,0x202)&IRQ_MASK)!=0)return false;
+        // With no armed legacy channel and no experimental DMA instance,
+        // PPU, timer, and audio device advancement cannot write the receiver.
+        for(int i=0;i<4;i++)if((raw16(io,0xba+12*i)&0x8000)!=0)return false;
+        return true;
+    }
+    private boolean privateLeafState(int next,int target,int row,int size,int slot,int link){
+        return privateLeafQuiet()&&size>=4&&size<=256&&row>=0x02000000&&row<=0x02040000-size&&
+            (row&3)==0&&slot>=0&&slot<=size-4&&(slot&3)==0&&(target&1)!=0&&(link&1)!=0&&
+            R[0]==row&&(next!=target||R[1]==target)&&R[14]==link&&R[15]==(next&~1)&&rw(row+slot)==target;
+    }
+    // Called by the opted-in, exact normal emitted BL and the following
+    // proved LDR/BX. Each real dispatch consumes a separate grant; a
+    // fabricated LR at the public scheduler cannot mint leaf authority.
+    void mintPrivateLeaf(int source,int next,int target,int row,int size,int slot,int link){
+        if(privateLeaf==null&&key==source&&privateLeafState(next,target,row,size,slot,link))
+            privateLeaf=new PrivateLeaf(next,target,row,size,slot,link,serial,blocks+1);
+    }
+    boolean takePrivateLeaf(int next,int target,int row,int size,int slot,int link){
+        PrivateLeaf a=privateLeaf;
+        revokePrivateLeaf(); // even a failed attempt consumes it
+        return a!=null&&a.frame==serial&&a.block==blocks&&key==next&&
+            a.next==next&&a.target==target&&a.row==row&&a.size==size&&a.slot==slot&&a.link==link&&
+            privateLeafState(next,target,row,size,slot,link);
     }
     interface CheckpointProgram {
         CpuCheckpoint.Result run(Game game,CpuCheckpoint cpu,CpuCheckpoint.Window window);
@@ -209,6 +255,7 @@ public final class Game {
     void enableExperimentalCpuCheckpoints(CheckpointProgram program){
         if(!Program.NO_CARTRIDGE||checkpointProgram!=null||program==null)
             throw new IllegalStateException("invalid experimental CPU attachment");
+        revokePrivateLeaf();
         checkpointCpu=new CpuCheckpoint(CpuCheckpoint.Cursor.dispatch(R[15],(CPSR&CPSR_T)!=0));
         checkpointProgram=program;
     }
@@ -569,6 +616,7 @@ public final class Game {
         if(pending==0||(CPSR&0x80)!=0||(io[0x208]&1)==0||irqInFlight())return;
         int handler=rw(0x03007ffc);
         if(handler==0)unsupported("IRQ sin rutina instalada");
+        revokePrivateLeaf();
         irqResume=R[15]|N; spsr[0x12]=CPSR;
         System.arraycopy(R,0,irqScratch,0,4);irqScratch[4]=R[12];
         psr((CPSR&~63)|0x92);
@@ -609,6 +657,7 @@ public final class Game {
         int no=(CPSR&CPSR_T)!=0?imm&255:(imm>>>16)&255;
         switch(no){
             case 0:{
+                revokePrivateLeaf();
                 boolean multiboot=iwram[0x7ffa]!=0;
                 Arrays.fill(iwram,0x7e00,iwram.length,(byte)0);
                 clearTypedCrtCode(0x7e00,iwram.length);
@@ -621,6 +670,7 @@ public final class Game {
                 return;
             }
             case 1:
+                revokePrivateLeaf();
                 if((R[0]&1)!=0){
                     Arrays.fill(ewram,(byte)0);
                     if(preparedIwram!=null)preparedIwram.clear(0x8000,0x48000);
@@ -1668,6 +1718,7 @@ public final class Game {
     private TimedDma.Bus timedRamBus;
     void enableExperimentalTimedRamDma(){
         if(timedRamDma!=null)return;
+        revokePrivateLeaf();
         timedRamDma=new TimedDma();timedRamControl=new int[4];
         timedRamBus=new TimedDma.Bus(){
             public int readCycles(int id,int a,int w,boolean seq){return ramDmaCycles(a,w);}

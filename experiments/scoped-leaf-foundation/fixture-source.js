@@ -1,0 +1,18 @@
+"use strict";
+const fs=require("node:fs");
+const path=process.argv[2], b=Buffer.alloc(0x200);
+const words=(p,...a)=>a.forEach((n,i)=>b.writeUInt32LE(n>>>0,p+4*i));
+const halves=(p,...a)=>a.forEach((n,i)=>b.writeUInt16LE(n,p+2*i));
+words(0,0xea00002e);b[0xb2]=0x96;
+// ARM materializes a canonical EWRAM owner, publishes the Thumb callback,
+// then enters a literal-derived Thumb main. No forced profile roots.
+words(0xc0,0xe59f000c,0xe59f100c,0xe5801004,0xe59f2008,0xe12fff12,
+    0x02000600,0x08000141,0x08000101);
+// BL known scheduler; the scheduler does uncached live LDR + BX.
+// Scope body has no call, stack manipulation, device effects or extra AOT key.
+halves(0x100,0xf000,0xf80e,0xe7fe);
+halves(0x120,0x6841,0x4708);
+halves(0x140,0x227a,0x6082,0x4770);
+fs.writeFileSync(path,b);
+fs.writeFileSync(process.argv[3],JSON.stringify({entry:0x08000141,bytes:6,scheduler:0x08000121,
+    caller:0x08000101,row:0x02000600,rowSize:16,reads:[],writes:[[8,12]]}));
