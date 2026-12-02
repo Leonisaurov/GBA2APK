@@ -748,6 +748,24 @@ module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
         if(consumers.size>=32)break;
     }
     const eq=(p,...ops)=>fit(p,ops.length*2)&&ops.every((v,i)=>h(p+i*2)===v);
+    // A wide callee-save frame measures its C-string prefix in R1,
+    // followed by a separate, counted string object in R2. Prove both
+    // uses of the saved prefix (single-byte and counted copy).
+    let prefixWrappers=0;
+    for(const [invoke,target] of calls){
+        const p=invoke-0x16,measure=consumers.get(target);
+        if(measure?.argument!==0||measure.wrapper||
+            !eq(p,0xb5f0,0x464e,0x4645,0x46de,0x4657,0xb5e0,0x0016,0x0004,0xb085,0x0008,0x9103)||
+            !eq(p+0x1a,0x6833,0x9302,0x2308,0x4699,0x44a1,0x464b,0x6877,0x6023,0x2300,0x6063,0x7223,
+                0x183b,0x0005,0x4698,0x2b0f,0xd807)||
+            !eq(p+0xa0,0xd332,0x2d00,0xd008,0x0030,0x4458,0x2d01,0xd056,0x002a,0x9903)||
+            !eq(p+0xb6,0x6826,0x4653,0x4652,0x6063,0x2300,0x54b3))continue;
+        const copy=calls.get(p+0xb2),one=p+0xb0+2*(h(p+0xac)&255);
+        if(!eq(copy,0x4778,0xe7fd,0xf004,0xe51f)||!fit(copy,12)||
+            !eq(one,0x9b03,0x781b,0x7003,0x6826,0xe7a8))continue;
+        consumers.set(p,{argument:1,end:one+10,wrapper:true});
+        if(++prefixWrappers===8)break;
+    }
     for(const [p,target] of calls){
         // A fenced list panel compares an owned String with a cart label.
         // The wrapper measures R1, then compares exactly that many bytes.
