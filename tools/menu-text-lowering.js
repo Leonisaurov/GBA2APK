@@ -1349,7 +1349,7 @@ function prepareGlyphAdvances(rom){
     const renderer=[
         {start:0x920a, pre:2, length:0x64, table:0, atlas:4,
             shape:[null,0x920a,null,0x9211,0x2207,0x2700,0x9316,0x464b,0x4692,null,0x2400,0x4693,0x9114,0x3a,0x9515,0x9317,0xe004,0x9b09,0x3401,0x3206,0x42a3,0xd073,0x6873,0x42a3,0xd200,0xe0ad,0x6833,0x5d1b,0x1f,0x3f20,0x2b20,0xd0f0,0x9d0a,0x7f,0x19e9,0x7849,0x4688,0x9911,0x468c,0x3b21,0x15b,0x990f,0x449c,0x9b10,0x8,0x4699,0x5ded,0x3108,0xad,0x9506],
-            width:[0x46,1,"R[1]",5], shift:[0x5c,5,"R[5]+R[7]",5]},
+            loop:true, width:[0x46,1,"R[1]",5], shift:[0x5c,5,"R[5]+R[7]",5]},
         {start:0x9307, pre:2, length:0xf0, table:4, atlas:0,
             shape:[null,0x9307,null,0x9304,0xe004,0x9b03,0x3201,0x3706,0x4293,0xd06d,0x4643,0x685b,0x4293,0xd200,0xe166,0x4643,0x681b,0x5c9b,0x19,0x3920,0x2b20,0xd0ee,0x9807,0x4684,0x9804,0x49,0x5c44,0x3b21,0x9806,0x15b,0x2607,0x4463,0x4684,0x2507,0x9105,0x10f9,0x403e,null,0x4461,0x46b3,0x149,0xa6,0x9600],
             tail:true, width:[0xe2,3,"R[3]",12], shift:[0x34,4,"R[0]+R[1]",0]},
@@ -1393,10 +1393,42 @@ function prepareGlyphAdvances(rom){
                     }
                 }
             }
+            if(r.loop&&proveGlyphRowLoop(h,p,rom.length)&&metrics.end>=p+0x118&&tiles.end>=p+0x118&&
+                !(a<p+0x114&&p<a+94*32)&&!(b<p+0x114&&p<b+190)&&
+                [metrics.end,tiles.end].every(end=>a>=end||a+94*32<=end-4)){
+                if(!atlasRows.has(atlas))
+                    atlasRows.set(atlas,Array.from({length:94*8},(_,i)=>w(a+4*i)));
+                for(const [at,code] of [
+                    [0x84,`R[3]=NativeMenuText.glyphLoopRow(g,R[6],R[2],${hex(atlas)});`],
+                    [0x100,`R[3]=NativeMenuText.glyphAdvance(g,R[7],R[12],${hex(base)});`],
+                ]){
+                    const site=ROM+p+at;
+                    sites.set(site,code);
+                    relocated.set(site,{start:ROM+p,end:ROM+Math.max(metrics.end,tiles.end)});
+                }
+            }
             if(sites.size>128)return {sites:new Map(),banks:new Map(),offsets:new Map()};
         }
     }
     return {sites,banks,offsets,relocated,atlasRows};
+}
+// The loop renderer establishes the atlas cursor from (glyph-33)*32,
+// then walks one word per row. Preserve the whole destination compositor.
+function proveGlyphRowLoop(h,p,size){
+    const body=[
+        0x920b,0x960d,0x4491,0x250f,0x0002,0x4666,0x4640,0x940c,
+        0x9104,0x970e,0xe004,0x9b04,0x3201,0x3604,0x429a,0xd039,
+        0x6833,0x2b00,0xd0f7,0x9c07,0x10d1,0x4249,0x4021,0x9c08,
+        0x46a0,0x4488,0x2800,0xd0ee,0x4654,0x9301,0x4643,0x2100,
+        0x4690,0x4014,0x9f06,0x9302,0x9403,0x9605,0x9a01,0x002c,
+        0x413a,0x4014,0x4215,0xd012,0x9b02,0x464a,0x469c,0x1856,
+        0x9b03,0x10f2,0x4462,0x469c,0x4653,0x401e,0x465b,0x00b6,
+        0x40b4,0x00d2,0x4462,0x0092,0x58d6,0x4334,0x50d4,0x3101,
+        0x3704,0x4288,0xdce2,0x4642,0x9e05,0x9b04,0x3201,0x3604,
+        0x429a,0xd1c5,0x9b0a,0x469c,0x9f0e,0x4467,0x787b,0x9a0b,
+        0x3301,0x9c0c,0x18d2,0x9b09,0x3401,0x9e0d,0x42a3,0xd18b,
+    ];
+    return p+0x64+2*body.length<=size&&body.every((op,i)=>h(p+0x64+2*i)===op);
 }
 // Keep the original row compositing. These proofs establish only the
 // atlas word operands of both branches and their eight row displacements.
@@ -1464,6 +1496,11 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
         lines.push("        }return g.rb(address);","    }");
     }
     if(glyphRows?.size){
+        lines.push("    static int glyphLoopRow(Game g,int address,int row,int atlas){",
+            "        int d=address-atlas;",
+            "        if(row>=0&&row<8&&d>=0&&d<3008&&(d&31)==(row<<2))switch(atlas){");
+        for(const [base] of glyphRows)lines.push(`        case ${hex(base)}:return glyphAtlas${base}(d>>>2);`);
+        lines.push("        }return g.rw(address);","    }");
         lines.push("    static int glyphRow(Game g,int address,int cursor,int atlas,int row,boolean split){",
             "        int d=address-atlas;",
             "        if(row>=0&&row<8&&((cursor&7)!=0)==split&&d>=0&&d<3008&&(d&31)==0)switch(atlas){");
