@@ -190,12 +190,15 @@ function vramTileUploads(rom,banks){
         result.gridSites.set(key,rows);
     });
     const connected=connectedTileAtlases(rom,result.gridPlans,fit,literal,call);
-    result.edgePlans=connected.edges.concat(taggedTileRows(rom,fit,literal),switchedTileRows(rom,fit,literal,call,fastEntries,banks||[]));result.pointerPlans=connected.pointers;
+    result.edgePlans=connected.edges.concat(taggedTileRows(rom,fit,literal),switchedTileRows(rom,fit,literal,call,fastEntries,banks||[]),biasedTileRows(rom,fit,literal,call,fastEntries,banks||[]));result.pointerPlans=connected.pointers;
     result.edgePlans.forEach((plan,i)=>{
         if(plan.switched){
             const source=`((R[5]>=0x02000000&&R[5]<=0x0203fffe)||(R[5]>=0x03000000&&R[5]<=0x03007ffe))&&(R[5]&1)==0`;
-            result.edgeLookupSites.set(plan.site,{guard:`Program.NO_CARTRIDGE&&R[2]==${hex(plan.map)}&&R[3]>=0&&R[3]<${2*plan.indices.length}&&(R[3]&1)==0&&${source}&&2*(g.rh(R[5])>>>4)==R[3]`,
-                assignment:`R[1]=NativeVramTiles.Edge${i}.index(R[3]>>>1);`});
+            const iReg=plan.biasedReg,
+                idx=iReg===undefined?"R[3]":`(R[${iReg}]+52-${hex(plan.map)})`,
+                base=iReg===undefined?`R[2]==${hex(plan.map)}&&`:"";
+            result.edgeLookupSites.set(plan.site,{guard:`Program.NO_CARTRIDGE&&${base}${idx}>=0&&${idx}<${2*plan.indices.length}&&(${idx}&1)==0&&${source}&&2*(g.rh(R[5])>>>4)==${idx}`,
+                assignment:`R[1]=NativeVramTiles.Edge${i}.index(${idx}>>>1);`});
             return;
         }
         if(plan.lookupOnly){
@@ -1021,6 +1024,43 @@ function switchedTileRows(rom,fit,literal,call,fastEntries,banks){
     return out;
 }
 
+// The second row walker uses LDRH #52 after adding the tag to a
+// biased map base, once from the literal and once from its own stack.
+function biasedTileRows(rom,fit,literal,call,fastEntries,banks){
+    const h=p=>rom.readUInt16LE(p),find=require("./halfword-candidates"),out=[];
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((v,i)=>h(p+2*i)===v);
+    const br=p=>fit(p,2)&&(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
+    for(const p of find(rom,0xffff,0x882b,0xdc,rom.length-32)){
+        if(!eq(p,0x882b,0x2b00,0xd00c,0x68fa,0x6b12,0x2a05,0xd100)||
+           !eq(p+16,0x2a06,0xd100)||!eq(p+22,0x2208,0x0030,0x9901)||
+           !eq(p+32,0x3620,0x3502,0x42b4,0xd1eb))continue;
+        const literalArm=br(p+14),stackArm=br(p+20);
+        if(!eq(literalArm+2,0x111b,0x005b,0x18d2,0x8e91)||
+           !eq(literalArm+12,0x0149)||!eq(stackArm,0x9a02,0x4694,0x111b,0x005b,0x4463,0x8e99)||
+           !eq(stackArm+14,0x0149,0x18c9,0x2208,0x0030)||br(literalArm+14)!==stackArm+16||
+           br(stackArm+28)!==p+32)continue;
+        const pub=p-26,biased=literal(literalArm,2);
+        if(!eq(pub+4,0x9302,0x464b,0x46d9,0x46a3)||literal(pub,3)!==biased||biased===null)continue;
+        const map=biased+52,off=map-ROM,indices=boundedPermutation(h,fit,off,32),span=indices.length*32,
+            fastEntry=literal(stackArm+22,3),hook=call(stackArm+24);
+        if((off&1)||!fit(off,indices.length*2)||indices.length<8||!eq(hook,0x4718)||!fastEntries.has(fastEntry))continue;
+        const assets=[literal(stackArm+12,3),literal(literalArm+10,3)];
+        if(assets.includes(null))continue;
+        const sorted=assets.map(a=>a-ROM).sort((a,b)=>a-b),blocked=[[off,indices.length*2],
+            [pub,Math.max(stackArm,literalArm)+32-pub],[hook,2],
+            ...[pub,literalArm,stackArm+12,literalArm+10,stackArm+22].map(q=>[((q+4)&~3)+4*(h(q)&255),4]),
+            ...banks.map(b=>[b.source-ROM,b.bytes])];
+        if(sorted.some((a,i)=>(a&3)||!fit(a,span)||i&&a<sorted[0]+span||blocked.some(([q,n])=>a<q+n&&q<a+span)))continue;
+        for(const [i,q,reg] of [[0,stackArm+10,3],[1,literalArm+8,2]]){
+            const asset=assets[i];
+            out.push({switched:true,biasedReg:reg,map,indices,site:ROM+q,asset,fastEntry,link:(ROM+stackArm+28)|1,
+                bytes:Array.from({length:span},(_,i)=>rom.readUInt8(asset-ROM+i))});
+        }
+        if(out.length>16)return [];
+    }
+    return out;
+}
+
 // Exact tile-atlas fan-in: one temporary allocation, closed source arms,
 // seven piece IDs and the same four-rotation walker. Tile bytes are never
 // available to a generic cart load or a different image destination.
@@ -1059,7 +1099,7 @@ function pieceTileAtlases(rom,fit,literal,call,entries,banks){
             tileAtlas.push(bytes);
         }
         if(tileAtlas.length!==bases.length)continue;
-        const single=[];
+        const single=[],held=[];
         // A second, non-looping renderer selects the same five atlas
         // bases, then copies one indexed tile into its saved allocation.
         for(const q of find(rom,0xffff,0x00ad,0xdc,rom.length-46)){
@@ -1076,7 +1116,23 @@ function pieceTileAtlases(rom,fit,literal,call,entries,banks){
             single.push((ROM+q+44)|1);
             if(single.length>8)break;
         }
-        out.push({entry:w(hook+8)-56,link:(ROM+upload+4)|1,bases,tileAtlas,single:single.length<=8?single:[]});
+        for(const q of find(rom,0xffff,0x00ad,0xdc,rom.length-44)){
+            if(!eq(q-8,0x2020,0x589e)||!fit(call(q-4),2)||
+                !eq(q,0x00ad,0x4455,0x4680,0x016d,0x2e03,0xd100)||
+                !eq(q+14,0xdd00)||!eq(q+18,0x2e01,0xd100)||!eq(q+24,0x2e02,0xd000)||
+                !eq(q+32,0x1869,0x2220,0x4640)||call(q+38)!==hook)continue;
+            const join=q+34,outer=branch(q+16),two=branch(q+28),
+                alts=[branch(q+12),branch(q+22),two];
+            if(!eq(outer,0x2e04)||(h(outer+2)&0xff00)!==0xd100||
+                outer+6+((h(outer+2)<<24)>>23)!==two)continue;
+            alts.push(outer+4);
+            if(alts.some(a=>!fit(a,6)||!eq(a+2,0x1869)||branch(a+4)!==join))continue;
+            const selected=[literal(q+30,1),...alts.map(a=>literal(a,1))];
+            if(new Set(selected).size!==bases.length||selected.some(b=>!bases.includes(b)))continue;
+            held.push((ROM+q+42)|1);
+            if(held.length>8)break;
+        }
+        out.push({entry:w(hook+8)-56,link:(ROM+upload+4)|1,bases,tileAtlas,single:single.length<=8?single:[],held:held.length<=8?held:[]});
         if(out.length>8)return [];
     }
     return out;
@@ -1327,16 +1383,19 @@ static void apply(Game g){
                 "private static final String[] TILES={",...plan.tileAtlas.map(b=>'"'+b.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'",'),"};",
                 `private static int variant(Game g){
     int[] r=g.R;
-    if(r[2]!=0||r[0]!=r[6]||(r[0]&3)!=0||r[7]<0||r[7]>=4||
+    if(r[2]!=0||(r[0]&3)!=0||
         !(r[0]>=0x02000000&&r[0]<=0x0203ffe0||r[0]>=0x03000000&&r[0]<=0x03007fe0))return -1;
     int offset;
     if(r[14]==${hex(plan.link)}){
-        if(r[10]!=BASE[0]||r[11]<0||r[11]>=7)return -1;
+        if(r[0]!=r[6]||r[10]!=BASE[0]||r[11]<0||r[11]>=7||r[7]<0||r[7]>=4)return -1;
         offset=32*(4*r[11]+r[7]);
     }${plan.single?.length?`else if(${plan.single.map(ret=>`r[14]==${hex(ret)}`).join("||")}){
         int sp=r[13];
         if((sp&3)!=0||!(sp>=0x02000000&&sp<=0x0203ffe0||sp>=0x03000000&&sp<=0x03007fe0)||
-          r[0]!=g.rw(sp+28)||r[5]<0||r[5]>=896||(r[5]&127)!=32*r[7])return -1;
+          r[0]!=r[6]||r[0]!=g.rw(sp+28)||r[7]<0||r[7]>=4||r[5]<0||r[5]>=896||(r[5]&127)!=32*r[7])return -1;
+        offset=r[5];
+    }`:""}${plan.held?.length?`else if(${plan.held.map(ret=>`r[14]==${hex(ret)}`).join("||")}){
+        if(r[0]!=r[8]||r[10]<0||r[10]>=4||r[5]<0||r[5]>=896||(r[5]&127)!=32*r[10])return -1;
         offset=r[5];
     }`:""}else return -1;
     for(int i=0;i<BASE.length;i++)if(r[1]==BASE[i]+offset)return i;
@@ -1406,7 +1465,8 @@ static void apply(Game g){
     if(r[14]!=${hex(plan.link)}||r[2]!=1||r[12]!=0||r[3]!=${hex(plan.fastEntry)}||
       r[0]!=r[6]||r[0]<0x06010000||r[0]>0x06017fe0||(r[0]&31)!=0||
       (r[5]&1)!=0||!(r[5]>=0x02000000&&r[5]<=0x0203fffe||r[5]>=0x03000000&&r[5]<=0x03007ffe)||
-      r[4]-r[5]<=0||r[4]-r[5]>8)return -1;
+      ${plan.biasedReg===undefined?"r[4]-r[5]<=0||r[4]-r[5]>8":
+        "(r[8]&3)!=0||r[5]-r[8]<0||r[5]-r[8]>=32||r[9]!=((r[5]-r[8])>>>3)*4||r[4]-r[0]!=128-16*((r[5]-r[8])&7)"})return -1;
     int tag=g.rh(r[5])>>>4;
     if(tag>=INDICES.length)return -1;
     int offset=32*INDICES[tag];

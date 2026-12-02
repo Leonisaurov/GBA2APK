@@ -33,13 +33,14 @@ for(const [id,head,start,count,rd,base,selector,table,ix=rd,direct=false,swap=fa
     fs.writeFileSync(`${out}/indexed-absolute-${id}.profile.json`,JSON.stringify({seeds:[...targets,ROM+def].map(x=>x|1),relocations:[]}));
 }
 console.log("PASS bounded even MOV PC tables, alternate register layouts and 32 strict negatives");
-for(let i=0;i<2;i++){
+for(let i=0;i<3;i++){
     const b=Buffer.alloc(0x1800),d=0x80*i,owner=0x200+d,start=0x510+d,p=start+8,pool=start+0x128,
-        def=p+(i?0xd6:14),exit=def+(i?0x180:0x20),table=0x1300+d,tail=def+0x350;
+        def=p+(i===2?0x80:i?0xd6:14),exit=i===2?p+0x30:def+(i?0x180:0x20),table=0x1300+d,tail=def+0x350;
     const h=(q,v)=>b.writeUInt16LE(v,q),w=(q,v)=>b.writeUInt32LE(v,q);
     const seq=(a,...words)=>words.forEach((x,k)=>h(a+2*k,x));
     const j=(q,v)=>h(q,0xe000|(((v-q-4)>>1)&2047));
-    if(i)seq(owner,0xb5f0,0x4b11,0x4657,0x4645,0x46de,0x464e,0x681a,0x4698,0x23a6,0xb5e0,0x011b,0x58d7,0x0004,0xb098);
+    if(i===2)seq(owner,0xb5f0,0x4b11,0x4657,0x4645,0x46de,0x464e,0x681a,0x4698,0x23a6,0xb5e0,0x4bbf,0x4cc0,0x667b,0x6823,0x5c9a,0xb098);
+    else if(i)seq(owner,0xb5f0,0x4b11,0x4657,0x4645,0x46de,0x464e,0x681a,0x4698,0x23a6,0xb5e0,0x011b,0x58d7,0x0004,0xb098);
     else seq(owner,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb098);
     seq(start,0x2d03,0xd800|(((def-start-6)>>1)&255),
         0x4b00|((pool-((start+8)&~3))/4),0x00ad,0x595b,0x469f);
@@ -51,7 +52,7 @@ for(let i=0;i<2;i++){
     seq(tail+12,0x2002);j(tail+14,exit);
     assert.deepEqual(inspect(b,p)?.targets,targets.map(x=>ROM+x));
     for(const mutate of [
-        x=>x.writeUInt16LE(0x4700,tail+2),x=>x.writeUInt16LE(0xb019,exit),
+        x=>x.writeUInt16LE(0x4700,tail+2),...(i===2?[x=>x.writeUInt16LE(0xbe00,owner+20)]:[]),x=>x.writeUInt16LE(0xb019,exit),
         x=>x.writeUInt16LE(0x46c0,owner+(i?4:2)),x=>x.writeUInt32LE(ROM+p+4,table),
         x=>x.writeUInt32LE(ROM+tail+1,table+8),x=>x.writeUInt32LE(ROM+pool,pool),
     ]){const m=Buffer.from(b);mutate(m);assert.equal(inspect(m,p),null);}

@@ -37,9 +37,28 @@ for(let i=0;i<2;i++){
         const bad=Buffer.from(b);bad[q]^=1;assert.ok(scan(bad).edgePlans.filter(x=>x.switched).length<4);
     }
     const noHook=Buffer.from(b);noHook[hook]^=1;assert.equal(scan(noHook).edgePlans.some(x=>x.fastEntry),false);
+    const walk=0xc00+i*0x30, armLit=walk+0xf0, armStack=walk+0xc8, biasPool=walk+0x180,
+        biasRows=[0x1a00,0x1b00].map(v=>v+0x20*i),biasMap=map-52;
+    lit(walk-26,3,biasPool,ROM+biasMap);
+    seq(walk-22,0x9302,0x464b,0x46d9,0x46a3);
+    seq(walk,0x882b,0x2b00,0xd00c,0x68fa,0x6b12,0x2a05,0xd100,0,0x2a06,0xd100,0,
+        0x2208,0x0030,0x9901,0,0,0x3620,0x3502,0x42b4,0xd1eb);
+    br(walk+14,armLit);br(walk+20,armStack);
+    lit(armLit,2,biasPool+4,ROM+biasMap);seq(armLit+2,0x111b,0x005b,0x18d2,0x8e91);
+    lit(armLit+10,3,biasPool+8,ROM+biasRows[1]);seq(armLit+12,0x0149);br(armLit+14,armStack+16);
+    seq(armStack,0x9a02,0x4694,0x111b,0x005b,0x4463,0x8e99);
+    lit(armStack+12,3,biasPool+12,ROM+biasRows[0]);seq(armStack+14,0x0149,0x18c9,0x2208,0x0030);
+    lit(armStack+22,3,biasPool+16,entry);bl(armStack+24,hook);br(armStack+28,walk+32);
+    biasRows.forEach((base,j)=>{for(let k=0;k<256;k++)b[base+k]=(k*7+j)&255;});
+    const bias=scan(b).edgePlans.filter(x=>x.biasedReg!==undefined);
+    assert.deepEqual(bias.map(r=>[r.biasedReg,r.site,r.map,r.fastEntry]),
+        [[3,ROM+armStack+10,ROM+map,entry],[2,ROM+armLit+8,ROM+map,entry]]);
+    for(const q of [walk-22,walk+14,armStack+10,armLit+8,armLit+14]){
+        const bad=Buffer.from(b);bad[q]^=1;assert.ok(!scan(bad).edgePlans.some(x=>x.biasedReg!==undefined));
+    }
     const dir=process.argv[2]&&path.join(process.argv[2],String(i));
     if(!dir)continue;
-    fs.mkdirSync(dir,{recursive:true});api.emit(dir,[],[],rows);
+    fs.mkdirSync(dir,{recursive:true});api.emit(dir,[],[],rows.concat(bias));
     fs.writeFileSync(path.join(dir,"SwitchedProbe.java"),`
 package com.gba2apk.game;
 class Game {int[] R=new int[16];int cell;int rh(int p){return cell;} }
@@ -54,6 +73,15 @@ class SwitchedProbe {
   r[1]+=32;ok(NativeVramTiles.Edge2.fast(g)<0);r[1]-=32;
   g.cell=8*16;ok(NativeVramTiles.Edge2.fast(g)<0);g.cell=0;
   r[0]=r[6]=0x02000800;ok(NativeVramTiles.Edge2.fast(g)<0);
+  r[14]=${(ROM+armStack+28)|1};r[3]=${entry};r[0]=r[6]=0x06010800;
+  r[8]=0x02000600;r[9]=0;r[5]=r[8]+2;r[4]=r[0]+96;r[1]=${ROM+biasRows[0]}+4*32;
+  ok(NativeVramTiles.Edge4.fast(g)==128);
+  r[9]=12;r[5]+=24;ok(NativeVramTiles.Edge4.fast(g)==128);
+  r[9]=16;ok(NativeVramTiles.Edge4.fast(g)<0);r[9]=12;
+  r[5]+=8;ok(NativeVramTiles.Edge4.fast(g)<0);r[5]-=8;
+  r[4]+=32;ok(NativeVramTiles.Edge4.fast(g)<0);r[4]-=32;
+  r[8]+=8;ok(NativeVramTiles.Edge4.fast(g)<0);r[8]-=8;
+  NativeVramTiles.Edge4.apply(g);ok(r[1]==${ROM+biasRows[0]}+5*32);
  }}
 `);
 }

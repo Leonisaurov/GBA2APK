@@ -161,10 +161,13 @@ function reconvergingAbsolute(rom,cmp,p,fallback,targets,pool){
             const op=h(r);
             if(op===0xb5e0){
                 if(saved.size!==savedHigh.size)return 0;
-                for(let s=r+2;s<=Math.min(r+14,cmp-2);s+=2){
-                    const x=h(s);
+                for(let s=r+2;s<=Math.min(r+20,cmp-2);s+=2){
+                    const x=h(s),form=x&0xf800;
                     if((x&0xff80)===0xb080)return x&127;
-                    if((x&0xf800)===0||((x&0xfa00)===0x5800)||((x&0xffc0)===0x0000))continue;
+                    // Straight-line low-REG setup can read literals/RAM or
+                    // publish an output before reserving locals. These forms
+                    // do not branch or write SP or LR as registers.
+                    if(form===0||form===0x4800||form===0x5800||form===0x6000||form===0x6800)continue;
                     return 0;
                 }
                 return 0;
@@ -187,7 +190,7 @@ function reconvergingAbsolute(rom,cmp,p,fallback,targets,pool){
     }
     if(!frame)return false;
     let exit=-1;
-    for(let q=fallback;q<=Math.min(rom.length-18,p+0x800);q+=2){
+    for(let q=p+4;q<=Math.min(rom.length-18,p+0x800);q+=2){
         if(!eq(q,0xb000|frame,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0))continue;
         const r=[0,1,2,3].find(r=>eq(q+14,0xbc00|1<<r,0x4700|r<<3));
         if(r===undefined||exit>=0)return false;

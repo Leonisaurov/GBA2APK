@@ -30,9 +30,24 @@ for(let i=0;i<2;i++){
     [salt,salt+6,salt+12,salt+30].forEach((a,j)=>{
         lit(a,1,spool+4*(j+1),ROM+order[j+1]);seq(a+2,0x1869);go(a+4,single+34);
     });
+    const held=0xc00+d,ha=0xc80+d,hpool=0xe00+d,hlink=(ROM+held+42)|1;
+    seq(held-8,0x2020,0x589e);bl(held-4,thunk);
+    seq(held,0x00ad,0x4455,0x4680,0x016d,0x2e03,0xd100);
+    go(held+12,ha);seq(held+14,0xdd00);go(held+16,ha+24);
+    seq(held+18,0x2e01,0xd100);go(held+22,ha+6);
+    seq(held+24,0x2e02,0xd000);go(held+28,ha+12);
+    lit(held+30,1,hpool,ROM+order[0]);seq(held+32,0x1869,0x2220,0x4640);
+    bl(held+38,thunk);
+    seq(ha+24,0x2e04,0xd100|(((ha+12-(ha+26)-4)>>1)&255));
+    [ha,ha+6,ha+12,ha+28].forEach((a,j)=>{
+        lit(a,1,hpool+4*(j+1),ROM+order[j+1]);seq(a+2,0x1869);go(a+4,held+34);
+    });
     for(let j=0;j<140;j++)for(let k=0;k<32;k++)r[atlas+32*j+k]=(j+k*7+i)&255;
     const scan=x=>vramTileUploads(x,[bank]),got=scan(r),proof=got.gridPlans.find(x=>x.tileAtlas);
-    A.deepEqual(proof.bases,order.map(x=>ROM+x));A.equal(proof.link,link);A.deepEqual(proof.single,[slink]);
+    A.deepEqual(proof.bases,order.map(x=>ROM+x));A.equal(proof.link,link);A.deepEqual(proof.single,[slink]);A.deepEqual(proof.held,[hlink]);
+    for(const at of [held+2,held+4,held+36,ha+26,hpool+16]){
+        const bad=Buffer.from(r);bad[at]^=1;A.deepEqual(scan(bad).gridPlans.find(x=>x.tileAtlas).held,[]);
+    }
     for(const at of [single-10,single+30,single+40,salt+4,spool+16]){
         const bad=Buffer.from(r);bad[at]^=1;A.deepEqual(scan(bad).gridPlans.find(x=>x.tileAtlas).single,[]);
     }
@@ -64,6 +79,15 @@ v[5]=0;v[7]=0;v[1]=base[0];g.dst+=4;
 if(NativeVramTiles.Grid0.matches(g))throw new AssertionError("saved owner");
 g.dst-=4;v[5]=896;v[1]+=896;
 if(NativeVramTiles.Grid0.matches(g))throw new AssertionError("neighbor");
+for(int k=0;k<5;k++)for(int j=0;j<28;j++){
+v[0]=v[8]=g.dst;v[6]=0;v[14]=${hlink};v[10]=j&3;v[5]=32*j;
+v[1]=base[k]+v[5];
+if(!NativeVramTiles.Grid0.matches(g))throw new AssertionError("held owner");
+NativeVramTiles.Grid0.apply(g);
+for(int m=0;m<32;m++)if(((v[3+(m>>>2)]>>>(8*(m&3)))&255)!=(((base[k]-${ROM+atlas})/32+j+${i}+7*m)&255))throw new AssertionError("held byte");
+}
+v[5]=0;v[10]=0;v[1]=base[0];v[8]+=4;
+if(NativeVramTiles.Grid0.matches(g))throw new AssertionError("wrong high owner");
 v[14]=${link};v[0]=v[6]=0x02000200;
 v[7]=0;v[11]=7;v[10]=base[0];v[1]=base[0]+7*4*32;
 if(NativeVramTiles.Grid0.matches(g))throw new AssertionError("neighbor");
