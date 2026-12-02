@@ -6,7 +6,7 @@ const ROM=0x08000000,HEADER=0xc0,hex=x=>"0x"+x.toString(16);
 // C++ address points are not raw tables. Prove a typed object producer,
 // then emit only the methods accessed by proved lifecycle corridors.
 function prepare(rom,crtBanks=[]){
-    const sites=new Map(),copied=new Map(),tables=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const sites=new Map(),copied=new Map(),copiedCalls=new Map(),tables=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const fit=(p,n)=>Number.isInteger(p)&&p>=HEADER&&p+n<=rom.length;
     const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+i*2)===x);
     const lit=(p,r)=>{
@@ -159,12 +159,29 @@ function prepare(rom,crtBanks=[]){
         if(!eq(method,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0)||lit(method+12,4)===null||
             !eq(method+14,0x44a5,0x0004)||!fit(bl(method+18),2)||
             lit(method+22,3)===null||!eq(method+24,0x781b,0x2b00,0xd000)||!fit(b(method+30),2))continue;
-        largeScenes.set(v,proof.replace);
+        const irq=proof.irq-ROM-1;
+        const draw=eq(irq,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0)&&
+            lit(irq+12,4)!==null&&eq(irq+14,0x6803,0x44a5,0x689b,0x4683)&&fit(bl(irq+22),2)&&
+            eq(irq+26,0x2800,0xd106)?proof.irq:null;
+        largeScenes.set(v,{replace:proof.replace,irq:draw});
         if(largeScenes.size>16){largeScenes.clear();break;}
     }
     if(!tables.size&&!largeScenes.size)return {sites:selectorRows(rom),tables,copied};
     const ram=(r,n)=>`(R[${r}]&3)==0&&((R[${r}]>=0x02000000&&R[${r}]<=${hex(0x02040000-n)})||`+
         `(R[${r}]>=0x03000000&&R[${r}]<=${hex(0x03008000-n)}))`;
+    for(const [base,proof] of largeScenes){
+        if(proof.irq===null)continue;
+        const draw=proof.irq-ROM-1,at=draw+18,target=w(base-ROM+8),leaf=target-ROM-1;
+        if(!(target&1)||!eq(bl(at+4),0x4718)||
+            !eq(leaf,0xb5f0,0x4645,0x46de,0x4657,0x464e,0x2360,0xb5e0)||
+            lit(leaf+14,5)===null||!eq(leaf+16,0x5ceb,0x0004,0xb08d,0x2b00,0xd000)||!fit(b(leaf+26),2))continue;
+        const prior=sites.get(ROM+at),group=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        const check=`R[3]==${hex(base)}&&${ram(0,4)}&&g.rw(R[0])==R[3]`;
+        group.push({base,check,target});
+        sites.set(ROM+at,{code:`R[3]=${group.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+8);`,
+            targets:new Set(group.map(x=>x.target)),inheritedOptions:group});
+    }
     for(const p of find(rom,0xffff,0x68db,HEADER+40,rom.length-6)){
         // Saved publication owner, same +24 field loaded for the old
         // receiver (null-checked) and stored for the new receiver.
@@ -181,7 +198,7 @@ function prepare(rom,crtBanks=[]){
         for(const [at,offset,field] of [[p,12,"replace"],[old,40,"release"]]){
             const natural=`g.rw(R[3]+${offset})`,targets=new Set(),terms=[];
             for(const [base,proof] of tables){terms.push(`R[3]==${hex(base)}?${hex(proof[field])}:`);targets.add(proof[field]);}
-            if(field==="replace")for(const [base,target] of largeScenes){
+            if(field==="replace")for(const [base,{replace:target}] of largeScenes){
                 terms.push(`(R[3]==${hex(base)}&&${ram(11,28)}&&${ram(0,4)}&&g.rw(R[11]+24)==R[0]&&g.rw(R[0])==R[3])?${hex(target)}:`);
                 targets.add(target);
             }
@@ -801,19 +818,27 @@ function prepare(rom,crtBanks=[]){
                 if(!eq(at-14,0x781a,0x2a00,0xd006,0x2200,0x69a0,0x701a,0x6803,0x681b)||
                     !eq(thunk,0x4718)||ins.get(thunk-origin)!==2||ins.get(off+2)!==4||
                     ![0,2,4,6,8,10,12,14].every(i=>ins.get(off-i)===2))continue;
-                const terms=[], targets=new Set();
-                for(const [base,proof] of tables){
+                const terms=[], targets=new Set(),extra=[];
+                const owner=`R[4]==${hex(baseOwner)}&&${ram(0,4)}&&g.rw(R[4]+24)==R[0]`;
+                for(const [base,proof] of [...tables,...largeScenes]){
+                    if(proof.irq===null)continue;
                     terms.push(`R[3]==${hex(base)}?${hex(proof.irq)}:`);
                     targets.add(proof.irq);
+                    if(largeScenes.get(base)===proof)extra.push(`R[3]==${hex(proof.irq)}&&${owner}&&g.rw(R[0])==${hex(base)}`);
                 }
                 if(terms.length)copied.set(`${bank.source}:${bank.dest}:${off}`,{
                     code:`R[3]=(R[4]==${hex(baseOwner)}&&${ram(0,4)}&&g.rw(R[4]+24)==R[0]&&g.rw(R[0])==R[3])?(${terms.join("")}g.rw(R[3])):g.rw(R[3]);`,
                     targets});
+                if(extra.length){
+                    const key=`${bank.source}:${bank.dest}:${thunk-origin}`,pending=copiedCalls.get(key)??new Map();
+                    pending.set(bank.dest+off+7,extra);
+                    copiedCalls.set(key,pending);
+                }
             }
         }
     }
     for(const [at,plan] of selectorRows(rom))if(!sites.has(at))sites.set(at,plan);
-    return {sites,tables,copied};
+    return {sites,tables,copied,copiedCalls};
 }
 // Scene-choice records refer to mutable RAM lists, not embedded menu
 // content or executable pointers. The descending, adjacent lists stop

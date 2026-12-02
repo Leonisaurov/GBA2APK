@@ -2154,8 +2154,13 @@ if (javaDir) {
     if(guard){
       const value=guard.literalOffset===undefined?`R[${guard.reg}]`:`g.rw(${bank.dest+guard.literalOffset}u)`;
       const notTarget=targets=>targets.map(t=>`${value}!=${t}u`).join("&&");
-      const denied=guard.origins?guard.origins.map(o=>
-        `(R[14]!=${o.link}u||(${notTarget(o.targets)}))`).join("&&"):notTarget(guard.targets||[guard.target]);
+      const sceneOrigins=ins.thumb&&guard.reg===3&&guard.literalOffset===undefined&&
+        sceneMethods?.copiedCalls?.get(`${bank.source}:${bank.dest}:${ins.offset}`);
+      const denied=guard.origins?guard.origins.map(o=>{
+        const extra=sceneOrigins&&sceneOrigins.get(o.link);
+        const known=extra?.length?`&&!(${extra.map(x=>`(${x})`).join("||")})`:"";
+        return `(R[14]!=${o.link}u||(${notTarget(o.targets)}${known}))`;
+      }).join("&&"):notTarget(guard.targets||[guard.target]);
       lines.push(`if(${denied})g.unsupported("destino de llamada RAM no comprobado");`);
     }
     if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);

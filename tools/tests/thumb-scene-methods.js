@@ -740,6 +740,36 @@ for(let i=0;i<2;i++){
     seq(f,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0);
     lit(f+12,4,f+0x40,0);seq(f+14,0x44a5,0x0004);bl(f+18,q.methods);
     lit(f+22,3,f+0x44,0);seq(f+24,0x781b,0x2b00,0xd000,0xe000);
+    const draw=f+0x100,origin=0x1e00,ram=0x03001000+i*0x100,entry=4,off=0x48;
+    w(v,ROM+draw+1);
+    seq(draw,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0);
+    lit(draw+12,4,draw+0x40,0);seq(draw+14,0x6803,0x44a5,0x689b,0x4683);bl(draw+22,q.thunk);
+    seq(draw+26,0x2800,0xd106);
+    seq(origin+entry,0xb5f8,0x46de,0x4657,0x464e,0x4645,0x4c18,0x7a23,0xb5e0,0x2b00,0xd00e);
+    w(origin+0x70,0x03004000);
+    seq(origin+off-14,0x781a,0x2a00,0xd006,0x2200,0x69a0,0x701a,0x6803,0x681b);
+    bl(origin+off+2,origin+0x60);seq(origin+0x60,0x4718);
+    const bank={source:ROM+origin,dest:ram,bytes:0x80,entryPoints:[ram+entry+1],
+        instructions:[...[0,2,4,6,8,10,12,14].map(i=>({offset:off-i,width:2,thumb:true})),
+            {offset:off+2,width:4,thumb:true},{offset:0x60,width:2,thumb:true}]};
+    const drawn=draw+0x60;
+    w(v+8,ROM+drawn+1);seq(drawn,0xb5f0,0x4645,0x46de,0x4657,0x464e,0x2360,0xb5e0);
+    lit(drawn+14,5,drawn+0x40,0);seq(drawn+16,0x5ceb,0x0004,0xb08d,0x2b00,0xd000,0xe000);
+    const inner=prepare(rom,[bank]).sites.get(ROM+draw+18),hook=new Function("R","g",inner.code),probe=[];
+    assert(inner.targets.has(ROM+drawn+1));
+    probe[0]=obj;probe[3]=ROM+v;hook(probe,{rw:a=>a===obj?ROM+v:79});assert.equal(probe[3],ROM+drawn+1);
+    probe[3]=ROM+v;hook(probe,{rw:()=>79});assert.equal(probe[3],79);
+    const copied=x=>prepare(x,[bank]).copied.get(`${bank.source}:${ram}:${off}`);
+    assert(copied(rom).targets.has(ROM+draw+1));
+    const origins=prepare(rom,[bank]).copiedCalls.get(`${bank.source}:${ram}:96`),link=ram+off+7;
+    assert(origins.has(link));assert(!origins.has(link-2));
+    const [guard]=origins.get(link),mayCall=new Function("R","g","return "+guard),irqR=[];
+    irqR[0]=obj;irqR[3]=ROM+draw+1;irqR[4]=0x03004000;
+    const mm={rw:a=>a===irqR[4]+24?obj:a===obj?ROM+v:99};
+    assert(mayCall(irqR,mm));irqR[0]+=4;assert(!mayCall(irqR,mm));
+
+    const badDraw=Buffer.from(rom);badDraw[draw+20]^=1;
+    assert(!copied(badDraw).targets.has(ROM+draw+1));
     const plan=()=>prepare(rom).sites.get(ROM+q.load);
     assert(plan().targets.has(ROM+f+1));
     assert(!prepare(rom).sites.get(ROM+q.load-30).targets.has(ROM+f+1));
