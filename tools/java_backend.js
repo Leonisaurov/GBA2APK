@@ -94,14 +94,21 @@ function checkpointParts(block,rom){
       ((w&0xfff00000)>>>0)===0xe5800000&&((w>>>16)&15)<13&&((w>>>12)&15)<13;
     const isAddSub=thumb?(w&0xf000)===0x3000:
       ((w&0xffb00000)>>>0)===0xe2800000&&((w>>>16)&15)<13&&((w>>>12)&15)<13;
+    const isHalf=thumb?(w&0xf800)===0x8800:
+      ((w&0xfff000f0)>>>0)===0xe1d000b0&&((w>>>16)&15)<13&&((w>>>12)&15)<13;
+    const halfBase=thumb?(w>>>3)&7:(w>>>16)&15, halfRd=thumb?w&7:(w>>>12)&15;
+    const halfOffset=thumb?((w>>>6)&31)*2:((w>>>8)&15)*16+(w&15);
+    const halfBody=thumb?`R[${halfRd}] = g.ldrh((R[${halfBase}] + ${halfOffset}));`:
+      `{ int _b${halfBase}=R[${halfBase}]; R[${halfRd}] = (int)g.ldrh((_b${halfBase} + ${halfOffset})); }`;
     const isBx=!thumb&&((w&0xfffffff0)>>>0)===0xe12fff10&&(w&15)<13;
     const isJump=thumb&&(w&0xf800)===0xe000;
-    if(isStore&&/^\{ int _b1=R\[\d+\]; g\.ww\(\(_b1 \+ \d+\), R\[\d+\]\); \}$|^g\.ww\(\(\(R\[\d+\] \+ \d+\) & ~0x3\), R\[\d+\]\);$/.test(body[0]||"")||
+    if((isHalf&&body[0]===halfBody)||isStore&&/^\{ int _b1=R\[\d+\]; g\.ww\(\(_b1 \+ \d+\), R\[\d+\]\); \}$|^g\.ww\(\(\(R\[\d+\] \+ \d+\) & ~0x3\), R\[\d+\]\);$/.test(body[0]||"")||
        isAddSub&&/^g\.alu\((?:2|4),\d+,\d+,g\.imm\(\d+,\d+\),(?:true|false),false,false\);$/.test(body[0]||"")){
       body.shift();
       if(!tail&&body.length)return null;
       if(tail&&(body.length!==2||!isPcSet(body[0],p.pc+width)||body[1]!=="if(g.endBlock())return;"))return null;
       p.flow=tail?"dispatch":"next";
+      if(isHalf)p.preflight=`g.requireCheckpointReadHalf(g.R[${halfBase}]+${halfOffset});`;
       if(isStore){
         const base=thumb?(w>>>3)&7:(w>>>16)&15;
         const displacement=thumb?((w>>>6)&31)*4:w&4095;

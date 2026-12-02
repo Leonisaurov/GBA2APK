@@ -226,6 +226,14 @@ public final class Game {
         if(a>=0x04000100&&a<=0x0400010c)return;
         unsupported("destino de palabra no atómico en checkpoint experimental");
     }
+    // Canonical even halfwords only. Both model reads are pure: DISPSTAT
+    // presents flags/LCD phase, and TM0CNT_L presents the current counter.
+    // Do not generalize to mirrors, cartridge, reads of byte/signed lanes
+    // or MMIO that can poll multiplayer or trigger other host effects.
+    void requireCheckpointReadHalf(int address){
+        if(address==0x04000004||address==0x04000100)return;
+        unsupported("lectura de media palabra fuera del checkpoint experimental");
+    }
     private void requireCheckpointMode(){
         if(waitKind!=0||irqInFlight()||(CPSR&31)==0x12||raw16(io,0x208)!=0)
             unsupported("IRQ/BIOS no disponible en CPU experimental");
