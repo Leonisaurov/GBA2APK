@@ -2124,11 +2124,12 @@ public final class Game {
                     }
                     // Bits 0..1 are sample status, 2..17 the backdrop,
                     // 18..25 the BG priorities, 26 the bitmap page, and 27..28 affine wrap.
-                    int priorities=0,charBases=0,mapBases=0,bgSizes=0;
+                    int priorities=0,charBases=0,mapBases=0,bgSizes=0,bgColorDepth=0;
                     for(int bg=0;bg<4;bg++){
-                        int config=io[8+bg*2]&15;
+                        int config=io[8+bg*2]&255;
                         priorities|=(config&3)<<(bg*2);
-                        charBases|=(config>>>2)<<(bg*2);
+                        charBases|=((config>>>2)&3)<<(bg*2);
+                        bgColorDepth|=(config>>>7)<<bg;
                         int configHigh=io[9+bg*2]&255;
                         mapBases|=(configHigh&31)<<(bg*5);
                         bgSizes|=(configHigh>>>6)<<(bg*2);
@@ -2144,9 +2145,9 @@ public final class Game {
                     // Low 5 bits remain BLDY. The four 6-bit compositing
                     // masks are independent of rectangle bounds.
                     raster[line+BLEND_SAMPLE+1]=(io[0x54]&31)|(currentWindowMasks()<<5);
-                    // Bits 0..7 hold OBJ/BG horizontal mosaic; bits 8..15
-                    // hold the character base (two bits per text BG).
-                    raster[line+MOSAIC_CHAR_SAMPLE]=(charBases<<8)|(io[0x4d]&15)|((io[0x4c]&15)<<4);
+                    // Bits 0..7: horizontal mosaic; 8..15: character bases;
+                    // 16..19: 256-color enable, one bit for each text BG.
+                    raster[line+MOSAIC_CHAR_SAMPLE]=(bgColorDepth<<16)|(charBases<<8)|(io[0x4d]&15)|((io[0x4c]&15)<<4);
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
                         raster[p]=raster[at];
@@ -2389,13 +2390,14 @@ public final class Game {
     }
     private void tiles(int bg,int[] raster) {
         int cfg=raw16(io,8+2*bg);
-        int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;boolean deep=(cfg&128)!=0;
+        int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
             int mh=bgHorizontalMosaic(cfg,raster,y);
             int line=y*RASTER_FIELDS,size=bgSizeField(cfg,bg,raster,y);
             int cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
             boolean sampled=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0;
+            boolean deep=sampled?(raster[line+MOSAIC_CHAR_SAMPLE]&(1<<(16+bg)))!=0:(cfg&128)!=0;
             int selector=sampled?raster[line+MOSAIC_CHAR_SAMPLE]>>>(8+2*bg)&3:cfg>>>2&3;
             int chr=selector*0x4000,screen=bgMapOffset(cfg,bg,raster,y),p=bgRenderPriority(cfg,bg,raster,y);
             int scroll=raster==null?h|(v<<9):raster[line+bg];
