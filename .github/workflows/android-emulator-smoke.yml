@@ -85,7 +85,18 @@ jobs:
           rm -- "$SMOKE_WORK/fixture.gba"
       - name: Reserve disk space for the ephemeral Android device
         timeout-minutes: 2
-        run: bash factory/ci/reserve-avd-space.sh
+        run: bash factory/ci/reserve-avd-space.sh pre-sdk
+
+      - name: Install emulator packages and verify actual AVD free space
+        timeout-minutes: 6
+        run: |
+          set -Eeuo pipefail
+          exec > >(tee "$SMOKE_WORK/diag/avd-sdk.log") 2>&1
+          (set +o pipefail; yes | timeout 120s sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null)
+          timeout 240s sdkmanager --sdk_root="$ANDROID_HOME" --install --channel=0 \
+            'build-tools;37.0.0' platform-tools 'platforms;android-34' emulator \
+            'system-images;android-34;google_apis;x86_64'
+          bash factory/ci/reserve-avd-space.sh post-sdk
 
       - name: Install and exercise the translated APK under ART
         timeout-minutes: 10

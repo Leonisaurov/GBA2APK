@@ -9,20 +9,27 @@ set -Eeuo pipefail
 }
 : "${SMOKE_WORK:?}" "${ANDROID_HOME:?}"
 mkdir -p "$SMOKE_WORK/diag" "$HOME/.android"
-exec > >(tee "$SMOKE_WORK/diag/avd-disk.log") 2>&1
+exec > >(tee -a "$SMOKE_WORK/diag/avd-disk.log") 2>&1
 sdk=$(realpath -e -- "$ANDROID_HOME")
 ndk=/usr/local/lib/android/sdk/ndk
 avd="$HOME/.android"
-# Before the emulator downloads its system image, leave 12 GiB. The prior run
-# needed 7.2 GiB free just for AVD userdata after downloading the Google image.
-required_kib=$((12 * 1024 * 1024))
+# Check once before downloads and once after all packages the fixed action uses.
+# Run 7 exhausted the previous 12-GiB preflight when the SDK install used ~6 GiB.
+case "${1:-}" in
+  pre-sdk) required_kib=$((15 * 1024 * 1024));;
+  post-sdk)
+    required_kib=$((9 * 1024 * 1024))
+    if [[ -d "$avd/avd" ]]; then avd="$avd/avd"; fi
+    ;;
+  *) echo 'Usage: reserve-avd-space.sh pre-sdk|post-sdk' >&2; exit 2;;
+esac
 free_kib() { df -Pk -- "$1" | awk 'NR == 2 {print $4}'; }
 enough() { local free; free=$(free_kib "$avd"); [[ "$free" =~ ^[0-9]+$ ]] && (( free >= required_kib )); }
 echo 'AVD filesystem before reserve:'
 df -h -- "$avd"
 # Prefer disposable userdata on a separate volume. Leave room on the SDK
 # volume too: sdkmanager downloads and extracts the system image there.
-if ! enough && [[ -d /mnt && ! -L /mnt &&
+if [[ "$1" == pre-sdk ]] && ! enough && [[ -d /mnt && ! -L /mnt &&
                   ! -e "$avd/avd" && ! -L "$avd/avd" &&
                   "$(stat -c %d -- /mnt)" != "$(stat -c %d -- "$avd")" ]]; then
     root_free=$(free_kib "$avd")
@@ -30,7 +37,7 @@ if ! enough && [[ -d /mnt && ! -L /mnt &&
     echo 'Separate /mnt filesystem before reserve:'
     df -h -- /mnt
     if [[ "$root_free" =~ ^[0-9]+$ && "$mount_free" =~ ^[0-9]+$ ]] &&
-       (( root_free >= 5 * 1024 * 1024 && mount_free >= 9 * 1024 * 1024 )); then
+       (( root_free >= 8 * 1024 * 1024 && mount_free >= 9 * 1024 * 1024 )); then
         if data=$(sudo mktemp -d /mnt/gba2apk-avd.XXXXXX) &&
            sudo chown -- "$(id -u):$(id -g)" "$data" &&
            [[ -w "$data" ]] &&
@@ -77,6 +84,6 @@ fi
 echo 'AVD filesystem after reserve:'
 df -h -- "$avd"
 if ! enough; then
-    printf 'Insufficient space for Android SDK downloads and AVD: need %s KiB free before launch.\n' "$required_kib" >&2
+    printf 'Insufficient space for Android SDK downloads and AVD: need %s KiB free at this stage.\n' "$required_kib" >&2
     exit 1
 fi
