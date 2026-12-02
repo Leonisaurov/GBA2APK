@@ -181,7 +181,7 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         }
         assert.deepEqual(aliases(image,new Map()),[]);
         // Preserve an interior projection of the compressed table, but
-        // never its final cross-type projection or an unproved key. No
+        // not a final cross-type projection without complete proof. No
         // cartridge reader or fake low-source asset is produced.
         const ext=(x=image, firstTag=0x9876, nextData=pairAsset, contiguous=true)=>{
             const meta=paired.get(pairBase);
@@ -212,10 +212,18 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         };
         const inspect=(rom,layout=meta)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]));
         const exact=inspect(cat);
-        assert.deepEqual(exact.catalogBoundaries,{boundedPrefixes:1,crossTypeUnlowered:1,
-            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,
+        assert.deepEqual(exact.catalogBoundaries,{boundedPrefixes:1,crossTypeUnlowered:0,
+            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,
             crossTypeSourceClasses:{unmappedHigh:1,low:0,mapped:0}});
-        assert(!exact.plans.some(q=>q.rows.has(tileEnd+4))); // still unsupported
+        const boundary=exact.plans.find(q=>q.rows.has(tileEnd+4)).rows.get(tileEnd+4);
+        assert.deepEqual(boundary,{addr:tileEnd+4,data:0x98770040,tag:palAsset&65535});
+        assert(!exact.sources.some(s=>s.source===boundary.data)); // never invent a high-bus asset
+        const notJoined=Buffer.from(cat);notJoined.writeUInt32LE(pairAsset+4,abs(tileEnd));
+        const interrupted=inspect(notJoined,{...meta,tiles:new Map([...meta.tiles].map(([key,v])=>[
+            key,key===tileEnd?{...v,data:pairAsset+4}:v
+        ]))});
+        assert.equal(interrupted.catalogBoundaries.crossTypeBoundaryAliasesLowered,0);
+        assert.equal(interrupted.catalogBoundaries.crossTypeUnlowered,1);
         const bad=Buffer.from(cat);bad.writeUInt16LE(65,abs(tileEnd+4));
         for(const candidate of [inspect(bad),inspect(cat,{...meta,paletteBase:pairPal+8}),
             catalog.prepare(cat,typed,new Map())]){

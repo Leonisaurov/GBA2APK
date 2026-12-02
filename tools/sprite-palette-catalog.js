@@ -6,7 +6,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
     const catalogTermination={canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
         nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0};
     const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
-        interiorSameKeyAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
+        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -148,7 +148,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
         const next=pal.addr+8*rows.length, layout=pairedLayouts.get(next+12);
         const first=layout?.tiles.get(next+12);
         catalogBoundaries.boundedPrefixes++;
-        let crossType=false;
+        let crossType=false,boundaryRow=null;
         if(typedTriplets.has(next)&&first&&layout.count>=2&&
             Array.from({length:layout.count},(_,i)=>
                 layout.tiles.has(layout.base+8*i)&&layout.palettes.has(layout.paletteBase+8*i)).every(Boolean)){
@@ -167,6 +167,9 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
                     crossType=true;catalogBoundaries.crossTypeUnlowered++;
                     const key=projected>>>24;
                     catalogBoundaries.crossTypeSourceClasses[key>=16?"unmappedHigh":key<2?"low":"mapped"]++;
+                    const tag=head.data&65535;
+                    if(key>=16&&tag!==65535)
+                        boundaryRow={addr:lastAddr+4,data:projected,tag};
                 }
             }
             const defs=[[next,w(next-ROM),h(next-ROM+4)],[next+8,w(next-ROM+8),first.data&65535]];
@@ -180,6 +183,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
                 // inside one typed table. The guest still runs the original
                 // tag lookup; if it actually requests a BIOS copy from a
                 // high source, the runtime rejects the unmodeled bus.
+                let interior=0;
                 for(let i=0;i+1<layout.count;i++){
                     const addr=layout.base+8*i, sheet=layout.tiles.get(addr), after=layout.tiles.get(addr+8);
                     if(sheet?.ptr!==addr||after?.ptr!==addr+8||
@@ -190,6 +194,16 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
                     if((data>>>24)<0x10||tag!==defs[1][2]||loader.rows.has(addr+4))break;
                     loader.rows.set(addr+4,{addr:addr+4,data,tag});
                     catalogBoundaries.interiorSameKeyAliasesLowered++;
+                    interior++;
+                }
+                // The last packed sheet word can be read in the same
+                // scanner, paired with the first proved palette pointer.
+                // Keep the actual high value; this proves only those two
+                // scalar fields, not an asset or a BIOS/open-bus response.
+                if(boundaryRow&&interior===layout.count-1&&!loader.rows.has(boundaryRow.addr)){
+                    loader.rows.set(boundaryRow.addr,boundaryRow);
+                    catalogBoundaries.crossTypeBoundaryAliasesLowered++;
+                    catalogBoundaries.crossTypeUnlowered--;
                 }
             }
         }
