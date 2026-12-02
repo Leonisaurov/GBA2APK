@@ -94,6 +94,7 @@ bash java/check-link-attempt.sh
 bash java/check-link-session.sh
 bash java/check-link-game.sh
 bash java/check-lan-discovery.sh
+bash java/check-usb-discovery.sh
 bash java/check-wired-link.sh "$ANDROID_JAR" # quitar el argumento si no hay SDK
 ```
 
