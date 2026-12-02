@@ -176,6 +176,10 @@ const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
 const thumbCrtCallbacks=typedCrtArg?require("./thumb-crt-callbacks"):null;
 const thumbCrtCallbackSites=thumbCrtCallbacks?thumbCrtCallbacks.collect(rom):new Map();
+const thumbGnuStartupCopy=typedCrtArg?require("./thumb-gnu-startup-copy"):null;
+const thumbGnuStartupPlans=thumbGnuStartupCopy?.collect(rom)??[];
+const thumbGnuStartupGuard=thumbGnuStartupPlans.length?thumbGnuStartupCopy.guard(thumbGnuStartupPlans):null;
+
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true):[];
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
 const inlineAscii=scalarModule?.inlineAllocatedAscii(rom,crtBanks);
@@ -1097,6 +1101,8 @@ function buildBlockTop(addr, thumb, queue) {
         c=alternatives.map(x=>`if(${x.condition}){ ${x.body} }else `).join("")+`{ ${c} }`;
         for(const a of alternatives)seedTarget(a.target);
       }
+      if(thumbGnuStartupGuard&&a===thumbGnuStartupPlans[0].site&&c!==null)
+        c=thumbGnuStartupGuard+`{ ${c} }`;
       if(crtWordSites.has(a)&&c!==null){
         const copies=crtWordSites.get(a);
         c=`if(!(${copies.map(({i,store})=>`NativeCrtData.armBank${i}(g,${store})`).join("||")})){ ${c} }`;
@@ -2137,6 +2143,7 @@ if (javaDir) {
   if(vramUploads&&(vramUploads.dispatches.length||vramUploads.gridPlans.length||vramUploads.edgePlans.length||vramUploads.pointerPlans.length))
     vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans,vramUploads.edgePlans,vramUploads.pointerPlans);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
+  if(thumbGnuStartupGuard)thumbGnuStartupCopy.emitJava(javaDir,thumbGnuStartupPlans);
   if(typedCrt.length||initRanges.length||armStartupBanks.length)
     require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges,armStartupBanks);
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
