@@ -10,6 +10,10 @@ public final class DecimalPairCopyProbe {
             bank=Integer.parseInt(args[3]),reject=Integer.parseInt(args[4]);
         Game g=new Game(new byte[0]);
         int d=g.R[13]-208+4;
+        // Ordinary scratch receiver for the setup immediately before
+        // the re-ordered sequence. The old caller does not use this.
+        g.R[3]=0x02006000;g.R[10]=0x02006020;
+        g.ww(g.R[10],0x02006040);
         g.wb(d-1,0x6a);g.wb(d+201,0x4b);
         for(int i=0;i<201;i++)g.wb(d+i,0x55);
         if(reject!=0){
