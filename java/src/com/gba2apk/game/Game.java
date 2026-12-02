@@ -2084,8 +2084,9 @@ public final class Game {
                         raster[line+bg]=(raw16(io,offset)&511)|((raw16(io,offset+2)&511)<<9);
                     }
                     raster[line+GREEN_SAMPLE]=io[2]&1;
-                    // Zero means no HBlank sample (e.g. a partial diagnostic raster).
-                    raster[line+DISPLAY_SAMPLE]=1+((io[0]>>>7)&1);
+                    // Low two bits: absent (0), visible (1), forced blank (2).
+                    // Entry zero is the backdrop itself, independently of tile transparency.
+                    raster[line+DISPLAY_SAMPLE]=(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
                     raster[line+BLEND_SAMPLE+1]=io[0x54]&31;
@@ -2173,7 +2174,7 @@ public final class Game {
     private static int layerOf(int p){return p==99?5:(p&15)==0?4:(p&15)-1;}
     private static boolean usesColorEffects(int blend){return (blend&0x3f80)!=0;}
     private static boolean forcedBlank(int ctrl,int[] raster,int y){
-        int sample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
+        int sample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE]&3;
         return sample==0?(ctrl&128)!=0:sample==2;
     }
     private void publishVisible(int[] raster){
@@ -2216,6 +2217,8 @@ public final class Game {
         int fixedMosaic=io[0x4d]&15;
         for(int y=0;y<H;y++){
             int sample=y*RASTER_FIELDS+BLEND_SAMPLE,blend=raster==null?fixedBlend:raster[sample];
+            int displaySample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
+            int rowBack=(displaySample&3)==0?back:displaySample>>>2;
             int style=(blend>>>6)&3,fa=Math.min(16,(blend>>>16)&31),fb=Math.min(16,(blend>>>24)&31);
             int fy=Math.min(16,raster==null?fixedY:raster[sample+1]);
             boolean colorFx=usesColorEffects(blend);
@@ -2235,6 +2238,10 @@ public final class Game {
                         else if(heldPriority<other){other=heldPriority;d=held&32767;}
                     }
                 }
+                // Resolve backdrop after layer selection for both the visible
+                // color and the second blend target; this preserves transparency.
+                if(top==99)c=rowBack;
+                if(other==99)d=rowBack;
                 if(colorFx&&(!windowed||(windows[i]&32)!=0)){
                     boolean first=(blend&(1<<layerOf(top)))!=0,second=(blend&(256<<layerOf(other)))!=0;
                     if((semi||style==1&&first)&&second)c=effect(c,d,fa,fb);

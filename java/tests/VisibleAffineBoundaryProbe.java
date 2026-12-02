@@ -157,13 +157,50 @@ public final class VisibleAffineBoundaryProbe {
         System.out.printf("PB at HBlank%+d: Game next x=0x%x, NBA source policy x=0x%x%n",
             blankOffset,r.line(1),expectedSourceModelLine1);
     }
+    private static void rasterBackdrop()throws Exception {
+        final int palette=0x05000000, obj=0x001e;
+        Runtime r=new Runtime();
+        r.game.wh(0x04000000,0x1000); // OBJ only
+        r.game.wh(0x04000050,0x2000); // backdrop is second target for semi-transparent OBJ
+        r.game.wh(0x04000052,0x0808);
+        r.game.wh(palette+0x202,obj);
+        for(int i=0;i<1024;i+=8)r.game.wh(0x07000000+i,0x0200);
+        for(int i=0;i<4;i++)r.game.wh(0x07000000+8*i,i%2==0?0:0x0400);
+        for(int i=0;i<4;i++)r.game.wh(0x07000002+8*i,8+16*i);
+        // x8..15 and x40..47: normal; x24..31 and x56..63: alpha.
+        // Alternate a transparent OBJ index and an opaque one.
+        for(int i=0;i<32;i+=2)r.game.wh(0x06010000+i,0x1010);
+        final int[] rows={0x03c0,0,0x7800,0x0250};
+        for(int y=0;y<rows.length;y++){
+            r.game.wh(palette,rows[y]);
+            r.through(y*LINE+HBLANK+32);
+        }
+        r.game.wh(palette,0x03de); // later write cannot repaint prior rows
+        Method render=Game.class.getDeclaredMethod("render",int[].class);render.setAccessible(true);
+        render.invoke(r.game,(Object)r.raster);
+        int[] pixels=r.game.pixels();
+        for(int y=0;y<rows.length;y++)for(int x=0;x<240;x++){
+            boolean inObj=(8<=x&&x<64)&&((x-8)&15)<8&&(x&1)!=0;
+            int c=rows[y];
+            if(inObj&&((x-8)&16)==0)c=obj;
+            // Component-wise average: clear each component's low bit before dividing.
+            if(inObj&&((x-8)&16)!=0)c=((obj&0x7bde)>>1)+((rows[y]&0x7bde)>>1);
+            eq(c,rgb555(pixels[y*240+x]),"backdrop sample/blend at "+x+","+y);
+        }
+        eq(0x03de,rgb555(pixels[7*240]),"unsampled-row fallback uses current palette");
+        r.game.render();
+        eq(0x03de,rgb555(r.game.pixels()[0]),"static renderer uses current palette");
+        System.out.println("PASS HBlank PRAM[0] full rows, RGB zero, opaque/transparent OBJ and alpha against backdrop");
+    }
     public static void main(String[] args)throws Exception{
+        boolean backdrop=args.length==1&&args[0].equals("--require-backdrop");
         boolean strict=args.length==1&&args[0].equals("--require-line-latch");
-        if(args.length>0&&!strict)throw new IllegalArgumentException("expected --require-line-latch");
+        if(args.length>0&&!strict&&!backdrop)throw new IllegalArgumentException("expected --require-line-latch");
         advance=Game.class.getDeclaredMethod("advance",int.class,int[].class);advance.setAccessible(true);
         activeRaster=field("activeRaster");sample=field("AFFINE_SAMPLE").getInt(null);
         stride=field("RASTER_FIELDS").getInt(null);cursor=field("AFFINE_CURSOR").getInt(null);
         if(!Program.NO_CARTRIDGE)throw new AssertionError("diagnostic must be detached");
+        if(backdrop){rasterBackdrop();return;}
         splitWrite(LINE-1,true,strict);splitWrite(LINE,true,strict);
         splitWrite(LINE,false,strict);splitWrite(LINE+1,false,strict);
         if(!strict){slopeWriteAcrossBlank(-1);slopeWriteAcrossBlank(32);}
