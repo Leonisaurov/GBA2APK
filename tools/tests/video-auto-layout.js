@@ -195,3 +195,25 @@ for(const mutate of [
     assert(!p.sites.has(BASE+t.fun+16)&&!p.records.some(r=>r.src>=BASE+t.frameSrc));
 }
 console.log("PASS auto video animation catalog: 5 ordered frames and one sentinel in two layouts, 5 rejected controls");
+function visibilityToggle(shift){
+    const t=interiorMap(shift,1,0x34c),p=0x520+shift,literal=p+0x28;
+    [0x4900|((literal-((p+4)&~3))>>2),0x2202,0x784b,0x4013,0x2b02,0xd001,0x220f,0xe000,0x220d,0x704a]
+        .forEach((op,i)=>t.h(p+2*i,op));
+    t.w(literal,0x04000000);return {...t,p,literal};
+}
+for(const shift of [0,0x100]){
+    const t=visibilityToggle(shift),plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    assert.deepEqual(plan.records.find(r=>r.src===BASE+t.src).layout.alternatives,[0x0d00]);
+    assert.equal(plan.records.find(r=>r.src===BASE+t.mapSrc).layout.alternatives,undefined,
+        "map is typed only while its own background is enabled");
+}
+for(const mutate of [
+    t=>t.h(t.p+16,0x220c), // unmatched bit change
+    t=>t.h(t.p+10,0xd003), // wrong control flow
+    t=>t.w(t.literal,0x04000004), // wrong MMIO
+]){
+    const t=visibilityToggle(0);mutate(t);
+    const plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    assert.equal(plan.records.find(r=>r.src===BASE+t.src).layout.alternatives,undefined);
+}
+console.log("PASS auto video alternate displayed layers only for observed masks and identical resource kinds");

@@ -29,7 +29,7 @@ function classify(dest,len,mode,cfg){
 // and LCD setup independently witnesses how its destination is interpreted.
 // The emitted guard also checks the live configuration: binary matches are
 // not a dominance proof and a game may reconfigure layers after startup.
-exports.discover=function(rom,sourceSites=null){
+exports.discover=function(rom,sourceSites=null,layoutModes=null){
     const entries=new Set(exports.loaders(rom));
     if(!entries.size)return "";
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
@@ -60,6 +60,18 @@ exports.discover=function(rom,sourceSites=null){
     const layout=lowSetup.size===1&&highSetup.size===1;
     const [mode,bg0,bgn]=layout?[...lowSetup][0].split(":").map(Number):[0,0,0];
     const cfg=layout?[...highSetup][0].split(":").map((v,i)=>(Number(v)<<8)|(i===0?bg0:bgn)):[0,0,0,0];
+    if(layout&&layoutModes){
+        layoutModes.add(mode);
+        const toggle=[0x4900,0x2200,0x784b,0x4013,0x2b00,0xd001,0x2200,0xe000,0x2200,0x704a];
+        for(const p of candidateOffsets(rom,0xff00,0x4900,0xc0,rom.length-19)){
+            if(!mapped(p,20)||load(p,1)!==0x04000000)continue;
+            if(!toggle.every((v,i)=>(h(p+2*i)&([0,1,4,6,8].includes(i)?0xff00:0xffff))===v))continue;
+            const bit=h(p+2)&255,x=h(p+12)&255,y=h(p+16)&255;
+            if(bit!==1&&bit!==2&&bit!==4&&bit!==8||(h(p+8)&255)!==bit||
+                (x^y)!==bit||(x&bit)===0||x!==(mode>>>8)||y===0)continue;
+            layoutModes.add(y<<8);
+        }
+    }
     const overlap=(a,n,b,m)=>a<b+m&&b<a+n, rows=new Set(), proven=new Map();
     const f=(v,n)=>v.toString(16).padStart(n,"0");
     const calls=candidateOffsets(rom,0xffff,0xf800,0xc8,rom.length-1);
@@ -254,9 +266,17 @@ exports.prepare=function(rom,observations,{verifyLayout=false}={}){
     // entradas deben seguir fallando, no se copia la tabla completa.
     const maps=new Set(Array.from(records.values()).map(r=>r.src));
     if(verifyLayout&&maps.size){
-        const sourceSites=new Map();
-        const proved=exports.discover(rom,sourceSites);
-        if(proved===observations)for(const [site,java] of sourceSites)sites.set(site,java);
+        const sourceSites=new Map(),layoutModes=new Set();
+        const proved=exports.discover(rom,sourceSites,layoutModes);
+        if(proved===observations){
+            for(const [site,java] of sourceSites)sites.set(site,java);
+            for(const record of records.values())if(record.layout){
+                const {mode,cfg}=record.layout;
+                const alternatives=[...layoutModes].filter(other=>other!==mode&&
+                    classify(record.dest,record.count*4,other,cfg)===record.kind);
+                if(alternatives.length)record.layout.alternatives=alternatives;
+            }
+        }
     }
     for(const p of !verifyLayout&&maps.size?candidateOffsets(rom,0xfe00,0x5800,0xc4,rom.length-1):[]){
         const i=rom.readUInt16LE(p), prev=rom.readUInt16LE(p-2), before=rom.readUInt16LE(p-4);
@@ -320,7 +340,10 @@ exports.emit=function(dir,rom,records){
             }
         }
         r.id=emitted++;
-        const guard=r.layout?[`(g.rh(0x04000000)&0x0f07)==${hex(r.layout.mode&0x0f07)}`,
+        const guard=r.layout?[
+            r.layout.alternatives?`(${[r.layout.mode,...r.layout.alternatives].map(
+                mode=>`(g.rh(0x04000000)&0x0f07)==${hex(mode&0x0f07)}`).join("||")})`:
+                `(g.rh(0x04000000)&0x0f07)==${hex(r.layout.mode&0x0f07)}`,
             ...r.layout.cfg.map((v,i)=>`(g.rh(${hex(0x04000008+2*i)})&0xdf8c)==${hex(v&0xdf8c)}`)].map(v=>`&&${v}`).join(""):"";
         j.push(`if(src==${hex(r.src)}&&dest==${hex(r.dest)}${guard})return ${r.id};`);
         r.letters=words.join("");
