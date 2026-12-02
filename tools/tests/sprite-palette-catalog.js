@@ -124,6 +124,41 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
             x=>x.writeUInt32LE(ROM+pal+4,pool+4), // wrong adjacency
             x=>x.writeUInt16LE(0x3404,setup+12), // wrong companion stride
         ]){const bad=Buffer.from(image);edit(bad);assert.equal(relative(bad).length,0);}
+        // Independent neighboring signed triplets, followed by an exact
+        // typed compressed sheet/palette pair (proof token produced by the
+        // separate paired-sprite-catalog-layout fixture).
+        const signed=0x2260+id*0xa0, lp=signed+64, pairBase=ROM+tail+12,
+            pairPal=pairBase+16, pairAsset=ROM+0x2380+id*32;
+        dw(tail,0x00fe030a);dw(tail+4,0x00fc0014);dw(tail+8,0x00fd02f5);
+        dw(tail+12,pairAsset);dw(tail+16,0x99710020);
+        seq(signed-50,0x2700,0x4a00,0x4691,0x201c,0x4448,0x4682,0x2220,0x5eb1,
+            0x2022,0x5e32,0x4800,0x4643,0,0,0x0600,0x0e00,0x2840,0xd021,
+            0x0104,0x1824,0x00a4,0x464a,0x18a5,0x2018,0x85e8);
+        seq(signed,0,0x00b9,0x1809,0x2000,0x5608,0x8c32,0x1880,0x8668,0x2001,
+            0x5608,0x8c72,0x1880,0x86e8,0x2002,0x5608,0x8728,0x1c28,0,0,0x4454,
+            0x4800,0x6020,0x4800,0x7901,0x1c28,0,0,0x3701,0x2f02,0xd9ce);
+        ld(signed,0,lp,ROM+tail);
+        for(const off of [-26,34,50])branch(signed+off,sheetLoader);
+        const makeRows=(start,data)=>new Map([[start,{data}],[start+8,{data:data+0x40}]]);
+        const paired=new Map([[pairBase,{base:pairBase,paletteBase:pairPal,count:2,
+            tiles:makeRows(pairBase,pairAsset),palettes:makeRows(pairPal,pairAsset+0x80)}]]);
+        const aliases=(x=image,ps=paired)=>catalog.prepare(x,typed,ps).plans.flatMap(p=>[...p.rows.values()])
+            .filter(q=>q.addr>=ROM+tail&&q.addr<=ROM+tail+16);
+        assert.deepEqual(aliases(),[
+            {addr:ROM+tail,data:0x00fe030a,tag:20},
+            {addr:ROM+tail+8,data:0x00fd02f5,tag:pairAsset&65535},
+        ]);
+        assert.deepEqual(aliases(image,new Map()),[]);
+        for(const edit of [
+            x=>x.writeUInt16LE(0x2f03,signed+56), // longer iteration
+            x=>x.writeUInt16LE(0x0079,signed+2), // wrong record stride
+            x=>x.writeUInt16LE(0x5e08,signed+28), // wrong field width
+            x=>x.writeUInt16LE(0xd9cd,signed+58), // invalid loop target
+            x=>x.writeUInt8(1,tail+7), // no inter-record padding proof
+            x=>x.writeUInt8(0x16,tail+11), // high CpuSet not admitted
+            x=>x.writeUInt16LE(65535,tail+4), // cannot manufacture terminator
+            x=>x.writeUInt32LE(ROM+tail+4,lp), // layout requires exact adjacency
+        ]){const bad=Buffer.from(image);edit(bad);assert.deepEqual(aliases(bad),[]);}
     }
     fs.writeFileSync(`${dir}/sprite-palettes-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-palettes-${id}.expect`,[ram,a,ROM+book,...expected].join(" ")+"\n");

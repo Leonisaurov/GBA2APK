@@ -4,7 +4,7 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
 const ROM=0x08000000,HEADER=0xc0,EWRAM=0x02000000,END=0x02040000,hex=n=>"0x"+(n>>>0).toString(16);
 const overlaps=(x,n,y,m)=>x<y+m&&y<x+n;
 function prepare(rom){
-    const plans=[],reads=new Map(),swis=new Map(),assets=new Map(),loaders=new Map(),pairedCounts=new Map(),
+    const plans=[],reads=new Map(),swis=new Map(),assets=new Map(),loaders=new Map(),pairedCounts=new Map(),pairedLayouts=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const good=(p,n)=>p>=HEADER&&p+n<=rom.length;
     if(!good(HEADER,64))return {plans,reads,swis,assets,pairedCounts};
@@ -82,6 +82,7 @@ function prepare(rom){
         }
         if(!valid)continue;
         pairedCounts.set(f,count);
+        pairedLayouts.set(a.value,{base:a.value,count,tiles:sheets.rows,palettes:palettes.rows,paletteBase:b.value});
         paired.set(f+26,{ref:a,count});paired.set(f+34,{ref:b,count});
         tagReaders.push({f,sheets,palettes,first:a.value,palette:b.value,count});
         if(paired.size>=32)break;
@@ -148,7 +149,7 @@ function prepare(rom){
         swis.get(addr).push(index);
         if(plans.length>=16)break;
     }
-    return {plans,reads,swis,assets,pairedCounts};
+    return {plans,reads,swis,assets,pairedCounts,pairedLayouts};
 }
 function prepareRaw(rom){
     const sites=new Map(),rawPlans=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);

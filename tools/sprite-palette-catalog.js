@@ -2,7 +2,7 @@
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
-function prepare(rom,compressedPlans=[]){
+function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -67,6 +67,25 @@ function prepare(rom,compressedPlans=[]){
     // well-typed rows. The following data remains an ordinary access; it
     // is never represented as a fabricated zero pointer or sentinel.
     const sheetLoaders=new Map(compressedPlans.filter(p=>!p.palette&&!p.split).map(p=>[p.start,p]));
+    const typedTriplets=new Set();
+    if(pairedLayouts.size)for(const first of find(rom,0xffff,0x5608,HEADER+8,rom.length-54)){
+        const f=first-8;
+        if(!shape(f,[0x4800,0x00b9,0x1809,0x2000,0x5608,0x8c32,0x1880,0x8668,0x2001,
+            0x5608,0x8c72,0x1880,0x86e8,0x2002,0x5608,0x8728,0x1c28,0xf000,0xf800,0x4454,
+            0x4800,0x6020,0x4800,0x7901,0x1c28,0xf000,0xf800,0x3701,0x2f02,0xd9ce])||
+            !shape(f-50,[0x2700,0x4a00,0x4691,0x201c,0x4448,0x4682,0x2220,0x5eb1,
+                0x2022,0x5e32,0x4800,0x4643,0xf000,0xf800,0x0600,0x0e00,0x2840,0xd021,
+                0x0104,0x1824,0x00a4,0x464a,0x18a5,0x2018,0x85e8])||
+            !valid(bl(f-26),2)||
+            [f+34,f+50].some(p=>!valid(bl(p),2)))continue;
+        // MOV r7,0 / ADD r7,1 / CMP r7,2 / BLS back into the iteration:
+        // the independent signed-byte consumer proves three 4-byte rows.
+        const ref=lit(f);
+        if(!ref||!valid(ref.addr-ROM,12)||ref.addr&3||!pairedLayouts.has(ref.addr+12)||
+            overlap(ref.addr-ROM,12,f-50,110)||overlap(ref.addr-ROM,12,ref.at,4))continue;
+        if([3,7,11].some(i=>rom[ref.addr-ROM+i]!==0))continue;
+        typedTriplets.add(ref.addr);
+    }
     for(const {p,dest} of calls){
         const loader=lists.get(dest);
         if(!loader||!shape(p-22,[0xb530,0x2500,0x4c00,0x1c20,0xf000,0xf800,0x3408,0x3501])||
@@ -99,6 +118,22 @@ function prepare(rom,compressedPlans=[]){
         }
         if(!closed||rows.some(r=>overlap(r.data-ROM,32,front.addr-ROM,8*(count+rows.length+1)))||
             sources.length+rows.length>512)continue;
+        // Preserve the original two low-source misreads only when both
+        // operands project from independently proven neighboring types.
+        // The first reads one padded signed triplet and a second triplet's
+        // X/Y halfword; the second uses the last triplet and the low
+        // halfword of the first typed sheet's pointer. CpuSet handles the
+        // low sources; the guest still performs its tag writes and loops.
+        const next=pal.addr+8*rows.length, layout=pairedLayouts.get(next+12);
+        const first=layout?.tiles.get(next+12);
+        if(typedTriplets.has(next)&&first&&layout.count>=2&&
+            Array.from({length:layout.count},(_,i)=>
+                layout.tiles.has(layout.base+8*i)&&layout.palettes.has(layout.paletteBase+8*i)).every(Boolean)){
+            const defs=[[next,w(next-ROM),h(next-ROM+4)],[next+8,w(next-ROM+8),first.data&65535]];
+            const tags=new Set([...seen,...defs.map(r=>r[2])]);
+            if(tags.size===rows.length+2&&defs.every(([,data,tag])=>data!==0&&(data>>>24)<2&&tag!==65535))
+                for(const [addr,data,tag] of defs)loader.rows.set(addr,{addr,data,tag});
+        }
         for(const row of rows){
             if(!loader.rows.has(row.addr))sources.push({helper:loader.helper,source:row.data,bytes:32});
             loader.rows.set(row.addr,row);
