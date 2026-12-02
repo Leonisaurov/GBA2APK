@@ -22,6 +22,12 @@ for(const [id,p,boot,armSrc,armDest,v] of [[0,0x4a6,0x260,0xa00,0x03002800,0x750
     for(const [i,[s,,n]] of ranges.entries())for(let k=0;k<n;k++)b[s+k]=(17*i+k*7+id)&255;
     const banks=x=>crt.closedPlans(x,true).flatMap(g=>g.rows.flatMap(r=>r.bank?[r.bank]:[])),model=x=>prep(x,banks(x));
     assert.equal(model(b).plans[0]?.copies.length,3);
+    for(const [source,expected] of [[refs+32,1],[refs+8,0],[refs+20,0],[v,0]]){
+        const x=Buffer.from(b);
+        if(expected)for(let i=0;i<32;i++)x[source+i]=(i*7+31)&255;
+        x.writeUInt32LE(ROM+source,refs+8);
+        assert.equal(model(x).plans.length,expected,"VRAM tile versus live code/literal");
+    }
     for(const edit of [x=>x.writeUInt16LE(0x800a,p+2),x=>x.writeUInt32LE(vr+1,refs+12),x=>x.writeUInt32LE(armDest,v+8),
         x=>x.writeUInt16LE(0x2201,p+18),x=>x.writeUInt32LE(ROM+p,refs+8)]){
         const x=Buffer.from(b);edit(x);assert.equal(model(x).plans.length,0);

@@ -54,7 +54,7 @@ function vramTileUploads(rom,banks){
             literal(p-8,3)!==0x0400001e||h(p-4)!==0x801a)continue;
         const v=call(p+2);
         if(!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8)-56))continue;
-        const entry=w(v+8)-56,group=[];
+        const entry=w(v+8)-56,group=[],literalSites=[p-12,p-8,p-6,p-2];
         function upload(start,source,dst,n,follow){
             if(source===null||dst===null||source&3||dst&31||n<32||n>512||n&31||
                 !fit(source-ROM,n)||dst<0x06000000||dst+n>0x06010000||call(follow)!==v)return false;
@@ -70,9 +70,15 @@ function vramTileUploads(rom,banks){
             let next=q+6,n=h(q)&255;
             if(h(next)===0x0052){n*=2;next+=2;}
             if(!upload(q,literal(q+2,1),literal(q+4,0),n,next))break;
+            literalSites.push(q+2,q+4);
             q=next+4;
         }
-        if(group.filter(x=>x.varied).length<3||group.some(x=>x.source-ROM<q&&x.source-ROM+x.n>p-12))continue;
+        // Tile data may be reused by multiple uploads, but it cannot
+        // reinterpret the live instructions or any of their literal words.
+        const protectedSpans=[[p-12,q-(p-12)],[v,12],
+            ...literalSites.map(at=>[(((at+4)&~3)+4*(h(at)&255)),4])];
+        if(group.filter(x=>x.varied).length<3||
+            group.some(({source,n})=>protectedSpans.some(([at,bytes])=>source-ROM<at+bytes&&at<source-ROM+n)))continue;
         const direct=group.slice();
         let tablePlan=null,tableProof=null,atlasPlan=null;
         if(fit(q,22)&&[0x0020,0x2220,0xcd02,0x3420].every((x,i)=>h(q+6+2*i)===x)&&
