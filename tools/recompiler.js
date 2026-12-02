@@ -2290,6 +2290,7 @@ if (javaDir) {
       pendingDirectAtLimit,rejectedDecodeStarts});
     summary.codeDiscovery={erasedTailStart:erasedTail===rom.length?null:ROM_BASE+erasedTail,
       discardedTailEntrances:paddingStarts.size};
+    summary.saveMedia=require("./java_backend").saveMedia(rom,noCartridge);
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
     summary.guardedMemory=guardedMemory.audit();
     summary.computedThumbTargets={scope:"local fall-through, direct leaf continuation or branch candidates; original transfer is not rewritten",

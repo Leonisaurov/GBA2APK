@@ -5,6 +5,25 @@ const crypto = require("node:crypto");
 const qualified = "com.gba2apk.game";
 const hex = n => "0x" + (n >>> 0).toString(16);
 
+// These are SDK strings, not hardware probes. Preserve legacy precedence
+// even when different marker families coexist; the audit labels that ambiguity.
+const SAVE_MARKERS=[["FLASH1M_V",2],["FLASH512_V",1],["FLASH_V",1],["EEPROM_V",3],["SRAM_V",0]];
+function saveKind(rom){
+  for(const [marker,kind] of SAVE_MARKERS)if(kind!==0&&rom.indexOf(marker)>=0)return kind;
+  return 0;
+}
+function saveMedia(rom,detached){
+  const markers=[];
+  for(const [marker,kind] of SAVE_MARKERS){
+    const offset=rom.indexOf(marker);
+    if(offset>=0)markers.push({marker,kind,offset});
+  }
+  const kinds=new Set(markers.map(row=>row.kind));
+  return {scope:"ASCII SDK markers only; no save-protocol, capacity handshake or physical chip verified",
+    detachedSaveKind:detached?(markers[0]?.kind??0):null,markers,
+    status:kinds.size>1?"conflicting-markers":kinds.size?"marker-only":"no-marker"};
+}
+
 // Lower the existing frontend's restricted operation strings, not arbitrary C.
 // Any unknown operation is rejected instead of running a decoder on Android.
 function lower(line, key) {
@@ -240,9 +259,7 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     fs.writeFileSync(path.join(dir, `JavaBlock${i}.java`), src.join("\n"));
   }
   const sha = crypto.createHash("sha256").update(rom).digest("hex");
-  const storage=noCartridge && rom.indexOf("FLASH1M_V")>=0 ? 2 :
-    noCartridge && (rom.indexOf("FLASH512_V")>=0 || rom.indexOf("FLASH_V")>=0) ? 1 :
-    noCartridge && rom.indexOf("EEPROM_V")>=0 ? 3 : 0;
+  const storage=noCartridge?saveKind(rom):0;
   // Binary partition by key: logarithmic routing between shards; no opcode fetch.
   const lookup=(lo,hi,checkpoint=false)=>{
     if (lo===hi) return `return JavaBlock${lo}.${checkpoint?"checkpoint(g,k,index)":"run(g, k)"};`;
@@ -332,3 +349,4 @@ ${cpuCheckpoints?`  static CpuCheckpoint.Result runCheckpoint(Game g,CpuCheckpoi
 };
 
 module.exports.lower=lower;
+module.exports.saveMedia=saveMedia;

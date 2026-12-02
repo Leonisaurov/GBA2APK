@@ -239,6 +239,7 @@
         "save-media",
         "battery-durability-prototype",
         "eeprom-media",
+        "save-media-evidence",
         "managed-sram-descriptors",
         "midframe-hardware-replay",
         "checkpoint",
@@ -827,6 +828,10 @@
     },
     "managed-sram-descriptors": {
       "bash": "java/check-managed-sram-descriptors.sh"
+    },
+    "save-media-evidence": {
+      "node": "tools/tests/save-media-evidence.js",
+      "quick": true
     },
     "eeprom-media": {
       "bash": "java/check-eeprom.sh"
