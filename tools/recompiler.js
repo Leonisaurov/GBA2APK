@@ -970,8 +970,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
    * destino una instrucción fuera de sitio: regresión medida en boot_test).
    * El SWI recibe la PC par, que es exactamente lo que el BIOS devuelve. */
   let n = 0, succs = [];
-  const directEdge=(addr,thumb,site,local=false)=>({addr,thumb,...(local?{local}:{}),
-    ...(auditPath?{auditDirect:{from:key,site}}:{})});
+  const directEdge=(addr,thumb,site,local=false,kind="encoded-target",condition=null)=>({addr,thumb,...(local?{local}:{}),
+    ...(auditPath?{auditDirect:{from:key,site},auditRoute:{kind,condition}}:{})});
   let thumbMeaningful=0,thumbPaddingRun=0,thumbMaxPaddingRun=0;
   const seedTarget = (target) => {
     if (target !== null && target >= ROM_BASE && inRom(target - ROM_BASE)){
@@ -1324,7 +1324,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
       }
       if (fl && typeof fl.target === "function") {
         const t = fl.target(a) >>> 0;
-        if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push(directEdge(t&~1,true,a,!fl.term&&(half&0xf000)===0xd000));   // BL/B inmediatos Thumb conservan estado
+        if (t >= ROM_BASE && inRom(t - ROM_BASE)) {
+          const conditional=!fl.term&&(half&0xf000)===0xd000;
+          succs.push(directEdge(t&~1,true,a,conditional,"encoded-target",conditional?half>>>8&15:null));
+        }
         else if(auditPath)auditExternal.push({site:a,target:t|1,kind:"direct-outside-rom"});
       }
       // Thumb indirect BL from a literal via LR (compiler/linker trampolines).
@@ -1645,8 +1648,13 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
           family:translationAudit.indirectFamily(false,instr)});
       if(auditPath&&fl.term==="dyn"&&!guardedLocalTransfers.has(a))
         auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit.indirectFamily(false,instr)};
-      for (const t of fl.succ) if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push(directEdge(t&~1,(t&1)===1,a));
-      else if(auditPath)auditExternal.push({site:a,target:t,kind:"direct-outside-rom"});
+      for(let i=0;i<fl.succ.length;i++){
+        const t=fl.succ[i],b=(instr&0x0e000000)===0x0a000000;
+        if(t>=ROM_BASE&&inRom(t-ROM_BASE)){
+          const kind=b?(i===0?"encoded-target":"link-continuation"):"pc-derived";
+          succs.push(directEdge(t&~1,(t&1)===1,a,false,kind,instr>>>28));
+        }else if(auditPath)auditExternal.push({site:a,target:t,kind:"direct-outside-rom"});
+      }
       /* Registro de enlaces: data-proc (no-test) que usa PC como fuente y escribe
        * un registro ≠ PC → `MOV R14,PC`, `ADD R14,PC,#0`, `ADD Rd,PC,#imm`... */
       {

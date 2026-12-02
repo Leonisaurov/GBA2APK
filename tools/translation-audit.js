@@ -12,7 +12,7 @@ const BIOS_FALLBACK=new Map(Object.entries({
 module.exports=function translationAudit({entry,blocks,discarded,budget,pendingDirectAtLimit=new Map(),rejectedDecodeStarts=new Map()}){
     const code=new Map(blocks.map(b=>[b.key,b]));
     const seen=new Set(), stack=[entry];
-    const missing=new Map(), indirect=[], external=[], unsupported=[];
+    const missing=new Map(), missingRoutes=new Map(), indirect=[], external=[], unsupported=[];
     const instructions={arm:new Map(),thumb:new Map()};
     for(let i=0;i<stack.length;i++){
         const key=stack[i];
@@ -39,12 +39,18 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
             const target=(successor.addr&~1)|Number(successor.thumb);
             if(!code.has(target)){
                 const row=missing.get(target)??{from:key,target,discarded:discarded.has(target)};
+                const site=successor.auditDirect?.site??null;
+                const pending=site!==null?pendingDirectAtLimit.get(key+":"+site+":"+target):null;
+                const kind=successor.auditRoute?.kind??(site===null?"candidate-or-untracked":"encoded-target");
+                const reason=rejectedDecodeStarts.has(target)?"decoder-rejected":row.discarded?"discarded":
+                    pending?"budget-truncated":"unclassified";
+                const route={from:key,site,target,kind,condition:successor.auditRoute?.condition??null,reason};
+                missingRoutes.set([key,site,target,kind].join(":"),route);
                 if(rejectedDecodeStarts.has(target)){
                     row.reason="decoder-rejected";
                     row.site=rejectedDecodeStarts.get(target);
                     row.isa=target&1?"thumb":"arm";
                 }else if(!row.discarded&&successor.auditDirect){
-                    const pending=pendingDirectAtLimit.get(key+":"+successor.auditDirect.site+":"+target);
                     if(pending)Object.assign(row,pending,{reason:"budget-truncated"});
                 }
                 missing.set(target,row);
@@ -123,7 +129,7 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
     if(overlapEntries.size)for(const b of blocks){
         if(b.aliasOf!==undefined)continue;
         for(const s of b.succs){
-            if(!s.auditDirect)continue;
+            if(!s.auditDirect||(s.auditRoute?.kind??"encoded-target")!=="encoded-target")continue;
             const key=(s.addr&~1)|Number(s.thumb),row=overlapEntries.get(key);
             if(row&&key!==b.key)row.encodedIncoming=true;
         }
@@ -167,6 +173,11 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
         if(x.entryReachable)row.entryReachableSites++;
         biosByService[k]=row;
     }
+    const routes=[...missingRoutes.values()],routesByKind={},routesByReason={};
+    for(const r of routes){
+        routesByKind[r.kind]=(routesByKind[r.kind]??0)+1;
+        routesByReason[r.reason]=(routesByReason[r.reason]??0)+1;
+    }
     return {
         version:1,scope:"entry and emitted static edges only; no runtime proof",
         entry,budget,budgetReached:blocks.filter(x=>x.aliasOf===undefined).length>=budget,
@@ -174,9 +185,13 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
         completeGameProven:false,findings,
         coverage:{instructions:{scope:"unique emitted instruction addresses reached by the audited static graph",modes:instructionModes},
             directBudgetFrontier:{
-                scope:"direct encoded successors that remained pending at a recorded phase limit and are still absent",
+                scope:"static successors pending at a recorded phase limit, including decoded targets and call continuations",
                 emittedOrigins:pending.length,uniqueTargets:new Set(pending.map(x=>x.target)).size,
                 entryGraphTargets:budgetTruncated.length,examples:pending.slice(0,24)
+            },
+            missingRoutes:{
+                scope:"distinct missing static routes in the entry graph; a predicate or call continuation is not runtime evidence",
+                routes:routes.length,byKind:routesByKind,byReason:routesByReason,examples:routes.slice(0,24)
             },
             literalEntryOverlaps:{
                 scope:"emitted block entry shares a lowered word literal; neither excludes code nor proves execution",

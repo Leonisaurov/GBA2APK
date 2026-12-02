@@ -64,6 +64,7 @@
         "rust-diagnostic-structure",
         "audit-static-vs-runtime",
         "literal-entry-overlaps",
+        "missing-audit-routes",
         "reproducible-emission",
         "reproducible-typed-resources",
         "semantic-recovery-audit",
@@ -304,6 +305,10 @@
     },
     "lazy-pointer-roots": {
       "node": "tools/tests/lazy-pointer-roots.js",
+      "quick": true
+    },
+    "missing-audit-routes": {
+      "node": "tools/tests/missing-audit-routes.js",
       "quick": true
     },
     "literal-entry-overlaps": {
