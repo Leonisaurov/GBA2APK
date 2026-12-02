@@ -192,6 +192,27 @@ function reentrancySlots(rom){
 // A nullable pointer slot is an initialized data word, not an instruction
 // or arbitrary RAM prefix. Prove the stack-spilled address, exact load,
 // null branch, and the guarded pointer's indexed field use.
+// xoshiro128++ state is four writable guest words. The Thumb routine
+// loads/stores them through the same base; ARM7TDMI aligns each word
+// transfer down without normalizing the register/writeback itself.
+function xoshiroStartupStates(rom,row){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const head=[0xb4f0,0x4e09,0xce1e,0x1908,0x2719,0x41f8,0x1840,0x0255,
+        0x404b,0x4054,0x405a,0x4061,0x406b,0x2715,0x41fc,0x3e10,0xc61e,0xbcf0,0x4770];
+    const source=row.source-ROM,start=row.destination,end=start+row.bytes,result=new Set();
+    if((start&3)||start<0x03000000||end>0x03007ffc)return result;
+    const candidates=rom.matchHalfwords?rom.matchHalfwords(0xffff,head[0],0xc0,rom.length-45):
+        (function*(){for(let p=0xc0;p+46<=rom.length;p+=2)if(h(p)===head[0])yield p;})();
+    for(const p of candidates){
+        if(p+46>rom.length||p<source+row.bytes&&source<p+46||!head.every((op,i)=>h(p+2*i)===op))continue;
+        const pool=((p+6)&~3)+4*(h(p+2)&255), base=(w(pool)&~3)>>>0;
+        if(pool<p+38||pool+4>p+46||base<start||base+16>end)continue;
+        result.add(base);
+        if(result.size>16)return new Set();
+    }
+    const sorted=[...result].sort((a,b)=>a-b);
+    return sorted.some((x,i)=>i&&x<sorted[i-1]+16)?new Set():result;
+}
 function nullableStartupSlots(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),slots=new Set();
     const literal=(p,r)=>{
@@ -307,6 +328,7 @@ function closedPlans(rom,allowPartial=false){
                     add(slab.address+8*i+4,part.duty);
                 }
             }
+            for(const base of xoshiroStartupStates(rom,row))for(let i=0;i<16;i+=4)add(base+i,at(base+i));
             for(const slot of reentrancy){
                 if(slot<row.destination||slot+20>row.destination+row.bytes||at(slot)!==slot+4||at(slot+4)!==0)continue;
                 const input=at(slot+8),output=at(slot+12),error=at(slot+16),stride=output-input;
