@@ -29,3 +29,16 @@ visibilidad por la dirección canónica y dos canarios vecinos. La firma se
 construye en ejecución, de modo que no existe como constante en el ROM.
 La JVM también revisa PC/modo terminal tras borrar su cartucho; mGBA
 contrasta los diez valores publicados, no los ciclos.
+
+## IRQ latente, veneer y restauración de SPSR
+
+`bash java/check-irq-veneer-return.sh [ruta/a/mgba_libretro.so]`
+ensambla dos variantes del mismo programa, sin semillas ni inyección del
+host. El programa publica el vector en IWRAM, aguarda VBlank con IME
+deshabilitado, y habilita la IRQ desde Thumb. La rutina ARM reconoce IF,
+llama a un callback Thumb y vuelve a ARM antes de entregar el retorno al
+BIOS. Una variante conserva Z en SPSR y la otra lo modifica explícitamente;
+la rama Thumb posterior comprueba la diferencia. Se comparan las diez
+palabras de EWRAM en mGBA, con centinelas, SPSR inicial, efecto del callback
+y confirmación de IF. La JVM sin cartucho comprueba también CPSR final.
+Esta prueba no verifica el ciclo exacto de entrega ni IRQ anidadas.
