@@ -56,5 +56,24 @@ for(let n=0;n<2;n++){
     assert.deepEqual(alt.plans[0].copies.map(({link,source,dst,n})=>[link,source,dst,n]),
         assets.map(a=>[ROM+p+11,ROM+a,dst,32]));
     h(p+4,0x3afe);assert.equal(prep(b).plans.length,0);
+    // The same retained producers can feed a separate overlay. This
+    // variant names the count directly instead of subtracting it.
+    b.fill(0,p-26,p+30);
+    seq(p-8,0x683b,0x932d);lit(p-4,3,p+0x88,slot);
+    seq(p-2,0x2220,0x6819);lit(p+2,0,p+0x8c,dst);bl(p+4,q);
+    h(p+8,0x2280);lit(p+10,3,p+0x90,0x5070);seq(p+12,0x81b3,0x82b3);
+    lit(p+16,3,p+0x94,0x02000200);h(p+18,0x6133);
+    const overlay=prep(b);
+    assert.deepEqual(overlay.plans[0].copies.map(({link,source,dst,n})=>[link,source,dst,n]),
+        assets.map(a=>[ROM+p+9,ROM+a,dst,32]));
+    assert.ok(overlay.dispatches[0].every(x=>x.live.slot===slot&&x.live.carrier===3));
+    for(const [at,value,width] of [[p-2,0x2240,2],[p,0x6818,2],[p+14,0x82b2,2],
+        [p+0x88,slot+4,4],[p+0x8c,dst+1,4],[d+0xa4,ROM+p+0x90,4]]){
+        const bad=Buffer.from(b);bad["writeUInt"+(width*8)+"LE"](value,at);
+        assert.equal(prep(bad).plans.length,0,"invalid overlay");
+    }
+    const after=Buffer.from(b);
+    after[assets[1]+32]=0x71;
+    assert.deepEqual(prep(after).dispatches,overlay.dispatches,"next tile is not part of transfer");
 }
-console.log("PASS relocated closed skin tile publishers, owner, alternate arithmetic, and neighbor guards");
+console.log("PASS relocated closed skin tile publishers, owner, alternate arithmetic, overlay and neighbor guards");
