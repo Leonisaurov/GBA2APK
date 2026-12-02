@@ -171,6 +171,49 @@ for(const [id,base,marker] of [["one",0x1280,0x51],["two",0x14c0,0x6b]]){
             R[8]=32;R[3]=R[6]+start+32;assert.equal(asJS(plan)(R,live,P),false);
         }
     }
+    // Split-block/late-call controls: changing the live bank, module owner,
+    // loop extent or volume destination must not apply a typed source read.
+    // Use the same guarded-memory composition that preserves the original
+    // LDRB. The original STRB/ADC/CMP/conditional branch are not replaced.
+    const guarded=require("../guarded-memory").createGuardedMemory();
+    for(const [rel,start,dst,stop] of [[18,12,1,0],[42,44,2,1]]){
+        const pc=ROM+channel+rel,plan=channelPlan.sites.get(pc),
+            assignment=plan.assignment.replace(/\(int\)/g,"").replace(/charAt/g,"charCodeAt");
+        const lowered=guarded.lower(`R[${dst}]=g.rb(R[3]);`,[["gbfs",[{...plan,assignment}]]],pc);
+        const invoke=new Function("R","g","Program","CPSR",lowered+"return CPSR;");
+        const registers=()=>{
+            const R=Array(16).fill(0),ch=2;
+            R[5]=owner;R[6]=ROM+bodyAt[0];R[8]=7;R[3]=R[6]+start+ch;
+            R[4]=0x02005500;R[2]=R[4]+15+40*ch;R[stop]=R[6]+start+R[8];
+            return R;
+        };
+        const baseline=(R)=>({[sourcePtr]:ROM+bank,[countPtr]:2,[owner+20]:R[6]});
+        const cases=[
+            ["wrong bank pointer",null,(m)=>{m[sourcePtr]+=4;}],
+            ["wrong module count",null,(m)=>{m[countPtr]=1;}],
+            ["another owner's module",null,(m)=>{m[owner+20]=ROM+bodyAt[1];}],
+            ["unrecognized module body",(R)=>{R[6]+=4;R[3]+=4;R[stop]+=4;},null],
+            ["non-WRAM object",(R)=>{R[5]=ROM+0xd00;},null],
+            ["unaligned object",(R)=>{R[5]+=2;},null],
+            ["wrong loop limit",(R)=>{R[stop]++;},null],
+            ["negative source index",(R)=>{R[3]=R[6]+start-1;},null],
+            ["disabled channel count",(R)=>{R[8]=0;},null],
+            ["cartridge-backed mode",null,null,{...P,NO_CARTRIDGE:false}],
+            ["wrong image length",null,null,{...P,ROM_LENGTH:P.ROM_LENGTH+1}],
+        ];
+        if(rel===18)cases.push(["wrong volume destination stride",(R)=>{R[2]+=40;},null]);
+        for(const [label,regChange,ramChange,identity=P] of [["valid",null,null],...cases]){
+            const R=registers();regChange?.(R);const mem=baseline(R);ramChange?.(mem);
+            const reads=[],state=R.slice(),flags=0xa000003f;
+            const live={rw:a=>mem[a]??0,rb:a=>{reads.push(a);return 251;}};
+            assert.equal(invoke(R,live,identity,flags),flags,label+" touches flags");
+            assert.deepEqual(reads,label==="valid"?[]:[state[3]],label+" original source address");
+            state[dst]=label==="valid"?play[bodyAt[0]+start+2]:251;
+            assert.deepEqual(R,state,label+" changed registers beyond LDRB destination");
+        }
+        const invalidBranch=Buffer.from(play);invalidBranch.writeUInt16LE(0xd118,channel+2);
+        assert.ok(!inspect(invalidBranch).sites.has(pc),"mutated CC must not claim the channel loop");
+    }
     const invalidChannel=Buffer.from(play);invalidChannel.writeUInt16LE(0x3227,channel+24);
     assert.ok(!inspect(invalidChannel).sites.has(ROM+channel+18));
     const invalidVolume=Buffer.from(play);invalidVolume[bodyAt[0]+12]=65;
