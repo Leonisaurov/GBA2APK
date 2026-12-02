@@ -2,6 +2,9 @@
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),assert=require("node:assert/strict"),
     {execFileSync}=require("node:child_process");
 const tools=path.resolve(__dirname,".."),base=0x08000000;
+const fixtures=process.argv[2]==="--fixtures"?process.argv[3]:null;
+const output=fixtures?null:process.argv[2];
+if(process.argv[2]==="--fixtures"&&!fixtures)throw Error("missing fixture directory");
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-predicated-adr-"));
 try{
     for(const [name,target,thumb,change,present] of [
@@ -34,6 +37,7 @@ try{
         if(change)change(rom,w);
         const file=path.join(tmp,name+".gba"),out=path.join(tmp,name),report=out+".json";
         fs.writeFileSync(file,rom);
+        if(fixtures)fs.copyFileSync(file,path.join(fixtures,"arm-predicated-bx-"+name+".gba"));
         execFileSync(process.execPath,[path.join(tools,"recompiler.js"),file,"64","--java-dir",out,
             "--profile",path.join(tools,"profile-empty.json"),"--no-cartridge","--audit",report],{stdio:"pipe"});
         const audit=JSON.parse(fs.readFileSync(report,"utf8"));
@@ -41,7 +45,7 @@ try{
         const java=fs.readdirSync(out).filter(f=>/^JavaBlock/.test(f)).map(f=>fs.readFileSync(path.join(out,f),"utf8")).join("");
         if(present){
             assert.match(java,new RegExp("0x"+(base+target+Number(thumb)).toString(16)+":"));
-            if(process.argv[2])fs.cpSync(out,path.join(process.argv[2],name),{recursive:true});
+            if(output)fs.cpSync(out,path.join(output,name),{recursive:true});
         }
     }
     console.log("PASS predicated ADR or literal LDR/BX discovers aligned ARM and Thumb targets and rejects ten unproved forms");
