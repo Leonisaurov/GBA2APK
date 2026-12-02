@@ -88,6 +88,21 @@ public final class Mp2kMixerProbe {
             if(a[4]==b[4])throw new AssertionError("DMA failed to expose the first unowned scratch output");
         }
     }
+    // Optional external oracle: 36 little-endian 16-bit words encoding
+    // two canaries and the entire 64-byte ARM scratch.
+    static void compareArm(String path,byte[] expected)throws Exception{
+        String[] words=new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(path)),
+            java.nio.charset.StandardCharsets.US_ASCII).trim().split("\\s+");
+        if(words.length!=36)throw new AssertionError("ARM oracle grid length");
+        if(!"abcd".equals(words[0])||!"1234".equals(words[1])||
+           !"abcd".equals(words[34])||!"1234".equals(words[35]))
+            throw new AssertionError("ARM scratch canaries");
+        for(int i=0;i<32;i++){
+            int got=Integer.parseInt(words[2+i],16);
+            int want=(expected[64+2*i]&255)|((expected[65+2*i]&255)<<8);
+            if(got!=want)throw new AssertionError("ARM scratch word "+i+": "+got+" != "+want);
+        }
+    }
     public static void main(String[] args)throws Exception{
         Game g=new Game(new byte[0]);int wave=0x08001000,ram=0x02003100,count=2137;
         if(!Program.NO_CARTRIDGE||NativeMp2kTrack.waveHeader0(g,wave,12)!=count||
@@ -132,6 +147,10 @@ public final class Mp2kMixerProbe {
         try{NativeMp2kTrack.dpcmByte0(g,wave,dpcm+16);throw new AssertionError("different DPCM voice");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         checkScratch(decoded,alternate);
+        if(args.length!=0){
+            if(args.length!=4)throw new IllegalArgumentException("supply four ARM scratch grids");
+            for(int i=0;i<args.length;i++)compareArm(args[i],(i&1)==0?decoded:alternate);
+        }
         fifoBoundary(g,wave,count,decoded);
         System.out.println("PASS MP2K WaveData, PCM8 guard, DPCM logical lookahead and physical scratch DMA visibility, synthetic RAM-to-dual-FIFO boundary");
     }
