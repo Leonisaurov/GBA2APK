@@ -1178,6 +1178,41 @@ function prepareIndexedDescriptors(rom){
         for(let i=0;i<n;i++)
             sites.set(ROM+cmp+6*i,`R[2]=NativeSpriteLayout.indexedNameByte(g,R[5],${i});`);
     }
+    // Bind an independently authenticated name directory to another
+    // counted Thumb consumer with indexed frame selection.
+    for(const p of find(rom,0xffff,0x3014,HEADER+4,rom.length-24)){
+        if(!ok(p-4,24)||h(p-2)!==0xe005||h(p+6)!==0xd101||!ok(bl(p+8),2))continue;
+        const idx=h(p+2)&7,head=h(p+12),lenReg=head&7,lcmp=h(p+14),
+            first=h(p+18),name=first&7;
+        if(!idx||h(p+2)!==(0x1c40|(idx<<3)|idx)||(h(p+4)&0xff00)!==(0x2800|(idx<<8))||
+            (head&0xfff8)!==0x6840||!lenReg||lenReg===idx||(lcmp&0xff00)!==(0x2800|(lenReg<<8))||h(p+16)!==0xd1f6||
+            (first&0xfff8)!==0x6800||!name||name===idx)continue;
+        const table=lit(p-4,0),count=h(p+4)&255,n=lcmp&255,cmp=p+20,end=cmp+6*n;
+        if(table===null||count<2||count>24||n<2||n>32||!ok(cmp,6*n+36))continue;
+        const lookup=[];let complete=true;
+        for(let i=0;i<n;i++){
+            const at=cmp+6*i,x=h(at),dest=x&7,y=h(at+2),branch=h(at+4);
+            if(!dest||dest===idx||x!==(0x7800|(i<<6)|(name<<3)|dest)||(i+1<n&&dest===name)||
+                (y&0xff00)!==(0x2800|(dest<<8))||(branch&0xff00)!==0xd100||
+                at+8+((branch<<24)>>23)!==p){complete=false;break;}
+            lookup.push({at,dest,c:y&255});
+        }
+        if(!complete||!Array.from({length:count},(_,i)=>names.has(table+20*i)).every(Boolean)||
+            !Array.from({length:count},(_,i)=>names.get(table+20*i).text).some(text=>
+                text.length===n&&lookup.every((step,i)=>step.c===text[i])))continue;
+        const countLoad=h(end+8),countReg=countLoad&7;
+        if((h(end)&0xff00)!==0x9800||h(end+2)!==(0x4340|idx)||lit(end+4,0)!==table||
+            h(end+6)!==(0x1800|(idx<<6))||(countLoad&0xfff8)!==0x68c0||countReg<2||
+            (h(end+10)&0xff00)!==0x9d00||h(end+12)!==0x69e9||h(end+14)!==(0x4288|countReg)||
+            h(end+16)!==0xd801||!ok(bl(end+18),2)||
+            !seq(end+22,[0x3008,0x0109,0x6800,0x1841])||
+            (h(end+30)&0xff00)!==0x9800||!ok(bl(end+32),2))continue;
+        for(const [at,reg,d,field] of [[p+12,lenReg,0,4],[p+18,name,0,0],
+                [end+8,countReg,0,12],[end+26,0,-8,8]])
+            sites.set(ROM+at,"R["+reg+"]=NativeSpriteLayout.indexedNameField(g,R[0]+"+d+","+field+");");
+        for(const [i,step] of lookup.entries())
+            sites.set(ROM+step.at,"R["+step.dest+"]=NativeSpriteLayout.indexedNameByte(g,R["+name+"],"+i+");");
+    }
     return {rows,sites,assets,dimensions,names};
 }
 function indexedCopyLoop(rom,bank,offset){

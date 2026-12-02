@@ -189,6 +189,26 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     assert.equal(api.prepareIndexedDescriptors(badName).names.size,0);
     const badGuard=Buffer.from(b);badGuard.writeUInt16LE(0xd200,cmp+4);
     assert.equal(api.prepareIndexedDescriptors(badGuard).names.size,0);
+    const clone=0x6200+id*0x100,end=clone+20+6*n;
+    lit(clone-4,0,clone+0x80,ROM+nameList);h(clone-2,0xe005);
+    seq(clone,[0x3014,0x1c6d,0x2d02,0xd101]);bl(clone+8,wrapper);
+    seq(clone+12,[0x6841,0x2904,0xd1f6,0x6801]);
+    for(let i=0;i<n;i++){
+        const at=clone+20+6*i,reg=i+1===n?1:2;
+        seq(at,[0x7808|(i<<6)|reg,0x2800|(reg<<8)|"Test".charCodeAt(i),0xd100|(((clone-at-8)/2)&255)]);
+    }
+    seq(end,[0x9863,0x4345]);lit(end+4,0,clone+0x80,ROM+nameList);
+    seq(end+6,[0x1940,0x68c2,0x9d62,0x69e9,0x428a,0xd801]);bl(end+18,wrapper);
+    seq(end+22,[0x3008,0x0109,0x6800,0x1841,0x9847]);bl(end+32,consumer);
+    const alternate=api.prepareIndexedDescriptors(b);
+    assert.equal(alternate.sites.size,21);assert.equal(alternate.names.size,2);
+    assert.equal(alternate.sites.get(ROM+clone+12),"R[1]=NativeSpriteLayout.indexedNameField(g,R[0]+0,4);");
+    assert.equal(alternate.sites.get(ROM+end-6),"R[1]=NativeSpriteLayout.indexedNameByte(g,R[1],3);");
+    for(const [off,value] of [[clone+4,0x2d03],[clone+22,0x2a61],[clone+20,0x7809],
+            [end+16,0xd901],[end+24,0x00c9],[end+26,0x6801]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(value,off);
+        assert.equal(api.prepareIndexedDescriptors(bad).sites.size,13);
+    }
     const bReg=0x3220,write=bReg+70,leaf=0x32a0;
     lit(bReg,6,bReg+116,dest);seq(bReg+2,[0x0139,0x19c9,0x0089,0x1989]);
     seq(write-36,[0x0600,0x0e07,0x0139,0x19c9,0x0089,0x198a]);
