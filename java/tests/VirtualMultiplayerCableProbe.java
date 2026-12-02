@@ -64,6 +64,42 @@ public final class VirtualMultiplayerCableProbe {
         tick(fresh,p2,c2,3);
         words(p,0x9876,0xabcd);words(c,0x9876,0xabcd);
     }
+    private static void cutCommitThenSwitch(){
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;
+        VirtualMultiplayerCable radio=new VirtualMultiplayerCable(BLUETOOTH,d,d,1,2);
+        MultiplayerSerial p=new MultiplayerSerial(false),c=new MultiplayerSerial(true);
+        MultiplayerSession ps=new MultiplayerSession(p,false,radio.parent),cs=new MultiplayerSession(c,true,radio.child);
+        p.writeControl(MODE);c.writeControl(MODE);ps.pump();cs.pump();
+        tick(radio,ps,cs,8);
+        check(p.ready()&&c.ready(),"initial virtual radio ready");
+        p.writeSend(0x1379);c.writeSend(0xabcd);
+        check(ps.startRound(),"start round before COMMIT cut");
+        for(int i=0;i<20&&p.busy();i++)tick(radio,ps,cs,1);
+        check(!p.busy()&&c.busy(),"parent retired but child awaits COMMIT");
+        words(p,0x1379,0xabcd);words(c,0xffff,0xffff);
+        check(p.takeInterrupt()&&!p.takeInterrupt()&&!c.takeInterrupt(),"parent success IRQ exactly once");
+        tick(radio,ps,cs,1);
+        check(c.busy()&&radio.child.partialBytes()==2,"COMMIT partially received, not published");
+        radio.cut();ps.pump();cs.pump();
+        check(!ps.isLive()&&!cs.isLive()&&!p.ready()&&!c.ready()&&!c.busy(),"both old sessions detach");
+        words(p,0x1379,0xabcd);words(c,0xffff,0xffff);
+        check((p.readControl()&MultiplayerSerial.ERROR)==0&&!p.takeInterrupt(),"completed parent not rolled back");
+        check((c.readControl()&MultiplayerSerial.ERROR)!=0&&c.takeInterrupt()&&!c.takeInterrupt(),
+            "child abort IRQ exactly once");
+
+        d.paired=false; // no Bluetooth reconnection fallback
+        VirtualMultiplayerCable wired=new VirtualMultiplayerCable(USB_IP,d,d,1,16);
+        MultiplayerSession host=new MultiplayerSession(p,false,wired.parent),guest=new MultiplayerSession(c,true,wired.child);
+        host.pump();guest.pump();tick(wired,host,guest,1);
+        check(p.ready()&&c.ready(),"explicit USB reconnect ready");
+        ps.disconnect();cs.pump();tick(radio,ps,cs,4);
+        p.writeSend(0x4321);c.writeSend(0x7654);
+        check(host.startRound(),"fresh epoch admits round one");
+        tick(wired,host,guest,3);
+        words(p,0x4321,0x7654);words(c,0x4321,0x7654);
+        check(p.takeInterrupt()&&c.takeInterrupt()&&!p.takeInterrupt()&&!c.takeInterrupt(),"fresh completion IRQs");
+    }
     private static void ordering(){
         VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
         d.permitted=d.paired=true;
@@ -74,7 +110,7 @@ public final class VirtualMultiplayerCableProbe {
     }
     public static void main(String[] args){
         admission();ordering();
-        exercise(BLUETOOTH);exercise(USB_IP);
-        System.out.println("PASS virtual Bluetooth/USB admission, latency, ordered framing, mid-reply cut, IRQ and reconnection");
+        exercise(BLUETOOTH);exercise(USB_IP);cutCommitThenSwitch();
+        System.out.println("PASS virtual Bluetooth/USB admission, latency, ordered framing, mid-reply/COMMIT cuts, IRQ and cross-transport reconnection");
     }
 }
