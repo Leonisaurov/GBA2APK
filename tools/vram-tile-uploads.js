@@ -144,7 +144,8 @@ function vramTileUploads(rom,banks){
         for(const group of reuse)if(addCases(entry,group))rows.push(...group);
         plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
-    result.gridPlans=indexedHalfwordGrids(rom,fit,literal,call,entries);
+    result.gridPlans=indexedHalfwordGrids(rom,fit,literal,call,entries)
+        .concat(orientedCellCatalogs(rom,fit,literal,call,entries));
     result.gridPlans.forEach((plan,i)=>{
         const key=plan.entry+72,rows=result.gridSites.get(key)||[];
         rows.push({guard:`Program.NO_CARTRIDGE&&g.cond(10)&&NativeVramTiles.Grid${i}.matches(g)`,
@@ -322,6 +323,56 @@ function indexedHalfwordGrids(rom,fit,literal,call,entries){
             if(branches.size===4)for(const [slot,base] of branches)add(base,slot);
         }
         if(plans.length>=8)break;
+    }
+    return plans;
+}
+// The rotation is a two-bit selector and the shape is a remainder
+// against a compiler-visible divisor. The same fixed width seed is
+// allocated and loaded as a 4×4 table of tagged occupied cells.
+function orientedCellCatalogs(rom,fit,literal,call,entries){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),plans=[];
+    const find=require("./halfword-candidates");
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((op,i)=>h(p+2*i)===op);
+    const armBranch=p=>p+8+((w(p)<<8)>>6);
+    for(const p of find(rom,0xffff,0x2220,0xc0,rom.length-8)){
+        const b=p+4;
+        if(!fit(b-44,54)||!eq(b-18,0x2303,0x00a1,0x403b,0x18c9)||!eq(b-8,0x0149,0x18c9,0x2220,0x0006)||
+            !eq(b-34,0x000c,0x9100)||!eq(b-26,0x0007,0x2020)||!eq(b+4,0x9b02,0x2b00,0xd000)||
+            !fit(call(b-44),2)||call(b-44)!==call(b-30))continue;
+        const v=call(b),mod=call(b-38),alloc=call(b-22),op=h(b-40),count=op&255;
+        if(op>>>8!==0x21||count<2||count>16||!fit(v,12)||(v&3)||
+            w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8)-56)||
+            !fit(mod,8)||(mod&3)||w(mod)!==0xe7fd4778||w(mod+4)>>>24!==0xea||
+            !eq(alloc,0xb510)||!fit(call(alloc+2),2)||!eq(alloc+6,0xbc10,0xbc02,0x4708))continue;
+        const remainder=armBranch(mod+4);
+        if(!fit(remainder,32)||[0xe3510000,null,0xe92d4003,null,0xe8bd4006,0xe0030092,0xe0411003,0xe12fff1e]
+            .some((x,i)=>x!==null&&w(remainder+4*i)!==x)||w(remainder+4)>>>24!==0x0a||
+            w(remainder+12)>>>24!==0xeb)continue;
+        const division=armBranch(remainder+12);
+        if(!fit(division,24)||[0xe2512001,0x012fff1e,null,0xe1500001,null,0xe1110002]
+            .some((x,i)=>x!==null&&w(division+4*i)!==x))continue;
+        const base=literal(b-10,3),start=base-ROM,size=count*4*32,records=[];
+        const pool=((b-6)&~3)+4*(h(b-10)&255);
+        if(base===null||(base&3)||!fit(start,size)||start<b+10&&b-44<start+size||
+            start<pool+4&&pool<start+size)continue;
+        for(let i=0;i<count*4;i++){
+            let bits=0;const cells=[];
+            for(let j=0;j<16;j++){
+                const tag=h(start+32*i+2*j);
+                if(tag!==0){
+                    if(tag>0x01ff||(tag&15)!==1){cells.length=0;break;}
+                    bits|=1<<j;cells.push((tag<<4)|j);
+                }
+            }
+            if(cells.length!==4)break;
+            let linked=bits&-bits;
+            for(let j=0;j<3;j++)linked|=bits&((linked&0xeeee)>>>1|(linked&0x7777)<<1|linked>>>4|linked<<4);
+            if(linked!==bits)break;
+            records.push(cells);
+        }
+        if(records.length!==count*4)continue;
+        plans.push({entry:w(v+8)-56,callSite:b,link:(ROM+b+4)|1,source:base,count,records});
+        if(plans.length>8)return [];
     }
     return plans;
 }
@@ -541,6 +592,29 @@ static void apply(Game g){
 }`);
     });
     gridPlans.forEach((plan,index)=>{
+        if(plan.records){
+            out.push(`static final class Grid${index}{`,`private static final int[] CELLS={${plan.records.flat().join(",")}};`,
+                `static boolean matches(Game g){
+    int[] r=g.R;
+    if(r[14]!=${hex(plan.link)}||r[2]!=0||r[0]!=r[6]||(r[0]&3)!=0||(r[13]&3)!=0)return false;
+    if(!(r[0]>=0x02000000&&r[0]<=0x0203ffe0||r[0]>=0x03000000&&r[0]<=0x03007fe0))return false;
+    if(!(r[13]>=0x02000000&&r[13]<=0x0203ffe4||r[13]>=0x03000000&&r[13]<=0x03007fe4))return false;
+    int piece=g.rw(r[13]),turn=g.rw(r[13]+12)&3;
+    return piece>=0&&piece<${plan.count}&&r[1]==${hex(plan.source)}+32*(4*piece+turn);
+}
+static void apply(Game g){
+    int[] r=g.R;
+    int i=(r[1]-${hex(plan.source)})>>>3;
+    for(int k=3;k<=10;k++)r[k]=0;
+    for(int k=i;k<i+4;k++){
+        int cell=CELLS[k],position=cell&15;
+        r[3+(position>>>1)]|=(cell>>>4)<<((position&1)*16);
+    }
+    r[1]+=32;
+}
+}`);
+            return;
+        }
         out.push(`static final class Grid${index}{`,
             'private static final String BYTES="'+plan.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'";',
             `static boolean matches(Game g){
