@@ -38,7 +38,16 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
     assert.deepEqual(p.catalogTermination,{canonicalSentinelLists:Number(!!batch),
         verifiedPayloadRowsBeforeSentinel:batch?count:0,nonSentinelTypedPrefixes:0,
         verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0});
+    const alias=where=>{
+        const x=Buffer.from(b);
+        x.writeUInt32LE(ROM+where,book);
+        return catalog.prepare(x).sources;
+    };
+    assert.equal(alias(entry+0x30).length,0,"ROM pointer from caller literal is not a palette");
     if(batch){
+        assert.equal(alias(book+8*count).length,0,"sentinel cannot be used as RGB555");
+        assert.equal(alias(book+8*count+8).length,count,"asset can touch the list endpoint");
+        assert.equal(alias(book+0x50).length,count,"palette can be shared by multiple descriptors");
         const corrupt=Buffer.from(b);corrupt.writeUInt32LE(1,book+8*count+4);
         assert.equal(catalog.prepare(corrupt).catalogTermination.canonicalSentinelLists,0);
     }

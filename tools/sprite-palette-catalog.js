@@ -60,6 +60,12 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
             rows.push({addr:ROM+at,data,tag});
         }
         if(!rows.length||(list?rows[rows.length-1].data!==0:rows.length!==1))continue;
+        // The caller's descriptor literal and the whole list (including
+        // its terminal row) have distinct roles from any RGB555 payload.
+        // Exact sharing between payloads remains permitted.
+        if(rows.some(({data})=>data!==0&&(
+            overlap(data-ROM,32,base,8*rows.length)||overlap(data-ROM,32,ref.at,4)||
+            (list&&overlap(data-ROM,32,dest,44)))))continue;
         if(list){
             catalogTermination.canonicalSentinelLists++;
             catalogTermination.verifiedPayloadRowsBeforeSentinel+=rows.length-1;
