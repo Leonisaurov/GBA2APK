@@ -308,5 +308,27 @@ for(let n=0;n<2;n++){
         const bad=Buffer.from(image);bad["writeUInt"+(8*n)+"LE"](v,a);
         assert.equal(prepare(bad).tables.has(ROM+base),false);
     }
+
+    // Compact form: inherited body, a different builder/finalizer ABI,
+    // and further inherited methods derived from this same address point.
+    seq(p-0x88,0xb570,0x20f0);bl(p-0x84,alloc);seq(p-0x80,0x0004,0x22f0,0x2100);bl(p-0x7a,clear);
+    lit(p-0x76,3,pool,ROM+v);seq(p-0x74,0x6023,0x230c,0x6063,0x3b09,0x6123,0x0023,0x0020);
+    bl(p-0x52,methods);bl(p-0x3e,methods);
+    seq(p-14,0x50a1,0x3204,0x50a5,0x3204,0x54a3);lit(p-4,3,pool+4,ROM+base);
+    seq(p-2,0x0020,0x6023,0xbc70,0xbc02,0x4708);
+    for(const offset of [0,4,8,12,52,60])w(base+offset,image.readUInt32LE(v+offset));
+    const otherBuild=body+0x100,otherFinish=body+0x1e0;
+    for(const x of [target,otherBuild])seq(x,0xb5f8,0x4657,0x464e,0x2300,0x46de,0x4645,0xb5e0,0x6000,0x6083);
+    seq(otherFinish,0x0003,0xb510,0x0004);lit(otherFinish+6,2,otherFinish+0x40,0x03007700);
+    seq(otherFinish+8,0x3308,0x6003);
+    w(base+44,ROM+otherBuild+1);w(base+48,ROM+otherFinish+1);
+    const compact=prepare(image);
+    assert.equal(compact.tables.size,2);
+    for(const [site,to] of [[at,otherBuild],[final,otherFinish],[cursor,baseCursor],[render,ancestor],[exit,parentExit]])
+        assert.deepEqual([...compact.sites.get(ROM+site).targets],[ROM+to+1]);
+    for(const at of [p-0x86,p-0x7e,p-0x3e,p-6,p-2]){
+        const bad=Buffer.from(image);bad[at]^=1;
+        assert.equal(prepare(bad).tables.has(ROM+base),false);
+    }
 }
 console.log("PASS relocated base-to-derived scene publications and exact child dispatch targets");

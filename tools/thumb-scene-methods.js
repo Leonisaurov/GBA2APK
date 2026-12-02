@@ -100,6 +100,25 @@ function prepare(rom,crtBanks=[]){
         tables.set(base,proof);
         if(tables.size>12)return {sites,tables:new Map(),copied};
     }
+    // Compact derived layout: same base initialization/ownership,
+    // but an immediate allocation and a different final vptr register.
+    for(const p of find(rom,0xffff,0x6023,HEADER+0x88,rom.length-10)){
+        if(!eq(p-0x88,0xb570,0x20f0)||!eq(p-0x80,0x0004,0x22f0,0x2100)||
+            !eq(p-0x74,0x6023,0x230c,0x6063,0x3b09,0x6123,0x0023,0x0020)||
+            !eq(p-14,0x50a1,0x3204,0x50a5,0x3204,0x54a3)||
+            !eq(p-2,0x0020,0x6023,0xbc70,0xbc02,0x4708))continue;
+        const alloc=bl(p-0x84),clear=bl(p-0x7a),sub=bl(p-0x52);
+        if(!eq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020)||!fit(bl(alloc+10),2)||
+            !eq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708)||!eq(clear,0x4778,0xe7fd)||
+            !fit(clear+4,4)||w(clear+4)!==0xe51ff004||!fit(sub,2)||bl(p-0x3e)!==sub)continue;
+        const base=lit(p-4,3),superPoint=lit(p-0x76,3);
+        if(base===null||superPoint===null||base===superPoint||tables.has(base))continue;
+        const proof=vtable(base),superClass=vtable(superPoint);
+        if(!proof||!superClass||proof.parent!==superClass.type)continue;
+        proof.superPoint=superPoint;proof.superReplace=superClass.replace;
+        tables.set(base,proof);
+        if(tables.size>12)return {sites,tables:new Map(),copied};
+    }
     if(!tables.size)return {sites:selectorRows(rom),tables,copied};
     for(const p of find(rom,0xffff,0x68db,HEADER+40,rom.length-6)){
         // Saved publication owner, same +24 field loaded for the old
@@ -173,9 +192,10 @@ function prepare(rom,crtBanks=[]){
     for(const [base,proof] of tables){
         if(proof.superPoint===undefined||!fit(base-ROM,48)||!fit(proof.superPoint-ROM,48))continue;
         const current=proof.replace-ROM-1,parent=proof.superReplace-ROM-1,at=parent+0x64,
-            target=w(base-ROM+44);
-        if(target!==w(proof.superPoint-ROM+44)||!first(target,true)||
-            !eq(current+0x66,0x23ed,0x2200,0x54fa,0x0038)||bl(current+0x6e)!==parent||
+            target=w(base-ROM+44),superTarget=w(proof.superPoint-ROM+44);
+        const builder=fn=>eq(fn-ROM-1,0xb5f8,0x4657,0x464e,0x2300,0x46de,0x4645,0xb5e0,0x6000,0x6083);
+        if(!first(target,true)||!(target===superTarget||current===parent&&builder(target)&&builder(superTarget))||
+            !(current===parent||eq(current+0x66,0x23ed,0x2200,0x54fa,0x0038)&&bl(current+0x6e)===parent)||
             !eq(parent,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb09f,0x0004)||
             !eq(at-10,0xab18,0x469a,0x6823,0x0021,0x4650,0x6adb)||
             !eq(at+6,0x2324,0x4698,0x44a0,0x4640)||!eq(bl(at+2),0x4718)||bl(at-14)!==bl(at+2))continue;
@@ -193,8 +213,9 @@ function prepare(rom,crtBanks=[]){
         const parent=proof.superReplace-ROM-1,build=parent+0x64,at=parent+0x33e,target=w(base-ROM+48),
             leaf=target-ROM-1;
         if(!sites.get(ROM+build)?.inheritedOptions?.some(o=>o.base===base)||
-            w(proof.superPoint-ROM+48)!==target||!(target&1)||
-            !eq(leaf,0x0003,0xb510,0x0004)||lit(leaf+6,1)===null||!eq(leaf+8,0x3308,0x6003)||
+            !(target&1)||!eq(leaf,0x0003,0xb510,0x0004)||!eq(leaf+8,0x3308,0x6003)||
+            !(w(proof.superPoint-ROM+48)===target&&lit(leaf+6,1)!==null||
+                proof.replace===proof.superReplace&&lit(leaf+6,2)!==null)||
             !eq(at-6,0x801a,0x6823,0x4650,0x6b1b,0x0021)||bl(at+4)!==bl(build+2)||
             !eq(at+8,0x4653,0x9818,0x685d,0xab1a,0x4298,0xd004))continue;
         const check=`R[3]==${hex(base)}&&R[0]==R[13]+96&&R[10]==R[0]&&${ram(13,112)}&&${ram(4,4)}&&g.rw(R[4])==R[3]`;
@@ -211,10 +232,11 @@ function prepare(rom,crtBanks=[]){
         if(proof.superPoint===undefined||!fit(base-ROM,64)||!fit(proof.superPoint-ROM,64))continue;
         const parent=w(proof.superPoint-ROM)-ROM-1,wrapped=proof.irq-ROM-1,
             target=w(base-ROM+60),leaf=target-ROM-1;
-        if(!eq(wrapped,0xb510)||bl(wrapped+2)!==parent||!eq(wrapped+6,0xbc10,0xbc01,0x4700)||
+        const same=wrapped===parent&&target===w(proof.superPoint-ROM+60);
+        if(!(same||eq(wrapped,0xb510)&&bl(wrapped+2)===parent&&eq(wrapped+6,0xbc10,0xbc01,0x4700))||
             !eq(parent,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb095,0x4683)||
             !first(w(proof.superPoint-ROM+60),true)||!(target&1)||
-            !eq(leaf,0xb5f0,0x46d6,0x464f,0x4646,0x23ed,0xb5c0,0x5ccb,0x0004,0xb086,0x2b00,0xd110))continue;
+            !(same||eq(leaf,0xb5f0,0x46d6,0x464f,0x4646,0x23ed,0xb5c0,0x5ccb,0x0004,0xb086,0x2b00,0xd110)))continue;
         const reads=[];
         for(let at=parent+24;at+24<Math.min(rom.length,parent+0x400);at+=2){
             if(eq(at-14,0x23ec,0x465a,0x5cd3,0x2b00,0xd035,0x6813,0x4659,0x6bdb,0xa808)&&
@@ -234,10 +256,11 @@ function prepare(rom,crtBanks=[]){
         if(proof.superPoint===undefined||proof.update===null||!fit(base-ROM,56)||!fit(proof.superPoint-ROM,56))continue;
         const parent=w(proof.superPoint-ROM+4)-ROM-1,wrapped=proof.update-ROM-1,
             target=w(base-ROM+52),leaf=target-ROM-1,baseExtent=w(proof.superPoint-ROM+52);
-        if(!eq(wrapped+22,0x0020)||bl(wrapped+24)!==parent||
+        const same=wrapped===parent&&target===baseExtent;
+        if(!(same||eq(wrapped+22,0x0020)&&bl(wrapped+24)===parent)||
             !eq(parent,0xb5f0,0x46de,0x4657,0x464e,0x4645,0x2201,0xb5e0)||
             !(target&1)||!(baseExtent&1)||!eq(baseExtent-ROM-1,0x2098,0x4770)||
-            !eq(leaf,0x23ed,0x5cc3,0x425a,0x4153,0x2094,0x425b,0x4018,0x3004,0x4770))continue;
+            !(same||eq(leaf,0x23ed,0x5cc3,0x425a,0x4153,0x2094,0x425b,0x4018,0x3004,0x4770)))continue;
         const reads=[];
         for(let at=parent+24;at+18<Math.min(rom.length,parent+0x300);at+=2){
             if(eq(at-16,0x0059,0x18c9,0x0089,0x18c9,0x9b00,0x18cd,0x683b,0x0038,0x6b5b)&&
@@ -254,7 +277,7 @@ function prepare(rom,crtBanks=[]){
         // Independently prove the exit hook of the same update method.
         const finish=w(base-ROM+8),finishLeaf=finish-ROM-1,finishReads=[];
         if(!(finish&1)||!first(w(proof.superPoint-ROM+8),true)||
-            !eq(finishLeaf,0x23ed,0xb510,0x5cc4,0xb084,0x2c00,0xd006))continue;
+            !(same&&finish===w(proof.superPoint-ROM+8)||eq(finishLeaf,0x23ed,0xb510,0x5cc4,0xb084,0x2c00,0xd006)))continue;
         for(let end=at+12;end+24<Math.min(rom.length,parent+0x400);end+=2){
             if(eq(end-4,0x683b,0x0038,0x689b)&&bl(end+2)===bl(at+2)&&
                 eq(end+6,0xb011,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700))
