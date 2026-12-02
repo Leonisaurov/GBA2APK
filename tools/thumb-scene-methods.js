@@ -182,8 +182,26 @@ function prepare(rom,crtBanks=[]){
         const check=`R[3]==${hex(base)}&&R[1]==R[4]&&R[0]==R[13]+96&&${ram(13,112)}&&${ram(4,4)}&&g.rw(R[4])==R[3]`;
         const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
         if(prior&&!prior.inheritedOptions)continue;
-        options.push({check,target});
+        options.push({base,check,target});
         sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+44);`,
+            targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+    }
+    // After object construction and uploads, the same base method
+    // passes that exact stack area to a second inherited finalizer.
+    for(const [base,proof] of tables){
+        if(proof.superPoint===undefined||!fit(base-ROM,52)||!fit(proof.superPoint-ROM,52))continue;
+        const parent=proof.superReplace-ROM-1,build=parent+0x64,at=parent+0x33e,target=w(base-ROM+48),
+            leaf=target-ROM-1;
+        if(!sites.get(ROM+build)?.inheritedOptions?.some(o=>o.base===base)||
+            w(proof.superPoint-ROM+48)!==target||!(target&1)||
+            !eq(leaf,0x0003,0xb510,0x0004)||lit(leaf+6,1)===null||!eq(leaf+8,0x3308,0x6003)||
+            !eq(at-6,0x801a,0x6823,0x4650,0x6b1b,0x0021)||bl(at+4)!==bl(build+2)||
+            !eq(at+8,0x4653,0x9818,0x685d,0xab1a,0x4298,0xd004))continue;
+        const check=`R[3]==${hex(base)}&&R[0]==R[13]+96&&R[10]==R[0]&&${ram(13,112)}&&${ram(4,4)}&&g.rw(R[4])==R[3]`;
+        const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        options.push({base,check,target});
+        sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+48);`,
             targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
     }
     // IRQ consumes the same constructor-proved child, via a copied

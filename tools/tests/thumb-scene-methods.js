@@ -227,6 +227,12 @@ for(let n=0;n<2;n++){
     bl(at-14,thunk);seq(at-10,0xab18,0x469a,0x6823,0x0021,0x4650,0x6adb);bl(at+2,thunk);
     seq(at+6,0x2324,0x4698,0x44a0,0x4640);
     seq(body+0x40+0x66,0x23ed,0x2200,0x54fa,0x0038);bl(body+0x40+0x6e,parent);
+    const final=parent+0x33e,leaf=body+0x180;
+    w(v+48,ROM+leaf+1);w(base+48,ROM+leaf+1);
+    seq(leaf,0x0003,0xb510,0x0004);lit(leaf+6,1,leaf+0x40,0x03007700);
+    seq(leaf+8,0x3308,0x6003);
+    seq(final-6,0x801a,0x6823,0x4650,0x6b1b,0x0021);bl(final+4,thunk);
+    seq(final+8,0x4653,0x9818,0x685d,0xab1a,0x4298,0xd004);
     const plan=prepare(image);
     assert.equal(plan.tables.size,2);assert.equal(plan.tables.get(ROM+base).update,ROM+body+1);
     assert.ok(plan.sites.get(ROM+load).targets.has(ROM+body+0x41));
@@ -235,6 +241,16 @@ for(let n=0;n<2;n++){
     R[13]=0x03004200; R[0]=R[13]+96;R[1]=R[4]=obj;R[3]=ROM+base;
     lookup(R,{rw:a=>{assert.equal(a,obj);return ROM+base;}});assert.equal(R[3],ROM+target+1);
     R[0]+=4;R[3]=ROM+base;lookup(R,{rw:a=>{assert.equal(a,ROM+base+44);return 77;}});assert.equal(R[3],77);
+    const finish=plan.sites.get(ROM+final), finalize=new Function("R","g",finish.code);
+    assert.deepEqual([...finish.targets],[ROM+leaf+1]);
+    R[10]=R[0]=R[13]+96;R[3]=ROM+base;
+    finalize(R,{rw:a=>{assert.equal(a,obj);return ROM+base;}});assert.equal(R[3],ROM+leaf+1);
+    R[10]+=4;R[3]=ROM+base;
+    finalize(R,{rw:a=>{assert.equal(a,ROM+base+48);return 77;}});assert.equal(R[3],77);
+    for(const [a,value,width] of [[v+48,ROM+target+1,4],[final+2,0x0029,2],[leaf,0x000b,2]]){
+        const bad=Buffer.from(image);bad["writeUInt"+(8*width)+"LE"](value,a);
+        assert.equal(prepare(bad).sites.has(ROM+final),false);
+    }
     for(const [a,value,width] of [[v+44,ROM+methods+1,4],[at-6,0x6863,2],[at-14,0x46c0,2],
         [body+0x40+0x6c,0x0030,2]]){
         const bad=Buffer.from(image);bad["writeUInt"+(8*width)+"LE"](value,a);
