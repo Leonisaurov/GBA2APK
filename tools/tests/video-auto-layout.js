@@ -50,3 +50,30 @@ for(const mutate of [
     assert.deepEqual(plan.records.map(r=>r.kind),["palette"]);
 }
 console.log("PASS auto packed video: two relocated LCD layouts, exact consumer/palette, 9 negative controls");
+function mapFixture(shift,index){
+    const t=fixture(shift,true),at=t.call+0x90,table=t.src+0x180,src=t.src+0x200;
+    const lit=(p,r,q,n)=>{t.h(p,0x4800|(r<<8)|((q-((p+4)&~3))>>2));t.w(q,n);};
+    lit(at,0,at+0x18,BASE+src);lit(at+2,1,at+0x1c,BASE+table);
+    t.h(at+4,0x6809|(index<<6));lit(at+6,3,at+0x20,BASE+t.loader);
+    t.h(at+8,0x469e);t.h(at+10,0xf800);
+    for(let i=0;i<4;i++)t.w(table+4*i,0x0600f800-0x800*i);
+    t.h(src,0);t.h(src+2,128);
+    return {...t,at,table,mapSrc:src};
+}
+for(const [shift,index] of [[0,0],[0x100,2]]){
+    const t=mapFixture(shift,index),plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    const record=plan.records.find(r=>r.src===BASE+t.mapSrc);
+    assert.equal(record.kind,"map");assert.equal(record.dest,0x0600f800-0x800*index);
+}
+for(const mutate of [
+    t=>t.h(t.at+4,0x6909), // neighboring slot 4
+    t=>t.w(t.table+12,0x0600d800), // wrong unselected entry invalidates entire table
+    t=>t.w(t.table,0x0600f000),
+    t=>t.h(t.mapSrc+2,513), // more than one map
+    t=>t.h(t.at+4,0x6808), // wrong receiving register
+]){
+    const t=mapFixture(0,0);mutate(t);
+    const plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    assert(!plan.records.some(r=>r.src===BASE+t.mapSrc),"must not admit mutated map call");
+}
+console.log("PASS auto video map tables: 2 relocated offset variants and 5 rejected controls");
