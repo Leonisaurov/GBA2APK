@@ -26,7 +26,8 @@ for(let i=0;i<2;i++){
     fs.writeFileSync(path.join(dir,"StackSplitProbe.java"),`
 package com.gba2apk.game;
 class Game {int[] R=new int[16];int last;int publication=${ROM+table};
- int rw(int p){if(p==0x03007000+${4*offset})return publication;last=p;return 123;}}
+ int copyStackWord(int o){if(o!=${4*offset})throw new AssertionError();return publication;}
+ int rw(int p){last=p;return 123;}}
 class StackSplitProbe {
  static void yes(boolean v){if(!v)throw new AssertionError();}
  static void miss(Game g,int idx){g.R[2]=idx;NativeLocalThumbDispatch.B0.target0(g);yes(g.R[2]==123&&g.last==g.R[1]+idx);}

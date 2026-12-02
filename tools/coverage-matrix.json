@@ -74,6 +74,7 @@
         "indexed-absolute-thumb-dispatch",
         "scaled-before-bound-thumb-dispatch",
         "relative-thumb-live-base",
+        "split-stack-thumb-dispatch",
         "compact-action-lists",
         "thumb-scene-methods",
         "thumb-gcc-branch-guards",
@@ -258,6 +259,10 @@
   "gates": {
     "scaled-before-bound-thumb-dispatch": {
       "bash": "java/check-scaled-before-bound-thumb-dispatch.sh",
+      "quick": true
+    },
+    "split-stack-thumb-dispatch": {
+      "bash": "java/check-split-stack-thumb-dispatch.sh",
       "quick": true
     },
     "relative-thumb-live-base": {

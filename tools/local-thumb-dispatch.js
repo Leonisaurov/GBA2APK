@@ -664,7 +664,7 @@ exports.emit=function(dir,plans,helpers=[]){
         const baseGuard=p.baseReg===undefined?"":`g.R[${p.baseReg}]!=${HEX(p.table)}||`;
         const retained=p.highBaseReg===undefined?"":`g.R[${p.highBaseReg}]!=${HEX(p.table)}||g.R[${p.selectorReg}]!=(delta>>>2)||`;
         const stack=p.stackOffset===undefined?"":`g.R[${p.selectorReg}]!=(delta>>>2)||(g.R[13]&3)!=0||`+
-            `!((g.R[13]>=0x02000000&&g.R[13]<=0x02040000-${p.stackOffset+4})||(g.R[13]>=0x03000000&&g.R[13]<=0x03008000-${p.stackOffset+4}))||g.rw(g.R[13]+${p.stackOffset})!=${HEX(p.table)}||`;
+            `!((g.R[13]>=0x02000000&&g.R[13]<=0x02040000-${p.stackOffset+4})||(g.R[13]>=0x03000000&&g.R[13]<=0x03008000-${p.stackOffset+4}))||g.copyStackWord(${p.stackOffset})!=${HEX(p.table)}||`;
         out.push(`static void target${i}(Game g){int delta=g.R[${p.indexReg??p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
             `if(${baseGuard}${retained}${stack}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
             p.originalReadOnMiss
