@@ -1317,6 +1317,43 @@ function clippedPackedGlyphFrame(rom,bank,entry){
     return {base,bytes,calls:[],frameBounds:true,vram:pools.map(q=>base+q),
         vramLoads:loads.map(lanes=>lanes.map(q=>base+q))};
 }
+// One unsigned 16-bit monochrome mask per printable ASCII character.
+// Space and newline never reach this load; unsupported codes are not admitted.
+function clippedPackedGlyphRows(rom,banks){
+    const sites=new Map(),blocked=new Set();
+    const indexer=[0x464a,0x6812,0x5c12,0x2a0a,0xd011,0x1d1c,0x9407,0x2a20,0xd000,0xe566];
+    for(const bank of banks){
+        const start=bank.source-ROM;
+        const thumb=new Set((bank.instructions??[]).filter(x=>x.thumb&&x.width===2).map(x=>x.offset));
+        const literals=new Set(bank.literals??[]);
+        for(const entry of bank.entryPoints??[]){
+            const frame=clippedPackedGlyphFrame(rom,bank,entry);
+            if(!frame)continue;
+            const b=frame.base,off=b+0x46,at=start+b;
+            if(![0,0x26,0x2a,0x40,0x42,0x44,0x46].every(p=>thumb.has(b+p))||
+                !literals.has(b+0x3c)||
+                !indexer.every((op,i)=>thumb.has(b+0x55e+2*i)&&rom.readUInt16LE(at+0x55e+2*i)===op))continue;
+            const atlas=rom.readUInt32LE(at+0x3c),q=atlas-ROM,n=95;
+            if(q+2*n>rom.length||rom.readUInt16LE(q)!==0||
+                banks.some(other=>overlaps(other.source-ROM,other.bytes,q,2*n)))continue;
+            // Store the masks as four alphabetic nibbles apiece; no ROM byte
+            // backing, no Java Unicode-escape hazards, no per-load array.
+            let masks="";
+            for(let i=1;i<n;i++){
+                const word=rom.readUInt16LE(q+2*i);
+                for(let shift=12;shift>=0;shift-=4)masks+=String.fromCharCode(97+((word>>>shift)&15));
+            }
+            const key=bank.source+":"+bank.dest+":"+off;
+            if(sites.has(key)||blocked.has(key)){sites.delete(key);blocked.add(key);continue;}
+            const address="0x"+atlas.toString(16)+"u";
+            sites.set(key,{
+                guard:`Program.NO_CARTRIDGE&&R[1]==${address}&&R[2]>=2&&R[2]<=188&&(R[2]&1)==0&&(R[13]&3)==0&&((R[13]>=0x03000000u&&R[13]<=0x03007fd8u)||(R[13]>=0x02000000u&&R[13]<=0x0203ffd8u))&&g.rw(R[13]+36)==${address}`,
+                assignment:`String glyphMasks="${masks}";int glyphAt=(R[2]-2)*2;R[2]=((glyphMasks.charAt(glyphAt)-97)<<12)|((glyphMasks.charAt(glyphAt+1)-97)<<8)|((glyphMasks.charAt(glyphAt+2)-97)<<4)|(glyphMasks.charAt(glyphAt+3)-97);`,
+            });
+        }
+    }
+    return sites;
+}
 function proveIsolatedEntries(rom,bank){
     const limit=24;
     if(bank.entryPoints.length<2||bank.entryPoints.length>limit)return null;
@@ -1676,4 +1713,4 @@ function ordinaryCartModeProbe(rom){
     return result;
 }
 
-module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,classicErasedSlotProbe,ordinaryCartModeProbe,emitJava};
+module.exports={crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,clippedPackedGlyphRows,classicErasedSlotProbe,ordinaryCartModeProbe,emitJava};

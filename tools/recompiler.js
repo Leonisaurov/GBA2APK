@@ -199,6 +199,7 @@ const vramUploadModule=typedCrtArg?require("./vram-tile-uploads"):null;
 const vramUploads=vramUploadModule?.vramTileUploads(rom,crtBanks);
 const partialPalettes=typedCrtArg?require("./bgr555-partial-palette").partialBgr555(rom,crtBanks):null;
 const normalGamePak=typedCrtArg?require("./crt-resource-audit").normalGamePakProbe(rom,crtBanks):null;
+const compactGlyphs=typedCrtArg?require("./crt-resource-audit").clippedPackedGlyphRows(rom,crtBanks):null;
 const erasedSlotScan=noCartridge?require("./crt-resource-audit").classicErasedSlotProbe(rom):null;
 const ordinaryCartMode=noCartridge?require("./crt-resource-audit").ordinaryCartModeProbe(rom):null;
 const gbfsArchiveLookup=noCartridge?require("./gbfs-archive-lookup").classicGbfsLookup(rom):null;
@@ -2215,7 +2216,8 @@ if (javaDir) {
     if(copiedScene)emitted=copiedScene.code;
     const glyphMetric=menuTextModule?.relocatedGlyphMetric(glyphAdvances,bank,ins);
     if(glyphMetric)emitted=glyphMetric;
-    const immutableReads=ins.thumb?[["immutable-cart",normalGamePak?.sites.get(address)]]:[
+    const immutableReads=ins.thumb?[["immutable-cart",normalGamePak?.sites.get(address)],
+      ["compact-glyph",compactGlyphs?.get(`${bank.source}:${bank.dest}:${ins.offset}`)]]:[
       ["vram-upload",vramUploads?.sites.get(address)],["indexed-halfword-grid",vramUploads?.gridSites.get(address)],["connected-tile-atlas",vramUploads?.edgeSites.get(address)],["tile-pointer-row-copy",vramUploads?.pointerSites.get(address)],["decimal-or-marker",decimalPairs?.sites.get(address)],["stack-inline-text",scopedStrings.armSites?.get(address)],
       ["packed-tile-pair",packedTilePairs?.sites.get(address)],["partial-palette",partialPalettes?.armSites.get(address)],["gbfs-player-header",gbfsEffect?.armSites.get(address)]];
     if(ins.thumb&&maxmodSample?.sites.size)
