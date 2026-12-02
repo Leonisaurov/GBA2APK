@@ -2121,3 +2121,39 @@ module.exports.periodicCoordinatePairs=function(rom){
     }
     return sites;
 };
+
+// Match the complete immutable C-locale table and its exact Thumb consumer
+// (newlib libc/ctype/ctype_.c, toupper.c and tolower.c). Do not publish table
+// addresses as readable ranges or infer extended-single-byte locale rules.
+module.exports.cLocaleCaseConversion=function(rom){
+    const sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const flags=c=>{
+        if(c<0||c>127)return 0;
+        if(c<32||c===127)return c>=9&&c<=13?40:32;
+        if(c===32)return 136;
+        if(c>=48&&c<=57)return 4;
+        if(c>=65&&c<=90)return c<=70?65:1;
+        if(c>=97&&c<=122)return c<=102?66:2;
+        return 16;
+    };
+    for(let p=0xc0;p+20<=rom.length&&p+20<=0x02000000;p+=2){
+        if(h(p)!==0x2203||h(p+2)!==0x4b03||h(p+4)!==0x5c1b||h(p+6)!==0x4013||
+            h(p+10)!==0xd100||h(p+14)!==0x4770)continue;
+        const cmp=h(p+8),adjust=h(p+12);
+        if(!(cmp===0x2b02&&adjust===0x3820||cmp===0x2b01&&adjust===0x3020))continue;
+        const lit=((p+6)&~3)+12,base=w(lit),q=base-0x08000000;
+        if(q<=0xc0||q+256>rom.length||q+256>0x02000000||q-1<lit+4&&p<q+256)continue;
+        let match=true;
+        for(let c=-1;c<256;c++)if(rom[q+c]!==flags(c)){match=false;break;}
+        if(!match)continue;
+        sites.set(0x08000000+p+4,{
+            guard:`Program.NO_CARTRIDGE&&R[3]==0x${base.toString(16)}u&&R[2]==3&&R[0]>=-1&&R[0]<=255`,
+            assignment:"int cCharacter=R[0];R[3]=(cCharacter<0||cCharacter>127)?0:"+
+                "(cCharacter<32||cCharacter==127)?((cCharacter>=9&&cCharacter<=13)?40:32):"+
+                "(cCharacter==32)?136:(cCharacter>=48&&cCharacter<=57)?4:"+
+                "(cCharacter>=65&&cCharacter<=90)?(cCharacter<=70?65:1):"+
+                "(cCharacter>=97&&cCharacter<=122)?(cCharacter<=102?66:2):16;",
+        });
+    }
+    return sites;
+};
