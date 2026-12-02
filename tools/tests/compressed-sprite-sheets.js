@@ -39,6 +39,17 @@ for(const [id,entry,fn,blit,wrap,src,book] of [
         x=>x.writeUInt32LE(ROM+src+1,book),x=>x.writeUInt8(48,src),x=>x.writeUInt16LE(0xdf12,wrap),
         x=>x.writeUInt16LE(0x88e0,after+2),x=>x.writeUInt16LE(0x9000,after+10)
     ]){const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad).plans.length,0);}
+    // A copied LZ literal can contain two valid Thumb halfwords, but
+    // if the loader calls those bytes as its BIOS veneer the roles collide.
+    const lastBytes=32*(count+id),stripEnd=src+(count-1)*0xc0+4+lastBytes+lastBytes/8;
+    for(const [bridge,expected] of [[stripEnd,1],[src+8,0]]){
+        const shared=Buffer.from(b),site=after-4,delta=bridge-site-4;
+        shared.writeUInt16LE(0xf000|((delta>>12)&2047),site);
+        shared.writeUInt16LE(0xf800|((delta>>1)&2047),site+2);
+        shared.writeUInt16LE(0xdf11,bridge);
+        shared.writeUInt16LE(0x4770,bridge+2);
+        assert.equal(api.prepare(shared).plans.length,expected,"compressed data versus executed veneer");
+    }
     if(!id){
         // The third row expands to 96 bytes. A fixed buffer that fits the
         // smaller rows but spills the last one cannot prove the whole list.

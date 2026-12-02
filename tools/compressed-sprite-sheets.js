@@ -78,7 +78,10 @@ function prepare(rom){
             const d=decodeLz77(rom,obj),v=decodeLz77(rom,pal);
             if(!d||!v||d.size!==bytes||v.size!==32||v.data.some((x,i)=>(i&1)&&(x&128))||
                 overlaps(s,16*count,obj-ROM,d.end-(obj-ROM))||
-                overlaps(s,16*count,pal-ROM,v.end-(pal-ROM))){valid=false;break;}
+                overlaps(s,16*count,pal-ROM,v.end-(pal-ROM))||
+                [sheets.swi,palettes.swi].some(swi=>
+                    overlaps(swi,4,obj-ROM,d.end-(obj-ROM))||
+                    overlaps(swi,4,pal-ROM,v.end-(pal-ROM)))){valid=false;break;}
         }
         if(!valid)continue;
         pairedCounts.set(f,count);
@@ -122,8 +125,12 @@ function prepare(rom){
                 (loader.scratch!==0&&loader.scratch>END-bytes)||
                 tagArg!==null&&tag!==tagArg||loader.palette&&h(at+6)!==0||(data&3)||!good(data-ROM,6))break;
             const image=decodeLz77(rom,data);
+            // The consumed LZ stream must not embed the loader's actual
+            // SWI/return instructions or the caller's descriptor literal.
             if(!image||image.size!==bytes||overlaps(base,count*8,data-ROM,image.end-(data-ROM))||
                 overlaps(loader.start,loaderBytes,data-ROM,image.end-(data-ROM))||
+                overlaps(loader.swi,4,data-ROM,image.end-(data-ROM))||
+                overlaps(ref.place,4,data-ROM,image.end-(data-ROM))||
                 loader.palette&&image.data.some((v,i)=>(i&1)&&(v&128)))break;
             proposed.push({ptr:ROM+at,data,bytes,tag,image});
         }
