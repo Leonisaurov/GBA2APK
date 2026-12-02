@@ -32,9 +32,47 @@ for(const [id,p,leaf,v,tileFn,off,base,secondary,pal] of [
         x=>x.writeUInt16LE(0x2204,p+38),x=>x.writeUInt16LE(0x2208,p+54),
         x=>x.writeUInt16LE(0x5acb,leaf+48),
     ]){const x=Buffer.from(b);mutate(x);assert.equal(model(x).plans.length,0);}
+    const full=Buffer.from(b),p2=0x1d80+id*0x10,src=0x1e80+id*0x20,
+        dst=0x05000380-id*0xa0,source=ROM+src, pool=p2+16;
+    full.writeUInt16LE(0x2220,p2);
+    const localLiteral=(p,reg,slot,value)=>{
+        full.writeUInt16LE(0x4800|reg<<8|((slot-((p+4)&~3))/4),p);
+        full.writeUInt32LE(value,slot);
+    };
+    localLiteral(p2+2,1,pool,source);localLiteral(p2+4,0,pool+4,dst);
+    const delta=(v-p2-10)>>1;
+    full.writeUInt16LE(0xf000|((delta>>11)&2047),p2+6);
+    full.writeUInt16LE(0xf800|(delta&2047),p2+8);
+    const colors=Array.from({length:16},(_,i)=>i===0?0:((i+9*id)*571)&32767);
+    colors.forEach((v,i)=>full.writeUInt16LE(v,src+2*i));
+    const fullPlan=model(full), armSite=full.readUInt32LE(v+8)+4;
+    assert.equal(fullPlan.plans.length,2);
+    assert.deepEqual(fullPlan.plans.find(x=>x.source===source),
+        {caller:ROM+p2,arm:armSite,source,destination:dst,rows:1,bytesPerRow:32});
+    const lifted=fullPlan.armSites.get(armSite), use=new Function('R','g','Program',
+        `if(${lifted.guard}){${lifted.assignment};return true;}return false;`);
+    const program={NO_CARTRIDGE:true,ROM_LENGTH:full.length};
+    const regs=off=>{const R=Array(16).fill(0);R[0]=dst+off;R[1]=source+off;R[2]=30-off;R[14]=(ROM+p2+10)|1;return R;};
+    for(let i=0;i<16;i++){
+        const R=regs(2*i);assert.ok(use(R,{cond:c=>c===10},program));
+        assert.equal(R[3],colors[i]);assert.equal(R[1],source+2*i+2);
+    }
+    for(const [reg,value] of [[0,dst-32],[1,source+1],[1,source+32],[2,31],[14,ROM+p2+9]]){
+        const R=regs(0);R[reg]=value;const before=R.slice();
+        assert.equal(use(R,{cond:()=>true},program),false);assert.deepEqual(R,before);
+    }
+    assert.equal(use(regs(0),{cond:()=>false},program),false);
+    for(const [position,word,wide] of [
+        [p2,0x221e,false],[pool,source+1,true],[pool+4,0x05000382,true],
+        [pool+4,0x05000400,true],[src+2,0x8000,false],[p2+8,0xf800,false],
+    ]){
+        const bad=Buffer.from(full);
+        if(wide)bad.writeUInt32LE(word,position);else bad.writeUInt16LE(word,position);
+        assert.equal(model(bad).plans.length,1);
+    }
     fs.writeFileSync(`${out}/partial-palette-${id}.gba`,b);
     fs.writeFileSync(`${out}/partial-palette-${id}.expect`,[ROM+p,ROM+stop,ROM+base,ROM+secondary,off,pal,id].join(" ")+"\n");
     const original=Buffer.from(b);original.writeUInt32LE(ROM+(id===0?0xb00:0xc00),v+8);
     fs.writeFileSync(`${out}/partial-palette-${id}.ref`,original);
 }
-console.log("PASS two relocated palette owners spanning both bounded physical ranges and 14 negative witnesses");
+console.log("PASS two relocated palette owners spanning both bounded physical ranges and 14 negative witnesses; two complete OBJ slots with guard and structural negatives");

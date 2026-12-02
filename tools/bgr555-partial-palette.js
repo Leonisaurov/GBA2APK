@@ -209,6 +209,30 @@ function partialBgr555(rom,banks){
         plans.push({caller:ROM+p,arm:w(v+8)+4,source:base.value,rows:4,width:5,calls:4});
         if(plans.length>=12)break;
     }
+    // A constant-linked constructor copies one complete OBJ palette slot.
+    // The existing ARM routine still performs every write, loop and flag
+    // effect; only its guarded 16-bit source read is materialized.
+    const fullCandidates=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x2220,0xc0,size-1):
+        (function*(){for(let p=0xc0;p+2<=size;p+=2)if(h(p)===0x2220)yield p;})();
+    for(const p of fullCandidates){
+        if(!fit(p,10))continue;
+        const s=ldr(p+2,1),d=ldr(p+4,0),v=call(p+6);
+        if(!s||!d||!fit(v,12)||(v&3)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||!entries.has(w(v+8)))continue;
+        const src=s.value-ROM,dst=d.value,arm=w(v+8);
+        if(!fit(src,32)||(src&1)||dst<0x05000200||dst+32>0x05000400||(dst&31)||
+           [p,v,s.q,d.q].some((q,i)=>overlap(src,32,q,[10,12,4,4][i])))continue;
+        const colors=Array.from({length:16},(_,i)=>h(src+2*i));
+        if(colors.some(x=>x&0x8000)||new Set(colors).size<4)continue;
+        const off=`(R[1]-${hex(s.value)})`,link=(ROM+p+10)|1;
+        const select=colors.reduceRight((rest,n,i)=>`(${off}==${2*i}?${n}:${rest})`,"0");
+        append(armSites,arm+4,{
+            guard:`Program.NO_CARTRIDGE&&Program.ROM_LENGTH==${size}&&R[14]==${hex(link)}&&g.cond(10)&&`+
+                `${off}>=0&&${off}<32&&(${off}&1)==0&&R[0]==${hex(dst)}+${off}&&R[2]==30-${off}`,
+            assignment:`R[3]=${select};R[1]+=2;`,
+        });
+        plans.push({caller:ROM+p,arm:arm+4,source:s.value,destination:dst,rows:1,bytesPerRow:32});
+        if(plans.length>=24)break;
+    }
     return result;
 }
 module.exports={partialBgr555};
