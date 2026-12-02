@@ -371,8 +371,10 @@ function classify(rom,bank,details=false){
                 const rm=instr&15,adr=prev===p-4?w(prev):0,kind=(adr&0xfff00000)>>>0;
                 if(rm===15){
                     edge(p+8,false,null,true,"branch");
-                }else if(cond===14&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
+                }else if((cond===14||rm<13)&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
                    (kind===0xe2800000||kind===0xe2400000)){
+                    // ADR is unconditional even if BX is predicated.
+                    // Keep the ARM fall-through and the predecessor proof.
                     const byte=adr&255,rotate=((adr>>>8)&15)*2,
                         delta=((byte>>>rotate)|(byte<<(32-rotate)))>>>0,
                         target=prev+8+(kind===0xe2800000?delta:-delta),intoThumb=(target&1)!==0;

@@ -13,6 +13,22 @@ public final class CpuSetBankProbe {
         Game unrelated=new Game(new byte[0]);unrelated.R[1]=bank;unrelated.R[14]=0x08000401;
         if(NativeCpuSetBank.copy0(unrelated))throw new AssertionError("se aceptó un llamador no probado");
         g.stepFrame(700000);
+        if(args.length>1&&args[1].equals("predbx")){
+            if(!Program.NO_CARTRIDGE||g.R[0]!=0x25||g.R[7]!=0x49||(g.CPSR&32)==0)
+                throw new AssertionError("untaken predicated BX did not fall through in ARM");
+            int target=bank+Integer.parseInt(args[2]),link=Integer.parseInt(args[3]);
+            g.R[0]=0;g.R[15]=bank;
+            boolean found=false;
+            for(int i=0;i<10&&(g.pc()|1)!=link;i++){
+                boolean thumb=(g.CPSR&32)!=0;
+                if(g.pc()==target){if(!thumb)throw new AssertionError("predicated BX did not enter Thumb mode");found=true;}
+                if(Program.run(g,g.pc()|(thumb?1:0))==0)throw new AssertionError("untranslated predicated BX");
+            }
+            if(!found||g.R[0]!=0x47||g.pc()!=(link&~1)||(g.CPSR&32)==0||g.R[2]!=(target|1))
+                throw new AssertionError("wrong target/mode/LR after copied predicated BX");
+            System.out.println("PASS copied predicated ARM BX enters Thumb only when taken");
+            return;
+        }
         if(args.length>1&&args[1].equals("armpc")){
             if(!Program.NO_CARTRIDGE||g.R[0]!=0x21||g.R[7]!=0x49||(g.CPSR&32)==0)
                 throw new AssertionError("untaken ARM predicate did not return through fallthrough");

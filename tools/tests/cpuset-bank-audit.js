@@ -205,6 +205,18 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert(api.installable(pcRelative)[0].instructions.some(ins=>ins.offset===pcCase&&!ins.thumb));
         fs.writeFileSync(`${process.argv[2]}/cpuset-armpc-${id}.gba`,pcRelative);
         fs.writeFileSync(`${process.argv[2]}/cpuset-armpc-${id}.expect`,[dest,"armpc",pcCase,ROM+ret+1].join(" ")+"\n");
+        const predBx=Buffer.from(b),predSite=id?16:8,predDest=id?4:24,predArm=id?12:4;
+        predBx.fill(0,src,src+32);
+        const pbH=(at,op)=>predBx.writeUInt16LE(op,src+at),pbW=(at,op)=>predBx.writeUInt32LE(op>>>0,src+at);
+        if(id){pbH(0,0xe002);pbH(8,0x4778);}else pbH(0,0x4778);
+        pbW(predArm,0xe3500001);
+        const delta=Math.abs(predDest+1-predSite-8);
+        pbW(predSite,(id?0xe24f2000:0xe28f2000)|delta);
+        pbW(predSite+4,0x112fff12);pbW(predSite+8,0xe3a00025);pbW(predSite+12,0xe12fff1e);
+        pbH(predDest,0x2047);pbH(predDest+2,0x4770);
+        assert(api.installable(predBx)[0].instructions.some(ins=>ins.offset===predDest&&ins.thumb));
+        fs.writeFileSync(`${process.argv[2]}/cpuset-predbx-${id}.gba`,predBx);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-predbx-${id}.expect`,[dest,"predbx",predDest,ROM+ret+1].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");
