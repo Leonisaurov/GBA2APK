@@ -1170,17 +1170,18 @@ function proveExecutableBank(rom,bank){
     }
     if(bank.clippedText?.vram){
         const {vram,vramLoads}=bank.clippedText,start=bank.source-ROM,used=new Set();
+        const expected=vramLoads.map(x=>Array.isArray(x)?x:[x]);
         for(const {offset,thumb} of code.instructions){
             if(!thumb)continue; // the three exact veneers use separate ROM-function literals
             const op=rom.readUInt16LE(start+offset);
             if((op&0xf800)!==0x4800)continue;
             const pool=((offset+4)&~3)+4*(op&255),index=vram.indexOf(pool);
             if(index>=0){
-                if(offset!==vramLoads[index])return null;
-                used.add(pool);
+                if(!expected[index].includes(offset))return null;
+                used.add(offset);
             }
         }
-        if(used.size!==vram.length)return null;
+        if(used.size!==expected.reduce((n,x)=>n+x.length,0))return null;
     }
     if(bank.auxAudio){
         const start=bank.source-ROM;
@@ -1277,6 +1278,45 @@ function clippedTextPrefix(rom,bank,entry){
     }
     return {base,bytes,calls,normal};
 }
+// Packed-font compositor with a four-high-register frame and repeated
+// adjacent-pixel blends. The assertion entry is not part of the copied
+// typed renderer. The normal exit uses the real restored Thumb link.
+function clippedPackedGlyphFrame(rom,bank,entry){
+    if(!bank.crtTable||!(entry&1))return null;
+    const base=(entry&~1)-bank.dest,start=bank.source-ROM,at=start+base,bytes=0x596,
+        h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    if(base<0||base+0x5a8>bank.bytes||at<0xc0||at+0x5a8>rom.length)return null;
+    const groups=[
+        [0,[0xb5f0,0x4657,0x46de,0x464e,0x4645,0xb5e0,0x4b0a,0x681b,0xb08b,0x0004,0x469a,
+            0x9108,0x2b00,0xd100,0xe2ad,0x6841,0x2900,0xdc00,0xe2a9,0x4d05,0x2300,0x9509,0x2000,0x2507,
+            0x4656,0x46a1,0x4694,0xe290]],
+        [0x40,[0x9909,0x3a20,0x0052,0x5a52,0x6874,0x68f1,0x1b09,0x3101,0x9101]],
+        [0xe0,[0x402c,0x1a64,0x4443,0x49f2,0x00db,0x468a,0x191b,0x2402,0x9902,0x408c]],
+        [0x4a4,[0x9902,0x408c,0x4641,0x46a2,0x009b,0xe001]],
+        [0x544,[0x4917,0x009b,0x585a,0x4322,0x505a,0x464b,0x6859,0x9b07]],
+        [0x576,[0x4288,0xdbef,0xb00b,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700,
+            0x2308,0x4698,0x2300,0x44c4,0xe7de]],
+        [bytes,[0x4b04,0x4a04,0x4805,0x4905]],
+    ];
+    if(!groups.every(([q,ops])=>ops.every((x,i)=>h(at+q+2*i)===x)))return null;
+    const state=w(at+0x38),atlas=w(at+0x3c);
+    if((state&3)||state<0x03000000||state>0x03007ffc||atlas<ROM+0xc0||(atlas&1)||
+        atlas-ROM+2>rom.length||overlaps(start,bank.bytes,atlas-ROM,2))return null;
+    const pools=[0x4b0,0x5a4],loads=[
+        [0xe6,0x134,0x182,0x1d4,0x228,0x27c,0x2c8,0x318,0x368,0x3b4,0x404,0x454,0x4a0],
+        [0x4f4,0x544],
+    ];
+    if(pools.some((q,i)=>{
+        const value=w(at+q);
+        return value<0x06000000||value>0x0600ffe0||(value&31)||value!==w(at+pools[0])||
+            loads[i].some(pc=>{
+                const op=h(at+pc);
+                return (op&0xff00)!==0x4900||(((base+pc+4)&~3)+4*(op&255))!==base+q;
+            });
+    }))return null;
+    return {base,bytes,calls:[],frameBounds:true,vram:pools.map(q=>base+q),
+        vramLoads:loads.map(lanes=>lanes.map(q=>base+q))};
+}
 function proveIsolatedEntries(rom,bank){
     const limit=24;
     if(bank.entryPoints.length<2||bank.entryPoints.length>limit)return null;
@@ -1301,6 +1341,10 @@ function proveIsolatedEntries(rom,bank){
             if(clippedText){
                 if(clippedText.normal)plan=proveExecutableBank(rom,{...input,clippedText:{...clippedText,...clippedText.normal}});
                 if(!plan)plan=proveExecutableBank(rom,{...input,clippedText});
+            }
+            if(!plan){
+                const packedFrame=clippedPackedGlyphFrame(rom,bank,entry);
+                if(packedFrame)plan=proveExecutableBank(rom,{...input,clippedText:packedFrame});
             }
         }
         if(plan)parts.push({entry,plan,marks:marks(plan),conflict:false});

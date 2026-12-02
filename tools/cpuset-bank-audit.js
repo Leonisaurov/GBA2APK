@@ -200,6 +200,12 @@ function classify(rom,bank,details=false){
             let reached=false,invalid=false;
             for(let i=0;i<work.length&&!invalid&&i<1024;i++){
                 const [at,depth]=work[i];
+                if(bank.clippedText?.frameBounds){
+                    const {base,bytes}=bank.clippedText;
+                    // The same edge is deliberately unsupported by edge().
+                    // It cannot serve as evidence for a balanced return.
+                    if(at<start+base||at>=start+base+bytes)continue;
+                }
                 if(at===p-2){if(depth!==4)invalid=true;else reached=true;continue;}
                 if(at===p||at<root+2||at+2>end||(at&1)||depth<4||depth>0x2000){invalid=true;break;}
                 if(seen.has(at)){if(seen.get(at)!==depth)invalid=true;continue;}
