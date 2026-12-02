@@ -1,0 +1,35 @@
+"use strict";
+const assert=require("node:assert/strict"),fs=require("node:fs"),m=require("../mode3-bitmap-copies");
+const ROM=0x08000000;
+const pixels=[[0x7c00,0x001f,0x03e0,0x5c00,0x4567,0x4222],[0x7fff,0x0011,0x0022,0x0033]];
+function fixture(shift){
+    const b=Buffer.alloc(0x700),h=(p,v)=>b.writeUInt16LE(v,p+shift),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
+    b.writeUInt32LE((0xea000000|((0xc0+shift-8)>>2))>>>0,0);b[0xb2]=0x96;
+    w(0xc0,0xe59fd008);w(0xc4,0xe59f0008);w(0xc8,0xe12fff10);
+    w(0xd0,0x03007f00);w(0xd4,ROM+0x101+shift);
+    const bl=(p,d)=>{const x=(d-p-4)>>1;h(p,0xf000|((x>>11)&2047));h(p+2,0xf800|(x&2047));};
+    h(0x100,0x2101);h(0x102,0x2202);h(0x104,0x480e);bl(0x106,0x200);
+    h(0x10a,0x2106);h(0x10c,0x2205);h(0x10e,0x480d);bl(0x110,0x200);
+    h(0x114,0xe7fe);
+    w(0x140,ROM+0x400+shift);w(0x144,ROM+0x410+shift);
+    m.blitterShape().forEach((v,i)=>h(0x200+2*i,v));
+    for(const [i,[p,width,height]] of [[0x400,3,2],[0x410,4,1]].entries()){
+        h(p,width);h(p+2,height);pixels[i].forEach((v,j)=>h(p+4+2*j,v));
+    }
+    h(0x41c,0x6bad); // not in either bitmap
+    return b;
+}
+for(const shift of [0,0x40]){
+    const b=fixture(shift),plans=m.collect(b);
+    assert.equal(plans.images.length,2);
+    assert.equal(plans.owners.size,2);
+    assert.deepEqual(plans.images.map(x=>x.colors),pixels);
+    assert.deepEqual([...plans.sites.values()].map(x=>x.role),["width","height","word","tailIndexed","tail"]);
+    for(const [p,v,expected] of [[0x20c,0x8843,0],[0x106,0xf100,1],[0x404,0x8400,1],
+        [0x104,0x4800,1],[0x400,241,1]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(v,p+shift);
+        assert.equal(m.collect(bad).owners.size,expected);
+    }
+}
+if(process.argv[2])fs.writeFileSync(process.argv[2],fixture(0));
+console.log("PASS Mode 3 normalized operands, relocation, two proven callers and malformed resources");

@@ -179,6 +179,8 @@ const thumbCrtCallbackSites=thumbCrtCallbacks?thumbCrtCallbacks.collect(rom):new
 const thumbGnuStartupCopy=typedCrtArg?require("./thumb-gnu-startup-copy"):null;
 const thumbGnuStartupPlans=thumbGnuStartupCopy?.collect(rom)??[];
 const thumbGnuStartupGuard=thumbGnuStartupPlans.length?thumbGnuStartupCopy.guard(thumbGnuStartupPlans):null;
+const mode3Copy=typedCrtArg?require("./mode3-bitmap-copies"):null;
+const mode3Bitmaps=mode3Copy?.collect(rom);
 
 const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true):[];
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
@@ -1103,6 +1105,8 @@ function buildBlockTop(addr, thumb, queue) {
       }
       if(thumbGnuStartupGuard&&a===thumbGnuStartupPlans[0].site&&c!==null)
         c=thumbGnuStartupGuard+`{ ${c} }`;
+      const bitmapSite=mode3Bitmaps?.sites.get(a);
+      if(bitmapSite&&c!==null)c=mode3Copy.expression(bitmapSite,c);
       if(crtWordSites.has(a)&&c!==null){
         const copies=crtWordSites.get(a);
         c=`if(!(${copies.map(({i,store})=>`NativeCrtData.armBank${i}(g,${store})`).join("||")})){ ${c} }`;
@@ -2144,6 +2148,7 @@ if (javaDir) {
     vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans,vramUploads.edgePlans,vramUploads.pointerPlans);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
   if(thumbGnuStartupGuard)thumbGnuStartupCopy.emitJava(javaDir,thumbGnuStartupPlans);
+  if(mode3Bitmaps?.images.length)mode3Copy.emitJava(javaDir,mode3Bitmaps.images);
   if(typedCrt.length||initRanges.length||armStartupBanks.length)
     require("./crt-resource-audit").emitJava(javaDir,typedCrt,initRanges,armStartupBanks);
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);

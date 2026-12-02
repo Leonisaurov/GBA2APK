@@ -1,0 +1,138 @@
+"use strict";
+// Thumb Mode 3 clipped RGB555 blitter; includes its local literal pool.
+const BODY=[
+    0xb5f0,0x4644,0x465f,0x4656,0x464d,0xb4f0,0x8803,0xb08f,0x18cc,0x9302,0x9404,0x2cf0,
+    0xdd01,0x25f0,0x9504,0x8843,0x18d3,0x9303,0x2ba0,0xdd01,0x23a0,0x9303,0x9d02,0x4253,
+    0x1c2c,0x435c,0x43cb,0x17db,0x400b,0x469b,0x43d3,0x17db,0x9408,0x9c03,0x401a,0x1d03,
+    0x4694,0x930b,0x4294,0xdc00,0xe08a,0x1c2c,0x0112,0x4665,0x1b52,0x4d4f,0x0112,0x465b,
+    0x189f,0x1963,0x005b,0x9305,0x4663,0x4363,0x9c08,0x191d,0x1854,0x1b2e,0x9d05,0x35e1,
+    0x35ff,0x9506,0x465d,0x1a6c,0x9d08,0x191c,0x192c,0x3402,0x0076,0x0064,0x1986,0x1904,
+    0x9804,0x465d,0x1b45,0x9509,0x0068,0x086d,0x46aa,0x006d,0x46a8,0x44d8,0x9501,0x4645,
+    0x950a,0x9d01,0x007f,0x2d00,0xd06e,0x9d0a,0x1a69,0x910c,0x9909,0x4699,0x230c,0x428b,
+    0x419b,0x425b,0x9307,0x23c0,0x04db,0x18c3,0x930d,0x4690,0x2200,0x9b04,0x455b,0xdd38,
+    0x4930,0x25c0,0x187b,0x04ed,0x1c11,0x429c,0x4151,0x1978,0x1d23,0x1c15,0x4298,0x4155,
+    0x1c2b,0x430b,0x9907,0x4219,0xd03f,0x1c03,0x4323,0x2503,0x421d,0xd13a,0x9901,0x2900,
+    0xd00f,0x1c21,0x2300,0x4654,0x468a,0xc920,0x3301,0xc020,0x42a3,0xd3fa,0x4653,0x9d09,
+    0x46a2,0x1c1c,0x9b01,0x42ab,0xd00f,0x9808,0x990c,0x1c03,0x444b,0x185b,0x9d0b,0x980a,
+    0x005b,0x5b59,0x1c03,0x4443,0x25c0,0x005b,0x04ed,0x195b,0x8019,0x9905,0x2001,0x4484,
+    0x1876,0x9b06,0x9802,0x9903,0x37e1,0x25f0,0x37ff,0x18e4,0x44a8,0x4481,0x458c,0xd1b4,
+    0xb00f,0xbc3c,0x4690,0x4699,0x46a2,0x46ab,0xbcf0,0xbc01,0x4700,0x9d0d,0x19e9,0x4d08,
+    0x1833,0x195b,0x881b,0x8003,0x3002,0x4288,0xd1f7,0xe7dc,0x465d,0x950a,0xe78d,0x46c0,
+    0xff10,0x7fff,0x0004,0x0600,0x0004,0xfa00,
+];
+
+const ROM=0x08000000,MAX_PIXELS=192*1024;
+const ROLES=[[0x0c,"width"],[0x1e,"height"],[0x112,"word"],[0x13a,"tailIndexed"],[0x184,"tail"]];
+const hex=n=>"0x"+(n>>>0).toString(16);
+
+function collect(rom){
+    const entries=[],images=[],sites=new Map(),byBase=new Map(),owners=new Map();
+    const result={images,sites,owners},size=rom.length;
+    const fit=(p,n)=>p>=0xc0&&p+n<=size,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const match=(mask,value)=>rom.matchHalfwords?rom.matchHalfwords(mask,value,0xc0,size-1):
+        (function*(){for(let p=0xc0;p+2<=size;p+=2)if((h(p)&mask)===value)yield p;})();
+    for(const t of match(0xffff,BODY[0]))
+        if(!(t&3)&&fit(t,BODY.length*2)&&BODY.every((v,i)=>h(t+2*i)===v))entries.push(t);
+    if(!entries.length)return result;
+    const entrySet=new Set(entries);
+    const constructors=new Map(),consumerCounts=new Map();
+    // The immediate local proof allows only straight MOV x/y between
+    // LDR R0 literal and the BL. No modeled indirect image selection.
+    for(const p of match(0xf800,0xf000)){
+        if(!fit(p,4)||(h(p+2)&0xf800)!==0xf800)continue;
+        const target=p+4+((h(p)<<21)>>9)+((h(p+2)&2047)<<1);
+        if(!entrySet.has(target))continue;
+        let source=null;
+        for(let q=p-2;q>=p-6&&fit(q,2);q-=2){
+            const op=h(q);
+            if((op&0xff00)===0x2100||(op&0xff00)===0x2200)continue;
+            if((op&0xff00)===0x4800){
+                const literal=((q+4)&~3)+4*(op&255);
+                if(fit(literal,4))source={base:w(literal),literal,q};
+            }
+            break;
+        }
+        if(!source)continue;
+        constructors.set(p,{...source,target});
+    }
+    let total=0;
+    const intersects=(a,b,c,d)=>a<d&&c<b;
+    for(const [p,{base,literal,q,target}] of constructors){
+        const count=consumerCounts.get(target)??0;
+        if(count>=32)continue;
+        const at=base-ROM;
+        if((at&3)||!fit(at,4))continue;
+        const columns=h(at),rows=h(at+2),cells=columns*rows,end=at+4+cells*2;
+        if(columns<1||columns>240||rows<1||rows>160||end>size||
+            intersects(at,end,q,p+4)||intersects(at,end,literal,literal+4)||
+            entries.some(t=>intersects(at,end,t,t+BODY.length*2)))continue;
+        let index=byBase.get(base);
+        if(index===undefined){
+            // No partially overlapping identities; adjacency is valid.
+            if(total+cells>MAX_PIXELS||images.some(x=>intersects(base,ROM+end,x.base,x.end)))continue;
+            const colors=[];
+            for(let q=at+4;q<end;q+=2){const v=h(q);if(v&0x8000)break;colors.push(v);}
+            if(colors.length!==cells)continue;
+            index=images.length;images.push({base,end:ROM+end,columns,rows,colors});
+            byBase.set(base,index);total+=cells;
+        }
+        const link=ROM+p+5,owner={link,index,base};
+        owners.set(link,{entry:ROM+target,...owner});
+        consumerCounts.set(target,count+1);
+        for(const [offset,role] of ROLES){
+            const site=ROM+target+offset;
+            if(!sites.has(site))sites.set(site,{role,owners:[]});
+            sites.get(site).owners.push(owner);
+        }
+    }
+    return result;
+}
+function expression(site,fallback){
+    const role=site.role,header=role==="width"||role==="height";
+    const address=role==="word"?"R[1]":role==="tailIndexed"?"(R[3]+R[5])":"R[3]";
+    const mode=role==="word"?4:2,rd=role==="tailIndexed"?1:3;
+    const guards=site.owners.map(({link,index,base})=>{
+        const sourceToken=header?`R[0]==${hex(base)}`:
+            `(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=0x0203ffa0)||(R[13]>=0x03000000&&R[13]<=0x03007fa0))&&g.rw(R[13]+92)==R[14]&&g.rw(R[13]+44)==${hex(base+4)}`;
+        const sourceGuard=`R[14]==${hex(link)}&&${sourceToken}`;
+        if(header)return `if(${sourceGuard}){R[3]=NativeMode3Bitmaps.${role}(${index});}else `;
+        return `if(${sourceGuard}&&NativeMode3Bitmaps.contains(${index},${address},${mode})){
+            R[${role==="word"?5:rd}]=NativeMode3Bitmaps.read(${index},${address},${mode});${role==="word"?"R[1]+=4;":""}
+        }else `;
+    });
+    return guards.join("")+`{ ${fallback} }`;
+}
+function emitJava(dir,images){
+    const fs=require("node:fs"),path=require("node:path"),ints=key=>images.map(x=>x[key]).join(",");
+    const chunks=images.map(image=>{
+        const rows=[];
+        for(let i=0;i<image.colors.length;i+=256)
+            rows.push('"'+image.colors.slice(i,i+256).map(v=>v.toString(16).padStart(4,"0")).join("")+'"');
+        return "{"+rows.join(",\n")+"}";
+    });
+    // Pixel records contain only projected RGB555 colors. Hex chunks
+    // keep generated JVM method and constant-pool entries small.
+    fs.writeFileSync(path.join(dir,"NativeMode3Bitmaps.java"),`package com.gba2apk.game;
+final class NativeMode3Bitmaps {
+    private static final int[] START={${images.map(x=>x.base+4).join(",")}}, END={${ints("end")}},
+        WIDTH={${ints("columns")}}, HEIGHT={${ints("rows")}};
+    private static final String[][] COLORS={${chunks.join(",\n")}};
+    static int width(int n){return WIDTH[n];}
+    static int height(int n){return HEIGHT[n];}
+    static boolean contains(int n,int at,int width){
+        return (at&(width-1))==0&&at>=START[n]&&at<=END[n]-width;
+    }
+    private static int color(int n,int pixel){
+        String row=COLORS[n][pixel>>>8];int a=(pixel&255)*4,v=0;
+        for(int j=0;j<4;j++)v=(v<<4)|Character.digit(row.charAt(a+j),16);
+        return v;
+    }
+    static int read(int n,int at,int width){
+        if(!contains(n,at,width))throw new IllegalStateException("Pixel Mode 3 fuera de recurso");
+        int pixel=(at-START[n])>>>1,v=color(n,pixel);
+        return width==4?v|(color(n,pixel+1)<<16):v;
+    }
+}
+`);
+}
+module.exports={collect,expression,emitJava,blitterShape:()=>BODY.slice()};
