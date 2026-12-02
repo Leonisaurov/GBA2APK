@@ -974,8 +974,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
     ...(auditPath?{auditDirect:{from:key,site},auditRoute:{kind,condition}}:{})});
   let thumbMeaningful=0,thumbPaddingRun=0,thumbMaxPaddingRun=0;
   const seedTarget = (target) => {
-    if (target !== null && target >= ROM_BASE && inRom(target - ROM_BASE)){
-      succs.push({ addr: target & (target & 1 ? ~1 : ~3), thumb: !!(target & 1) });
+    if(target!==null){
+      const thumb=!!(target&1),addr=(target&(thumb?~1:~3))>>>0,pos=addr-ROM_BASE;
+      if(pos<0||pos+(thumb?2:4)>rom.length)return false;
+      succs.push({addr,thumb});
       return true;
     }
     return false;
@@ -1783,11 +1785,15 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
     if(thumb)longThumbRejected.add(key);
     discarded.add(key);return;
   }
-  if (!term && inRom((a >>> 0) - ROM_BASE)) {
+  if(!term){
     continuation={addr:a,returns:true};
     lines.push(`  R[15] = 0x${(a >>> 0).toString(16)}u;`);
     lines.push(`  return;`);
-    succs.push({ addr: a >>> 0, thumb, local:true, directThumbReturn:retainLongThumb });
+    const pos=a-ROM_BASE,width=thumb?2:4;
+    if(pos>=0&&pos+width<=rom.length)
+      succs.push({addr:a>>>0,thumb,local:true,directThumbReturn:retainLongThumb});
+    else if(auditPath)
+      auditExternal.push({site:prevAddr,target:keyAt(a,thumb),kind:"sequential-past-rom"});
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
     auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot });

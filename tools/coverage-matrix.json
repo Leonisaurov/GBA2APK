@@ -25,6 +25,7 @@
         "arm-predicated-adr-tail",
         "arm-literal-pc-evidence",
         "thumb-link-halves",
+        "sequential-rom-boundary",
         "thumb-relift-link-boundary",
         "conditional-link",
         "arm-pc-immediate",
@@ -298,6 +299,10 @@
     },
     "relative-thumb-live-base": {
       "bash": "java/check-relative-thumb-base-shared.sh",
+      "quick": true
+    },
+    "sequential-rom-boundary": {
+      "bash": "java/check-sequential-rom-boundary.sh",
       "quick": true
     },
     "arm-literal-pc-evidence": {
