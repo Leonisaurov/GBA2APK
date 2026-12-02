@@ -79,6 +79,12 @@ for(const [id,p,leaf,v,tileFn,off,base,secondary,pal] of [
         const R=regs(0); // same caller/source, but runtime destination crossed to OBJ
         assert.equal(check(R,{cond:()=>true},program),false);
     }
+    const bgGuest=Buffer.from(full),bgSlot=0x05000000+0x1e0*id;
+    bgGuest.writeUInt32LE(ROM+p2+1,(id?0x2b0:0x240)+0xb0);
+    bgGuest.writeUInt32LE(bgSlot,pool+4);
+    bgGuest.writeUInt16LE(0xe7fe,p2+10);
+    fs.writeFileSync(`${out}/bg-palette-${id}.gba`,bgGuest);
+    fs.writeFileSync(`${out}/bg-palette-${id}.expect`,[ROM+p2+10,bgSlot,source,...colors].join(" ")+"\n");
     for(const [position,word,wide] of [
         [p2,0x221e,false],[pool,source+1,true],[pool+4,0x05000382,true],
         [pool+4,0x05000400,true],[pool+4,0x04ffffe0,true],[pool+4,0x050001f0,true],[src+2,0x8000,false],[p2+8,0xf800,false],
