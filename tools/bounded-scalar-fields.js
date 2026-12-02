@@ -1556,7 +1556,27 @@ function scopedRangeStrings(rom,refs,find){
         consumers.set(p,reference);
         if(consumers.size>8)return [];
     }
-    if(!consumers.size)return [];
+    // A framed short-string append copies a three-character separator
+    // and publishes the new length and NUL itself. The chosen literal
+    // is not a generic readable C string: keep exactly the 3 characters.
+    for(const p of find(rom,0xf800,0xf000,0x15c,rom.length-13)){
+        const reference=refs.get(bl(p)),producer=p-0x6e;
+        if(!reference?.typedBank||
+            !eq(p-0x9c,[0xb5f0,0x464e,0x4657,0x4645,0x46de,0xb5e0,0xb09b,0xab0a,0x9308,0x2300,0xae08,0x7233,0x6073])||
+            (h(producer)&0xff00)!==0x4b00||!eq(producer+2,[0x4699,0x4653,0x4682])||
+            !eq(p-6,[0x1840,0x2203,0x4649])||!eq(p+4,[0x2200,0x4640,0x6833,0x6077,0x55da]))continue;
+        const pool=((producer+4)&~3)+4*(h(producer)&255);
+        if(!fit(pool,4)||pool<p+14&&pool+4>p-0x9c)continue;
+        const first=w(pool)-ROM,overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+        if(!fit(first,4)||overlap(first,4,p-0x9c,0xaa)||overlap(first,4,pool,4)||
+            overlap(first,4,reference.off,ARM_REFERENCE_COPY.length*4))continue;
+        const ch=rom.readUInt8(first+1);
+        if(rom.readUInt8(first)!==32||rom.readUInt8(first+2)!==32||rom.readUInt8(first+3)!==0||
+            ch<=32||ch>=127||ch>=48&&ch<=57||ch>=65&&ch<=90||ch>=97&&ch<=122)continue;
+        text.set(ROM+first,{address:ROM+first,bytes:3,text:" "+String.fromCharCode(ch)+" "});
+        if(text.size>64)return [];
+    }
+    if(!consumers.size)return [...text.values()];
     for(const p of find(rom,0xf800,0xf000,0xd8,rom.length-3)){
         const reference=consumers.get(bl(p));
         if(!reference)continue;

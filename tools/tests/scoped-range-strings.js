@@ -53,3 +53,19 @@ for(const d of [0,0x100]){
     assert.deepEqual(obtain(x),expected.slice(1),"changed start/end derivation");
 }
 console.log("PASS three Thumb span shapes, two relocations, exact text byte counts, and typed nested ARM negatives");
+for(let i=0;i<2;i++){
+    const {b,veneer,bank,src}=fixture(i*0x100),p=0x700+i*0x100,pool=p+0x40,
+        h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p),seq=(p,...ops)=>ops.forEach((v,n)=>h(p+2*n,v));
+    const text=i===0?" > ":" / ",addr=src+0x90,lp=p-0x6e;
+    seq(p-0x9c,0xb5f0,0x464e,0x4657,0x4645,0x46de,0xb5e0,0xb09b,0xab0a,0x9308,0x2300,0xae08,0x7233,0x6073);
+    h(lp,0x4b00|((pool-((lp+4)&~3))/4));w(pool,ROM+addr);seq(lp+2,0x4699,0x4653,0x4682);
+    const d=(veneer-p-4)>>1;
+    seq(p-6,0x1840,0x2203,0x4649,0xf000|((d>>11)&2047),0xf800|(d&2047),0x2200,0x4640,0x6833,0x6077,0x55da);
+    b.write(text+"\0",addr,"ascii");
+    const pull=x=>scopedStringCopies(x,[bank]).strings.find(q=>q.address===ROM+addr);
+    assert.deepEqual(pull(b),{address:ROM+addr,bytes:3,text});
+    for(const [at,v] of [[lp+2,0x4698],[p-4,0x2204],[p+12,0x55d9],[addr,0x2061],[addr+2,0x0120]]){
+        const c=Buffer.from(b);c.writeUInt16LE(v,at);assert.equal(pull(c),undefined);
+    }
+}
+console.log("PASS exact short-string separator appends and excluded adjacent bytes across two relocations");
