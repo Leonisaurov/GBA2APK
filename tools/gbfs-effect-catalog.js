@@ -82,6 +82,42 @@ function gbfsEffectCatalog(rom,member){
         }
         return {samples,modules,moduleOffsets,moduleRecords};
     }
+    const encodedBytes=(values,index)=>{
+        const chars=values.map(n=>"\\u"+(n+0x400).toString(16).padStart(4,"0")).join("");
+        return `(((int)"${chars}".charAt(${index}))-0x400)`;
+    };
+    function moduleOrders(p,rows,owner){
+        const flow=[0xb570,0x0005,0x6942,0x352e,0x1853,0x334c,0x781b,0x060c,0x0e24,0x3101,0x2bfe,
+            0xd0f7,0x2bff,0xd113,0x782b,0x2b01,0xd10e,0x7084,ANY,ANY,0x14b00,0x681b,0x2b00,0xd004,
+            0x14a00,0x202b,0x7811,ANY,ANY,0xbc70,0xbc01,0x4700,0x7a11,0xe7e1,0x7084,0x6901,0x009b,
+            0x5859,0x1853,0x5c52,0x70c2,0x2200,0x3301,0x8002,0x6243,0x6203,0x61c2,0xe7ec];
+        if(p<0xc0||!match(p,flow,{})||[36,54].some(off=>!fit(call(p+off),2)||call(p+off)<0xc0))return;
+        const modules=[];
+        for(const {body:a,bytes} of rows){
+            const n=b(a),iCount=b(a+1),sCount=b(a+2),pCount=b(a+3),repeat=b(a+8),dir=276+4*(iCount+sCount);
+            if(pCount>64||repeat>=n||!Array.from({length:200-n},(_,i)=>b(a+76+n+i)).every(v=>v===255))continue;
+            const orders=Array.from({length:Math.min(n+1,200)},(_,i)=>b(a+76+i));
+            const offsets=Array.from({length:pCount},(_,i)=>w(a+dir+4*i));
+            if(offsets.some((v,i)=>v<dir+4*pCount||v>=bytes||v>65535||(i&&offsets[i-1]>=v)))continue;
+            modules.push({address:ROM+a,orders,repeat,dir,offsets,counts:offsets.map(v=>b(a+v))});
+        }
+        if(!modules.length||modules.reduce((n,x)=>n+x.offsets.length,0)>512)return;
+        const base=x=>`${owner}&&R[2]==${hex(x.address)}`,
+            bounded=(r,n)=>`R[${r}]>=0&&R[${r}]<${n}`,
+            exactDir=x=>`R[1]==R[2]+${x.dir}&&${bounded(3,4*x.offsets.length)}&&(R[3]&3)==0`;
+        function emit(rel,dst,valid,value){
+            if(sites.has(ROM+p+rel))return;
+            const cases=modules.map(x=>({guard:`${base(x)}&&${valid(x)}`,address:x.address,value:value(x)}));
+            sites.set(ROM+p+rel,{guard:cases.map(x=>`(${x.guard})`).join("||"),
+                assignment:`R[${dst}]=${cases.reduceRight((s,x)=>`(R[2]==${hex(x.address)}?${x.value}:${s})`,"0")};`});
+        }
+        emit(12,3,x=>`${bounded(1,x.orders.length)}&&R[3]==R[2]+76+R[1]`,x=>encodedBytes(x.orders,"R[1]"));
+        emit(64,1,()=>"true",x=>x.repeat);
+        emit(74,1,exactDir,x=>`(${encodedBytes(x.offsets.map(v=>v&255),"R[3]>>>2")}+`+
+            `(${encodedBytes(x.offsets.map(v=>v>>>8),"R[3]>>>2")}<<8))`);
+        emit(78,2,x=>`R[3]==R[2]+R[1]&&(${x.offsets.map(v=>`R[1]==${v}`).join("||")})`,
+            x=>x.offsets.reduceRight((s,v,i)=>`(R[1]==${v}?${x.counts[i]}:${s})`,"0"));
+    }
     // Authorize only actually consumed module header fields after the
     // matched player initialization. Never expose module/stream bytes.
     function moduleMetadata(p,binding,m,immutable,ptr,bound){
@@ -103,6 +139,11 @@ function gbfsEffectCatalog(rom,member){
         const owned=`${immutable}&&g.rw(${hex(ptr)})==${hex(binding.payload)}&&g.rw(${hex(bound)})==${m.modules}&&`+
             '(R[5]&3)==0&&((R[5]>=0x02000000&&R[5]<=0x0203ffe8)||(R[5]>=0x03000000&&R[5]<=0x03007fe8))&&g.rw(R[5]+20)==R[6]';
         const belongs=rows.map(x=>`R[6]==${hex(ROM+x.body)}`).join("||");
+        const loadOwner=`${immutable}&&(R[0]&3)==0&&((R[0]>=0x02000000&&R[0]<=0x0203ffe8)||`+
+            '(R[0]>=0x03000000&&R[0]<=0x03007fe8))&&g.rw(R[0]+20)==R[2]'+
+            `&&g.rw(${hex(ptr)})==${hex(binding.payload)}&&g.rw(${hex(bound)})==${m.modules}`;
+        moduleOrders(call(p+42),rows,loadOwner);
+
         for(const [rel,field,reg] of [[8,1,3],[14,2,1],[48,7,1],[56,5,3],[60,4,3],[70,6,3]]){
             const select=rows.reduceRight((rest,x)=>`(R[6]==${hex(ROM+x.body)}?${b(x.body+field)}:${rest})`,"0");
             if(!sites.has(ROM+p+rel))sites.set(ROM+p+rel,{guard:`${owned}&&(${belongs})`,assignment:`R[${reg}]=${select};`});

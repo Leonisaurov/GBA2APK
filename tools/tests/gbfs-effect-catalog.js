@@ -120,6 +120,36 @@ for(const [id,base,marker] of [["one",0x1280,0x51],["two",0x14c0,0x6b]]){
         const r=inspect(bad).sites.get(ROM+meta+8);
         assert.ok(r&&!r.assignment.includes((ROM+bodyAt[0]).toString(16))&&r.assignment.includes((ROM+bodyAt[1]).toString(16)));
     }
+    const order=meta+0xd0,idx=(x)=>276+4*(x[1]+x[2]);
+    ps(order,0xb570,0x0005,0x6942,0x352e,0x1853,0x334c,0x781b,0x060c,0x0e24,0x3101,0x2bfe,0xd0f7,
+        0x2bff,0xd113,0x782b,0x2b01,0xd10e,0x7084,0,0,0x4b00,0x681b,0x2b00,0xd004,
+        0x4a00,0x202b,0x7811,0,0,0xbc70,0xbc01,0x4700,0x7a11,0xe7e1,0x7084,0x6901,0x009b,
+        0x5859,0x1853,0x5c52,0x70c2,0x2200,0x3301,0x8002,0x6243,0x6203,0x61c2,0xe7ec);
+    pb(meta+42,order);pb(order+36,stub);pb(order+54,stub);
+    for(const [i,a] of bodyAt.entries()){
+        play.fill(255,a+76+entries[i][0],a+276);
+        for(let j=0;j<entries[i][3];j++){pw(a+idx(entries[i])+4*j,300+j);play[a+300+j]=23+i+j;}
+    }
+    const ordered=inspect(play),asJS=plan=>evalSite({...plan,
+        assignment:plan.assignment.replace(/\(int\)/g,'').replace(/charAt/g,'charCodeAt')});
+    for(const i of [0,1]){
+        const addr=ROM+bodyAt[i],R=[];R[0]=owner;R[2]=addr;R[1]=1;R[3]=addr+77;
+        const live={rw:a=>a===owner+20?addr:g.rw(a)};
+        assert.ok(asJS(ordered.sites.get(ROM+order+12))(R,live,P));assert.equal(R[3],1);
+        R[1]=entries[i][0];R[3]=addr+76+R[1];
+        assert.ok(asJS(ordered.sites.get(ROM+order+12))(R,live,P));assert.equal(R[3],255);
+        R[1]++;R[3]++;
+        assert.equal(asJS(ordered.sites.get(ROM+order+12))(R,live,P),false);
+        R[1]=addr+idx(entries[i]);R[3]=4;
+        assert.ok(asJS(ordered.sites.get(ROM+order+74))(R,live,P));assert.equal(R[1],301);
+        R[3]=addr+301;
+        assert.ok(asJS(ordered.sites.get(ROM+order+78))(R,live,P));assert.equal(R[2],24+i);
+    }
+    for(const [p2,badValue,wide] of [[bodyAt[0]+88,0,false],[bodyAt[0]+idx(entries[0]),0x42,true]]){
+        const bad=Buffer.from(play);if(wide)bad.writeUInt32LE(badValue,p2);else bad[p2]=badValue;
+        const r=inspect(bad).sites.get(ROM+order+12);
+        assert.ok(r&&!r.guard.includes((ROM+bodyAt[0]).toString(16)));
+    }
     const save=(id,reject)=>{
         fs.writeFileSync(`${output}/gbfs-effect-${id}.gba`,r);
         fs.writeFileSync(`${output}/gbfs-effect-${id}.expect`,[ROM+p,ROM+imp+20,ROM+effect,marker,2,reject].join(" ")+"\n");
@@ -127,4 +157,4 @@ for(const [id,base,marker] of [["one",0x1280,0x51],["two",0x14c0,0x6b]]){
     save(id,0);
     if(id==="one"){w(effect+12,3);save("reject",1);}
 }
-console.log("PASS two relocations and markers; GBFS lists and Maxmod geometry, wrong IDs, malformed banks and code alternatives refused; two isolated module header/directory/metadata consumers");
+console.log("PASS two relocations and markers; GBFS lists and Maxmod geometry, wrong IDs, malformed banks and code alternatives refused; two isolated module header/directory/metadata/order consumers");
