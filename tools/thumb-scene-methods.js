@@ -16,6 +16,7 @@ function prepare(rom){
     };
     const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
         p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const b=p=>fit(p,2)&&(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
     const first=(ptr,impl=false)=>{
         if(!(ptr&1))return false;
         const p=ptr-ROM-1;
@@ -53,12 +54,19 @@ function prepare(rom){
         return {replace:w(p+12),release:w(p+40)};
     }
     let scanned=0;
-    for(const p of find(rom,0xffff,0x6023,HEADER+10,rom.length-21)){
+    for(const p of find(rom,0xffff,0x6023,HEADER+20,rom.length-21)){
         if(++scanned>65536)return {tables:new Map(),sites};
         // Allocated object r4: publish offset-zero vptr, initialize +4 to
         // own interior +12, then zero a run of shared bool member fields.
         if(!eq(p+2,0x0023,0x330c,0x2500,0x6063,0x232c,0x0021,0x7325,0x54e5,0x331c,0x54e5)||
-            bl(p-6)<HEADER||!fit(bl(p-6),2)||!eq(p-8,0x2100))continue;
+            !eq(p-20,0xb5c0,0x0028)||!eq(p-12,0x0004,0x002a,0x2100))continue;
+        // R0 is the allocator result copied to callee-saved R4 before the
+        // clearing veneer. Check the allocator wrapper and the veneer, not
+        // just that two BL encodings happen to point inside the image.
+        const allocation=bl(p-16),clear=bl(p-6);
+        if(!eq(allocation,0xb510,0x1e04,0xd100,0x3401,0x0020)||
+            !fit(bl(allocation+10),2)||!eq(allocation+14,0x2800,0xd002,0xbc10,0xbc02,0x4708)||
+            !eq(clear,0x4778,0xe7fd)||!fit(clear+4,4)||w(clear+4)!==0xe51ff004)continue;
         const base=lit(p-2,3);
         if(base===null||tables.has(base))continue;
         const proof=vtable(base);
@@ -71,6 +79,12 @@ function prepare(rom){
         // receiver (null-checked) and stored for the new receiver.
         if(!eq(p-40,0x465b,0x6998,0x2800,0xd003,0x6803,0x6a9b)||
             !eq(p-16,0x0020,0x69e3,0x3010)||!eq(p-24,0x69a3,0x2b00,0xd100)||!eq(p-6,0x465b,0x6198,0x6803))continue;
+        // CBZ-shaped compare/BNE followed by B must bypass both the
+        // virtual call and publication, into a separate bounded tail.
+        const skip=b(p-18);
+        if(skip<p+6||skip-p>2048||!fit(bl(skip),2)||!eq(skip+4,0x2107)||!fit(bl(skip+6),2))continue;
+        const resume=b(skip+10);
+        if(resume<=p+6||resume>=skip||skip-resume>128||!fit(resume,2))continue;
         const old=p-30,thunk=bl(p+2);
         if(!eq(thunk,0x4718)||bl(old+2)!==thunk||bl(p-6-4)!==thunk)continue;
         for(const [at,offset,field] of [[p,12,"replace"],[old,40,"release"]]){

@@ -5,13 +5,18 @@ function fixture(variant){
     const rom=Buffer.alloc(0x1000),ctor=variant?0x320:0x220,pool=ctor+0x100,
         load=variant?0x620:0x4b8,thunk=variant?0x760:0x600,v=variant?0x920:0x820,
         type=v+0x48,parent=type+0x30,typeName=type+0x50,parentName=type+0x60,
-        methods=variant?0xb00:0xa00;
+        methods=variant?0xb00:0xa00,alloc=ctor+0xc0,clear=ctor+0xe0,tail=load+0x80;
     const seq=(p,...ops)=>ops.forEach((x,i)=>rom.writeUInt16LE(x,p+2*i)),word=(p,x)=>rom.writeUInt32LE(x,p);
     const bl=(p,t)=>{
         const delta=(t-p-4)>>1;
         seq(p,0xf000|((delta>>11)&2047),0xf800|(delta&2047));
     };
-    seq(ctor-8,0x2100);bl(ctor-6,methods);
+    const b=(p,t)=>seq(p,0xe000|(((t-p-4)>>1)&2047));
+    seq(ctor-20,0xb5c0,0x0028);bl(ctor-16,alloc);
+    seq(ctor-12,0x0004,0x002a,0x2100);bl(ctor-6,clear);
+    seq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020);bl(alloc+10,methods);
+    seq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708);
+    seq(clear,0x4778,0xe7fd);word(clear+4,0xe51ff004);
     const lo=(pool-(ctor&~3))/4;
     seq(ctor-2,0x4b00|lo,0x6023,0x0023,0x330c,0x2500,0x6063,0x232c,0x0021,0x7325,0x54e5,0x331c,0x54e5);
     word(pool,ROM+v);word(v-8,0);word(v-4,ROM+type);
@@ -25,13 +30,14 @@ function fixture(variant){
         seq(p,i===3||i===10?0xb510:0x2000|i,0x4770);
     }
     seq(load-40,0x465b,0x6998,0x2800,0xd003,0x6803,0x6a9b);bl(load-28,thunk);
-    seq(load-24,0x69a3,0x2b00,0xd100,0xe002,0x0020,0x69e3,0x3010);bl(load-10,thunk);
+    seq(load-24,0x69a3,0x2b00,0xd100,0x46c0,0x0020,0x69e3,0x3010);b(load-18,tail);bl(load-10,thunk);
+    bl(tail,methods);seq(tail+4,0x2107);bl(tail+6,methods);b(tail+10,tail-16);
     seq(load-6,0x465b,0x6198,0x6803,0x68db);bl(load+2,thunk);
     seq(thunk,0x4718,0x46c0);
-    return {rom,ctor,load,thunk,v,type,typeName,methods};
+    return {rom,ctor,load,thunk,v,type,typeName,methods,alloc,clear,tail};
 }
 for(const i of [0,1]){
-    const {rom,ctor,load,thunk,v,type,typeName,methods}=fixture(i),base=ROM+v,site=ROM+load,
+    const {rom,ctor,load,thunk,v,type,typeName,methods,alloc,clear,tail}=fixture(i),base=ROM+v,site=ROM+load,
         {tables,sites}=prepare(rom);
     assert.equal(tables.size,1);assert.equal(sites.size,2);
     for(const [p,offset,slot] of [[site,12,3],[site-30,40,10]]){
@@ -46,6 +52,13 @@ for(const i of [0,1]){
         const x=Buffer.from(rom);if(bytes===1)x.writeUInt8(value,at);else x["writeUInt"+(bytes*8)+"LE"](value,at);
         assert.equal(prepare(x).sites.size,0);
     };
+    mutate(ctor-12,0x2401,2); // manufactured r4, not allocator result
+    mutate(alloc+14,0x2900,2); // no result check in unrecognized allocator
+    mutate(clear+4,0xe51f0004,4); // not the clearing tail veneer
+    mutate(load-18,0x46c0,2); // null path falls into replacing call
+    mutate(load-18,0xe000,2); // bypass does not reach proved distinct tail
+    mutate(tail+4,0x2106,2); // wrong tail selector
+    mutate(tail+10,0x46c0,2); // bypass does not resume in tail
     mutate(ctor,0x6063,2); // vptr publication must be field zero
     mutate(v-8,4,4); // unsupported secondary base adjustment
     mutate(type+8,ROM+type,4); // cyclic type lineage
