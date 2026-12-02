@@ -16,7 +16,7 @@ const FAST_TILE_COPY=[0xe202c007,0xe1b021a2,0x0a000005,0xe92d07f0,0xe8b107f8,0xe
 const PALETTE_COPY=[0xe2522002,0xa0d130b2,0xa0c030b2,0xcafffffb,0x012fff1e,
     0xe2922002,0x15d13000,0x15c03000,0xe12fff1e];
 function vramTileUploads(rom,banks){
-    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map(),edgePlans:[],edgeSites:new Map(),edgeLookupSites:new Map(),pointerPlans:[],pointerSites:new Map(),pointerLookupSites:new Map(),pagePlans:[]},size=rom.length,
+    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map(),edgePlans:[],edgeSites:new Map(),edgeLookupSites:new Map(),pointerPlans:[],pointerSites:new Map(),pointerLookupSites:new Map(),pagePlans:[],neighborPlans:[]},size=rom.length,
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
     const entries=new Set(),fills=new Set(),halves=new Set(),fastEntries=new Set(),fastScopes=new Map(),scopes=new Map();
     let totalRows=0;
@@ -273,7 +273,56 @@ function vramTileUploads(rom,banks){
         sites.set(key,prior?{guard:`(${own})||(${prior.guard})`,
             assignment:`if(${own}){${apply}}else{${prior.assignment}}`}:{guard:own,assignment:apply});
     }
+    result.neighborPlans=neighborTilePlans(rom);
+    result.neighborPlans.forEach((p,i)=>p.reads.forEach(site=>{
+        if(result.tableSites.has(site.pc))return;
+        const read=`NativeVramTiles.Neighbor${i}.descriptor(g,${site.owner},${site.index})`;
+        result.tableSites.set(site.pc,{guard:`Program.NO_CARTRIDGE&&${read}>=0`,assignment:`R[5]=${read};`});
+    }));
     return result;
+}
+// Four-neighbor connectivity selects one of 16 packed tile/flip descriptors
+// in a mixed object. This is not the adjacent halfword or graphics-pointer table.
+function neighborTilePlans(rom){
+    const find=require("./halfword-candidates"),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+        fit=(p,n)=>p>=0xc0&&p+n<=rom.length,
+        eq=(a,ops)=>fit(a,2*ops.length)&&ops.every((x,i)=>x===null||h(a+2*i)===x),
+        lit=(a,r)=>{if(!fit(a,2)||h(a)>>>8!==0x48+r)return null;
+            const p=((a+4)&~3)+4*(h(a)&255);return fit(p,4)?{p,v:w(p)}:null;};
+    const lead=[0x2300,0x1a52,0x9206,0x4642,0x9312,0x930e,null,0x9310,0x464b,0x465c,0x46d1,0x46ab,0x46c2],
+          prefix=[0x4665,0x00ad,0x46ac,0x9d10],
+          variants=[
+            {before:[0x4644,0x00f6,0x444e,0x44b4,0x2c26,0xdc0a,0x6806,0x1e74,0x4326,0x9c12,
+                0x0ff6,0x4326,0x2401,0x4066,0x0636,0x0e36,0x44b4],
+             seq:[0x46a9,0x44cc,0x4665,0x6e6d,0x46ac,0x9d0f,0x46a9,0x44cc,0x4664,null,0x007e,0x5374],read:7,out:13,owner:9,index:7},
+            {before:[0x00db,0x4463,0x469c,0x9b02,0x44b4,0x2b26,0xdc0d,0x9b07,0x9c06,0x189b,0x591b,
+                0x1e5e,0x9c12,0x4333,0x0fdb,0x4323,0x2401,0x4063,0x061b,0x0e1b,0x449c],
+             seq:[0x4643,0x46a8,0x44c4,0x4665,0x6e6d,0x46ac,0x9d0f,0x46a8,0x44c4,0x4664,null,0x0046,0x5374],read:8,out:14,owner:8,index:0}
+          ];
+    const candidates=[];
+    for(const a of find(rom,0xffff,lead[0],0xc0,rom.length-26)){
+        if(!eq(a,lead))continue;
+        const catalog=lit(a+12,3),base=catalog?.v-ROM,start=base+100;
+        if(!Number.isInteger(base)||(base&3)||!fit(base,164)||catalog.p<a+26)continue;
+        const entries=Array.from({length:16},(_,i)=>w(start+4*i));
+        if(entries.some(x=>x>0xfff)||new Set(entries).size<8)continue;
+        const reads=variants.map(f=>{
+            const matches=[];
+            for(let p=a+26;p<=a+2048&&fit(p,2);p+=2){
+                if(h(p)!==prefix[0]||!eq(p,[...prefix,...f.seq])||!eq(p-2*f.before.length,f.before))continue;
+                const dst=lit(p+2*f.out,5);
+                if(!dst||dst.v<0x06000000||dst.v>0x0600f800||(dst.v&2047)||
+                    [catalog.p,dst.p].some(x=>x>=base&&x<start+64)||
+                    p<start+64&&base<p+2*(prefix.length+f.seq.length))continue;
+                matches.push({pc:ROM+p+2*f.read,owner:f.owner,index:f.index,dst:dst.v});
+            }
+            return matches.length===1?matches[0]:null;
+        });
+        if(reads.some(r=>!r)||reads[0].dst!==reads[1].dst||a<start+64&&base<a+26)continue;
+        candidates.push({base:catalog.v,entries,reads});
+        if(candidates.length>8)return [];
+    }
+    return candidates.filter(p=>p.reads.every(r=>candidates.filter(q=>q.reads.some(s=>s.pc===r.pc)).length===1));
 }
 function ownedObjectPages(rom,banks){
     const plans=[],find=require("./halfword-candidates");
@@ -1372,7 +1421,7 @@ function selectedTilePages(rom,fit,literal,call,entries,banks){
 // A return-address search narrows the candidate group before checking the
 // original R0/R1/R2 and the optional published pointer. No program state is
 // changed by a match. Assets that are exact slices reuse the original data.
-function emit(dir,dispatches,gridPlans=[],edgePlans=[],pointerPlans=[],pagePlans=[]){
+function emit(dir,dispatches,gridPlans=[],edgePlans=[],pointerPlans=[],pagePlans=[],neighborPlans=[]){
     const out=["package com.gba2apk.game;","final class NativeVramTiles {"];
     dispatches.forEach((pending,index)=>{
         const rows=pending.slice().sort((a,b)=>a.link-b.link||a.source-b.source||a.dst-b.dst),assets=[];
@@ -1641,9 +1690,22 @@ static void apply(Game g){
 }
 }`);
     });
+    neighborPlans.forEach((p,i)=>{
+        out.push(`static final class Neighbor${i}{`,
+            `private static final short[] CELLS={${p.entries.map(hex).join(",")}};`,
+            `static int descriptor(Game g,int carrier,int column){
+    int[] r=g.R; int address=r[5], off=address-${hex(p.base)};
+    if(off<0||off>=64||(off&3)!=0||r[12]!=address||r[carrier]!=${hex(p.base)}||
+       g.copyStackWord(64)!=${hex(p.base)}||r[column]<0||r[column]>=1024)return -1;
+    return CELLS[off>>>2];
+}
+}`);
+    });
     fs.writeFileSync(path.join(dir,"NativeVramTiles.java"),out.concat("}").join("\n")+"\n",{flag:"wx"});
 }
 module.exports={vramTileUploads,emit};
 
 module.exports.inspectOwnedPages=inspectOwnedPages;
 module.exports.ownedObjectPages=ownedObjectPages;
+
+module.exports.neighborTilePlans=neighborTilePlans;

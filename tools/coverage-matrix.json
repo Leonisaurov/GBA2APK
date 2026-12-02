@@ -178,6 +178,7 @@
         "visible-affine-boundary",
         "paired-obj-pages",
         "owned-obj-pages",
+        "neighbor-tile-catalog",
         "ram-packed-obj-dma",
         "rolling-bgr555",
         "paired-pram-colors",
@@ -279,6 +280,10 @@
     },
     "stack-affine-q12": {
       "node": "tools/tests/q12-sine.js",
+      "quick": true
+    },
+    "neighbor-tile-catalog": {
+      "bash": "java/check-neighbor-tile-catalog.sh",
       "quick": true
     },
     "owned-obj-pages": {
