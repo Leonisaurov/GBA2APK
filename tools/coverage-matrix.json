@@ -171,6 +171,7 @@
         "palette-large-frame",
         "dynamic-bios-resources",
         "forced-resource-variants",
+        "fastset-rgb-palette",
         "string-consumer-literals",
         "scoped-range-strings",
         "glyph-advances",
@@ -273,6 +274,10 @@
     }
   ],
   "gates": {
+    "fastset-rgb-palette": {
+      "bash": "java/check-fastset-rgb-palette.sh",
+      "quick": true
+    },
     "affine-dma-resource-audit": {
       "node": "tools/tests/arm-dma-affine-ramp.js",
       "quick": true

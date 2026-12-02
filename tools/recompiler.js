@@ -407,9 +407,9 @@ const rgbPaletteSites=new Set();
 // Solo se materializan colores RGB cuando CpuSet lee una fuente y un
 // destino demostrables en el mismo bloque. No se expone un lector por
 // dirección de cartucho ni se empaquetan bytes arbitrarios.
-function lowerPaletteTransfer(off, thumb, n) {
+function lowerPaletteTransfer(off, thumb, n, fast=false) {
   if(n<3)return null;
-  const values=[];
+  const values=[],literals=[];
   const step=thumb?2:4, base=0x08000000;
   for(let i=0;i<3;i++){
     const p=off-(3-i)*step, a=base+p;
@@ -425,13 +425,19 @@ function lowerPaletteTransfer(off, thumb, n) {
       rd=(ins>>>12)&15; source=a+8+((ins&0x800000)?1:-1)*(ins&4095);
     }
     if(rd>2||values[rd]!==undefined||(source&3)||source<base||source-base+4>rom.length)return null;
+    literals.push(source);
     values[rd]=rom.readUInt32LE(source-base)>>>0;
   }
-  const [source,dest,flags]=values, words=!!(flags&0x04000000);
-  const len=(flags&0x1fffff)*(words?4:2);
+  const [source,dest,flags]=values, words=fast||!!(flags&0x04000000),count=flags&0x1fffff;
+  // FastSet operates on groups of eight words. Only type complete groups;
+  // rounding/Fill remain with the original dispatcher.
+  if(fast&&(count&7))return null;
+  const len=count*(words?4:2);
   const alignment=words?4:2;
   if((flags&0xfbe00000)!==0||(source&(alignment-1))||(dest&(alignment-1))||
     !len||dest<0x05000000||dest+len>0x05000400||source<base||source-base+len>rom.length)return null;
+  const overlaps=(a,b)=>source<b&&a<source+len;
+  if(overlaps(base+off-3*step,base+off+step)||literals.some(a=>overlaps(a,a+4)))return null;
   const colors=[];
   for(let j=0;j<len;j+=2){
     const word=rom.readUInt16LE(source-base+j);
@@ -1055,7 +1061,6 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
         if(lowered){c=lowered.code;if(auditPath)auditLiteralReads.push(lowered.aligned);}
       }
       if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
-      if(noCartridge&&half===0xdf0b)c=lowerPaletteTransfer(off,true,n)||c;
       if(half===0xdf0b&&cpuSetSites.has(a)){
         const guard=cpuSetSites.get(a).map(i=>`NativeCpuSetBank.copy${i}(g)`).join("||");
         c=`if(!(${guard})){ ${c} }`;
@@ -1066,6 +1071,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
       }
       if(paletteBuffer&&paletteBuffer.sites.has(a))c=`if(!${paletteBuffer.sites.get(a)}){ ${c} }`;
       if(half===0xdf0c||(half>=0xdf10&&half<=0xdf18))c=lowerBiosVisual(off,true,n)||c;
+      if(noCartridge&&(half===0xdf0b||half===0xdf0c))c=lowerPaletteTransfer(off,true,n,half===0xdf0c)||c;
       if(heapLz&&heapLz.swis.has(a)){
         const guard=heapLz.swis.get(a).map(i=>`NativeHeapLz77Assets.unpack${i}(g)`).join("||");
         c=`if(!(${guard})){ ${c} }`;
@@ -1534,9 +1540,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
       const asm = disasmARM(instr, a);
       const original=translateARM(instr,a),field=scalarProof?.arm(off,instr);
       let c=original,provedPcLiteral=null;
-      if(noCartridge&&instr===0xef0b0000)c=lowerPaletteTransfer(off,false,n)||c;
       if(instr===0xef0c0000||(instr>=0xef100000&&instr<=0xef180000&&(instr&0xffff)===0))
         c=lowerBiosVisual(off,false,n)||c;
+      if(noCartridge&&(instr===0xef0b0000||instr===0xef0c0000))
+        c=lowerPaletteTransfer(off,false,n,instr===0xef0c0000)||c;
       // LDR Rd,[PC,+/-imm12] sin write-back. ARMv4T conserva estado
       // ARM al cargar PC; una lectura estática también descubre ese destino.
       if(noCartridge && (instr&0x0f7f0000)===0x051f0000 && (instr>>>28)!==15){
