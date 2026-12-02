@@ -27,6 +27,15 @@ function fixture(mutator){
     w(v,0xe7fd4778);w(v+4,0xe51ff004);w(v+8,arm+56);
     for(let table=0;table<5;table++)for(let row=0;row<stride/32;row++)
         [0,1,5,9].forEach((cell,i)=>h(base+table*stride+row*32+2*cell,1+16*(1+i+row)));
+    const gridTable=0x3400,gridSwitch=p-18;
+    literal(p-68,3,ROM+gridTable,8);h(p-66,0x9309);
+    [0x2c04,0xd807,0x9b09,0x00a4,0x591b,0x469f].forEach((x,i)=>h(gridSwitch-8+2*i,x));
+    w(gridTable,ROM+p-6);
+    for(let i=0;i<4;i++){
+        const q=p+0x210+4*i;
+        w(gridTable+4+4*i,ROM+q);
+        h(q,0x9902+i);h(q+2,0xe000|(((p-4-q-6)>>1)&2047));
+    }
     // A distinct local eight-way switch routes to four connected-tile
     // arms, including one map that is recovered from a stack slot.
     const sw=p+52,table=0x3200,map=0x3100,tail=p+0xf0;
@@ -53,7 +62,8 @@ function fixture(mutator){
         instructions:COPY.map((_,i)=>({offset:4*i,thumb:false,width:4}))}]);
 }
 const result=fixture();
-assert.equal(result.gridPlans.length,1);
+assert.equal(result.gridPlans.length,5);
+assert.deepEqual(result.gridPlans.map(p=>p.slot),[1,2,3,4,5]);
 assert.equal(result.gridPlans[0].source,ROM+base+4*stride);
 assert.equal(result.gridPlans[0].count,5);
 assert(result.gridSites.has(arm+72));
@@ -62,6 +72,7 @@ assert.equal(fixture((b,h)=>h(p+30,0x6800)).gridPlans.length,0,"requires halfwor
 assert.equal(fixture((b,h)=>h(base+2,0)).gridPlans.length,0,"requires every matching sibling");
 assert.equal(fixture((b,h)=>{h(base+2,0);h(base+30,0x31)}).gridPlans.length,0,"rejects disconnected geometry");
 assert.equal(fixture((b,h,w)=>w(v+8,arm+52)).gridPlans.length,0,"requires proven ARM veneer");
+assert.equal(fixture((b,h)=>h(p+0x210,0x9901)).gridPlans.length,1,"refuse incomplete alternate slot proof");
 assert.equal(result.edgePlans.length,4);
 assert.equal(result.edgePlans[0].indices.length,8);
 assert.equal(fixture((b,h)=>h(0x3100,10)).edgePlans.length,0,"unclosed index permutation");

@@ -207,9 +207,28 @@ function indexedHalfwordGrids(rom,fit,literal,call,entries){
             return true;
         }
         if(!sorted.every(validGrid))continue;
-        plans.push({source,count,callSite:p,entry:w(v+8)-56,link:(ROM+p+4)|1,
-            bytes:Array.from({length:stride},(_,i)=>rom.readUInt8(source-ROM+i))});
-        if(plans.length===8)break;
+        const add=(base,slot)=>{
+            if(plans.length>=8)return;
+            plans.push({source:base,count,slot,callSite:p,entry:w(v+8)-56,link:(ROM+p+4)|1,
+                bytes:Array.from({length:stride},(_,i)=>rom.readUInt8(base-ROM+i))});
+        };
+        add(source,1);
+        // Other grid sources share the copy only if the closed stack switch
+        // actually leads to a slot-read trampoline and rejoins R0/R2 setup.
+        const sw=require("./local-thumb-dispatch").inspect(rom,p-18);
+        if(sw&&sw.targets.length===5&&sw.targets.includes(ROM+p-6)){
+            const branches=new Map();
+            for(const addr of sw.targets){
+                const q=addr-ROM;
+                if(q===p-6||!fit(q,4))continue;
+                const load=h(q),jump=h(q+2),slot=(load&255);
+                if((load&0xff00)!==0x9900||slot<2||slot>5||(jump&0xf800)!==0xe000||
+                   q+6+((jump<<21)>>20)!==p-4)continue;
+                branches.set(slot,siblings[slot-2]);
+            }
+            if(branches.size===4)for(const [slot,base] of branches)add(base,slot);
+        }
+        if(plans.length>=8)break;
     }
     return plans;
 }
@@ -218,6 +237,7 @@ function indexedHalfwordGrids(rom,fit,literal,call,entries){
 function connectedTileAtlases(rom,gridPlans,fit,literal,call){
     const h=p=>rom.readUInt16LE(p),out=[];
     for(const grid of gridPlans){
+        if(grid.slot!==1)continue;
         const owner=grid.callSite;
         if(h(owner-50)!==0x9307)continue;
         const stackMap=literal(owner-54,3);
@@ -380,8 +400,8 @@ static void apply(Game g){
     if(!(r[0]>=0x02000000&&r[0]<=0x0203ffe0||r[0]>=0x03000000&&r[0]<=0x03007fe0))return false;
     int off=r[1]-${hex(plan.source)};
     return off>=0&&off<=BYTES.length()-32&&(off&31)==0&&
-        (r[13]>=0x02000000&&r[13]<=0x0203ffdc||r[13]>=0x03000000&&r[13]<=0x03007fdc)&&
-        g.rw(r[13]+32)==r[1];
+        (r[13]>=0x02000000&&r[13]<=${hex(0x02040000-32-4*plan.slot)}||r[13]>=0x03000000&&r[13]<=${hex(0x03008000-32-4*plan.slot)})&&
+        g.rw(r[13]+${28+4*plan.slot})==r[1];
 }
 static void apply(Game g){
     int[] r=g.R;int off=r[1]-${hex(plan.source)};
