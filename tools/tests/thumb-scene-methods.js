@@ -395,6 +395,10 @@ for(let n=0;n<2;n++){
     for(const [d,pre,post] of contexts){
         const at=grandReplace+d;seq(at-6,...pre);bl(at+4,thunk);seq(at+8,...post);
     }
+    const stage=grandReplace+0x502,shown=0x27d0;
+    w(leaf,ROM+shown+1);seq(shown,0xb5f0,0x4770);
+    seq(stage-6,0x6833,0x0030,0x2590,0x681b,0x46b0);
+    bl(stage+4,thunk);seq(stage+8,0x2400,0x4656,0x006d,0x0021,0x230f,0x2298);
     const built=prepare(image),site=built.sites.get(ROM+at);
     assert.deepEqual([...site.targets],[ROM+builder+1]);
     const f=new Function("g","R",site.code),R=[],obj=0x02003400;
@@ -417,6 +421,13 @@ for(let n=0;n<2;n++){
             const bad=Buffer.from(image);bad[k]^=1;assert.equal(prepare(bad).sites.has(ROM+at),false);
         }
     }
+    assert.deepEqual([...built.sites.get(ROM+stage).targets],[ROM+shown+1]);
+    for(const at of [stage-2,stage+4,stage+8]){
+        const bad=Buffer.from(image);bad[at]^=1;
+        assert.equal(prepare(bad).sites.has(ROM+stage),false);
+    }
+    const invalidFirst=Buffer.from(image);invalidFirst.writeUInt16LE(0x2001,shown);
+    assert.equal(prepare(invalidFirst).sites.has(ROM+stage),false);
     const hit=built.sites.get(ROM+query),node=0x02003600;
     assert.deepEqual([...hit.targets],[ROM+boolean+1]);
     const fn=new Function("R","g",hit.code);

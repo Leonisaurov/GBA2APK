@@ -405,6 +405,24 @@ function prepare(rom,crtBanks=[]){
                 targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
         }
     }
+    // The final ordered stage calls the just-built option scene's
+    // main method. This is the same concrete address point that may
+    // run in VBlank, but a separate direct Thumb use.
+    for(const [base,proof] of tables){
+        const ancestor=proof.optionAncestor;
+        if(ancestor===undefined||!fit(ancestor-ROM,16))continue;
+        const parent=w(ancestor-ROM+12)-ROM-1,at=parent+0x502,target=proof.irq,
+            builder=parent+0x78,final=parent+0x4ca;
+        if(!sites.get(ROM+final)?.inheritedOptions?.some(o=>o.base===base)||
+            !first(target,true)||!eq(at-6,0x6833,0x0030,0x2590,0x681b,0x46b0)||
+            bl(at+4)!==bl(builder+2)||!eq(at+8,0x2400,0x4656,0x006d,0x0021,0x230f,0x2298))continue;
+        const check=`R[3]==${hex(base)}&&R[0]==R[6]&&${ram(6,4)}&&g.rw(R[6])==R[3]`;
+        const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        options.push({base,check,target});
+        sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]);`,
+            targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+    }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install
     // bank together with the exact child member and local call veneer.
