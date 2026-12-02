@@ -517,6 +517,47 @@ function lowerArmInlineScalar(off,ins,n){
   }
   return null;
 }
+// A zero immediate shift field denotes #32 for ARM LSR/ASR. Admit only
+// AL word LDR [Rn, +Rm, shift] without writeback, with both registers
+// established inside this bounded straight-line prefix.
+function lowerArmShift32Literal(off,ins,n){
+  if(((ins&0xfff00f90)>>>0)!==0xe7900000)return null;
+  const shift=(ins>>>5)&3,rn=(ins>>>16)&15,rd=(ins>>>12)&15,rm=ins&15;
+  if((shift!==1&&shift!==2)||rn===15||rd===15||rm===15||rn===rm)return null;
+  let pointer=null,index=null,adjust=0;
+  for(let k=1;k<=Math.min(n,6);k++){
+    const at=off-4*k,op=romU32(at),reg=(op>>>12)&15;
+    if((op>>>28)!==14||reg===15)return null;
+    const form=(op&0xfffff000)>>>0;
+    if(form===((0xe3a00000|(rm<<12))>>>0)&&index===null){
+      const rot=((op>>>8)&15)*2,b=op&255;
+      index=((b>>>rot)|(b<<((32-rot)&31)))>>>0;
+    }else if(pointer===null&&reg===rn&&((op&0xff7f0000)>>>0)===0xe51f0000){
+      const pool=at+8+(op&0x800000?1:-1)*(op&4095);
+      if(pool<0||pool+4>rom.length||(pool&3))return null;
+      pointer=romU32(pool);
+      if(pointer<ROM_BASE||pointer-ROM_BASE>=rom.length)return null;
+    }else if(pointer===null&&reg===rn&&((op>>>16)&15)===rn&&
+        (form===(0xe2800000|(rn<<16)|(rn<<12))>>>0||
+         form===(0xe2400000|(rn<<16)|(rn<<12))>>>0)){
+      const rot=((op>>>8)&15)*2,b=op&255,value=((b>>>rot)|(b<<((32-rot)&31)))>>>0;
+      if(value>1||Math.abs(adjust+(op&0x00800000?value:-value))>1)return null;
+      adjust+=op&0x00800000?value:-value;
+    }else return null;
+    if(index===null||pointer===null)continue;
+    const delta=shift===2&&(index>>>31)?-1:0;
+    // Only a full, aligned physical word at the literal pointer. Do not
+    // expose neighboring words reached by a different address derivation.
+    if(adjust+delta!==0||(pointer&3))return null;
+    const value=readRomUnsignedScalar(pointer-ROM_BASE,4);
+    if(value===null)return null;
+    const base=(pointer+adjust)>>>0;
+    const dynamic=shift===1?"0":`((R[${rm}] & 0x80000000u)!=0 ? -1 : 0)`;
+    translatedLiterals++;
+    return `R[${rd}] = R[${rn}]==0x${base.toString(16)}u && R[${rm}]==0x${index.toString(16)}u ? 0x${value.toString(16)}u : gba_rw(R[${rn}]+${dynamic});`;
+  }
+  return null;
+}
 // A straight-line, bounded ARM slice may carry a literal address through
 // a non-flag-setting ADD/SUB immediate or an unshifted MOV. A conditional
 // overwrite is not assumed to happen: the original bus load remains the
@@ -1402,7 +1443,7 @@ function buildBlockTop(addr, thumb, queue) {
         }
       }
       if(noCartridge&&c===original&&c!==null)c=lowerArmSubwordLiteral(a,instr)??c;
-      if(noCartridge&&n>0&&prevAddr===a-4)c=lowerArmInlineScalar(off,instr,n)||lowerArmMirroredScalar(off,instr,n)||(c===original?lowerArmDerivedLiteral(off,instr,n):null)||c;
+      if(noCartridge&&n>0&&prevAddr===a-4)c=lowerArmInlineScalar(off,instr,n)||lowerArmMirroredScalar(off,instr,n)||(c===original?(lowerArmShift32Literal(off,instr,n)||lowerArmDerivedLiteral(off,instr,n)):null)||c;
       if(javaDir)c=javaArmBlock(instr)??c;
       // LDR Rn,[PC,#imm] seguido de LDMIA Rn!,{PC} en el mismo bloque:
       // dos lecturas estáticas de una tabla; incorpora solo el destino.

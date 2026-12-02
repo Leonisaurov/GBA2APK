@@ -32,6 +32,13 @@ public final class ArmStaticEffectiveAddressProbe {
         List<String> gaps=new ArrayList<>();
         expect(rom,0x08000300,WORD,BASE,8,0x1f,"LSR32",gaps);
         expect(rom,0x08000340,WORD,BASE+1,0xc0000000,0x1f,"ASR32",gaps);
+        if(Program.NO_CARTRIDGE)denied(rom,0x08000480,"conditionally produced ASR32 index");
+        else expect(rom,0x08000480,WORD,BASE+1,0xc0000000,0x1f,"conditional producer control",gaps);
+        if(Boolean.getBoolean("gba2apk.shift32Only")){
+            if(!gaps.isEmpty())throw new AssertionError("detached shift #32 gaps: "+gaps);
+            System.out.println("PASS ARM static LSR#32 and ASR#32");
+            return;
+        }
         expect(rom,0x08000380,WORD,BASE+2,-4,0xa000001f,"RRX carry set",gaps);
         expect(rom,0x08000400,Integer.rotateRight(WORD,16),BASE,2,0x1f,"ROR16 bus",gaps);
 

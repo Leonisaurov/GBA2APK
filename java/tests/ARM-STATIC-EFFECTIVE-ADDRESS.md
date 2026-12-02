@@ -17,3 +17,17 @@ Do not include in a green matrix until the positive paths pass.
 
 No instruction lowering or runtime changes; the separate x2 variant
 where a shifted base is both operands is deliberately not in this probe.
+
+The green subset is now
+`bash java/check-arm-static-effective-address.sh --shift32-only`.
+The separate proof admits unconditional no-writeback ARM word LDR with
+LSR/ASR encoded #32. It requires a local unconditional MOV immediate
+index, a PC-literal base plus at most ±1 locally proved adjustment,
+and an aligned effective address equal to that original literal.
+The emitted load guards exact base and index values. Its alternate
+path reproduces zero/sign-fill shift semantics through the original
+bus without retaining ROM. A conditional MOV is not a witness. There
+are no game addresses or register numbers in the matcher restrictions
+(beyond excluding PC and an aliased base/index). The full test still
+reports RRX and general rotated-bus indexing as red; no carry proof
+was added.
