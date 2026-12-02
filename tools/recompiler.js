@@ -793,19 +793,23 @@ function armFlow(instr, addr) {
       return {term:AL?"uncond":null,succ};
     }
   }
-  // BX Rm (AL: siempre salta — destino indirecto)
-  if ((instr & 0x0ffffff0) === 0x012fff10 && AL) return { term: "dyn", succ: [] };
-  // LDR con Rd=15 (AL): salto indirecto
-  if ((instr & 0x0c100000) === 0x04100000 && ((instr >> 12) & 0xf) === 15 && AL) return { term: "dyn", succ: [] };
-  // LDM AL con PC en lista: salto indirecto
-  if ((instr & 0x0e000000) === 0x08000000 && ((instr >> 20) & 1) &&
-      ((instr & (1 << 15)) || (javaDir && !(instr & 0xffff))) && AL) return { term: "dyn", succ: [] };
-  // Data proc AL con Rd=15 (no test): escribe PC → salto indirecto
-  if ((instr & 0x0c000000) === 0x00000000 && ((instr >> 12) & 0xf) === 15) {
-    const op = (instr >> 21) & 0xf;
-    if (!(op >= 8 && op <= 11) && AL) return { term: "dyn", succ: [] };
-  }
+  // A failed predicate keeps sequential execution. Record the alternate
+  // indirect route without changing the existing block-splitting behavior.
+  if(cond!==15&&armIndirectWrite(instr))
+    return {term:AL?"dyn":null,succ:[],predicatedIndirect:!AL};
   return { term: null, succ: [] };
+}
+
+function armIndirectWrite(instr) {
+  if((instr&0x0ffffff0)===0x012fff10)return true; // BX Rm
+  if((instr&0x0c10f000)===0x0410f000)return true; // LDR pc
+  if((instr&0x0e100000)===0x08100000)
+    return !!((instr&0x8000)||(javaDir&&!(instr&0xffff))); // LDM PC / empty list
+  if((instr&0x0c00f000)===0x0000f000){
+    const op=(instr>>>21)&15;
+    return op<8||op>11;
+  }
+  return false;
 }
 
 // Recognize adjacent ADR; BX with no intervening instructions or conditions.
@@ -942,7 +946,7 @@ function buildBlockTop(addr, thumb, queue) {
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
   let auditExit=null,auditUnsupported=null;
   const guardedLocalTransfers=new Set(),auditLiteralReads=[],auditThumbLinks=[],auditBiosCalls=[];
-  const auditExternal=[];
+  const auditExternal=[],auditPredicatedArms=[];
   while (n < MAX_INSTR_PER_BLOCK && blocks.length < maxBlocks) {
     const off = a - ROM_BASE;
     if (!inRom(off) || off>=erasedTail || seenLocal.has(a >>> 0)) break;
@@ -1513,6 +1517,10 @@ function buildBlockTop(addr, thumb, queue) {
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       if(auditPath&&armSwi)auditBiosCalls.push({site:a,service:instr>>>16&255});
       const fl = armFlow(instr, a);
+      if(auditPath&&fl.predicatedIndirect&&!guardedLocalTransfers.has(a))
+        auditPredicatedArms.push({site:a,condition:instr>>>28,
+          kind:(instr&0x0fffffff)===0x012fff1e?"return":"dynamic",
+          family:translationAudit.indirectFamily(false,instr)});
       if(auditPath&&fl.term==="dyn"&&!guardedLocalTransfers.has(a))
         auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit.indirectFamily(false,instr)};
       for (const t of fl.succ) if (t >= ROM_BASE && inRom(t - ROM_BASE)) succs.push({ addr: t & ~1, thumb: (t & 1) === 1 });
@@ -1631,7 +1639,7 @@ function buildBlockTop(addr, thumb, queue) {
     succs.push({ addr: a >>> 0, thumb, local:true });
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
-    auditLiteralReads,auditThumbLinks,auditBiosCalls });
+    auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
     branchTargets.add(k);

@@ -63,7 +63,7 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
     // Inventory every emitted unresolved terminator, including callback-
     // rooted regions that entry-only traversal cannot see. Deduplicate
     // splits by instruction site and ISA, not by Java block address.
-    const bySite=new Map(),wordLiterals=new Set(),linkEdges=new Map(),biosSites=new Map();
+    const bySite=new Map(),predicatedArms=new Map(),wordLiterals=new Set(),linkEdges=new Map(),biosSites=new Map();
     for(const block of blocks){
         if(block.aliasOf!==undefined)continue;
         for(const address of block.auditLiteralReads??[])wordLiterals.add(address);
@@ -74,6 +74,11 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
             const row=biosSites.get(id)??{site,service,isa,entryReachable:false};
             row.entryReachable||=seen.has(block.key);
             biosSites.set(id,row);
+        }
+        for(const edge of block.auditPredicatedArms??[]){
+            const row=predicatedArms.get(edge.site)??{...edge,entryReachable:false};
+            row.entryReachable||=seen.has(block.key);
+            predicatedArms.set(edge.site,row);
         }
         const exit=block.auditExit;
         if(!exit||exit.kind==="return")continue;
@@ -87,6 +92,13 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
         }
         item.entryReachable||=seen.has(block.key);
         bySite.set(id,item);
+    }
+    const predicated=[...predicatedArms.values()].sort((a,b)=>a.site-b.site),
+        predicatedFamily=new Map();
+    for(const x of predicated){
+        const r=predicatedFamily.get(x.family)??{emittedSites:0,entryGraphSites:0,returnSites:0};
+        r.emittedSites++;if(x.entryReachable)r.entryGraphSites++;if(x.kind==="return")r.returnSites++;
+        predicatedFamily.set(x.family,r);
     }
     const familyCounts=new Map(),contextCounts=new Map();
     let contextualSites=0;
@@ -133,8 +145,14 @@ module.exports=function translationAudit({entry,blocks,discarded,budget}){
                     .sort((a,b)=>Number(b.entryReachable)-Number(a.entryReachable)||a.site-b.site).slice(0,24)
             },
             indirectTransfers:{
-                scope:"unresolved indirect terminators in emitted blocks; no claims about undecoded code, conditional ARM exits or live coverage",
+                scope:"unresolved indirect terminators in emitted blocks; no claims about undecoded code, live coverage (conditional ARM writes counted separately)",
                 emittedSites:bySite.size,byFamily:Object.fromEntries([...familyCounts].sort()),
+                predicatedArm:{
+                    scope:"emitted PC writes behind a predicate with no proved destination; fall-through is retained",
+                    emittedSites:predicated.length,entryGraphSites:predicated.filter(x=>x.entryReachable).length,
+                    byFamily:Object.fromEntries([...predicatedFamily].sort()),
+                    examples:predicated.slice(0,24)
+                },
                 thumbRegisterContext:{
                     scope:"local context only, not value provenance; a split site can have more than one predecessor context",
                     sites:contextualSites,byContext:Object.fromEntries([...contextCounts].sort())

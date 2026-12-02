@@ -84,3 +84,38 @@ assert.equal(allCalls.byService[0xff],undefined);
 assert.deepEqual(Object.entries(allCalls.byService).filter(([_,r])=>r.javaFallback!==null).map(([k])=>Number(k)),runtime);
 console.log("PASS faltantes por presupuesto, inventario separado y perfil vacío sin falsa compatibilidad");
 NODE
+node - "$d/predicated.gba" <<'NODE'
+const fs=require("node:fs"),rom=Buffer.alloc(0x300);
+const w=(offset,op)=>rom.writeUInt32LE(op>>>0,offset);
+w(0,0xea00007e);rom[0xb2]=0x96;
+[
+    0x112fff13, // BXNE r3; no proved destination
+    0x0591f000, // LDREQ pc,[r1]
+    0x18bd8000, // LDMNE sp!,{pc}
+    0x51a0f004, // MOVPL pc,r4
+    0x812fff1e, // BXHI lr, return class
+    0x112fff14, // second BX in the same Java block
+    0xf12fff13, // NV is not a feasible exit
+    0x128ff004, // ADDNE pc,pc,#4 has a closed static target
+    0x0581f000, // STREQ pc,[r1] reads PC, does not write it
+    0xe1a00000,
+    0xeafffffe
+].forEach((op,i)=>w(0x200+4*i,op));
+fs.writeFileSync(process.argv[2],rom);
+NODE
+node "$root/tools/recompiler.js" "$d/predicated.gba" 100 --java-dir "$d/predicated" \
+    --profile "$root/tools/profile-empty.json" --no-cartridge --audit "$d/predicated.json"
+node - "$d/predicated.json" <<'NODE'
+const assert=require("node:assert/strict"),r=require(process.argv[2]);
+const p=r.coverage.indirectTransfers.predicatedArm;
+assert.equal(r.findings.unresolvedIndirect,0,"terminal and predicated unresolved counts remain separate");
+assert.equal(p.emittedSites,6);assert.equal(p.entryGraphSites,6);
+assert.deepEqual(p.examples.map(e=>[e.site-0x08000200,e.condition,e.family,e.kind]),[
+    [0,1,"bx-register","dynamic"],[4,0,"ldr-pc-memory","dynamic"],
+    [8,1,"ldm-pc","dynamic"],[12,5,"alu-pc","dynamic"],
+    [16,8,"bx-register","return"],[20,1,"bx-register","dynamic"]
+]);
+assert.deepEqual(p.byFamily["bx-register"],{emittedSites:3,entryGraphSites:3,returnSites:1});
+assert.ok(r.coverage.instructions.modes.arm.byMnemonic.str>0,"false-predicate path not discarded");
+console.log("PASS conditional ARM PC writes counted separately; NV, closed PC-relative target and PC stores not counted");
+NODE
