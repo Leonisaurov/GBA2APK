@@ -4,65 +4,65 @@
   const path={join:function(){return Array.prototype.join.call(arguments,"/");},
     basename:function(x){return x.substring(x.lastIndexOf("/")+1);}};
   const romSize=Number(bridge.size());
+  // An explicit iterator is restartable and does not recurse through
+  // Rhino's interpreted yield* when consecutive pages have no matches.
+  function paged(start,end,load,newFilter){
+    const values={};
+    values[Symbol.iterator]=function(){
+      let cursor=start,index=0,page=[];
+      const accept=newFilter?newFilter():null, iterator={};
+      iterator.next=function(){
+        for(;;){
+          while(index<page.length){
+            const value=page[index++];
+            if(!accept||accept(value))return {value:value,done:false};
+          }
+          if(cursor>=end)return {done:true};
+          const to=Math.min(end,cursor+131072);
+          page=JSON.parse(String(load(cursor,to)));
+          index=0;
+          cursor=to;
+        }
+      };
+      iterator.return=function(){cursor=end;page=[];return {done:true};};
+      iterator[Symbol.iterator]=function(){return iterator;};
+      return iterator;
+    };
+    return values;
+  }
   function halfwordMatches(mask,value,start,end){
-    // Match the bridge's exclusive end and even address alignment while
-    // keeping peak JSON/JS allocation independent of total match count.
+    // Preserve the bridge's exclusive end and even address alignment.
     if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<start||end>romSize-1)
       throw Error("Búsqueda fuera de ROM");
-    const matches={};
-    matches[Symbol.iterator]=function*(){
-      for(let from=start;from<end;){
-        const to=Math.min(end,from+131072);
-        yield* JSON.parse(String(bridge.matchHalfwords(mask,value,from,to)));
-        from=to;
-      }
-    };
-    return matches;
+    return paged(start,end,function(from,to){return bridge.matchHalfwords(mask,value,from,to);});
   }
   function maskedWordMatches(mask,value,start,end,max){
     if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<start||end>romSize-3||(start&3)!==0)
       throw Error("Búsqueda fuera de ROM");
     if(mask!==(mask>>>0)||value!==(value>>>0)||((value&mask)>>>0)!==value)
       throw Error("Máscara inválida");
-    const matches={};
-    matches[Symbol.iterator]=function*(){
-      for(let from=start;from<end;){
-        const to=Math.min(end,from+131072);
-        yield* JSON.parse(String(bridge.matchMaskedWords(mask,value,from,to)));
-        from=to;
-      }
-    };
+    const matches=paged(start,end,function(from,to){return bridge.matchMaskedWords(mask,value,from,to);});
     // Limits are properties of individual recognizers, not of the bridge.
     if(max===undefined)return matches;
-    const out=[], it=matches[Symbol.iterator]();
-    // Unlike the loaded modules, this bootstrap is parsed before portable().
-    // Rhino rejects const declarations in this for-of form.
+    const out=[],it=matches[Symbol.iterator]();
     for(var entry=it.next();!entry.done;entry=it.next()){
-      if(out.length===max)return [];
+      if(out.length===max){it.return();return [];}
       out.push(entry.value);
     }
     return out;
   }
   function pointerWords(){
-    const base=0x08000000, end=romSize&~3;
-    const pointers={};
-    pointers[Symbol.iterator]=function*(){
-      // Preserve the first appearance of each raw pointer, including its
-      // ARM/Thumb tag, without putting the entire ROM's matches in one JSON.
+    const base=0x08000000,end=romSize&~3;
+    return paged(0,end,function(from,to){return bridge.pointerWords(from,to);},function(){
+      // Deduplication is per traversal and preserves the raw ARM/Thumb tag.
       const seen=new Uint8Array(Math.ceil(romSize/8));
-      for(let from=0;from<end;){
-        const to=Math.min(end,from+131072);
-        const page=JSON.parse(String(bridge.pointerWords(from,to)));
-        for(var i=0;i<page.length;i++){
-          const address=page[i], offset=address-base, byte=offset>>>3, bit=1<<(offset&7);
-          if(seen[byte]&bit)continue;
-          seen[byte]|=bit;
-          yield address;
-        }
-        from=to;
-      }
-    };
-    return pointers;
+      return function(address){
+        const offset=address-base,byteIndex=offset>>>3,bit=1<<(offset&7);
+        if(seen[byteIndex]&bit)return false;
+        seen[byteIndex]|=bit;
+        return true;
+      };
+    });
   }
   const rom={length:romSize,
     readUInt32LE:function(i){return Number(bridge.word(i));},
