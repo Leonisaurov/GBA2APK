@@ -39,14 +39,18 @@ Poll = c.CFUNCTYPE(None)
 Input = c.CFUNCTYPE(c.c_int16,c.c_uint,c.c_uint,c.c_uint,c.c_uint)
 pixfmt = 0
 last = None
+video_error = None
 dir_raw = str(rom_path.resolve().parent).encode()
 
 @Env
 def env(cmd, data):
     global pixfmt
     if cmd == 10:
-        pixfmt = c.cast(data, c.POINTER(c.c_int))[0]
-        return pixfmt in (0, 1, 2)
+        proposed = c.cast(data, c.POINTER(c.c_int))[0]
+        if proposed not in (0, 1, 2):
+            return False
+        pixfmt = proposed
+        return True
     if cmd in (9, 31):
         c.cast(data, c.POINTER(c.c_char_p))[0] = dir_raw
         return True
@@ -54,8 +58,13 @@ def env(cmd, data):
 
 @Vid
 def video(data, w, h, pitch):
-    global last
-    if data: last = c.string_at(data, h*pitch), w, h, pitch, pixfmt
+    global last, video_error
+    row = w * (4 if pixfmt == 1 else 2)
+    if not data or (w, h) != (240, 160) or pitch < row:
+        video_error = f"callback inválido: {w}x{h}, pitch={pitch}, datos={bool(data)}"
+        return
+    # Ignore stride padding: the core need not initialize bytes outside the image.
+    last = (b"".join(c.string_at(data + y*pitch, row) for y in range(h)), w, h, row, pixfmt)
 
 callbacks = {
     "environment": env, "video_refresh":video, "audio_sample":Audio(lambda *_: None),
@@ -81,8 +90,11 @@ previous = None
 try:
     for frame in range(args.frames):
         keymask = keys.get(frame, keymask)
+        last, video_error = None, None
         core.retro_run()
-        if args.stable and last is not None:
+        if video_error or last is None:
+            raise SystemExit(f"mGBA vídeo inválido en cuadro {frame + 1}: {video_error or 'sin callback'}")
+        if args.stable:
             stable_count = stable_count + 1 if last == previous else 1
             previous = last
 finally:
