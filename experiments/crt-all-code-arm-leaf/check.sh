@@ -11,6 +11,28 @@ for t in late early observe safe-prep clobber bad-edge bad-arm; do
  "${p}objcopy" -O binary "$d/$t.elf" "$d/$t.gba"
 done
 node "$here/inspect.js" "$d" "$repo"
+codegen=(--profile "$repo/tools/profile-empty.json" --no-cartridge --typed-crt)
+node "$repo/tools/recompiler.js" "$d/late.gba" 120 --java-dir "$d/plain" "${codegen[@]}"
+for variant in late observe bad-edge; do
+ node "$repo/tools/recompiler.js" "$d/$variant.gba" 120 --java-dir "$d/audit-$variant" \
+  "${codegen[@]}" --audit "$d/$variant.json"
+done
+diff -qr "$d/plain" "$d/audit-late"
+node - "$d" <<'JS'
+const fs=require("node:fs"),assert=require("node:assert/strict"),d=process.argv[2];
+for(const variant of ["late","observe","bad-edge"]){
+  const section=JSON.parse(fs.readFileSync(d+"/"+variant+".json","utf8")).literalFreeArmCrt;
+  const n=variant==="bad-edge"?0:1;
+  assert.deepEqual(section,{
+    scope:"diagnostic only; no extra entries, runtime reachability or terminal R0 proof",
+    candidates:n,armInstructions:5*n,launcherWitnesses:n,admitted:0,truncated:false,
+    obligations:{terminalR0NotProven:n}
+  });
+  for(const name of fs.readdirSync(d+"/audit-"+variant).filter(x=>x.endsWith(".java")))
+    assert(!/\bcase\s+0x0*3000400\b/i.test(fs.readFileSync(d+"/audit-"+variant+"/"+name,"utf8")));
+}
+console.log("PASS typed-CRT audit is aggregate-only; Java output and uninstalled RAM dispatch unchanged");
+JS
 if [[ $# == 2 ]]; then
  for variant in late early observe safe-prep; do
   python3 "$repo/tools/tests/compare_mgba.py" "$2" "$d/$variant.gba" "$d/ref-$variant" --frames 3 --capture-frames 3

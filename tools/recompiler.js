@@ -2364,7 +2364,7 @@ if (javaDir) {
   if(translatedPalettes)console.error(`[sin-cartucho] ${translatedPalettes} transferencias convertidas a colores RGB`);
   if(auditPath){
     const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks,
-      pendingDirectAtLimit,rejectedDecodeStarts});
+      pendingDirectAtLimit,rejectedDecodeStarts,diagnosticRom:typedCrtArg&&noCartridge?rom:null});
     const ramBiosByService={};
     for(const call of installedBiosCalls){
       const row=ramBiosByService[call.service]??{armSites:0,thumbSites:0};

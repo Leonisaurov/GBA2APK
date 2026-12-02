@@ -34,7 +34,10 @@ local ARM code. It does not authenticate the caller's reachability evidence,
 bind installation and launch at runtime, expose an opcode as data, or return
 an admitted plan. Every result has `admitted:false` and requires a terminal
 r0 proof, even where the fixture knows an unconditional overwrite exists.
-The current normal
+The CLI reports only counts and obligations in `literalFreeArmCrt` when
+`--no-cartridge --typed-crt --audit` is used. The fixture verifies that
+enabling audit produces byte-identical Java and does not add a RAM dispatch
+entry. The current normal
 cartridge-free pipeline also fails the late fixture at the first original
 copy load rather than executing its RAM leaf.
 

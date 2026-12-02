@@ -9,7 +9,42 @@ const BIOS_FALLBACK=new Map(Object.entries({
     20:"RleWram",21:"RleVram",22:"Diff8Wram",23:"Diff8Vram",24:"Diff16",25:"SoundBias (register endpoint)"
 }).map(([n,label])=>[Number(n),label]));
 
-module.exports=function translationAudit({entry,blocks,discarded,budget,pendingDirectAtLimit=new Map(),rejectedDecodeStarts=new Map()}){
+// Select bounded candidate anchors only from the already visited entry
+// graph. This optional inventory returns aggregates, not addresses/opcodes or
+// a plan; neither the report nor its ROM Buffer is passed to the emitter.
+function literalFreeArmCrtInventory(rom,thumbSites){
+    const ROM=0x08000000,installers=[],launchers=[];
+    const scope="diagnostic only; no extra entries, runtime reachability or terminal R0 proof";
+    const summary={scope,candidates:0,armInstructions:0,launcherWitnesses:0,
+        admitted:0,truncated:false,obligations:{terminalR0NotProven:0}};
+    const fits=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    const h=p=>rom.readUInt16LE(p);
+    const isBL=p=>fits(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800;
+    for(const address of thumbSites.keys()){
+        const p=address-ROM;
+        if(!fits(p,6))continue;
+        const op=h(p);
+        if(p<0x1000&&(op&0xff00)===0x4900&&fits(p,10)&&
+            (h(p+2)&0xff00)===0x4a00&&(h(p+4)&0xff00)===0x4c00&&isBL(p+6)&&
+            [2,4,6].every(n=>thumbSites.has(address+n)))installers.push(address);
+        if((op&0xff00)===0x4b00){
+            const prep=h(p+2),skip=(prep&0xf800)===0&&(prep&7)!==3?2:0,call=p+2+skip;
+            if(!isBL(call)||!thumbSites.has(ROM+call)||(skip&&!thumbSites.has(address+2)))continue;
+            const q=call+4+((h(call)<<21)>>9)+2*(h(call+2)&2047);
+            if(fits(q,2)&&thumbSites.has(ROM+q)&&h(q)===0x4718)launchers.push(address);
+        }
+        if(installers.length>64||launchers.length>256)return {...summary,truncated:true};
+    }
+    const candidates=require("./crt-resource-audit")
+        .diagnoseLiteralFreeArmWordBanks(rom,{installers,launchers});
+    return {...summary,candidates:candidates.length,
+        armInstructions:candidates.reduce((n,x)=>n+x.armInstructions,0),
+        launcherWitnesses:candidates.reduce((n,x)=>n+x.witnesses.length,0),
+        obligations:{terminalR0NotProven:candidates.length}};
+}
+
+module.exports=function translationAudit({entry,blocks,discarded,budget,pendingDirectAtLimit=new Map(),
+    rejectedDecodeStarts=new Map(),diagnosticRom=null}){
     const code=new Map(blocks.map(b=>[b.key,b]));
     const seen=new Set(), stack=[entry];
     const missing=new Map(), missingRoutes=new Map(), indirect=[], external=[], unsupported=[];
@@ -183,6 +218,7 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
         entry,budget,budgetReached:blocks.filter(x=>x.aliasOf===undefined).length>=budget,
         translatedBlocks:blocks.length,reachableEmittedBlocks:[...seen].filter(k=>code.has(k)).length,
         completeGameProven:false,findings,
+        ...(diagnosticRom?{literalFreeArmCrt:literalFreeArmCrtInventory(diagnosticRom,instructions.thumb)}:{}),
         coverage:{instructions:{scope:"unique emitted instruction addresses reached by the audited static graph",modes:instructionModes},
             directBudgetFrontier:{
                 scope:"static successors pending at a recorded phase limit, including decoded targets and call continuations",
