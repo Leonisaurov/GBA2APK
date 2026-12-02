@@ -123,7 +123,7 @@ exports.find=function(rom){
     if(rom.length<HEADER+28)return plans;
     const mask=0xfff00fff,value=0xe4900004;
     const candidates=typeof rom.matchMaskedWords==="function"?
-        rom.matchMaskedWords(mask,value,HEADER+4,rom.length-23):[];
+        rom.matchMaskedWords(mask,value,HEADER+4,rom.length-23,524288):[];
     if(typeof rom.matchMaskedWords!=="function"){
         for(let p=HEADER+4;p+24<=rom.length;p+=4)
             if((rom.readUInt32LE(p)&mask)>>>0===value){

@@ -43,7 +43,9 @@ function collect(rom){
         if(armSites.length>=16384)return new Map();
         armSites.push(p);
     }
+    let armScanned=0;
     for(const p of armSites){
+        if(++armScanned>16384)return new Map();
         if(w(p)!==0xe5b53004||w(p-4)!==0xe2455004||w(p+4)!==0xe2844001||
             w(p+8)!==0xe1a0e00f||w(p+12)!==0xe12fff13||w(p+16)!==0xe1560004)continue;
         let upper=null,lower=null;

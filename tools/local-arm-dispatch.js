@@ -216,7 +216,7 @@ exports.find=function(rom){
     const plans=[];
     if(rom.length<MIN+32)return plans;
     const candidates=typeof rom.matchMaskedWords==="function"?
-        rom.matchMaskedWords(MASK,LOAD,MIN+8,rom.length-7):[];
+        rom.matchMaskedWords(MASK,LOAD,MIN+8,rom.length-7,524288):[];
     if(typeof rom.matchMaskedWords!=="function")for(let p=MIN+8;p+8<=rom.length;p+=4){
         if((rom.readUInt32LE(p)&MASK)>>>0!==LOAD)continue;
         if(candidates.length>=524288)return [];

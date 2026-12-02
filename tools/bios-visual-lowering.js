@@ -415,7 +415,7 @@ function tileLoaderAsset(rom,c,loader,relay=-1){
 function candidates(rom,thumb,mask,value,start,end){
     if(start>=end)return [];
     if(thumb&&typeof rom.matchHalfwords==="function")return rom.matchHalfwords(mask,value,start,end);
-    if(!thumb&&typeof rom.matchMaskedWords==="function")return rom.matchMaskedWords(mask,value,start,end);
+    if(!thumb&&typeof rom.matchMaskedWords==="function")return rom.matchMaskedWords(mask,value,start,end,524288);
     const found=[];
     for(let p=start;p<end;p+=thumb?2:4){
         const w=thumb?rom.readUInt16LE(p):rom.readUInt32LE(p);

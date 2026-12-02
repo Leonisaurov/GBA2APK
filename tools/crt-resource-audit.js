@@ -14,7 +14,7 @@ function crtRegions(rom) {
     const limit=Math.min(rom.length,0x02000000), rows=[], seen=new Set();
     const w=p=>rom.readUInt32LE(p);
     if(limit<0xd4)return rows;
-    const sites=typeof rom.matchWords==="function"?rom.matchWords(0xe8b40007,0xc4,limit-15):[];
+    const sites=typeof rom.matchWords==="function"?rom.matchWords(0xe8b40007,0xc4,limit-15,524288):[];
     if(typeof rom.matchWords!=="function")
         for(let p=0xc4;p+16<=limit;p+=4)if(w(p)===0xe8b40007){
             if(sites.length>=524288)return rows;
@@ -592,7 +592,7 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
     const armSites=(mask,value,start)=>{
         if(!fit(start,4))return [];
         const hostFilter=typeof rom.matchMaskedWords==="function",
-            sites=hostFilter?rom.matchMaskedWords(mask,value,start,rom.length-3):[];
+            sites=hostFilter?rom.matchMaskedWords(mask,value,start,rom.length-3,65536):[];
         if(!hostFilter)for(let p=start;fit(p,4);p+=4)if(((w(p)&mask)>>>0)===value){
             sites.push(p);
             if(sites.length>65536)return [];
@@ -1004,8 +1004,9 @@ function exportedRamEntries(rom,source,dest,bytes){
         if(arms.length>=65536)return [];
         arms.push(q);
     }
-    if(arms.length>65536)return [];
+    let armScanned=0;
     for(const q of arms){
+        if(++armScanned>65536)return [];
         if(!fit(q-4,12)||overlaps(o,bytes,q-4,12))continue;
         const ins=w(q+4),reg=ins&15;
         if(reg>12||((ins&0xfffffff0)>>>0)!==0xe12fff10)continue;

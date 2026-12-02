@@ -35,7 +35,7 @@ function inspect(rom,p){
 exports.find=function(rom){
     if(rom.length<MIN+84)return [];
     const plans=[],end=rom.length-63;
-    const starts=typeof rom.matchWords==="function"?rom.matchWords(LOAD,MIN+20,end):[];
+    const starts=typeof rom.matchWords==="function"?rom.matchWords(LOAD,MIN+20,end,524288):[];
     if(typeof rom.matchWords!=="function"){
         for(let p=MIN+20;p<end;p+=4)if(rom.readUInt32LE(p)===LOAD){
             if(starts.length>=524288)return [];
@@ -106,7 +106,7 @@ exports.findText=function(rom,fonts){
     const painter=new Set(fonts.map(f=>f.base-BASE+GLYPHS*ROWS));
     const w=p=>rom.readUInt32LE(p),branch=(p,op)=>p+8+4*((op<<8)>>8);
     const printer=new Map();
-    const readers=typeof rom.matchWords==="function"?rom.matchWords(0xe5d42000,MIN+8,rom.length-31):[];
+    const readers=typeof rom.matchWords==="function"?rom.matchWords(0xe5d42000,MIN+8,rom.length-31,524288):[];
     if(typeof rom.matchWords!=="function")for(let p=MIN+8;p+32<=rom.length;p+=4){
         if(w(p)!==0xe5d42000)continue;
         if(readers.length>=524288)return [];
@@ -122,7 +122,7 @@ exports.findText=function(rom,fonts){
     if(!printer.size)return [];
     const mask=0xff000000,value=0xeb000000;
     const candidates=typeof rom.matchMaskedWords==="function"?
-        rom.matchMaskedWords(mask,value,MIN+8,rom.length-3):[];
+        rom.matchMaskedWords(mask,value,MIN+8,rom.length-3,524288):[];
     if(typeof rom.matchMaskedWords!=="function")for(let p=MIN+8;p+4<=rom.length;p+=4){
         if((w(p)&mask)>>>0!==value)continue;
         if(candidates.length>=524288)return [];
@@ -162,7 +162,7 @@ exports.findText=function(rom,fonts){
 exports.findNulArm=function(rom){
     const charLoad=0xe4d04001,w=p=>rom.readUInt32LE(p),mask=0xff000000,call=0xeb000000,plan=new Map();
     const candidates=(value,bits,from,to,max)=>{
-        if(typeof rom.matchMaskedWords==="function")return rom.matchMaskedWords(bits,value,from,to);
+        if(typeof rom.matchMaskedWords==="function")return rom.matchMaskedWords(bits,value,from,to,max);
         const out=[];
         for(let p=from;p<to;p+=4){
             if((w(p)&bits)>>>0!==value)continue;

@@ -19,6 +19,28 @@
     };
     return matches;
   }
+  function maskedWordMatches(mask,value,start,end,max){
+    if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<start||end>romSize-3||(start&3)!==0)
+      throw Error("Búsqueda fuera de ROM");
+    if(mask!==(mask>>>0)||value!==(value>>>0)||((value&mask)>>>0)!==value)
+      throw Error("Máscara inválida");
+    const matches={};
+    matches[Symbol.iterator]=function*(){
+      for(let from=start;from<end;){
+        const to=Math.min(end,from+131072);
+        yield* JSON.parse(String(bridge.matchMaskedWords(mask,value,from,to)));
+        from=to;
+      }
+    };
+    // Limits are properties of individual recognizers, not of the bridge.
+    if(max===undefined)return matches;
+    const out=[];
+    for(const p of matches){
+      if(out.length===max)return [];
+      out.push(p);
+    }
+    return out;
+  }
   function pointerWords(){
     const base=0x08000000, end=romSize&~3;
     const pointers={};
@@ -44,8 +66,8 @@
     readUInt32LE:function(i){return Number(bridge.word(i));},
     readInt32LE:function(i){return Number(bridge.word(i))|0;},
     readUInt16LE:function(i){return Number(bridge.half(i));},
-    matchMaskedWords:function(mask,value,start,end){return JSON.parse(String(bridge.matchMaskedWords(mask,value,start,end)));},
-    matchWords:function(value,start,end){return JSON.parse(String(bridge.matchWords(value,start,end)));},
+    matchMaskedWords:maskedWordMatches,
+    matchWords:function(value,start,end,max){return maskedWordMatches(0xffffffff,value,start,end,max);},
     matchHalfwords:halfwordMatches,
     readUInt8:function(i){return Number(bridge.octet(i));},
     writePcmWav:function(name,start,count,rate){bridge.writePcmWav(name,start,count,rate);},
