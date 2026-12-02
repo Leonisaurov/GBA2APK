@@ -548,3 +548,24 @@ experimental de escrituras CPU con instantes de entrega explícitos. Abarca
 las coordenadas BG2/BG3, palabras divididas entre líneas y ambos órdenes
 posibles en un empate. No mide ciclos de CPU, no altera DMA y no elige el
 orden de empate del hardware.
+
+### Apotris: replay frío de colocación y rotación (opcional)
+
+Con clases Headless **ya emitidas sin cartucho y con perfil vacío**, una copia
+legal de Apotris 4.2.0 y mGBA libretro externo (calibrado con 0.10.5):
+
+```sh
+bash java/check-apotris-gameplay.sh APOTRIS.gba MGBA_LIBRETRO.so CLASSPATH DIRECTORIO_NUEVO
+```
+
+No recompila, instala APK ni necesita dispositivo. Abre dos JVM limpias con
+entrada de cero bytes (sin save/snapshot), una con los botones de prueba y
+otra sin esos botones. Sólo mGBA abre la ROM externa. Verifica dos piezas
+fijadas, una rotación y la aparición de la siguiente pieza, y compara 83
+cuadros de cada rama con el oráculo en RGB555. La única región excluida es el
+cronómetro (x40–71, y8–15); el tablero, los efectos y la vista previa sí se
+comparan. El desfase calibrado se aplica a este tramo, no a todo el juego.
+
+La salida contiene capturas y diagnósticos locales; no se incluyen en el
+repositorio ni en CI. El resultado verifica este cambio de estado, no la
+partida completa ni la ejecución en Android.

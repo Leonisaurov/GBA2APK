@@ -12,7 +12,21 @@ parser.add_argument("--frames", type=int, default=12)
 parser.add_argument("--stable", type=int, default=0, help="mínimo de cuadros finales idénticos")
 parser.add_argument("--rgb5", action="store_true", help="comparar los cinco bits altos de cada canal GBA")
 parser.add_argument("--keys", default="", help="replay índice de cuadro cero-based:máscara GBA hex")
+parser.add_argument("--capture-frames", default="", help="capturar estos cuadros completados (1-based) en una carpeta nueva en vez de comparar el PPM final")
 args = parser.parse_args()
+capture = set()
+if args.capture_frames:
+    try:
+        for item in args.capture_frames.split(","):
+            n = int(item)
+            if n in capture or not 1 <= n <= args.frames:
+                raise ValueError()
+            capture.add(n)
+    except ValueError:
+        parser.error("capturas inválidas: se esperan cuadros únicos de 1 a --frames")
+    if args.stable or args.rgb5 or args.ppm_path.exists():
+        parser.error("captura incompatible con --stable, --rgb5 o una salida existente")
+    args.ppm_path.mkdir(mode=0o700)
 if not 1 <= args.frames <= 10000 or not 0 <= args.stable <= args.frames:
     parser.error("límites de cuadros incorrectos")
 keys, keymask = {}, 0
@@ -40,7 +54,7 @@ Input = c.CFUNCTYPE(c.c_int16,c.c_uint,c.c_uint,c.c_uint,c.c_uint)
 pixfmt = 0
 last = None
 video_error = None
-dir_raw = str(rom_path.resolve().parent).encode()
+dir_raw = os.fsencode(ppm_path.resolve() if capture else rom_path.resolve().parent)
 
 @Env
 def env(cmd, data):
@@ -85,6 +99,23 @@ core.retro_init()
 if not core.retro_load_game(c.byref(game)):
     core.retro_deinit()
     raise SystemExit("mGBA no pudo cargar la ROM")
+def ppm(frame):
+    data, w, h, pitch, fmt = frame
+    out = bytearray()
+    for y in range(h):
+        for x in range(w):
+            n = 4 if fmt == 1 else 2
+            i = y * pitch + x*n
+            v = int.from_bytes(data[i:i+n], sys.byteorder)
+            if fmt == 1:
+                out.extend([(v>>16)&255, (v>>8)&255, v&255])
+            elif fmt == 2:
+                out.extend([((v>>11)&31)*255//31, ((v>>6)&31)*255//31, (v&31)*255//31])
+            else:
+                out.extend([((v>>10)&31)*255//31, ((v>>5)&31)*255//31, (v&31)*255//31])
+    header = f"P6\n{w} {h}\n255\n".encode()
+    return header, out
+
 stable_count = 0
 previous = None
 try:
@@ -94,6 +125,9 @@ try:
         core.retro_run()
         if video_error or last is None:
             raise SystemExit(f"mGBA vídeo inválido en cuadro {frame + 1}: {video_error or 'sin callback'}")
+        if frame+1 in capture:
+            header, rgb = ppm(last)
+            (ppm_path / f"frame-{frame+1:04}.ppm").write_bytes(header + rgb)
         if args.stable:
             stable_count = stable_count + 1 if last == previous else 1
             previous = last
@@ -103,20 +137,9 @@ finally:
 if last is None: raise SystemExit("mGBA no entregó vídeo")
 if stable_count < args.stable:
     raise SystemExit(f"mGBA no estabilizó la imagen: {stable_count}/{args.stable} cuadros")
-data, w, h, pitch, fmt = last
-out = bytearray()
-for y in range(h):
-    for x in range(w):
-        n = 4 if fmt == 1 else 2
-        i = y * pitch + x*n
-        v = int.from_bytes(data[i:i+n], sys.byteorder)
-        if fmt == 1:
-            out.extend([(v>>16)&255, (v>>8)&255, v&255])
-        elif fmt == 2:
-            out.extend([((v>>11)&31)*255//31, ((v>>6)&31)*255//31, (v&31)*255//31])
-        else:
-            out.extend([((v>>10)&31)*255//31, ((v>>5)&31)*255//31, (v&31)*255//31])
-header = f"P6\n{w} {h}\n255\n".encode()
+if capture: raise SystemExit(0)
+header, out = ppm(last)
+w,h=last[1:3]
 ref = ppm_path.read_bytes()
 if not ref.startswith(header) or len(ref) != len(header)+len(out):
     raise SystemExit("Dimensiones PPM diferentes")
