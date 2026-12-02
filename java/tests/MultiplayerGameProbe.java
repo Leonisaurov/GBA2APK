@@ -102,6 +102,44 @@ public final class MultiplayerGameProbe {
         expect(c.rh(CTRL)==(MODE|2)&&(c.rh(IF)&IRQ)==0,"reconnect starts as new role with no old status");
         c.detachMultiplayer();p.detachMultiplayer();
     }
+    private static void mixedWidthControl()throws Exception{
+        Queue pm=new Queue(),cm=new Queue();pm.peer=cm;cm.peer=pm;
+        Game p=new Game(new byte[0]),c=new Game(new byte[0]);
+        p.R[15]=START_PC+4;c.R[15]=START_PC+4; // translated no-op branch loop
+        p.wh(CTRL,0x1000);c.wh(CTRL,0x1000); // attach before multiplayer
+        p.attachMultiplayer(false,pm);c.attachMultiplayer(true,cm);
+        p.ww(DATA,0x325489ab);p.wb(CTRL,BUSY|2);
+        p.wb(SEND,0x91);p.wb(SEND+1,0x82);
+        c.wb(SEND,0x33);c.wb(SEND+1,0x44);
+        expect(p.rw(DATA)==0x325489ab&&p.rh(CTRL)==0x1082&&p.rh(SEND)==0x8291,
+            "before multiplayer the byte writes only affect raw registers");
+        p.wb(CTRL+1,MODE>>>8);c.wb(CTRL+1,MODE>>>8);
+        expect(p.rw(DATA)==-1&&(p.rh(CTRL)&BUSY)==0&&(p.rh(CTRL)&3)==2&&(p.rh(IF)&IRQ)==0,
+            "enter by high byte: no inherited normal data, start bit or IRQ");
+        drive(p,c,()->(p.rh(CTRL)&READY)!=0&&(c.rh(CTRL)&READY)!=0);
+        expect(pm.data.isEmpty()&&cm.data.isEmpty()&&(p.rh(CTRL)&BUSY)==0,
+            "entering multiplayer does not defer old normal-mode start");
+        c.ww(CTRL,(0x5577<<16)|MODE|BUSY);
+        expect(c.rh(SEND)==0x5577&&(c.rh(CTRL)&BUSY)==0&&pm.data.isEmpty(),
+            "child word write changes send but cannot initiate transfer");
+        // Game's word write uses its two ordered halfword bus operations.
+        p.ww(CTRL,(0x6a5b<<16)|MODE|BUSY|2);
+        expect((p.rh(CTRL)&BUSY)!=0&&p.rh(SEND)==0x6a5b&&cm.data.size()==1,
+            "parent starts once and updates SEND for subsequent transfers");
+        p.wb(CTRL+1,0x20); // turn off parent IRQ without reissuing start
+        expect((p.rh(CTRL)&(BUSY|READY))==(BUSY|READY)&&cm.data.size()==1,
+            "high byte changes IRQ enable without touching in-flight transfer");
+        frame(c);frame(p);frame(c);
+        expect(p.rw(DATA)==0x55778291&&c.rw(DATA)==0x55778291&&
+            (p.rh(IF)&IRQ)==0&&(c.rh(IF)&IRQ)!=0,
+            "first round consumes old send latch and IRQ uses current high byte");
+        c.wb(IF,IRQ);
+        p.wb(CTRL+1,MODE>>>8);p.wb(CTRL,BUSY|2);
+        expect(cm.data.size()==1&&(p.rh(CTRL)&BUSY)!=0,"low-byte start initiates next round");
+        frame(c);frame(p);frame(c);
+        done(p,0x6a5b,0x5577);done(c,0x6a5b,0x5577);
+        p.detachMultiplayer();c.detachMultiplayer();
+    }
     private static void tcp() throws Exception {
         InetAddress local=InetAddress.getByName("127.0.0.1");
         try(TcpLink.Listener listener=TcpLink.listen(local,0);
@@ -226,7 +264,7 @@ public final class MultiplayerGameProbe {
     public static void main(String[] args) throws Exception{
         expect(Program.NO_CARTRIDGE,"detached output required");
         if(args.length==2&&args[0].equals("--checkpoint")){restoreAcrossLink(Paths.get(args[1]));return;}
-        raw();memory();controlAfterDetach();tcp();batteryAcrossReconnect(Paths.get(args[0]));
+        raw();memory();mixedWidthControl();controlAfterDetach();tcp();batteryAcrossReconnect(Paths.get(args[0]));
         for(VirtualMultiplayerCable.Transport transport:VirtualMultiplayerCable.Transport.values())virtual(transport);
         System.out.println("PASS translated SIO MMIO in two Game instances, IRQ boundary, and in-memory/TCP/virtual rounds with warm reconnect/cold SRAM reload without ROM");
     }
