@@ -10,7 +10,7 @@ for irq in 0 1; do
  window=$("${a}nm" "$d/sample.elf"|awk '$3=="window"{print $1}')
  terminal=$("${a}nm" "$d/sample.elf"|awk '$3=="terminal"{print $1}')
  printf 'irq=%s ref: ' "$irq"
- timeout 15s python3 "$self/snapshot_mgba.py" "$m" "$d/sample.gba" | cut -d' ' -f1-3 | tee "$d/ref-$irq" 
+ timeout 15s python3 "$self/snapshot_mgba.py" "$m" "$d/sample.gba" | cut -d' ' -f1-3 | tee "$d/ref-$irq"
  modes=(normal)
  if ((irq==0));then modes+=(retire);else modes+=(cuts);fi
  for mode in "${modes[@]}";do
