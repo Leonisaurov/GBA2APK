@@ -132,3 +132,34 @@ for(const shift of [0,0x60]){
     assert.deepEqual(collect(b),[],"a proved slot supplies no other .data word");
 }
 console.log("PASS paired init-array slot semantics, relocated tuples, and adjacent/mutated slot rejection");
+
+for(const shift of [0,0x60]){
+    const b=linkedFixture(shift,0x1200),data=describe(b)[0],q=0x3c0+shift;
+    const dst=data.dst+0x80+shift,src=data.src+dst-data.dst;
+    [0x4f0f,0x18fb,0x001a,0x685c,0x3a08,0x4294,0xd100,0xe02f,0x2203,
+        0x6863,0x68a1,0x4393,0x68e2,0x60ca,0x6091,0x2101,0x18e3,0x685a]
+        .forEach((v,i)=>b.writeUInt16LE(v,q+2*i));
+    b.writeUInt32LE(dst,q+64);
+    for(let i=0;i<258;i++)b.writeUInt32LE(i<2?0:dst+8*((i-2)>>1),src-0x08000000+4*i);
+    const plans=collect(b);
+    assert.deepEqual(plans,[{site:data.site,link:data.link,src,dst,end:dst+1032,copyEnd:data.end,kind:"newlibMallocBins"}]);
+    const cond=require("../thumb-gnu-startup-copy").guard(plans).slice(3).split("){")[0];
+    const test=new Function("R",`return ${cond};`);
+    function regs(dest){
+        const r=[];r[14]=data.link;r[4]=data.end;
+        r[2]=dest;r[1]=src+dest-dst;r[3]=data.end-dest;
+        return r;
+    }
+    assert.ok(test(regs(dst)));
+    assert.ok(test(regs(dst+1028)));
+    for(const offset of [-4,2,1032])assert.equal(test(regs(dst+offset)),false);
+    for(const reg of [1,2,3,4,14]){
+        const r=regs(dst);r[reg]+=4;assert.equal(test(r),false);
+    }
+    for(const [p,value,width] of [[q+26,0x60cb,2],[q+14,0xe7ff,2],
+        [q+64,dst+4,4],[src-0x08000000+1028,dst,4]]){
+        const bad=Buffer.from(b);bad.writeUIntLE(value,p,width);
+        assert.deepEqual(collect(bad),[]);
+    }
+}
+console.log("PASS newlib allocator bin formula, two relocated consumers, exact range and malformed/unowned rejection");

@@ -2,6 +2,7 @@
 // GNU crt0's Thumb word loop, reached from the ROM ARM startup branch.
 // Produce only call-site-owned read plans; the original stores, flags,
 // loop, writeback, and zero-size path are deliberately not replaced.
+const find=require("./halfword-candidates");
 const ROM=0x08000000, MAX_BYTES=4096;
 function describe(rom){
     const plans=[],fit=(p,n)=>Number.isInteger(p)&&p>=0&&p+n<=rom.length;
@@ -72,22 +73,61 @@ function describe(rom){
     }
     return plans;
 }
+// Full newlib malloc's av_ uses two bookkeeping words followed by
+// 128 fd/bk pairs. Authenticate the allocator's Thumb unlink consumer
+// and all the initial cells, then regenerate the pointers arithmetically.
+// This never recognizes an arbitrary array of address-looking values.
+function newlibBins(rom,plan){
+    const op=[0x18fb,0x001a,0x685c,0x3a08,0x4294,0xd100,null,0x2203,
+        0x6863,0x68a1,0x4393,0x68e2,0x60ca,0x6091,0x2101,0x18e3,0x685a];
+    const h=p=>rom.readUInt16LE(p);
+    const bytes=1032,out=new Map();
+    let scanned=0;
+    for(const p of find(rom,0xffff,0x18fb,0xc2,plan.src-ROM-32)){
+        if(++scanned>4096)return [];
+        if((h(p-2)&0xff00)!==0x4f00||!op.every((word,i)=>word===null
+            ?(h(p+2*i)&0xf800)===0xe000:h(p+2*i)===word))continue;
+        const pool=((p+2)&~3)+4*(h(p-2)&255);
+        const skip=p+16+((h(p+12)&2047)<<1);
+        if(skip<=p+34||skip>=plan.src-ROM||pool+4>rom.length)continue;
+        const dst=rom.readUInt32LE(pool),src=plan.src+dst-plan.dst;
+        if((dst&3)||dst<plan.dst||dst+bytes>plan.end||p+34>plan.src-ROM||pool+4>plan.src-ROM)continue;
+        let valid=true;
+        for(let i=0;i<bytes/4;i++){
+            if(rom.readUInt32LE(src-ROM+4*i)!==(i<2?0:dst+8*((i-2)>>1))){
+                valid=false;break;
+            }
+        }
+        if(valid)out.set(dst,{site:plan.site,link:plan.link,src,dst,end:dst+bytes,
+            copyEnd:plan.end,kind:"newlibMallocBins"});
+        if(out.size>1)return []; // No multiple-owner guess on one initializer.
+    }
+    return [...out.values()];
+}
 function collect(rom){
     const rows=describe(rom);
     // Discovering an exact linker copy does not classify its contents.
-    // Do not route the newer linker layout (or a mixed/large bank) into
-    // the legacy raw-word lowering before data and callbacks are closed.
-    if(rows.some(r=>r.layout!=="legacy"||r.bytes>MAX_BYTES))return [];
+    // Do not route the newer linker layout into legacy raw-word lowering.
+    // The allocator slice is generated from its separately proved schema.
+    if(rows.some(r=>r.layout!=="legacy")){
+        const data=rows.find(r=>r.section==="data"&&r.bytes);
+        return data?newlibBins(rom,data):[];
+    }
+    if(rows.some(r=>r.bytes>MAX_BYTES))return [];
     return rows.filter(r=>r.bytes).map(({site,link,src,dst,end,bytes})=>
         ({site,link,src,dst,end,words:Array.from({length:bytes/4},(_,k)=>rom.readUInt32LE(src-ROM+4*k))}));
 }
 function guard(plans){
     return plans.map((p,i)=>
-      `if(R[14]==${p.link}&&R[4]==${p.end}&&R[2]>=${p.dst}&&R[2]<${p.end}&&((R[2]-${p.dst})&3)==0&&R[3]==${p.end}-R[2]&&R[1]==${p.src}+(R[2]-${p.dst})){R[0]=NativeGnuCrtWords.word${i}((R[2]-${p.dst})>>>2);R[1]+=4;}else `).join("");
+      `if(R[14]==${p.link}&&R[4]==${p.copyEnd??p.end}&&R[2]>=${p.dst}&&R[2]<${p.end}&&((R[2]-${p.dst})&3)==0&&R[3]==${p.copyEnd??p.end}-R[2]&&R[1]==${p.src}+(R[2]-${p.dst})){R[0]=NativeGnuCrtWords.word${i}((R[2]-${p.dst})>>>2);R[1]+=4;}else `).join("");
 }
 function emitJava(dir,plans){
     const fs=require("node:fs"),path=require("node:path");
-    const methods=plans.map((p,i)=>`static int word${i}(int index){switch(index){
+    const methods=plans.map((p,i)=>p.kind==="newlibMallocBins"
+        ?`static int word${i}(int index){
+if(index<0||index>=258)throw new IllegalStateException("Newlib malloc bin fuera de rango");
+return index<2?0:${p.dst}+8*((index-2)>>>1);}`
+        :`static int word${i}(int index){switch(index){
 ${p.words.map((v,k)=>`case ${k}:return 0x${v.toString(16)};`).join("\n")}
 default:throw new IllegalStateException("GNU CRT word fuera de rango");}}`).join("\n");
     fs.writeFileSync(path.join(dir,"NativeGnuCrtWords.java"),`package com.gba2apk.game;
