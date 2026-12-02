@@ -92,12 +92,47 @@ public final class DetachedSaveMediaProbe {
         }
         System.out.println("PASS Flash pending program-data write commits exactly once in cold restore and warm replay");
     }
+    private static void finishSectorErase(Game g){
+        int target=0x3abc,neighbor=0x4abc;
+        expect(read(g,target),0x3c);expect(read(g,neighbor),0x75);
+        write(g,0x2aaa,0x55);write(g,target,0x30);
+        expect(read(g,target),255);expect(read(g,neighbor),0x75);
+        bank(g,0);expect(read(g,target),0x2b);
+        bank(g,1);program(g,target,0x5a);
+        write(g,target,0x30);
+        expect(read(g,target),0x5a); // erased state must not fire again
+    }
+    private static void flashBankedErase(Path battery,boolean capture)throws Exception{
+        Path state=battery.resolveSibling("flash-sector.state"),expected=state.resolveSibling("flash-sector.expected");
+        InstantSlots slots=new InstantSlots(battery.getParent(),Program.ROM_SHA256,1);
+        Game g=new Game(new byte[0]);
+        if(capture){
+            program(g,0x3abc,0x2b);
+            bank(g,1);program(g,0x3abc,0x3c);program(g,0x4abc,0x75);
+            flash(g,0x80);
+            write(g,0x5555,0xaa); // first half of the second unlock, still no erase
+            Headless.checkpoint(g,state,true);slots.save(2,Files.readAllBytes(state));Files.delete(state);
+            finishSectorErase(g);Files.write(expected,g.save());
+        }else{
+            Files.write(state,slots.load(2).payload(),StandardOpenOption.CREATE_NEW);
+            byte[] continuous=Files.readAllBytes(expected);
+            for(int n=0;n<2;n++){
+                Headless.checkpoint(g,state,false);
+                g.stepLogicFrame(350000); // neutral time cannot write without final command
+                finishSectorErase(g);
+                if(!Arrays.equals(g.save(),continuous))throw new AssertionError("restored banked sector erase diverged");
+                bank(g,0);program(g,0x5abc,0);
+            }
+            System.out.println("PASS Flash128 bank and partial erase command in fresh JVM and repeated restore");
+        }
+    }
     public static void main(String[] argv)throws Exception{
         int mode=Integer.parseInt(argv[0]);
         if(!Program.NO_CARTRIDGE)throw new AssertionError("save-media requires no-ROM runtime");
         expect(Program.SAVE_KIND,mode);
         Game g=new Game(new byte[0]);
         if(mode==1)flashPending(Paths.get(argv[2]),argv[1].equals("write"));
+        if(mode==2)flashBankedErase(Paths.get(argv[2]),argv[1].equals("write"));
         if(argv[1].equals("write")){
             expect(read(g,A),255);
             if(mode==0){write(g,A,0x3c);write(g,A,0x5a);write(g,B,0);}
