@@ -205,10 +205,57 @@ function stackTableAbsolute(rom,p){
         scale:2,movOffset:2,fallback:ROM+fall};
 }
 
+// Bounded inline absolute words with corroborating local selector publishers.
+function inlinePublishedAbsolute(rom,p){
+    if(p<0xc8||p+16>rom.length)return null;
+    const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),load=h(p),dest=load&7,
+        ix=(load>>>6)&7,base=(load>>>3)&7,select=h(p-8),state=(select>>>3)&7,field=(select>>>6)&31,
+        imm=h(p-6),side=(imm>>>8)&7,adr=h(p-2),sp=h(p+4),spReg=(sp>>>8)&7;
+    if(base!==dest||base===ix||state===base||state===ix||state===side||side===ix||side===base||
+        (select&0xf807)!==(0x7800|ix)||(imm&0xf800)!==0x2000||
+        h(p-4)!==(0x0080|(ix<<3)|ix)||(adr&0xff00)!==(0xa000|(base<<8))||
+        h(p+2)!==((side<<3)|ix)||(sp&0xf800)!==0x9800||spReg===dest||spReg===state||spReg===ix||
+        h(p+6)!==(0x4687|(dest<<3)))return null;
+    const after=p+8,table=((p+2)&~3)+4*(adr&255);
+    if(table<after||table-after>6||table+8>rom.length)return null;
+    for(let q=after;q<table;q+=2)if(h(q)!==0&&h(q)!==0x46c0)return null;
+    let end=rom.length,at=table;
+    const targets=[],values=[];
+    for(;at<end&&values.length<16;at+=4){
+        if(at+4>rom.length)return null;
+        const raw=w(at),q=(raw&~1)-ROM;
+        if(!(raw&1)||q<at+4||q-table>0x400||q+2>rom.length||
+            h(q)===0||h(q)===0xffff||(h(q)&0xf800)===0xf800)return null;
+        end=Math.min(end,q);targets.push(ROM+q);values.push(raw);
+    }
+    if(at!==end||values.length<2||new Set(targets).size<2)return null;
+    const published=new Set();
+    for(const target of targets){
+        let q=target-ROM,value=-1,reg=-1;
+        for(let n=0;n<5&&q>=end&&q-table<=0x400&&q+2<=rom.length;n++,q+=2){
+            const op=h(q);
+            if((op&0xf800)===0x2000){
+                reg=(op>>>8)&7;value=op&255;if(reg===state)break;
+            }else if((op&0xf800)===0x7000){
+                if(reg>=0&&op===(0x7000|(field<<6)|(state<<3)|reg)){
+                    if(value>=values.length)return null;
+                    published.add(value);break;
+                }
+                if(((op>>>3)&7)!==state||((op>>>6)&31)===field)break;
+            }else if((op&0xf800)===0xe000){
+                const to=q+4+((op<<21)>>20);if(to<=q)break;
+                q=to-2;
+            }else break;
+        }
+    }
+    if(published.size<2)return null;
+    return {rd:dest,indexReg:ix,baseReg:base,table:ROM+table,targets,values,scale:2,movOffset:6,fallback:null};
+}
+
 exports.inspect=function(rom,p){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
-    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??stackTableAbsolute(rom,p)??relative(rom,p);
+    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??stackTableAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
     if((h(p)&0xf800)===0x8800)return pcBiasedHalfword(rom,p);
     const shift=h(p-6),literal=h(p-4),sum=h(p-2),rd=shift&7;
     const form=literal&0xf800,adr=form===0xa000;
