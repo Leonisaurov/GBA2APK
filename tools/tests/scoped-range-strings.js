@@ -69,3 +69,17 @@ for(let i=0;i<2;i++){
     }
 }
 console.log("PASS exact short-string separator appends and excluded adjacent bytes across two relocations");
+for(let i=0;i<2;i++){
+    const {b,ctor,bank,src}=fixture(i*0x100),p=0x700+i*0x100,pool=p+0x40,addr=src+0x96;
+    const h=(p,v)=>b.writeUInt16LE(v,p),seq=(p,...ops)=>ops.forEach((v,n)=>h(p+2*n,v));
+    const bl=(p,q)=>{const d=(q-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    seq(p-20,0x6a62,0x3324,0x429a,0xd018);
+    h(p-12,0x4a00|((pool-((p-8)&~3))/4));b.writeUInt32LE(ROM+addr+5,pool);
+    seq(p-10,0x2300,0x1f51,0x4668,0xad02,0x9500);bl(p,ctor);
+    seq(p+4,0x0020,0x30a9,0x30ff,0x4669);bl(p+12,ctor);
+    b.write("Panel\0nearby",addr,"ascii");
+    const got=()=>scopedStringCopies(b,[bank]).strings.find(x=>x.address===ROM+addr);
+    assert.deepEqual(got(),{address:ROM+addr,bytes:5,text:"Panel"});
+    h(p-8,0x1f91);assert.equal(got(),undefined);
+}
+console.log("PASS exact five-byte stack-backed button labels without reading the NUL");

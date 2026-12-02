@@ -344,6 +344,43 @@ function prepare(rom,crtBanks=[]){
         sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+44);`,
             targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
     }
+    // An option list may own widgets from either builder. Collect only
+    // sibling address points published by the verified small constructor.
+    const siblingWidgets=[];
+    for(const p of find(rom,0xffff,0x6003,HEADER+10,rom.length-12)){
+        const owner=lit(p-4,3),q=owner===null?-1:owner-ROM;
+        if(!eq(p-10,0x2010)||!eq(p-2,0x2400)||!eq(p+2,0x2314,0x6084,0x60c3,0x6044,0x9002,0x2030)||
+            !fit(q-8,44)||(q&3)||w(q-8)!==0||bl(p-8)!==bl(p+14))continue;
+        const alloc=bl(p-8),type=w(q-4)-ROM,f=w(q+20)-ROM-1;
+        if(!eq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020)||!fit(bl(alloc+10),2)||
+            !eq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708)||!fit(type,12)||(type&3)||!name(w(type+4))||
+            !eq(f,0xb510,0x0004,0x6849)||!fit(bl(f+6),2)||!eq(f+10,0x0020,0xbc10,0xbc02,0x4708))continue;
+        if(Array.from({length:9},(_,i)=>w(q+4*i)).some(t=>{
+            const k=t-ROM-1;
+            return !(t&1)||!fit(k,4)||k>=q-8&&k<q+36||translateThumb(h(k),t-1,h(k+2))===null;
+        }))continue;
+        const show=w(q)-ROM-1;
+        const display=eq(show,0x0003,0xb510,0x0004)&&lit(show+6,2)!==null&&
+            eq(show+8,0x3308,0x6003,0x1f51,0x2300)&&fit(bl(show+16),2)&&
+            eq(show+20,0x0020,0xbc10,0xbc02,0x4708)?w(q):null;
+        siblingWidgets.push({base:owner,meta:w(type),parent:w(type+8),method:w(q+20),display});
+    }
+    for(const p of find(rom,0xffff,0x6039,HEADER+4,rom.length-26)){
+        const owner=lit(p-2,1),off=owner===null?-1:owner-ROM;
+        if(!fit(off-8,44)||(off&3)||w(off-8)!==0||
+            !eq(p+2,0x0039,0x2200,0x61b8,0x2020,0x310c,0x607a,0x6139,0x60f9,0x617a,0x61fa,0x543a,0x9800,0x9c03))continue;
+        const type=w(off-4)-ROM,f=w(off+20)-ROM-1,d=w(off)-ROM-1;
+        if(!fit(type,12)||(type&3)||!name(w(type+4))||
+            !eq(f,0xb510,0x694b,0x0004,0x6848,0x4298,0xdc1c,0x68cb)||
+            Array.from({length:9},(_,i)=>w(off+4*i)).some(t=>{
+                const k=t-ROM-1;
+                return !(t&1)||!fit(k,4)||k>=off-8&&k<off+36||translateThumb(h(k),t-1,h(k+2))===null;
+            }))continue;
+        const display=eq(d,0x0002,0x000b,0xb510,0x0004,0x3208,0x6002,0x3318,0xcb06,0x2300,0x188a)&&
+            fit(bl(d+20),2)&&eq(d+24,0x0020,0xbc10,0xbc02,0x4708)?w(off):null;
+        if(!siblingWidgets.some(x=>x.base===owner))
+            siblingWidgets.push({base:owner,meta:w(type),parent:w(type+8),method:w(off+20),display});
+    }
     // A nested options builder publishes a widget with its own RTTI
     // and virtual ABI. The list walker can query exactly its boolean
     // member while visiting a live node, never arbitrary widget slots.
@@ -401,6 +438,11 @@ function prepare(rom,crtBanks=[]){
             if(already&&!already.inheritedOptions)continue;
             // Several option scenes can own the same widget class.
             if(!rows.some(x=>x.base===v))rows.push({base:v,check:live,target:method});
+            if(stack)for(const sibling of siblingWidgets){
+                if(sibling.base===v||sibling.meta!==w(type)||sibling.parent!==ROM+parent||
+                    rows.some(x=>x.base===sibling.base))continue;
+                rows.push({base:sibling.base,check:live.replace(`R[3]==${hex(v)}&&`,`R[3]==${hex(sibling.base)}&&`),target:sibling.method});
+            }
             sites.set(ROM+s,{code:`R[3]=${rows.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+${offset});`,
                 targets:new Set(rows.map(x=>x.target)),inheritedOptions:rows});
         }
@@ -421,6 +463,39 @@ function prepare(rom,crtBanks=[]){
         if(!rows.some(x=>x.base===v))rows.push({base:v,check:live,target:action});
         sites.set(ROM+load,{code:`R[2]=${rows.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+4);`,
             targets:new Set(rows.map(x=>x.target)),inheritedOptions:rows});
+        // The emitter follows its owned action with a conditional widget
+        // presentation. Track the same receiver and preserve the branch.
+        const show=bl(emit+76),showLoad=show+30,display=w(off),displayLeaf=display-ROM-1;
+        if(!eq(emit+56,0x9804,0xa91c)||!fit(bl(emit+60),2)||
+            !eq(emit+64,0xa81c)||!fit(bl(emit+66),2)||!eq(emit+70,0x0028)||bl(emit+72)!==bl(emit+66)||
+            !(display&1)||!eq(displayLeaf,0x0002,0x000b,0xb510,0x0004,0x3208,0x6002,0x3318,0xcb06,0x2300,0x188a)||
+            !fit(bl(displayLeaf+20),2)||!eq(displayLeaf+24,0x0020,0xbc10,0xbc02,0x4708)||
+            !eq(show,0x23b4,0x005b,0x5ce3,0x2b00,0xd100)||((h(show+10)&0xf800)!==0xe000)||
+            !eq(show+12,0x0033,0x3330,0x009b,0x18e3,0x68b9,0x685b,0x9304,0x680b,0x0028,0x681b)||
+            bl(show+32)!==thunk||!eq(show+36,0x9804,0x0029)||!fit(bl(show+40),2))continue;
+        const showLive=`R[3]==${hex(v)}&&${ram(7,12)}&&${ram(1,4)}&&R[0]==R[5]&&g.rw(R[7]+8)==R[1]&&g.rw(R[1])==R[3]`;
+        const other=show+0x34,loads=[showLoad];
+        if(eq(other,0x2386,0x33ff,0x5ce6,0x2e00,0xd000)&&((h(other+10)&0xf800)===0xe000)&&
+            eq(other+12,0x0020,0xa916,0x3030)&&fit(bl(other+18),2)&&
+            eq(other+22,0x68b9,0x680b,0x0028,0x681b)&&bl(other+30)===thunk&&
+            eq(other+34,0x2385,0x009b,0x0029,0x18e0)&&fit(bl(other+42),2))loads.push(other+28);
+        const panel=irq+0xc86;
+        if(eq(panel,0x23b4,0x005b,0x5ce3,0x2b00,0xd105,0x236a,0x33ff,0x5ce3,0x2b00,0xd100)&&
+            ((h(panel+20)&0xf800)===0xe000)&&eq(panel+22,0x6a67,0xab24,0x469a,0xad22,0x455f,0xd03f)&&
+            eq(panel+48,0x465c,0x68b9,0x680b,0x0028,0x681b)&&bl(panel+58)===thunk&&
+            eq(panel+62,0x68bb,0x685b,0x469b,0x686b,0x682e))loads.push(panel+56);
+        for(const at of loads){
+            const present=sites.get(ROM+at),displays=present?.inheritedOptions??[];
+            if(present&&!present.inheritedOptions)continue;
+            if(!displays.some(x=>x.base===v))displays.push({base:v,check:showLive,target:display});
+            for(const sibling of siblingWidgets){
+                if(!sibling.display||sibling.base===v||sibling.meta!==w(type)||sibling.parent!==ROM+parent||
+                    displays.some(x=>x.base===sibling.base))continue;
+                displays.push({base:sibling.base,check:showLive.replace(`R[3]==${hex(v)}&&`,`R[3]==${hex(sibling.base)}&&`),target:sibling.display});
+            }
+            sites.set(ROM+at,{code:`R[3]=${displays.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]);`,
+                targets:new Set(displays.map(x=>x.target)),inheritedOptions:displays});
+        }
     }
     // Once built, concrete option entries can be finalized by three
     // routes through the same bounded ancestor method, preserving the
@@ -433,6 +508,18 @@ function prepare(rom,crtBanks=[]){
         if(!sites.get(ROM+build)?.inheritedOptions?.some(o=>o.base===base)||!(target&1)||
             !eq(leaf+2,0x0003,0x0011,0xb510,0x0004,0x3308,0x6003,0x3908,0x2300)||
             lit(leaf,2)===null||!fit(bl(leaf+18),2)||!eq(leaf+22,0x0020,0xbc10,0xbc02,0x4708))continue;
+        const irq=proof.irq-ROM-1,panel=irq+0xc86,at=irq+0xd2c;
+        if(eq(panel+22,0x6a67,0xab24,0x469a,0xad22)&&
+            eq(at-18,0x3101)&&fit(bl(at-16),2)&&eq(at-12,0x683f,0x42bc,0xd1c8,0x464c,0x6823,0x0021,0x6b1b,0x0028)&&
+            eq(bl(at+4),0x4718)&&eq(at+8,0x2385,0x0027,0x009b,0x18e6,0x686b)){
+            const check=`R[3]==${hex(base)}&&R[1]==R[4]&&R[4]==R[9]&&R[5]==R[13]+136&&${ram(4,4)}&&${ram(13,140)}&&g.rw(R[4])==R[3]`;
+            const prior=sites.get(ROM+at),rows=prior?.inheritedOptions??[];
+            if(!prior||prior.inheritedOptions){
+                rows.push({base,check,target});
+                sites.set(ROM+at,{code:`R[3]=${rows.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+48);`,
+                    targets:new Set(rows.map(x=>x.target)),inheritedOptions:rows});
+            }
+        }
         for(const [delta,order,before,after] of [
             [0x3de,"R[0]==R[11]",[0x801a,0x6833,0x4658,0x6b1b,0x0031],[0x465b,0x9804,0xaf06,0x685c]],
             [0x484,"R[1]==R[6]",[0xd021,0x6833,0x0031,0x6b1b,0x4658],[0x465b,0x68e2]],
@@ -480,10 +567,17 @@ function prepare(rom,crtBanks=[]){
             !eq(flag-ROM-1,0x2001,0x4770)||!eq(p+0x7e,0x23be,0x005b,0x58e2,0x3b04,0x58e1,0x6823,0x0020,0x6c9b)||
             !eq(bl(p+0x8e),0x4718)||!eq(p+0x92,0x6823,0x9008,0x6c1b,0x0020)||
             bl(p+0x9a)!==bl(p+0x8e)||!eq(p+0x9e,0x0005,0x280d,0xd100))continue;
-        for(const [at,offset,target,live] of [
-            [p+0x8c,72,lookup,`R[0]==R[4]&&${ram(4,384)}&&R[1]==g.rw(R[4]+376)&&R[2]==g.rw(R[4]+380)`],
+        const lookupLive=`R[0]==R[4]&&${ram(4,384)}&&R[1]==g.rw(R[4]+376)&&R[2]==g.rw(R[4]+380)`;
+        const accesses=[
+            [p+0x8c,72,lookup,lookupLive],
             [p+0x96,64,flag,`${ram(4,4)}&&${ram(13,36)}&&R[0]==g.rw(R[13]+32)`],
-        ]){
+        ];
+        const again=p+0xc3e;
+        if(eq(again-10,0x2270,0x805a,0x2d00,0xd000)&&b(again-2)>=p&&b(again-2)<again&&
+            eq(again,0x23be,0x005b,0x58e2,0x3b04,0x58e1,0x6823,0x0020,0x6c9b)&&
+            bl(again+16)===bl(p+0x8e)&&eq(again+20,0x2800,0xd100)&&
+            b(again+24)>=p&&b(again+24)<again)accesses.push([again+14,72,lookup,lookupLive]);
+        for(const [at,offset,target,live] of accesses){
             const check=`R[3]==${hex(base)}&&${live}&&g.rw(R[4])==R[3]`;
             const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
             if(prior&&!prior.inheritedOptions)continue;

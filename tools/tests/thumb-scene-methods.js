@@ -345,7 +345,7 @@ for(let n=0;n<2;n++){
 console.log("PASS relocated base-to-derived scene publications and exact child dispatch targets");
 
 for(let n=0;n<2;n++){
-    const {rom,v,type,methods,alloc,clear,thunk}=fixture(n),image=Buffer.alloc(0x3000),p=0x1800+0x80*n,
+    const {rom,v,type,methods,alloc,clear,thunk}=fixture(n),image=Buffer.alloc(0x4000),p=0x1800+0x80*n,
         mid=0x2200+0x40*n,leaf=0x2300+0x40*n,midType=0x2400,leafType=0x2420,u=0x2800,mt=0x2450,lt=0x2468;
     rom.copy(image);
     const h=(p,v)=>image.writeUInt16LE(v,p),w=(p,v)=>image.writeUInt32LE(v,p),
@@ -412,12 +412,50 @@ for(let n=0;n<2;n++){
     for(const [d,t] of [[0x368,[0x2301,0x4058]],[0x640,[0x2800,0xd001]]]){
         const q=shown+d;seq(q-8,0x4543,0xd108,0x68b8,0x6803,0x699b);bl(q+2,thunk);seq(q+6,...t);
     }
+    const sibling=0x3200+32*n,siblingType=0x3250,siblingName=0x3260,siblingLabel=0x3280,small=0x32a0;
+    w(sibling-8,0);w(sibling-4,ROM+siblingType);
+    w(siblingType,ROM+0x100);w(siblingType+4,ROM+siblingName);w(siblingType+8,ROM+type);
+    image.write("6Number",siblingName,"ascii");
+    for(let j=0;j<9;j++)w(sibling+4*j,ROM+methods+4*j+1);
+    const siblingShow=0x3300;
+    w(sibling,ROM+siblingShow+1);
+    seq(siblingShow,0x0003,0xb510,0x0004);lit(siblingShow+6,2,siblingShow+0x28,ROM+methods);
+    seq(siblingShow+8,0x3308,0x6003,0x1f51,0x2300);bl(siblingShow+16,methods);
+    seq(siblingShow+20,0x0020,0xbc10,0xbc02,0x4708);
+    w(sibling+20,ROM+siblingLabel+1);
+    seq(siblingLabel,0xb510,0x0004,0x6849);bl(siblingLabel+6,methods);seq(siblingLabel+10,0x0020,0xbc10,0xbc02,0x4708);
+    seq(small-10,0x2010);bl(small-8,alloc);lit(small-4,3,small+0x40,ROM+sibling);
+    seq(small-2,0x2400,0x6003,0x2314,0x6084,0x60c3,0x6044,0x9002,0x2030);bl(small+14,alloc);
     const emit=0x2ed0,action=0x2e70;
     w(widget+4,ROM+action+1);seq(action,0x2300,0xb5f0,0x0007,0x6043,0x7203,0x684b,0x3708,0x0004);
     bl(shown+0x640+10,emit);
     seq(emit,0x0033,0x3324,0x009b,0x18e3,0x685b,0x9304,0x68bb,0x9305,0x681b,0x685a,0x9207);
     seq(emit+22,0xaa24,0x9916,0x9222,0x4691,0x9a17,0xad22,0x0028,0x188a,0x2300);
     bl(emit+40,methods);seq(emit+44,0x002a,0x9b07,0x9905,0xa81c);bl(emit+52,thunk);
+    const show=0x3100,display=0x3180,other=show+0x34;
+    seq(emit+56,0x9804,0xa91c);bl(emit+60,methods);seq(emit+64,0xa81c);bl(emit+66,methods);
+    seq(emit+70,0x0028);bl(emit+72,methods);bl(emit+76,show);
+    seq(show,0x23b4,0x005b,0x5ce3,0x2b00,0xd100,0xe001,0x0033,0x3330,0x009b,0x18e3,0x68b9,0x685b,0x9304,0x680b,0x0028,0x681b);
+    bl(show+32,thunk);seq(show+36,0x9804,0x0029);bl(show+40,methods);
+    seq(other,0x2386,0x33ff,0x5ce6,0x2e00,0xd000,0xe001,0x0020,0xa916,0x3030);bl(other+18,methods);
+    seq(other+22,0x68b9,0x680b,0x0028,0x681b);bl(other+30,thunk);
+    seq(other+34,0x2385,0x009b,0x0029,0x18e0);bl(other+42,methods);
+    w(widget,ROM+display+1);
+    seq(display,0x0002,0x000b,0xb510,0x0004,0x3208,0x6002,0x3318,0xcb06,0x2300,0x188a);
+    bl(display+20,methods);seq(display+24,0x0020,0xbc10,0xbc02,0x4708);
+    const again=shown+0xc3e;
+    seq(again-10,0x2270,0x805a,0x2d00,0xd000,0xe7fa);
+    seq(again,0x23be,0x005b,0x58e2,0x3b04,0x58e1,0x6823,0x0020,0x6c9b);
+    bl(again+16,thunk);seq(again+20,0x2800,0xd100,0xe7ed);
+    const panel=shown+0xc86;
+    seq(panel,0x23b4,0x005b,0x5ce3,0x2b00,0xd105,0x236a,0x33ff,0x5ce3,0x2b00,0xd100,0xe001);
+    seq(panel+22,0x6a67,0xab24,0x469a,0xad22,0x455f,0xd03f);
+    seq(panel+48,0x465c,0x68b9,0x680b,0x0028,0x681b);
+    bl(panel+58,thunk);seq(panel+62,0x68bb,0x685b,0x469b,0x686b,0x682e);
+    const commit=shown+0xd2c;
+    seq(commit-18,0x3101);bl(commit-16,methods);
+    seq(commit-12,0x683f,0x42bc,0xd1c8,0x464c,0x6823,0x0021,0x6b1b,0x0028);
+    bl(commit+4,thunk);seq(commit+8,0x2385,0x0027,0x009b,0x18e6,0x686b);
     const built=prepare(image),site=built.sites.get(ROM+at);
     assert.deepEqual([...site.targets],[ROM+builder+1]);
     const f=new Function("g","R",site.code),R=[],obj=0x02003400;
@@ -471,13 +509,25 @@ for(let n=0;n<2;n++){
     }
     for(const [site,method,receiver] of [[render,label,1],[shown+0x368,boolean,0],[shown+0x640,boolean,0]]){
         const hit=built.sites.get(ROM+site),select=new Function("R","g",hit.code);
-        assert.deepEqual([...hit.targets],[ROM+method+1]);
+        assert.deepEqual([...hit.targets],(site===render?[ROM+method+1,ROM+siblingLabel+1]:[ROM+method+1]));
         R[7]=node;R[13]=0x03002400;R[0]=R[13]+88;R[receiver]=obj;R[3]=ROM+widget;
         const state={rw:a=>a===node+8?obj:a===obj?ROM+widget:77};
         select(R,state);assert.equal(R[3],ROM+method+1);
         R[3]=ROM+widget;R[receiver]+=4;select(R,state);assert.equal(R[3],77);
         const bad=Buffer.from(image);bad[site-2]^=1;
         assert.equal(prepare(bad).sites.has(ROM+site),false);
+    }
+    const labelPlace=built.sites.get(ROM+render);
+    assert(labelPlace.targets.has(ROM+siblingLabel+1));
+    R[7]=node;R[13]=0x03002400;R[1]=obj;R[0]=R[13]+88;R[3]=ROM+sibling;
+    const selectSibling=new Function("R","g",labelPlace.code);
+    const siblingCtx={rw:a=>a===node+8?obj:a===obj?ROM+sibling:77};
+    selectSibling(R,siblingCtx);assert.equal(R[3],ROM+siblingLabel+1);
+    R[3]=ROM+sibling;selectSibling(R,{rw:a=>a===obj?ROM+widget:siblingCtx.rw(a)});assert.equal(R[3],77);
+    for(const at of [siblingType+8,small+4,siblingLabel+4]){
+        const bad=Buffer.from(image);bad[at]^=1;
+        const candidate=prepare(bad).sites.get(ROM+render);
+        assert(candidate.targets.has(ROM+label+1));assert(!candidate.targets.has(ROM+siblingLabel+1));
     }
     const actionSite=built.sites.get(ROM+emit+18),doAction=new Function("R","g",actionSite.code);
     assert.deepEqual([...actionSite.targets],[ROM+action+1]);
@@ -488,6 +538,44 @@ for(let n=0;n<2;n++){
     for(const at of [emit+14,emit+20,emit+46,emit+52,action]){
         const bad=Buffer.from(image);bad[at]^=1;assert.equal(prepare(bad).sites.has(ROM+emit+18),false);
     }
+    const present=built.sites.get(ROM+show+30),doShow=new Function("R","g",present.code);
+    assert.deepEqual([...present.targets],[ROM+display+1,ROM+siblingShow+1]);
+    R[1]=obj;R[3]=ROM+widget;R[0]=R[5]=0x03002200;
+    doShow(R,ctx);assert.equal(R[3],ROM+display+1);
+    R[3]=ROM+widget;R[1]+=4;doShow(R,ctx);assert.equal(R[3],77);
+    R[3]=ROM+sibling;R[1]=obj;doShow(R,siblingCtx);assert.equal(R[3],ROM+siblingShow+1);
+    const badShow=Buffer.from(image);badShow[siblingShow+8]^=1;
+    assert.deepEqual([...prepare(badShow).sites.get(ROM+show+30).targets],[ROM+display+1]);
+
+    for(const at of [emit+72,show+20,show+32,display+8]){
+        const bad=Buffer.from(image);bad[at]^=1;
+        assert.equal(prepare(bad).sites.has(ROM+show+30),false);
+    }
+    assert.deepEqual([...built.sites.get(ROM+other+28).targets],[ROM+display+1,ROM+siblingShow+1]);
+    const wrong=Buffer.from(image);wrong[other+22]^=1;
+    assert(prepare(wrong).sites.has(ROM+show+30));
+    assert(!prepare(wrong).sites.has(ROM+other+28));
+    const alt=Buffer.from(image),o=0x3360,pool=o+0x20;
+    alt.writeUInt16LE(0x4900|((pool-((o+4)&~3))/4),o);
+    alt.writeUInt32LE(ROM+sibling,pool);
+    [0x6039,0x0039,0x2200,0x61b8,0x2020,0x310c,0x607a,0x6139,0x60f9,0x617a,0x61fa,0x543a,0x9800,0x9c03]
+        .forEach((op,i)=>alt.writeUInt16LE(op,o+2+i*2));
+    alt.writeUInt16LE(0,small+4); // remove the small-object producer
+    alt.writeUInt32LE(ROM+label+1,sibling+20);
+    alt.writeUInt32LE(ROM+display+1,sibling);
+    assert(prepare(alt).sites.get(ROM+render).inheritedOptions.some(s=>s.base===ROM+sibling));
+    assert(prepare(alt).sites.get(ROM+show+30).inheritedOptions.some(s=>s.base===ROM+sibling));
+    alt[o+12]^=1;
+    assert(!prepare(alt).sites.get(ROM+render).inheritedOptions.some(s=>s.base===ROM+sibling));
+    assert.deepEqual([...built.sites.get(ROM+again+14).targets],[ROM+ptr+1]);
+    const alienAgain=Buffer.from(image);alienAgain[again+16]^=1;
+    assert(!prepare(alienAgain).sites.has(ROM+again+14));
+    assert.deepEqual([...built.sites.get(ROM+panel+56).targets],[ROM+display+1,ROM+siblingShow+1]);
+    const wrongPanel=Buffer.from(image);wrongPanel[panel+52]^=1;
+    assert(!prepare(wrongPanel).sites.has(ROM+panel+56));
+    assert.deepEqual([...built.sites.get(ROM+commit).targets],[ROM+fin+1]);
+    const wrongCommit=Buffer.from(image);wrongCommit[commit-2]^=1;
+    assert(!prepare(wrongCommit).sites.has(ROM+commit));
     const p0=prepare(image).tables;
     assert.deepEqual([...p0.keys()],[ROM+leaf]);assert.equal(p0.get(ROM+leaf).update,ROM+u+1);
     for(const [a,value,width] of [[p-0x2a2,0xf000,2],[p-0xae,0x6022,2],[p-2,0x0021,2],

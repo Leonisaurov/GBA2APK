@@ -741,6 +741,39 @@ module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
         }
         if(consumers.size>=32)break;
     }
+    const eq=(p,...ops)=>fit(p,ops.length*2)&&ops.every((v,i)=>h(p+i*2)===v);
+    for(const [p,target] of calls){
+        // A fenced list panel compares an owned String with a cart label.
+        // The wrapper measures R1, then compares exactly that many bytes.
+        if(!eq(target,0xb570,0x0005,0x6846,0x0008,0x000c)||
+            consumers.get(calls.get(target+10))?.argument!==0||
+            !eq(target+14,0x0003,0x2000,0x429e,0xd002,0xbc70,0xbc02,0x4708,0x2e00,0xd007,0x0032,0x0021,0x6828)||
+            !eq(calls.get(target+38),0xb530,0x2400,0x3901,0x42a2,0xd101,0x2000,0xe005,0x5d03,0x3401,0x5d0d,0x42ab,0xd0f6,0x1b58,0xbc30,0xbc02,0x4708)||
+            !eq(target+42,0x4243,0x4158,0xe7f2,0x2001,0xe7f0)||
+            !eq(p-22,0x2205,0x4641,0x0030)||calls.get(p-16)!==calls.get(target+38)||
+            !eq(p-12,0x23c0,0x2800,0xd100)||!eq(p-4,0x0028,0x9903)||!eq(p+4,0x2800,0xd100))continue;
+        const producer=p-0x18e;
+        if(!eq(producer-6,0xad22,0x455f,0xd03f)||!fit(producer,4)||(h(producer)&0xff00)!==0x4b00||
+            !eq(producer+2,0x9303)||!eq(producer+6,0x9304)||!eq(producer+10,0x46a1,0x4698,0x465c,0x68b9,0x680b))continue;
+        let overwritten=false;
+        for(let q=producer+4;q<p;q+=2)if((h(q)&0xf8ff)===0x9003){overwritten=true;break;}
+        if(overwritten)continue;
+        const pool=((producer+4)&~3)+4*(h(producer)&255);
+        if(!fit(pool,4)||pool>=producer-6&&pool<p+4)continue;
+        const address=rom.readUInt32LE(pool),off=address-ROM;
+        let text="";
+        for(let j=0;j<=64&&fit(off+j,1);j++){
+            const c=rom.readUInt8(off+j);
+            if(c===0){
+                const intersects=(u,v)=>off<v&&u<off+j+1;
+                if(j&&!intersects(producer-6,p+4)&&!intersects(pool,pool+4)&&!intersects(target,target+52))
+                    strings.set(address,{address,bytes:j+1,text});
+                break;
+            }
+            if(c<32||c>126)break;
+            text+=String.fromCharCode(c);
+        }
+    }
     for(const [p,target] of calls){
         const consumer=consumers.get(target);
         if(!consumer)continue;
@@ -1584,6 +1617,10 @@ function scopedRangeStrings(rom,refs,find){
         // r2=last; r1=last-6; r0=SP; stack slot publishes inline destination.
         if(eq(p-8,[0x2300,0x1f91,0x4668,0x9500])){
             producer=p-10;length=6;
+        }else if(eq(p-20,[0x6a62,0x3324,0x429a,0xd018])&&
+            eq(p-10,[0x2300,0x1f51,0x4668,0xad02,0x9500])&&
+            eq(p+4,[0x0020,0x30a9,0x30ff,0x4669])&&fit(bl(p+12),2)){
+            producer=p-12;length=5;
         }else if(eq(p-10,[0x0011,0x2300,0x4668,0x390a,0x9500])){
             producer=p-12;length=10;
         }else if(eq(p-18,[0x0011])&&eq(p-2,[0x9500])&&eq(p-8,[0x3909,0x2300,0xad02,0x9500])){
