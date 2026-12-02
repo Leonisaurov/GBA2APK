@@ -133,3 +133,33 @@ for(const mutate of [
     assert(!v.prepare(t.b,v.discover(t.b),{verifyLayout:true}).records.some(r=>r.src===BASE+t.mapSrc));
 }
 console.log("PASS auto video interior map destination: two relocated offsets and five rejected controls");
+function indexedSource(shift,index){
+    const t=interiorMap(shift,index,0x3cc),at=t.at,table=t.src+0x1c0;
+    const slot=at+0x18;
+    t.h(at-4,0x4900|((slot-(at&~3))>>2));t.w(slot,BASE+table);
+    t.h(at-2,0x0080);t.h(at,0x5808);
+    const stride=0x68;
+    for(let i=0;i<5;i++){
+        const p=t.mapSrc+i*stride;t.w(table+4*i,BASE+p);t.h(p,0);t.h(p+2,0x19);
+    }
+    return {...t,sourceTable:table,stride};
+}
+for(const [shift,index] of [[0,1],[0x100,3]]){
+    const t=indexedSource(shift,index),tags=v.discover(t.b),plan=v.prepare(t.b,tags,{verifyLayout:true});
+    const found=plan.records.filter(r=>r.src>=BASE+t.mapSrc);
+    assert.equal(found.length,4);
+    assert(found.every((r,i)=>r.src===BASE+t.mapSrc+i*t.stride&&r.dest===0x0600fbcc-index*2048&&r.kind==="map"));
+    const java=plan.sites.get(BASE+t.at);
+    assert(java.includes("R[0]==12")&&!java.includes("R[0]==16")&&java.endsWith("g.rw(R[1]+R[0]);"));
+}
+for(const mutate of [
+    t=>t.h(t.at-2,0x0040), t=>t.h(t.at,0x580c), // wrong scale or destination register
+    t=>t.w(t.sourceTable+12,BASE+t.mapSrc+4*t.stride), // gap
+    t=>t.h(t.mapSrc+t.stride+2,0x18), // unequally sized
+    t=>t.h(t.at+4,0x46c0), // missing destination-table dereference (not VRAM)
+]){
+    const t=indexedSource(0,1);mutate(t);
+    const p=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    assert(!p.sites.has(BASE+t.at)&&!p.records.some(r=>r.src>=BASE+t.mapSrc));
+}
+console.log("PASS auto video source catalog: 4 equal maps, no fifth, two layouts and five rejected shapes");

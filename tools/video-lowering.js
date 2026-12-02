@@ -29,7 +29,7 @@ function classify(dest,len,mode,cfg){
 // and LCD setup independently witnesses how its destination is interpreted.
 // The emitted guard also checks the live configuration: binary matches are
 // not a dominance proof and a game may reconfigure layers after startup.
-exports.discover=function(rom){
+exports.discover=function(rom,sourceSites=null){
     const entries=new Set(exports.loaders(rom));
     if(!entries.size)return "";
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
@@ -97,6 +97,37 @@ exports.discover=function(rom){
             if(classify(dest,len,mode,cfg)!=="map")continue;
         }else if(!classify(dest,len,mode,cfg))continue;
         if(!add(target,src,dest,len,classify(dest,len,mode,cfg)))return "";
+    }
+    // The entire source table is proved by four consecutive equal-sized
+    // packed maps, and the consumer forwards the exact selected map to
+    // one screen block. A neighboring word is not part of the table.
+    if(layout)for(const at of calls){
+        const start=at-18,codeSize=20;
+        if(!mapped(start,codeSize)||h(start+2)!==0x0080||h(start+4)!==0x5808||
+            (h(at-10)&0xf83f)!==0x6809||h(at-6)!==0x1889||h(at-2)!==0x469e)continue;
+        const sourceTable=load(start,1),destTable=load(start+6,1),delta=load(at-8,2),target=load(at-4,3);
+        if(sourceTable===null||destTable===null||delta===null||target===null||
+            !entries.has(target|1)||(target&1)||(delta&3)||delta>=2048)continue;
+        const so=sourceTable-base,d=destTable-base,index=(h(at-10)>>>6)&31;
+        const pools=[start,start+6,at-8,at-4].map(slot);
+        const protectedRanges=[[start,codeSize],[target-base,op.length*2],...pools.map(p=>[p,4])];
+        const blocked=(p,n)=>protectedRanges.some(([a,m])=>overlap(a,m,p,n));
+        if((so&3)||(d&3)||index>=4||!mapped(so,16)||!mapped(d,16)||overlap(so,16,d,16)||
+            blocked(so,16)||blocked(d,16)||pools.some(p=>overlap(p,4,start,codeSize))||
+            (mode&(0x100<<index))===0)continue;
+        const screen=cfg.map(v=>0x06000000+((v>>>8)&31)*2048);
+        if(screen.some((address,i)=>w(d+4*i)!==address))continue;
+        const dest=screen[index]+delta, src=w(so),off=src-base;
+        if((off&3)||!mapped(off,4)||h(off)!==0)continue;
+        const len=h(off+2)*4,stride=4+len;
+        if(!len||delta+len>2048||classify(dest,len,mode,cfg)!=="map"||!mapped(off,4*stride)||
+            blocked(off,4*stride)||overlap(off,4*stride,so,16)||overlap(off,4*stride,d,16))continue;
+        const group=Array.from({length:4},(_,i)=>off+i*stride);
+        if(group.some((p,i)=>w(so+4*i)!==base+p||h(p)!==0||h(p+2)*4!==len))continue;
+        for(const p of group)if(!add(target,base+p,dest,len,"map"))return "";
+        if(sourceSites)sourceSites.set(base+start+4,
+            `R[0] = `+group.map((p,i)=>`R[1]==${hex(sourceTable)} && R[0]==${i*4} ? ${hex(base+p)} : `).join("")+
+            "g.rw(R[1]+R[0]);");
     }
     // Appending up to two already witnessed packed tile ranges may advance
     // the destination. Require the exact owned records, not just plausible
@@ -194,7 +225,12 @@ exports.prepare=function(rom,observations,{verifyLayout=false}={}){
     // Índices observados en pequeñas tablas de punteros a mapas. Otras
     // entradas deben seguir fallando, no se copia la tabla completa.
     const maps=new Set(Array.from(records.values()).map(r=>r.src));
-    for(const p of maps.size?candidateOffsets(rom,0xfe00,0x5800,0xc4,rom.length-1):[]){
+    if(verifyLayout&&maps.size){
+        const sourceSites=new Map();
+        const proved=exports.discover(rom,sourceSites);
+        if(proved===observations)for(const [site,java] of sourceSites)sites.set(site,java);
+    }
+    for(const p of !verifyLayout&&maps.size?candidateOffsets(rom,0xfe00,0x5800,0xc4,rom.length-1):[]){
         const i=rom.readUInt16LE(p), prev=rom.readUInt16LE(p-2), before=rom.readUInt16LE(p-4);
         const reverse=(prev&0xf800)===0x4800;
         const shift=reverse?before:prev, ldr=reverse?prev:before;
