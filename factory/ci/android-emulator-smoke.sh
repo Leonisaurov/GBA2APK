@@ -10,12 +10,28 @@ digest=$(<"$work/fixture-id")
 [[ "$digest" =~ ^[0-9a-f]{16}$ ]] || exit 2
 package="com.gba2apk.install.g$digest"
 component="$package/com.gba2apk.game.MainActivity"
-adb_run() { timeout --kill-after=2s 8s adb -s emulator-5554 "$@"; }
+adb_bounded() {
+    local phase=$1 budget=$2 status
+    shift 2
+    if timeout --kill-after=2s "$budget" adb -s emulator-5554 "$@"; then
+        return 0
+    else
+        status=$?
+        printf 'ADB %s failed: exit %s (budget %s)\n' "$phase" "$status" "$budget" >&2
+        return "$status"
+    fi
+}
+adb_run() { adb_bounded "command $1" 8s "$@"; }
+adb_png() { adb_bounded "PNG screenshot $1" 12s exec-out screencap -p; }
+adb_touch() {
+    local phase=$1 x=$2 y=$3
+    adb_bounded "touch $phase" 20s shell input swipe "$x" "$y" "$x" "$y" "$hold_ms"
+}
 on_exit() {
     local status=$?
     if (( status != 0 )); then
         set +e
-        adb_run exec-out screencap -p > "$diag/failure.png"
+        adb_png failure > "$diag/failure.png"
         adb_run logcat -b crash -b main -d -t 300 > "$diag/logcat.log"
         adb_run shell dumpsys activity activities > "$diag/activities.log"
     fi
@@ -47,7 +63,7 @@ wait_pixels() {
     shift 2
     for attempt in {1..10}; do
         foreground || return 1
-        if adb_run exec-out screencap > "$work/$capture.rgba" &&
+        if adb_bounded "raw screenshot $capture" 12s exec-out screencap > "$work/$capture.rgba" &&
             python3 "$pixels" "$work/$capture.rgba" "$expected" "$@"; then
             return 0
         fi
@@ -57,19 +73,19 @@ wait_pixels() {
 }
 read -r width height base_x < <(wait_pixels before start)
 printf 'Baseline rendered at x=%s\n' "$base_x"
-adb_run exec-out screencap -p > "$diag/before.png"
+adb_png before > "$diag/before.png"
 # A loaded cold AVD may only sample one frame during a short touch.
 hold_ms=1500
 right_x=$(( width * 175 / 1000 )); right_y=$(( height * 296 / 500 ))
-adb_run shell input swipe "$right_x" "$right_y" "$right_x" "$right_y" "$hold_ms"
+adb_touch Right "$right_x" "$right_y"
 read -r _ _ moved_x < <(wait_pixels after right "$base_x")
 printf 'Right rendered at x=%s after %s ms hold\n' "$moved_x" "$hold_ms"
-adb_run exec-out screencap -p > "$diag/after.png"
+adb_png after > "$diag/after.png"
 start_x=$(( width * 565 / 1000 )); start_y=$(( height * 457 / 500 ))
-adb_run shell input swipe "$start_x" "$start_y" "$start_x" "$start_y" "$hold_ms"
+adb_touch Start "$start_x" "$start_y"
 read -r _ _ reset_x < <(wait_pixels reset start)
 printf 'Start restored x=%s after %s ms hold\n' "$reset_x" "$hold_ms"
-adb_run exec-out screencap -p > "$diag/reset.png"
+adb_png reset > "$diag/reset.png"
 sleep 2
 foreground
 printf 'PASS detached Android render + touch: PID %s, marker x=%s -> %s -> %s\n' \
