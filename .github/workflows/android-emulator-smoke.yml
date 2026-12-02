@@ -95,6 +95,7 @@ jobs:
           emulator-port: 5554
           cores: 2
           ram-size: 2048M
+          disk-size: 4G
           disable-linux-hw-accel: false
           emulator-boot-timeout: 300
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
