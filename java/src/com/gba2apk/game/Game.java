@@ -2121,7 +2121,9 @@ public final class Game {
                     if(raster==activeRaster)paletteRowsSampled=lineNo+1;
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
-                    raster[line+BLEND_SAMPLE+1]=io[0x54]&31;
+                    // Low 5 bits remain BLDY. The four 6-bit compositing
+                    // masks are independent of rectangle bounds.
+                    raster[line+BLEND_SAMPLE+1]=(io[0x54]&31)|(currentWindowMasks()<<5);
                     raster[line+OBJ_MOSAIC_SAMPLE]=io[0x4d]&15;
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
@@ -2176,16 +2178,25 @@ public final class Game {
         int first=bounds>>>8,last=bounds&255;
         return first<=last?pos>=first&&pos<last:pos>=first||pos<last;
     }
+    private int currentWindowMasks(){
+        return (io[0x48]&63)|((io[0x49]&63)<<6)|((io[0x4a]&63)<<12)|((io[0x4b]&63)<<18);
+    }
+    private static int lineWindowMasks(int[] raster,int line,int fallback){
+        if(raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0)return fallback;
+        return raster[line+BLEND_SAMPLE+1]>>>5;
+    }
     private void defineWindows(int ctrl,int[] raster){
         int horizontal=raw16(io,0x40)|(raw16(io,0x42)<<16),y0=raw16(io,0x44),y1=raw16(io,0x46);
+        int fixedMasks=currentWindowMasks();
         for(int y=0;y<H;y++){
+            int masks=lineWindowMasks(raster,y*RASTER_FIELDS,fixedMasks);
             int widths=raster==null?horizontal:raster[y*RASTER_FIELDS+WINDOW_SAMPLE];
             int x0=widths&65535,x1=widths>>>16;
             boolean v0=(ctrl&0x2000)!=0&&windowRange(y,y0),
                 v1=(ctrl&0x4000)!=0&&windowRange(y,y1);
             for(int x=0;x<W;x++)
-                windows[y*W+x]=(byte)(v0&&windowRange(x,x0)?(io[0x48]&63)|RECTANGULAR_WINDOW:
-                    v1&&windowRange(x,x1)?(io[0x49]&63)|RECTANGULAR_WINDOW:io[0x4a]&63);
+                windows[y*W+x]=(byte)(v0&&windowRange(x,x0)?(masks&63)|RECTANGULAR_WINDOW:
+                    v1&&windowRange(x,x1)?((masks>>>6)&63)|RECTANGULAR_WINDOW:(masks>>>12)&63);
         }
     }
     private static int effect(int c,int d,int a,int b){
@@ -2252,7 +2263,7 @@ public final class Game {
             int displaySample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
             int rowBack=(displaySample&3)==0?back:displaySample>>>2;
             int style=(blend>>>6)&3,fa=Math.min(16,(blend>>>16)&31),fb=Math.min(16,(blend>>>24)&31);
-            int fy=Math.min(16,raster==null?fixedY:raster[sample+1]);
+            int fy=Math.min(16,raster==null?fixedY:raster[sample+1]&31);
             boolean colorFx=usesColorEffects(blend);
             int held=0,heldPriority=99,objMosaicH=1+(raster==null?fixedMosaic:raster[y*RASTER_FIELDS+OBJ_MOSAIC_SAMPLE]);
             for(int i=y*W,x=0;x<W;i++,x++){
@@ -2377,6 +2388,7 @@ public final class Game {
         // horizontal resolved-layer latch. Mid-frame MOSAIC changes require
         // a separate hardware phase oracle.
         int mosaicHeight=1+((io[0x4d]>>>4)&15);
+        int fixedMasks=maskOnly?currentWindowMasks():0;
         for(int i=0;i<128;i++){
             int a0=raw16(oam,i*8),a1=raw16(oam,i*8+2),a2=raw16(oam,i*8+4),shape=a0>>>14;
             boolean rot=(a0&0x100)!=0,doubled=rot&&(a0&0x200)!=0;
@@ -2399,6 +2411,7 @@ public final class Game {
               // line, clamped to this OBJ's top, before either transform.
               int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,mosaicHeight)-oy);
               byte[] colors=maskOnly?null:layerPalette(raster,oy+y);
+              byte stencil=maskOnly?(byte)(lineWindowMasks(raster,(oy+y)*RASTER_FIELDS,fixedMasks)>>>18):0;
               for(int x=Math.max(0,-ox),xs=Math.min(bw,W-ox);x<xs;x++){
                 int u,v;
                 if(rot){
@@ -2411,7 +2424,7 @@ public final class Game {
                 int c=vram[address]&255;if(!deep)c=(c>>((u&1)*4))&15;
                 int dst=(oy+y)*W+ox+x;
                 if(maskOnly){
-                    if(c!=0&&(windows[dst]&RECTANGULAR_WINDOW)==0)windows[dst]=(byte)(io[0x4b]&63);
+                    if(c!=0&&(windows[dst]&RECTANGULAR_WINDOW)==0)windows[dst]=stencil;
                 }else if((objMode!=2||c==0)&&(prio<objPri[dst]||(objColor[dst]&OBJ_OPAQUE)==0)){
                     int color=objColor[dst]&~OBJ_MOSAIC;
                     if(c!=0)color=OBJ_OPAQUE|raw16(colors,512+2*(deep?c:((a2>>>12)*16+c)))|
