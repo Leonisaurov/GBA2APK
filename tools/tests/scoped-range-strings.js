@@ -174,3 +174,52 @@ for(let i=0;i<2;i++){
     }
 }
 console.log("PASS two disjoint stack-label callers, retained end provenance, exact bytes and original read fallback");
+for(let i=0;i<2;i++){
+    const {b,ctor,bank,src,alloc}=fixture(i*0x100),p=0x1100+i*0x40,peer=p-0x26,
+        pool=p+0x60,begin0=src+0x100,begin1=begin0+12,open=alloc+0x18,draw=alloc+0x48,prime=alloc+0x60;
+    const h=(a,v)=>b.writeUInt16LE(v,a),seq=(a,...ops)=>ops.forEach((op,n)=>h(a+2*n,op));
+    const bl=(a,q)=>{const d=(q-a-4)>>1;seq(a,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    const lit=(a,q,v)=>{h(a,0x4b00|((q-((a+4)&~3))/4));b.writeUInt32LE(v,q);};
+    seq(p-0xdc,0xad16);lit(p-0xda,pool,ROM+begin0);
+    seq(p-0xd8,0x9a0f,0x0019,0x0028,0x4698);bl(p-0xd0,open);
+    seq(open,0x0003,0x3308,0xb570,0x0004,0x1e0d,0x6003,0xd00c,0x0008);
+    lit(p-0x74,pool+4,ROM+begin1+4);seq(p-0x72,0x9305);
+    seq(p-0x6c,0x4643,0x3306,0x9303);seq(p-0x5e,0xaf18);
+    bl(p-0x5c,prime);h(prime,0x4770);h(draw,0x4770);
+    seq(peer-10,0x9a03,0x2300,0x1f91,0x0028,0x602f);
+    seq(p-10,0x9a05,0x2300,0x1f11,0x0028,0x602f);
+    for(const [f,y,x] of [[peer,0x220c,0x210b],[p,0x2210,0x210e]]){
+        bl(f,ctor);seq(f+4,0x0028,y,x);bl(f+10,draw);seq(f+14,0x6828,0x42b8,0xd003);
+    }
+    const names=i===0?["Stop: ","Back"]:["Score:","Again".slice(0,4)];
+    b.write(names[0]+"outside",begin0);b.write(names[1]+"neighbor",begin1);
+    const reduced=x=>scopedStringCopies(x,[bank]).armSites.get(bank.dest+204)??[];
+    const links=[peer,p].map(q=>`==0x${(ROM+q+5).toString(16)}`);
+    const cases=reduced(b);assert.equal(cases.length,2);
+    assert.ok(links.every(link=>cases.some(c=>c.guard.includes(link))));
+    assert.equal(scopedStringCopies(b,[bank]).strings.some(x=>[ROM+begin0,ROM+begin1].includes(x.address)),false);
+    for(const [fn,text,start,slot] of [[peer,names[0],begin0,3],[p,names[1],begin1,5]]){
+        const item=cases.find(c=>c.guard.includes(`==0x${(ROM+fn+5).toString(16)}`));
+        const run=new Function("R","g","Program",`if(${item.guard}){${item.assignment.replace(".charAt(",".charCodeAt(")}return true;}return false;`);
+        const source=ROM+start,R=Array(16).fill(0),sp=0x03005000,d=sp+120,owner=sp+112,
+            P={NO_CARTRIDGE:true,ROM_LENGTH:b.length};
+        const mem=new Map([[owner,d],[sp,d],[sp+4,ROM+ctor+0x45],[sp+20,ROM+fn+5],[sp+24+4*slot,source+text.length]]),g={rw:x=>mem.get(x)??0,cond:x=>x===10};
+        R[13]=sp;R[14]=bank.dest+228;R[6]=owner;R[7]=d;R[4]=text.length;R[5]=source;
+        const init=j=>{R[0]=d+j;R[1]=source+j;R[2]=text.length-1-j;};
+        for(let j=0;j<text.length;j++){
+            init(j);assert.ok(run(R,g,P));assert.equal(R[3],text.charCodeAt(j));assert.equal(R[1],source+j+1);
+        }
+        init(text.length);assert.equal(run(R,g,P),false,"exclude neighbor or NUL");
+        for(const reg of [0,1,2,4,5,6,7,13,14]){
+            init(0);R[reg]++;assert.equal(run(R,g,P),false);R[reg]--;
+        }
+        for(const [addr,value] of mem){
+            init(0);mem.set(addr,value+4);assert.equal(run(R,g,P),false);mem.set(addr,value);
+        }
+    }
+    for(const [a,v] of [[p-0x72,0x9304],[p-0x6a,0x3307],[p-0x5e,0xaf17],[p-2,0x602e],
+        [peer+4,0x0020],[open,0x0001],[p+12,0xf800]]){
+        const c=Buffer.from(b);c.writeUInt16LE(v,a);assert.equal(reduced(c).length,0);
+    }
+}
+console.log("PASS both paired short dialog labels, stack owners, byte limits, and live mutation fallback");
