@@ -530,6 +530,49 @@ function prepare(rom,crtBanks=[]){
             if(rows.length)sites.set(ROM+s,{code:`R[3]=${rows.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+${slot});`,
                 targets:new Set(rows.map(x=>x.target)),inheritedOptions:rows});
         }
+        const cleanup=w(base-ROM+16)-ROM-1,release=cleanup+0xc2,global=lit(cleanup+4,1);
+        if(global===null||global<0x03000000||global>0x03007ffc||(global&3)||
+            !eq(cleanup,0xb5f0,0x46c6)||!eq(cleanup+6,0x4680,0xb500,0x074b,0xd000)||
+            !eq(release-20,0x4643,0x4645,0x6a5c,0x3524,0x42ac,0xd009,0x68a0,0x2800,0xd04f,0x6803,0x6a1b)||
+            !eq(bl(release+2),0x4718)||!eq(release+6,0x6824,0x42ac,0xd1f5,0x4646,0x4644))continue;
+        function longDelete(t,owner){
+            const size=fit(t+0x52,2)?h(t+0x52):0;
+            return (size===0x2120||size===0x2124)&&eq(t+0x38,size,0x0020)&&bl(t+0x3c)===bl(t+22)&&eq(t,0xb5f8,0x0006)&&lit(t+4,3)===owner&&
+                eq(t+6,0x6003,0x0033,0x6980,0x3320,0x4298,0xd003,0x6a31,0x3101)&&fit(bl(t+22),2)&&
+                eq(t+26,0x0037,0x68f4,0x370c,0x42bc,0xd01c,0x0023,0x68a0)&&
+                eq(t+0x4e,0x4298,0xd1ee,size,0x0020)&&bl(t+0x56)===bl(t+22)&&
+                eq(t+0x5a,0x42bd,0xd1f2,0x0030,0x2130)&&bl(t+0x62)===bl(t+22)&&
+                eq(t+0x66,0x0030,0xbcf8,0xbc02,0x4708);
+        }
+        const mainDelete=w(off+32)-ROM-1;
+        if(!longDelete(mainDelete,v))continue;
+        const wrapper=cleanup+0x1b4,links=[];
+        const afterRelease=[0x23e0,0x58e8,0x002b,0x002a,0x33e8,0x32e0,0x4298,0xd003];
+        if(fit(ancestor-ROM,20)&&w(ancestor-ROM+16)===ROM+cleanup+1){
+            if(lit(wrapper,3)===ancestor&&eq(wrapper+2,0xb570,0x6003,0x0005)&&
+                bl(wrapper+8)===cleanup&&eq(wrapper+12,...afterRelease))links.push(ROM+wrapper+13);
+            for(const q of find(rom,0xffff,0x602b,HEADER+16,rom.length-27)){
+                if(!eq(q-2,0x0028)||lit(q-4,3)!==ancestor||bl(q+2)!==cleanup||
+                    !eq(q-18,0x33ff,0x4298,0xd003,0x6819,0x3101)||bl(q-8)!==bl(mainDelete+22)||
+                    !eq(q+6,...afterRelease))continue;
+                links.push(ROM+q+7);
+                if(links.length>64){links.length=0;break;}
+            }
+        }
+        const rootGuard=links.length?`(g.rw(R[8])==${hex(base)}||g.rw(R[8])==${hex(ancestor)}&&${ram(13,24)}&&(${links.map(l=>`g.rw(R[13]+20)==${hex(l)}`).join("||")}))`:
+            `g.rw(R[8])==${hex(base)}`;
+        const free=bl(mainDelete+22),current=sites.get(ROM+release),destructors=current?.inheritedOptions??[];
+        if(current&&!current.inheritedOptions)continue;
+        for(const candidate of variants){
+            const target=w(candidate.base-ROM+32),t=target-ROM-1;
+            if(!(target&1)||
+                !longDelete(t,candidate.base)&&
+                    !(eq(t,0xb510,0x0004,0x2110)&&bl(t+6)===free&&eq(t+10,0x0020,0xbc10,0xbc02,0x4708)))continue;
+            const check=`R[3]==${hex(candidate.base)}&&${ram(8,4)}&&${ram(4,12)}&&${ram(0,4)}&&${rootGuard}&&g.rw(R[4]+8)==R[0]&&g.rw(R[0])==R[3]`;
+            if(!destructors.some(r=>r.check===check))destructors.push({base:candidate.base,check,target});
+        }
+        if(destructors.length)sites.set(ROM+release,{code:`R[3]=${destructors.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+32);`,
+            targets:new Set(destructors.map(x=>x.target)),inheritedOptions:destructors});
     }
     // Once built, concrete option entries can be finalized by three
     // routes through the same bounded ancestor method, preserving the

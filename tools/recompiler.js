@@ -899,6 +899,29 @@ const MAX_INSTR_PER_BLOCK = 400;   // Bloques de datos "traducibles" terminan aq
 const blocks = [];                    // {key, addr, thumb, lines, ncalls}
 const visited = new Set();            // keys
 const discarded = new Set();          // trayectorias que no dieron bloque (no re-lifrar)
+const directThumbReturns=new Set(),longThumbRejected=new Set();
+function provedLongThumbEnd(at){
+  let emptyRun=0,meaningful=0;
+  for(let p=at,n=0;n<2048;p+=2,n++){
+    const off=p-ROM_BASE;
+    if(off<0xc0||off+2>erasedTail)return false;
+    const h=romU16(off),hi=h&0xf800,next=hi===0xf000&&off+4<=erasedTail?romU16(off+2):null;
+    if(h===0||h===0x46c0){if(++emptyRun>16)return false;}else{emptyRun=0;meaningful++;}
+    if(h===0xffff||translateThumb(h,p,next)===null)return false;
+    const flow=thumbFlow(h,next);
+    if(flow.term){
+      if(!meaningful)return false;
+      if(flow.term==="uncond"){const to=flow.target(p)-ROM_BASE;return to>=0xc0&&to+2<=erasedTail;}
+      return h===0x4770||(h&0xff00)===0xbd00; // direct framed return, not unexplained transfer
+    }
+    if(hi===0xf000||(h&0xfe00)===0xde00)return false; // dangling BL/SWI
+    if(typeof flow.target==="function"){
+      const to=flow.target(p)-ROM_BASE;
+      if(to<0xc0||to+2>erasedTail)return false;
+    }
+  }
+  return false;
+}
 
 // (los objetivos de rama se recogen durante el propio BFS, ver branchTargets abajo)
 
@@ -913,6 +936,11 @@ const ninstrOf = (ls) => ls.filter(l => l.trim().startsWith("/* 0x")).length;
 // BFS iterativo (evita desbordar la pila de JS en grafos grandes).
 function buildBlockTop(addr, thumb, queue) {
   const key = ((addr & ~1) | (thumb ? 1 : 0)) >>> 0;
+  // A speculative scan may have seen this address before the actual
+  // predecessor was emitted. Retry only the prior size rejection.
+  if(directThumbReturns.has(key)&&longThumbRejected.delete(key)){
+    visited.delete(key);discarded.delete(key);
+  }
   if (visited.has(key) || discarded.has(key)) return;
   if(erasedTail!==rom.length&&addr-ROM_BASE>=erasedTail){
     paddingStarts.add(key);
@@ -941,6 +969,7 @@ function buildBlockTop(addr, thumb, queue) {
   let n = 0, succs = [];
   const directEdge=(addr,thumb,site,local=false)=>({addr,thumb,...(local?{local}:{}),
     ...(auditPath?{auditDirect:{from:key,site}}:{})});
+  let thumbMeaningful=0,thumbPaddingRun=0,thumbMaxPaddingRun=0;
   const seedTarget = (target) => {
     if (target !== null && target >= ROM_BASE && inRom(target - ROM_BASE)){
       succs.push({ addr: target & (target & 1 ? ~1 : ~3), thumb: !!(target & 1) });
@@ -987,6 +1016,8 @@ function buildBlockTop(addr, thumb, queue) {
     seenLocal.add(a >>> 0);
     if (thumb) {
       const half = romU16(off);
+      if(half===0||half===0x46c0)thumbMaxPaddingRun=Math.max(thumbMaxPaddingRun,++thumbPaddingRun);
+      else{thumbPaddingRun=0;thumbMeaningful++;}
       let next = null;
       if ((half & 0xF800) === 0xF000 && inRom(off + 2)) next = romU16(off + 2);
       const asm = disasmThumb(half, a, next);
@@ -1477,7 +1508,7 @@ function buildBlockTop(addr, thumb, queue) {
             }
           }
         }
-        succs.push({ addr: a, thumb: true, local:true });
+        succs.push({ addr: a, thumb: true, local:true, directThumbReturn:!!fl.pair });
       }
       if (javaDir && (half & 0xFF00) === 0xDF00) {
         continuation={addr:a,returns:false};
@@ -1703,19 +1734,26 @@ function buildBlockTop(addr, thumb, queue) {
     if(auditUnsupported!==null)rejectedDecodeStarts.set(key,auditUnsupported);
     discarded.add(key);return;
   }  // (dato) puro: la clave NO debe existir (UNDEF honesto, no bucle)
-  if (!term && n >= MAX_INSTR_PER_BLOCK) { discarded.add(key); return; }
+  const capped=!term&&n>=MAX_INSTR_PER_BLOCK;
+  const retainLongThumb=!!(capped&&javaDir&&thumb&&directThumbReturns.has(key)&&
+    thumbMeaningful>=32&&thumbMaxPaddingRun<=16&&provedLongThumbEnd(a));
+  if(capped&&!retainLongThumb){
+    if(thumb)longThumbRejected.add(key);
+    discarded.add(key);return;
+  }
   if (!term && inRom((a >>> 0) - ROM_BASE)) {
     continuation={addr:a,returns:true};
     lines.push(`  R[15] = 0x${(a >>> 0).toString(16)}u;`);
     lines.push(`  return;`);
-    succs.push({ addr: a >>> 0, thumb, local:true });
+    succs.push({ addr: a >>> 0, thumb, local:true, directThumbReturn:retainLongThumb });
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
     auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
     branchTargets.add(k);
-    if (!visited.has(k)) queue.push(sb);
+    if(sb.directThumbReturn)directThumbReturns.add(k);
+    if(!visited.has(k)||directThumbReturns.has(k)&&longThumbRejected.has(k))queue.push(sb);
   }
 }
 

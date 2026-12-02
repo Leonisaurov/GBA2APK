@@ -345,7 +345,7 @@ for(let n=0;n<2;n++){
 console.log("PASS relocated base-to-derived scene publications and exact child dispatch targets");
 
 for(let n=0;n<2;n++){
-    const {rom,v,type,methods,alloc,clear,thunk}=fixture(n),image=Buffer.alloc(0x5200),p=0x1800+0x80*n,
+    const {rom,v,type,methods,alloc,clear,thunk}=fixture(n),image=Buffer.alloc(0x5600),p=0x1800+0x80*n,
         mid=0x2200+0x40*n,leaf=0x2300+0x40*n,midType=0x2400,leafType=0x2420,u=0x4100,mt=0x2450,lt=0x2468;
     rom.copy(image);
     const h=(p,v)=>image.writeUInt16LE(v,p),w=(p,v)=>image.writeUInt32LE(v,p),
@@ -510,6 +510,26 @@ for(let n=0;n<2;n++){
     seq(profile-16,0x2238);lit(profile-14,1,profile+0x32,ROM+methods);seq(profile-12,0x0028);bl(profile-10,methods);
     seq(profile-6,0x4653,0x681b,0x4650,0x6c1b);bl(profile+2,thunk);
     seq(profile+6,0x0006,0x2806,0xd100,0xe000,0x2809,0xd000,0xe000);
+    const cleanup=0x5200,release=cleanup+0xc2,dead=0x5400,deadShort=0x54a0;
+    w(leaf+16,ROM+cleanup+1);w(v+16,ROM+cleanup+1);w(widget+32,ROM+dead+1);w(sibling+32,ROM+deadShort+1);
+    seq(cleanup,0xb5f0,0x46c6);lit(cleanup+4,1,cleanup+0x140,0x03002000);
+    seq(cleanup+6,0x4680,0xb500,0x074b,0xd000);
+    seq(release-20,0x4643,0x4645,0x6a5c,0x3524,0x42ac,0xd009,0x68a0,0x2800,0xd04f,0x6803,0x6a1b);
+    bl(release+2,thunk);seq(release+6,0x6824,0x42ac,0xd1f5,0x4646,0x4644);
+    seq(dead,0xb5f8,0x0006);lit(dead+4,3,dead+0x90,ROM+widget);
+    seq(dead+6,0x6003,0x0033,0x6980,0x3320,0x4298,0xd003,0x6a31,0x3101);bl(dead+22,methods);
+    seq(dead+26,0x0037,0x68f4,0x370c,0x42bc,0xd01c,0x0023,0x68a0);
+    const wrapper=cleanup+0x1b4;
+    lit(wrapper,3,cleanup+0x1f0,ROM+v);seq(wrapper+2,0xb570,0x6003,0x0005);bl(wrapper+8,cleanup);
+    seq(wrapper+12,0x23e0,0x58e8,0x002b,0x002a,0x33e8,0x32e0,0x4298,0xd003);
+    seq(dead+0x38,0x2120,0x0020);bl(dead+0x3c,methods);
+    seq(dead+0x4e,0x4298,0xd1ee,0x2120,0x0020);bl(dead+0x56,methods);
+    seq(dead+0x5a,0x42bd,0xd1f2,0x0030,0x2130);bl(dead+0x62,methods);seq(dead+0x66,0x0030,0xbcf8,0xbc02,0x4708);
+    seq(deadShort,0xb510,0x0004,0x2110);bl(deadShort+6,methods);seq(deadShort+10,0x0020,0xbc10,0xbc02,0x4708);
+    const inheritedCall=0x5500;
+    seq(inheritedCall-18,0x33ff,0x4298,0xd003,0x6819,0x3101);bl(inheritedCall-8,methods);
+    lit(inheritedCall-4,3,inheritedCall+0x30,ROM+v);seq(inheritedCall-2,0x0028,0x602b);
+    bl(inheritedCall+2,cleanup);seq(inheritedCall+6,0x23e0,0x58e8,0x002b,0x002a,0x33e8,0x32e0,0x4298,0xd003);
     const built=prepare(image),site=built.sites.get(ROM+at);
     assert.deepEqual([...site.targets],[ROM+builder+1]);
     const f=new Function("g","R",site.code),R=[],obj=0x02003400;
@@ -677,6 +697,22 @@ for(let n=0;n<2;n++){
     assert.deepEqual([...built.sites.get(ROM+profile).targets],[ROM+flag+1]);
     const badProfile=Buffer.from(image);badProfile[profile-2]^=1;
     assert(!prepare(badProfile).sites.has(ROM+profile));
+    const releaseHook=built.sites.get(ROM+release),unwind=new Function("R","g",releaseHook.code);
+    assert.deepEqual([...releaseHook.targets],[ROM+dead+1,ROM+deadShort+1]);
+    R[3]=ROM+widget;R[0]=obj;R[4]=node;R[8]=obj+0x400;
+    const cleanCtx={rw:a=>a===R[8]?ROM+leaf:a===node+8?obj:a===obj?ROM+widget:77};
+    unwind(R,cleanCtx);assert.equal(R[3],ROM+dead+1);
+    R[3]=ROM+widget;unwind(R,{rw:a=>a===R[8]?ROM+mid:cleanCtx.rw(a)});assert.equal(R[3],77);
+    const ancestorCtx={rw:a=>a===R[8]?ROM+v:a===R[13]+20?ROM+wrapper+13:cleanCtx.rw(a)};
+    R[3]=ROM+widget;R[13]=0x03002300;
+    unwind(R,ancestorCtx);assert.equal(R[3],ROM+dead+1);
+    R[3]=ROM+widget;unwind(R,{rw:a=>a===R[13]+20?0:ancestorCtx.rw(a)});assert.equal(R[3],77);
+    R[3]=ROM+widget;unwind(R,{rw:a=>a===R[13]+20?ROM+inheritedCall+7:ancestorCtx.rw(a)});
+    assert.equal(R[3],ROM+dead+1);
+    const badPublish=Buffer.from(image);badPublish[inheritedCall-2]^=1;
+    assert(!prepare(badPublish).sites.get(ROM+release).code.includes((ROM+inheritedCall+7).toString(16)));
+    const badClean=Buffer.from(image);badClean[dead+0x90]^=1;
+    assert(!prepare(badClean).sites.has(ROM+release));
     const p0=prepare(image).tables;
     assert.deepEqual([...p0.keys()],[ROM+leaf]);assert.equal(p0.get(ROM+leaf).update,ROM+u+1);
     for(const [a,value,width] of [[p-0x2a2,0xf000,2],[p-0xae,0x6022,2],[p-2,0x0021,2],
