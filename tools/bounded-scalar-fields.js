@@ -1444,6 +1444,62 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
             }));
         }
     }
+    // A renderer's independently authenticated index bank may be consumed
+    // by a two-dimensional walk instead of an immediate-index veneer. Match
+    // the actual row/column updates and the row back edge, not the asset's
+    // numeric appearance or a fixed image dimension.
+    function tiledRows(p,consumer,indexes,count){
+        if(!fit(p-18,74)||h(p)!==0x5a30||(h(p-8)&0xff00)!==0x9800||h(p-6)!==0x9000||
+            (h(p-4)&0xff00)!==0x2000||h(p-2)!==0x4348||h(p+2)!==0x9001||
+            (h(p-18)&0xff00)!==0x4e00||fromPool(p-18,h(p-18))!==indexes||
+            h(p+16)!==0x1c6d||h(p+18)!==0x1cb6||(h(p+22)&0xff00)!==0x2d00||
+            (h(p+52)&0xff00)!==0x2900||(h(p+54)&0xff00)!==0xd900||
+            p+58+((h(p+54)<<24)>>23)!==p-8||rendererAfterStore(p+2)!==consumer.entry)return null;
+        const cols=h(p+22)&255,rows=(h(p+52)&255)+1,stride=h(p-4)&255;
+        if(cols<2||rows<2||stride!==cols*2||cols*rows!==count)return null;
+        return {cols,rows,stride};
+    }
+    // Compare against a caller-owned dynamic limit. The taken branch skips
+    // a checked-index reporting call and the original LSL still executes.
+    // The emitted guard also enforces the independently verified real bank.
+    function checkedIndex(p,consumer,indexes){
+        if(!fit(p-20,26)||h(p)!==0x5a20||(h(p-20)&0xff00)!==0x4c00||
+           fromPool(p-20,h(p-20))!==indexes||(h(p-18)&0xff00)!==0x3000||
+           !(h(p-18)&255)||(h(p-16)&0xff00)!==0x9900||(h(p-14)&0xff00)!==0x3100||
+           h(p-12)!==0x4288||h(p-10)!==0xd301||(h(p-8)&0xf800)!==0xf000||
+           (h(p-6)&0xf800)!==0xf800||(h(p-4)&0xf8ff)!==0x9000||
+           h(p-2)!==0x0040||h(p+2)!==0x9001||rendererAfterStore(p+2)!==consumer.entry)return false;
+        const fail=p-4+((h(p-8)<<21)>>9)+2*(h(p-6)&2047);
+        return fit(fail,2)&&fail!==consumer.entry;
+    }
+    const scoped=new Map();
+    for(const op of [0x5a30,0x5a20])for(const p of find(rom,0xffff,op,0xd8,rom.length-3)){
+        if(!fit(p+2,2)||h(p+2)!==0x9001)continue;
+        const entry=rendererAfterStore(p+2);
+        if(!entries.has(entry))continue;
+        if(!scoped.has(entry))scoped.set(entry,[]);
+        const group=scoped.get(entry);
+        if(group.length<128)group.push({p,op});
+    }
+    for(const {consumer,indexes,indexCount} of plans){
+        for(const {p,op} of scoped.get(consumer.entry)??[]){
+            if(guards.get(ROM+p)?.has(indexes))continue;
+            if(op===0x5a30){
+                const g=tiledRows(p,consumer,indexes,indexCount);
+                if(!g)continue;
+                const col=`(R[6]-0x${indexes.toString(16)}u)`;
+                pushGuard(indexes,indexCount,p,(bank,n)=>n!==indexCount?null:{
+                    guard:`${col}>=0&&${col}<${g.stride}&&(${col}&1)==0&&R[0]>=0&&R[0]<${2*n}&&R[0]%${g.stride}==0`,
+                    assignment:`R[0]=NativeSliceTiles.index${bank}((${col}+R[0])>>>1);`
+                });
+            }else if(checkedIndex(p,consumer,indexes)){
+                pushGuard(indexes,indexCount,p,(bank,n)=>({
+                    guard:`R[4]==0x${indexes.toString(16)}u&&(R[0]&1)==0&&(R[0]>>>1)<${n}`,
+                    assignment:`R[0]=NativeSliceTiles.index${bank}(R[0]>>>1);`
+                }));
+            }
+        }
+    }
     for(const p of find(rom,0xffff,0x5a08,0xd0,rom.length-15)){
         const target=rendererAfterStore(p+2);
         const compact=entries.has(target)?compactTileSelector(rom,p,target):null;
