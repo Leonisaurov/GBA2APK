@@ -2116,15 +2116,17 @@ public final class Game {
                     }
                     // Bits 0..1 are sample status, 2..17 the backdrop,
                     // 18..25 the BG priorities, 26 the bitmap page, and 27..28 affine wrap.
-                    int priorities=0,charBases=0,mapBases=0;
+                    int priorities=0,charBases=0,mapBases=0,affineSizes=0;
                     for(int bg=0;bg<4;bg++){
                         int config=io[8+bg*2]&15;
                         priorities|=(config&3)<<(bg*2);
                         charBases|=(config>>>2)<<(bg*2);
-                        mapBases|=(io[9+bg*2]&31)<<(bg*5);
+                        int configHigh=io[9+bg*2]&255;
+                        mapBases|=(configHigh&31)<<(bg*5);
+                        if(bg>=2)affineSizes|=(configHigh>>>6)<<((bg-2)*2);
                     }
                     // Green Swap in bit 0, BG map bases in bits 1..20.
-                    raster[line+GREEN_MAP_SAMPLE]=(mapBases<<1)|(io[2]&1);
+                    raster[line+GREEN_MAP_SAMPLE]=(affineSizes<<21)|(mapBases<<1)|(io[2]&1);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
                     int wrap=((io[0x0d]>>>5)&1)|(((io[0x0f]>>>5)&1)<<1);
                     raster[line+DISPLAY_SAMPLE]=bitmapPage|(wrap*AFFINE_WRAP_BIT)|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
@@ -2400,11 +2402,13 @@ public final class Game {
         int off=0x20+(bg-2)*0x10,cfg=raw16(io,8+bg*2);
         int dx=raw16(io,off)|(raw16(io,off+4)<<16),pb=(short)raw16(io,off+2),pd=(short)raw16(io,off+6);
         int ox=affineReference(off+8),oy=affineReference(off+12),sample=AFFINE_SAMPLE+(bg-2)*3;
-        int size=128<<(cfg>>>14),chr=(cfg>>>2&3)*0x4000;
+        int chr=(cfg>>>2&3)*0x4000;
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
             int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
             boolean wrap=(display&3)==0?(cfg&0x2000)!=0:(display&(AFFINE_WRAP_BIT<<(bg-2)))!=0;
+            int sizeField=(display&3)==0?cfg>>>14:(raster[y*RASTER_FIELDS+GREEN_MAP_SAMPLE]>>>(21+2*(bg-2)))&3;
+            int size=128<<sizeField;
             int mh=bgHorizontalMosaic(cfg,raster,y),p=bgRenderPriority(cfg,bg,raster,y),
                 map=bgMapOffset(cfg,bg,raster,y);
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+sample;
