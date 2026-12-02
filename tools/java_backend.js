@@ -290,6 +290,7 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
   const groups = [];
   for (let i=0;i<sorted.length;i+=128) groups.push(sorted.slice(i,i+128));
   let privateShard=null;
+  const frameInfo=new Map((experimentalLeaf?.frameBlocks||[]).map(x=>[x.key,x])), frameShards=[];
   const leafArgs=experimentalLeaf?[experimentalLeaf.entry,experimentalLeaf.row,experimentalLeaf.rowSize,experimentalLeaf.slot,experimentalLeaf.link].map(hex).join(","):null;
   for (let i=0;i<groups.length;i++) {
     const group=groups[i];
@@ -297,7 +298,11 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
       "static int run(Game g, int key) { switch (key) {"];
     for (let n=0;n<group.length;n++){
       const b=group[n];
-      if(experimentalLeaf&&b.key===experimentalLeaf.entry){
+      if(frameInfo.has(b.key)){
+        frameShards.push({...frameInfo.get(b.key),i,n,cycles:Math.max(1,Math.round(b.ninstr*1.2))});
+        continue;
+      }
+      if(experimentalLeaf&&!experimentalLeaf.frameBlocks&&b.key===experimentalLeaf.entry){
         if(privateShard!==null)throw Error("entrada de alcance experimental duplicada");
         privateShard={i,n,cycles:Math.max(1,Math.round(b.ninstr*1.2))};
         continue;
@@ -310,9 +315,20 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     src.push("default: return 0; }}");
     if(privateShard?.i===i)
       src.push(`static int runPrivateLeaf(Game g) { if(!g.takePrivateLeaf(${hex(experimentalLeaf.entry)},${leafArgs}))return 0; f${privateShard.n}(g); return ${privateShard.cycles}; }`);
+    for(const f of frameShards.filter(x=>x.i===i)){
+      const k=hex(f.key),edges=`privateEdges${f.n}`;
+      src.push(`private static final int[] ${edges}=new int[]{${f.next.map(hex).join(",")}};`);
+      src.push(`static int runPrivateFrame${f.n}(Game g) {
+        Game.PrivateFrame permit=g.enterPrivateFrame(${k},${leafArgs});
+        if(permit==null)return 0;
+        f${f.n}(g);
+        g.advancePrivateFrame(permit,${k},${leafArgs},${experimentalLeaf.fifoDeadline},${f.ends},${edges});
+        return ${f.cycles};
+      }`);
+    }
     for (let n=0;n<group.length;n++) {
       const b=group[n];
-      src.push(`static void f${n}(Game g) { int[] R = g.R;\n`);
+      src.push(`${frameInfo.has(b.key)?"private ":""}static void f${n}(Game g) { int[] R = g.R;\n`);
       for(const line of b.lines){
         if(cartFetchTiming){
           const source=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
@@ -422,22 +438,26 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
       ...stringCopies.map((_,i)=>`    if((v=copy${i}(g,address))>=0)return v;`),
       "    return -1;", "  }").join("\n");
   }
-  if(experimentalLeaf&&privateShard===null)throw Error("entrada de alcance experimental ausente");
+  if(experimentalLeaf&&(experimentalLeaf.frameBlocks?frameShards.length!==frameInfo.size:privateShard===null))throw Error("entrada de alcance experimental ausente");
   const ordinaryRun=(stackFlashLoops?"int spent=NativeStackFlashLoops.run(g,k);if(spent>0)return spent;":"")+
     (groups.length?lookup(0,groups.length-1):"return 0;");
+  const permitTiming=experimentalLeaf?.fifoDeadline?",true":"";
+  const privateDispatch=experimentalLeaf?.frameBlocks?
+    frameShards.map(f=>`    if(k==${hex(f.key)})return JavaBlock${f.i}.runPrivateFrame${f.n}(g);`).join("\n"):
+    experimentalLeaf?`    if(k==${hex(experimentalLeaf.entry)})
+      return JavaBlock${privateShard.i}.runPrivateLeaf(g);`:"";
   const dispatch=experimentalLeaf?`
   static int run(Game g,int k){
-    if(k==${hex(experimentalLeaf.entry)})
-      return JavaBlock${privateShard.i}.runPrivateLeaf(g);
+${privateDispatch}
     if(k==${hex(experimentalLeaf.scheduler)}){
       boolean armed=g.takePrivateLeaf(k,${leafArgs});
       int ticks=runOrdinary(g,k);
-      if(armed&&ticks>0)g.mintPrivateLeaf(k,${hex(experimentalLeaf.entry)},${leafArgs});
+      if(armed&&ticks>0)g.mintPrivateLeaf(k,${hex(experimentalLeaf.entry)},${leafArgs}${permitTiming});
       return ticks;
     }
     g.revokePrivateLeaf();
     int ticks=runOrdinary(g,k);
-    if(k==${hex(experimentalLeaf.caller)}&&ticks>0)g.mintPrivateLeaf(k,${hex(experimentalLeaf.scheduler)},${leafArgs});
+    if(k==${hex(experimentalLeaf.caller)}&&ticks>0)g.mintPrivateLeaf(k,${hex(experimentalLeaf.scheduler)},${leafArgs}${permitTiming});
     return ticks;
   }
   private static int runOrdinary(Game g,int k) {${ordinaryRun}}`:

@@ -17,6 +17,8 @@ printf '%s\n' '{"seeds":[],"relocations":[]}' >"$tmp/profile.json"
 run() { "$node" "$repo/tools/recompiler.js" "$tmp/fixture.gba" 120 --profile "$tmp/profile.json" --no-cartridge "$@"; }
 run --java-dir "$tmp/base"
 run --java-dir "$tmp/scoped" --experimental-scoped-leaf "$tmp/scope.json"
+"$node" -e 'let fs=require("fs");let j=JSON.parse(fs.readFileSync(process.argv[1]));j.fifoDeadline=true;fs.writeFileSync(process.argv[2],JSON.stringify(j));' "$tmp/scope.json" "$tmp/fifo.json"
+run --java-dir "$tmp/fifo" --experimental-scoped-leaf "$tmp/fifo.json"
 printf '%s\n' '{"seeds":[{"addr":"0x08000141","thumb":true}],"relocations":[]}' >"$tmp/forced.json"
 if "$node" "$repo/tools/recompiler.js" "$tmp/fixture.gba" 120 --no-cartridge --profile "$tmp/forced.json" --java-dir "$tmp/bad-profile" \
     --experimental-scoped-leaf "$tmp/scope.json" >"$tmp/err" 2>&1; then
@@ -49,7 +51,9 @@ sources=("$repo/java/src/com/gba2apk/game/"*.java "$repo/java/tests/Headless.jav
 build() { "${compiler[@]}" -source 8 -target 8 -d "$1" "$2/"*.java "${sources[@]}"; }
 build "$tmp/base-classes" "$tmp/base"
 build "$tmp/scoped-classes" "$tmp/scoped"
+build "$tmp/fifo-classes" "$tmp/fifo"
 "$java" -cp "$tmp/base-classes" com.gba2apk.game.EmittedLeafProbe "$tmp/state" baseline >"$tmp/base.log"
 "$java" -cp "$tmp/scoped-classes" com.gba2apk.game.EmittedLeafProbe "$tmp/state" | tee "$tmp/scoped.log"
 diff -u "$tmp/base.log" <(grep '^TIMING ' "$tmp/scoped.log")
+"$java" -cp "$tmp/fifo-classes" com.gba2apk.game.EmittedLeafProbe "$tmp/state" fifo
 echo 'PASS ordinary/default and private/opt-in synthetic runs retire identical blocks and cycles'

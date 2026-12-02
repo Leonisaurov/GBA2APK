@@ -1,0 +1,35 @@
+"use strict";
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const {analyze}=require("./thumb-sprite-discovery");
+const b=fs.readFileSync(process.argv[2]), listing=fs.readFileSync(process.argv[3],"utf8");
+const symbols={};
+for(const line of listing.trim().split("\n")) {
+    const m=/^([0-9a-f]+) +[A-Za-z] +([a-zA-Z][a-zA-Z0-9]*)$/.exec(line);
+    if(m)symbols[m[2]]=parseInt(m[1],16);
+}
+const c=analyze(b,symbols);assert(c);
+assert.equal(c.kind,"retained-sprite-candidate/v1");
+assert.equal(c.sourceStore,symbols.sourceStore);
+assert.equal(c.dispatcherCall,symbols.dispatcherCall);
+assert.equal(c.writerSavedLink,(symbols.writerCaller+6)|1);
+assert.equal(c.dispatchLink,(symbols.spriteSkip)|1);
+assert.equal(c.phase0Edge,symbols.phaseZero);
+assert.equal(c.target,symbols.callback|1);
+assert.equal(c.sprite.count,symbols.spriteCount);
+assert.equal(c.sprite.stride,symbols.spriteStride);
+assert.equal(c.task.count,symbols.taskCount);
+assert.equal(c.task.stride,symbols.taskStride);
+assert.equal(c.owner.taskId,30);
+assert.equal(c.owner.spritePtr,44);
+assert.deepEqual(c.globalRoots,[]);
+assert(c.requiresIndependentScopeClosure);
+for(const p of [symbols.sourceStore,symbols.dispatcherCall,symbols.writerCaller,symbols.writer+2,
+    symbols.spriteDispatch+2,symbols.actorDispatch+2,symbols.actorDispatch+14,symbols.phaseZero,
+    symbols.veneer,symbols.ownerLeaf,symbols.callback+6]) {
+    const mutant=Buffer.from(b); mutant.writeUInt16LE(0x46c0,p-0x08000000);
+    assert.equal(analyze(mutant,symbols),null);
+}
+assert.equal(analyze(b,{...symbols,writerCaller:symbols.otherPhase}),null);
+assert.equal(analyze(b.subarray(0,0xe0),symbols),null);
+console.log("PASS: relocated Thumb bytes derive stable private discovery evidence; thirteen negative images/anchors");

@@ -103,14 +103,14 @@ function prove(code, spec, framed){
 }
 module.exports={proveLeafThumb,proveFramedThumb,isProvedFrame:p=>provedFrames.has(p)};
 
-// First opt-in adapter: no new translation root, no extra block or call
-// inside private entry, and no claim of retained-owner discovery.
+// Opt-in adapters: no new translation root or external private call, and
+// no claim of retained-owner discovery.
 function scopedEmitterPlan(rom,blocks,spec,translate) {
     const base=0x08000000,max=base+rom.length;
     const tagged=k=>u32(k)&&(k&1)&&k>=base+0xc1&&k<max;
     const get16=pc=>pc>=base&&pc+2<=max?rom.readUInt16LE(pc-base):-1;
     const addr=k=>k&~1;
-    if(!spec||!tagged(spec.entry)||!tagged(spec.caller)||!tagged(spec.scheduler)||
+    if(!spec||(spec.fifoDeadline!==undefined&&typeof spec.fifoDeadline!=="boolean")||!tagged(spec.entry)||!tagged(spec.caller)||!tagged(spec.scheduler)||
        new Set([spec.entry,spec.caller,spec.scheduler]).size!==3||
        !Number.isInteger(spec.bytes)||spec.bytes<2||spec.bytes>128||(spec.bytes&1)||
        addr(spec.entry)+spec.bytes>max||!Number.isInteger(spec.rowSize)||
@@ -123,25 +123,29 @@ function scopedEmitterPlan(rom,blocks,spec,translate) {
        caller+4+((hi<<21>>21)<<12)+(lo&0x7ff)*2!==sch)return null;
     const slot=((load>>>6)&31)*4;
     if(slot+4>spec.rowSize)return null;
+    if(spec.framed!==undefined&&typeof spec.framed!=="boolean")return null;
+    if(!spec.framed&&spec.denyEdge!==undefined)return null;
     const r=blocks.find(b=>b.key===spec.entry),s=blocks.find(b=>b.key===spec.scheduler),c=blocks.find(b=>b.key===spec.caller);
     if(!r||!s||!c||!blocks.some(b=>b.key===((caller+4)|1))||
        !c.succs.some(e=>e.thumb&&e.addr===sch)||
        r.aliasOf!==undefined||s.aliasOf!==undefined||c.aliasOf!==undefined||
-       r.succs.length||s.succs.length)return null;
-    const others=blocks.filter(b=>b!==r);
+       (!spec.framed&&r.succs.length)||s.succs.length)return null;
     const inside=pc=>pc>=entry&&pc<entry+spec.bytes;
+    const privateBlocks=blocks.filter(b=>spec.framed?inside(addr(b.key)):b===r);
+    if(privateBlocks.some(b=>!(b.key&1)||b.aliasOf!==undefined))return null;
+    const others=blocks.filter(b=>!privateBlocks.includes(b));
     if(others.some(b=>b.succs.some(e=>inside(e.addr))||b.lines.some(l=>{
         const here=/^\s*\/\* 0x([0-9a-f]+):/i.exec(l);
         return here&&inside(parseInt(here[1],16));
     })))return null;
-    const proof=proveLeafThumb(rom.subarray(entry-base,entry-base+spec.bytes),
+    const proof=(spec.framed?proveFramedThumb:proveLeafThumb)(rom.subarray(entry-base,entry-base+spec.bytes),
         {start:entry,entry:spec.entry,schedulerEdge:spec.scheduler,objectSize:spec.rowSize,
-         reads:spec.reads,writes:spec.writes,publicKeys:others.map(b=>b.key),
+         reads:spec.reads,writes:spec.writes,publicKeys:others.map(b=>b.key),callees:[],
          conflicts:[[sch,sch+4],[caller,caller+4]]});
-    if(!proof||proof.sites.some(site=>site.kind==="conditional"||site.kind==="branch"||
+    if(!proof||proof.sites.some(site=>(!spec.framed&&(site.kind==="conditional"||site.kind==="branch"))||
        site.kind==="write"&&overlaps(site.mem.at,site.mem.at+site.mem.width,slot,slot+4)))return null;
     // Extract the exact canonical lowering; allow no extra guards, special
-    // resource actions or structural rewrites in these two proved blocks.
+    // resource actions or structural rewrites in any proved block.
     function exact(b,sites){
         const lines=b.lines.filter(line=>line.trim()).map(line=>line.trim());
         return lines.length===2*sites.length&&sites.every((pc,i)=>{
@@ -150,8 +154,54 @@ function scopedEmitterPlan(rom,blocks,spec,translate) {
                 lines[2*i+1]===op.replace(/goto gba_dispatch;/g,"return;");
         });
     }
-    if(!exact(r,proof.sites.map(x=>x.pc))||!exact(s,[sch,sch+2])||!exact(c,[caller]))return null;
+    if(!exact(s,[sch,sch+2])||!exact(c,[caller]))return null;
+    let frameBlocks=null;
+    if(spec.framed){
+        const sites=new Map(proof.sites.map(x=>[x.pc,x])), visited=new Set();
+        const pcMap=new Map(privateBlocks.map(b=>[addr(b.key),b]));
+        if(pcMap.size!==privateBlocks.length||pcMap.size<2)return null;
+        const requested=spec.denyEdge;
+        if(requested!==undefined&&(!Array.isArray(requested)||requested.length!==2||
+               requested.some(k=>!tagged(k)||!pcMap.has(addr(k)))))return null;
+        let rejected=false;
+        frameBlocks=[];
+        for(const b of privateBlocks){
+            const lines=b.lines.filter(line=>line.trim()).map(line=>line.trim());
+            const begin=addr(b.key), picks=[], outgoing=new Set();
+            let k=0,at=begin,ends=false;
+            while(k+1<lines.length){
+                const site=sites.get(at);
+                if(!site||visited.has(at)||(at!==begin&&pcMap.has(at)))return null;
+                const code=translate(get16(at),at,null);
+                if(code===null||!lines[k].startsWith("/* 0x"+at.toString(16)+": ")||
+                    lines[k+1]!==code.replace(/goto gba_dispatch;/g,"return;"))return null;
+                k+=2;visited.add(at);picks.push(site);
+                if(site.kind==="return-saved-r0"){ends=true;break;}
+                if(site.kind==="branch"){outgoing.add(site.edges[0]);break;}
+                if(site.kind==="conditional")outgoing.add(site.edges[1]);
+                at=site.edges[0];
+            }
+            if(!picks.length||picks[0].spIn!==(b===r?0:-12))return null;
+            const last=picks.at(-1);
+            if(!ends&&last.kind!=="branch"){
+                if(k+1!==lines.length||
+                    lines[k].replace(/\s+/g,"")!==`R[15]=0x${at.toString(16)}u;`)return null;
+                k++;outgoing.add(at);
+            }
+            if(k!==lines.length||(!ends&&picks.some(x=>x.kind.startsWith("restore-")))||
+                (ends&&outgoing.size!==0)||[...outgoing].some(to=>!pcMap.has(to)||to<=begin)||
+                b.succs.some(e=>!e.thumb||!outgoing.has(e.addr)))return null;
+            const next=[...outgoing].map(pc=>pc|1).filter(to=>{
+                if(requested&&b.key===requested[0]&&to===requested[1]){rejected=true;return false;}
+                return true;
+            });
+            if(!ends&&!next.length)return null;
+            frameBlocks.push(Object.freeze({key:b.key,ends,next:Object.freeze(next)}));
+        }
+        if(visited.size!==sites.size||(requested&&!rejected))return null;
+        frameBlocks=Object.freeze(frameBlocks);
+    }else if(!exact(r,proof.sites.map(x=>x.pc)))return null;
     return Object.freeze({entry:spec.entry,scheduler:spec.scheduler,caller:spec.caller,row:spec.row,
-        rowSize:spec.rowSize,slot,link:(caller+4)|1});
+        rowSize:spec.rowSize,slot,link:(caller+4)|1,fifoDeadline:spec.fifoDeadline===true,frameBlocks});
 }
 module.exports.scopedEmitterPlan=scopedEmitterPlan;

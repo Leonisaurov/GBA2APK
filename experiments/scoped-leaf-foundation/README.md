@@ -116,3 +116,55 @@ only with ordinary dispatch. Neither opt-in changes the default.
 The IWRAM byte-copy timing opt-in is also mutually exclusive with scoped
 leaves and with the experimental IRQ retirement partitions. The leaf scope
 fixture does not validate its quiet windows against a custom cycle model.
+### Separate FIFO deadline opt-in
+
+The experimental descriptor can additionally contain `"fifoDeadline": true`.
+The default emitter and the original quiet private-leaf mode are unchanged.
+Only canonical repeat word transfers on DMA1/2 to FIFO A/B, without a DMA
+interrupt, can remain armed. Other armed DMA, currently running DMA, timed
+DMA, diagnostic hooks and pre-existing pending enabled IRQ are refused. Normal
+IME is allowed only in this extra mode, without bypassing actual IRQ dispatch.
+
+After a proved edge's translated block supplies its real retired cycle charge,
+but before normal device advance, the host seals its tentative grant for the
+exact next cycle position. The remaining cycles before **every** enabled
+timer's overflow must strictly exceed that charge; equality, enabled cascades,
+noncanonical timer state and frame crossing revoke it. Redemption checks exact
+position and strict expiration as well as all original object/edge/return
+conditions. Normal `advance` and the following `irq()` still run; no sound,
+IRQ or DMA cycle is hidden or simulated by this grant.
+
+The fixture demonstrates an actual ordinary FIFO refill after a permitted
+edge and at both refused equality boundaries. It also tests fresh VBlank IRQ
+redirection, expiry/replay, DMA already active, H/VBlank and non-FIFO arming,
+and original quiet mode behavior. No transfer is admitted when it happens
+during an authorized edge: real hardware FIFO bus occupancy is out of scope.
+This does not certify a particular game or a multiblock/stack callback.
+
+### Separate multiblock frame opt-in
+
+Adding `"framed": true` admits a proved, already translated forward region
+with the exact stack prologue and epilogue described above, **without calls**.
+Every block boundary, Thumb instruction and inter-block transfer is checked
+against the ordinary recompiler output. Every region key is removed from the
+ordinary dispatcher. A descriptor may additionally *subtract* one proved
+inter-block transition with `"denyEdge":[sourceKey,destinationKey]`; it cannot
+add a transition or expose the denied destination. An encoded escape outside
+the proved region rejects the whole translation.
+
+The original emitted PUSH/POP/BX do all guest work. Each next edge instead
+carries a single-use host witness of the original canonical, nonoverlapping
+RAM stack. The saved registers, link, and SP are checked at every continuation
+and the ordinary exact POP/BX result is checked at exit. No witness survives
+an IRQ, reset, checkpoint/restore, frame boundary or unexpected dispatch.
+No separate stack ABA epoch is claimed: this variant never admits guest or
+DMA code that could write the stack between two authorized blocks, and only
+supports the existing owner-thread execution lifecycle. The FIFO deadline
+opt-in still forbids timer overflow on edges; it is not an IRQ re-entry path.
+
+Run `bash experiments/scoped-leaf-foundation/check-framed-emitted.sh` for the
+synthetic 0-byte-cartridge JVM test, including normal baseline, restricted
+branch, forged duplicate entry, invalid encoded escape, stack alias/overlap,
+fresh and same-instance frame restore, FIFO deadline and real VBlank IRQ.
+No commercial ROM data, nested ordinary call, retained-writer certificate,
+or game-specific behavior is part of this emitted fixture.

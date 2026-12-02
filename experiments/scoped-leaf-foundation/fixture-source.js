@@ -12,7 +12,11 @@ words(0xc0,0xe59f000c,0xe59f100c,0xe5801004,0xe59f2008,0xe12fff12,
 // Scope body has no call, stack manipulation, device effects or extra AOT key.
 halves(0x100,0xf000,0xf80e,0xe7fe);
 halves(0x120,0x6841,0x4708);
-halves(0x140,0x227a,0x6082,0x4770);
+const framed=process.argv[4]==="frame";
+if(framed)halves(0x140,0xb530,0x68c2,0x2a00,0xd102,0x227a,0x6082,0xe002,
+    0x2255,0x6082,0xe7ff,0xbc30,0xbc01,0x4700);
+else halves(0x140,0x227a,0x6082,0x4770);
 fs.writeFileSync(path,b);
-fs.writeFileSync(process.argv[3],JSON.stringify({entry:0x08000141,bytes:6,scheduler:0x08000121,
-    caller:0x08000101,row:0x02000600,rowSize:16,reads:[],writes:[[8,12]]}));
+fs.writeFileSync(process.argv[3],JSON.stringify({entry:0x08000141,bytes:framed?26:6,scheduler:0x08000121,
+    caller:0x08000101,row:0x02000600,rowSize:16,reads:framed?[[12,16]]:[],writes:[[8,12]],
+    ...(framed?{framed:true,denyEdge:[0x08000141,0x0800014f]}:{})}));

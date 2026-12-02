@@ -23,8 +23,73 @@ final class EmittedLeafProbe {
     static void checkpoint(Game g,Path path,boolean write)throws Exception{
         Headless.checkpoint(g,path,write);
     }
+    static final int FIFO_SOURCE=0x03000100, FIFO_CONTROL=0x040000c6;
+    static Game fifo(int deadline,int channel,boolean cascade){
+        Game g=fresh();ip(g,CALL);
+        g.ww(0x040000bc,FIFO_SOURCE);g.ww(0x040000c0,0x040000a0);
+        g.wh(FIFO_CONTROL,0xb640);
+        g.wh(0x04000082,0x0300); // FIFO A driven by timer0; no DMA or timer IRQ
+        g.wh(0x04000100+4*channel,65536-deadline);
+        g.wh(0x04000102+4*channel,cascade?0x84:0x80);
+        return g;
+    }
+    static void fifoTests()throws Exception{
+        // CALL and SCH each consume exactly one cycle in this fixture. An
+        // overflow with deadline 3 not only permits both steps: it must
+        // actually run later, during/after the private block's own advance.
+        Game allowed=fifo(3,0,false);
+        allowed.wh(0x04000208,1);
+        allowed.stepLogicFrame(700000);
+        eq(allowed.rw(ROW+8),0x7a,"armed FIFO, strict margin, and IME allowed");
+        if(allowed.dmaSrc[1]<=FIFO_SOURCE)
+            throw new AssertionError("ordinary timer/FIFO advancement was skipped");
+        Game second=fifo(2,0,false);
+        reject(second,"second edge ends exactly at FIFO deadline");
+        eq(second.blocks(),2,"first edge was accepted before deadline");
+        eq(second.dmaSrc[1],FIFO_SOURCE+16,"equality still performs real FIFO refill");
+        Game first=fifo(1,0,false);
+        reject(first,"first edge ends exactly at FIFO deadline");
+        eq(first.dmaSrc[1],FIFO_SOURCE+32,"both timer overflows ran even after first-edge equality");
+        // Inject only host lifecycle state here, not a guest root. This
+        // independently checks expiry on consumption, after seal succeeded.
+        Game stale=fifo(3,0,false);ip(stale,SCH);stale.key=CALL;
+        java.lang.reflect.Field frame=Game.class.getDeclaredField("privateLeafFrame");
+        frame.setAccessible(true);frame.setBoolean(stale,true);
+        java.lang.reflect.Method seal=Game.class.getDeclaredMethod("sealPrivateLeafTiming",int.class);
+        seal.setAccessible(true);
+        stale.mintPrivateLeaf(CALL,SCH,ENTRY,ROW,16,4,LINK,true);
+        seal.invoke(stale,1);
+        stale.key=SCH;stale.blocks++;stale.cycle=3;
+        if(stale.takePrivateLeaf(SCH,ENTRY,ROW,16,4,LINK))throw new AssertionError("expired grant accepted");
+        stale.cycle=1;
+        if(stale.takePrivateLeaf(SCH,ENTRY,ROW,16,4,LINK))throw new AssertionError("expired grant replayed");
+        Game cascade=fifo(100,1,true);
+        reject(cascade,"enabled cascaded timer cannot establish a strict deadline");
+        eq(cascade.dmaSrc[1],FIFO_SOURCE,"no invented work for a cascade");
+        Game irq=fifo(200,0,false);
+        irq.cycle=160*Game.LINE-1;irq.wh(0x04000004,8);
+        irq.wh(0x04000200,1);irq.wh(0x04000208,1);
+        irq.ww(0x03007ffc,0x080001e0); // no translated handler; proves dispatch was redirected
+        reject(irq,"real VBlank IRQ between two grants");
+        eq(irq.CPSR&31,0x12,"real IRQ entered before the scheduler");
+        eq(irq.pc(),0x080001e0,"real IRQ took precedence at the next dispatch");
+        Game active=fifo(100,0,false);
+        active.dmaRunning[1]=true;
+        reject(active,"running DMA cannot use FIFO window");
+        Game wrongDestination=fifo(100,0,false);
+        wrongDestination.dmaDst[1]=ROW+4;
+        reject(wrongDestination,"special DMA with unrelated destination denied");
+        Game wrongExtra=fifo(100,0,false);
+        wrongExtra.wh(0x040000de,0x9000);
+        reject(wrongExtra,"armed video DMA cannot use FIFO window");
+        Game wrongFlags=fifo(100,0,false);
+        wrongFlags.wh(FIFO_CONTROL,0xf640);
+        reject(wrongFlags,"FIFO DMA with IRQ enabled denied");
+        System.out.println("PASS emitted FIFO deadline: 0B, one-tick edges, real exact-boundary refills, cascade, active DMA and real IRQ");
+    }
     public static void main(String[] args)throws Exception{
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
+        if(args.length==2&&"fifo".equals(args[1])){fifoTests();return;}
         boolean baseline=args.length==2;
         Game same=fresh();same.stepLogicFrame(700000);
         eq(same.rw(ROW+8),0x7a,"real compiled game path");
@@ -61,6 +126,7 @@ final class EmittedLeafProbe {
         reject(activeIme,"IME enabled");
         Game dma=fresh();dma.wh(0x040000ba,0x9000);
         reject(dma,"armed HBlank DMA");
+        reject(fifo(100,0,false),"quiet mode still rejects armed FIFO");
         Game timed=fresh();timed.enableExperimentalTimedRamDma();
         reject(timed,"experimental DMA queue cannot be proved quiescent");
         Game observed=fresh();observed.blockObserver=k->{};

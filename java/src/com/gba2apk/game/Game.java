@@ -210,24 +210,33 @@ public final class Game {
     private transient PrivateLeaf privateLeaf;
     private static final class PrivateLeaf {
         final int next,target,row,size,slot,link,frame,block;
-        PrivateLeaf(int next,int target,int row,int size,int slot,int link,int frame,int block){
+        final boolean fifoDeadline;
+        PrivateFrame stack;
+        int readyCycle=-1, expiresCycle=-1;
+        PrivateLeaf(int next,int target,int row,int size,int slot,int link,int frame,int block,boolean fifoDeadline){
             this.next=next;this.target=target;this.row=row;this.size=size;this.slot=slot;this.link=link;
-            this.frame=frame;this.block=block;
+            this.frame=frame;this.block=block;this.fifoDeadline=fifoDeadline;
         }
     }
     void revokePrivateLeaf(){privateLeaf=null;}
-    private boolean privateLeafQuiet(){
+    private boolean privateLeafQuiet(boolean fifoDeadline){
         if(!privateLeafFrame||!Program.NO_CARTRIDGE||(CPSR&63)!=0x3f||irqInFlight()||waitKind!=0||
                 checkpointProgram!=null||timedRamDma!=null||sioMultiplayer!=null||sioSession!=null||
                 blockObserver!=null||wordObserver!=null||iwramReadObserver!=null||romCoverage!=null||
-                raw16(io,0x208)!=0||(raw16(io,0x200)&raw16(io,0x202)&IRQ_MASK)!=0)return false;
+                (!fifoDeadline&&raw16(io,0x208)!=0)||(raw16(io,0x200)&raw16(io,0x202)&IRQ_MASK)!=0)return false;
         // With no armed legacy channel and no experimental DMA instance,
         // PPU, timer, and audio device advancement cannot write the receiver.
-        for(int i=0;i<4;i++)if((raw16(io,0xba+12*i)&0x8000)!=0)return false;
+        for(int i=0;i<4;i++){
+            int c=raw16(io,0xba+12*i);
+            if(dmaRunning[i])return false;
+            if((c&0x8000)==0)continue;
+            if(!fifoDeadline||(i!=1&&i!=2)||c!=0xb640||
+                (dmaDst[i]!=0x040000a0&&dmaDst[i]!=0x040000a4))return false;
+        }
         return true;
     }
-    private boolean privateLeafState(int next,int target,int row,int size,int slot,int link){
-        return privateLeafQuiet()&&size>=4&&size<=256&&row>=0x02000000&&row<=0x02040000-size&&
+    private boolean privateLeafState(int next,int target,int row,int size,int slot,int link,boolean fifoDeadline){
+        return privateLeafQuiet(fifoDeadline)&&size>=4&&size<=256&&row>=0x02000000&&row<=0x02040000-size&&
             (row&3)==0&&slot>=0&&slot<=size-4&&(slot&3)==0&&(target&1)!=0&&(link&1)!=0&&
             R[0]==row&&(next!=target||R[1]==target)&&R[14]==link&&R[15]==(next&~1)&&rw(row+slot)==target;
     }
@@ -235,15 +244,84 @@ public final class Game {
     // proved LDR/BX. Each real dispatch consumes a separate grant; a
     // fabricated LR at the public scheduler cannot mint leaf authority.
     void mintPrivateLeaf(int source,int next,int target,int row,int size,int slot,int link){
-        if(privateLeaf==null&&key==source&&privateLeafState(next,target,row,size,slot,link))
-            privateLeaf=new PrivateLeaf(next,target,row,size,slot,link,serial,blocks+1);
+        mintPrivateLeaf(source,next,target,row,size,slot,link,false);
+    }
+    void mintPrivateLeaf(int source,int next,int target,int row,int size,int slot,int link,boolean fifoDeadline){
+        if(privateLeaf==null&&key==source&&privateLeafState(next,target,row,size,slot,link,fifoDeadline))
+            privateLeaf=new PrivateLeaf(next,target,row,size,slot,link,serial,blocks+1,fifoDeadline);
+    }
+    // The opt-in proof does not predict FIFO service or approximate bus
+    // arbitration. It denies the whole edge if ANY timer can overflow.
+    private void sealPrivateLeafTiming(int spent){
+        PrivateLeaf a=privateLeaf;
+        if(a==null||!a.fifoDeadline)return;
+        int left=FRAME-cycle;
+        for(int i=0;i<4;i++){
+            int ctl=io[0x102+4*i]&255;
+            if((ctl&128)==0)continue;
+            int div=timerDivider(ctl);
+            if((i>0&&(ctl&4)!=0)||timerTicks[i]<0||timerTicks[i]>=div||
+                    timers[i]<0||timers[i]>65535){
+                revokePrivateLeaf();
+                return;
+            }
+            left=Math.min(left,(65536-timers[i])*div-timerTicks[i]);
+        }
+        if(spent<=0||spent>=left){
+            revokePrivateLeaf();
+            return;
+        }
+        a.readyCycle=cycle+spent;
+        a.expiresCycle=cycle+left;
     }
     boolean takePrivateLeaf(int next,int target,int row,int size,int slot,int link){
         PrivateLeaf a=privateLeaf;
         revokePrivateLeaf(); // even a failed attempt consumes it
         return a!=null&&a.frame==serial&&a.block==blocks&&key==next&&
             a.next==next&&a.target==target&&a.row==row&&a.size==size&&a.slot==slot&&a.link==link&&
-            privateLeafState(next,target,row,size,slot,link);
+            (!a.fifoDeadline||(cycle==a.readyCycle&&cycle<a.expiresCycle))&&
+            privateLeafState(next,target,row,size,slot,link,a.fifoDeadline);
+    }
+    // Frame-only proof object. It exists in at most one next-block grant
+    // or as a Java local while the exact admitted block is executing.
+    static final class PrivateFrame {
+        final int sp,r4,r5;
+        private PrivateFrame(int sp,int r4,int r5){this.sp=sp;this.r4=r4;this.r5=r5;}
+    }
+    PrivateFrame enterPrivateFrame(int k,int entry,int row,int size,int slot,int link){
+        PrivateLeaf a=privateLeaf;
+        if(a==null)return null;
+        PrivateFrame prior=a.stack;
+        if(!takePrivateLeaf(k,entry,row,size,slot,link))return null;
+        if(k==entry){
+            int sp=R[13],bottom=sp-12;
+            if(prior!=null||(sp&3)!=0||!residentRamDmaRange(bottom,4,4,3)||
+               !workRamSourceIsMaterialized(bottom,4,4,3)||(bottom<row+size&&row<sp))
+                return null;
+            return new PrivateFrame(sp,R[4],R[5]);
+        }
+        return privateStackIntact(prior,link)?prior:null;
+    }
+    private boolean privateStackIntact(PrivateFrame stack,int link){
+        return stack!=null&&R[13]==stack.sp-12&&
+            workRamSourceIsMaterialized(R[13],4,4,3)&&
+            copyStackWord(0)==stack.r4&&copyStackWord(4)==stack.r5&&copyStackWord(8)==link;
+    }
+    void advancePrivateFrame(PrivateFrame stack,int k,int entry,int row,int size,int slot,int link,
+                             boolean fifoDeadline,boolean ends,int[] allowed){
+        if(ends){
+            if(R[13]!=stack.sp||R[4]!=stack.r4||R[5]!=stack.r5||R[0]!=link||R[14]!=link||
+                R[15]!=(link&~1)||(CPSR&63)!=0x3f||rw(row+slot)!=entry)
+                unsupported("retorno de marco privado no comprobado");
+            return;
+        }
+        int next=R[15]|1;
+        if(!privateStackIntact(stack,link))return;
+        for(int candidate:allowed)if(next==candidate){
+            mintPrivateLeaf(k,next,entry,row,size,slot,link,fifoDeadline);
+            if(privateLeaf!=null)privateLeaf.stack=stack;
+            return;
+        }
     }
     interface CheckpointProgram {
         CpuCheckpoint.Result run(Game game,CpuCheckpoint cpu,CpuCheckpoint.Window window);
@@ -372,6 +450,7 @@ public final class Game {
             // attempted addresses separately via the observer/error trace.
             if(romCoverage!=null&&key>=0x08000000&&key<0x08000000+Program.ROM_LENGTH)
                 romCoverage.set(key-0x08000000);
+            sealPrivateLeafTiming(spent);
             blocks++; advance(spent,raster);
             if(serial!=t){publishVisible(raster); return;}
             if(waitKind==3)return;
