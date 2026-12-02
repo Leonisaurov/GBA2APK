@@ -143,3 +143,31 @@ for(const [id,main,src,dst,tmp,base,n,regs,narrow,textAt] of [
         [0x03007f00+base,src,id,0,ROM+source+4*count,dst,...ptrs].join(" ")+"\n");
 }
 console.log("PASS two mixed-burst string-reference catalogs and sixteen rejecting mutations");
+for(let i=0;i<2;i++){
+    const b=Buffer.alloc(0x1400),p=0x310+i*0x80,pool=0x5a4+i*0x40,source=0x880+i*0x80;
+    const h=(a,v)=>b.writeUInt16LE(v,a),w=(a,v)=>b.writeUInt32LE(v,a),seq=(a,...ops)=>ops.forEach((op,j)=>h(a+2*j,op));
+    const labels=["Even","Odd","Prime","Combined"],addresses=[];
+    seq(p-0x34,0xb5f0,0x464e,0x46de,0x4657,0x4645,0xb5e0,0x4680,0xb0b9);
+    h(p-8,0x4b00|((pool-((p-4)&~3))/4));w(pool,ROM+source-80);
+    seq(p-6,0xaa0c,0x4699,0x3350,0xcb13,0xc213,0x681b,0x6013,0x2300,0xae02,
+        0x9603,0x9602,0x60b3,0x9501,0xaf0c,0x2020);
+    for(let j=0;j<4;j++){
+        const at=source+0x100+16*j;
+        b.write(labels[j],at,"ascii");w(source+4*j,ROM+at);addresses.push(ROM+at);
+    }
+    const plan=parser(b),first=plan.sites.get(ROM+p),tail=plan.sites.get(ROM+p+4),R=[];
+    assert.deepEqual(plan.plans[0]?.strings.map(x=>x.text),labels);
+    const clean=x=>x.replace(/u\b/g,"");
+    R[13]=0x03004000;R[2]=R[13]+48;R[3]=ROM+source;R[9]=R[3]-80;
+    const allowed=new Function("R","return "+clean(first.guard)),lower=new Function("R",clean(first.assignment));
+    assert.ok(allowed(R));R[9]+=4;assert.equal(allowed(R),false);R[9]-=4;
+    lower(R);assert.deepEqual([R[0],R[1],R[4]],addresses.slice(0,3));assert.equal(R[3],ROM+source+12);
+    R[2]+=12;assert.ok(new Function("R","return "+clean(tail.guard))(R));
+    new Function("R",clean(tail.assignment))(R);assert.equal(R[3],addresses[3]);
+    for(const [at,val,width] of [[p-0x26,0xb0b8,2],[p-6,0xaa0a,2],[p-4,0x4698,2],
+        [p+6,0x6011,2],[source+12,addresses[0],4],[source+0x100+4,0x0001,2]]){
+        const other=Buffer.from(b);other["writeUInt"+(8*width)+"LE"](val,at);
+        assert.equal(parser(other).sites.size,0);
+    }
+}
+console.log("PASS exact short staged four-label stack catalogs across two relocations");

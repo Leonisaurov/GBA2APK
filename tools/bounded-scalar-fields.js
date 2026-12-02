@@ -278,7 +278,15 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
             bursts.push({q,start:burstWords,registers});
             burstWords+=registers.length;
         }
-        if(bursts.length<2||bursts.length===8&&fit(q,4)&&h(q)===multi&&h(q+2)===store)continue;
+        const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((op,i)=>h(p+2*i)===op);
+        // One real compiler shape builds exactly four labels: three in
+        // one LDM/STM and one scalar pair. Its framed stack and saved
+        // literal provenance are stronger than a bare short burst.
+        const compact=bursts.length===1&&multi===0xcb13&&store===0xc213&&
+            eq(first-0x34,0xb5f0,0x464e,0x46de,0x4657,0x4645,0xb5e0,0x4680,0xb0b9)&&
+            (h(first-8)>>>8)===0x4b&&eq(first-6,0xaa0c,0x4699,0x3350)&&
+            eq(first+4,0x681b,0x6013,0x2300,0xae02,0x9603,0x9602,0x60b3,0x9501,0xaf0c,0x2020);
+        if(!compact&&bursts.length<2||bursts.length===8&&fit(q,4)&&h(q)===multi&&h(q+2)===store)continue;
         // Some initializers end a run with a final LDM/STM of fewer
         // registers, rather than scalar LDR/STR pairs. The tail must use
         // the same advancing bases and exactly the same strict subset
@@ -304,7 +312,8 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
         if(count<4||count>32||(source&3)||!fit(source,bytes)||
             rangesOverlap(source,bytes,sourcePool,4)||plans.length===64)continue;
         const wr=backwards(first,dst,true)??longStack(first,dst,bytes);
-        if(!wr)continue;
+        if(!wr||compact&&(count!==4||wr.base!==48))continue;
+        if(compact){wr.frame=4*0x39;wr.site=first-0x34;}
         const stack=wr.base,origin=Math.min(wr.site,rd.site);
         if(rangesOverlap(source,bytes,origin,q-origin))continue;
         const words=[],strings=[],distinct=new Set();
@@ -337,7 +346,8 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
             const live=4*liveWords,base=`R[${dst}]`,remaining=bytes-live;
             const guard=`R[${src}]==${hex(ROM+source+live)}&&${base}==R[13]+${stack+live}&&`+
                 `(${base}>=0x02000000&&${base}<=0x02040000-${remaining}||${base}>=0x03000000&&${base}<=0x03008000-${remaining})`+
-                (wr.frame?`&&(R[13]&3)==0&&(R[13]>=0x02000000&&R[13]<=0x02040000-${wr.frame}||R[13]>=0x03000000&&R[13]<=0x03008000-${wr.frame})`:"");
+                (wr.frame?`&&(R[13]&3)==0&&(R[13]>=0x02000000&&R[13]<=0x02040000-${wr.frame}||R[13]>=0x03000000&&R[13]<=0x03008000-${wr.frame})`:"")+
+                (compact?`&&R[9]==${hex(ROM+source-80)}`:"");
             sites.set(ROM+at,{guard,assignment:write+newSource});
         };
         for(const {q,start,registers} of bursts){
