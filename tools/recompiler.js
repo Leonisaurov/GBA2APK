@@ -48,6 +48,7 @@ const erasedTail=erasedCodeTail(),paddingStarts=new Set();
 const scalarModule=noCartridge?require("./bounded-scalar-fields"):null;
 const newScalarProof=scalarModule?.(rom),scalarFieldSites=new Set(),pointerCopies=scalarModule?.stringPointerCopies(rom);
 const directText=scalarModule?.stringConsumerLiterals(rom)??[];
+const kickTables=scalarModule?.kickTables(rom);
 const taggedSlices=scalarModule?.taggedSliceDescriptors(rom);
 const sliceTiles=scalarModule?.taggedSliceTileCopies(rom,taggedSlices.plans);
 const atlasIndices=scalarModule?.taggedAtlasIndexLoads(rom,taggedSlices.plans);
@@ -1302,7 +1303,7 @@ function buildBlockTop(addr, thumb, queue) {
           ["gbfs-effects",gbfsEffect?.sites.get(a)],["maxmod-directory",maxmodDirectory?.sites.get(a)],["maxmod-instrument-direct",maxmodInstrument?.directSites?.get(a)],["maxmod-sample-direct",maxmodSample?.updater?.sites.get(a)],["maxmod-ui-effect",maxmodPcm?.thumbSites?.get(a)],["maxmod-sine",maxmodPitch?.sine?.get(a)],["maxmod-fraction",maxmodPitch?.fraction?.sites.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
           ["vram-tile-table",vramUploads?.tableSites.get(a)],["connected-tile-index",vramUploads?.edgeLookupSites.get(a)],["tile-pointer-row",vramUploads?.pointerLookupSites.get(a)],["tagged-slice",taggedSlices?.sites.get(a)],
           ["packed-slice",sliceTiles?.sites.get(a)],["atlas-index",atlasIndices?.sites.get(a)],
-          ["scalar-field",field],
+          ["signed-displacement-pairs",kickTables?.get(a)],["scalar-field",field],
         ],auditPath?`thumb:${a}`:undefined);
       }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }

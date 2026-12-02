@@ -1899,3 +1899,53 @@ module.exports.levelCurves=function levelCurves(rom){
     }
     return sites;
 };
+
+// Immutable five-pair displacement rows: two shape groups, two signs,
+// four source orientations; never grant access to neighboring ROM data.
+module.exports.kickTables=function(rom){
+    const ROM=0x08000000,fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),
+        w=p=>rom.readUInt32LE(p),hex=n=>"0x"+n.toString(16),find=require("./halfword-candidates"),
+        sites=new Map(),sw=require("./local-thumb-dispatch").inspect;
+    const eq=(p,a)=>fit(p,2*a.length)&&a.every((v,i)=>v===null||h(p+2*i)===v);
+    const lit=(p,r)=>{if(!fit(p,2)||h(p)>>>8!==0x48+r)return null;
+        const q=((p+4)&~3)+4*(h(p)&255);return fit(q,4)?{q,value:w(q)}:null;};
+    const bl=p=>{if(!fit(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800)return -1;
+        return p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);};
+    const prefix=[null,0x58e3,0x425a,0x415a,0x4694,0x0ff2,0x0090,0x1880,0x4662,null,0x4689,
+        0x00bb,0x19db,0x0092,0x00c0,0x005b,0x4462,0x181f,0x0112,0x18bf,0x189b,0x567f,0x181b,0x4499,0x46b8];
+    const ownerShape=[null,0x58c3,0xb5f0,0x4657,0x464e,0x4645,0x46de,0x4698,null,0xb5e0,0x58c7,0x4643,0x0004,0x000e,0xb089];
+    for(const anchor of find(rom,0xffff,0x567f,0x100,rom.length-213)){
+        const p=anchor-42,shapeSlot=lit(p,3),table=lit(p+18,1),attempt=bl(p+64);
+        if(!eq(p,prefix)||!shapeSlot||!table||!fit(attempt,2)||shapeSlot.value<0x20||
+            shapeSlot.value>0x2000||(shapeSlot.value&3)||!eq(p+50,[0x464b,0x2701,0x57df,0x4641,0x002b,0x003a,0x0020]))continue;
+        const arms=[80,114,148,182],shape=shapeSlot.value,base=table.value,off=base-ROM;
+        if(!fit(off,160)||(off&1)||off<p+198&&off+160>p||[shapeSlot.q,table.q].some(q=>off<q+4&&off+160>q))continue;
+        if(!arms.every((d,i)=>eq(p+d,[0x464b,0x789b+(i<<7),0x061b,0x161b,0x4698,0x2703+2*i,0x464b,0x57df])&&
+            (i===3||eq(p+d+16,[0x4641,0x002b,0x003a,0x0020])&&bl(p+d+24)===attempt)))continue;
+        let owner=-1;
+        for(let q=p-32;q>=Math.max(0xc0,p-0x1000);q-=2){
+            const at=lit(q+16,3);
+            if(!at||at.value!==shape+4||!eq(q,ownerShape))continue;
+            const branch=sw(rom,q+60);
+            if(!branch||!branch.targets.some(v=>v>=ROM+q&&v<ROM+p))continue;
+            owner=q;break;
+        }
+        if(owner<0||off<owner+64&&off+160>owner)continue;
+        const rows=Array.from({length:16},(_,j)=>Array.from({length:10},(_,k)=>rom.readInt8(off+10*j+k)));
+        if(new Set(rows.map(r=>r.join())).size<8||rows.some(r=>r[0]||r[1]||r.some(v=>Math.abs(v)>2)||
+            new Set(Array.from({length:5},(_,i)=>r.slice(2*i,2*i+2).join())).size!==5))continue;
+        const rb=`g.rw(R[4]+${shape+4})`,row=`(${rb}+4*(R[6]>>>31)+8*(g.rw(R[4]+${shape})==0?1:0))`,
+            a=`(R[4]&3)==0&&((R[4]>=0x02000000&&R[4]<=0x02040000-${shape+8})||(R[4]>=0x03000000&&R[4]<=0x03008000-${shape+8}))`,
+            guard=`Program.NO_CARTRIDGE&&${a}&&${rb}>=0&&${rb}<4`;
+        function emit(d,rd,lane,extra,signed){
+            const value=rows.map(r=>"\\u"+(r[lane]+0x400).toString(16).padStart(4,"0")).join("");
+            sites.set(ROM+p+d,{guard:`${guard}&&${extra}`,assignment:`R[${rd}]=("${value}".charAt(${row})-0x400)${signed?"":"&255"};`});
+        }
+        const live=`R[9]==${hex(base)}+10*${row}&&R[3]==R[9]`;
+        emit(42,7,0,`R[1]==${hex(base)}&&R[9]==R[1]&&R[3]==10*${row}&&R[7]==R[3]`,true);
+        emit(54,7,1,`${live}&&R[7]==1`,true);
+        arms.forEach((d,i)=>{emit(d+2,3,2+2*i,live,false);emit(d+14,7,3+2*i,`${live}&&R[7]==${3+2*i}`,true);});
+        if(sites.size>40)return new Map();
+    }
+    return sites;
+};
