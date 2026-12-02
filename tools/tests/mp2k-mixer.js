@@ -29,6 +29,11 @@ const s={format:0,flags:0x4000,frequency:0x235000,start:34,size:count,guard:imag
         voices:{rows:new Map(),samples:new Map([[ROM+wave,s],[ROM+payload,{format:1,flags:0,frequency:0x245000,start:0,size:66,used:36,span:66}]]),splits:new Map(),waves:new Set()}}]]),
     bank={source:ROM+source,dest,bytes:344,instructions},proof=api.mixer(image,[bank],banks);
 assert.equal(proof.size,16);
+assert.deepEqual(api.audit(banks,proof),{banks:1,pcm8:{waveRefs:1,sampleElements:count,verifiedTailRefs:1},
+    dpcm:{waveRefs:1,decodedSampleElements:66,verifiedEncodedBytes:36},
+    ramMixer:{fieldSites:9,pcm8ReadSites:4,verifiedLookaheadSites:1,dpcmReadSites:3}});
+assert.deepEqual(api.audit(banks,api.mixer(image,[],banks)).ramMixer,
+    {fieldSites:0,pcm8ReadSites:0,verifiedLookaheadSites:0,dpcmReadSites:0});
 assert.deepEqual(proof.get(dest+decode+56),{dpcm:0});
 assert.match(proof.get(dest+decode+96).code,/dpcmDelta/);
 assert.match(proof.get(dest+format+20).code,/waveFormat/);

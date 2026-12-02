@@ -2328,6 +2328,10 @@ if (javaDir) {
             emittedTargets:[...row.uniqueTargets].filter(t=>emittedKeys.has(t)).length}
       ]))
     };
+    if(mp2k)summary.mp2kAudio={
+      scope:"typed WaveData references counted per bank; copied mixer sites are static proofs; not runtime, WAV output or compatibility",
+      ...mp2kModule.audit(mp2k.banks,mp2kMixer)
+    };
     summary.coverage.typedModels={
       scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
       graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,
