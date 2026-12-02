@@ -162,3 +162,39 @@ for(const n of [0,1]){
     seq(off-6,0x69e0);assert.equal(prepare(rom,[bank]).copied.size,0);
 }
 console.log("PASS relocated copied-Thumb scene interrupt slot zero, exact child and code provenance");
+
+for(let n=0;n<2;n++){
+    const rom=Buffer.alloc(0x1400),p=0x200+n*0x80,base=0x840+n*0x100,count=5+n,
+        requested=0x03001200+n*0x110,active=requested+0x18,work=active+0x200;
+    const hw=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v,p),seq=(p,...ops)=>ops.forEach((v,i)=>hw(p+i*2,v));
+    const lit=(p,r,value,i)=>{
+        const pool=0x500+4*i;hw(p,0x4800|(r<<8)|((pool-((p+4)&~3))/4));w(pool,value);
+    };
+    seq(p-24,0xb5f8);lit(p-22,6,requested,0);lit(p-20,5,active,1);lit(p-4,3,ROM+base,2);
+    seq(p-18,0x6834,0x682b,0x429c,0xd100,0xe087,0x2c00|count+1,0xd067);
+    seq(p-2,0x00e1,0x58ca,0x185b,0x685f);lit(p+6,3,0x03007800,3);
+    seq(p+8,0x6811,0x681b,0x18c9);lit(p+14,3,work,4);
+    seq(p+16,0x7910,0x601a,0x2200,0x605f,0x609a,0x7318,0x6119,0x615a,0x761a,0x602c);
+    const rows=[];let cursor=active+4;
+    for(let i=count-1;i>=0;i--){const len=(i*3)%5+2;rows[i]={cursor,len};cursor+=len*8;}
+    rows.forEach(({cursor,len},i)=>{w(base+8*i,cursor);w(base+8*i+4,len);});
+    w(base+8*count,ROM+0xc0);
+    const plan=prepare(rom);assert.equal(plan.sites.size,2);assert.equal(plan.tables.size,0);
+    const read=new Function("g","R",plan.sites.get(ROM+p).code),
+        size=new Function("g","R",plan.sites.get(ROM+p+4).code),R=[],state=new Map([[active,-1]]),
+        g={rw:a=>state.get(a)??-555};
+    for(let i=0;i<count;i++){
+        state.set(requested,i);
+        R[6]=requested;R[5]=active;R[4]=i;R[3]=ROM+base;R[1]=8*i;
+        read(g,R);assert.equal(R[2],rows[i].cursor);
+        R[3]+=8*i;size(g,R);assert.equal(R[7],rows[i].len);
+    }
+    for(const i of [-1,count,count+1]){state.set(requested,i);R[4]=i;R[3]=ROM+base;R[1]=8*i;read(g,R);assert.equal(R[2],-555);}
+    R[4]=1;R[1]=8;state.set(active,1);state.set(requested,1);read(g,R);assert.equal(R[2],-555);
+    for(const [at,value,width] of [[p-6,0xd167,2],[p+28,0x611a,2],[base+8,rows[1].cursor+4,4],
+        [base+count*8,0x03002500,4],[base+8*(count-1),active+8,4]]){
+        const m=Buffer.from(rom);m["writeUInt"+(8*width)+"LE"](value,at);
+        assert.equal(prepare(m).sites.size,0);
+    }
+}
+console.log("PASS relocated scene-choice descriptors and live bounds, with no mutable list reads admitted");

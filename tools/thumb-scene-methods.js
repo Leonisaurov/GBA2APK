@@ -73,7 +73,7 @@ function prepare(rom,crtBanks=[]){
         if(proof)tables.set(base,proof);
         if(tables.size>12)return {sites,tables:new Map(),copied};
     }
-    if(!tables.size)return {sites,tables,copied};
+    if(!tables.size)return {sites:selectorRows(rom),tables,copied};
     for(const p of find(rom,0xffff,0x68db,HEADER+40,rom.length-6)){
         // Saved publication owner, same +24 field loaded for the old
         // receiver (null-checked) and stored for the new receiver.
@@ -172,6 +172,52 @@ function prepare(rom,crtBanks=[]){
             }
         }
     }
+    for(const [at,plan] of selectorRows(rom))if(!sites.has(at))sites.set(at,plan);
     return {sites,tables,copied};
+}
+// Scene-choice records refer to mutable RAM lists, not embedded menu
+// content or executable pointers. The descending, adjacent lists stop
+// exactly behind the active selector and exclude the reserved IDs.
+function selectorRows(rom){
+    const sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const fit=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((op,i)=>h(p+2*i)===op);
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)>>>8)!==(0x48|r))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return fit(q,4)?w(q):null;
+    };
+    const ram=(p,n)=>p!==null&&(p&3)===0&&p>=0x03000000&&p<=0x03008000-n;
+    for(const p of find(rom,0xffff,0x58ca,HEADER+24,rom.length-40)){
+        const end=h(p-8)&255,n=end-1,base=lit(p-4,3),off=base-ROM,
+            requested=lit(p-22,6),active=lit(p-20,5),relocBase=lit(p+6,3),work=lit(p+14,3);
+        if((h(p-8)>>>8)!==0x2c||n<3||n>64||!ram(requested,4)||!ram(active,4)||
+            !ram(relocBase,4)||!ram(work,28)||new Set([requested,active,relocBase,work]).size!==4||
+            base===null||(off&3)||!fit(off,8*n+8)||
+            off<p+36&&p-24<off+8*n+8||
+            !eq(p-24,0xb5f8)||!eq(p-18,0x6834,0x682b,0x429c,0xd100,0xe087)||
+            !eq(p-6,0xd067)||!eq(p-2,0x00e1,0x58ca,0x185b,0x685f)||!eq(p+8,0x6811,0x681b,0x18c9)||
+            !eq(p+16,0x7910,0x601a,0x2200,0x605f,0x609a,0x7318,0x6119,0x615a,0x761a,0x602c))continue;
+        const roots=[],counts=[];
+        for(let i=0;i<n;i++){
+            const address=w(off+8*i),count=w(off+8*i+4);
+            if(count<1||count>64||!ram(address,count*8)||i&&address+8*count!==roots[i-1])break;
+            roots.push(address);counts.push(count);
+        }
+        if(roots.length!==n||roots[n-1]!==active+4||ram(w(off+8*n),8)||requested>=roots[n-1]||
+            (work>=roots[n-1]&&work<roots[0]+8*counts[0]))continue;
+        const live=`R[4]>=0&&R[4]<${n}&&R[6]==${hex(requested)}&&R[5]==${hex(active)}&&g.rw(R[6])==R[4]&&g.rw(R[5])!=R[4]`;
+        for(const [at,values,reg,operand,extra] of [
+            [p,roots,2,"R[1]+R[3]",`R[3]==${hex(base)}&&R[1]==8*R[4]`],
+            [p+4,counts,7,"R[3]+4",`R[3]==${hex(base)}+8*R[4]`],
+        ]){
+            const statements=values.map((val,key)=>`case ${key}: R[${reg}]=${hex(val)};break;`).join("");
+            const fallback=`R[${reg}]=g.rw(${operand});`;
+            sites.set(ROM+at,{code:`if(${live}&&${extra}){switch(R[4]){${statements}default:${fallback}}}else{${fallback}}`,
+                targets:new Set()});
+        }
+        if(sites.size>16)return new Map();
+    }
+    return sites;
 }
 module.exports={prepare};
