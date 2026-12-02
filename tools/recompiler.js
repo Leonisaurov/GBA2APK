@@ -1609,16 +1609,21 @@ function buildBlockTop(addr, thumb, queue) {
       const fl = armFlow(instr, a);
       let closedPredicatedVeneer=false;
       if(fl.predicatedIndirect&&(instr&0x0ffffff0)===0x012fff10&&(instr&15)<14&&
-          n>=2&&prevAddr===a-4&&seenLocal.has(a-8)&&
-          (romU32(off-4)===0xe1a0e00f||romU32(off-4)===0xe28fe000)){
-        // Both the destination and link are built unconditionally in
-        // this decoded block. A separate entry at the BX stays unresolved.
-        const target=armAdrTarget(romU32(off-8),a-8,instr&15);
-        if(target!==null&&(target&1)&&target>=ROM_BASE+0xc1&&
-            (target&~1)-ROM_BASE+2<=erasedTail&&((target&~1)<a-8||(target&~1)>=a+4)&&
-            off+8<=erasedTail){
-          succs.push({addr:target&~1,thumb:true},{addr:a+4,thumb:false});
-          closedPredicatedVeneer=true;
+          n>=1&&prevAddr===a-4&&off+8<=erasedTail){
+        // A taken BX sees an unconditional adjacent producer in this
+        // block, or the same producer followed by a write to LR alone.
+        // A separately entered BX has neither fact.
+        const previous=romU32(off-4);
+        const linked=n>=2&&seenLocal.has(a-8)&&(previous===0xe1a0e00f||previous===0xe28fe000);
+        const producer=linked?a-8:a-4;
+        const target=armAdrTarget(linked?romU32(off-8):previous,producer,instr&15);
+        if(target!==null&&(target&1||!(target&3))){
+          const address=target&~1,thumb=!!(target&1),width=thumb?2:4;
+          if(address>=ROM_BASE+0xc0&&address-ROM_BASE+width<=erasedTail&&
+              (address<producer||address>=a+4)){
+            succs.push({addr:address,thumb},{addr:a+4,thumb:false});
+            closedPredicatedVeneer=true;
+          }
         }
       }
       if(auditPath&&fl.predicatedIndirect&&!closedPredicatedVeneer&&!guardedLocalTransfers.has(a))

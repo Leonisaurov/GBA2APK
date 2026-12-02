@@ -22,6 +22,7 @@
         "thumb-sp-arithmetic",
         "thumb-empty-stack-transfer",
         "arm-predication",
+        "arm-predicated-adr-tail",
         "thumb-link-halves",
         "thumb-relift-link-boundary",
         "conditional-link",
@@ -293,6 +294,10 @@
     },
     "relative-thumb-live-base": {
       "bash": "java/check-relative-thumb-base-shared.sh",
+      "quick": true
+    },
+    "arm-predicated-adr-tail": {
+      "bash": "java/check-arm-predicated-adr-tail.sh",
       "quick": true
     },
     "lazy-pointer-roots": {
