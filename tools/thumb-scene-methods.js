@@ -1026,52 +1026,77 @@ function stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h}){
             `g.rw(R[4]-4)==R[0]){R[3]=${hex(update)};}else{R[3]=g.rw(R[3]+20);}`;
         sites.set(ROM+tick,{code:`if(${frameTick}){${insideTick}}else{R[3]=g.rw(R[3]+20);}`,targets:new Set([update])});
 
-        // A separate owner loop compares the newly created state's
-        // descriptor with a sibling lazy-published descriptor. Resolve
-        // only this direct call, never install a global strcmp reader.
-        let compares=0;
-        for(const mov of find(rom,0xffff,0x0031,HEADER+64,rom.length-8)){
-            if(++compares>65536||sites.size>24)break;
-            const call=mov+2,compare=bl(call),pub=b(call-46);
-            if(lit(call-62,5)!==owner||!eq(call-60,0x002e,0x3640,0x0030)||bl(call-54)!==flag||
-                !eq(call-50,0x2800,0xd000)||!eq(call-44,0x6be2,0x6c23,0x6c6e,0x2500,0x429a)||
-                cond(call-34,1)!==call-14||!eq(call-14,0x00ab,0x589b,0x69d8,0x2800,0xd100)||
-                !fit(b(call-4),2)||!eq(call+4,0x2800)||cond(call+6,0)!==call-30||
-                !eq(call-30,0x6be2,0x6c23,0x3501,0x1a9b,0x109b,0x429d)||
-                !eq(pub+2,0x0030,0x646b)||bl(pub+6)!==stamp||b(pub+10)!==call-44||
-                !eq(compare,0x0003,0xb510,0x2001,0x4299,0xd00f,0x685a,0x7813,0x2000,0x2b2a,0xd00a,
-                    0x6849,0x780b,0x3b2a,0x4258,0x4143,0x0010,0x18c9)||
-                !eq(bl(compare+34),0x7802,0x780b,0x2a00,0xd003,0x3001,0x3101,0x429a,0xd0f7,0x1ad0,0x4770)||
-                !eq(compare+38,0x4243,0x4158,0xbc10,0xbc02,0x4708)||sites.has(ROM+call))continue;
-            const sibling=lit(pub,3),sr=sibling-ROM,siblingName=rtti(sibling,12),sp=classParts(siblingName);
-            if(!sp||sp.tail!=="E"||sp.ns!==child.ns||sibling===stateType||
-                w(sr)!==w(stateType-ROM)||w(sr+8)!==w(stateType-ROM+8))continue;
-            // Their proven grammar excludes the '*' marker on both
-            // names. Evaluate the exact unsigned strcmp terminal result
-            // AOT; no name or prefix is emitted as a runtime resource.
+        // Only the verified type_info helper and exact unsigned strcmp
+        // body can use an AOT comparison of two proved RTTI identities.
+        function closedComparator(compare){
+            return eq(compare,0x0003,0xb510,0x2001,0x4299,0xd00f,0x685a,0x7813,0x2000,0x2b2a,0xd00a,
+                0x6849,0x780b,0x3b2a,0x4258,0x4143,0x0010,0x18c9)&&
+                eq(bl(compare+34),0x7802,0x780b,0x2a00,0xd003,0x3001,0x3101,0x429a,0xd0f7,0x1ad0,0x4770)&&
+                eq(compare+38,0x4243,0x4158,0xbc10,0xbc02,0x4708);
+        }
+        function closedComparison(call,sibling,vector,index,proof){
+            const compare=bl(call),sr=sibling-ROM,siblingName=rtti(sibling,12),sp=classParts(siblingName);
+            if(!sp||sp.tail!=="E"||sp.ns!==child.ns||sibling===stateType||!closedComparator(compare)||
+                w(sr)!==w(stateType-ROM)||w(sr+8)!==w(stateType-ROM+8)||sites.has(ROM+call))return;
+            // The verified grammar excludes '*' on both names. Evaluate
+            // the exact terminal comparison; never emit a name or a prefix.
             let k=0;
             while(k<childName.length&&k<siblingName.length&&childName.charCodeAt(k)===siblingName.charCodeAt(k))k++;
             const left=k<childName.length?childName.charCodeAt(k):0,
                 right=k<siblingName.length?siblingName.charCodeAt(k):0;
             const link=hex((ROM+call+4)|1),after=hex(ROM+call+4);
-            // PUSH/POP in the original helper leaves its two saved words
-            // in RAM. Reproduce that post-state and the exact NEG/ADC
-            // that form its boolean, including flags.
-            const guard=`Program.NO_CARTRIDGE&&R[0]==${hex(stateType)}&&R[1]==${hex(sibling)}&&R[6]==R[1]&&R[5]>=0&&`+
-                `${ram(3,36)}&&${ram(4,68)}&&(R[13]&3)==0&&`+
+            // Preserve the original helper's two stack writes and
+            // exact terminal register/NEG/ADC behavior, including flags.
+            const guard=`Program.NO_CARTRIDGE&&R[0]==${hex(stateType)}&&R[1]==${hex(sibling)}&&R[${index}]>=0&&`+
+                `${ram(3,36)}&&${ram(vector,68)}&&(R[13]&3)==0&&`+
                 `((R[13]>=0x02000008&&R[13]<=0x02040000)||(R[13]>=0x03000008&&R[13]<=0x03008000))&&`+
-                `(g.rw(${hex(owner+64)})&1)!=0&&g.rw(${hex(owner+68)})==R[1]&&g.rw(R[4]+40)==${hex(owner+92)}&&`+
+                `${proof}&&g.rw(R[${vector}]+40)==${hex(owner+92)}&&`+
                 `g.rw(${hex(owner+92)})==${hex(point)}&&g.rw(R[3])==${hex(state)}&&g.rw(R[3]+28)==R[0]&&`+
                 `g.rw(R[3]+32)==${hex(namePointer)}`;
-            const cursor=`int firstState=g.rw(R[4]+60),endStates=g.rw(R[4]+64);`+
+            const cursor=`int firstState=g.rw(R[${vector}]+60),endStates=g.rw(R[${vector}]+64);`+
                 `if((firstState&3)==0&&(endStates&3)==0&&firstState<endStates&&`+
                 `((firstState>=0x02000000&&endStates<=0x02040000)||(firstState>=0x03000000&&endStates<=0x03008000))&&`+
-                `R[5]<((endStates-firstState)>>2)&&g.rw(firstState+(R[5]<<2))==R[3]){`+
+                `R[${index}]<((endStates-firstState)>>2)&&g.rw(firstState+(R[${index}]<<2))==R[3]){`+
                 `g.ww(R[13]-8,R[4]);g.ww(R[13]-4,${link});R[1]=${link};R[2]=${left};R[0]=${left-right};`+
                 `g.alu(3,0,3,g.imm(0,0),true,false,false);g.alu(5,0,0,g.shift(3,0,0,false),true,false,false);`+
                 `R[14]=${hex((ROM+compare+38)|1)};R[15]=${after};}`;
             sites.set(ROM+call,{code:`R[14]=${link};R[15]=${hex(ROM+compare)};if(${guard}){${cursor}}goto gba_dispatch;`,
                 targets:new Set([(ROM+compare)|1,(ROM+call+4)|1])});
+        }
+        // First owner loop: the sibling is lazy-published in the
+        // factory singleton itself. No global strcmp reader is added.
+        let compares=0;
+        for(const mov of find(rom,0xffff,0x0031,HEADER+64,rom.length-8)){
+            if(++compares>65536||sites.size>24)break;
+            const call=mov+2,pub=b(call-46);
+            if(lit(call-62,5)!==owner||!eq(call-60,0x002e,0x3640,0x0030)||bl(call-54)!==flag||
+                !eq(call-50,0x2800,0xd000)||!eq(call-44,0x6be2,0x6c23,0x6c6e,0x2500,0x429a)||
+                cond(call-34,1)!==call-14||!eq(call-14,0x00ab,0x589b,0x69d8,0x2800,0xd100)||
+                !fit(b(call-4),2)||!eq(call+4,0x2800)||cond(call+6,0)!==call-30||
+                !eq(call-30,0x6be2,0x6c23,0x3501,0x1a9b,0x109b,0x429d)||
+                !eq(pub+2,0x0030,0x646b)||bl(pub+6)!==stamp||b(pub+10)!==call-44)continue;
+            closedComparison(call,lit(pub,3),4,5,
+                `R[6]==R[1]&&(g.rw(${hex(owner+64)})&1)!=0&&g.rw(${hex(owner+68)})==R[1]`);
+        }
+        // Second owner loop: the framed receiver publishes its owner
+        // through [SP+72], but gets the right descriptor through a
+        // different lazy singleton field [R10+108]; R11 keeps it live.
+        compares=0;
+        for(const mov of find(rom,0xffff,0x4659,HEADER+0xc4,rom.length-8)){
+            if(++compares>65536||sites.size>24)break;
+            const call=mov+2,setup=call-0xc4,pub=b(setup+14),init=lit(setup+2,0);
+            if(init===null||(init&3)||init<0x03000000||init>0x03007ffc||
+                !eq(setup,0x9b12)||!eq(setup+4,0x681d)||bl(setup+6)!==flag||!eq(setup+10,0x2800,0xd000)||
+                !eq(setup+16,0x4653,0x6edb,0x6bea,0x469b,0x6c2b,0x2600,0x4293)||cond(setup+30,1)!==call-16||
+                !eq(pub,0x4652)||lit(pub+4,0)!==init||!eq(pub+6,0x66d3)||bl(pub+8)!==stamp||b(pub+12)!==setup+16||
+                !eq(call-30,0x6bea,0x6c2b,0x3601,0x1a9b,0x109b,0x429e)||(h(call-18)&0xff00)!==0xd200||
+                !eq(call-16,0x00b3,0x589b,0x69d8,0x2800,0xd101)||!fit(bl(call-6),2)||
+                !eq(call+4,0x2800)||cond(call+6,0)!==call-30)continue;
+            const frameOwner="g.rw(R[13]+72)";
+            const frameSlot=`(${frameOwner}&3)==0&&((${frameOwner}>=0x02000000&&${frameOwner}<=0x0203fffc)||`+
+                `(${frameOwner}>=0x03000000&&${frameOwner}<=0x03007ffc))&&g.rw(${frameOwner})==R[5]`;
+            closedComparison(call,lit(pub+2,3),5,6,
+                `R[11]==R[1]&&${ram(10,112)}&&g.rw(R[10]+108)==R[1]&&(g.rw(${hex(init)})&1)!=0&&${ram(13,76)}&&${frameSlot}`);
         }
     }
     return sites;
