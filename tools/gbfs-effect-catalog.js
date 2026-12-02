@@ -70,15 +70,46 @@ function gbfsEffectCatalog(rom,member){
         const samples=h(a),modules=h(a+2),count=samples+modules;
         if(!samples||!modules||count>1024||12+4*count>n)return null;
         let prev=0;
+        const moduleOffsets=[];
         for(let i=0;i<count;i++){
             const off=w(a+12+i*4),end=i+1<count?w(a+16+i*4):n;
             if((off&3)||off<12+4*count||off<=prev||off>n-20||end>n||end-off<20)return null;
             const bytes=w(a+off);
             if(b(a+off+4)!==(i<samples?1:0)||b(a+off+5)!==24||bytes<12||bytes>end-off-8||end-off-8-bytes>3)
                 return null;
+            if(i>=samples)moduleOffsets.push(off);
             prev=off;
         }
-        return {samples,modules};
+        return {samples,modules,moduleOffsets};
+    }
+    function moduleDirectory(binding,m,immutable){
+        if(m.modules>64)return; // bound the emitted selector expression
+        const slots=(p)=>{
+            const at=((p+4)&~3)+4*(h(p)&255);
+            return (h(p)&0xff00)===0x4a00&&fit(at,4)?w(at):null;
+        };
+        const anchors=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x8811,0xc0,size-1):
+            (function*(){for(let p=0xc0;p+2<=size;p+=2)if(h(p)===0x8811)yield p;})();
+        for(const load of anchors){
+            const p=load-22;
+            // Bound the module before loading header + reading the slot
+            // (samples + module + 3, i.e. byte offset 12 plus index*4).
+            if(!fit(p,38)||![0x6812,0x4294,0xd303,0x86a8].every((op,i)=>h(p+2+2*i)===op)||
+               (h(p+10)&0xf800)!==0xe000||
+               ![0x6812,0x0016,0x8811,0x1864,0x2100,0x3403,0x00a4,0x58a2,0x3608,0x18b6]
+                    .every((op,i)=>h(p+18+2*i)===op))continue;
+            const fallback=p+14+((h(p+10)<<21)>>20);
+            const ptr=slots(p+16),bound=slots(p);
+            if(!fit(fallback,2)||fallback>=p&&fallback<p+38||ptr===null||bound!==ptr+8||(ptr&3)||
+               ptr<0x03000000||bound+4>0x03007ffc)continue;
+            const base=hex(binding.payload), owner=`${immutable}&&R[2]==${base}&&R[6]==R[2]&&g.rw(${hex(ptr)})==R[2]&&g.rw(${hex(bound)})==${m.modules}`;
+            const first=4*(3+m.samples),delta=`(R[4]-${first})`;
+            const selector=m.moduleOffsets.reduceRight((rest,n,i)=>`(${delta}==${4*i}?${n}:${rest})`,"0");
+            if(!sites.has(ROM+load)&&!sites.has(ROM+load+10)){
+                sites.set(ROM+load,{guard:`${owner}&&R[4]>=0&&R[4]<${m.modules}`,assignment:`R[1]=${m.samples};`});
+                sites.set(ROM+load+10,{guard:`${owner}&&${delta}>=0&&${delta}<${4*m.modules}&&(${delta}&3)==0`,assignment:`R[2]=${selector};`});
+            }
+        }
     }
     function ids(binding,marker,m){
         const a=binding.payload-ROM,len=binding.size;
@@ -172,6 +203,7 @@ function gbfsEffectCatalog(rom,member){
             sites.set(ROM+header+8,{guard:`${guard}&&R[1]==R[6]&&g.rw(R[1]+32)==R[4]&&g.rw(R[1]+36)==${m.samples}`,
                 assignment:`R[2]=${m.modules};`});
             headerPlans.push({address:sibling.payload,sampleSite:ROM+header,moduleSite:ROM+header+8,samples:m.samples,modules:m.modules});
+            moduleDirectory(sibling,m,immutable);
         }
         plans.push({site:ROM+p,countSite:ROM+code+20,marker,listCounts:sizes,
             bankSamples:m.samples,bankModules:m.modules});
