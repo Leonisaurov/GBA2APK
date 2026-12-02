@@ -24,9 +24,25 @@ image.writeUInt32LE(0x03002100,source+decode+132);image.writeUInt32LE(ROM+mask,s
 image.set([0,1,4,9,16,25,36,49,192,207,220,231,240,247,252,255],mask);
 for(let i=0;i<36;i++)image[payload+16+i]=(i*79+35)&255;
 for(let i=0;i<count;i++)image[wave+16+i]=(i*i*7+i*29-119)&255;
+// Two percussion/key-split instruments share the mapping but not the
+// ownership of their children; a nested family is invalid as a leaf.
+const splitAt=0x2700,gA=0x2800,gB=0x2900,roots=0x2600;
+image.fill(0xff,splitAt,splitAt+128);
+for(const [key,i] of [[0,0],[127,1],[51,2],[52,128]])image[splitAt+key]=i;
+for(const [i,group] of [gA,gB].entries()){
+    const at=roots+12*i, direct=group+12*i;
+    image[at]=64;image.writeUInt32LE(ROM+group,at+4);image.writeUInt32LE(ROM+splitAt,at+8);
+    image[direct]=1;image[direct+1]=60;image.writeUInt32LE(1,direct+4); // valid square tone
+    image[group+24]=128;image.writeUInt32LE(ROM+group,group+28); // invalid nested family
+}
+const voiceProof=require("../mp2k-voices").prepare(image,new Map([[ROM+roots,new Set([0,1])]]));
+for(const [group,expected] of [[gA,[0,-1,-1,-1]],[gB,[-1,1,-1,-1]]]){
+    const slots=voiceProof.splits.get(ROM+splitAt).get(ROM+group);
+    assert.deepEqual([slots[0],slots[127],slots[51],slots[52]],expected);
+}
 const s={format:0,flags:0x4000,frequency:0x235000,start:34,size:count,guard:image[wave+16+34]},
     banks=new Map([[0,{bytes:new Map([[ROM+0x2411,{role:1,value:0xbb}]]),
-        voices:{rows:new Map(),samples:new Map([[ROM+wave,s],[ROM+payload,{format:1,flags:0,frequency:0x245000,start:0,size:66,used:36,span:66}]]),splits:new Map(),waves:new Set()}}]]),
+        voices:{rows:new Map(),samples:new Map([[ROM+wave,s],[ROM+payload,{format:1,flags:0,frequency:0x245000,start:0,size:66,used:36,span:66}]]),splits:voiceProof.splits,waves:new Set()}}]]),
     bank={source:ROM+source,dest,bytes:344,instructions},proof=api.mixer(image,[bank],banks);
 assert.equal(proof.size,16);
 assert.deepEqual(api.audit(banks,proof),{banks:1,pcm8:{waveRefs:1,sampleElements:count,verifiedTailRefs:1},

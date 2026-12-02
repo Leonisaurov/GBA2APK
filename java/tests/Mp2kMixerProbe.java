@@ -103,6 +103,22 @@ public final class Mp2kMixerProbe {
             if(got!=want)throw new AssertionError("ARM scratch word "+i+": "+got+" != "+want);
         }
     }
+    static void checkSplit(Game g){
+        int ownerA=0x08002800,ownerB=0x08002900,selector=0x08002700;
+        if(NativeMp2kTrack.split0(g,selector,0,ownerA)!=0||
+           NativeMp2kTrack.split0(g,selector+127,127,ownerB)!=1)
+            throw new AssertionError("split owner at both MIDI-key endpoints");
+        int[][] rejects={{0,0,ownerB},{127,127,ownerA},{51,51,ownerA},
+            {52,52,ownerB},{0,0,ownerA+12},{127,0,ownerB},{0,128,ownerA}};
+        for(int[] invalid:rejects){
+            try{
+                NativeMp2kTrack.split0(g,selector+invalid[0],invalid[1],invalid[2]);
+                throw new AssertionError("unowned key split accepted");
+            }catch(IllegalStateException ex){
+                if(!ex.getMessage().contains("cartucho no traducida"))throw ex;
+            }
+        }
+    }
     public static void main(String[] args)throws Exception{
         Game g=new Game(new byte[0]);int wave=0x08001000,ram=0x02003100,count=2137;
         if(!Program.NO_CARTRIDGE||NativeMp2kTrack.waveHeader0(g,wave,12)!=count||
@@ -146,6 +162,7 @@ public final class Mp2kMixerProbe {
         }
         try{NativeMp2kTrack.dpcmByte0(g,wave,dpcm+16);throw new AssertionError("different DPCM voice");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
+        checkSplit(g);
         checkScratch(decoded,alternate);
         if(args.length!=0){
             if(args.length!=4)throw new IllegalArgumentException("supply four ARM scratch grids");
