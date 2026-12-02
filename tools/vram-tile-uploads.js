@@ -163,6 +163,10 @@ function vramTileUploads(rom,banks){
             assignment:`R[1]=NativeVramTiles.Pointer${i}.pointer(R[2]>>>2);`,
         });
     });
+    for(const {entry,rows,first} of settingsTileChoices(rom,fit,literal,call,entries,fills)){
+        if(!addCases(entry,rows))continue;
+        plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
+    }
     for(const [entry,rows] of scopes){
         const i=result.dispatches.length;
         result.dispatches.push(rows);
@@ -318,6 +322,36 @@ function connectedTileAtlases(rom,gridPlans,fit,literal,call){
         }
     }
     return {edges:out,pointers};
+}
+// The settings dispatcher has three literal tiles and one explicitly
+// clearing arm. Prove the complete branch shape and both relocated callees.
+function settingsTileChoices(rom,fit,literal,call,entries,fills){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),out=[];
+    const found=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x23d4,0xc0,rom.length-1):
+        (function*(){for(let p=0xc0;p+2<=rom.length;p+=2)if(h(p)===0x23d4)yield p;})();
+    for(const marker of found){
+        const p=marker-4;
+        if(!fit(p,96)||![0x681a,0x23d4,0x58d3,0xb510,0x2b01,0xd017,0x2b03,0xd00f,0x2b00,0xd007]
+            .every((x,i)=>h(p+2+i*2)===x)||
+           ![0xbc10,0xbc01,0x4700].every((x,i)=>h(p+32+i*2)===x))continue;
+        const setting=literal(p,3),target=literal(p+26,0),v=call(p+28),clear=call(p+56);
+        if(setting===null||!(setting>=0x02000000&&setting<=0x0203fffc||setting>=0x03000000&&setting<=0x03007ffc)||
+           (setting&3)||target===null||target<0x06000000||target>0x06017fe0||(target&31)||
+           !fit(v,12)||!fit(clear,12)||w(v)!==0xe7fd4778||w(v+4)!==0xe51ff004||
+           w(clear)!==0xe7fd4778||w(clear+4)!==0xe51ff004||!fills.has(w(clear+8))||
+           !entries.has(w(v+8)-56)||h(p+50)!==0x2200||h(p+52)!==0x2120||literal(p+54,0)!==target||
+           h(p+48)!==0xe7f6||h(p+60)!==0xe7f0||h(p+72)!==0xe7ea)continue;
+        const rows=[];
+        for(const at of [22,38,62]){
+            if(h(p+at)!==0x2220||literal(p+at+4,0)!==target||call(p+at+6)!==v)break;
+            const source=literal(p+at+2,1),a=(source??0)-ROM;
+            if(!fit(a,32)||(a&3)||a<p+96&&a+32>p)break;
+            const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(a+i));
+            rows.push({link:(ROM+p+at+10)|1,source,dst:target,n:32,bytes});
+        }
+        if(rows.length===3&&new Set(rows.map(x=>x.source)).size===3&&rows.filter(x=>new Set(x.bytes).size>=2).length>=2)out.push({entry:w(v+8)-56,rows,first:p});
+    }
+    return out;
 }
 function selectedTilePages(rom,fit,literal,call,entries,banks){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),result=[];
