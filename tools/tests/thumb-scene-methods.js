@@ -1,0 +1,58 @@
+"use strict";
+const assert=require("node:assert/strict"),{prepare}=require("../thumb-scene-methods");
+const ROM=0x08000000;
+function fixture(variant){
+    const rom=Buffer.alloc(0x1000),ctor=variant?0x320:0x220,pool=ctor+0x100,
+        load=variant?0x620:0x4b8,thunk=variant?0x760:0x600,v=variant?0x920:0x820,
+        type=v+0x48,parent=type+0x30,typeName=type+0x50,parentName=type+0x60,
+        methods=variant?0xb00:0xa00;
+    const seq=(p,...ops)=>ops.forEach((x,i)=>rom.writeUInt16LE(x,p+2*i)),word=(p,x)=>rom.writeUInt32LE(x,p);
+    const bl=(p,t)=>{
+        const delta=(t-p-4)>>1;
+        seq(p,0xf000|((delta>>11)&2047),0xf800|(delta&2047));
+    };
+    seq(ctor-8,0x2100);bl(ctor-6,methods);
+    const lo=(pool-(ctor&~3))/4;
+    seq(ctor-2,0x4b00|lo,0x6023,0x0023,0x330c,0x2500,0x6063,0x232c,0x0021,0x7325,0x54e5,0x331c,0x54e5);
+    word(pool,ROM+v);word(v-8,0);word(v-4,ROM+type);
+    word(type,ROM+0x100);word(type+4,ROM+typeName);word(type+8,ROM+parent);
+    word(parent,ROM+0x110);word(parent+4,ROM+parentName);
+    rom.write(variant?"9BlueScene":"10AmberScene",typeName,"ascii");
+    rom.write("7BaseObj",parentName,"ascii");
+    for(let i=0;i<11;i++){
+        const p=methods+4*i;
+        word(v+4*i,ROM+p+1);
+        seq(p,i===3||i===10?0xb510:0x2000|i,0x4770);
+    }
+    seq(load-40,0x465b,0x6998,0x2800,0xd003,0x6803,0x6a9b);bl(load-28,thunk);
+    seq(load-24,0x69a3,0x2b00,0xd100,0xe002,0x0020,0x69e3,0x3010);bl(load-10,thunk);
+    seq(load-6,0x465b,0x6198,0x6803,0x68db);bl(load+2,thunk);
+    seq(thunk,0x4718,0x46c0);
+    return {rom,ctor,load,thunk,v,type,typeName,methods};
+}
+for(const i of [0,1]){
+    const {rom,ctor,load,thunk,v,type,typeName,methods}=fixture(i),base=ROM+v,site=ROM+load,
+        {tables,sites}=prepare(rom);
+    assert.equal(tables.size,1);assert.equal(sites.size,2);
+    for(const [p,offset,slot] of [[site,12,3],[site-30,40,10]]){
+        const m=sites.get(p),fn=new Function("R","g",m.code),result=ROM+methods+4*slot+1,R=[];
+        assert.deepEqual([...m.targets],[result]);
+        R[3]=base;fn(R,{rw:()=>{throw Error("proved slot reached generic bus");}});
+        assert.equal(R[3],result);
+        R[3]=base+4;fn(R,{rw:a=>{assert.equal(a,base+4+offset);return 77;}});
+        assert.equal(R[3],77);
+    }
+    const mutate=(at,value,bytes)=>{
+        const x=Buffer.from(rom);if(bytes===1)x.writeUInt8(value,at);else x["writeUInt"+(bytes*8)+"LE"](value,at);
+        assert.equal(prepare(x).sites.size,0);
+    };
+    mutate(ctor,0x6063,2); // vptr publication must be field zero
+    mutate(v-8,4,4); // unsupported secondary base adjustment
+    mutate(type+8,ROM+type,4); // cyclic type lineage
+    mutate(typeName,0x33,1); // malformed name length
+    mutate(v+4*10,ROM+methods+40,4); // ISA bit not Thumb
+    mutate(load-34,0xd004,2); // wrong null bypass
+    mutate(load-4,0x61d8,2); // distinct destination member
+    mutate(thunk,0x4708,2); // method register inconsistent with BX
+}
+console.log("PASS relocated C++ object replacement dispatch and exact +12/+40 method guards");
