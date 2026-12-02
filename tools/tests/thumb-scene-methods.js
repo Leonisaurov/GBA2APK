@@ -345,8 +345,8 @@ for(let n=0;n<2;n++){
 console.log("PASS relocated base-to-derived scene publications and exact child dispatch targets");
 
 for(let n=0;n<2;n++){
-    const {rom,v,type,methods,alloc,clear,thunk}=fixture(n),image=Buffer.alloc(0x4000),p=0x1800+0x80*n,
-        mid=0x2200+0x40*n,leaf=0x2300+0x40*n,midType=0x2400,leafType=0x2420,u=0x2800,mt=0x2450,lt=0x2468;
+    const {rom,v,type,methods,alloc,clear,thunk}=fixture(n),image=Buffer.alloc(0x4a00),p=0x1800+0x80*n,
+        mid=0x2200+0x40*n,leaf=0x2300+0x40*n,midType=0x2400,leafType=0x2420,u=0x4100,mt=0x2450,lt=0x2468;
     rom.copy(image);
     const h=(p,v)=>image.writeUInt16LE(v,p),w=(p,v)=>image.writeUInt32LE(v,p),
         seq=(p,...ops)=>ops.forEach((v,i)=>h(p+2*i,v));
@@ -412,12 +412,12 @@ for(let n=0;n<2;n++){
     for(const [d,t] of [[0x368,[0x2301,0x4058]],[0x640,[0x2800,0xd001]]]){
         const q=shown+d;seq(q-8,0x4543,0xd108,0x68b8,0x6803,0x699b);bl(q+2,thunk);seq(q+6,...t);
     }
-    const sibling=0x3200+32*n,siblingType=0x3250,siblingName=0x3260,siblingLabel=0x3280,small=0x32a0;
+    const sibling=0x3200+32*n,siblingType=0x3250,siblingName=0x3260,siblingLabel=0x3c00,small=0x3b80;
     w(sibling-8,0);w(sibling-4,ROM+siblingType);
     w(siblingType,ROM+0x100);w(siblingType+4,ROM+siblingName);w(siblingType+8,ROM+type);
     image.write("6Number",siblingName,"ascii");
     for(let j=0;j<9;j++)w(sibling+4*j,ROM+methods+4*j+1);
-    const siblingShow=0x3300;
+    const siblingShow=0x3b00;
     w(sibling,ROM+siblingShow+1);
     seq(siblingShow,0x0003,0xb510,0x0004);lit(siblingShow+6,2,siblingShow+0x28,ROM+methods);
     seq(siblingShow+8,0x3308,0x6003,0x1f51,0x2300);bl(siblingShow+16,methods);
@@ -456,6 +456,44 @@ for(let n=0;n<2;n++){
     seq(commit-18,0x3101);bl(commit-16,methods);
     seq(commit-12,0x683f,0x42bc,0xd1c8,0x464c,0x6823,0x0021,0x6b1b,0x0028);
     bl(commit+4,thunk);seq(commit+8,0x2385,0x0027,0x009b,0x18e6,0x686b);
+    const overlay=0x4300,tail=overlay+0x262,child=0x4600;
+    seq(u+0x22,0x21b6,0x0049,0x5843,0x3301,0x5043,0x39e0,0x5841,0x3901,0x428b,0xda06,0x0020);
+    bl(u+56,overlay);seq(u+60,0xb007,0xbcf0,0xbc01,0x4700);
+    seq(overlay,0xb5f0,0x46de,0x4645,0x4657,0x464e,0x2201,0xb5e0);
+    seq(overlay+16,0xb093,0x701a,0x4680);bl(overlay+22,methods);
+    seq(overlay+0x92,0x2300,0x9302,0x4643,0x9304,0x4653,0x681c);
+    seq(tail-8,0x9b04,0x4698,0x681b,0x4640,0x689b);bl(tail+2,thunk);
+    seq(tail+6,0xb013,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700);
+    w(leaf+8,ROM+child+1);seq(child,0xb5f0,0x4657,0x464e,0x46de,0x4645,0x229e);
+    lit(child+12,3,child+0x30,ROM+methods);
+    seq(child+14,0xb5e0,0x469a,0x681b,0x0052,0x589f,0x3204,0x589a,0xb095);
+    const pick=child+0x6a;
+    seq(pick-22,0x22b2,0x0052,0x589d,0x23c2,0x005b,0x5cc3,0x0004,0x2b00,0xd000,0xe000,0x6803,0x6c1b);
+    bl(pick+2,thunk);seq(pick+6,0x280c,0xd100,0xe000);
+    const next=child+0x28e;
+    seq(next-26,0x23c2,0x005b,0x5ce3,0x2b00,0xd000,0xe000,0x23be,0x005b,0x58e2,0x3b04,0x58e1,0x6823,0x0020,0x6c9b);
+    bl(next+2,thunk);seq(next+6,0x2800,0xd100,0xe000,0x23c4,0x2201,0x005b);
+    const tailFlag=shown+0x22a,zero=0x4050;
+    w(leaf+60,ROM+zero+1);seq(zero,0x2000,0x4770);
+    seq(tailFlag-22,0x9b06,0x9a0a,0x0030,0x6033,0x0011,0x2300);bl(tailFlag-10,methods);
+    seq(tailFlag-6,0x4643,0x681b,0x4640,0x6bdb);bl(tailFlag+2,thunk);seq(tailFlag+6,0x2800,0xd00e,0x68e3,0x2b00,0xdd0b);
+    const tailOther=shown+0x258,otherRow=shown+0x856;
+    w(leaf+56,ROM+zero+1);
+    bl(tailOther-10,methods);seq(tailOther-6,0x4643,0x681b,0x4640,0x6b9b);
+    bl(tailOther+2,thunk);seq(tailOther+6,0x68e1,0x2800,0xd000,0xe000);
+    seq(otherRow-18,0x0011,0x0030,0x6033,0x2300);bl(otherRow-10,methods);
+    seq(otherRow-6,0x4643,0x681b,0x4640,0x6bdb);bl(otherRow+2,thunk);
+    seq(otherRow+6,0x4643,0x681b,0x4640,0x6b9b);bl(otherRow+14,thunk);
+    seq(otherRow+18,0x68f9,0x2800,0xd001);
+    const redraw=shown+0xb44,redrawEnd=shown+0xb6c;
+    seq(redraw-12,0x2301,0x469c,0x44e0,0x683f,0x45bb,0xd033);
+    seq(redraw,0x68b9,0x680b,0x0030,0x681b);bl(redraw+8,thunk);seq(redraw+12,0x6873,0x6834,0x2b05,0xd1c5);
+    seq(redrawEnd-20,0x2205,0x0020,0x9904);bl(redrawEnd-14,methods);
+    seq(redrawEnd-10,0x2800,0xd1be,0x464b,0x681b,0x4649,0x6b1b,0x0028);bl(redrawEnd+4,thunk);
+    const redrawLabel=shown+0xb06;
+    seq(redrawLabel-84,0xad22);seq(redrawLabel-18,0x4643,0x009c,0x23ac,0x444c,0x58e3,0x469a);
+    seq(redrawLabel-6,0x68b9,0x680b,0x0028,0x695b);bl(redrawLabel+2,thunk);
+    seq(redrawLabel+6,0x4650,0x0029);bl(redrawLabel+10,methods);seq(redrawLabel+14,0x6828,0x9b03,0x4298,0xd003);
     const built=prepare(image),site=built.sites.get(ROM+at);
     assert.deepEqual([...site.targets],[ROM+builder+1]);
     const f=new Function("g","R",site.code),R=[],obj=0x02003400;
@@ -576,6 +614,39 @@ for(let n=0;n<2;n++){
     assert.deepEqual([...built.sites.get(ROM+commit).targets],[ROM+fin+1]);
     const wrongCommit=Buffer.from(image);wrongCommit[commit-2]^=1;
     assert(!prepare(wrongCommit).sites.has(ROM+commit));
+    const tailSite=built.sites.get(ROM+tail),dispatchTail=new Function("R","g",tailSite.code);
+    assert.deepEqual([...tailSite.targets],[ROM+child+1]);
+    R[0]=R[8]=obj;R[3]=ROM+leaf;R[13]=0x03002400;
+    dispatchTail(R,{rw:a=>a===R[13]+16?obj:a===obj?ROM+leaf:77});assert.equal(R[3],ROM+child+1);
+    R[3]=ROM+leaf;dispatchTail(R,{rw:a=>a===obj?ROM+leaf:77});assert.equal(R[3],77);
+    const badTail=Buffer.from(image);badTail[tail-8]^=1;
+    assert(!prepare(badTail).sites.has(ROM+tail));
+    assert.deepEqual([...built.sites.get(ROM+pick).targets],[ROM+flag+1]);
+    const badPick=Buffer.from(image);badPick[pick+6]^=1;
+    assert(!prepare(badPick).sites.has(ROM+pick));
+    assert.deepEqual([...built.sites.get(ROM+next).targets],[ROM+ptr+1]);
+    const wrongNext=Buffer.from(image);wrongNext[next-6]^=1;
+    assert(!prepare(wrongNext).sites.has(ROM+next));
+    assert.deepEqual([...built.sites.get(ROM+tailFlag).targets],[ROM+zero+1]);
+    const doTailFlag=new Function("R","g",built.sites.get(ROM+tailFlag).code);
+    R[3]=ROM+leaf;R[0]=R[8]=obj;R[4]=obj+4;
+    doTailFlag(R,{rw:a=>a===obj?ROM+leaf:77});assert.equal(R[3],ROM+zero+1);
+    R[3]=ROM+leaf;R[0]+=4;
+    doTailFlag(R,{rw:a=>a===obj?ROM+leaf:77});assert.equal(R[3],77);
+    const wrongFlag=Buffer.from(image);wrongFlag[tailFlag-2]^=1;
+    assert(!prepare(wrongFlag).sites.has(ROM+tailFlag));
+    for(const loc of [tailOther,otherRow,otherRow+12])
+        assert.deepEqual([...built.sites.get(ROM+loc).targets],[ROM+zero+1]);
+    const wrongOther=Buffer.from(image);wrongOther[otherRow+14]^=1;
+    assert(!prepare(wrongOther).sites.has(ROM+otherRow+12));
+    assert.deepEqual([...built.sites.get(ROM+redraw+6).targets],[ROM+display+1,ROM+siblingShow+1]);
+    assert.deepEqual([...built.sites.get(ROM+redrawEnd).targets],[ROM+fin+1]);
+    const wrongRedraw=Buffer.from(image);wrongRedraw[redraw+4]^=1;wrongRedraw[redrawEnd-2]^=1;
+    assert(!prepare(wrongRedraw).sites.has(ROM+redraw+6));assert(!prepare(wrongRedraw).sites.has(ROM+redrawEnd));
+    const redrawLabels=built.sites.get(ROM+redrawLabel);
+    assert.deepEqual([...redrawLabels.targets],[ROM+label+1,ROM+siblingLabel+1]);
+    const wrongLabel=Buffer.from(image);wrongLabel[redrawLabel-84]^=1;
+    assert(!prepare(wrongLabel).sites.has(ROM+redrawLabel));
     const p0=prepare(image).tables;
     assert.deepEqual([...p0.keys()],[ROM+leaf]);assert.equal(p0.get(ROM+leaf).update,ROM+u+1);
     for(const [a,value,width] of [[p-0x2a2,0xf000,2],[p-0xae,0x6022,2],[p-2,0x0021,2],

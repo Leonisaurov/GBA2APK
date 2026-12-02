@@ -80,3 +80,22 @@ for(let i=0;i<2;i++){
     h(t+18,0x4200);assert.deepEqual(pull(),[]);
 }
 console.log("PASS scoped stack-backed equality labels with exact NUL extent and overwrite rejection");
+for(let i=0;i<2;i++){
+    const rom=Buffer.alloc(0x1000),d=0x40*i,p=0x700+d,t=0x200+d,z=0x300+d,q=p-0xdc,pool=p+0x80,s=0xc00+d;
+    const h=(a,v)=>rom.writeUInt16LE(v,a),seq=(a,...v)=>v.forEach((x,j)=>h(a+2*j,x));
+    const bl=(a,b)=>{const n=(b-a-4)>>1;seq(a,0xf000|((n>>11)&2047),0xf800|(n&2047));};
+    seq(z,0x2300,0x5cc2,0x3301,0x2a00,0xd1fb,0x1e58,0x4770);
+    seq(t,0xb408,0xb404,0x46ec,0xb4f0,0x4644,0x464d,0x4656,0xb570,0x46e2,0x780c,0x3101,0x2c25,
+        0xd00b,0x7004,0x3001,0x2c00,0xd1f7);
+    seq(t+0x32,0x2500,0x2620,0x46a8,0x46b1,0x780c,0x3101,0x2c64,0xd01f,0x2c73,0xd012);
+    seq(q-8,0x4663,0x9307,0x2300,0x469b);h(q,0x4b00|((pool-((q+4)&~3))/4));
+    seq(q+2,0x9309,0xab13,0x9304,0xab24,0x469a,0xab18,0x9306);rom.writeUInt32LE(ROM+s,pool);
+    seq(p-16,0x9305,0x2301,0x469c,0x44e3,0x465a,0x9909,0x0023,0x9804);bl(p,t);
+    seq(p+4,0x6b3b,0x4699,0x4653,0x9804,0x602b);bl(p+14,z);
+    const text=i?"%d. %.16s":"%d. %.8s";rom.write(text+"\0neighbor",s);
+    const get=()=>prove(rom).filter(x=>x.address===ROM+s);
+    assert.deepEqual(get(),[{address:ROM+s,bytes:text.length+1,text}]);
+    h(q+18,0x9609);assert.deepEqual(get(),[]);h(q+18,0);
+    rom.write("%n. %.8s\0",s);assert.deepEqual(get(),[]);
+}
+console.log("PASS bounded formatted-row template, exact NUL and overwritten stack rejection");
