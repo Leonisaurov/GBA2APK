@@ -271,7 +271,9 @@ const pcm=(pcmArg!==-1||pcmEvidence)?pcmModule.prepare(rom,pcmEvidence):null;
 const videoArg=process.argv.indexOf("--video-observations");
 if(videoArg!==-1&&(!noCartridge||!process.argv[videoArg+1]))
   throw new Error("--video-observations requiere un archivo de traza y modo sin cartucho");
-const video=videoArg===-1?null:require("./video-lowering").prepare(rom,fs.readFileSync(process.argv[videoArg+1],"utf8"));
+const videoModule=noCartridge?require("./video-lowering"):null;
+const videoEvidence=videoArg!==-1?fs.readFileSync(process.argv[videoArg+1],"utf8"):videoModule?.discover(rom);
+const video=(videoArg!==-1||videoEvidence)?videoModule.prepare(rom,videoEvidence,{verifyLayout:videoArg===-1}):null;
 const paletteCopyArg=process.argv.indexOf("--copy16-palette-trace");
 if(paletteCopyArg!==-1&&(!noCartridge||!process.argv[paletteCopyArg+1]))
   throw new Error("--copy16-palette-trace requiere traza y modo sin cartucho");
@@ -2304,7 +2306,7 @@ if (javaDir) {
   if(ramMixerPcm?.groups.length)ramMixerPcmModule.emit(javaDir,rom,ramMixerPcm.groups);
   if(vramUploads&&(vramUploads.dispatches.length||vramUploads.gridPlans.length||vramUploads.edgePlans.length||vramUploads.pointerPlans.length||vramUploads.pagePlans.length||vramUploads.neighborPlans.length))
     vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans,vramUploads.edgePlans,vramUploads.pointerPlans,vramUploads.pagePlans,vramUploads.neighborPlans);
-  if(video)require("./video-lowering").emit(javaDir,rom,video.records);
+  if(video)videoModule.emit(javaDir,rom,video.records);
   if(thumbGnuStartupGuard)thumbGnuStartupCopy.emitJava(javaDir,thumbGnuStartupPlans);
   if(mode3Bitmaps?.images.length)mode3Copy.emitJava(javaDir,mode3Bitmaps.images);
   if(typedCrt.length||initRanges.length||armStartupBanks.length)
@@ -2463,6 +2465,7 @@ if (javaDir) {
     summary.coverage.typedModels={
       scope:"recognized structures in the input; counts are not reachability, runtime coverage or compatibility",
       graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,
+        directTypedVideoAssets:video?.records.length??0,directTypedVideoEvidence:video?(videoArg===-1?"static-loader-layout":"diagnostic-observations"):"none",
         windowBorderTransfers:windowBorder?.plans.length??0,
         objAllocationSizeSites:objAllocationSizes?.size??0,spriteLayoutGroups:spriteLayout?.plans.length??0,indexedSpriteDescriptors:indexedSprites?.rows.size??0,allocatedLz77Assets:heapLz?.assets.size??0,
         compressedSheetAssets:compressedSprites?.assets.size??0,
