@@ -18,7 +18,40 @@ public final class Mp2kMixerProbe {
         }
         return out;
     }
-    public static void main(String[] args){
+    static void fifoBoundary(Game g,int wave,int count,byte[] decoded)throws Exception{
+        int pcm=wave+16,loop=34;
+        // Source-level probe: last nominal sample, interpolation guard,
+        // then rebase on loopStart and take its successor. The guest
+        // resampler itself is not replaced by this synthetic vector.
+        // Primary references: pret/pokefirered src/m4a_1.s (PCM/DPCM
+        // interpolation and m4aSoundVSync), src/m4a.c (SoundInit,
+        // SampleFreqSet) and src/main.c (VBlank vs VCount IRQ roles).
+        int[] a={pcm+count-1,pcm+count,pcm+loop,pcm+loop+1};
+        byte[] aSamples=new byte[16],bSamples=new byte[16];
+        for(int i=0;i<16;i++){
+            aSamples[i]=(byte)NativeMp2kTrack.pcmByte0(g,a[i&3],(i&1)!=0);
+            bSamples[i]=decoded[new int[]{65,66,3,4}[i&3]];
+        }
+        if(aSamples[1]!=aSamples[2])throw new AssertionError("PCM8 loop guard must repeat loopStart");
+        if(aSamples[0]==bSamples[0]||aSamples[3]==bSamples[3])throw new AssertionError("distinct sources");
+        int aBuffer=0x02003800,bBuffer=0x02003900,io=0x04000000;
+        for(int i=0;i<16;i++){
+            g.wb(aBuffer+i,aSamples[i]);g.wb(bBuffer+i,bSamples[i]);
+            // Next refill is real but not examined; keep it in the same buffers.
+            g.wb(aBuffer+i+16,aSamples[i]);g.wb(bBuffer+i+16,bSamples[i]);
+        }
+        g.wh(io+0x84,0x80);g.wh(io+0x82,0x210c);
+        g.ww(io+0xbc,aBuffer);g.ww(io+0xc0,io+0xa0);g.wh(io+0xc6,0xb600);
+        g.ww(io+0xc8,bBuffer);g.ww(io+0xcc,io+0xa4);g.wh(io+0xd2,0xb600);
+        g.wh(io+0x100,0xffc0);g.wh(io+0x102,0x80); // timer 0, 64 cycles/sample
+        java.lang.reflect.Method advance=Game.class.getDeclaredMethod("advance",int.class);
+        advance.setAccessible(true);advance.invoke(g,64*12);
+        short[] got=new short[32];
+        if(g.drainAudio(got)!=12)throw new AssertionError("DMA FIFO sample count");
+        for(int i=0;i<12;i++)
+            if(got[i]!=128*(aSamples[i]+bSamples[i]))throw new AssertionError("mixed FIFO sample "+i+": "+got[i]);
+    }
+    public static void main(String[] args)throws Exception{
         Game g=new Game(new byte[0]);int wave=0x08001000,ram=0x02003100,count=2137;
         if(!Program.NO_CARTRIDGE||NativeMp2kTrack.waveHeader0(g,wave,12)!=count||
             NativeMp2kTrack.waveHeader0(g,wave,8)!=34||NativeMp2kTrack.waveFlags0(g,wave)!=64)
@@ -61,6 +94,7 @@ public final class Mp2kMixerProbe {
         }
         try{NativeMp2kTrack.dpcmByte0(g,wave,dpcm+16);throw new AssertionError("different DPCM voice");}
         catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
-        System.out.println("PASS exact MP2K wave headers, 2137 PCM samples and guarded fallbacks");
+        fifoBoundary(g,wave,count,decoded);
+        System.out.println("PASS MP2K WaveData, PCM8 guard, DPCM logical lookahead and synthetic RAM-to-dual-FIFO boundary");
     }
 }
