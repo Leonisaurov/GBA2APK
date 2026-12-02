@@ -84,3 +84,30 @@ for(const [p,table] of [[0x270,0x604],[0x2b6,0x5a8]]){
     }
 }
 console.log("PASS exact relocated scene-phase signed sine consumers");
+const phases=[
+    [[0x22b2,0x0052,0x58a2,null,0x0052,0x5ed3,0x12db,0x0018,0x930b],3,5,3],
+    [[0x4659,0x0052,0x588a,null,0x0052,0x5ed3,0x12db,0x0018,0x9308],3,5,3],
+    [[0x2b01,0xd160,0x69c2,null,0x0052,0x5ed3,0x12db,0x0018,0x9302],3,5,3],
+    [[0x2705,0x9c01,0x6922,null,0x0052,0x5ed0,0x12c0,0x1945],3,5,0],
+    [[0x6de2,null,0x0052,0x5ed3,0x12d8,0x6da3,0x881a],1,3,3],
+    [[0x4649,0x0052,0x588a,null,0x0052,0x5ed0,0x12c0],3,5,0],
+];
+for(let n=0;n<2;n++){
+    const image=Buffer.alloc(0x1600),table=0x900+0x82*n,base=ROM+table;
+    reference.forEach((v,i)=>image.writeInt16LE(v,table+2*i));
+    for(const [i,[ops,li,read,rd]] of phases.entries()){
+        const at=0x240+i*0x60+n*0x42,pc=at+2*li,pool=(at+0x44)&~3;
+        ops.forEach((op,j)=>image.writeUInt16LE(op??(0x4b00|((pool-((pc+4)&~3))/4)),at+2*j));
+        image.writeUInt32LE(base,pool);
+        const site=ROM+at+2*read;
+        assert.equal(api.prepareQ12(image).get(site),`R[${rd}]=g.q12SineHalf(R[3],R[2],0x${base.toString(16)});`);
+        for(const i of [0,read,read+1]){
+            const q=Buffer.from(image);q.writeUInt16LE(ops[i]^0x800,at+2*i);
+            assert.ok(!api.prepareQ12(q).has(site));
+        }
+    }
+    assert.equal(api.prepareQ12(image).size,phases.length);
+    image.writeUInt16LE(0xffff,table+1024);assert.equal(api.prepareQ12(image).size,phases.length);
+    image.writeInt16LE(4095,table+256);assert.equal(api.prepareQ12(image).size,0);
+}
+console.log("PASS six additional relocated signed scene-phase consumers and whole-table/neighbor guards");
