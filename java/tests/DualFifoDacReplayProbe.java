@@ -7,6 +7,7 @@ import java.nio.file.Paths;
 
 public final class DualFifoDacReplayProbe {
     private static int pump(Game g, short[] b, OutputStream out, OutputStream tail)throws Exception{
+        if(g.rh(0x06000000)!=8)throw new AssertionError("guest PC was not cartridge-mapped");
         if(g.audioRate()!=32768)throw new AssertionError("unstable mixer rate");
         int n=g.drainAudio(b);
         if(g.frames()>=8&&g.frames()<=12&&(n<548||n>549))

@@ -26,7 +26,10 @@ def require_tone(sp, hz, delta=3):
     return int(k)
 
 for mode in ('direct', 'psg'):
-    ref, rate = native(core, directory/(mode+'.gba'), stereo=True)
+    rom = directory/(mode+'.gba')
+    if native(core, rom, capture_pixels=1) != (8,):
+        raise AssertionError('mGBA guest PC was not cartridge-mapped')
+    ref, rate = native(core, rom, stereo=True)
     if rate != 32768:
         raise AssertionError(f"reference rate {rate}")
     ref = np.asarray(ref)

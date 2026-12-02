@@ -12,6 +12,7 @@ const fill=(addr,words,level)=>{lit(0,addr);lit(1,128);lit(2,level*0x01010101);l
   op(0xe2511001);br(loop,1);
 };
 w(0,0xea00007e);b[0xb2]=0x96; b.write("DUALFIFODAC",0xa0);
+store(0x04000000,0x0403);lit(0,0x06000000);op(0xe1a0600f);op(0xe1a06c26);op(0xe1c060b0);
 fill(0x03000000,16,20); fill(0x03002000,8,12);
 store(0x04000084,0x80);store(0x04000082,0x330e);
 if(process.argv[3]==="--psg"){
