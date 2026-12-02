@@ -36,3 +36,28 @@ edges, or other game phases. The neighboring `scoped-aot-emitted` experiment
 executes a stronger synthetic continuation over original Game IRQ entry
 points, but still does not replace the production roots, write and snapshot
 audit, or prove a specific cartridge callback.
+
+## Bounded framed call
+
+Run `node experiments/scoped-leaf-foundation/check-frame.js`. This variant
+checks `PUSH {R4,R5,LR}` and the exact final
+`POP {R4,R5}; POP {R0}; BX R0` in two synthetic relocations. The verifier
+tracks stack depth at every merge, rejects incoming edges into the second
+half of BL or into a partial epilogue, and admits one fixture call only
+through a separately proved, disjoint Thumb leaf with effects inside the
+same receiver bounds. The original owner remains in R0 until restoring
+the saved return address. The callee is not assumed side-effect-free.
+
+The continuation test assumes code-generated event identities from the
+private body and the exact ordinary callee return, not observation of PC
+alone. It requires a canonical, nonaliasing stack and receiver, exact
+frame delta, original saved return address, known mode, correct return
+site and LR, and a distinct continuation admission. Any overlapping
+stack write (including same-value mutation), unclassified alias, IRQ,
+checkpoint, reset, or unexpected dispatch invalidates this narrow
+contract. A production integration must provide authoritative hooks or
+reject such windows; the stronger neighboring AOT experiment does not
+grant this contract implicit IRQ survival.
+
+The test does not prove an arbitrary epilogue allocation, dynamic
+changes to callee register provenance, or an actual cartridge entry.
