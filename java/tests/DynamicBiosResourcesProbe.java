@@ -48,6 +48,29 @@ public final class DynamicBiosResourcesProbe {
         reject(()->call(g,0x14,input,stack-2,thumb),"destino de compresión");
         equal(g.rw(stack-4),0x5c5c5c5c);equal(g.rw(stack),0x23456789);
     }
+    private static void packedSourceAlignment(Game g,boolean thumb){
+        // Present an actual shifted stream, not a misaligned pointer into an
+        // aligned header. This tests our detached contract, not hardware UB.
+        int source=SRC+0x80,destination=DST+0x80;
+        for(int service:new int[]{0x11,0x14})for(int shift=0;shift<5;shift++){
+            int address=source+shift;
+            byte[] stream=service==0x11?new byte[]{0x10,4,0,0,0,0x51,0x52,0x53,0x54}
+                :new byte[]{0x30,4,0,0,3,0x51,0x52,0x53,0x54};
+            for(int i=0;i<16;i++)g.wb(source+i,0xa9);
+            for(int i=0;i<stream.length;i++)g.wb(address+i,stream[i]);
+            g.ww(destination-4,0x23456789);g.ww(destination,0xf1a23345);g.ww(destination+4,0x98123456);
+            if((shift&3)==0){
+                call(g,service,address,destination,thumb);
+                equal(g.rw(destination),0x54535251);
+            }else{
+                reject(()->call(g,service,address,destination,thumb),"cabecera de compresión");
+                equal(g.rw(destination),0xf1a23345);
+                equal(g.R[0],address);equal(g.R[1],destination);
+            }
+            equal(g.rw(destination-4),0x23456789);equal(g.rw(destination+4),0x98123456);
+            for(int i=0;i<stream.length;i++)equal(g.rb(address+i),stream[i]&255);
+        }
+    }
     public static void main(String[] ignored){
         if(!Program.NO_CARTRIDGE)throw new AssertionError("prueba requiere JVM sin ROM");
         for(boolean thumb:new boolean[]{false,true}){
@@ -93,6 +116,7 @@ public final class DynamicBiosResourcesProbe {
             reject(()->call(g,0x16,SRC,SRC+4,thumb),"superpuestos");
             reject(()->call(g,0x17,SRC,0x06017fff,thumb),"alineación");
             packedBounds(g,thumb);
+            packedSourceAlignment(g,thumb);
         }
         System.out.println("PASS dynamic RAM resources: BitUnPack, Huffman 4/8-bit, delta, LZ77 and RLE bounds, ARM/Thumb");
     }
