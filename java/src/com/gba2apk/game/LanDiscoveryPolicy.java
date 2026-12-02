@@ -19,6 +19,14 @@ final class LanDiscoveryPolicy {
         return type(type)&&name!=null&&name.matches("GBA2APK-[0-9a-f]{8}( \\([2-9][0-9]*\\)| \\([1-9][0-9]+\\))?")
             ?name.toLowerCase(Locale.ROOT):null;
     }
+    // Legacy NsdService.SERVICE_RESOLVED slices from the first dot
+    // of the full instance name before removing .local.; only this
+    // exact known callback shape may have an extra leading dot.
+    static String resolvedId(String type,String name){
+        if(type!=null&&("._gba2apk._tcp".equalsIgnoreCase(type)||"._gba2apk._tcp.".equalsIgnoreCase(type)))
+            return id(TYPE,name);
+        return id(type,name);
+    }
     static boolean port(int port){return port>0&&port<=65535;}
     static boolean local(InetAddress value){
         if(value==null)return false;

@@ -191,7 +191,7 @@ public final class LanDiscovery implements Closeable {
             }});}
             @Override public void onServiceResolved(final NsdServiceInfo info){post(new Runnable(){public void run(){
                 resolving=false;if(closed)return;
-                String id=LanDiscoveryPolicy.id(info.getServiceType(),info.getServiceName());
+                String id=LanDiscoveryPolicy.resolvedId(info.getServiceType(),info.getServiceName());
                 Network reported=reported(info);
                 InetAddress ip=info.getHost();
                 if(!peer(offer.network,ip)&&Build.VERSION.SDK_INT>=34)

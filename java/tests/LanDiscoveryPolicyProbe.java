@@ -10,6 +10,16 @@ public final class LanDiscoveryPolicyProbe {
         check(LanDiscoveryPolicy.id(LanDiscoveryPolicy.TYPE,"GBA2APK-1abcdef0 (2)")!=null);
         check(LanDiscoveryPolicy.id(LanDiscoveryPolicy.TYPE,"Juan 192.168.1.2")==null);
         check(LanDiscoveryPolicy.id("_http._tcp.","GBA2APK-1abcdef0")==null);
+        String instance="GBA2APK-1abcdef0._gba2apk._tcp.local.";
+        String legacyType=instance.substring(instance.indexOf('.')).replace(".local.","");
+        check("gba2apk-1abcdef0".equals(LanDiscoveryPolicy.resolvedId(legacyType,"GBA2APK-1abcdef0")));
+        check("gba2apk-1abcdef0".equals(LanDiscoveryPolicy.resolvedId("._GBA2APK._TCP.","GBA2APK-1abcdef0")));
+        check(LanDiscoveryPolicy.id(legacyType,"GBA2APK-1abcdef0")==null);
+        check(LanDiscoveryPolicy.resolvedId(legacyType,"unrelated") == null);
+        check(LanDiscoveryPolicy.resolvedId(".._gba2apk._tcp","GBA2APK-1abcdef0") == null);
+        check(LanDiscoveryPolicy.resolvedId("evil._gba2apk._tcp","GBA2APK-1abcdef0") == null);
+        check(LanDiscoveryPolicy.resolvedId("._gba2apk._tcp.local.","GBA2APK-1abcdef0") == null);
+        check(LanDiscoveryPolicy.resolvedId("._gba2apk._udp.","GBA2APK-1abcdef0") == null);
         check(!LanDiscoveryPolicy.port(0)&&!LanDiscoveryPolicy.port(65536)&&LanDiscoveryPolicy.port(1));
         InetAddress local=ip(192,168,1,21);
         check(LanDiscoveryPolicy.peer(local,24,ip(192,168,1,34)));
