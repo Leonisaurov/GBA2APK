@@ -11,6 +11,41 @@ const SLICE=[
     0xbc10,0xbc08,0x4718,
 ];
 const ARM_COPY=require("./bounded-scalar-fields").armReferenceCopyBody().slice(41,50);
+// A tint routine is fed a particular fixed-width OBJ palette row. Its
+// original saturation, shifts, flags and output writes remain generated code.
+function tintRows(rom,banks,result){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),size=rom.length,
+        fit=(p,n)=>p>=0xc0&&p<=size-n,find=require("./halfword-candidates");
+    const producer=[0x43fa,0x17d2,0x403a,0x0133,0x0212,0x18d2,null,0x0052,0x18d2,0x2100,0x2305,0x0020,0x9500];
+    const head=[0x0100,0xb5f0,0x1840,0x241f,0x21a0,0x0027,0x0489,0x468c,0x8816,0x9905,0x4037,0x10c9];
+    const loads=[[16,0x8816],[82,0x8857],[140,0x8896],[202,0x88d6],[264,0x8916],[324,0x8956],[384,0x8996],[440,0x89d4]];
+    const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
+    for(const p of find(rom,0xffff,0x43fa,0xc0,size-35)){
+        if(!producer.every((x,i)=>x===null?(h(p+2*i)&0xff00)===0x4b00:h(p+2*i)===x))continue;
+        const bl=p+26,hi=h(bl),lo=h(bl+2),leaf=bl+4+((hi<<21)>>9)+2*(lo&2047);
+        if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800||!fit(leaf,502)||
+            !head.every((x,i)=>h(leaf+2*i)===x)||!loads.every(([d,x])=>h(leaf+d)===x)||
+            ![0xbcf0,0xbc01,0x4700].every((x,i)=>h(leaf+496+2*i)===x))continue;
+        const lp=p+12,pool=((lp+4)&~3)+4*(h(lp)&255);
+        if(!fit(pool,4)||pool<=bl+4)continue;
+        const base=w(pool),off=base-ROM;
+        if((off&3)||!fit(off,1024)||[[p,30],[leaf,502],[pool,4],
+            ...banks.map(b=>[b.source-ROM,b.bytes])].some(([q,n])=>overlaps(q,n,off,1024)))continue;
+        const colors=Array.from({length:32},(_,row)=>Array.from({length:16},(_,i)=>h(off+32*row+2*i)));
+        if(colors.some(row=>row[0]!==0||row.some(c=>c>0x7fff))||new Set(colors.map(r=>r.join())).size<4)continue;
+        const row=`((R[2]-${hex(base)})>>>5)`,stack="(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=0x0203ffec)||(R[13]>=0x03000000&&R[13]<=0x03007fec))";
+        const own=`Program.NO_CARTRIDGE&&R[14]==${hex((ROM+bl+4)|1)}&&${stack}&&g.rw(R[13]+8)>=0&&g.rw(R[13]+8)<16`+
+            `&&g.rw(R[13]+12)<=1&&R[2]==${hex(base)}+32*(g.rw(R[13]+8)+(g.rw(R[13]+12)<0?0:16*g.rw(R[13]+12)))`;
+        for(const [lane,[d,op]] of loads.entries()){
+            const site=ROM+leaf+d,data=colors.map(r=>"\\u"+(r[lane]+256).toString(16).padStart(4,"0")).join(""),
+                assignment=`R[${op&7}]="${data}".charAt(${row})-256;`,prior=result.sites.get(site);
+            result.sites.set(site,prior?{guard:`(${own})||(${prior.guard})`,
+                assignment:`if(${own}){${assignment}}else{${prior.assignment}}`}:{guard:own,assignment});
+        }
+        result.plans.push({kind:"tint-row-bgr555",source:base,caller:ROM+p,consumer:ROM+leaf,rows:32,colors:8});
+        if(result.plans.length>=8)return;
+    }
+}
 function partialBgr555(rom,banks){
     const sites=new Map(),armSites=new Map(),plans=[],result={sites,armSites,plans},size=rom.length;
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p<=size-n,
@@ -26,6 +61,7 @@ function partialBgr555(rom,banks){
                 ARM_COPY.every((x,j)=>regs.has(i+4*j)&&w(at+i+4*j)===x))entries.add(bank.dest+i);
         }
     }
+    tintRows(rom,banks||[],result);
     if(!entries.size)return result;
     const call=p=>{
         if(!fit(p,4))return -1;
