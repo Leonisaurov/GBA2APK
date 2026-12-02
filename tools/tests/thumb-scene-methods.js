@@ -399,6 +399,12 @@ for(let n=0;n<2;n++){
     w(leaf,ROM+shown+1);seq(shown,0xb5f0,0x4770);
     seq(stage-6,0x6833,0x0030,0x2590,0x681b,0x46b0);
     bl(stage+4,thunk);seq(stage+8,0x2400,0x4656,0x006d,0x0021,0x230f,0x2298);
+    const ptr=0x2918,flag=0x2940;
+    w(leaf+72,ROM+ptr+1);w(leaf+64,ROM+flag+1);lit(ptr,3,ptr+0x24,0x03004100);
+    seq(ptr+2,0x6818,0x0093,0x189b,0x011b,0x2900,0xd008,0x2902,0xd010,0x2903,0xd009);
+    seq(flag,0x2001,0x4770);
+    seq(shown+0x7e,0x23be,0x005b,0x58e2,0x3b04,0x58e1,0x6823,0x0020,0x6c9b);bl(shown+0x8e,thunk);
+    seq(shown+0x92,0x6823,0x9008,0x6c1b,0x0020);bl(shown+0x9a,thunk);seq(shown+0x9e,0x0005,0x280d,0xd100);
     const built=prepare(image),site=built.sites.get(ROM+at);
     assert.deepEqual([...site.targets],[ROM+builder+1]);
     const f=new Function("g","R",site.code),R=[],obj=0x02003400;
@@ -428,6 +434,18 @@ for(let n=0;n<2;n++){
     }
     const invalidFirst=Buffer.from(image);invalidFirst.writeUInt16LE(0x2001,shown);
     assert.equal(prepare(invalidFirst).sites.has(ROM+stage),false);
+    const ptrSite=built.sites.get(ROM+shown+0x8c),boolSite=built.sites.get(ROM+shown+0x96);
+    assert.deepEqual([...ptrSite.targets],[ROM+ptr+1]);assert.deepEqual([...boolSite.targets],[ROM+flag+1]);
+    const doPtr=new Function("R","g",ptrSite.code),doBool=new Function("R","g",boolSite.code);
+    R[4]=R[0]=obj;R[1]=2;R[2]=15;R[3]=ROM+leaf;
+    const state={rw:a=>a===obj?ROM+leaf:a===obj+376?2:a===obj+380?15:a===R[13]+32?33:77};
+    doPtr(R,state);assert.equal(R[3],ROM+ptr+1);
+    R[3]=ROM+leaf;R[2]=14;doPtr(R,state);assert.equal(R[3],77);
+    R[3]=ROM+leaf;R[0]=33;doBool(R,state);assert.equal(R[3],ROM+flag+1);
+    R[3]=ROM+leaf;R[0]=34;doBool(R,state);assert.equal(R[3],77);
+    for(const a of [ptr+4,flag+2,shown+0x96,shown+0x9a]){
+        const bad=Buffer.from(image);bad[a]^=1;assert.equal(prepare(bad).sites.has(ROM+shown+0x8c),false);
+    }
     const hit=built.sites.get(ROM+query),node=0x02003600;
     assert.deepEqual([...hit.targets],[ROM+boolean+1]);
     const fn=new Function("R","g",hit.code);

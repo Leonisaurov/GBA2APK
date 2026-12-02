@@ -423,6 +423,32 @@ function prepare(rom,crtBanks=[]){
         sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]);`,
             targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
     }
+    // The concrete display method consumes a pointer helper and then
+    // a boolean helper. Claim two precise methods/register schedules,
+    // not the entries between them or elsewhere in the address point.
+    for(const [base,proof] of tables){
+        const ancestor=proof.optionAncestor;
+        if(ancestor===undefined||!fit(base-ROM,76)||!fit(ancestor-ROM,16))continue;
+        const parent=w(ancestor-ROM+12)-ROM-1,p=proof.irq-ROM-1,lookup=w(base-ROM+72),flag=w(base-ROM+64),
+            leaf=lookup-ROM-1,slot=lit(leaf,3);
+        if(!sites.get(ROM+parent+0x502)?.inheritedOptions?.some(o=>o.base===base)||
+            !(lookup&1)||!(flag&1)||slot===null||(slot&3)||slot<0x03000000||slot>0x03007ffc||
+            !eq(leaf+2,0x6818,0x0093,0x189b,0x011b,0x2900,0xd008,0x2902,0xd010,0x2903,0xd009)||
+            !eq(flag-ROM-1,0x2001,0x4770)||!eq(p+0x7e,0x23be,0x005b,0x58e2,0x3b04,0x58e1,0x6823,0x0020,0x6c9b)||
+            !eq(bl(p+0x8e),0x4718)||!eq(p+0x92,0x6823,0x9008,0x6c1b,0x0020)||
+            bl(p+0x9a)!==bl(p+0x8e)||!eq(p+0x9e,0x0005,0x280d,0xd100))continue;
+        for(const [at,offset,target,live] of [
+            [p+0x8c,72,lookup,`R[0]==R[4]&&${ram(4,384)}&&R[1]==g.rw(R[4]+376)&&R[2]==g.rw(R[4]+380)`],
+            [p+0x96,64,flag,`${ram(4,4)}&&${ram(13,36)}&&R[0]==g.rw(R[13]+32)`],
+        ]){
+            const check=`R[3]==${hex(base)}&&${live}&&g.rw(R[4])==R[3]`;
+            const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+            if(prior&&!prior.inheritedOptions)continue;
+            options.push({base,check,target});
+            sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+${offset});`,
+                targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+        }
+    }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install
     // bank together with the exact child member and local call veneer.
