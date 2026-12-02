@@ -28,6 +28,7 @@ for(const [i,[pub,base]] of [[0x280,0x994],[0x2a6,0xb34]].entries()){
     img.writeUInt32LE(ROM+0x1000,base+164);
     const result=neighborTilePlans(img);
     assert.deepEqual(result[0].reads.map(x=>x.pc),readPC);
+    assert.deepEqual(result[0].reads.map(x=>x.index),[7,-1]);
     assert.deepEqual(result[0].entries,entries);
     for(const [at,v] of [[pub+14,0x9311],[readPC[0]-ROM,0x6e2d],[readPC[1]-ROM-8,0x46a9],
                           [pub+0x126-4,0x0e76]]){
@@ -43,10 +44,22 @@ class Game{int[] R=new int[16];int slot;int copyStackWord(int n){if(n!=64)throw 
 class Probe{public static void main(String[] args){
 Game g=new Game();int base=${ROM+base};g.slot=base;
 for(int carrier:new int[]{8,9})for(int j=0;j<16;j++){
- int column=carrier==8?0:7;g.R[carrier]=base;g.R[column]=18;
+ int column=carrier==8?-1:7;g.R[carrier]=base;g.R[7]=18;
+ g.R[0]=-22; // signed screen coordinate, independent of the packed descriptor index
  g.R[5]=g.R[12]=base+4*j;
  int v=NativeVramTiles.Neighbor0.descriptor(g,carrier,column);
  if(v!=((j+2)<<2|((j&3)<<10)))throw new AssertionError("value");
+ if(carrier==8){
+  if(NativeVramTiles.Neighbor0.descriptor(g,carrier,0)!=-1)throw new AssertionError("unproved register role");
+  g.R[5]=g.R[12]=base+4*j+1;if(NativeVramTiles.Neighbor0.descriptor(g,carrier,column)!=-1)throw new AssertionError("unaligned descriptor");
+  g.R[5]=g.R[12]=base+4*j;g.R[carrier]=base+4;
+  if(NativeVramTiles.Neighbor0.descriptor(g,carrier,column)!=-1)throw new AssertionError("other carrier");
+  g.R[carrier]=base;
+ }else{
+  if(NativeVramTiles.Neighbor0.descriptor(g,carrier,-1)!=-1)throw new AssertionError("unproved column bypass");
+  g.R[7]=-22;if(NativeVramTiles.Neighbor0.descriptor(g,carrier,column)!=-1)throw new AssertionError("first corridor guard");
+  g.R[7]=18;
+ }
  g.R[12]+=4;if(NativeVramTiles.Neighbor0.descriptor(g,carrier,column)!=-1)throw new AssertionError("mask");
  g.R[5]=g.R[12]=base+64;if(NativeVramTiles.Neighbor0.descriptor(g,carrier,column)!=-1)throw new AssertionError("pointer neighbor");
  g.R[5]=g.R[12]=base+4*j;g.slot=base+4;

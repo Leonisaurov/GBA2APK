@@ -312,7 +312,10 @@ function neighborTilePlans(rom){
              seq:[0x46a9,0x44cc,0x4665,0x6e6d,0x46ac,0x9d0f,0x46a9,0x44cc,0x4664,null,0x007e,0x5374],read:7,out:13,owner:9,index:7},
             {before:[0x00db,0x4463,0x469c,0x9b02,0x44b4,0x2b26,0xdc0d,0x9b07,0x9c06,0x189b,0x591b,
                 0x1e5e,0x9c12,0x4333,0x0fdb,0x4323,0x2401,0x4063,0x061b,0x0e1b,0x449c],
-             seq:[0x4643,0x46a8,0x44c4,0x4665,0x6e6d,0x46ac,0x9d0f,0x46a8,0x44c4,0x4664,null,0x0046,0x5374],read:8,out:14,owner:8,index:0}
+             // This branch's signed screen coordinate (R0) is not
+             // the descriptor index. Both paths join before scaling the
+             // packed four-neighbor mask in R12 and adding the table.
+             seq:[0x4643,0x46a8,0x44c4,0x4665,0x6e6d,0x46ac,0x9d0f,0x46a8,0x44c4,0x4664,null,0x0046,0x5374],read:8,out:14,owner:8,index:-1}
           ];
     const candidates=[];
     for(const a of find(rom,0xffff,lead[0],0xc0,rom.length-26)){
@@ -1769,7 +1772,8 @@ static void apply(Game g){
             `static int descriptor(Game g,int carrier,int column){
     int[] r=g.R; int address=r[5], off=address-${hex(p.base)};
     if(off<0||off>=64||(off&3)!=0||r[12]!=address||r[carrier]!=${hex(p.base)}||
-       g.copyStackWord(64)!=${hex(p.base)}||r[column]<0||r[column]>=1024)return -1;
+       g.copyStackWord(64)!=${hex(p.base)})return -1;
+    if(column==-1 ? carrier!=8 : column<0||column>=16||r[column]<0||r[column]>=1024)return -1;
     return CELLS[off>>>2];
 }`,
             ...(p.idReads?.length?[`private static final short[] IDS={${p.ids.join(",")}};
