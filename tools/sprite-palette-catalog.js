@@ -6,7 +6,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
     const catalogTermination={canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
         nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0};
     const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
-        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
+        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -204,6 +204,21 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
                     loader.rows.set(boundaryRow.addr,boundaryRow);
                     catalogBoundaries.crossTypeBoundaryAliasesLowered++;
                     catalogBoundaries.crossTypeUnlowered--;
+                    // Once in the palette segment, the same scanner views
+                    // nonzero tag+padding as a low source, and the next
+                    // typed palette pointer as the tag. Do not supply the
+                    // last row's successor from outside the typed table.
+                    for(let i=0;i+1<layout.count;i++){
+                        const at=layout.paletteBase+i*8,cur=layout.palettes.get(at),next=layout.palettes.get(at+8);
+                        if(cur?.ptr!==at||next?.ptr!==at+8||cur.bytes!==32||next.bytes!==32||
+                            !Number.isInteger(cur.tag)||cur.tag<=0||cur.tag>=65535||
+                            !valid(at-ROM,12)||w(at-ROM+4)!==cur.tag||w(at-ROM)!==cur.data||
+                            !valid(next.data-ROM,4)||w(at-ROM+8)!==next.data||loader.rows.has(at+4))break;
+                        const tag=next.data&65535;
+                        if(tag===65535)break;
+                        loader.rows.set(at+4,{addr:at+4,data:cur.tag,tag});
+                        catalogBoundaries.interiorPaletteAliasesLowered++;
+                    }
                 }
             }
         }

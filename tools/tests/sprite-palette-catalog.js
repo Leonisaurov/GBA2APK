@@ -213,11 +213,26 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         const inspect=(rom,layout=meta)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]));
         const exact=inspect(cat);
         assert.deepEqual(exact.catalogBoundaries,{boundedPrefixes:1,crossTypeUnlowered:0,
-            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,
+            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,
             crossTypeSourceClasses:{unmappedHigh:1,low:0,mapped:0}});
         const boundary=exact.plans.find(q=>q.rows.has(tileEnd+4)).rows.get(tileEnd+4);
         assert.deepEqual(boundary,{addr:tileEnd+4,data:0x98770040,tag:palAsset&65535});
         assert(!exact.sources.some(s=>s.source===boundary.data)); // never invent a high-bus asset
+        const pairRows=Buffer.from(cat);
+        pairRows.writeUInt32LE(0x237,abs(pairPal+4));
+        pairRows.writeUInt32LE(palAsset,abs(pairPal+8));
+        pairRows.writeUInt32LE(0x638,abs(pairPal+12));
+        const full={...meta,palettes:new Map([[pairPal,{ptr:pairPal,bytes:32,tag:0x237,data:palAsset}],
+            [pairPal+8,{ptr:pairPal+8,bytes:32,tag:0x638,data:palAsset}]])};
+        const pc=inspect(pairRows,full);
+        const tab=pc.plans.find(q=>q.rows.has(tileEnd+4)).rows;
+        assert.deepEqual(tab.get(pairPal+4),{addr:pairPal+4,data:0x237,tag:palAsset&65535});
+        assert.equal(pc.catalogBoundaries.interiorPaletteAliasesLowered,1);
+        assert(!tab.has(pairPal+12));
+        for(const off of [pairPal+4,pairPal+8]){
+            const bad=Buffer.from(pairRows);bad[abs(off)]^=1;
+            assert.equal(inspect(bad,full).catalogBoundaries.interiorPaletteAliasesLowered,0);
+        }
         const notJoined=Buffer.from(cat);notJoined.writeUInt32LE(pairAsset+4,abs(tileEnd));
         const interrupted=inspect(notJoined,{...meta,tiles:new Map([...meta.tiles].map(([key,v])=>[
             key,key===tileEnd?{...v,data:pairAsset+4}:v
