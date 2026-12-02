@@ -1080,6 +1080,40 @@ function proveExecutableBank(rom,bank){
 // single row. Install only closed exported components. Conflicting
 // interpretations invalidate both proofs; unknown bytes remain protected
 // at runtime and are not served by a raw copy or an instruction decoder.
+// Admit only the finite first corridor of a copied text/bitmap owner.
+// External veneers are separately decoded and guarded; neither glyph
+// resource data nor later branches/returns are guessed here.
+function clippedTextPrefix(rom,bank,entry){
+    if(!bank.crtTable||!(entry&1))return null;
+    const base=(entry&~1)-bank.dest,start=bank.source-ROM,at=start+base,
+        h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    const body=[
+        0xb5f0,0x46de,0x4657,0x4645,0x464e,0xb5e0,0xb08f,0x6843,0x9106,0x6801,
+        0x9303,0x4680,0x0017,0xa808,0x18ca,0xac0a,0x2300,0x9408,null,null,
+        0xa808,null,null,0x9808,0x42a0,0xd003,0x990a,0x3101,null,null,
+        0x9b03,0x2200,0x2b00,0xdd77,null,0x9307,null,0x9304,0xe004,0x9b03,
+        0x3201,0x3706,0x4293,0xd06d,0x4643,0x685b,0x4293,0xd200,0xe166,0x4643,
+        0x681b,0x5c9b,0x0019,0x3920,0x2b20,0xd0ee,0x9807,0x4684,0x9804,0x0049,
+    ];
+    const bytes=2*body.length;
+    if(base<0||base+bytes>bank.bytes||!fit(at,bytes)||!body.every((op,i)=>op===null||h(at+2*i)===op))return null;
+    for(const delta of [68,72]){
+        const p=at+delta,op=h(p),pool=((p+4)&~3)+4*(op&255);
+        if((op&0xff00)!==0x4b00||pool<at+bytes||pool+4>start+bank.bytes||
+           !fit((w(pool)>>>0)-ROM,2))return null;
+    }
+    const calls=[];
+    for(const site of [36,42,56]){
+        const p=at+site,hi=h(p),lo=h(p+2),q=p+4+((hi<<21)>>9)+2*(lo&2047);
+        if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800||q<at+bytes||q+16>start+bank.bytes||(q&3)||
+           w(q)!==0xe7fd4778||w(q+4)!==0xe59fc000||w(q+8)!==0xe12fff1c) return null;
+        const target=w(q+12),off=(target&~1)-ROM;
+        if(!(target&1)||!fit(off,2)||overlaps(start,bank.bytes,off,2)||
+           calls.some(c=>overlaps(q-start,16,c.veneer,16)))return null;
+        calls.push({site:base+site,veneer:q-start});
+    }
+    return {base,bytes,calls};
+}
 function proveIsolatedEntries(rom,bank){
     const limit=24;
     if(bank.entryPoints.length<2||bank.entryPoints.length>limit)return null;
@@ -1096,8 +1130,12 @@ function proveIsolatedEntries(rom,bank){
     const parts=[];
     for(const entry of bank.entryPoints){
         const input={...bank,entryPoints:[entry]};
-        const plan=proveExecutableBank(rom,input)||
+        let plan=proveExecutableBank(rom,input)||
             (entry===bank.vblank?.entry?proveExecutableBank(rom,{...input,partialVblank:bank.vblank}):null);
+        if(!plan){
+            const clippedText=clippedTextPrefix(rom,bank,entry);
+            if(clippedText)plan=proveExecutableBank(rom,{...input,clippedText});
+        }
         if(plan)parts.push({entry,plan,marks:marks(plan),conflict:false});
     }
     for(const [i,first] of parts.entries())for(const second of parts.slice(i+1)){

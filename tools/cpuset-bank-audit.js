@@ -76,6 +76,20 @@ function classify(rom,bank,details=false){
         if(p<start||p+(thumb?2:4)>end||(p&(thumb?1:3))){
             findings.add("destino fuera del banco");return;
         }
+        if(bank.clippedText){
+            const {base,bytes,calls}=bank.clippedText,off=p-start;
+            const veneer=calls.find(c=>thumb?off===c.veneer:off===c.veneer+4||off===c.veneer+8);
+            if(!veneer&&!(thumb&&off>=base&&off<base+bytes)){
+                unresolved.add((bank.dest+off)|Number(thumb));return;
+            }
+            if(veneer){
+                const need=thumb?2*(start+veneer.site)+1:off===veneer.veneer+4?
+                    2*(start+veneer.veneer)+1:2*(start+veneer.veneer+4);
+                if(originKey!==need){findings.add("entrada alternativa a puente de texto");return;}
+            }else if((h(p)&0xf800)===0xf000&&!calls.some(c=>c.site===off)){
+                findings.add("llamada no tipada en prefijo de texto");return;
+            }
+        }
         if(bank.partialVblank){
             const {base,boundaries,ownerCall,setupCall,queueLoop,audio}=bank.partialVblank,local=p-start-base;
             const allowed=thumb?((local>=0&&local<(audio?0x12a:queueLoop?0x120:0xc2))||
