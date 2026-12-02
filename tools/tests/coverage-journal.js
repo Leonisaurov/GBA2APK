@@ -63,6 +63,18 @@ async function main(){
         const changedEnv=spawnSync(process.execPath,[script,"--full",here("interrupted.json"),"--resume"],
             {encoding:"utf8",timeout:10000,env:{...process.env,GBA2APK_JOURNAL_TEST:"changed"}});
         assert.match(changedEnv.stderr,/diario no corresponde/);
+        for(const [key,replacement] of [
+            ["RECOMP_BLOCKS",process.env.RECOMP_BLOCKS==="1"?"32":"1"],
+            ["ARM_NONE_EABI_PREFIX",(process.env.ARM_NONE_EABI_PREFIX??"")+"other-"],
+            ["ARM_BINUTILS_PREFIX",(process.env.ARM_BINUTILS_PREFIX??"")+"other-"],
+        ]){
+            const changed=spawnSync(process.execPath,[script,"--full",here("interrupted.json"),"--resume"],
+                {encoding:"utf8",timeout:10000,env:{...process.env,[key]:replacement}});
+            assert.notEqual(changed.status,0,key);
+            assert.match(changed.stderr,/diario no corresponde/,key);
+            assert.deepEqual(read("interrupted.json.progress.json"),saved,key);
+            assert.equal(fs.readFileSync(here("count"),"utf8"),"x",key);
+        }
         const resumed=run("--full","interrupted.json","--resume");
         assert.equal(resumed.status,0,resumed.stderr);
         assert.doesNotMatch(resumed.stderr,/\[coverage\] first/);

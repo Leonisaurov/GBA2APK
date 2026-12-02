@@ -47,7 +47,8 @@ function fingerprint(){
     for(const test of Object.values(matrix.gates))visit(test.node??test.bash);
     for(const value of [process.version,process.platform,process.arch,process.execPath])chunk(value);
     const fixed=["PATH","JAVA_HOME","NODE_OPTIONS","JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS",
-        "LANG","LC_ALL","CC","CFLAGS","LDFLAGS","PYTHONPATH"];
+        "LANG","LC_ALL","CC","CFLAGS","LDFLAGS","PYTHONPATH",
+        "RECOMP_BLOCKS","ARM_NONE_EABI_PREFIX","ARM_BINUTILS_PREFIX"];
     for(const name of fixed.concat(Object.keys(process.env).filter(n=>n.startsWith("GBA2APK_")).sort())){
         chunk(name);chunk(process.env[name]??"");
     }
