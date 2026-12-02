@@ -11,16 +11,20 @@ const FILL=[
     0xa4802004,0x012fff1e,0xe1b01f81,0x20c020b2,0x44c02001,0xe12fff1e,
 ];
 const COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
+const PALETTE_COPY=[0xe2522002,0xa0d130b2,0xa0c030b2,0xcafffffb,0x012fff1e,
+    0xe2922002,0x15d13000,0x15c03000,0xe12fff1e];
 function vramTileUploads(rom,banks){
     const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map(),edgePlans:[],edgeSites:new Map(),edgeLookupSites:new Map(),pointerPlans:[],pointerSites:new Map(),pointerLookupSites:new Map()},size=rom.length,
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
-    const entries=new Set(),fills=new Set(),scopes=new Map();
+    const entries=new Set(),fills=new Set(),halves=new Set(),scopes=new Map();
     let totalRows=0;
     for(const bank of banks||[]){
         const a=bank.source-ROM;
         if(!fit(a,bank.bytes))continue;
         const code=new Set(bank.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>i.offset));
         for(const at of code){
+            if(at+PALETTE_COPY.length*4<=bank.bytes&&w(a+at)===PALETTE_COPY[0]&&
+                PALETTE_COPY.every((x,j)=>code.has(at+4*j)&&w(a+at+4*j)===x))halves.add(bank.dest+at);
             if(at+FILL.length*4<=bank.bytes&&w(a+at)===FILL[0]&&
                 FILL.every((x,j)=>code.has(at+4*j)&&w(a+at+4*j)===x))fills.add(bank.dest+at);
             const k=at-56;
@@ -126,6 +130,10 @@ function vramTileUploads(rom,banks){
         scopes.set(entry,cases);
         return true;
     }
+    for(const {entry,rows,first} of pairedObjPages(rom,fit,literal,call,entries,halves,banks||[])){
+        if(!addCases(entry,rows))continue;
+        plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
+    }
     // A bounded Thumb dispatch may select a page through separate literal
     // producers which merge into a single descriptor publication and copy.
     // Never treat the literal adjacent to the shared tail as dominating it.
@@ -176,6 +184,55 @@ function vramTileUploads(rom,banks){
         });
     }
     return result;
+}
+// Setup disarms a display layer, uploads two equal, adjacent OBJ pages,
+// then publishes a single 16-color palette from immediately after them.
+// The palette call is a structural witness only; this rule owns the pages.
+function pairedObjPages(rom,fit,literal,call,entries,halves,banks){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),out=[];
+    const pool=p=>((p+4)&~3)+4*(h(p)&255);
+    const veneer=q=>fit(q,12)&&!(q&3)&&w(q)===0xe7fd4778&&w(q+4)===0xe51ff004?w(q+8):null;
+    const found=rom.matchHalfwords?rom.matchHalfwords(0xffff,0x2280,0xcc,rom.length-1):
+        (function*(){for(let p=0xcc;p+2<=rom.length;p+=2)if(h(p)===0x2280)yield p;})();
+    for(const p of found){
+        if(!fit(p-12,46)||h(p-12)!==0x2280||h(p-10)!==0x04d2||h(p-8)!==0x6813||
+            h(p-4)!==0x400b||h(p-2)!==0x6013||h(p+12)!==0x2280||
+            h(p+6)!==h(p+18)||(h(p+6)&0xf83f)!==0x0012||h(p+24)!==0x2220)continue;
+        const mask=literal(p-6,1),bit=(~(mask??0))>>>0;
+        if(mask===null||!(bit&0x1f00)||(bit&(bit-1)))continue;
+        const n=128*2**((h(p+6)>>>6)&31),entry=(veneer(call(p+8))??0)-56,
+            half=veneer(call(p+30)),dst=literal(p+4,0),src=literal(p+2,1),
+            palette=literal(p+26,1),pram=literal(p+28,0),a=(src??0)-ROM;
+        if(n<512||n>2048||!entries.has(entry)||call(p+20)!==call(p+8)||!halves.has(half)||
+            src===null||(src&3)||!fit(a,2*n+32)||dst===null||dst<0x06010000||
+            (dst&(n-1))||dst+2*n>0x06018000||literal(p+14,1)!==src+n||literal(p+16,0)!==dst+n||
+            palette!==src+2*n||pram===null||pram<0x05000200||pram+32>0x05000400||(pram&31))continue;
+        const protectedRanges=[[p-12,46],[call(p+8),12],[call(p+30),12],
+            ...[p-6,p+2,p+4,p+14,p+16,p+26,p+28].map(q=>[pool(q),4]),
+            ...banks.map(k=>[k.source-ROM,k.bytes])];
+        if(protectedRanges.some(([q,m])=>a<q+m&&q<a+2*n+32))continue;
+        let valid=true;
+        const colors=new Set();
+        for(let i=0;i<32;i+=2){
+            const color=h(a+2*n+i);if(color&0x8000){valid=false;break;}colors.add(color);
+        }
+        if(!valid||colors.size<4)continue;
+        const rows=[];
+        for(let i=0;i<2;i++){
+            const bytes=Array.from({length:n},(_,j)=>b(a+i*n+j)),ink=new Set(),tiles=new Set();
+            for(const q of bytes){ink.add(q&15);ink.add(q>>>4);}
+            for(let j=0;j<n;j+=32){
+                const tile=bytes.slice(j,j+32);
+                if(new Set(tile).size>=3)tiles.add(tile.join(","));
+            }
+            if(ink.size<4||tiles.size<8)break;
+            rows.push({link:(ROM+p+12+12*i)|1,source:src+n*i,dst:dst+n*i,n,bytes});
+        }
+        if(rows.length!==2||rows[0].bytes.every((v,i)=>v===rows[1].bytes[i]))continue;
+        out.push({entry,first:p,rows});
+        if(out.length===8)break;
+    }
+    return out;
 }
 // A stack-carried, 32-byte record of a connected 4x4 halfword grid. The
 // neighboring indexed tables establish the record count, not a ROM title
