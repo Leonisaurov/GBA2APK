@@ -569,3 +569,11 @@ comparan. El desfase calibrado se aplica a este tramo, no a todo el juego.
 La salida contiene capturas y diagnósticos locales; no se incluyen en el
 repositorio ni en CI. El resultado verifica este cambio de estado, no la
 partida completa ni la ejecución en Android.
+
+Para verificar Hold, usa los mismos insumos con
+`bash java/check-apotris-gameplay.sh --hold APOTRIS.gba MGBA_LIBRETRO.so CLASSPATH DIRECTORIO_NUEVO`.
+Las dos rutas llegan a F900. La activa verifica que R almacena la pieza,
+un segundo R antes de colocar no altera la cola, y que un intercambio con
+el recuadro ocupado recupera la pieza sin consumir otra de la cola.
+La rama de control no pulsa R. Compara F799–900 en ambas ramas con los
+mismos límites de imagen: sólo se omite el pequeño cronómetro.
