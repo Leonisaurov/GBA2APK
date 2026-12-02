@@ -90,7 +90,45 @@ public final class BatterySaveOrderProbe {
         io.tick();lifecycle.tick();
         check(loaded[0]==3,"missing save and read error are distinct outcomes");
     }
-    public static void main(String[] args){
+    private static void verifiedDirtyMarker()throws Exception{
+        class SilentBackend implements BatterySaveOrder.Store {
+            int writes;
+            byte[] disk={1,2,3};
+            boolean failRead;
+            public byte[] read(Path path)throws IOException{
+                if(failRead){failRead=false;throw new IOException("readback failed");}
+                return disk.clone();
+            }
+            public void write(Path path,byte[] data){
+                writes++;
+                if(writes==1)return; // replacement failed but backend returned normally
+                if(writes==2){disk=data.clone();disk[1]^=1;return;} // correct size, different payload
+                disk=data.clone();
+            }
+        }
+        SilentBackend backend=new SilentBackend();
+        byte[] target={4,5,6};
+        VerifiedBatteryCommit marker=new VerifiedBatteryCommit(Paths.get("cart.sav"),backend,backend.disk);
+        for(int i=0;i<3;i++){
+            if(i==2)backend.failRead=true;
+            try{marker.publish(target);throw new AssertionError("unverified commit marked clean");}
+            catch(IOException expected){
+                check(backend.writes==i+1,"unchanged request not retried after failed verification");
+            }
+        }
+        check(marker.publish(target)&&backend.writes==4,"verified same-byte retry not written");
+        check(!marker.publish(new byte[]{4,5,6})&&backend.writes==4,"confirmed commit should be skipped");
+        target[1]=0;
+        check(marker.publish(target)&&backend.writes==5&&backend.disk[1]==0,
+            "caller alias must not mutate confirmed generation");
+        backend.failRead=true;
+        try{marker.publish(new byte[]{9,9,9});throw new AssertionError("failed readback");}
+        catch(IOException expected){check(backend.disk[0]==9,"test needs uncertain replacement");}
+        check(marker.publish(target)&&backend.writes==7&&backend.disk[0]==4,
+            "reverting to previous generation must not skip after uncertainty");
+        System.out.println("PASS battery dirty marker: silent failure, equal-length corruption, failed read, verified retry");
+    }
+    public static void main(String[] args)throws Exception{
         Path oldPath=Paths.get("battery/subdir/../cart.sav"),newPath=Paths.get("battery/cart.sav"),
             otherPath=Paths.get("battery/other.sav");
         Manual oldGame=new Manual(),io=new Manual();
@@ -139,6 +177,7 @@ public final class BatterySaveOrderProbe {
         io.tick();equalsByte(afterRejection,5);
         check(io.pending.isEmpty()&&oldGame.pending.isEmpty(),"no continuation leaked");
         recreatedStartup();
+        verifiedDirtyMarker();
         System.out.println("PASS asynchronous battery ordering and recreation publication: commit, failure, path isolation, stale callbacks");
     }
 }

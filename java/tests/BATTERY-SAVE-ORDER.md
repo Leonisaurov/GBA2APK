@@ -37,3 +37,16 @@ reports an error. The current owner still receives success, genuine absence
 or failure distinctly. It assumes a serial, non-inline lifecycle executor
 that remains available to drain callbacks; it does not handle a process
 death or wire up the Android activity.
+
+The independent `VerifiedBatteryCommit` JVM prototype tests the dirty
+marker when a backend can return without a replacement. MainActivity
+currently advances its cached bytes after Android `AtomicFile.finishWrite`
+returns; the [AOSP implementation](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-cts-12.0_r3/core/java/android/util/AtomicFile.java)
+logs errors rather than making every failure a caller-visible exception.
+The proposal compares the selected committed bytes on the same serialization
+lane before marking clean. Silent no-replacement, equal-length corruption,
+and an unavailable readback all keep the state uncertain and retryable,
+even if the next write reverts to the previously confirmed bytes. A
+successful readback permits deduplication again. This is logical visibility,
+not proof of fsync, physical durability, or rollback to prior contents
+after a replacement; the backend and application are not changed.
