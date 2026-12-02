@@ -322,7 +322,8 @@ function optionListBgTiles(rom,fit,literal,call,entries,banks){
             if(source===null||(source&3)||!fit(off,n)||dst===null||(dst&31)||dst<0x06000000||dst+n>0x06010000||
                 protectedRanges.some(([a,len])=>off<a+len&&a<off+n))break;
             const bytes=Array.from({length:n},(_,i)=>rom.readUInt8(off+i));
-            if(new Set(bytes).size<4)break;
+            const paletteIndices=new Set(bytes.flatMap(v=>[v&15,v>>>4]));
+            if(paletteIndices.size<3||!paletteIndices.has(0))break;
             protectedRanges.push([off,n]);rows.push({link:(ROM+link)|1,source,dst,n,bytes});
         }
         if(rows.length===2&&rows[0].dst+96===rows[1].dst)out.push({entry:w(q+8)-56,first:p,rows});

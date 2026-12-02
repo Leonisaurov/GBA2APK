@@ -68,7 +68,7 @@ public class PairProbe{
     lit(gb+14,3,gp+8,ROM+gbSrc);seq(gb+16,0x2240,0x0019);lit(gb+20,0,gp+12,bgDest+96);
     seq(gb+22,0x9302,0xf000|((c2>>11)&2047),0xf800|(c2&2047));
     lit(gb+28,7,gp+16,owner);seq(gb+30,0x077b,0xd000);
-    for(let j=0;j<96;j++)b[ga+j]=0x24+(j%12);for(let j=0;j<64;j++)b[gbSrc+j]=0x50+(j%13);
+    for(let j=0;j<96;j++)b[ga+j]=[0,0x31,0x33][j%3];for(let j=0;j<64;j++)b[gbSrc+j]=0x50+(j%13);
     const bands=fn(b).plans.find(x=>x.first===ROM+gb);
     assert.deepEqual(bands?.copies,[
         {source:ROM+ga,dst:bgDest,link:ROM+gb+15,n:96},{source:ROM+gbSrc,dst:bgDest+96,link:ROM+gb+29,n:64},
