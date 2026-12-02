@@ -604,6 +604,23 @@ function prepare(rom,world=[]){
         recordBanks.set(base,{stride,n,values});
         for(const {k,off,width} of views)sites.set(ROM+k,`R[0]=NativeThumbEnumTables.record(g,R[0]+${(h(k)>>>6&31)*width},${base},${off},${width});`);
     }
+    // Small delay-scale selector: accept the table only behind the
+    // unsigned 0..2 branch, exact address arithmetic and counter consumer.
+    for(const p of find(rom,0xffff,0x6913,HEADER+92,rom.length-12)){
+        const l=h(p-8),limit=h(p-74);
+        if(!eq(p-10,[0x20b0,l,0x009b,0x18d2,0x0080,0x6913,0x5809])||(l&0xff00)!==0x4a00||
+           h(p-76)!==0x2b02||(limit&0xff00)!==0xd900||p-70+2*(limit&255)!==p-10||
+           !eq(p-84,[0x6819,0x23af,0x009b,0x58cb,0x2b02])||
+           !eq(p-48,[0x011a,0x1ad2,h(p-44),0x0113,0x1a9b,0x6b22,0x3201,0x6322,0x011b])||
+           (h(p-44)&0xff00)!==0x4c00||sites.has(ROM+p))continue;
+        const base=source(p-8),off=(base??0)-ROM+16;
+        if((off&3)||!ok(off,12)||(off<p+12&&off+12>p-92))continue;
+        const values=[w(off),w(off+4),w(off+8)];
+        if(values.some(x=>x>32)||new Set(values).size!==3)continue;
+        const lit="0x"+base.toString(16);
+        sites.set(ROM+p,`R[3] = R[2]==${lit} ? ${values[0]} : R[2]==${lit}+4 ? ${values[1]} : `+
+            `R[2]==${lit}+8 ? ${values[2]} : g.rw(R[2]+16);`);
+    }
     return {sites,tables,memberships,flagSets,bitBanks,recordBanks};
 }
 
