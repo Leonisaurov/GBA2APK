@@ -218,12 +218,20 @@ function prepare(rom,crtBanks=[]){
                 proof.replace===proof.superReplace&&lit(leaf+6,2)!==null)||
             !eq(at-6,0x801a,0x6823,0x4650,0x6b1b,0x0021)||bl(at+4)!==bl(build+2)||
             !eq(at+8,0x4653,0x9818,0x685d,0xab1a,0x4298,0xd004))continue;
-        const check=`R[3]==${hex(base)}&&R[0]==R[13]+96&&R[10]==R[0]&&${ram(13,112)}&&${ram(4,4)}&&g.rw(R[4])==R[3]`;
-        const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
-        if(prior&&!prior.inheritedOptions)continue;
-        options.push({base,check,target});
-        sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+48);`,
-            targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+        const emit=(at,assignmentOrder)=>{
+            const check=`R[3]==${hex(base)}&&R[10]==R[13]+96&&${assignmentOrder}&&${ram(13,112)}&&${ram(4,4)}&&g.rw(R[4])==R[3]`;
+            const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+            if(prior&&!prior.inheritedOptions)return;
+            options.push({base,check,target});
+            sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+48);`,
+                targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+        };
+        emit(at,"R[0]==R[10]");
+        const alternative=parent+0x442;
+        if(eq(alternative-4,0x6823,0x0021,0x6b1b,0x4650)&&bl(alternative+4)===bl(build+2)&&
+            eq(alternative+8,0x2020)&&fit(bl(alternative+10),2)&&
+            eq(alternative+14,0x0005,0x4651,0x3008)&&fit(bl(alternative+20),2))
+            emit(alternative,"R[1]==R[4]");
     }
     // An IRQ wrapper delegates to the base and the renderer can
     // override one of its virtual operations. Match the owned byte

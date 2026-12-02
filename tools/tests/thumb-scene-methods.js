@@ -255,6 +255,10 @@ for(let n=0;n<2;n++){
     seq(exitLeaf,0x23ed,0xb510,0x5cc4,0xb084,0x2c00,0xd006);
     seq(exit-4,0x683b,0x0038,0x689b);bl(exit+2,thunk);
     seq(exit+6,0xb011,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700);
+    const alternate=parent+0x442;
+    seq(alternate-4,0x6823,0x0021,0x6b1b,0x4650);bl(alternate+4,thunk);
+    seq(alternate+8,0x2020);bl(alternate+10,alloc);
+    seq(alternate+14,0x0005,0x4651,0x3008);bl(alternate+20,methods);
     const plan=prepare(image);
     assert.equal(plan.tables.size,2);assert.equal(plan.tables.get(ROM+base).update,ROM+body+1);
     assert.ok(plan.sites.get(ROM+load).targets.has(ROM+body+0x41));
@@ -289,6 +293,13 @@ for(let n=0;n<2;n++){
     }
     const finish=plan.sites.get(ROM+final), finalize=new Function("R","g",finish.code);
     assert.deepEqual([...finish.targets],[ROM+leaf+1]);
+    const finishOther=plan.sites.get(ROM+alternate);
+    assert.deepEqual([...finishOther.targets],[ROM+leaf+1]);
+    const finalizeOther=new Function("R","g",finishOther.code);
+    R[10]=R[13]+96;R[1]=R[4]=obj;R[3]=ROM+base;R[0]=0;
+    finalizeOther(R,{rw:a=>a===obj?ROM+base:77});assert.equal(R[3],ROM+leaf+1);
+    R[1]+=4;R[3]=ROM+base;finalizeOther(R,{rw:a=>a===obj?ROM+base:77});assert.equal(R[3],77);
+
     R[10]=R[0]=R[13]+96;R[3]=ROM+base;
     finalize(R,{rw:a=>{assert.equal(a,obj);return ROM+base;}});assert.equal(R[3],ROM+leaf+1);
     R[10]+=4;R[3]=ROM+base;
@@ -324,7 +335,7 @@ for(let n=0;n<2;n++){
     w(base+44,ROM+otherBuild+1);w(base+48,ROM+otherFinish+1);
     const compact=prepare(image);
     assert.equal(compact.tables.size,2);
-    for(const [site,to] of [[at,otherBuild],[final,otherFinish],[cursor,baseCursor],[render,ancestor],[exit,parentExit]])
+    for(const [site,to] of [[at,otherBuild],[final,otherFinish],[alternate,otherFinish],[cursor,baseCursor],[render,ancestor],[exit,parentExit]])
         assert.deepEqual([...compact.sites.get(ROM+site).targets],[ROM+to+1]);
     for(const at of [p-0x86,p-0x7e,p-0x3e,p-6,p-2]){
         const bad=Buffer.from(image);bad[at]^=1;
