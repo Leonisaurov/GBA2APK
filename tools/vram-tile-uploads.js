@@ -326,7 +326,16 @@ function optionListBgTiles(rom,fit,literal,call,entries,banks){
             if(paletteIndices.size<3||!paletteIndices.has(0))break;
             protectedRanges.push([off,n]);rows.push({link:(ROM+link)|1,source,dst,n,bytes});
         }
-        if(rows.length===2&&rows[0].dst+96===rows[1].dst)out.push({entry:w(q+8)-56,first:p,rows});
+        if(rows.length!==2||rows[0].dst+96!==rows[1].dst)continue;
+        // A second element-setup loop loads the same pair through its
+        // previously materialized stack source. Runtime still requires
+        // the exact proved source, copy size, link and OBJ destination.
+        const alt=p+0x2e2,altDest=fit(alt+4,2)?literal(alt+4,0):null;
+        if(eq(alt-10,0x3603,0x3718,0x2b16,0xd1c7,0x9b03,0x2240,0x9902)&&
+            eq(alt+6,0x4656,0x469a)&&call(alt+10)===q&&eq(alt+16,0x2284,0x003d,0x23aa,0x3d18)&&
+            altDest!==null&&(altDest&31)===0&&altDest>=0x06010000&&altDest+64<=0x06018000)
+            rows.push({...rows[1],link:(ROM+alt+14)|1,dst:altDest});
+        out.push({entry:w(q+8)-56,first:p,rows});
         if(out.length>8)return [];
     }
     return out;
@@ -366,10 +375,15 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
     const pool=p=>((p+4)&~3)+4*(h(p)&255);
     const branch=p=>(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
     for(const p of find(rom,0xffff,0x6819,0xde,rom.length-8)){
-        const slot=literal(p-8,3),dst=literal(p-2,0),q=call(p+4);
-        if(!eq(p-24,0x22d0,0x4699,0x50e7)||literal(p-18,3)===null||
-            !eq(p-16,0x83b3,0x84b3)||literal(p-12,3)===null||!eq(p-10,0x6233)||
-            !eq(p-6,0x3108,0x50a1)||!eq(p,0x6819,0x3ab0)||!fit(q,12)||(q&3)||
+        const first=eq(p-24,0x22d0,0x4699,0x50e7)&&literal(p-18,3)!==null&&
+            eq(p-16,0x83b3,0x84b3)&&literal(p-12,3)!==null&&eq(p-10,0x6233)&&
+            eq(p-6,0x3108,0x50a1)&&eq(p,0x6819,0x3ab0);
+        const second=eq(p-26,0x22ac,0x005b,0x50f7)&&literal(p-20,3)!==null&&
+            eq(p-18,0x83ab,0x84ab)&&literal(p-14,3)!==null&&eq(p-12,0x3108,0x622b,0x0052)&&
+            eq(p-4,0x50b1,0x3a39,0x6819)&&eq(p+4,0x3aff)&&eq(p+10,0x003a,0x23a6,0x3a10,0x005b,0x50f2);
+        if(!first&&!second)continue;
+        const slot=literal(p-(first?8:6),3),dst=literal(p+(first?-2:2),0),callSite=p+(first?4:6),q=call(callSite);
+        if(!fit(q,12)||(q&3)||
             w(q)!==0xe7fd4778||w(q+4)!==0xe51ff004||!entries.has(w(q+8)-56)||
             slot===null||(slot&3)||slot<0x03000000||slot>0x03007ffc||
             dst===null||(dst&31)||dst<0x06010000||dst>0x06017fe0)continue;
@@ -407,11 +421,11 @@ function sceneSkinTiles(rom,fit,literal,call,entries,banks){
         for(const {source,lp} of selected){
             const off=source-ROM;
             if(rows.some(r=>r.source===source))continue;
-            const protectedRanges=[[p-24,34],[q,12],[pool(lp),4],[sw.table-ROM,sw.targets.length*4],
+            const protectedRanges=[[p-26,46],[q,12],[pool(lp),4],[sw.table-ROM,sw.targets.length*4],
                 [jump-16,20],...selected.map(x=>[x.lo,12]),...banks.map(b=>[b.source-ROM,b.bytes])];
             if((off&3)||!fit(off,32)||protectedRanges.some(([a,n])=>off<a+n&&a<off+32))break;
             const bytes=Array.from({length:32},(_,i)=>rom.readUInt8(off+i));
-            rows.push({link:(ROM+p+8)|1,source,dst,n:32,bytes,live:{carrier:3,slot}});
+            rows.push({link:(ROM+callSite+4)|1,source,dst,n:32,bytes,live:{carrier:3,slot}});
         }
         if(rows.length===new Set(selected.map(r=>r.source)).size)out.push({entry:w(q+8)-56,rows,first:p});
         if(out.length>8)return [];

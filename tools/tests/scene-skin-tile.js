@@ -47,5 +47,14 @@ for(let n=0;n<2;n++){
     }
     const neighbor=Buffer.from(b);neighbor[assets[3]+32]^=0xa;
     assert.deepEqual(prep(neighbor).dispatches,out.dispatches);
+
+    seq(p-26,0x22ac,0x005b,0x50f7);lit(p-20,3,p+0x80,0xffffe001);
+    seq(p-18,0x83ab,0x84ab);lit(p-14,3,p+0x84,0x20004200);seq(p-12,0x3108,0x622b,0x0052);
+    lit(p-6,3,p+0x88,slot);seq(p-4,0x50b1,0x3a39,0x6819);lit(p+2,0,p+0x8c,dst);
+    h(p+4,0x3aff);bl(p+6,q);seq(p+10,0x003a,0x23a6,0x3a10,0x005b,0x50f2);
+    const alt=prep(b);
+    assert.deepEqual(alt.plans[0].copies.map(({link,source,dst,n})=>[link,source,dst,n]),
+        assets.map(a=>[ROM+p+11,ROM+a,dst,32]));
+    h(p+4,0x3afe);assert.equal(prep(b).plans.length,0);
 }
-console.log("PASS relocated closed skin tile publishers, owner, missing case, and neighbor guards");
+console.log("PASS relocated closed skin tile publishers, owner, alternate arithmetic, and neighbor guards");

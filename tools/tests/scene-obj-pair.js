@@ -77,5 +77,13 @@ public class PairProbe{
         const bad=Buffer.from(b);bad["writeUInt"+(8*size)+"LE"](x,q);
         assert.ok(!fn(bad).plans.find(x=>x.first===ROM+gb));
     }
+
+    const alt=gb+0x2e2,altDst=0x060100a0+i*0x80,ac=(veneer-alt-14)>>1;
+    seq(alt-10,0x3603,0x3718,0x2b16,0xd1c7,0x9b03,0x2240,0x9902);
+    lit(alt+4,0,(alt+0x50)&~3,altDst);seq(alt+6,0x4656,0x469a,0xf000|((ac>>11)&2047),0xf800|(ac&2047));
+    seq(alt+16,0x2284,0x003d,0x23aa,0x3d18);
+    assert.deepEqual(fn(b).plans.find(x=>x.first===ROM+gb).copies[2],
+        {source:ROM+gbSrc,dst:altDst,link:ROM+alt+15,n:64});
+    h(alt+2,0x9903);assert.equal(fn(b).plans.find(x=>x.first===ROM+gb).copies.length,2);
 }
 console.log("PASS exact linked alternative OBJ and adjacent BG uploads in two relocated scenes");
