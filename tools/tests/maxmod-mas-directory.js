@@ -28,17 +28,32 @@ for(const [a,b,base] of [[0x120,0x178,0x218],[0x480,0x148,0x208]]){
         assert.equal(api.prepare(bad,[owner]).sites.size,0);
     }
     assert.equal(api.prepare(rom,[owner,{...owner,bankAddress:ROM+0xd4}]).sites.size,0);
+    const flow=0x620+(a&16),flagSite=ROM+flow+28;
+    [0x4bae,0x469a,0x2300,0x4652,0x7253,0x8153,0x8193,0x7a23,0x4680,0x4699,
+        0x6927,0x075b,0xd50d,0x6972,0x7912,0x7833,0x78e5,0x0712].forEach((v,i)=>h(flow+2*i,v));
+    rom[base+4]=0x15+(a&32);
+    const typed=api.prepare(rom,[owner]);
+    assert.equal(typed.sites.size,3);
+    assert.match(typed.sites.get(flagSite).assignment,/\.flags/);
+    for(const [off,op] of [[26,0x6932],[28,0x7892],[34,0x0752]]){
+        const bad=Buffer.from(rom);bad.writeUInt16LE(op,flow+off);
+        assert.equal(api.prepare(bad,[owner]).sites.has(flagSite),false);
+    }
+    const reserved=Buffer.from(rom);reserved[base+4]|=0x40;
+    assert.equal(api.prepare(reserved,[owner]).flags.has(ROM+base),false);
     if(!dir||a!==0x120)continue;
-    api.emit(dir,plan);
+    api.emit(dir,typed);
     const site=plan.sites.get(ROM+a+12),sample=plan.sites.get(ROM+b+12);
     const fn=s=>`if(${s.guard}){${s.assignment}}else{R[3]=g.rw(R[3]+R[1]);}`;
     fs.writeFileSync(path.join(dir,"MaxmodDirectoryProbe.java"),`
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
 class Game {
- int[] R=new int[16]; int miss=0,bank=${owner.bankAddress},count=1;
+ int[] R=new int[16]; int miss=0,body=${ROM+base},table=${ROM+base+276},bank=${owner.bankAddress},count=1;
  int rw(int p){switch(p){
  case ${owner.bankSlot}:return bank;
+ case 0x03003014:return body;
+ case 0x03003008:return table;
  case ${owner.bankCountSlot}:return count;
  default:miss=p;return -77;}}
 }
@@ -54,7 +69,12 @@ class MaxmodDirectoryProbe {
    g.R[0]+=4;miss(g,ins,4);g.R[0]=body;
    g.bank+=4;miss(g,ins,4);g.bank-=4;
    g.count=2;miss(g,ins,4);g.count=1;
+   eq(NativeMaxmodDirectory.flags(g,0x03003000,body),0x35);
+   eq(NativeMaxmodDirectory.flags(g,0x03003000,body+1),-1);
+   eq(NativeMaxmodDirectory.flags(g,0x04000000,body),-1);
+   g.table+=4;eq(NativeMaxmodDirectory.flags(g,0x03003000,body),-1);g.table-=4;
    Program.NO_CARTRIDGE=false;miss(g,ins,4);
+   eq(NativeMaxmodDirectory.flags(g,0x03003000,body),-1);
    System.out.println("PASS JVM typed Maxmod directories with original address-preserving fallbacks");
  }
  static void miss(Game g,int base,int off){g.R[3]=base;g.R[1]=off;instrument(g);eq(g.R[3],-77);eq(g.miss,base+off);}

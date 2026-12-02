@@ -47,14 +47,37 @@ function prepare(rom,owners){
         else sampleFunctions.add(ROM+at);
         if(sites.size>32)return {sites:new Map()};
     }
-    return {sites,entries,owner,used,instrumentFunctions,sampleFunctions};
+    // The channel update reads the module flag word's low byte from
+    // its live player. Do not grant neighboring header fields or other readers.
+    const monoState=[0x469a,0x2300,0x4652,0x7253,0x8153,0x8193,0x7a23,0x4680,
+        0x4699,0x6927,0x075b,0xd50d,0x6972,0x7912,0x7833,0x78e5,0x0712];
+    for(const at of find(rom,0xffff,0x7912,0xc0,rom.length-7)){
+        const start=at-26;
+        if(start<0xc0||(h(start-2)&0xff00)!==0x4b00||
+            !monoState.every((op,i)=>h(start+2*i)===op))continue;
+        const call="NativeMaxmodDirectory.flags(g,R[6],R[2])";
+        sites.set(ROM+at,{guard:`${call}>=0`,assignment:`R[2]=${call};`});
+        used.add("flags");
+        if(sites.size>32)return {sites:new Map()};
+    }
+    const flags=new Map([...entries.keys()].map(body=>[body,rom.readUInt8(body-ROM+4)]).filter(([,v])=>v<=63));
+    return {sites,entries,owner,used,instrumentFunctions,sampleFunctions,flags};
 }
 function emit(dir,plan){
     if(!plan?.sites.size)return;
     const {owner,entries,used}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodDirectory {"];
     out.push("private static boolean owner(Game g){return Program.NO_CARTRIDGE&&"+
         `g.rw(${hex(owner.bankSlot)})==${hex(owner.bankAddress)}&&g.rw(${hex(owner.bankCountSlot)})==${owner.moduleCount};}`);
+    if(used.has("flags")){
+        out.push("static int flags(Game g,int player,int body){if(!owner(g)||(player&3)!=0||"+
+            "!((player>=0x02000000&&player<=0x0203ffe8)||(player>=0x03000000&&player<=0x03007fe8))||"+
+            "g.rw(player+20)!=body)return -1;switch(body){");
+        for(const [body,flags] of plan.flags)
+            out.push(`case ${hex(body)}:return g.rw(player+8)==${hex(body+HEADER)}?${flags}:-1;`);
+        out.push("default:return -1;}}");
+    }
     for(const kind of used){
+        if(kind==="flags")continue;
         out.push(`static int ${kind}(Game g,int body,int table,int offset){`,
             "if(offset<0||(offset&3)!=0||!owner(g))return -1; switch(body){");
         for(const [body,record] of entries){
