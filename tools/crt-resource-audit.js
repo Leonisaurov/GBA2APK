@@ -280,9 +280,11 @@ function closedPlans(rom,allowPartial=false){
             if(bridge){rows.push(Object.assign({},row,{forwarders:bridge.forwarders}));continue;}
             if(row.destination>=0x02000000&&row.destination<0x04000000&&row.bytes>=16&&
                 row.bytes<=(allowPartial?0x8000:0x2000)){
+                const irqEntry=crtHashedIrqEntry(rom,row);
                 const entryPoints=exportedRamEntries(rom,row.source,row.destination,row.bytes);
+                if(irqEntry!==null&&!entryPoints.includes(irqEntry))entryPoints.push(irqEntry);
                 if(entryPoints.length){
-                    const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints,crtTable:true};
+                    const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints,crtTable:true,irqEntry};
                     const bank=(row.bytes<=0x2000?proveExecutableBank(rom,input):null)||
                         (allowPartial?proveIsolatedEntries(rom,input):null);
                     if(bank){
@@ -656,6 +658,45 @@ function thumbIrqRegistrations(rom){
 }
 function usableIrqRegistration(r,source,bytes){
     return !overlaps(source,bytes,r.site,8)&&!r.literalSlots.some(at=>overlaps(source,bytes,at,4));
+}
+// ARM IRQ dispatcher whose sixteen mutable callback slots are cleared by
+// the same publisher that installs its address in the BIOS vector. The
+// hash/ACK/exception shape is part of the proof; callback contents are not.
+function crtHashedIrqEntry(rom,row){
+    const {source,destination:dest,bytes}=row, start=source-ROM;
+    const w=p=>rom.readUInt32LE(p),h=p=>rom.readUInt16LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    const body=[
+        0xe3a00301,0xe5b01200,0xe0011821,0xe2612000,0xe0011002,0xe1c010b2,
+        0xe5302208,0xe1822001,0xe0c020b8,0xe3a00409,0xe38008af,0xe0020190,
+        0xe1a02e22,0xe28f3030,0xe7933102,0xe3530000,0x012fff1e,0xe14f2000,
+        0xe321f09f,0xe92d4004,0xe1a00001,0xe1a0e00f,0xe12fff13,0xe8bd4004,
+        0xe321f092,0xe169f002,0xe12fff1e,
+    ];
+    if(dest<0x03000000||dest+bytes>0x03007ffc||!fit(start,bytes)||((start|dest)&3))return null;
+    const entries=new Set();
+    for(let p=0;p+body.length*4+64<=bytes;p+=4){
+        if(!body.every((op,i)=>w(start+p+4*i)===op)||
+           !Array.from({length:16},(_,i)=>w(start+p+body.length*4+4*i)).every(x=>x===0))continue;
+        entries.add(dest+p);
+    }
+    if(entries.size!==1)return null;
+    const [entry]=entries, table=entry+body.length*4;
+    const literal=(p,r)=>{
+        const op=h(p);
+        if((op&0xff00)!==(0x4800|r<<8))return null;
+        const at=((p+4)&~3)+4*(op&255);
+        return fit(at,4)&&!overlaps(start,bytes,at,4)?w(at):null;
+    };
+    for(let store=0xc0+60;fit(store,2);store+=2){
+        if(h(store)!==0x6013||overlaps(start,bytes,store-60,62))continue;
+        const v=literal(store-2,2);
+        if(v!==0x03007ffc&&v!==0x03fffffc||literal(store-4,3)!==entry)continue;
+        const clear=store-60;
+        if(h(clear)!==0x2300||literal(clear+2,2)!==table||
+           literal(clear+4,1)!==0x04000208||h(clear+6)!==0x800b)continue;
+        if(Array.from({length:16},(_,i)=>h(clear+8+2*i)===(0x6013|i<<6)).every(Boolean))return entry;
+    }
+    return null;
 }
 function exportedRamEntries(rom,source,dest,bytes){
     const w=p=>rom.readUInt32LE(p),fit=(p,n)=>fits(p,n,rom.length),o=source-ROM,roots=new Set();

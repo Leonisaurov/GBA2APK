@@ -308,6 +308,13 @@ function classify(rom,bank,details=false){
                         guardedCalls.push({offset:p-start,reg:rm,target});
                         if(target&1)stateChanges.add(bank.dest+p-start);
                     }
+                }else if(bank.irqEntry===bank.dest+p-start-88&&roots.includes(bank.irqEntry)&&
+                    instr===0xe12fff13&&adr===0xe1a0e00f&&origins.get(key)?.size===1){
+                    // Exact CRT-owned IRQ dispatcher. Preserve the live
+                    // callback and ordinary AOT dispatch (unknown PC fails).
+                    // Only the statically established return PC is added.
+                    links.set(key,prev);unresolved.add(bank.dest+p-start);
+                    edge(p+4,false,null,true,"irq-callback-return");
                 }else if(rm!==14){
                     const targets=(instr===0xe12fff12&&prev===p-4)?registeredCall(p):null;
                     if(targets){
