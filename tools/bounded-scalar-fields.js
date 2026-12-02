@@ -1957,3 +1957,62 @@ module.exports.kickTables=function(rom){
     }
     return sites;
 };
+
+// A pair of cooperative periodic sprite producers consumes same-base signed
+// coordinate rows. Both loop bounds and the shared consumer corroborate the
+// table extent. Preserve the one unsigned read of its second lane.
+module.exports.periodicCoordinatePairs=function(rom){
+    const ROM=0x08000000,find=require("./halfword-candidates"),sites=new Map(),owners=new Map(),
+        fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p);
+    const seq=(p,a)=>fit(p,a.length*2)&&a.every((v,i)=>v===null||h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!fit(p,2)||h(p)>>>8!==0x48+r)return null;
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return fit(q,4)?{at:q,value:rom.readUInt32LE(q)}:null;
+    };
+    const call=p=>seq(p,[null,null])&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    for(const p of find(rom,0xff00,0x4900,0xc4,rom.length-150)){
+        if(!seq(p-4,[0x7816,null,null,0x00b6,0x1876,0x2300,0x5ef1,0x2302,0x5ef2,0x2302])||
+           !seq(p+50,[0x8870,0x0100,0x8638])||
+           !seq(p+76,[0x4642,0x8810,0x3001,0x8010,0x0400,0x0c00,null,null,0x8850,0x3001,0x8050])||
+           (h(p+88)&0xff00)!==0x2800||(h(p+90)&0xff00)!==0xd900)continue;
+        const timer=h(p+88)&255,unwrapped=p+94+((h(p+90)<<24)>>23),
+            a=lit(p,1),sprite=lit(p-2,0),fn=call(p+16);
+        if(timer<4||timer>10||!a||!sprite||sprite.value===a.value||!fit(sprite.value-ROM,4)||
+           !fit(fn,2)||!fit(unwrapped,2)||unwrapped<=p+98)continue;
+        // The primary producer's alternate path resets the same counter,
+        // and its frame exits before the next routine.
+        if(!seq(unwrapped,[0xbc18,0x4698,0x46a1,0xbcf0,0xbc01,0x4700])||
+           !seq(unwrapped-6,[0x2000,0x4643,0x8018]))continue;
+        const matches=[];
+        for(let q=unwrapped+12;q<=unwrapped+0x100&&fit(q-22,42);q+=2){
+            if(!seq(q-22,[0x8861,0x78a2,0x1d08,0x8060,0x0400,0x0c00,0x2800|timer,0xd901,
+                    0x1e08|((timer-3)<<6),0x8060,null,null,0x0092,0x1852,0x2300,0x5ed1,0x2302,0x5ed2,0x2303])||
+                call(q+16)!==fn)continue;
+            const b=lit(q,1),peer=lit(q-2,0);
+            if(!b||b.value!==a.value||!peer||peer.value===a.value||!fit(peer.value-ROM,4))continue;
+            matches.push({q,b,peer});
+        }
+        if(matches.length!==1)continue;
+        const {q,b,peer}=matches[0],off=a.value-ROM,count=timer+1,end=off+4*count;
+        if((off&3)||!fit(off,4*count)||off<q+20&&end>p-4||[a,b,sprite,peer].some(x=>off<x.at+4&&end>x.at)||
+           [sprite,peer].some(x=>x.value>=a.value&&x.value<a.value+4*count))continue;
+        const rows=Array.from({length:count},(_,i)=>[rom.readInt16LE(off+4*i),rom.readInt16LE(off+4*i+2)]);
+        if(new Set(rows.map(x=>x.join())).size<3||rows.some(x=>x.some(v=>v< -512||v>511)))continue;
+        if(owners.has(a.value))return new Map(); // conflicting structural owners
+        owners.set(a.value,true);
+        const base="0x"+a.value.toString(16);
+        function add(site,addressReg,dst,lane,signed){
+            const r=`R[${addressReg}]`,index=`((${r}-${base})>>>2)`;
+            const value=rows.reduceRight((text,pair,i)=>i===count-1?String(pair[lane]):
+                `${index}==${i}?${pair[lane]}:${text}`,"");
+            sites.set(ROM+site,{guard:`Program.NO_CARTRIDGE&&${r}>=${base}&&${r}<=${base}+${4*(count-1)}&&((${r}-${base})&3)==0${signed?`&&R[3]==${2*lane}`:""}`,
+                assignment:`R[${dst}]=(${value})${signed?"":"&65535"};`});
+        }
+        add(p+8,6,1,0,true);add(p+12,6,2,1,true);add(p+50,6,0,1,false);
+        add(q+8,2,1,0,true);add(q+12,2,2,1,true);
+        if(sites.size>40)return new Map();
+    }
+    return sites;
+};
