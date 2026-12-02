@@ -136,15 +136,20 @@ function pcBiasedHalfword(rom,p){
 function indexedAbsolute(rom,p){
     if(p<0xca||p+4>rom.length)return null;
     const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),fit=(q,n)=>q>=0xc0&&q+n<=rom.length;
-    const load=h(p),rd=load&7,base=(load>>>3)&7,ix=(load>>>6)&7,
-        shift=h(p-2),selector=(shift>>>3)&7,ld=h(p-4),cmp=h(p-10),skip=h(p-6);
-    if(rd!==ix||rd===base||h(p+2)!==(0x4687|(rd<<3))||
-        (shift&0xffc7)!==(0x0080|rd)||(ld&0xff00)!==(0x4800|(base<<8))||
-        (cmp&0xff00)!==(0x2800|(selector<<8))||h(p-8)!==0xd900||(skip&0xf800)!==0xe000)return null;
-    const n=(cmp&255)+1,fallback=p-2+((skip<<21)>>20),pool=(p&~3)+4*(ld&255);
+    const load=h(p),rd=load&7,base=(load>>>3)&7,ix=(load>>>6)&7;
+    if(ix===base||h(p+2)!==(0x4687|(rd<<3)))return null;
+    const loadFirst=(h(p-4)&0xff00)===(0x4800|(base<<8));
+    const literalAt=p-(loadFirst?4:2),ld=h(literalAt),shift=h(p-(loadFirst?2:4)),selector=shift>>>3&7;
+    if((ld&0xff00)!==(0x4800|(base<<8))||(shift&0xffc7)!==(0x0080|ix)||
+       loadFirst&&base===selector)return null;
+    const skip=h(p-6),direct=(skip&0xff00)===0xd800,cmpAt=p-(direct?8:10),cmp=h(cmpAt);
+    if((cmp&0xff00)!==(0x2800|(selector<<8))||
+       !direct&&(h(p-8)!==0xd900||(skip&0xf800)!==0xe000))return null;
+    const n=(cmp&255)+1,fallback=p-2+(direct?((skip<<24)>>23):((skip<<21)>>20)),
+        pool=((literalAt+4)&~3)+4*(ld&255);
     if(n<2||n>64||fallback<p+4||fallback>p+0x800||!fit(fallback,2)||pool<p+4||!fit(pool,4))return null;
     const baseValue=w(pool),table=baseValue-ROM,end=table+4*n;
-    if((table&3)||!fit(table,4*n)||table<fallback+2&&end>p-10||table<pool+4&&end>pool)return null;
+    if((table&3)||!fit(table,4*n)||table<fallback+2&&end>cmpAt||table<pool+4&&end>pool)return null;
     const targets=[];
     for(let i=0;i<n;i++){
         const target=w(table+4*i),off=target-ROM;
@@ -154,7 +159,7 @@ function indexedAbsolute(rom,p){
         targets.push(target);
     }
     if(new Set(targets).size<2)return null;
-    return {rd,baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
+    return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
 }
 
 exports.inspect=function(rom,p){
@@ -375,7 +380,7 @@ exports.emit=function(dir,plans,helpers=[]){
         if((i&31)===0)out.push(`static final class ${owner(i)} {`);
         const shift=p.values?p.scale:2,mask=(1<<shift)-1;
         const baseGuard=p.baseReg===undefined?"":`g.R[${p.baseReg}]!=${HEX(p.table)}||`;
-        out.push(`static void target${i}(Game g){int delta=g.R[${p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
+        out.push(`static void target${i}(Game g){int delta=g.R[${p.indexReg??p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
             `if(${baseGuard}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
             'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
             `switch(delta>>>${shift}){`);

@@ -7,7 +7,7 @@ public final class IndexedAbsoluteThumbDispatchProbe {
     public static void main(String[] a)throws Exception{
         byte[] rom=Program.NO_CARTRIDGE?new byte[0]:Files.readAllBytes(Paths.get(a[0]));
         int selector=Integer.parseInt(a[1]),rd=Integer.parseInt(a[2]),base=Integer.parseInt(a[3]),
-            count=Integer.parseInt(a[4]),table=Integer.parseInt(a[5]),done=Integer.parseInt(a[6]);
+            count=Integer.parseInt(a[4]),table=Integer.parseInt(a[5]),done=Integer.parseInt(a[6]),index=Integer.parseInt(a[7]);
         for(int i=-1;i<=count+1;i++){
             Game g=new Game(rom);g.R[selector]=i;
             for(int j=0;j<30&&g.R[15]!=done;j++){
@@ -19,9 +19,9 @@ public final class IndexedAbsoluteThumbDispatchProbe {
             System.out.printf("%d %x %x %x\n",i,g.R[0],g.R[rd],g.CPSR);
         }
         if(Program.NO_CARTRIDGE){
-            Game g=new Game(rom);g.R[rd]=0;g.R[base]=table+4;
+            Game g=new Game(rom);g.R[index]=0;g.R[base]=table+4;
             reject(g);
-            g.R[base]=table;g.R[rd]=2;reject(g);g.R[rd]=count*4;reject(g);
+            g.R[base]=table;g.R[index]=2;reject(g);g.R[index]=count*4;reject(g);
             try{g.rw(table);throw new AssertionError("generic jump table read");}
             catch(IllegalStateException e){if(!e.getMessage().contains("cartucho no traducida"))throw e;}
         }

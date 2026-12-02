@@ -7,7 +7,7 @@ node "$root/tools/tests/indexed-absolute-thumb-dispatch.js" "$d"
 mkdir "$d/staged"
 bash "$root/factory/stage-compiler.sh" "$d/staged"
 node "$root/factory/tests/shim-parity.js" "$d/staged" "$d" "$d/parity" --discard-verified-node
-for id in 0 1;do
+for id in 0 1 2 3;do
     rom="$d/indexed-absolute-$id.gba"
     read -r -a bits <"$d/indexed-absolute-$id.expect"
     for mode in attached detached;do
