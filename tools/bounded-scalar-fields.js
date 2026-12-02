@@ -1412,9 +1412,11 @@ module.exports.taggedAtlasIndexLoads=function taggedAtlasIndexLoads(rom,plans){
         return null;
     }
     const immediate=new Map(),entries=new Map(plans.map(plan=>[plan.consumer.entry,plan.consumer]));
-    const possible=find(rom,0xf800,0x8800,0xc0,rom.length-3)
-        .concat(find(rom,0xfe00,0x5a00,0xc0,rom.length-3));
-    for(const p of possible){
+    function* possibleLoads(){
+        yield* find(rom,0xf800,0x8800,0xc0,rom.length-3);
+        yield* find(rom,0xfe00,0x5a00,0xc0,rom.length-3);
+    }
+    for(const p of possibleLoads()){
         const op=h(p),dest=op&7,base=r(op,3),index=(op&0xfe00)===0x5a00?r(op,6):null;
         for(let q=p+2;q<=p+8&&fit(q,2);q+=2){
             const next=h(q);
