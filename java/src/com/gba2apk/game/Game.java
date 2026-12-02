@@ -1913,7 +1913,7 @@ public final class Game {
             if(++psgSamplesToSequencer==64){psgSamplesToSequencer=0;clockSquareSequencer();}
             int lr=raw16(io,0x80),ctrl=raw16(io,0x82),mix=0;
             for(int ch=0;ch<2;ch++){
-                if((ctrl&(0x300<<(4*ch)))!=0)mix+=heldPcm[ch]*128;
+                if((ctrl&(0x300<<(4*ch)))!=0)mix+=scaleDirectSound(heldPcm[ch],ctrl,ch);
                 if(!squareOn[ch])continue;
                 int right=(lr&(0x100<<ch))!=0?(lr&7)+1:0,left=(lr&(0x1000<<ch))!=0?((lr>>>4)&7)+1:0;
                 int duty=raw16(io,SQUARE_PARAMS[ch])>>>6&3,ratio=ctrl&3;
@@ -1933,6 +1933,10 @@ public final class Game {
             }
             enqueueAudio(mix);
         }
+    }
+    private static int scaleDirectSound(int sample,int sound,int fifo){
+        // SOUNDCNT_H bits 2/3 set full gain for FIFO A/B independently.
+        return sample*((sound&(4<<fifo))!=0?128:64);
     }
     public int audioRate(){
         if(psgStream)return PSG_RATE;
@@ -1955,7 +1959,7 @@ public final class Game {
             fillAudioDma(ch);
             int v=afHead[ch]!=afTail[ch]?soundFifo[ch][afTail[ch]++&31]:0;
             heldPcm[ch]=v;
-            mix+=v*128;sampled=true;
+            mix+=scaleDirectSound(v,sound,ch);sampled=true;
         }
         if(sampled&&!psgStream)enqueueAudio(mix);
         if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}

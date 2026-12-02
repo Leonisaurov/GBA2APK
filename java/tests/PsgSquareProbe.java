@@ -66,13 +66,13 @@ public final class PsgSquareProbe {
         sweep.wh(IO+0x60,0x11);
         if((sweep.rh(IO+0x84)&1)!=0)throw new AssertionError("cambio de signo del barrido no apagó el canal");
     }
-    private static Game pcm(boolean square,boolean fifo){
+    private static Game pcm(boolean square,boolean fifo,boolean full){
         Game g=new Game(new byte[0]);
         if(square){
             g.wh(IO+0x84,0x80);g.wh(IO+0x80,0x2277);g.wh(IO+0x68,0xf080);
             g.wh(IO+0x6c,0x8000|1750);
         }
-        g.wh(IO+0x82,(fifo?0x300:0)|2);
+        g.wh(IO+0x82,(fifo?0x300:0)|(full?4:0)|2);
         g.wh(IO+0x100,0xfe00);g.wh(IO+0x102,0x80);
         if(fifo)g.ww(IO+0xa0,0x04030201);
         return g;
@@ -80,14 +80,16 @@ public final class PsgSquareProbe {
     private static void checkDirectAndMix()throws Exception{
         java.lang.reflect.Method advance=Game.class.getDeclaredMethod("advance",int.class);
         advance.setAccessible(true);
-        Game legacy=pcm(false,true),mixed=pcm(true,true),tone=pcm(true,false);
-        short[] raw=new short[4],both=new short[4],only=new short[4];
-        for(int i=0;i<4;i++){
-            advance.invoke(legacy,512);advance.invoke(mixed,512);advance.invoke(tone,512);
+        for(int full=0;full<=1;full++){
+            Game legacy=pcm(false,true,full!=0),mixed=pcm(true,true,full!=0),tone=pcm(true,false,full!=0);
+            short[] raw=new short[4],both=new short[4],only=new short[4];
+            for(int i=0;i<4;i++){
+                advance.invoke(legacy,512);advance.invoke(mixed,512);advance.invoke(tone,512);
+            }
+            if(legacy.audioRate()!=32768||legacy.drainAudio(raw)!=4||mixed.drainAudio(both)!=4||tone.drainAudio(only)!=4)
+                throw new AssertionError("cadencia Direct Sound / PSG");
+            for(int i=0;i<4;i++)if(raw[i]!=(64<<full)*(i+1)||both[i]-only[i]!=raw[i])
+                throw new AssertionError("muestra Direct Sound alterada "+i+" ganancia="+full);
         }
-        if(legacy.audioRate()!=32768||legacy.drainAudio(raw)!=4||mixed.drainAudio(both)!=4||tone.drainAudio(only)!=4)
-            throw new AssertionError("cadencia Direct Sound / PSG");
-        for(int i=0;i<4;i++)if(raw[i]!=128*(i+1)||both[i]-only[i]!=raw[i])
-            throw new AssertionError("muestra Direct Sound alterada "+i);
     }
 }

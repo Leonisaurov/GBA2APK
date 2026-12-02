@@ -57,7 +57,7 @@ def noise_pattern(samples, rate, short):
     return edges, match
 
 
-def native(core_path, rom_path, capture_pixels=0):
+def native(core_path, rom_path, capture_pixels=0, *, stereo=False):
     lib = c.CDLL(str(core_path.resolve()))
     env_type = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
     vid_type = c.CFUNCTYPE(None, c.c_void_p, c.c_uint, c.c_uint, c.c_size_t)
@@ -94,9 +94,9 @@ def native(core_path, rom_path, capture_pixels=0):
         pixel_result=tuple(pixels)
 
     def audio(left, right):
-        samples.append(left)
+        samples.append((left, right) if stereo else left)
     def batch(data, size):
-        samples.extend(data[i*2] for i in range(size))
+        samples.extend((data[i*2], data[i*2+1]) if stereo else data[i*2] for i in range(size))
         return size
 
     callbacks = {
