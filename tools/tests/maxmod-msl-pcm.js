@@ -38,6 +38,17 @@ for(const [source,entry,dest,start,scratch] of [[0x280,0x20,0x03001000,0x1900,0x
         for(let j=0;j<n;j++)rom[dat+j]=i===0?j:80+j;
         for(let j=0;j<4;j++)rom[dat+n+j]=i===0?128:rom[dat+n-loop+j];
     }
+    const fx=source===0x280?0x2000:0x1f00,fxRead=fx+156;
+    const fxSeq=(p,ops)=>ops.forEach((op,i)=>h(p+2*i,op));
+    const fxLit=(at,reg,pool,value)=>{
+        h(at,0x4800|(reg<<8)|((pool-((at+4)&~3))/4));w(pool,value);
+    };
+    fxSeq(fx,[0x6803,0xb5f0,0x46d6,0x4646,0x464f,0x469a]);
+    fxLit(fx+12,3,fx+0x130,owner.bankSlot+4);
+    fxSeq(fx+14,[0x681b,0xb5c0,0x0006,0x2000,0x459a,0xd25c]);
+    fxLit(fxRead-16,2,fx+0x134,owner.bankSlot);
+    fxSeq(fxRead-14,[0x6814,0x4652,0x0412,0x0c12,0x3202,0x0092,0x18a2,0x6852,0x18a2,
+        0x0014,0x3414,0x601c,0x88b4,0x8a52,0x4362,0x1212,0x60da,0x2200,0x605a]);
     const bank={source:ROM+source,dest,bytes:0xa00,instructions};
     const prep=(r,b=bank)=>api.prepare(r,[owner],[b]);
     seq(0x384,[0xe3a01102,0xe58c1000,0xe59fa124,0xe3a09000,0xe3a07000,
@@ -72,6 +83,10 @@ for(const [source,entry,dest,start,scratch] of [[0x280,0x20,0x03001000,0x1900,0x
     for(const off of [0x2b8,0x290,0x2ec])assert.ok(!prep(rom).sites.get(
         `${bank.source}:${bank.dest}:${entry+off}`).guard.includes("neutralWord"));
     const plan=prep(rom);
+    assert.deepEqual([...plan.thumbSites.keys()],[ROM+fxRead,ROM+fxRead+12]);
+    for(const at of [fx+12,fx+24,fx+0x134,fxRead,fxRead+12]){
+        const bad=Buffer.from(rom);bad[at]^=1;assert.equal(prep(bad).thumbSites.size,0);
+    }
     assert.equal(plan.sites.size,38);assert.equal(plan.samples.length,2);
     assert.deepEqual(plan.samples.map(q=>[q.length,q.loop]),[[44,-1],[76,12]]);
     for(const offset of [source+entry+0xf0,source+entry+0x2ec,source+entry+0x238,start+0x40+5,
@@ -86,12 +101,13 @@ for(const [source,entry,dest,start,scratch] of [[0x280,0x20,0x03001000,0x1900,0x
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
 class Game {
- int CPSR=0x9f,own=${plan.samples[0].address},base=own,phase=0,resetRate=0,chn=0x03002600,saved=chn,count=2;
+ int CPSR=0x9f,requestId=1,own=${plan.samples[0].address},base=own,phase=0,resetRate=0,chn=0x03002600,saved=chn,count=2;
  int rw(int a){
   switch(a){
   case ${owner.bankSlot}:return ${owner.bankAddress};
   case ${owner.bankCountSlot}:return 1;
   case ${owner.bankSlot+4}:return count;
+  case 0x03002500:return requestId;
   case 0x03002600:return own;
   case 0x03002708:return chn;
   case 0x03002710:return phase;
@@ -128,6 +144,11 @@ class MaxmodPcmProbe {
   eq(NativeMaxmodPcm.directIndex(g,first,sp,47,6016),0);
   eq(NativeMaxmodPcm.directIndex(g,first,sp,48,6016),-1);
   eq(NativeMaxmodPcm.directIndex(g,first,sp,4,6015),-1);
+  eq(NativeMaxmodPcm.effectId(g,0x03002500,1),1);
+  eq(NativeMaxmodPcm.effectOffset(1),0x84);eq(NativeMaxmodPcm.effectRate(1),544);
+  eq(NativeMaxmodPcm.effectId(g,0x03002500,0),-1);
+  eq(NativeMaxmodPcm.effectId(g,0x03002500,2),-1);
+  eq(NativeMaxmodPcm.effectId(g,0x03002501,1),-1);
   g.count=1;eq(NativeMaxmodPcm.directIndex(g,first,sp,4,6016),-1);
   if(NativeMaxmodPcm.neutralEnd(g,ch))throw new AssertionError("live voice is not reset");
   g.own=0x80000000;g.base=${dest+entry-4};

@@ -31,9 +31,35 @@ function ownedPcm(rom,owner){
         for(let j=0;j<4;j++)if(b(data+length+j)!==(loop!==0xffffffff&&loop>=4?b(data+length-loop+j):128))return [];
         total+=length+4;
         if(total>LIMIT)return [];
-        samples.push({data,address:ROM+data,length,loop:loop|0});prev=o;
+        samples.push({data,address:ROM+data,length,loop:loop|0,rate:h(p+18)});prev=o;
     }
     return samples;
+}
+// A high-level sound-effect request uses its own direct sample ID,
+// independent of the tracker instrument/sample owner. Match the guarded
+// request entry, exact MSL container lookup, and published pitch read.
+function soundEffectSites(rom,owner){
+    const find=require("./halfword-candidates"),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),sites=new Map();
+    const eq=(p,...ops)=>p>=0xc0&&p+2*ops.length<=rom.length&&ops.every((op,i)=>h(p+2*i)===op);
+    const literal=(p,r)=>{
+        const op=h(p),q=((p+4)&~3)+4*(op&255);
+        return (op>>>8)===(0x48|r)&&q>=0xc0&&q+4<=rom.length?w(q):null;
+    };
+    for(const p of find(rom,0xffff,0x6852,0x15c,rom.length-24)){
+        const e=p-156;
+        if(!eq(e,0x6803,0xb5f0,0x46d6,0x4646,0x464f,0x469a)||
+            literal(e+12,3)!==owner.bankSlot+4||!eq(e+14,0x681b,0xb5c0,0x0006,0x2000,0x459a,0xd25c)||
+            literal(p-16,2)!==owner.bankSlot||
+            !eq(p-14,0x6814,0x4652,0x0412,0x0c12,0x3202,0x0092,0x18a2,0x6852,0x18a2,
+                0x0014,0x3414,0x601c,0x88b4,0x8a52,0x4362,0x1212,0x60da,0x2200,0x605a))continue;
+        const id="NativeMaxmodPcm.effectId(g,R[6],R[10])";
+        sites.set(ROM+p,{guard:`${id}>=0&&R[4]==${hex(owner.bankAddress)}&&R[2]==R[4]+8+4*R[10]`,
+            assignment:`R[2]=NativeMaxmodPcm.effectOffset(${id});`});
+        sites.set(ROM+p+12,{guard:`${id}>=0&&R[2]==${hex(owner.bankAddress)}+NativeMaxmodPcm.effectOffset(${id})`,
+            assignment:`R[2]=NativeMaxmodPcm.effectRate(${id});`});
+        if(sites.size>8)return new Map();
+    }
+    return sites;
 }
 function prepare(rom,owners,banks){
     const sites=new Map();
@@ -120,7 +146,7 @@ function prepare(rom,owners,banks){
             if(sites.size>128)return {sites:new Map()};
         }
     }
-    return {sites,samples,owner,scratchSizes};
+    return {sites,samples,owner,scratchSizes,thumbSites:soundEffectSites(rom,owner)};
 }
 const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function encode(rom,from,to){
@@ -133,7 +159,7 @@ function encode(rom,from,to){
     return str;
 }
 function emit(dir,rom,plan){
-    if(!plan?.sites.size)return;
+    if(!plan?.sites.size&&!plan?.thumbSites?.size)return;
     const {samples,owner}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodPcm {"];
     out.push(`private static final int[] B={${samples.map(s=>hex(s.address)).join(",")}};`,
         `private static final int[] N={${samples.map(s=>s.length).join(",")}};`,
@@ -170,6 +196,13 @@ function emit(dir,rom,plan){
         "int v=digit(z.charAt(j))<<18|digit(z.charAt(j+1))<<12|digit(z.charAt(j+2))<<6|digit(z.charAt(j+3));",
         "return (v>>>(16-8*(p%3)))&255;}",
         "static int word(int i,int a){int k=a-B[i];return read(i,k)|read(i,k+1)<<8|read(i,k+2)<<16|read(i,k+3)<<24;}}");
+    if(plan.thumbSites?.size){
+        const closing=out.pop();out.push(closing.slice(0,-1),
+            `private static final int[] RATE={${samples.map(s=>s.rate).join(",")}};`,
+            "static int effectId(Game g,int request,int liveId){return ram(request,12)&&liveId>=0&&liveId<B.length&&g.rw(request)==liveId&&bank(g)?liveId:-1;}",
+            `static int effectOffset(int i){return B[i]-${hex(owner.bankAddress+20)};}`,
+            "static int effectRate(int i){return RATE[i];}}");
+    }
     fs.writeFileSync(path.join(dir,"NativeMaxmodPcm.java"),out.join("\n")+"\n",{flag:"wx"});
 }
 module.exports={prepare,emit};
