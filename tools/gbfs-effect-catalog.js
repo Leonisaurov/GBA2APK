@@ -118,6 +118,24 @@ function gbfsEffectCatalog(rom,member){
         emit(78,2,x=>`R[3]==R[2]+R[1]&&(${x.offsets.map(v=>`R[1]==${v}`).join("||")})`,
             x=>x.offsets.reduceRight((s,v,i)=>`(R[1]==${v}?${x.counts[i]}:${s})`,"0"));
     }
+    function moduleChannels(p,rows,owner){
+        const loops=[0x2b00,0xd018,0x4640,0x0033,0x0022,0x300c,0x330c,0x320f,0x1980,
+            0x7819,0x3301,0x7011,0x3228,0x4298,0xd1f9,0x4641,0x0033,0x312c,0x332c,
+            0x3402,0x1989,0x781a,0x3301,0x7022,0x3428,0x428b,0xd1f9];
+        if(!match(p,loops,{}))return;
+        const valid=rows.filter(x=>Array.from({length:32},(_,i)=>b(x.body+12+i)).every(v=>v<=64));
+        if(!valid.length)return;
+        const bodies=valid.map(x=>`R[6]==${hex(ROM+x.body)}`).join("||");
+        for(const [where,start,dst,stop] of [[18,12,1,0],[42,44,2,1]]){
+            const idx=`(R[3]-R[6]-${start})`;
+            const values=x=>encodedBytes(Array.from({length:32},(_,i)=>b(x.body+start+i)),idx);
+            const selected=valid.reduceRight((tail,x)=>`(R[6]==${hex(ROM+x.body)}?${values(x)}:${tail})`,"0");
+            const live=`R[8]>0&&R[8]<=32&&${idx}>=0&&${idx}<R[8]&&R[${stop}]==R[6]+${start}+R[8]`;
+            const writeback=where===18?`&&R[2]==R[4]+15+40*${idx}`:"";
+            if(!sites.has(ROM+p+where))sites.set(ROM+p+where,{
+                guard:`${owner}&&(${bodies})&&${live}${writeback}`,assignment:`R[${dst}]=${selected};`});
+        }
+    }
     // Authorize only actually consumed module header fields after the
     // matched player initialization. Never expose module/stream bytes.
     function moduleMetadata(p,binding,m,immutable,ptr,bound){
@@ -143,6 +161,7 @@ function gbfsEffectCatalog(rom,member){
             '(R[0]>=0x03000000&&R[0]<=0x03007fe8))&&g.rw(R[0]+20)==R[2]'+
             `&&g.rw(${hex(ptr)})==${hex(binding.payload)}&&g.rw(${hex(bound)})==${m.modules}`;
         moduleOrders(call(p+42),rows,loadOwner);
+        moduleChannels(p+86,rows,owned);
 
         for(const [rel,field,reg] of [[8,1,3],[14,2,1],[48,7,1],[56,5,3],[60,4,3],[70,6,3]]){
             const select=rows.reduceRight((rest,x)=>`(R[6]==${hex(ROM+x.body)}?${b(x.body+field)}:${rest})`,"0");

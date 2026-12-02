@@ -99,7 +99,7 @@ for(const [id,base,marker] of [["one",0x1280,0x51],["two",0x14c0,0x6b]]){
         play[bodyAt[i]+76]=0;play[bodyAt[i]+77]=1;
         if(i)play[bodyAt[i]+78]=255;
     }
-    pl(site,2,(site+0xb0)&~3,countPtr);pl(site+16,2,(site+0xb0&~3)+4,sourcePtr);
+    pl(site,2,(site+0x180)&~3,countPtr);pl(site+16,2,(site+0x180&~3)+4,sourcePtr);
     ps(meta,0x616e,0,0,0x0032,0x7873,0x3215,0x32ff,0x78b1,0x60aa,0x001a,0x185b,
         0x3245,0x3345,0x0092,0x009b,0x18b2,0x18f3,0x2100,0x0028,0x60ea,0x612b,0,0,0x0028,
         0x79f1,0,0,0x2201,0x7973,0x712b,0x7933,0x762b,0x085b,0x4013,0x766b,0x79b3,0x716b);
@@ -150,6 +150,31 @@ for(const [id,base,marker] of [["one",0x1280,0x51],["two",0x14c0,0x6b]]){
         const r=inspect(bad).sites.get(ROM+order+12);
         assert.ok(r&&!r.guard.includes((ROM+bodyAt[0]).toString(16)));
     }
+    const channel=meta+86;
+    ps(channel,0x2b00,0xd018,0x4640,0x0033,0x0022,0x300c,0x330c,0x320f,0x1980,0x7819,
+        0x3301,0x7011,0x3228,0x4298,0xd1f9,0x4641,0x0033,0x312c,0x332c,0x3402,0x1989,
+        0x781a,0x3301,0x7022,0x3428,0x428b,0xd1f9);
+    for(let m=0;m<2;m++)for(let ch=0;ch<32;ch++){
+        play[bodyAt[m]+12+ch]=(m+1)*ch;
+        play[bodyAt[m]+44+ch]=(m*32+2*ch)&255;
+    }
+    const channelPlan=inspect(play);
+    for(const [rel,start,dst,stop] of [[18,12,1,0],[42,44,2,1]]){
+        const plan=channelPlan.sites.get(ROM+channel+rel);
+        assert.ok(plan);
+        for(let m=0;m<2;m++)for(let ch=0;ch<32;ch++){
+            const R=[];R[5]=owner;R[6]=ROM+bodyAt[m];R[8]=32;R[3]=R[6]+start+ch;
+            R[4]=0x02005500;R[2]=R[4]+15+40*ch;R[stop]=R[6]+start+R[8];
+            const live={rw:a=>a===owner+20?R[6]:g.rw(a)};
+            assert.ok(asJS(plan)(R,live,P));assert.equal(R[dst],play[bodyAt[m]+start+ch]);
+            R[8]=33;assert.equal(asJS(plan)(R,live,P),false);
+            R[8]=32;R[3]=R[6]+start+32;assert.equal(asJS(plan)(R,live,P),false);
+        }
+    }
+    const invalidChannel=Buffer.from(play);invalidChannel.writeUInt16LE(0x3227,channel+24);
+    assert.ok(!inspect(invalidChannel).sites.has(ROM+channel+18));
+    const invalidVolume=Buffer.from(play);invalidVolume[bodyAt[0]+12]=65;
+    assert.ok(!inspect(invalidVolume).sites.get(ROM+channel+18).guard.includes((ROM+bodyAt[0]).toString(16)));
     const save=(id,reject)=>{
         fs.writeFileSync(`${output}/gbfs-effect-${id}.gba`,r);
         fs.writeFileSync(`${output}/gbfs-effect-${id}.expect`,[ROM+p,ROM+imp+20,ROM+effect,marker,2,reject].join(" ")+"\n");
@@ -157,4 +182,4 @@ for(const [id,base,marker] of [["one",0x1280,0x51],["two",0x14c0,0x6b]]){
     save(id,0);
     if(id==="one"){w(effect+12,3);save("reject",1);}
 }
-console.log("PASS two relocations and markers; GBFS lists and Maxmod geometry, wrong IDs, malformed banks and code alternatives refused; two isolated module header/directory/metadata/order consumers");
+console.log("PASS two relocations and markers; GBFS lists and Maxmod geometry, wrong IDs, malformed banks and code alternatives refused; two isolated module header/directory/metadata/order/channel consumers");
