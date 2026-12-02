@@ -318,7 +318,9 @@ function classify(rom,bank,details=false){
                 next=cond!==14;
             }else if((instr&0x0ffffff0)===0x012fff10){
                 const rm=instr&15,adr=prev===p-4?w(prev):0,kind=(adr&0xfff00000)>>>0;
-                if(cond===14&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
+                if(rm===15){
+                    edge(p+8,false,null,true,"branch");
+                }else if(cond===14&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
                    (kind===0xe2800000||kind===0xe2400000)){
                     const byte=adr&255,rotate=((adr>>>8)&15)*2,
                         delta=((byte>>>rotate)|(byte<<(32-rotate)))>>>0,

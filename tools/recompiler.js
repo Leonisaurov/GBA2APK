@@ -786,6 +786,10 @@ function armFlow(instr, addr) {
     if (AL) return { term: "uncond", succ: [target] };
     return { term: null, succ: [target] };            // condicional: continúa y añade destino
   }
+  // BX PC uses the ARM architectural PC (+8), an aligned ARM address.
+  // Predication keeps the sequential path as well as the taken edge.
+  if(cond!==15&&(instr&0x0fffffff)===0x012fff1f)
+    return {term:AL?"uncond":null,succ:[(addr+8)>>>0]};
   // ADD/SUB pc,pc,#imm derives a closed address from the architectural
   // ARM PC. An S form may restore T from SPSR: retain both aligned slices
   // for the Java backend and leave the mode switch to instruction semantics.

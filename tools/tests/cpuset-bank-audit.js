@@ -139,6 +139,20 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         assert.deepEqual(model.literals,literals);
         assert.equal(model.findings.length>0,pending);
     }
+    // BX PC reads the relocated ARM PC (+8), not the previous producer
+    // or source-ROM address. Preserve the predicate and reject escaping.
+    for(const [cc,offsets] of [[0xe,[0,8]],[0x1,[0,4,8]],[0xf,[0,4]]]){
+        const x=Buffer.from(arm);
+        x.writeUInt32LE(((cc<<28)|0x012fff1f)>>>0,src);
+        x.writeUInt32LE(0xe12fff1e,src+4);
+        x.writeUInt32LE(0xe12fff1e,src+8);
+        const cfg=api.classify(x,armPlan,true);
+        assert.deepEqual(cfg.instructions.map(z=>z.offset).sort((a,b)=>a-b),offsets);
+        assert.deepEqual(cfg.findings,[]);
+        if(cc!==0xf)assert.ok(cfg.entries.includes(dest+8));
+        const clipped=api.classify(x,{...armPlan,bytes:8},true);
+        assert.equal(clipped.findings.includes("destino fuera del banco"),cc!==0xf);
+    }
     if(process.argv[2]){
         const ret=copy+14;
         w(0,0xea00002e);b[0xb2]=0x96;
