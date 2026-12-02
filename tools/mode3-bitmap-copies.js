@@ -27,7 +27,7 @@ const hex=n=>"0x"+(n>>>0).toString(16);
 
 function collect(rom){
     const entries=[],images=[],sites=new Map(),byBase=new Map(),owners=new Map();
-    const result={images,sites,owners,grids:[]},size=rom.length;
+    const result={images,sites,owners,grids:[],atlases:[]},size=rom.length;
     const fit=(p,n)=>p>=0xc0&&p+n<=size,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const match=(mask,value)=>rom.matchHalfwords?rom.matchHalfwords(mask,value,0xc0,size-1):
         (function*(){for(let p=0xc0;p+2<=size;p+=2)if((h(p)&mask)===value)yield p;})();
@@ -74,7 +74,8 @@ function collect(rom){
         const grid={coords:coords.value,cell:cell.value,bytes,count,columns,rows,x,y,dx,dy,
             link:ROM+at+5,entry:ROM+target,bank:pixels.value,stride:spacing.value};
         if(sites.has(ROM+entry+24)||sites.has(ROM+entry+26))continue;
-        result.grids.push(grid);
+        result.grids.push({...grid,codeStart:entry,codeEnd:entry+58,
+            literalSlots:[cell,pixels,coords,spacing,vcount].map(x=>x.literal)});
         sites.set(ROM+entry+24,{role:"gridX",grid});
         sites.set(ROM+entry+26,{role:"gridY",grid});
     }
@@ -128,7 +129,34 @@ function collect(rom){
     }
     let total=0;
     const intersects=(a,b,c,d)=>a<d&&c<b;
-    for(const [p,{base,literal,q,target,aliasReg,prior,selector}] of constructors){
+    const candidates=[...constructors];
+    for(const grid of result.grids){
+        const {dx,dy,stride,bank,coords,count,codeStart,codeEnd,literalSlots}=grid,at=bank-ROM;
+        if((at&3)||(stride&3)||stride!==4+2*dx*dy||!fit(at,stride))continue;
+        // Each member is one full image, exactly one stride. A
+        // differently sized neighbor never supplies an atlas index.
+        let members=0,valid=true;
+        const maxMembers=16;
+        for(let i=0;i<maxMembers;i++){
+            const p=at+i*stride;
+            if(!fit(p,4)||h(p)!==dx||h(p+2)!==dy)break;
+            const end=p+stride;
+            if(!fit(p,stride)||intersects(p,end,coords-ROM,coords-ROM+count*8)||
+                intersects(p,end,codeStart,codeEnd)||
+                literalSlots.some(q=>intersects(p,end,q,q+4))||
+                entries.some(t=>intersects(p,end,t,t+BODY.length*2))){valid=false;break;}
+            for(let q=p+4;q<end;q+=2)if(h(q)&0x8000){valid=false;break;}
+            if(!valid)break;
+            members++;
+        }
+        if(!valid||members<2)continue;
+        const atlas={grid,members};
+        result.atlases.push(atlas);
+        for(let tile=0;tile<members;tile++)
+            candidates.push([grid.link-ROM-5,{base:bank+tile*stride,target:grid.entry-ROM,atlas,tile,
+                q:codeStart,literal:literalSlots[1]}]);
+    }
+    for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile}] of candidates){
         const count=consumerCounts.get(target)??0;
         if(count>=32||prior!==undefined&&!owners.has(ROM+prior+5))continue;
         const at=base-ROM;
@@ -148,8 +176,8 @@ function collect(rom){
             index=images.length;images.push({base,end:ROM+end,columns,rows,colors});
             byBase.set(base,index);total+=cells;
         }
-        const link=ROM+p+5,owner={link,index,base,aliasReg};
-        owners.set(link,{entry:ROM+target,...owner});
+        const link=ROM+p+5,owner={link,index,base,aliasReg,atlas,tile};
+        if(!owners.has(link))owners.set(link,{entry:ROM+target,...owner});
         consumerCounts.set(target,count+1);
         for(const [offset,role] of ROLES){
             const site=ROM+target+offset;
@@ -174,14 +202,25 @@ function expression(site,fallback){
     const address=role==="word"?"R[1]":role==="tailIndexed"?"(R[3]+R[5])":"R[3]";
     const mode=role==="word"?4:2,rd=role==="tailIndexed"?1:3;
     const stackAt=bytes=>`(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=${hex(0x02040000-bytes)})||(R[13]>=0x03000000&&R[13]<=${hex(0x03008000-bytes)}))`;
-    const guards=site.owners.map(({link,index,base,aliasReg})=>{
+    const guards=site.owners.map(({link,index,base,aliasReg,atlas,tile})=>{
         const sourceToken=header?`R[0]==${hex(base)}`:
             `${stackAt(96)}&&g.rw(R[13]+92)==R[14]&&g.rw(R[13]+44)==${hex(base+4)}`;
         // The prologue saved the original r4-r7 before using them as
         // work registers. Width runs before the extra 60-byte local frame.
         const savedAt=(role==="width"?16:76)+4*(aliasReg-4);
         const alias=aliasReg===undefined?"":`&&${role==="width"?stackAt(36):header?stackAt(96):"true"}&&g.rw(R[13]+${savedAt})==${hex(base)}`;
-        const sourceGuard=`R[14]==${hex(link)}&&${sourceToken}${alias}`;
+        let selected="";
+        if(atlas){
+            const {cell,bytes,coords,bank,stride}=atlas.grid,k=role==="width"?0:60;
+            // Same exact prologue is part of the proof. Access old R8/R9
+            // from the second push and old R5/R6/R7 from the first push.
+            const r5=`g.rw(R[13]+${20+k})`,r6=`g.rw(R[13]+${24+k})`,
+                r7=`g.rw(R[13]+${28+k})`,r8=`g.rw(R[13]+${k})`,r9=`g.rw(R[13]+${4+k})`;
+            selected=`&&${role==="width"?stackAt(36):header?stackAt(96):"true"}&&${r5}>=${hex(cell)}&&${r5}<${hex(cell+bytes)}`+
+                `&&((${r5}-${hex(cell)})&3)==0&&${r6}==${hex(coords)}+2*(${r5}-${hex(cell)})&&${r7}==${hex(stride)}`+
+                `&&${r8}==${hex(bank)}&&${r9}==${hex(cell+bytes)}&&g.rw(${r5})==${tile}`;
+        }
+        const sourceGuard=`R[14]==${hex(link)}&&${sourceToken}${alias}${selected}`;
         if(header)return `if(${sourceGuard}){R[3]=NativeMode3Bitmaps.${role}(${index});}else `;
         return `if(${sourceGuard}&&NativeMode3Bitmaps.contains(${index},${address},${mode})){
             R[${role==="word"?5:rd}]=NativeMode3Bitmaps.read(${index},${address},${mode});${role==="word"?"R[1]+=4;":""}
