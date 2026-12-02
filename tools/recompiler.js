@@ -209,7 +209,10 @@ const thumbGnuStartupGuard=thumbGnuStartupPlans.length?thumbGnuStartupCopy.guard
 const mode3Copy=typedCrtArg?require("./mode3-bitmap-copies"):null;
 const mode3Bitmaps=mode3Copy?.collect(rom);
 
-const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true):[];
+const typedCrtBooleanBytes=process.argv.includes("--typed-crt-boolean-bytes");
+if(typedCrtBooleanBytes&&(!typedCrtArg||!noCartridge||!javaDir||scopeArg!==-1))
+  throw Error("--typed-crt-boolean-bytes requiere Java sin cartucho, --typed-crt y sin alcance experimental");
+const typedCrt=typedCrtArg?require("./crt-resource-audit").closedPlans(rom,true,typedCrtBooleanBytes):[];
 const crtBanks=typedCrt.flatMap(group=>group.rows.flatMap(r=>r.bank?[r.bank]:[]));
 const inlineAscii=scalarModule?.inlineAllocatedAscii(rom,crtBanks);
 const levelCurves=scalarModule?.levelCurves(rom);
@@ -2550,6 +2553,7 @@ if (javaDir) {
       startupAndMemory:{typedCrtGroups:typedCrt.length,
         irqRegistrationCandidates:noCartridge?require("./irq-table-lowering").collectRegistrations(rom).length:0,
         typedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>!r.unresolved&&!r.bank?.partial&&!r.partialData).length,0),
+        ...(typedCrtBooleanBytes?{mutableBooleanStartupByteLanes:typedCrt.reduce((n,p)=>n+p.rows.reduce((m,r)=>m+(r.booleanBytes?.length??0),0),0)}:{}),
         partiallyTypedCrtRows:typedCrt.reduce((n,p)=>n+p.rows.filter(r=>r.bank?.partial||r.partialData).length,0),
         immutableGamePakProbes:normalGamePak?.plans.length??0,
         classicErasedSlotScans:erasedSlotScan?.plans.length??0,

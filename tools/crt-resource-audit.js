@@ -392,7 +392,47 @@ function installNullableSlots(rom,bank,slots){
     return nullableOffsets.length?{...bank,nullableOffsets}:bank;
 }
 
-function closedPlans(rom,allowPartial=false){
+// Explicit runtime boolean use justifies one mutable startup byte, not the
+// other lanes of its containing word. Use only installed Thumb instructions
+// and a retained literal pool within the same already proved CRT plan.
+function admitBooleanByteLanes(rom,rows){
+    const pending=new Map();
+    for(const code of rows){
+        const bank=code.bank;
+        if(!bank||bank.dest<0x03000000||bank.dest+bank.bytes>0x03008000)continue;
+        const thumb=new Set(bank.instructions.filter(i=>i.thumb&&i.width===2).map(i=>i.offset));
+        const entries=new Set([...(bank.entries??[]),...(bank.entryPoints??[])]);
+        const slots=new Map(bank.literals.map((p,i)=>[p,bank.values[i]]));
+        const source=bank.source-ROM,h=p=>rom.readUInt16LE(source+p);
+        for(const p of thumb){
+            if(![2,4,6,8].every(d=>thumb.has(p+d))||[2,4,6].some(d=>entries.has((bank.dest+p+d)|1)))continue;
+            const literal=h(p),load=h(p+2),cmp=h(p+4),branch=h(p+6);
+            if((literal&0xf800)!==0x4800||(load&0xf800)!==0x7800||
+                (load>>>3&7)!==(literal>>>8&7)||cmp!==(0x2800|((load&7)<<8))||
+                ![0xd000,0xd100].includes(branch&0xff00))continue;
+            const target=p+10+2*((branch<<24)>>24);
+            if(target===p+8||!thumb.has(target))continue;
+            const pool=((bank.dest+p+4)&~3)-bank.dest+4*(literal&255);
+            const pointer=slots.get(pool);
+            if(pointer===undefined)continue;
+            const address=pointer+(load>>>6&31);
+            const owners=rows.filter(row=>row.partialData&&row.role==="copy"&&
+                row.destination>=0x03000000&&row.destination+row.bytes<=0x03008000&&
+                address>=row.destination&&address<row.destination+row.bytes);
+            if(owners.length!==1)continue;
+            const row=owners[0], offset=address-row.destination;
+            if(row.offsets.includes(offset&~3))continue;
+            const bytes=pending.get(row)??new Map();
+            // This is initialization only; all subsequent guest writers and
+            // guest loads still run. Do not specialize for a value or a title.
+            bytes.set(offset,rom.readUInt8(row.source-ROM+offset));
+            pending.set(row,bytes);
+        }
+    }
+    for(const [row,bytes] of pending)row.booleanBytes=[...bytes].sort(([a],[b])=>a-b);
+}
+
+function closedPlans(rom,allowPartial=false,booleanBytes=false){
     const regions=crtRegions(rom), plans=[];
     if(!regions.length)return plans;
     const candidates=[];
@@ -485,8 +525,10 @@ function closedPlans(rom,allowPartial=false){
             rows.push(Object.assign({},row,{offsets:entries.map(x=>x[0]),values:entries.map(x=>x[1]),
                 ...(!matches?{partialData:true}:{})}));
         }
-        if((valid||allowPartial&&rows.length===group.length)&&rows.some(r=>r.bytes&&!r.unresolved))
+        if((valid||allowPartial&&rows.length===group.length)&&rows.some(r=>r.bytes&&!r.unresolved)){
+            if(booleanBytes)admitBooleanByteLanes(rom,rows);
             plans.push({call:boot,table:group[0].table,rows});
+        }
     }
     return plans;
 }
@@ -1614,6 +1656,8 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
                 chunks.push(`${name}(g);`);
                 methods.push(`private static void ${name}(Game g){g.putTypedCrtWords(${hex(row.destination)},new int[]{${row.offsets.slice(k,k+96).join(",")}},new int[]{${row.values.slice(k,k+96).map(hex).join(",")}});}`);
             }
+            for(const [offset,value] of row.booleanBytes??[])
+                chunks.push(`g.wb(${hex(row.destination+offset)},(byte)${hex(value)});`);
             methods.push(`private static void copy${i}_${j}(Game g){g.${row.partialData?"beginPartialTypedCrtCopy":"beginTypedCrtCopy"}(${hex(row.source)},${hex(row.destination)},${hex(row.control)},${row.bytes});${chunks.join("")}}`);
         }
         out.push('default:g.unsupported("copia CRT fuera del catálogo traducido");}}');
