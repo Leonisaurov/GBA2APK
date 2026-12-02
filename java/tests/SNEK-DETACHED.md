@@ -16,6 +16,23 @@ point. The optional mGBA comparator checks RGB5 equality at neutral title
 F120 and matching initial board (JVM F198 / mGBA F199). It does not assert
 identical animation phases or cycle timing after movement: separately
 observed first movement was JVM F231 / mGBA F239, and reset on the Up path
-JVM F376 / mGBA F398. Pure neutral without Start after the title still
-has a separately known detached resource gap; this regression does not
-claim it, other paths, the full game or Android packaging.
+JVM F376 / mGBA F398. This regression
+does not claim other paths, the full game or Android packaging.
+
+## Separate no-input phase comparison
+
+A separate cold no-input probe crossed the former detached asset stop at
+F194 and ran through JVM F470. Read the following as matched visual
+phases, not fixed clock offsets. Independent mGBA RGB5 comparisons yielded
+38,400 identical pixels at JVM F194 / mGBA F194, JVM F200 / mGBA F223,
+and JVM F430 / mGBA F477. Comparing the same frame numbers at F200 and
+F430 instead yields different blink phases.
+
+A chronological match of consecutive distinct RGB5 states after the
+title settled (JVM F99 through F470, reference captured to F650) found
+each JVM state in mGBA in the same order, including the transition out
+of idle and back. The durations are not identical: title blink states
+span 32 JVM frames and 35–38 reference frames in the measured intervals.
+The early title fade before JVM F99 still has states without a pixel-exact
+reference match in this comparison; no global rendering or timing parity
+is established.
