@@ -71,3 +71,16 @@ for(const [p,table] of [[0x212,0x604],[0x316,0x5a0]]){
     assert.equal(api.prepareQ12(img).size,2);
 }
 console.log("PASS relocated Q12 fixed-point object consumers and exact signed operands");
+for(const [p,table] of [[0x270,0x604],[0x2b6,0x5a8]]){
+    const image=Buffer.alloc(0xc00),base=ROM+table,pool=(p+0x40)&~3;
+    reference.forEach((v,i)=>image.writeInt16LE(v,table+2*i));
+    const ops=[0x4659,0x22dc,0x588a,null,0x0052,0x5ed3,0x12db,0x0018,0x9306];
+    ops.forEach((v,i)=>image.writeUInt16LE(v??(0x4b00|((pool-((p+10)&~3))/4)),p+2*i));
+    image.writeUInt32LE(base,pool);
+    const site=ROM+p+10;
+    assert.equal(api.prepareQ12(image).get(site),`R[3]=g.q12SineHalf(R[3],R[2],0x${base.toString(16)});`);
+    for(const [i,x] of [[0,0x4651],[2,0x5882],[5,0x5ad3],[6,0x0adb]]){
+        const q=Buffer.from(image);q.writeUInt16LE(x,p+2*i);assert.equal(api.prepareQ12(q).size,0);
+    }
+}
+console.log("PASS exact relocated scene-phase signed sine consumers");
