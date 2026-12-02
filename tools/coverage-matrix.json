@@ -59,6 +59,7 @@
       "domain": "Code discovery, PC-relative literals, indirect branches, initialized RAM and executable relocations",
       "gates": [
         "static-audit",
+        "rust-diagnostic-structure",
         "audit-static-vs-runtime",
         "reproducible-emission",
         "reproducible-typed-resources",
@@ -250,6 +251,7 @@
         "checkpoint",
         "coverage-journal",
         "compiler-module-closure",
+        "synthetic-apk-layout",
         "relocated-holdouts",
         "record-cursors",
         "recovered-detached",
@@ -257,11 +259,19 @@
         "resource-contract"
       ],
       "open": [
-        "JVM harness only; installing, packaging and Android UX are not part of this suite"
+        "Synthetic layout checks and JVM execution; actual app packaging, installation and Android UX are not part of this suite"
       ]
     }
   ],
   "gates": {
+    "synthetic-apk-layout": {
+      "bash": "java/check-synthetic-apk-layout.sh",
+      "quick": true
+    },
+    "rust-diagnostic-structure": {
+      "node": "tools/tests/rust-diagnostic-location.js",
+      "quick": true
+    },
     "scaled-before-bound-thumb-dispatch": {
       "bash": "java/check-scaled-before-bound-thumb-dispatch.sh",
       "quick": true
