@@ -1,6 +1,7 @@
 "use strict";
 // ARM test cartridge: three initial bands, then a controllable 8x8 marker.
 const fs=require("node:fs");
+const {createHash}=require("node:crypto");
 const rom=Buffer.alloc(2048);
 require("../../tools/tests/host_fixture")().copy(rom);
 const w=(a,v)=>rom.writeUInt32LE(v>>>0,a);
@@ -53,4 +54,6 @@ w(0x540,0x04000006);w(0x544,0x04000130);w(0x548,0x06000000);
 w(0x54c,0x001f001f);w(0x550,0x03e003e0);w(0x554,0x7c007c00);
 w(0x558,0x7fff7fff);w(0x55c,0x03ff03ff);
 rom.write("Java GBA",0xa0,"ascii");rom[0xb2]=0x96;
+// Unreferenced bytes: the detached Android packaging test rejects them even inside DEX.
+createHash("sha512").update("GBA2APK detached smoke unused cartridge payload v1").digest().copy(rom,0x700);
 fs.writeFileSync(process.argv[2],rom);

@@ -46,15 +46,12 @@ grep -F "name='com.gba2apk.game.MainActivity'" "$tmp/badging.txt"
 "$sdk/apksigner" verify --verbose "$out"
 bash "$root/factory/check-android-package-contract.sh" "$sdk/aapt2" "$factory" "$out"
 if [[ ${GBA2APK_FACTORY_DETACHED:-0} == 1 ]];then
-  python3 - "$out" <<'PYZIP'
-import re,sys,zipfile
-with zipfile.ZipFile(sys.argv[1]) as apk:
-    names=apk.namelist()
-    assert all(re.fullmatch(r"AndroidManifest.xml|classes(?:[2-9][0-9]*|1[0-9]+)?\.dex|assets/pcm-[0-9a-f]{8}-[01]\.wav", n)
-               for n in names), names
-    assert "classes.dex" in names and "AndroidManifest.xml" in names, names
-    assert len(set(names))==len(names), names
-PYZIP
+  probe=()
+  if [[ $# == 2 ]];then
+    probe=(--synthetic)
+    python3 "$root/factory/ci/check-detached-payload.py" --self-test
+  fi
+  python3 "$root/factory/ci/check-detached-payload.py" "$out" "$rom" "${probe[@]}"
 else
   cmp "$rom" <(unzip -p "$out" assets/rom.gba)
   ! unzip -Z1 "$out" | grep -E '^lib/|\.so$'
