@@ -156,3 +156,29 @@ o habilitar predeterminados, contrastar datos ROM frente a RAM,
 WAITCNT con/sin prefetch, dirección y anchura, predicado inhibido y
 los modos de IRQ. No cambiar el valor de ninguna carga ni emular
 accesos a una ROM ausente.
+
+## Prototipo fuera de producción: espera de datos AOT
+
+`bash java/check-aot-data-wait.sh /ruta/a/mgba_libretro.so` construye
+tres binarios ARM con 16 cargas en las mismas direcciones de
+instrucción. Cambia sólo la carga: literal GamePak anulada por EQ,
+palabra IWRAM por registro, o literal GamePak incondicional. WAITCNT
+es `0014`, sin prefetch; dos ramas comunes aseguran que el reloj
+JVM avance entre habilitar y leer el temporizador.
+
+| Medición | EQ anulada | IWRAM | GamePak |
+| --- | --- | --- | --- |
+| mGBA | 137 | 169 | 249 |
+| Java fetch sin cartucho | 138 | 138 | 138 |
+| Delta del modelo AOT offline | 0 | +32 | +112 |
+
+El prototipo verifica los sitios emitidos y retiene predicado, anchura
+y dirección de un literal tipado (aunque el valor sea Java constante),
+o el registro base leído en vivo. En este rango de prueba, una carga
+tomada cuesta un ciclo interno más una palabra IWRAM o una espera
+GamePak N+S, para +2/+7 por carga. Un EQ falso no genera espera.
+Controles: el mismo EQ con Z=1 sí cobra, y sustituir el base por MMIO
+sale del modelo sin fingir una espera. Las diferencias mGBA son un
+oráculo para este conjunto acotado: no validan prefetch, bus mixto,
+Thumb, múltiples, DMA ni momento exacto de IRQ. El metadato no se
+emite ni se usa en producción; la JVM conserva sus valores y tiempos.
