@@ -412,6 +412,12 @@ for(let n=0;n<2;n++){
     for(const [d,t] of [[0x368,[0x2301,0x4058]],[0x640,[0x2800,0xd001]]]){
         const q=shown+d;seq(q-8,0x4543,0xd108,0x68b8,0x6803,0x699b);bl(q+2,thunk);seq(q+6,...t);
     }
+    const emit=0x2ed0,action=0x2e70;
+    w(widget+4,ROM+action+1);seq(action,0x2300,0xb5f0,0x0007,0x6043,0x7203,0x684b,0x3708,0x0004);
+    bl(shown+0x640+10,emit);
+    seq(emit,0x0033,0x3324,0x009b,0x18e3,0x685b,0x9304,0x68bb,0x9305,0x681b,0x685a,0x9207);
+    seq(emit+22,0xaa24,0x9916,0x9222,0x4691,0x9a17,0xad22,0x0028,0x188a,0x2300);
+    bl(emit+40,methods);seq(emit+44,0x002a,0x9b07,0x9905,0xa81c);bl(emit+52,thunk);
     const built=prepare(image),site=built.sites.get(ROM+at);
     assert.deepEqual([...site.targets],[ROM+builder+1]);
     const f=new Function("g","R",site.code),R=[],obj=0x02003400;
@@ -472,6 +478,15 @@ for(let n=0;n<2;n++){
         R[3]=ROM+widget;R[receiver]+=4;select(R,state);assert.equal(R[3],77);
         const bad=Buffer.from(image);bad[site-2]^=1;
         assert.equal(prepare(bad).sites.has(ROM+site),false);
+    }
+    const actionSite=built.sites.get(ROM+emit+18),doAction=new Function("R","g",actionSite.code);
+    assert.deepEqual([...actionSite.targets],[ROM+action+1]);
+    R[7]=node;R[13]=0x03002400;R[3]=ROM+widget;
+    const ctx={rw:a=>a===node+8||a===R[13]+20?obj:a===obj?ROM+widget:77};
+    doAction(R,ctx);assert.equal(R[2],ROM+action+1);
+    doAction(R,{rw:a=>a===R[13]+20?obj+4:ctx.rw(a)});assert.equal(R[2],77);
+    for(const at of [emit+14,emit+20,emit+46,emit+52,action]){
+        const bad=Buffer.from(image);bad[at]^=1;assert.equal(prepare(bad).sites.has(ROM+emit+18),false);
     }
     const p0=prepare(image).tables;
     assert.deepEqual([...p0.keys()],[ROM+leaf]);assert.equal(p0.get(ROM+leaf).update,ROM+u+1);

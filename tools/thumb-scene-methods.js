@@ -404,6 +404,23 @@ function prepare(rom,crtBanks=[]){
             sites.set(ROM+s,{code:`R[3]=${rows.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+${offset});`,
                 targets:new Set(rows.map(x=>x.target)),inheritedOptions:rows});
         }
+        // The last boolean branch calls a local emitter. It saves the
+        // exact widget from its node and dispatches the slot after a
+        // helper call. Match both stack slots and the eventual BX.
+        const last=irq+0x640,emit=bl(last+10),load=emit+18,action=w(off+4),actionLeaf=action-ROM-1;
+        if(!sites.get(ROM+last)?.inheritedOptions?.some(o=>o.base===v)||!(action&1)||
+            !eq(actionLeaf,0x2300,0xb5f0,0x0007,0x6043,0x7203,0x684b,0x3708,0x0004)||
+            !eq(emit,0x0033,0x3324,0x009b,0x18e3,0x685b,0x9304,0x68bb,0x9305,0x681b,0x685a,0x9207)||
+            !eq(emit+22,0xaa24,0x9916,0x9222,0x4691,0x9a17,0xad22,0x0028,0x188a,0x2300)||
+            !fit(bl(emit+40),2)||!eq(emit+44,0x002a,0x9b07,0x9905,0xa81c)||bl(emit+52)!==thunk)continue;
+        const live=`R[3]==${hex(v)}&&${ram(7,12)}&&${ram(13,32)}&&g.rw(R[7]+8)==g.rw(R[13]+20)&&`+
+            `((g.rw(R[13]+20)&3)==0)&&(g.rw(R[13]+20)>=0x02000000&&g.rw(R[13]+20)<=0x0203fffc||`+
+            `g.rw(R[13]+20)>=0x03000000&&g.rw(R[13]+20)<=0x03007ffc)&&g.rw(g.rw(R[13]+20))==R[3]`;
+        const already=sites.get(ROM+load),rows=already?.inheritedOptions??[];
+        if(already&&!already.inheritedOptions)continue;
+        if(!rows.some(x=>x.base===v))rows.push({base:v,check:live,target:action});
+        sites.set(ROM+load,{code:`R[2]=${rows.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+4);`,
+            targets:new Set(rows.map(x=>x.target)),inheritedOptions:rows});
     }
     // Once built, concrete option entries can be finalized by three
     // routes through the same bounded ancestor method, preserving the
