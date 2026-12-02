@@ -87,3 +87,48 @@ assert.deepEqual(collect(linkedFixture(0,64)),[],"new small mixed layout remains
 console.log("PASS 2 relocated devkitARM linker layouts, 20 structural negatives, and no mixed-data read lease");
 if(process.argv[2])fs.writeFileSync(process.argv[2],fixture());
 console.log("PASS relocated dual-destination GNU CRT, bounded words, modified routes/ranges rejected");
+
+const callbacks=require("../thumb-crt-callbacks");
+for(const shift of [0,0x60]){
+    const b=linkedFixture(shift,0x1200),q=0x300+shift,data=describe(b)[0];
+    const h=(p,v)=>b.writeUInt16LE(v,q+p),w=(p,v)=>b.writeUInt32LE(v>>>0,q+p);
+    const bl=(p,to)=>{
+        const rel=to-p-4;h(p,0xf000|((rel>>12)&2047));h(p+2,0xf800|((rel>>1)&2047));
+    };
+    const constructor=0x08000301+shift+0x100,pre=0x08000411+shift;
+    h(0,0xb570);
+    for(const [p,high,low] of [[2,0x4b0f,0x4d0f],[32,0x4b09,0x4d0a]]){
+        [high,low,0x1b5e,0x10b6,0x42ab,0xd006,0x2400,0xcd08,0x3401,0,0,0x42a6,0xd8f9]
+            .forEach((v,k)=>h(p+2*k,v));
+        bl(p+18,80);
+    }
+    bl(28,0x100);h(58,0xbc70);h(60,0xbc01);h(62,0x4700);h(80,0x4718);
+    b.writeUInt16LE(0x4770,(pre&~1)-0x08000000);
+    h(0x100,0x4770);
+    const dest=data.end-12,src=data.src+dest-data.dst-0x08000000;
+    w(64,dest);w(68,dest);w(72,dest+4);w(76,dest);
+    b.writeUInt32LE(constructor,src);b.writeUInt32LE(pre,src+4);
+    assert.deepEqual(callbacks.collect(b).get(data.site),
+        [{source:src+0x08000000,dest,end:data.end,link:data.link,targets:[constructor],fullEnd:true}]);
+    const [guard]=callbacks.guard(callbacks.collect(b).get(data.site));
+    const test=new Function("R",`return ${guard.condition.replace(/(0x[\da-f]+)u/g,"$1")};`);
+    const registers=[];registers[1]=src+0x08000000;registers[2]=dest;registers[3]=12;
+    registers[4]=data.end;registers[14]=data.link;
+    assert.equal(test(registers),true);
+    for(const reg of [1,2,3,4,14]){
+        const bad=registers.slice();bad[reg]+=4;
+        assert.equal(test(bad),false);
+    }
+    // Different legal preinit interval and same init entry use separate slots.
+    w(64,dest+8);w(68,dest+4);
+    assert.deepEqual(callbacks.collect(b).get(data.site).flatMap(p=>p.targets),[pre,constructor]);
+    w(64,dest);w(68,dest);
+    for(const [pos,value,width] of [[q+56,0xd1f9,2],[q+80,0x4720,2],
+        [q+76,data.dst-4,4],[q+72,data.end+4,4],
+        [src,data.src|1,4],[src,data.initializer,4],[src,0x02000101,4]]){
+        const bad=Buffer.from(b);bad.writeUIntLE(value,pos,width);
+        assert.equal(callbacks.collect(bad).has(data.site),false);
+    }
+    assert.deepEqual(collect(b),[],"a proved slot supplies no other .data word");
+}
+console.log("PASS paired init-array slot semantics, relocated tuples, and adjacent/mutated slot rejection");

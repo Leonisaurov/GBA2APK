@@ -24,6 +24,7 @@ function describe(rom){
         w(arm+20)!==0xe3a0001f||w(arm+24)!==0xe129f000||(w(arm+28)>>>12)!==0xe59fd||
         w(arm+32)!==0xe28f0001||w(arm+36)!==0xe12fff10)return plans;
     if(![0x92,0x94].includes(variant)||clear!==loop-20)return plans;
+    let initializer=null;
     if(variant===0x94){
         // The extra halfword is real code, not padding: require the
         // linked heap publication, common BX veneer, and reset footer.
@@ -38,6 +39,7 @@ function describe(rom){
            !seq(tail+4,[0x6008])||bl(tail+8)!==stub||
            !seq(tail+12,[0x2000,0x2100])||
            bl(tail+18)!==stub||!seq(tail+22,[0xdf00]))return plans;
+        initializer=constructors.value;
     }
     if(!lit(t,0)||!lit(t+0x10,3)||!lit(t+0x28,0)||!lit(t+0x2a,1)||!lit(t+0x32,0)||!lit(t+0x34,1)||
         !seq(t+2,[0x0140,0xd20b,0x4678,0x0140,0xd30d,0x2202,0x0612])||
@@ -66,7 +68,7 @@ function describe(rom){
                 return [];
         }
         plans.push({site:ROM+loop+10,link:ROM+p+11,src,dst,end,bytes:n,section,
-            layout:variant===0x92?"legacy":"devkitarm-heap-and-constructors"});
+            initializer,layout:variant===0x92?"legacy":"devkitarm-heap-and-constructors"});
     }
     return plans;
 }

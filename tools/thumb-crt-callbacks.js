@@ -1,6 +1,7 @@
 "use strict";
 const find=require("./halfword-candidates");
 const {translateARM,translateThumb}=require("./arm.js");
+const gnuStartup=require("./thumb-gnu-startup-copy");
 const ROM=0x08000000;
 function collect(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
@@ -72,6 +73,41 @@ function collect(rom){
             destinations.set(lower+":"+upper,[lower,upper]);
         if(destinations.size>128)return new Map();
     }
+    // The modern libgcc/newlib template is only authoritative when reached
+    // by the proved CRT footer. Bind each pointer to its original CRT store;
+    // the constructor iterator still reads writable RAM, not a frozen table.
+    const copies=gnuStartup.describe(rom),data=copies.find(p=>p.section==="data");
+    if(data?.initializer&1){
+        const q=(data.initializer&~1)-ROM,stub=linked(q+20);
+        const pair=p=>fits(p,26)&&h(p+4)===0x1b5e&&h(p+6)===0x10b6&&
+            h(p+8)===0x42ab&&h(p+10)===0xd006&&h(p+12)===0x2400&&
+            h(p+14)===0xcd08&&h(p+16)===0x3401&&linked(p+18)===stub&&
+            h(p+22)===0x42a6&&h(p+24)===0xd8f9;
+        const insideSource=(a,n)=>copies.some(p=>p.bytes&&a<p.src+p.bytes&&p.src<a+n);
+        if(fits(q,82)&&!(q&3)&&h(q)===0xb570&&stub===q+80&&h(stub)===0x4718&&
+            h(q+2)===0x4b0f&&h(q+4)===0x4d0f&&h(q+32)===0x4b09&&h(q+34)===0x4d0a&&
+            !insideSource(ROM+q,stub+2-q)&&pair(q+2)&&pair(q+32)&&
+            linked(q+28)!==null&&h(q+58)===0xbc70&&h(q+60)===0xbc01&&h(q+62)===0x4700){
+            const ranges=[q+2,q+32].map(p=>[literal(p+2,5),literal(p,3)]);
+            const typed=[];
+            let valid=true;
+            for(const [lo,hi] of ranges){
+                if(lo===null||hi===null||(lo&3)||(hi&3)||lo<data.dst||hi>data.end||hi<lo||hi-lo>128){valid=false;break;}
+                for(let dest=lo;dest<hi;dest+=4){
+                    const source=data.src+dest-data.dst,raw=w(source-ROM),thumb=!!(raw&1);
+                    const start=(raw&~1)-ROM,width=thumb?2:4;
+                    if(!fits(start,width)||insideSource(ROM+start,width)||start>=q&&start<=stub||
+                        (!thumb&&(start&3))||(thumb?translateThumb(h(start),ROM+start,
+                            fits(start+2,2)?h(start+2):null):translateARM(w(start),ROM+start))===null){
+                        valid=false;break;
+                    }
+                    typed.push({source,dest,end:data.end,link:data.link,targets:[raw],fullEnd:true});
+                }
+            }
+            if(valid&&typed.length&&typed.length<=32&&new Set(typed.map(p=>p.dest)).size===typed.length)
+                out.set(data.site,typed);
+        }
+    }
     if(!destinations.size)return out;
     for(let p=0xc0;p+10<=Math.min(rom.length,0x1000);p+=2){
         const site=linked(p+6);
@@ -106,7 +142,7 @@ exports.collect=collect;
 exports.guard=function(rows){
     return rows.flatMap(p=>p.targets.map((target,i)=>{
         const a=p.source+i*4,b=p.dest+i*4,left=p.end-b,hex=v=>"0x"+v.toString(16)+"u";
-        return {target,condition:`R[14]==${hex(p.link)} && R[1]==${hex(a)} && R[2]==${hex(b)} && R[3]==${left}`,
+        return {target,condition:`${p.fullEnd?`R[4]==${hex(p.end)} && `:""}R[14]==${hex(p.link)} && R[1]==${hex(a)} && R[2]==${hex(b)} && R[3]==${left}`,
             body:`R[0]=${hex(target)}; R[1]+=4;`};
     }));
 };
