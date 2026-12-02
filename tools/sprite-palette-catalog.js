@@ -2,11 +2,11 @@
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
-function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map(),animationPointers=new Map(),effectSelectors=[]){
+function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map(),animationPointers=new Map(),effectSelectors=[],indexedTaskCatalog=new Map()){
     const catalogTermination={canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
         nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0};
     const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
-        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
+        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,callbackFieldAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -24,6 +24,11 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
         return w(addr-ROM)===word?word:null;
     };
     const selectors=new Map(effectSelectors.filter(x=>x.selectors?.length===12).map(x=>[x.base,x.selectors]));
+    const callbackTables=new Map();
+    for(const plan of indexedTaskCatalog.values()){
+        if(callbackTables.has(plan.base))callbackTables.set(plan.base,null);
+        else callbackTables.set(plan.base,plan.targets);
+    }
     const animationPointer=addr=>{
         const target=animationPointers.get(addr);
         return Number.isInteger(target)&&valid(addr-ROM,4)&&w(addr-ROM)===target&&animWord(target)!==null?target:null;
@@ -280,6 +285,19 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
                                             if(data>>>24===3&&!loader.rows.has(addr)){
                                                 loader.rows.set(addr,{addr,data,tag:bytes[8]|bytes[9]<<8});
                                                 catalogBoundaries.selectorBoundaryAliasesLowered++;
+                                                const base=start+12,targets=callbackTables.get(base);
+                                                if(targets&&targets.length>=2&&targets.length<=32&&!(targets.length&1)&&
+                                                    valid(base-ROM,4*targets.length)&&targets.every((target,j)=>
+                                                        (target&1)&&valid((target&~1)-ROM,2)&&w(base-ROM+4*j)===target)&&
+                                                    targets.every((_,j)=>(j&1)||!loader.rows.has(base+4*j))){
+                                                    // Project addresses only. This does
+                                                    // not prove any read of code as data.
+                                                    for(let j=0;j<targets.length;j+=2){
+                                                        const addr=base+4*j;
+                                                        loader.rows.set(addr,{addr,data:targets[j],tag:targets[j+1]&65535});
+                                                        catalogBoundaries.callbackFieldAliasesLowered++;
+                                                    }
+                                                }
                                             }
                                         }
                                         break;

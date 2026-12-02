@@ -210,10 +210,10 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
                 [tileEnd,{ptr:tileEnd,data:pairAsset,tag:0x9877,bytes:64}]]),
             palettes:new Map([[pairPal,{ptr:pairPal,data:palAsset}],[pairPal+8,{ptr:pairPal+8,data:palAsset}]]),
         };
-        const inspect=(rom,layout=meta,frames,pointers,selectors)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]),frames,pointers,selectors);
+        const inspect=(rom,layout=meta,frames,pointers,selectors,tasks)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]),frames,pointers,selectors,tasks);
         const exact=inspect(cat);
         assert.deepEqual(exact.catalogBoundaries,{boundedPrefixes:1,crossTypeUnlowered:0,
-            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,
+            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,callbackFieldAliasesLowered:0,
             crossTypeSourceClasses:{unmappedHigh:1,low:0,mapped:0}});
         const boundary=exact.plans.find(q=>q.rows.has(tileEnd+4)).rows.get(tileEnd+4);
         assert.deepEqual(boundary,{addr:tileEnd+4,data:0x98770040,tag:palAsset&65535});
@@ -265,6 +265,15 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         assert.deepEqual(emitted.get(table+28),{addr:table+28,data:0x03030201,tag:0x0505});
         assert.equal(end.catalogBoundaries.selectorBoundaryAliasesLowered,2);
         assert(!emitted.has(table+36));
+        const callbackBase=owner+12,targets=[ROM+0x1801,ROM+0x1805,ROM+0x1809,ROM+0x180d];
+        targets.forEach((target,i)=>nextOwner.writeUInt32LE(target,abs(callbackBase+4*i)));
+        const tasks=new Map([[ROM+0x1900,{base:callbackBase,targets}]]),sel=[{base:owner,selectors}];
+        const callbacks=inspect(nextOwner,full,frames,more,sel,tasks),cb=callbacks.plans.find(q=>q.rows.has(tileEnd+4)).rows;
+        assert.equal(callbacks.catalogBoundaries.callbackFieldAliasesLowered,2);
+        assert.deepEqual(cb.get(callbackBase),{addr:callbackBase,data:targets[0],tag:targets[1]&65535});
+        assert(!callbacks.sources.some(r=>targets.includes(r.source)));
+        const altered=Buffer.from(nextOwner);altered[abs(callbackBase)+6]^=1;
+        assert.equal(inspect(altered,full,frames,more,sel,tasks).catalogBoundaries.callbackFieldAliasesLowered,0);
         nextOwner[abs(owner)+1]^=1;
         assert.equal(inspect(nextOwner,full,frames,more,[{base:owner,selectors}]).catalogBoundaries.selectorBoundaryAliasesLowered,0);
         const missing=new Map(frames);missing.delete(head+4*2);
