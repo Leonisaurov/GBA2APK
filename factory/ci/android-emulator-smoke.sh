@@ -56,14 +56,19 @@ wait_pixels() {
     return 1
 }
 read -r width height base_x < <(wait_pixels before start)
+printf 'Baseline rendered at x=%s\n' "$base_x"
 adb_run exec-out screencap -p > "$diag/before.png"
+# A loaded cold AVD may only sample one frame during a short touch.
+hold_ms=1500
 right_x=$(( width * 175 / 1000 )); right_y=$(( height * 296 / 500 ))
-adb_run shell input swipe "$right_x" "$right_y" "$right_x" "$right_y" 450
+adb_run shell input swipe "$right_x" "$right_y" "$right_x" "$right_y" "$hold_ms"
 read -r _ _ moved_x < <(wait_pixels after right "$base_x")
+printf 'Right rendered at x=%s after %s ms hold\n' "$moved_x" "$hold_ms"
 adb_run exec-out screencap -p > "$diag/after.png"
 start_x=$(( width * 565 / 1000 )); start_y=$(( height * 457 / 500 ))
-adb_run shell input swipe "$start_x" "$start_y" "$start_x" "$start_y" 250
+adb_run shell input swipe "$start_x" "$start_y" "$start_x" "$start_y" "$hold_ms"
 read -r _ _ reset_x < <(wait_pixels reset start)
+printf 'Start restored x=%s after %s ms hold\n' "$reset_x" "$hold_ms"
 adb_run exec-out screencap -p > "$diag/reset.png"
 sleep 2
 foreground
