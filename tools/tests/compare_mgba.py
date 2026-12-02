@@ -10,9 +10,25 @@ parser.add_argument("rom_path", type=Path)
 parser.add_argument("ppm_path", type=Path)
 parser.add_argument("--frames", type=int, default=12)
 parser.add_argument("--stable", type=int, default=0, help="mínimo de cuadros finales idénticos")
+parser.add_argument("--rgb5", action="store_true", help="comparar los cinco bits altos de cada canal GBA")
+parser.add_argument("--keys", default="", help="replay índice de cuadro cero-based:máscara GBA hex")
 args = parser.parse_args()
 if not 1 <= args.frames <= 10000 or not 0 <= args.stable <= args.frames:
     parser.error("límites de cuadros incorrectos")
+keys, keymask = {}, 0
+if args.keys:
+    try:
+        for item in args.keys.split(","):
+            index, mask = item.split(":")
+            index, mask = int(index), int(mask, 16)
+            if index in keys or not 0 <= index < args.frames or not 0 <= mask <= 0x3ff:
+                raise ValueError()
+            keys[index] = mask
+    except ValueError:
+        parser.error("entrada inválida: índice único de cuadro y máscara hex GBA de 10 bits")
+
+# libretro joypad IDs are not the GBA KEYINPUT bit order.
+engine_keys = {8:1, 0:2, 2:4, 3:8, 7:16, 6:32, 4:64, 5:128, 11:256, 10:512}
 core_path, rom_path, ppm_path = args.core_path, args.rom_path, args.ppm_path
 core = c.CDLL(str(core_path.resolve()))
 Env = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
@@ -44,7 +60,7 @@ def video(data, w, h, pitch):
 callbacks = {
     "environment": env, "video_refresh":video, "audio_sample":Audio(lambda *_: None),
     "audio_sample_batch":Batch(lambda _, n: n), "input_poll":Poll(lambda: None),
-    "input_state":Input(lambda *_: 0),
+    "input_state":Input(lambda port, device, index, button: int(port == 0 and device == 1 and index == 0 and bool(keymask & engine_keys.get(button, 0)))),
 }
 for name, cb in callbacks.items():
     f = getattr(core, "retro_set_" + name)
@@ -63,7 +79,8 @@ if not core.retro_load_game(c.byref(game)):
 stable_count = 0
 previous = None
 try:
-    for _ in range(args.frames):
+    for frame in range(args.frames):
+        keymask = keys.get(frame, keymask)
         core.retro_run()
         if args.stable and last is not None:
             stable_count = stable_count + 1 if last == previous else 1
@@ -89,8 +106,15 @@ for y in range(h):
             out.extend([((v>>10)&31)*255//31, ((v>>5)&31)*255//31, (v&31)*255//31])
 header = f"P6\n{w} {h}\n255\n".encode()
 ref = ppm_path.read_bytes()
-if ref != header+out:
-    if not ref.startswith(header) or len(ref) != len(header)+len(out): raise SystemExit("Dimensiones PPM diferentes")
-    diff = sum(a != b for a,b in zip(ref[len(header):],out))
-    raise SystemExit(f"Frame diferente: {diff} canales RGB no coinciden")
-print(f"PASS mGBA independiente: {w*h} píxeles idénticos")
+if not ref.startswith(header) or len(ref) != len(header)+len(out):
+    raise SystemExit("Dimensiones PPM diferentes")
+target = ref[len(header):]
+if args.rgb5:
+    diff = sum((a>>3) != (b>>3) for a,b in zip(target,out))
+    unit = "RGB5"
+else:
+    diff = sum(a != b for a,b in zip(target,out))
+    unit = "RGB"
+if diff:
+    raise SystemExit(f"Frame diferente: {diff} canales {unit} no coinciden")
+print(f"PASS mGBA independiente: {w*h} píxeles idénticos ({unit})")
