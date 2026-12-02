@@ -271,6 +271,16 @@ function classify(rom,bank,details=false){
                 }else if(rm<8&&prev===p-2&&(h(prev)&0xff00)===(0xa000|(rm<<8))){
                     const t=((prev+4)&~3)+4*(h(prev)&255);
                     links.set(key,prev);edge(t,false);stateChanges.add(bank.dest+p-start);
+                }else if(rm<8&&prev===p-2&&p-4>=start&&
+                    ((start^bank.dest)&3)===0&&
+                    (h(p-4)&0xff00)===(0xa000|(rm<<8))&&
+                    (h(prev)===(0x3001|(rm<<8)) || h(prev)===(0x3003|(rm<<8)))&&
+                    origins.get(prev*2+1)?.size===1&&origins.get(prev*2+1).has(p-4)){
+                    // ADR uses the live (relocated) word phase. ADD tags
+                    // the pointer for Thumb, and optionally selects +2.
+                    // The guest still executes both producers and BX.
+                    const t=(p&~3)+4*(h(p-4)&255)+(h(prev)&2);
+                    links.set(prev*2+1,p-4);links.set(key,prev);edge(t,true);
                 }else if(rm===3&&bank.partialVblank?.ownerCall&&
                     p-start===bank.partialVblank.base+bank.partialVblank.ownerCall.veneer&&
                     (from===2*(start+bank.partialVblank.base+bank.partialVblank.ownerCall.site)+1||

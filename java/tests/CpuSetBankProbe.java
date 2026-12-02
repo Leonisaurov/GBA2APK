@@ -13,6 +13,17 @@ public final class CpuSetBankProbe {
         Game unrelated=new Game(new byte[0]);unrelated.R[1]=bank;unrelated.R[14]=0x08000401;
         if(NativeCpuSetBank.copy0(unrelated))throw new AssertionError("se aceptó un llamador no probado");
         g.stepFrame(700000);
+        if(args.length>1&&args[1].equals("tagged")){
+            int target=bank+Integer.parseInt(args[2]);
+            if(!Program.NO_CARTRIDGE||g.R[7]!=0x49||g.R[0]!=Integer.parseInt(args[3])||
+                g.R[2]!=(target|1)||(g.CPSR&32)==0)
+                throw new AssertionError("the copied tagged Thumb branch used the wrong address, value or mode");
+            g.requireStartupCode(target,2);
+            g.wh(target,0x46c0);
+            reject(()->g.requireStartupCode(target,2),"todavía no preparada");
+            System.out.println("PASS copied Thumb ADR; ADD tag; BX to relocated Thumb target");
+            return;
+        }
         if(args.length>1){
             boolean arm=args[1].equals("2");
             if(arm?g.pc()!=bank+20||(g.CPSR&32)!=0:

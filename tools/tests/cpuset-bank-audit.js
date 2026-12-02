@@ -165,6 +165,14 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
         }
         fs.writeFileSync(`${process.argv[2]}/cpuset-bank-${id}.gba`,b);
         fs.writeFileSync(`${process.argv[2]}/cpuset-bank-${id}.expect`,dest+"\n");
+        const tagged=Buffer.from(b),tag=1+2*id,target=20+2*id;
+        tagged.fill(0,src,src+32);
+        [0xa204,0x3200|tag,0x4710].forEach((v,i)=>tagged.writeUInt16LE(v,src+2*i));
+        tagged.writeUInt16LE(0x2062+id,src+target);
+        tagged.writeUInt16LE(0x4770,src+target+2);
+        assert.deepEqual(api.installable(tagged)[0].instructions.map(ins=>ins.offset),[0,2,4,target,target+2]);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-tagged-${id}.gba`,tagged);
+        fs.writeFileSync(`${process.argv[2]}/cpuset-tagged-${id}.expect`,[dest,"tagged",target,0x62+id].join(" ")+"\n");
         b.copy(loop,0,0,src);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.gba`,loop);
         fs.writeFileSync(`${process.argv[2]}/cpuset-closed-loop-${id}.expect`,[dest,id+1].join(" ")+"\n");
