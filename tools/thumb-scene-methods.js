@@ -39,7 +39,7 @@ function prepare(rom,crtBanks=[]){
         }
         return true;
     }
-    function vtable(v){
+    function vtable(v,allowAbstract=false){
         const p=v-ROM;
         if((p&3)||!fit(p-8,52)||w(p-8)!==0)return null;
         const type=w(p-4)-ROM;
@@ -49,6 +49,7 @@ function prepare(rom,crtBanks=[]){
             !fit(w(parent)-ROM,4)||!name(w(parent+4))||w(parent+4)===w(type+4))return null;
         for(let i=0;i<11;i++){
             const t=w(p+4*i),off=(t&~1)-ROM;
+            if(allowAbstract&&i>=9&&w(p+36)===0&&w(p+40)===0)continue;
             if(!first(t,i===3||i===10)||off>=p-8&&off<p+44)return null;
         }
         return {irq:w(p),replace:w(p+12),release:w(p+40),
@@ -116,6 +117,31 @@ function prepare(rom,crtBanks=[]){
         const proof=vtable(base),superClass=vtable(superPoint);
         if(!proof||!superClass||proof.parent!==superClass.type)continue;
         proof.superPoint=superPoint;proof.superReplace=superClass.replace;
+        tables.set(base,proof);
+        if(tables.size>12)return {sites,tables:new Map(),copied};
+    }
+    // Nested option lists have a further address point. Recover the
+    // precise zero-offset publications, not names or game-specific IDs.
+    for(const p of find(rom,0xffff,0x6023,HEADER+0x2ae,rom.length-20)){
+        if(!eq(p-0x2ae,0xb5f0,0x25bc,0x46c6,0x006d,0xb500,0x0028)||
+            !eq(p-0x29e,0x0004,0x002a,0x2100)||
+            !eq(p-0x292,0x6023,0x230c,0x6063,0x3b09,0x6123,0x0023,0x0020)||
+            !eq(p-0xae,0x6023,0x23bc,0x2200,0x005b,0x50e5,0x3304,0x50e5,0x3304,0x50e5)||
+            !eq(p-14,0x605d,0x2387,0x4642,0x009b,0x54e2)||
+            !eq(p-2,0x0020,0x6023,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf8,0xbc02,0x4708))continue;
+        const alloc=bl(p-0x2a2),clear=bl(p-0x298);
+        if(!eq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020)||!fit(bl(alloc+10),2)||
+            !eq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708)||
+            !eq(clear,0x4778,0xe7fd)||!fit(clear+4,4)||w(clear+4)!==0xe51ff004)continue;
+        const base=lit(p-4,3),superPoint=lit(p-0xb0,3),ancestor=lit(p-0x294,3);
+        if(base===null||superPoint===null||ancestor===null||new Set([base,superPoint,ancestor]).size!==3||
+            tables.has(base)||lit(p-0x182,3)!==ancestor)continue;
+        const proof=vtable(base),superClass=vtable(superPoint,true),grand=vtable(ancestor,true);
+        if(!proof||!superClass||!grand||proof.parent!==superClass.type||superClass.parent!==grand.type)continue;
+        proof.superPoint=superPoint;proof.superReplace=superClass.replace;
+        const update=w(base-ROM+4)-ROM-1;
+        if(eq(update,0x22c4,0xb5f0,0x0052,0x5883,0x0004,0xb087,0x2b00,0xdd12))
+            proof.update=ROM+update+1;
         tables.set(base,proof);
         if(tables.size>12)return {sites,tables:new Map(),copied};
     }

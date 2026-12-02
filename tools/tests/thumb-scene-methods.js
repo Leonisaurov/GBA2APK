@@ -343,3 +343,35 @@ for(let n=0;n<2;n++){
     }
 }
 console.log("PASS relocated base-to-derived scene publications and exact child dispatch targets");
+
+for(let n=0;n<2;n++){
+    const {rom,v,type,methods,alloc,clear}=fixture(n),image=Buffer.alloc(0x3000),p=0x1800+0x80*n,
+        mid=0x2200+0x40*n,leaf=0x2300+0x40*n,midType=0x2400,leafType=0x2420,u=0x2800,mt=0x2450,lt=0x2468;
+    rom.copy(image);
+    const h=(p,v)=>image.writeUInt16LE(v,p),w=(p,v)=>image.writeUInt32LE(v,p),
+        seq=(p,...ops)=>ops.forEach((v,i)=>h(p+2*i,v));
+    const lit=(p,r,pool,v)=>{h(p,0x4800|(r<<8)|((pool-((p+4)&~3))/4));w(pool,v);};
+    const bl=(p,t)=>{const d=(t-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    seq(p-0x2ae,0xb5f0,0x25bc,0x46c6,0x006d,0xb500,0x0028);bl(p-0x2a2,alloc);
+    seq(p-0x29e,0x0004,0x002a,0x2100);bl(p-0x298,clear);lit(p-0x294,3,p+0x40,ROM+v);
+    seq(p-0x292,0x6023,0x230c,0x6063,0x3b09,0x6123,0x0023,0x0020);
+    lit(p-0x182,3,p+0x40,ROM+v);lit(p-0xb0,3,p+0x44,ROM+mid);
+    seq(p-0xae,0x6023,0x23bc,0x2200,0x005b,0x50e5,0x3304,0x50e5,0x3304,0x50e5);
+    seq(p-14,0x605d,0x2387,0x4642,0x009b,0x54e2);lit(p-4,3,p+0x48,ROM+leaf);
+    seq(p-2,0x0020,0x6023,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf8,0xbc02,0x4708);
+    for(const [addr,t,name,parent] of [[mid,midType,mt,type],[leaf,leafType,lt,midType]]){
+        w(addr-8,0);w(addr-4,ROM+t);w(t,ROM+0x100);w(t+4,ROM+name);w(t+8,ROM+parent);
+        for(let i=0;i<11;i++)w(addr+4*i,image.readUInt32LE(v+4*i));
+    }
+    image.write("6Middle",mt,"ascii");image.write("4Leaf",lt,"ascii");
+    for(const a of [v,mid]){w(a+36,0);w(a+40,0);}
+    w(leaf+4,ROM+u+1);seq(u,0x22c4,0xb5f0,0x0052,0x5883,0x0004,0xb087,0x2b00,0xdd12);
+    const p0=prepare(image).tables;
+    assert.deepEqual([...p0.keys()],[ROM+leaf]);assert.equal(p0.get(ROM+leaf).update,ROM+u+1);
+    for(const [a,value,width] of [[p-0x2a2,0xf000,2],[p-0xae,0x6022,2],[p-2,0x0021,2],
+        [leafType+8,ROM+type,4],[mid+36,ROM+methods+1,4],[leaf+40,0,4]]){
+        const bad=Buffer.from(image);bad["writeUInt"+(8*width)+"LE"](value,a);
+        assert.equal(prepare(bad).tables.has(ROM+leaf),false);
+    }
+}
+console.log("PASS relocated nested concrete scene with two staged abstract bases and closed methods");
