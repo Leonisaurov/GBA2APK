@@ -1308,6 +1308,29 @@ function buildBlockTop(addr, thumb, queue) {
       // actual transfer or infer values through an unknown read.
       if(fl.term==="dyn"&&(isBx||isMovPc)&&((half>>>3)&15)<8){
         const reg=(half>>>3)&15;
+        const arms=thumbProvenance.branchRegister(rom,off,reg);
+        if(arms.length){
+          const candidates=arms.map(proof=>{
+            const raw=(isBx?proof.value:proof.value|1)>>>0,size=raw&1?2:4,
+              offset=(raw&-size)-ROM_BASE;
+            if(offset<0xc0||offset+size>erasedTail||
+                (offset<off+2&&offset+size>proof.split)||
+                arms.some(x=>x.pools.some(p=>offset<p+4&&p<offset+size)))return null;
+            if(!(raw&1)&&(raw&3))return null;
+            return {addr:(raw&-size)>>>0,thumb:size===2};
+          });
+          if(candidates.every(Boolean)){
+            for(const edge of candidates)succs.push(edge);
+            if(auditPath){
+              const byMode=[...new Set(candidates.map(edge=>keyAt(edge.addr,edge.thumb)))].sort((a,b)=>a-b);
+              computedThumbTargets.set(a,{site:a,targets:byMode,kind:isBx?"bx":"mov-pc",
+                source:"branch-alternatives",split:ROM_BASE+arms[0].split,merge:ROM_BASE+arms[0].merge,
+                otherIncomingEdgesProvenAbsent:false});
+            }
+            // Keep auditExit: this slice does not establish dominance
+            // over all incoming edges and must not rewrite the transfer.
+          }
+        }
         let proof;
         if(prevAddr===a-2&&n>=2&&
            (romU16(off-2)&0xff00)!==(0x4800|((half>>>3)&7)<<8)){
@@ -2098,7 +2121,7 @@ if (javaDir) {
       discardedTailEntrances:paddingStarts.size};
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
     summary.guardedMemory=guardedMemory.audit();
-    summary.computedThumbTargets={scope:"proven local fall-through or direct leaf continuation; original transfer is not rewritten",
+    summary.computedThumbTargets={scope:"local fall-through, direct leaf continuation or branch candidates; original transfer is not rewritten",
       sites:computedThumbTargets.size,examples:[...computedThumbTargets.values()].slice(0,24)};
     summary.profileInputs={seedCount:profile?.seeds.length??null,
       observedStarts:profile?.observed?.length??0,requestedRelocations:profile?.relocations.length??null,

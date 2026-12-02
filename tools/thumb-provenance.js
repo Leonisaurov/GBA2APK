@@ -94,7 +94,7 @@ function constants(rom,site,wanted,path=null,options={}){
 
 // Bounded forward diamond (conditional split and one unconditional merge).
 // Evaluate each path separately. Never merge registers from different arms.
-function diamond(rom,site,wanted){
+function diamond(rom,site,wanted,independentArms=false){
     const h=p=>rom.readUInt16LE(p),signed=(n,b)=>(n<<(32-b))>>(32-b),start=Math.max(0xc0,site-32);
     for(let p=site-8;p>=start;p-=2){
         const ins=h(p);
@@ -105,12 +105,12 @@ function diamond(rom,site,wanted){
         if((b&0xf800)!==0xe000)continue;
         const merge=jump+4+2*signed(b&2047,11);
         if(merge<other+2||merge>site)continue;
-        const common=[[start,p,false]],tail=[[merge,site,true]];
+        const common=independentArms?[]:[[start,p,false]],tail=[[merge,site,true]];
         const left=constants(rom,site,wanted,[...common,[p+2,jump,true],...tail]);
         const right=constants(rom,site,wanted,[...common,[other,merge,true],...tail]);
         // A matching diamond without two complete arguments is deliberately
         // distinct from no diamond: don't fall back to its last arm.
-        return left&&right?[left,right]:[];
+        return left&&right?[left,right].map(x=>({...x,split:p,merge})):[];
     }
     return null;
 }
@@ -169,4 +169,14 @@ function returnTransfer(rom,callerStart,callAt){
     return null;
 }
 
-module.exports={copyArguments,literal,linearRegister,returnedRegister,returnTransfer};
+// Each arm must produce its own value from unknown registers. These are
+// candidate edges only: a bounded slice cannot exclude another incoming
+// edge to either arm, the merge, or the transfer itself.
+function branchRegister(rom,site,reg){
+    if(!Number.isInteger(reg)||reg<0||reg>=8||!valid(rom,site,2)||(site&1))return [];
+    const paths=diamond(rom,site,[reg],true)||[];
+    if(paths.some(({pools,split})=>pools.some(p=>overlaps(p,4,split,site+2-split))))return [];
+    return paths.map(({args,pools,split,merge})=>({value:args[0],pools,split,merge}));
+}
+
+module.exports={copyArguments,literal,linearRegister,returnedRegister,returnTransfer,branchRegister};
