@@ -100,7 +100,7 @@ for(const [i,rd,base,scale,n] of [[6,0,1,0,5],[7,5,6,1,7]]){
         if(scale)h(table+2*slot,offset);else buf[table+slot]=offset;
         h(at,0x2700|id);h(at+2,0xe7fe);markers.push(id);targets.push(ROM+at);values.push(offset);
     }
-    assert.deepEqual(inspect(buf,p),{rd,table:ROM+table,targets,values,scale,movOffset:6,fallback:ROM+fallback});
+    assert.deepEqual(inspect(buf,p),{rd,baseReg:base,table:ROM+table,targets,values,scale,movOffset:6,fallback:ROM+fallback});
     const invalid=change=>{const bad=Buffer.from(buf);change(bad);assert.equal(inspect(bad,p),null);};
     invalid(b=>b.writeUInt16LE(0x2900|(n-1),0x224));
     invalid(b=>b.writeUInt16LE(0xd800|((table-0x22a)/2),0x226));

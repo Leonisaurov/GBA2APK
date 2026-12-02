@@ -101,7 +101,7 @@ function relative(rom,p){
         if(target<end||target+2>rom.length||target-end>0x8000)return null;
         targets.push(ROM+target);values.push(offset);
     }
-    return {rd,table:ROM+table,targets,values,scale,movOffset:6,fallback:ROM+fallback};
+    return {rd,baseReg:base,table:ROM+table,targets,values,scale,movOffset:6,fallback:ROM+fallback};
 }
 
 // A local Thumb switch can index halfwords using a biased PC twice:
