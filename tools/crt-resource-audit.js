@@ -282,7 +282,7 @@ function closedPlans(rom,allowPartial=false){
                 row.bytes<=(allowPartial?0x8000:0x2000)){
                 const entryPoints=exportedRamEntries(rom,row.source,row.destination,row.bytes);
                 if(entryPoints.length){
-                    const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints};
+                    const input={source:row.source,dest:row.destination,bytes:row.bytes,control:row.control,entryPoints,crtTable:true};
                     const bank=(row.bytes<=0x2000?proveExecutableBank(rom,input):null)||
                         (allowPartial?proveIsolatedEntries(rom,input):null);
                     if(bank){
@@ -783,6 +783,41 @@ function greenSwapDmaPrefix(rom,bank,code){
     }
     return values;
 }
+// A packed-channel arithmetic loop uses a literal as a rounding scalar
+// and constructs its lane mask with RSB. Recognize the full ARM producer,
+// consumers and saved-LR restore; an opaque word is not carte blanche for
+// other consumers in the same plan. Neither the scalar nor its address is
+// part of the signature.
+function packedLaneScalar(rom,bank,code,literal){
+    if(!bank.crtTable)return false;
+    const start=bank.source-ROM, w=p=>rom.readUInt32LE(start+p);
+    const operations=new Map(code.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>[i.offset,w(i.offset)]));
+    const references=[];
+    for(const i of code.instructions){
+        const p=i.offset;
+        if(i.thumb){
+            const op=rom.readUInt16LE(start+p);
+            if((op&0xf800)===0x4800&&(((p+4)&~3)+4*(op&255))===literal)return false;
+            continue;
+        }
+        const op=operations.get(p);
+        if(op!==undefined&&(op&0x0f7f0000)===0x051f0000&&
+            p+8+((op&0x00800000)?1:-1)*(op&4095)===literal)references.push(p);
+    }
+    if(references.length!==1)return false;
+    const p=references[0];
+    if(((operations.get(p)&0xff7ff000)>>>0)!==0xe51fe000)return false;
+    if(operations.get(p-4)!==0xe92d47f0)return false; // LR saved before scalar load.
+    const arithmetic=[
+        0xe06e728e, // RSB r7,lr,lr,LSL #5 (derive lane mask)
+        0xe1a06287,0xe1811801,0xe0079861,0xe0071001,
+        0xe4908004,0xe0064288,0xe04152a4,0xe0244c95,0xe084420e,
+        0xe007a2a4,0xe00645e8,0xe04952a4,0xe0244c95,0xe084420e,
+        0xe00742a4,0xe18aa864,0xe482a004,0xe2533001,0xcafffff0,
+        0xe8bd47f0,0xe12fff1e, // restore LR; return without treating scalar as target
+    ];
+    return arithmetic.every((instruction,i)=>operations.get(p+4+4*i)===instruction);
+}
 function proveExecutableBank(rom,bank){
     if(bank.wordLoop&&bank.irqExport){
         const irqRegistrations=require("./irq-table-lowering").collectRegistrations(rom);
@@ -796,7 +831,7 @@ function proveExecutableBank(rom,bank){
         v>=0x03000000&&v<=0x03008000||v>=0x04000000&&v<0x04000400||v===((v&255)*0x01010101)>>>0||
         bank.wordLoop&&(v>=0x05000000&&v<0x05000400||v>=0x06000000&&v<0x06018000||
             v>=0x07000000&&v<0x07000400||((v>>>29)===5&&(v&65535)>0&&(v&65535)<=0x4000&&!(v&0x18000000)));
-    if(values.some(v=>!valid(v)))return null;
+    if(values.some((v,i)=>!valid(v)&&!packedLaneScalar(rom,bank,code,literals[i])))return null;
     const spans=[];
     for(const ins of code.instructions.slice().sort((a,b)=>a.offset-b.offset)){
         if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
