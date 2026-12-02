@@ -10,7 +10,7 @@ public final class Game {
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
     private static final int IRQ_MASK=0x3fff;
     private static final int RECTANGULAR_WINDOW=0x80,OBJ_ALPHA=1<<16,OBJ_OPAQUE=1<<17,OBJ_MOSAIC=1<<18;
-    private static final int RASTER_FIELDS=16,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,H_MOSAIC_SAMPLE=14,DISPLAY_SAMPLE=15,AFFINE_CURSOR=H*RASTER_FIELDS;
+    private static final int RASTER_FIELDS=16,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,H_MOSAIC_SAMPLE=14,DISPLAY_SAMPLE=15,BITMAP_PAGE_BIT=1<<26,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private transient int[] activeRaster;
@@ -2116,10 +2116,11 @@ public final class Game {
                     }
                     raster[line+GREEN_SAMPLE]=io[2]&1;
                     // Bits 0..1 are sample status, 2..17 the backdrop,
-                    // and 18..25 the priority for each text background.
+                    // 18..25 the text BG priorities, and 26 the bitmap page.
                     int priorities=0;
                     for(int bg=0;bg<4;bg++)priorities|=(io[8+bg*2]&3)<<(bg*2);
-                    raster[line+DISPLAY_SAMPLE]=(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
+                    int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
+                    raster[line+DISPLAY_SAMPLE]=bitmapPage|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
                     if(raster==activeRaster)paletteRowsSampled=lineNo+1;
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
@@ -2323,12 +2324,15 @@ public final class Game {
     private static int signedReference(int value){return (value<<4)>>4;}
     private int affineReference(int off){return signedReference(raw16(io,off)|(raw16(io,off+2)<<16));}
     private void bitmap(int ctrl,int mode,int[] raster){
-        int width=mode==5?160:240,height=mode==5?128:160,page=mode!=3&&(ctrl&16)!=0?0xa000:0;
+        int width=mode==5?160:240,height=mode==5?128:160;
         int dx=raw16(io,0x20)|(raw16(io,0x24)<<16),pb=(short)raw16(io,0x22),pd=(short)raw16(io,0x26);
         int cfg=raw16(io,12),ox=affineReference(0x28),oy=affineReference(0x2c),p=((cfg&3)<<4)+3;
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
             int mh=bgHorizontalMosaic(cfg,raster,y);
+            int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
+            boolean secondPage=(display&3)==0?(ctrl&16)!=0:(display&BITMAP_PAGE_BIT)!=0;
+            int page=mode!=3&&secondPage?0xa000:0;
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+AFFINE_SAMPLE;
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
             int step=raster==null?dx:raster[y*RASTER_FIELDS+AFFINE_SAMPLE+2],pa=(short)step,pc=step>>16;
