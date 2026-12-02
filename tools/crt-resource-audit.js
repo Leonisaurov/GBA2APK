@@ -213,6 +213,44 @@ function xoshiroStartupStates(rom,row){
     const sorted=[...result].sort((a,b)=>a-b);
     return sorted.some((x,i)=>i&&x<sorted[i-1]+16)?new Set():result;
 }
+// A writable last-selection ID compares an incoming ID to its saved
+// word and has an independent reset-to-minus-one producer. Only the
+// shared literal target is typed, never adjacent sentinel-valued words.
+function lastSelectionStartupSlots(rom,row){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    const source=row.source-ROM,start=row.destination,end=start+row.bytes,read=new Set(),reset=new Set();
+    if((start&3)||start<0x03000000||end>0x03007ffc)return [];
+    const candidates=(opcode)=>rom.matchHalfwords?rom.matchHalfwords(0xffff,opcode,0xc0,rom.length-1):
+        (function*(){for(let p=0xc0;p+2<=rom.length;p+=2)if(h(p)===opcode)yield p;})();
+    const literal=(p)=>{
+        const op=h(p),q=((p+4)&~3)+4*(op&255);
+        if((op&0xff00)!==0x4b00||!fit(q,4)||overlaps(source,row.bytes,q,4))return null;
+        const addr=w(q);
+        return (addr&3)===0&&addr>=start&&addr+4<=end?addr:null;
+    };
+    for(const p of candidates(0x4699)){
+        const from=p-2;
+        if(!fit(from,108)||overlaps(source,row.bytes,from,108)||
+           ![0x464a,0x6812,0x4291,0xd00d].every((op,i)=>h(from+52+2*i)===op)||
+           ![0x464a,0x201f,0x6811,0x17ca,0x4002,0x1852,0x1152].every((op,i)=>h(from+94+2*i)===op))continue;
+        const addr=literal(from);
+        let clobber=false;
+        for(let q=from+4;q<from+52;q+=2){
+            const op=h(q);
+            if((op&0xf800)===0xf000&&(h(q+2)&0xf800)===0xf800){q+=2;continue;}
+            const kind=(op>>>8)&3,rd=(op&7)|((op>>>4)&8);
+            if((op&0xfc00)===0x4400&&rd===9&&(kind===0||kind===2)){clobber=true;break;}
+        }
+        if(!clobber&&addr!==null)read.add(addr);
+    }
+    if(!read.size)return [];
+    for(const p of candidates(0x4252)){
+        if(!fit(p-4,8)||overlaps(source,row.bytes,p-4,8)||h(p-4)!==0x2201||h(p+2)!==0x601a)continue;
+        const addr=literal(p-2);
+        if(read.has(addr))reset.add(addr);
+    }
+    return [...reset].filter(addr=>w(source+addr-start)===0xffffffff);
+}
 function nullableStartupSlots(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),slots=new Set();
     const literal=(p,r)=>{
@@ -329,6 +367,7 @@ function closedPlans(rom,allowPartial=false){
                 }
             }
             for(const base of xoshiroStartupStates(rom,row))for(let i=0;i<16;i+=4)add(base+i,at(base+i));
+            for(const slot of lastSelectionStartupSlots(rom,row))add(slot,at(slot));
             for(const slot of reentrancy){
                 if(slot<row.destination||slot+20>row.destination+row.bytes||at(slot)!==slot+4||at(slot+4)!==0)continue;
                 const input=at(slot+8),output=at(slot+12),error=at(slot+16),stride=output-input;
