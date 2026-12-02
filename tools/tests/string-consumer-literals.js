@@ -95,6 +95,9 @@ for(let i=0;i<2;i++){
     const text=i?"%d. %.16s":"%d. %.8s";rom.write(text+"\0neighbor",s);
     const get=()=>prove(rom).filter(x=>x.address===ROM+s);
     assert.deepEqual(get(),[{address:ROM+s,bytes:text.length+1,text}]);
+    rom.writeUInt32LE(0xea00003e,0);rom[0xb2]=0x96;rom.writeUInt32LE(0xeafffffe,0x100);
+    fs.writeFileSync(dir+"/string-format-row-"+i+".gba",rom);
+    rom[s+1]|=0x80;assert.deepEqual(get(),[]);rom[s+1]&=0x7f;
     h(q+18,0x9609);assert.deepEqual(get(),[]);h(q+18,0);
     rom.write("%n. %.8s\0",s);assert.deepEqual(get(),[]);
     const e=0x500+d,ep=e+14,cell=e+0x80,number=s+0x80;
@@ -123,6 +126,9 @@ for(let i=0;i<2;i++){
     for(const [a,text] of cases)rom.write(text+"\0",a);
     const actual=()=>prove(rom).filter(x=>cases.some(([a])=>x.address===ROM+a));
     assert.deepEqual(actual(),cases.map(([a,text])=>({address:ROM+a,bytes:text.length+1,text})));
+    rom.writeUInt32LE(0xea00003e,0);rom[0xb2]=0x96;rom.writeUInt32LE(0xeafffffe,0x100);
+    fs.writeFileSync(dir+"/string-clock-"+i+".gba",rom);
+    rom[s+1]|=0x80;assert.equal(actual().length,1);rom[s+1]&=0x7f;
     h(b+4,0xe7d3);assert.equal(actual().length,1);
     rom[s+3]=0x6e;assert.equal(actual().length,0);
 }

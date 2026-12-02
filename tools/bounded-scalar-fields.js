@@ -640,6 +640,12 @@ module.exports.inlineAllocatedAscii=function inlineAllocatedAscii(rom,banks=[]){
 // independent source of text, even when a small ABI adapter moves an
 // argument before calling strlen. Do not infer a string from its bytes alone.
 module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
+    // Bounded format tokens need exact byte identity, not a Node Buffer.
+    function tokenAt(offset,length){
+        let text="";
+        for(let i=0;i<length;i++)text+=String.fromCharCode(rom.readUInt8(offset+i));
+        return text;
+    }
     const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000;
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p);
     const lowCopy=op=>{
@@ -804,7 +810,7 @@ module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
             if(!fit(pool,4)||pool>=p-14&&pool<p+28||pool>=other-6&&pool<other+6)continue;
             const address=rom.readUInt32LE(pool),off=address-ROM,n=text.length+1;
             if(!fit(off,n)||off<other+6&&p-14<off+n||off<pool+4&&pool<off+n)continue;
-            if(rom.subarray(off,off+n).toString("latin1")===text+"\x00"&&strings.size<512)
+            if(tokenAt(off,n)===text+"\x00"&&strings.size<512)
                 strings.set(address,{address,bytes:n,text});
         }
     }
@@ -823,7 +829,7 @@ module.exports.stringConsumerLiterals=function stringConsumerLiterals(rom){
         const address=rom.readUInt32LE(pool),off=address-ROM;
         if(!fit(off,13)||off<p+4&&producer-8<off+13||off<pool+4&&pool<off+13||
             off<target+0x46&&target<off+13)continue;
-        const match=/^%d\. %\.(?:[1-9]|1[0-6])s\x00/.exec(rom.subarray(off,off+13).toString("latin1"));
+        const match=/^%d\. %\.(?:[1-9]|1[0-6])s\x00/.exec(tokenAt(off,13));
         if(match&&strings.size<512)strings.set(address,{address,bytes:match[0].length,text:match[0].slice(0,-1)});
     }
     for(const [p,target] of calls){
