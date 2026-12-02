@@ -19,12 +19,24 @@ for(const [at,,,,ops] of callers){
     seq(p+at-2*ops.length,ops);
     const d=(v-p-at-4)>>1;seq(p+at,[0xf000|((d>>11)&2047),0xf800|(d&2047)]);
 }
+const fixed=[
+    [562,4,-10,[0x0164,0x4454,0x0021,0x2220],0x05000100],
+    [572,4,-6,[0x2220,0x0021],0x05000300],
+    [592,4,-12,[0x445c,0x0064,0x4454,0x0021,0x2220],0x05000100],
+    [602,4,-6,[0x0021,0x2220],0x05000300],
+    [758,5,-16,[0x021b,0x0121,0x1859,0x0049,0x4451,0x000d,0x2220],0x05000100],
+    [768,5,-6,[0x2220,0x0029],0x05000300],
+];
+for(const [k,[at,,back,ops,dst]] of fixed.entries()){
+    seq(p+at+back,ops);lit(p+at-2,0,p+0x400+4*k,dst);
+    const d=(v-p-at-4)>>1;seq(p+at,[0xf000|((d>>11)&2047),0xf800|(d&2047)]);
+}
 w(v,0xe7fd4778);w(v+4,0xe51ff004);w(v+8,arm+164);
 for(let i=0;i<512;i++)h(base+2*i,i%16===0?0:(i*271)&0x7fff);
 const banks=[{source:ROM+copy,dest:arm,bytes:4*COPY.length,
     instructions:COPY.map((_,i)=>({offset:4*i,thumb:false,width:4}))}];
 const plan=prep(b,banks);
-assert.equal(plan.plans[0]?.calls,6);
+assert.equal(plan.plans[0]?.calls,12);
 const {guard,assignment}=plan.armSites.get(arm+168);
 const g={cond:()=>true},program={NO_CARTRIDGE:true};
 const match=new Function("Program","g","R",`return ${guard};`);
@@ -40,6 +52,17 @@ for(const [at,n,part,dst] of callers)for(const bank of [0,256]){
         apply(R);assert.equal(R[3],expected);assert.equal(R[1],old+2);
         R[1]=old;R[0]+=2;assert(!match(program,g,R),"wrong palette slice destination");
     }
+}
+for(const [at,reg,,,dst] of fixed)for(const bank of [0,512]){
+    const R=Array(16).fill(0),row=480,off=bank+row;
+    R[reg]=ROM+base+off;R[10]=ROM+base;R[14]=(ROM+p+at+4)|1;
+    for(let i=0;i<32;i+=2){
+        R[1]=ROM+base+off+i;R[0]=dst+i;R[2]=30-i;
+        assert(match(program,g,R));const expected=b.readUInt16LE(R[1]-ROM);
+        apply(R);assert.equal(R[3],expected);assert.equal(R[1],ROM+base+off+i+2);
+    }
+    R[reg]=R[1]=ROM+base+1024;R[0]=dst;R[2]=30;
+    assert(!match(program,g,R),"unproven third bank is not admitted");
 }
 const corrupt=Buffer.from(b);corrupt.writeUInt16LE(0x8000,base+32);
 assert.equal(prep(corrupt,banks).plans.length,0);
