@@ -1345,9 +1345,43 @@ function prepareGlyphAdvances(rom){
         sites.set(ROM+p+26,`R[3]=NativeMenuText.glyphAdvance(g,R[3],R[6],${hex(base)});`);
         if(sites.size>16)return {sites:new Map(),banks:new Map()};
     }
-    return {sites,banks};
+    const offsets=new Map();
+    const renderer=[
+        {start:0x920a, pre:2, length:0x64, table:0, atlas:4,
+            shape:[null,0x920a,null,0x9211,0x2207,0x2700,0x9316,0x464b,0x4692,null,0x2400,0x4693,0x9114,0x3a,0x9515,0x9317,0xe004,0x9b09,0x3401,0x3206,0x42a3,0xd073,0x6873,0x42a3,0xd200,0xe0ad,0x6833,0x5d1b,0x1f,0x3f20,0x2b20,0xd0f0,0x9d0a,0x7f,0x19e9,0x7849,0x4688,0x9911,0x468c,0x3b21,0x15b,0x990f,0x449c,0x9b10,0x8,0x4699,0x5ded,0x3108,0xad,0x9506],
+            width:[0x46,1,"R[1]",5], shift:[0x5c,5,"R[5]+R[7]",5]},
+        {start:0x9307, pre:2, length:0xf0, table:4, atlas:0,
+            shape:[null,0x9307,null,0x9304,0xe004,0x9b03,0x3201,0x3706,0x4293,0xd06d,0x4643,0x685b,0x4293,0xd200,0xe166,0x4643,0x681b,0x5c9b,0x19,0x3920,0x2b20,0xd0ee,0x9807,0x4684,0x9804,0x49,0x5c44,0x3b21,0x9806,0x15b,0x2607,0x4463,0x4684,0x2507,0x9105,0x10f9,0x403e,null,0x4461,0x46b3,0x149,0xa6,0x9600],
+            tail:true, width:[0xe2,3,"R[3]",12], shift:[0x34,4,"R[0]+R[1]",0]},
+    ];
+    const readLiteral=(pc,rd,hi)=>{
+        const op=h(pc), pool=((pc+4)&~3)+4*(op&255);
+        if((op>>>8)!==(0x48|rd)||pool<hi||pool+4>rom.length)return null;
+        return w(pool);
+    };
+    if(banks.size)for(const r of renderer){
+        for(const x of find(rom,0xffff,r.start,HEADER+2,rom.length-r.length+3)){
+            const p=x-r.pre, hi=p+r.length;
+            if(!r.shape.every((op,i)=>op===null||h(p+2*i)===op))continue;
+            if(r.tail&&!([0x9904,0x468c,0x9b05,0x4463,0x785b,0x3301,0x18ff,0x9b03,0x3201,0x4293]
+                .every((op,i)=>h(p+0xda+2*i)===op)))continue;
+            const rd=r.table===0?2:3;
+            const base=readLiteral(p+r.table,rd,hi), atlas=readLiteral(p+r.atlas,rd,hi);
+            if(!banks.has(base)||atlas===null)continue;
+            const a=atlas-ROM,b=base-ROM;
+            if(a<HEADER||(a&3)||a+94*32>rom.length||
+                (a<b+190&&b<a+94*32)||(a<hi&&p<a+94*32)||(b<hi&&p<b+190))continue;
+            const values=Array.from({length:94},(_,i)=>rom.readUInt8(b+2+2*i));
+            if(values.some(v=>v>3))continue;
+            offsets.set(base,values);
+            for(const [kind,[at,d,address,reg]] of [["glyphAdvance",r.width],["glyphShift",r.shift]])
+                sites.set(ROM+p+at,`R[${d}]=NativeMenuText.${kind}(g,${address},R[${reg}],${hex(base)});`);
+            if(sites.size>24)return {sites:new Map(),banks:new Map(),offsets:new Map()};
+        }
+    }
+    return {sites,banks,offsets};
 }
-function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,glyphAdvances){
+function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,glyphAdvances,glyphShifts){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
     lines.push("    static int read(Game g,int p){");
@@ -1378,6 +1412,14 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
         for(const [bank,widths] of glyphAdvances)
             lines.push(`        case ${hex(bank)}:return "${widths.join("")}".charAt((d>>>1)-1)-'0';`);
         lines.push("        }return g.rb(address+1);","    }");
+    }
+    if(glyphShifts?.size){
+        lines.push("    static int glyphShift(Game g,int address,int base,int expected){",
+            "        int d=address-expected;",
+            "        if(base==expected&&d>=2&&d<=188&&(d&1)==0)switch(expected){");
+        for(const [bank,shifts] of glyphShifts)
+            lines.push(`        case ${hex(bank)}:return "${shifts.join("")}".charAt((d>>>1)-1)-'0';`);
+        lines.push("        }return g.rb(address);","    }");
     }
     if(fontMetrics?.size){
         lines.push("    static int metric(Game g,int p,int base){int i=p-base;switch(base){");

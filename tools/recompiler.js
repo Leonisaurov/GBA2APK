@@ -2050,7 +2050,7 @@ if (javaDir) {
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
   if(compressedSprites&&(compressedSprites.plans.length||compressedSprites.raw.rawPlans.length))compressedSpritesModule.emit(javaDir,compressedSprites);
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
-  if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors,menuText.pages,menuText.cursorAtlases,menuText.fontMetrics,menuText.keyboards,glyphAdvances?.banks);
+  if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors,menuText.pages,menuText.cursorAtlases,menuText.fontMetrics,menuText.keyboards,glyphAdvances?.banks,glyphAdvances?.offsets);
   if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length||windowTemplates.plans.length||windowFonts.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans,windowTemplates.plans,windowFonts.plans);
   if(windowBorder?.plans.length)windowBorderModule.emit(javaDir,windowBorder.plans);
   if(bgLayer&&(bgLayer.plans.length||bgTilemaps.maps.size))bgLayerModule.emit(javaDir,bgLayer.plans,bgTilemaps.maps);
