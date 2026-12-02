@@ -87,6 +87,39 @@ for(const [id,base,marker] of [["one",0x1280,0x51],["two",0x14c0,0x6b]]){
         if(word)bad.writeUInt32LE(value,at);else bad.writeUInt16LE(value,at);
         assert.ok(!inspect(bad).sites.has(ROM+site+32));
     }
+    // Independent typed modules, deliberately different metadata and body addresses.
+    const recordBytes=304,moduleOffsets=[104,416],bodyAt=moduleOffsets.map(x=>bank+x+8),
+        entries=[[2,1,2,3,58,64,6,125],[3,2,1,2,16,128,5,144]],length=moduleOffsets[1]+8+recordBytes,
+        meta=site+64,owner=0x02001000;
+    pw(archive+16,0x400+length);pw(archive+88,length);
+    for(const [i,off] of moduleOffsets.entries()){
+        pw(bank+12+4*(3+i),off);pw(bank+off,recordBytes);
+        play[bank+off+4]=0;play[bank+off+5]=24;
+        entries[i].forEach((x,j)=>{play[bodyAt[i]+j]=x;});
+        play[bodyAt[i]+76]=0;play[bodyAt[i]+77]=1;
+        if(i)play[bodyAt[i]+78]=255;
+    }
+    pl(site,2,(site+0xb0)&~3,countPtr);pl(site+16,2,(site+0xb0&~3)+4,sourcePtr);
+    ps(meta,0x616e,0,0,0x0032,0x7873,0x3215,0x32ff,0x78b1,0x60aa,0x001a,0x185b,
+        0x3245,0x3345,0x0092,0x009b,0x18b2,0x18f3,0x2100,0x0028,0x60ea,0x612b,0,0,0x0028,
+        0x79f1,0,0,0x2201,0x7973,0x712b,0x7933,0x762b,0x085b,0x4013,0x766b,0x79b3,0x716b);
+    for(const off of [2,42,50])pb(meta+off,stub);
+    const metadata=inspect(play);
+    for(const [rel,fd,reg] of [[8,1,3],[14,2,1],[48,7,1],[56,5,3],[60,4,3],[70,6,3]]){
+        const plan=metadata.sites.get(ROM+meta+rel);assert.ok(plan);
+        for(let i=0;i<2;i++){
+            const R=[];R[5]=owner;R[6]=ROM+bodyAt[i];
+            const live={rw:a=>a===owner+20?R[6]:g.rw(a)};
+            assert.ok(evalSite(plan)(R,live,P));assert.equal(R[reg],entries[i][fd]);
+            assert.equal(evalSite(plan)(R,g,P),false);
+            R[6]+=1;assert.equal(evalSite(plan)(R,live,P),false);
+        }
+    }
+    for(const [at,val] of [[bodyAt[0],201],[bodyAt[0]+76,8],[bodyAt[0]+6,0]]){
+        const bad=Buffer.from(play);bad[at]=val;
+        const r=inspect(bad).sites.get(ROM+meta+8);
+        assert.ok(r&&!r.assignment.includes((ROM+bodyAt[0]).toString(16))&&r.assignment.includes((ROM+bodyAt[1]).toString(16)));
+    }
     const save=(id,reject)=>{
         fs.writeFileSync(`${output}/gbfs-effect-${id}.gba`,r);
         fs.writeFileSync(`${output}/gbfs-effect-${id}.expect`,[ROM+p,ROM+imp+20,ROM+effect,marker,2,reject].join(" ")+"\n");
@@ -94,4 +127,4 @@ for(const [id,base,marker] of [["one",0x1280,0x51],["two",0x14c0,0x6b]]){
     save(id,0);
     if(id==="one"){w(effect+12,3);save("reject",1);}
 }
-console.log("PASS two relocations and markers; GBFS lists and Maxmod geometry, wrong IDs, malformed banks and code alternatives refused; two isolated module header/directory consumers");
+console.log("PASS two relocations and markers; GBFS lists and Maxmod geometry, wrong IDs, malformed banks and code alternatives refused; two isolated module header/directory/metadata consumers");

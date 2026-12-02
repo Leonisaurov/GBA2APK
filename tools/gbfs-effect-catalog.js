@@ -70,17 +70,43 @@ function gbfsEffectCatalog(rom,member){
         const samples=h(a),modules=h(a+2),count=samples+modules;
         if(!samples||!modules||count>1024||12+4*count>n)return null;
         let prev=0;
-        const moduleOffsets=[];
+        const moduleOffsets=[],moduleRecords=[];
         for(let i=0;i<count;i++){
             const off=w(a+12+i*4),end=i+1<count?w(a+16+i*4):n;
             if((off&3)||off<12+4*count||off<=prev||off>n-20||end>n||end-off<20)return null;
             const bytes=w(a+off);
             if(b(a+off+4)!==(i<samples?1:0)||b(a+off+5)!==24||bytes<12||bytes>end-off-8||end-off-8-bytes>3)
                 return null;
-            if(i>=samples)moduleOffsets.push(off);
+            if(i>=samples){moduleOffsets.push(off);moduleRecords.push({body:a+off+8,bytes});}
             prev=off;
         }
-        return {samples,modules,moduleOffsets};
+        return {samples,modules,moduleOffsets,moduleRecords};
+    }
+    // Authorize only actually consumed module header fields after the
+    // matched player initialization. Never expose module/stream bytes.
+    function moduleMetadata(p,binding,m,immutable,ptr,bound){
+        const body=[
+            0x616e,ANY,ANY,0x0032,0x7873,0x3215,0x32ff,0x78b1,0x60aa,0x001a,
+            0x185b,0x3245,0x3345,0x0092,0x009b,0x18b2,0x18f3,0x2100,0x0028,
+            0x60ea,0x612b,ANY,ANY,0x0028,0x79f1,ANY,ANY,0x2201,0x7973,0x712b,
+            0x7933,0x762b,0x085b,0x4013,0x766b,0x79b3,0x716b,
+        ];
+        if(!match(p,body,{})||[2,42,50].some(off=>!fit(call(p+off),2)||call(p+off)<0xc0))return;
+        const rows=m.moduleRecords.filter(({body:a,bytes})=>{
+            if(bytes<276||!fit(a,bytes))return false;
+            const [orders,instruments,samples,patterns]=[b(a),b(a+1),b(a+2),b(a+3)];
+            if(!orders||orders>200||!patterns||!b(a+6)||!b(a+7)||
+               276+4*(instruments+samples+patterns)>bytes)return false;
+            return Array.from({length:orders},(_,i)=>b(a+76+i)).every(v=>v<patterns||v===254||v===255);
+        });
+        if(!rows.length)return;
+        const owned=`${immutable}&&g.rw(${hex(ptr)})==${hex(binding.payload)}&&g.rw(${hex(bound)})==${m.modules}&&`+
+            '(R[5]&3)==0&&((R[5]>=0x02000000&&R[5]<=0x0203ffe8)||(R[5]>=0x03000000&&R[5]<=0x03007fe8))&&g.rw(R[5]+20)==R[6]';
+        const belongs=rows.map(x=>`R[6]==${hex(ROM+x.body)}`).join("||");
+        for(const [rel,field,reg] of [[8,1,3],[14,2,1],[48,7,1],[56,5,3],[60,4,3],[70,6,3]]){
+            const select=rows.reduceRight((rest,x)=>`(R[6]==${hex(ROM+x.body)}?${b(x.body+field)}:${rest})`,"0");
+            if(!sites.has(ROM+p+rel))sites.set(ROM+p+rel,{guard:`${owned}&&(${belongs})`,assignment:`R[${reg}]=${select};`});
+        }
     }
     function moduleDirectory(binding,m,immutable){
         if(m.modules>64)return; // bound the emitted selector expression
@@ -108,6 +134,7 @@ function gbfsEffectCatalog(rom,member){
             if(!sites.has(ROM+load)&&!sites.has(ROM+load+10)){
                 sites.set(ROM+load,{guard:`${owner}&&R[4]>=0&&R[4]<${m.modules}`,assignment:`R[1]=${m.samples};`});
                 sites.set(ROM+load+10,{guard:`${owner}&&${delta}>=0&&${delta}<${4*m.modules}&&(${delta}&3)==0`,assignment:`R[2]=${selector};`});
+                moduleMetadata(load+42,binding,m,immutable,ptr,bound);
             }
         }
     }
