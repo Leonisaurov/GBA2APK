@@ -379,6 +379,32 @@ function prepare(rom,crtBanks=[]){
         sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+24);`,
             targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
     }
+    // Once built, concrete option entries can be finalized by three
+    // routes through the same bounded ancestor method, preserving the
+    // actual Thumb call, ABI and independently checked receiver.
+    for(const [base,proof] of tables){
+        const ancestor=proof.optionAncestor;
+        if(ancestor===undefined||!fit(base-ROM,52)||!fit(ancestor-ROM,52)||!fit(proof.superPoint-ROM,52)||
+            w(ancestor-ROM+48)!==0||w(proof.superPoint-ROM+48)!==0)continue;
+        const parent=w(ancestor-ROM+12)-ROM-1,build=parent+0x78,target=w(base-ROM+48),leaf=target-ROM-1;
+        if(!sites.get(ROM+build)?.inheritedOptions?.some(o=>o.base===base)||!(target&1)||
+            !eq(leaf+2,0x0003,0x0011,0xb510,0x0004,0x3308,0x6003,0x3908,0x2300)||
+            lit(leaf,2)===null||!fit(bl(leaf+18),2)||!eq(leaf+22,0x0020,0xbc10,0xbc02,0x4708))continue;
+        for(const [delta,order,before,after] of [
+            [0x3de,"R[0]==R[11]",[0x801a,0x6833,0x4658,0x6b1b,0x0031],[0x465b,0x9804,0xaf06,0x685c]],
+            [0x484,"R[1]==R[6]",[0xd021,0x6833,0x0031,0x6b1b,0x4658],[0x465b,0x68e2]],
+            [0x4ca,"R[1]==R[6]",[0x4645,0x6833,0x0031,0x6b1b,0x4658],[0x2020]],
+        ]){
+            const at=parent+delta;
+            if(!eq(at-6,...before)||bl(at+4)!==bl(build+2)||!eq(at+8,...after))continue;
+            const check=`R[3]==${hex(base)}&&R[11]==R[13]+16&&${order}&&${ram(13,32)}&&${ram(6,4)}&&g.rw(R[6])==R[3]`;
+            const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+            if(prior&&!prior.inheritedOptions)continue;
+            options.push({base,check,target});
+            sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+48);`,
+                targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+        }
+    }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install
     // bank together with the exact child member and local call veneer.
