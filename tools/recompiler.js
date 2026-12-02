@@ -428,19 +428,19 @@ function lowerPaletteTransfer(off, thumb, n, fast=false) {
     literals.push(source);
     values[rd]=rom.readUInt32LE(source-base)>>>0;
   }
-  const [source,dest,flags]=values, words=fast||!!(flags&0x04000000),count=flags&0x1fffff;
+  const [source,dest,flags]=values, words=fast||!!(flags&0x04000000),count=flags&0x1fffff,
+    fill=!!(flags&0x01000000);
   // FastSet operates on groups of eight words. Only type complete groups;
-  // rounding/Fill remain with the original dispatcher.
+  // rounding remains with the original dispatcher.
   if(fast&&(count&7))return null;
-  const len=count*(words?4:2);
-  const alignment=words?4:2;
-  if((flags&0xfbe00000)!==0||(source&(alignment-1))||(dest&(alignment-1))||
-    !len||dest<0x05000000||dest+len>0x05000400||source<base||source-base+len>rom.length)return null;
-  const overlaps=(a,b)=>source<b&&a<source+len;
+  const alignment=words?4:2,len=count*alignment,readLen=fill?alignment:len;
+  if((flags&0xfae00000)!==0||(source&(alignment-1))||(dest&(alignment-1))||
+    !len||dest<0x05000000||dest+len>0x05000400||source<base||source-base+readLen>rom.length)return null;
+  const overlaps=(a,b)=>source<b&&a<source+readLen;
   if(overlaps(base+off-3*step,base+off+step)||literals.some(a=>overlaps(a,a+4)))return null;
   const colors=[];
   for(let j=0;j<len;j+=2){
-    const word=rom.readUInt16LE(source-base+j);
+    const word=rom.readUInt16LE(source-base+(fill?(j&(alignment-1)):j));
     if(word&32768)return null; // No perder el bit reservado al round-trip.
     const rgb=shift=>{const v=(word>>>shift)&31;return (v<<3)|(v>>>2);};
     colors.push("0x"+((rgb(0)<<16)|(rgb(5)<<8)|rgb(10)).toString(16));

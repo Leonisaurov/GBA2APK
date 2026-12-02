@@ -13,7 +13,7 @@ final class FastSetPaletteProbe {
         final int dst=0x05000004,src=0x02000000;
         actual.wh(dst-2,0x55aa);actual.wh(dst+32,0x1234);
         for(int i=0;i<16;i++)expected.wh(src+2*i,(i*2)|(((15-i)*2)<<5)|(i<<10));
-        expected.R[0]=src;expected.R[1]=dst;expected.R[2]=8;expected.swi(0x0c0000,0x08000200);
+        expected.R[0]=src;expected.R[1]=dst;expected.R[2]=args[0].endsWith("-fill")?0x01000008:8;expected.swi(0x0c0000,0x08000200);
         actual.stepLogicFrame(700000);
         for(int i=0;i<16;i++)if(actual.rh(dst+2*i)!=expected.rh(dst+2*i))
             throw new AssertionError("incorrect color "+i);
@@ -22,9 +22,9 @@ final class FastSetPaletteProbe {
     }
 }
 JAVA
-for name in arm-copy thumb-copy; do
+for name in arm-copy thumb-copy arm-fill thumb-fill; do
   "${j}javac" --release 8 -d "$d/$name/classes" "$d/$name/"*.java \
     "$root/java/src/com/gba2apk/game/"*.java "$d/FastSetPaletteProbe.java"
-  "${j}java" -cp "$d/$name/classes" com.gba2apk.game.FastSetPaletteProbe
+  "${j}java" -cp "$d/$name/classes" com.gba2apk.game.FastSetPaletteProbe "$name"
 done
 echo 'PASS detached ARM and Thumb FastSet palettes equal a RAM-source reference and preserve both adjacent cells'

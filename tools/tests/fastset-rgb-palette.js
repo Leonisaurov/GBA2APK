@@ -5,7 +5,10 @@ const d=fs.mkdtempSync(path.join(os.tmpdir(),"gba-fastset-palette-"));
 try{
     for(const thumb of [false,true])for(const [name,src,dst,count,reserved,expected] of [
         ["copy",0x340,0x05000004,8,false,true],["round",0x340,0x05000004,7,false,false],
-        ["fill",0x340,0x05000004,0x1000008,false,false],["reserved",0x340,0x05000004,8,true,false],
+        ["fill",0x340,0x05000004,0x1000008,false,true],
+        ["fill-incomplete",0x340,0x05000004,0x1000007,false,false],
+        ["fill-boundary",0x3fc,0x050003e0,0x1000008,false,true],
+        ["fill-literal-alias",0x300,0x05000004,0x1000008,false,false],["reserved",0x340,0x05000004,8,true,false],
         ["range",0x340,0x050003e4,8,false,false],["unaligned",0x342,0x05000004,8,false,false],
         ["literal-alias",0x300,0x05000004,8,false,false],["boundary",0x3e0,0x050003e0,8,false,true]
     ]){
@@ -17,7 +20,7 @@ try{
         }else{
             [0xe59f00f8,0xe59f10f8,0xe59f20f8,0xef0c0000,0xeafffffe].forEach((x,i)=>w(0x200+i*4,x));
         }
-        for(let i=0;i<16;i++)h(src+2*i,((i*2)|(((15-i)*2)<<5)|(i<<10))|(reserved&&i===15?0x8000:0));
+        for(let i=0;i<(count&0x1000000?2:16);i++)h(src+2*i,((i*2)|(((15-i)*2)<<5)|(i<<10))|(reserved&&i===15?0x8000:0));
         w(0x300,0x08000000+src);w(0x304,dst);w(0x308,count);
         const id=(thumb?"thumb-":"arm-")+name,file=path.join(d,id+".gba"),out=path.join(d,id),audit=out+".json";
         fs.writeFileSync(file,b);
