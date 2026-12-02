@@ -19,3 +19,14 @@ Rn/Rd update base only after a successful checked/fallback read; for
 alias leave the loaded value as the backend already does. This is
 parity with the project's convention, not a hardware claim for
 architecturally unpredictable alias cases. No recompiler changes.
+
+Independent oracle:
+`python3 tools/tests/compare_arm_writeback_mgba.py /path/to/trusted/mgba_libretro.so`.
+It loads a separate synthetic cartridge into mGBA (no JVM), executes four
+frames and reads guest-published words preceding a unique completion
+signature in the serialized state. In the installed core, e5b00000 and
+e5b00002 retained the loaded/rotated result in the aliased register;
+e5b20003 and e5b20001 produced the expected data and distinct base
+writeback. This evidence is specific to these cases on the independent
+mGBA model. It is not physical ARM7 evidence and does not establish a
+general rule for architecturally unpredictable alias cases.
