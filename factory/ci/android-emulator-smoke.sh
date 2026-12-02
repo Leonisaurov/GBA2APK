@@ -53,16 +53,30 @@ pid() { adb_run shell pidof -s "$package" | tr -d '\r\n'; }
 initial_pid=$(pid)
 [[ "$initial_pid" =~ ^[0-9]+$ ]]
 foreground() {
-    adb_run shell dumpsys activity activities |
-        grep -E '(mResumedActivity|topResumedActivity)' |
+    local phase=${1:-} activities focused
+    activities=$(adb_run shell dumpsys activity activities) || return 1
+    grep -E '(mResumedActivity|topResumedActivity)' <<<"$activities" |
         grep -F "$component" > /dev/null || return 1
-    [[ "$(pid)" == "$initial_pid" ]]
+    [[ "$(pid)" == "$initial_pid" ]] || return 1
+    if [[ -n "$phase" ]]; then
+        # A system-owned dialog can steal the input window without changing
+        # Android's top-resumed activity (e.g. a SystemUI ANR).
+        focused=$(awk '/^[[:space:]]*mCurrentFocus=/{print; exit}' <<<"$activities")
+        if [[ "$focused" != *" $component}" ]]; then
+            printf 'Android window focus lost during %s: %s\n' "$phase" "${focused:-unknown}" >&2
+            return 1
+        fi
+    fi
 }
 wait_pixels() {
     local capture=$1 expected=$2
     shift 2
     for attempt in {1..10}; do
-        foreground || return 1
+        if [[ "$capture" == before ]]; then
+            foreground || return 1
+        else
+            foreground "$capture" || return 1
+        fi
         if adb_bounded "raw screenshot $capture" 12s exec-out screencap > "$work/$capture.rgba" &&
             python3 "$pixels" "$work/$capture.rgba" "$expected" "$@"; then
             return 0
@@ -77,16 +91,18 @@ adb_png before > "$diag/before.png"
 # A loaded cold AVD may only sample one frame during a short touch.
 hold_ms=1500
 right_x=$(( width * 175 / 1000 )); right_y=$(( height * 296 / 500 ))
+foreground "before Right"
 adb_touch Right "$right_x" "$right_y"
 read -r _ _ moved_x < <(wait_pixels after right "$base_x")
 printf 'Right rendered at x=%s after %s ms hold\n' "$moved_x" "$hold_ms"
 adb_png after > "$diag/after.png"
 start_x=$(( width * 565 / 1000 )); start_y=$(( height * 457 / 500 ))
+foreground "before Start"
 adb_touch Start "$start_x" "$start_y"
 read -r _ _ reset_x < <(wait_pixels reset start)
 printf 'Start restored x=%s after %s ms hold\n' "$reset_x" "$hold_ms"
 adb_png reset > "$diag/reset.png"
 sleep 2
-foreground
+foreground "final"
 printf 'PASS detached Android render + touch: PID %s, marker x=%s -> %s -> %s\n' \
     "$initial_pid" "$base_x" "$moved_x" "$reset_x"
