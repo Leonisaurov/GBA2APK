@@ -39,7 +39,7 @@ for(let i=0;i<3;i++){
     const h=(q,v)=>b.writeUInt16LE(v,q),w=(q,v)=>b.writeUInt32LE(v,q);
     const seq=(a,...words)=>words.forEach((x,k)=>h(a+2*k,x));
     const j=(q,v)=>h(q,0xe000|(((v-q-4)>>1)&2047));
-    if(i===2)seq(owner,0xb5f0,0x4b11,0x4657,0x4645,0x46de,0x464e,0x681a,0x4698,0x23a6,0xb5e0,0x4bbf,0x4cc0,0x667b,0x6823,0x5c9a,0xb098);
+    if(i===2)seq(owner,0xb5f0,0x4b11,0x4657,0x4645,0x46de,0x464e,0x681a,0x4698,0x23a6,0xb5e0,0x4bbf,0x4cc0,0x667b,0x6823,0x5c9a,0x4643,0xb098);
     else if(i)seq(owner,0xb5f0,0x4b11,0x4657,0x4645,0x46de,0x464e,0x681a,0x4698,0x23a6,0xb5e0,0x011b,0x58d7,0x0004,0xb098);
     else seq(owner,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb098);
     seq(start,0x2d03,0xd800|(((def-start-6)>>1)&255),
@@ -52,7 +52,7 @@ for(let i=0;i<3;i++){
     seq(tail+12,0x2002);j(tail+14,exit);
     assert.deepEqual(inspect(b,p)?.targets,targets.map(x=>ROM+x));
     for(const mutate of [
-        x=>x.writeUInt16LE(0x4700,tail+2),...(i===2?[x=>x.writeUInt16LE(0xbe00,owner+20)]:[]),x=>x.writeUInt16LE(0xb019,exit),
+        x=>x.writeUInt16LE(0x4700,tail+2),...(i===2?[x=>x.writeUInt16LE(0xbe00,owner+20),x=>x.writeUInt16LE(0x467b,owner+30)]:[]),x=>x.writeUInt16LE(0xb019,exit),
         x=>x.writeUInt16LE(0x46c0,owner+(i?4:2)),x=>x.writeUInt32LE(ROM+p+4,table),
         x=>x.writeUInt32LE(ROM+tail+1,table+8),x=>x.writeUInt32LE(ROM+pool,pool),
     ]){const m=Buffer.from(b);mutate(m);assert.equal(inspect(m,p),null);}

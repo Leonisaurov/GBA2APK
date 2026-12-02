@@ -167,7 +167,7 @@ function reconvergingAbsolute(rom,cmp,p,fallback,targets,pool){
                     // Straight-line low-REG setup can read literals/RAM or
                     // publish an output before reserving locals. These forms
                     // do not branch or write SP or LR as registers.
-                    if(form===0||form===0x4800||form===0x5800||form===0x6000||form===0x6800)continue;
+                    if(((x&0xffc0)===0x4640&&(x&0x0038)<0x0028)||form===0||form===0x4800||form===0x5800||form===0x6000||form===0x6800)continue;
                     return 0;
                 }
                 return 0;
