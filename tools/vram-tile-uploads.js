@@ -283,7 +283,7 @@ function vramTileUploads(rom,banks){
     result.neighborPlans.forEach((p,i)=>{
         p.reads.forEach(site=>{
             if(result.tableSites.has(site.pc))return;
-            const read=`NativeVramTiles.Neighbor${i}.descriptor(g,${site.owner},${site.index})`;
+            const read=`NativeVramTiles.Neighbor${i}.descriptor(g,${site.owner})`;
             result.tableSites.set(site.pc,{guard:`Program.NO_CARTRIDGE&&${read}>=0`,assignment:`R[5]=${read};`});
         });
         p.idReads?.forEach(site=>{
@@ -306,16 +306,15 @@ function neighborTilePlans(rom){
             const p=((a+4)&~3)+4*(h(a)&255);return fit(p,4)?{p,v:w(p)}:null;};
     const lead=[0x2300,0x1a52,0x9206,0x4642,0x9312,0x930e,null,0x9310,0x464b,0x465c,0x46d1,0x46ab,0x46c2],
           prefix=[0x4665,0x00ad,0x46ac,0x9d10],
+          // Both variants scale the packed four-neighbor mask in R12.
+          // R0/R7 are signed screen coordinates used by the later store.
           variants=[
             {before:[0x4644,0x00f6,0x444e,0x44b4,0x2c26,0xdc0a,0x6806,0x1e74,0x4326,0x9c12,
                 0x0ff6,0x4326,0x2401,0x4066,0x0636,0x0e36,0x44b4],
-             seq:[0x46a9,0x44cc,0x4665,0x6e6d,0x46ac,0x9d0f,0x46a9,0x44cc,0x4664,null,0x007e,0x5374],read:7,out:13,owner:9,index:7},
+             seq:[0x46a9,0x44cc,0x4665,0x6e6d,0x46ac,0x9d0f,0x46a9,0x44cc,0x4664,null,0x007e,0x5374],read:7,out:13,owner:9},
             {before:[0x00db,0x4463,0x469c,0x9b02,0x44b4,0x2b26,0xdc0d,0x9b07,0x9c06,0x189b,0x591b,
                 0x1e5e,0x9c12,0x4333,0x0fdb,0x4323,0x2401,0x4063,0x061b,0x0e1b,0x449c],
-             // This branch's signed screen coordinate (R0) is not
-             // the descriptor index. Both paths join before scaling the
-             // packed four-neighbor mask in R12 and adding the table.
-             seq:[0x4643,0x46a8,0x44c4,0x4665,0x6e6d,0x46ac,0x9d0f,0x46a8,0x44c4,0x4664,null,0x0046,0x5374],read:8,out:14,owner:8,index:-1}
+             seq:[0x4643,0x46a8,0x44c4,0x4665,0x6e6d,0x46ac,0x9d0f,0x46a8,0x44c4,0x4664,null,0x0046,0x5374],read:8,out:14,owner:8}
           ];
     const candidates=[];
     for(const a of find(rom,0xffff,lead[0],0xc0,rom.length-26)){
@@ -332,7 +331,7 @@ function neighborTilePlans(rom){
                 if(!dst||dst.v<0x06000000||dst.v>0x0600f800||(dst.v&2047)||
                     [catalog.p,dst.p].some(x=>x>=base&&x<start+64)||
                     p<start+64&&base<p+2*(prefix.length+f.seq.length))continue;
-                matches.push({pc:ROM+p+2*f.read,owner:f.owner,index:f.index,dst:dst.v});
+                matches.push({pc:ROM+p+2*f.read,owner:f.owner,dst:dst.v});
             }
             return matches.length===1?matches[0]:null;
         });
@@ -1769,11 +1768,11 @@ static void apply(Game g){
     neighborPlans.forEach((p,i)=>{
         out.push(`static final class Neighbor${i}{`,
             `private static final short[] CELLS={${p.entries.map(hex).join(",")}};`,
-            `static int descriptor(Game g,int carrier,int column){
+            `static int descriptor(Game g,int carrier){
+    if(carrier!=8&&carrier!=9)return -1;
     int[] r=g.R; int address=r[5], off=address-${hex(p.base)};
     if(off<0||off>=64||(off&3)!=0||r[12]!=address||r[carrier]!=${hex(p.base)}||
        g.copyStackWord(64)!=${hex(p.base)})return -1;
-    if(column==-1 ? carrier!=8 : column<0||column>=16||r[column]<0||r[column]>=1024)return -1;
     return CELLS[off>>>2];
 }`,
             ...(p.idReads?.length?[`private static final short[] IDS={${p.ids.join(",")}};
