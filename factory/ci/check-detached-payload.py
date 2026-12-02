@@ -32,23 +32,36 @@ def synthetic_marker(rom, manifest=None):
     return marker
 
 
+def contains_marker(stream, marker):
+    tail = b""
+    while chunk := stream.read(CHUNK):
+        data = tail + chunk
+        if marker in data:
+            return True
+        tail = data[-(len(marker) - 1):]
+    return False
+
+
 def check(apk, rom=None, manifest=None):
     marker = synthetic_marker(rom, manifest) if rom is not None else None
-    with zipfile.ZipFile(apk) as z:
-        names = z.namelist()
-        if len(set(names)) != len(names) or not all(ENTRY.fullmatch(n) for n in names):
-            raise ValueError("unexpected or duplicate entry in detached APK")
-        if not {"AndroidManifest.xml", "classes.dex"} <= set(names):
-            raise ValueError("detached APK is missing its manifest or main DEX")
-        if marker is not None:
-            for entry in z.infolist():
-                with z.open(entry) as stream:
-                    tail = b""
-                    while chunk := stream.read(CHUNK):
-                        data = tail + chunk
-                        if marker in data:
+    # Both views must inspect the same file contents. ZIP decoding alone
+    # ignores archive metadata and trailing data outside entry payloads.
+    with Path(apk).open("rb") as source:
+        with zipfile.ZipFile(source) as z:
+            names = z.namelist()
+            if len(set(names)) != len(names) or not all(ENTRY.fullmatch(n) for n in names):
+                raise ValueError("unexpected or duplicate entry in detached APK")
+            if not {"AndroidManifest.xml", "classes.dex"} <= set(names):
+                raise ValueError("detached APK is missing its manifest or main DEX")
+            if marker is not None:
+                for entry in z.infolist():
+                    with z.open(entry) as stream:
+                        if contains_marker(stream, marker):
                             raise ValueError("raw synthetic cartridge canary in APK payload")
-                        tail = data[-(len(marker) - 1):]
+        if marker is not None:
+            source.seek(0)
+            if contains_marker(source, marker):
+                raise ValueError("raw synthetic cartridge canary in APK container")
 
 
 def self_test():
@@ -69,6 +82,26 @@ def self_test():
             else:
                 if leak:
                     raise RuntimeError("did not detect compressed DEX fixture leak")
+        with zipfile.ZipFile(apk, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("AndroidManifest.xml", b"")
+            z.writestr("classes.dex", MARKER[:31])
+            z.writestr("classes2.dex", MARKER[31:])
+        check(apk, rom)  # Separate decompressed entries are separate streams.
+        size = apk.stat().st_size
+        for comment, leak in ((rom, True),
+                              (b"x" * (CHUNK - 31 - size) + MARKER, True),
+                              (MARKER[:-1] + bytes([MARKER[-1] ^ 1]), False)):
+            with zipfile.ZipFile(apk, "a") as z:
+                z.comment = comment
+            check(apk)  # Without the canary input, this checks only layout.
+            try:
+                check(apk, rom)
+            except ValueError as e:
+                if not leak or "canary in APK container" not in str(e):
+                    raise
+            else:
+                if leak:
+                    raise RuntimeError("did not detect raw container canary")
         marker = hashlib.sha512(b"independent relocated synthetic fixture").digest()
         custom = b"A" * 257 + marker + b"B" * 333
         manifest = {"romLength": len(custom), "inputSHA256": hashlib.sha256(custom).hexdigest(),
@@ -121,7 +154,7 @@ def main():
     except (ValueError, OSError, zipfile.BadZipFile) as e:
         parser.exit(1, f"Detached payload check failed: {e}\n")
     if synthetic:
-        print("Detached APK: no raw synthetic cartridge canary in decompressed entries")
+        print("Detached APK: no raw synthetic cartridge canary in container or decompressed entries")
 
 
 if __name__ == "__main__":
