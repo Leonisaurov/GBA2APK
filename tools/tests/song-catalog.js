@@ -50,6 +50,30 @@ for(const [id,wrapper,driver,dst] of [[0,0xb00,0xe00,0x1500],[1,0xc40,0xf00,0x17
         x=>x.writeUInt32LE(2,book),x=>x.writeUInt8(17,dst),x=>x.writeUInt32LE(0x04000100,dst+4),
         x=>x.writeUInt16LE(0x6879,driver+0x4e),x=>x.writeUInt16LE(0x78fa,driver+0xc4)
     ]){const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad,[ps]).plans.length,0);}
+    const head1=dst+0x60,head2=dst+0xc0,flow1=b.readUInt32LE(head1+8);
+    assert(b[head1]>0&&b[head2]>0);
+    // Alternate scores may share a stream and multiple table rows may
+    // name the very same header. Neither is a reinterpretation of bytes.
+    const shared=Buffer.from(b);
+    shared.writeUInt32LE(flow1,head2+8);
+    shared.writeUInt32LE(ROM+head1,book+2*8);
+    shared.writeUInt32LE(b.readUInt32LE(book+12),book+2*8+4);
+    assert.equal(api.prepare(shared,[ps]).plans[0].rows.length,descriptors.length);
+    const commonStream=Buffer.from(b);
+    commonStream.writeUInt32LE(flow1,head2+8);
+    assert.equal(api.prepare(commonStream,[ps]).plans[0].headers.get(ROM+head2).streams[0],flow1);
+    for(const target of [dst,dst+6,dst+7]){
+        const bad=Buffer.from(b);
+        bad.writeUInt32LE(ROM+target,head1+8);
+        assert.equal(api.prepare(bad,[ps]).plans.length,0,"stream crossing another song header");
+    }
+    // Reinterpret a plausible voice pointer word as a header's first four
+    // fields. Its low byte and block count are zero; its next word
+    // (the outer header's first stream) is an in-range voice address.
+    const nested=Buffer.alloc(0x20100);b.copy(nested);
+    nested.writeUInt32LE(ROM+0x20000,head1+4);
+    nested.writeUInt32LE(ROM+head1+4,book+2*8);
+    assert.equal(api.prepare(nested,[ps]).plans.length,0,"nested distinct song header");
     fs.writeFileSync(`${dir}/song-catalog-${id}.gba`,b);
     fs.writeFileSync(`${dir}/song-catalog-${id}.expect`,[magic,ROM+book,...descriptors.flat()].join(" ")+"\n");
 }

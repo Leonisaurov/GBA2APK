@@ -56,6 +56,21 @@ function prepare(rom,descriptors){
                 rows.push({addr,slot});
             }
             if(!rows.length)continue;
+            // A track can share another track's bytes, and rows may name
+            // the same header. Distinct headers, however, must not reinterpret
+            // each other's fields or supply executable stream operands.
+            const intervals=[...headers.values()].sort((a,b)=>a.addr-b.addr)
+                .map(r=>[r.addr,r.addr+8+4*r.count]);
+            if(intervals.some(([start],i)=>i>0&&start<intervals[i-1][1]))continue;
+            const headerBytes=(p,n)=>{
+                let lo=0,hi=intervals.length;
+                while(lo<hi){
+                    const mid=(lo+hi)>>>1;
+                    if(intervals[mid][1]<=p)lo=mid+1;else hi=mid;
+                }
+                return lo<intervals.length&&intervals[lo][0]<p+n;
+            };
+            if([...headers.values()].some(r=>r.streams.some(p=>headerBytes(p,2))))continue;
             const codePieces=[[driver,0xc2+16],[start,conditional?40:36],[at,8*rows.length],
                 [player.a,4],[table.a,4],[player.word-ROM,12*ps.rows.length]];
             if([...headers.values()].some(r=>codePieces.some(([q,n])=>overlaps(q,n,r.addr-ROM,8+4*r.count))||
