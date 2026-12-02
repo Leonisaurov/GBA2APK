@@ -38,8 +38,10 @@ else
     jc=("${j}java" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8)
 fi
 "${jc[@]}" -d "$d/classes" "$d/gen/"*.java \
-    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/Headless.java"
+    "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/Headless.java" \
+    "$root/java/tests/VisibleForcedBlankProbe.java"
 rm "$d/fixture.gba"; : > "$d/empty"
+"${j}java" -cp "$d/classes" com.gba2apk.game.VisibleForcedBlankProbe
 GBA2APK_CAPTURE_DIR="$d" GBA2APK_CAPTURE_INTERVAL=1 \
     "${j}java" -cp "$d/classes" com.gba2apk.game.Headless "$d/empty" --raw 4
 cmp "$d/red.ppm" "$d/frame-0004.ppm"

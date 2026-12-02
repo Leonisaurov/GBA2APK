@@ -10,7 +10,7 @@ public final class Game {
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
     private static final int IRQ_MASK=0x3fff;
     private static final int RECTANGULAR_WINDOW=0x80,OBJ_ALPHA=1<<16,OBJ_OPAQUE=1<<17,OBJ_MOSAIC=1<<18;
-    private static final int RASTER_FIELDS=15,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,OBJ_MOSAIC_SAMPLE=14,AFFINE_CURSOR=H*RASTER_FIELDS;
+    private static final int RASTER_FIELDS=16,GREEN_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,OBJ_MOSAIC_SAMPLE=14,DISPLAY_SAMPLE=15,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private transient int[] activeRaster;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
@@ -2038,6 +2038,8 @@ public final class Game {
                         raster[line+bg]=(raw16(io,offset)&511)|((raw16(io,offset+2)&511)<<9);
                     }
                     raster[line+GREEN_SAMPLE]=io[2]&1;
+                    // Zero means no HBlank sample (e.g. a partial diagnostic raster).
+                    raster[line+DISPLAY_SAMPLE]=1+((io[0]>>>7)&1);
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
                     raster[line+BLEND_SAMPLE+1]=io[0x54]&31;
@@ -2114,10 +2116,18 @@ public final class Game {
     }
     private static int layerOf(int p){return p==99?5:(p&15)==0?4:(p&15)-1;}
     private static boolean usesColorEffects(int blend){return (blend&0x3f80)!=0;}
+    private static boolean forcedBlank(int ctrl,int[] raster,int y){
+        int sample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
+        return sample==0?(ctrl&128)!=0:sample==2;
+    }
     void render(){render(null);}
     private void render(int[] raster){
         int ctrl=raw16(io,0),mode=ctrl&7,back=raw16(palette,0);
-        if((ctrl&128)!=0){Arrays.fill(rgb,-1);return;}
+        if((ctrl&128)!=0){
+            int y=0;
+            while(y<H&&forcedBlank(ctrl,raster,y))y++;
+            if(y==H){Arrays.fill(rgb,-1);return;}
+        }
         boolean objectWindow=(ctrl&0x9000)==0x9000;
         windowed=(ctrl&0x6000)!=0||objectWindow;
         if(windowed){
@@ -2170,6 +2180,9 @@ public final class Game {
         // Post-composition operation. HBlank DMA changes the next line;
         // writes during drawing are still represented by one sample per line.
         for(int y=0;y<H;y++){
+            // Forced blank is white output, not a layer or a blend input.
+            // Only this bit is sampled; other DISPCNT bits still use final state.
+            if(forcedBlank(ctrl,raster,y)){Arrays.fill(rgb,y*W,(y+1)*W,-1);continue;}
             if(!(raster==null?(io[2]&1)!=0:raster[y*RASTER_FIELDS+GREEN_SAMPLE]!=0))continue;
             for(int i=y*W;i<(y+1)*W;i+=2){
                 int swap=(rgb[i]^rgb[i+1])&0x0000ff00;
