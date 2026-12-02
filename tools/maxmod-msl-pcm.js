@@ -76,6 +76,22 @@ function prepare(rom,owners,banks){
                 put(delta,`${index}>=0`,`int _sample=${index};int _src=R[10];`+
                     regs.map((reg,i)=>`R[${reg}]=NativeMaxmodPcm.word(_sample,_src+${i*4});`).join("")+`R[10]+=${n};`);
             }
+            // End-of-voice producer redirects to exactly one neutral U8
+            // word inside the copied bank, immediately before the mixer.
+            // Do not materialize or expose that pool or following opcodes.
+            if(off>=4&&!arm.has(off-4)&&w(s+off-4)===128&&
+                arm.has(off+0x38c)&&(w(s+off+0x38c)>>>12)===0xe59fa&&
+                eq(0x384,[0xe3a01102,0xe58c1000,w(s+off+0x38c),0xe3a09000,0xe3a07000,
+                    0xe1b03004,0xda000002,0xe3a04000,0xe3a01000,0xeaffff96])){
+                const pool=off+0x38c+8+(w(s+off+0x38c)&4095),ptr=dest+off-4;
+                if(pool+4<=bytes&&!arm.has(pool)&&w(s+pool)===ptr){
+                    const metadata=sites.get(`${source}:${dest}:${off+0x2a8}`),
+                        silent=`R[1]==0x4000&&R[4]==0&&R[7]==0&&R[9]==0&&R[10]==${hex(ptr)}&&R[0]==${hex(scratch)}&&`+
+                        "NativeMaxmodPcm.neutralWord(g,R[10],R[12],R[13])";
+                    put(0x2a8,`(${silent})||(${metadata.guard})`,
+                        `if(${silent}){R[2]=0x80;R[10]+=4;}else{ ${metadata.assignment} }`);
+                }
+            }
             for(const delta of SINGLE){
                 const rd=w(s+off+delta)>>>12&15;
                 const index="NativeMaxmodPcm.directIndex(g,R[10],R[13],R[7]>>>12,R[9])";
@@ -121,6 +137,9 @@ function emit(dir,rom,plan){
         "static int directIndex(Game g,int source,int sp,int phase,int rate){",
         "if(rate<6016||source<0x08000000||!ram(sp,12))return -1;",
         "int i=headerIndex(g,source,g.rw(sp+8));return i>=0&&phase>=0&&phase<N[i]+4?i:-1;}",
+        "static boolean neutralWord(Game g,int pointer,int channel,int sp){",
+        "return ram(channel,16)&&ram(sp,40)&&g.rw(sp+16)==0&&g.rw(sp+24)==0&&",
+        "    g.rw(sp+28)==pointer&&g.rw(sp+36)==channel&&g.rw(channel)==0x80000000;}",
         "static int fetchIndex(Game g,int source,int channel,int sp,int dest,int scratch,int n){",
         "if((source&3)!=0||source<0x08000000||!ram(sp,40)||g.rw(sp+36)!=channel)return -1;",
         "int base=g.rw(sp+28),i=headerIndex(g,base,channel),start=(base+(g.rw(sp+16)>>>12))&~3;",

@@ -40,6 +40,18 @@ for(const [source,entry,dest,start,scratch] of [[0x280,0x20,0x03001000,0x1900,0x
     }
     const bank={source:ROM+source,dest,bytes:0xa00,instructions};
     const prep=(r,b=bank)=>api.prepare(r,[owner],[b]);
+    seq(0x384,[0xe3a01102,0xe58c1000,0xe59fa124,0xe3a09000,0xe3a07000,
+        0xe1b03004,0xda000002,0xe3a04000,0xe3a01000,0xeaffff96]);
+    w(source+entry+0x4b8,dest+entry-4);w(source+entry-4,128);
+    const key=`${bank.source}:${bank.dest}:${entry+0x2a8}`;
+    assert.ok(prep(rom).sites.get(key).guard.includes("neutralWord"));
+    for(const damage of [entry-4,entry+0x388,entry+0x3a8,entry+0x4b8]){
+        const other=Buffer.from(rom);other[source+damage]^=1;
+        const site=prep(other).sites.get(key);
+        assert.ok(site&&!site.guard.includes("neutralWord"));
+    }
+    for(const off of [0x2b8,0x290,0x2ec])assert.ok(!prep(rom).sites.get(
+        `${bank.source}:${bank.dest}:${entry+off}`).guard.includes("neutralWord"));
     const plan=prep(rom);
     assert.equal(plan.sites.size,38);assert.equal(plan.samples.length,2);
     assert.deepEqual(plan.samples.map(q=>[q.length,q.loop]),[[44,-1],[76,12]]);
@@ -55,7 +67,7 @@ for(const [source,entry,dest,start,scratch] of [[0x280,0x20,0x03001000,0x1900,0x
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
 class Game {
- int own=${plan.samples[0].address},base=own,phase=0,chn=0x03002600,saved=chn,count=2;
+ int own=${plan.samples[0].address},base=own,phase=0,resetRate=0,chn=0x03002600,saved=chn,count=2;
  int rw(int a){
   switch(a){
   case ${owner.bankSlot}:return ${owner.bankAddress};
@@ -64,6 +76,7 @@ class Game {
   case 0x03002600:return own;
   case 0x03002708:return chn;
   case 0x03002710:return phase;
+  case 0x03002718:return resetRate;
   case 0x0300271c:return base;
   case 0x03002724:return saved;
   default:throw new AssertionError(Integer.toHexString(a));}}
@@ -97,6 +110,11 @@ class MaxmodPcmProbe {
   eq(NativeMaxmodPcm.directIndex(g,first,sp,48,6016),-1);
   eq(NativeMaxmodPcm.directIndex(g,first,sp,4,6015),-1);
   g.count=1;eq(NativeMaxmodPcm.directIndex(g,first,sp,4,6016),-1);
+  g.own=0x80000000;g.base=${dest+entry-4};
+  if(!NativeMaxmodPcm.neutralWord(g,g.base,ch,sp))throw new AssertionError("owned neutral word");
+  if(NativeMaxmodPcm.neutralWord(g,g.base+4,ch,sp))throw new AssertionError("neighbor not neutral");
+  if(NativeMaxmodPcm.neutralWord(g,g.base,ch,sp+1))throw new AssertionError("misaligned stack");
+  g.resetRate=1;if(NativeMaxmodPcm.neutralWord(g,g.base,ch,sp))throw new AssertionError("not reset");
   System.out.println("PASS represented PCM owns header, sample and padding; rejects another sample, bus/DMA, wrong route or bounds");
  }
 }
