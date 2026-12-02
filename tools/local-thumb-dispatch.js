@@ -21,6 +21,37 @@ exports.splitThumbLink=function(rom,site,seen){
     return {producer:ROM+producer,suffix:ROM+suffix,target:(ROM+offset)|1,form:branch?"direct-branch":"linear"};
 };
 
+// Some Thumb code calls a literal address via LR, after preparing call
+// arguments. Only admit an unbroken register-only suffix. This proves
+// the target, not arbitrary computed LR or an alternate entry at BL low.
+exports.literalThumbLink=function(rom,site,seen){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    if(!fit(site,2)||(h(site)&0xf800)!==0xf800)return null;
+    const touches=(p,n,lo,hi)=>p<hi&&p+n>lo;
+    for(let p=site-2;p>=site-18&&fit(p,2)&&seen.has(ROM+p);p-=2){
+        const op=h(p);
+        if((op&0xff87)===0x4686){
+            if(p===site-2||!fit(p-2,2)||!seen.has(ROM+p-2))return null;
+            const reg=op>>>3&15,load=h(p-2);
+            if(reg>=8||(load&0xff00)!==(0x4800|(reg<<8)))return null;
+            const slot=((p+2)&~3)+4*(load&255);
+            if(!fit(slot,4)||touches(slot,4,p-2,site+2))return null;
+            const link=w(slot);
+            if(link&1)return null; // prove only original Thumb state with an even LR base
+            const q=link-ROM+2*(h(site)&2047);
+            if(!fit(q,2)||touches(q,2,p-2,site+2)||touches(q,2,slot,slot+4))return null;
+            return {producer:ROM+p-2,suffix:ROM+site,target:(ROM+q)|1,form:"literal-args"};
+        }
+        // Low-reg MOV/ADD (immediate or register) and a bounded PC
+        // literal read can prepare arguments, but cannot write LR/PC.
+        if((op&0xf800)===0x4800){
+            const slot=((p+4)&~3)+4*(op&255);
+            if(!fit(slot,4)||touches(slot,4,p,site+2))return null;
+        }else if((op&0xf800)!==0x2000&&(op&0xf800)!==0x3000&&(op&0xfe00)!==0x1800)return null;
+    }
+    return null;
+};
+
 // Thumb-1 libgcc case ABI: LR points to the table, r0 selects a
 // case, and the helper adjusts LR itself before returning with BX.
 exports.gccHelper=function(rom,start){

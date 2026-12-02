@@ -1338,7 +1338,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
         auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic",
           family:translationAudit.indirectFamily(true,half)};
       if(localThumbModule&&prevAddr===a-2&&(fl.link||(half&0xf800)===0xe000)){
-        const proof=localThumbModule.splitThumbLink(rom,off,seenLocal);
+        const proof=localThumbModule.splitThumbLink(rom,off,seenLocal)||
+          (fl.link?localThumbModule.literalThumbLink(rom,off,seenLocal):null);
         if(proof&&seedTarget(proof.target)&&auditPath)auditThumbLinks.push(proof);
       }
       if (fl && typeof fl.target === "function") {
