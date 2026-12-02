@@ -121,3 +121,56 @@ for(let i=0;i<2;i++){
     h(p-0xa0,0x9305);assert.equal(pick(b).length,0);
 }
 console.log("PASS both relocated six-byte countdown labels and their exact stack-bound extents");
+for(let i=0;i<2;i++){
+    const {b,ctor,bank,src}=fixture(i*0x100),call=0x1100+i*0x40,
+        object=44+4*i,slot=19+i,label=src+0x100,other=label+20,
+        pool=call-0x20,birth=call-0xc0,writer=call-0x80,direct=call+0x60,directPool=direct+0x20;
+    const h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,...ops)=>ops.forEach((op,n)=>h(p+2*n,op));
+    const bl=p=>{const d=(ctor-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    const lit=(p,reg,at,val)=>{h(p,0x4800|(reg<<8)|((at-((p+4)&~3))/4));w(at,val);};
+    const [str,litStr]=i?["D'Oro!","Next"]:['A"BC\\D',"Back"];
+    b.write(str+"! not owned",label);b.write(litStr+"? not owned",other);
+    seq(birth,0xab00|object+2,0x469b);
+    const end=ROM+label+str.length;
+    lit(writer,3,pool,end);h(writer+2,0x9300|slot);
+    function caller(p,length){
+        h(p-12,0x465b);
+        seq(p-8,0x9300|object,0x1e11|(length<<6),0x2300,0xa800|object);bl(p);
+    }
+    caller(call,str.length);h(call-10,0x9a00|slot);
+    caller(direct,litStr.length);lit(direct-10,2,directPool,ROM+other+litStr.length);
+    const at=bank.dest+204,sites=rom=>scopedStringCopies(rom,[bank]).armSites.get(at)??[];
+    const cases=sites(b);
+    assert.equal(cases.length,2);
+    assert.equal(scopedStringCopies(b,[bank]).strings.some(x=>x.address===ROM+label||x.address===ROM+other),false,
+        "must not export either range as an unguarded global string");
+    for(const [caseIndex,p,t,s,memo] of [[0,call,label,str,slot],[1,direct,other,litStr,-1]]){
+        const item=cases[caseIndex],use=new Function('R','g','Program',
+            `if(${item.guard}){${item.assignment.replace(".charAt(",".charCodeAt(")}return true;}return false;`);
+        const P={NO_CARTRIDGE:true,ROM_LENGTH:b.length},R=Array(16).fill(0),sp=0x03005000,
+            obj=sp+24+4*object,dst=obj+8,addr=ROM+t;
+        R[13]=sp;R[14]=bank.dest+228;R[6]=obj;R[11]=dst;R[4]=s.length;R[5]=addr;
+        const mem=new Map([[sp,dst],[sp+4,ROM+ctor+0x45],[sp+20,ROM+p+5],[obj,dst]]);
+        if(memo>=0)mem.set(sp+24+4*memo,addr+s.length);
+        const game={rw:a=>mem.get(a)??0,cond:x=>x===10};
+        const set=j=>{R[0]=dst+j;R[1]=addr+j;R[2]=s.length-1-j;};
+        for(let j=0;j<s.length;j++){
+            set(j);assert.equal(use(R,game,P),true);assert.equal(R[3],s.charCodeAt(j));
+            assert.equal(R[1],addr+j+1);assert.equal(R[0],dst+j);assert.equal(R[2],s.length-1-j);
+        }
+        set(s.length);assert.equal(use(R,game,P),false);
+        for(const reg of [0,1,2,4,5,6,11,14]){
+            set(0);const save=R[reg]++;assert.equal(use(R,game,P),false);R[reg]=save;
+        }
+        for(const word of mem.keys()){
+            set(0);const save=mem.get(word);mem.set(word,save+4);assert.equal(use(R,game,P),false);mem.set(word,save);
+        }
+    }
+    for(const [pos,value] of [[birth+2,0x469a],[call-8,0x9300|object+1],[writer+2,0x9300|slot+1],
+        [call-6,0x1fd1],[label,0x8001]]){
+        const m=Buffer.from(b);m.writeUInt16LE(value,pos);
+        assert.equal(sites(m).some(x=>x.guard.includes(`==0x${(ROM+call+5).toString(16)}`)),false);
+    }
+}
+console.log("PASS two disjoint stack-label callers, retained end provenance, exact bytes and original read fallback");
