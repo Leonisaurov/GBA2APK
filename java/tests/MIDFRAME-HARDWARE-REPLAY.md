@@ -1,0 +1,28 @@
+# Mid-frame hardware replay (diagnostic only)
+
+Run `bash java/check-midframe-hardware-replay.sh`. A synthetic ARM
+guest is translated using the empty profile and no cartridge, then
+the input ROM is removed. Outside an active `stepFrame` call, the
+harness advances hardware to line 77, cycle 413, with Timer 0/FIFO
+running and writes to work RAM and Mode 3 VRAM. It passes the
+diagnostic state through the existing atomic `InstantSlots`
+envelope, restores in a fresh Game, and restores repeatedly over a
+Game that already took a different input branch.
+
+For neutral and A-pressed branches respectively, replay matches
+an unchanged oracle run in clock phase, queued nonzero PCM, full
+VRAM and EWRAM contents, and final pixels. The two branches
+separately change guest-written state and actually draw different
+output. This is a quiescent partial hardware phase, not a
+production Android save-state or a supported rewind API.
+
+A second witness intentionally demonstrates the existing
+diagnostic limit: capture inside `stepFrame` after 80 forced-blank
+visible rows were sampled and the guest switched out of forced
+blank. The uninterrupted image keeps those white rows; a fresh
+diagnostic restore loses them because its working raster was
+transient. The test reproduces that difference and stays opt-in; it
+should change to a parity assertion if active-raster restore is
+implemented. Exact visual save/rewind should remain at published
+frame boundaries until the runtime can explicitly persist or
+reject an in-progress renderer.
