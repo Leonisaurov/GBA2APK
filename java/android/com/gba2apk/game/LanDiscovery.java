@@ -48,6 +48,8 @@ public final class LanDiscovery implements Closeable {
     private final ConnectivityManager cm;
     private final NsdManager nsd;
     private final WifiManager wifi;
+    /** Optional same-package synthetic probe. Normal app does not log endpoints. */
+    private final java.util.function.Consumer<String> resolveDiagnostics;
     private final Map<String,Offer> offers=new LinkedHashMap<>();
     private NsdManager.DiscoveryListener browser;
     private NsdManager.RegistrationListener registration;
@@ -62,7 +64,9 @@ public final class LanDiscovery implements Closeable {
     }
     private volatile Endpoint endpoint;
 
-    public LanDiscovery(Context context){
+    public LanDiscovery(Context context){this(context,null);}
+    LanDiscovery(Context context,java.util.function.Consumer<String> resolveDiagnostics){
+        this.resolveDiagnostics=resolveDiagnostics;
         Context app=context.getApplicationContext();
         nsd=app.getSystemService(NsdManager.class);
         cm=app.getSystemService(ConnectivityManager.class);
@@ -192,8 +196,21 @@ public final class LanDiscovery implements Closeable {
                 InetAddress ip=info.getHost();
                 if(!peer(offer.network,ip)&&Build.VERSION.SDK_INT>=34)
                     for(InetAddress a:info.getHostAddresses())if(peer(offer.network,a)){ip=a;break;}
-                if(!visible(offer)||id==null||!offer.label.equalsIgnoreCase(info.getServiceName())||
-                    reported!=null&&!offer.network.equals(reported)||!LanDiscoveryPolicy.port(info.getPort())||!peer(offer.network,ip)){
+                final boolean stillVisible=visible(offer),typeAndName=id!=null,
+                    sameLabel=offer.label.equalsIgnoreCase(info.getServiceName()),
+                    sameNetwork=reported==null||offer.network.equals(reported),
+                    validPort=LanDiscoveryPolicy.port(info.getPort()),onLink=peer(offer.network,ip);
+                if(resolveDiagnostics!=null){
+                    LinkProperties lp=cm.getLinkProperties(offer.network);
+                    resolveDiagnostics.accept("visible="+stillVisible+" recognized="+typeAndName+
+                        " labelMatch="+sameLabel+" networkMatch="+sameNetwork+" portValid="+validPort+" onLink="+onLink+
+                        " name="+info.getServiceName()+" type="+info.getServiceType()+
+                        " expectedType="+offer.raw.getServiceType()+" selectedNetwork="+offer.network+
+                        " reportedNetwork="+reported+" port="+info.getPort()+" legacyHost="+info.getHost()+
+                        " allHosts="+(Build.VERSION.SDK_INT>=34?info.getHostAddresses():"unavailable")+
+                        " selectedHost="+ip+" localPrefixes="+(lp==null?"unavailable":lp.getLinkAddresses()));
+                }
+                if(!stillVisible||!typeAndName||!sameLabel||!sameNetwork||!validPort||!onLink){
                     result.onError("La oferta no corresponde a un servidor de esta Wi-Fi");return;
                 }
                 endpoint=new Endpoint(offer,ip,info.getPort());

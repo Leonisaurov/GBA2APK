@@ -44,7 +44,7 @@ public final class AndroidLanProbe extends Activity {
             decision.decide(true);return;
         }
         if(!started.compareAndSet(false,true))return;
-        discovery=new LanDiscovery(this);
+        discovery=new LanDiscovery(this,message->report("RESOLVE_DIAGNOSTIC "+message));
         try {
             InetAddress local=discovery.wifiAddress();
             report("WIFI "+local.getHostAddress());
