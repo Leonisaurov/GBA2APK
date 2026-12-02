@@ -3,8 +3,13 @@ set -Eeuo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
-node "$root/tools/tests/cold-game-save.js" "$d/guest.gba"
-node "$root/tools/recompiler.js" "$d/guest.gba" 128 --java-dir "$d/gen" --profile "$root/tools/profile-empty.json" --no-cartridge
+args=()
+if [[ ${1:-} == --resources && $# == 1 ]]; then args=("$d/synthetic.json"); elif [[ $# != 0 ]]; then exit 2; fi
+node "$root/tools/tests/cold-game-save.js" "$d/guest.gba" "${args[@]}"
+node "$root/tools/recompiler.js" "$d/guest.gba" 128 --java-dir "$d/gen" --profile "$root/tools/profile-empty.json" --no-cartridge --bios-visual --audit "$d/audit.json"
+if (( ${#args[@]} )); then
+    [[ $(grep -c 'installBiosDecoded(' "$d/gen/NativeBiosVisual.java") == 2 ]]
+fi
 sources=("$d"/gen/*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/Headless.java")
 if command -v "${j}javac" >/dev/null; then
     "${j}javac" --release 8 -d "$d/classes" "${sources[@]}"
@@ -57,7 +62,14 @@ assert save('resume')==saved, 'cold resume without A did not rewrite record'
 fresh=frame('fresh',1); continued=frame('resume',1)
 assert fresh[:12]==bytes((31,0,0,0,0,0,0,0,0,0,0,0)), 'fresh red at x=0'
 assert continued[:12]==bytes((0,0,0,0,0,0,0,0,31,0,0,0)), 'blue marker at saved x=2'
-assert fresh[12:]==continued[12:] and not any(fresh[12:]), 'no unrelated pixels changed'
+expected_tail=bytearray(len(fresh)-12)
+if (p/'synthetic.json').is_file():
+    for start,words in [(16,[0x03e0,0x7c00,0x001f,0x7fff]),(40,[0x1111]*4)]:
+        for j,word in enumerate(words):
+            x=(start+j)*3-12
+            expected_tail[x:x+3]=bytes((word&31,word>>5&31,word>>10&31))
+assert fresh[12:]==continued[12:]==expected_tail, 'typed visual resources survive cold Continue without unrelated pixels'
+
 assert frame('saved',1)==fresh and frame('saved',2)==continued and frame('saved',3)==continued
 assert frame('fresh',3)==fresh and frame('resume',3)==continued
 alternate=frame('alternate',1)
@@ -68,4 +80,5 @@ for i in range(4):
     assert frame(f'bad-{i}',1)==frame(f'bad-{i}',3)==fresh, f'invalid fixture {i} must start new game'
     assert save(f'bad-{i}')==(p/f'bad-input-{i}.sav').read_bytes(), 'no auto-write without A'
 print('PASS game-owned cold SRAM: explicit A writes, valid save changes marker, corrupt/missing save starts fresh')
+if (p/'synthetic.json').is_file(): print('PASS both synthesized LZ77 and RLE visual assets survive fresh and continued execution')
 PY

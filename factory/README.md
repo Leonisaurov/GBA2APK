@@ -98,6 +98,10 @@ y `markerSHA256`, el hash de una marca única que ocupa 64 bytes. La prueba
 verifica los hashes y busca la marca en todas las entradas descomprimidas,
 independientemente de su nombre. Que no aparezca la marca no es una prueba de
 que no haya otros datos de cartucho en otro formato.
+La muestra de guardado y dos recursos se genera con
+`node tools/tests/cold-game-save.js /ruta/muestra.gba /ruta/muestra.json`;
+`bash java/check-cold-game-save.sh --resources` confirma sus píxeles y el
+guardado en procesos JVM independientes antes de usarla con la fábrica.
 
 Dependencias: [ECJ](https://www.eclipse.org/jdt/), [Rhino](https://mozilla.github.io/rhino/),
 [D8](https://developer.android.com/tools/d8) y [apksig](https://android.googlesource.com/platform/tools/apksig/).

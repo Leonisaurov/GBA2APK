@@ -1,7 +1,15 @@
 "use strict";
 // Independent synthetic ARM gameplay: validate persisted progress at power-on,
 // write payload/inverse/magic only on A, and draw saved position in Mode 3.
-const fs=require("node:fs"),rom=Buffer.alloc(0x400),code=[],labels={},pending=[];
+const fs=require("node:fs"),crypto=require("node:crypto");
+const manifest=process.argv[3],rom=Buffer.alloc(manifest?0x600:0x400),code=[],labels={},pending=[];
+const colorValues=[0x03e0,0x7c00,0x001f,0x7fff], resourceOffset=0x440;
+if(manifest){
+    rom.writeUInt32LE(0x810,resourceOffset); // LZ77, 8 literal bytes
+    colorValues.forEach((v,i)=>rom.writeUInt16LE(v,resourceOffset+5+i*2));
+    rom.writeUInt32LE(0x830,resourceOffset+0x40); // RLE, one 8-byte run
+    rom.set([0x85,0x11],resourceOffset+0x44);
+}
 const start=0xc0;
 function ins(...words){code.push(...words);}
 function label(name){labels[name]=code.length;}
@@ -18,6 +26,10 @@ ins(0xe1a08001);
 label("devices");
 ldr(5,0x04000130);ldr(6,0x06000000);ldr(7,0x04000000);
 ldr(0,0x0403);ins(0xe1c700b0); // mode 3, enable BG2
+if(manifest){
+    ldr(0,0x08000000+resourceOffset);ldr(1,0x06000020);ins(0xef120000);
+    ldr(0,0x08000040+resourceOffset);ldr(1,0x06000050);ins(0xef150000);
+}
 label("poll");
 ins(0xe1d500b0,0xe3100001);branch("draw",1); // active-low A
 ins(0xe3a01002,0xe22120ff,0xe3a0305a,0xe5c41001,0xe5c42002,0xe5c43000,0xe1a08001);
@@ -33,4 +45,12 @@ for(const {at,rd,value} of lits){
 rom.writeUInt32LE(0xea00002e,0);rom[0xb2]=0x96;
 rom.write("SRAM_V",0x380,"ascii");
 code.forEach((op,i)=>rom.writeUInt32LE(op>>>0,start+4*i));
+if(manifest){
+    const sha256=b=>crypto.createHash("sha256").update(b).digest("hex");
+    const markerOffset=0x540, marker=crypto.createHash("sha512")
+        .update("GBA2APK cold synthetic save plus two typed assets").digest();
+    rom.set(marker,markerOffset);
+    fs.writeFileSync(manifest,JSON.stringify({romLength:rom.length,markerOffset,
+      inputSHA256:sha256(rom),markerSHA256:sha256(marker)})+"\n");
+}
 fs.writeFileSync(process.argv[2],rom);
