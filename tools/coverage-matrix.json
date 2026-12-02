@@ -59,6 +59,7 @@
       "domain": "Code discovery, PC-relative literals, indirect branches, initialized RAM and executable relocations",
       "gates": [
         "static-audit",
+        "audit-static-vs-runtime",
         "reproducible-emission",
         "reproducible-typed-resources",
         "semantic-recovery-audit",
@@ -269,6 +270,10 @@
     },
     "relative-thumb-live-base": {
       "bash": "java/check-relative-thumb-base-shared.sh",
+      "quick": true
+    },
+    "audit-static-vs-runtime": {
+      "bash": "java/check-audit-evidence.sh",
       "quick": true
     },
     "owned-obj-pages": {
