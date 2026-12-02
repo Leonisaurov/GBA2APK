@@ -164,6 +164,38 @@ public final class MultiplayerSessionProbe {
         check(parent.takeInterrupt()&&child.takeInterrupt()&&!child.takeInterrupt(),"timeout IRQ exactly once");
         words(parent,0xffff,0xffff);words(child,0xffff,0xffff);
     }
+    private static void helloCompatibility(){
+        for(boolean child:new boolean[]{false,true}){
+            for(int field:new int[]{-1,3,7,9}){
+                Queue here=new Queue(),peer=new Queue();here.peer=peer;peer.peer=here;
+                MultiplayerSerial port=new MultiplayerSerial(child);
+                MultiplayerSession session=new MultiplayerSession(port,child,here);
+                byte[] good={1,1,(byte)(child?0:1),0,0,0,0,0,0,0};
+                byte[] test=good.clone();
+                // Keep framing, version and opposite role valid. Only these
+                // HELLO fields vary: reserved byte, round, or payload word.
+                if(field>=0)test[field]=1;
+                check(peer.offer(test),"early setup frame enters from opposite role");
+                session.pump();
+                check(!port.ready()&&!port.busy()&&!port.takeInterrupt()&&peer.inbox.isEmpty(),
+                    "nothing negotiates before local mode selection");
+                if(field<0){
+                    check(session.isLive(),"valid early HELLO retained");
+                    port.writeControl(MODE);session.pump();
+                    check(port.ready()&&peer.inbox.size()==1&&!port.takeInterrupt(),
+                        "valid early HELLO becomes ready after explicit mode and one local HELLO");
+                    session.disconnect();
+                    check(!port.ready()&&!port.takeInterrupt(),"idle teardown does not create IRQ");
+                }else{
+                    check(!session.isLive(),"malformed HELLO rejected at field "+field);
+                    check(peer.offer(good),"valid HELLO available after rejection");
+                    port.writeControl(MODE);session.pump();
+                    check(!session.isLive()&&!port.ready()&&!port.busy()&&!port.takeInterrupt()&&
+                        here.inbox.size()==1&&peer.inbox.isEmpty(),"corrected HELLO cannot revive rejected setup");
+                }
+            }
+        }
+    }
     private static void invalid(){
         for(boolean bothChild:new boolean[]{false,true}){
             Queue a=new Queue(),b=new Queue();a.peer=b;b.peer=a;
@@ -218,7 +250,7 @@ public final class MultiplayerSessionProbe {
         }
     }
     public static void main(String[] args) throws Exception{
-        memory();replayedRoundFrames();closeDuringPoll();invalid();reconnect();deadlines();tcp();
-        System.out.println("PASS 5 local rounds, 8 rejected frames, 3 stale valid frames, 20 TCP worker rounds, reconnect ownership, deadlines and abort on disconnect");
+        memory();replayedRoundFrames();closeDuringPoll();helloCompatibility();invalid();reconnect();deadlines();tcp();
+        System.out.println("PASS 5 local rounds, 8 rejected frames, 3 stale valid frames, 8 HELLO shape/setup cases, 20 TCP worker rounds, reconnect ownership, deadlines and abort on disconnect");
     }
 }
