@@ -72,6 +72,9 @@
         "thumb-dispatch",
         "pc-biased-thumb-dispatch",
         "indexed-absolute-thumb-dispatch",
+        "scaled-before-bound-thumb-dispatch",
+        "relative-thumb-live-base",
+        "compact-action-lists",
         "thumb-scene-methods",
         "thumb-gcc-branch-guards",
         "inline-published-thumb-dispatch",
@@ -169,6 +172,7 @@
         "packed-tile-pair-copy",
         "bgr555-partial-palette",
         "scanline-bgr555",
+        "visible-affine-boundary",
         "paired-obj-pages",
         "rolling-bgr555",
         "paired-pram-colors",
@@ -208,6 +212,7 @@
         "bios-reset",
         "bios-low-power",
         "square-psg",
+        "mp2k-dpcm-tail-bounds",
         "paired-fifo-offsets",
         "ram-mixer-pcm",
         "resource-contract"
@@ -223,6 +228,7 @@
         "save-media",
         "eeprom-media",
         "managed-sram-descriptors",
+        "midframe-hardware-replay",
         "checkpoint",
         "resource-contract"
       ],
@@ -250,6 +256,30 @@
     }
   ],
   "gates": {
+    "scaled-before-bound-thumb-dispatch": {
+      "bash": "java/check-scaled-before-bound-thumb-dispatch.sh",
+      "quick": true
+    },
+    "relative-thumb-live-base": {
+      "bash": "java/check-relative-thumb-base-shared.sh",
+      "quick": true
+    },
+    "compact-action-lists": {
+      "bash": "java/check-compact-action-lists.sh",
+      "quick": true
+    },
+    "visible-affine-boundary": {
+      "bash": "java/check-visible-affine-boundary.sh",
+      "quick": true
+    },
+    "mp2k-dpcm-tail-bounds": {
+      "node": "tools/tests/mp2k-dpcm-tail-bounds.js",
+      "quick": true
+    },
+    "midframe-hardware-replay": {
+      "bash": "java/check-midframe-hardware-replay.sh",
+      "quick": true
+    },
     "thumb-stack-provenance": {
       "node": "tools/tests/stack-provenance/verify-shape.js",
       "quick": true

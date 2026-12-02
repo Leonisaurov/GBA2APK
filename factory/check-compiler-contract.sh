@@ -71,12 +71,7 @@ mkdir -p "$d/maxmod-sample-fixture"
 node "$root/tools/tests/maxmod-mas-sample.js" "$d/maxmod-sample-fixture"
 "${j}javac" --release 8 -d "$d/maxmod-sample-fixture" "$d/maxmod-sample-fixture/"*.java
 "${j}java" -cp "$d/maxmod-sample-fixture" com.gba2apk.game.MaxmodSampleProbe
-mkdir -p "$d/compact-action-fixture"
-node "$root/tools/tests/compact-action-lists.js" "$d/compact-action-fixture"
-for fixture in "$d/compact-action-fixture/"*; do
-  "${j}javac" --release 8 -d "$fixture" "$fixture/"*.java
-  "${j}java" -cp "$fixture" com.gba2apk.game.ActionProbe
-done
+bash "$root/java/check-compact-action-lists.sh"
 mkdir -p "$d/maxmod-pitch-fixture"
 node "$root/tools/tests/maxmod-pitch.js" "$d/maxmod-pitch-fixture"
 "${j}javac" --release 8 -d "$d/maxmod-pitch-fixture" "$d/maxmod-pitch-fixture/"*.java
