@@ -66,6 +66,9 @@ final class MultiplayerSession {
         }
         for(int n=0;n<MAX_PER_PUMP&&live;n++){
             byte[] frame=wire.poll();
+            // A worker can close the wire while we dequeue a final buffered
+            // frame. Do not retire a round if closure is already observable.
+            if(!wire.isOpen()){disconnect();break;}
             if(frame==null)break;
             if(!handle(frame))disconnect();
         }

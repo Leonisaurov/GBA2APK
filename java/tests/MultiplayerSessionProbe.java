@@ -12,10 +12,14 @@ public final class MultiplayerSessionProbe {
     private static final class Queue implements MultiplayerSession.Mailbox {
         final ArrayDeque<byte[]> inbox=new ArrayDeque<>();
         Queue peer;
-        boolean open=true;
+        boolean open=true,closeOnPoll;
         @Override public boolean isOpen(){return open;}
         @Override public boolean offer(byte[] b){return open&&peer.open&&peer.inbox.offer(b);}
-        @Override public byte[] poll(){return inbox.poll();}
+        @Override public byte[] poll(){
+            byte[] frame=inbox.poll();
+            if(closeOnPoll){closeOnPoll=false;open=false;}
+            return frame;
+        }
     }
     private static final class Pair {
         final Queue pm=new Queue(),cm=new Queue();
@@ -52,6 +56,22 @@ public final class MultiplayerSessionProbe {
         x.ps.pump();check(!x.p.busy()&&!x.ps.isLive()&&(x.p.readControl()&MultiplayerSerial.ERROR)!=0,
             "disconnect retires as error");
         x.cs.disconnect();check(!x.c.busy(),"explicit disconnect aborts child");
+    }
+    private static void closeDuringPoll(){
+        for(boolean withCommit:new boolean[]{false,true}){
+            Pair x=new Pair();x.enable();
+            x.p.writeSend(0x1234);x.c.writeSend(0xabcd);
+            check(x.ps.startRound(),"close race transfer starts");
+            x.cs.pump();x.ps.pump();
+            check(x.c.busy()&&x.cm.inbox.size()==1,"valid COMMIT is queued");
+            if(!withCommit)x.cm.inbox.clear();
+            x.cm.closeOnPoll=true;x.cs.pump();
+            check(!x.cs.isLive()&&!x.c.busy()&&(x.c.readControl()&MultiplayerSerial.ERROR)!=0,
+                "known close during poll aborts before guest success, even without a frame");
+            words(x.c,0xffff,0xffff);
+            check(x.c.takeInterrupt()&&!x.c.takeInterrupt(),"close delivers one error IRQ");
+            words(x.p,0x1234,0xabcd); // a round already retired at parent stays retired
+        }
     }
     private static void reconnect(){
         Pair x=new Pair();x.enable();x.p.writeSend(0x1234);x.c.writeSend(0x4321);
@@ -157,7 +177,7 @@ public final class MultiplayerSessionProbe {
         }
     }
     public static void main(String[] args) throws Exception{
-        memory();invalid();reconnect();deadlines();tcp();
+        memory();closeDuringPoll();invalid();reconnect();deadlines();tcp();
         System.out.println("PASS 5 local rounds, 8 rejected frames, 20 TCP worker rounds, reconnect ownership, deadlines and abort on disconnect");
     }
 }
