@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 die(){ echo "$*" >&2;exit 2; }
-[[ $# == 1 ]]||die "Uso: bash factory/build.sh salida.apk"
+backend=${GBA2APK_BUILD_BACKEND:-auto}
+if [[ ${1:-} == --backend && $# -ge 2 ]]; then backend=$2;shift 2;fi
+[[ $# == 1 ]]||die "Uso: bash factory/build.sh [--backend auto|apkc|sdk] salida.apk"
+case "$backend" in auto|apkc|sdk) ;; *) die "Backend Android desconocido: $backend";; esac
+apkc_bin=${GBA2APK_APKC_BIN:-apkc}
+if [[ "$backend" == auto ]]; then
+  if [[ -n ${GBA2APK_APKC_BIN:-} ]] || command -v "$apkc_bin" >/dev/null; then backend=apkc;else backend=sdk;fi
+fi
+if [[ "$backend" == apkc ]]; then
+  apkc_bin=$(command -v "$apkc_bin") || die "No se encontró apkc; configura GBA2APK_APKC_BIN o usa --backend sdk."
+  apkc_bin=$(realpath -e "$apkc_bin")
+fi
+printf '[GBA2APK] Backend Android: %s\n' "$backend"
 : "${JAVA_HOME:?Falta JAVA_HOME}" "${ANDROID_HOME:?Falta ANDROID_HOME}"
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd); out=$(realpath -m -- "$1")
 [[ "$out" == *.apk ]] || die "La salida debe ser .apk."
@@ -45,24 +57,66 @@ node "$root/java/tests/fixture.js" "$tmp/demo.gba"
 (cd "$bundle";zip -q "$tmp/assets/compiler.zip" *)
 cp "$tmp/demo.gba" "$tmp/assets/demo.gba"
 if [[ -n ${GBA2APK_FACTORY_TEST_BUNDLE:-} ]];then cp "$tmp/assets/compiler.zip" "$GBA2APK_FACTORY_TEST_BUNDLE";fi
-classpath="$deps/ecj.jar:$deps/rhino.jar:$deps/r8.jar:$sdk/lib/apksigner.jar"
-"$JAVA_HOME/bin/javac" -source 8 -target 8 -bootclasspath "$jar" -cp "$classpath" -d "$tmp/classes" \
- "$root"/factory/src/com/gba2apk/factory/*.java "$root"/factory/app/com/gba2apk/factory/*.java
-"$JAVA_HOME/bin/jar" cf "$tmp/classes.jar" -C "$tmp/classes" .
-"$sdk/d8" --min-api 26 --lib "$jar" --output "$tmp/dex" "$tmp/classes.jar" \
- "$deps/ecj.jar" "$deps/rhino.jar" "$deps/r8.jar" "$sdk/lib/apksigner.jar"
-"$sdk/aapt2" link -I "$jar" --manifest "$root/factory/AndroidManifest.xml" -A "$tmp/assets" -o "$tmp/raw.apk"
-(cd "$tmp/dex";zip -q "$tmp/raw.apk" classes*.dex)
-python3 "$root/factory/apk-java-resources.py" "$tmp/raw.apk" \
- "$deps/ecj.jar" "$deps/rhino.jar" "$deps/r8.jar" "$sdk/lib/apksigner.jar"
-
-"$sdk/zipalign" -f 4 "$tmp/raw.apk" "$tmp/aligned.apk"
 key="${GBA2APK_DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}"
 if [[ ! -f "$key" ]];then
   mkdir -p "$(dirname -- "$key")"
   "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$key" -alias androiddebugkey -keyalg RSA -keysize 2048 \
     -validity 10000 -storepass android -keypass android -dname 'CN=Android Debug,O=Android,C=US'
 fi
+key=$(realpath -e "$key")
+jars=("$deps/ecj.jar" "$deps/rhino.jar" "$deps/r8.jar" "$sdk/lib/apksigner.jar")
+if [[ "$backend" == apkc ]];then
+  # apkc derives the platform from the highest numeric build-tools directory.
+  # Present exactly the selected pair, using a real directory for discovery.
+  revision=$(sed -n 's/^Pkg.Revision=//p' "$sdk/source.properties")
+  platform=$(basename "$(dirname "$jar")")
+  [[ "$revision" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$platform" == "android-${revision%%.*}" ]] ||
+    die "apkc requiere Platform y Build Tools con el mismo API. Ajusta ANDROID_JAR y BUILD_TOOLS_DIR."
+  project="$tmp/apkc-project"
+  apkc_sdk="$tmp/apkc-sdk"
+  sdk_tools="$apkc_sdk/build-tools/$revision"
+  mkdir -p "$project"/{src,res/values,assets,jar} "$sdk_tools" "$apkc_sdk/platforms/$platform"
+  for entry in "$(realpath -e "$sdk")"/*;do ln -s "$entry" "$sdk_tools/";done
+  ln -s "$(realpath -e "$jar")" "$apkc_sdk/platforms/$platform/android.jar"
+  cp "$root/factory/AndroidManifest.xml" "$project/"
+  cp "$root"/factory/{src,app}/com/gba2apk/factory/*.java "$project/src/"
+  cp "$tmp"/assets/* "$project/assets/"
+  cp "${jars[@]}" "$project/jar/"
+  # apkc links its manifest only when at least one resource compiles.
+  printf '%s\n' '<resources><string name="apkc_build_marker">GBA2APK</string></resources>' >"$project/res/values/apkc.xml"
+  (
+    cd "$project"
+    export ANDROID_HOME="$apkc_sdk" APKC_JOBS="${APKC_JOBS:-1}"
+    export JDK_JAVAC_OPTIONS="-source 8 -target 8 -bootclasspath \"$ANDROID_HOME/platforms/$platform/android.jar\""
+    "$apkc_bin" build --keystore "$key" --storepass android --keyalias androiddebugkey
+  )
+  test -s "$project/build/app.apk" || die "apkc no produjo build/app.apk."
+  # Rebuild the package without its intermediate signature. The compiler's
+  # Java resources go at the archive root, not under assets/.
+  python3 - "$project/build/app.apk" "$tmp/raw.apk" <<'PYZIP'
+import re, sys
+from zipfile import ZipFile
+with ZipFile(sys.argv[1]) as source, ZipFile(sys.argv[2], "w") as target:
+    names = source.namelist()
+    if len(names) != len(set(names)):
+        raise ValueError("El APK de apkc contiene entradas duplicadas")
+    if not {"AndroidManifest.xml", "classes.dex", "assets/compiler.zip", "assets/demo.gba"} <= set(names):
+        raise ValueError("El APK de apkc no contiene el manifiesto, DEX y assets esperados")
+    for item in source.infolist():
+        if not re.fullmatch(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))", item.filename, re.I):
+            target.writestr(item, source.read(item))
+PYZIP
+else
+  classpath=$(IFS=:; echo "${jars[*]}")
+  "$JAVA_HOME/bin/javac" -source 8 -target 8 -bootclasspath "$jar" -cp "$classpath" -d "$tmp/classes" \
+    "$root"/factory/src/com/gba2apk/factory/*.java "$root"/factory/app/com/gba2apk/factory/*.java
+  "$JAVA_HOME/bin/jar" cf "$tmp/classes.jar" -C "$tmp/classes" .
+  "$sdk/d8" --min-api 26 --lib "$jar" --output "$tmp/dex" "$tmp/classes.jar" "${jars[@]}"
+  "$sdk/aapt2" link -I "$jar" --manifest "$root/factory/AndroidManifest.xml" -A "$tmp/assets" -o "$tmp/raw.apk"
+  (cd "$tmp/dex";zip -q "$tmp/raw.apk" classes*.dex)
+fi
+python3 "$root/factory/apk-java-resources.py" "$tmp/raw.apk" "${jars[@]}"
+"$sdk/zipalign" -f 4 "$tmp/raw.apk" "$tmp/aligned.apk"
 "$sdk/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android \
  --key-pass pass:android --out "$tmp/signed.apk" "$tmp/aligned.apk"
 "$sdk/apksigner" verify --verbose "$tmp/signed.apk"

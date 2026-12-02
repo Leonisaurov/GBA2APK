@@ -108,3 +108,53 @@ idioma del test con `GBA2APK_TEST_LANGUAGE` y `GBA2APK_TEST_COUNTRY`.
 empaquetan en la Fábrica. Compara el Java que emite el shim con el de Node
 para los fixtures sintéticos y prueba las listas de entradas y salidas de
 la Fábrica en la JVM. No ejecuta Rhino ni genera, firma o instala un APK.
+
+### Compilar la Fábrica con apkc
+
+`factory/build.sh` prefiere **apkc** cuando está en el PATH o se proporciona
+`GBA2APK_APKC_BIN`. Si no está instalado, sigue disponible el camino SDK; usa
+`--backend sdk` para forzarlo. Pide `--backend apkc` para exigir el backend:
+un fallo de apkc no se sustituye silenciosamente por el SDK.
+
+```sh
+export JAVA_HOME=/ruta/al/jdk
+export ANDROID_HOME=/ruta/al/sdk
+export GBA2APK_APKC_BIN=/ruta/a/apkc
+bash factory/build.sh --backend apkc fabrica.apk
+GBA2APK_FACTORY_DETACHED=1 bash factory/test.sh fabrica.apk juego-sintetico.apk
+```
+
+La referencia de compatibilidad es el [fork de Leonisaurov fijado a e7bfd01](https://github.com/Leonisaurov/apkc/tree/e7bfd01bdd76f829fe6a714dabb0749298efb629).
+Si se compila desde código, requiere Go 1.24 o superior; ejecutar el binario
+no requiere Go. La ruta usa un SDK con la misma API en Platform y Build Tools.
+`ANDROID_JAR` y `BUILD_TOOLS_DIR` permiten elegir el par; se prepara una vista
+temporal para que apkc no elija otra instalación por orden de versión.
+
+- apkc dirige javac, D8, AAPT2 y el empaquetado del APK de la **Fábrica**.
+  No elimina el JDK (se probó con JDK 21) ni las herramientas del SDK, no añade Gradle y no
+  requiere `apkc-deps` ni NDK para este proyecto.
+- Compartimos la preparación del traductor y conservamos sus recursos Java
+  (mensajes y datos de ECJ, Rhino y R8). Se añaden al APK resultante antes
+  de alinearlo y firmarlo nuevamente con las herramientas del SDK. No
+  se modifica el fork de apkc ni se usa la clave pública de Termux.
+- Dentro de la aplicación no cambia el flujo: no se instala el binario
+  apkc en Android. La Fábrica genera el juego con su traductor, ECJ, D8 y
+  la firma integrada. El juego autónomo no requiere apkc ni la ROM.
+- apkc puede repartir las dependencias de la Fábrica en otro DEX. Eso no
+  cambia el mínimo declarado ni el número de DEX del juego hijo. Tanto
+  arranque de la aplicación en ART como instalación quedan fuera de la
+  prueba de host; [registro de evidencia](../java/ANDROID-VALIDATION.md).
+
+La compilación directa de diagnóstico también admite `java/build-apk.sh
+--backend apkc --demo salida.apk`. Esa ruta histórica conserva la ROM
+sintética para diagnóstico; no equivale al juego autónomo de la Fábrica.
+
+Para comparar dos compilaciones de la misma revisión, ejecuta la prueba del
+juego sintético con ambas Fábricas y luego:
+
+    bash factory/check-backend-parity.sh /ruta/al/build-tools \
+      fabrica-apkc.apk fabrica-sdk.apk juego-apkc.apk juego-sdk.apk
+
+Comprueba firmas, manifiestos, clases clave y datos del traductor, incluidos
+los recursos internos de Java. Los juegos de prueba deben contener las mismas
+entradas con el mismo contenido, aunque el ZIP y la clave de prueba difieran.
