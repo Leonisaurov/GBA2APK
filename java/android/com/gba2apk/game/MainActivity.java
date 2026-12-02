@@ -41,7 +41,7 @@ public final class MainActivity extends Activity {
     private AudioTrack sound;
     private final short[] pcm = new short[1024];
     private byte[] durable;
-    private int activeRate;
+    private int activeRate, pcmOffset, pcmLimit, pcmRate;
     private static final int LINK_PERMISSION=7213;
     private boolean foreground,requestingBluetooth;
     private Button linkButton,pauseButton;
@@ -464,24 +464,41 @@ public final class MainActivity extends Activity {
     }
 
     private void playAudio(){
-        int n=game.drainAudio(pcm);if(n==0)return;
         int rate=game.audioRate();
-        if(rate<4000||rate>48000)return;
-        if(sound==null||activeRate!=rate){
-            releaseSound();
-            int size=AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
-            try{
-                sound=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(rate)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                    .setBufferSizeInBytes(Math.max(4096,size)).build();
-                sound.play();activeRate=rate;
-            }catch(RuntimeException fail){releaseSound();return;}
+        if(pcmRate!=rate||(activeRate!=0&&activeRate!=rate))releaseSound();
+        if(rate<4000||rate>48000){game.drainAudio(pcm);return;}
+        // Try a pending suffix first, then at most one fresh block. Never
+        // overwrite samples the non-blocking sink has not accepted yet.
+        boolean hadPendingAtStart=pcmOffset!=pcmLimit;
+        for(int attempt=0;attempt<2;attempt++){
+            if(pcmOffset==pcmLimit){
+                if(attempt!=0&&!hadPendingAtStart)return;
+                pcmOffset=0;pcmLimit=game.drainAudio(pcm);pcmRate=rate;
+                if(pcmLimit==0)return;
+            }
+            if(sound==null){
+                try{
+                    int size=AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
+                    sound=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                        .setAudioFormat(new AudioFormat.Builder().setSampleRate(rate)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                        .setBufferSizeInBytes(Math.max(4096,size)).build();
+                    sound.play();activeRate=rate;
+                }catch(RuntimeException fail){releaseSound();return;}
+            }
+            int written=sound.write(pcm,pcmOffset,pcmLimit-pcmOffset,AudioTrack.WRITE_NON_BLOCKING);
+            if(written==AudioTrack.ERROR_DEAD_OBJECT){releaseTrack();return;}
+            if(written<0||written>pcmLimit-pcmOffset){releaseSound();return;}
+            pcmOffset+=written;
+            if(pcmOffset!=pcmLimit)return;
         }
-        if(sound!=null)sound.write(pcm,0,n,AudioTrack.WRITE_NON_BLOCKING);
     }
-    private void releaseSound(){if(sound!=null){sound.release();sound=null;}activeRate=0;}
+    private void releaseTrack(){
+        AudioTrack previous=sound;sound=null;activeRate=0;
+        if(previous!=null)previous.release();
+    }
+    private void releaseSound(){pcmOffset=pcmLimit=pcmRate=0;releaseTrack();}
     private void persist(){
         byte[] latest=game.save();if(Arrays.equals(latest,durable))return;
         FileOutputStream out=null;

@@ -5,7 +5,7 @@
     {
       "id": "android-playback-control",
       "domain": "Frame ownership, foreground lifecycle and pause versus local link",
-      "gates": ["app-pause", "instant-slot-storage"],
+      "gates": ["app-pause", "android-audio-contract", "instant-slot-storage"],
       "open": ["Physical Android lifecycle, state slots, rewind and timing control"]
     },
     {
@@ -251,6 +251,10 @@
     },
     "compiler-module-closure": {
       "bash": "factory/check-module-closure.sh",
+      "quick": true
+    },
+    "android-audio-contract": {
+      "bash": "java/check-android-audio-contract.sh",
       "quick": true
     },
     "instant-slot-storage": {
