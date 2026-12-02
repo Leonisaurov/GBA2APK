@@ -1,8 +1,8 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),mode=require("../mode3-bitmap-copies");
 const ROM=0x08000000,RAM=0x03000200;
-function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,traversal=false}){
-    const b=Buffer.alloc(0x1000),h=(p,v)=>b.writeUInt16LE(v,p+shift),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
+function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,traversal=false,move=false}){
+    const b=Buffer.alloc(0x1400),h=(p,v)=>b.writeUInt16LE(v,p+shift),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
     b.writeUInt32LE((0xea000000|((0xc0+shift-8)>>2))>>>0,0);b[0xb2]=0x96;
     w(0xc0,0xe59fd008);w(0xc4,0xe59f0008);w(0xc8,0xe12fff10);
     w(0xd0,0x03007f00);w(0xd4,ROM+0x101+shift);
@@ -44,6 +44,18 @@ function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,travers
         w(pos+0x88,RAM);w(pos+0x8c,ROM+0x500+shift+8*columns*rows);
         populateOrders(b,0x500+shift+8*columns*rows,columns,rows);
         w(0xd4,ROM+pos+shift+1);
+    }
+    if(move){
+        const p=0xe00,l=(inst,rd,at,v)=>{h(inst,0x4800|(rd<<8)|((at-((inst+4)&~3))/4));w(at,v);};
+        mode.moveShape().forEach((v,i)=>h(p+2*i,v));
+        for(const [i,[off,reg,value]] of [
+            [12,2,ROM+0x500+shift+8*columns*rows],[16,4,ROM+0x500+shift+8*columns*rows],
+            [20,5,ROM+0x500+shift+8*columns*rows],[24,1,0x03000100],[50,6,RAM]
+        ].entries())l(p+off,reg,p+0x200+4*i,value);
+        [0x2310,0x3410,0x3101,0x3710,0x9200,0x449b,0x9401,0x2904,0xd000,0xe73e]
+            .forEach((v,i)=>h(p+0x1ac+2*i,v));
+        h(p+0x6c,0x4770);
+        w(0xd4,ROM+p+0x3f+shift);
     }
     return b;
 }
@@ -127,8 +139,19 @@ for(const shape of [
     mutated.writeUInt16LE(0xd1c6,0xc78+shift);
     assert.equal(mode.collect(mutated).traversals.length,0);
 }
+for(const shift of [0,0x40]){
+    const b=fixture({...shapes[0],shift,traversal:true,move:true}),a=mode.collect(b);
+    assert.equal(a.moveTraversals.length,1);
+    assert.deepEqual([...a.sites.values()].filter(x=>x.role==="moveTraversal").map(x=>x.lane),[0,1,2,3]);
+    for(const [at,width,op] of [[0xfac+6,2,0x370f],[0xe40,2,0x683c],[0x1004,4,ROM+0x584+shift]]){
+        const bad=Buffer.from(b);bad.writeUIntLE(op,at+shift,width);
+        assert.equal(mode.collect(bad).traversals.length,1);
+        assert.equal(mode.collect(bad).moveTraversals.length,0);
+    }
+}
 if(process.argv[2])fs.writeFileSync(process.argv[2],fixture(
-    process.argv[3]==="--traversal"?{...shapes[0],traversal:true}:
+    ["--traversal","--move"].includes(process.argv[3])?
+        {...shapes[0],traversal:true,move:process.argv[3]==="--move"}:
     ["--atlas","--indexed"].includes(process.argv[3])?
     {columns:2,rows:2,x:0,y:0,dx:4,dy:2,shift:0,atlas:true,indexed:process.argv[3]==="--indexed"}:shapes[0]));
 console.log("PASS row-major coordinates at two layouts, exact consumer, loop bound and structural mutation");

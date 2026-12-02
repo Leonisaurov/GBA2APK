@@ -27,3 +27,25 @@ after the settled capture (80:0x20, 81:0) crosses into a different
 movement routine at 08000e94 in frame 82 and fails closed at its
 first unproved table access, 08001914. This verifies entry into
 the move path, not a completed move or matching game state.
+
+## Movement iterator consumer
+
+`bash java/check-mode3-move.sh` checks the separate movement iterator,
+using four directions at two line positions. The initialization loads
+the exact same proved permutation table three ways, derives its line
+pointers from the incoming direction, and the proved backedge advances
+one line. The four selected LDRs read a specific lane, not any word
+inside a valid-looking range. At runtime the live board base, saved
+direction, line and lane must match the actual source register.
+Wrong order, line, adjacent lane, malformed literals or backedge
+are negative controls. No other table or raw loader is added.
+
+On the official 2048 1.01 Start holdout, neutral remains unchanged
+through F100. Left after F80 proceeds through all sixteen original
+iterator reads and stops in the redraw during F82 at 08001054
+(dispatch block) on coordinates at 08001854, a different caller.
+This starting board has a single occupied cell already at the left
+edge. A Right control begins changing the board (from one occupied
+cell to temporarily all zero) but stops before completing the move,
+on a later order access at 08001984 in dispatch block 08000fda.
+Neither path establishes a completed, visually matching move.

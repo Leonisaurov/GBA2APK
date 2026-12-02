@@ -30,13 +30,21 @@ const TRAVERSAL_BODY=[
     0x2001,0x4240,0xbcf0,0xbc02,0x4708,0x2000,0xe7fa,0x46c0,
 ];
 
+const MOVE_HEAD=[
+    0xb5f0,0x465f,0x4656,0x4644,0x464d,0xb4f0,0xffff,0x0183,0xffff,0x18d7,0xffff,0x1d1a,
+    0xffff,0x18a4,0x3204,0x18aa,0x6809,0x46a2,0x330c,0xb099,0x18ed,0x0080,0x4693,0x4652,
+    0x9117,0xffff,0x2100,0x9016,0x9501,0x9200,0x4688,0x9c00,0x683d,0x6820,0x465c,0x6824,
+    0x00aa,0x0085,0x4684,0x9510,0x59a8,0x9402,0x00a5,0x9c01,0x6824,
+    0x9013,0x59a8,0x9511,0x00a5,0x9014,0x59a8,0x940d,0x9512,0x9015,
+];
+
 const ROM=0x08000000,MAX_PIXELS=192*1024;
 const ROLES=[[0x0c,"width"],[0x1e,"height"],[0x112,"word"],[0x13a,"tailIndexed"],[0x184,"tail"]];
 const hex=n=>"0x"+(n>>>0).toString(16);
 
 function collect(rom){
     const entries=[],images=[],sites=new Map(),byBase=new Map(),owners=new Map();
-    const result={images,sites,owners,grids:[],atlases:[],indexedConsumers:[],traversals:[]},size=rom.length;
+    const result={images,sites,owners,grids:[],atlases:[],indexedConsumers:[],traversals:[],moveTraversals:[]},size=rom.length;
     const fit=(p,n)=>p>=0xc0&&p+n<=size,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const match=(mask,value)=>rom.matchHalfwords?rom.matchHalfwords(mask,value,0xc0,size-1):
         (function*(){for(let p=0xc0;p+2<=size;p+=2)if((h(p)&mask)===value)yield p;})();
@@ -219,6 +227,28 @@ function collect(rom){
         for(const [off,rowOffset,rd] of reads)
             sites.set(ROM+p+off,{role:"traverse",table:table.value,grid,rowOffset,rd,first:off===8});
     }
+    // Independent movement walker: R0 selects one of the four
+    // proved orders, and each pass advances exactly one board line.
+    for(const p of match(0xffff,MOVE_HEAD[0])){
+        const back=p+0x1ac;
+        if(!fit(p,MOVE_HEAD.length*2)||!fit(back,20)||
+            !MOVE_HEAD.every((v,i)=>v===0xffff||h(p+2*i)===v)||
+            ![0x2310,0x3410,0x3101,0x3710,0x9200,0x449b,0x9401,0x2904,0xd000,0xe73e]
+                .every((v,i)=>h(back+i*2)===v))continue;
+        const a=ldr(p+12,2),b=ldr(p+16,4),c=ldr(p+20,5),other=ldr(p+24,1),board=ldr(p+50,6);
+        if(!a||!b||!c||!other||!board||a.value!==b.value||a.value!==c.value)continue;
+        const plan=result.traversals.find(t=>t.table===a.value&&t.grid.cell===board.value);
+        if(!plan)continue;
+        const start=plan.table-ROM,end=start+16*plan.grid.count;
+        if([a,b,c,other,board].some(q=>intersects(start,end,q.literal,q.literal+4))||
+            intersects(start,end,p,p+MOVE_HEAD.length*2)||intersects(start,end,back,back+20))continue;
+        const reads=[[0x40,7,5],[0x42,4,0],[0x46,4,4],[0x58,4,4]];
+        if(reads.some(([offset])=>sites.has(ROM+p+offset)))continue;
+        result.moveTraversals.push({...plan,entry:ROM+p});
+        reads.forEach(([offset,baseReg,rd],lane)=>{
+            sites.set(ROM+p+offset,{role:"moveTraversal",table:plan.table,grid:plan.grid,baseReg,rd,lane});
+        });
+    }
     for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile,update}] of candidates){
         const counts=update?updateCounts:consumerCounts,count=counts.get(target)??0;
         if(count>=32||prior!==undefined&&!owners.has(ROM+prior+5))continue;
@@ -281,6 +311,18 @@ function expression(site,fallback){
         return `if(R[5]>=${hex(cell)}&&R[5]<${hex(cell+bytes)}&&((R[5]-${hex(cell)})&3)==0&&
             R[6]==${hex(coords)}+2*(R[5]-${hex(cell)})&&R[9]==${hex(cell+bytes)}){
             R[${role==="gridX"?1:2}]=${off};
+        }else { ${fallback} }`;
+    }
+    if(role==="moveTraversal"){
+        const {grid,table,lane,baseReg,rd}=site,order="g.rw(R[13]+88)",i=`(R[1]*4+${lane})`;
+        // For this unrolled 4×4 consumer the column is R1 and the
+        // lane is embedded in the particular original LDR.
+        const value=`(${order}==0?${lane*4}+R[1]:${order}==4?${i}:${order}==8?15-${i}:${(3-lane)*4}+R[1])`;
+        return `if(R[6]==${hex(grid.cell)}&&R[1]>=0&&R[1]<4&&(R[13]&3)==0&&
+            ((R[13]>=0x02000000&&R[13]<=0x0203ff78)||(R[13]>=0x03000000&&R[13]<=0x03007f78))&&
+            ${order}>=0&&${order}<16&&(${order}&3)==0&&
+            R[${baseReg}]==${hex(table+4*lane)}+16*(R[1]+${order})){
+            R[${rd}]=${value};
         }else { ${fallback} }`;
     }
     if(role==="traverse"){
@@ -376,4 +418,4 @@ final class NativeMode3Bitmaps {
 }
 `);
 }
-module.exports={collect,expression,emitJava,blitterShape:()=>BODY.slice(),traversalShape:()=>TRAVERSAL_BODY.slice(),permutationTable};
+module.exports={collect,expression,emitJava,blitterShape:()=>BODY.slice(),traversalShape:()=>TRAVERSAL_BODY.slice(),moveShape:()=>MOVE_HEAD.slice(),permutationTable};
