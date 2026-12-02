@@ -42,12 +42,41 @@ jobs:
           mkdir -p "$SMOKE_WORK/diag"
           exec > >(tee "$SMOKE_WORK/diag/build.log") 2>&1
           export JAVA_HOME="${JAVA_HOME_21_X64:?GitHub JDK 21 missing}"
-          export ANDROID_HOME="${ANDROID_HOME:?Android SDK missing}"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          test -x "$JAVA_HOME/bin/javac"
+          tools_bin=
+          while IFS= read -r candidate; do
+            if [[ -x "$candidate/sdkmanager" && -x "$candidate/avdmanager" ]]; then
+              tools_bin="$candidate"
+              break
+            fi
+          done < <(
+            printf '%s\n' "$ANDROID_HOME/cmdline-tools/latest/bin"
+            printf '%s\n' "$ANDROID_HOME"/cmdline-tools/[0-9]*/bin | LC_ALL=C sort -Vr
+          )
+          if [[ -z "$tools_bin" ]]; then
+            echo "sdkmanager and avdmanager not found under $ANDROID_HOME/cmdline-tools" >&2
+            exit 1
+          fi
+          printf 'JAVA_HOME=%s\nANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' \
+            "$JAVA_HOME" "$ANDROID_HOME" "$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME/bin" "$ANDROID_HOME/platform-tools" "$tools_bin" >> "$GITHUB_PATH"
+          printf 'Using Android command-line tools at %s\n' "$tools_bin"
           export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
           export BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
           export GBA2APK_FACTORY_DEPS="$SMOKE_WORK/deps"
           export GBA2APK_DEBUG_KEYSTORE="$SMOKE_WORK/debug.keystore"
-          timeout 300s sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          sdk_packages=()
+          [[ -r "$ANDROID_JAR" ]] || sdk_packages+=('platforms;android-35')
+          if [[ ! -x "$BUILD_TOOLS_DIR/aapt2" || ! -x "$BUILD_TOOLS_DIR/d8" ||
+                ! -x "$BUILD_TOOLS_DIR/zipalign" || ! -x "$BUILD_TOOLS_DIR/apksigner" ||
+                ! -r "$BUILD_TOOLS_DIR/lib/apksigner.jar" ]]; then
+            sdk_packages+=('build-tools;35.0.0')
+          fi
+          if (( ${#sdk_packages[@]} )); then
+            timeout 300s "$tools_bin/sdkmanager" --sdk_root="$ANDROID_HOME" "${sdk_packages[@]}"
+          fi
           python3 factory/ci/smoke-pixels.py --self-test
           bash factory/build.sh --backend sdk "$SMOKE_WORK/factory.apk"
           GBA2APK_FACTORY_DETACHED=1 bash factory/test.sh "$SMOKE_WORK/factory.apk" "$SMOKE_WORK/child.apk"
