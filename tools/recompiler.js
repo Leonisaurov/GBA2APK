@@ -1757,6 +1757,23 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
             const pos=literal-ROM_BASE;
             if((literal&3)===0&&pos>=0xc0&&pos+4<=rom.length)target=romU32(pos);
           }
+          if(bx&&target===null&&r<13&&n>=2&&seenLocal.has(a-8)&&
+              romU32(off-4)===((0xe2800001|(r<<16)|(r<<12))>>>0)){
+            // Some startup veneers store the untagged Thumb label and set
+            // its mode bit in ARM with ADD #1. Only prove this when both
+            // unconditional producers ran contiguously in this block.
+            const load=romU32(off-8);
+            if(((load&0xff7ff000)>>>0)===((0xe51f0000|(r<<12))>>>0)){
+              const literal=a+((load&0x800000)?1:-1)*(load&4095),pos=literal-ROM_BASE;
+              if((literal&3)===0&&pos>=0xc0&&pos+4<=erasedTail&&
+                  (literal+4<=a-8||literal>=a+4)){
+                const raw=romU32(pos);
+                if(!(raw&1)&&raw>=ROM_BASE+0xc0&&raw-ROM_BASE+2<=erasedTail&&
+                    (raw+2<=a-8||raw>=a+4)&&(raw+2<=literal||raw>=literal+4))
+                  target=raw|1;
+              }
+            }
+          }
           if(seedTarget(target===null||bx?target:target&~3))auditExit=null;
         }
       }

@@ -24,6 +24,7 @@
         "arm-predication",
         "arm-predicated-adr-tail",
         "arm-literal-pc-evidence",
+        "arm-literal-tagged-thumb",
         "thumb-link-halves",
         "sequential-rom-boundary",
         "thumb-relift-link-boundary",
@@ -308,6 +309,10 @@
     },
     "sequential-rom-boundary": {
       "bash": "java/check-sequential-rom-boundary.sh",
+      "quick": true
+    },
+    "arm-literal-tagged-thumb": {
+      "node": "tools/tests/arm-literal-tagged-thumb.js",
       "quick": true
     },
     "arm-literal-pc-evidence": {
