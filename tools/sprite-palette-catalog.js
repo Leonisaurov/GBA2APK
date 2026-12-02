@@ -267,8 +267,14 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
                                     // Not a palette asset by location. The
                                     // actual halfword copy is typed only
                                     // if all 32 bytes can be reconstructed
-                                    // as independently decoded commands.
-                                    const packed=Array.from({length:8},(_,j)=>animWord(source+4*j));
+                                    // as independently decoded commands or the
+                                    // exact table head on the last word.
+                                    const packed=Array.from({length:8},(_,j)=>{
+                                        const addr=source+4*j;
+                                        // A view ending at the proved
+                                        // first pointer may include it.
+                                        return j===7&&addr===q+4?tableHead:animWord(addr);
+                                    });
                                     if(packed.some(x=>x===null))break;
                                     loader.rows.set(p,{addr:p,data:source,tag:tag&65535});
                                     sources.push({helper:loader.helper,source,bytes:32,typedWords:packed});

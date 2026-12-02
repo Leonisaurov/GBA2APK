@@ -249,11 +249,12 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
             withPointers.writeUInt32LE(type===3?65535:v|(flags<<16),abs(offset));
             frames.set(offset,{offset,type,v,flags});
         }
-        const pointers=new Map([0,4,8].map(d=>[table+d,head]));
+        const pointers=new Map([0,4,8,12,16].map(d=>[table+d,d===12?head+4:head]));
         for(const [at,value] of pointers)withPointers.writeUInt32LE(value,abs(at));
         const bridge=inspect(withPointers,full,frames,pointers);
-        assert.equal(bridge.catalogBoundaries.animationPointerSourcesLowered,1);
+        assert.equal(bridge.catalogBoundaries.animationPointerSourcesLowered,2);
         assert(bridge.sources.some(row=>row.source===head&&row.typedWords.length===8&&row.typedWords[7]===65535));
+        assert(bridge.sources.some(row=>row.source===head+4&&row.typedWords[7]===head));
         const missing=new Map(frames);missing.delete(head+4*2);
         assert.equal(inspect(withPointers,full,missing,pointers).catalogBoundaries.animationPointerSourcesLowered,0);
         for(const off of [pairPal+4,pairPal+8]){
