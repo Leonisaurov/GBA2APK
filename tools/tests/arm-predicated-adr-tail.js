@@ -11,7 +11,14 @@ try{
         ["predicated-producer",0x2c0,false,(b,w)=>w(0x200,b.readUInt32LE(0x200)&0x0fffffff),false],
         ["wrong-register",0x2c0,false,(b,w)=>w(0x204,0x112fff14),false],
         ["misaligned-arm",0x2c2,false,null,false],
-        ["outside",0x2c0,false,(b,w)=>w(0x200,0xe28f3c04),false]
+        ["outside",0x2c0,false,(b,w)=>w(0x200,0xe28f3c04),false],
+        ["literal-arm",0x2c0,false,(b,w)=>{w(0x200,0xe59f30f8);w(0x300,base+0x2c0);},true],
+        ["literal-thumb",0x258,true,(b,w)=>{w(0x200,0xe51f3048);w(0x1c0,base+0x259);},true],
+        ["literal-conditional",0x2c0,false,(b,w)=>{w(0x200,0x059f30f8);w(0x300,base+0x2c0);},false],
+        ["literal-misaligned",0x2c0,false,(b,w)=>{w(0x200,0xe59f30fa);w(0x300,base+0x2c0);},false],
+        ["literal-writeback",0x2c0,false,(b,w)=>{w(0x200,0xe5bf30f8);w(0x300,base+0x2c0);},false],
+        ["literal-in-header",0x2c0,false,(b,w)=>{w(0x200,0xe51f314c);w(0xbc,base+0x2c0);},false],
+        ["literal-target-self",0x2c0,false,(b,w)=>{w(0x200,0xe59f30f8);w(0x300,base+0x300);},false],
     ]){
         const rom=Buffer.alloc(0x400),w=(p,v)=>rom.writeUInt32LE(v>>>0,p);
         w(0,0xea00007e);rom[0xb2]=0x96;
@@ -36,5 +43,5 @@ try{
             if(process.argv[2])fs.cpSync(out,path.join(process.argv[2],name),{recursive:true});
         }
     }
-    console.log("PASS predicated ADR/BX tail discovers aligned ARM and Thumb targets, rejects four unknown producers/destinations");
+    console.log("PASS predicated ADR or literal LDR/BX discovers aligned ARM and Thumb targets and rejects nine unproved forms");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

@@ -1616,11 +1616,24 @@ function buildBlockTop(addr, thumb, queue) {
         const previous=romU32(off-4);
         const linked=n>=2&&seenLocal.has(a-8)&&(previous===0xe1a0e00f||previous===0xe28fe000);
         const producer=linked?a-8:a-4;
-        const target=armAdrTarget(linked?romU32(off-8):previous,producer,instr&15);
+        const op=linked?romU32(off-8):previous,reg=instr&15;
+        let target=armAdrTarget(op,producer,reg),pool=-1;
+        // Word LDR [PC,#±imm] without writeback. Cartridge contents are
+        // immutable; an aligned literal gives the same pointer in detached Java.
+        if(target===null&&((op&0xff7f0000)>>>0)===0xe51f0000&&(op>>>12&15)===reg){
+          const literal=producer+8+((op&0x800000)?1:-1)*(op&4095);
+          const pos=literal-ROM_BASE;
+          if((literal&3)===0&&pos>=0xc0&&pos+4<=erasedTail&&
+              (literal+4<=producer||literal>=a+4)){
+            pool=literal;
+            target=romU32(pos);
+          }
+        }
         if(target!==null&&(target&1||!(target&3))){
           const address=target&~1,thumb=!!(target&1),width=thumb?2:4;
           if(address>=ROM_BASE+0xc0&&address-ROM_BASE+width<=erasedTail&&
-              (address<producer||address>=a+4)){
+              (address<producer||address>=a+4)&&
+              (pool<0||address+width<=pool||address>=pool+4)){
             succs.push({addr:address,thumb},{addr:a+4,thumb:false});
             closedPredicatedVeneer=true;
           }

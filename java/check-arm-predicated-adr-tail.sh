@@ -22,10 +22,10 @@ final class PredicatedAdrTailProbe {
   }
 }
 JAVA
-for trial in arm-forward arm-back thumb; do
+for trial in arm-forward arm-back thumb literal-arm literal-thumb; do
   "${j}javac" --release 8 -d "$d/$trial/classes" "$d/$trial/"*.java \
     "$root"/java/src/com/gba2apk/game/*.java "$d/PredicatedAdrTailProbe.java"
-  thumb=false; [[ "$trial" != thumb ]] || thumb=true
+  thumb=false; [[ "$trial" != *thumb ]] || thumb=true
   "${j}java" -cp "$d/$trial/classes" com.gba2apk.game.PredicatedAdrTailProbe "$thumb"
 done
-echo 'PASS six detached JVM paths: both predicates, forward and backward ARM and Thumb state'
+echo 'PASS ten detached JVM paths: both predicates, ADR and literal LDR, ARM and Thumb state'
