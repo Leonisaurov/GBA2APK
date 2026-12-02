@@ -163,6 +163,12 @@ function classify(rom,bank,details=false){
                 if(t<begin+2||t>p-4)return false;
             }
         }
+        // The flat proof has the same entry precondition as a deeper
+        // frame. Validate it after all CFG predecessors are collected:
+        // a separately discovered root or branch can bypass PUSH.
+        const frame=new Set();
+        for(let q=begin+2;q<=p;q+=2)frame.add(2*q+1);
+        framedReturns.set(2*p+1,{entry:2*begin+1,frame});
         return true;
     }
     // Follow the saved-link frame through ordinary Thumb-1 control flow,
