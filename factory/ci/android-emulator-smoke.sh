@@ -27,6 +27,9 @@ trap on_exit EXIT
 adb_run shell getprop sys.boot_completed | tr -d '\r' | grep -Fx 1
 adb_run shell input keyevent KEYCODE_WAKEUP
 adb_run shell wm dismiss-keyguard
+# A clean AVD displays a delayed, touch-blocking full-screen tutorial.
+adb_run shell settings --user current put secure immersive_mode_confirmations confirmed
+adb_run shell settings --user current get secure immersive_mode_confirmations | tr -d '\r' | grep -Fx confirmed
 timeout --kill-after=3s 35s adb -s emulator-5554 install "$work/child.apk" | grep -Eq '^Success\r?$'
 timeout --kill-after=3s 30s adb -s emulator-5554 shell am start -W -n "$component" | tee "$diag/launch.log"
 grep -Eq '^Status: ok\r?$' "$diag/launch.log"
