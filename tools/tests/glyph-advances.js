@@ -4,7 +4,7 @@ const api=require("../menu-text-lowering"),ROM=0x08000000;
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"glyph-advances-"));
 try{
     for(const [p,start] of [[0x200,0x492],[0x302,0x1a0]]){
-        const b=Buffer.alloc(0x1700),base=ROM+start,pool=(p+0x60)&~3;
+        const b=Buffer.alloc(0x1900),base=ROM+start,pool=(p+0x60)&~3;
         const h=(n,v)=>b.writeUInt16LE(v,n),w=(n,v)=>b.writeUInt32LE(v,n);
         const ops=[0xb570,0x6844,0x0001,0x2c00,0xdd20,0x2200,0x2000,
             0x4e00|((pool-((p+18)&~3))/4),0x1c65,0xe008,0x3b20,0x005b,0x18f3,0x785b,
@@ -24,16 +24,16 @@ try{
             x=>x.writeUInt16LE(0x2b21,p+46), // wrong space decision
             x=>x.writeUInt32LE(base+1,pool),  // odd source
             x=>x.writeUInt32LE(ROM+p,pool),   // code mistaken for data
-            x=>x.writeUInt32LE(ROM+0x1650,pool), // truncated extent
+            x=>x.writeUInt32LE(ROM+0x1850,pool), // truncated extent
             x=>x[start+189]=0,               // invalid final printable width
         ]){
             const bad=Buffer.from(b);edit(bad);
             assert.equal(api.prepareGlyphAdvances(bad).sites.size,0);
         }
-        const renderA=0x710+(p&0x3e), renderB=0x890+(p&0x3e), atlas=ROM+0xb00;
+        const renderA=0x710+(p&0x3e), renderB=0x890+(p&0x3e), atlas=ROM+0xc00;
         function writeRenderer(origin,ops,literals,tail=[]){
             ops.forEach((op,i)=>h(origin+2*i,op));
-            const pool=(origin+0x100)&~3;
+            const pool=(origin+(tail.length?0x300:0x100))&~3;
             literals.forEach(([pc,rd,value],i)=>{
                 const at=origin+pc, target=pool+4*i;
                 h(at,0x4800|(rd<<8)|((target-((at+4)&~3))/4));w(target,value);
@@ -51,7 +51,7 @@ try{
         for(const [address,kind] of [[renderA+0x46,"glyphAdvance"],[renderA+0x5c,"glyphShift"],
             [renderB+0x34,"glyphShift"],[renderB+0xe2,"glyphAdvance"]])
             assert.match(combined.sites.get(ROM+address),new RegExp(kind));
-        const bank={source:ROM+renderB-8,dest:0x03000be0|(renderB&3),bytes:0x118};
+        const bank={source:ROM+renderB-8,dest:0x03000be0|(renderB&3),bytes:0x318};
         const inst={thumb:true,width:2,offset:8+0x34};
         assert.equal(api.relocatedGlyphMetric(combined,bank,inst),combined.sites.get(ROM+renderB+0x34));
         assert.equal(api.relocatedGlyphMetric(combined,{...bank,dest:bank.dest+0x104},inst),
@@ -59,7 +59,7 @@ try{
         for(const [wrongOwner,wrongInst] of [
             [{...bank,source:bank.source+4},inst], // same runtime PC, different ROM opcode
             [{...bank,source:bank.source+12},{...inst,offset:inst.offset-12}], // same ROM opcode, clipped owner
-            [{...bank,bytes:0x100},inst], // excludes the literal pool
+            [{...bank,bytes:0x300},inst], // excludes the literal pool
             [{...bank,dest:bank.dest+2},inst], // changed PC alignment
             [bank,{...inst,thumb:false}],[bank,{...inst,width:4}],
         ])assert.equal(api.relocatedGlyphMetric(combined,wrongOwner,wrongInst),null);
@@ -69,15 +69,44 @@ try{
             const bad=Buffer.from(b);bad.writeUInt16LE(value,address);
             assert.equal(api.prepareGlyphAdvances(bad).sites.size,count);
         }
+        const setOps=(at,ops)=>ops.forEach((op,i)=>h(renderB+at+2*i,op));
+        const source=atlas-ROM;
+        for(let i=0;i<94*8;i++)w(source+4*i,(0xe1f030ba*(i+1))>>>0);
+        w(source+94*32,0xdeadf00d);
+        setOps(0x56,[0x1808,0x423d,0xd152,0x6819,0x2900,0xd003,0x4131,0x6804,0x4321,0x6001]);
+        setOps(0xca,[0x69db,0x2b00,0xd004,0x9900,0x410b,0x69c1,0x430b,0x61c3]);
+        setOps(0x12e,[0x681c,0x3d01,0x4449,0x9502,0x46a1,0x44d4,0x2c00,0xd017,0x9d00,0x412c,0x4665,0x402c,0x40b4,0x46a2,0x6804,0x46a3,0x4654,0x465d,0x432c,0x6004,0x464c,0x9d01,0x412c,0x9d02,0x402c,0x46a1,0x680c,0x46a2,0x464c,0x4655,0x432c,0x600c]);
+        setOps(0x2be,[0x69db,0x2b00,0xd100,0xe709,0x1d,0x9c00,0x4125,0x4664,0x402c,0x25,0x40b5,0x69c6,0x432e,0x61c6,0x9801,0x4103,0x9802,0x4018,0x3,0x69c8,0x4303,0x61cb,0xe6f6]);
+        for(let row=1;row<7;row++){
+            const n=row*0x40;
+            setOps(0x6a+(row-1)*16,[0x6819+n,0x2900,0xd004,0x9c00,0x4121,0x6804+n,0x4321,0x6001+n]);
+            setOps(0x16e+(row-1)*56,[0x681c+n,0x46a1,0x2c00,0xd017,0x9d00,0x412c,0x4665,0x402c,0x40b4,0x46a2,0x6804+n,0x46a3,0x4654,0x465d,0x432c,0x6004+n,0x464c,0x9d01,0x412c,0x9d02,0x402c,0x46a1,0x680c+n,0x46a2,0x464c,0x4655,0x432c,0x600c+n]);
+        }
+        const withAtlas=api.prepareGlyphAdvances(b);
+        assert.equal(withAtlas.sites.size,21);
+        assert.equal(withAtlas.atlasRows.get(atlas).length,94*8);
+        assert.equal(withAtlas.atlasRows.get(atlas).at(-1),b.readUInt32LE(source+94*32-4));
+        for(const [off,value] of [[0x58,0x423c],[0x6a,0x6819],[0x2be,0x69cb],[0xd8,0x6000]]){
+            const bad=Buffer.from(b);bad.writeUInt16LE(value,renderB+off);
+            const p=api.prepareGlyphAdvances(bad);
+            assert.equal(p.sites.size,5);assert.equal(p.atlasRows.size,0);
+        }
+        for(const [off,row,split] of [[0x5c,0,false],[0xca,7,false],[0x12e,0,true],[0x2be,7,true]]){
+            const copied={thumb:true,width:2,offset:8+off};
+            assert.match(api.relocatedGlyphMetric(withAtlas,bank,copied),new RegExp(`,${row},${split}\\);`));
+        }
         const out=path.join(dir,String(p));fs.mkdirSync(out);
         api.emit(out,new Map(),new Map(),new Map(),new Map(),
-            new Map(),new Map(),new Map(),new Map(),new Map(),new Map(),combined.banks,combined.offsets);
+            new Map(),new Map(),new Map(),new Map(),new Map(),new Map(),withAtlas.banks,withAtlas.offsets,withAtlas.atlasRows);
         const java=fs.readFileSync(path.join(out,"NativeMenuText.java"),"utf8");
         assert.match(java,/base==expected&&d>=2&&d<=188&&\(d&1\)==0/);
         assert.match(java,/return g\.rb\(address\+1\)/);
         assert.match(java,new RegExp(widths.join("")));
         assert.match(java,/return g\.rb\(address\)/);
         assert.match(java,new RegExp(shifts.join("")));
+        assert.match(java,/row>=0&&row<8&&\(\(cursor&7\)!=0\)==split&&d>=0&&d<3008&&\(d&31\)==0/);
+        assert.match(java,/return g\.rw\(address\+\(row<<2\)\)/);
+        assert.doesNotMatch(java,/deadf00d/i);
     }
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
 console.log("PASS relocated printable glyph widths, guarded emitted lane, and rejected variants");

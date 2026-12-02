@@ -1345,7 +1345,7 @@ function prepareGlyphAdvances(rom){
         sites.set(ROM+p+26,`R[3]=NativeMenuText.glyphAdvance(g,R[3],R[6],${hex(base)});`);
         if(sites.size>16)return {sites:new Map(),banks:new Map()};
     }
-    const offsets=new Map(),relocated=new Map();
+    const offsets=new Map(),relocated=new Map(),atlasRows=new Map();
     const renderer=[
         {start:0x920a, pre:2, length:0x64, table:0, atlas:4,
             shape:[null,0x920a,null,0x9211,0x2207,0x2700,0x9316,0x464b,0x4692,null,0x2400,0x4693,0x9114,0x3a,0x9515,0x9317,0xe004,0x9b09,0x3401,0x3206,0x42a3,0xd073,0x6873,0x42a3,0xd200,0xe0ad,0x6833,0x5d1b,0x1f,0x3f20,0x2b20,0xd0f0,0x9d0a,0x7f,0x19e9,0x7849,0x4688,0x9911,0x468c,0x3b21,0x15b,0x990f,0x449c,0x9b10,0x8,0x4699,0x5ded,0x3108,0xad,0x9506],
@@ -1380,10 +1380,39 @@ function prepareGlyphAdvances(rom){
                 sites.set(site,`R[${d}]=NativeMenuText.${kind}(g,${address},R[${reg}],${hex(base)});`);
                 relocated.set(site,{start:ROM+p,end:ROM+Math.max(metrics.end,tiles.end)});
             }
-            if(sites.size>24)return {sites:new Map(),banks:new Map(),offsets:new Map()};
+            if(r.tail&&p+0x2ec<=rom.length&&proveGlyphRowPainters(h,p)){
+                const rows=[];
+                for(let i=0;i<94*8;i++)rows.push(w(a+4*i));
+                atlasRows.set(atlas,rows);
+                for(let row=0;row<8;row++){
+                    for(const split of [false,true]){
+                        const at=split?(row===0?0x12e:0x16e+(row-1)*56):(row===0?0x5c:0x6a+(row-1)*16);
+                        const site=ROM+p+at, rd=row===7?3:split?4:1;
+                        sites.set(site,`R[${rd}]=NativeMenuText.glyphRow(g,R[3],R[7],${hex(atlas)},${row},${split});`);
+                        relocated.set(site,{start:ROM+p,end:ROM+Math.max(metrics.end,tiles.end)});
+                    }
+                }
+            }
+            if(sites.size>128)return {sites:new Map(),banks:new Map(),offsets:new Map()};
         }
     }
-    return {sites,banks,offsets,relocated};
+    return {sites,banks,offsets,relocated,atlasRows};
+}
+// Keep the original row compositing. These proofs establish only the
+// atlas word operands of both branches and their eight row displacements.
+function proveGlyphRowPainters(h,p){
+    const match=(off,ops)=>ops.every((op,i)=>h(p+off+2*i)===op);
+    if(!match(0x56,[0x1808,0x423d,0xd152])||
+        !match(0x5c,[0x6819,0x2900,0xd003,0x4131,0x6804,0x4321,0x6001])||
+        !match(0xca,[0x69db,0x2b00,0xd004,0x9900,0x410b,0x69c1,0x430b,0x61c3])||
+        !match(0x12e,[0x681c,0x3d01,0x4449,0x9502,0x46a1,0x44d4,0x2c00,0xd017,0x9d00,0x412c,0x4665,0x402c,0x40b4,0x46a2,0x6804,0x46a3,0x4654,0x465d,0x432c,0x6004,0x464c,0x9d01,0x412c,0x9d02,0x402c,0x46a1,0x680c,0x46a2,0x464c,0x4655,0x432c,0x600c])||
+        !match(0x2be,[0x69db,0x2b00,0xd100,0xe709,0x1d,0x9c00,0x4125,0x4664,0x402c,0x25,0x40b5,0x69c6,0x432e,0x61c6,0x9801,0x4103,0x9802,0x4018,0x3,0x69c8,0x4303,0x61cb,0xe6f6]))return false;
+    for(let row=1;row<7;row++){
+        const n=row*0x40;
+        if(!match(0x6a+(row-1)*16,[0x6819+n,0x2900,0xd004,0x9c00,0x4121,0x6804+n,0x4321,0x6001+n])||
+            !match(0x16e+(row-1)*56,[0x681c+n,0x46a1,0x2c00,0xd017,0x9d00,0x412c,0x4665,0x402c,0x40b4,0x46a2,0x6804+n,0x46a3,0x4654,0x465d,0x432c,0x6004+n,0x464c,0x9d01,0x412c,0x9d02,0x402c,0x46a1,0x680c+n,0x46a2,0x464c,0x4655,0x432c,0x600c+n]))return false;
+    }
+    return true;
 }
 // RAM PCs are not identities: a copy plan must cover both the renderer and
 // its PC-relative metric/atlas literals at the same alignment.
@@ -1394,7 +1423,7 @@ function relocatedGlyphMetric(plan,bank,ins){
     if(!owner||bank.source>owner.start||bank.source+bank.bytes<owner.end)return null;
     return plan.sites.get(site)??null;
 }
-function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,glyphAdvances,glyphShifts){
+function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,glyphAdvances,glyphShifts,glyphRows){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
     lines.push("    static int read(Game g,int p){");
@@ -1433,6 +1462,21 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
         for(const [bank,shifts] of glyphShifts)
             lines.push(`        case ${hex(bank)}:return "${shifts.join("")}".charAt((d>>>1)-1)-'0';`);
         lines.push("        }return g.rb(address);","    }");
+    }
+    if(glyphRows?.size){
+        lines.push("    static int glyphRow(Game g,int address,int cursor,int atlas,int row,boolean split){",
+            "        int d=address-atlas;",
+            "        if(row>=0&&row<8&&((cursor&7)!=0)==split&&d>=0&&d<3008&&(d&31)==0)switch(atlas){");
+        for(const [base,rows] of glyphRows)lines.push(`        case ${hex(base)}:return glyphAtlas${base}((d>>>2)+row);`);
+        lines.push("        }return g.rw(address+(row<<2));","    }");
+        // Chunk each table so multiple independent fonts cannot inflate
+        // the containing class initializer past the JVM method limit.
+        for(const [base,rows] of glyphRows){
+            lines.push(`    private static int glyphAtlas${base}(int index){switch(index>>>7){`);
+            for(let i=0;i<rows.length;i+=128)lines.push(`        case ${i>>>7}:return G${base}Rows${i>>>7}.DATA[index&127];`);
+            lines.push("        default:throw new AssertionError();}}");
+            for(let i=0;i<rows.length;i+=128)lines.push(`    private static class G${base}Rows${i>>>7}{static final int[] DATA={${rows.slice(i,i+128).map(hex).join(",")}};}`);
+        }
     }
     if(fontMetrics?.size){
         lines.push("    static int metric(Game g,int p,int base){int i=p-base;switch(base){");
