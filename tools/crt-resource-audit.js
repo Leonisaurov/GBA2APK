@@ -895,8 +895,19 @@ function crtVblankPrefix(rom,row,irq){
         }
     }
     const auxAudio=audio?crtAudioAux(rom,row,irq,at,base):null;
-    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],ownerCall,setupCall,queueLoop,audio,auxAudio,
-        boundaries:[...(ownerCall?[]:[0x38]),0x9a,...(audio?[0x12a,...(auxAudio?[]:[0x18a])]:[0xac,queueLoop?0x120:0xc2]),
+    let sceneCall=null;
+    if(ownerCall&&[0x781a,0x2a00,0xd006,0x2200,0x69a0,0x701a,0x6803,0x681b]
+        .every((op,i)=>h(at+0x8a+2*i)===op)){
+        const site=0x9a,hi=h(at+site),lo=h(at+site+2),
+            veneer=site+4+((hi<<21)>>9)+2*(lo&2047);
+        if((hi&0xf800)===0xf000&&(lo&0xf800)===0xf800&&veneer===ownerCall.veneer){
+            const proven=require("./thumb-scene-methods").prepare(rom).tables;
+            const targets=[...new Set([...proven.values()].map(x=>x.irq))];
+            if(targets.length)sceneCall={site,veneer,targets};
+        }
+    }
+    return {entry,base,scalars:[half,word],scalarLoads:[base+0x2c,base+0x84],ownerCall,setupCall,queueLoop,audio,auxAudio,sceneCall,
+        boundaries:[...(ownerCall?[]:[0x38]),...(sceneCall?[]:[0x9a]),...(audio?[0x12a,...(auxAudio?[]:[0x18a])]:[0xac,queueLoop?0x120:0xc2]),
             ...(setupCall?[]:[0x1c8])]};
 }
 function crtAudioAux(rom,row,irq,at,base){

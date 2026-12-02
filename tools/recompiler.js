@@ -2110,7 +2110,9 @@ if (javaDir) {
     const guard=bank.guardedCalls?.find(c=>c.offset===ins.offset);
     if(guard){
       const value=guard.literalOffset===undefined?`R[${guard.reg}]`:`g.rw(${bank.dest+guard.literalOffset}u)`;
-      const denied=(guard.targets||[guard.target]).map(t=>`${value}!=${t}u`).join("&&");
+      const notTarget=targets=>targets.map(t=>`${value}!=${t}u`).join("&&");
+      const denied=guard.origins?guard.origins.map(o=>
+        `(R[14]!=${o.link}u||(${notTarget(o.targets)}))`).join("&&"):notTarget(guard.targets||[guard.target]);
       lines.push(`if(${denied})g.unsupported("destino de llamada RAM no comprobado");`);
     }
     if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);
