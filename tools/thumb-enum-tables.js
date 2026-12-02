@@ -606,6 +606,7 @@ function prepare(rom,world=[]){
     }
     // Small delay-scale selector: accept the table only behind the
     // unsigned 0..2 branch, exact address arithmetic and counter consumer.
+    const delayTables=new Map();
     for(const p of find(rom,0xffff,0x6913,HEADER+92,rom.length-12)){
         const l=h(p-8),limit=h(p-74);
         if(!eq(p-10,[0x20b0,l,0x009b,0x18d2,0x0080,0x6913,0x5809])||(l&0xff00)!==0x4a00||
@@ -617,9 +618,25 @@ function prepare(rom,world=[]){
         if((off&3)||!ok(off,12)||(off<p+12&&off+12>p-92))continue;
         const values=[w(off),w(off+4),w(off+8)];
         if(values.some(x=>x>32)||new Set(values).size!==3)continue;
+        delayTables.set(base+16,values);
         const lit="0x"+base.toString(16);
         sites.set(ROM+p,`R[3] = R[2]==${lit} ? ${values[0]} : R[2]==${lit}+4 ? ${values[1]} : `+
             `R[2]==${lit}+8 ? ${values[2]} : g.rw(R[2]+16);`);
+    }
+    // A second consumer enters via nonzero/unsigned flags, then passes
+    // the selected delay by register to the common constructor path.
+    for(const p of find(rom,0xffff,0x5899,HEADER+132,rom.length-4)){
+        const limit=h(p-112),exit=h(p+2);
+        if(!eq(p-132,[0x681a,0x23af,0xb570,0x009b,0x58d3,0x0004,0xb088,0x2b00,0xd029,0x2b02])||
+           (limit&0xff00)!==0xd900||p-108+2*(limit&255)!==p-4||(h(p-4)&0xff00)!==0x4a00||
+           h(p-2)!==0x009b||(exit&0xf800)!==0xe000||sites.has(ROM+p))continue;
+        const constructor=p+6+((exit<<21)>>20);
+        if(constructor!==p-104||!ok(constructor,6)||h(constructor)!==0xa802||bl(constructor+2)<0)continue;
+        const base=source(p-4),values=delayTables.get(base);
+        if(!values)continue;
+        const key="0x"+base.toString(16);
+        sites.set(ROM+p,`R[1] = R[2]==${key}&&R[3]==4 ? ${values[1]} : `+
+            `R[2]==${key}&&R[3]==8 ? ${values[2]} : g.rw(R[2]+R[3]);`);
     }
     return {sites,tables,memberships,flagSets,bitBanks,recordBanks};
 }
