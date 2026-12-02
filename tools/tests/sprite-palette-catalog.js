@@ -210,10 +210,10 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
                 [tileEnd,{ptr:tileEnd,data:pairAsset,tag:0x9877,bytes:64}]]),
             palettes:new Map([[pairPal,{ptr:pairPal,data:palAsset}],[pairPal+8,{ptr:pairPal+8,data:palAsset}]]),
         };
-        const inspect=(rom,layout=meta)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]));
+        const inspect=(rom,layout=meta,frames)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]),frames);
         const exact=inspect(cat);
         assert.deepEqual(exact.catalogBoundaries,{boundedPrefixes:1,crossTypeUnlowered:0,
-            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,
+            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,
             crossTypeSourceClasses:{unmappedHigh:1,low:0,mapped:0}});
         const boundary=exact.plans.find(q=>q.rows.has(tileEnd+4)).rows.get(tileEnd+4);
         assert.deepEqual(boundary,{addr:tileEnd+4,data:0x98770040,tag:palAsset&65535});
@@ -229,6 +229,20 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         assert.deepEqual(tab.get(pairPal+4),{addr:pairPal+4,data:0x237,tag:palAsset&65535});
         assert.equal(pc.catalogBoundaries.interiorPaletteAliasesLowered,1);
         assert(!tab.has(pairPal+12));
+        const adjacent=Buffer.from(pairRows),commands=new Map();
+        for(let i=0;i<3;i++){
+            const offset=pairPal+16+4*i,v=7+i,flags=1;
+            adjacent.writeUInt32LE(v|(flags<<16),abs(offset));
+            commands.set(offset,{offset,v,flags,type:0});
+        }
+        const extended=inspect(adjacent,full,commands),
+            guarded=extended.plans.find(q=>q.rows.has(tileEnd+4)).rows;
+        assert.deepEqual(guarded.get(pairPal+12),{addr:pairPal+12,data:0x638,tag:7});
+        assert.deepEqual(guarded.get(pairPal+20),{addr:pairPal+20,data:0x10008,tag:9});
+        assert.equal(extended.catalogBoundaries.animationBoundaryAliasesLowered,2);
+        assert.equal(inspect(adjacent,full,new Map([...commands].slice(1))).catalogBoundaries.animationBoundaryAliasesLowered,0);
+        const badCommand=Buffer.from(adjacent);badCommand[abs(pairPal+20)]^=1;
+        assert.equal(inspect(badCommand,full,commands).catalogBoundaries.animationBoundaryAliasesLowered,1);
         for(const off of [pairPal+4,pairPal+8]){
             const bad=Buffer.from(pairRows);bad[abs(off)]^=1;
             assert.equal(inspect(bad,full).catalogBoundaries.interiorPaletteAliasesLowered,0);

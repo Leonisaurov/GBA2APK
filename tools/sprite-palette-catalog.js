@@ -2,15 +2,27 @@
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
-function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
+function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map()){
     const catalogTermination={canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
         nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0};
     const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
-        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
+        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
     if(!valid(HEADER,78))return {plans,sites,sources,tagPairs,catalogBoundaries,catalogTermination};
+    // Reconstruct fields from the separately proved AnimCmd type, never
+    // take a raw 32-byte window through another resource.
+    const animWord=addr=>{
+        const f=animationFrames.get(addr);
+        if(!f||f.offset!==addr)return null;
+        const lo=f.type===0?f.v:f.type===1?65533:f.type===2?65534:f.type===3?65535:null;
+        const hi=f.type===0?f.flags:f.v;
+        if(lo===null||!Number.isInteger(lo)||lo<0||lo>65535||!Number.isInteger(hi)||hi<0||hi>65535||
+            !valid(addr-ROM,4))return null;
+        const word=(lo|(hi<<16))>>>0;
+        return w(addr-ROM)===word?word:null;
+    };
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>{
         const mask=(v&0xf800)===0x4800?0xff00:v===0xf000||v===0xf800?0xf800:0xffff;
         return (h(p+2*i)&mask)===v;
@@ -208,6 +220,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
                     // nonzero tag+padding as a low source, and the next
                     // typed palette pointer as the tag. Do not supply the
                     // last row's successor from outside the typed table.
+                    let paletteInterior=0;
                     for(let i=0;i+1<layout.count;i++){
                         const at=layout.paletteBase+i*8,cur=layout.palettes.get(at),next=layout.palettes.get(at+8);
                         if(cur?.ptr!==at||next?.ptr!==at+8||cur.bytes!==32||next.bytes!==32||
@@ -218,6 +231,25 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
                         if(tag===65535)break;
                         loader.rows.set(at+4,{addr:at+4,data:cur.tag,tag});
                         catalogBoundaries.interiorPaletteAliasesLowered++;
+                        paletteInterior++;
+                    }
+                    if(paletteInterior===layout.count-1){
+                        const at=layout.paletteBase+8*(layout.count-1),cur=layout.palettes.get(at),first=animWord(at+8);
+                        if(cur?.ptr===at&&cur.bytes===32&&Number.isInteger(cur.tag)&&cur.tag>0&&cur.tag<65535&&
+                            valid(at-ROM,12)&&w(at-ROM+4)===cur.tag&&w(at-ROM)===cur.data&&
+                            first!==null&&!loader.rows.has(at+4)){
+                            loader.rows.set(at+4,{addr:at+4,data:cur.tag,tag:first&65535});
+                            catalogBoundaries.animationBoundaryAliasesLowered++;
+                            // The scanner is still displaced one word.
+                            // Keep only full frame pairs whose CPUSet
+                            // source falls below EWRAM, not a ROM pointer.
+                            for(let q=at+12,n=0;n<32;q+=8,n++){
+                                const data=animWord(q),next=animWord(q+4);
+                                if(data===null||data===0||data>=0x02000000||next===null||loader.rows.has(q))break;
+                                loader.rows.set(q,{addr:q,data,tag:next&65535});
+                                catalogBoundaries.animationBoundaryAliasesLowered++;
+                            }
+                        }
                     }
                 }
             }
