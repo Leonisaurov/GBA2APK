@@ -1889,16 +1889,16 @@ if (blocks.length < maxBlocks) {
   const low=codeRange?Number(codeRange[0]):0,high=codeRange?Number(codeRange[1]):0;
   const hasPriorityRange=low<high;
   const prioritized=new Set();
-  function* pointers(){
-    if(typeof rom.gbaPointerWords==="function"){
-      yield* rom.gbaPointerWords();
-    }else{
-      // Unaligned reads turn Thumb halfwords into false pointer candidates.
-      for(let off=0;off+4<=rom.length;off+=4){
-        const w=rom.readUInt32LE(off);
-        if(w>=ROM_BASE&&w<ROM_BASE+rom.length&&(w&3)!==2)yield w;
-      }
+  function* bufferPointers(){
+    // Unaligned reads turn Thumb halfwords into false pointer candidates.
+    for(let off=0;off+4<=rom.length;off+=4){
+      const w=rom.readUInt32LE(off);
+      if(w>=ROM_BASE&&w<ROM_BASE+rom.length&&(w&3)!==2)yield w;
     }
+  }
+  function pointers(){
+    // Use the adapter's iterable directly; Rhino can recurse through yield*.
+    return typeof rom.gbaPointerWords==="function"?rom.gbaPointerWords():bufferPointers();
   }
   if(hasPriorityRange)for(const w of pointers()){
     if(!(w&1))continue;
