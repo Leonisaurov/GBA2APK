@@ -498,7 +498,7 @@ function emit(dir,banks,rom,mixerSites){
 // evidence that any copy routine was reached or audio was heard.
 function audit(banks,mixerSites){
     const summary={banks:banks.size,pcm8:{waveRefs:0,sampleElements:0,verifiedTailRefs:0},
-        dpcm:{waveRefs:0,decodedSampleElements:0,verifiedEncodedBytes:0},
+        dpcm:{waveRefs:0,decodedSampleElements:0,verifiedEncodedBytes:0,partialFinalBlockRefs:0,unverifiedCacheFillBytes:0},
         ramMixer:{fieldSites:0,pcm8ReadSites:0,verifiedLookaheadSites:0,dpcmReadSites:0}};
     for(const bank of banks.values())for(const r of bank.voices.samples.values()){
         if(r.format===0){
@@ -509,6 +509,10 @@ function audit(banks,mixerSites){
             summary.dpcm.waveRefs++;
             summary.dpcm.decodedSampleElements+=r.size;
             summary.dpcm.verifiedEncodedBytes+=r.used;
+            if(r.span>r.used){
+                summary.dpcm.partialFinalBlockRefs++;
+                summary.dpcm.unverifiedCacheFillBytes+=r.span-r.used;
+            }
         }
     }
     for(const site of mixerSites?.values()??[]){

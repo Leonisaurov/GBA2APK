@@ -30,7 +30,7 @@ const s={format:0,flags:0x4000,frequency:0x235000,start:34,size:count,guard:imag
     bank={source:ROM+source,dest,bytes:344,instructions},proof=api.mixer(image,[bank],banks);
 assert.equal(proof.size,16);
 assert.deepEqual(api.audit(banks,proof),{banks:1,pcm8:{waveRefs:1,sampleElements:count,verifiedTailRefs:1},
-    dpcm:{waveRefs:1,decodedSampleElements:66,verifiedEncodedBytes:36},
+    dpcm:{waveRefs:1,decodedSampleElements:66,verifiedEncodedBytes:36,partialFinalBlockRefs:1,unverifiedCacheFillBytes:30},
     ramMixer:{fieldSites:9,pcm8ReadSites:4,verifiedLookaheadSites:1,dpcmReadSites:3}});
 assert.deepEqual(api.audit(banks,api.mixer(image,[],banks)).ramMixer,
     {fieldSites:0,pcm8ReadSites:0,verifiedLookaheadSites:0,dpcmReadSites:0});
