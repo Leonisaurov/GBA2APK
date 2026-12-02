@@ -1,12 +1,13 @@
 "use strict";
-const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
+const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"),
+    {translateThumb}=require("./arm.js");
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map(),animationPointers=new Map(),effectSelectors=[],indexedTaskCatalog=new Map()){
     const catalogTermination={canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
         nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0};
     const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
-        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,callbackFieldAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
+        interiorSameKeyAliasesLowered:0,crossTypeBoundaryAliasesLowered:0,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,callbackFieldAliasesLowered:0,callbackPaletteViewsLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -32,6 +33,31 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
     const animationPointer=addr=>{
         const target=animationPointers.get(addr);
         return Number.isInteger(target)&&valid(addr-ROM,4)&&w(addr-ROM)===target&&animWord(target)!==null?target:null;
+    };
+    // A callback can have a second, data-only use as color input. Admit a
+    // 16-halfword view only from a separately proved callback entry, with
+    // sixteen decoded straight-line Thumb operations and no embedded pool.
+    // Return colors (plus the CPU-visible top bit), not a code byte table.
+    const callbackColors=source=>{
+        const from=(source&~1)-ROM;
+        if(!(source&1)||!valid(from,32)||(h(from)&0xff00)!==0xb500)return null;
+        const colors=[],rgb=k=>((k&31)<<3)|((k&31)>>>2);
+        for(let p=from;p<from+32;p+=2){
+            const op=h(p), allowed=(op&0xe000)===0|| // low register shifts and ALU add/sub
+                (op&0xf800)===0x4800|| // read-only PC literal, separately bounded below
+                (op&0xf800)===0x8800|| // halfword load
+                (op&0xfe00)===0xb400|| // PUSH, optional LR
+                (op&0xff00)===0xb000|| // SP arithmetic
+                ((op&0xff00)===0x4400||(op&0xff00)===0x4600)&&
+                    ((op&7)|((op>>>4)&8))!==15; // no high-register PC writes
+            if(!allowed||translateThumb(op,ROM+p,0)===null)return null;
+            if((op&0xf800)===0x4800){
+                const slot=((p+4)&~3)+4*(op&255);
+                if(!valid(slot,4)||overlap(slot,4,from,32))return null;
+            }
+            colors.push(((op&0x8000)<<16)|(rgb(op)<<16)|(rgb(op>>>5)<<8)|rgb(op>>>10));
+        }
+        return colors;
     };
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>{
         const mask=(v&0xf800)===0x4800?0xff00:v===0xf000||v===0xf800?0xf800:0xffff;
@@ -296,6 +322,11 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
                                                         const addr=base+4*j;
                                                         loader.rows.set(addr,{addr,data:targets[j],tag:targets[j+1]&65535});
                                                         catalogBoundaries.callbackFieldAliasesLowered++;
+                                                        const verifiedColors=callbackColors(targets[j]);
+                                                        if(verifiedColors&&sources.length<512){
+                                                            sources.push({helper:loader.helper,source:targets[j],bytes:32,verifiedColors});
+                                                            catalogBoundaries.callbackPaletteViewsLowered++;
+                                                        }
                                                     }
                                                 }
                                             }

@@ -242,10 +242,19 @@ function prepare(rom,provedSpritePalettes=[]){
     }
     for(const [a,body] of tagPatches)peekSites.set(a,body);
     for(const row of [...provedSpritePalettes,...selected]){
-        const contract=origins.get(row.helper-ROM),from=row.source-ROM,bytes=row.bytes;
+        const contract=origins.get(row.helper-ROM),colorView=row.verifiedColors,
+            from=(colorView?row.source&~1:row.source)-ROM,bytes=row.bytes;
         if(!contract||bytes<2||bytes>1024||(bytes&1)||(from&1)||!bounds(from,bytes))continue;
         const key=row.source+":"+bytes;
         if(contract.rows.has(key))continue;
+        if(colorView){
+            const packed=x=>((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10)|((x>>>16)&0x8000);
+            if(!(row.source&1)||bytes!==32||colorView.length!==16||
+                colorView.some((x,i)=>!Number.isInteger(x)||packed(x)!==h(from+2*i)))continue;
+            contract.rows.set(key,{source:row.source,bytes,colors:colorView.slice()});
+            if(++entries>256)return {plans:[],sites:new Map(),peekSites:new Map()};
+            continue;
+        }
         const rgb=k=>((k&31)<<3)|((k&31)>>>2),colors=[],typed=row.typedWords;
         if(typed&&((from&3)||bytes!==32||typed.length!==8||
             typed.some((word,i)=>!Number.isInteger(word)||word!==w(from+4*i))))continue;

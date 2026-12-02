@@ -213,7 +213,7 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         const inspect=(rom,layout=meta,frames,pointers,selectors,tasks)=>catalog.prepare(rom,typed,new Map([[pairBase,layout]]),frames,pointers,selectors,tasks);
         const exact=inspect(cat);
         assert.deepEqual(exact.catalogBoundaries,{boundedPrefixes:1,crossTypeUnlowered:0,
-            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,callbackFieldAliasesLowered:0,
+            unclassifiedAfterPrefix:0,interiorSameKeyAliasesLowered:1,crossTypeBoundaryAliasesLowered:1,interiorPaletteAliasesLowered:0,animationBoundaryAliasesLowered:0,animationPointerSourcesLowered:0,selectorBoundaryAliasesLowered:0,callbackFieldAliasesLowered:0,callbackPaletteViewsLowered:0,
             crossTypeSourceClasses:{unmappedHigh:1,low:0,mapped:0}});
         const boundary=exact.plans.find(q=>q.rows.has(tileEnd+4)).rows.get(tileEnd+4);
         assert.deepEqual(boundary,{addr:tileEnd+4,data:0x98770040,tag:palAsset&65535});
@@ -272,6 +272,17 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         assert.equal(callbacks.catalogBoundaries.callbackFieldAliasesLowered,2);
         assert.deepEqual(cb.get(callbackBase),{addr:callbackBase,data:targets[0],tag:targets[1]&65535});
         assert(!callbacks.sources.some(r=>targets.includes(r.source)));
+        const colored=Buffer.from(nextOwner);
+        for(let i=0;i<16;i++)colored.writeUInt16LE(i===0?0xb5f0:i===14?0x8cf0:0x0600,abs(targets[0]-1)+i*2);
+        const colors=inspect(colored,full,frames,more,sel,tasks);
+        assert.equal(colors.catalogBoundaries.callbackPaletteViewsLowered,1);
+        const row=colors.sources.find(r=>r.source===targets[0]);
+        assert(row&&row.verifiedColors.length===16&&!row.typedWords);
+        const packed=x=>((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10)|((x>>>16)&0x8000);
+        assert.equal(packed(row.verifiedColors[0]),0xb5f0);
+        assert.equal(packed(row.verifiedColors[14]),0x8cf0);
+        colored.writeUInt16LE(0xe000,abs(targets[0]-1)+8);
+        assert.equal(inspect(colored,full,frames,more,sel,tasks).catalogBoundaries.callbackPaletteViewsLowered,0);
         const altered=Buffer.from(nextOwner);altered[abs(callbackBase)+6]^=1;
         assert.equal(inspect(altered,full,frames,more,sel,tasks).catalogBoundaries.callbackFieldAliasesLowered,0);
         nextOwner[abs(owner)+1]^=1;
