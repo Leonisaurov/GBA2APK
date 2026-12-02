@@ -198,3 +198,36 @@ for(let n=0;n<2;n++){
     }
 }
 console.log("PASS relocated scene-choice descriptors and live bounds, with no mutable list reads admitted");
+
+for(let n=0;n<2;n++){
+    const {rom,methods,v,type,alloc,clear,load}=fixture(n),p=0xfee-n*0x1b0,
+        image=Buffer.alloc(0x2200),base=0x1800+n*0x200,newType=base+0x80,
+        name=newType+0x20,pool=(p+0x100)&~3,body=base+0xc0;
+    rom.copy(image);
+    const h=(p,v)=>image.writeUInt16LE(v,p),w=(p,v)=>image.writeUInt32LE(v,p),
+        seq=(p,...ops)=>ops.forEach((x,i)=>h(p+2*i,x));
+    const lit=(p,r,a,val)=>{h(p,0x4800|(r<<8)|((a-((p+4)&~3))/4));w(a,val);};
+    const bl=(p,t)=>{const d=(t-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    seq(p-0x86,0xb570,0x2586,0x006d,0x0028);
+    bl(p-0x7e,alloc);seq(p-0x7a,0x0004,0x002a,0x2100);bl(p-0x74,clear);
+    lit(p-0x70,3,pool,ROM+v);
+    seq(p-0x6e,0x6023,0x230c,0x6063,0x3b09,0x6123,0x0023,0x0020);
+    bl(p-0x4c,methods);bl(p-0x38,methods);
+    seq(p-6,0x3204,0x50a5);lit(p-2,2,pool+4,ROM+base);
+    seq(p,0x6022,0x22ec,0x0021,0x52a3,0x0023,0x31f8,0x33f0,0x3204,
+        0x50a1,0x605d,0x23f8,0x54e5,0x3310,0x0020,0x54e5,0xbc70,0xbc02,0x4708);
+    w(base-8,0);w(base-4,ROM+newType);w(newType,ROM+0x100);w(newType+4,ROM+name);w(newType+8,ROM+type);
+    image.write("9ChildList",name,"ascii");
+    for(let i=0;i<11;i++)w(base+4*i,ROM+methods+4*i+1);
+    w(base+4,ROM+body+1);seq(body,0x23ed,0xb5f0,0x5cc3,0x0004,0xb087,0x2b00,0xd103);
+    w(base+12,ROM+body+0x41);seq(body+0x40,0xb5f0,0x4770);
+    const plan=prepare(image);
+    assert.equal(plan.tables.size,2);assert.equal(plan.tables.get(ROM+base).update,ROM+body+1);
+    assert.ok(plan.sites.get(ROM+load).targets.has(ROM+body+0x41));
+    for(const [a,v,n] of [[p,0x6062,2],[p-0x76,0x2101,2],[p-0x38,0xf000,2],
+        [newType+8,ROM+newType,4],[base-8,4,4]]){
+        const bad=Buffer.from(image);bad["writeUInt"+(8*n)+"LE"](v,a);
+        assert.equal(prepare(bad).tables.has(ROM+base),false);
+    }
+}
+console.log("PASS relocated base-to-derived scene publications and exact child dispatch targets");

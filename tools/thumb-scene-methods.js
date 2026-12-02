@@ -51,7 +51,8 @@ function prepare(rom,crtBanks=[]){
             const t=w(p+4*i),off=(t&~1)-ROM;
             if(!first(t,i===3||i===10)||off>=p-8&&off<p+44)return null;
         }
-        return {irq:w(p),replace:w(p+12),release:w(p+40),update:first(w(p+4),true)?w(p+4):null};
+        return {irq:w(p),replace:w(p+12),release:w(p+40),
+            update:first(w(p+4),true)?w(p+4):null,type,parent};
     }
     let scanned=0;
     for(const p of find(rom,0xffff,0x6023,HEADER+20,rom.length-21)){
@@ -71,6 +72,30 @@ function prepare(rom,crtBanks=[]){
         if(base===null||tables.has(base))continue;
         const proof=vtable(base);
         if(proof)tables.set(base,proof);
+        if(tables.size>12)return {sites,tables:new Map(),copied};
+    }
+    // Derived list objects install their base address point while
+    // initializing two subobjects, then publish a different address
+    // point on the SAME allocator-owned receiver before returning it.
+    for(const p of find(rom,0xffff,0x6022,HEADER+0x86,rom.length-36)){
+        if(!eq(p-0x86,0xb570,0x2586,0x006d,0x0028)||!eq(p-0x7a,0x0004,0x002a,0x2100)||
+            !eq(p-0x6e,0x6023,0x230c,0x6063,0x3b09,0x6123,0x0023,0x0020)||
+            !eq(p-6,0x3204,0x50a5)||!eq(p,0x6022,0x22ec,0x0021,0x52a3,0x0023,0x31f8,0x33f0,0x3204,
+                0x50a1,0x605d,0x23f8,0x54e5,0x3310,0x0020,0x54e5,0xbc70,0xbc02,0x4708))continue;
+        const alloc=bl(p-0x7e),clear=bl(p-0x74),sub=bl(p-0x4c);
+        if(!eq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020)||!fit(bl(alloc+10),2)||
+            !eq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708)||!eq(clear,0x4778,0xe7fd)||
+            !fit(clear+4,4)||w(clear+4)!==0xe51ff004||!fit(sub,2)||bl(p-0x38)!==sub)continue;
+        const base=lit(p-2,2),superPoint=lit(p-0x70,3);
+        if(base===null||superPoint===null||base===superPoint||tables.has(base))continue;
+        const proof=vtable(base),superClass=vtable(superPoint);
+        if(!proof||!superClass||proof.parent!==superClass.type)continue;
+        const update=w(base-ROM+4)-ROM-1;
+        // Derived update uses a genuine Thumb framed entry after loading
+        // a byte-field index (not a veneer or a data pointer).
+        if(eq(update,0x23ed,0xb5f0,0x5cc3,0x0004,0xb087,0x2b00,0xd103))
+            proof.update=ROM+update+1;
+        tables.set(base,proof);
         if(tables.size>12)return {sites,tables:new Map(),copied};
     }
     if(!tables.size)return {sites:selectorRows(rom),tables,copied};
