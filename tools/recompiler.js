@@ -2228,6 +2228,11 @@ if (javaDir) {
         address:address&~1,isa:address&1?"Thumb":"ARM"})),
         unclassifiedBytes:bank.bytes-bank.instructions.reduce((sum,op)=>sum+op.width,0)-4*bank.literals.length}:{}),
     });
+    summary.typedPaletteTermination={
+      scope:"static callsite counts; palette loop may terminate on null pointer or allocator rejection (0xff); companion count is not a palette bound",
+      ...(spritePalette?.catalogTermination??{canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
+        nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0})
+    };
     summary.typedCatalogBoundaries={
       scope:"static evidence from proved palette consumers and neighboring layouts; not reachability or BIOS behavior",
       ...(spritePalette?.catalogBoundaries??{boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,

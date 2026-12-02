@@ -35,6 +35,13 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
     if(batch){w(book+8*count,0);w(book+8*count+4,0);}
     const p=catalog.prepare(b);
     assert.equal(p.plans.length,1);assert.equal(p.sources.length,count);
+    assert.deepEqual(p.catalogTermination,{canonicalSentinelLists:Number(!!batch),
+        verifiedPayloadRowsBeforeSentinel:batch?count:0,nonSentinelTypedPrefixes:0,
+        verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0});
+    if(batch){
+        const corrupt=Buffer.from(b);corrupt.writeUInt32LE(1,book+8*count+4);
+        assert.equal(catalog.prepare(corrupt).catalogTermination.canonicalSentinelLists,0);
+    }
     const bufferPlans=buffers.prepare(b,p.sources).plans.flat();
     for(const source of p.sources)
         assert.ok(bufferPlans.some(plan=>plan.rows.has(source.source+":"+source.bytes)));
@@ -115,6 +122,14 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
             .filter(a=>a>=ROM+pal&&a<=ROM+tail);
         assert.deepEqual(relative(),Array.from({length:count},(_,i)=>ROM+pal+8*i));
         assert.equal(relative(image,[]).length,0);
+        const termination=(x=image,plans=typed)=>catalog.prepare(x,plans).catalogTermination;
+        assert.equal(termination().nonSentinelTypedPrefixes,1);
+        assert.equal(termination().verifiedRowsBeforeNonSentinel,count);
+        assert.equal(termination().companionCountedSheetRows,sheets);
+        assert.equal(termination(image,[]).nonSentinelTypedPrefixes,0);
+        const zero=Buffer.from(image);zero.fill(0,tail,tail+8);
+        assert.equal(termination(zero).nonSentinelTypedPrefixes,0);
+        assert.equal(termination(zero).canonicalSentinelLists,termination().canonicalSentinelLists+1);
         for(const edit of [
             x=>x.writeUInt16LE(1,pal+6), // damage within typed interval
             x=>x.writeUInt16LE(99,pal+4), // tag absent from same sheet set

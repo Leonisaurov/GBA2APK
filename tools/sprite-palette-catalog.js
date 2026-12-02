@@ -3,12 +3,14 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
+    const catalogTermination={canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
+        nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0};
     const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
         interiorSameKeyAliasesLowered:0,crossTypeSourceClasses:{unmappedHigh:0,low:0,mapped:0}};
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
-    if(!valid(HEADER,78))return {plans,sites,sources,tagPairs,catalogBoundaries};
+    if(!valid(HEADER,78))return {plans,sites,sources,tagPairs,catalogBoundaries,catalogTermination};
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>{
         const mask=(v&0xf800)===0x4800?0xff00:v===0xf000||v===0xf800?0xf800:0xffff;
         return (h(p+2*i)&mask)===v;
@@ -30,7 +32,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
         if(!tag||tag.addr!==65535||!ram||ram.addr<0x03000000||ram.addr>0x03007fdc||(ram.addr&1))continue;
         loaders.set(fn,{fn,helper:ROM+bl(leaf+14),rows:new Map(),lists:new Set(),leaf});
     }
-    if(!loaders.size)return {plans,sites,sources,tagPairs,catalogBoundaries};
+    if(!loaders.size)return {plans,sites,sources,tagPairs,catalogBoundaries,catalogTermination};
     const calls=[];
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3))
         if((h(p+2)&0xf800)===0xf800)calls.push({p,dest:bl(p)});
@@ -58,6 +60,10 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
             rows.push({addr:ROM+at,data,tag});
         }
         if(!rows.length||(list?rows[rows.length-1].data!==0:rows.length!==1))continue;
+        if(list){
+            catalogTermination.canonicalSentinelLists++;
+            catalogTermination.verifiedPayloadRowsBeforeSentinel+=rows.length-1;
+        }
         for(const r of rows){
             loader.rows.set(r.addr,r);
             if(r.data)sources.push({helper:loader.helper,source:r.data,bytes:32});
@@ -120,6 +126,13 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
         }
         if(!closed||rows.some(r=>overlap(r.data-ROM,32,front.addr-ROM,8*(count+rows.length+1)))||
             sources.length+rows.length>512)continue;
+        // The caller's immediate counts only the preceding sheets. The
+        // separate palette callee checks a null pointer, or stops if the
+        // allocator returns 0xff. This is an observed non-null boundary at
+        // the first untyped row, not proof of a missing sentinel everywhere.
+        catalogTermination.nonSentinelTypedPrefixes++;
+        catalogTermination.verifiedRowsBeforeNonSentinel+=rows.length;
+        catalogTermination.companionCountedSheetRows+=count;
         // Preserve the original two low-source misreads only when both
         // operands project from independently proven neighboring types.
         // The first reads one padded signed triplet and a second triplet's
@@ -249,7 +262,7 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map()){
         for(const f of p.lookups??[])for(const [off,r] of [[10,1],[28,0],[58,0]])
             sites.set(ROM+f+off,`R[${r}]=NativeSpritePaletteCatalog.field${i}(g,R[0],true);`);
     }
-    return {plans,sites,sources,tagPairs,catalogBoundaries};
+    return {plans,sites,sources,tagPairs,catalogBoundaries,catalogTermination};
 }
 function emit(dir,plans,tagPairs=[]){
     const out=["package com.gba2apk.game;","final class NativeSpritePaletteCatalog {"];
