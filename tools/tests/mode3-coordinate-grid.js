@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),mode=require("../mode3-bitmap-copies");
 const ROM=0x08000000,RAM=0x03000200;
-function fixture({columns,rows,x,y,dx,dy,shift,atlas=false}){
+function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false}){
     const b=Buffer.alloc(0x1000),h=(p,v)=>b.writeUInt16LE(v,p+shift),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
     b.writeUInt32LE((0xea000000|((0xc0+shift-8)>>2))>>>0,0);b[0xb2]=0x96;
     w(0xc0,0xe59fd008);w(0xc4,0xe59f0008);w(0xc8,0xe12fff10);
@@ -27,6 +27,15 @@ function fixture({columns,rows,x,y,dx,dy,shift,atlas=false}){
             for(let pixel=0;pixel<dx*dy;pixel++)h(at+4+2*pixel,0x1000*(tile+1)+pixel);
         }
         const neighbor=bank+2*stride;h(neighbor,1);h(neighbor+2,1);h(neighbor+4,0x3333);
+    }
+    if(indexed){
+        const p=0xa48;
+        const l=(inst,rd,at,v)=>{h(inst,0x4800|(rd<<8)|((at-((inst+4)&~3))/4));w(at,v);};
+        l(0x900,4,0xa90,RAM);l(0x904,7,0xa94,ROM+0x500+shift);
+        [0x4800,0x50a1,0x4341,0x4a00,0x00db,0x1850,0x58f9,0x18fb,0x685a,0x3108,0x3208,0xf000,0xf800,0xe7fe]
+            .forEach((v,i)=>h(p+2*i,v));
+        l(p,0,0xa98,stride);l(p+6,2,0xa9c,ROM+bank+shift);bl(p+22,0x200);
+        w(0xd4,ROM+p+shift+1);
     }
     return b;
 }
@@ -64,6 +73,19 @@ for(const shape of [
         assert.equal(mode.collect(bad).atlases.length,0);
     }
 }
-if(process.argv[2])fs.writeFileSync(process.argv[2],fixture(process.argv[3]==="--atlas"?
-    {columns:2,rows:2,x:0,y:0,dx:4,dy:2,shift:0,atlas:true}:shapes[0]));
+for(const shift of [0,0x40]){
+    const b=fixture({columns:2,rows:2,x:0,y:0,dx:4,dy:2,shift,atlas:true,indexed:true});
+    const p=mode.collect(b);
+    assert.equal(p.indexedConsumers.length,1);
+    assert.equal(p.sites.get(ROM+0xa54+shift).role,"indexedX");
+    assert.equal(p.sites.get(ROM+0xa58+shift).role,"indexedY");
+    for(const [at,n,word] of [[0xa50,2,0x00d3],[0xa5e,2,0xe000],[0xa94,4,ROM+0x508+shift],[0xa90,4,RAM+4]]){
+        const bad=Buffer.from(b);bad.writeUIntLE(word,at+shift,n);
+        assert.equal(mode.collect(bad).indexedConsumers.length,0);
+        assert.equal(mode.collect(bad).grids.length,1,"other grid consumer unchanged");
+    }
+}
+if(process.argv[2])fs.writeFileSync(process.argv[2],fixture(
+    ["--atlas","--indexed"].includes(process.argv[3])?
+    {columns:2,rows:2,x:0,y:0,dx:4,dy:2,shift:0,atlas:true,indexed:process.argv[3]==="--indexed"}:shapes[0]));
 console.log("PASS row-major coordinates at two layouts, exact consumer, loop bound and structural mutation");

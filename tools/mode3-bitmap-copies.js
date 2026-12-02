@@ -27,7 +27,7 @@ const hex=n=>"0x"+(n>>>0).toString(16);
 
 function collect(rom){
     const entries=[],images=[],sites=new Map(),byBase=new Map(),owners=new Map();
-    const result={images,sites,owners,grids:[],atlases:[]},size=rom.length;
+    const result={images,sites,owners,grids:[],atlases:[],indexedConsumers:[]},size=rom.length;
     const fit=(p,n)=>p>=0xc0&&p+n<=size,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const match=(mask,value)=>rom.matchHalfwords?rom.matchHalfwords(mask,value,0xc0,size-1):
         (function*(){for(let p=0xc0;p+2<=size;p+=2)if((h(p)&mask)===value)yield p;})();
@@ -156,6 +156,26 @@ function collect(rom){
             candidates.push([grid.link-ROM-5,{base:bank+tile*stride,target:grid.entry-ROM,atlas,tile,
                 q:codeStart,literal:literalSlots[1]}]);
     }
+    // The single-cell updater has a different producer: index << 3
+    // followed by the checked base, not the paired advancing cursors.
+    for(const site of match(0xffff,0x58f9)){
+        const p=site-12,loop=p-0x148;
+        if(!fit(loop,6)||!fit(p,26)||
+            ![0x50a1,0x4341,0xffff,0x00db,0x1850,0x58f9,0x18fb,0x685a,0x3108,0x3208]
+                .every((v,i)=>v===0xffff||h(p+2+i*2)===v))continue;
+        const ram=ldr(loop,4),gridRef=ldr(loop+4,7),step=ldr(p,0),bank=ldr(p+6,2),call=p+22;
+        if(!ram||!gridRef||!step||!bank||(h(call)&0xf800)!==0xf000||(h(call+2)&0xf800)!==0xf800)continue;
+        const target=call+4+((h(call)<<21)>>9)+((h(call+2)&2047)<<1);
+        const atlas=result.atlases.find(({grid})=>grid.entry===ROM+target&&grid.cell===ram.value&&
+            grid.coords===gridRef.value&&grid.stride===step.value&&grid.bank===bank.value);
+        if(!atlas)continue;
+        const {grid}=atlas,start=grid.coords-ROM,end=start+8*grid.count;
+        if([ram,gridRef,step,bank].some(({literal})=>intersects(start,end,literal,literal+4))||
+            intersects(start,end,p,call+4)||sites.has(ROM+site)||sites.has(ROM+site+4))continue;
+        result.indexedConsumers.push({site:ROM+site,link:ROM+call+5,grid,atlas});
+        sites.set(ROM+site,{role:"indexedX",grid});
+        sites.set(ROM+site+4,{role:"indexedY",grid});
+    }
     for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile}] of candidates){
         const count=consumerCounts.get(target)??0;
         if(count>=32||prior!==undefined&&!owners.has(ROM+prior+5))continue;
@@ -196,6 +216,15 @@ function expression(site,fallback){
         return `if(R[5]>=${hex(cell)}&&R[5]<${hex(cell+bytes)}&&((R[5]-${hex(cell)})&3)==0&&
             R[6]==${hex(coords)}+2*(R[5]-${hex(cell)})&&R[9]==${hex(cell+bytes)}){
             R[${role==="gridX"?1:2}]=${off};
+        }else { ${fallback} }`;
+    }
+    if(role==="indexedX"||role==="indexedY"){
+        const {cell,coords,count,columns,x,y,dx,dy}=site.grid;
+        const off=role==="indexedX"?"R[3]":`(R[3]-${hex(coords)})`,index=`(${off}>>>3)`;
+        const xRole=role==="indexedX",value=xRole?`${x}+(${index}%${columns})*${dx}`:
+            `${y}+(${index}/${columns})*${dy}`;
+        return `if(R[4]==${hex(cell)}&&R[7]==${hex(coords)}&&${off}>=0&&${off}<${count*8}&&(${off}&7)==0){
+            R[${xRole?1:2}]=${value};
         }else { ${fallback} }`;
     }
     const header=role==="width"||role==="height";
