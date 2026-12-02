@@ -2,13 +2,13 @@
 const assert=require("node:assert/strict"),{prepare}=require("../thumb-scene-methods");
 const ROM=0x08000000;
 
-function fixture(variant){
-    const S=variant?0x352:0x210,C=S+0xa2,T=S+0xf0,tail=C+0x60,pool=S+0x1a0-(S&3);
+function fixture(variant,compareCase=null){
+    const S=variant?0x352:0x210,C=S+0xa2,T=S+0xfe,tail=C+0xa0,pool=S+0x1a0-(S&3);
     const check=variant?0x810:0x800,clear=check+0x30,mark=check+0x60,thunk=check+0x80,
         make=check+0xa0,alloc=check+0xf0,callee=check+0x140,method0=callee+0x30,method1=callee+0x90;
     const v=variant?0xe10:0xe00,state=v+0x40,type=v+0x80,parent=v+0x98,stateType=v+0xb0;
     const live=variant?0x03001c90:0x03001000;
-    const rom=Buffer.alloc(0x1400);
+    const rom=Buffer.alloc(compareCase===null?0x1400:0x1d00);
     const seq=(p,...ops)=>ops.forEach((x,i)=>rom.writeUInt16LE(x,p+2*i));
     const word=(p,x)=>rom.writeUInt32LE(x>>>0,p);
     const bl=(p,t)=>{
@@ -70,7 +70,50 @@ function fixture(variant){
         if(superclass)word(t+8,ROM+superclass);
         rom.write(cls+"\0",name,"ascii");
     }
-    return {rom,S,C,T,pool,check,clear,mark,thunk,make,alloc,method0,method1,v,state,type,parent,stateType,stateName,live};
+    let extra={};
+    if(compareCase!==null){
+        const join=S-0x58,grow=0x1100+variant*0x10,dispatch=grow+0x100,open=dispatch+0x80,
+            transition=open+0x20,tick=open+0x40,call=0x1450+variant*0x42,pub=call+0x30,
+            cmp=0x1640+variant*0x10,strcmp=cmp+0x60,sibling=0x1800+variant*0x10,siblingName=0x1900+variant*0x20;
+        seq(C+0x36,0x6c31,0x6c73,0x6220,0x9406,0x4299);bc(C+0x40,C+0x80,0);
+        seq(C+0x42,0xc110,0x6431,0x6b73,0x2b00);bc(C+0x4a,C+0x74,0);
+        seq(C+0x4c,0x0030,0x9406,0x6bb3,0xa906,0x302c);bl(C+0x56,thunk);b(C+0x5a,join);
+        seq(C+0x74,0x6823,0x0020,0x689b);bl(C+0x7a,thunk);b(C+0x7e,join);
+        seq(C+0x80,0x0030,0xaa06,0x303c);bl(C+0x86,grow);b(C+0x8a,C+0x46);
+        seq(grow,0xb5f0,0x4645,0x4657,0x464e,0x46de,0xb5e0,0x6806,0x6845,0x4688);
+        seq(grow+0x76,0xb003,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700);
+        seq(open,0xb5f0,0x46d6,0x464f,0x4646,0xb5c0,0x6a43,0x681b,0xb0a0);word(state+8,ROM+open+1);
+        seq(C-22,0x0035,0x6bf2,0x6c33,0x6236,0x3520,0x429a);
+        seq(join,0x24fa,0x00a4,0x0028,0x3c01);bl(join+8,dispatch);
+        seq(dispatch,0xb5f0,0x46c6,0xb500,0x69c3,0x6a02,0x0004,0x2501,0xb088,0x429a,0xd100);
+        b(dispatch+20,dispatch+0x48);seq(dispatch+22,0x00ae,0x199b,0x3b04,0x6819,0x680b,0xa802,0x691b);
+        bl(dispatch+36,thunk);seq(dispatch+40,0x466b,0x7a1b,0x2b02);
+        seq(transition,0x6a4b,0x681b,0xb570,0x0004,0x2b00);bc(transition+10,transition+18,0);
+        word(state+16,ROM+transition+1);
+        seq(join+12,0x2c00,0xd100);b(join+16,join+44);
+        seq(join+18,0x2800);bc(join+20,join+4,1);seq(join+22,0x363c,0xce30,0x42ac);
+        bc(join+28,join+44,0);seq(join+30,0xcc01,0x6803,0x695b);bl(join+36,thunk);
+        seq(join+40,0x42a5);bc(join+42,join+30,1);seq(tick,0x4770);word(state+20,ROM+tick+1);
+
+        const pubPool=(pub+0x30)&~3;
+        lit(call-62,5,pubPool);word(pubPool,live);
+        seq(call-60,0x002e,0x3640,0x0030);bl(call-54,check);
+        seq(call-50,0x2800,0xd000);b(call-46,pub);
+        seq(call-44,0x6be2,0x6c23,0x6c6e,0x2500,0x429a);bc(call-34,call-14,1);
+        seq(call-30,0x6be2,0x6c23,0x3501,0x1a9b,0x109b,0x429d);
+        seq(call-14,0x00ab,0x589b,0x69d8,0x2800,0xd100);
+        b(call-4,call-30);seq(call-2,0x0031);bl(call,cmp);seq(call+4,0x2800);bc(call+6,call-30,0);
+        lit(pub,3,pubPool+4);word(pubPool+4,ROM+sibling);seq(pub+2,0x0030,0x646b);
+        bl(pub+6,mark);b(pub+10,call-44);
+        seq(cmp,0x0003,0xb510,0x2001,0x4299,0xd00f,0x685a,0x7813,0x2000,0x2b2a,0xd00a,
+            0x6849,0x780b,0x3b2a,0x4258,0x4143,0x0010,0x18c9);
+        bl(cmp+34,strcmp);seq(cmp+38,0x4243,0x4158,0xbc10,0xbc02,0x4708);
+        seq(strcmp,0x7802,0x780b,0x2a00,0xd003,0x3001,0x3101,0x429a,0xd0f7,0x1ad0,0x4770);
+        word(sibling,ROM+0xc00);word(sibling+4,ROM+siblingName);word(sibling+8,ROM+parent);
+        rom.write(compareCase+"\0",siblingName,"ascii");
+        extra={call,cmp,strcmp,pub,pubPool,sibling,siblingName};
+    }
+    return {rom,S,C,T,pool,check,clear,mark,thunk,make,alloc,method0,method1,v,state,type,parent,stateType,stateName,live,...extra};
 }
 
 const slots=[[0x08,"make"],[0x24,"method0"],[0x30,"method1"]];
@@ -190,3 +233,81 @@ for(const variant of [0,1]){
     }
 }
 console.log("PASS two relocated RTTI pointer/marker pairs, 14 rejected shapes and 26 live guard controls");
+
+for(const variant of [0,1])for(const [name,left,diff] of [
+    ["N4Game6ActiveE",0,0],["N4Game6DaringE",65,-3],["N4Game5AlphaE",54,1],
+]){
+    const f=fixture(variant,name),pc=ROM+f.call,
+        plan=prepare(f.rom).sites.get(pc),next=pc+4,link=next|1,compare=ROM+f.cmp;
+    assert(plan,`closed RTTI comparison missing in layout ${variant}`);
+    assert.deepEqual([...plan.targets],[compare|1,link]);
+    // Execute the emitted subset (Java declarations and dispatch label
+    // translated mechanically). NEG/ADC use independent unsigned arithmetic
+    // to check their exact flags and the order of the helper's effects.
+    const execute=new Function("R","g","Program",plan.code.replace(/\bint /g,"let ").replace("goto gba_dispatch;","return;"));
+    const owner=variant?0x03003000:0x02002800,row=0x02001800,
+        vector=variant?0x03004000:0x02005000,sp=variant?0x03007800:0x02007800;
+    const seed=()=>{
+        const R=Array.from({length:16},(_,i)=>0x7f00+i);
+        Object.assign(R,{0:ROM+f.stateType,1:ROM+f.sibling,3:row,4:owner,5:1,6:ROM+f.sibling,13:sp});
+        const mem=new Map([[f.live+64,1],[f.live+68,R[1]],[owner+40,f.live+92],[f.live+92,ROM+f.v],
+            [row,ROM+f.state],[row+28,R[0]],[row+32,ROM+f.stateName],[owner+60,vector],[owner+64,vector+8],
+            [vector,0x02001a00],[vector+4,row]]);
+        return {R,mem,Program:{NO_CARTRIDGE:true}};
+    };
+    function run(state){
+        const {R,mem,Program}=state,writes=[],calls=[];
+        let nzcv=0xb;
+        const g={
+            rw:q=>{assert(mem.has(q),`unexpected guarded read ${q.toString(16)}`);return mem.get(q);},
+            ww:(q,v)=>{writes.push([q,v]);mem.set(q,v);},
+            imm:(a,b)=>{assert.deepEqual([a,b],[0,0]);return 0;},
+            shift:(reg,...rest)=>{assert.deepEqual(rest,[0,0,false]);return R[reg];},
+            alu:(op,src,dst,rhs,...flags)=>{
+                assert.deepEqual(flags,[true,false,false]);
+                assert.equal(dst,op===3?3:0);
+                const a=R[src]>>>0,b=rhs>>>0,cin=Boolean(nzcv&2);
+                let wide,v;
+                if(op===3){assert.equal(a,diff>>>0);wide=b-a;v=(b|0)-(a|0);}
+                else{assert.equal(op,5);wide=a+b+cin;v=(a|0)+(b|0)+cin;}
+                const result=wide|0;
+                nzcv=(result<0?8:0)|(result===0?4:0)|((op===3?wide>=0:wide>0xffffffff)?2:0)|
+                    ((v< -0x80000000||v>0x7fffffff)?1:0);
+                R[dst]=result;
+                calls.push([op,result,nzcv]);
+            },
+        };
+        execute(R,g,Program);
+        return {writes,calls,nzcv};
+    }
+    {
+        const state=seed(),prior=state.R.slice(),{writes,calls,nzcv}=run(state),R=state.R;
+        assert.deepEqual(writes,[[sp-8,owner],[sp-4,link]]);
+        assert.deepEqual([R[0],R[1],R[2],R[14],R[15]],[diff===0?1:0,link,left,(compare+38)|1,next]);
+        assert.equal(R[3],(-diff)|0);
+        assert.deepEqual(R.slice(4,14),prior.slice(4,14));
+        assert.deepEqual(calls.map(x=>x[0]),[3,5]);
+        assert.equal(nzcv,diff===0?0:6);
+    }
+    for(const mutation of [
+        ({R})=>{R[0]+=4;},({R})=>{R[1]+=4;},({R})=>{R[5]=2;},({R})=>{R[6]+=4;},({R})=>{R[13]+=2;},
+        ({mem})=>mem.set(f.live+64,0),({mem})=>mem.set(f.live+68,ROM+f.sibling+4),
+        ({mem})=>mem.set(owner+64,variant?0x03008004:0x03008000),({mem})=>mem.set(vector+4,row+4),
+        ({mem})=>mem.set(row+32,ROM+f.stateName+1),({Program})=>{Program.NO_CARTRIDGE=false;},
+    ]){
+        const state=seed();mutation(state);
+        const prior=state.R.slice();
+        assert.deepEqual(run(state),{writes:[],calls:[],nzcv:0xb});
+        prior[14]=link;prior[15]=compare;assert.deepEqual(state.R,prior,"guard must fall back to actual BL");
+    }
+    for(const mutate of [
+        b=>b.writeUInt32LE(ROM+f.stateType,f.pubPool+4),
+        b=>b.writeUInt32LE(f.live+4,f.pubPool),
+        b=>b.writeUInt16LE(0x642b,f.pub+4),
+        b=>b.writeUInt16LE(0x7812,f.strcmp),
+        b=>b.writeUInt16LE(0x4159,f.cmp+40),
+    ]){
+        const b=Buffer.from(f.rom);mutate(b);assert(!prepare(b).sites.has(pc));
+    }
+}
+console.log("PASS relocated RTTI comparison: equal and both mismatch directions, flags, saved words, BL fallback, 30 static and 66 runtime controls");
