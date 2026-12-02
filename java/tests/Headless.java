@@ -148,7 +148,15 @@ public final class Headless {
         throw new IOException("Tipo no serializable: "+t);
     }
     public static void main(String[] args)throws Exception{
-        byte[] bytes=Files.readAllBytes(Paths.get(args[0]));Game g=new Game(bytes);
+        boolean requireDetached="1".equals(System.getenv("GBA2APK_REQUIRE_DETACHED"));
+        byte[] bytes=Files.readAllBytes(Paths.get(args[0]));
+        if(requireDetached){
+            if(!Program.NO_CARTRIDGE||bytes.length!=0)
+                throw new IllegalArgumentException("Prueba desligada exige clases sin cartucho y entrada de cero bytes");
+            if(args.length<3||!args[1].equals("--raw")||System.getenv("GBA2APK_RESUME")!=null)
+                throw new IllegalArgumentException("Prueba desligada exige ejecución --raw en frío");
+        }
+        Game g=new Game(bytes);
         if(args.length>1&&args[1].equals("--raw")){
             int permittedFrames=Integer.parseInt(args[2]);
             if(permittedFrames<1||permittedFrames>12000)throw new IllegalArgumentException("Cuadros: 1-12000");
@@ -227,6 +235,10 @@ public final class Headless {
             if(writeSave!=null)Files.write(Paths.get(writeSave),g.save());
             if(audio)check(nonZero>0,"PCM no silenciado: "+nonZero+" muestras");
             if(args.length>3)ppm(g,args[3]);
+            if(requireDetached){
+                if(g.frames()!=permittedFrames)throw new IllegalStateException("Prueba desligada no completó los cuadros");
+                System.out.println("GBA2APK_DETACHED_COMPLETE frames="+g.frames());
+            }
             return;
         }
         TouchKeys buttons=new TouchKeys();
