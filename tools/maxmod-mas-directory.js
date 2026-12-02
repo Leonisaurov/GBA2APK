@@ -34,7 +34,7 @@ function prepare(rom,owners){
     if(!entries.size)return {sites};
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const ops=[0x4b04,0x469c,null,0x4461,0x0089,0x6940,0x58cb,0x18c0,0x4770,0x46c0];
-    const used=new Set();
+    const used=new Set(),instrumentFunctions=new Set();
     for(const at of find(rom,0xffff,0x4b04,0xc0,rom.length-23)){
         if((at&3)||!ops.every((op,i)=>op===null||h(at+2*i)===op)||
             w(at+20)!==0x3fffffff)continue;
@@ -43,9 +43,10 @@ function prepare(rom,owners){
         const call=`NativeMaxmodDirectory.${kind}(g,R[0],R[3],R[1])`;
         sites.set(ROM+at+12,{guard:`${call}>=0`,assignment:`R[3]=${call};`});
         used.add(kind);
+        if(kind==="instruments")instrumentFunctions.add(ROM+at);
         if(sites.size>32)return {sites:new Map()};
     }
-    return {sites,entries,owner,used};
+    return {sites,entries,owner,used,instrumentFunctions};
 }
 function emit(dir,plan){
     if(!plan?.sites.size)return;
