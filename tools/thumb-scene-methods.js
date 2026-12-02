@@ -4,7 +4,7 @@ const {translateThumb}=require("./arm.js");
 const ROM=0x08000000,HEADER=0xc0,hex=x=>"0x"+x.toString(16);
 
 // C++ address points are not raw tables. Prove a typed object producer,
-// then emit only the two methods accessed by a closed replacement corridor.
+// then emit only the methods accessed by proved lifecycle corridors.
 function prepare(rom){
     const sites=new Map(),tables=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const fit=(p,n)=>Number.isInteger(p)&&p>=HEADER&&p+n<=rom.length;
@@ -51,7 +51,7 @@ function prepare(rom){
             const t=w(p+4*i),off=(t&~1)-ROM;
             if(!first(t,i===3||i===10)||off>=p-8&&off<p+44)return null;
         }
-        return {replace:w(p+12),release:w(p+40)};
+        return {replace:w(p+12),release:w(p+40),update:first(w(p+4),true)?w(p+4):null};
     }
     let scanned=0;
     for(const p of find(rom,0xffff,0x6023,HEADER+20,rom.length-21)){
@@ -92,6 +92,28 @@ function prepare(rom){
             for(const [base,proof] of tables){terms.push(`R[3]==${hex(base)}?${hex(proof[field])}:`);targets.add(proof[field]);}
             sites.set(ROM+at,{code:`R[3]=${terms.join("")}${natural};`,targets});
         }
+        if(sites.size>64)return {sites:new Map(),tables};
+    }
+    // Separate update corridor: the same published child is loaded from
+    // owner's +24 and slot +4 is fetched before the exact BX r3 thunk.
+    // Prove a local predecessor which checks the scheduler field and
+    // branches into this corridor, not just a coincidental LDR +4 pattern.
+    const ram=(r,n)=>`(R[${r}]&3)==0&&((R[${r}]>=0x02000000&&R[${r}]<=${hex(0x02040000-n)})||`+
+        `(R[${r}]>=0x03000000&&R[${r}]<=${hex(0x03008000-n)}))`;
+    for(const p of find(rom,0xffff,0x685b,HEADER+6,rom.length-15)){
+        if(!eq(p-6,0x465b,0x6998,0x6803,0x685b)||!eq(bl(p+2),0x4718)||
+            (h(p+6)&0xff00)!==0x4b00||!eq(p+8,0x881e,0x464b))continue;
+        let predecessors=0;
+        for(let q=p+22;q+2<=Math.min(rom.length,p+512);q+=2){
+            if(b(q)===p-6&&eq(q-6,0x6e6a,0x2a00,0xd100)&&fit(bl(q-10),2))predecessors++;
+        }
+        if(predecessors!==1)continue;
+        const terms=[],targets=new Set(),live=`${ram(11,28)}&&${ram(0,4)}&&g.rw(R[11]+24)==R[0]&&g.rw(R[0])==R[3]`;
+        for(const [base,proof] of tables){
+            if(proof.update===null)continue;
+            terms.push(`R[3]==${hex(base)}?${hex(proof.update)}:`);targets.add(proof.update);
+        }
+        if(terms.length)sites.set(ROM+p,{code:`R[3]=(${live})?(${terms.join("")}g.rw(R[3]+4)):g.rw(R[3]+4);`,targets});
         if(sites.size>64)return {sites:new Map(),tables};
     }
     return {sites,tables};

@@ -69,3 +69,40 @@ for(const i of [0,1]){
     mutate(thunk,0x4708,2); // method register inconsistent with BX
 }
 console.log("PASS relocated C++ object replacement dispatch and exact +12/+40 method guards");
+
+for(const n of [0,1]){
+    const {rom,load,thunk,v,methods,ctor}=fixture(n),word=(p,v)=>rom.writeUInt32LE(v>>>0,p),
+        seq=(p,...ops)=>ops.forEach((x,i)=>rom.writeUInt16LE(x,p+2*i)),p=load+0xe0,branch=p+0x40;
+    const bl=(p,t)=>{const d=(t-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    const base=ROM+v,site=ROM+p,owner=0x03001200,object=n?0x02002380:0x02004108;
+    seq(methods+4,0xb510,0x4770);
+    seq(p-6,0x465b,0x6998,0x6803,0x685b);bl(p+2,thunk);
+    seq(p+6,0x4b05,0x881e,0x464b);
+    bl(branch-10,methods);
+    seq(branch-6,0x6e6a,0x2a00,0xd100,0xe000|(((p-6-branch-4)>>1)&2047));
+    const proof=prepare(rom);
+    assert.equal(proof.sites.size,3);
+    const m=proof.sites.get(site),R=[],get=new Function("R","g",m.code);
+    assert.deepEqual([...m.targets],[ROM+methods+5]);
+    const live=new Map([[owner+24,object],[object,base]]);
+    const fallback={rw:a=>live.get(a)??(a===R[3]+4?29:0)};
+    const reset=()=>{R[11]=owner;R[0]=object;R[3]=base;};
+    reset(); get(R,{rw:a=>{if(!live.has(a))throw Error("unexpected raw read");return live.get(a);}});
+    assert.equal(R[3],ROM+methods+5);
+    for(const test of [
+        ()=>{R[0]+=4;},()=>{R[11]+=1;},()=>{R[3]+=4;},
+        ()=>{live.set(owner+24,object+4);},()=>{live.set(object,base+4);},
+    ]){
+        reset();live.set(owner+24,object);live.set(object,base);test();
+        get(R,fallback);assert.equal(R[3],29);
+    }
+    for(const op of [
+        b=>b.writeUInt16LE(0x68db,p),b=>b.writeUInt16LE(0x6818,p-4),
+        b=>b.writeUInt16LE(0x4708,thunk),b=>b.writeUInt16LE(0x46c0,branch),
+        b=>b.writeUInt16LE(0xd101,branch-2),b=>b.writeUInt32LE(0x02000200,v+4),
+        b=>b.writeUInt16LE(0x2400,ctor-12),
+    ]){
+        const bad=Buffer.from(rom);op(bad);assert.equal(prepare(bad).sites.has(site),false);
+    }
+}
+console.log("PASS relocated scene update at exactly slot +4 with live owner, selector and scheduler predecessor");
