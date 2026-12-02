@@ -130,7 +130,7 @@
         "dma-ram-copy",
         "dma-arm-stm",
         "partial-crt-code-islands",
-        "crt-packed-lane-scalar",
+        "crt-semantic-admissions",
         "crt-reentrancy",
         "iwram",
         "memory-ranges",
@@ -755,8 +755,8 @@
       "bash": "java/check-crt-reentrancy.sh",
       "quick": true
     },
-    "crt-packed-lane-scalar": {
-      "node": "tools/tests/crt-packed-lane-scalar.js",
+    "crt-semantic-admissions": {
+      "bash": "java/check-crt-semantic-admissions.sh",
       "quick": true
     },
     "partial-crt-code-islands": {
