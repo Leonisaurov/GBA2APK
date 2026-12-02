@@ -2,6 +2,14 @@
 set -Eeuo pipefail
 : "${JAVA_HOME:?Falta JAVA_HOME}" "${ANDROID_HOME:?Falta ANDROID_HOME}" "${GBA2APK_FACTORY_DEPS:?Falta el directorio de ECJ, Rhino y D8}"
 [[ $# == 2 || $# == 3 ]] || { echo "Uso: $0 fabrica.apk salida.apk [rom.gba]" >&2; exit 2; }
+synthetic_manifest=()
+if [[ -n ${GBA2APK_FACTORY_SYNTHETIC_MANIFEST:-} ]];then
+  if [[ $# != 3 || ${GBA2APK_FACTORY_DETACHED:-0} != 1 || -n ${GBA2APK_FACTORY_EMIT_ONLY:-} ]];then
+    echo "GBA2APK_FACTORY_SYNTHETIC_MANIFEST requiere una ROM sintética explícita, modo sin cartucho y verificación activa" >&2
+    exit 2
+  fi
+  synthetic_manifest=(--synthetic-manifest "$(realpath -e -- "$GBA2APK_FACTORY_SYNTHETIC_MANIFEST")")
+fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 factory=$(realpath -e "$1"); out=$(realpath -m "$2")
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -46,7 +54,7 @@ grep -F "name='com.gba2apk.game.MainActivity'" "$tmp/badging.txt"
 "$sdk/apksigner" verify --verbose "$out"
 bash "$root/factory/check-android-package-contract.sh" "$sdk/aapt2" "$factory" "$out"
 if [[ ${GBA2APK_FACTORY_DETACHED:-0} == 1 ]];then
-  probe=()
+  probe=("${synthetic_manifest[@]}")
   if [[ $# == 2 ]];then
     probe=(--synthetic)
     python3 "$root/factory/ci/check-detached-payload.py" --self-test

@@ -91,6 +91,14 @@ Para probar el guardado entre procesos, ejecuta primero el de partida nueva
 con `GBA2APK_FACTORY_REPLAY_OUTPUT_SAVE=/ruta/local.sav` y luego el de
 continuación en otro proceso con `GBA2APK_FACTORY_REPLAY_INPUT_SAVE=/ruta/local.sav`.
 
+Para probar otro cartucho **sintético**, usa `GBA2APK_FACTORY_DETACHED=1` y
+`GBA2APK_FACTORY_SYNTHETIC_MANIFEST=/ruta/local.json` con una ROM explícita.
+El manifiesto declara `romLength` (hasta 65536), `inputSHA256`, `markerOffset`
+y `markerSHA256`, el hash de una marca única que ocupa 64 bytes. La prueba
+verifica los hashes y busca la marca en todas las entradas descomprimidas,
+independientemente de su nombre. Que no aparezca la marca no es una prueba de
+que no haya otros datos de cartucho en otro formato.
+
 Dependencias: [ECJ](https://www.eclipse.org/jdt/), [Rhino](https://mozilla.github.io/rhino/),
 [D8](https://developer.android.com/tools/d8) y [apksig](https://android.googlesource.com/platform/tools/apksig/).
 GBA2APK y esta fábrica no incluyen FireRed, Celeste ni Snek.
