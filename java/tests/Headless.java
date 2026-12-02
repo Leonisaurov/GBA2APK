@@ -257,20 +257,28 @@ public final class Headless {
         check(g.reg(0)>=0&&g.reg(8)==120&&g.reg(9)==80,"ROM → ARM/Thumb → código Java → cuadro");
         check(pixel(g,0,10)==0xff0000&&pixel(g,0,70)==0x00ff00&&pixel(g,0,130)==0x0000ff,
             "bitmap escrito por código recompilado, no dibujado por el harness");
-        check(pixel(g,122,82)==0xffffff,"marcador inicial");
+        // The guest paints the marker during VBlank. The already visible
+        // raster must not show those writes until the next frame.
+        check(pixel(g,122,82)==0x00ff00,"VBlank no altera el cuadro visible");
+        frame(g,buttons);
+        check(pixel(g,122,82)==0xffffff,"marcador inicial en el siguiente cuadro");
         buttons.touch(11,175,296,1000,500,true);
         buttons.touch(12,935,262,1000,500,true);
         frame(g,buttons);
         check(g.keysRegister()==(1023^(TouchKeys.RIGHT|TouchKeys.A)),"dos dedos presionan DERECHA + A");
-        check(g.reg(8)==124&&pixel(g,125,82)==0xffff00&&pixel(g,121,82)==0x00ff00,
-            "la ROM mueve el marcador, borra su posición anterior y A cambia su color");
+        check(g.reg(8)==124&&pixel(g,121,82)==0xffffff,
+            "la ROM acepta movimiento en VBlank sin alterar el cuadro previo");
         buttons.touch(11,0,0,1000,500,false);
         frame(g,buttons);
         check(g.reg(8)==124&&g.keysRegister()==1022,"soltar DIRECCIÓN conserva A");
+        check(pixel(g,125,82)==0xffff00&&pixel(g,121,82)==0x00ff00,
+            "el siguiente cuadro muestra movimiento, borrado y color con A");
         buttons.clear();frame(g,buttons);
-        check(g.keysRegister()==1023&&pixel(g,125,82)==0xffffff,"cancelar toques libera todos los botones");
+        check(g.keysRegister()==1023&&pixel(g,125,82)==0xffff00,
+            "cancelar toques libera todos los botones sin alterar el cuadro previo");
         buttons.touch(13,125,245,1000,500,true);frame(g,buttons);
-        check(g.reg(9)==76,"ARRIBA modifica Y");
+        check(g.reg(9)==76&&pixel(g,125,82)==0xffffff,
+            "ARRIBA modifica Y y se muestra el color neutro del cuadro previo");
         buttons.clear();buttons.touch(14,565,457,1000,500,true);frame(g,buttons);
         check(g.reg(8)==120&&g.reg(9)==80,"START restaura la posición de la ROM");
         byte[] wrong=bytes.clone();wrong[wrong.length-1]^=1;
