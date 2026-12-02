@@ -98,7 +98,7 @@ jobs:
           (set +o pipefail; yes | timeout 120s sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null)
           timeout 240s sdkmanager --sdk_root="$ANDROID_HOME" --install --channel=0 \
             'build-tools;37.0.0' platform-tools 'platforms;android-34' emulator \
-            'system-images;android-34;google_apis;x86_64'
+            'system-images;android-34;default;x86_64'
           bash factory/ci/reserve-avd-space.sh post-sdk
 
       - name: Install and exercise the translated APK under ART
@@ -107,7 +107,7 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          target: default
           profile: pixel_2
           avd-name: gba2apk-smoke
           emulator-port: 5554
