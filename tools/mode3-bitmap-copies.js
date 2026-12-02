@@ -21,13 +21,22 @@ const BODY=[
     0xff10,0x7fff,0x0004,0x0600,0x0004,0xfa00,
 ];
 
+const TRAVERSAL_BODY=[
+    0xb5f0,0xffff,0xffff,0x2100,0x5870,0x0082,0x5898,0x2800,0xd034,0x1872,0x6855,0x00ac,
+    0x591c,0x42a0,0xd031,0x6c17,0x00b8,0x5818,0x2800,0xd029,0x6c57,0x00bd,0x595d,0x42a8,
+    0xd027,0x2c00,0xd025,0x6897,0x00b8,0x5818,0x4284,0xd020,0x2d00,0xd01e,0x6c97,0x00bc,
+    0x591c,0x42a5,0xd019,0x2800,0xd014,0x68d7,0x00bd,0x595d,0x42a8,0xd012,0x2c00,0xd010,
+    0x6cd2,0x0092,0x5898,0x4284,0xd00b,0x2d00,0xd009,0x2800,0xd004,0x3110,0x2940,0xd1c7,
+    0x2001,0x4240,0xbcf0,0xbc02,0x4708,0x2000,0xe7fa,0x46c0,
+];
+
 const ROM=0x08000000,MAX_PIXELS=192*1024;
 const ROLES=[[0x0c,"width"],[0x1e,"height"],[0x112,"word"],[0x13a,"tailIndexed"],[0x184,"tail"]];
 const hex=n=>"0x"+(n>>>0).toString(16);
 
 function collect(rom){
     const entries=[],images=[],sites=new Map(),byBase=new Map(),owners=new Map();
-    const result={images,sites,owners,grids:[],atlases:[],indexedConsumers:[]},size=rom.length;
+    const result={images,sites,owners,grids:[],atlases:[],indexedConsumers:[],traversals:[]},size=rom.length;
     const fit=(p,n)=>p>=0xc0&&p+n<=size,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const match=(mask,value)=>rom.matchHalfwords?rom.matchHalfwords(mask,value,0xc0,size-1):
         (function*(){for(let p=0xc0;p+2<=size;p+=2)if((h(p)&mask)===value)yield p;})();
@@ -185,6 +194,31 @@ function collect(rom){
                     target,atlas,tile,update:true}]);
         }
     }
+    // This specific unrolled reader tests four neighbors along two
+    // directions. The data must independently prove all four orders.
+    for(const p of match(0xffff,TRAVERSAL_BODY[0])){
+        const bytes=TRAVERSAL_BODY.length*2;
+        if(!fit(p,bytes)||!TRAVERSAL_BODY.every((v,i)=>v===0xffff||h(p+2*i)===v))continue;
+        const board=ldr(p+2,3),table=ldr(p+4,6);
+        if(!board||!table)continue;
+        const grid=result.grids.find(g=>g.cell===board.value&&g.columns===4&&g.rows===4&&
+            g.coords+8*g.count===table.value);
+        const start=table.value-ROM,end=start+16*16;
+        if(!grid||intersects(start,end,p,p+bytes)||
+            [board,table].some(({literal})=>intersects(start,end,literal,literal+4))||
+            !permutationTable(rom,start,grid.columns,grid.rows))continue;
+        // rowOffset adds the original halfword's unsigned immediate;
+        // cursor is R1 for the initial read, R2 (absolute) afterwards.
+        const reads=[[8,0,0]];
+        TRAVERSAL_BODY.forEach((op,i)=>{
+            if((op&0xf838)===0x6810)reads.push([2*i,4*((op>>>6)&31),op&7]);
+        });
+        if(reads.length!==8||reads.some(([,off])=>off%64>=16||off>=128))continue;
+        if(reads.some(([off])=>sites.has(ROM+p+off)))continue;
+        result.traversals.push({entry:ROM+p,table:table.value,grid});
+        for(const [off,rowOffset,rd] of reads)
+            sites.set(ROM+p+off,{role:"traverse",table:table.value,grid,rowOffset,rd,first:off===8});
+    }
     for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile,update}] of candidates){
         const counts=update?updateCounts:consumerCounts,count=counts.get(target)??0;
         if(count>=32||prior!==undefined&&!owners.has(ROM+prior+5))continue;
@@ -218,6 +252,26 @@ function collect(rom){
     }
     return result;
 }
+// Each array lists every board index exactly once. Orders correspond
+// to column-major, row-major, reverse row-major and bottom-up columns.
+function traversalValue(columns,rows,order,i){
+    switch(order){
+    case 0:return (i%rows)*columns+Math.floor(i/rows);
+    case 1:return i;
+    case 2:return columns*rows-1-i;
+    case 3:return (rows-1-(i%rows))*columns+Math.floor(i/rows);
+    default:return -1;
+    }
+}
+function permutationTable(rom,at,columns,rows){
+    if(!Number.isInteger(columns)||!Number.isInteger(rows)||columns<2||rows<2||
+        columns>16||rows>16||!Number.isInteger(at)||at<0||(at&3))return false;
+    const count=columns*rows;
+    if(at+16*count>rom.length)return false;
+    for(let order=0;order<4;order++)for(let i=0;i<count;i++)
+        if(rom.readUInt32LE(at+4*(order*count+i))!==traversalValue(columns,rows,order,i))return false;
+    return true;
+}
 function expression(site,fallback){
     const role=site.role;
     if(role==="gridX"||role==="gridY"){
@@ -228,6 +282,14 @@ function expression(site,fallback){
             R[6]==${hex(coords)}+2*(R[5]-${hex(cell)})&&R[9]==${hex(cell+bytes)}){
             R[${role==="gridX"?1:2}]=${off};
         }else { ${fallback} }`;
+    }
+    if(role==="traverse"){
+        const {grid,table,rowOffset,rd,first}=site,domain=grid.count*4,step=4*grid.rows;
+        const index=`((R[1]+${rowOffset % domain})>>>2)`,order=rowOffset>=domain?1:0;
+        const result=order===1?index:`((${index}%${grid.rows})*${grid.columns}+${index}/${grid.rows})`;
+        return `if(R[3]==${hex(grid.cell)}&&R[6]==${hex(table)}&&R[1]>=0&&R[1]<${domain}&&R[1]%${step}==0`+
+            (first?"":`&&R[2]==${hex(table)}+R[1]`)+
+            `){R[${rd}]=${result};}else { ${fallback} }`;
     }
     if(role==="indexedX"||role==="indexedY"){
         const {cell,coords,count,columns,x,y,dx,dy}=site.grid;
@@ -314,4 +376,4 @@ final class NativeMode3Bitmaps {
 }
 `);
 }
-module.exports={collect,expression,emitJava,blitterShape:()=>BODY.slice()};
+module.exports={collect,expression,emitJava,blitterShape:()=>BODY.slice(),traversalShape:()=>TRAVERSAL_BODY.slice(),permutationTable};

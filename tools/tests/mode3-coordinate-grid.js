@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),mode=require("../mode3-bitmap-copies");
 const ROM=0x08000000,RAM=0x03000200;
-function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false}){
+function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,traversal=false}){
     const b=Buffer.alloc(0x1000),h=(p,v)=>b.writeUInt16LE(v,p+shift),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
     b.writeUInt32LE((0xea000000|((0xc0+shift-8)>>2))>>>0,0);b[0xb2]=0x96;
     w(0xc0,0xe59fd008);w(0xc4,0xe59f0008);w(0xc8,0xe12fff10);
@@ -37,7 +37,24 @@ function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false}){
         l(p,0,0xa98,stride);l(p+6,2,0xa9c,ROM+bank+shift);bl(p+22,0x200);
         w(0xd4,ROM+p+shift+1);
     }
+    if(traversal){
+        const pos=0xc00;
+        mode.traversalShape().forEach((v,i)=>h(pos+2*i,v));
+        h(pos+2,0x4b21);h(pos+4,0x4e21);
+        w(pos+0x88,RAM);w(pos+0x8c,ROM+0x500+shift+8*columns*rows);
+        populateOrders(b,0x500+shift+8*columns*rows,columns,rows);
+        w(0xd4,ROM+pos+shift+1);
+    }
     return b;
+}
+function populateOrders(b,at,width,height){
+    const xy=[],yx=[],revY=[];
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++)yx.push(y*width+x);
+    for(let x=0;x<width;x++){
+        for(let y=0;y<height;y++)xy.push(y*width+x);
+        for(let y=height-1;y>=0;y--)revY.push(y*width+x);
+    }
+    [xy,yx,[...yx].reverse(),revY].flat().forEach((v,i)=>b.writeUInt32LE(v,at+i*4));
 }
 const shapes=[
     {columns:4,rows:4,x:0,y:0,dx:36,dy:36,shift:0},
@@ -91,7 +108,27 @@ for(const shift of [0,0x40]){
 const clipped=mode.collect(fixture({columns:2,rows:2,x:0,y:149,dx:4,dy:2,shift:0,atlas:true,indexed:true}));
 assert.equal(clipped.indexedConsumers.length,1,"coordinate projection can remain whereas the draw clips");
 assert.equal(clipped.sites.get(ROM+0x20c).owners.some(o=>o.update),false);
+for(const shape of [
+    {columns:4,rows:4,x:0,y:0,dx:36,dy:36,shift:0,traversal:true},
+    {columns:4,rows:4,x:1,y:3,dx:25,dy:30,shift:0x40,traversal:true},
+    {columns:3,rows:2,x:1,y:3,dx:25,dy:41,shift:0x40,traversal:true},
+]){
+    const {columns,rows,shift}=shape,count=columns*rows,at=0x500+shift+8*count;
+    const b=fixture(shape);
+    assert.equal(mode.permutationTable(b,at,columns,rows),true);
+    assert.equal(mode.permutationTable(b.subarray(0,at+16*count-1),at,columns,rows),false);
+    assert.equal(mode.collect(b).traversals.length,columns===4&&rows===4?1:0);
+    const bad=Buffer.from(b);
+    // Wrong order in the fourth direction must invalidate the entire table.
+    bad.writeUInt32LE(count,at+12*count+4);
+    assert.equal(mode.permutationTable(bad,at,columns,rows),false);
+    assert.equal(mode.collect(bad).traversals.length,0);
+    const mutated=Buffer.from(b);
+    mutated.writeUInt16LE(0xd1c6,0xc78+shift);
+    assert.equal(mode.collect(mutated).traversals.length,0);
+}
 if(process.argv[2])fs.writeFileSync(process.argv[2],fixture(
+    process.argv[3]==="--traversal"?{...shapes[0],traversal:true}:
     ["--atlas","--indexed"].includes(process.argv[3])?
     {columns:2,rows:2,x:0,y:0,dx:4,dy:2,shift:0,atlas:true,indexed:process.argv[3]==="--indexed"}:shapes[0]));
 console.log("PASS row-major coordinates at two layouts, exact consumer, loop bound and structural mutation");
