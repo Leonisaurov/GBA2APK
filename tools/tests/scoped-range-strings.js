@@ -1,0 +1,55 @@
+"use strict";
+const assert=require("node:assert/strict"),ROM=0x08000000;
+const {armReferenceCopyBody,scopedStringCopies}=require("../bounded-scalar-fields");
+function fixture(d){
+    const b=Buffer.alloc(0x1800),ctor=0x300+d,site=0x500+d,veneer=0x800+d,
+        arm=0xa00+d,ram=0x03001000+d,alloc=0x980+d,src=0xc00+d;
+    const h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const seq=(p,ops)=>ops.forEach((op,i)=>h(p+2*i,op));
+    const bl=(p,t)=>{const v=t-p-4;h(p,0xf000|(v>>12&2047));h(p+2,0xf800|(v>>1&2047));};
+    const lit=(p,q)=>h(p,0x4a00|(q-((p+4)&~3))/4);
+    const armCode=armReferenceCopyBody(),wrapper=ram+4*(armCode.length-4);
+    seq(ctor,[0xb570,0x0006,0x000d,0x1a54,0x2c0f,0xd80e,0x6800,0x2c01,0xd007,0x2c00,0xd112,
+        0x2300,0x6074,0x5503,0xbc70,0xbc01,0x4700,0x780b,0x7003,0x6830,0xe7f5,
+        0x2380,0x05db,0x429c,0xd20a,0x1c60]);
+    bl(ctor+0x34,alloc);seq(ctor+0x38,[0x60b4,0x6030,0x0022,0x0029]);bl(ctor+0x40,veneer);
+    seq(ctor+0x44,[0x6830,0xe7e6,0x4801]);bl(ctor+0x4a,alloc+4);
+    seq(alloc,[0x4770,0x46c0,0x4770]);
+    seq(veneer,[0x4778,0xe7fd]);w(veneer+4,0xe51ff004);w(veneer+8,wrapper);
+    armCode.forEach((op,i)=>w(arm+4*i,op));
+    const values=["Hi 123","Span Nine","Tail 12345"];
+    const p0=site,p1=site+0x40,p2=site+0x80;
+    const add=(p,pool,begin,s)=>{bl(p,ctor);w(pool,ROM+begin+s.length);b.write("!"+s+"?\0",begin-1,"ascii");};
+    lit(p0-10,p0+0x20);seq(p0-8,[0x2300,0x1f91,0x4668,0x9500]);
+    add(p0,p0+0x20,src+1,values[0]);
+    lit(p1-24,p1+0x28);seq(p1-22,[0x3bff,0x469c,0x0011,0x4b22,0x4466,0x4668,0x50e6,0x3909,0x2300,0xad02,0x9500]);
+    add(p1,p1+0x28,src+25,values[1]);
+    lit(p2-12,p2+0x28);seq(p2-10,[0x0011,0x2300,0x4668,0x390a,0x9500]);
+    add(p2,p2+0x28,src+49,values[2]);
+    const bank={source:ROM+arm,dest:ram,bytes:armCode.length*4,
+        instructions:armCode.map((_,i)=>({width:4,thumb:false,offset:4*i}))};
+    return {b,ctor,site,veneer,arm,alloc,src,values,bank};
+}
+for(const d of [0,0x100]){
+    const {b,ctor,site,veneer,arm,alloc,src,values,bank}=fixture(d);
+    const obtain=(x=b,banks=[bank])=>scopedStringCopies(x,banks).strings;
+    const expected=values.map((text,i)=>({address:ROM+src+1+i*24,bytes:text.length,text}));
+    assert.deepEqual(obtain(),expected,"only ASCII span, not prefix, neighbor or NUL");
+    assert.deepEqual(obtain(b,[]),[],"no typed executable bank");
+    assert.deepEqual(obtain(b,[{...bank,instructions:bank.instructions.filter(x=>x.offset!==24)}]),[],
+        "one ARM instruction missing from typed bank");
+    const word=(x,p,v)=>x.writeUInt32LE(v>>>0,p),half=(x,p,v)=>x.writeUInt16LE(v,p);
+    const bads=[
+        x=>half(x,ctor+0x22,0x7813), // wrong source byte
+        x=>half(x,ctor+0x24,0x7043), // wrong destination STRB
+        x=>half(x,ctor+0x1a,0x5502), // terminator value not the proved zero
+        x=>word(x,arm+0x40,0xe1a00000), // incomplete ARM copy
+        x=>word(x,veneer+8,bank.dest), // not the ARM wrapper entry
+    ];
+    for(const mutate of bads){const x=Buffer.from(b);mutate(x);assert.deepEqual(obtain(x),[]);}
+    let x=Buffer.from(b);x[src+26]=0;
+    assert.deepEqual(obtain(x),[expected[0],expected[2]],"embedded NUL is not part of ASCII span");
+    x=Buffer.from(b);half(x,site-6,0x1f51);
+    assert.deepEqual(obtain(x),expected.slice(1),"changed start/end derivation");
+}
+console.log("PASS three Thumb span shapes, two relocations, exact text byte counts, and typed nested ARM negatives");

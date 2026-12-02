@@ -1527,6 +1527,61 @@ const ARM_REFERENCE_COPY=[
     0xe92d4001,0xebffffc6,0xe8bd4001,0xe12fff1e
 ];
 module.exports.armReferenceCopyBody=()=>ARM_REFERENCE_COPY.slice();
+// The small-string range constructor writes its own terminator. Its source
+// is [first,last), not a C string, so retain exactly the witnessed span.
+function scopedRangeStrings(rom,refs,find){
+    const ROM=0x08000000,fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),
+        w=p=>rom.readUInt32LE(p),eq=(p,ops)=>fit(p,ops.length*2)&&ops.every((v,i)=>h(p+i*2)===v);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const consumers=new Map(),text=new Map();
+    for(const p of find(rom,0xffff,0xb570,0xc0,rom.length-0x50)){
+        if(!eq(p,[0xb570,0x0006,0x000d,0x1a54,0x2c0f,0xd80e,0x6800,0x2c01,0xd007,0x2c00,0xd112,
+            0x2300,0x6074,0x5503,0xbc70,0xbc01,0x4700,0x780b,0x7003,0x6830,0xe7f5,
+            0x2380,0x05db,0x429c,0xd20a,0x1c60])||
+           !eq(p+0x38,[0x60b4,0x6030,0x0022,0x0029])||
+           !eq(p+0x44,[0x6830,0xe7e6,0x4801])||!fit(bl(p+0x34),2)||!fit(bl(p+0x4a),2))continue;
+        const reference=refs.get(bl(p+0x40));
+        if(!reference?.typedBank)continue;
+        consumers.set(p,reference);
+        if(consumers.size>8)return [];
+    }
+    if(!consumers.size)return [];
+    for(const p of find(rom,0xf800,0xf000,0xd8,rom.length-3)){
+        const reference=consumers.get(bl(p));
+        if(!reference)continue;
+        let producer=-1,length=0;
+        // r2=last; r1=last-6; r0=SP; stack slot publishes inline destination.
+        if(eq(p-8,[0x2300,0x1f91,0x4668,0x9500])){
+            producer=p-10;length=6;
+        }else if(eq(p-10,[0x0011,0x2300,0x4668,0x390a,0x9500])){
+            producer=p-12;length=10;
+        }else if(eq(p-18,[0x0011])&&eq(p-2,[0x9500])&&eq(p-8,[0x3909,0x2300,0xad02,0x9500])){
+            // Several unrelated stack/object fields are set without writing r2/r1.
+            if(!eq(p-22,[0x3bff,0x469c,0x0011])||!fit(p-16,8)||
+               (h(p-16)&0xff00)!==0x4b00||!eq(p-14,[0x4466,0x4668,0x50e6]))continue;
+            producer=p-24;length=9;
+        }
+        if(!length||!fit(producer,2)||(h(producer)&0xff00)!==0x4a00)continue;
+        const pool=((producer+4)&~3)+4*(h(producer)&255);
+        if(!fit(pool,4)||pool>=producer&&pool<p+4)continue;
+        const end=w(pool)-ROM,first=end-length;
+        const overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+        if(!fit(first,length)||overlap(first,length,producer,p+4-producer)||
+           overlap(first,length,pool,4)||overlap(first,length,bl(p),0x54)||
+           overlap(first,length,reference.off,ARM_REFERENCE_COPY.length*4))continue;
+        let value="";
+        for(let j=0;j<length;j++){
+            const ch=rom.readUInt8(first+j);
+            if(ch<32||ch>126)break;
+            value+=String.fromCharCode(ch);
+        }
+        if(value.length!==length)continue;
+        text.set(ROM+first,{address:ROM+first,bytes:length,text:value});
+        if(text.size>64)return [];
+    }
+    return [...text.values()];
+}
 module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
     const find=require("./halfword-candidates"),{preservesArgument}=require("./sprite-layout"),ROM=0x08000000;
     const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
@@ -1535,16 +1590,16 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
     function body(wrapper){
         if(verified.has(wrapper))return verified.get(wrapper);
         const start=wrapper-wrapperOffset;
-        let off=start-ROM,ok=(start&3)===0&&fit(off,codeSize);
+        let off=start-ROM,ok=(start&3)===0&&fit(off,codeSize),typedBank=false;
         if(!ok&&(start&3)===0){
             const bank=banks.find(b=>start>=b.dest&&start+codeSize<=b.dest+b.bytes);
             if(bank){
                 const delta=start-bank.dest,arm=new Set(bank.instructions.filter(i=>!i.thumb&&i.width===4).map(i=>i.offset));
                 off=bank.source-ROM+delta;
-                ok=fit(off,codeSize)&&ARM_REFERENCE_COPY.every((_,i)=>arm.has(delta+4*i));
+                ok=fit(off,codeSize)&&ARM_REFERENCE_COPY.every((_,i)=>arm.has(delta+4*i));typedBank=ok;
             }
         }
-        const found=ok&&ARM_REFERENCE_COPY.every((v,i)=>w(off+4*i)===v)?{wrapper,start,off}:null;
+        const found=ok&&ARM_REFERENCE_COPY.every((v,i)=>w(off+4*i)===v)?{wrapper,start,off,typedBank}:null;
         verified.set(wrapper,found);return found;
     }
     function literal(p,reg){
@@ -1558,6 +1613,7 @@ module.exports.scopedStringCopies=function scopedStringCopies(rom,banks){
         if(b)refs.set(p,b);
     }
     if(!refs.size)return {copies,strings};
+    if([...refs.values()].some(b=>b.typedBank))strings.push(...scopedRangeStrings(rom,refs,find));
     for(const p of find(rom,0xf800,0xf000,0xca,rom.length-3)){
         const lo=h(p+2);
         if((lo&0xf800)!==0xf800)continue;
