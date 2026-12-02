@@ -34,10 +34,12 @@
     };
     // Limits are properties of individual recognizers, not of the bridge.
     if(max===undefined)return matches;
-    const out=[];
-    for(const p of matches){
+    const out=[], it=matches[Symbol.iterator]();
+    // Unlike the loaded modules, this bootstrap is parsed before portable().
+    // Rhino rejects const declarations in this for-of form.
+    for(var entry=it.next();!entry.done;entry=it.next()){
       if(out.length===max)return [];
-      out.push(p);
+      out.push(entry.value);
     }
     return out;
   }
@@ -51,8 +53,8 @@
       for(let from=0;from<end;){
         const to=Math.min(end,from+131072);
         const page=JSON.parse(String(bridge.pointerWords(from,to)));
-        for(const address of page){
-          const offset=address-base, byte=offset>>>3, bit=1<<(offset&7);
+        for(var i=0;i<page.length;i++){
+          const address=page[i], offset=address-base, byte=offset>>>3, bit=1<<(offset&7);
           if(seen[byte]&bit)continue;
           seen[byte]|=bit;
           yield address;
