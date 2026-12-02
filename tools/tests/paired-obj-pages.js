@@ -50,5 +50,24 @@ for(const id of [0,1]){
         const x=Buffer.from(b);edit(x);assert.equal(run(x).plans.length,0);
     }
     assert.equal(run(b,{...bank,instructions:bank.instructions.filter(x=>x.offset!==0xe8)}).plans.length,0);
+    const smallA=0x2804,smallB=0x2904,smallDst=0x06008c80,lenA=id?32:96,lenB=id?96:64;
+    for(const [q,from,to,len,r] of [[p+34,smallA,smallDst,lenA,refs+28],[p+44,smallB,smallDst+lenA,lenB,refs+36]]){
+        h(q,0x2200|len);lit(q+2,1,r,ROM+from);lit(q+4,0,r+4,to);bl(q+6,v);
+        for(let k=0;k<len;k++)b[from+k]=(k*7+from)&255;
+    }
+    h(p+54,0x2000);bl(p+56,p+0x90);bl(p+60,p+0xa0);
+    const expanded=run();
+    assert.deepEqual(expanded.plans[1].copies.map(x=>[x.source,x.dst,x.n]),[
+        [ROM+smallA,smallDst,lenA],[ROM+smallB,smallDst+lenA,lenB]
+    ]);
+    for(const edit of [
+        x=>x.writeUInt16LE(0x2200|lenA-1,p+34),
+        x=>x.writeUInt32LE(0x05000320,refs+32),
+        x=>x.writeUInt32LE(ROM+smallA+2,refs+28),
+        x=>x.writeUInt32LE(smallDst+lenA+32,refs+40),
+        x=>x.writeUInt16LE(0x2100,p+54)
+    ]){
+        const x=Buffer.from(b);edit(x);assert.equal(run(x).plans.length,1);
+    }
 }
-console.log("PASS paired 512/2048-byte OBJ page layouts and twenty corridor/resource negatives");
+console.log("PASS paired relocated OBJ/BG layouts and thirty corridor/resource negatives");

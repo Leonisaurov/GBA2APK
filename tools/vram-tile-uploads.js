@@ -130,9 +130,11 @@ function vramTileUploads(rom,banks){
         scopes.set(entry,cases);
         return true;
     }
-    for(const {entry,rows,first} of pairedObjPages(rom,fit,literal,call,entries,halves,banks||[])){
+    for(const {entry,rows,bgRows,first} of pairedObjPages(rom,fit,literal,call,entries,halves,banks||[])){
         if(!addCases(entry,rows))continue;
         plans.push({entry,first:ROM+first,copies:rows.map(({link,source,dst,n})=>({link,source,dst,n}))});
+        if(bgRows.length&&addCases(entry,bgRows))
+            plans.push({entry,first:ROM+first+34,copies:bgRows.map(({link,source,dst,n})=>({link,source,dst,n}))});
     }
     // A bounded Thumb dispatch may select a page through separate literal
     // producers which merge into a single descriptor publication and copy.
@@ -229,7 +231,26 @@ function pairedObjPages(rom,fit,literal,call,entries,halves,banks){
             rows.push({link:(ROM+p+12+12*i)|1,source:src+n*i,dst:dst+n*i,n,bytes});
         }
         if(rows.length!==2||rows[0].bytes.every((v,i)=>v===rows[1].bytes[i]))continue;
-        out.push({entry,first:p,rows});
+        // After the palette this scene may install two small, consecutive
+        // BG character ranges. Both calls explicitly establish every
+        // argument and invoke the same verified ARM word-copy veneer.
+        const bgRows=[];
+        if(fit(p+34,30)&&h(p+54)===0x2000&&fit(call(p+56),2)&&fit(call(p+60),2)){
+            for(const q of [p+34,p+44]){
+                const len=h(q)&255,from=literal(q+2,1),to=literal(q+4,0),off=(from??0)-ROM;
+                if((h(q)&0xff00)!==0x2200||len<32||(len&31)||from===null||(from&3)||!fit(off,len)||
+                    to===null||(to&31)||to<0x06000000||to+len>0x06010000||call(q+6)!==call(p+8)||
+                    [[a,2*n+32],[p+34,30],...[p+36,p+38,p+46,p+48].map(x=>[pool(x),4]),...protectedRanges]
+                        .some(([x,m])=>off<x+m&&x<off+len))break;
+                const bytes=Array.from({length:len},(_,i)=>b(off+i));
+                if(new Set(bytes).size<3)break;
+                bgRows.push({link:(ROM+q+10)|1,source:from,dst:to,n:len,bytes});
+            }
+        }
+        if(bgRows.length!==2||bgRows[0].dst+bgRows[0].n!==bgRows[1].dst||
+            (bgRows[0].source<bgRows[1].source+bgRows[1].n&&bgRows[1].source<bgRows[0].source+bgRows[0].n))
+            bgRows.length=0;
+        out.push({entry,first:p,rows,bgRows});
         if(out.length===8)break;
     }
     return out;
