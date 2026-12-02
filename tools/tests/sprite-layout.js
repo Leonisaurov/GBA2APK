@@ -315,6 +315,31 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
         x=>x.writeUInt16LE(0x1c00,f+0x34),x=>x.writeUInt32LE(dest+68,allocPool)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(allocated(bad),false);
     }
+    const indirect=0x5600+id*0x20,holder=0x5700+id*0x40,setter=0x5900+id*0x80,
+        installed=0x5b00+id*0x18,owner=5+id,ownMove=0x1c00|(owner<<3);
+    seq(indirect,[ownMove,0,0,0x6980|(owner<<3),0x2100,0x2207,0x230b,0,0]);
+    bl(indirect+2,holder);bl(indirect+14,setter);
+    seq(holder,[0xb510,0x1c04,0,0x2100,0x2200,0x2309,0,0,0x0600,0x0e00,
+        0x0101,0x1809,0x0089,0,0x1809,0x61a1,0xbc10,0xbc01,0x4700]);
+    lit(holder+4,0,holder+40,ROM+tpl);bl(holder+12,f);lit(holder+26,0,holder+44,dest);
+    seq(setter,[0xb570,0x464e,0x4645,0xb460,0x1c04,0x1c10,0x1c1d,0x0409,0x0400,
+        0x042d,0x0c2d,0x0c0a,0x4691,0x1409,0x010a,0x2300,0x4698,0x85e2,0x0c06,0x1400,
+        0x1a40,0x0100,0x1c29,0,0,0x8620,0x8665,0x86a6,0x4640,0x86e0,0x464a,0x8422,
+        0x2064,0x8460,0,0x61e0,0xbc18,0x4698,0x46a1,0xbc70,0xbc01,0x4700]);
+    bl(setter+46,thunk);lit(setter+68,0,setter+84,ROM+installed+1);
+    seq(installed,[0xb510,0x2001,0xbc10,0xbc02,0x4708]);
+    const installedByOwner=x=>api.registeredCallbacks(x,api.prepare(x).plans).has(ROM+installed+1);
+    assert.equal(installedByOwner(b),true);
+    for(const edit of [
+        x=>x.writeUInt16LE(ownMove^8,indirect),
+        x=>x.writeUInt16LE(0x69c0|(owner<<3),indirect+6),
+        x=>x.writeUInt16LE(0x0088,holder+24),
+        x=>x.writeUInt32LE(dest+68,holder+44),
+        x=>x.writeUInt32LE(ROM+installed,setter+84),
+        x=>x.writeUInt16LE(0x61a0,setter+70),
+        x=>x.writeUInt16LE(0x1c0c,setter+8),
+        x=>x.writeUInt16LE(0x1c00,f+0x34)
+    ]){const bad=Buffer.from(b);edit(bad);assert.equal(installedByOwner(bad),false);}
     const drop=0x3000+id*0xc,tiles=0x3030+id*8,palDrop=0x3060+id*8,
         freeTiles=0x3090+id*4,freePal=0x30c0+id*4;
     seq(drop,[0xb510,0x1c04,0,0,0x1c20,0,0,0x1c20,0,0,0x1c20,0,0,0xbc10,0xbc01,0x4700]);

@@ -1064,6 +1064,38 @@ function registeredCallbacks(rom,layouts=[],taskRoots=[]){
         for(const r of g.rows.values())roots.add(r.callback);
         for(const [f,a] of g.creators)if(arenas.has(a))creators.set(f,a);
     }
+    // An outer object can retain a sprite pointer and install a callback
+    // in a separate direct call. The same object register must reach both
+    // calls; the constructor binds +24 to the very arena the dispatcher
+    // walks, and the setter saves the sprite argument in callee-saved R4.
+    // A failed allocation sentinel is outside the dispatcher's 64 rows;
+    // this only reserves possible code entries, never rewrites a dispatch.
+    for(const p of find(rom,0xffc7,0x6980,HEADER+6,rom.length-12)){
+        const owner=(h(p)>>>3)&7;
+        if(owner<4||!shape(p-6,[0x1c00|(owner<<3)])||
+            (h(p+2)&0xff00)!==0x2100||(h(p+4)&0xff00)!==0x2200||
+            (h(p+6)&0xff00)!==0x2300)continue;
+        const constructor=call(p-4),setter=call(p+8);
+        if(!shape(constructor,[0xb510,0x1c04])||lit(constructor+4,0)===null||
+            !shape(constructor+6,[0x2100,0x2200])||(h(constructor+10)&0xff00)!==0x2300||
+            !shape(constructor+16,[0x0600,0x0e00,0x0101,0x1809,0x0089])||
+            !shape(constructor+28,[0x1809,0x61a1,0xbc10,0xbc01,0x4700]))continue;
+        const arena=lit(constructor+26,0);
+        if(!arenas.has(arena)||!creators.has(call(constructor+12))||
+            creators.get(call(constructor+12))!==arena)continue;
+        if(!shape(setter,[0xb570,0x464e,0x4645,0xb460,0x1c04,0x1c10,0x1c1d,0x0409,0x0400,
+            0x042d,0x0c2d,0x0c0a,0x4691,0x1409,0x010a,0x2300,0x4698,0x85e2,0x0c06,0x1400,
+            0x1a40,0x0100,0x1c29])||!ok(call(setter+46),2)||
+            !shape(setter+50,[0x8620,0x8665,0x86a6,0x4640,0x86e0,0x464a,0x8422,0x2064,0x8460])||
+            !shape(setter+70,[0x61e0,0xbc18,0x4698,0x46a1,0xbc70,0xbc01,0x4700]))continue;
+        const t=lit(setter+68,0),off=t-ROM-1;
+        if(!t||!(t&1)||!ok(off,4)||ov(off,4,setter,84)||ov(off,4,constructor,38)||
+            ov(off,4,p-6,18)||(h(off)&0xff00)!==0xb500)continue;
+        const pool=((setter+72)&~3)+4*(h(setter+68)&255);
+        if(ov(pool,4,setter,84)||ov(pool,4,off,4))continue;
+        targets.add(t);
+        if(targets.size>256)return new Set();
+    }
     for(const t of require("./thumb-task-flow").spriteFollowups(rom,roots,taskRoots,creators))targets.add(t);
     return targets;
 }
