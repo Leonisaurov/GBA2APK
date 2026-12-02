@@ -301,6 +301,48 @@ function lastSelectionStartupSlots(rom,row){
     }
     return [...reset].filter(addr=>w(source+addr-start)===0xffffffff);
 }
+// A writable startup setting is the shift count of a fixed-point
+// smoothing loop. Follow the fall-through setup to the first ASR and an
+// independent reset guarded by the countdown reaching zero. Only that word
+// is initialized; later writes still go through normal IWRAM accesses.
+function smoothingShiftStartupSlots(rom,row){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),source=row.source-ROM,start=row.destination,end=start+row.bytes;
+    if((start&3)||start<0x03000000||end>0x03007ffc)return [];
+    const clean=(p,n)=>p>=0xc0&&p+n<=rom.length&&!overlaps(source,row.bytes,p,n);
+    const eq=(p,ops)=>clean(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
+    const literal=(p,r)=>{
+        if(!clean(p,2)||(h(p)>>>8)!==(0x48+r))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return clean(q,4)?w(q):null;
+    };
+    const writers=new Set(),wanted=new Map();
+    for(const p of candidateOffsets(rom,0xffff,0x689d,0xc4,rom.length-0xa8)){
+        // The exact fall-through path cannot replace the callee-saved
+        // count before it is used, including the direct forward loop edge.
+        if(!eq(p+2,[0x6a83,0xb095,0x9306,0x6a43,0x9304,0x6d43,0x9301,0x6a03,0x9307,0x6d03,0x4699,
+            0x69c3,0x9309,0x6cc3,0x4698,0x6983,0x9308,0x6c83,0x469c,0x6943,0x9305,0x6c43,0x930b,
+            0x6903,0x930a,0x68c3,0x469b,0x6d84,0x6883,0x4659,0x469a,0x46a3,0x464c,0x6b83,0x6c07,
+            0x6bc6,0x9300,0x6b43,0x6842,0x9303,0x9402,0x46b1,0x4654])||
+            literal(p+0x58,3)===null||!eq(p+0x5a,[0x46ba,0x3030,0x4647,0xe00e])||
+            !eq(p+0x80,[0x6b46,0x46b0,0x960c,0x6806,0x4442,0x46b0,0x9e00,0x4442,0x46b0,0x4442,0x0fd6,
+                0x46b0,0x4442,0x1052,0x4690,0x4646,0x681a,0x1ab2,0x0016,0x412e,0x1b92,0x601a]))continue;
+        const anchor=literal(p-2,3),slot=anchor+8;
+        if(anchor===null||(anchor&3)||anchor<start||slot+4>end)continue;
+        const value=w(source+slot-start);
+        if(value>31)continue;
+        wanted.set(slot,value);
+        if(wanted.size>16)return [];
+    }
+    if(!wanted.size)return [];
+    for(const p of candidateOffsets(rom,0xffff,0x601a,0xd4,rom.length-2)){
+        const counter=literal(p-20,2),target=literal(p-2,3);
+        if(!wanted.has(target)||counter===null||counter===target||(counter&3)||
+            !(counter>=0x02000000&&counter<=0x0203fffc||counter>=0x03000000&&counter<=0x03007ffc)||
+            !eq(p-18,[0x6813,0x2b00,0xd006,0x3b01,0x6013,0x2b00,0xd102,0x2200|wanted.get(target)]))continue;
+        writers.add(target);
+    }
+    return [...writers];
+}
 function nullableStartupSlots(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),slots=new Set();
     const literal=(p,r)=>{
@@ -419,6 +461,7 @@ function closedPlans(rom,allowPartial=false){
             }
             for(const base of xoshiroStartupStates(rom,row))for(let i=0;i<16;i+=4)add(base+i,at(base+i));
             for(const slot of lastSelectionStartupSlots(rom,row))add(slot,at(slot));
+            for(const slot of smoothingShiftStartupSlots(rom,row))add(slot,at(slot));
             for(const base of keyRepeatStartupRecords(rom,row)){
                 add(base,at(base));add(base+4,at(base+4));
             }
