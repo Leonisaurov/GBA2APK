@@ -300,3 +300,29 @@ for(const [id,copy,wrapper,src,dest] of [[0,0x220,0x340,0x400,0x03002100],[1,0x2
     }
 }
 console.log("PASS dos productores CpuSet, ARM/Thumb, literales y límites");
+
+// A typed frame may leave an unsupported error edge, but the saved-link
+// proof must still close over every path that can reach the real epilogue.
+for(const [source,dest] of [[0x270,0x03004000],[0x582,0x03005102]]){
+    const rom=Buffer.alloc(0xa00);
+    const frame=[0xb5f0,0x4657,0x46de,0x464e,0x4645,0xb5e0,0xb08b,0x2800,0xd00b,0x46c0,
+        0xb00b,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700];
+    frame.forEach((v,i)=>rom.writeUInt16LE(v,source+2*i));
+    const outside=source+42;
+    rom.writeUInt16LE(0xb400,outside); // deliberately untyped branch exit
+    const bytes=2*frame.length,entry=dest|1,bounds={base:0,bytes,calls:[],frameBounds:true},
+        bank={source:ROM+source,dest,bytes:64,entryPoints:[entry]};
+    const inspect=(b=rom,change={})=>api.classify(b,{...bank,clippedText:bounds,...change},true);
+    const good=inspect();
+    assert.deepEqual(good.findings,[]);
+    assert.deepEqual(good.unresolved,[(dest+42)|1]);
+    assert.ok(good.instructions.some(x=>x.offset===36&&x.thumb));
+    assert.ok(good.instructions.every(x=>x.offset<bytes));
+    assert.ok(inspect(rom,{clippedText:{...bounds,frameBounds:false}}).findings.length);
+    const clobber=Buffer.from(rom);
+    clobber.writeUInt16LE(0x9013,source+18); // overwrite saved return word
+    assert.ok(inspect(clobber).findings.length);
+    const alternate=inspect(rom,{entryPoints:[entry,(dest+20)|1]});
+    assert.ok(alternate.findings.length);
+}
+console.log("PASS bounded copied Thumb frames retain strict error edges and reject saved-link interference");
