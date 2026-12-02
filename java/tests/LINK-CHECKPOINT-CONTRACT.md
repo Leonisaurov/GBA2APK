@@ -35,3 +35,18 @@ finish detaching and invalidating the old attempt before queuing it. Clear
 rewind history when entering/leaving a Link epoch so offline rewind cannot
 cross shared game events, and require a new explicit connection afterward.
 No change to battery saves, Android UI, or Link protocol is made here.
+
+The portable `GamePlayback` gate can reserve an offline state operation
+without invoking storage or Game work under its monitor. The Game owner
+supplies the actual detach state immediately before admission. Opening,
+attached and closing all hold the same Link lease; even after the lease
+is released, a non-detached Game still blocks admission. The operation
+excludes frames and new Link attempts until released in a caller's
+`finally`. An offline slot may be explicitly loaded later; rolling rewind
+instead checks a token from the same gate instance. Any successful Link
+claim advances that token, even a canceled opening. Consumers must
+discard rejected history rather than retry with the current token.
+
+`bash java/check-app-pause.sh` covers these transitions and races real
+worker tasks against Link claim, separately from presentation and storage.
+No Android caller is wired to these state-operation methods.

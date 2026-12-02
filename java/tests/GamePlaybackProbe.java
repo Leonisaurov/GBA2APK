@@ -50,10 +50,46 @@ public final class GamePlaybackProbe {
             start.countDown();check(p.get(2,TimeUnit.SECONDS)^l.get(2,TimeUnit.SECONDS),"pause/link mutual exclusion");
         }
     }
+    private static void offlineState(ExecutorService worker)throws Exception{
+        GamePlayback gate=new GamePlayback(false);
+        check(!gate.beginOfflineState(true),"background denied");
+        gate.foreground(true);
+        check(gate.beginFrame()&&!gate.beginOfflineState(true),"do not cross running frame");
+        gate.endFrame();
+        check(gate.beginOfflineState(true)&&!gate.beginFrame()&&!gate.claimLink()&&
+              !gate.beginOfflineState(true),"exclusive offline operation");
+        long preLink=gate.rewindEpoch();
+        gate.endOfflineState();
+        check(gate.claimLink(),"opening lease acquired");
+        check(!gate.beginOfflineState(true),"opening before Game attachment denied");
+        check(!gate.beginOfflineState(false),"attached denied");
+        check(!gate.beginOfflineState(false),"closing while detached signal pending denied");
+        check(!gate.beginOfflineState(true),"closing after Game detach while ownership pending denied");
+        gate.releaseLink();
+        check(!gate.beginOfflineState(false),"released UI lease alone does not prove Game detached");
+        check(!gate.beginRewind(preLink,true),"pre-Link rewind history invalidated");
+        long postLink=gate.rewindEpoch();
+        check(gate.pause(true)&&gate.beginRewind(postLink,true),"safe rewind can be run while paused");
+        gate.endOfflineState();
+        check(gate.pause(false)&&gate.claimLink(),"second opening (will cancel)");
+        gate.releaseLink();
+        check(!gate.beginRewind(postLink,true),"opening canceled also invalidates pre-attempt rewind");
+        for(int i=0;i<100;i++){
+            GamePlayback trial=new GamePlayback(false);trial.foreground(true);
+            CountDownLatch start=new CountDownLatch(1);
+            Future<Boolean> snap=worker.submit(()->{start.await();return trial.beginOfflineState(true);});
+            Future<Boolean> link=worker.submit(()->{start.await();return trial.claimLink();});
+            start.countDown();
+            boolean saved=snap.get(2,TimeUnit.SECONDS),linked=link.get(2,TimeUnit.SECONDS);
+            check(saved^linked,"snapshot/Link mutual exclusion");
+            if(saved)trial.endOfflineState();
+            if(linked)trial.releaseLink();
+        }
+    }
     public static void main(String[] args)throws Exception{
         lifecycle();
         ExecutorService workers=Executors.newFixedThreadPool(2);
-        try{inFlight(workers);link(workers);}finally{workers.shutdownNow();}
-        System.out.println("PASS user pause lifecycle, in-flight frame drain, 100 pause/link races");
+        try{inFlight(workers);link(workers);offlineState(workers);}finally{workers.shutdownNow();}
+        System.out.println("PASS user pause lifecycle, in-flight frame drain, 100 pause/link and 100 offline snapshot/link races");
     }
 }
