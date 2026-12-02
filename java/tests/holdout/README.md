@@ -299,3 +299,22 @@ natural (0) permite completar el DMA dentro del avance de un bloque
 antes de que vuelva a observarlo la CPU. La prueba aísla el efecto del
 muestreo en el prototipo, no demuestra paridad con mGBA en cada fase
 ni propone modificar el reloj por defecto.
+
+## Control de visibilidad DMA con checkpoints generados
+
+`bash java/check-checkpoint-dma-visibility.sh` ejecuta **el mismo** programa
+emitido en dos modos: despacho de bloque normal y checkpoint opt-in por
+instrucción. Ambos habilitan DMA RAM temporizada y empiezan el bloque
+ARM en ciclo de modelo 1004. El bloque contiene diez STR de palabra a una
+celda IWRAM, seguido de BX a un bucle Thumb. DMA0 de HBlank escribe una o
+cuatro medias palabras a la mitad baja de esa misma celda. Al entrar por
+primera vez al Thumb, el bloque normal observa la última escritura DMA
+(0x5a5a1111 o 0x5a5a4444), mientras el modo con checkpoint observa la
+escritura de CPU que se retiró después de DMA (0x5a5a7777). El IF confirma
+terminación en ambos. Sin DMA, o si se arma después del HBlank que cruza
+el bloque, ambos conservan la última palabra de CPU en ese punto.
+
+Esto demuestra un cambio en **orden observable** al abrir ventanas dentro
+del bloque, no un modelo de ciclos ARM ni que el checkpoint admita los
+LDRH y la rama condicional del guest de polling. Tampoco autoriza DMA MMIO,
+repetición, cambios al runtime por defecto ni cronología de píxeles.
