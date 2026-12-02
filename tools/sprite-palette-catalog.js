@@ -2,7 +2,7 @@
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
-function prepare(rom){
+function prepare(rom,compressedPlans=[]){
     const plans=[],sites=new Map(),sources=[],tagPairs=[],loaders=new Map(),lists=new Map(),
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -61,6 +61,48 @@ function prepare(rom){
             if(r.data)sources.push({helper:loader.helper,source:r.data,bytes:32});
         }
         if(sources.length>512)return {plans:[],sites:new Map(),sources:[]};
+    }
+    // A proved compressed-sheet setup can place an unterminated palette
+    // catalog directly after its own counted descriptors. Admit just the
+    // well-typed rows. The following data remains an ordinary access; it
+    // is never represented as a fabricated zero pointer or sentinel.
+    const sheetLoaders=new Map(compressedPlans.filter(p=>!p.palette&&!p.split).map(p=>[p.start,p]));
+    for(const {p,dest} of calls){
+        const loader=lists.get(dest);
+        if(!loader||!shape(p-22,[0xb530,0x2500,0x4c00,0x1c20,0xf000,0xf800,0x3408,0x3501])||
+            (h(p-6)&0xff00)!==0x2d00||h(p-4)!==0xd9f8||(h(p-2)&0xff00)!==0x4800||
+            !shape(p+4,[0xbc30,0xbc01,0x4700]))continue;
+        const sheet=sheetLoaders.get(bl(p-14)),front=lit(p-18),pal=lit(p-2),count=1+(h(p-6)&255);
+        if(!sheet||!front||!pal||count<3||count>32||front.addr+count*8!==pal.addr||(front.addr&3))continue;
+        const tagSet=new Set();
+        for(let i=0;i<count;i++){
+            const r=sheet.rows.get(front.addr+8*i);
+            if(!r||tagSet.has(r.tag))break;
+            tagSet.add(r.tag);
+        }
+        if(tagSet.size!==count)continue;
+        const rows=[],seen=new Set(),base=pal.addr-ROM;
+        const code=[[p-22,32],[front.at,4],[pal.at,4],[loader.fn,76],[loader.leaf,22],[dest,44]];
+        let closed=false;
+        for(let i=0;i<=count&&valid(base+8*i,8);i++){
+            const at=base+8*i,data=w(at),tag=h(at+4),pad=h(at+6),from=data-ROM;
+            // Genuine zero terminators belong to the existing terminated
+            // recognizer. A damaged typed row must not shorten the prefix.
+            if(i>=2&&!valid(from,32)&&data!==0&&pad!==0){
+                closed=true;break;
+            }
+            if(i===count||!valid(from,32)||(data&1)||pad||!tagSet.has(tag)||seen.has(tag)||
+                code.some(([a,n])=>overlap(from,32,a,n)||overlap(at,8,a,n))||
+                Array.from({length:16},(_,j)=>h(from+2*j)).some(q=>(q&0x8000)!==0))break;
+            seen.add(tag);
+            rows.push({addr:ROM+at,data,tag});
+        }
+        if(!closed||rows.some(r=>overlap(r.data-ROM,32,front.addr-ROM,8*(count+rows.length+1)))||
+            sources.length+rows.length>512)continue;
+        for(const row of rows){
+            if(!loader.rows.has(row.addr))sources.push({helper:loader.helper,source:row.data,bytes:32});
+            loader.rows.set(row.addr,row);
+        }
     }
     // A tag finder can return an index into a static palette catalog.
     // Prove that the subsequent load consumes exactly that same catalog

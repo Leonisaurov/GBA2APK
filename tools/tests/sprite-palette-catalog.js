@@ -86,7 +86,46 @@ for(const [id,helper,entry,batch,loader,leaf,finder,book] of [
         x=>x.writeUInt16LE(4,tags+2*tagsN)]){
         const bad=Buffer.from(b);edit(bad);assert.equal(catalog.prepare(bad).tagPairs.length,0);
     }
+    // Independent relocated counted sheet preload followed by a palette
+    // list whose next record is observably a different type. Only the
+    // known rows and their exact assets may reach the native catalog.
+    {
+        const image=Buffer.alloc(0x2600);b.copy(image);
+        const u=(p,v)=>image.writeUInt16LE(v,p),dw=(p,v)=>image.writeUInt32LE(v>>>0,p),
+            seq=(p,...v)=>v.forEach((x,i)=>u(p+2*i,x)),base=0x1c00+id*0x40,setup=0x1a40+id*0x40,
+            list=0x1b00+id*28, sheetLoader=0x1bc0+id*2, pool=setup+40,
+            sheets=4+id, count=2+id, pal=base+8*sheets;
+        const branch=(p,d)=>{const x=d-p-4;u(p,0xf000|((x>>12)&2047));u(p+2,0xf800|((x>>1)&2047));};
+        const ld=(p,r,k,v)=>{u(p,0x4800|(r<<8)|((k-((p+4)&~3))/4));dw(k,v);};
+        seq(list,0xb530,0x1c05,0x2400,0xe002,0x1c60,0x0600,0x0e04,0x00e0,0x1941,0x6808,
+            0x2800,0xd006,0x1c08,0,0,0x0600,0x0e00,0x28ff,0xd1f0,0xbc30,0xbc01,0x4700);
+        branch(list+26,loader);
+        seq(setup,0xb530,0x2500,0,0x1c20,0,0,0x3408,0x3501,0x2d00|(sheets-1),0xd9f8,0,0,0,0xbc30,0xbc01,0x4700);
+        ld(setup+4,4,pool,ROM+base);ld(setup+20,0,pool+4,ROM+pal);
+        branch(setup+8,sheetLoader);branch(setup+22,list);
+        const typed=[{start:sheetLoader,rows:new Map(Array.from({length:sheets},(_,i)=>[ROM+base+8*i,{tag:11+i}]))}];
+        for(let i=0;i<count;i++){
+            const rgb=0x2080+id*0x70+32*i;
+            dw(pal+8*i,ROM+rgb);dw(pal+8*i+4,11+i);
+            for(let k=0;k<16;k++)u(rgb+2*k,(k*913+i*123+id)&0x7fff);
+        }
+        const tail=pal+8*count;
+        dw(tail,0x01020304);dw(tail+4,0x12340000);
+        const relative=(rom=image,plans=typed)=>catalog.prepare(rom,plans).plans.flatMap(p=>[...p.rows.keys()])
+            .filter(a=>a>=ROM+pal&&a<=ROM+tail);
+        assert.deepEqual(relative(),Array.from({length:count},(_,i)=>ROM+pal+8*i));
+        assert.equal(relative(image,[]).length,0);
+        for(const edit of [
+            x=>x.writeUInt16LE(1,pal+6), // damage within typed interval
+            x=>x.writeUInt16LE(99,pal+4), // tag absent from same sheet set
+            x=>x.writeUInt16LE(11,pal+12), // duplicate tag
+            x=>x.writeUInt32LE(0,tail), // zero ptr plus nonzero padding isn't a sentinel
+            x=>x.writeUInt16LE(0,tail+6), // no positive evidence of a different tail type
+            x=>x.writeUInt32LE(ROM+pal+4,pool+4), // wrong adjacency
+            x=>x.writeUInt16LE(0x3404,setup+12), // wrong companion stride
+        ]){const bad=Buffer.from(image);edit(bad);assert.equal(relative(bad).length,0);}
+    }
     fs.writeFileSync(`${dir}/sprite-palettes-${id}.gba`,b);
     fs.writeFileSync(`${dir}/sprite-palettes-${id}.expect`,[ram,a,ROM+book,...expected].join(" ")+"\n");
 }
-console.log("PASS two tagged RGB15 descriptor paths and 12 rejecting mutations");
+console.log("PASS tagged RGB15 paths and two bounded unterminated palette prefixes with negative guards");
