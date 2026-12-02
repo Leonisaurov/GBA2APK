@@ -12,7 +12,7 @@ const FILL=[
 ];
 const COPY=require("./bounded-scalar-fields").armReferenceCopyBody();
 function vramTileUploads(rom,banks){
-    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map()},size=rom.length,
+    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map(),edgePlans:[],edgeSites:new Map(),edgeLookupSites:new Map()},size=rom.length,
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
     const entries=new Set(),fills=new Set(),scopes=new Map();
     let totalRows=0;
@@ -141,6 +141,17 @@ function vramTileUploads(rom,banks){
                    assignment:`NativeVramTiles.Grid${i}.apply(g);`});
         result.gridSites.set(key,rows);
     });
+    result.edgePlans=connectedTileAtlases(rom,result.gridPlans,fit,literal,call);
+    result.edgePlans.forEach((plan,i)=>{
+        const key=plan.entry+72,rows=result.edgeSites.get(key)||[];
+        rows.push({guard:`Program.NO_CARTRIDGE&&g.cond(10)&&NativeVramTiles.Edge${i}.matches(g)`,
+                   assignment:`NativeVramTiles.Edge${i}.apply(g);`});
+        result.edgeSites.set(key,rows);
+        result.edgeLookupSites.set(plan.site,{
+            guard:`Program.NO_CARTRIDGE&&R[2]==${hex(plan.map)}&&R[3]>=0&&R[3]<${2*plan.indices.length}&&(R[3]&1)==0`,
+            assignment:`R[1]=NativeVramTiles.Edge${i}.index(R[3]>>>1);`,
+        });
+    });
     for(const [entry,rows] of scopes){
         const i=result.dispatches.length;
         result.dispatches.push(rows);
@@ -196,11 +207,60 @@ function indexedHalfwordGrids(rom,fit,literal,call,entries){
             return true;
         }
         if(!sorted.every(validGrid))continue;
-        plans.push({source,count,entry:w(v+8)-56,link:(ROM+p+4)|1,
+        plans.push({source,count,callSite:p,entry:w(v+8)-56,link:(ROM+p+4)|1,
             bytes:Array.from({length:stride},(_,i)=>rom.readUInt8(source-ROM+i))});
         if(plans.length===8)break;
     }
     return plans;
+}
+// A closed local switch consumes a connected-grid record, then each
+// connected skin uses the same permutation from edge code to tile index.
+function connectedTileAtlases(rom,gridPlans,fit,literal,call){
+    const h=p=>rom.readUInt16LE(p),out=[];
+    for(const grid of gridPlans){
+        const owner=grid.callSite;
+        if(h(owner-50)!==0x9307)continue;
+        const stackMap=literal(owner-54,3);
+        if(stackMap===null)continue;
+        for(let p=owner+34;p<=owner+80&&fit(p,4);p+=2){
+            if(h(p)!==0x5841||h(p-10)!==0x3a07)continue;
+            const sw=require("./local-thumb-dispatch").inspect(rom,p);
+            if(!sw||sw.targets.length!==8)continue;
+            const targets=[...new Set(sw.targets)],arms=[];
+            for(const absolute of targets){
+                const a=absolute-ROM;
+                if(!fit(a,24)||![0x091b,0x005b,0x5a99].every((x,i)=>h(a+2+i*2)===x))continue;
+                const map=h(a)===0x9a07?stackMap:literal(a,2),asset=literal(a+8,3);
+                if(map!==stackMap||asset===null||(asset&3)||
+                   ![0x0149,0x2220,0x0020,0x18c9].every((x,i)=>h(a+10+i*2)===x)||
+                   call(a+18)!==call(owner)||(h(a+22)&0xf800)!==0xe000)continue;
+                const tail=a+26+((h(a+22)<<21)>>20);
+                if(!fit(tail,8)||h(tail)!==0x3420||h(tail+2)!==0x3502)continue;
+                arms.push({site:absolute+6,link:(absolute+22)|1,asset,tail});
+            }
+            if(arms.length<3||new Set(arms.map(x=>x.asset)).size!==arms.length||
+               !arms.every(x=>x.tail===arms[0].tail))continue;
+            const off=stackMap-ROM,limit=64,indices=[],seen=new Set();
+            let max=-1;
+            // A unique permutation has an unambiguous terminator: the
+            // next element is either repeated or outside the small domain.
+            for(let i=0;i<limit&&fit(off+2*i,2);i++){
+                const x=h(off+2*i);
+                if(x>=limit||seen.has(x))break;
+                indices.push(x);seen.add(x);max=Math.max(max,x);
+            }
+            if(indices.length<8||max+1!==indices.length)continue;
+            const bytes=indices.length*32;
+            const sorted=arms.map(a=>a.asset).sort((a,b)=>a-b);
+            if(sorted.some((a,i)=>!fit(a-ROM,bytes)||(i>0&&a<sorted[i-1]+bytes)||
+                (a<stackMap+indices.length*2&&a+bytes>stackMap)||
+                (a<ROM+p+0x400&&a+bytes>ROM+owner-102)))continue;
+            for(const arm of arms)out.push({...arm,map:stackMap,indices,entry:grid.entry,
+                bytes:Array.from({length:bytes},(_,i)=>rom.readUInt8(arm.asset-ROM+i))});
+            break;
+        }
+    }
+    return out;
 }
 function selectedTilePages(rom,fit,literal,call,entries,banks){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),result=[];
@@ -276,7 +336,7 @@ function selectedTilePages(rom,fit,literal,call,entries,banks){
 // A return-address search narrows the candidate group before checking the
 // original R0/R1/R2 and the optional published pointer. No program state is
 // changed by a match. Assets that are exact slices reuse the original data.
-function emit(dir,dispatches,gridPlans=[]){
+function emit(dir,dispatches,gridPlans=[],edgePlans=[]){
     const out=["package com.gba2apk.game;","final class NativeVramTiles {"];
     dispatches.forEach((pending,index)=>{
         const rows=pending.slice().sort((a,b)=>a.link-b.link||a.source-b.source||a.dst-b.dst),assets=[];
@@ -327,6 +387,25 @@ static void apply(Game g){
     int[] r=g.R;int off=r[1]-${hex(plan.source)};
     for(int i=3;i<=10;i++,off+=4)r[i]=(BYTES.charAt(off)&255)|((BYTES.charAt(off+1)&255)<<8)|
         ((BYTES.charAt(off+2)&255)<<16)|((BYTES.charAt(off+3)&255)<<24);
+    r[1]+=32;
+}
+}`);
+    });
+    edgePlans.forEach((plan,index)=>{
+        out.push(`static final class Edge${index}{`,
+            'private static final String TILES="'+plan.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'";',
+            `private static final int[] INDICES={${plan.indices.join(",")}};
+static int index(int i){return INDICES[i];}
+static boolean matches(Game g){
+    int[] r=g.R;
+    int off=r[1]-${hex(plan.asset)};
+    return r[14]==${hex(plan.link)}&&r[2]==0&&r[0]==r[4]&&
+        r[0]>=0x06010000&&r[0]<=0x06017fe0&&(r[0]&31)==0&&off>=0&&off<=TILES.length()-32&&(off&31)==0;
+}
+static void apply(Game g){
+    int[] r=g.R;int off=r[1]-${hex(plan.asset)};
+    for(int i=3;i<=10;i++,off+=4)r[i]=(TILES.charAt(off)&255)|((TILES.charAt(off+1)&255)<<8)|
+        ((TILES.charAt(off+2)&255)<<16)|((TILES.charAt(off+3)&255)<<24);
     r[1]+=32;
 }
 }`);
