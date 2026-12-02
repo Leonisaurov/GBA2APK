@@ -2024,7 +2024,7 @@ if (javaDir) {
       immutableReads.push(["maxmod-sample",maxmodSample.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
     if(!ins.thumb&&maxmodPitch?.sites.size)
       immutableReads.push(["maxmod-pitch",maxmodPitch.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
-    if(!ins.thumb&&maxmodInstrument?.sites.size)
+    if(maxmodInstrument?.sites.size)
       immutableReads.push(["maxmod-instrument",maxmodInstrument.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`)]);
     if(!ins.thumb&&maxmodEvents?.size)
       immutableReads.push(["maxmod-event",maxmodEventsModule.copiedEventLowering(maxmodEvents,bank,ins)]);

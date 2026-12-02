@@ -30,7 +30,7 @@ for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],
     const p=prepare(b);
     assert.equal(p.sites.size,4);
     const a=ROM+body+compact,m=ROM+body+mapped;
-    assert.deepEqual(p.records.get(a),{index:0,kind:"single",sample:2});
+    assert.deepEqual(p.records.get(a),{index:0,kind:"single",sample:2,fields:{body:ROM+body,table:ROM+body+276,action:0,envelopes:0,pan:0}});
     assert.deepEqual(p.records.get(m).lanes[119],{note:0,sample:2});
     const keys=[4,0x18,0x30,0x40].map(d=>[bank.source,bank.dest,enter+d].join(":"));
     assert(keys.every(k=>p.sites.has(k)));
@@ -44,13 +44,38 @@ for(const [instrumentFn,bankStart,dest,body] of [[0x200,0x360,0x03001000,0x580],
         const narrow=prepare(bad);assert.equal(narrow.records.has(m),false);
         assert.equal(narrow.sites.has(keys[3]),false);
     }
+    const vs=bankStart+0xd0,vd=dest+0x200,vc=0x20,vv=0x90,vret=vd+vc+5,vi=[];
+    const vthumb=(off,v)=>{
+        h(vs+off,v);
+        vi.push({offset:off,width:2,thumb:true});
+    };
+    [0x7a69,0x2900,0xd01e,0x0020].forEach((op,i)=>vthumb(vc-8+2*i,op));
+    h(vs+vc,0xf000);h(vs+vc+2,0xf800+((vv-vc-4)>>1));vi.push({offset:vc,width:4,thumb:true});
+    [0x22ff,0x21c0,0x7903,0x019b,0x4013,0x8aaa,0x438a,0x4313,0x82ab,0x7943,0x469c,0x2320,0x469b,
+        0x7df2,0x4659,0x0013,0x438b,0x4661,0x0709,0xd501,0x465b,0x4313,0x75f3,0x7983,0x061a,0xd501,0x005b,
+        0x70ab].forEach((op,i)=>vthumb(vc+4+2*i,op));
+    vthumb(vv,0x4778);
+    for(const [off,op] of [[vv+4,0xe59fc000],[vv+8,0xe12fff1c]]){
+        w(vs+off,op);vi.push({offset:off,width:4,thumb:false});
+    }
+    w(vs+vv+12,ROM+instrumentFn+1);
+    const vb={source:ROM+vs,dest:vd,bytes:0xa0,instructions:vi};
+    b[body+compact+4]=3;b[body+compact+6]=155;
+    const q=prepare(b,[bank,vb]);
+    assert.equal(q.sites.size,7);assert.equal(q.voice,true);assert.equal(q.records.get(a).fields.action,3);
+    for(const [off,v] of [[vc+8,0x7902],[vc+22,0x7903],[vc+50,0x79c3],[vv,0x4770]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(v,vs+off);
+        assert.equal(prepare(bad,[bank,vb]).sites.size,4);
+    }
     if(!outDir||instrumentFn!==0x200)continue;
-    api.emit(outDir,p);
+    api.emit(outDir,q);
     fs.writeFileSync(path.join(outDir,"MaxmodInstrumentProbe.java"),`
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
-class Game { int[] R=new int[16]; int count=1;
- int rw(int a){return a==${owner.bankSlot}?${owner.bankAddress}:a==${owner.bankCountSlot}?count:0;}}
+class Game { int[] R=new int[16]; int count=1,body=${ROM+body},table=${ROM+body+276},slot=1;
+ int rw(int a){return a==${owner.bankSlot}?${owner.bankAddress}:a==${owner.bankCountSlot}?count:
+   a==0x03003014?body:a==0x03003008?table:0;}
+ int rb(int a){if(a!=0x03003109)throw new AssertionError(a);return slot;}}
 class MaxmodInstrumentProbe {
  static void eq(int a,int b){if(a!=b)throw new AssertionError(a+" != "+b);}
  public static void main(String[] args){
@@ -70,6 +95,17 @@ class MaxmodInstrumentProbe {
   eq(NativeMaxmodInstrument.notePair(g,mapped,4,0,28,ret),-1);
   eq(NativeMaxmodInstrument.notePair(g,mapped,0,0,24,ret),-1);
   g.R[14]+=4;eq(NativeMaxmodInstrument.selector(g,compact,0,ret,0),-1);g.R[14]=ret;
+  g.R[14]=${vret};int player=0x03003000,ch=0x03003100;
+  eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},0),3);
+  eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},1),0);
+  eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},2),155);
+  eq(NativeMaxmodInstrument.voice(g,compact+1,player,ch,${vret},2),-1);
+  eq(NativeMaxmodInstrument.voice(g,compact,player+1,ch,${vret},2),-1);
+  eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret}+2,0),-1);
+  g.slot=2;eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},0),-1);g.slot=1;
+  g.table+=4;eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},0),-1);g.table-=4;
+  g.body+=4;eq(NativeMaxmodInstrument.voice(g,compact,player,ch,${vret},0),-1);g.body-=4;
+  g.R[14]=ret;
   g.count=2;eq(NativeMaxmodInstrument.selector(g,compact,0,ret,0),-1);
   System.out.println("PASS JVM compact/sample and mapped/note operands with rejection outside owner/slot");
  }

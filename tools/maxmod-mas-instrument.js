@@ -15,10 +15,12 @@ function descriptors(rom,plan){
             }
             if(cursor<0||cursor>limit)continue;
             const selector=h(p+8),compact=!!(selector&0x8000);
+            const fields={body,table:body+276,action:b(p+4),envelopes:b(p+5),pan:b(p+6)};
+            if(records.has(body+off))return new Map();
             if(compact){
                 const sample=selector&0x7fff;
                 if(cursor===limit&&sample<=samples.length)
-                    records.set(body+off,{index,kind:"single",sample});
+                    records.set(body+off,{index,kind:"single",sample,fields});
             }else{
                 if(selector!==cursor||selector+240!==limit)continue;
                 const lanes=Array.from({length:120},(_,note)=>{
@@ -26,7 +28,7 @@ function descriptors(rom,plan){
                     return {note:pair&255,sample:pair>>>8};
                 });
                 if(lanes.every(x=>x.note<120&&x.sample<=samples.length))
-                    records.set(body+off,{index,kind:"mapped",offset:selector,lanes});
+                    records.set(body+off,{index,kind:"mapped",offset:selector,lanes,fields});
             }
             if(records.size>512)return new Map();
         }
@@ -36,10 +38,40 @@ function descriptors(rom,plan){
 // The callback comes through a statically checked ARM interworking veneer
 // to the instrument (not sample) directory helper. The live return PC and
 // still-scaled one-based index identify the exact selected slot on return.
+function voiceSites(rom,directory,bank,sites){
+    const {source,dest,bytes}=bank,p=source-ROM,h=a=>rom.readUInt16LE(p+a),w=a=>rom.readUInt32LE(p+a);
+    const by=new Map((bank.instructions??[]).map(x=>[x.offset,x]));
+    const thumb16=(off,op)=>by.get(off)?.thumb&&by.get(off).width===2&&h(off)===op;
+    const arm32=(off,op)=>by.get(off)?.thumb===false&&by.get(off).width===4&&w(off)===op;
+    const before=[0x7a69,0x2900,0xd01e,0x0020];
+    const after=[0x22ff,0x21c0,0x7903,0x019b,0x4013,0x8aaa,0x438a,0x4313,0x82ab,0x7943,
+        0x469c,0x2320,0x469b,0x7df2,0x4659,0x0013,0x438b,0x4661,0x0709,0xd501,0x465b,0x4313,
+        0x75f3,0x7983,0x061a,0xd501,0x005b,0x70ab];
+    let found=false;
+    for(const [off,ins] of by){
+        if(!ins.thumb||ins.width!==4||off<8||(off&1)||off+4+2*after.length>bytes)continue;
+        const hi=h(off),lo=h(off+2);
+        if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800||
+            !before.every((op,i)=>thumb16(off-8+2*i,op))||
+            !after.every((op,i)=>thumb16(off+4+2*i,op)))continue;
+        const veneer=off+4+((hi<<21)>>9)+2*(lo&2047);
+        if(veneer<0||(veneer&3)||veneer+16>bytes||!thumb16(veneer,0x4778)||
+            !arm32(veneer+4,0xe59fc000)||!arm32(veneer+8,0xe12fff1c))continue;
+        const target=w(veneer+12);
+        if(!(target&1)||!directory.instrumentFunctions.has(target-1))continue;
+        for(const [role,delta] of [8,22,50].entries()){
+            const lr=hex(dest+off+5),call=`NativeMaxmodInstrument.voice(g,R[0],R[4],R[5],${lr},${role})`;
+            sites.set(`${source}:${dest}:${off+delta}`,{guard:`${call}>=0`,assignment:`R[3]=${call};`});
+        }
+        found=true;
+    }
+    return found;
+}
 function prepare(rom,directory,banks){
     const sites=new Map();
     if(!directory?.instrumentFunctions?.size)return {sites};
     const records=descriptors(rom,directory),w=p=>rom.readUInt32LE(p);
+    let voice=false;
     if(!records.size)return {sites};
     const shape=[
         0xe1d030d9,0xe3530000,0xe5d52016,0xaa000006,0xe3540000,0x11d030b8,0x15c43015,
@@ -50,6 +82,8 @@ function prepare(rom,directory,banks){
         const {source,dest,bytes}=bank,p=source-ROM;
         if((source|dest)&3||p<0xc0||!Number.isInteger(bytes)||p+bytes>rom.length||
             dest<0x03000000||dest+bytes>0x03007ffc)continue;
+        voice=voiceSites(rom,directory,bank,sites)||voice;
+        if(sites.size>32)return {sites:new Map()};
         const arm=new Set((bank.instructions??[]).filter(x=>!x.thumb&&x.width===4).map(x=>x.offset));
         for(const off of arm){
             if(off<0||off+4+shape.length*4>bytes||(off&3))continue;
@@ -71,13 +105,26 @@ function prepare(rom,directory,banks){
             if(sites.size>32)return {sites:new Map()};
         }
     }
-    return {sites,records,owner:directory.owner};
+    return {sites,records,owner:directory.owner,voice};
 }
 function emit(dir,plan){
     if(!plan?.sites.size)return;
-    const {records,owner}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodInstrument {"];
+    const {records,owner,voice}=plan,out=["package com.gba2apk.game;","final class NativeMaxmodInstrument {"];
     out.push(`private static boolean owner(Game g,int ret){return Program.NO_CARTRIDGE&&g.R[14]==ret&&`+
         `g.rw(${hex(owner.bankSlot)})==${hex(owner.bankAddress)}&&g.rw(${hex(owner.bankCountSlot)})==${owner.moduleCount};}`);
+    if(voice){
+        out.push("private static boolean ram(int p){return (p&3)==0&&((p>=0x02000000&&p<=0x0203ffe8)||"+
+            "(p>=0x03000000&&p<=0x03007fe8));}",
+            "static int voice(Game g,int base,int player,int channel,int ret,int role){",
+            "if(!owner(g,ret)||!ram(player)||!ram(channel))return -1;",
+            "int body=g.rw(player+20),table=g.rw(player+8),slot=g.rb(channel+9);switch(base){");
+        for(const [addr,{index,fields:f}] of records){
+            if(f.action>3)continue;
+            out.push(`case ${hex(addr)}:if(slot!=${index+1}||body!=${hex(f.body)}||table!=${hex(f.table)})return -1;`,
+                `return role==0?${f.action}:role==1?${f.envelopes}:role==2?${f.pan}:-1;`);
+        }
+        out.push("default:return -1;}}");
+    }
     out.push("static int selector(Game g,int base,int index,int ret,int mode){if(!owner(g,ret))return -1;switch(base){");
     for(const [addr,r] of records)out.push(r.kind==="single"?
         `case ${hex(addr)}:return index==${r.index*4}&&mode!=2?0x8000|${r.sample}:-1;`:
