@@ -3,12 +3,17 @@ const fs=require("node:fs"),path=require("node:path"),mem=require("../guarded-me
 const {inspect,rowOperand,prepare,emit}=require("../compact-action-lists"),a=require("node:assert/strict"),ROM=0x08000000;
 for(let k=0;k<2;k++){
     const p=0x340+k*0x84,l=p+48,s=p-14,q=s-20,data=0x800+k*0x100,jump=0x700+k*0x10,
-        pool=0x580+k*0x80,shape=0x700+k*16,sub=shape-12,record=shape+0x100,b=Buffer.alloc(0x1100);
+        pool=0x580+k*0x80,shape=0x700+k*16,sub=shape-12,record=shape+0x108,b=Buffer.alloc(0x1100);
     const h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v,p),
         seq=(p,x)=>x.forEach((v,i)=>h(p+2*i,v)),
         lit=(p,r,where,v)=>{h(p,0x4800|r<<8|((where-((p+4)&~3))/4));w(where,v);},
         call=(p,d)=>{const v=(d-p-4)>>1;seq(p,[0xf000|(v>>11&2047),0xf800|(v&2047)]);};
-    seq(q-70,[0,0x58e2,0x4910,0x0113,0x18e3,0x1859]);lit(q-70,3,pool,shape+4);
+    const second=(record-8)>>>4,go=(p,d)=>h(p,0xe000|(((d-p-4)>>1)&2047));
+    seq(q-70,[0,0x58e2,0,0x0113,0x18e3,0x1859,0x6809,0x3101,0xd000,0,
+        0x2100|second,0x0109,0x1859,0x6809,0x3101,0xd000,0,0x0011,0x3100|second,0x0109,
+        0x1861,0x6849,0x3101,0xd000,0]);
+    lit(q-70,3,pool,shape+4);lit(q-66,1,pool+24,record-12);
+    [52,38,22].forEach((d,j)=>{const stub=p+0x130+4*j;go(q-d,stub);h(stub,0x2100|j);go(stub+2,q);});
     seq(q-20,[0,0x468c,0x4463,0x681b,0x3301,0x1e59,0x418b,0x2103,0x425b,0x4019]);lit(q-20,1,pool+4,record);
     seq(q,[0,0x58e0,0,0x58e3,0x18c9,0x2300,0xad02,0x9503,0x9502,0x60ab]);
     lit(q,3,pool+8,shape);lit(q+4,3,pool+12,sub);
@@ -21,15 +26,16 @@ for(let k=0;k<2;k++){
     lit(l-8,3,pool+20,ROM+data);call(l+2,p+0x100);call(l+10,p+0x110);
     for(let j=0;j<280;j++)b.set(j%4?[j%7,(j+2)%7,7,0]:[6,(j+2)%7,2,4],data+4*j);
     const plan=inspect(b,l);a.equal(plan.rows.length,280);
-    for(const [off,val] of [[s+2,7],[l,0],[l+20,8],[pool+20,1],[jump+1,0],[data+4,8],[data+7,1]]){
+    for(const [off,val] of [[s+2,7],[q-52,9],[p+0x134,2],[q-34,0],[l,0],[l+20,8],[pool+20,1],[jump+1,0],[data+4,8],[data+7,1]]){
         const bad=Buffer.from(b);bad[off]=val;
         a.equal(inspect(bad,l),null,off.toString(16));
     }
     const neighbor=Buffer.from(b);neighbor[data+1120]=0xff;a.deepEqual(inspect(neighbor,l),plan);
     for(let piece=0;piece<7;piece++)for(let selector=0;selector<4;selector++)for(let subtype=0;subtype<7;subtype++){
-        const owner=k?0x03004000:0x02001000,slots=new Map([[owner+shape,piece],[owner+shape+4,selector],
-            [owner+sub,subtype],[owner+record+16*selector,selector%2?-1:1]]);
-        const read=q=>slots.get(q),index=(selector&1)*10+subtype+(selector%2?0:3),at=ROM+data+160*piece+4*index;
+        const owner=k?0x03004000:0x02001000,priority=(piece+selector+subtype)%5,
+            slots=new Map([[owner+shape,piece],[owner+shape+4,selector],[owner+sub,subtype]]);
+        for(let j=0;j<4;j++)slots.set(owner+record-12+16*selector+4*j,j>=priority?1:-1);
+        const read=q=>slots.get(q),index=(selector&1)*10+subtype+(priority===4?0:priority),at=ROM+data+160*piece+4*index;
         const row=plan.rows[piece*40+index],readIndex=n=>rowOperand(plan,at,owner,owner,n,read);
         for(let lane=0;lane<4;lane++)a.equal(readIndex(lane),lane<row.length?row[lane]:null);
         a.equal(rowOperand(plan,at+4,owner,owner,0,read),null);
@@ -45,13 +51,14 @@ for(let k=0;k<2;k++){
 package com.gba2apk.game;
 class Program {static boolean NO_CARTRIDGE=true;}
 class Game {
- int[] R=new int[16]; int shape=0,mode=0,subtype=0,slot=-1,count=0,last;
+ int[] R=new int[16]; int shape=0,mode=0,subtype=0,priority=4,count=0,last;
  int rw(int p){
    if(p==R[13]+16)return count;
    if(p==R[9]+${shape})return shape;
    if(p==R[9]+${shape+4})return mode;
    if(p==R[9]+${sub})return subtype;
-   if(p==R[9]+${record}+16*mode)return slot;
+   int d=p-R[9]-${record-12}-16*mode;
+   if(d>=0&&d<16&&(d&3)==0)return d/4==3&&priority==1?-1:d/4>=priority?1:-1;
    throw new AssertionError(p);}
  int rb(int p){last=p;return 123;}
 }
@@ -64,8 +71,8 @@ class ActionProbe {
  public static void main(String...args){
   Game g=new Game();int[] r=g.R;r[13]=0x03006e00;r[5]=r[13]+8;r[9]=${k?0x03003000:0x02001000};
   for(int piece=0;piece<7;piece++)for(int mode=0;mode<4;mode++)for(int sub=0;sub<7;sub++){
-    g.shape=piece;g.mode=mode;g.subtype=sub;g.slot=mode%2==0?1:-1;
-    int row=piece*40+(mode&1)*10+sub+(g.slot==-1?0:3);
+    g.shape=piece;g.mode=mode;g.subtype=sub;g.priority=(piece+mode+sub)%5;
+    int row=piece*40+(mode&1)*10+sub+(g.priority==4?0:g.priority);
     r[8]=r[3]=${ROM+data}+4*row;
     for(int lane=0;lane<4;lane++){r[6]=g.count=lane;g.last=0;
       read(g);
@@ -73,7 +80,12 @@ class ActionProbe {
       else yes(g.last==0&&r[4]==(row%4==0?(lane==0?6:lane==1?(row+2)%7:lane==2?2:4):lane==0?row%7:lane==1?(row+2)%7:7));
     }
   }
-  g.mode=0;g.shape=0;g.slot=-1;g.subtype=0;r[8]=r[3]=${ROM+data};r[6]=g.count=0;read(g);yes(r[4]==6);
+  g.mode=0;g.shape=0;g.priority=4;g.subtype=0;r[8]=r[3]=${ROM+data};r[6]=g.count=0;read(g);yes(r[4]==6);
+  // Priority lane 1 is present while lane 3 remains -1, matching
+  // the case the incomplete final-lane-only model used to reject.
+  g.shape=5;g.mode=1;g.subtype=2;g.priority=1;r[8]=r[3]=${ROM+data}+852;
+  read(g);yes(r[4]==213%7);r[8]=r[3]=${ROM+data}+848;fallback(g);
+  g.mode=0;g.shape=0;g.priority=4;g.subtype=0;r[8]=r[3]=${ROM+data};
   r[8]+=4;fallback(g);r[8]-=4;
   r[5]+=4;fallback(g);r[5]-=4;
   g.count=1;fallback(g);g.count=0;

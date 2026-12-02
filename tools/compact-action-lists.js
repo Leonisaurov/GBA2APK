@@ -19,15 +19,26 @@ function inspect(b,load){
     if(!eq(sw,[0x0083,0x2806,0xd900,null,null,0x58f6,0x46b7])||(h(sw+6)&0xf800)!==0xe000||
         !eq(prod,[null,0x58e0,null,0x58e3,0x18c9,0x2300,0xad02,0x9503,0x9502,0x60ab]))return null;
     const swTable=lit(sw+8,6),shape=lit(prod,3),subtype=lit(prod+4,3),data=lit(load-8,3),
-        selector=lit(prod-70,3),slot=lit(prod-20,1);
-    if(!eq(prod-70,[null,0x58e2,null,0x0113,0x18e3,0x1859])||
+        selector=lit(prod-70,3),first=lit(prod-66,1),slot=lit(prod-20,1);
+    if(!eq(prod-70,[null,0x58e2,null,0x0113,0x18e3,0x1859,0x6809,0x3101,0xd000,null,
+        null,0x0109,0x1859,0x6809,0x3101,0xd000,null,0x0011,null,0x0109,
+        0x1861,0x6849,0x3101,0xd000,null])||
         !eq(prod-20,[null,0x468c,0x4463,0x681b,0x3301,0x1e59,0x418b,0x2103,0x425b,0x4019])||
-        !selector||!slot||selector.v!==shape?.v+4||(slot.v&3)||slot.v<0x20||slot.v>0x2000)return null;
+        !selector||!slot||!first||selector.v!==shape?.v+4||((slot.v-8)&15)||slot.v<0x20||slot.v>0x2000)return null;
+    const second=(slot.v-8)>>>4;
+    if(first.v!==slot.v-12||second>255||(h(prod-50)&0xff00)!==0x2100||
+       (h(prod-50)&255)!==second||(h(prod-34)&0xff00)!==0x3100||(h(prod-34)&255)!==second)return null;
+    for(const [choice,offset] of [52,38,22].entries()){
+        const source=prod-offset;
+        if((h(source)&0xf800)!==0xe000) return null;
+        const target=branch(source);
+        if(!eq(target,[0x2100|choice,null])||(h(target+2)&0xf800)!==0xe000||branch(target+2)!==prod)return null;
+    }
     if(!swTable||!shape||!subtype||!data)return null;
     const off=data.v-ROM,control=swTable.v-ROM,bytes=7*40*4,defaultArm=branch(sw+6);
     if((off&3)||(control&3)||!fit(control,28)||!fit(off,bytes)||
         !(control+28<=off||off+bytes<=control)||off<p+78&&off+bytes>prod||
-        [swTable,shape,subtype,data,selector,slot].some(l=>off<l.s+4&&off+bytes>l.s))return null;
+        [swTable,shape,subtype,data,selector,first,slot].some(l=>off<l.s+4&&off+bytes>l.s))return null;
     const targets=Array.from({length:7},(_,i)=>w(control+4*i)-ROM);
     if(!targets.includes(p)||!fit(defaultArm,2)||new Set(targets).size<2||targets.some(x=>
         (x&1)||x<sw+14||x>sw+0x400||!fit(x,2)||(h(x)&0xf800)===0xf800))return null;
@@ -52,14 +63,17 @@ function rowOperand(plan,source,owner,liveOwner,index,readWord){
     // path through signed arithmetic and is not adopted by this probe.
     if(!Number.isInteger(shape)||shape<0||shape>=7||
        !Number.isInteger(selector)||selector<0||selector>=4||!Number.isInteger(subtype))return null;
-    const state=readWord(owner+plan.variantTable+16*selector);
-    if(!Number.isInteger(state))return null;
-    const kind=subtype+(state!==-1?3:0),row=(selector&1)*10+kind;
+    let priority=0;
+    for(let i=0;i<4;i++){
+        const state=readWord(owner+plan.variantTable-12+16*selector+4*i);
+        if(!Number.isInteger(state))return null;
+        if(state!==-1){priority=i;break;}
+    }
+    const kind=subtype+priority,row=(selector&1)*10+kind;
     if(kind<0||kind>=10||source!==plan.base+160*shape+4*row)return null;
     const commands=plan.rows[shape*40+row];
     return index<commands.length?commands[index]:null;
 }
-module.exports={inspect,rowOperand};
 
 function prepare(rom){
     const plans=[],sites=new Map(),find=require("./halfword-candidates");
@@ -92,7 +106,9 @@ static int read${i}(Game g){
        cursor<0||cursor>=4||r[3]!=r[8]||g.rw(sp+16)!=cursor)return -1;
     int shape=g.rw(owner+${shapeSlot}),selector=g.rw(owner+${selectorSlot}),subtype=g.rw(owner+${subtypeSlot});
     if(shape<0||shape>=7||selector<0||selector>=4||subtype< -3||subtype>=10)return -1;
-    int kind=subtype+(g.rw(owner+${variantTable}+16*selector)!=-1?3:0);
+    int record=owner+${variantTable-12}+16*selector,priority=0;
+    for(int i=0;i<4;i++)if(g.rw(record+4*i)!=-1){priority=i;break;}
+    int kind=subtype+priority;
     if(kind<0||kind>=10)return -1;
     int offset=160*shape+40*(selector&1)+4*kind;
     if(r[8]!=${base}+offset)return -1;
