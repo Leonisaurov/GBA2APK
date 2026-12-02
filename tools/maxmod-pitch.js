@@ -3,7 +3,10 @@ const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-c
 const ROM=0x08000000,hex=x=>"0x"+x.toString(16);
 const LINEAR=Array.from({length:120},(_,n)=>Math.round(2048*Math.pow(2,n/12)));
 const AMIGA=[13696,12928,12192,11520,10848,10240,9664,9120,8608,8128,7680,7256];
-const FRACTION=Array.from({length:192},(_,i)=>Math.round(65536*(2**(i/192)-1)));
+const FRACTION=[
+    Array.from({length:257},(_,i)=>Math.round(65536*(2**(i/192)-1))&65535),
+    Array.from({length:257},(_,i)=>Math.min(65535,Math.round(65536*2**(-i/192)))),
+];
 const Q6=Array.from({length:65},(_,n)=>Math.round(64*Math.sin(n*Math.PI/128)));
 const wave=n=>{const x=n&127,v=Q6[x<=64?x:128-x];return n<128?v:-v;};
 function sineSites(rom){
@@ -40,28 +43,33 @@ function sineSites(rom){
 }
 function fractionSites(rom){
     const sites=new Map(),tables=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
-    const shape=[0x29bf,0xd900,0x0040,null,0x0049,0x5acb,0x0942,0x4353,0x0adb,0x1818,
-        0x0d43,0xd001,0x2080,0x0380,0x4770,0x46c0];
-    for(const p of find(rom,0xffff,0x29bf,0xc0,rom.length-33)){
-        if(!shape.every((op,i)=>op===null?(h(p+2*i)&0xff00)===0x4b00:h(p+2*i)===op))continue;
-        const literal=((p+10)&~3)+4*(h(p+6)&255);
+    const forms=[
+        {kind:0,literal:6,load:10,base:3,dst:3,shape:[0x29bf,0xd900,0x0040,null,0x0049,0x5acb,0x0942,0x4353,
+            0x0adb,0x1818,0x0d43,0xd001,0x2080,0x0380,0x4770,0x46c0]},
+        {kind:1,literal:4,load:10,base:2,dst:0,shape:[0x0752,0xd506,null,0x0049,0x0943,0x5a88,0x4358,0x0ac0,
+            0x4770,0x0109,0x1808,0x0d43,0xd0fa,0x2080,0x0380,0xe7f7]},
+    ];
+    for(const f of forms)for(const p of find(rom,0xffff,f.shape[0],0xc0,rom.length-33)){
+        if(!f.shape.every((op,i)=>op===null?(h(p+2*i)&0xff00)===(0x4800|f.base<<8):h(p+2*i)===op))continue;
+        const atLdr=p+f.literal,literal=((atLdr+4)&~3)+4*(h(atLdr)&255);
         if(literal<p+32||literal+4>rom.length)continue;
-        const base=w(literal),at=base-ROM,len=FRACTION.length*2;
+        const base=w(literal),at=base-ROM,len=FRACTION[f.kind].length*2;
         if((at&1)||at<0xc0||at+len>rom.length||
             at<p+32&&at+len>p||at<literal+4&&at+len>literal)continue;
         if(!tables.has(base)){
             const deltas=[];
-            for(const [idx,expected] of FRACTION.entries()){
+            for(const [idx,expected] of FRACTION[f.kind].entries()){
                 const diff=h(at+2*idx)-expected;
                 if(diff)deltas.push({idx,diff});
             }
             // Keep exact, sparse quirks of a linked fixed-point table; reject
             // unrelated neighboring ranges instead of storing arbitrary ROM.
             if(deltas.length>8||deltas.some(({idx,diff})=>idx===0||Math.abs(diff)>1024))continue;
-            tables.set(base,deltas);
+            tables.set(base,{kind:f.kind,deltas});
         }
-        sites.set(ROM+p+10,{guard:`R[3]==${hex(base)}&&R[1]>=0&&R[1]<384&&(R[1]&1)==0`,
-            assignment:`R[3]=NativeMaxmodPitch.fraction${base}(R[1]>>>1);`});
+        if(tables.get(base).kind!==f.kind)continue;
+        sites.set(ROM+p+f.load,{guard:`R[${f.base}]==${hex(base)}&&R[1]>=0&&R[1]<514&&(R[1]&1)==0`,
+            assignment:`R[${f.dst}]=NativeMaxmodPitch.fraction${base}(R[1]>>>1);`});
         if(sites.size>16)return {sites:new Map(),tables:new Map()};
     }
     return {sites,tables};
@@ -122,10 +130,11 @@ function emit(dir,plan){
     if(plan.sine?.size)out.push(`private static final byte[] Q6={${Q6.join(",")}};`,
         "static int sine(int n){int p=n&127,v=Q6[p<=64?p:128-p];return n<128?v:-v;}");
     if(plan.fraction?.sites.size){
-        out.push(`private static final int[] Q16={${FRACTION.join(",")}};`);
-        for(const [base,deltas] of plan.fraction.tables){
+        for(const kind of new Set([...plan.fraction.tables.values()].map(v=>v.kind)))
+            out.push(`private static final int[] Q16_${kind}={${FRACTION[kind].join(",")}};`);
+        for(const [base,{kind,deltas}] of plan.fraction.tables){
             const delta=deltas.reduceRight((tail,{idx,diff})=>`(i==${idx}?${diff}:${tail})`,"0");
-            out.push(`static int fraction${base}(int i){return Q16[i]+${delta};}`);
+            out.push(`static int fraction${base}(int i){return Q16_${kind}[i]+${delta};}`);
         }
     }
     fs.writeFileSync(path.join(dir,"NativeMaxmodPitch.java"),out.concat("}").join("\n")+"\n",{flag:"wx"});
