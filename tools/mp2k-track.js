@@ -71,8 +71,10 @@ function parse(rom,root,protectedRanges){
             kind="repeat";const count=u8("repeatCount"),dst=target();
             edges=count?[{at,status,returns},{at:dst,status,returns}]:[{at:dst,status,returns}];
         }else if(op===0xb9){
-            kind="memory";const mode=u8("mode"),slot=u8("memorySlot"),value=u8("memoryValue");
-            if(mode>17||slot>=16||((mode>=3&&mode<=5||mode>=12)&&value>=16))reject("unrecognized memory command",start);
+            kind="memory";const mode=u8("mode"),slot=u8("memorySlot");
+            const readsSlot=mode>=3&&mode<=5||mode>=12&&mode<=17,
+                value=u8(readsSlot?"memorySourceSlot":"memoryImmediate");
+            if(mode>17||slot>=16||(readsSlot&&value>=16))reject("unrecognized memory command",start);
             if(mode>=6){const dst=target();edges=[{at,status,returns},{at:dst,status,returns}];}
         }else if(CONTROL.has(op)){kind="control";u8(op===0xbd?"instrument":"parameter");}
         else if(op===0xcd){

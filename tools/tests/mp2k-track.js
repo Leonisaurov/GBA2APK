@@ -48,4 +48,40 @@ for(const base of [0x190,0x340]){
         assert.deepEqual([...mixed.excluded].sort((a,b)=>a-b),[root,root+1]);
     }
 }
-console.log("PASS MP2K score graphs, arguments, implicit status, validated branches, shared suffixes, conflicting roots and rejecting mutations");
+// Independent command matrix from ply_memacc and gMPlayMemAccArea in
+// pret/pokefirered src/m4a.c: https://github.com/pret/pokefirered/blob/master/src/m4a.c#L1357-L1439
+// Each condition must have both possible successors, even if this test
+// fixture never initializes the corresponding RAM slot before reading it.
+const memKinds=["imm","imm","imm","slot","slot","slot","branch-imm","branch-imm",
+    "branch-imm","branch-imm","branch-imm","branch-imm","branch-slot","branch-slot",
+    "branch-slot","branch-slot","branch-slot","branch-slot"];
+for(const base of [0x1a0,0x3c1]){
+    const root=ROM+base, taken=0x14;
+    for(const [mode,semantics] of memKinds.entries()){
+        const rom=Buffer.alloc(0x600),branch=semantics.startsWith("branch-"),
+            readsSlot=semantics.endsWith("slot"),next=branch?8:4;
+        rom.set([0xb9,mode,15,readsSlot?15:255],base);
+        if(branch)rom.writeUInt32LE(root+taken,base+4);
+        rom[base+next]=0xb1;rom[base+taken]=0xb1;
+        const score=(protectedRanges=[])=>decode(rom,root,protectedRanges);
+        const result=score();
+        assert.equal(result.failure,null);
+        assert.deepEqual(result.commands.map(r=>r.address-root).sort((a,b)=>a-b),branch?[0,8,taken]:[0,4]);
+        assert.deepEqual(result.commands[0].operands.map(o=>o.kind),
+            ["mode","memorySlot",readsSlot?"memorySourceSlot":"memoryImmediate",...(branch?["track"]:[])]);
+        if(branch){
+            assert.equal(score([[base+7,1]]).failure.reason,"truncated target");
+            assert.equal(score([[base+taken,1]]).failure.reason,"invalid track branch");
+            assert.equal(score([[base+next,1]]).failure.reason,"cursor outside stream resources");
+        }
+        rom[base+2]=16;
+        assert.equal(score().failure.reason,"unrecognized memory command");
+        rom[base+2]=15;
+        rom[base+3]=16;
+        if(readsSlot)assert.equal(score().failure.reason,"unrecognized memory command");
+        else assert.equal(score().failure,null,"immediate 16 is not a RAM slot");
+        rom[base+1]=18;
+        assert.equal(score().failure.reason,"unrecognized memory command");
+    }
+}
+console.log("PASS MP2K score graphs, arguments, implicit status, validated branches, shared suffixes, conflicting roots, all 18 MEMACC roles, and rejecting mutations");
