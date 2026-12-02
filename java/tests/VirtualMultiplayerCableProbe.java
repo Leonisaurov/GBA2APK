@@ -108,9 +108,49 @@ public final class VirtualMultiplayerCableProbe {
         for(int i=0;i<15;i++)cable.tick();
         check(cable.child.poll()[0]==1&&cable.child.poll()[0]==2&&cable.child.poll()==null,"FIFO frames");
     }
+    private static void incompatibleHello(VirtualMultiplayerCable.Transport transport,boolean localChild){
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;
+        VirtualMultiplayerCable cable=new VirtualMultiplayerCable(transport,d,d,1,16);
+        MultiplayerSerial parent=new MultiplayerSerial(false),child=new MultiplayerSerial(true);
+        MultiplayerSerial local=localChild?child:parent;
+        VirtualMultiplayerCable.Port own=localChild?cable.child:cable.parent;
+        VirtualMultiplayerCable.Port other=localChild?cable.parent:cable.child;
+        MultiplayerSession rejected=new MultiplayerSession(local,localChild,own);
+        local.writeControl(MODE);rejected.pump();
+        check(rejected.isLive()&&!local.ready(),"await selected protocol");
+        // Well-formed transport frame and HELLO payload, correct opposite
+        // role, unsupported protocol version. A v1 HELLO immediately
+        // behind it must not resurrect or downgrade the failed session.
+        byte role=(byte)(localChild?0:1);
+        check(other.offer(new byte[]{2,1,role,0,0,0,0,0,0,0}),"queue unsupported HELLO");
+        check(other.offer(new byte[]{1,1,role,0,0,0,0,0,0,0}),"queue later valid HELLO");
+        cable.tick();cable.tick();rejected.pump();rejected.pump();
+        check(!rejected.isLive()&&!local.ready()&&!local.busy()&&cable.parent.isOpen(),"reject protocol before opening a round");
+        check(!rejected.startRound()&&!local.takeInterrupt(),"no transfer or IRQ on incompatible HELLO");
+        words(local,0xffff,0xffff);
+        cable.cut();
+
+        VirtualMultiplayerCable replacement=new VirtualMultiplayerCable(transport,d,d,1,16);
+        MultiplayerSession ps=new MultiplayerSession(parent,false,replacement.parent);
+        MultiplayerSession cs=new MultiplayerSession(child,true,replacement.child);
+        parent.writeControl(MODE);child.writeControl(MODE);
+        ps.pump();cs.pump();tick(replacement,ps,cs,1);
+        rejected.disconnect();
+        check(parent.ready()&&child.ready(),"new compatible pair ready after explicit reconnect");
+        parent.writeSend(0x176a);child.writeSend(0xb415);
+        check(ps.startRound(),"fresh first round");
+        tick(replacement,ps,cs,3);
+        words(parent,0x176a,0xb415);words(child,0x176a,0xb415);
+        check(parent.takeInterrupt()&&child.takeInterrupt()&&!parent.takeInterrupt()&&!child.takeInterrupt(),
+            "only compatible transfer signals completion");
+    }
     public static void main(String[] args){
         admission();ordering();
         exercise(BLUETOOTH);exercise(USB_IP);cutCommitThenSwitch();
-        System.out.println("PASS virtual Bluetooth/USB admission, latency, ordered framing, mid-reply/COMMIT cuts, IRQ and cross-transport reconnection");
+        for(VirtualMultiplayerCable.Transport transport:new VirtualMultiplayerCable.Transport[]{BLUETOOTH,USB_IP}){
+            incompatibleHello(transport,false);incompatibleHello(transport,true);
+        }
+        System.out.println("PASS virtual Bluetooth/USB admission, latency, ordered framing, mid-reply/COMMIT cuts, IRQ, incompatible HELLO, and reconnection");
     }
 }
