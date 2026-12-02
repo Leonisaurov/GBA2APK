@@ -241,7 +241,12 @@ function prepare(rom,provedSpritePalettes=[]){
         }
     }
     for(const [a,body] of tagPatches)peekSites.set(a,body);
+    // Keep small color-only dual views in a separate budget. They must
+    // never exhaust the existing palette plans and disable their callers.
+    const allowColorViews=new Set(provedSpritePalettes.filter(row=>row.verifiedColors)
+        .map(row=>row.helper+":"+row.source+":"+row.bytes)).size<=16;
     for(const row of [...provedSpritePalettes,...selected]){
+        if(row.verifiedColors&&!allowColorViews)continue;
         const contract=origins.get(row.helper-ROM),colorView=row.verifiedColors,
             from=(colorView?row.source&~1:row.source)-ROM,bytes=row.bytes;
         if(!contract||bytes<2||bytes>1024||(bytes&1)||(from&1)||!bounds(from,bytes))continue;
@@ -252,7 +257,6 @@ function prepare(rom,provedSpritePalettes=[]){
             if(!(row.source&1)||bytes!==32||colorView.length!==16||
                 colorView.some((x,i)=>!Number.isInteger(x)||packed(x)!==h(from+2*i)))continue;
             contract.rows.set(key,{source:row.source,bytes,colors:colorView.slice()});
-            if(++entries>256)return {plans:[],sites:new Map(),peekSites:new Map()};
             continue;
         }
         const rgb=k=>((k&31)<<3)|((k&31)>>>2),colors=[],typed=row.typedWords;
