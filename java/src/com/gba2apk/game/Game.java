@@ -2045,8 +2045,14 @@ public final class Game {
     }
     private int timerAudioRate(int sound){
         int timer=(sound&0x300)!=0?(sound>>>10)&1:(sound>>>14)&1;
-        int ctl=io[0x102+timer*4]&3,div=ctl==0?1:ctl==1?64:ctl==2?256:1024;
-        return 16_777_216/((65536-raw16(io,0x100+timer*4))*div);
+        int ctrl=io[0x102+timer*4]&255,count=65536-raw16(io,0x100+timer*4);
+        if(timer==1&&(ctrl&4)!=0){
+            // TM1 count-up uses TM0 overflows, independent of the low two
+            // bits of TM1. Keep the complete period before rounding.
+            long period=(long)count*(65536-raw16(io,0x100))*timerDivider(io[0x102]&255);
+            return (int)(16_777_216L/period);
+        }
+        return 16_777_216/(count*timerDivider(ctrl));
     }
     public int drainAudio(short[] into){
         synchronized(audio){int n=0;while(n<into.length&&pcmHead!=pcmTail)
