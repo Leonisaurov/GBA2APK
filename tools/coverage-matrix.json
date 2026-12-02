@@ -212,6 +212,7 @@
         "timer-registers",
         "timed-dma",
         "timed-dma-core",
+        "affine-dma-resource-audit",
         "affine-line-latch",
         "visible-affine-cpu-model",
         "cpu-checkpoint-core",
@@ -233,6 +234,7 @@
       "domain": "Save media, bounded flash structures, reloading from disk and exact frame checkpoints",
       "gates": [
         "save-media",
+        "battery-durability-prototype",
         "eeprom-media",
         "managed-sram-descriptors",
         "midframe-hardware-replay",
@@ -264,6 +266,14 @@
     }
   ],
   "gates": {
+    "affine-dma-resource-audit": {
+      "node": "tools/tests/arm-dma-affine-ramp.js",
+      "quick": true
+    },
+    "battery-durability-prototype": {
+      "bash": "java/check-battery-save-order.sh",
+      "quick": true
+    },
     "synthetic-apk-layout": {
       "bash": "java/check-synthetic-apk-layout.sh",
       "quick": true
