@@ -498,3 +498,56 @@ if(require.main===module){
     if(process.argv.length!==4)throw Error("Uso: node tools/cpuset-bank-audit.js entrada.gba informe.json");
     fs.writeFileSync(process.argv[3],JSON.stringify(audit(fs.readFileSync(process.argv[2])),null,2)+"\n",{flag:"wx"});
 }
+
+// The seven packed-event LDRB operations have distinct roles even when
+// their encodings are identical. Require the installed ARM row driver's
+// owner context, saved row pointer, channel/mask checks and local arms as
+// well as each exact load. Relative positions are within this routine,
+// never absolute ROM/RAM positions or a title-specific entry.
+function maxmodEventSites(rom,banks){
+    const signatures=[
+        [0x00,[0xe92d4ff0,0xe3a07001,0xe3a0e000,0xe3a08028,0xe5903014,0xe5d34001,
+            0xe59f310c,0xe5901024,0xe5936000,0xe59f3104,0xe5d0c018,0xe5831004,0xe59f30fc,
+            0xe1a0c2ac,0xe00cc007,0xe5d35000,0xe38cc010]],
+        [0x44,[0xe1a09001,0xe4d92001,0xe212307f,0x0a00002e,0xe2433001,0xe20330ff,0xe1550003,
+            0x9a00002f,0xe18ee317,0xe0236398,0xe3120080,0x15d12001,0x15c32001,0xe5d3a001,0x12819002]],
+        [0x80,[0xe21a2001,0x0a000007,0xe4d92001,0xe35200fe,0x03a02080,0x0a000003,0xe35200ff,
+            0x15c32016,0x03a02040,0x13a02000,0xe31a0002,0x01a01009,0x0a000009,0xe3520000,
+            0xe2891001,0x1a000006,0xe5d99000,0xe1540009]],
+        [0xdc,[0xe31a0004,0x14d19001,0x15c39003,0xe31a0008,0x0a000004,0xe5d19000,0xe5c39004,
+            0xe5d19001,0xe5c39005,0xe2811002,0xe182222a,0xe5c32008,0xeaffffcc,0xe5809024]],
+    ];
+    const roles=[
+        [0x48,"control",9,0,2,1,14],[0x70,"mask",1,1,2,0,1],[0x88,"note",9,0,2,1,14],
+        [0xc0,"instrument",9,0,9,0,14],[0xe0,"volume",1,0,9,1,1],[0xf0,"effect",1,0,9,0,14],
+        [0xf8,"parameter",1,1,9,0,14],
+    ];
+    const result=[];
+    for(const bank of banks){
+        const {source,dest,bytes}=bank,start=source-ROM;
+        if(!Number.isInteger(bytes)||start<0xc0||start+bytes>rom.length||
+            ((source|dest)&3)||dest<IWRAM||dest+bytes>VECTOR)continue;
+        const thumb=new Set(),arm=new Set();
+        for(const ins of bank.instructions??[]){
+            if(ins.thumb)thumb.add(ins.offset);
+            else if(ins.width===4)arm.add(ins.offset);
+        }
+        for(const entry of arm){
+            if((entry&3)||entry<0||entry+0x118>bytes||
+                rom.readUInt32LE(start+entry)!==0xe92d4ff0)continue;
+            const shape=signatures.every(([at,ops])=>ops.every((word,i)=>{
+                const off=entry+at+4*i;
+                return arm.has(off)&&!thumb.has(off)&&rom.readUInt32LE(start+off)===word;
+            }));
+            if(!shape)continue;
+            for(const [at,field,pointerReg,delta,destination,writeback,condition] of roles){
+                const offset=entry+at,romAddress=source+offset,address=dest+offset;
+                result.push({address,romAddress,bankSource:source,bankDest:dest,offset,
+                    field,pointerReg,delta,destination,writeback,condition});
+            }
+            if(result.length>32)return [];
+        }
+    }
+    return result;
+}
+module.exports.maxmodEventSites=maxmodEventSites;
