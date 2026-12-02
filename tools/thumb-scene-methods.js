@@ -204,6 +204,30 @@ function prepare(rom,crtBanks=[]){
         sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+48);`,
             targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
     }
+    // An IRQ wrapper delegates to the base and the renderer can
+    // override one of its virtual operations. Match the owned byte
+    // selector and unchanged this, not a uniform run of vtable slots.
+    for(const [base,proof] of tables){
+        if(proof.superPoint===undefined||!fit(base-ROM,64)||!fit(proof.superPoint-ROM,64))continue;
+        const parent=w(proof.superPoint-ROM)-ROM-1,wrapped=proof.irq-ROM-1,
+            target=w(base-ROM+60),leaf=target-ROM-1;
+        if(!eq(wrapped,0xb510)||bl(wrapped+2)!==parent||!eq(wrapped+6,0xbc10,0xbc01,0x4700)||
+            !eq(parent,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb095,0x4683)||
+            !first(w(proof.superPoint-ROM+60),true)||!(target&1)||
+            !eq(leaf,0xb5f0,0x46d6,0x464f,0x4646,0x23ed,0xb5c0,0x5ccb,0x0004,0xb086,0x2b00,0xd110))continue;
+        const reads=[];
+        for(let at=parent+24;at+24<Math.min(rom.length,parent+0x400);at+=2){
+            if(eq(at-14,0x23ec,0x465a,0x5cd3,0x2b00,0xd035,0x6813,0x4659,0x6bdb,0xa808)&&
+                eq(bl(at+4),0x4718)&&eq(at+8,0x465b,0x9a09,0x6cdb,0x429a))reads.push(at);
+        }
+        if(reads.length!==1)continue;
+        const at=reads[0],prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        const check=`R[3]==${hex(base)}&&R[1]==R[11]&&R[2]==R[11]&&${ram(11,237)}&&g.rw(R[11])==R[3]&&g.rb(R[11]+236)!=0`;
+        options.push({base,check,target});
+        sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+60);`,
+            targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+    }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install
     // bank together with the exact child member and local call veneer.

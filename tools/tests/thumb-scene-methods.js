@@ -233,6 +233,15 @@ for(let n=0;n<2;n++){
     seq(leaf+8,0x3308,0x6003);
     seq(final-6,0x801a,0x6823,0x4650,0x6b1b,0x0021);bl(final+4,thunk);
     seq(final+8,0x4653,0x9818,0x685d,0xab1a,0x4298,0xd004);
+    const parentIrq=0x1700+n*0x100,derivedIrq=body+0x240,render=parentIrq+0x64,override=body+0x280,ancestor=body+0x2c0;
+    w(v,ROM+parentIrq+1);w(base,ROM+derivedIrq+1);
+    w(v+60,ROM+ancestor+1);w(base+60,ROM+override+1);
+    seq(ancestor,0xb5f0,0x4770);
+    seq(parentIrq,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0xb095,0x4683);
+    seq(derivedIrq,0xb510);bl(derivedIrq+2,parentIrq);seq(derivedIrq+6,0xbc10,0xbc01,0x4700);
+    seq(override,0xb5f0,0x46d6,0x464f,0x4646,0x23ed,0xb5c0,0x5ccb,0x0004,0xb086,0x2b00,0xd110);
+    seq(render-14,0x23ec,0x465a,0x5cd3,0x2b00,0xd035,0x6813,0x4659,0x6bdb,0xa808);
+    bl(render+4,thunk);seq(render+8,0x465b,0x9a09,0x6cdb,0x429a);
     const plan=prepare(image);
     assert.equal(plan.tables.size,2);assert.equal(plan.tables.get(ROM+base).update,ROM+body+1);
     assert.ok(plan.sites.get(ROM+load).targets.has(ROM+body+0x41));
@@ -241,6 +250,17 @@ for(let n=0;n<2;n++){
     R[13]=0x03004200; R[0]=R[13]+96;R[1]=R[4]=obj;R[3]=ROM+base;
     lookup(R,{rw:a=>{assert.equal(a,obj);return ROM+base;}});assert.equal(R[3],ROM+target+1);
     R[0]+=4;R[3]=ROM+base;lookup(R,{rw:a=>{assert.equal(a,ROM+base+44);return 77;}});assert.equal(R[3],77);
+    const renderer=plan.sites.get(ROM+render), run=new Function("R","g",renderer.code);
+    assert.deepEqual([...renderer.targets],[ROM+override+1]);
+    R[1]=R[2]=R[11]=obj;R[3]=ROM+base;
+    run(R,{rw:a=>{assert.equal(a,obj);return ROM+base;},rb:a=>{assert.equal(a,obj+236);return 1;}});
+    assert.equal(R[3],ROM+override+1);
+    R[3]=ROM+base;run(R,{rw:a=>a===obj?ROM+base:77,rb:()=>0});assert.equal(R[3],77);
+    for(const [at,value,width] of [[derivedIrq,0xb500,2],[render-8,0xd034,2],
+        [base+60,ROM+ancestor+1,4],[override+8,0x23ec,2]]){
+        const bad=Buffer.from(image);bad["writeUInt"+(8*width)+"LE"](value,at);
+        assert.equal(prepare(bad).sites.has(ROM+render),false);
+    }
     const finish=plan.sites.get(ROM+final), finalize=new Function("R","g",finish.code);
     assert.deepEqual([...finish.targets],[ROM+leaf+1]);
     R[10]=R[0]=R[13]+96;R[3]=ROM+base;
