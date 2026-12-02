@@ -27,6 +27,7 @@ exports.splitThumbLink=function(rom,site,seen){
 exports.literalThumbLink=function(rom,site,seen){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
     if(!fit(site,2)||(h(site)&0xf800)!==0xf800)return null;
+    const argumentPools=[];
     const touches=(p,n,lo,hi)=>p<hi&&p+n>lo;
     for(let p=site-2;p>=site-18&&fit(p,2)&&seen.has(ROM+p);p-=2){
         const op=h(p);
@@ -39,7 +40,8 @@ exports.literalThumbLink=function(rom,site,seen){
             const link=w(slot);
             if(link&1)return null; // prove only original Thumb state with an even LR base
             const q=link-ROM+2*(h(site)&2047);
-            if(!fit(q,2)||touches(q,2,p-2,site+2)||touches(q,2,slot,slot+4))return null;
+            if(!fit(q,2)||touches(q,2,p-2,site+2)||touches(q,2,slot,slot+4)||
+                argumentPools.some(at=>touches(q,2,at,at+4)))return null;
             return {producer:ROM+p-2,suffix:ROM+site,target:(ROM+q)|1,form:"literal-args"};
         }
         // Low-reg MOV/ADD (immediate or register) and a bounded PC
@@ -47,6 +49,7 @@ exports.literalThumbLink=function(rom,site,seen){
         if((op&0xf800)===0x4800){
             const slot=((p+4)&~3)+4*(op&255);
             if(!fit(slot,4)||touches(slot,4,p,site+2))return null;
+            argumentPools.push(slot);
         }else if((op&0xf800)!==0x2000&&(op&0xf800)!==0x3000&&(op&0xfe00)!==0x1800)return null;
     }
     return null;
