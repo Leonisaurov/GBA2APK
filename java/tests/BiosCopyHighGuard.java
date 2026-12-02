@@ -30,8 +30,11 @@ public final class BiosCopyHighGuard {
     public static void main(String[] args){
         runHigh(0x16000000,2,false);
         runHigh(0x16000000,0x01000002,false);
-        runHigh(0x96000000,0x04000002,false);
-        runHigh(0xf6000000,0x05000002,false);
+        runMapped(0x96000000,0x04000002,false,0,false);
+        runMapped(0xf6000000,0x05000002,false,0,false);
+        runHigh(0x16000100,0x04000002,false);
+        runMapped(0x80000100,8,true,0,false);
+        runMapped(0xfffffff0,0x01000008,true,0,true);
         runHigh(0x16000000,8,true);
         runHigh(0x16000000,0x01000008,true);
         runMapped(RAM,2,false,2,false);
@@ -40,6 +43,6 @@ public final class BiosCopyHighGuard {
         runMapped(RAM,0x01000008,true,16,true);
         runMapped(0x01000000,2,false,0,false);
         runMapped(0x16000000,0,false,0,false);
-        System.out.println("PASS detached ARM CpuSet/FastSet: six unsupported high aliases preserve destination, six controls");
+        System.out.println("PASS detached ARM CpuSet/FastSet: positive high sources stay strict; signed-negative source gate preserves canaries");
     }
 }
