@@ -60,9 +60,17 @@ exports.discover=function(rom){
     const layout=lowSetup.size===1&&highSetup.size===1;
     const [mode,bg0,bgn]=layout?[...lowSetup][0].split(":").map(Number):[0,0,0];
     const cfg=layout?[...highSetup][0].split(":").map((v,i)=>(Number(v)<<8)|(i===0?bg0:bgn)):[0,0,0,0];
-    const overlap=(a,n,b,m)=>a<b+m&&b<a+n, rows=new Set();
+    const overlap=(a,n,b,m)=>a<b+m&&b<a+n, rows=new Set(), proven=new Map();
     const f=(v,n)=>v.toString(16).padStart(n,"0");
-    for(const at of candidateOffsets(rom,0xffff,0xf800,0xc8,rom.length-1)){
+    const calls=candidateOffsets(rom,0xffff,0xf800,0xc8,rom.length-1);
+    const recordKey=(target,src,dest)=>target+":"+src+":"+dest;
+    function add(target,src,dest,len,kind,predecessor=null){
+        const key=recordKey(target,src,dest);
+        if(!proven.has(key))proven.set(key,{len,kind,predecessor});
+        rows.add([f(target|1,8),f(src,8),f(dest,8),f(mode,4),...cfg.map(v=>f(v,4))].join(" "));
+        return rows.size<=64;
+    }
+    for(const at of calls){
         if(h(at-2)!==0x469e)continue;
         const indexed=layout&&(h(at-6)&0xf83f)===0x6809;
         const start=at-(indexed?10:8),src=load(start,0),destArg=load(start+2,1),target=load(at-4,3);
@@ -84,8 +92,39 @@ exports.discover=function(rom){
             dest=screen[index];
             if(classify(dest,len,mode,cfg)!=="map")continue;
         }else if(!classify(dest,len,mode,cfg))continue;
-        rows.add([f(target|1,8),f(src,8),f(dest,8),f(mode,4),...cfg.map(v=>f(v,4))].join(" "));
-        if(rows.size>64)return "";
+        if(!add(target,src,dest,len,classify(dest,len,mode,cfg)))return "";
+    }
+    // Appending up to two already witnessed packed tile ranges may advance
+    // the destination. Require the exact owned records, not just plausible
+    // words at source addresses, and do not feed newly proved rows as roots.
+    if(layout)for(const prefixes of [1,2])for(const at of calls){
+        const start=at-(prefixes===1?16:24);
+        const codeSize=at+2-start;
+        if(!mapped(start,codeSize)||h(at-2)!==0x469e||
+            h(start+2)!==0x8840||h(start+4)!==0x0080||h(start+8)!==0x1809)continue;
+        if(prefixes===2&&(h(start+12)!==0x8840||h(start+14)!==0x0080||h(start+16)!==0x1809))continue;
+        const first=load(start,0), origin=load(start+6,1), src=load(at-6,0),target=load(at-4,3);
+        const second=prefixes===2?load(start+10,0):null;
+        if(first===null||origin===null||src===null||target===null||!entries.has(target|1)||target&1||
+            prefixes===2&&second===null)continue;
+        const rootKey=recordKey(target,first,origin),root=proven.get(rootKey);
+        if(!root||root.predecessor!==null||root.kind!=="tiles4"&&root.kind!=="tiles8")continue;
+        let dest=origin+root.len,prior=null;
+        if(prefixes===2){
+            prior=proven.get(recordKey(target,second,dest));
+            if(!prior||prior.predecessor!==rootKey||prior.kind!==root.kind)continue;
+            dest+=prior.len;
+        }
+        const off=src-base;
+        if(dest<origin||dest>=0x06010000||(off&3)||!mapped(off,4)||h(off)!==0)continue;
+        const len=h(off+2)*4;
+        const pools=[start,start+6,at-6,at-4,...(prefixes===2?[start+10]:[])].map(slot);
+        if(!len||!mapped(off,4+len)||classify(dest,len,mode,cfg)!==root.kind||
+            overlap(off,4+len,start,codeSize)||overlap(off,4+len,target-base,op.length*2)||
+            pools.some(p=>overlap(p,4,start,codeSize)||overlap(p,4,off,4+len))||
+            overlap(off,4+len,first-base,4+root.len))continue;
+        if(prior&&overlap(off,4+len,second-base,4+prior.len))continue;
+        if(!add(target,src,dest,len,root.kind,rootKey))return "";
     }
     return Array.from(rows).sort().join("\n");
 };

@@ -77,3 +77,38 @@ for(const mutate of [
     assert(!plan.records.some(r=>r.src===BASE+t.mapSrc),"must not admit mutated map call");
 }
 console.log("PASS auto video map tables: 2 relocated offset variants and 5 rejected controls");
+function sequentialTiles(shift,eight){
+    const t=fixture(shift,eight),first=0x400+shift,second=first+0x58;
+    const addSrc=t.src+0x180,endSrc=t.src+0x280;
+    const lit=(p,r,q,n)=>{t.h(p,0x4800|(r<<8)|((q-((p+4)&~3))>>2));t.w(q,n);};
+    const seq=(p,ops)=>ops.forEach((op,i)=>t.h(p+2*i,op));
+    for(const [at,extra,final] of [[first,false,addSrc],[second,true,endSrc]]){
+        lit(at,0,at+0x30,BASE+t.src);seq(at+2,[0x8840,0x0080]);
+        lit(at+6,1,at+0x34,0x06000000);t.h(at+8,0x1809);
+        let p=at+10;
+        if(extra){lit(p,0,at+0x38,BASE+addSrc);seq(p+2,[0x8840,0x0080,0x1809]);p+=8;}
+        lit(p,0,at+0x3c,BASE+final);lit(p+2,3,at+0x40,BASE+t.loader);
+        seq(p+4,[0x469e,0xf800]);
+    }
+    t.h(addSrc,0);t.h(addSrc+2,24);t.h(endSrc,0);t.h(endSrc+2,16);
+    if(eight)t.h(addSrc+2,32);
+    return {...t,first,second,addSrc,endSrc};
+}
+for(const [shift,eight] of [[0,true],[0x100,false]]){
+    const t=sequentialTiles(shift,eight),plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    const a=plan.records.find(r=>r.src===BASE+t.addSrc),b=plan.records.find(r=>r.src===BASE+t.endSrc);
+    assert(a&&b);assert.equal(a.dest,0x06000040);assert.equal(b.dest,0x06000040+(eight?128:96));
+}
+for(const [i,mutate] of [
+    t=>t.h(t.first+4,0x0040), // wrong shift
+    t=>t.w(t.first+0x30,BASE+t.palette), // no exact owned prior at that destination
+    t=>t.w(t.first+0x34,0x06000004), // bogus cursor base
+    t=>t.h(t.call+6,0x4686), // prior loses its verified caller
+    t=>t.w(t.second+0x38,BASE+t.endSrc), // different second prefix
+    t=>t.h(t.addSrc+2,17), // crosses tile alignment
+].entries()){
+    const t=sequentialTiles(0,true);mutate(t);
+    const plan=v.prepare(t.b,v.discover(t.b),{verifyLayout:true});
+    assert(!plan.records.some(r=>r.src===BASE+t.endSrc),"must not admit mutated " +i);
+}
+console.log("PASS auto video sequential tile destinations: two relocated layouts and six rejected cursor proofs");
