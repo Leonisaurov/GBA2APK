@@ -250,6 +250,22 @@ function prepare(rom,crtBanks=[]){
         options.push({base,check,target});
         sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+52);`,
             targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+
+        // Independently prove the exit hook of the same update method.
+        const finish=w(base-ROM+8),finishLeaf=finish-ROM-1,finishReads=[];
+        if(!(finish&1)||!first(w(proof.superPoint-ROM+8),true)||
+            !eq(finishLeaf,0x23ed,0xb510,0x5cc4,0xb084,0x2c00,0xd006))continue;
+        for(let end=at+12;end+24<Math.min(rom.length,parent+0x400);end+=2){
+            if(eq(end-4,0x683b,0x0038,0x689b)&&bl(end+2)===bl(at+2)&&
+                eq(end+6,0xb011,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700))
+                finishReads.push(end);
+        }
+        if(finishReads.length!==1)continue;
+        const end=finishReads[0],endPrior=sites.get(ROM+end),endOptions=endPrior?.inheritedOptions??[];
+        if(endPrior&&!endPrior.inheritedOptions)continue;
+        endOptions.push({base,check,target:finish});
+        sites.set(ROM+end,{code:`R[3]=${endOptions.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+8);`,
+            targets:new Set(endOptions.map(x=>x.target)),inheritedOptions:endOptions});
     }
     // IRQ consumes the same constructor-proved child, via a copied
     // Thumb address point (slot zero). Match proven source and install

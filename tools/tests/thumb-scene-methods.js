@@ -242,7 +242,7 @@ for(let n=0;n<2;n++){
     seq(override,0xb5f0,0x46d6,0x464f,0x4646,0x23ed,0xb5c0,0x5ccb,0x0004,0xb086,0x2b00,0xd110);
     seq(render-14,0x23ec,0x465a,0x5cd3,0x2b00,0xd035,0x6813,0x4659,0x6bdb,0xa808);
     bl(render+4,thunk);seq(render+8,0x465b,0x9a09,0x6cdb,0x429a);
-    const parentUpdate=parentIrq-0x60,cursor=parentUpdate+0x40,cursorLeaf=body+0x300,baseCursor=body+0x330;
+    const parentUpdate=parentIrq-0xa0,cursor=parentUpdate+0x40,cursorLeaf=body+0x300,baseCursor=body+0x330;
     w(v+4,ROM+parentUpdate+1);w(v+52,ROM+baseCursor+1);w(base+52,ROM+cursorLeaf+1);
     seq(baseCursor,0x2098,0x4770);
     seq(cursorLeaf,0x23ed,0x5cc3,0x425a,0x4153,0x2094,0x425b,0x4018,0x3004,0x4770);
@@ -250,6 +250,11 @@ for(let n=0;n<2;n++){
     seq(body+22,0x0020);bl(body+24,parentUpdate);
     seq(cursor-16,0x0059,0x18c9,0x0089,0x18c9,0x9b00,0x18cd,0x683b,0x0038,0x6b5b);
     bl(cursor+2,thunk);seq(cursor+6,0x2107,0x9b01,0x681b,0x6e22,0x9303,0x599b);
+    const exit=parentUpdate+0x78,exitLeaf=body+0x360,parentExit=body+0x380;
+    w(v+8,ROM+parentExit+1);w(base+8,ROM+exitLeaf+1);seq(parentExit,0xb510,0x4770);
+    seq(exitLeaf,0x23ed,0xb510,0x5cc4,0xb084,0x2c00,0xd006);
+    seq(exit-4,0x683b,0x0038,0x689b);bl(exit+2,thunk);
+    seq(exit+6,0xb011,0xbcf0,0x46bb,0x46b2,0x46a9,0x46a0,0xbcf0,0xbc01,0x4700);
     const plan=prepare(image);
     assert.equal(plan.tables.size,2);assert.equal(plan.tables.get(ROM+base).update,ROM+body+1);
     assert.ok(plan.sites.get(ROM+load).targets.has(ROM+body+0x41));
@@ -258,6 +263,11 @@ for(let n=0;n<2;n++){
     R[13]=0x03004200; R[0]=R[13]+96;R[1]=R[4]=obj;R[3]=ROM+base;
     lookup(R,{rw:a=>{assert.equal(a,obj);return ROM+base;}});assert.equal(R[3],ROM+target+1);
     R[0]+=4;R[3]=ROM+base;lookup(R,{rw:a=>{assert.equal(a,ROM+base+44);return 77;}});assert.equal(R[3],77);
+    assert.deepEqual([...plan.sites.get(ROM+exit).targets],[ROM+exitLeaf+1]);
+    for(const a of [exit,exit+6,exitLeaf]){
+        const bad=Buffer.from(image);bad[a]^=1;
+        assert.equal(prepare(bad).sites.has(ROM+exit),false);
+    }
     const extent=plan.sites.get(ROM+cursor),lookupExtent=new Function("R","g",extent.code);
     assert.deepEqual([...extent.targets],[ROM+cursorLeaf+1]);
     R[0]=R[7]=obj;R[3]=ROM+base;lookupExtent(R,{rw:a=>a===obj?ROM+base:77});assert.equal(R[3],ROM+cursorLeaf+1);
