@@ -2124,17 +2124,17 @@ public final class Game {
                     }
                     // Bits 0..1 are sample status, 2..17 the backdrop,
                     // 18..25 the BG priorities, 26 the bitmap page, and 27..28 affine wrap.
-                    int priorities=0,charBases=0,mapBases=0,affineSizes=0;
+                    int priorities=0,charBases=0,mapBases=0,bgSizes=0;
                     for(int bg=0;bg<4;bg++){
                         int config=io[8+bg*2]&15;
                         priorities|=(config&3)<<(bg*2);
                         charBases|=(config>>>2)<<(bg*2);
                         int configHigh=io[9+bg*2]&255;
                         mapBases|=(configHigh&31)<<(bg*5);
-                        if(bg>=2)affineSizes|=(configHigh>>>6)<<((bg-2)*2);
+                        bgSizes|=(configHigh>>>6)<<(bg*2);
                     }
                     // Green Swap in bit 0, BG map bases in bits 1..20.
-                    raster[line+GREEN_MAP_SAMPLE]=(affineSizes<<21)|(mapBases<<1)|(io[2]&1);
+                    raster[line+GREEN_MAP_SAMPLE]=(bgSizes<<21)|(mapBases<<1)|(io[2]&1);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
                     int wrap=((io[0x0d]>>>5)&1)|(((io[0x0f]>>>5)&1)<<1);
                     raster[line+DISPLAY_SAMPLE]=bitmapPage|(wrap*AFFINE_WRAP_BIT)|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
@@ -2376,6 +2376,11 @@ public final class Game {
             }
         }
     }
+    private static int bgSizeField(int cfg,int bg,int[] raster,int y){
+        int line=y*RASTER_FIELDS;
+        return raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0?
+            (raster[line+GREEN_MAP_SAMPLE]>>>(21+2*bg))&3:cfg>>>14;
+    }
     private static int bgMapOffset(int cfg,int bg,int[] raster,int y){
         int line=y*RASTER_FIELDS;
         int base=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0?
@@ -2383,12 +2388,13 @@ public final class Game {
         return base*0x800;
     }
     private void tiles(int bg,int[] raster) {
-        int cfg=raw16(io,8+2*bg),size=cfg>>>14,cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
+        int cfg=raw16(io,8+2*bg);
         int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;boolean deep=(cfg&128)!=0;
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
             int mh=bgHorizontalMosaic(cfg,raster,y);
-            int line=y*RASTER_FIELDS;
+            int line=y*RASTER_FIELDS,size=bgSizeField(cfg,bg,raster,y);
+            int cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
             boolean sampled=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0;
             int selector=sampled?raster[line+MOSAIC_CHAR_SAMPLE]>>>(8+2*bg)&3:cfg>>>2&3;
             int chr=selector*0x4000,screen=bgMapOffset(cfg,bg,raster,y),p=bgRenderPriority(cfg,bg,raster,y);
@@ -2415,8 +2421,7 @@ public final class Game {
         for(int y=0;y<H;y++){
             int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
             boolean wrap=(display&3)==0?(cfg&0x2000)!=0:(display&(AFFINE_WRAP_BIT<<(bg-2)))!=0;
-            int sizeField=(display&3)==0?cfg>>>14:(raster[y*RASTER_FIELDS+GREEN_MAP_SAMPLE]>>>(21+2*(bg-2)))&3;
-            int size=128<<sizeField;
+            int size=128<<bgSizeField(cfg,bg,raster,y);
             int mh=bgHorizontalMosaic(cfg,raster,y),p=bgRenderPriority(cfg,bg,raster,y),
                 map=bgMapOffset(cfg,bg,raster,y);
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+sample;
