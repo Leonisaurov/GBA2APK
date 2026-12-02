@@ -40,6 +40,15 @@ for(const [id,entry,fn,blit,wrap,src,book] of [
         x=>x.writeUInt16LE(0x88e0,after+2),x=>x.writeUInt16LE(0x9000,after+10)
     ]){const bad=Buffer.from(b);m(bad);assert.equal(api.prepare(bad).plans.length,0);}
     if(!id){
+        // The third row expands to 96 bytes. A fixed buffer that fits the
+        // smaller rows but spills the last one cannot prove the whole list.
+        const limit=Buffer.from(b),end=0x02040000,largest=32*count;
+        limit.writeUInt32LE(end-largest,fn+0x50);
+        assert.equal(api.prepare(limit).plans[0]?.rows.size,count);
+        limit.writeUInt32LE(end-largest+4,fn+0x50);
+        assert.equal(api.prepare(limit).plans.length,0,"fixed scratch fits only the prefix");
+        limit.writeUInt32LE(end-32,fn+0x50);
+        assert.equal(api.prepare(limit).plans.length,0,"minimum fit is not full fit");
         const replaced=Buffer.from(b),y=(p,v)=>replaced.writeUInt16LE(v,p),
             branch=(p,d)=>{const x=d-p-4;y(p,0xf000|((x>>12)&2047));y(p+2,0xf800|((x>>1)&2047));};
         const q=entry+0x60,pool=q+0x24;

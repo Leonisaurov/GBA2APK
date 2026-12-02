@@ -117,6 +117,9 @@ function prepare(rom){
         for(let at=base;at<end;at+=8){
             const data=w(at),bytes=loader.palette?32:h(at+4),tag=h(at+(loader.palette?4:6));
             if(bytes<32||bytes>32768||(bytes&31)||tag===65535||
+                // A fixed EWRAM destination must fit every row in this
+                // caller's list; dynamic destinations keep the runtime guard.
+                (loader.scratch!==0&&loader.scratch>END-bytes)||
                 tagArg!==null&&tag!==tagArg||loader.palette&&h(at+6)!==0||(data&3)||!good(data-ROM,6))break;
             const image=decodeLz77(rom,data);
             if(!image||image.size!==bytes||overlaps(base,count*8,data-ROM,image.end-(data-ROM))||
