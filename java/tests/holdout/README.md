@@ -42,3 +42,26 @@ la rama Thumb posterior comprueba la diferencia. Se comparan las diez
 palabras de EWRAM en mGBA, con centinelas, SPSR inicial, efecto del callback
 y confirmación de IF. La JVM sin cartucho comprueba también CPSR final.
 Esta prueba no verifica el ciclo exacto de entrega ni IRQ anidadas.
+
+## VCOUNT, entrada y acumuladores dependientes del arranque
+
+`bash java/check-vcount-input-accounting.sh /ruta/a/mgba_libretro.so`
+ensambla una espera Thumb que resta KEYINPUT una vez por vuelta de
+VCOUNT (visible→VBlank) hasta pulsar Start. Una segunda variante
+ejecuta primero 16 384 vueltas de trabajo ARM. Se prueban Start F20 y
+F21 (1-based), con Java habitual, Java `--cart-fetch-timing` y mGBA.
+
+| Arranque | mGBA F20/F21 | Java por defecto | Java fetch optativo |
+| --- | --- | --- | --- |
+| Sin trabajo ARM | 19/20 | 20/21 | 20/21 |
+| Con trabajo ARM | 16/17 | 20/21 | 18/19 |
+
+En todos los casos mover Start un cuadro añade exactamente una
+vuelta y una resta de `0x3ff`, y el invitado ve Start a VCOUNT 160.
+En el caso corto la primera lectura ya difiere: VCOUNT 126 en mGBA
+y 0 en ambos Java. En el caso largo el trabajo cambia el número de
+vueltas en mGBA y en Java optativo, pero no en Java por defecto. Por
+tanto la fase de arranque y el coste del trabajo previo son fuentes
+identificables de desfase; el reloj de cartucho optativo no iguala
+la referencia. No se localiza una única causa microarquitectónica
+ni se cambia configuración, semillas o ROMs de juegos.

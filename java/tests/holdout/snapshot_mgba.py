@@ -5,8 +5,8 @@ import struct
 import sys
 from pathlib import Path
 
-if len(sys.argv) != 3:
-    raise SystemExit("Usage: snapshot_mgba.py trusted-mgba-libretro.so holdout.gba")
+if len(sys.argv) not in (3, 4):
+    raise SystemExit("Usage: snapshot_mgba.py trusted-mgba-libretro.so holdout.gba [start-frame]")
 core = c.CDLL(str(Path(sys.argv[1]).resolve(strict=True)))
 Env = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
 Video = c.CFUNCTYPE(None, c.c_void_p, c.c_uint, c.c_uint, c.c_size_t)
@@ -14,13 +14,15 @@ Audio = c.CFUNCTYPE(None, c.c_int16, c.c_int16)
 Batch = c.CFUNCTYPE(c.c_size_t, c.c_void_p, c.c_size_t)
 Poll = c.CFUNCTYPE(None)
 Input = c.CFUNCTYPE(c.c_int16, c.c_uint, c.c_uint, c.c_uint, c.c_uint)
+press_start = False
 callbacks = {
     "environment": Env(lambda command, _: command == 10),
     "video_refresh": Video(lambda *_: None),
     "audio_sample": Audio(lambda *_: None),
     "audio_sample_batch": Batch(lambda _, count: count),
     "input_poll": Poll(lambda: None),
-    "input_state": Input(lambda *_: 0),
+    "input_state": Input(lambda port, device, index, key:
+        int(press_start and port == 0 and device == 1 and index == 0 and key == 3)),
 }
 for name, callback in callbacks.items():
     setter = getattr(core, "retro_set_" + name)
@@ -43,7 +45,11 @@ try:
     if not core.retro_load_game(c.byref(game)):
         raise SystemExit("mGBA did not recognize independent holdout")
     try:
-        for _ in range(4):
+        start = int(sys.argv[3]) if len(sys.argv) == 4 else 0
+        if start and not 1 <= start <= 120:
+            raise SystemExit("start-frame must be 1..120")
+        for frame in range(1, start + 5):
+            press_start = frame == start
             core.retro_run()
         state = c.create_string_buffer(core.retro_serialize_size())
         if not core.retro_serialize(state, len(state)):
