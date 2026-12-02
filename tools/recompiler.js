@@ -683,7 +683,18 @@ function lowerThumbLiteralField(off, ins) {
   if(rn!==((load>>>8)&7))return null;
   const literal=((off+2)&~3)+(load&255)*4;
   if(literal+4>rom.length)return null;
-  const ptr=rom.readUInt32LE(literal), delta=((ins>>>6)&31)*size, pos=ptr-0x08000000+delta;
+  const ptr=rom.readUInt32LE(literal), delta=((ins>>>6)&31)*size;
+  const bank=ptr>>>24,effective=ptr+delta;
+  let pos=effective-ROM_BASE;
+  if(bank>=0x0a&&bank<=0x0c){
+    // These Game Pak wait-state windows address the same physical bytes,
+    // but keep the real bus address in the guard and the original load.
+    // Do not treat the EEPROM window, a bank crossing, or the low
+    // header/GPIO area as an ordinary mirrored cartridge resource.
+    if(effective>>>24!==bank)return null;
+    pos=effective&0x1ffffff;
+    if((pos&-size)<0xca)return null;
+  }
   const value=readRomUnsignedScalar(pos,size);
   if(value===null)return null;
   translatedLiterals++;
