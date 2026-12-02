@@ -30,6 +30,15 @@ for(const shift of [0,0x40]){
     assert.equal(plans.owners.get(ROM+shift+0x12b).aliasReg,7);
     assert.deepEqual(plans.images.map(x=>x.colors),pixels);
     assert.deepEqual([...plans.sites.values()].map(x=>x.role),["width","height","word","tailIndexed","tail"]);
+    // The alternate caller's image may touch a *different* recognized
+    // caller's literal but cannot read its two halfwords as RGB colors.
+    for(const [width,count] of [[4,3],[6,1]]){
+        const mixed=Buffer.from(b);
+        mixed.writeUInt16LE(width,0x134+shift);
+        mixed.writeUInt16LE(1,0x136+shift);
+        mixed.writeUInt32LE(ROM+0x134+shift,0x144+shift);
+        assert.equal(m.collect(mixed).owners.size,count,"bitmap versus another caller's literal");
+    }
     for(const [p,v,expected] of [[0x20c,0x8843,0],[0x106,0xf100,2],[0x404,0x8400,2],
         [0x104,0x4800,2],[0x400,241,2],[0x10a,0x4e0e,1],[0x10e,0x1c30,1],[0x110,0xe000,1],
         [0x118,0x6018,2],[0x11c,0xd001,2],[0x11e,0xe000,2],[0x120,0x1c30,2]]){

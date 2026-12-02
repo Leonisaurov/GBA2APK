@@ -313,7 +313,18 @@ function collect(rom){
         for(let tile=0;tile<10;tile++)
             candidates.push([call,{base:src.value+tile*stride,q:p,literal:src.literal,target,glyphs,tile}]);
     }
-    for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile,update,redraw,glyphs}] of candidates){
+    // A recognized caller publishes a code operand, even when another
+    // caller's RGB555 span happens to span both halves of that literal.
+    const bitmapLiterals=[...new Set(candidates.map(([,c])=>c.literal))].sort((a,b)=>a-b);
+    function hitsBitmapLiteral(at,end){
+        let lo=0,hi=bitmapLiterals.length;
+        while(lo<hi){
+            const mid=(lo+hi)>>>1;
+            if(bitmapLiterals[mid]+4<=at)lo=mid+1;else hi=mid;
+        }
+        return lo<bitmapLiterals.length&&bitmapLiterals[lo]<end;
+    }
+    for(const [p,{base,q,target,aliasReg,prior,selector,atlas,tile,update,redraw,glyphs}] of candidates){
         const counts=glyphs?glyphCounts:update||redraw?updateCounts:consumerCounts,count=counts.get(target)??0;
         if(count>=32||prior!==undefined&&!owners.has(ROM+prior+5))continue;
         // The update consumer may never introduce a new image.
@@ -322,7 +333,7 @@ function collect(rom){
         if((at&3)||!fit(at,4))continue;
         const columns=h(at),rows=h(at+2),cells=columns*rows,end=at+4+cells*2;
         if(columns<1||columns>240||rows<1||rows>160||end>size||
-            intersects(at,end,q,p+4)||intersects(at,end,literal,literal+4)||
+            intersects(at,end,q,p+4)||hitsBitmapLiteral(at,end)||
             (selector!==undefined&&intersects(at,end,selector,selector+4))||
             entries.some(t=>intersects(at,end,t,t+BODY.length*2)))continue;
         let index=byBase.get(base);
