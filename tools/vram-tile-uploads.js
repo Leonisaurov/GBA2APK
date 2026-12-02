@@ -16,7 +16,7 @@ const FAST_TILE_COPY=[0xe202c007,0xe1b021a2,0x0a000005,0xe92d07f0,0xe8b107f8,0xe
 const PALETTE_COPY=[0xe2522002,0xa0d130b2,0xa0c030b2,0xcafffffb,0x012fff1e,
     0xe2922002,0x15d13000,0x15c03000,0xe12fff1e];
 function vramTileUploads(rom,banks){
-    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map(),edgePlans:[],edgeSites:new Map(),edgeLookupSites:new Map(),pointerPlans:[],pointerSites:new Map(),pointerLookupSites:new Map()},size=rom.length,
+    const sites=new Map(),tableSites=new Map(),plans=[],tablePlans=[],atlasPlans=[],result={sites,plans,tableSites,tablePlans,atlasPlans,dispatches:[],gridPlans:[],gridSites:new Map(),edgePlans:[],edgeSites:new Map(),edgeLookupSites:new Map(),pointerPlans:[],pointerSites:new Map(),pointerLookupSites:new Map(),pagePlans:[]},size=rom.length,
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),fit=(p,n)=>p>=0xc0&&p<=size-n;
     const entries=new Set(),fills=new Set(),halves=new Set(),fastEntries=new Set(),fastScopes=new Map(),scopes=new Map();
     let totalRows=0;
@@ -262,7 +262,70 @@ function vramTileUploads(rom,banks){
         sites.set(key,prior?{guard:`(${own})||(${prior.guard})`,
             assignment:`if(${own}){${apply}}else{${prior.assignment}}`}:{guard:own,assignment:apply});
     });
+    result.pagePlans=ownedObjectPages(rom,banks||[]);
+    for(const [i,plan] of result.pagePlans.entries()){
+        for(const arm of plan.arms){
+            const read=`NativeVramTiles.Page${i}.pointer(g,${hex(arm.read)})`;
+            result.tableSites.set(arm.read,{guard:`Program.NO_CARTRIDGE&&${read}>=0`,assignment:`R[1]=${read};`});
+        }
+        const key=plan.entry+72,own=`Program.NO_CARTRIDGE&&g.cond(10)&&NativeVramTiles.Page${i}.chunk(g)>=0`,
+            apply=`NativeVramTiles.Page${i}.apply(g);`,prior=sites.get(key);
+        sites.set(key,prior?{guard:`(${own})||(${prior.guard})`,
+            assignment:`if(${own}){${apply}}else{${prior.assignment}}`}:{guard:own,assignment:apply});
+    }
     return result;
+}
+function ownedObjectPages(rom,banks){
+    const plans=[],find=require("./halfword-candidates");
+    for(const p of find(rom,0xffff,0x588a,0xf0,rom.length-6)){
+        const proof=inspectOwnedPages(rom,ROM+p,banks);
+        if(!proof)continue;
+        plans.push({...proof,data:proof.pages.map(a=>Array.from({length:proof.span},(_,i)=>rom.readUInt8(a-ROM+i)))});
+        if(plans.length>8)return [];
+    }
+    return plans;
+}
+function inspectOwnedPages(b,dispatch,banks){
+    const fit=(p,n)=>p>=0xc0&&p+n<=b.length,h=p=>b.readUInt16LE(p),w=p=>b.readUInt32LE(p),
+        eq=(p,ops)=>fit(p,2*ops.length)&&ops.every((v,i)=>v===null||h(p+2*i)===v),
+        lit=(p,r)=>{if(!fit(p,2)||h(p)>>>8!==(0x48|r))return null;
+            const slot=((p+4)&~3)+4*(h(p)&255);return fit(slot,4)?{slot,value:w(slot)}:null;},
+        call=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+            p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const p=dispatch-ROM,sw=require("./local-thumb-dispatch").inspect(b,p);
+    if(sw?.stackOffset===undefined||sw.selectorReg!==7||sw.targets.length!==7||
+        !eq(p-46,[0x6a75,0x2d00,0xd100,null,0x1e6b,0x17da,0x4698,0x2303,0x4013,0x465a,0x4443,
+            0x320d,0x69b7,0x109b,0x0152,0x69f4,0x9201,0x425b]))return null;
+    const arms=[];
+    for(const x of sw.targets){
+        const a=x-ROM;
+        if(!eq(a,[null,null,0x009b,0x18d2,0x9b01,0x0158,null,0x6d11,0x469c,0x22c0,0x4460,0x0092]))return null;
+        const table=lit(a,2),vram=lit(a+12,3),helper=call(a+24),group=h(a+2)&255;
+        if(!table||!vram||(h(a+2)&0xff00)!==0x3300||vram.value!==0x06010000||!fit(helper,12)||
+            (helper&3)||w(helper)!==0xe7fd4778||w(helper+4)!==0xe51ff004)return null;
+        arms.push({table,vram,group,helper,read:x+14,link:(x+28)|1});
+    }
+    if(!arms.every(x=>x.helper===arms[0].helper&&x.table.value===arms[0].table.value)||
+        [...new Set(arms.map(x=>x.group))].sort((a,b)=>a-b).join()!=="2,5,8,11,14")return null;
+    const installed=w(arms[0].helper+8),entry=installed-56;
+    if(!banks.some(bank=>{
+        const off=entry-bank.dest,src=bank.source-ROM+off;
+        if(off<0||(off&3)||off+4*COPY.length>bank.bytes||!fit(src,4*COPY.length))return false;
+        const decoded=new Set(bank.instructions.filter(x=>!x.thumb&&x.width===4).map(x=>x.offset));
+        return COPY.every((op,i)=>decoded.has(off+4*i)&&w(src+4*i)===op);
+    }))return null;
+    const base=arms[0].table.value,start=base-ROM+80,end=start+60,span=768;
+    if((start&3)||!fit(start,60))return null;
+    const pages=Array.from({length:15},(_,i)=>w(start+4*i)), sorted=pages.slice().sort((a,b)=>a-b);
+    const blocked=[[start,60],[sw.table-ROM,28],[p-46,50],[arms[0].helper,12],
+        ...arms.flatMap(x=>[[x.read-ROM-14,28],[x.table.slot,4],[x.vram.slot,4]]),
+        ...banks.map(x=>[x.source-ROM,x.bytes])];
+    if(blocked.slice(1).some(([q,n])=>start<q+n&&q<end)||
+        sorted.some((page,i)=>{
+            const q=page-ROM;
+            return page!==sorted[0]+i*span||(page&3)||!fit(q,span)||blocked.some(([a,n])=>q<a+n&&a<q+span);
+        }))return null;
+    return {base,entry,span,pages,stackOffset:sw.stackOffset,switchBase:sw.table,arms:arms.map(({group,read,link})=>({group,read,link}))};
 }
 // Setup disarms a display layer, uploads two equal, adjacent OBJ pages,
 // then publishes a single 16-color palette from immediately after them.
@@ -1309,7 +1372,7 @@ function selectedTilePages(rom,fit,literal,call,entries,banks){
 // A return-address search narrows the candidate group before checking the
 // original R0/R1/R2 and the optional published pointer. No program state is
 // changed by a match. Assets that are exact slices reuse the original data.
-function emit(dir,dispatches,gridPlans=[],edgePlans=[],pointerPlans=[]){
+function emit(dir,dispatches,gridPlans=[],edgePlans=[],pointerPlans=[],pagePlans=[]){
     const out=["package com.gba2apk.game;","final class NativeVramTiles {"];
     dispatches.forEach((pending,index)=>{
         const rows=pending.slice().sort((a,b)=>a.link-b.link||a.source-b.source||a.dst-b.dst),assets=[];
@@ -1536,6 +1599,51 @@ static void apply(Game g){
 }
 }`);
     });
+    pagePlans.forEach((p,i)=>{
+        const {base,switchBase,stackOffset,span,arms,pages,data}=p;
+        out.push(`static final class Page${i}{`,
+            `private static final int[] GROUP={${arms.map(x=>x.group).join(",")}},READ={${arms.map(x=>hex(x.read)).join(",")}},LINK={${arms.map(x=>hex(x.link)).join(",")}},PAGES={${pages.map(hex).join(",")}};`,
+            "private static final String[] TILES={",
+            ...data.map(row=>'"'+row.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'",'),"};",
+            `
+static boolean ram(int addr,int len){return (addr&3)==0&&
+    (addr>=0x02000000&&addr<=0x02040000-len||addr>=0x03000000&&addr<=0x03008000-len);}
+static int selected(Game g,int owner,int shape){
+    if(!ram(owner,40)||shape<0||shape>=7||g.rw(owner+24)!=shape)return -1;
+    int count=g.rw(owner+36);
+    return count>=1&&count<=12?GROUP[shape]-((count-1)>>>2):-1;
+}
+static boolean tileSlot(int slot,int r11){
+    return slot>=0&&slot<=1000&&(slot&31)==0&&r11>=-13&&r11<=18&&slot==32*(r11+13);
+}
+static int pointer(Game g,int pc){
+    int[] r=g.R;int sp=r[13],shape=r[7],i=selected(g,r[6],shape);
+    if(i<0||READ[shape]!=pc||!ram(sp,${stackOffset+4})||g.rw(sp+${stackOffset})!=${hex(switchBase)}||
+       r[2]!=${hex(base)}+4*i||r[3]!=0x06010000)return -1;
+    int slot=g.rw(sp+4);
+    return tileSlot(slot,r[11])&&r[0]==32*slot?PAGES[i]:-1;
+}
+static int chunk(Game g){
+    int[] r=g.R;int sp=r[13];
+    if(!ram(sp,${stackOffset+32})||g.rw(sp+${stackOffset+28})!=${hex(switchBase)})return -1;
+    int owner=g.rw(sp+8),shape=g.rw(sp+12),slot=g.rw(sp+32),i=selected(g,owner,shape);
+    if(i<0||r[14]!=LINK[shape]||!tileSlot(slot,r[11]))return -1;
+    int off=r[1]-PAGES[i];
+    if(off<0||off>${span-32}||(off&31)!=0||r[2]!=${span-32}-off||
+       r[0]!=0x06010000+32*slot+off||r[0]>0x06017fe0)return -1;
+    return i*${span}+off;
+}
+static void apply(Game g){
+    int[] r=g.R;int hit=chunk(g),off=hit%${span};String s=TILES[hit/${span}];
+    for(int i=3;i<=10;i++,off+=4)r[i]=(s.charAt(off)&255)|((s.charAt(off+1)&255)<<8)|
+        ((s.charAt(off+2)&255)<<16)|((s.charAt(off+3)&255)<<24);
+    r[1]+=32;
+}
+}`);
+    });
     fs.writeFileSync(path.join(dir,"NativeVramTiles.java"),out.concat("}").join("\n")+"\n",{flag:"wx"});
 }
 module.exports={vramTileUploads,emit};
+
+module.exports.inspectOwnedPages=inspectOwnedPages;
+module.exports.ownedObjectPages=ownedObjectPages;

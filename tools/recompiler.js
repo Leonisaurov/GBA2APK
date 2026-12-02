@@ -2201,8 +2201,8 @@ if (javaDir) {
   if(stackFlashLoops&&stackFlashLoops.kinds.size)stackFlashLoopsModule.emit(javaDir,stackFlashLoops.kinds);
   if(pcm)require("./pcm-lowering").emit(javaDir,rom,pcm.records);
   if(ramMixerPcm?.groups.length)ramMixerPcmModule.emit(javaDir,rom,ramMixerPcm.groups);
-  if(vramUploads&&(vramUploads.dispatches.length||vramUploads.gridPlans.length||vramUploads.edgePlans.length||vramUploads.pointerPlans.length))
-    vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans,vramUploads.edgePlans,vramUploads.pointerPlans);
+  if(vramUploads&&(vramUploads.dispatches.length||vramUploads.gridPlans.length||vramUploads.edgePlans.length||vramUploads.pointerPlans.length||vramUploads.pagePlans.length))
+    vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans,vramUploads.edgePlans,vramUploads.pointerPlans,vramUploads.pagePlans);
   if(video)require("./video-lowering").emit(javaDir,rom,video.records);
   if(thumbGnuStartupGuard)thumbGnuStartupCopy.emitJava(javaDir,thumbGnuStartupPlans);
   if(mode3Bitmaps?.images.length)mode3Copy.emitJava(javaDir,mode3Bitmaps.images);

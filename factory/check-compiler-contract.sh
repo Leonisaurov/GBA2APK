@@ -6,6 +6,12 @@ mkdir "$d/staged" "$d/fixtures" "$d/emitted"
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 bash "$root/factory/stage-compiler.sh" "$d/staged"
 node "$root/factory/tests/check-module-closure.js" "$d/staged"
+mkdir -p "$d/owned-page-fixture"
+node "$root/tools/tests/owned-page-catalog.js" "$d/owned-page-fixture"
+for fixture in "$d/owned-page-fixture/"*; do
+  "${j}javac" --release 8 -d "$fixture" "$fixture/"*.java
+  "${j}java" -cp "$fixture" com.gba2apk.game.PageProbe
+done
 bash "$root/factory/check-scene-translation.sh"
 node "$root/tools/tests/local-thumb-dispatch-fixture.js" "$d/fixtures"
 node "$root/tools/tests/thumb-mask-switch.js" "$d/fixtures"
