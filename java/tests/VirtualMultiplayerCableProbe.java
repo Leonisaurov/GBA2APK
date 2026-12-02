@@ -122,6 +122,32 @@ public final class VirtualMultiplayerCableProbe {
         words(p,0x4321,0x7654);words(c,0x4321,0x7654);
         check(p.takeInterrupt()&&c.takeInterrupt()&&!p.takeInterrupt()&&!c.takeInterrupt(),"fresh completion IRQs");
     }
+    private static void sendLatchAtRequestBoundary(VirtualMultiplayerCable.Transport transport,boolean before){
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;
+        VirtualMultiplayerCable wire=new VirtualMultiplayerCable(transport,d,d,1,3);
+        MultiplayerSerial p=new MultiplayerSerial(false),c=new MultiplayerSerial(true);
+        MultiplayerSession ps=new MultiplayerSession(p,false,wire.parent),cs=new MultiplayerSession(c,true,wire.child);
+        p.writeControl(MODE);c.writeControl(MODE);ps.pump();cs.pump();tick(wire,ps,cs,6);
+        check(p.ready()&&c.ready(),"both receive complete HELLO");
+        p.writeSend(0x1020);c.writeSend(0x3040);
+        check(ps.startRound(),"latch parent at local START");
+        p.writeSend(0x5060);
+        tick(wire,ps,cs,5);
+        check(wire.child.partialBytes()==15&&!c.busy()&&p.busy()&&!c.takeInterrupt()&&!p.takeInterrupt(),
+            "partial REQUEST is not an SIO event");
+        if(before)c.writeSend(0x7080);
+        tick(wire,ps,cs,1);
+        check(c.busy()&&p.busy()&&!c.takeInterrupt()&&!p.takeInterrupt(),"last byte latches child but does not complete");
+        if(!before)c.writeSend(0x7080);
+        tick(wire,ps,cs,12);
+        words(p,0x1020,before?0x7080:0x3040);words(c,0x1020,before?0x7080:0x3040);
+        check(p.takeInterrupt()&&c.takeInterrupt()&&!p.takeInterrupt()&&!c.takeInterrupt(),"first round exactly once");
+        check(ps.startRound(),"next START consumes retained SEND");
+        tick(wire,ps,cs,18);
+        words(p,0x5060,0x7080);words(c,0x5060,0x7080);
+        check(p.takeInterrupt()&&c.takeInterrupt()&&!p.takeInterrupt()&&!c.takeInterrupt(),"second round exactly once");
+    }
     private static void receivePressure(VirtualMultiplayerCable.Transport transport){
         VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
         d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;
@@ -210,7 +236,8 @@ public final class VirtualMultiplayerCableProbe {
         exercise(BLUETOOTH);exercise(USB_IP);cutCommitThenSwitch();
         for(VirtualMultiplayerCable.Transport transport:new VirtualMultiplayerCable.Transport[]{BLUETOOTH,USB_IP}){
             incompatibleHello(transport,false);incompatibleHello(transport,true);
+            sendLatchAtRequestBoundary(transport,true);sendLatchAtRequestBoundary(transport,false);
         }
-        System.out.println("PASS virtual Bluetooth/USB admission, latency, ordered framing, mid-reply/COMMIT cuts, IRQ, incompatible HELLO, receive pressure, and reconnection");
+        System.out.println("PASS virtual Bluetooth/USB admission, latency, ordered framing, mid-reply/COMMIT cuts, IRQ, incompatible HELLO, receive pressure, SEND latch timing, and reconnection");
     }
 }
