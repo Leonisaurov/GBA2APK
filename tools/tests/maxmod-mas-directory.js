@@ -8,8 +8,8 @@ for(const [a,b,base] of [[0x120,0x178,0x218],[0x480,0x148,0x208]]){
             .forEach((v,i)=>h(start+2*i,v));
         w(start+20,0x3fffffff);
     }
-    rom.set([1,3,2,1],base);
-    const targets=[328,340,364,440,492,540];
+    rom.set([1,3,2,2],base);
+    const targets=[328,340,364,440,492,540,604];
     targets.forEach((p,i)=>w(base+276+4*i,p));
     const owner={bankSlot:0x03002100,bankCountSlot:0x03002108,
         bankAddress:ROM+0xd0,moduleCount:1,modules:[{address:ROM+base,bytes:0x300}]};
@@ -23,7 +23,7 @@ for(const [a,b,base] of [[0x120,0x178,0x218],[0x480,0x148,0x208]]){
         const bad=Buffer.from(rom);bad.writeUInt16LE(op,p);
         assert.equal(api.prepare(bad,[owner]).sites.has(ROM+a+12),false);
     }
-    for(const [i,p] of [[0,200],[1,333],[3,350],[4,0xffffffff],[5,0x1000]]){
+    for(const [i,p] of [[0,200],[1,333],[3,350],[4,0xffffffff],[5,0x1000],[6,492],[6,539],[6,540],[6,0x300],[6,0xffffffff]]){
         const bad=Buffer.from(rom);bad.writeUInt32LE(p,base+276+4*i);
         assert.equal(api.prepare(bad,[owner]).sites.size,0);
     }

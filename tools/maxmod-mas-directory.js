@@ -9,8 +9,17 @@ function rows(rom,owner){
             p<0xc0||bytes<HEADER||bytes>rom.length-p)continue;
         const n=b(p+1),m=b(p+2),k=b(p+3),dirEnd=HEADER+4*(n+m+k);
         if(!k||bytes<dirEnd)continue;
-        const firstPattern=w(p+HEADER+4*(n+m));
-        if(firstPattern<dirEnd||firstPattern>=bytes)continue;
+        const patternDir=p+HEADER+4*(n+m),firstPattern=w(patternDir);
+        // Validate the entire pattern partition before treating anything
+        // before it as exclusively instrument/sample descriptors. A later
+        // pattern cannot alias a descriptor, an earlier pattern, or EOF.
+        let previous=dirEnd-1,validPatterns=true;
+        for(let i=0;i<k;i++){
+            const next=w(patternDir+4*i);
+            if(next<=previous||next>=bytes){validPatterns=false;break;}
+            previous=next;
+        }
+        if(!validPatterns)continue;
         const dir=Array.from({length:n+m},(_,i)=>w(p+HEADER+4*i));
         // mmutil writes independent descriptors in directory order, before
         // the pattern group. Refuse aliases, truncated descriptors and pointers
