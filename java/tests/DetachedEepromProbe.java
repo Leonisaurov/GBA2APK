@@ -37,11 +37,53 @@ public final class DetachedEepromProbe {
         try{run.run();}catch(IllegalStateException ok){check(ok.getMessage().contains(reason),ok.getMessage());return;}
         throw new AssertionError("bad transaction accepted: "+reason);
     }
+    private static void writeAfterStaging(Game g,int port,int bits,int target,int size){
+        final int IF=0x04000202,IRQ=1<<11;
+        g.stepLogicFrame(350000);
+        check((g.rh(IF)&IRQ)==0&&(g.rh(CTRL_DMA)&0x8000)==0,
+            "disabled staged EEPROM DMA cannot program or interrupt");
+        for(byte v:g.save())check(v==(byte)255,"EEPROM changed before commit");
+        g.wh(CTRL_DMA,0xc040);  // only enable: addresses, count and bit buffer were restored
+        byte[] programmed=g.save();
+        check(programmed.length==size&&(g.rh(IF)&IRQ)!=0&&(g.rh(CTRL_DMA)&0x8000)==0,
+            "DMA programs EEPROM, raises IRQ and disables itself");
+        for(int i=0;i<size;i++)
+            check(programmed[i]==(i>=target*8&&i<(target+1)*8?SENT[i-target*8]:(byte)255),
+                "unexpected cartridge byte "+i);
+        g.wh(IF,IRQ);
+        command(g,bits,target,new byte[8]); // observable different data if DMA runs again
+        g.stepLogicFrame(350000);
+        check((g.rh(IF)&IRQ)==0&&java.util.Arrays.equals(programmed,g.save()),
+            "cleared IRQ and one-shot write stay unchanged");
+        begin(g,port,bits,target,null);verify(g,port,SENT);
+    }
+    private static void stagedWrite(Path file,int port,int bits,int size,boolean capture)throws Exception{
+        Path state=Paths.get(file+".prepared-write"),expected=Paths.get(file+".expected-write");
+        Game g=new Game(new byte[0]);int target=size/8-2;
+        if(capture){
+            int n=command(g,bits,target,SENT);
+            g.ww(SRC_DMA,IN);g.ww(DST_DMA,port);g.wh(COUNT_DMA,n);
+            Headless.checkpoint(g,state,true);
+            writeAfterStaging(g,port,bits,target,size);
+            Files.write(expected,g.save());
+        }else{
+            for(int attempt=0;attempt<2;attempt++){
+                Headless.checkpoint(g,state,false);
+                check(g.rw(SRC_DMA)==IN&&g.rw(DST_DMA)==port&&g.rh(COUNT_DMA)==(bits==6?73:81),
+                    "prepared registers restored");
+                writeAfterStaging(g,port,bits,target,size);
+                check(java.util.Arrays.equals(g.save(),Files.readAllBytes(expected)),
+                    "prepared DMA checkpoint diverged from uninterrupted writer");
+            }
+            System.out.println("PASS EEPROM "+size+"-byte prepared DMA write: fresh JVM and repeated restore");
+        }
+    }
     public static void main(String[] a)throws Exception{
         int bits=Integer.parseInt(a[0]),size=bits==6?512:8192,port=bits==6?0x0d000000:0x0dffff00,max=size/8-1;
         if(!Program.NO_CARTRIDGE||Program.SAVE_KIND!=3)throw new AssertionError("EEPROM cartridge contract missing");
         Game g=new Game(new byte[0]);
         Path file=Paths.get(a[2]);
+        stagedWrite(file,port,bits,size,a[1].equals("write"));
         if(a[1].equals("write")){
             if(bits==14)reject(()->g.rh(0x0d000000),"cartucho no traducida");
             int commandLength=command(g,bits,max,SENT);
