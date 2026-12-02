@@ -169,7 +169,16 @@ function prepare(rom,crtBanks=[]){
             eq(u+2,0x6d53,0x3301,0xb510,0x6553,0x2330)&&
             eq(u+14,0x5cd1,0x0004,0x2900,0xd10a,0x23a4,0x005b,0x5ce3,0x0020,0x2b00,0xd011)&&
             fit(bl(u+34),2)?proof.update:null;
-        largeScenes.set(v,{replace:proof.replace,irq:draw,update});
+        // A deleting destructor republishes this exact address point
+        // before cleaning owned members and releases the same allocator
+        // object's full immediate size (large scene constructor above).
+        const d=proof.release-ROM-1,cleanup=bl(d+10),deallocate=bl(d+0x52);
+        const release=eq(d,0xb570,0x0006,0x0035)&&lit(d+6,3)===v&&eq(d+8,0x6003)&&
+            proof.release!==proof.replace&&cleanup===w(v-ROM+16)-ROM-1&&fit(cleanup,2)&&
+            fit(deallocate,2)&&bl(d+0x24)===deallocate&&bl(d+0x44)===deallocate&&
+            eq(d+0x4c,0x21cc,0x0030,0x00c9)&&eq(d+0x56,0x0030,0xbc70,0xbc02,0x4708)
+            ?proof.release:null;
+        largeScenes.set(v,{replace:proof.replace,irq:draw,update,release});
         if(largeScenes.size>16){largeScenes.clear();break;}
     }
     const hsmFactories=stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h});
@@ -209,7 +218,9 @@ function prepare(rom,crtBanks=[]){
         for(const [at,offset,field] of [[p,12,"replace"],[old,40,"release"]]){
             const natural=`g.rw(R[3]+${offset})`,targets=new Set(),terms=[];
             for(const [base,proof] of tables){terms.push(`R[3]==${hex(base)}?${hex(proof[field])}:`);targets.add(proof[field]);}
-            if(field==="replace")for(const [base,{replace:target}] of largeScenes){
+            for(const [base,scene] of largeScenes){
+                const target=scene[field];
+                if(target===null)continue;
                 terms.push(`(R[3]==${hex(base)}&&${ram(11,28)}&&${ram(0,4)}&&g.rw(R[11]+24)==R[0]&&g.rw(R[0])==R[3])?${hex(target)}:`);
                 targets.add(target);
             }

@@ -782,6 +782,26 @@ for(let i=0;i<2;i++){
     assert(update.targets.has(ROM+up+1));
     const badUpdate=Buffer.from(rom);badUpdate[up+6]^=1;
     assert(!prepare(badUpdate).sites.get(ROM+sched)?.targets.has(ROM+up+1));
+    const dead=0x2000+i*0x80;
+    w(v+40,ROM+dead+1);w(v+16,ROM+q.methods+1);
+    seq(dead,0xb570,0x0006,0x0035);lit(dead+6,3,dead+0x64,ROM+v);
+    seq(dead+8,0x6003);bl(dead+10,q.methods);
+    for(const off of [0x24,0x44,0x52])bl(dead+off,q.thunk);
+    seq(dead+0x4c,0x21cc,0x0030,0x00c9);
+    seq(dead+0x56,0x0030,0xbc70,0xbc02,0x4708);
+    const release=x=>prepare(x).sites.get(ROM+q.load-30);
+    assert(release(rom).targets.has(ROM+dead+1));
+    assert(!prepare(rom).sites.get(ROM+q.load).targets.has(ROM+dead+1));
+    const stop=new Function("R","g",release(rom).code),regs=[];
+    Object.assign(regs,{0:obj,3:ROM+v,11:owner});
+    const bus=a=>a===owner+24?obj:a===obj?ROM+v:77;
+    stop(regs,{rw:bus});assert.equal(regs[3],ROM+dead+1);
+    regs[3]=ROM+v;stop(regs,{rw:a=>a===owner+24?obj+4:bus(a)});assert.equal(regs[3],77);
+    regs[3]=ROM+v;stop(regs,{rw:a=>a===obj?ROM+v+4:bus(a)});assert.equal(regs[3],77);
+    for(const [off,value] of [[dead+8,0x6001],[dead+0x4c,0x21cb],[dead+0x26,0xf800],[dead+0x58,0xbc30]]){
+        const bad=Buffer.from(rom);bad.writeUInt16LE(value,off);
+        assert(!release(bad).targets.has(ROM+dead+1));
+    }
     const plan=()=>prepare(rom).sites.get(ROM+q.load);
     assert(plan().targets.has(ROM+f+1));
     assert(!prepare(rom).sites.get(ROM+q.load-30).targets.has(ROM+f+1));
@@ -796,4 +816,4 @@ for(let i=0;i<2;i++){
         rom[at]=before;
     }
 }
-console.log("PASS independently allocated large scene replacement uses exact published live receiver");
+console.log("PASS independently allocated large scene replacement and deleting release use exact published live receiver");
