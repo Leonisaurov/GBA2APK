@@ -13,7 +13,7 @@ final class MultiplayerSerial {
     private final boolean child;
     private final int[] received={0xffff,0xffff,0xffff,0xffff};
     private int control,rcnt,send,latchedSend;
-    private long retired,active,sessionEpoch;
+    private long retired,active,sessionEpoch,modeExitEpoch;
     private boolean peerReady,error,idKnown,interrupt;
     MultiplayerSerial(boolean child){this.child=child;}
     boolean isChild(){return child;}
@@ -24,6 +24,7 @@ final class MultiplayerSerial {
         return ++sessionEpoch;
     }
     boolean ownsSession(long epoch){return sessionEpoch==epoch;}
+    long modeExitEpoch(){return modeExitEpoch;}
     boolean enabled(){return (control&MODE_MASK)==MODE&&(rcnt&0x8000)==0;}
     boolean busy(){return active!=0;}
     boolean ready(){return enabled()&&peerReady;}
@@ -36,13 +37,15 @@ final class MultiplayerSerial {
     }
     // The return value is a parent request, not a completed or started round.
     boolean writeControl(int value){
+        boolean wasEnabled=enabled();
         control=value&WRITABLE;
-        if(!enabled())leaveMode();
+        if(!enabled())leaveMode(wasEnabled);
         return !child&&ready()&&!busy()&&(value&BUSY)!=0;
     }
     void writeRcnt(int value){
+        boolean wasEnabled=enabled();
         rcnt=value&0xffff;
-        if(!enabled())leaveMode();
+        if(!enabled())leaveMode(wasEnabled);
     }
     void setPeerReady(boolean ready){
         peerReady=ready;
@@ -77,7 +80,9 @@ final class MultiplayerSerial {
         retired=active;active=0;
         if((control&IRQ)!=0)interrupt=true;
     }
-    private void leaveMode(){
+    private void leaveMode(boolean wasEnabled){
+        if(wasEnabled)modeExitEpoch++;
+        peerReady=false;
         if(busy()){retired=active;active=0;}
         error=false;idKnown=false;
         // The request is latched by the hardware IRQ controller, not cleared here.

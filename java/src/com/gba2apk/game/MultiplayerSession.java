@@ -19,7 +19,7 @@ final class MultiplayerSession {
     private final boolean child;
     private final long epoch, helloWait, roundWait;
     private final Clock clock;
-    private long deadline;
+    private long deadline, helloModeEpoch;
     private boolean waiting;
     private boolean live=true, helloSent, peerHello;
     private int next=1, active, parentWord, childWord;
@@ -45,7 +45,9 @@ final class MultiplayerSession {
 
     /** Called after a GBA parent start request. A request before readiness is ignored. */
     boolean startRound(){
-        if(child||!isLive()||!peerHello||active!=0||!serial.ready())return false;
+        if(child||!isLive())return false;
+        if(leftHelloMode()){disconnect();return false;}
+        if(!peerHello||active!=0||!serial.ready())return false;
         if(!wire.isOpen()||next<=0){disconnect();return false;}
         int word=serial.begin(next);
         if(word<0)return false;
@@ -56,12 +58,12 @@ final class MultiplayerSession {
     /** Bounded polling on the owner thread. Caller tears down the mailbox off-thread on failure. */
     void pump(){
         if(!isLive())return;
-        if(!wire.isOpen()||helloSent&&!serial.enabled()||active!=0&&!serial.busy()||
+        if(!wire.isOpen()||leftHelloMode()||active!=0&&!serial.busy()||
            waiting&&clock.nowNanos()-deadline>=0){disconnect();return;}
         // Advertise readiness once the local game has actually selected multiplayer mode.
         if(!helloSent&&serial.enabled()){
             if(!queue(HELLO,0,0))return;
-            helloSent=true;
+            helloModeEpoch=serial.modeExitEpoch();helloSent=true;
             if(peerHello)setReady();else armDeadline(helloWait);
         }
         for(int n=0;n<MAX_PER_PUMP&&live;n++){
@@ -72,6 +74,11 @@ final class MultiplayerSession {
             if(frame==null)break;
             if(!handle(frame))disconnect();
         }
+    }
+
+    // An entire leave/re-enter sequence may execute inside one guest block.
+    private boolean leftHelloMode(){
+        return helloSent&&helloModeEpoch!=serial.modeExitEpoch();
     }
 
     private boolean handle(byte[] f){

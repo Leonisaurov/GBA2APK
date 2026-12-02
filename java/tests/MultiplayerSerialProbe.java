@@ -39,6 +39,8 @@ public final class MultiplayerSerialProbe {
         parent.writeRcnt(0x8000);
         check(!parent.enabled()&&!parent.busy()&&!parent.complete(3,0,0),"non-SIO mode ignores pending transfer");
         parent.writeRcnt(0);parent.writeControl(mode);
+        check(!parent.ready()&&parent.begin(4)==-1,"mode re-entry needs explicit peer readiness");
+        parent.setPeerReady(true);
         check(parent.begin(3)==-1&&parent.begin(4)==0x8888,"mode switch cannot revive previous sequence");
         System.out.println("PASS two GBA multiplayer register states, data latching, IRQ, stale frames and disconnect");
     }

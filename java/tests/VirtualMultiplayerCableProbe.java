@@ -64,6 +64,28 @@ public final class VirtualMultiplayerCableProbe {
         tick(fresh,p2,c2,3);
         words(p,0x9876,0xabcd);words(c,0x9876,0xabcd);
     }
+    private static void quickModeExit(VirtualMultiplayerCable.Transport transport,boolean viaRcnt){
+        VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
+        d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;
+        VirtualMultiplayerCable cable=new VirtualMultiplayerCable(transport,d,d,1,16);
+        MultiplayerSerial p=new MultiplayerSerial(false),c=new MultiplayerSerial(true);
+        MultiplayerSession ps=new MultiplayerSession(p,false,cable.parent),cs=new MultiplayerSession(c,true,cable.child);
+        p.writeControl(MODE);c.writeControl(MODE);ps.pump();cs.pump();tick(cable,ps,cs,2);
+        check(p.ready()&&c.ready(),"initial epoch negotiated");
+        // Same owner block crosses out and back without polling the session.
+        if(viaRcnt){p.writeRcnt(0x8000);p.writeRcnt(0);}
+        else{p.writeControl(0x1000);p.writeControl(MODE);}
+        if(!viaRcnt)check(!ps.startRound(),"old HELLO cannot authorize a new round across mode re-entry");
+        else check(!p.ready(),"mode re-entry does not resurrect READY before polling");
+        ps.pump();check(!ps.isLive()&&!p.ready()&&!p.takeInterrupt(),"idle exit ends local session without IRQ");
+        cable.cut();cs.pump();check(!cs.isLive()&&!c.takeInterrupt(),"peer observes old transport discarded");
+        VirtualMultiplayerCable fresh=new VirtualMultiplayerCable(transport,d,d,1,16);
+        MultiplayerSession p2=new MultiplayerSession(p,false,fresh.parent),c2=new MultiplayerSession(c,true,fresh.child);
+        p2.pump();c2.pump();tick(fresh,p2,c2,2);
+        check(p.ready()&&c.ready(),"new epoch negotiates");
+        p.writeSend(0x5566);c.writeSend(0x7788);check(p2.startRound(),"new session can exchange data");
+        tick(fresh,p2,c2,3);words(p,0x5566,0x7788);words(c,0x5566,0x7788);
+    }
     private static void cutCommitThenSwitch(){
         VirtualMultiplayerCable.Device d=new VirtualMultiplayerCable.Device();
         d.permitted=d.paired=d.usbNetwork=d.usbAddress=true;
@@ -146,7 +168,7 @@ public final class VirtualMultiplayerCableProbe {
             "only compatible transfer signals completion");
     }
     public static void main(String[] args){
-        admission();ordering();
+        admission();quickModeExit(BLUETOOTH,false);quickModeExit(USB_IP,true);ordering();
         exercise(BLUETOOTH);exercise(USB_IP);cutCommitThenSwitch();
         for(VirtualMultiplayerCable.Transport transport:new VirtualMultiplayerCable.Transport[]{BLUETOOTH,USB_IP}){
             incompatibleHello(transport,false);incompatibleHello(transport,true);
