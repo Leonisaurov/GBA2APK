@@ -87,3 +87,18 @@ control. At F80 both runs had one type-1 tile at cell 5. At F105
 Up had cells 1 and 12 and Down had cells 12 and 13; the saved neutral
 control retained cell 5. No compiler changes were needed. These
 are single-move holdouts, not coverage of merges or later gameplay.
+
+## Forced merge and no-merge control
+
+Use the same seed-aligned Start input above, then `80:20,81:0` to
+place two type-1 tiles in cells 4 and 12. The no-merge control adds
+no further input and is still unchanged at F145 (detached Java and
+mGBA match all 38,400 RGB5 pixels). The merge route adds
+`110:40,111:0` to combine those two tiles. Detached Java reaches the
+type-2 tile at cell 0 during F113, but cannot complete the redraw:
+the blitter at 08001210 from LR 08000d53 reads an unproved glyph at
+0802c1e4 (base 0802bf14, index 4, stride 180, 8×11 RGB555). With the
+cartridge attached as a diagnostic only, that same Java input replay
+completes F145 and matches mGBA pixel for pixel (RGB5). No detached
+post-merge rendering, subsequent spawning, or chain-merge coverage is
+implied by this result.
