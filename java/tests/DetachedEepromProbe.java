@@ -65,7 +65,21 @@ public final class DetachedEepromProbe {
             reject(()->dma(g,port,OUT,68,0x8100),"sin comando");
             Files.write(file,g.save());
         }else{
-            g.loadSave(Files.readAllBytes(file));
+            byte[] committed=Files.readAllBytes(file);
+            g.loadSave(committed);
+            byte[] shortWrite=java.util.Arrays.copyOf(committed,committed.length-1);
+            try{g.loadSave(shortWrite);throw new AssertionError("short EEPROM write accepted");}
+            catch(IllegalArgumentException expected){check(expected.getMessage().contains("tamaño incorrecto"),"wrong format error");}
+            check(java.util.Arrays.equals(committed,g.save()),"short write changed loaded EEPROM");
+            if(bits==14){
+                // A short write at precisely 512 B is indistinguishable from a
+                // legitimate smaller EEPROM export; don't present this as repaired.
+                Game ambiguous=new Game(new byte[0]);
+                byte[] prefix=java.util.Arrays.copyOf(committed,512);
+                ambiguous.loadSave(prefix);
+                check(java.util.Arrays.equals(prefix,ambiguous.save()),"valid small EEPROM image rejected");
+                check(!java.util.Arrays.equals(committed,ambiguous.save()),"prefix recovered the missing tail");
+            }
             begin(g,port,bits,max,null);
             verify(g,port,SENT);
             Game resume=new Game(new byte[0]);
