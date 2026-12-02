@@ -2167,12 +2167,18 @@ if (javaDir) {
   const maxmodEventsModule=maxmodOwners.length?require("./maxmod-mas-rows"):null;
   const maxmodCopied=maxmodEventsModule?require("./cpuset-bank-audit").maxmodEventSites(rom,crtBanks):[];
   const maxmodEvents=maxmodEventsModule?.prepareOwnedEventSites(rom,maxmodOwners,maxmodCopied);
-  const installedExceptionReturns=[];
+  const installedExceptionReturns=[],installedBiosCalls=[];
   for(const bank of installedBanks)for(const ins of bank.instructions){
     const address=bank.dest+ins.offset,key=address|Number(ins.thumb),off=bank.source-ROM_BASE+ins.offset;
     if(visited.has(key))throw Error("Bancos IWRAM solapados");
     visited.add(key);
     const word=ins.thumb?romU16(off):romU32(off),next=ins.thumb&&ins.width===4?romU16(off+2):null;
+    if(auditPath&&(ins.thumb?(word&0xff00)===0xdf00:
+        word>>>28!==15&&(word&0x0f000000)===0x0f000000)){
+      installedBiosCalls.push({site:address,source:bank.source+ins.offset,bankSource:bank.source,
+        bankDestination:bank.dest,isa:ins.thumb?"thumb":"arm",service:ins.thumb?word&255:word>>>16&255,
+        ...(ins.thumb?{}:{condition:word>>>28})});
+    }
     if(auditPath&&!ins.thumb&&word>>>28!==15&&((word&0x0e508000)>>>0)===0x08508000){
       installedExceptionReturns.push({site:address,condition:word>>>28,baseReg:(word>>>16)&15,
         writeback:!!(word&0x00200000),registerMask:word&0xffff,
@@ -2333,6 +2339,17 @@ if (javaDir) {
   if(auditPath){
     const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks,
       pendingDirectAtLimit,rejectedDecodeStarts});
+    const ramBiosByService={};
+    for(const call of installedBiosCalls){
+      const row=ramBiosByService[call.service]??{armSites:0,thumbSites:0};
+      row[call.isa+"Sites"]++;
+      ramBiosByService[call.service]=row;
+    }
+    summary.coverage.biosCalls.installedRam={
+      scope:"emitted SWI in proved installed code banks; source bytes and destination retained, no runtime reachability claim",
+      emittedSites:installedBiosCalls.length,byService:ramBiosByService,
+      examples:installedBiosCalls.slice().sort((a,b)=>a.site-b.site).slice(0,24)
+    };
     summary.codeDiscovery={erasedTailStart:erasedTail===rom.length?null:ROM_BASE+erasedTail,
       discardedTailEntrances:paddingStarts.size};
     summary.saveMedia=require("./java_backend").saveMedia(rom,noCartridge);
