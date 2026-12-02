@@ -289,3 +289,13 @@ impide usar esta medida para ajustar costes por destino sin aislar antes
 el momento en que la CPU observa HBlank y DMA. No se observa el muestreo
 por punto, la cronología de escrituras individuales, el renderer ni
 hardware real. No se conserva el binario.
+
+`java/check-hblank-dma-phase.sh` conserva la misma variante IWRAM sin
+rama adicional y adelanta el reloj inicial JVM de 0 a 23 ciclos antes
+de ejecutar el guest. El diferencial 4–1 sigue siendo 0 en las 24
+fases del motor normal. Con RAM temporizada, es 6 en las fases 6–10,
+decrece de 5 a 1 en las fases 11–15 y queda en 0 en las otras. La fase
+natural (0) permite completar el DMA dentro del avance de un bloque
+antes de que vuelva a observarlo la CPU. La prueba aísla el efecto del
+muestreo en el prototipo, no demuestra paridad con mGBA en cada fase
+ni propone modificar el reloj por defecto.
