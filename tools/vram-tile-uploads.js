@@ -153,8 +153,13 @@ function vramTileUploads(rom,banks){
         result.gridSites.set(key,rows);
     });
     const connected=connectedTileAtlases(rom,result.gridPlans,fit,literal,call);
-    result.edgePlans=connected.edges;result.pointerPlans=connected.pointers;
+    result.edgePlans=connected.edges.concat(taggedTileRows(rom,fit,literal));result.pointerPlans=connected.pointers;
     result.edgePlans.forEach((plan,i)=>{
+        if(plan.lookupOnly){
+            result.edgeLookupSites.set(plan.site,{guard:`Program.NO_CARTRIDGE&&NativeVramTiles.Edge${i}.matchesIndex(g)`,
+                assignment:`R[3]=NativeVramTiles.Edge${i}.index(R[3]>>>1);`});
+            return;
+        }
         const key=plan.entry+72,rows=result.edgeSites.get(key)||[];
         rows.push({guard:`Program.NO_CARTRIDGE&&g.cond(10)&&NativeVramTiles.Edge${i}.matches(g)`,
                    assignment:`NativeVramTiles.Edge${i}.apply(g);`});
@@ -378,6 +383,43 @@ function orientedCellCatalogs(rom,fit,literal,call,entries){
 }
 // A closed local switch consumes a connected-grid record, then each
 // connected skin uses the same permutation from edge code to tile index.
+function boundedPermutation(h,fit,off,limit){
+    const indices=[],seen=new Set();
+    let max=-1;
+    for(let i=0;i<limit&&fit(off+2*i,2);i++){
+        const x=h(off+2*i);
+        if(x>=limit||seen.has(x))break;
+        indices.push(x);seen.add(x);max=Math.max(max,x);
+    }
+    return max+1===indices.length?indices:[];
+}
+// Exact row walker: a published RAM row carries cell tags; its high
+// bits select graphics IDs through a closed permutation. Only the
+// single proven lookup uses the typed permutation, never the raw bus.
+function taggedTileRows(rom,fit,literal){
+    const h=p=>rom.readUInt16LE(p),out=[];
+    const find=require("./halfword-candidates");
+    for(const p of find(rom,0xffff,0x5a1b,0xe8,rom.length-82)){
+        const a=[0x4699,null,0x00bf,0x4467,0x251e,0x469a,0x46a4,null,0x9700,0x002a,
+            0x9900,0x3a1e,0xe00d,0x4648,0x091b,0x005b,0x5a1b,0x3380,0x19db,0x041b,
+            0x0c1b,0x0050,0x3201,0x5383,0x3102,0x42aa,0xd016,0x880b,0x2b00,0xd0f6,
+            0x4644,0x1e58,0x4020,0x4664,0x6aa4,0x0307,0x2c0a,0xdce6,0x3c07,0x2c01,
+            0xd91b,0x3701,0x043b,0x0050,0x0c1b,0x3201,0x5383,0x3102,0x42aa,0xd1e8,
+            0x9b00,0x3220,0x333c,0x0015,0x9300,0x4552,0xd1cf];
+        const limit=literal(p-30,3);
+        if(a.some((x,i)=>x!==null&&h(p-32+2*i)!==x)||
+            limit===null||limit<62||limit>4096||((limit-30)&31)!==0||literal(p-18,6)===null)continue;
+        const map=literal(p-34,3),off=map-ROM;
+        if(map===null||(off&1)||!fit(off,18))continue;
+        const indices=boundedPermutation(h,fit,off,32),size=2*indices.length;
+        const pool=((p-30)&~3)+4*(h(p-34)&255);
+        if(indices.length<8||indices.length>=32||!fit(off+size,2)||
+            off<p+82&&p-34<off+size||off<pool+4&&pool<off+size)continue;
+        out.push({lookupOnly:true,map,limit,indices,site:ROM+p});
+        if(out.length>16)return [];
+    }
+    return out;
+}
 function connectedTileAtlases(rom,gridPlans,fit,literal,call){
     const h=p=>rom.readUInt16LE(p),out=[],pointers=[];
     for(const grid of gridPlans){
@@ -404,16 +446,9 @@ function connectedTileAtlases(rom,gridPlans,fit,literal,call){
             }
             if(arms.length<3||new Set(arms.map(x=>x.asset)).size!==arms.length||
                !arms.every(x=>x.tail===arms[0].tail))continue;
-            const off=stackMap-ROM,limit=64,indices=[],seen=new Set();
-            let max=-1;
-            // A unique permutation has an unambiguous terminator: the
-            // next element is either repeated or outside the small domain.
-            for(let i=0;i<limit&&fit(off+2*i,2);i++){
-                const x=h(off+2*i);
-                if(x>=limit||seen.has(x))break;
-                indices.push(x);seen.add(x);max=Math.max(max,x);
-            }
-            if(indices.length<8||max+1!==indices.length)continue;
+            // The next repeated/out-of-range ID terminates the permutation.
+            const indices=boundedPermutation(h,fit,stackMap-ROM,64);
+            if(indices.length<8)continue;
             const bytes=indices.length*32;
             const sorted=arms.map(a=>a.asset).sort((a,b)=>a-b);
             if(sorted.some((a,i)=>!fit(a-ROM,bytes)||(i>0&&a<sorted[i-1]+bytes)||
@@ -635,6 +670,25 @@ static void apply(Game g){
 }`);
     });
     edgePlans.forEach((plan,index)=>{
+        if(plan.lookupOnly){
+            out.push(`static final class Edge${index}{`,
+                `private static final int[] INDICES={${plan.indices.join(",")}};`,
+                `static int index(int i){return INDICES[i];}
+static boolean matchesIndex(Game g){
+    int[] r=g.R;
+    int sp=r[13],end=r[5],row;
+    if(r[10]!=${plan.limit}||end<30||end>=${plan.limit}||((end-30)&31)!=0||r[2]<end-30||r[2]>=end) return false;
+    int col=r[2]-(end-30);
+    if(r[0]!=${hex(plan.map)}||r[9]!=r[0]||r[3]<0||r[3]>=2*INDICES.length||(r[3]&1)!=0||
+        col<0||col>=30||(sp&3)!=0||!(sp>=0x02000000&&sp<=0x0203fffc||sp>=0x03000000&&sp<=0x03007ffc))
+        return false;
+    row=g.rw(sp);
+    return (row&1)==0&&(row>=0x02000000&&row<=0x0203ffc4||row>=0x03000000&&row<=0x03007fc4)&&
+        r[1]==row+2*col&&2*(g.rh(r[1])>>>4)==r[3];
+}
+}`);
+            return;
+        }
         out.push(`static final class Edge${index}{`,
             'private static final String TILES="'+plan.bytes.map(x=>"\\u01"+x.toString(16).padStart(2,"0")).join("")+'";',
             `private static final int[] INDICES={${plan.indices.join(",")}};
