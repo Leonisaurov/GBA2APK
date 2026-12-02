@@ -82,6 +82,26 @@ public final class MultiplayerGameProbe {
         p.wh(CTRL,0x1000);p.ww(DATA,0x87654321);
         expect(p.rw(DATA)==0x87654321&&p.rh(CTRL)==0x1000,"leaving mode restores default IO");
     }
+    private static void controlAfterDetach()throws Exception{
+        Queue pm=new Queue(),cm=new Queue();pm.peer=cm;cm.peer=pm;
+        Game p=game(false,pm,P),c=game(true,cm,C);
+        drive(p,c,()->(p.rh(CTRL)&READY)!=0&&(c.rh(CTRL)&READY)!=0);
+        start(p);frame(c);frame(p);frame(c);done(c,P,C);
+        int live=c.rh(CTRL);
+        expect((live&(READY|MultiplayerSerial.CHILD|0x10))==(READY|MultiplayerSerial.CHILD|0x10),
+            "child has wire readiness, role and ID before detach");
+        c.wh(CTRL,live|2); // guest read-modify-write to change the baud bits
+        expect((c.rh(CTRL)&3)==2&&(c.rh(CTRL)&READY)!=0,"connected baud change preserves live status");
+        c.detachMultiplayer();cm.open=false;
+        expect(c.rh(CTRL)==(MODE|2)&&(c.rw(CTRL)&0xffff)==(MODE|2),
+            "raw MMIO after detach contains configuration but not stale READY, role or ID");
+        expect((c.rh(IF)&IRQ)!=0,"already published guest IRQ remains readable");
+        c.wh(IF,IRQ);
+        Queue again=new Queue(),peer=new Queue();again.peer=peer;peer.peer=again;
+        c.attachMultiplayer(false,again);
+        expect(c.rh(CTRL)==(MODE|2)&&(c.rh(IF)&IRQ)==0,"reconnect starts as new role with no old status");
+        c.detachMultiplayer();p.detachMultiplayer();
+    }
     private static void tcp() throws Exception {
         InetAddress local=InetAddress.getByName("127.0.0.1");
         try(TcpLink.Listener listener=TcpLink.listen(local,0);
@@ -206,7 +226,7 @@ public final class MultiplayerGameProbe {
     public static void main(String[] args) throws Exception{
         expect(Program.NO_CARTRIDGE,"detached output required");
         if(args.length==2&&args[0].equals("--checkpoint")){restoreAcrossLink(Paths.get(args[1]));return;}
-        raw();memory();tcp();batteryAcrossReconnect(Paths.get(args[0]));
+        raw();memory();controlAfterDetach();tcp();batteryAcrossReconnect(Paths.get(args[0]));
         for(VirtualMultiplayerCable.Transport transport:VirtualMultiplayerCable.Transport.values())virtual(transport);
         System.out.println("PASS translated SIO MMIO in two Game instances, IRQ boundary, and in-memory/TCP/virtual rounds with warm reconnect/cold SRAM reload without ROM");
     }

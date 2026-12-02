@@ -28,6 +28,7 @@ final class MultiplayerSerial {
     boolean busy(){return active!=0;}
     boolean ready(){return enabled()&&peerReady;}
     int baudIndex(){return control&3;}
+    int controlConfiguration(){return control;}
     int readControl(){
         if(!enabled())return control;
         return control|(child?CHILD:0)|(ready()?READY:0)|(busy()?BUSY:0)|

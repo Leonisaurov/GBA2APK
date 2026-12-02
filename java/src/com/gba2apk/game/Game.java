@@ -1418,7 +1418,7 @@ public final class Game {
             boolean start=sioMultiplayer.writeControl(val);
             if(!sioMultiplayer.enabled())return false;
             // Store guest configuration only; live status is rendered by the SIO model.
-            put16(io,off,val&~MultiplayerSerial.BUSY);
+            put16(io,off,sioMultiplayer.controlConfiguration());
             if(start)sioSession.startRound();
             return true;
         }
