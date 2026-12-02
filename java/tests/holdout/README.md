@@ -248,3 +248,28 @@ consumido. El siguiente VBlank sí vuelve a poner IF con IME=0
 y no repite el retorno. Es una comparación del JVM contra
 su ejecución continua, no una medición de hardware, captura
 en mitad de una instrucción, ni un guardado Android de producción.
+
+## Diagnóstico del tiempo de reanudación tras DMA HBlank a BG2X
+
+`bash java/check-affine-hblank-dma-resume-oracle.sh /ruta/al/mgba_libretro.so`
+construye tres guests ARM independientes (control desarmado, una y cuatro
+medias palabras), idénticos salvo el conteo. Los tres miden el timer en la
+primera lectura que hace la CPU tras detectar HBlank de la línea 16 y
+publican el IF de DMA0 en memoria. No se comparte estado entre variantes;
+el emisor Java usa perfil vacío y elimina la ROM antes de ejecutar. Está
+separado de la sonda de ventana/beat del planificador; no es un requisito
+de paridad.
+
+| Conteo | 0 | 1 | 4 | Δ 4−1 |
+| --- | ---: | ---: | ---: | ---: |
+| mGBA libretro (snapshot del núcleo probado) | 935 | 939 | 945 | 6 |
+| Java AOT, sin ROM en ejecución | 1022 | 1022 | 1022 | 0 |
+
+En ambos casos IF de DMA0 fue 0, 0x100 y 0x100 respectivamente. SHA-256
+del núcleo de referencia probado:
+`1ebfd9fe60ead75a5f949b617775a38febffd0cc13ac4f0eef14ab9cc1b6602f`.
+
+La comparación de interés es la diferencia **dentro** de cada motor. Los
+valores absolutos incluyen las fases de CPU/polling y no se atribuyen
+al DMA. No se observa el muestreo por punto, la cronología de escrituras
+individuales, el renderizador ni hardware real. No se conserva el binario.
