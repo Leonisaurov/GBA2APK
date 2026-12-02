@@ -172,7 +172,12 @@ function prepare(rom,crtBanks=[]){
         largeScenes.set(v,{replace:proof.replace,irq:draw,update});
         if(largeScenes.size>16){largeScenes.clear();break;}
     }
-    if(!tables.size&&!largeScenes.size)return {sites:selectorRows(rom),tables,copied};
+    const hsmFactories=stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h});
+    if(!tables.size&&!largeScenes.size){
+        const p=selectorRows(rom);
+        for(const [at,plan] of hsmFactories)if(!p.has(at))p.set(at,plan);
+        return {sites:p,tables,copied};
+    }
     const ram=(r,n)=>`(R[${r}]&3)==0&&((R[${r}]>=0x02000000&&R[${r}]<=${hex(0x02040000-n)})||`+
         `(R[${r}]>=0x03000000&&R[${r}]<=${hex(0x03008000-n)}))`;
     for(const [base,proof] of largeScenes){
@@ -844,11 +849,94 @@ function prepare(rom,crtBanks=[]){
         }
     }
     for(const [at,plan] of selectorRows(rom))if(!sites.has(at))sites.set(at,plan);
+    for(const [at,plan] of hsmFactories)if(!sites.has(at))sites.set(at,plan);
     return {sites,tables,copied,copiedCalls};
 }
 // Scene-choice records refer to mutable RAM lists, not embedded menu
 // content or executable pointers. The descending, adjacent lists stop
 // exactly behind the active selector and exclude the reserved IDs.
+// A secondary state-machine owner publishes the storage of a concrete
+// factory in its +40 field. Verify the publisher and the complete three
+// virtual consumers, not an arbitrary C++ address point or RTTI name.
+function stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h}){
+    const sites=new Map();
+    function typeName(ptr){
+        const off=ptr-ROM;
+        if(!fit(off,4))return null;
+        let out="";
+        for(let i=0;i<=96&&fit(off+i,1);i++){
+            const c=rom[off+i];
+            if(!c)return out;
+            if(!(c>=48&&c<=57||c>=65&&c<=90||c>=97&&c<=122||c===95))break;
+            out+=String.fromCharCode(c);
+        }
+        return null;
+    }
+    function component(name,start){
+        const n=/^([1-9][0-9]?)/.exec(name.slice(start));
+        if(!n)return null;
+        const j=start+n[0].length,end=j+Number(n[0]),id=name.slice(j,end);
+        return end<=name.length&&/^[A-Za-z_][A-Za-z_0-9]*$/.test(id)?{id,end}:null;
+    }
+    function classParts(name){
+        if(!name||name[0]!=="N")return null;
+        const ns=component(name,1),id=ns&&component(name,ns.end);
+        return id?{ns:ns.id,id:id.id,tail:name.slice(id.end)}:null;
+    }
+    function rtti(ptr,bytes){
+        const p=ptr-ROM;
+        if((p&3)||!fit(p,bytes)||!fit(w(p)-ROM,4))return null;
+        return typeName(w(p+4));
+    }
+    const cond=(p,c)=>fit(p,2)&&(h(p)&0xff00)===(0xd000|c<<8)?p+4+((h(p)<<24)>>23):-1;
+    const mark=(f)=>eq(f,0x2301,0x6003,0x4770);
+    const isInit=(f)=>eq(f,0x2301,0x6802,0x421a,0xd106,0x7842,0x2a00,0xd000,0xdeff,0x7043,0x0018,0x4770,0x2000,0xe7fc);
+    const ram=(r,bytes)=>`(R[${r}]&3)==0&&((R[${r}]>=0x02000000&&R[${r}]<=${hex(0x02040000-bytes)})||(R[${r}]>=0x03000000&&R[${r}]<=${hex(0x03008000-bytes)}))`;
+    let scanned=0;
+    for(const p of find(rom,0xffff,0x689b,HEADER+0xaa,rom.length-44)){
+        if(++scanned>65536||sites.size>24)return new Map();
+        const s=p-0xaa,c=p-8,branch=cond(s+22,1),owner=lit(s,4);
+        if(owner===null||(owner&3)||owner<0x03000000||owner>0x03007fa0||branch<=c+0x36||
+            !eq(s+2,0x0003,0x0025,0x2202,0x33e0,0x3558,0x0028,0x701a)||
+            !eq(s+20,0x2800)||!eq(s+24,0x2500,0xab06,0x4698,0x701d,0x345c,0x220c,0x2100,0xa808,0x9407)||
+            !eq(s+46,0x4643,0x615d,0x2324,0x466f,0x54f5,0x62b4)||
+            !eq(branch+2,0x0028,0x65e3)||b(branch+10)!==s+24||!mark(bl(branch+6)))continue;
+        const flag=bl(s+16),clear=bl(s+42);
+        if(!isInit(flag)||!eq(clear,0x4778,0xe7fd)||!fit(clear+4,8)||w(clear+4)!==0xe51ff004||
+            (w(clear+8)&3)||w(clear+8)<0x03000000||w(clear+8)>0x03007ffc)continue;
+        const thunk=bl(c+10),skip=cond(c+4,0);
+        if(skip<=c+0x34||skip!==cond(c+20,0)||!fit(skip,2)||!eq(thunk,0x4718)||
+            !eq(c,0x6ab0,0x2800)||!eq(c+6,0x6803,0x689b)||!eq(c+14,0x6ab7,0x0004,0x2f00)||
+            !eq(c+22,0x6045,0x6a33,0x6083,0x2300,0x60c3,0x683b,0x0038,0x681b)||
+            bl(c+38)!==thunk||!eq(c+42,0x683b,0x61e0,0x0038,0x685b)||bl(c+50)!==thunk)continue;
+        const point=lit(branch,3),q=point-ROM;
+        if(point===null||(q&3)||!fit(q-8,24)||w(q-8)!==0||w(q+12)!==0)continue;
+        const type=w(q-4),t=type-ROM;
+        const derived=classParts(rtti(type,12));
+        if(!derived||!derived.tail.startsWith("I")||!derived.tail.endsWith("EE"))continue;
+        const childName=derived.tail.slice(1,-2),child=classParts(childName),parent=w(t+8);
+        const base=classParts(rtti(parent,8));
+        if(!child||child.tail!=="E"||!base||base.tail!=="E"||base.ns!==derived.ns||base.id===derived.id||
+            parent===type||w(t)===w(parent-ROM))continue;
+        const targets=[w(q),w(q+4),w(q+8)];
+        if(new Set(targets).size!==3||!targets.every(target=>first(target,true)))continue;
+        const create=targets[2]-ROM-1,alloc=bl(create+4),state=lit(create+30,3),r=state-ROM;
+        if(!eq(create,0xb510,0x2028)||!eq(create+8,0x2300,0x6043,0x60c3,0x6103,0x6183,0x6143,0x61c3,0x6203,
+            0x0003,0x3308,0x6243)||!eq(create+32,0x6003,0xbc10,0xbc02,0x4708)||
+            !eq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020)||!fit(bl(alloc+10),2)||
+            !eq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708)||
+            state===null||(r&3)||!fit(r-8,12)||w(r-8)!==0||rtti(w(r-4),12)!==childName||
+            !first(w(r)))continue;
+        if(sites.has(ROM+c+8)||sites.has(ROM+c+36)||sites.has(ROM+c+48))continue;
+        for(const [at,lane] of [[c+8,2],[c+36,0],[c+48,1]]){
+            const receiver=hex(owner+92),target=targets[lane];
+            const live=`Program.NO_CARTRIDGE&&R[3]==${hex(point)}&&R[0]==${receiver}&&${ram(6,44)}&&g.rw(R[6]+40)==R[0]&&g.rw(R[0])==R[3]`;
+            sites.set(ROM+at,{code:`R[3]=(${live})?${hex(target)}:g.rw(R[3]+${4*lane});`,targets:new Set([target])});
+        }
+    }
+    return sites;
+}
+
 function selectorRows(rom){
     const sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const fit=(p,n)=>p>=HEADER&&p+n<=rom.length;
