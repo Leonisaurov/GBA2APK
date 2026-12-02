@@ -1491,6 +1491,93 @@ function proveArmStartupBanks(rom,initializers){
     return result;
 }
 
+
+// Read-only admission frontier for a literal-free ARM leaf behind a Thumb
+// word-copy installer. The caller supplies *already decoded*, forward
+// instruction starts from its control-flow analysis; this function does not
+// scan every halfword for a convincing-looking literal or registration.
+// Neither the classified bytes nor the caller evidence authorize dispatch
+// or allow replacement of the copied terminal R0.
+function diagnoseLiteralFreeArmWordBanks(rom,{installers=[],launchers=[]}={}){
+    const limit=Math.min(rom.length,0x02000000),fit=(p,n)=>fits(p,n,limit);
+    if(!Array.isArray(installers)||!Array.isArray(launchers)||
+        installers.length>64||launchers.length>256)return [];
+    const h=p=>rom.readUInt16LE(p);
+    const at=a=>Number.isInteger(a)&&!(a&1)&&fit(a-ROM,2)?a-ROM:-1;
+    const bl=p=>{
+        if(!fit(p,4))return -1;
+        const hi=h(p),lo=h(p+2);
+        if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800)return -1;
+        const q=p+4+((hi<<21)>>9)+2*(lo&2047);
+        return fit(q,2)?q:-1;
+    };
+    const loop=[0x1aa3,0x2003,0x181b,0x4383,0xd003,0xc901,0xc201,0x3b04,0xd1fb,0x4770];
+    const literal=(p,r)=>fit(p,2)?thumbLiteral(rom,p,r):null;
+    const install=[];
+    for(const start of new Set(installers)){
+        const p=at(start),q=bl(p+6);
+        if(p<0||p>=0x1000||!fit(p,10)||!fit(q,20)||!loop.every((op,i)=>h(q+2*i)===op))continue;
+        const src=literal(p,1),dst=literal(p+2,2),end=literal(p+4,4);
+        if(!src||!dst||!end)continue;
+        const source=src.value,dest=dst.value,n=end.value-dest;
+        if(((source|dest|n)&3)||n<4||n>0x2000||
+            dest<0x03000000||dest+n>0x03007ffc||!fit(source-ROM,n))continue;
+        const excluded=[[p,10],[q,20],...([src,dst,end].map(x=>[x.pool,4]))];
+        if(excluded.some(([x,w])=>!fit(x,w)||overlaps(source-ROM,n,x,w))||
+            [src,dst,end].some(x=>overlaps(x.pool,4,p,10)||overlaps(x.pool,4,q,20)))continue;
+        install.push({source,dest,bytes:n,link:start+11,site:ROM+q+10,
+            copyCaller:start,copyReturn:start+10});
+    }
+    const result=[];
+    for(const bank of install){
+        if(install.some(other=>other!==bank&&overlaps(other.dest,other.bytes,bank.dest,bank.bytes)))continue;
+        const witnesses=[];
+        for(const start of new Set(launchers)){
+            const p=at(start);
+            if(p<0||p<=bank.copyCaller-ROM||!fit(p,6))continue;
+            const target=literal(p,3);
+            if(!target||target.value!==bank.dest)continue;
+            // Optional Thumb LSLS to prepare an argument without changing
+            // the target in r3. No store, call, condition, or clobber allowed.
+            const prep=h(p+2),skip=(prep&0xf800)===0&&(prep&7)!==3?2:0;
+            const call=p+2+skip,q=bl(call);
+            if(!fit(q,2)||h(q)!==0x4718)continue;
+            const excluded=[[p,call+4-p],[q,2],[target.pool,4]];
+            if(excluded.some(([x,w])=>!fit(x,w)||overlaps(bank.source-ROM,bank.bytes,x,w))||
+                overlaps(p,call+4-p,target.pool,4)||overlaps(q,2,target.pool,4)||overlaps(p,call+4-p,q,2))continue;
+            witnesses.push({load:start,call:ROM+call,veneer:ROM+q,returnAddress:(ROM+call+4)|1});
+        }
+        if(!witnesses.length)continue;
+        const code=require("./cpuset-bank-audit").classify(rom,{...bank,entryPoints:[bank.dest]},true);
+        if(code.findings.length||code.unresolved.length||code.unclassifiedBytes!==0||
+            code.reachableCodeBytes!==bank.bytes||code.literals.length||code.externalTargets.length||
+            code.guardedCalls.length||code.exceptionReturns.length||
+            code.instructions.length*4!==bank.bytes||code.instructions.some(i=>i.thumb||i.width!==4))continue;
+        const w=offset=>rom.readUInt32LE(bank.source-ROM+offset);
+        const leafOp=v=>{
+            if(v===0xe12fff1e)return true;
+            if((v>>>28)===15)return false;
+            // Local B (not BL), ordinary register block transfers, and
+            // ALU operations from the copied leaf only. No hidden returns,
+            // services, PC register operands, or coprocessor side exits.
+            if((v&0x0e000000)===0x0a000000)return (v&0x01000000)===0;
+            if((v&0x0e000000)===0x08000000)
+                return (v&0x00408000)===0&&((v>>>16)&15)!==15;
+            if((v&0x0c000000)!==0||((v>>>12)&15)===15||((v>>>16)&15)===15)return false;
+            if((v&0x02000000)!==0)return true;
+            return (v&0x00000090)!==0x90&&(v&15)!==15&&
+                ((v&0x10)===0||((v>>>8)&15)!==15)&&(v&0x0ffffff0)!==0x012fff10;
+        };
+        if(w(bank.bytes-4)!==0xe12fff1e||code.instructions.some(i=>!leafOp(w(i.offset))))continue;
+        // The observable value of R0 is the final source word after the
+        // copy, not zero. Neither put that word in generated data nor
+        // admit the bank until its lifetime/observers can be proved.
+        result.push({...bank,witnesses,armInstructions:code.instructions.length,
+            terminalR0:"requires-observability-proof",admitted:false});
+    }
+    return result;
+}
+
 function emitJava(dir,plans,initializers=[],armBanks=[]){
     const fs=require("node:fs"),path=require("node:path"),out=["package com.gba2apk.game;","final class NativeCrtData {"],
         hex=v=>"0x"+(v>>>0).toString(16), methods=[];
@@ -1774,4 +1861,4 @@ function ordinaryCartModeProbe(rom){
     return result;
 }
 
-module.exports={keyRepeatStartupRecords,crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,normalGamePakProbe,clippedPackedGlyphRows,classicErasedSlotProbe,ordinaryCartModeProbe,emitJava};
+module.exports={keyRepeatStartupRecords,crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,diagnoseLiteralFreeArmWordBanks,normalGamePakProbe,clippedPackedGlyphRows,classicErasedSlotProbe,ordinaryCartModeProbe,emitJava};

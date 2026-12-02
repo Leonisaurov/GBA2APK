@@ -83,6 +83,12 @@ late:
   ldr r1, =0x02000600
   movs r2, #2
   ldr r3, =0x03000400
+.ifdef PREP_SAFE
+  lsls r2, r2, #0
+.endif
+.ifdef PREP_CLOBBER
+  lsls r3, r3, #1
+.endif
   bl bx_r3
   pop {pc}
 bx_r3:
