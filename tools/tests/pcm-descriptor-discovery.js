@@ -51,3 +51,39 @@ for(const [i,mutate] of invalid.entries()){
     assert.equal(discover(t.rom),"","invalid shape "+i);
 }
 console.log("PASS automatic grouped PCM discovery: two channel/layout variants, bounded cyclic chains and ten rejected controls");
+// Sparse test carrier avoids allocating 32 MiB of dummy samples: discovery
+// must not inspect PCM sample contents or expand the backing buffer.
+function sparse(prefix,length,calls,loader){
+    return {
+        length,
+        readUInt16LE:p=>prefix.readUInt16LE(p),
+        readUInt32LE:p=>prefix.readUInt32LE(p),
+        readInt32LE:p=>prefix.readInt32LE(p),
+        matchHalfwords:(mask,value)=>value===0xf800?calls:[loader],
+    };
+}
+const TWO_MIB=2*1024*1024, MAX=16*TWO_MIB;
+{
+    const t=fixture(0,0);
+    const r=sparse(t.rom,MAX+0x4000,[t.call+6,t.call+6],t.loader);
+    t.w(t.initial+4,MAX/2);t.w(t.initial+8,BASE+0x1000);
+    t.w(t.next+4,MAX/2);t.w(t.next+8,BASE+0x1000+MAX/2);
+    assert.equal(discover(r).split("\n").length,2,"32 MiB exact, duplicate call not counted");
+    t.w(t.next+4,MAX/2+4);
+    assert.equal(discover(r),"","one word above sample cap rejected");
+}
+for(const n of [64,65]){
+    const t=fixture(0,0), rom=Buffer.alloc(0x8000);
+    t.rom.copy(rom);
+    const calls=[];
+    for(let i=0;i<n;i++){
+        const call=0x1800+16*i,off=0x3000+16*i;
+        calls.push(call+6);
+        [0x4801,0x4b02,0x469e,0xf800].forEach((op,j)=>rom.writeUInt16LE(op,call+2*j));
+        rom.writeUInt32LE(BASE+off,call+8);rom.writeUInt32LE(BASE+t.loader,call+12);
+        [-1200>>>0,8,BASE+0x6000+8*i,0].forEach((value,j)=>rom.writeUInt32LE(value,off+4*j));
+    }
+    const tags=discover(sparse(rom,rom.length,calls,t.loader));
+    assert.equal(tags===""?0:tags.split("\n").length,n===64?64:0,"file-budget boundary");
+}
+console.log("PASS automatic PCM budgets at 64 files and 32 MiB, with deduplicated observations");

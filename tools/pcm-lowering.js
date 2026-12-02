@@ -2,6 +2,7 @@
 const candidateOffsets=require("./halfword-candidates");
 const fs=require("node:fs"),path=require("node:path");
 const findPcmLoaders=require("./find-pcm-loaders");
+const MAX_AUTO_DESCRIPTORS=64, MAX_AUTO_SAMPLES=32*1024*1024;
 const hex=n=>"0x"+(n>>>0).toString(16), BASE=0x08000000;
 
 // Derive an initial descriptor from an exact Thumb outgoing call. The
@@ -14,6 +15,7 @@ exports.discover=function(rom){
     const mapped=(p,n)=>p>=0xc0&&p+n<=rom.length;
     const overlap=([a,n],[b,m])=>a<b+m&&b<a+n;
     const literal=p=>((p+4)&~3)+4*(h(p)&255);
+    let samples=0;
     for(const call of candidateOffsets(rom,0xffff,0xf800,0xc6,rom.length-1)){
         const start=call-6;
         if (!mapped(start,8)||h(call-2)!==0x469e||(h(start)&0xff00)!==0x4800||
@@ -33,10 +35,17 @@ exports.discover=function(rom){
             const header=[off,16],payload=[src,count];
             if(freq>=0||freq< -65535||count===0||(count&3)||(src&3)||!mapped(src,count)||
                 overlap(header,payload)||reserved.some(r=>overlap(r,header)||overlap(r,payload)))break;
-            rows.push(off);seen.add(current);reserved.push(header,payload);current=next;
+            rows.push({off,count});seen.add(current);reserved.push(header,payload);current=next;
         }
         if(!rows.length||current!==0&&!seen.has(current))continue;
-        for(const off of rows)tags.add(channel+" "+off.toString(16).padStart(8,"0"));
+        for(const {off,count} of rows){
+            const key=channel+" "+off.toString(16).padStart(8,"0");
+            if(tags.has(key))continue;
+            // Refuse the whole automatic plan rather than emit an incomplete
+            // plan dependent on candidate order. Mirror Factory's sample cap.
+            if(tags.size>=MAX_AUTO_DESCRIPTORS||samples+count>MAX_AUTO_SAMPLES)return "";
+            tags.add(key);samples+=count;
+        }
     }
     return Array.from(tags).sort().join("\n");
 };
