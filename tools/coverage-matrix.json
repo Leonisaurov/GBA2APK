@@ -183,6 +183,7 @@
         "packed-slice-tiles",
         "packed-tile-pair-copy",
         "bgr555-partial-palette",
+        "palette-dual-view-quota",
         "scanline-bgr555",
         "visible-affine-boundary",
         "paired-obj-pages",
@@ -627,6 +628,10 @@
     },
     "paired-obj-pages": {
       "node": "tools/tests/paired-obj-pages.js",
+      "quick": true
+    },
+    "palette-dual-view-quota": {
+      "node": "tools/tests/palette-dual-view-quota.js",
       "quick": true
     },
     "bgr555-partial-palette": {
