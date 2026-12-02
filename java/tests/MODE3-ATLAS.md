@@ -27,3 +27,23 @@ coordinate consumer (08001782 block, 08001854 data). The same-number
 frame 61 comparison against mGBA differs in 9,888 RGB5 channel
 values. Input during initial board draw does not verify a gameplay
 move; no visual or APK parity is claimed.
+
+## Single-cell atlas update
+
+`bash java/check-mode3-indexed-coordinates.sh` also exercises a second,
+independent atlas caller: the same proven single-cell update that
+first stores the live tile type and computes its indexed coordinates.
+It can use only already-admitted assets of the full-grid atlas. The
+R7+R3 coordinate projection stays tied to the same board and table.
+At the clipping blitter, LR and both saved identities are verified.
+Authentic x/y at the header (or the exact unmodified local extents
+later in the draw) determine the same board index, whose live type
+must agree with the selected source. Grids with clipping that could
+erase the source origin do not receive this specialization. No new
+ROM resource span is introduced.
+
+The official 2048 1.01 detached Start replay uses the new update path
+in frame 62 and then stops on an unrelated word at 080018d8 within the
+movement traversal table (block 08000e04). This occurs on Start-only
+input before reaching a stable playable board. No movement or stable
+board comparison is claimed.

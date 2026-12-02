@@ -77,6 +77,9 @@ for(const shift of [0,0x40]){
     const b=fixture({columns:2,rows:2,x:0,y:0,dx:4,dy:2,shift,atlas:true,indexed:true});
     const p=mode.collect(b);
     assert.equal(p.indexedConsumers.length,1);
+    assert.deepEqual(p.sites.get(ROM+0x20c+shift).owners.map(o=>[!!o.update,o.tile]),[
+        [false,0],[false,1],[true,0],[true,1]]);
+    assert.equal(p.images.length,2,"update may not create a second resource region");
     assert.equal(p.sites.get(ROM+0xa54+shift).role,"indexedX");
     assert.equal(p.sites.get(ROM+0xa58+shift).role,"indexedY");
     for(const [at,n,word] of [[0xa50,2,0x00d3],[0xa5e,2,0xe000],[0xa94,4,ROM+0x508+shift],[0xa90,4,RAM+4]]){
@@ -85,6 +88,9 @@ for(const shift of [0,0x40]){
         assert.equal(mode.collect(bad).grids.length,1,"other grid consumer unchanged");
     }
 }
+const clipped=mode.collect(fixture({columns:2,rows:2,x:0,y:149,dx:4,dy:2,shift:0,atlas:true,indexed:true}));
+assert.equal(clipped.indexedConsumers.length,1,"coordinate projection can remain whereas the draw clips");
+assert.equal(clipped.sites.get(ROM+0x20c).owners.some(o=>o.update),false);
 if(process.argv[2])fs.writeFileSync(process.argv[2],fixture(
     ["--atlas","--indexed"].includes(process.argv[3])?
     {columns:2,rows:2,x:0,y:0,dx:4,dy:2,shift:0,atlas:true,indexed:process.argv[3]==="--indexed"}:shapes[0]));

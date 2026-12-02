@@ -35,7 +35,7 @@ function collect(rom){
         if(!(t&3)&&fit(t,BODY.length*2)&&BODY.every((v,i)=>h(t+2*i)===v))entries.push(t);
     if(!entries.length)return result;
     const entrySet=new Set(entries);
-    const constructors=new Map(),consumerCounts=new Map();
+    const constructors=new Map(),consumerCounts=new Map(),updateCounts=new Map();
     const ldr=(p,reg)=>{
         if(!fit(p,2)||(h(p)>>>8)!==0x48+reg)return null;
         const literal=((p+4)&~3)+4*(h(p)&255);
@@ -175,10 +175,21 @@ function collect(rom){
         result.indexedConsumers.push({site:ROM+site,link:ROM+call+5,grid,atlas});
         sites.set(ROM+site,{role:"indexedX",grid});
         sites.set(ROM+site+4,{role:"indexedY",grid});
+        // These bounds ensure local x+width/y+height retains the
+        // original origin throughout the known pixel-copy body.
+        if(grid.x+grid.columns*grid.dx+8<=240&&grid.y+grid.rows*grid.dy+8<=160&&
+            [ram,gridRef,step,bank].every(({literal})=>!intersects(grid.bank-ROM,
+                grid.bank-ROM+grid.stride*atlas.members,literal,literal+4))){
+            for(let tile=0;tile<atlas.members;tile++)
+                candidates.push([call,{base:grid.bank+tile*grid.stride,q:p,literal:bank.literal,
+                    target,atlas,tile,update:true}]);
+        }
     }
-    for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile}] of candidates){
-        const count=consumerCounts.get(target)??0;
+    for(const [p,{base,literal,q,target,aliasReg,prior,selector,atlas,tile,update}] of candidates){
+        const counts=update?updateCounts:consumerCounts,count=counts.get(target)??0;
         if(count>=32||prior!==undefined&&!owners.has(ROM+prior+5))continue;
+        // The update consumer may never introduce a new image.
+        if(update&&!byBase.has(base))continue;
         const at=base-ROM;
         if((at&3)||!fit(at,4))continue;
         const columns=h(at),rows=h(at+2),cells=columns*rows,end=at+4+cells*2;
@@ -196,9 +207,9 @@ function collect(rom){
             index=images.length;images.push({base,end:ROM+end,columns,rows,colors});
             byBase.set(base,index);total+=cells;
         }
-        const link=ROM+p+5,owner={link,index,base,aliasReg,atlas,tile};
+        const link=ROM+p+5,owner={link,index,base,aliasReg,atlas,tile,update};
         if(!owners.has(link))owners.set(link,{entry:ROM+target,...owner});
-        consumerCounts.set(target,count+1);
+        counts.set(target,count+1);
         for(const [offset,role] of ROLES){
             const site=ROM+target+offset;
             if(!sites.has(site))sites.set(site,{role,owners:[]});
@@ -231,7 +242,7 @@ function expression(site,fallback){
     const address=role==="word"?"R[1]":role==="tailIndexed"?"(R[3]+R[5])":"R[3]";
     const mode=role==="word"?4:2,rd=role==="tailIndexed"?1:3;
     const stackAt=bytes=>`(R[13]&3)==0&&((R[13]>=0x02000000&&R[13]<=${hex(0x02040000-bytes)})||(R[13]>=0x03000000&&R[13]<=${hex(0x03008000-bytes)}))`;
-    const guards=site.owners.map(({link,index,base,aliasReg,atlas,tile})=>{
+    const guards=site.owners.map(({link,index,base,aliasReg,atlas,tile,update})=>{
         const sourceToken=header?`R[0]==${hex(base)}`:
             `${stackAt(96)}&&g.rw(R[13]+92)==R[14]&&g.rw(R[13]+44)==${hex(base+4)}`;
         // The prologue saved the original r4-r7 before using them as
@@ -239,7 +250,13 @@ function expression(site,fallback){
         const savedAt=(role==="width"?16:76)+4*(aliasReg-4);
         const alias=aliasReg===undefined?"":`&&${role==="width"?stackAt(36):header?stackAt(96):"true"}&&g.rw(R[13]+${savedAt})==${hex(base)}`;
         let selected="";
-        if(atlas){
+        if(update){
+            const {cell,coords,x,y,dx,dy,columns,rows}=atlas.grid,k=role==="width"?0:60;
+            const xOrigin=header?"R[1]":`(g.rw(R[13]+16)-${dx})`;
+            const yOrigin=header?"R[2]":`(g.rw(R[13]+12)-${dy})`;
+            selected=`&&${role==="width"?stackAt(36):header?stackAt(96):"true"}&&g.rw(R[13]+${16+k})==${hex(cell)}`+
+                `&&g.rw(R[13]+${28+k})==${hex(coords)}&&NativeMode3Bitmaps.updateType(g,${hex(cell)},${xOrigin},${yOrigin},${x+8},${y+8},${dx},${dy},${columns},${rows},${tile})`;
+        }else if(atlas){
             const {cell,bytes,coords,bank,stride}=atlas.grid,k=role==="width"?0:60;
             // Same exact prologue is part of the proof. Access old R8/R9
             // from the second push and old R5/R6/R7 from the first push.
@@ -276,6 +293,13 @@ final class NativeMode3Bitmaps {
     static int height(int n){return HEIGHT[n];}
     static boolean contains(int n,int at,int width){
         return (at&(width-1))==0&&at>=START[n]&&at<=END[n]-width;
+    }
+    static boolean updateType(Game g,int board,int x,int y,int left,int top,
+        int dx,int dy,int columns,int rows,int type){
+        if(x<left||x>=left+dx*columns||y<top||y>=top+dy*rows)return false;
+        x-=left;y-=top;
+        if(x%dx!=0||y%dy!=0)return false;
+        return g.rw(board+4*((y/dy)*columns+x/dx))==type;
     }
     private static int color(int n,int pixel){
         String row=COLORS[n][pixel>>>8];int a=(pixel&255)*4,v=0;
