@@ -178,6 +178,45 @@ function pcBiasedHalfword(rom,p){
     return {rd,table:ROM+table,targets,values,scale:1,movOffset:4,indexBias:ROM+bias,fallback:null};
 }
 
+// Bounded relative entries with independent address and branch PC bases.
+// The serialized entries are data only: the original shift and ADD-to-PC
+// still retire. The Java load uses the live effective address, so entry
+// into the middle of the sequence does not inherit the precheck's index.
+function boundedPcRelative(rom,p){
+    if(p<0xc8||(p&1)||p+6>rom.length)return null;
+    const h=q=>rom.readUInt16LE(q),load=h(p),kind=load&0xf800,rd=load&7;
+    if(kind!==0x7800&&kind!==0x8800||((load>>>3)&7)!==rd||
+       h(p-2)!==(0x4478|rd)||h(p+2)!==(0x0040|(rd<<3)|rd)||
+       h(p+4)!==(0x4487|(rd<<3)))return null;
+    const scale=kind===0x8800?1:0,width=1<<scale,offset=((load>>>6)&31)*width;
+    let q=p-4;
+    if(scale){
+        if(h(q)!==(0x0040|(rd<<3)|rd))return null;
+        q-=2;
+    }
+    // Skip a bounded number of straight-line instructions which cannot
+    // change the selector. MOVS may change flags only after the branch.
+    for(let skipped=0;q>=0xc2&&skipped<4;skipped++){
+        const op=h(q);
+        if(op===0x46c0||((op&0xf800)===0x2000&&((op>>>8)&7)!==rd))q-=2;
+        else break;
+    }
+    if(q<0xc2||(h(q)&0xff00)!==0xd800||(h(q-2)&0xff00)!==(0x2800|(rd<<8)))return null;
+    const count=(h(q-2)&255)+1,fallback=q+4+((h(q)<<24)>>23);
+    const indexBias=p+2,origin=p+8,table=indexBias+offset,next=p+6,end=table+count*width;
+    if(count<2||count>64||table<next||table-next>6||(table&(width-1))||
+        end>rom.length||fallback<end||fallback+2>rom.length)return null;
+    for(let pad=next;pad+2<=table;pad+=2)if(h(pad)!==0&&h(pad)!==0x46c0)return null;
+    const values=[],targets=[];
+    for(let at=table;at<end;at+=width){
+        const value=scale?h(at):rom.readUInt8(at),target=origin+2*value;
+        if(target<end||target+2>rom.length||target-end>0x1000||(h(target)&0xf800)===0xf800)return null;
+        values.push(value);targets.push(ROM+target);
+    }
+    return {rd,table:ROM+table,targets,values,scale,indexBias:ROM+indexBias,
+        movOffset:4,fallback:ROM+fallback,unprovedTransferEntry:true,loadOffset:offset};
+}
+
 // Some GCC switches put the default continuation before the later
 // case bodies. Keep the old immediate fence for ordinary tables; for the
 // alternate layout require an explicit default case, a matched function
@@ -528,12 +567,14 @@ function pairedDrawAbsolute(rom,p){
 }
 
 exports.inspectScaledBeforeBound=scaledBeforeBoundAbsolute;
+exports.inspectBoundedPcRelative=boundedPcRelative;
 
 exports.inspect=function(rom,p){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
     if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??scaledBeforeBoundAbsolute(rom,p)??retainedAbsolute(rom,p)??stackTableAbsolute(rom,p)??pairedDrawAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
-    if((h(p)&0xf800)===0x8800)return pcBiasedHalfword(rom,p);
+    if((h(p)&0xf800)===0x7800)return boundedPcRelative(rom,p);
+    if((h(p)&0xf800)===0x8800)return boundedPcRelative(rom,p)??pcBiasedHalfword(rom,p);
     const shift=h(p-6),literal=h(p-4),sum=h(p-2),rd=shift&7;
     const form=literal&0xf800,adr=form===0xa000;
     if((shift&0xffc0)!==0x0080||(form!==0x4800&&!adr))return null;
@@ -756,7 +797,9 @@ exports.emit=function(dir,plans,helpers=[]){
             `g.rw(${HEX(p.selectorWord)})!=((delta>>>2)+1)||`:"";
         out.push(`static void target${i}(Game g){int delta=g.R[${p.indexReg??p.rd}]${p.indexBias!==undefined?"-"+HEX(p.indexBias):p.values?"":"-"+HEX(p.table)};`,
             `if(${baseGuard}${retained}${stack}${selector}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
-            p.originalReadOnMiss
+            p.loadOffset!==undefined
+                ?`g.R[${p.rd}]=g.${p.scale?"ldrh":"rb"}(g.R[${p.rd}]+${p.loadOffset});return;}`
+                :p.originalReadOnMiss
                 ?`g.R[${p.rd}]=g.rw(g.R[${p.baseReg}]+delta);return;}`
                 :'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
             `switch(delta>>>${shift}){`);

@@ -1328,18 +1328,21 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
         c='R[0] = NativeStartup.initialWord(g,R[1],R[2]); R[1] += 4;';
       if(startup&&startup.storeSites.has(a))
         c='g.writeStartupWord(R[2],R[0]); R[2] += 4;';
+      const pcRelativeLoad=localThumbModule&&n>=1&&
+        ((half&0xf800)===0x7800||(half&0xf800)===0x8800)&&(romU16(off-2)&0xfff8)===0x4478;
       if(localThumbModule&&prevAddr===a-2&&
           (n>=3&&(half&0xf800)===0x6800||n>=1&&(half&0xf800)===0x5800||
-           n>=4&&(half&0xf800)===0x8800&&(romU16(off-2)&0xfff8)===0x4478)){
+           pcRelativeLoad)){
         let i=localThumbLoads.get(a);
         if(i===undefined){
           // BLS can open a separate block beginning at the table literal.
-          const plan=n===1?localThumbModule.inspectScaledBeforeBound(rom,off):localThumbModule.inspect(rom,off);
+          const plan=pcRelativeLoad&&n<4?localThumbModule.inspectBoundedPcRelative(rom,off):
+            n===1?localThumbModule.inspectScaledBeforeBound(rom,off):localThumbModule.inspect(rom,off);
           if(plan){
             i=localThumbPlans.length;
             localThumbPlans.push(plan);localThumbLoads.set(a,i);
             for(const target of plan.targets)seedTarget(target|1);
-            guardedThumbTransfers.add(a+(plan.movOffset||2));
+            if(!plan.unprovedTransferEntry)guardedThumbTransfers.add(a+(plan.movOffset||2));
           }else if(n>1)localThumbLoads.set(a,-1);
         }
         if(i!==undefined&&i>=0){
