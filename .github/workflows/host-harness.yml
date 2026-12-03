@@ -70,6 +70,7 @@ jobs:
           node tools/tests/world-encounter-readers.js
           node tools/tests/script-records.js
           node tools/tests/script-special-vars.js
+          node tools/tests/script-special-call.js
           node tools/tests/background-message-text.js
           node tools/tests/owned-prefix-thumb-switch.js
           node tools/tests/dual-literal-publisher.js --jvm

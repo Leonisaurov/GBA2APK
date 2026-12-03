@@ -507,6 +507,22 @@ if(thumbCallbacks){
 }
 const specialVarsRows=scriptRecords?.plans.flatMap(p=>[...p.coordinatePrefixes.values()].flatMap(x=>x.high))??[];
 const specialVarsModule=specialVarsRows.length?require("./script-special-vars"):null;
+const specialCallRows=scriptRecords?.plans.flatMap(p=>[...p.coordinatePrefixes.values()].flatMap(x=>x.callRow?[x.callRow]:[]))??[];
+const specialCallModule=specialCallRows.length?require("./script-special-call"):null;
+const specialCallInfo=new Map(specialCallRows.map(row=>[row.offset,row]));
+function specialCallCandidates(varCells){
+  if(!specialCallModule)return [];
+  const vars=new Map(varCells.map(c=>[c.cursor-3,c.addr]));
+  return specialCallModule.discover(rom,specialCallRows).filter(c=>{
+    const row=specialCallInfo.get(c.offset);
+    return row.prior.every((a,i)=>vars.get(a)===c.arguments[i]);
+  });
+}
+// Early roots nominate ordinary native code only. No script bytes or table
+// cell are granted until the later complete ownership fence and installed reads.
+const specialCallRoots=specialCallModule?
+  specialCallCandidates(specialVarsModule.prepare(rom,specialVarsRows,()=>false).cells)
+    .flatMap(c=>[specialCallInfo.get(c.offset).target,c.callback]):[];
 const animationFenceModule=specialVarsRows.length||worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
   require("./cart-interval-fence"):null;
 const animationFence=animationFenceModule?.cartridgeFence(rom.length);
@@ -2181,7 +2197,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2633,7 +2649,7 @@ if (javaDir) {
     experimentalLeaf=require("../experiments/scoped-leaf-foundation/leaf-proof").scopedEmitterPlan(rom,blocks,spec,translateThumb);
     if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
-  let scriptSpecialCells=[],scriptSpecialInstalled=false;
+  let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   if(animationFence){
     // These are input spans with owned physical lengths, not decompressed
     // output lengths. This fence records conflicts with known ownership;
@@ -2666,6 +2682,24 @@ if (javaDir) {
         scriptSpecialCells=installedCells.filter(c=>admitted.has(c.cursor-3));
         scriptSpecialCells.forEach(c=>animationFence.protect(c.cell,4));
         scriptRecords.plans.forEach(p=>p.provedBytes.forEach(a=>animationFence.protect(a,1)));
+        if(specialCallModule){
+          const candidates=specialCallCandidates(scriptSpecialCells);
+          const stagedCalls=specialCallModule.prepare(candidates.filter(c=>
+            blocks.some(b=>b.key===c.callback&&b.aliasOf===undefined)),animationFence.intersects);
+          const installedCalls=new Set();
+          stagedCalls.sites.forEach((guard,site)=>{
+            if(animationFenceModule.replaceOriginalThumbSites(blocks,new Map([[site,guard]]),
+              a=>a>=ROM_BASE&&a-ROM_BASE+2<=rom.length&&romU16(a-ROM_BASE)===0x6808?
+                translateThumb(0x6808,a,null):null,body=>body))installedCalls.add(site);
+          });
+          const installedCells=stagedCalls.cells.filter(c=>installedCalls.has(c.site));
+          const allowed=scriptRecordsModule.admitSpecialCalls(scriptRecords.plans,
+            new Set(installedCells.map(c=>c.offset)),admitted);
+          scriptCallCells=installedCells.filter(c=>allowed.has(c.offset));
+          scriptCallInstalled=installedCalls.size>0;
+          scriptCallCells.forEach(c=>animationFence.protect(c.cell,4));
+          scriptRecords.plans.forEach(p=>p.provedBytes.forEach(a=>animationFence.protect(a,1)));
+        }
       }
       if(menuText?.backgroundMessageScopes?.length)menuText.finalizeBackgroundMessageSources(animationFence.intersects);
     }
@@ -2727,6 +2761,7 @@ if (javaDir) {
     worldLayoutModule.emit(javaDir,worldLayout.plans);
   if(scriptRecords?.plans.length)scriptRecordsModule.emit(javaDir,scriptRecords.plans);
   if(scriptSpecialInstalled)specialVarsModule.emit(javaDir,scriptSpecialCells);
+  if(scriptCallInstalled)specialCallModule.emit(javaDir,scriptCallCells);
   if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size||thumbEnums.bitBanks.size||thumbEnums.recordBanks.size))
     thumbEnumModule.emit(javaDir,thumbEnums.memberships,thumbEnums.flagSets,thumbEnums.bitBanks,thumbEnums.recordBanks);
   if(localThumbPlans.length||localThumbHelpers.length)localThumbModule.emit(javaDir,localThumbPlans,localThumbHelpers);

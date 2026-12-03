@@ -251,7 +251,15 @@ function prepare(rom,world=[]){
             high.push({offset:ROM+at,opcode,target:op.target,operands:[lhs,h(at+3)],
                 runner:ROM+model.runner,base:model.base,end:model.end});
         }
-        return {commands,frontier,high};
+        let callRow=null;
+        if(high.length===2&&ok(at,3)&&disjoint(at,3)){
+            const opcode=rom.readUInt8(at),slot=model.base+4*opcode;
+            if(slot<model.end&&ok(slot-ROM,4)){
+                callRow={offset:ROM+at,opcode,target:w(slot-ROM),operands:[h(at+1)],
+                    runner:ROM+model.runner,base:model.base,end:model.end,prior:high.map(c=>c.offset)};
+            }
+        }
+        return {commands,frontier,high,callRow};
     }
     const launches=new Map();
     for(const p of find(rom,0xffff,0x1c20,HEADER+10,rom.length-38)){
@@ -559,6 +567,20 @@ function admitSpecial(plans,approved){
     }));
     return admitted;
 }
+function admitSpecialCalls(plans,approved,admittedVars){
+    const admitted=new Set();
+    plans.forEach(p=>p.coordinatePrefixes.forEach(({callRow:row})=>{
+        if(!row||!approved.has(row.offset)||!row.prior.every(a=>admittedVars.has(a)))return;
+        const values=[row.opcode,row.operands[0]&255,row.operands[0]>>>8],slot=row.base+4*row.opcode;
+        if((p.callbacks.has(slot)&&p.callbacks.get(slot)!==row.target)||
+            values.some((v,i)=>p.bytes.has(row.offset+i)&&
+                (!p.provedBytes.has(row.offset+i)||p.bytes.get(row.offset+i)!==v)))return;
+        if(!p.callbacks.has(slot)){p.callbacks.set(slot,row.target);p.provedHandlers.add(slot);}
+        values.forEach((v,i)=>{p.bytes.set(row.offset+i,v);p.provedBytes.add(row.offset+i);});
+        admitted.add(row.offset);
+    }));
+    return admitted;
+}
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeScriptRecords {"];
     for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers}] of plans.entries()){
@@ -579,4 +601,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeScriptRecords.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,admitSpecial,emit};
+module.exports={prepare,admitSpecial,admitSpecialCalls,emit};
