@@ -120,6 +120,22 @@ function tileTransitionGraphicsPointerLane(dir,rows,frames,link){
     return "{"+c+"}";
 }
 
+// This is the directory's scalar pointer, not a receipt for an upload
+// and not permission to access any data at the pointer's destination.
+function tileTransitionAttrsPointerLane(dir,rows,frames,{link,outerLink,drawLink,destination}){
+    const hex=hexLiteral;
+    let c="int attrs=-1;if(R[0]=="+hex(drawLink)+"&&R[14]=="+hex(link)+"&&R[1]=="+hex(destination)+
+        "&&R[2]==64&&g.copyStackWord(16)=="+hex(outerLink)+"&&g.copyStackWord(8)==R[4]){"+
+        "int base=g.copyStackWord(4);switch(R[4]){";
+    for(const [i,row] of rows.entries()){
+        const f=frames[row.variant];
+        c+="case "+hex(dir+12*i)+":if(base=="+hex(f.base)+"){switch(R[5]){";
+        f.offsets.forEach((v,j)=>{if(v!==65535)c+="case "+hex(f.base+4*j)+":";});
+        c+="attrs="+hex(row.attrs)+";break;}}break;";
+    }
+    return "{"+c+"}}R[3]=attrs>=0?g.readProvedCartWord(R[4]+8,attrs):g.rw(R[4]+8);}";
+}
+
 // The two duration loads retire at distinct sites. Only the advance
 // reads the zero terminator; never mint backing for a reserved byte.
 function tileTransitionDelayLane(dir,rows,frames,returnLink,arena,advance){
@@ -485,8 +501,13 @@ function tileTransitionDirectories(rom){
                             routes.push({row:dir+i*12,frameBase:frame.base,frame:frame.base+j*4,source:row.graphics+offset});
                         }
                     }
-                    uploadCandidates.push({site:ROM+swi,link:(ROM+upload+10)|1,drawLink:(ROM+draw+46)|1,
-                        outerLink:task.link,destination:dest.v,routes});
+                    const transfer={site:ROM+swi,link:(ROM+upload+10)|1,drawLink:(ROM+draw+46)|1,
+                        outerLink:task.link,destination:dest.v,routes};
+                    uploadCandidates.push(transfer);
+                    // Reached through the wrapper's POP/BX return, but
+                    // independent of the previously copied source/pixels.
+                    if(exact(draw+46,0x68a3,0x1c20,0x1c31,0x1c3a))
+                        sites.set(ROM+draw+46,tileTransitionAttrsPointerLane(dir,rows,typed,transfer));
                     uploadProtected.push(...task.spans,[dest.a,4],[upload,14],[swi,4]);
                 }
                 if(task.continuation&&!allData.some(([v,m])=>over(task.worker+38,60,v,m))){
@@ -2156,4 +2177,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit,proveTileTransitionAtoms,encounterReaders,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};
+module.exports={prepare,emit,proveTileTransitionAtoms,encounterReaders,tileTransitionAttrsPointerLane,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};
