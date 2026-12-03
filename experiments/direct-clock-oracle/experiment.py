@@ -47,3 +47,18 @@ for bias,mode in ((0x200,0),(0x3f0,0),(0x3f0,3)):
         events.append(e);peaks.append(level)
     result[bias,mode]=events,peaks
 print("PASS spectral peak IDs; timestamp offsets and gain differences are informative, not silently normalized away")
+# Calibrate exactly once on the neutral beginning; never fit clipped data.
+baseline=result[0x200,0][1]
+scale=baseline[0][0]/baseline[1][0]
+def relative_errors(bias,mode):
+    ref,jvm=result[bias,mode][1]
+    return tuple(100*(scale*y/x-1) for x,y in zip(ref,jvm))
+e0=relative_errors(0x3f0,0)
+e3=relative_errors(0x3f0,3)
+assert max(map(abs,e0))<5
+assert all(e<-15 for e in e3), "static mode3 experiment did not discriminate"
+for events,_ in result.values():
+    ref,jvm=events
+    assert all(x-y>250 for x,y in zip(jvm,ref)), "absolute phase mismatch was not detected"
+    assert abs((jvm[1]-jvm[0])-(ref[1]-ref[0]))<=10
+print("PASS relative event interval <=10 samples, neutral fit only, mode0 RMS <5%; mode3 speculative quantizer rejected")

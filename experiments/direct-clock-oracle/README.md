@@ -13,3 +13,8 @@ matches the other resolution-0 RMS windows within four percent; a
 guessed six-bit quantizer differs much more on resolution 3. This is
 an experiment about response and sample phase, not PCM equivalence,
 hardware proof, or a production setting.
+
+The measured transition is a crossover in tone energy over a
+256-sample analysis window, not the hardware MMIO write or DAC edge.
+The current experiment bounds relative spacing within 10 samples,
+while the absolute phase remains displaced by roughly 9 ms.
