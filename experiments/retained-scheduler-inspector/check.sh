@@ -19,10 +19,26 @@ variants={
   'cycle':clean.replace(needle,' b .\nschedule:\n'),
   'rebind':clean.replace(needle,' str r0,[r4,#4]\n'+needle),
 }
+def stmia(*lines):
+    return clean.replace(needle, ''.join(' '+line+'\n' for line in lines)+needle)
+common=('ldr r1,=worker+1','ldr r2,=7')
+variants.update({
+  'stm-disjoint':stmia('ldr r3,=0x02003204','ldr r1,=1','ldr r2,=7','stmia r3!,{r1,r2}'),
+  'stm-slot-first':stmia('ldr r3,=0x02003200',*common,'stmia r3!,{r1,r2}'),
+  'stm-slot-second-mirror':stmia('ldr r3,=0x020431fc','ldr r1,=7','ldr r2,=worker+1','stmia r3!,{r1,r2}'),
+  'stm-writeback':stmia('ldr r3,=0x020031f8',*common,'stmia r3!,{r1,r2}','str r1,[r3]'),
+  'stm-empty':stmia('.short 0xc300'),
+  'stm-base-in-list':stmia('.short 0xc308'),
+  'stm-unknown':stmia('ldr r3,[r4,#24]','stmia r3!,{r1,r2}'),
+  'stm-unknown-source':stmia('ldr r3,=0x02003204','ldr r1,[r4,#24]','stmia r3!,{r1,r2}'),
+  'stm-wrap':stmia('ldr r3,=0x0203fffc',*common,'stmia r3!,{r1,r2}'),
+  'stm-overflow':stmia('ldr r3,=0xfffffffc',*common,'stmia r3!,{r1,r2}'),
+})
 for n,s in variants.items():
     (out/(n+'.s')).write_text(s)
 PY
-for v in original clean escape unknown cycle rebind; do
+for f in "$d/"*.s; do
+  v=${f##*/}; v=${v%.s}
   "${arm}as" "$d/$v.s" -o "$d/$v.o"
   "${arm}ld" -Ttext 0x08000000 "$d/$v.o" -o "$d/$v.elf"
   "${arm}objcopy" -O binary "$d/$v.elf" "$d/$v.gba"

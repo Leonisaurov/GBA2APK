@@ -11,6 +11,26 @@ function inspect(rom) {
   };
   const ram = a => Number.isInteger(a) && a%4===0 &&
     (a>>>24===2 ? 0x02000000+(a&0x3ffff) : a>>>24===3 ? 0x03000000+(a&0x7fff) : null);
+  const multiStore = (s, pc, a) => {
+    const b=a>>>8&7, mask=a&255, from=get(s,b);
+    if (!mask) throw Error('STMIA empty list');
+    if (mask & (1<<b)) throw Error('STMIA base in list');
+    if (!Number.isSafeInteger(from) || from<0 || from>0xffffffff || !ram(from))
+      throw Error('STMIA unproved base');
+    const regs=Array.from({length:8},(_,i)=>i).filter(i=>mask&(1<<i));
+    const end=from+4*regs.length, canonical=ram(from);
+    // Require physical continuity through one RAM bank, including writeback.
+    // A mirror boundary must not be normalized into an unrelated physical range.
+    if (end>0xffffffff || ram(end)!==canonical+4*regs.length)
+      throw Error('STMIA bank/alias boundary');
+    if (regs.some(i=>!Number.isInteger(get(s,i)))) throw Error('STMIA unproved source value');
+    const start=s.stores.length;
+    for (const [beat,i] of regs.entries()) {
+      store({...s,pc},from+4*beat,s.r[i]);
+      Object.assign(s.stores[start+beat],{kind:'thumb-stmia',register:i,beat,writeback:end});
+    }
+    s.r[b]=val(end);
+  };
   const val = (n, chain=[]) => ({n,chain});
   const evidence = [];
   const queue = [{pc:base, thumb:false, r:Array(16).fill(null), m:{}, stores:[],visited:[],irqMasked:false}];
@@ -57,7 +77,8 @@ function inspect(rom) {
           s.r[d]=load({...s,pc},addr,get(s,b));
           s.r[d].chain=[...oldChain,...s.r[d].chain];
         } else store({...s,pc},addr,s.r[d]);
-      } else if (a>>>11===5) {} // CMP immediate; explore both successor paths
+      } else if (a>>>11===0x18) multiStore(s,pc,a);
+      else if (a>>>11===5) {} // CMP immediate; explore both successor paths
       else if (a>>>12===13 && (a>>>8&15)<14) {
         queue.push({...s,pc:pc+4+2*signed(a&255,8),r:s.r.slice(),m:{...s.m},stores:s.stores.slice()});
       } else if (a>>>11===28) {
@@ -77,7 +98,7 @@ function inspect(rom) {
         const coherent=s.irqMasked && owners.length===1 && ram(owners[0].value)===slot.canonical &&
           writers.length===1 && writers[0].value===v.n && !escapes.length &&
           owners[0].pc!==writers[0].pc && owner.canonical!==slot.canonical;
-        evidence.push({pc, owner, slot, owners, writers, escapes, target:v.n, resume:get(s,14), publisher:s.thumbEntry, separator:s.separator, coherent});
+        evidence.push({pc, owner, slot, owners, writers, escapes, multiWrites:s.stores.filter(x=>x.kind==='thumb-stmia'), target:v.n, resume:get(s,14), publisher:s.thumbEntry, separator:s.separator, coherent});
         continue; // private target's body/liveness is a separate obligation.
       } else throw Error('unsupported Thumb');
       queue.push(s);

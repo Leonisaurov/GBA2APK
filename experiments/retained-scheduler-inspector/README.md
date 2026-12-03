@@ -32,3 +32,21 @@ complete writers/escape closure (including dynamic copies and DMA/IRQ effects),
 lifetime across loops/free/reuse, and target+return proof for every admitted
 callsite. Until then, keep unproved candidates diagnostic and not callable
 through inferred dispatch. Numeric PCs are report locators, not grants.
+
+## Bounded Thumb STMIA effects
+
+The inspector admits only a nonempty Thumb-1 STMIA register list that
+does not include the base, with an exactly known aligned RAM base and
+known stored values. It enumerates beats in ascending register order,
+checks that all physical word addresses and writeback remain contiguous
+inside the same canonical RAM bank, and applies the final base update.
+It does not treat unchanged bytes as permission to ignore a write.
+
+An otherwise identical scheduler survives two disjoint words. Either
+the first or the second beat overlapping the callback word defeats
+unique publication, including a same-value mirrored write. A later
+scalar write using the advanced base verifies that writeback is used by
+subsequent effects. Empty lists, base in list, unknown base or stored
+value, mirror wrap and overflow/malformed bases reject fail closed.
+These are full-word beats; this adds no new partial-byte, ARM STM/LDM,
+exception, interrupt, dynamic range, or host lifetime proof.
