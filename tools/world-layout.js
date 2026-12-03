@@ -159,6 +159,31 @@ function tileTransitionDirectories(rom){
         }
         return null;
     }
+    function taskVariant(a,get,lookup,dir,frames,spans){
+        if(!exact(a,0xb570,0x1c04,0x1c0d,0x1c16,0x1c28,0x1c31)||call(a+12)!==get||
+            !exact(a+16,0x1c01,0x0409,0x0c09,0x1c20)||call(a+24)!==lookup||
+            !exact(a+28,0x1c02,0x1c14,0x2a00,0xd102,0x2001,0x4240,0xe010,
+                0x78d0,0x2800,0xd005)||
+            !exact(a+50,0x1c10,0xe004,0)||!exact(a+62,0x1c20,0x1c2a,0x1c33)||
+            !exact(a+72,0x0600,0x1600,0xbc70,0xbc02,0x4708))return -1;
+        const on=lit(a+48,1),off=lit(a+60,1),target=call(a+68);
+        if(on?.a!==a+56||off===null||on.v!==ROM+frames[1].start||off.v!==ROM+frames[0].start||
+            !exact(target,0xb5f0,0x4647,0xb480,0x1c06,0x1c0d,0x1c17,0x4698))return -1;
+        // This independent entry forwards the same table/x/y to the
+        // sibling; its false arm returns -1 without reaching the read.
+        for(let q=a+82;q<=a+0x220&&fit(q,62);q+=2){
+            const base=lit(q+32,0);
+            if(base?.v!==dir||base.a!==q+48||call(q+38)!==a||
+                !exact(q,0xb530,0x1c04,0x1c0d,0x0420,0x1400,0x0429,0x1409)||
+                !fit(call(q+14),2)||!exact(q+18,0x0600,0x0e00)||!fit(call(q+22),2)||
+                !exact(q+26,0x0600,0x2800,0xd009)||!exact(q+34,0x1c21,0x1c2a)||
+                !exact(q+42,0x0600,0x1600,0xe003)||
+                !exact(q+52,0x2001,0x4240,0xbc30,0xbc02,0x4708))continue;
+            spans.push([a,82],[on.a,4],[off.a,4],[q,62],[target,14]);
+            return a+42;
+        }
+        return -1;
+    }
     // Anchor on the signed-mode consumer, then bind the file-adjacent
     // literal entry guards and the independent graphics reader.
     for(const p of find(rom,0xffff,0x7880,HEADER+28,rom.length-18)){
@@ -210,6 +235,17 @@ function tileTransitionDirectories(rom){
         sites.set(ROM+lookup+22,word(4,"R[2]+4","readProvedCartWord","graphics","rw",true));
         sites.set(ROM+lookup+10,word(0,"R[2]","readProvedCartHalf","key","ldrh"));
         sites.set(ROM+p,word(2,"R[0]+2","readProvedCartByte","mode","rb"));
+        // Only the sibling's original nonnull lookup result reaches this
+        // lane. The remaining pointed data and other +3 sites stay intact.
+        const variants=[];
+        for(let s=Math.max(HEADER,a-0x300);s<a;s+=2)if(h(s)===0xb570){
+            const owned=[],at=taskVariant(s,get,lookup,dir,frames,owned);
+            if(at<0||owned.some(([u,n])=>over(t,size,u,n)||rows.some(r=>
+                over(r.physical,frames[r.variant].bytes,u,n)||over(r.data,8,u,n))))continue;
+            variants.push(at);
+            if(variants.length>1)break;
+        }
+        if(variants.length===1)sites.set(ROM+variants[0],word(3,"R[2]+3","readProvedCartByte","variant","rb"));
         plans.push({dir,lookup,rows});
         if(plans.length>8)return {sites:new Map(),plans:[]};
     }

@@ -5,8 +5,8 @@ const BASE=0x08000000,root=path.resolve(__dirname,"../.."),jvm=process.argv.incl
     tmp=jvm?fs.mkdtempSync(path.join(process.env.TMPDIR||os.tmpdir(),"tile-transition-")):null;
 try{
 for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
-    const rom=Buffer.alloc(0x6000),L=0x340+origin,S=L+0x40,W=S+0xe0,Q=L+0x200,A=Q+36,G=L+0x2c0,
-        last=L+0x430,draw=L+0x4c0,U=L+0x540,M=L+0x590,F=L+0x610,BIOS=L+0x660,
+    const rom=Buffer.alloc(0x6000),L=0x340+origin,S=L+0x40,V=S+0x70,W=S+0xe0,B=W+64,Q=L+0x200,A=Q+36,G=L+0x2c0,
+        last=L+0x430,draw=L+0x4c0,U=L+0x540,M=L+0x590,F=L+0x610,BIOS=L+0x660,task=L+0x6a0,
         t=0x2800+id*0xc0,fa=0x1c00+id*0x40,attrs=0x2340+id*0x40,pix=0x3000+id*0x800,
         h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v>>>0,p),
         op=(p,...v)=>v.forEach((n,i)=>h(p+2*i,n)),
@@ -28,6 +28,16 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     op(W,0xb530,0x1c04,0x1c0d,0x0420,0x1400,0x0429,0x1409,0,0,0x0600,0x0e00,0,0,0x0600,0x2800,
         0xd004,0,0x1c21,0x1c2a,0,0,0xbc30,0xbc01,0x4700);
     bl(W+14,last);bl(W+22,last);lit(W+32,0,W+48,BASE+t);bl(W+38,S);
+    op(V,0xb570,0x1c04,0x1c0d,0x1c16,0x1c28,0x1c31,0,0,0x1c01,0x0409,0x0c09,0x1c20,0,0,
+        0x1c02,0x1c14,0x2a00,0xd102,0x2001,0x4240,0xe010,0x78d0,0x2800,0xd005,0,0x1c10,
+        0xe004,0,0,0,0,0x1c20,0x1c2a,0x1c33,0,0,0x0600,0x1600,0xbc70,0xbc02,0x4708);
+    bl(V+12,G);bl(V+24,L);lit(V+48,1,V+56,BASE+fa+16);lit(V+60,1,V+84,BASE+fa);bl(V+68,task);
+    op(B,0xb530,0x1c04,0x1c0d,0x0420,0x1400,0x0429,0x1409,0,0,0x0600,0x0e00,0,0,0x0600,0x2800,
+        0xd009,0,0x1c21,0x1c2a,0,0,0x0600,0x1600,0xe003,0,0,0x2001,0x4240,0xbc30,0xbc02,0x4708);
+    bl(B+14,last);bl(B+22,last);lit(B+32,0,B+48,BASE+t);bl(B+38,V);
+    // The original synthetic task accepts both coordinates and the
+    // exact row/descriptor pair, then returns the descriptor's low byte.
+    op(task,0xb5f0,0x4647,0xb480,0x1c06,0x1c0d,0x1c17,0x4698,0x1c28,0xbc08,0x4698,0xbcf0,0xbc02,0x4708);
     op(G,0xb5f0,0x464f,0x4646,0xb4c0,0x4680,0x4689,0x2800,0xdb13,0,0x680a,0x4590,0xda0f,0x4648,
         0x2800,0xdb0c,0x6848,0x4581,0xda09,0x4648,0x4350,0x4440,0x6889,0x0040,0x1840,0x8807,0xe01e);
     lit(G+16,1,G+52,desc);
@@ -57,9 +67,9 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
         w(p+4,BASE+pix+0x200*i);w(p+8,BASE+attrs+8*i);
         rom.fill(i*2+1,attrs+8*i,attrs+8*i+8);
     });
-    const owned=[BASE+L+22,BASE+L+10,BASE+A+28],sites=b=>prepare(b).sites;
+    const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42],sites=b=>prepare(b).sites;
     let result=sites(rom);
-    assert.equal(result.size,3);assert(owned.every(p=>result.has(p)));
+    assert.equal(result.size,4);assert(owned.every(p=>result.has(p)));
     assert.match(result.get(owned[0]),/readProvedCartWord/);
     assert(result.get(owned[0]).includes("case 0x"+(BASE+t+40).toString(16)));
     assert(!result.get(owned[0]).includes("case 0x"+(BASE+t+52).toString(16)));
@@ -75,16 +85,29 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
         const b=Buffer.from(rom);if(n===4)b.writeUInt32LE(v,p);else if(n===2)b.writeUInt16LE(v,p);else b.writeUInt8(v,p);
         assert(!sites(b).has(owned[0]),"unexpected transition claim for synthetic mutation "+p);
     }
+    assert.match(result.get(owned[3]),/readProvedCartByte/);
+    assert(!result.has(BASE+S+34));
+    for(const [p,v,n=2] of [
+        [V+34,0xd101],[V+38,0x4249],[V+42,0x7890],[V+46,0xd004],
+        [V+50,0x1c18],[V+62,0x1c28],[V+64,0x1c32],[V+72,0x0640],[V+80,0x4700],
+        [V+56,BASE+fa,4],[V+84,BASE+fa+16,4],[B+30,0xd008],[B+48,BASE+t+12,4],
+        [task+10,0x1c1f],
+    ]){
+        const b=Buffer.from(rom);if(n===4)b.writeUInt32LE(v,p);else b.writeUInt16LE(v,p);
+        const x=sites(b);assert.equal(x.size,3);assert(!x.has(owned[3]));
+        assert(owned.slice(0,3).every(p=>x.has(p)));
+    }
     const neighbor=Buffer.from(rom);neighbor.writeUInt32LE(0xdeadbeef,t+48);
     assert.deepEqual([...sites(neighbor)],[...result]);
     if(!jvm)continue;
     const boot=0x240;
     w(0,0xea00007e);rom[0xb2]=0x96;
     w(0x200,0xe59f7000);w(0x204,0xe12fff17);w(0x208,BASE+boot+1);
-    // Exercise the signed-mode wrapper directly after materializing the
-    // synthetic coordinate canvas; the separate entry is still present.
-    op(boot,0xb500,0x2e00,0xd005,0x1c0a,0x1c01,0,0,0,0xe003,0,0,0xe000,0x46c0,0x2709,0xe7fe);
-    lit(boot+10,0,boot+32,BASE+t);bl(boot+12,A);bl(boot+18,Q);
+    const vb=0x2a0;
+    op(boot,0xb500,0x2e02,0xd000|(((vb-(boot+4)-4)>>1)&255),0x1c0a,0x1c01,0,0,0,0x2709,0xe7fe);
+    lit(boot+10,0,boot+32,BASE+t);bl(boot+12,A);
+    op(vb,0x1c0a,0x1c01,0,0,0,0x2709,0xe7fe);
+    lit(vb+4,0,vb+20,BASE+t);bl(vb+6,V);
     const r=path.join(tmp,"case"+id+".gba"),out=path.join(tmp,"g"+id),classes=path.join(tmp,"c"+id),probe=path.join(tmp,"Probe.java");
     fs.writeFileSync(r,rom);
     execFileSync(process.execPath,[path.join(root,"tools/recompiler.js"),r,"160","--java-dir",out,"--profile",
@@ -95,16 +118,19 @@ package com.gba2apk.game;
 public class Probe {
     public static void main(String[] args){
         int[] keys={${keys.join(",")},901},expected={${id},${1-id},${id},-1};
-        for(int x=0;x<keys.length;x++){
+        for(int route=1;route<=3;route++)for(int x=0;x<keys.length;x++){
+            if(route==3&&x!=0)continue;
             Game g=new Game(new byte[0]);int d=${desc},tiles=${desc+0x100};
             if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
             g.ww(d,4);g.ww(d+4,1);g.ww(d+8,tiles);
             for(int j=0;j<keys.length;j++)g.wh(tiles+2*j,(j<<10)|keys[j]);
-            g.R[0]=x;g.R[6]=1;g.stepFrame(280896);
-            if(g.R[0]!=expected[x]||g.R[7]!=9||g.rw(d+8)!=tiles)
-                throw new AssertionError("mode or miss mismatch x="+x+" got "+g.R[0]+" pc="+g.R[15]);
+            if(route==3)g.beginIndexedTileCopy(${BASE+t+3},-1,1,new String[]{"10"});
+            g.R[0]=x;g.R[6]=Math.min(2,route);g.stepFrame(280896);
+            int want=route==1?expected[x]:(x==keys.length-1?-1:(${fa}+16*(route==3?1:x&1))&255);
+            if(g.R[0]!=want||g.R[7]!=9||g.rw(d+8)!=tiles)
+                throw new AssertionError("mode/variant or miss route="+route+" x="+x+" got "+g.R[0]+" expected="+want);
         }
-        System.out.println("PASS original detached coordinate path: first/middle/last key, signed mode, terminal miss");
+        System.out.println("PASS detached coordinates: old mode, exact sibling variant, terminal miss, variant overlay");
     }
 }
 `);
@@ -114,5 +140,5 @@ public class Probe {
     execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...list(dyn),probe],{stdio:"inherit"});
     execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }
-console.log("PASS two relocated tile-transition directories, 48 malformed shape/owner controls, unchanged neighbor");
+console.log("PASS two relocated tile-transition directories, 48 base and 28 sibling-only negative controls, unchanged neighbor");
 }finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}
