@@ -29,7 +29,7 @@ def node(tree,pkg,text,y,klass=TEXT,**attrs):
 
 class Mock:
     def __init__(self,case):
-        self.case=case;self.stage="cold";self.events=[]
+        self.case=case;self.stage="cold";self.events=[];self.polls=0
     def xml(self):
         tree=ET.Element("hierarchy")
         if self.stage in ("factory","demo","built","exported"):
@@ -51,8 +51,19 @@ class Mock:
     def require_expected_picker(self,tree):
         pkg=DOC if self.case!="foreign-picker" else "com.android.packageinstaller"
         if self.stage=="picker":
-            node(tree,pkg,"",100,"android.widget.ImageButton",
-                 **{"content-desc":"Show roots","clickable":"true"})
+            drawer_attrs={"resource-id":DOC+":id/root_navigation",
+                          "content-desc":"Show roots","clickable":"true"}
+            self.polls+=1
+            if self.case=="picker-loading" and self.polls<=2:
+                node(tree,d.FACTORY,"stale hierarchy",50)
+            else:
+                if self.case=="missing-drawer":
+                    drawer_attrs["content-desc"]="MUST_NOT_LOG_THIS_DYNAMIC_DESCRIPTION"
+                node(tree,pkg,"MUST_NOT_LOG_FILENAME.apk",100,"android.widget.ImageButton",**drawer_attrs)
+                if self.case=="ambiguous-drawer":
+                    node(tree,pkg,"",200,"android.widget.ImageButton",**drawer_attrs)
+                if self.case=="drawer-overlay":
+                    node(tree,"com.android.packageinstaller","Do not approve",300,BUTTON)
         elif self.stage=="drawer":
             row=node(tree,pkg,"",150,"android.widget.LinearLayout",clickable="true")
             node(row,pkg,"Downloads",155)
@@ -137,13 +148,17 @@ def check(case):
         with zipfile.ZipFile(work/"factory.apk","w") as z:
             z.writestr("assets/demo.gba",ROM if case!="wrong-demo" else b"unknown demo")
         with (patch.object(d,"adb",m.adb),patch.object(d,"run",m.run),
-              patch.object(d.subprocess,"run",m.launch),redirect_stdout(io.StringIO())):
+              patch.object(d.subprocess,"run",m.launch),patch.object(d.time,"sleep",lambda _:None),
+              redirect_stdout(io.StringIO())):
             try:
                 d.drive(work,Path("/tmp/tools"))
-                assert case=="valid","unexpected pass "+case
-            except d.Refusal:
-                assert case!="valid"
-        if case=="valid":
+                assert case in ("valid","picker-loading"),"unexpected pass "+case
+            except d.Refusal as exc:
+                assert case not in ("valid","picker-loading")
+                if case in ("missing-drawer","ambiguous-drawer"):
+                    assert "picker root drawer" in str(exc) and "root_navigation" in str(exc)
+                    assert "MUST_NOT_LOG" not in str(exc)
+        if case in ("valid","picker-loading"):
             assert m.events==["install-factory","open-factory","choose-embedded","generate","open-saf",
                 "roots","select-downloads","save","pull-export","verify-detached","launch-validated-child"]
         else:
@@ -153,13 +168,18 @@ def check(case):
             if case in {"no-install-success","install-contradiction","no-pm-path"}:
                 assert m.events==["install-factory"]
             if case in {"profile","attached"}:assert "generate" not in m.events
-            if case in {"wrong-status","foreign-picker","ambiguous-root","wrong-filename"}:
+            if case in {"wrong-status","foreign-picker","ambiguous-root","wrong-filename",
+                        "missing-drawer","ambiguous-drawer","drawer-overlay"}:
                 assert "save" not in m.events
+            if case in {"missing-drawer","ambiguous-drawer","foreign-picker","drawer-overlay"}:
+                assert "roots" not in m.events
+            if case=="missing-drawer":assert m.polls==4
+            if case=="ambiguous-drawer":assert m.polls==1
 
 if __name__=="__main__":
-    for v in ["valid","other-avd","wrong-demo","occupied","existing-export",
+    for v in ["valid","picker-loading","missing-drawer","ambiguous-drawer","drawer-overlay","other-avd","wrong-demo","occupied","existing-export",
               "no-install-success","install-contradiction","no-pm-path","profile","attached",
               "wrong-status","foreign-picker","ambiguous-root","wrong-filename",
               "wrong-payload-package","bad-signature","rom-in-child"]:
         check(v)
-    print("PASS modeled UI/SAF lifecycle and 16 fail-closed controls; no real AVD")
+    print("PASS modeled UI/SAF lifecycle, delayed picker, and 19 fail-closed controls; no real AVD")

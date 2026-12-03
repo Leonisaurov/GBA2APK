@@ -178,9 +178,43 @@ def wait_signed(package,pid,budget=180):
         time.sleep(1)
     raise Refusal("timed out waiting for signed synthetic child status")
 
+def picker_shape(tree):
+    """Bounded hierarchy metadata only; do not log text, descriptions or paths."""
+    token=re.compile(r"^[A-Za-z0-9_.:-]{1,110}$")
+    resource=re.compile(r"^(?:android|com\.android\.documentsui|com\.google\.android\.documentsui):id/[A-Za-z0-9_]{1,64}$")
+    packages=set()
+    safe_nodes=set()
+    for n in tree.iter("node"):
+        package=n.get("package","")
+        if token.fullmatch(package): packages.add(package)
+        if package not in DOCS: continue
+        rid=n.get("resource-id","")
+        role=n.get("class","")
+        if n.get("clickable")=="true" or "toolbar" in rid or role=="android.widget.EditText":
+            safe_nodes.add((rid if resource.fullmatch(rid) else "?",
+                            role if token.fullmatch(role) else "?",
+                            "desc" if n.get("content-desc") else "no-desc"))
+    return f"packages={sorted(packages)[:8]}; picker controls={sorted(safe_nodes)[:12]}"
+
+def wait_picker():
+    # The save tap transitions to a system Activity. Re-read the hierarchy
+    # briefly while Factory is still visible or an allowed picker is loading;
+    # an unknown package or ambiguous selector is never tapped.
+    until=time.monotonic()+10
+    for attempt in range(4):
+        tree=nodes()
+        top={n.get("package") for n in tree.findall("./node") if n.get("package")}
+        roots=match(tree,DOCS,("Show roots","Mostrar raíces"),field="content-desc")
+        if len(roots)==1 and top and top<=DOCS: return tree,roots[0]
+        if (len(roots)>1 or attempt==3 or time.monotonic()>=until or
+                not top or not top<=({FACTORY}|DOCS)):
+            raise Refusal(f"picker root drawer: expected one accessible node, got {len(roots)}; "+
+                          picker_shape(tree))
+        time.sleep(0.4)
+
 def export_dialog():
-    tree=nodes()
-    roots=single(match(tree,DOCS,("Show roots","Mostrar raíces"),field="content-desc"),"picker root drawer")
+    tree,roots=wait_picker()
+    print("Factory UI checkpoint: exact DocumentsUI navigation control visible",flush=True)
     action(tree,roots,DOCS)
     tree=nodes()
     root=single(match(tree,DOCS,("Downloads","Descargas")),"Downloads root")
@@ -215,6 +249,7 @@ def drive(work,toolroot):
         adb("shell","input","keyevent","KEYCODE_WAKEUP")
         adb("shell","wm","dismiss-keyguard")
         install_factory(work/"factory.apk")
+        print("Factory UI checkpoint: install and package confirmed",flush=True)
         started=adb("shell","am","start","-W","-n",FACTORY_COMPONENT,seconds=30)
         require("Status: ok" in [s.strip() for s in started.splitlines()],"Factory launch failed")
         pid=adb("shell","pidof","-s",FACTORY).strip()
@@ -232,10 +267,12 @@ def drive(work,toolroot):
         for _ in range(4):
             if not scroll_factory(nodes(),True): break
         wait_signed(package,pid)
+        print(f"Factory UI checkpoint: signed expected synthetic package {package}",flush=True)
         tree,n=app_control(EXPORT,"android.widget.Button",down=False)
         action(tree,n,{FACTORY})
         export_dialog()
         wait_export(pid)
+        print("Factory UI checkpoint: export status and nonempty candidate confirmed",flush=True)
         child=scratch/"child.apk"
         adb("pull",DOWNLOAD,child,seconds=30)
         require(pkg_name(toolroot/"aapt2",child)==package,"exported package mismatch")
