@@ -47,7 +47,7 @@ function inspect(rom) {
         else if (a>>>4===0x0e12fff1) {
           const target=get(s,a&15);
           if (!(target&1)) throw Error('not a proved Thumb entry');
-          s.pc=target-1; s.thumb=true;
+          s.pc=target-1; s.thumb=true; s.thumbEntry=s.pc;
         } else throw Error('unsupported ARM');
       } else if (a>>>11===9) s.r[a>>>8&7]=val(read(((pc+4)&~3)+4*(a&255),4));
       else if (a>>>12===6) {
@@ -60,7 +60,10 @@ function inspect(rom) {
       } else if (a>>>11===5) {} // CMP immediate; explore both successor paths
       else if (a>>>12===13 && (a>>>8&15)<14) {
         queue.push({...s,pc:pc+4+2*signed(a&255,8),r:s.r.slice(),m:{...s.m},stores:s.stores.slice()});
-      } else if (a>>>11===28) s.pc=pc+4+2*signed(a&0x7ff,11);
+      } else if (a>>>11===28) {
+        s.pc=pc+4+2*signed(a&0x7ff,11);
+        if (s.separator===undefined) s.separator=s.pc;
+      }
       else if (a>>>8===0x46 && (a&0xc7)===0x86) s.r[14]=s.r[a>>>3&15];
       else if ((a&0xff87)===0x4700) {
         const v=s.r[a>>>3&15];
@@ -74,13 +77,13 @@ function inspect(rom) {
         const coherent=s.irqMasked && owners.length===1 && ram(owners[0].value)===slot.canonical &&
           writers.length===1 && writers[0].value===v.n && !escapes.length &&
           owners[0].pc!==writers[0].pc && owner.canonical!==slot.canonical;
-        evidence.push({pc, owner, slot, owners, writers, escapes, target:v.n, coherent});
+        evidence.push({pc, owner, slot, owners, writers, escapes, target:v.n, resume:get(s,14), publisher:s.thumbEntry, separator:s.separator, coherent});
         continue; // private target's body/liveness is a separate obligation.
       } else throw Error('unsupported Thumb');
       queue.push(s);
     } catch(e) { fail({...s,pc},e.message); }
   }
-  const signature=x=>JSON.stringify([x.pc,x.owner,x.slot,x.owners[0].pc,x.writers[0].pc,x.target]);
+  const signature=x=>JSON.stringify([x.pc,x.owner,x.slot,x.owners[0].pc,x.writers[0].pc,x.target,x.resume,x.publisher,x.separator]);
   const eligible=evidence.length>0 && evidence.every(x=>x.coherent===true) &&
     new Set(evidence.map(signature)).size===1;
   return {eligible,evidence};
