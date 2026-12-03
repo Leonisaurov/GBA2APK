@@ -30,6 +30,7 @@ const cliOnly=new Set(["translation-audit","palette-copy-lowering","tile-copy-lo
 assert.ok(!shim.includes("--arm-rooted-switch"),"experimental rooted ARM switch proof must stay CLI-only");
 assert.ok(!shim.includes("--reserve-direct-frontier"),"frontier reservation must stay CLI-only");
 assert.ok(!shim.includes("--rooted-init-walkers"),"rooted constructor walkers must stay CLI-only");
+assert.ok(!shim.includes("--audit-pointer-targets"),"pointer scheduling diagnostics must stay CLI-only");
 for(const flag of ["--typed-crt-scalar-gain","--typed-crt-palette-sentinel","--typed-crt-oversize-legacy","--typed-crt-tonc-packed","--typed-crt-newlib-header","--typed-crt-newlib-bins"])
     assert.ok(!shim.includes(flag),"diagnostic CRT option must stay CLI-only: "+flag);
 const used=new Set();

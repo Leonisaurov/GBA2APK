@@ -17,7 +17,8 @@ try{
         if(thumb)profileData.thumbCodeRange=[base+0x500,base+0x510];
         fs.writeFileSync(profile,JSON.stringify(profileData));
         const run=spawnSync(process.execPath,[path.resolve(__dirname,"../recompiler.js"),
-            game,"3","--java-dir",dest,"--profile",profile,"--no-cartridge","--audit",audit],{
+            game,"3","--java-dir",dest,"--profile",profile,"--no-cartridge","--audit",audit,
+            "--audit-pointer-targets","0x08000600,0x08000501,0x08000300,0x08000741"],{
             encoding:"utf8",stdio:["ignore","pipe","pipe"]
         });
         assert.equal(run.status,0,run.stderr);
@@ -25,6 +26,18 @@ try{
         const report=JSON.parse(fs.readFileSync(audit,"utf8"));
         assert.equal(report.translatedBlocks,3);
         assert.equal(report.budgetReached,true);
+        assert.equal(report.pointerSchedule.rawExamined,1);
+        assert.ok(report.pointerSchedule.candidates>524289);
+        assert.deepEqual(report.pointerSchedule.targets.map(r=>[r.firstCandidate,r.occurrences,r.priorityAttempts,r.rawAttempts,r.emitted]),[
+            [1,2,0,1,true], [2,1,thumb?1:0,0,thumb], [3,1,0,0,false], [null,0,0,0,false]
+        ]);
+        const control=dest+"-control";
+        const baseline=spawnSync(process.execPath,[path.resolve(__dirname,"../recompiler.js"),
+            game,"3","--java-dir",control,"--profile",profile,"--no-cartridge"],{encoding:"utf8"});
+        assert.equal(baseline.status,0,baseline.stderr);
+        const java=dir=>fs.readdirSync(dir).filter(f=>f.endsWith(".java")).sort();
+        assert.deepEqual(java(dest),java(control));
+        for(const f of java(dest))assert.deepEqual(fs.readFileSync(path.join(dest,f)),fs.readFileSync(path.join(control,f)));
         assert.deepEqual(report.coverage.directBudgetFrontier.examples,thumb?[{
             from:base+0x600,site:base+0x600,target:base+0x640,
             isa:"arm",phase:"pointer-scan",limit:3

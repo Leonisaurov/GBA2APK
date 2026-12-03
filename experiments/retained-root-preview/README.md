@@ -24,3 +24,12 @@ under a different cap.
 The inspector is deliberately restricted to original synthetic patterns.
 No claim of general predecessor, allocator, retirement or hardware-effect
 closure is made. Translation success creates no lease or call grant.
+
+To diagnose a real budget boundary without adding a root, the ordinary
+CLI accepts `--audit-pointer-targets 0xKEY,0xKEY` together with
+`--no-cartridge` and `--audit` (up to 24 distinct in-range code keys).
+The JSON separates a key's first one-based occurrence among aligned
+candidate words, priority and raw scan attempts, and whether a block at
+that key was emitted. A candidate that was never attempted is not an
+unsupported instruction. This option cannot queue a key and does not
+change generated Java. Keep diagnostics against nonpublic input private.

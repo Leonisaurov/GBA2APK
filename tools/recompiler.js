@@ -67,6 +67,42 @@ const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:proc
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
   throw new Error("--audit requiere salida Java y un archivo de informe nuevo");
+// An explicit target list only observes scheduling. It never adds roots.
+const watchPointerArg=process.argv.indexOf("--audit-pointer-targets");
+const watchPointerTargets=new Map();
+if(watchPointerArg!==-1){
+  if(!auditPath||!noCartridge||!javaDir)throw Error("--audit-pointer-targets requiere Java sin cartucho y --audit");
+  const spec=process.argv[watchPointerArg+1]??"";
+  const names=spec.split(",");
+  if(names.length>24||!names.every(s=>/^0x[0-9a-f]{1,8}$/i.test(s)))
+    throw Error("--audit-pointer-targets requiere de 1 a 24 claves hexadecimales separadas por comas");
+  for(const raw of names){
+    const key=Number(raw),off=(key&~1)-0x08000000;
+    if(off<0xc0||off+(key&1?2:4)>rom.length||(key&3)===2||watchPointerTargets.has(key))
+      throw Error("Clave de código fuera de rango, desalineada o repetida");
+    watchPointerTargets.set(key,{key,firstCandidate:null,occurrences:0,priorityAttempts:0,rawAttempts:0});
+  }
+}
+let pointerWordsFound=null,rawPointerExamined=0;
+function* bufferPointers(){
+  // Unaligned reads turn Thumb halfwords into false pointer candidates.
+  for(let off=0;off+4<=rom.length;off+=4){
+    const w=rom.readUInt32LE(off);
+    if(w>=0x08000000&&w<0x08000000+rom.length&&(w&3)!==2)yield w;
+  }
+}
+function pointers(){
+  // Use the adapter's iterable directly; Rhino can recurse through yield*.
+  return typeof rom.gbaPointerWords==="function"?rom.gbaPointerWords():bufferPointers();
+}
+if(watchPointerTargets.size){
+  pointerWordsFound=0;
+  for(const w of pointers()){
+    pointerWordsFound++;
+    const row=watchPointerTargets.get(w);
+    if(row){row.firstCandidate??=pointerWordsFound;row.occurrences++;}
+  }
+}
 const resourceAudit=process.argv.indexOf("--resource-audit");
 if(resourceAudit!==-1){
   const output=process.argv[resourceAudit+1];
@@ -2137,17 +2173,6 @@ if (blocks.length < maxBlocks) {
   const low=codeRange?Number(codeRange[0]):0,high=codeRange?Number(codeRange[1]):0;
   const hasPriorityRange=low<high;
   const prioritized=new Set();
-  function* bufferPointers(){
-    // Unaligned reads turn Thumb halfwords into false pointer candidates.
-    for(let off=0;off+4<=rom.length;off+=4){
-      const w=rom.readUInt32LE(off);
-      if(w>=ROM_BASE&&w<ROM_BASE+rom.length&&(w&3)!==2)yield w;
-    }
-  }
-  function pointers(){
-    // Use the adapter's iterable directly; Rhino can recurse through yield*.
-    return typeof rom.gbaPointerWords==="function"?rom.gbaPointerWords():bufferPointers();
-  }
   if(hasPriorityRange)for(const w of pointers()){
     if(!(w&1))continue;
     const t=w&~1,off=t-ROM_BASE;
@@ -2167,6 +2192,8 @@ if (blocks.length < maxBlocks) {
       // Beyond the cap no decode runs. Don't mark its key discarded: a
       // previously discovered direct edge may still point to this root.
       if(blocks.length>=maxBlocks)break;
+      const watched=watchPointerTargets.get((s.addr|1)>>>0);
+      if(watched)watched.priorityAttempts++;
       buildBlockTop(s.addr,true,todo,auditPath?"likely-callback-pointer":undefined);
     }
     // This tier has thousands of independent roots; a single deep subtree
@@ -2184,10 +2211,13 @@ if (blocks.length < maxBlocks) {
   // order without retaining millions of speculative roots in memory.
   if(blocks.length<maxBlocks)for(const w of pointers()){
     if(prioritized.has(w))continue;
+    const watched=watchPointerTargets.get(w);
+    if(watched)watched.rawAttempts++;
     drain([{addr:w&~1,thumb:!!(w&1),auditRoot:auditPath?"pointer-scan":undefined}],undefined,"pointer-scan");
     examined++;
     if(blocks.length>=maxBlocks)break;
   }
+  rawPointerExamined=examined;
   console.error(`[recomp] semillas de punteros examinadas: ${examined}; bloques: ${blocks.length}`);
 }
 
@@ -2643,6 +2673,11 @@ if (javaDir) {
     }
     const aliases=blocks.filter(b=>b.aliasOf!==undefined);
     const allKeys=new Set(blocks.map(b=>b.key));
+    if(watchPointerTargets.size)summary.pointerSchedule={
+      scope:"aligned ROM-word candidates; observation only, not a reachability or permission proof",
+      candidates:pointerWordsFound,rawExamined:rawPointerExamined,
+      targets:Array.from(watchPointerTargets.values(),r=>({...r,emitted:allKeys.has(r.key)})),
+    };
     const installedByMode={arm:0,thumb:0},aliasesByMode={arm:0,thumb:0},byTransfer={};
     for(const alias of aliases)aliasesByMode[alias.key&1?"thumb":"arm"]++;
     for(const row of installedFlow){
