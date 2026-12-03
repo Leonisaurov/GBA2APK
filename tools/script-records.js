@@ -1,9 +1,10 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-candidates");
+const lookahead=require("./script-lookahead");
 const ROM=0x08000000,HEADER=0xc0,hex=v=>"0x"+(v>>>0).toString(16);
 
 function prepare(rom,world=[]){
-    const plans=[],sites=new Map(),targets=new Set(),messageSources=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+    const plans=[],sites=new Map(),targets=new Set(),messageSources=[],lookaheadSites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
         ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
     const lit=p=>{
@@ -119,7 +120,7 @@ function prepare(rom,world=[]){
             }
             if(!width||p<runner+120&&runner<p+width||p<field+(role==="lock"?40:role==="message-wait"?14:50)&&field<p+width||
                 p<base-ROM+4*length&&base-ROM<p+width)return null;
-            return {tag,width};
+            return {tag,width,contextSlot:width===164?literal(p+22,4):undefined};
         }
         for(let i=0;i<length;i++){
             const target=w(base-ROM+4*i),a=target-ROM-1;
@@ -436,6 +437,7 @@ function prepare(rom,world=[]){
         coordinateDescriptors=world.flatMap(p=>[...(p.coordinates?.keys()??[])].map(a=>a-ROM));
     for(const model of launches.values()){
         const standard=new Map(),provedBytes=new Set(),provedHandlers=new Set(),stdSites=new Set(),nativeYields=new Set();
+        const ownedLookaheads=[];
         const commands=[...model.streams.values()].flat(),messageCommands=new Map(),owned=new Map(),closed=new Map(),acceptedMessages=[];
         // Legacy traversal keeps its own 48-stream limit. Admit this
         // bounded family atomically, independently of root order.
@@ -480,6 +482,8 @@ function prepare(rom,world=[]){
                     if([...owned.keys()].some(a=>a>=lo&&a<hi)||
                         [...model.messages.stds.values()].some(({first,end})=>first<hi&&lo<end))continue;
                     nativeYields.add(y.tag);
+                    const proof=y.contextSlot===undefined?null:lookahead.prove(rom,y);
+                    if(proof)ownedLookaheads.push(proof);
                 }
             }else provedHandlers.clear();
         }
@@ -536,7 +540,13 @@ function prepare(rom,world=[]){
             }
             for(const {at,reg,src} of reads??[])more.set(at,{reg,src,plus:0});
         }
-        const i=plans.push({bytes,callbacks,streams:model.streams,coordinatePrefixes,standard,provedBytes,provedHandlers})-1;
+        const i=plans.push({bytes,callbacks,streams:model.streams,coordinatePrefixes,standard,provedBytes,provedHandlers,
+            commandStarts:new Set(commands.map(c=>c.offset)),lookahead:ownedLookaheads.length>0})-1;
+        ownedLookaheads.forEach(proof=>{
+            const body=lookahead.emit(proof,i);
+            const prior=lookaheadSites.get(proof.site);
+            lookaheadSites.set(proof.site,prior!==undefined&&prior!==body?null:body);
+        });
         const {runner,halfRead}=model;
         for(const [at,reg,src] of [[runner+84,1,2],[halfRead+4,0,2],[halfRead+10,1,2]])
             sites.set(ROM+at,`R[${reg}]=NativeScriptRecords.byte${i}(g,R[${src}]);`);
@@ -546,6 +556,7 @@ function prepare(rom,world=[]){
         for(const v of callbacks.values())targets.add(v);
         for(const v of nativeYields)targets.add(v);
     }
+    lookaheadSites.forEach((body,site)=>{if(body&&!sites.has(site))sites.set(site,body);});
     return {plans,sites,targets,messageSources};
 }
 
@@ -583,7 +594,7 @@ function admitSpecialCalls(plans,approved,admittedVars){
 }
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeScriptRecords {"];
-    for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers}] of plans.entries()){
+    for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers,commandStarts,lookahead}] of plans.entries()){
         const ordered=[...bytes].sort((a,b)=>a[0]-b[0]),parts=[];
         for(let k=0;k<ordered.length;k+=64)parts.push(ordered.slice(k,k+64));
         out.push(`static int byte${i}(Game g,int p){`);
@@ -595,6 +606,12 @@ function emit(dir,plans){
                 ...part.map(([a,v])=>`case ${hex(a)}:return ${provedBytes?.has(a)?`g.readProvedCartByte(p,${v})`:v};`),"default:return g.rb(p);}}");
         out.push(`static int handler${i}(Game g,int p){switch(p){`,
             ...[...callbacks].map(([a,v])=>`case ${hex(a)}:return ${provedHandlers?.has(a)?`g.readProvedCartWord(p,${hex(v)})`:hex(v)};`),"default:return g.rw(p);}}");
+        if(lookahead&&commandStarts?.size){
+            const approved=[...commandStarts].sort((a,b)=>a-b);
+            out.push(`static int command${i}(Game g,int p){switch(p){`);
+            approved.forEach(a=>out.push(`case ${hex(a)}:return g.readProvedCartByte(p,${bytes.get(a)});`));
+            out.push("default:return g.rb(p);}}");
+        }
         if(standard?.size)out.push(`static int standard${i}(Game g,int p){switch(p){`,
             ...[...standard].map(([a,v])=>`case ${hex(a)}:return g.readProvedCartWord(p,${hex(v)});`),"default:return g.rw(p);}}");
     }
