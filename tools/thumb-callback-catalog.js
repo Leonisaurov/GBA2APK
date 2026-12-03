@@ -1942,4 +1942,81 @@ function objectMethods(rom){
     }
     return {sites,tables,results,resultSites};
 }
-module.exports={inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,transitionPairCatalog,initArrayCallbacks,timedPhaseCallbacks,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+// Counted event serializers are callbacks, not a same-mode jump table.
+// Match the unsigned event window, the competing sentinel/fixed route,
+// and a second exact packet reader of the same immutable pointer vector.
+function serializerCallbacks(rom){
+    const sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+        ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const a=((p+4)&~3)+4*(h(p)&255);return ok(a,4)?w(a):null;
+    };
+    const call=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const branch=(p,op)=>ok(p,2)&&(h(p)&0xff00)===op?p+4+((h(p)<<24)>>23):-1;
+    const ram=a=>a!==null&&!(a&3)&&(a>=0x02000000&&a<=0x0203fffc||a>=0x03000000&&a<=0x03007ffc);
+    const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
+    const aliases=new Map(),hex=n=>"0x"+(n>>>0).toString(16);
+    for(const p of find(rom,0xffff,0x6812,HEADER+14,rom.length-9)){
+        const table=lit(p-14,0),state=lit(p-6,4),veneer=call(p+2);
+        if(table===null||!ram(state)||!eq(p-12,[0x882a,0x0092,0x1812])||
+           !eq(p-4,[0x6820,0x1d29,0x6812])||!eq(p+6,[0x6020])||!eq(veneer,[0x4710]))continue;
+        const k=table+":"+veneer,a=aliases.get(k)??[];
+        a.push({at:p-14,bytes:22});aliases.set(k,a);
+    }
+    for(const p of find(rom,0xffff,0x680a,HEADER+86,rom.length-14)){
+        const f=p-16,table=lit(f+6,0),cursor=lit(f+12,0),clear=lit(f,1),veneer=call(p+4);
+        const a=aliases.get(table+":"+veneer);
+        if(table===null||!ram(cursor)||!ram(clear)||clear===cursor||!a?.length||
+           !eq(f+2,[0x2000,0x6008])||!eq(f+8,[0x00a1,0x1809])||
+           !eq(f+14,[0x6800,0x680a,0x1c29])||!eq(veneer,[0x4710])||
+           !ok(f-68,16)||(h(f-68)&0xff00)!==0x2c00||
+           !eq(f-64,[0x1c20])||!ok(call(f-62),2)||
+           (h(f-58)&0xff00)!==0x2c00||branch(f-56,0xd100)!==f)continue;
+        const sentinel=h(f-68)&255,fixed=h(f-58)&255,skip=branch(f-66,0xd000);
+        const fixedPC=f-38,fixTable=lit(fixedPC-2,1);
+        if(skip<=p+8||!ok(skip,2)||fixTable!==table||!eq(fixedPC,[0x680a|(fixed<<6)]))continue;
+        let start=-1,lo=-1,hi=-1;
+        // Whole frame's original selector is u16 R0. Bound the first
+        // checked route by subtraction before the call chain. The live
+        // guard below remains authoritative if side-entry or clobber occurs.
+        for(let q=f-170;q>=Math.max(HEADER,f-384);q-=2){
+            if(!eq(q,[0xb530,0x1c0d,0x0400,0x0c04])||!ok(q+46,12)||
+               (h(q+46)&0xfe3f)!==0x1e20||!eq(q+48,[0x0400,0x0c00])||
+               (h(q+52)&0xff00)!==0x2800||!eq(q+54,[0xd900])||
+               (h(q+56)&0xf800)!==0xe000)continue;
+            const out=q+60+((h(q+56)<<21)>>20);
+            if(out<=p+8||!ok(out,2))continue;
+            start=q;lo=(h(q+46)>>>6)&7;hi=lo+(h(q+52)&255);break;
+        }
+        const b=table-BASE,bytes=4*(hi+1);
+        if(start<0||lo<1||hi-lo<2||hi>=64||sentinel<lo||sentinel>hi||
+           fixed<lo||fixed>hi||fixed>31||sentinel===fixed||(b&3)||!ok(b,bytes)||
+           overlaps(b,bytes,start,p+8-start)||overlaps(b,bytes,veneer,2)||
+           !a.some(x=>!overlaps(x.at,x.bytes,start,p+8-start)&&!overlaps(x.at,x.bytes,b,bytes)))continue;
+        const cases=[],targets=new Set();
+        let valid=true;
+        for(let j=lo;j<=hi;j++){
+            if(j===sentinel||j===fixed)continue;
+            const v=w(b+4*j),q=(v&~1)-BASE;
+            if(v!==0){
+                const framed=ok(q,4)&&(h(q)&0xff00)===0xb500&&(h(q)&15)===0;
+                const tiny=ok(q,14)&&(h(q)&0xff00)===0x2100&&eq(q+2,[0x8001])&&
+                    lit(q+4,1)!==null&&eq(q+6,[0x8809,0x8041,0x3004,0x4770]);
+                const extent=tiny?14:4;
+                if(!(v&1)||(!framed&&!tiny)||overlaps(q,extent,b,bytes)||
+                   overlaps(q,extent,start,p+8-start)||overlaps(q,extent,veneer,2)||
+                   a.some(x=>overlaps(q,extent,x.at,x.bytes))){valid=false;break;}
+                targets.add(v);
+            }
+            cases.push(`case ${j}:R[2]=g.readProvedCartWord(R[1],${hex(v)});break;`);
+        }
+        if(!valid||targets.size<2)continue;
+        sites.set(BASE+p,{targets,code:`if(R[4]>=${lo}&&R[4]<=${hi}&&R[1]==${hex(table)}+4*R[4]){switch(R[4]){${cases.join("")}default:R[2]=g.rw(R[1]);break;}}else{R[2]=g.rw(R[1]);}`});
+        if(sites.size>8)return new Map();
+    }
+    return sites;
+}
+module.exports={serializerCallbacks,inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,transitionPairCatalog,initArrayCallbacks,timedPhaseCallbacks,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};

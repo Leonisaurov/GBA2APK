@@ -477,6 +477,7 @@ const boundedAllocatedStates=thumbCallbacks?.boundedAllocatedStates(rom,taskWrit
 const publishedActorCatalog=thumbCallbacks?.publishedActorCatalog(rom);
 const stackCallbackCopies=thumbCallbacks?.stackCallbackCopies(rom);
 const effectCallbacks=thumbCallbacks?.effectCallbacks(rom);
+const serializerCallbacks=thumbCallbacks?.serializerCallbacks(rom);
 if(thumbCallbacks)for(const phase of [thumbCallbacks.nestedPhaseCallbacks(rom),thumbCallbacks.timedPhaseCallbacks(rom)])
 for(const [outer,rows] of phase.nested){
   if([outer,...rows].some(a=>effectCallbacks.banks.has(a)))continue;
@@ -1281,6 +1282,11 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
         const {source,rows,sourceReg=1}=stackCallbackCopies.sites.get(a);
         const restore=rows.map(({reg,t})=>`R[${reg}]=${t};`).join("");
         c=`if(R[${sourceReg}]==${source}){${restore}R[${sourceReg}]+=${4*rows.length};}else{ ${c} }`;
+      }
+      if(serializerCallbacks?.has(a)){
+        const plan=serializerCallbacks.get(a);
+        c=plan.code;
+        for(const target of plan.targets)seedTarget(target);
       }
       if(effectCallbacks?.sites.has(a)){
         const {base,reg,address=reg,bankReg,byte,half,delta=0,writeback}=effectCallbacks.sites.get(a);
