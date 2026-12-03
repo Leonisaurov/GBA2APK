@@ -31,5 +31,6 @@ jobs:
           java -version
           bash factory/check-module-closure.sh
           bash java/check-code-domains-audit.sh
+          node tools/tests/crt-audit-byte-coverage.js
           bash java/check-detached-probe.sh
           bash java/check-link-transports.sh

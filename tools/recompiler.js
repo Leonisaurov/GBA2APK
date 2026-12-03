@@ -2686,7 +2686,8 @@ if (javaDir) {
     summary.staticRamData={scope:"only modeled fields are initialized; other reads remain rejected",
       partialCopies:typedCrt.flatMap(p=>p.rows.filter(r=>r.partialData).map(r=>({
         row:r.tableRow,copySite:p.call,destination:r.destination,bytes:r.bytes,
-        typedBytes:4*r.offsets.length,unclassifiedBytes:r.bytes-4*r.offsets.length})))};
+        typedBytes:4*r.offsets.length,unclassifiedBytes:r.bytes-4*r.offsets.length,
+        byteCoverage:translationAudit.crtByteCoverage(r.bytes,r.offsets,r.booleanBytes)})))};
     if(thumbGnuStartupCopy){
       const wordGuardEmitted=blocks.some(b=>b.auditGnuCrtWordReads);
       summary.gnuStartupWordCopies={

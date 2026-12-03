@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "apotris-420-tested-routes",
+      "publicRelease": "Apotris 4.2.0, author-published GBA release",
+      "descriptor": {
+        "revision": "7eda29831676604c9755d1b534da5b9035d8553c",
+        "romSha256": "4691845d1b45608f162479b5e7d1eed56088dc7720d2591d74b274d5c103f83b",
+        "profileSha256": "0d8c52d0218e15bf5fa1b2aa333705e525cb49c7f2b502f0a7bb74b393cb23f8",
+        "runtime": "detached-jvm-empty-cartridge"
+      },
+      "state": "verified-exact-scope",
+      "requiredChecks": [
+        "played_f1450",
+        "fresh_process_f400",
+        "65536_sram_bytes_exact",
+        "absent_erased_21_captures_equal",
+        "played_record_differs_from_controls",
+        "truncated_rejected_before_ready",
+        "hold_blocks_second_before_placement",
+        "hold_swap_keeps_next_queue",
+        "game_over_done_play_again",
+        "restarted_piece_moves"
+      ],
+      "limit": "Hold, Game Over / restart, and normal battery save/reopen only; not every mode, Android, or complete game validation.",
+      "recipes": [
+        "experiments/apotris-battery-holdout/check.sh",
+        "java/check-apotris-gameplay.sh"
+      ]
+    },
+    {
+      "id": "zenf-continue-cursor-f140",
+      "publicRelease": "ZenF, pinned author-published GBA ROM",
+      "descriptor": {
+        "revision": "8597696bc3dca24e55ced5d8a9232b737f1b1afa",
+        "romSha256": "5622c454b8a03714eab09895e15d8768cf1d9b03ae2821c41892c39ec4bc1932",
+        "profileSha256": "0d8c52d0218e15bf5fa1b2aa333705e525cb49c7f2b502f0a7bb74b393cb23f8",
+        "runtime": "detached-jvm-empty-cartridge"
+      },
+      "state": "verified-exact-scope",
+      "requiredChecks": [
+        "f70_continue_vs_no_sram",
+        "f140_saved_tower_cursor_vs_no_buttons",
+        "f140_cursor_76_localized_rgb5_pixels",
+        "f70_f140_active_matches_historical"
+      ],
+      "limit": "Verification ends at the F140 cursor witness; no full game or later flatten/unflatten sequence is certified. The linked full-advanced recipe is a related tool, not proof it ran at this revision.",
+      "recipes": [
+        "java/check-zenf-advanced-replay.sh"
+      ]
+    },
+    {
+      "id": "snek-11-frozen-gameplay",
+      "publicRelease": "Snek v1.1, author-published GBA release",
+      "descriptor": {
+        "revision": null,
+        "romSha256": "953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140",
+        "profileSha256": "0d8c52d0218e15bf5fa1b2aa333705e525cb49c7f2b502f0a7bb74b393cb23f8",
+        "runtime": "detached-jvm-empty-cartridge"
+      },
+      "state": "frozen-not-head",
+      "requiredChecks": [
+        "f198_start",
+        "f231_up",
+        "f295_wall",
+        "f378_title_reset",
+        "f498_restart",
+        "f532_moves_after_restart",
+        "neutral_title_at_f560",
+        "fruit_grows_four_to_five",
+        "new_process_normal_save_record_eight_vs_four"
+      ],
+      "limit": "Exact historical detached cycle and record only. A new game shows the record; this is not active-board restore, HEAD, Android or global mGBA parity.",
+      "recipes": [
+        "experiments/snek-restart-control/README.md",
+        "experiments/snek-sram-record/README.md"
+      ]
+    }
+  ]
+}

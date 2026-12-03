@@ -313,3 +313,35 @@ module.exports.thumbTargetContext=function(op,previous){
     }
     return {register,preceding};
 };
+
+// Report explicitly planned byte lanes, not coverage inferred from zeros or
+// adjacent words. Merge half-open ranges without allocating one entry per byte.
+module.exports.crtByteCoverage=function(bytes,words,lanes=[]){
+    if(!Number.isSafeInteger(bytes)||bytes<0)throw new Error("invalid CRT copy length");
+    const ranges=[];
+    const put=(from,width)=>{
+        if(!Number.isSafeInteger(from)||from<0||from>bytes-width)
+            throw new Error("CRT lane outside the planned copy");
+        ranges.push([from,from+width]);
+    };
+    for(const from of words){if(from%4!==0)throw new Error("unaligned CRT word");put(from,4);}
+    for(const [from] of lanes)put(from,1);
+    ranges.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+    let bound=0,represented=0,unrepresentedRangeCount=0;
+    const unrepresentedRangeExamples=[];
+    const gap=(from,to)=>{
+        if(from>=to)return;
+        unrepresentedRangeCount++;
+        if(unrepresentedRangeExamples.length<24)
+            unrepresentedRangeExamples.push({offset:from,bytes:to-from});
+    };
+    for(const [from,to] of ranges){
+        if(to<=bound)continue;
+        gap(bound,from);
+        represented+=to-Math.max(from,bound);
+        bound=to;
+    }
+    gap(bound,bytes);
+    return {representedByteLanes:represented,unrepresentedByteLanes:bytes-represented,
+        unrepresentedRangeCount,unrepresentedRangeExamples};
+};
