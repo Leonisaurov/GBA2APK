@@ -26,6 +26,13 @@ ends the generation; neither unchanged bytes nor republishing the slot can
 restore it without a new trusted activation. Tests cover each dependency
 through mirrored byte/halfword effects and an adjacent nonoverlap.
 
+`commitAllocation` observes the actual word write to the binding before
+validating the return value. In particular, `index == count` never becomes
+an activation, even if the guest stores the one-past-end row or reuses an
+old row value. The write revokes the earlier binding but leaves an
+independent live row alone. A successful claim must also name the exact
+computed row and its observed active state; these remain trusted inputs.
+
 Identity, generations, activation and actual reads/writes are model
 inputs from a trusted observation layer, not derived from emitted code.
 Neither the allocator's success nor the identity of these ranges is yet

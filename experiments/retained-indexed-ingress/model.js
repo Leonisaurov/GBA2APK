@@ -69,6 +69,18 @@ function create(entries) {
    if(s.lo<r.active+1&&r.active<s.end)r.activeEpoch={};
   }
  }
+ function commitAllocation(entry,event,owner,task,binding){
+  // A guest may publish even the one-past-arena failure result. Observe
+  // the real write first so a failed reuse cannot leave an older lease live.
+  if(!event||!u32(event.field)||!Number.isInteger(event.width)||event.width<1)return 'unproved-write';
+  store(event.field,event.width);
+  if((event.field&3)||event.width!==4)return 'unproved-write';
+  const d=descriptors.get(entry), actual=span(event.field,4), expected=span(binding?.ownerRow,4);
+  if(!d||!actual||!expected||actual.lo!==expected.lo||(binding.ownerRow&3))return 'unproved-binding';
+  if(event.index===d.count)return 'exhausted';
+  if(event.rowActive!==true||!activate(entry,event.index,event.rawRow,owner,task,binding))return 'unproved-row';
+  return 'activated';
+ }
  function publish(entry,index,raw,owner,task,target){
   const i=indexed(entry,index,raw),r=i&&current(i);
   if(!r?.live||r.owner!==owner||r.task!==task||r.slot!==i.slot||!u32(target)||!(target&1))return null;
@@ -90,6 +102,6 @@ function create(entries) {
      ![p,s].every(x=>x.epoch===r.epoch&&x.slotEpoch===r.slotEpoch&&x.activeEpoch===r.activeEpoch))return false;
   return true; // diagnostic only; no one-shot dispatch token produced here
  }
- return {activate,deactivate,store,publish,sample,corroborate};
+ return {activate,deactivate,store,commitAllocation,publish,sample,corroborate};
 }
 module.exports=create;

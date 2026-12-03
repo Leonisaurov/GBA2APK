@@ -65,4 +65,30 @@ for(const [address,width] of hits){
  assert.equal(m.corroborate(before,m.sample(['main'],index,raw,true,target)),false);
 }
 assert.equal(Object.hasOwn(m,'dispatch'),false);
+// An allocator may store one-past-end on failure. Treat the committed
+// binding lane as a real invalidation, not a successful generation.
+const event={index,rawRow:raw,field:0x02041000,width:4,rowActive:true};
+assert.equal(m.commitAllocation('main',event,newOwner,newTask,binding),'activated');
+const ca=m.publish('main',index,raw,newOwner,newTask,target),cs=m.sample(['main'],index,raw,true,target);
+assert.ok(m.corroborate(ca,cs));
+const otherIndex=4,otherRow=d.base+otherIndex*d.stride;
+const otherBinding=Object.fromEntries(Object.entries(binding).map(([key,value])=>[key,value+0x20]));
+assert.equal(m.commitAllocation('main',{...event,index:otherIndex,rawRow:otherRow,field:event.field+0x20},
+ oldOwner,oldTask,otherBinding),'activated');
+const ca2=m.publish('main',otherIndex,otherRow,oldOwner,oldTask,target),cs2=m.sample(['main'],otherIndex,otherRow,true,target);
+assert.ok(m.corroborate(ca2,cs2));
+assert.equal(m.commitAllocation('main',{...event,index:d.count,rawRow:d.base+d.count*d.stride},
+ newOwner,newTask,binding),'exhausted');
+assert.equal(m.corroborate(ca,cs),false);
+assert.ok(m.corroborate(ca2,cs2));
+assert.equal(m.commitAllocation('main',{...event,index:d.count,rawRow:raw},newOwner,newTask,binding),'exhausted');
+assert.equal(m.commitAllocation('main',{...event,field:event.field+4},newOwner,newTask,binding),'unproved-binding');
+assert.equal(m.commitAllocation('main',{...event,rowActive:false},newOwner,newTask,binding),'unproved-row');
+assert.equal(m.commitAllocation('main',{...event,rawRow:raw+d.stride},newOwner,newTask,binding),'unproved-row');
+assert.equal(m.commitAllocation('main',event,newOwner,newTask,binding),'activated');
+assert.equal(m.corroborate(ca,m.sample(['main'],index,raw,true,target)),false);
+const pc=m.publish('main',index,raw,newOwner,newTask,target),sc=m.sample(['main'],index,raw,true,target);
+assert.ok(m.corroborate(pc,sc));
+assert.equal(m.commitAllocation('main',{...event,field:event.field+1,width:1},newOwner,newTask,binding),'unproved-write');
+assert.equal(m.corroborate(pc,sc),false);
 console.log('PASS indexed scheduler evidence; physical aliases, split owner binding, ABA and uncertain entry checked');
