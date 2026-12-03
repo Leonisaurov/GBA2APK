@@ -201,7 +201,8 @@ const localArmPlans=localArmDispatchArg?localArmModule.find(rom):[],localArmLoad
 const scriptRecordsModule=noCartridge&&javaDir?require("./script-records"):null;
 const worldLayoutModule=noCartridge&&javaDir?require("./world-layout"):null;
 const worldLayout=worldLayoutModule?.prepare(rom);
-const countedPairTemplate=noCartridge&&javaDir?require("./counted-pair-template").prepare(rom):null;
+const countedPairSwitchPools=new Map();
+const countedPairTemplate=noCartridge&&javaDir?require("./counted-pair-template").prepare(rom,countedPairSwitchPools):null;
 const scriptRecords=scriptRecordsModule?.prepare(rom,worldLayout?.plans);
 const thumbEnumModule=noCartridge&&javaDir?require("./thumb-enum-tables"):null;
 const thumbEnums=thumbEnumModule?.prepare(rom,worldLayout?.plans);
@@ -1457,7 +1458,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
         if(i===undefined){
           // BLS can open a separate block beginning at the table literal.
           const plan=pcRelativeLoad&&n<4?localThumbModule.inspectBoundedPcRelative(rom,off):
-            n===1?localThumbModule.inspectScaledBeforeBound(rom,off):localThumbModule.inspect(rom,off);
+            n===1?localThumbModule.inspectScaledBeforeBound(rom,off):localThumbModule.inspect(rom,off,countedPairSwitchPools.get(off));
           if(plan){
             i=localThumbPlans.length;
             localThumbPlans.push(plan);localThumbLoads.set(a,i);

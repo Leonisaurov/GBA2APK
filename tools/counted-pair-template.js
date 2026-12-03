@@ -1,7 +1,7 @@
 "use strict";
 const find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0,hex=n=>"0x"+(n>>>0).toString(16);
-function prepare(rom){
+function prepare(rom,switchPools){
     const sites=new Map(),size=rom.length,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const fit=(p,n)=>p>=HEADER&&p+n<=size;
     const eq=(p,ops)=>fit(p,2*ops.length)&&ops.every((v,i)=>h(p+2*i)===v);
@@ -67,7 +67,30 @@ function prepare(rom){
             sites.set(ROM+p+24+off/2,
                 `R[${d}]=R[0]==${base}?g.readProvedCartWord(${addr},${hex(w(data+off))}):g.rw(${addr});`);
         }
-        if(sites.size>32)return new Map();
+        // The exact same initializer may finish by indexing the published
+        // row again, writing a lane, then dispatching a narrowed helper
+        // return. Its preceding LDRs already independently used five
+        // literal cells. Pass only their instruction sites to the switch
+        // recognizer. It still verifies the table, complete gaps and targets.
+        if(switchPools&&fit(p+66,32)&&
+           eq(p+66,[0x8820,0x6819,0x00c0,0x1840,0x7002])&&
+           (h(p+76)&0xf800)===0xf000&&(h(p+78)&0xf800)===0xf800&&
+           eq(p+80,[0x0600,0x0e00])&&(h(p+84)&0xff00)===0x2800&&
+           (h(p+86)&0xff00)===0xd800&&eq(p+88,[0x0080])&&
+           lit(p+90,1)&&eq(p+92,[0x1840,0x6800,0x4687])){
+            const helper=p+80+((h(p+76)<<21)>>9)+2*(h(p+78)&2047),
+                cells=[slot,count,otherCursor,source,cursor], pointer=lit(p+90,1),
+                table=pointer.value-ROM, entries=(h(p+84)&255)+1;
+            if(fit(helper,2)&&!(helper>=frame&&helper<p+98)&&!overlap(helper,2,data,8)&&
+               fit(table,4*entries)&&!overlap(helper,2,table,4*entries)&&
+               ![...cells,pointer].some(x=>overlap(helper,2,x.at,4))){
+                if(new Set(cells.map(x=>x.at)).size===cells.length){
+                    const offsets=[0,4,12,22,46];
+                    switchPools.set(p+94,{loads:cells.map((x,i)=>({site:p+offsets[i],slot:x.at}))});
+                }
+            }
+        }
+        if(sites.size>32){switchPools?.clear();return new Map();}
     }
     return sites;
 }

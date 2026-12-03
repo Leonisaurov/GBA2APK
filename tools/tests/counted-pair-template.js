@@ -47,9 +47,38 @@ for(const [id,frame,q,data] of [[0,0x244,0x606,0xc14],[1,0x302,0x746,0xd40]]){
         x=>x.writeUInt16LE(0x4770,q+192),
         x=>x.writeUInt16LE(0xd100,frame+22),
     ]){const reject=Buffer.from(b);edit(reject);assert.equal(prepare(reject).size,0);}
+    const switched=Buffer.from(b),shared=(p+101)&~3,helper=p+210;
+    const sh=(a,...ops)=>ops.forEach((v,i)=>switched.writeUInt16LE(v,a+2*i));
+    [[0,1,0,slot],[4,5,4,count],[12,2,8,other],[22,0,12,R+data],
+        [46,4,16,cursor],[58,3,0,slot],[90,1,20,R+shared+24]].forEach(([off,reg,d,value])=>{
+        const at=p+off,cell=shared+d;
+        sh(at,0x4800|(reg<<8)|((cell-((at+4)&~3))>>2));
+        switched.writeUInt32LE(value,cell);
+    });
+    const delta=helper-(p+80);
+    sh(p+66,0x8820,0x6819,0x00c0,0x1840,0x7002,0xf000|((delta>>12)&2047),
+        0xf800|((delta>>1)&2047),0x0600,0x0e00,0x2804,0xd830,0x0080);
+    sh(p+92,0x1840,0x6800,0x4687);
+    sh(helper,0x4770);
+    const receipts=new Map();
+    assert.equal(prepare(switched,receipts).size,2);
+    assert.deepEqual([...receipts],[[p+94,{loads:[0,4,12,22,46].map((off,i)=>({site:p+off,slot:shared+4*i}))}]]);
+    for(const [off,op] of [[68,0x6821],[74,0x7042],[76,0x46c0],[82,0x0dc0],[86,0xda30],[96,0x4700]]){
+        const reject=Buffer.from(switched),found=new Map();
+        reject.writeUInt16LE(op,p+off);
+        assert.equal(prepare(reject,found).size,2);
+        assert.equal(found.size,0);
+    }
+    for(const nonCode of [shared,shared+20,shared+24]){
+        const reject=Buffer.from(switched),found=new Map(),disp=nonCode-(p+80);
+        reject.writeUInt16LE(0xf000|((disp>>12)&2047),p+76);
+        reject.writeUInt16LE(0xf800|((disp>>1)&2047),p+78);
+        assert.equal(prepare(reject,found).size,2);
+        assert.equal(found.size,0);
+    }
     if(out){
         fs.writeFileSync(out+"/pair-"+id+".gba",b);
         fs.writeFileSync(out+"/pair-"+id+".expect",[rows,R+ret,row0,row1].join(" ")+"\n");
     }
 }
-console.log("PASS two relocated counted template sites and 13 structural rejects each");
+console.log("PASS two relocated counted templates, owned switch literals, and separate rejection controls");

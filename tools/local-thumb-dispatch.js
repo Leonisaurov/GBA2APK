@@ -569,7 +569,33 @@ function pairedDrawAbsolute(rom,p){
 exports.inspectScaledBeforeBound=scaledBeforeBoundAbsolute;
 exports.inspectBoundedPcRelative=boundedPcRelative;
 
-exports.inspect=function(rom,p){
+// Owns only the partition of data before the switch table, never a
+// new executable entry. The caller supplies independently established
+// literal accesses for this exact transfer. Re-decode them here so an
+// adjacent slot, fabricated offset, or partial word cannot be admitted.
+function partitionOwnedPrefix(h,p,cmp,next,pool,selector,receipt){
+    const aligned=(next+3)&~3,loads=receipt?.loads;
+    if(cmp<0xc4||!Array.isArray(loads)||loads.length<1||loads.length>8||
+       (h(cmp-4)&0xffc7)!==(0x0600|selector)||
+       h(cmp-2)!==(0x0e00|(selector<<3)|selector))return null;
+    const slots=new Set(),code=new Set(),pad=x=>x===0||x===0x46c0;
+    for(const access of loads){
+        if(!access)return null;
+        const {site,slot}=access;
+        if(!Number.isInteger(site)||!Number.isInteger(slot)||(site&1)||(slot&3)||
+           site<Math.max(0xc0,p-128)||site>=cmp-4||slot<aligned||slot+4>pool||
+           code.has(site)||slots.has(slot))return null;
+        const load=h(site);
+        if((load&0xf800)!==0x4800||((site+4)&~3)+4*(load&255)!==slot||
+           pad(h(slot))&&pad(h(slot+2)))return null;
+        slots.add(slot);code.add(site);
+    }
+    if(pool-aligned-4*slots.size>8)return null;
+    for(let at=next;at<pool;at+=2)if(!slots.has(at&~3)&&!pad(h(at)))return null;
+    return slots;
+}
+
+exports.inspect=function(rom,p,receipt){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
     if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??scaledBeforeBoundAbsolute(rom,p)??retainedAbsolute(rom,p)??stackTableAbsolute(rom,p)??pairedDrawAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
@@ -583,7 +609,8 @@ exports.inspect=function(rom,p){
        (sum!==(0x1800|(base<<6)|(rd<<3)|rd)&&sum!==(0x1800|(rd<<6)|(base<<3)|rd))||
        h(p)!==(0x6800|(rd<<3)|rd)||h(p+2)!==(0x4687|(rd<<3)))return null;
     const pool=(p&~3)+4*(literal&255),next=p+4;
-    if(pool<next||pool-((next+3)&~3)>8||pool+(adr?8:12)>rom.length)return null;
+    if(pool<next||pool+(adr?8:12)>rom.length)return null;
+    const extended=pool-((next+3)&~3)>8;
     const selector=(shift>>>3)&7;
     let cmpAt=-1,fallback=null;
     if(p>=0xca&&(h(p-8)&0xff00)===0xd800&&(h(p-10)&0xff00)===(0x2800|(selector<<8))){
@@ -592,6 +619,8 @@ exports.inspect=function(rom,p){
         (h(p-12)&0xff00)===(0x2800|(selector<<8))){
         cmpAt=p-12;fallback=p-4+((h(p-8)<<21)>>20);
     }
+    const owned=extended&&!adr&&fallback!==null?partitionOwnedPrefix(h,p,cmpAt,next,pool,selector,receipt):null;
+    if(extended&&!owned)return null;
     // LDRB-based switches may place a second, proven RAM literal alongside
     // the table pointer. Permit exactly its controlled word, not arbitrary
     // bytes in the local constant pool.
@@ -768,7 +797,7 @@ exports.inspect=function(rom,p){
         }
     }
     for(let at=next;at<pool;at+=2)
-        if(at!==prefixLiteral&&at!==prefixLiteral+2&&at!==rowLiteral&&at!==rowLiteral+2&&
+        if(!owned?.has(at&~3)&&at!==prefixLiteral&&at!==prefixLiteral+2&&at!==rowLiteral&&at!==rowLiteral+2&&
             h(at)!==0&&h(at)!==0x46c0)return null;
     const table=pool+(adr?0:4);
     if(!adr&&w(pool)!==ROM+table)return null;
@@ -794,7 +823,7 @@ exports.inspect=function(rom,p){
         targets.push(ROM+target);
     }
     return {rd,table:ROM+table,targets,fallback:fallback===null?null:ROM+fallback,
-        ...(signedRowPrefix?{unprovedTransferEntry:true,effectiveReadOnMiss:true}:{})};
+        ...(signedRowPrefix||owned?{unprovedTransferEntry:true,effectiveReadOnMiss:true}:{})};
 };
 
 const owner=i=>"B"+(i>>>5);
