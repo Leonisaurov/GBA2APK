@@ -1650,6 +1650,17 @@ function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
             !eq(f+36,[0x1c50,0x0600,0x0e02,0x2a0f,0xd9ec,0x2000,0xbc10,0xbc02,0x4708]))continue;
         lookup.add(f);
     }
+    // The row-walking Find form uses a different ABI from the
+    // preexisting lookup: u8 row ID on hit, exactly 255 after all 16
+    // rows miss. Record its arena independently of the zero-miss form.
+    const lookupMissFF=new Map();
+    for(const p of find(rom,0xffff,0x4298,HEADER+16,rom.length-28)){
+        const f=p-16,arena=lit(f+6,1);
+        if(!readers.has(arena)||!eq(f,[0xb500,0x1c03,0x2200])||
+           !eq(f+8,[0x7908,0x2801,0xd108,0x6808,0x4298,0xd105,0x0610,0x0e00,0xe007])||
+           !eq(f+32,[0x3128,0x3201,0x2a0f,0xddef,0x20ff,0xbc02,0x4708]))continue;
+        lookupMissFF.set(f,arena);
+    }
     const branchPublished=new Set(),preserves=require("./sprite-layout").preservesArgument;
     function selectedArguments(call,reg){
         const stop=call-4;
@@ -1737,6 +1748,28 @@ function discoverTaskTargets(rom,flowTargets=null,taskWriters=null){
                 if((guard&0xfe00)===0xd000&&g>=3&&g<=32&&(hasShift?idx===(h(p-10)&7)&&idx!==reg:idx===0)&&
                     eq(check-2,[mov])&&lookup.has(bl(check))&&eq(check+4,[0x0600]))v=lit(check-4,reg);
             }
+        }
+        if(v===null&&args===p-4&&ok(p-54,58)&&(mov&0xffc7)===0x1c00&&reg>=4){
+            // Framed mode gate, saved literal, exact lookup call and
+            // miss-only fallthrough to the independently verified writer.
+            // Neither the hit branch nor lookup-only users nominate a root.
+            const q=p-20,f=q-34,save=h(f),norm=h(p-10),idx=norm&7,
+                modeBase=lit(f+20,0);
+            const dest=(at,op)=>((h(at)&0xff00)===op)?at+4+((h(at)<<24)>>23):-1;
+            const first=dest(f+18,0xd000),second=dest(f+32,0xd900),hit=dest(p-6,0xd100),
+                beyond=at=>at>=p+4&&at<=p+160&&ok(at,2);
+            const arena=lookupMissFF.get(bl(q+4)),literal=lit(q,reg);
+            const pool=((q+4)&~3)+4*(h(q)&255),target=(literal&~1)-BASE;
+            if((save&0xff00)===0xb500&&idx>=4&&idx!==reg&&
+               (save&((1<<reg)|(1<<idx)|0x40))===((1<<reg)|(1<<idx)|0x40)&&
+               eq(f+2,[0x1c06])&&(h(f+4)&0xff00)===0x2000&&(h(f+6)&0xf83f)===0&&ok(bl(f+8),2)&&
+               eq(f+12,[0x0600,0x0e00,0x2801])&&(modeBase>=0x02000000&&modeBase<0x02040000||modeBase>=0x03000000&&modeBase<0x03008000)&&
+               eq(f+22,[0x7800,0x3802,0x0600,0x0e00,0x2801])&&beyond(first)&&beyond(second)&&beyond(hit)&&
+               eq(q+2,[mov])&&arena!==undefined&&arena===writers.get(bl(p))&&
+               eq(p-12,[0x0600,0x0e00|idx,0x28ff|idx<<8])&&
+               literal!==null&&(literal&1)&&ok(target,4)&&
+               (target+4<=f||target>=p+4)&&(pool+4<=f||pool>=p+4)&&
+               (target+4<=pool||target>=pool+4))v=literal;
         }
         const t=v-BASE-1;
         if(!(v&1)||!ok(t,4)||t>=p-4&&t<=p+4)continue;
