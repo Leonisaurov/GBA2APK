@@ -548,12 +548,21 @@ const scriptMovementCandidates=messageTails.flatMap(t=>{
   const proof=scriptMovementModule.prove(rom,request,()=>false);
   return proof&&proof.action.staticCallers?[{t,request,proof}]:[];
 });
+const scriptMovementNext=scriptMovementCandidates.length?require("./script-movement-next"):null;
+const followingMovements=scriptMovementNext?.discover(rom,scriptMovementCandidates.map(({t,proof})=>({
+  previous:proof,runner:t.runner,base:t.base,end:t.end
+})))??[];
+const laterMovementCandidates=followingMovements.flatMap(n=>{
+  if(!n.movementRequest)return [];
+  const proof=scriptMovementModule.prove(rom,n.movementRequest,()=>false);
+  return proof&&proof.action.staticCallers?[{n,proof}]:[];
+});
 const scriptMovementRead=scriptMovementCandidates.length?require("./script-movement-read"):null;
 const scriptMovementMask=scriptMovementRead?require("./script-movement-mask"):null;
 const maskBankProofs=scriptMovementMask?.prove(rom,scriptMovementCandidates.map(({proof})=>proof))??[];
 const scriptMaskBankAt=a=>maskBankProofs.some(p=>a>=p.base&&a<p.base+64);
-const movementReadCandidates=scriptMovementRead?.prove(rom,scriptMovementCandidates.map(({proof})=>proof))??[];
-const movementRoots=scriptMovementCandidates.flatMap(({proof:p})=>[
+const movementReadCandidates=scriptMovementRead?.prove(rom,[...scriptMovementCandidates,...laterMovementCandidates].map(({proof})=>proof))??[];
+const movementRoots=[...scriptMovementCandidates,...laterMovementCandidates].flatMap(({proof:p})=>[
   p.apply.handler,p.wait.handler,p.wait.continuation,p.task.callback,p.action.dispatcher|1,...p.action.states
 ]);
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
@@ -2240,7 +2249,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2697,6 +2706,62 @@ if (javaDir) {
   }
   const stagedMessageOwners=new Map(),scriptMovementCells=[];
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
+  const installedMovementReads=new Map();
+  function stageNativeMovement(plan,index,compiled,t,p,prefix=[]){
+        // Selector/table cells are witnesses for ordinary code
+        // nomination only. This step emits just the separately
+        // fenced two-byte stream, never those table cells.
+        if(animationFence.intersects(p.movement.start,2)||!p.action.staticCallers||![p.apply.handler,p.wait.handler,p.wait.continuation,p.task.callback,
+            p.action.dispatcher|1,...p.action.states].every(k=>compiled.has(k)))return;
+        const check=(off,reg,src,plus)=>
+          scriptRecords.sites.get(off)===`R[${reg}]=NativeScriptRecords.byte${index}(g,R[${src}]${plus?"+1":""});`;
+        if(![[6,6,0,0],[12,5,0,0],[18,4,0,1],[24,0,2,1]].every(
+          ([off,reg,src,plus])=>check(p.readers.word+off,reg,src,plus))||
+          !check(p.readers.half+4,0,2,0)||!check(p.readers.half+10,1,2,0))return;
+        const data=scriptMovementRead.prepare(movementReadCandidates.filter(x=>
+          x.site===p.task.read&&x.callback===p.task.callback&&x.source===p.movement.start&&x.action===p.movement.action),
+          animationFence.intersects);
+        if(data.cells.length!==1)return;
+        const a=p.task.read,guard=data.sites.get(a),h=romU16(a-ROM_BASE),find=[];
+        if(h!==0x7831||!guard)return;
+        const body=`  ${translateThumb(h,a,null)}`;
+        blocks.forEach(b=>{
+          if(!(b.key&1)||b.aliasOf!==undefined)return;
+          for(let i=0;i+1<b.lines.length;i++)
+            if(b.lines[i].startsWith("  /* 0x"+a.toString(16)+":")&&
+             (b.lines[i+1]===body||installedMovementReads.get(a)===guard&&b.lines[i+1]==="  "+guard))find.push([b,i+1]);
+        });
+        if(!find.length)return;
+        const make=(at,target,params,operands)=>({offset:at,opcode:rom.readUInt8(at-ROM_BASE),target,params,operands});
+        const movementRecords=[...prefix,make(p.apply.address,p.apply.handler,[2,4],[p.object.id,p.movement.start]),
+          make(p.wait.address,p.wait.handler,[2],[rom.readUInt16LE(p.wait.address-ROM_BASE+1)])];
+        if(!scriptRecordsModule.admitStagedEffects(plan,{base:t.base,end:t.end,records:movementRecords}))return;
+        find.forEach(([b,i])=>{b.lines[i]="  "+guard;});
+        installedMovementReads.set(a,guard);
+        animationFence.protect(p.movement.start,2);
+        scriptMovementCells.push(data.cells[0]);
+        // This bank is shared, but only the independently checked
+        // movement scheduler operations receive a typed scalar.
+        const mask=scriptMovementMask.prepare(scriptMovementMask.prove(rom,[p]),animationFence.intersectsExclusive);
+        if(mask.roles.length!==1)return true;
+        const maskPending=[],role=mask.roles[0];
+        blocks.forEach(b=>{
+          if(!(b.key&1)||b.aliasOf!==undefined)return;
+          for(let i=0;i+1<b.lines.length;i++){
+            const match=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[i]);
+            if(!match)continue;
+            const at=parseInt(match[1],16),replacement=mask.sites.get(at);
+            if(!replacement)continue;
+            const op=at===role.clear.site?0x680a:0x6808;
+            if(romU16(at-ROM_BASE)===op&&b.lines[i+1]===`  ${translateThumb(op,at,null)}`)
+              maskPending.push({at,b,i:i+1,replacement});
+          }
+        });
+        if(new Set(maskPending.map(x=>x.at)).size!==mask.sites.size)return true;
+        maskPending.forEach(({b,i,replacement})=>{b.lines[i]="  "+replacement;});
+        animationFence.protect(role.base,64);
+        return true;
+  }
   if(animationFence){
     // These are input spans with owned physical lengths, not decompressed
     // output lengths. This fence records conflicts with known ownership;
@@ -2816,57 +2881,13 @@ if (javaDir) {
                 const t=tails[0],candidates=scriptMovementCandidates.filter(x=>
                     x.t.frontier===t.frontier&&x.t.base===t.base&&x.t.end===t.end&&x.t.runner===t.runner);
                 if(candidates.length!==1)return;
-                // Selector/table cells are witnesses for ordinary code
-                // nomination only. This step emits just the separately
-                // fenced two-byte stream, never those table cells.
-                const p=candidates[0].proof;
-                if(animationFence.intersects(p.movement.start,2)||!p.action.staticCallers||![p.apply.handler,p.wait.handler,p.wait.continuation,p.task.callback,
-                    p.action.dispatcher|1,...p.action.states].every(k=>compiled.has(k)))return;
-                const check=(off,reg,src,plus)=>
-                  scriptRecords.sites.get(off)===`R[${reg}]=NativeScriptRecords.byte${index}(g,R[${src}]${plus?"+1":""});`;
-                if(![[6,6,0,0],[12,5,0,0],[18,4,0,1],[24,0,2,1]].every(
-                  ([off,reg,src,plus])=>check(p.readers.word+off,reg,src,plus))||
-                  !check(p.readers.half+4,0,2,0)||!check(p.readers.half+10,1,2,0))return;
-                const data=scriptMovementRead.prepare(movementReadCandidates.filter(x=>
-                  x.site===p.task.read&&x.callback===p.task.callback&&x.source===p.movement.start&&x.action===p.movement.action),
-                  animationFence.intersects);
-                if(data.cells.length!==1)return;
-                const a=p.task.read,guard=data.sites.get(a),h=romU16(a-ROM_BASE),find=[];
-                if(h!==0x7831||!guard)return;
-                const body=`  ${translateThumb(h,a,null)}`;
-                blocks.forEach(b=>{
-                  if(!(b.key&1)||b.aliasOf!==undefined)return;
-                  for(let i=0;i+1<b.lines.length;i++)
-                    if(b.lines[i].startsWith("  /* 0x"+a.toString(16)+":")&&b.lines[i+1]===body)find.push([b,i+1]);
-                });
-                if(!find.length)return;
-                const make=(at,target,params,operands)=>({offset:at,opcode:rom.readUInt8(at-ROM_BASE),target,params,operands});
-                const movementRecords=[make(p.apply.address,p.apply.handler,[2,4],[p.object.id,p.movement.start]),
-                  make(p.wait.address,p.wait.handler,[2],[rom.readUInt16LE(p.wait.address-ROM_BASE+1)])];
-                if(!scriptRecordsModule.admitStagedEffects(plan,{base:t.base,end:t.end,records:movementRecords}))return;
-                find.forEach(([b,i])=>{b.lines[i]="  "+guard;});
-                animationFence.protect(p.movement.start,2);
-                scriptMovementCells.push(data.cells[0]);
-                // This bank is shared, but only the independently checked
-                // movement scheduler operations receive a typed scalar.
-                const mask=scriptMovementMask.prepare(scriptMovementMask.prove(rom,[p]),animationFence.intersectsExclusive);
-                if(mask.roles.length!==1)return;
-                const maskPending=[],role=mask.roles[0];
-                blocks.forEach(b=>{
-                  if(!(b.key&1)||b.aliasOf!==undefined)return;
-                  for(let i=0;i+1<b.lines.length;i++){
-                    const match=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[i]);
-                    if(!match)continue;
-                    const at=parseInt(match[1],16),replacement=mask.sites.get(at);
-                    if(!replacement)continue;
-                    const op=at===role.clear.site?0x680a:0x6808;
-                    if(romU16(at-ROM_BASE)===op&&b.lines[i+1]===`  ${translateThumb(op,at,null)}`)
-                      maskPending.push({at,b,i:i+1,replacement});
-                  }
-                });
-                if(new Set(maskPending.map(x=>x.at)).size!==mask.sites.size)return;
-                maskPending.forEach(({b,i,replacement})=>{b.lines[i]="  "+replacement;});
-                animationFence.protect(role.base,64);
+                const prior=candidates[0].proof;
+                if(!stageNativeMovement(plan,index,compiled,t,prior))return;
+                const next=followingMovements.filter(n=>n.offset===prior.wait.address+3&&n.runner===t.runner&&
+                  n.base===t.base&&n.end===t.end&&n.targets.every(k=>compiled.has(k)));
+                if(next.length!==1||!scriptRecordsModule.admitStagedEffects(plan,next[0]))return;
+                const second=laterMovementCandidates.filter(n=>n.n===next[0]);
+                if(second.length===1)stageNativeMovement(plan,index,compiled,t,second[0].proof);
               }
             }
           }

@@ -42,7 +42,7 @@ function prove(rom,rows){
         const {kind,object,movement,task}=rows[i];
         if(kind!=="offline-structure-only"||object?.id!==255||object.slots!==16||object.stride!==36||
             task?.slots!==16||task.stride!==4||!(task.callback&1)||
-            movement?.role!=="single-counted-sprite-action-then-terminal"||
+            !["single-counted-sprite-action-then-terminal","single-native-effect-action-then-terminal"].includes(movement?.role)||
             !ok(movement.start,2)||movement.end!==movement.start+2||
             rom.readUInt8(movement.start-ROM)!==movement.action||rom.readUInt8(movement.start+1-ROM)!==0xfe||
             movement.action===0xfe)continue;

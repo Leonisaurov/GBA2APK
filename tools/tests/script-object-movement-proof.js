@@ -116,3 +116,44 @@ for(const [reloc,id,action] of [[0,7,5],[0x180,255,16]]){
     h(0x909,2);w(0x904,B+0xa00);assert.equal(accept(),null); // WAIT another object
 }
 console.log("offline movement structure: two relocated counted action/FE pairs and negative guards pass");
+
+// Original selected-input effect sample, deliberately leave the rest of the
+// native program unproved. Only the movement's action byte and FE are owned
+// by this structural result; there is no emitter, effect asset or root list.
+for(const [reloc,action,opcode] of [[0,17,7],[0x180,23,11]]){
+    const {rom,h,b,w,req,B}=original(reloc,255,action),
+        seq=(p,...ops)=>ops.forEach((v,i)=>h(p+2*i,v)),
+        bl=(p,to)=>{const off=to-p-4;seq(p,0xf000|off>>12&2047,0xf800|(off>>1&2047));},
+        lit=(p,r,cell,value)=>{h(p,0x4800|r<<8|((cell-((p+4)&~3))/4));w(cell,value);},
+        clear=()=>false,run=()=>prove(rom,req,clear);
+    w(0xc04+action*4,B+0xd08);
+    seq(0xe00,0xb510,0x1c0c);
+    lit(0xe04,1,0xe30,0x0200a000);
+    seq(0xe06,0x1d0a,0x1c0b,0x3308);bl(0xe0c,0x1300);
+    h(0xe10,0x2000);bl(0xe12,0x1340);
+    seq(0xe16,0x2001,0x8660,0xbc10,0xbc02,0x4708);
+    seq(0xf00,0x2001,0x4770);
+    seq(0x1300,0xb510,0x7a04,0x700c,0x7a41,0x7011,0x7a80,0x7018,0xbc10,0xbc01,0x4700);
+    seq(0x1340,0xb530,0xb082,0x1c04,0x0624,0x0e24,0x1c20);bl(0x134c,0x530);
+    lit(0x1350,0,0x1380,B+0x1400);
+    seq(0x1352,0x00a4,0x1824,0x6820,0x9000,0xac01);
+    lit(0x135c,5,0x1384,B+0x1500);
+    seq(0x135e,0x9800,0x7800,0x0080,0x1940,0x6802,0x4668,0x1c21);bl(0x136c,0xb30);
+    seq(0x1370,0x0600,0x2800,0xd1f3,0x9801,0xb002,0xbc30,0xbc02,0x4708);
+    w(0x1400,B+0x14c0);b(0x14c0,opcode);w(0x1500+4*opcode,B+0x1601);
+    seq(0x1600,0xb500,0x6802,0x3201,0x6002);bl(0x1608,0x530);
+    seq(0x160c,0x2001,0xbc02,0x4708);
+    const a=run();
+    assert.equal(a.kind,"offline-structure-only");
+    assert.deepEqual(a.movement,{start:B+0xa00,end:B+0xa02,action,role:"single-native-effect-action-then-terminal"});
+    assert.deepEqual(a.action.states,[B+0xe01,B+0xf01]);
+    assert.ok(!Object.hasOwn(a,"effects")&&!Object.hasOwn(a,"roots")&&!Object.hasOwn(a,"bytes"));
+    for(const [p,wrong,exact] of [[0xe10,0x2001,0x2000],[0x1306,0x7a01,0x7a41],
+        [0x1374,0xd0f3,0xd1f3],[0xf00,0x2000,0x2001]]){
+        h(p,wrong);assert.equal(run(),null);h(p,exact);
+    }
+    b(0x14c0,opcode+1);assert.equal(run(),null);b(0x14c0,opcode);
+    w(0x1400,B+0xa00);assert.equal(run(),null);w(0x1400,B+0x14c0);
+    w(0x1500+4*opcode,B+0x1600);assert.equal(run(),null);
+}
+console.log("offline movement structure: two native effect witnesses; option/argument/command rejection controls pass");

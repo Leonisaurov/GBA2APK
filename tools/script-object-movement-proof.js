@@ -129,19 +129,48 @@ function prove(rom,request,isProtected){
         overlaps(states,span,cell,4)||overlaps(states,span,source,2))return null;
     const callbacks=Array.from({length:span/4},(_,i)=>w(states+i*4)),
         canonicalDone=p=>thumb(p,14)&&eq(p-1,[0x312c,0x7808,0x2240,0x4310,0x7008,0x2001,0x4770]);
-    if(callbacks.some(p=>!thumb(p,14))||new Set(callbacks).size!==callbacks.length||
-        !canonicalDone(callbacks.at(-1)))return null;
+    if(callbacks.some(p=>!thumb(p,4))||new Set(callbacks).size!==callbacks.length)return null;
     let actionRole;
     if(span===8){
         const enter=callbacks[0]-1,orient=bl(enter+4);
-        if(!eq(enter,[0xb500])||!ok(enter+2,2)||(h(enter+2)&0xff00)!==0x2200||
-            (h(enter+2)&255)<1||(h(enter+2)&255)>4||!eq(enter+8,[0x2001,0xbc02,0x4708])||
-            !eq(orient,[0xb530,0x1c04,0x1c0d,0x0611,0x0e09])||
-            !eq(orient+56,[0x2001,0x8668,0xbc30,0xbc01,0x4700]))return null;
-        actionRole="single-facing-action-then-terminal";
+        if(eq(callbacks[1]-1,[0x2001,0x4770])){
+            // A native effect handoff, not a face/movement shortcut.
+            // Recognize its first native dispatch only as a witness;
+            // it confers no reads, roots or permission over effect scripts.
+            const args=lit(enter+4,1),copy=bl(enter+12),dispatch=bl(enter+18);
+            if(!ram(args,12)||(args&3)||overlaps(args,12,arena,16*36)||overlaps(args,12,cursorBase,64)||
+                overlaps(args,12,savedId,6)||!eq(enter,[0xb510,0x1c0c])||
+                !eq(enter+6,[0x1d0a,0x1c0b,0x3308])||!eq(enter+16,[0x2000])||
+                !eq(enter+22,[0x2001,0x8660,0xbc10,0xbc02,0x4708])||
+                !eq(copy,[0xb510,0x7a04,0x700c,0x7a41,0x7011,0x7a80,0x7018,0xbc10,0xbc01,0x4700])||
+                !eq(dispatch,[0xb530,0xb082,0x1c04,0x0624,0x0e24,0x1c20])||
+                !ok(bl(dispatch+12),2)||!eq(dispatch+18,[0x00a4,0x1824,0x6820,0x9000,0xac01])||
+                !eq(dispatch+30,[0x9800,0x7800,0x0080,0x1940,0x6802,0x4668,0x1c21])||
+                !eq(bl(dispatch+44),[0x4710])||!eq(dispatch+48,[0x0600,0x2800,0xd1f3,0x9801,
+                    0xb002,0xbc30,0xbc02,0x4708]))return null;
+            const effects=lit(dispatch+16,0),commands=lit(dispatch+28,5);
+            if((effects&3)||(commands&3)||!ok(effects,4)||!ok(commands,4)||
+                effects===commands||overlaps(effects,4,source,2)||overlaps(commands,4,source,2))return null;
+            const program=w(effects);
+            if(!ok(program,1)||overlaps(program,1,source,2)||overlaps(program,1,apply,10)||
+                overlaps(program,1,base,end-base))return null;
+            const op=b(program),firstCell=commands+4*op;
+            if((firstCell&3)||!ok(firstCell,4)||overlaps(firstCell,4,source,2)||
+                overlaps(firstCell,4,effects,4)||overlaps(firstCell,4,states,span))return null;
+            const first=w(firstCell)-1;
+            if((w(firstCell)&1)===0||!eq(first,[0xb500,0x6802,0x3201,0x6002])||
+                !ok(bl(first+8),2)||!eq(first+12,[0x2001,0xbc02,0x4708]))return null;
+            actionRole="single-native-effect-action-then-terminal";
+        }else{
+            if(!canonicalDone(callbacks[1])||!eq(enter,[0xb500])||!ok(enter+2,2)||(h(enter+2)&0xff00)!==0x2200||
+                (h(enter+2)&255)<1||(h(enter+2)&255)>4||!eq(enter+8,[0x2001,0xbc02,0x4708])||
+                !eq(orient,[0xb530,0x1c04,0x1c0d,0x0611,0x0e09])||
+                !eq(orient+56,[0x2001,0x8668,0xbc30,0xbc01,0x4700]))return null;
+            actionRole="single-facing-action-then-terminal";
+        }
     }else{
         const enter=callbacks[0]-1,tick=callbacks[1]-1,initialize=bl(enter+30);
-        if(!eq(enter,[0xb530,0xb081,0x1c04,0x1c0d,0x2001])||!ok(bl(enter+10),2)||
+        if(!canonicalDone(callbacks[2])||!eq(enter,[0xb530,0xb081,0x1c04,0x1c0d,0x2001])||!ok(bl(enter+10),2)||
             !eq(enter+14,[0x1c03,0x061b,0x0e1b,0x2004,0x9000,0x1c20,0x1c29,0x2201])||
             !eq(enter+34,[0x1c20,0x1c29])||bl(enter+38)!==tick||
             !eq(enter+42,[0x0600,0x0e00,0xb001,0xbc30,0xbc02,0x4708])||
