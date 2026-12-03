@@ -273,6 +273,42 @@ function prepare(rom){
         engine.rows.set(ref.value,rows);
         if((total+=rows.length)>2048)return {plans:[],sites:new Map()};
     }
+    // The caller copies one immutable window template to an owned
+    // eight-byte frame, then changes only the high (width) byte on
+    // two of three branches before passing the frame to a known adder.
+    // Do not export this as a general ROM record or alter any RAM writes.
+    for(const p of find(rom,0xffff,0x6841,HEADER+8,rom.length-84)){
+        const f=p-8,invoke=f+88;
+        if(!room(f,92))continue;
+        const dest=call(invoke),engine=adders.get(dest),
+            c=(at,op)=>(h(at)&0xff00)===op?at+4+((h(at)<<24)>>23):-1,
+            jump=at=>(h(at)&0xf800)===0xe000?at+4+((h(at)<<21)>>20):-1;
+        if(!engine||!shape(invoke,[0xf000,0xf800])||
+           !shape(f,[0xb570,0xb082,0x1c04,0x4800,0x6841,0x6800,0x9000,0x9101])||
+           (h(f+16)&0xff00)!==0x2600||!shape(f+18,[0x4800])||(h(f+20)&0xf83f)!==0x7800||
+           !shape(f+22,[0x0600,0x1600,0x2800])||c(f+28,0xd000)!==f+86||
+           (h(f+30)&0xff00)!==0x2800||!(h(f+30)&127)||(h(f+30)&128)||c(f+32,0xd000)!==f+68||
+           !shape(f+34,[0x9a00,0x0e11])||!shape(f+68,[0x9a00,0x0e11])||
+           ![f+38,f+72].every(at=>(h(at)&0xff00)===0x3100&&(h(at)&255)>0)||
+           !shape(f+40,[0x0609,0x4800,0x4010,0x4308,0x9000])||
+           !shape(f+74,[0x0609,0x4800,0x4010,0x4308,0x9000])||
+           (h(f+50)&0xff00)!==0x2600||(h(f+84)&0xff00)!==0x2600||
+           jump(f+52)!==f+86||!shape(f+86,[0x4668]))continue;
+        const source=lit(f+6),state=lit(f+18),mask0=lit(f+42),mask1=lit(f+76),at=source?.value-ROM;
+        if(!source||!state||!mask0||!mask1||mask0.value!==0xffffff||mask1.value!==mask0.value||
+           !room(at,8)||(at&3)||overlaps(at,8,f,92)||overlaps(at,8,dest,0x150)||
+           [source,state,mask0,mask1].some(x=>overlaps(at,8,x.slot,4)))continue;
+        const stateAt=state.value+((h(f+20)>>>6)&31);
+        if(!(state.value>=EWRAM&&stateAt<END||state.value>=0x03000000&&stateAt<0x03008000))continue;
+        const [kind,x,y,width,height,palette]=Array.from({length:6},(_,i)=>b(at+i)),tile=h(at+6),
+            widths=[width,width+(h(f+38)&255),width+(h(f+72)&255)];
+        if(kind>3||!width||!height||y+height>32||palette>15||
+           widths.some(n=>x+n>32||tile+n*height>1024))continue;
+        for(const [off,d,delta] of [[8,1,4],[10,0,0]]){
+            const address=`R[0]+${delta}`;
+            sites.set(ROM+f+off,`R[${d}]=R[0]==${hex(source.value)}?g.readProvedCartWord(${address},${hex(w(at+delta))}):g.rw(${address});`);
+        }
+    }
     for(const e of engines.values()){
         const id=plans.push(e)-1;
         const patch=(off,rd,rn,offset,width)=>{
