@@ -136,6 +136,7 @@ public final class Game {
     public void loadSave(byte[] bytes) {
         if(serialEeprom){
             if(bytes.length!=512&&bytes.length!=8192)throw new IllegalArgumentException("Guardado EEPROM: tamaño incorrecto");
+            revokeQueuedTileReceipts();
             Arrays.fill(save,(byte)255);
             System.arraycopy(bytes,0,save,0,bytes.length);
             eepromPreferredBytes=bytes.length;eepromBytes=0;
@@ -144,6 +145,7 @@ public final class Game {
             return;
         }
         if(bytes.length!=save.length)throw new IllegalArgumentException("Guardado: tamaño incorrecto");
+        revokeQueuedTileReceipts();
         System.arraycopy(bytes,0,save,0,save.length);
     }
     public void keys(int mask) {
@@ -768,6 +770,7 @@ public final class Game {
         switch(no){
             case 0:{
                 revokePrivateLeaf();
+                revokeQueuedTileReceipts();
                 boolean multiboot=iwram[0x7ffa]!=0;
                 Arrays.fill(iwram,0x7e00,iwram.length,(byte)0);
                 clearTypedCrtCode(0x7e00,iwram.length);
@@ -781,6 +784,7 @@ public final class Game {
             }
             case 1:
                 revokePrivateLeaf();
+                revokeQueuedTileReceipts();
                 if((R[0]&1)!=0){
                     Arrays.fill(ewram,(byte)0);
                     if(preparedIwram!=null)preparedIwram.clear(0x8000,0x48000);
@@ -1381,6 +1385,7 @@ public final class Game {
         switch((a>>>24)&15) {
             case 2:{
                 int at=a&0x3ffff,key=0x8000+at;
+                if(queuedTileQueue!=null)invalidateQueuedTileByte(0x02000000|at);
                 ewram[at]=(byte)v;
                 if(preparedIwram!=null)preparedIwram.clear(key);
                 if(missingIwram!=null)missingIwram.clear(key);
@@ -1391,6 +1396,7 @@ public final class Game {
                     unsupported("reescritura de puente CRT traducido");
                 clearStackFlashLoopAt((a&0x7fff)>>>1);
                 detachedFlashReaders[(a&0x7fff)>>>2]=false;
+                if(queuedTileQueue!=null)invalidateQueuedTileByte(0x03000000|(a&0x7fff));
                 iwram[a&0x7fff]=(byte)v;
                 if(missingIwram!=null)missingIwram.clear(a&0x7fff);
                 if(preparedIwram!=null)preparedIwram.clear(a&0x7fff);
@@ -1582,6 +1588,107 @@ public final class Game {
         detachedFlashReaders[(dest&0x7fff)>>>2]=true;
         return true;
     }
+    private static final int QUEUED_TILE_ROWS=20,QUEUED_TILE_STRIDE=12,QUEUED_TILE_BYTES=1536;
+    private static final int QUEUED_TILE_CONTROL=0x80000300;
+    private static final class QueuedTileReceipt {
+        final int source,dest;
+        QueuedTileReceipt(int source,int dest){this.source=source;this.dest=dest;}
+    }
+    private static final class QueuedTileQueue {
+        final int countAddress,base;
+        final QueuedTileReceipt[] receipts=new QueuedTileReceipt[QUEUED_TILE_ROWS];
+        QueuedTileQueue(int countAddress,int base){this.countAddress=countAddress;this.base=base;}
+    }
+    // Host-owned evidence, never part of a save state. Only emitted exact
+    // producer/consumer sites may call the two scoped operations below.
+    private transient QueuedTileQueue queuedTileQueue;
+    private transient boolean queuedTileAppending;
+    private transient QueuedTileReceipt queuedTileActive;
+    private transient String queuedTilePixels;
+    void revokeQueuedTileReceipts(){queuedTileQueue=null;}
+    private void invalidateQueuedTileByte(int physical){
+        QueuedTileQueue q=queuedTileQueue;
+        if(physical==q.countAddress){
+            if(!queuedTileAppending)revokeQueuedTileReceipts();
+        }else{
+            int delta=physical-q.base;
+            if(delta>=0&&delta<QUEUED_TILE_ROWS*QUEUED_TILE_STRIDE)
+                q.receipts[delta/QUEUED_TILE_STRIDE]=null;
+        }
+    }
+    private boolean queuedTileContext(){
+        return Program.NO_CARTRIDGE&&(CPSR&CPSR_T)!=0&&(CPSR&31)==0x1f&&
+            timedRamDma==null&&checkpointProgram==null&&sioMultiplayer==null&&sioSession==null;
+    }
+    private static boolean queuedTileGeometry(int countAddr,int base){
+        return (base&3)==0&&residentRamDmaRange(base,0,4,1)&&
+            residentRamDmaRange(base+QUEUED_TILE_ROWS*QUEUED_TILE_STRIDE-4,0,4,1)&&
+            residentRamDmaRange(countAddr,0,1,1)&&
+            (countAddr<base||countAddr>=base+QUEUED_TILE_ROWS*QUEUED_TILE_STRIDE);
+    }
+    // These are verifier peeks into already validated canonical, materialized
+    // RAM/MMIO lanes, not extra guest reads exposed to a bus observer.
+    private int queuedTileRamByte(int a){
+        return (a>>>24)==2?ewram[a-0x02000000]&255:iwram[a-0x03000000]&255;
+    }
+    private int queuedTileRamWord(int a){
+        return queuedTileRamByte(a)|queuedTileRamByte(a+1)<<8|
+            queuedTileRamByte(a+2)<<16|queuedTileRamByte(a+3)<<24;
+    }
+    private boolean queuedTileTuple(int row,int source,int dest){
+        return provedCartRange(source,4)&&source-0x08000000<=Program.ROM_LENGTH-QUEUED_TILE_BYTES&&
+            !eepromPort(source)&&!eepromPort(source+QUEUED_TILE_BYTES-1)&&
+            dest>=0x06000000&&(dest&31)==0&&dest<=0x06018000-QUEUED_TILE_BYTES&&
+            workRamSourceIsMaterialized(row,0,QUEUED_TILE_STRIDE,1)&&
+            queuedTileRamWord(row)==source&&queuedTileRamWord(row+4)==dest&&
+            (queuedTileRamByte(row+8)|queuedTileRamByte(row+9)<<8)==QUEUED_TILE_BYTES;
+    }
+    boolean publishQueuedTileCount(int writtenAddress,int writtenValue,int countAddr,int rowBase,
+            int rowIndex,int source,int dest,int bytes){
+        if(!queuedTileContext()||queuedTileAppending||queuedTilePixels!=null||writtenAddress!=countAddr||
+            rowIndex<0||rowIndex>=QUEUED_TILE_ROWS||(writtenValue&255)!=rowIndex+1||
+            bytes!=QUEUED_TILE_BYTES||!queuedTileGeometry(countAddr,rowBase)||
+            !workRamSourceIsMaterialized(countAddr,0,1,1)||queuedTileRamByte(countAddr)!=rowIndex||
+            !queuedTileTuple(rowBase+rowIndex*QUEUED_TILE_STRIDE,source,dest))return false;
+        QueuedTileQueue q=queuedTileQueue;
+        if(q==null||q.countAddress!=countAddr||q.base!=rowBase){
+            q=new QueuedTileQueue(countAddr,rowBase);
+            queuedTileQueue=q;
+        }
+        queuedTileAppending=true;
+        try{wb(writtenAddress,writtenValue);}
+        finally{queuedTileAppending=false;}
+        q.receipts[rowIndex]=new QueuedTileReceipt(source,dest);
+        return true;
+    }
+    boolean writeQueuedTileDma(int register,int control,int countAddr,int rowBase,int index,int cursor,
+            int source,int dest,String pixels){
+        QueuedTileQueue q=queuedTileQueue;
+        if(!queuedTileContext()||queuedTileAppending||queuedTilePixels!=null||q==null||
+            register!=0x040000dc||control!=QUEUED_TILE_CONTROL||q.countAddress!=countAddr||
+            q.base!=rowBase||index<0||index>=QUEUED_TILE_ROWS||cursor!=rowBase+index*QUEUED_TILE_STRIDE||
+            pixels==null||pixels.length()!=QUEUED_TILE_BYTES*2||
+            dmaRunning[3]||(raw16(io,0xde)&0x8000)!=0)return false;
+        QueuedTileReceipt r=q.receipts[index];
+        if(r==null||r.source!=source||r.dest!=dest||!workRamSourceIsMaterialized(countAddr,0,1,1))return false;
+        int count=queuedTileRamByte(countAddr);
+        if(count>QUEUED_TILE_ROWS||index>=count||!queuedTileTuple(cursor,source,dest)||
+            (raw16(io,0xd4)|raw16(io,0xd6)<<16)!=source||(raw16(io,0xd8)|raw16(io,0xda)<<16)!=dest)return false;
+        for(int p=0;p<pixels.length();p++)if(Character.digit(pixels.charAt(p),16)<0)return false;
+        if(queuedTileQueue!=q||q.receipts[index]!=r)return false;
+        q.receipts[index]=null; // one use, before original MMIO executes
+        queuedTileActive=r;queuedTilePixels=pixels;
+        try{ww(register,control);}finally{queuedTileActive=null;queuedTilePixels=null;}
+        return true;
+    }
+    private int queuedTileHalf(String pixels,int address,int beat){
+        int i=beat*4;
+        int word=Character.digit(pixels.charAt(i),16)|
+            Character.digit(pixels.charAt(i+1),16)<<4|
+            Character.digit(pixels.charAt(i+2),16)<<8|
+            Character.digit(pixels.charAt(i+3),16)<<12;
+        return readProvedCartHalf(address,word);
+    }
     private int typedSkinSource,typedSkinDest;
     private String typedSkinPixels;
     boolean writeTypedSkinDma(int source,int dest,int control,String pixels){
@@ -1640,6 +1747,12 @@ public final class Game {
         for(int t:targets)if((t&1)==0||t<0x080000c1||t>=0x08000000+Program.ROM_LENGTH)
             unsupported("destino del puente CRT fuera de límites");
         if(virtualCrtCode==null){virtualCrtCode=new java.util.BitSet(0x8000);lockedCrtBank=new java.util.BitSet(0x8000);}
+        if(queuedTileQueue!=null){
+            QueuedTileQueue q=queuedTileQueue;
+            if(dest<=q.countAddress&&q.countAddress<dest+bytes||
+                dest<q.base+QUEUED_TILE_ROWS*QUEUED_TILE_STRIDE&&q.base<dest+bytes)
+                revokeQueuedTileReceipts();
+        }
         Arrays.fill(iwram,p,p+bytes,(byte)0);
         if(missingIwram!=null)missingIwram.clear(p,p+bytes);
         lockedCrtBank.set(p,p+bytes);
@@ -1901,7 +2014,13 @@ public final class Game {
                 put16(io,ch+10,c&0x7fff);
                 return;
             }
-            for(int n=0;n<count;n++,s+=srcStep,d+=dstStep) {
+            if(i==3&&c==(QUEUED_TILE_CONTROL>>>16)&&queuedTileActive!=null&&
+                s==queuedTileActive.source&&d==queuedTileActive.dest&&count*2==QUEUED_TILE_BYTES){
+                // One activation even if a test observer reenters during ww.
+                queuedTileActive=null;
+                String pixels=queuedTilePixels;
+                for(int n=0;n<count;n++,s+=srcStep,d+=dstStep)wh(d,queuedTileHalf(pixels,s,n));
+            }else for(int n=0;n<count;n++,s+=srcStep,d+=dstStep) {
                 if(unit==4)ww(d,rw(s));else wh(d,rh(s));
             }
             dmaSrc[i]=s;if(dm!=3)dmaDst[i]=d;

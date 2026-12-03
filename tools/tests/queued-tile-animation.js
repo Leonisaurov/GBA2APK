@@ -7,6 +7,7 @@ try{
 for(const [id,a,count,rows,vid,size] of [
     [0,0x300,0x03001232,0x02003000,0x06003400,1536],
     [1,0x482,0x02002002,0x03001000,0x06006000,576],
+    [2,0x672,0x02001109,0x03001800,0x06004c00,1536],
 ]){
     const rom=Buffer.alloc(0x8000),q=a+0x100,d=a+0x200,boot=0x240,ret=0x2a0,t=0x2000,
         tab=t+8*size-(id?0:32),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v>>>0,p),
@@ -16,9 +17,10 @@ for(const [id,a,count,rows,vid,size] of [
         slot=BASE+a+16;
     w(0,0xea00007e);rom[0xb2]=0x96;
     w(0x200,0xe59f7000);w(0x204,0xe12fff17);w(0x208,BASE+boot+1);
-    h(boot,0xb500);bl(boot+2,a);seq(boot+6,[0x2709,0xe7fe]);seq(ret,[0x277f,0xe7fe]);
-    seq(a,[0xb500,0x0400,0,0x21e0,0x02c9,0x4001,0x0b89,0x1889,0x6808,0,0x2200|(id?144:192),
-        id?0x0092:0x00d2,0,0,0xbc01,0x4700]);
+    h(boot,0xb500);bl(boot+2,a);seq(boot+6,[0x2e00,0xd001]);bl(boot+10,d);
+    seq(boot+14,[0x2709,0xe7fe]);seq(ret,[0x277f,0xe7fe]);
+    seq(a,[0xb500,0x0400,0,0x21e0,0x02c9,0x4001,0x0b89,0x1889,0x6808,0,0x2200|(size===576?144:192),
+        size===576?0x0092:0x00d2,0,0,0xbc01,0x4700]);
     literal(a+4,2,pool(a),BASE+tab);literal(a+18,1,pool(a)+4,vid);bl(a+24,q);
     seq(q,[0xb570,0x1c04,0x1c0d,0x0412,0x0c16,0,0x7818,0x2813,0xd816,0,0x1c01,0x0048,0x1840,
         0x0080,0x1880,0x6004,0x7819,0x0048,0x1840,0x0080,0x1d11,0x1840,0x6005,0x7819,0x0048,
@@ -29,9 +31,24 @@ for(const [id,a,count,rows,vid,size] of [
         0x7030,0xbc70,0xbc01,0x4700]);
     literal(d+4,4,pool(d),count);literal(d+14,2,pool(d)+4,0x040000d4);literal(d+16,1,pool(d)+8,rows);
     for(let i=0;i<8;i++)w(tab+i*4,BASE+t+i*size);
+    for(let i=0;i<size;i++)rom[t+i]=(i*17+10)&255;
     const p=prepare(rom);
     assert.equal(p.plans.length,1);assert.equal(p.plans[0].bytes,size);assert.equal(p.plans[0].destination,vid);
     assert.match(p.sites.get(slot),/readProvedCartWord/);assert.doesNotMatch(p.sites.get(slot),/DMA|writeTyped/);
+    const pg=p.plans[0].initialPage;
+    assert.equal(Boolean(pg),size===1536);
+    if(pg){
+        assert.equal(pg.source,BASE+t);assert.equal(pg.bytes,1536);assert.equal(pg.pixels.length,3072);
+        assert.equal(pg.pixels.slice(0,8),"a0b1c2d3"); // low nibble is the left pixel.
+        assert.equal(pg.publish,BASE+q+62);assert.equal(pg.drain,BASE+d+36);
+        assert.equal(p.publications.get(pg.publish).length,1);
+        assert.equal(p.transfers.get(pg.drain).length,1);
+        const scattered=Buffer.from(rom);
+        scattered.writeUInt32LE(BASE+t+6,t+8*size-(id?0:32));
+        const pointerOnly=prepare(scattered);
+        assert.equal(pointerOnly.plans.length,1);
+        assert.equal(pointerOnly.publications.size,0);assert.equal(pointerOnly.transfers.size,0);
+    }else {assert.equal(p.publications.size,0);assert.equal(p.transfers.size,0);}
     for(const [o,v,wide] of [
         [a+6,0x21f0],[a+12,0x0bc9],[a+16,0x6848],[a+18,0x4800],
         [pool(a),BASE+tab+2,1],[pool(a)+4,vid+2,1],[tab+12,BASE+q,1],[tab+16,BASE+0x7ffc,1],
@@ -51,6 +68,10 @@ for(const [id,a,count,rows,vid,size] of [
     fs.writeFileSync(probe,`
 package com.gba2apk.game;
 public class Probe {
+    private static String pixels4(int v){
+        String s="";for(int shift=0;shift<32;shift+=4)s+=Character.forDigit((v>>>shift)&15,16);
+        return s;
+    }
     public static void main(String[] args){
         int count=${count},rows=${rows},dest=${vid},size=${size},source=${BASE+t};
         for(int ordinal=0;ordinal<8;ordinal++){
@@ -70,14 +91,46 @@ public class Probe {
                     " expected "+Integer.toHexString(source+size*ordinal));
         }
         System.out.println("PASS eight detached selector paths including queue 19→20 and full rejection");
+        if(size==1536){
+            Game g=new Game(new byte[0]);
+            g.R[0]=0x6abc01f8;g.R[6]=0x10;
+            g.wh(dest-2,0x4567);g.wh(dest+size,0x7654);
+            g.stepFrame(280896);
+            if(g.rb(count)!=0||g.R[7]!=9||g.rh(dest-2)!=0x4567||g.rh(dest+size)!=0x7654)
+                throw new AssertionError("drain tail/neighbor changed");
+            for(int off=0;off<size;off+=2){
+                int expected=((off*17+10)&255)|((((off+1)*17+10)&255)<<8);
+                if(g.rh(dest+off)!=expected)throw new AssertionError("tile mismatch "+off);
+            }
+            Game noGrant=new Game(new byte[0]);noGrant.R[0]=7;noGrant.R[6]=1;
+            try {noGrant.stepFrame(280896);throw new AssertionError("selector7 got a DMA grant");}
+            catch(IllegalStateException expected){
+                if(!expected.getMessage().contains("cartucho no traducida"))throw expected;
+            }
+            Game redirect=new Game(new byte[0]);redirect.R[6]=1;
+            redirect.beginIndexedTileCopy(${BASE+tab},-1,4,new String[]{pixels4(source+size)});
+            try {redirect.stepFrame(280896);throw new AssertionError("overlay redirected to an unowned source");}
+            catch(IllegalStateException expected){
+                if(!expected.getMessage().contains("cartucho no traducida")||redirect.rw(rows)!=source+size)
+                    throw expected;
+            }
+            Game overlaid=new Game(new byte[0]);overlaid.R[6]=1;
+            overlaid.beginIndexedTileCopy(source,-1,2,new String[]{"fedc"});
+            overlaid.stepFrame(280896);
+            if(overlaid.rh(dest)!=0xcdef||overlaid.rh(dest+2)!=0x3d2c)
+                throw new AssertionError("original cartridge overlay lost priority");
+            System.out.println("PASS first page drains 768 halfwords; pointer/payload overlays preserved, unowned source rejected");
+        }
     }
 }
 `);
     const j=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin"):"",
         bin=f=>j?path.join(j,f):f,dyn=path.join(root,"java/src/com/gba2apk/game"),
         list=p=>fs.readdirSync(p).filter(f=>f.endsWith(".java")).map(f=>path.join(p,f));
-    execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...list(dyn),probe],{stdio:"inherit"});
+    const runtime=list(dyn).map(src=>path.basename(src)==="Game.java"&&process.env.GBA2APK_TEST_GAME_SOURCE?
+        process.env.GBA2APK_TEST_GAME_SOURCE:src);
+    execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...runtime,probe],{stdio:"inherit"});
     execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }
-console.log("PASS two relocated deferred tile descriptors, 38 structural negative controls");
+console.log("PASS three relocated deferred tile descriptors (two material proofs), 57 structural negatives + two scattered atlas controls");
 }finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}

@@ -18,7 +18,8 @@ const READER=[0xb500,0x0400,0x4a00,0x21e0,0x02c9,0x4001,0x0b89,0x1889,0x6808,0x4
 const over=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom){
     const fits=(a,n)=>a>=HEADER&&a<=rom.length-n, h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
-    const sites=new Map(),plans=[];
+    const sites=new Map(),plans=[],publications=new Map(),transfers=new Map();
+    const pack=()=>({sites,plans,publications,transfers});
     const match=(a,seq)=>fits(a,seq.length*2)&&seq.every((v,i)=>{
         const mask=(v&0xf800)===LOAD||v===0x2200?0xff00:v===BL||v===TAIL?0xf800:0xffff;
         return (h(a+i*2)&mask)===v;
@@ -35,9 +36,9 @@ function prepare(rom){
             !safePools(a,60,[count,register,rows]))continue;
         const key=count.v+":"+rows.v;
         if(drains.has(key))drains.set(key,null);else drains.set(key,{a,pools:[count,register,rows]});
-        if(drains.size>32)return {sites:new Map(),plans:[]};
+        if(drains.size>32)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
     }
-    if(!drains.size)return {sites,plans};
+    if(!drains.size)return pack();
     for(const p of find(rom,0xffff,0x21e0,HEADER+6,rom.length-26)){
         const a=p-6;
         if(!fits(a,32)||(h(a+22)&0xf83f)!==0x0012)continue;
@@ -65,9 +66,43 @@ function prepare(rom){
         entries.forEach((x,i)=>{c+="case "+i+":v="+hex(x)+";break;";});
         c+="}R[0]=g.readProvedCartWord(R[1],v);}else R[0]=g.rw(R[1]);}";
         sites.set(BASE+a+16,c);
-        plans.push({site:BASE+a+16,source:table.v,destination:dest.v,bytes:n,entries});
-        if(plans.length>16)return {sites:new Map(),plans:[]};
+        const plan={site:BASE+a+16,source:table.v,destination:dest.v,bytes:n,entries};
+        // A distinct proof for the atlas's initial 48-tile page only.
+        // A later page may alias the pointer table and is never admitted by
+        // the pointer-lookup proof. Leave original queue/DMA for all others.
+        const first=entries[0]-BASE;
+        if(n===48*32&&!(first&3)&&entries.every((x,i)=>x===entries[0]+i*n)&&
+            !over(first,n,tab,32)){
+            const tiles=[];
+            for(let j=0;j<n;j+=32){
+                let pixels="";
+                for(let b=0;b<32;b++){
+                    const packed=rom.readUInt8(first+j+b);
+                    pixels+=(packed&15).toString(16)+(packed>>>4).toString(16);
+                }
+                tiles.push(pixels);
+            }
+            plan.initialPage={source:entries[0],destination:dest.v,bytes:n,pixels:tiles.join(""),
+                queueLink:(BASE+cal+4)|1,publish:BASE+prod+62,drain:BASE+drain.a+36,
+                count:count.v,rows:rows.v};
+            const page=plan.initialPage, countAddr=hex(page.count), rowBase=hex(page.rows),
+                src=hex(page.source), dst=hex(page.destination), size=page.bytes;
+            const append=(map,site,code)=>{
+                let terms=map.get(site);if(!terms)map.set(site,terms=[]);
+                terms.push(code);
+            };
+            // Preserve the exact native count store, either in the lease
+            // hook (which checks the complete live row) or in its fallback.
+            append(publications,page.publish,
+                `(R[14]==${hex(page.queueLink)}&&R[3]==${countAddr}&&R[4]==${src}&&R[5]==${dst}&&R[6]==${size}&&g.publishQueuedTileCount(R[3],R[0],${countAddr},${rowBase},R[0]-1,${src},${dst},${size}))`);
+            // SAD/DAD and byte-count loads have already executed normally.
+            // Only the lexical DMA3CNT store can consume this one-row lease.
+            append(transfers,page.drain,
+                `(R[4]==${countAddr}&&R[6]==${countAddr}&&g.writeQueuedTileDma(R[2]+8,R[0],${countAddr},${rowBase},R[3],R[1],${src},${dst},"${page.pixels}"))`);
+        }
+        plans.push(plan);
+        if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
     }
-    return {sites,plans};
+    return pack();
 }
 module.exports={prepare};

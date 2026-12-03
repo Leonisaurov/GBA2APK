@@ -1334,6 +1334,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
       if(paletteRows?.sites.has(a))c=paletteRows.sites.get(a);
       if(frameSkin&&frameSkin.sites.has(a))c=frameSkin.sites.get(a);
       if(queuedTileAnimation?.sites.has(a))c=queuedTileAnimation.sites.get(a);
+      if(queuedTileAnimation?.publications.has(a))c=`if(!(${queuedTileAnimation.publications.get(a).join("||")})){ ${c} }`;
+      if(queuedTileAnimation?.transfers.has(a))c=`if(!(${queuedTileAnimation.transfers.get(a).join("||")})){ ${c} }`;
       if(frameSkin&&frameSkin.dma.has(a))c=`if(!${frameSkin.dma.get(a)}){ ${c} }`;
       if(songCatalog&&songCatalog.sites.has(a))c=songCatalog.sites.get(a);
       if(mp2k&&mp2k.sites.has(a)){

@@ -99,6 +99,8 @@ public final class Headless {
             }
             if(in.read()!=-1)throw new IOException("Sobraron datos en el punto de control");
         }
+        // Restored guest bytes do not carry a host-owned DMA publication.
+        g.revokeQueuedTileReceipts();
         for(int i=0;i<fields.length;i++){
             Field f=fields[i];Object v=values[i];
             if(!Modifier.isFinal(f.getModifiers()))f.set(g,v);
