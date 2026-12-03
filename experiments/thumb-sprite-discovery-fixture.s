@@ -36,7 +36,14 @@ writer:
 .else
     lsls r4,r0,#0
 .endif
+.if LAYOUT
+writerHelperRead:
+    ldr r0,[r4,#44]
+writerHelperArg:
+    movs r1,#137
+.endif
     bl ownerLeaf
+writerSetterRead:
     ldr r1,[r4,#44]
     ldr r0,=callback+1
 .global sourceStore

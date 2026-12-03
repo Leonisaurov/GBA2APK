@@ -29,6 +29,26 @@ const cv=addLayout?"clear":"preserve";
 assert.deepEqual(c.writerOwnerCopy,{operation:addLayout?"addimm3":"lsl",destination:4,source:0,
     flags:{N:"result-bit31",Z:"result-is-zero",C:cv,V:cv}});
 assert(Object.isFrozen(c.writerOwnerCopy.flags));
+if(addLayout){
+    assert.deepEqual(c.writerHelperPrep,{
+        rowRead:{at:symbols.writerHelperRead,operation:"load",destination:0,base:4,offset:44,width:4,flags:"preserve"},
+        argument:{at:symbols.writerHelperArg,operation:"mov",destination:1,value:137,
+            flags:{N:"result-bit31",Z:"result-is-zero",C:"preserve",V:"preserve"}}
+    });
+    assert(Object.isFrozen(c.writerHelperPrep.argument.flags));
+    for(const [p,xor] of [
+        [symbols.writerHelperRead,1], [symbols.writerHelperRead,8], [symbols.writerHelperRead,64],
+        [symbols.writerHelperRead,0x1000], [symbols.writerHelperArg,0x0100], [symbols.writerHelperArg,0x0800],
+        [symbols.writerSetterRead,64]
+    ]){
+        const mutant=Buffer.from(b), q=p-0x08000000;
+        mutant.writeUInt16LE(mutant.readUInt16LE(q)^xor,q);
+        assert.equal(analyze(mutant,symbols),null);
+    }
+    const mutant=Buffer.from(b), q=symbols.writerHelperArg-0x08000000;
+    mutant.writeUInt16LE(mutant.readUInt16LE(q)^137,q);
+    assert.equal(analyze(mutant,symbols).writerHelperPrep.argument.value,0);
+}else assert.equal(c.writerHelperPrep,null);
 for(const changed of [(addLayout?0x1c00:0)|0x44,(addLayout?0x1c00:0)|0x0c]) {
     const mutant=Buffer.from(b); mutant.writeUInt16LE(changed,symbols.writer+2-0x08000000);
     assert.equal(analyze(mutant,symbols),null);

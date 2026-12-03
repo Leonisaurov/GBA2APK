@@ -65,9 +65,24 @@ function analyze(b, symbols) {
         const copy=writerZeroCopy(...decode(b,s.pc));
         if(!copy)return null;
         s.next(copy.operation,copy.destination,copy.source,0);
+        let writerHelperPrep=null;
+        if(decode(b,s.pc)[0]==="load"){
+            // This guest data read precedes MOVS and BL; it is not an authority grant.
+            const read=s.next("load",0,4,null);
+            const immediate=s.next("mov",1,null);
+            writerHelperPrep=Object.freeze({
+                rowRead:Object.freeze({at:read.at,operation:"load",destination:0,base:4,
+                    offset:read.a[3],width:4,flags:"preserve"}),
+                argument:Object.freeze({at:immediate.at,operation:"mov",destination:1,
+                    value:immediate.a[2],flags:Object.freeze({
+                        N:"result-bit31",Z:"result-is-zero",C:"preserve",V:"preserve"})})
+            });
+        }
         const leaf=reader(s.next("bl").a[1]); // independently checked callee effect
         leaf.next("mov",2,null);leaf.next("bx",14);
         const continuation=s.pc, ownerPtr=s.next("load",1,4,null).a[3];
+        if(writerHelperPrep && writerHelperPrep.rowRead.offset!==ownerPtr)
+            throw Error("helper and setter read different owner slots");
         const target=s.next("literal",0,null).a[2], st=s.next("store",0,1,null);
         s.ret(0,16);
         const caller=reader("writerCaller");caller.next("push",0x100);caller.next("bl",wStart);
@@ -114,7 +129,7 @@ function analyze(b, symbols) {
                 callbackOffset:cb,activeOffset:active,activeMask:1,operandReg:1,receiverReg:0},
             phase:{branch:pg.at|1,allowed:pg.a[2]|1,returnEdge:ret|1,sample:"cmp-equal-saved-flags",reg:2,equalTo:0}});
         // Diagnostic evidence only; never an authority to substitute opcodes.
-        return candidate && Object.freeze({...candidate,writerOwnerCopy:copy});
+        return candidate && Object.freeze({...candidate,writerOwnerCopy:copy,writerHelperPrep});
     } catch(e) {
         if(e instanceof Error) return null;
         throw e;
