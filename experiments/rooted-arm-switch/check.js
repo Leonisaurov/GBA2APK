@@ -8,7 +8,7 @@ const m=new Module(inspectorModule,module);m.filename=inspectorModule;
 m.paths=Module._nodeModulePaths(path.dirname(inspectorModule));
 m._compile(fs.readFileSync(inspectorModule,"utf8")+"\nexports.holdoutInspectAt=armSwitchAt;",inspectorModule);
 const inspectAt=m.exports.holdoutInspectAt;
-function fixture({shift=0,byte=false,alternate=false,dormant=false,unknown=false}={}){
+function fixture({shift=0,byte=false,alternate=false,dormant=false,unknown=false,earlySwitch=false}={}){
     const b=Buffer.alloc(0x500),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
     const branch=(p,to,cond=14)=>w(p,(cond<<28)|0x0a000000|(((to-p-8)>>2)&0xffffff));
     b.writeUInt32LE((0xea000000|((0xc0+shift-8)>>2))>>>0);b[0xb2]=0x96;
@@ -17,6 +17,12 @@ function fixture({shift=0,byte=false,alternate=false,dormant=false,unknown=false
     w(0xd0,0xe3570002);
     branch(0xd4,alternate?0x10c:unknown?0x360:0x340,0);
     branch(0xd8,dormant?0x340:0x100);
+    if(earlySwitch){
+        branch(0xc4,0x100,0);
+        branch(0xcc,0x300,0);
+        branch(0xd4,0x320,0);
+        branch(0xd8,0x340);
+    }
     w(0x100,0xe59f6078);w(0x180,ROM+0x200+shift); // materialize true ROM base
     w(0x104,0xe3520001);branch(0x108,0x340,8);
     w(0x10c,byte?0xe7d60002:0xe796f102);
@@ -35,11 +41,11 @@ function fixture({shift=0,byte=false,alternate=false,dormant=false,unknown=false
     if(dormant)w(0x380,ROM+0x100+shift); // actual Phase B speculative discovery
     return b;
 }
-function readFixtureGraph(b,work,name){
+function readFixtureGraph(b,work,name,budget=400){
     const inPath=path.join(work,name+".gba"),out=path.join(work,name+"-out"),receipt=path.join(work,name+".json");
     fs.writeFileSync(inPath,b);
     cp.execFileSync(process.execPath,[path.join(__dirname,"capture.js"),inPath,out,
-        path.join(root,"tools","profile-empty.json"),path.join(work,name+"-audit.json"),receipt],{stdio:"pipe"});
+        path.join(root,"tools","profile-empty.json"),path.join(work,name+"-audit.json"),receipt,String(budget)],{stdio:"pipe"});
     const {entry,early,blocks,pending}=JSON.parse(fs.readFileSync(receipt,"utf8")),earlyKeys=new Set(early);
     const byKey=new Map(),edges=[],seenEdges=new Set();
     let add=(from,to,kind)=>{
@@ -110,6 +116,9 @@ try{
     const db=fixture({dormant:true}),dg=readFixtureGraph(db,work,"dormant");
     assert.equal(dg.sites.find(x=>x.key===ROM+0x10c)?.origin,"speculative");
     assert.equal(checked(db,dg).probes,0);
+    const tb=fixture({earlySwitch:true}),tg=readFixtureGraph(tb,work,"budget",3);
+    assert.ok(tg.pending.includes(ROM+0x300)||tg.pending.includes(ROM+0x320));
+    assert.equal(checked(tb,tg).result.blocked[0]?.reason,"budget-truncated-target");
     const ub=fixture({unknown:true}),u=readFixtureGraph(ub,work,"unknown"),un=checked(ub,u).result;
     assert.equal(un.admitted.length,1);
     assert.ok(un.unresolved.includes(ROM+0x360));assert.equal(un.defaultReady,false);
