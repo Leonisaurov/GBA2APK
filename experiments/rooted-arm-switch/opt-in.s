@@ -13,12 +13,16 @@ entry:
  cmp r7,#0
  .if MODE == 3
   beq choose
+ .elseif MODE >= 5
+  beq fallback
  .else
   beq case_zero
  .endif
  cmp r7,#1
  .if MODE == 3
   beq case_zero
+ .elseif MODE >= 5
+  beq fallback
  .else
   beq case_one
  .endif
@@ -29,6 +33,8 @@ entry:
   beq unknown
  .elseif MODE == 3
   beq case_one
+ .elseif MODE == 10
+  beq second_choose
  .else
   beq fallback
  .endif
@@ -39,7 +45,7 @@ choose:
  bhi fallback
  adr r6,table
 load_site:
- .if MODE == 4
+ .if MODE == 4 || MODE == 7
   ldrb r5,[r6,r2]
 transfer:
   add pc,pc,r5,lsl #2
@@ -56,8 +62,34 @@ case_zero:
  mov r0,#41
  b finish
 case_one:
- mov r0,#77
+ .if MODE == 8
+  bx r11
+ .else
+  mov r0,#77
+  .if MODE == 9
+   .rept 55
+    mov r12,#7
+   .endr
+  .endif
+  .if MODE == 6
+   beq load_site
+  .endif
+  b finish
+ .endif
+.if MODE == 10
+second_choose:
+ cmp r2,#1
+ bhi fallback
+ adr r6,second_table
+ ldr pc,[r6,r2,lsl #2]
+second_table:
+ .word second_case_zero,second_case_one
+second_case_zero:
+ mov r0,#99
  b finish
+second_case_one:
+ bx r11
+.endif
 fallback:
  mov r0,#240
  b finish

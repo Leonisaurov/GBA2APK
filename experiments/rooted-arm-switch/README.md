@@ -56,3 +56,28 @@ whose targets lack independent dispatch authority, broader toolchain
 coverage, and runtime effects beyond these fixtures are still
 unproven. This option is not enabled by the Android factory or the
 normal CLI path.
+
+### Tentative table-conditional case check
+
+If the original sequential guard is proved but some case keys lack an
+independent root, the CLI can recheck a tiny ARM corridor from the exact
+table entries. It does **not** trust speculative provenance, add a
+dispatch entry, or mutate the base decoder. Already emitted entries and
+instructions are only a runtime availability requirement. The bounded
+worklist independently checks the immutable ARM words, follows direct
+non-link branches (both arms if conditional), and accepts only simple
+register-immediate MOVs until paths reach rooted code or a closed
+worklist. New tentative branch and table entries are collected before
+anything is lowered; they can veto any interior entry. An incomplete
+tentative sibling prevents every newly recovered candidate from being
+accepted. Indirect cases and missing dispatcher keys remain unsupported.
+
+Run `check-tentative.sh` with the same toolchain as `check-opt-in.sh`.
+Its standalone fixtures cover a formerly unrooted absolute table that
+runs in 0-byte Java, a revealed interior transfer, absent dispatch
+keys in a relative table, a candidate BX, a real 48-instruction proof
+cutoff, and an incomplete sibling withholding an otherwise closed
+candidate. See `armRootedSwitches.tentativeCases` and
+`tentativeFixedPointComplete` in optional audit output: those reports
+describe only this bounded scan, not a whole-program control-flow
+closure. There is no default activation.
