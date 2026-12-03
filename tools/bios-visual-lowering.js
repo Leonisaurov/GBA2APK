@@ -663,7 +663,7 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
             for(const [j,t] of part.entries()){
                 const n=t.values.length;
                 out.push(`case ${hex(t.link)}:{int d=r[3]-${hex(t.source)};`,
-                    `if(d>=0&&d<${n}&&r[4]==r[5]+d&&r[2]==${n-1}-d&&(r[5]>=0x02000000&&r[5]<=0x02040000-${n}||r[5]>=0x03000000&&r[5]<=0x03008000-${n}))return S${i}_${k}_${j}[d];break;}`);
+                    `if(d>=0&&d<${n}&&r[4]==r[5]+d&&r[2]==${n-1}-d&&(r[5]>=0x02000000&&r[5]<=0x02040000-${n}||r[5]>=0x03000000&&r[5]<=0x03008000-${n}))return g.readProvedCartByte(r[3],S${i}_${k}_${j}[d]);break;}`);
             }
             out.push("}return g.rb(r[3]);}");
             for(const [j,t] of part.entries())out.push(`private static final int[] S${i}_${k}_${j}={${t.values.join(",")}};`);
