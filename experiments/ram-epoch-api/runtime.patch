@@ -1,0 +1,83 @@
+--- a/java/src/com/gba2apk/game/Game.java
++++ b/java/src/com/gba2apk/game/Game.java
+@@ -1346,6 +1346,34 @@
+         }
+         store(a,v);
+     }
++
++    // Staged-only executable bank API; the normal runtime has no such bridge.
++    private static final int EPOCH_RUNTIME_ABI=1;
++    void requireEpochRuntime(int expected){
++        if(expected!=EPOCH_RUNTIME_ABI||!Program.NO_CARTRIDGE)
++            throw new IllegalStateException("incompatible executable image runtime ABI");
++    }
++    private transient EpochDescriptor activeEpoch,pendingExactEpoch;
++    int epochImage(){
++        return activeEpoch==null?0:activeEpoch.id;
++    }
++    boolean hasEpoch(EpochDescriptor image){
++        return EpochBank.registered(image)&&activeEpoch==image;
++    }
++    boolean installExactEpoch(EpochDescriptor image){
++        requireEpochRuntime(1);
++        if(!EpochBank.registered(image)||(CPSR&CPSR_T)!=0||
++            R[15]!=image.pc||pendingExactEpoch!=null)return false;
++        pendingExactEpoch=image;
++        try{
++            return writeProvenDmaRamStm(image.base,image.srcReg,image.dstReg,image.ctlReg,
++                false,image.source,image.dest,image.control,new int[]{0,image.end},NO_DMA_FIELDS,NO_DMA_FIELDS)
++                &&activeEpoch==image;
++        } finally {pendingExactEpoch=null;}
++    }
++    private void revokeExperimentalRamImage(int first,int bytes){
++        if(activeEpoch!=null&&activeEpoch.overlaps(first,bytes))activeEpoch=null;
++    }
+     private void store(int a,int v) {
+         switch((a>>>24)&15) {
+             case 2:{
+@@ -1356,6 +1384,7 @@
+                 break;
+             }
+             case 3:
++                revokeExperimentalRamImage(a&0x7fff,1);
+                 if(lockedCrtBank!=null&&lockedCrtBank.get(a&0x7fff))
+                     unsupported("reescritura de puente CRT traducido");
+                 clearStackFlashLoopAt((a&0x7fff)>>>1);
+@@ -1485,6 +1514,7 @@
+         installTypedRamBank(dest,bytes,code,offsets,values);
+     }
+     void installTypedRamBank(int dest,int bytes,int[] code,int[] offsets,int[] values){
++        if((dest>>>24)==3)revokeExperimentalRamImage(dest&0x7fff,bytes);
+         final boolean ext=dest>=0x02000000&&dest<0x02040000;
+         if(!Program.NO_CARTRIDGE||(!ext&&dest<0x03000000)||
+                 dest>(ext?0x02040000:0x03007ffc)-bytes||(dest&3)!=0||
+@@ -1603,6 +1633,7 @@
+         for(int t:targets)if((t&1)==0||t<0x080000c1||t>=0x08000000+Program.ROM_LENGTH)
+             unsupported("destino del puente CRT fuera de límites");
+         if(virtualCrtCode==null){virtualCrtCode=new java.util.BitSet(0x8000);lockedCrtBank=new java.util.BitSet(0x8000);}
++        revokeExperimentalRamImage(p,bytes);
+         Arrays.fill(iwram,p,p+bytes,(byte)0);
+         if(missingIwram!=null)missingIwram.clear(p,p+bytes);
+         lockedCrtBank.set(p,p+bytes);
+@@ -1613,6 +1644,7 @@
+         }
+     }
+     private void clearTypedCrtCode(int from,int to){
++        revokeExperimentalRamImage(from,to-from);
+         if(virtualCrtCode!=null){virtualCrtCode.clear(from,to);lockedCrtBank.clear(from,to);}
+         if(preparedIwram!=null)preparedIwram.clear(from,to);
+         if(missingIwram!=null)missingIwram.clear(from,to);
+@@ -1844,10 +1876,13 @@
+                 installTypedRamBank(d,bytes,typedDmaSpans,typedDmaOffsets,typedDmaValues);
+                 dmaSrc[i]=s+bytes;dmaDst[i]=d+bytes;
+                 put16(io,ch+10,c&0x7fff);
++                if(pendingExactEpoch!=null&&pendingExactEpoch.matches(s,d,c,count,unit))
++                    activeEpoch=pendingExactEpoch;
+                 return;
+             }
+             if(i==3&&c==0x8400&&s==bootIrqSrc&&d==bootIrqDst&&count*4==bootIrqBytes){
+                 int pos=d&0x7fff;
++                revokeExperimentalRamImage(pos,bootIrqBytes);
+                 if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
+                 if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
+                 preparedIwram.set(pos,pos+bootIrqBytes);missingIwram.set(pos,pos+bootIrqBytes);
