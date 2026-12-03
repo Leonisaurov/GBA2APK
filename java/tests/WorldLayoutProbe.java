@@ -222,6 +222,13 @@ final class WorldLayoutProbe {
         eq(NativeWorldLayout.connectionGeometry0(g,layout,12),grid);
         eq(g.cartAddr,layout+12);eq(g.cartWidth,4);
         eq(g.cartReads,13);
+        eq(NativeWorldLayout.currentConnectionGeometry0(g,layout,4,true),6);
+        eq(g.cartAddr,layout+4);eq(g.cartWidth,4);
+        eq(NativeWorldLayout.currentConnectionGeometry0(g,layout,0,true),4);
+        eq(g.cartAddr,layout);eq(g.cartWidth,4);
+        rejects(()->NativeWorldLayout.currentConnectionGeometry0(g,layout,4,false));
+        rejects(()->NativeWorldLayout.currentConnectionGeometry0(g,layout,12,true));
+        rejects(()->NativeWorldLayout.currentConnectionGeometry0(g,layout+1,0,true));
         int edge=x[legacyEnd+2],state=x[legacyEnd+3],src=grid+10,neighborDst=base+42;
         g.R[0]=g.R[6]=src;g.R[1]=g.R[5]=neighborDst;g.R[2]=2;g.R[3]=0x1fffff;g.R[4]=2;g.R[7]=4;g.R[13]=0x03007000;g.R[14]=edge;
         g.allowed=neighborDst;g.stackCount=2;g.canvasState=state;g.canvasWidth=20;g.canvasRows=12;g.canvasVertex=base;g.overlay=src+2;
@@ -242,7 +249,7 @@ final class WorldLayoutProbe {
         System.arraycopy(regs,0,g.R,0,regs.length);
         g.canvasVertex=base+2;
         if(NativeWorldLayout.neighborGridRow0(g,edge,base,state))throw new AssertionError("unowned canvas");
-        eq(g.cartReads,15);
+        eq(g.cartReads,17);
         System.out.println("PASS generated world catalog, typed record fields, exact tile rows and read guards");
     }
 }

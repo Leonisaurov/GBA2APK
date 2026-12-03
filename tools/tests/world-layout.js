@@ -317,6 +317,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         h(pair+8*i+4,(i+1)%arity.length);h(pair+8*i+6,(i+1)%2);
     }
     const cs=0x7400+displaced,ca=cs-0x40,cp=cs+0x120,cd=cs+0x150,cr=cs+0x160;
+    restoreCall(canvasInit+74,cs);
     w(headers+12,R+cd);
     w(cd,2);w(cd+4,R+cr);
     [1,-1234567,0x0101,4,0x1234567,1].forEach((v,i)=>w(cr+4*i,v));
@@ -362,8 +363,13 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     for(const p of [cs+18,cs+20,cs+38,cs+40,ca+2,ca+4]) assert.match(a.sites.get(R+p),/NativeWorldLayout.connection/);
     for(const [j,offs] of [[0,[12,14]],[1,[10,12,14]],[2,[10,12,14]],[3,[12,14]]])
         for(const off of offs)assert.match(a.sites.get(R+cg[j]+off),/NativeWorldLayout.connection(?:Layout|Geometry)/);
-    assert.equal(a.sites.has(R+cg[0]+20),false); // current-header height has no destination proof
-    assert.equal(a.sites.has(R+cg[3]+18),false); // likewise current-header width
+    assert.match(a.sites.get(R+cg[0]+20),/currentConnectionGeometry0\(g,R\[0\],4,R\[3\]==0x2002300\)/);
+    assert.match(a.sites.get(R+cg[3]+18),/currentConnectionGeometry0\(g,R\[0\],0,R\[3\]==0x2002300\)/);
+    assert.equal(a.sites.has(R+cg[0]+18),false); // preserve live current header's RAM read
+    for(const [at,op] of [[canvasInit+74,0x4770],[canvasInit+72,0x1c38],[cs+74,0x1c38],[cg[0]+18,0x6810]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(op,at);
+        assert.equal(prepare(bad).sites.has(R+cg[0]+20),false);
+    }
     for(const [site,op] of [[cs+66,0xd00f],[cs+86,0x1c31],[cg[1]+6,0x2c00],[cg[1]+14,0x6880]]){
         const bad=Buffer.from(b);bad.writeUInt16LE(op,site);
         assert.equal(prepare(bad).sites.has(R+cg[1]+10),false);

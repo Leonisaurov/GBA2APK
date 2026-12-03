@@ -277,16 +277,16 @@ function prepare(rom){
             const geometry=[];
             if(eq(k+64,[0x2803,0xd00e,0x2804,0xd012,0xe018])){
                 const variants=[
-                    [76,[0x1c03,0x1c0d,0x2d00,0xd026,0x6828,0x6804,0x3207,0x6818,0x6840,0x1dc7],12,[[14,4,0]]],
+                    [76,[0x1c03,0x1c0d,0x2d00,0xd026,0x6828,0x6804,0x3207,0x6818,0x6840,0x1dc7],12,[[14,4,0]], [20,4]],
                     [88,[0x1c0d,0x2d00,0xd024,0x6828,0x6804,0x6840,0x3207,0x1fc7],10,[[12,4,0],[14,0,4]]],
                     [100,[0x1c0d,0x2d00,0xd024,0x6828,0x6801,0x6844,0x3207,0x1fcf],10,[[12,1,0],[14,4,4]]],
-                    [112,[0x1c03,0x1c0d,0x2d00,0xd025,0x6828,0x6844,0x6818,0x6800,0x1dc7],12,[[14,4,4]]],
+                    [112,[0x1c03,0x1c0d,0x2d00,0xd025,0x6828,0x6844,0x6818,0x6800,0x1dc7],12,[[14,4,4]], [18,0]],
                 ];
-                for(const [off,body,header,fields] of variants){
+                for(const [off,body,header,fields,current] of variants){
                     const at=jump(k+off);
                     if(eq(k+off-2,[0x1c30])&&eq(k+off+4,[0x7820,0x2100|1<<((off-76)/12)])&&
                        eq(at,[0xb5f0,0xb083,...body]))
-                        geometry.push({at,header,fields});
+                        geometry.push({at,header,fields,current});
                 }
             }
             // Only link the shared rectangle reader when all four exact
@@ -852,13 +852,13 @@ function prepare(rom){
                 !eq(copy+62,[0x444c,0x19bf,0x3d01,0x2d00,0xd1f5,0xbc18,0x4698,0x46a1,0xbcf0,0xbc01,0x4700]))continue;
             const bios=jump(copy+58);
             if(!eq(bios,[0xdf0b,0x4770]))continue;
-            let caller=false;
+            const currentHeaders=new Set();
             for(const q0 of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
                 if(jump(q0)!==a||(h(q0-2)&0xff00)!==0x4800||!headers.has(lit(q0-2)))continue;
-                caller=true;break;
+                currentHeaders.add(lit(q0-2));
             }
-            if(!caller)continue;
-            canvasReaders.set(a,{bios,link:ROM+copy+63,canvas,state});
+            if(!currentHeaders.size)continue;
+            canvasReaders.set(a,{bios,link:ROM+copy+63,canvas,state,currentHeaders});
         }
         if(canvasReaders.size){
             let budget=0;
@@ -879,6 +879,20 @@ function prepare(rom){
                     }
                 }
                 rows.push(runs.length);grids.set(start,{start,w:l.width,h:l.height,runs,rows});
+            }
+        }
+        const currentConnectionGeometry=new Map();
+        if(connectionDescriptors.size)for(const {k,geometry} of connectionReaders){
+            // Canvas init preserves its incoming map in r6 and explicitly
+            // forwards it at +72/+74. The dispatcher likewise initializes
+            // r6 from that argument and passes it as r0 on each exact case.
+            const owners=[...canvasReaders].filter(([at])=>jump(at+74)===k);
+            for(const {at,current} of geometry)if(current&&owners.length){
+                const [off,field]=current,address=ROM+at+off,list=currentConnectionGeometry.get(address);
+                if(list&&list.field!==field)continue;
+                const owned=list?.owned??new Set();
+                for(const [,canvas] of owners)for(const header of canvas.currentHeaders)owned.add(header);
+                currentConnectionGeometry.set(address,{field,owned});
             }
         }
         // The clipped copy uses a different frame/cursor convention.
@@ -1152,7 +1166,7 @@ function prepare(rom){
         const borders=new Map();
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,objectFields,objectRows,warps,backgrounds,backgroundRoots,connectionDescriptors,connectionRows,connectionHeaders,connectionLayouts,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,objectFields,objectRows,warps,backgrounds,backgroundRoots,connectionDescriptors,connectionRows,connectionHeaders,connectionLayouts,currentConnectionGeometry,
             coordinates,coordinateRoots,coordinateConsumers:coordinateScans.length>0,mapResources,triggers,predicates,predicateRoots,routePairs,transitionPairs,mapRanges,sectionBanks,positions,grids,canvasReaders,neighborCopies,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
@@ -1178,6 +1192,8 @@ function prepare(rom){
                     sites.set(ROM+at+off,`R[${d}]=NativeWorldLayout.connectionGeometry${n}(g,R[0],${field});`);
             }
         }
+        for(const [address,{field,owned}] of currentConnectionGeometry)
+            sites.set(address,`R[0]=NativeWorldLayout.currentConnectionGeometry${n}(g,R[0],${field},${[...owned].map(a=>`R[3]==${hexLiteral(a)}`).join("||")});`);
         if(events.size)for(const a of eventReaders){
             sites.set(ROM+a+22,`R[0]=NativeWorldLayout.eventCount${n}(g,R[0],0);`);
             sites.set(ROM+a+38,`R[1]=NativeWorldLayout.eventPointer${n}(g,R[0],0);`);
@@ -1586,6 +1602,7 @@ function emit(dir,plans){
             for(const [j,v] of chunks.entries())out.push(`private static int[] layoutMeta${i}${tag}${j}(){return new int[]{${v.map(hex).join(",")}};}`);
             out.push(`private static final int[] ${tag}${i}=combine(new int[][]{${chunks.map((_,j)=>`layoutMeta${i}${tag}${j}()`).join(",")}},${items.length});`);
         }
+        if(p.currentConnectionGeometry?.size)out.push(`static int currentConnectionGeometry${i}(Game g,int b,int f,boolean owner){int j=java.util.Arrays.binarySearch(LA${i},b);return owner&&j>=0&&(f==0||f==4)?g.readProvedCartWord(b+f,LM${i}[7*j+(f>>>2)]):g.rw(b+f);}`);
         out.push(`static int layoutInfo${i}(Game g,int p,int f,int n){int i=java.util.Arrays.binarySearch(LA${i},p);`,
             `if(i>=0){if(n==4&&f>=0&&f<24&&(f&3)==0)return LM${i}[7*i+(f>>>2)];`,
             `if(n==1&&(f==24||f==25))return (LM${i}[7*i+6]>>>(8*(f-24)))&255;}`,
