@@ -141,7 +141,9 @@ function source(cells){
         "            int root=g.copyStackWord(mapSlot-sp);",
         "            if((root&3)!=0||!((root>=0x02000000&&root<=0x02040000-8)||(root>=0x03000000&&root<=0x03008000-8)))return false;",
         "            int map=g.copyStackWord(root+4-sp);",
-        "            if(map==-1||(map&65535)!=maps)return false;",
+        // SaveBlock stores group then number. The object row stores
+        // number then group, as witnessed by the native map-ID resolver.
+        "            if(map==-1||(map&255)!=(maps>>>8)||((map>>>8)&255)!=(maps&255))return false;",
         "        }",
         "        int found=-1;",
         "        for(int i=0;i<16;i++){",

@@ -69,8 +69,8 @@ class Probe {
             g.put(task,${cell.callback});g.put(task+4,1);g.put(task+8,0);
             int lane=task+10+slot;g.put(lane&~3,actor<<((lane&3)*8));
             for(int i=0;i<16;i++)g.put(${actorArena}+36*i,0);
-            g.put(row,1);g.put(row+8,0x080507);g.put(${walk.mapSlot},map);g.put(map+4,0x0805);
-            if(mode==3)g.put(map+4,0x0508);
+            g.put(row,1);g.put(row+8,0x080507);g.put(${walk.mapSlot},map);g.put(map+4,0x0508);
+            if(mode==3)g.put(map+4,0x0805);
             if(mode==4)g.put(row+8,0x080407);
             if(mode==5){g.put(${actorArena},1);g.put(${actorArena}+8,0x080507);}
             if(mode==6)g.words.remove(${walk.mapSlot});
