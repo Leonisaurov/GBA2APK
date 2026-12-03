@@ -61,7 +61,7 @@ class Mock:
             node(tree,pkg,"Downloads",10)
             node(tree,pkg,d.TITLE if self.case!="wrong-filename" else "something.apk",100,EDIT)
             node(tree,pkg,"SAVE",200,BUTTON,**{"resource-id":"android:id/button1"})
-    def adb(self,*args,seconds=12):
+    def adb(self,*args,seconds=12,stdout_only=False):
         args=list(args)
         if args==["emu","avd","name"]: return ("some-other-avd" if self.case=="other-avd" else d.AVD)+"\nOK\n"
         if args==["shell","getprop","sys.boot_completed"]: return "1\n"
@@ -72,8 +72,13 @@ class Mock:
             return ""
         if args[:3] in (["shell","input","keyevent"],["shell","wm","dismiss-keyguard"]):return ""
         if args[0]=="install":
-            assert args[1].name=="factory.apk"
-            self.events.append("install-factory");return "Success\n"
+            assert args[1].name=="factory.apk" and stdout_only
+            self.events.append("install-factory")
+            if self.case=="no-install-success": return "NOTE: Success expected but not supplied"
+            if self.case=="install-contradiction": return "Failure [verification pending]\r\nSuccess\r\n"
+            return "Performing Streamed Install\r\nSuccess\r\n"
+        if args==["shell","pm","path",d.FACTORY]:
+            return "" if self.case=="no-pm-path" else "package:/data/app/RuY/com.gba2apk.factory-i2/base.apk\n"
         if args[:3]==["shell","am","start"]:
             assert args[-1]==d.FACTORY_COMPONENT
             self.stage="factory";self.events.append("open-factory")
@@ -108,7 +113,7 @@ class Mock:
             if args[-1].name=="child.apk" and self.case=="bad-signature": raise d.Refusal("bad signature")
             return ""
         raise AssertionError(args)
-    def run(self,*args,seconds=20):
+    def run(self,*args,seconds=20,stdout_only=False):
         if args[0]=="python3":
             assert args[1].name=="check-detached-payload.py" and args[-1]=="--synthetic"
             if self.case=="rom-in-child":raise d.Refusal("ROM in supposedly detached child")
@@ -145,13 +150,16 @@ def check(case):
             assert "launch-validated-child" not in m.events
             if case in {"other-avd","wrong-demo","occupied","existing-export"}:
                 assert not m.events
+            if case in {"no-install-success","install-contradiction","no-pm-path"}:
+                assert m.events==["install-factory"]
             if case in {"profile","attached"}:assert "generate" not in m.events
             if case in {"wrong-status","foreign-picker","ambiguous-root","wrong-filename"}:
                 assert "save" not in m.events
 
 if __name__=="__main__":
-    for v in ["valid","other-avd","wrong-demo","occupied","existing-export","profile","attached",
+    for v in ["valid","other-avd","wrong-demo","occupied","existing-export",
+              "no-install-success","install-contradiction","no-pm-path","profile","attached",
               "wrong-status","foreign-picker","ambiguous-root","wrong-filename",
               "wrong-payload-package","bad-signature","rom-in-child"]:
         check(v)
-    print("PASS modeled UI/SAF lifecycle and 13 fail-closed controls; no real AVD")
+    print("PASS modeled UI/SAF lifecycle and 16 fail-closed controls; no real AVD")

@@ -237,7 +237,10 @@ function assetPlan(rom,p,service,siteBytes,proof){
     }
     const halfword=service===0x12||service===0x15||service===0x17||service===0x18,
         rle=service===0x14||service===0x15,huff=service===0x13;
-    if(!(halfword?dest>=VRAM&&dest<VRAM_END:inWorkRam(dest,dest+1))||
+    // SWI 12 only: the first VRAM tail mirror maps contiguously to
+    // 0x06010000..0x06017fff. Preserve its logical register addresses.
+    const tailMirror=service===0x12&&dest>=VRAM_END&&dest<0x06020000;
+    if(!(halfword?tailMirror||dest>=VRAM&&dest<VRAM_END:inWorkRam(dest,dest+1))||
         (halfword&&(dest&1))||((huff||count===3)&&(dest&3)))return null;
     const d=count===3?decodeBitPack(rom,source-ROM,info-ROM):
         huff?decodeHuffman(rom,source-ROM):service>=0x16?decodeDelta(rom,source-ROM,service):
@@ -248,11 +251,12 @@ function assetPlan(rom,p,service,siteBytes,proof){
     const zeroFrom=dest+(halfword?(d.size+1)&~1:d.size);
     const crosses=(a,b)=>source-ROM<b&&d.end>a;
     const contractCrosses=(a,b)=>info&&info-ROM<b&&info-ROM+8>a;
-    if(!(halfword?dest>=VRAM&&destEnd<=VRAM_END:inWorkRam(dest,destEnd))||
+    if(!(halfword?(tailMirror?destEnd<=0x06020000:dest>=VRAM&&destEnd<=VRAM_END):inWorkRam(dest,destEnd))||
         protectedRanges.some(([a,b])=>crosses(a,b)||contractCrosses(a,b))||
         (info&&crosses(info-ROM,info-ROM+8)))return null;
     return {source,dest,info,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),
-        rle,halfword,clearR3:service===0x11||service===0x12,...(leafLink?{leafLink}:{})};
+        rle,halfword,clearR3:service===0x11||service===0x12,
+        ...(tailMirror?{vramTailMirror:true}:{}),...(leafLink?{leafLink}:{})};
 }
 // Same wrapper link, different whole argument tuples. A discovered but
 // incomplete diamond must not silently degrade into its final arm.
@@ -604,7 +608,10 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
         const dest=dynamic?"g.R[1]":hex(p.dest);
         const end=dynamic?`g.R[1]+${p.data.length}`:hex(p.destEnd);
         const zero=dynamic?end:hex(p.zeroFrom);
-        out.push(`static void apply${i}(Game g){g.installBiosDecoded(${hex(p.source)},${dest},${hex(p.info)},${hex(p.sourceEnd)},${end},${zero},${p.rle},${p.halfword},${p.clearR3},DATA${i});}`,
+        const install=p.vramTailMirror?
+            `g.installBiosLz77VramTailMirror(${hex(p.source)},${dest},${hex(p.sourceEnd)},${end},DATA${i})`:
+            `g.installBiosDecoded(${hex(p.source)},${dest},${hex(p.info)},${hex(p.sourceEnd)},${end},${zero},${p.rle},${p.halfword},${p.clearR3},DATA${i})`;
+        out.push(`static void apply${i}(Game g){${install};}`,
             `private static final String[] DATA${i}={`);
         for(let off=0;off<p.data.length;off+=512){
             let packed="";

@@ -927,6 +927,29 @@ public final class Game {
             biosWorkRam(dest,destEnd);
         if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||(info!=0&&R[2]!=info)||!fits)
             unsupported("transferencia BIOS no pertenece al recurso traducido");
+        writeBiosDecoded(dest,destEnd,zeroFrom,rle,halfword,data);
+        R[0]=sourceEnd;R[1]=destEnd;
+        if(clearR3)R[3]=0;
+    }
+
+    void installBiosLz77VramTailMirror(int source,int dest,int sourceEnd,int destEnd,String[] data){
+        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||dest<0x06018000||(dest&1)!=0||
+                destEnd<=dest||destEnd>0x06020000)
+            unsupported("espejo VRAM LZ77 no pertenece al recurso traducido");
+        int encoded=0, expected=((destEnd-dest)&~1)*2;
+        for(String group:data){
+            if(group.length()>expected-encoded)unsupported("longitud LZ77 VRAM inválida");
+            encoded+=group.length();
+        }
+        if(encoded!=expected||expected==0)unsupported("longitud LZ77 VRAM inválida");
+        // Halfword-only stores discard an unmatched final byte. Even so,
+        // BIOS leaves the original mirrored (non-canonical) logical end in R1.
+        writeBiosDecoded(dest,destEnd,destEnd,false,true,data);
+        R[0]=sourceEnd;R[1]=destEnd;R[3]=0;
+    }
+
+    private void writeBiosDecoded(int dest,int destEnd,int zeroFrom,
+                                  boolean rle,boolean halfword,String[] data){
         int at=dest,pending=0;
         for(String group:data)for(int p=0;p<group.length();p+=2){
             int next=Character.digit(group.charAt(p),16)*16+Character.digit(group.charAt(p+1),16);
@@ -939,8 +962,6 @@ public final class Game {
             if(halfword)for(int p=zeroFrom;p<destEnd;p+=2)wh(p,0);
             else for(int p=zeroFrom;p<destEnd;p++)wb(p,0);
         }
-        R[0]=sourceEnd;R[1]=destEnd;
-        if(clearR3)R[3]=0;
     }
 
     void installFastFill(int source,int dest,int control,int value){

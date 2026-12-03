@@ -36,14 +36,38 @@ def require(ok,msg):
 def normalized(value):
     return " ".join(value.casefold().split())
 
-def run(*args,seconds=20):
+def install_diagnostic(out,apk):
+    # The fixed adb install command can include the runner's input path.
+    # Report only its bounded stdout and redact that known local path.
+    safe=out.replace(str(apk),"<synthetic-factory.apk>")
+    safe=re.sub(r"(/[A-Za-z0-9_.@+=-]+)+\.apk\b","<apk-path>",safe)
+    return repr(safe[-700:])
+
+def run(*args,seconds=20,stdout_only=False):
     p=subprocess.run([str(a) for a in args],text=True,stdout=subprocess.PIPE,
-                     stderr=subprocess.STDOUT,check=False,timeout=seconds)
-    require(p.returncode==0,f"{args[0]} {args[1:3]} ({p.returncode}): {p.stdout[-700:]}")
+                     stderr=subprocess.PIPE if stdout_only else subprocess.STDOUT,
+                     check=False,timeout=seconds)
+    if p.returncode!=0:
+        detail=install_diagnostic(p.stdout,args[-1]) if stdout_only else p.stdout[-700:]
+        raise Refusal(f"{args[0]} {args[1:3]} ({p.returncode}): {detail}")
     return p.stdout
 
-def adb(*args,seconds=12):
-    return run("adb","-s",SERIAL,*args,seconds=seconds)
+def adb(*args,seconds=12,stdout_only=False):
+    return run("adb","-s",SERIAL,*args,seconds=seconds,stdout_only=stdout_only)
+
+def install_factory(apk):
+    # adb can print a progress/banner line before its terminal Success.
+    # Match that complete line, not the entire stdout (or a substring).
+    out=adb("install",apk,seconds=40,stdout_only=True)
+    lines=[s.strip() for s in out.splitlines() if s.strip()]
+    require(bool(lines) and lines[-1]=="Success" and lines.count("Success")==1 and
+            not any(s.startswith("Failure") for s in lines),
+            "Factory install did not report exactly one terminal Success line: "+
+            install_diagnostic(out,apk))
+    installed=adb("shell","pm","path",FACTORY).splitlines()
+    require(len(installed)==1 and
+            bool(re.fullmatch(r"package:/data/app/(?:[^/\s]+/)*base\.apk",installed[0].strip())),
+            "Factory install reported Success but pm path did not confirm the expected package")
 
 def show_factory():
     trace=adb("shell","dumpsys","activity","activities")
@@ -190,7 +214,7 @@ def drive(work,toolroot):
         check_emulator(package)
         adb("shell","input","keyevent","KEYCODE_WAKEUP")
         adb("shell","wm","dismiss-keyguard")
-        require(adb("install",work/"factory.apk",seconds=40).strip()=="Success","Factory install failed")
+        install_factory(work/"factory.apk")
         started=adb("shell","am","start","-W","-n",FACTORY_COMPONENT,seconds=30)
         require("Status: ok" in [s.strip() for s in started.splitlines()],"Factory launch failed")
         pid=adb("shell","pidof","-s",FACTORY).strip()
