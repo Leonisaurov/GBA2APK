@@ -78,3 +78,44 @@ const mutations=[
 ];
 for(const mutate of mutations){ const x=Buffer.from(b);mutate(x);assert.equal(prove(x),null); }
 console.log(`PASS palette selector fixture metadata and ${mutations.length} malformed owner/alias/range negatives`);
+
+// Optional seed proof (not the stronger dynamic-owner witness above).
+const api=require("../../tools/thumb-gnu-startup-copy");
+const slot=ok.slot,dest=ok.destination,scope={section:"data",layout:"devkitarm-heap-and-constructors",
+    src:rom+initial,dst:slot,end:slot+4,bytes:4,site:rom+loop+10,link:rom+at+11};
+const seed=api.paletteSentinelWord(b,scope);
+assert.deepEqual(seed,{src:scope.src,dst:slot,end:slot+4,site:scope.site,link:scope.link,
+    copyEnd:scope.end,kind:"paletteTitleSentinel"});
+assert.equal(dest,0x05000000);
+assert.deepEqual(api.collect(b),[],"minimal fixture isn't a whole devkitARM layout");
+const sameSeed=x=>assert.deepEqual(api.paletteSentinelWord(x,scope),seed);
+for(const mutate of [
+    x=>x.writeUInt16LE(0x2803,skin), // the later skin writer has a different cap
+    x=>x.writeUInt16LE(0x2803,reader+8), // non-sentinel reader path changes
+    x=>x.writeUInt32LE(0xcafebabe,initial+4), // the neighboring word is never claimed
+]){
+    const x=Buffer.from(b);mutate(x);sameSeed(x);
+}
+for(const mutate of [
+    x=>x.writeUInt32LE(0,initial),
+    x=>x.writeUInt32LE(0x03009560,cell(reader)), // mirrored IWRAM alias
+    x=>x.writeUInt32LE(0x03001564,cell(reader)), // neighboring slot
+    x=>x.writeUInt32LE(0x05000002,cell(write)),  // neighboring palette entry
+    x=>x.writeUInt32LE(0x02000000,cell(write)),  // not palette
+    x=>x.writeUInt16LE(0x6010,write+2),         // 32-bit instead of 16-bit
+    x=>x.writeUInt16LE(0x1c81,reader+4),        // +2 no longer proves -1 branch
+    x=>x.writeUInt16LE(0x4249,title+4),         // incorrect reset value
+    x=>x.writeUInt16LE(0x6050,title+6),         // reset writes neighboring word
+]){
+    const x=Buffer.from(b);mutate(x);assert.equal(api.paletteSentinelWord(x,scope),null);
+}
+assert.equal(api.paletteSentinelWord(b,{...scope,src:scope.src-4}),null,"different source word");
+assert.equal(api.paletteSentinelWord(b,{...scope,dst:slot+4,end:slot+12}),null,"neighbor owner");
+const guard=api.guard([seed]).slice(3).split("){R[0]")[0],g=new Function("R",`return ${guard}`);
+const regs=[];regs[1]=seed.src;regs[2]=seed.dst;regs[3]=scope.bytes;regs[4]=scope.end;regs[14]=scope.link;
+assert.equal(g(regs),true);
+for(const i of [1,2,3,4,14]){const r=regs.slice();r[i]+=4;assert.equal(g(r),false);}
+const next=regs.slice();next[1]+=4;next[2]+=4;next[3]-=4;
+assert.equal(g(next),false,"legitimate following cursor is still refused");
+if(process.argv[4])api.emitJava(process.argv[4],[seed]);
+console.log("PASS one optional initial palette sentinel: dynamic enum and neighboring bytes unchanged/unadmitted");

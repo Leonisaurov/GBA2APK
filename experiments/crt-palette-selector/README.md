@@ -30,3 +30,25 @@ constants alone are not a closed machine-level proof. Do not widen
 admission until that gap is closed. A future lowering should derive
 the initializer from the recognized sentinel writer, then bind exactly
 one CRT word with original writeback and mutable runtime semantics.
+
+## Separate optional initialization-only proof
+
+The optional matcher is narrower than the fully range-checked synthetic
+consumer. It matches an exact CRT-owned canonical word, a writer that
+constructs -1 and uses the same slot, and an LDR → ADD #1 → BEQ title
+edge whose possible title leaves converge on a halfword store to exactly
+BG palette entry 0. In the contrast form, both title leaves must be
+closed; no non-title index or mutable writer is changed or claimed.
+It emits only semantic `-1`, and the CRT guard still requires caller,
+exact source, destination, remaining size, and the declared copy end.
+No adjacent value, palette color, or alternative range is emitted.
+
+The tests deliberately alter a later dynamic bound and the next source
+word without changing the plan, but reject alias, adjacent/non-palette
+sink, wrong width, wrong zero test, different initialized word, and
+different reset destination. Factory and recompiler CLI are unchanged;
+the separately named option
+`collect(rom,{experimentalPaletteSentinel:true})` is only a private
+candidate. This is not proof of the dynamic selector range or complete
+startup. The assembled fixture already exercises the stronger dynamic
+range property independently in mGBA.

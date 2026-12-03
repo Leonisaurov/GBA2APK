@@ -168,7 +168,108 @@ function scalarGainWord(rom,data){
     return {site:data.site,link:data.link,src:data.src,dst:data.dst,end:data.dst+4,
         copyEnd:data.end,kind:"boundedMutableGain",cap};
 }
-function collect(rom,{experimentalScalarGain=false}={}){
+// Optional initializer only. Later dynamic writes, selectors, and palette
+// values are left to the original guest. Proving the title path says
+// nothing about the other arm's allowed index domain.
+function paletteSentinelWord(rom,data){
+    if(!data||data.section!=="data"||data.layout!=="devkitarm-heap-and-constructors"||
+        ![data.src,data.dst,data.end,data.bytes].every(Number.isInteger)||data.bytes<4||
+        data.bytes!==data.end-data.dst||((data.src|data.dst|data.end)&3)||
+        data.dst<0x03000000||data.end>0x03007f00||data.src-ROM<0xc0||
+        data.bytes>rom.length-(data.src-ROM))return null;
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),limit=data.src-ROM;
+    const fit=(p,n)=>p>=0xc0&&p+n<=limit;
+    const seq=(p,a)=>fit(p,2*a.length)&&a.every((x,i)=>h(p+2*i)===x);
+    const lit=p=>{
+        if(!fit(p,2)||(h(p)&0xf800)!==0x4800)return null;
+        const at=((p+4)&~3)+4*(h(p)&255);
+        return fit(at,4)?{reg:(h(p)>>>8)&7,value:w(at)}:null;
+    };
+    const branch=(p,cond)=>{
+        if(!fit(p,2))return -1;
+        const x=h(p);
+        if(cond===null)return (x&0xf800)===0xe000?p+4+((x<<21)>>20):-1;
+        return x>>>8===(0xd0|cond)?p+4+((x<<24)>>23):-1;
+    };
+    const call=p=>{
+        if(!fit(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800)return -1;
+        return p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
+    };
+    const ldr=(to,base)=>0x6800|(base<<3)|to;
+    const str=(from,base)=>0x6000|(base<<3)|from;
+    const ldrh=(to,base)=>0x8800|(base<<3)|to;
+    const strh=(from,base)=>0x8000|(base<<3)|from;
+    function sink(p,color){
+        const out=lit(p);
+        if(out?.value===0x05000000&&out.reg!==color&&seq(p+2,[strh(color,out.reg),0x4770]))return true;
+        if(!fit(p,8)||(h(p)&0xf8ff)!==0x20a0)return false;
+        const base=(h(p)>>>8)&7;
+        return base!==color&&seq(p+2,[0x04c0|(base<<3)|base,strh(color,base),0x4770]);
+    }
+    function titleEdge(p,color,contrast){
+        if(p<0)return false;
+        if(contrast===undefined){
+            const c=lit(p);
+            return c?.reg===color&&c.value<0x8000&&sink(p+2,color);
+        }
+        // Contrast has two paths within the sentinel arm: zero color
+        // for nonzero contrast, otherwise read one independent ROM color.
+        if(!seq(p,[0x2000|(color<<8),0x2800|(contrast<<8)]))return false;
+        const target=branch(p+4,1),c=lit(p+6);
+        return c?.reg===color&&c.value>=ROM+0xc0&&!(c.value&1)&&
+            c.value-ROM+2<=rom.length&&seq(p+8,[ldrh(color,color)])&&
+            branch(p+10,null)===target&&sink(target,color);
+    }
+    const readers=new Map();
+    let seen=0;
+    for(const p of find(rom,0xf800,0x4800,0xc0,limit-12)){
+        if(++seen>16384)return null;
+        const entry=lit(p),slot=entry?.value;
+        if(slot===undefined||(slot&3)||slot<data.dst||slot+4>data.end)continue;
+        // Match an exact LDR path, then ADD #1 setting flags and BEQ.
+        let load=p+2,contrast;
+        const contrastInit=lit(load);
+        if(contrastInit){
+            const c=contrastInit.value;
+            if(contrastInit.reg===entry.reg||c<0x03000000||c>=0x03007f00||
+                c>=slot&&c<slot+4)continue;
+            contrast=contrastInit.reg;load+=2;
+        }
+        const reg=h(load)&7;
+        if(h(load)!==ldr(reg,entry.reg))continue;
+        let q=load+2;
+        if(contrast!==undefined){
+            if(reg===contrast||!seq(q,[0x7800|(contrast<<3)|contrast]))continue;
+            q+=2;
+        }
+        if((h(q)&0xfff8)!==(0x1c40|(reg<<3)))continue;
+        const target=branch(q+2,0);
+        if(!titleEdge(target,reg,contrast))continue;
+        readers.set(p,slot);
+        if(readers.size>1)return null;
+    }
+    if(readers.size!==1)return null;
+    const [[reader,slot]]=readers;
+    const src=data.src+slot-data.dst;
+    if(w(src-ROM)!==0xffffffff)return null;
+    let resetSites=0;
+    seen=0;
+    for(const p of find(rom,0xf8ff,0x2001,0xc0,limit-10)){
+        if(++seen>8192)return null;
+        const reg=(h(p)>>>8)&7;
+        for(const [lp,neg,store,next] of [[p-2,p+2,p+4,p+6],[p+2,p+4,p+6,p+8]]){
+            const owner=lit(lp);
+            if(owner?.value!==slot||owner.reg===reg||
+                !seq(neg,[0x4240|(reg<<3)|reg,str(reg,owner.reg)])||
+                branch(next,null)!==reader&&call(next)!==reader)continue;
+            if(++resetSites>1)return null;
+        }
+    }
+    if(resetSites!==1)return null;
+    return {site:data.site,link:data.link,src,dst:slot,end:slot+4,
+        copyEnd:data.end,kind:"paletteTitleSentinel"};
+}
+function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=false}={}){
     const rows=describe(rom);
     // Discovering an exact linker copy does not classify its contents.
     // Do not route the newer linker layout into legacy raw-word lowering.
@@ -179,6 +280,8 @@ function collect(rom,{experimentalScalarGain=false}={}){
         const plans=newlibBins(rom,data);
         const gain=experimentalScalarGain?scalarGainWord(rom,data):null;
         if(gain)plans.push(gain);
+        const sentinel=experimentalPaletteSentinel?paletteSentinelWord(rom,data):null;
+        if(sentinel)plans.push(sentinel);
         for(const dst of keyRepeatStartupRecords(rom,{source:data.src,destination:data.dst,bytes:data.bytes},true)){
             const src=data.src+dst-data.dst,at=src-ROM;
             // Canonical libtonc defaults only. Runtime reads and setter
@@ -207,6 +310,10 @@ return index<2?0:${p.dst}+8*((index-2)>>>1);}`
         ?`static int word${i}(int index){
 if(index!=0)throw new IllegalStateException("Ganancia mutable fuera de rango");
 return ${p.cap};}`
+        :p.kind==="paletteTitleSentinel"
+        ?`static int word${i}(int index){
+if(index!=0)throw new IllegalStateException("Selector de paleta fuera de rango");
+return -1;}`
         :p.kind==="toncRepeat"
         ?`static int word${i}(int index){
 if(index==0)return 0x03ff0000;
@@ -221,4 +328,4 @@ ${methods}
 }
 `);
 }
-module.exports={describe,collect,guard,emitJava,scalarGainWord};
+module.exports={describe,collect,guard,emitJava,scalarGainWord,paletteSentinelWord};

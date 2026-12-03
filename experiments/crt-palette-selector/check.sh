@@ -12,5 +12,7 @@ arm=${ARM_NONE_EABI_PREFIX:-arm-none-eabi-}
 "${arm}nm" "$d/test.elf" >"$d/symbols"
 snapshot=$(timeout 8s python3 "$root/java/tests/holdout/snapshot_mgba.py" "$ref" "$d/test.gba")
 [[ "$snapshot" == '0000075e 000019d2 000019d2 00000002 0000075e 7c592ab1 00002abd e7654abc 00000000 00000000' ]]
-node "$here/check-proof.js" "$d/test.gba" "$d/symbols"
+node "$here/check-proof.js" "$d/test.gba" "$d/symbols" "$d"
+if grep -Eiq 'e6655abb|03001564|0000075e' "$d/NativeGnuCrtWords.java";then exit 1;fi
+grep -Fq 'return -1;' "$d/NativeGnuCrtWords.java"
 echo 'PASS palette title → skin → rejected high enum → title; palette[1] and neighboring IWRAM word unchanged'
