@@ -84,7 +84,7 @@ function prepare(rom,world=[]){
             !eq(runner,[0xb510,0x1c04,0x7860,0x2801,0xd019])||
             !eq(runner+84,[0x7811,0x1c50,0x60a0,0x0089,0x6de0,0x1841,0x6e20,0x4281,0xd2e6,0x6809,0x1c20])||
             !eq(call(runner+106),[0x4708]))continue;
-        const opcodes=new Map(),flagAddresses=new Set();let halfRead=null;
+        const opcodes=new Map(),flagAddresses=new Set(),flagQueries=new Set();let halfRead=null;
         for(let i=0;i<length;i++){
             const target=w(base-ROM+4*i),a=target-ROM-1;
             if(!(target&1)||!ok(a,34))continue;
@@ -123,8 +123,9 @@ function prepare(rom,world=[]){
                 const bit=call(a+12);
                 if(eq(bit,[0xb510,0x0400,0x0c04,0x1c20])&&flagAddresses.has(call(bit+8))&&
                     eq(bit+12,[0x2800,0xd009,0x7800,0x2107,0x4021,0x4108,0x2101,0x4008,
-                        0x2800,0xd001,0x2001,0xe000,0x2000,0xbc10,0xbc02,0x4708]))
-                    opcodes.set(i,{kind:"test-bit",target,arity:1});
+                        0x2800,0xd001,0x2001,0xe000,0x2000,0xbc10,0xbc02,0x4708])){
+                    flagQueries.add(bit);opcodes.set(i,{kind:"test-bit",target,arity:1});
+                }
             }else if(eq(a,[0xb500])&&eq(a+6,[0x2000,0xbc02,0x4708])){
                 const pop=call(a+2);
                 if(eq(pop,[0xb510,0x1c04])&&eq(pop+8,[0x60a0,0xbc10,0xbc01,0x4700])&&
@@ -162,10 +163,23 @@ function prepare(rom,world=[]){
             const model=fixedOperands(a,halfRead,word);
             if(model)opcodes.set(i,{...model,target});
         }
-        launches.set(f,{base,runner,halfRead,opcodes,streams:new Map()});
+        launches.set(f,{base,runner,halfRead,opcodes,flagQueries,streams:new Map()});
         if(launches.size>8)return {plans:[],sites:new Map(),targets:new Set()};
     }
     if(!launches.size)return {plans,sites,targets};
+    // A bounded native loop compares a contiguous list of flag IDs
+    // before calling exactly the same independently verified getter.
+    const flagQueries=new Set([...launches.values()].flatMap(m=>[...m.flagQueries]));
+    if(flagQueries.size)for(const p of find(rom,0xffff,0x8803,HEADER+32,rom.length-28)){
+        if(!eq(p-32,[0x2100])||!is(p-30,4)||!is(p-28,0)||!eq(p-26,[0xe009])||
+            !eq(p-12,[0x2000,0xe00d,0x3002,0x3101])||(h(p-4)&0xff00)!==0x2900||h(p-2)!==0xdc0a||
+            !eq(p,[0x8803,0x429a,0xd1f8,0x1c10])||!flagQueries.has(call(p+8))||
+            !eq(p+12,[0x0600,0x2800,0xd1f0,0x2001,0x7020,0xbc10,0xbc01,0x4700]))continue;
+        const top=h(p-4)&255,n=top+1,base=lit(p-28),off=base-ROM,flag=ok(off,2)?h(off):-1;
+        if(n<2||n>32||(base&1)||!ok(off,2*n)||off<p+28&&p-32<off+2*n||flag<0||flag+top>=0x8000)continue;
+        if(!Array.from({length:n},(_,i)=>h(off+2*i)===flag+i).every(Boolean))continue;
+        sites.set(ROM+p,`R[3]=R[1]>=0&&R[1]<=${top}&&R[0]==${hex(base)}+2*R[1]?g.readProvedCartHalf(R[0],${flag}+R[1]):g.ldrh(R[0]);`);
+    }
     function close(model,source){
         const from=source-ROM;
         if(source===null||model.streams.size>=48||model.streams.has(source)||!ok(from,3))return;

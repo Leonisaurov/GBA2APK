@@ -90,6 +90,17 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
         x=>x.writeUInt32LE(ROM+sub+2,sub+5),x=>x.writeUInt8(gotoOp,root+3)]){
         const bad=Buffer.from(long);edit(bad);assert.equal(streamPlan(bad),undefined);
     }
+    const scan=0x2220+id*0x50, lp=scan-16,bank=scan+56,n=6+id,first=0x540+id*0x30;
+    ss(scan-32,[0x2100,0x4c02,0x4802,0xe009]);ww(lp,ROM+bank);
+    ss(scan-12,[0x2000,0xe00d,0x3002,0x3101,0x2900|(n-1),0xdc0a,0x8803,0x429a,0xd1f8,0x1c10]);
+    bb(scan+8,getFlag);ss(scan+12,[0x0600,0x2800,0xd1f0,0x2001,0x7020,0xbc10,0xbc01,0x4700]);
+    for(let j=0;j<n;j++)hh(bank+2*j,first+j);
+    const readList=z=>prepare(z).sites.get(ROM+scan);
+    assert.match(readList(long),/readProvedCartHalf/);
+    for(const edit of [x=>x.writeUInt16LE(first+6,bank+6),x=>x.writeUInt16LE(0xd1f9,scan+4),
+        x=>x.writeUInt16LE(0x2960,scan-4),x=>x.writeUInt16LE(0x70a1,testCode+16)]){
+        const bad=Buffer.from(long);edit(bad);assert.equal(readList(bad),undefined);
+    }
     const mixed=0x12c0+id*0x46,mixedOp=7+id,from=0x1410+id*0x47,side=0x1500+id*0x32,cursor=id?3:1;
     seq(mixed,[0xb510,0x1c04]);bl(mixed+4,read);bl(mixed+8,side);
     h(side,0x4770);
