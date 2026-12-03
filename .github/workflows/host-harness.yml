@@ -68,6 +68,7 @@ jobs:
           node experiments/bounded-text-slice/check.js
           python3 experiments/public-holdout-matrix/check.py
           python3 experiments/playability-gate/check.py
+          python3 tools/tests/compare_event_ppm.py --self-test
           bash experiments/dma-grouped-preflight/check.sh
           bash java/check-signed-row-thumb-switch.sh
           bash java/check-counted-object-byte-pairs.sh
