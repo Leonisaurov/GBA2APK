@@ -63,3 +63,17 @@ missing edge and alias substitution also fail. Scheduler-load debug
 locators elsewhere in this laboratory seal are unchanged; the new row
 does not prove owner liveness, retirement, arbitrary transformed stores
 or general CFG closure, and nothing consumes it at runtime.
+
+The same disposable pre-format hook now exposes ordinary typed Thumb LDR
+rows for the scheduler. In this straight-line witness, two aligned
+immediate word loads are adjacent: the owner-link destination register is
+the exact base of the slot read, and the slot read consumes the same
+canonical word as the typed publication. The actual operand bits and
+bounded LDR-literal/MOV-LR/BX suffix show that the slot data survives
+untouched into BX. Both publisher and separator need a unique encoded
+forward edge; the inspector still rejects an escaping owner or uncertain
+path. The original assembled wrong-lane and unresolved-branch siblings
+are rejected, as are report substitutions. No scheduler load in this
+bridge needs a text mnemonic. No claim of arbitrary register provenance,
+full predecessor/owner closure, interrupt safety or runtime authority
+is made; the fixture still only checks one static receipt.

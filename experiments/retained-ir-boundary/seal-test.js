@@ -40,3 +40,19 @@ const aliased=structuredClone(ir);
 aliased.find(x=>x.key===seal.publisher).alias=true;
 assert.ok(!matches(seal,rom,report,aliased,java));
 console.log('PASS compiler-owned typed STR bridge; original STRB, narrowed witness, missing edge and alias refused; no Java changes');
+
+assert.equal(seal.typedLoads.length,2);
+assert.deepEqual(seal.typedLoads.map(x=>x.bytes),[4,4]);
+for (const n of ['wrong-lane','unknown-branch']) {
+  const x=load(n);
+  assert.equal(x[1].eligible,false);
+  assert.ok(!matches(seal,...x));
+}
+const shifted=structuredClone(ir);
+shifted.find(b=>b.key===seal.scheduler).loadEffects[1].offset.bytes+=4;
+assert.ok(!matches(seal,rom,report,shifted,java));
+const unknown=structuredClone(ir);
+const b=unknown.find(b=>b.key===seal.publisher).successors[0].key;
+unknown.find(x=>x.key===b).successors[0].route.kind='unknown';
+assert.ok(!matches(seal,rom,report,unknown,java));
+console.log('PASS typed LDR owner-slot-to-BX chain; wrong lane and unknown branch rejected');

@@ -30,16 +30,54 @@ function build(rom,report,ir,java){
   assert.equal(word&0xf800,0x6000);
   assert.equal(effect.base,(word>>>3)&7);
   assert.equal(effect.data,word&7);
-  assert.match(site(scheduler,q.owner.pc).display,/^LDR /);
-  assert.match(site(scheduler,q.slot.pc).display,/^LDR /);
-  assert.match(site(scheduler,q.pc).display,/^BX /);
+  const decodedLoad=(locator)=>{
+    const x=unique((scheduler.loadEffects??[]).filter(t=>t.pc===locator.pc),'unique typed scheduler load');
+    assert.equal(x.block,scheduler.key);
+    assert.equal(x.isa,'Thumb');
+    assert.equal(x.encodingBytes,2);
+    assert.equal(x.kind,'load');
+    assert.equal(x.bytes,4,'scheduler requires a full word');
+    assert.equal(x.writeback,false);
+    assert.equal(x.offset?.kind,'immediate');
+    const half=rom.readUInt16LE(x.pc-0x08000000);
+    assert.equal(x.word,half);
+    assert.equal(half&0xf800,0x6800);
+    assert.equal(x.offset.bytes,4*((half>>>6)&31));
+    assert.equal(x.base,(half>>>3)&7);
+    assert.equal(x.data,half&7);
+    assert.ok(Number.isInteger(locator.base));
+    assert.equal(locator.base+x.offset.bytes,locator.canonical,'typed load has the wrong physical lane');
+    return x;
+  };
+  const ownerLoad=decodedLoad(q.owner);
+  const slotLoad=decodedLoad(q.slot);
+  assert.equal(q.owner.canonical,ownerBind.canonical);
+  assert.equal(q.slot.canonical,write.canonical,'scheduler does not reread this publication');
+  assert.equal(q.slot.base,write.canonical);
+  assert.equal(slotLoad.base,ownerLoad.data,'owner load must feed the slot load');
+  // For this one straight-line fixture, adjacent LDRs and the bounded
+  // literal/LR staging between the slot read and BX cannot clobber its data.
+  assert.equal(slotLoad.pc,ownerLoad.pc+2);
+  assert.equal(q.pc,slotLoad.pc+6);
+  const ins=pc=>rom.readUInt16LE(pc-0x08000000);
+  const stage=ins(slotLoad.pc+2), mov=ins(slotLoad.pc+4), bx=ins(q.pc);
+  assert.equal(stage&0xf800,0x4800);
+  const scratch=(stage>>>8)&7;
+  assert.notEqual(scratch,slotLoad.data);
+  assert.equal(mov,0x4686|(scratch<<3),'fixed LR staging without clobber');
+  assert.equal(bx,0x4700|(slotLoad.data<<3),'slot load data must feed the BX');
   assert.equal(scheduler.exit?.site,q.pc);
   assert.equal(scheduler.exit?.kind,'dynamic');
-  const edge=unique(pub.successors.filter(x=>x.key===sep.key&&x.route?.kind==='encoded-target'),'publisher -> separator edge');
-  assert.ok(Number.isInteger(edge.source)&&edge.source>effect.pc,'edge follows the store');
-  const branch=rom.readUInt16LE(edge.source-0x08000000);
-  assert.equal(branch&0xf800,0xe000);
-  assert.equal(edge.source+4+2*((branch&0x7ff)<<21>>21),sep.key&~1);
+  const direct=(from,to,after,why)=>{
+    assert.equal(from.successors?.length,1,why+' unique edge');
+    const edge=unique(from.successors.filter(x=>x.key===to.key&&x.route?.kind==='encoded-target'),why);
+    assert.ok(Number.isInteger(edge.source)&&edge.source>after,'edge follows the effect');
+    const branch=ins(edge.source);
+    assert.equal(branch&0xf800,0xe000);
+    assert.equal(edge.source+4+2*((branch&0x7ff)<<21>>21),to.key&~1);
+  };
+  direct(pub,sep,effect.pc,'publisher -> separator edge');
+  direct(sep,scheduler,sep.key&~1,'separator -> scheduler edge');
   const landing=unique(Object.entries(java).flatMap(([name,text])=>{
     const hits=[...text.matchAll(new RegExp('^case 0x'+pub.key.toString(16)+': (f[0-9]+)\\(g\\); return [0-9]+;', 'gm'))];
     return hits.map(m=>({name,func:m[1],text}));
@@ -53,7 +91,7 @@ function build(rom,report,ir,java){
   assert.match(body,new RegExp('R\\[15\\] = 0x0*'+q.separator.toString(16)+';'));
   return {schema:1,rom:hash(rom),report:hash(JSON.stringify(canonical(report))),
     cfg:hash(JSON.stringify(canonical(ir))), publisher:pub.key, scheduler:scheduler.key,
-    typedStore:effect,sites:[write.pc,q.owner.pc,q.slot.pc,q.pc],shard:landing.name,body:hash(body),
+    typedStore:effect,typedLoads:[ownerLoad,slotLoad],sites:[write.pc,q.owner.pc,q.slot.pc,q.pc],shard:landing.name,body:hash(body),
     files:Object.entries(java).sort(([a],[b])=>a.localeCompare(b)).map(([name,text])=>[name,hash(text)])};
 }
 function matches(expected,...input){
