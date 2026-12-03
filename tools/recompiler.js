@@ -1703,7 +1703,9 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
           if(address>=ROM_BASE+0xc0&&address-ROM_BASE+width<=erasedTail&&
               (address<producer||address>=a+4)&&
               (pool<0||address+width<=pool||address>=pool+4)){
-            succs.push({addr:address,thumb},{addr:a+4,thumb:false});
+            const condition=instr>>>28;
+            succs.push(directEdge(address,thumb,a,false,pool<0?"pc-derived":"rom-literal-target",condition),
+              directEdge(a+4,false,a,false,"predicated-fallthrough",condition^1));
             closedPredicatedVeneer=true;
           }
         }

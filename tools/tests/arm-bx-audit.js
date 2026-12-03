@@ -31,6 +31,18 @@ try{
         const r=run(id,100,arm,at,code);
         for(const k of expected)a.ok(r.cases.has(k),id+": "+k.toString(16));
     }
+    for(const [id,arm,targetKind] of [
+        ["predicated-adr-cap",[0xe28f0019,0x112fff10,0xeafffffe],"pc-derived"],
+        ["predicated-ldr-cap",[0xe59f0004,0x112fff10,0xeafffffe,0x080000e1],"rom-literal-target"]
+    ]){
+        const v=run(id,1,arm,0xe0,[0x2102,0xe7fe]);
+        a.deepEqual(v.routes.filter(m=>m.site===BASE+0xc4).map(m=>[m.from-BASE,m.site-BASE,m.target-BASE,m.kind,m.condition,m.reason]).sort((x,y)=>x[2]-y[2]),[
+            [0xc0,0xc4,0xc8,"predicated-fallthrough",0,"budget-truncated"],
+            [0xc0,0xc4,0xe1,targetKind,1,"budget-truncated"]],id);
+    }
+    const uncertain=run("predicated-producer",1,[0x028f0019,0x112fff10,0xeafffffe],0xe0,[0x2102,0xe7fe]);
+    a.ok(!uncertain.routes.some(m=>m.site===BASE+0xc4 &&
+        (m.kind==="pc-derived"||m.kind==="rom-literal-target"||m.kind==="predicated-fallthrough")));
     const r=run("relative-bl",1,[0xeb000006,0xeafffffe,0,0,0,0,0,0,0xe12fff1e],0xe8,[]);
     a.deepEqual(r.routes.map(m=>[m.site-BASE,m.target-BASE,m.kind,m.condition,m.reason]),[
         [0xc0,0xe0,"encoded-target",14,"budget-truncated"],
