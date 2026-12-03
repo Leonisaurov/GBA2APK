@@ -190,3 +190,12 @@ genuine BL but without genuine child retirement), wrong live LR, wrong SP or
 saved outer link, forbidden child write, expiry, IRQ, and frame restore.
 This does not certify retained-writer discovery, an arbitrary child, multiple
 calls or FireRed.
+
+The optional `writer` fixture in `check-framed-emitted.sh` starts with a
+blank callback slot and tests the exact normal-emitter Thumb path LDR literal
+→ STR word → B directly to the proved caller, then the scheduler and one
+nested leaf. An existing matching word does not authorize either public
+entry point. A wrong store slot is rejected at generation, and a FIFO
+deadline can revoke the proof immediately after the ordinary store retires.
+This is an experimental one-edge capability only, not a proof of retained
+owner lifetime, an allocator contract, or compatibility with a game.

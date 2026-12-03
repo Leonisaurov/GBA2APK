@@ -447,6 +447,15 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     frameShards.map(f=>`    if(k==${hex(f.key)})return JavaBlock${f.i}.runPrivateFrame${f.n}(g);`).join("\n"):
     experimentalLeaf?`    if(k==${hex(experimentalLeaf.entry)})
       return JavaBlock${privateShard.i}.runPrivateLeaf(g);`:"";
+  const writerGuard=experimentalLeaf?.writerKey?`
+    if(k==${hex(experimentalLeaf.writerKey)}){
+      g.revokePrivateLeaf();
+      int ticks=runOrdinary(g,k);
+      if(ticks>0)g.mintPrivateWriter(k,${hex(experimentalLeaf.caller)},${leafArgs},${experimentalLeaf.fifoDeadline});
+      return ticks;
+    }
+    boolean wrote=k==${hex(experimentalLeaf.caller)}&&g.takePrivateWriter(k,${leafArgs});`:"";
+  const requiresWriter=experimentalLeaf?.writerKey?"&&wrote":"";
   const dispatch=experimentalLeaf?`
   static int run(Game g,int k){
 ${privateDispatch}
@@ -455,10 +464,10 @@ ${privateDispatch}
       int ticks=runOrdinary(g,k);
       if(armed&&ticks>0)g.mintPrivateLeaf(k,${hex(experimentalLeaf.entry)},${leafArgs}${permitTiming});
       return ticks;
-    }
+    }${writerGuard}
     g.revokePrivateLeaf();
     int ticks=runOrdinary(g,k);
-    if(k==${hex(experimentalLeaf.caller)}&&ticks>0)g.mintPrivateLeaf(k,${hex(experimentalLeaf.scheduler)},${leafArgs}${permitTiming});
+    if(k==${hex(experimentalLeaf.caller)}&&ticks>0${requiresWriter})g.mintPrivateLeaf(k,${hex(experimentalLeaf.scheduler)},${leafArgs}${permitTiming});
     return ticks;
   }
   private static int runOrdinary(Game g,int k) {${ordinaryRun}}`:

@@ -37,6 +37,15 @@ if [[ ${2:-frame} == nested ]]; then
     fi
     grep -q 'cierre experimental Thumb no comprobado' "$tmp/err"
 fi
+if [[ ${2:-frame} == writer ]]; then
+    "$node" "$here/fixture-source.js" "$tmp/fixture.gba" "$tmp/scope.json" writer
+    # Same public route and same literal, but no write to the authorized slot.
+    "$node" -e 'let fs=require("fs"),b=fs.readFileSync(process.argv[1]);b.writeUInt16LE(0x6081,0x1a2);fs.writeFileSync(process.argv[1],b);' "$tmp/fixture.gba"
+    if run --java-dir "$tmp/wrong-writer" --experimental-scoped-leaf "$tmp/scope.json" >"$tmp/err" 2>&1; then
+        echo "unexpected accepted writer to another slot" >&2; exit 1
+    fi
+    grep -q 'cierre experimental Thumb no comprobado' "$tmp/err"
+fi
 rm "$tmp/fixture.gba"
 for mode in baseline scoped fifo; do
     "${compiler[@]}" -source 8 -target 8 -d "$tmp/$mode-classes" "$tmp/$mode/"*.java "$repo/java/src/com/gba2apk/game/"*.java "$repo/java/tests/Headless.java" "$here/EmittedFrameProbe.java"

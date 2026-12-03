@@ -212,6 +212,7 @@ public final class Game {
         final int next,target,row,size,slot,link,frame,block;
         final boolean fifoDeadline;
         PrivateFrame stack;
+        boolean writer;
         int readyCycle=-1, expiresCycle=-1;
         PrivateLeaf(int next,int target,int row,int size,int slot,int link,int frame,int block,boolean fifoDeadline){
             this.next=next;this.target=target;this.row=row;this.size=size;this.slot=slot;this.link=link;
@@ -277,10 +278,29 @@ public final class Game {
     boolean takePrivateLeaf(int next,int target,int row,int size,int slot,int link){
         PrivateLeaf a=privateLeaf;
         revokePrivateLeaf(); // even a failed attempt consumes it
-        return a!=null&&a.frame==serial&&a.block==blocks&&key==next&&
+        return a!=null&&!a.writer&&a.frame==serial&&a.block==blocks&&key==next&&
             a.next==next&&a.target==target&&a.row==row&&a.size==size&&a.slot==slot&&a.link==link&&
             (!a.fifoDeadline||(cycle==a.readyCycle&&cycle<a.expiresCycle))&&
             privateLeafState(next,target,row,size,slot,a.stack==null?link:a.stack.liveLink,a.fifoDeadline);
+    }
+    private boolean privateWriterState(int next,int target,int row,int size,int slot,boolean fifoDeadline){
+        return privateLeafQuiet(fifoDeadline)&&size>=4&&size<=256&&row>=0x02000000&&row<=0x02040000-size&&
+            (row&3)==0&&slot>=0&&slot<=size-4&&(slot&3)==0&&(target&1)!=0&&
+            R[0]==row&&R[1]==target&&R[15]==(next&~1)&&rw(row+slot)==target;
+    }
+    void mintPrivateWriter(int source,int next,int target,int row,int size,int slot,int link,boolean fifoDeadline){
+        if(privateLeaf==null&&key==source&&privateWriterState(next,target,row,size,slot,fifoDeadline)){
+            privateLeaf=new PrivateLeaf(next,target,row,size,slot,link,serial,blocks+1,fifoDeadline);
+            privateLeaf.writer=true;
+        }
+    }
+    boolean takePrivateWriter(int next,int target,int row,int size,int slot,int link){
+        PrivateLeaf a=privateLeaf;
+        revokePrivateLeaf();
+        return a!=null&&a.writer&&a.frame==serial&&a.block==blocks&&key==next&&
+            a.next==next&&a.target==target&&a.row==row&&a.size==size&&a.slot==slot&&a.link==link&&
+            (!a.fifoDeadline||(cycle==a.readyCycle&&cycle<a.expiresCycle))&&
+            privateWriterState(next,target,row,size,slot,a.fifoDeadline);
     }
     // Frame-only proof object. It exists in at most one next-block grant
     // or as a Java local while the exact admitted block is executing.

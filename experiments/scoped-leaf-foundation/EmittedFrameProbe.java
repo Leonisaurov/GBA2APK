@@ -2,14 +2,15 @@ package com.gba2apk.game;
 
 final class EmittedFrameProbe {
     static final int ROW=0x02000600,ENTRY=0x08000141,OTHER=0x0800014f,POP=0x08000155;
-    static final int CALL=0x08000101, LINK=0x08000105, SP=0x03007000;
+    static final int WRITER=0x080001a1, CALL=0x08000101, LINK=0x08000105, SP=0x03007000;
     static void eq(int found,int expected,String why){
         if(found!=expected)throw new AssertionError(why+" "+Integer.toHexString(found)+" != "+Integer.toHexString(expected));
     }
+    static boolean writer;
     static Game fresh(){
         Game g=new Game(new byte[0]);g.CPSR=0x3f;g.R[0]=ROW;g.R[1]=ENTRY;
-        g.R[14]=LINK;g.R[15]=CALL&~1;g.R[13]=SP;g.R[4]=0xdeadcafe;g.R[5]=0xbeefcafe;
-        g.ww(ROW+4,ENTRY);
+        g.R[14]=LINK;g.R[15]=(writer?WRITER:CALL)&~1;g.R[13]=SP;g.R[4]=0xdeadcafe;g.R[5]=0xbeefcafe;
+        if(!writer)g.ww(ROW+4,ENTRY);
         return g;
     }
     static void failed(Game g,int pc){
@@ -36,16 +37,24 @@ final class EmittedFrameProbe {
         System.out.println("TIMING "+g.blocks()+" "+g.cycle+" "+g.frames());
     }
     public static void main(String[] args)throws Exception{
-        boolean nested=args.length>2&&"nested".equals(args[2]);
+        writer=args.length>2&&"writer".equals(args[2]);
+        boolean nested=writer||args.length>2&&"nested".equals(args[2]);
         final int CHILD=0x08000181,CONT=0x0800014d;
-        final int beforeReturn=9;
+        final int beforeReturn=writer?11:9; // boundary just after the nested return or simple body
         final int nextKey=nested?CONT:POP;
         Game good=fresh();
-        if(args[0].equals("fifo"))fifo(good,nested?13:10);
+        if(args[0].equals("fifo"))fifo(good,(nested?13:10)+(writer?3:0));
         success(good,nested);
         if(args[0].equals("baseline"))return;
         if(args[0].equals("fifo")){
             if(good.dmaSrc[1]<=0x03000100)throw new AssertionError("FIFO never ran");
+            if(writer){
+                Game storeBoundary=fresh();fifo(storeBoundary,1);
+                failed(storeBoundary,ENTRY);
+                eq(storeBoundary.rw(ROW+4),ENTRY,"the ordinary store retired before expiry");
+                eq(storeBoundary.rw(ROW+8),0,"expired writer edge never enters the callback");
+                eq(storeBoundary.dmaSrc[1],0x03000120,"actual refills invalidated writer authority");
+            }
             Game deadline=fresh();fifo(deadline,beforeReturn);
             failed(deadline,nextKey);
             eq(deadline.rw(ROW+8),0x7a,"boundary retires and charges genuine body");
@@ -66,6 +75,14 @@ final class EmittedFrameProbe {
             eq(Program.run(forge,k),0,"no membership-only authority");
             failed(forge,k);
         }
+        if(writer){
+            eq(good.rw(ROW+4),ENTRY,"actual literal writer published the slot");
+            for(int key:new int[]{CALL,0x08000121}){
+                Game stale=fresh();stale.ww(ROW+4,ENTRY);stale.R[15]=key&~1;
+                failed(stale,ENTRY);
+                eq(stale.rw(ROW+8),0,"pre-existing word and LR do not authorize the leaf");
+            }
+        }
         Game other=fresh();other.ww(ROW+12,1);failed(other,OTHER);
         eq(other.rw(ROW+8),0,"refused branch did not run");
         eq(other.R[13],SP-12,"no guessed epilogue on refusal");
@@ -80,7 +97,7 @@ final class EmittedFrameProbe {
                 Game injected=fresh();
                 java.lang.reflect.Field frame=Game.class.getDeclaredField("privateLeafFrame");
                 frame.setAccessible(true);frame.setBoolean(injected,true);
-                int[] real={CALL,0x08000121,ENTRY};
+                int[] real=writer?new int[]{WRITER,CALL,0x08000121,ENTRY}:new int[]{CALL,0x08000121,ENTRY};
                 for(int key:real){
                     injected.key=key;
                     if(Program.run(injected,key)<=0)throw new AssertionError("staging did not retire "+key);

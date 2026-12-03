@@ -161,15 +161,32 @@ function scopedEmitterPlan(rom,blocks,spec,translate) {
        proof.sites.some(site=>(!spec.framed&&(site.kind==="conditional"||site.kind==="branch"))||slotWrite(site)))return null;
     // Extract the exact canonical lowering; allow no extra guards, special
     // resource actions or structural rewrites in any proved block.
-    function exact(b,sites){
+    function exact(b,sites,firstOverride){
         const lines=b.lines.filter(line=>line.trim()).map(line=>line.trim());
         return lines.length===2*sites.length&&sites.every((pc,i)=>{
-            const op=translate(get16(pc),pc,(get16(pc)>>>11)===30?get16(pc+2):null);
+            const op=i===0&&firstOverride!==undefined?firstOverride:translate(get16(pc),pc,(get16(pc)>>>11)===30?get16(pc+2):null);
             return op!==null&&lines[2*i].startsWith("/* 0x"+pc.toString(16)+": ")&&
                 lines[2*i+1]===op.replace(/goto gba_dispatch;/g,"return;");
         });
     }
     if(!exact(s,[sch,sch+2])||!exact(c,[caller]))return null;
+    let writerKey=0;
+    if(spec.writer!==undefined){
+        // This experiment certifies only a contiguous literal-store-branch
+        // writer whose next dispatch is the callback's already proved caller.
+        // It is not the retained owner/task/resident-write discovery contract.
+        writerKey=spec.writer;
+        if(!spec.framed||!leafProof||!tagged(writerKey))return null;
+        const w=addr(writerKey),lit=get16(w),store=get16(w+2),jump=get16(w+4);
+        const pool=((w+4)&~3)+(lit&255)*4;
+        const writer=blocks.find(b=>b.key===writerKey);
+        if(!writer||writer.aliasOf!==undefined||inside(w)||inside(w+2)||inside(w+4)||
+           (lit&0xff00)!==0x4900||store!==(0x6001|(slot<<4))||(jump&0xf800)!==0xe000||
+           w+8+((jump<<21>>21)*2)!==caller||pool<w+6||pool+4>max||
+           inside(pool)||inside(pool+2)||rom.readUInt32LE(pool-base)!==spec.entry||
+           writer.succs.length!==1||writer.succs[0].addr!==caller||!writer.succs[0].thumb||
+           !exact(writer,[w,w+2,w+4],`R[1] = 0x${spec.entry.toString(16)}u;`))return null;
+    }
     if(leafBlock&&!exact(leafBlock,leafProof.sites.map(x=>x.pc)))return null;
     const ordinaryCall=proof.calls[0];
     let frameBlocks=null;
@@ -230,6 +247,6 @@ function scopedEmitterPlan(rom,blocks,spec,translate) {
         frameBlocks=Object.freeze(frameBlocks);
     }else if(!exact(r,proof.sites.map(x=>x.pc)))return null;
     return Object.freeze({entry:spec.entry,scheduler:spec.scheduler,caller:spec.caller,row:spec.row,
-        rowSize:spec.rowSize,slot,link:(caller+4)|1,fifoDeadline:spec.fifoDeadline===true,frameBlocks});
+        rowSize:spec.rowSize,slot,link:(caller+4)|1,fifoDeadline:spec.fifoDeadline===true,frameBlocks,writerKey});
 }
 module.exports.scopedEmitterPlan=scopedEmitterPlan;
