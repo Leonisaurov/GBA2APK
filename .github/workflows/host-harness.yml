@@ -10,6 +10,11 @@ on:
       - 'experiments/key-repeat-owner-shapes/**'
       - 'experiments/keyinput-emitted-corridor/**'
       - 'experiments/dma-thumb-*/**'
+      - 'experiments/dma-double-decrement-code/**'
+      - 'experiments/keydown-count-join/**'
+      - 'experiments/obj-palette-retired-edge/**'
+      - 'experiments/retained-indexed-ingress/**'
+      - 'experiments/bounded-text-slice/check.js'
       - 'experiments/public-holdout-matrix/**'
       - 'experiments/playability-gate/**'
   workflow_dispatch:
@@ -46,6 +51,11 @@ jobs:
           node experiments/dma-thumb-mixed-consumer/test.js
           node experiments/dma-thumb-budget-interval/test.js
           node experiments/dma-thumb-tail-induction/test.js
+          node experiments/dma-double-decrement-code/test.js
+          node experiments/keydown-count-join/check.js
+          node experiments/obj-palette-retired-edge/test.js
+          node experiments/retained-indexed-ingress/check.js
+          node experiments/bounded-text-slice/check.js
           python3 experiments/public-holdout-matrix/check.py
           python3 experiments/playability-gate/check.py
           bash java/check-detached-probe.sh
