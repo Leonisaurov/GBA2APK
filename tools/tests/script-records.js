@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),{prepare}=require("../script-records"),ROM=0x08000000;
+const assert=require("node:assert/strict"),{prepare,emit}=require("../script-records"),ROM=0x08000000;
 for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
     const rom=Buffer.alloc(0x1800),h=(a,v)=>rom.writeUInt16LE(v,a),w=(a,v)=>rom.writeUInt32LE(v>>>0,a);
     const seq=(a,v)=>v.forEach((x,i)=>h(a+2*i,x)),
@@ -119,6 +119,82 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
     for(const edit of [x=>x.writeUInt16LE(0x6000,mixed+18),x=>x.writeUInt16LE(0x1c0c,mixed+2),
         x=>x.writeUInt16LE(0x2001,mixed+20+6*id),x=>x.writeUInt16LE(0x3002|cursor<<8,mixed+16)]){
         const bad=Buffer.from(rom);edit(bad);assert.equal(prepare(bad,external).plans[0].streams.has(ROM+from),false);
+    }
+    // Separate background owners may all share the same properly
+    // bounded standard script. Keep the legacy typed stream unchanged.
+    const code=0x3000+id*0x200,load=code,standard=code+0x40,msg=code+0x90,wait=code+0xc0,
+        lock=code+0xf0,button=code+0x130,release=code+0x190,stack=code+0x220,
+        bankStd=0x3930+id*0x50,nStd=5+id,jStd=id+1,bg=0x4600+id*0x500,helper=bg+0x420,
+        txt=helper+0x30,slot=bankStd+4*jStd,
+        [loadOp,stdOp,msgOp,waitOp,lockOp,buttonOp,releaseOp]=[1,2,16,19,23,28,29];
+    ss(run-16,[0x2202,0x7042,0x6041,0x4770]);
+    ss(load,[0xb530,0x1c04,0x68a0,0x7805,0x3001,0x60a0,0x1c20]);
+    bb(load+14,word);ss(load+18,[0x00ad,0x3464,0x1964,0x6020,0x2000,0xbc30,0xbc02,0x4708]);
+    const litLong=(p,r,q,v)=>{hh(p,0x4800|r<<8|(q-((p+4)&~3))/4);ww(q,v);};
+    ss(standard,[0xb500,0x1c02,0x6890,0x7801,0x3001,0x6090,0x0089]);
+    litLong(standard+14,0,standard+40,ROM+bankStd);hh(standard+16,0x1809);
+    litLong(standard+18,0,standard+44,ROM+bankStd+nStd*4);
+    ss(standard+20,[0x4281,0xd203,0x6809,0x1c10]);bb(standard+28,push);
+    ss(standard+32,[0x2000,0xbc02,0x4708]);
+    bb(push+8,stack);
+    ss(stack,[0xb500,0x1c02,0x1c0b,0x7811,0x1c48,0x2813,0xdc09,0x0088,0x1c11,
+        0x310c,0x1809,0x600b,0x7810,0x3001,0x7010,0x2000,0xe000,0x2001,0xbc02,0x4708]);
+    ss(msg,[0xb510,0x1c04]);bb(msg+4,word);ss(msg+8,[0x2800,0xd100,0x6e60]);bb(msg+14,veneer);
+    ss(msg+18,[0x2000,0xbc10,0xbc02,0x4708]);
+    hh(wait,0xb500);litLong(wait+2,1,wait+24,ROM+veneer+1);bb(wait+4,run-16);ss(wait+8,[0x2001,0xbc02,0x4708]);
+    ss(lock,[0xb510,0x1c04]);bb(lock+4,veneer);ss(lock+8,[0x2800,0xd109]);bb(lock+12,veneer);
+    litLong(lock+16,1,lock+28,ROM+veneer+1);hh(lock+18,0x1c20);bb(lock+20,run-16);
+    ss(lock+24,[0x2001,0xe002]);ss(lock+32,[0x2000,0xbc10,0xbc02,0x4708]);
+    ss(button,[0xb510,0x1c04]);litLong(button+4,0,button+52,arena);hh(button+6,0x6004);bb(button+8,veneer);
+    ss(button+12,[0x0600,0x0e00,0x2801,0xd003]);litLong(button+20,0,button+56,arena+4);
+    ss(button+22,[0x7800,0x2802,0xd102]);litLong(button+28,1,button+60,arena+8);
+    ss(button+30,[0x2000,0x7008]);litLong(button+34,1,button+64,ROM+veneer+1);
+    hh(button+36,0x1c20);bb(button+38,run-16);ss(button+42,[0x2001,0xbc10,0xbc02,0x4708]);
+    hh(release,0xb500);bb(release+2,veneer);ss(release+6,[0x20ff,0x2100,0x2200]);bb(release+12,veneer);
+    ss(release+16,[0x1c01,0x0609,0x0e09,0x00c8,0x1840,0x0080]);litLong(release+28,1,release+52,arena+12);
+    hh(release+30,0x1840);for(const d of [32,36,40])bb(release+d,veneer);ss(release+44,[0x2000,0xbc02,0x4708]);
+    for(const [i,a] of [[loadOp,load],[stdOp,standard],[msgOp,msg],[waitOp,wait],[lockOp,lock],[buttonOp,button],[releaseOp,release]])
+        ww(table+4*i,ROM+a+1);
+    ww(slot,ROM+helper);long.set([lockOp,msgOp,0,0,0,0,waitOp,buttonOp,releaseOp,retOp],helper);
+    long.set([0x44,0xff],txt);
+    const roots=new Set();
+    for(let n=0;n<52;n++){
+        const p=bg+16*n;long.set([loadOp,0,0,0,0,0,stdOp,jStd,close,0xaa],p);ww(p+2,ROM+txt);roots.add(ROM+p);
+    }
+    const lastBg=bg+16*51;
+    const bgWorld=r=>[{triggers:new Map(),backgroundRoots:r}];
+    const bgPlan=prepare(long,bgWorld(roots));
+    assert.equal(bgPlan.plans[0].streams.size,53);
+    assert.equal(bgPlan.plans[0].standard.size,1);
+    assert.equal(bgPlan.plans[0].standard.get(ROM+slot),ROM+helper);
+    assert(bgPlan.plans[0].streams.has(ROM+lastBg));
+    assert(!bgPlan.plans[0].bytes.has(ROM+lastBg+9));
+    assert(!bgPlan.plans[0].bytes.has(ROM+txt));
+    assert(!bgPlan.plans[0].provedHandlers.has(ROM+table+4*close)); // old opcode delivery unchanged
+    assert.match(bgPlan.sites.get(ROM+standard+24),/standard0\(g,R\[1\]\)/);
+    assert(!bgPlan.sites.has(ROM+standard+20)); // compare is original
+    const fs=require("node:fs"),path=require("node:path");
+    const tmp=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"script-records-"));
+    try{
+        emit(tmp,bgPlan.plans);
+        const java=fs.readFileSync(path.join(tmp,"NativeScriptRecords.java"),"utf8");
+        const hex=x=>"0x"+x.toString(16);
+        const method=java.slice(java.indexOf("static int standard0("));
+        assert(method.includes(`case ${hex(ROM+slot)}:return g.readProvedCartWord(p,${hex(ROM+helper)});`));
+        assert(method.includes("default:return g.rw(p);"));
+        assert(!method.includes(`case ${hex(ROM+slot-4)}:`));
+        assert(java.includes(`case ${hex(ROM+lastBg)}:return g.readProvedCartByte(p,${loadOp});`));
+        assert(!java.includes(`case ${hex(ROM+txt)}:`));
+    }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+    assert(!prepare(long,bgWorld(new Set())).plans[0].streams.has(ROM+lastBg));
+    for(const mutate of [
+        x=>x.writeUInt8(1,lastBg+1),x=>x.writeUInt8(nStd,lastBg+7),x=>x.writeUInt8(loadOp,lastBg+8),
+        x=>x.writeUInt32LE(ROM+helper,lastBg+2),x=>x.writeUInt16LE(0xd303,standard+22),
+        x=>x.writeUInt16LE(0x2812,stack+10),x=>x.writeUInt32LE(ROM+helper+1,slot),
+        x=>x.writeUInt8(1,helper+3),x=>x.writeUInt8(close,helper+9),x=>x.writeUInt16LE(0x6ea0,msg+12),
+        x=>x.writeUInt16LE(0x6014,button+6),x=>x.writeUInt32LE(ROM+veneer,wait+24),
+    ]){
+        const bad=Buffer.from(long);mutate(bad);assert(!prepare(bad,bgWorld(roots)).plans[0].streams.has(ROM+lastBg));
     }
     for(const mutate of [x=>x.writeUInt16LE(0x4770,veneer),
         x=>x.writeUInt16LE(0x7800,read+10),x=>x.writeUInt8(255,stream+6),

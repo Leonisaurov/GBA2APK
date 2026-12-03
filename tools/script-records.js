@@ -68,6 +68,87 @@ function prepare(rom,world=[]){
         }
         return null;
     }
+    // A background message uses an independently owned first command,
+    // one bounded standard-script vector cell and one proved child.
+    // This receipt does not own the text that the child may later render.
+    function messageCatalog(base,length,runner,word,opcodes){
+        if(word===null)return null;
+        const kinds=new Map(),stds=new Map();
+        const resume=runner-16;
+        if(!eq(resume,[0x2202,0x7042,0x6041,0x4770]))return null;
+        const scriptPause=(a,p)=>call(a+p)===resume;
+        const direct=p=>ok(p,2);
+        const literal=(p,r)=>ok(p,2)&&is(p,r)?lit(p):null;
+        const thumb=(p,r)=>{
+            const v=literal(p,r);return v!==null&&(v&1)!==0&&ok(v-ROM-1,2);
+        };
+        for(let i=0;i<length;i++){
+            const target=w(base-ROM+4*i),a=target-ROM-1;
+            if(!(target&1)||!ok(a,50))continue;
+            let role=null,params=[],reads=[],wordRead;
+            if(eq(a,[0xb530,0x1c04,0x68a0,0x7805,0x3001,0x60a0,0x1c20])&&call(a+14)===word&&
+                eq(a+18,[0x00ad,0x3464,0x1964,0x6020,0x2000,0xbc30,0xbc02,0x4708])){
+                role="literal-word";params=[1,4];wordRead=word;reads=[{at:a+6,reg:5,src:0}];
+            }else if(eq(a,[0xb500,0x1c02,0x6890,0x7801,0x3001,0x6090,0x0089])&&
+                eq(a+16,[0x1809])&&eq(a+20,[0x4281,0xd203,0x6809,0x1c10])&&
+                eq(a+32,[0x2000,0xbc02,0x4708])){
+                const first=literal(a+14,0),end=literal(a+18,0),push=call(a+28),pushWord=call(push+8);
+                if(first===null||end===null||(first&3)||((end-first)&3)||end-first<8||end-first>128||
+                    !ok(first-ROM,end-first)||first-ROM<a+38&&a<end-ROM||
+                    !eq(push,[0xb530,0x1c04,0x1c0d,0x68a1])||
+                    !eq(push+12,[0x60a5,0xbc30,0xbc01,0x4700])||
+                    !eq(pushWord,[0xb500,0x1c02,0x1c0b,0x7811,0x1c48,0x2813,0xdc09,0x0088,0x1c11,
+                        0x310c,0x1809,0x600b,0x7810,0x3001,0x7010,0x2000,0xe000,0x2001,0xbc02,0x4708]))continue;
+                role="standard";params=[1];reads=[{at:a+6,reg:1,src:0}];stds.set(i,{first,end,at:a+24});
+            }else if(eq(a,[0xb510,0x1c04])&&call(a+4)===word&&
+                eq(a+8,[0x2800,0xd100,0x6e60])&&direct(call(a+14))&&
+                eq(a+18,[0x2000,0xbc10,0xbc02,0x4708])){
+                role="message";params=[4];wordRead=word;
+            }else if(eq(a,[0xb510,0x1c04])&&direct(call(a+4))&&eq(a+8,[0x2800,0xd109])&&
+                direct(call(a+12))&&thumb(a+16,1)&&eq(a+18,[0x1c20])&&scriptPause(a,20)&&
+                eq(a+24,[0x2001,0xe002])&&eq(a+32,[0x2000,0xbc10,0xbc02,0x4708]))role="lock";
+            else if(eq(a,[0xb500])&&thumb(a+2,1)&&scriptPause(a,4)&&
+                eq(a+8,[0x2001,0xbc02,0x4708]))role="message-wait";
+            else if(eq(a,[0xb510,0x1c04])&&literal(a+4,0)!==null&&eq(a+6,[0x6004])&&direct(call(a+8))&&
+                eq(a+12,[0x0600,0x0e00,0x2801,0xd003])&&literal(a+20,0)!==null&&
+                eq(a+22,[0x7800,0x2802,0xd102])&&literal(a+28,1)!==null&&eq(a+30,[0x2000,0x7008])&&
+                thumb(a+34,1)&&eq(a+36,[0x1c20])&&scriptPause(a,38)&&
+                eq(a+42,[0x2001,0xbc10,0xbc02,0x4708]))role="button-wait";
+            else if(eq(a,[0xb500])&&direct(call(a+2))&&eq(a+6,[0x20ff,0x2100,0x2200])&&direct(call(a+12))&&
+                eq(a+16,[0x1c01,0x0609,0x0e09,0x00c8,0x1840,0x0080])&&literal(a+28,1)!==null&&
+                eq(a+30,[0x1840])&&[32,36,40].every(p=>direct(call(a+p)))&&
+                eq(a+44,[0x2000,0xbc02,0x4708]))role="release";
+            if(role)kinds.set(i,{kind:role,target,params,reads,wordRead});
+        }
+        return {kinds,stds,opcodes};
+    }
+    const roleWidth={"literal-word":34,standard:38,message:26,lock:40,"message-wait":14,"button-wait":50,release:50};
+    function closedMessage(model,root){
+        const {kinds,stds,opcodes}=model.messages,src=root-ROM;
+        if(!ok(src,9))return null;
+        const a=kinds.get(rom.readUInt8(src)),c=kinds.get(rom.readUInt8(src+6)),end=opcodes.get(rom.readUInt8(src+8));
+        // Match exactly the local slot that the independently checked
+        // child reads. Other context slots and arbitrary pointers stay out.
+        if(a?.kind!=="literal-word"||c?.kind!=="standard"||end?.kind!=="end"||rom.readUInt8(src+1)!==0)return null;
+        const text=w(src+2),sel=rom.readUInt8(src+7),{first,end:last,at}=stds.get(rom.readUInt8(src+6));
+        const cart=first+4*sel;
+        if(!ok(text-ROM,1)||cart>=last)return null;
+        const child=w(cart-ROM),o=child-ROM;
+        const over=(x,n,y,m)=>x<y+m&&y<x+n;
+        const collision=(x,n)=>over(x,n,model.base-ROM,model.end-model.base)||
+            [...kinds.values()].some(k=>over(x,n,k.target-ROM-1,roleWidth[k.kind]));
+        if(!ok(o,10)||collision(src,9)||collision(o,10)||over(src,9,o,10)||over(src,9,first-ROM,last-first)||over(o,10,first-ROM,last-first)||
+            over(text-ROM,1,src,9)||over(text-ROM,1,o,10)||over(text-ROM,1,first-ROM,last-first))return null;
+        const commands=[];
+        const add=(p,command,operands)=>commands.push({offset:ROM+p,opcode:rom.readUInt8(p),...command,operands});
+        add(src,a,[0,text]);add(src+6,c,[sel]);add(src+8,{...end,params:[]},[]);
+        for(const [d,role] of [[0,"lock"],[1,"message"],[6,"message-wait"],[7,"button-wait"],[8,"release"],[9,"return"]]){
+            const code=rom.readUInt8(o+d),handler=(role==="return"?opcodes:kinds).get(code);
+            if(handler?.kind!==role||role==="message"&&w(o+d+1)!==0)return null;
+            add(o+d,{...handler,params:handler.params??[]},role==="message"?[0]:[]);
+        }
+        return {commands,at,cart,child};
+    }
     const launches=new Map();
     for(const p of find(rom,0xffff,0x1c20,HEADER+10,rom.length-38)){
         const f=p-10;
@@ -163,7 +244,7 @@ function prepare(rom,world=[]){
             const model=fixedOperands(a,halfRead,word);
             if(model)opcodes.set(i,{...model,target});
         }
-        launches.set(f,{base,runner,halfRead,opcodes,flagQueries,streams:new Map()});
+        launches.set(f,{base,end,runner,halfRead,opcodes,flagQueries,streams:new Map(),word});
         if(launches.size>8)return {plans:[],sites:new Map(),targets:new Set()};
     }
     if(!launches.size)return {plans,sites,targets};
@@ -238,9 +319,47 @@ function prepare(rom,world=[]){
         for(const {tag,target} of plan.triggers.values())if(tag&1)close(model,target);
         for(const target of plan.predicateRoots??[])close(model,target);
     }
+    const messageRoots=new Set(world.flatMap(p=>[...(p.backgroundRoots??[])]));
     for(const model of launches.values()){
+        const standard=new Map(),provedBytes=new Set(),provedHandlers=new Set(),stdSites=new Set();
+        const commands=[...model.streams.values()].flat(),messageCommands=new Map(),owned=new Map(),closed=new Map();
+        // Legacy traversal keeps its own 48-stream limit. Admit this
+        // bounded family atomically, independently of root order.
+        if(messageRoots.size&&messageRoots.size<=512){
+            model.messages=messageCatalog(model.base,(model.end-model.base)/4,model.runner,model.word,model.opcodes);
+            let conflict=false;
+            for(const cmd of commands){
+                const params=cmd.params??Array(cmd.arity??0).fill(2);
+                for(let i=0;i<=params.reduce((n,w)=>n+w,0);i++)
+                    owned.set(cmd.offset+i,cmd.offset);
+            }
+            const oldHandlers=new Set(commands.map(x=>model.base+4*x.opcode)),messageBytes=new Set();
+            if(model.messages)for(const root of messageRoots){
+                if(model.streams.has(root))continue;
+                const x=closedMessage(model,root);
+                if(!x)continue;
+                closed.set(root,x);
+                for(const cmd of x.commands){
+                    const {offset,params,opcode}=cmd;
+                    if(!messageCommands.has(offset))messageCommands.set(offset,cmd);
+                    for(let i=0;i<=params.reduce((n,w)=>n+w,0);i++){
+                        const a=offset+i,prior=owned.get(a);
+                        if(prior!==undefined&&(prior!==offset||!messageBytes.has(a)))conflict=true;
+                        owned.set(a,offset);messageBytes.add(a);
+                    }
+                    if(!oldHandlers.has(model.base+4*opcode))provedHandlers.add(model.base+4*opcode);
+                }
+            }
+            if(!conflict&&messageBytes.size<=8192){
+                for(const [root,x] of closed){
+                    model.streams.set(root,x.commands);
+                    standard.set(x.cart,x.child);stdSites.add(x.at);
+                }
+                for(const a of messageBytes)provedBytes.add(a);
+                commands.push(...messageCommands.values());
+            }else provedHandlers.clear();
+        }
         if(!model.streams.size)continue;
-        const commands=[...model.streams.values()].flat();
         if(commands.length>2048)continue;
         const bytes=new Map(),callbacks=new Map(),more=new Map();
         for(const {offset,opcode,target,operands,params,wordRead,take,table,reads} of commands){
@@ -257,11 +376,12 @@ function prepare(rom,world=[]){
             }
             for(const {at,reg,src} of reads??[])more.set(at,{reg,src,plus:0});
         }
-        const i=plans.push({bytes,callbacks,streams:model.streams})-1;
+        const i=plans.push({bytes,callbacks,streams:model.streams,standard,provedBytes,provedHandlers})-1;
         const {runner,halfRead}=model;
         for(const [at,reg,src] of [[runner+84,1,2],[halfRead+4,0,2],[halfRead+10,1,2]])
             sites.set(ROM+at,`R[${reg}]=NativeScriptRecords.byte${i}(g,R[${src}]);`);
         for(const [at,{reg,src,plus}] of more)sites.set(ROM+at,`R[${reg}]=NativeScriptRecords.byte${i}(g,R[${src}]+${plus});`);
+        for(const at of stdSites)sites.set(ROM+at,`R[1]=NativeScriptRecords.standard${i}(g,R[1]);`);
         sites.set(ROM+runner+102,`R[1]=NativeScriptRecords.handler${i}(g,R[1]);`);
         for(const v of callbacks.values())targets.add(v);
     }
@@ -270,7 +390,7 @@ function prepare(rom,world=[]){
 
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeScriptRecords {"];
-    for(const [i,{bytes,callbacks}] of plans.entries()){
+    for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers}] of plans.entries()){
         const ordered=[...bytes].sort((a,b)=>a[0]-b[0]),parts=[];
         for(let k=0;k<ordered.length;k+=64)parts.push(ordered.slice(k,k+64));
         out.push(`static int byte${i}(Game g,int p){`);
@@ -279,9 +399,11 @@ function emit(dir,plans){
         out.push("return g.rb(p);}");
         for(const [j,part] of parts.entries())
             out.push(`private static int bytes${i}_${j}(Game g,int p){switch(p){`,
-                ...part.map(([a,v])=>`case ${hex(a)}:return ${v};`),"default:return g.rb(p);}}");
+                ...part.map(([a,v])=>`case ${hex(a)}:return ${provedBytes?.has(a)?`g.readProvedCartByte(p,${v})`:v};`),"default:return g.rb(p);}}");
         out.push(`static int handler${i}(Game g,int p){switch(p){`,
-            ...[...callbacks].map(([a,v])=>`case ${hex(a)}:return ${hex(v)};`),"default:return g.rw(p);}}");
+            ...[...callbacks].map(([a,v])=>`case ${hex(a)}:return ${provedHandlers?.has(a)?`g.readProvedCartWord(p,${hex(v)})`:hex(v)};`),"default:return g.rw(p);}}");
+        if(standard?.size)out.push(`static int standard${i}(Game g,int p){switch(p){`,
+            ...[...standard].map(([a,v])=>`case ${hex(a)}:return g.readProvedCartWord(p,${hex(v)});`),"default:return g.rw(p);}}");
     }
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeScriptRecords.java"),out.join("\n")+"\n",{flag:"wx"});
