@@ -24,6 +24,8 @@ for(const [id,entry,count,cursor,index,off] of [[0,0x240,5,5,6,0x424],[1,0x286,3
     assert.deepEqual([...proof.keys()],[ROM+p,ROM+p+2]);
     assert.match(proof.get(ROM+p).guard,new RegExp('R\\['+index+'\\]<='+ (count-1)));
     assert.match(proof.get(ROM+p+2).assignment,/readProvedCartByte/);
+    assert.deepEqual(proof.get(ROM+p).publication,{site:ROM+p-2,target:ROM+cb+1,objectCount:count});
+    assert.equal(proof.get(ROM+p+2).publication,undefined);
     for(const edit of [
         x=>x.writeUInt16LE(0x7802|(cursor<<3),p+2),
         x=>x.writeUInt16LE(0x3001|(cursor<<8),latch),

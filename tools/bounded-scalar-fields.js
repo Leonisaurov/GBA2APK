@@ -2395,7 +2395,8 @@ module.exports.countedObjectBytePairs=function(rom){
             const value=pairs.reduceRight((a,row,j)=>j===bound?String(row[lane]):i+'=='+j+'?'+row[lane]+':'+a,'');
             const at=ROM+p+2*lane,guard='Program.NO_CARTRIDGE&&'+i+'>=0&&'+i+'<='+bound+'&&'+r+'=='+hex+'+2*'+i;
             if(sites.has(at))return new Map();
-            sites.set(at,{guard,assignment:'R['+(lane+1)+']=g.readProvedCartByte('+r+'+'+lane+',('+value+'));'});
+            sites.set(at,{guard,assignment:'R['+(lane+1)+']=g.readProvedCartByte('+r+'+'+lane+',('+value+'));',
+                ...(lane===0?{publication:{site:ROM+p-2,target:tg,objectCount:count}}:{})});
         }
         if(sites.size>32)return new Map();
     }
