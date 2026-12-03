@@ -142,6 +142,98 @@ function tileTransitionDelayLane(dir,rows,frames,returnLink,arena,advance){
 // A coordinate-selected tile transition directory has separately proven
 // metadata and backing. Only read the original search/mode lanes here;
 // never install the pointed graphics or palette descriptor as cart data.
+// Private tile partitions are only committed with a positive late fence.
+// Addresses below are physical canonical Game Pak byte addresses.
+function proveTileTransitionAtoms(rom,groups,localSpans,intersects){
+    const sites=new Map(),stats={status:"no-fence",windows:0,admitted:0,atoms:0,bytes:0,
+        localConflict:0,lateConflict:0,phaseConflict:0};
+    const pack=(assets=null)=>({sites,stats,assets});
+    if(typeof intersects!=="function")return pack();
+    if(!groups?.length){stats.status="no-candidates";return pack();}
+    const windows=new Map();
+    for(const {routes} of groups)for(const route of routes){
+        const s=route.source;
+        if((s&3)||s<ROM+HEADER||s-ROM>rom.length-256||s>0x09ffff00)continue;
+        if(!windows.has(s))windows.set(s,{s,why:null});
+    }
+    stats.windows=windows.size;
+    if(windows.size>128){stats.status="window-budget";return pack();}
+    const inOrder=[...windows.values()].sort((a,b)=>a.s-b.s);
+    for(let i=0;i<inOrder.length;i++)for(let j=i+1;j<inOrder.length&&inOrder[j].s<inOrder[i].s+256;j++){
+        const a=inOrder[i],b=inOrder[j];
+        if((a.s-b.s)&31){a.why="phaseConflict";b.why="phaseConflict";}
+    }
+    const overlap=(a,n,b,m)=>a<b+m&&b<a+n, atoms=[],atomIndex=new Map(),fenced=new Map(),toWindow=new Map(),owned=[];
+    for(const {s,why} of inOrder){
+        if(why){stats[why]++;continue;}
+        if(localSpans.some(([a,n])=>overlap(a,n,s,256))){stats.localConflict++;continue;}
+        let safe=true;
+        for(let j=0;j<8;j++){
+            const a=s+32*j;
+            if(!fenced.has(a))fenced.set(a,intersects(a,32)===false);
+            if(!fenced.get(a)){safe=false;break;}
+        }
+        if(!safe){stats.lateConflict++;continue;}
+        const row=[];
+        for(let j=0;j<8;j++){
+            const a=s+32*j;
+            if(!atomIndex.has(a)){
+                atomIndex.set(a,atoms.length);
+                // Eight little-endian rows of eight packed palette
+                // indices in one 4bpp tile, not a generic cartridge span.
+                atoms.push(Array.from({length:8},(_,i)=>rom.readUInt32LE(a-ROM+4*i)));
+            }
+            row.push(atomIndex.get(a));
+        }
+        toWindow.set(s,owned.length);owned.push(row);
+    }
+    stats.admitted=owned.length;stats.atoms=atoms.length;stats.bytes=32*atoms.length;
+    if(stats.bytes>32768){stats.status="atom-budget";return pack();}
+    if(!owned.length){stats.status="no-owned-windows";return pack();}
+    const transfers=[];
+    for(const group of groups){
+        const routes=group.routes.filter(r=>toWindow.has(r.source)).map(r=>({...r,window:toWindow.get(r.source)}));
+        if(!routes.length)continue;
+        const {site}=group,guard=`NativeWorldLayout.tileTransitionCopy${transfers.length}(g)`;
+        transfers.push({...group,routes});
+        sites.set(site,sites.has(site)?sites.get(site)+"||"+guard:guard);
+    }
+    stats.status="finalized";
+    return pack({atoms,windows:owned,transfers});
+}
+function emitTileTransitionAssets(out,assets){
+    if(!assets)return;
+    const {atoms,windows,transfers}=assets;
+    // Paginate data and keep each constant initializer small for Java/D8.
+    for(let p=0;p<atoms.length;p+=32){
+        out.push(`private static final class TileTransitionAtoms${p>>>5}{`,
+            "static final int[][] WORDS={"+atoms.slice(p,p+32).map(a=>"{"+a.map(hexLiteral).join(",")+"}").join(",")+"};}");
+    }
+    out.push("private static int[] tileTransitionAtom(int id){switch(id>>>5){");
+    for(let p=0;p<atoms.length;p+=32)
+        out.push(`case ${p>>>5}:return TileTransitionAtoms${p>>>5}.WORDS[id&31];`);
+    out.push("default:throw new AssertionError(\"tile atom\");}}",
+        "private static final class TileTransitionWindows{static final short[][] IDS={"+
+            windows.map(a=>"{"+a.join(",")+"}").join(",")+"};}",
+        "private static boolean applyTileTransitionWindow(Game g,int s,int d,int id){",
+        "    for(short atom:TileTransitionWindows.IDS[id])for(int w:tileTransitionAtom(atom)){",
+        "        g.ww(d,g.readProvedCartWord(s,w));s+=4;d+=4;}return true;}");
+    for(const [i,group] of transfers.entries()){
+        const {link,outerLink,drawLink,destination,routes}=group,rows=new Map(),hex=hexLiteral;
+        for(const r of routes){const a=rows.get(r.row)??[];a.push(r);rows.set(r.row,a);}
+        out.push(`static boolean tileTransitionCopy${i}(Game g){int[] r=g.R;`,
+            `if(!Program.NO_CARTRIDGE||(g.CPSR&32)==0||r[14]!=${hex(link)}||r[1]!=${hex(destination)}||r[2]!=64||`,
+            `g.copyStackWord(0)!=${hex(drawLink)}||g.copyStackWord(12)!=r[4]||g.copyStackWord(20)!=${hex(outerLink)})return false;`,
+            "int base=g.copyStackWord(8);switch(r[4]){");
+        for(const [row,rr] of rows){
+            out.push(`case ${hex(row)}:if(base!=${hex(rr[0].frameBase)})return false;switch(r[5]){`);
+            for(const v of rr)out.push(`case ${hex(v.frame)}:return r[0]==${hex(v.source)}&&applyTileTransitionWindow(g,r[0],r[1],${v.window});`);
+            out.push("default:return false;}");
+        }
+        out.push("default:return false;}}");
+    }
+}
+
 function tileTransitionDirectories(rom){
     const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),
         fit=(p,n)=>p>=HEADER&&p<=rom.length-n,
@@ -153,7 +245,7 @@ function tileTransitionDirectories(rom){
             const a=((p+4)&~3)+4*(h(p)&255);return fit(a,4)?{a,v:w(a)}:null;
         },
         over=(a,n,c,m)=>a<c+m&&c<a+n;
-    const sites=new Map(),plans=[];
+    const sites=new Map(),plans=[],uploadCandidates=[],uploadProtected=[];
     let verifiedTasks;
     const matchesLookup=p=>exact(p,0xb500,0x1c02,0x0409,0x0c09,0xe005,0x8810,0x4288,0xd101,
         0x1c10,0xe004,0x320c,0x6850,0x2800,0xd1f6,0x2000,0xbc02,0x4708);
@@ -383,6 +475,20 @@ function tileTransitionDirectories(rom){
                 if(exact(draw+36,0x8869,0x6860,0x1840)){
                     sites.set(ROM+draw+38,tileTransitionGraphicsPointerLane(dir,rows,typed,task.link));
                 }
+                const upload=call(draw+42),swi=call(upload+6),dest=lit(upload+2,1);
+                if(dest&&exact(draw+36,0x8869,0x6860,0x1840)&&exact(upload,0xb500)&&
+                    exact(upload+4,0x2240)&&exact(upload+10,0xbc01,0x4700)&&exact(swi,0xdf0c,0x4770)){
+                    const routes=[];
+                    for(const [i,row] of rows.entries()){
+                        const frame=typed[row.variant];
+                        for(const [j,offset] of frame.offsets.entries())if(offset!==65535){
+                            routes.push({row:dir+i*12,frameBase:frame.base,frame:frame.base+j*4,source:row.graphics+offset});
+                        }
+                    }
+                    uploadCandidates.push({site:ROM+swi,link:(ROM+upload+10)|1,drawLink:(ROM+draw+46)|1,
+                        outerLink:task.link,destination:dest.v,routes});
+                    uploadProtected.push(...task.spans,[dest.a,4],[upload,14],[swi,4]);
+                }
                 if(task.continuation&&!allData.some(([v,m])=>over(task.worker+38,60,v,m))){
                     const delays=frames.map(f=>({base:ROM+f.start,delays:Array.from({length:f.n/4},(_,i)=>b(f.start+i*4))}));
                     sites.set(ROM+task.worker+50,tileTransitionDelayLane(dir,rows.length,delays,task.returnLink,task.taskBase,false));
@@ -398,9 +504,10 @@ function tileTransitionDirectories(rom){
             }
         }
         plans.push({dir,lookup,rows});
+        uploadProtected.push(...spans,[t,size],...rows.map(r=>[r.data,8]));
         if(plans.length>8)return {sites:new Map(),plans:[]};
     }
-    return {sites,plans};
+    return {sites,plans,uploadCandidates,uploadProtected};
 }
 
 function prepare(rom){
@@ -1685,11 +1792,19 @@ function prepare(rom){
             sites.set(ROM+a+40,`R[0]=NativeWorldLayout.field${n}(g,R[0]);`);
         }
     }
-    return {plans,sites,copies,targetsBySite,tileSources,paletteSources};
+    function finalizeTileTransitionAssets(intersects){
+        const protectedSpans=(tileTransitions.uploadProtected??[]).map(([p,n])=>[ROM+p,n]);
+        const result=proveTileTransitionAtoms(rom,tileTransitions.uploadCandidates,protectedSpans,intersects);
+        plans.tileTransitionAssets=result.assets;
+        return {sites:result.sites,stats:result.stats};
+    }
+    return {plans,sites,copies,targetsBySite,tileSources,paletteSources,finalizeTileTransitionAssets,
+        hasTileTransitionAssetCandidates:!!tileTransitions.uploadCandidates?.length};
 }
 
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeWorldLayout {"],hex=n=>"0x"+(n>>>0).toString(16);
+    emitTileTransitionAssets(out,plans.tileTransitionAssets);
     for(const [i,p] of plans.entries()){
         out.push(`private static final int[] G${i}={${p.offsets.map(hex).join(",")}};`,
             `private static final int[] I${i}={${p.groups.join(",")},${p.records.length}};`,
@@ -2041,4 +2156,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit,encounterReaders,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};
+module.exports={prepare,emit,proveTileTransitionAtoms,encounterReaders,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};

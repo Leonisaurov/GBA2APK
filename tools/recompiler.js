@@ -2626,6 +2626,8 @@ if (javaDir) {
     for(const p of queuedTileAnimation?.plans??[])for(const source of p.entries)
       animationFence.protect(source,p.bytes);
     for(const p of irqBoot?.records??[])animationFence.protect(p.source,p.bytes);
+    for(const bank of installedBanks)animationFence.protect(bank.source,bank.bytes);
+    for(const p of initRanges)animationFence.protect(p.src,(p.ctrl&0x1fffff)*(p.ctrl&0x04000000?4:2));
     const staged=worldLayout.finalizeTileTransitionAssets(animationFence.intersects);
     animationFenceModule.installFastSetGuards(blocks,staged.sites,
       site=>site>=ROM_BASE&&site-ROM_BASE+2<=rom.length&&romU16(site-ROM_BASE)===0xdf0c,
