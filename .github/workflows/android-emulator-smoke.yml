@@ -150,13 +150,7 @@ jobs:
           disable-linux-hw-accel: false
           emulator-boot-timeout: 300
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
-          script: >-
-            if [ "$SMOKE_FACTORY_UI" = 1 ]; then
-              timeout --kill-after=15s 420s python3 -B experiments/factory-ui-synthetic/drive.py "$SMOKE_WORK" "$ANDROID_HOME/build-tools/35.0.0";
-            else
-              bash factory/ci/launch-factory-art.sh "$SMOKE_WORK" &&
-              timeout --kill-after=15s 130s bash factory/ci/android-emulator-smoke.sh "$SMOKE_WORK";
-            fi
+          script: bash factory/ci/run-android-smoke.sh
       - name: Upload synthetic failure diagnostics only
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

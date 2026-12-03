@@ -4,6 +4,8 @@ on:
     branches: [respaldo-gba2apk-2026-11-30]
     paths:
       - '.github/workflows/factory-ui-synthetic.yml'
+      - '.github/workflows/android-emulator-smoke.yml'
+      - 'factory/ci/run-android-smoke.sh'
       - 'experiments/factory-ui-synthetic/**'
   workflow_dispatch:
 permissions:
