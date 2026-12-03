@@ -77,6 +77,24 @@ function encounterReaders(rom,start,lookup,keys){
     return {rows,info,species,consumers};
 }
 
+// Keep the publisher's selected table independent from the resolved
+// address. A signed underflow can otherwise reach an adjacent valid table.
+function tileTransitionOffsetLane(dir,rows,frames,link){
+    let c="boolean owner=false;switch(R[4]){";
+    for(let i=0;i<rows;i++)c+="case "+hexLiteral(dir+12*i)+":";
+    c+="owner=true;break;}if(owner&&R[14]=="+hexLiteral(link)+"){int base=g.copyStackWord(4);switch(base){";
+    for(const f of frames){
+        c+="case "+hexLiteral(f.base)+":switch(R[5]){";
+        f.offsets.forEach((value,i)=>{
+            const row=f.base+4*i,address=hexLiteral(row+2);
+            c+="case "+hexLiteral(row)+":R[1]=g.readProvedCartHalf("+address+","+hexLiteral(value)+");break;";
+        });
+        c+="default:R[1]=g.ldrh(R[5]+2);break;}break;";
+    }
+    c+="default:R[1]=g.ldrh(R[5]+2);break;}}else R[1]=g.ldrh(R[5]+2);";
+    return "{"+c+"}";
+}
+
 // A coordinate-selected tile transition directory has separately proven
 // metadata and backing. Only read the original search/mode lanes here;
 // never install the pointed graphics or palette descriptor as cart data.
@@ -92,6 +110,7 @@ function tileTransitionDirectories(rom){
         },
         over=(a,n,c,m)=>a<c+m&&c<a+n;
     const sites=new Map(),plans=[];
+    let verifiedTasks;
     const matchesLookup=p=>exact(p,0xb500,0x1c02,0x0409,0x0c09,0xe005,0x8810,0x4288,0xd101,
         0x1c10,0xe004,0x320c,0x6850,0x2800,0xd1f6,0x2000,0xbc02,0x4708);
     function gridGetter(a,pools){
@@ -155,7 +174,7 @@ function tileTransitionDirectories(rom){
             spans.push([a,68],[q,48],[base.a,4],[last,20],[draw,64],[upload,14],[dst.a,4],
                 [call(upload+6),4],[mix,28],[fields,64],...variants.map(v=>[v.a,4]),
                 ...frames.map(v=>[v.start,v.n]));
-            return frames;
+            return {frames,draw};
         }
         return null;
     }
@@ -165,10 +184,10 @@ function tileTransitionDirectories(rom){
             !exact(a+28,0x1c02,0x1c14,0x2a00,0xd102,0x2001,0x4240,0xe010,
                 0x78d0,0x2800,0xd005)||
             !exact(a+50,0x1c10,0xe004,0)||!exact(a+62,0x1c20,0x1c2a,0x1c33)||
-            !exact(a+72,0x0600,0x1600,0xbc70,0xbc02,0x4708))return -1;
+            !exact(a+72,0x0600,0x1600,0xbc70,0xbc02,0x4708))return null;
         const on=lit(a+48,1),off=lit(a+60,1),target=call(a+68);
         if(on?.a!==a+56||off===null||on.v!==ROM+frames[1].start||off.v!==ROM+frames[0].start||
-            !exact(target,0xb5f0,0x4647,0xb480,0x1c06,0x1c0d,0x1c17,0x4698))return -1;
+            !exact(target,0xb5f0,0x4647,0xb480,0x1c06,0x1c0d,0x1c17,0x4698))return null;
         // This independent entry forwards the same table/x/y to the
         // sibling; its false arm returns -1 without reaching the read.
         for(let q=a+82;q<=a+0x220&&fit(q,62);q+=2){
@@ -180,9 +199,36 @@ function tileTransitionDirectories(rom){
                 !exact(q+42,0x0600,0x1600,0xe003)||
                 !exact(q+52,0x2001,0x4240,0xbc30,0xbc02,0x4708))continue;
             spans.push([a,82],[on.a,4],[off.a,4],[q,62],[target,14]);
-            return a+42;
+            return {at:a+42,target};
         }
-        return -1;
+        return null;
+    }
+    function activeTaskFrames(p,draw){
+        const callback=lit(p+14,4),arena=lit(p+48,2),lookup=call(p+18),create=call(p+34);
+        if(!callback||callback.a!==p+76||!arena||arena.a!==p+80||
+            !exact(p+16,0x1c20)||!exact(p+22,0x0600,0x0e00,0x2801,0xd01a,0x1c20,0x2150)||
+            !exact(p+38,0x0600,0x0e00,0x0081,0x1809,0x00c9)||
+            !exact(p+50,0x1889,0x818f,0x4642,0x81ca,0x804d,0x0c2a,0x800a,0x80ce,0x0c32,0x808a,
+                0x0600,0x1600,0xe005)||!exact(p+84,0x2001,0x4240,0xbc08,0x4698,0xbcf0,0xbc02,0x4708))return null;
+        const owner=arena.v-8,scan=lit(lookup+6,4);
+        if(scan?.v!==owner||scan.a!==lookup+32||
+            !exact(lookup,0xb510,0x1c03,0x2200)||
+            !exact(lookup+8,0x0090,0x1880,0x00c0,0x1901,0x7908,0x2801,0xd106,0x6808,0x4298,0xd103,0x2001,0xe007)||
+            !exact(lookup+36,0x1c50,0x0600,0x0e02,0x2a0f,0xd9ec,0x2000,0xbc10,0xbc02,0x4708))return null;
+        const cb=callback.v-ROM-1,row=lit(cb+12,0),worker=call(cb+32);
+        if(row?.v!==arena.v||row.a!==cb+52||
+            !exact(cb,0xb510,0x0600,0x0e04,0x00a2,0x1912,0x00d2)||
+            !exact(cb+14,0x1812,0x8811,0x0409,0x8850,0x4301,0x8890,0x0400,0x88d3,0x4318)||
+            !exact(cb+36,0x2800,0xd102,0x1c20)||!fit(call(cb+42),2)||!exact(cb+46,0xbc10,0xbc01,0x4700)||
+            !exact(worker,0xb570,0x1c06,0x1c0d,0x1c14,0x210a,0x5e60,0x2800,0xd10a,
+                0x2208,0x5ea1,0x0089,0x1869,0x200c,0x5e22,0x200e,0x5e23,0x1c30)||
+            call(worker+34)!==draw)return null;
+        if(!verifiedTasks){
+            const writers=new Map(),targets=require("./thumb-callback-catalog").discoverTaskTargets(rom,null,writers);
+            verifiedTasks={writers,targets};
+        }
+        if(verifiedTasks.writers.get(create)!==owner||!verifiedTasks.targets.has(callback.v))return null;
+        return {spans:[[p,98],[lookup,54],[cb,56],[worker,38],[create,80]],link:(ROM+worker+38)|1};
     }
     // Anchor on the signed-mode consumer, then bind the file-adjacent
     // literal entry guards and the independent graphics reader.
@@ -198,10 +244,11 @@ function tileTransitionDirectories(rom){
         if(!base||base.a!==q+24||!matchesLookup(lookup)||!gridGetter(get,spans))continue;
         const dir=base.v,t=dir-ROM;
         if(t&3||!fit(t,36))continue;
-        let frames=null;
-        for(let s=Math.max(HEADER,a-0x300);s<a&&!frames;s+=2)if(h(s)===0xb570)
-            frames=sibling(s,get,lookup,dir,spans);
-        if(!frames)continue;
+        let entry=null;
+        for(let s=Math.max(HEADER,a-0x300);s<a&&!entry;s+=2)if(h(s)===0xb570)
+            entry=sibling(s,get,lookup,dir,spans);
+        if(!entry)continue;
+        const {frames,draw}=entry;
         const rows=[],keys=new Set();
         let terminator=false;
         for(let i=0;i<=64&&fit(t+12*i,12);i++){
@@ -240,12 +287,27 @@ function tileTransitionDirectories(rom){
         const variants=[];
         for(let s=Math.max(HEADER,a-0x300);s<a;s+=2)if(h(s)===0xb570){
             const owned=[],at=taskVariant(s,get,lookup,dir,frames,owned);
-            if(at<0||owned.some(([u,n])=>over(t,size,u,n)||rows.some(r=>
+            if(!at||owned.some(([u,n])=>over(t,size,u,n)||rows.some(r=>
                 over(r.physical,frames[r.variant].bytes,u,n)||over(r.data,8,u,n))))continue;
             variants.push(at);
             if(variants.length>1)break;
         }
-        if(variants.length===1)sites.set(ROM+variants[0],word(3,"R[2]+3","readProvedCartByte","variant","rb"));
+        if(variants.length===1){
+            const {at,target}=variants[0];
+            sites.set(ROM+at,word(3,"R[2]+3","readProvedCartByte","variant","rb"));
+            const task=activeTaskFrames(target,draw),allData=[[t,size],...frames.map(f=>[f.start,f.n]),
+                ...rows.flatMap(r=>[[r.physical,frames[r.variant].bytes],[r.data,8]])];
+            const separateFrames=frames.every((f,i)=>
+                !frames.slice(i+1).some(q=>over(f.start,f.n,q.start,q.n))&&
+                !spans.slice(0,-frames.length).some(([u,n])=>over(f.start,f.n,u,n)));
+            if(task&&separateFrames&&!task.spans.some(([u,n])=>allData.some(([v,m])=>over(u,n,v,m)))){
+                // Exact draw PUSH spills the worker's frame base at SP+4.
+                // The original LDRH resolves the current row, not the
+                // terminator. Keep the original FFFF branch and miss.
+                const typed=frames.map(f=>({base:ROM+f.start,offsets:Array.from({length:(f.n-4)/4},(_,i)=>h(f.start+i*4+2))}));
+                sites.set(ROM+draw+10,tileTransitionOffsetLane(dir,rows.length,typed,task.link));
+            }
+        }
         plans.push({dir,lookup,rows});
         if(plans.length>8)return {sites:new Map(),plans:[]};
     }
@@ -1890,4 +1952,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit,encounterReaders};
+module.exports={prepare,emit,encounterReaders,tileTransitionOffsetLane};
