@@ -83,6 +83,7 @@ jobs:
           node tools/tests/script-movement-next.js
           node tools/tests/script-movement-effect.js --jvm
           node tools/tests/script-movement-spawn.js
+          node tools/tests/script-spawn-fork.js
           node tools/tests/background-message-text.js
           node tools/tests/owned-prefix-thumb-switch.js
           node tools/tests/dual-literal-publisher.js --jvm

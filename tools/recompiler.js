@@ -576,6 +576,11 @@ const spawnCandidates=laterMovementCandidates.flatMap(({n,proof})=>{
     c.owner.objectRow===found[0].owner.objectRow&&c.owner.id===found[0].owner.id&&c.offset===found[0].offset))return [];
   return [{n,proof,row:found[0]}];
 });
+const scriptSpawnFork=spawnCandidates.length?require("./script-spawn-fork"):null;
+const spawnForks=spawnCandidates.flatMap(c=>{
+  const fork=scriptSpawnFork.discover(rom,{spawn:c.row,movement:c.proof});
+  return fork?[{c,fork}]:[];
+});
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
   c.site===proof.task.read&&c.source===proof.movement.start&&c.action===proof.movement.action)
@@ -2269,7 +2274,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2939,7 +2944,21 @@ if (javaDir) {
                     scriptEffectCells.some(c=>c.movement===second[0].proof.movement.start&&c.body)){
                   const ready=spawnCandidates.filter(x=>x.n===next[0]&&x.proof===second[0].proof&&
                     x.row.targets.every(k=>compiled.has(k)));
-                  if(ready.length===1)scriptRecordsModule.admitStagedEffects(plan,ready[0].row);
+                  if(ready.length===1&&scriptRecordsModule.admitStagedEffects(plan,ready[0].row)){
+                    const forks=spawnForks.filter(x=>x.c===ready[0]);
+                    if(forks.length!==1)return;
+                    const f=forks[0].fork;
+                    if(![...f.targets].every(k=>compiled.has(k)))return;
+                    const check=(off,reg,src,plus)=>
+                      scriptRecords.sites.get(off)===`R[${reg}]=NativeScriptRecords.byte${index}(g,R[${src}]${plus?"+1":""});`;
+                    if(!check(f.readers.half+4,0,2,0)||!check(f.readers.half+10,1,2,0)||
+                       ![[6,6,0,0],[12,5,0,0],[18,4,0,1],[24,0,2,1]].every(
+                         ([off,reg,src,plus])=>check(f.readers.word+off,reg,src,plus))||
+                       !check(f.branchReader,4,0,0)||!check(f.predicateReader,0,0,0)||
+                       !Array.from({length:18},(_,j)=>plan.bytes.get(f.table+j)===rom.readUInt8(f.table-ROM_BASE+j)).every(Boolean))
+                      return;
+                    scriptRecordsModule.admitStagedEffects(plan,f);
+                  }
                 }
               }
             }
