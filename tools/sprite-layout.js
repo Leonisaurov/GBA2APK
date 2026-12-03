@@ -605,6 +605,48 @@ function prepareActors(rom){
 // A ROM image descriptor is indexed by an animation command, but also
 // by the allocator's fixed first-frame read. Derive this finite set of
 // frame numbers before inspecting descriptors or their tile extents.
+// The renderer's release path masks the live tile index to ten bits and
+// clears the same bitmap that the bounded allocator sets. This grants only
+// the size lane of an independently known image descriptor.
+function actorBitmapReleaseSites(rom){
+    const ok=(p,n)=>Number.isInteger(p)&&p>=HEADER&&p<=rom.length-n;
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const eq=(p,x)=>!(p&1)&&ok(p,x.length*2)&&x.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return -1;
+        const cell=((p+4)&~3)+4*(h(p)&255);
+        return ok(cell,4)?w(cell):-1;
+    };
+    const allocated=new Set(),sites=new Map();
+    for(const p of find(rom,0xffff,0x2607,HEADER+28,rom.length-46)){
+        const a=p-28,b=lit(p-2,7);
+        if(b<0x02000000||b>0x02040000-128||(b&3)||lit(p-8,0)!==1023||lit(p-12,0)!==b-2||
+            !eq(a,[0xb5f0,0x464f,0x4646,0xb4c0,0x0400,0x0c04,0x2c00,0xd122])||
+            !eq(p-10,[0x8803])||!eq(p-6,[0x4283,0xd811])||
+            !eq(p,[0x2607,0x1c04,0x2501,0x08da,0x19d2,0x1c18,0x4030,0x1c29,0x4081,
+                0x7810,0x4388,0x7010,0x1c58,0x0400,0x0c03,0x42a3,0xd9f1,0x2000]))continue;
+        allocated.add(b);
+        if(allocated.size>16)return new Map();
+    }
+    if(!allocated.size)return sites;
+    for(const p of find(rom,0xffff,0x8882,HEADER+32,rom.length-64)){
+        const a=p-32,b=lit(p+18,0);
+        if(!allocated.has(b)||
+            !eq(a,[0xb5f0,0x1c05,0x303e,0x7801,0x2001,0x4008,0x2800,0xd025,
+                0x1c28,0x303f,0x7801,0x2040,0x4008,0x2800,0xd11b,0x68e8])||
+            !eq(p,[0x8882,0x0952,0x88a8,0x0580,0x0d81,0x188c,0x1c0b,0x42a3,0xd211])||
+            !eq(p+20,[0x4684,0x2607,0x2701,0x08da,0x4462,0x1c18,0x4030,0x1c39,0x4081,
+                0x7810,0x4388,0x7010,0x1c58,0x0400,0x0c03,0x42a3,0xd3f1,0x1c28])||
+            !eq(p+60,[0xbcf0,0xbc01,0x4700]))continue;
+        const q=p+56;
+        if((h(q)&0xf800)!==0xf000||(h(q+2)&0xf800)!==0xf800)continue;
+        const reset=q+4+((h(q)<<21)>>9)+2*(h(q+2)&2047);
+        if(!ok(reset,2)||reset>=a&&reset<p+66)continue;
+        sites.set(ROM+p,"R[2]=NativeSpriteLayout.actorReleaseSize(g,R[0]);");
+        if(sites.size>32)return new Map();
+    }
+    return sites;
+}
 function prepareActorImages(rom,actors,animation,layouts){
     const entries=new Map(),sites=new Map(),copies=new Map(),art=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
@@ -653,6 +695,9 @@ function prepareActorImages(rom,actors,animation,layouts){
             (h(p+14)&0xfff8)===(0x4280|(limit<<3))&&(h(p+16)&0xff00)===0xda00;
         if(resize||release)sites.set(ROM+p,`R[${size}]=NativeSpriteLayout.actorImage(g,R[${image}],true);`);
     }
+    if(entries.size)actorBitmapReleaseSites(rom).forEach((body,site)=>{
+        if(!sites.has(site))sites.set(site,body);
+    });
     // The frame queue publishes {source, VRAM target, byte length} and
     // a separate consumer passes the same fields to a verified CpuSet.
     const lit=(p,r)=>{if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|(r<<8)))return null;
@@ -908,12 +953,14 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
     if(actors?.images?.entries.size){
         const sorted=[...actors.images.entries].sort((a,b)=>a[0]-b[0]),groups=[];
         for(let i=0;i<sorted.length;i+=40)groups.push(sorted.slice(i,i+40));
-        lines.push("    static int actorImage(Game g,int p,boolean size){");
-        for(const [i,g] of groups.entries())lines.push(`        if(p>=${hex(g[0][0])}&&p<=${hex(g.at(-1)[0])})return actorImage${i}(g,p,size);`);
+        lines.push("    static int actorReleaseSize(Game g,int p){return actorImage(g,p,true,true);}",
+            "    static int actorImage(Game g,int p,boolean size){return actorImage(g,p,size,false);}",
+            "    private static int actorImage(Game g,int p,boolean size,boolean release){");
+        for(const [i,g] of groups.entries())lines.push(`        if(p>=${hex(g[0][0])}&&p<=${hex(g.at(-1)[0])})return actorImage${i}(g,p,size,release);`);
         lines.push("        return size?g.ldrh(p+4):g.rw(p);","    }");
         for(const [i,g] of groups.entries()){
-            lines.push(`    private static int actorImage${i}(Game g,int p,boolean size){switch(p){`);
-            for(const [addr,r] of g)lines.push(`        case ${hex(addr)}:return size?${r.bytes}:${hex(r.from)};`);
+            lines.push(`    private static int actorImage${i}(Game g,int p,boolean size,boolean release){switch(p){`);
+            for(const [addr,r] of g)lines.push(`        case ${hex(addr)}:return size?(release?g.readProvedCartHalf(p+4,${r.bytes}):${r.bytes}):${hex(r.from)};`);
             lines.push("        }return size?g.ldrh(p+4):g.rw(p);","    }");
         }
     }
@@ -1440,4 +1487,4 @@ function indexedCopyLoop(rom,bank,offset){
     const ops=[0xe92d07f0,0xe2522020,0xa8b107f8,0xa8a007f8,0xcafffffb,0xe8bd07f0,0x12fff1e];
     return ops.every((v,i)=>rom.readUInt32LE(at-8+i*4)===v);
 }
-module.exports={prepare,emit,prepareActors,prepareActorImages,prepareSubsprites,preservesArgument,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop};
+module.exports={prepare,emit,prepareActors,prepareActorImages,prepareSubsprites,preservesArgument,registeredCallbacks,prepareIndexedDescriptors,indexedCopyLoop,actorBitmapReleaseSites};
