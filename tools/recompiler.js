@@ -2294,7 +2294,7 @@ if (javaDir) {
   const maxmodEventsModule=maxmodOwners.length?require("./maxmod-mas-rows"):null;
   const maxmodCopied=maxmodEventsModule?require("./cpuset-bank-audit").maxmodEventSites(rom,crtBanks):[];
   const maxmodEvents=maxmodEventsModule?.prepareOwnedEventSites(rom,maxmodOwners,maxmodCopied);
-  const installedExceptionReturns=[],installedBiosCalls=[];
+  const installedExceptionReturns=[],installedBiosCalls=[],installedFlow=[];
   // This deliberately scoped experiment meters the existing single ARM
   // instruction dispatches of a proved IWRAM byte-copy kernel. Use the
   // guest's live addresses before the emitted effects, not ROM identities
@@ -2344,6 +2344,14 @@ if (javaDir) {
         targetSource:"memory",modeSource:"SPSR",proof:"unproved"});
     }
     const flow=ins.thumb?thumbFlow(word,next):armFlow(word,address);
+    if(auditPath){
+      const targets=ins.thumb?(flow.target?[flow.target(address)|1]:[]):(flow.succ??[]);
+      const guard=bank.guardedCalls?.find(c=>c.offset===ins.offset);
+      const kind=targets.length?"static-candidate":flow.term==="dyn"||flow.predicatedIndirect?
+        (guard?"guarded-indirect":"indirect"):"no-explicit-transfer";
+      installedFlow.push({key,source:bank.source+ins.offset,bank:bank.dest,kind,targets,
+        predicated:ins.thumb?(word&0xf000)===0xd000&&(word>>>8&15)<14:word>>>28<14});
+    }
     let emitted=ins.thumb?translateThumb(word,address,next):(javaArmBlock(word)??translateARM(word,address));
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
     const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
@@ -2574,6 +2582,28 @@ if (javaDir) {
       row[call.isa+"Sites"]++;
       ramBiosByService[call.service]=row;
     }
+    const aliases=blocks.filter(b=>b.aliasOf!==undefined);
+    const allKeys=new Set(blocks.map(b=>b.key));
+    const installedByMode={arm:0,thumb:0},aliasesByMode={arm:0,thumb:0},byTransfer={};
+    for(const alias of aliases)aliasesByMode[alias.key&1?"thumb":"arm"]++;
+    for(const row of installedFlow){
+      installedByMode[row.key&1?"thumb":"arm"]++;
+      byTransfer[row.kind]=(byTransfer[row.kind]??0)+1;
+    }
+    const missingInstalledEdges=installedFlow.flatMap(row=>row.targets.filter(t=>!allKeys.has(t)).map(target=>
+      ({from:row.key,source:row.source,bank:row.bank,target,predicated:row.predicated})));
+    summary.coverage.codeDomains={
+      scope:"emission inventory; not runtime reachability, live installation or a proof of all indirect paths",
+      cartridgeEntryGraph:{instructionSitesByMode:{
+        arm:summary.coverage.instructions.modes.arm.uniqueSites,thumb:summary.coverage.instructions.modes.thumb.uniqueSites}},
+      relocationAliases:{scope:"emitted aliases; original cartridge edges are not treated as RAM edges",
+        blocksByMode:aliasesByMode,examples:aliases.slice(0,24).map(b=>({key:b.key,original:b.aliasOf}))},
+      installedBanks:{scope:"emitted sites requiring an actual matching write; static candidates include possible call continuations",
+        instructionSitesByMode:installedByMode,byTransfer,missingStaticCandidates:missingInstalledEdges.length,
+        banks:installedBanks.length,bankExamples:installedBanks.slice(0,24).map(b=>({
+          source:b.source,destination:b.dest,bytes:b.bytes,emittedInstructionSites:b.instructions.length})),
+        examples:missingInstalledEdges.slice(0,24)}
+    };
     summary.coverage.biosCalls.installedRam={
       scope:"emitted SWI in proved installed code banks; source bytes and destination retained, no runtime reachability claim",
       emittedSites:installedBiosCalls.length,byService:ramBiosByService,

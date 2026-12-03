@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
 const {copyArguments}=require("./thumb-provenance");
-const ROM=0x08000000,VRAM=0x06000000,VRAM_END=0x06018000,EWRAM=0x02000000,EWRAM_END=0x02040000;
+const ROM=0x08000000,VRAM=0x06000000,VRAM_END=0x06018000,VRAM_BUS_END=0x07000000,EWRAM=0x02000000,EWRAM_END=0x02040000;
 const IWRAM=0x03000000,IWRAM_SAFE_END=0x03007f00;
 const inWorkRam=(dest,end)=>end>dest&&(dest>=EWRAM&&end<=EWRAM_END||dest>=IWRAM&&end<=IWRAM_SAFE_END);
 const SERVICES=[0x0c,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18];
@@ -237,10 +237,10 @@ function assetPlan(rom,p,service,siteBytes,proof){
     }
     const halfword=service===0x12||service===0x15||service===0x17||service===0x18,
         rle=service===0x14||service===0x15,huff=service===0x13;
-    // SWI 12 only: the first VRAM tail mirror maps contiguously to
-    // 0x06010000..0x06017fff. Preserve its logical register addresses.
-    const tailMirror=service===0x12&&dest>=VRAM_END&&dest<0x06020000;
-    if(!(halfword?tailMirror||dest>=VRAM&&dest<VRAM_END:inWorkRam(dest,dest+1))||
+    // SWI 12 alone can address a VRAM mirror. Require a contiguous
+    // physical span and retain the caller's original logical addresses.
+    const mirror=service===0x12&&dest>=VRAM_END&&dest<VRAM_BUS_END;
+    if(!(halfword?mirror||dest>=VRAM&&dest<VRAM_END:inWorkRam(dest,dest+1))||
         (halfword&&(dest&1))||((huff||count===3)&&(dest&3)))return null;
     const d=count===3?decodeBitPack(rom,source-ROM,info-ROM):
         huff?decodeHuffman(rom,source-ROM):service>=0x16?decodeDelta(rom,source-ROM,service):
@@ -251,12 +251,15 @@ function assetPlan(rom,p,service,siteBytes,proof){
     const zeroFrom=dest+(halfword?(d.size+1)&~1:d.size);
     const crosses=(a,b)=>source-ROM<b&&d.end>a;
     const contractCrosses=(a,b)=>info&&info-ROM<b&&info-ROM+8>a;
-    if(!(halfword?(tailMirror?destEnd<=0x06020000:dest>=VRAM&&destEnd<=VRAM_END):inWorkRam(dest,destEnd))||
+    const vramOffset=dest&0x1ffff;
+    const mirrorRoom=(vramOffset<0x18000?0x18000:0x20000)-vramOffset;
+    if(!(halfword?(mirror?destEnd<=VRAM_BUS_END&&destEnd-dest<=mirrorRoom:
+        dest>=VRAM&&destEnd<=VRAM_END):inWorkRam(dest,destEnd))||
         protectedRanges.some(([a,b])=>crosses(a,b)||contractCrosses(a,b))||
         (info&&crosses(info-ROM,info-ROM+8)))return null;
     return {source,dest,info,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),
         rle,halfword,clearR3:service===0x11||service===0x12,
-        ...(tailMirror?{vramTailMirror:true}:{}),...(leafLink?{leafLink}:{})};
+        ...(mirror?{vramMirror:true}:{}),...(leafLink?{leafLink}:{})};
 }
 // Same wrapper link, different whole argument tuples. A discovered but
 // incomplete diamond must not silently degrade into its final arm.
@@ -608,8 +611,8 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
         const dest=dynamic?"g.R[1]":hex(p.dest);
         const end=dynamic?`g.R[1]+${p.data.length}`:hex(p.destEnd);
         const zero=dynamic?end:hex(p.zeroFrom);
-        const install=p.vramTailMirror?
-            `g.installBiosLz77VramTailMirror(${hex(p.source)},${dest},${hex(p.sourceEnd)},${end},DATA${i})`:
+        const install=p.vramMirror?
+            `g.installBiosLz77VramMirror(${hex(p.source)},${dest},${hex(p.sourceEnd)},${end},DATA${i})`:
             `g.installBiosDecoded(${hex(p.source)},${dest},${hex(p.info)},${hex(p.sourceEnd)},${end},${zero},${p.rle},${p.halfword},${p.clearR3},DATA${i})`;
         out.push(`static void apply${i}(Game g){${install};}`,
             `private static final String[] DATA${i}={`);

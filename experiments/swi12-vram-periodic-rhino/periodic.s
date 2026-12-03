@@ -26,6 +26,9 @@ boot:
 .if variant == 3
     ldr r6,=0x06000000
     str r2,[r6]
+.elseif variant >= 4
+    ldr r6,=0x07000000
+    str r2,[r6]
 .else
     str r2,[r5,#4]
 .endif
@@ -36,13 +39,15 @@ boot:
     ldr r1,=0x06078042
 .elseif variant == 2
     ldr r1,=0x06fe0062
+.elseif variant >= 4
+    ldr r1,=0x06fffffe
 .else
     ldr r1,=0x0603fffe
 .endif
     swi 0x120000
     ldr r2,[r5]
     str r2,[r4]
-.if variant == 3
+.if variant >= 3
     ldr r2,[r6]
 .else
     ldr r2,[r5,#4]
@@ -59,6 +64,8 @@ end: b end
 packed:
 .if variant == 1
 .word 0x310
+.elseif variant == 5
+.word 0x410
 .else
 .word 0x210
 .endif

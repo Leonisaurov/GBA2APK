@@ -47,3 +47,15 @@ Una regla futura sólo debe promover un destino si demuestra el productor,
 el consumidor, la misma palabra, ausencia de sobrescritura/otras entradas
 y el modo; se mantendrían primero las reservas IRQ y de reubicación
 existentes. Este holdout no introduce esa nueva prueba de procedencia.
+
+## Separar cartucho, alias y bancos probados
+
+`coverage.codeDomains` separa sitios de la entrada del cartucho, bloques
+clonados con reubicación y sitios emitidos de bancos con instalación
+vigilada. Un alias conserva su referencia al bloque original, pero sus
+aristas originales no se cuentan como destinos RAM comprobados.
+En los bancos, `missingStaticCandidates` cuenta destinos estáticos
+candidatos que aún no tienen clave emitida (incluye posibles retornos de
+llamadas, no solo destinos de salto). Las transferencias indirectas con
+guardia se cuentan aparte; esa guardia no demuestra que el juego recorra
+el sitio. El informe no certifica si un banco llegó a instalarse en vivo.

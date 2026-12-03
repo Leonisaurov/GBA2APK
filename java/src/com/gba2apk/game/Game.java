@@ -932,9 +932,11 @@ public final class Game {
         if(clearR3)R[3]=0;
     }
 
-    void installBiosLz77VramTailMirror(int source,int dest,int sourceEnd,int destEnd,String[] data){
-        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||dest<0x06018000||(dest&1)!=0||
-                destEnd<=dest||destEnd>0x06020000)
+    void installBiosLz77VramMirror(int source,int dest,int sourceEnd,int destEnd,String[] data){
+        int local=dest&0x1ffff;
+        int room=(local<0x18000?0x18000:0x20000)-local;
+        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||dest<0x06018000||dest>=0x07000000||
+                (dest&1)!=0||destEnd<=dest||destEnd>0x07000000||destEnd-dest>room)
             unsupported("espejo VRAM LZ77 no pertenece al recurso traducido");
         int encoded=0, expected=((destEnd-dest)&~1)*2;
         for(String group:data){
