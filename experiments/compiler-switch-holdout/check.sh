@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-[[ $# == 2 ]] || { echo "Usage: MGBA_CORE=... $0 ARM_GCC CLANG" >&2; exit 2; }
+[[ $# == 2 || $# == 3 ]] || { echo "Usage: MGBA_CORE=... $0 ARM_GCC CLANG [ZIG]" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 gcc="$(realpath -e "$(command -v -- "$1")")"
 clang="$(realpath -e "$(command -v -- "$2")")"
+variants=(gcc clang)
+if [[ $# == 3 ]]; then
+    zig="$(realpath -e "$(command -v -- "$3")")"
+    variants+=(zig-small zig-fast)
+fi
 a="${ARM_NONE_EABI_PREFIX:-arm-none-eabi-}"
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 : "${MGBA_CORE:?Set MGBA_CORE to a trusted mGBA libretro core}"
@@ -13,8 +18,10 @@ trap 'rm -rf "$d"' EXIT
 export GBA2APK_REQUIRE_DETACHED=1
 "${a}as" "$here/boot.s" -o "$d/boot.o"
 failed=0
-for kind in gcc clang; do
+total=0
+for kind in "${variants[@]}"; do
     for mode in arm thumb; do
+        total=$((total+1))
         p="$d/$kind-$mode"
         mkdir "$p"
         printf '\n=== %s %s ===\n' "$kind" "$mode"
@@ -23,11 +30,18 @@ for kind in gcc clang; do
         if [[ "$kind" == gcc ]]; then
             timeout 25 "$gcc" "${flags[@]}" -S "$here/kernel.c" -o "$p/kernel.s"
             "${a}as" "$p/kernel.s" -o "$p/kernel.o"
-        else
+        elif [[ "$kind" == clang ]]; then
             timeout 25 "$clang" --target=arm-none-eabi "${flags[@]}" -c "$here/kernel.c" -o "$p/kernel.o"
+        else
+            opt=ReleaseSmall
+            if [[ "$kind" == zig-fast ]]; then opt=ReleaseFast; fi
+            timeout 40 "$zig" build-obj "$here/kernel.zig" -target "$mode-freestanding-eabi" \
+                -mcpu=arm7tdmi -O "$opt" --cache-dir "$d/zig-cache" --global-cache-dir "$d/zig-global" \
+                -femit-bin="$p/kernel.o"
         fi
         "${a}ld" -T "$here/../compiler-matrix/layout.ld" "$d/boot.o" "$p/kernel.o" -o "$p/test.elf"
         "${a}objcopy" -O binary "$p/test.elf" "$p/test.gba"
+        sha256sum "$p/test.gba"
         "${a}objdump" -dr --disassemble=kernel "$p/test.elf"
         timeout 15 python3 "$here/oracle.py" "$MGBA_CORE" "$p/test.gba"
         if ! timeout 25 node "$root/tools/recompiler.js" "$p/test.gba" 512 --java-dir "$p/gen" \
@@ -44,5 +58,5 @@ for kind in gcc clang; do
         fi
     done
 done
-printf 'Detached Java regressions: %d/4 failed\n' "$failed"
+printf 'Detached Java regressions: %d/%d failed\n' "$failed" "$total"
 [[ "$failed" == 0 ]]
