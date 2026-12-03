@@ -257,10 +257,19 @@ function prepare(rom,world=[]){
             const opcode=rom.readUInt8(at),slot=model.base+4*opcode;
             if(slot<model.end&&ok(slot-ROM,4)){
                 callRow={offset:ROM+at,opcode,target:w(slot-ROM),operands:[h(at+1)],
-                    runner:ROM+model.runner,base:model.base,end:model.end,prior:high.map(c=>c.offset)};
+                    runner:ROM+model.runner,ctx:model.ctx,base:model.base,end:model.end,prior:high.map(c=>c.offset)};
             }
         }
-        return {commands,frontier,high,callRow};
+        let messageWait=null;
+        if(callRow&&ok(at+17,1)&&disjoint(at+17,1)){
+            // The staged effects module proves the intervening command
+            // lengths. This is only a nomination until that exact prefix
+            // and its direct MESSAGE are admitted together by the caller.
+            const offset=at+17,opcode=rom.readUInt8(offset),role=catalog.kinds.get(opcode);
+            if(role?.kind==="message-wait"&&role.nativeYield&&role.params.length===0)
+                messageWait={offset:ROM+offset,opcode,target:role.target,yieldTarget:role.nativeYield.tag,busy:lit(role.nativeYield.tag-ROM+1),params:[],operands:[]};
+        }
+        return {commands,frontier,high,callRow,messageWait};
     }
     const launches=new Map();
     for(const p of find(rom,0xffff,0x1c20,HEADER+10,rom.length-38)){
@@ -357,7 +366,7 @@ function prepare(rom,world=[]){
             const model=fixedOperands(a,halfRead,word);
             if(model)opcodes.set(i,{...model,target});
         }
-        launches.set(f,{base,end,runner,halfRead,opcodes,flagQueries,streams:new Map(),word});
+        launches.set(f,{base,end,ctx,runner,halfRead,opcodes,flagQueries,streams:new Map(),word});
         if(launches.size>8)return {plans:[],sites:new Map(),targets:new Set()};
     }
     if(!launches.size)return {plans,sites,targets};

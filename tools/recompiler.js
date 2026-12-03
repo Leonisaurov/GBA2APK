@@ -449,10 +449,6 @@ const windowLayout=windowModule?windowModule.prepare(rom):null;
 const windowDecor=windowModule?windowModule.prepareDecorations(rom):null;
 const windowTemplates=windowModule?windowModule.prepareTemplates(rom):null;
 const windowFonts=windowModule?windowModule.prepareFonts(rom):null;
-const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
-const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],scriptRecords?.messageSources??[]):null;
-const glyphAdvances=menuTextModule?.prepareGlyphAdvances(rom);
-if(glyphAdvances)for(const [site,code] of glyphAdvances.sites)menuText.sites.set(site,code);
 const bgLayerModule=noCartridge?require("./bg-layer-layout"):null;
 const bgLayer=bgLayerModule?bgLayerModule.prepare(rom):null;
 const bgTilemaps=bgLayerModule?bgLayerModule.prepareTilemaps(rom):null;
@@ -527,6 +523,23 @@ const stagedEffectsModule=specialCallRoots.length?require("./script-staged-effec
 const stagedEffects=stagedEffectsModule?.discover(rom,specialCallRows.map(c=>({
   offset:c.offset+3,runner:c.runner,base:c.base,end:c.end
 })))??[];
+const directWaits=new Map();
+scriptRecords?.plans.forEach(p=>p.coordinatePrefixes.forEach(x=>{
+  if(x.messageWait)directWaits.set(x.messageWait.offset,x.messageWait);
+}));
+const directMessages=stagedEffects.flatMap(c=>{
+  const source=c.messageCandidate,owner=specialCallInfo.get(c.offset-3);
+  return source&&owner?[{direct:true,parent:source.offset,source:source.source,handler:source.target-1,
+    runner:c.runner,ctx:owner.ctx,base:c.base,end:c.end}]:[];
+});
+const waitRoots=directMessages.flatMap(r=>{
+  const w=directWaits.get(r.parent+5);
+  return w?[w.target,w.yieldTarget]:[];
+});
+const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
+const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages]):null;
+const glyphAdvances=menuTextModule?.prepareGlyphAdvances(rom);
+if(glyphAdvances)for(const [site,code] of glyphAdvances.sites)menuText.sites.set(site,code);
 const animationFenceModule=specialVarsRows.length||worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
   require("./cart-interval-fence"):null;
 const animationFence=animationFenceModule?.cartridgeFence(rom.length);
@@ -2201,7 +2214,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2653,6 +2666,7 @@ if (javaDir) {
     experimentalLeaf=require("../experiments/scoped-leaf-foundation/leaf-proof").scopedEmitterPlan(rom,blocks,spec,translateThumb);
     if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
+  const stagedMessageOwners=new Map();
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   if(animationFence){
     // These are input spans with owned physical lengths, not decompressed
@@ -2730,6 +2744,7 @@ if (javaDir) {
             if(new Set(pending.map(x=>x.a)).size!==sites.size||
               !scriptRecordsModule.admitStagedEffects(plan,c))return;
             pending.forEach(({b,i,code})=>{b.lines[i]="  "+code;});
+            if(c.messageCandidate)stagedMessageOwners.set(c.messageCandidate.offset,{c,plan,index,compiled});
             c.records.forEach(cmd=>{
               animationFence.protect(cmd.offset,1+cmd.params.reduce((a,b)=>a+b,0));
               animationFence.protect(c.base+4*cmd.opcode,4);
@@ -2737,7 +2752,31 @@ if (javaDir) {
           });
         }
       }
-      if(menuText?.backgroundMessageScopes?.length)menuText.finalizeBackgroundMessageSources(animationFence.intersects);
+      if(menuText?.backgroundMessageScopes?.length){
+        const verifyDirect=r=>{
+          const owner=stagedMessageOwners.get(r.parent);
+          if(!owner)return false;
+          const {c,plan,index,compiled}=owner,m=c.messageCandidate;
+          if(!compiled.has(m.target)||m.target-1<ROM_BASE||m.source!==r.source||
+              ![[6,6,0,0],[12,5,0,0],[18,4,0,1],[24,0,2,1]].every(([off,reg,src,plus])=>
+                scriptRecords.sites.get(r.word+off)===`R[${reg}]=NativeScriptRecords.byte${index}(g,R[${src}]${plus?"+1":""});`))return false;
+          return true;
+        };
+        menuText.finalizeBackgroundMessageSources(animationFence.intersects,verifyDirect);
+        const owns=new Set(),counts=new Map();
+        menuText.backgroundMessageScopes.forEach(g=>g?.admitted.forEach(r=>{
+          counts.set(r.parent,(counts.get(r.parent)??0)+1);
+        }));
+        menuText.backgroundMessageScopes.forEach(g=>g?.admitted.forEach(r=>{
+          if(!r.direct||counts.get(r.parent)!==1)return;
+          const {c,plan,compiled}=stagedMessageOwners.get(r.parent);
+          const m=c.messageCandidate,record={offset:m.offset,opcode:m.opcode,target:m.target,params:[4],operands:[m.source]};
+          const wait=directWaits.get(r.parent+5),records=[record];
+          if(wait&&wait.busy===r.busy&&compiled.has(wait.target)&&compiled.has(wait.yieldTarget))records.push(wait);
+          if(scriptRecordsModule.admitStagedEffects(plan,{base:c.base,end:c.end,records}))owns.add(r.parent);
+        }));
+        menuText.backgroundMessageScopes.forEach(g=>{if(g)g.admitted=g.admitted.filter(r=>!r.direct||owns.has(r.parent));});
+      }
     }
     if(worldLayout?.hasTileTransitionAssetCandidates){
       const staged=worldLayout.finalizeTileTransitionAssets(animationFence.intersects);

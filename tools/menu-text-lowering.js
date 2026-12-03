@@ -79,11 +79,17 @@ function prepareBackgroundMessageSources(rom,roots){
     const over=(a,n,b,m)=>a<b+m&&b<a+n;
     const local=[];
     for(const root of roots){
-        const {parent,child,source,handler,runner}=root??{};
-        if(![parent,child,source,handler,runner].every(Number.isInteger))continue;
+        const {parent,child,source,handler,runner,ctx,base,end,direct}=root??{};
+        if(![parent,source,handler,runner].every(Number.isInteger))continue;
         const p=parent-ROM,c=child-ROM,src=source-ROM,msg=handler-ROM,run=runner-ROM;
-        if(!fit(p,9)||!fit(c,10)||!fit(src,2)||rom.readUInt8(p+1)!==0||w(p+2)!==source||w(c+2)!==0||
-            over(p,9,c,10)||!eq(msg,0xb510,0x1c04)||
+        if(direct){
+            if(![ctx,base,end].every(Number.isInteger)||(ctx&3)||!ram(ctx,124)||
+                (base&3)||(end&3)||end-base<128||end-base>1024||!fit(base-ROM,end-base)||
+                !fit(p,5)||w(p+1)!==source||base+4*rom.readUInt8(p)>=end||
+                w(base-ROM+4*rom.readUInt8(p))!==handler+1||over(p,5,base-ROM,end-base))continue;
+        }else if(!Number.isInteger(child)||!fit(p,9)||!fit(c,10)||
+            rom.readUInt8(p+1)!==0||w(p+2)!==source||w(c+2)!==0||over(p,9,c,10))continue;
+        if(!fit(src,2)||!eq(msg,0xb510,0x1c04)||
             !eq(msg+8,0x2800,0xd100,0x6e60)||!eq(msg+18,0x2000,0xbc10,0xbc02,0x4708)||
             !eq(run,0xb510,0x1c04,0x7860,0x2801,0xd019)||
             !eq(run+84,0x7811,0x1c50,0x60a0,0x0089,0x6de0,0x1841,0x6e20,0x4281,0xd2e6,0x6809,0x1c20)||
@@ -114,20 +120,22 @@ function prepareBackgroundMessageSources(rom,roots){
         const tagged=w(vector.v-ROM+4),leaf=tagged-ROM-1,pointer=lit(leaf,0);
         if(!(tagged&1)||!pointer||(pointer.v&3)||!ram(pointer.v,4)||!eq(leaf+2,0x6800,0x4770))continue;
         const bytes=[];
-        let end=false;
+        let terminated=false;
         for(let j=0;j<128&&fit(src+j,1);j++){
             const b=rom.readUInt8(src+j);bytes.push(b);
-            if(b===255){end=j>0;break;}
+            if(b===255){terminated=j>0;break;}
+            if(direct&&b>246&&b!==254)break;
             if(b===253){
                 if(j>=127||!fit(src+j+1,1)||rom.readUInt8(src+j+1)!==1)break;
                 bytes.push(1);j++;
             }else if(b>246&&b!==251&&b!==254)break;
         }
-        if(!end)continue;
-        const spans=[[p,9],[c,10],[run,120],[msg,26],[word,48],[printer,40],[body,24],
+        if(!terminated)continue;
+        const spans=[...(direct?[[p,5],[base-ROM,end-base]]:[[p,9],[c,10]]),[run,120],[msg,26],[word,48],[printer,40],[body,24],
             [expand,0xec],[resolver,30],[vector.v-ROM,56],[leaf,6],[pointer.a,4],[busy.a,4],[dest.a,4]];
         if(spans.some(([a,n])=>over(src,bytes.length,a,n)))continue;
         local.push({parent,child,source,bytes,expand:ROM+expand,busy:busy.v,spans,
+            ...(direct?{direct:true,ctx,base,end,word:ROM+word}:{}),
             links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111]});
     }
     // No candidate may claim a distinct root's interior, or any of its
@@ -148,6 +156,36 @@ function prepareBackgroundMessageSources(rom,roots){
 }
 
 function backgroundMessageMethod(id,rows){
+    const direct=rows.filter(r=>r.direct),ordinary=rows.filter(r=>!r.direct);
+    if(direct.length){
+        const old=id+"_background",parts=[];
+        const out=[`    static int backgroundMessage${id}(Game g,int p){`,
+            "        int sp=g.R[13];",
+            "        if((sp&3)!=0||!((sp>=0x02000000&&sp<=0x02040000-32)||(sp>=0x03000000&&sp<=0x03008000-32)))return read(g,p);",
+            "        int c=g.copyStackWord(16);",
+            "        if(c!=g.copyStackWord(24)||(c&3)!=0||!((c>=0x02000000&&c<=0x02040000-124)||(c>=0x03000000&&c<=0x03008000-124)))return read(g,p);",
+            "        int cursor=g.copyStackWord(c-sp+8);"];
+        for(let j=0;j<direct.length;j+=16){
+            const name=id+"_direct"+(j>>>4);
+            out.push(`        int p${j}=messageDirect${name}(g,p,sp,c,cursor);if(p${j}>=0)return p${j};`);
+            parts.push(`    private static int messageDirect${name}(Game g,int p,int sp,int c,int cursor){switch(cursor){`);
+            direct.slice(j,j+16).forEach(r=>{
+                const bytes=r.bytes.map(x=>x.toString(16).padStart(2,"0")).join("");
+                parts.push(`        case ${hex(r.parent+5)}:if(c==${hex(r.ctx)}&&`+
+                    `(g.copyStackWord(c-sp)&65535)==256&&g.copyStackWord(c-sp+92)==${hex(r.base)}&&`+
+                    `g.copyStackWord(c-sp+96)==${hex(r.end)}&&g.copyStackWord(0)==${hex(r.busy)}&&`+
+                    `g.copyStackWord(8)==${hex(r.links[0])}&&g.copyStackWord(12)==${hex(r.links[1])}&&`+
+                    `g.copyStackWord(20)==${hex(r.links[2])}&&g.copyStackWord(28)==${hex(r.links[3])}&&`+
+                    `p>=${hex(r.source)}&&p<${hex(r.source+r.bytes.length)}){`,
+                    `            int i=2*(p-${hex(r.source)});String b="${bytes}";`,
+                    "            return g.readProvedCartByte(p,(Character.digit(b.charAt(i),16)<<4)|Character.digit(b.charAt(i+1),16));",
+                    "        }break;");
+            });
+            parts.push("        }return -1;}");
+        }
+        out.push(`        return backgroundMessage${old}(g,p);`,"    }",...parts);
+        return out.concat(backgroundMessageMethod(old,ordinary));
+    }
     const ordered=rows.slice().sort((a,b)=>a.parent-b.parent);
     if(ordered.length<=16)return backgroundMessagePart(id,ordered);
     const out=[`    static int backgroundMessage${id}(Game g,int p){`,
@@ -1601,13 +1639,13 @@ function prepare(rom,fontPlans=[],messageSources=[]){
         base.sites.set(a,sites.get(a));base.sites.set(b,sites.get(b));
     }
     base.backgroundMessageScopes=active;
-    base.finalizeBackgroundMessageSources=intersects=>{
+    base.finalizeBackgroundMessageSources=(intersects,directReady=()=>false)=>{
         const owned=new Map();
         let bytes=0;
         for(const g of active)if(g){
             g.admitted=typeof intersects!=="function"?[]:g.rows.filter(r=>
                 intersects(r.source,r.bytes.length)===false&&
-                !r.bytes.some((_,i)=>base.exports.has(r.source+i)));
+                (!r.direct||directReady(r))&&!r.bytes.some((_,i)=>base.exports.has(r.source+i)));
             for(const r of g.admitted)if(!owned.has(r.source)){
                 owned.set(r.source,r.bytes.length);bytes+=r.bytes.length;
             }
