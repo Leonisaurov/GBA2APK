@@ -1,0 +1,67 @@
+"use strict";
+
+const BASE=0x08000000;
+
+// One bit per physical halfword. Round protected byte lanes outward, so
+// an odd literal can never be mistaken for an unowned backing halfword.
+function cartridgeFence(physicalSize){
+    const used=new Uint8Array(Math.ceil(physicalSize/16));
+    function bounds(start,bytes){
+        const first=start-BASE;
+        return Number.isSafeInteger(first)&&Number.isSafeInteger(bytes)&&
+            first>=0&&bytes>0&&bytes<=physicalSize-first?[first>>>1,(first+bytes-1)>>>1]:null;
+    }
+    function protect(start,bytes){
+        const interval=bounds(start,bytes);
+        if(!interval)return false;
+        let [j,last]=interval;
+        while(j<=last&&(j&7)){used[j>>>3]|=1<<(j&7);j++;}
+        for(;j+7<=last;j+=8)used[j>>>3]=0xff;
+        for(;j<=last;j++)used[j>>>3]|=1<<(j&7);
+        return true;
+    }
+    function intersects(start,bytes){
+        const interval=bounds(start,bytes);
+        if(!interval)return true;
+        const [first,last]=interval;
+        for(let j=first;j<=last;j++)if(used[j>>>3]&(1<<(j&7)))return true;
+        return false;
+    }
+    function armLiteral(pc,w){
+        if((w>>>28)===15)return;
+        let size,offset;
+        if((w&0x0f3f0000)===0x051f0000){size=w&0x00400000?1:4;offset=w&4095;}
+        else if((w&0x0f7f0090)===0x015f0090){
+            const kind=w>>>5&3;if(!kind)return;
+            size=kind===2?1:2;offset=((w>>>4)&0xf0)|(w&15);
+        }else return;
+        const at=pc+8+(w&0x800000?offset:-offset);
+        protect(at&-size,size);
+    }
+    function thumbLiteral(pc,h){
+        if((h&0xf800)===0x4800)protect(((pc+4)&~3)+4*(h&255),4);
+    }
+    return {protect,intersects,armLiteral,thumbLiteral};
+}
+// Replace only the original Thumb SWI body. The decoder's block boundary,
+// following PC, linked targets, timing and any preexisting lowering stay.
+function installFastSetGuards(blocks,sites,isFastSet,bodyAt){
+    let count=0;
+    if(!sites.size)return count;
+    for(const block of blocks){
+        if(!(block.key&1)||block.aliasOf!==undefined)continue;
+        for(let i=0;i+1<block.lines.length;i++){
+            const m=/^  \/\* 0x([0-9a-f]+):/.exec(block.lines[i]);
+            if(!m)continue;
+            const site=parseInt(m[1],16),guard=sites.get(site);
+            if(!guard||!isFastSet(site))continue;
+            const body=bodyAt(site);
+            if(body!==null&&block.lines[i+1]===`  ${body}`){
+                block.lines[i+1]=`  if(!(${guard})){ ${body} }`;
+                count++;
+            }
+        }
+    }
+    return count;
+}
+module.exports={cartridgeFence,installFastSetGuards};

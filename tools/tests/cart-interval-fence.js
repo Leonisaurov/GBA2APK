@@ -1,0 +1,43 @@
+"use strict";
+const assert=require("node:assert/strict"),{cartridgeFence,installFastSetGuards}=require("../cart-interval-fence");
+const base=0x08000000;
+
+// Check physical edges, including byte lanes sharing one halfword and
+// intervals spanning more than one packed bitset byte.
+for(const size of [1,15,16,17,129,513]){
+    const fence=cartridgeFence(size),reference=new Set();
+    for(let i=0;i<80;i++){
+        const p=(i*7)%size,n=Math.min(size-p,1+(i*3)%41);
+        const marked=fence.protect(base+p,n);
+        assert(marked);
+        for(let j=p>>>1;j<=(p+n-1)>>>1;j++)reference.add(j);
+        for(let start=0;start<size;start++)for(const len of [1,2,16]){
+            const conflict=start+len>size||Array.from({length:len},(_,j)=>j+start).some(j=>reference.has(j>>>1));
+            assert.equal(fence.intersects(base+start,len),conflict);
+        }
+    }
+    assert(fence.intersects(base-1,1)&&fence.intersects(base+size,1)&&fence.intersects(base,0));
+    assert(!fence.protect(base+size,1)&&!fence.protect(base,1.5));
+}
+const f=cartridgeFence(256),p=off=>base+off;
+f.thumbLiteral(p(0x12),0x4805); // aligned PC+4, five words
+f.thumbLiteral(p(0x4),0x2000); // not a literal
+f.armLiteral(p(0x40),0xe59f0003); // misaligned word, physically aligned
+f.armLiteral(p(0x60),0xe5df1001); // byte lane
+f.armLiteral(p(0x80),0xe15f20b2); // negative-offset halfword
+f.armLiteral(p(0xa0),0xe1df30d3); // signed byte
+f.armLiteral(p(0xc0),0xe1df30f2); // signed halfword
+f.armLiteral(p(0xe0),0xf59f0000); // NV does not read
+for(const i of [0x28,0x2b,0x48,0x4b,0x68,0x69,0x86,0x87,0xaa,0xab,0xca,0xcb])assert(f.intersects(p(i),1));
+for(const i of [0x4,0x26,0x2c,0x46,0x4c,0x6a,0x90,0xac,0xcc,0xe8])assert(!f.intersects(p(i),1));
+
+const text="gba_swi(12, 134217760);",good={key:p(0x21),lines:["  /* 0x8000020: SWI #12 */",`  ${text}`,"  R[15] = 0x8000022u;"]};
+const other={...good,lines:[good.lines[0],`  if(!previous(g)){ ${text} }`,good.lines[2]]};
+const alias={...good,aliasOf:p(0x21),lines:good.lines.slice()},arm={...good,key:p(0x20),lines:good.lines.slice()};
+const wrong={...good,lines:["  /* 0x8000022: SWI #11 */",`  ${text}`]};
+const guards=new Map([[p(0x20),"guard(g)"],[p(0x22),"guard(g)"]]);
+assert.equal(installFastSetGuards([good,other,alias,arm,wrong],guards,a=>a===p(0x20),()=>text),1);
+assert.equal(good.lines[1],`  if(!(guard(g))){ ${text} }`);assert.equal(good.lines[2],"  R[15] = 0x8000022u;");
+assert(other.lines[1].includes("previous(g)"));
+for(const b of [alias,arm,wrong])assert.equal(b.lines[1],`  ${text}`);
+console.log("PASS physical cartridge ownership, static PC literals and exact late SWI fallback");

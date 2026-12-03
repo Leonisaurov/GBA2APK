@@ -201,6 +201,8 @@ const localArmPlans=localArmDispatchArg?localArmModule.find(rom):[],localArmLoad
 const scriptRecordsModule=noCartridge&&javaDir?require("./script-records"):null;
 const worldLayoutModule=noCartridge&&javaDir?require("./world-layout"):null;
 const worldLayout=worldLayoutModule?.prepare(rom);
+const animationFenceModule=worldLayout?.hasTileTransitionAssetCandidates?require("./cart-interval-fence"):null;
+const animationFence=animationFenceModule?.cartridgeFence(rom.length);
 const countedPairSwitchPools=new Map();
 const countedPairTemplate=noCartridge&&javaDir?require("./counted-pair-template").prepare(rom,countedPairSwitchPools):null;
 const scriptRecords=scriptRecordsModule?.prepare(rom,worldLayout?.plans);
@@ -597,6 +599,7 @@ function lowerPaletteTransfer(off, thumb, n, fast=false) {
 function readRomUnsignedScalar(off,size){
   const aligned=off-(off&(size-1));
   if(off<0||aligned+size>rom.length)return null;
+  animationFence?.protect(ROM_BASE+aligned,size);
   // ARM7TDMI rotates the aligned bus value within 32 bits even for
   // an odd LDRH. No byte of the neighboring physical word is read.
   const value=size===4?rom.readUInt32LE(aligned):size===2?rom.readUInt16LE(aligned):rom.readUInt8(aligned);
@@ -1512,6 +1515,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       if(auditPath&&(half&0xff00)===0xdf00)auditBiosCalls.push({site:a,service:half&255});
       const fl = thumbFlow(half, next);
+      if(animationFence){
+        animationFence.protect(a,fl.pair?4:2);
+        animationFence.thumbLiteral(a,half);
+      }
       if((auditPath||rootedArmSwitchArg)&&fl.term==="dyn"&&!(n>=4&&prevAddr===a-2&&
          (guardedThumbTransfers.has(a)||half===0x46f7&&localThumbHelperLoads.has(a-8))))
         auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic",
@@ -1835,6 +1842,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       if(auditPath&&armSwi)auditBiosCalls.push({site:a,service:instr>>>16&255});
       const fl = armFlow(instr, a);
+      if(animationFence){
+        animationFence.protect(a,4);
+        animationFence.armLiteral(a,instr);
+      }
       const closedPcLiteral=provedPcLiteral!==null&&provedPcLiteral.code===c;
       if(closedPcLiteral){
         // Do not seed an extra route or change ordering; the literal
@@ -2605,6 +2616,21 @@ if (javaDir) {
     experimentalLeaf=require("../experiments/scoped-leaf-foundation/leaf-proof").scopedEmitterPlan(rom,blocks,spec,translateThumb);
     if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
+  if(animationFence){
+    // These are input spans with owned physical lengths, not decompressed
+    // output lengths. This fence records conflicts with known ownership;
+    // it does not assert that the entire cartridge has been decoded.
+    for(const p of heapLz?.assets.values()??[])animationFence.protect(p.source,p.end-p.source);
+    for(const [source,p] of compressedSprites?.assets??[])animationFence.protect(source,ROM_BASE+p.image.end-source);
+    for(const p of [...(spritePalette?.sources??[]),...(frameSkin?.sources??[])])animationFence.protect(p.source,p.bytes);
+    for(const p of queuedTileAnimation?.plans??[])for(const source of p.entries)
+      animationFence.protect(source,p.bytes);
+    for(const p of irqBoot?.records??[])animationFence.protect(p.source,p.bytes);
+    const staged=worldLayout.finalizeTileTransitionAssets(animationFence.intersects);
+    animationFenceModule.installFastSetGuards(blocks,staged.sites,
+      site=>site>=ROM_BASE&&site-ROM_BASE+2<=rom.length&&romU16(site-ROM_BASE)===0xdf0c,
+      site=>translateThumb(0xdf0c,site,null));
+  }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
   if(maxmodEvents?.emit)maxmodEvents.emit(javaDir);
@@ -2645,7 +2671,7 @@ if (javaDir) {
   if(armNulText.length)monoGlyphModule.emitNulArm(javaDir,armNulText);
   if(monoGlyphPlans.length||monoPacked.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans,monoPacked);
   if(localArmPlans.length||boundedArmSwitches.some(p=>p.lowered))localArmModule.emit(javaDir,localArmPlans,boundedArmSwitches);
-  if(worldLayout?.plans.length)worldLayoutModule.emit(javaDir,worldLayout.plans);
+  if(worldLayout?.plans.length||worldLayout?.plans.tileTransitionAssets)worldLayoutModule.emit(javaDir,worldLayout.plans);
   if(scriptRecords?.plans.length)scriptRecordsModule.emit(javaDir,scriptRecords.plans);
   if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size||thumbEnums.bitBanks.size||thumbEnums.recordBanks.size))
     thumbEnumModule.emit(javaDir,thumbEnums.memberships,thumbEnums.flagSets,thumbEnums.bitBanks,thumbEnums.recordBanks);
