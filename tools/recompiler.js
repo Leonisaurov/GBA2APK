@@ -113,6 +113,9 @@ const boundedArmSwitchArg=process.argv.includes("--arm-bounded-switch");
 if(boundedArmSwitchArg&&(!noCartridge||!javaDir))
   throw new Error("--arm-bounded-switch requiere Java sin cartucho");
 const rootedArmSwitchArg=process.argv.includes("--arm-rooted-switch");
+const stagedRelativeArmCases=process.argv.includes("--arm-rooted-switch-staged-cases");
+if(stagedRelativeArmCases&&!rootedArmSwitchArg)
+  throw new Error("--arm-rooted-switch-staged-cases requiere --arm-rooted-switch");
 if(rootedArmSwitchArg&&(!noCartridge||!javaDir||boundedArmSwitchArg||localArmDispatchArg||
     ["--cpu-checkpoints","--irq-scalar-boundaries","--irq-timer-mmio-boundaries","--irq-mixed-timer-prefix",
      "--experimental-scoped-leaf","--cart-fetch-timing"].some(flag=>process.argv.includes(flag))))
@@ -2422,9 +2425,53 @@ if (javaDir) {
     const original=mixedArmRevocations.get(line.trim());
     return original===undefined?line:`  ${original}`;
   });
+  function installStagedRelativeArmCases(trial){
+    if(blocks.length+trial.nodes.size>=maxBlocks)return "staged-case-budget";
+    if(trial.missing.some(key=>visited.has(key)||discarded.has(key)))return "staged-case-prior-decode";
+    const authorized=new Set(trial.missing),before=blocks.length,seenStarts=new Set(),seenNodes=new Set();
+    const expectedBranches=new Map(trial.branchEdges.map(e=>[e.source,e.target]));
+    drain(trial.missing.map(addr=>({addr,thumb:false})),maxBlocks,"staged-relative-arm-cases");
+    const available=new Set(blocks.filter(b=>b.aliasOf===undefined).map(b=>b.key));
+    // This queue runs before Java emission. An unexpected receipt aborts
+    // the conversion rather than publish an unauthenticated block.
+    for(let i=before;i<blocks.length;i++){
+      const b=blocks[i];
+      if(!authorized.has(b.key)||b.rootedSwitchRoot||b.auditExit)
+        throw Error("staged ARM case revalidation: unexpected block");
+      seenStarts.add(b.key);
+      let last=null;
+      for(let n=0;n<b.lines.length;n++){
+        const match=/^\s*\/\* 0x([0-9a-f]+):/i.exec(b.lines[n]);
+        if(!match)continue;
+        const site=parseInt(match[1],16),word=trial.nodes.get(site);
+        const exact=word===undefined?null:translateARM(word,site);
+        if(exact===null||b.lines[n+1]?.trim()!==`R[15] = 0x${(site+8).toString(16)}u;`||
+            b.lines[n+2]?.trim()!==exact.replace(/goto gba_dispatch;/g,"return;"))
+          throw Error("staged ARM case revalidation: unexpected instruction");
+        const branch=expectedBranches.get(site);
+        if(branch!==undefined&&!b.succs.some(e=>e.rootedSwitchWitness===site&&!e.thumb&&e.addr===branch))
+          throw Error("staged ARM case revalidation: missing branch receipt");
+        seenNodes.add(site);last=site;
+      }
+      const continuation=b.continuation?.addr;
+      if(last===null||(continuation!==undefined?
+          continuation!==last+4||!available.has(continuation):
+          (trial.nodes.get(last)>>>24)!==0xea))
+        throw Error("staged ARM case revalidation: unexpected continuation");
+      for(const edge of b.succs)if(edge.thumb||!(edge.rootedSwitchWitness===undefined?
+          edge.addr===continuation:expectedBranches.get(edge.rootedSwitchWitness)===edge.addr)||
+          !available.has(edge.addr))
+        throw Error("staged ARM case revalidation: unexpected successor");
+    }
+    if(seenStarts.size!==authorized.size||trial.missingNodes.some(site=>!seenNodes.has(site))||
+        blocks.length>=maxBlocks)
+      throw Error("staged ARM case revalidation: missing dispatch entry");
+    return null;
+  }
   if(rootedArmSwitchProof)
     rootedArmSwitchAudit=rootedArmSwitchProof.apply(rom,{entry:entryTarget,
-      blocks,budget:maxBlocks,profile,adverse:rootedSwitchAdverse,plans:boundedArmSwitches},
+      blocks,budget:maxBlocks,profile,adverse:rootedSwitchAdverse,plans:boundedArmSwitches,
+      ...(stagedRelativeArmCases?{installMissing:installStagedRelativeArmCases}:{})},
       localArmModule.inspectBoundedSwitchAt,localArmModule.guardBoundedSwitch);
   let experimentalLeaf=null;
   if(scopeArg!==-1){

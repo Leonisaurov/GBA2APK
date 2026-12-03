@@ -81,3 +81,27 @@ candidate. See `armRootedSwitches.tentativeCases` and
 `tentativeFixedPointComplete` in optional audit output: those reports
 describe only this bounded scan, not a whole-program control-flow
 closure. There is no default activation.
+
+### Exact staging of missing byte-relative destinations
+
+An even narrower experimental extension, `--arm-rooted-switch-staged-cases`,
+requires `--arm-rooted-switch` and its usual restrictions. It can provision
+missing ARM dispatcher entries for a proved byte-relative table, after the
+bounded worklist and all known interior vetoes close. It uses the normal
+compiler queue for only the exact missing addresses. The emitted instruction,
+ARM mode, branch, continuation, dispatch-entry and newly decoded site receipts
+must then exactly match the staged proof. Any disagreement aborts before
+Java output. No runtime code discovery or opcode parsing is added.
+
+`check-staged.sh` needs the normal toolchain plus `ARM_GCC` (verified with
+ARM GCC 14.2.1). An original ordinary C switch compiled by GCC with a
+relative LDRB table adds eight exact entries and executes without the ROM;
+the negative adds a real branch from one candidate case into the guarded
+LDRB and adds no entry. The runner also checks an insufficient real block
+budget and deliberately corrupts an emitted receipt to ensure that the
+compiler aborts instead of publishing Java. The test adapter never runs
+in product emission.
+
+This limited case walker does not accept general case code, mode changes,
+unresolved indirect control, or unknown alternate entry. The option, the
+factory path, and the ordinary default remain distinct.

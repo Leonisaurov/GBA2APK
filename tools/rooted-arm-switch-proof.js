@@ -120,12 +120,17 @@ exports.prove=function prove(rom,{entry,sites,edges,declaredEntries=[],pending=[
 // this worklist rechecks every unrooted opcode and all of its successors.
 // No candidate decode changes the ordinary compiler's rows or seed list.
 const CASE_LIMIT=48,ALL_CASE_LIMIT=384;
-function tentativeCaseClosure(rom,p,sites,dispatchKeys,rooted,quota){
-    const branchEdges=[],unknown=[],visited=new Set(),queue=[];
-    const stop=reason=>({closed:false,reason,branchEdges,unknown,decoded:visited.size});
+function tentativeCaseClosure(rom,p,sites,dispatchKeys,rooted,quota,allowMissing){
+    const branchEdges=[],unknown=[],visited=new Map(),queue=[],missing=new Set(),missingNodes=[];
+    const record=(closed,reason)=>({closed,reason,branchEdges,unknown,decoded:visited.size,
+        nodes:visited,missing:[...missing],missingNodes});
+    const stop=reason=>record(false,reason);
     const tableEnd=p.table+((p.targets.length-1)<<p.scale)+(p.byte?1:4);
     for(const t of p.targets){
-        if(!dispatchKeys.has(t))return stop("case-not-emitted");
+        if(!dispatchKeys.has(t)){
+            if(!allowMissing||rooted.has(t))return stop("case-not-emitted");
+            missing.add(t);
+        }
         queue.push(t);
     }
     for(let i=0;i<queue.length;i++){
@@ -133,18 +138,22 @@ function tentativeCaseClosure(rom,p,sites,dispatchKeys,rooted,quota){
         if(visited.has(at)||rooted.has(at))continue;
         const off=at-ROM,row=sites.get(at);
         if((at&3)||off<0xc0||off+4>rom.length||(at>=p.table&&at<tableEnd)||
-            !row||sites.has(at|1)||sites.has((at+2)|1))return stop("unknown-case-decode");
+            (!row&&!allowMissing)||sites.has(at|1)||sites.has((at+2)|1))return stop("unknown-case-decode");
         if(visited.size>=CASE_LIMIT||quota.remaining<=0)return stop("case-budget");
         quota.remaining--;
-        visited.add(at);
         const word=rom.readUInt32LE(off),cond=word>>>28;
-        if(word!==row.op)return stop("unknown-case-decode");
+        visited.set(at,word);
+        if(row&&word!==row.op)return stop("unknown-case-decode");
+        if(!row)missingNodes.push(at);
         if(cond!==15&&(word&0x0f000000)===0x0a000000){ // B only, not BL/return
             const target=at+8+((word<<8)>>6);
             branchEdges.push({source:at,target});
             // Even a declined case can reveal an adverse known edge.
             if(target>p.start&&target<=p.transfer)return stop("case-interior-edge");
-            if(!dispatchKeys.has(target))return stop("case-successor-not-emitted");
+            if(!dispatchKeys.has(target)){
+                if(!allowMissing||rooted.has(target))return stop("case-successor-not-emitted");
+                missing.add(target);
+            }
             queue.push(target);
             if(cond!==14)queue.push(at+4);
         }else if(cond!==15&&(word&0x0ff00000)===0x03a00000&&((word>>>12)&15)<13){
@@ -154,14 +163,14 @@ function tentativeCaseClosure(rom,p,sites,dispatchKeys,rooted,quota){
             return stop("unsupported-case-transfer-or-instruction");
         }
     }
-    return {closed:true,branchEdges,unknown,decoded:visited.size};
+    return record(true,null);
 }
 
 // The ordinary compiler supplies actual emitted lines and early-root
 // provenance. Unrecognized flow cannot confer authority; known but
 // unsupported mode-crossing entries can only veto a plan.
 exports.apply=function(rom,options,inspectAt,guard){
-    const {entry,blocks,budget,profile,adverse,plans}=options;
+    const {entry,blocks,budget,profile,adverse,plans,installMissing}=options;
     const unavailable=reason=>({status:reason,admitted:[],blocked:[],unresolved:[],defaultReady:false});
     if(!profile||Object.keys(profile).some(k=>k!=="seeds"&&k!=="relocations")||
         profile.seeds.length||profile.relocations.length)return unavailable("uncertain-profile-ownership");
@@ -222,7 +231,8 @@ exports.apply=function(rom,options,inspectAt,guard){
     // anything. Refused candidates can veto, never authorize, another route.
     for(const row of result.blocked){
         if(row.reason!=="target-not-rooted")continue;
-        const p=candidates.get(row.site),trial=tentativeCaseClosure(rom,p,sites,dispatchKeys,rooted,quota);
+        const p=candidates.get(row.site),trial=tentativeCaseClosure(rom,p,sites,dispatchKeys,rooted,quota,
+            Boolean(p.byte&&installMissing));
         tentative.set(row.site,trial);
         lateVeto.push(...trial.branchEdges);
         if(trial.closed){
@@ -231,7 +241,8 @@ exports.apply=function(rom,options,inspectAt,guard){
         }else row.reason="tentative-"+trial.reason;
     }
     result.tentativeCases=[...tentative].map(([site,t])=>({site,closed:t.closed,decoded:t.decoded,
-        branches:t.branchEdges.length,unknown:t.unknown,...(t.reason?{reason:t.reason}:{})}));
+        branches:t.branchEdges.length,unknown:t.unknown,...(t.reason?{reason:t.reason}:{}),
+        ...(installMissing?{missing:t.missing.length}:{})}));
     // The first pass separates early rooted edges from speculative
     // possibilities. Keep the latter as vetoes, even if rediscovered by
     // the independent case walk. Never promote any speculative origin.
@@ -249,9 +260,20 @@ exports.apply=function(rom,options,inspectAt,guard){
         else if(adverse.some(e=>interior(e.target)))reason="known-indirect-interior";
         else if(edges.some(e=>interior(e.to)&&(e.from!==e.to-4||e.kind!=="sequential")))
             reason="alternate-interior-edge";
-        else if(!p.targets.every(key=>row.caseAuthority?dispatchKeys.has(key):emittedKeys.has(key)))
-            reason="target-not-rooted-dispatch";
         else if(!slots.length||slots.some(x=>!x.b.rootedSwitchRoot))reason="load-emission-conflict";
+        const trial=tentative.get(row.site);
+        if(!reason&&trial?.missing.length){
+            // Exact finite closure and all second-pass vetoes have passed.
+            // Ask the normal block queue to install only these entries.
+            reason=installMissing(trial);
+            if(!reason){
+                for(const key of trial.missing)dispatchKeys.add(key);
+                row.caseAuthority="staged-bounded-relative";
+                row.stagedEntries=trial.missing.length;
+            }
+        }
+        if(!reason&&!p.targets.every(key=>row.caseAuthority?dispatchKeys.has(key):emittedKeys.has(key)))
+            reason="target-not-rooted-dispatch";
         if(reason){result.blocked.push({site:row.site,reason});continue;}
         const index=plans.length;
         for(const {b,line,original} of slots)
