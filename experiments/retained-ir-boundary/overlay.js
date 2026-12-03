@@ -1,13 +1,26 @@
 'use strict';
 const fs=require('node:fs'), assert=require('node:assert/strict');
 const [input,output]=process.argv.slice(2);
-const s=fs.readFileSync(input,'utf8');
+let s=fs.readFileSync(input,'utf8');
+function replace(before,after){
+  assert.equal(s.split(before).length,2,before);
+  s=s.replace(before,after);
+}
+replace('  const auditExternal=[],auditPredicatedArms=[];',
+        '  const auditExternal=[],auditPredicatedArms=[],retainedStoreEffects=[];');
+const fmt='      lines.push('+String.fromCharCode(96)+'  '+String.fromCharCode(36)+'{c.replace(/goto gba_dispatch;/g, "return;")}'+String.fromCharCode(96)+');\n      if(auditPath&&(half&0xff00)===0xdf00)';
+replace(fmt,'      if(auditPath&&c===original){\n'+
+        '        const effect=require("./retained-effects")(half,a,key);\n'+
+        '        if(effect.kind==="store")retainedStoreEffects.push(effect);\n'+
+        '      }\n'+fmt);
+replace('  blocks.push({ key, lines, ninstr:', '  blocks.push({ key, lines, retainedStoreEffects, ninstr:');
 const mark='    const aliases=blocks.filter(b=>b.aliasOf!==undefined);';
 assert.equal(s.split(mark).length,2);
 fs.writeFileSync(output,s.replace(mark,`
     // Experimental observer only: do not change selection or emission.
     summary.retainedFixtureBoundary=blocks.map(b=>({
       key:b.key,alias:b.aliasOf!==undefined,
+      storeEffects:b.aliasOf===undefined?b.retainedStoreEffects:[],
       instructions:b.lines.flatMap(l=>{
         const m=/^ *\\/\\* 0x([0-9a-f]+): (.*?) \\*\\/$/.exec(l);
         return m?[{pc:parseInt(m[1],16),display:m[2]}]:[];

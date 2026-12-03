@@ -48,3 +48,18 @@ predecessor closure or lifetime proof. An accidental ordinary case or
 numeric PC is not authority. No dispatcher consumes this seal; the first
 missing production-quality link is a compiler-owned typed effect row
 bound to semantic lowering and its checked direct-edge/unknown-edge set.
+
+The publisher now uses a typed scalar store row, not a debug mnemonic.
+In the disposable recompiler, the observer classifies the raw Thumb
+halfword with the existing diagnostic effect decoder after selecting
+ordinary lowering and before serializing its Java line. It retains the
+row only in the resulting non-alias block. The bridge checks block/site,
+width, base/data registers, offset and lack of writeback against the
+encoding; it separately checks the same block's encoded direct edge
+after the store and re-decodes the branch target. Ordinary versus
+instrumented Java must be byte-identical. The real STRB derivative
+exports a one-byte effect but fails publication. Narrowed evidence,
+missing edge and alias substitution also fail. Scheduler-load debug
+locators elsewhere in this laboratory seal are unchanged; the new row
+does not prove owner liveness, retirement, arbitrary transformed stores
+or general CFG closure, and nothing consumes it at runtime.

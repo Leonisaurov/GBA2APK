@@ -28,3 +28,15 @@ assert.ok(!matches(seal,rom,report,ir,duplicate));
 const mutation=Buffer.from(rom); mutation[mutation.length-1]^=1;
 assert.ok(!matches(seal,mutation,report,ir,java));
 console.log('PASS static receipt bound to one ordinary emitted publisher + CFG seal; six substitutions rejected');
+
+const [brom,breport,bir,bjava]=load('byte');
+assert.equal(breport.eligible,false);
+assert.deepEqual(bir.find(x=>x.key===seal.publisher).storeEffects.map(x=>x.bytes),[1]);
+assert.ok(!matches(seal,brom,breport,bir,bjava));
+const narrowed=structuredClone(ir);
+narrowed.find(x=>x.key===seal.publisher).storeEffects[0].bytes=1;
+assert.throws(()=>build(rom,report,narrowed,java),/publication requires a full word/);
+const aliased=structuredClone(ir);
+aliased.find(x=>x.key===seal.publisher).alias=true;
+assert.ok(!matches(seal,rom,report,aliased,java));
+console.log('PASS compiler-owned typed STR bridge; original STRB, narrowed witness, missing edge and alias refused; no Java changes');
