@@ -17,3 +17,19 @@ fixtures). It does not close other incoming edges, prove a callback
 preserves loop operands, attach ownership or a generation, seed
 translation, or authorize dispatch. All literals and emitted output
 in the fixture are generated, not game material.
+
+## Post-callback local continuation
+
+The second assembly layout now reads the same activity bit after the
+callback can return. Its inactive branch meets the induction latch
+directly; the active branch passes the row to a bounded known leaf and
+then meets that same latch. The leaf must be a straight sequence of
+immediate writes only to R0–R3 and a paired BX LR. An instruction
+changing the induction state, a callee writing the active mask
+register, or a decoded extra side entry to the middle of the continuation
+is rejected. The check requires a supplied list of independent side
+branch sites and rejects those that enter this local corridor; an empty
+list is not a claim that a whole program has no dynamic side entries.
+The original callback remains unresolved and is not assumed to preserve
+any register; the continuation witness is conditional on validated
+entry state. It still has no effect on translation or runtime authority.

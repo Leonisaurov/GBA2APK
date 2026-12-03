@@ -5,7 +5,7 @@ const sx=(v,b)=>(v<<(32-b))>>(32-b);
 const ram=a=>Number.isInteger(a)&&a>=0&&a<=0xffffffff&&((a>>>24)===2?
   0x02000000+(a&0x3ffff):(a>>>24)===3?0x03000000+(a&0x7fff):null);
 const requireProof=(b,m)=>{if(!b)throw Error(m);};
-function descriptor(rom,{entry,scan,advance,slotExpected}){
+function descriptor(rom,{entry,scan,advance,slotExpected,knownSideBranches}){
   const fail=reason=>({status:'unknown',reason});
   const read=(a,n)=>{
     requireProof(Number.isInteger(a)&&a>=ROM&&a+n<=ROM+rom.length&&!(a&(n-1)),'bounds');
@@ -67,11 +67,35 @@ function descriptor(rom,{entry,scan,advance,slotExpected}){
     requireProof(activeLoad.expr.a===stride&&active>=0&&active<stride&&field+4<=stride&&
       (active<field||active>=field+4),'active or slot outside independent lanes');
     const arg=immAdd(half(pc+12));requireProof(arg&&arg.k===0&&arg.d===0&&arg.s===slotBase&&slotData!==0,'row argument');
-    const hi=half(pc+14),lo=half(pc+16);
-    requireProof((hi&0xf800)===0xf000&&(lo&0xf800)===0xf800&&pc+18===advance,'paired BL/continuation');
-    const jump=pc+18+(sx(hi&0x7ff,11)<<12)+2*(lo&0x7ff);
+    const targetOfBL=(at)=>{
+      const hi=half(at),lo=half(at+2);
+      requireProof((hi&0xf800)===0xf000&&(lo&0xf800)===0xf800,'unproved direct call');
+      return at+4+(sx(hi&0x7ff,11)<<12)+2*(lo&0x7ff);
+    };
+    const jump=targetOfBL(pc+14), ret=pc+18;
     requireProof(half(jump)===(0x4700|slotData<<3),'unproved scheduler veneer');
-    return {status:'validated',indexRange:[0,max],stride,activeOffset:active,activeMask:1,slotOffset:field};
+    let postCall='immediate-latch';
+    if(ret!==advance){
+      requireProof(ret+16===advance&&Array.isArray(knownSideBranches),'unproved post-call extent or entries');
+      for(const from of knownSideBranches){
+        const to=sxBranch(from,0xf800,0xe000,11);
+        requireProof(!(to>=ret&&to<advance),'post-call side entry');
+      }
+      requireProof(half(ret)===half(pc)&&half(ret+2)===half(pc+2)&&half(ret+4)===half(pc+4)&&
+        half(ret+6)===half(pc+6)&&sxBranch(ret+8,0xff00,0xd000,8)===advance,'unproved post-call activity split');
+      requireProof(half(ret+10)===half(pc+12),'post-call index/mask/row mutation');
+      const leaf=targetOfBL(ret+12);
+      requireProof(leaf>advance||leaf<entry,'recursive post-call path');
+      let returned=false;
+      for(let q=0;q<4;q++){
+        const op=half(leaf+2*q);
+        if(op===0x4770){returned=true;break;}
+        requireProof((op&0xf800)===0x2000&&(op>>>8&7)<4,'unproved post-call callee');
+      }
+      requireProof(returned,'unproved post-call return');
+      postCall='activity-split-proved-local-leaf';
+    }
+    return {status:'validated',indexRange:[0,max],stride,activeOffset:active,activeMask:1,slotOffset:field,postCall};
   }catch(e){return fail(e.message);}
 }
 module.exports=descriptor;

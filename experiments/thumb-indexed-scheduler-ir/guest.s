@@ -1,7 +1,7 @@
 .syntax unified
 .cpu arm7tdmi
 .thumb
-.global entry, scan, advance
+.global entry, scan, advance, alternate_entry
 .ifndef layout
 .equ layout,0
 .endif
@@ -53,6 +53,20 @@ scan:
  .endif
  adds r0,r4,#0
  bl veneer
+ .if mutant>=5 || layout==1
+post_call:
+ ldrb r1,[r5]
+ adds r0,r7,#0
+ ands r0,r1
+ cmp r0,#0
+ beq advance
+ .if mutant==6
+ adds r6,#1
+ .else
+ adds r0,r4,#0
+ .endif
+ bl post_leaf
+ .endif
 advance:
  .if mutant==1
  adds r0,r6,#2
@@ -70,6 +84,19 @@ advance:
  bx lr
 .align 2
 veneer:bx r1
+post_leaf:
+ .if mutant==5
+ movs r7,#2
+ .else
+ movs r2,#31
+ .endif
+ bx lr
+alternate_entry:
+ .if mutant==7
+ b post_call+2
+ .else
+ b scan
+ .endif
 .align 2
 arena_literal:.word base
 .org 0x500
