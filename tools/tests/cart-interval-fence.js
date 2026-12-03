@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),{cartridgeFence,installFastSetGuards}=require("../cart-interval-fence");
+const assert=require("node:assert/strict"),{cartridgeFence,installFastSetGuards,replaceOriginalThumbSites}=require("../cart-interval-fence");
 const base=0x08000000;
 
 // Check physical edges, including byte lanes sharing one halfword and
@@ -40,4 +40,10 @@ assert.equal(installFastSetGuards([good,other,alias,arm,wrong],guards,a=>a===p(0
 assert.equal(good.lines[1],`  if(!(guard(g))){ ${text} }`);assert.equal(good.lines[2],"  R[15] = 0x8000022u;");
 assert(other.lines[1].includes("previous(g)"));
 for(const b of [alias,arm,wrong])assert.equal(b.lines[1],`  ${text}`);
+const source="R[1] = gba_ldrsh(R[1] + R[0]);",scoped="R[1]=scopedWaitOrSignedRead(g);";
+const countdown={key:p(0x41),lines:["  /* 0x8000040: LDRSH R1, [R1, R0] */",`  ${source}`,"  next();"]};
+const otherWait={...countdown,lines:[countdown.lines[0],"  existing();",countdown.lines[2]]};
+assert.equal(replaceOriginalThumbSites([countdown,otherWait],new Map([[p(0x40),scoped]]),()=>source,c=>c),1);
+assert.deepEqual(countdown.lines.slice(1),[`  ${scoped}`,"  next();"]);
+assert.equal(otherWait.lines[1],"  existing();");
 console.log("PASS physical cartridge ownership, static PC literals and exact late SWI fallback");

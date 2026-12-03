@@ -201,8 +201,6 @@ const localArmPlans=localArmDispatchArg?localArmModule.find(rom):[],localArmLoad
 const scriptRecordsModule=noCartridge&&javaDir?require("./script-records"):null;
 const worldLayoutModule=noCartridge&&javaDir?require("./world-layout"):null;
 const worldLayout=worldLayoutModule?.prepare(rom);
-const animationFenceModule=worldLayout?.hasTileTransitionAssetCandidates?require("./cart-interval-fence"):null;
-const animationFence=animationFenceModule?.cartridgeFence(rom.length);
 const countedPairSwitchPools=new Map();
 const countedPairTemplate=noCartridge&&javaDir?require("./counted-pair-template").prepare(rom,countedPairSwitchPools):null;
 const scriptRecords=scriptRecordsModule?.prepare(rom,worldLayout?.plans);
@@ -492,6 +490,7 @@ for(const [outer,rows] of phase.nested){
   for(const a of rows)for(const target of phase.banks.get(a))effectCallbacks.targets.add(target);
   (effectCallbacks.nested??=new Map()).set(outer,rows);
 }
+let actorWaitModule=null,actorWaitArms=[];
 if(thumbCallbacks){
   const phaseChain=require("./thumb-phase-chain").prepare(rom);
   for(const [base,rows] of phaseChain.banks){
@@ -501,7 +500,14 @@ if(thumbCallbacks){
       for(const target of rows)effectCallbacks.targets.add(target);
     }
   }
+  if(javaDir&&[...phaseChain.sites.values()].some(p=>p.provedPhase)){
+    actorWaitModule=require("./actor-wait-countdown");
+    actorWaitArms=actorWaitModule.proveArms(rom,phaseChain);
+  }
 }
+const animationFenceModule=worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length?
+  require("./cart-interval-fence"):null;
+const animationFence=animationFenceModule?.cartridgeFence(rom.length);
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom,indexedTaskCatalog,indexedFade.plans):null;
@@ -2637,10 +2643,20 @@ if (javaDir) {
     for(const p of irqBoot?.records??[])animationFence.protect(p.source,p.bytes);
     for(const bank of installedBanks)animationFence.protect(bank.source,bank.bytes);
     for(const p of initRanges)animationFence.protect(p.src,(p.ctrl&0x1fffff)*(p.ctrl&0x04000000?4:2));
-    const staged=worldLayout.finalizeTileTransitionAssets(animationFence.intersects);
-    animationFenceModule.installFastSetGuards(blocks,staged.sites,
-      site=>site>=ROM_BASE&&site-ROM_BASE+2<=rom.length&&romU16(site-ROM_BASE)===0xdf0c,
-      site=>translateThumb(0xdf0c,site,null));
+    for(const [base,rows] of effectCallbacks?.banks??[])animationFence.protect(base,4*rows.length);
+    if(worldLayout?.hasTileTransitionAssetCandidates){
+      const staged=worldLayout.finalizeTileTransitionAssets(animationFence.intersects);
+      animationFenceModule.installFastSetGuards(blocks,staged.sites,
+        site=>site>=ROM_BASE&&site-ROM_BASE+2<=rom.length&&romU16(site-ROM_BASE)===0xdf0c,
+        site=>translateThumb(0xdf0c,site,null));
+    }
+    if(actorWaitArms.length){
+      const staged=actorWaitModule.prepare(rom,actorWaitArms,animationFence.intersects);
+      animationFenceModule.replaceOriginalThumbSites(blocks,staged.sites,
+        site=>site>=ROM_BASE&&site-ROM_BASE+2<=rom.length&&romU16(site-ROM_BASE)===0x5e09?
+          translateThumb(0x5e09,site,null):null,
+        guarded=>guarded);
+    }
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);

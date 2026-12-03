@@ -49,6 +49,7 @@ jobs:
           node tools/tests/arm-post-pre-startup-audit.js
           node tools/tests/thumb-gnu-startup-copy.js
           node tools/tests/thumb-phase-chain.js
+          node tools/tests/actor-wait-countdown.js
           bash tools/tests/small-copy-stock-bus-jvm.sh
           bash java/check-world-layout.sh
           node tools/tests/tile-transition-directories.js --jvm

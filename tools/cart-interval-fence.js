@@ -46,6 +46,11 @@ function cartridgeFence(physicalSize){
 // Replace only the original Thumb SWI body. The decoder's block boundary,
 // following PC, linked targets, timing and any preexisting lowering stay.
 function installFastSetGuards(blocks,sites,isFastSet,bodyAt){
+    return replaceOriginalThumbSites(blocks,sites,site=>isFastSet(site)?bodyAt(site):null,
+        (guard,body)=>`if(!(${guard})){ ${body} }`);
+}
+
+function replaceOriginalThumbSites(blocks,sites,originalAt,replace){
     let count=0;
     if(!sites.size)return count;
     for(const block of blocks){
@@ -54,14 +59,14 @@ function installFastSetGuards(blocks,sites,isFastSet,bodyAt){
             const m=/^  \/\* 0x([0-9a-f]+):/.exec(block.lines[i]);
             if(!m)continue;
             const site=parseInt(m[1],16),guard=sites.get(site);
-            if(!guard||!isFastSet(site))continue;
-            const body=bodyAt(site);
+            if(!guard)continue;
+            const body=originalAt(site);
             if(body!==null&&block.lines[i+1]===`  ${body}`){
-                block.lines[i+1]=`  if(!(${guard})){ ${body} }`;
+                block.lines[i+1]=`  ${replace(guard,body)}`;
                 count++;
             }
         }
     }
     return count;
 }
-module.exports={cartridgeFence,installFastSetGuards};
+module.exports={cartridgeFence,installFastSetGuards,replaceOriginalThumbSites};
