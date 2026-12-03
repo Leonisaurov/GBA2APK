@@ -33,3 +33,14 @@ candidate words, priority and raw scan attempts, and whether a block at
 that key was emitted. A candidate that was never attempted is not an
 unsupported instruction. This option cannot queue a key and does not
 change generated Java. Keep diagnostics against nonpublic input private.
+
+The promotion check also independently decodes the machine word store,
+owner and slot word loads, and BX operand at the inspector's reference
+sites. The load destination must feed the next load and then the BX, and
+the observed canonical word must agree with the encoded field.
+The audit lists the four roles, but row/lifetime evidence never grants
+runtime execution. The two positive tests keep the four-block cap, add
+only the proposed entry, and account for the one ordinary block each
+displaces. A legitimate generalization must preserve that accounting
+and prove an explicit row-to-field offset and independent scheduler
+ingress; do not equate a matching slot numerically with a live owner.

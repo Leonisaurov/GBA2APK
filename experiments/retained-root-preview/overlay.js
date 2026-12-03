@@ -24,8 +24,9 @@ once('  const callbackEdges=[];', [
 ].join('\n'));
 once('    const aliases=blocks.filter(b=>b.aliasOf!==undefined);', [
  '    if(process.argv.includes("--experimental-retained-preview")){',
- '      const roots=require("./retained-preview-plan")(rom);',
- '      summary.retainedTranslationPreview={roots,entryKeys:roots.filter(k=>blocks.some(b=>b.key===k&&b.aliasOf===undefined)),',
+ '      const references=require("./retained-preview-plan").references(rom);',
+ '      const roots=references.map(x=>x.target);',
+ '      summary.retainedTranslationPreview={roots,references,emittedKeys:blocks.filter(b=>b.aliasOf===undefined).map(b=>b.key),entryKeys:roots.filter(k=>blocks.some(b=>b.key===k&&b.aliasOf===undefined)),',
  '        authority:"none; generated preview must not be installed or executed"};',
  '    }',
  '    const aliases=blocks.filter(b=>b.aliasOf!==undefined);',

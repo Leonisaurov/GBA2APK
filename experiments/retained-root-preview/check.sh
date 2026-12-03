@@ -57,6 +57,8 @@ for(const n of ['owner-a','owner-b']){
  const r=read(n);
  a.deepEqual(r.roots,[entry]);a.deepEqual(r.entryKeys,[entry]);
  a.match(r.authority,/^none;/);
+ a.deepEqual(r.references,[{target:entry,roles:{publication:"word-store",ownerReference:"word-load",
+     slotReference:"word-load",use:"thumb-bx"}}]);
  const plain=require(d+'/'+n+'-plain.json');
  a.equal(plain.budget,4);
  a.equal(plain.retainedTranslationPreview,undefined);
@@ -64,10 +66,18 @@ for(const n of ['owner-a','owner-b']){
  const dispatch=output.some(f=>fs.readFileSync(d+'/'+n+'-plain/'+f,'utf8').split('\n')
                 .some(line=>line.startsWith('case 0x'+entry.toString(16)+':')));
  a.equal(dispatch,false,'ordinary cap did not spend independently on preview root');
+ const baselineKeys=new Set(output.flatMap(f=>[...fs.readFileSync(d+'/'+n+'-plain/'+f,'utf8')
+       .matchAll(/^case 0x([0-9a-f]+):/gm)].map(m=>parseInt(m[1],16))));
+ const previewKeys=new Set(r.emittedKeys);
+ a.equal(previewKeys.size,4);
+ a.equal(baselineKeys.size,4);
+ a.deepEqual([...previewKeys].filter(x=>!baselineKeys.has(x)),[entry]);
+ a.equal([...baselineKeys].filter(x=>!previewKeys.has(x)).length,1);
+ a.equal(require(d+'/'+n+'-preview.json').budget,plain.budget);
 }
 for(const n of ['bad-field','bad-branch','bad-mode','wrong-owner']){
- const r=read(n);a.deepEqual(r.roots,[]);a.deepEqual(r.entryKeys,[]);
+ const r=read(n);a.deepEqual(r.roots,[]);a.deepEqual(r.references,[]);a.deepEqual(r.entryKeys,[]);
 }
 a.notDeepEqual(read('owner-a').roots,read('owner-b').roots);
-console.log('PASS two proved preview roots, four refused publications, ordinary Java and audit byte-identical');
+console.log('PASS two referenced preview roots at equal cap (one displaced block each), four false roots refused, defaults identical');
 JS
