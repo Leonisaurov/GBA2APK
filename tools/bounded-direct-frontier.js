@@ -3,11 +3,11 @@
 // This optional scheduler reserves attempts, never roots. It operates over
 // the same accepted-block ceiling and calls the ordinary decoder verbatim.
 exports.drain=function({queue,limit,phase,buildBlockTop,notePendingDirect,blocks,visited,discarded,keyAt,
-    entryTarget,romU32,romLength,reserve,thumbProof}){
+    entryTarget,romU32,romLength,reserve,thumbProof,cpuSetProof,biosExtent}){
     const initialBlocks=blocks.length;
     const fifo=[new Map(),new Map()],stack=queue.map(item=>({item,
         proved:keyAt(item.addr,item.thumb)===entryTarget})).reverse();
-    const selected=[],peak=[0,0];
+    const selected=[],peak=[0,0],bios=[];
     const seen=key=>visited.has(key)||discarded.has(key);
     let quota=reserve,turn=0;
     // Only this exact veneer may carry trust across ARM to Thumb, and
@@ -51,6 +51,14 @@ exports.drain=function({queue,limit,phase,buildBlockTop,notePendingDirect,blocks
         return e.addr===expected?0:-1;
     }
     function qualify(e,from,block){
+        if(cpuSetProof&&e.biosContinuation){
+            const witness=cpuSetProof(block,e,romU32,biosExtent);
+            if(witness){
+                if(bios.length<32)bios.push({from,to:e.addr,...witness});
+                return TRUST_ONLY;
+            }
+            return -1;
+        }
         if(thumbProof&&e.thumb)return thumbQualification(e,from,block);
         const r=e.auditDirect, k=e.auditRoute?.kind;
         if(!r||r.from!==from||(from&1)||e.thumb||(r.site&3))return -1;
@@ -105,5 +113,6 @@ exports.drain=function({queue,limit,phase,buildBlockTop,notePendingDirect,blocks
             if(!unattempted.includes(k))unattempted.push(k);
         }
     return {initialBlocks,usedBlocks:blocks.length,limit,reservedAttempts:reserve,peak,selected,
-        pendingCertifiedSampleAtLimit:unattempted,counterfactualDisplacements:null};
+        pendingCertifiedSampleAtLimit:unattempted,counterfactualDisplacements:null,
+        ...(cpuSetProof?{potentialCpuSetContinuations:bios}:{})};
 };

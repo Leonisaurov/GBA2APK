@@ -86,6 +86,9 @@ if (profile !== null && (!profile || typeof profile !== "object" ||
 }
 const reserveDirectFrontier=process.argv.includes("--reserve-direct-frontier");
 const reserveThumbFrontier=process.argv.includes("--reserve-direct-frontier-thumb");
+const reserveCpuSetFrontier=process.argv.includes("--reserve-direct-frontier-cpuset");
+if(reserveCpuSetFrontier&&!reserveDirectFrontier)
+  throw Error("--reserve-direct-frontier-cpuset requiere --reserve-direct-frontier");
 if(reserveThumbFrontier&&!reserveDirectFrontier)
   throw Error("--reserve-direct-frontier-thumb requiere --reserve-direct-frontier");
 if(reserveDirectFrontier&&(!noCartridge||!javaDir||!auditPath||!profile||
@@ -1101,6 +1104,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
   let auditExit=null,auditUnsupported=null;
   const guardedLocalTransfers=new Set(),auditLiteralReads=[],auditThumbLinks=[],auditBiosCalls=[];
+  let auditGnuCrtWordReads=false;
   const auditExternal=[],auditPredicatedArms=[];
   while (n < MAX_INSTR_PER_BLOCK && blocks.length < maxBlocks) {
     const off = a - ROM_BASE;
@@ -1236,8 +1240,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
         c=alternatives.map(x=>`if(${x.condition}){ ${x.body} }else `).join("")+`{ ${c} }`;
         for(const a of alternatives)seedTarget(a.target);
       }
-      if(thumbGnuStartupGuard&&a===thumbGnuStartupPlans[0].site&&c!==null)
+      if(thumbGnuStartupGuard&&a===thumbGnuStartupPlans[0].site&&c!==null){
         c=thumbGnuStartupGuard+`{ ${c} }`;
+        if(auditPath)auditGnuCrtWordReads=true;
+      }
       const bitmapSite=mode3Bitmaps?.sites.get(a);
       if(bitmapSite&&c!==null)c=mode3Copy.expression(bitmapSite,c);
       if(crtWordSites.has(a)&&c!==null){
@@ -1895,7 +1901,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
       if (javaDir && armSwi) {
         continuation={addr:a,returns:false};
         lines.push(`  R[15] = 0x${a.toString(16)}u;`);
-        succs.push({ addr: a, thumb: false }); term = true; break;
+        succs.push({addr:a,thumb:false,...(reserveCpuSetFrontier&&instr===0x1f0b0000?
+          {biosContinuation:{from:key,site:prevAddr}}:{})}); term = true; break;
       }
       /* Terminador dinámico ARM: sembrar la caída SOLO para `BX Rm` cuando el
        * bloque construyó el enlace que el callee devolverá aquí (linkRegs toca
@@ -1948,6 +1955,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
     auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot,
+    ...(auditGnuCrtWordReads?{auditGnuCrtWordReads}:{}),
     ...(rootedArmSwitchArg?{rootedSwitchRoot,rootedSwitchReads}:{}) });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
@@ -1979,7 +1987,8 @@ function drain(queue, stop, phase) {
     if(reserve>0){
       directFrontierAudit=require("./bounded-direct-frontier").drain({queue,limit:stop,phase,
         buildBlockTop,notePendingDirect,blocks,visited,discarded,keyAt,entryTarget,romU32,romLength:rom.length,reserve,
-        ...(reserveThumbFrontier?{thumbProof:{romU16,erasedTail}}:{})});
+        ...(reserveThumbFrontier?{thumbProof:{romU16,erasedTail}}:{}),
+        ...(reserveCpuSetFrontier?{cpuSetProof:require("./arm-cpuset-frontier"),biosExtent:erasedTail}:{})});
       return;
     }
   }
@@ -2675,6 +2684,19 @@ if (javaDir) {
       partialCopies:typedCrt.flatMap(p=>p.rows.filter(r=>r.partialData).map(r=>({
         row:r.tableRow,copySite:p.call,destination:r.destination,bytes:r.bytes,
         typedBytes:4*r.offsets.length,unclassifiedBytes:r.bytes-4*r.offsets.length})))};
+    if(thumbGnuStartupCopy){
+      const wordGuardEmitted=blocks.some(b=>b.auditGnuCrtWordReads);
+      summary.gnuStartupWordCopies={
+        scope:"linked GNU CRT copy ranges; represented bytes count only this guarded word-read lowering, not installed code, other data models or runtime proof",
+        rows:thumbGnuStartupCopy.describe(rom).map(r=>{
+          const lowered=thumbGnuStartupPlans.filter(p=>p.link===r.link&&p.site===r.site&&p.dst>=r.dst&&p.end<=r.end);
+          const plannedBytes=lowered.reduce((n,p)=>n+p.end-p.dst,0);
+          const representedBytes=wordGuardEmitted?plannedBytes:0;
+          return {section:r.section,layout:r.layout,source:r.src,destination:r.dst,bytes:r.bytes,
+            loadSite:r.site,plannedBytes,representedBytes,unrepresentedBytes:r.bytes-representedBytes};
+        })
+      };
+    }
     summary.semanticRecovery={
       scope:"separate forms of static evidence, not a native rewrite percentage or complete game proof",
       instructionLevel:{
