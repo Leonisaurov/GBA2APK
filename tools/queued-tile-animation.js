@@ -38,6 +38,34 @@ function prepare(rom){
     const fits=(a,n)=>a>=HEADER&&a<=rom.length-n, h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
     const sites=new Map(),plans=[],publications=new Map(),transfers=new Map();
     const pack=()=>({sites,plans,publications,transfers});
+    function admitInitialPage(plan,cal,prod,drain,count,rows){
+        const first=plan.entries[0]-BASE,n=plan.bytes,tiles=[];
+        for(let j=0;j<n;j+=32){
+            let pixels="";
+            for(let b=0;b<32;b++){
+                const packed=rom.readUInt8(first+j+b);
+                pixels+=(packed&15).toString(16)+(packed>>>4).toString(16);
+            }
+            tiles.push(pixels);
+        }
+        plan.initialPage={source:plan.entries[0],destination:plan.destination,bytes:n,pixels:tiles.join(""),
+            queueLink:(BASE+cal+4)|1,publish:BASE+prod+62,drain:BASE+drain.a+36,
+            count:count.v,rows:rows.v};
+        const page=plan.initialPage,countAddr=hex(page.count),rowBase=hex(page.rows),
+            src=hex(page.source),dst=hex(page.destination),control=hex((0x80000000|(n>>>1))>>>0);
+        const append=(map,site,code)=>{
+            let terms=map.get(site);if(!terms)map.set(site,terms=[]);
+            terms.push(code);
+        };
+        // The exact native count write either runs inside the lease hook
+        // (which checks the completed row), or runs unchanged as fallback.
+        append(publications,page.publish,
+            `(R[14]==${hex(page.queueLink)}&&R[3]==${countAddr}&&R[4]==${src}&&R[5]==${dst}&&R[6]==${n}&&g.publishQueuedTileCount(R[3],R[0],${countAddr},${rowBase},R[0]-1,${src},${dst},${n}))`);
+        // SAD/DAD and byte-count loads already executed normally. Each
+        // atlas family can consume only its own exact halfword control.
+        append(transfers,page.drain,
+            `(R[0]==${control}&&R[4]==${countAddr}&&R[6]==${countAddr}&&g.writeQueuedTileDma(R[2]+8,R[0],${countAddr},${rowBase},R[3],R[1],${src},${dst},"${page.pixels}"))`);
+    }
     const match=(a,seq)=>fits(a,seq.length*2)&&seq.every((v,i)=>{
         const mask=(v&0xf800)===LOAD||v===0x2200?0xff00:v===BL||v===TAIL?0xf800:0xffff;
         return (h(a+i*2)&mask)===v;
@@ -91,39 +119,14 @@ function prepare(rom){
         const first=entries[0]-BASE;
         if(n===48*32&&!(first&3)&&entries.every((x,i)=>x===entries[0]+i*n)&&
             !over(first,n,tab,32)){
-            const tiles=[];
-            for(let j=0;j<n;j+=32){
-                let pixels="";
-                for(let b=0;b<32;b++){
-                    const packed=rom.readUInt8(first+j+b);
-                    pixels+=(packed&15).toString(16)+(packed>>>4).toString(16);
-                }
-                tiles.push(pixels);
-            }
-            plan.initialPage={source:entries[0],destination:dest.v,bytes:n,pixels:tiles.join(""),
-                queueLink:(BASE+cal+4)|1,publish:BASE+prod+62,drain:BASE+drain.a+36,
-                count:count.v,rows:rows.v};
-            const page=plan.initialPage, countAddr=hex(page.count), rowBase=hex(page.rows),
-                src=hex(page.source), dst=hex(page.destination), size=page.bytes;
-            const append=(map,site,code)=>{
-                let terms=map.get(site);if(!terms)map.set(site,terms=[]);
-                terms.push(code);
-            };
-            // Preserve the exact native count store, either in the lease
-            // hook (which checks the complete live row) or in its fallback.
-            append(publications,page.publish,
-                `(R[14]==${hex(page.queueLink)}&&R[3]==${countAddr}&&R[4]==${src}&&R[5]==${dst}&&R[6]==${size}&&g.publishQueuedTileCount(R[3],R[0],${countAddr},${rowBase},R[0]-1,${src},${dst},${size}))`);
-            // SAD/DAD and byte-count loads have already executed normally.
-            // Only the lexical DMA3CNT store can consume this one-row lease.
-            append(transfers,page.drain,
-                `(R[4]==${countAddr}&&R[6]==${countAddr}&&g.writeQueuedTileDma(R[2]+8,R[0],${countAddr},${rowBase},R[3],R[1],${src},${dst},"${page.pixels}"))`);
+            admitInitialPage(plan,cal,prod,drain,count,rows);
         }
         plans.push(plan);
         if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
     }
-    // The small five-frame atlas is separate from the bitmask readers.
-    // Same independently verified producer and deferred consumer, pointer
-    // lanes only: no new DMA backing, handles, or writes are admitted here.
+    // The five-frame atlas is separate from the bitmask readers. All five
+    // pointer lanes remain visible, but only its first four-tile page has
+    // an independent materialization proof and can be published to DMA.
     for(const p of find(rom,0xffff,0x2105,HEADER+8,rom.length-28)){
         const a=p-8;
         if(!match(a,MODULO_READER))continue;
@@ -150,7 +153,13 @@ function prepare(rom){
         c+="}R[0]=g.readProvedCartWord(R[0],v);}else R[0]=g.rw(R[0]);}";
         const site=BASE+a+20;
         if(sites.has(site))continue;
-        sites.set(site,c);plans.push({site,source:table.v,destination:dest.v,bytes:n,entries,modulo:5});
+        sites.set(site,c);
+        const plan={site,source:table.v,destination:dest.v,bytes:n,entries,modulo:5};
+        // The full contiguous source extent was fenced from all live
+        // code, literal pools and the table; the initial 4bpp page cannot
+        // alias any other selected tile row. Keep later rows pointer-only.
+        admitInitialPage(plan,a+26,prod,drain,count,rows);
+        plans.push(plan);
         if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
     }
     return pack();

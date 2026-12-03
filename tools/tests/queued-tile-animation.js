@@ -62,18 +62,21 @@ for(const [id,a,count,rows,vid,size] of [
     assert.equal(p.plans.length,1);assert.equal(p.plans[0].bytes,size);assert.equal(p.plans[0].destination,vid);
     assert.match(p.sites.get(slot),/readProvedCartWord/);assert.doesNotMatch(p.sites.get(slot),/DMA|writeTyped/);
     const pg=p.plans[0].initialPage;
-    assert.equal(Boolean(pg),size===1536);
+    assert.equal(Boolean(pg),size===1536||modulo);
     if(pg){
-        assert.equal(pg.source,BASE+t);assert.equal(pg.bytes,1536);assert.equal(pg.pixels.length,3072);
+        assert.equal(pg.source,BASE+t);assert.equal(pg.bytes,size);assert.equal(pg.pixels.length,size*2);
         assert.equal(pg.pixels.slice(0,8),"a0b1c2d3"); // low nibble is the left pixel.
         assert.equal(pg.publish,BASE+q+62);assert.equal(pg.drain,BASE+d+36);
         assert.equal(p.publications.get(pg.publish).length,1);
         assert.equal(p.transfers.get(pg.drain).length,1);
+        const dmaGuard=p.transfers.get(pg.drain)[0];
+        assert(dmaGuard.includes(size===128?"R[0]==0x80000040":"R[0]==0x80000300"));
+        for(let i=1;i<ways;i++)assert(!dmaGuard.includes("0x"+(BASE+t+i*size).toString(16)));
         const scattered=Buffer.from(rom);
-        scattered.writeUInt32LE(BASE+t+6,t+8*size-(id?0:32));
-        const pointerOnly=prepare(scattered);
-        assert.equal(pointerOnly.plans.length,1);
-        assert.equal(pointerOnly.publications.size,0);assert.equal(pointerOnly.transfers.size,0);
+        scattered.writeUInt32LE(BASE+t+6,tab);
+        const rejected=prepare(scattered);
+        assert.equal(rejected.plans.length,modulo?0:1);
+        assert.equal(rejected.publications.size,0);assert.equal(rejected.transfers.size,0);
     }else {assert.equal(p.publications.size,0);assert.equal(p.transfers.size,0);}
     const readerControls=modulo?[
         [a+2,0x03c0],[a+8,0x2104],[a+16,0x0bc0],[a+20,0x6840],[a+24,0x2281],
@@ -132,9 +135,9 @@ public class Probe {
                     " expected "+Integer.toHexString(source+size*ordinal));
         }
         System.out.println("PASS "+selectors.length+" detached selector paths including queue 19→20 and full rejection");
-        if(size==1536){
+        if(size==1536||size==128){
             Game g=new Game(new byte[0]);
-            g.R[0]=0x6abc01f8;g.R[6]=0x10;
+            g.R[0]=size==128?0x6abcffff:0x6abc01f8;g.R[6]=0x10;
             g.wh(dest-2,0x4567);g.wh(dest+size,0x7654);
             g.stepFrame(280896);
             if(g.rb(count)!=0||g.R[7]!=9||g.rh(dest-2)!=0x4567||g.rh(dest+size)!=0x7654)
@@ -143,10 +146,13 @@ public class Probe {
                 int expected=((off*17+10)&255)|((((off+1)*17+10)&255)<<8);
                 if(g.rh(dest+off)!=expected)throw new AssertionError("tile mismatch "+off);
             }
-            Game noGrant=new Game(new byte[0]);noGrant.R[0]=7;noGrant.R[6]=1;
-            try {noGrant.stepFrame(280896);throw new AssertionError("selector7 got a DMA grant");}
-            catch(IllegalStateException expected){
-                if(!expected.getMessage().contains("cartucho no traducida"))throw expected;
+            for(int other=1;other<(size==128?5:8);other++){
+                Game noGrant=new Game(new byte[0]);noGrant.R[0]=other;noGrant.R[6]=1;
+                try {noGrant.stepFrame(280896);throw new AssertionError("unowned selector got a DMA grant "+other);}
+                catch(IllegalStateException expected){
+                    if(!expected.getMessage().contains("cartucho no traducida")||
+                        noGrant.rw(rows)!=source+other*size)throw expected;
+                }
             }
             Game redirect=new Game(new byte[0]);redirect.R[6]=1;
             redirect.beginIndexedTileCopy(${BASE+tab},-1,4,new String[]{pixels4(source+size)});
@@ -160,7 +166,7 @@ public class Probe {
             overlaid.stepFrame(280896);
             if(overlaid.rh(dest)!=0xcdef||overlaid.rh(dest+2)!=0x3d2c)
                 throw new AssertionError("original cartridge overlay lost priority");
-            System.out.println("PASS first page drains 768 halfwords; pointer/payload overlays preserved, unowned source rejected");
+            System.out.println("PASS first page drains "+(size/2)+" halfwords; pointer/payload overlays preserved, unowned sources rejected");
         }
     }
 }
@@ -173,6 +179,6 @@ public class Probe {
     execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...runtime,probe],{stdio:"inherit"});
     execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }
-console.log(onlyModulo?"PASS two relocated modulo-only deferred tile descriptors, width, divisor, body, and adjacent lane controls":
-    "PASS five relocated deferred tile descriptors (two material proofs, two modulo-only), including neighboring and malformed atlas controls");
+console.log(onlyModulo?"PASS two relocated modulo deferred tile atlases, first page only, width, divisor, body, and adjacent lane controls":
+    "PASS five relocated deferred tile descriptors (four initial material proofs), including neighboring and malformed atlas controls");
 }finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}

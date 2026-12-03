@@ -27,3 +27,11 @@ payload / count / cursor / SAD-DAD does not spend a still-valid
 receipt; the emitted caller must use its original fallback on a miss.
 This test does not implement the source scanner or prove title-specific
 publication or runtime route, async hardware timing, Android or Link.
+
+Two scoped original resource lengths only: 1536 and 128 bytes, derived
+from the live row receipt, not from a caller's array length. Both queue
+orders and both WRAM layouts are tested. A short receipt requires the
+original 0x80000040 halfword control; exact backing is 256 hex chars.
+A long receipt continues to require 0x80000300 and its existing payload.
+Unsupported producer lengths, cross-length consumers, extra or missing
+bytes, and changed count or width leave the previous receipts untouched.

@@ -1588,11 +1588,12 @@ public final class Game {
         detachedFlashReaders[(dest&0x7fff)>>>2]=true;
         return true;
     }
-    private static final int QUEUED_TILE_ROWS=20,QUEUED_TILE_STRIDE=12,QUEUED_TILE_BYTES=1536;
-    private static final int QUEUED_TILE_CONTROL=0x80000300;
+    private static final int QUEUED_TILE_ROWS=20,QUEUED_TILE_STRIDE=12;
+    private static boolean queuedTileLength(int bytes){return bytes==1536||bytes==128;}
+    private static int queuedTileControl(int bytes){return 0x80000000|(bytes>>>1);}
     private static final class QueuedTileReceipt {
-        final int source,dest;
-        QueuedTileReceipt(int source,int dest){this.source=source;this.dest=dest;}
+        final int source,dest,bytes;
+        QueuedTileReceipt(int source,int dest,int bytes){this.source=source;this.dest=dest;this.bytes=bytes;}
     }
     private static final class QueuedTileQueue {
         final int countAddress,base;
@@ -1635,21 +1636,21 @@ public final class Game {
         return queuedTileRamByte(a)|queuedTileRamByte(a+1)<<8|
             queuedTileRamByte(a+2)<<16|queuedTileRamByte(a+3)<<24;
     }
-    private boolean queuedTileTuple(int row,int source,int dest){
-        return provedCartRange(source,4)&&source-0x08000000<=Program.ROM_LENGTH-QUEUED_TILE_BYTES&&
-            !eepromPort(source)&&!eepromPort(source+QUEUED_TILE_BYTES-1)&&
-            dest>=0x06000000&&(dest&31)==0&&dest<=0x06018000-QUEUED_TILE_BYTES&&
+    private boolean queuedTileTuple(int row,int source,int dest,int bytes){
+        return queuedTileLength(bytes)&&provedCartRange(source,4)&&source-0x08000000<=Program.ROM_LENGTH-bytes&&
+            !eepromPort(source)&&!eepromPort(source+bytes-1)&&
+            dest>=0x06000000&&(dest&31)==0&&dest<=0x06018000-bytes&&
             workRamSourceIsMaterialized(row,0,QUEUED_TILE_STRIDE,1)&&
             queuedTileRamWord(row)==source&&queuedTileRamWord(row+4)==dest&&
-            (queuedTileRamByte(row+8)|queuedTileRamByte(row+9)<<8)==QUEUED_TILE_BYTES;
+            (queuedTileRamByte(row+8)|queuedTileRamByte(row+9)<<8)==bytes;
     }
     boolean publishQueuedTileCount(int writtenAddress,int writtenValue,int countAddr,int rowBase,
             int rowIndex,int source,int dest,int bytes){
         if(!queuedTileContext()||queuedTileAppending||queuedTilePixels!=null||writtenAddress!=countAddr||
             rowIndex<0||rowIndex>=QUEUED_TILE_ROWS||(writtenValue&255)!=rowIndex+1||
-            bytes!=QUEUED_TILE_BYTES||!queuedTileGeometry(countAddr,rowBase)||
+            !queuedTileLength(bytes)||!queuedTileGeometry(countAddr,rowBase)||
             !workRamSourceIsMaterialized(countAddr,0,1,1)||queuedTileRamByte(countAddr)!=rowIndex||
-            !queuedTileTuple(rowBase+rowIndex*QUEUED_TILE_STRIDE,source,dest))return false;
+            !queuedTileTuple(rowBase+rowIndex*QUEUED_TILE_STRIDE,source,dest,bytes))return false;
         QueuedTileQueue q=queuedTileQueue;
         if(q==null||q.countAddress!=countAddr||q.base!=rowBase){
             q=new QueuedTileQueue(countAddr,rowBase);
@@ -1658,21 +1659,21 @@ public final class Game {
         queuedTileAppending=true;
         try{wb(writtenAddress,writtenValue);}
         finally{queuedTileAppending=false;}
-        q.receipts[rowIndex]=new QueuedTileReceipt(source,dest);
+        q.receipts[rowIndex]=new QueuedTileReceipt(source,dest,bytes);
         return true;
     }
     boolean writeQueuedTileDma(int register,int control,int countAddr,int rowBase,int index,int cursor,
             int source,int dest,String pixels){
         QueuedTileQueue q=queuedTileQueue;
         if(!queuedTileContext()||queuedTileAppending||queuedTilePixels!=null||q==null||
-            register!=0x040000dc||control!=QUEUED_TILE_CONTROL||q.countAddress!=countAddr||
+            register!=0x040000dc||q.countAddress!=countAddr||
             q.base!=rowBase||index<0||index>=QUEUED_TILE_ROWS||cursor!=rowBase+index*QUEUED_TILE_STRIDE||
-            pixels==null||pixels.length()!=QUEUED_TILE_BYTES*2||
-            dmaRunning[3]||(raw16(io,0xde)&0x8000)!=0)return false;
+            pixels==null||dmaRunning[3]||(raw16(io,0xde)&0x8000)!=0)return false;
         QueuedTileReceipt r=q.receipts[index];
-        if(r==null||r.source!=source||r.dest!=dest||!workRamSourceIsMaterialized(countAddr,0,1,1))return false;
+        if(r==null||r.source!=source||r.dest!=dest||control!=queuedTileControl(r.bytes)||
+            pixels.length()!=r.bytes*2||!workRamSourceIsMaterialized(countAddr,0,1,1))return false;
         int count=queuedTileRamByte(countAddr);
-        if(count>QUEUED_TILE_ROWS||index>=count||!queuedTileTuple(cursor,source,dest)||
+        if(count>QUEUED_TILE_ROWS||index>=count||!queuedTileTuple(cursor,source,dest,r.bytes)||
             (raw16(io,0xd4)|raw16(io,0xd6)<<16)!=source||(raw16(io,0xd8)|raw16(io,0xda)<<16)!=dest)return false;
         for(int p=0;p<pixels.length();p++)if(Character.digit(pixels.charAt(p),16)<0)return false;
         if(queuedTileQueue!=q||q.receipts[index]!=r)return false;
@@ -2014,8 +2015,8 @@ public final class Game {
                 put16(io,ch+10,c&0x7fff);
                 return;
             }
-            if(i==3&&c==(QUEUED_TILE_CONTROL>>>16)&&queuedTileActive!=null&&
-                s==queuedTileActive.source&&d==queuedTileActive.dest&&count*2==QUEUED_TILE_BYTES){
+            if(i==3&&c==0x8000&&queuedTileActive!=null&&
+                s==queuedTileActive.source&&d==queuedTileActive.dest&&count*2==queuedTileActive.bytes){
                 // One activation even if a test observer reenters during ww.
                 queuedTileActive=null;
                 String pixels=queuedTilePixels;

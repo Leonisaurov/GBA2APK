@@ -120,13 +120,62 @@ public final class Probe {
         regs(g,SRC);
         check(transfer(g,q,0,SRC,A),"bad uses leave receipt untouched");
     }
+    static void mixed(int[] q,boolean smallFirst){
+        final int shortBytes=128,shortControl=0x80000040,shortDest=0x06004000;
+        final String shortPixels=A.substring(0,shortBytes*2);
+        int shortIndex=smallFirst?0:1,longIndex=1-shortIndex;
+        Game g=fresh();g.wh(shortDest-2,0x3223);g.wh(shortDest+shortBytes,0xa55a);
+        g.wh(DEST-2,0xa55a);g.wh(DEST+BYTES,0x5aa5);
+        for(int i=0;i<2;i++){
+            if(i==longIndex){publish(g,q,i,SRC2);continue;}
+            int a=row(q,i);g.ww(a,SRC);g.ww(a+4,shortDest);
+            for(int bad:new int[]{126,130,256}){
+                g.wh(a+8,bad);
+                check(!g.publishQueuedTileCount(q[0],i+1,q[0],q[1],i,SRC,shortDest,bad),"unsupported byte count "+bad);
+                check(g.rb(q[0])==i,"rejected publication changed count");
+            }
+            g.wh(a+8,shortBytes);
+            check(g.publishQueuedTileCount(q[0],i+1,q[0],q[1],i,SRC,shortDest,shortBytes),"short publish");
+        }
+        check(g.rb(q[0])==2&&g.rh(shortDest)==0&&g.rh(DEST)==0&&g.rw(CNT)==0,"mixed publications must not transfer eagerly");
+        g.beginIndexedTileCopy(SRC+1,0x080000d1,1,new String[]{"6a"});
+        for(int i=0;i<2;i++){
+            if(i==longIndex){
+                regs(g,SRC2);
+                check(!g.writeQueuedTileDma(CNT,shortControl,q[0],q[1],i,row(q,i),SRC2,DEST,shortPixels),
+                    "short count cannot use long receipt");
+                check(transfer(g,q,i,SRC2,B),"mixed long transfer");
+                readableResult(g,2,false);
+                continue;
+            }
+            g.ww(SAD,SRC);g.ww(DAD,shortDest);
+            for(int bad:new int[]{CTRL,shortControl-1,shortControl+1,0x84000040}){
+                check(!g.writeQueuedTileDma(CNT,bad,q[0],q[1],i,row(q,i),SRC,shortDest,shortPixels),
+                    "mismatched control "+Integer.toHexString(bad));
+            }
+            for(String bad:new String[]{shortPixels.substring(2),shortPixels+"12",A}){
+                check(!g.writeQueuedTileDma(CNT,shortControl,q[0],q[1],i,row(q,i),SRC,shortDest,bad),
+                    "mismatched payload length");
+            }
+            check(g.rh(shortDest)==0&&g.rh(CNT+2)==0,"bad trigger wrote VRAM or armed DMA");
+            check(g.writeQueuedTileDma(CNT,shortControl,q[0],q[1],i,row(q,i),SRC,shortDest,shortPixels),
+                "mixed short transfer");
+            for(int n=0;n<shortBytes;n++){
+                int expected=n==0?0x51:n==1?0xa6:lane(1,n);
+                check(g.rb(shortDest+n)==expected,"wrong short overlay/data lane "+n);
+            }
+            check(g.rh(shortDest-2)==0x3223&&g.rh(shortDest+shortBytes)==0xa55a&&
+                g.dmaSrc[3]==SRC+shortBytes&&g.dmaDst[3]==shortDest+shortBytes&&g.rh(CNT)==64&&
+                g.rh(CNT+2)==0&&g.rh(IF)==0,"short physical span/control/canaries");
+        }
+    }
     public static void main(String[] a)throws Exception{
         check(Program.NO_CARTRIDGE,"detached");
         for(int[] q:QUEUES){
-            positive(q);malformed(q);
+            positive(q);malformed(q);mixed(q,false);mixed(q,true);
             for(int i=0;i<8;i++)reject(q,i);
             saveRestore(q,Paths.get(a[0],"state"));
         }
-        System.out.println("PASS real DMA3 deferred tile receipt: two WRAM layouts, 1536 bytes per row, overlay, revocation and snapshot");
+        System.out.println("PASS real DMA3 deferred tile receipt: two WRAM layouts, 1536/128 bytes per row in both orders, overlay, revocation and snapshot");
     }
 }
