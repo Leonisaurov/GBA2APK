@@ -12,7 +12,8 @@ for(let id=0;id<2;id++){
     const result=prepare([cell,cell],(a,n)=>a!==cell.source||n!==2);
     assert.deepEqual(result.cells,[cell]);assert.deepEqual([...result.sites.keys()],[cell.site]);
     assert.match(result.sites.get(cell.site),/^R\[1\]=NativeScriptMovementRead.read\(g,R\[6\],/);
-    const java=source(result.cells);
+    const walk={...cell,source:cell.source+0x20,bytes:[4,8,8,4,254],guestId:7,mapSlot:0x02007900+d,mapNumber:5,mapGroup:8};
+    const java=source(result.cells.concat(walk));
     assert.match(java,/copyStackWord\(20\)/);assert.match(java,/copyStackWord\(44\)/);
     assert.match(java,/if\(found!=-1\)return false/);assert.match(java,/return g.rb\(p\)/);
     if(!process.argv.includes("--jvm"))continue;
@@ -58,6 +59,29 @@ class Probe {
             int value=NativeScriptMovementRead.read(g,p,site);
             if(value!=(mode==0||mode==2||mode==23?(${cell.action}^1):mode==1?(254^1):223)||
                 g.proved!=(accepted?1:0)||g.fallback!=(accepted?0:1))throw new AssertionError("mode "+mode);
+        }
+        for(int mode=0;mode<10;mode++){
+            Game g=new Game();int[] r=g.R;
+            int sp=0x03000100,task=${taskArena}+${tid}*40,actor=${actor},slot=${slot},row=${actorArena}+actor*36,
+              p=${walk.source}+(mode==1?4:mode==2?5:3),map=0x0201e000,site=${cell.site};
+            r[4]=row;r[6]=p;r[7]=${tid};r[8]=slot;r[13]=sp;r[14]=${cell.links[2]};
+            g.put(sp+20,${cell.caller});g.put(sp+44,${cell.outer});g.put(${cursorBase}+4*slot,p);
+            g.put(task,${cell.callback});g.put(task+4,1);g.put(task+8,0);
+            int lane=task+10+slot;g.put(lane&~3,actor<<((lane&3)*8));
+            for(int i=0;i<16;i++)g.put(${actorArena}+36*i,0);
+            g.put(row,1);g.put(row+8,0x080507);g.put(${walk.mapSlot},map);g.put(map+4,0x0805);
+            if(mode==3)g.put(map+4,0x0508);
+            if(mode==4)g.put(row+8,0x080407);
+            if(mode==5){g.put(${actorArena},1);g.put(${actorArena}+8,0x080507);}
+            if(mode==6)g.words.remove(${walk.mapSlot});
+            if(mode==7)g.put(${walk.mapSlot},map+1);
+            if(mode==8)g.put(${actorArena},1); // unrelated actor with same ID in different map stays valid
+            if(mode==8)g.put(${actorArena}+8,0x080407);
+            if(mode==9)g.put(${cursorBase}+4*slot,p+1);
+            int v=NativeScriptMovementRead.read(g,p,site);
+            int expected=mode==0||mode==8?5:mode==1?255:223;
+            if(v!=expected||g.proved!=(expected==223?0:1)||g.fallback!=(expected==223?1:0))
+                throw new AssertionError("map "+mode+" "+v+" "+expected);
         }
     }
 }

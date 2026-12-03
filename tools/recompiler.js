@@ -581,6 +581,17 @@ const spawnForks=spawnCandidates.flatMap(c=>{
   const fork=scriptSpawnFork.discover(rom,{spawn:c.row,movement:c.proof});
   return fork?[{c,fork}]:[];
 });
+const scriptMapMovement=spawnForks.length?require("./script-map-movement-proof"):null;
+const mapMovementCandidates=spawnForks.flatMap(x=>x.fork.children.flatMap(child=>{
+  const request={apply:child.start,wait:child.wait,runner:x.fork.runner,base:x.fork.base,end:x.fork.end,
+    previous:x.c.proof,owner:x.c.row.owner,worldPlans:worldLayout.plans};
+  const proof=scriptMapMovement.prove(rom,request,()=>false);
+  return proof?[{x,child,request,proof}]:[];
+}));
+const mapMovementReads=scriptMovementRead?.prove(rom,mapMovementCandidates.map(c=>c.proof))??[];
+const mapMovementRoots=mapMovementCandidates.flatMap(c=>[
+  c.child.returnTarget,...c.proof.action.handlers.flatMap(h=>[...h.entries,h.init|1,h.tick|1])
+]);
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
   c.site===proof.task.read&&c.source===proof.movement.start&&c.action===proof.movement.action)
@@ -2274,7 +2285,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2957,7 +2968,23 @@ if (javaDir) {
                        !check(f.branchReader,4,0,0)||!check(f.predicateReader,0,0,0)||
                        !Array.from({length:18},(_,j)=>plan.bytes.get(f.table+j)===rom.readUInt8(f.table-ROM_BASE+j)).every(Boolean))
                       return;
-                    scriptRecordsModule.admitStagedEffects(plan,f);
+                    if(!scriptRecordsModule.admitStagedEffects(plan,f))return;
+                    mapMovementCandidates.filter(y=>y.x===forks[0]).forEach(y=>{
+                      const {child,proof:p}=y;
+                      if(![child.returnTarget,...p.action.handlers.flatMap(h=>h.entries)].every(k=>compiled.has(k)))return;
+                      const scope=scriptMovementRead.prepare(mapMovementReads.filter(q=>q.site===p.task.read&&
+                        q.source===p.movement.start&&q.callback===p.task.callback&&q.guestId===p.object.id),animationFence.intersects);
+                      if(scope.cells.length!==1||installedMovementReads.get(p.task.read)!==scope.sites.get(p.task.read))return;
+                      const make=(o,t,params,operands)=>({offset:o,opcode:rom.readUInt8(o-ROM_BASE),target:t,params,operands});
+                      const prev=y.x.c.proof,records=[
+                        make(child.start,prev.apply.handler,[2,4],[p.object.id,p.movement.start]),
+                        make(child.wait,prev.wait.handler,[2],[0]),make(child.returnAt,child.returnTarget,[],[])
+                      ];
+                      if(scriptRecordsModule.admitStagedEffects(plan,{base:f.base,end:f.end,records})){
+                        animationFence.protect(p.movement.start,p.movement.end-p.movement.start);
+                        scriptMovementCells.push(scope.cells[0]);
+                      }
+                    });
                   }
                 }
               }

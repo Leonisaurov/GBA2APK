@@ -40,12 +40,18 @@ function prove(rom,rows){
     for(let i=0;i<rows.length;i++){
         if(!rows[i])continue;
         const {kind,object,movement,task}=rows[i];
-        if(kind!=="offline-structure-only"||object?.id!==255||object.slots!==16||object.stride!==36||
-            task?.slots!==16||task.stride!==4||!(task.callback&1)||
-            !["single-counted-sprite-action-then-terminal","single-native-effect-action-then-terminal"].includes(movement?.role)||
-            !ok(movement.start,2)||movement.end!==movement.start+2||
-            rom.readUInt8(movement.start-ROM)!==movement.action||rom.readUInt8(movement.start+1-ROM)!==0xfe||
-            movement.action===0xfe)continue;
+        const map=kind==="offline-map-movement-shape",bytes=map?movement?.bytes:[movement?.action,0xfe];
+        if(!object||object.slots!==16||object.stride!==36||task?.slots!==16||task.stride!==4||!(task.callback&1)||
+            !Array.isArray(bytes)||bytes.length<2||bytes.length>16||!ok(movement?.start,bytes.length)||
+            movement.end!==movement.start+bytes.length||bytes[bytes.length-1]!==0xfe||
+            !bytes.every((b,i)=>Number.isInteger(b)&&b>=0&&b<=255&&
+              (i===bytes.length-1||b!==0xfe)&&rom.readUInt8(movement.start-ROM+i)===b))continue;
+        if(map){
+            if(movement.role!=="bounded-map-walk-then-terminal"||object.id<1||object.id>254||
+                !ram(object.mapSlot,4)||(object.mapSlot&3)||
+                ![object.mapNumber,object.mapGroup].every(v=>Number.isInteger(v)&&v>=0&&v<=255))continue;
+        }else if(kind!=="offline-structure-only"||object.id!==255||
+            !["single-counted-sprite-action-then-terminal","single-native-effect-action-then-terminal"].includes(movement.role))continue;
         const from=movement.start,main=task.callback-1,work=task.worker,cursor=task.cursorBase,actorArena=object.arena;
         if(task.read!==work+72||!ram(cursor,64)||(cursor&3)||!ram(actorArena,16*36)||(actorArena&3)||
             overlap(cursor,64,actorArena,16*36))continue;
@@ -97,8 +103,9 @@ function prove(rom,rows){
         const outer=driver(taskArena);
         if(!outer||[[main,66],[work,132],[getSlot,34],[getActor,48],[getCursor,12],[done,54],
             [doneStore,32],[busy,28],[ready,34],[readyLeaf,20],[advance,12],[high,58]]
-            .some(([p,n])=>overlap(from,2,p,n)))continue;
-        out.push({site:task.read,source:from,action:movement.action,actorArena,taskArena,cursorBase:cursor,
+            .some(([p,n])=>overlap(from,bytes.length,p,n)))continue;
+        out.push({site:task.read,source:from,action:bytes[0],...(map?{bytes,guestId:object.id,mapSlot:object.mapSlot,
+            mapNumber:object.mapNumber,mapGroup:object.mapGroup}:{}),actorArena,taskArena,cursorBase:cursor,
             callback:task.callback,caller:main+49,outer,links});
     }
     return out;
@@ -110,7 +117,7 @@ function prepare(candidates,isProtected){
     const accepted=new Set();
     for(let i=0;i<candidates.length;i++){
         const c=candidates[i],key=JSON.stringify(c);
-        if(accepted.has(key)||isProtected(c.source,2)!==false)continue;
+        if(accepted.has(key)||isProtected(c.source,c.bytes?.length??2)!==false)continue;
         accepted.add(key);cells.push(c);
         sites.set(c.site,"R[1]=NativeScriptMovementRead.read(g,R[6],"+hex(c.site)+");");
     }
@@ -119,9 +126,9 @@ function prepare(candidates,isProtected){
 
 function source(cells){
     const out=["package com.gba2apk.game;","final class NativeScriptMovementRead {",
-        "    private static boolean matches(Game g,int p,int site,int actual,int start,int actorArena,int taskArena,int cursorBase,int callback,int caller,int outer,int lr1,int lr2,int lr3){",
+        "    private static boolean matches(Game g,int p,int site,int actual,int start,int actorArena,int taskArena,int cursorBase,int callback,int caller,int outer,int lr1,int lr2,int lr3,int length,int guestId,int mapSlot,int maps){",
         "        int[] r=g.R; int sp=r[13], tid=r[7], slot=r[8];",
-        "        if(actual!=site||p!=r[6]||(p!=start&&p!=start+1)||tid<0||tid>=16||slot<0||slot>=16||(r[14]!=lr1&&r[14]!=lr2&&r[14]!=lr3))return false;",
+        "        if(actual!=site||p!=r[6]||(p<start||p>=start+length)||tid<0||tid>=16||slot<0||slot>=16||(r[14]!=lr1&&r[14]!=lr2&&r[14]!=lr3))return false;",
         "        if((sp&3)!=0||!((sp>=0x02000000&&sp<=0x02040000-48)||(sp>=0x03000000&&sp<=0x03008000-48)))return false;",
         "        if(g.copyStackWord(20)!=caller||g.copyStackWord(44)!=outer||g.copyStackWord(cursorBase+slot*4-sp)!=p)return false;",
         "        int task=taskArena+tid*40,flags=g.copyStackWord(task+4-sp),mask=g.copyStackWord(task+8-sp);",
@@ -130,6 +137,12 @@ function source(cells){
         "        if(actors==-1)return false;",
         "        int id=(actors>>>((lane&3)*8))&255;",
         "        if(id>=16||r[4]!=actorArena+id*36)return false;",
+        "        if(guestId!=255){",
+        "            int root=g.copyStackWord(mapSlot-sp);",
+        "            if((root&3)!=0||!((root>=0x02000000&&root<=0x02040000-8)||(root>=0x03000000&&root<=0x03008000-8)))return false;",
+        "            int map=g.copyStackWord(root+4-sp);",
+        "            if(map==-1||(map&65535)!=maps)return false;",
+        "        }",
         "        int found=-1;",
         "        for(int i=0;i<16;i++){",
         "            int a=actorArena+i*36,active=g.copyStackWord(a-sp);",
@@ -137,14 +150,19 @@ function source(cells){
         "            if((active&1)==0)continue;",
         "            int tag=g.copyStackWord(a+8-sp);",
         "            if(tag==-1)return false;",
-        "            if((tag&255)==255){if(found!=-1)return false;found=i;}",
+        "            if((tag&255)==guestId&&(guestId==255||((tag>>>8)&65535)==maps)){if(found!=-1)return false;found=i;}",
         "        }",
         "        return found==id;",
         "    }",
         "    static int read(Game g,int p,int site){"];
     for(let i=0;i<cells.length;i++){
-        const q=cells[i],args=[q.site,q.source,q.actorArena,q.taskArena,q.cursorBase,q.callback,q.caller,q.outer,q.links[0],q.links[1],q.links[2]??q.links[1]];
-        out.push("        if(matches(g,p,site,"+args.map(hex).join(",")+"))return g.readProvedCartByte(p,p=="+hex(q.source)+"?"+q.action+":254);");
+        const q=cells[i],maps=(q.mapNumber??0)|((q.mapGroup??0)<<8),
+            args=[q.site,q.source,q.actorArena,q.taskArena,q.cursorBase,q.callback,q.caller,q.outer,
+                q.links[0],q.links[1],q.links[2]??q.links[1],q.bytes?.length??2,q.guestId??255,q.mapSlot??0,maps];
+        const value=q.bytes?'"'+q.bytes.map(x=>String.fromCharCode(65+(x>>>4),65+(x&15))).join("")+'"':null;
+        if(value)out.push("        if(matches(g,p,site,"+args.map(hex).join(",")+")){int i=2*(p-"+hex(q.source)+
+            ");String s="+value+";return g.readProvedCartByte(p,((s.charAt(i)-65)<<4)|(s.charAt(i+1)-65));}");
+        else out.push("        if(matches(g,p,site,"+args.map(hex).join(",")+"))return g.readProvedCartByte(p,p=="+hex(q.source)+"?"+q.action+":254);");
     }
     out.push("        return g.rb(p);","    }","}","");
     return out.join("\n");
