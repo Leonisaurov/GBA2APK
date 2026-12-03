@@ -95,6 +95,25 @@ function tileTransitionOffsetLane(dir,rows,frames,link){
     return "{"+c+"}";
 }
 
+// The two duration loads retire at distinct sites. Only the advance
+// reads the zero terminator; never mint backing for a reserved byte.
+function tileTransitionDelayLane(dir,rows,frames,returnLink,arena,advance){
+    let c="boolean owner=false;switch(R[6]){";
+    for(let i=0;i<rows;i++)c+="case "+hexLiteral(dir+12*i)+":";
+    c+="owner=true;break;}";
+    c+="int task=R[4]-"+hexLiteral(arena)+";if(owner&&task>=0&&task<640&&task%40==0&&g.copyStackWord(12)=="+
+        hexLiteral(returnLink)+"){switch(R[5]){";
+    for(const f of frames){
+        c+="case "+hexLiteral(f.base)+":switch(R[0]){";
+        for(let i=advance?1:0;i<(advance?f.delays.length:f.delays.length-1);i++){
+            const address=hexLiteral(f.base+4*i);
+            c+="case "+address+":R[0]=g.readProvedCartByte("+address+","+f.delays[i]+");break;";
+        }
+        c+="default:R[0]=g.rb(R[0]);break;}break;";
+    }
+    return "{"+c+"default:R[0]=g.rb(R[0]);break;}}else R[0]=g.rb(R[0]);}";
+}
+
 // A coordinate-selected tile transition directory has separately proven
 // metadata and backing. Only read the original search/mode lanes here;
 // never install the pointed graphics or palette descriptor as cart data.
@@ -228,7 +247,11 @@ function tileTransitionDirectories(rom){
             verifiedTasks={writers,targets};
         }
         if(verifiedTasks.writers.get(create)!==owner||!verifiedTasks.targets.has(callback.v))return null;
-        return {spans:[[p,98],[lookup,54],[cb,56],[worker,38],[create,80]],link:(ROM+worker+38)|1};
+        const continuation=exact(worker+38,0x220a,0x5ea1,0x2208,0x5ea0,0x0080,0x1940,
+            0x7800,0x4281,0xd10d,0x2000,0x8160,0x8920,0x3001,0x8120,0x2108,0x5e60,0x0080,0x1940,
+            0x7800,0x2800,0xd104,0x2000,0xe003,0x8960,0x3001,0x8160,0x2001,0xbc70,0xbc02,0x4708);
+        return {spans:[[p,98],[lookup,54],[cb,56],[worker,38],[create,80]],link:(ROM+worker+38)|1,
+            worker,continuation,returnLink:(ROM+cb+36)|1,taskBase:arena.v};
     }
     function sentinelRestore(draw,grid,owned){
         if(!exact(draw,0xb5f0,0x1c04,0x1c0d,0x1c16,0x1c1f,0x8869)||lit(draw+12,0)?.v!==65535||
@@ -326,6 +349,11 @@ function tileTransitionDirectories(rom){
                 // terminator. Keep the original FFFF branch and miss.
                 const typed=frames.map(f=>({base:ROM+f.start,offsets:Array.from({length:(f.n-4)/4},(_,i)=>h(f.start+i*4+2))}));
                 sites.set(ROM+draw+10,tileTransitionOffsetLane(dir,rows.length,typed,task.link));
+                if(task.continuation&&!allData.some(([v,m])=>over(task.worker+38,60,v,m))){
+                    const delays=frames.map(f=>({base:ROM+f.start,delays:Array.from({length:f.n/4},(_,i)=>b(f.start+i*4))}));
+                    sites.set(ROM+task.worker+50,tileTransitionDelayLane(dir,rows.length,delays,task.returnLink,task.taskBase,false));
+                    sites.set(ROM+task.worker+74,tileTransitionDelayLane(dir,rows.length,delays,task.returnLink,task.taskBase,true));
+                }
                 // Separate FFFF restore read, at the exact retired
                 // call site and only when its active row is in this table.
                 const owned=[],restore=sentinelRestore(draw,get,owned);
@@ -1979,4 +2007,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit,encounterReaders,tileTransitionOffsetLane};
+module.exports={prepare,emit,encounterReaders,tileTransitionOffsetLane,tileTransitionDelayLane};
