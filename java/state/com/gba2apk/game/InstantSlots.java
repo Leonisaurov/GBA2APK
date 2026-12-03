@@ -11,6 +11,7 @@ import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
+import java.util.Objects;
 
 /** Opaque save-state envelope. No CPU capture, restore, or cartridge-save operations. */
 final class InstantSlots {
@@ -49,19 +50,40 @@ final class InstantSlots {
     }
     private interface Operation<T>{ T run(Path current,Path previous)throws IOException; }
 
+    // A decoder validates a candidate into scratch data only. Callers must
+    // acquire an offline frame-boundary lease before applying a result.
+    // Only corrupt data permits trying the previous generation. Identical
+    // envelopes can still contain state for incompatible generated code.
+    interface PayloadDecoder<T>{ T decode(byte[] payload)throws IOException; }
+
+    static final class Decoded<T> {
+        final T value;
+        final boolean recovered;
+        private Decoded(T value,boolean recovered){
+            this.value=Objects.requireNonNull(value,"decoded state");
+            this.recovered=recovered;
+        }
+    }
+
     Loaded load(int slot)throws IOException{
-        return locked(slot,new Operation<Loaded>(){public Loaded run(Path current,Path previous)throws IOException{
+        Decoded<byte[]> decoded=loadValidated(slot,payload->payload);
+        return decoded==null?null:new Loaded(decoded.value,decoded.recovered);
+    }
+
+    <T> Decoded<T> loadValidated(int slot,PayloadDecoder<T> decoder)throws IOException{
+        Objects.requireNonNull(decoder,"decoder");
+        return locked(slot,new Operation<Decoded<T>>(){public Decoded<T> run(Path current,Path previous)throws IOException{
             CorruptSlotException damaged=null;
             try{
                 byte[] payload=read(current,slot);
-                if(payload!=null)return new Loaded(payload,false);
+                if(payload!=null)return new Decoded<>(decoder.decode(payload),false);
             }catch(CorruptSlotException failure){damaged=failure;}
             try{
                 byte[] payload=read(previous,slot);
-                if(payload!=null)return new Loaded(payload,true);
+                if(payload!=null)return new Decoded<>(decoder.decode(payload),true);
             }catch(CorruptSlotException failure){
                 if(damaged==null)throw failure;
-                damaged.addSuppressed(failure);
+                if(damaged!=failure)damaged.addSuppressed(failure);
             }
             if(damaged!=null)throw damaged;
             return null;

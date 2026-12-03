@@ -61,6 +61,43 @@ public final class InstantSlotsProbe {
         try(OutputStream out=Files.newOutputStream(main,StandardOpenOption.APPEND)){out.write(4);}
         value(store,1,"third",true);
     }
+    private static void decodedRecovery(Path p)throws Exception{
+        InstantSlots store=new InstantSlots(p,A,7);
+        Files.write(p.resolve(A+".sav"),bytes("battery"));
+        Path main=item(p,A,1,"state"),backup=item(p,A,1,"previous");
+        List<String> calls=new ArrayList<>();
+        InstantSlots.PayloadDecoder<Integer> decode=payload->{
+            String word=new String(payload,StandardCharsets.UTF_8);
+            calls.add(word);
+            if(word.startsWith("build:"))throw new InstantSlots.IncompatibleSlotException("generated code differs");
+            if(word.equals("io"))throw new IOException("decoder dependency not available");
+            if(!word.startsWith("state:"))throw new InstantSlots.CorruptSlotException("inner state invalid");
+            return Integer.parseInt(word.substring(6));
+        };
+        check(store.loadValidated(1,decode)==null&&calls.isEmpty(),"empty slot does not decode");
+        store.save(1,bytes("state:17"));
+        InstantSlots.Decoded<Integer> preferred=store.loadValidated(1,decode);
+        check(preferred.value==17&&!preferred.recovered,"prefer latest valid state");
+        store.save(1,bytes("payload valid hash but malformed content"));
+        byte[] original=Files.readAllBytes(main),previous=Files.readAllBytes(backup);
+        calls.clear();
+        InstantSlots.Decoded<Integer> recovered=store.loadValidated(1,decode);
+        check(recovered!=null&&recovered.recovered&&recovered.value==17,"recover malformed inner state");
+        check(calls.equals(Arrays.asList("payload valid hash but malformed content","state:17")),"two staged parses");
+        check(Arrays.equals(original,Files.readAllBytes(main))&&Arrays.equals(previous,Files.readAllBytes(backup)),
+                "staged recovery never rewrites slot files");
+        store.save(1,bytes("state:19"));store.save(1,bytes("build:other-translation"));
+        calls.clear();
+        fail(InstantSlots.IncompatibleSlotException.class,()->store.loadValidated(1,decode));
+        check(calls.equals(Collections.singletonList("build:other-translation")),"do not hide incompatibility by rolling back");
+        store.save(1,bytes("state:19"));store.save(1,bytes("io"));
+        calls.clear();fail(IOException.class,()->store.loadValidated(1,decode));
+        check(calls.equals(Collections.singletonList("io")),"ambiguous I/O does not roll back");
+        store.save(1,bytes("damaged backup"));store.save(1,bytes("damaged primary"));
+        try{store.loadValidated(1,decode);throw new AssertionError("both damaged accepted");}
+        catch(InstantSlots.CorruptSlotException e){check(e.getSuppressed().length==1,"both damaged causes retained");}
+        check(Arrays.equals(Files.readAllBytes(p.resolve(A+".sav")),bytes("battery")),"no battery mutation after recovery");
+    }
     private static void identity(Path p)throws Exception{
         InstantSlots store=new InstantSlots(p,A,7),old=new InstantSlots(p,A,6),other=new InstantSlots(p,B,7);
         store.save(1,bytes("new schema"));
@@ -120,6 +157,7 @@ public final class InstantSlotsProbe {
         try{
             basic(Files.createDirectory(p.resolve("basic")));
             recovery(Files.createDirectory(p.resolve("recovery")));
+            decodedRecovery(Files.createDirectory(p.resolve("decoded")));
             identity(Files.createDirectory(p.resolve("identity")));
             failedPublish(Files.createDirectory(p.resolve("failed")));
             specialPath(Files.createDirectory(p.resolve("paths")));
@@ -129,6 +167,6 @@ public final class InstantSlotsProbe {
                 for(Path x:(Iterable<Path>)paths.sorted(Comparator.reverseOrder())::iterator)Files.delete(x);
             }
         }
-        System.out.println("PASS three opaque slots, SHA/version/hash, recovery, failed atomic publish and competing writers");
+        System.out.println("PASS three slots, SHA/version/hash, staged decoding and recovery, failed atomic publish and competing writers");
     }
 }
