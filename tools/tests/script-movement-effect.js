@@ -20,6 +20,7 @@ class Game {
   int[] R=new int[16]; java.util.Map<Integer,Integer> ram=new java.util.HashMap<>();
   int overlay=-1, reads;
   void seed(int a,int v){ram.put(a,v);}
+  boolean copyStackWordAvailable(int delta){return ram.containsKey(R[13]+delta);}
   int copyStackWord(int delta){return ram.getOrDefault(R[13]+delta,-1);}
   int rw(int a){reads++;return 17;}
   int rb(int a){reads++;return 18;}
@@ -34,12 +35,13 @@ class Game {
     seed(SP+8,SPR);seed(SP+16,${c.actionLink});seed(SP+20,ACT);seed(SP+24,${c.dispatcherLink});
     seed(SP+28,ACT);seed(SP+32,${c.heldLink});seed(SP+48,${c.wrapperLinks[1]});
     seed(TASK,${c.taskCallback});seed(TASK+4,1);seed(TASK+8,0);
-    for(int i=12;i<=24;i+=4)seed(TASK+i,0xFFFFFFFF & 0x7FFFFFFF);
+    for(int i=12;i<=24;i+=4)seed(TASK+i,0xFFFFFFFF);
     seed(CUR,${c.movement}+1);
   }
   public static void main(String[] ignored){
     Game g=new Game(); int[] r=g.R;
     g.same(P,NativeScriptMovementEffect.selector(g,S));
+    g.ram.remove(TASK+12);g.same(17,NativeScriptMovementEffect.selector(g,S));g.seed(TASK+12,-1);
     g.overlay=P+8;g.same(P+8,NativeScriptMovementEffect.selector(g,S));g.overlay=-1;
     g.same(17,NativeScriptMovementEffect.selector(g,S+4));
     g.seed(SP+24,0x08002221);g.same(17,NativeScriptMovementEffect.selector(g,S));g.seed(SP+24,${c.dispatcherLink});
@@ -60,7 +62,7 @@ class Game {
     g.overlay=39;g.same(39,NativeScriptMovementEffect.operand(g,P+1,2));g.overlay=-1;
     g.same(18,NativeScriptMovementEffect.operand(g,P+1,4));
     g.seed(SP-4,0x0800a001);g.same(18,NativeScriptMovementEffect.operand(g,P+1,3));
-    g.same(20,g.reads);
+    g.same(21,g.reads);
   }
 }
 `);

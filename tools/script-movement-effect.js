@@ -133,7 +133,7 @@ function source(cells){
         "        if(mask==-1)return false;",
         "        for(int i=0;i<16;i++){",
         "            int aSlot=slot+10+i, ids=g.copyStackWord((aSlot&~3)-sp);",
-        "            if(ids==-1)return false;",
+        "            if(ids==-1){if(!g.copyStackWordAvailable((aSlot&~3)-sp))return false;continue;}",
         "            if(((ids>>>((aSlot&3)*8))&255)==id&&(mask&(1<<i))==0&&g.copyStackWord("+n("cursorBase")+"+4*i-sp)=="+n("movement")+"+1)count++;",
         "        }",
         "        return count==1;",

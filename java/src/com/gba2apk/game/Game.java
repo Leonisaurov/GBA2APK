@@ -1309,6 +1309,13 @@ public final class Game {
     int rh(int a){if(eepromPort(a))return 1;if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
     int ldrh(int a){int v=rh(a);return (a&1)==0 ? v : Integer.rotateRight(v,8);}
     int ldrsh(int a){return (a&1)==0 ? (short)rh(a) : (byte)rb(a);}
+    // A real guest word can be all ones; availability is independent
+    // of copyStackWord's legacy sentinel.
+    boolean copyStackWordAvailable(int offset){
+        int p=R[13]+offset;
+        return (p&3)==0&&((p>=0x02000000&&p<=0x0203fffc)||(p>=0x03000000&&p<=0x03007ffc))&&
+            residentRamDmaRange(p,0,4,1)&&workRamSourceIsMaterialized(p,0,4,1);
+    }
     int copyStackWord(int offset){
         int sp=R[13]+offset;
         if((sp&3)!=0||!residentRamDmaRange(sp,0,4,1)||!workRamSourceIsMaterialized(sp,0,4,1))return -1;

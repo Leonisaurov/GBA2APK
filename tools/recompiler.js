@@ -562,6 +562,20 @@ const scriptMovementMask=scriptMovementRead?require("./script-movement-mask"):nu
 const maskBankProofs=scriptMovementMask?.prove(rom,scriptMovementCandidates.map(({proof})=>proof))??[];
 const scriptMaskBankAt=a=>maskBankProofs.some(p=>a>=p.base&&a<p.base+64);
 const movementReadCandidates=scriptMovementRead?.prove(rom,[...scriptMovementCandidates,...laterMovementCandidates].map(({proof})=>proof))??[];
+const scriptMovementSpawn=laterMovementCandidates.length?require("./script-movement-spawn"):null;
+const spawnCandidates=laterMovementCandidates.flatMap(({n,proof})=>{
+  const effect=stagedEffects.find(c=>c.base===n.base&&c.end===n.end&&c.runner===n.runner&&
+    messageTails.some(t=>t.frontier===n.predecessor-7&&t.parent===c.messageCandidate?.offset));
+  const priorDelay=effect?.records.find(x=>x.kind==="wait-frames");
+  if(!priorDelay)return [];
+  const requests=scriptRecords.plans.flatMap(p=>[...p.coordinatePrefixes.entries()].flatMap(([coordinateRoot,x])=>
+    x.callRow?.offset===effect.offset-3&&x.callRow.runner===n.runner&&x.callRow.base===n.base&&x.callRow.end===n.end?
+      [{previous:proof,priorDelay,runner:n.runner,base:n.base,end:n.end,coordinateRoot}]:[]));
+  const found=scriptMovementSpawn.discover(rom,requests,worldLayout.plans);
+  if(!found.length||!found.every(c=>c.owner.events===found[0].owner.events&&
+    c.owner.objectRow===found[0].owner.objectRow&&c.owner.id===found[0].owner.id&&c.offset===found[0].offset))return [];
+  return [{n,proof,row:found[0]}];
+});
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
   c.site===proof.task.read&&c.source===proof.movement.start&&c.action===proof.movement.action)
@@ -2255,7 +2269,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2921,7 +2935,12 @@ if (javaDir) {
                   n.base===t.base&&n.end===t.end&&n.targets.every(k=>compiled.has(k)));
                 if(next.length!==1||!scriptRecordsModule.admitStagedEffects(plan,next[0]))return;
                 const second=laterMovementCandidates.filter(n=>n.n===next[0]);
-                if(second.length===1)stageNativeMovement(plan,index,compiled,t,second[0].proof);
+                if(second.length===1&&stageNativeMovement(plan,index,compiled,t,second[0].proof)&&
+                    scriptEffectCells.some(c=>c.movement===second[0].proof.movement.start&&c.body)){
+                  const ready=spawnCandidates.filter(x=>x.n===next[0]&&x.proof===second[0].proof&&
+                    x.row.targets.every(k=>compiled.has(k)));
+                  if(ready.length===1)scriptRecordsModule.admitStagedEffects(plan,ready[0].row);
+                }
               }
             }
           }
