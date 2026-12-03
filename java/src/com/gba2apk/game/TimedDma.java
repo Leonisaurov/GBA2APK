@@ -64,13 +64,17 @@ final class TimedDma {
         return true;
     }
 
+    boolean canCancelBeforeStart(int id){
+        Cursor c=channels[check(id)];
+        return c!=null&&!c.started;
+    }
+
     /**
      * Cancels activation before it acquires the bus. Active hardware disable
      * behavior needs an explicit hardware policy in the owning controller.
      */
     boolean cancelBeforeStart(int id){
-        Cursor c=channels[check(id)];
-        if(c==null||c.started)return false;
+        if(!canCancelBeforeStart(id))return false;
         channels[id]=null;return true;
     }
 

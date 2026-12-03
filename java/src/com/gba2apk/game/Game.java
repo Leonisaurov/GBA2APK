@@ -1408,7 +1408,13 @@ public final class Game {
         a&=~3;
         int off=a&0xffffff;
         if((a>>>24&15)==4&&(off==0xa0||off==0xa4))fifoWord((off-0xa0)>>2,v);
-        else {wh(a,v);wh(a+2,v>>>16);}
+        else {
+            // Check the paired control half before the count half can change.
+            // CNT_L has no callbacks or timing effects between these writes.
+            if(timedRamDma!=null&&(a>>>24&15)==4&&dmaControlOffset(off+2))
+                checkTimedDmaControlEdit(off+2,v>>>16,raw16(io,off+2));
+            wh(a,v);wh(a+2,v>>>16);
+        }
         if(wordObserver!=null)wordObserver.access(false,a,v);
     }
     void pendingStartupWord(int dest,boolean known){
@@ -1673,6 +1679,18 @@ public final class Game {
         }
         return false;
     }
+    private static boolean dmaControlOffset(int off){
+        return off>=0xba&&off<=0xde&&(off-0xba)%12==0;
+    }
+    // Pure admission check: a pending disable is committed only by setIo.
+    private int checkTimedDmaControlEdit(int off,int value,int old){
+        if(timedRamDma==null||value==old||!dmaControlOffset(off))return -1;
+        int channel=(off-0xba)/12;
+        if(!timedRamDma.queued(channel))return -1;
+        if((value&0x8000)!=0||!timedRamDma.canCancelBeforeStart(channel))
+            unsupported("edición DMA durante transferencia temporizada experimental");
+        return channel;
+    }
     private void setIo(int off,int val) {
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
         if(off==0x130||off==6)return;
@@ -1737,13 +1755,8 @@ public final class Game {
             return;
         }
         int old=raw16(io,off);
-        if(timedRamDma!=null&&off>=0xba&&off<=0xde&&(off-0xba)%12==0&&val!=old){
-            int channel=(off-0xba)/12;
-            if(timedRamDma.queued(channel)){
-                if((val&0x8000)!=0||!timedRamDma.cancelBeforeStart(channel))
-                    unsupported("edición DMA durante transferencia temporizada experimental");
-            }
-        }
+        int cancelChannel=checkTimedDmaControlEdit(off,val,old);
+        if(cancelChannel>=0)timedRamDma.cancelBeforeStart(cancelChannel);
         put16(io,off,val);
         if(activeRaster!=null&&(off>=0x28&&off<=0x2e||off>=0x38&&off<=0x3e)){
             int bg=(off>>>4)-2,axis=(off>>>2)&1;

@@ -2,15 +2,21 @@
 set -Eeuo pipefail
 self=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(realpath "$self/../..")
-d=$(mktemp -d "$1/affine-visible-entry.XXXXXX"); trap 'rm -rf "$d"' EXIT
-arm=${ARM_NONE_EABI_PREFIX:-arm-none-eabi-}; j="${JAVA_HOME:+$JAVA_HOME/bin/}"
-"${arm}as" "$self/../affine-hblank-mmio-shape/guest.s" -o "$d/in.o"
-"${arm}ld" -Ttext 0x08000000 "$d/in.o" -o "$d/in.elf"
-"${arm}objcopy" -O binary "$d/in.elf" "$d/in.gba"
-timeout 25s node "$root/tools/recompiler.js" "$d/in.gba" 80 --java-dir "$d/gen" --profile "$root/tools/profile-empty.json" --no-cartridge
+d=$(mktemp -d "${1:-${TMPDIR:-/tmp}}/grouped-dma.XXXXXX"); trap 'rm -rf "$d"' EXIT
+j="${JAVA_HOME:+$JAVA_HOME/bin/}"
+# The Java probe drives MMIO directly; the detached Program need only boot.
+node - "$d/in.gba" <<'NODE'
+const b=Buffer.alloc(0x200);
+b.writeUInt32LE(0xea00002e,0);
+b[0xb2]=0x96;
+b.writeUInt32LE(0xeafffffe,0xc0);
+require("node:fs").writeFileSync(process.argv[2],b);
+NODE
+timeout 25s node "$root/tools/recompiler.js" "$d/in.gba" 8 --java-dir "$d/gen" --profile "$root/tools/profile-empty.json" --no-cartridge
 rm "$d/in.gba"
-rt="$root/java/src/com/gba2apk/game"; src=()
-for f in "$rt/"*.java; do [[ ${f##*/} == Game.java || ${f##*/} == TimedDma.java ]] || src+=("$f"); done
-node "$self/overlay.js" "$rt/Game.java" "$rt/TimedDma.java" "$d"
-timeout 40s "${j}javac" --release 8 -d "$d/cls" "$d/gen/"*.java "${src[@]}" "$d/Game.java" "$d/TimedDma.java" "$self/Probe.java"
+compiler=("${j}javac" --release 8)
+if ! command -v "${compiler[0]}" >/dev/null; then
+    compiler=("${j}java" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8)
+fi
+timeout 40s "${compiler[@]}" -d "$d/cls" "$d/gen/"*.java "$root/java/src/com/gba2apk/game/"*.java "$self/Probe.java"
 GBA2APK_REQUIRE_DETACHED=1 timeout 15s "${j}java" -Xmx256m -cp "$d/cls" com.gba2apk.game.Probe

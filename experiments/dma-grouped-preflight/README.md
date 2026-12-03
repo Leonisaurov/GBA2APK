@@ -1,30 +1,27 @@
 # Preflight grouped DMA control without a partial low-half write
 
-Run `bash check.sh SCRATCH_DIRECTORY` with a JDK, Node and GNU ARM
-binutils. One tiny existing fixture is translated; the Java probe
-exercises actual Game MMIO methods and existing resident-RAM timed
-DMA, with a local overlay and no default change.
+Run `bash check.sh [SCRATCH_DIRECTORY]` with Node and a JDK. A minimal
+original fixture supplies the detached Program, and the JVM probe
+exercises the checked-in Game MMIO code directly without an overlay.
 
-The legacy 32-bit store to DMA CNT writes CNT_L before the CNT_H
-write is rejected by the active-channel policy. The staging variant
-checks CNT_H first, without cancelling anything, using a read-only
-DMA startup query. It matches **the runtime's** existing address
-normalization (word alignment and region nibble), including the high
-alias used by the control. This does not assert that alias on hardware.
-The word store remains grouped only at the admission boundary; allowed
-operations still call ordinary halfword handlers in the same order.
-The current CNT_L handler does not advance time or invoke a callback,
-so the preflight and subsequent application run on the same Game owner.
+Previously a rejected 32-bit DMA CNT edit could write the low count
+halfword before the high control halfword was rejected. The word-write
+path now checks the paired control first whenever timed DMA is enabled.
+The check shares the same policy that the ordinary halfword handler uses,
+but does not cancel a pending DMA; cancellation still occurs only when
+the original high-half write commits. Accepted writes retain their
+existing halfword order and count-latching behavior.
 
-A rejected active disable and a rejected high-alias active control edit
-leave every IO byte, source/destination state, scheduler deadline/busy
-and queue state unchanged and publish no word observer callback.
-The transfer completes identically to an untouched instance. Pending
-enable edits reject; pending disable still cancels using the original
-commit path. Inactive writes still work, and an active write with the
-same CNT_H retains legacy CNT_L behavior (it does not relatch the
-running count). The legacy control explicitly shows the leak: rejection
-with changed CNT_L.
+A rejected active disable and high-alias active edit leave IO, cursors,
+scheduler clock/deadline and observer state intact. The active transfer
+ends exactly like a control left untouched. A pending enable edit still
+rejects; pending disable, an inactive write, and a write with unchanged
+CNT_H still succeed. The probe also verifies an ordinary, untimed edit.
+The high-alias control reflects the emulator's existing normalization,
+not a new rule about hardware aliases.
+
+The preflight is active only when the existing opt-in timed DMA is in
+use. It does not enable timed DMA for any additional transfer.
 
 This is not a general transaction for MMIO, an instruction checkpoint
 or a snapshot safety test. It does not certify reentrant or concurrent

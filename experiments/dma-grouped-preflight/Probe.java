@@ -10,9 +10,8 @@ final class Probe {
     static void need(boolean ok,String why){if(!ok)throw new AssertionError(why);}
     static TimedDma dma(Game g)throws Exception{return (TimedDma)timed.get(g);}
     static void step(Game g,int ticks)throws Exception{advance.invoke(g,ticks);}
-    static Game arm(boolean guard)throws Exception{
+    static Game arm()throws Exception{
         Game g=new Game(new byte[0]);g.enableExperimentalTimedRamDma();
-        g.testGroupedDmaPreflight=guard;
         for(int i=0;i<4;i++)g.wh(SRC+2*i,0x100+i);
         g.ww(IO+0xb0,SRC);g.ww(IO+0xb4,DST);g.ww(CNT,0xe0000004);
         return g;
@@ -40,9 +39,10 @@ final class Probe {
         need(Program.NO_CARTRIDGE,"detached only");
         advance=Game.class.getDeclaredMethod("advance",int.class);advance.setAccessible(true);
         timed=Game.class.getDeclaredField("timedRamDma");timed.setAccessible(true);
-        Game legacy=arm(false);step(legacy,1008);denied(legacy,CNT,0x00000009);
-        need(legacy.rh(CNT)==9,"legacy failure did not expose partial CNT_L write");
-        Game active=arm(true), control=arm(true);
+        Game ordinary=new Game(new byte[0]);
+        ordinary.ww(CNT,5);
+        need(ordinary.rh(CNT)==5,"ordinary non-timed write");
+        Game active=arm(), control=arm();
         step(active,1008);step(control,1008);
         need(dma(active).busBusy(),"not active");
         untouched(active,CNT,0x00000009);
@@ -51,14 +51,14 @@ final class Probe {
         need(Arrays.equals(active.io,control.io)&&active.rw(DST)==control.rw(DST),"control mismatch");
         for(int i=0;i<4;i++)need(active.rh(DST+2*i)==0x100+i,"transfer damaged");
         need(active.rh(DST+8)==0&&active.dmaSrc[0]==SRC+8&&(active.rh(IO+0x202)&0x100)!=0,"count or completion damaged");
-        Game pending=arm(true);step(pending,1006);
+        Game pending=arm();step(pending,1006);
         need(dma(pending).queued(0)&&!dma(pending).busBusy(),"not pending");
         untouched(pending,CNT,0xa040000b);
         pending.ww(CNT,0x0000000c);
         need(pending.rh(CNT)==12&&!dma(pending).queued(0),"pending disable must still cancel");
-        Game idle=arm(true);idle.ww(CNT,0x00000005);
+        Game idle=arm();idle.ww(CNT,0x00000005);
         need(idle.rh(CNT)==5&&!dma(idle).queued(0),"inactive grouped write");
-        Game same=arm(true);step(same,1008);same.ww(CNT,0xe0000006);
+        Game same=arm();step(same,1008);same.ww(CNT,0xe0000006);
         need(same.rh(CNT)==6&&dma(same).busBusy(),"unchanged CNT_H accepted");
         step(same,30);
         need(same.rh(DST+8)==0&&same.dmaSrc[0]==SRC+8,"same-high control did not relatch count");

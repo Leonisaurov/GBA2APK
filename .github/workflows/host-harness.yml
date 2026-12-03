@@ -11,6 +11,7 @@ on:
       - 'experiments/keyinput-emitted-corridor/**'
       - 'experiments/dma-thumb-*/**'
       - 'experiments/dma-double-decrement-code/**'
+      - 'experiments/dma-grouped-preflight/**'
       - 'experiments/keydown-count-join/**'
       - 'experiments/obj-palette-retired-edge/**'
       - 'experiments/retained-indexed-ingress/**'
@@ -58,5 +59,6 @@ jobs:
           node experiments/bounded-text-slice/check.js
           python3 experiments/public-holdout-matrix/check.py
           python3 experiments/playability-gate/check.py
+          bash experiments/dma-grouped-preflight/check.sh
           bash java/check-detached-probe.sh
           bash java/check-link-transports.sh
