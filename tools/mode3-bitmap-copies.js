@@ -253,14 +253,16 @@ function collect(rom){
         });
         for(const [offset,baseReg,indexReg,rd,body] of [
             [0x9c,5,4,0,[0xffff,0x0080,0x0124,0x900e,0x5928,0x0084,0x59a5]],
+            // Non-merging displacement writes back to the same proved board.
+            [0xc6,4,0,5,[0xffff,0x0080,0x5905,0x4664,0x00a8,0x5184]],
             [0x104,5,4,0,[0xffff,0x00a4,0x5928,0x0084,0x59a5,0x46a0]],
             [0x166,0,5,4,[0xffff,0x4655,0x00ad,0x5944,0x00a5,0x59a8]],
         ]){
             const q=p+offset,ref=ldr(q,baseReg);
             if(!ref||ref.value!==plan.table||!fit(q,body.length*2)||
                 !body.every((v,i)=>v===0xffff||h(q+2*i)===v)||
-                intersects(start,end,ref.literal,ref.literal+4))continue;
-            const inside=body.findIndex(v=>v===0x5928||v===0x5944),site=ROM+q+inside*2;
+                intersects(start,end,ref.literal,ref.literal+4)||intersects(start,end,q,q+body.length*2))continue;
+            const inside=body.findIndex(v=>v===0x5928||v===0x5944||v===0x5905),site=ROM+q+inside*2;
             if(!sites.has(site))sites.set(site,{role:"moveDestination",table:plan.table,
                 grid:plan.grid,baseReg,indexReg,rd});
         }

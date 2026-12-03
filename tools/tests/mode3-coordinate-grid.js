@@ -56,6 +56,7 @@ function fixture({columns,rows,x,y,dx,dy,shift,atlas=false,indexed=false,travers
             .forEach((v,i)=>h(p+0x1ac+2*i,v));
         for(const [off,rd,ops] of [
             [0x9c,5,[0x0080,0x0124,0x900e,0x5928,0x0084,0x59a5]],
+            [0xc6,4,[0x0080,0x5905,0x4664,0x00a8,0x5184]],
             [0x104,5,[0x00a4,0x5928,0x0084,0x59a5,0x46a0]],
             [0x166,0,[0x4655,0x00ad,0x5944,0x00a5,0x59a8]],
         ]){
@@ -162,7 +163,7 @@ for(const shift of [0,0x40]){
     const b=fixture({...shapes[0],shift,traversal:true,move:true}),a=mode.collect(b);
     assert.equal(a.moveTraversals.length,1);
     const destinations=[...a.sites.values()].filter(x=>x.role==="moveDestination");
-    assert.equal(destinations.length,3);
+    assert.equal(destinations.length,4);
     for(const site of destinations){
         const g={direction:0,rw(){return this.direction;}};
         const emit=new Function("g","R",mode.expression(site,"R[15]=-1;"));
@@ -179,6 +180,10 @@ for(const shift of [0,0x40]){
             assert.equal(run(start+4*lane+1)[15],-1);
         }
     }
+    // Changing the write-back consumer must not admit any special read at this site.
+    const wrongStore=Buffer.from(b);
+    wrongStore.writeUInt16LE(0x5185,0xe00+shift+0xc6+10);
+    assert.equal(mode.collect(wrongStore).sites.has(ROM+0xe00+shift+0xc6+4),false);
     assert.deepEqual([...a.sites.values()].filter(x=>x.role==="moveTraversal").map(x=>x.lane),[0,1,2,3]);
     for(const [at,width,op] of [[0xfac+6,2,0x370f],[0xe40,2,0x683c],[0x1004,4,ROM+0x584+shift]]){
         const bad=Buffer.from(b);bad.writeUIntLE(op,at+shift,width);
