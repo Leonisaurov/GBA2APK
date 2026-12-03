@@ -54,6 +54,7 @@ for(let id=0;id<2;id++){
         wait:{offset:ROM+parent+5,opcode:oWait,target:ROM+messageWait+1,yieldTarget:ROM+ready+1,busy},
         priorDelay:{kind:"wait-frames",offset:ROM+parent-10,opcode:oDelay,target:ROM+delay+1}};
     const [p]=discover(r,[row]);
+    assert.deepEqual(discover(r,[row,{...row}]),[p]); // two map owners converge on the identical continuation
     assert(p);assert.equal(p.busy,busy);assert.equal(p.predecessor,ROM+parent+5);
     assert.equal(p.frontier,ROM+parent+10);
     assert.deepEqual(p.records.map(x=>x.kind),["wait-frames","release-all"]);

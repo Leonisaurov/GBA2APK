@@ -5,7 +5,7 @@ const ram=(n,z)=>Number.isInteger(n)&&((n>=0x02000000&&n<=0x02040000-z)||(n>=0x0
 // Only a caller that installed the original direct MESSAGE and its exact
 // same-owner MESSAGE_WAIT may publish these two additional records.
 function discover(rom,rows){
-    const out=[];
+    const out=[],seen=new Set();
     if(!Array.isArray(rows)||rows.length>256)return out;
     const ok=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&n>=0&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
     const h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM),byte=p=>rom.readUInt8(p-ROM);
@@ -83,8 +83,10 @@ function discover(rom,rows){
         [busy,waitTag,nativeBusy,timer,delayTag,tickTimer,busyReset,taskCallback,findArena,destroyArena]
             .forEach(x=>forbidden.push([x.at,4]));
         if(forbidden.some(([p,n])=>over(parent,10,p,n)||over(source,1,p,n))||over(source,1,parent,10))continue;
-        out.push({offset,predecessor:wait.offset,parent,runner,base,end,frontier:offset+4,
-            records:[delay,release],targets:[delay.target,delayTag.v,release.target],busy:busy.v});
+        const proof={offset,predecessor:wait.offset,parent,runner,base,end,frontier:offset+4,
+            records:[delay,release],targets:[delay.target,delayTag.v,release.target],busy:busy.v};
+        const key=JSON.stringify(proof);
+        if(!seen.has(key)){seen.add(key);out.push(proof);}
     }
     return out;
 }
