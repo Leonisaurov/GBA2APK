@@ -52,6 +52,7 @@ jobs:
           node tools/tests/world-encounter-readers.js
           node tools/tests/script-records.js
           node tools/tests/owned-prefix-thumb-switch.js
+          node tools/tests/dual-literal-publisher.js --jvm
           q8_fixtures=$(mktemp -d)
           node tools/tests/q8-sine.js "$q8_fixtures"
           rm -r -- "$q8_fixtures"

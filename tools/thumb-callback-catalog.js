@@ -1447,6 +1447,47 @@ function discoverSetterTargets(rom){
         if((h(t)&0xff00)===0xb500||h(t)===0x4770)targets.add(target);
         if(targets.size>512)return new Set();
     }
+    // Both arms of this guarded literal publisher reach one merge
+    // store. The existing adjacent-literal rule handles the falling arm;
+    // nominate the jumping arm only when the whole split is independently
+    // anchored to a known consumer. This is a translation root, not a
+    // permission to call a stale callback or bypass the original BX.
+    const literalSlot=p=>((p+4)&~3)+4*(h(p)&255);
+    const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
+    if(owners.size)for(const form of [0x6008,0x6001])for(const p of find(rom,0xf83f,form,HEADER+26,rom.length-6)){
+        const r=(form>>>3)&7,v=form&7,disp=4*(h(p)>>>6&31),
+            owner=lit(p-4,r),last=lit(p-2,v),pop=h(p+2),mask=pop&255;
+        if(owner===null||!isRam(owner)||!owners.has(owner+disp)||!(last&1)||
+           (pop&0xff00)!==0xbc00||!mask||(mask&(mask-1))||
+           h(p+4)!==(0x4700|((31-Math.clz32(mask))<<3)))continue;
+        for(let q=p-12;q>=Math.max(HEADER+12,p-80);q-=2){
+            const cond=h(q),cmp=h(q-2),reg=cmp>>>8&7,z=h(q-10),value=z&7,load=h(q-6),stateReg=load>>>8&7,
+                write=h(q-4),offset=write>>>6&31,jump=h(q+6);
+            if((cond&0xff00)!==0xd000&&(cond&0xff00)!==0xd100)continue;
+            if(q+4+((cond<<24)>>23)!==p-4||(jump&0xf800)!==0xe000||q+10+((jump<<21)>>20)!==p||
+               !eq(q-12,[0xb500])||z!==(0x0600|value)||reg!==value||
+               !eq(q-8,[0x0e00|(value<<3)|value])||(cmp&0xf800)!==0x2800||
+               stateReg===value||(write&0xf83f)!==(0x7000|(stateReg<<3)|value)||
+               lit(q+2,r)!==owner)continue;
+            const flag=lit(q-6,stateReg),first=lit(q+4,v);
+            if(flag===null||!isRam(flag&~3)||!isRam((flag+offset)&~3)||
+               overlaps(flag+offset,1,owner+disp,4)||!(first&1)||first===last)continue;
+            const pools=[q-6,q+2,q+4,p-4,p-2].map(literalSlot);
+            // The jumped-over gap is literal data or normal alignment
+            // padding only. Validate every pool against both code arms.
+            if(pools.some(a=>overlaps(a,4,q-12,20)||overlaps(a,4,p-4,10)))continue;
+            let gap=true;
+            for(let a=q+8;a<p-4;a+=2)if(h(a)!==0&&h(a)!==0x46c0&&
+                !pools.some(s=>a>=s&&a+2<=s+4)){gap=false;break;}
+            if(!gap)continue;
+            const entries=[first,last].map(a=>(a&~1)-BASE);
+            if(entries.some(a=>!fits(a,4)||overlaps(a,4,q-12,p+6-(q-12))||
+               pools.some(s=>overlaps(a,4,s,4))||((h(a)&0xff00)!==0xb500&&h(a)!==0x4770)))continue;
+            targets.add(first);
+            break;
+        }
+        if(targets.size>512)return new Set();
+    }
     // The RAM receiver can survive several ordinary calls before a
     // direct callback assignment. Only a known consumer owns the word.
     const keeps=require("./sprite-layout").preservesArgument;
