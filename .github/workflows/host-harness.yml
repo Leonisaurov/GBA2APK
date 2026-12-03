@@ -7,6 +7,9 @@ on:
       - 'factory/**'
       - 'java/**'
       - 'tools/**'
+      - 'experiments/key-repeat-owner-shapes/**'
+      - 'experiments/public-holdout-matrix/**'
+      - 'experiments/playability-gate/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,5 +37,8 @@ jobs:
           node tools/tests/crt-audit-byte-coverage.js
           node tools/tests/arm-post-pre-startup-audit.js
           node tools/tests/thumb-gnu-startup-copy.js
+          node experiments/key-repeat-owner-shapes/check.js
+          python3 experiments/public-holdout-matrix/check.py
+          python3 experiments/playability-gate/check.py
           bash java/check-detached-probe.sh
           bash java/check-link-transports.sh
