@@ -201,6 +201,7 @@ const localArmPlans=localArmDispatchArg?localArmModule.find(rom):[],localArmLoad
 const scriptRecordsModule=noCartridge&&javaDir?require("./script-records"):null;
 const worldLayoutModule=noCartridge&&javaDir?require("./world-layout"):null;
 const worldLayout=worldLayoutModule?.prepare(rom);
+const countedPairTemplate=noCartridge&&javaDir?require("./counted-pair-template").prepare(rom):null;
 const scriptRecords=scriptRecordsModule?.prepare(rom,worldLayout?.plans);
 const thumbEnumModule=noCartridge&&javaDir?require("./thumb-enum-tables"):null;
 const thumbEnums=thumbEnumModule?.prepare(rom,worldLayout?.plans);
@@ -1363,6 +1364,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
         c=worldLayout.sites.get(a);
         for(const target of worldLayout.targetsBySite.get(a)??[])seedTarget(target);
       }
+      if(countedPairTemplate?.has(a))c=countedPairTemplate.get(a);
       if(worldLayout?.copies.has(a)&&c!==null)
         c=`if(!(${worldLayout.copies.get(a).map(v=>`(${v})`).join("||")})){ ${c} }`;
       if(scriptRecords?.sites.has(a))c=scriptRecords.sites.get(a);

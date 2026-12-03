@@ -72,6 +72,7 @@ jobs:
           bash experiments/dma-grouped-preflight/check.sh
           bash java/check-signed-row-thumb-switch.sh
           bash java/check-counted-object-byte-pairs.sh
+          bash java/check-counted-pair-template.sh
           bash java/check-obj-pixel-dimensions.sh
           bash java/check-direct-palette-bank.sh
           bash java/check-detached-probe.sh
