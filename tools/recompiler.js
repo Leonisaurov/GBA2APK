@@ -516,6 +516,7 @@ const spritePaletteModule=noCartridge?require("./sprite-palette-catalog"):null;
 const spritePalette=spritePaletteModule?spritePaletteModule.prepare(rom,compressedSprites?.plans,compressedSprites?.pairedLayouts,spriteAnimations?.frames,spriteAnimations?.pointers,spriteLayout?.effectSelectors,indexedTaskCatalog,compressedSprites?.raw?.stackPairs):null;
 const frameSkinModule=noCartridge?require("./frame-skin-catalog"):null;
 const frameSkin=frameSkinModule?frameSkinModule.prepare(rom):null;
+const queuedTileAnimation=noCartridge?require("./queued-tile-animation").prepare(rom):null;
 const paletteRows=paletteBufferModule?paletteBufferModule.prepareUnrolledRows(rom):null;
 const paletteBuffer=paletteBufferModule?paletteBufferModule.prepare(rom,[...(spritePalette?spritePalette.sources:[]),...(frameSkin?frameSkin.sources:[]),...(worldLayout?.paletteSources??[])]):null;
 const stackFlashLoopsModule=noCartridge?require("./stack-flash-loops"):null;
@@ -1332,6 +1333,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
       if(indexedFade?.sites.has(a))c=indexedFade.sites.get(a);
       if(paletteRows?.sites.has(a))c=paletteRows.sites.get(a);
       if(frameSkin&&frameSkin.sites.has(a))c=frameSkin.sites.get(a);
+      if(queuedTileAnimation?.sites.has(a))c=queuedTileAnimation.sites.get(a);
       if(frameSkin&&frameSkin.dma.has(a))c=`if(!${frameSkin.dma.get(a)}){ ${c} }`;
       if(songCatalog&&songCatalog.sites.has(a))c=songCatalog.sites.get(a);
       if(mp2k&&mp2k.sites.has(a)){
