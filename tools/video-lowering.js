@@ -10,13 +10,17 @@ exports.loaders=function(rom){
         if(op.every((v,i)=>rom.readUInt16LE(off+i*2)===v))out.push((base+off)|1);
     return out;
 };
-const BITMAP4_BYTES=240*160,BITMAP4_MODE_MASK=0x0497;
+const BITMAP4_BYTES=240*160,BITMAP5_BYTES=160*128*2,BITMAP_MODE_MASK=0x0497;
+const isPackedBitmap=kind=>kind==="bitmap4"||kind==="bitmap5";
 function classify(dest,len,mode,cfg){
     if(dest>=0x05000000&&dest+len<=0x05000400)return "palette";
-    // An indexed frame owns only the complete visible-sized portion of
-    // the inactive page; the tail is padding/other storage, not pixels.
-    if((mode&7)===4&&(mode&0x0400)!==0&&len===BITMAP4_BYTES&&
-        dest===(mode&0x10?0x06000000:0x0600a000))return "bitmap4";
+    // Modes 4 and 5 use the same physical page origins, not the same
+    // asset type. Mode 4 has indexed pixels and trailing storage; Mode
+    // 5 has direct halfwords filling the entire hidden 0xa000-byte page.
+    if((mode&0x0400)!==0&&dest===(mode&0x10?0x06000000:0x0600a000)){
+        if((mode&7)===4&&len===BITMAP4_BYTES)return "bitmap4";
+        if((mode&7)===5&&len===BITMAP5_BYTES)return "bitmap5";
+    }
     if((mode&7)!==0||dest<0x06000000||dest+len>0x06010000)return null;
     const off=dest-0x06000000,bgs=cfg.filter((_,i)=>mode&(0x100<<i));
     const maps=bgs.map(v=>((v>>>8)&31)*2048);
@@ -189,17 +193,18 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
         // A direct packed bitmap upload has a local display ownership
         // witness, independent of any global text-layer setup: write a
         // literal DISPCNT immediately before the exact original call.
-        if(!indexed&&len===BITMAP4_BYTES&&h(start-2)===0x8013&&load(start-6,2)===0x04000000){
+        if(!indexed&&(len===BITMAP4_BYTES||len===BITMAP5_BYTES)&&h(start-2)===0x8013&&load(start-6,2)===0x04000000){
             const display=load(start-4,3);
+            const bitmap=display!==null&&display<=0xffff?classify(dest,len,display,[]):null;
             const setup=[start-6,start-4].map(slot),all=[...pools,...setup],startSetup=start-6,span=ncode+6;
-            if(display!==null&&display<=0xffff&&classify(dest,len,display,[])==="bitmap4"&&
+            if(isPackedBitmap(bitmap)&&
                 new Set(all).size===all.length&&all.every(q=>!overlap(q,4,startSetup,span)&&
                     !overlap(q,4,off,4+len)&&!overlap(q,4,target-base,op.length*2))&&
                 !overlap(off,4+len,startSetup,span)&&!overlap(startSetup,span,target-base,op.length*2)){
-                const mode4=display&BITMAP4_MODE_MASK,key=recordKey(target,src,dest);
+                const bitmapMode=display&BITMAP_MODE_MASK,key=recordKey(target,src,dest);
                 if(bitmapFrames.has(key)||bitmapFrames.size<8){
                     bitmapFrames.add(key);
-                    if(!add(target,src,dest,len,"bitmap4",null,mode4,0,[0,0,0,0]))return "";
+                    if(!add(target,src,dest,len,bitmap,null,bitmapMode,0,[0,0,0,0]))return "";
                 }
                 continue;
             }
@@ -366,12 +371,12 @@ exports.prepare=function(rom,observations,{verifyLayout=false}={}){
         const actual=staged && dest>=0x03000000 && dest+len<=0x03008000
             ? classify(staged,len,verifyLayout?mode|0x0f00:mode,cfg) : null;
         const kind=staged ? actual==="map"?"map":null : classify(dest,len,mode,cfg), key=src+":"+dest;
-        if(!kind||kind==="bitmap4"&&(!verifyLayout||!verifyRows().has(row))||
+        if(!kind||isPackedBitmap(kind)&&(!verifyLayout||!verifyRows().has(row))||
             (records.has(key)&&records.get(key).kind!==kind))conflicted.add(key);
         if(kind&&!conflicted.has(key)){
             const prior=records.get(key);
-            if(kind==="bitmap4"&&prior){
-                const alternatives=new Set([...(prior.layout.alternatives||[]),mode&BITMAP4_MODE_MASK]);
+            if(isPackedBitmap(kind)&&prior){
+                const alternatives=new Set([...(prior.layout.alternatives||[]),mode&BITMAP_MODE_MASK]);
                 alternatives.delete(prior.layout.mode);
                 if(alternatives.size)prior.layout.alternatives=[...alternatives];
             }else records.set(key,{src,dest,off,count,kind,...(verifyLayout&&kind!=="palette"?{layout:{mode,cfg}}:{})});
@@ -428,7 +433,7 @@ exports.prepare=function(rom,observations,{verifyLayout=false}={}){
         if(proved===observations){
             for(const [site,java] of sourceSites)sites.set(site,java);
             for(const record of records.values())if(record.layout){
-                if(record.kind==="bitmap4")continue;
+                if(isPackedBitmap(record.kind))continue;
                 const {mode,cfg}=record.layout;
                 const alternatives=(cfg.join(":")===layoutModes.config?[...layoutModes]:[]).filter(other=>other!==mode&&
                     classify(record.dest,record.count*4,other,cfg)===record.kind);
@@ -490,6 +495,10 @@ exports.emit=function(dir,rom,records){
                     const b=rom.readUInt16LE(start+i+k);
                     words.push((b&1023).toString(16).padStart(3,"0")+((b>>>10)&3).toString(16)+(b>>>12).toString(16));
                 }
+            }else if(r.kind==="bitmap5"){
+                // Preserve the guest's complete RGB555 halfwords, including
+                // unused display bit 15 (which is observable in VRAM reads).
+                for(let k=0;k<4;k+=2)words.push(rom.readUInt16LE(start+i+k).toString(16).padStart(4,"0"));
             }else{
                 for(let k=0;k<4;k++){
                     const b=rom.readUInt8(start+i+k);
@@ -498,9 +507,9 @@ exports.emit=function(dir,rom,records){
             }
         }
         r.id=emitted++;
-        const guard=r.kind==="bitmap4"?
+        const guard=isPackedBitmap(r.kind)?
             `&&(${[r.layout.mode,...(r.layout.alternatives||[])].map(m=>
-                `(g.rh(0x04000000)&${hex(BITMAP4_MODE_MASK)})==${hex(m&BITMAP4_MODE_MASK)}`).join("||")})`:
+                `(g.rh(0x04000000)&${hex(BITMAP_MODE_MASK)})==${hex(m&BITMAP_MODE_MASK)}`).join("||")})`:
             r.layout?[
             r.layout.alternatives?`(${[r.layout.mode,...r.layout.alternatives].map(
                 mode=>`(g.rh(0x04000000)&0x0f07)==${hex(mode&0x0f07)}`).join("||")})`:
@@ -517,14 +526,14 @@ exports.emit=function(dir,rom,records){
         "static int word(Game g,int src,int dest,int offset){int id=asset(g,src-4,dest); if(id<0)return g.rw(src+offset); if(offset<0||(offset&3)!=0)throw new IllegalStateException(\"Offset gráfico inválido\"); switch(id){");
     for(const r of active){
         const width=r.kind==="palette"?12:r.kind==="map"?10:8, step=width*256;
-        j.push(`case ${r.id}: if(offset/4>=${r.count})break; return decode(D${r.id}[offset/1024],(offset%1024)/4*${width},${["palette","map","tiles4","tiles8","bitmap4"].indexOf(r.kind)});`);
+        j.push(`case ${r.id}: if(offset/4>=${r.count})break; return decode(D${r.id}[offset/1024],(offset%1024)/4*${width},${["palette","map","tiles4","tiles8","bitmap4","bitmap5"].indexOf(r.kind)});`);
         r.segments=[];for(let i=0;i<r.letters.length;i+=step)r.segments.push(r.letters.slice(i,i+step));
     }
     j.push("default:break;} throw new IllegalStateException(\"Rango gráfico inválido\");}",
       "private static int hex(String s,int p,int len){int v=0;for(int i=0;i<len;i++)v=v*16+Character.digit(s.charAt(p+i),16);return v;}",
       "private static int palette(int rgb){return ((rgb>>>19)&31)|((rgb>>>11)&31)<<5|((rgb>>>3)&31)<<10;}",
       "private static int map(String s,int p){return hex(s,p,3)|hex(s,p+3,1)<<10|hex(s,p+4,1)<<12;}",
-      "private static int decode(String s,int p,int kind){if(kind==0)return palette(hex(s,p,6))|palette(hex(s,p+6,6))<<16; if(kind==1)return map(s,p)|map(s,p+5)<<16; int v=0; for(int i=0;i<4;i++){int b=hex(s,p+2*i,2); if(kind==2)b=(b>>>4)|(b<<4)&255; v|=b<<(8*i);}return v;}");
+      "private static int decode(String s,int p,int kind){if(kind==0)return palette(hex(s,p,6))|palette(hex(s,p+6,6))<<16; if(kind==1)return map(s,p)|map(s,p+5)<<16; if(kind==5)return hex(s,p,4)|hex(s,p+4,4)<<16; int v=0; for(int i=0;i<4;i++){int b=hex(s,p+2*i,2); if(kind==2)b=(b>>>4)|(b<<4)&255; v|=b<<(8*i);}return v;}");
     for(const r of active)j.push(`private static final String[] D${r.id}={${r.segments.map(v=>JSON.stringify(v)).join(",")}};`);
     j.push("}");fs.writeFileSync(path.join(dir,"NativeVideo.java"),j.join("\n"),{flag:"wx"});
     console.error(`[sin-cartucho] ${active.length} recursos de vídeo tipados`);
