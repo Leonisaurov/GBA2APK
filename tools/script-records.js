@@ -4,7 +4,7 @@ const lookahead=require("./script-lookahead");
 const ROM=0x08000000,HEADER=0xc0,hex=v=>"0x"+(v>>>0).toString(16);
 
 function prepare(rom,world=[]){
-    const plans=[],sites=new Map(),targets=new Set(),messageSources=[],lookaheadSites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+    const plans=[],sites=new Map(),targets=new Set(),messageSources=[],tentative=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
         ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
     const lit=p=>{
@@ -524,7 +524,6 @@ function prepare(rom,world=[]){
         }
         if(!model.streams.size&&!coordinatePrefixes.size)continue;
         if(commands.length>2048)continue;
-        for(const source of acceptedMessages)messageSources.push(source);
         const bytes=new Map(),callbacks=new Map(),more=new Map();
         for(const {offset,opcode,target,operands,params,wordRead,take,table,reads} of commands){
             bytes.set(offset,opcode);callbacks.set(model.base+4*opcode,target);
@@ -540,23 +539,34 @@ function prepare(rom,world=[]){
             }
             for(const {at,reg,src} of reads??[])more.set(at,{reg,src,plus:0});
         }
-        const i=plans.push({bytes,callbacks,streams:model.streams,coordinatePrefixes,standard,provedBytes,provedHandlers,
-            commandStarts:new Set(commands.map(c=>c.offset)),lookahead:ownedLookaheads.length>0})-1;
-        ownedLookaheads.forEach(proof=>{
-            const body=lookahead.emit(proof,i);
-            const prior=lookaheadSites.get(proof.site);
-            lookaheadSites.set(proof.site,prior!==undefined&&prior!==body?null:body);
-        });
+        const i=tentative.length, local=new Map(), ambiguous=new Set();
+        const plan={bytes,callbacks,streams:model.streams,coordinatePrefixes,standard,provedBytes,provedHandlers,
+            commandStarts:new Set(commands.map(c=>c.offset)),lookahead:ownedLookaheads.length>0};
+        const claim=(p,code)=>{
+            if(local.has(p)&&local.get(p)!==code)ambiguous.add(p);
+            local.set(p,code);
+        };
         const {runner,halfRead}=model;
         for(const [at,reg,src] of [[runner+84,1,2],[halfRead+4,0,2],[halfRead+10,1,2]])
-            sites.set(ROM+at,`R[${reg}]=NativeScriptRecords.byte${i}(g,R[${src}]);`);
-        for(const [at,{reg,src,plus}] of more)sites.set(ROM+at,`R[${reg}]=NativeScriptRecords.byte${i}(g,R[${src}]+${plus});`);
-        for(const at of stdSites)sites.set(ROM+at,`R[1]=NativeScriptRecords.standard${i}(g,R[1]);`);
-        sites.set(ROM+runner+102,`R[1]=NativeScriptRecords.handler${i}(g,R[1]);`);
-        for(const v of callbacks.values())targets.add(v);
-        for(const v of nativeYields)targets.add(v);
+            claim(ROM+at,`R[${reg}]=NativeScriptRecords.byte${i}(g,R[${src}]);`);
+        for(const [at,{reg,src,plus}] of more)claim(ROM+at,`R[${reg}]=NativeScriptRecords.byte${i}(g,R[${src}]${plus?"+"+plus:""});`);
+        for(const at of stdSites)claim(ROM+at,`R[1]=NativeScriptRecords.standard${i}(g,R[1]);`);
+        claim(ROM+runner+102,`R[1]=NativeScriptRecords.handler${i}(g,R[1]);`);
+        ownedLookaheads.forEach(proof=>claim(proof.site,lookahead.emit(proof,i)));
+        tentative.push({plan,local,ambiguous,acceptedMessages,nativeYields});
     }
-    lookaheadSites.forEach((body,site)=>{if(body&&!sites.has(site))sites.set(site,body);});
+    // Ambiguous physical readers must not depend on launch scan order.
+    // Exclude whole families before publishing seeds, bytes or text owners.
+    const counts=new Map();
+    tentative.forEach(({local})=>local.forEach((_,a)=>counts.set(a,(counts.get(a)??0)+1)));
+    tentative.forEach(({plan,local,ambiguous,acceptedMessages,nativeYields})=>{
+        if(ambiguous.size||[...local.keys()].some(a=>counts.get(a)>1||sites.has(a)))return;
+        const index=plans.push(plan)-1;
+        local.forEach((code,a)=>{if(code)sites.set(a,code.replace(/NativeScriptRecords\.([a-z]+)\d+\(/g,`NativeScriptRecords.$1${index}(`));});
+        plan.callbacks.forEach(v=>targets.add(v));
+        nativeYields.forEach(v=>targets.add(v));
+        messageSources.push(...acceptedMessages);
+    });
     return {plans,sites,targets,messageSources};
 }
 
@@ -592,6 +602,26 @@ function admitSpecialCalls(plans,approved,admittedVars){
     }));
     return admitted;
 }
+function admitStagedEffects(plan,candidate){
+    const {base,end}=candidate;
+    const bytes=new Map(),handlers=new Map();
+    for(let j=0;j<candidate.records.length;j++){
+        const {offset,opcode,target,operands,params}=candidate.records[j],slot=base+4*opcode;
+        if(slot<base||slot>=end||(plan.callbacks.has(slot)&&plan.callbacks.get(slot)!==target)||
+            (handlers.has(slot)&&handlers.get(slot)!==target))return false;
+        handlers.set(slot,target);
+        const raw=[opcode];
+        operands.forEach((v,i)=>{for(let b=0;b<params[i];b++)raw.push((v>>>(8*b))&255);});
+        for(let i=0;i<raw.length;i++){
+            const a=offset+i;
+            if(bytes.has(a)||plan.bytes.has(a))return false;
+            bytes.set(a,raw[i]);
+        }
+    }
+    bytes.forEach((v,a)=>{plan.bytes.set(a,v);plan.provedBytes.add(a);});
+    handlers.forEach((v,a)=>{if(!plan.callbacks.has(a)){plan.callbacks.set(a,v);plan.provedHandlers.add(a);}});
+    return true;
+}
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeScriptRecords {"];
     for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers,commandStarts,lookahead}] of plans.entries()){
@@ -618,4 +648,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeScriptRecords.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,admitSpecial,admitSpecialCalls,emit};
+module.exports={prepare,admitSpecial,admitSpecialCalls,admitStagedEffects,emit};

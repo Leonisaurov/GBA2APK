@@ -523,6 +523,10 @@ function specialCallCandidates(varCells){
 const specialCallRoots=specialCallModule?
   specialCallCandidates(specialVarsModule.prepare(rom,specialVarsRows,()=>false).cells)
     .flatMap(c=>[specialCallInfo.get(c.offset).target,c.callback]):[];
+const stagedEffectsModule=specialCallRoots.length?require("./script-staged-effects"):null;
+const stagedEffects=stagedEffectsModule?.discover(rom,specialCallRows.map(c=>({
+  offset:c.offset+3,runner:c.runner,base:c.base,end:c.end
+})))??[];
 const animationFenceModule=specialVarsRows.length||worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
   require("./cart-interval-fence"):null;
 const animationFence=animationFenceModule?.cartridgeFence(rom.length);
@@ -2197,7 +2201,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2699,6 +2703,38 @@ if (javaDir) {
           scriptCallInstalled=installedCalls.size>0;
           scriptCallCells.forEach(c=>animationFence.protect(c.cell,4));
           scriptRecords.plans.forEach(p=>p.provedBytes.forEach(a=>animationFence.protect(a,1)));
+          const compiled=new Set(blocks.filter(b=>b.aliasOf===undefined).map(b=>b.key));
+          stagedEffects.forEach(c=>{
+            if(!allowed.has(c.offset-3)||!c.targets.every(t=>compiled.has(t)))return;
+            const index=scriptRecords.plans.findIndex(p=>[...p.coordinatePrefixes.values()].some(x=>
+              x.callRow?.offset===c.offset-3&&x.callRow.runner===c.runner&&x.callRow.base===c.base&&x.callRow.end===c.end));
+            if(index<0)return;
+            const plan=scriptRecords.plans[index],sites=new Map(),pending=[];
+            c.records.forEach(cmd=>(cmd.reads??[]).forEach(({at,reg,src,plus})=>{
+              sites.set(at,`R[${reg}]=NativeScriptRecords.byte${index}(g,R[${src}]+${plus??0});`);
+            }));
+            // Probe the exact original loads first. Only replace and publish
+            // if every operand read in this accepted family is covered.
+            blocks.forEach(b=>{
+              if(!(b.key&1)||b.aliasOf!==undefined)return;
+              for(let i=0;i+1<b.lines.length;i++){
+                const mark=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[i]);
+                if(!mark)continue;
+                const a=parseInt(mark[1],16),code=sites.get(a);
+                if(!code)continue;
+                const h=romU16(a-ROM_BASE);
+                if((h&0xf800)===0x7800&&b.lines[i+1]===`  ${translateThumb(h,a,null)}`)
+                  pending.push({a,b,i:i+1,code});
+              }
+            });
+            if(new Set(pending.map(x=>x.a)).size!==sites.size||
+              !scriptRecordsModule.admitStagedEffects(plan,c))return;
+            pending.forEach(({b,i,code})=>{b.lines[i]="  "+code;});
+            c.records.forEach(cmd=>{
+              animationFence.protect(cmd.offset,1+cmd.params.reduce((a,b)=>a+b,0));
+              animationFence.protect(c.base+4*cmd.opcode,4);
+            });
+          });
         }
       }
       if(menuText?.backgroundMessageScopes?.length)menuText.finalizeBackgroundMessageSources(animationFence.intersects);

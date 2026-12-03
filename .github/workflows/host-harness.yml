@@ -72,6 +72,8 @@ jobs:
           node tools/tests/script-special-vars.js
           node tools/tests/script-special-call.js --jvm
           node tools/tests/script-lookahead.js
+          node tools/tests/script-shared-reader.js
+          node tools/tests/script-staged-effects.js
           node tools/tests/background-message-text.js
           node tools/tests/owned-prefix-thumb-switch.js
           node tools/tests/dual-literal-publisher.js --jvm
