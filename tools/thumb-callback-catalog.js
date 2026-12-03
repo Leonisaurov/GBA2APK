@@ -1996,7 +1996,7 @@ function serializerCallbacks(rom){
            fixed<lo||fixed>hi||fixed>31||sentinel===fixed||(b&3)||!ok(b,bytes)||
            overlaps(b,bytes,start,p+8-start)||overlaps(b,bytes,veneer,2)||
            !a.some(x=>!overlaps(x.at,x.bytes,start,p+8-start)&&!overlaps(x.at,x.bytes,b,bytes)))continue;
-        const cases=[],targets=new Set();
+        const cases=[],targets=new Set(),entries=new Map();
         let valid=true;
         for(let j=lo;j<=hi;j++){
             if(j===sentinel||j===fixed)continue;
@@ -2009,14 +2009,67 @@ function serializerCallbacks(rom){
                 if(!(v&1)||(!framed&&!tiny)||overlaps(q,extent,b,bytes)||
                    overlaps(q,extent,start,p+8-start)||overlaps(q,extent,veneer,2)||
                    a.some(x=>overlaps(q,extent,x.at,x.bytes))){valid=false;break;}
-                targets.add(v);
+                targets.add(v);entries.set(j,v);
             }
             cases.push(`case ${j}:R[2]=g.readProvedCartWord(R[1],${hex(v)});break;`);
         }
         if(!valid||targets.size<2)continue;
-        sites.set(BASE+p,{targets,code:`if(R[4]>=${lo}&&R[4]<=${hi}&&R[1]==${hex(table)}+4*R[4]){switch(R[4]){${cases.join("")}default:R[2]=g.rw(R[1]);break;}}else{R[2]=g.rw(R[1]);}`});
+        sites.set(BASE+p,{targets,entries,code:`if(R[4]>=${lo}&&R[4]<=${hi}&&R[1]==${hex(table)}+4*R[4]){switch(R[4]){${cases.join("")}default:R[2]=g.rw(R[1]);break;}}else{R[2]=g.rw(R[1]);}`});
         if(sites.size>8)return new Map();
     }
     return sites;
 }
-module.exports={serializerCallbacks,inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,transitionPairCatalog,initArrayCallbacks,timedPhaseCallbacks,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};
+// The two size reads belong to the same packet allocator. Only ordinary
+// serializer entries which pass their own immutable event ordinal to that
+// precise helper justify an owned byte. The cursor-only sibling is proof
+// of the table identity, not another runnable byte-read replacement.
+function serializerPacketLengths(rom,serializers){
+    const sites=new Map(),owners=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+        ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const lit=(p,r)=>{
+        if(!ok(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const at=((p+4)&~3)+4*(h(p)&255);return ok(at,4)?{at,value:w(at)}:null;
+    };
+    const call=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const ram=a=>!(a&1)&&(a>=0x02000000&&a+4<=0x02040000||a>=0x03000000&&a+4<=0x03008000);
+    const overlap=(p,n,q,m)=>p<q+m&&q<p+n,hex=n=>"0x"+(n>>>0).toString(16);
+    for(const {entries} of serializers.values())for(const [id,target] of entries){
+        const q=(target&~1)-BASE;
+        if(!eq(q,[0xb510,0x1c02,0x1c0c,0x2000|id,0x1c11]))continue;
+        const a=call(q+10);
+        if(!ok(a,204))continue;
+        const mode=lit(a+8,0),one=lit(a+16,0),two=lit(a+32,0),state=lit(a+70,2),sibling=lit(a+172,2),alias=lit(a+176,2);
+        if(!mode||!one||!two||!state||!sibling||!alias||!ram(mode.value)||
+           mode.value!==state.value||state.value!==sibling.value||one.value!==two.value||two.value!==alias.value||
+           !eq(a,[0xb5f0,0x1c0c,0x0400,0x0c07])||!eq(a+10,[0x7840,0x2800,0xd107])||
+           !eq(a+18,[0x1838,0x7806,0xe009])||
+           !eq(a+34,[0x1838,0x7800,0x3804,0x0600,0x0e06,0x1c20,0x1c31])||
+           !ok(call(a+48),2)||!eq(a+52,[0x0600,0x2800,0xd104,0x2000,0xe02e])||
+           !eq(a+68,[0x1c25])||!eq(a+72,[0x7851,0x2900,0xd003,0x1c08,0x4370,0x3004,0x1a2d])||
+           !eq(a+132,[0x7851,0x0308,0x1838,0x8028])||
+           !eq(a+144,[0x8068,0x1c08,0x4370,0x3004,0x182d,0x1c28,0xbcf0,0xbc02,0x4708])||
+           !eq(a+168,[0x0400,0x0c00])||!eq(a+174,[0x8853])||
+           !eq(a+178,[0x1880,0x7800,0x3804,0x4358,0x3004,0x1809,0x1c08,0x4770]))continue;
+        const b=one.value-BASE,cell=b+id;
+        if(!ok(b,id+1)||overlap(b,id+1,a,204)||overlap(b,id+1,q,14)||
+           [mode,one,two,state,sibling,alias].some(l=>overlap(b,id+1,l.at,4)))continue;
+        const bytes=rom.readUInt8(cell);
+        // The compact lane subtracts the four-byte header before narrowing.
+        // Do not infer metadata for an unproved event from its neighboring
+        // number, even when the byte itself looks like a valid packet size.
+        if(bytes<4||bytes>64)continue;
+        const known=owners.get(a)??{base:one.value,values:new Map()};
+        if(known.base!==one.value)continue;
+        known.values.set(id,bytes);owners.set(a,known);
+        if(owners.size>16)return new Map();
+    }
+    for(const [a,{base,values}] of owners)for(const [off,d] of [[20,6],[36,0]]){
+        const cases=[...values].sort((x,y)=>x[0]-y[0]).map(([id,bytes])=>
+            `case ${id}:R[${d}]=g.readProvedCartByte(R[0],${bytes});break;`).join("");
+        sites.set(BASE+a+off,`if(R[7]>=0&&R[7]<64&&R[0]==${hex(base)}+R[7]){switch(R[7]){${cases}default:R[${d}]=g.rb(R[0]);break;}}else{R[${d}]=g.rb(R[0]);}`);
+    }
+    return sites;
+}
+module.exports={serializerCallbacks,serializerPacketLengths,inspect,inspectIndexedTask,inspectBoundedValueDispatch,inspectStackPredicateLoop,inspectSelectorReturnDispatch,inspectPairedDirections,inspectFoldedDirections,indexedTaskCatalog,inspectFlagDispatch,inspectSignedDispatch,inspectStateDispatch,inspectLoopedStateDispatch,inspectTaskStateDispatch,inspectCompanionTaskDispatch,discoverSetterTargets,discoverTaskTargets,discoverStateSlots,inspectActorEventDispatch,inspectGuardedCall,publishedActorCatalog,movementClassifiers,transitionPairCatalog,initArrayCallbacks,timedPhaseCallbacks,nestedPhaseCallbacks,effectCallbacks,boundedAllocatedStates,forwardedActorTargets,stackCallbackCopies,objectMethods,emit,MAX_PLANS};

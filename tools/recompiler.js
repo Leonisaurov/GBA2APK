@@ -478,6 +478,7 @@ const publishedActorCatalog=thumbCallbacks?.publishedActorCatalog(rom);
 const stackCallbackCopies=thumbCallbacks?.stackCallbackCopies(rom);
 const effectCallbacks=thumbCallbacks?.effectCallbacks(rom);
 const serializerCallbacks=thumbCallbacks?.serializerCallbacks(rom);
+const serializerPacketLengths=thumbCallbacks?.serializerPacketLengths(rom,serializerCallbacks);
 if(thumbCallbacks)for(const phase of [thumbCallbacks.nestedPhaseCallbacks(rom),thumbCallbacks.timedPhaseCallbacks(rom)])
 for(const [outer,rows] of phase.nested){
   if([outer,...rows].some(a=>effectCallbacks.banks.has(a)))continue;
@@ -1288,6 +1289,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
         c=plan.code;
         for(const target of plan.targets)seedTarget(target);
       }
+      if(serializerPacketLengths?.has(a))c=serializerPacketLengths.get(a);
       if(effectCallbacks?.sites.has(a)){
         const {base,reg,address=reg,bankReg,byte,half,delta=0,writeback}=effectCallbacks.sites.get(a);
         const addr=writeback===undefined?`R[${address}]${delta?`+${delta}`:""}`:`R[${address}]&~3`;
