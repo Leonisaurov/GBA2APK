@@ -87,7 +87,12 @@ def self_test(cases):
     denied(z,zen_artifact,
            {"case":z["id"],"descriptorSha256":hash_descriptor(z["descriptor"]),
             "bundleSha256":material,"checks":{"setup_only":True}})
-    denied(cases["snek-11-frozen-gameplay"],artifact,result)
+    snake = cases["snek-11-restart-and-record"]
+    snake_artifact = {"descriptor":snake["descriptor"],"bundleSha256":material}
+    snake_result = {"case":snake["id"],"descriptorSha256":hash_descriptor(snake["descriptor"]),
+                    "bundleSha256":material,"checks":{name:True for name in snake["requiredChecks"]}}
+    verify(snake,snake_artifact,snake_result)
+    denied({**snake,"state":"frozen-not-head"},snake_artifact,snake_result)
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)

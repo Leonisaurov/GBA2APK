@@ -21,14 +21,14 @@ gameplay, mutable HEAD approval, Android runs or CI changes.
   runner, later inputs, or a complete game. The related
   advanced-input recipe is listed for context, not as evidence
   that it passed whole at this revision.
-- **Snek v1.1, frozen detached build:** F198 Start, F231 Up, F295
-  collision, F378 title, F498 restart, F532 movement, neutral
-  still at title at F560. Independent normal-save control shows
-  fruit grows four to five segments, records 8 vs 4, and a new
-  JVM's new game displays those records at F240 from .sav alone.
-  This does not show restoration of the old board. The frozen
-  artifact's originating compiler revision is not bound, so
-  null is intentional rather than substituting HEAD.
+- **Snek v1.1 at 9b41723:** empty profile, detached with zero
+  runtime ROM bytes (7,274 translated blocks, 57 code classes,
+  cap 10,000). It restarts at F498; the neutral matched control
+  remains at title at F560. Fresh JVMs with only their own
+  normal save display records 8 vs 4 in otherwise matched new
+  games at F240, differing in six HUD pixels. No old-board restore
+  or broad visual parity is inferred. This exact revision is
+  distinct from the previously unversioned frozen artifact.
 
 ## Future local runner boundary
 
