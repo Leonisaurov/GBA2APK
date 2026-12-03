@@ -1094,6 +1094,109 @@ function registeredCallbacks(rom,layouts=[],taskRoots=[]){
         for(const r of g.rows.values())roots.add(r.callback);
         for(const [f,a] of g.creators)if(arenas.has(a))creators.set(f,a);
     }
+    const taskEntries=new Set(taskRoots),localDispatch=require("./local-thumb-dispatch");
+    const b=p=>ok(p,2)&&(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
+    // Independent task-object dispatcher. Its getter reassembles a pointer
+    // from the same bounded scheduler row, not from the sprite arena.
+    function taskObjectSetters(){
+        const named=[];
+        if(taskEntries.size>2048)return named;
+        for(const root of taskEntries){
+            const f=root-ROM-1;
+            if(!(root&1)||!shape(f,[0xb510,0x0600,0x0e00,0x2100])||
+                !shape(f+12,[0x1c04])||lit(f+14,0)===null||
+                !shape(f+16,[0x8dc1,0x200d,0x4008,0x2800,0xd006,0x6820])||lit(f+28,1)===null||
+                !shape(f+30,[0x4288,0xd002,0x1c20])||!shape(f+40,[0x6821,0x1c20])||
+                !shape(call(f+44),[0x4708])||!shape(f+48,[0xbc10,0xbc01,0x4700]))continue;
+            const getter=call(f+8),set=call(f+36),arena=lit(getter+18,3);
+            if(!shape(set,[0x6001,0x2100,0x7101,0x4770])||arena===null||(arena&3)||
+                !(arena>=0x02000000&&arena+640<=0x02040000||arena>=0x03000000&&arena+640<=0x03008000)||
+                !shape(getter,[0xb510,0x0600,0x0e04,0x0609,0x0e09,0x290e,0xd901,0x2000,0xe010])||
+                !shape(getter+20,[0x0048,0x00a2,0x1912,0x00d2,0x1880,0x3308,0x18c0,0x8800,0x3101,
+                    0x0049,0x1889,0x18c9,0x2200,0x5e89,0x0409,0x4308,0xbc10,0xbc02,0x4708]))continue;
+            // The matching producer stores the live outer object pointer
+            // as two adjacent halfwords, in the exact same task arena.
+            for(let q=Math.max(HEADER,f-256);q<f;q+=2){
+                if(!shape(q,[0xb510])||lit(q+2,0)===null||!ok(call(q+4),2)||
+                    !shape(q+8,[0x1c04])||!taskEntries.has(lit(q+10,1))||call(q+12)!==set||
+                    lit(q+16,0)!==root||!shape(q+18,[0x2103])||
+                    !shape(q+24,[0x7160,0x7960,0x2100,0x1c22])||
+                    !shape(q+36,[0xbc10,0xbc01,0x4700]))continue;
+                const create=call(q+20),writer=call(q+32);
+                if(lit(create+10,7)!==arena||!shape(create,[0xb5f0,0x1c02,0x0609,0x0e09,0x2600])||
+                    !shape(create+12,[0x00b0,0x1980,0x00c5,0x19ec,0x7920,0x2800,0xd112,0x6022])||
+                    lit(writer+16,2)!==arena||!shape(writer,[0xb530,0x1c15,0x0600,0x0e04,0x0609,0x0e0b,0x2b0e,0xd80e])||
+                    !shape(writer+18,[0x0058,0x00a1,0x1909,0x00c9,0x1840,0x3208,0x1880,0x8005,
+                        0x1c58,0x0040,0x1840,0x1880,0x0c29,0x8001,0xbc30,0xbc01,0x4700]))continue;
+                named.push({set,create,arena});
+            }
+        }
+        return named;
+    }
+    let objectSetters;
+    function retainedSpritePhase(site,owner,arena,initial){
+        // Setup selects a constructor arm and a following state handoff.
+        // Neither share nor infer a task row from a sprite's r0 argument.
+        if(owner!==5||!ok(site+46,26))return null;
+        let setup=-1,after=-1;
+        for(const root of taskEntries){
+            const f=root-ROM-1;
+            if(!(root&1)||f>site-44||site-f>512||
+                !shape(f,[0xb530,0xb081,0x1c05,0x792c,0x2c01])||
+                !shape(f+12,[0x2c01,0xdc02,0x2c00,0xd007])||
+                !shape(f+22,[0x2c02,0xd100])||b(f+26)!==site-44||
+                !shape(f+28,[0x2c03,0xd100]))continue;
+            const phase=b(f+32);
+            if(phase<=site||phase-site>112)continue;
+            if(setup>=0)return null;
+            setup=f;after=phase;
+        }
+        if(setup<0||!ok(call(site-44),2)||
+            !shape(site-40,[0x0600,0x0e04,0x2c00,0xd140,0x2002,0x4240])||
+            lit(site-28,2)===null||!shape(site-26,[0x2100])||!ok(call(site-24),2)||
+            !shape(site-20,[0x2000])||!ok(call(site-18),2)||
+            !taskEntries.has(lit(site-14,0))||!shape(site-12,[0x2100])||!ok(call(site-10),2)||
+            !taskEntries.has(lit(site+12,0))||!shape(site+14,[0x2100])||call(site-10)!==call(site+16)||
+            !ok(call(site+20),2)||!shape(site+24,[0x826c,0x7928,0x3001,0x7128])||
+            !shape(after,[0x8a68,0x3001,0x8268,0x0400,0x0c00,0x2810,0xd102,0x1c28])||
+            !shape(after+20,[0x1c28])||!shape(after+26,[0x2800,0xd109])||
+            lit(after+30,0)!==lit(site+12,0)||!ok(call(after+32),2)||
+            !shape(after+36,[0x0600,0x2800,0xd103])||!shape(after+44,[0x1c28])||
+            !shape(after+50,[0xb001,0xbc30,0xbc01,0x4700]))return null;
+        // The intervening optional creator stores another slot (+36),
+        // and its actual constructor must use this same sprite arena.
+        const aux=call(after+16),ready=call(after+22),next=lit(after+42,1),method=next-ROM-1;
+        if(!shape(aux,[0xb510,0x1c04])||lit(aux+4,0)===null||
+            !shape(aux+6,[0x2194,0x0049,0x2270,0x2307])||creators.get(call(aux+14))!==arena||
+            !shape(aux+18,[0x0600,0x0e01,0x2940,0xd00e,0x0108,0x1840,0x0080])||lit(aux+32,1)!==arena||
+            !shape(aux+34,[0x1840,0x6260])||lit(aux+38,1)===null||
+            !shape(aux+40,[0x61c1,0xe007])||!shape(aux+56,[0x2000,0x6260,0xbc10,0xbc01,0x4700])||
+            !shape(ready,[0xb500,0x2200,0x6980,0x69c1])||lit(ready+8,0)!==initial||
+            !shape(ready+10,[0x4281,0xd100,0x2201,0x1c10,0xbc02,0x4708])||
+            !taskEntries.has(next)||!shape(method,[0xb530,0xb082,0x1c04,0x7920])||
+            !(objectSetters??=taskObjectSetters()).some(x=>x.set===call(after+46)&&
+                x.create===call(site-10)&&!ov(x.arena,640,arena,68*64)))return null;
+        const tab=localDispatch.inspect(rom,method+20);
+        if(!tab||tab.rd!==0||tab.targets.length>32||tab.fallback<=tab.table||
+            tab.targets.some(x=>x<tab.table+4*tab.targets.length||x>=tab.fallback))return null;
+        const candidates=new Set();
+        for(const addr of tab.targets){
+            const arm=addr-ROM;
+            if(!shape(arm,[0x8a60,0x3001,0x8260,0x0400,0x0c00])||
+                !ok(arm+18,4)||(h(arm+10)&0xff00)!==0x2800||
+                !shape(arm+12,[0xd800])||!shape(b(arm+14),[0xb002,0xbc30,0xbc01,0x4700])||!shape(arm+16,[0x1c20]))continue;
+            const publish=call(arm+18),animate=call(publish+8),val=lit(publish+30,0),dest=val-ROM-1;
+            if(!shape(publish,[0xb510,0x1c04,0x69a0,0x2102])||
+                !shape(animate,[0x1c02,0x322a,0x7011,0x303f,0x7801,0x2204,0x4311,0x2211,0x4252,0x4011,0x7001,0x4770])||
+                !shape(publish+12,[0x69a0,0x2100,0x85c1,0x69a0,0x8601,0x69a1,0x2003,0x84c8,0x69a1])||
+                !shape(publish+32,[0x61c8,0xbc10,0xbc01,0x4700])||
+                !(val&1)||!shape(dest,[0xb530,0x1c04,0x202e,0x5e25]))continue;
+            const pool=((publish+34)&~3)+4*(h(publish+30)&255);
+            if(ov(pool,4,publish,40)||ov(dest,4,publish,40)||ov(pool,4,dest,4))continue;
+            candidates.add(val);
+        }
+        return candidates.size===1?[...candidates][0]:null;
+    }
     // An outer object can retain a sprite pointer and install a callback
     // in a separate direct call. The same object register must reach both
     // calls; the constructor binds +24 to the very arena the dispatcher
@@ -1124,6 +1227,8 @@ function registeredCallbacks(rom,layouts=[],taskRoots=[]){
         const pool=((setter+72)&~3)+4*(h(setter+68)&255);
         if(ov(pool,4,setter,84)||ov(pool,4,off,4))continue;
         targets.add(t);
+        const followup=retainedSpritePhase(p,owner,arena,t);
+        if(followup)targets.add(followup);
         if(targets.size>256)return new Set();
     }
     for(const t of require("./thumb-task-flow").spriteFollowups(rom,roots,taskRoots,creators))targets.add(t);
