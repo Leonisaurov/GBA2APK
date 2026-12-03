@@ -99,6 +99,27 @@ function tileTransitionOffsetLane(dir,rows,frames,link,afterCompare=false){
     return "{"+c+"}";
 }
 
+// The pointer read retires after both original offset reads. Admit only
+// the live, known non-FFFF frame offset in that row's own frame bank;
+// an earlier raw fallback or overlay is never replaced with a guessed offset.
+function tileTransitionGraphicsPointerLane(dir,rows,frames,link){
+    let c="int bank=-1,backing=-1;if(R[14]=="+hexLiteral(link)+"){switch(g.copyStackWord(4)){";
+    frames.forEach((f,variant)=>{
+        c+="case "+hexLiteral(f.base)+":switch(R[5]){";
+        f.offsets.forEach((offset,i)=>{
+            if(offset===65535||offset<0||(offset&31)||offset>1024)return;
+            c+="case "+hexLiteral(f.base+4*i)+":if(R[1]=="+offset+")bank="+variant+";break;";
+        });
+        c+="}break;";
+    });
+    c+="}if(bank>=0)switch(R[4]){";
+    rows.forEach((r,i)=>{
+        c+="case "+hexLiteral(dir+12*i)+":if(bank=="+r.variant+")backing="+hexLiteral(r.graphics)+";break;";
+    });
+    c+="}}R[0]=backing<0?g.rw(R[4]+4):g.readProvedCartWord(R[4]+4,backing);";
+    return "{"+c+"}";
+}
+
 // The two duration loads retire at distinct sites. Only the advance
 // reads the zero terminator; never mint backing for a reserved byte.
 function tileTransitionDelayLane(dir,rows,frames,returnLink,arena,advance){
@@ -356,6 +377,12 @@ function tileTransitionDirectories(rom){
                 // Reuse the proved frame backing only for the original
                 // second LDRH. The next original +4 pointer is not this lane.
                 sites.set(ROM+draw+36,tileTransitionOffsetLane(dir,rows.length,typed,task.link,true));
+                // Keep the second original LDRH and the following
+                // source address arithmetic unchanged. The row pointer
+                // supports no other resource reads or transfer authority.
+                if(exact(draw+36,0x8869,0x6860,0x1840)){
+                    sites.set(ROM+draw+38,tileTransitionGraphicsPointerLane(dir,rows,typed,task.link));
+                }
                 if(task.continuation&&!allData.some(([v,m])=>over(task.worker+38,60,v,m))){
                     const delays=frames.map(f=>({base:ROM+f.start,delays:Array.from({length:f.n/4},(_,i)=>b(f.start+i*4))}));
                     sites.set(ROM+task.worker+50,tileTransitionDelayLane(dir,rows.length,delays,task.returnLink,task.taskBase,false));
@@ -2014,4 +2041,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit,encounterReaders,tileTransitionOffsetLane,tileTransitionDelayLane};
+module.exports={prepare,emit,encounterReaders,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};

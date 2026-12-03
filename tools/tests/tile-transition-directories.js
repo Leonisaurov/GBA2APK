@@ -103,9 +103,9 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
         w(p+4,BASE+pix+0x200*i);w(p+8,BASE+attrs+8*i);
         rom.fill(i*2+1,attrs+8*i,attrs+8*i+8);
     });
-    const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42,BASE+restore+6,BASE+draw+36],sites=b=>prepare(b).sites;
+    const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42,BASE+restore+6,BASE+draw+36,BASE+draw+38],sites=b=>prepare(b).sites;
     let result=sites(rom);
-    assert.equal(result.size,7);assert(owned.every(p=>result.has(p)));
+    assert.equal(result.size,8);assert(owned.every(p=>result.has(p)));
     assert.match(result.get(owned[0]),/readProvedCartWord/);
     assert(result.get(owned[0]).includes("case 0x"+(BASE+t+40).toString(16)));
     assert(!result.get(owned[0]).includes("case 0x"+(BASE+t+52).toString(16)));
@@ -145,7 +145,9 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     }
     assert.match(result.get(owned[5]),/R\[1\]!=0xffff/);
     assert(!result.get(owned[5]).includes("readProvedCartHalf(0x"+(BASE+fa+2).toString(16)+","));
-    assert(!result.has(BASE+draw+38)); // following graphics pointer
+    assert.match(result.get(owned[6]),/readProvedCartWord/);
+    assert(!result.has(BASE+draw+46)); // independent attributes pointer
+    assert(!result.has(BASE+BIOS)); // original BIOS transfer
     for(const [site,opcode] of [[draw+16,0xd008],[draw+36,0x88a1]]){
         const changed=Buffer.from(rom);changed.writeUInt16LE(opcode,site);
         assert(!sites(changed).has(owned[5]));

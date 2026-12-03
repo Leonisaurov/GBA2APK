@@ -54,6 +54,7 @@ jobs:
           bash tools/tests/tile-transition-frame-lane-jvm.sh
           node tools/tests/tile-transition-delay-lanes.js
           bash tools/tests/tile-transition-delay-lanes-jvm.sh
+          bash tools/tests/tile-transition-graphics-pointer-jvm.sh
           node tools/tests/world-encounter-readers.js
           node tools/tests/script-records.js
           node tools/tests/owned-prefix-thumb-switch.js
