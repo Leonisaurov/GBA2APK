@@ -35,11 +35,22 @@ setup:
  set16 0x05000104,0x03e0
  set16 0x05000182,0x7c00
  set16 0x05000184,0x7fe0
- // 64x32 text, page 24 and 25. Palette nibble is ignored in 8bpp.
- set16 0x0600c03e,0x5201+(0x0400*flips)
- set16 0x0600c800,0xe201+(0x0800*flips)
- set16 0x04000008,0x5880
+ // 64x64 text, pages 24..27: intersect the horizontal and vertical seams.
+ // The `banks` variant changes only the 8bpp-ignored high nibble.
+ .if banks
+ set16 0x0600c7fe,0xa201
+ set16 0x0600cfc0,0x1201+(0x0400*flips)
+ set16 0x0600d03e,0x3201+(0x0800*flips)
+ set16 0x0600d800,0x4201+(0x0c00*flips)
+ .else
+ set16 0x0600c7fe,0x5201
+ set16 0x0600cfc0,0xe201+(0x0400*flips)
+ set16 0x0600d03e,0x7201+(0x0800*flips)
+ set16 0x0600d800,0x9201+(0x0c00*flips)
+ .endif
+ set16 0x04000008,0xd880
  set16 0x04000010,248
+ set16 0x04000012,248
  set16 0x04000000,0x0100
 idle:b idle
 .ltorg

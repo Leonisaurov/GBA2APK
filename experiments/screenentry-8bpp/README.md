@@ -1,22 +1,25 @@
-# 8bpp ScreenEntry across the horizontal page seam
+# 8bpp ScreenEntry across all four screenblocks
 
 Run `bash check.sh MGBA_0_10_5_CORE SCRATCH_DIRECTORY` with GNU ARM
-binutils, Node, Python and a JDK. A tiny original 4 KiB ARM test in
-two variants is translated to two detached blocks. No game data,
-Android or production changes.
+binutils, Node, Python and a JDK. The original 4 KiB ARM fixture
+has three variants and is translated to two detached blocks.
+No game data, Android or production changes.
 
-An ordinary 64×32-cell text BG scrolls to X=248 so the horizontal
-screenblock seam falls at x=8. Both sides select tile 513 at 64 bytes
-per tile. A different tile at index 1 is a decoy for dropping the
-high ScreenEntry index bit. All four source color indices are above
-127. The two ScreenEntries have different nonzero palette bank bits,
-which must be ignored by the 8bpp consumer; colors come from the
-full byte in the tile. On the two sides use H and V flips respectively,
-then clear only the flip bits for the control.
+A 64×64-cell text BG scrolls to X=Y=248, crossing both seams at
+(8,8). All four screenblocks select tile 513 (64-byte stride).
+Tile 1 is a decoy for dropping the high index bit, and all four
+source texel indices are above 127. The quadrants use none,
+H, V and H+V respectively. The control removes only the flips;
+exactly 192 pixels in the three flipped quadrants change.
 
-Independent pixel formula, local pinned mGBA, and Java running
-without its ROM match exactly at F4, 38,400 RGB555 pixels per variant.
-Exactly 128 pixels change between variants and no pixels outside
-the two marked tiles change. This is consumer coverage for the
-horizontal text seam, not resource discovery, 8bpp affine maps,
+A third variant keeps all flips but changes only the four palette-bank
+nibbles. The harness checks the ROM variants are identical except those
+four upper nibbles, with all twelve tile index and flip bits identical,
+and then requires **zero** RGB555 differences. This proves that the
+eight-bit tile indices, not the ScreenEntry's bank nibble, select colors
+for this ordinary 8bpp consumer.
+
+The independent pixel formula, local pinned mGBA, and detached JVM
+match 38,400 RGB555 pixels per variant at F4. This checks the text
+runtime seam and bank invariance, not resource discovery, affine maps,
 dynamic updates or physical hardware timing.
