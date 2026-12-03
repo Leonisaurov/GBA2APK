@@ -83,4 +83,41 @@ function allocationSizes(rom){
     }
     return out;
 }
-module.exports={prepare,allocationSizes};
+// Two consumers extract the independent two-bit OAM shape and size into
+// an 8-byte row. Admit the 12 legal rows, never the reserved shape.
+function pixelDimensions(rom){
+    const out=new Map(),h=p=>rom.readUInt16LE(p),fit=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const seq=(p,words)=>fit(p,2*words.length)&&words.every((v,i)=>v===null||h(p+2*i)===v);
+    const literal=p=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==0x4a00)return null;
+        const a=((p+4)&~3)+4*(h(p)&255);
+        return fit(a,4)?{at:a,base:rom.readUInt32LE(a)}:null;
+    };
+    const width=[[8,16,32,64],[16,32,32,64],[8,8,16,32]],
+        height=[[8,16,32,64],[8,8,16,32],[16,32,32,64]];
+    const shape=[0x0989,0x00c9,0x7868,0x0980,0x0140,0x1809];
+    for(const load of find(rom,0xffff,0x6808,HEADER+46,rom.length-61)){
+        const p=load-46, second=p+102;
+        if(!seq(p,[0xb5f0,0x464f,0x4646,0xb4c0,0x1c05,0x1c0e,0x4690,0x78e9,
+                0x0688,0x0ec7,0x2080,0x0100,0x4681,0x454e,0xd017])||
+            !seq(p+32,[...shape,0x1889,0x6808,0x0204,0x0400])||
+            !seq(p+78,[0x45c8,0xd019,null,0x78e9,...shape,0x3204,0x1889,0x6808,0x0204,0x0400]))continue;
+        const a=literal(p+30),b=literal(p+82);
+        if(!a||!b||a.base!==b.base||(a.base&3)||a.at<second+6||b.at<second+6)continue;
+        const off=a.base-ROM;
+        if(!fit(off,96)||(off<second+6&&off+96>p)||
+            [a.at,b.at].some(q=>q<off+96&&off<q+4))continue;
+        let same=true;
+        for(let s=0;s<3;s++)for(let z=0;z<4;z++){
+            const row=off+8*(s*4+z);
+            if(rom.readUInt32LE(row)!==width[s][z]||rom.readUInt32LE(row+4)!==height[s][z])same=false;
+        }
+        if(!same)continue;
+        const base='0x'+a.base.toString(16);
+        out.set(ROM+load,'R[0]=g.objPixelDimension(R[1],'+base+',0);');
+        out.set(ROM+second,'R[0]=g.objPixelDimension(R[1],'+base+',1);');
+        if(out.size>32)return new Map();
+    }
+    return out;
+}
+module.exports={prepare,allocationSizes,pixelDimensions};

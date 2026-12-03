@@ -1260,6 +1260,14 @@ public final class Game {
         int size=(offset>>>2)&3;
         return offset<16?32<<(2*size):64<<(size==3?4:size);
     }
+    int objPixelDimension(int address,int table,int lane){
+        int delta=address-table-lane*4;
+        if((lane&~1)!=0||delta<0||delta>=96||(delta&7)!=0)return rw(address);
+        int row=delta>>>3,shape=row>>>2,size=row&3;
+        int extent=shape==0?8<<size:
+            ((shape==1)==(lane==0))?(size==0?16:size==3?64:32):8<<Math.max(0,size-1);
+        return readProvedCartWord(address,extent);
+    }
     private static final int[] Q8_SINE_QUARTER = q8SineQuarter();
     private static int[] q8SineQuarter(){
         int[] out=new int[65];

@@ -49,6 +49,7 @@ const scalarModule=noCartridge?require("./bounded-scalar-fields"):null;
 const newScalarProof=scalarModule?.(rom),scalarFieldSites=new Set(),pointerCopies=scalarModule?.stringPointerCopies(rom);
 const directText=scalarModule?.stringConsumerLiterals(rom)??[];
 const kickTables=scalarModule?.kickTables(rom),coordinatePairs=scalarModule?.periodicCoordinatePairs(rom);
+const objectBytePairs=scalarModule?.countedObjectBytePairs(rom);
 const cLocaleCase=scalarModule?.cLocaleCaseConversion(rom);
 const toncSine=scalarModule?.toncSineSamples(rom);
 const compactActionModule=noCartridge?require("./compact-action-lists"):null;
@@ -460,6 +461,7 @@ const oamModule=noCartridge?require("./oam-template"):null;
 const oamTemplate=oamModule?oamModule.prepare(rom):null;
 const objModule=noCartridge?require("./obj-pivot-layout"):null;
 const objPivot=objModule?.prepare(rom),objAllocationSizes=objModule?.allocationSizes(rom);
+const objPixelDimensions=objModule?.pixelDimensions(rom);
 const sineLowering=noCartridge?require("./q8-sine-lowering"):null;
 const q8Sine=sineLowering?.prepare(rom),q12Sine=sineLowering?.prepareQ12(rom);
 const paletteBufferModule=noCartridge?require("./palette-buffer-copy"):null;
@@ -1392,6 +1394,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
       }
       if(objPivot&&objPivot.has(a))c=objPivot.get(a);
       if(objAllocationSizes?.has(a))c=objAllocationSizes.get(a);
+      if(objPixelDimensions?.has(a))c=objPixelDimensions.get(a);
       if(q8Sine&&q8Sine.has(a))c=q8Sine.get(a);
       if(q12Sine?.has(a))c=q12Sine.get(a);
       if(spriteLayout?.plans.length&&spriteLayout.tagReads.has(a))c=spriteLayout.tagReads.get(a);
@@ -1480,7 +1483,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
           ["gbfs-effects",gbfsEffect?.sites.get(a)],["maxmod-directory",maxmodDirectory?.sites.get(a)],["maxmod-instrument-direct",maxmodInstrument?.directSites?.get(a)],["maxmod-sample-direct",maxmodSample?.updater?.sites.get(a)],["maxmod-ui-effect",maxmodPcm?.thumbSites?.get(a)],["maxmod-sine",maxmodPitch?.sine?.get(a)],["maxmod-fraction",maxmodPitch?.fraction?.sites.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
           ["vram-tile-table",vramUploads?.tableSites.get(a)],["connected-tile-index",vramUploads?.edgeLookupSites.get(a)],["tile-pointer-row",vramUploads?.pointerLookupSites.get(a)],["tagged-slice",taggedSlices?.sites.get(a)],
           ["packed-slice",sliceTiles?.sites.get(a)],["atlas-index",atlasIndices?.sites.get(a)],
-          ["compact-action-lists",compactActions?.sites.get(a)],["signed-displacement-pairs",kickTables?.get(a)],["periodic-coordinate-pairs",coordinatePairs?.get(a)],["c-locale-case",cLocaleCase?.get(a)],["tonc-sine",toncSine?.get(a)],["scalar-field",field],
+          ["compact-action-lists",compactActions?.sites.get(a)],["signed-displacement-pairs",kickTables?.get(a)],["periodic-coordinate-pairs",coordinatePairs?.get(a)],["counted-object-byte-pairs",objectBytePairs?.get(a)],["c-locale-case",cLocaleCase?.get(a)],["tonc-sine",toncSine?.get(a)],["scalar-field",field],
         ],auditPath?`thumb:${a}`:undefined);
       }
       const initPlan=rootedInitSites.get(a);
@@ -2871,7 +2874,8 @@ if (javaDir) {
       graphics:{tilemaps:bgTilemaps?.maps.size??0,bgLayoutGroups:bgLayer?.plans.length??0,
         directTypedVideoAssets:video?.records.length??0,directTypedVideoEvidence:video?(videoArg===-1?"static-loader-layout":"diagnostic-observations"):"none",
         windowBorderTransfers:windowBorder?.plans.length??0,
-        objAllocationSizeSites:objAllocationSizes?.size??0,spriteLayoutGroups:spriteLayout?.plans.length??0,indexedSpriteDescriptors:indexedSprites?.rows.size??0,allocatedLz77Assets:heapLz?.assets.size??0,
+        objAllocationSizeSites:objAllocationSizes?.size??0,objPixelDimensionSites:objPixelDimensions?.size??0,
+        spriteLayoutGroups:spriteLayout?.plans.length??0,indexedSpriteDescriptors:indexedSprites?.rows.size??0,allocatedLz77Assets:heapLz?.assets.size??0,
         compressedSheetAssets:compressedSprites?.assets.size??0,
         rawSheetGroups:compressedSprites?.raw.rawPlans.length??0},
       audio:{playerGroups:audioPlayers?.plans.length??0,musicStreamsAccepted:mp2k?.accepted??0,

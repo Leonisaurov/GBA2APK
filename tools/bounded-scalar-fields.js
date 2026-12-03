@@ -2351,3 +2351,53 @@ module.exports.toncSineSamples=function(rom){
     }
     return sites;
 };
+
+// A counted setup loop loads two unsigned byte parameters per object.
+// Admit the exact two readers only, with a live cursor/counter guard.
+module.exports.countedObjectBytePairs=function(rom){
+    const ROM=0x08000000,find=require('./halfword-candidates'),sites=new Map();
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length,h=p=>rom.readUInt16LE(p),
+        seq=(p,a)=>fit(p,2*a.length)&&a.every((x,i)=>x===null||h(p+2*i)===x);
+    const call=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    for(const p of find(rom,0xf807,0x7801,0xc0+30,rom.length-17)){
+        const first=h(p),cursor=first>>>3&7,head=p-30,latch=p+8;
+        if(cursor<4||first!==(0x7801|(cursor<<3))||h(p+2)!==(0x7842|(cursor<<3)))continue;
+        const bump=h(latch+2),counter=bump>>>8&7,cmp=h(latch+4),bound=cmp&255,back=h(latch+6);
+        if(counter<4||cursor===counter||[4,7].includes(cursor)||[4,7].includes(counter)||
+            h(latch)!==(0x3002|(cursor<<8))||bump!==(0x3001|(counter<<8))||
+            (cmp&0xff00)!==(0x2800|(counter<<8))||(back&0xff00)!==0xdd00||
+            latch+10+((back<<24)>>23)!==head+8||bound<1||bound>23||
+            !seq(latch+8,[0xbcf0,0xbc01,0x4700]))continue;
+        // The corresponding loop indexes a single object-pointer array;
+        // a separate setup call and one publication precede the pair.
+        if(!seq(head,[0xb5f0,0x1c07,0x2000|(counter<<8),null,
+            0x0080|(counter<<3),0x1c3c,null,0x1824,0x6820,0x2101,null,null,0x6820,null,0x61c1])||
+            (h(head+12)&0xff00)!==0x3400||(h(head+12)&3)||
+            (h(head+6)&0xff00)!==(0x4800|(cursor<<8))||(h(p-4)&0xff00)!==0x4900)continue;
+        const setup=call(head+20),sink=call(p+4);
+        if(!fit(setup,2)||!fit(sink,16)||setup===sink)continue;
+        const x=h(sink),y=h(sink+2),flag=h(sink+4),xf=(x>>>6&31)*2,yf=(y>>>6&31)*2;
+        if((x&0xf83f)!==0x8001||(y&0xf83f)!==0x8002||xf===yf||
+            (flag&0xff00)!==0x3000||[xf,xf+1,yf,yf+1].includes(flag&255)||
+            !seq(sink+6,[0x7801,null,0x4311,0x7001,0x4770]))continue;
+        const mask=h(sink+8);
+        if((mask&0xff00)!==0x2200||!(mask&255)||((mask&255)&((mask&255)-1)))continue;
+        const lp=((head+10)&~3)+4*(h(head+6)&255),cp=(p&~3)+4*(h(p-4)&255);
+        if(!fit(lp,4)||!fit(cp,4)||lp<latch+14||cp<latch+14||lp===cp)continue;
+        const base=rom.readUInt32LE(lp),tg=rom.readUInt32LE(cp),off=base-ROM,count=bound+1,bytes=count*2;
+        if(!fit(off,bytes)||!(tg&1)||!fit((tg&~1)-ROM,2)||[lp,cp,setup,sink,(tg&~1)-ROM].some((q,i)=>
+            overlap(off,bytes,q,i===3?16:i<2?4:2))||overlap(off,bytes,head,latch+14-head))continue;
+        const pairs=Array.from({length:count},(_,i)=>[rom.readUInt8(off+2*i),rom.readUInt8(off+2*i+1)]);
+        const hex='0x'+base.toString(16),r='R['+cursor+']',i='R['+counter+']';
+        for(let lane=0;lane<2;lane++){
+            const value=pairs.reduceRight((a,row,j)=>j===bound?String(row[lane]):i+'=='+j+'?'+row[lane]+':'+a,'');
+            const at=ROM+p+2*lane,guard='Program.NO_CARTRIDGE&&'+i+'>=0&&'+i+'<='+bound+'&&'+r+'=='+hex+'+2*'+i;
+            if(sites.has(at))return new Map();
+            sites.set(at,{guard,assignment:'R['+(lane+1)+']=g.readProvedCartByte('+r+'+'+lane+',('+value+'));'});
+        }
+        if(sites.size>32)return new Map();
+    }
+    return sites;
+};
