@@ -1295,11 +1295,20 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
       }
       if(serializerPacketLengths?.has(a))c=serializerPacketLengths.get(a);
       if(effectCallbacks?.sites.has(a)){
-        const {base,reg,address=reg,bankReg,byte,half,delta=0,writeback}=effectCallbacks.sites.get(a);
+        const {base,reg,address=reg,bankReg,byte,half,delta=0,writeback,provedPhase,baseRegister}=effectCallbacks.sites.get(a);
         const addr=writeback===undefined?`R[${address}]${delta?`+${delta}`:""}`:`R[${address}]&~3`;
-        c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.${half!==undefined?"effectHalf":byte?"effectByte":"effect"}(g,${addr},${half??base});`:
-          `R[${reg}]=NativeThumbCallbacks.nested(g,R[${address}],R[${bankReg}],${base});`;
-        if(writeback!==undefined)c+=`R[${writeback}]+=4;`;
+        if(provedPhase){
+          const rows=effectCallbacks.banks.get(base);
+          if(c===original&&c!==null&&rows?.length===7&&reg===2&&address===2&&baseRegister===3&&delta===0&&writeback===undefined){
+            const fallback=c;
+            const cases=rows.map((target,i)=>`case ${base+4*i}:R[2]=g.readProvedCartWord(R[2],${target});break;`).join("");
+            c=`if(R[3]==${base}){switch(R[2]){${cases}default:${fallback}break;}}else{${fallback}}`;
+          }
+        }else{
+          c=bankReg===undefined?`R[${reg}]=NativeThumbCallbacks.${half!==undefined?"effectHalf":byte?"effectByte":"effect"}(g,${addr},${half??base});`:
+            `R[${reg}]=NativeThumbCallbacks.nested(g,R[${address}],R[${bankReg}],${base});`;
+          if(writeback!==undefined)c+=`R[${writeback}]+=4;`;
+        }
       }
       if(audioSequences&&audioSequences.sites.has(a))c=audioSequences.sites.get(a);
       if(spriteReset&&spriteReset.sites.has(a)){
