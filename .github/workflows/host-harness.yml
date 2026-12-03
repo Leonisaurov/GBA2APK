@@ -47,6 +47,7 @@ jobs:
           node tools/tests/crt-audit-byte-coverage.js
           node tools/tests/arm-post-pre-startup-audit.js
           node tools/tests/thumb-gnu-startup-copy.js
+          node tools/tests/world-encounter-readers.js
           q8_fixtures=$(mktemp -d)
           node tools/tests/q8-sine.js "$q8_fixtures"
           rm -r -- "$q8_fixtures"

@@ -2,6 +2,81 @@
 const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-candidates");
 const ROM=0x08000000,HEADER=0xc0,hexLiteral=n=>"0x"+(n>>>0).toString(16);
 
+function encounterReaders(rom,start,lookup,keys){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>fit(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const call=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const literal=(p,r)=>fit(p,2)&&(h(p)&0xff00)===(0x4800|r<<8)&&fit(((p+4)&~3)+4*(h(p)&255),4)?
+        w(((p+4)&~3)+4*(h(p)&255)):null;
+    const overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    // After the RNG/%100 prefix, both allowed branches must reach the
+    // original register return with a bounded, immediate ordinal.
+    function selector(f,count){
+        if(!eq(f,[0xb500])||!fit(call(f+2),2)||!eq(f+6,[0x0400,0x0c00,0x2164])||
+            !fit(call(f+12),2)||!eq(f+16,[0x0600,0x0e01]))return false;
+        const states=[[f+20,null]],seen=new Set(),result=new Set();
+        for(let i=0;i<states.length&&i<768;i++){
+            const [p,v]=states[i],key=p+':'+v;
+            if(p<f+20||p>f+196||!fit(p,2))return false;
+            if(seen.has(key))continue;
+            seen.add(key);
+            const op=h(p),fmt=op&0xf800;
+            if(eq(p,[0xbc02,0x4708])){if(v===null||v>=count)return false;result.add(v);continue;}
+            const branch=(op&0xf000)===0xd000;
+            if(branch||fmt===0xe000){
+                if(branch&&(op>>>8&15)>=14)return false;
+                const t=p+4+(branch?((op<<24)>>23):((op<<21)>>20));
+                if(t<=p)return false;
+                states.push([t,v]);if(branch)states.push([p+2,v]);continue;
+            }
+            if(fmt===0x2800){states.push([p+2,v]);continue;}
+            if(fmt===0x2000){states.push([p+2,(op>>>8&7)!==0?v:op&255]);continue;}
+            if(fmt===0x3800){states.push([p+2,(op>>>8&7)!==0?v:null]);continue;}
+            if(fmt===0x0000||fmt===0x0800||fmt===0x1800){states.push([p+2,(op&7)!==0?v:null]);continue;}
+            return false;
+        }
+        return states.length<=768&&result.size===count;
+    }
+    const consumers=[];
+    for(const p of find(rom,0xffff,0x6805,HEADER+34,rom.length-104)){
+        const f=p-34;
+        if(!eq(f,[0xb570,0x1c06,0x2000,0x7030])||call(f+8)!==lookup||
+            !eq(f+12,[0x0400,0x0c03])||literal(f+16,0)!==65535||
+            !eq(f+18,[0x4283,0xd00d])||literal(f+22,2)!==start||
+            !eq(f+24,[0x0099,0x18c9,0x0089,0x1d10,0x1808,0x6805,0x3208,0x1889,0x680c,
+                0x2d00,0xd108,0x2c00,0xd109,0x2000,0xe027])||
+            !eq(f+64,[0x2c00,0xd107,0xe018,0x2001,0x7030])||!eq(f+78,[0x0600,0x6861,0xe015])||
+            !eq(f+106,[0x2001,0x7030])||!eq(f+114,[0x0600,0x6861,0xe003])||
+            !eq(f+124,[0x0600,0x6869,0x0d80,0x1840,0x8840,0xbc70,0xbc02,0x4708]))continue;
+        const water=call(f+74),land=call(f+120);
+        if(water!==call(f+110)||!selector(water,5)||!selector(land,12))continue;
+        consumers.push(f);
+    }
+    if(!consumers.length||consumers.length>8)return null;
+    const rows=[],info=new Map(),species=new Map(),arrays=new Map(),table=start-ROM;
+    for(let i=0;i<keys.length-1;i++)for(let kind=0;kind<2;kind++){
+        const pointer=w(table+20*i+4+4*kind);
+        if(!pointer){rows.push(0);continue;}
+        const off=pointer-ROM,arity=kind?5:12;
+        if(pointer&3||!fit(off,8)||w(off)>100||overlap(off,8,table,20*keys.length))return null;
+        const base=w(off+4),data=base-ROM;
+        if((base&3)||!fit(data,4*arity)||overlap(data,4*arity,table,20*keys.length)||overlap(data,4*arity,off,8))return null;
+        if(consumers.some(f=>overlap(off,8,f,140)||overlap(data,4*arity,f,140)))return null;
+        const old=info.get(pointer);
+        if(old&&old!==base)return null;
+        info.set(pointer,base);rows.push(pointer);
+        arrays.set(base,Math.max(arrays.get(base)??0,4*arity));
+        for(let n=0;n<arity;n++){
+            const p=data+4*n,low=rom.readUInt8(p),high=rom.readUInt8(p+1),id=h(p+2);
+            if(!low||low>high||high>100||id<1||id>1023)return null;
+            species.set(base+4*n+2,id);
+        }
+    }
+    if(species.size>4096||[...info.keys()].some(a=>[...arrays].some(([b,n])=>overlap(a,8,b,n))))return null;
+    return {rows,info,species,consumers};
+}
+
 function prepare(rom){
     const plans=[],sites=new Map(),copies=new Map(),targetsBySite=new Map(),tileSources=[],paletteSources=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((op,i)=>h(p+2*i)===op);
@@ -468,7 +543,7 @@ function prepare(rom){
                     r.every(x=>!x)||r.some(x=>x!==0&&(!ptr(x,8)||x>=start)))break;
                 keys.push(g|(m<<8));
             }
-            if(closed)mapResources.set(start,{keys,reader:a});
+            if(closed)mapResources.set(start,{keys,reader:a,encounters:encounterReaders(rom,start,a,keys)});
         }
         // Map script triggers are short tagged pointer lists. Accept
         // only complete lists from headers already proved above, and
@@ -1032,6 +1107,13 @@ function prepare(rom){
             const field=off===38?1:0;
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.resourceKey${n}(g,R[${src}]+${field},${hexLiteral(start)});`);
         }
+        for(const [base,{encounters}] of mapResources)if(encounters)for(const f of encounters.consumers){
+            sites.set(ROM+f+34,`R[5]=NativeWorldLayout.encounterRef${n}(g,R[0],${hexLiteral(base)});`);
+            sites.set(ROM+f+40,`R[4]=NativeWorldLayout.encounterRef${n}(g,R[1],${hexLiteral(base)});`);
+            for(const [off,reg] of [[80,4],[116,4],[126,5]])
+                sites.set(ROM+f+off,`R[1]=NativeWorldLayout.encounterSlots${n}(g,R[${reg}],${hexLiteral(base)});`);
+            sites.set(ROM+f+132,`R[0]=NativeWorldLayout.encounterSpecies${n}(g,R[0]+2,${hexLiteral(base)});`);
+        }
         if(triggers.size)for(const a of triggerReaders)for(const [off,dst,field] of [[14,0,0],[38,0,0],[40,1,1],[46,1,2],[52,1,3]]){
             sites.set(ROM+a+off,`R[${dst}]=NativeWorldLayout.trigger${n}(g,R[2]+${field});`);
         }
@@ -1253,6 +1335,34 @@ function emit(dir,plans){
                 out.push(`case ${hex(base)}:if(d<${20*keys.length})return (M${i}_${base}[d/20]>>>(8*(d%20)))&255;break;`);
             out.push("}return g.rb(p);}");
         }
+        const encounterBanks=[...p.mapResources].filter(([,r])=>r.encounters);
+        if(encounterBanks.length){
+            function encounterArray(name,values){
+                const parts=[];
+                for(let j=0;j<values.length;j+=192){
+                    const part=name+'Chunk'+(j/192);
+                    out.push(`private static int[] ${part}(){return new int[]{${values.slice(j,j+192).map(hexLiteral)}};}`);
+                    parts.push(part+'()');
+                }
+                out.push(`private static final int[] ${name}=combine(new int[][]{${parts}},${values.length});`);
+            }
+            for(const [b,{encounters:e}] of encounterBanks){
+                const id=i+'_'+b,info=[...e.info].sort((a,b)=>a[0]-b[0]),species=[...e.species].sort((a,b)=>a[0]-b[0]);
+                encounterArray('EL'+id,e.rows);
+                encounterArray('EI'+id,info.map(a=>a[0]));encounterArray('ET'+id,info.map(a=>a[1]));
+                encounterArray('ES'+id,species.map(a=>a[0]));encounterArray('EV'+id,species.map(a=>a[1]));
+            }
+            out.push(`static int encounterRef${i}(Game g,int p,int b){int d=p-b;if(d>=0&&(d%20==4||d%20==8))switch(b){`);
+            for(const [b,{encounters:e}] of encounterBanks)
+                out.push(`case ${hexLiteral(b)}:if(d<${10*e.rows.length})return g.readProvedCartWord(p,EL${i}_${b}[2*(d/20)+(d%20==8?1:0)]);break;`);
+            out.push("}return g.rw(p);}",`static int encounterSlots${i}(Game g,int p,int b){int k;switch(b){`);
+            for(const [b] of encounterBanks)
+                out.push(`case ${hexLiteral(b)}:k=java.util.Arrays.binarySearch(EI${i}_${b},p);if(k>=0)return g.readProvedCartWord(p+4,ET${i}_${b}[k]);break;`);
+            out.push("}return g.rw(p+4);}",`static int encounterSpecies${i}(Game g,int p,int b){int k;switch(b){`);
+            for(const [b] of encounterBanks)
+                out.push(`case ${hexLiteral(b)}:k=java.util.Arrays.binarySearch(ES${i}_${b},p);if(k>=0)return g.readProvedCartHalf(p,EV${i}_${b}[k]);break;`);
+            out.push("}return g.ldrh(p);}");
+        }
         if(p.triggers.size){
             const data=[...p.triggers.values()].sort((a,b)=>a.addr-b.addr);
             for(const [suffix,field] of [["A","addr"],["K","tag"],["P","target"]]){
@@ -1426,4 +1536,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit};
+module.exports={prepare,emit,encounterReaders};
