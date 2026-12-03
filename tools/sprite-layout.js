@@ -126,6 +126,24 @@ function prepare(rom,taskCatalog=new Map(),fadePlans=[]){
             if(preservesArgument(x))continue;
             break;
         }
+        if(!ref){
+            // The frame's first call can receive an immutable template via
+            // a saved low register. Do not walk through an earlier call;
+            // later uses of the descriptor still guard the live address.
+            for(let q=p-2;q>=Math.max(HEADER+4,p-8);q-=2){
+                const op=h(q),reg=op>>>3&7;
+                if((op&0xffc7)===0x1c00&&reg>=4){
+                    const load=q-2,head=h(load-2);
+                    if((head&0xff00)===0xb500&&(head&(1<<reg))&&
+                        (h(load)&0xff00)===(0x4800|(reg<<8))){
+                        const literal=lit(load);
+                        if(literal&&literal.a>=p+4){ref=literal;definition=load;}
+                    }
+                    break;
+                }
+                if((op&0xf800)!==0x2000||(op>>>8&7)===0||(op>>>8&7)>3)break;
+            }
+        }
         const refs=ref?[[ref,definition]]:[],q=definition;
         const proof=owned.get(p);
         if(proof){

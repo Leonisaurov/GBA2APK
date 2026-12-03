@@ -39,6 +39,23 @@ for(const [id,entry,f,builder,tpl] of [[0,0x240,0x320,0x570,0xa00],[1,0x278,0x37
     w(anim,ROM+tpl+0x40);w(affine,ROM+tpl+0x44);w(tpl+0x40,65535);w(tpl+0x44,32767);
     const app=api.prepare(b);
     assert.equal(app.plans.length,1);assert.equal(app.sites.size,11);
+    const saved=Buffer.from(b),r=4+id*2, savedPool=entry+0x30;
+    const s=(p,v)=>saved.writeUInt16LE(v,p);
+    s(entry,0xb500|(1<<r));s(entry+2,0x4800|(r<<8)|((savedPool-((entry+6)&~3))/4));
+    s(entry+4,0x1c00|(r<<3));s(entry+6,0x2106);s(entry+8,0x2224);s(entry+10,0x2302);
+    const delta=f-entry-16;
+    s(entry+12,0xf000|((delta>>12)&2047));s(entry+14,0xf800|((delta>>1)&2047));
+    s(entry+16,0xe7fe);
+    assert.equal(api.prepare(saved).plans[0]?.rows.get(ROM+tpl)?.oam,ROM+oam);
+    for(const edit of [
+        x=>x.writeUInt16LE(0xb500,entry),x=>x.writeUInt16LE(0x1c00,entry+4),
+        x=>x.writeUInt16LE(0x2007,entry+6),x=>x.writeUInt16LE(0xd000,entry+8),
+        x=>x.writeUInt16LE(0xf800|(((delta+2)>>1)&2047),entry+14),
+        x=>x.writeUInt32LE(0x04000000,tpl+4),
+    ]){
+        const other=Buffer.from(saved);edit(other);
+        assert.ok(!api.prepare(other).plans.some(p=>p.rows.has(ROM+tpl)));
+    }
     for(const m of [
         x=>x.writeUInt32LE(ROM+tpl+1,entry+0x30),x=>x.writeUInt16LE(0x68c8,builder+0x60),
         x=>x.writeUInt32LE(0x04000000,tpl+4),x=>x.writeUInt32LE(0x080000d0,tpl+12),
