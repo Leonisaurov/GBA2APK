@@ -150,6 +150,28 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
     ss(button+22,[0x7800,0x2802,0xd102]);litLong(button+28,1,button+60,arena+8);
     ss(button+30,[0x2000,0x7008]);litLong(button+34,1,button+64,ROM+veneer+1);
     hh(button+36,0x1c20);bb(button+38,run-16);ss(button+42,[0x2001,0xbc10,0xbc02,0x4708]);
+    // Three original native-yield continuations derived from the exact
+    // mode-2 context load. None is part of the script's byte catalog.
+    const lockYield=0x5c00+id*0x240,waitYield=lockYield+0x40,buttonYield=lockYield+0x80,
+        yieldBranch=lockYield+0x140;
+    ss(run+12,[0xdc02,0x2800,0xd00e,0xe030,0x2802,0xd12e,0x6860,0x2800,0xd00d]);
+    bb(run+30,yieldBranch);hh(yieldBranch,0x4700);
+    ss(run+34,[0x0600,0x0e00,0x2801,0xd125,0x7060]);
+    ww(wait+24,ROM+waitYield+1);ww(lock+28,ROM+lockYield+1);ww(button+64,ROM+buttonYield+1);
+    ss(lockYield,[0xb500,0,0,0,0x0600,0x2800,0xd106,0,0,0x2001,0xe003,0,0,0,0x2000,0xbc02,0x4708]);
+    litLong(lockYield+2,0,lockYield+24,ROM+veneer+1);
+    bb(lockYield+4,veneer);bb(lockYield+14,veneer);
+    ss(waitYield,[0xb500,0,0x7800,0x2800,0xd004,0x2000,0xe003,0,0,0,0x2001,0xbc02,0x4708]);
+    litLong(waitYield+2,0,waitYield+16,arena+16);
+    ss(buttonYield,[0xb510,0,0x8dc1,0x2001,0x4008,0x2800,0xd13d,0x2002,0x4008,0x2800,0xd139,
+        0,0x6820,0,0,0x0600,0x0e00,0x2801,0xd123,0x6820,0,0,0x0600,0x0e04,0x1c20,
+        0,0,0x2c00,0xd019,0,0x7800,0x2802,0xd015,0,0,0x1c20,0x3809,0x0600,0x0e00,0x2801,0xd908,
+        0,0,0xe018,0,0,0,0,0,0,0,0,0,0,0xe00d,0,0,0x0600,0x0e00,0x2801,0xd003,0,0x7800,
+        0x2802,0xd10c,0,0x7808,0x2878,0xd106,0x2001,0xe007,0,0,0,0,0,0x3001,0x7008,0x2000,0xbc10,0xbc02,0x4708]);
+    litLong(buttonYield+2,0,buttonYield+88,arena+32);litLong(buttonYield+22,4,buttonYield+92,arena);
+    litLong(buttonYield+58,0,buttonYield+96,arena+4);litLong(buttonYield+122,0,buttonYield+144,arena+4);
+    litLong(buttonYield+130,1,buttonYield+148,arena+8);
+    for(const d of [26,40,50,66,82,100,104,110])bb(buttonYield+d,veneer);
     hh(release,0xb500);bb(release+2,veneer);ss(release+6,[0x20ff,0x2100,0x2200]);bb(release+12,veneer);
     ss(release+16,[0x1c01,0x0609,0x0e09,0x00c8,0x1840,0x0080]);litLong(release+28,1,release+52,arena+12);
     hh(release+30,0x1840);for(const d of [32,36,40])bb(release+d,veneer);ss(release+44,[0x2000,0xbc02,0x4708]);
@@ -186,6 +208,19 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
         assert(java.includes(`case ${hex(ROM+lastBg)}:return g.readProvedCartByte(p,${loadOp});`));
         assert(!java.includes(`case ${hex(ROM+txt)}:`));
     }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+    const yieldTags=[lockYield,waitYield,buttonYield].map(p=>ROM+p+1);
+    for(const t of yieldTags){
+        assert(bgPlan.targets.has(t));
+        assert(!bgPlan.plans[0].bytes.has(t-1));
+        assert(!prepare(long,bgWorld(new Set())).targets.has(t));
+    }
+    for(const [at,opcode,missing] of [[lockYield+12,0xd006,0],[waitYield+4,0x7840,1],
+        [buttonYield+128,0xd10b,2],[buttonYield+4,0x8d81,2],[run+24,0x68a0,-1],[yieldBranch,0x4708,-1]]){
+        const changed=Buffer.from(long);changed.writeUInt16LE(opcode,at);
+        const proposed=prepare(changed,bgWorld(roots));
+        assert(proposed.plans[0].streams.has(ROM+lastBg));
+        yieldTags.forEach((t,i)=>assert.equal(proposed.targets.has(t),missing!==-1&&missing!==i));
+    }
     assert(!prepare(long,bgWorld(new Set())).plans[0].streams.has(ROM+lastBg));
     for(const mutate of [
         x=>x.writeUInt8(1,lastBg+1),x=>x.writeUInt8(nStd,lastBg+7),x=>x.writeUInt8(loadOp,lastBg+8),

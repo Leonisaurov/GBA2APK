@@ -82,6 +82,45 @@ function prepare(rom,world=[]){
         const thumb=(p,r)=>{
             const v=literal(p,r);return v!==null&&(v&1)!==0&&ok(v-ROM-1,2);
         };
+        // Mode 2 reads only ctx+4, calls through BX R0, and resumes
+        // normal opcode dispatch only on the callback's original boolean 1.
+        const yielded=eq(runner+12,[0xdc02,0x2800,0xd00e,0xe030,0x2802,0xd12e,0x6860,0x2800,0xd00d])&&
+            eq(call(runner+30),[0x4700])&&eq(runner+34,[0x0600,0x0e00,0x2801,0xd125,0x7060]);
+        const ram=(v,n)=>(v>=0x02000000&&v<=0x02040000-n)||(v>=0x03000000&&v<=0x03008000-n);
+        function nativeYield(role,field){
+            if(!yielded)return null;
+            const off={lock:16,"message-wait":2,"button-wait":34}[role];
+            if(off===undefined)return null;
+            const tag=literal(field+off,1),p=tag-ROM-1;
+            let width=0;
+            if(role==="lock"){
+                if(eq(p,[0xb500])&&thumb(p+2,0)&&direct(call(p+4))&&
+                    eq(p+8,[0x0600,0x2800,0xd106])&&direct(call(p+14))&&
+                    eq(p+18,[0x2001,0xe003,0])&&eq(p+28,[0x2000,0xbc02,0x4708]))width=34;
+            }else if(role==="message-wait"){
+                const busy=literal(p+2,0);
+                if(ram(busy,1)&&eq(p,[0xb500])&&
+                    eq(p+4,[0x7800,0x2800,0xd004,0x2000,0xe003,0])&&
+                    eq(p+20,[0x2001,0xbc02,0x4708]))width=26;
+            }else{
+                const keys=literal(p+2,0),ctx=literal(p+22,4),mode=literal(p+58,0),ticks=literal(p+130,1);
+                if((keys&1)||(ctx&3)||!ram(keys,48)||!ram(ctx,4)||!ram(mode,1)||!ram(ticks,1)||
+                    ctx!==literal(field+4,0)||mode!==literal(field+20,0)||mode!==literal(p+122,0)||
+                    ticks!==literal(field+28,1))return null;
+                if(eq(p,[0xb510])&&eq(p+4,[0x8dc1,0x2001,0x4008,0x2800,0xd13d,0x2002,0x4008,0x2800,0xd139])&&
+                    eq(p+24,[0x6820])&&eq(p+30,[0x0600,0x0e00,0x2801,0xd123,0x6820])&&
+                    eq(p+44,[0x0600,0x0e04,0x1c20])&&eq(p+54,[0x2c00,0xd019])&&
+                    eq(p+60,[0x7800,0x2802,0xd015])&&eq(p+70,[0x1c20,0x3809,0x0600,0x0e00,0x2801,0xd908])&&
+                    eq(p+86,[0xe018])&&eq(p+108,[0xe00d])&&
+                    eq(p+114,[0x0600,0x0e00,0x2801,0xd003])&&
+                    eq(p+124,[0x7800,0x2802,0xd10c])&&eq(p+132,[0x7808,0x2878,0xd106,0x2001,0xe007,0])&&
+                    eq(p+152,[0x3001,0x7008,0x2000,0xbc10,0xbc02,0x4708])&&
+                    [26,40,50,66,82,100,104,110].every(d=>direct(call(p+d))))width=164;
+            }
+            if(!width||p<runner+120&&runner<p+width||p<field+(role==="lock"?40:role==="message-wait"?14:50)&&field<p+width||
+                p<base-ROM+4*length&&base-ROM<p+width)return null;
+            return {tag,width};
+        }
         for(let i=0;i<length;i++){
             const target=w(base-ROM+4*i),a=target-ROM-1;
             if(!(target&1)||!ok(a,50))continue;
@@ -118,7 +157,7 @@ function prepare(rom,world=[]){
                 eq(a+16,[0x1c01,0x0609,0x0e09,0x00c8,0x1840,0x0080])&&literal(a+28,1)!==null&&
                 eq(a+30,[0x1840])&&[32,36,40].every(p=>direct(call(a+p)))&&
                 eq(a+44,[0x2000,0xbc02,0x4708]))role="release";
-            if(role)kinds.set(i,{kind:role,target,params,reads,wordRead});
+            if(role)kinds.set(i,{kind:role,target,params,reads,wordRead,nativeYield:nativeYield(role,a)});
         }
         return {kinds,stds,opcodes};
     }
@@ -321,7 +360,7 @@ function prepare(rom,world=[]){
     }
     const messageRoots=new Set(world.flatMap(p=>[...(p.backgroundRoots??[])]));
     for(const model of launches.values()){
-        const standard=new Map(),provedBytes=new Set(),provedHandlers=new Set(),stdSites=new Set();
+        const standard=new Map(),provedBytes=new Set(),provedHandlers=new Set(),stdSites=new Set(),nativeYields=new Set();
         const commands=[...model.streams.values()].flat(),messageCommands=new Map(),owned=new Map(),closed=new Map();
         // Legacy traversal keeps its own 48-stream limit. Admit this
         // bounded family atomically, independently of root order.
@@ -357,6 +396,15 @@ function prepare(rom,world=[]){
                 }
                 for(const a of messageBytes)provedBytes.add(a);
                 commands.push(...messageCommands.values());
+                // Commit these ordinary code roots with their parent batch,
+                // never from a merely recognized command table entry.
+                for(const {nativeYield:y} of messageCommands.values()){
+                    if(!y)continue;
+                    const lo=y.tag-1,hi=lo+y.width;
+                    if([...owned.keys()].some(a=>a>=lo&&a<hi)||
+                        [...model.messages.stds.values()].some(({first,end})=>first<hi&&lo<end))continue;
+                    nativeYields.add(y.tag);
+                }
             }else provedHandlers.clear();
         }
         if(!model.streams.size)continue;
@@ -384,6 +432,7 @@ function prepare(rom,world=[]){
         for(const at of stdSites)sites.set(ROM+at,`R[1]=NativeScriptRecords.standard${i}(g,R[1]);`);
         sites.set(ROM+runner+102,`R[1]=NativeScriptRecords.handler${i}(g,R[1]);`);
         for(const v of callbacks.values())targets.add(v);
+        for(const v of nativeYields)targets.add(v);
     }
     return {plans,sites,targets};
 }
