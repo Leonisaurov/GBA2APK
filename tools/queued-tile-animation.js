@@ -15,6 +15,24 @@ const DRAIN=[0xb570,0x2300,0x4c00,0x1c26,0x7820,0x4283,0xda11,0x4a00,0x4900,0x25
     0x7820,0x4283,0xdbf1,0x2000,0x7030,0xbc70,0xbc01,0x4700];
 const READER=[0xb500,0x0400,0x4a00,0x21e0,0x02c9,0x4001,0x0b89,0x1889,0x6808,0x4900,
     0x2200,0,BL,TAIL,0xbc01,0x4700];
+const MODULO_READER=[0xb510,0x0400,0x0c00,0x4c00,0x2105,BL,TAIL,0x0400,0x0b80,0x1900,
+    0x6800,0x4900,0x2280,BL,TAIL,0xbc10,0xbc01,0x4700];
+// Thumb unsigned long remainder kernel, on its complete nonzero-divisor
+// corridor. Literal #5 in the reader proves the divide-by-zero branch is
+// not reachable. All shifts, comparisons, corrections, back edges and both
+// R0 returns are verified. The compiler leaves this arithmetic untouched.
+const UMOD_NONZERO=[
+    0x2900,0xd058,0x2301,0x4288,0xd200,0x46f7,0xb410,0x2401,0x0724,0x42a1,0xd204,
+    0x4281,0xd202,0x0109,0x011b,0xe7f8,0x00e4,0x42a1,0xd204,0x4281,0xd202,0x0049,
+    0x005b,0xe7f8,0x2200,0x4288,0xd300,0x1a40,
+];
+for(const i of [1,2,3])UMOD_NONZERO.push(0x080c|(i<<6),0x42a0,0xd305,0x1b00,0x469c,
+    0x2400|i,0x41e3,0x431a,0x4663);
+UMOD_NONZERO.push(0x469c,0x2800,0xd003,0x091b,0xd001,0x0909,0xe7d9,0x240e,0x0724,
+    0x4022,0xd101,0xbc10,0x46f7);
+for(const i of [3,2,1])UMOD_NONZERO.push(0x4663,0x2400|i,0x41e3,0x421a,0xd001,
+    0x080c|(i<<6),0x1900);
+UMOD_NONZERO.push(0xbc10,0x46f7);
 const over=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom){
     const fits=(a,n)=>a>=HEADER&&a<=rom.length-n, h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
@@ -101,6 +119,38 @@ function prepare(rom){
                 `(R[4]==${countAddr}&&R[6]==${countAddr}&&g.writeQueuedTileDma(R[2]+8,R[0],${countAddr},${rowBase},R[3],R[1],${src},${dst},"${page.pixels}"))`);
         }
         plans.push(plan);
+        if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
+    }
+    // The small five-frame atlas is separate from the bitmask readers.
+    // Same independently verified producer and deferred consumer, pointer
+    // lanes only: no new DMA backing, handles, or writes are admitted here.
+    for(const p of find(rom,0xffff,0x2105,HEADER+8,rom.length-28)){
+        const a=p-8;
+        if(!match(a,MODULO_READER))continue;
+        const target=at=>at+4+((h(at)<<21)>>9)+2*(h(at+2)&2047);
+        const rem=target(a+10),prod=target(a+26),kernelBytes=UMOD_NONZERO.length*2;
+        if(!fits(rem,kernelBytes+2)||!UMOD_NONZERO.every((v,i)=>h(rem+2*i)===v)||
+            !match(prod,PRODUCER))continue;
+        const table=literal(a+6),dest=literal(a+22),count=literal(prod+10),rows=literal(prod+18);
+        if(!writeableQueue(count,rows)||!safePools(prod,70,[count,rows])||!safePools(a,36,[table,dest]))continue;
+        const drain=drains.get(count.v+":"+rows.v),n=4*32,t=20,tab=table.v-BASE;
+        if(!drain||(dest.v&31)||dest.v<0x06000000||dest.v+n>0x06010000||(tab&3)||!fits(tab,t))continue;
+        const code=[[a,36],[prod,70],[drain.a,60],[rem,kernelBytes]],
+            cells=[table,dest,count,rows,...drain.pools].map(l=>[l.q,4]),
+            spans=[...code,...cells];
+        if(code.some(([x,m],i)=>code.slice(i+1).some(([y,k])=>over(x,m,y,k)))||
+            code.some(([x,m])=>cells.some(([y,k])=>over(x,m,y,k)))||
+            spans.some(([x,m])=>over(tab,t,x,m)))continue;
+        const entries=Array.from({length:5},(_,i)=>w(tab+i*4)),first=entries[0]-BASE;
+        if((first&3)||!fits(first,5*n)||over(first,5*n,tab,t)||
+            spans.some(([x,m])=>over(first,5*n,x,m))||!entries.every((x,i)=>x===entries[0]+i*n))continue;
+        const base=hex(table.v);
+        let c="{int off=R[0]-"+base+";if(R[4]=="+base+"&&off>=0&&off<20&&(off&3)==0){int v=0;switch(off){";
+        entries.forEach((x,i)=>{c+="case "+4*i+":v="+hex(x)+";break;";});
+        c+="}R[0]=g.readProvedCartWord(R[0],v);}else R[0]=g.rw(R[0]);}";
+        const site=BASE+a+20;
+        if(sites.has(site))continue;
+        sites.set(site,c);plans.push({site,source:table.v,destination:dest.v,bytes:n,entries,modulo:5});
         if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
     }
     return pack();
