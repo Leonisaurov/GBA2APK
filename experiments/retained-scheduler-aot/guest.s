@@ -4,6 +4,9 @@
 .ifndef irq_test
 .equ irq_test,0
 .endif
+.ifndef dma_test
+.equ dma_test,0
+.endif
 .global _start, publisher, separator, schedule, worker, finish
 _start: b setup
 .org 0xb2
@@ -54,6 +57,26 @@ irq_wait:
  ldr r2,[r4,#16]
  cmp r2,#0
  beq irq_wait
+ b schedule
+ .elseif dma_test
+ // r2 is the fixture selector read from owner[0]. Arm a one-shot
+ // HBlank DMA3; no IRQ bit and no CPU store at its RAM destination.
+ ldr r3,=0x02003300
+ str r1,[r3]
+ ldr r5,=0x040000d4
+ str r3,[r5]
+ ldr r3,=0x02043208
+ cmp r2,#2
+ bne dma_arm
+ subs r3,#8
+dma_arm:
+ str r3,[r5,#4]
+ ldr r3,=0xa4000001
+ str r3,[r5,#8]
+dma_wait:
+ ldrh r3,[r5,#10]
+ lsrs r3,#15
+ bne dma_wait
  b schedule
  .else
  // Negative: a second store writes the same slot, directly or via mirror.

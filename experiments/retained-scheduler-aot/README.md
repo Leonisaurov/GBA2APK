@@ -84,3 +84,13 @@ provide safe grant reissue through an IRQ, a handler effect proof, DMA/
 restore lifetime validation, or a production Game change. A future less
 conservative policy would require a separately verified IRQ body and
 complete writer coverage, then a newly sampled scheduler grant after return.
+
+`bash check-capability.sh SCRATCH_DIRECTORY --dma` adds three detached
+JVM runs: no DMA, one-shot HBlank DMA3 to a mirrored neighbor, and one-shot
+HBlank DMA3 to the mirrored slot. The CPU only prepares a payload and the DMA
+registers; the scheduler polls completion rather than issuing the RAM write.
+The neighbor's canary changes without invalidating the publication; the slot
+case delivers the existing word, observes all four physical byte lanes after
+publication, and refuses callback without any IRQ or return marker. These
+checks cover this ordinary DMA word transfer through Game.store, not all
+DMA/typed RAM/MMIO/bulk write paths.
