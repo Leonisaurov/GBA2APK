@@ -7,6 +7,9 @@
 .ifndef dma_test
 .equ dma_test,0
 .endif
+.ifndef stmia_test
+.equ stmia_test,0
+.endif
 .global _start, publisher, separator, schedule, worker, finish
 _start: b setup
 .org 0xb2
@@ -83,10 +86,21 @@ dma_wait:
  cmp r2,#2
  bne canonical_write
  ldr r3,=0x02043200
+ .if stmia_test
+ movs r2,#7
+ stmia r3!,{r1,r2}
+ .else
  str r1,[r3]
+ .endif
  b schedule
 canonical_write:
+ .if stmia_test
+ adds r3,r0,#0
+ movs r2,#7
+ stmia r3!,{r1,r2}
+ .else
  str r1,[r0]
+ .endif
  b schedule
  .endif
 schedule:

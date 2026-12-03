@@ -94,3 +94,20 @@ case delivers the existing word, observes all four physical byte lanes after
 publication, and refuses callback without any IRQ or return marker. These
 checks cover this ordinary DMA word transfer through Game.store, not all
 DMA/typed RAM/MMIO/bulk write paths.
+
+### Optional same-value Thumb STMIA clobber
+
+Run `check-capability.sh SCRATCH_DIRECTORY --stmia`. The sibling branches
+replace the scalar rewriting store after publication with an actual
+two-register Thumb-1 STMIA and test both canonical and EWRAM mirror paths.
+The first beat rewrites the existing callback word; the second rewrites
+the same adjacent counter value. The test verifies hardware-model base
+writeback by eight, one dynamic epoch revocation, no private entry or
+return, and preserved slot and counter bytes. The no-clobber control
+still retires the private callback and returns normally. Runtime input
+remains empty and ordinary dispatch cannot call the isolated callback.
+
+This is an opt-in synthetic test of the existing byte sink and guarded
+JVM fixture. The static scheduler inspector still rejects unsupported
+STMIA paths: this test does not extend its decoder, prove arbitrary
+multi-store owners or lifetimes, or enable any production dispatcher.

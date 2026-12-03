@@ -12,6 +12,7 @@ final class GuardProbe {
     public static void main(String[] args){
         require(Program.NO_CARTRIDGE,"runtime ROM");
         int rewrite=Integer.parseInt(args[0]);
+        boolean stmia=args.length==2 && "--stmia".equals(args[1]);
         Game g=new Game(new byte[0]), foreign=new Game(new byte[0]);
         g.ww(OWNER,rewrite);
         RetainedSchedulerGuard proof=RetainedSchedulerGuard.enable(g);
@@ -32,8 +33,9 @@ final class GuardProbe {
         }catch(IllegalStateException e){
             require(e.getMessage().startsWith("bloque sin traducir PC=")&&rewrite!=0,"unexpected failure");
             require(proof.published==1&&proof.privateEntries==0&&proof.revocations==1&&proof.refused==1,"revocation accounting");
+            if(stmia) require(g.R[3]==(rewrite==2?0x02043208:0x02003208),"STMIA base writeback");
             require(g.rw(ROW)==SyntheticSites.WORKER&&g.rw(ROW+4)==7&&g.rw(OWNER+12)==0,"unchanged rewrite state");
-            System.out.println("PASS same-value "+(rewrite==2?"mirror":"direct")+" write revoked the physical-slot epoch");
+            System.out.println("PASS same-value "+(rewrite==2?"mirror":"direct")+(stmia?" STMIA beat":" write")+" revoked the physical-slot epoch");
         }
     }
 }
