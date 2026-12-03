@@ -46,3 +46,37 @@ instruction sequences or title hashes. Unknown inputs should stay
 unsupported with a specific diagnostic, not fall back to embedding
 the ROM. Real games remain independent smoke tests, not the input
 set used to design the rules.
+
+## Front-end runs
+
+Pass exact tools explicitly. GCC and Clang compile the same freestanding
+C source. Zig compiles an independently written Zig source with the same
+observable contract, not Zig's C driver.
+
+```sh
+MGBA_CORE=/path/to/trusted/mgba_libretro.so \
+bash experiments/compiler-matrix/check.sh \
+  --gcc /path/to/arm-none-eabi-gcc \
+  --clang /path/to/clang \
+  --zig /path/to/zig
+```
+
+Each tool builds the two kernels for ARM7TDMI in ARM and Thumb-1.
+For GCC and Clang, variants 0 and 2 mean `-O0` and `-O2`. For Zig,
+they mean `ReleaseSmall` and `ReleaseFast`, not equivalent optimization
+levels. GCC emits assembly and the same GNU ARM toolset assembles and
+links it with the wrapper. Clang and Zig emit ELF objects directly;
+all lanes use the same ARM linker and executable probe. There is no
+dependency on target startup libraries.
+
+Measured [ARM GCC 14.2.1](https://packages.debian.org/trixie/gcc-arm-none-eabi),
+[Clang 19.1.7](https://packages.debian.org/trixie/clang-19) and
+[Zig 0.14.1](https://ziglang.org/download/): 24/24 additional comparisons
+passed in mGBA 0.10.5 and Java without a ROM, with 22 distinct kernel
+machine-code hashes. Across the earlier LLVM run and these language
+front ends, that is 40 combinations and 30 distinct sequences, not
+40 distinct sequences. These two operations are a baseline. They do
+not establish support for all C/Zig programs, resource formats, or
+a full game. The next high-value probes are indexed dispatch, typed
+startup sections and overlapping copy, with independent inputs and
+failures grouped by behavior.
