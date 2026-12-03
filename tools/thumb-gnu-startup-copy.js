@@ -105,7 +105,70 @@ function newlibBins(rom,plan){
     }
     return [...out.values()];
 }
-function collect(rom){
+// Experimental single mutable gain initializer. The default is untouched.
+// Prove the exact aligned first word, both known literal uses, the setter's
+// clamp + store and a 28x gain consumer. Derive the value from the setter,
+// then require that the CRT initializer equals it; don't preserve ROM bytes.
+function scalarGainWord(rom,data){
+    if(!data||data.section!=="data"||data.layout!=="devkitarm-heap-and-constructors"||
+        !Number.isInteger(data.bytes)||data.bytes<4||data.bytes!==data.end-data.dst||
+        ((data.dst|data.src)&3)||data.dst<0x03000000||data.end>0x03007f00||
+        data.src-ROM<0xc0||data.src-ROM+data.bytes>rom.length)return null;
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const fit=(p,n)=>p>=0xc0&&p+n<=rom.length;
+    const lit=(p,reg)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|(reg<<8)))return -1;
+        const q=((p+4)&~3)+(h(p)&255)*4;
+        return fit(q,4)&&w(q)===data.dst?q:-1;
+    };
+    const seq=(p,ops)=>fit(p,2*ops.length)&&ops.every((v,i)=>h(p+2*i)===v);
+    const bl=(p)=>{
+        if(!fit(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800)return -1;
+        return p+4+((h(p)<<21)>>9)+((h(p+2)&2047)<<1);
+    };
+    const a=(data.link&~1)-ROM-10;
+    const startCell=lit(a+2,2),clearCell=lit(a-18,1),srcAt=data.src-ROM;
+    if(startCell<0||clearCell<0)return null;
+    const candidates=[];
+    const codeEnd=Math.min(srcAt,rom.length);
+    let probes=0;
+    for(const p of find(rom,0xffff,0xb510,0xc0,codeEnd-30)){
+        if(++probes>4096)return null;
+        const writerCell=lit(p+2,2);
+        if(writerCell<0||(h(p+4)&0xff00)!==0x2800)continue;
+        const cap=h(p+4)&255;
+        // Bound the domain and require the same cap at the clamp and gain.
+        if(cap<1||cap>100||w(srcAt)!==cap||
+            !seq(p+6,[0xdd06,0x2000|cap,0x6010])||
+            !seq(p+16,[0xbc10,0xbc01,0x4700,0x43c3,0x17db,0x4018,0xe7f5]))continue;
+        const reader=bl(p+12),readerCell=lit(reader,3);
+        if(readerCell<0||!fit(reader,24)||reader+24>codeEnd||!seq(reader+2,[0x681b,0xb5f0,0x2b00])||
+            (h(reader+8)&0xff00)!==0xdd00||
+            !seq(reader+10,[0x00d8,0x1ac0,0x0080,0x0001,0x3900|cap,0x2800|cap])||
+            (h(reader+22)&0xff00)!==0xdd00)continue;
+        candidates.push({p,reader,writerCell,readerCell,cap});
+        if(candidates.length>1)return null;
+    }
+    if(candidates.length!==1)return null;
+    const {p,reader,writerCell,readerCell,cap}=candidates[0];
+    const allowed=new Set([a+2,a-18,p+2,reader]);
+    const cells=new Set([startCell,clearCell,writerCell,readerCell]);
+    // Refuse additional direct references or interior addresses. This is
+    // bounded pre-data evidence, not a whole-program alias claim.
+    for(const q of find(rom,0xf800,0x4800,0xc0,codeEnd-1)){
+        const cell=((q+4)&~3)+(h(q)&255)*4;
+        if(!fit(cell,4))continue;
+        const addr=w(cell);
+        if(addr>=data.dst&&addr<data.dst+4&&(!allowed.has(q)||!cells.has(cell)))return null;
+    }
+    for(let q=0xc0;q+4<=codeEnd;q+=4){
+        const addr=w(q);
+        if(addr>=data.dst&&addr<data.dst+4&&!cells.has(q))return null;
+    }
+    return {site:data.site,link:data.link,src:data.src,dst:data.dst,end:data.dst+4,
+        copyEnd:data.end,kind:"boundedMutableGain",cap};
+}
+function collect(rom,{experimentalScalarGain=false}={}){
     const rows=describe(rom);
     // Discovering an exact linker copy does not classify its contents.
     // Do not route the newer linker layout into legacy raw-word lowering.
@@ -114,6 +177,8 @@ function collect(rom){
         const data=rows.find(r=>r.section==="data"&&r.bytes);
         if(!data)return [];
         const plans=newlibBins(rom,data);
+        const gain=experimentalScalarGain?scalarGainWord(rom,data):null;
+        if(gain)plans.push(gain);
         for(const dst of keyRepeatStartupRecords(rom,{source:data.src,destination:data.dst,bytes:data.bytes},true)){
             const src=data.src+dst-data.dst,at=src-ROM;
             // Canonical libtonc defaults only. Runtime reads and setter
@@ -138,6 +203,10 @@ function emitJava(dir,plans){
         ?`static int word${i}(int index){
 if(index<0||index>=258)throw new IllegalStateException("Newlib malloc bin fuera de rango");
 return index<2?0:${p.dst}+8*((index-2)>>>1);}`
+        :p.kind==="boundedMutableGain"
+        ?`static int word${i}(int index){
+if(index!=0)throw new IllegalStateException("Ganancia mutable fuera de rango");
+return ${p.cap};}`
         :p.kind==="toncRepeat"
         ?`static int word${i}(int index){
 if(index==0)return 0x03ff0000;
@@ -152,4 +221,4 @@ ${methods}
 }
 `);
 }
-module.exports={describe,collect,guard,emitJava};
+module.exports={describe,collect,guard,emitJava,scalarGainWord};

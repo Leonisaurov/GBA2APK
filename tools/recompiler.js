@@ -248,10 +248,13 @@ function lowerBiosVisual(off,thumb,n){
 }
 const typedCrtArg=process.argv.includes("--typed-crt");
 if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
+const typedCrtScalarGain=process.argv.includes("--typed-crt-scalar-gain");
+if(typedCrtScalarGain&&(!typedCrtArg||!javaDir||!auditPath))
+  throw new Error("--typed-crt-scalar-gain requiere Java sin cartucho, --typed-crt y --audit");
 const thumbCrtCallbacks=typedCrtArg?require("./thumb-crt-callbacks"):null;
 const thumbCrtCallbackSites=thumbCrtCallbacks?thumbCrtCallbacks.collect(rom):new Map();
 const thumbGnuStartupCopy=typedCrtArg?require("./thumb-gnu-startup-copy"):null;
-const thumbGnuStartupPlans=thumbGnuStartupCopy?.collect(rom)??[];
+const thumbGnuStartupPlans=thumbGnuStartupCopy?.collect(rom,{experimentalScalarGain:typedCrtScalarGain})??[];
 const thumbGnuStartupGuard=thumbGnuStartupPlans.length?thumbGnuStartupCopy.guard(thumbGnuStartupPlans):null;
 const mode3Copy=typedCrtArg?require("./mode3-bitmap-copies"):null;
 const mode3Bitmaps=mode3Copy?.collect(rom);

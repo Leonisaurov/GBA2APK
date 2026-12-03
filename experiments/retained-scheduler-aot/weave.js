@@ -18,4 +18,5 @@ assert.equal(code.match(entry)?.length,1);
 fs.writeFileSync(codePath,code);
 const p=fs.readFileSync(programPath,"utf8");
 assert.equal([...p.matchAll(/return JavaBlock0\.run\(g, k\);/g)].length,1);
-fs.writeFileSync(programPath,p.replace(/return JavaBlock0\.run\(g, k\);/,"return SchedulerWitness.run(g,k);"));
+const relay=process.argv.includes("--capability")?"RetainedSchedulerGuard":"SchedulerWitness";
+fs.writeFileSync(programPath,p.replace(/return JavaBlock0\.run\(g, k\);/,"return "+relay+".run(g,k);"));

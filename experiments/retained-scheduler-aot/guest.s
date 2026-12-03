@@ -28,7 +28,13 @@ separator:
  ldr r2,[r4]
  cmp r2,#0
  beq schedule
- // Negative: another legitimate guest store writes the same slot/value.
+ // Negative: a second store writes the same slot, directly or via mirror.
+ cmp r2,#2
+ bne canonical_write
+ ldr r3,=0x02043200
+ str r1,[r3]
+ b schedule
+canonical_write:
  str r1,[r0]
  b schedule
 schedule:
