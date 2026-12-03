@@ -10,8 +10,13 @@ exports.loaders=function(rom){
         if(op.every((v,i)=>rom.readUInt16LE(off+i*2)===v))out.push((base+off)|1);
     return out;
 };
+const BITMAP4_BYTES=240*160,BITMAP4_MODE_MASK=0x0497;
 function classify(dest,len,mode,cfg){
     if(dest>=0x05000000&&dest+len<=0x05000400)return "palette";
+    // An indexed frame owns only the complete visible-sized portion of
+    // the inactive page; the tail is padding/other storage, not pixels.
+    if((mode&7)===4&&(mode&0x0400)!==0&&len===BITMAP4_BYTES&&
+        dest===(mode&0x10?0x06000000:0x0600a000))return "bitmap4";
     if((mode&7)!==0||dest<0x06000000||dest+len>0x06010000)return null;
     const off=dest-0x06000000,bgs=cfg.filter((_,i)=>mode&(0x100<<i));
     const maps=bgs.map(v=>((v>>>8)&31)*2048);
@@ -164,6 +169,7 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
             start=at+2;
         }
     }
+    const bitmapFrames=new Set();
     for(const at of calls){
         if(localOnly.has(at)||h(at-2)!==0x469e)continue;
         const offsetMap=layout&&at>=0xca&&h(at-6)===0x1889&&(h(at-10)&0xf83f)===0x6809;
@@ -180,6 +186,24 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
         if(!len||!mapped(off,4+len)||overlap(off,4+len,start,ncode)||
             overlap(off,4+len,target-base,op.length*2)||pools.some(q=>overlap(off,4+len,q,4)))continue;
         let dest=destArg;
+        // A direct packed bitmap upload has a local display ownership
+        // witness, independent of any global text-layer setup: write a
+        // literal DISPCNT immediately before the exact original call.
+        if(!indexed&&len===BITMAP4_BYTES&&h(start-2)===0x8013&&load(start-6,2)===0x04000000){
+            const display=load(start-4,3);
+            const setup=[start-6,start-4].map(slot),all=[...pools,...setup],startSetup=start-6,span=ncode+6;
+            if(display!==null&&display<=0xffff&&classify(dest,len,display,[])==="bitmap4"&&
+                new Set(all).size===all.length&&all.every(q=>!overlap(q,4,startSetup,span)&&
+                    !overlap(q,4,off,4+len)&&!overlap(q,4,target-base,op.length*2))&&
+                !overlap(off,4+len,startSetup,span)&&!overlap(startSetup,span,target-base,op.length*2)){
+                const mode4=display&BITMAP4_MODE_MASK,key=recordKey(target,src,dest);
+                if(bitmapFrames.has(key)||bitmapFrames.size<8){
+                    bitmapFrames.add(key);
+                    if(!add(target,src,dest,len,"bitmap4",null,mode4,0,[0,0,0,0]))return "";
+                }
+                continue;
+            }
+        }
         if(indexed){
             const table=destArg-base,index=(h(start+4)>>>6)&31;
             if(index>=4||!mapped(table,16)||overlap(table,16,off,4+len)||overlap(table,16,start,ncode)||
@@ -322,6 +346,15 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
 
 exports.prepare=function(rom,observations,{verifyLayout=false}={}){
     const entries=new Set(exports.loaders(rom)),sites=new Map(),records=new Map(), conflicted=new Set();
+    const sourceSites=new Map(),layoutModes=new Set();
+    let proved=null,ownedRows=null;
+    function verifyRows(){
+        if(ownedRows===null){
+            proved=exports.discover(rom,sourceSites,layoutModes);
+            ownedRows=new Set(proved.split("\n"));
+        }
+        return ownedRows;
+    }
     for(const row of observations.trim().split(/\r?\n/)){
         if(!/^(?:[\da-f]{8} ){3}(?:[\da-f]{4} ){4}[\da-f]{4}(?: [\da-f]{8})?$/.test(row))throw Error("Observación de vídeo inválida: "+row);
         const fields=row.split(" ").map(n=>parseInt(n,16));
@@ -333,8 +366,16 @@ exports.prepare=function(rom,observations,{verifyLayout=false}={}){
         const actual=staged && dest>=0x03000000 && dest+len<=0x03008000
             ? classify(staged,len,verifyLayout?mode|0x0f00:mode,cfg) : null;
         const kind=staged ? actual==="map"?"map":null : classify(dest,len,mode,cfg), key=src+":"+dest;
-        if(!kind||(records.has(key)&&records.get(key).kind!==kind))conflicted.add(key);
-        if(kind&&!conflicted.has(key))records.set(key,{src,dest,off,count,kind,...(verifyLayout&&kind!=="palette"?{layout:{mode,cfg}}:{})});
+        if(!kind||kind==="bitmap4"&&(!verifyLayout||!verifyRows().has(row))||
+            (records.has(key)&&records.get(key).kind!==kind))conflicted.add(key);
+        if(kind&&!conflicted.has(key)){
+            const prior=records.get(key);
+            if(kind==="bitmap4"&&prior){
+                const alternatives=new Set([...(prior.layout.alternatives||[]),mode&BITMAP4_MODE_MASK]);
+                alternatives.delete(prior.layout.mode);
+                if(alternatives.size)prior.layout.alternatives=[...alternatives];
+            }else records.set(key,{src,dest,off,count,kind,...(verifyLayout&&kind!=="palette"?{layout:{mode,cfg}}:{})});
+        }
     }
     for(const key of conflicted)records.delete(key);
     if(records.size){
@@ -353,8 +394,9 @@ exports.prepare=function(rom,observations,{verifyLayout=false}={}){
             const guards=values.map((v,i)=>`(R[${baseReg}]==${hex(table)} && R[${indexReg}]==${i*4}) ? ${hex(v)} : `).join("");
             sites.set(base+at,`R[${rd}] = `+guards+`g.rw(R[${baseReg}]+R[${indexReg}]);`);
         }
-        for(const p of candidateOffsets(rom,0xffff,0x0080,0xc0,rom.length-37)
-            .concat(candidateOffsets(rom,0xff00,0x4c00,0xc0,rom.length-37))){
+        // The Factory bridge provides restartable paged iterables, not
+        // arrays. Keep the original scan order without flattening pages.
+        for(const [mask,match] of [[0xffff,0x0080],[0xff00,0x4c00]])for(const p of candidateOffsets(rom,mask,match,0xc0,rom.length-37)){
             // Pinta una casilla: dirección de capa, x * 2 + y * 64, STRH.
             if(u16(p)===0x0080&&(u16(p+2)&0xff00)===0x4a00&&
                 [0x1880,0x6800,0x0064,0x1900,0x01ad,0x1940,0x8001].every((v,i)=>u16(p+4+2*i)===v)){
@@ -382,11 +424,11 @@ exports.prepare=function(rom,observations,{verifyLayout=false}={}){
     // entradas deben seguir fallando, no se copia la tabla completa.
     const maps=new Set(Array.from(records.values()).map(r=>r.src));
     if(verifyLayout&&maps.size){
-        const sourceSites=new Map(),layoutModes=new Set();
-        const proved=exports.discover(rom,sourceSites,layoutModes);
+        verifyRows();
         if(proved===observations){
             for(const [site,java] of sourceSites)sites.set(site,java);
             for(const record of records.values())if(record.layout){
+                if(record.kind==="bitmap4")continue;
                 const {mode,cfg}=record.layout;
                 const alternatives=(cfg.join(":")===layoutModes.config?[...layoutModes]:[]).filter(other=>other!==mode&&
                     classify(record.dest,record.count*4,other,cfg)===record.kind);
@@ -451,12 +493,15 @@ exports.emit=function(dir,rom,records){
             }else{
                 for(let k=0;k<4;k++){
                     const b=rom.readUInt8(start+i+k);
-                    words.push(r.kind==="tiles8"?b.toString(16).padStart(2,"0"):(b&15).toString(16)+(b>>>4).toString(16));
+                    words.push(r.kind==="tiles8"||r.kind==="bitmap4"?b.toString(16).padStart(2,"0"):(b&15).toString(16)+(b>>>4).toString(16));
                 }
             }
         }
         r.id=emitted++;
-        const guard=r.layout?[
+        const guard=r.kind==="bitmap4"?
+            `&&(${[r.layout.mode,...(r.layout.alternatives||[])].map(m=>
+                `(g.rh(0x04000000)&${hex(BITMAP4_MODE_MASK)})==${hex(m&BITMAP4_MODE_MASK)}`).join("||")})`:
+            r.layout?[
             r.layout.alternatives?`(${[r.layout.mode,...r.layout.alternatives].map(
                 mode=>`(g.rh(0x04000000)&0x0f07)==${hex(mode&0x0f07)}`).join("||")})`:
                 `(g.rh(0x04000000)&0x0f07)==${hex(r.layout.mode&0x0f07)}`,
@@ -472,7 +517,7 @@ exports.emit=function(dir,rom,records){
         "static int word(Game g,int src,int dest,int offset){int id=asset(g,src-4,dest); if(id<0)return g.rw(src+offset); if(offset<0||(offset&3)!=0)throw new IllegalStateException(\"Offset gráfico inválido\"); switch(id){");
     for(const r of active){
         const width=r.kind==="palette"?12:r.kind==="map"?10:8, step=width*256;
-        j.push(`case ${r.id}: if(offset/4>=${r.count})break; return decode(D${r.id}[offset/1024],(offset%1024)/4*${width},${["palette","map","tiles4","tiles8"].indexOf(r.kind)});`);
+        j.push(`case ${r.id}: if(offset/4>=${r.count})break; return decode(D${r.id}[offset/1024],(offset%1024)/4*${width},${["palette","map","tiles4","tiles8","bitmap4"].indexOf(r.kind)});`);
         r.segments=[];for(let i=0;i<r.letters.length;i+=step)r.segments.push(r.letters.slice(i,i+step));
     }
     j.push("default:break;} throw new IllegalStateException(\"Rango gráfico inválido\");}",
