@@ -44,3 +44,22 @@ only the proposed entry, and account for the one ordinary block each
 displaces. A legitimate generalization must preserve that accounting
 and prove an explicit row-to-field offset and independent scheduler
 ingress; do not equate a matching slot numerically with a live owner.
+
+## Bounded indexed scheduler with a nonzero field
+
+Run `bash check-indexed.sh SCRATCH_DIRECTORY` with the same tools. This
+adds a separate exact linked-guest shape to the disposable preview. It
+derives the modeled owner publication and active byte from the original
+ARM startup, then checks the Thumb publisher and a separate scheduler:
+constant index, unsigned in-range check, stride multiplication, arena
+base, active test, explicit nonzero word field and same path to BX. It
+requires continuous physical RAM and a nonoverlapping owner field. The
+refused branch must halt; unknown paths are not presumed transparent.
+
+The root derives only from this bounded original shape. It does not
+assume the adjacent same-value word is the callback slot. The two linked
+layouts use distinct arenas, indices, strides and field offsets. At the
+same four-block cap each adds its predicted entry and accounts for the
+single displaced block. Three default outputs and audits remain
+byte-identical; all preview Java is discarded. The test does not retire
+guest operations in a JVM, track object generations or grant a call.

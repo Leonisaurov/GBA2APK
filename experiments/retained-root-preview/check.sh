@@ -10,6 +10,7 @@ for f in "$root/tools/"*; do
 done
 # Copy to isolate relative require resolution rather than letting Node follow the planner symlink.
 cp "$self/plan.js" "$d/tools/retained-preview-plan.js"
+cp "$self/indexed-plan.js" "$d/tools/retained-indexed-plan.js"
 ln -s "$root/experiments/retained-scheduler-inspector/inspect.js" "$d/tools/retained-inspector.js"
 node "$self/overlay.js" "$root/tools/recompiler.js" "$d/tools/recompiler.js"
 python3 - "$root/experiments/retained-scheduler-aot/guest.s" "$d" <<'PY'

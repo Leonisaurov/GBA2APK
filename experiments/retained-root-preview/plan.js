@@ -1,6 +1,7 @@
 'use strict';
 // Bounded diagnostic candidate, not a runtime grant nor a title-specific root.
 const inspect=require('./retained-inspector');
+const indexed=require('./retained-indexed-plan');
 const ROM=0x08000000;
 function references(rom,q){
  const half=pc=>{
@@ -24,7 +25,7 @@ function references(rom,q){
 function inspectPlan(rom){
  if(!Buffer.isBuffer(rom)||rom.length>0x1000)return [];
  const r=inspect(rom);
- if(!r.eligible||r.evidence.length!==1)return [];
+ if(!r.eligible||r.evidence.length!==1)return indexed(rom);
  const q=r.evidence[0];
  if(!q.coherent||q.writers.length!==1||q.owners.length!==1||q.escapes.length||
     !Number.isInteger(q.target)||!(q.target&1)||q.writers[0].value!==q.target||
