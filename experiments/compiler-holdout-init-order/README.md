@@ -87,3 +87,9 @@ three lateral edges reject in the recognizer, and the actual JVM
 replay gets through the first frame and rejects a bad slot or enabled
 IME without changing the cursor or loaded register. No title data,
 ELF metadata, Factory enablement or global ingress guarantee.
+
+The Clang reversed-layout test also uses the audited CLI now. Its
+bounded walker permits the balanced saved-R7 frame setup only with the
+matching stack release and no bypass of that release. A changed stack
+reservation is refused before lowering. This does not infer a general
+calling convention.

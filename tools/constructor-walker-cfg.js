@@ -13,6 +13,9 @@ function prove(rom){
     const literal=p=>rom.readUInt32LE(((p+4)&~3)+4*(h(p)&255));
     if((h(start)&0xff00)!==0xb500)return fail("no stack/link save");
     const saved=h(start)&255,veneer=plans[0].thunk-BASE;
+    // Clang's returning walker adds an R7 frame pointer and reserves a
+    // word for alignment. Allow only this paired, saved-register form.
+    const frame=start+6<=end&&(saved&0x80)!==0&&h(start+2)===0xaf03&&h(start+4)===0xb081;
     const pBySite=new Map(plans.map(p=>[p.site-BASE,p]));
     const parents=new Map(), width=new Map(), edgeTable=new Map(), pending=[start];
     const returns=[];
@@ -29,7 +32,7 @@ function prove(rom){
         if(width.size>=256)return fail("node cap");
         width.set(p,2);edgeTable.set(p,new Set());
         const ins=h(p);
-        if(p===start){edge(p,p+2);continue;}
+        if(p===start||frame&&(p===start+2||p===start+4)){edge(p,p+2);continue;}
         if((ins&0xff00)===0xd200||(ins&0xff00)===0xd300){
             edge(p,p+2);edge(p,p+4+2*sx(ins&255,8));
         }else if((ins&0xf800)===0xe000){
@@ -52,6 +55,8 @@ function prove(rom){
             returns.push(p);
         }else if((ins&0xff00)===0xbc00){
             edge(p,p+2);
+        }else if(frame&&ins===0xb001&&p+6<end&&h(p+2)===(0xbc00|saved)&&h(p+4)===0xbc01&&h(p+6)===0x4700){
+            edge(p,p+2);
         }else if((ins&0xf800)===0x4800||(ins&0xf800)===0x2000||
                 (ins&0xf800)===0x6800||(ins&0xf800)===0x6000||
                 (ins&0xffc0)===0x4280||pBySite.has(p)){
@@ -63,6 +68,13 @@ function prove(rom){
     if(parents.has(start)||width.has(veneer)||returns.length!==1)return fail("root/veneer/outer return count");
     const epilogue=returns[0];
     if(!only(epilogue,epilogue-2)||!only(epilogue-2,epilogue-4))return fail("side entry to outer epilogue");
+    if(frame){
+        if(!only(start+2,start)||!only(start+4,start+2)||!only(start+6,start+4)||
+            epilogue-6<start||h(epilogue-6)!==0xb001||!only(epilogue-4,epilogue-6))
+            return fail("unbalanced frame or side entry");
+        if([...width.keys()].some(p=>h(p)===0xb001&&p!==epilogue-6))
+            return fail("unexpected frame adjustment");
+    }
     if([...width.keys()].some(p=>(h(p)&0xff00)===0xbc00&&p!==epilogue-4&&p!==epilogue-2))return fail("unexpected stack unwind");
     for(const [pc,n] of width)if(n===4&&width.has(pc+2))return fail("branch into BL continuation");
     for(const p of plans){
