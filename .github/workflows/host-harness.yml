@@ -54,6 +54,7 @@ jobs:
           node tools/tests/owned-prefix-thumb-switch.js
           node tools/tests/dual-literal-publisher.js --jvm
           node tools/tests/task-lookup-miss-ff.js
+          node tools/tests/timed-callback-setter.js
           bash java/check-separated-signed-row-thumb-switch.sh
           bash java/check-one-read-signed-row-thumb-switch.sh
           node tools/tests/stack-window-template.js --jvm

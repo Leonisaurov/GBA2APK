@@ -1447,6 +1447,57 @@ function discoverSetterTargets(rom){
         if((h(t)&0xff00)===0xb500||h(t)===0x4770)targets.add(target);
         if(targets.size>512)return new Set();
     }
+    // A paired animation clock feeds a u16 timer (not the receiver
+    // address) to each nullable callback. Keep a distinct owner domain:
+    // only a leaf initializing the same physical clock, limit and slot
+    // may nominate a target. The ordinary BX path remains unchanged.
+    const clocks=new Map();
+    const halfRam=a=>Number.isInteger(a)&&!(a&1)&&isRam(a&~3);
+    function clockStep(p,r){
+        const counter=lit(p,r),limit=lit(p+8,1);
+        if(!halfRam(counter)||!halfRam(limit)||
+           !eq(p+2,[0x8800|(r<<3),0x3001,0x8000|(r<<3)])||
+           !eq(p+10,[0x0400,0x0c00,0x8809,0x4288,0xd301,0x2000,0x8000|(r<<3)]))return null;
+        return {counter,limit};
+    }
+    function clockCall(p,r){
+        const slot=lit(p,0),veneer=bl(p+10);
+        return slot!==null&&isRam(slot)&&eq(p+2,[0x6801,0x2900,0xd002,0x8800|(r<<3)])&&
+            eq(veneer,[0x4708])?{slot,veneer}:null;
+    }
+    const disjoint=ranges=>ranges.every(([a,n],i)=>ranges.slice(i+1).every(([b,m])=>a+n<=b||b+m<=a));
+    const cleanPools=(sites,lo,hi)=>sites.every(p=>{
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return q>=hi||q+4<=lo;
+    });
+    for(const p of find(rom,0xffff,0xb510,HEADER,rom.length-88)){
+        if(bl(p+2)<HEADER||!fits(bl(p+2),2)||!eq(p+82,[0xbc10,0xbc01,0x4700]))continue;
+        const a=clockStep(p+6,2),b=clockStep(p+30,4),c=clockCall(p+54,2),d=clockCall(p+68,4);
+        if(!a||!b||!c||!d||c.veneer!==d.veneer||(c.veneer>=p&&c.veneer<p+88)||
+           !cleanPools([p+6,p+14,p+30,p+38,p+54,p+68],p,p+88)||
+           !disjoint([[a.counter,2],[a.limit,2],[b.counter,2],[b.limit,2],[c.slot,4],[d.slot,4]]))continue;
+        for(const [step,call] of [[a,c],[b,d]])clocks.set(call.slot+':'+step.counter+':'+step.limit,true);
+        if(clocks.size>192)return new Set();
+    }
+    if(clocks.size)for(const p of find(rom,0xff00,0x4900,HEADER,rom.length-26)){
+        const counter=lit(p,1),limit=lit(p+6,1);
+        if(!halfRam(counter)||!halfRam(limit)||!eq(p+2,[0x2000,0x8008])||
+           (h(p+8)&0xf800)!==0x2000)continue;
+        const mov=h(p+8),reg=mov>>>8&7;
+        let stop=p+10,value=mov&255;
+        if(reg!==0){
+            if(reg===1||(h(stop)&0xf83f)!==((reg<<3)|reg)||h(stop+2)!==(0x1c00|(reg<<3)))continue;
+            value*=2**(h(stop)>>>6&31);stop+=4;
+        }
+        if(!value||value>65535||!eq(stop,[0x8008])||!eq(stop+6,[0x6008,0x4770]))continue;
+        const slot=lit(stop+2,1),target=lit(stop+4,0),entry=target===null?-1:target-BASE-1;
+        if(!clocks.has(slot+':'+counter+':'+limit)||!(target&1)||!fits(entry,4)||
+           (entry<stop+10&&entry+4>p)||!cleanPools([p,p+6,stop+2,stop+4],p,stop+10)||
+           !cleanPools([p,p+6,stop+2,stop+4],entry,entry+4)||
+           ((h(entry)&0xff00)!==0xb500&&h(entry)!==0x4770))continue;
+        targets.add(target);
+        if(targets.size>512)return new Set();
+    }
     // Both arms of this guarded literal publisher reach one merge
     // store. The existing adjacent-literal rule handles the falling arm;
     // nominate the jumping arm only when the whole split is independently
