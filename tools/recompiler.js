@@ -2673,7 +2673,8 @@ if (javaDir) {
   if(armNulText.length)monoGlyphModule.emitNulArm(javaDir,armNulText);
   if(monoGlyphPlans.length||monoPacked.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans,monoPacked);
   if(localArmPlans.length||boundedArmSwitches.some(p=>p.lowered))localArmModule.emit(javaDir,localArmPlans,boundedArmSwitches);
-  if(worldLayout?.plans.length||worldLayout?.plans.tileTransitionAssets)worldLayoutModule.emit(javaDir,worldLayout.plans);
+  if(worldLayout?.plans.length||worldLayout?.plans.tileTransitionAssets||worldLayout?.plans.tileTransitionAttrs)
+    worldLayoutModule.emit(javaDir,worldLayout.plans);
   if(scriptRecords?.plans.length)scriptRecordsModule.emit(javaDir,scriptRecords.plans);
   if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size||thumbEnums.bitBanks.size||thumbEnums.recordBanks.size))
     thumbEnumModule.emit(javaDir,thumbEnums.memberships,thumbEnums.flagSets,thumbEnums.bitBanks,thumbEnums.recordBanks);

@@ -60,6 +60,7 @@ jobs:
           bash tools/tests/tile-transition-fastset-jvm.sh
           bash tools/tests/tile-transition-attrs-pointer-jvm.sh
           bash tools/tests/tile-transition-mix-variant-jvm.sh
+          node tools/tests/tile-transition-attrs-lanes.js
           node tools/tests/world-encounter-readers.js
           node tools/tests/script-records.js
           node tools/tests/owned-prefix-thumb-switch.js

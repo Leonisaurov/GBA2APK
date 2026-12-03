@@ -153,6 +153,52 @@ function tileTransitionMixVariantLane(dir,rows,frames,{mixLink,outerLink}){
     return "{"+c+"}}R[0]=variant>=0?g.readProvedCartByte(R[0]+3,variant):g.rb(R[0]+3);}";
 }
 
+// Stage only each exact eight-byte owner. No fence means no bytes.
+function finalizeTileTransitionAttrRows(rom,group,intersects,owners=group.rows){
+    if(typeof intersects!=="function")return [];
+    const seen=new Map();
+    const out=[];
+    for(const row of group.rows){
+        const p=row.attrs-ROM;
+        if(p<HEADER||p>rom.length-8||owners.some(x=>x.row!==row.row&&
+            x.attrs<row.attrs+8&&row.attrs<x.attrs+8)||intersects(row.attrs,8)!==false)continue;
+        if(!seen.has(row.attrs)){
+            let packed=0,ok=true;
+            for(let i=0;i<8;i++){
+                const lane=rom.readUInt8(p+i);
+                if(lane>15){ok=false;break;}
+                packed|=lane<<(4*i);
+            }
+            seen.set(row.attrs,ok?packed:null);
+        }
+        const packed=seen.get(row.attrs);
+        if(packed!==null)out.push({...row,packed});
+    }
+    return out;
+}
+function tileTransitionFirstAttrsBody(group,admitted){
+    if(!admitted.length)return "return g.rb(R[2]);";
+    const hex=hexLiteral;
+    let c="int link=R[14],sp=R[13],i=R[4];"+
+        "if((link=="+hex(group.links[0])+"||link=="+hex(group.links[1])+
+        ")&&(sp&3)==0&&((sp>=0x02000000&&sp<=0x02040000-68)||(sp>=0x03000000&&sp<=0x03008000-68))"+
+        "&&i>=lane&&i<lane+4&&R[5]==0x3f8&&R[6]==sp+16&&R[1]==R[6]+2*i"+
+        "&&g.copyStackWord(12)==link&&g.copyStackWord(44)=="+hex(group.mixLink)+
+        "&&g.copyStackWord(64)=="+hex(group.outerLink)+"){"+
+        "int row=g.copyStackWord(32),base=g.copyStackWord(52),frame=g.copyStackWord(36);"+
+        "if(g.copyStackWord(56)==row){boolean active=false;switch(base){";
+    for(const f of group.frames){
+        c+="case "+hex(f.base)+":switch(frame){";
+        f.offsets.forEach((v,j)=>{if(v!==65535)c+="case "+hex(f.base+4*j)+":";});
+        c+="active=true;break;}break;";
+    }
+    c+="}if(active)switch(row){";
+    for(const {row,attrs,packed} of admitted)
+        c+="case "+hex(row)+":if(g.copyStackWord(0)=="+hex(attrs)+"&&R[2]=="+hex(attrs)+
+            "+i)return g.readProvedCartByte(R[2],("+hex(packed)+">>>4*i)&15);break;";
+    return c+"}}}return g.rb(R[2]);";
+}
+
 // The two duration loads retire at distinct sites. Only the advance
 // reads the zero terminator; never mint backing for a reserved byte.
 function tileTransitionDelayLane(dir,rows,frames,returnLink,arena,advance){
@@ -278,7 +324,7 @@ function tileTransitionDirectories(rom){
             const a=((p+4)&~3)+4*(h(p)&255);return fit(a,4)?{a,v:w(a)}:null;
         },
         over=(a,n,c,m)=>a<c+m&&c<a+n;
-    const sites=new Map(),plans=[],uploadCandidates=[],uploadProtected=[];
+    const sites=new Map(),plans=[],uploadCandidates=[],uploadProtected=[],attrCandidates=[];
     let verifiedTasks;
     const matchesLookup=p=>exact(p,0xb500,0x1c02,0x0409,0x0c09,0xe005,0x8810,0x4288,0xd101,
         0x1c10,0xe004,0x320c,0x6850,0x2800,0xd1f6,0x2000,0xbc02,0x4708);
@@ -309,6 +355,18 @@ function tileTransitionDirectories(rom){
             }
         }
         return null;
+    }
+    function firstAttrCalls(mix){
+        const fields=call(mix+24),redraw=call(mix+48);
+        if(!exact(mix,0xb570,0xb084,0x1c0d,0x1c16,0x1c1c,0x78c0,0x2800,0xd106,0x21fe,0x0089,0x4668,0x1c22)||
+            !fit(fields,64)||!exact(mix+28,0xe010,0x21fe,0x0089,0x4668,0x1c22)||call(mix+38)!==fields||
+            !exact(mix+42,0x1e71,0x1c28,0x466a)||!fit(redraw,2)||
+            !exact(mix+52,0x21ff,0x0089,0x1d22,0x4668)||call(mix+60)!==fields||
+            !exact(mix+64,0x1c28,0x1c31,0x466a)||call(mix+70)!==redraw||
+            !exact(mix+74,0xb004,0xbc70,0xbc01,0x4700))return null;
+        // sibling() already independently matched the entire shared
+        // fields function and both its original byte-to-STRH loops.
+        return {fields,links:[(ROM+mix+28)|1,(ROM+mix+42)|1]};
     }
     function sibling(a,get,lookup,dir,spans){
         if(!exact(a,0xb570,0x1c04,0x1c0d,0x1c16,0x1c28,0x1c31)||call(a+12)!==get||
@@ -528,9 +586,25 @@ function tileTransitionDirectories(rom){
                     uploadProtected.push(...task.spans,[dest.a,4],[upload,14],[swi,4]);
                 }
                 if(exact(draw+46,0x68a3,0x1c20,0x1c31,0x1c3a)&&call(draw+54)===mix&&
-                    exact(mix,0xb570,0xb084,0x1c0d,0x1c16,0x1c1c,0x78c0))
+                    exact(mix,0xb570,0xb084,0x1c0d,0x1c16,0x1c1c,0x78c0)){
+                    const mixLink=(ROM+draw+58)|1;
                     sites.set(ROM+mix+10,tileTransitionMixVariantLane(dir,rows,typed,{
-                        mixLink:(ROM+draw+58)|1,outerLink:task.link}));
+                        mixLink,outerLink:task.link}));
+                    const first=firstAttrCalls(mix);
+                    if(first&&uploadCandidates.some(g=>g.drawLink===((ROM+draw+46)|1))){
+                        const protectedSpans=[...spans,...task.spans,[t,size],[mix,82],
+                            ...rows.map(r=>[r.physical,frames[r.variant].bytes])];
+                        const owned=rows.flatMap((r,i)=>protectedSpans.some(([x,n])=>over(r.data,8,x,n))||
+                            rows.some(q=>q.data!==r.data&&over(r.data,8,q.data,8))?[]:[{row:dir+12*i,attrs:r.attrs}]);
+                        const low=ROM+first.fields+12,high=ROM+first.fields+42;
+                        if(owned.length&&!sites.has(low)&&!sites.has(high)){
+                            const id=attrCandidates.length;
+                            attrCandidates.push({mixLink,outerLink:task.link,links:first.links,frames:typed,rows:owned});
+                            sites.set(low,`R[0]=NativeWorldLayout.tileTransitionFirstAttrs${id}(g,R,0);`);
+                            sites.set(high,`R[0]=NativeWorldLayout.tileTransitionFirstAttrs${id}(g,R,4);`);
+                        }
+                    }
+                }
                 if(task.continuation&&!allData.some(([v,m])=>over(task.worker+38,60,v,m))){
                     const delays=frames.map(f=>({base:ROM+f.start,delays:Array.from({length:f.n/4},(_,i)=>b(f.start+i*4))}));
                     sites.set(ROM+task.worker+50,tileTransitionDelayLane(dir,rows.length,delays,task.returnLink,task.taskBase,false));
@@ -549,7 +623,7 @@ function tileTransitionDirectories(rom){
         uploadProtected.push(...spans,[t,size],...rows.map(r=>[r.data,8]));
         if(plans.length>8)return {sites:new Map(),plans:[]};
     }
-    return {sites,plans,uploadCandidates,uploadProtected};
+    return {sites,plans,uploadCandidates,uploadProtected,attrCandidates};
 }
 
 function prepare(rom){
@@ -1834,19 +1908,28 @@ function prepare(rom){
             sites.set(ROM+a+40,`R[0]=NativeWorldLayout.field${n}(g,R[0]);`);
         }
     }
+    // Allocate the fallback-only methods even without a final fence.
+    plans.tileTransitionAttrs=tileTransitions.attrCandidates?.map(group=>({group,admitted:[]}));
+    if(!plans.tileTransitionAttrs?.length)delete plans.tileTransitionAttrs;
+    const attrOwners=plans.tileTransitionAttrs?tileTransitions.plans.flatMap(p=>
+        p.rows.map((r,i)=>({row:p.dir+12*i,attrs:r.attrs}))):[];
     function finalizeTileTransitionAssets(intersects){
         const protectedSpans=(tileTransitions.uploadProtected??[]).map(([p,n])=>[ROM+p,n]);
         const result=proveTileTransitionAtoms(rom,tileTransitions.uploadCandidates,protectedSpans,intersects);
         plans.tileTransitionAssets=result.assets;
+        for(const entry of plans.tileTransitionAttrs??[])
+            entry.admitted=finalizeTileTransitionAttrRows(rom,entry.group,intersects,attrOwners);
         return {sites:result.sites,stats:result.stats};
     }
     return {plans,sites,copies,targetsBySite,tileSources,paletteSources,finalizeTileTransitionAssets,
-        hasTileTransitionAssetCandidates:!!tileTransitions.uploadCandidates?.length};
+        hasTileTransitionAssetCandidates:!!tileTransitions.uploadCandidates?.length||!!plans.tileTransitionAttrs?.length};
 }
 
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeWorldLayout {"],hex=n=>"0x"+(n>>>0).toString(16);
     emitTileTransitionAssets(out,plans.tileTransitionAssets);
+    for(const [i,{group,admitted}] of (plans.tileTransitionAttrs??[]).entries())
+        out.push(`static int tileTransitionFirstAttrs${i}(Game g,int[] R,int lane){${tileTransitionFirstAttrsBody(group,admitted)}}`);
     for(const [i,p] of plans.entries()){
         out.push(`private static final int[] G${i}={${p.offsets.map(hex).join(",")}};`,
             `private static final int[] I${i}={${p.groups.join(",")},${p.records.length}};`,
@@ -2198,4 +2281,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit,proveTileTransitionAtoms,encounterReaders,tileTransitionMixVariantLane,tileTransitionAttrsPointerLane,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};
+module.exports={prepare,emit,proveTileTransitionAtoms,encounterReaders,tileTransitionFirstAttrsBody,finalizeTileTransitionAttrRows,tileTransitionMixVariantLane,tileTransitionAttrsPointerLane,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};

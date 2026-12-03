@@ -92,6 +92,9 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     lit(screen,3,screen+20,count);
     op(M,0xb570,0xb084,0x1c0d,0x1c16,0x1c1c,0x78c0,0x2800,0xd106,0x21fe,0x0089,0x4668,0x1c22);
     bl(M+24,F);
+    op(M+28,0xe010,0x21fe,0x0089,0x4668,0x1c22,0,0,0x1e71,0x1c28,0x466a,0,0,
+        0x21ff,0x0089,0x1d22,0x4668,0,0,0x1c28,0x1c31,0x466a,0,0,0xb004,0xbc70,0xbc01,0x4700);
+    bl(M+38,F);bl(M+48,redraw);bl(M+60,F);bl(M+70,redraw);
     op(F,0xb570,0x1c06,0x0409,0x0c0d,0x2400,0x1c31,0x7810,0x0700,0x0c03,0x3201,
         0x1928,0x4303,0x800b,0x3102,0x3401,0x2c03,0xddf4,0x2c07,0xdc09,0x0060,0x1981,
         0x7810,0x0303,0x3201,0x800b,0x3102,0x3401,0x2c07,0xddf7,0xbc70,0xbc01,0x4700);
@@ -105,7 +108,7 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     });
     const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42,BASE+restore+6,BASE+draw+36,BASE+draw+38,BASE+draw+46,BASE+M+10],sites=b=>prepare(b).sites;
     let result=sites(rom);
-    assert.equal(result.size,10);assert(owned.every(p=>result.has(p)));
+    assert.equal(result.size,12);assert(owned.every(p=>result.has(p)));
     assert.match(result.get(owned[0]),/readProvedCartWord/);
     assert(result.get(owned[0]).includes("case 0x"+(BASE+t+40).toString(16)));
     assert(!result.get(owned[0]).includes("case 0x"+(BASE+t+52).toString(16)));
@@ -169,6 +172,19 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     otherGrid.writeUInt16LE(0xf000|((delta>>12)&2047),render+22);
     otherGrid.writeUInt16LE(0xf800|((delta>>1)&2047),render+24);
     assert.deepEqual([...sites(otherGrid)],[...result].filter(([p])=>p!==owned[4]));
+    assert.match(result.get(BASE+F+12),/tileTransitionFirstAttrs0\(g,R,0\)/);
+    assert.match(result.get(BASE+F+42),/tileTransitionFirstAttrs0\(g,R,4\)/);
+    const staged=prepare(rom);
+    assert(staged.hasTileTransitionAssetCandidates);
+    assert.equal(staged.plans.tileTransitionAttrs[0].admitted.length,0);
+    staged.finalizeTileTransitionAssets((a,n)=>a===BASE+attrs+8&&n===8);
+    assert.equal(staged.plans.tileTransitionAttrs[0].admitted.length,2);
+    staged.finalizeTileTransitionAssets(()=>true);
+    assert.equal(staged.plans.tileTransitionAttrs[0].admitted.length,0);
+    for(const [site,opcode] of [[M+28,0xe00f],[M+36,0x1d22],[M+56,0x1c22],[M+66,0x1c29]]){
+        const changed=Buffer.from(rom);changed.writeUInt16LE(opcode,site);
+        assert(!sites(changed).has(BASE+F+12)&&!sites(changed).has(BASE+F+42));
+    }
     const neighbor=Buffer.from(rom);neighbor.writeUInt32LE(0xdeadbeef,t+48);
     assert.deepEqual([...sites(neighbor)],[...result]);
     if(!jvm&&!bridge)continue;
