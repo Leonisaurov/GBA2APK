@@ -26,8 +26,9 @@ assert.deepEqual(modules,new Set([...staged].filter(f=>f.endsWith(".js")&&f!=="n
 // These paths require CLI-only audit or trace flags that node-shim never
 // passes. Keep the exceptions scoped to their importing file.
 const cliOnly=new Set(["translation-audit","palette-copy-lowering","tile-copy-lowering","startup-data-lowering",
-    "mixer-table-lowering","screen-map-lowering","ui-text-lowering","rooted-arm-switch-proof"].map(name=>"recompiler.js:"+name+".js"));
+    "mixer-table-lowering","screen-map-lowering","ui-text-lowering","rooted-arm-switch-proof","bounded-direct-frontier"].map(name=>"recompiler.js:"+name+".js"));
 assert.ok(!shim.includes("--arm-rooted-switch"),"experimental rooted ARM switch proof must stay CLI-only");
+assert.ok(!shim.includes("--reserve-direct-frontier"),"frontier reservation must stay CLI-only");
 const used=new Set();
 const nativeOutputs=new Set();
 for(const file of [...modules,"recompiler.js"]){

@@ -84,6 +84,11 @@ if (profile !== null && (!profile || typeof profile !== "object" ||
     !Array.isArray(profile.seeds) || !Array.isArray(profile.relocations))) {
   throw new Error("El perfil requiere los arrays seeds y relocations");
 }
+const reserveDirectFrontier=process.argv.includes("--reserve-direct-frontier");
+if(reserveDirectFrontier&&(!noCartridge||!javaDir||!auditPath||!profile||
+    profile.seeds.length||profile.relocations.length||Object.keys(profile).some(k=>k!=="seeds"&&k!=="relocations")))
+  throw Error("--reserve-direct-frontier requiere Java sin cartucho, --audit y perfil vacío");
+let directFrontierAudit=null;
 const detachedCodeArg=process.argv.indexOf("--startup-code-trace");
 if(detachedCodeArg!==-1&&(!noCartridge||!process.argv[detachedCodeArg+1]))
   throw new Error("--startup-code-trace requiere traza y modo sin cartucho");
@@ -1966,6 +1971,14 @@ function notePendingDirect(queue,phase,limit,start=0) {
 }
 function drain(queue, stop, phase) {
   if (stop === undefined) stop = maxBlocks;
+  if(reserveDirectFrontier&&phase==="entry-and-proven-roots"){
+    const reserve=Math.min(32,Math.floor((stop-blocks.length)/8));
+    if(reserve>0){
+      directFrontierAudit=require("./bounded-direct-frontier").drain({queue,limit:stop,phase,
+        buildBlockTop,notePendingDirect,blocks,visited,discarded,keyAt,entryTarget,romU32,romLength:rom.length,reserve});
+      return;
+    }
+  }
   const stack=queue.slice().reverse();
   while (stack.length && blocks.length < stop) {
     const s = stack.pop();
@@ -2691,6 +2704,10 @@ if (javaDir) {
       accountThumbTable(call.word?"gcc-signed-word":
         `gcc-${helper.signed?"signed":"unsigned"}-${call.scale===1?"halfword":"byte"}`,call.targets);
     const emittedKeys=new Set(blocks.map(b=>b.key>>>0));
+    if(reserveDirectFrontier)summary.boundedDirectFrontier={
+      scope:"optional phase-A ARM-only scheduling; potential returns, no new roots or global reachability claim",
+      ...(directFrontierAudit??{status:"no-reservable-capacity"}),
+    };
     if(rootedArmSwitchAudit)summary.armRootedSwitches={
       scope:"rooted decoder proof with exact guards; no claim of complete indirect reachability",
       ...rootedArmSwitchAudit

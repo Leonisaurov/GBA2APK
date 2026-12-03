@@ -66,6 +66,7 @@
         "lazy-pointer-roots",
         "rust-diagnostic-structure",
         "audit-static-vs-runtime",
+        "audit-code-domains",
         "literal-entry-overlaps",
         "missing-audit-routes",
         "reproducible-emission",
@@ -127,6 +128,7 @@
       "gates": [
         "executable-ram",
         "cpuset-closed-flow",
+        "audit-code-domains",
         "table-executable-ram",
         "normal-gamepak-probe",
         "ordinary-cart-mode",
@@ -339,6 +341,10 @@
     },
     "audit-static-vs-runtime": {
       "bash": "java/check-audit-evidence.sh",
+      "quick": true
+    },
+    "audit-code-domains": {
+      "bash": "java/check-code-domains-audit.sh",
       "quick": true
     },
     "stack-affine-q12": {
