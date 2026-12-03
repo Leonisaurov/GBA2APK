@@ -91,6 +91,36 @@ function scanRowHelper(leaf) {
     }
     throw Error("helper instruction bound");
 }
+function scanRowReset(reader, peek, ownerOffset) {
+    const row=[false,false], scalar=[false,false], operations=[], accesses=[], written=new Set();
+    const movFlags=Object.freeze({N:"result-bit31",Z:"result-is-zero",C:"preserve",V:"preserve"});
+    for(let i=0;i<12;i++){
+        const [op,d,b,n]=peek(0);
+        // Leave the authority store, target literal and its owner reload for
+        // the original setter recognizer. A reset is never authority evidence.
+        if(op==="load"&&d===1&&peek(2)[0]==="literal"){
+            if(!accesses.length)throw Error("empty reset");
+            return Object.freeze({operations:Object.freeze(operations),accesses:Object.freeze(accesses)});
+        }
+        let flags=null;
+        const {at,a}=reader.take();
+        if(d!==0&&d!==1)throw Error("reset register");
+        switch(op){
+        case "load":
+            if(b!==4||n!==ownerOffset)throw Error("reset owner slot");
+            row[d]=true;scalar[d]=false;break;
+        case "mov": row[d]=false;scalar[d]=true;flags=movFlags;break;
+        case "storeh":
+            if(!scalar[d]||!row[b]||accesses.length===3||written.has(n)||written.has(n+1))
+                throw Error("reset write provenance or overlap");
+            accesses.push(Object.freeze({at,offset:n,width:2,write:true}));
+            written.add(n);written.add(n+1);break;
+        default: throw Error("unsupported reset operation");
+        }
+        operations.push(Object.freeze({at,instruction:Object.freeze(a),flags}));
+    }
+    throw Error("reset instruction bound");
+}
 function analyze(b, symbols) {
     try {
         const seen=new Set(), pools=new Set();
@@ -133,7 +163,10 @@ function analyze(b, symbols) {
         const leaf=reader(s.next("bl").a[1]); // independently checked callee effect
         const writerRowHelper=writerHelperPrep?scanRowHelper(leaf):null;
         if(!writerHelperPrep){leaf.next("mov",2,null);leaf.next("bx",14);}
-        const continuation=s.pc, ownerPtr=s.next("load",1,4,null).a[3];
+        const continuation=s.pc, peek=(offset)=>decode(b,s.pc+offset);
+        const writerRowReset=writerHelperPrep&&peek(0)[0]==="load"&&peek(0)[1]===0
+            ?scanRowReset(s,peek,writerHelperPrep.rowRead.offset):null;
+        const ownerPtr=s.next("load",1,4,null).a[3];
         if(writerHelperPrep && writerHelperPrep.rowRead.offset!==ownerPtr)
             throw Error("helper and setter read different owner slots");
         const target=s.next("literal",0,null).a[2], st=s.next("store",0,1,null);
@@ -151,8 +184,12 @@ function analyze(b, symbols) {
         reader(vx.a[1]).next("bx",1);
         if(d.pc!==skip)throw Error("active branch");
         const stride=d.next("addi",5,null).a[2];d.next("addi",6,1);
-        if(writerRowHelper && writerRowHelper.accesses.some(({offset})=>offset<0||offset>=stride||offset===active||
-            (offset>=cb && offset<cb+4)))throw Error("helper aliases reserved or out-of-row lane");
+        const overlaps=(a,w,b,v)=>a<b+v&&b<a+w;
+        const reserved=({offset,width})=>offset<0||offset+width>stride||
+            overlaps(offset,width,active,1)||overlaps(offset,width,cb,4);
+        if(writerRowHelper && writerRowHelper.accesses.some(reserved))throw Error("helper aliases reserved or out-of-row lane");
+        if(writerRowReset && writerRowReset.accesses.some(r=>reserved(r)||writerRowHelper.accesses.some(h=>
+            overlaps(r.offset,r.width,h.offset,h.width))))throw Error("reset aliases reserved, helper or out-of-row lane");
         const count=d.next("cmp",6,null).a[2];d.next("bc",3,loop);d.ret(0,0x60);
         const t=reader("actorDispatch"), tEntry=t.pc;t.next("push",0x110);t.next("lsl",4,0,0);
         const taskCount=t.next("cmp",4,null).a[2], toExit=t.next("bc",2).a[2];
@@ -184,7 +221,7 @@ function analyze(b, symbols) {
                 callbackOffset:cb,activeOffset:active,activeMask:1,operandReg:1,receiverReg:0},
             phase:{branch:pg.at|1,allowed:pg.a[2]|1,returnEdge:ret|1,sample:"cmp-equal-saved-flags",reg:2,equalTo:0}});
         // Diagnostic evidence only; never an authority to substitute opcodes.
-        return candidate && Object.freeze({...candidate,writerOwnerCopy:copy,writerHelperPrep,writerRowHelper});
+        return candidate && Object.freeze({...candidate,writerOwnerCopy:copy,writerHelperPrep,writerRowHelper,writerRowReset});
     } catch(e) {
         if(e instanceof Error) return null;
         throw e;

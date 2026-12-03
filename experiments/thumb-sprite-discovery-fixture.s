@@ -43,6 +43,18 @@ writerHelperArg:
     movs r1,#137
 .endif
     bl ownerLeaf
+.if LAYOUT
+resetFirstOwner:
+    ldr r0,[r4,#44]
+resetFirstValue:
+    movs r1,#7
+resetFirstStore:
+    strh r1,[r0,#24]
+    ldr r1,[r4,#44]
+    movs r0,#51
+resetSecondStore:
+    strh r0,[r1,#50]
+.endif
 writerSetterRead:
     ldr r1,[r4,#44]
     ldr r0,=callback+1

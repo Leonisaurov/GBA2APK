@@ -47,6 +47,31 @@ if(addLayout){
     assert.deepEqual(h.operations.find(x=>x.instruction[0]==="lsl").flags,{N:"result-bit31",Z:"result-is-zero",C:"last-bit-shifted-out",V:"preserve"});
     assert.equal(h.operations.at(-1).flags,null);
     assert(Object.isFrozen(h.operations[0].instruction));
+    const r=c.writerRowReset;
+    assert.equal(c.writerContinuation,symbols.resetFirstOwner|1);
+    assert.deepEqual(r.accesses,[
+        {at:symbols.resetFirstStore,offset:24,width:2,write:true},
+        {at:symbols.resetSecondStore,offset:50,width:2,write:true}
+    ]);
+    assert.deepEqual(r.operations[0].instruction,["load",0,4,44]);
+    assert.equal(r.operations[0].flags,null);
+    assert.deepEqual(r.operations[1].flags,{N:"result-bit31",Z:"result-is-zero",C:"preserve",V:"preserve"});
+    assert.equal(r.operations.at(-1).flags,null);
+    for(const [p,word] of [
+        [symbols.resetFirstOwner,0x6b20], // different owner slot
+        [symbols.resetFirstValue,0x2207], // unrelated register
+        [symbols.resetFirstStore,0x8311], // scalar used as address
+        [symbols.resetFirstStore,0x8001|(7<<6)], // callback bytes 14..15
+        [symbols.resetFirstStore,0x8001|(14<<6)], // active byte 29 included
+        [symbols.resetFirstStore,0x8001|(9<<6)], // helper byte 19 included
+        [symbols.resetSecondStore,0x8008|(12<<6)], // duplicate reset lane
+        [symbols.resetSecondStore,0x8008|(28<<6)], // beyond row geometry
+        [symbols.resetFirstStore,0x6001|(6<<6)], // word not halfword
+        [symbols.resetFirstStore,0xe000] // branched reset not supported
+    ]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(word,p-0x08000000);
+        assert.equal(analyze(bad,symbols),null,"reset mutation "+word.toString(16));
+    }
     for(const [p,word] of [
         [symbols.ownerLeaf,0x1cc4], // clobbers r4
         [symbols.ownerLeaf,0xe000], // branch before return
@@ -80,6 +105,7 @@ if(addLayout){
 }else{
     assert.equal(c.writerHelperPrep,null);
     assert.equal(c.writerRowHelper,null);
+    assert.equal(c.writerRowReset,null);
 }
 for(const changed of [(addLayout?0x1c00:0)|0x44,(addLayout?0x1c00:0)|0x0c]) {
     const mutant=Buffer.from(b); mutant.writeUInt16LE(changed,symbols.writer+2-0x08000000);
