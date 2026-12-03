@@ -75,5 +75,23 @@ for(const [i,p] of plans.entries()){
  }
  out.push('default:g.unsupported("modo o entrada no pertenecen a la imagen RAM activa");return 0;}}');
 }
+// Bank descriptor fingerprints include code provenance from compiler input,
+// not the diagnostic runtime's placeholder RAM bytes.
+const hash=require('node:crypto').createHash;
+for(const method of ['descriptor','size','key']){
+ const type=method==='descriptor'?'String':'int';
+ out.push(`static ${type} ${method}(int image){switch(image){`);
+ for(const [i,p] of plans.entries()){
+  const value=method==='key'?p.entry:method==='size'?p.end:
+    '"'+hash('sha256').update(JSON.stringify({
+      schema:"epoch-bank-v1",installer:p.site,donor:p.source,base:p.dest,
+      control:p.control,entry:p.entry,span:[0,p.end],
+      instructionMap:p.code,donorCodeSha256:hash('sha256')
+        .update(b.subarray(p.source-base,p.source-base+p.end)).digest('hex')
+    })).digest('hex')+'"';
+  out.push(`case ${i+1}:return ${value};`);
+ }
+ out.push('default:throw new IllegalArgumentException("unknown epoch image");}}');
+}
 out.push('}');
 fs.writeFileSync(path.join(dir,'EpochBank.java'),out.join('\n')+'\n');
