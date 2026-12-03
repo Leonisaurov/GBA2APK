@@ -24,6 +24,15 @@ assert.equal(c.owner.taskId,30);
 assert.equal(c.owner.spritePtr,44);
 assert.deepEqual(c.globalRoots,[]);
 assert(c.requiresIndependentScopeClosure);
+const addLayout=c.sprite.count===21;
+const cv=addLayout?"clear":"preserve";
+assert.deepEqual(c.writerOwnerCopy,{operation:addLayout?"addimm3":"lsl",destination:4,source:0,
+    flags:{N:"result-bit31",Z:"result-is-zero",C:cv,V:cv}});
+assert(Object.isFrozen(c.writerOwnerCopy.flags));
+for(const changed of [(addLayout?0x1c00:0)|0x44,(addLayout?0x1c00:0)|0x0c]) {
+    const mutant=Buffer.from(b); mutant.writeUInt16LE(changed,symbols.writer+2-0x08000000);
+    assert.equal(analyze(mutant,symbols),null);
+}
 for(const p of [symbols.sourceStore,symbols.dispatcherCall,symbols.writerCaller,symbols.writer+2,
     symbols.spriteDispatch+2,symbols.actorDispatch+2,symbols.actorDispatch+14,symbols.phaseZero,
     symbols.veneer,symbols.ownerLeaf,symbols.callback+6]) {
@@ -32,4 +41,4 @@ for(const p of [symbols.sourceStore,symbols.dispatcherCall,symbols.writerCaller,
 }
 assert.equal(analyze(b,{...symbols,writerCaller:symbols.otherPhase}),null);
 assert.equal(analyze(b.subarray(0,0xe0),symbols),null);
-console.log("PASS: relocated Thumb bytes derive stable private discovery evidence; thirteen negative images/anchors");
+console.log("PASS: relocated Thumb bytes derive stable private discovery evidence; fifteen negative images/anchors");

@@ -18,6 +18,7 @@ function decode(b, at) {
     }
     if ((h&0xf800)===0x0000) return ["lsl",rd,rb,(h>>6)&31];
     if ((h&0xf800)===0x1800 && ((h>>9)&3)===0) return ["add",rd,rb,rn];
+    if ((h&0xfe00)===0x1c00) return ["addimm3",rd,rb,rn];
     if ((h&0xffc0)===0x4000) return ["and",rd,rb];
     if ((h&0xffc0)===0x4300) return ["orr",rd,rb];
     if ((h&0xffc0)===0x4340) return ["mul",rd,rb];
@@ -31,6 +32,13 @@ function decode(b, at) {
     if ((h&0xf000)===0xd000 && (h&0x0f00)<0x0e00) return ["bc",(h>>8)&15,at+4+2*signed(imm8,8)];
     if ((h&0xf800)===0xe000) return ["b",at+4+2*signed(h&2047,11)];
     throw Error("unsupported certificate instruction");
+}
+function writerZeroCopy(op, destination, source, immediate) {
+    if (destination!==4 || source!==0 || immediate!==0) return null;
+    if (op!=="lsl" && op!=="addimm3") return null;
+    const cv=op==="lsl" ? "preserve" : "clear";
+    return Object.freeze({operation:op,destination,source,
+        flags:Object.freeze({N:"result-bit31",Z:"result-is-zero",C:cv,V:cv})});
 }
 function analyze(b, symbols) {
     try {
@@ -51,7 +59,12 @@ function analyze(b, symbols) {
             }};
         }
         const s=reader("writer");
-        const wStart=s.pc;s.next("push",0x110);s.next("lsl",4,0,0);
+        const wStart=s.pc;s.next("push",0x110);
+        // Both shapes transfer the owner register; the exact flags are not
+        // interchangeable and may be observable across the following BL.
+        const copy=writerZeroCopy(...decode(b,s.pc));
+        if(!copy)return null;
+        s.next(copy.operation,copy.destination,copy.source,0);
         const leaf=reader(s.next("bl").a[1]); // independently checked callee effect
         leaf.next("mov",2,null);leaf.next("bx",14);
         const continuation=s.pc, ownerPtr=s.next("load",1,4,null).a[3];
@@ -92,7 +105,7 @@ function analyze(b, symbols) {
         p.next("mov",0,null);p.next("pop",2);const ret=p.next("bx",1).at;
         if(seen.has(denied)||denied<BASE+0xc0||denied>=BASE+b.length)throw Error("phase escape");
         if([...pools].some(x=>seen.has(x)))throw Error("code/literal overlap");
-        return discovery({sprite:{base:spriteBase,stride,count,active,callback:cb},
+        const candidate=discovery({sprite:{base:spriteBase,stride,count,active,callback:cb},
             task:{base:taskBase,stride:taskStride,count:taskCount,active:taskActive,callback:taskCb,ownerLow:lo,ownerHigh:hi,dispatcher:tEntry|1},
             owner:{extent:Math.max(ownerId+1,ownerPtr+4),taskId:ownerId,spritePtr:ownerPtr},
             setter:{functionEntry:wStart|1,site:st.at|1,continuation:continuation|1,savedLink:savedLink|1,callerTarget:wStart|1,
@@ -100,6 +113,8 @@ function analyze(b, symbols) {
             dispatch:{site:vx.at|1,link:link|1,veneer:vx.a[1]|1,base:spriteBase,stride,count,receiver:"same-row",mode:"bx",
                 callbackOffset:cb,activeOffset:active,activeMask:1,operandReg:1,receiverReg:0},
             phase:{branch:pg.at|1,allowed:pg.a[2]|1,returnEdge:ret|1,sample:"cmp-equal-saved-flags",reg:2,equalTo:0}});
+        // Diagnostic evidence only; never an authority to substitute opcodes.
+        return candidate && Object.freeze({...candidate,writerOwnerCopy:copy});
     } catch(e) {
         if(e instanceof Error) return null;
         throw e;
