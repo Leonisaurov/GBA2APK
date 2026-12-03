@@ -36,10 +36,39 @@ if(addLayout){
             flags:{N:"result-bit31",Z:"result-is-zero",C:"preserve",V:"preserve"}}
     });
     assert(Object.isFrozen(c.writerHelperPrep.argument.flags));
+    const h=c.writerRowHelper;
+    assert.deepEqual(h.accesses,[
+        {at:symbols.helperFirstStore,offset:19,width:1,write:true},
+        {at:symbols.helperLoad,offset:33,width:1,write:false},
+        {at:symbols.helperSecondStore,offset:33,width:1,write:true}
+    ]);
+    assert.deepEqual(h.operations[0].flags,{N:"result-bit31",Z:"result-is-zero",C:"unsigned-carry",V:"signed-overflow"});
+    assert.deepEqual(h.operations.find(x=>x.instruction[0]==="neg").flags,{N:"result-bit31",Z:"result-is-zero",C:"no-unsigned-borrow",V:"signed-overflow"});
+    assert.deepEqual(h.operations.find(x=>x.instruction[0]==="lsl").flags,{N:"result-bit31",Z:"result-is-zero",C:"last-bit-shifted-out",V:"preserve"});
+    assert.equal(h.operations.at(-1).flags,null);
+    assert(Object.isFrozen(h.operations[0].instruction));
+    for(const [p,word] of [
+        [symbols.ownerLeaf,0x1cc4], // clobbers r4
+        [symbols.ownerLeaf,0xe000], // branch before return
+        [symbols.helperFirstStore,0x7319], // owner row at active +29 after alias +17
+        [symbols.helperFirstStore,0x77d9], // owner row +48, still within this layout (positive below)
+        [symbols.helperSecondAddress,0x300d], // aliases callback +13
+        [symbols.helperLoad,0x7809], // reads through scalar r1
+        [symbols.helperSecondStore,0x7099], // writes +19 a second time
+        [symbols.helperSecondStore,0x77c1], // owner row goes beyond stride
+        [symbols.helperReturn,0x4700] // return through row pointer instead of LR
+    ]) {
+        const bad=Buffer.from(b);bad.writeUInt16LE(word,p-0x08000000);
+        assert.equal(!!analyze(bad,symbols),word===0x77d9,"mutation "+word.toString(16));
+    }
     for(const [p,xor] of [
-        [symbols.writerHelperRead,1], [symbols.writerHelperRead,8], [symbols.writerHelperRead,64],
-        [symbols.writerHelperRead,0x1000], [symbols.writerHelperArg,0x0100], [symbols.writerHelperArg,0x0800],
-        [symbols.writerSetterRead,64]
+        [symbols.writerHelperRead,1],  // destination
+        [symbols.writerHelperRead,8],  // owner register
+        [symbols.writerHelperRead,64], // non-matching slot
+        [symbols.writerHelperRead,0x1000], // wrong access width
+        [symbols.writerHelperArg,0x0100],  // wrong argument register
+        [symbols.writerHelperArg,0x0800],  // CMP; not MOVS semantics
+        [symbols.writerSetterRead,64] // also verify slot agreement in opposite direction
     ]){
         const mutant=Buffer.from(b), q=p-0x08000000;
         mutant.writeUInt16LE(mutant.readUInt16LE(q)^xor,q);
@@ -48,7 +77,10 @@ if(addLayout){
     const mutant=Buffer.from(b), q=symbols.writerHelperArg-0x08000000;
     mutant.writeUInt16LE(mutant.readUInt16LE(q)^137,q);
     assert.equal(analyze(mutant,symbols).writerHelperPrep.argument.value,0);
-}else assert.equal(c.writerHelperPrep,null);
+}else{
+    assert.equal(c.writerHelperPrep,null);
+    assert.equal(c.writerRowHelper,null);
+}
 for(const changed of [(addLayout?0x1c00:0)|0x44,(addLayout?0x1c00:0)|0x0c]) {
     const mutant=Buffer.from(b); mutant.writeUInt16LE(changed,symbols.writer+2-0x08000000);
     assert.equal(analyze(mutant,symbols),null);
@@ -61,4 +93,4 @@ for(const p of [symbols.sourceStore,symbols.dispatcherCall,symbols.writerCaller,
 }
 assert.equal(analyze(b,{...symbols,writerCaller:symbols.otherPhase}),null);
 assert.equal(analyze(b.subarray(0,0xe0),symbols),null);
-console.log("PASS: relocated Thumb bytes derive stable private discovery evidence; fifteen negative images/anchors");
+console.log("PASS: relocated Thumb bytes derive stable private discovery evidence; 15 legacy controls plus prep/helper controls when present");

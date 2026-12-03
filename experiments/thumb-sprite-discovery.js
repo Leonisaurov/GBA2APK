@@ -19,6 +19,7 @@ function decode(b, at) {
     if ((h&0xf800)===0x0000) return ["lsl",rd,rb,(h>>6)&31];
     if ((h&0xf800)===0x1800 && ((h>>9)&3)===0) return ["add",rd,rb,rn];
     if ((h&0xfe00)===0x1c00) return ["addimm3",rd,rb,rn];
+    if ((h&0xffc0)===0x4240) return ["neg",rd,rb];
     if ((h&0xffc0)===0x4000) return ["and",rd,rb];
     if ((h&0xffc0)===0x4300) return ["orr",rd,rb];
     if ((h&0xffc0)===0x4340) return ["mul",rd,rb];
@@ -40,13 +41,63 @@ function writerZeroCopy(op, destination, source, immediate) {
     return Object.freeze({operation:op,destination,source,
         flags:Object.freeze({N:"result-bit31",Z:"result-is-zero",C:cv,V:cv})});
 }
+function scanRowHelper(leaf) {
+    // R0 is the freshly read sprite row, R1 is the MOVS argument. Never
+    // invent values for other live-in registers or erase guest flag effects.
+    // This is row-relative evidence, not proof that owner and row are disjoint.
+    const regs=[0,"scalar",undefined,undefined], ops=[], writes=new Set(), accesses=[];
+    const nz={N:"result-bit31",Z:"result-is-zero"};
+    const arithmetic={...nz,C:"unsigned-carry",V:"signed-overflow"};
+    const logic={...nz,C:"preserve",V:"preserve"};
+    function reg(r){if(r<0||r>3)throw Error("helper register");return regs[r];}
+    function scalar(r){if(reg(r)!=="scalar")throw Error("helper needs scalar");}
+    for(let i=0;i<16;i++){
+        const {at,a}=leaf.take(), [op,d,s,n]=a;
+        let flags=logic;
+        switch(op){
+        case "addimm3":
+            reg(d);
+            if(typeof reg(s)!=="number")throw Error("helper needs row");
+            regs[d]=regs[s]+n;flags=arithmetic;break;
+        case "addi":
+            if(typeof reg(d)!=="number")throw Error("helper needs row");
+            regs[d]+=s;flags=arithmetic;break;
+        case "mov": reg(d);regs[d]="scalar";break;
+        case "lsl":
+            reg(d);scalar(s);regs[d]="scalar";
+            if(n)flags={...logic,C:"last-bit-shifted-out"};
+            break;
+        case "neg":
+            reg(d);scalar(s);regs[d]="scalar";
+            flags={...nz,C:"no-unsigned-borrow",V:"signed-overflow"};break;
+        case "orr": case "and":
+            scalar(d);scalar(s);break;
+        case "loadb": case "storeb": {
+            reg(d);
+            if(typeof reg(s)!=="number")throw Error("helper needs row");
+            const offset=regs[s]+n;
+            if(writes.has(offset))throw Error("helper accesses row after write");
+            accesses.push(Object.freeze({at,offset,width:1,write:op==="storeb"}));
+            if(op==="storeb"){scalar(d);writes.add(offset);}else regs[d]="scalar";
+            flags=null;break;
+        }
+        case "bx":
+            if(d!==14||writes.size!==2)throw Error("helper exit or write count");
+            ops.push(Object.freeze({at,instruction:Object.freeze(a),flags:null}));
+            return Object.freeze({operations:Object.freeze(ops),accesses:Object.freeze(accesses)});
+        default: throw Error("unsupported helper operation");
+        }
+        ops.push(Object.freeze({at,instruction:Object.freeze(a),flags:flags&&Object.freeze(flags)}));
+    }
+    throw Error("helper instruction bound");
+}
 function analyze(b, symbols) {
     try {
         const seen=new Set(), pools=new Set();
         function reader(nameOrAddr) {
             let p=typeof nameOrAddr==="string"?symbols[nameOrAddr]:nameOrAddr;
             if(!Number.isInteger(p)||(p&1)||p<BASE+0xc0)throw Error("code anchor");
-            return {get pc(){return p;},next(op,...expect){
+            return {get pc(){return p;},take(){return this.next(decode(b,p)[0]);},next(op,...expect){
                 const at=p, a=decode(b,p);
                 if(a[0]!==op || expect.some((v,i)=>v!==null && v!==a[i+1]))throw Error("semantic mismatch");
                 const end=p+(op==="bl"?4:2);
@@ -67,7 +118,8 @@ function analyze(b, symbols) {
         s.next(copy.operation,copy.destination,copy.source,0);
         let writerHelperPrep=null;
         if(decode(b,s.pc)[0]==="load"){
-            // This guest data read precedes MOVS and BL; it is not an authority grant.
+            // This is an actual guest data read, ordered before MOVS and BL.
+            // Do not turn the owner slot into a constant or grant memory authority.
             const read=s.next("load",0,4,null);
             const immediate=s.next("mov",1,null);
             writerHelperPrep=Object.freeze({
@@ -79,7 +131,8 @@ function analyze(b, symbols) {
             });
         }
         const leaf=reader(s.next("bl").a[1]); // independently checked callee effect
-        leaf.next("mov",2,null);leaf.next("bx",14);
+        const writerRowHelper=writerHelperPrep?scanRowHelper(leaf):null;
+        if(!writerHelperPrep){leaf.next("mov",2,null);leaf.next("bx",14);}
         const continuation=s.pc, ownerPtr=s.next("load",1,4,null).a[3];
         if(writerHelperPrep && writerHelperPrep.rowRead.offset!==ownerPtr)
             throw Error("helper and setter read different owner slots");
@@ -98,6 +151,8 @@ function analyze(b, symbols) {
         reader(vx.a[1]).next("bx",1);
         if(d.pc!==skip)throw Error("active branch");
         const stride=d.next("addi",5,null).a[2];d.next("addi",6,1);
+        if(writerRowHelper && writerRowHelper.accesses.some(({offset})=>offset<0||offset>=stride||offset===active||
+            (offset>=cb && offset<cb+4)))throw Error("helper aliases reserved or out-of-row lane");
         const count=d.next("cmp",6,null).a[2];d.next("bc",3,loop);d.ret(0,0x60);
         const t=reader("actorDispatch"), tEntry=t.pc;t.next("push",0x110);t.next("lsl",4,0,0);
         const taskCount=t.next("cmp",4,null).a[2], toExit=t.next("bc",2).a[2];
@@ -129,7 +184,7 @@ function analyze(b, symbols) {
                 callbackOffset:cb,activeOffset:active,activeMask:1,operandReg:1,receiverReg:0},
             phase:{branch:pg.at|1,allowed:pg.a[2]|1,returnEdge:ret|1,sample:"cmp-equal-saved-flags",reg:2,equalTo:0}});
         // Diagnostic evidence only; never an authority to substitute opcodes.
-        return candidate && Object.freeze({...candidate,writerOwnerCopy:copy,writerHelperPrep});
+        return candidate && Object.freeze({...candidate,writerOwnerCopy:copy,writerHelperPrep,writerRowHelper});
     } catch(e) {
         if(e instanceof Error) return null;
         throw e;

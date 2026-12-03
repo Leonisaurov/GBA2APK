@@ -53,8 +53,29 @@ sourceStore:
     pop {r0}
     bx r0
 ownerLeaf:
+.if LAYOUT
+    adds r3,r0,#3
+    negs r1,r1
+    adds r3,#14
+helperFirstStore:
+    strb r1,[r3,#2]
+helperSecondAddress:
+    adds r0,#33
+helperLoad:
+    ldrb r1,[r0,#0]
+    movs r2,#32
+    orrs r1,r2
+    movs r2,#13
+    lsls r2,r2,#2
+    ands r1,r2
+helperSecondStore:
+    strb r1,[r0,#0]
+helperReturn:
+    bx lr
+.else
     movs r2,#94
     bx lr
+.endif
 
 .global spriteDispatch
 spriteDispatch:
