@@ -2969,8 +2969,10 @@ if (javaDir) {
                        !Array.from({length:18},(_,j)=>plan.bytes.get(f.table+j)===rom.readUInt8(f.table-ROM_BASE+j)).every(Boolean))
                       return;
                     if(!scriptRecordsModule.admitStagedEffects(plan,f))return;
+                    const walkClaims=[];
                     mapMovementCandidates.filter(y=>y.x===forks[0]).forEach(y=>{
                       const {child,proof:p}=y;
+                      if(walkClaims.some(q=>q.start<p.movement.end&&p.movement.start<q.end))return;
                       if(![child.returnTarget,...p.action.handlers.flatMap(h=>h.entries)].every(k=>compiled.has(k)))return;
                       const scope=scriptMovementRead.prepare(mapMovementReads.filter(q=>q.site===p.task.read&&
                         q.source===p.movement.start&&q.callback===p.task.callback&&q.guestId===p.object.id),animationFence.intersects);
@@ -2981,10 +2983,15 @@ if (javaDir) {
                         make(child.wait,prev.wait.handler,[2],[0]),make(child.returnAt,child.returnTarget,[],[])
                       ];
                       if(scriptRecordsModule.admitStagedEffects(plan,{base:f.base,end:f.end,records})){
-                        animationFence.protect(p.movement.start,p.movement.end-p.movement.start);
+                        walkClaims.push(p.movement);
                         scriptMovementCells.push(scope.cells[0]);
                       }
                     });
+                    // Adjacent immutable byte streams may share one
+                    // physical halfword without sharing any byte lane.
+                    // Compare themselves above, then publish their
+                    // halfword claims for every later independent owner.
+                    walkClaims.forEach(m=>animationFence.protect(m.start,m.end-m.start));
                   }
                 }
               }
