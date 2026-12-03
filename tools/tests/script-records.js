@@ -65,6 +65,31 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
         x=>x.writeUInt8(0,predicates+9),x=>x.writeUInt16LE(0x6030,pop+8)]){
         const bad=Buffer.from(rom);alter(bad);assert.equal(prepare(bad,world).plans[0].streams.has(ROM+graph),false);
     }
+    const long=Buffer.concat([rom,Buffer.alloc(0x6000)]),testCode=0x1a00+id*0x100,
+        getFlag=testCode+0x30,goto=testCode+0x60,take=goto+0x60,
+        root=0x2450+id*0x40,sub=root+24,remote=root+0x5000,checkOp=4,gotoOp=5;
+    const hh=(p,x)=>long.writeUInt16LE(x,p),ww=(p,x)=>long.writeUInt32LE(x>>>0,p);
+    const ss=(p,x)=>x.forEach((v,i)=>hh(p+2*i,v));
+    const bb=(p,q)=>{const d=q-p-4;ss(p,[0xf000|((d>>12)&2047),0xf800|((d>>1)&2047)]);};
+    ss(testCode,[0xb510,0x1c04,0,0,0x0400,0x0c00,0,0,0x70a0,0x2000,0xbc10,0xbc02,0x4708]);
+    bb(testCode+4,read);bb(testCode+12,getFlag);
+    ss(getFlag,[0xb510,0x0400,0x0c04,0x1c20,0,0,0x2800,0xd009,0x7800,0x2107,0x4021,0x4108,0x2101,
+        0x4008,0x2800,0xd001,0x2001,0xe000,0x2000,0xbc10,0xbc02,0x4708]);
+    bb(getFlag+8,bit+64);
+    rom.copy(long,goto,then,then+54);bb(goto+14,word);bb(goto+42,take);ss(take,[0x6081,0x4770]);
+    const gPool=(goto+60)&~3;hh(goto+20,0x4900|((gPool-((goto+24)&~3))/4));ww(gPool,ROM+predicates);
+    ww(table+4*checkOp,ROM+testCode+1);ww(table+4*gotoOp,ROM+goto+1);
+    long.set([checkOp,0xff,1,callOp,1,0,0,0,0,close],root);ww(root+5,ROM+sub);
+    long.set([checkOp,3,2,gotoOp,1,0,0,0,0,checkOp,4,2,retOp],sub);ww(sub+5,ROM+remote);long[remote]=retOp;
+    const streamPlan=z=>prepare(z,[{triggers:new Map([[ROM+root,{tag:3,target:ROM+root}]])}]).plans[0]?.streams.get(ROM+root);
+    assert.ok(streamPlan(long)?.some(x=>x.kind==="test-bit"));
+    assert.ok(streamPlan(long)?.some(x=>x.kind==="goto-if"));
+    assert.ok(streamPlan(long)?.some(x=>x.offset===ROM+remote&&x.kind==="return"));
+    for(const edit of [x=>x.writeUInt16LE(0x7020,testCode+16),x=>x.writeUInt16LE(0x60a1,take),
+        x=>x.writeUInt8(checkOp,remote),x=>x.writeUInt32LE(ROM+sub,sub+5),
+        x=>x.writeUInt32LE(ROM+sub+2,sub+5),x=>x.writeUInt8(gotoOp,root+3)]){
+        const bad=Buffer.from(long);edit(bad);assert.equal(streamPlan(bad),undefined);
+    }
     const mixed=0x12c0+id*0x46,mixedOp=7+id,from=0x1410+id*0x47,side=0x1500+id*0x32,cursor=id?3:1;
     seq(mixed,[0xb510,0x1c04]);bl(mixed+4,read);bl(mixed+8,side);
     h(side,0x4770);

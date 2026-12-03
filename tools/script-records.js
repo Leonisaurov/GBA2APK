@@ -84,7 +84,7 @@ function prepare(rom,world=[]){
             !eq(runner,[0xb510,0x1c04,0x7860,0x2801,0xd019])||
             !eq(runner+84,[0x7811,0x1c50,0x60a0,0x0089,0x6de0,0x1841,0x6e20,0x4281,0xd2e6,0x6809,0x1c20])||
             !eq(call(runner+106),[0x4708]))continue;
-        const opcodes=new Map();let halfRead=null;
+        const opcodes=new Map(),flagAddresses=new Set();let halfRead=null;
         for(let i=0;i<length;i++){
             const target=w(base-ROM+4*i),a=target-ROM-1;
             if(!(target&1)||!ok(a,34))continue;
@@ -98,7 +98,7 @@ function prepare(rom,world=[]){
                     eq(bit+12,[0x1c02,0x2a00,0xd006,0x2007,0x4020,0x2101,0x4081,0x7810])&&
                     ok(bit+28,12)&&[0x4301,0x4388].includes(h(bit+28))&&eq(bit+32,[0x2000,0xbc10,0xbc02,0x4708])&&
                     (halfRead===null||halfRead===rd)){
-                    halfRead=rd;opcodes.set(i,{kind:"bit",target,arity:1});
+                    halfRead=rd;flagAddresses.add(call(bit+8));opcodes.set(i,{kind:"bit",target,arity:1});
                 }
             }
         }
@@ -115,7 +115,17 @@ function prepare(rom,world=[]){
         for(let i=0;i<length;i++){
             const target=w(base-ROM+4*i),a=target-ROM-1;
             if(!(target&1)||!ok(a,46))continue;
-            if(eq(a,[0xb500])&&eq(a+6,[0x2000,0xbc02,0x4708])){
+            if(eq(a,[0xb510,0x1c04])&&call(a+4)===halfRead&&eq(a+8,[0x0400,0x0c00])&&
+                eq(a+16,[0x70a0,0x2000,0xbc10,0xbc02,0x4708])){
+                // The getter reuses the independently proved flag-address
+                // resolver. It reads one bit and writes only the Boolean
+                // comparison byte in the original script context.
+                const bit=call(a+12);
+                if(eq(bit,[0xb510,0x0400,0x0c04,0x1c20])&&flagAddresses.has(call(bit+8))&&
+                    eq(bit+12,[0x2800,0xd009,0x7800,0x2107,0x4021,0x4108,0x2101,0x4008,
+                        0x2800,0xd001,0x2001,0xe000,0x2000,0xbc10,0xbc02,0x4708]))
+                    opcodes.set(i,{kind:"test-bit",target,arity:1});
+            }else if(eq(a,[0xb500])&&eq(a+6,[0x2000,0xbc02,0x4708])){
                 const pop=call(a+2);
                 if(eq(pop,[0xb510,0x1c04])&&eq(pop+8,[0x60a0,0xbc10,0xbc01,0x4700])&&
                     eq(call(pop+4),[0xb500,0x1c02,0x7810,0x2800,0xd008,0x3801,0x7010]))
@@ -136,13 +146,15 @@ function prepare(rom,world=[]){
                 const rd=call(a+14),push=call(a+42),table=lit(a+20),at=table-ROM;
                 if(!eq(rd,[0xb570,0x1c03,0x6898,0x7806,0x3001,0x6098,0x7805,0x1c42,0x609a,0x7844,0x1c51,
                     0x6099,0x7850,0x3101,0x6099,0x0200,0x1900,0x0200,0x1940,0x0200,0x1980,0xbc70,0xbc02,0x4708])||
-                    !eq(push,[0xb530,0x1c04,0x1c0d,0x68a1])||!ok(call(push+8),2)||
-                    !eq(push+12,[0x60a5,0xbc30,0xbc01,0x4700])||!ok(at,18)||
+                    !ok(at,18)||
                     ![1,0,0,0,1,0,0,0,1,1,1,0,0,1,1,1,0,1].every((v,i)=>rom.readUInt8(at+i)===v))continue;
-                opcodes.set(i,{kind:"call-if",target,params:[1,4],wordRead:rd,take:a,table});
+                const kind=eq(push,[0x6081,0x4770])?"goto-if":
+                    eq(push,[0xb530,0x1c04,0x1c0d,0x68a1])&&ok(call(push+8),2)&&
+                    eq(push+12,[0x60a5,0xbc30,0xbc01,0x4700])?"call-if":null;
+                if(kind)opcodes.set(i,{kind,target,params:[1,4],wordRead:rd,take:a,table});
             }
         }
-        const wordReads=new Set([...opcodes.values()].filter(x=>x.kind==="call-if").map(x=>x.wordRead));
+        const wordReads=new Set([...opcodes.values()].filter(x=>x.kind==="call-if"||x.kind==="goto-if").map(x=>x.wordRead));
         const word=wordReads.size===1?[...wordReads][0]:null;
         for(let i=0;i<length;i++)if(!opcodes.has(i)){
             const target=w(base-ROM+4*i),a=target-ROM-1;
@@ -157,39 +169,51 @@ function prepare(rom,world=[]){
     function close(model,source){
         const from=source-ROM;
         if(source===null||model.streams.size>=48||model.streams.has(source)||!ok(from,3))return;
-        const commands=new Map(),owned=new Map(),pending=[[from,false]];
-        let valid=true,terminal=false;
-        while(valid&&pending.length&&commands.size<256){
-            let [off,child]=pending.pop();
-            while(valid&&commands.size<256){
-                if(commands.has(off)){valid=false;break;}
-                if(!ok(off,1)){valid=false;break;}
-                const opcode=rom.readUInt8(off),command=model.opcodes.get(opcode);
-                const params=command?.params??Array(command?.arity??0).fill(2),size=1+params.reduce((x,y)=>x+y,0);
-                if(!command||!ok(off,size)){valid=false;break;}
-                let p=off+1;
-                const operands=params.map(n=>{
-                    const v=n===1?rom.readUInt8(p):n===2?h(p):w(p);
-                    p+=n;return v;
-                });
-                if(command.kind==="bit"&&operands[0]>=0x8000||
-                    ["compare","var"].includes(command.kind)&&!(operands[0]>=0x4000&&operands[0]<0x8000)||
-                    command.kind==="call-if"&&(operands[0]>=6||!ok(operands[1]-ROM,1)||
-                        operands[1]-ROM<=off||Math.abs(operands[1]-source)>0x4000)){
-                    valid=false;break;
-                }
-                for(let k=0;k<size;k++){
-                    if(owned.has(off+k)){valid=false;break;}
-                    owned.set(off+k,off);
-                }
-                if(!valid)break;
-                commands.set(off,{offset:ROM+off,opcode,...command,params,operands});
-                if(command.kind==="call-if")pending.push([operands[1]-ROM,true]);
-                if(command.kind==="end"||command.kind==="return"&&child){terminal=true;break;}
-                off+=size;
-            }
+        const commands=new Map(),owned=new Map(),edges=new Map(),entryKinds=new Map(),pending=[[from,false]];
+        let terminal=false;
+        for(let i=0;i<pending.length;i++){
+            const [off,child]=pending[i];
+            if(entryKinds.has(off)){if(entryKinds.get(off)!==child)return;continue;}
+            if(commands.size>=256||!ok(off,1))return;
+            const opcode=rom.readUInt8(off),command=model.opcodes.get(opcode);
+            const params=command?.params??Array(command?.arity??0).fill(2),size=1+params.reduce((x,y)=>x+y,0);
+            if(!command||!ok(off,size))return;
+            let p=off+1;
+            const operands=params.map(n=>{
+                const v=n===1?rom.readUInt8(p):n===2?h(p):w(p);
+                p+=n;return v;
+            });
+            const conditional=command.kind==="call-if"||command.kind==="goto-if";
+            const dest=conditional?operands[1]-ROM:null;
+            // A scoped jump within a subroutine may share a distant
+            // one-byte ScriptReturn. Do not invent an extended bank or
+            // decode a distant arbitrary command chain.
+            const remoteReturn=command.kind==="goto-if"&&child&&ok(dest,1)&&
+                model.opcodes.get(rom.readUInt8(dest))?.kind==="return";
+            if(["bit","test-bit"].includes(command.kind)&&operands[0]>=0x8000||
+                ["compare","var"].includes(command.kind)&&!(operands[0]>=0x4000&&operands[0]<0x8000)||
+                conditional&&(operands[0]>=6||!ok(dest,1)||!remoteReturn&&Math.abs(operands[1]-source)>0x4000)||
+                command.kind==="return"&&!child)return;
+            for(let k=0;k<size;k++){if(owned.has(off+k))return;owned.set(off+k,off);}
+            commands.set(off,{offset:ROM+off,opcode,...command,params,operands});
+            entryKinds.set(off,child);
+            const exits=command.kind==="end"||command.kind==="return";
+            const next=exits?[]:[[off+size,child]];
+            if(conditional)next.push([operands[1]-ROM,command.kind==="call-if"||child]);
+            edges.set(off,new Set(next.map(t=>t[0])));
+            pending.push(...next);
+            terminal||=exits;
         }
-        if(valid&&terminal&&!pending.length&&commands.size>=3&&commands.size<256)
+        // A sibling path can converge on an already verified command.
+        // Backward jumps are accepted only when the complete owned graph
+        // is acyclic, so repeating a cursor cannot fake closure.
+        const indegree=new Map([...commands.keys()].map(k=>[k,0]));
+        for(const targets of edges.values())for(const t of targets)indegree.set(t,indegree.get(t)+1);
+        const ready=[...indegree].filter(([,q])=>q===0).map(([k])=>k);
+        for(let i=0;i<ready.length;i++)for(const t of edges.get(ready[i])){
+            const remain=indegree.get(t)-1;indegree.set(t,remain);if(!remain)ready.push(t);
+        }
+        if(terminal&&commands.size>=3&&commands.size<256&&ready.length===commands.size)
             model.streams.set(source,[...commands.values()]);
     }
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3)){
