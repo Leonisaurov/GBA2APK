@@ -16,14 +16,16 @@ the normal Game runtime. Positive assets cover overlapping distances 1
 and 3, destination limits, null allocation, scoped headers, and both
 write canaries. The negative assets must not grant their rejected source.
 
-## First unsupported size
+## One-byte WRAM output
 
-The same direct caller with one literal output byte is a known gap:
-attached project's BIOS implementation expands a single byte and writes
-both canaries unchanged; the ordinary detached compiler with either engine
-does not materialize it and the Rhino-emitted Java rejects before
-writing any destination byte. The common decoder requires at least two
-bytes even for byte-output WRAM mode. This is project-runtime evidence,
-not independent hardware/BIOS validation. Before widening admission,
-separate WRAM byte, VRAM halfword, and RLE rules and compare with an
-independent reference. No production behavior is changed by this test.
+Only the heap resource decoder for a proved byte-output SWI 0x11 admits
+length one. Generic graphics LZ77/RLE and VRAM halfword paths retain their
+prior size rules. Direct and queued tests exercise both canaries, allocator
+length and null allocation, end-of-WRAM/misaligned/VRAM rejection, and
+unreadable encoded padding. First-back-reference and missing-literal inputs
+remain rejected.
+
+An optional third argument supplies a trusted mGBA libretro core; with GNU
+ARM binutils available, the runner builds an original ARM BIOS witness and
+checks one literal byte between two canaries in mGBA HLE. This is not a
+physical BIOS, Android, or production device claim.

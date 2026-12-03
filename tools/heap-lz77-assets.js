@@ -1,6 +1,6 @@
 "use strict";
 const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"),
-    {decodeLz77}=require("./bios-visual-lowering");
+    {decodeHeapWramLz77}=require("./bios-visual-lowering");
 const ROM=0x08000000,HEADER=0xc0,END=0x02040000;
 const overlaps=(p,n,q,m)=>p<q+m&&q<p+n;
 const hex=n=>"0x"+(n>>>0).toString(16);
@@ -98,7 +98,7 @@ function prepare(rom,tilesetGraphics=[]){
     function note(wrapper,arg,caller,begin){
         const p=arg.value-ROM;
         if(!ok(p,6)||(p&3))return;
-        const d=decodeLz77(rom,arg.value);
+        const d=decodeHeapWramLz77(rom,arg.value);
         if(!d||!d.size||d.size>0x12000||
             [[arg.slot,4],[begin,caller-begin+4],[wrapper.start,48],[wrapper.target,4]].some(([s,n])=>overlaps(s,n,p,d.end-p)))
             return;

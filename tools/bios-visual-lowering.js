@@ -22,12 +22,12 @@ function literal(rom,p,thumb,maxReg=2){
     return rd<=maxReg&&addr>=0xc0&&!(addr&3)&&addr+4<=rom.length?
         {rd,value:rom.readUInt32LE(addr),literal:addr}:null;
 }
-function decode(rom,p,rle,halfword){
+function decode(rom,p,rle,halfword,allowSingleHeapByte=false){
     if(p<0xc0||(p&3)||p+4>rom.length)return null;
     const header=rom.readUInt32LE(p);
     if((header&255)!==(rle?0x30:0x10))return null;
     const size=header>>>8,data=[];
-    if(size<2||size>0x18000)return null;
+    if(size<(allowSingleHeapByte&&!rle&&!halfword?1:2)||size>0x18000)return null;
     p+=4;
     const get=()=>p<rom.length?rom.readUInt8(p++):-1;
     while(data.length<size){
@@ -665,4 +665,9 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
 
 exports.decodeLz77=function(rom,source){
     return decode(rom,source-ROM,false,false);
+};
+
+// Exclusively for the proved heap wrapper that calls byte-output SWI 0x11.
+exports.decodeHeapWramLz77=function(rom,source){
+    return decode(rom,source-ROM,false,false,true);
 };
