@@ -7,7 +7,7 @@ const bytes=Array.from({length:16},(_,i)=>((i*29)^0xba)&255);
 const h=(b,p,x)=>b.writeUInt16LE(x,p), w=(b,p,x)=>b.writeUInt32LE(x>>>0,p);
 const bl=(b,p,d)=>{let x=d-p-4;h(b,p,0xf000|((x>>12)&2047));h(b,p+2,0xf800|((x>>1)&2047));};
 const lit=(b,p,r,slot,value)=>{h(b,p,0x4800|(r<<8)|((slot-((p+4)&~3))/4));w(b,slot,value);};
-for (const kind of ["valid","source-alias","unowned-queue"]) {
+for (const kind of ["valid","source-alias","unowned-queue","vram-alias"]) {
     const b=Buffer.from(base);
     // Caller queues four words from returned EWRAM to the VRAM consumer.
     // R2 is a fixture-only queue-enable field in its own IWRAM slot.
@@ -15,7 +15,7 @@ for (const kind of ["valid","source-alias","unowned-queue"]) {
     lit(b,0x2b0,2,0x2e0,0x0300650c);h(b,0x2b2,0x7812);h(b,0x2b4,0x2a01);
     h(b,0x2b6,0xd107); // BNE to BX LR, no MMIO if queue-enable is not exactly 1
     lit(b,0x2b8,2,0x2e4,0x040000d4);h(b,0x2ba,0x6010);
-    lit(b,0x2bc,3,0x2e8,0x06001040);h(b,0x2be,0x6053);
+    lit(b,0x2bc,3,0x2e8,(kind==="vram-alias"?0x06018040:0x06001040));h(b,0x2be,0x6053);
     lit(b,0x2c0,3,0x2ec,0x84000004);h(b,0x2c2,0x6093);
     h(b,0x2c4,0x4770);h(b,0x2c6,0x4770);h(b,0x2c8,0x4770);
     w(b,asset,0x1010); b[asset+4]=0;b[asset+13]=0;
@@ -26,7 +26,7 @@ for (const kind of ["valid","source-alias","unowned-queue"]) {
     // an unexecuted negative fixture. Cannot derive the queue's source now.
     if(kind==="unowned-queue") h(b,entry+6,0x6010);
     const a=api.prepare(b);
-    assert.equal(a.assets.has(src),kind==="valid",kind);
+    assert.equal(a.assets.has(src),kind==="valid"||kind==="vram-alias",kind);
     fs.writeFileSync(out+"/two-region-"+kind+".gba",b);
 }
 fs.writeFileSync(out+"/two-region.expect",bytes.join(" ")+"\n");
