@@ -1131,11 +1131,11 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
     }:{}),...(auditPath?{auditDirect:{from:key,site},auditRoute:{kind,condition}}:{})});
   const rootedSwitchReads=rootedArmSwitchArg?[]:null;
   let thumbMeaningful=0,thumbPaddingRun=0,thumbMaxPaddingRun=0;
-  const seedTarget = (target) => {
+  const seedTarget = (target,typedThumbTable) => {
     if(target!==null){
       const thumb=!!(target&1),addr=(target&(thumb?~1:~3))>>>0,pos=addr-ROM_BASE;
       if(pos<0||pos+(thumb?2:4)>rom.length)return false;
-      succs.push({addr,thumb});
+      succs.push({addr,thumb,...(typedThumbTable?{typedThumbTable}:{})});
       return true;
     }
     return false;
@@ -1445,6 +1445,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
           (n>=3&&(half&0xf800)===0x6800||n>=1&&(half&0xf800)===0x5800||
            pcRelativeLoad)){
         let i=localThumbLoads.get(a);
+        let typedThumbTable;
+        const describe=plan=>auditPath?{site:a,table:plan.table,entries:plan.targets.length,
+            fallback:plan.fallback??null,transfer:a+(plan.movOffset||2),
+            transferEntryUnproved:!!plan.unprovedTransferEntry}:undefined;
         if(i===undefined){
           // BLS can open a separate block beginning at the table literal.
           const plan=pcRelativeLoad&&n<4?localThumbModule.inspectBoundedPcRelative(rom,off):
@@ -1452,13 +1456,17 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
           if(plan){
             i=localThumbPlans.length;
             localThumbPlans.push(plan);localThumbLoads.set(a,i);
-            for(const target of plan.targets)seedTarget(target|1);
+            typedThumbTable=describe(plan);
+            for(const target of plan.targets)seedTarget(target|1,typedThumbTable);
             if(!plan.unprovedTransferEntry)guardedThumbTransfers.add(a+(plan.movOffset||2));
           }else if(n>1)localThumbLoads.set(a,-1);
         }
         if(i!==undefined&&i>=0){
           c=`NativeLocalThumbDispatch.${localThumbModule.owner(i)}.target${i}(g);`;
-          for(const target of localThumbPlans[i].targets)succs.push({addr:target,thumb:true});
+          const plan=localThumbPlans[i];
+          if(!typedThumbTable)typedThumbTable=describe(plan);
+          for(const target of plan.targets)succs.push({addr:target,thumb:true,
+            ...(typedThumbTable?{typedThumbTable}:{})});
         }
       }
       if(c===original&&c!==null){
@@ -2713,6 +2721,18 @@ if (javaDir) {
     summary.guardedMemory=guardedMemory.audit();
     summary.computedThumbTargets={scope:"local fall-through, direct leaf continuation or branch candidates; original transfer is not rewritten",
       sites:computedThumbTargets.size,examples:[...computedThumbTargets.values()].slice(0,24)};
+    const typedSwitchSites=new Map();
+    for(const b of blocks)if(b.aliasOf===undefined)for(const e of b.succs??[]){
+      if(!e.typedThumbTable)continue;
+      const row=e.typedThumbTable,id=keyAt(row.site,true);
+      if(!typedSwitchSites.has(id))typedSwitchSites.set(id,{...row,rows:new Set(),from:new Set()});
+      const s=typedSwitchSites.get(id);s.rows.add(keyAt(e.addr,e.thumb));s.from.add(b.key);
+    }
+    if(typedSwitchSites.size)summary.typedThumbSwitchRoutes={
+      scope:"candidate targets from emitted table loads; no entry lineage, complete predecessors, or runtime permission claimed",
+      sites:typedSwitchSites.size,examples:[...typedSwitchSites.values()].slice(0,24).map(({rows,from,...s})=>({...s,
+        sourceBlocks:[...from],targets:[...rows].map(key=>({key,emitted:allKeys.has(key)}))})),
+    };
     summary.profileInputs={seedCount:profile?.seeds.length??null,
       observedStarts:profile?.observed?.length??0,requestedRelocations:profile?.relocations.length??null,
       explicitThumbRange:!!profile?.thumbCodeRange};
