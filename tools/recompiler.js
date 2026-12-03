@@ -542,6 +542,17 @@ const messageTails=messageTailModule?.discover(rom,directMessages.flatMap(owner=
   const priorDelay=stagedEffects.find(c=>c.messageCandidate?.offset===owner.parent)?.records.find(r=>r.kind==="wait-frames");
   return wait&&priorDelay?[{...owner,wait,priorDelay}]:[];
 }))??[];
+const scriptMovementModule=messageTails.length?require("./script-object-movement-proof"):null;
+const scriptMovementCandidates=messageTails.flatMap(t=>{
+  const request={apply:t.frontier,wait:t.frontier+7,runner:t.runner,base:t.base,end:t.end};
+  const proof=scriptMovementModule.prove(rom,request,()=>false);
+  return proof&&proof.action.staticCallers?[{t,request,proof}]:[];
+});
+const scriptMovementRead=scriptMovementCandidates.length?require("./script-movement-read"):null;
+const movementReadCandidates=scriptMovementRead?.prove(rom,scriptMovementCandidates.map(({proof})=>proof))??[];
+const movementRoots=scriptMovementCandidates.flatMap(({proof:p})=>[
+  p.apply.handler,p.wait.handler,p.wait.continuation,p.task.callback,p.action.dispatcher|1,...p.action.states
+]);
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
 const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages]):null;
 const glyphAdvances=menuTextModule?.prepareGlyphAdvances(rom);
@@ -2220,7 +2231,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2672,7 +2683,7 @@ if (javaDir) {
     experimentalLeaf=require("../experiments/scoped-leaf-foundation/leaf-proof").scopedEmitterPlan(rom,blocks,spec,translateThumb);
     if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
-  const stagedMessageOwners=new Map();
+  const stagedMessageOwners=new Map(),scriptMovementCells=[];
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   if(animationFence){
     // These are input spans with owned physical lengths, not decompressed
@@ -2780,7 +2791,7 @@ if (javaDir) {
         }));
         menuText.backgroundMessageScopes.forEach(g=>g?.admitted.forEach(r=>{
           if(!r.direct||counts.get(r.parent)!==1)return;
-          const {c,plan,compiled}=stagedMessageOwners.get(r.parent);
+          const {c,plan,index,compiled}=stagedMessageOwners.get(r.parent);
           const m=c.messageCandidate,record={offset:m.offset,opcode:m.opcode,target:m.target,params:[4],operands:[m.source]};
           const wait=directWaits.get(r.parent+5),records=[record];
           if(wait&&wait.busy===r.busy&&compiled.has(wait.target)&&compiled.has(wait.yieldTarget))records.push(wait);
@@ -2789,7 +2800,42 @@ if (javaDir) {
             if(records.length>1){
               const tails=messageTails.filter(t=>t.parent===r.parent&&t.runner===r.runner&&t.busy===r.busy&&
                 t.predecessor===wait.offset&&t.base===r.base&&t.end===r.end&&t.targets.every(k=>compiled.has(k)));
-              if(tails.length===1)scriptRecordsModule.admitStagedEffects(plan,tails[0]);
+              if(tails.length===1&&scriptRecordsModule.admitStagedEffects(plan,tails[0])&&scriptMovementRead){
+                const t=tails[0],candidates=scriptMovementCandidates.filter(x=>
+                    x.t.frontier===t.frontier&&x.t.base===t.base&&x.t.end===t.end&&x.t.runner===t.runner);
+                if(candidates.length!==1)return;
+                // Selector/table cells are witnesses for ordinary code
+                // nomination only. This step emits just the separately
+                // fenced two-byte stream, never those table cells.
+                const p=candidates[0].proof;
+                if(animationFence.intersects(p.movement.start,2)||!p.action.staticCallers||![p.apply.handler,p.wait.handler,p.wait.continuation,p.task.callback,
+                    p.action.dispatcher|1,...p.action.states].every(k=>compiled.has(k)))return;
+                const check=(off,reg,src,plus)=>
+                  scriptRecords.sites.get(off)===`R[${reg}]=NativeScriptRecords.byte${index}(g,R[${src}]${plus?"+1":""});`;
+                if(![[6,6,0,0],[12,5,0,0],[18,4,0,1],[24,0,2,1]].every(
+                  ([off,reg,src,plus])=>check(p.readers.word+off,reg,src,plus))||
+                  !check(p.readers.half+4,0,2,0)||!check(p.readers.half+10,1,2,0))return;
+                const data=scriptMovementRead.prepare(movementReadCandidates.filter(x=>
+                  x.site===p.task.read&&x.callback===p.task.callback&&x.source===p.movement.start&&x.action===p.movement.action),
+                  animationFence.intersects);
+                if(data.cells.length!==1)return;
+                const a=p.task.read,guard=data.sites.get(a),h=romU16(a-ROM_BASE),find=[];
+                if(h!==0x7831||!guard)return;
+                const body=`  ${translateThumb(h,a,null)}`;
+                blocks.forEach(b=>{
+                  if(!(b.key&1)||b.aliasOf!==undefined)return;
+                  for(let i=0;i+1<b.lines.length;i++)
+                    if(b.lines[i].startsWith("  /* 0x"+a.toString(16)+":")&&b.lines[i+1]===body)find.push([b,i+1]);
+                });
+                if(!find.length)return;
+                const make=(at,target,params,operands)=>({offset:at,opcode:rom.readUInt8(at-ROM_BASE),target,params,operands});
+                const movementRecords=[make(p.apply.address,p.apply.handler,[2,4],[p.object.id,p.movement.start]),
+                  make(p.wait.address,p.wait.handler,[2],[rom.readUInt16LE(p.wait.address-ROM_BASE+1)])];
+                if(!scriptRecordsModule.admitStagedEffects(plan,{base:t.base,end:t.end,records:movementRecords}))return;
+                find.forEach(([b,i])=>{b.lines[i]="  "+guard;});
+                animationFence.protect(p.movement.start,2);
+                scriptMovementCells.push(data.cells[0]);
+              }
             }
           }
         }));
@@ -2855,6 +2901,7 @@ if (javaDir) {
   if(scriptRecords?.plans.length)scriptRecordsModule.emit(javaDir,scriptRecords.plans);
   if(scriptSpecialInstalled)specialVarsModule.emit(javaDir,scriptSpecialCells);
   if(scriptCallInstalled)specialCallModule.emit(javaDir,scriptCallCells);
+  if(scriptMovementCells.length)scriptMovementRead.emit(javaDir,scriptMovementCells);
   if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size||thumbEnums.bitBanks.size||thumbEnums.recordBanks.size))
     thumbEnumModule.emit(javaDir,thumbEnums.memberships,thumbEnums.flagSets,thumbEnums.bitBanks,thumbEnums.recordBanks);
   if(localThumbPlans.length||localThumbHelpers.length)localThumbModule.emit(javaDir,localThumbPlans,localThumbHelpers);
