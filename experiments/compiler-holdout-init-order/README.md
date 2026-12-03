@@ -68,3 +68,22 @@ every candidate literal is reachable, equivalence for dynamic callbacks,
 or start ownership in a general CRT. The boot bridge and two iterator
 shapes are still deliberately narrow. Both bounds and the selected slot
 stay live-guarded and production remains unmodified.
+
+## Audited CLI without staging
+
+The narrow ROM-rooted walker is also available from the normal Node
+entry point with `--rooted-init-walkers`, `--no-cartridge`, an explicit
+empty profile and `--audit <new-file>`. It applies only if the local
+control-flow proof succeeds and no other lowerer has selected that
+load. It seeds the exact returning Thumb leaves from recognized slots
+and still executes the original branches, call and return. At the
+load, the live bound, carry, exact aligned slot and disabled IME must
+match. Runtime reads do not have a generic path back to ROM.
+
+`bash experiments/compiler-holdout-init-order/check-cli.sh` uses a
+small original assembled with GNU ARM binutils. It checks the default
+audit remains unaffected, a terminal callback does not obtain a plan,
+three lateral edges reject in the recognizer, and the actual JVM
+replay gets through the first frame and rejects a bad slot or enabled
+IME without changing the cursor or loaded register. No title data,
+ELF metadata, Factory enablement or global ingress guarantee.

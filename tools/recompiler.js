@@ -95,6 +95,14 @@ if(reserveDirectFrontier&&(!noCartridge||!javaDir||!auditPath||!profile||
     profile.seeds.length||profile.relocations.length||Object.keys(profile).some(k=>k!=="seeds"&&k!=="relocations")))
   throw Error("--reserve-direct-frontier requiere Java sin cartucho, --audit y perfil vacío");
 let directFrontierAudit=null;
+const rootedInitArg=process.argv.includes("--rooted-init-walkers");
+if(rootedInitArg&&(!noCartridge||!javaDir||!auditPath||!profile||
+    profile.seeds.length||profile.relocations.length||Object.keys(profile).some(k=>k!=="seeds"&&k!=="relocations")))
+  throw Error("--rooted-init-walkers requiere Java sin cartucho, --audit y perfil vacío");
+const rootedInitModule=rootedInitArg?require("./constructor-walker-cfg"):null;
+const rootedInitProof=rootedInitModule?.prove(rom);
+const rootedInitSites=new Map((rootedInitProof?.plans??[]).map(plan=>[plan.site,plan]));
+const emittedInitSites=new Set();
 const detachedCodeArg=process.argv.indexOf("--startup-code-trace");
 if(detachedCodeArg!==-1&&(!noCartridge||!process.argv[detachedCodeArg+1]))
   throw new Error("--startup-code-trace requiere traza y modo sin cartucho");
@@ -1431,6 +1439,12 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
           ["compact-action-lists",compactActions?.sites.get(a)],["signed-displacement-pairs",kickTables?.get(a)],["periodic-coordinate-pairs",coordinatePairs?.get(a)],["c-locale-case",cLocaleCase?.get(a)],["tonc-sine",toncSine?.get(a)],["scalar-field",field],
         ],auditPath?`thumb:${a}`:undefined);
       }
+      const initPlan=rootedInitSites.get(a);
+      if(initPlan&&c!==null&&c===original){
+        c='if((g.rh(0x04000208)&1)!=0)g.unsupported("constructor con IRQ habilitada"); '+rootedInitModule.java(initPlan);
+        emittedInitSites.add(a);
+        for(const t of initPlan.rows)seedTarget(t);
+      }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
@@ -2761,6 +2775,13 @@ if (javaDir) {
         "optional phase-A ARM-only scheduling; potential returns, no new roots or global reachability claim",
       ...(reserveThumbFrontier?{thumbScope:"bounded same-mode encoded Thumb B/Bcond/BL targets only; ARM literal BX propagates trust without reservation"}:{}),
       ...(directFrontierAudit??{status:"no-reservable-capacity"}),
+    };
+    if(rootedInitProof)summary.rootedInitWalkers={
+      scope:"CLI opt-in; ROM-rooted local CFG and bounded returning Thumb leaves, no global incoming-edge proof",
+      recognized:!!rootedInitProof.ok,
+      rejected:rootedInitProof.reason??null,
+      sites:Array.from(rootedInitSites.values(),p=>({site:p.site,slots:p.rows.length,emitted:emittedInitSites.has(p.site),
+        emittedCallbacks:p.rows.filter(t=>emittedKeys.has(t)).length})),
     };
     if(rootedArmSwitchAudit)summary.armRootedSwitches={
       scope:"rooted decoder proof with exact guards; no claim of complete indirect reachability",

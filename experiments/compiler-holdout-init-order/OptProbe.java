@@ -20,6 +20,18 @@ public final class OptProbe {
                 if(wrong.R[r]!=bad||wrong.R[result]!=before)throw new AssertionError("failed guard mutated registers");
             }
         }
+        if(a.length==7&&a[6].equals("--check-ime")){
+            Game irq=new Game(new byte[0]);
+            irq.CPSR|=Game.CPSR_T;
+            irq.R[15]=dispatch&~1;irq.R[r]=lo;irq.R[hiReg]=hi;
+            int before=irq.R[result];
+            irq.wh(0x04000208,1);
+            try{Program.run(irq,dispatch);throw new AssertionError("accepted IRQ-enabled constructor");}
+            catch(IllegalStateException e){
+                if(!e.getMessage().contains("constructor con IRQ habilitada"))throw e;
+                if(irq.R[r]!=lo||irq.R[result]!=before)throw new AssertionError("failed IRQ guard mutated registers");
+            }
+        }
         System.out.println("PASS detached F1 preinit and init callback order, return and neighboring/misaligned slot refusal");
     }
 }
