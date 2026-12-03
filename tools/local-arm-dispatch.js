@@ -253,7 +253,7 @@ exports.emit=function(dir,plans,switches=[]){
         }
     });
     switches.forEach((p,i)=>{
-        if(p.alternate)return;
+        if(p.alternate||p.thumbInteriorVeneers?.size)return;
         out.push(`static int switchRow${i}(int i){switch(i){`);
         p.entries.forEach((value,j)=>out.push(`case ${j}:return ${HEX(value)};`));
         out.push('default:throw new IllegalStateException("fila de salto ARM no traducida");}}');

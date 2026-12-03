@@ -115,6 +115,15 @@ if(boundedArmSwitchArg&&(!noCartridge||!javaDir))
 const localArmModule=localArmDispatchArg||boundedArmSwitchArg?require("./local-arm-dispatch"):null;
 const boundedArmSwitches=boundedArmSwitchArg?localArmModule.findBoundedSwitches(rom):[];
 const boundedArmSwitchSites=new Map(boundedArmSwitches.map((p,i)=>[p.site,i]));
+function noteBoundedArmThumbVeneer(source,target){
+  if((target&3)!==0)return;
+  for(const p of boundedArmSwitches){
+    if(target>p.start&&target<=p.transfer){
+      if(!p.thumbInteriorVeneers)p.thumbInteriorVeneers=new Map();
+      p.thumbInteriorVeneers.set(source,target);
+    }
+  }
+}
 const localArmPlans=localArmDispatchArg?localArmModule.find(rom):[],localArmLoads=new Map();
 const scriptRecordsModule=noCartridge&&javaDir?require("./script-records"):null;
 const worldLayoutModule=noCartridge&&javaDir?require("./world-layout"):null;
@@ -1430,7 +1439,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
               const target=(isBx?pointer:pointer|1)>>>0;
               const aligned=target&(target&1?~1:~3), size=target&1?2:4;
               if(aligned>=ROM_BASE+0xc0&&aligned-ROM_BASE+size<=rom.length&&
-                  (aligned+size<=literal||aligned>=literal+4)&&seedTarget(target))auditExit=null;
+                  (aligned+size<=literal||aligned>=literal+4)&&seedTarget(target)){
+                auditExit=null;
+                if(boundedArmSwitches.length&&isBx)noteBoundedArmThumbVeneer(a,target);
+              }
             }
           }
         }
@@ -1671,8 +1683,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
       c=scalarField(field,original,c,a);
       if(boundedArmSwitchSites.has(a)&&c===original&&c!==null){
         const i=boundedArmSwitchSites.get(a),p=boundedArmSwitches[i];
-        if(!p.alternate){
+        if(!p.alternate&&!p.thumbInteriorVeneers?.size){
           c=localArmModule.guardBoundedSwitch(p,i,c);
+          p.ungatedLine=original.replace(/goto gba_dispatch;/g,"return;");
+          p.gatedLine=c.replace(/goto gba_dispatch;/g,"return;");
           for(const t of p.targets)seedTarget(t);
           p.lowered=true;
         }
@@ -2368,6 +2382,18 @@ if (javaDir) {
     blocks.push(byteCopyCycles===undefined?{key,lines,ninstr:1,succs:[]}:
       {key,lines,ninstr:1,succs:[],byteCopyCycles});
   }
+  // Veneers can be decoded after a guarded ARM load. Revoke the already
+  // emitted specialization before any backend timing/checkpoint plans are
+  // made, but retain discovered targets and unresolved incoming edges.
+  const mixedArmRevocations=new Map();
+  for(const p of boundedArmSwitches)if(p.lowered&&p.thumbInteriorVeneers?.size){
+    mixedArmRevocations.set(p.gatedLine,p.ungatedLine);
+    p.lowered=false;
+  }
+  if(mixedArmRevocations.size)for(const b of blocks)b.lines=b.lines.map(line=>{
+    const original=mixedArmRevocations.get(line.trim());
+    return original===undefined?line:`  ${original}`;
+  });
   let experimentalLeaf=null;
   if(scopeArg!==-1){
     const spec=JSON.parse(fs.readFileSync(process.argv[scopeArg+1],"utf8"));
@@ -2558,6 +2584,7 @@ if (javaDir) {
       scanUnavailable:boundedArmSwitches.unavailable??null,
       sites:boundedArmSwitches.map(p=>({site:p.site,kind:p.byte?"relative-byte":"absolute-word",
         emitted:!!p.lowered,alternateDirectEntry:!!p.alternate,
+        provenThumbInteriorEntries:Array.from(p.thumbInteriorVeneers??[],([source,target])=>({source,target})),
         declaredInteriorEntries:[...(profile.seeds??[]),...(profile.observed??[])].map(s=>{
           const raw=(s&&typeof s==="object")?s.addr:s;
           return typeof raw==="number"?raw:parseInt(raw,16);
