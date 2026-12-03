@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 self=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-root=$(realpath "$self/../..")
+root=$(realpath "${GBA2APK_ROOT:-$self/../..}")
 d=$(mktemp -d "$1/retained-ir.XXXXXX"); trap 'rm -rf "$d"' EXIT
 tools="$d/tools"; mkdir "$tools"
 for f in "$root/tools/"*; do [[ ${f##*/} == recompiler.js || ${f##*/} == generated ]] || ln -s "$f" "$tools/"; done
@@ -25,3 +25,5 @@ for n in clean escaped; do
  timeout 25s node "$tools/recompiler.js" "$d/$n.gba" 80 --java-dir "$d/$n" --profile "$root/tools/profile-empty.json" --no-cartridge --audit "$d/$n.json"
 done
 node "$self/compare.js" "$d"
+
+node "$self/seal-test.js" "$d"

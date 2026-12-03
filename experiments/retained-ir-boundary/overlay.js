@@ -7,7 +7,7 @@ assert.equal(s.split(mark).length,2);
 fs.writeFileSync(output,s.replace(mark,`
     // Experimental observer only: do not change selection or emission.
     summary.retainedFixtureBoundary=blocks.map(b=>({
-      key:b.key,
+      key:b.key,alias:b.aliasOf!==undefined,
       instructions:b.lines.flatMap(l=>{
         const m=/^ *\\/\\* 0x([0-9a-f]+): (.*?) \\*\\/$/.exec(l);
         return m?[{pc:parseInt(m[1],16),display:m[2]}]:[];

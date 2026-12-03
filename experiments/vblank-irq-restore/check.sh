@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+self=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+root=$(realpath "$self/../..")
+d=$(mktemp -d "$1/vblank-restore.XXXXXX"); trap 'rm -rf "$d"' EXIT
+arm=${ARM_NONE_EABI_PREFIX:-arm-none-eabi-}; j="${JAVA_HOME:+$JAVA_HOME/bin/}"
+"${arm}as" "$self/../vblank-irq-clock/guest.s" -o "$d/in.o"
+"${arm}ld" -Ttext 0x08000000 "$d/in.o" -o "$d/in.elf"
+"${arm}objcopy" -O binary "$d/in.elf" "$d/in.gba"
+timeout 25s node "$root/tools/recompiler.js" "$d/in.gba" 80 --java-dir "$d/gen" --profile "$root/tools/profile-empty.json" --no-cartridge
+rm "$d/in.gba"
+timeout 40s "${j}javac" --release 8 -d "$d/cls" "$d/gen/"*.java "$root/java/src/com/gba2apk/game/"*.java "$root/java/tests/Headless.java" "$self/Probe.java"
+GBA2APK_REQUIRE_DETACHED=1 timeout 15s "${j}java" -cp "$d/cls" com.gba2apk.game.Probe "$d"

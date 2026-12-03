@@ -29,3 +29,22 @@ diagnostic `ownerInit/store/ownerLoad/slotLoad/call/resume` locators only when
 the data flow can prove them. An incomplete predecessor, byte range, escaping
 write, alias, lifetime or target body retains an explicit reason and must not
 produce an admission plan.
+
+## Publication block coherence seal
+
+The optional laboratory check also binds one eligible receipt to one
+ordinary emitted Thumb publisher. It requires a unique non-alias block
+and dispatch entry; it cross-checks the exact publication store site,
+publisher-to-separator edge, owner/slot reads and dynamic scheduler BX
+against the observer, then hashes the fixture, receipt, graph, published
+body and normal Java dispatch shards. The validation rejects an escaped
+owner despite its emitted entry, altered publisher edge or scheduler exit,
+Java substitution, duplicate dispatch case and changed fixture bytes.
+
+This is a trusted experiment rechecking artifacts from the same run, not
+a signature or trust in unverified reports. Debug-text and Java patterns
+here are fixture locators, not a complete semantic binding, static
+predecessor closure or lifetime proof. An accidental ordinary case or
+numeric PC is not authority. No dispatcher consumes this seal; the first
+missing production-quality link is a compiler-owned typed effect row
+bound to semantic lowering and its checked direct-edge/unknown-edge set.
