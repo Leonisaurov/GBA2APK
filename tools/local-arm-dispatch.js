@@ -429,7 +429,9 @@ function guardBoundedSwitch(plan,i,original){
     const {index,baseReg,table,rd,byte}=plan;
     const allowed=`R[${index}]>=0&&R[${index}]<${plan.entries.length}&&R[${baseReg}]==${HEX(table)}`;
     const read=`NativeLocalArmDispatch.switchRow${i}(R[${index}])`;
-    return `if(${allowed}){${byte?`R[${rd}]=${read};`:`R[15]=${read};goto gba_dispatch;`}}else{${original}}`;
+    const wordAddress=`R[${baseReg}]+(R[${index}]<<${plan.scale})`;
+    return `if(${allowed}){${byte?`R[${rd}]=${read};`:
+        `R[15]=g.readProvedCartWord(${wordAddress},${read})&~0x3;goto gba_dispatch;`}}else{${original}}`;
 }
 exports.findBoundedSwitches=findBoundedSwitches;
 exports.guardBoundedSwitch=guardBoundedSwitch;

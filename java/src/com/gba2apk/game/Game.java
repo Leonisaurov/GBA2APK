@@ -1139,6 +1139,31 @@ public final class Game {
     private static int raw16(byte[] b,int a){return (b[a]&255)|((b[a+1]&255)<<8);}
     private static void put16(byte[] b,int a,int v){b[a]=(byte)v;b[a+1]=(byte)(v>>>8);}
     private static int videoAddr(int a){int off=a&0x1ffff;return off>=0x18000?off-0x8000:off;}
+    private static final int NO_CART_OVERLAY=Integer.MIN_VALUE;
+    private int transientCartByte(int a){
+        if(paletteCopy!=null&&(CPSR&31)==paletteCopyMode){
+            int p=a-paletteCopyBase;
+            if(p>=0&&p<paletteCopy.length*2){
+                int color=paletteCopy[p>>>1];
+                int packed=((color>>>19)&31)|((color>>>11)&31)<<5|((color>>>3)&31)<<10;
+                return (packed>>>((p&1)*8))&255;
+            }
+        }
+        if(tilesCopy!=null&&(CPSR&31)==paletteCopyMode){
+            int p=a-paletteCopyBase;
+            if(p>=0&&p<tilesCopyCount){
+                String tileRows=tilesCopy[p>>>10];
+                int n=(p&1023)*2;
+                return Character.digit(tileRows.charAt(n),16)|
+                    Character.digit(tileRows.charAt(n+1),16)<<4;
+            }
+        }
+        if(printableText!=null&&(CPSR&31)==printableMode){
+            int p=a-printableBase,n=printableText.length();
+            if(p>=0&&p<(n+4&~3))return p<n?printableText.charAt(p):0;
+        }
+        return NO_CART_OVERLAY;
+    }
     int rb(int a){
         int off;
         switch((a>>>24)&15){
@@ -1173,27 +1198,8 @@ public final class Game {
             case 5:return palette[a&1023]&255;case 6:return vram[videoAddr(a)]&255;
             case 7:return oam[a&1023]&255;
             case 8:case 9:case 10:case 11:case 12:case 13:
-                if(paletteCopy!=null&&(CPSR&31)==paletteCopyMode){
-                    int p=a-paletteCopyBase;
-                    if(p>=0&&p<paletteCopy.length*2){
-                        int color=paletteCopy[p>>>1];
-                        int packed=((color>>>19)&31)|((color>>>11)&31)<<5|((color>>>3)&31)<<10;
-                        return (packed>>>((p&1)*8))&255;
-                    }
-                }
-                if(tilesCopy!=null&&(CPSR&31)==paletteCopyMode){
-                    int p=a-paletteCopyBase;
-                    if(p>=0&&p<tilesCopyCount){
-                        String tileRows=tilesCopy[p>>>10];
-                        int n=(p&1023)*2;
-                        return Character.digit(tileRows.charAt(n),16)|
-                            Character.digit(tileRows.charAt(n+1),16)<<4;
-                    }
-                }
-                if(printableText!=null&&(CPSR&31)==printableMode){
-                    int p=a-printableBase,n=printableText.length();
-                    if(p>=0&&p<(n+4&~3))return p<n?printableText.charAt(p):0;
-                }
+                int overlay=transientCartByte(a);
+                if(overlay!=NO_CART_OVERLAY)return overlay;
                 off=a&0x1ffffff;
                 // No ROM was mapped there even in a cartridge-backed run.
                 // Keep the established unmapped-bus value; an address inside
@@ -1282,8 +1288,30 @@ public final class Game {
         int v=Program.NO_CARTRIDGE&&(a>>>24==8||a>>>24==9)?Program.scopedStringWord(this,a):-1;
         int base=a&~3;
         if(v<0)v=Integer.rotateRight(rh(base)|(rh(base+2)<<16),(a&3)*8);
-        if(wordObserver!=null)wordObserver.access(true,a,v);
-        return v;
+        return observedReadWord(a,v);
+    }
+    private int observedReadWord(int address,int value){
+        if(wordObserver!=null)wordObserver.access(true,address,value);
+        return value;
+    }
+    // The detached compiler has proved every lane at this exact, aligned
+    // cartridge address. Only the unavailable backing bytes are replaced:
+    // preserve the precedence and order of the ordinary word/byte overlays.
+    int readProvedCartWord(int address,int backing){
+        if(!Program.NO_CARTRIDGE||(address&3)!=0||address<0x08000000||address>0x09fffffc||
+                address-0x08000000>Program.ROM_LENGTH-4)return rw(address);
+        int scoped=Program.scopedStringWord(this,address);
+        if(scoped>=0)return observedReadWord(address,scoped);
+        int value=0;
+        for(int i=0;i<4;i++){
+            int lane=transientCartByte(address+i),shift=8*i;
+            if(lane==NO_CART_OVERLAY){
+                lane=Program.stringResourceByte(address+i);
+                if(lane<0)lane=backing>>>shift&255;
+            }
+            value|=lane<<shift;
+        }
+        return observedReadWord(address,value);
     }
     void wb(int a,int v) {
         int region=(a>>>24)&15;
