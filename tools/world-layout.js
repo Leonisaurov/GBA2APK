@@ -858,7 +858,7 @@ function prepare(rom){
                 caller=true;break;
             }
             if(!caller)continue;
-            canvasReaders.set(a,{bios,link:ROM+copy+63,canvas});
+            canvasReaders.set(a,{bios,link:ROM+copy+63,canvas,state});
         }
         if(canvasReaders.size){
             let budget=0;
@@ -880,6 +880,21 @@ function prepare(rom){
                 }
                 rows.push(runs.length);grids.set(start,{start,w:l.width,h:l.height,runs,rows});
             }
+        }
+        // The clipped copy uses a different frame/cursor convention.
+        // Match the complete loop and exact halfword CpuSet veneer, then
+        // join its two state literals to a unique owned canvas initializer.
+        const neighborCopies=new Map();
+        if(grids.size)for(const {rectangle:a} of connectionReaders){
+            if(a<0||!ok(a,92)||(h(a+24)&0xff00)!==0x4b00||
+                !eq(a+26,[0x681a,0x4351,0x1809,0x0049,0x6898,0x1845,0x9808,0x2800,0xdd12,0x1c04])||
+                (h(a+46)&0xff00)!==0x4b00||lit(a+46)!==0x1fffff||
+                !eq(a+48,[0x4698,0x1c30,0x1c29,0x9a07,0x4643,0x401a])||(h(a+64)&0xff00)!==0x4800||
+                !eq(a+66,[0x6800,0x0040,0x182d,0x0078,0x1836,0x3c01,0x2c00,0xd1ef,0xbc08,0x4698,0xbcf0,0xbc01,0x4700]))continue;
+            const state=lit(a+24),bios=jump(a+60);
+            if(state!==lit(a+64)||!eq(bios,[0xdf0b,0x4770]))continue;
+            const owners=[...canvasReaders.values()].filter(x=>x.state===state);
+            if(owners.length===1)neighborCopies.set(a,{bios,link:ROM+a+65,canvas:owners[0].canvas,state});
         }
         // The renderer partitions its packed metatile index into primary
         // and secondary namespaces. Prove all referenced tilesets together
@@ -1138,7 +1153,7 @@ function prepare(rom){
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
         const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,objectFields,objectRows,warps,backgrounds,backgroundRoots,connectionDescriptors,connectionRows,connectionHeaders,connectionLayouts,
-            coordinates,coordinateRoots,coordinateConsumers:coordinateScans.length>0,mapResources,triggers,predicates,predicateRoots,routePairs,transitionPairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
+            coordinates,coordinateRoots,coordinateConsumers:coordinateScans.length>0,mapResources,triggers,predicates,predicateRoots,routePairs,transitionPairs,mapRanges,sectionBanks,positions,grids,canvasReaders,neighborCopies,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
         sites.set(ROM+f+16,`R[0]=NativeWorldLayout.header${n}(g,R[1],R[0]);`);
@@ -1255,6 +1270,11 @@ function prepare(rom){
                 sites.set(ROM+a+off,`R[${rd}]=NativeWorldLayout.geometry${n}(g,R[5],${field},${half});`);
             const at=ROM+frame.bios,options=copies.get(at)??[];
             options.push(`R[14]==${hexLiteral(frame.link)}&&NativeWorldLayout.gridRow${n}(g,${hexLiteral(frame.canvas)})`);
+            copies.set(at,options);
+        }
+        for(const {bios,link,canvas,state} of neighborCopies.values()){
+            const at=ROM+bios,options=copies.get(at)??[];
+            options.push(`NativeWorldLayout.neighborGridRow${n}(g,${hexLiteral(link)},${hexLiteral(canvas)},${hexLiteral(state)})`);
             copies.set(at,options);
         }
         for(const [a,{f,secondary}] of tileConsumers){
@@ -1598,6 +1618,24 @@ function emit(dir,plans){
                 `int i=java.util.Arrays.binarySearch(TA${i},s);if(i<0)i=-i-2;`,
                 `if(i<0||w!=TW${i}[i])return false;int a=s-TA${i}[i];if(a<0||a%(2*w)!=0||a>=2*w*TH${i}[i])return false;`,
                 `int y=a/(2*w);int[][] z=GR${i}[i];for(int j=z[0][y];j<z[0][y+1];j++){int v=z[1+j/384][j%384];for(int n=v>>>16;n>0;n--){g.wh(d,v&65535);d+=2;}}return true;}`);
+            if(p.neighborCopies?.size){
+                const linked=[...new Set([...p.connectionLayouts.values()].map(x=>x[2]))].sort((a,b)=>a-b);
+                out.push(`private static final int[] NG${i}={${linked.map(hex).join(",")}};`,
+                    `static boolean neighborGridRow${i}(Game g,int lr,int base,int state){int[] r=g.R;int s=r[0],d=r[1],w=r[2],left=r[4],sp=r[13];`,
+                    "if(r[14]!=lr||r[3]!=0x1fffff||s!=r[6]||d!=r[5]||((s|d)&1)!=0||w<1||w>0x1fffff||left<1||(sp&3)!=0)return false;",
+                    // copyStackWord is the existing checked, unobserved
+                    // canonical WRAM accessor. State offsets are relative
+                    // to a bounded canonical SP only after both bounds.
+                    "if(!(sp>=0x03000000&&sp<=0x03007fdc||sp>=0x02000000&&sp<=0x0203ffdc)||sp<state+12&&state<sp+36||sp<base+0xa000&&base<sp+36)return false;",
+                    "if(g.copyStackWord(28)!=w)return false;int stride=g.copyStackWord(state-sp),height=g.copyStackWord(state+4-sp),vertex=g.copyStackWord(state+8-sp);",
+                    "if(stride<1||height<1||vertex!=base||2L*stride*height>0xa000||d<base||d>=base+2L*stride*height)return false;",
+                    "int da=(d-base)>>>1;if((long)(da%stride)+w>stride||(long)(da/stride)+left>height)return false;",
+                    `int i=java.util.Arrays.binarySearch(TA${i},s);if(i<0)i=-i-2;if(i<0||java.util.Arrays.binarySearch(NG${i},TA${i}[i])<0)return false;`,
+                    `int width=TW${i}[i],delta=(s-TA${i}[i])>>>1,y=delta/width,x=delta%width;`,
+                    `if(r[7]!=width||x+(long)w>width||y+(long)left>TH${i}[i])return false;`,
+                    `int[][] z=GR${i}[i];int at=0,stop=x+w;for(int j=z[0][y];j<z[0][y+1]&&at<stop;j++){int v=z[1+j/384][j%384],after=at+(v>>>16);`,
+                    "for(int col=Math.max(at,x);col<Math.min(after,stop);col++){int value=g.readProvedCartHalf(s,v&65535);g.wh(d,value);s+=2;d+=2;}at=after;}return true;}");
+            }
         }
         if(p.metatileCells?.size){
             const all=[...p.metatileCells].sort((a,b)=>a[0]-b[0]),order=[...p.sets].sort((a,b)=>a[0]-b[0]);

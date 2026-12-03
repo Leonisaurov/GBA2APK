@@ -12,6 +12,9 @@ final class Game {
     int allowed,cartAddr,cartWidth,cartReads;
     int readProvedCartWord(int p,int data){cartAddr=p;cartWidth=4;cartReads++;return data;}
     int readProvedCartByte(int p,int data){cartAddr=p;cartWidth=1;cartReads++;return data;}
+    int readProvedCartHalf(int p,int data){cartAddr=p;cartWidth=2;cartReads++;return p==overlay?(data^0x10):data;}
+    int stackCount,canvasState,canvasWidth,canvasRows,canvasVertex,overlay;
+    int copyStackWord(int off){int p=R[13]+off;return off==28?stackCount:p==canvasState?canvasWidth:p==canvasState+4?canvasRows:p==canvasState+8?canvasVertex:-1;}
     int fail(){throw new IllegalStateException("unexpected cartridge access");}
     int rb(int p){return fail();}
     int rw(int p){return fail();}

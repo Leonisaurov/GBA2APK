@@ -10,7 +10,7 @@ final class WorldLayoutProbe {
     public static void main(String[] args){
         Game g=new Game();int[] x=new int[args.length];
         for(int i=0;i<x.length;i++)x[i]=Integer.parseInt(args[i]);
-        int legacyEnd=x.length-2;
+        int legacyEnd=x.length-4;
         int table=x[0],group=x[1],header=x[2],layout=x[6],grid=x[7],events=x[8],trigger=x[9],keys=x[11],position=x[12],base=x[13];
         eq(NativeWorldLayout.group0(g,table),group);
         eq(NativeWorldLayout.group0(g,table+4),group+4*x[4]);
@@ -192,7 +192,7 @@ final class WorldLayoutProbe {
         eq(NativeWorldLayout.tileAttribute0(g,x[17]+4,layout,true),0x21e041);
         rejects(()->NativeWorldLayout.tileAttribute0(g,x[17]+4,layout,false));
         rejects(()->NativeWorldLayout.tileAttribute0(g,x[17]+8,layout,true));
-        int connection=x[x.length-2],connectionRows=x[x.length-1];
+        int connection=x[legacyEnd],connectionRows=x[legacyEnd+1];
         eq(NativeWorldLayout.connectionMeta0(g,connection,0),2);
         eq(NativeWorldLayout.connectionMeta0(g,connection,1),connectionRows);
         eq(g.cartAddr,connection+4);eq(g.cartWidth,4);
@@ -222,6 +222,27 @@ final class WorldLayoutProbe {
         eq(NativeWorldLayout.connectionGeometry0(g,layout,12),grid);
         eq(g.cartAddr,layout+12);eq(g.cartWidth,4);
         eq(g.cartReads,13);
+        int edge=x[legacyEnd+2],state=x[legacyEnd+3],src=grid+10,neighborDst=base+42;
+        g.R[0]=g.R[6]=src;g.R[1]=g.R[5]=neighborDst;g.R[2]=2;g.R[3]=0x1fffff;g.R[4]=2;g.R[7]=4;g.R[13]=0x03007000;g.R[14]=edge;
+        g.allowed=neighborDst;g.stackCount=2;g.canvasState=state;g.canvasWidth=20;g.canvasRows=12;g.canvasVertex=base;g.overlay=src+2;
+        int[] regs=g.R.clone();
+        if(!NativeWorldLayout.neighborGridRow0(g,edge,base,state))throw new AssertionError("proved clipped row denied");
+        eq(g.memory[0],0x1402);eq(g.memory[1],0x1413);eq(g.cartAddr,src+2);eq(g.cartWidth,2);
+        if(!java.util.Arrays.equals(g.R,regs))throw new AssertionError("register mismatch");
+        for(int reg:new int[]{2,3,4,5,6,7,13,14}){
+            g.R[reg]^=reg==4?8:1;
+            if(NativeWorldLayout.neighborGridRow0(g,edge,base,state))throw new AssertionError("bad register admitted");
+            System.arraycopy(regs,0,g.R,0,regs.length);
+        }
+        g.R[0]=g.R[6]=grid+14;
+        if(NativeWorldLayout.neighborGridRow0(g,edge,base,state))throw new AssertionError("source span crosses row");
+        System.arraycopy(regs,0,g.R,0,regs.length);
+        g.R[1]=g.R[5]=base+38;
+        if(NativeWorldLayout.neighborGridRow0(g,edge,base,state))throw new AssertionError("destination span crosses row");
+        System.arraycopy(regs,0,g.R,0,regs.length);
+        g.canvasVertex=base+2;
+        if(NativeWorldLayout.neighborGridRow0(g,edge,base,state))throw new AssertionError("unowned canvas");
+        eq(g.cartReads,15);
         System.out.println("PASS generated world catalog, typed record fields, exact tile rows and read guards");
     }
 }

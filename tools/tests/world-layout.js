@@ -345,6 +345,14 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         seq(cg[j]+off+4,[0xb003,0xbcf0,0xbc01,0x4700]);
     }
     seq(rectangle,[0xb5f0,0x4647,0xb480,0x9d06,0x6814,0x6827,0x1c3a,0x436a,0x18d2,0x0052,0x68e3,0x189e]);
+    lit(rectangle+24,3,rectangle+92,geomState);
+    seq(rectangle+26,[0x681a,0x4351,0x1809,0x0049,0x6898,0x1845,0x9808,0x2800,0xdd12,0x1c04]);
+    lit(rectangle+46,3,rectangle+96,0x1fffff);
+    seq(rectangle+48,[0x4698,0x1c30,0x1c29,0x9a07,0x4643,0x401a]);
+    restoreCall(rectangle+60,swi+4);
+    lit(rectangle+64,0,rectangle+92,geomState);
+    seq(rectangle+66,[0x6800,0x0040,0x182d,0x0078,0x1836,0x3c01,0x2c00,0xd1ef,0xbc08,0x4698,0xbcf0,0xbc01,0x4700]);
+
     seq(cs+120,[0x4308,0x7020,0x3f01,0x350c,0x2f00,0xd1cc,0xbcf0,0xbc01,0x4700]);
     seq(ca,[0xb500,0x7a02,0x7a41,0x1c10]);restoreCall(ca+8,selector);seq(ca+12,[0xbc02,0x4708]);
     const a=prepare(b);
@@ -361,6 +369,16 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         assert.equal(prepare(bad).sites.has(R+cg[1]+10),false);
     }
     for(const off of [8,10,20])assert.match(a.sites.get(R+rectangle+off),/NativeWorldLayout.connection(?:Layout|Geometry)/);
+    assert.equal(a.plans[0].neighborCopies.size,1);
+    assert.equal(a.copies.get(R+swi+4).length,2); // exact old fallback and clipped mode share veneer
+    assert.match(a.copies.get(R+swi+4)[1],/neighborGridRow0/);
+    for(const [size,at,op] of [[2,rectangle+54,0x9a06],[2,rectangle+74,0x1835],[2,swi+4,0xdf0c],
+        [4,rectangle+92,geomState+16],[4,rectangle+96,0x101fffff]]){
+        const other=Buffer.from(b);other[size===2?"writeUInt16LE":"writeUInt32LE"](op,at);
+        const z=prepare(other);
+        assert.equal(z.plans[0].neighborCopies.size,0);
+        assert.match(z.sites.get(R+rectangle+8),/connectionLayout/);
+    }
     assert.equal(a.sites.has(R+rectangle+24),false);
     for(const [site,op] of [[cg[0]+82,0x1c22],[cg[2]+80,0x4770],[rectangle+20,0x68a3]]){
         const bad=Buffer.from(b);bad.writeUInt16LE(op,site);const other=prepare(bad);
@@ -616,7 +634,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const d=`${out}/world-${arity.length}`;fs.mkdirSync(d);
         emit(d,a.plans);
         fs.writeFileSync(`${d}/expected.txt`,[R+table,R+rows,R+headers,n,arity[0],R+vector,R+layout,R+matrix,
-            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity,(secondary?R+second:R+primary),R+animRoot+1,R+sectionBase,secN,R+secGraphics,R+pair,pairCount,R+warp,wx,wy,R+objectBase,R+bg,R+co,R+cd,R+cr].join(" ")+"\n");
+            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity,(secondary?R+second:R+primary),R+animRoot+1,R+sectionBase,secN,R+secGraphics,R+pair,pairCount,R+warp,wx,wy,R+objectBase,R+bg,R+co,R+cd,R+cr,R+rectangle+65,geomState].join(" ")+"\n");
     }
     assert.match(a.sites.get(R+afterGet+6),/fieldByte.*R\[2\]\+23/);
     assert.match(a.sites.get(R+afterGet+8),/fieldHalf.*R\[2\]\+18/);
