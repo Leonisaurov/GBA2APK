@@ -5,8 +5,8 @@ import struct
 import sys
 from pathlib import Path
 
-if len(sys.argv) != 4:
-    raise SystemExit("Usage: oracle.py trusted-mgba-libretro.so author.gba noop|neutral")
+if len(sys.argv) != 5:
+    raise SystemExit("Usage: oracle.py trusted-mgba-libretro.so author.gba noop|neutral SCRATCH")
 core = c.CDLL(str(Path(sys.argv[1]).resolve(strict=True)))
 Env = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
 Video = c.CFUNCTYPE(None, c.c_void_p, c.c_uint, c.c_uint, c.c_size_t)
@@ -15,9 +15,44 @@ Batch = c.CFUNCTYPE(c.c_size_t, c.c_void_p, c.c_size_t)
 Poll = c.CFUNCTYPE(None)
 Input = c.CFUNCTYPE(c.c_int16, c.c_uint, c.c_uint, c.c_uint, c.c_uint)
 mask = 0
+fmt = 0
+last = None
+video_tick = False
+
+@Env
+def environment(command, arg):
+    global fmt
+    if command != 10:
+        return False
+    fmt=c.cast(arg,c.POINTER(c.c_int)).contents.value
+    return fmt in (0,1,2)
+
+@Video
+def video(data, w, h, pitch):
+    global last, video_tick
+    video_tick=True
+    if data:
+        assert (w,h)==(240,160)
+        last=(c.string_at(data,pitch*h),pitch,fmt)
+
+def save_frame(frame):
+    assert last is not None
+    data,pitch,pixel_format=last
+    out=bytearray()
+    for y in range(160):
+        for x in range(240):
+            if pixel_format==1:
+                v=struct.unpack_from('<I',data,y*pitch+4*x)[0]
+                out.extend((v>>19&31,v>>11&31,v>>3&31))
+            else:
+                v=struct.unpack_from('<H',data,y*pitch+2*x)[0]
+                out.extend((v>>(11 if pixel_format==2 else 10)&31,
+                            v>>(6 if pixel_format==2 else 5)&31,v&31))
+    (Path(sys.argv[4])/f'{sys.argv[3]}.m.{frame}').write_bytes(out)
+
 callbacks = {
-    "environment": Env(lambda command, _: command == 10),
-    "video_refresh": Video(lambda *_: None),
+    "environment": environment,
+    "video_refresh": video,
     "audio_sample": Audio(lambda *_: None),
     "audio_sample_batch": Batch(lambda _, count: count),
     "input_poll": Poll(lambda: None),
@@ -57,11 +92,16 @@ try:
         mask={40:8,80:32,110:64,145:64,197:32,223:32}.get(i,0)
         if i==171 and sys.argv[3]=='noop':
             mask=64
+        video_tick=False
         core.retro_run()
         if i+1 not in [145,171,197,223,249]: continue
         st=state()
         seed=struct.unpack_from('<I',st,0x19030)[0]
-        print(i+1, f'{seed:08x}', *board(st))
+        score=struct.unpack_from('<I',st,0x1903c)[0]
+        print(i+1, f'{seed:08x}', score, *board(st))
+        if i>=196:
+            assert video_tick, f"missing video callback at {i+1}"
+            save_frame(i+1)
 finally:
     core.retro_unload_game()
     core.retro_deinit()

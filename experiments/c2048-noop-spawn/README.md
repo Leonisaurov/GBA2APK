@@ -21,7 +21,7 @@ and PRNG state agree at five checkpoints between both branches and
 both engines.
 
 This is a short controlled gameplay branch, not all randomness,
-game-over, duration, graphics or Android coverage. No ROM or save
+game-over, duration, animation-wide graphics or Android coverage. No ROM or save
 data is part of the test.
 
 Frozen binary identities for the verified run: ROM SHA-256
@@ -33,4 +33,18 @@ Frozen binary identities for the verified run: ROM SHA-256
 The verifier independently rejects RNG advancement during the no-op, a
 missing spawn, an extra spawn and the wrong second merge, even when all
 four traces are altered identically. It also rejects unilateral oracle
-disagreement. This check does not compare the screen.
+disagreement.
+
+At unchanged timings, both branches now compare full 240×160 frames
+at F197/F223/F249 against mGBA with all three RGB555 channels. Each
+Java/reference pair has 0 differing pixels out of 38,400. No pixels are
+filtered, and no frames are searched for a better match. Capture files
+are transient and deleted by the runner.
+
+Score is read as a word from the fixture's IWRAM accumulator. The frozen
+generated guest loads it into the merge loop, adds the value of merged
+tiles, writes it back and feeds its decimal rendering path; it is not
+inferred from sum of tiles (which would include spawn). Score is 4 at
+F145/F171/F197 (including the no-op), 8 at F223, and 16 at F249 in both
+branches and both engines. The rendering comparison does not replace
+the exact score-state assertion.
