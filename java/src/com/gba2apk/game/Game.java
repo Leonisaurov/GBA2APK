@@ -38,7 +38,9 @@ public final class Game {
     final int[] keysTrace=new int[64];
     int CPSR=0x1f, pendingShift, cycle, serial, traceCount, key, blocks;
     private final int[] audio=new int[8192], afHead=new int[2], afTail=new int[2];
-    private final int[][] soundFifo=new int[2][32];
+    private final int[][] soundFifo=new int[2][8];
+    // Queued words and the promoted 4-byte shifter are separate state.
+    private final int[] fifoShift=new int[2], fifoRemaining=new int[2];
     private static final int PSG_RATE=32768;
     private static final int[] SQUARE_DUTY={0x01,0x81,0x87,0x7e},WAVE_VOLUME={0,4,2,1};
     private final int[] heldPcm=new int[2];
@@ -1340,7 +1342,10 @@ public final class Game {
     }
     void ww(int a,int v){
         if(cartSave(a)){saveWrite(a,v>>>((a&3)*8));return;}
-        a&=~3;wh(a,v);wh(a+2,v>>>16);
+        a&=~3;
+        int off=a&0xffffff;
+        if((a>>>24&15)==4&&(off==0xa0||off==0xa4))fifoWord((off-0xa0)>>2,v);
+        else {wh(a,v);wh(a+2,v>>>16);}
         if(wordObserver!=null)wordObserver.access(false,a,v);
     }
     void pendingStartupWord(int dest,boolean known){
@@ -1663,6 +1668,11 @@ public final class Game {
             squareWrite(off<0x68?0:1,off,val);
             return;
         }
+        if(off>=0xa0&&off<=0xa6){
+            int other=raw16(io,off^2), ch=(off-0xa0)>>2;
+            fifoWord(ch,(off&2)==0?(other<<16)|(val&0xffff):(val<<16)|other);
+            return;
+        }
         int old=raw16(io,off);
         if(timedRamDma!=null&&off>=0xba&&off<=0xde&&(off-0xba)%12==0&&val!=old){
             int channel=(off-0xba)/12;
@@ -1676,10 +1686,9 @@ public final class Game {
             int bg=(off>>>4)-2,axis=(off>>>2)&1;
             activeRaster[AFFINE_CURSOR+bg*2+axis]=affineReference(off&~3);
         }
-        if(off>=0xa0&&off<=0xa6){int ch=(off-0xa0)>>2;fifo(ch,(byte)val);fifo(ch,(byte)(val>>>8));}
         if(off==0x82){
-            if((val&0x800)!=0){afHead[0]=afTail[0]=heldPcm[0]=0;}
-            if((val&0x8000)!=0){afHead[1]=afTail[1]=heldPcm[1]=0;}
+            if((val&0x800)!=0){afHead[0]=afTail[0]=fifoShift[0]=fifoRemaining[0]=heldPcm[0]=0;}
+            if((val&0x8000)!=0){afHead[1]=afTail[1]=fifoShift[1]=fifoRemaining[1]=heldPcm[1]=0;}
             put16(io,off,val&~0x8800);
             if(!psgStream&&(val&0x300)!=0&&(val&0x3000)!=0&&
                     ((val>>>10)&1)!=((val>>>14)&1)){
@@ -1941,7 +1950,22 @@ public final class Game {
             if((c&0xb800)==0xb000)put16(io,reg,c&0x7fff);
         }
     }
-    private void fifo(int ch,int v){if(afHead[ch]-afTail[ch]<32)soundFifo[ch][afHead[ch]++&31]=v;}
+    private void fifoWord(int ch,int word){
+        if(afHead[ch]-afTail[ch]<8)soundFifo[ch][afHead[ch]++&7]=word;
+        int latch=soundFifo[ch][afHead[ch]&7],off=0xa0+(ch<<2);
+        put16(io,off,latch);put16(io,off+2,latch>>>16);
+    }
+    private int popFifoSample(int ch){
+        if(fifoRemaining[ch]==0){
+            if(afHead[ch]==afTail[ch])return 0;
+            fifoShift[ch]=soundFifo[ch][afTail[ch]++&7];
+            fifoRemaining[ch]=4;
+        }
+        int sample=(byte)fifoShift[ch];
+        fifoShift[ch]>>>=8;
+        fifoRemaining[ch]--;
+        return sample;
+    }
     private static final class PcmClip {
         final int base;
         final byte[] samples;
@@ -1986,19 +2010,18 @@ public final class Game {
         selectedPcm[channel]=clip;
     }
     private void fillAudioDma(int ch){
-        if(afHead[ch]-afTail[ch]>16)return;
         for(int i=1;i<=2;i++){
             int off=0xba+12*i,c=raw16(io,off);
             if((c&0xb000)!=0xb000||dmaDst[i]!=(0x040000a0+ch*4))continue;
             int src=dmaSrc[i]&~3, mode=(c>>>7)&3, stride=mode==0?4:mode==1?-4:0;
             for(int n=0;n<4;n++,src+=stride){
                 PcmClip clip=dmaPcm[i];
+                int word;
                 if(clip!=null){
-                    for(int k=0;k<4;k++)fifo(ch,clip.sample(src+k));
-                }else{
-                    int word=rw(src);
-                    for(int k=0;k<4;k++)fifo(ch,(byte)(word>>>(8*k)));
-                }
+                    word=0;
+                    for(int k=0;k<4;k++)word|=(clip.sample(src+k)&255)<<(8*k);
+                }else word=rw(src);
+                fifoWord(ch,word);
             }
             dmaSrc[i]=src;
             if((c&0x4000)!=0)flag(8+i);
@@ -2235,9 +2258,12 @@ public final class Game {
         for(int ch=0;ch<2;ch++){
             int shift=ch*4;
             if((sound&(0x300<<shift))==0||t!=((sound>>>(10+shift))&1))continue;
-            fillAudioDma(ch);
-            int v=afHead[ch]!=afTail[ch]?soundFifo[ch][afTail[ch]++&31]:0;
+            // Observe low water before promoting a word. Newly supplied
+            // DMA data is not available to the sample at this same overflow.
+            boolean request=afHead[ch]-afTail[ch]<4;
+            int v=popFifoSample(ch);
             heldPcm[ch]=v;
+            if(request)fillAudioDma(ch);
             mix+=scaleDirectSound(v,sound,ch);sampled=true;
         }
         if(sampled&&!psgStream)enqueueAudio(mix);

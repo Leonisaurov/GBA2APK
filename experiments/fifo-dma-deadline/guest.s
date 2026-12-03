@@ -1,6 +1,13 @@
 .syntax unified
 .cpu arm7tdmi
 .arm
+
+.ifndef preload_words
+.equ preload_words,0
+.equ cpu_low,0
+.equ cpu_high,0
+.equ cpu_word,0
+.endif
 .global _start
 _start: b setup
 .org 0xb2
@@ -26,6 +33,18 @@ fill:
  bne fill
  put16 0x04000084,0x80
  put16 0x04000082,0x0b04+(slow_clock*0x400)
+ .if cpu_low
+ put16 0x040000a0,0x2211
+ .endif
+ .if cpu_high
+ put16 0x040000a2,0x4433
+ .endif
+ .if cpu_word
+ put32 0x040000a0,0x44332211
+ .endif
+ .rept preload_words
+ put32 0x040000a0,0x44332211
+ .endr
  put16 0x040000c6,0
  put32 0x040000bc,0x03001000
  put32 0x040000c0,0x040000a0

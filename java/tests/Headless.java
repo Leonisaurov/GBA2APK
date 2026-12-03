@@ -20,7 +20,7 @@ public final class Headless {
     // schema allow resuming after recompilation of the same input, not after
     // changing the runtime format. Never package these with either Android app.
     private static final int TRACE_LIMIT=32*1024*1024, ARRAY_LIMIT=1024*1024;
-    private static final String TRACE_VERSION="GBA2APK test snapshot 2";
+    private static final String TRACE_VERSION="GBA2APK test snapshot 3";
     private static Field[] snapshotFields(Game g){
         return java.util.Arrays.stream(Game.class.getDeclaredFields())
             .filter(f->!Modifier.isStatic(f.getModifiers())&&!Modifier.isTransient(f.getModifiers())&&!java.util.Arrays.asList("rom","romCoverage",

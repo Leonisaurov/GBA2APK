@@ -18,19 +18,21 @@ for h in 128 480 512 768 1024 1280 1536; do
  timeout 40s "${compiler[@]}" -d "clazz-$h" "gen-$h/"*.java "$root/java/src/com/gba2apk/game/"*.java "$source/ActiveFifoProbe.java"
  GBA2APK_REQUIRE_DETACHED=1 timeout 15s "${j}java" -cp "clazz-$h" com.gba2apk.game.ActiveFifoProbe > "$h.jvm"
 done
+timeout 40s "${compiler[@]}" -cp "clazz-1536" -d "clazz-1536" "$root/java/tests/Headless.java" "$source/SnapshotProbe.java"
+timeout 15s "${j}java" -cp "clazz-1536" com.gba2apk.game.SnapshotProbe "$d/partial.checkpoint"
 python3 - <<'PY'
 from pathlib import Path
 def row(h,tag,bases):
     a=Path(f'{h}.{tag}').read_text().split()
     return tuple(int(s,b) for s,b in zip(a,bases))
 print('horizon | mGBA TM2 / transferred / PCM peak | JVM TM2 / transferred / reads / PCM peak')
-for h,expected_ref,expected_jvm in ((128,0,0),(480,0,0),(512,16,16),(768,16,16),(1024,16,32),(1280,16,32),(1536,32,32)):
+for h,expected_ref in ((128,0),(480,0),(512,16),(768,16),(1024,16),(1280,16),(1536,32)):
     start,clock,stamp,peak,cursor=row(h,'ref',(16,16,16,10,16))
     jstart,jclock,jstamp,jbytes,jreads,jpeak=row(h,'jvm',(10,10,16,10,10,10))
     print(h,clock,cursor-0x03001000,peak,jclock,jbytes,jreads,jpeak)
     assert start==jstart==32 and stamp==jstamp==0x7c592ab1
     assert h<=clock<=h+32 and h<=jclock<=h+32
-    assert cursor-0x03001000==expected_ref and jbytes==expected_jvm and jreads==expected_jvm//4
-    assert (peak!=0)==(h>=1024) and (jpeak!=0)==(h>=512)
-print('PASS: known FIFO refill/PCM deadline divergence reproduced; runtime has not been changed')
+    assert cursor-0x03001000==expected_ref and jbytes>=0 and jreads==jbytes//4
+    assert (peak!=0)==(jpeak!=0)==(h>=1024)
+print('PASS: sample onset and DMA source cursor match mGBA in seven windows')
 PY

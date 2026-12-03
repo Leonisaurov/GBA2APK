@@ -5,7 +5,7 @@ import struct
 import sys
 from pathlib import Path
 
-if len(sys.argv) != 3:
+if len(sys.argv) not in (3,4) or (len(sys.argv)==4 and sys.argv[3]!="--width"):
     raise SystemExit("Usage: deadline-ref.py trusted-mgba-libretro.so holdout.gba")
 core = c.CDLL(str(Path(sys.argv[1]).resolve(strict=True)))
 class Info(c.Structure):
@@ -75,8 +75,17 @@ try:
             raise SystemExit("mGBA lacked a unique guest record")
         base = hits[0]
         offsets = (0,4,20)
-        print(" ".join(f"{struct.unpack_from('<I', raw, base + x)[0]:08x}" for x in offsets), peak,
-              f"{struct.unpack_from('<I',raw,0x260)[0]:08x}")
+        fifoFlags=struct.unpack_from("<H",raw,0x1da)[0]
+        fifoWords=(fifoFlags>>7)&7
+        internalRemaining=(fifoFlags>>5)&3
+        internal=struct.unpack_from("<I", raw, 0x1cc)[0]
+        pending=struct.unpack_from("<8I", raw, 0x18c)[:fifoWords]
+        values = [*(f"{struct.unpack_from('<I', raw, base + x)[0]:08x}" for x in offsets),
+                  peak, f"{struct.unpack_from('<I',raw,0x260)[0]:08x}"]
+        if len(sys.argv)==4:
+            values.extend((fifoWords, internalRemaining, f"{internal:08x}",
+                           ','.join(f"{n:08x}" for n in pending)))
+        print(*values)
     finally:
         core.retro_unload_game()
 finally:
