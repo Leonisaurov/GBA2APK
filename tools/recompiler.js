@@ -1736,6 +1736,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
           }
         }
       }
+      let closedBxTarget=false;
       if (fl.term === "dyn" && prevAddr === a - 4) {
         const bx=(instr & 0xFFFFFFF0)===(0xE12FFF10 | 0);
         const movPc=(instr & 0xFFFFFFF0)===(0xE1A0F000 | 0);
@@ -1808,7 +1809,14 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
               }
             }
           }
-          if(seedTarget(target===null||bx?target:target&~3))auditExit=null;
+          if(seedTarget(target===null||bx?target:target&~3)){
+            auditExit=null;
+            closedBxTarget=bx;
+            if(bx&&auditPath){
+              const edge=succs[succs.length-1];
+              succs[succs.length-1]=directEdge(edge.addr,edge.thumb,a,false,"pc-derived",instr>>>28);
+            }
+          }
         }
       }
       prevAddr = a;
@@ -1820,13 +1828,15 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
       }
       /* Terminador dinámico ARM: sembrar la caída SOLO para `BX Rm` cuando el
        * bloque construyó el enlace que el callee devolverá aquí (linkRegs toca
-       * R14 o el propio Rm). `BX LR` final de función NO siembra: su caída suele
+       * R14 o, sin destino probado, el propio Rm). Si Rm contiene un destino
+       * comprobado, esa escritura no es un enlace de retorno.
+       * `BX LR` final de función NO siembra: su caída suele
        * ser el pool de literales (basura asegurada); a ese retorno ya lo levanta
        * el sitio de `bl`/`ADD LR,PC` del llamante. LDR→PC / LDM{PC} / MOVS PC
        * tampoco: son saltos o retornos, nunca continúan. */
       if (fl.term === "dyn" && (instr & 0x0ffffff0) === 0x012fff10 && ((instr >> 28) & 0xf) === 0xe) {
         const rm = instr & 0xf;
-        if (linkRegs.has(14) || linkRegs.has(rm)) succs.push({ addr: a, thumb: false });
+        if (linkRegs.has(14) || (!closedBxTarget&&linkRegs.has(rm))) succs.push({ addr: a, thumb: false });
       }
       if (fl.term) { term = true; break; }
     }
