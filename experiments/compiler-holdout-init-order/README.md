@@ -45,3 +45,26 @@ or cursor. This is a bounded synthetic experiment, not global proof of
 unique ingress, general constructor ABI or an instruction-timing claim.
 The default compiler is completely unchanged; do not use externally
 supplied ELF symbols as a production authority.
+
+## ROM-root witness, no symbols
+
+Run `check-rom-root.sh CLANG MGBACORE`. The linker reverses the tables
+in ROM and moves both after a gap; the caller still runs preinit first.
+The ELF is stripped and removed before any recognition. `--rom-root`
+follows the header ARM branch, checks a canonical aligned stack literal
+and the exact literal/return/BX boot caller, derives the Thumb runner
+address and nominates bounded windows only from PC-relative literal
+seeds. A unique pair of disjoint ranges must pass the existing walker
+proof: unsigned comparator, exact +4 iteration, live upper/cursor,
+callback veneer/leaf and return backedge. The implicit count is
+`(end-start)/4`; no value from a symbol or independent raw table scan
+becomes authority. A falsified ARM call link, two loops sharing the very
+same range, and partially overlapping ranges of otherwise valid
+callback slots all refuse.
+
+This removes manual/symbol-derived bounds for the tested boot form; it
+does not establish unique global ingress to either iterator, that
+every candidate literal is reachable, equivalence for dynamic callbacks,
+or start ownership in a general CRT. The boot bridge and two iterator
+shapes are still deliberately narrow. Both bounds and the selected slot
+stay live-guarded and production remains unmodified.
