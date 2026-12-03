@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Stateful synthetic control tests; no adb server or Android runtime contacted."""
+from contextlib import redirect_stdout
+import io
 import hashlib
 import sys
 from pathlib import Path
@@ -129,7 +131,8 @@ def check(case):
         (work/"child.apk").write_bytes(b"host-built differs from UI output")
         with zipfile.ZipFile(work/"factory.apk","w") as z:
             z.writestr("assets/demo.gba",ROM if case!="wrong-demo" else b"unknown demo")
-        with patch.object(d,"adb",m.adb),patch.object(d,"run",m.run),patch.object(d.subprocess,"run",m.launch):
+        with (patch.object(d,"adb",m.adb),patch.object(d,"run",m.run),
+              patch.object(d.subprocess,"run",m.launch),redirect_stdout(io.StringIO())):
             try:
                 d.drive(work,Path("/tmp/tools"))
                 assert case=="valid","unexpected pass "+case

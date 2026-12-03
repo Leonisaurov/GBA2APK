@@ -15,10 +15,22 @@ on:
         required: true
         default: apkc
         options: [apkc, sdk]
+      factory_ui:
+        description: Convert and export the synthetic demo through Factory UI
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      backend:
+        type: string
+        default: apkc
+      factory_ui:
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: android-detached-smoke-${{ github.ref }}
+  group: android-detached-smoke-${{ github.ref }}-${{ inputs.factory_ui && 'factory-ui' || 'core' }}
   cancel-in-progress: true
 jobs:
   smoke:
@@ -26,6 +38,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       SMOKE_BACKEND: ${{ inputs.backend || 'apkc' }}
+      SMOKE_FACTORY_UI: ${{ inputs.factory_ui && '1' || '0' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -138,13 +151,17 @@ jobs:
           emulator-boot-timeout: 300
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
           script: >-
-            bash factory/ci/launch-factory-art.sh "$SMOKE_WORK" &&
-            timeout --kill-after=15s 130s bash factory/ci/android-emulator-smoke.sh "$SMOKE_WORK"
+            if [ "$SMOKE_FACTORY_UI" = 1 ]; then
+              timeout --kill-after=15s 420s python3 -B experiments/factory-ui-synthetic/drive.py "$SMOKE_WORK" "$ANDROID_HOME/build-tools/35.0.0";
+            else
+              bash factory/ci/launch-factory-art.sh "$SMOKE_WORK" &&
+              timeout --kill-after=15s 130s bash factory/ci/android-emulator-smoke.sh "$SMOKE_WORK";
+            fi
       - name: Upload synthetic failure diagnostics only
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: android-detached-smoke-diagnostics
+          name: android-detached-smoke-${{ env.SMOKE_FACTORY_UI == '1' && 'factory-ui' || 'core' }}-diagnostics
           path: |
             ${{ env.SMOKE_WORK }}/diag/*.log
             ${{ env.SMOKE_WORK }}/diag/*.png
