@@ -103,6 +103,27 @@ function prepare(rom,provedSpritePalettes=[]){
     // consecutive 16-color banks. Validate every target, its common return
     // and the consumer's actual 32-byte count before admitting its sources.
     const localSwitch=require("./local-thumb-dispatch").inspect,selected=[];
+    function bankGetter(q){
+        if(!shape(q,[0xb500,0x0600,0x0e00])||!bounds(q+16,4))return null;
+        const proof=localSwitch(rom,q+16);
+        if(!proof||proof.rd!==0||proof.targets.length<2||proof.targets.length>8||
+            !proof.targets.includes(proof.fallback))return null;
+        const next=[];
+        for(let j=0;j<proof.targets.length;j++){
+            const v=proof.targets[j]-ROM;
+            if(!shape(v,[0x2000|16*j])||!bounds(v+2,2))return null;
+            const op=h(v+2);
+            next.push((op&0xf800)===0xe000?v+6+((op<<21)>>20):v+2);
+        }
+        if(next.some(x=>x!==next[0]))return null;
+        const root=next[0],count=next.length;
+        if(!shape(root,[0x0040,0x4900,0x1840,0xbc02,0x4708]))return null;
+        const source=literal(root+2);
+        if(!source||(source.value&1)||!bounds(source.value-ROM,count*32)||
+            overlaps(source.value-ROM,count*32,root,10))return null;
+        return {source,root,count,proof};
+    }
+
     for(const p of find(rom,0xf800,0xf000,HEADER+12,rom.length-3)){
         if((h(p+2)&0xf800)!==0xf800||!origins.has(target(p)))continue;
         const dest=h(p-4),len=h(p-2),before=h(p-6),hasOffset=(before&0xff00)===0x3000;
@@ -110,25 +131,9 @@ function prepare(rom,provedSpritePalettes=[]){
         if((dest&0xffc7)!==0x1c01&&(dest&0xff00)!==0x2100||(len&0xff00)!==0x2200||
             bytes<2||(bytes&1)||(offset&1)||offset+bytes>32||
             (h(invoke)&0xf800)!==0xf000||(h(invoke+2)&0xf800)!==0xf800)continue;
-        const q=target(invoke);
-        if(!shape(q,[0xb500,0x0600,0x0e00])||!bounds(q+16,4))continue;
-        const proof=localSwitch(rom,q+16),helper=ROM+target(p);
-        if(!proof||proof.rd!==0||proof.targets.length<2||proof.targets.length>8||
-            !proof.targets.includes(proof.fallback))continue;
-        const next=[];
-        for(let j=0;j<proof.targets.length;j++){
-            const v=proof.targets[j]-ROM;
-            if(!shape(v,[0x2000|16*j])||!bounds(v+2,2))break;
-            const b=h(v+2);
-            next.push((b&0xf800)===0xe000?v+6+((b<<21)>>20):v+2);
-        }
-        if(next.length!==proof.targets.length||next.some(x=>x!==next[0]))continue;
-        const root=next[0];
-        if(!shape(root,[0x0040,0x4900,0x1840,0xbc02,0x4708]))continue;
-        const source=literal(root+2);
-        if(!source||(source.value&1)||!bounds(source.value-ROM,next.length*32)||
-            overlaps(source.value-ROM,next.length*32,root,10))continue;
-        for(let j=0;j<next.length;j++)selected.push({helper,source:source.value+32*j+offset,bytes});
+        const getter=bankGetter(target(invoke)),helper=ROM+target(p);
+        if(!getter)continue;
+        for(let j=0;j<getter.count;j++)selected.push({helper,source:getter.source.value+32*j+offset,bytes});
     }
     // A tag search and a mirrored sixteen-color upload independently
     // identify pointer/tag records. The actual zero row ends the catalog;
@@ -329,7 +334,34 @@ function prepare(rom,provedSpritePalettes=[]){
         if(!c.rows.has(key))c.rows.set(key,{source,bytes:32,colors});
         (c.directCopies??=new Map()).set(link,{key,source,dest});
     }
-    for(const c of origins.values())if(c.rows.size){
+    // A literal selector may obtain one bank from that same verified
+    // finite getter before calling CpuSet directly. It does not grant
+    // reads of any unselected bank or any mirrored-wrapper path.
+    const directGetter=[];
+    for(const p of find(rom,0xffff,0x2210,HEADER+8,rom.length-5)){
+        if(!bounds(p-8,14)||(h(p-8)&0xff00)!==0x2000||
+            !shape(p-6,[0xf000,0xf800,0x4900,0x2210,0xf000,0xf800]))continue;
+        const q=target(p-6),getter=bankGetter(q),dst=literal(p-2),swi=target(p+2),index=h(p-8)&255;
+        if(!getter||!dst||index>=getter.count||getter.root<q||getter.proof.unprovedTransferEntry)
+            continue;
+        const {source,root,proof}=getter,from=source.value-ROM+32*index,bytes=32;
+        if(dst.slot<p+6||overlaps(from,bytes,p-8,14)||overlaps(from,bytes,swi,4)||
+            overlaps(from,bytes,q,root+10-q)||[dst.slot,source.slot].some(s=>overlaps(from,bytes,s,4))||
+            proof.targets.some(t=>t<ROM+q||t>=ROM+root)||
+            overlaps(from,bytes,proof.table-ROM,4*getter.count))continue;
+        const contracts=[...origins.values()].filter(c=>c.swi===swi&&[c.a,c.b].some(base=>
+            dst.value>=base&&dst.value<=base+992&&((dst.value-base)&31)===0));
+        if(contracts.length!==1)continue;
+        const c=contracts[0],halfwords=Array.from({length:16},(_,i)=>h(from+2*i));
+        if(halfwords.some(v=>v&0x8000)||overlaps(from,bytes,c.start,46))continue;
+        const rgb=x=>((x&31)<<3)|((x&31)>>>2),colors=halfwords.map(v=>rgb(v)<<16|rgb(v>>>5)<<8|rgb(v>>>10));
+        directGetter.push({c,link:ROM+p+7,source:ROM+from,dest:dst.value,colors,bytes});
+    }
+    if(directGetter.length<=16)for(const {c,link,source,dest,colors,bytes} of directGetter){
+        const key=source+":"+bytes;
+        (c.directCopies??=new Map()).set(link,{key,source,dest,colors,bytes});
+    }
+    for(const c of origins.values())if(c.rows.size||c.directCopies?.size){
         if(!wrappers.has(c.swi))wrappers.set(c.swi,[]);
         wrappers.get(c.swi).push(c);
     }
@@ -576,7 +608,8 @@ function emit(dir,plans,fadeColors=new Map(),unrolled=new Map(),indexedFade=[]){
     const lines=["package com.gba2apk.game;","final class NativePaletteBufferCopy {"];
     for(const [i,p] of plans.entries()){
         const rows=new Map();
-        for(const variant of p)for(const [key,row] of variant.rows){
+        for(const variant of p)for(const [key,row] of [...variant.rows,
+            ...[...(variant.directCopies?.values()??[])].filter(x=>x.colors).map(x=>[x.key,x])]){
             if(rows.has(key))continue;
             const index=rows.size;
             rows.set(key,{row,index});

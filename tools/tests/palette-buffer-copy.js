@@ -93,6 +93,41 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
         const broken=Buffer.from(b);broken.writeUInt16LE(0x2011,first+4);
         assert.equal(api.prepare(broken).plans[0][0].rows.has((ROM+pat)+":32"),false);
     }
+    const viaGetter=Buffer.from(standalone),choice=id?2:1,copied=ROM+pat+32*choice,
+        getterLink=ROM+dc+15,next=dc+16;
+    b.copy(viaGetter,select,select,tail+24);
+    b.copy(viaGetter,pat,pat,pat+96);
+    const gh=(p,v)=>viaGetter.writeUInt16LE(v,p),gw=(p,v)=>viaGetter.writeUInt32LE(v>>>0,p);
+    const gbl=(p,t)=>{const k=t-p-4;gh(p,0xf000|(k>>12&2047));gh(p+2,0xf800|(k>>1&2047));};
+    gh(dc,0x2000|choice);gbl(dc+2,select);
+    gh(dc+6,0x4900|((dp+4-((dc+10)&~3))/4));gh(dc+8,0x2210);gbl(dc+10,wrap);
+    gh(dc+14,0x2767);gh(next,0xe7fe);
+    gw(dp+4,dd);
+    for(let i=0;i<16;i++)gh(copied-ROM+2*i,(0x67+683*i+id)&0x7fff);
+    const receipt=x=>api.prepare(x).plans.flat().map(p=>p.directCopies?.get(getterLink)).find(Boolean),
+        gp=api.prepare(viaGetter).plans.flat().find(p=>p.directCopies?.has(getterLink)),selectedBank=receipt(viaGetter);
+    assert.equal(selectedBank.source,copied);
+    assert.equal(selectedBank.dest,dd);
+    assert.equal(selectedBank.bytes,32);
+    assert.equal(selectedBank.colors.length,16);
+    assert.ok(!gp.rows.has(selectedBank.key));
+    assert.equal([...gp.directCopies.values()].some(x=>x.source===ROM+pat),false);
+    for(const mutate of [
+        x=>x.writeUInt16LE(0x2003,dc),
+        x=>x.writeUInt16LE(0x2211,dc+8),
+        x=>x.writeUInt16LE(0x46c0,dc+8),
+        x=>x.writeUInt16LE(0xdf0c,wrap),
+        x=>x.writeUInt16LE(0x200f,first+4),
+        x=>x.writeUInt32LE(dd+2,dp+4),
+        x=>x.writeUInt32LE(0x05000000,dp+4),
+        x=>x.writeUInt16LE(0x8000,copied-ROM+12),
+        x=>x.writeUInt32LE(ROM+pat+1,tail+0x14),
+        x=>x.writeUInt32LE(ROM+tail,tail+0x14),
+    ]){const bad=Buffer.from(viaGetter);mutate(bad);assert.equal(receipt(bad),undefined);}
+    const otherBank=Buffer.from(viaGetter);otherBank.writeUInt16LE(0xf123,pat+4);
+    assert.deepEqual(receipt(otherBank),selectedBank); // no ownership inferred from unselected bank bytes
+    fs.writeFileSync(dir+'/palette-getter-'+id+'.gba',viaGetter);
+    fs.writeFileSync(dir+'/palette-getter-'+id+'.expect',[dd,id,ROM+next].join(' ')+"\n");
     const fade=0x1020+id*0x60,get=0x1160+id*0x80,mixer=0x1200+id*0x80,
         bank=0x1480+id*0xc0,indices=get+24,arms=indices+20,done=arms+18;
     seq(get,[0xb500,0x0600,0x0e00,0x2804,0xd800|(((arms+16)-(get+12))>>1),0x0080,0,0x1840,0x6800,0x4687]);
