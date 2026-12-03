@@ -306,6 +306,29 @@ function prepare(rom,provedSpritePalettes=[]){
         shadow.allocations??=new Map();
         shadow.allocations.set(ROM+f+29,{key,source:src.value,dest:dst.value});
     }
+    // A short literal-only CpuSet call can write a complete bank directly
+    // into a shadow proven independently by the mirrored palette wrapper.
+    // Keep this inventory separate from the existing wrapper budget.
+    const direct=[];
+    for(const p of find(rom,0xffff,0x2210,HEADER+4,rom.length-5)){
+        if(!shape(p-4,[0x4800,0x4900,0x2210,0xf000,0xf800]))continue;
+        const src=literal(p-4),dst=literal(p-2),swi=target(p+2),from=(src?.value??0)-ROM;
+        if(!src||!dst||(from&1)||!bounds(from,32)||src.slot===dst.slot||
+            overlaps(from,32,p-4,10)||overlaps(from,32,swi,4)||
+            [src.slot,dst.slot].some(q=>q<p+6||overlaps(from,32,q,4)))continue;
+        const contracts=[...origins.values()].filter(c=>c.swi===swi&&[c.a,c.b].some(base=>
+            dst.value>=base&&dst.value<=base+992&&((dst.value-base)&31)===0));
+        if(contracts.length!==1)continue;
+        const c=contracts[0],halfwords=Array.from({length:16},(_,i)=>h(from+2*i));
+        if(halfwords.some(v=>v&0x8000)||overlaps(from,32,c.start,46))continue;
+        const rgb=x=>((x&31)<<3)|((x&31)>>>2),colors=halfwords.map(v=>rgb(v)<<16|rgb(v>>>5)<<8|rgb(v>>>10));
+        direct.push({c,link:ROM+p+7,source:src.value,dest:dst.value,colors});
+    }
+    if(direct.length<=16)for(const {c,link,source,dest,colors} of direct){
+        const key=source+':32';
+        if(!c.rows.has(key))c.rows.set(key,{source,bytes:32,colors});
+        (c.directCopies??=new Map()).set(link,{key,source,dest});
+    }
     for(const c of origins.values())if(c.rows.size){
         if(!wrappers.has(c.swi))wrappers.set(c.swi,[]);
         wrappers.get(c.swi).push(c);
@@ -572,6 +595,10 @@ function emit(dir,plans,fadeColors=new Map(),unrolled=new Map(),indexedFade=[]){
             lines.push("        return g.ldrh(p);","    }");
         }
         lines.push(`    static boolean transfer${i}(Game g){`,"        int[] r=g.R;");
+        for(const variant of p)for(const [link,row] of variant.directCopies??[]){
+            lines.push(`        if(r[14]==${hex(link)}&&r[0]==${hex(row.source)}&&r[1]==${hex(row.dest)}&&r[2]==16){`,
+                `            writeProvedColors(g,r[0],r[1],RGB${i}_${rows.get(row.key).index});return true;}`);
+        }
         for(const variant of p)for(const [link,row] of variant.allocations??[]){
             lines.push(`        if(r[14]==${hex(link)}&&r[0]==${hex(row.source)}&&r[2]==0x04000008&&`,
                 `           r[5]>=0&&r[5]<16&&r[1]==${hex(row.dest)}+32*r[5]){`,
@@ -594,6 +621,12 @@ function emit(dir,plans,fadeColors=new Map(),unrolled=new Map(),indexedFade=[]){
         lines.push("        if(rgb==null)return false;",
             "        writeColors(g,r[1],rgb);return true;","    }");
     }
+    if(plans.some(p=>p.some(v=>v.directCopies?.size)))lines.push(
+        "    private static void writeProvedColors(Game g,int source,int dest,int[] colors){",
+        "        for(int n=0;n<colors.length;n++){int x=colors[n];",
+        "            int packed=((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10)|((x>>>16)&0x8000);",
+        "            g.wh(dest+2*n,g.readProvedCartHalf(source+2*n,packed));",
+        "        }","    }");
     if(plans.length)lines.push("    private static void writeColors(Game g,int dest,int[] colors){",
         "        for(int n=0;n<colors.length;n++){int x=colors[n];",
         "            int packed=((x>>>19)&31)|(((x>>>11)&31)<<5)|(((x>>>3)&31)<<10)|((x>>>16)&0x8000);",

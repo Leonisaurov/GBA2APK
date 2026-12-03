@@ -52,6 +52,24 @@ for(const [id,p,helper,wrap,from,num] of [[0,0x240,0x340,0x480,0x600,9],[1,0x2c0
         const changed=Buffer.from(b);changed.writeUInt16LE(op,where);
         assert.equal(api.prepare(changed).plans.length,0);
     }
+    const standalone=Buffer.from(b),dc=0x2680+id*0x40,dp=dc+24,
+        ds=0x27c0+id*0x40,dd=(id?c:a)+32*(id?19:7),link=ROM+dc+11;
+    const dh=(q,x)=>standalone.writeUInt16LE(x,q),dw=(q,x)=>standalone.writeUInt32LE(x>>>0,q);
+    dh(dc,0x4800|((dp-((dc+4)&~3))/4));dh(dc+2,0x4900|((dp+4-((dc+6)&~3))/4));
+    dw(dp,ROM+ds);dw(dp+4,dd);dh(dc+4,0x2210);
+    const branch=wrap-dc-10;
+    dh(dc+6,0xf000|((branch>>12)&2047));dh(dc+8,0xf800|((branch>>1)&2047));
+    dh(dc+10,0x2767);dh(dc+12,0xe7fe);dw(0x208,ROM+dc+1);
+    for(let i=0;i<16;i++)dh(ds+2*i,(0x67+683*i+id)&0x7fff);
+    const scoped=x=>api.prepare(x).plans.some(v=>v.some(c=>c.directCopies?.has(link)));
+    assert.equal(scoped(standalone),true);
+    for(const edit of [x=>x.writeUInt32LE(dd+2,dp+4),x=>x.writeUInt32LE(0x05000000,dp+4),
+        x=>x.writeUInt32LE(ROM+ds+1,dp),x=>x.writeUInt16LE(0x220f,dc+4),
+        x=>x.writeUInt16LE(0xdf0c,wrap),x=>x.writeUInt16LE(0x8000,ds+30)]){
+        const changed=Buffer.from(standalone);edit(changed);assert.equal(scoped(changed),false);
+    }
+    fs.writeFileSync(dir+'/palette-direct-'+id+'.gba',standalone);
+    fs.writeFileSync(dir+'/palette-direct-'+id+'.expect',[dd,id,ROM+dc+12].join(' ')+"\n");
     const select=0xa00+id*0x50,caller=0x940+id*0x40,sw=select+16,pool=(sw+7)&~3,
         table=pool+4,first=table+12,tail=first+12,pat=0xd00+id*0x60;
     if(pat+96<=b.length){

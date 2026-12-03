@@ -67,5 +67,6 @@ jobs:
           bash java/check-signed-row-thumb-switch.sh
           bash java/check-counted-object-byte-pairs.sh
           bash java/check-obj-pixel-dimensions.sh
+          bash java/check-direct-palette-bank.sh
           bash java/check-detached-probe.sh
           bash java/check-link-transports.sh
