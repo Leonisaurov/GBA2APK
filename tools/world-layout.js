@@ -79,13 +79,17 @@ function encounterReaders(rom,start,lookup,keys){
 
 // Keep the publisher's selected table independent from the resolved
 // address. A signed underflow can otherwise reach an adjacent valid table.
-function tileTransitionOffsetLane(dir,rows,frames,link){
+function tileTransitionOffsetLane(dir,rows,frames,link,afterCompare=false){
     let c="boolean owner=false;switch(R[4]){";
     for(let i=0;i<rows;i++)c+="case "+hexLiteral(dir+12*i)+":";
-    c+="owner=true;break;}if(owner&&R[14]=="+hexLiteral(link)+"){int base=g.copyStackWord(4);switch(base){";
+    // The second LDRH is on the taken non-sentinel branch. R0 and R1
+    // still hold the reference FFFF and the value from the first read.
+    const compared=afterCompare?"&&R[0]==0xffff&&(R[1]&0xffff)==R[1]&&R[1]!=0xffff":"";
+    c+="owner=true;break;}if(owner&&R[14]=="+hexLiteral(link)+compared+"){int base=g.copyStackWord(4);switch(base){";
     for(const f of frames){
         c+="case "+hexLiteral(f.base)+":switch(R[5]){";
         f.offsets.forEach((value,i)=>{
+            if(afterCompare&&value===0xffff)return;
             const row=f.base+4*i,address=hexLiteral(row+2);
             c+="case "+hexLiteral(row)+":R[1]=g.readProvedCartHalf("+address+","+hexLiteral(value)+");break;";
         });
@@ -349,6 +353,9 @@ function tileTransitionDirectories(rom){
                 // terminator. Keep the original FFFF branch and miss.
                 const typed=frames.map(f=>({base:ROM+f.start,offsets:Array.from({length:(f.n-4)/4},(_,i)=>h(f.start+i*4+2))}));
                 sites.set(ROM+draw+10,tileTransitionOffsetLane(dir,rows.length,typed,task.link));
+                // Reuse the proved frame backing only for the original
+                // second LDRH. The next original +4 pointer is not this lane.
+                sites.set(ROM+draw+36,tileTransitionOffsetLane(dir,rows.length,typed,task.link,true));
                 if(task.continuation&&!allData.some(([v,m])=>over(task.worker+38,60,v,m))){
                     const delays=frames.map(f=>({base:ROM+f.start,delays:Array.from({length:f.n/4},(_,i)=>b(f.start+i*4))}));
                     sites.set(ROM+task.worker+50,tileTransitionDelayLane(dir,rows.length,delays,task.returnLink,task.taskBase,false));

@@ -103,9 +103,9 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
         w(p+4,BASE+pix+0x200*i);w(p+8,BASE+attrs+8*i);
         rom.fill(i*2+1,attrs+8*i,attrs+8*i+8);
     });
-    const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42,BASE+restore+6],sites=b=>prepare(b).sites;
+    const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42,BASE+restore+6,BASE+draw+36],sites=b=>prepare(b).sites;
     let result=sites(rom);
-    assert.equal(result.size,6);assert(owned.every(p=>result.has(p)));
+    assert.equal(result.size,7);assert(owned.every(p=>result.has(p)));
     assert.match(result.get(owned[0]),/readProvedCartWord/);
     assert(result.get(owned[0]).includes("case 0x"+(BASE+t+40).toString(16)));
     assert(!result.get(owned[0]).includes("case 0x"+(BASE+t+52).toString(16)));
@@ -143,6 +143,20 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
         const x=sites(b);assert(!x.has(owned[4]));
         assert(owned.slice(0,4).every(p=>x.has(p)));
     }
+    assert.match(result.get(owned[5]),/R\[1\]!=0xffff/);
+    assert(!result.get(owned[5]).includes("readProvedCartHalf(0x"+(BASE+fa+2).toString(16)+","));
+    assert(!result.has(BASE+draw+38)); // following graphics pointer
+    for(const [site,opcode] of [[draw+16,0xd008],[draw+36,0x88a1]]){
+        const changed=Buffer.from(rom);changed.writeUInt16LE(opcode,site);
+        assert(!sites(changed).has(owned[5]));
+    }
+    // A well-formed but different grid is not the grid proven by lookup.
+    const alt=0x4200+0x100*id,otherGrid=Buffer.from(rom),delta=alt-(render+22)-4;
+    rom.copy(otherGrid,alt,G,G+206);
+    otherGrid.writeUInt32LE(desc+0x80,alt+52);
+    otherGrid.writeUInt16LE(0xf000|((delta>>12)&2047),render+22);
+    otherGrid.writeUInt16LE(0xf800|((delta>>1)&2047),render+24);
+    assert.deepEqual([...sites(otherGrid)],[...result].filter(([p])=>p!==owned[4]));
     const neighbor=Buffer.from(rom);neighbor.writeUInt32LE(0xdeadbeef,t+48);
     assert.deepEqual([...sites(neighbor)],[...result]);
     if(!jvm)continue;
@@ -213,5 +227,5 @@ public class Probe {
     execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...list(dyn),probe],{stdio:"inherit"});
     execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }
-console.log("PASS two relocated tile-transition directories, 48 base, 28 sibling-only and 18 restore-only negative controls, unchanged neighbor");
+console.log("PASS two relocated tile-transition directories, 48 base, 28 sibling-only and 20 restore-only negative controls, unchanged neighbor");
 }finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}
