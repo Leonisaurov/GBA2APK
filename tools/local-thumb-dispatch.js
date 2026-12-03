@@ -675,6 +675,44 @@ exports.inspect=function(rom,p,receipt){
             }
         }
     }
+    // A separated 40-byte row derivation has two live signed reads.
+    // The first permits an in-place zero-to-initial update; the second,
+    // not the saved value or the row base, drives the unsigned switch.
+    // Classify only that independent pool word, never lower the RAM path.
+    if(prefixLiteral<0&&cmpAt>=0xc0+42&&fallback!==null&&h(cmpAt+2)===0xd900&&
+        (h(cmpAt+4)&0xf800)===0xe000){
+        const q=cmpAt-42,push=h(q),inMask=h(q+2),ux=h(q+4),
+            lsl=h(q+6),mulAdd=h(q+8),times8=h(q+10),load=h(q+12),add=h(q+14),
+            saveA=h(q+16),saveB=h(q+20),oldOffset=h(q+24),keep=h(q+28),
+            seed=h(q+34),newOffset=h(q+38);
+        const norm=inMask&7,index=ux&7,scaled=lsl&7,off=times8&7,base=(load>>>8)&7,row=add&7,
+            left=saveA&7,right=saveB&7,old=(oldOffset>>>8)&7,saved=keep&7,newReg=(newOffset>>>8)&7;
+        const sum=(ins,x,y,d)=>x!==y&&(ins===(0x1800|x<<6|y<<3|d)||ins===(0x1800|y<<6|x<<3|d));
+        const wordAt=((q+16)&~3)+4*(load&255);
+        const field=oldOffset&255;
+        if((push&0xff00)===0xb500&&[row,index,left,right].every(r=>r>=4&&(push&(1<<r)))&&
+            new Set([row,index,left,right]).size===4&&
+            (inMask&0xffc0)===0x0600&&ux===(0x0e00|norm<<3|index)&&
+            lsl===(0x0080|index<<3|scaled)&&sum(mulAdd,scaled,index,scaled)&&
+            times8===(0x00c0|scaled<<3|off)&&off!==base&&(load&0xf800)===0x4800&&sum(add,off,base,row)&&
+            saveA===(0x1c00|row<<3|left)&&h(q+18)===(0x3000|left<<8|12)&&
+            saveB===(0x1c00|row<<3|right)&&h(q+22)===(0x3000|right<<8|14)&&
+            (oldOffset&0xff00)===(0x2000|old<<8)&&field<40&&!(field&1)&&
+            h(q+26)===(0x5e00|old<<6|row<<3|selector)&&keep===(0x1c00|base<<3|saved)&&
+            ![row,index,left,right,selector].includes(saved)&&
+            h(q+30)===(0x2800|selector<<8)&&h(q+32)===0xd101&&
+            (seed&0xff00)===(0x2000|selector<<8)&&(seed&255)<=(h(cmpAt)&255)&&
+            h(q+36)===(0x8000|field<<5|row<<3|selector)&&
+            newOffset===(0x2000|newReg<<8|field)&&
+            h(q+40)===(0x5e00|newReg<<6|row<<3|selector)&&
+            ![norm,scaled,off,base,old,saved,newReg,selector].some(r=>r>=4)&&
+            old!==base&&selector!==base&&newReg!==selector&&wordAt>=next&&wordAt+4<=pool){
+            const ptr=w(wordAt),end=ptr+40*256;
+            if((ptr&3)===0&&(ptr>=0x02000000&&end<=0x02040000||ptr>=0x03000000&&end<=0x03007ffc)){
+                prefixLiteral=wordAt;signedRowPrefix=true;
+            }
+        }
+    }
     // Another GCC layout keeps a separate RAM status pointer in this pool.
     // Prove its indexed flag check, including the common default branch,
     // before allowing the unrelated literal to sit beside the table.
