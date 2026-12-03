@@ -21,3 +21,20 @@ comparison for future work is Apotris 4.2.0's scene destructor: it
 reloads a virtual target from an object whose vptr is written and later
 freed. That is a distinct vtable-backed lifetime, not the mutable
 callback-slot arrangement tested here. No game is compiled or included.
+
+## Row-local leaf effects
+
+Run `node experiments/retained-owner-call-corridor/check-row-leaf.js`.
+The separate descriptor starts at a provided candidate writer and bounded
+row layout. It decodes a saved owner register, the direct Thumb call, a
+straight-line row-local leaf, the exact same owner-field reload, the
+callback-word store, and a balanced Thumb return. The helper's low
+registers and row-relative reads/writes are tracked; scalar arithmetic
+cannot invent address provenance. A wrong row reload, a byte or halfword
+store overlapping the callback slot, a lane outside the row, an unknown
+exit and a target overlapping the writer/helper all refuse.
+
+The caller must independently prove the extent, owner and stack
+non-aliasing, entry reachability and allocation/lifetime. The descriptor
+does not validate the callback body and cannot provide a translation root
+or a runtime grant.
