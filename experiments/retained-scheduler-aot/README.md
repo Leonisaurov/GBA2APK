@@ -60,3 +60,27 @@ full set of DMA/IRQ and bulk/restore/reclassification writers, and
 cancellation across dispatch boundaries. The temporary transient field
 alone is not a restore invalidation hook. No production enablement or
 commercial ROM claim follows.
+
+### Opaque guest IRQ revokes the retained publication
+
+Run `check-capability.sh SCRATCH_DIRECTORY --irq` to assemble the same
+fixture with a real Timer0 interrupt between publication and scheduler
+read. The temporary Game overlay calls revocation at successful IRQ
+entry (after resolving a nonzero handler, before guest handler dispatch).
+It does not decide from the numerical handler PC: this IRQ is opaque
+even in the case that happens not to touch the slot.
+
+The three cases are: no IRQ (the exact private callback/return succeeds);
+an IRQ handler which acknowledges the timer and writes only a distinct
+completion marker; and the same IRQ with a same-value store through
+the slot's EWRAM mirror. In both IRQ cases the guest handler completes,
+the scheduler arrives at the callback edge but the old publication is
+gone, and the counter and return marker remain unchanged. The
+physical-store observation distinguishes the original four slot bytes from
+the eight combined publication/IRQ bytes in the rewrite case.
+
+This test models the conservative invalidation policy only. It does not
+provide safe grant reissue through an IRQ, a handler effect proof, DMA/
+restore lifetime validation, or a production Game change. A future less
+conservative policy would require a separately verified IRQ body and
+complete writer coverage, then a newly sampled scheduler grant after return.

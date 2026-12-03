@@ -1,6 +1,9 @@
 .syntax unified
 .cpu arm7tdmi
 .arm
+.ifndef irq_test
+.equ irq_test,0
+.endif
 .global _start, publisher, separator, schedule, worker, finish
 _start: b setup
 .org 0xb2
@@ -13,6 +16,20 @@ setup:
  str r0,[r4,#4]
  mov r2,#7
  str r2,[r0,#4]
+ .if irq_test
+ // Independent false edge retains the ARM IRQ handler in the empty profile.
+ cmp r2,r2
+ bvs irq_handler
+ ldr r1,=0x03007ffc
+ ldr r2,=irq_handler
+ str r2,[r1]
+ ldr r1,=0x04000200
+ mov r2,#8
+ strh r2,[r1]
+ mov r2,#1
+ strh r2,[r1,#8]
+ msr cpsr_c,#0x1f
+ .endif
  ldr r3,=publisher+1
  bx r3
 .ltorg
@@ -28,6 +45,17 @@ separator:
  ldr r2,[r4]
  cmp r2,#0
  beq schedule
+ .if irq_test
+ ldr r3,=0x04000100
+ ldr r2,=0x00c0fff0
+ str r2,[r3]
+ b irq_wait
+irq_wait:
+ ldr r2,[r4,#16]
+ cmp r2,#0
+ beq irq_wait
+ b schedule
+ .else
  // Negative: a second store writes the same slot, directly or via mirror.
  cmp r2,#2
  bne canonical_write
@@ -37,6 +65,7 @@ separator:
 canonical_write:
  str r1,[r0]
  b schedule
+ .endif
 schedule:
  ldr r0,[r4,#4]
  ldr r1,[r0]
@@ -54,4 +83,24 @@ finish:
 done:b done
 .align 2
 .ltorg
+.if irq_test
+.arm
+.align 2
+irq_handler:
+ ldr r1,=0x04000102
+ mov r2,#0
+ strh r2,[r1]
+ ldr r1,=0x04000202
+ mov r2,#8
+ strh r2,[r1]
+ ldr r1,[r4]
+ cmp r1,#2
+ ldreq r2,=0x02043200
+ ldreq r3,[r2]
+ streq r3,[r2]
+ ldr r2,=0xe74a321b
+ str r2,[r4,#16]
+ bx lr
+.ltorg
+.endif
 .org 0x1000

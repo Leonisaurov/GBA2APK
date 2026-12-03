@@ -21,7 +21,7 @@ final class RetainedSchedulerGuard {
     private Grant grant;
     private int executing,mask,ownerReads,slotReads,sourceWrites;
     private boolean separatorRetired;
-    int published,revocations,privateEntries,refused;
+    int published,revocations,privateEntries,refused,slotWriteLanes,opaqueIrqs,irqWithPublication;
     private RetainedSchedulerGuard(Game g){bound=g;}
     static RetainedSchedulerGuard enable(Game g){
         if(g.retainedSchedulerGuard!=null||g.wordObserver!=null)
@@ -43,9 +43,15 @@ final class RetainedSchedulerGuard {
         if(((address>>>24)&15)!=2)return;
         int lane=(address&0x3ffff)|0x02000000;
         if(lane>=ROW&&lane<ROW+4){
+            slotWriteLanes++;
             if(executing==SyntheticSites.PUBLISHER)mask|=1<<(lane-ROW);
             revoke();
         }else if(lane>=OWNER+4&&lane<OWNER+8)revoke();
+    }
+    void opaqueIrqEntered(){
+        opaqueIrqs++;
+        if(publication!=null)irqWithPublication++;
+        revoke();
     }
     private void revoke(){
         if(publication!=null)revocations++;
