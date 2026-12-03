@@ -51,6 +51,7 @@ jobs:
           bash java/check-world-layout.sh
           node tools/tests/tile-transition-directories.js --jvm
           node tools/tests/cart-interval-fence.js
+          node tools/tests/tile-transition-directories.js --asset-bridge
           node tools/tests/tile-transition-frame-lane.js
           bash tools/tests/tile-transition-frame-lane-jvm.sh
           node tools/tests/tile-transition-delay-lanes.js
@@ -58,6 +59,7 @@ jobs:
           bash tools/tests/tile-transition-graphics-pointer-jvm.sh
           bash tools/tests/tile-transition-fastset-jvm.sh
           bash tools/tests/tile-transition-attrs-pointer-jvm.sh
+          bash tools/tests/tile-transition-mix-variant-jvm.sh
           node tools/tests/world-encounter-readers.js
           node tools/tests/script-records.js
           node tools/tests/owned-prefix-thumb-switch.js

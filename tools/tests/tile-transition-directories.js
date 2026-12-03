@@ -1,8 +1,8 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),
     {execFileSync}=require("node:child_process"),{prepare}=require("../world-layout");
-const BASE=0x08000000,root=path.resolve(__dirname,"../.."),jvm=process.argv.includes("--jvm"),
-    tmp=jvm?fs.mkdtempSync(path.join(process.env.TMPDIR||os.tmpdir(),"tile-transition-")):null;
+const BASE=0x08000000,root=path.resolve(__dirname,"../.."),jvm=process.argv.includes("--jvm"),bridge=process.argv.includes("--asset-bridge"),
+    tmp=(jvm||bridge)?fs.mkdtempSync(path.join(process.env.TMPDIR||os.tmpdir(),"tile-transition-")):null;
 try{
 for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     const rom=Buffer.alloc(0x6000),L=0x340+origin,S=L+0x40,V=S+0x70,W=S+0xe0,B=W+64,Q=L+0x200,A=Q+36,G=L+0x2c0,
@@ -103,9 +103,9 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
         w(p+4,BASE+pix+0x200*i);w(p+8,BASE+attrs+8*i);
         rom.fill(i*2+1,attrs+8*i,attrs+8*i+8);
     });
-    const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42,BASE+restore+6,BASE+draw+36,BASE+draw+38,BASE+draw+46],sites=b=>prepare(b).sites;
+    const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42,BASE+restore+6,BASE+draw+36,BASE+draw+38,BASE+draw+46,BASE+M+10],sites=b=>prepare(b).sites;
     let result=sites(rom);
-    assert.equal(result.size,9);assert(owned.every(p=>result.has(p)));
+    assert.equal(result.size,10);assert(owned.every(p=>result.has(p)));
     assert.match(result.get(owned[0]),/readProvedCartWord/);
     assert(result.get(owned[0]).includes("case 0x"+(BASE+t+40).toString(16)));
     assert(!result.get(owned[0]).includes("case 0x"+(BASE+t+52).toString(16)));
@@ -147,7 +147,12 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     assert(!result.get(owned[5]).includes("readProvedCartHalf(0x"+(BASE+fa+2).toString(16)+","));
     assert.match(result.get(owned[6]),/readProvedCartWord/);
     assert.match(result.get(BASE+draw+46),/R\[3\]=attrs>=0\?g.readProvedCartWord/);
-    assert(!result.has(BASE+M+12)); // independent mix variant
+    assert.match(result.get(BASE+M+10),/R\[0\]=variant>=0\?g.readProvedCartByte\(R\[0\]\+3,variant\):g.rb/);
+    assert(!result.has(BASE+M+12)); // preserve the independently retired CMP
+    for(const [site,opcode] of [[M,0xb550],[M+2,0xb083],[M+8,0x1c14],[M+10,0x7880],[draw+52,0x1c32]]){
+        const changed=Buffer.from(rom);changed.writeUInt16LE(opcode,site);
+        assert(!sites(changed).has(BASE+M+10));
+    }
     for(const [site,opcode] of [[draw+46,0x68a1],[U+10,0xbc02],[U+12,0x4708]]){
         const changed=Buffer.from(rom);changed.writeUInt16LE(opcode,site);
         assert(!sites(changed).has(BASE+draw+46));
@@ -166,7 +171,7 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     assert.deepEqual([...sites(otherGrid)],[...result].filter(([p])=>p!==owned[4]));
     const neighbor=Buffer.from(rom);neighbor.writeUInt32LE(0xdeadbeef,t+48);
     assert.deepEqual([...sites(neighbor)],[...result]);
-    if(!jvm)continue;
+    if(!jvm&&!bridge)continue;
     const boot=0x240;
     w(0,0xea00007e);rom[0xb2]=0x96;
     w(0x200,0xe59f7000);w(0x204,0xe12fff17);w(0x208,BASE+boot+1);
@@ -180,6 +185,48 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
         lit(entry+4,0,entry+20,BASE+t);bl(entry+6,callee);
     }
     bl(rb,draw);op(rb+4,0x2709,0xe7fe);bl(nb,restore);op(nb+4,0x2709,0xe7fe);
+    if(bridge){
+        // Zero-filled graphics are valid ARM instructions at the raw
+        // pointer seed, so the production fence rightly claims them as
+        // code. Use distinct original 4bpp patterns that aren't ARM.
+        const clean=Buffer.from(rom);
+        for(let i=0;i<0x600;i+=4)clean.writeUInt32LE((((i&0x30)<<24)|0x47f000f0)>>>0,pix+i);
+        const conflict=Buffer.from(clean),sub=pix-64,from=nb+4,delta=sub-from-4;
+        conflict.writeUInt16LE(0xf000|((delta>>12)&2047),from);
+        conflict.writeUInt16LE(0xf800|((delta>>1)&2047),from+2);
+        conflict.writeUInt16LE(0x2709,nb+8);conflict.writeUInt16LE(0xe7fe,nb+10);
+        conflict.writeUInt16LE(0x4f0f,sub); // exact PC-relative word aliases first window
+        conflict.writeUInt16LE(0xdf0c,sub+2); // a different SWI must remain unguarded
+        conflict.writeUInt16LE(0x4770,sub+4);
+        const compile=(label,buffer)=>{
+            const file=path.join(tmp,"bridge-"+id+"-"+label+".gba"),java=path.join(tmp,"bridge-"+id+"-"+label);
+            fs.writeFileSync(file,buffer);
+            try{
+                execFileSync(process.execPath,[path.join(root,"tools/recompiler.js"),file,"160","--java-dir",java,
+                    "--profile",path.join(root,"tools/profile-empty.json"),"--no-cartridge"],
+                {stdio:["ignore","ignore","pipe"]}); // never require --audit for correctness
+                const native=fs.readFileSync(path.join(java,"NativeWorldLayout.java"),"utf8"),
+                    blocks=fs.readdirSync(java).filter(f=>/^JavaBlock.+\.java$/.test(f))
+                        .map(f=>fs.readFileSync(path.join(java,f),"utf8")).join("\n"),
+                    guarded=blocks.split(/static void f\d+\(Game g\)/).filter(b=>b.includes("NativeWorldLayout.tileTransitionCopy"));
+                assert.equal(guarded.length,1);
+                assert(guarded[0].includes("g.swi(12, "+(BASE+BIOS)+")"));
+                if(label==="conflict"){
+                    const other="g.swi(12, "+(BASE+sub+2)+")";
+                    assert(blocks.includes(other));assert(!guarded[0].includes(other));
+                }
+                return native;
+            }finally{
+                fs.rmSync(file,{force:true});fs.rmSync(java,{recursive:true,force:true});
+            }
+        };
+        const pointer=off=>"r[0]==0x"+(BASE+pix+off).toString(16),
+            positive=compile("clean",clean),negative=compile("conflict",conflict);
+        assert(positive.includes(pointer(0))&&!negative.includes(pointer(0)));
+        assert(positive.includes(pointer(0x200))&&negative.includes(pointer(0x200)));
+        console.log("PASS original FastSet only, late typed literal excludes first atomic window in relocation "+id);
+    }
+    if(!jvm)continue;
     const r=path.join(tmp,"case"+id+".gba"),out=path.join(tmp,"g"+id),classes=path.join(tmp,"c"+id),probe=path.join(tmp,"Probe.java");
     fs.writeFileSync(r,rom);
     execFileSync(process.execPath,[path.join(root,"tools/recompiler.js"),r,"160","--java-dir",out,"--profile",

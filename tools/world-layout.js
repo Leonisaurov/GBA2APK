@@ -136,6 +136,23 @@ function tileTransitionAttrsPointerLane(dir,rows,frames,{link,outerLink,drawLink
     return "{"+c+"}}R[3]=attrs>=0?g.readProvedCartWord(R[4]+8,attrs):g.rw(R[4]+8);}";
 }
 
+// Only the non-FFFF draw call into the mixer reaches this scalar.
+// The overlaid attrs pointer already in R4 is independent of this read.
+function tileTransitionMixVariantLane(dir,rows,frames,{mixLink,outerLink}){
+    const hex=hexLiteral;
+    let c="int variant=-1;if(R[14]=="+hex(mixLink)+"&&g.copyStackWord(28)==R[14]"+
+        "&&g.copyStackWord(48)=="+hex(outerLink)+"&&g.copyStackWord(16)==R[0]){"+
+        "int base=g.copyStackWord(36),cursor=g.copyStackWord(20);switch(R[0]){";
+    for(const [i,row] of rows.entries()){
+        const f=frames[row.variant];
+        if(!f.offsets.some(v=>v!==65535))continue;
+        c+="case "+hex(dir+12*i)+":if(base=="+hex(f.base)+"){switch(cursor){";
+        f.offsets.forEach((v,j)=>{if(v!==65535)c+="case "+hex(f.base+4*j)+":";});
+        c+="variant="+row.variant+";break;}}break;";
+    }
+    return "{"+c+"}}R[0]=variant>=0?g.readProvedCartByte(R[0]+3,variant):g.rb(R[0]+3);}";
+}
+
 // The two duration loads retire at distinct sites. Only the advance
 // reads the zero terminator; never mint backing for a reserved byte.
 function tileTransitionDelayLane(dir,rows,frames,returnLink,arena,advance){
@@ -326,7 +343,7 @@ function tileTransitionDirectories(rom){
             spans.push([a,68],[q,48],[base.a,4],[last,20],[draw,64],[upload,14],[dst.a,4],
                 [call(upload+6),4],[mix,28],[fields,64],...variants.map(v=>[v.a,4]),
                 ...frames.map(v=>[v.start,v.n]));
-            return {frames,draw};
+            return {frames,draw,mix};
         }
         return null;
     }
@@ -424,7 +441,7 @@ function tileTransitionDirectories(rom){
         for(let s=Math.max(HEADER,a-0x300);s<a&&!entry;s+=2)if(h(s)===0xb570)
             entry=sibling(s,get,lookup,dir,spans);
         if(!entry)continue;
-        const {frames,draw}=entry;
+        const {frames,draw,mix}=entry;
         const rows=[],keys=new Set();
         let terminator=false;
         for(let i=0;i<=64&&fit(t+12*i,12);i++){
@@ -510,6 +527,10 @@ function tileTransitionDirectories(rom){
                         sites.set(ROM+draw+46,tileTransitionAttrsPointerLane(dir,rows,typed,transfer));
                     uploadProtected.push(...task.spans,[dest.a,4],[upload,14],[swi,4]);
                 }
+                if(exact(draw+46,0x68a3,0x1c20,0x1c31,0x1c3a)&&call(draw+54)===mix&&
+                    exact(mix,0xb570,0xb084,0x1c0d,0x1c16,0x1c1c,0x78c0))
+                    sites.set(ROM+mix+10,tileTransitionMixVariantLane(dir,rows,typed,{
+                        mixLink:(ROM+draw+58)|1,outerLink:task.link}));
                 if(task.continuation&&!allData.some(([v,m])=>over(task.worker+38,60,v,m))){
                     const delays=frames.map(f=>({base:ROM+f.start,delays:Array.from({length:f.n/4},(_,i)=>b(f.start+i*4))}));
                     sites.set(ROM+task.worker+50,tileTransitionDelayLane(dir,rows.length,delays,task.returnLink,task.taskBase,false));
@@ -2177,4 +2198,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit,proveTileTransitionAtoms,encounterReaders,tileTransitionAttrsPointerLane,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};
+module.exports={prepare,emit,proveTileTransitionAtoms,encounterReaders,tileTransitionMixVariantLane,tileTransitionAttrsPointerLane,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};
