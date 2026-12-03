@@ -2704,6 +2704,11 @@ if (javaDir) {
         row:r.tableRow,copySite:p.call,destination:r.destination,bytes:r.bytes,
         typedBytes:4*r.offsets.length,unclassifiedBytes:r.bytes-4*r.offsets.length,
         byteCoverage:translationAudit.crtByteCoverage(r.bytes,r.offsets,r.booleanBytes)})))};
+    if(typedCrtArg&&noCartridge){
+      summary.armPostPreStartupCandidates={
+        scope:"exact ARM call/loop shape in emitted startup blocks; does not classify data, install code or seed entries",
+        ...translationAudit.armPostPreWordCopies(rom,blocks)};
+    }
     if(thumbGnuStartupCopy){
       const wordGuardEmitted=blocks.some(b=>b.auditGnuCrtWordReads);
       summary.gnuStartupWordCopies={

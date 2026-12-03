@@ -345,3 +345,51 @@ module.exports.crtByteCoverage=function(bytes,words,lanes=[]){
     return {representedByteLanes:represented,unrepresentedByteLanes:bytes-represented,
         unrepresentedRangeCount,unrepresentedRangeExamples};
 };
+
+// A narrow, diagnostic-only ARM startup candidate. Calls, loaded constants
+// and loop opcodes are checked against built blocks and the input; the
+// result is not evidence of data ownership and cannot authorize lowering.
+module.exports.armPostPreWordCopies=function(rom,blocks){
+    const BASE=0x08000000,limit=Math.min(rom.length,0x1000),rows=[],seen=new Set();
+    const word=at=>rom.readUInt32LE(at),fits=(at,n)=>at>=0xc0&&at+n<=rom.length;
+    const helper=[0xe3c22003,0xe2411004,0xe0802002,0xe1500002,0x012fff1e,
+        0xe4903004,0xe5a13004,0xeafffffa];
+    const literal=(at,reg)=>{
+        if(!fits(at,4))return null;
+        const op=word(at);
+        if(((op&0xff7ff000)>>>0)!==((0xe51f0000|(reg<<12))>>>0))return null;
+        const pc=at+8+(op&0x800000?1:-1)*(op&0xfff);
+        return (pc&3)===0&&fits(pc,4)?{pc,value:word(pc)}:null;
+    };
+    const overlap=(from,bytes,start,end)=>bytes>0&&from<end&&start<from+bytes;
+    for(const block of blocks){
+        if((block.key&3)||block.aliasOf!==undefined||block.key<BASE+0xc0||block.key>=BASE+limit)continue;
+        const sites=new Set((block.lines??[]).map(l=>/^\s*\/\* 0x([0-9a-f]+):/i.exec(l))
+            .filter(Boolean).map(m=>parseInt(m[1],16)));
+        for(const edge of block.succs??[]){
+            const site=edge.auditDirect?.site,target=edge.addr-BASE,off=site-BASE;
+            if(!edge.auditDirect||edge.auditDirect.from!==block.key||edge.thumb||off>=limit||(off&3)||!fits(off,4)||
+                edge.auditRoute?.kind!=="encoded-target"||(target&3)||!fits(target,4*helper.length)||
+                ![0,4,8,12].every(x=>sites.has(site-x)))continue;
+            const bl=word(off);
+            if(bl>>>24!==0xeb||target!==off+8+((bl<<8)>>6)||
+                !helper.every((op,i)=>word(target+i*4)===op))continue;
+            const tuple=[literal(off-12,0),literal(off-8,1),literal(off-4,2)];
+            if(tuple.some(x=>!x||overlap(x.pc,4,off-12,off+4)||
+                    overlap(x.pc,4,target,target+4*helper.length)))continue;
+            const [source,destination,bytes]=tuple.map(x=>x.value);
+            const src=source-BASE;
+            if((source|destination|bytes)&3||src<0xc0||src+bytes>rom.length||
+                ![[0x02000000,0x02040000],[0x03000000,0x03008000]].some(([lo,hi])=>
+                    destination>=lo&&destination<hi&&destination+bytes<=hi)||
+                overlap(src,bytes,off-12,off+4)||overlap(src,bytes,target,target+4*helper.length)||
+                tuple.some(x=>overlap(src,bytes,x.pc,x.pc+4)))continue;
+            if(seen.has(site))continue;
+            seen.add(site);
+            rows.push({callSite:site,helper:edge.addr,readSite:edge.addr+20,source,destination,bytes,
+                ownership:"unproved",form:"arm-post-load-pre-store"});
+            if(rows.length===32)return {rows,truncated:true};
+        }
+    }
+    return {rows,truncated:false};
+};
