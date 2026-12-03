@@ -38,3 +38,9 @@ The caller must independently prove the extent, owner and stack
 non-aliasing, entry reachability and allocation/lifetime. The descriptor
 does not validate the callback body and cannot provide a translation root
 or a runtime grant.
+
+A bounded prelude can inventory scalar halfword stores to independently
+decoded absolute work-RAM lanes. Those stores are returned as effects,
+not automatically treated as disjoint from the scheduler, owner, or stack.
+MMIO, unaligned and repeated lanes are rejected. A join must evaluate all
+these effects before doing anything with the resulting descriptor.

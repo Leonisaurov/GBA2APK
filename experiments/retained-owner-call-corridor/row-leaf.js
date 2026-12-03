@@ -52,7 +52,22 @@ function inspect(rom, entry, slot, stride){
  if(move===null||(move&0xfff8)!==0x1c00)return null;
  const owner=move&7;
  if(owner<4||save!==(0xb500|(1<<owner)))return null;
- let p=entry+4,m=fit(p,2)?memory(h(p)):null;
+ let p=entry+4;
+ const pools=[],absoluteWrites=[];
+ // Publishers may init unrelated scalar state first. Record, but do not
+ // assume disjoint from any owner/task/arena before joining the proofs.
+ for(let i=0;i<8&&fit(p,2)&&(h(p)&0xf800)===0x4800;i++,p+=6){
+  if(!fit(p+4,2))return null;
+  const load=h(p),move=h(p+2),dst=load>>>8&7,src=move>>>8&7,m=memory(h(p+4)),
+    pool=((p+4)&~3)+4*(load&255);
+  if(dst>3||src>3||src===dst||(move&0xf800)!==0x2000||!m?.write||m.bytes!==2||
+     m.base!==dst||m.r!==src||!fit(pool,4))return null;
+  const base=rom.readUInt32LE(pool),at=base+m.off;
+  if((base&1)||!(base>=0x02000000&&at<=0x0203fffe||base>=0x03000000&&at<=0x03007ffe)||
+     absoluteWrites.some(e=>e.address===at))return null;
+  pools.push(pool);absoluteWrites.push({pc:p+4,address:at,bytes:2});
+ }
+ let m=fit(p,2)?memory(h(p)):null;
  if(!m||m.write||m.bytes!==4||m.base!==owner||m.r!==0)return null;
  const ownerOffset=m.off, args=[row(0),null,null,null];
  p+=2;
@@ -66,7 +81,6 @@ function inspect(rom, entry, slot, stride){
  if(!leaf)return null;
  const values=leaf.v.slice();
  p+=4;
- const pools=[];
  let pub=null;
  for(let i=0;i<20&&fit(p,2);i++,p+=2){
   const op=h(p),d=op>>>8&7,m=memory(op);
@@ -92,6 +106,6 @@ function inspect(rom, entry, slot, stride){
  // Balanced writer frame: pop saved owner, then original return into r0 or r1.
  const g=readAt(p+4),bx=g===0xbc01?0x4700:g===0xbc02?0x4708:null;
  if(readAt(p+2)!==(0xbc00|(1<<owner))||bx===null||readAt(p+6)!==bx)return null;
- return {entry,call,owner,ownerOffset,slot,stride,reads,writes,...pub};
+ return {entry,call,owner,ownerOffset,slot,stride,reads,writes,absoluteWrites,...pub};
 }
 module.exports={inspect};

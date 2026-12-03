@@ -4,21 +4,31 @@ const ROM=0x08000000, bw=(address,offset,src)=>0x7000+(offset<<6)+(address<<3)+s
  hw=(address,offset,src)=>0x8000+(offset<<5)+(address<<3)+src,
  load=(address,offset,dst)=>0x6800+(offset<<4)+(address<<3)+dst,
  store=(address,offset,src)=>0x6000+(offset<<4)+(address<<3)+src;
-function fixture(entry,t,body,owner,binding,slot,stride,lane,clear){
+function fixture(entry,t,body,owner,binding,slot,stride,lane,clear,prelude=false){
  const a=Buffer.alloc(0x800,0xff), value=(ROM+body)|1;
  const mov=(r,k)=>0x2000+(r<<8)+k, set=(p,ops)=>ops.forEach((v,i)=>a.writeUInt16LE(v,p+2*i));
- const branch=entry+8, delta=t-branch-4;
+ const initial=entry+4+(prelude?12:0),branch=initial+4, delta=t-branch-4;
  const start=entry+12, literal=start+6, pool=(literal+4&~3)+16;
+ const relocatedPool=prelude?pool+12:pool;
  const emit=(p,k)=>a.writeUInt16LE(k,p);
- set(entry,[0xb500|(1<<owner),0x1c00|owner,load(owner,binding,0),mov(1,clear),
+ set(entry,[0xb500|(1<<owner),0x1c00|owner]);
+ const pools=[relocatedPool+4,relocatedPool+8],lanes=[0x02000120,0x03000258];
+ if(prelude){
+  for(let i=0;i<2;i++){
+   const at=entry+4+6*i;
+   set(at,[0x4900|((pools[i]-((at+4)&~3))/4),mov(2,15+i),hw(1,2*i,2)]);
+   a.writeUInt32LE(lanes[i]-2*i,pools[i]);
+  }
+ }
+ set(initial,[load(owner,binding,0),mov(1,clear),
   0xf000|((delta>>12)&2047),0xf800|((delta>>1)&2047),
   load(owner,binding,2),mov(0,17),hw(2,lane+2,0),0x4b04,store(2,slot,3),
   0xbc00|(1<<owner),0xbc01,0x4700]);
  set(t,[0x1c02,0x3200+lane,bw(2,0,1),0x7803|(2<<3),
   mov(1,6),0x4300|(1<<3)|3,bw(2,1,3),0x4770]);
- a.writeUInt32LE(value,pool);
+ a.writeUInt32LE(value,relocatedPool);
  emit(body,0x4770);
- return {a,entry,t,value,binding,slot,stride,lane,pool,start,owner,body};
+ return {a,entry,t,value,binding,slot,stride,lane,pool:relocatedPool,start:branch+4,owner,body,pools,lanes};
 }
 function good(x){
  const expected=inspect(x.a,x.entry,x.slot,x.stride);
@@ -52,3 +62,12 @@ for(const x of [fixture(0xe0,0x232,0x314,4,12,4,48,20,2),
  assert.equal(inspect(aliased,x.entry,x.slot,x.stride),null);
 }
 console.log('PASS row-local helper with paired return; both row layouts and distinct rejected effects');
+const x=fixture(0x430,0x348,0x184,5,24,8,48,24,3,true);
+assert.deepEqual(good(x).absoluteWrites.map(({address,bytes})=>[address,bytes]),x.lanes.map(a=>[a,2]));
+bad(x,x.entry+8,bw(1,0,2)); // unknown absolute effect class
+bad(x,x.entry+8,hw(x.owner,0,2)); // store base lost provenance
+for(const [i,address] of [[0,0x04000000],[0,0x02000121],[1,x.lanes[0]-2]]){
+ const modified=Buffer.from(x.a);modified.writeUInt32LE(address,x.pools[i]);
+ assert.equal(inspect(modified,x.entry,x.slot,x.stride),null);
+}
+console.log('PASS bounded prelude reports exact absolute RAM effects; MMIO, misalignment and repeated lane refuse');
