@@ -450,7 +450,7 @@ const windowDecor=windowModule?windowModule.prepareDecorations(rom):null;
 const windowTemplates=windowModule?windowModule.prepareTemplates(rom):null;
 const windowFonts=windowModule?windowModule.prepareFonts(rom):null;
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
-const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[]):null;
+const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],scriptRecords?.messageSources??[]):null;
 const glyphAdvances=menuTextModule?.prepareGlyphAdvances(rom);
 if(glyphAdvances)for(const [site,code] of glyphAdvances.sites)menuText.sites.set(site,code);
 const bgLayerModule=noCartridge?require("./bg-layer-layout"):null;
@@ -505,7 +505,7 @@ if(thumbCallbacks){
     actorWaitArms=actorWaitModule.proveArms(rom,phaseChain);
   }
 }
-const animationFenceModule=worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length?
+const animationFenceModule=worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
   require("./cart-interval-fence"):null;
 const animationFence=animationFenceModule?.cartridgeFence(rom.length);
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
@@ -2644,6 +2644,14 @@ if (javaDir) {
     for(const bank of installedBanks)animationFence.protect(bank.source,bank.bytes);
     for(const p of initRanges)animationFence.protect(p.src,(p.ctrl&0x1fffff)*(p.ctrl&0x04000000?4:2));
     for(const [base,rows] of effectCallbacks?.banks??[])animationFence.protect(base,4*rows.length);
+    if(menuText?.backgroundMessageScopes?.length){
+      for(const p of scriptRecords?.plans??[]){
+        for(const a of p.bytes.keys())animationFence.protect(a,1);
+        for(const a of p.callbacks.keys())animationFence.protect(a,4);
+        for(const a of p.standard?.keys()??[])animationFence.protect(a,4);
+      }
+      menuText.finalizeBackgroundMessageSources(animationFence.intersects);
+    }
     if(worldLayout?.hasTileTransitionAssetCandidates){
       const staged=worldLayout.finalizeTileTransitionAssets(animationFence.intersects);
       animationFenceModule.installFastSetGuards(blocks,staged.sites,
@@ -2712,7 +2720,7 @@ if (javaDir) {
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
   if(compressedSprites&&(compressedSprites.plans.length||compressedSprites.raw.rawPlans.length))compressedSpritesModule.emit(javaDir,compressedSprites);
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
-  if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors,menuText.pages,menuText.cursorAtlases,menuText.fontMetrics,menuText.keyboards,glyphAdvances?.banks,glyphAdvances?.offsets,glyphAdvances?.atlasRows);
+  if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors,menuText.pages,menuText.cursorAtlases,menuText.fontMetrics,menuText.keyboards,glyphAdvances?.banks,glyphAdvances?.offsets,glyphAdvances?.atlasRows,menuText.backgroundMessageScopes);
   if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length||windowTemplates.plans.length||windowFonts.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans,windowTemplates.plans,windowFonts.plans);
   if(windowBorder?.plans.length)windowBorderModule.emit(javaDir,windowBorder.plans);
   if(bgLayer&&(bgLayer.plans.length||bgTilemaps.maps.size))bgLayerModule.emit(javaDir,bgLayer.plans,bgTilemaps.maps);

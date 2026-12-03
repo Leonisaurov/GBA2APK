@@ -127,6 +127,37 @@ for(const id of [0,1]){
         const x=Buffer.from(rom);if(width===4)x.writeUInt32LE(value,at);else x.writeUInt16LE(value,at);
         assert(!run(x).has(t(newCb)),"unexpected guarded nomination after mutation at "+at.toString(16));
     }
+
+    // Both phases share a proven sixteen-state dispatcher and helper. The
+    // legacy timer resides in arm 1; readiness remains independently arm 4.
+    const paired=Buffer.from(rom);
+    const half=(p,v)=>paired.writeUInt16LE(v,p);
+    const pairBranch=(p,q)=>half(p,0xe000|((q-p-4)>>1&2047));
+    const pairCall=(p,q)=>{const d=q-p-4;half(p,0xf000|(d>>12&2047));half(p+2,0xf800|(d>>1&2047));};
+    const legacyArm=fallback+0x14, fallback2=fallback+0x32, done2=done;
+    // Relocate the legacy block after readiness/exit but before the new fallback.
+    // The old publisher and the guarded publisher can use the same exact helper.
+    paired.writeUInt32LE(ROM+legacyArm,table+4);
+    pairBranch(method+12,fallback2);
+    pairBranch(fallback2,done2);
+    for(const [i,x] of [0x8a60,0x3001,0x8260,0x0400,0x0c00,0x2806,0xd800,0,0x1c20].entries())half(legacyArm+i*2,x);
+    pairBranch(legacyArm+14,done);
+    pairCall(legacyArm+18,pub);
+    pairBranch(legacyArm+22,done);
+    pairCall(later+32,animation);
+    assert.deepEqual([...run(paired)].sort(),[t(initial),t(cb),t(newCb)].sort());
+    const alias=Buffer.from(paired);
+    // Start another arm in the interior of the guarded arm. The guarded
+    // target is withheld but the independent legacy nomination survives.
+    alias.writeUInt32LE(ROM+readyArm+8,table+5*4);
+    assert.deepEqual([...run(alias)].sort(),[t(initial),t(cb)].sort());
+    const onlyOld=Buffer.from(paired);
+    onlyOld.writeUInt16LE(0x7960,readyArm);
+    assert.deepEqual([...run(onlyOld)].sort(),[t(initial),t(cb)].sort());
+    const onlyNew=Buffer.from(paired);
+    onlyNew.writeUInt16LE(0x8a68,legacyArm);
+    assert.deepEqual([...run(onlyNew)].sort(),[t(initial),t(newCb)].sort());
 }
+console.log("PASS two relocated disjoint paired tables, isolated arm corruption and interior alias rejection");
 console.log("PASS two relocated original and two guarded retained sprite phases, no runtime dispatch changes");
 console.log("PASS 32 original mutations, 46 guarded mutations and 4 unreachable-root controls");

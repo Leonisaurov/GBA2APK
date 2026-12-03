@@ -3,7 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),find=require("./halfword-c
 const ROM=0x08000000,HEADER=0xc0,hex=v=>"0x"+(v>>>0).toString(16);
 
 function prepare(rom,world=[]){
-    const plans=[],sites=new Map(),targets=new Set(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+    const plans=[],sites=new Map(),targets=new Set(),messageSources=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
         ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
     const lit=p=>{
@@ -186,7 +186,10 @@ function prepare(rom,world=[]){
             if(handler?.kind!==role||role==="message"&&w(o+d+1)!==0)return null;
             add(o+d,{...handler,params:handler.params??[]},role==="message"?[0]:[]);
         }
-        return {commands,at,cart,child};
+        // This is provenance for a separate native expansion proof. It
+        // grants no read of the source or of any nested placeholder.
+        const handler=commands.find(x=>x.kind==="message").target-1;
+        return {commands,at,cart,child,messageSource:{parent:root,child,source:text,handler,runner:ROM+model.runner}};
     }
     const launches=new Map();
     for(const p of find(rom,0xffff,0x1c20,HEADER+10,rom.length-38)){
@@ -361,7 +364,7 @@ function prepare(rom,world=[]){
     const messageRoots=new Set(world.flatMap(p=>[...(p.backgroundRoots??[])]));
     for(const model of launches.values()){
         const standard=new Map(),provedBytes=new Set(),provedHandlers=new Set(),stdSites=new Set(),nativeYields=new Set();
-        const commands=[...model.streams.values()].flat(),messageCommands=new Map(),owned=new Map(),closed=new Map();
+        const commands=[...model.streams.values()].flat(),messageCommands=new Map(),owned=new Map(),closed=new Map(),acceptedMessages=[];
         // Legacy traversal keeps its own 48-stream limit. Admit this
         // bounded family atomically, independently of root order.
         if(messageRoots.size&&messageRoots.size<=512){
@@ -393,6 +396,7 @@ function prepare(rom,world=[]){
                 for(const [root,x] of closed){
                     model.streams.set(root,x.commands);
                     standard.set(x.cart,x.child);stdSites.add(x.at);
+                    acceptedMessages.push(x.messageSource);
                 }
                 for(const a of messageBytes)provedBytes.add(a);
                 commands.push(...messageCommands.values());
@@ -409,6 +413,7 @@ function prepare(rom,world=[]){
         }
         if(!model.streams.size)continue;
         if(commands.length>2048)continue;
+        for(const source of acceptedMessages)messageSources.push(source);
         const bytes=new Map(),callbacks=new Map(),more=new Map();
         for(const {offset,opcode,target,operands,params,wordRead,take,table,reads} of commands){
             bytes.set(offset,opcode);callbacks.set(model.base+4*opcode,target);
@@ -434,7 +439,7 @@ function prepare(rom,world=[]){
         for(const v of callbacks.values())targets.add(v);
         for(const v of nativeYields)targets.add(v);
     }
-    return {plans,sites,targets};
+    return {plans,sites,targets,messageSources};
 }
 
 function emit(dir,plans){

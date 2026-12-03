@@ -69,6 +69,7 @@ jobs:
           bash tools/tests/tile-transition-attrs-lanes-jvm.sh
           node tools/tests/world-encounter-readers.js
           node tools/tests/script-records.js
+          node tools/tests/background-message-text.js
           node tools/tests/owned-prefix-thumb-switch.js
           node tools/tests/dual-literal-publisher.js --jvm
           node tools/tests/task-lookup-miss-ff.js

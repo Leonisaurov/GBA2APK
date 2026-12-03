@@ -1168,7 +1168,7 @@ function registeredCallbacks(rom,layouts=[],taskRoots=[]){
                 pools.some(a=>ov(a,4,pool,4)))return null;
             pools.push(pool);
         }
-        return value;
+        return {value,anim,spans:[[arm,16],[success,8],[pub,76],[dest,4],...pools.map(p=>[p,4])]};
     }
     function retainedSpritePhase(site,owner,arena,initial){
         // Setup selects a constructor arm and a following state handoff.
@@ -1215,7 +1215,7 @@ function registeredCallbacks(rom,layouts=[],taskRoots=[]){
         const tab=localDispatch.inspect(rom,method+20);
         if(!tab||tab.rd!==0||tab.targets.length>32||tab.fallback<=tab.table||
             tab.targets.some(x=>x<tab.table+4*tab.targets.length||x>=tab.fallback))return null;
-        const candidates=new Set();
+        const candidates=new Map();
         for(const addr of tab.targets){
             const arm=addr-ROM;
             if(!shape(arm,[0x8a60,0x3001,0x8260,0x0400,0x0c00])||
@@ -1229,16 +1229,26 @@ function registeredCallbacks(rom,layouts=[],taskRoots=[]){
                 !(val&1)||!shape(dest,[0xb530,0x1c04,0x202e,0x5e25]))continue;
             const pool=((publish+34)&~3)+4*(h(publish+30)&255);
             if(ov(pool,4,publish,40)||ov(dest,4,publish,40)||ov(pool,4,dest,4))continue;
-            candidates.add(val);
+            const spans=candidates.get(val)??[];
+            spans.push({anim:animate,spans:[[arm,22],[publish,40],[pool,4],[dest,8]]});
+            candidates.set(val,spans);
         }
         if(candidates.size>1)return null;
         const taskArenas=new Set(objectSetters.filter(x=>x.set===call(after+46)&&
             x.create===call(site-10)&&!ov(x.arena,640,arena,68*64)).map(x=>x.arena));
-        // Refuse ambiguity instead of merging candidate callbacks from
-        // different interpretations of the same method or task arena.
         const guarded=taskArenas.size===1?guardedRetainedSpritePhase(method,tab,arena,[...taskArenas][0]):null;
-        if(guarded!==null&&candidates.size)return null;
-        return guarded??(candidates.size?[...candidates][0]:null);
+        const accepted=[...candidates.keys()];
+        // Independent, disjoint arms of one proved dispatcher can publish
+        // different callbacks. An overlapping arm/publisher/pool/entry is
+        // not another proof. The fully decoded animation helper may be
+        // shared at precisely its original entry; no partial alias qualifies.
+        if(guarded!==null&&[...candidates.values()].every(rows=>rows.every(old=>
+            !old.spans.some(([a,n])=>guarded.spans.some(([b,m])=>ov(a,n,b,m))||
+                ov(a,n,guarded.anim,24))&&
+            !guarded.spans.some(([a,n])=>ov(a,n,old.anim,24))&&
+            (old.anim===guarded.anim||!ov(old.anim,24,guarded.anim,24)))))
+            accepted.push(guarded.value);
+        return accepted;
     }
     // An outer object can retain a sprite pointer and install a callback
     // in a separate direct call. The same object register must reach both
@@ -1270,8 +1280,7 @@ function registeredCallbacks(rom,layouts=[],taskRoots=[]){
         const pool=((setter+72)&~3)+4*(h(setter+68)&255);
         if(ov(pool,4,setter,84)||ov(pool,4,off,4))continue;
         targets.add(t);
-        const followup=retainedSpritePhase(p,owner,arena,t);
-        if(followup)targets.add(followup);
+        for(const followup of retainedSpritePhase(p,owner,arena,t)??[])targets.add(followup);
         if(targets.size>256)return new Set();
     }
     for(const t of require("./thumb-task-flow").spriteFollowups(rom,roots,taskRoots,creators))targets.add(t);

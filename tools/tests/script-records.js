@@ -190,6 +190,9 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
     assert.equal(bgPlan.plans[0].standard.size,1);
     assert.equal(bgPlan.plans[0].standard.get(ROM+slot),ROM+helper);
     assert(bgPlan.plans[0].streams.has(ROM+lastBg));
+    assert.equal(bgPlan.messageSources.length,52);
+    assert.deepEqual(bgPlan.messageSources.find(x=>x.parent===ROM+lastBg),
+        {parent:ROM+lastBg,child:ROM+helper,source:ROM+txt,handler:ROM+msg,runner:ROM+run});
     assert(!bgPlan.plans[0].bytes.has(ROM+lastBg+9));
     assert(!bgPlan.plans[0].bytes.has(ROM+txt));
     assert(!bgPlan.plans[0].provedHandlers.has(ROM+table+4*close)); // old opcode delivery unchanged
@@ -221,7 +224,9 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
         assert(proposed.plans[0].streams.has(ROM+lastBg));
         yieldTags.forEach((t,i)=>assert.equal(proposed.targets.has(t),missing!==-1&&missing!==i));
     }
-    assert(!prepare(long,bgWorld(new Set())).plans[0].streams.has(ROM+lastBg));
+    const unowned=prepare(long,bgWorld(new Set()));
+    assert(!unowned.plans[0].streams.has(ROM+lastBg));
+    assert.deepEqual(unowned.messageSources,[]);
     for(const mutate of [
         x=>x.writeUInt8(1,lastBg+1),x=>x.writeUInt8(nStd,lastBg+7),x=>x.writeUInt8(loadOp,lastBg+8),
         x=>x.writeUInt32LE(ROM+helper,lastBg+2),x=>x.writeUInt16LE(0xd303,standard+22),

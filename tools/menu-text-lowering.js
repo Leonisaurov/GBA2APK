@@ -60,7 +60,139 @@ function directiveReads(rom,root){
     }
     return out;
 }
-function prepare(rom,fontPlans=[]){
+// The script catalog supplies only already closed parent/child roles.
+// Independently bind their native printer, saved VM context and both
+// R5 byte readers. No strings are exported to the generic menu table.
+function prepareBackgroundMessageSources(rom,roots){
+    const groups=[],sites=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),
+        fit=(p,n)=>p>=HEADER&&p<=rom.length-n;
+    if(!Array.isArray(roots)||roots.length>512)return {groups,sites};
+    const eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const a=((p+4)&~3)+4*(h(p)&255);
+        return fit(a,4)?{a,v:w(a)}:null;
+    };
+    const ram=(a,n)=>(a>=0x02000000&&a<=0x02040000-n)||(a>=0x03000000&&a<=0x03008000-n);
+    const over=(a,n,b,m)=>a<b+m&&b<a+n;
+    const local=[];
+    for(const root of roots){
+        const {parent,child,source,handler,runner}=root??{};
+        if(![parent,child,source,handler,runner].every(Number.isInteger))continue;
+        const p=parent-ROM,c=child-ROM,src=source-ROM,msg=handler-ROM,run=runner-ROM;
+        if(!fit(p,9)||!fit(c,10)||!fit(src,2)||rom.readUInt8(p+1)!==0||w(p+2)!==source||w(c+2)!==0||
+            over(p,9,c,10)||!eq(msg,0xb510,0x1c04)||
+            !eq(msg+8,0x2800,0xd100,0x6e60)||!eq(msg+18,0x2000,0xbc10,0xbc02,0x4708)||
+            !eq(run,0xb510,0x1c04,0x7860,0x2801,0xd019)||
+            !eq(run+84,0x7811,0x1c50,0x60a0,0x0089,0x6de0,0x1841,0x6e20,0x4281,0xd2e6,0x6809,0x1c20)||
+            !eq(bl(run+106),0x4708)||!eq(run+110,0x0600,0x0e00,0x2801,0xd1e3))continue;
+        const word=bl(msg+4),printer=bl(msg+14),busy=lit(printer+4,4),body=bl(printer+14),
+            dest=lit(body+4,0),expand=bl(body+6);
+        if(!eq(word,0xb570,0x1c03,0x6898,0x7806,0x3001,0x6098,0x7805,0x1c42,0x609a,0x7844,0x1c51,
+            0x6099,0x7850,0x3101,0x6099,0x0200,0x1900,0x0200,0x1940,0x0200,0x1980,0xbc70,0xbc02,0x4708)||
+            !busy||!ram(busy.v,1)||!dest||!ram(dest.v,1)||busy.v===dest.v||
+            !eq(printer,0xb510,0x1c01)||!eq(printer+6,0x7820,0x2800,0xd109,0x1c08)||
+            !eq(printer+18,0x2002,0x7020,0x2001,0xe003,0)||!eq(printer+32,0x2000,0xbc10,0xbc02,0x4708)||
+            !eq(body,0xb500,0x1c01)||!eq(body+10,0x2001)||!fit(bl(body+12),2)||!fit(bl(body+16),2)||
+            !eq(body+20,0xbc01,0x4700)||
+            !eq(expand,0xb530,0x1c04,0x1c0d,0x782a,0x3501,0x1c10,0x38fa,0x2805)||
+            !eq(expand+0x38,0x7828,0x3501)||!eq(expand+0x40,0x1c01,0x1c20)||bl(expand+0x44)!==expand||
+            !eq(expand+0x4c,0x7022,0x3401,0x782a,0x3501,0x7022)||
+            !eq(expand+0xe0,0x20ff,0x7020,0x1c20,0xbc30,0xbc02,0x4708))continue;
+        const control=lit(expand+20,1),resolver=bl(expand+0x3c),vector=lit(resolver+6,1);
+        if(!control||control.v!==ROM+expand+0x20||!eq(expand+16,0xd863,0x0080)||
+            !eq(expand+22,0x1840,0x6800,0x4687)||
+            [0xda,0xda,0x4c,0x38,0xda,0xe0].some((d,i)=>!fit(expand+0x20+4*i,4)||
+                w(expand+0x20+4*i)!==ROM+expand+d))continue;
+        if(!vector||(vector.v&3)||!fit(vector.v-ROM,56)||
+            !eq(resolver,0xb500,0x280d,0xd808)||!eq(resolver+8,0x0080,0x1840,0x6800)||
+            !eq(bl(resolver+14),0x4700)||!eq(resolver+18,0xe002)||!eq(resolver+26,0xbc02,0x4708))continue;
+        // Only resolver #1 is proved here: load current RAM name pointer,
+        // return it unchanged. Don't recognize other callbacks by address.
+        const tagged=w(vector.v-ROM+4),leaf=tagged-ROM-1,pointer=lit(leaf,0);
+        if(!(tagged&1)||!pointer||(pointer.v&3)||!ram(pointer.v,4)||!eq(leaf+2,0x6800,0x4770))continue;
+        const bytes=[];
+        let end=false;
+        for(let j=0;j<128&&fit(src+j,1);j++){
+            const b=rom.readUInt8(src+j);bytes.push(b);
+            if(b===255){end=j>0;break;}
+            if(b===253){
+                if(j>=127||!fit(src+j+1,1)||rom.readUInt8(src+j+1)!==1)break;
+                bytes.push(1);j++;
+            }else if(b>246&&b!==251&&b!==254)break;
+        }
+        if(!end)continue;
+        const spans=[[p,9],[c,10],[run,120],[msg,26],[word,48],[printer,40],[body,24],
+            [expand,0xec],[resolver,30],[vector.v-ROM,56],[leaf,6],[pointer.a,4],[busy.a,4],[dest.a,4]];
+        if(spans.some(([a,n])=>over(src,bytes.length,a,n)))continue;
+        local.push({parent,child,source,bytes,expand:ROM+expand,busy:busy.v,spans,
+            links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111]});
+    }
+    // No candidate may claim a distinct root's interior, or any of its
+    // independently classified native/parser/script spans.
+    for(const x of local){
+        if(local.some(y=>y!==x&&(y.spans.some(([a,n])=>over(x.source-ROM,x.bytes.length,a,n))||
+            y.source!==x.source&&over(x.source,x.bytes.length,y.source,y.bytes.length))))continue;
+        let group=groups.find(y=>y.expand===x.expand);
+        if(!group){
+            group={expand:x.expand,rows:[],admitted:[]};
+            const id=groups.push(group)-1;
+            sites.set(x.expand+6,`R[2]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
+            sites.set(x.expand+0x38,`R[0]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
+        }
+        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source))group.rows.push(x);
+    }
+    return {groups,sites};
+}
+
+function backgroundMessageMethod(id,rows){
+    const ordered=rows.slice().sort((a,b)=>a.parent-b.parent);
+    if(ordered.length<=16)return backgroundMessagePart(id,ordered);
+    const out=[`    static int backgroundMessage${id}(Game g,int p){`,
+        "        int sp=g.R[13], c=g.copyStackWord(16);",
+        "        if(c!=g.copyStackWord(24)||(c&3)!=0||!((c>=0x02000000&&c<=0x02040000-104)||(c>=0x03000000&&c<=0x03008000-104)))return read(g,p);",
+        "        int depth=g.copyStackWord(c-sp)&255;",
+        "        if(depth<1||depth>19)return read(g,p);",
+        "        int caller=g.copyStackWord(c-sp+8+4*depth);"];
+    const parts=[];
+    for(let j=0;j<ordered.length;j+=16){
+        const part=ordered.slice(j,j+16),name=id+"_"+(j>>>4);
+        out.push(`        if(caller<=${hex(part.at(-1).parent+8)})return backgroundMessage${name}(g,p);`);
+        parts.push(...backgroundMessagePart(name,part));
+    }
+    out.push("        return read(g,p);","    }",...parts);
+    return out;
+}
+
+function backgroundMessagePart(id,rows){
+    const out=[`    static int backgroundMessage${id}(Game g,int p){`];
+    if(rows.length)out.push(
+        "        int sp=g.R[13];",
+        "        if((sp&3)!=0||!((sp>=0x02000000&&sp<=0x02040000-32)||(sp>=0x03000000&&sp<=0x03008000-32)))return read(g,p);",
+        "        int c=g.copyStackWord(16);",
+        "        if(c!=g.copyStackWord(24)||(c&3)!=0||!((c>=0x02000000&&c<=0x02040000-104)||(c>=0x03000000&&c<=0x03008000-104)))return read(g,p);",
+        "        int depth=g.copyStackWord(c-sp)&255;",
+        "        if(depth<1||depth>19)return read(g,p);",
+        "        switch(g.copyStackWord(c-sp+8+4*depth)){");
+    for(const r of rows){
+        const bytes=r.bytes.map(x=>x.toString(16).padStart(2,"0")).join("");
+        out.push(`        case ${hex(r.parent+8)}:if(g.copyStackWord(0)==${hex(r.busy)}&&`+
+            `g.copyStackWord(8)==${hex(r.links[0])}&&g.copyStackWord(12)==${hex(r.links[1])}&&`+
+            `g.copyStackWord(20)==${hex(r.links[2])}&&g.copyStackWord(28)==${hex(r.links[3])}&&`+
+            `g.copyStackWord(c-sp+8)==${hex(r.child+6)}&&g.copyStackWord(c-sp+100)==${hex(r.source)}&&`+
+            `p>=${hex(r.source)}&&p<${hex(r.source+r.bytes.length)}){`,
+            `            int i=2*(p-${hex(r.source)});String b="${bytes}";`,
+            "            return g.readProvedCartByte(p,(Character.digit(b.charAt(i),16)<<4)|Character.digit(b.charAt(i+1),16));",
+            "        }break;");
+    }
+    if(rows.length)out.push("        }");
+    out.push("        return read(g,p);","    }");
+    return out;
+}
+
+function prepareBase(rom,fontPlans=[]){
     const sites=new Map(),targets=new Map(),exports=new Map(),icons=new Map(),colors=new Map(),pages=new Map(),keyboards=new Map(),cursorAtlases=new Map(),h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),good=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,ops)=>!(p&1)&&good(p,2*ops.length)&&ops.every((x,i)=>h(p+2*i)===x);
     const bl=p=>!good(p,4)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800?-1:p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047);
@@ -1455,9 +1587,43 @@ function relocatedGlyphMetric(plan,bank,ins){
     if(!owner||bank.source>owner.start||bank.source+bank.bytes<owner.end)return null;
     return plan.sites.get(site)??null;
 }
-function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,glyphAdvances,glyphShifts,glyphRows){
+function prepare(rom,fontPlans=[],messageSources=[]){
+    const base=prepareBase(rom,fontPlans);
+    if(!messageSources?.length)return base;
+    const {groups,sites}=prepareBackgroundMessageSources(rom,messageSources);
+    // Replace only the native expander's existing MenuText read hooks.
+    const active=[];
+    for(const [i,g] of groups.entries()){
+        const a=g.expand+6,b=g.expand+0x38;
+        if(base.sites.get(a)!=="R[2]=NativeMenuText.read(g,R[5]);"||
+            base.sites.get(b)!=="R[0]=NativeMenuText.read(g,R[5]);")continue;
+        active[i]=g;
+        base.sites.set(a,sites.get(a));base.sites.set(b,sites.get(b));
+    }
+    base.backgroundMessageScopes=active;
+    base.finalizeBackgroundMessageSources=intersects=>{
+        const owned=new Map();
+        let bytes=0;
+        for(const g of active)if(g){
+            g.admitted=typeof intersects!=="function"?[]:g.rows.filter(r=>
+                intersects(r.source,r.bytes.length)===false&&
+                !r.bytes.some((_,i)=>base.exports.has(r.source+i)));
+            for(const r of g.admitted)if(!owned.has(r.source)){
+                owned.set(r.source,r.bytes.length);bytes+=r.bytes.length;
+            }
+        }
+        if(bytes>32768)for(const g of active)if(g)g.admitted=[];
+    };
+    return base;
+}
+function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,glyphAdvances,glyphShifts,glyphRows,backgroundMessageScopes){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
+    for(const [i,g] of (backgroundMessageScopes??[]).entries())if(g){
+        const counts=new Map();
+        for(const r of g.admitted)counts.set(r.parent,(counts.get(r.parent)??0)+1);
+        lines.push(...backgroundMessageMethod(i,g.admitted.filter(r=>counts.get(r.parent)===1)));
+    }
     lines.push("    static int read(Game g,int p){");
     for(const [i,part] of parts.entries())lines.push(`        if(p>=${hex(part[0][0])}&&p<=${hex(part[part.length-1][0])})return row${i}(g,p);`);
     lines.push("        return g.rb(p);","    }");
@@ -1613,4 +1779,4 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeMenuText.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads};
+module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads,prepareBackgroundMessageSources,backgroundMessageMethod};
