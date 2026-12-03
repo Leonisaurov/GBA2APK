@@ -83,12 +83,23 @@ function prove(rom,rows){
             !eq(ready+26,[0x1c20,0xbc30,0xbc02,0x4708])||
             !eq(readyLeaf,[0xb500,0x7801,0x0648,0x2800,0xdb01,0x2010,0xe000,0x09c8,0xbc02,0x4708])||
             advance!==task.advance||!eq(advance,[0x0600])||lit(advance+2,2)!==cursor||!eq(advance+4,[0x0d80,0x1880,0x6001,0x4770]))continue;
+        const later=bl(ready+22),reset=bl(later+14),spriteBase=lit(reset+18,3);
+        const nestedReset=eq(ready+16,[0x2c10,0xd002,0x1c28])&&
+            eq(later,[0xb500,0x1c01,0x7808,0x0640,0x2800,0xda02,0x1c08])&&
+            eq(later+18,[0xbc01,0x4700])&&
+            eq(reset,[0x21ff,0x7701,0x7802,0x2141,0x4249,0x4011,0x227f,0x4011,0x7001])&&
+            ram(spriteBase,64*68)&&(spriteBase&3)===0&&
+            eq(reset+20,[0x7902,0x0111,0x1889,0x0089,0x18c9,0x2200,0x860a,0x7901,0x0108,0x1840,0x0080,0x18c0,0x8642,0x4770]);
+        // A leaf entered by BL can return with LR still at its own
+        // caller, while both older native return addresses are saved.
+        const links=[work+55,ready+9];
+        if(nestedReset)links.push(later+19);
         const outer=driver(taskArena);
         if(!outer||[[main,66],[work,132],[getSlot,34],[getActor,48],[getCursor,12],[done,54],
             [doneStore,32],[busy,28],[ready,34],[readyLeaf,20],[advance,12],[high,58]]
             .some(([p,n])=>overlap(from,2,p,n)))continue;
         out.push({site:task.read,source:from,action:movement.action,actorArena,taskArena,cursorBase:cursor,
-            callback:task.callback,caller:main+49,outer,links:[work+55,ready+9]});
+            callback:task.callback,caller:main+49,outer,links});
     }
     return out;
 }
@@ -108,9 +119,9 @@ function prepare(candidates,isProtected){
 
 function source(cells){
     const out=["package com.gba2apk.game;","final class NativeScriptMovementRead {",
-        "    private static boolean matches(Game g,int p,int site,int actual,int start,int actorArena,int taskArena,int cursorBase,int callback,int caller,int outer,int lr1,int lr2){",
+        "    private static boolean matches(Game g,int p,int site,int actual,int start,int actorArena,int taskArena,int cursorBase,int callback,int caller,int outer,int lr1,int lr2,int lr3){",
         "        int[] r=g.R; int sp=r[13], tid=r[7], slot=r[8];",
-        "        if(actual!=site||p!=r[6]||(p!=start&&p!=start+1)||tid<0||tid>=16||slot<0||slot>=16||(r[14]!=lr1&&r[14]!=lr2))return false;",
+        "        if(actual!=site||p!=r[6]||(p!=start&&p!=start+1)||tid<0||tid>=16||slot<0||slot>=16||(r[14]!=lr1&&r[14]!=lr2&&r[14]!=lr3))return false;",
         "        if((sp&3)!=0||!((sp>=0x02000000&&sp<=0x02040000-48)||(sp>=0x03000000&&sp<=0x03008000-48)))return false;",
         "        if(g.copyStackWord(20)!=caller||g.copyStackWord(44)!=outer||g.copyStackWord(cursorBase+slot*4-sp)!=p)return false;",
         "        int task=taskArena+tid*40,flags=g.copyStackWord(task+4-sp),mask=g.copyStackWord(task+8-sp);",
@@ -132,7 +143,7 @@ function source(cells){
         "    }",
         "    static int read(Game g,int p,int site){"];
     for(let i=0;i<cells.length;i++){
-        const q=cells[i],args=[q.site,q.source,q.actorArena,q.taskArena,q.cursorBase,q.callback,q.caller,q.outer,q.links[0],q.links[1]];
+        const q=cells[i],args=[q.site,q.source,q.actorArena,q.taskArena,q.cursorBase,q.callback,q.caller,q.outer,q.links[0],q.links[1],q.links[2]??q.links[1]];
         out.push("        if(matches(g,p,site,"+args.map(hex).join(",")+"))return g.readProvedCartByte(p,p=="+hex(q.source)+"?"+q.action+":254);");
     }
     out.push("        return g.rb(p);","    }","}","");
