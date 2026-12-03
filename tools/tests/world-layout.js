@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),{prepare,emit}=require("../world-layout"),R=0x08000000;
 const out=process.argv[2];
 for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0x412,0xa60,[3,2,2]]]){
-    const b=Buffer.alloc(0x7300),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
+    const b=Buffer.alloc(0x7900),h=(p,v)=>b.writeUInt16LE(v,p),w=(p,v)=>b.writeUInt32LE(v>>>0,p);
     const seq=(p,a)=>a.forEach((v,i)=>h(p+2*i,v)),lit=(p,reg,q,v)=>{h(p,0x4800|reg<<8|(q-((p+4)&~3))/4);w(q,v);};
     const n=arity.reduce((a,d)=>a+d,0),rows=headers+n*28,table=rows+4*n,layout=0x5a0,
         pool=(selector+24)&~3,rpool=(reader+68)&~3;
@@ -316,7 +316,41 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         h(pair+8*i,i%arity.length);h(pair+8*i+2,i%2);
         h(pair+8*i+4,(i+1)%arity.length);h(pair+8*i+6,(i+1)%2);
     }
+    const cs=0x7400+displaced,ca=cs-0x40,cp=cs+0x120,cd=cs+0x150,cr=cs+0x160;
+    w(headers+12,R+cd);
+    w(cd,2);w(cd+4,R+cr);
+    [1,-1234567,0x0101,4,0x1234567,1].forEach((v,i)=>w(cr+4*i,v));
+    seq(cs,[0xb5f0,0x1c06,0,0,0x6800,0x6010,0x68f0,0x2800,0xd038,0x6801,0x6845,
+        0x2900,0xdd34,0x1c14,0x1c0f,0x1c28]);
+    lit(cs+4,2,cp,0x02002340);lit(cs+6,0,cp+4,R+layout);
+    restoreCall(cs+32,ca);
+    seq(cs+36,[0x1c01,0x686a,0x7828,0x2802,0xd013,0x2802,0xdc06,0x2801,0xd009,0xe021]);
+    seq(cs+120,[0x4308,0x7020,0x3f01,0x350c,0x2f00,0xd1cc,0xbcf0,0xbc01,0x4700]);
+    seq(ca,[0xb500,0x7a02,0x7a41,0x1c10]);restoreCall(ca+8,selector);seq(ca+12,[0xbc02,0x4708]);
     const a=prepare(b);
+    assert.deepEqual([...a.plans[0].connectionDescriptors],[[R+cd,[2,R+cr]]]);
+    assert.deepEqual([...a.plans[0].connectionRows],[[R+cr,[1,(-1234567)>>>0,0x0101]],
+        [R+cr+12,[4,0x1234567,1]]]);
+    for(const p of [cs+18,cs+20,cs+38,cs+40,ca+2,ca+4]) assert.match(a.sites.get(R+p),/NativeWorldLayout.connection/);
+    const adjacent=Buffer.from(b),adjacentRows=table+4*arity.length;
+    b.copy(adjacent,adjacentRows,cr,cr+24);
+    adjacent.writeUInt32LE(R+adjacentRows,cd+4);
+    const edge=prepare(adjacent);
+    assert.deepEqual(edge.plans[0].connectionDescriptors.get(R+cd),[2,R+adjacentRows]);
+    assert.deepEqual(edge.plans[0].connectionRows.get(R+adjacentRows),[1,(-1234567)>>>0,0x0101]);
+    adjacent.writeUInt32LE(R+adjacentRows-4,cd+4);
+    assert.equal(prepare(adjacent).plans[0].connectionDescriptors.size,0);
+    for(const mutate of [
+        x=>x.writeUInt16LE(0x3508,cs+126),x=>x.writeUInt16LE(0x7a81,ca+4),
+        x=>x.writeUInt32LE(0,cd),x=>x.writeUInt32LE(33,cd),x=>x.writeUInt32LE(R+cr+1,cd+4),
+        x=>x.writeUInt32LE(R+headers,cd+4),x=>x.writeUInt32LE(R+cs,cd+4),
+        x=>x.writeUInt32LE(0x105,cr),x=>x.writeUInt32LE(0x8100,cr+8),
+        x=>x.writeUInt32LE(0x10000,cr+8),x=>x.writeUInt32LE(0,headers+12)]){
+        const bad=Buffer.from(b);mutate(bad);const z=prepare(bad);
+        assert.equal(z.plans[0].connectionDescriptors.size,0);
+        assert.equal(z.sites.has(R+cs+18),false);
+    }
+
     const transition=a.plans[0].transitionPairs.get(R+pair);
     assert.equal(transition.outgoing.length,pairCount);
     assert.deepEqual(transition.incoming,Array.from({length:pairCount},(_,i)=>(i+1)%arity.length|(((i+1)%2)<<16)));
@@ -382,7 +416,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         assert.equal(p.copies.has(R+burst+26),false);
     }
     for(const edit of [x=>x.writeUInt32LE(R+bg,events+4),x=>x.writeUInt16LE(0x28fe,collector+52),
-        x=>x.writeUInt32LE(R+0x72fc,events+4),x=>x.writeUInt16LE(0x7a54,collector+56)]){
+        x=>x.writeUInt32LE(R+x.length-4,events+4),x=>x.writeUInt16LE(0x7a54,collector+56)]){
         const invalid=Buffer.from(b);edit(invalid);
         assert.equal(prepare(invalid).plans[0].objectFields.size,0);
     }
@@ -547,7 +581,7 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
         const d=`${out}/world-${arity.length}`;fs.mkdirSync(d);
         emit(d,a.plans);
         fs.writeFileSync(`${d}/expected.txt`,[R+table,R+rows,R+headers,n,arity[0],R+vector,R+layout,R+matrix,
-            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity,(secondary?R+second:R+primary),R+animRoot+1,R+sectionBase,secN,R+secGraphics,R+pair,pairCount,R+warp,wx,wy,R+objectBase,R+bg,R+co].join(" ")+"\n");
+            R+events,R+labels,R+0x733,R+keys,R+posTable+8,canvas,R+primary,R+second,R+primaryAttr,R+secondaryAttr,R+predFrom,predN,R+0x2440,R+routeBase,routeSize,arity.length,routeStride,R+rangeBase,...arity,(secondary?R+second:R+primary),R+animRoot+1,R+sectionBase,secN,R+secGraphics,R+pair,pairCount,R+warp,wx,wy,R+objectBase,R+bg,R+co,R+cd,R+cr].join(" ")+"\n");
     }
     assert.match(a.sites.get(R+afterGet+6),/fieldByte.*R\[2\]\+23/);
     assert.match(a.sites.get(R+afterGet+8),/fieldHalf.*R\[2\]\+18/);

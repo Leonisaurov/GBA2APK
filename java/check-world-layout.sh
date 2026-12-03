@@ -9,7 +9,9 @@ cat >"$d/Game.java" <<'JAVA'
 package com.gba2apk.game;
 final class Game {
     final int[] R=new int[16],memory=new int[8];
-    int allowed;
+    int allowed,cartAddr,cartWidth,cartReads;
+    int readProvedCartWord(int p,int data){cartAddr=p;cartWidth=4;cartReads++;return data;}
+    int readProvedCartByte(int p,int data){cartAddr=p;cartWidth=1;cartReads++;return data;}
     int fail(){throw new IllegalStateException("unexpected cartridge access");}
     int rb(int p){return fail();}
     int rw(int p){return fail();}

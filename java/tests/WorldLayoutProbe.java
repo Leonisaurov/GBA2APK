@@ -10,6 +10,7 @@ final class WorldLayoutProbe {
     public static void main(String[] args){
         Game g=new Game();int[] x=new int[args.length];
         for(int i=0;i<x.length;i++)x[i]=Integer.parseInt(args[i]);
+        int legacyEnd=x.length-2;
         int table=x[0],group=x[1],header=x[2],layout=x[6],grid=x[7],events=x[8],trigger=x[9],keys=x[11],position=x[12],base=x[13];
         eq(NativeWorldLayout.group0(g,table),group);
         eq(NativeWorldLayout.group0(g,table+4),group+4*x[4]);
@@ -24,7 +25,7 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.field0(g,header+28*x[3]));
         eq(NativeWorldLayout.layout0(g,x[5]+4,x[5]),0);
         eq(NativeWorldLayout.eventCount0(g,events,0),3);
-        int obj=x[x.length-3],bg=x[x.length-2],co=x[x.length-1];
+        int obj=x[legacyEnd-3],bg=x[legacyEnd-2],co=x[legacyEnd-1];
         eq(NativeWorldLayout.eventPointer0(g,events,0),obj);
         for(int i=0;i<3;i++){
             int row=obj+24*i;
@@ -80,10 +81,10 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.coordEvent0(g,co+5,1));
         rejects(()->NativeWorldLayout.coordEvent0(g,co+8,4));
         rejects(()->NativeWorldLayout.eventCount0(g,events,4));
-        int warp=x[x.length-6];
+        int warp=x[legacyEnd-6];
         eq(NativeWorldLayout.eventPointer0(g,events,1),warp);
-        eq((short)NativeWorldLayout.warp0(g,warp,2),x[x.length-5]);
-        eq((short)NativeWorldLayout.warp0(g,warp+2,2),x[x.length-4]);
+        eq((short)NativeWorldLayout.warp0(g,warp,2),x[legacyEnd-5]);
+        eq((short)NativeWorldLayout.warp0(g,warp+2,2),x[legacyEnd-4]);
         eq(NativeWorldLayout.warp0(g,warp+4,1),4);
         eq(NativeWorldLayout.warp0(g,warp+5,1),2);
         eq((byte)NativeWorldLayout.warp0(g,warp+6,1),-2);
@@ -117,7 +118,7 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.routePair0(g,x[21]+x[24]*x[22],x[21],false));
         rejects(()->NativeWorldLayout.routePair0(g,x[21]+2,x[21],true));
         if(x[24]==8)rejects(()->NativeWorldLayout.routePair0(g,x[21]+4,x[21],false));
-        int pair=x[x.length-8],pairCount=x[x.length-7];
+        int pair=x[legacyEnd-8],pairCount=x[legacyEnd-7];
         for(int i=0;i<pairCount;i++){
             int row=pair+8*i;
             eq(NativeWorldLayout.transitionPair0(g,row,pair,i,0),i%x[23]);
@@ -191,6 +192,24 @@ final class WorldLayoutProbe {
         eq(NativeWorldLayout.tileAttribute0(g,x[17]+4,layout,true),0x21e041);
         rejects(()->NativeWorldLayout.tileAttribute0(g,x[17]+4,layout,false));
         rejects(()->NativeWorldLayout.tileAttribute0(g,x[17]+8,layout,true));
+        int connection=x[x.length-2],connectionRows=x[x.length-1];
+        eq(NativeWorldLayout.connectionMeta0(g,connection,0),2);
+        eq(NativeWorldLayout.connectionMeta0(g,connection,1),connectionRows);
+        eq(g.cartAddr,connection+4);eq(g.cartWidth,4);
+        eq(NativeWorldLayout.connectionOffset0(g,connectionRows),-1234567);
+        eq(g.cartAddr,connectionRows+4);eq(g.cartWidth,4);
+        eq(NativeWorldLayout.connectionOffset0(g,connectionRows+12),0x1234567);
+        eq(NativeWorldLayout.connectionByte0(g,connectionRows,0),1);
+        eq(NativeWorldLayout.connectionByte0(g,connectionRows+12,0),4);
+        eq(NativeWorldLayout.connectionByte0(g,connectionRows,8),1);
+        eq(NativeWorldLayout.connectionByte0(g,connectionRows,9),1);
+        eq(NativeWorldLayout.connectionByte0(g,connectionRows+12,9),0);
+        eq(g.cartAddr,connectionRows+21);eq(g.cartWidth,1);
+        rejects(()->NativeWorldLayout.connectionMeta0(g,connection+4,0));
+        rejects(()->NativeWorldLayout.connectionMeta0(g,connection,2));
+        rejects(()->NativeWorldLayout.connectionOffset0(g,connectionRows+4));
+        rejects(()->NativeWorldLayout.connectionByte0(g,connectionRows,10));
+        eq(g.cartReads,9);
         System.out.println("PASS generated world catalog, typed record fields, exact tile rows and read guards");
     }
 }
