@@ -24,3 +24,24 @@ the two linked intervals to their actual pointer comparisons, cursor
 advances, indirect target/ISA and exact call continuation, not bless
 either array wholesale. An external reference validates semantics,
 not Android behavior or physical startup; no production change.
+
+## Opt-in walker experiment
+
+Run `check-opt-in.sh` with the same arguments as `check.sh`. The linker
+symbols only bound the synthetic scan; a small matcher independently
+checks the two loop shapes, distinct aligned table spans, slot-level
+Thumb targets, local straight-line callbacks and `BX LR`, plus the
+veneer and continuation back to the unsigned comparison. The runner
+injects the lowering only into the proved load addresses of its private
+Node compilation and leaves original branches, caller links, register
+increment and callback execution in place. Runtime guards require the
+live upper bound, carry-clear comparison and exact (not rounded) slot.
+
+The patched runner completes F1 with exactly the reference order, phase
+markers and final return for both compilers; mutated branch direction,
+wrong return backedge and nonreturning callback are denied by the matcher.
+The JVM rejects neighboring/misaligned slots without changing result
+or cursor. This is a bounded synthetic experiment, not global proof of
+unique ingress, general constructor ABI or an instruction-timing claim.
+The default compiler is completely unchanged; do not use externally
+supplied ELF symbols as a production authority.
