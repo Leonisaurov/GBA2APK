@@ -40,11 +40,78 @@ function prepare(rom){
             !eq(owner+58,0x0600,0x2800,0xd1f8))return null;
         return {field,root,owner};
     }
+    // Two seven-phase variants share the same owner and six callbacks.
+    // Slot 5 selects a different animation, not a different state
+    // protocol. The post-vector four-byte stack selector is independent
+    // evidence of the physical end, not an assumed null terminator.
+    function seven(p,d,o){
+        const second=p+68,n=dispatch(second),other=wrapper(second-36),
+            {base,field,veneer}=d,off=field<<5;
+        if(!n||!other||n.base!==base+28||n.field!==field||n.veneer!==veneer||
+            other.field!==o.field||other.root!==o.root||other.owner!==o.owner||!fit(base,60))return null;
+        const a=second+32,b=a+20,c=b+44,e0=c+60,e=e0+32,f=e+76,f2=f+48,g=f2+48,
+            one=[a,b,c,e0,e,f,g],two=[a,b,c,e0,e,f2,g];
+        if(!fit(a,g+40-a)||one.some((t,i)=>w(base+4*i)!==BASE+t+1)||
+            two.some((t,i)=>w(base+28+4*i)!==BASE+t+1))return null;
+        const init=bl(a+4),poll=bl(c+4),mode=bl(b+12),start=bl(b+26),
+            random=bl(c+16),copy=bl(e+14),shortData=literal(e+8,1);
+        if(![mode,start,poll,random,bl(c+36),bl(e0+6),bl(e+36),bl(e+48)].every(x=>fit(x,2))||
+            shortData!==BASE+base+56||bl(e+18)!==random||
+            !eq(init,0x7803,0x2203,0x4252,0x401a,0x2341,0x425b,0x401a,0x237f,0x401a,0x7002,
+                0x22ff,0x7702,0x2000,0x8008|off,0x4770)||
+            !eq(copy,0xb530,0x1c05,0x1c2c,0x1c0b,0x2a0f,0xd919)||
+            !eq(copy+64,0x3a01,0x2001,0x4240,0x4282,0xd007,0x1c01,0x7818,0x7020,0x3301,0x3401,
+                0x3a01,0x428a,0xd1f8,0x1c28,0xbd30))return null;
+        if(!eq(a,0xb510,0x1c0c)||!eq(a+8,0x2001,0x8020|off,0xbc10,0xbc02,0x4708,0)||
+            !eq(b,0xb530,0x1c04,0x1c0d,0x7e20,0x0700,0x0f00)||
+            !eq(b+16,0x1c02,0x0612,0x0e12,0x1c20,0x1c29)||
+            !eq(b+30,0x2002,0x8028|off,0x2001,0xbc30,0xbc02,0x4708,0)||
+            !eq(c,0xb570,0x1c0e)||!eq(c+8,0x0600,0x2800,0xd012)||
+            !eq(c+20,0x2403,0x1c21,0x4001,0x0049,0x1949,0x2000,0x5e09,0x1c30)||
+            !eq(c+40,0x8034|off,0x2001,0xe003,0)||
+            !eq(c+52,0x2000,0xbc70,0xbc02,0x4708)||
+            !eq(e0,0xb510,0x1c0c,0x1c20)||
+            !eq(e0+10,0x0600,0x2800,0xd101,0x2000,0xe002,0x2004,0x8020|off,0x2001,0xbc10,0xbc02,0x4708))
+            return null;
+        const chooser=literal(c+14,5)-BASE;
+        if((chooser&1)||!fit(chooser,8)||!eq(e,0xb570,0xb081,0x1c05,0x1c0e)||
+            !eq(e+10,0x4668,0x2204)||
+            !eq(e+22,0x2103,0x4001,0x466a,0x1850,0x7804,0x1c28,0x1c21)||
+            !eq(e+40,0x2005,0x8030|off,0x1c28,0x1c21)||
+            !eq(e+52,0x0600,0x2800,0xd001,0x2001,0x8030|off,0x2001,0xb001,0xbc70,0xbc02,0x4708))
+            return null;
+        for(const x of [f,f2]){
+            if(!eq(x,0xb530,0x1c04,0x1c0d,0x7e20,0x0900)||!fit(bl(x+10),2)||
+                !eq(x+14,0x1c02,0x0612,0x0e12,0x1c20,0x1c29)||bl(x+24)!==start||
+                !eq(x+28,0x7820,0x2102,0x4308,0x7020,0x2006,0x8028|off,0x2001,0xbc30,0xbc02,0x4708))
+                return null;
+        }
+        if(bl(f+10)===bl(f2+10)||!eq(g,0xb530,0x1c04,0x1c0d)||bl(g+6)!==poll||
+            !eq(g+10,0x0600,0x2800,0xd006,0x7820,0x2103,0x4249,0x4001,0x7021,
+                0x2001,0x8028|off,0x2000,0xbc30,0xbc02,0x4708,0))return null;
+        const overlap=(x,n,y,m)=>x<y+m&&y<x+n,
+            live=[[p-36,g+40-(p-36)],[o.owner,64],[init,30],[copy,94],[veneer,2],[chooser,8]];
+        const helpers=[mode,start,poll,random,bl(c+36),bl(e0+6),bl(e+36),bl(e+48),bl(f+10),bl(f2+10)];
+        if(live.some(([x,n],i)=>overlap(base,60,x,n)||
+            live.slice(i+1).some(([y,m])=>overlap(x,n,y,m)))||
+            helpers.some(q=>overlap(base,60,q,2)||live.some(([x,n])=>overlap(x,n,q,2))))return null;
+        return [one,two];
+    }
     const banks=new Map(),sites=new Map(),targets=new Set();
     for(const load of find(rom,0xffff,0x6812,HEADER+48,rom.length-150)){
         const p=load-12,d=dispatch(p),owner=wrapper(p-36);
         if(!d||!owner||owner.field+2!==d.field)continue;
         const {base,field,veneer}=d,off=field<<5;
+        const paired=seven(p,d,owner);
+        if(paired&&!banks.has(BASE+base)&&!banks.has(BASE+base+28)){
+            for(const [i,rs] of paired.entries()){
+                const address=BASE+base+28*i,rows=rs.map(t=>BASE+t+1);
+                banks.set(address,rows);
+                sites.set(BASE+load+68*i,{base:address,reg:2,address:2,provedPhase:true,baseRegister:3});
+                for(const t of rows)targets.add(t);
+            }
+            continue;
+        }
         if(banks.has(BASE+base)||(base<p+156&&p-36<base+16))continue;
         const a=p+32,b=a+44,c=b+32,next=c+16,neighbor=dispatch(next+36),o2=wrapper(next);
         if(!neighbor||neighbor.base!==base+12||neighbor.field!==field||neighbor.veneer!==veneer||
