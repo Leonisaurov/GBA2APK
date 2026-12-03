@@ -16,7 +16,13 @@ j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
 export GBA2APK_REQUIRE_DETACHED=1
-"${a}as" "$here/boot.s" -o "$d/boot.o"
+bias="${GBA2APK_SWITCH_LABEL_BIAS:-0}"
+[[ "$bias" == 0 || "$bias" == 33 ]] || { echo "Switch label bias must be 0 or 33" >&2; exit 2; }
+if [[ "$bias" == 33 && $# == 3 ]]; then
+    echo "The shifted-label holdout currently accepts GCC and Clang only" >&2
+    exit 2
+fi
+"${a}as" --defsym "case_bias=$bias" "$here/boot.s" -o "$d/boot.o"
 failed=0
 total=0
 for kind in "${variants[@]}"; do
@@ -24,8 +30,8 @@ for kind in "${variants[@]}"; do
         total=$((total+1))
         p="$d/$kind-$mode"
         mkdir "$p"
-        printf '\n=== %s %s ===\n' "$kind" "$mode"
-        flags=(-mcpu=arm7tdmi "-m$mode" -O2 -ffreestanding -fno-builtin
+        printf '\n=== %s %s (label bias %s) ===\n' "$kind" "$mode" "$bias"
+        flags=(-DCASE_BIAS="$bias" -mcpu=arm7tdmi "-m$mode" -O2 -ffreestanding -fno-builtin
             -fno-unwind-tables -fno-asynchronous-unwind-tables)
         if [[ "$kind" == gcc ]]; then
             timeout 25 "$gcc" "${flags[@]}" -S "$here/kernel.c" -o "$p/kernel.s"

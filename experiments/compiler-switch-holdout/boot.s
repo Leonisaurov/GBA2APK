@@ -2,6 +2,9 @@
 .cpu arm7tdmi
 .arm
 .section .boot,"ax"
+.ifndef case_bias
+.set case_bias, 0
+.endif
 .global _start
 _start:
   b body
@@ -14,7 +17,11 @@ body:
   mov r4, #0x02000000
   mvn r5, #1
 again:
-  mov r0, r5
+  .if case_bias
+    add r0, r5, #case_bias
+  .else
+    mov r0, r5
+  .endif
   add r1, r4, #0x100
   bl kernel
   add r2, r5, #2
