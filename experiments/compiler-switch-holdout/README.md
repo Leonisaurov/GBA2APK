@@ -19,3 +19,7 @@ The eight builds produce only five distinct ROM hashes: both Zig ARM builds matc
 A shared fix needs to prove the index bound on the path to the load, table base and entry width, and the target mode/base/scale. Discovering targets is separate from retaining the proven entries as translated data. An unresolved target or unproven range must remain explicit. This is not a runtime ROM fallback, compatibility percentage, or Android game test.
 
 Set `GBA2APK_SWITCH_LABEL_BIAS=33` with GCC and Clang to exercise cases 33–40 (and their neighboring defaults). Both ARM executables subtract 33 before the unsigned range check. Clang additionally uses a different register for the checked selector and the result. Each of the four shifted variants matched the mGBA oracle; detached Thumb passed for both compilers, while baseline ARM still lacked the table load.
+
+To check that a change behind an experimental flag does not change normal output, run
+`./compare-default.sh /path/to/before/tools/recompiler.js /path/to/after/tools/recompiler.js your-fixture.gba ...`.
+It uses both compiler versions' empty profiles, compares the generated Java directory and audit byte for byte, and does not run the ROM or keep generated output. The block budget is 12,000 by default and can be set with `GBA_BLOCK_BUDGET`; a match at the budget is not full translation coverage.
