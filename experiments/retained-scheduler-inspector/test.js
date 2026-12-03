@@ -46,3 +46,29 @@ for(const [name,reason] of [['stm-empty','empty list'],['stm-base-in-list','base
   assert.equal(n.evidence[0].why,'STMIA '+reason);
 }
 console.log('PASS STMIA disjoint ordered beats and writeback; overlapping slot aliases and six invalid forms rejected');
+
+const neighbor=run('push-neighbor');
+assert.equal(neighbor.eligible,true);
+assert.deepEqual(neighbor.evidence[0].multiWrites.map(({canonical,register,value,writeback})=>[canonical,register,value,writeback]),
+ [[0x02003204,1,7,0x02003204],[0x02003208,2,9,0x02003204]]);
+const lr=run('push-lr');
+assert.equal(lr.eligible,true);
+assert.deepEqual(lr.evidence[0].multiWrites.map(({register,value})=>[register,value]),[[1,7],[14,11]]);
+for (const [name,beat,raw] of [['push-slot-direct',0,0x02003200],['push-slot-mirror',1,0x02043200]]) {
+  const r=run(name); assert.equal(r.eligible,false);
+  const [first,last]=r.evidence[0].writers;
+  assert.equal(r.evidence[0].writers.length,2);
+  assert.equal(last.kind,'thumb-push');
+  assert.equal(last.beat,beat); assert.equal(last.raw,raw);
+  assert.equal(last.canonical,first.canonical); assert.equal(last.value,first.value);
+}
+const writeback=run('push-writeback');
+assert.equal(writeback.eligible,false);
+assert.equal(writeback.evidence[0].writers.length,2);
+assert.deepEqual(writeback.evidence[0].multiWrites.map(x=>x.canonical),[0x02003204,0x02003208,0x02003200]);
+for(const [name,why] of [['push-empty','empty list'],['push-unknown-sp','unproved SP'],
+ ['push-unknown-value','unproved source value'],['push-wrap','bank/alias boundary'],['push-unaligned','unproved SP']]) {
+  const r=run(name); assert.equal(r.eligible,false);
+  assert.equal(r.evidence[0].why,'PUSH '+why);
+}
+console.log('PASS bounded PUSH disjoint/ordered/LR, canonical/mirrored slot beats and five fail-closed forms');

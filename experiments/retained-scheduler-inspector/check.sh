@@ -34,6 +34,20 @@ variants.update({
   'stm-wrap':stmia('ldr r3,=0x0203fffc',*common,'stmia r3!,{r1,r2}'),
   'stm-overflow':stmia('ldr r3,=0xfffffffc',*common,'stmia r3!,{r1,r2}'),
 })
+def push(sp,*lines):
+    return stmia(*lines).replace('setup:\n','setup:\n ldr sp,='+sp+'\n') if sp else stmia(*lines)
+variants.update({
+  'push-neighbor':push('0x0200320c','ldr r1,=7','ldr r2,=9','push {r1,r2}'),
+  'push-slot-direct':push('0x02003208','ldr r1,=worker+1','ldr r2,=7','push {r1,r2}'),
+  'push-slot-mirror':push('0x02043204','ldr r1,=7','ldr r2,=worker+1','push {r1,r2}'),
+  'push-lr':push('0x02003210','ldr r1,=7','ldr r2,=11','mov lr,r2','push {r1,lr}'),
+  'push-writeback':push('0x0200320c','ldr r1,=7','ldr r2,=9','push {r1,r2}','ldr r1,=worker+1','push {r1}'),
+  'push-empty':push('0x0200320c','.short 0xb400'),
+  'push-unknown-sp':push(None,'ldr r1,=7','push {r1}'),
+  'push-unknown-value':push('0x0200320c','ldr r1,[r4,#24]','push {r1}'),
+  'push-wrap':push('0x02040004','ldr r1,=7','ldr r2,=9','push {r1,r2}'),
+  'push-unaligned':push('0x0200320e','ldr r1,=7','push {r1}'),
+})
 for n,s in variants.items():
     (out/(n+'.s')).write_text(s)
 PY
