@@ -15,8 +15,8 @@ for(const [id,a,count,rows,vid,size] of [
 ]){
     const modulo=size===128,ways=modulo?5:8;
     if(onlyModulo&&!modulo||only576&&size!==576||only1536&&size!==1536)continue;
-    const rom=Buffer.alloc(0x8000),q=a+0x100,d=a+0x200,k=a+0x300,boot=0x240,ret=0x2a0,t=0x2000,
-        tab=t+ways*size-(id?0:32),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v>>>0,p),
+    const rom=Buffer.alloc(0x8000),q=a+0x100,d=a+0x200,k=a+0x300,boot=0x240,ret=0x2a0,t=0x2000+(id===2?0x180:0),
+        tab=t+ways*size-(id===0?16:id===2?32:0),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v>>>0,p),
         seq=(p,x)=>x.forEach((v,i)=>h(p+2*i,v)),pool=p=>(p+99)&~3,
         literal=(p,r,k,v)=>{h(p,0x4800|(r<<8)|((k-((p+4)&~3))/4));w(k,v);},
         bl=(p,x)=>{const n=x-p-4;seq(p,[0xf000|((n>>12)&2047),0xf800|((n>>1)&2047)]);},
@@ -59,7 +59,7 @@ for(const [id,a,count,rows,vid,size] of [
     literal(d+4,4,pool(d),count);literal(d+14,2,pool(d)+4,0x040000d4);literal(d+16,1,pool(d)+8,rows);
     for(let j=0;j<ways;j++)for(let i=0;i<size;i++)rom[t+j*size+i]=(i*17+10+j*19)&255;
     for(let i=0;i<ways;i++)w(tab+i*4,BASE+t+i*size);
-    const p=prepare(rom),valid=ways-(tab<t+ways*size?1:0);
+    const p=prepare(rom),valid=ways-(id===0?1:0);
     assert.equal(p.plans.length,1);assert.equal(p.plans[0].bytes,size);assert.equal(p.plans[0].destination,vid);
     assert.match(p.sites.get(slot),/readProvedCartWord/);assert.doesNotMatch(p.sites.get(slot),/DMA|writeTyped/);
     const pages=p.plans[0].materialPages,control="R[0]==0x"+((0x80000000|size/2)>>>0).toString(16);
@@ -79,14 +79,14 @@ for(const [id,a,count,rows,vid,size] of [
     const rejected=prepare(scattered);
     assert.equal(rejected.plans.length,modulo?0:1);
     assert.equal(rejected.publications.size,0);assert.equal(rejected.transfers.size,0);
-    const addPeer=(tabAt,dest)=>{
-        const b=Buffer.from(rom),x=a+(modulo?0x500:0x300),g=pool(x),dlt=q-(x+24)-4;
+    const addPeer=(tabAt,dest,input=rom,writeEntries=true)=>{
+        const b=Buffer.from(input),x=a+(modulo?0x500:0x300),g=pool(x),dlt=q-(x+24)-4;
         const op=[0xb500,0x0400,0x4a00|((g-((x+8)&~3))>>2),0x21e0,0x02c9,0x4001,0x0b89,0x1889,
             0x6808,0x4900|(((g+4)-((x+22)&~3))>>2),0x2230,0x0052,
             0xf000|((dlt>>12)&2047),0xf800|((dlt>>1)&2047),0xbc01,0x4700];
         op.forEach((v,i)=>b.writeUInt16LE(v,x+2*i));
         b.writeUInt32LE(BASE+tabAt,g);b.writeUInt32LE(dest,g+4);
-        for(let i=0;i<8;i++)b.writeUInt32LE(BASE+0x5000+i*96,tabAt+i*4);
+        if(writeEntries)for(let i=0;i<8;i++)b.writeUInt32LE(BASE+0x5000+i*96,tabAt+i*4);
         return prepare(b);
     };
     const adjacent=addPeer(tab+ways*4,vid+size),hit=addPeer(t+size,vid+size),
@@ -112,6 +112,46 @@ for(const [id,a,count,rows,vid,size] of [
     ]){
         const b=Buffer.from(rom);if(wide)b.writeUInt32LE(v,o);else b.writeUInt16LE(v,o);
         assert.equal(prepare(b).plans.length,0,"reject mutation at synthetic offset "+o);
+    }
+    if(size===1536){
+        const end=t+ways*size,exact=end-32,last=BASE+end-size;
+        const moveTable=to=>{
+            const b=Buffer.from(rom);
+            b.writeUInt32LE(BASE+to,pool(a));
+            for(let i=0;i<ways;i++)b.writeUInt32LE(BASE+t+i*size,to+i*4);
+            return b;
+        };
+        const self=moveTable(exact);
+        const reference=Buffer.alloc(32);
+        for(let i=0;i<ways;i++)reference.writeUInt32LE(BASE+t+i*size,4*i);
+        const expected=Array.from(reference,v=>(v&15).toString(16)+(v>>>4).toString(16)).join("");
+        // The overlapping tail must be projected from already decoded
+        // pointer values, not read again as if those bytes were pixels.
+        self.readUInt8=function(at){
+            assert(at<exact||at>=end,"raw read from owned pointer vector");
+            return Buffer.prototype.readUInt8.call(this,at);
+        };
+        const compiled=prepare(self),plan=own(compiled),shared=plan.materialPages.at(-1);
+        assert.equal(plan.materialPages.length,8);
+        assert.equal(shared.source,last);assert.equal(shared.bytes,1536);assert.equal(shared.pixels.length,3072);
+        assert.deepEqual(shared.sharedPointerTail,{offset:1504,vector:BASE+exact});
+        assert.equal(shared.pixels.slice(1504*2),expected);
+        assert.equal(compiled.transfers.get(shared.drain).length,8);
+        assert(compiled.transfers.get(shared.drain).some(term=>term.includes("0x80000300")&&term.includes(expected)));
+        // Boundary adjacency remains harmless. An identically located
+        // vector of a peer reader, with unchanged underlying bytes, is
+        // still a separately owned interval and blocks only this page.
+        assert.equal(own(addPeer(end,vid+size,self)).materialPages.length,8);
+        const foreign=addPeer(exact,vid+size,self,false);
+        assert.equal(foreign.plans.length,2);
+        assert(!own(foreign).materialPages.some(page=>page.source===last));
+        for(const shift of [-4,+4]){
+            const bad=own(prepare(moveTable(exact+shift)));
+            assert(!bad.materialPages.some(page=>page.source===last));
+        }
+        const nonfinal=own(prepare(moveTable(exact-size)));
+        assert(!nonfinal.materialPages.some(page=>page.source===last-size));
+        assert(nonfinal.materialPages.some(page=>page.source===last&&!page.sharedPointerTail));
     }
     if(modulo){
         assert.equal(p.plans[0].entries.length,5);
@@ -163,6 +203,10 @@ public class Probe {
                 throw new AssertionError("drain tail/neighbor changed for page "+page);
             for(int off=0;off<size;off+=2){
                 int expected=((off*17+10+page*19)&255)|((((off+1)*17+10+page*19)&255)<<8);
+                if(${id===2}&&page==ways-1&&off>=size-32){
+                    int lane=off-(size-32),ptr=source+(lane>>>2)*size;
+                    expected=(ptr>>>((lane&2)*8))&65535;
+                }
                 if(g.rh(dest+off)!=expected)throw new AssertionError("tile mismatch "+page+"/"+off);
             }
         }
@@ -185,6 +229,13 @@ public class Probe {
         overlaid.beginIndexedTileCopy(source+size,-1,2,new String[]{"fedc"});overlaid.stepFrame(280896);
         if(overlaid.rh(dest)!=0xcdef||overlaid.rh(dest+2)!=0x503f)
             throw new AssertionError("page1 did not preserve source overlay precedence");
+        if(${id===2}){
+            Game alias=new Game(new byte[0]);alias.R[0]=7;alias.R[6]=1;
+            alias.beginIndexedTileCopy(source+ways*size-32,-1,2,new String[]{"fedc"});
+            alias.stepFrame(280896);
+            if(alias.rh(dest+size-32)!=0xcdef||alias.rh(dest+size-30)!=(source>>>16))
+                throw new AssertionError("exact pointer-tail overlay did not preserve halfword bus precedence");
+        }
         System.out.println("PASS "+valid+"/"+ways+" qualified "+size+"-byte pages, forbidden overlap/neighbor does not write");
     }
 }
@@ -197,5 +248,5 @@ public class Probe {
     execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...runtime,probe],{stdio:"inherit"});
     execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }
-console.log("PASS relocated exact queued atlas families (1536 / 576 / 128) with per-page peer source and destination exclusion");
+console.log("PASS relocated exact queued atlas families (1536 / 576 / 128) with per-page peer exclusion and exact owned pointer-tail projection");
 }finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}

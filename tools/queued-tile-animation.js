@@ -38,9 +38,10 @@ function prepare(rom){
     const fits=(a,n)=>a>=HEADER&&a<=rom.length-n, h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
     const sites=new Map(),plans=[],publications=new Map(),transfers=new Map(),protectedSpans=[],tileAtlases=[];
     const pack=()=>({sites,plans,publications,transfers});
-    function admitPage(plan,index,cal,prod,drain,count,rows){
+    function admitPage(plan,index,cal,prod,drain,count,rows,sharedPointerTail){
         const first=plan.entries[index]-BASE,n=plan.bytes,tiles=[];
-        for(let j=0;j<n;j+=32){
+        const tileBytes=sharedPointerTail?.offset??n;
+        for(let j=0;j<tileBytes;j+=32){
             let pixels="";
             for(let b=0;b<32;b++){
                 const packed=rom.readUInt8(first+j+b);
@@ -48,9 +49,21 @@ function prepare(rom){
             }
             tiles.push(pixels);
         }
+        if(sharedPointerTail){
+            // The last 32 bus bytes have an independent typed pointer
+            // owner. Project its eight words as little-endian lanes; do
+            // not reread that physical block as unidentified graphics.
+            let lanes="";
+            for(const ptr of plan.entries)for(let j=0;j<4;j++){
+                const v=(ptr>>>(8*j))&255;
+                lanes+=(v&15).toString(16)+(v>>>4).toString(16);
+            }
+            tiles.push(lanes);
+        }
         const page={source:plan.entries[index],destination:plan.destination,bytes:n,pixels:tiles.join(""),
             queueLink:(BASE+cal+4)|1,publish:BASE+prod+62,drain:BASE+drain.a+36,
             count:count.v,rows:rows.v};
+        if(sharedPointerTail)page.sharedPointerTail=sharedPointerTail;
         const countAddr=hex(page.count),rowBase=hex(page.rows),
             src=hex(page.source),dst=hex(page.destination),control=hex((0x80000000|(n>>>1))>>>0);
         const append=(map,site,code)=>{
@@ -114,7 +127,7 @@ function prepare(rom){
         c+="}R[0]=g.readProvedCartWord(R[1],v);}else R[0]=g.rw(R[1]);}";
         sites.set(BASE+a+16,c);
         const plan={site:BASE+a+16,source:table.v,destination:dest.v,bytes:n,entries};
-        protectedSpans.push([tab,32],...spans);
+        protectedSpans.push([tab,32,plan],...spans);
         // Collect typed 4bpp atlases only on a complete, word-aligned
         // contiguous pointer shape. Defer per-page ownership until all
         // recognized peer vectors and code have fenced their intervals.
@@ -161,16 +174,20 @@ function prepare(rom){
         plans.push(plan);
         if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
     }
-    // Every 4bpp page has its own physical source. Reject any contact
-    // with proved code, pools or vectors independently: in particular a
-    // final page can partly alias its own vector while earlier pages are
-    // disjoint. Never discard the already-proved original pointer lane.
+    // Check all competing physical claims independently. Only the exact
+    // complete final tile of the eight-entry 48-tile atlas may be backed
+    // by its own vector. Partial, earlier, foreign and multiply-owned
+    // intersections still fail closed.
     for(const {plan,cal,prod,drain,count,rows} of tileAtlases){
         if(plans.some(peer=>peer!==plan&&over(plan.destination,plan.bytes,peer.destination,peer.bytes)))continue;
         for(let i=0;i<plan.entries.length;i++){
             const first=plan.entries[i]-BASE;
-            if(protectedSpans.some(([x,n])=>over(first,plan.bytes,x,n)))continue;
-            const page=admitPage(plan,i,cal,prod,drain,count,rows);
+            const suffix=first+plan.bytes-32,own=plan.source-BASE;
+            const shared=plan.bytes===48*32&&plan.entries.length===8&&i===plan.entries.length-1&&suffix===own;
+            if(protectedSpans.some(([x,n,owner])=>over(first,plan.bytes,x,n)&&
+                !(shared&&owner===plan&&x===suffix&&n===32)))continue;
+            const sharedPointerTail=shared?{offset:plan.bytes-32,vector:plan.source}:null;
+            const page=admitPage(plan,i,cal,prod,drain,count,rows,sharedPointerTail);
             if(!plan.materialPages)plan.materialPages=[];
             plan.materialPages.push(page);
         }
