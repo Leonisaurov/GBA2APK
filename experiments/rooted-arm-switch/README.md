@@ -27,3 +27,32 @@ authoritative, mode-keyed receipts independent of audit mode, actual
 truncation status, a bounded policy for otherwise unrooted case targets,
 and explicit tests of unresolved interior entrances. The test-only
 adapter's phase label is not evidence of runtime or whole-ROM closure.
+
+## Real compiler opt-in
+
+`--arm-rooted-switch` is an independent, optional compiler route for
+ordinary detached Java. It requires an explicit empty profile and
+cannot be combined with the broad ARM scanner or experimental CPU
+timing/checkpoint modes. The existing generic pointer discovery is
+not changed; it cannot confer authority in this route. The option
+takes mode-keyed receipts from real emitted blocks (independently of
+whether `--audit` is selected), checks the observed ARM corridor, and
+only lowers if the existing case keys are already rooted dispatch
+entries. It adds no new target seeds or ROM-wide ARM scans. Known
+alternate interior edges veto a plan; decoder budget exhaustion,
+declared/observed profiles and emit conflicts fail closed. The audit
+preserves unresolved original transfers and reports a distinct
+`armRootedSwitches` section with `defaultReady: false`.
+
+Run `./experiments/rooted-arm-switch/check-opt-in.sh` with GNU ARM
+binutils, Node and a JDK (`ARM_NONE_EABI_PREFIX`, `JAVA`, `JAVAC`
+can override tools). It exercises absolute and byte-relative tables
+on original assembled programs, checks compiled Java with an empty
+cartridge, and verifies a real inward branch rejection, an unresolved
+BX, an unproved profile, audit-free parity and a real decoder cap.
+
+Unknown indirect entrances, unmodeled mode crossings, boot paths
+whose targets lack independent dispatch authority, broader toolchain
+coverage, and runtime effects beyond these fixtures are still
+unproven. This option is not enabled by the Android factory or the
+normal CLI path.

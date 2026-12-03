@@ -112,7 +112,18 @@ if(localArmDispatchArg&&!noCartridge)throw new Error("--local-arm-dispatch requi
 const boundedArmSwitchArg=process.argv.includes("--arm-bounded-switch");
 if(boundedArmSwitchArg&&(!noCartridge||!javaDir))
   throw new Error("--arm-bounded-switch requiere Java sin cartucho");
-const localArmModule=localArmDispatchArg||boundedArmSwitchArg?require("./local-arm-dispatch"):null;
+const rootedArmSwitchArg=process.argv.includes("--arm-rooted-switch");
+if(rootedArmSwitchArg&&(!noCartridge||!javaDir||boundedArmSwitchArg||localArmDispatchArg||
+    ["--cpu-checkpoints","--irq-scalar-boundaries","--irq-timer-mmio-boundaries","--irq-mixed-timer-prefix",
+     "--experimental-scoped-leaf","--cart-fetch-timing"].some(flag=>process.argv.includes(flag))))
+  throw new Error("--arm-rooted-switch requiere Java ordinario sin cartucho ni otros escaneos ARM");
+const rootedArmSwitchProof=rootedArmSwitchArg?require("./rooted-arm-switch-proof"):null;
+const localArmModule=localArmDispatchArg||boundedArmSwitchArg||rootedArmSwitchArg?require("./local-arm-dispatch"):null;
+let rootedArmSwitchAudit=null;
+const rootedSwitchAdverse=[];
+function noteRootedSwitchAdverse(source,target){
+  if(rootedSwitchAdverse.length<=100000)rootedSwitchAdverse.push({source,target});
+}
 const boundedArmSwitches=boundedArmSwitchArg?localArmModule.findBoundedSwitches(rom):[];
 const boundedArmSwitchSites=new Map(boundedArmSwitches.map((p,i)=>[p.site,i]));
 function noteBoundedArmThumbVeneer(source,target){
@@ -1001,7 +1012,7 @@ const keyAt = (addr, isThumb) => (((addr >>> 0) & ~1) | (isThumb ? 1 : 0)) >>> 0
 const ninstrOf = (ls) => ls.filter(l => l.trim().startsWith("/* 0x")).length;
 
 // BFS iterativo (evita desbordar la pila de JS en grafos grandes).
-function buildBlockTop(addr, thumb, queue, auditRoot) {
+function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
   const key = ((addr & ~1) | (thumb ? 1 : 0)) >>> 0;
   // A speculative scan may have seen this address before the actual
   // predecessor was emitted. Retry only the prior size rejection.
@@ -1035,7 +1046,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
    * El SWI recibe la PC par, que es exactamente lo que el BIOS devuelve. */
   let n = 0, succs = [];
   const directEdge=(addr,thumb,site,local=false,kind="encoded-target",condition=null)=>({addr,thumb,...(local?{local}:{}),
-    ...(auditPath?{auditDirect:{from:key,site},auditRoute:{kind,condition}}:{})});
+    ...(rootedArmSwitchArg&&kind==="encoded-target"?{
+      rootedSwitchRoot,rootedSwitchWitness:keyAt(site,(key&1)!==0)
+    }:{}),...(auditPath?{auditDirect:{from:key,site},auditRoute:{kind,condition}}:{})});
+  const rootedSwitchReads=rootedArmSwitchArg?[]:null;
   let thumbMeaningful=0,thumbPaddingRun=0,thumbMaxPaddingRun=0;
   const seedTarget = (target) => {
     if(target!==null){
@@ -1383,10 +1397,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       if(auditPath&&(half&0xff00)===0xdf00)auditBiosCalls.push({site:a,service:half&255});
       const fl = thumbFlow(half, next);
-      if(auditPath&&fl.term==="dyn"&&!(n>=4&&prevAddr===a-2&&
+      if((auditPath||rootedArmSwitchArg)&&fl.term==="dyn"&&!(n>=4&&prevAddr===a-2&&
          (guardedThumbTransfers.has(a)||half===0x46f7&&localThumbHelperLoads.has(a-8))))
         auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic",
-          family:translationAudit.indirectFamily(true,half)};
+          family:translationAudit?.indirectFamily(true,half)};
       if(localThumbModule&&prevAddr===a-2&&(fl.link||(half&0xf800)===0xe000)){
         const proof=localThumbModule.splitThumbLink(rom,off,seenLocal)||
           (fl.link?localThumbModule.literalThumbLink(rom,off,seenLocal):null);
@@ -1442,6 +1456,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
                   (aligned+size<=literal||aligned>=literal+4)&&seedTarget(target)){
                 auditExit=null;
                 if(boundedArmSwitches.length&&isBx)noteBoundedArmThumbVeneer(a,target);
+                if(rootedArmSwitchArg&&isBx&&!(target&3))noteRootedSwitchAdverse(a|1,target);
               }
             }
           }
@@ -1463,7 +1478,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
             return {addr:(raw&-size)>>>0,thumb:size===2};
           });
           if(candidates.every(Boolean)){
-            for(const edge of candidates)succs.push(edge);
+            for(const edge of candidates){
+              succs.push(edge);
+              if(rootedArmSwitchArg&&!edge.thumb)noteRootedSwitchAdverse(a|1,edge.addr);
+            }
             if(auditPath){
               const byMode=[...new Set(candidates.map(edge=>keyAt(edge.addr,edge.thumb)))].sort((a,b)=>a-b);
               computedThumbTargets.set(a,{site:a,targets:byMode,kind:isBx?"bx":"mov-pc",
@@ -1556,7 +1574,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
           seedTarget(isMovPc ? (target | 1) >>> 0 : target);
         }
       }
-      if(auditExit?.site===a&&auditExit.kind==="dynamic"){
+      if(auditPath&&auditExit?.site===a&&auditExit.kind==="dynamic"){
         const context=translationAudit.thumbTargetContext(half,prevAddr===a-2?romU16(off-2):null);
         if(context)auditExit.targetContext=context;
       }
@@ -1695,6 +1713,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
       lines.push(`  R[15] = 0x${((a + 8) >>> 0).toString(16)}u;`);
+      if(rootedSwitchReads&&c===original){
+        const mode=(instr&0xfff00070)>>>0;
+        if(mode===0xe7d00000||mode===0xe7900000)rootedSwitchReads.push({site:a,line:lines.length,original:c});
+      }
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       if(auditPath&&armSwi)auditBiosCalls.push({site:a,service:instr>>>16&255});
       const fl = armFlow(instr, a);
@@ -1703,6 +1725,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
         // Do not seed an extra route or change ordering; the literal
         // successor above is the first edge added for this instruction.
         const edge=provedPcLiteral.edge;
+        if(rootedArmSwitchArg&&!edge.thumb)noteRootedSwitchAdverse(a,edge.addr);
         edge.auditDirect={from:key,site:a};
         edge.auditRoute={kind:"rom-literal-target",condition:instr>>>28};
       }
@@ -1734,6 +1757,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
               (address<producer||address>=a+4)&&
               (pool<0||address+width<=pool||address>=pool+4)){
             const condition=instr>>>28;
+            if(rootedArmSwitchArg&&!thumb)noteRootedSwitchAdverse(a,address);
             succs.push(directEdge(address,thumb,a,false,pool<0?"pc-derived":"rom-literal-target",condition),
               directEdge(a+4,false,a,false,"predicated-fallthrough",condition^1));
             closedPredicatedVeneer=true;
@@ -1744,8 +1768,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
         auditPredicatedArms.push({site:a,condition:instr>>>28,
           kind:(instr&0x0fffffff)===0x012fff1e?"return":"dynamic",
           family:translationAudit.indirectFamily(false,instr)});
-      if(auditPath&&fl.term==="dyn"&&!closedPcLiteral&&!guardedLocalTransfers.has(a))
-        auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit.indirectFamily(false,instr)};
+      if((auditPath||rootedArmSwitchArg)&&fl.term==="dyn"&&!closedPcLiteral&&!guardedLocalTransfers.has(a))
+        auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit?.indirectFamily(false,instr)};
       for(let i=0;i<fl.succ.length;i++){
         const t=fl.succ[i],b=(instr&0x0e000000)===0x0a000000;
         if(t>=ROM_BASE&&inRom(t-ROM_BASE)){
@@ -1842,6 +1866,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
             }
           }
           if(seedTarget(target===null||bx?target:target&~3)){
+            if(rootedArmSwitchArg&&!(target&3))noteRootedSwitchAdverse(a,target);
             auditExit=null;
             closedBxTarget=bx;
             if(bx&&auditPath){
@@ -1902,12 +1927,14 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
     lines.push(`  return;`);
     const pos=a-ROM_BASE,width=thumb?2:4;
     if(pos>=0&&pos+width<=rom.length)
-      succs.push({addr:a>>>0,thumb,local:true,directThumbReturn:retainLongThumb});
+      succs.push({addr:a>>>0,thumb,local:true,directThumbReturn:retainLongThumb,
+        ...(rootedArmSwitchArg?{rootedSwitchRoot}:{})});
     else if(auditPath)
       auditExternal.push({site:prevAddr,target:keyAt(a,thumb),kind:"sequential-past-rom"});
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
-    auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot });
+    auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot,
+    ...(rootedArmSwitchArg?{rootedSwitchRoot,rootedSwitchReads}:{}) });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
     branchTargets.add(k);
@@ -1937,7 +1964,7 @@ function drain(queue, stop, phase) {
   while (stack.length && blocks.length < stop) {
     const s = stack.pop();
     const local = [];
-    buildBlockTop(s.addr, s.thumb, local, s.auditRoot);
+    buildBlockTop(s.addr, s.thumb, local, s.auditRoot, s.rootedSwitchRoot);
     for(let i=local.length-1;i>=0;i--)stack.push(local[i]);
   }
   notePendingDirect(stack,phase,stop);
@@ -1962,7 +1989,8 @@ if (javaDir) {
   let forced = [];
   try { forced = JSON.parse(seedKey); }
   catch (e) { /* sin fichero: sólo el entry */ }
-  const top = [{ addr: entryTarget & ~1, thumb: false }];
+  const top = [{ addr: entryTarget & ~1, thumb: false,
+    ...(rootedArmSwitchArg?{rootedSwitchRoot:true}:{}) }];
   if(irqBoot)for(const record of irqBoot.records)top.push({addr:record.source,thumb:false});
   const observed=javaDir&&profile&&Array.isArray(profile.observed)?profile.observed:[];
   function targetOf(s) {
@@ -2394,6 +2422,10 @@ if (javaDir) {
     const original=mixedArmRevocations.get(line.trim());
     return original===undefined?line:`  ${original}`;
   });
+  if(rootedArmSwitchProof)
+    rootedArmSwitchAudit=rootedArmSwitchProof.apply(rom,{entry:entryTarget,
+      blocks,budget:maxBlocks,profile,adverse:rootedSwitchAdverse,plans:boundedArmSwitches},
+      localArmModule.inspectBoundedSwitchAt,localArmModule.guardBoundedSwitch);
   let experimentalLeaf=null;
   if(scopeArg!==-1){
     const spec=JSON.parse(fs.readFileSync(process.argv[scopeArg+1],"utf8"));
@@ -2579,6 +2611,10 @@ if (javaDir) {
       accountThumbTable(call.word?"gcc-signed-word":
         `gcc-${helper.signed?"signed":"unsigned"}-${call.scale===1?"halfword":"byte"}`,call.targets);
     const emittedKeys=new Set(blocks.map(b=>b.key>>>0));
+    if(rootedArmSwitchAudit)summary.armRootedSwitches={
+      scope:"rooted decoder proof with exact guards; no claim of complete indirect reachability",
+      ...rootedArmSwitchAudit
+    };
     if(boundedArmSwitchArg)summary.armBoundedSwitches={
       scope:"exact static ARM rows, not proof of incoming indirect edges or complete dispatch",
       scanUnavailable:boundedArmSwitches.unavailable??null,

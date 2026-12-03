@@ -433,5 +433,6 @@ function guardBoundedSwitch(plan,i,original){
     return `if(${allowed}){${byte?`R[${rd}]=g.readProvedCartByte(${effectiveAddress},${read});`:
         `R[15]=g.readProvedCartWord(${effectiveAddress},${read})&~0x3;goto gba_dispatch;`}}else{${original}}`;
 }
+exports.inspectBoundedSwitchAt=armSwitchAt;
 exports.findBoundedSwitches=findBoundedSwitches;
 exports.guardBoundedSwitch=guardBoundedSwitch;
