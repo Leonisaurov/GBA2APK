@@ -212,12 +212,60 @@ def wait_picker():
                           picker_shape(tree))
         time.sleep(0.4)
 
+def downloads_row(tree):
+    # Android 14 DocumentsUI fragment_roots.xml and item_root.xml:
+    # a ListView owns the root rows, and the title is android:id/title.
+    # Top-bar/path labels and the file list are not rows in this ListView.
+    top={n.get("package") for n in tree.findall("./node") if n.get("package")}
+    labels=match(tree,DOCS,("Downloads","Descargas"))
+    parent={item:p for p in tree.iter() for item in p}
+    lists=[n for n in tree.iter("node") if n.get("package") in DOCS and
+           n.get("resource-id")==n.get("package")+":id/roots_list" and
+           n.get("class")=="android.widget.ListView"]
+    found=set()
+    usable=bool(top and top<=DOCS and len(lists)==1)
+    if usable:
+        container=lists[0]
+        package=container.get("package")
+        invalid=False
+        for label in labels:
+            if label.get("resource-id")!="android:id/title": continue
+            chain=[]
+            n=parent.get(label)
+            while n is not None and n is not container and n.get("package")==package:
+                chain.append(n)
+                n=parent.get(n)
+            if n is not container: continue
+            # Require a clickable ancestor strictly inside the roots list;
+            # the list itself and the title node are never the tap target.
+            clickable=[n for n in chain if n.get("clickable")=="true" and enabled(n)]
+            if len(clickable)!=1:
+                invalid=True
+                continue
+            found.add(clickable[0])
+        if len(found)==1 and not invalid:
+            return next(iter(found))
+    # Bounded safe IDs only; no titles, paths, descriptions or raw XML.
+    resource=re.compile(r"^(?:android|com\.android\.documentsui|com\.google\.android\.documentsui):id/[A-Za-z0-9_]{1,64}$")
+    ancestry=[]
+    for label in labels[:8]:
+        ids=[]
+        n=label
+        for _ in range(8):
+            if n is None: break
+            rid=n.get("resource-id","")
+            ids.append(rid if resource.fullmatch(rid) else "?")
+            n=parent.get(n)
+        ancestry.append(ids)
+    raise Refusal(f"Downloads root: expected one enabled row in a unique roots list; "
+                  f"lists={len(lists)} labels={len(labels)} clickable rows={len(found)}; IDs={ancestry}")
+
 def export_dialog():
     tree,roots=wait_picker()
     print("Factory UI checkpoint: exact DocumentsUI navigation control visible",flush=True)
     action(tree,roots,DOCS)
     tree=nodes()
-    root=single(match(tree,DOCS,("Downloads","Descargas")),"Downloads root")
+    root=downloads_row(tree)
     action(tree,root,DOCS)
     tree=nodes()
     require(bool(match(tree,DOCS,("Downloads","Descargas"))),"not the Downloads root")

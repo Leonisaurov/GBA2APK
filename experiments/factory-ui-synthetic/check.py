@@ -65,9 +65,22 @@ class Mock:
                 if self.case=="drawer-overlay":
                     node(tree,"com.android.packageinstaller","Do not approve",300,BUTTON)
         elif self.stage=="drawer":
-            row=node(tree,pkg,"",150,"android.widget.LinearLayout",clickable="true")
-            node(row,pkg,"Downloads",155)
-            if self.case=="ambiguous-root":node(tree,pkg,"Downloads",350,BUTTON)
+            node(tree,pkg,"Downloads",10,**{"resource-id":"android:id/title"})
+            files=node(tree,pkg,"",300,"android.widget.ListView",
+                       **{"resource-id":DOC+":id/dir_list"})
+            node(files,pkg,"Downloads",350,BUTTON,**{"resource-id":"android:id/title"})
+            roots=node(tree,pkg,"",100,"android.widget.ListView",
+                       **{"resource-id":DOC+":id/"+("wrong_list" if self.case=="wrong-roots-list" else "roots_list")})
+            row=node(roots,pkg,"",150,"com.android.documentsui.sidebar.RootItemView",
+                     clickable="false" if self.case=="inert-root" else "true")
+            node(row,pkg,"Downloads",155,**{"resource-id":"android:id/title"})
+            if self.case=="duplicate-title":
+                node(row,pkg,"Downloads",158,**{"resource-id":"android:id/title"})
+            if self.case=="ambiguous-root":
+                other=node(roots,pkg,"",180,"com.android.documentsui.sidebar.RootItemView",clickable="true")
+                node(other,pkg,"Downloads",185,**{"resource-id":"android:id/title"})
+            if self.case=="drawer-late-overlay":
+                node(tree,"com.android.packageinstaller","MUST_NOT_LOG_PROMPT",450,BUTTON)
         elif self.stage=="downloads":
             node(tree,pkg,"Downloads",10)
             node(tree,pkg,d.TITLE if self.case!="wrong-filename" else "something.apk",100,EDIT)
@@ -152,13 +165,17 @@ def check(case):
               redirect_stdout(io.StringIO())):
             try:
                 d.drive(work,Path("/tmp/tools"))
-                assert case in ("valid","picker-loading"),"unexpected pass "+case
+                assert case in ("valid","picker-loading","duplicate-title"),"unexpected pass "+case
             except d.Refusal as exc:
-                assert case not in ("valid","picker-loading")
+                assert case not in ("valid","picker-loading","duplicate-title")
                 if case in ("missing-drawer","ambiguous-drawer"):
                     assert "picker root drawer" in str(exc) and "root_navigation" in str(exc)
                     assert "MUST_NOT_LOG" not in str(exc)
-        if case in ("valid","picker-loading"):
+                if case in {"ambiguous-root","wrong-roots-list","inert-root","drawer-late-overlay"}:
+                    assert "Downloads root" in str(exc) and "android:id/title" in str(exc)
+                    assert "MUST_NOT_LOG" not in str(exc) and "Descargas" not in str(exc)
+                    assert m.events[-1]=="roots"
+        if case in ("valid","picker-loading","duplicate-title"):
             assert m.events==["install-factory","open-factory","choose-embedded","generate","open-saf",
                 "roots","select-downloads","save","pull-export","verify-detached","launch-validated-child"]
         else:
@@ -180,6 +197,7 @@ if __name__=="__main__":
     for v in ["valid","picker-loading","missing-drawer","ambiguous-drawer","drawer-overlay","other-avd","wrong-demo","occupied","existing-export",
               "no-install-success","install-contradiction","no-pm-path","profile","attached",
               "wrong-status","foreign-picker","ambiguous-root","wrong-filename",
+              "duplicate-title","wrong-roots-list","inert-root","drawer-late-overlay",
               "wrong-payload-package","bad-signature","rom-in-child"]:
         check(v)
-    print("PASS modeled UI/SAF lifecycle, delayed picker, and 19 fail-closed controls; no real AVD")
+    print("PASS modeled UI/SAF lifecycle, delayed picker, and 22 fail-closed controls; no real AVD")
