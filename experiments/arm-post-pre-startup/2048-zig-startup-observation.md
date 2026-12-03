@@ -12,3 +12,18 @@ standard profile/flags) directly ran the new compiler audit. It reported the
 candidates with unproved ownership; no typed initialization or installation
 was added. The generated Java tree remained byte-for-byte equal to the
 earlier probe. No new Java build, frame, or input test was required.
+
+An independent receipt reconstruction from the earlier generated Java
+matched the launcher LR−4 against the binary BL target for all three
+calls. Removing those direct edges leaves no candidates. This is a
+cross-check of the direct compiler audit above, not a substitute for it.
+
+At a later use, emitted callers load two words from a ROM pair: a
+context pointer to the beginning of .data and a callback passed to an
+indirect Thumb BX veneer. The context, output buffer and bounded length
+are distinct operands. The
+[author source](https://github.com/jonot-cyber/2048-zig/blob/993cc60fd0f4699bee5dfd9c9e032013e72fde3d/src/main.zig)
+has a mutable PRNG and a Random interface, consistent with this use;
+this does not establish its ABI, the linked callback, the initial state
+or the exact context extent. Those remain unproved, including the width
+and offset of the first field read through the callback.
