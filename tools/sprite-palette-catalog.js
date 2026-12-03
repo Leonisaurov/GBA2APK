@@ -3,7 +3,7 @@ const fs=require("fs"),path=require("path"),find=require("./halfword-candidates"
     {translateThumb}=require("./arm.js");
 const ROM=0x08000000,HEADER=0xc0;
 const hex=n=>"0x"+(n>>>0).toString(16),overlap=(a,n,b,m)=>a<b+m&&b<a+n;
-function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map(),animationPointers=new Map(),effectSelectors=[],indexedTaskCatalog=new Map()){
+function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=new Map(),animationPointers=new Map(),effectSelectors=[],indexedTaskCatalog=new Map(),stackPairs=[]){
     const catalogTermination={canonicalSentinelLists:0,verifiedPayloadRowsBeforeSentinel:0,
         nonSentinelTypedPrefixes:0,verifiedRowsBeforeNonSentinel:0,companionCountedSheetRows:0};
     const catalogBoundaries={boundedPrefixes:0,crossTypeUnlowered:0,unclassifiedAfterPrefix:0,
@@ -81,6 +81,13 @@ function prepare(rom,compressedPlans=[],pairedLayouts=new Map(),animationFrames=
         loaders.set(fn,{fn,helper:ROM+bl(leaf+14),rows:new Map(),lists:new Set(),leaf});
     }
     if(!loaders.size)return {plans,sites,sources,tagPairs,catalogBoundaries,catalogTermination};
+    for(const p of stackPairs){
+        const loader=loaders.get(p.palette);
+        if(!loader||!valid(p.paletteDesc-ROM,8)||!valid(p.colors-ROM,32)||
+            w(p.paletteDesc-ROM)!==p.colors||h(p.paletteDesc-ROM+4)!==p.tag||h(p.paletteDesc-ROM+6)!==0)continue;
+        loader.rows.set(p.paletteDesc,{addr:p.paletteDesc,data:p.colors,tag:p.tag});
+        sources.push({helper:loader.helper,source:p.colors,bytes:32});
+    }
     const calls=[];
     for(const p of find(rom,0xf800,0xf000,HEADER+2,rom.length-3))
         if((h(p+2)&0xf800)===0xf800)calls.push({p,dest:bl(p)});

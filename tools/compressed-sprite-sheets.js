@@ -161,7 +161,45 @@ function prepare(rom){
     }
     return {plans,reads,swis,assets,pairedCounts,pairedLayouts};
 }
-function prepareRaw(rom){
+// A frame copies a sheet and a palette descriptor into separate stack
+// records, then passes the exact complete records to their loaders.
+function stackDescriptorPairs(rom){
+    const out=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),fit=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const eq=(p,a)=>fit(p,2*a.length)&&a.every((v,i)=>v===null||h(p+2*i)===v);
+    const call=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const lit=(p,r)=>{
+        if((h(p)&0xff00)!==(0x4800|(r<<8)))return null;
+        const at=((p+4)&~3)+4*(h(p)&255);
+        return fit(at,4)?{at,value:w(at)}:null;
+    };
+    for(const p of find(rom,0xffff,0xb08b,HEADER+2,rom.length-68)){
+        const f=p-2;
+        if(!eq(f,[0xb510,0xb08b,null,0x6841,0x6800,0x9007,0x9108,null,0x6841,0x6800,0x9009,0x910a,
+            null,0xab06,0x2000,0x466a,null,null,0x466a,0xa807,0x88c1,0x8011,0xac09,0x88a1,0x8051,
+            null,0x9102,null,null,0x1c20,null,null,0x4668]))continue;
+        const first=lit(f+4,0),second=lit(f+14,0),setup=call(f+32),sheet=call(f+54),palette=call(f+60);
+        if(!first||!second||!fit(setup,2)||!fit(sheet,16)||!fit(palette,16)||sheet===palette||
+            !eq(sheet,[0xb570,0x1c05,0x88a8,0x0940])||!eq(palette,[0xb530,0x1c05,0x88a8])||
+            (first.value&3)||second.value!==first.value+8)continue;
+        const a=first.value-ROM,b=second.value-ROM;
+        if(!fit(a,16)||overlaps(a,16,f,66)||[first.at,second.at].some(q=>overlaps(a,16,q,4)))continue;
+        const pixels=w(a),colors=w(b),bytes=h(a+4),tag=h(a+6),paletteTag=h(b+4);
+        if((pixels&3)||(colors&1)||bytes<32||bytes>4096||(bytes&31)||tag!==paletteTag||tag===65535||h(b+6)||
+            !fit(pixels-ROM,bytes)||!fit(colors-ROM,32)||
+            [pixels-ROM,colors-ROM].some((q,i)=>{
+                const len=i?32:bytes;
+                return [[a,16],[f,66],[first.at,4],[second.at,4],[sheet,68],[palette,76]].some(([x,n])=>overlaps(q,len,x,n));
+            })||overlaps(pixels-ROM,bytes,colors-ROM,32)||
+            Array.from({length:16},(_,i)=>h(colors-ROM+2*i)).some(v=>v&0x8000))continue;
+        out.push({sheet,palette,desc:first.value,paletteDesc:second.value,pixels,colors,bytes,tag,
+            sheetRead:ROM+f+8,paletteRead:ROM+f+18});
+        if(out.length>16)return [];
+    }
+    return out;
+}
+
+function prepareRaw(rom,stackPairs=stackDescriptorPairs(rom)){
     const sites=new Map(),rawPlans=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const good=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>!(p&1)&&good(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -241,6 +279,17 @@ function prepareRaw(rom){
         if(entries.length===2&&entries[0].tag===entries[1].tag&&entries[0].bytes===entries[1].bytes)
             for(const e of entries)rows.set(e.desc,e);
     }
+    const acceptedStackPairs=[];
+    for(const row of stackPairs){
+        const owned=loaders.get(row.sheet);if(!owned)continue;
+        const {desc,pixels,bytes,tag}=row;
+        const prior=owned.get(desc);
+        if(prior&&(prior.data!==pixels||prior.bytes!==bytes||prior.tag!==tag))continue;
+        owned.set(desc,{desc,data:pixels,bytes,tag,chunks:encodeArt(pixels-ROM,bytes),stackOffset:44});
+        for(const [site,address,source] of [[row.sheetRead,desc,pixels],[row.paletteRead,row.paletteDesc,row.colors]])
+            sites.set(site,{replace:'R[0]=R[0]=='+hex(address)+'?g.readProvedCartWord(R[0],'+hex(source)+'):g.rw(R[0]);'});
+        acceptedStackPairs.push(row);
+    }
     for(const [f,rows] of loaders)if(rows.size&&rawPlans.length<8){
         const i=rawPlans.push(rows)-1;
         for(const [off,r,field] of [[4,0,4],[20,0,6],[24,2,4],[34,0,0],[42,2,4]])
@@ -251,7 +300,7 @@ function prepareRaw(rom){
             sites.set(ROM+list+30,{replace:`R[0]=NativeCompressedSpriteSheets.raw${i}(g,R[0],0);`});
         }
     }
-    return {sites,rawPlans};
+    return {sites,rawPlans,stackPairs:acceptedStackPairs};
 }
 function emit(dir,prepared){
     const lines=["package com.gba2apk.game;","final class NativeCompressedSpriteSheets {"];
@@ -292,7 +341,15 @@ function emit(dir,prepared){
         for(const r of rows.values())
             lines.push(`        case ${hex(r.desc)}:return field==0?${hex(r.data)}:field==4?${r.bytes}:${r.tag};`);
         lines.push("        }return field==0?g.rw(p):g.ldrh(p+field);","    }");
-        lines.push(`    static void copyRaw${i}(Game g,int link){int[] r=g.R;switch(r[5]){`);
+        lines.push(`    static void copyRaw${i}(Game g,int link){int[] r=g.R;`);
+        for(const r of rows.values())if(r.stackOffset!==undefined){
+            lines.push(`        if(r[5]==r[13]+${r.stackOffset}&&r[0]==${hex(r.data)}&&r[2]==${r.bytes/2}&&`,
+                `            ((r[5]>=0x02000000&&r[5]<=0x0203fff8)||(r[5]>=0x03000000&&r[5]<=0x03007ff8))&&(r[5]&3)==0&&`,
+                `            r[1]>=0x06010000&&r[1]<=${hex(0x06018000-r.bytes)}&&(r[1]&31)==0&&g.rw(r[5])==r[0]&&`,
+                `            g.rh(r[5]+4)==${r.bytes}&&g.rh(r[5]+6)==${r.tag}){`,
+                `            g.beginIndexedTileCopy(r[0],link,${r.bytes},new String[]{${r.chunks.map(s=>JSON.stringify(s)).join(",")}});return;}`);
+        }
+        lines.push("        switch(r[5]){");
         for(const r of rows.values()){
             lines.push(`        case ${hex(r.desc)}:if(r[0]==${hex(r.data)}&&r[2]==${r.bytes/2}&&r[1]>=0x06010000&&r[1]<=${hex(0x06018000-r.bytes)}&&(r[1]&31)==0)`,
                 `            g.beginIndexedTileCopy(r[0],link,${r.bytes},new String[]{${r.chunks.map(s=>JSON.stringify(s)).join(",")}});return;`);
@@ -302,4 +359,4 @@ function emit(dir,prepared){
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeCompressedSpriteSheets.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,prepareRaw,emit};
+module.exports={prepare,prepareRaw,stackDescriptorPairs,emit};

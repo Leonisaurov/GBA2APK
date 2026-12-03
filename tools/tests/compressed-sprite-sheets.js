@@ -85,6 +85,31 @@ for(const [id,entry,fn,blit,wrap,src,book] of [
     }
     const rawResult=api.prepareRaw(b);
     assert.equal(rawResult.rawPlans[0].size,2);assert.equal(rawResult.sites.size,6);
+    // Separately linked frame copies paired descriptors into the stack,
+    // then its exact raw-sheet and palette call sites consume them.
+    const callerFrame=0x1900+id*0x120,desc=callerFrame+0xc0,pixel=desc+0x40,color=pixel+0x80,
+        pal=callerFrame+0x50,main=callerFrame, sheetRaw=raw;
+    ops(main,[0xb510,0xb08b,0,0x6841,0x6800,0x9007,0x9108,0,0x6841,0x6800,0x9009,0x910a,
+        0x4900,0xab06,0x2000,0x466a,0,0,0x466a,0xa807,0x88c1,0x8011,0xac09,0x88a1,0x8051,
+        0x4900,0x9102,0,0,0x1c20,0,0,0x4668]);
+    lit(main+4,0,main+0x78,ROM+desc);lit(main+14,0,main+0x7c,ROM+desc+8);
+    bl(main+32,swi+16);bl(main+54,sheetRaw);bl(main+60,pal);
+    ops(pal,[0xb530,0x1c05,0x88a8]);
+    w(desc,ROM+pixel);w(desc+4,(20+id)*65536+64);w(desc+8,ROM+color);w(desc+12,20+id);
+    for(let i=0;i<64;i++)b[pixel+i]=(i*19+7)&255;
+    for(let i=0;i<16;i++)h(color+2*i,(i*243+id)&32767);
+    const stacked=api.prepareRaw(b);
+    assert.equal(stacked.stackPairs.length,1);
+    assert.equal(stacked.rawPlans[0].get(ROM+desc)?.stackOffset,44);
+    assert.match(stacked.sites.get(ROM+main+8).replace,/readProvedCartWord/);
+    assert.match(stacked.sites.get(ROM+main+18).replace,/readProvedCartWord/);
+    for(const edit of [m=>m.writeUInt16LE(0x9008,main+10),m=>m.writeUInt16LE(0xac08,main+44),
+        m=>m.writeUInt16LE(0xffff,desc+12),m=>m.writeUInt16LE(0x8000,color+30),
+        m=>m.writeUInt32LE(ROM+desc,desc+8),m=>m.writeUInt16LE(127,desc+4)]){
+        const other=Buffer.from(b);edit(other);assert.equal(api.prepareRaw(other).stackPairs.length,0);
+    }
+    // Keep the existing fixture/output unchanged for its original gate.
+    b.fill(0,callerFrame,color+32);
     for(const change of [
         m=>m.writeUInt32LE(1,table+20),m=>m.writeUInt16LE(rawTag+1,table+14),
         m=>m.writeUInt16LE(0x2102,caller),m=>m.writeUInt16LE(0xdf0c,swi),
