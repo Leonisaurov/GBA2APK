@@ -137,6 +137,9 @@ const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
 const cpuCheckpoints=process.argv.includes("--cpu-checkpoints");
 const irqScalarBoundaries=process.argv.includes("--irq-scalar-boundaries");
 const irqTimerMmioBoundaries=process.argv.includes("--irq-timer-mmio-boundaries");
+const mixedTimerPrefix=process.argv.includes("--irq-mixed-timer-prefix");
+if(mixedTimerPrefix&&!irqTimerMmioBoundaries)
+  throw Error("--irq-mixed-timer-prefix requiere --irq-timer-mmio-boundaries");
 const scopeArg=process.argv.indexOf("--experimental-scoped-leaf");
 const iwramByteCopyTiming=process.argv.includes("--iwram-byte-copy-timing");
 if(iwramByteCopyTiming&&(scopeArg!==-1||irqTimerMmioBoundaries||irqScalarBoundaries))
@@ -2344,7 +2347,7 @@ if (javaDir) {
     if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
   if(maxmodEvents?.emit)maxmodEvents.emit(javaDir);
   maxmodDirectoryModule?.emit(javaDir,maxmodDirectory);
   maxmodInstrumentModule?.emit(javaDir,maxmodInstrument);

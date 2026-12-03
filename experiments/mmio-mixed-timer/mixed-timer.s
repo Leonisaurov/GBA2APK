@@ -81,7 +81,10 @@ loop:
     b loop
 .align 2
 audio_mmio:.word 0x04000080
-dma_mmio:.word 0x040000d4
+.ifndef dma_addr
+.equ dma_addr,0x040000d4
+.endif
+dma_mmio:.word dma_addr
 thumb_exit:.word save_flags
 timer_base:.word timer_base_arg
 second_value:.word 0x00801111

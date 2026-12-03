@@ -205,7 +205,7 @@ function irqScalarCuts(blocks,rom){
 // Opt-in retirement around a proven timer MMIO access in a plain Thumb
 // block. Literal provenance just chooses a boundary: the original guest
 // load/store and its registers still run, including on an interrupt return.
-function irqTimerMmioCuts(blocks,rom){
+function irqTimerMmioCuts(blocks,rom,mixedTimerPrefix=false){
   const keys=new Set(blocks.map(b=>b.key)),out=[],ROM=0x08000000;
   for(const b of blocks){
     const pc=b.key&~1,parts=[];
@@ -231,14 +231,29 @@ function irqTimerMmioCuts(blocks,rom){
       out.push(b);continue;
     }
     const literal=new Array(8).fill(null),bounds=new Set([0,parts.length]);
+    // Only the tested six-instruction prefix, with both stores left in
+    // the public block. No inference from literal state across the seam.
+    const prefixOps=[0x4800,0x2000,0x8000,0x4800,0x2000,0x6000];
+    const prefixStoreAt=(i,address,width)=>{
+      const load=parts[i],ld=get(load),mov=get(parts[i+1]),st=get(parts[i+2]);
+      const rd=(ld>>>8)&7,disp=((st>>>6)&31)*width;
+      const off=(((load.at+4)&~3)+(ld&255)*4)-ROM;
+      return off>=0&&off+4<=rom.length&&rd===((st>>>3)&7)&&rd!==((mov>>>8)&7)&&
+        rom.readUInt32LE(off)+disp===address;
+    };
+    const prefix=mixedTimerPrefix&&parts.length>=10&&prefixOps.every((op,i)=>
+      (get(parts[i])&0xf800)===op)&&(get(parts[6])&0xf800)===0x4800&&
+      prefixStoreAt(0,0x04000080,2)&&prefixStoreAt(3,0x040000d4,4);
     for(let j=0;ok&&j<parts.length-1;j++){
+      if(prefix&&j===6)literal.fill(null);
       const p=parts[j],op=get(p),code=body(p),v=code[0];
       if(code.length!==1){ok=false;break;}
       if((op&0xf800)===0x4800){
         const rd=(op>>>8)&7,at=(((p.at+4)&~3)+(op&255)*4)-ROM;
         if(at<0||at+4>rom.length||at<pc-ROM+parts.length*2&&at+4>pc-ROM){ok=false;break;}
         const n=rom.readUInt32LE(at);
-        if(v!==`R[${rd}] = ${hex(n)};`){ok=false;break;}
+        if(v!==`R[${rd}] = ${hex(n)};`||
+            (prefix&&j===6&&n!==0x04000100)){ok=false;break;}
         literal[rd]=n;
       }else if((op&0xe000)===0x2000){
         // Exact MOV/CMP/ADD/SUB immediate. Do not transport pointer
@@ -253,14 +268,17 @@ function irqTimerMmioCuts(blocks,rom){
         const half=(op&0xf000)===0x8000,read=half&&(op&0x800)!==0,
               rb=(op>>>3)&7,rd=op&7,width=half?2:4,disp=((op>>>6)&31)*width;
         const base=literal[rb],ea=base===null?null:base+disp;
-        if(ea===null||ea<0x04000100||ea+width>0x04000110||(ea&(width-1))!==0||
-            (read&&ea!==0x04000100)){ok=false;break;}
+        const prefixStore=prefix&&((j===2&&half&&!read&&ea===0x04000080)||
+                                   (j===5&&!half&&ea===0x040000d4));
+        if((prefix&&j<6&&!prefixStore)||(!prefixStore&&
+            (ea===null||ea<0x04000100||ea+width>0x04000110||(ea&(width-1))!==0||
+             (read&&ea!==0x04000100)))){ok=false;break;}
         const expression=read?`R[${rd}] = g.ldrh((R[${rb}] + ${disp}));`:
             half?`g.wh((R[${rb}] + ${disp}), (short)R[${rd}]);`:
             `g.ww(((R[${rb}] + ${disp}) & ~0x3), R[${rd}]);`;
         if(v!==expression){ok=false;break;}
         if(read)literal[rd]=null;
-        bounds.add(j);bounds.add(j+1);
+        if(!prefixStore){bounds.add(j);bounds.add(j+1);}
       }else ok=false;
     }
     // No splitting if a new dispatch key would conflict with an existing
@@ -279,14 +297,15 @@ function irqTimerMmioCuts(blocks,rom){
   return out;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false) {
+  if(mixedTimerPrefix&&!irqTimerMmioBoundaries)throw Error("Prefijo mixto requiere límites de temporizador");
   if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
   if(experimentalLeaf&&(!noCartridge||cartFetchTiming||cpuCheckpoints||irqScalarBoundaries))
     throw Error("alcance experimental requiere despacho Java ordinario sin cartucho");
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
-  const sorted = (irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
+  const sorted = (irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom,mixedTimerPrefix):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
   const groups = [];
   for (let i=0;i<sorted.length;i+=128) groups.push(sorted.slice(i,i+128));
   let privateShard=null;
