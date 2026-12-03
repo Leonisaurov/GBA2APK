@@ -59,10 +59,16 @@ def public_cases():
                 or not required <= set(row["requiredChecks"])):
             raise ValueError(f"{name}: pinned evidence changed; revisit classification")
         yield name, revision[:7], grade(checks, compiled=True)
+    # This older frozen C bundle is independently identified by class
+    # digests in its replay, not by a descriptor for current HEAD.
+    c2048 = ROOT / "experiments/c2048-noop-spawn/check.sh"
+    if not c2048.is_file():
+        raise ValueError("2048 C: frozen replay recipe is missing")
+    yield "2048 C 1.01", "frozen replay eee08b2", grade(START | INTERACTION, compiled=True)
     # Bounded probes reported compilation followed by refusal before F1.
     # Leave revision unbound here: these are negative report boundaries,
     # not assertions about every build, HEAD, or all profiles of these ROMs.
-    for name in ("Celeste Classic", "Double Maze"):
+    for name in ("Celeste Classic", "Double Maze", "2048 Zig"):
         yield name, "bounded observation", grade((), compiled=True, blocked_before_f1=True)
 
 
@@ -74,6 +80,7 @@ def self_test():
     assert grade(cycle) == "cycle-verified-not-complete"
     assert grade(cycle - {"verified_play_after_reentry"}) == "interaction-no-cycle"
     assert grade(cycle - {"matched_negative_control"}) == "play-entry-only"
+    assert grade(START | INTERACTION | {"terminal_or_level_objective"}) == "interaction-no-cycle"
     assert grade(cycle | FULL) == "complete-declared-scope"  # synthetic truth-table input
     for omitted in FULL:
         assert grade(cycle | (FULL - {omitted})) == "cycle-verified-not-complete"

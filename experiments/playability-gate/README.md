@@ -11,7 +11,11 @@ matched negative control; (5) a terminal event or level objective;
 (6) normal restart/re-entry; and (7) observed gameplay after it.
 Apotris and Snek meet this within their tested routes and pinned
 revisions. ZenF's Continue and cursor interaction do not prove the
-terminal/re-entry/play-again chain. The Celeste Classic and Double Maze
+terminal/re-entry/play-again chain. The separately pinned
+[2048 C replay](../c2048-noop-spawn/README.md) verifies normal entry,
+a no-op control, two merges, spawn, score and three complete frames in
+both branches, not a terminal/re-entry sequence. Do not transfer that
+status to 2048 Zig. The Celeste Classic, Double Maze and 2048 Zig
 bounded diagnostics compiled but stopped before F1: they are not
 playable in those probes. Those negatives are not HEAD-wide claims.
 
