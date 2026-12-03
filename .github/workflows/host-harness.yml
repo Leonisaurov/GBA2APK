@@ -49,6 +49,7 @@ jobs:
           node tools/tests/arm-post-pre-startup-audit.js
           node tools/tests/thumb-gnu-startup-copy.js
           bash java/check-world-layout.sh
+          node tools/tests/tile-transition-directories.js --jvm
           node tools/tests/world-encounter-readers.js
           node tools/tests/script-records.js
           node tools/tests/owned-prefix-thumb-switch.js

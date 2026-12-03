@@ -77,8 +77,148 @@ function encounterReaders(rom,start,lookup,keys){
     return {rows,info,species,consumers};
 }
 
+// A coordinate-selected tile transition directory has separately proven
+// metadata and backing. Only read the original search/mode lanes here;
+// never install the pointed graphics or palette descriptor as cart data.
+function tileTransitionDirectories(rom){
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),b=p=>rom.readUInt8(p),
+        fit=(p,n)=>p>=HEADER&&p<=rom.length-n,
+        exact=(p,...a)=>fit(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v),
+        call=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+            p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1,
+        lit=(p,r)=>{
+            if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+            const a=((p+4)&~3)+4*(h(p)&255);return fit(a,4)?{a,v:w(a)}:null;
+        },
+        over=(a,n,c,m)=>a<c+m&&c<a+n;
+    const sites=new Map(),plans=[];
+    const matchesLookup=p=>exact(p,0xb500,0x1c02,0x0409,0x0c09,0xe005,0x8810,0x4288,0xd101,
+        0x1c10,0xe004,0x320c,0x6850,0x2800,0xd1f6,0x2000,0xbc02,0x4708);
+    function gridGetter(a,pools){
+        if(!exact(a,0xb5f0,0x464f,0x4646,0xb4c0,0x4680,0x4689,0x2800,0xdb13)||
+            !exact(a+18,0x680a,0x4590,0xda0f,0x4648,0x2800,0xdb0c,0x6848,0x4581,0xda09,0x4648,
+                0x4350,0x4440,0x6889,0x0040,0x1840,0x8807,0xe01e)||
+            !exact(a+116,0x4287,0xd007,0x4007,0x1c38,0xe021)||
+            !exact(a+190,0x4308,0x4038,0xbc18,0x4698,0x46a1,0xbcf0,0xbc02,0x4708))return false;
+        const state=lit(a+16,1),mask=lit(a+114,0);
+        if(!state||!mask||mask.v!==1023||(state.v&3)||!(state.v>=0x02000000&&state.v<=0x0203fff4||
+            state.v>=0x03000000&&state.v<=0x03007ff4))return false;
+        pools.push([state.a,4],[mask.a,4]);return true;
+    }
+    function frameOffsets(cell){
+        if(!cell)return null;
+        const start=cell.v-ROM;
+        if(start&3)return null;
+        let bytes=0,prev=-1;
+        for(let i=0;i<16&&fit(start+i*4,4);i++){
+            const p=start+i*4,delay=b(p),reserved=b(p+1),offs=h(p+2);
+            if(!delay)return !reserved&&!offs&&i>=2&&bytes?{start,n:(i+1)*4,bytes}:null;
+            if(reserved||delay>60)break;
+            if(!i){if(offs!==65535)break;}
+            else{
+                if(offs<=prev||offs>1024||(offs&31))break;
+                prev=offs;bytes=Math.max(bytes,offs+256);
+            }
+        }
+        return null;
+    }
+    function sibling(a,get,lookup,dir,spans){
+        if(!exact(a,0xb570,0x1c04,0x1c0d,0x1c16,0x1c28,0x1c31)||call(a+12)!==get||
+            !exact(a+16,0x1c01,0x0409,0x0c09,0x1c20)||call(a+24)!==lookup||
+            !exact(a+28,0x1c04,0x2800,0xd00d,0x78c0)||!exact(a+38,0x2800,0xd100)||
+            !exact(a+44,0x1c08)||!exact(a+50,0x1c01,0x1c20,0x1c2a,0x1c33)||
+            !exact(a+62,0xbc70,0xbc01,0x4700))return null;
+        const variants=[lit(a+42,1),lit(a+36,1)],frames=variants.map(frameOffsets),last=call(a+46),draw=call(a+58);
+        if(frames.some(f=>!f)||frames[0].start===frames[1].start||
+            !exact(last,0xb500,0x1c01,0xe000,0x3104,0x7808,0x2800,0xd1fb,0x1f08,0xbc02,0x4708))return null;
+        if(!exact(draw,0xb5f0,0x1c04,0x1c0d,0x1c16,0x1c1f,0x8869)||
+            lit(draw+12,0)?.v!==65535||!exact(draw+14,0x4281,0xd108,0x1c20,0x1c31,0x1c3a)||
+            !fit(call(draw+24),2)||!exact(draw+28,0xe00d)||!exact(draw+36,0x8869,0x6860,0x1840)||
+            !exact(draw+46,0x68a3,0x1c20,0x1c31,0x1c3a)||!exact(draw+58,0xbcf0,0xbc01,0x4700))return null;
+        const upload=call(draw+42),mix=call(draw+54),dst=lit(upload+2,1);
+        if(!exact(upload,0xb500)||!dst||dst.v<0x06000000||dst.v>0x0600ff00||(dst.v&31)||
+            !exact(upload+4,0x2240)||!exact(call(upload+6),0xdf0c,0x4770)||
+            !exact(upload+10,0xbc01,0x4700)||!exact(mix,0xb570,0xb084,0x1c0d,0x1c16,0x1c1c,0x78c0,0x2800,0xd106)||
+            !exact(mix+16,0x21fe,0x0089,0x4668,0x1c22))return null;
+        const fields=call(mix+24);
+        if(!exact(fields,0xb570,0x1c06,0x0409,0x0c0d,0x2400,0x1c31,0x7810,0x0700,0x0c03,0x3201,
+            0x1928,0x4303,0x800b,0x3102,0x3401,0x2c03,0xddf4,0x2c07,0xdc09,0x0060,0x1981,
+            0x7810,0x0303,0x3201,0x800b,0x3102,0x3401,0x2c07,0xddf7,0xbc70,0xbc01,0x4700))return null;
+        // A separate entry from a shared table literal must actually
+        // forward both signed coordinates to this returned-row consumer.
+        for(let q=a+68;q<=a+0x180&&fit(q,48);q+=2){
+            const base=lit(q+32,0);
+            if(base?.v!==dir||call(q+38)!==a||!exact(q,0xb530,0x1c04,0x1c0d,0x0420,0x1400,0x0429,0x1409)||
+                !fit(call(q+14),2)||!exact(q+18,0x0600,0x0e00)||!fit(call(q+22),2)||
+                !exact(q+26,0x0600,0x2800,0xd004)||!exact(q+34,0x1c21,0x1c2a)||
+                !exact(q+42,0xbc30,0xbc01,0x4700))continue;
+            spans.push([a,68],[q,48],[base.a,4],[last,20],[draw,64],[upload,14],[dst.a,4],
+                [call(upload+6),4],[mix,28],[fields,64],...variants.map(v=>[v.a,4]),
+                ...frames.map(v=>[v.start,v.n]));
+            return frames;
+        }
+        return null;
+    }
+    // Anchor on the signed-mode consumer, then bind the file-adjacent
+    // literal entry guards and the independent graphics reader.
+    for(const p of find(rom,0xffff,0x7880,HEADER+28,rom.length-18)){
+        const a=p-28,q=a-36;
+        if(!exact(a,0xb510,0x1c04,0x1c08,0x1c11)||!exact(a+12,0x1c01,0x0409,0x0c09,0x1c20)||
+            !exact(a+24,0x2800,0xd003,0x7880,0x0600,0x1600,0xe001,0x2001,0x4240,0xbc10,0xbc02,0x4708)||
+            !exact(q,0xb500,0x1c03,0x1c0a)||!exact(q+8,0x1c19)||call(q+10)!==a||
+            !exact(q+14,0x0600,0x2800,0xd003)||!exact(q+22,0xe002)||
+            !fit(q,36)||(h(q+20)&0xff00)!==0x2000||(h(q+28)&0xff00)!==0x2000||
+            !exact(q+30,0xbc02,0x4708))continue;
+        const base=lit(q+6,0),lookup=call(a+20),get=call(a+8),spans=[[q,36],[a,46],[lookup,34],[get,206]];
+        if(!base||base.a!==q+24||!matchesLookup(lookup)||!gridGetter(get,spans))continue;
+        const dir=base.v,t=dir-ROM;
+        if(t&3||!fit(t,36))continue;
+        let frames=null;
+        for(let s=Math.max(HEADER,a-0x300);s<a&&!frames;s+=2)if(h(s)===0xb570)
+            frames=sibling(s,get,lookup,dir,spans);
+        if(!frames)continue;
+        const rows=[],keys=new Set();
+        let terminator=false;
+        for(let i=0;i<=64&&fit(t+12*i,12);i++){
+            const r=t+12*i,key=h(r),mode=b(r+2),variant=b(r+3),graphics=w(r+4),attrs=w(r+8);
+            if(!graphics){
+                terminator=i>=2&&!key&&!mode&&!variant&&!attrs;break;
+            }
+            const physical=graphics-ROM,data=attrs-ROM;
+            if(i===64||key>1023||keys.has(key)||mode>1||variant>1||(physical&3)||(data&3)||
+                !fit(physical,frames[variant].bytes)||!fit(data,8)||Array.from({length:8},(_,j)=>b(data+j)).some(x=>x>15))break;
+            keys.add(key);rows.push({key,mode,variant,graphics,attrs,physical,data});
+        }
+        const size=12*(rows.length+1);
+        if(!terminator||spans.some(([u,n])=>over(t,size,u,n)))continue;
+        if(rows.some(r=>{
+            const size=frames[r.variant].bytes;
+            return over(r.physical,size,r.data,8)||[...spans,[t,12*(rows.length+1)]].some(([u,n])=>
+                over(r.physical,size,u,n)||over(r.data,8,u,n));
+        }))continue;
+        // Distinct proved code sites only. Do not merge overlapping or
+        // independently anchored ambiguous directories at one reader.
+        if(plans.some(x=>x.lookup===lookup||over(t,size,x.dir-ROM,12*(x.rows.length+1))))return {sites:new Map(),plans:[]};
+        const word=(offset,expr,read,field,width,terminal=false)=>{
+            let c="switch("+expr+"){";
+            rows.forEach((r,i)=>{const addr=hexLiteral(dir+12*i+offset);
+                c+="case "+addr+":R[0]=g."+read+"("+addr+","+hexLiteral(r[field])+");break;";});
+            if(terminal){const addr=hexLiteral(dir+12*rows.length+offset);
+                c+="case "+addr+":R[0]=g."+read+"("+addr+",0);break;";}
+            return c+"default:R[0]=g."+width+"("+expr+");break;}";
+        };
+        sites.set(ROM+lookup+22,word(4,"R[2]+4","readProvedCartWord","graphics","rw",true));
+        sites.set(ROM+lookup+10,word(0,"R[2]","readProvedCartHalf","key","ldrh"));
+        sites.set(ROM+p,word(2,"R[0]+2","readProvedCartByte","mode","rb"));
+        plans.push({dir,lookup,rows});
+        if(plans.length>8)return {sites:new Map(),plans:[]};
+    }
+    return {sites,plans};
+}
+
 function prepare(rom){
-    const plans=[],sites=new Map(),copies=new Map(),targetsBySite=new Map(),tileSources=[],paletteSources=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
+    const tileTransitions=tileTransitionDirectories(rom);
+    const plans=[],sites=tileTransitions.sites,copies=new Map(),targetsBySite=new Map(),tileSources=[],paletteSources=[],h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),ok=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const eq=(p,a)=>ok(p,2*a.length)&&a.every((op,i)=>h(p+2*i)===op);
     const lit=p=>{const a=((p+4)&~3)+4*(h(p)&255);return ok(a,4)?w(a):null;};
     const jump=p=>ok(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
