@@ -105,6 +105,112 @@ function newlibBins(rom,plan){
     }
     return [...out.values()];
 }
+// Known alternate Newlib Thumb allocator roles. Neither proof depends
+// on the other succeeding. Each consumes a closed GNU CRT data row.
+function alternateNewlibOwners(rom,row,{header=false,bins=false}={}){
+    const out=[];
+    if(!header&&!bins||!row||row.section!=="data"||
+        ![row.src,row.dst,row.end,row.bytes].every(Number.isInteger)||
+        ((row.src|row.dst|row.end)&3)||row.dst<0x03000000||row.end>0x03007f00||
+        row.bytes<8||row.end-row.dst!==row.bytes)return out;
+    const limit=row.src-ROM,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    if(limit<0xc0||limit>0x200000||row.bytes>rom.length-limit)return out;
+    const fit=(p,n)=>p>=0xc0&&p+n<=limit;
+    const seq=(p,a)=>fit(p,2*a.length)&&a.every((x,i)=>x===null||h(p+2*i)===x);
+    const lit=(p,r)=>{
+        if(!fit(p,2)||h(p)>>>8!==(0x48|r))return null;
+        const q=((p+4)&~3)+4*(h(p)&255);
+        return fit(q,4)?w(q):null;
+    };
+    const br=p=>fit(p,2)&&(h(p)&0xf800)===0xe000?p+4+((h(p)<<21)>>20):-1;
+    const cb=(p,c)=>fit(p,2)&&h(p)>>>8===(0xd0|c)?p+4+((h(p)<<24)>>23):-1;
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const off=dst=>row.src+dst-row.dst-ROM;
+    const owns=(dst,size)=>dst!==null&&!(dst&3)&&dst>=row.dst&&size<=row.end-dst;
+    const make=(dst,size,kind)=>({site:row.site,link:row.link,src:ROM+off(dst),dst,
+        end:dst+size,copyEnd:row.end,kind});
+    const hits=op=>typeof rom.matchHalfwords==="function"?rom.matchHalfwords(0xffff,op,0xc0,limit-1):
+        (function*(){for(let p=0xc0;p+2<=limit;p+=2)if(h(p)===op)yield p;})();
+    const addOwner=(list,dst)=>{list.push(dst);return list.length===1;};
+    const overlapsWord=(word,base)=>word===base||word===base+4;
+    if(header){
+        const grows=[],thresholds=[];
+        let scanned=0,valid=true;
+        for(const k of hits(0x9200)){
+            if(++scanned>1024){valid=false;break;}
+            const p=k-4,base=lit(p,2),aux=lit(p+2,3);
+            if(!owns(base,8)||aux===null||aux===base||!seq(k,[0x9200,0x681b,0x6812,0x18e3,0x3201,0xd100])||
+                !seq(br(p+16),[0x3310,0x469a])||br(br(p+16)+4)!==p+28||
+                lit(p+18,2)!==4096+15||
+                !seq(p+20,[0x189b,0x0b1b,0x031b,0x469a,0x4651,0x4648]))continue;
+            const grow=bl(p+32);
+            const heap=lit(grow,2),bound=lit(grow+10,3);
+            const wordInRam=x=>x!==null&&!(x&3)&&
+                (x>=0x02000000&&x<=0x0203fffc||x>=0x03000000&&x<=0x03007efc);
+            if(!seq(grow,[null,0x4684,0x6810,0x2800,0xd010,null,0x681b,0x2b00,0xd00a,
+                0x1841,0x4299,0xd801,0x6011,0x4770,0x230c,0x4662,0x2001,0x6013,0x4240,0xe7f8])||
+                !wordInRam(heap)||!wordInRam(bound)||heap===bound||
+                overlapsWord(heap,base)||overlapsWord(bound,base))continue;
+            // One exact successful grow-to-install path, with distinct
+            // spills at SP+0 (base pointer) and SP+4 (accounting pointer).
+            if(!seq(p+36,[0x4680,0x1c43,0xd100])||!fit(br(p+42),2)||
+                !seq(p+44,[0x465b,0x18fb,0x4283,0xd900])||!fit(br(p+52),2)||
+                lit(p+54,2)===base||lit(p+54,2)===null||
+                !seq(p+56,[0x6811,0x4451,0x9201,0x6011,0x4283,0xd100])||!fit(br(p+68),2)||
+                !seq(p+70,[0x9a00,0x6812,0x3201,0xd100]))continue;
+            const writer=br(p+78);
+            if(!seq(writer,[0x4642,0x9b00,0x601a])||br(writer+6)!==p+90)continue;
+            grows.push({base,grow,aux});
+            if(grows.length>1){valid=false;break;}
+        }
+        if(valid&&grows.length===1){
+            const {base,grow,aux}=grows[0];scanned=0;
+            for(const k of hits(0x4293)){
+                if(++scanned>2048){valid=false;break;}
+                const p=k-6;
+                if(lit(p,3)!==base+4||!seq(p+2,[0x681b,0x6081,0x4293])||
+                    !fit(p+8,14)||cb(p+8,8)!==br(p+20)||!fit(br(p+20),2)||
+                    !seq(p+12,[0x4640,0x6819]))continue;
+                const pad=lit(p+10,3),trim=bl(p+16);
+                if(pad!==aux||pad===base||pad===base+4||
+                   !seq(trim,[0xb5f0,0x46c6,0xb500,0x4688,0x0006])||bl(trim+10)<0||
+                   lit(trim+14,7)!==base+8||
+                   !seq(trim+16,[0x68bb,0x685d,0x2303,0x439d])||lit(trim+24,3)!==4096-17||
+                   !seq(trim+26,[0x18ec,0x4643,0x1ae4,0x2380,0x0b24,0x3c01,0x0324,0x015b,
+                        0x429c,0xdb07,0x2100,0x0030])||bl(trim+50)!==grow)continue;
+                if(!addOwner(thresholds,base)){valid=false;break;}
+            }
+            // Only the canonical declared Newlib defaults. Threshold is
+            // not taken from the ROM as an arbitrary tunable numeric word.
+            if(valid&&thresholds.length===1&&w(off(base))===0xffffffff&&w(off(base)+4)===128*1024)
+                out.push(make(base,8,"newlibAllocatorHeader"));
+        }
+    }
+    if(bins){
+        const eligible=[];
+        let scanned=0,valid=true;
+        for(const k of hits(0x18eb)){
+            if(++scanned>1024){valid=false;break;}
+            const p=k-2,base=lit(p,5),n=1032;
+            if(!owns(base,n)||(base&7)||!seq(p-6,[0x2410,0x2318,0x2102])||
+                !seq(k,[0x18eb,0x001a,0x685f,0x3a08,0x4297,0xd100])||
+                !seq(p+16,[0x2203,0x687b,0x68b9,0x4393,0x68fa,0x60ca,0x6091]))continue;
+            const alternate=br(p+14);
+            if(!seq(alternate,[0x68df,0x3102,0x42bb,0xd100])||
+                !seq(br(alternate+8),[0x002a,0x692f,0x3208,0x4297,0xd100])||
+                br(alternate+10)!==p+16)continue;
+            let exact=true;
+            for(let i=0;i<258;++i)if(w(off(base)+4*i)!==(i<2?0:base+8*((i-2)>>1))){exact=false;break;}
+            if(exact&&!addOwner(eligible,base)){valid=false;break;}
+        }
+        if(valid&&eligible.length===1){
+            const plan=make(eligible[0],1032,"newlibMallocBins");
+            if(!out.some(x=>x.dst<plan.end&&plan.dst<x.end))out.push(plan);
+        }
+    }
+    return out;
+}
 // Experimental single mutable gain initializer. The default is untouched.
 // Prove the exact aligned first word, both known literal uses, the setter's
 // clamp + store and a 28x gain consumer. Derive the value from the setter,
@@ -270,7 +376,8 @@ function paletteSentinelWord(rom,data){
         copyEnd:data.end,kind:"paletteTitleSentinel"};
 }
 function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=false,
-    experimentalOversizeLegacy=false,experimentalToncPacked=false}={}){
+    experimentalOversizeLegacy=false,experimentalToncPacked=false,
+    experimentalNewlibHeader=false,experimentalNewlibBins=false}={}){
     const rows=describe(rom);
     // Discovering an exact linker copy does not classify its contents.
     // Do not route the newer linker layout into legacy raw-word lowering.
@@ -287,6 +394,9 @@ function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=f
         const data=rows.find(r=>r.section==="data"&&r.bytes);
         if(!data)return [];
         const plans=newlibBins(rom,data);
+        if(experimentalNewlibHeader||experimentalNewlibBins)
+            for(const q of alternateNewlibOwners(rom,data,{header:experimentalNewlibHeader,bins:experimentalNewlibBins}))
+                if(!plans.some(p=>p.dst<q.end&&q.dst<p.end))plans.push(q);
         const gain=experimentalScalarGain?scalarGainWord(rom,data):null;
         if(gain)plans.push(gain);
         const sentinel=experimentalPaletteSentinel?paletteSentinelWord(rom,data):null;
@@ -327,6 +437,11 @@ return ${p.cap};}`
         ?`static int word${i}(int index){
 if(index!=0)throw new IllegalStateException("Selector de paleta fuera de rango");
 return -1;}`
+        :p.kind==="newlibAllocatorHeader"
+        ?`static int word${i}(int index){
+if(index==0)return -1;
+if(index==1)return 128*1024;
+throw new IllegalStateException("Cabecera Newlib fuera de rango");}`
         :p.kind==="toncRepeat"
         ?`static int word${i}(int index){
 if(index==0)return 0x03ff0000;
@@ -341,4 +456,4 @@ ${methods}
 }
 `);
 }
-module.exports={describe,collect,guard,emitJava,scalarGainWord,paletteSentinelWord};
+module.exports={describe,collect,guard,emitJava,scalarGainWord,paletteSentinelWord,alternateNewlibOwners};

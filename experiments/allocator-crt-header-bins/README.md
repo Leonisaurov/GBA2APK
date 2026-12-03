@@ -27,3 +27,12 @@ support. It neither asserts symbol names or data from any particular
 game nor implements a compiler scan, library pattern, or runtime
 fallback. mGBA HLE observes the fixture, not a real device. No formation
 or serialization of unknown ROM contents is licensed.
+
+The detached CLI-only diagnostics can be enabled independently with
+`--typed-crt-newlib-header` and `--typed-crt-newlib-bins` (both require
+`--typed-crt --no-cartridge --audit` and generated Java). They are not
+passed by Factory. The header regenerates its two canonical initial
+fields only after the linked consumer and trim path are proved. The
+separate bins rule derives 258 words from the recurrence and a verified
+shared-node consumer. Other fields stay unavailable; a mismatch in
+either owner does not authorize or invalidate the other.
