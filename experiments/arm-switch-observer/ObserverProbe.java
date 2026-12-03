@@ -65,9 +65,27 @@ public final class ObserverProbe {
         alternate.wordObserver=null;
         require(overlaid[0]==1&&alternate.rw(0x02000000)==32,"partial overlay selected second emitted case");
     }
+    private static void relativeDispatch(int layout){
+        final int address=layout==0?0x08000242:0x08000258;
+        final int transfer=layout==0?0x08000114:0x08000134;
+        final int second=layout==0?0x08000330:0x08000334;
+        int replacement=(second-transfer-8)>>(layout==0?2:3);
+        Game ordinary=new Game(new byte[0]);
+        ordinary.stepLogicFrame(300000);
+        require(ordinary.rw(0x02000000)==33,"original relative case");
+        Game changed=new Game(new byte[0]);
+        changed.beginPaletteCopy(address,LINK,new int[]{guestColor(replacement)});
+        changed.wordObserver=(read,a,v)->{if(read&&a==address)throw new AssertionError("byte raised word observer");};
+        changed.stepLogicFrame(300000);
+        changed.wordObserver=null;
+        require(changed.rw(0x02000000)==32,"overlay selected second relative case");
+        System.out.println("PASS detached ARM relative table overlay and no word observer, layout "+layout);
+    }
     public static void main(String[] args) {
         require(Program.NO_CARTRIDGE,"need detached");
-        dispatch(Integer.parseInt(args[0]));
+        int mode=Integer.parseInt(args[0]);
+        if(mode<2){relativeDispatch(mode);return;}
+        dispatch(mode);
         Game g=new Game(new byte[0]);
         checkWord(g,B,RAW,false); // signed values are valid words, not a miss marker
         checkWord(g,A,0x89abcd42,false); // static byte overrides one lane
@@ -76,6 +94,10 @@ public final class ObserverProbe {
         g.beginPaletteCopy(A+2,LINK,new int[]{guestColor(31)});
         checkWord(g,A,0x001f5142,false);
         checkWord(g,A,0x001f5142,true);
+        require(g.readProvedCartByte(A,255)==66&&g.readProvedCartByte(A+1,255)=='Q',"byte overlay priority");
+        require(g.readProvedCartHalf(A,0xbeef)==0x5142&&g.readProvedCartHalf(A+2,0xbeef)==0x001f,
+            "halfword overlay reads each lane in order");
+        require(g.readProvedCartHalf(B,0xbeef)==0xbeef,"halfword retains the original backing");
         g.R[12]=17; // test Program's scoped word wins over every byte overlay
         checkWord(g,A,0x10203040,false);
         checkWord(g,A,0x10203040,true);

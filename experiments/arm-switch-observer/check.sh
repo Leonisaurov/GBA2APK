@@ -11,12 +11,16 @@ elif command -v javac >/dev/null; then compiler=(javac -J-Xmx384m)
 else compiler=("$java" -Xmx384m -m jdk.compiler/com.sun.tools.javac.Main)
 fi
 node "$here/../compiler-switch-holdout/arm-bounded-proof.js" "$work"
-for mode in 2 3; do
+for mode in 0 1 2 3; do
     out="$work/out$mode"
     node "$root/tools/recompiler.js" "$work/arm-switch-$mode.gba" 400 --java-dir "$out" \
         --profile "$root/tools/profile-empty.json" --no-cartridge --arm-bounded-switch
     rm "$work/arm-switch-$mode.gba"
-    grep -Fq 'g.readProvedCartWord(' "$out/JavaBlock0.java"
+    if (( mode < 2 )); then
+        grep -Fq 'g.readProvedCartByte(' "$out/JavaBlock0.java"
+    else
+        grep -Fq 'g.readProvedCartWord(' "$out/JavaBlock0.java"
+    fi
     # Two tiny synthetic build-time resources challenge overlay precedence;
     # never add them to Program generation or change the recompiled blocks.
     node - "$out/Program.java" <<'JS'

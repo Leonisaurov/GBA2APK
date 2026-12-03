@@ -1297,19 +1297,31 @@ public final class Game {
     // The detached compiler has proved every lane at this exact, aligned
     // cartridge address. Only the unavailable backing bytes are replaced:
     // preserve the precedence and order of the ordinary word/byte overlays.
+    private static boolean provedCartRange(int address,int width){
+        return Program.NO_CARTRIDGE&&(address&(width-1))==0&&address>=0x08000000&&
+            address<=0x0a000000-width&&address-0x08000000<=Program.ROM_LENGTH-width;
+    }
+    private int provedCartLane(int address,int backing){
+        int lane=transientCartByte(address);
+        if(lane!=NO_CART_OVERLAY)return lane;
+        int resource=Program.stringResourceByte(address);
+        return resource>=0?resource:backing;
+    }
+    int readProvedCartByte(int address,int backing){
+        return provedCartRange(address,1)?provedCartLane(address,backing&255):rb(address);
+    }
+    int readProvedCartHalf(int address,int backing){
+        if(!provedCartRange(address,2))return ldrh(address);
+        return provedCartLane(address,backing&255)|(provedCartLane(address+1,backing>>>8&255)<<8);
+    }
     int readProvedCartWord(int address,int backing){
-        if(!Program.NO_CARTRIDGE||(address&3)!=0||address<0x08000000||address>0x09fffffc||
-                address-0x08000000>Program.ROM_LENGTH-4)return rw(address);
+        if(!provedCartRange(address,4))return rw(address);
         int scoped=Program.scopedStringWord(this,address);
         if(scoped>=0)return observedReadWord(address,scoped);
         int value=0;
         for(int i=0;i<4;i++){
-            int lane=transientCartByte(address+i),shift=8*i;
-            if(lane==NO_CART_OVERLAY){
-                lane=Program.stringResourceByte(address+i);
-                if(lane<0)lane=backing>>>shift&255;
-            }
-            value|=lane<<shift;
+            int shift=8*i;
+            value|=provedCartLane(address+i,backing>>>shift&255)<<shift;
         }
         return observedReadWord(address,value);
     }

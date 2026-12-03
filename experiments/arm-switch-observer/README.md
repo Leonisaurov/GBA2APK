@@ -14,3 +14,9 @@ the instruction retains normal word-read scope precedence and target
 alignment. Two synthetic helper resources challenge the detached
 scoped-word and per-byte fallback; neither is used in product emission.
 There is no claim about physical GBA bus timing or Android performance.
+
+Relative ARM byte cases also activate a temporary overlay that changes
+the selected landing, with no spurious word observer. The same typed
+byte-lane helpers are used for the bounded PC-relative Thumb byte and
+halfword loads; the separate Thumb halfword holdout exercises their
+normal and out-of-range behavior without the original ROM.

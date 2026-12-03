@@ -803,7 +803,11 @@ exports.emit=function(dir,plans,helpers=[]){
                 ?`g.R[${p.rd}]=g.rw(g.R[${p.baseReg}]+delta);return;}`
                 :'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',
             `switch(delta>>>${shift}){`);
-        (p.values||p.targets).forEach((target,n)=>out.push(`case ${n}:g.R[${p.rd}]=${HEX(target)};return;`));
+        (p.values||p.targets).forEach((target,n)=>{
+            const value=p.loadOffset===undefined?HEX(target):
+                `g.${p.scale?"readProvedCartHalf":"readProvedCartByte"}(g.R[${p.rd}]+${p.loadOffset},${HEX(target)})`;
+            out.push(`case ${n}:g.R[${p.rd}]=${value};return;`);
+        });
         out.push('default:throw new AssertionError("selector Thumb");}}');
         if((i&31)===31||i+1===plans.length)out.push("}");
     });
