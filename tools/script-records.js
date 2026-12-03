@@ -244,7 +244,14 @@ function prepare(rom,world=[]){
             commands.push(cmd);
             if(!ok(at+5,1))return null;
         }
-        return {commands,frontier:ROM+at};
+        const frontier=ROM+at,high=[];
+        for(let n=0;n<8&&ok(at,5)&&disjoint(at,5);n++,at+=5){
+            const opcode=rom.readUInt8(at),op=model.opcodes.get(opcode),lhs=h(at+1);
+            if(op?.kind!=="var"||lhs<0x8000||overlap(at,5,op.target-ROM-1,34))break;
+            high.push({offset:ROM+at,opcode,target:op.target,operands:[lhs,h(at+3)],
+                runner:ROM+model.runner,base:model.base,end:model.end});
+        }
+        return {commands,frontier,high};
     }
     const launches=new Map();
     for(const p of find(rom,0xffff,0x1c20,HEADER+10,rom.length-38)){
@@ -534,6 +541,24 @@ function prepare(rom,world=[]){
     return {plans,sites,targets,messageSources};
 }
 
+// Materialize only the consecutive portion whose native SETVAR guards
+// survived installation. A missing earlier proof keeps everything after it raw.
+function admitSpecial(plans,approved){
+    const admitted=new Set();
+    plans.forEach(p=>p.coordinatePrefixes.forEach(prefix=>{
+      for(let j=0;j<prefix.high.length;j++){
+        const row=prefix.high[j];
+        if(!approved.has(row.offset))break;
+        const values=[row.opcode,row.operands[0]&255,row.operands[0]>>>8,row.operands[1]&255,row.operands[1]>>>8];
+        if(p.callbacks.get(row.base+4*row.opcode)!==row.target||
+            values.some((v,i)=>p.bytes.has(row.offset+i)&&
+                (!p.provedBytes.has(row.offset+i)||p.bytes.get(row.offset+i)!==v)))break;
+        values.forEach((v,i)=>{p.bytes.set(row.offset+i,v);p.provedBytes.add(row.offset+i);});
+        admitted.add(row.offset);
+      }
+    }));
+    return admitted;
+}
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeScriptRecords {"];
     for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers}] of plans.entries()){
@@ -554,4 +579,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeScriptRecords.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit};
+module.exports={prepare,admitSpecial,emit};

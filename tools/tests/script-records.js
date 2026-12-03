@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),{prepare,emit}=require("../script-records"),ROM=0x08000000;
+const assert=require("node:assert/strict"),{prepare,admitSpecial,emit}=require("../script-records"),ROM=0x08000000;
 for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
     const rom=Buffer.alloc(0x1800),h=(a,v)=>rom.writeUInt16LE(v,a),w=(a,v)=>rom.writeUInt32LE(v>>>0,a);
     const seq=(a,v)=>v.forEach((x,i)=>h(a+2*i,x)),
@@ -264,6 +264,13 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
     assert.equal(frontier.coordinatePrefixes.get(ROM+coord).frontier,ROM+afterGoto);
     assert.deepEqual(frontier.coordinatePrefixes.get(ROM+coord).commands.map(c=>c.kind),["lock","var","goto"]);
     assert(!frontier.bytes.has(ROM+afterGoto)&&!frontier.bytes.has(ROM+afterGoto+1));
+    specialVar.writeUInt16LE(0x8002+id,afterGoto+6);
+    const chain=prepare(specialVar,cw()).plans[0];
+    const firstHigh=ROM+afterGoto,secondHigh=firstHigh+5;
+    assert.equal(admitSpecial([chain],new Set([secondHigh])).size,0);
+    assert(!chain.bytes.has(secondHigh));
+    assert.deepEqual([...admitSpecial([chain],new Set([firstHigh,secondHigh]))],[firstHigh,secondHigh]);
+    assert(chain.provedBytes.has(secondHigh+4)&&!chain.bytes.has(secondHigh+5));
     for(const alter of [
         x=>x.writeUInt32LE(ROM+coord,coord+7),x=>x.writeUInt32LE(ROM+coord+8,coord+7),
         x=>x.writeUInt16LE(0x6082,take),x=>x.writeUInt16LE(0x1c22,prefixGo+8),

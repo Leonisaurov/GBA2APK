@@ -505,7 +505,9 @@ if(thumbCallbacks){
     actorWaitArms=actorWaitModule.proveArms(rom,phaseChain);
   }
 }
-const animationFenceModule=worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
+const specialVarsRows=scriptRecords?.plans.flatMap(p=>[...p.coordinatePrefixes.values()].flatMap(x=>x.high))??[];
+const specialVarsModule=specialVarsRows.length?require("./script-special-vars"):null;
+const animationFenceModule=specialVarsRows.length||worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
   require("./cart-interval-fence"):null;
 const animationFence=animationFenceModule?.cartridgeFence(rom.length);
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
@@ -2631,6 +2633,7 @@ if (javaDir) {
     experimentalLeaf=require("../experiments/scoped-leaf-foundation/leaf-proof").scopedEmitterPlan(rom,blocks,spec,translateThumb);
     if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
+  let scriptSpecialCells=[],scriptSpecialInstalled=false;
   if(animationFence){
     // These are input spans with owned physical lengths, not decompressed
     // output lengths. This fence records conflicts with known ownership;
@@ -2644,13 +2647,27 @@ if (javaDir) {
     for(const bank of installedBanks)animationFence.protect(bank.source,bank.bytes);
     for(const p of initRanges)animationFence.protect(p.src,(p.ctrl&0x1fffff)*(p.ctrl&0x04000000?4:2));
     for(const [base,rows] of effectCallbacks?.banks??[])animationFence.protect(base,4*rows.length);
-    if(menuText?.backgroundMessageScopes?.length){
+    if(menuText?.backgroundMessageScopes?.length||specialVarsModule){
       for(const p of scriptRecords?.plans??[]){
         for(const a of p.bytes.keys())animationFence.protect(a,1);
         for(const a of p.callbacks.keys())animationFence.protect(a,4);
         for(const a of p.standard?.keys()??[])animationFence.protect(a,4);
       }
-      menuText.finalizeBackgroundMessageSources(animationFence.intersects);
+      if(specialVarsModule){
+        const staged=specialVarsModule.prepare(rom,specialVarsRows,animationFence.intersects),installed=new Set();
+        staged.sites.forEach((guard,site)=>{
+          if(animationFenceModule.replaceOriginalThumbSites(blocks,new Map([[site,guard]]),
+            a=>a>=ROM_BASE&&a-ROM_BASE+2<=rom.length&&romU16(a-ROM_BASE)===0x6808?
+              translateThumb(0x6808,a,null):null,body=>body))installed.add(site);
+        });
+        scriptSpecialInstalled=installed.size>0;
+        const installedCells=staged.cells.filter(c=>installed.has(c.site));
+        const admitted=scriptRecordsModule.admitSpecial(scriptRecords.plans,new Set(installedCells.map(c=>c.cursor-3)));
+        scriptSpecialCells=installedCells.filter(c=>admitted.has(c.cursor-3));
+        scriptSpecialCells.forEach(c=>animationFence.protect(c.cell,4));
+        scriptRecords.plans.forEach(p=>p.provedBytes.forEach(a=>animationFence.protect(a,1)));
+      }
+      if(menuText?.backgroundMessageScopes?.length)menuText.finalizeBackgroundMessageSources(animationFence.intersects);
     }
     if(worldLayout?.hasTileTransitionAssetCandidates){
       const staged=worldLayout.finalizeTileTransitionAssets(animationFence.intersects);
@@ -2709,6 +2726,7 @@ if (javaDir) {
   if(worldLayout?.plans.length||worldLayout?.plans.tileTransitionAssets||worldLayout?.plans.tileTransitionAttrs)
     worldLayoutModule.emit(javaDir,worldLayout.plans);
   if(scriptRecords?.plans.length)scriptRecordsModule.emit(javaDir,scriptRecords.plans);
+  if(scriptSpecialInstalled)specialVarsModule.emit(javaDir,scriptSpecialCells);
   if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size||thumbEnums.bitBanks.size||thumbEnums.recordBanks.size))
     thumbEnumModule.emit(javaDir,thumbEnums.memberships,thumbEnums.flagSets,thumbEnums.bitBanks,thumbEnums.recordBanks);
   if(localThumbPlans.length||localThumbHelpers.length)localThumbModule.emit(javaDir,localThumbPlans,localThumbHelpers);
