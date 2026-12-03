@@ -230,7 +230,7 @@ exports.find=function(rom){
     }
     return plans;
 };
-exports.emit=function(dir,plans){
+exports.emit=function(dir,plans,switches=[]){
     const out=["package com.gba2apk.game;","final class NativeLocalArmDispatch {"];
     plans.forEach((p,i)=>{
         out.push(`static void target${i}(Game g){`);
@@ -252,6 +252,152 @@ exports.emit=function(dir,plans){
                 `private static final int[] SELECT${i}={${c.slots.join(",")}};`);
         }
     });
+    switches.forEach((p,i)=>{
+        if(p.alternate)return;
+        out.push(`static int switchRow${i}(int i){switch(i){`);
+        p.entries.forEach((value,j)=>out.push(`case ${j}:return ${HEX(value)};`));
+        out.push('default:throw new IllegalStateException("fila de salto ARM no traducida");}}');
+    });
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeLocalArmDispatch.java"),out.join("\n")+"\n",{flag:"wx"});
 };
+
+// Exact bounded ARM register-offset switch loads. Discovering these targets
+// does not resolve incoming indirect edges or classify unreferenced words.
+function armCmpImmediate(op){
+    if((op&0xfff0f000)>>>0!==0xe3500000)return null;
+    const index=(op>>>16)&15,count=(imm(op)>>>0)+1;
+    return index<13&&count>=2&&count<=64?{index,count}:null;
+}
+function branchDst(at,op){return at+8+((op<<8)>>6);}
+function armSwitchBase(rom,at,rd){
+    const w=rom.readUInt32LE(at),form=(w&0xfffff000)>>>0;
+    if(form===(0xe28f0000|(rd<<12))>>>0||form===(0xe24f0000|(rd<<12))>>>0)
+        return {offset:at+8+(form&0x00400000?-1:1)*imm(w),literal:null};
+    if(((w&0xff7ff000)>>>0)!==((0xe51f0000|(rd<<12))>>>0))return null;
+    const p=at+8+((w&0x00800000)?1:-1)*(w&4095);
+    if((p&3)||p<MIN||p+4>rom.length)return null;
+    return {offset:rom.readUInt32LE(p)-ROM,literal:p};
+}
+const ARM_SWITCH_LOAD=0xfff00070;
+function armSwitchAt(rom,load){
+    const w=i=>rom.readUInt32LE(i),ins=w(load),mode=(ins&ARM_SWITCH_LOAD)>>>0,
+        byte=mode===0xe7d00000,baseReg=(ins>>>16)&15,index=ins&15,rd=(ins>>>12)&15,
+        scale=(ins>>>7)&31;
+    if((!byte&&mode!==0xe7900000)||baseReg>=13||index>=13||baseReg===index||
+        (byte?rd>=13||scale>3:rd!==15||scale<2||scale>4))return null;
+    let transfer=load,shift=0;
+    if(byte){
+        transfer+=4;
+        if(transfer+4>rom.length)return null;
+        const next=w(transfer);
+        if(((next&0xfffff07f)>>>0)!==((0xe08ff000|rd)>>>0))return null;
+        shift=(next>>>7)&31;
+        if(shift<2||shift>4)return null;
+    }
+    function range(cmp,bounds){
+        // Prove the comparison is the reaching NZCV producer, before any
+        // admitted side effects. Either HI branches outside the corridor or
+        // a single HI default assignment and BXHI terminate exactly that path.
+        let at=cmp+4,defaultAt=null;
+        if(((w(at)&0xff000000)>>>0)===0x8a000000){defaultAt=branchDst(at,w(at));at+=4;}
+        else {
+            if(at+8>load||((w(at)&0xfffff000)>>>0)!==0x83e00000||w(at+4)!==0x812fff1e)return null;
+            at+=8;
+        }
+        if(at>load)return null;
+        let producer=null,start=cmp;
+        for(let q=at;q<load;q+=4){
+            const word=w(q),base=armSwitchBase(rom,q,baseReg);
+            if(base){if(producer)return null;producer=base;continue;}
+            // MOV or MOVS of an immediate after the decision is harmless to
+            // the already established index bound, but keep its real flags.
+            const dest=(word>>>12)&15;
+            if(((word&0xffef0000)>>>0)!==0xe3a00000||dest>=13||dest===index||dest===baseReg)return null;
+        }
+        if(!producer&&cmp>=MIN+4){
+            producer=armSwitchBase(rom,cmp-4,baseReg);
+            if(producer)start=cmp-4;
+            // A normalized index may be built just before the CMP; the
+            // comparison, not SUB flags, owns the unsigned range on the edge.
+            const norm=w(cmp-4),src=(norm>>>16)&15;
+            if(!producer&&cmp>=MIN+8&&src<13&&
+                ((norm&0xfff0f000)>>>0)===((0xe2400000|(index<<12))>>>0)){
+                producer=armSwitchBase(rom,cmp-8,baseReg);
+                if(producer)start=cmp-8;
+            }
+        }
+        if(!producer)return null;
+        const {offset:table,literal}=producer,width=byte?1:4,
+            end=table+((bounds.count-1)<<scale)+width,limit=transfer+4;
+        const overlap=(a,b,c,d)=>a<d&&c<b;
+        if(table<MIN||end>rom.length||(!byte&&(table&3))||
+            overlap(table,end,start,limit)||
+            (literal!==null&&(overlap(literal,literal+4,table,end)||overlap(literal,literal+4,start,limit))))return null;
+        const entry=[],targets=[],{translateARM}=require("./arm.js");
+        function code(at){
+            return at>=MIN&&at+4<=rom.length&&!(at&3)&&
+                !overlap(at,at+4,table,end)&&!overlap(at,at+4,start,limit)&&
+                (literal===null||!overlap(at,at+4,literal,literal+4))&&
+                w(at)!==0&&w(at)!==0xffffffff&&translateARM(w(at),ROM+at)!==null;
+        }
+        if(defaultAt!==null&&!code(defaultAt))return null;
+        for(let i=0;i<bounds.count;i++){
+            const q=table+(i<<scale),v=byte?rom.readUInt8(q):w(q),
+                target=byte?transfer+8+(v<<shift):v-ROM;
+            if(!code(target))return null;
+            entry.push(v);targets.push(ROM+target);
+        }
+        return {byte,site:ROM+load,transfer:ROM+transfer,table:ROM+table,start:ROM+start,
+            index,baseReg,rd,scale,shift,entries:entry,targets};
+    }
+    for(let cmp=load-8;cmp>=Math.max(MIN,load-24);cmp-=4){
+        const bounds=armCmpImmediate(w(cmp));
+        if(bounds&&bounds.index===index){
+            const proof=range(cmp,bounds);
+            if(proof)return proof;
+        }
+    }
+    return null;
+}
+function boundedCandidates(rom,mask,value){
+    if(typeof rom.matchMaskedWords==="function")
+        return rom.matchMaskedWords(mask,value,MIN,rom.length-3,524288);
+    const out=[];
+    for(let p=MIN;p+4<=rom.length;p+=4){
+        if((rom.readUInt32LE(p)&mask)>>>0!==value)continue;
+        if(out.length>=524288)return null;
+        out.push(p);
+    }
+    return out;
+}
+function findBoundedSwitches(rom){
+    const plans=[];
+    for(const value of [0xe7d00000,0xe7900000]){
+        const candidates=boundedCandidates(rom,ARM_SWITCH_LOAD,value);
+        if(!candidates)return [];
+        for(const p of candidates){const q=armSwitchAt(rom,p);if(q)plans.push(q);}
+    }
+    if(!plans.length||plans.length>64)return [];
+    const branches=boundedCandidates(rom,0x0e000000,0x0a000000);
+    if(!branches)return [];
+    // Direct jumps into the interior bypass proofs. Unknown indirect
+    // entrances are not marked resolved; they still face an exact address
+    // and row guard. A direct unproved entry to the whole range remains valid.
+    for(const p of branches){
+        const op=rom.readUInt32LE(p);
+        if(op>>>28===15)continue;
+        const at=ROM+p,target=ROM+branchDst(p,op);
+        for(const q of plans)if(target>q.start&&target<=q.transfer&&
+            (at<q.start||at>q.transfer))q.alternate=true;
+    }
+    return plans;
+}
+function guardBoundedSwitch(plan,i,original){
+    const {index,baseReg,table,rd,byte}=plan;
+    const allowed=`R[${index}]>=0&&R[${index}]<${plan.entries.length}&&R[${baseReg}]==${HEX(table)}`;
+    const read=`NativeLocalArmDispatch.switchRow${i}(R[${index}])`;
+    return `if(${allowed}){${byte?`R[${rd}]=${read};`:`R[15]=${read};goto gba_dispatch;`}}else{${original}}`;
+}
+exports.findBoundedSwitches=findBoundedSwitches;
+exports.guardBoundedSwitch=guardBoundedSwitch;

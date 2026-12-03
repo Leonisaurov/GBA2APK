@@ -109,8 +109,13 @@ const monoTextPlans=monoGlyphModule?monoGlyphModule.findText(rom,monoGlyphPlans)
 monoTextPlans.forEach((p,i)=>monoTextLoads.set(p.site,i));
 const localArmDispatchArg=process.argv.includes("--local-arm-dispatch");
 if(localArmDispatchArg&&!noCartridge)throw new Error("--local-arm-dispatch requiere modo sin cartucho");
-const localArmModule=localArmDispatchArg?require("./local-arm-dispatch"):null;
-const localArmPlans=localArmModule?localArmModule.find(rom):[],localArmLoads=new Map();
+const boundedArmSwitchArg=process.argv.includes("--arm-bounded-switch");
+if(boundedArmSwitchArg&&(!noCartridge||!javaDir))
+  throw new Error("--arm-bounded-switch requiere Java sin cartucho");
+const localArmModule=localArmDispatchArg||boundedArmSwitchArg?require("./local-arm-dispatch"):null;
+const boundedArmSwitches=boundedArmSwitchArg?localArmModule.findBoundedSwitches(rom):[];
+const boundedArmSwitchSites=new Map(boundedArmSwitches.map((p,i)=>[p.site,i]));
+const localArmPlans=localArmDispatchArg?localArmModule.find(rom):[],localArmLoads=new Map();
 const scriptRecordsModule=noCartridge&&javaDir?require("./script-records"):null;
 const worldLayoutModule=noCartridge&&javaDir?require("./world-layout"):null;
 const worldLayout=worldLayoutModule?.prepare(rom);
@@ -1664,6 +1669,14 @@ function buildBlockTop(addr, thumb, queue, auditRoot) {
         for(const i of banksAtSite)for(const target of armStartupBanks[i].externalTargets)seedTarget(target);
       }
       c=scalarField(field,original,c,a);
+      if(boundedArmSwitchSites.has(a)&&c===original&&c!==null){
+        const i=boundedArmSwitchSites.get(a),p=boundedArmSwitches[i];
+        if(!p.alternate){
+          c=localArmModule.guardBoundedSwitch(p,i,c);
+          for(const t of p.targets)seedTarget(t);
+          p.lowered=true;
+        }
+      }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
@@ -2400,7 +2413,7 @@ if (javaDir) {
   if(recordPlans.length)recordModule.emit(javaDir,recordPlans);
   if(armNulText.length)monoGlyphModule.emitNulArm(javaDir,armNulText);
   if(monoGlyphPlans.length||monoPacked.length)monoGlyphModule.emit(javaDir,monoGlyphPlans,monoTextPlans,monoPacked);
-  if(localArmPlans.length)localArmModule.emit(javaDir,localArmPlans);
+  if(localArmPlans.length||boundedArmSwitches.some(p=>p.lowered))localArmModule.emit(javaDir,localArmPlans,boundedArmSwitches);
   if(worldLayout?.plans.length)worldLayoutModule.emit(javaDir,worldLayout.plans);
   if(scriptRecords?.plans.length)scriptRecordsModule.emit(javaDir,scriptRecords.plans);
   if(thumbEnums&&(thumbEnums.memberships.size||thumbEnums.flagSets.size||thumbEnums.bitBanks.size||thumbEnums.recordBanks.size))
@@ -2540,6 +2553,17 @@ if (javaDir) {
       accountThumbTable(call.word?"gcc-signed-word":
         `gcc-${helper.signed?"signed":"unsigned"}-${call.scale===1?"halfword":"byte"}`,call.targets);
     const emittedKeys=new Set(blocks.map(b=>b.key>>>0));
+    if(boundedArmSwitchArg)summary.armBoundedSwitches={
+      scope:"exact static ARM rows, not proof of incoming indirect edges or complete dispatch",
+      sites:boundedArmSwitches.map(p=>({site:p.site,kind:p.byte?"relative-byte":"absolute-word",
+        emitted:!!p.lowered,alternateDirectEntry:!!p.alternate,
+        declaredInteriorEntries:[...(profile.seeds??[]),...(profile.observed??[])].map(s=>{
+          const raw=(s&&typeof s==="object")?s.addr:s;
+          return typeof raw==="number"?raw:parseInt(raw,16);
+        }).filter(t=>t>p.start&&t<=p.transfer),
+        targets:p.targets.length,
+        emittedTargets:p.targets.filter(t=>emittedKeys.has(t)).length}))
+    };
     summary.thumbTables={
       scope:"statically recognized local dispatch tables and GCC calls in compiler discovery, not runtime reachability or complete inventory",
       families:Object.fromEntries(Array.from(thumbTableCounts).sort(([a],[b])=>a.localeCompare(b)).map(([kind,row])=>[
