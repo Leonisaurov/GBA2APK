@@ -16,6 +16,14 @@ public final class SignedRowThumbSwitchProbe {
                 throw new AssertionError("unexpected branch for signed selector "+state);
         }
         Game g=new Game(new byte[0]);
+        final int[] hits={0};
+        g.wordObserver=(read,address,value)->{
+            if(!read||address!=v[6]+4||value!=v[4]+4)throw new AssertionError("wrong table bus event");
+            hits[0]++;
+        };
+        g.R[v[2]]=v[6]+4;NativeLocalThumbDispatch.B0.target0(g);
+        if(g.R[v[2]]!=v[4]+4||hits[0]!=1)throw new AssertionError("missing observing table read");
+        g.wordObserver=null;
         g.ww(v[0]+0x40,0x11223344);g.R[v[2]]=v[0]+0x40;
         NativeLocalThumbDispatch.B0.target0(g);
         if(g.R[v[2]]!=0x11223344)throw new AssertionError("must use live off-table bus address");

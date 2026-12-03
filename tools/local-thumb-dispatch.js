@@ -827,7 +827,8 @@ exports.emit=function(dir,plans,helpers=[]){
         (p.values||p.targets).forEach((target,n)=>{
             const value=p.loadOffset===undefined?HEX(target):
                 `g.${p.scale?"readProvedCartHalf":"readProvedCartByte"}(g.R[${p.rd}]+${p.loadOffset},${HEX(target)})`;
-            out.push(`case ${n}:g.R[${p.rd}]=${value};return;`);
+            out.push(`case ${n}:g.R[${p.rd}]=${p.effectiveReadOnMiss?
+                `g.readProvedCartWord(g.R[${p.rd}],${value})`:value};return;`);
         });
         out.push('default:throw new AssertionError("selector Thumb");}}');
         if((i&31)===31||i+1===plans.length)out.push("}");

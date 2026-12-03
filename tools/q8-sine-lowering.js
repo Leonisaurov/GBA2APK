@@ -41,6 +41,13 @@ function prepare(rom){
                 // ADD/SUB immediate retain the low-register provenance; CMP writes none.
             }else if(fmt===0x2000||fmt===0x4800)mark((v>>>8)&7,false);
             else if(fmt<=0x1000)mark(d,fmt===0&&t===0&&((v>>>9)&3)===0&&ptr(s));
+            else if((v&0xfc00)===0x4000){
+                // Scalar Thumb ALU instructions do not touch the other
+                // low registers. A MUL/NEG/etc may destroy a pointer in
+                // its own destination; TST/CMP/CMN only update flags.
+                const alu=v>>>6&15;
+                if(alu!==8&&alu!==10&&alu!==11)mark(d,false);
+            }
             else if(fmt===0x8800||(v&0xfe00)===0x5a00||(v&0xfe00)===0x5e00){
                 const immediate=fmt===0x8800,signed=(v&0xfe00)===0x5e00;
                 if(immediate?ptr(s):ptr(s)!==ptr(t)){
