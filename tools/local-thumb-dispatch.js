@@ -675,6 +675,30 @@ exports.inspect=function(rom,p,receipt){
             }
         }
     }
+    // A compact indexed row variant takes one live signed halfword.
+    // Admit its isolated WRAM base literal, not the mutable row value.
+    if(prefixLiteral<0&&cmpAt>=0xc0+20&&fallback!==null&&h(cmpAt+2)===0xd900&&
+        (h(cmpAt+4)&0xf800)===0xe000){
+        const q=cmpAt-20,push=h(q),narrow=h(q+2),ux=h(q+4),
+            scale=h(q+6),times5=h(q+8),times40=h(q+10),ldr=h(q+12),rowAdd=h(q+14),
+            mov=h(q+16),read=h(q+18);
+        const temp=narrow&7,idx=ux&7,scaled=scale&7,off=times40&7,base=(ldr>>>8)&7,
+            row=rowAdd&7,offsetReg=(mov>>>8)&7,field=mov&255,
+            at=((q+16)&~3)+4*(ldr&255);
+        const sum=(ins,x,y,d)=>x!==y&&(ins===(0x1800|x<<6|y<<3|d)||ins===(0x1800|y<<6|x<<3|d));
+        if((push&0xff00)===0xb500&&row>=4&&(push&(1<<row))&&
+            [temp,idx,scaled,off,base,offsetReg,selector].every(r=>r<4)&&
+            narrow===(0x0600|temp)&&ux===(0x0e00|temp<<3|idx)&&
+            scale===(0x0080|idx<<3|scaled)&&sum(times5,idx,scaled,scaled)&&
+            times40===(0x00c0|scaled<<3|off)&&(ldr&0xf800)===0x4800&&sum(rowAdd,base,off,row)&&
+            (mov&0xf800)===0x2000&&field<40&&!(field&1)&&
+            read===(0x5e00|offsetReg<<6|row<<3|selector)&&at>=next&&at+4<=pool){
+            const ptr=w(at),end=ptr+40*256;
+            if((ptr&3)===0&&(ptr>=0x02000000&&end<=0x02040000||ptr>=0x03000000&&end<=0x03007ffc)){
+                prefixLiteral=at;signedRowPrefix=true;
+            }
+        }
+    }
     // A separated 40-byte row derivation has two live signed reads.
     // The first permits an in-place zero-to-initial update; the second,
     // not the saved value or the row base, drives the unsigned switch.

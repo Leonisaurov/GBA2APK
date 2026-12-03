@@ -55,6 +55,7 @@ jobs:
           node tools/tests/dual-literal-publisher.js --jvm
           node tools/tests/task-lookup-miss-ff.js
           bash java/check-separated-signed-row-thumb-switch.sh
+          bash java/check-one-read-signed-row-thumb-switch.sh
           q8_fixtures=$(mktemp -d)
           node tools/tests/q8-sine.js "$q8_fixtures"
           rm -r -- "$q8_fixtures"
