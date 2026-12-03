@@ -5,7 +5,7 @@ const sx=(v,b)=>(v<<(32-b))>>(32-b);
 const ram=a=>Number.isInteger(a)&&a>=0&&a<=0xffffffff&&((a>>>24)===2?
   0x02000000+(a&0x3ffff):(a>>>24)===3?0x03000000+(a&0x7fff):null);
 const requireProof=(b,m)=>{if(!b)throw Error(m);};
-function descriptor(rom,{entry,scan,advance,slotExpected,knownSideBranches}){
+function descriptor(rom,{entry,scan,advance,slotExpected,knownSideBranches,prefixOnly}){
   const fail=reason=>({status:'unknown',reason});
   const read=(a,n)=>{
     requireProof(Number.isInteger(a)&&a>=ROM&&a+n<=ROM+rom.length&&!(a&(n-1)),'bounds');
@@ -74,6 +74,7 @@ function descriptor(rom,{entry,scan,advance,slotExpected,knownSideBranches}){
     };
     const jump=targetOfBL(pc+14), ret=pc+18;
     requireProof(half(jump)===(0x4700|slotData<<3),'unproved scheduler veneer');
+    if(prefixOnly)return {status:"prefix-diagnostic",base:physical,count:max+1,stride,slot:field,active};
     let postCall='immediate-latch';
     if(ret!==advance){
       requireProof(ret+16===advance&&Array.isArray(knownSideBranches),'unproved post-call extent or entries');
