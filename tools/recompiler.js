@@ -85,6 +85,9 @@ if (profile !== null && (!profile || typeof profile !== "object" ||
   throw new Error("El perfil requiere los arrays seeds y relocations");
 }
 const reserveDirectFrontier=process.argv.includes("--reserve-direct-frontier");
+const reserveThumbFrontier=process.argv.includes("--reserve-direct-frontier-thumb");
+if(reserveThumbFrontier&&!reserveDirectFrontier)
+  throw Error("--reserve-direct-frontier-thumb requiere --reserve-direct-frontier");
 if(reserveDirectFrontier&&(!noCartridge||!javaDir||!auditPath||!profile||
     profile.seeds.length||profile.relocations.length||Object.keys(profile).some(k=>k!=="seeds"&&k!=="relocations")))
   throw Error("--reserve-direct-frontier requiere Java sin cartucho, --audit y perfil vacío");
@@ -1975,7 +1978,8 @@ function drain(queue, stop, phase) {
     const reserve=Math.min(32,Math.floor((stop-blocks.length)/8));
     if(reserve>0){
       directFrontierAudit=require("./bounded-direct-frontier").drain({queue,limit:stop,phase,
-        buildBlockTop,notePendingDirect,blocks,visited,discarded,keyAt,entryTarget,romU32,romLength:rom.length,reserve});
+        buildBlockTop,notePendingDirect,blocks,visited,discarded,keyAt,entryTarget,romU32,romLength:rom.length,reserve,
+        ...(reserveThumbFrontier?{thumbProof:{romU16,erasedTail}}:{})});
       return;
     }
   }
@@ -2705,7 +2709,10 @@ if (javaDir) {
         `gcc-${helper.signed?"signed":"unsigned"}-${call.scale===1?"halfword":"byte"}`,call.targets);
     const emittedKeys=new Set(blocks.map(b=>b.key>>>0));
     if(reserveDirectFrontier)summary.boundedDirectFrontier={
-      scope:"optional phase-A ARM-only scheduling; potential returns, no new roots or global reachability claim",
+      scope:reserveThumbFrontier?
+        "optional phase-A ARM and linked Thumb scheduling; no new roots or global reachability claim":
+        "optional phase-A ARM-only scheduling; potential returns, no new roots or global reachability claim",
+      ...(reserveThumbFrontier?{thumbScope:"bounded same-mode encoded Thumb B/Bcond/BL targets only; ARM literal BX propagates trust without reservation"}:{}),
       ...(directFrontierAudit??{status:"no-reservable-capacity"}),
     };
     if(rootedArmSwitchAudit)summary.armRootedSwitches={
