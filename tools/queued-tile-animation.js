@@ -36,7 +36,7 @@ UMOD_NONZERO.push(0xbc10,0x46f7);
 const over=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom){
     const fits=(a,n)=>a>=HEADER&&a<=rom.length-n, h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
-    const sites=new Map(),plans=[],publications=new Map(),transfers=new Map(),protectedSpans=[],smallAtlases=[];
+    const sites=new Map(),plans=[],publications=new Map(),transfers=new Map(),protectedSpans=[],tileAtlases=[];
     const pack=()=>({sites,plans,publications,transfers});
     function admitPage(plan,index,cal,prod,drain,count,rows){
         const first=plan.entries[index]-BASE,n=plan.bytes,tiles=[];
@@ -115,24 +115,17 @@ function prepare(rom){
         sites.set(BASE+a+16,c);
         const plan={site:BASE+a+16,source:table.v,destination:dest.v,bytes:n,entries};
         protectedSpans.push([tab,32],...spans);
-        // A distinct proof for the atlas's initial 48-tile page only.
-        // A later page may alias the pointer table and is never admitted by
-        // the pointer-lookup proof. Leave original queue/DMA for all others.
+        // Collect typed 4bpp atlases only on a complete, word-aligned
+        // contiguous pointer shape. Defer per-page ownership until all
+        // recognized peer vectors and code have fenced their intervals.
         const first=entries[0]-BASE;
-        if(n===48*32&&!(first&3)&&entries.every((x,i)=>x===entries[0]+i*n)&&
-            !over(first,n,tab,32)){
-            plan.initialPage=admitPage(plan,0,cal,prod,drain,count,rows);
-        }
-        // Collect the independently recognized 18-tile atlas until all
-        // peer tables, their live code and literal pools are known.
-        if(n===18*32&&!(first&3)&&entries.every((x,i)=>x===entries[0]+i*n))
-            smallAtlases.push({plan,cal,prod,drain,count,rows});
+        if((n===48*32||n===18*32)&&!(first&3)&&entries.every((x,i)=>x===entries[0]+i*n))
+            tileAtlases.push({plan,cal,prod,drain,count,rows});
         plans.push(plan);
         if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
     }
-    // The five-frame atlas is separate from the bitmask readers. All five
-    // pointer lanes remain visible, but only its first four-tile page has
-    // an independent materialization proof and can be published to DMA.
+    // The five-frame four-tile atlas has a separate modulo reader and
+    // exact queue proof; it still uses the same per-page ownership test.
     for(const p of find(rom,0xffff,0x2105,HEADER+8,rom.length-28)){
         const a=p-8;
         if(!match(a,MODULO_READER))continue;
@@ -161,19 +154,18 @@ function prepare(rom){
         if(sites.has(site))continue;
         sites.set(site,c);
         const plan={site,source:table.v,destination:dest.v,bytes:n,entries,modulo:5};
-        // The full contiguous source extent was fenced from all live
-        // code, literal pools and the table; the initial 4bpp page cannot
-        // alias any other selected tile row. Keep later rows pointer-only.
-        plan.initialPage=admitPage(plan,0,a+26,prod,drain,count,rows);
+        // This scanner additionally proves the full five-page extent
+        // disjoint from its own code and table. Still protect peer spans.
+        tileAtlases.push({plan,cal:a+26,prod,drain,count,rows});
         protectedSpans.push([tab,t],...spans);
         plans.push(plan);
         if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
     }
-    // The 576-byte atlas uses 18 4bpp tiles per selected row. Every
-    // page has a distinct aligned physical source and may have different
-    // ownership: reject contact with any proved code, pool, or vector
-    // independently while retaining the original resolved pointer lane.
-    for(const {plan,cal,prod,drain,count,rows} of smallAtlases){
+    // Every 4bpp page has its own physical source. Reject any contact
+    // with proved code, pools or vectors independently: in particular a
+    // final page can partly alias its own vector while earlier pages are
+    // disjoint. Never discard the already-proved original pointer lane.
+    for(const {plan,cal,prod,drain,count,rows} of tileAtlases){
         if(plans.some(peer=>peer!==plan&&over(plan.destination,plan.bytes,peer.destination,peer.bytes)))continue;
         for(let i=0;i<plan.entries.length;i++){
             const first=plan.entries[i]-BASE;
