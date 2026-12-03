@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),
     {execFileSync}=require("node:child_process"),{prepare}=require("../queued-tile-animation");
 const BASE=0x08000000,root=path.resolve(__dirname,"../.."),jvm=process.argv.includes("--jvm"),
-    onlyModulo=process.argv.includes("--modulo-only"),
+    onlyModulo=process.argv.includes("--modulo-only"),only576=process.argv.includes("--atlas576-only"),
     tmp=jvm?fs.mkdtempSync(path.join(process.env.TMPDIR||os.tmpdir(),"queued-tile-")):null;
 try{
 for(const [id,a,count,rows,vid,size] of [
@@ -11,9 +11,10 @@ for(const [id,a,count,rows,vid,size] of [
     [2,0x672,0x02001109,0x03001800,0x06004c00,1536],
     [3,0x902,0x0200108a,0x03001900,0x06006780,128],
     [4,0xd40,0x03000de1,0x02002900,0x06000800,128],
+    [5,0x11a2,0x030012ba,0x02002a10,0x06001220,576],
 ]){
     const modulo=size===128,ways=modulo?5:8;
-    if(onlyModulo&&!modulo)continue;
+    if(onlyModulo&&!modulo||only576&&size!==576)continue;
     const rom=Buffer.alloc(0x8000),q=a+0x100,d=a+0x200,k=a+0x300,boot=0x240,ret=0x2a0,t=0x2000,
         tab=t+ways*size-(id?0:32),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v>>>0,p),
         seq=(p,x)=>x.forEach((v,i)=>h(p+2*i,v)),pool=p=>(p+99)&~3,
@@ -57,7 +58,8 @@ for(const [id,a,count,rows,vid,size] of [
         0x7030,0xbc70,0xbc01,0x4700]);
     literal(d+4,4,pool(d),count);literal(d+14,2,pool(d)+4,0x040000d4);literal(d+16,1,pool(d)+8,rows);
     for(let i=0;i<ways;i++)w(tab+i*4,BASE+t+i*size);
-    for(let i=0;i<size;i++)rom[t+i]=(i*17+10)&255;
+    for(let j=0;j<(size===576?8:1);j++)
+        for(let i=0;i<size;i++)rom[t+j*size+i]=(i*17+10+j*19)&255;
     const p=prepare(rom);
     assert.equal(p.plans.length,1);assert.equal(p.plans[0].bytes,size);assert.equal(p.plans[0].destination,vid);
     assert.match(p.sites.get(slot),/readProvedCartWord/);assert.doesNotMatch(p.sites.get(slot),/DMA|writeTyped/);
@@ -77,6 +79,34 @@ for(const [id,a,count,rows,vid,size] of [
         const rejected=prepare(scattered);
         assert.equal(rejected.plans.length,modulo?0:1);
         assert.equal(rejected.publications.size,0);assert.equal(rejected.transfers.size,0);
+    }else if(size===576){
+        const pages=p.plans[0].materialPages;
+        assert.equal(pages.length,8);
+        assert.deepEqual(pages.map(page=>page.source),p.plans[0].entries);
+        for(const page of pages){
+            assert.equal(page.bytes,576);assert.equal(page.pixels.length,1152);
+            assert.equal(page.publish,BASE+q+62);assert.equal(page.drain,BASE+d+36);
+        }
+        assert.equal(p.transfers.get(pages[0].drain).length,8);
+        assert(p.transfers.get(pages[0].drain).every(term=>term.includes("R[0]==0x80000120")));
+        const addPeer=(tabAt,dest)=>{
+            const b=Buffer.from(rom),x=a+0x300,g=pool(x),dlt=q-(x+24)-4;
+            const op=[0xb500,0x0400,0x4a00|((g-((x+8)&~3))>>2),0x21e0,0x02c9,0x4001,0x0b89,0x1889,
+                0x6808,0x4900|(((g+4)-((x+22)&~3))>>2),0x2230,0x0052,
+                0xf000|((dlt>>12)&2047),0xf800|((dlt>>1)&2047),0xbc01,0x4700];
+            op.forEach((v,i)=>b.writeUInt16LE(v,x+2*i));
+            b.writeUInt32LE(BASE+tabAt,g);b.writeUInt32LE(dest,g+4);
+            for(let i=0;i<8;i++)b.writeUInt32LE(BASE+0x5000+i*96,tabAt+i*4);
+            return prepare(b);
+        };
+        const adjacent=addPeer(tab+32,vid+576),hit=addPeer(t+576,vid+576),
+            badDest=addPeer(tab+32,vid+32);
+        for(const m of [adjacent,hit,badDest])assert.equal(m.plans.length,2);
+        const own=m=>m.plans.find(v=>v.bytes===576);
+        assert.equal(own(adjacent).materialPages.length,8);
+        assert.deepEqual(own(hit).materialPages.map(page=>page.source),pages.filter((_,i)=>i!==1).map(page=>page.source));
+        assert.equal(own(badDest).materialPages,undefined);
+        assert.equal(badDest.transfers.size,0);
     }else {assert.equal(p.publications.size,0);assert.equal(p.transfers.size,0);}
     const readerControls=modulo?[
         [a+2,0x03c0],[a+8,0x2104],[a+16,0x0bc0],[a+20,0x6840],[a+24,0x2281],
@@ -135,7 +165,30 @@ public class Probe {
                     " expected "+Integer.toHexString(source+size*ordinal));
         }
         System.out.println("PASS "+selectors.length+" detached selector paths including queue 19→20 and full rejection");
-        if(size==1536||size==128){
+        if(size==576){
+            for(int page=0;page<8;page++){
+                Game g=new Game(new byte[0]);g.R[0]=0x6abc01f8|page;g.R[6]=1;
+                g.wh(dest-2,0x4567);g.wh(dest+size,0x7654);g.stepFrame(280896);
+                if(g.rb(count)!=0||g.R[7]!=9||g.rh(dest-2)!=0x4567||g.rh(dest+size)!=0x7654)
+                    throw new AssertionError("drain tail/neighbor changed for page "+page);
+                for(int off=0;off<size;off+=2){
+                    int expected=((off*17+10+page*19)&255)|((((off+1)*17+10+page*19)&255)<<8);
+                    if(g.rh(dest+off)!=expected)throw new AssertionError("tile mismatch "+page+"/"+off);
+                }
+            }
+            Game wrong=new Game(new byte[0]);wrong.R[0]=1;wrong.R[6]=1;wrong.wh(dest,0x3256);
+            wrong.beginIndexedTileCopy(${BASE+tab+4},-1,4,new String[]{pixels4(source+8*size)});
+            try {wrong.stepFrame(280896);throw new AssertionError("neighbor source got DMA authority");}
+            catch(IllegalStateException expected){
+                if(!expected.getMessage().contains("cartucho no traducida")||
+                    wrong.rw(rows)!=source+8*size||wrong.rh(dest)!=0x3256)throw expected;
+            }
+            Game overlaid=new Game(new byte[0]);overlaid.R[0]=1;overlaid.R[6]=1;
+            overlaid.beginIndexedTileCopy(source+size,-1,2,new String[]{"fedc"});overlaid.stepFrame(280896);
+            if(overlaid.rh(dest)!=0xcdef||overlaid.rh(dest+2)!=0x503f)
+                throw new AssertionError("page1 did not preserve source overlay precedence");
+            System.out.println("PASS all eight 576-byte pages drain precisely (including slot 1), forbidden adjacent source writes nothing");
+        }else if(size==1536||size==128){
             Game g=new Game(new byte[0]);
             g.R[0]=size==128?0x6abcffff:0x6abc01f8;g.R[6]=0x10;
             g.wh(dest-2,0x4567);g.wh(dest+size,0x7654);
@@ -179,6 +232,6 @@ public class Probe {
     execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...runtime,probe],{stdio:"inherit"});
     execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }
-console.log(onlyModulo?"PASS two relocated modulo deferred tile atlases, first page only, width, divisor, body, and adjacent lane controls":
-    "PASS five relocated deferred tile descriptors (four initial material proofs), including neighboring and malformed atlas controls");
+console.log(only576?"PASS two relocated 576-byte atlases, eight bounded pages and protected peer source/destination controls":onlyModulo?"PASS two relocated modulo deferred tile atlases, first page only, width, divisor, body, and adjacent lane controls":
+    "PASS six relocated deferred tile descriptors (four initial material proofs and two complete 576-byte atlases), including neighboring and malformed atlas controls");
 }finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}

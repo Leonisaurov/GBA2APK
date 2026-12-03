@@ -11,7 +11,7 @@ overlap its pointer table.
 Both canonical WRAM layouts publish two complete 12-byte queue rows at
 different times; the second proven append keeps the first valid. No
 transfer occurs until the original DMA3 immediate count/control word.
-Each valid row transfers exactly 1536 bytes and updates normal DMA
+Each valid row transfers exactly its proved byte count and updates normal DMA
 cursors / enable / IF. The test-only Program has two scoped text bytes;
 a live tile overlay supersedes a byte of that text and typed backing,
 while existing text padding and untouched backing retain precedence.
@@ -28,10 +28,11 @@ receipt; the emitted caller must use its original fallback on a miss.
 This test does not implement the source scanner or prove title-specific
 publication or runtime route, async hardware timing, Android or Link.
 
-Two scoped original resource lengths only: 1536 and 128 bytes, derived
+Three scoped resource lengths only: 1536, 128 and 576 bytes, derived
 from the live row receipt, not from a caller's array length. Both queue
-orders and both WRAM layouts are tested. A short receipt requires the
-original 0x80000040 halfword control; exact backing is 256 hex chars.
-A long receipt continues to require 0x80000300 and its existing payload.
-Unsupported producer lengths, cross-length consumers, extra or missing
-bytes, and changed count or width leave the previous receipts untouched.
+orders and both WRAM layouts are tested. Each mixed queue contains three
+rows sharing one source pointer but targeting separate VRAM spans.
+The original halfword controls are 0x80000300, 0x80000040 and
+0x80000120, respectively. Unsupported producer lengths, cross-length
+controls with the same source, extra or missing bytes, and changed
+count or width leave prior receipts untouched and generate no bus traffic.

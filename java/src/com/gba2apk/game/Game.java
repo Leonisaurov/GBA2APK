@@ -1589,7 +1589,7 @@ public final class Game {
         return true;
     }
     private static final int QUEUED_TILE_ROWS=20,QUEUED_TILE_STRIDE=12;
-    private static boolean queuedTileLength(int bytes){return bytes==1536||bytes==128;}
+    private static boolean queuedTileLength(int bytes){return bytes==1536||bytes==128||bytes==576;}
     private static int queuedTileControl(int bytes){return 0x80000000|(bytes>>>1);}
     private static final class QueuedTileReceipt {
         final int source,dest,bytes;

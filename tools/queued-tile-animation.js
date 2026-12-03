@@ -36,10 +36,10 @@ UMOD_NONZERO.push(0xbc10,0x46f7);
 const over=(a,n,b,m)=>a<b+m&&b<a+n;
 function prepare(rom){
     const fits=(a,n)=>a>=HEADER&&a<=rom.length-n, h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
-    const sites=new Map(),plans=[],publications=new Map(),transfers=new Map();
+    const sites=new Map(),plans=[],publications=new Map(),transfers=new Map(),protectedSpans=[],smallAtlases=[];
     const pack=()=>({sites,plans,publications,transfers});
-    function admitInitialPage(plan,cal,prod,drain,count,rows){
-        const first=plan.entries[0]-BASE,n=plan.bytes,tiles=[];
+    function admitPage(plan,index,cal,prod,drain,count,rows){
+        const first=plan.entries[index]-BASE,n=plan.bytes,tiles=[];
         for(let j=0;j<n;j+=32){
             let pixels="";
             for(let b=0;b<32;b++){
@@ -48,10 +48,10 @@ function prepare(rom){
             }
             tiles.push(pixels);
         }
-        plan.initialPage={source:plan.entries[0],destination:plan.destination,bytes:n,pixels:tiles.join(""),
+        const page={source:plan.entries[index],destination:plan.destination,bytes:n,pixels:tiles.join(""),
             queueLink:(BASE+cal+4)|1,publish:BASE+prod+62,drain:BASE+drain.a+36,
             count:count.v,rows:rows.v};
-        const page=plan.initialPage,countAddr=hex(page.count),rowBase=hex(page.rows),
+        const countAddr=hex(page.count),rowBase=hex(page.rows),
             src=hex(page.source),dst=hex(page.destination),control=hex((0x80000000|(n>>>1))>>>0);
         const append=(map,site,code)=>{
             let terms=map.get(site);if(!terms)map.set(site,terms=[]);
@@ -65,6 +65,7 @@ function prepare(rom){
         // atlas family can consume only its own exact halfword control.
         append(transfers,page.drain,
             `(R[0]==${control}&&R[4]==${countAddr}&&R[6]==${countAddr}&&g.writeQueuedTileDma(R[2]+8,R[0],${countAddr},${rowBase},R[3],R[1],${src},${dst},"${page.pixels}"))`);
+        return page;
     }
     const match=(a,seq)=>fits(a,seq.length*2)&&seq.every((v,i)=>{
         const mask=(v&0xf800)===LOAD||v===0x2200?0xff00:v===BL||v===TAIL?0xf800:0xffff;
@@ -113,14 +114,19 @@ function prepare(rom){
         c+="}R[0]=g.readProvedCartWord(R[1],v);}else R[0]=g.rw(R[1]);}";
         sites.set(BASE+a+16,c);
         const plan={site:BASE+a+16,source:table.v,destination:dest.v,bytes:n,entries};
+        protectedSpans.push([tab,32],...spans);
         // A distinct proof for the atlas's initial 48-tile page only.
         // A later page may alias the pointer table and is never admitted by
         // the pointer-lookup proof. Leave original queue/DMA for all others.
         const first=entries[0]-BASE;
         if(n===48*32&&!(first&3)&&entries.every((x,i)=>x===entries[0]+i*n)&&
             !over(first,n,tab,32)){
-            admitInitialPage(plan,cal,prod,drain,count,rows);
+            plan.initialPage=admitPage(plan,0,cal,prod,drain,count,rows);
         }
+        // Collect the independently recognized 18-tile atlas until all
+        // peer tables, their live code and literal pools are known.
+        if(n===18*32&&!(first&3)&&entries.every((x,i)=>x===entries[0]+i*n))
+            smallAtlases.push({plan,cal,prod,drain,count,rows});
         plans.push(plan);
         if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
     }
@@ -158,9 +164,24 @@ function prepare(rom){
         // The full contiguous source extent was fenced from all live
         // code, literal pools and the table; the initial 4bpp page cannot
         // alias any other selected tile row. Keep later rows pointer-only.
-        admitInitialPage(plan,a+26,prod,drain,count,rows);
+        plan.initialPage=admitPage(plan,0,a+26,prod,drain,count,rows);
+        protectedSpans.push([tab,t],...spans);
         plans.push(plan);
         if(plans.length>16)return {sites:new Map(),plans:[],publications:new Map(),transfers:new Map()};
+    }
+    // The 576-byte atlas uses 18 4bpp tiles per selected row. Every
+    // page has a distinct aligned physical source and may have different
+    // ownership: reject contact with any proved code, pool, or vector
+    // independently while retaining the original resolved pointer lane.
+    for(const {plan,cal,prod,drain,count,rows} of smallAtlases){
+        if(plans.some(peer=>peer!==plan&&over(plan.destination,plan.bytes,peer.destination,peer.bytes)))continue;
+        for(let i=0;i<plan.entries.length;i++){
+            const first=plan.entries[i]-BASE;
+            if(protectedSpans.some(([x,n])=>over(first,plan.bytes,x,n)))continue;
+            const page=admitPage(plan,i,cal,prod,drain,count,rows);
+            if(!plan.materialPages)plan.materialPages=[];
+            plan.materialPages.push(page);
+        }
     }
     return pack();
 }

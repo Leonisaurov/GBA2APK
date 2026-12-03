@@ -120,53 +120,64 @@ public final class Probe {
         regs(g,SRC);
         check(transfer(g,q,0,SRC,A),"bad uses leave receipt untouched");
     }
-    static void mixed(int[] q,boolean smallFirst){
-        final int shortBytes=128,shortControl=0x80000040,shortDest=0x06004000;
-        final String shortPixels=A.substring(0,shortBytes*2);
-        int shortIndex=smallFirst?0:1,longIndex=1-shortIndex;
-        Game g=fresh();g.wh(shortDest-2,0x3223);g.wh(shortDest+shortBytes,0xa55a);
-        g.wh(DEST-2,0xa55a);g.wh(DEST+BYTES,0x5aa5);
-        for(int i=0;i<2;i++){
-            if(i==longIndex){publish(g,q,i,SRC2);continue;}
-            int a=row(q,i);g.ww(a,SRC);g.ww(a+4,shortDest);
-            for(int bad:new int[]{126,130,256}){
+    static void mixed(int[] q,boolean reverse){
+        final int[] lengths=reverse?new int[]{576,128,1536}:new int[]{1536,128,576};
+        final int[] controls=reverse?new int[]{0x80000120,0x80000040,CTRL}:new int[]{CTRL,0x80000040,0x80000120};
+        Game g=fresh();
+        for(int i=0;i<lengths.length;i++){
+            int bytes=lengths[i],dst=DEST+0x800*i,a=row(q,i);
+            g.wh(dst-2,0x3223);g.wh(dst+bytes,0xa55a);
+            // Same source for all sizes: an exact address match alone proves nothing.
+            g.ww(a,SRC);g.ww(a+4,dst);
+            for(int bad:new int[]{126,130,256,574,578}){
                 g.wh(a+8,bad);
-                check(!g.publishQueuedTileCount(q[0],i+1,q[0],q[1],i,SRC,shortDest,bad),"unsupported byte count "+bad);
+                check(!g.publishQueuedTileCount(q[0],i+1,q[0],q[1],i,SRC,dst,bad),"unsupported byte count "+bad);
                 check(g.rb(q[0])==i,"rejected publication changed count");
             }
-            g.wh(a+8,shortBytes);
-            check(g.publishQueuedTileCount(q[0],i+1,q[0],q[1],i,SRC,shortDest,shortBytes),"short publish");
+            g.wh(a+8,bytes);
+            check(g.publishQueuedTileCount(q[0],i+1,q[0],q[1],i,SRC,dst,bytes),"mixed publish");
         }
-        check(g.rb(q[0])==2&&g.rh(shortDest)==0&&g.rh(DEST)==0&&g.rw(CNT)==0,"mixed publications must not transfer eagerly");
         g.beginIndexedTileCopy(SRC+1,0x080000d1,1,new String[]{"6a"});
-        for(int i=0;i<2;i++){
-            if(i==longIndex){
-                regs(g,SRC2);
-                check(!g.writeQueuedTileDma(CNT,shortControl,q[0],q[1],i,row(q,i),SRC2,DEST,shortPixels),
-                    "short count cannot use long receipt");
-                check(transfer(g,q,i,SRC2,B),"mixed long transfer");
-                readableResult(g,2,false);
-                continue;
+        check(g.rb(q[0])==3&&g.rw(CNT)==0,"mixed publications must not transfer eagerly");
+        for(int i=0;i<lengths.length;i++)check(g.rh(DEST+0x800*i)==0,"no eager pixel write");
+        for(int i=0;i<lengths.length;i++){
+            int bytes=lengths[i],control=controls[i],dst=DEST+0x800*i,a=row(q,i);
+            String exact=A.substring(0,bytes*2);
+            g.ww(SAD,SRC);g.ww(DAD,dst);
+            int[] bus={0,0};
+            g.iwramReadObserver=address->bus[1]++;
+            g.wordObserver=(read,address,word)->{
+                int event=bus[0]++;
+                check(event==0&&read&&address==SAD&&word==SRC||
+                      event==1&&read&&address==DAD&&word==dst||
+                      event==2&&!read&&address==CNT&&word==control,"unexpected mixed word-bus order");
+            };
+            for(int n=0;n<controls.length;n++){
+                if(n==i)continue;
+                check(!g.writeQueuedTileDma(CNT,controls[n],q[0],q[1],i,a,SRC,dst,A.substring(0,lengths[n]*2)),
+                    "same-pointer cross-length receipt");
+                check(!g.writeQueuedTileDma(CNT,controls[n],q[0],q[1],i,a,SRC,dst,exact),
+                    "same-pointer cross-length control");
             }
-            g.ww(SAD,SRC);g.ww(DAD,shortDest);
-            for(int bad:new int[]{CTRL,shortControl-1,shortControl+1,0x84000040}){
-                check(!g.writeQueuedTileDma(CNT,bad,q[0],q[1],i,row(q,i),SRC,shortDest,shortPixels),
+            for(int bad:new int[]{control-1,control+1,control|0x04000000}){
+                check(!g.writeQueuedTileDma(CNT,bad,q[0],q[1],i,a,SRC,dst,exact),
                     "mismatched control "+Integer.toHexString(bad));
             }
-            for(String bad:new String[]{shortPixels.substring(2),shortPixels+"12",A}){
-                check(!g.writeQueuedTileDma(CNT,shortControl,q[0],q[1],i,row(q,i),SRC,shortDest,bad),
+            for(String bad:new String[]{exact.substring(2),exact+"12"}){
+                check(!g.writeQueuedTileDma(CNT,control,q[0],q[1],i,a,SRC,dst,bad),
                     "mismatched payload length");
             }
-            check(g.rh(shortDest)==0&&g.rh(CNT+2)==0,"bad trigger wrote VRAM or armed DMA");
-            check(g.writeQueuedTileDma(CNT,shortControl,q[0],q[1],i,row(q,i),SRC,shortDest,shortPixels),
-                "mixed short transfer");
-            for(int n=0;n<shortBytes;n++){
+            check(bus[0]==0&&bus[1]==0&&g.rh(dst)==0&&g.rh(CNT+2)==0,"bad trigger observed or changed state");
+            check(g.writeQueuedTileDma(CNT,control,q[0],q[1],i,a,SRC,dst,exact),"mixed transfer");
+            check(bus[0]==3&&bus[1]==0,"expected only original DMA register traffic");
+            g.wordObserver=null;g.iwramReadObserver=null;
+            for(int n=0;n<bytes;n++){
                 int expected=n==0?0x51:n==1?0xa6:lane(1,n);
-                check(g.rb(shortDest+n)==expected,"wrong short overlay/data lane "+n);
+                check(g.rb(dst+n)==expected,"wrong mixed overlay/data lane "+n);
             }
-            check(g.rh(shortDest-2)==0x3223&&g.rh(shortDest+shortBytes)==0xa55a&&
-                g.dmaSrc[3]==SRC+shortBytes&&g.dmaDst[3]==shortDest+shortBytes&&g.rh(CNT)==64&&
-                g.rh(CNT+2)==0&&g.rh(IF)==0,"short physical span/control/canaries");
+            check(g.rh(dst-2)==0x3223&&g.rh(dst+bytes)==0xa55a&&
+                g.dmaSrc[3]==SRC+bytes&&g.dmaDst[3]==dst+bytes&&g.rh(CNT)==bytes/2&&
+                g.rh(CNT+2)==0&&g.rh(IF)==0,"mixed physical span/control/canaries");
         }
     }
     public static void main(String[] a)throws Exception{
@@ -176,6 +187,6 @@ public final class Probe {
             for(int i=0;i<8;i++)reject(q,i);
             saveRestore(q,Paths.get(a[0],"state"));
         }
-        System.out.println("PASS real DMA3 deferred tile receipt: two WRAM layouts, 1536/128 bytes per row in both orders, overlay, revocation and snapshot");
+        System.out.println("PASS real DMA3 deferred tile receipt: two WRAM layouts, 1536/128/576 bytes in one queue in both orders, overlay, revocation and snapshot");
     }
 }
