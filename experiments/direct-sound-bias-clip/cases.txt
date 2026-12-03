@@ -1,0 +1,12 @@
+low_pos 56 0 512 0x0304
+low_half 56 0 512 0x0300
+low_neg -56 0 512 0x0304
+full_pos 127 0 512 0x0304
+full_neg -128 0 512 0x0304
+highbias_pos 100 0 768 0x0304
+odd_bias 100 0 769 0x0304
+lowbias_neg -100 0 256 0x0304
+dual_pos 100 100 512 0x330c
+dual_neg -100 -100 512 0x330c
+dual_left 100 100 512 0x220c
+split 100 100 512 0x120c

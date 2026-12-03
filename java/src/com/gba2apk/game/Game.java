@@ -2266,8 +2266,17 @@ public final class Game {
             if(request)fillAudioDma(ch);
             mix+=scaleDirectSound(v,sound,ch);sampled=true;
         }
-        if(sampled&&!psgStream)enqueueAudio(mix);
+        if(sampled&&!psgStream)enqueueAudio(clipAlignedDirectMix(mix,sound));
         if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}
+    }
+    // Clamp only an aligned Direct Sound bus; don't combine separate
+    // physical stereo channels into one clipped DAC in the mono adapter.
+    private int clipAlignedDirectMix(int mix,int sound){
+        int a=(sound>>>8)&3,b=(sound>>>12)&3;
+        if(a!=0&&b!=0&&a!=b)return mix;
+        // The Direct Sound DAC ignores bit zero of the bias register.
+        int bias=raw16(io,0x88)&0x3fe;
+        return Math.max(-bias*32,Math.min((0x3ff-bias)*32,mix));
     }
     // Keep the logic-only cycle entry point used by the audio oracle.
     private void advance(int n){advance(n,null);}
