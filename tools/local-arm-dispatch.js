@@ -360,38 +360,70 @@ function armSwitchAt(rom,load){
     }
     return null;
 }
-function boundedCandidates(rom,mask,value){
-    if(typeof rom.matchMaskedWords==="function")
-        return rom.matchMaskedWords(mask,value,MIN,rom.length-3,524288);
-    const out=[];
+const ARM_SWITCH_SCAN_LIMIT=524288;
+function boundedVisit(rom,mask,value,consume){
+    // No bridge cap parameter: its old array contract conflates overflow
+    // and an empty result. The uncapped API provides lazy bounded pages.
+    let count=0;
+    if(typeof rom.matchMaskedWords==="function"){
+        let iterator=null;
+        try{
+            const source=rom.matchMaskedWords(mask,value,MIN,rom.length-3);
+            if(!source||Array.isArray(source))return "arm-switch-paging-unavailable";
+            iterator=source[Symbol.iterator]();
+            let prior=MIN-4;
+            for(;;){
+                const item=iterator.next();
+                if(item.done===true)return null;
+                if(item.done!==false)return "invalid-paged-result";
+                const p=item.value;
+                if(!Number.isInteger(p)||p<=prior||(p&3)||p<MIN||p+4>rom.length||
+                    ((rom.readUInt32LE(p)&mask)>>>0)!==value)return "invalid-paged-offset";
+                prior=p;
+                if(++count>ARM_SWITCH_SCAN_LIMIT)return "arm-switch-match-cap";
+                if(consume(p)===false)return "arm-switch-plan-cap";
+            }
+        }catch(_){return "arm-switch-paging-unavailable";}
+        finally{if(iterator&&typeof iterator.return==="function"){
+            try{iterator.return();}catch(_){}
+        }}
+    }
     for(let p=MIN;p+4<=rom.length;p+=4){
         if((rom.readUInt32LE(p)&mask)>>>0!==value)continue;
-        if(out.length>=524288)return null;
-        out.push(p);
+        if(++count>ARM_SWITCH_SCAN_LIMIT)return "arm-switch-match-cap";
+        if(consume(p)===false)return "arm-switch-plan-cap";
     }
-    return out;
+    return null;
 }
 function findBoundedSwitches(rom){
     const plans=[];
+    const unavailable=reason=>{
+        const result=[];
+        result.unavailable=reason;
+        return result;
+    };
+    if(rom.length<MIN+4)return plans;
     for(const value of [0xe7d00000,0xe7900000]){
-        const candidates=boundedCandidates(rom,ARM_SWITCH_LOAD,value);
-        if(!candidates)return [];
-        for(const p of candidates){const q=armSwitchAt(rom,p);if(q)plans.push(q);}
+        const reason=boundedVisit(rom,ARM_SWITCH_LOAD,value,p=>{
+            const q=armSwitchAt(rom,p);
+            if(q){if(plans.length>=64)return false;plans.push(q);}
+            return true;
+        });
+        if(reason)return unavailable(reason);
     }
-    if(!plans.length||plans.length>64)return [];
-    const branches=boundedCandidates(rom,0x0e000000,0x0a000000);
-    if(!branches)return [];
+    if(!plans.length)return plans;
     // Direct jumps into the interior bypass proofs. Unknown indirect
     // entrances are not marked resolved; they still face an exact address
     // and row guard. A direct unproved entry to the whole range remains valid.
-    for(const p of branches){
+    const reason=boundedVisit(rom,0x0e000000,0x0a000000,p=>{
         const op=rom.readUInt32LE(p);
-        if(op>>>28===15)continue;
+        if(op>>>28===15)return true;
         const at=ROM+p,target=ROM+branchDst(p,op);
         for(const q of plans)if(target>q.start&&target<=q.transfer&&
             (at<q.start||at>q.transfer))q.alternate=true;
-    }
-    return plans;
+        return true;
+    });
+    return reason?unavailable(reason):plans;
 }
 function guardBoundedSwitch(plan,i,original){
     const {index,baseReg,table,rd,byte}=plan;

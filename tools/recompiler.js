@@ -2555,6 +2555,7 @@ if (javaDir) {
     const emittedKeys=new Set(blocks.map(b=>b.key>>>0));
     if(boundedArmSwitchArg)summary.armBoundedSwitches={
       scope:"exact static ARM rows, not proof of incoming indirect edges or complete dispatch",
+      scanUnavailable:boundedArmSwitches.unavailable??null,
       sites:boundedArmSwitches.map(p=>({site:p.site,kind:p.byte?"relative-byte":"absolute-word",
         emitted:!!p.lowered,alternateDirectEntry:!!p.alternate,
         declaredInteriorEntries:[...(profile.seeds??[]),...(profile.observed??[])].map(s=>{
