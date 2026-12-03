@@ -26,12 +26,13 @@ in that window. A separate bounded tail pass identifies the possible
 fallthrough's stack-relative word store and a byte-store loop site
 whose address has a computed register base. It verifies no reload of
 the original context spill there and verifies the original context
-register is replaced before either store. It deliberately does not
-certify the byte-store base, lack of a physical alias, or a number of
-dynamic executions. A separately taken branch can go straight to
-return. Three code-reader mutators reject a changed access width,
-a missing context-register overwrite, and a reload of the context
-spill, independently of the release hash.
+register is replaced before either store. For the inspected length-4
+call, the loop's symbolic store addresses are caller SP at BL plus
+32 through 35, conditional on the spills retaining their values.
+No absolute SP, physical alias exclusion or absence of asynchronous
+mutation is proved. A separately taken branch can go straight to return.
+Code-reader mutators reject changes to the context accesses and the
+output loop's base, index and increment independently of the release hash.
 It does not
 decode or describe the math on the context's fields. This bounded
 footprint does not prove the extent of the underlying object,

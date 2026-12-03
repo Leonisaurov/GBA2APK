@@ -114,13 +114,47 @@ function examineTail(halfword){
 const outsideWindowStores=examineTail(h);
 a.deepEqual(outsideWindowStores,[{kind:"stack-relative",site:0x08003168,width:4},
     {kind:"computed-register-base",site:0x08003188,width:1}]);
+// This scoped certificate is symbolic in the caller SP at BL. Exact opcodes
+// exclude hidden writes to saved indices/pointers and unknown control edges.
+function outputBound(halfword){
+    const same=(p,ops)=>a.deepEqual(ops.map((_,i)=>halfword(p+2*i)),ops,
+        "output-address corridor changed at "+p.toString(16));
+    same(0x080015f6,[0x9008,0xa908,0x9801,0x0032,0x9b02,0xf000,0xf82c]);
+    same(0x080015f2,[0x2604,0x4818]);
+    same(vene,[0x4718]);
+    same(dest,[0xb5f0,0xaf03,0xb08b,0x9003,0x0740,0xd000,0xe0e4,0x2007,0x4010,0x2300,
+        0x1a15,0xb408,0xbc10,0x415b,0x4282,0xd200,0xe0df,0x2d00,0x9204,0xd075]);
+    same(short,[0x42a2,0xd056,0x9b03]);
+    same(from,[0x6818,0x900a,0x691e,0x4046,0x689a,0x9207,0x0030,0x4050,
+        0x6098,0x685d,0x9408,0x695a,0x406a,0x9206,0x68d8,0x9009,0x4042,
+        0x60da,0x9c07,0x0462,0x4072,0x611a,0x699a,0x9200,0x4054,0x0022,
+        0x980a,0x4042,0x601a,0x69da,0x9809,0x9201,0x4050,0x0006,0x9505,
+        0x406e,0x605e,0x0ce6,0x0342,0x1992,0x000e,0x619a,0x0cc0,0x0361,
+        0x1808,0x61d8,0x9807,0x0bc0,0x9c04,0x9909,0x0449,0x1808,0x9906,
+        0x4048,0x9d08,0x6158]);
+    same(stop,[0x42ac,0xd91b,0x9800,0x990a,0x1843,0x9602,0x9e05,0x9901,
+        0x4171,0x0a58,0x05ca,0x1810,0x05db,0x0a4a,0x1899,0x9a0a,0x1889,
+        0x4170,0x9a02,0x1952,0x1b63,0x7011,0x0a09,0x0604,0x1909,0x1c52,
+        0x1e5b,0x0a00,0x2b00,0xd1f6]);
+    // R4 is initially zero (PUSH zero R3; POP R4), saved at callee
+    // SP+32. Original count R2 is saved at callee SP+16. R1 remains
+    // caller SP+32 until the MOV to R6, which is saved at callee SP+8.
+    // Tail reloads length=4 (R4), index=0 (R5), and the buffer (R2).
+    // The loop only increments that byte address and decrements count.
+    return {site:0x08003188,base:"caller SP at BL",offsets:[32,33,34,35],
+        conditionalOn:"callee stack and writable context do not physically alias; no external mutation"};
+}
+const symbolicOutput=outputBound(h);
 // Code-reader overlays test refusal independently of release SHA.
 const override=(site,op)=>p=>p===site?op:h(p);
 a.throws(()=>measureWindow(override(from,0x7818))); // replace word read with byte read
 a.throws(()=>examineTail(override(0x08003166,0x46c0))); // omit context-register overwrite
 a.throws(()=>examineTail(override(0x08003182,0x9a03))); // reload original context spill
+a.throws(()=>outputBound(override(0x0800313e,0x0006))); // R6 derives from data, not caller buffer
+a.throws(()=>outputBound(override(0x08003190,0x1c92))); // address advances by two bytes
+a.throws(()=>outputBound(override(0x0800315a,0x9d04))); // index no longer from zero spill
 console.log(JSON.stringify({scope:"linked fixture path; static footprint only, no data bytes or algorithm",
     pair,contextAddress:ctx,callbackKey:pointer,veneer:vene,knownLengthBytes:4,priorJavaCrossChecked:!!generated,
     provenance:"same ROM pair, distinct stack slots, BL and register BX",
-    footprint:observed,endsBefore:stop,outsideWindowStores,tailPhysicalAliasUnproved:true,provesObjectExtent:false,provesInitializer:false,
+    footprint:observed,endsBefore:stop,outsideWindowStores,symbolicOutput,tailPhysicalAliasUnproved:true,provesObjectExtent:false,provesInitializer:false,
     provesUnseenCallersOrOtherLengths:false}));
