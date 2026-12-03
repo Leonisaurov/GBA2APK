@@ -1,18 +1,17 @@
-name: Factory UI synthetic pilot
+name: Factory UI synthetic pilot (opt-in)
 on:
   push:
     branches: [respaldo-gba2apk-2026-11-30]
-    paths:
-      - '.github/workflows/factory-ui-synthetic.yml'
-      - '.github/workflows/android-emulator-smoke.yml'
-      - 'factory/ci/run-android-smoke.sh'
-      - 'experiments/factory-ui-synthetic/**'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   factory-ui:
-    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/respaldo-gba2apk-2026-11-30'
+    if: >-
+      github.repository == 'Leonisaurov/GBA2APK' &&
+      github.ref == 'refs/heads/respaldo-gba2apk-2026-11-30' &&
+      (github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[run-android-factory-export]'))
     uses: ./.github/workflows/android-emulator-smoke.yml
     with:
       backend: apkc

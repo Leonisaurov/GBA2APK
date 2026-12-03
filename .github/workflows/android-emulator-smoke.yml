@@ -1,12 +1,7 @@
-name: Android detached smoke
+name: Android detached smoke (opt-in)
 on:
   push:
     branches: [respaldo-gba2apk-2026-11-30]
-    paths:
-      - '.github/workflows/android-emulator-smoke.yml'
-      - 'factory/**'
-      - 'java/**'
-      - 'tools/**'
   workflow_dispatch:
     inputs:
       backend:
@@ -34,7 +29,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   smoke:
-    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/respaldo-gba2apk-2026-11-30'
+    if: >-
+      github.repository == 'Leonisaurov/GBA2APK' &&
+      github.ref == 'refs/heads/respaldo-gba2apk-2026-11-30' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+      ((inputs.factory_ui && contains(github.event.head_commit.message, '[run-android-factory-export]')) ||
+      (!inputs.factory_ui && contains(github.event.head_commit.message, '[run-android-smoke]')))))
     runs-on: ubuntu-24.04
     env:
       SMOKE_BACKEND: ${{ inputs.backend || 'apkc' }}
