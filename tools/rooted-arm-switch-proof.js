@@ -115,6 +115,52 @@ exports.prove=function prove(rom,{entry,sites,edges,declaredEntries=[],pending=[
     return {status:"proof-only",admitted,blocked,unresolved,defaultReady:false};
 };
 
+// Diagnostic only: no target is added to the rooted graph or compiler queue.
+function signedWordRelativeDiagnostics(rom,sites,rooted,edges,receipts){
+    const sequential=new Set(edges.filter(e=>e.kind==="sequential").map(e=>e.from));
+    const rawSequential=new Set(receipts.filter(e=>e.kind==="sequential").map(e=>e.from));
+    const guardExits=new Map(edges.filter(e=>e.kind==="branch").map(e=>[e.from,e.to]));
+    const out=[];
+    for(const site of rooted){
+        if(out.length>=LIMIT)break;
+        const word=sites.get(site)?.op;
+        if(((word&ARM_LOAD_MASK)>>>0)!==0xe7900000)continue;
+        const base=(word>>>16)&15,dst=(word>>>12)&15,index=word&15;
+        if(Math.max(base,dst,index)>12||base===dst||base===index||
+            word!==(0xe7900100|(base<<16)|(dst<<12)|index)>>>0)continue;
+        const transfer=site+4,start=site-16;
+        const add=sites.get(transfer);
+        if(add?.origin!=="rooted"||!rawSequential.has(site)||
+            add.op!==(0xe080f000|(base<<16)|dst)>>>0)continue;
+        if([start,start+4,start+8,start+12].some(k=>!rooted.has(k)||!sequential.has(k)))continue;
+        const cmp=sites.get(start).op,adr=sites.get(start+8).op,mov=sites.get(start+12).op;
+        const guard=sites.get(start+4).op,guardTarget=guardExits.get(start+4);
+        if((cmp&0xffffff00)>>>0!==(0xe3500000|(index<<16))>>>0||
+            guard>>>24!==0x8a||guardTarget===undefined||
+            (adr&0xfffff000)>>>0!==(0xe28f0000|(base<<12))>>>0||
+            (mov&0xffff0000)>>>0!==0xe3a00000)continue;
+        const movDst=(mov>>>12)&15,count=(cmp&255)+1;
+        if(movDst>=13||movDst===base||movDst===index||count<2||count>LIMIT)continue;
+        const rotation=2*((adr>>>8)&15),imm=adr&255;
+        const table=start+16+((imm>>>rotation)|(imm<<(32-rotation)));
+        const end=table+4*count;
+        if(table!==transfer+4||end-ROM>rom.length||guardTarget>=start&&guardTarget<end)continue;
+        if([start,start+4,start+8,start+12,site,transfer].some(k=>sites.has(k|1)||sites.has((k+2)|1)))continue;
+        const destinations=[];
+        for(let slot=table;slot<end;slot+=4){
+            // No wrapping or alignment repair in this diagnostic. The
+            // narrowing is conservative for a local ARM-only relative table.
+            const displacement=rom.readInt32LE(slot-ROM),target=table+displacement;
+            if((displacement&3)||target<ROM+0xc0||target+4>ROM+rom.length||
+                target>=start&&target<end){destinations.length=0;break;}
+            destinations.push(target);
+        }
+        if(destinations.length===count)out.push({site,transfer,table,entries:count,
+            kind:"signed-relative-word",reason:"recognized-without-case-proof"});
+    }
+    return out;
+}
+
 // Test an exact table-owned case as an isolated proof transaction. The
 // preexisting emitted block is an availability check, not authorization:
 // this worklist rechecks every unrooted opcode and all of its successors.
@@ -282,5 +328,7 @@ exports.apply=function(rom,options,inspectAt,guard){
         admitted.push(row);
     }
     result.admitted=admitted;
+    const signed=signedWordRelativeDiagnostics(rom,sites,rooted,edges,edgeCandidates);
+    if(signed.length)result.unsupportedFormats=signed;
     return result;
 };

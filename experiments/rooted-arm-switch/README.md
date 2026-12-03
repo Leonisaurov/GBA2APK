@@ -105,3 +105,14 @@ in product emission.
 This limited case walker does not accept general case code, mode changes,
 unresolved indirect control, or unknown alternate entry. The option, the
 factory path, and the ordinary default remain distinct.
+
+### Clang ARM shared-tail holdout (diagnostic)
+
+`check-clang-tail.sh` builds the same original ARM7TDMI C switch with
+Clang 19.1.7 with and without `-fPIC`, and links both with GNU ARM binutils.
+Set `ARM_CLANG`, `MGBA_LIBRETRO` and optionally `ARM_NONE_EABI_PREFIX`.
+mGBA must produce 68 (odd tail), 37 (even tail), and 240 (guard), then
+return. The current detached Java converter must fail closed; the absolute
+route identifies the unsupported shared load, and the signed-word PIC
+route is outside the current detector. These are expected baseline
+failures, not playable-conversion evidence. No binaries are checked in.
