@@ -549,6 +549,9 @@ const scriptMovementCandidates=messageTails.flatMap(t=>{
   return proof&&proof.action.staticCallers?[{t,request,proof}]:[];
 });
 const scriptMovementRead=scriptMovementCandidates.length?require("./script-movement-read"):null;
+const scriptMovementMask=scriptMovementRead?require("./script-movement-mask"):null;
+const maskBankProofs=scriptMovementMask?.prove(rom,scriptMovementCandidates.map(({proof})=>proof))??[];
+const scriptMaskBankAt=a=>maskBankProofs.some(p=>a>=p.base&&a<p.base+64);
 const movementReadCandidates=scriptMovementRead?.prove(rom,scriptMovementCandidates.map(({proof})=>proof))??[];
 const movementRoots=scriptMovementCandidates.flatMap(({proof:p})=>[
   p.apply.handler,p.wait.handler,p.wait.continuation,p.task.callback,p.action.dispatcher|1,...p.action.states
@@ -657,7 +660,13 @@ function lowerPaletteTransfer(off, thumb, n, fast=false) {
 function readRomUnsignedScalar(off,size){
   const aligned=off-(off&(size-1));
   if(off<0||aligned+size>rom.length)return null;
-  animationFence?.protect(ROM_BASE+aligned,size);
+  // A PC-relative scalar occurrence may share an independently
+  // proved one-hot word. Other code/asset/partial ownership never shares.
+  if(animationFence){
+    const a=ROM_BASE+aligned;
+    if(size===4&&off===aligned&&scriptMaskBankAt(a))animationFence.shareScalar(a,size);
+    else animationFence.protect(a,size);
+  }
   // ARM7TDMI rotates the aligned bus value within 32 bits even for
   // an odd LDRH. No byte of the neighboring physical word is read.
   const value=size===4?rom.readUInt32LE(aligned):size===2?rom.readUInt16LE(aligned):rom.readUInt8(aligned);
@@ -2314,7 +2323,10 @@ if (blocks.length < maxBlocks) {
   // have no parent edge to report at the cap. Keep the same discovery
   // order without retaining millions of speculative roots in memory.
   if(blocks.length<maxBlocks)for(const w of pointers()){
-    if(prioritized.has(w))continue;
+    // The verified one-hot layout is an ordinary data bank. A naked
+    // pointer scan may mistake its literal address for an ARM code seed.
+    // Never suppress edges derived from original instructions or roots.
+    if(prioritized.has(w)||scriptMaskBankAt(w&~1))continue;
     const watched=watchPointerTargets.get(w);
     if(watched)watched.rawAttempts++;
     drain([{addr:w&~1,thumb:!!(w&1),auditRoot:auditPath?"pointer-scan":undefined}],undefined,"pointer-scan");
@@ -2835,6 +2847,26 @@ if (javaDir) {
                 find.forEach(([b,i])=>{b.lines[i]="  "+guard;});
                 animationFence.protect(p.movement.start,2);
                 scriptMovementCells.push(data.cells[0]);
+                // This bank is shared, but only the independently checked
+                // movement scheduler operations receive a typed scalar.
+                const mask=scriptMovementMask.prepare(scriptMovementMask.prove(rom,[p]),animationFence.intersectsExclusive);
+                if(mask.roles.length!==1)return;
+                const maskPending=[],role=mask.roles[0];
+                blocks.forEach(b=>{
+                  if(!(b.key&1)||b.aliasOf!==undefined)return;
+                  for(let i=0;i+1<b.lines.length;i++){
+                    const match=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[i]);
+                    if(!match)continue;
+                    const at=parseInt(match[1],16),replacement=mask.sites.get(at);
+                    if(!replacement)continue;
+                    const op=at===role.clear.site?0x680a:0x6808;
+                    if(romU16(at-ROM_BASE)===op&&b.lines[i+1]===`  ${translateThumb(op,at,null)}`)
+                      maskPending.push({at,b,i:i+1,replacement});
+                  }
+                });
+                if(new Set(maskPending.map(x=>x.at)).size!==mask.sites.size)return;
+                maskPending.forEach(({b,i,replacement})=>{b.lines[i]="  "+replacement;});
+                animationFence.protect(role.base,64);
               }
             }
           }

@@ -5,26 +5,30 @@ const BASE=0x08000000;
 // One bit per physical halfword. Round protected byte lanes outward, so
 // an odd literal can never be mistaken for an unowned backing halfword.
 function cartridgeFence(physicalSize){
-    const used=new Uint8Array(Math.ceil(physicalSize/16));
+    const used=new Uint8Array(Math.ceil(physicalSize/16)),scalar=new Uint8Array(used.length);
     function bounds(start,bytes){
         const first=start-BASE;
         return Number.isSafeInteger(first)&&Number.isSafeInteger(bytes)&&
             first>=0&&bytes>0&&bytes<=physicalSize-first?[first>>>1,(first+bytes-1)>>>1]:null;
     }
-    function protect(start,bytes){
+    function mark(target,start,bytes){
         const interval=bounds(start,bytes);
         if(!interval)return false;
         let [j,last]=interval;
-        while(j<=last&&(j&7)){used[j>>>3]|=1<<(j&7);j++;}
-        for(;j+7<=last;j+=8)used[j>>>3]=0xff;
-        for(;j<=last;j++)used[j>>>3]|=1<<(j&7);
+        while(j<=last&&(j&7)){target[j>>>3]|=1<<(j&7);j++;}
+        for(;j+7<=last;j+=8)target[j>>>3]=0xff;
+        for(;j<=last;j++)target[j>>>3]|=1<<(j&7);
         return true;
     }
-    function intersects(start,bytes){
+    function protect(start,bytes){return mark(used,start,bytes);}
+    // Compatible callers must separately verify the exact aligned immutable
+    // scalar. All existing generic conflict checks still see these lanes.
+    function shareScalar(start,bytes){return (start&3)===0&&bytes===4&&mark(scalar,start,bytes);}
+    function intersects(start,bytes,includeShared=true){
         const interval=bounds(start,bytes);
         if(!interval)return true;
         const [first,last]=interval;
-        for(let j=first;j<=last;j++)if(used[j>>>3]&(1<<(j&7)))return true;
+        for(let j=first;j<=last;j++)if((used[j>>>3]|(includeShared?scalar[j>>>3]:0))&(1<<(j&7)))return true;
         return false;
     }
     function armLiteral(pc,w){
@@ -41,7 +45,7 @@ function cartridgeFence(physicalSize){
     function thumbLiteral(pc,h){
         if((h&0xf800)===0x4800)protect(((pc+4)&~3)+4*(h&255),4);
     }
-    return {protect,intersects,armLiteral,thumbLiteral};
+    return {protect,shareScalar,intersects,intersectsExclusive:(start,bytes)=>intersects(start,bytes,false),armLiteral,thumbLiteral};
 }
 // Replace only the original Thumb SWI body. The decoder's block boundary,
 // following PC, linked targets, timing and any preexisting lowering stay.

@@ -47,3 +47,16 @@ assert.equal(replaceOriginalThumbSites([countdown,otherWait],new Map([[p(0x40),s
 assert.deepEqual(countdown.lines.slice(1),[`  ${scoped}`,"  next();"]);
 assert.equal(otherWait.lines[1],"  existing();");
 console.log("PASS physical cartridge ownership, static PC literals and exact late SWI fallback");
+
+// A consumer of the identical full word can share scalar ownership,
+// but no other fence query loses the original lanes.
+{
+    const f=cartridgeFence(128),base=0x08000000;
+    assert(f.shareScalar(base+8,4));
+    assert(f.intersects(base+8,4));
+    assert(!f.intersectsExclusive(base+8,4));
+    assert(!f.shareScalar(base+9,4));
+    assert(!f.shareScalar(base+8,2));
+    f.protect(base+9,1);
+    assert(f.intersectsExclusive(base+8,4));
+}
