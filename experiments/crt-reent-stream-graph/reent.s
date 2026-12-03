@@ -42,7 +42,9 @@ copy_tuple:
     str r1,[r6,#4]
     movs r1,#0x19
     str r1,[r0]
-    str r1,[r6,#8]
+context_readback:
+    bl independent_ctx
+    str r0,[r6,#8]
     movs r4,#0
     bl check_stream
     str r0,[r6,#12]
@@ -85,6 +87,12 @@ copy_words:
 .thumb_func
 get_ctx:
     ldr r3,=D
+    ldr r0,[r3]
+    bx lr
+
+.thumb_func
+independent_ctx:
+    ldr r3,=C
     ldr r0,[r3]
     bx lr
 

@@ -32,3 +32,24 @@ and
 Those declarations don't prove a particular build's full `_reent` or
 `FILE` layouts. No production discovery, generic blob copy, existing
 game ROM, or generated game resource is included.
+
+## Separate pointer identity proof (no ABI claim)
+
+The augmented witness follows the getter and stores to its mutable
+errno field, then observes the write through an independently loaded
+absolute address. The identity checker binds both ways to reach that
+word to the named context-start record inside the exact canonical CRT
+copy. Returning through the getter twice is explicitly rejected as
+dependent evidence. Alias, interior, cycle, escape, clipped target,
+and simultaneous movement of both anchors to a neighboring word are
+also rejected. In this narrower proof the only admitted initializer
+would be the top-level pointer; corrupting all three stream links and
+changing the neighboring word does not expand or affect that proof.
+
+This checker intentionally needs fixture metadata for the object start
+and a real independent observer path. A binary in which only the
+getter and consumers downstream of the getter know the pointer lacks
+this witness. In such a binary, a source-symbol/relocation map for the
+exact linked release, or a constructor/observer at the target address
+that is demonstrably independent of the getter, is needed before
+admitting the pointer. Nothing here enables a production option.

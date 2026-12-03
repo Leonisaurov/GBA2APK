@@ -12,4 +12,5 @@ arm=${ARM_NONE_EABI_PREFIX:-arm-none-eabi-}
 snapshot=$(timeout 8s python3 "$root/java/tests/holdout/snapshot_mgba.py" "$ref" "$d/test.gba")
 [[ "$snapshot" == '03001288 00000000 00000019 00000000 00000004 7c592ab1 00000008 00000008 73428167 54bc7831' ]]
 node "$here/check.js" "$d/test.gba" "$d/symbols"
+node "$here/check-pointer.js" "$d/test.gba" "$d/symbols"
 echo 'PASS getter, mutable errno, initial clear, three runtime flag/fd slots, and canaries'
