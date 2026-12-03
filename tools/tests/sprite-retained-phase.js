@@ -89,5 +89,44 @@ for(const id of [0,1]){
         const x=Buffer.from(rom);if(width===4)x.writeUInt32LE(value,at);else x.writeUInt16LE(value,at);
         assert(!run(x).has(t(cb)),"unexpected nomination after mutation at "+at.toString(16));
     }
+
+    // Same constructor, sprite arena and native task setter; a distinct
+    // sixteen-arm state walker releases its retained callback on readiness.
+    const later=origin+0x900,anim2=later+0x90,newCb=later+0xc0,
+        globals=0x0200f000+id*0x80,readyArm=arm+16,advance=arm+44,noCall=arm+36;
+    seq(method+8,0x280f);
+    for(let i=0;i<16;i++)w(table+4*i,ROM+(i===4?readyArm:noCall));
+    seq(readyArm,0x79a0,0x2800,0xd100);
+    b(readyArm+6,done);
+    seq(readyArm+8,0x1c20);bl(readyArm+10,later);b(readyArm+14,advance);
+    b(noCall,done);
+    seq(advance,0x7920,0x3001,0x7120);b(advance+6,done);
+    seq(later,0xb510,0x1c04);
+    for(const [i,value,offset] of [[0,16,6],[1,3,0],[2,5,4],[3,0,2]]){
+        lit(later+4+6*i,1,later+80+4*i,globals+offset);
+        seq(later+6+6*i,0x2000|value,0x8008);
+    }
+    seq(later+28,0x69a0,0x2102);bl(later+32,anim2);
+    seq(later+36,0x69a0,0x2100,0x85c1,0x69a0,0x8601,0x69a0,0x8641,0x69a0,0x8681,
+        0x69a0,0x86c1,0x69a1,0x2028,0x8788,0x69a1);
+    lit(later+66,0,later+96,t(newCb));seq(later+68,0x61c8,0xbc10,0xbc01,0x4700);
+    seq(anim2,0x1c02,0x322a,0x7011,0x303f,0x7801,0x2204,0x4311,0x2211,0x4252,0x4011,0x7001,0x4770);
+    seq(newCb,0xb510,0xbd10);
+    assert.deepEqual([...run(rom)].sort(),[t(initial),t(newCb)].sort());
+    assert(!run(rom,taskRoots.filter(v=>v!==t(method))).has(t(newCb)));
+    for(const [at,value,width=2] of [
+        [method+8,0x2810],[readyArm,0x7960],[readyArm+2,0x2801],
+        [readyArm+4,0xd000],[readyArm+6,0xe000],[readyArm+8,0x1c28],
+        [readyArm+14,0xe000],[advance+4,0x7160],
+        [table+4*4,ROM+noCall,4],[table+4*5,ROM+readyArm+8,4],
+        [later+28,0x6a20],[later+40,0x85c2],[later+64,0x69e1],
+        [later+68,0x61d0],[anim2+4,0x7018],[anim2+22,0x4700],
+        [later+84,arena,4],[later+96,t(anim2),4],[later+96,ROM+newCb,4],
+        [after+44,0x1c20],[runner+30,0x69a1],[maker+30,0x61e1],[set,0x6041],
+    ]){
+        const x=Buffer.from(rom);if(width===4)x.writeUInt32LE(value,at);else x.writeUInt16LE(value,at);
+        assert(!run(x).has(t(newCb)),"unexpected guarded nomination after mutation at "+at.toString(16));
+    }
 }
-console.log("PASS two relocated retained sprite phases, 32 negative controls, no runtime dispatch changes");
+console.log("PASS two relocated original and two guarded retained sprite phases, no runtime dispatch changes");
+console.log("PASS 32 original mutations, 46 guarded mutations and 4 unreachable-root controls");

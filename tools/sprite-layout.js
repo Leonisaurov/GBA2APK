@@ -1134,6 +1134,42 @@ function registeredCallbacks(rom,layouts=[],taskRoots=[]){
         return named;
     }
     let objectSetters;
+    // Alternate state walker: a single readiness-guarded arm publishes a
+    // new callback for the very sprite retained by the existing constructor.
+    function guardedRetainedSpritePhase(method,tab,arena,taskArena){
+        if(tab.targets.length!==16||!shape(method+8,[0x280f,0xd900]))return null;
+        const arm=tab.targets[4]-ROM;
+        if(tab.targets.some((target,i)=>i!==4&&ov(target-ROM,2,arm,16))||
+            !shape(arm,[0x79a0,0x2800,0xd100])||!shape(arm+8,[0x1c20]))return null;
+        const miss=b(arm+6),success=b(arm+14),exit=pos=>shape(pos,[0xb002,0xbc30,0xbc01,0x4700]);
+        if(!exit(miss)||!shape(success,[0x7920,0x3001,0x7120])||b(success+6)!==miss)return null;
+        const pub=call(arm+10),anim=call(pub+32);
+        if(!shape(pub,[0xb510,0x1c04])||
+            !shape(anim,[0x1c02,0x322a,0x7011,0x303f,0x7801,0x2204,0x4311,0x2211,0x4252,0x4011,0x7001,0x4770])||
+            !shape(pub+28,[0x69a0,0x2102])||
+            !shape(pub+36,[0x69a0,0x2100,0x85c1,0x69a0,0x8601,0x69a0,0x8641,0x69a0,0x8681,
+                0x69a0,0x86c1,0x69a1,0x2028,0x8788,0x69a1])||
+            !shape(pub+68,[0x61c8,0xbc10,0xbc01,0x4700]))return null;
+        const globals=[4,10,16,22].map(pos=>lit(pub+pos,1)),base=globals[1];
+        const groups=[[16,6],[3,0],[5,4],[0,2]];
+        if(base===null||(base&1)||base<0x02000000||base+8>0x02040000||
+            ov(base,8,arena,68*64)||ov(base,8,taskArena,640)||
+            groups.some(([value,offset],i)=>globals[i]!==base+offset||
+                !shape(pub+6+6*i,[0x2000|value,0x8008])))return null;
+        const value=lit(pub+66,0),dest=value-ROM-1;
+        if(!(value&1)||!ok(dest,4)||(h(dest)&0xff00)!==0xb500)return null;
+        const owned=[[method,24],[tab.table,64],[arm,16],[success,8],[miss,8],[pub,76],[anim,24]];
+        if(owned.some(([a,n],i)=>ov(a,n,dest,4)||
+            owned.slice(0,i).some(([b,m])=>ov(a,n,b,m))))return null;
+        const pools=[];
+        for(const pos of [4,10,16,22,66]){
+            const op=pub+pos,pool=((op+4)&~3)+4*(h(op)&255);
+            if(ov(pool,4,dest,4)||owned.some(([a,n])=>ov(a,n,pool,4))||
+                pools.some(a=>ov(a,4,pool,4)))return null;
+            pools.push(pool);
+        }
+        return value;
+    }
     function retainedSpritePhase(site,owner,arena,initial){
         // Setup selects a constructor arm and a following state handoff.
         // Neither share nor infer a task row from a sprite's r0 argument.
@@ -1195,7 +1231,14 @@ function registeredCallbacks(rom,layouts=[],taskRoots=[]){
             if(ov(pool,4,publish,40)||ov(dest,4,publish,40)||ov(pool,4,dest,4))continue;
             candidates.add(val);
         }
-        return candidates.size===1?[...candidates][0]:null;
+        if(candidates.size>1)return null;
+        const taskArenas=new Set(objectSetters.filter(x=>x.set===call(after+46)&&
+            x.create===call(site-10)&&!ov(x.arena,640,arena,68*64)).map(x=>x.arena));
+        // Refuse ambiguity instead of merging candidate callbacks from
+        // different interpretations of the same method or task arena.
+        const guarded=taskArenas.size===1?guardedRetainedSpritePhase(method,tab,arena,[...taskArenas][0]):null;
+        if(guarded!==null&&candidates.size)return null;
+        return guarded??(candidates.size?[...candidates][0]:null);
     }
     // An outer object can retain a sprite pointer and install a callback
     // in a separate direct call. The same object register must reach both
