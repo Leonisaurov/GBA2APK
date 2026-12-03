@@ -46,13 +46,16 @@ for mode in active neutral; do
     keys=$k
     run_frames=$frames
     capture_interval=1
+    capture_first=718
     if [[ $variant == restart ]]; then
         capture_interval=10
+        capture_first=1100
         if [[ $mode == active ]]; then
             keys+=',1310:20,1314:0'
             run_frames=1330
         fi
     elif [[ $variant == hold ]]; then
+        capture_first=799
         if [[ $mode == active ]]; then
             keys+=',808:100,812:0,828:100,832:0,850:40,854:0,875:100,879:0'
         else
@@ -61,7 +64,7 @@ for mode in active neutral; do
     elif [[ $mode == active ]]; then keys+=$placement; fi
     env -u GBA2APK_RESUME -u GBA2APK_LOAD_SAVE -u GBA2APK_WRITE_SAVE \
         -u GBA2APK_SNAPSHOT_DIR -u GBA2APK_SNAPSHOT_FRAMES -u GBA2APK_VERIFY_AUDIO -u GBA2APK_COVERAGE_FILE \
-        GBA2APK_REQUIRE_DETACHED=1 GBA2APK_CAPTURE_DIR="$out/$mode" GBA2APK_CAPTURE_INTERVAL=$capture_interval \
+        GBA2APK_REQUIRE_DETACHED=1 GBA2APK_CAPTURE_DIR="$out/$mode" GBA2APK_CAPTURE_INTERVAL=$capture_interval GBA2APK_CAPTURE_FROM=$capture_first \
         GBA2APK_KEYS="$keys" "$j" -Xmx450m -XX:ActiveProcessorCount=1 -cp "$classpath" \
         com.gba2apk.game.Headless "$out/empty" --raw "$run_frames" >"$out/$mode.log" 2>&1
     # compare_mgba.py takes zero-based key frames; the empirically measured

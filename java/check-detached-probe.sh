@@ -42,6 +42,21 @@ expect_failure(){
     if "$@" > "$log" 2>&1; then echo "Falló el control negativo: $log" >&2;return 1;fi
     ! grep -Fq 'GBA2APK_DETACHED_COMPLETE' "$log"
 }
+# Test a late capture window without skipping execution or changing pixel content.
+env GBA2APK_REQUIRE_DETACHED=1 GBA2APK_CAPTURE_DIR="$d/capture-full" GBA2APK_CAPTURE_INTERVAL=1 \
+    "$j"java -cp "$d/probe/classes" com.gba2apk.game.Headless "$d/probe/runtime-empty" --raw 4 >"$d/full.log"
+env GBA2APK_REQUIRE_DETACHED=1 GBA2APK_CAPTURE_DIR="$d/capture-late" GBA2APK_CAPTURE_INTERVAL=4 GBA2APK_CAPTURE_FROM=3 \
+    "$j"java -cp "$d/probe/classes" com.gba2apk.game.Headless "$d/probe/runtime-empty" --raw 4 >"$d/late.log"
+cmp "$d/full.log" "$d/late.log"
+[[ "$(find "$d/capture-late" -maxdepth 1 -name '*.ppm' -printf '%f\n' | LC_ALL=C sort)" == $'frame-0003.ppm\nframe-0004.ppm' ]]
+for f in 0003 0004; do cmp "$d/capture-full/frame-$f.ppm" "$d/capture-late/frame-$f.ppm"; done
+if env GBA2APK_CAPTURE_DIR="$d/capture-invalid" GBA2APK_CAPTURE_FROM=5 \
+    "$j"java -cp "$d/probe/classes" com.gba2apk.game.Headless "$d/probe/runtime-empty" --raw 4 \
+    >"$d/capture-invalid.log" 2>&1; then
+    echo 'Accepted out-of-range capture start' >&2; exit 1
+fi
+grep -Fq 'Inicio de captura fuera de rango' "$d/capture-invalid.log"
+[[ ! -e "$d/capture-invalid" ]]
 headless "$d/normal-classes" "$d/input.gba" --raw 2 >"$d/normal.log"
 grep -q '^FRAME 2 ' "$d/normal.log"
 ! grep -Fq 'GBA2APK_DETACHED_' "$d/normal.log"

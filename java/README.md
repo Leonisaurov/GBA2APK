@@ -38,7 +38,10 @@ descomprimió, cambió o no coincide, se detiene para no adivinar.
 `GBA2APK_KEYS=0:008,1:000` permite reproducir una secuencia de botones
 (START en el cuadro cero, liberado en el uno). La secuencia usa los mismos
 controles táctiles que la vista de Android. `GBA2APK_CAPTURE_DIR` guarda
-cuadros PPM, `GBA2APK_CAPTURE_INTERVAL` fija la frecuencia, y
+cuadros PPM, `GBA2APK_CAPTURE_INTERVAL` fija la frecuencia y
+`GBA2APK_CAPTURE_FROM` omite archivos anteriores a un cuadro (numerado
+desde uno), sin omitir ejecución, entradas, traza o comprobaciones. El
+inicio seleccionado y el último cuadro siempre se capturan.
 `GBA2APK_COVERAGE_FILE` registra entradas de bloques ejecutadas también
 sin ROM. El bit inferior de cada entrada indica Thumb; no es una traza
 de todas las instrucciones ni de cada hardware accedido.

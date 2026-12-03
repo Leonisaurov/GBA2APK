@@ -183,9 +183,13 @@ public final class Headless {
             String coverage=System.getenv("GBA2APK_COVERAGE_FILE");
             if(coverage!=null)g.romCoverage=new java.util.BitSet();
             String capture=System.getenv("GBA2APK_CAPTURE_DIR");
-            if(capture!=null)Files.createDirectories(Paths.get(capture));
             int captureInterval=Integer.parseInt(System.getenv().getOrDefault("GBA2APK_CAPTURE_INTERVAL","30"));
             if(captureInterval<=0)throw new IllegalArgumentException("Intervalo de captura inválido");
+            String captureStart=System.getenv("GBA2APK_CAPTURE_FROM");
+            int captureFrom=captureStart==null?1:Integer.parseInt(captureStart);
+            if(captureStart!=null&&(capture==null||captureFrom<1||captureFrom>permittedFrames))
+                throw new IllegalArgumentException("Inicio de captura fuera de rango");
+            if(capture!=null)Files.createDirectories(Paths.get(capture));
             String resume=System.getenv("GBA2APK_RESUME");
             if(resume!=null)checkpoint(g,Paths.get(resume),false);
             String readSave=System.getenv("GBA2APK_LOAD_SAVE"),writeSave=System.getenv("GBA2APK_WRITE_SAVE");
@@ -225,7 +229,8 @@ public final class Headless {
                         int n=g.drainAudio(pcm);
                         for(int j=0;j<n;j++)if(pcm[j]!=0)nonZero++;
                     }
-                    if(capture!=null && (i==0||(i+1)%captureInterval==0||i+1==permittedFrames))
+                    if(capture!=null && i+1>=captureFrom &&
+                        (i==0||i+1==captureFrom||(i+1)%captureInterval==0||i+1==permittedFrames))
                         ppm(g,Paths.get(capture,String.format(Locale.ROOT,"frame-%04d.ppm",i+1)).toString());
                     if(snapshotDir!=null&&(exactFrames==null?(i+1)%snapshotInterval==0:snapshotFrames.contains(i+1))){
                         Path checkpoint=Paths.get(snapshotDir,"frame-"+(i+1)+".state");
