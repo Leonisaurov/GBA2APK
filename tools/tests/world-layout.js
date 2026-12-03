@@ -325,6 +325,26 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     lit(cs+4,2,cp,0x02002340);lit(cs+6,0,cp+4,R+layout);
     restoreCall(cs+32,ca);
     seq(cs+36,[0x1c01,0x686a,0x7828,0x2802,0xd013,0x2802,0xdc06,0x2801,0xd009,0xe021]);
+    const cg=[cs+0x200,cs+0x270,cs+0x2e0,cs+0x350],rectangle=cs+0x410;
+    seq(cs+64,[0x2803,0xd00e,0x2804,0xd012,0xe018]);
+    for(const [j,a] of cg.entries()){
+        const site=cs+76+12*j;
+        h(site-2,0x1c30);restoreCall(site,a);seq(site+4,[0x7820,0x2100|(1<<j)]);
+    }
+    seq(cg[0],[0xb5f0,0xb083,0x1c03,0x1c0d,0x2d00,0xd026,0x6828,0x6804,0x3207,0x6818,0x6840,0x1dc7]);
+    seq(cg[1],[0xb5f0,0xb083,0x1c0d,0x2d00,0xd024,0x6828,0x6804,0x6840,0x3207,0x1fc7]);
+    seq(cg[2],[0xb5f0,0xb083,0x1c0d,0x2d00,0xd024,0x6828,0x6801,0x6844,0x3207,0x1fcf]);
+    seq(cg[3],[0xb5f0,0xb083,0x1c03,0x1c0d,0x2d00,0xd025,0x6828,0x6844,0x6818,0x6800,0x1dc7]);
+    for(const [j,[off,tail]] of [
+        [86,[0x1c23,0x2000,0x9000,0x9301,0x2007,0x9002,0x1c10,0x1c39,0x1c2a,0x1c33]],
+        [80,[0xda00,0x1c23,0x9700,0x9301,0x2007,0x9002,0x1c10,0x2100,0x1c2a,0x1c33]],
+        [80,[0xda00,0x1c23,0x9600,0x2007,0x9001,0x9302,0x2000,0x1c11,0x1c2a,0x1c3b]],
+        [84,[0xda00,0x1c23,0x9600,0x2008,0x9001,0x9302,0x1c38,0x1c11,0x1c2a,0x2300]]
+    ].entries()){
+        seq(cg[j]+off-20,tail);restoreCall(cg[j]+off,rectangle);
+        seq(cg[j]+off+4,[0xb003,0xbcf0,0xbc01,0x4700]);
+    }
+    seq(rectangle,[0xb5f0,0x4647,0xb480,0x9d06,0x6814,0x6827,0x1c3a,0x436a,0x18d2,0x0052,0x68e3,0x189e]);
     seq(cs+120,[0x4308,0x7020,0x3f01,0x350c,0x2f00,0xd1cc,0xbcf0,0xbc01,0x4700]);
     seq(ca,[0xb500,0x7a02,0x7a41,0x1c10]);restoreCall(ca+8,selector);seq(ca+12,[0xbc02,0x4708]);
     const a=prepare(b);
@@ -332,6 +352,21 @@ for(const [selector,reader,headers,arity] of [[0x262,0x344,0x800,[2,3]],[0x330,0
     assert.deepEqual([...a.plans[0].connectionRows],[[R+cr,[1,(-1234567)>>>0,0x0101]],
         [R+cr+12,[4,0x1234567,1]]]);
     for(const p of [cs+18,cs+20,cs+38,cs+40,ca+2,ca+4]) assert.match(a.sites.get(R+p),/NativeWorldLayout.connection/);
+    for(const [j,offs] of [[0,[12,14]],[1,[10,12,14]],[2,[10,12,14]],[3,[12,14]]])
+        for(const off of offs)assert.match(a.sites.get(R+cg[j]+off),/NativeWorldLayout.connection(?:Layout|Geometry)/);
+    assert.equal(a.sites.has(R+cg[0]+20),false); // current-header height has no destination proof
+    assert.equal(a.sites.has(R+cg[3]+18),false); // likewise current-header width
+    for(const [site,op] of [[cs+66,0xd00f],[cs+86,0x1c31],[cg[1]+6,0x2c00],[cg[1]+14,0x6880]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(op,site);
+        assert.equal(prepare(bad).sites.has(R+cg[1]+10),false);
+    }
+    for(const off of [8,10,20])assert.match(a.sites.get(R+rectangle+off),/NativeWorldLayout.connection(?:Layout|Geometry)/);
+    assert.equal(a.sites.has(R+rectangle+24),false);
+    for(const [site,op] of [[cg[0]+82,0x1c22],[cg[2]+80,0x4770],[rectangle+20,0x68a3]]){
+        const bad=Buffer.from(b);bad.writeUInt16LE(op,site);const other=prepare(bad);
+        assert.equal(other.sites.has(R+rectangle+8),false);
+        assert.match(other.sites.get(R+cg[1]+10),/connectionLayout/);
+    }
     const adjacent=Buffer.from(b),adjacentRows=table+4*arity.length;
     b.copy(adjacent,adjacentRows,cr,cr+24);
     adjacent.writeUInt32LE(R+adjacentRows,cd+4);

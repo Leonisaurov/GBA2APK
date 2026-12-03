@@ -272,7 +272,41 @@ function prepare(rom){
                 !eq(k+120,[0x4308,0x7020,0x3f01,0x350c,0x2f00,0xd1cc,0xbcf0,0xbc01,0x4700])||
                 !eq(child,[0xb500,0x7a02,0x7a41,0x1c10])||jump(child+8)!==f||
                 !eq(child+12,[0xbc02,0x4708]))continue;
-            connectionReaders.push({k,child});
+            // The proved row adapter returns the destination header in
+            // r0, moved to r1 before the four-way direction dispatch.
+            const geometry=[];
+            if(eq(k+64,[0x2803,0xd00e,0x2804,0xd012,0xe018])){
+                const variants=[
+                    [76,[0x1c03,0x1c0d,0x2d00,0xd026,0x6828,0x6804,0x3207,0x6818,0x6840,0x1dc7],12,[[14,4,0]]],
+                    [88,[0x1c0d,0x2d00,0xd024,0x6828,0x6804,0x6840,0x3207,0x1fc7],10,[[12,4,0],[14,0,4]]],
+                    [100,[0x1c0d,0x2d00,0xd024,0x6828,0x6801,0x6844,0x3207,0x1fcf],10,[[12,1,0],[14,4,4]]],
+                    [112,[0x1c03,0x1c0d,0x2d00,0xd025,0x6828,0x6844,0x6818,0x6800,0x1dc7],12,[[14,4,4]]],
+                ];
+                for(const [off,body,header,fields] of variants){
+                    const at=jump(k+off);
+                    if(eq(k+off-2,[0x1c30])&&eq(k+off+4,[0x7820,0x2100|1<<((off-76)/12)])&&
+                       eq(at,[0xb5f0,0xb083,...body]))
+                        geometry.push({at,header,fields});
+                }
+            }
+            // Only link the shared rectangle reader when all four exact
+            // direction tails forward their unchanged saved linked header.
+            let rectangle=-1;
+            if(geometry.length===4){
+                const tails=[
+                    [86,[0x1c23,0x2000,0x9000,0x9301,0x2007,0x9002,0x1c10,0x1c39,0x1c2a,0x1c33]],
+                    [80,[0xda00,0x1c23,0x9700,0x9301,0x2007,0x9002,0x1c10,0x2100,0x1c2a,0x1c33]],
+                    [80,[0xda00,0x1c23,0x9600,0x2007,0x9001,0x9302,0x2000,0x1c11,0x1c2a,0x1c3b]],
+                    [84,[0xda00,0x1c23,0x9600,0x2008,0x9001,0x9302,0x1c38,0x1c11,0x1c2a,0x2300]]
+                ];
+                const target=jump(geometry[0].at+tails[0][0]);
+                if(eq(target,[0xb5f0,0x4647,0xb480,0x9d06,0x6814,0x6827,0x1c3a,0x436a,0x18d2,0x0052,0x68e3,0x189e])&&
+                   tails.every(([call,ops],j)=>{
+                       const at=geometry[j].at;
+                       return eq(at+call-20,ops)&&jump(at+call)===target&&eq(at+call+4,[0xb003,0xbcf0,0xbc01,0x4700]);
+                   }))rectangle=target;
+            }
+            connectionReaders.push({k,child,geometry,rectangle});
         }
         if(connectionReaders.length){
             const descriptorBases=new Set(records.map(row=>row[3]).filter(Boolean)),intervals=[];
@@ -301,6 +335,13 @@ function prepare(rom){
                 connectionDescriptors.set(v.c,[v.count,v.rows]);
                 for(const [r,dir,offset,dest] of v.data)connectionRows.set(r,[dir,offset,dest]);
             }
+        }
+        const connectionHeaders=new Map(),connectionLayouts=new Map();
+        for(const [, ,dest] of connectionRows.values()){
+            const record=groups[dest&255]+(dest>>>8&255),address=headerBegin+28*record,layout=records[record][0],
+                {width,height,tiles}=layouts.get(layout);
+            connectionHeaders.set(address,[layout]);
+            connectionLayouts.set(layout,[width,height,tiles]);
         }
         // An independent one-based lookup may carry the rest of the
         // layout vector, including explicitly empty slots. Every header
@@ -1096,7 +1137,7 @@ function prepare(rom){
         const borders=new Map();
         for(const {border,bw,bh} of layouts.values())
             for(let j=0;j<bw*bh;j++)borders.set(border+2*j,h(border-ROM+2*j));
-        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,objectFields,objectRows,warps,backgrounds,backgroundRoots,connectionDescriptors,connectionRows,
+        const n=plans.push({base,first,headerBegin,offsets,groups,records,layouts,borders,layoutVector,events,objectFields,objectRows,warps,backgrounds,backgroundRoots,connectionDescriptors,connectionRows,connectionHeaders,connectionLayouts,
             coordinates,coordinateRoots,coordinateConsumers:coordinateScans.length>0,mapResources,triggers,predicates,predicateRoots,routePairs,transitionPairs,mapRanges,sectionBanks,positions,grids,canvasReaders,sets,attributeReaders,metatileCells,
             layoutTiles:new Map([...layouts.keys()].map(a=>[a,w(a-ROM+12)]))})-1;
         sites.set(ROM+f+10,`R[0]=NativeWorldLayout.group${n}(g,R[0]);`);
@@ -1104,13 +1145,23 @@ function prepare(rom){
         if(layoutVector)sites.set(ROM+layoutVector.get,`R[0]=NativeWorldLayout.layout${n}(g,R[1],R[0]);`);
         for(const [address,code] of headerConsumers(headers,f,n,events.size>0,
             [warps.size,coordinates.size,backgrounds.size]))sites.set(address,code);
-        if(connectionDescriptors.size)for(const {k,child} of connectionReaders){
+        if(connectionDescriptors.size)for(const {k,child,geometry,rectangle} of connectionReaders){
             sites.set(ROM+k+18,`R[1]=NativeWorldLayout.connectionMeta${n}(g,R[0],0);`);
             sites.set(ROM+k+20,`R[5]=NativeWorldLayout.connectionMeta${n}(g,R[0],1);`);
             sites.set(ROM+k+38,`R[2]=NativeWorldLayout.connectionOffset${n}(g,R[5]);`);
             sites.set(ROM+k+40,`R[0]=NativeWorldLayout.connectionByte${n}(g,R[5],0);`);
             sites.set(ROM+child+2,`R[2]=NativeWorldLayout.connectionByte${n}(g,R[0],8);`);
             sites.set(ROM+child+4,`R[1]=NativeWorldLayout.connectionByte${n}(g,R[0],9);`);
+            if(rectangle>=0){
+                sites.set(ROM+rectangle+8,`R[4]=NativeWorldLayout.connectionLayout${n}(g,R[2]);`);
+                sites.set(ROM+rectangle+10,`R[7]=NativeWorldLayout.connectionGeometry${n}(g,R[4],0);`);
+                sites.set(ROM+rectangle+20,`R[3]=NativeWorldLayout.connectionGeometry${n}(g,R[4],12);`);
+            }
+            for(const {at,header,fields} of geometry){
+                sites.set(ROM+at+header,`R[0]=NativeWorldLayout.connectionLayout${n}(g,R[5]);`);
+                for(const [off,d,field] of fields)
+                    sites.set(ROM+at+off,`R[${d}]=NativeWorldLayout.connectionGeometry${n}(g,R[0],${field});`);
+            }
         }
         if(events.size)for(const a of eventReaders){
             sites.set(ROM+a+22,`R[0]=NativeWorldLayout.eventCount${n}(g,R[0],0);`);
@@ -1311,6 +1362,10 @@ function emit(dir,plans){
             };
             const m="CM"+i,r="CR"+i;
             emitRows(m,p.connectionDescriptors);emitRows(r,p.connectionRows);
+            const h="CH"+i, l="CL"+i;
+            emitRows(h,p.connectionHeaders);emitRows(l,p.connectionLayouts);
+            out.push(`static int connectionLayout${i}(Game g,int b){int j=java.util.Arrays.binarySearch(${h}A,b);return j>=0?g.readProvedCartWord(b,${h}V[j>>>6][j&63]):g.rw(b);}`,
+                `static int connectionGeometry${i}(Game g,int b,int f){int j=java.util.Arrays.binarySearch(${l}A,b);return j>=0&&(f==0||f==4||f==12)?g.readProvedCartWord(b+f,${l}V[j>>>6][3*(j&63)+(f==12?2:f>>>2)]):g.rw(b+f);}`);
             out.push(`static int connectionMeta${i}(Game g,int b,int f){int j=java.util.Arrays.binarySearch(${m}A,b);return j>=0&&f>=0&&f<=1?g.readProvedCartWord(b+4*f,${m}V[j>>>6][2*(j&63)+f]):g.rw(b+4*f);}`,
                 `static int connectionOffset${i}(Game g,int b){int j=java.util.Arrays.binarySearch(${r}A,b);return j>=0?g.readProvedCartWord(b+4,${r}V[j>>>6][3*(j&63)+1]):g.rw(b+4);}`,
                 `static int connectionByte${i}(Game g,int b,int f){int j=java.util.Arrays.binarySearch(${r}A,b);if(j>=0){int[] v=${r}V[j>>>6];int o=3*(j&63);if(f==0)return g.readProvedCartByte(b,v[o]);if(f==8||f==9)return g.readProvedCartByte(b+f,(v[o+2]>>>(8*(f-8)))&255);}return g.rb(b+f);}`);

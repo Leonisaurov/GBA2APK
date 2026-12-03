@@ -209,7 +209,19 @@ final class WorldLayoutProbe {
         rejects(()->NativeWorldLayout.connectionMeta0(g,connection,2));
         rejects(()->NativeWorldLayout.connectionOffset0(g,connectionRows+4));
         rejects(()->NativeWorldLayout.connectionByte0(g,connectionRows,10));
-        eq(g.cartReads,9);
+        int targetHeader=header+28*x[4];
+        eq(NativeWorldLayout.connectionLayout0(g,targetHeader),layout);
+        eq(g.cartAddr,targetHeader);eq(g.cartWidth,4);
+        eq(NativeWorldLayout.connectionGeometry0(g,layout,0),4);
+        eq(NativeWorldLayout.connectionGeometry0(g,layout,4),6);
+        eq(g.cartAddr,layout+4);eq(g.cartWidth,4);
+        rejects(()->NativeWorldLayout.connectionLayout0(g,header));
+        rejects(()->NativeWorldLayout.connectionLayout0(g,targetHeader+4));
+        rejects(()->NativeWorldLayout.connectionGeometry0(g,layout,8));
+        rejects(()->NativeWorldLayout.connectionGeometry0(g,layout+4,0));
+        eq(NativeWorldLayout.connectionGeometry0(g,layout,12),grid);
+        eq(g.cartAddr,layout+12);eq(g.cartWidth,4);
+        eq(g.cartReads,13);
         System.out.println("PASS generated world catalog, typed record fields, exact tile rows and read guards");
     }
 }
