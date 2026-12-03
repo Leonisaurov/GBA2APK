@@ -6,7 +6,9 @@ const BASE=0x08000000,root=path.resolve(__dirname,"../.."),jvm=process.argv.incl
 try{
 for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     const rom=Buffer.alloc(0x6000),L=0x340+origin,S=L+0x40,V=S+0x70,W=S+0xe0,B=W+64,Q=L+0x200,A=Q+36,G=L+0x2c0,
-        last=L+0x430,draw=L+0x4c0,U=L+0x540,M=L+0x590,F=L+0x610,BIOS=L+0x660,task=L+0x6a0,
+        last=L+0x430,draw=L+0x4c0,U=L+0x540,M=L+0x590,F=L+0x610,BIOS=L+0x660,task=L+0x6a0,query=L+0x730,restore=L+0x780,redraw=L+0x7c0,
+        render=L+0x820,screen=L+0x870,worker=L+0x900,step=L+0x970,create=L+0xa40,runner=L+0xaa0,
+        first=L+0xb00,veneer=L+0xb40,leaf=L+0xb60,arena=desc+0x200,count=desc+0x500,
         t=0x2800+id*0xc0,fa=0x1c00+id*0x40,attrs=0x2340+id*0x40,pix=0x3000+id*0x800,
         h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v>>>0,p),
         op=(p,...v)=>v.forEach((n,i)=>h(p+2*i,n)),
@@ -35,9 +37,30 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     op(B,0xb530,0x1c04,0x1c0d,0x0420,0x1400,0x0429,0x1409,0,0,0x0600,0x0e00,0,0,0x0600,0x2800,
         0xd009,0,0x1c21,0x1c2a,0,0,0x0600,0x1600,0xe003,0,0,0x2001,0x4240,0xbc30,0xbc02,0x4708);
     bl(B+14,last);bl(B+22,last);lit(B+32,0,B+48,BASE+t);bl(B+38,V);
-    // The original synthetic task accepts both coordinates and the
-    // exact row/descriptor pair, then returns the descriptor's low byte.
-    op(task,0xb5f0,0x4647,0xb480,0x1c06,0x1c0d,0x1c17,0x4698,0x1c28,0xbc08,0x4698,0xbcf0,0xbc02,0x4708);
+    op(task,0xb5f0,0x4647,0xb480,0x1c06,0x1c0d,0x1c17,0x4698,0,0x1c20,0,0,0x0600,0x0e00,0x2801,
+        0xd01a,0x1c20,0x2150,0,0,0x0600,0x0e00,0x0081,0x1809,0x00c9,0,0x1889,0x818f,0x4642,0x81ca,
+        0x804d,0x0c2a,0x800a,0x80ce,0x0c32,0x808a,0x0600,0x1600,0xe005,0,0,0,0,0x2001,0x4240,
+        0xbc08,0x4698,0xbcf0,0xbc02,0x4708);
+    lit(task+14,4,task+76,BASE+worker+1);lit(task+48,2,task+80,arena);bl(task+18,query);bl(task+34,create);
+    op(query,0xb510,0x1c03,0x2200,0,0x0090,0x1880,0x00c0,0x1901,0x7908,0x2801,0xd106,0x6808,0x4298,
+        0xd103,0x2001,0xe007,0,0,0x1c50,0x0600,0x0e02,0x2a0f,0xd9ec,0x2000,0xbc10,0xbc02,0x4708);
+    lit(query+6,4,query+32,arena-8);
+    op(create,0xb5f0,0x1c02,0x0609,0x0e09,0x2600,0,0x00b0,0x1980,0x00c5,0x19ec,0x7920,0x2800,
+        0xd112,0x6022,0x71e1,0x1c30,0,0,0x1c38,0x3008,0x1828,0x2100,0x2220,0,0,0x2001,0x7120,0x1c30,
+        0xe008,0,0,0,0x1c70,0x0600,0x0e06,0x2e0f,0xd9e0,0x2000,0xbcf0,0xbc02,0x4708);
+    lit(create+10,7,create+60,arena-8);bl(create+32,leaf);bl(create+46,leaf);
+    op(runner,0xb530,0,0,0x0600,0x0e00,0x2810,0xd00a,0,0x0084,0x1824,0x00e4,0x1964,0x6821,0,0,
+        0x79a0,0x28ff,0xd1f5,0xbc30,0xbc01,0x4700);
+    bl(runner+2,first);lit(runner+14,5,runner+48,arena-8);bl(runner+26,veneer);
+    op(first,0xb500,0x2200,0);lit(first+4,0,first+44,arena-8);
+    op(first+26,0x2a0f,0xd809,0x0090,0x1880,0x00c0,0x18c1);
+    op(veneer,0x4708);op(leaf,0x4770);
+    op(worker,0xb510,0x0600,0x0e04,0x00a2,0x1912,0x00d2,0,0x1812,0x8811,0x0409,0x8850,0x4301,
+        0x8890,0x0400,0x88d3,0x4318,0,0,0x2800,0xd102,0x1c20,0,0,0xbc10,0xbc01,0x4700);
+    lit(worker+12,0,worker+52,arena);bl(worker+32,step);bl(worker+42,leaf);
+    op(step,0xb570,0x1c06,0x1c0d,0x1c14,0x210a,0x5e60,0x2800,0xd10a,0x2208,0x5ea1,0x0089,0x1869,
+        0x200c,0x5e22,0x200e,0x5e23,0x1c30,0,0,0x2001,0xbc70,0xbc02,0x4708);
+    bl(step+34,draw);
     op(G,0xb5f0,0x464f,0x4646,0xb4c0,0x4680,0x4689,0x2800,0xdb13,0,0x680a,0x4590,0xda0f,0x4648,
         0x2800,0xdb0c,0x6848,0x4581,0xda09,0x4648,0x4350,0x4440,0x6889,0x0040,0x1840,0x8807,0xe01e);
     lit(G+16,1,G+52,desc);
@@ -51,9 +74,22 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     op(last,0xb500,0x1c01,0xe000,0x3104,0x7808,0x2800,0xd1fb,0x1f08,0xbc02,0x4708);
     op(draw,0xb5f0,0x1c04,0x1c0d,0x1c16,0x1c1f,0x8869,0,0x4281,0xd108,0x1c20,0x1c31,0x1c3a,
         0,0,0xe00d,0,0,0,0x8869,0x6860,0x1840,0,0,0x68a3,0x1c20,0x1c31,0x1c3a,0,0,0xbcf0,0xbc01,0x4700);
-    lit(draw+12,0,draw+32,65535);bl(draw+24,last);bl(draw+42,U);bl(draw+54,M);
+    lit(draw+12,0,draw+32,65535);bl(draw+24,restore);bl(draw+42,U);bl(draw+54,M);
     op(U,0xb500,0,0x2240,0,0,0xbc01,0x4700);lit(U+2,1,U+16,0x06004900);bl(U+6,BIOS);
     op(BIOS,0xdf0c,0x4770);
+    op(restore,0xb530,0x1c0d,0x1c14,0x78c0,0x2800,0xd104,0x1c28,0x1c21,0,0,0xe007,0x1c28,0x1c21,0,0,
+        0x1e61,0x1c28,0,0,0xbc30,0xbc01,0x4700);
+    bl(restore+16,redraw);bl(restore+26,redraw);bl(restore+34,redraw);
+    op(redraw,0xb530,0x1c04,0x1c0d,0,0x1c21,0x1c2a,0,0,0x1c01,0x2900,0xdb07,0,0x6800,
+        0x0409,0x0c09,0x1c22,0x1c2b,0,0,0xbc30,0xbc01,0x4700);
+    lit(redraw+6,0,redraw+44,desc+0x70);lit(redraw+22,0,redraw+48,desc+0x74);
+    bl(redraw+12,screen);bl(redraw+34,render);
+    op(render,0xb5f0,0x4647,0xb480,0x1c05,0x1c16,0x1c1f,0x0409,0x0c09,0x4688,0x1c30,0x1c39,0,0,
+        0xbc08,0x4698,0xbcf0,0xbc02,0x4708);
+    bl(render+22,G);
+    // Model an off-screen redraw after recording its original arguments.
+    op(screen,0,0x7818,0x3001,0x7018,0x8059,0x809a,0x2001,0x4240,0x4770);
+    lit(screen,3,screen+20,count);
     op(M,0xb570,0xb084,0x1c0d,0x1c16,0x1c1c,0x78c0,0x2800,0xd106,0x21fe,0x0089,0x4668,0x1c22);
     bl(M+24,F);
     op(F,0xb570,0x1c06,0x0409,0x0c0d,0x2400,0x1c31,0x7810,0x0700,0x0c03,0x3201,
@@ -67,9 +103,9 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
         w(p+4,BASE+pix+0x200*i);w(p+8,BASE+attrs+8*i);
         rom.fill(i*2+1,attrs+8*i,attrs+8*i+8);
     });
-    const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42],sites=b=>prepare(b).sites;
+    const owned=[BASE+L+22,BASE+L+10,BASE+A+28,BASE+V+42,BASE+restore+6],sites=b=>prepare(b).sites;
     let result=sites(rom);
-    assert.equal(result.size,4);assert(owned.every(p=>result.has(p)));
+    assert.equal(result.size,6);assert(owned.every(p=>result.has(p)));
     assert.match(result.get(owned[0]),/readProvedCartWord/);
     assert(result.get(owned[0]).includes("case 0x"+(BASE+t+40).toString(16)));
     assert(!result.get(owned[0]).includes("case 0x"+(BASE+t+52).toString(16)));
@@ -97,17 +133,32 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
         const x=sites(b);assert.equal(x.size,3);assert(!x.has(owned[3]));
         assert(owned.slice(0,3).every(p=>x.has(p)));
     }
+    assert.match(result.get(owned[4]),/^if\(R\[14\]==/);
+    for(const [p,v,n=2] of [
+        [task+62,0x808d],[worker+28,0x8891],[step+32,0x1c28],
+        [restore+10,0xd103],[restore+30,0x1e21],[restore+34,0xe001],
+        [redraw+20,0xda07],[redraw+44,desc+0x74,4],[render+22,0xe001],
+    ]){
+        const b=Buffer.from(rom);if(n===4)b.writeUInt32LE(v,p);else b.writeUInt16LE(v,p);
+        const x=sites(b);assert(!x.has(owned[4]));
+        assert(owned.slice(0,4).every(p=>x.has(p)));
+    }
     const neighbor=Buffer.from(rom);neighbor.writeUInt32LE(0xdeadbeef,t+48);
     assert.deepEqual([...sites(neighbor)],[...result]);
     if(!jvm)continue;
     const boot=0x240;
     w(0,0xea00007e);rom[0xb2]=0x96;
     w(0x200,0xe59f7000);w(0x204,0xe12fff17);w(0x208,BASE+boot+1);
-    const vb=0x2a0;
-    op(boot,0xb500,0x2e02,0xd000|(((vb-(boot+4)-4)>>1)&255),0x1c0a,0x1c01,0,0,0,0x2709,0xe7fe);
-    lit(boot+10,0,boot+32,BASE+t);bl(boot+12,A);
-    op(vb,0x1c0a,0x1c01,0,0,0,0x2709,0xe7fe);
-    lit(vb+4,0,vb+20,BASE+t);bl(vb+6,V);
+    const mb=0x270,vb=0x2a0,rb=0x2d0,nb=0x300;
+    const beq=(p,a)=>h(p,0xd000|(((a-p-4)>>1)&255));
+    op(boot,0xb500,0x2e03,0,0x2e04,0,0x2e02,0,0);
+    beq(boot+4,rb);beq(boot+8,nb);beq(boot+12,vb);
+    h(boot+14,0xe000|(((mb-boot-18)>>1)&2047));
+    for(const [entry,callee] of [[mb,A],[vb,V]]){
+        op(entry,0x1c0a,0x1c01,0,0,0,0x2709,0xe7fe);
+        lit(entry+4,0,entry+20,BASE+t);bl(entry+6,callee);
+    }
+    bl(rb,draw);op(rb+4,0x2709,0xe7fe);bl(nb,restore);op(nb+4,0x2709,0xe7fe);
     const r=path.join(tmp,"case"+id+".gba"),out=path.join(tmp,"g"+id),classes=path.join(tmp,"c"+id),probe=path.join(tmp,"Probe.java");
     fs.writeFileSync(r,rom);
     execFileSync(process.execPath,[path.join(root,"tools/recompiler.js"),r,"160","--java-dir",out,"--profile",
@@ -126,11 +177,33 @@ public class Probe {
             for(int j=0;j<keys.length;j++)g.wh(tiles+2*j,(j<<10)|keys[j]);
             if(route==3)g.beginIndexedTileCopy(${BASE+t+3},-1,1,new String[]{"10"});
             g.R[0]=x;g.R[6]=Math.min(2,route);g.stepFrame(280896);
-            int want=route==1?expected[x]:(x==keys.length-1?-1:(${fa}+16*(route==3?1:x&1))&255);
+            int want=route==1?expected[x]:(x==keys.length-1?-1:0);
             if(g.R[0]!=want||g.R[7]!=9||g.rw(d+8)!=tiles)
                 throw new AssertionError("mode/variant or miss route="+route+" x="+x+" got "+g.R[0]+" expected="+want);
+            if(route>1&&x<keys.length-1){
+                int a=${arena};
+                if(((g.rh(a)<<16)|g.rh(a+2))!=${BASE+fa}+16*(route==3?1:x&1)||
+                    ((g.rh(a+4)<<16)|g.rh(a+6))!=${BASE+t}+12*x)
+                    throw new AssertionError("wrong scheduled row or variant lane");
+            }
         }
-        System.out.println("PASS detached coordinates: old mode, exact sibling variant, terminal miss, variant overlay");
+        for(int x=0;x<5;x++){
+            Game g=new Game(new byte[0]);int frame=${desc+0x180},marker=${count};
+            g.wh(frame+2,65535);g.R[0]=${BASE+t}+(x==3?36:(x==1?12:0));
+            g.R[1]=frame;g.R[2]=5;g.R[3]=7;g.R[6]=x==4?4:3;
+            if(x==2)g.beginIndexedTileCopy(${BASE+t+3},-1,1,new String[]{"10"});
+            if(x>=3){
+                try{g.stepFrame(280896);throw new AssertionError("unowned route/address accepted");}
+                catch(IllegalStateException failure){
+                    if(!failure.getMessage().contains("cartucho no traducida")||g.rb(marker)!=0)throw failure;
+                }
+            }else{
+                g.stepFrame(280896);
+                if(g.R[7]!=9||g.rb(marker)!=(x==0?1:2)||g.rh(marker+2)!=5||g.rh(marker+4)!=(x==0?7:6))
+                    throw new AssertionError("redraw extent/coordinate variant "+x);
+            }
+        }
+        System.out.println("PASS old mode and sibling plus FFFF restore, one/two redraws, overlay, unowned route/address");
     }
 }
 `);
@@ -140,5 +213,5 @@ public class Probe {
     execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...list(dyn),probe],{stdio:"inherit"});
     execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }
-console.log("PASS two relocated tile-transition directories, 48 base and 28 sibling-only negative controls, unchanged neighbor");
+console.log("PASS two relocated tile-transition directories, 48 base, 28 sibling-only and 18 restore-only negative controls, unchanged neighbor");
 }finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}

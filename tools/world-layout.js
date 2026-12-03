@@ -230,6 +230,26 @@ function tileTransitionDirectories(rom){
         if(verifiedTasks.writers.get(create)!==owner||!verifiedTasks.targets.has(callback.v))return null;
         return {spans:[[p,98],[lookup,54],[cb,56],[worker,38],[create,80]],link:(ROM+worker+38)|1};
     }
+    function sentinelRestore(draw,grid,owned){
+        if(!exact(draw,0xb5f0,0x1c04,0x1c0d,0x1c16,0x1c1f,0x8869)||lit(draw+12,0)?.v!==65535||
+            !exact(draw+14,0x4281,0xd108,0x1c20,0x1c31,0x1c3a)||!exact(draw+28,0xe00d))return null;
+        const restore=call(draw+24),redraw=call(restore+16);
+        if(!exact(restore,0xb530,0x1c0d,0x1c14,0x78c0,0x2800,0xd104,0x1c28,0x1c21)||
+            !exact(restore+20,0xe007,0x1c28,0x1c21)||call(restore+26)!==redraw||
+            !exact(restore+30,0x1e61,0x1c28)||call(restore+34)!==redraw||
+            !exact(restore+38,0xbc30,0xbc01,0x4700)||
+            !exact(redraw,0xb530,0x1c04,0x1c0d)||!exact(redraw+8,0x1c21,0x1c2a)||
+            !exact(redraw+16,0x1c01,0x2900,0xdb07)||
+            !exact(redraw+24,0x6800,0x0409,0x0c09,0x1c22,0x1c2b)||
+            !exact(redraw+38,0xbc30,0xbc01,0x4700))return null;
+        const ramAt=p=>p&&!(p.v&3)&&(p.v>=0x02000000&&p.v<0x02040000||p.v>=0x03000000&&p.v<0x03008000);
+        const pos=lit(redraw+6,0),map=lit(redraw+22,0),render=call(redraw+34);
+        if(!ramAt(pos)||!ramAt(map)||pos.v===map.v||!fit(call(redraw+12),2)||
+            !exact(render,0xb5f0,0x4647,0xb480,0x1c05,0x1c16,0x1c1f,0x0409,0x0c09,0x4688,0x1c30,0x1c39)||
+            call(render+22)!==grid)return null;
+        owned.push([restore,44],[redraw,44],[pos.a,4],[map.a,4],[render,26]);
+        return {site:restore+6,link:(ROM+draw+28)|1};
+    }
     // Anchor on the signed-mode consumer, then bind the file-adjacent
     // literal entry guards and the independent graphics reader.
     for(const p of find(rom,0xffff,0x7880,HEADER+28,rom.length-18)){
@@ -306,6 +326,13 @@ function tileTransitionDirectories(rom){
                 // terminator. Keep the original FFFF branch and miss.
                 const typed=frames.map(f=>({base:ROM+f.start,offsets:Array.from({length:(f.n-4)/4},(_,i)=>h(f.start+i*4+2))}));
                 sites.set(ROM+draw+10,tileTransitionOffsetLane(dir,rows.length,typed,task.link));
+                // Separate FFFF restore read, at the exact retired
+                // call site and only when its active row is in this table.
+                const owned=[],restore=sentinelRestore(draw,get,owned);
+                if(restore&&!owned.some(([u,n])=>allData.some(([v,m])=>over(u,n,v,m)))){
+                    const variant=word(3,"R[0]+3","readProvedCartByte","variant","rb");
+                    sites.set(ROM+restore.site,`if(R[14]==${hexLiteral(restore.link)}){${variant}}else R[0]=g.rb(R[0]+3);`);
+                }
             }
         }
         plans.push({dir,lookup,rows});
