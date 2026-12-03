@@ -54,28 +54,40 @@ function inspect(rom, entry, slot, stride){
  if(owner<4||save!==(0xb500|(1<<owner)))return null;
  let p=entry+4;
  const pools=[],absoluteWrites=[];
- // Publishers may init unrelated scalar state first. Record, but do not
- // assume disjoint from any owner/task/arena before joining the proofs.
- for(let i=0;i<8&&fit(p,2)&&(h(p)&0xf800)===0x4800;i++,p+=6){
-  if(!fit(p+4,2))return null;
-  const load=h(p),move=h(p+2),dst=load>>>8&7,src=move>>>8&7,m=memory(h(p+4)),
-    pool=((p+4)&~3)+4*(load&255);
-  if(dst>3||src>3||src===dst||(move&0xf800)!==0x2000||!m?.write||m.bytes!==2||
-     m.base!==dst||m.r!==src||!fit(pool,4))return null;
-  const base=rom.readUInt32LE(pool),at=base+m.off;
-  if((base&1)||!(base>=0x02000000&&at<=0x0203fffe||base>=0x03000000&&at<=0x03007ffe)||
-     absoluteWrites.some(e=>e.address===at))return null;
-  pools.push(pool);absoluteWrites.push({pc:p+4,address:at,bytes:2});
+ const args=[null,null,null,null];
+ let ownerOffset=null;
+ // Record the pre-call sequence even when absolute and row-local writes
+ // interleave. Neither a scalar result nor a literal is a row pointer.
+ for(let i=0;i<42&&fit(p,2);i++,p+=2){
+  const op=h(p),fmt=op&0xf800,d=op>>>8&7,m=memory(op);
+  if(fmt===0xf000)break;
+  if(m&&m.r<4){
+   if(!m.write&&m.base===owner&&m.bytes===4){
+    if(ownerOffset!==null&&m.off!==ownerOffset)return null;
+    ownerOffset=m.off;args[m.r]=row(0);
+   }else if(m.base<4&&args[m.base]?.kind==='row'){
+    if(!data(args[m.base],m.off,m.bytes,m.write,p))return null;
+    if(!m.write)args[m.r]=null;
+   }else if(m.base<4&&m.write&&m.bytes===2&&args[m.base]?.kind==='literal'&&
+       args[m.r]?.kind==='constant'){
+    const base=args[m.base].value,at=base+m.off;
+    if((base&1)||!(base>=0x02000000&&at<=0x0203fffe||base>=0x03000000&&at<=0x03007ffe)||
+       absoluteWrites.length>=8||absoluteWrites.some(e=>e.address===at))return null;
+    absoluteWrites.push({pc:p,address:at,bytes:2});
+   }else return null;
+  }else if(fmt===0x2000&&d<4)args[d]=constant(op&255);
+  else if(fmt===0x4800&&d<4){
+   const pool=((p+4)&~3)+4*(op&255);
+   if(!fit(pool,4))return null;
+   args[d]={kind:'literal',value:rom.readUInt32LE(pool)};pools.push(pool);
+  }else if((op&0xfe00)===0x1800&&(op&7)<4){
+   const dst=op&7,x=args[op>>>3&7],y=args[op>>>6&7];
+   // Fixed-width scalar ADD invalidates the destination's pointer fact.
+   if(x?.kind==='row'||y?.kind==='row'||x?.kind==='literal'||y?.kind==='literal')return null;
+   args[dst]=x?.kind==='constant'&&y?.kind==='constant'?constant(x.value+y.value):null;
+  }else return null;
  }
- let m=fit(p,2)?memory(h(p)):null;
- if(!m||m.write||m.bytes!==4||m.base!==owner||m.r!==0)return null;
- const ownerOffset=m.off, args=[row(0),null,null,null];
- p+=2;
- for(let i=0;i<3&&fit(p,2)&&(h(p)&0xf800)===0x2000;i++,p+=2){
-  const d=h(p)>>>8&7;
-  if(d===0||d>3||args[d]!==null)return null;
-  args[d]=constant(h(p)&255);
- }
+ if(ownerOffset===null||args[0]?.kind!=='row'||args[0].offset!==0)return null;
  if(!fit(p,2)||!fit(p+2,2)||(h(p)&0xf800)!==0xf000||(h(p+2)&0xf800)!==0xf800)return null;
  const call=p, t=p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047),leaf=walkLeaf(t,args);
  if(!leaf)return null;

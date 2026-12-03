@@ -71,3 +71,26 @@ for(const [i,address] of [[0,0x04000000],[0,0x02000121],[1,x.lanes[0]-2]]){
  assert.equal(inspect(modified,x.entry,x.slot,x.stride),null);
 }
 console.log('PASS bounded prelude reports exact absolute RAM effects; MMIO, misalignment and repeated lane refuse');
+for(const [entry,helper,work,owner] of [[0x220,0x350,0x402,4],[0x2c4,0x160,0x52a,7]]){
+ const b=Buffer.alloc(0x800,0xff), h=(p,v)=>b.writeUInt16LE(v,p),
+   binding=16,slot=8,lane=24,field=0x02004414+owner*4,ps=entry+0x48,leaf=ROM+work+1;
+ const lit=(p,r,a)=>0x4800|(r<<8)|((a-((p+4)&~3))/4);
+ const branch=entry+26,delta=helper-branch-4;
+ [0xb500|(1<<owner),0x1c00|owner,load(owner,binding,0),0x2200,hw(0,16,2),
+  lit(entry+10,3,ps),0x221f,hw(3,0,2),load(owner,binding,0),0x8801|(16<<5),
+  0x1889,hw(0,18,1),0x210a,0xf000|((delta>>12)&2047),0xf800|((delta>>1)&2047),
+  load(owner,binding,1),lit(entry+32,0,ps+4),store(1,slot,0),
+  0xbc00|(1<<owner),0xbc01,0x4700].forEach((v,i)=>h(entry+2*i,v));
+ [0x1c02,0x3200+lane,bw(2,0,1),0x4770].forEach((v,i)=>h(helper+2*i,v));
+ b.writeUInt32LE(field,ps);b.writeUInt32LE(leaf,ps+4);h(work,0x4770);
+ const s=inspect(b,entry,slot,48);
+ assert.equal(s?.target,leaf);
+ assert.deepEqual(s.reads.map(x=>x.offset),[16]);
+ assert.deepEqual(s.writes.map(x=>x.offset),[16,18,lane]);
+ assert.deepEqual(s.absoluteWrites.map(x=>x.address),[field]);
+ for(const [at,op] of [[entry+8,hw(0,slot,2)],[entry+16,load(owner,binding+4,0)],
+    [entry+18,0x8800|(16<<5)],[entry+22,hw(3,18,1)],[entry+24,0x200a]]){
+    const other=Buffer.from(b);other.writeUInt16LE(op,at);assert.equal(inspect(other,entry,slot,48),null);
+ }
+}
+console.log('PASS relocated interleaved row and absolute pre-call effects, early slot and owner changes rejected');

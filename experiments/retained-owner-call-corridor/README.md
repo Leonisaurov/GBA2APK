@@ -44,3 +44,7 @@ decoded absolute work-RAM lanes. Those stores are returned as effects,
 not automatically treated as disjoint from the scheduler, owner, or stack.
 MMIO, unaligned and repeated lanes are rejected. A join must evaluate all
 these effects before doing anything with the resulting descriptor.
+The prelude can interleave those effects with row reloads, row-local
+halfword operations and scalar addition. A reload from a different owner
+field, a write to the eventual slot before the leaf, and a scalar used as
+an address are rejected. The consumer still must prove owner identity.
