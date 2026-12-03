@@ -2650,7 +2650,7 @@ if (javaDir) {
   if(saveSections&&saveSections.plans.length)saveSectionModule.emit(javaDir,saveSections.plans);
   if(spriteAnimations&&spriteAnimations.sites.size)spriteAnimationsModule.emit(javaDir,spriteAnimations);
   if(spriteLayout&&(spriteLayout.plans.length||indexedSprites.rows.size||actorSprites.records.size||subsprites.groups.size||subsprites.cells.size))
-    spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors,spriteLayout.tagReads,actorSprites,subsprites);
+    spriteLayoutModule.emit(javaDir,spriteLayout.plans,indexedSprites,spriteLayout.effectSelectors,spriteLayout.tagReads,actorSprites,subsprites,compressedSprites?.raw?.stackPairs);
   if(spriteReset&&spriteReset.plans.length)spriteResetModule.emit(javaDir,spriteReset.plans);
   if(oamTemplate&&oamTemplate.plans.length)oamModule.emit(javaDir,oamTemplate.plans);
   if(spritePalette&&(spritePalette.plans.length||spritePalette.tagPairs?.length))spritePaletteModule.emit(javaDir,spritePalette.plans,spritePalette.tagPairs);

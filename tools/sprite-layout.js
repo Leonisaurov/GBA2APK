@@ -795,7 +795,7 @@ function prepareSubsprites(rom,actors){
     }
     return {groups,cells,sites};
 }
-function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actors=null,subsprites=null){
+function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actors=null,subsprites=null,stackPairs=[]){
     const descriptors=indexed?.rows??new Map();
     const lines=["package com.gba2apk.game;","final class NativeSpriteLayout {",
         "    private static int first(int y,int mode,int gfx,int mosaic,int color,int shape,int x,int matrix,int dims){",
@@ -863,6 +863,18 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
             }
             lines.push("            }");
         }
+        // A separately proved local producer can pair an existing OAM
+        // record with its own graphics/palette. Keep the usual full actor
+        // checks for other templates and verify both live stack records.
+        if(stackPairs.length)lines.push(
+            "            if(src>=g.R[13]&&src-g.R[13]<=512&&",
+            "                (src<=0x02040000-44||src>=0x03000000&&src<=0x03008000-44)){");
+        for(const row of stackPairs)lines.push(
+            `                if(g.rh(src)==${row.tag}&&g.rh(src+2)==${row.tag}&&`,
+            `                   g.rw(src+28)==${hex(row.pixels)}&&g.rh(src+32)==${row.bytes}&&g.rh(src+34)==${row.tag}&&`,
+            `                   g.rw(src+36)==${hex(row.colors)}&&g.rh(src+40)==${row.tag}&&g.rh(src+42)==0)`,
+            "                    return actorOamField(g,p,hi?4:0,4);");
+        if(stackPairs.length)lines.push("            }");
         lines.push("        }return g.rw(p+(hi?4:0));","    }");
         const oams=new Map();
         for(const r of actors.records.values())oams.set(r.refs[0],r.oam);
@@ -872,7 +884,7 @@ function emit(dir,plans,indexed=null,effectSelectors=[],tagReads=new Map(),actor
         for(const [p,[lo,hi]] of oams)
             lines.push(`        case ${hex(p)}:v=f<4?${hex(lo)}:${hex(hi)};break;`);
         lines.push("        default:return actorRead(g,p,f,n);}",
-            "        return n==4?v:(v>>>(8*(f&3)))&(n==1?255:65535);","    }");
+            "        return n==4?g.readProvedCartWord(p+f,v):(v>>>(8*(f&3)))&(n==1?255:65535);","    }");
         lines.push("    static int actorLookup(Game g,int p){");
         for(const [base,ids] of actors.tables)lines.push(`        if(p>=${hex(base)}&&p<${hex(base+4*ids.length)}&&(p&3)==0)return A${base}[(p-${hex(base)})/4];`);
         lines.push("        return g.rw(p);","    }","    static int actorField(Game g,int p,int field){return actorField(g,p,field,field<14?2:4);}",
