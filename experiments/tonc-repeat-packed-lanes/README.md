@@ -30,3 +30,23 @@ paired halfword instead of two separate byte stores. This experiment
 does not change that matcher, introduce a game-specific exception, or
 prove a current cold build can advance. It is a source-only proof
 target for that additional Libtonc family; Newlib is a different owner.
+
+## Optional packed matcher
+
+The private selector `collect(rom,{experimentalToncPacked:true})` adds
+only the packed path to the existing GNU startup consumer ordering. The
+ordinary and compact default paths still run first and are unchanged.
+The new path recognizes a full bounded KeyInput/current+previous
+sampler corridor and all three same-slot helpers in a ±256-byte window.
+It allows one unambiguous owner, restricts scanning to the pre-data
+prefix of at most 2 MiB, and fails closed at the 1,025th anchor even if
+an earlier valid match was found. The result must match both canonical
+initial words; Java regenerates them through the existing Tonc helper.
+The guard accepts only those two CRT words.
+
+The runner covers malformed state, lane, mask, reload, owner, regional
+alias, partial range, scanner saturation, and a duplicate iterator
+candidate. It performs exactly one isolated synthetic Java helper
+compile and does not build or execute any game. There is no recompiler
+or Factory flag in this candidate, and startup/gameplay completion is
+not implied.

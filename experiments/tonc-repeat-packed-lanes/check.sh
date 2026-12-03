@@ -11,4 +11,7 @@ arm=${ARM_NONE_EABI_PREFIX:-arm-none-eabi-}
 "${arm}nm" "$d/test.elf" >"$d/symbols"
 snapshot=$(timeout 8s python3 "$root/java/tests/holdout/snapshot_mgba.py" "$ref" "$d/test.gba")
 [[ "$snapshot" == '03ff0000 001e3c3c 00020101 00020102 00240000 7c592ab1 621be4a1 00000000 00000000 00000000' ]]
-node "$here/check-lanes.js" "$d/test.gba" "$d/symbols"
+node "$here/check-lanes.js" "$d/test.gba" "$d/symbols" "$d"
+j="${JAVA_HOME:+$JAVA_HOME/bin/}"
+"${j}javac" --release 8 -d "$d/classes" "$d/NativeGnuCrtWords.java" "$here/PackedWordProbe.java"
+"${j}java" -cp "$d/classes" com.gba2apk.game.PackedWordProbe

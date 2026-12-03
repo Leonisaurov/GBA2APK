@@ -79,3 +79,37 @@ const g=new Function("R",`return ${api.guard([plan]).split("){R[0]")[0].slice(3)
 const regs=i=>{const r=[];r[1]=plan.src+4*i;r[2]=plan.dst+4*i;r[3]=8-4*i;r[4]=plan.copyEnd;r[14]=plan.link;return r;};
 assert.equal(g(regs(0)),true);assert.equal(g(regs(1)),true);assert.equal(g(regs(2)),false);
 console.log(`PASS paired lanes, hardware sampler, 3 owner helpers; ${negatives.length+3} malformed regions/lanes refused, third word not licensed`);
+
+// Exercise the actual optional matcher separately from the fixture's
+// symbol-bound proof above. Default compact recognition must not change.
+const {keyRepeatStartupRecords,packedKeyRepeatStartupRecords}=require("../../tools/crt-resource-audit");
+const row={source:scope.src,destination:scope.dst,bytes:scope.end-scope.dst};
+const scan=(b,r=row)=>Array.from(packedKeyRepeatStartupRecords(b,r));
+assert.deepEqual([...keyRepeatStartupRecords(bytes,row,true)],[]);
+assert.deepEqual(scan(bytes),[dst]);
+for(const mutate of negatives){const b=Buffer.from(bytes);mutate(b);assert.deepEqual(scan(b),[]);}
+assert.deepEqual(scan(bytes,{...row,bytes:4}),[]);
+assert.deepEqual(scan(bytes,{...row,source:row.source+1}),[]);
+assert.deepEqual(scan(bytes,{...row,source:rom+0xc0}),[]);
+assert.deepEqual(scan(bytes,{...row,source:rom+0x200004}),[]);
+// Candidate exhaustion must discard a valid early answer, not retain it.
+const hitPad=Buffer.alloc(2*1100);
+for(let i=0;i<hitPad.length;i+=2)hitPad.writeUInt16LE(0x7950,i);
+const padded=Buffer.concat([bytes.subarray(0,initial),hitPad,bytes.subarray(initial)]);
+assert.deepEqual(scan(padded,{...row,source:row.source+hitPad.length}),[]);
+// Factory-like iterable mechanics: never iterate more than cap + one,
+// require a valid before-data interval and no clipped scalar read.
+let nexts=0,queries=0;
+const mock={length:bytes.length,readUInt16LE:bytes.readUInt16LE.bind(bytes),
+    readUInt32LE:bytes.readUInt32LE.bind(bytes),matchHalfwords(mask,value,from,to){
+        queries++;
+        assert.deepEqual([mask,value,from,to],[0xffff,0x7950,0xda,initial-47]);
+        return (function*(){for(let i=0;i<5000;i++){nexts++;yield sample+26;}})();
+    }};
+assert.deepEqual(scan(mock),[]); // duplicate owner refuses before cap
+assert.equal(queries,1);assert.equal(nexts,2);
+nexts=0;
+mock.matchHalfwords=function(){return(function*(){for(let i=0;i<5000;i++){nexts++;yield 0xda;}})();};
+assert.deepEqual(scan(mock),[]);assert.equal(nexts,1025);
+if(process.argv[4])api.emitJava(process.argv[4],[{...plan}]);
+console.log("PASS opt-in matcher, default distinct, duplicate owner and capped scan fail closed");

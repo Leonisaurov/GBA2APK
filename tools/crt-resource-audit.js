@@ -263,6 +263,57 @@ function keyRepeatStartupRecords(rom,row,compact=false){
     const xs=[...result].sort((a,b)=>a-b);
     return xs.some((x,i)=>i&&x<xs[i-1]+8)?new Set():result;
 }
+// Opt-in companion to keyRepeatStartupRecords, not a broader default.
+// The packed setter writes countdown+initial delay as a halfword and a
+// distinct reload byte. Only the canonical 8-byte initialization is modeled.
+function packedKeyRepeatStartupRecords(rom,row){
+    const result=new Set(),start=row.destination,src=row.source-ROM,n=row.bytes,end=start+n;
+    if(![start,src,n].every(Number.isInteger)||((start|src)&3)||start<0x03000000||
+        end>0x03007ffc||n<8||src<0xc0+74||src>0x200000||n>rom.length-src)return result;
+    const h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const before=(p,n)=>fits(p,n,src);
+    const seq=(p,ops)=>before(p,ops.length*2)&&ops.every((op,i)=>h(p+i*2)===op);
+    const literal=(pc,r)=>{
+        if(!before(pc,2)||h(pc)>>>8!==(0x48|r))return null;
+        const pool=((pc+4)&~3)+4*(h(pc)&255);
+        return before(pool,4)?w(pool):null;
+    };
+    const prefix=[0x8051,0x881b,0x43db,0x2000,0x059b,0x0d9b,0x8013];
+    const sampler=[0x8010,0x7950,0x2800,0xd00e,0x8854,0x4059,0x4221,0xd10d,
+        0x7911,0x3901,0x0609,0x0e09,0x7111,0xd104,0x7991,0x7111,0x0021,0x4019,0x8011,
+        0xbc10,0xbc01,0x4700,0x8013,0x7110,0xe7f9];
+    const matches=typeof rom.matchHalfwords==="function"
+        ?rom.matchHalfwords(0xffff,0x7950,0xda,src-47):
+         (function*(){for(let q=0xda;q<src-47;q+=2)if(h(q)===0x7950)yield q;})();
+    let scanned=0,ownerCount=0;
+    for(const q of matches){
+        if(++scanned>1024)return new Set();
+        const p=q-26;
+        if(!before(p,74)||!seq(p,[0xb510])||!seq(p+4,[0x8811])||
+            !seq(p+8,prefix)||!seq(p+24,sampler)||literal(p+6,3)!==0x04000130)continue;
+        const cur=literal(p+2,2),base=literal(p+22,2);
+        if(cur===null||(cur&1)||![[0x02000000,0x02040000],[0x03000000,0x03007ffc]].some(
+            ([lo,hi])=>cur>=lo&&cur+4<=hi)||base===null||(base&3)||base<start||base+8>end||
+            overlaps(cur,4,start,n))continue;
+        // Match all three independent consumers in a bounded local window.
+        // Ambiguous alternatives never license a record.
+        let get=0,mask=0,delay=0;
+        for(let s=Math.max(0xc0,p-0x100);s<Math.min(src,p+0x100);s+=2){
+            if(literal(s,3)===base){
+                if(seq(s+2,[0x881b,0x4018,0x4770]))get++;
+                if(seq(s+2,[0x0580,0x0d80,0x8058,0x4770]))mask++;
+            }
+            if(seq(s,[0x0600])&&literal(s+2,3)===base&&
+                seq(s+4,[0x0c02,0x0e00,0x4310,0x7199,0x8098,0x4770]))delay++;
+        }
+        if(get!==1||mask!==1||delay!==1)continue;
+        const a=src+base-start;
+        if(w(a)!==0x03ff0000||w(a+4)!==0x001e3c3c)continue;
+        if(++ownerCount>1)return new Set();
+        result.add(base);
+    }
+    return result;
+}
 // A writable last-selection ID compares an incoming ID to its saved
 // word and has an independent reset-to-minus-one producer. Only the
 // shared literal target is typed, never adjacent sentinel-valued words.
@@ -1905,4 +1956,4 @@ function ordinaryCartModeProbe(rom){
     return result;
 }
 
-module.exports={keyRepeatStartupRecords,crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,diagnoseLiteralFreeArmWordBanks,normalGamePakProbe,clippedPackedGlyphRows,classicErasedSlotProbe,ordinaryCartModeProbe,emitJava};
+module.exports={keyRepeatStartupRecords,packedKeyRepeatStartupRecords,crtRegions,inspectFramePattern,audit,closedPlans,initializeRanges,discoverArmStartupBanks,proveArmStartupBanks,diagnoseLiteralFreeArmWordBanks,normalGamePakProbe,clippedPackedGlyphRows,classicErasedSlotProbe,ordinaryCartModeProbe,emitJava};

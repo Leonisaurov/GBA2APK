@@ -3,7 +3,7 @@
 // Produce only call-site-owned read plans; the original stores, flags,
 // loop, writeback, and zero-size path are deliberately not replaced.
 const find=require("./halfword-candidates");
-const {keyRepeatStartupRecords}=require("./crt-resource-audit");
+const {keyRepeatStartupRecords,packedKeyRepeatStartupRecords}=require("./crt-resource-audit");
 const ROM=0x08000000, MAX_BYTES=4096;
 function describe(rom){
     const plans=[],fit=(p,n)=>Number.isInteger(p)&&p>=0&&p+n<=rom.length;
@@ -270,7 +270,7 @@ function paletteSentinelWord(rom,data){
         copyEnd:data.end,kind:"paletteTitleSentinel"};
 }
 function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=false,
-    experimentalOversizeLegacy=false}={}){
+    experimentalOversizeLegacy=false,experimentalToncPacked=false}={}){
     const rows=describe(rom);
     // Discovering an exact linker copy does not classify its contents.
     // Do not route the newer linker layout into legacy raw-word lowering.
@@ -291,7 +291,11 @@ function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=f
         if(gain)plans.push(gain);
         const sentinel=experimentalPaletteSentinel?paletteSentinelWord(rom,data):null;
         if(sentinel)plans.push(sentinel);
-        for(const dst of keyRepeatStartupRecords(rom,{source:data.src,destination:data.dst,bytes:data.bytes},true)){
+        const row={source:data.src,destination:data.dst,bytes:data.bytes};
+        const repeat=keyRepeatStartupRecords(rom,row,true);
+        if(experimentalToncPacked)
+            for(const dst of packedKeyRepeatStartupRecords(rom,row))repeat.add(dst);
+        for(const dst of repeat){
             const src=data.src+dst-data.dst,at=src-ROM;
             // Canonical libtonc defaults only. Runtime reads and setter
             // writes are unchanged, including after pause/save/restore.

@@ -257,12 +257,15 @@ if(typedCrtPaletteSentinel&&(!typedCrtArg||!javaDir||!auditPath))
 const typedCrtOversizeLegacy=process.argv.includes("--typed-crt-oversize-legacy");
 if(typedCrtOversizeLegacy&&(!typedCrtArg||!javaDir||!auditPath))
   throw new Error("--typed-crt-oversize-legacy requiere Java sin cartucho, --typed-crt y --audit");
+const typedCrtToncPacked=process.argv.includes("--typed-crt-tonc-packed");
+if(typedCrtToncPacked&&(!typedCrtArg||!javaDir||!auditPath))
+  throw new Error("--typed-crt-tonc-packed requiere Java sin cartucho, --typed-crt y --audit");
 const thumbCrtCallbacks=typedCrtArg?require("./thumb-crt-callbacks"):null;
 const thumbCrtCallbackSites=thumbCrtCallbacks?thumbCrtCallbacks.collect(rom):new Map();
 const thumbGnuStartupCopy=typedCrtArg?require("./thumb-gnu-startup-copy"):null;
 const thumbGnuStartupPlans=thumbGnuStartupCopy?.collect(rom,{
   experimentalScalarGain:typedCrtScalarGain,experimentalPaletteSentinel:typedCrtPaletteSentinel,
-  experimentalOversizeLegacy:typedCrtOversizeLegacy})??[];
+  experimentalOversizeLegacy:typedCrtOversizeLegacy,experimentalToncPacked:typedCrtToncPacked})??[];
 const thumbGnuStartupGuard=thumbGnuStartupPlans.length?thumbGnuStartupCopy.guard(thumbGnuStartupPlans):null;
 const mode3Copy=typedCrtArg?require("./mode3-bitmap-copies"):null;
 const mode3Bitmaps=mode3Copy?.collect(rom);

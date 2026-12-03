@@ -29,6 +29,8 @@ const cliOnly=new Set(["translation-audit","palette-copy-lowering","tile-copy-lo
     "mixer-table-lowering","screen-map-lowering","ui-text-lowering","rooted-arm-switch-proof","bounded-direct-frontier","arm-cpuset-frontier"].map(name=>"recompiler.js:"+name+".js"));
 assert.ok(!shim.includes("--arm-rooted-switch"),"experimental rooted ARM switch proof must stay CLI-only");
 assert.ok(!shim.includes("--reserve-direct-frontier"),"frontier reservation must stay CLI-only");
+for(const flag of ["--typed-crt-scalar-gain","--typed-crt-palette-sentinel","--typed-crt-oversize-legacy","--typed-crt-tonc-packed"])
+    assert.ok(!shim.includes(flag),"diagnostic CRT option must stay CLI-only: "+flag);
 const used=new Set();
 const nativeOutputs=new Set();
 for(const file of [...modules,"recompiler.js"]){
