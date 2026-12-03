@@ -269,12 +269,21 @@ function paletteSentinelWord(rom,data){
     return {site:data.site,link:data.link,src,dst:slot,end:slot+4,
         copyEnd:data.end,kind:"paletteTitleSentinel"};
 }
-function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=false}={}){
+function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=false,
+    experimentalOversizeLegacy=false}={}){
     const rows=describe(rom);
     // Discovering an exact linker copy does not classify its contents.
     // Do not route the newer linker layout into legacy raw-word lowering.
     // The allocator slice is generated from its separately proved schema.
-    if(rows.some(r=>r.layout!=="legacy")){
+    const newer=rows.some(r=>r.layout!=="legacy");
+    const oversize=rows.some(r=>r.bytes>MAX_BYTES);
+    // An oversized legacy bundle may use exactly the same typed owners.
+    // Optional fallback never expands the raw-word limit or forwards other
+    // bytes. Refuse overlapping claims rather than choosing a row order.
+    if(newer||experimentalOversizeLegacy&&oversize){
+        const live=rows.filter(r=>r.bytes);
+        if(!newer&&live.some((r,i)=>live.slice(0,i).some(p=>
+            r.src<p.src+p.bytes&&p.src<r.src+r.bytes||r.dst<p.end&&p.dst<r.end)))return [];
         const data=rows.find(r=>r.section==="data"&&r.bytes);
         if(!data)return [];
         const plans=newlibBins(rom,data);
@@ -292,7 +301,7 @@ function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=f
         }
         return plans;
     }
-    if(rows.some(r=>r.bytes>MAX_BYTES))return [];
+    if(oversize)return [];
     return rows.filter(r=>r.bytes).map(({site,link,src,dst,end,bytes})=>
         ({site,link,src,dst,end,words:Array.from({length:bytes/4},(_,k)=>rom.readUInt32LE(src-ROM+4*k))}));
 }

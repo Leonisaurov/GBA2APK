@@ -192,3 +192,37 @@ for(const shift of [0,0x60]){
     }
 }
 console.log("PASS canonical Tonc key repeat, two relocated associations, and rejection of neighbors or variant fields");
+
+// A known allocator owner in a large *legacy* bundle. The opt-in may
+// regenerate that owner, not grant the ordinary raw-word fallback.
+for(const shift of [0,0x40]){
+    const b=Buffer.alloc(0x2800),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
+    fixture(shift).copy(b);
+    const rom=0x08000000,dataSrc=rom+0x600+shift,dataDst=0x03006000,dataEnd=dataDst+0x500;
+    const codeSrc=rom+0x1000+shift,codeDst=0x03001000,codeEnd=codeDst+0x1400;
+    [dataSrc,dataDst,dataEnd,codeSrc,codeDst,codeEnd,codeSrc+0x1400,codeSrc+0x1400,
+        0x02000000,codeSrc+0x1400,0x02000000,0x02000000]
+        .forEach((v,i)=>w(0x1d0+4*i,v));
+    assert.deepEqual(describe(b).map(x=>x.bytes),[0x500,0x1400,0]);
+    const options={experimentalOversizeLegacy:true};
+    assert.deepEqual(collect(b),[]);
+    assert.deepEqual(collect(b,options),[]);
+    const p=0x3c0,dst=dataDst+0x40,src=dataSrc+0x40;
+    [0x4f0f,0x18fb,0x001a,0x685c,0x3a08,0x4294,0xd100,0xe02f,0x2203,
+        0x6863,0x68a1,0x4393,0x68e2,0x60ca,0x6091,0x2101,0x18e3,0x685a]
+        .forEach((v,i)=>b.writeUInt16LE(v,p+shift+2*i));
+    w(p+64,dst);
+    for(let i=0;i<258;i++)b.writeUInt32LE(i<2?0:dst+8*((i-2)>>1),src-rom+4*i);
+    assert.deepEqual(collect(b),[]);
+    const plans=collect(b,options),row=describe(b)[0];
+    assert.deepEqual(plans,[{site:row.site,link:row.link,src,dst,end:dst+1032,copyEnd:dataEnd,kind:"newlibMallocBins"}]);
+    // Even a well-formed owner doesn't authorize a colliding copy or bad
+    // initializer, and the generated plan contains no raw word array.
+    for(const [off,value] of [[0x1dc,dataSrc+0x500-4],[src-rom+1028-shift,0x1234]]){
+        const bad=Buffer.from(b);bad.writeUInt32LE(value,off+shift);
+        assert.deepEqual(collect(bad,options),[]);
+    }
+    const small=fixture(shift);
+    assert.deepEqual(collect(small,options),collect(small),"ordinary legacy fixture unchanged");
+}
+console.log("PASS oversized legacy CRT opts into typed owner only, rejects overlap and raw range");
