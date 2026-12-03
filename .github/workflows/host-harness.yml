@@ -8,6 +8,8 @@ on:
       - 'java/**'
       - 'tools/**'
       - 'experiments/key-repeat-owner-shapes/**'
+      - 'experiments/keyinput-emitted-corridor/**'
+      - 'experiments/dma-thumb-*/**'
       - 'experiments/public-holdout-matrix/**'
       - 'experiments/playability-gate/**'
   workflow_dispatch:
@@ -34,10 +36,16 @@ jobs:
           java -version
           bash factory/check-module-closure.sh
           bash java/check-code-domains-audit.sh
+          node tools/tests/arm7tdmi-coverage.js
           node tools/tests/crt-audit-byte-coverage.js
           node tools/tests/arm-post-pre-startup-audit.js
           node tools/tests/thumb-gnu-startup-copy.js
           node experiments/key-repeat-owner-shapes/check.js
+          node experiments/keyinput-emitted-corridor/check.js
+          node experiments/dma-thumb-role-proof/test.js
+          node experiments/dma-thumb-mixed-consumer/test.js
+          node experiments/dma-thumb-budget-interval/test.js
+          node experiments/dma-thumb-tail-induction/test.js
           python3 experiments/public-holdout-matrix/check.py
           python3 experiments/playability-gate/check.py
           bash java/check-detached-probe.sh
