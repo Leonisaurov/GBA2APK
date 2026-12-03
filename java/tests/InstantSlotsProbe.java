@@ -97,6 +97,25 @@ public final class InstantSlotsProbe {
         try{store.loadValidated(1,decode);throw new AssertionError("both damaged accepted");}
         catch(InstantSlots.CorruptSlotException e){check(e.getSuppressed().length==1,"both damaged causes retained");}
         check(Arrays.equals(Files.readAllBytes(p.resolve(A+".sav")),bytes("battery")),"no battery mutation after recovery");
+        store.save(2,bytes("state:23"));store.save(2,bytes("broken but hash-valid"));
+        Path primary2=item(p,A,2,"state"),backup2=item(p,A,2,"previous");
+        byte[] existingPrimary=Files.readAllBytes(primary2),existingBackup=Files.readAllBytes(backup2);
+        fail(InstantSlots.CorruptSlotException.class,()->store.saveValidated(2,bytes("also broken"),decode));
+        check(Arrays.equals(existingPrimary,Files.readAllBytes(primary2))&&
+                Arrays.equals(existingBackup,Files.readAllBytes(backup2)),"invalid next save changes neither generation");
+        store.saveValidated(2,bytes("state:24"),decode);
+        check(Arrays.equals(existingBackup,Files.readAllBytes(backup2)),"bad primary cannot replace good backup");
+        Files.write(primary2,bytes("truncated"));
+        InstantSlots.Decoded<Integer> fromRetainedBackup=store.loadValidated(2,decode);
+        check(fromRetainedBackup.value==23&&fromRetainedBackup.recovered,"recover the last validated state");
+        store.save(3,bytes("state:27"));store.save(3,bytes("build:other-translation"));
+        Path primary3=item(p,A,3,"state"),backup3=item(p,A,3,"previous");
+        byte[] differentBuild=Files.readAllBytes(primary3),backup3Before=Files.readAllBytes(backup3);
+        fail(InstantSlots.IncompatibleSlotException.class,()->store.saveValidated(3,bytes("state:28"),decode));
+        check(Arrays.equals(differentBuild,Files.readAllBytes(primary3))&&
+                Arrays.equals(backup3Before,Files.readAllBytes(backup3)),"incompatible generations not overwritten");
+        store.saveValidated(2,bytes("state:29"),payload->{int state=decode.decode(payload);payload[0]=0;return state;});
+        check(store.loadValidated(2,decode).value==29,"decoder does not mutate persisted input");
     }
     private static void identity(Path p)throws Exception{
         InstantSlots store=new InstantSlots(p,A,7),old=new InstantSlots(p,A,6),other=new InstantSlots(p,B,7);

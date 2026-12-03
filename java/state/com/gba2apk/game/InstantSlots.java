@@ -91,16 +91,33 @@ final class InstantSlots {
     }
 
     void save(int slot,byte[] payload)throws IOException{
+        saveInternal(slot,payload,null);
+    }
+
+    // An inner-invalid primary must not displace an older decodable backup.
+    // Incompatible state is left untouched rather than silently downgraded.
+    void saveValidated(int slot,byte[] payload,PayloadDecoder<?> decoder)throws IOException{
+        saveInternal(slot,payload,Objects.requireNonNull(decoder,"decoder"));
+    }
+
+    private static void validatePayload(byte[] payload,PayloadDecoder<?> decoder)throws IOException{
+        if(payload!=null&&decoder!=null)Objects.requireNonNull(decoder.decode(payload.clone()),"decoded state");
+    }
+
+    private void saveInternal(int slot,byte[] payload,PayloadDecoder<?> decoder)throws IOException{
         checkSlot(slot);
         if(payload==null||payload.length==0||payload.length>MAX_PAYLOAD)
             throw new IllegalArgumentException("Tamaño de estado instantáneo inválido");
         final byte[] next=payload.clone();
+        validatePayload(next,decoder);
         locked(slot,new Operation<Void>(){public Void run(Path current,Path previous)throws IOException{
             byte[] prior;
-            try{prior=read(current,slot);}catch(CorruptSlotException damaged){prior=null;}
+            try{prior=read(current,slot);validatePayload(prior,decoder);}
+            catch(CorruptSlotException damaged){prior=null;}
             if(prior==null){
                 // Protect a valid backup, including one needing a newer or different reader.
-                try{read(previous,slot);}catch(CorruptSlotException damaged){/* keep it intact */}
+                try{validatePayload(read(previous,slot),decoder);}
+                catch(CorruptSlotException damaged){/* keep it intact */}
             }
             Path staging=stage(slot,next);
             try{
