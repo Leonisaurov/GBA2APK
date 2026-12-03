@@ -6,9 +6,17 @@ module.exports=(rom,blocks,typedTaskRoots,arenas)=>{
   !(typedTaskRoots instanceof Set)||typedTaskRoots.size>4096||!Array.isArray(arenas)||arenas.length>8)
   return {count:0,unknown:'invalid-or-over-limit',rows:[]};
  const ROM=0x08000000, index=new Map(blocks.map(x=>[x.key,x]));
- const acceptable=a=>a.status==='prefix-diagnostic'&&Number.isInteger(a.base)&&
-   [2,3].includes(a.base>>>24)&&Number.isInteger(a.count)&&a.count>0&&a.count<=255&&
-   Number.isInteger(a.stride)&&a.stride>=8&&a.stride<=128;
+ const acceptable=a=>{
+   if(!a||a.status!=='prefix-diagnostic'||!Number.isSafeInteger(a.base)||
+      !Number.isInteger(a.count)||a.count<1||a.count>255||
+      !Number.isInteger(a.stride)||a.stride<8||a.stride>128||(a.stride&3)||
+      !Number.isInteger(a.slot)||a.slot<4||a.slot+4>a.stride||(a.slot&3)||
+      !Number.isInteger(a.active)||a.active<0||a.active>=a.stride||
+      a.active>=a.slot&&a.active<a.slot+4||(a.base&3))return false;
+   const end=a.base+a.stride*a.count;
+   return a.base>=0x02000000&&end<=0x02040000||
+       a.base>=0x03000000&&end<=0x03008000;
+ };
  if(index.size!==blocks.length||!arenas.every(acceptable))
    return {count:0,unknown:'ambiguous-input',rows:[]};
  const rowArg=require('./row-argument'),ownerOffsets=new Map(),pending=[],leaves=new Map(),visited=new Set(), todo=[...typedTaskRoots].map(k=>[k,0,0]);
@@ -38,8 +46,10 @@ module.exports=(rom,blocks,typedTaskRoots,arenas)=>{
      }
    if(e.auditRoute?.kind==='encoded-target'||
      (e.local&&e.addr===b.continuation?.addr))todo.push([e.addr|Number(e.thumb),tables,depth+1]);
-   else if(!tables&&e.typedThumbTable?.fallback!=null&&
-      !e.typedThumbTable.transferEntryUnproved&&b.auditExit?.kind!=='return')
+   else if(!tables&&e.thumb&&e.typedThumbTable?.fallback!=null&&
+      e.typedThumbTable.transferEntryUnproved===false&&
+      e.addr!==(e.typedThumbTable.fallback&~1)&&(e.addr|1)!==k&&
+      b.auditExit?.kind!=='return')
      todo.push([e.addr|Number(e.thumb),1,depth+1]);
   }
  }

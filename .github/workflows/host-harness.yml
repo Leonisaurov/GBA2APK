@@ -15,6 +15,7 @@ on:
       - 'experiments/keydown-count-join/**'
       - 'experiments/obj-palette-retired-edge/**'
       - 'experiments/retained-indexed-ingress/**'
+      - 'experiments/automatic-retained-audit/**'
       - 'experiments/bounded-text-slice/check.js'
       - 'experiments/public-holdout-matrix/**'
       - 'experiments/playability-gate/**'
@@ -62,6 +63,7 @@ jobs:
           node experiments/keydown-count-join/check.js
           node experiments/obj-palette-retired-edge/test.js
           node experiments/retained-indexed-ingress/check.js
+          node experiments/automatic-retained-audit/check.js
           node experiments/bounded-text-slice/check.js
           python3 experiments/public-holdout-matrix/check.py
           python3 experiments/playability-gate/check.py

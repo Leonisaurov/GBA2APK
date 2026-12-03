@@ -22,6 +22,17 @@ assert.equal(run(blocks,new Set([branch])).count,0); // bypass the typed table
 assert.equal(run(blocks.slice(0,-1)).count,0); // writer not emitted
 assert.equal(run([{key:root,succs:[{...typed,typedThumbTable:undefined}]},...blocks.slice(1)]).count,0);
 assert.equal(run([{key:root,succs:[{...typed,typedThumbTable:{...table,transferEntryUnproved:true}}]},...blocks.slice(1)]).count,0);
+assert.equal(run([{key:root,succs:[{...typed,typedThumbTable:{fallback:table.fallback}}]},...blocks.slice(1)]).count,0);
+assert.equal(run([{key:root,succs:[{...typed,typedThumbTable:{...table,fallback:typed.addr|1}}]},...blocks.slice(1)]).count,0);
 assert.equal(run(blocks,new Set([root]),[{...arena,slot:12}]).count,0);
+for(const overrides of [
+    {base:0x02041000},{base:0x02fffe00},{base:0x0203ffe0},{base:0x03007fc0},
+    {base:0x02001001},{base:2**32+arena.base},
+    {active:8},{active:11},{active:-1},{active:32},{slot:0},{slot:30},{stride:31}
+])assert.equal(run(blocks,new Set([root]),[{...arena,...overrides}]).unknown,'ambiguous-input');
+for(const base of [0x0203ff80,0x03007f80]){
+    assert.equal(run(blocks,new Set([root]),[{...arena,base,active:7}]).count,1);
+    assert.equal(run(blocks,new Set([root]),[{...arena,base,active:12}]).count,1);
+}
 assert.equal(run([...blocks,writerBlock]).unknown,'ambiguous-input');
 console.log('PASS audit-only retained candidates reject untyped, bypassed, wrong-slot and not-emitted routes');
