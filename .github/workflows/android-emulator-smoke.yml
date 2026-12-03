@@ -82,6 +82,7 @@ jobs:
           fi
           python3 factory/ci/smoke-pixels.py --self-test
           bash factory/build.sh --backend sdk "$SMOKE_WORK/factory.apk"
+          bash factory/check-rhino-syntax.sh "$GBA2APK_FACTORY_DEPS/babel.js" "$GBA2APK_FACTORY_DEPS/rhino.jar"
           GBA2APK_FACTORY_DETACHED=1 bash factory/test.sh "$SMOKE_WORK/factory.apk" "$SMOKE_WORK/child.apk"
           node java/tests/fixture.js "$SMOKE_WORK/fixture.gba"
           sha256sum "$SMOKE_WORK/fixture.gba" | cut -c1-16 > "$SMOKE_WORK/fixture-id"

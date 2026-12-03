@@ -33,6 +33,19 @@ public final class RhinoSyntaxTest {
             }
             if(count<2)throw new AssertionError("missing staged compiler sources");
             System.out.println("PASS Rhino parses "+count+" lowered compiler scripts");
+            String mas=new String(Files.readAllBytes(directory.resolve("maxmod-mas-pattern.js")),StandardCharsets.UTF_8)
+                    .replaceAll("\\bconst\\b","let");
+            cx.evaluateString(scope, "(function(){var module={exports:{}};" + mas +
+                    "\nvar p=module.exports, b={length:1,readUInt8:function(){return 0;}};" +
+                    "var direct=new p.PatternError(171,'synthetic');" +
+                    "if(!(direct instanceof Error)||!(direct instanceof p.PatternError)||" +
+                    "direct.constructor!==p.PatternError||direct.offset!==171||" +
+                    "direct.message!=='MAS pattern +0xab: synthetic'||typeof direct.stack!=='string')throw Error('PatternError contract');" +
+                    "try {p.parsePattern(b,0,1);}catch(e){" +
+                    "if(!(e instanceof Error)||!(e instanceof p.PatternError)||e.offset!==1||" +
+                    "e.message.indexOf('MAS pattern +0x1: truncated ')!==0)throw e;return;}" +
+                    "throw Error('truncated pattern was accepted');})()", "maxmod-error-contract",1,null);
+            System.out.println("PASS Rhino Maxmod native Error identity, message, stack, offset, and bounded parse failure");
         }finally{Context.exit();}
     }
 }

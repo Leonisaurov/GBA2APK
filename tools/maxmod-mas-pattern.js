@@ -1,12 +1,17 @@
 "use strict";
 // Offline Maxmod MAS pattern parsing. Format: devkitPro/mmutil source/mas.c
 // Write_Pattern and devkitPro/maxmod source/mm_mas_arm.s mmReadPattern.
-class PatternError extends Error {
-    constructor(offset,reason){
-        super(`MAS pattern +0x${offset.toString(16)}: ${reason}`);
-        this.offset=offset;
-    }
+// Preserve the native Error's message and stack; Rhino 1.8 does not
+// accept class syntax in Factory's ES6 interpreter.
+function PatternError(offset,reason){
+    const error=new Error(`MAS pattern +0x${offset.toString(16)}: ${reason}`);
+    Object.setPrototypeOf(error,PatternError.prototype);
+    error.offset=offset;
+    return error;
 }
+// Rhino delegates Error.stack through a native Error prototype.
+PatternError.prototype=new Error();
+Object.defineProperty(PatternError.prototype,"constructor",{value:PatternError,writable:true,configurable:true});
 function validInput(input,start,end,min){
     if(!input||!Number.isInteger(input.length)||typeof input.readUInt8!=="function"||
        !Number.isInteger(start)||!Number.isInteger(end)||start<0||end<start+min||end>input.length)
