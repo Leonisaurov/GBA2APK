@@ -39,4 +39,41 @@ a.throws(()=>sameCall(key,override(0x08000a16,0x3045))); // provenance preserves
 a.throws(()=>sameCall(key,override(0x08000a18,0x2118))); // would claim neighbor byte
 a.throws(()=>sameCall(key&~1,h),/Thumb edge/);
 a.throws(()=>sameCall(key,override(0x08000a1c,0xe9f5)),/BL suffix/);
-console.log(JSON.stringify({...observed,scope:"one linked Thumb literal and BL; not rootedness",authorizesBacking:false}));
+
+function wrapper(half) {
+    const exact=(p,ops)=>a.deepEqual(ops.map((_,i)=>half(p+i*2)),ops,"wrapper receipt drift at "+p.toString(16));
+    // Initial stores: R1 length -> frame+28, R0 base -> frame+24.
+    exact(0x08000e08,[0xb5f0,0xaf03,0x4eb6,0x44b5,0x4cb6,0x446c,0x4672,0x9205,0x9107,0x9006]);
+    // In this chosen corridor R6 is zero before the frame's initial
+    // length reload and the cursor initializes from R6. Returning
+    // calls are not presumed to certify arbitrary spill preservation.
+    exact(0x08000e84,[0x6b50,0x2600,0x1828,0xb440,0xbc02,0x4171,0x42a8,0xd200,0xe1d0,
+        0x2807,0xb401,0xbc20,0xd1e0,0x9907,0x2900,0xd01e,0x0034]);
+    // Unsigned L >= k required. Only then form base+k and L-k.
+    // Preparing R0/R1 after that cannot change R2/R3 before BL.
+    exact(0x08000ea6,[0x42a1,0xd200,0xe1c0,0x9806,0x1902,0x1b0b,
+        0x48e6,0x4468,0x49e6,0x4469,0xf000,0xfa6b]);
+    // Rejoin checks wrap, reloads length and exits at equality. Any
+    // cursor past length must go through the unsigned guard next time.
+    exact(0x08000ebe,[0x9908,0x6b88,0x4aeb,0x4010,0xd120,0x6b48,0x1820,0xb440,
+        0xbc02,0x4171,0x42a0,0xd200,0xe1af,0x9907,0x4288,0xb401,0xbc10,0xd1e1]);
+    // BL target first excludes length zero before starting indexed reads.
+    exact(0x080013a2,[0x2b00,0xd100,0xe0f5,0x6809,0x2000]);
+    // Relevant sink snippets only: compare incremented index with bound,
+    // byte read, and LF branch. Not a proof of all sink writes/callees.
+    exact(0x080013be,[0x9806,0x1c40,0x4298,0xd100,0xe0e3,0x9006,0x5c10,0x280a,0xd10c]);
+    for(let k=0;k<=observed.length;k++) {
+        const child=observed.address+k, remaining=observed.length-k;
+        a.equal(child+remaining,observed.address+observed.length);
+        for(let i=0;i<remaining;i++)a.ok(child+i<observed.address+observed.length);
+    }
+    return {scope:"body forwarding edge and re-entry guard only", sink:0x08001395,
+        condition:"original argument spills preserved, no uncontrolled side entry or memory alias",
+        codec:"unproved",provesAllSinkEffects:false,authorizesBacking:false};
+}
+a.throws(()=>wrapper(override(0x08000e18,0x9106)),/receipt drift/);
+a.throws(()=>wrapper(override(0x08000ea8,0xd900)),/receipt drift/);
+a.throws(()=>wrapper(override(0x08000eb0,0x1acb)),/receipt drift/);
+a.throws(()=>wrapper(override(0x08000ee0,0xd1e2)),/receipt drift/);
+console.log(JSON.stringify({...observed,entryScope:"one linked Thumb literal and BL; not rootedness",
+    wrapper:wrapper(h),authorizesBacking:false}));
