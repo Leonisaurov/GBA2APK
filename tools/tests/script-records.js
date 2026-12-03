@@ -236,10 +236,47 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
     ]){
         const bad=Buffer.from(long);mutate(bad);assert(!prepare(bad,bgWorld(roots)).plans[0].streams.has(ROM+lastBg));
     }
+    // Distinct map-owned coordinate prefix: a real native pause,
+    // normal var, and GOTO whose target skips untouched padding.
+    const coord=0x68a0+id*0x100,afterGoto=coord+80,row=coord+160,
+        vSet=0x3c00+id*0x80,prefixGo=vSet+0x40,vOp=30,gOp=32+id;
+    ss(vSet,[0xb530,0x1c05]);bb(vSet+4,read);ss(vSet+8,[0x0400,0x0c00]);bb(vSet+12,veneer);
+    ss(vSet+16,[0x1c04,0x1c28]);bb(vSet+20,read);ss(vSet+24,[0x8020,0x2000,0xbc30,0xbc02,0x4708]);
+    ss(prefixGo,[0xb510,0x1c04]);bb(prefixGo+4,word);ss(prefixGo+8,[0x1c01,0x1c20]);bb(prefixGo+12,take);
+    ss(prefixGo+16,[0x2000,0xbc10,0xbc02,0x4708]);
+    ww(table+4*vOp,ROM+vSet+1);ww(table+4*gOp,ROM+prefixGo+1);
+    long.set([lockOp,vOp,1+id,0x40,7,0,gOp,0,0,0,0,close],coord);ww(coord+7,ROM+afterGoto);
+    long.set([vOp,2+id,0x40,0,0,vOp,3+id,0x40,2,0,0xff,0x73],afterGoto);
+    const cw=(source=ROM+coord,at=ROM+row)=>[{triggers:new Map(),coordinateRoots:new Set([source]),
+        coordinates:new Map([[at,[9,3,0,source]]]),backgroundRoots:roots}];
+    const inspected=prepare(long,cw()),plan=inspected.plans[0],pp=plan.coordinatePrefixes.get(ROM+coord);
+    assert.deepEqual(pp.commands.map(c=>c.kind),["lock","var","goto","var","var"]);
+    assert.equal(pp.frontier,ROM+afterGoto+10);
+    for(const a of [coord+11,coord+12,afterGoto+10,afterGoto+11,row])assert(!plan.bytes.has(ROM+a));
+    assert.equal(plan.streams.size,bgPlan.plans[0].streams.size);
+    assert(inspected.targets.has(ROM+lockYield+1));
+    assert(inspected.targets.has(ROM+prefixGo+1));
+    assert(!prepare(long,bgWorld(new Set([ROM+coord]))).plans[0].coordinatePrefixes.size);
+    assert(!prepare(long,cw(ROM+coord,ROM+coord)).plans[0].coordinatePrefixes.size);
+    const specialVar=Buffer.from(long);
+    specialVar.writeUInt16LE(0x8001+id,afterGoto+1);
+    const frontier=prepare(specialVar,cw()).plans[0];
+    assert.equal(frontier.coordinatePrefixes.get(ROM+coord).frontier,ROM+afterGoto);
+    assert.deepEqual(frontier.coordinatePrefixes.get(ROM+coord).commands.map(c=>c.kind),["lock","var","goto"]);
+    assert(!frontier.bytes.has(ROM+afterGoto)&&!frontier.bytes.has(ROM+afterGoto+1));
+    for(const alter of [
+        x=>x.writeUInt32LE(ROM+coord,coord+7),x=>x.writeUInt32LE(ROM+coord+8,coord+7),
+        x=>x.writeUInt16LE(0x6082,take),x=>x.writeUInt16LE(0x1c22,prefixGo+8),
+        x=>x.writeUInt16LE(0x2000,lockYield+18),x=>x.writeUInt16LE(0x6840,run+26),
+        x=>x.writeUInt16LE(0x8001,coord+2),x=>x.writeUInt16LE(0x3fff,afterGoto+1),
+        x=>x.writeUInt8(0xff,afterGoto),x=>x.writeUInt8(0xff,coord+6),
+    ]){
+        const bad=Buffer.from(long);alter(bad);assert(!prepare(bad,cw()).plans[0].coordinatePrefixes.size);
+    }
     for(const mutate of [x=>x.writeUInt16LE(0x4770,veneer),
         x=>x.writeUInt16LE(0x7800,read+10),x=>x.writeUInt8(255,stream+6),
         x=>x.writeUInt32LE(ROM+end,table+4*close),x=>x.writeUInt32LE(ROM+stream+1,cPool)]){
         const bad=Buffer.from(rom);mutate(bad);assert.equal(prepare(bad).plans.length,0);
     }
 }
-console.log("PASS independently typed script records and retained operand/dispatch semantics");
+console.log("PASS independently typed script records and retained operand/dispatch semantics, and two bounded coordinate prefixes");

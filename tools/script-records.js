@@ -191,6 +191,61 @@ function prepare(rom,world=[]){
         const handler=commands.find(x=>x.kind==="message").target-1;
         return {commands,at,cart,child,messageSource:{parent:root,child,source:text,handler,runner:ROM+model.runner}};
     }
+    // Only this exact coordinate-owned executable prefix is materialized.
+    // The branch changes the original cursor through its original handler;
+    // unknown commands after the prefix remain ordinary cartridge reads.
+    function coordinatePrefix(model,root,descriptors){
+        const catalog=model.messages,from=root-ROM,word=model.word;
+        if(!catalog||word===null||!ok(from,11))return null;
+        const first=rom.readUInt8(from),lock=catalog.kinds.get(first);
+        if(lock?.kind!=="lock"||!lock.nativeYield)return null;
+        const jumpOpcode=rom.readUInt8(from+6),slot=model.base+4*jumpOpcode;
+        if(slot>=model.end)return null;
+        const target=w(slot-ROM),handler=target-ROM-1;
+        if(!(target&1)||
+            !eq(handler,[0xb510,0x1c04])||call(handler+4)!==word||
+            !eq(handler+8,[0x1c01,0x1c20])||!eq(call(handler+12),[0x6081,0x4770])||
+            !eq(handler+16,[0x2000,0xbc10,0xbc02,0x4708]))return null;
+        const dest=w(from+7)-ROM;
+        if(dest<from+11||dest-from>4096||!ok(dest,5))return null;
+        const overlap=(p,n,q,m)=>p<q+m&&q<p+n;
+        const disjoint=(p,n)=>!overlap(p,n,model.base-ROM,model.end-model.base)&&
+            !overlap(p,n,model.runner,120)&&!overlap(p,n,model.halfRead,22)&&
+            !overlap(p,n,word,48)&&!overlap(p,n,handler,24)&&!overlap(p,n,call(handler+12),4)&&
+            !overlap(p,n,lock.target-ROM-1,40)&&!overlap(p,n,lock.nativeYield.tag-ROM-1,lock.nativeYield.width)&&
+            !descriptors.some(q=>overlap(p,n,q,16))&&
+            ![...catalog.stds.values()].some(({first,end})=>overlap(p,n,first-ROM,end-first));
+        if(!disjoint(from,11))return null;
+        const addVar=p=>{
+            if(!ok(p,5))return null;
+            const opcode=rom.readUInt8(p),varHandler=model.opcodes.get(opcode);
+            if(varHandler?.kind!=="var")return null;
+            const lhs=h(p+1),rhs=h(p+3);
+            if(lhs<0x4000||lhs>=0x8000||!disjoint(p,5)||
+                overlap(p,5,varHandler.target-ROM-1,34))return null;
+            return {offset:ROM+p,opcode,...varHandler,params:[2,2],operands:[lhs,rhs]};
+        };
+        const firstVar=addVar(from+1);
+        if(!firstVar)return null;
+        const commands=[{offset:root,opcode:first,...lock,operands:[]},firstVar,
+            {offset:root+6,opcode:jumpOpcode,kind:"goto",target,wordRead:word,params:[4],operands:[ROM+dest]}];
+        // Anchor the jump destination independently to a known handler
+        // family; only normal variable-domain operands are yet owned.
+        if(!disjoint(dest,5)||model.opcodes.get(rom.readUInt8(dest))?.kind!=="var")return null;
+        let at=dest;
+        for(let i=0;i<8;i++,at+=5){
+            if(model.opcodes.get(rom.readUInt8(at))?.kind!=="var")break;
+            if(!ok(at,5))return null;
+            // Special-variable IDs call a separate native pointer table.
+            // Keep this first command (including its opcode) raw.
+            if(h(at+1)>=0x8000)break;
+            const cmd=addVar(at);
+            if(!cmd)return null;
+            commands.push(cmd);
+            if(!ok(at+5,1))return null;
+        }
+        return {commands,frontier:ROM+at};
+    }
     const launches=new Map();
     for(const p of find(rom,0xffff,0x1c20,HEADER+10,rom.length-38)){
         const f=p-10;
@@ -361,7 +416,9 @@ function prepare(rom,world=[]){
         for(const {tag,target} of plan.triggers.values())if(tag&1)close(model,target);
         for(const target of plan.predicateRoots??[])close(model,target);
     }
-    const messageRoots=new Set(world.flatMap(p=>[...(p.backgroundRoots??[])]));
+    const messageRoots=new Set(world.flatMap(p=>[...(p.backgroundRoots??[])])),
+        coordinateRoots=new Set(world.flatMap(p=>[...(p.coordinateRoots??[])])),
+        coordinateDescriptors=world.flatMap(p=>[...(p.coordinates?.keys()??[])].map(a=>a-ROM));
     for(const model of launches.values()){
         const standard=new Map(),provedBytes=new Set(),provedHandlers=new Set(),stdSites=new Set(),nativeYields=new Set();
         const commands=[...model.streams.values()].flat(),messageCommands=new Map(),owned=new Map(),closed=new Map(),acceptedMessages=[];
@@ -411,7 +468,42 @@ function prepare(rom,world=[]){
                 }
             }else provedHandlers.clear();
         }
-        if(!model.streams.size)continue;
+        const coordinatePrefixes=new Map();
+        if(coordinateRoots.size&&coordinateRoots.size<=512&&coordinateDescriptors.length<=4096){
+            model.messages??=messageCatalog(model.base,(model.end-model.base)/4,model.runner,model.word,model.opcodes);
+            const prior=new Map(),partial=new Map(),active=new Map(),partialBytes=new Map();
+            const width=cmd=>1+(cmd.params??Array(cmd.arity??0).fill(2)).reduce((n,w)=>n+w,0);
+            for(const cmd of commands)for(let i=0;i<width(cmd);i++)prior.set(cmd.offset+i,cmd.offset);
+            let conflict=false;
+            for(const root of coordinateRoots){
+                if(model.streams.has(root))continue;
+                const p=coordinatePrefix(model,root,coordinateDescriptors);
+                if(!p)continue;
+                active.set(root,p);
+                for(const cmd of p.commands){
+                    partial.set(cmd.offset,cmd);
+                    for(let i=0;i<width(cmd);i++){
+                        const a=cmd.offset+i;
+                        if(prior.has(a)||partialBytes.has(a)&&partialBytes.get(a)!==cmd.offset)conflict=true;
+                        partialBytes.set(a,cmd.offset);
+                    }
+                }
+            }
+            // Preserve every legacy stream, even if the optional family
+            // would exceed the old total generated-command limit.
+            if(!conflict&&partialBytes.size<=8192&&commands.length+partial.size<=2048){
+                const oldHandlers=new Set(commands.map(cmd=>model.base+4*cmd.opcode));
+                for(const [root,p] of active)coordinatePrefixes.set(root,p);
+                for(const a of partialBytes.keys())provedBytes.add(a);
+                for(const cmd of partial.values()){
+                    const k=model.base+4*cmd.opcode;
+                    if(!oldHandlers.has(k))provedHandlers.add(k);
+                    if(cmd.nativeYield)nativeYields.add(cmd.nativeYield.tag);
+                    commands.push(cmd);
+                }
+            }
+        }
+        if(!model.streams.size&&!coordinatePrefixes.size)continue;
         if(commands.length>2048)continue;
         for(const source of acceptedMessages)messageSources.push(source);
         const bytes=new Map(),callbacks=new Map(),more=new Map();
@@ -429,7 +521,7 @@ function prepare(rom,world=[]){
             }
             for(const {at,reg,src} of reads??[])more.set(at,{reg,src,plus:0});
         }
-        const i=plans.push({bytes,callbacks,streams:model.streams,standard,provedBytes,provedHandlers})-1;
+        const i=plans.push({bytes,callbacks,streams:model.streams,coordinatePrefixes,standard,provedBytes,provedHandlers})-1;
         const {runner,halfRead}=model;
         for(const [at,reg,src] of [[runner+84,1,2],[halfRead+4,0,2],[halfRead+10,1,2]])
             sites.set(ROM+at,`R[${reg}]=NativeScriptRecords.byte${i}(g,R[${src}]);`);
