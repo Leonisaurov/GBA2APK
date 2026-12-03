@@ -55,6 +55,7 @@ jobs:
           bash java/check-world-layout.sh
           node tools/tests/tile-transition-directories.js --jvm
           node tools/tests/cart-interval-fence.js
+          node tools/tests/eeprom-dma-proof.js
           node tools/tests/tile-transition-directories.js --asset-bridge
           node tools/tests/tile-transition-frame-lane.js
           node tools/tests/tile-transition-frame-aliases.js
@@ -80,6 +81,7 @@ jobs:
           node tools/tests/script-movement-read.js --jvm
           node tools/tests/script-movement-mask.js --jvm
           node tools/tests/script-movement-next.js
+          node tools/tests/script-movement-effect.js --jvm
           node tools/tests/background-message-text.js
           node tools/tests/owned-prefix-thumb-switch.js
           node tools/tests/dual-literal-publisher.js --jvm
