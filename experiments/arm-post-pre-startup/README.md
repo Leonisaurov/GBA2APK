@@ -26,3 +26,12 @@ post-load/pre-store range but reports ownership as unproved. Java
 output is identical with and without the audit. The quick Node test in
 `tools/tests/arm-post-pre-startup-audit.js` rejects overlapping sources,
 aliases, remainders, wrong modes and modified helper opcodes.
+
+`node pair-provenance.js` checks a separate synthetic contract for an
+indirect context/callback pair. The events are assumed authenticated by
+the caller; this is not a decoder, a PRNG implementation or authority
+to lower any field for 2048. In the tagged source, `build.nix` obtains
+`zig.hook` from the package environment, not a versioned compiler;
+`default.nix` points at a Nixpkgs branch rather than an immutable
+toolchain revision. A source-level seed does not prove the object
+layout or even which library implementation the released binary used.
