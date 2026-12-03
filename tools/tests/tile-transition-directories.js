@@ -174,6 +174,56 @@ for(const [id,origin,desc] of [[0,0,0x03001500],[1,0x600,0x02003200]]){
     assert.deepEqual([...sites(otherGrid)],[...result].filter(([p])=>p!==owned[4]));
     assert.match(result.get(BASE+F+12),/tileTransitionFirstAttrs0\(g,R,0\)/);
     assert.match(result.get(BASE+F+42),/tileTransitionFirstAttrs0\(g,R,4\)/);
+    {
+        const original=Buffer.from(rom),C=L-0x190,D=C+0x60,reverse=fa+32,rv=BASE+C+42;
+        // Reuse the synthetic exact producer and entry shape, relocated,
+        // but build separate frame cells and BL edges for the reverse role.
+        rom.copy(rom,C,V,V+88);rom.copy(rom,D,B,B+62);
+        bl(C+12,G);bl(C+24,L);bl(C+68,task);
+        lit(C+48,1,C+56,BASE+reverse+16);lit(C+60,1,C+84,BASE+reverse);
+        bl(D+14,last);bl(D+22,last);bl(D+38,C);
+        rom[fa]=6;rom[fa+21]=0;rom[fa+20]=2;
+        for(const [k,count] of [[0,2],[1,3]])
+            for(let i=0;i<count;i++)w(reverse+16*k+4*i,rom.readUInt32LE(fa+16*k+4*(count-1-i)));
+        let x=prepare(rom);
+        assert.equal(x.sites.size,result.size+1);
+        assert.deepEqual(x.plans.tileTransitionReverseVariants,[{dir:BASE+t,site:rv,wrapper:BASE+D,frames:[
+            {base:BASE+reverse,offsets:[0,65535],delays:[4,6],byteLength:12},
+            {base:BASE+reverse+16,offsets:[32,0,65535],delays:[4,2,4],byteLength:16}]}]);
+        const rev="0x"+(BASE+reverse).toString(16),lastRev="0x"+(BASE+reverse+6).toString(16);
+        assert(x.sites.get(BASE+draw+10).includes(`case ${rev}:`));
+        assert(x.sites.get(BASE+draw+10).includes(`readProvedCartHalf(${lastRev},0xffff)`));
+        assert(!x.sites.get(BASE+draw+36).includes(`readProvedCartHalf(${lastRev},0xffff)`));
+        const opening=prepare(original),fenced=opening.finalizeTileTransitionAssets(()=>false);
+        const both=x.finalizeTileTransitionAssets(()=>false);
+        assert(fenced.stats.atoms>0&&both.stats.atoms===fenced.stats.atoms);
+        assert.equal(both.stats.windows,fenced.stats.windows);
+        assert(x.plans.tileTransitionAssets.transfers.some(q=>q.routes.some(r=>r.frameBase===BASE+reverse)));
+        assert(x.plans.tileTransitionAttrs.some(q=>q.group.frames.some(f=>f.base===BASE+reverse)));
+        const run=new Function("g","R",x.sites.get(rv)); // this exact Java switch is also JS
+        const calls=[],g={readProvedCartByte(a,v){calls.push(["proved",a,v]);return v^1;},
+                         rb(a){calls.push(["fallback",a]);return 9;}};
+        for(const [p,v,kind] of [[BASE+t,1,"proved"],[BASE+t+12,0,"proved"],
+            [BASE+t+36,9,"fallback"],[0,9,"fallback"],[BASE+t+1,9,"fallback"]]){
+            const R=[-1,0,p];run(g,R);assert.equal(R[0],v);assert.equal(calls.at(-1)[0],kind);
+            assert.equal(calls.at(-1)[1],p+3);
+        }
+        for(const [p,v,n=2] of [[C+34,0xd101],[C+42,0x7890],[C+46,0xd004],
+            [C+56,BASE+reverse,4],[C+84,BASE+fa,4],
+            [D+8,0x0428],[D+30,0xd008],[D+48,BASE+t+12,4],
+            [reverse+4,0xfffe0006,4],[reverse+8,1,4],[reverse+17,1,1],
+            [reverse+24,0xffff0005,4]]){
+            const mutated=Buffer.from(rom);
+            if(n===4)mutated.writeUInt32LE(v,p);else if(n===2)mutated.writeUInt16LE(v,p);else mutated[p]=v;
+            x=prepare(mutated);
+            assert(!x.sites.has(rv)&&!x.plans.tileTransitionReverseVariants,"reverse mutation "+p);
+            assert(x.sites.has(owned[3]));
+        }
+        const incorrectCall=Buffer.from(rom);
+        bl(D+14,leaf);x=prepare(rom);incorrectCall.copy(rom);
+        assert(!x.sites.has(rv)&&x.sites.has(owned[3]));
+        original.copy(rom);
+    }
     const staged=prepare(rom);
     assert(staged.hasTileTransitionAssetCandidates);
     assert.equal(staged.plans.tileTransitionAttrs[0].admitted.length,0);
@@ -297,5 +347,5 @@ public class Probe {
     execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...list(dyn),probe],{stdio:"inherit"});
     execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }
-console.log("PASS two relocated tile-transition directories, 48 base, 28 sibling-only and 20 restore-only negative controls, unchanged neighbor");
+console.log("PASS two relocated tile-transition directories, 48 base, 28 sibling-only and 20 restore-only and 26 reverse-only negative controls, reverse overlay and fallback");
 }finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}

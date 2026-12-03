@@ -77,6 +77,23 @@ function encounterReaders(rom,start,lookup,keys){
     return {rows,info,species,consumers};
 }
 
+// Explicit role is required when combining independently proved frame
+// families. Do not infer a role from list order or overlapping metadata.
+function normalizeTileTransitionFrameAliases(frames){
+    if(!Array.isArray(frames)||!frames.length||frames.length>8)return null;
+    const legacy=frames.length===2&&frames.every(f=>f?.variant===undefined),out=[];
+    for(const [i,f] of frames.entries()){
+        if(!f||!Number.isInteger(f.base)||f.base<ROM+HEADER||(f.base&3)||
+            !Array.isArray(f.offsets)||!f.offsets.length||f.offsets.length>=16||
+            f.offsets.some(x=>!Number.isInteger(x)||x<0||x>65535))return null;
+        const variant=legacy?i:f.variant,end=f.base+4*(f.offsets.length+1);
+        if((variant!==0&&variant!==1)||end>0x0a000000||
+            out.some(q=>q.base<end&&f.base<q.base+4*(q.offsets.length+1)))return null;
+        out.push({...f,variant});
+    }
+    return out;
+}
+
 // Keep the publisher's selected table independent from the resolved
 // address. A signed underflow can otherwise reach an adjacent valid table.
 function tileTransitionOffsetLane(dir,rows,frames,link,afterCompare=false){
@@ -104,14 +121,15 @@ function tileTransitionOffsetLane(dir,rows,frames,link,afterCompare=false){
 // an earlier raw fallback or overlay is never replaced with a guessed offset.
 function tileTransitionGraphicsPointerLane(dir,rows,frames,link){
     let c="int bank=-1,backing=-1;if(R[14]=="+hexLiteral(link)+"){switch(g.copyStackWord(4)){";
-    frames.forEach((f,variant)=>{
+    for(const f of normalizeTileTransitionFrameAliases(frames)??[]){
+        const variant=f.variant;
         c+="case "+hexLiteral(f.base)+":switch(R[5]){";
         f.offsets.forEach((offset,i)=>{
             if(offset===65535||offset<0||(offset&31)||offset>1024)return;
             c+="case "+hexLiteral(f.base+4*i)+":if(R[1]=="+offset+")bank="+variant+";break;";
         });
         c+="}break;";
-    });
+    }
     c+="}if(bank>=0)switch(R[4]){";
     rows.forEach((r,i)=>{
         c+="case "+hexLiteral(dir+12*i)+":if(bank=="+r.variant+")backing="+hexLiteral(r.graphics)+";break;";
@@ -127,11 +145,16 @@ function tileTransitionAttrsPointerLane(dir,rows,frames,{link,outerLink,drawLink
     let c="int attrs=-1;if(R[0]=="+hex(drawLink)+"&&R[14]=="+hex(link)+"&&R[1]=="+hex(destination)+
         "&&R[2]==64&&g.copyStackWord(16)=="+hex(outerLink)+"&&g.copyStackWord(8)==R[4]){"+
         "int base=g.copyStackWord(4);switch(R[4]){";
+    const banks=normalizeTileTransitionFrameAliases(frames)??[];
     for(const [i,row] of rows.entries()){
-        const f=frames[row.variant];
-        c+="case "+hex(dir+12*i)+":if(base=="+hex(f.base)+"){switch(R[5]){";
-        f.offsets.forEach((v,j)=>{if(v!==65535)c+="case "+hex(f.base+4*j)+":";});
-        c+="attrs="+hex(row.attrs)+";break;}}break;";
+        c+="case "+hex(dir+12*i)+":";
+        for(const f of banks){
+            if(f.variant!==row.variant||!f.offsets.some(v=>v!==65535))continue;
+            c+="if(base=="+hex(f.base)+"){switch(R[5]){";
+            f.offsets.forEach((v,j)=>{if(v!==65535)c+="case "+hex(f.base+4*j)+":";});
+            c+="attrs="+hex(row.attrs)+";break;}}";
+        }
+        c+="break;";
     }
     return "{"+c+"}}R[3]=attrs>=0?g.readProvedCartWord(R[4]+8,attrs):g.rw(R[4]+8);}";
 }
@@ -143,12 +166,17 @@ function tileTransitionMixVariantLane(dir,rows,frames,{mixLink,outerLink}){
     let c="int variant=-1;if(R[14]=="+hex(mixLink)+"&&g.copyStackWord(28)==R[14]"+
         "&&g.copyStackWord(48)=="+hex(outerLink)+"&&g.copyStackWord(16)==R[0]){"+
         "int base=g.copyStackWord(36),cursor=g.copyStackWord(20);switch(R[0]){";
+    const banks=normalizeTileTransitionFrameAliases(frames)??[];
     for(const [i,row] of rows.entries()){
-        const f=frames[row.variant];
-        if(!f.offsets.some(v=>v!==65535))continue;
-        c+="case "+hex(dir+12*i)+":if(base=="+hex(f.base)+"){switch(cursor){";
-        f.offsets.forEach((v,j)=>{if(v!==65535)c+="case "+hex(f.base+4*j)+":";});
-        c+="variant="+row.variant+";break;}}break;";
+        const relevant=banks.filter(f=>f.variant===row.variant&&f.offsets.some(v=>v!==65535));
+        if(!relevant.length)continue;
+        c+="case "+hex(dir+12*i)+":";
+        for(const f of relevant){
+            c+="if(base=="+hex(f.base)+"){switch(cursor){";
+            f.offsets.forEach((v,j)=>{if(v!==65535)c+="case "+hex(f.base+4*j)+":";});
+            c+="variant="+row.variant+";break;}}";
+        }
+        c+="break;";
     }
     return "{"+c+"}}R[0]=variant>=0?g.readProvedCartByte(R[0]+3,variant):g.rb(R[0]+3);}";
 }
@@ -305,9 +333,28 @@ function emitTileTransitionAssets(out,assets){
             `g.copyStackWord(0)!=${hex(drawLink)}||g.copyStackWord(12)!=r[4]||g.copyStackWord(20)!=${hex(outerLink)})return false;`,
             "int base=g.copyStackWord(8);switch(r[4]){");
         for(const [row,rr] of rows){
-            out.push(`case ${hex(row)}:if(base!=${hex(rr[0].frameBase)})return false;switch(r[5]){`);
-            for(const v of rr)out.push(`case ${hex(v.frame)}:return r[0]==${hex(v.source)}&&applyTileTransitionWindow(g,r[0],r[1],${v.window});`);
-            out.push("default:return false;}");
+            const views=new Map();
+            let conflict=false;
+            for(const v of rr){
+                const fs=views.get(v.frameBase)??new Map(),old=fs.get(v.frame);
+                if(old&&(old.source!==v.source||old.window!==v.window)){conflict=true;break;}
+                fs.set(v.frame,v);views.set(v.frameBase,fs);
+            }
+            if(conflict)continue;
+            if(views.size===1){
+                const [base,fs]=views.entries().next().value;
+                out.push(`case ${hex(row)}:if(base!=${hex(base)})return false;switch(r[5]){`);
+                for(const v of fs.values())out.push(`case ${hex(v.frame)}:return r[0]==${hex(v.source)}&&applyTileTransitionWindow(g,r[0],r[1],${v.window});`);
+                out.push("default:return false;}");
+            }else{
+                out.push(`case ${hex(row)}:switch(base){`);
+                for(const [base,fs] of views){
+                    out.push(`case ${hex(base)}:switch(r[5]){`);
+                    for(const v of fs.values())out.push(`case ${hex(v.frame)}:return r[0]==${hex(v.source)}&&applyTileTransitionWindow(g,r[0],r[1],${v.window});`);
+                    out.push("default:return false;}");
+                }
+                out.push("default:return false;}");
+            }
         }
         out.push("default:return false;}}");
     }
@@ -413,7 +460,7 @@ function tileTransitionDirectories(rom){
             !exact(a+50,0x1c10,0xe004,0)||!exact(a+62,0x1c20,0x1c2a,0x1c33)||
             !exact(a+72,0x0600,0x1600,0xbc70,0xbc02,0x4708))return null;
         const on=lit(a+48,1),off=lit(a+60,1),target=call(a+68);
-        if(on?.a!==a+56||off===null||on.v!==ROM+frames[1].start||off.v!==ROM+frames[0].start||
+        if(on?.a!==a+56||off===null||(frames&&(on.v!==ROM+frames[1].start||off.v!==ROM+frames[0].start))||
             !exact(target,0xb5f0,0x4647,0xb480,0x1c06,0x1c0d,0x1c17,0x4698))return null;
         // This independent entry forwards the same table/x/y to the
         // sibling; its false arm returns -1 without reaching the read.
@@ -426,9 +473,28 @@ function tileTransitionDirectories(rom){
                 !exact(q+42,0x0600,0x1600,0xe003)||
                 !exact(q+52,0x2001,0x4240,0xbc30,0xbc02,0x4708))continue;
             spans.push([a,82],[on.a,4],[off.a,4],[q,62],[target,14]);
-            return {at:a+42,target};
+            return {at:a+42,target,wrapper:q,checks:[call(q+14),call(q+22)],framePointers:[off.v,on.v]};
         }
         return null;
+    }
+    // Compare complete active records in reverse order, but the terminator
+    // remains at the end. A reversed raw byte span is not a frame list.
+    function reverseFramePair(pointers,frames,protectedSpans){
+        const pair=[];
+        for(let k=0;k<2;k++){
+            const f=frames[k],base=pointers[k],start=base-ROM;
+            if((start&3)||!fit(start,f.n)||protectedSpans.some(([u,n])=>over(start,f.n,u,n))||
+                pair.some(q=>over(start,f.n,q.base-ROM,q.byteLength)))return null;
+            const count=f.n/4-1,offsets=[],delays=[];
+            if(w(start+4*count)!==0)return null;
+            for(let i=0;i<count;i++){
+                const p=start+4*i;
+                if(w(p)!==w(f.start+4*(count-1-i)))return null;
+                delays.push(b(p));offsets.push(h(p+2));
+            }
+            pair.push({base,offsets,delays,byteLength:f.n});
+        }
+        return pair;
     }
     function activeTaskFrames(p,draw){
         const callback=lit(p+14,4),arena=lit(p+48,2),lookup=call(p+18),create=call(p+34);
@@ -535,12 +601,13 @@ function tileTransitionDirectories(rom){
         sites.set(ROM+p,word(2,"R[0]+2","readProvedCartByte","mode","rb"));
         // Only the sibling's original nonnull lookup result reaches this
         // lane. The remaining pointed data and other +3 sites stay intact.
+        let reverseVariant;
         const variants=[];
         for(let s=Math.max(HEADER,a-0x300);s<a;s+=2)if(h(s)===0xb570){
             const owned=[],at=taskVariant(s,get,lookup,dir,frames,owned);
             if(!at||owned.some(([u,n])=>over(t,size,u,n)||rows.some(r=>
                 over(r.physical,frames[r.variant].bytes,u,n)||over(r.data,8,u,n))))continue;
-            variants.push(at);
+            variants.push({...at,owned});
             if(variants.length>1)break;
         }
         if(variants.length===1){
@@ -552,10 +619,39 @@ function tileTransitionDirectories(rom){
                 !frames.slice(i+1).some(q=>over(f.start,f.n,q.start,q.n))&&
                 !spans.slice(0,-frames.length).some(([u,n])=>over(f.start,f.n,u,n)));
             if(task&&separateFrames&&!task.spans.some(([u,n])=>allData.some(([v,m])=>over(u,n,v,m)))){
+                // Closing is a separately matched winner. Reusing a task
+                // writer or choosing another +3 load alone proves nothing.
+                const opening=variants[0],closing=[];
+                for(let s=Math.max(HEADER,at-42-0x400);s<=at-42+0x400&&fit(s,82);s+=2){
+                    if(s===at-42||h(s)!==0xb570)continue;
+                    const owned=[],v=taskVariant(s,get,lookup,dir,null,owned);
+                    if(!v||v.target!==target||v.checks.some((p,i)=>p!==opening.checks[i]))continue;
+                    const occupied=[...allData,...spans,...opening.owned,...task.spans];
+                    const code=owned.slice(0,-1); // common, already verified task writer
+                    if(code.some(([u,n])=>occupied.some(([p,m])=>over(u,n,p,m))))continue;
+                    const pair=reverseFramePair(v.framePointers,frames,[...occupied,...code]);
+                    if(!pair)continue;
+                    closing.push({v,pair,code});
+                    if(closing.length>1)break;
+                }
+                if(closing.length===1){
+                    const {v,pair,code}=closing[0],site=ROM+v.at;
+                    sites.set(site,word(3,"R[2]+3","readProvedCartByte","variant","rb"));
+                    reverseVariant={site,wrapper:ROM+v.wrapper,frames:pair};
+                    uploadProtected.push(...code,...pair.map(f=>[f.base-ROM,f.byteLength]));
+                }
                 // Exact draw PUSH spills the worker's frame base at SP+4.
                 // The original LDRH resolves the current row, not the
                 // terminator. Keep the original FFFF branch and miss.
-                const typed=frames.map(f=>({base:ROM+f.start,offsets:Array.from({length:(f.n-4)/4},(_,i)=>h(f.start+i*4+2))}));
+                const openingFrames=frames.map((f,variant)=>({base:ROM+f.start,variant,
+                    offsets:Array.from({length:(f.n-4)/4},(_,i)=>h(f.start+i*4+2)),
+                    delays:Array.from({length:f.n/4},(_,i)=>b(f.start+i*4))}));
+                // The reverse publisher proves the same writer/worker and
+                // exact per-role reversed active tuples. Expose only their
+                // new cursors; physical graphics windows stay identical.
+                const reverseFrames=(reverseVariant?.frames??[]).map((f,variant)=>({base:f.base,variant,
+                    offsets:f.offsets,delays:[...f.delays,0]}));
+                const typed=normalizeTileTransitionFrameAliases([...openingFrames,...reverseFrames])??openingFrames;
                 sites.set(ROM+draw+10,tileTransitionOffsetLane(dir,rows.length,typed,task.link));
                 // Reuse the proved frame backing only for the original
                 // second LDRH. The next original +4 pointer is not this lane.
@@ -571,10 +667,10 @@ function tileTransitionDirectories(rom){
                     exact(upload+4,0x2240)&&exact(upload+10,0xbc01,0x4700)&&exact(swi,0xdf0c,0x4770)){
                     const routes=[];
                     for(const [i,row] of rows.entries()){
-                        const frame=typed[row.variant];
-                        for(const [j,offset] of frame.offsets.entries())if(offset!==65535){
-                            routes.push({row:dir+i*12,frameBase:frame.base,frame:frame.base+j*4,source:row.graphics+offset});
-                        }
+                        for(const frame of typed)if(frame.variant===row.variant)
+                            for(const [j,offset] of frame.offsets.entries())if(offset!==65535){
+                                routes.push({row:dir+i*12,frameBase:frame.base,frame:frame.base+j*4,source:row.graphics+offset});
+                            }
                     }
                     const transfer={site:ROM+swi,link:(ROM+upload+10)|1,drawLink:(ROM+draw+46)|1,
                         outerLink:task.link,destination:dest.v,routes};
@@ -606,9 +702,8 @@ function tileTransitionDirectories(rom){
                     }
                 }
                 if(task.continuation&&!allData.some(([v,m])=>over(task.worker+38,60,v,m))){
-                    const delays=frames.map(f=>({base:ROM+f.start,delays:Array.from({length:f.n/4},(_,i)=>b(f.start+i*4))}));
-                    sites.set(ROM+task.worker+50,tileTransitionDelayLane(dir,rows.length,delays,task.returnLink,task.taskBase,false));
-                    sites.set(ROM+task.worker+74,tileTransitionDelayLane(dir,rows.length,delays,task.returnLink,task.taskBase,true));
+                    sites.set(ROM+task.worker+50,tileTransitionDelayLane(dir,rows.length,typed,task.returnLink,task.taskBase,false));
+                    sites.set(ROM+task.worker+74,tileTransitionDelayLane(dir,rows.length,typed,task.returnLink,task.taskBase,true));
                 }
                 // Separate FFFF restore read, at the exact retired
                 // call site and only when its active row is in this table.
@@ -619,7 +714,7 @@ function tileTransitionDirectories(rom){
                 }
             }
         }
-        plans.push({dir,lookup,rows});
+        plans.push(reverseVariant?{dir,lookup,rows,reverseVariant}:{dir,lookup,rows});
         uploadProtected.push(...spans,[t,size],...rows.map(r=>[r.data,8]));
         if(plans.length>8)return {sites:new Map(),plans:[]};
     }
@@ -1911,6 +2006,8 @@ function prepare(rom){
     // Allocate the fallback-only methods even without a final fence.
     plans.tileTransitionAttrs=tileTransitions.attrCandidates?.map(group=>({group,admitted:[]}));
     if(!plans.tileTransitionAttrs?.length)delete plans.tileTransitionAttrs;
+    const reverseVariants=tileTransitions.plans.flatMap(p=>p.reverseVariant?[{dir:p.dir,...p.reverseVariant}]:[]);
+    if(reverseVariants.length)plans.tileTransitionReverseVariants=reverseVariants;
     const attrOwners=plans.tileTransitionAttrs?tileTransitions.plans.flatMap(p=>
         p.rows.map((r,i)=>({row:p.dir+12*i,attrs:r.attrs}))):[];
     function finalizeTileTransitionAssets(intersects){
@@ -2281,4 +2378,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeWorldLayout.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,emit,proveTileTransitionAtoms,encounterReaders,tileTransitionFirstAttrsBody,finalizeTileTransitionAttrRows,tileTransitionMixVariantLane,tileTransitionAttrsPointerLane,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};
+module.exports={prepare,emit,normalizeTileTransitionFrameAliases,proveTileTransitionAtoms,encounterReaders,tileTransitionFirstAttrsBody,finalizeTileTransitionAttrRows,tileTransitionMixVariantLane,tileTransitionAttrsPointerLane,tileTransitionGraphicsPointerLane,tileTransitionOffsetLane,tileTransitionDelayLane};

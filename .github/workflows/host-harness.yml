@@ -56,6 +56,7 @@ jobs:
           node tools/tests/cart-interval-fence.js
           node tools/tests/tile-transition-directories.js --asset-bridge
           node tools/tests/tile-transition-frame-lane.js
+          node tools/tests/tile-transition-frame-aliases.js
           bash tools/tests/tile-transition-frame-lane-jvm.sh
           node tools/tests/tile-transition-delay-lanes.js
           bash tools/tests/tile-transition-delay-lanes-jvm.sh
