@@ -116,7 +116,7 @@ function collect(rom){
         if(!op.every((v,i)=>h(site+2*i)===v))continue;
         const source=literal(p,1),dest=literal(p+2,2),end=literal(p+4,4);
         if(source===null||dest===null||end===null||(dest&3)||(end&3)||end-dest>128||
-            ![...destinations.values()].some(([lo,hi])=>lo>=dest&&hi<=end)||
+            !destinations.has(dest+":"+end)||
             (source&3)||!fits(source-ROM,end-dest)||
             !(dest>=0x02000000&&end<=0x02040000||dest>=0x03000000&&end<=0x03007ffc))continue;
         const targets=[];
