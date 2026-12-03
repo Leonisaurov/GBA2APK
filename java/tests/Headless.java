@@ -40,6 +40,17 @@ public final class Headless {
         if(raster.get(g)!=null)throw new IOException("Punto de control durante raster activo no admitido");
         checkpoint(g,path,write);
     }
+    /** Opt-in JVM-only guard; the legacy checkpoint and schema are unchanged. */
+    static void checkpointWithoutTimedDma(Game g,Path path,boolean write)throws Exception{
+        // The scheduler and its Bus are not serializable, even when idle.
+        // Refuse both directions before reading a file or touching Game.
+        for(String name:new String[]{"timedRamDma","timedRamBus","timedRamControl","timedVideoArmCount"}){
+            Field field=Game.class.getDeclaredField(name);
+            field.setAccessible(true);
+            if(field.get(g)!=null)throw new IOException("Punto de control con DMA temporizado experimental no admitido");
+        }
+        checkpointOutsideRaster(g,path,write);
+    }
     static void checkpoint(Game g,Path path,boolean write)throws Exception{
         if(write){
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();
