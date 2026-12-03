@@ -628,6 +628,24 @@ exports.inspect=function(rom,p){
             }
         }
     }
+    // A local switch over a signed halfword in a dynamic work RAM row:
+    // LDR base literal; ADD row,base,index; MOV offset,#0; LDRSH index.
+    // Only identify the separate RAM-base pool word. The live RAM read is
+    // untouched and the table still uses the effective address at the load.
+    let signedRowPrefix=false;
+    if(prefixLiteral<0&&cmpAt>=0xc8&&fallback!==null){
+        const q=cmpAt-8,load=h(q),add=h(q+2),mov=h(q+4),read=h(q+6),
+            base=(load>>>8)&7,row=add&7,x=(add>>>3)&7,y=(add>>>6)&7,z=(mov>>>8)&7,
+            at=((q+4)&~3)+4*(load&255);
+        if((load&0xf800)===0x4800&&(add&0xfe00)===0x1800&&x!==y&&
+            (x===base||y===base)&&row!==z&&(mov&0xf8ff)===0x2000&&
+            read===(0x5e00|(z<<6)|(row<<3)|selector)&&at>=next&&at+4<=pool){
+            const ptr=w(at);
+            if(!(ptr&1)&&(ptr>=0x02000000&&ptr<=0x0203fffe||ptr>=0x03000000&&ptr<=0x03007ffe)){
+                prefixLiteral=at;signedRowPrefix=true;
+            }
+        }
+    }
     // Another GCC layout keeps a separate RAM status pointer in this pool.
     // Prove its indexed flag check, including the common default branch,
     // before allowing the unrelated literal to sit beside the table.
@@ -775,7 +793,8 @@ exports.inspect=function(rom,p){
         }
         targets.push(ROM+target);
     }
-    return {rd,table:ROM+table,targets,fallback:fallback===null?null:ROM+fallback};
+    return {rd,table:ROM+table,targets,fallback:fallback===null?null:ROM+fallback,
+        ...(signedRowPrefix?{unprovedTransferEntry:true,effectiveReadOnMiss:true}:{})};
 };
 
 const owner=i=>"B"+(i>>>5);
@@ -799,6 +818,8 @@ exports.emit=function(dir,plans,helpers=[]){
             `if(${baseGuard}${retained}${stack}${selector}delta<0${mask?`||(delta&${mask})!=0`:""}||delta>=${p.targets.length<<shift}){`,
             p.loadOffset!==undefined
                 ?`g.R[${p.rd}]=g.${p.scale?"ldrh":"rb"}(g.R[${p.rd}]+${p.loadOffset});return;}`
+                :p.effectiveReadOnMiss
+                ?`g.R[${p.rd}]=g.rw(g.R[${p.rd}]);return;}`
                 :p.originalReadOnMiss
                 ?`g.R[${p.rd}]=g.rw(g.R[${p.baseReg}]+delta);return;}`
                 :'g.unsupported("selector fuera de la tabla de destinos Thumb");return;}',

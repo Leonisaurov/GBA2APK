@@ -61,5 +61,6 @@ jobs:
           python3 experiments/public-holdout-matrix/check.py
           python3 experiments/playability-gate/check.py
           bash experiments/dma-grouped-preflight/check.sh
+          bash java/check-signed-row-thumb-switch.sh
           bash java/check-detached-probe.sh
           bash java/check-link-transports.sh
