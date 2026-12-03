@@ -156,3 +156,22 @@ for(const [f,c,base,keysAt,seqAt,fields] of [
     fs.mkdirSync(output,{recursive:true});animations.emit(output,p);
 }
 console.log("PASS animation-family metadata with independent atlas keys, relocated byte fields and validated additional streams");
+
+for(const [id,base,command,creator] of [[0,0x640,0x610,0x330],[1,0x718,0x6c0,0x420]]){
+    const b=Buffer.alloc(0xa00),w=(at,v)=>b.writeUInt32LE(v>>>0,at);
+    w(base,ROM+command);
+    w(command,(7<<16)|id);w(command+4,0xffff);
+    // The next word is intentionally a plausible unrelated command pointer.
+    w(base+4,ROM+command);
+    const pair={animation:ROM+base,desc:ROM+base+4,creator};
+    const sprite={creators:new Map([[creator,0x02002000]]),rows:new Map()};
+    const inspect=(rom,p=pair,s=sprite)=>animations.prepare(rom,[s],new Map(),new Map(),[p]);
+    const a=inspect(b);
+    assert.deepEqual([...a.pointers],[[ROM+base,ROM+command]]);
+    assert.equal(a.frames.size,2);
+    assert.equal(inspect(b,{...pair,desc:pair.desc+4}).pointers.size,0);
+    assert.equal(inspect(b,pair,{...sprite,creators:new Map()}).pointers.size,0);
+    const bad=Buffer.from(b);bad.writeUInt32LE(0x1ffff,command+4);
+    assert.equal(inspect(bad).pointers.size,0);
+}
+console.log("PASS independently bounded one-cell animations from relocated stack templates");

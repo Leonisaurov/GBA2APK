@@ -55,7 +55,7 @@ function directions(rom,actorCallbacks=new Map()){
     }
     return {sites,rows};
 }
-function prepare(rom,sprites,actors=new Map(),actorCallbacks=new Map()){
+function prepare(rom,sprites,actors=new Map(),actorCallbacks=new Map(),stackPairs=[]){
     const sites=new Map(),pointers=new Map(),frames=new Map(),affinePointers=new Map(),affineFrames=new Map(),protectedRanges=[],
         h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p),valid=(p,n)=>p>=HEADER&&p+n<=rom.length;
     const shape=(p,a)=>!(p&1)&&valid(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
@@ -153,6 +153,21 @@ function prepare(rom,sprites,actors=new Map(),actorCallbacks=new Map()){
         for(const q of [p,p+12])sites.set(ROM+q,`R[0]=NativeSpriteAnimations.familyKey(g,R[1],${base});`);
         for(const {c,reads} of calls)for(const [off,reg,ptr,byte] of reads)
             sites.set(ROM+c+off,`R[${reg}]=NativeSpriteAnimations.familyByte(g,R[${ptr}]+${byte},${base});`);
+    }
+    // A proved stack template can carry a single animation pointer cell
+    // immediately before two separately bounded graphic descriptors.
+    // Check its real allocator and parse the command stream normally;
+    // the following descriptor is never an animation pointer entry.
+    for(const pair of stackPairs){
+        if(!Number.isInteger(pair.animation)||pair.animation!==pair.desc-4||
+            !sprites.some(p=>p.creators.has(pair.creator)))continue;
+        const t=pair.animation,at=t-ROM;
+        if((at&3)||!valid(at,20)||blocked(at,4)||pointers.has(t))continue;
+        const seq=decode(w(at),t);
+        if(!seq)continue;
+        pointers.set(t,w(at));
+        for(const v of seq)frames.set(v.offset,v);
+        protectedRanges.push([at+4,16]);
     }
     for(const t of tables){
         const base=t-ROM;

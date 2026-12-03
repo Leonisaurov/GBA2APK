@@ -503,7 +503,7 @@ const actorSprites=spriteLayoutModule?spriteLayoutModule.prepareActors(rom):null
 const subsprites=spriteLayoutModule?spriteLayoutModule.prepareSubsprites(rom,actorSprites.records):null;
 const indexedSprites=spriteLayoutModule?spriteLayoutModule.prepareIndexedDescriptors(rom):null;
 const spriteAnimationsModule=spriteLayout&&(spriteLayout.plans.length||actorSprites.records.size)?require("./sprite-animations"):null;
-const spriteAnimations=spriteAnimationsModule?spriteAnimationsModule.prepare(rom,spriteLayout.plans,actorSprites.records,publishedActorCatalog.sites):null;
+const spriteAnimations=spriteAnimationsModule?spriteAnimationsModule.prepare(rom,spriteLayout.plans,actorSprites.records,publishedActorCatalog.sites,compressedSprites?.raw?.stackPairs):null;
 if(actorSprites&&(actorSprites.records.size||spriteLayout.plans.some(x=>[...x.rows.values()].some(r=>r.images))))
   actorSprites.images=spriteLayoutModule.prepareActorImages(rom,actorSprites.records,spriteAnimations,spriteLayout.plans);
 const spriteResetModule=oamTemplate&&oamTemplate.plans.length?require("./sprite-reset-template"):null;

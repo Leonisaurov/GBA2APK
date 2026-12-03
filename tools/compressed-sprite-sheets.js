@@ -192,8 +192,12 @@ function stackDescriptorPairs(rom){
                 return [[a,16],[f,66],[first.at,4],[second.at,4],[sheet,68],[palette,76]].some(([x,n])=>overlaps(q,len,x,n));
             })||overlaps(pixels-ROM,bytes,colors-ROM,32)||
             Array.from({length:16},(_,i)=>h(colors-ROM+2*i)).some(v=>v&0x8000))continue;
+        const anim=lit(f+50,1),creator=call(f+72),localAnim=fit(f+64,12)&&anim&&anim.value===first.value-4&&
+            fit(anim.value-ROM,4)&&(h(f+66)&0xff00)===0x2100&&(h(f+68)&0xff00)===0x2200&&
+            (h(f+70)&0xff00)===0x2300&&fit(creator,2);
         out.push({sheet,palette,desc:first.value,paletteDesc:second.value,pixels,colors,bytes,tag,
-            sheetRead:ROM+f+8,paletteRead:ROM+f+18});
+            sheetRead:ROM+f+8,paletteRead:ROM+f+18,
+            ...(localAnim?{animation:anim.value,creator}:{})});
         if(out.length>16)return [];
     }
     return out;
