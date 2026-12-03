@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Opt-in Factory UI -> SAF -> APK check -> existing Android child smoke."""
+import hashlib
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+HERE=Path(__file__).resolve().parent
+ROOT=HERE.parents[1]
+SERIAL="emulator-5554"
+AVD="gba2apk-smoke"
+FACTORY="com.gba2apk.factory"
+FACTORY_COMPONENT=FACTORY+"/.FactoryActivity"
+DOCS={"com.android.documentsui","com.google.android.documentsui"}
+ROM_CONTROL="Usar ROM de demostración"
+ROM_SELECTED="Demostración incluida (sin juego comercial)"
+MODE_CONTROL="Generar sin incluir la ROM (experimental)"
+PROFILE="Perfil: automático (sin ayudas específicas del cartucho)"
+GENERATE="Generar APK"
+EXPORT="Guardar APK"
+TITLE="Juego-GBA.apk"
+DOWNLOAD="/sdcard/Download/"+TITLE
+UI_XML="/data/local/tmp/gba2apk-factory-ui.xml"
+
+class Refusal(RuntimeError):
+    pass
+
+def require(ok,msg):
+    if not ok: raise Refusal(msg)
+
+def normalized(value):
+    return " ".join(value.casefold().split())
+
+def run(*args,seconds=20):
+    p=subprocess.run([str(a) for a in args],text=True,stdout=subprocess.PIPE,
+                     stderr=subprocess.STDOUT,check=False,timeout=seconds)
+    require(p.returncode==0,f"{args[0]} {args[1:3]} ({p.returncode}): {p.stdout[-700:]}")
+    return p.stdout
+
+def adb(*args,seconds=12):
+    return run("adb","-s",SERIAL,*args,seconds=seconds)
+
+def show_factory():
+    trace=adb("shell","dumpsys","activity","activities")
+    component=re.compile(r"com\.gba2apk\.factory/(?:com\.gba2apk\.factory)?\.FactoryActivity(?:[\s}]|$)")
+    return any(component.search(ln) for ln in trace.splitlines() if
+               "topResumedActivity" in ln or "mResumedActivity" in ln)
+
+def nodes():
+    adb("shell","uiautomator","dump",UI_XML,seconds=15)
+    xml=adb("exec-out","cat",UI_XML)
+    require(len(xml)<1024*1024 and "<!DOCTYPE" not in xml,"unexpected accessibility XML")
+    tree=ET.fromstring(xml)
+    require(tree.tag=="hierarchy","unexpected accessibility root")
+    return tree
+
+def match(tree,pkgs,name,role=None,field="text"):
+    expected={normalized(n) for n in ([name] if isinstance(name,str) else name)}
+    return [n for n in tree.iter("node") if n.get("package") in pkgs and
+            normalized(n.get(field,"")) in expected and (role is None or n.get("class")==role)]
+
+def single(items,why):
+    require(len(items)==1,f"{why}: expected one accessible node, got {len(items)}")
+    return items[0]
+
+def box(n):
+    found=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",n.get("bounds",""))
+    require(found,"missing accessibility bounds")
+    x,y,x2,y2=map(int,found.groups())
+    require(0<=x<x2<=10000 and 0<=y<y2<=10000,"node is outside visible bounds")
+    return x,y,x2,y2
+
+def enabled(n):
+    return n.get("enabled")=="true"
+
+def action(tree,n,pkgs):
+    parent={item:p for p in tree.iter() for item in p}
+    while n is not None and n.get("package") in pkgs:
+        if n.get("clickable")=="true" and enabled(n):
+            x,y,x2,y2=box(n)
+            adb("shell","input","tap",(x+x2)//2,(y+y2)//2)
+            return
+        n=parent.get(n)
+    raise Refusal("the exact requested element has no clickable same-package ancestor")
+
+def scroll_factory(tree,down):
+    candidates=[n for n in tree.iter("node") if n.get("package")==FACTORY and
+                n.get("class")=="android.widget.ScrollView" and n.get("scrollable")=="true"]
+    if not candidates: return False
+    x,y,x2,y2=box(single(candidates,"Factory page scroll")); h=y2-y
+    bottom,upper=y+3*h//4,y+h//3
+    adb("shell","input","swipe",(x+x2)//2,bottom if down else upper,
+        (x+x2)//2,upper if down else bottom,300)
+    return True
+
+def app_control(name,role=None,maxscroll=4,down=True):
+    require(show_factory(),"Factory must be the resumed activity")
+    for k in range(maxscroll+1):
+        tree=nodes(); found=match(tree,{FACTORY},name,role)
+        if found: return tree,single(found,name)
+        if k==maxscroll or not scroll_factory(tree,down): break
+    raise Refusal(f"not found after bounded Factory scrolling: {name}")
+
+def pkg_name(aapt,apk):
+    output=run(aapt,"dump","badging",apk,seconds=20)
+    hits=re.findall(r"^package: name='([^']+)'",output,re.M)
+    return single(hits,"APK manifest package")
+
+def verify_inputs(work,toolroot,scratch):
+    rom=scratch/"known-synthetic.gba"
+    run("node",ROOT/"java/tests/fixture.js",rom)
+    expected=rom.read_bytes()
+    apk=work/"factory.apk"
+    require(apk.is_file(),"Factory APK not found")
+    with zipfile.ZipFile(apk) as z:
+        demos=[i for i in z.infolist() if i.filename=="assets/demo.gba"]
+        demo=single(demos,"embedded demo")
+        require(demo.file_size==len(expected) and z.read(demo)==expected,
+                "Factory embedded input is not the known repository synthetic demo")
+    digest=hashlib.sha256(expected).hexdigest()[:16]
+    require((work/"fixture-id").read_text().strip()==digest,"synthetic fixture identity changed")
+    require(pkg_name(toolroot/"aapt2",apk)==FACTORY,"not the expected Factory package")
+    run(toolroot/"apksigner","verify",apk,seconds=20)
+    return digest,rom
+
+def check_emulator(package):
+    names=[s.strip() for s in adb("emu","avd","name").splitlines() if s.strip() and s.strip()!="OK"]
+    require(names==[AVD],"refusing any device other than the named CI AVD")
+    require(adb("shell","getprop","sys.boot_completed").strip()=="1","AVD is not booted")
+    for p in (FACTORY,package):
+        observed=adb("shell","pm","list","packages",p).splitlines()
+        require("package:"+p not in [v.strip() for v in observed],"require fresh AVD: "+p)
+    adb("shell","test","!","-e",DOWNLOAD)
+
+def wait_signed(package,pid,budget=180):
+    until=time.monotonic()+budget
+    expected=normalized(f"APK firmado: {package} Pulsa Guardar APK para exportarlo.")
+    while time.monotonic()<until:
+        require(show_factory(),"Factory left foreground during conversion")
+        require(adb("shell","pidof","-s",FACTORY).strip()==pid,"Factory restarted")
+        tree=nodes()
+        text=[normalized(n.get("text","")) for n in tree.iter("node") if n.get("package")==FACTORY]
+        error=next((s for s in text if s.startswith("no se generó un apk:")),None)
+        require(error is None,f"Factory conversion failed: {error}")
+        for s in text:
+            if s.startswith("apk firmado:"):
+                require(s==expected,"signed package was not the known synthetic child")
+                return
+        time.sleep(1)
+    raise Refusal("timed out waiting for signed synthetic child status")
+
+def export_dialog():
+    tree=nodes()
+    roots=single(match(tree,DOCS,("Show roots","Mostrar raíces"),field="content-desc"),"picker root drawer")
+    action(tree,roots,DOCS)
+    tree=nodes()
+    root=single(match(tree,DOCS,("Downloads","Descargas")),"Downloads root")
+    action(tree,root,DOCS)
+    tree=nodes()
+    require(bool(match(tree,DOCS,("Downloads","Descargas"))),"not the Downloads root")
+    single(match(tree,DOCS,TITLE,"android.widget.EditText"),"untouched default export filename")
+    save=single([n for n in match(tree,DOCS,("Save","Guardar"),"android.widget.Button")
+                 if n.get("resource-id")=="android:id/button1"],"Save document button")
+    action(tree,save,DOCS)
+
+def wait_export(pid,budget=35):
+    until=time.monotonic()+budget
+    while time.monotonic()<until:
+        tree=nodes()
+        require(show_factory(),"unexpected window after export (no prompt is auto-approved)")
+        require(adb("shell","pidof","-s",FACTORY).strip()==pid,"Factory restarted after export")
+        statuses=[n.get("text","") for n in tree.iter("node") if n.get("package")==FACTORY]
+        require(not any(normalized(t).startswith("error al guardar:") for t in statuses),"Factory export failed")
+        if match(tree,{FACTORY},"APK exportado. Puedes abrirlo desde Archivos para instalarlo."):
+            adb("shell","test","-s",DOWNLOAD)
+            return
+        time.sleep(0.5)
+    raise Refusal("timed out waiting for a completed export")
+
+def drive(work,toolroot):
+    with tempfile.TemporaryDirectory(prefix="factory-art-ui-",dir=work) as tmp:
+        scratch=Path(tmp)
+        digest,rom=verify_inputs(work,toolroot,scratch)
+        package="com.gba2apk.install.g"+digest
+        check_emulator(package)
+        adb("shell","input","keyevent","KEYCODE_WAKEUP")
+        adb("shell","wm","dismiss-keyguard")
+        require(adb("install",work/"factory.apk",seconds=40).strip()=="Success","Factory install failed")
+        started=adb("shell","am","start","-W","-n",FACTORY_COMPONENT,seconds=30)
+        require("Status: ok" in [s.strip() for s in started.splitlines()],"Factory launch failed")
+        pid=adb("shell","pidof","-s",FACTORY).strip()
+        require(bool(re.fullmatch(r"\d+",pid)),"Factory PID missing")
+        app_control(PROFILE,"android.widget.TextView")
+        _,n=app_control(MODE_CONTROL,"android.widget.CheckBox")
+        require(n.get("checked")=="true" and enabled(n),"detached compile checkbox is not checked")
+        tree,n=app_control(ROM_CONTROL,"android.widget.Button")
+        action(tree,n,{FACTORY})
+        app_control(ROM_SELECTED,"android.widget.TextView",down=False)
+        tree,n=app_control(GENERATE,"android.widget.Button")
+        action(tree,n,{FACTORY})
+        # Keep the status at the bottom of the same known Factory
+        # ScrollView; this also makes the eventual export button visible.
+        for _ in range(4):
+            if not scroll_factory(nodes(),True): break
+        wait_signed(package,pid)
+        tree,n=app_control(EXPORT,"android.widget.Button",down=False)
+        action(tree,n,{FACTORY})
+        export_dialog()
+        wait_export(pid)
+        child=scratch/"child.apk"
+        adb("pull",DOWNLOAD,child,seconds=30)
+        require(pkg_name(toolroot/"aapt2",child)==package,"exported package mismatch")
+        run(toolroot/"apksigner","verify",child,seconds=20)
+        run("python3",ROOT/"factory/ci/check-detached-payload.py",child,rom,"--synthetic",seconds=35)
+        rom.unlink()
+        (scratch/"fixture-id").write_text(digest+"\n")
+        print("PASS actual Factory UI demo exported exactly the synthetic detached child",flush=True)
+        # Existing checked emulator smoke installs and tests this actual
+        # product, not the host-built child in the parent work directory.
+        subprocess.run(["bash",str(ROOT/"factory/ci/android-emulator-smoke.sh"),str(scratch)],
+                       check=True,timeout=150)
+
+if __name__=="__main__":
+    try:
+        require(len(sys.argv)==3,"usage: drive.py SMOKE_WORK BUILD_TOOLS_DIR")
+        drive(Path(sys.argv[1]).resolve(strict=True),Path(sys.argv[2]).resolve(strict=True))
+    except (Refusal,ValueError,IndexError,OSError,ET.ParseError,zipfile.BadZipFile,
+            subprocess.SubprocessError) as error:
+        sys.exit(f"Factory UI smoke refused: {error}")

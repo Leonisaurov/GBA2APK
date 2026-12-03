@@ -133,3 +133,24 @@ verify an independent boot entry to the shared original tail; that entry is
 not taken by the positive runtime probe. The test also compiles an
 otherwise native-valid case with an interior edge (veto) and repeats the
 first fixture without the independently decodable shared target (refusal).
+
+### Closed-caller EWRAM proof for a richer Clang PIC tail
+
+Run `check-clang-fixed-callers.sh` with Clang 19.1.7, GNU ARM
+binutils, and an mGBA libretro core (`ARM_CLANG`,
+`ARM_NONE_EABI_PREFIX`, `MGBA_LIBRETRO`). The original generated
+switch contains an unrooted shared ARM LDR/TST/predicated EOR/ADD/STR/BX
+tail. The fixture's actual boot calls two separately compiled C wrappers.
+The adapter attests direct calls, strict immutable pointer producers,
+the signed displacement table and every aligned effective address across
+all eight selectors and the unsigned out-of-range branch. It also tests a
+valid third caller, and rejects a non-EWRAM base, unaligned base, EWRAM
+mirror, aligned base whose offset crosses into the mirror, and physically
+overlapping footprints.
+
+This is a closed-input test contract, not a general ROM or linker proof:
+no external/indirect entries, mutable overlays, observers, DMA or IRQ
+paths are authorized. The detached compiler runs unmodified and must
+still report zero admissions. Running with this finite set of callers
+does not show that the same tail in another ROM has these callers.
+No Java source is changed or injected by the adapter.
