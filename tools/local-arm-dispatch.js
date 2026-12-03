@@ -431,6 +431,7 @@ function guardBoundedSwitch(plan,i,original){
     const read=`NativeLocalArmDispatch.switchRow${i}(R[${index}])`;
     const effectiveAddress=`R[${baseReg}]+(R[${index}]<<${plan.scale})`;
     return `if(${allowed}){${byte?`R[${rd}]=g.readProvedCartByte(${effectiveAddress},${read});`:
+        plan.signedWord?`R[${rd}]=g.readProvedCartWord(${effectiveAddress},${read});`:
         `R[15]=g.readProvedCartWord(${effectiveAddress},${read})&~0x3;goto gba_dispatch;`}}else{${original}}`;
 }
 exports.inspectBoundedSwitchAt=armSwitchAt;

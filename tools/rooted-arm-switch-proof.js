@@ -116,7 +116,7 @@ exports.prove=function prove(rom,{entry,sites,edges,declaredEntries=[],pending=[
 };
 
 // Diagnostic only: no target is added to the rooted graph or compiler queue.
-function signedWordRelativeDiagnostics(rom,sites,rooted,edges,receipts){
+function signedWordRelativeDiagnostics(rom,sites,rooted,edges,receipts,emitPlans){
     const sequential=new Set(edges.filter(e=>e.kind==="sequential").map(e=>e.from));
     const rawSequential=new Set(receipts.filter(e=>e.kind==="sequential").map(e=>e.from));
     const guardExits=new Map(edges.filter(e=>e.kind==="branch").map(e=>[e.from,e.to]));
@@ -128,35 +128,41 @@ function signedWordRelativeDiagnostics(rom,sites,rooted,edges,receipts){
         const base=(word>>>16)&15,dst=(word>>>12)&15,index=word&15;
         if(Math.max(base,dst,index)>12||base===dst||base===index||
             word!==(0xe7900100|(base<<16)|(dst<<12)|index)>>>0)continue;
-        const transfer=site+4,start=site-16;
+        const transfer=site+4;
+        const optionalMov=sites.get(site-4)?.op;
+        const hasMov=(optionalMov>>>16)===0xe3a0;
+        if(!hasMov&&!emitPlans)continue;
+        const start=site-(hasMov?16:12);
         const add=sites.get(transfer);
         if(add?.origin!=="rooted"||!rawSequential.has(site)||
             add.op!==(0xe080f000|(base<<16)|dst)>>>0)continue;
-        if([start,start+4,start+8,start+12].some(k=>!rooted.has(k)||!sequential.has(k)))continue;
+        if([start,start+4,start+8,...(hasMov?[start+12]:[])].some(k=>!rooted.has(k)||!sequential.has(k)))continue;
         const cmp=sites.get(start).op,adr=sites.get(start+8).op,mov=sites.get(start+12).op;
         const guard=sites.get(start+4).op,guardTarget=guardExits.get(start+4);
         if((cmp&0xffffff00)>>>0!==(0xe3500000|(index<<16))>>>0||
             guard>>>24!==0x8a||guardTarget===undefined||
             (adr&0xfffff000)>>>0!==(0xe28f0000|(base<<12))>>>0||
-            (mov&0xffff0000)>>>0!==0xe3a00000)continue;
-        const movDst=(mov>>>12)&15,count=(cmp&255)+1;
+            hasMov&&(mov&0xffff0000)>>>0!==0xe3a00000)continue;
+        const movDst=hasMov?(mov>>>12)&15:-1,count=(cmp&255)+1;
         if(movDst>=13||movDst===base||movDst===index||count<2||count>LIMIT)continue;
         const rotation=2*((adr>>>8)&15),imm=adr&255;
         const table=start+16+((imm>>>rotation)|(imm<<(32-rotation)));
         const end=table+4*count;
         if(table!==transfer+4||end-ROM>rom.length||guardTarget>=start&&guardTarget<end)continue;
         if([start,start+4,start+8,start+12,site,transfer].some(k=>sites.has(k|1)||sites.has((k+2)|1)))continue;
-        const destinations=[];
+        const destinations=[],entries=[];
         for(let slot=table;slot<end;slot+=4){
             // No wrapping or alignment repair in this diagnostic. The
             // narrowing is conservative for a local ARM-only relative table.
             const displacement=rom.readInt32LE(slot-ROM),target=table+displacement;
             if((displacement&3)||target<ROM+0xc0||target+4>ROM+rom.length||
-                target>=start&&target<end){destinations.length=0;break;}
-            destinations.push(target);
+                target>=start&&target<end||emitPlans&&(sites.has(target|1)||sites.has((target+2)|1))){destinations.length=0;break;}
+            destinations.push(target); entries.push(displacement);
         }
         if(destinations.length===count)out.push({site,transfer,table,entries:count,
-            kind:"signed-relative-word",reason:"recognized-without-case-proof"});
+            kind:"signed-relative-word",reason:"recognized-without-case-proof",
+            ...(emitPlans?{plan:{site,transfer,table,start,entries,targets:destinations,baseReg:base,rd:dst,index,
+                scale:2,signedWord:true}}:{})});
     }
     return out;
 }
@@ -216,7 +222,7 @@ function tentativeCaseClosure(rom,p,sites,dispatchKeys,rooted,quota,allowMissing
 // provenance. Unrecognized flow cannot confer authority; known but
 // unsupported mode-crossing entries can only veto a plan.
 exports.apply=function(rom,options,inspectAt,guard){
-    const {entry,blocks,budget,profile,adverse,plans,installMissing}=options;
+    const {entry,blocks,budget,profile,adverse,plans,installMissing,stagedSignedArmWords}=options;
     const unavailable=reason=>({status:reason,admitted:[],blocked:[],unresolved:[],defaultReady:false});
     if(!profile||Object.keys(profile).some(k=>k!=="seeds"&&k!=="relocations")||
         profile.seeds.length||profile.relocations.length)return unavailable("uncertain-profile-ownership");
@@ -266,6 +272,16 @@ exports.apply=function(rom,options,inspectAt,guard){
     const result=exports.prove(rom,{entry,sites:[...sites.values()],edges:trustedEdges,phase:"closed-decoder-transcript"},
         (view,offset)=>{const p=inspectAt(view,offset);if(p)candidates.set(p.site,p);return p;},
         keys=>{rooted=keys;});
+    const signed=signedWordRelativeDiagnostics(rom,sites,rooted,edges,edgeCandidates,stagedSignedArmWords);
+    if(stagedSignedArmWords){
+        for(const row of signed){
+            const p=row.plan;
+            if(result.admitted.length+result.blocked.length>=LIMIT)break;
+            if(candidates.has(p.site))continue;
+            candidates.set(p.site,p);
+            result.blocked.push({site:p.site,reason:"target-not-rooted"});
+        }
+    }
     const tentative=new Map(),lateVeto=[],tableVeto=[],quota={remaining:ALL_CASE_LIMIT};
     const initiallyAdmitted=result.admitted.slice();
     // A real local table owned by its proved load may also enter another
@@ -278,11 +294,11 @@ exports.apply=function(rom,options,inspectAt,guard){
     for(const row of result.blocked){
         if(row.reason!=="target-not-rooted")continue;
         const p=candidates.get(row.site),trial=tentativeCaseClosure(rom,p,sites,dispatchKeys,rooted,quota,
-            Boolean(p.byte&&installMissing));
+            Boolean((p.byte||p.signedWord)&&installMissing));
         tentative.set(row.site,trial);
         lateVeto.push(...trial.branchEdges);
         if(trial.closed){
-            initiallyAdmitted.push({site:p.site,kind:p.byte?"relative-byte":"absolute-word",
+            initiallyAdmitted.push({site:p.site,kind:p.signedWord?"signed-relative-word":p.byte?"relative-byte":"absolute-word",
                 targets:p.targets.slice(),conditionalUnknownsRemain:true,caseAuthority:"bounded-table-conditional"});
         }else row.reason="tentative-"+trial.reason;
     }
@@ -314,7 +330,7 @@ exports.apply=function(rom,options,inspectAt,guard){
             reason=installMissing(trial);
             if(!reason){
                 for(const key of trial.missing)dispatchKeys.add(key);
-                row.caseAuthority="staged-bounded-relative";
+                row.caseAuthority=p.signedWord?"staged-bounded-signed-relative-word":"staged-bounded-relative";
                 row.stagedEntries=trial.missing.length;
             }
         }
@@ -328,7 +344,7 @@ exports.apply=function(rom,options,inspectAt,guard){
         admitted.push(row);
     }
     result.admitted=admitted;
-    const signed=signedWordRelativeDiagnostics(rom,sites,rooted,edges,edgeCandidates);
-    if(signed.length)result.unsupportedFormats=signed;
+    const unsupported=signed.filter(x=>!admitted.some(y=>y.site===x.site)).map(({plan,...x})=>x);
+    if(unsupported.length)result.unsupportedFormats=unsupported;
     return result;
 };

@@ -48,12 +48,14 @@ try:
         if not core.retro_serialize(data, len(data)):
             raise SystemExit("mGBA did not serialize fixture")
         state = data.raw
-        record = struct.pack("<5I", 240, 0, 37, 0, 68)
+        record = (struct.pack("<I", 77) if sys.argv[3:] == ["signed-stage"]
+                  else struct.pack("<5I", 240, 0, 37, 0, 68))
         tag = struct.pack("<I", 0x1928af34)
         matches = [i for i in range(0, len(state)-0x204, 4)
                    if state.startswith(record, i) and state.startswith(tag, i+0x200)]
         assert len(matches) == 1, matches
-        print("PASS mGBA: odd tail 68, even tail 37, guard default 240, returned")
+        print("PASS mGBA: signed stage 77 and return" if sys.argv[3:] else
+              "PASS mGBA: odd tail 68, even tail 37, guard default 240, returned")
     finally:
         core.retro_unload_game()
 finally:

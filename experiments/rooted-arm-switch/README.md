@@ -116,3 +116,20 @@ return. The current detached Java converter must fail closed; the absolute
 route identifies the unsupported shared load, and the signed-word PIC
 route is outside the current detector. These are expected baseline
 failures, not playable-conversion evidence. No binaries are checked in.
+
+### Optional signed ARM word lowering
+
+`--arm-rooted-switch-staged-signed-words` additionally requires the staged
+case and rooted switch flags. It changes only the original register word load
+(and preserves its RAM/resource observer through `readProvedCartWord`), not
+the subsequent ADD PC. It only queues bounded MOV-immediate/direct-branch
+closures with an already certified dispatcher target at the shared tail.
+No new unproved memory accesses or returns are enabled in staged blocks.
+The richer shared-tail holdout above still fails closed.
+
+Run `check-clang-signed-stage.sh` with `ARM_CLANG`, `MGBA_LIBRETRO` and
+optionally `ARM_NONE_EABI_PREFIX`. Tests require Clang 19.1.7's layout and
+verify an independent boot entry to the shared original tail; that entry is
+not taken by the positive runtime probe. The test also compiles an
+otherwise native-valid case with an interior edge (veto) and repeats the
+first fixture without the independently decodable shared target (refusal).

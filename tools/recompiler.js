@@ -114,6 +114,9 @@ if(boundedArmSwitchArg&&(!noCartridge||!javaDir))
   throw new Error("--arm-bounded-switch requiere Java sin cartucho");
 const rootedArmSwitchArg=process.argv.includes("--arm-rooted-switch");
 const stagedRelativeArmCases=process.argv.includes("--arm-rooted-switch-staged-cases");
+const stagedSignedArmWords=process.argv.includes("--arm-rooted-switch-staged-signed-words");
+if(stagedSignedArmWords&&!stagedRelativeArmCases)
+  throw new Error("--arm-rooted-switch-staged-signed-words requiere --arm-rooted-switch-staged-cases");
 if(stagedRelativeArmCases&&!rootedArmSwitchArg)
   throw new Error("--arm-rooted-switch-staged-cases requiere --arm-rooted-switch");
 if(rootedArmSwitchArg&&(!noCartridge||!javaDir||boundedArmSwitchArg||localArmDispatchArg||
@@ -2470,7 +2473,7 @@ if (javaDir) {
   }
   if(rootedArmSwitchProof)
     rootedArmSwitchAudit=rootedArmSwitchProof.apply(rom,{entry:entryTarget,
-      blocks,budget:maxBlocks,profile,adverse:rootedSwitchAdverse,plans:boundedArmSwitches,
+      blocks,budget:maxBlocks,profile,adverse:rootedSwitchAdverse,plans:boundedArmSwitches,stagedSignedArmWords,
       ...(stagedRelativeArmCases?{installMissing:installStagedRelativeArmCases}:{})},
       localArmModule.inspectBoundedSwitchAt,localArmModule.guardBoundedSwitch);
   let experimentalLeaf=null;
