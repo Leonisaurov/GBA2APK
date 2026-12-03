@@ -8,7 +8,13 @@ assert.throws(()=>create([d,{...d}]),/invalid/);
 assert.throws(()=>create([{...d,active:5}]),/invalid/);
 const m=create([d,mirror,other]), index=3, raw=d.base+index*d.stride, alt=mirror.base+index*d.stride;
 const oldOwner={},oldTask={},newOwner={},newTask={}, target=0x08000241;
-assert.ok(m.activate('main',index,raw,oldOwner,oldTask));
+const binding={ownerRow:0x02001000,ownerTask:0x0200100a,taskActive:0x03001000,
+ taskCallback:0x03001004,taskOwnerLow:0x0300100a,taskOwnerHigh:0x0300100c};
+assert.equal(m.activate('main',index,raw,oldOwner,oldTask),false);
+assert.equal(m.activate('main',index,raw,oldOwner,oldTask,{...binding,ownerRow:alt+4}),false);
+assert.equal(m.activate('main',index,raw,oldOwner,oldTask,{...binding,taskOwnerHigh:0x0300900a}),false);
+assert.equal(m.activate('main',index,raw,oldOwner,oldTask,{...binding,taskOwnerHigh:0x0300100d}),false);
+assert.ok(m.activate('main',index,raw,oldOwner,oldTask,binding));
 const p=m.publish('main',index,raw,oldOwner,oldTask,target);
 const s=m.sample(['main'],index,raw,true,target);
 assert.ok(m.corroborate(p,s));
@@ -26,7 +32,7 @@ assert.equal(m.corroborate({...p},s),false);
 m.store(alt+12,4);assert.ok(m.corroborate(p,s));
 m.deactivate('main',index,raw);
 assert.equal(m.corroborate(p,s),false);
-assert.ok(m.activate('main',index,raw,newOwner,newTask)); // Same displayed row/activity/target, new incarnation.
+assert.ok(m.activate('main',index,raw,newOwner,newTask,binding)); // Same row/activity/target, new incarnation.
 const p2=m.publish('main',index,raw,newOwner,newTask,target);
 const s2=m.sample(['main'],index,raw,true,target);
 assert.equal(m.publish('main',index,raw,oldOwner,oldTask,target),null);
@@ -39,7 +45,24 @@ const p3=m.publish('main',index,raw,newOwner,newTask,target),s3=m.sample(['main'
 assert.ok(m.corroborate(p3,s3));
 m.store(alt+17,1);assert.equal(m.corroborate(p3,s3),false);
 // Even the same owner/task objects cannot reuse old evidence after a new activation.
-m.activate('main',index,raw,newOwner,newTask);
+m.activate('main',index,raw,newOwner,newTask,binding);
 assert.equal(m.corroborate(p3,m.sample(['main'],index,raw,true,target)),false);
+// Owner pointer reconstruction, task link and lifecycle stores are independent
+// of the callback's own slot. Include both halves and physical mirror aliases.
+const hits=[[0x02041003,1],[0x0204100a,1],[0x03009000,1],
+ [0x03009006,2],[0x0300900b,1],[0x0300900c,2]];
+for(const [address,width] of hits){
+ assert.ok(m.activate('main',index,raw,newOwner,newTask,binding));
+ const before=m.publish('main',index,raw,newOwner,newTask,target);
+ const sampled=m.sample(['main'],index,raw,true,target);
+ m.store(0x03009008,2); // adjacent scratch, not either half of the task owner pointer
+ assert.ok(m.corroborate(before,sampled));
+ m.store(address,width);
+ assert.equal(m.corroborate(before,sampled),false);
+ assert.equal(m.sample(['main'],index,raw,true,target),null);
+ assert.equal(m.publish('main',index,raw,newOwner,newTask,target),null);
+ assert.ok(m.activate('main',index,raw,newOwner,newTask,binding));
+ assert.equal(m.corroborate(before,m.sample(['main'],index,raw,true,target)),false);
+}
 assert.equal(Object.hasOwn(m,'dispatch'),false);
-console.log('PASS indexed/stride/active scheduler evidence; physical alias, ABA generations and uncertain entry checked');
+console.log('PASS indexed scheduler evidence; physical aliases, split owner binding, ABA and uncertain entry checked');

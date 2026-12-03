@@ -12,6 +12,18 @@ function span(a,n){
  const lo=lane(a);
  return lo!==null&&lane(a+n-1)===lo+n-1 ? {lo,end:lo+n} : null;
 }
+const overlaps=(a,b)=>a.lo<b.end&&b.lo<a.end;
+function bindingSpans(b, row, stride){
+ if(!b||typeof b!=='object')return null;
+ const names=['ownerRow','ownerTask','taskActive','taskCallback','taskOwnerLow','taskOwnerHigh'];
+ const sizes=[4,1,1,4,2,2], sources=[];
+ for(let i=0;i<names.length;i++){
+  const a=b[names[i]],size=sizes[i],s=span(a,size);
+  if(!s||(a&(size-1))||overlaps(s,{lo:row,end:row+stride})||sources.some(p=>overlaps(p,s)))return null;
+  sources.push(s);
+ }
+ return sources;
+}
 function create(entries) {
  const descriptors=new Map(), owned=new Map(), publications=new WeakMap(), samples=new WeakMap();
  for(const e0 of entries){
@@ -33,11 +45,13 @@ function create(entries) {
   if(!row||raw!==address)return null; // only the selected entry's own, proved raw alias
   return {d,row:row.lo,slot:row.lo+d.slot,active:row.lo+d.active};
  }
- function activate(entry,index,raw,owner,task){
+ function activate(entry,index,raw,owner,task,binding){
   const i=indexed(entry,index,raw);
   if(!i||typeof owner!=='object'||owner===null||typeof task!=='object'||task===null)return false;
+  const dependencies=bindingSpans(binding,i.row,i.d.stride);
+  if(!dependencies)return false;
   // Same raw identity or same values do not carry a generation into a replacement.
-  owned.set(i.row,{...i,owner,task,epoch:{},slotEpoch:{},activeEpoch:{},live:true});
+  owned.set(i.row,{...i,owner,task,dependencies,epoch:{},slotEpoch:{},activeEpoch:{},live:true});
   return true;
  }
  function deactivate(entry,index,raw){
@@ -48,6 +62,9 @@ function create(entries) {
   const s=span(raw,width);
   if(!s){owned.clear();return;}
   for(const r of owned.values()){
+   // Binding writes end the generation. The same owner objects or unchanged
+   // bytes cannot establish a new generation without an observed activation.
+   if(r.dependencies.some(p=>overlaps(p,s)))r.live=false;
    if(s.lo<r.slot+4&&r.slot<s.end)r.slotEpoch={};
    if(s.lo<r.active+1&&r.active<s.end)r.activeEpoch={};
   }

@@ -18,8 +18,18 @@ even unchanged, invalidate it. Deactivation/reuse yields old and new
 receipts that fail across generations even when row and target repeat,
 including reuse with the original owner/task identity objects.
 
+Activation also names the six physical binding ranges: owner row word,
+owner task ID, task active byte, task callback word, and the two aligned
+halves of the task's owner pointer. All must be valid RAM lanes, disjoint
+from each other and the selected row. A write overlapping any of them
+ends the generation; neither unchanged bytes nor republishing the slot can
+restore it without a new trusted activation. Tests cover each dependency
+through mirrored byte/halfword effects and an adjacent nonoverlap.
+
 Identity, generations, activation and actual reads/writes are model
 inputs from a trusted observation layer, not derived from emitted code.
+Neither the allocator's success nor the identity of these ranges is yet
+inferred from a commercial input by this test.
 This does not prove closure of dynamic ingress or asynchronous writers.
 The output is a boolean corroboration only: no root is seeded, no
 one-shot grant is minted, and there is no runtime integration.
