@@ -135,7 +135,7 @@ function prepareBackgroundMessageSources(rom,roots){
             [expand,0xec],[resolver,30],[vector.v-ROM,56],[leaf,6],[pointer.a,4],[busy.a,4],[dest.a,4]];
         if(spans.some(([a,n])=>over(src,bytes.length,a,n)))continue;
         local.push({parent,child,source,bytes,expand:ROM+expand,busy:busy.v,spans,
-            ...(direct?{direct:true,ctx,base,end,word:ROM+word}:{}),
+            ...(direct?{direct:true,ctx,base,end,runner,handler,word:ROM+word}:{}),
             links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111]});
     }
     // No candidate may claim a distinct root's interior, or any of its
@@ -150,7 +150,8 @@ function prepareBackgroundMessageSources(rom,roots){
             sites.set(x.expand+6,`R[2]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
             sites.set(x.expand+0x38,`R[0]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
         }
-        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source))group.rows.push(x);
+        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&
+            (!x.direct||["ctx","base","end","runner","handler","word"].every(k=>x[k]===y[k]))))group.rows.push(x);
     }
     return {groups,sites};
 }
@@ -171,7 +172,10 @@ function backgroundMessageMethod(id,rows){
             parts.push(`    private static int messageDirect${name}(Game g,int p,int sp,int c,int cursor){switch(cursor){`);
             direct.slice(j,j+16).forEach(r=>{
                 const bytes=r.bytes.map(x=>x.toString(16).padStart(2,"0")).join("");
-                parts.push(`        case ${hex(r.parent+5)}:if(c==${hex(r.ctx)}&&`+
+                // Two equal saved live context values, mode, cursor,
+                // exact native callers and table bounds bind execution.
+                // The reset launcher can initialize a separate VM instance.
+                parts.push(`        case ${hex(r.parent+5)}:if(`+
                     `(g.copyStackWord(c-sp)&65535)==256&&g.copyStackWord(c-sp+92)==${hex(r.base)}&&`+
                     `g.copyStackWord(c-sp+96)==${hex(r.end)}&&g.copyStackWord(0)==${hex(r.busy)}&&`+
                     `g.copyStackWord(8)==${hex(r.links[0])}&&g.copyStackWord(12)==${hex(r.links[1])}&&`+

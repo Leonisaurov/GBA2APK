@@ -1,5 +1,6 @@
 "use strict";
-const assert=require("node:assert/strict"),{prepareBackgroundMessageSources:prepare,backgroundMessageMethod}=require("../menu-text-lowering");
+const assert=require("node:assert/strict"),{prepareBackgroundMessageSources:prepare,backgroundMessageMethod,emit}=require("../menu-text-lowering");
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const B=0x08000000;
 for(const [bias,ram] of [[0,0x02000000],[0x600,0x03000000]]){
     const r=Buffer.alloc(0x3000),p=0xc0+bias,c=p+0x20,src=p+0x60,m=p+0x100,reader=m+0x24,printer=m+0x80,
@@ -76,10 +77,44 @@ for(const [bias,ram] of [[0,0x02000000],[0x600,0x03000000]]){
     assert.equal(session(denied,B+src),-99);
     assert.equal(session(typed,B+src+scriptText.length),-99);
     assert.equal(session(typed,B+src,{},0x34),0x34);
+    // A different live VM may share the verified registry. Its saved
+    // contexts and all fields must travel together, not use reset's address.
+    const liveCtx=ctx+0x280,otherOff=liveCtx-sp;
+    const live={16:liveCtx,24:liveCtx,[otherOff]:0x100,[otherOff+8]:B+cmd+5,
+        [otherOff+92]:B+table,[otherOff+96]:B+end};
+    assert.equal(session(typed,B+src,live),scriptText[0]);
+    assert.equal(session(typed,B+src,{...live,[otherOff+92]:B+table+4}),-99);
     for(const [off,bad] of [[offset,0],[offset,0x101],[offset,0x200],[offset+8,B+cmd+6],
         [offset+92,B+table+4],[offset+96,B+end+4],[16,ctx+4],[24,ctx+4],
         [0,busy+1],[8,scope.links[0]+2],[12,scope.links[1]+2],[20,scope.links[2]+2],[28,scope.links[3]+2]]){
         assert.equal(session(typed,B+src,{[off]:bad}),-99);
     }
+    // Same bytes and parent; distinct runner/ctx/table must survive the
+    // early catalog so the final renderer can explicitly reject ambiguity.
+    const r2=run+0x100,table2=table+0x100,ctx2=ctx+0x40;
+    r.copy(r,r2,run,run+120);bl(r2+106,veneer+4);
+    r.copy(r,table2,table,end);
+    const other={...root,runner:B+r2,base:B+table2,end:B+table2+128,ctx:ctx2};
+    const next=cmd+12;r[next]=opcode;w(next+1,B+src);
+    const independent={...root,parent:B+next};
+    assert.equal(prepare(r,[root,{...root}]).groups[0].rows.length,1,"exact duplicate was not coalesced");
+    for(const roots of [[root,other,independent],[other,root,independent]]){
+        const pair=prepare(r,roots).groups;
+        assert.equal(pair.length,1,"controls must share the physical expander");
+        const group=pair[0],colliding=group.rows.filter(x=>x.parent===root.parent);
+        assert.equal(colliding.length,2,"different context was hidden by early dedup");
+        assert.deepEqual(colliding.map(x=>x.ctx).sort((a,b)=>a-b),[ctx,ctx2]);
+        for(const row of colliding)assert.equal(row.source,B+src);
+        const dir=fs.mkdtempSync(path.join(os.tmpdir(),"direct-ambiguity-"));
+        try{
+            // Model both candidates surviving the separate generic
+            // ownership phase: final emission must withhold both.
+            emit(dir,new Map(),new Map(),new Map(),new Map(),...Array(9).fill(undefined),[{...group,admitted:group.rows}]);
+            const java=fs.readFileSync(path.join(dir,"NativeMenuText.java"),"utf8");
+            assert(!java.includes("case 0x"+(root.parent+5).toString(16)+":"),"ambiguous cursor emitted");
+            assert(java.includes("case 0x"+(independent.parent+5).toString(16)+":"),"independent same-source cursor lost");
+        }finally{fs.rmSync(dir,{recursive:true,force:true});}
+    }
 }
 console.log("PASS two direct MESSAGE relocations; glyph/newline and overlays, pre-admission fallback, exact live mode/cursor/links/table, fail closed");
+console.log("PASS identical direct proof coalesces; same-source different owners withheld in both orders and independent cursor retained");

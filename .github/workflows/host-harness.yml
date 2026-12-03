@@ -75,6 +75,7 @@ jobs:
           node tools/tests/script-shared-reader.js
           node tools/tests/script-staged-effects.js
           node tools/tests/script-direct-message.js
+          node tools/tests/script-message-tail.js
           node tools/tests/background-message-text.js
           node tools/tests/owned-prefix-thumb-switch.js
           node tools/tests/dual-literal-publisher.js --jvm

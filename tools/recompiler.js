@@ -536,6 +536,12 @@ const waitRoots=directMessages.flatMap(r=>{
   const w=directWaits.get(r.parent+5);
   return w?[w.target,w.yieldTarget]:[];
 });
+const messageTailModule=waitRoots.length?require("./script-message-tail"):null;
+const messageTails=messageTailModule?.discover(rom,directMessages.flatMap(owner=>{
+  const wait=directWaits.get(owner.parent+5);
+  const priorDelay=stagedEffects.find(c=>c.messageCandidate?.offset===owner.parent)?.records.find(r=>r.kind==="wait-frames");
+  return wait&&priorDelay?[{...owner,wait,priorDelay}]:[];
+}))??[];
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
 const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages]):null;
 const glyphAdvances=menuTextModule?.prepareGlyphAdvances(rom);
@@ -2214,7 +2220,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2744,7 +2750,10 @@ if (javaDir) {
             if(new Set(pending.map(x=>x.a)).size!==sites.size||
               !scriptRecordsModule.admitStagedEffects(plan,c))return;
             pending.forEach(({b,i,code})=>{b.lines[i]="  "+code;});
-            if(c.messageCandidate)stagedMessageOwners.set(c.messageCandidate.offset,{c,plan,index,compiled});
+            if(c.messageCandidate){
+              const key=c.messageCandidate.offset;
+              stagedMessageOwners.set(key,stagedMessageOwners.has(key)?null:{c,plan,index,compiled});
+            }
             c.records.forEach(cmd=>{
               animationFence.protect(cmd.offset,1+cmd.params.reduce((a,b)=>a+b,0));
               animationFence.protect(c.base+4*cmd.opcode,4);
@@ -2757,7 +2766,9 @@ if (javaDir) {
           const owner=stagedMessageOwners.get(r.parent);
           if(!owner)return false;
           const {c,plan,index,compiled}=owner,m=c.messageCandidate;
-          if(!compiled.has(m.target)||m.target-1<ROM_BASE||m.source!==r.source||
+          const call=specialCallInfo.get(c.offset-3);
+          if(!call||call.ctx!==r.ctx||c.runner!==r.runner||c.base!==r.base||c.end!==r.end||
+              !compiled.has(m.target)||m.target-1!==r.handler||m.source!==r.source||
               ![[6,6,0,0],[12,5,0,0],[18,4,0,1],[24,0,2,1]].every(([off,reg,src,plus])=>
                 scriptRecords.sites.get(r.word+off)===`R[${reg}]=NativeScriptRecords.byte${index}(g,R[${src}]${plus?"+1":""});`))return false;
           return true;
@@ -2773,7 +2784,14 @@ if (javaDir) {
           const m=c.messageCandidate,record={offset:m.offset,opcode:m.opcode,target:m.target,params:[4],operands:[m.source]};
           const wait=directWaits.get(r.parent+5),records=[record];
           if(wait&&wait.busy===r.busy&&compiled.has(wait.target)&&compiled.has(wait.yieldTarget))records.push(wait);
-          if(scriptRecordsModule.admitStagedEffects(plan,{base:c.base,end:c.end,records}))owns.add(r.parent);
+          if(scriptRecordsModule.admitStagedEffects(plan,{base:c.base,end:c.end,records})){
+            owns.add(r.parent);
+            if(records.length>1){
+              const tails=messageTails.filter(t=>t.parent===r.parent&&t.runner===r.runner&&t.busy===r.busy&&
+                t.predecessor===wait.offset&&t.base===r.base&&t.end===r.end&&t.targets.every(k=>compiled.has(k)));
+              if(tails.length===1)scriptRecordsModule.admitStagedEffects(plan,tails[0]);
+            }
+          }
         }));
         menuText.backgroundMessageScopes.forEach(g=>{if(g)g.admitted=g.admitted.filter(r=>!r.direct||owns.has(r.parent));});
       }
