@@ -106,7 +106,7 @@ function laterSource(q,later){
         "return g.readProvedCartByte("+H(q.src)+"+lane,STYLE[lane]);}"
     ];
 }
-function source(q,later=null){
+function source(q,later=null,restored=false){
     if(q?.kind!=="quest-log-text-style")return null;
     const cell=H(q.callbackCell),holder=H(q.holder);
     const out=[
@@ -117,8 +117,10 @@ function source(q,later=null){
         "if(lane<0||lane>2||r[6]!="+H(q.src)+"||r[14]!="+H(q.link)+"||(sp&3)!=0||"+
             "!(sp>=0x02000000&&sp<=0x02040000-116||sp>=0x03000000&&sp<=0x03008000-116))return -1;",
         "if(!(word(g,32,"+holder+")&&word(g,36,"+H(q.link)+")&&word(g,40,1)&&word(g,44,2)&&"+
-            "word(g,48,"+H(q.src)+")&&word(g,52,0)&&word(g,"+cell+"-sp,"+H(q.callback)+")&&"+
-            q.stack.map(([o,v])=>"word(g,"+o+","+H(v)+")").join("&&")+"))return -1;",
+            "word(g,48,"+H(q.src)+")&&word(g,52,0)))return -1;",
+        "if(!(word(g,"+cell+"-sp,"+H(q.callback)+")&&"+
+            q.stack.map(([o,v])=>"word(g,"+o+","+H(v)+")").join("&&")+")"+
+            (restored?"&&!NativeQuestLogWindows.restoreOwner(g,40)":"")+")return -1;",
         "int seen=0;",
         "for(int j=0;j<3;j++){int cell="+holder+"+j,at=(cell&~3)-sp;if(!g.copyStackWordAvailable(at))return -1;",
         "int id=(g.copyStackWord(at)>>>((cell&3)*8))&255;",

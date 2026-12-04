@@ -52,3 +52,69 @@ public class Probe {
     run(j,["-Xmx128m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main","-d",dir,path.join(dir,"Probe.java")],{stdio:"inherit"});
     run(j,["-Xmx64m","-XX:ActiveProcessorCount=1","-cp",dir,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }finally{fs.rmSync(dir,{recursive:true,force:true});}
+
+// Separate field callback after restoring the saved map. The same nine
+// reads and print color lanes are owned only by the new stock stack.
+for(const move of [0,0x180]){
+    const p={...q,first:q.first+move,callbackCell:q.callbackCell+move,setup:q.setup+move};
+    const restore={callback:0x08007001+move,mode:0x02036002+move,phase:0x03004100+move,
+        stack:[[36,0x08008001+move],[40,0x08008011+move],[44,0x03004100+move],[48,0x08008021+move],[56,0x08008031+move]]};
+    const holder=0x0202d002+move,arena=0x0202e000+move,palette=0x08009000+move,link=0x08009211+move;
+    const style={kind:"quest-log-text-style",src:palette,holder,arena,link,rows:p.rows.map(x=>[x.lo,x.hi]),
+        callbackCell:p.callbackCell,callback:p.callback,values:[1,2,9],stack:[[76,0x0800a001+move]]};
+    const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"quest-normal-restore-"));
+    try{
+        fs.writeFileSync(path.join(tmp,"Probe.java"),`
+class NativeQuestLogWindows { ${source(p,restore)} }
+class NativeQuestLogTextStyle { ${require("../quest-log-text-style").source(style,null,true)} }
+class NativeContinueObjectScriptLanes { static boolean mapIsRestored(Game g){return g.restored;} }
+class Game {
+ int[] R=new int[16];int reads; boolean restored=true;
+ java.util.Map<Integer,Integer> mem=new java.util.HashMap<>();
+ boolean copyStackWordAvailable(int o){return mem.containsKey(R[13]+o);}
+ int copyStackWord(int o){return mem.get(R[13]+o);}
+ int readProvedCartByte(int a,int v){reads++;return v;}
+ int readProvedCartWord(int a,int v){reads++;return v;}
+}
+public class Probe {
+ static void setup(Game g,int shift){
+   g.mem.put(${p.callbackCell},${restore.callback});
+   g.mem.put(${restore.mode-2},3<<16);g.mem.put(${restore.phase},3);
+   int sp=g.R[13]=0x03007400;
+   ${restore.stack.map(([o,v])=>`g.mem.put(sp+${o}+shift,${v});`).join("")}
+ }
+ static void check(Game g,int lane,int wanted,boolean printer){
+   int n=g.reads;java.util.Map<Integer,Integer> old=new java.util.HashMap<>(g.mem);
+   int v=printer?NativeQuestLogTextStyle.read(g,lane):NativeQuestLogWindows.read(g,lane);
+   if(v!=wanted||g.reads-n!=(wanted<0?0:1)||!old.equals(g.mem))throw new AssertionError("lane "+lane+" value "+v);
+ }
+ public static void main(String[] x){
+   int[][] values=${"{"+p.rows.map(t=>"{"+[t.kind,t.width,t.height,t.width,t.height,t.lo,t.hi,t.width,t.height].join(",")+"}").join(",")+"}"};
+   int[] rn={${p.sites.map(s=>s.rn).join(",")}};
+   for(int j=0;j<3;j++)for(int i=0;i<9;i++){
+      Game g=new Game();boolean add=i<7;setup(g,add?36:0);int sp=g.R[13],ptr=${p.first}+j*8;
+      g.R[4]=ptr;g.R[5]=j;g.R[8]=ptr;g.R[rn[i]]=ptr;
+      g.mem.put(sp+16,ptr);g.mem.put(sp+20,j);g.mem.put(sp+32,${(p.setup+22)|1});
+      check(g,i,add&&j==1?-1:values[j][i],false);
+      g.restored=false;check(g,i,-1,false);g.restored=true;
+      for(int key:new int[]{${p.callbackCell},${restore.mode-2},${restore.phase},sp+(add?36:0)+36,sp+(add?36:0)+56}){
+         int old=g.mem.remove(key);check(g,i,-1,false);g.mem.put(key,old);}
+   }
+   Game g=new Game(); setup(g,40);int sp=g.R[13],mask=0x00030201;
+   g.R[6]=${palette};g.R[14]=${link};
+   g.mem.put(${holder-2},mask<<16);g.mem.put(${holder+2},3);
+   g.mem.put(sp+4,1);g.mem.put(sp+32,${holder});g.mem.put(sp+36,${link});
+   g.mem.put(sp+40,1);g.mem.put(sp+44,2);g.mem.put(sp+48,${palette});g.mem.put(sp+52,0);
+   ${p.rows.map((t,i)=>`g.mem.put(${arena+12*(i+1)},${t.lo});g.mem.put(${arena+12*(i+1)+4},${t.hi});`).join("")}
+   for(int k=0;k<3;k++){
+      check(g,k,new int[]{1,2,9}[k],true);g.restored=false;check(g,k,-1,true);g.restored=true;
+      g.mem.put(sp+44,0);check(g,k,-1,true);g.mem.put(sp+44,2);
+   }
+ }
+}
+`);
+        run(j,["-Xmx128m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main","-d",tmp,path.join(tmp,"Probe.java")],{stdio:"inherit"});
+        run(j,["-Xmx64m","-XX:ActiveProcessorCount=1","-cp",tmp,"Probe"],{stdio:"inherit"});
+    }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}
+console.log("PASS two relocated normal-Continue window and same-print-color scopes, separate map/state/stack controls");

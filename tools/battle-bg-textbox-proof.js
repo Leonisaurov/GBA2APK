@@ -90,6 +90,47 @@ function discover(rom,{full,staged}={},isProtected=()=>false){
             site:palSwi,relayLink:(palRelay+6)|1,loaderLink:(palLoader+20)|1,
             caller:[(full+40)|1,(pt+10)|1],halfword:false,words,unfaded:unfaded.v,faded:faded.v}};
 }
+// The full loader is called immediately after the already typed battle
+// window initialization. Nominate the preceding staged family only from
+// its independently checked bounded dispatch and terminal function seam.
+// That second witness corroborates the family; it does not publish a root
+// or assert that an indirect caller to the staged function has been seen.
+function prepare(rom,{scan,windows}={},isProtected=()=>false){
+    if(scan?.kind!=="native-battle-scanline-descriptor"||windows?.kind!=="native-battle-window-layout"||
+        scan.entry!==windows.entry||scan.main!==windows.main||!(scan.entry&1)||
+        !Array.isArray(windows.links)||windows.links.length!==4||
+        typeof isProtected!=="function")return null;
+    const fit=(p,n)=>Number.isInteger(p)&&!(p&1)&&p>=ROM+0xc0&&p<=ROM+rom.length-n,
+        h=p=>rom.readUInt16LE(p-ROM);
+    const eq=(p,a)=>fit(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const entry=scan.entry-1,boot=bl(entry+60),outer=bl(boot+200),relay=bl(outer+8),init=bl(relay+20),
+        full=bl(boot+204),join=entry-8,fallback=join-2;
+    if(!eq(entry,[0xb510])||!eq(boot,[0xb530,0xb081,0x2000])||!eq(boot+198,[0x7008])||
+        !eq(outer,[0xb500,0x20c5])||!eq(relay,[0xb500,0x2000])||!fit(init,2)||
+        !eq(fallback,[0x2401,0x1c20,0xbc10,0xbc02,0x4708])||
+        scan.link!==((entry+64)|1)||!fit(full,2)||full===outer||full===relay||
+        ![[36,(relay+24)|1],[40,(outer+12)|1],[44,(boot+204)|1],[60,scan.link]]
+            .every(([offset,link],i)=>windows.links[i]?.[0]===offset&&windows.links[i]?.[1]===link))return null;
+    const {inspect}=require("./local-thumb-dispatch");
+    const nominees=[];
+    for(let staged=Math.max(ROM+0xc0,entry-512);staged+28<fallback;staged+=2){
+        if(!eq(staged,[0xb510,0x0600,0x0e00,0x2400,0x2806]))continue;
+        const dispatch=inspect(rom,staged+18-ROM);
+        if(!dispatch||dispatch.fallback!==fallback||dispatch.targets.length!==7||
+            new Set(dispatch.targets).size!==7||!dispatch.targets.every((x,i,a)=>
+                x>=dispatch.table+28&&x<fallback&&(!i||x>a[i-1])))continue;
+        const cases=dispatch.targets;
+        if(![cases[0]+10,cases[1]+18,cases[2]+10].every(p=>
+            fit(p,2)&&(h(p)&0xf800)===0xe000&&p+4+((h(p)<<21)>>20)===join))continue;
+        const q=discover(rom,{full,staged},isProtected);
+        if(q)nominees.push(q);
+    }
+    return nominees.length===1?{...nominees[0],origin:{boot,entry,windowCall:boot+200,fullCall:boot+204,
+        stagedTransfer:nominees[0].staged+20,stagedEntryReachability:"unproved"}}:null;
+}
+
 function source(q){
     const {video:v,palette:p}=q;
     const packed=bytes=>{
@@ -113,4 +154,4 @@ function sites(q){
     return new Map([[q.video.site,"NativeBattleTextbox.video(g)"],[q.palette.site,"NativeBattleTextbox.palette(g)"]]);
 }
 function emit(dir,q){require("node:fs").writeFileSync(require("node:path").join(dir,"NativeBattleTextbox.java"),source(q));}
-module.exports={discover,source,sites,emit};
+module.exports={discover,prepare,source,sites,emit};

@@ -700,6 +700,8 @@ const trainerTransitionEffectModule=trainerTransitionPhaseModule?require("./trai
 const trainerWindowEffectModule=trainerTransitionEffectModule?require("./trainer-window-effect"):null;
 const battleSpriteTemplateModule=trainerTransitionPhaseModule?require("./battle-sprite-template-copy"):null;
 const battleScanlineDescriptorModule=battleSpriteTemplateModule?require("./battle-scanline-descriptor"):null;
+const battleWindowLayoutModule=battleScanlineDescriptorModule?require("./battle-window-layout"):null;
+const battleTextboxModule=battleWindowLayoutModule?require("./battle-bg-textbox-proof"):null;
 const trainerTransitionPrimaryTypeModule=trainerTransitionPhaseModule?require("./trainer-transition-primary-type"):null;
 const trainerTransitionPrimaryRampModule=trainerTransitionPrimaryTypeModule?require("./trainer-transition-primary-ramp"):null;
 const trainerBattleMusicModule=trainerTransitionRowModule?require("./trainer-battle-music"):null;
@@ -2543,9 +2545,9 @@ function drain(queue, stop, phase) {
   notePendingDirect(stack,phase,stop);
 }
 // A mapped RAM entry must be discovered even if it has no ROM-side caller.
-const verifiedBattleDescriptorData=new Set();
+const verifiedBattleDescriptorData=new Map();
 function overlapsVerifiedBattleDescriptor(address,size){
-  for(const a of verifiedBattleDescriptorData)if(address<a+12&&a<address+size)return true;
+  for(const [a,n] of verifiedBattleDescriptorData)if(address<a+n&&a<address+size)return true;
   return false;
 }
 
@@ -2617,7 +2619,16 @@ if (javaDir) {
     if(phase){
       const templates=battleSpriteTemplateModule.prepare(rom,phase,windowTemplates);
       const descriptor=templates&&battleScanlineDescriptorModule.prepare(rom,templates);
-      if(descriptor)verifiedBattleDescriptorData.add(descriptor.data);
+      if(descriptor){
+        verifiedBattleDescriptorData.set(descriptor.data,12);
+        const windows=battleWindowLayoutModule.prepare(rom,descriptor,windowLayout);
+        if(windows){
+          verifiedBattleDescriptorData.set(windows.base,windows.rows.length*8);
+          const art=battleTextboxModule.prepare(rom,{scan:descriptor,windows});
+          if(art)for(const part of [art.video,art.palette])
+            verifiedBattleDescriptorData.set(part.source,part.sourceEnd-part.source);
+        }
+      }
     }
 
     const primary=trainerTransitionPrimaryTypeModule.nominate(rom,phases);
@@ -3105,6 +3116,7 @@ if (javaDir) {
     scriptMovementCells=[],scriptEffectCells=[],starterResultRows=[],starterRemoveRows=[],starterAcquisitionRows=[],starterNameCopies=[],starterLanguageCopies=[],starterBufferCopies=[];
   let starterFanfarePlan=null,starterTrainerPlan=null,starterTrainerScope=null;
   let trainerChildInstall=null,trainerChildSource=null,trainerChildMusicSource=null,trainerChildQuestSource=null,trainerTransitionRowSource=null;
+  let battleTextboxSource=null;
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   const installedMovementReads=new Map();
   function stageNativeMovement(plan,index,compiled,t,p,prefix=[]){
@@ -4943,6 +4955,46 @@ ${musicSource}
                                                                                                             trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+scrollCode+"\n}\n";
                                                                                                             scrollHooks.forEach(({b,n,old,i})=>{b.lines[n]=
                                                                                                               `  {long value=NativeTrainerTransitionRow.battleScanlineDescriptor(g,${i});if(value>=0)R[${i}]=(int)value;else{ ${old} }}`;});
+                                                                                                            const layout=battleWindowLayoutModule.prepare(rom,scroll,windowLayout,reserved);
+                                                                                                            if(!layout)return;
+                                                                                                            const winCode=battleWindowLayoutModule.source(layout),winSites=new Map(layout.sites.map(r=>[r.site,r])),
+                                                                                                              winHooks=[],winSeen=new Set();
+                                                                                                            if(!winCode)return;
+                                                                                                            for(const b of blocks){
+                                                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                              for(let n=0;n+1<b.lines.length;n++){
+                                                                                                                const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),address=m&&parseInt(m[1],16),
+                                                                                                                  r=winSites.get(address);
+                                                                                                                if(!r)continue;
+                                                                                                                const old=`R[${r.rd}]=NativeWindowLayout.read${layout.plan}(g,R[${r.rn}],${r.field},${r.width});`;
+                                                                                                                if(windowLayout.sites.get(address)!==old||b.lines[n+1]!=="  "+old)return;
+                                                                                                                winHooks.push({b,n:n+1,old,r});winSeen.add(address);
+                                                                                                              }
+                                                                                                            }
+                                                                                                            if(winSeen.size!==layout.sites.length)return;
+                                                                                                            trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+winCode+"\n}\n";
+                                                                                                            winHooks.forEach(({b,n,old,r})=>{b.lines[n]=
+                                                                                                              `  {long field=NativeTrainerTransitionRow.battleWindowField(g,R[${r.rn}],${r.field},${r.width},${r.rn===5});if(field!=-1L)R[${r.rd}]=(int)field;else{ ${old} }}`;});
+                                                                                                            const art=battleTextboxModule.prepare(rom,{scan:scroll,windows:layout},reserved);
+                                                                                                            if(!art)return;
+                                                                                                            const artSites=battleTextboxModule.sites(art),artLoads=[],artSeen=new Set();
+                                                                                                            for(const b of blocks){
+                                                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                              for(let n=0;n+1<b.lines.length;n++){
+                                                                                                                const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),at=m&&parseInt(m[1],16),fn=artSites.get(at);
+                                                                                                                if(!fn)continue;
+                                                                                                                const old=b.lines[n+1];
+                                                                                                                if(!/NativeBiosVisual\.veneer[0-9]+\(g\);/.test(old))return;
+                                                                                                                artLoads.push({b,n:n+1,fn,old:old.trim()});artSeen.add(at);
+                                                                                                              }
+                                                                                                            }
+                                                                                                            if(artSeen.size!==2)return;
+                                                                                                            // The full loader has the witnessed native caller. Do not
+                                                                                                            // nominate (or admit reads from) the unproved staged entry.
+                                                                                                            battleTextboxSource=battleTextboxModule.source({...art,
+                                                                                                              video:{...art.video,caller:[art.video.caller[0],art.video.caller[0]]},
+                                                                                                              palette:{...art.palette,caller:[art.palette.caller[0],art.palette.caller[0]]}});
+                                                                                                            artLoads.forEach(({b,n,fn,old})=>{b.lines[n]=`  if(!${fn}){ ${old} }`;});
                                                                                                           };
 
                                                                                                         }
@@ -5029,7 +5081,28 @@ ${musicSource}
     }
   }
   if(trainerChildInstall)trainerChildInstall();
-  let questNameOutput=null,questMetadataOutput=null,recapMessageBackdrop=null;const questExtraOutputs=[];
+  let questNameOutput=null,questMetadataOutput=null,recapMessageBackdrop=null,continueMapRestore=null;const questExtraOutputs=[];
+  if(noCartridge&&worldLayout){
+    const restore=require("./continue-object-script-lanes"),
+      plan=restore.prepare(rom,worldLayout,(a,n)=>animationFence?.intersects(a,n)??false);
+    if(plan&&romU16(plan.site-ROM_BASE)===0x6910){
+      const original=translateThumb(0x6910,plan.site,null),edits=[];
+      let foreign=false;
+      for(const b of blocks){
+        if(!(b.key&1)||b.aliasOf!==undefined)continue;
+        for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(`  /* 0x${plan.site.toString(16)}:`)){
+          if(b.lines[n+1].trim()===original)edits.push({b,n:n+1});else foreign=true;
+        }
+      }
+      if(!foreign&&edits.length){
+        for(const {b,n} of edits)b.lines[n]=
+          `  {long v=NativeContinueObjectScriptLanes.load(g);if(v>=0)R[0]=(int)v;else{ ${original} }}`;
+        continueMapRestore=plan;
+        questExtraOutputs.push({file:"NativeContinueObjectScriptLanes.java",
+          body:"package com.gba2apk.game;\nfinal class NativeContinueObjectScriptLanes {\n"+restore.source(plan)+"\n}\n"});
+      }
+    }
+  }
   if(noCartridge){
     const questModule=require("./quest-log-scratch-name"),
       compiled=new Set(blocks.filter(b=>b.aliasOf===undefined).map(b=>b.key));
@@ -5234,8 +5307,11 @@ ${musicSource}
             if(!foreign&&matched.size===sites.size){
               for(const {b,n,body,r,i} of edits)b.lines[n]=
                 `  {int v=NativeQuestLogWindows.read(g,${i});if(v!=-1)R[${r.rd}]=v;else{ ${body} }}`;
+              const restored=continueMapRestore?recapWindowsModule.prepareRestore(rom,
+                {windows:recapWindows,restore:continueMapRestore,name:q,dispatch}):null;
+              const restoreOwner=restored&&compiled.has(restored.callback)?restored:null;
               questExtraOutputs.push({file:"NativeQuestLogWindows.java",
-                body:"package com.gba2apk.game;\nfinal class NativeQuestLogWindows {\n"+recapWindowsModule.source(recapWindows)+"\n}\n"});
+                body:"package com.gba2apk.game;\nfinal class NativeQuestLogWindows {\n"+recapWindowsModule.source(recapWindows,restoreOwner)+"\n}\n"});
               const styleModule=require("./quest-log-text-style"),
                 style=styleModule.prepare(rom,{windows:recapWindows,colors:menuText?.colors},windowFence);
               if(style&&compiled.has(style.target|1)){
@@ -5279,7 +5355,7 @@ ${musicSource}
                     b.lines[n]=`  {int v=NativeQuestLogTextStyle.read(g,${r.lane});${laterRead}if(v>=0)R[${r.rd}]=v;else{ ${body} }}`;
                   }
                   questExtraOutputs.push({file:"NativeQuestLogTextStyle.java",
-                    body:"package com.gba2apk.game;\nfinal class NativeQuestLogTextStyle {\n"+styleModule.source(style,laterApplied)+"\n}\n"});
+                    body:"package com.gba2apk.game;\nfinal class NativeQuestLogTextStyle {\n"+styleModule.source(style,laterApplied,!!restoreOwner)+"\n}\n"});
                 }
               }
             }
@@ -5442,6 +5518,7 @@ ${musicSource}
   if(trainerChildMusicSource)fs.writeFileSync(path.join(javaDir,"NativeTrainerChildMusic.java"),trainerChildMusicSource,{flag:"wx"});
   if(trainerChildQuestSource)fs.writeFileSync(path.join(javaDir,"NativeTrainerChildQuest.java"),trainerChildQuestSource,{flag:"wx"});
   if(trainerTransitionRowSource)fs.writeFileSync(path.join(javaDir,"NativeTrainerTransitionRow.java"),trainerTransitionRowSource,{flag:"wx"});
+  if(battleTextboxSource)fs.writeFileSync(path.join(javaDir,"NativeBattleTextbox.java"),battleTextboxSource,{flag:"wx"});
   if(starterResultRows.length)starterResultsModule.emit(javaDir,starterResultRows,
     row=>`NativeScriptRecords.ownerMatches${row.plan}(g,${row.owner})`);
   if(starterRemoveRows.length)starterRemoveModule.emit(javaDir,starterRemoveRows,

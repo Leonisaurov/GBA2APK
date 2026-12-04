@@ -135,6 +135,7 @@ jobs:
           node tools/tests/trainer-window-effect.js
           node tools/tests/battle-sprite-template-copy.js
           node tools/tests/battle-scanline-descriptor.js
+          node tools/tests/battle-window-layout.js
           node tools/tests/trainer-transition-primary-type.js
           node tools/tests/trainer-transition-primary-ramp.js
           node tools/tests/trainer-transition-strength.js
@@ -142,6 +143,7 @@ jobs:
           node tools/tests/trainer-battle-music.js
           node tools/tests/thumb-call-via-register.js --jvm
           node tools/tests/object-publish-thumb-switch.js
+          node tools/tests/wram-enum-thumb-switch.js
           node tools/tests/cpuset-closure-boundary.js
           node tools/tests/trainer-party-table-proof.js
           node tools/tests/battle-bg-textbox-proof.js
@@ -156,6 +158,7 @@ jobs:
           node tools/tests/quest-log-action-callback-jvm.js
           node tools/tests/quest-log-windows-jvm.js
           node tools/tests/quest-log-text-style-jvm.js
+          node tools/tests/continue-object-script-lanes-jvm.js
           node tools/tests/quest-log-object-callback.js
           node tools/tests/factory-portable-readers.js
           node tools/tests/thumb-stack-affine-catalog.js --jvm

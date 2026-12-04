@@ -103,7 +103,54 @@ function prepare(rom,{entry,name,dispatch,genericPlans=[]}={},isProtected=()=>fa
         stack:[[36,(optional+18)|1],[40,(field+10)|1],[44,(cb+26)|1],[48,(outer+14)|1],
             [52,prior.receipt.stage],[56,(phaseExit+4)|1],[64,prior.receipt.returns[4]],[72,prior.receipt.returns[5]]]};
 }
-function source(q){
+// The recap teardown publishes a different field callback after saved
+// world reconstruction. Reuse the row proof only with this separate owner.
+function prepareRestore(rom,{windows,restore,name,dispatch}={}){
+    if(windows?.kind!=="quest-log-window-rows"||!restore||!name||
+        dispatch?.kind!=="quest-log-scene-event-table"||dispatch.stage!==name.stage||
+        !Array.isArray(restore.rows)||!restore.rows.length)return null;
+    const fit=(p,n)=>Number.isInteger(p)&&p>=R+0xc0&&p<=R+rom.length-n,
+        h=p=>rom.readUInt16LE(p-R),w=p=>rom.readUInt32LE(p-R),
+        eq=(p,a)=>!(p&1)&&fit(p,2*a.length)&&a.every((v,i)=>v===null||h(p+i*2)===v),
+        bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+            p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1,
+        lit=(p,r)=>{
+            if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+            const a=((p+4)&~3)+4*(h(p)&255);
+            return fit(a,4)?{a,v:w(a)}:null;
+        };
+    const load=(restore.link&~1)-28,follow=bl(load+102),outer=(windows.stack[3][1]&~1)-14,
+        stageCB=lit(follow+28,0),root=(stageCB?.v??0)-1,phase=bl(root+4),table=lit(phase+12,1);
+    if(!eq(follow,[0xb500,null,null,0x2801,0xd106])||!eq(follow+24,[null,null,null,null,null,0xbc01,0x4700])||
+        !stageCB||(stageCB.v&1)!==1||!eq(root,[0xb500,null,null,null,0x2800,0xd004])||
+        lit(root+2,0)?.v!==name.stage||!eq(phase,[0xb510,0x1c04,0x7820,0x2804,0xd82c,0x0080,null,0x1840,0x6800,0x4687])||
+        !table||table.v!==phase+24||!fit(table.v,20)||
+        !eq(outer,[0xb510,null,0x6820,0x2800,0xd010])||lit(outer+2,4)?.v!==windows.callbackCell)return null;
+    const step=w(table.v+12);
+    if(bl(step)!==outer||!eq(step+4,[0x0600,0x2800,0xd005,0x7820,0x3001,0x7020,0xe001]))return null;
+    const pubs=[];
+    // Quest scene publication precedes its already-authenticated setup;
+    // match the actual reset sequence, branch over constants and setter.
+    for(let p=windows.setup-0x2000;p<windows.setup+0x2000;p+=2){
+        if(!eq(p,[0xb500,null,null,null,null,0x2000,null,null,null,null,null,null,null,0x6008,
+            null,null,null,0x2003,0x7008,null,0x2000,0x6008,0xbc01,0x4700])||
+            lit(p+16,0)?.v!==(load|1)||lit(p+22,1)?.v!==windows.callbackCell||
+            lit(p+32,1)?.v!==dispatch.scene+2||
+            lit(p+38,1)?.v!==dispatch.buffer-12)continue;
+        const cb=lit(p+24,0),fn=(cb?.v??0)-1;
+        if(!cb||(cb.v&1)!==1||cb.v===windows.callback||!eq(fn,[0xb500,0x2004,null,null,0x21f0,0x2220,null,null,
+            0x2000,null,null,null,null,null,0x21ff,null,null,0x2001,0xbc02,0x4708])||
+            bl(fn+18)!==windows.setup||![fn+4,fn+12,fn+22,fn+30].every(a=>fit(bl(a),2)))continue;
+        const next=lit(fn+26,0);
+        if(!next||(next.v&1)!==1||!fit(next.v-1,2)||bl(p+18)!==bl(follow+30))continue;
+        pubs.push(fn);
+    }
+    if(pubs.length!==1)return null;
+    const fn=pubs[0];
+    return {callback:fn|1,mode:dispatch.scene+2,phase:name.stage,
+        stack:[[36,(fn+22)|1],[40,(outer+14)|1],[44,name.stage],[48,(step+4)|1],[56,(root+8)|1]]};
+}
+function source(q,restore=null){
     if(q?.kind!=="quest-log-window-rows")return null;
     const out=["private static boolean word(Game g,int o,int v){return g.copyStackWordAvailable(o)&&g.copyStackWord(o)==v;}",
         "private static final int[][] ROW={"+q.rows.map(t=>"{"+[t.kind,t.width,t.height,H(t.lo),H(t.hi),Number(t.generic)].join(",")+"}").join(",")+"};",
@@ -112,7 +159,7 @@ function source(q){
         "!(sp>=0x02000000&&sp<=0x02040000-112||sp>=0x03000000&&sp<=0x03008000-112))return -1;",
         "boolean add=site<7;delta=add?36:0;",
         "if(!word(g,"+H(q.callbackCell)+"-sp,"+H(q.callback)+")||!("+
-            q.stack.map(([o,v])=>"word(g,"+o+"+delta,"+H(v)+")").join("&&")+"))return -1;",
+            q.stack.map(([o,v])=>"word(g,"+o+"+delta,"+H(v)+")").join("&&")+"))"+(restore?"{if(!restoreOwner(g,delta))return -1;}":"return -1;"),
         "if(add){p=r[8];if(!word(g,16,p)||!word(g,32,"+H((q.setup+22)|1)+"))return -1;}else p=r[4];",
         "int j=p-"+H(q.first)+";if(j<0||j>=24||(j&7)!=0)return -1;j>>>=3;",
         "if(add?(!word(g,20,j)||ROW[j][5]!=0):r[5]!=j)return -1;",
@@ -124,6 +171,15 @@ function source(q){
             "(p+"+s.offset+",ROW[j]["+col+"]);break;");
     }
     out.push("default:break;}return -1;}");
+    if(restore)out.push(
+        "static boolean restoreOwner(Game g,int shift){int sp=g.R[13];",
+        "if((shift!=0&&shift!=36&&shift!=40)||(sp&3)!=0||",
+        "!(sp>=0x02000000&&sp<=0x02040000-100||sp>=0x03000000&&sp<=0x03008000-100)||",
+        "!word(g,"+H(q.callbackCell)+"-sp,"+H(restore.callback)+")||",
+        "!("+restore.stack.map(([o,v])=>"word(g,"+o+"+shift,"+H(v)+")").join("&&")+"))return false;",
+        "int mode="+H(restore.mode)+",a=(mode&~3)-sp,b="+H(restore.phase)+"-sp;",
+        "return g.copyStackWordAvailable(a)&&((g.copyStackWord(a)>>>((mode&3)*8))&255)==3&&",
+        "g.copyStackWordAvailable(b)&&(g.copyStackWord(b)&255)==3&&NativeContinueObjectScriptLanes.mapIsRestored(g);}");
     return out.join("\n");
 }
-module.exports={prepare,source,companion};
+module.exports={prepare,prepareRestore,source,companion};

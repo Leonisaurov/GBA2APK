@@ -692,6 +692,19 @@ exports.inspect=function(rom,p,receipt){
             }
         }
     }
+    // Some switches use a one-based unsigned byte from a ROM-literal
+    // WRAM record, subtract its first enum value, then guard the range.
+    // The original LDRB, subtract, compare and default branch stay live.
+    if(prefixLiteral<0&&cmpAt>=0xc6){
+        const a=cmpAt-6,producer=h(a),load=h(a+2),subtract=h(a+4),reg=(producer>>>8)&7,
+            offset=(load>>>6)&31,slot=((a+4)&~3)+4*(producer&255);
+        if((producer&0xf800)===0x4800&&(load&0xf800)===0x7800&&((load>>>3)&7)===reg&&
+            (load&7)===selector&&(subtract&0xff00)===(0x3800|(selector<<8))&&(subtract&255)>0&&
+            slot>=next&&slot+4<=pool){
+            const ptr=w(slot),last=ptr+offset;
+            if((ptr>=0x02000000&&last<0x02040000)||(ptr>=0x03000000&&last<0x03008000))prefixLiteral=slot;
+        }
+    }
     // A local switch over a signed halfword in a dynamic work RAM row:
     // LDR base literal; ADD row,base,index; MOV offset,#0; LDRSH index.
     // Only identify the separate RAM-base pool word. The live RAM read is
