@@ -309,6 +309,26 @@ Fuentes de referencia para las pruebas: [resumen de instrucciones de Arm](https:
 [manual de programación AGB, temporizadores, DMA e interrupciones](https://mutantstargoat.com/~nuclear/tmp/gba_prog_manual.pdf),
 y [manual de programación AGB, recursos OBJ](https://www.manuallib.com/download/2023-10-17/AGB%20Programming%20Manual.pdf#page=61).
 
+## Cambios de mapa sin ROM en ejecución
+
+El traductor conserva el destino explícito y las coordenadas solo si el
+cargador original y los límites del mapa los respaldan. Las pruebas
+reubican las tablas, alteran los testigos y rechazan saltos ambiguos.
+También verifican la espera, liberación de actores y término con el
+planificador original, sin reanudarlo artificialmente.
+
+`node tools/map-asset-admission-audit.js juego.gba` enumera qué partes de
+cada mapa puede reconstruir el análisis estático, como cabecera, rejilla,
+dos conjuntos de mosaicos, paletas y eventos. Los gráficos crudos sin
+verificación se señalan por separado. La lista no confirma que el
+cargador haya ejecutado todas las rutas ni que se dibuje el mapa.
+
+En la regresión privada de FireRed, la traducción en Java sin ROM durante
+la ejecución llegó al laboratorio: el mapa cambió en el cuadro 6500 y se
+instanciaron cinco actores. El último cuadro completo, 6502, seguía en
+negro durante el fundido. El guion de llegada se detuvo en el cuadro
+6503. Esto no prueba el renderizado del interior ni el primer combate.
+
 ## Cómo comprobarlo
 
 ```sh

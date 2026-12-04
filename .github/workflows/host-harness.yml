@@ -93,6 +93,7 @@ jobs:
           node tools/tests/script-post-door-state.js
           node tools/tests/script-map-transition.js
           node tools/tests/script-transition-tail.js
+          node tools/tests/map-asset-admission-audit.js
           node tools/tests/script-map-movement-proof.js
           node tools/tests/sprite-bitmap-release.js
           node tools/tests/sprite-reset-speculative-seed.js
