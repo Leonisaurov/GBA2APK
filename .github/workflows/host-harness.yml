@@ -84,6 +84,7 @@ jobs:
           node tools/tests/script-movement-effect.js --jvm
           node tools/tests/script-movement-spawn.js
           node tools/tests/script-spawn-fork.js
+          node tools/tests/script-post-fork-wait.js
           node tools/tests/script-map-movement-proof.js
           node tools/tests/sprite-bitmap-release.js
           node tools/tests/background-message-text.js

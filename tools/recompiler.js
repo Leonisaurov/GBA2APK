@@ -581,6 +581,8 @@ const spawnForks=spawnCandidates.flatMap(c=>{
   const fork=scriptSpawnFork.discover(rom,{spawn:c.row,movement:c.proof});
   return fork?[{c,fork}]:[];
 });
+const postForkWaitModule=spawnForks.length?require("./script-post-fork-wait"):null;
+const postForkWaits=spawnForks.map(x=>postForkWaitModule.discover(rom,{fork:x.fork,spawn:x.c.row}));
 const scriptMapMovement=spawnForks.length?require("./script-map-movement-proof"):null;
 const mapMovementCandidates=spawnForks.flatMap(x=>x.fork.children.flatMap(child=>{
   const request={apply:child.start,wait:child.wait,runner:x.fork.runner,base:x.fork.base,end:x.fork.end,
@@ -2992,6 +2994,10 @@ if (javaDir) {
                     // Compare themselves above, then publish their
                     // halfword claims for every later independent owner.
                     walkClaims.forEach(m=>animationFence.protect(m.start,m.end-m.start));
+                    const pause=postForkWaits[spawnForks.indexOf(forks[0])];
+                    if(walkClaims.length===f.children.length&&pause&&pause.targets.every(k=>compiled.has(k))&&
+                        check(pause.half+4,0,2,0)&&check(pause.half+10,1,2,0))
+                      scriptRecordsModule.admitStagedEffects(plan,pause);
                   }
                 }
               }
