@@ -108,7 +108,13 @@ jobs:
           node tools/tests/script-object-choice-proof.js --jvm
           node tools/tests/script-starter-confirm-walk.js
           node tools/tests/script-choice-yesno.js
+          node tools/tests/script-choice-results.js
+          node tools/tests/script-starter-hide-portrait.js
+          node tools/tests/script-starter-remove.js
           node tools/tests/script-starter-choice-branch.js
+          node tools/tests/portrait-assets.js --jvm
+          node tools/tests/portrait-oam.js --jvm
+          node tools/tests/portrait-weather-copy.js --jvm
           node tools/tests/native-placeholder-budget.js
           node tools/tests/native-name-speculative-seed.js
           node tools/tests/thumb-phase-five-seven.js

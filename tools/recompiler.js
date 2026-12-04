@@ -668,6 +668,9 @@ const objectChoiceModule=dialogueReleaseModule?require("./script-object-choice-p
 const starterConfirmModule=objectChoiceModule?require("./script-starter-confirm-walk"):null;
 const starterDispatchModule=starterConfirmModule?require("./script-starter-choice-branch"):null;
 const starterYesNoModule=starterDispatchModule?require("./script-choice-yesno"):null;
+const starterResultsModule=starterYesNoModule?require("./script-choice-results"):null;
+const starterHideModule=starterResultsModule?require("./script-starter-hide-portrait"):null;
+const starterRemoveModule=starterHideModule?require("./script-starter-remove"):null;
 let starterDirections=null;
 const originalMapTransitions=postDoorStates.flatMap(q=>{
   const warp=mapTransitionModule.discover(rom,{prior:q.state,worldPlans:worldLayout.plans});
@@ -707,10 +710,27 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
   const selection=confirm?starterDispatchModule.discover(rom,{confirm,choice,engine:q.engine,lifecycle}):null;
   const possible=selection?.branches.map(branch=>({branch,menu:starterYesNoModule.discover(rom,{engine:q.engine,root:branch.target})}))??[];
   const prompts=possible.length===3&&possible.every(({menu})=>menu&&["child","cart","standardSite","runner"]
-    .every(k=>menu[k]===possible[0].menu[k]))?possible:[];
+    .every(k=>menu[k]===possible[0].menu[k]))?possible.map(x=>{
+      const result=starterResultsModule.discover(rom,{engine:q.engine,prompt:x.menu});
+      const hideNo=result?starterHideModule.discover(rom,{choice,results:result,answer:0}):null;
+      const hideYes=result?starterHideModule.discover(rom,{choice,results:result,answer:1}):null;
+      const noTail=hideNo?starterResultsModule.noTail(rom,{engine:q.engine,results:result,hide:hideNo}):null;
+      const remove=hideYes?starterRemoveModule.discover(rom,{hide:hideYes,placement,engine:q.engine},()=>false):null;
+      return {...x,result,hideNo,hideYes,noTail,remove};
+    }):[];
   const linked=pairRecords?{third,fourth,terminal,pairRecords,choice,confirm,selection,prompts,catalog:q.catalog}:null;
   return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose,rival,linked}];
 });
+const portraitRequests=originalMapTransitions.flatMap(x=>{
+  const choice=x.linked?.confirm&&x.linked.choice,pic=choice?.shared.portrait;
+  return pic?[{command:pic.target,selectors:choice.rows.map(r=>r.records[3].operands[1])}]:[];
+});
+const portraitAssetsModule=portraitRequests.length?require("./portrait-assets"):null;
+const portraitAssets=portraitAssetsModule?.prepare(rom,portraitRequests);
+const portraitOamModule=portraitAssets?.plans.length?require("./portrait-oam"):null;
+const portraitOam=portraitOamModule?.prepare(rom,portraitAssets.plans);
+const portraitWeatherModule=portraitAssets?.plans.length?require("./portrait-weather-copy"):null;
+const portraitWeather=portraitWeatherModule?.prepare(rom,portraitAssets.plans);
 const lifecycleWalkReads=scriptMovementRead?.prove(rom,originalMapTransitions.flatMap(c=>c.walk?[c.walk.proof,...(c.continuation?.walks.map(y=>y.stream)??[]),...(c.rival?[c.rival.stream]:[]),...(c.linked?.confirm?[c.linked.confirm.stream]:[])]:[]))??[];
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
@@ -1766,6 +1786,23 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         emittedInitSites.add(a);
         for(const t of initPlan.rows)seedTarget(t);
       }
+      // Portraits share BIOS entry sites with separately proved
+      // resources. Chain the guarded owners, keep original fallback.
+      if(c===original&&c!==null&&portraitAssets?.sites.has(a))c=portraitAssets.sites.get(a);
+      const portraitCopy=portraitOam?.sites.get(a);
+      if(portraitCopy&&c!==null&&half===(portraitCopy.reg===1?0x6841:0x6800)){
+        const stock=/^R\[(0|1)\]=NativeSpriteLayout\.oam[0-9]+\(g,R\[8\],R\[0\],(true|false)\);$/.exec(c);
+        if(c===original||stock&&Number(stock[1])===portraitCopy.reg&&(stock[2]==="true")===(portraitCopy.reg===1))
+          c=`if(${portraitCopy.test}){R[${portraitCopy.reg}]=${portraitCopy.body};}else{ ${c} }`;
+      }
+      if(c!==null&&half===0xdf11&&portraitAssets?.swis.has(a)){
+        const guard=portraitAssets.swis.get(a);
+        c=`if(!(${guard})){ ${c} }`;
+      }
+      if(c!==null&&half===0xdf0b&&portraitWeather?.swis.has(a)){
+        const guard=portraitWeather.swis.get(a);
+        c=`if(!(${guard})){ ${c} }`;
+      }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
@@ -2424,7 +2461,8 @@ if (javaDir) {
     ...(y.linked?.choice?[...y.linked.choice.rows.flatMap(row=>row.records.map(r=>r.target)),
       y.linked.choice.native.lockWait.waitActive,y.linked.choice.native.lockWait.waitInactive,
       y.linked.choice.native.dispatcher|1,y.linked.choice.native.interaction|1,y.linked.choice.native.ramOverride|1]:[]),...(y.linked?.confirm?.targets??[]),...(y.linked?.choice?.shared.portrait?[y.linked.choice.shared.portrait.target]:[]),
-    ...(y.linked?.selection?.targets??[]),...(y.linked?.prompts.flatMap(x=>x.menu.targets)??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+    ...(y.linked?.selection?.targets??[]),...(y.linked?.prompts.flatMap(x=>[...x.menu.targets,...(x.result?.targets??[]),...(x.hideNo?.targets??[]),
+      ...(x.hideYes?.targets??[]),...(x.noTail?.targets??[]),...(x.remove?.targets??[])])??[])]),...(portraitOam?.plans.map(p=>p.callback)??[]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2887,7 +2925,8 @@ if (javaDir) {
     experimentalLeaf=require("../experiments/scoped-leaf-foundation/leaf-proof").scopedEmitterPlan(rom,blocks,spec,translateThumb);
     if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
-  const stagedMessageOwners=new Map(),stagedScriptReaders=new Map(),scriptMovementCells=[],scriptEffectCells=[];
+  const stagedMessageOwners=new Map(),stagedScriptReaders=new Map(),installedSpecialReadSites=new Map(),
+    scriptMovementCells=[],scriptEffectCells=[],starterResultRows=[],starterRemoveRows=[];
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   const installedMovementReads=new Map();
   function stageNativeMovement(plan,index,compiled,t,p,prefix=[]){
@@ -2997,7 +3036,9 @@ if (javaDir) {
         staged.sites.forEach((guard,site)=>{
           if(animationFenceModule.replaceOriginalThumbSites(blocks,new Map([[site,guard]]),
             a=>a>=ROM_BASE&&a-ROM_BASE+2<=rom.length&&romU16(a-ROM_BASE)===0x6808?
-              translateThumb(0x6808,a,null):null,body=>body))installed.add(site);
+              translateThumb(0x6808,a,null):null,body=>body)){
+            installed.add(site);installedSpecialReadSites.set(site,guard);
+          }
         });
         scriptSpecialInstalled=installed.size>0;
         const installedCells=staged.cells.filter(c=>installed.has(c.site));
@@ -3600,7 +3641,7 @@ if (javaDir) {
                               const readersReady=lanes.every(([off,reg,src,plus])=>readOk(select.word+off,reg,src,plus))&&
                                 readOk(select.branchReader,4,0)&&readOk(select.predicateReader,0,0)&&
                                 Array.from({length:18},(_,i)=>plan.bytes.get(select.table+i)===rom.readUInt8(select.table-ROM_BASE+i)).every(Boolean);
-                              if(readersReady)choiceMenusReady.push({plan,idx,choice,select,prompts,publish,render,already});
+                              if(readersReady)choiceMenusReady.push({plan,idx,choice,select,prompts,publish,render,already,compiled:job.compiled});
                             }
                           }
                         }
@@ -3658,6 +3699,41 @@ if (javaDir) {
               edits.forEach(x=>{x.b.lines[x.j]="  "+x.body;});
               plan.standard.set(base.cart,base.child);
               matched.forEach(([{i,r}],k)=>groups[i].admitted=[...groups[i].admitted,{...r,scriptOwner:{plan:idx,index:start+1+k}}]);
+              const first=prompts[0];
+              if(!first.result||!first.hideNo||!first.hideYes||!first.noTail||
+                  prompts.some(x=>!x.result||!x.hideNo||!x.hideYes||!x.noTail||
+                    x.result.offset!==x.menu.frontier||x.result.half!==select.half||x.result.word!==select.word||
+                    x.result.table!==select.table||x.result.take+6!==select.branchReader||
+                    x.result.take+32!==select.predicateReader||x.hideNo.offset!==first.hideNo.offset||
+                    x.hideYes.offset!==first.hideYes.offset||x.noTail.offset!==first.noTail.offset||
+                    reserved(x.result.offset,x.result.frontier-x.result.offset)||
+                    [...x.result.targets,...x.hideNo.targets,...x.hideYes.targets,...x.noTail.targets]
+                      .some(t=>!job.compiled.has(t))))continue;
+              if(reserved(first.hideNo.offset,first.noTail.frontier-first.hideNo.offset)||
+                  reserved(first.hideYes.offset,first.hideYes.frontier-first.hideYes.offset))continue;
+              const resultRows=prompts.flatMap(({result},k)=>result.rows.map(row=>({...row,plan:idx,owner:start+1+k})));
+              const site=resultRows[0].site;
+              if(resultRows.some(r=>r.site!==site)||!resultRows.length)continue;
+              const expected=installedSpecialReadSites.get(site)??translateThumb(0x6808,site,null);
+              const keep=[];
+              if(romU16(site-ROM_BASE)!==0x6808)continue;
+              blocks.forEach(b=>{
+                if(!(b.key&1)||b.aliasOf!==undefined)return;
+                for(let j=0;j+1<b.lines.length;j++)if(b.lines[j].startsWith(`  /* 0x${site.toString(16)}:`)&&
+                    b.lines[j+1]==="  "+expected)keep.push({b,j:j+1});
+              });
+              const proposal=first.remove;
+              const remove=proposal&&proposal.reader.site===site&&proposal.offset===first.hideYes.frontier&&
+                proposal.half===select.half&&!reserved(proposal.offset,proposal.frontier-proposal.offset)&&
+                prompts.every(x=>x.remove?.offset===proposal.offset&&
+                  ["site","cell","addr","id","cursor","link","localLink","caller","base","end","scheduler","result"]
+                    .every(k=>x.remove.reader[k]===proposal.reader[k])&&x.remove.targets.every(t=>job.compiled.has(t)))?proposal:null;
+              if(!keep.length||!publish([...prompts.map(({result},k)=>({records:result.records,render:choiceOwners[k].render})),
+                  {records:[...first.hideNo.records,...first.noTail.records,...first.hideYes.records,...(remove?.records??[])],render}]))continue;
+              const extra=remove?`if(result==0)result=NativeScriptChoiceRemove.read(g,R[1],0x${site.toString(16)});`:"";
+              keep.forEach(p=>{p.b.lines[p.j]=`  {int result=NativeScriptChoiceResults.read(g,R[1],0x${site.toString(16)});${extra}if(result!=0)R[0]=result;else{ ${expected} }}`;});
+              starterResultRows.push(...resultRows);
+              if(remove)starterRemoveRows.push({...remove.reader,plan:idx,owners:prompts.map((_,k)=>start+1+k)});
             }
           }
         }
@@ -3748,6 +3824,13 @@ if (javaDir) {
   if(irqBoot&&irqBoot.records.length)require("./irq-bootstrap-lowering").emit(javaDir,irqBoot.records);
   if(compressedSprites&&(compressedSprites.plans.length||compressedSprites.raw.rawPlans.length))compressedSpritesModule.emit(javaDir,compressedSprites);
   if(heapLz&&heapLz.plans.length)heapLzModule.emit(javaDir,heapLz);
+  if(portraitAssets?.plans.length)portraitAssetsModule.emit(javaDir,portraitAssets.plans);
+  if(portraitOam?.plans.length)portraitOamModule.emit(javaDir,portraitOam.plans);
+  if(portraitWeather?.plans.length)portraitWeatherModule.emit(javaDir,portraitWeather.plans);
+  if(starterResultRows.length)starterResultsModule.emit(javaDir,starterResultRows,
+    row=>`NativeScriptRecords.ownerMatches${row.plan}(g,${row.owner})`);
+  if(starterRemoveRows.length)starterRemoveModule.emit(javaDir,starterRemoveRows,
+    row=>row.owners.map(k=>`NativeScriptRecords.ownerMatches${row.plan}(g,${k})`).join("||"));
   if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors,menuText.pages,menuText.cursorAtlases,menuText.fontMetrics,menuText.keyboards,glyphAdvances?.banks,glyphAdvances?.offsets,glyphAdvances?.atlasRows,menuText.backgroundMessageScopes);
   if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length||windowTemplates.plans.length||windowFonts.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans,windowTemplates.plans,windowFonts.plans);
   if(windowBorder?.plans.length)windowBorderModule.emit(javaDir,windowBorder.plans);
