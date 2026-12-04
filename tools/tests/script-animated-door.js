@@ -1,5 +1,5 @@
 "use strict";
-const z=require("node:assert/strict"),{discover}=require("../script-animated-door"),ROM=0x08000000;
+const z=require("node:assert/strict"),{discover,discoverClose}=require("../script-animated-door"),ROM=0x08000000;
 for(const [d,op,actor] of [[0,10,3],[0xa00,75,27]]){
     const r=Buffer.alloc(0x7000),p=n=>ROM+d+n;
     const w=(a,n)=>r.writeUInt32LE(n,a-ROM),h=(a,n)=>r.writeUInt16LE(n,a-ROM),b=(a,n)=>r.writeUInt8(n,a-ROM);
@@ -58,5 +58,46 @@ for(const [d,op,actor] of [[0,10,3],[0xa00,75,27]]){
         [offset+6+8,254],[offset+6+15,1],[offset+6+10,p(0x3000),4]]){
         const bad=Buffer.from(r);bad.writeUIntLE(x,a-ROM,n);z.equal(discover(bad,opts),null);
     }
+    const sClose=p(0x3100),closeBody=p(0x3200),closeSetup=p(0x3300),metatile=p(0x3400),tagCheck=p(0x3420);
+    const phase=[0x3480,0x3490,0x34a0,0x34b0].map(p),closeAt=a+17;
+    for(const k of ["readUInt8","readUInt16LE","readUInt32LE"])delete r[k];
+    bl(open+14,metatile);bl(open+22,tagCheck);
+    lit(setup+48,1,setup+88,phase[0]);lit(setup+60,1,setup+92,phase[1]);
+    w(base+4*(op+6),sClose|1);b(closeAt,op+6);h(closeAt+1,12);h(closeAt+3,34);b(closeAt+5,op+1);
+    o(sClose,0xb530,0x1c05,0,0,0x0400,0x0c00,0,0,0x1c04,0x0424,0x0c24,0x1c28,
+        0,0,0x0400,0x0c00,0,0,0x1c01,0x0409,0x3407,0x0424,0x0c24,0x20e0,0x02c0,0x1809,0x0c09,0x1c20,
+        0,0,0x2000,0xbc30,0xbc02,0x4708);
+    bl(sClose+4,half);bl(sClose+12,v);bl(sClose+24,half);bl(sClose+32,v);bl(sClose+56,closeBody);
+    o(closeBody,0xb530,0x1c04,0x1c0d,0x0420,0x1400,0x0429,0x1409);bl(closeBody+14,metatile);
+    o(closeBody+18,0x0600,0x0e00,0,0,0x0600,0x2800,0xd009);bl(closeBody+22,tagCheck);
+    lit(closeBody+32,0,closeBody+76,data);o(closeBody+34,0x1c21,0x1c2a,0,0,0x0600,0x1600,0xe003);
+    bl(closeBody+38,closeSetup);o(closeBody+52,0x2001,0x4240,0xbc30,0xbc02,0x4708);
+    o(closeSetup,0xb570,0x1c04,0x1c0d,0x1c16,0x1c28,0x1c31,0,0,0x1c01,0x0409,0x0c09,0x1c20,0,0,
+        0x1c02,0x1c14,0x2a00,0xd102,0x2001,0x4240,0xe010,0x78d0,0x2800,0xd005,0,0x1c10,0xe004);
+    bl(closeSetup+12,tile);bl(closeSetup+24,lookup);lit(closeSetup+48,1,closeSetup+88,phase[2]);
+    lit(closeSetup+60,1,closeSetup+92,phase[3]);o(closeSetup+62,0x1c20,0x1c2a,0x1c33,0,0,0x0600,0x1600,0xbc70,0xbc02,0x4708);
+    bl(closeSetup+68,create);
+    const common={base,end,runner},owner={id:actor},taskProof={};
+    const opening=discover(r,opts),priorMap={...common,kind:"offline-map-movement-shape",owner,task:taskProof,object:{id:actor}};
+    const walk={...common,offset:a,frontier:closeAt,
+        streams:opening.child.applies.map(m=>({apply:m.address,object:{id:m.actor},owner,task:taskProof,movement:{start:m.motion,end:m.motion+2}})),
+        records:[...opening.child.applies.map(m=>({offset:m.address,opcode:op+2,target:at|1,
+            kind:"apply-paired-movement",operands:[m.actor,m.motion]})),
+            {offset:a+14,opcode:op+3,target:wt|1,kind:"wait-last-paired-movement"}]};
+    const closeOpts={opening,walk,priorMap,readers:{half,word}};
+    for(const k of ["readUInt8","readUInt16LE","readUInt32LE"])r[k]=function(n){
+        z(![data,...phase,p(0x3000),closeAt+6].includes(n+ROM),"no asset or follow-on read");return Buffer.prototype[k].call(this,n);};
+    const closed=discoverClose(r,closeOpts);z(closed);z.equal(closed.frontier,closeAt+6);
+    z.deepEqual(closed.targets,[sClose|1,wait|1,y|1]);
+    z.deepEqual(closed.records.map(q=>[q.kind,q.operands]),[["animated-door-close",[12,34]],["animated-door-wait",[]]]);
+    for(const [k,value,size=2] of [[closeAt+1,13],[closeAt+3,35],[closeAt,op,1],[closeAt+5,op+2,1],
+        [sClose+40,0x3408],[sClose+50,0x1808],[closeBody+76,data+4,4],[closeSetup+88,phase[0],4],
+        [closeSetup+92,phase[2],4],[closeSetup+68,0],[walk.records[2].offset+1,255]]){
+        const bad=Buffer.from(r);bad.writeUIntLE(value,k-ROM,size);z.equal(discoverClose(bad,closeOpts),null);
+    }
+    z.equal(discoverClose(r,{...closeOpts,walk:{...walk,streams:[]}}),null);
+    z.equal(discoverClose(r,{...closeOpts,walk:{...walk,frontier:closeAt+1}}),null);
+    z.equal(discoverClose(r,{...closeOpts,priorMap:{...priorMap,owner:{id:actor}}}),null);
+
 }
-console.log("PASS two relocated door waits retain same native task and arena; 32 negatives; no tile or movement grants");
+console.log("PASS two relocated door waits retain same native task and arena; mirrored native close, 60 negatives, no asset grants");

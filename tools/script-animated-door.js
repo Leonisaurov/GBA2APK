@@ -88,4 +88,84 @@ function discover(rom,{fork,prior,movement=prior}={}){
         child:{start:a,wait:a+14,continuation:a+17,applies:[{address:a,actor:mapActor,motion:motions[0]},
             {address:a+7,actor:255,motion:motions[1]}]}};
 }
-module.exports={discover};
+
+// Nominate the mirrored close only behind the exact doorstep receipt and
+// its original map witness. Actual publication waits for that walk's
+// runtime command/resource admission. No door table or phase is exported.
+function discoverClose(rom,{opening,walk,priorMap,readers}={}){
+    if(!opening||!walk||priorMap?.kind!=="offline-map-movement-shape")return null;
+    const {base,end,runner,offset,frontier:from}=walk,{child,door}=opening;
+    const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&n>0&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
+    const h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM),b=p=>rom.readUInt8(p-ROM);
+    const eq=(p,a)=>!(p&1)&&fit(p,a.length*2)&&a.every((x,i)=>x===null||h(p+2*i)===x);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const lit=(p,j)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|j<<8))return null;
+        const at=((p+4)&~3)+4*(h(p)&255);
+        return fit(at,4)?{at,value:w(at)}:null;
+    };
+    const target=p=>{const cell=base+4*b(p);return cell<end?w(cell):0;};
+    if(!child||!door||![opening,priorMap].every(q=>q.base===base&&q.end===end&&q.runner===runner)||
+        !fit(base,end-base)||(base&3)||(end&3)||end-base<128||end-base>1024||
+        !fit(opening.offset,29)||opening.offset+6!==offset||opening.frontier!==offset||
+        child.start!==offset||child.wait!==offset+14||child.continuation!==from||from!==offset+17||
+        !fit(readers?.half,22)||child.applies?.length!==2||walk.streams?.length!==2||walk.records?.length!==3||
+        opening.records?.length!==2||opening.targets?.length!==3)return null;
+    const [openRecord,waitRecord]=opening.records,[first,second,yielding]=walk.records;
+    if(![openRecord,waitRecord,first,second,yielding].every((q,i)=>{
+        const off=opening.offset+[0,5,6,13,20][i];
+        return q.offset===off&&q.opcode===b(off)&&q.target===target(off);
+    })||openRecord.kind!=="animated-door-open"||waitRecord.kind!=="animated-door-wait"||
+        first.kind!=="apply-paired-movement"||second.kind!==first.kind||yielding.kind!=="wait-last-paired-movement"||
+        h(yielding.offset+1)!==0||first.target!==second.target||
+        opening.targets[0]!==openRecord.target||opening.targets[1]!==waitRecord.target)return null;
+    const map=priorMap.object;
+    if(!Number.isInteger(map?.id)||map.id<1||map.id>254||map.id!==priorMap.owner?.id||
+        !walk.streams.every((m,i)=>{
+            const q=child.applies[i],r=walk.records[i],actor=i===0?map.id:255;
+            return q.address===r.offset&&q.actor===actor&&q.motion===w(q.address+3)&&h(q.address+1)===actor&&
+                r.operands?.length===2&&r.operands[0]===actor&&r.operands[1]===q.motion&&
+                fit(q.motion,m.movement?.end-q.motion)&&m.apply===q.address&&m.owner===priorMap.owner&&
+                m.object?.id===actor&&m.movement?.start===q.motion&&m.task===priorMap.task&&
+                (i!==0||["arena","mapSlot","mapNumber","mapGroup"].every(k=>m.object[k]===map[k]));
+        }))return null;
+    const start=target(from)-1,open=openRecord.target-1,wait=waitRecord.target-1;
+    const coords=[h(from+1),h(from+3)],poll=lit(wait+2,1);
+    if(!(target(from)&1)||start===open||b(from+5)!==waitRecord.opcode||target(from+5)!==waitRecord.target||
+        coords.some((n,i)=>n>255||n!==openRecord.operands?.[i]||n!==h(opening.offset+1+2*i))||
+        !(poll?.value&1)||poll.value!==opening.targets[2]||
+        !eq(start,[0xb530,0x1c05,null,null,0x0400,0x0c00,null,null,0x1c04,0x0424,0x0c24,0x1c28,
+            null,null,0x0400,0x0c00,null,null,0x1c01,0x0409,0x3407,0x0424,0x0c24,0x20e0,0x02c0,0x1809,0x0c09,0x1c20,
+            null,null,0x2000,0xbc30,0xbc02,0x4708])||
+        bl(start+4)!==readers.half||bl(start+24)!==readers.half||bl(open+4)!==readers.half||
+        !fit(bl(open+12),28)||bl(start+12)!==bl(open+12)||bl(start+32)!==bl(open+12))return null;
+    const closeBody=bl(start+56),openBody=bl(open+74),
+        closeSetup=bl(closeBody+38),openSetup=bl(openBody+38),scheduler=bl(openSetup+68);
+    const reverseA=lit(closeSetup+48,1),reverseB=lit(closeSetup+60,1),
+        forwardA=lit(openSetup+48,1),forwardB=lit(openSetup+60,1),table=lit(closeBody+32,0);
+    if(closeBody===openBody||closeSetup===openSetup||!table||table.value!==door.definitions||!fit(table.value,12)||
+        !eq(closeBody,[0xb530,0x1c04,0x1c0d,0x0420,0x1400,0x0429,0x1409])||
+        !eq(closeBody+18,[0x0600,0x0e00,null,null,0x0600,0x2800,0xd009])||
+        !eq(closeBody+34,[0x1c21,0x1c2a,null,null,0x0600,0x1600,0xe003])||
+        !eq(closeBody+52,[0x2001,0x4240,0xbc30,0xbc02,0x4708])||
+        !fit(bl(openBody+14),2)||!fit(bl(openBody+22),2)||
+        bl(closeBody+14)!==bl(openBody+14)||bl(closeBody+22)!==bl(openBody+22)||
+        !eq(closeSetup,[0xb570,0x1c04,0x1c0d,0x1c16,0x1c28,0x1c31,null,null,0x1c01,0x0409,0x0c09,0x1c20,null,null,
+            0x1c02,0x1c14,0x2a00,0xd102,0x2001,0x4240,0xe010,0x78d0,0x2800,0xd005,null,0x1c10,0xe004])||
+        !eq(closeSetup+62,[0x1c20,0x1c2a,0x1c33,null,null,0x0600,0x1600,0xbc70,0xbc02,0x4708])||
+        !fit(bl(openSetup+12),2)||!fit(bl(openSetup+24),2)||
+        bl(closeSetup+12)!==bl(openSetup+12)||bl(closeSetup+24)!==bl(openSetup+24)||
+        !fit(scheduler,22)||bl(closeSetup+68)!==scheduler||lit(scheduler+14,4)?.value!==door.task||
+        [reverseA,reverseB,forwardA,forwardB].some(x=>!x||(x.value&3)||!fit(x.value,4))||
+        new Set([reverseA.value,reverseB.value,forwardA.value,forwardB.value]).size!==4)return null;
+    const spans=[[base,end-base],[runner-16,136],[readers.half,22],[open,86],[wait,14],[start,68],
+        [openBody,62],[closeBody,62],[openSetup,82],[closeSetup,82],[scheduler,70],[table.value,12],
+        ...walk.streams.map(m=>[m.movement.start,m.movement.end-m.movement.start]),
+        ...[reverseA,reverseB,forwardA,forwardB].flatMap(x=>[[x.at,4],[x.value,4]])];
+    if(spans.some(([p,n])=>over(from,6,p,n)))return null;
+    return {base,end,runner,offset:from,frontier:from+6,records:[
+        {offset:from,opcode:b(from),target:start|1,kind:"animated-door-close",params:[2,2],operands:coords},
+        {...waitRecord,offset:from+5}],targets:[start|1,waitRecord.target,poll.value]};
+}
+module.exports={discover,discoverClose};
