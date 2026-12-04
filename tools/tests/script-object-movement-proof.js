@@ -157,3 +157,47 @@ for(const [reloc,action,opcode] of [[0,17,7],[0x180,23,11]]){
     w(0x1500+4*opcode,B+0x1600);assert.equal(run(),null);
 }
 console.log("offline movement structure: two native effect witnesses; option/argument/command rejection controls pass");
+
+const oak=require("../script-rival-battle-oak-face");
+for(const d of [0,0x180]){
+    const f=original(d,4,0),{rom,B,h,b,w,req}=f,at=n=>B+n,
+        common=req.apply-35,offset=common+26,header=at(0x1500),events=at(0x1540),objects=at(0x1580),
+        bind={base:req.base,end:req.end,runner:req.runner},mapSlot=0x030000d0,group=0,number=0;
+    const seq=(p,...ops)=>ops.forEach((v,i)=>h(p+2*i,v));
+    const bl=(p,to)=>{const off=to-p-4;seq(p,0xf000|off>>12&2047,0xf800|off>>1&2047);};
+    w(0xc04,at(0xd08));
+    seq(0xe00,0xb500,0x2201);bl(0xe04,0xe80);seq(0xe08,0x2001,0xbc02,0x4708);
+    seq(0xe80,0xb530,0x1c04,0x1c0d,0x0611,0x0e09);
+    seq(0xe80+56,0x2001,0x8668,0xbc30,0xbc01,0x4700);
+    seq(0xf00,0x312c,0x7808,0x2240,0x4310,0x7008,0x2001,0x4770);
+    const originalFace=prove(rom,req,()=>false);
+    assert.ok(originalFace);
+    w(0x1504,events);b(0x1540,2);w(0x1544,objects);b(0x1580,4);b(0x1598,8);w(0x1590,at(0x1630));
+    b(req.apply-B-1,15);
+    const close={offset:req.apply-1,opcode:15,target:originalFace.wait.handler,kind:"close-message"},
+        prior=(id,p)=>({...originalFace,object:{...originalFace.object,id,mapSlot,mapNumber:number,mapGroup:group},
+            movement:{start:at(p),end:at(p+2)}}),
+        choice={...bind,kind:"offline-object-choice-proof",header,events,group,number,shared:{confirmActor:4},
+            native:{save:mapSlot,arena:originalFace.object.arena}},
+        trigger={...bind,kind:"rival-battle-coordinate-trigger",common,header,events,group,number,
+            release:{dialogue:{reward:{give:{choice}},approach:{id:8}}}},
+        motion={...bind,kind:"rival-battle-initial-motion",trigger,records:[{},{},{},{}],
+            offset:common+6,frontier:offset,streams:[prior(8,0xa10),prior(255,0xa20)]},
+        compact={...bind,kind:"rival-battle-compact-owner",motion,offset,frontier:req.apply,close,records:[{}, {}, close],
+            text:{source:at(0xa40),width:8},compact:{child:at(0xa50),cart:at(0xa60)}},
+        map={headerBegin:header,groups:[0],records:[[0,events]],events:new Map([[events,{counts:[2],pointers:[objects]}]]),
+            objectRows:new Map([[objects,{localId:4,script:at(0x1630)}]])},
+        opts={compact,worldPlans:[map]},run=(o=opts,fence)=>oak.discover(rom,o,fence),q=run();
+    assert.ok(q);assert.deepEqual(q.stream.movement.bytes,[0,254]);assert.equal(q.stream.owner.objectRow,objects);
+    assert.equal(q.records.length,2);assert.equal(q.frontier,req.apply+10);
+    assert.equal(run({ ...opts,worldPlans:[map,map] }),null);
+    assert.equal(run({ ...opts,compact:{...compact,frontier:compact.frontier+1} }),null);
+    assert.equal(run(opts, a=>a===q.stream.movement.start),null);
+    b(0x1598,4);assert.equal(run(),null);b(0x1598,8);
+    for(const [p,v] of [[0xa00,1],[0xa01,255],[0x902,5],[0x909,4]]){
+        const old=rom[p+d];b(p,v);assert.equal(run(),null);b(p,old);
+    }
+    h(0xe02,0x2202);assert.equal(run(),null);h(0xe02,0x2201);
+    b(q.frontier-B,255);assert.ok(run()); // following script byte never read
+}
+console.log("PASS compact-close Oak direction pair, unique world/object ownership and exact two-byte bound");

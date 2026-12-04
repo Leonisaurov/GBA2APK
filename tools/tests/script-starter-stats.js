@@ -1,5 +1,5 @@
 "use strict";
-const t=require("node:assert/strict"),{discover,sites,source}=require("../script-starter-stats"),R=0x08000000;
+const t=require("node:assert/strict"),{discover,discoverConstructor,sites,source}=require("../script-starter-stats"),R=0x08000000;
 function fixture(z){
     const rom=Buffer.alloc(0x3000),at=p=>R+z+p,
         B=(p,v)=>rom.writeUInt8(v,p+z),H=(p,...v)=>v.forEach((x,i)=>rom.writeUInt16LE(x,p+z+2*i)),
@@ -37,6 +37,7 @@ function fixture(z){
     return {rom,at,B,H,W,L,create,calc,natureOf,mod,base,table,natureLit,species,options:{give:{kind:"starter-give-native",species,
         native:{create:at(create),calc:at(calc)},records:[{operands:[0x4012,5]}]}}};
 }
+const layouts=[];
 let denied=0;
 for(const z of [0,0x400]){
     const f=fixture(z),expected=[
@@ -48,6 +49,13 @@ for(const z of [0,0x400]){
     };
     const p=discover(f.rom,f.options);
     t.deepEqual(p.rows.map(r=>r.stats),expected);
+    const one=discoverConstructor(f.rom,{...f.options.give.native,level:1,species:[f.species[1]]});
+    t.deepEqual(one.rows,[p.rows[1]]);
+    t.deepEqual(one.natures,p.natures);
+    t.equal(discoverConstructor(f.rom,{...f.options.give.native,level:1,species:[f.species[1]]},
+        a=>a===one.rows[0].row),null);
+    layouts.push({...one,kind:"quest-log-scratch-stats",species:f.species[1],row:one.rows[0].row,
+        party:0x02006000,outer:[f.at(0x1400)|1,f.at(0x1420)|1,f.at(0x1440)|1,f.at(0x1460)|1]});
     t.deepEqual(p.natures[1],[1,255,0,0,0]);
     t.equal(sites(p).size,7);
     t.match(source(p),/saved\(g,92,/); t.match(source(p),/saved\(g,104,/);
@@ -62,3 +70,55 @@ for(const z of [0,0x400]){
     t.equal(discover(f.rom,f.options,p=>p===f.at(f.table)),null);denied++;
 }
 console.log(`native constructor stat fields: 2 relocations, ${denied} denials, no adjacent data`);
+if(process.argv.includes("--jvm")){
+    const {source,sites}=require("../quest-log-scratch-stats"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+    const d=fs.mkdtempSync(path.join(os.tmpdir(),"recap-stats-test."));
+    try{
+        fs.writeFileSync(path.join(d,"Probe.java"),`
+class Probe {
+ static void check(int q,int site,int a,int n,int bad,boolean overlay){
+   int[] meta=META[q]; Game g=new Game();int[] r=g.R;
+   int delta=site==6?12:0, value=site==6?(a/5==a%5?0:n==a/5?1:n==a%5?255:0):meta[3]+12+site;
+   int heap=0x02004000;r[13]=0x03007900;r[7]=meta[3];
+   g.w[delta/4]=1;g.w[(64+delta)/4]=heap;g.w[(68+delta)/4]=heap;g.w[(92+delta)/4]=meta[2];
+   for(int i=0;i<4;i++)g.w[(delta+new int[]{144,192,200,208}[i])/4]=meta[4+i];
+   int p;
+   if(site==6){r[4]=a;r[5]=n+1;r[14]=meta[8+n];p=meta[1]+a*5+n;r[1]=p;}
+   else{r[5]=heap;p=meta[0]+site;r[0]=p;r[6]=meta[0];}
+   switch(bad){
+   case 1:g.w[(68+delta)/4]^=4;break;
+   case 2:g.w[(192+delta)/4]^=2;break;
+   case 3:g.w[(64+delta)/4]=g.w[(68+delta)/4]=0x02006000;if(site!=6)r[5]=0x02006000;break;
+   case 4:if(site==6)r[1]++;else if(site==0)r[0]++;else r[6]++;break;
+   case 5:r[7]^=1;break;
+   case 6:if(site==6)r[14]^=2;else r[5]^=4;break;
+   case 7:g.w[(92+delta)/4]^=2;break;
+   case 8:g.w[delta/4]=2;break;
+   case 9:r[13]=0x03007ffc;break;
+   case 10:g.available=64+delta;break;
+   }
+   g.at=p;g.expected=value;g.overlay=overlay;
+   int got=q==0?(site==6?One.nature(g):One.stat(g,site)):(site==6?Two.nature(g):Two.stat(g,site));
+   if(got!=(bad!=0?-1:overlay?182:value)||g.reads!=(bad==0?1:0))throw new AssertionError(q+":"+site+":"+a+":"+n+":"+bad);
+ }
+ static final int[][] META={${layouts.map(q=>"{"+[q.row,q.natureBase,q.entryLink,q.species,...q.outer,...q.links].join(",")+"}").join(",")}};
+ public static void main(String[] args){
+   for(int q=0;q<2;q++){
+     for(int s=0;s<6;s++){for(int bad=0;bad<=10;bad++)check(q,s,0,0,bad,false);check(q,s,0,0,0,true);}
+     for(int n=0;n<25;n++)for(int s=0;s<5;s++){check(q,6,n,s,0,false);check(q,6,n,s,0,true);}
+     for(int bad=1;bad<=10;bad++)check(q,6,7,3,bad,false);
+   }
+ }
+}
+class Game {
+ int[] R=new int[16],w=new int[64]; int at,expected,reads,available=-1; boolean overlay;
+ boolean copyStackWordAvailable(int o){return (o&3)==0&&o>=0&&o<256&&o!=available;}
+ int copyStackWord(int o){if(!copyStackWordAvailable(o))throw new AssertionError("invalid stack read");return w[o/4];}
+ int readProvedCartByte(int p,int v){if(p!=at||v!=expected)throw new AssertionError("invalid backing read");reads++;return overlay?182:v;}
+}
+${layouts.map((q,i)=>{t.equal(sites(q).length,7);return "class "+(i?"Two":"One")+" {\n"+source(q)+"\n}";}).join("\n")}
+`);
+        require("node:child_process").execFileSync("java",[path.join(d,"Probe.java")],{stdio:"inherit"});
+        console.log("recap stat guards: 664 JVM cases (six base stats, all 25x5 dynamic natures, overlays and scoped denials)");
+    }finally{fs.rmSync(d,{recursive:true,force:true});}
+}

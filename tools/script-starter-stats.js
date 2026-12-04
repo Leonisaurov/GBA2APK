@@ -6,7 +6,12 @@ const ROM=0x08000000,over=(a,n,b,m)=>a<b+m&&b<a+n,hex=x=>"0x"+x.toString(16);
 // The engine still calculates level, IV/EV, derived HP and all stat writes.
 function discover(rom,{give,includeNature=true}={},isProtected=()=>false){
     if(give?.kind!=="starter-give-native"||give.species?.length!==3||typeof isProtected!=="function")return null;
-    const {create,calc}=give.native??{},level=give.records?.[0]?.operands?.[1];
+    const structure=discoverConstructor(rom,{...give.native,level:give.records?.[0]?.operands?.[1],
+        species:give.species,includeNature},isProtected);
+    return structure?{kind:"starter-creation-stat-fields",give,...structure}:null;
+}
+function discoverConstructor(rom,{create,calc,level,species:ids,includeNature=true}={},isProtected=()=>false){
+    if(!Array.isArray(ids)||!ids.length||ids.length>3||typeof isProtected!=="function")return null;
     const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&n>0&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
     const b=p=>rom.readUInt8(p-ROM),h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
     const eq=(p,a)=>!(p&1)&&fit(p,a.length*2)&&a.every((v,i)=>h(p+2*i)===v);
@@ -58,7 +63,7 @@ function discover(rom,{give,includeNature=true}={},isProtected=()=>false){
     const natures=includeNature?Array.from({length:25},(_,n)=>Array.from({length:5},(_,s)=>b(table.v+5*n+s))):null;
     if(natures?.some((a,n)=>a.some((v,s)=>v!==(Math.floor(n/5)===n%5?0:s===Math.floor(n/5)?1:s===n%5?255:0))))return null;
     const rows=[];
-    for(const species of give.species){
+    for(const species of ids){
         if(!Number.isInteger(species)||species<1||species>1023||species===special.v||rows.some(r=>r.species===species))return null;
         const row=hp.v+28*species;
         if(!fit(row,6)||isProtected(row,6)!==false||over(row,6,table.v,125)||
@@ -67,7 +72,7 @@ function discover(rom,{give,includeNature=true}={},isProtected=()=>false){
         if(stats.includes(0))return null;
         rows.push({species,row,stats});
     }
-    return {kind:"starter-creation-stat-fields",give,level,base:hp.v,rows,natures,natureBase:includeNature?table.v:null,links,
+    return {level,base:hp.v,rows,natures,natureBase:includeNature?table.v:null,links,
         sites:[calc+246,...offsets.map(o=>calc+o)],natureSite:includeNature?modify+42:null,entryLink:(create+100)|1,
         targets:[calc+1,natureOf+1,modify+1]};
 }
@@ -104,4 +109,4 @@ function sites(q){
     return m;
 }
 function emit(dir,q){require("node:fs").writeFileSync(require("node:path").join(dir,"NativeStarterStats.java"),source(q));}
-module.exports={discover,source,sites,emit};
+module.exports={discover,discoverConstructor,source,sites,emit};

@@ -192,15 +192,15 @@ function bindParser(q,parser){
 }
 // Scope the original tile prefix without retaining the old species scratch
 // value: SETVAR replaces that lane natively during this very prefix.
-function emitGate(q,t,stage="tile",motion,compact){
-    const text=stage==="compact"||stage==="compact-peek",peek=stage==="compact-peek",
+function emitGate(q,t,stage="tile",motion,compact,face,route){
+    const text=stage==="compact"||stage==="compact-peek",peek=stage==="compact-peek",dispatch=stage==="dispatch",oak=stage==="oak"||dispatch,
         c=compact?.compact,edge=compact?.edge;
     const rel=q?.release,rem=rel?.removal,n=rem?.n,give=rel?.dialogue?.reward?.give,select=rem?.custody?.selector;
     if(q?.kind!=="rival-battle-coordinate-trigger"||rel?.kind!=="starter-rival-field-release"||
         rem?.kind!=="rival-removal-state-proof"||give?.kind!=="starter-give-native"||
-        !q.tiles?.includes(t)||!["tile","opening","motion","compact","compact-peek"].includes(stage)||
+        !q.tiles?.includes(t)||!["tile","opening","motion","compact","compact-peek","oak","dispatch"].includes(stage)||
         (stage!=="tile"&&(q.opening?.offset!==q.common||q.opening.frontier!==q.common+6))||
-        ((stage==="motion"||text)&&(motion?.kind!=="rival-battle-initial-motion"||motion.trigger!==q||
+        ((stage==="motion"||text||oak)&&(motion?.kind!=="rival-battle-initial-motion"||motion.trigger!==q||
           motion.offset!==q.opening.frontier||motion.frontier!==q.common+26))||
         !q.branches?.some(b=>b.selector===select)||
         !["base","end","runner"].every(k=>q[k]===rel[k]&&rel[k]===rem[k])||
@@ -213,7 +213,7 @@ function emitGate(q,t,stage="tile",motion,compact){
         give.records?.[0]?.operands?.[1]!==5||
         ![q.phase?.variable,q.permanent,q.scratch].every(v=>Number.isInteger(v)&&v>=0x4000&&v<0x8000)||
         q.phase.value!==3||q.phase.variable===q.permanent)return null;
-    if(text&&(compact?.kind!=="rival-battle-compact-owner"||compact.motion!==motion||compact.ctx!==rel.ctx||
+    if((text||oak)&&(compact?.kind!=="rival-battle-compact-owner"||compact.motion!==motion||compact.ctx!==rel.ctx||
         !["base","end","runner"].every(k=>compact[k]===q[k]&&c?.[k]===q[k])||
         compact.offset!==motion.frontier||c.parent!==compact.offset||c.continuation!==c.parent+8||
         compact.close?.offset!==c.continuation||compact.frontier!==c.continuation+1||
@@ -223,6 +223,16 @@ function emitGate(q,t,stage="tile",motion,compact){
         compact.records[2]!==compact.close||compact.close.kind!=="close-message"||
         compact.child?.length!==4||!compact.child.every((r,i)=>r===c.records?.[i+2])||
         !Number.isInteger(rel.dialogue?.approach?.id)||rel.dialogue.approach.id<1||rel.dialogue.approach.id>254))return null;
+    if(oak&&(face?.kind!=="rival-battle-oak-face"||face.compact!==compact||
+        face.offset!==compact.frontier||face.frontier!==face.offset+10||
+        !Number.isInteger(face.stream?.object?.id)||face.stream.object.id<1||face.stream.object.id>254||
+        face.stream.owner?.id!==face.stream.object.id||
+        face.stream.owner.events!==q.events||face.stream.owner.header!==q.header))return null;
+    if(dispatch&&(route?.kind!=="rival-battle-dispatch-lane"||route.q!==q||route.face!==face||route.tile!==t||
+        route.first?.start!==q.selectorAt||route.first.end<=route.first.start||route.first.end>route.first.start+33||
+        !q.branches.some(r=>r.selector===select&&r.root===route.second?.start&&
+          r.trainerEntry===route.trainer&&r.lanes.some(l=>l.value===t.lane&&l.target===route.landing))||
+        route.second.end<=route.second.start||route.second.end>route.second.start+33))return null;
     const y=c?.records?.[4]?.nativeYield;
     if(peek&&(!edge||!ram(y?.contextSlot,4)||(y.contextSlot&3)||!(y.tag&1)||y.width!==164||
         edge.returnLink!==y.tag+30||edge.contextSlot!==y.contextSlot||edge.child!==c.buttonReturnCursor||
@@ -233,9 +243,9 @@ function emitGate(q,t,stage="tile",motion,compact){
         phase=2*q.phase.variable-0x7000,hold=2*q.permanent-0x7000,lane=2*q.scratch-0x7000,
         alt=rel.taken?.records?.[0]?.operands,whenSet=alt&&alt[0]>=0x4000&&alt[0]<0x8000&&alt[1]===1?2*alt[0]-0x7000:0,
         flag=rel.flag.offset,limit=Math.max(phase,hold,lane,flag,whenSet)+2,
-        rivalTag=(rel.dialogue?.approach?.id??0)|(q.number<<8)|(q.group<<16),
-        lo=text?compact.offset:stage==="motion"?motion.offset:stage==="opening"?q.common:t.entry,
-        hi=text?compact.frontier-1:stage==="motion"?motion.frontier-1:stage==="opening"?q.common+5:t.entry+10,
+        rivalTag=(oak?face.stream.object.id:(rel.dialogue?.approach?.id??0))|(q.number<<8)|(q.group<<16),
+        lo=oak?face.offset:text?compact.offset:stage==="motion"?motion.offset:stage==="opening"?q.common:t.entry,
+        hi=oak?face.frontier-1:text?compact.frontier-1:stage==="motion"?motion.frontier-1:stage==="opening"?q.common+5:t.entry+10,
         checkLane=stage==="tile"?t.entry+6:lo,
         hex=v=>"0x"+(v>>>0).toString(16);
     const context=text?(peek?[
@@ -251,7 +261,9 @@ function emitGate(q,t,stage="tile",motion,compact){
         "if(vm!=256&&(!g.copyStackWordAvailable(d+12)||!g.copyStackWordAvailable(d+100)||"+
             "g.copyStackWord(d+12)!="+hex(c.continuation)+"||g.copyStackWord(d+100)!="+hex(c.source)+"))return false;",
         ...(!peek?["if(vm==256&&pc=="+hex(c.continuation)+"&&(!g.copyStackWordAvailable(d+100)||g.copyStackWord(d+100)!="+hex(c.source)+"))return false;"]:[])
-    ]):["if(vm!=256||pc<"+hex(lo)+"||pc>"+hex(hi)+")return false;"];
+    ]):dispatch?["if(vm!=256||!((pc>="+hex(route.first.start)+"&&pc<"+hex(route.first.end)+")||(pc>="+
+        hex(route.second.start)+"&&pc<"+hex(route.second.end)+")))return false;"]:
+        ["if(vm!=256||pc<"+hex(lo)+"||pc>"+hex(hi)+")return false;"];
     return name=>[
         "private static boolean "+name+"(Game g){int sp=g.R[13],d="+hex(rel.ctx)+"-sp;",
         "if((sp&3)!=0||!(sp>=0x02000000&&sp<=0x0203fffc||sp>=0x03000000&&sp<=0x03007ffc)||",
@@ -268,16 +280,16 @@ function emitGate(q,t,stage="tile",motion,compact){
         "g.copyStackWord(save-sp)!="+hex(pos)+"||(g.copyStackWord(save+4-sp)&65535)!="+hex(world)+"||",
         "g.rh(save+"+phase+")!=3||g.rh(save+"+hold+")!="+select+"||g.rb("+hex(give.native.count)+")!=1||g.rb("+hex(give.native.storage+84)+")!=5)return false;",
         "if(g.rb("+hex(rel.flag.mode)+")!=0||!g.copyStackWordAvailable(((save+"+flag+")&~3)-sp)||",
-        "(("+(text?"true":"pc>="+hex(checkLane))+")&&(!g.copyStackWordAvailable(((save+"+lane+")&~3)-sp)||g.rh(save+"+lane+")!="+t.lane+")))return false;",
+        "(("+((text||dispatch)?"true":"pc>="+hex(checkLane))+")&&(!g.copyStackWordAvailable(((save+"+lane+")&~3)-sp)||g.rh(save+"+lane+")!="+t.lane+")))return false;",
         "if((g.rb(save+"+flag+")&"+rel.flag.mask+")!=0&&"+(whenSet?
           "(!g.copyStackWordAvailable(((save+"+whenSet+")&~3)-sp)||g.rh(save+"+whenSet+")!=1)":"true")+")return false;",
         "int players=0,rivals=0;for(int i=0;i<16;i++){int at="+hex(n.arena)+"+36*i-sp;",
         "if(!g.copyStackWordAvailable(at))return false;if((g.copyStackWord(at)&1)==0)continue;",
         "if(!g.copyStackWordAvailable(at+8))return false;int a=g.copyStackWord(at+8);",
-        ...(text?["if((a&0xffffff)=="+hex(rivalTag)+"&&++rivals>1)return false;"]:[]),
+        ...((text||oak)?["if((a&0xffffff)=="+hex(rivalTag)+"&&++rivals>1)return false;"]:[]),
         "if((a&0xffffff)!="+hex(tag)+")continue;if(++players!=1||(a>>>28)!="+t.z+
           "||!g.copyStackWordAvailable(at+16)||g.copyStackWord(at+16)!="+hex(internal)+")return false;}",
-        "return players==1"+(text?"&&rivals==1":"")+";}"
+        "return players==1"+((text||oak)?"&&rivals==1":"")+";}"
     ].join("\n");
 }
 module.exports={discover,bindParser,emitGate};

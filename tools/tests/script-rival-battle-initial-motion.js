@@ -52,6 +52,77 @@ function fixture(shift){
     return {r,context:{trigger,previous,worldPlans},mutate,lookup:a(lookup+8),start:a(common+6),frontier:a(common+26)};
 }
 const rows=[];
+let witnessCases=0;
+function checkWitnessReceipts(f,q){
+    const descriptors=q.streams.map(({action:{dispatcher,handlers:[h]}})=>({
+        dispatcher,bank:h.cell-4*h.action,cell:h.cell,row:h.row,entries:[...h.entries],
+    }));
+    const directions=q.lookups.map(({site,table,address,value})=>({site,table,address,value}));
+    const calls=[];
+    const exact=(candidates,d)=>candidates.some(x=>JSON.stringify(x)===JSON.stringify(d));
+    const permit={
+        witnessRow:d=>{calls.push(["row",d]);return exact(descriptors,d);},
+        witnessDirection:d=>{calls.push(["direction",d]);return exact(directions,d);},
+    };
+    const spans=descriptors.flatMap(d=>[[d.cell,4],[d.row,12]]).concat(directions.map(d=>[d.address,1]));
+    const protectedSpans=xs=>(a,n)=>xs.some(([p,w])=>a<p+w&&p<a+n);
+    const protectedBacking=protectedSpans(spans);
+    const checked=(args,deny=protectedBacking,rom=f.r,expected=null)=>{
+        witnessCases++;
+        return assert.deepEqual(discover(rom,{...f.context,...args},deny),expected);
+    };
+    checked({},protectedBacking);
+    checked({witnessRow:permit.witnessRow});
+    checked({witnessDirection:permit.witnessDirection});
+    calls.length=0;
+    checked(permit,protectedBacking,f.r,q);
+    assert.deepEqual(calls,[
+        ["row",descriptors[0]],["direction",directions[0]],
+        ["row",descriptors[1]],["direction",directions[1]],
+    ]);
+    assert.deepEqual(lookupBody(discover(f.r,{...f.context,...permit},protectedBacking)),lookupBody(q));
+    calls.length=0;
+    checked(permit,()=>false,f.r,q);
+    assert.deepEqual(calls,[],"available backing does not require a witness");
+    for(const [name,select] of [
+        ["witnessRow",d=>d.cell===descriptors[0].cell],
+        ["witnessDirection",d=>d.address===directions[0].address],
+    ]){
+        checked({...permit,[name]:select});
+        checked({...permit,[name]:()=>1});
+    }
+
+    // Neither witness callback has authority over a script command, a stream,
+    // or an unrelated interval, even if an opt-in callback says true.
+    for(const [p,n] of [...q.records.map(x=>[x.offset,1]),...q.streams.map(x=>[x.movement.start,2])]){
+        calls.length=0;
+        checked(permit,protectedSpans([...spans,[p,n]]));
+        assert.deepEqual(calls,[],"script denial happens before any backing witness");
+    }
+    // A valid Thumb direction lookup over a modified byte is discoverable
+    // without a fence, but the old exact backing witness cannot vouch for it.
+    const changedDirection=Buffer.from(f.r);
+    changedDirection[directions[1].address-R]^=1;
+    assert(discover(changedDirection,f.context,()=>false));
+    checked(permit,protectedBacking,changedDirection);
+
+    // A structurally equivalent but relocated descriptor is also a different
+    // protected backing claim even when its three tagged callbacks agree.
+    const changedRow=Buffer.from(f.r),row=descriptors[1].row,relocated=row+32;
+    changedRow.copy(changedRow,relocated-R,row-R,row-R+12);
+    changedRow.writeUInt32LE(relocated,descriptors[1].cell-R);
+    assert(discover(changedRow,f.context,()=>false));
+    checked(permit,protectedSpans([...spans,[relocated,12]]),changedRow);
+
+    // Witnesses attest compatibility of data ownership; they cannot replace
+    // original structural instructions or validate a bad callback tag.
+    const changedCode=Buffer.from(f.r);
+    changedCode.writeUInt16LE(0x2007,(descriptors[0].entries[0]&~1)-R+8);
+    checked({witnessRow:()=>true,witnessDirection:()=>true},protectedBacking,changedCode);
+    const changedTag=Buffer.from(f.r);
+    changedTag.writeUInt32LE(descriptors[0].entries[0]&~1,descriptors[0].row-R);
+    checked({witnessRow:()=>true,witnessDirection:()=>true},protectedBacking,changedTag);
+}
 for(const shift of [0,0x400]){
     const f=fixture(shift),q=discover(f.r,f.context);
     assert(q);assert.equal(q.offset,f.start);assert.equal(q.frontier,f.frontier);assert.equal(q.records.length,4);
@@ -61,6 +132,7 @@ for(const shift of [0,0x400]){
     for(const j of f.mutate){const bad=Buffer.from(f.r);bad[j]^=1;assert.equal(discover(bad,f.context),null,j.toString(16));}
     assert.equal(discover(f.r,f.context,(a,n)=>a===q.lookups[1].address&&n===1),null);
     assert.equal(discover(f.r,f.context,(a,n)=>a===q.streams[0].movement.start&&n===2),null);
+    checkWitnessReceipts(f,q);
     rows.push(q);
 }
 if(process.argv.includes("--jvm")){
@@ -92,4 +164,4 @@ class Game {
         require("node:child_process").execFileSync("java",[path.join(d,"Probe.java")],{stdio:"inherit"});
     }finally{fs.rmSync(d,{recursive:true,force:true});}
 }
-console.log("rival battle initial movement: two relocations, 38 structural negatives"+(process.argv.includes("--jvm")?", 24 JVM LUT controls":""));
+console.log("rival battle initial movement: two relocations, 38 structural negatives, "+witnessCases+" witness controls"+(process.argv.includes("--jvm")?", 24 JVM LUT controls":""));

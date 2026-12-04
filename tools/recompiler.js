@@ -682,6 +682,8 @@ const starterRivalReleaseModule=starterRivalRemovalModule?require("./script-star
 const starterRivalTriggerModule=starterRivalReleaseModule?require("./script-rival-field-trigger"):null;
 const starterRivalInitialMotionModule=starterRivalTriggerModule?require("./script-rival-battle-initial-motion"):null;
 const starterRivalBattleTextModule=starterRivalInitialMotionModule?require("./script-rival-battle-compact-owner"):null;
+const starterRivalOakFaceModule=starterRivalBattleTextModule?require("./script-rival-battle-oak-face"):null;
+const starterRivalBattleDispatchModule=starterRivalOakFaceModule?require("./script-rival-battle-dispatch"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
@@ -4327,8 +4329,8 @@ if (javaDir) {
                                                                                 return p?.base===bank&&p.reg===0&&p.bankReg===undefined&&
                                                                                   q?.base===bank&&q.reg===2&&q.bankReg===0&&
                                                                                   effectCallbacks?.nested?.get(bank)?.includes(row)&&
-                                                                                  outer?.[(cell-bank)/4]===row&&inner?.length===3&&
-                                                                                  entries.every((v,i)=>inner[i]===v);
+                                                                                  outer?.[(cell-bank)/4]===row&&entries.length>=2&&entries.length<=3&&
+                                                                                  inner?.length>=entries.length&&entries.every((v,i)=>inner[i]===v);
                                                                               };
                                                                               const witnessDirection=({site,table,address,value})=>
                                                                                 spriteAnimations?.sites.get(site)===`R[0]=NativeSpriteAnimations.direction(g,R[0],${table});`&&
@@ -4432,6 +4434,57 @@ if (javaDir) {
                                                                                           group.admitted=[...group.admitted,{...r,transport:chosen,scriptOwner:owner}];
                                                                                           for(const {b,n,v} of edits)b.lines[n]="  "+v;
                                                                                           installedCompactPeeks.set(e.site,{pairs,scopes,legacyIndex:past.legacyIndex});
+                                                                                          const faces=text.map(compact=>{
+                                                                                            const candidate=starterRivalOakFaceModule.discover(rom,
+                                                                                              {compact,worldPlans:worldLayout.plans},()=>false);
+                                                                                            const h=candidate?.stream.action.handlers[0],ad=candidate?.stream.action.dispatcher;
+                                                                                            const w=h&&witnessRow({dispatcher:ad,bank:h.cell,cell:h.cell,row:h.row,entries:h.entries});
+                                                                                            const fence=(p,n)=>motionFence(p,n)&&!(w&&
+                                                                                              (p===h.cell&&n===4||p===h.row&&n===8));
+                                                                                            return candidate?starterRivalOakFaceModule.discover(rom,
+                                                                                              {compact,worldPlans:worldLayout.plans},fence):null;
+                                                                                          });
+                                                                                          const face=faces[0],row=face?.stream;
+                                                                                          if(row&&faces.every(f=>f&&f.offset===face.offset&&f.frontier===face.frontier&&
+                                                                                              f.targets.every(k=>compiled.has(k)))){
+                                                                                            const lease=scriptMovementRead.prepare(
+                                                                                              starterRivalOakFaceModule.candidates(rom,face),motionFence);
+                                                                                            const owners=triggers.flatMap((t,k)=>t.tiles.map(tile=>
+                                                                                              starterRivalTriggerModule.emitGate(t,tile,"oak",motion[k],text[k],faces[k])));
+                                                                                            if(lease.cells.length===1&&lease.sites.has(row.task.read)&&
+                                                                                                lease.sites.get(row.task.read)===installedMovementReads.get(row.task.read)&&
+                                                                                                owners.every(fn=>typeof fn==="function")&&
+                                                                                                publish([{records:face.records,render:each(owners)}])){
+                                                                                              scriptMovementCells.push(lease.cells[0]);sceneWalkClaims.push(row.movement);
+                                                                                              const selection=faces.map((face,k)=>starterRivalBattleDispatchModule.discover(rom,
+                                                                                                {trigger:triggers[k],face},reserved));
+                                                                                              if(selection.every(q=>q&&q.targets.every(t=>compiled.has(t)))){
+                                                                                                const rPlan={...plan};
+                                                                                                for(const k of maps)rPlan[k]=new Map(plan[k]);
+                                                                                                for(const k of sets)rPlan[k]=new Set(plan[k]);
+                                                                                                rPlan.byteOwnerCode=[...plan.byteOwnerCode];
+                                                                                                const distinct=new Map();let valid=true;
+                                                                                                for(const [k,s] of selection.entries())for(const lane of s.lanes){
+                                                                                                  const guard=starterRivalTriggerModule.emitGate(triggers[k],lane.tile,
+                                                                                                    "dispatch",motion[k],text[k],faces[k],lane);
+                                                                                                  if(!guard){valid=false;break;}
+                                                                                                  const id=rPlan.byteOwnerCode.push(guard)-1;
+                                                                                                  for(const r of lane.records){
+                                                                                                    if(!distinct.has(r.offset))distinct.set(r.offset,{r,ids:[]});
+                                                                                                    distinct.get(r.offset).ids.push(id);
+                                                                                                  }
+                                                                                                }
+                                                                                                const owners=[...distinct.values()].map(({r,ids})=>({records:[r],
+                                                                                                  render:name=>`private static boolean ${name}(Game g){return ${ids.map(id=>
+                                                                                                    `ownerMatches${idx}(g,${id})`).join("||")};}`}));
+                                                                                                if(valid&&owners.length&&scriptRecordsModule.admitScopedEffects(rPlan,
+                                                                                                    {base:face.base,end:face.end,owners})){
+                                                                                                  distinct.forEach(({r})=>rPlan.commandStarts.add(r.offset));
+                                                                                                  for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=rPlan[k];
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
                                                                                         }
                                                                                       }
                                                                                     }
@@ -4507,7 +4560,7 @@ if (javaDir) {
       if(installed)animationFence.protect(source,8);
     }
   }
-  let questNameOutput=null,questMetadataOutput=null;
+  let questNameOutput=null,questMetadataOutput=null;const questExtraOutputs=[];
   if(noCartridge){
     const questModule=require("./quest-log-scratch-name"),
       compiled=new Set(blocks.filter(b=>b.aliasOf===undefined).map(b=>b.key));
@@ -4535,14 +4588,15 @@ if (javaDir) {
         questNameOutput="package com.gba2apk.game;\nfinal class NativeQuestLogScratchName {\n"+
           questModule.source(q)+"\n}\n";
         const metadataModule=require("./quest-log-scratch-metadata"),
-          meta=metadataModule.prepare(rom,{entry:q.targets[0]&~1,name:q},(a,n)=>{
-            if(!(animationFence?.intersects(a,n)??false))return false;
+          strict=(a,n)=>animationFence?.intersects(a,n)??false,
+          metadataFence=(a,n)=>{
+            if(!strict(a,n))return false;
             // Reuse an exact stock scalar already bound by an earlier
             // independent native reader; the recap adds only its own caller.
             if(n===1&&[...starterLanguageCopies,starterOriginPlan].some(p=>
                 p?.source===a&&p.value===rom.readUInt8(a-ROM_BASE)))return false;
             return true;
-          });
+          },meta=metadataModule.prepare(rom,{entry:q.targets[0]&~1,name:q},metadataFence);
         if(meta){
           const rows=new Map(meta.sites.map((r,i)=>[r.site,{r,i,raw:translateThumb(romU16(r.site-ROM_BASE),r.site,null)}])),
             fields=[],matched=new Set();
@@ -4565,6 +4619,40 @@ if (javaDir) {
               `  {int v=NativeQuestLogScratchMetadata.read(g,${i});if(v>=0)R[${r.reg}]=v;else{ ${body} }}`;
             questMetadataOutput="package com.gba2apk.game;\nfinal class NativeQuestLogScratchMetadata {\n"+
               metadataModule.source(meta)+"\n}\n";
+            const install=(name,file,code,sites,oldCall,newCall)=>{
+              if(!code||!sites?.length)return;
+              const bySite=new Map(sites.map((r,i)=>[r.site,{r,i,raw:translateThumb(romU16(r.site-ROM_BASE),r.site,null)}]));
+              const edits=[],found=new Set();let foreign=false;
+              for(const b of blocks){
+                if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                for(let n=0;n+1<b.lines.length;n++){
+                  const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),row=m&&bySite.get(parseInt(m[1],16));
+                  if(!row)continue;
+                  const body=b.lines[n+1].trim(),prefix=`R[${row.r.reg}]=`;
+                  if(body===row.raw||body.startsWith(prefix)&&oldCall(row.r,body.slice(prefix.length))){
+                    edits.push({b,n:n+1,body,...row});found.add(row.r.site);
+                  }else foreign=true;
+                }
+              }
+              if(foreign||found.size!==bySite.size)return;
+              for(const {b,n,body,r,i} of edits)b.lines[n]=
+                `  {int v=${newCall(r,i)};if(v>=0)R[${r.reg}]=v;else{ ${body} }}`;
+              questExtraOutputs.push({file,body:"package com.gba2apk.game;\nfinal class "+name+" {\n"+code+"\n}\n"});
+            };
+            const resolved={entry:q.targets[0]&~1,name:q,meta},movesModule=require("./quest-log-scratch-level-moves"),
+              moves=movesModule.prepare(rom,resolved,strict,metadataFence);
+            if(moves)install("NativeQuestLogScratchLevelMoves","NativeQuestLogScratchLevelMoves.java",movesModule.source(moves),moves.sites,
+              (r,x)=>r.kind==="pp"?x==="NativeStarterInitialMoves.pp(g);":
+                ["word","half"].includes(r.kind)?x===`NativeStarterInitialMoves.${r.kind}(g,${r.phase});`:
+                new RegExp(`^NativeStarterLevelReader\\.${r.kind==="growth"?"growth":"xp"}\\(g,\\d+,${r.phase}\\);$`).test(x),
+              (_,i)=>`NativeQuestLogScratchLevelMoves.read(g,${i})`);
+            const statsModule=require("./quest-log-scratch-stats"),stats=statsModule.prepare(rom,resolved,(a,n)=>{
+              if(!strict(a,n))return false;
+              return !(n===125&&starterStatsPlan?.natureBase===a&&starterStatsPlan.natures?.length===25&&
+                starterStatsPlan.natures.every((r,i)=>r.length===5&&r.every((v,j)=>rom.readUInt8(a-ROM_BASE+5*i+j)===v)));
+            },metadataFence);
+            if(stats)install("NativeQuestLogScratchStats","NativeQuestLogScratchStats.java",statsModule.source(stats),statsModule.sites(stats),
+              (r,x)=>x===r.call.replace("NativeQuestLogScratchStats","NativeStarterStats")+";",r=>r.call);
           }
         }
       }
@@ -4574,6 +4662,7 @@ if (javaDir) {
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
   if(questNameOutput)fs.writeFileSync(path.join(javaDir,"NativeQuestLogScratchName.java"),questNameOutput,{flag:"wx"});
   if(questMetadataOutput)fs.writeFileSync(path.join(javaDir,"NativeQuestLogScratchMetadata.java"),questMetadataOutput,{flag:"wx"});
+  for(const {file,body} of questExtraOutputs)fs.writeFileSync(path.join(javaDir,file),body,{flag:"wx"});
   if(maxmodEvents?.emit)maxmodEvents.emit(javaDir);
   maxmodDirectoryModule?.emit(javaDir,maxmodDirectory);
   maxmodInstrumentModule?.emit(javaDir,maxmodInstrument);
