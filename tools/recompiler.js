@@ -664,6 +664,7 @@ const lifecycleClearModule=lifecyclePlacementModule?require("./script-lifecycle-
 const lifecycleMusicModule=lifecycleClearModule?require("./script-lifecycle-music"):null;
 const dialogueRivalModule=lifecycleMusicModule?require("./script-dialogue-rival-walk"):null;
 const dialogueReleaseModule=dialogueRivalModule?require("./script-dialogue-release"):null;
+const objectChoiceModule=dialogueReleaseModule?require("./script-object-choice-proof"):null;
 const originalMapTransitions=postDoorStates.flatMap(q=>{
   const warp=mapTransitionModule.discover(rom,{prior:q.state,worldPlans:worldLayout.plans});
   if(!warp)return [];
@@ -695,7 +696,8 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
   const fourth=third?compactMessageModule.discover(rom,{catalog:q.catalog,previousMessage:third}):null;
   const terminal=fourth?dialogueReleaseModule.discover(rom,{third,fourth,state:q.state,engine:q.engine}):null;
   const pairRecords=terminal?compactMessageModule.linkedRecords(third,fourth,terminal):null;
-  const linked=pairRecords?{third,fourth,terminal,pairRecords}:null;
+  const choice=pairRecords?objectChoiceModule.discover(rom,{world:worldLayout,engine:q.engine,destination:warp.destination}):null;
+  const linked=pairRecords?{third,fourth,terminal,pairRecords,choice,catalog:q.catalog}:null;
   return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose,rival,linked}];
 });
 const lifecycleWalkReads=scriptMovementRead?.prove(rom,originalMapTransitions.flatMap(c=>c.walk?[c.walk.proof,...(c.continuation?.walks.map(y=>y.stream)??[]),...(c.rival?[c.rival.stream]:[])]:[]))??[];
@@ -2404,7 +2406,10 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[]),...(y.secondText?.records.map(r=>r.target)??[]),...(y.secondText?.nativeYields.map(n=>n.tag)??[]),...(y.secondClose?.targets??[]),...(y.rival?.targets??[]),...(y.linked?.pairRecords.map(r=>r.target)??[]),...(y.linked?.third.nativeYields.map(n=>n.tag)??[]),...(y.linked?.fourth.nativeYields.map(n=>n.tag)??[]),...(y.linked?.terminal.targets??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[]),...(y.secondText?.records.map(r=>r.target)??[]),...(y.secondText?.nativeYields.map(n=>n.tag)??[]),...(y.secondClose?.targets??[]),...(y.rival?.targets??[]),...(y.linked?.pairRecords.map(r=>r.target)??[]),...(y.linked?.third.nativeYields.map(n=>n.tag)??[]),...(y.linked?.fourth.nativeYields.map(n=>n.tag)??[]),...(y.linked?.terminal.targets??[]),
+    ...(y.linked?.choice?[...y.linked.choice.rows.flatMap(row=>row.records.map(r=>r.target)),
+      y.linked.choice.native.lockWait.waitActive,y.linked.choice.native.lockWait.waitInactive,
+      y.linked.choice.native.dispatcher|1,y.linked.choice.native.interaction|1,y.linked.choice.native.ramOverride|1]:[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -3500,6 +3505,44 @@ if (javaDir) {
             p.pairRecords.forEach(q=>plan.commandStarts.add(q.offset));
             groups[li].admitted=[...groups[li].admitted,left];
             groups[ri].admitted=[...groups[ri].admitted,right];
+            const choice=p.choice;
+            if(choice&&choice.base===p.third.base&&choice.end===p.third.end&&choice.runner===p.third.runner){
+              const idx=scriptRecords.plans.indexOf(plan),half=p.terminal.half;
+              const readOk=(at,reg,src,plus=0)=>scriptRecords.sites.get(at)===
+                `R[${reg}]=NativeScriptRecords.byte${idx}(g,R[${src}]${plus?"+"+plus:""});`;
+              const verifyRecord=r=>{
+                if(!job.compiled.has(r.target))return false;
+                if(!r.params.length)return true;
+                const model=p.catalog.opcodes.get(r.opcode);
+                if(!model||model.target!==r.target)return false;
+                if((model.reads??[]).some(q=>!readOk(ROM_BASE+q.at,q.reg,q.src,q.plus)))return false;
+                if(r.params.includes(4)){
+                  if(!Number.isInteger(model.wordRead)||![[6,6,0,0],[12,5,0,0],[18,4,0,1],[24,0,2,1]]
+                      .every(([off,reg,src,plus])=>readOk(ROM_BASE+model.wordRead+off,reg,src,plus)))return false;
+                }
+                return true;
+              };
+              const selected=choice.rows.map(row=>({row,records:row.records.slice(0,6)}));
+              if(idx>=0&&readOk(half+4,0,2)&&readOk(half+10,1,2)&&choice.rows.length===3&&
+                  [choice.native.lockWait.waitActive,choice.native.lockWait.waitInactive,choice.native.dispatcher|1,
+                    choice.native.interaction|1,choice.native.ramOverride|1].every(k=>job.compiled.has(k))&&
+                  selected.every(({row,records})=>records.length===6&&records.every(verifyRecord)&&
+                    !reserved(row.root,row.records[6].offset-row.root))){
+                const owners=selected.map(({row,records})=>({records,render:objectChoiceModule.emitGate(choice,row)}));
+                const publish=rows=>{
+                  if(!scriptRecordsModule.admitScopedEffects(plan,{base:choice.base,end:choice.end,owners:rows}))return false;
+                  rows.forEach(o=>o.records.forEach(q=>plan.commandStarts.add(q.offset)));
+                  return true;
+                };
+                if(publish(owners)){
+                  const branches=choice.rows.map(row=>({row,records:row.records.slice(6)}));
+                  if(branches.every(({row,records})=>records.length===4&&records.every(verifyRecord)&&
+                      !reserved(records[0].offset,row.frontier-records[0].offset))){
+                    publish(branches.map(({row,records})=>({records,render:objectChoiceModule.emitGate(choice,row)})));
+                  }
+                }
+              }
+            }
           }
         }
         sceneWalkClaims.forEach(m=>animationFence.protect(m.start,m.end-m.start));
