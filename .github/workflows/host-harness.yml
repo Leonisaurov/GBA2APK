@@ -120,6 +120,8 @@ jobs:
           node tools/tests/script-starter-rival-dialogue.js
           node tools/tests/script-rival-removal-proof.js
           node tools/tests/script-rival-field-trigger.js
+          node tools/tests/script-rival-battle-initial-motion.js --jvm
+          node tools/tests/script-rival-battle-compact-owner.js
           node tools/tests/script-trainer-parser.js
           node tools/tests/trainer-party-table-proof.js
           node tools/tests/battle-bg-textbox-proof.js
@@ -129,6 +131,7 @@ jobs:
           node tools/tests/script-starter-moves.js
           node tools/tests/script-starter-species-name.js --jvm
           node tools/tests/quest-log-scratch-name.js
+          node tools/tests/quest-log-scratch-metadata-jvm.js
           node tools/tests/starter-experience-proof.js
           node tools/tests/starter-level-read-proof.js
           node tools/tests/starter-origin-version.js

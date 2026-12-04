@@ -680,6 +680,8 @@ const starterRivalDialogueModule=starterRivalApproachModule?require("./script-st
 const starterRivalRemovalModule=starterRivalDialogueModule?require("./script-rival-removal-proof"):null;
 const starterRivalReleaseModule=starterRivalRemovalModule?require("./script-starter-rival-release"):null;
 const starterRivalTriggerModule=starterRivalReleaseModule?require("./script-rival-field-trigger"):null;
+const starterRivalInitialMotionModule=starterRivalTriggerModule?require("./script-rival-battle-initial-motion"):null;
+const starterRivalBattleTextModule=starterRivalInitialMotionModule?require("./script-rival-battle-compact-owner"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
@@ -737,7 +739,7 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
         {nickname,prior:rival,phases:continuation,previous:q.x.z.f.x.c.proof,catalog:q.catalog}):null;
       const rivalDialogue=approach&&selection&&placement?starterRivalDialogueModule.discover(rom,
         {approach,selection,placement,catalog:q.catalog,decode:require("./menu-text-lowering").decode}):null;
-      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give,reward,nickname,approach,rivalDialogue,rivalPlacement:placement,rivalEngine:q.engine};
+      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give,reward,nickname,approach,rivalDialogue,rivalPlacement:placement,rivalEngine:q.engine,rivalPrevious:q.x.z.f.x.c.proof};
     }):[];
   const linked=pairRecords?{third,fourth,terminal,pairRecords,choice,confirm,selection,prompts,catalog:q.catalog}:null;
   return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose,rival,linked}];
@@ -4275,12 +4277,12 @@ if (javaDir) {
                                                                         if(firstTrigger&&triggers.every(t=>t&&t.tiles.length===3&&t.common===firstTrigger.common&&
                                                                             t.targets.every(target=>compiled.has(target)))&&
                                                                             ok(d.reward.half+4,0,2)&&ok(d.reward.half+10,1,2)){
-                                                                          const groups=firstTrigger.tiles.map((tile,i)=>{
+                                                                          const tileOwners=firstTrigger.tiles.map((tile,i)=>{
                                                                             const gates=triggers.map(t=>t.tiles[i].entry===tile.entry?
                                                                               starterRivalTriggerModule.emitGate(t,t.tiles[i]):null);
                                                                             return {records:tile.records,render:gates.every(f=>typeof f==="function")?each(gates):null};
                                                                           });
-                                                                          if(groups.every(x=>x.render)&&publish(groups)&&firstTrigger.opening&&
+                                                                          if(tileOwners.every(x=>x.render)&&publish(tileOwners)&&firstTrigger.opening&&
                                                                               triggers.every(t=>t.opening?.offset===firstTrigger.opening.offset&&
                                                                                 t.opening.targets.every(k=>compiled.has(k)))){
                                                                             const s=firstTrigger.opening.attribute,
@@ -4302,6 +4304,140 @@ if (javaDir) {
                                                                             if(!foreign&&(matched||edits.length)&&gates.every(f=>typeof f==="function")&&
                                                                                 publish([{records:firstTrigger.opening.records,render:each(gates)}])){
                                                                               for(const {b,n} of edits)b.lines[n]="  "+want;
+                                                                              // A two-byte stock movement sequence may be shared with an
+                                                                              // independently proved actor. Reuse the exact admitted backing
+                                                                              // only, then require a new native worker/actor receipt.
+                                                                              const motionFence=(a,n)=>{
+                                                                                if(!reserved(a,n))return false;
+                                                                                if(n!==2||priorSpans.some(([p,k])=>a<p+k&&p<a+n)||
+                                                                                    sceneWalkClaims.some(r=>a<r.end&&r.start<a+n&&
+                                                                                      (r.start!==a||r.end!==a+n)))return true;
+                                                                                return !scriptMovementCells.some(c=>{
+                                                                                  const bytes=c.bytes??[c.action,0xfe];
+                                                                                  return c.source===a&&bytes.length===2&&installedMovementReads.has(c.site)&&
+                                                                                    bytes.every((v,i)=>rom.readUInt8(a-ROM_BASE+i)===v);
+                                                                                });
+                                                                              };
+                                                                              // The already-typed callback table is a witness only:
+                                                                              // do not export row bytes or change original dispatch.
+                                                                              const witnessRow=({dispatcher,bank,cell,row,entries})=>{
+                                                                                const p=effectCallbacks?.sites.get(dispatcher+16),
+                                                                                  q=effectCallbacks?.sites.get(dispatcher+22),
+                                                                                  outer=effectCallbacks?.banks.get(bank),inner=effectCallbacks?.banks.get(row);
+                                                                                return p?.base===bank&&p.reg===0&&p.bankReg===undefined&&
+                                                                                  q?.base===bank&&q.reg===2&&q.bankReg===0&&
+                                                                                  effectCallbacks?.nested?.get(bank)?.includes(row)&&
+                                                                                  outer?.[(cell-bank)/4]===row&&inner?.length===3&&
+                                                                                  entries.every((v,i)=>inner[i]===v);
+                                                                              };
+                                                                              const witnessDirection=({site,table,address,value})=>
+                                                                                spriteAnimations?.sites.get(site)===`R[0]=NativeSpriteAnimations.direction(g,R[0],${table});`&&
+                                                                                spriteAnimations.directions.get(table)?.[address-table]===value;
+                                                                              const motion=triggers.map((trigger,k)=>starterRivalInitialMotionModule.discover(rom,
+                                                                                {trigger,previous:prompts[k].rivalPrevious,worldPlans:worldLayout.plans,
+                                                                                  witnessRow,witnessDirection},motionFence));
+                                                                              const m=motion[0],ld=m?.lookups[0];
+                                                                              if(m&&ld&&motion.every(q=>q&&q.offset===m.offset&&q.frontier===m.frontier&&
+                                                                                  q.targets.every(t=>compiled.has(t)))){
+                                                                                const body=starterRivalInitialMotionModule.lookupBody(m),
+                                                                                  original=translateThumb(ld.opcode,ld.site,null),
+                                                                                  earlier=`R[0]=NativeSpriteAnimations.direction(g,R[0],${ld.table});`,
+                                                                                  at=[];
+                                                                                let foreign=false;
+                                                                                if(body&&original)for(const b of blocks){
+                                                                                  if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                  for(let n=0;n+1<b.lines.length;n++)if(
+                                                                                      b.lines[n].startsWith(`  /* 0x${ld.site.toString(16)}:`)){
+                                                                                    const code=b.lines[n+1].trim();
+                                                                                    if(code===original||code===earlier)at.push({b,n:n+1,earlier:code===earlier});
+                                                                                    else foreign=true;
+                                                                                  }
+                                                                                }
+                                                                                const assets=scriptMovementRead.prepare(scriptMovementRead.prove(rom,m.streams),motionFence);
+                                                                                const valid=assets.cells.length===2&&m.streams.every(t=>assets.cells.some(
+                                                                                  o=>o.source===t.movement.start&&o.site===t.task.read&&o.action===t.movement.action))&&
+                                                                                  [...assets.sites].every(([k,c])=>installedMovementReads.get(k)===c)&&
+                                                                                  assets.cells.every(cell=>!reserved(cell.source,2)||scriptMovementCells.some(c=>
+                                                                                    ["site","source","action","actorArena","taskArena","cursorBase","callback","caller","outer"]
+                                                                                      .every(k=>c[k]===cell[k])&&c.links.join()===cell.links.join()));
+                                                                                const owners=triggers.flatMap((t,k)=>t.tiles.map(tile=>
+                                                                                  starterRivalTriggerModule.emitGate(t,tile,"motion",motion[k])));
+                                                                                if(!foreign&&at.length&&valid&&owners.every(f=>typeof f==="function")&&
+                                                                                    publish([{records:m.records,render:each(owners)}])){
+                                                                                  if(!m.lookups.every(witnessDirection))for(const e of at)e.b.lines[e.n]="  "+(e.earlier?
+                                                                                    body.replace(/g\.rb\(R\[0\]\);$/,`NativeSpriteAnimations.direction(g,R[0],${ld.table});`):body);
+                                                                                  scriptMovementCells.push(...assets.cells);
+                                                                                  sceneWalkClaims.push(...m.streams.map(x=>x.movement));
+                                                                                  const text=motion.map((one,k)=>starterRivalBattleTextModule.discover(rom,{
+                                                                                    motion:one,catalog:prompts[k].rivalEngine.catalog,decode:menuTextModule.decode
+                                                                                  },reserved));
+                                                                                  const q=text[0],c=q?.compact;
+                                                                                  if(q&&text.every(t=>t&&t.offset===q.offset&&t.frontier===q.frontier&&
+                                                                                      t.compact.source===c.source&&t.targets.every(v=>compiled.has(v)))&&
+                                                                                      plan.standard.get(c.cart)===c.child&&
+                                                                                      scriptRecords.sites.get(c.standardSite)===`R[1]=NativeScriptRecords.standard${idx}(g,R[1]);`){
+                                                                                    const roots=[{kind:"compact",extended:true,parent:c.parent,child:c.child,source:c.source,
+                                                                                      handler:c.messageHandler,runner:c.runner,base:c.base,end:c.end,cart:c.cart,
+                                                                                      childCursor:c.childCursor,continuation:c.continuation}];
+                                                                                    const staged=menuTextModule.prepareBackgroundMessageSources(rom,roots).groups;
+                                                                                    const r=staged.length===1&&staged[0].rows.length===1?staged[0].rows[0]:null;
+                                                                                    const matching=r?groups.reduce((a,g,i)=>g?.expand===r.expand?[...a,i]:a,[]):[];
+                                                                                    const oldTexts=groups.flatMap(g=>g?.admitted??[]),
+                                                                                      deny=(p,n)=>reserved(p,n)||oldTexts.some(x=>p<x.source+x.bytes.length&&x.source<p+n);
+                                                                                    const chosen=matching.length===1&&r&&!deny(r.source,r.bytes.length)&&
+                                                                                      !r.bytes.some((_,i)=>menuText.exports.has(r.source+i))&&rendererPresent(r,matching[0])&&
+                                                                                      !oldTexts.some(x=>x.parent===r.parent)&&
+                                                                                      oldTexts.reduce((sum,x)=>sum+x.bytes.length,r.bytes.length)<=32768?
+                                                                                        require("./native-placeholder-transport").prepare(rom,r,deny):null;
+                                                                                    if(chosen){
+                                                                                      const gates=triggers.flatMap((t,k)=>t.tiles.map(tile=>
+                                                                                        starterRivalBattleTextModule.emitGate(motion[k],text[k],tile)));
+                                                                                      const peek=triggers.flatMap((t,k)=>t.tiles.map(tile=>
+                                                                                        starterRivalBattleTextModule.emitPeekGate(motion[k],text[k],tile)));
+                                                                                      const tPlan={...plan};
+                                                                                      for(const k of maps)tPlan[k]=new Map(plan[k]);
+                                                                                      for(const k of sets)tPlan[k]=new Set(plan[k]);
+                                                                                      tPlan.byteOwnerCode=[...plan.byteOwnerCode];
+                                                                                      const index=tPlan.byteOwnerCode.length,child=q.child,
+                                                                                        owner={plan:idx,index},
+                                                                                        prior=tPlan.byteOwners.get(child[0].offset);
+                                                                                      const fresh=gates.every(f=>typeof f==="function")&&peek.every(f=>typeof f==="function")&&
+                                                                                        scriptRecordsModule.admitScopedEffects(tPlan,{base:q.base,end:q.end,
+                                                                                          owners:[{records:q.records,render:each(gates)}]});
+                                                                                      const accepted=fresh&&(scriptRecordsModule.ownsUnscopedEffects(tPlan,
+                                                                                        {base:q.base,end:q.end,records:child})||
+                                                                                        scriptRecordsModule.appendExactScopedAlias(tPlan,
+                                                                                          {base:q.base,end:q.end,records:child,priorOwner:prior,planIndex:idx,render:each(gates)}));
+                                                                                      const e=q.edge,past=e&&installedCompactPeeks.get(e.site);
+                                                                                      if(accepted&&past){
+                                                                                        const peekOwner={plan:idx,index:tPlan.byteOwnerCode.length};
+                                                                                        tPlan.byteOwnerCode.push(each(peek));
+                                                                                        const pairs=[...past.pairs,{...e,owner:peekOwner}],
+                                                                                          scopes=new Map([[e.site,helper.emitChildren(pairs,past.legacyIndex)],
+                                                                                            [e.parentSite,helper.emitParents(pairs)]]);
+                                                                                        const edits=[];
+                                                                                        if([...scopes.values()].every(Boolean))for(const b of blocks){
+                                                                                          if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                          for(let n=0;n+1<b.lines.length;n++){
+                                                                                            const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]);
+                                                                                            const a=m&&parseInt(m[1],16),v=scopes.get(a);
+                                                                                            if(v&&b.lines[n+1]==="  "+past.scopes.get(a))edits.push({a,b,n:n+1,v});
+                                                                                          }
+                                                                                        }
+                                                                                        if(new Set(edits.map(x=>x.a)).size===2){
+                                                                                          q.records.forEach(v=>tPlan.commandStarts.add(v.offset));
+                                                                                          for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=tPlan[k];
+                                                                                          const group=groups[matching[0]];
+                                                                                          group.rows.push(r);
+                                                                                          group.admitted=[...group.admitted,{...r,transport:chosen,scriptOwner:owner}];
+                                                                                          for(const {b,n,v} of edits)b.lines[n]="  "+v;
+                                                                                          installedCompactPeeks.set(e.site,{pairs,scopes,legacyIndex:past.legacyIndex});
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
                                                                             }
                                                                           }
                                                                         }
@@ -4371,7 +4507,7 @@ if (javaDir) {
       if(installed)animationFence.protect(source,8);
     }
   }
-  let questNameOutput=null;
+  let questNameOutput=null,questMetadataOutput=null;
   if(noCartridge){
     const questModule=require("./quest-log-scratch-name"),
       compiled=new Set(blocks.filter(b=>b.aliasOf===undefined).map(b=>b.key));
@@ -4398,12 +4534,46 @@ if (javaDir) {
           `  {int v=NativeQuestLogScratchName.${q.name}(g,R[3]);if(v>=0)R[0]=v;else{ ${body} }}`;
         questNameOutput="package com.gba2apk.game;\nfinal class NativeQuestLogScratchName {\n"+
           questModule.source(q)+"\n}\n";
+        const metadataModule=require("./quest-log-scratch-metadata"),
+          meta=metadataModule.prepare(rom,{entry:q.targets[0]&~1,name:q},(a,n)=>{
+            if(!(animationFence?.intersects(a,n)??false))return false;
+            // Reuse an exact stock scalar already bound by an earlier
+            // independent native reader; the recap adds only its own caller.
+            if(n===1&&[...starterLanguageCopies,starterOriginPlan].some(p=>
+                p?.source===a&&p.value===rom.readUInt8(a-ROM_BASE)))return false;
+            return true;
+          });
+        if(meta){
+          const rows=new Map(meta.sites.map((r,i)=>[r.site,{r,i,raw:translateThumb(romU16(r.site-ROM_BASE),r.site,null)}])),
+            fields=[],matched=new Set();
+          let foreign=false;
+          for(const b of blocks){
+            if(!(b.key&1)||b.aliasOf!==undefined)continue;
+            for(let n=0;n+1<b.lines.length;n++){
+              const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]);
+              const v=m&&rows.get(parseInt(m[1],16));
+              if(!v)continue;
+              const body=b.lines[n+1].trim(),prefix=`R[${v.r.reg}]=`,rhs=body.slice(prefix.length),
+                known=/^Native(?:ScriptStarterAcquisition\.language|StarterExperience\.read|StarterSpeciesGrowth\.read\d+|StarterSpeciesTail\.read\d+|StarterOriginVersion\.read)\(g[,R0-9 .+\[\]xXa-f-]+\);$/.test(rhs);
+              if(body===v.raw||body.startsWith(prefix)&&(known||v.r.role==="origin"&&rhs==="NativeStarterOriginVersion.read(g);")){
+                fields.push({b,n:n+1,body,...v});matched.add(v.r.site);
+              }else foreign=true;
+            }
+          }
+          if(!foreign&&matched.size===rows.size){
+            for(const {b,n,body,r,i} of fields)b.lines[n]=
+              `  {int v=NativeQuestLogScratchMetadata.read(g,${i});if(v>=0)R[${r.reg}]=v;else{ ${body} }}`;
+            questMetadataOutput="package com.gba2apk.game;\nfinal class NativeQuestLogScratchMetadata {\n"+
+              metadataModule.source(meta)+"\n}\n";
+          }
+        }
       }
     }
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
   if(questNameOutput)fs.writeFileSync(path.join(javaDir,"NativeQuestLogScratchName.java"),questNameOutput,{flag:"wx"});
+  if(questMetadataOutput)fs.writeFileSync(path.join(javaDir,"NativeQuestLogScratchMetadata.java"),questMetadataOutput,{flag:"wx"});
   if(maxmodEvents?.emit)maxmodEvents.emit(javaDir);
   maxmodDirectoryModule?.emit(javaDir,maxmodDirectory);
   maxmodInstrumentModule?.emit(javaDir,maxmodInstrument);
