@@ -56,6 +56,7 @@ function prepare(rom,row,isProtected){
 // Java-only supplier. The caller installs Permit in the existing row
 // branch and ReadDefault before raw fallback, passing original read PC.
 function emit(p,name,owner){
+    if(p?.mixedRival)return emitMixedRival(p,name,owner);
     if(p?.buffered)return emitBuffered(p,name,owner);
     if(!p||!p.proof||!p.size||typeof name!=="string"||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))return null;
     const q=p.proof,d0=q.defaultMale,d1=q.defaultOther,
@@ -116,7 +117,7 @@ module.exports={prepare,emit};
 // Neither neighboring text nor any species-name cartridge data is granted here.
 function prepareBuffered(rom,row,isProtected){
     if(typeof isProtected!=="function"||!Array.isArray(row.links)||row.links.length!==4||!Array.isArray(row.bytes))return null;
-    const {parent,source,base,end,runner,handler,expand,busy,links,bytes,direct,bufferedNameProducer:p}=row;
+    const {parent,source,base,end,runner,handler,expand,busy,links,bytes,direct,bufferedNameProducer:p,mixedRival:rival,mixedRivalBuffer:producer}=row;
     const fit=(a,n)=>Number.isInteger(a)&&Number.isInteger(n)&&n>0&&a>=ROM+0xc0&&a<=ROM+rom.length-n;
     const h=a=>rom.readUInt16LE(a-ROM),w=a=>rom.readUInt32LE(a-ROM),b=a=>rom.readUInt8(a-ROM);
     const eq=(a,v)=>!(a&1)&&fit(a,2*v.length)&&v.every((x,i)=>x===null||h(a+2*i)===x);
@@ -128,12 +129,12 @@ function prepareBuffered(rom,row,isProtected){
     };
     const target=a=>fit(a,1)&&base+4*b(a)<end&&(w(base+4*b(a))&1)?w(base+4*b(a))-1:-1;
     if(!fit(base,end-base)||(base&3)||(end&3)||end-base<128||end-base>1024||
-        !fit(p,14)||!fit(source,bytes.length)||bytes.some((x,i)=>b(source+i)!==x)||
+        !fit(p,direct?10:14)||!fit(source,bytes.length)||bytes.some((x,i)=>b(source+i)!==x)||
         !ram(busy,1)||b(p+1)!==0||h(p+2)<0x4000||h(p+2)>=0x8000||
         !eq(runner,[0xb510,0x1c04,0x7860,0x2801,0xd019])||
         !eq(runner+84,[0x7811,0x1c50,0x60a0,0x0089,0x6de0,0x1841,0x6e20,0x4281,0xd2e6,0x6809,0x1c20])||
         !eq(bl(runner+106),[0x4708])||!eq(runner+110,[0x0600,0x0e00,0x2801,0xd1e3]))return null;
-    const prod=target(p),msg=target(p+4),wait=target(p+9),fan=target(p+10),waitFan=target(p+13),
+    const prod=target(p),msg=target(p+4),wait=target(p+9),fan=direct?-1:target(p+10),waitFan=direct?-1:target(p+13),
         half=bl(prod+10),varGet=bl(prod+18),copy=bl(prod+44),slots=lit(prod+26,1),table=lit(prod+38,0);
     if(!eq(prod,[0xb510,0x6881,0x780c,0x3101,0x6081])||
         !eq(prod+14,[0x0400,0x0c00])||!eq(prod+22,[0x0400,0x0c00])||
@@ -163,7 +164,7 @@ function prepareBuffered(rom,row,isProtected){
     }
     const [buffer,next,last]=ptrs;
     if(next-buffer!==32||last-next!==20||proof.dest-last!==20||!ram(buffer,72))return null;
-    const spans=[[base,end-base],[runner,120],[p,14],[prod,56],[slots.value,12],[copy,30],...proof.protectedSpans,...leafSpans];
+    const spans=[[base,end-base],[runner,120],[p,direct?10:14],[prod,56],[slots.value,12],[copy,30],...proof.protectedSpans,...leafSpans];
     let cursor,ret=0;
     if(direct){
         if(parent!==p+4||w(parent+1)!==source)return null;
@@ -185,8 +186,40 @@ function prepareBuffered(rom,row,isProtected){
     }
     if(spans.some(([a,n])=>span(source,bytes.length,a,n))||isProtected(source,bytes.length)!==false)return null;
     const size=budget.analyze(bytes,{...proof,buffered:{maxName:10}});
-    if(!size||!size.names.some(x=>x.id===2)||size.names.some(x=>x.id!==1&&x.id!==2))return null;
-    return {source,bytes,base,end,busy,links:[...links],proof,size,cursor,ret,direct:!!direct,ctx:row.ctx,buffered:{buffer,maxName:10}};
+    if(!size||!size.names.some(x=>x.id===2))return null;
+    let mixed=null;
+    if(rival!==undefined||producer!==undefined||size.names.some(x=>x.id===6)){
+        const rb=rival?.buffer, message=rival?.records?.[6], waiting=rival?.records?.[7], alternatives=rival?.alternatives;
+        if(!direct||rival?.kind!=="starter-rival-dialogue"||rival.approach?.kind!=="starter-rival-approach"||
+            rival.approach.frontier!==rival.offset||p!==rival.offset+15||rival.buffer!==rival.records?.[5]||
+            ![base,end,runner].every((x,i)=>x===[rival.base,rival.end,rival.runner][i])||
+            rb?.kind!=="buffer-rival-starter-species"||rb.offset!==p||rb.opcode!==b(p)||rb.target!==(prod|1)||
+            rb.params?.join()!=="1,2"||rb.operands?.join()!==[0,h(p+2)].join()||
+            message?.kind!=="message"||message.offset!==parent||message.opcode!==b(parent)||message.target!==(msg|1)||
+            message.params?.join()!=="4"||message.operands?.join()!==String(source)||
+            waiting?.kind!=="message-wait"||waiting.offset!==cursor||waiting.opcode!==b(cursor)||waiting.target!==(wait|1)||
+            waiting.params?.length!==0||waiting.operands?.length!==0||
+            !eq(wait,[0xb500,null,null,null,0x2001,0xbc02,0x4708])||
+            rival.frontier!==cursor+1||rival.direct?.offset!==parent||rival.direct.cursor!==cursor||rival.direct.source!==source||
+            rival.directText?.source!==source||rival.directText.width!==bytes.length||rival.directText.end!==source+bytes.length||
+            rival.directText.placeholders?.join()!=="6,2"||size.names.map(x=>x.id).join()!=="6,2"||
+            alternatives?.length!==3||new Set(alternatives.map(x=>x.species)).size!==3||
+            !producer||producer.base!==base||producer.end!==end||producer.cursor!==parent||
+            producer.destination!==buffer||producer.delta!==2*h(p+2)-0x7000||
+            producer.slot!==slots.value||producer.slotSite!==prod+32||producer.glyphSite!==copy+12||
+            producer.copyReturn!==((prod+48)|1)||producer.runnerReturn!==((runner+110)|1)||
+            producer.save!==proof.save1||!ram(producer.mode,1)||producer.rows?.length!==3||
+            new Set(producer.rows.map(x=>x.id)).size!==3||!producer.rows.every(q=>
+                alternatives.some(a=>a.species===q.id)&&q.source===table.value+11*q.id&&
+                Array.isArray(q.bytes)&&q.bytes.length>=2&&q.bytes.length<=11&&q.bytes.at(-1)===255&&
+                fit(q.source,q.bytes.length)&&q.bytes.every((x,i)=>b(q.source+i)===x&&(i===q.bytes.length-1||x<=246))))return null;
+        const defaults=[proof.defaultMale,proof.defaultOther];
+        if(defaults.some(q=>isProtected(q.source,q.bytes.length)!==false||
+            [...spans,[source,bytes.length]].some(([a,n])=>span(q.source,q.bytes.length,a,n))))return null;
+        mixed={species:{save:producer.save,mode:producer.mode,delta:producer.delta,rows:producer.rows.map(({id,bytes})=>({id,bytes:[...bytes]}))}};
+    }else if(size.names.some(x=>x.id!==1&&x.id!==2))return null;
+    return {source,bytes,base,end,busy,links:[...links],proof,size,cursor,ret,direct:!!direct,ctx:row.ctx,buffered:{buffer,maxName:10},
+        ...(mixed?{mixedRival:mixed}:{})};
 }
 
 function emitBuffered(p,name,owner){
@@ -219,3 +252,135 @@ function emitBuffered(p,name,owner){
         `static int ${fn}ReadDefault(Game g,int p,int site){return -1;}`];
     return lines;
 }
+
+function emitMixedRival(p,name,owner){
+    if(typeof name!=="string"||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))return null;
+    const deny=[`static boolean ${name}Permit(Game g,int p,int site){return false;}`,
+        `static int ${name}ReadDefault(Game g,int p,int site){return -1;}`];
+    const q=p.proof,{source,bytes,base,end,busy,links,size,cursor,ctx,buffered}=p,
+        names=p.mixedRival.species,{defaultMale:d0,defaultOther:d1}=q, [a,b]=q.copySites,
+        after=size.names.find(x=>x.id===6)?.continuation, last=q.dest+size.maxOutput,
+        h=hex,n=name,D=h(q.dest),DE=h(last),S=h(source),SE=h(source+bytes.length),buf=h(buffered.buffer);
+    if(!p.direct||!Number.isInteger(ctx)||(ctx&3)||!ram(ctx,104)||!Number.isInteger(after)||
+        !Number.isInteger(owner?.plan)||owner.plan<0||!Number.isInteger(owner?.index)||owner.index<0)return deny;
+    return [
+        `private static boolean ${n}Ram(int a,int n){return (a>=0x02000000&&a<=0x02040000-n)||(a>=0x03000000&&a<=0x03008000-n);}`,
+        `private static int ${n}Peek(Game g,int sp,int a){int w=(a&~3)-sp;return ${n}Ram(a,1)&&g.copyStackWordAvailable(w)?(g.copyStackWord(w)>>>((a&3)*8))&255:-1;}`,
+        `private static int ${n}Ptr(Game g,int sp,int slot,int len){int d=slot-sp;if(!g.copyStackWordAvailable(d))return -1;int p=g.copyStackWord(d);return (p&3)==0&&${n}Ram(p,len)?p:-1;}`,
+        `private static int ${n}Hex(String s,int i){return (Character.digit(s.charAt(i*2),16)<<4)|Character.digit(s.charAt(i*2+1),16);}`,
+        `private static boolean ${n}Same(Game g,int p,String s){for(int i=0;i<(s.length()>>>1);i++){int v=${n}Hex(s,i);if(g.readProvedCartByte(p+i,v)!=v)return false;}return true;}`,
+        `private static boolean ${n}Outer(Game g,int sp,int sh){int c=${h(ctx)},d=c-sp;`,
+        `    return (sp&3)==0&&${n}Ram(sp,32+sh)&&g.copyStackWord(sh+16)==c&&g.copyStackWord(sh+24)==c&&`,
+        `      (g.copyStackWord(d)&65535)==256&&g.copyStackWord(d+8)==${h(cursor)}&&g.copyStackWord(d+92)==${h(base)}&&g.copyStackWord(d+96)==${h(end)}&&`,
+        `      g.copyStackWord(sh)==${h(busy)}&&g.copyStackWord(sh+8)==${h(links[0])}&&g.copyStackWord(sh+12)==${h(links[1])}&&`,
+        `      g.copyStackWord(sh+20)==${h(links[2])}&&g.copyStackWord(sh+28)==${h(links[3])}&&NativeScriptRecords.ownerMatches${owner.plan}(g,${owner.index});}`,
+        `private static boolean ${n}Input(Game g,int sp,int len,int name){return name>=0&&(name>=${DE}||name+len<=${D})&&(name>=${buf}+11||name+len<=${buf});}`,
+        `private static boolean ${n}Buffered(Game g,int sp){`,
+        `  int ptr=${n}Ptr(g,sp,${h(names.save)},${names.delta+2});if(ptr<0||${n}Peek(g,sp,${h(names.mode)})!=0)return false;`,
+        `  int x=${n}Peek(g,sp,ptr+${names.delta}),y=${n}Peek(g,sp,ptr+${names.delta+1});if(x<0||y<0)return false;String s;`,
+        "  switch(x|(y<<8)){",
+        ...names.rows.map(r=>`  case ${r.id}:s="${encode(r.bytes)}";break;`),
+        "  default:return false;}",
+        `  for(int i=0;i<(s.length()>>>1);i++)if(${n}Peek(g,sp,${buf}+i)!=${n}Hex(s,i))return false;return true;}`,
+        `private static int ${n}Rival(Game g,int sp){int p=${n}Ptr(g,sp,${h(q.save1)},${q.rivalOffset+8});if(p<0)return -1;p+=${q.rivalOffset};`,
+        `  return ${n}Input(g,sp,8,p)?p:-1;}`,
+        `private static int ${n}Gender(Game g,int sp){int p=${n}Ptr(g,sp,${h(q.save2)},9);return ${n}Input(g,sp,9,p)?${n}Peek(g,sp,p+${q.genderOffset}):-1;}`,
+        `static boolean ${n}Permit(Game g,int p,int site){int sp=g.R[13];`,
+        `  if((site!=${h(a)}&&site!=${h(b)})||p!=g.R[5]||p<${S}||p>=${SE}||g.R[4]<${D}||g.R[4]>=${DE}||!${n}Outer(g,sp,0))return false;`,
+        `  if(p!=${S}){int v=${n}Hex("${encode(bytes)}",p-${S});return g.readProvedCartByte(p,v)==v;}`,
+        `  if(site!=${h(a)}||g.R[14]!=${h(links[0])}||g.R[4]!=${D}||!${n}Buffered(g,sp))return false;`,
+        `  int r=${n}Rival(g,sp);if(r<0)return false;int first=${n}Peek(g,sp,r);`,
+        `  if(first==255){int gender=${n}Gender(g,sp);if(gender<0)return false;`,
+        `    if(gender==0?!${n}Same(g,${h(d0.source)},"${encode(d0.bytes)}"):!${n}Same(g,${h(d1.source)},"${encode(d1.bytes)}"))return false;`,
+        `  }else{boolean eos=false;for(int i=0;i<8;i++){int v=${n}Peek(g,sp,r+i);if(v==255){eos=true;break;}if(v<0||v>246)return false;}if(!eos)return false;}`,
+        `  return ${n}Same(g,${S},"${encode(bytes)}");}`,
+        `static int ${n}ReadDefault(Game g,int p,int site){int sp=g.R[13];`,
+        `  if(site!=${h(a)}||!((p>=${h(d0.source)}&&p<${h(d0.source+d0.bytes.length)})||(p>=${h(d1.source)}&&p<${h(d1.source+d1.bytes.length)}))||`,
+        `    g.R[5]!=p||g.R[14]!=${h(q.nestedLR)}||g.copyStackWord(8)!=${h(q.nestedLR)}||!${n}Outer(g,sp,12)||`,
+        `    g.copyStackWord(4)!=${h(source+after)}||!${n}Buffered(g,sp))return -1;`,
+        `  int out=g.copyStackWord(0),r=${n}Rival(g,sp);if(out<${D}||out>=${DE}||r<0||${n}Peek(g,sp,r)!=255)return -1;`,
+        `  int gender=${n}Gender(g,sp);if(gender<0)return -1;int start=gender==0?${h(d0.source)}:${h(d1.source)};`,
+        `  String s=gender==0?"${encode(d0.bytes)}":"${encode(d1.bytes)}";int i=p-start;`,
+        `  if(i<0||i>=(s.length()>>>1)||g.R[4]!=out+i||out+i>=${DE}||!${n}Same(g,start,s))return -1;`,
+        `  return g.readProvedCartByte(p,${n}Hex(s,i));}`
+    ];
+}
+
+// Packed four-bit classes read by the text setup path from a live actor's
+// native field. Qualify only an independently admitted FD02 renderer with
+// the original printer, helper and both nested calls. A compact caller
+// supplies its separately proved field VM context (not the special VM).
+function preparePackedTextOption(rom,row,isProtected,fieldContext){
+    const q=row?.transport,links=row?.links,body=links?.[0]-11,direct=q?.direct===true,
+        compact=q?.direct===false&&row?.kind==="compact"&&!row.direct&&q.cursor===row.childCursor&&
+            q.cursor===row.child+5&&q.ret===row.continuation&&q.ret===row.parent+8,
+        ctx=direct?q.ctx:fieldContext;
+    if(!q?.buffered||(direct?row.direct!==true:!compact)||q.source!==row.source||
+        !Array.isArray(links)||links.length!==4||typeof isProtected!=="function"||
+        !Number.isInteger(ctx)||!ram(ctx,124)||(ctx&3))return null;
+    const fit=(p,n)=>Number.isInteger(p)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
+    const h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM),b=p=>rom.readUInt8(p-ROM);
+    const eq=(p,v)=>!(p&1)&&fit(p,2*v.length)&&v.every((x,i)=>h(p+2*i)===x);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const at=((p+4)&~3)+4*(h(p)&255);return fit(at,4)?{at,v:w(at)}:null;
+    };
+    const printer=links[1]-19,message=links[2]-19,runner=links[3]-111,
+        helper=bl(body+12),caller=bl(helper+28),entry=bl(caller+64),
+        mode=lit(helper+10,3),savedOption=lit(caller+2,0),actorSlot=lit(caller+10,1),
+        actorArena=lit(caller+32,2),bank=lit(entry+18,0);
+    if(row.handler!==message||row.runner!==runner||!eq(body,[0xb500,0x1c01])||!eq(body+10,[0x2001])||
+        !eq(body+20,[0xbc01,0x4700])||bl(printer+14)!==body||bl(message+14)!==printer||
+        !eq(printer,[0xb510,0x1c01])||!eq(message,[0xb510,0x1c04])||
+        !eq(helper,[0xb530,0xb084,0x0600,0x0e00,0x2500])||
+        !eq(helper+12,[0x2401,0x4020,0x781a,0x2102,0x4249,0x4011,0x4301,0x7019])||
+        !eq(helper+32,[0x0600,0x0e00,0x2800,0xd115])||
+        !mode||!ram(mode.v,1)||!savedOption||!ram(savedOption.v,2)||(savedOption.v&1)||
+        !actorSlot||!ram(actorSlot.v,1)||!actorArena||!ram(actorArena.v,576)||(actorArena.v&3)||
+        !eq(caller,[0xb500])||!eq(caller+4,[0x8800,0x28ff,0xd11c])||
+        !eq(caller+12,[0x7808,0x2800,0xd106,0x2003,0xe018])||
+        !eq(caller+34,[0x7809,0x00c8,0x1840,0x0080,0x1880,0x7940,0x28ef,0xd906,0x3010,0x0600,0x0e00])||
+        !fit(bl(caller+56),2)||!eq(caller+60,[0x0600,0x0e00])||
+        !eq(caller+68,[0x0600,0x0e00,0xbc02,0x4708])||
+        !eq(entry,[0xb500,0x0400,0x0c01,0x0c42,0x2001,0x4001,0x0089,0x2a4b,0xd808])||
+        !eq(entry+20,[0x1810,0x7800,0x4108,0x210f,0x4008,0xe002])||
+        !eq(entry+36,[0x2003,0xbc02,0x4708])||!bank||!fit(bank.v,76)||
+        isProtected(bank.v,76)!==false)return null;
+    const spans=[[row.source,row.bytes.length],[row.parent,direct?5:8],[row.base,row.end-row.base],
+        ...(compact?[[row.child,10],[row.cart,4]]:[]),
+        [body,24],[printer,40],[message,26],[runner,120],[helper,40],[caller,80],[entry,42],
+        ...[mode,savedOption,actorSlot,actorArena,bank].map(x=>[x.at,4])];
+    if(spans.some(([p,n])=>span(bank.v,76,p,n)))return null;
+    const bytes=[];
+    for(let i=0;i<76;i++){
+        const v=b(bank.v+i);
+        if((v&15)>3||(v>>>4)>3)return null;
+        bytes.push(v);
+    }
+    return {name:"packedTextOption"+row.parent.toString(16),site:entry+22,bank:bank.v,bytes,ctx,cursor:q.cursor,direct,ret:q.ret,source:row.source,
+        base:q.base,end:q.end,mode:mode.v,savedOption:savedOption.v,actorSlot:actorSlot.v,actorArena:actorArena.v,
+        links:[(caller+68)|1,(helper+32)|1,(body+16)|1,links[1],links[2],links[3]]};
+}
+function emitPackedTextOption(p,owner){
+    if(!p||!Number.isInteger(owner?.plan)||owner.plan<0||!Number.isInteger(owner?.index)||owner.index<0)return [];
+    const [a,b,c,d,e,f]=p.links.map(hex);
+    return [`static int ${p.name}(Game g,int p){int[] r=g.R;int sp=r[13],idx=r[2],d=${hex(p.ctx)}-sp;`,
+        `if(idx<0||idx>75||p!=${hex(p.bank)}+idx||r[0]!=p||r[14]!=${a}||r[3]!=${hex(p.mode)}||r[4]!=1||`,
+        "   (sp&3)!=0||!(sp>=0x02000000&&sp<=0x02040000-56||sp>=0x03000000&&sp<=0x03008000-56))return -1;",
+        `if(g.copyStackWord(0)!=${a}||g.copyStackWord(4)!=${b}||g.copyStackWord(32)!=${c}||g.copyStackWord(36)!=${d}||`,
+        `   g.copyStackWord(40)!=${hex(p.ctx)}||g.copyStackWord(44)!=${e}||g.copyStackWord(48)!=${hex(p.ctx)}||g.copyStackWord(52)!=${f})return -1;`,
+        ...(p.direct?["if((g.copyStackWord(d)&65535)!=256)return -1;"]:[
+            "int active=g.copyStackWord(d),depth=active&255;",
+            `if(depth<1||depth>19||(active&0xff00)!=0x100||g.copyStackWord(d+8+4*depth)!=${hex(p.ret)}||`,
+            `   g.copyStackWord(d+100)!=${hex(p.source)})return -1;`]),
+        `if(g.copyStackWord(d+8)!=${hex(p.cursor)}||`,
+        `   g.copyStackWord(d+92)!=${hex(p.base)}||g.copyStackWord(d+96)!=${hex(p.end)}||`,
+        `   !NativeScriptRecords.ownerMatches${owner.plan}(g,${owner.index})||(g.rb(${hex(p.mode)})&1)==0||g.rh(${hex(p.savedOption)})!=255)return -1;`,
+        `int actor=g.rb(${hex(p.actorSlot)});if(actor<0||actor>=16)return -1;int val=g.rb(${hex(p.actorArena)}+36*actor+5);`,
+        "if((val>>>1)!=idx||r[1]!=(val&1)*4)return -1;",
+        `String s="${encode(p.bytes)}";int k=idx<<1;return g.readProvedCartByte(p,(Character.digit(s.charAt(k),16)<<4)|Character.digit(s.charAt(k+1),16));}`];
+}
+module.exports.preparePackedTextOption=preparePackedTextOption;
+module.exports.emitPackedTextOption=emitPackedTextOption;

@@ -312,3 +312,34 @@ console.log("PASS independently typed script records and retained operand/dispat
         t.match(java,/case 0x8009040:return g.readProvedCartByte\(p,171\);/);
     }finally{fs.rmSync(temp,{recursive:true,force:true});}
 }
+
+{
+    const a=require("../script-records"),t=require("node:assert/strict"),fs=require("node:fs"),
+        os=require("node:os"),path=require("node:path"),base=0x08004000,end=base+256,at=0x08006000;
+    const rec={offset:at,opcode:17,target:0x08009001,params:[1,2],operands:[0,0x4002]};
+    const make=()=>({bytes:new Map(),callbacks:new Map(),provedBytes:new Set(),provedHandlers:new Set(),
+        commandStarts:new Set([at]),lookahead:true});
+    const old=n=>"static boolean "+n+"(Game g){return old(g);}",
+        render=n=>"static boolean "+n+"(Game g){return newer(g);}";
+    const plan=make();
+    t.ok(a.admitScopedEffects(plan,{base,end,owners:[{records:[rec],render:old}]}));
+    const cfg={base,end,records:[rec],priorOwner:0,planIndex:0,render};
+    const [bytes,owners,callbacks]=[new Map(plan.bytes),new Map(plan.byteOwners),new Map(plan.callbacks)];
+    for(const edit of [{records:[{...rec,operands:[0,0x4003]}]},{records:[rec,rec]},
+        {records:[{...rec,target:rec.target+2}]},{priorOwner:1},{planIndex:-1}, {records:[{...rec,params:[1],operands:[0],offset:at+1}]}]){
+        t.equal(a.appendExactScopedAlias(plan,{...cfg,...edit}),false);
+        t.deepEqual(plan.byteOwners,owners);
+    }
+    t.ok(a.appendExactScopedAlias(plan,cfg));
+    t.deepEqual(plan.bytes,bytes);t.deepEqual(plan.callbacks,callbacks);
+    t.deepEqual([...plan.byteOwners.values()],[1,1,1,1]);
+    t.match(plan.byteOwnerCode[1]("both"),/ownerMatches0\(g,0\)\|\|bothExtra\(g\)/);
+    const out=fs.mkdtempSync(path.join(os.tmpdir(),"scoped-alias-"));
+    try{
+        a.emit(out,[plan]);const s=fs.readFileSync(path.join(out,"NativeScriptRecords.java"),"utf8");
+        t.match(s,/ownerMatches0\(g,0\)\|\|scriptByteOwner0_1Extra\(g\)/);
+        t.match(s,/case 0x8006000:return scriptByteOwner0_1/);
+        t.doesNotMatch(s,/case 0x8006004:/);
+    }finally{fs.rmSync(out,{recursive:true,force:true});}
+}
+console.log("PASS native immutable shared child alias: six atomic rejection cases and old-or-new exact owner");

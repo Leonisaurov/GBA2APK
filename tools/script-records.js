@@ -706,6 +706,38 @@ function admitScopedEffects(plan,{base,end,owners}={}){
     return true;
 }
 
+// Another independently proved VM caller may reuse an immutable standard
+// child. Widen only the exact byte-identical, already-owned lanes, keeping
+// old runtime checks as an alternative. Never add a grant or callback here.
+function appendExactScopedAlias(plan,{base,end,records,priorOwner,planIndex,render}={}){
+    if(!Number.isInteger(base)||!Number.isInteger(end)||end<=base||
+        !Number.isInteger(planIndex)||planIndex<0||!Number.isInteger(priorOwner)||priorOwner<0||
+        typeof plan?.byteOwnerCode?.[priorOwner]!=="function"||typeof render!=="function"||
+        !Array.isArray(records)||!records.length||records.length>64)return false;
+    const found=new Set();
+    for(const row of records){
+        const {offset,opcode,target,params,operands}=row??{},slot=base+4*opcode;
+        if(!Number.isInteger(offset)||!Number.isInteger(opcode)||opcode<0||opcode>255||
+            slot>=end||!Number.isInteger(target)||!(target&1)||plan.callbacks?.get(slot)!==target||
+            !plan.commandStarts?.has(offset)||!Array.isArray(params)||!Array.isArray(operands)||
+            params.length!==operands.length||params.some(n=>![1,2,4].includes(n))||
+            operands.some(v=>!Number.isInteger(v)))return false;
+        const raw=[opcode];
+        operands.forEach((v,i)=>{for(let j=0;j<params[i];j++)raw.push((v>>>(8*j))&255);});
+        for(const [i,v] of raw.entries()){
+            const a=offset+i;
+            if(found.has(a)||plan.bytes?.get(a)!==v||!plan.provedBytes?.has(a)||plan.byteOwners?.get(a)!==priorOwner)return false;
+            found.add(a);
+        }
+    }
+    if(!found.size||found.size>512)return false;
+    const i=plan.byteOwnerCode.length;
+    plan.byteOwnerCode.push(name=>render(name+"Extra")+"\n"+
+        "private static boolean "+name+"(Game g){return ownerMatches"+planIndex+"(g,"+priorOwner+")||"+name+"Extra(g);}");
+    for(const a of found)plan.byteOwners.set(a,i);
+    return true;
+}
+
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeScriptRecords {"];
     for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers,commandStarts,lookahead,byteOwners,byteOwnerCode}] of plans.entries()){
@@ -742,4 +774,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeScriptRecords.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,admitSpecial,admitSpecialCalls,admitStagedEffects,admitAdditionalEffects,admitScopedEffects,ownsUnscopedEffects,emit};
+module.exports={prepare,admitSpecial,admitSpecialCalls,admitStagedEffects,admitAdditionalEffects,admitScopedEffects,appendExactScopedAlias,ownsUnscopedEffects,emit};

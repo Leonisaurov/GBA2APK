@@ -1726,8 +1726,11 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
                     `        int def${j}=${name}ReadDefault(g,p,site);if(def${j}>=0)return def${j};`);
             }
             lines.push(`        return backgroundMessage${i}(g,p);`,"    }");
-            for(const [j,r] of extra.entries())
-                lines.push(...require("./native-placeholder-transport").emit(r.transport,`extendedMessage${i}_${j}`,r.scriptOwner));
+            for(const [j,r] of extra.entries()){
+                const transport=require("./native-placeholder-transport");
+                lines.push(...transport.emit(r.transport,`extendedMessage${i}_${j}`,r.scriptOwner));
+                if(r.packedTextOption)lines.push(...transport.emitPackedTextOption(r.packedTextOption,r.scriptOwner));
+            }
         }
     }
     lines.push("    static int read(Game g,int p){");
@@ -1907,6 +1910,20 @@ function sameDirectRewardRow(a,b){return !!a&&!!b&&directRewardFields.every(k=>a
 // row by identity. The caller checks installed printer byte sites before
 // publishing; qualification does not write any script/data bytes.
 function qualifyDirectRewardMessage(menuText,nomination,reserved,rendererPresent){
+    if(nomination?.direct!==true)return null;
+    return qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,sameDirectRewardRow,true);
+}
+const nicknameFields=["kind","parent","source","handler","runner","base","end","child","cart",
+    "childCursor","continuation","bufferedNameProducer"];
+function sameNicknameRow(a,b){
+    return a?.kind==="compact"&&b?.kind==="compact"&&!a.direct&&!b.direct&&
+        Number.isInteger(a.bufferedNameProducer)&&nicknameFields.every(k=>a[k]===b[k]);
+}
+function qualifyNicknameMessage(menuText,nomination,reserved,rendererPresent){
+    if(!sameNicknameRow(nomination,nomination))return null;
+    return qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,sameNicknameRow,false);
+}
+function qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,matches,direct){
     const groups=menuText?.backgroundMessageScopes;
     if(!nomination||!groups?.length||typeof reserved!=="function"||typeof rendererPresent!=="function")return null;
     const prior=groups.map(g=>g?.admitted??[]),old=prior.flat();
@@ -1914,8 +1931,9 @@ function qualifyDirectRewardMessage(menuText,nomination,reserved,rendererPresent
     const fence=(a,n)=>reserved(a,n)!==false||old.some(r=>a<r.source+r.bytes.length&&r.source<a+n);
     let selected=[];
     try{
-        menuText.finalizeBackgroundMessageSources(fence,r=>sameDirectRewardRow(r,nomination));
-        selected=groups.flatMap((g,i)=>(g?.admitted??[]).filter(r=>sameDirectRewardRow(r,nomination)&&r.transport?.buffered)
+        const eligible=r=>matches(r,nomination);
+        menuText.finalizeBackgroundMessageSources(fence,direct?eligible:()=>false,direct?()=>false:eligible);
+        selected=groups.flatMap((g,i)=>(g?.admitted??[]).filter(r=>eligible(r)&&r.transport?.buffered)
             .map(r=>({r,i})));
     }finally{groups.forEach((g,i)=>{if(g)g.admitted=prior[i];});}
     if(selected.length!==1||!rendererPresent(selected[0].r,selected[0].i))return null;
@@ -1942,4 +1960,29 @@ function retainDirectRewardMessage(menuText,reward,nomination,selected,plan,owne
     return true;
 }
 
-module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads,prepareBackgroundMessageSources,finalizeBackgroundMessageSources,backgroundMessageMethod,directRewardMessage,qualifyDirectRewardMessage,retainDirectRewardMessage};
+// Parent owns LOADWORD + CALLSTD under the new opening gate. The
+// native child keeps its own independently verified shared-byte ownership.
+function retainNicknameMessage(menuText,nick,selected,plan,owner){
+    const r=selected?.r,g=menuText?.backgroundMessageScopes?.[selected?.i],m=nick?.menu;
+    if(nick?.kind!=="starter-nickname-no"||!sameNicknameRow(r,nick.messageSource)||
+        !r.transport?.buffered||!g?.rows?.some(x=>sameNicknameRow(x,r))||
+        !Number.isInteger(owner?.plan)||owner.plan<0||!Number.isInteger(owner?.index)||owner.index<0||
+        typeof plan?.byteOwnerCode?.[owner.index]!=="function"||plan.standard?.get(r.cart)!==r.child||
+        !m||m.offset!==r.parent||m.cart!==r.cart||m.child!==r.child||
+        !Array.isArray(m.records)||m.records.length!==6)return false;
+    const [load,std]=m.records;
+    if(load.kind!=="literal-word"||std.kind!=="standard"||load.offset!==r.parent||std.offset!==r.parent+6||
+        load.params?.join()!=="1,4"||std.params?.join()!=="1"||load.operands?.[0]!==0||
+        load.operands?.[1]!==r.source||std.operands?.length!==1)return false;
+    for(const row of [load,std]){
+        const raw=[row.opcode];
+        row.operands.forEach((v,i)=>{for(let j=0;j<row.params[i];j++)raw.push((v>>>(8*j))&255);});
+        if(!plan.commandStarts?.has(row.offset)||plan.callbacks?.get(r.base+4*row.opcode)!==row.target||
+            raw.some((v,i)=>plan.bytes?.get(row.offset+i)!==v||plan.byteOwners?.get(row.offset+i)!==owner.index))return false;
+    }
+    if(menuText.backgroundMessageScopes.some(g=>g?.admitted.some(x=>x.parent===r.parent||
+        x.source<r.source+r.bytes.length&&r.source<x.source+x.bytes.length)))return false;
+    g.admitted=[...g.admitted,{...r,scriptOwner:owner}];
+    return true;
+}
+module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads,prepareBackgroundMessageSources,finalizeBackgroundMessageSources,backgroundMessageMethod,directRewardMessage,qualifyDirectRewardMessage,retainDirectRewardMessage,qualifyNicknameMessage,retainNicknameMessage};

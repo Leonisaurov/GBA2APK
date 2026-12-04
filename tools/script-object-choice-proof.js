@@ -291,4 +291,54 @@ function emitGate(receipt,row){
         ].join("\n");
     };
 }
-module.exports={discover,emitGate};
+// An object interaction starts the field VM, not the earlier synchronous
+// special-call VM. Prove the original pass-through launcher AND recurring
+// tick reading the same context/mode before authorizing a renderer row.
+function interactionContext(rom,choice){
+    if(choice?.kind!=="offline-object-choice-proof")return null;
+    const {base,end,runner}=choice,d=choice.native?.dispatcher;
+    const fit=(p,n)=>Number.isInteger(p)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
+    const h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
+    const eq=(p,a)=>!(p&1)&&fit(p,a.length*2)&&a.every((x,i)=>h(p+2*i)===x);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const at=((p+4)&~3)+4*(h(p)&255);return fit(at,4)?w(at):null;
+    };
+    const ram=(a,n)=>Number.isInteger(a)&&(a>=0x02000000&&a<=0x02040000-n||a>=0x03000000&&a<=0x03008000-n);
+    if(!fit(base,end-base)||(base&3)||(end&3)||end-base<128||end-base>1024||
+        !fit(d,48)||bl(d+24)!==choice.native.interaction||
+        !eq(runner,[0xb510,0x1c04,0x7860,0x2801,0xd019])||
+        !eq(runner+84,[0x7811,0x1c50,0x60a0,0x0089,0x6de0,0x1841,0x6e20,0x4281,0xd2e6,0x6809,0x1c20])||
+        !eq(bl(runner+106),[0x4708]))return null;
+    const choices=[];
+    for(let f=Math.max(ROM+0xc0,d-1024);f<d+1024&&fit(f,56);f+=2){
+        if(!eq(f,[0xb510,0x0612,0x0e12,0x0609,0x0e09])||bl(f+10)!==d||
+            !eq(f+14,[0x1c04,0x2c00,0xd101,0x2000,0xe00c])||
+            !fit(lit(f+24,0),1)||!eq(f+26,[0x4284,0xd005])||!fit(lit(f+30,0),1)||
+            !eq(f+32,[0x4284,0xd002,0x2005])||!fit(bl(f+38),2)||
+            !eq(f+42,[0x1c20])||!eq(f+48,[0x2001,0xbc10,0xbc02,0x4708]))continue;
+        const setup=bl(f+44),ctx=lit(setup+16,4),mode=lit(setup+40,1),pre=bl(setup+36),
+            init=bl(setup+24),start=bl(setup+32);
+        if(!eq(setup,[0xb530,0x1c05])||![4,8,12,36].every(off=>fit(bl(setup+off),2))||
+            !ram(ctx,124)||(ctx&3)||!ram(mode,1)||mode>=ctx&&mode<ctx+124||
+            lit(setup+18,1)!==base||lit(setup+20,2)!==end||!eq(setup+22,[0x1c20])||
+            !eq(init,[0xb500,0x1c03,0x2000,0x7058,0x6098,0x7018,0x6058,0x65d9,0x661a])||
+            !eq(setup+28,[0x1c20,0x1c29])||!eq(start,[0x6081,0x2101,0x7041,0x2001,0x4770])||
+            !eq(setup+42,[0x2000,0x7008,0xbc30,0xbc01,0x4700]))continue;
+        const ticks=[];
+        for(let t=Math.max(ROM+0xc0,setup-512);t<setup+512&&fit(t,60);t+=2){
+            if(!eq(t,[0xb510])||lit(t+2,4)!==mode||
+                !eq(t+4,[0x7820,0x2802,0xd014,0x2801,0xd012])||bl(t+14)!==pre||
+                lit(t+18,0)!==ctx||bl(t+20)!==runner||
+                !eq(t+24,[0x0600,0x2800,0xd006,0x2001,0xe009])||
+                !eq(t+44,[0x2002,0x7020])||!fit(bl(t+48),2)||
+                !eq(t+52,[0x2000,0xbc10,0xbc02,0x4708]))continue;
+            ticks.push(t);
+        }
+        if(ticks.length===1)choices.push({ctx,mode,launch:setup,tick:ticks[0],caller:f,base,end,runner});
+    }
+    return choices.length===1?choices[0]:null;
+}
+module.exports={discover,emitGate,interactionContext};

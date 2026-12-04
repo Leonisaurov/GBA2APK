@@ -87,6 +87,9 @@ function custodyGate(q,result){
         last=n.lastTalked&~3,sel=n.selectedSlot&~3,
         largest=Math.max(n.overrideMetaOffset+4,n.templateOffset+n.objectCount*24,q.flagOffset+1,
             q.selectorOffset+2,q.speciesOffset+2);
+    const allowed=Array.isArray(result)?result:[result],lane="g.rh("+hex(q.result)+")";
+    if(!allowed.length||allowed.some(v=>v!==0&&v!==1))return null;
+    const predicate="("+allowed.map(v=>lane+"=="+v).join("||")+")";
     return name=>{
         if(!/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name))throw new TypeError("invalid post-remove owner");
         return [
@@ -111,14 +114,14 @@ function custodyGate(q,result){
             "if((g.copyStackWord(a-sp)&255)!="+id+")continue;",
             "if(++matched!=1||!g.copyStackWordAvailable(a+16-sp)||!g.copyStackWordAvailable(a+20-sp)||",
             "g.copyStackWord(a+16-sp)!="+hex(q.row.root)+"||(g.copyStackWord(a+20-sp)&65535)!="+q.flag+")return false;}",
-            "return matched==1&&g.rb("+hex(q.mode)+")==0&&g.rb("+hex(q.scheduler)+")==0&&g.rh("+hex(q.result)+")=="+result+"&&",
+            "return matched==1&&g.rb("+hex(q.mode)+")==0&&g.rb("+hex(q.scheduler)+")==0&&"+predicate+"&&",
             "   (g.rb(save+"+q.flagOffset+")&"+q.flagMask+")!=0&&g.rh(save+"+q.selectorOffset+")=="+q.selector+
                 "&&g.rh(save+"+q.speciesOffset+")=="+q.species+";}"
         ].join("\n");
     };
 }
 function emitGate(q){return custodyGate(q,1);}
-function emitAwardGate(q,give){
+function awardGate(q,give,result){
     const n=give?.native, award=give?.records?.[0],level=award?.operands?.[1];
     if(q?.kind!=="starter-post-remove-custody"||give?.kind!=="starter-give-native"||give.prior?.custody!==q||
         give.choice!==q.choice||give.yes?.prompt?.result?.address!==q.result||
@@ -126,9 +129,129 @@ function emitAwardGate(q,give){
         !ram(n?.count,1)||!ram(n?.storage,100)||(n.storage&3)||n.count>=n.storage&&n.count<n.storage+100)return null;
     // GIVEMON overwrites the selection result. A successful party copy
     // returns 0; keep the original branch proof plus the now-live member.
-    const selection=custodyGate(q,0),count=hex(n.count),memberLevel=hex(n.storage+84);
+    const selection=custodyGate(q,result),count=hex(n.count),memberLevel=hex(n.storage+84);
     return name=>selection(name+"Selection")+"\n"+
         "private static boolean "+name+"(Game g){return g.rb("+count+")==1&&g.rb("+memberLevel+")=="+level+
         "&&"+name+"Selection(g);}";
 }
-module.exports={discover,emitGate,emitAwardGate};
+function emitAwardGate(q,give){return awardGate(q,give,0);}
+
+// In the nickname-only corridor, preserve the original result lifecycle.
+// 0 is still required on entry; a native menu may later return 0 or 1.
+// Never allow its 0xff pending result or otherwise widen the reward owner.
+function emitNicknameGate(q,give,nick,ctx,phase){
+    const m=nick?.menu,n=nick?.outcome;
+    if(nick?.kind!=="starter-nickname-no"||nick.reward?.give!==give||m?.offset!==nick.offset||
+        n?.prompt!==m||nick.no?.target!==nick.close?.offset||nick.frontier!==nick.close.offset+1||
+        !["base","end","runner"].every(k=>nick[k]===give[k]&&m[k]===give[k]&&n[k]===give[k])||
+        !ram(ctx,104)||(ctx&3)||!["open","branch","close"].includes(phase)||
+        !["address","width","task","schedulerState"].every(k=>m.result?.[k]===give.yes?.prompt?.result?.[k])||
+        m.result?.address!==q.result||m.result?.schedulerState!==q.scheduler)return null;
+    const custody=awardGate(q,give,phase==="branch"?[0,1]:0);
+    if(!custody)return null;
+    const inside=(lo,hi)=>"(pc>="+hex(lo)+"&&pc<="+hex(hi)+")",
+        child=phase==="open"?inside(m.child,m.child+9):
+            phase==="branch"?inside(m.child+9,m.child+10):null,
+        main=phase==="open"?inside(m.offset,m.frontier):
+            phase==="branch"?inside(n.offset,n.frontier):inside(nick.no.target,nick.frontier);
+    return name=>custody(name+"Award")+"\n"+[
+        "private static boolean "+name+"(Game g){int sp=g.R[13],d="+hex(ctx)+"-sp;",
+        "if(!"+name+"Award(g)||!g.copyStackWordAvailable(d)||!g.copyStackWordAvailable(d+8)||",
+        "   !g.copyStackWordAvailable(d+92)||!g.copyStackWordAvailable(d+96))return false;",
+        "int mode=g.copyStackWord(d),depth=mode&255,pc=g.copyStackWord(d+8);",
+        "if((mode&0xff00)!=0x100||g.copyStackWord(d+92)!="+hex(nick.base)+"||g.copyStackWord(d+96)!="+hex(nick.end)+")return false;",
+        "if(depth==0)return "+main+";",
+        child?"return depth<=19&&"+child+"&&g.copyStackWordAvailable(d+8+4*depth)&&g.copyStackWord(d+8+4*depth)=="+hex(m.frontier)+";":"return false;",
+        "}"
+    ].join("\n");
+}
+// This is script-command custody only. Movement animation/WAIT task
+// bytes may run while the VM sleeps and require their own reader proof.
+function emitRivalApproachGate(q,give,approach,context,phase){
+    const nick=approach?.nickname,n=q?.choice?.native,ctx=context?.ctx;
+    if(approach?.kind!=="starter-rival-approach"||nick?.kind!=="starter-nickname-no"||
+        approach.reward!==nick.reward||approach.reward?.give!==give||approach.offset!==nick.frontier||
+        nick.no?.target!==nick.close?.offset||nick.frontier!==nick.close.offset+1||
+        !["base","end","runner"].every(k=>approach[k]===give[k]&&nick[k]===give[k]&&context?.[k]===give[k])||
+        !ram(ctx,124)||(ctx&3)||context.mode!==q?.scheduler||!["head","branch"].includes(phase)||
+        approach.selector!==q.row?.records?.[2]?.operands?.[0]||
+        approach.reward.records?.[0]?.operands?.[1]!==approach.selector||
+        !Number.isInteger(approach.id)||approach.id<1||approach.id>254||q.row?.localId===approach.id||
+        !ram(n?.arena,576)||n.actorStride!==36)return null;
+    const paths=approach.branches;
+    if(!Array.isArray(paths)||paths.length!==3||new Set(paths.map(x=>x.selector)).size!==3||
+        paths.some(x=>x.stream?.object?.id!==approach.id||x.stream.object.arena!==n.arena||
+            x.stream.object.mapGroup!==q.choice.group||x.stream.object.mapNumber!==q.choice.number||
+            !Number.isInteger(x.start)||x.wait!==x.start+7||x.jump!==x.start+10||
+            x.records?.length!==3||x.records[0].offset!==x.start||x.records[1].offset!==x.wait||
+            x.records[2].offset!==x.jump||x.records[2].operands?.[0]!==approach.frontier||
+            x.records.map(r=>r.kind).join()!=="apply-lifecycle-followup,wait-lifecycle-followup,goto-rival-dialogue"||
+            x.records[0].operands?.[0]!==approach.id||x.records[1].operands?.[0]!==0))return null;
+    const selected=paths.filter(x=>x.selector===q.selector&&x.selection===q.row),
+        rows=approach.records?.slice(0,6);
+    if(selected.length!==1||rows?.length!==6||
+        rows.some((r,i)=>r.offset!==approach.offset+11*(i>>>1)+(i&1?5:0)||
+            r.kind!==(i&1?"goto-rival-approach-if-equal":"compare-rival-approach-selector")||
+            r.operands?.[0]!==((i&1)?1:approach.selector)||
+            r.operands?.[1]!==((i&1)?paths[i>>>1].start:paths[i>>>1].selector)))return null;
+    const pick=selected[0],lo=phase==="head"?approach.offset:pick.start,
+        hi=phase==="head"?approach.offset+33:pick.jump+5,
+        tag=hex(approach.id|(q.choice.number<<8)|(q.choice.group<<16)),guard=awardGate(q,give,0);
+    if(!guard||!Number.isInteger(approach.frontier)||approach.frontier>=lo&&approach.frontier<=hi)return null;
+    return name=>guard(name+"Award")+"\n"+[
+        "private static boolean "+name+"(Game g){int sp=g.R[13],d="+hex(ctx)+"-sp;",
+        "if(!"+name+"Award(g)||!g.copyStackWordAvailable(d)||!g.copyStackWordAvailable(d+8)||",
+        "   !g.copyStackWordAvailable(d+92)||!g.copyStackWordAvailable(d+96))return false;",
+        "int pc=g.copyStackWord(d+8);if((g.copyStackWord(d)&65535)!=256||",
+        "   g.copyStackWord(d+92)!="+hex(approach.base)+"||g.copyStackWord(d+96)!="+hex(approach.end)+"||",
+        "   pc<"+hex(lo)+"||pc>"+hex(hi)+")return false;",
+        "int rival=0;for(int i=0;i<16;i++){int a="+hex(n.arena)+"+36*i-sp;",
+        "if(!g.copyStackWordAvailable(a))return false;if((g.copyStackWord(a)&1)==0)continue;",
+        "if(!g.copyStackWordAvailable(a+8))return false;",
+        "if((g.copyStackWord(a+8)&0xffffff)=="+tag+"&&++rival>1)return false;}",
+        "return rival==1;}"
+    ].join("\n");
+}
+// Only the native intro's root trio and original standard child. The
+// continuation (object removal) and second message need separate owners.
+function emitRivalIntroGate(q,give,dialogue,context){
+    const a=dialogue?.approach,intr=dialogue?.intro,r=dialogue?.records,n=q?.choice?.native,
+        receipt=dialogue?.introText,ctx=context?.ctx,x=dialogue?.offset;
+    if(dialogue?.kind!=="starter-rival-dialogue"||dialogue.reward!==a?.reward||
+        !emitRivalApproachGate(q,give,a,context,"branch")||x!==a.frontier||
+        !["base","end","runner"].every(k=>dialogue[k]===give[k]&&intr?.[k]===give[k])||
+        !Array.isArray(r)||r.length!==8||!Array.isArray(intr.records)||intr.records.length!==6||
+        intr.parent!==x+2||intr.continuation!==x+10||intr.source!==receipt?.source||
+        receipt?.placeholders?.join()!=="6"||!Number.isInteger(intr.child)||intr.child===intr.parent||
+        intr.childCursor!==intr.child+5||intr.buttonReturnCursor!==intr.child+7||
+        r[0]?.kind!=="save-replace-lifecycle-state"||r[0]?.offset!==x||
+        r[0]?.params?.join()!=="1"||r[0]?.operands?.join()!=="0"||
+        r[1]!==intr.records[0]||r[1].offset!==intr.parent||r[1].kind!=="literal-word"||
+        r[1].params?.join()!=="1,4"||r[1].operands?.join()!==[0,intr.source].join()||
+        r[2]!==intr.records[1]||r[2].offset!==x+8||r[2].kind!=="standard"||
+        r[2].params?.join()!=="1"||r[3]?.offset!==intr.continuation||
+        intr.records.slice(2).some((v,i)=>v?.offset!==intr.child+[0,5,6,7][i]||
+            v?.kind!==["message","message-wait","button-wait","return"][i]||
+            v?.params?.join()!==(i===0?"4":"")||v?.operands?.join()!==(i===0?"0":""))||
+        !Number.isInteger(intr.source)||intr.source<0x080000c0||intr.source>=0x0a000000||
+        intr.child<x+10&&x<intr.child+8)return null;
+    const tag=hex(a.id|(q.choice.number<<8)|(q.choice.group<<16)),gate=awardGate(q,give,0);
+    return name=>gate(name+"Award")+"\n"+[
+        "private static boolean "+name+"(Game g){int sp=g.R[13],d="+hex(ctx)+"-sp;",
+        "if(!"+name+"Award(g)||!g.copyStackWordAvailable(d)||!g.copyStackWordAvailable(d+8)||",
+        "   !g.copyStackWordAvailable(d+92)||!g.copyStackWordAvailable(d+96))return false;",
+        "int m=g.copyStackWord(d)&65535,pc=g.copyStackWord(d+8);",
+        "if(g.copyStackWord(d+92)!="+hex(a.base)+"||g.copyStackWord(d+96)!="+hex(a.end)+")return false;",
+        "if(m==256){if(pc<"+hex(x)+"||pc>="+hex(intr.continuation)+")return false;}",
+        "else if(m==257){if(pc<"+hex(intr.child)+"||pc>"+hex(intr.child+8)+
+            "||!g.copyStackWordAvailable(d+12)||g.copyStackWord(d+12)!="+hex(intr.continuation)+
+            "||!g.copyStackWordAvailable(d+100)||g.copyStackWord(d+100)!="+hex(intr.source)+")return false;}",
+        "else return false;",
+        "int rival=0;for(int i=0;i<16;i++){int a="+hex(n.arena)+"+36*i-sp;",
+        "if(!g.copyStackWordAvailable(a))return false;if((g.copyStackWord(a)&1)==0)continue;",
+        "if(!g.copyStackWordAvailable(a+8))return false;",
+        "if((g.copyStackWord(a+8)&0xffffff)=="+tag+"&&++rival>1)return false;}",
+        "return rival==1;}"
+    ].join("\n");
+}
+module.exports={discover,emitGate,emitAwardGate,emitNicknameGate,emitRivalApproachGate,emitRivalIntroGate};

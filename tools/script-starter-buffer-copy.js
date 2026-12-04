@@ -11,7 +11,64 @@ function prepare(rom,reward,isProtected){
         give?.kind!=="starter-give-native"||give.species?.length!==3||new Set(give.species).size!==3||
         !native||typeof isProtected!=="function"||row.params?.join()!=="1,2"||row.operands?.length!==2||
         row.operands[0]!==0||give.base!==reward.base||give.end!==reward.end||give.runner!==reward.runner)return null;
-    const {base,end,runner}=reward,p=row.offset,variable=row.operands[1],fn=row.target-1;
+    const {base,end,runner}=reward;
+    return prepareNative(rom,{base,end,runner,row,native,species:give.species},isProtected);
+}
+
+function prepareRival(rom,rival,isProtected){
+    const reward=rival?.reward,give=reward?.give,choice=give?.choice,approach=rival?.approach,
+        row=rival?.buffer,native=rival?.bufferNative,{base,end,runner}=rival??{};
+    const p=row?.offset, variable=row?.operands?.[1], prior=reward?.buffer,
+        message=rival?.records?.[6],wait=rival?.records?.[7],remove=rival?.remove,slot=choice?.rows;
+    const fit=(a,n)=>Number.isInteger(a)&&Number.isInteger(n)&&n>0&&a>=R+0xc0&&a<=R+rom.length-n;
+    const b=a=>rom.readUInt8(a-R),h=a=>rom.readUInt16LE(a-R),w=a=>rom.readUInt32LE(a-R);
+    if(rival?.kind!=="starter-rival-dialogue"||reward?.kind!=="starter-reward-suffix"||give?.kind!=="starter-give-native"||
+        approach?.kind!=="starter-rival-approach"||approach.reward!==reward||approach.frontier!==rival.offset||
+        rival.selection?.choice!==choice||choice?.kind!=="offline-object-choice-proof"||slot?.length!==3||
+        rival.records?.length!==8||row!==rival.records[5]||row?.kind!=="buffer-rival-starter-species"||
+        approach.branches?.length!==3||rival.alternatives?.length!==3||
+        remove!==rival.records[3]||remove?.kind!=="remove-rival-starter-object"||remove.offset!==p-5||
+        remove.params?.join()!=="2"||remove.operands?.length!==1||remove.operands[0]===variable||
+        ![reward,give,choice,approach,rival.selection].every(x=>x.base===base&&x.end===end&&x.runner===runner)||
+        !native||native!==reward.bufferNative||typeof isProtected!=="function"||p!==rival.offset+15||
+        row.params?.join()!=="1,2"||row.operands?.length!==2||row.operands[0]!==0||
+        !Number.isInteger(variable)||variable<0x4000||variable>=0x8000||rival.frontier!==p+10||
+        prior!==reward.records?.[1]||prior?.kind!=="buffer-starter-species"||row.target!==prior.target||
+        prior.operands?.[0]!==0||prior.operands?.[1]===variable||
+        message?.kind!=="message"||message.offset!==p+4||message.params?.join()!=="4"||message.operands?.length!==1||
+        wait?.kind!=="message-wait"||wait.offset!==p+9||wait.params?.length!==0||wait.operands?.length!==0||
+        rival.direct?.offset!==message.offset||rival.direct.cursor!==wait.offset||rival.direct.source!==message.operands[0]||
+        message.target!==reward.records?.[2]?.target||wait.target!==reward.records?.[3]?.target||
+        !fit(base,end-base)||(base&3)||(end&3)||end-base<128||end-base>1024||
+        !fit(p,10)||!fit(message.operands[0],1)||w(p+5)!==message.operands[0])return null;
+    const owns=x=>x&&fit(x.offset,1)&&x.opcode===b(x.offset)&&base+4*x.opcode<end&&
+        x.target===w(base+4*x.opcode)&&(x.target&1);
+    if(![row,prior,message,wait,remove].every(owns)||!fit(remove.offset,3)||h(remove.offset+1)!==remove.operands[0]||!fit(prior.offset,4)||b(prior.offset+1)!==0||h(prior.offset+2)!==prior.operands[1])return null;
+    const species=[],indices=new Set(),objects=new Set();
+    for(const a of rival.alternatives){
+        const matches=approach.branches.filter(x=>x.selector===a.selector);
+        const selected=matches[0]?.selection,next=a.row;
+        if(matches.length!==1||indices.has(a.selector)||objects.has(a.object)||species.includes(a.species)||
+            !slot.includes(selected)||!slot.includes(next)||selected===next||next.localId!==a.object||
+            next.records?.[3]?.operands?.[1]!==a.species)return null;
+        const [, ,selector,own,set,object]=selected.records??[];
+        if(![selector,own,set,object].every((x,i)=>{
+            const p=x?.offset;
+            return owns(x)&&fit(p,5)&&p===selector.offset+5*i&&p>=selected.root&&p+5<=selected.frontier&&
+                x.kind==="var"&&x.target===selector.target&&x.params?.join()==="2,2"&&x.operands?.length===2&&
+                h(p+1)===x.operands[0]&&h(p+3)===x.operands[1];
+        })||selector.operands[0]!==approach.selector||selector.operands[1]!==a.selector||
+            own.operands[0]!==prior.operands[1]||own.operands[1]===a.species||
+            set.operands[0]!==variable||set.operands[1]!==a.species||object.operands[0]!==remove.operands[0]||
+            object.operands[1]!==a.object)return null;
+        species.push(a.species);indices.add(a.selector);objects.add(a.object);
+    }
+    const proof=prepareNative(rom,{base,end,runner,row,native,species},isProtected);
+    return proof?{...proof,kind:"rival-starter-buffer-copy",rival}:null;
+}
+
+function prepareNative(rom,{base,end,runner,row,native,species},isProtected){
+    const p=row.offset,variable=row.operands[1],fn=row.target-1;
     const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&n>0&&p>=R+0xc0&&p<=R+rom.length-n;
     const b=p=>rom.readUInt8(p-R),h=p=>rom.readUInt16LE(p-R),w=p=>rom.readUInt32LE(p-R);
     const eq=(p,a)=>!(p&1)&&fit(p,a.length*2)&&a.every((x,i)=>h(p+2*i)===x);
@@ -55,7 +112,7 @@ function prepare(rom,reward,isProtected){
     if(delta<4096||delta>8190)return null;
     const occupied=[[base,end-base],[runner,120],[p,4],[fn,56],[half,22],[get,28],[copy,30],[resolver,184],
         [slot.v,12],...[slot,table,max,mode,save,bias].map(x=>[x.at,4])],rows=[];
-    for(const id of give.species){
+    for(const id of species){
         const source=table.v+id*11,bytes=[];
         if(!Number.isInteger(id)||id<1||id>412||!fit(source,11)||
             occupied.some(([at,n])=>over(at,n,source,11)))return null;
@@ -104,4 +161,4 @@ function source(plans){
 function emit(dir,plans){
     fs.writeFileSync(path.join(dir,"NativeStarterBufferCopy.java"),source(plans),{flag:"wx"});
 }
-module.exports={prepare,source,emit};
+module.exports={prepare,prepareRival,source,emit};

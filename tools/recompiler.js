@@ -675,6 +675,8 @@ const starterPostModule=starterRemoveModule?require("./script-starter-post-owner
 const starterAcquisitionModule=starterPostModule?require("./script-starter-acquisition"):null;
 const starterGiveModule=starterAcquisitionModule?require("./script-starter-give"):null;
 const starterRewardModule=starterGiveModule?require("./script-starter-reward"):null;
+const starterRivalApproachModule=starterRewardModule?require("./script-starter-rival-approach"):null;
+const starterRivalDialogueModule=starterRivalApproachModule?require("./script-starter-rival-dialogue"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
@@ -727,7 +729,12 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
       const tail=narration?starterAcquisitionModule.discover(rom,{custody,compact:narration,lifecycle,state:q.state},()=>false):null;
       const give=tail?starterGiveModule.discover(rom,{engine:q.engine,yes:result,choice,prior:tail}):null;
       const reward=give?starterRewardModule.discover(rom,{give,catalog:q.catalog}):null;
-      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give,reward};
+      const nickname=reward?starterResultsModule.nicknameNo(rom,{engine:q.engine,reward},()=>false):null;
+      const approach=nickname&&rival&&continuation?starterRivalApproachModule.discover(rom,
+        {nickname,prior:rival,phases:continuation,previous:q.x.z.f.x.c.proof,catalog:q.catalog}):null;
+      const rivalDialogue=approach&&selection&&placement?starterRivalDialogueModule.discover(rom,
+        {approach,selection,placement,catalog:q.catalog,decode:require("./menu-text-lowering").decode}):null;
+      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give,reward,nickname,approach,rivalDialogue};
     }):[];
   const linked=pairRecords?{third,fourth,terminal,pairRecords,choice,confirm,selection,prompts,catalog:q.catalog}:null;
   return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose,rival,linked}];
@@ -776,7 +783,8 @@ const portraitCleanupReceipts=originalMapTransitions.flatMap(x=>x.linked?.prompt
   [m.hideNo,m.hideYes].filter(Boolean))??[]);
 const portraitCleanupModule=portraitCleanupReceipts.length?require("./portrait-cleanup"):null;
 const portraitCleanup=portraitCleanupModule?.prepare(rom,portraitCleanupReceipts);
-const lifecycleWalkReads=scriptMovementRead?.prove(rom,originalMapTransitions.flatMap(c=>c.walk?[c.walk.proof,...(c.continuation?.walks.map(y=>y.stream)??[]),...(c.rival?[c.rival.stream]:[]),...(c.linked?.confirm?[c.linked.confirm.stream]:[])]:[]))??[];
+const lifecycleWalkReads=scriptMovementRead?.prove(rom,originalMapTransitions.flatMap(c=>c.walk?[c.walk.proof,...(c.continuation?.walks.map(y=>y.stream)??[]),...(c.rival?[c.rival.stream]:[]),...(c.linked?.confirm?[c.linked.confirm.stream]:[]),
+  ...(c.linked?.prompts.flatMap(p=>p.approach?.streams??[])??[])]:[]))??[];
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
   c.site===proof.task.read&&c.source===proof.movement.start&&c.action===proof.movement.action)
@@ -797,12 +805,23 @@ const postTextSources=originalMapTransitions.flatMap(c=>c.linked?.prompts.flatMa
   runner:q.runner,base:q.base,end:q.end,cart:q.cart,childCursor:q.childCursor,continuation:q.continuation
 }]:[])??[]);
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
-const starterRewardTextByReceipt=new Map();
-if(menuTextModule)for(const {q,linked} of originalMapTransitions)for(const {reward} of linked?.prompts??[]){
-  const proposal=menuTextModule.directRewardMessage(reward,q.x.z.f.x.c.launch);
-  if(proposal)starterRewardTextByReceipt.set(reward,proposal);
+const starterRewardTextByReceipt=new Map(),starterFieldByReceipt=new Map();
+if(menuTextModule)for(const {q,linked} of originalMapTransitions){
+  const field=objectChoiceModule?.interactionContext(rom,linked?.choice),previous=q.x.z.f.x.c.launch;
+  if(!field||!previous||!["base","end","runner"].every(k=>field[k]===previous[k]))continue;
+  for(const {reward} of linked?.prompts??[]){
+    const proposal=menuTextModule.directRewardMessage(reward,{...previous,ctx:field.ctx});
+    if(proposal){starterRewardTextByReceipt.set(reward,proposal);starterFieldByReceipt.set(reward,field);}
+  }
 }
-const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources,...extendedTextSources,...choiceTextSources,...postTextSources,...starterRewardTextByReceipt.values()]):null;
+const starterNicknameSources=originalMapTransitions.flatMap(x=>x.linked?.prompts
+  .flatMap(({nickname})=>nickname?[nickname.messageSource]:[])??[]);
+const starterRivalIntroSources=originalMapTransitions.flatMap(x=>x.linked?.prompts.flatMap(({rivalDialogue})=>{
+  const c=rivalDialogue?.intro;
+  return c?[{kind:"compact",extended:true,rivalIntro:true,parent:c.parent,child:c.child,source:c.source,
+    handler:c.messageHandler,runner:c.runner,base:c.base,end:c.end,cart:c.cart,childCursor:c.childCursor,continuation:c.continuation}]:[];
+})??[]);
+const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources,...extendedTextSources,...choiceTextSources,...postTextSources,...starterRewardTextByReceipt.values(),...starterNicknameSources,...starterRivalIntroSources]):null;
 const separateNameData=menuText?.backgroundMessageScopes?.flatMap(g=>
   g?.rows.flatMap(r=>r.defaultSpans??[])??[])??[];
 const overlapsTypedName=(site,width)=>separateNameData.some(([a,b])=>site<b&&a<site+width);
@@ -2538,7 +2557,7 @@ if (javaDir) {
     ...(y.linked?.selection?.targets??[]),...(y.linked?.prompts.flatMap(x=>[...x.menu.targets,...(x.result?.targets??[]),...(x.hideNo?.targets??[]),
       ...(x.hideYes?.targets??[]),...(x.noTail?.targets??[]),...(x.remove?.targets??[]),
       ...(x.narration?.records.map(r=>r.target)??[]),...(x.narration?.nativeYields.map(n=>n.tag)??[]),
-      ...(x.tail?.targets??[]),...(x.give?.targets??[]),...(x.reward?.targets??[]),...(x.reward?.records.filter(r=>r.nativeYield).map(r=>r.nativeYield.tag)??[])])??[])]),...(portraitOam?.plans.map(p=>p.callback)??[]),...(starterMovePlan?.targets??[]),...(starterStatsPlan?.targets??[]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+      ...(x.tail?.targets??[]),...(x.give?.targets??[]),...(x.reward?.targets??[]),...(x.reward?.records.filter(r=>r.nativeYield).map(r=>r.nativeYield.tag)??[]),...(x.nickname?.targets??[]),...(x.approach?.targets??[]),...(x.rivalDialogue?.targets??[])])??[])]),...(portraitOam?.plans.map(p=>p.callback)??[]),...(starterMovePlan?.targets??[]),...(starterStatsPlan?.targets??[]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -3933,6 +3952,16 @@ if (javaDir) {
                     !reserved(message[0].offset,6);
                   const qualified=msgReady&&menuTextModule.qualifyDirectRewardMessage(menuText,nomination,reserved,rendererPresent);
                   if(qualified){
+                    const option=require("./native-placeholder-transport").preparePackedTextOption(rom,qualified.r,reserved),
+                      styleHooks=[];
+                    if(option)blocks.forEach(b=>{
+                      if(!(b.key&1)||b.aliasOf!==undefined)return;
+                      for(let j=0;j+1<b.lines.length;j++)if(
+                          b.lines[j].startsWith(`  /* 0x${option.site.toString(16)}:`)&&
+                          b.lines[j+1]===`  ${translateThumb(0x7800,option.site,null)}`)
+                        styleHooks.push({b,n:j+1,old:b.lines[j+1]});
+                    });
+                    if(styleHooks.length)qualified.r.packedTextOption=option;
                     // Publish the text, its VM records and their owner together.
                     // Failed validation cannot leave an opcode without the renderer.
                     const next={...plan},maps=["bytes","callbacks","byteOwners"],
@@ -3946,6 +3975,8 @@ if (javaDir) {
                       message.forEach(r=>next.commandStarts.add(r.offset));
                       if(menuTextModule.retainDirectRewardMessage(menuText,reward,nomination,qualified,next,owner)){
                         for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=next[k];
+                        for(const {b,n,old} of styleHooks)b.lines[n]=
+                          `  {int v=NativeMenuText.${option.name}(g,R[0]);if(v>=0)R[0]=v;else{ ${old.trim()} }}`;
                         const fan=reward.records.slice(4),fanOwner=plan.byteOwnerCode.length;
                         const fanReady=!starterFanfarePlan&&fan.every(r=>compiled.has(r.target)&&(!r.nativeYield||compiled.has(r.nativeYield.tag)))&&
                           !reserved(fan[0].offset,4);
@@ -3975,6 +4006,148 @@ if (javaDir) {
                           if(proofRetained&&new Set(hooks.map(v=>v.a)).size===3&&publish([{records:fan,render:rewardOwner}])){
                             starterFanfarePlan=table;
                             for(const {a,b,n} of hooks)b.lines[n]="  "+replacements.get(a);
+                            const nick=first.nickname,ctx=nomination?.ctx;
+                            if(nick&&nick.offset===reward.frontier&&nick.reward===reward&&
+                                prompts.every(x=>x.nickname?.offset===nick.offset&&x.nickname.frontier===nick.frontier&&
+                                  x.nickname.menu.cart===nick.menu.cart&&x.nickname.menu.child===nick.menu.child)&&
+                                nick.targets.every(t=>compiled.has(t))&&nick.resultReaders.every(row=>row.site===site)&&
+                                plan.standard.get(nick.menu.cart)===nick.menu.child&&
+                                scriptRecords.sites.get(nick.menu.standardSite)===`R[1]=NativeScriptRecords.standard${idx}(g,R[1]);`&&
+                                !reserved(nick.offset,8)&&!reserved(nick.outcome.offset,nick.outcome.frontier-nick.outcome.offset)&&
+                                !reserved(nick.close.offset,1)){
+                              const gates={};
+                              for(const phase of ["open","branch","close"]){
+                                const list=prompts.map(x=>starterPostModule.emitNicknameGate(x.custody,x.give,x.nickname,ctx,phase));
+                                if(list.every(fn=>typeof fn==="function"))gates[phase]=name=>list.map((fn,k)=>fn(name+"_"+k)).concat(
+                                  `private static boolean ${name}(Game g){return ${list.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n");
+                              }
+                              const alt=Object.keys(gates).length===3&&menuTextModule.qualifyNicknameMessage(
+                                menuText,nick.messageSource,reserved,rendererPresent);
+                              if(alt){
+                                const compactOption=styleHooks.length?
+                                  require("./native-placeholder-transport").preparePackedTextOption(rom,alt.r,reserved,ctx):null;
+                                const pairedStyle=compactOption&&compactOption.site===option.site;
+                                if(pairedStyle)alt.r.packedTextOption=compactOption;
+                                const nPlan={...plan};
+                                for(const k of maps)nPlan[k]=new Map(plan[k]);
+                                for(const k of sets)nPlan[k]=new Set(plan[k]);
+                                nPlan.byteOwnerCode=[...plan.byteOwnerCode];
+                                const [load,std,childMsg,childWait,childChoice,childReturn]=nick.menu.records;
+                                const priorOwner=plan.byteOwners.get(childMsg.offset),start=nPlan.byteOwnerCode.length;
+                                const stage=(records,render)=>scriptRecordsModule.admitScopedEffects(nPlan,
+                                  {base:nick.base,end:nick.end,owners:[{records,render}]});
+                                const child=(records,render)=>scriptRecordsModule.appendExactScopedAlias(nPlan,
+                                  {base:nick.base,end:nick.end,records,priorOwner,planIndex:idx,render});
+                                if(stage([load,std],gates.open)&&child([childMsg,childWait,childChoice],gates.open)&&
+                                    child([childReturn],gates.branch)&&stage(nick.outcome.records,gates.branch)&&stage([nick.close],gates.close)){
+                                  for(const r of [load,std,...nick.outcome.records,nick.close])nPlan.commandStarts.add(r.offset);
+                                  if(menuTextModule.retainNicknameMessage(menuText,nick,alt,nPlan,{plan:idx,index:start})){
+                                    for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=nPlan[k];
+                                    starterResultRows.push(...nick.resultReaders.map(row=>({...row,plan:idx,owner:start+3})));
+                                    if(pairedStyle)for(const {b,n,old} of styleHooks)b.lines[n]=
+                                      `  {int v=NativeMenuText.${option.name}(g,R[0]);if(v<0)v=NativeMenuText.${compactOption.name}(g,R[0]);if(v>=0)R[0]=v;else{ ${old.trim()} }}`;
+                                    const approach=first.approach,field=starterFieldByReceipt.get(reward);
+                                    if(approach&&approach.nickname===nick&&field&&approach.branches.length===3&&
+                                        prompts.every(x=>x.approach?.offset===approach.offset&&x.approach.frontier===approach.frontier)&&
+                                        approach.targets.every(t=>compiled.has(t))&&approach.records.every(r=>
+                                          !reserved(r.offset,1+r.params.reduce((a,b)=>a+b,0)))){
+                                      const head=prompts.map(x=>starterPostModule.emitRivalApproachGate(
+                                          x.custody,x.give,x.approach,field,"head"));
+                                      const renderHead=name=>head.map((fn,k)=>fn(name+"_"+k)).concat(
+                                        `private static boolean ${name}(Game g){return ${head.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n");
+                                      const branches=approach.branches.map(row=>{
+                                        const owners=prompts.filter(x=>x.custody.selector===row.selector);
+                                        const x=owners.length===1?owners[0]:null;
+                                        return {records:row.records,render:x&&starterPostModule.emitRivalApproachGate(
+                                          x.custody,x.give,x.approach,field,"branch")};
+                                      });
+                                      const ranges=approach.streams.map(x=>x.movement);
+                                      const leases=approach.streams.map(x=>scriptMovementRead.prepare(lifecycleWalkReads.filter(c=>
+                                        c.site===x.task.read&&c.source===x.movement.start&&c.guestId===x.object.id),reserved));
+                                      if(head.every(fn=>typeof fn==="function")&&branches.every(b=>typeof b.render==="function")&&
+                                          leases.every((d,k)=>d.cells.length===1&&
+                                            d.sites.get(approach.streams[k].task.read)===installedMovementReads.get(approach.streams[k].task.read)&&
+                                            d.sites.has(approach.streams[k].task.read)&&installedMovementReads.has(approach.streams[k].task.read))&&
+                                          ranges.every((r,k)=>[...sceneWalkClaims,...ranges.slice(0,k)].every(u=>r.end<=u.start||u.end<=r.start))&&
+                                          publish([{records:approach.records.slice(0,6),render:renderHead},...branches])){
+                                        leases.forEach(x=>scriptMovementCells.push(x.cells[0]));
+                                        sceneWalkClaims.push(...ranges);
+                                        const d=first.rivalDialogue,c=d?.intro;
+                                        if(c&&d.approach===approach&&d.offset===approach.frontier&&
+                                            prompts.every(x=>x.rivalDialogue?.offset===d.offset&&x.rivalDialogue.intro.source===c.source)&&
+                                            d.targets.every(t=>compiled.has(t))&&
+                                            !reserved(d.offset,c.continuation-d.offset)&&plan.standard.get(c.cart)===c.child&&
+                                            scriptRecords.sites.get(c.standardSite)===`R[1]=NativeScriptRecords.standard${idx}(g,R[1]);`){
+                                          const readers=prompts.map(x=>starterPostModule.emitRivalIntroGate(x.custody,x.give,x.rivalDialogue,field));
+                                          const renderIntro=name=>readers.map((f,k)=>f(name+"_"+k)).concat(
+                                            `private static boolean ${name}(Game g){return ${readers.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n");
+                                          const state=d.stateRead,read=`R[${state.reg}]=NativeScriptRecords.byte${idx}(g,R[${state.src}]);`,
+                                            oldRow=installedMovementReads.get(state.at),stateBody=translateThumb(0x780a,state.at,null),stateHooks=[];
+                                          if(stateBody&&oldRow===undefined)for(const b of blocks){
+                                            if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                            for(let j=0;j+1<b.lines.length;j++)if(
+                                                b.lines[j].startsWith(`  /* 0x${state.at.toString(16)}:`)&&
+                                                b.lines[j+1]===`  ${stateBody}`)stateHooks.push({b,n:j+1});
+                                          }
+                                          if(readers.every(f=>typeof f==="function")&&
+                                              (stateHooks.length||scriptRecords.sites.get(state.at)===read)){
+                                            const keeper=groups.map(g=>g?.admitted??[]),oldTexts=keeper.flat(),
+                                              matches=r=>r.kind==="compact"&&r.extended&&!r.bufferedNameProducer&&
+                                                r.parent===c.parent&&r.source===c.source&&r.child===c.child&&r.cart===c.cart&&
+                                                r.runner===c.runner&&r.base===c.base&&r.end===c.end&&
+                                                r.childCursor===c.childCursor&&r.continuation===c.continuation,
+                                              blocked=(a,n)=>reserved(a,n)||oldTexts.some(r=>a<r.source+r.bytes.length&&r.source<a+n);
+                                            let selected=[];
+                                            try{
+                                              menuText.finalizeBackgroundMessageSources(blocked,()=>false,matches);
+                                              selected=groups.flatMap((g,i)=>(g?.admitted??[]).filter(r=>matches(r)&&r.transport)
+                                                .map(r=>({r,i})));
+                                            }finally{groups.forEach((g,i)=>{if(g)g.admitted=keeper[i];});}
+                                            const row=selected[0],identity={plan:idx,index:plan.byteOwnerCode.length};
+                                            if(selected.length===1&&rendererPresent(row.r,row.i)&&
+                                                oldTexts.reduce((sum,r)=>sum+r.bytes.length,row.r.bytes.length)<=32768){
+                                              const kPlan={...plan};
+                                              for(const k of maps)kPlan[k]=new Map(plan[k]);
+                                              for(const k of sets)kPlan[k]=new Set(plan[k]);
+                                              kPlan.byteOwnerCode=[...plan.byteOwnerCode];
+                                              const shared=c.records.slice(2),prior=kPlan.byteOwners.get(shared[0].offset);
+                                              const unowned=scriptRecordsModule.ownsUnscopedEffects(kPlan,{base:d.base,end:d.end,records:shared});
+                                              const own=scriptRecordsModule.admitScopedEffects(kPlan,{
+                                                base:d.base,end:d.end,owners:[{records:d.records.slice(0,3),render:renderIntro}]});
+                                              const alias=own&&(unowned||scriptRecordsModule.appendExactScopedAlias(kPlan,
+                                                {base:d.base,end:d.end,records:shared,priorOwner:prior,planIndex:idx,render:renderIntro}));
+                                              const edge=helper.proveParent(rom,{compact:c,wait:d.remove}),parentOld=edge&&installedCompactPeeks.get(edge.site);
+                                              if(alias&&parentOld){
+                                                const pairs=[...parentOld.pairs,{...edge,owner:identity}],
+                                                  scopes=new Map([[edge.site,helper.emitChildren(pairs,parentOld.legacyIndex)],
+                                                    [edge.parentSite,helper.emitParents(pairs)]]),patch=[];
+                                                if([...scopes.values()].every(Boolean))for(const b of blocks){
+                                                  if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                  for(let j=0;j+1<b.lines.length;j++){
+                                                    const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[j]);
+                                                    if(!m)continue;
+                                                    const a=parseInt(m[1],16),code=scopes.get(a);
+                                                    if(code&&b.lines[j+1]==="  "+parentOld.scopes.get(a))patch.push({a,code,b,n:j+1});
+                                                  }
+                                                }
+                                                if(new Set(patch.map(e=>e.a)).size===2){
+                                                  d.records.slice(0,3).forEach(r=>kPlan.commandStarts.add(r.offset));
+                                                  for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=kPlan[k];
+                                                  groups[row.i].admitted=[...groups[row.i].admitted,{...row.r,scriptOwner:identity}];
+                                                  for(const {b,n} of stateHooks)b.lines[n]="  "+read;
+                                                  for(const {b,n,code} of patch)b.lines[n]="  "+code;
+                                                  installedCompactPeeks.set(edge.site,{pairs,scopes,legacyIndex:parentOld.legacyIndex});
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
                           }
                         }
                       }

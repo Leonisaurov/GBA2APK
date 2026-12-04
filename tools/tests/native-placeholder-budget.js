@@ -280,3 +280,182 @@ const menus=require("../menu-text-lowering");
     t.equal(menus.retainDirectRewardMessage(scopes,reward,nominated,selected,plan,owner),false);
 }
 console.log("PASS direct reward renderer: original launch identity, reversible proof, exact pointer-lane owner and retained prior scopes");
+
+{
+    const f=bufferedFixture(0,false),r={...f.root,extended:true},parent=r.parent,raw=[4,0,...[0,1,2,3].map(j=>r.source>>>(8*j)&255),8,4];
+    const records=[{offset:parent,opcode:4,target:0x08001601,kind:"literal-word",params:[1,4],operands:[0,r.source]},
+        {offset:parent+6,opcode:8,target:0x08001641,kind:"standard",params:[1],operands:[4]},{},{},{},{}];
+    const nick={kind:"starter-nickname-no",messageSource:r,menu:{offset:parent,child:r.child,cart:r.cart,records}};
+    const old={parent:parent+100,source:r.source+512,bytes:[1,255]},prior=[old],g={admitted:prior,rows:[r]};
+    const scopes={backgroundMessageScopes:[g],finalizeBackgroundMessageSources:(fence,direct,compact)=>
+        menus.finalizeBackgroundMessageSources([g],new Map(),fence,direct,compact,f.r)};
+    t.equal(menus.qualifyNicknameMessage(scopes,{...r,direct:true},()=>false,()=>true),null);
+    t.equal(menus.qualifyNicknameMessage(scopes,{...r,child:r.child+4},()=>false,()=>true),null);
+    t.equal(g.admitted,prior);
+    const selected=menus.qualifyNicknameMessage(scopes,r,()=>false,()=>true);
+    t.ok(selected);t.equal(g.admitted,prior);
+    const owner={plan:0,index:1},plan={byteOwnerCode:[()=>"",()=>""],standard:new Map([[r.cart,r.child]]),
+        commandStarts:new Set([parent,parent+6]),callbacks:new Map(records.slice(0,2).map(x=>[r.base+4*x.opcode,x.target])),
+        bytes:new Map(raw.map((v,i)=>[parent+i,v])),byteOwners:new Map(raw.map((_,i)=>[parent+i,1]))};
+    plan.standard.set(r.cart,r.child+4);t.equal(menus.retainNicknameMessage(scopes,nick,selected,plan,owner),false);
+    plan.standard.set(r.cart,r.child);plan.byteOwners.set(parent+7,0);
+    t.equal(menus.retainNicknameMessage(scopes,nick,selected,plan,owner),false);plan.byteOwners.set(parent+7,1);
+    t.equal(menus.retainNicknameMessage(scopes,nick,selected,plan,owner),true);
+    t.equal(g.admitted[0],old);t.deepEqual(g.admitted[1].scriptOwner,owner);
+}
+console.log("PASS compact nickname renderer custody: exact parent LOADWORD/CALLSTD owner, standard child, prior rows preserved");
+
+function packedOptionFixture(z,direct){
+    const f=bufferedFixture(z,direct),{at,V,H,W,root}=f,helper=0x2000,caller=0x2100,entry=0x2200,bank=0x2300,
+        mode=0x03006500+z,saved=0x0200a000+z,slot=0x03006504+z,arena=0x0200b000+z;
+    const L=(p,q)=>{const d=(q-p-4)>>1;H(p,0xf000|(d>>11&2047),0xf800|(d&2047));},
+        lit=(p,i,q,v)=>{H(p,0x4800|(i<<8)|((q-((p+4)&~3))/4));W(q,v);};
+    L(f.body+12,helper);
+    H(helper,0xb530,0xb084,0x0600,0x0e00,0x2500);lit(helper+10,3,helper+64,mode);
+    H(helper+12,0x2401,0x4020,0x781a,0x2102,0x4249,0x4011,0x4301,0x7019);
+    L(helper+28,caller);H(helper+32,0x0600,0x0e00,0x2800,0xd115);
+    H(caller,0xb500);lit(caller+2,0,caller+24,saved);H(caller+4,0x8800,0x28ff,0xd11c);
+    lit(caller+10,1,caller+28,slot);H(caller+12,0x7808,0x2800,0xd106,0x2003,0xe018);
+    lit(caller+32,2,caller+76,arena);
+    H(caller+34,0x7809,0x00c8,0x1840,0x0080,0x1880,0x7940,0x28ef,0xd906,0x3010,0x0600,0x0e00);
+    L(caller+56,helper);H(caller+60,0x0600,0x0e00);L(caller+64,entry);H(caller+68,0x0600,0x0e00,0xbc02,0x4708);
+    H(entry,0xb500,0x0400,0x0c01,0x0c42,0x2001,0x4001,0x0089,0x2a4b,0xd808);lit(entry+18,0,entry+32,at(bank));
+    H(entry+20,0x1810,0x7800,0x4108,0x210f,0x4008,0xe002);H(entry+36,0x2003,0xbc02,0x4708);
+    V(bank,...Array(76).fill(0x31),255);V(bank+75,0x12);
+    return {...f,root,helper,caller,entry,bank,fieldCtx:0x03007180};
+}
+for(const [z,direct] of [[0,true],[0x300,true],[0,false],[0x300,false]]){
+    const f=packedOptionFixture(z,direct),run=(f,prot=()=>false)=>{
+        const row={...f.root,transport:transport.prepare(f.r,f.root,()=>false)};
+        return transport.preparePackedTextOption(f.r,row,prot,direct?undefined:f.fieldCtx);
+    },p=run(f);
+    t.ok(p);t.equal(p.site,f.at(f.entry+22));t.equal(p.bytes.length,76);t.equal(p.bytes.at(-1),0x12);
+    for(const edit of [x=>x.H(x.entry+14,0x2a4c),x=>x.H(x.entry+22,0x7801),x=>x.V(x.bank+75,0x34),
+        x=>x.H(x.caller+44,0x7900),x=>x.H(x.helper+24,0x4012),x=>x.H(x.entry+24,0x4109),
+        x=>{x.root.ctx=0x03007ffc;x.fieldCtx=0x03007ffc;}]){
+        const other=packedOptionFixture(z,direct);edit(other);t.equal(run(other),null);
+    }
+    t.equal(run(f,(a,n)=>a===p.bank&&n===76),null);
+    if(!direct){
+        const row={...f.root,transport:transport.prepare(f.r,f.root,()=>false)};
+        t.equal(transport.preparePackedTextOption(f.r,row,()=>false),null);
+        t.equal(transport.preparePackedTextOption(f.r,{...row,continuation:row.continuation+1},()=>false,f.fieldCtx),null);
+        t.equal(transport.preparePackedTextOption(f.r,{...row,childCursor:row.childCursor+1},()=>false,f.fieldCtx),null);
+    }
+    t.deepEqual(transport.emitPackedTextOption(p),[]);
+    const code=transport.emitPackedTextOption(p,{plan:0,index:1}),dir=fs.mkdtempSync(path.join(os.tmpdir(),"native-packed-option-"));
+    try{
+        const a=path.join(dir,"Test.java"),[l0,l1,l2,l3,l4,l5]=p.links,n=p.name;
+        fs.writeFileSync(a,[
+            "import java.util.*; class Test {",
+            "static class Game {int[] R=new int[16];Map<Integer,Integer> m=new HashMap<>();boolean owns=true;int reads;",
+            "int copyStackWord(int p){return m.getOrDefault(R[13]+p,-1);}int rb(int p){return m.getOrDefault(p,-1);}",
+            "int rh(int p){return rb(p);} int readProvedCartByte(int p,int b){reads++;return b;}}",
+            "static class NativeScriptRecords{static boolean ownerMatches0(Game g,int i){return i==1&&g.owns;}}",
+            'static void eq(int a,int b){if(a!=b)throw new AssertionError(a+"!="+b);}',
+            ...code,
+            "public static void main(String[] z){Game g=new Game();int[] r=g.R;int sp=0x03007300;",
+            `int ctx=${p.ctx},bank=${p.bank},a=${p.actorArena}+5;r[13]=sp;r[0]=bank+46;r[2]=46;r[3]=${p.mode};r[4]=1;r[14]=${l0};`,
+            `g.m.put(sp,${l0});g.m.put(sp+4,${l1});g.m.put(sp+32,${l2});g.m.put(sp+36,${l3});`,
+            `g.m.put(sp+40,ctx);g.m.put(sp+44,${l4});g.m.put(sp+48,ctx);g.m.put(sp+52,${l5});`,
+            `g.m.put(ctx,${direct?256:257});g.m.put(ctx+8,${p.cursor});g.m.put(ctx+92,${p.base});g.m.put(ctx+96,${p.end});`,
+            ...(!direct?[`g.m.put(ctx+12,${p.ret});g.m.put(ctx+100,${p.source});`]:[]),
+            `g.m.put(${p.mode},1);g.m.put(${p.savedOption},255);g.m.put(${p.actorSlot},0);g.m.put(a,92);`,
+            `eq(${n}(g,r[0]),49);g.m.put(a,93);eq(${n}(g,r[0]),-1);r[1]=4;eq(${n}(g,r[0]),49);`,
+            ...(!direct?[
+                `g.m.put(ctx,256);eq(${n}(g,r[0]),-1);g.m.put(ctx,257);`,
+                `g.m.put(ctx+12,${p.ret}+8);eq(${n}(g,r[0]),-1);g.m.put(ctx+12,${p.ret});`,
+                `g.m.put(ctx+100,${p.source}+1);eq(${n}(g,r[0]),-1);g.m.put(ctx+100,${p.source});`,
+                `g.m.put(ctx+8,${p.cursor}+1);eq(${n}(g,r[0]),-1);g.m.put(ctx+8,${p.cursor});`
+            ]:[]),
+            `g.owns=false;eq(${n}(g,r[0]),-1);g.owns=true;g.m.put(sp+48,ctx+4);eq(${n}(g,r[0]),-1);g.m.put(sp+48,ctx);`,
+            `g.m.put(${p.actorSlot},16);eq(${n}(g,r[0]),-1);g.m.put(${p.actorSlot},0);g.m.put(${p.savedOption},254);eq(${n}(g,r[0]),-1);`,
+            `g.m.put(${p.savedOption},255);r[2]=75;r[0]=bank+75;g.m.put(a,151);eq(${n}(g,r[0]),18);`,
+            `r[2]=76;r[0]=bank+76;g.m.put(a,153);eq(${n}(g,r[0]),-1);eq(g.reads,3);`,
+            "}}"
+        ].join("\n"));
+        const run=spawnSync("java",[a],{encoding:"utf8"});
+        t.equal(run.status,0,run.stderr||String(run.error||""));
+    }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}
+console.log("native packed actor text class: two relocated 76-byte tables each for direct and compact; 38 structural denials, 48 JVM checks");
+
+function mixedFixture(z){
+    const f=bufferedFixture(z,true),root=f.root,{source,parent,base,end,runner,bufferedNameProducer:p}=root;
+    const bytes=[253,6,3,253,2,255],ids=[3,4,5],fmt=[41,42,43];
+    f.V(f.alt,...bytes); root.bytes=bytes;
+    const b={kind:"buffer-rival-starter-species",offset:p,opcode:20,target:f.at(0x1bc0)|1,params:[1,2],operands:[0,0x4002]},
+        m={kind:"message",offset:parent,opcode:12,target:root.handler|1,params:[4],operands:[source]},
+        w={kind:"message-wait",offset:parent+5,opcode:21,target:f.at(0x1c00)|1,params:[],operands:[]};
+    const q=inspect(f.r,{body:f.at(f.body)});
+    root.mixedRival={kind:"starter-rival-dialogue",base,end,runner,offset:p-15,frontier:parent+6,
+        approach:{kind:"starter-rival-approach",frontier:p-15},buffer:b,records:[null,null,null,null,null,b,m,w],
+        alternatives:ids.map(species=>({species})),direct:{offset:parent,source,cursor:parent+5},
+        directText:{source,width:bytes.length,end:source+bytes.length,placeholders:[6,2]}};
+    const names=ids.map((id,i)=>{
+        const loc=0x1d60+11*id,bytes=[fmt[i],0xff];f.V(loc,...bytes);return {id,source:f.at(loc),bytes};
+    });
+    root.mixedRivalBuffer={base,end,cursor:parent,destination:f.buffer,delta:0x1004,mode:0x03007000,
+        slot:f.at(f.slots),slotSite:f.at(0x1bc0+32),glyphSite:f.at(0x1b00+12),copyReturn:f.at(0x1bc0+48)|1,
+        runnerReturn:(runner+110)|1,save:q.save1,rows:names};
+    return f;
+}
+for(const delta of [0,0x300]){
+    const f=mixedFixture(delta),root=f.root,p=transport.prepare(f.r,root,()=>false),q=p?.proof;
+    t.ok(p);t.equal(p.size.maxOutput,19);t.deepEqual(p.size.names.map(x=>x.id),[6,2]);
+    t.equal(transport.prepare(f.r,{...root,mixedRival:undefined},()=>false),null);
+    t.equal(transport.prepare(f.r,{...root,mixedRivalBuffer:undefined},()=>false),null);
+    for(const edit of [
+        f=>f.root.mixedRivalBuffer.cursor--,f=>f.root.mixedRivalBuffer.rows[0].bytes[0]++,
+        f=>f.root.mixedRival.alternatives[0].species=33,f=>f.root.mixedRival.buffer.offset++,
+        f=>f.root.mixedRival.records[7].offset--,f=>f.root.mixedRival.directText.width++,
+        f=>{f.root.bytes[1]=2;f.root.bytes[4]=6;f.V(f.alt,...f.root.bytes);},
+        f=>{f.root.bytes[1]=1;f.V(f.alt,...f.root.bytes);}
+    ]){
+        const x=mixedFixture(delta);edit(x);t.equal(transport.prepare(x.r,x.root,()=>false),null,edit.toString());
+    }
+    t.equal(transport.prepare(f.r,root,a=>a===q.defaultMale.source),null);
+    t.equal(transport.prepare(f.r,root,a=>a===q.defaultOther.source),null);
+    const code=transport.emit(p,"mixed",{plan:0,index:3}),deny=transport.emit(p,"missing",null),
+        dir=fs.mkdtempSync(path.join(os.tmpdir(),"native-fd06-fd02-"));
+    try{
+        const file=path.join(dir,"Test.java"),b=p.buffered.buffer,sp=0x03007100,
+            [a,bb]=q.copySites,s1=0x02010000,s2=0x02020000,rival=s1+q.rivalOffset,delta=p.mixedRival.species.delta;
+        fs.writeFileSync(file,[
+            "import java.util.*; class Test {",
+            "static class NativeScriptRecords{static boolean owned=true;static boolean ownerMatches0(Game g,int i){return i==3&&owned;}}",
+            "static class Game{int[] R=new int[16]; Map<Integer,Integer> m=new HashMap<>(), data=new HashMap<>();",
+            "int reads;int copyStackWord(int a){return m.getOrDefault(R[13]+a,-1);}",
+            "boolean copyStackWordAvailable(int a){return m.containsKey(R[13]+a);}",
+            "int readProvedCartByte(int p,int b){reads++;return data.getOrDefault(p,b);}}",
+            "static void req(boolean ok,String s){if(!ok)throw new AssertionError(s);}",
+            "static void put(Game g,int a,int v){int s=(a&3)*8,w=g.m.getOrDefault(a&~3,0);g.m.put(a&~3,w&~(255<<s)|(v<<s));}",
+            ...code,...deny,
+            `static void frame(Game g,int sh){int sp=${sp}, c=${p.ctx};g.R[13]=sp;g.m.put(sp+sh+16,c);g.m.put(sp+sh+24,c);`,
+            `g.m.put(c,256);g.m.put(c+8,${p.cursor});g.m.put(c+92,${p.base});g.m.put(c+96,${p.end});g.m.put(sp+sh,${p.busy});`,
+            ...[8,12,20,28].map((o,i)=>`g.m.put(sp+sh+${o},${p.links[i]});`)," }",
+            "public static void main(String[] v){Game g=new Game();int[] r=g.R;frame(g,0);",
+            `int a=${a},b=${b},s=${p.source},dest=${q.dest},rival=${rival},male=${q.defaultMale.source},other=${q.defaultOther.source};r[4]=dest;r[5]=s;r[14]=${p.links[0]};`,
+            `g.m.put(${q.save1},${s1});g.m.put(${q.save2},${s2});put(g,${p.mixedRival.species.mode},0);`,
+            `put(g,${s1+delta},3);put(g,${s1+delta+1},0);put(g,${s2+8},0);put(g,rival,21);put(g,rival+1,255);`,
+            "put(g,b,99);put(g,b+1,255);req(!mixedPermit(g,s,a)&&g.reads==0,\"stale buffer\");",
+            "put(g,b,41);req(mixedPermit(g,s,a),\"custom rival\");req(!missingPermit(g,s,a),\"missing owner\");",
+            "put(g,rival,255);req(mixedPermit(g,s,a),\"male default\");",
+            `put(g,${s2+8},1);req(mixedPermit(g,s,a),\"other default\");put(g,${s2+8},0);`,
+            `put(g,${s1+delta},4);req(!mixedPermit(g,s,a),\"species swap\");put(g,${s1+delta},3);`,
+            "g.data.put(male,91);req(!mixedPermit(g,s,a),\"decline disputed default\");g.data.clear();",
+            "NativeScriptRecords.owned=false;req(!mixedPermit(g,s,a),\"external owner\");NativeScriptRecords.owned=true;",
+            `int sp=${sp};frame(g,12);g.m.put(sp,dest);g.m.put(sp+4,s+2);g.m.put(sp+8,${q.nestedLR});r[5]=male;r[14]=${q.nestedLR};`,
+            "req(mixedReadDefault(g,male,a)==42,\"verified recursive rival default\");",
+            `g.m.put(sp+4,s+5);req(mixedReadDefault(g,male,a)==-1,\"FD02 cannot borrow FD06\");g.m.put(sp+4,s+2);`,
+            "r[5]=other;req(mixedReadDefault(g,other,a)==-1,\"gender exact\");",
+            `put(g,${s2+8},1);req(mixedReadDefault(g,other,a)==45,\"other default\");`,
+            "put(g,b,42);req(mixedReadDefault(g,other,a)==-1,\"stale while recursive\");put(g,b,41);",
+            "r[4]++;req(mixedReadDefault(g,other,a)==-1,\"mismatched dst\");r[4]--;NativeScriptRecords.owned=false;",
+            "req(mixedReadDefault(g,other,a)==-1,\"owner false recursive\");}}"
+        ].join("\n"));
+        const result=spawnSync("java",[file],{encoding:"utf8"});
+        t.equal(result.status,0,result.stderr||String(result.error||""));
+    }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}
+console.log("mixed FD06 + FD02 direct transport: two relocations, separate default/rival buffer grants and real JVM validation");

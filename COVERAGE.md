@@ -338,10 +338,13 @@ reanudadas separadas, No devolvió el control y conservó el equipo vacío;
 Sí retiró el objeto y abrió el diálogo de entrega. Una prueba reanudada
 posterior confirmó que la rutina original añadió el inicial al equipo
 y que la suma de comprobación de su registro era válida.
-El cuadro de la entrega (F11324) se interrumpió al iniciar el siguiente
-comando del guion. Falta confirmar ese hito con un arranque en frío y
-probar combate y Guardar/Continuar. Los casos se ejecutan en el arnés JVM
-sin cargar la ROM, no en un dispositivo Android.
+Un arranque en frío con una copia del guardado también confirmó la
+entrega y conservó el guardado original; esa prueba se detuvo después
+del premio, en F11324. Una prueba reanudada posterior dibujó completo
+el mensaje de entrega y pasó la espera de la fanfarria sin otra pulsación.
+El cuadro F11682 se detuvo antes de que se dibujara el siguiente diálogo.
+Falta probar una partida nueva, combate y Guardar/Continuar. Los casos se ejecutan en el arnés JVM sin cargar la
+ROM, no en un dispositivo Android.
 
 ## Mezcla de Direct Sound
 

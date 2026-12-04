@@ -1,6 +1,6 @@
 "use strict";
 const t=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),
-    {spawnSync}=require("node:child_process"),{prepare,source}=require("../script-starter-buffer-copy");
+    {spawnSync}=require("node:child_process"),{prepare,prepareRival,source}=require("../script-starter-buffer-copy");
 const R=0x08000000;
 function fixture(z){
     const rom=Buffer.alloc(0x3800),at=p=>R+z+p,idx=p=>z+p,
@@ -47,12 +47,71 @@ for(const z of [0,0x300]){
     t.equal(prepare(f.rom,f.receipt,p=>p===q.slot),null);
     t.equal(prepare(f.rom,f.receipt,p=>p===q.rows[1].source),null);
 }
+function rivalFixture(z){
+    const f=fixture(z),{at,B,H,W,receipt:reward}=f,bind={base:reward.base,end:reward.end,runner:reward.runner},
+        p=f.p+0x20,previous=reward.buffer,vars=[0x4001,previous.operands[1],0x4042,0x4043],
+        species=reward.give.species,ids=[5,6,7],branchIds=[1,0,2],labels=[1,2,0];
+    const record=(where,opcode,target,kind,params=[],operands=[])=>{
+        B(where,opcode);W(0x400+4*opcode,target|1);let start=where+1;
+        params.forEach((n,i)=>{(n===1?B:n===2?H:W)(start,operands[i]);start+=n;});
+        return {offset:at(where),opcode,target:target|1,kind,params,operands};
+    };
+    const row=record(p,previous.opcode,previous.target,"buffer-rival-starter-species",[1,2],[0,vars[2]]);
+    const source=at(0x1900),text=record(p+4,11,at(0x1500),"message",[4],[source]),
+        wait=record(p+9,12,at(0x1580),"message-wait"),remove=record(p-5,13,at(0x1600),"remove-rival-starter-object",[2],[vars[3]]);
+    reward.records[2]=record(0x1800,11,at(0x1500),"message",[4],[at(0x1910)]);
+    reward.records[3]=record(0x1805,12,at(0x1580),"message-wait");
+    const rows=species.map((s,i)=>{
+        const start=0x1a00+i*0x30,root=at(start),other=labels[i];
+        return {root,frontier:root+20,localId:ids[i],records:[null,null,
+            ...[i,s,species[other],ids[other]].map((v,j)=>record(start+5*j,14,at(0x1680),"var",[2,2],[vars[j],v]))]};
+    });
+    const choice={...bind,kind:"offline-object-choice-proof",rows};
+    reward.give.choice=choice;
+    const offset=at(p-15),approach={...bind,kind:"starter-rival-approach",reward,frontier:offset,selector:vars[0],
+        branches:branchIds.map(i=>({selector:i,selection:rows[i]}))};
+    const alternatives=[0,1,2].map(i=>({selector:i,row:rows[labels[i]],object:ids[labels[i]],species:species[labels[i]]}));
+    const rival={...bind,kind:"starter-rival-dialogue",offset,frontier:at(p+10),approach,reward,
+        selection:{...bind,choice},buffer:row,bufferNative:reward.bufferNative,remove,
+        records:[null,null,null,remove,null,row,text,wait],alternatives,
+        direct:{offset:text.offset,source,cursor:wait.offset}};
+    return {...f,rival,p,rows};
+}
+for(const z of [0,0x300]){
+    const f=rivalFixture(z),q=prepareRival(f.rom,f.rival,()=>false);
+    t.ok(q);t.equal(q.rival,f.rival);t.equal(q.kind,"rival-starter-buffer-copy");t.equal(q.delta,0x1084);
+    t.equal(q.cursor,f.at(f.p+4));t.deepEqual(q.rows.map(r=>r.id),[4,7,1]);
+    t.equal(q.slotSite,prepare(f.rom,f.receipt,()=>false).slotSite);
+    t.equal(q.destination,prepare(f.rom,f.receipt,()=>false).destination);
+    t.equal(prepare(f.rom,f.rival,()=>false),null);
+    plans.push(q);
+    for(const bad of [
+        x=>x.rival.approach.reward={...x.rival.reward},
+        x=>x.rival.alternatives[0].row=x.rows[0],
+        x=>x.rival.alternatives[0].species=7,
+        x=>x.rival.alternatives[1].selector=x.rival.alternatives[0].selector,
+        x=>x.rival.bufferNative={...x.rival.bufferNative},
+        x=>x.rival.remove.offset++,
+        x=>x.rival.direct.cursor--,
+        x=>x.rival.frontier++,
+        x=>x.H(x.p+2,x.receipt.buffer.operands[1]),
+        x=>x.B(x.p+9,11),
+        x=>x.W(x.p+5,x.at(0x1910)),
+        x=>x.H(0x1a00+13,7),
+        x=>x.H(0x1a00+18,5)
+    ]){
+        const x=rivalFixture(z);bad(x);t.equal(prepareRival(x.rom,x.rival,()=>false),null,bad.toString());
+    }
+    t.equal(prepareRival(f.rom,f.rival,p=>p===q.slot),null);
+    t.equal(prepareRival(f.rom,f.rival,p=>p===q.rows[1].source),null);
+}
+
 if(process.argv.includes("--jvm")){
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),"native-buffer-copy-"));
     try{
         const calls=plans.map((q,i)=>
             `caseOf(${i},${[q.slot,q.destination,q.slotReturn,q.copyReturn,q.runnerReturn,q.base,q.end,q.cursor,q.mode,q.save,q.delta,
-                q.rows[0].source,q.rows[1].source].join(",")});`).join("");
+                q.rows.find(r=>r.id===1).source,q.rows.find(r=>r.id===4).source].join(",")});`).join("");
         const java=source(plans).replace("package com.gba2apk.game;","");
         const host=`import java.util.*;
         class Game {
@@ -96,4 +155,4 @@ if(process.argv.includes("--jvm")){
         const run=spawnSync("java",[file],{encoding:"utf8"});t.equal(run.status,0,run.stderr||String(run.error||""));
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
-console.log("PASS stock BUFFERSPECIES copy, two relocated layouts, 22 structural negatives"+(process.argv.includes("--jvm")?", 32 JVM guards":""));
+console.log("PASS stock player/rival BUFFERSPECIES copy, two relocated layouts each, 52 structural negatives"+(process.argv.includes("--jvm")?", 64 JVM guards":""));

@@ -106,6 +106,7 @@ jobs:
           node tools/tests/script-dialogue-rival-walk.js
           node tools/tests/script-dialogue-release.js
           node tools/tests/script-object-choice-proof.js --jvm
+          node tools/tests/script-interaction-context.js
           node tools/tests/script-starter-confirm-walk.js
           node tools/tests/script-choice-yesno.js
           node tools/tests/script-choice-results.js
@@ -116,8 +117,10 @@ jobs:
           node tools/tests/script-starter-give.js
           node tools/tests/script-starter-reward.js
           node tools/tests/script-starter-rival-approach.js
+          node tools/tests/script-starter-rival-dialogue.js
           node tools/tests/script-trainer-parser.js
           node tools/tests/trainer-party-table-proof.js
+          node tools/tests/battle-bg-textbox-proof.js
           node tools/tests/script-starter-buffer-copy.js --jvm
           node tools/tests/starter-fanfare-table.js
           node tools/tests/starter-species-growth.js --jvm
@@ -130,6 +133,7 @@ jobs:
           node tools/tests/guarded-memory-ownership.js --jvm
           node tools/tests/guarded-memory-structural.js --jvm
           node tools/tests/periodic-coordinate-claims.js --jvm --compiler
+          node tools/tests/thumb-nibble-lookup-diff.js --jvm
           node tools/tests/starter-species-tail.js --jvm
           node tools/tests/starter-national-dex.js --jvm
           node tools/tests/script-starter-stats.js
