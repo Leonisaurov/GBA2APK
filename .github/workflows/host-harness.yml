@@ -87,6 +87,7 @@ jobs:
           node tools/tests/script-post-fork-wait.js
           node tools/tests/script-map-movement-proof.js
           node tools/tests/sprite-bitmap-release.js
+          node tools/tests/sprite-reset-speculative-seed.js
           node tools/tests/background-message-text.js
           node tools/tests/owned-prefix-thumb-switch.js
           node tools/tests/dual-literal-publisher.js --jvm

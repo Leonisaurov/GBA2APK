@@ -2373,7 +2373,12 @@ if (blocks.length < maxBlocks) {
     // The verified one-hot layout is an ordinary data bank. A naked
     // pointer scan may mistake its literal address for an ARM code seed.
     // Never suppress edges derived from original instructions or roots.
-    if(prioritized.has(w)||scriptMaskBankAt(w&~1))continue;
+    const target=w&~1;
+    // Reset templates also have independent typed data ownership. Keep
+    // any explicit compiled edges into them, but do not guess an entry
+    // simply because a literal points at the template bytes.
+    if(prioritized.has(w)||scriptMaskBankAt(target)||
+        spriteReset?.plans.some(p=>target>=p.source&&target<p.source+68))continue;
     const watched=watchPointerTargets.get(w);
     if(watched)watched.rawAttempts++;
     drain([{addr:w&~1,thumb:!!(w&1),auditRoot:auditPath?"pointer-scan":undefined}],undefined,"pointer-scan");
