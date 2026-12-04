@@ -344,10 +344,12 @@ del premio, en F11324. Una prueba reanudada posterior dibujó completo
 el mensaje de entrega y pasó la espera de la fanfarria sin otra pulsación.
 El menú original de apodo recibió No; el rival caminó, mostró su primer
 diálogo y retiró su Poké Ball por la rutina nativa. El mensaje de que
-recibió su inicial ya se dibuja completo; el arnés se detiene antes de
-la segunda fanfarria. Aún no se ha verificado el primer combate ni un
-guardado después de recibir al inicial. Los casos se ejecutan en el arnés JVM sin cargar la ROM, no en
-un dispositivo Android.
+recibió su inicial se dibuja completo. La cuenta regresiva nativa
+termina, el guion devuelve el control y una prueba de Izquierda, frente
+a otra sin botones desde el mismo estado, confirma un paso del jugador.
+No se ha verificado todavía el primer combate ni un guardado después
+de recibir al inicial. Son pruebas del arnés JVM sin cargar la ROM,
+no de un dispositivo Android.
 
 Una ruta independiente arrancó sin batería ni estado, completó el prólogo,
 entró al dormitorio y distinguió un movimiento frente al control sin

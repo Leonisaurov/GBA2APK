@@ -140,8 +140,8 @@ function discover(rom,{dialogue,custody,context,placement}={},isProtected=()=>fa
         stateRead:{...dialogue.stateRead,cursor:state.offset+1,opcode:0x780a,old:savedState,live:liveState}};
 }
 
-function emitGate(q,phase,award){
-    if(q?.kind!=="rival-removal-state-proof"||!["remove","state","buffer","message"].includes(phase)||typeof award!=="function")return null;
+function emitGate(q,phase,award,extension){
+    if(q?.kind!=="rival-removal-state-proof"||!["remove","state","buffer","message","fanfare","release","release-set"].includes(phase)||typeof award!=="function")return null;
     const {n,ctx,tag,rivalTag,row,objectOffset,speciesOffset,flagOffset,flagMask,overrideTag}=q,
         limit=Math.max(n.overrideMetaOffset+4,n.templateOffset+24*n.objectCount,objectOffset+2,speciesOffset+2,flagOffset+1),
         post=phase!=="remove",next=q.followup?.[phase];
@@ -151,21 +151,52 @@ function emitGate(q,phase,award){
             next.lo!==(phase==="buffer"?q.frontier:d.direct?.offset)||
             next.hi!==(phase==="buffer"?q.frontier+3:d.direct?.cursor))return null;
     }
-    const [lo,hi]=phase==="remove"?[q.offset,q.offset+2]:phase==="state"?
-        [q.records[1].offset,q.stateRead.cursor]:[next.lo,next.hi];
+    if(phase==="fanfare"&&(extension?.kind!=="rival-fanfare-reuse"||extension.removal!==q||
+        extension.ctx!==ctx||!["base","end","runner"].every(k=>extension[k]===q[k])||
+        extension.offset!==q.dialogue.frontier||extension.offset!==q.followup?.message?.hi+1||
+        extension.frontier!==extension.offset+4||extension.heldCursor!==extension.offset+3||
+        extension.records?.length!==2||extension.records[0]?.offset!==extension.offset||
+        extension.records[0].kind!=="play-starter-fanfare"||extension.records[0].params?.join()!=="2"||
+        extension.records[0].operands?.join()!==String(extension.first?.song)||
+        extension.records[1]?.offset!==extension.heldCursor||extension.records[1].kind!=="wait-starter-fanfare"||
+        extension.records[1].params?.length!==0||extension.records[1].operands?.length!==0))return null;
+    const releasing=phase==="release"||phase==="release-set",isSet=phase==="release-set",
+        final=releasing?extension:null,f=final?.flag,taken=isSet?final?.taken:null;
+    if(releasing&&(final?.kind!=="starter-rival-field-release"||final.removal!==q||
+        final.fanfare?.removal!==q||final.fanfare.frontier!==final.offset||final.dialogue!==q.dialogue||
+        final.ctx!==ctx||!["base","end","runner"].every(k=>final[k]===q[k])||
+        final.records?.length!==5||!final.records.every((r,i)=>r.offset===final.offset+[0,5,8,14,15][i])||
+        final.frontier!==final.offset+16||!Number.isInteger(f?.offset)||f.offset<4||f.offset>=0x6000||
+        !Number.isInteger(f.id)||f.id===q.flag||f.id===q.custody?.flag||
+        f.mask!==(1<<(f.id&7))||f.offset-(f.id>>>3)!==q.flagOffset-(q.flag>>>3)||
+        f.mode!==q.mode||f.save!==n.save||f.requiredClear!==0))return null;
+    if(isSet&&(!taken||taken.offset!==final.excludedBranch||taken.offset!==final.frontier||
+        taken.resume!==final.records[3].offset||taken.frontier!==taken.offset+6||
+        taken.records?.length!==2||taken.records[0]?.offset!==taken.offset||taken.records[1]?.offset!==taken.offset+5||
+        taken.records[0].kind!=="var"||taken.records[0].params?.join()!=="2,2"||
+        taken.records[0].operands?.join()!==[taken.variable,1].join()||taken.value!==1||
+        taken.records[1].kind!=="return"||taken.records[1].params?.length!==0||taken.records[1].operands?.length!==0))return null;
+    const [lo,hi]=final?[final.offset,final.frontier-1]:phase==="remove"?[q.offset,q.offset+2]:phase==="state"?
+        [q.records[1].offset,q.stateRead.cursor]:phase==="fanfare"?[extension.offset,extension.heldCursor]:[next.lo,next.hi];
     return name=>{
         if(!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name))throw new TypeError("invalid rival removal owner");
         return award(name+"Award")+"\n"+[
             `private static boolean ${name}(Game g){int sp=g.R[13],d=${hex(ctx)}-sp;`,
             `if(!${name}Award(g)||!g.copyStackWordAvailable(d)||!g.copyStackWordAvailable(d+8)||!g.copyStackWordAvailable(d+92)||!g.copyStackWordAvailable(d+96)||`,
-            `(g.copyStackWord(d)&65535)!=256||g.copyStackWord(d+92)!=${hex(q.base)}||g.copyStackWord(d+96)!=${hex(q.end)})return false;`,
-            `int pc=g.copyStackWord(d+8);if(pc<${hex(lo)}||pc>${hex(hi)}||!g.copyStackWordAvailable(${hex(n.save)}-sp))return false;`,
-            `int s=g.copyStackWord(${hex(n.save)}-sp);if((s&3)!=0||s<0x02000000||s>0x02040000-${limit}||`,
+            `g.copyStackWord(d+92)!=${hex(q.base)}||g.copyStackWord(d+96)!=${hex(q.end)})return false;`,
+            `int pc=g.copyStackWord(d+8),vm=g.copyStackWord(d)&65535;if(!g.copyStackWordAvailable(${hex(n.save)}-sp))return false;`,
+            ...(taken?[
+                `if(vm==256){if(pc<${hex(lo)}||pc>${hex(hi)})return false;}`,
+                `else if(vm==257){if(pc<${hex(taken.offset)}||pc>=${hex(taken.frontier)}||!g.copyStackWordAvailable(d+12)||g.copyStackWord(d+12)!=${hex(taken.resume)})return false;}`,
+                "else return false;"
+            ]:[`if(vm!=256||pc<${hex(lo)}||pc>${hex(hi)})return false;`]),
+            `int s=g.copyStackWord(${hex(n.save)}-sp);if((s&3)!=0||s<0x02000000||s>0x02040000-${Math.max(limit,f?f.offset+1:0)}||`,
             `!g.copyStackWordAvailable(((s+${objectOffset})&~3)-sp)||!g.copyStackWordAvailable(((s+${speciesOffset})&~3)-sp)||
             !g.copyStackWordAvailable(((s+${flagOffset})&~3)-sp)||`,
             `g.rb(${hex(q.mode)})!=0||g.rh(s+${objectOffset})!=${q.actor}||g.rh(s+${speciesOffset})!=${q.species}||`,
             `(g.rb(s+${flagOffset})&${flagMask})!=${post?flagMask:0}||!g.copyStackWordAvailable(s+${n.overrideMetaOffset}-sp)||`,
             `g.copyStackWord(s+${n.overrideMetaOffset}-sp)==${hex(overrideTag)})return false;`,
+            ...(f?[`if(!g.copyStackWordAvailable(((s+${f.offset})&~3)-sp)||(g.rb(s+${f.offset})&${f.mask})!=${isSet?f.mask:0})return false;`]:[]),
             `int matches=0;for(int i=0;i<${n.objectCount};i++){int a=s+${n.templateOffset}+24*i-sp;`,
             "if(!g.copyStackWordAvailable(a))return false;",
             `if((g.copyStackWord(a)&255)!=${q.actor})continue;`,

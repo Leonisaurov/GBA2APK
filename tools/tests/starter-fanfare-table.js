@@ -13,7 +13,7 @@ function fixture(d){
     function row(p,opcode,target){b(p,opcode);w(base+4*opcode,target|1);return {offset:p,opcode,target:target|1};}
     const play={...row(offset+15,21,wrapper),kind:"play-starter-fanfare",params:[2],operands:[song]};
     h(play.offset+1,song);
-    const wRec={...row(offset+18,22,wait),kind:"wait-starter-fanfare",params:[],operands:[]};
+    const wRec={...row(offset+18,22,wait),kind:"wait-starter-fanfare",params:[],operands:[],nativeYield:{tag:poll|1,width:14}};
     h(wrapper,0xb500);call(wrapper+2,half);hs(wrapper+6,0x0400,0x0c00);call(wrapper+10,lookup);hs(wrapper+14,0x2000,0xbc02,0x4708);
     hs(lookup,0xb500,0x0400,0x0c03,0x2100);lit(lookup+8,2,lookup+32,table);
     hs(lookup+10,0x8810,0x4298,0xd109,0x0608,0x0e00);
@@ -29,10 +29,10 @@ function fixture(d){
     hs(task,0xb510,0x0600,0x0e04);lit(task+6,1,task+20,counter);hs(task+8,0x8808,0x2800,0xd004,0x3801,0x8008,0xe007);
     lit(task+24,0,task+44,player);call(task+26,stop);call(task+32,start);
     for(let i=0;i<14;i++)hs(table+4*i,i===match?song:280+i,i===match?duration:23+i);
-    const reward={kind:"starter-reward-suffix",give:{kind:"starter-give-native",frontier:offset},base,end:base+512,offset,
+    const reward={kind:"starter-reward-suffix",give:{kind:"starter-give-native",frontier:offset,choice:{}},base,end:base+512,offset,runner:A(0x600),
         frontier:offset+19,half,records:[null,null,null,null,play,wRec],
         fanfare:{song,lookup,table,row:table+4*match,poll:poll|1,mode2,task:task|1}};
-    return {rom,reward,h,inner,lookup,wrapper,match,song,duration,task,table,counter};
+    return {rom,reward,h,w,b,A,inner,lookup,wrapper,match,song,duration,task,table,counter};
 }
 for(const delta of [0,0x444]){
     const f=fixture(delta),prove=(r=f.reward,a)=>m.discover(f.rom,{reward:r},a),q=prove();
@@ -84,3 +84,59 @@ for(const delta of [0,0x444]){
     assert.equal(m.discover(f.rom,{reward:firstMatch})?.index,0);
 }
 console.log("starter fanfare table: 2 relocated proofs, delegated index 0 and strict remaining fence");
+
+function rivalFixture(d){
+    const f=fixture(d),original=f.reward,{base,end,runner}=original,first=m.discover(f.rom,{reward:original});
+    // Distinct selectors may use separate object identities with the very
+    // same independently authenticated choice and native award table.
+    const reward={...original,give:{...original.give},records:original.records.map(x=>x?{...x}:null)};
+    const play=f.A(0x2000),messageAt=play-6,waitAt=play-1,source=f.A(0x2400),ctx=0x03007180,bytes=[253,6,31,253,2,255];
+    const rec=(at,opcode,kind,target,params,operands)=>{
+        f.b(at,opcode);f.w(base+4*opcode,target);return {offset:at,opcode,kind,target,params,operands};
+    };
+    const message=rec(messageAt,31,"message",f.A(0x1300)|1,[4],[source]),
+        wait=rec(waitAt,32,"message-wait",f.A(0x1340)|1,[],[]);
+    f.w(messageAt+1,source);bytes.forEach((v,i)=>f.b(source+i,v));
+    f.b(play,original.records[4].opcode);f.h(play+1,f.song);f.b(play+3,original.records[5].opcode);
+    const dialogue={kind:"starter-rival-dialogue",base,end,runner,reward,frontier:play,
+        direct:{offset:messageAt,source,cursor:waitAt},directText:{source,width:bytes.length,end:source+bytes.length},
+        records:[null,null,null,null,null,null,message,wait]},
+        removal={kind:"rival-removal-state-proof",base,end,runner,ctx,dialogue,followup:{message:{lo:messageAt,hi:waitAt,records:[message,wait]}}},
+        mixed={mixedRival:{},buffered:{},direct:true,ctx,base,end,cursor:waitAt,source,bytes,size:{names:[{id:6},{id:2}]}};
+    return {...f,first,removal,mixed,play,source};
+}
+for(const d of [0,0x444]){
+    const f=rivalFixture(d),{removal,first,mixed}=f,run=(f,guard)=>m.discoverRival(f.rom,f,guard),q=run(f);
+    assert.ok(q);assert.equal(q.first,first);assert.equal(q.removal,removal);
+    assert.equal(q.offset,f.play);assert.equal(q.heldCursor,f.play+3);assert.equal(q.frontier,f.play+4);
+    assert.deepEqual(q.records.map(x=>x.kind),["play-starter-fanfare","wait-starter-fanfare"]);
+    assert.equal(q.records[1].nativeYield,removal.dialogue.reward.records[5].nativeYield);
+    assert.equal(run(f,p=>p===q.offset),null);
+    // Already-published data is not a new claim for the rival script.
+    assert.ok(run(f,p=>p===first.row||p===first.row+2));
+    assert.ok(run({...f,removal:{...removal,dialogue:{...removal.dialogue}}}));
+    for(const edit of [
+        f=>f.removal.dialogue.reward.give.choice={},
+        f=>f.removal.followup.message.hi++,
+        f=>f.mixed.ctx+=4,
+        f=>f.mixed.size.names.reverse(),
+        f=>f.mixed.cursor++,
+        f=>f.mixed.bytes[1]=2,
+        f=>f.h(f.play+1,f.song+1),
+        f=>f.b(f.play+3,21),
+        f=>f.first.duration++,
+        f=>f.h(f.first.table+4,f.song),
+        f=>f.h(f.first.row+2,f.duration+1),
+        f=>f.first.load[1]+=2,
+        f=>f.first.reward.records[5].nativeYield={tag:f.first.reward.fanfare.poll+2,width:14}
+    ]){const x=rivalFixture(d);edit(x);assert.equal(run(x),null,edit.toString());}
+    f.b(q.frontier,255);assert.deepEqual(run(f),q);
+    assert.equal(m.heldCondition(q,""),null);
+    const when=new Function("g","owner","return "+m.heldCondition(q,"owner"));
+    const g={R:Array(16).fill(0),ok:true,copyStackWordAvailable(v){return this.ok&&v===q.ctx+8-this.R[13];},
+        copyStackWord(){return this.cursor;}};
+    g.R[13]=0x03007000;g.cursor=q.heldCursor;
+    assert.ok(when(g,true));assert.ok(!when(g,false));g.cursor=q.offset;assert.ok(!when(g,true));g.cursor=q.frontier;assert.ok(!when(g,true));
+    g.cursor=q.heldCursor;g.ok=false;assert.ok(!when(g,true));
+}
+console.log("rival second fanfare reuses exact original table/poll: two relocations, scope and mutation negatives");

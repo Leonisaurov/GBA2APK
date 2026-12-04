@@ -70,6 +70,65 @@ function discover(rom,{reward,firstReader}={},isProtected=()=>false){
         delegatedFirst,load:[lookup+10,inner+44,inner+48],lookupLink:(wrapper+14)|1,matchLink:(lookup+24)|1};
 }
 
+// The later stock pair may reuse an already published table, not claim
+// new cartridge cells. Re-check the exact old bytes and native chain against
+// its emitted receipt, and tie this occurrence to the distinct mixed text.
+function discoverRival(rom,{removal,first,mixed}={},isProtected=()=>false){
+    const d=removal?.dialogue,r=d?.reward,prior=first?.reward,direct=d?.direct,witness=removal?.followup?.message,
+        message=d?.records?.[6],messageWait=d?.records?.[7],ctx=removal?.ctx,offset=d?.frontier;
+    const {base,end,runner}=d??{};
+    const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&n>0&&p>=R+0xc0&&p<=R+rom.length-n;
+    const b=p=>rom.readUInt8(p-R),h=p=>rom.readUInt16LE(p-R),w=p=>rom.readUInt32LE(p-R);
+    if(removal?.kind!=="rival-removal-state-proof"||d?.kind!=="starter-rival-dialogue"||
+        first?.kind!=="starter-fanfare-table"||r?.kind!=="starter-reward-suffix"||prior?.kind!==r.kind||
+        r.give?.kind!=="starter-give-native"||!r.give.choice||prior.give?.choice!==r.give.choice||
+        ![r,prior,removal].every(x=>x.base===base&&x.end===end&&x.runner===runner)||
+        !fit(base,end-base)||(base&3)||(end&3)||end-base<128||end-base>1024||
+        !ram(ctx,104)||(ctx&3)||!fit(offset-6,10)||isProtected(offset,4)!==false||
+        witness?.records?.length!==2||witness.records[0]!==message||witness.records[1]!==messageWait||
+        message?.kind!=="message"||message.offset!==offset-6||witness.lo!==message.offset||
+        messageWait?.kind!=="message-wait"||messageWait.offset!==offset-1||witness.hi!==messageWait.offset||
+        direct?.offset!==message.offset||direct.cursor!==messageWait.offset||direct.source!==message.operands?.[0]||
+        !mixed?.mixedRival||!mixed.buffered||mixed.direct!==true||mixed.ctx!==ctx||mixed.base!==base||mixed.end!==end||
+        mixed.cursor!==direct.cursor||mixed.source!==direct.source||mixed.size?.names?.map(x=>x.id).join()!=="6,2"||
+        !Array.isArray(mixed.bytes)||mixed.bytes.length!==d.directText?.width||mixed.bytes.at(-1)!==255||
+        d.directText.source!==direct.source||d.directText.end!==direct.source+mixed.bytes.length||
+        !fit(direct.source,mixed.bytes.length)||mixed.bytes.some((x,i)=>x!==b(direct.source+i)))return null;
+    const owns=(p,r)=>fit(p,1)&&r&&r.opcode===b(p)&&base+4*r.opcode<end&&r.target===w(base+4*r.opcode)&&(r.target&1);
+    if(!owns(message.offset,message)||!owns(messageWait.offset,messageWait)||message.params?.join()!=="4"||
+        message.operands?.length!==1||w(message.offset+1)!==direct.source||
+        messageWait.params?.length!==0||messageWait.operands?.length!==0||
+        ![r.fanfare,prior.fanfare].every(x=>x&&x.song===first.song&&x.row===first.row&&x.table===first.table)||
+        !["lookup","poll","task","mode2"].every(k=>r.fanfare[k]===prior.fanfare[k]))return null;
+    const [firstPlay,firstWait]=prior.records?.slice(4,6)??[],[play,wait]=r.records?.slice(4,6)??[];
+    if(![firstPlay,firstWait,play,wait].every(x=>x&&owns(x.offset,x))||
+        firstPlay.kind!=="play-starter-fanfare"||firstWait.kind!=="wait-starter-fanfare"||
+        play.kind!==firstPlay.kind||wait.kind!==firstWait.kind||play.target!==firstPlay.target||wait.target!==firstWait.target||
+        play.offset!==r.offset+15||wait.offset!==r.offset+18||play.params?.join()!=="2"||play.operands?.join()!==String(first.song)||
+        wait.params?.length!==0||wait.operands?.length!==0||
+        ![firstWait,wait].every(x=>x.nativeYield?.tag===r.fanfare.poll&&x.nativeYield.width===14)||
+        !owns(offset,play)||!owns(offset+3,wait)||h(offset+1)!==first.song)return null;
+    // Only revalidate the earlier already-emitted authority, including
+    // its optional delegated cell. No range becomes newly writable/readable.
+    const f=first.delegatedFirst??undefined,
+        old=discover(rom,{reward:prior,firstReader:f},(p,n)=>!!f&&p===f.address&&n===f.width);
+    if(!old||!["table","index","row","song","duration","counter","player","start","lookupLink","matchLink"].every(k=>old[k]===first[k])||
+        old.load.join()!==first.load?.join()||old.scan.length!==first.scan?.length||
+        old.scan.some((x,i)=>x.at!==first.scan[i].at||x.value!==first.scan[i].value)||
+        [[base,end-base],[runner-16,136],[direct.source,mixed.bytes.length],[prior.offset,19],
+            [old.table,56],[play.target-1,20],[wait.target-1,14],[wait.nativeYield.tag-1,14]]
+            .some(([p,n])=>overlaps(offset,4,p,n)))return null;
+    return {kind:"rival-fanfare-reuse",first,removal,mixed,base,end,runner,ctx,
+        offset,frontier:offset+4,heldCursor:offset+3,records:[{...play,offset},{...wait,offset:offset+3}],
+        targets:[play.target,wait.target,wait.nativeYield.tag]};
+}
+function heldCondition(q,owner){
+    if(q?.kind!=="rival-fanfare-reuse"||typeof owner!=="string"||!owner.trim()||
+        q.heldCursor!==q.offset+3||!ram(q.ctx,104)||(q.ctx&3))return null;
+    const ptr=hex(q.ctx+8)+"-g.R[13]";
+    return `((${owner})&&g.copyStackWordAvailable(${ptr})&&g.copyStackWord(${ptr})==${hex(q.heldCursor)})`;
+}
+
 // An independent post-award runtime owner is mandatory. Keep native branch,
 // MMIO, scheduling and countdown execution, and the original raw fallback.
 function sites(q,owner){
@@ -89,4 +148,4 @@ function source(q){
         "}return g.ldrh(p);","}","}",""].join("\n");
 }
 function emit(dir,q){require("node:fs").writeFileSync(require("node:path").join(dir,"NativeStarterFanfareTable.java"),source(q),{flag:"wx"});}
-module.exports={discover,sites,source,emit};
+module.exports={discover,discoverRival,heldCondition,sites,source,emit};

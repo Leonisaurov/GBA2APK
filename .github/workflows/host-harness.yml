@@ -119,6 +119,7 @@ jobs:
           node tools/tests/script-starter-rival-approach.js
           node tools/tests/script-starter-rival-dialogue.js
           node tools/tests/script-rival-removal-proof.js
+          node tools/tests/script-rival-field-trigger.js
           node tools/tests/script-trainer-parser.js
           node tools/tests/trainer-party-table-proof.js
           node tools/tests/battle-bg-textbox-proof.js
@@ -137,6 +138,7 @@ jobs:
           node tools/tests/thumb-nibble-lookup-diff.js --jvm
           node tools/tests/arm-word-burst-copy-proof.js
           node tools/tests/arm-burst-interworking-proof.js
+          node tools/tests/arm-burst-audit.js
           node tools/tests/starter-species-tail.js --jvm
           node tools/tests/starter-national-dex.js --jvm
           node tools/tests/script-starter-stats.js

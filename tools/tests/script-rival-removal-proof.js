@@ -1,6 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),{discover,emitGate}=require("../script-rival-removal-proof");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spawnSync}=require("node:child_process");
+const field=require("../script-starter-rival-release");
 const R=0x08000000;
 function fixture(d){
     const A=n=>R+d+n,rom=Buffer.alloc(0x6000);
@@ -108,6 +109,32 @@ for(const d of [0,0x444]){
     const mutated=prove({...f.opts,dialogue:{...f.opts.dialogue,direct:{...f.opts.dialogue.direct,cursor:q.frontier+8}}});
     assert.ok(mutated);assert.equal(emitGate(mutated,"message",()=>""),null);
     assert.equal(emitGate({...q,followup:{...q.followup,message:{...q.followup.message,hi:q.frontier+10}}},"message",()=>""),null);
+    const fanAt=q.followup.message.hi+1,song=258,extension={kind:"rival-fanfare-reuse",removal:q,ctx:q.ctx,base:q.base,end:q.end,runner:q.runner,
+        offset:fanAt,frontier:fanAt+4,heldCursor:fanAt+3,first:{song},
+        records:[{offset:fanAt,kind:"play-starter-fanfare",params:[2],operands:[song]},
+            {offset:fanAt+3,kind:"wait-starter-fanfare",params:[],operands:[]}]};
+    assert.equal(emitGate(q,"fanfare",()=>""),null);
+    assert.equal(emitGate(q,"fanfare",()=>"",{...extension,heldCursor:fanAt+4}),null);
+    assert.equal(emitGate(q,"fanfare",()=>"",{...extension,removal:{...q}}),null);
+    const at=extension.frontier,records=[0,5,8,14,15].map(i=>({offset:at+i})),
+        flag={id:0x83e,offset:q.flagOffset-(q.flag>>>3)+(0x83e>>>3),mask:64,mode:q.mode,save:q.n.save,requiredClear:0},
+        conditionRead={site:0x08022000+d,cursor:at+14,bank:0x08023003+d,zero:0,one:1,reg:0,src:0,
+            lr:0x08022001+d,runnerReturn:(q.runner+110)|1},
+        taken={offset:at+16,frontier:at+22,resume:at+14,variable:0x4070,value:1,records:[
+            {offset:at+16,kind:"var",params:[2,2],operands:[0x4070,1]},
+            {offset:at+21,kind:"return",params:[],operands:[]}]},
+        release={kind:"starter-rival-field-release",fanfare:extension,removal:q,dialogue:q.dialogue,
+            ctx:q.ctx,base:q.base,end:q.end,runner:q.runner,offset:at,frontier:at+16,excludedBranch:at+16,
+            records,flag,conditionRead,taken};
+    assert.equal(field.emitGate({...release,flag:{...flag,offset:flag.offset+1}},()=>""),null);
+    assert.equal(field.emitGate({...release,flag:{...flag,requiredClear:1}},()=>""),null);
+    assert.equal(field.emitGate({...release,fanfare:{...extension,removal:{...q}}},()=>""),null);
+    assert.equal(field.emitGate({...release,ctx:q.ctx+4},()=>""),null);
+    assert.equal(field.conditionSite({...release,conditionRead:{...conditionRead,cursor:at+15}},"true"),null);
+    assert.equal(field.emitGate({...release,taken:{...taken,resume:taken.resume+1}},()=>"","set"),null);
+    assert.equal(field.emitGate({...release,taken:{...taken,frontier:taken.frontier+1}},()=>"","set"),null);
+    assert.equal(field.emitGate({...release,taken:null},()=>"","set"),null);
+    assert.equal(field.conditionSite({...release,taken:null},"true","true"),null);
     const award=n=>`static boolean ${n}(Game g){return g.award;}`,dir=fs.mkdtempSync(path.join(os.tmpdir(),"rival-remove-java-"));
     try{
         const file=path.join(dir,"Check.java"),sp=0x03007400,s=0x02010000,arr=q.n.arena,tmp=s+q.n.templateOffset;
@@ -115,9 +142,11 @@ for(const d of [0,0x444]){
             "import java.util.*;class Check {",
             `static class Game{int[] R=new int[16];boolean award=true;Map<Integer,Integer> m=new HashMap<>();Game(){R[13]=${sp};}`,
             "int copyStackWord(int o){return m.getOrDefault(R[13]+o,-1);}boolean copyStackWordAvailable(int o){return m.containsKey(R[13]+o);}",
-            "int rb(int a){return m.getOrDefault(a,0);}int rh(int a){return rb(a);}void p(int a,int v){m.put(a,v);}}",
+            "int rb(int a){return m.getOrDefault(a,0);}int rh(int a){return rb(a);}void p(int a,int v){m.put(a,v);}int readProvedCartByte(int a,int b){return b;}}",
             emitGate(q,"remove",award)("pre"),emitGate(q,"state",award)("post"),
-            emitGate(q,"buffer",award)("buf"),emitGate(q,"message",award)("msg"),
+            emitGate(q,"buffer",award)("buf"),emitGate(q,"message",award)("msg"),emitGate(q,"fanfare",award,extension)("fan"),
+            field.emitGate(release,award)("release"),field.emitGate(release,award,"set")("releaseSet"),
+            `static int cond(Game g){int[] R=g.R;${field.conditionSite(release,"release(g)","releaseSet(g)")}return R[0];}`,
             "static void req(boolean b){if(!b)throw new AssertionError();}",
             "public static void main(String[] args){Game g=new Game();",
             `g.p(${q.ctx},256);g.p(${q.ctx+8},${q.offset});g.p(${q.ctx+92},${q.base});g.p(${q.ctx+96},${q.end});`,
@@ -139,15 +168,44 @@ for(const d of [0,0x444]){
             `g.p(${q.ctx+8},${q.frontier+3});req(buf(g)&&!msg(g));`,
             `g.p(${q.ctx+8},${q.frontier+4});req(!buf(g)&&msg(g));`,
             `g.p(${q.ctx+8},${q.frontier+9});req(msg(g)&&!buf(g));`,
-            `g.p(${q.ctx+8},${q.frontier+10});req(!msg(g)&&!buf(g));`,
+            `g.p(${q.ctx+8},${q.frontier+9});req(!fan(g));`,
+            `g.p(${q.ctx+8},${fanAt});req(!msg(g)&&!buf(g)&&fan(g));`,
+            `g.p(${q.ctx+8},${fanAt+3});req(fan(g));g.p(${q.ctx},512);req(!fan(g));g.p(${q.ctx},256);`,
+            `g.p(${arr+36},1);req(!fan(g));g.p(${arr+36},0);`,
+            `g.p(${q.ctx+8},${fanAt+4});req(!fan(g));`,
             `g.p(${q.ctx+8},${q.frontier+9});g.p(${q.ctx},512);req(!msg(g));g.p(${q.ctx},256);`,
             `g.p(${s+q.flagOffset},0);req(!msg(g));g.p(${s+q.flagOffset},${q.flagMask});`,
             `g.p(${arr+36},1);req(!msg(g));g.p(${arr+36},0);`,
             `g.p(${s+q.speciesOffset},${q.species+1});req(!msg(g));g.p(${s+q.speciesOffset},${q.species});`,
             `g.p(${arr},0);req(!msg(g));g.p(${arr},1);`,
+            `g.p(${q.ctx+8},${at});req(!release(g));g.p(${s+(flag.offset&~3)},0);req(release(g));`,
+            `g.p(${s+flag.offset},${flag.mask});req(!release(g));g.p(${s+flag.offset},0);req(release(g));`,
+            `g.p(${q.ctx+8},${at+15});req(release(g));g.p(${q.ctx+8},${at+16});req(!release(g));`,
+            `g.p(${q.ctx+8},${at+14});g.p(${q.ctx},257);req(!release(g));g.p(${q.ctx},256);`,
+            `g.p(${arr},0);req(!release(g));g.p(${arr},1);g.p(${arr+36},1);req(!release(g));g.p(${arr+36},0);`,
+            `int[] r=g.R;r[2]=${release.excludedBranch};r[3]=0;r[4]=1;r[5]=${q.ctx};r[14]=${conditionRead.lr};g.p(${sp+8},${conditionRead.runnerReturn});g.p(${conditionRead.bank},77);`,
+            `r[0]=${conditionRead.bank};req(cond(g)==0);`,
+            `for(int i:new int[]{2,3,4,5,14}){int old=r[i];r[i]=old+1;r[0]=${conditionRead.bank};req(cond(g)==77);r[i]=old;}`,
+            `g.p(${q.ctx},256|(1<<16));r[0]=${conditionRead.bank};req(cond(g)==77);g.p(${q.ctx},256);`,
+            `g.p(${q.ctx+8},${at+15});r[0]=${conditionRead.bank};req(cond(g)==77);g.p(${q.ctx+8},${at+14});`,
+            `g.p(${s+flag.offset},${flag.mask});r[0]=${conditionRead.bank};req(cond(g)==77);g.p(${s+flag.offset},0);`,
+            `g.p(${s+flag.offset},${flag.mask});g.p(${q.ctx+8},${at});req(releaseSet(g)&&!release(g));`,
+            `g.p(${q.ctx+8},${taken.offset});req(!releaseSet(g));g.p(${q.ctx},257);req(!releaseSet(g));`,
+            `g.p(${q.ctx+12},${taken.resume});req(releaseSet(g)&&!release(g));`,
+            `g.p(${q.ctx+12},${taken.resume+1});req(!releaseSet(g));g.p(${q.ctx+12},${taken.resume});`,
+            `g.p(${q.ctx+8},${taken.frontier-1});req(releaseSet(g));g.p(${q.ctx+8},${taken.frontier});req(!releaseSet(g));`,
+            `g.p(${q.ctx+8},${taken.resume});g.p(${q.ctx},256|(1<<16));req(releaseSet(g));r[3]=1;`,
+            `g.p(${conditionRead.bank+1},88);r[0]=${conditionRead.bank+1};req(cond(g)==1);`,
+            `r[0]=${conditionRead.bank};req(cond(g)==77);r[0]=${conditionRead.bank+1};r[3]=0;req(cond(g)==88);r[3]=1;`,
+            `g.p(${s+flag.offset},0);r[0]=${conditionRead.bank+1};req(cond(g)==88);g.p(${s+flag.offset},${flag.mask});`,
+            `g.p(${q.ctx},256);r[0]=${conditionRead.bank+1};req(cond(g)==88);`,
+            `g.award=false;req(!releaseSet(g));g.award=true;`,
+            `g.award=false;req(!release(g));g.award=true;`,
             "g.award=false;req(!pre(g)&&!post(g)&&!buf(g)&&!msg(g));}}"
         ].join("\n"));
         const result=spawnSync("java",[file],{encoding:"utf8"});assert.equal(result.status,0,result.stderr||String(result.error||""));
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 console.log("rival REMOVEOBJECT, C7, buffer and direct text: two relocated structural and JVM witness sets");
+
+console.log("PASS both original live flag paths, exact nested caller, condition-byte distinction and fallback");

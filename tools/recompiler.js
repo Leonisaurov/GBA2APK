@@ -678,6 +678,7 @@ const starterRewardModule=starterGiveModule?require("./script-starter-reward"):n
 const starterRivalApproachModule=starterRewardModule?require("./script-starter-rival-approach"):null;
 const starterRivalDialogueModule=starterRivalApproachModule?require("./script-starter-rival-dialogue"):null;
 const starterRivalRemovalModule=starterRivalDialogueModule?require("./script-rival-removal-proof"):null;
+const starterRivalReleaseModule=starterRivalRemovalModule?require("./script-starter-rival-release"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
@@ -4214,6 +4215,64 @@ if (javaDir) {
                                                               for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=mPlan[k];
                                                               if(active)for(const {b,n,old} of styleHooks)b.lines[n]=
                                                                 `  {int v=NativeMenuText.${option.name}(g,R[0]);${pairedStyle?`if(v<0)v=NativeMenuText.${compactOption.name}(g,R[0]);`:""}${chained?`if(v<0)v=NativeMenuText.${rivalStyle.name}(g,R[0]);`:""}if(v<0)v=NativeMenuText.${mixedStyle.name}(g,R[0]);if(v>=0)R[0]=v;else{ ${old.trim()} }}`;
+                                                              const second=after.map(removal=>starterFanfareModule.discoverRival(rom,
+                                                                {removal,first:starterFanfarePlan,mixed:mixed.r.transport},reserved));
+                                                              if(second.every(q=>q&&q.offset===second[0].offset&&q.frontier===second[0].frontier&&
+                                                                  q.records.every(r=>compiled.has(r.target)&&(!r.nativeYield||compiled.has(r.nativeYield.tag))))&&
+                                                                  hooks.every(({a,b,n})=>b.lines[n]==="  "+replacements.get(a))){
+                                                                const sz=plan.byteOwnerCode.length,firstOwner=`NativeScriptRecords.ownerMatches${idx}(g,${fanOwner})`,
+                                                                  nextOwner=`NativeScriptRecords.ownerMatches${idx}(g,${sz})`,
+                                                                  held=starterFanfareModule.heldCondition(second[0],nextOwner);
+                                                                const fs=after.map((q,k)=>starterRivalRemovalModule.emitGate(q,"fanfare",
+                                                                  starterPostModule.emitAwardGate(prompts[k].custody,prompts[k].give),second[k]));
+                                                                const together=name=>fs.map((fn,k)=>fn(name+"_"+k)).concat(
+                                                                  `private static boolean ${name}(Game g){return ${fs.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n");
+                                                                if(held&&fs.every(fn=>typeof fn==="function")&&publish([{records:second[0].records,render:together}])){
+                                                                  const shared=starterFanfareModule.sites(table,`${firstOwner}||(${held})`);
+                                                                  for(const {a,b,n} of hooks)b.lines[n]="  "+shared.get(a);
+                                                                  const released=second.map((fanfare,k)=>starterRivalReleaseModule.discover(rom,
+                                                                    {dialogue:prompts[k].rivalDialogue,fanfare},reserved));
+                                                                  const q=released[0],where=q?.conditionRead.site,edits=[];
+                                                                  if(q&&released.every(r=>r&&r.offset===q.offset&&r.frontier===q.frontier&&
+                                                                      r.conditionRead.site===where&&r.targets.every(t=>compiled.has(t)))){
+                                                                    const old=translateThumb(romU16(where-ROM_BASE),where,null),
+                                                                      existing=`R[0]=NativeScriptRecords.byte${idx}(g,R[0]);`;
+                                                                    let foreign=false;
+                                                                    if(old)for(const b of blocks){
+                                                                      if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                      for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(`  /* 0x${where.toString(16)}:`)){
+                                                                        const current=b.lines[n+1].trim();
+                                                                        if(current===old||current===existing)edits.push({b,n:n+1,shared:current===existing});
+                                                                        else foreign=true;
+                                                                      }
+                                                                    }
+                                                                    const gates=mode=>released.map((r,k)=>starterRivalReleaseModule.emitGate(
+                                                                      r,starterPostModule.emitAwardGate(prompts[k].custody,prompts[k].give),mode));
+                                                                    const each=arr=>name=>arr.map((f,k)=>f(name+"_"+k)).concat(
+                                                                      `private static boolean ${name}(Game g){return ${arr.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n");
+                                                                    const clear=gates("clear"),set=gates("set"),
+                                                                      both=q.taken&&released.every(r=>r.taken?.offset===q.taken.offset&&
+                                                                        r.taken.targets.every(t=>compiled.has(t)))&&set.every(f=>typeof f==="function");
+                                                                    const nextId=plan.byteOwnerCode.length,owner=i=>`NativeScriptRecords.ownerMatches${idx}(g,${i})`,
+                                                                      body=starterRivalReleaseModule.conditionSite(q,owner(both?nextId+2:nextId),both?owner(nextId+1):undefined);
+                                                                    if(!foreign&&edits.length&&body&&clear.every(f=>typeof f==="function")){
+                                                                      const rPlan={...plan};
+                                                                      for(const k of maps)rPlan[k]=new Map(plan[k]);
+                                                                      for(const k of sets)rPlan[k]=new Set(plan[k]);
+                                                                      rPlan.byteOwnerCode=[...plan.byteOwnerCode];
+                                                                      const owners=[{records:q.records,render:each(both?[...clear,...set]:clear)},
+                                                                        ...(both?[{records:q.taken.records,render:each(set)}]:[])];
+                                                                      if(scriptRecordsModule.admitScopedEffects(rPlan,{base:q.base,end:q.end,owners})){
+                                                                        owners.forEach(o=>o.records.forEach(r=>rPlan.commandStarts.add(r.offset)));
+                                                                        if(both)rPlan.byteOwnerCode.push(each(clear));
+                                                                        for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=rPlan[k];
+                                                                        for(const {b,n,shared} of edits)b.lines[n]="  "+(shared?
+                                                                          body.replace("v<0?g.rb(p):",`v<0?NativeScriptRecords.byte${idx}(g,p):`):body);
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
                                                             }
                                                           }
                                                         }
@@ -4387,6 +4446,7 @@ if (javaDir) {
   if(auditPath){
     const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks,
       pendingDirectAtLimit,rejectedDecodeStarts,diagnosticRom:typedCrtArg&&noCartridge?rom:null});
+    summary.armSoftwareBurstCopy=require("./arm-burst-audit").inventory(rom,entryTarget,blocks);
     const ramBiosByService={};
     for(const call of installedBiosCalls){
       const row=ramBiosByService[call.service]??{armSites:0,thumbSites:0};
