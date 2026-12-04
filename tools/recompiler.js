@@ -3198,9 +3198,14 @@ if (javaDir) {
                                           const at=parseInt(m[1],16),d=sites.get(at);
                                           if(!d)continue;
                                           const h=romU16(at-ROM_BASE);
-                                          if(h!==(0x7800|(d.plus<<6)|(d.src<<3)|d.reg)||
-                                              b.lines[i+1]!==`  ${translateThumb(h,at,null)}`)continue;
-                                          changes.push({at,b,i:i+1,line:`  R[${d.reg}]=NativeScriptRecords.byte${idx}(g,R[${d.src}]${d.plus?"+"+d.plus:""});`});
+                                          if(h!==(0x7800|(d.plus<<6)|(d.src<<3)|d.reg))continue;
+                                          const code=`R[${d.reg}]=NativeScriptRecords.byte${idx}(g,R[${d.src}]${d.plus?"+"+d.plus:""});`;
+                                          const current=b.lines[i+1],line=`  ${code}`;
+                                          // A fixed-operand proof may already own this exact byte reader.
+                                          // Accept only a canonical same-plan hook, never a conflicting hook.
+                                          if(current!==`  ${translateThumb(h,at,null)}`&&
+                                              !(current===line&&scriptRecords.sites.get(at)===code))continue;
+                                          changes.push({at,b,i:i+1,line});
                                         }
                                       });
                                       return new Set(changes.map(z=>z.at)).size===sites.size?changes:null;
