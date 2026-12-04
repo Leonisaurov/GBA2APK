@@ -1,22 +1,29 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-umask 077
-repo=$(cd "$(dirname "$0")/.." && pwd)
-strict=()
-if [[ ${1-} = --strict || ${1-} = --strict-gain ]]; then strict=("$1"); shift; fi
-if (( $# > 1 )); then echo "Usage: $0 [--strict|--strict-gain] [trusted-libretro-mgba.so]" >&2; exit 2; fi
-core=()
-if (( $# )); then core=("$(realpath "$1")"); test -f "${core[0]}"; fi
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+[[ $# -le 1 ]] || { echo "Uso: $0 [mgba_libretro.so]" >&2; exit 2; }
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 j="${JAVA_HOME:+$JAVA_HOME/bin/}"
-node "$repo/tools/tests/make-direct-sound-gain.js" "$work"
-for rom in "$work"/*.gba; do
-  name=${rom%.gba}; rate=32768; [[ ${name##*/} = slowDma ]] && rate=16384
-  if ! node "$repo/tools/recompiler.js" "$rom" 180 --java-dir "$name-src" --profile "$repo/tools/profile-empty.json" --no-cartridge >"$name.log" 2>&1 ||
-     ! "${j}javac" --release 8 -d "$name-classes" "$name-src/"*.java "$repo"/java/src/com/gba2apk/game/*.java "$repo/java/FifoAudioOracleProbe.java" >>"$name.log" 2>&1; then
-    cat "$name.log" >&2; exit 1
-  fi
-  "${j}java" -cp "$name-classes" com.gba2apk.game.FifoAudioOracleProbe "$name.pcm" "$rate"
+javac=("${j}javac" --release 8)
+if ! command -v "${j}javac" >/dev/null; then
+    javac=("${j}java" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8)
+fi
+node "$root/tools/tests/direct-sound-gain-fixture.js" "$d"
+mkdir "$d/host"
+# Compile shared Java runtime once; each fixture still emits its own Program.
+first=$(find "$d" -maxdepth 1 -name 'mixed-a-both-full.gba')
+for f in "$first" "$d"/*.gba; do
+    stem="${f%.gba}"
+    [[ -d "$stem/classes" ]] && continue
+    mkdir -p "$stem/classes"
+    node "$root/tools/recompiler.js" "$f" 180 --java-dir "$stem" \
+      --profile "$root/tools/profile-empty.json" --no-cartridge --audit "$stem.audit.json"
+    if [[ "$f" == "$first" ]]; then
+        "${javac[@]}" -d "$d/host" "$stem"/*.java \
+          "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/DirectSoundPcmProbe.java"
+    fi
+    "${javac[@]}" -cp "$d/host" -d "$stem/classes" "$stem"/*.java
+    rate=4096; [[ $(basename "$stem") != mixed-* ]] || rate=32768
+    "${j}java" -cp "$stem/classes:$d/host" com.gba2apk.game.DirectSoundPcmProbe "$stem.pcm" "$rate"
 done
-python3 -B "$repo/tools/tests/compare_direct_sound_gain.py" "${strict[@]}" "$work" "${core[@]}"
+python3 "$root/tools/tests/compare_direct_sound_gain.py" "$d" "$@"

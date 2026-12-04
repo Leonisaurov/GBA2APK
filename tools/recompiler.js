@@ -646,15 +646,23 @@ const postDoorStateModule=postDoorWalks.some(x=>x.close)?require("./script-post-
 const postDoorStates=postDoorWalks.flatMap(x=>{
   if(!x.close)return [];
   const e=x.z.f.z.compact;
-  const catalog=compactCandidates.find(y=>y.compact===e)?.plan.engine.catalog;
+  const engine=compactCandidates.find(y=>y.compact===e)?.plan.engine,catalog=engine?.catalog;
   const state=postDoorStateModule.discover(rom,{close:x.close,catalog});
-  return state?[{x,state,catalog}]:[];
+  return state?[{x,state,catalog,engine}]:[];
 });
 const mapTransitionModule=postDoorStates.length?require("./script-map-transition"):null;
 const transitionTailModule=mapTransitionModule?require("./script-transition-tail"):null;
+const orientationModule=mapTransitionModule?require("./script-map-entry-orientation"):null;
+const lifecycleStateModule=mapTransitionModule?require("./script-lifecycle-state"):null;
 const originalMapTransitions=postDoorStates.flatMap(q=>{
   const warp=mapTransitionModule.discover(rom,{prior:q.state,worldPlans:worldLayout.plans});
-  return warp?[{q,warp,tail:transitionTailModule.discover(rom,{warp,catalog:q.catalog})}]:[];
+  if(!warp)return [];
+  const tail=transitionTailModule.discover(rom,{warp,catalog:q.catalog});
+  const orientation=orientationModule.discover(rom,{warp,state:q.state,engine:q.engine,
+    worldPlans:worldLayout.plans,previous:q.x.z.f.x.c.proof});
+  const lifecycle=lifecycleStateModule.discover(rom,{warp,state:q.state,engine:q.engine,
+    worldPlans:worldLayout.plans});
+  return [{q,warp,tail,orientation,lifecycle}];
 });
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
@@ -2349,7 +2357,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -3179,25 +3187,42 @@ if (javaDir) {
                                   const candidates=originalMapTransitions.filter(y=>y.q===states[0]&&
                                     y.warp.targets.every(k=>compiled.has(k)));
                                   if(candidates.length===1){
-                                    const {warp,tail}=candidates[0],sites=new Map(warp.readers.map(y=>[y.at,y])),changes=[];
-                                    blocks.forEach(b=>{
-                                      if(!(b.key&1)||b.aliasOf!==undefined)return;
-                                      for(let i=0;i+1<b.lines.length;i++){
-                                        const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[i]);
-                                        if(!m)continue;
-                                        const at=parseInt(m[1],16),d=sites.get(at);
-                                        if(!d)continue;
-                                        const h=romU16(at-ROM_BASE);
-                                        if(h!==(0x7800|(d.plus<<6)|(d.src<<3)|d.reg)||
-                                            b.lines[i+1]!==`  ${translateThumb(h,at,null)}`)continue;
-                                        changes.push({at,b,i:i+1,line:`  R[${d.reg}]=NativeScriptRecords.byte${idx}(g,R[${d.src}]${d.plus?"+"+d.plus:""});`});
-                                      }
-                                    });
-                                    const receipt=tail&&tail.targets.every(k=>compiled.has(k))?
+                                    const {warp,tail,orientation,lifecycle}=candidates[0];
+                                    const planReaders=readers=>{
+                                      const sites=new Map(readers.map(y=>[y.at,y])),changes=[];
+                                      blocks.forEach(b=>{
+                                        if(!(b.key&1)||b.aliasOf!==undefined)return;
+                                        for(let i=0;i+1<b.lines.length;i++){
+                                          const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[i]);
+                                          if(!m)continue;
+                                          const at=parseInt(m[1],16),d=sites.get(at);
+                                          if(!d)continue;
+                                          const h=romU16(at-ROM_BASE);
+                                          if(h!==(0x7800|(d.plus<<6)|(d.src<<3)|d.reg)||
+                                              b.lines[i+1]!==`  ${translateThumb(h,at,null)}`)continue;
+                                          changes.push({at,b,i:i+1,line:`  R[${d.reg}]=NativeScriptRecords.byte${idx}(g,R[${d.src}]${d.plus?"+"+d.plus:""});`});
+                                        }
+                                      });
+                                      return new Set(changes.map(z=>z.at)).size===sites.size?changes:null;
+                                    };
+                                    const changes=planReaders(warp.readers);
+                                    const completeTail=tail&&tail.targets.every(k=>compiled.has(k));
+                                    const receipt=completeTail?
                                       {...warp,frontier:tail.frontier,records:[...warp.records,...tail.records]}:warp;
-                                    if(new Set(changes.map(z=>z.at)).size===sites.size&&
-                                        scriptRecordsModule.admitStagedEffects(x.plan,receipt))
+                                    if(changes&&scriptRecordsModule.admitStagedEffects(x.plan,receipt)){
                                       changes.forEach(z=>{z.b.lines[z.i]=z.line;});
+                                      if(completeTail&&orientation?.targets.every(k=>compiled.has(k))&&
+                                          orientation.half===state.half){
+                                        const hooks=planReaders(orientation.readers);
+                                        if(hooks&&scriptRecordsModule.admitStagedEffects(x.plan,orientation))
+                                          hooks.forEach(z=>{z.b.lines[z.i]=z.line;});
+                                      }
+                                      if(completeTail&&lifecycle?.targets.every(k=>compiled.has(k))){
+                                        const hooks=planReaders([{...lifecycle.reader,plus:0}]);
+                                        if(hooks&&scriptRecordsModule.admitStagedEffects(x.plan,lifecycle))
+                                          hooks.forEach(z=>{z.b.lines[z.i]=z.line;});
+                                      }
+                                    }
                                   }
                                 }
                               }

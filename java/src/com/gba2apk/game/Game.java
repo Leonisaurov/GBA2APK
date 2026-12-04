@@ -2418,7 +2418,7 @@ public final class Game {
             if(++psgSamplesToSequencer==64){psgSamplesToSequencer=0;clockSquareSequencer();}
             int lr=raw16(io,0x80),ctrl=raw16(io,0x82),mix=0;
             for(int ch=0;ch<2;ch++){
-                if((ctrl&(0x300<<(4*ch)))!=0)mix+=scaleDirectSound(heldPcm[ch],ctrl,ch);
+                mix+=foldDirectSound(heldPcm[ch],ctrl,ch);
                 if(!squareOn[ch])continue;
                 int right=(lr&(0x100<<ch))!=0?(lr&7)+1:0,left=(lr&(0x1000<<ch))!=0?((lr>>>4)&7)+1:0;
                 int duty=raw16(io,SQUARE_PARAMS[ch])>>>6&3,ratio=ctrl&3;
@@ -2443,6 +2443,10 @@ public final class Game {
         // SOUNDCNT_H bits 2/3 set full gain for FIFO A/B independently.
         return sample*((sound&(4<<fifo))!=0?128:64);
     }
+    private static int foldDirectSound(int sample,int sound,int fifo){
+        int outputs=Integer.bitCount((sound>>>(8+4*fifo))&3);
+        return scaleDirectSound(sample,sound,fifo)*outputs/2;
+    }
     public int audioRate(){
         return psgStream?PSG_RATE:timerAudioRate(raw16(io,0x82));
     }
@@ -2464,7 +2468,7 @@ public final class Game {
     private void overflow(int t){
         timers[t]=raw16(io,0x100+t*4);
         if((io[0x102+t*4]&64)!=0)flag(3+t);
-        int sound=raw16(io,0x82),mix=0;
+        int sound=raw16(io,0x82),left=0,right=0;
         boolean sampled=false;
         for(int ch=0;ch<2;ch++){
             int shift=ch*4;
@@ -2475,16 +2479,16 @@ public final class Game {
             int v=popFifoSample(ch);
             heldPcm[ch]=v;
             if(request)fillAudioDma(ch);
-            mix+=scaleDirectSound(v,sound,ch);sampled=true;
+            int scaled=scaleDirectSound(v,sound,ch);
+            if((sound&(0x100<<shift))!=0)right+=scaled;
+            if((sound&(0x200<<shift))!=0)left+=scaled;
+            sampled=true;
         }
-        if(sampled&&!psgStream)enqueueAudio(clipAlignedDirectMix(mix,sound));
+        if(sampled&&!psgStream)enqueueAudio((clipDirectBus(left)+clipDirectBus(right))/2);
         if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}
     }
-    // Clamp only an aligned Direct Sound bus; don't combine separate
-    // physical stereo channels into one clipped DAC in the mono adapter.
-    private int clipAlignedDirectMix(int mix,int sound){
-        int a=(sound>>>8)&3,b=(sound>>>12)&3;
-        if(a!=0&&b!=0&&a!=b)return mix;
+    // Each physical output has its own DAC, before the host mono fold.
+    private int clipDirectBus(int mix){
         // The Direct Sound DAC ignores bit zero of the bias register.
         int bias=raw16(io,0x88)&0x3fe;
         return Math.max(-bias*32,Math.min((0x3ff-bias)*32,mix));

@@ -93,6 +93,9 @@ jobs:
           node tools/tests/script-post-door-state.js
           node tools/tests/script-map-transition.js
           node tools/tests/script-transition-tail.js
+          node tools/tests/script-map-entry-orientation.js
+          node tools/tests/script-lifecycle-state.js
+          bash java/check-direct-sound-gain.sh
           node tools/tests/map-asset-admission-audit.js
           node tools/tests/script-map-movement-proof.js
           node tools/tests/sprite-bitmap-release.js
