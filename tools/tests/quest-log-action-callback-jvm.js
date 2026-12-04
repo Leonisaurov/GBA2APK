@@ -1,6 +1,6 @@
 "use strict";
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
-const {execFileSync:run}=require("node:child_process"),{source,prepareGetter}=require("../quest-log-action-callback"),a=require("node:assert/strict");
+const {execFileSync:run}=require("node:child_process"),{source,prepareGetter,prepareText}=require("../quest-log-action-callback"),a=require("node:assert/strict");
 const java=process.env.JAVA||"java";
 for(const rel of [0,0x280]){
     const q={kind:"quest-log-action-callback",id:35,tag:0x08002001+rel,at:0x08004100+rel,table:0x08004074+rel,
@@ -22,17 +22,42 @@ for(const rel of [0,0x280]){
     rom[at-R]=8;a.equal(prepareGetter(rom,{width,action:q}),null);rom[at-R]=6;
     h(g+12,0x7801);a.equal(prepareGetter(rom,{width,action:q}),null);h(g+12,0x7800);
     w(g+32,q.event+4);a.equal(prepareGetter(rom,{width,action:q}),null);w(g+32,q.event);
+    const fn=q.tag-1,cp=R+0x3000+rel,fmt=R+0x3400+rel,row=R+0x4480+2*rel,
+        chars=R+0x5001+2*rel,dest=0x02006500+rel;
+    const many=(x,ops)=>ops.forEach((v,i)=>h(x+2*i,v));
+    const bl=(x,t)=>{const e=t-x-4;h(x,0xf000|((e>>12)&2047));h(x+2,0xf800|((e>>1)&2047));};
+    const lit2=(p,r,slot,v)=>{h(p,0x4800|(r<<8)|((slot-((p+4)&~3))>>2));w(slot,v);};
+    many(fn+10,[0x1c05,0x786e,0,0x7829,0,0,0,0,0x00b1,0x1889,0x6809]);
+    bl(fn+18,fmt);lit2(fn+22,0,fn+60,dest);lit2(fn+24,2,fn+64,row);bl(fn+32,cp);
+    many(fmt,[0xb500,0x0409,0x0c09,0x2200,0,0,0xbc02,0x4708]);bl(fmt+8,fmt+20);
+    many(cp,[0xb500,0x1c03,0xe002,0x701a,0x3301,0x3101,0x780a,0x1c10,0x28ff,
+        0xd1f8,0x20ff,0x7018,0x1c18,0xbc02,0x4708]);
+    w(row,chars);
+    const menuText={sites:new Map([[cp+12,"R[2]=NativeMenuText.read(g,R[1]);"]]),exports:new Map()};
+    for(const [i,v] of [0xc1,0xce,0xff].entries()){
+        rom[chars-R+i]=v;menuText.exports.set(chars+i,{kind:i===2?"end":"glyph",expr:v});
+    }
+    const text=prepareText(rom,{action:q,getter,menuText});a(text);a.equal(text.site,fn+30);
+    a.equal(prepareText(rom,{action:q,getter,menuText},(p,n)=>p===row&&n===4),null);
+    a.equal(prepareText(rom,{action:q,getter,menuText:{...menuText,sites:new Map()}}),null);
+    rom[chars-R]=0xfc;a.equal(prepareText(rom,{action:q,getter,menuText}),null);rom[chars-R]=0xc1;
+    rom[chars-R+2]=1;a.equal(prepareText(rom,{action:q,getter,menuText}),null);rom[chars-R+2]=0xff;
+    menuText.exports.get(chars+1).expr=1;a.equal(prepareText(rom,{action:q,getter,menuText}),null);
+    menuText.exports.get(chars+1).expr=0xce;
+    const render={classAt:R+0x5600+rel,output:0x02005300+rel,descBase:R+0x5800+rel,descAt:R+0x580c+rel,
+        template:R+0x5a01+rel,copyReturn:R+0x2000+rel+37,expandReturn:R+0x2000+rel+205,
+        save2:0x03005100+rel,glyphs:[0xc1,0xce,0xc0]};
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gba-recap-action-fixture."));
     try{
         fs.writeFileSync(path.join(dir,"Probe.java"),`
-class Emitted { ${source(q,getter)} }
+class Emitted { ${source(q,getter,text,render)} }
 class Game {
  int[] R=new int[16];int reads;
  java.util.Map<Integer,Integer> mem=new java.util.HashMap<>();
  boolean copyStackWordAvailable(int o){return mem.containsKey(R[13]+o);}
  int copyStackWord(int o){return mem.get(R[13]+o);}
- int readProvedCartByte(int p,int v){if(p!=${at}||v!=6)throw new AssertionError();reads++;return v;}
- int readProvedCartWord(int at,int val){if(at!=${q.at}||val!=${q.tag})throw new AssertionError();reads++;return val;}
+ int readProvedCartByte(int p,int v){if(!((p==${at}&&v==6)||(p==${render.classAt}&&v==3)||p>=${render.template}&&p<${render.template+6}))throw new AssertionError();reads++;return v;}
+ int readProvedCartWord(int at,int val){if(!((at==${q.at}&&val==${q.tag})||(at==${row}&&val==${chars})||(at==${render.descAt}&&val==${render.template})))throw new AssertionError();reads++;return val;}
 }
 public class Probe {
  static void check(Game g,boolean tick,int expect){
@@ -43,6 +68,15 @@ public class Probe {
  static void width(Game g,int want){
     int before=g.reads;java.util.Map<Integer,Integer> old=new java.util.HashMap<>(g.mem);
     if(Emitted.width(g)!=want||g.reads-before!=(want<0?0:1)||!g.mem.equals(old))throw new AssertionError("width");
+ }
+ static void text(Game g,int want){
+    int before=g.reads;java.util.Map<Integer,Integer> old=new java.util.HashMap<>(g.mem);
+    if(Emitted.textPointer(g)!=want||g.reads-before!=(want<0?0:1)||!g.mem.equals(old))throw new AssertionError("text");
+ }
+ static void render(Game g,int site,int want){
+    int before=g.reads;java.util.Map<Integer,Integer> old=new java.util.HashMap<>(g.mem);
+    int got=site>=3?Emitted.renderGlyph(g,site==4):Emitted.renderField(g,site);
+    if(got!=want||g.reads-before!=(want<0?0:1)||!g.mem.equals(old))throw new AssertionError("render "+site+" got "+got);
  }
  public static void main(String[] x){
     for(boolean tick:new boolean[]{false,true})for(int reps:new int[]{0,3,15})for(int high:new int[]{0,2}){
@@ -70,6 +104,30 @@ public class Probe {
            int old=g.mem.remove(key);width(g,-1);g.mem.put(key,old);
         }
         for(int reg:new int[]{0,1,2,3,4,14}){r[reg]^=4;width(g,-1);r[reg]^=4;}
+        r[0]=${dest};r[1]=${row};r[2]=${row};r[5]=p+4+(tick?2:0);r[6]=0;
+        int cell=r[5]+1;
+        g.mem.put(cell&~3,0);
+        text(g,tick&&reps==0?-1:${chars});
+        g.mem.put(cell&~3,1<<((cell&3)*8));text(g,-1);g.mem.put(cell&~3,0);
+        r[6]=1;text(g,-1);r[6]=0;
+        g.mem.remove(cell&~3);text(g,-1);
+        g.mem.put(cell&~3,0);
+        int allowed=tick&&reps==0?-1:3;
+        r[14]=${render.copyReturn};r[0]=${render.classAt};r[1]=r[0];
+        render(g,0,allowed);r[6]=1;render(g,0,-1);r[6]=0;
+        r[0]=${render.output};r[2]=${render.descBase};render(g,1,allowed);
+        r[1]=${render.descAt};render(g,2,allowed<0?-1:${render.template});
+        int oldR4=r[4],oldR5=r[5];
+        r[13]-=12;
+        g.mem.put(sp-12,oldR4);g.mem.put(sp-8,oldR5);g.mem.put(sp-4,${render.expandReturn});
+        g.mem.put(${render.save2},0x02023000);g.mem.put(0x02023000,0x00ffcecd);
+        for(int i=0;i<6;i++){
+            r[5]=${render.template}+i;r[4]=${render.output}+(i>1?i:0);
+            render(g,i==1?4:3,allowed<0?-1:new int[]{253,1,0xc1,0xce,0xc0,255}[i]);}
+        r[4]++;render(g,3,-1);
+        r[4]--;g.mem.put(0x02023000,0x00fffccd);render(g,3,-1);
+
+
 
     }
  }
@@ -80,4 +138,4 @@ public class Probe {
         run(java,["-Xmx64m","-XX:ActiveProcessorCount=1","-cp",dir,"Probe"],{stdio:"inherit"});
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
-console.log("PASS relocated exact stock action start/tick, width byte incompatibility and owner rejects, preserved state");
+console.log("PASS relocated exact stock action start/tick, width and lexical pointer incompatibility, owner rejects, preserved state");

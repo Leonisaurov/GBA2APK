@@ -695,6 +695,9 @@ const trainerEncounterModule=starterTrainerParserModule?require("./script-traine
 const trainerTransitionRowModule=trainerEncounterModule?require("./trainer-transition-row"):null;
 const trainerStrengthModule=trainerTransitionRowModule?require("./trainer-transition-strength"):null;
 const trainerTransitionLutModule=trainerTransitionRowModule?require("./trainer-transition-lut"):null;
+const trainerTransitionPhaseModule=trainerTransitionLutModule?require("./trainer-transition-phases"):null;
+const trainerTransitionPrimaryTypeModule=trainerTransitionPhaseModule?require("./trainer-transition-primary-type"):null;
+const trainerTransitionPrimaryRampModule=trainerTransitionPrimaryTypeModule?require("./trainer-transition-primary-ramp"):null;
 const trainerBattleMusicModule=trainerTransitionRowModule?require("./trainer-battle-music"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
@@ -2598,7 +2601,11 @@ if (javaDir) {
     const mode=target&&starterTrainerParserModule.nominateMode9Child(rom,p.rivalEngine);
     const args={engine:p.rivalEngine,mode},sound=mode?trainerChildMusicModule.nominate(rom,args):[],
       quest=mode?trainerChildQuestModule.nominate(rom,args):[];
-    return target?[target,...sound,...quest,...(sound.length&&quest.length===2?trainerEncounterModule.nominate(rom,args):[])]:[];
+    const encounter=sound.length&&quest.length===2&&trainerEncounterModule.nominateReceipt(rom,args);
+    const phases=encounter?trainerTransitionPhaseModule.nominate(rom,encounter):[];
+    const primary=trainerTransitionPrimaryTypeModule.nominate(rom,phases);
+    return target?[target,...sound,...quest,...(encounter?encounter.targets:[]),
+      ...phases,...primary,...trainerTransitionPrimaryRampModule.nominate(rom,primary,phases)]:[];
   })??[]);
   const recapObjectCallbacks=require("./quest-log-object-callback").discover(rom).map(x=>x.target);
   const recapActionRoots=require("./quest-log-action-callback").nominate(rom);
@@ -4782,6 +4789,63 @@ ${musicSource}
                                                                                                             trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+bgmCode+"\n}\n";
                                                                                                             bgmHooks.forEach(({b,n})=>{b.lines[n]=
                                                                                                               `  {int songClass=NativeTrainerTransitionRow.battleMusicClass(g);if(songClass!=-1)R[0]=songClass;else{ ${bgmRaw} }}`;});
+                                                                                                            const phases=trainerTransitionPhaseModule.prepare(rom,lut,reserved);
+                                                                                                            if(!phases||![phases.parent,phases.child,...phases.targets].every(t=>compiled.has(t)))return;
+                                                                                                            const phaseRaw=translateThumb(0x6801,phases.site,null),phaseCode=trainerTransitionPhaseModule.source(phases,"active(g)");
+                                                                                                            if(!phaseRaw||!phaseCode)return;
+                                                                                                            const phaseRead=effectCallbacks?.sites.get(phases.site),phaseExisting=phaseRead?.base===phases.table&&
+                                                                                                              phaseRead.reg===1&&phaseRead.address===0&&phaseRead.bankReg===undefined&&!phaseRead.byte&&
+                                                                                                              phaseRead.half===undefined&&!(phaseRead.delta??0)&&phaseRead.writeback===undefined&&!phaseRead.provedPhase?
+                                                                                                                `R[1]=NativeThumbCallbacks.effect(g,R[0],${phases.table});`:null;
+                                                                                                            const phaseTag=`  /* 0x${phases.site.toString(16)}:`,phaseHooks=[];
+                                                                                                            for(const b of blocks){
+                                                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                              for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(phaseTag)){
+                                                                                                                const old=b.lines[n+1];
+                                                                                                                if(old!=="  "+phaseRaw&&(!phaseExisting||old!=="  "+phaseExisting))return;
+                                                                                                                phaseHooks.push({b,n:n+1,old:old.trim()});
+                                                                                                              }
+                                                                                                            }
+                                                                                                            if(!phaseHooks.length)return;
+                                                                                                            trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+phaseCode+"\n}\n";
+                                                                                                            phaseHooks.forEach(({b,n,old})=>{b.lines[n]=
+                                                                                                              `  {int target=NativeTrainerTransitionRow.nativePhaseDestination(g,R[0]);if(target!=-1)R[1]=target;else{ ${old} }}`;});
+                                                                                                            (()=>{
+                                                                                                              const primary=trainerTransitionPrimaryTypeModule.prepare(rom,phases,reserved);
+                                                                                                              if(!primary||!compiled.has(primary.target))return;
+                                                                                                              const sites=new Set(primary.readers.map(r=>r.site)),loads=[],seen=new Set();
+                                                                                                              for(const b of blocks){
+                                                                                                                if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                                for(let n=0;n+1<b.lines.length;n++){
+                                                                                                                  const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),at=m&&parseInt(m[1],16);
+                                                                                                                  if(!sites.has(at))continue;
+                                                                                                                  const old=translateThumb(0x6800,at,null);
+                                                                                                                  if(!old||b.lines[n+1]!=="  "+old)return;
+                                                                                                                  loads.push({b,n:n+1,at,old});seen.add(at);
+                                                                                                                }
+                                                                                                              }
+                                                                                                              const body=trainerTransitionPrimaryTypeModule.source(primary,"active(g)");
+                                                                                                              if(!body||seen.size!==sites.size)return;
+                                                                                                              trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+body+"\n}\n";
+                                                                                                              for(const {b,n,at,old} of loads)b.lines[n]=
+                                                                                                                `  {int typeFn=NativeTrainerTransitionRow.nativePrimaryTransitionType(g,R[0],0x${at.toString(16)});if(typeFn!=-1)R[0]=typeFn;else{ ${old} }}`;
+                                                                                                              const ramp=trainerTransitionPrimaryRampModule.prepare(rom,primary,reserved);
+                                                                                                              if(!ramp||![ramp.callback,...ramp.targets].every(t=>compiled.has(t)))return;
+                                                                                                              const rampRaw=translateThumb(0x6801,ramp.site,null),rampCode=trainerTransitionPrimaryRampModule.source(ramp,"active(g)"),
+                                                                                                                rampLoads=[],rampTag=`  /* 0x${ramp.site.toString(16)}:`;
+                                                                                                              if(!rampRaw||!rampCode)return;
+                                                                                                              for(const b of blocks){
+                                                                                                                if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                                for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(rampTag)){
+                                                                                                                  if(b.lines[n+1]!=="  "+rampRaw)return;
+                                                                                                                  rampLoads.push({b,n:n+1});
+                                                                                                                }
+                                                                                                              }
+                                                                                                              if(!rampLoads.length)return;
+                                                                                                              trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+rampCode+"\n}\n";
+                                                                                                              rampLoads.forEach(({b,n})=>{b.lines[n]=
+                                                                                                                `  {int rampFn=NativeTrainerTransitionRow.nativePrimaryRampPhase(g,R[0]);if(rampFn!=-1)R[1]=rampFn;else{ ${rampRaw} }}`;});
+                                                                                                            })();
                                                                                                           };
 
                                                                                                         }
@@ -4967,8 +5031,60 @@ ${musicSource}
                         appliedGetter=getter;
                       }
                     }
+                    const text=appliedGetter?actionModule.prepareText(rom,{action,getter:appliedGetter,menuText},priorDispatchFence):null;
+                    let appliedText=null;
+                    if(text&&compiled.has(text.copy|1)&&romU16(text.site-ROM_BASE)===0x6809){
+                      const raw=translateThumb(0x6809,text.site,null),textLoads=[];
+                      let foreignText=false,realCopierRead=false;
+                      for(const b of blocks){
+                        if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                        for(let n=0;n+1<b.lines.length;n++){
+                          const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]);
+                          const p=m?parseInt(m[1],16):-1;
+                          if(p===text.copySite&&b.lines[n+1].includes("R[2]=NativeMenuText.read(g,R[1]);"))realCopierRead=true;
+                          if(p!==text.site)continue;
+                          if(b.lines[n+1].trim()===raw)textLoads.push({b,n:n+1});else foreignText=true;
+                        }
+                      }
+                      if(realCopierRead&&!foreignText&&textLoads.length){
+                        for(const {b,n} of textLoads)b.lines[n]=
+                          `  {int v=NativeQuestLogActionCallback.textPointer(g);if(v>=0)R[1]=v;else{ ${raw} }}`;
+                        appliedText=text;
+                      }
+                    }
+                    const render=appliedText?actionModule.prepareRender(rom,{action,getter:appliedGetter,text:appliedText},
+                      priorDispatchFence,widthFence):null;
+                    let appliedRender=null;
+                    if(render&&compiled.has(render.expand|1)&&compiled.has(render.playerTag)){
+                      const pidx=thumbCallbackSites.get(render.providerRead),provider=thumbCallbackPlans[pidx];
+                      const words=new Map(render.sites.map((p,i)=>[p,{
+                        i,rd:[0,1,1,2,0][i],raw:translateThumb(romU16(p-ROM_BASE),p,null),typed:menuText?.sites.get(p)}]));
+                      const found=[],rendered=new Set();
+                      let foreignRender=false,typedProvider=false;
+                      for(const b of blocks){
+                        if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                        for(let n=0;n+1<b.lines.length;n++){
+                          const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]);
+                          const p=m?parseInt(m[1],16):-1,body=b.lines[n+1].trim();
+                          if(p===render.providerRead&&provider?.targets[1]===render.playerTag&&
+                            body===`R[0]=NativeThumbCallbacks.flag${pidx}(g,R[0]);`)typedProvider=true;
+                          const hit=words.get(p);
+                          if(!hit)continue;
+                          const nativeText=hit.i>=3&&(/^R\[[02]\]=NativeMenuText\.backgroundMessageAt[0-9]+\(g,R\[5\],0x[0-9a-f]+\);$/.test(body));
+                          if(body!==hit.raw&&!(hit.i>=3&&(body===hit.typed||nativeText))){foreignRender=true;continue;}
+                          found.push({b,n:n+1,body,...hit});rendered.add(p);
+                        }
+                      }
+                      if(typedProvider&&!foreignRender&&rendered.size===words.size){
+                        for(const {b,n,body,rd,i} of found){
+                          const method=i<3?`renderField(g,${i})`:`renderGlyph(g,${i===4})`;
+                          b.lines[n]=`  {int v=NativeQuestLogActionCallback.${method};if(v>=0)R[${rd}]=v;else{ ${body} }}`;
+                        }
+                        appliedRender=render;
+                      }
+                    }
                     questExtraOutputs.push({file:"NativeQuestLogActionCallback.java",
-                      body:"package com.gba2apk.game;\nfinal class NativeQuestLogActionCallback {\n"+actionModule.source(action,appliedGetter)+"\n}\n"});
+                      body:"package com.gba2apk.game;\nfinal class NativeQuestLogActionCallback {\n"+actionModule.source(action,appliedGetter,appliedText,appliedRender)+"\n}\n"});
                   }
                 }
               }

@@ -49,17 +49,18 @@ function prepare(rom,{quest}={},fence=()=>false){
     return native&&{kind:"rival-trainer-encounter",quest,offset,frontier:offset+1,
         records:[{offset,opcode,target,kind:"trainer-encounter",params:[],operands:[]}],...native};
 }
-function nominate(rom,{engine,mode}={}){
+function nominateReceipt(rom,{engine,mode}={}){
     const fit=(p,n)=>Number.isInteger(p)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
     const p=mode?.child+27;
     if(!engine||!fit(p-14,15)||rom.readUInt16LE(p-13-ROM)!==0x187||
         rom.readUInt16LE(p-10-ROM)!==0x800d||rom.readUInt16LE(p-8-ROM)!==2||
-        rom.readUInt8(p-5-ROM)!==1)return [];
+        rom.readUInt8(p-5-ROM)!==1)return null;
     const taken=rom.readUInt32LE(p-4-ROM);
-    if(!fit(taken,1)||overlap(taken,1,p-14,15))return [];
+    if(!fit(taken,1)||overlap(taken,1,p-14,15))return null;
     const s=engine.base+4*rom.readUInt8(p-ROM);
-    if(!fit(s,4)||s>=engine.end)return [];
+    if(!fit(s,4)||s>=engine.end)return null;
     const q=prove(rom,{tag:rom.readUInt32LE(s-ROM),mode:mode.modeRAM,flags:mode.flags});
-    return q?.targets??[];
+    return q&&{kind:"rival-trainer-encounter",...q};
 }
-module.exports={prove,prepare,nominate};
+function nominate(rom,args){return nominateReceipt(rom,args)?.targets??[];}
+module.exports={prove,prepare,nominate,nominateReceipt};

@@ -110,7 +110,109 @@ function prepareGetter(rom,{width,action}={},fence=()=>false){
     return {getter,site:getter+12,call:(call+4)|1,base:width.base,at,
         startReturn:(action.step+48)|1,tickReturn:(action.tick+36)|1};
 }
-function source(q,getter=null){
+// Link one native event variant to an already-owned stock glyph span.
+// No source byte or adjacent pointer row is published here.
+function prepareText(rom,{action,getter,menuText}={},fence=()=>false){
+    if(action?.kind!=="quest-log-action-callback"||!getter||getter.call!==((action.tag+9)|1)||
+        !(menuText?.exports instanceof Map)||!(menuText?.sites instanceof Map))return null;
+    const fn=action.tag-1,fit=(p,n)=>Number.isInteger(p)&&p>=R+0xc0&&p<=R+rom.length-n,
+        h=p=>rom.readUInt16LE(p-R),w=p=>rom.readUInt32LE(p-R),
+        eq=(p,xs)=>!(p&1)&&fit(p,2*xs.length)&&xs.every((v,i)=>v===null||h(p+2*i)===v),
+        bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+            p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1,
+        lit=(p,r)=>{
+            if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+            const a=((p+4)&~3)+4*(h(p)&255);
+            return fit(a,4)?{a,v:w(a)}:null;
+        };
+    if(bl(fn+6)!==getter.getter||
+        !eq(fn+10,[0x1c05,0x786e,null,0x7829,null,null,null,null,0x00b1,0x1889,0x6809]))return null;
+    const format=bl(fn+18),dest=lit(fn+22,0),row=lit(fn+24,2),copy=bl(fn+32);
+    if(!dest||(dest.v&3)||dest.v<0x02000000||dest.v>0x02040000-24||
+        !eq(format,[0xb500,0x0409,0x0c09,0x2200,null,null,0xbc02,0x4708])||!fit(bl(format+8),2)||
+        !eq(copy,[0xb500,0x1c03,0xe002,0x701a,0x3301,0x3101,0x780a,0x1c10,
+            0x28ff,0xd1f8,0x20ff,0x7018,0x1c18,0xbc02,0x4708])||
+        menuText.sites.get(copy+12)!=="R[2]=NativeMenuText.read(g,R[1]);"||
+        !row||(row.v&3)||!fit(row.v,4)||fence(row.v,4)!==false)return null;
+    const ptr=w(row.v),over=(a,n,b,m)=>a<b+m&&b<a+n;
+    const owners=[[fn,36],[format,16],[copy,30],[dest.a,4],[row.a,4],[action.at,4],[getter.getter,26]];
+    if(!fit(ptr,2)||owners.some(([p,n])=>over(row.v,4,p,n)))return null;
+    const tokens=require("./menu-text-lowering").decode(rom,ptr,ptr+24);
+    if(!tokens||tokens.length<2||tokens[tokens.length-1].kind!=="end"||
+        !tokens.slice(0,-1).some(x=>x.code!==0)||
+        tokens.some((t,i)=>t.address!==ptr+i||!(t.kind==="glyph"&&t.code<=246||i===tokens.length-1&&t.code===255)||
+            t.operands.length!==0||menuText.exports.get(t.address)?.kind!==t.kind||menuText.exports.get(t.address)?.expr!==t.code)||
+        [...owners,[row.v,4]].some(([p,n])=>over(ptr,tokens.length,p,n)))return null;
+    return {site:fn+30,base:row.v,ptr,dest:dest.v,copy,copySite:copy+12};
+}
+// The original recorder copies two payload bytes unchanged: this proof
+// trusts no cardinality beyond variant zero. Only the stock class 3 path
+// and its one FD01 template, not neighboring classes, enter the receipt.
+function prepareRender(rom,{action,getter,text}={},fence=()=>false,byteFence=fence){
+    if(action?.kind!=="quest-log-action-callback"||!getter||!text)return null;
+    const fn=action.tag-1,fit=(p,n)=>Number.isInteger(p)&&p>=R+0xc0&&p<=R+rom.length-n,
+        h=p=>rom.readUInt16LE(p-R),w=p=>rom.readUInt32LE(p-R),b=p=>rom.readUInt8(p-R),
+        eq=(p,xs)=>!(p&1)&&fit(p,2*xs.length)&&xs.every((v,i)=>v===null||h(p+2*i)===v),
+        bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+            p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1,
+        lit=(p,r)=>{
+            if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+            const a=((p+4)&~3)+4*(h(p)&255);
+            return fit(a,4)?{a,v:w(a)}:null;
+        }, goodRAM=(a,n)=>Number.isInteger(a)&&a>=0x02000000&&a<=0x02040000-n,
+        overlap=(a,n,b,m)=>a<b+m&&b<a+n;
+    const row=lit(fn+36,0),output=lit(fn+188,0),desc=lit(fn+190,2),expand=bl(fn+200);
+    if(!row||!desc||!output||!goodRAM(output.v,64)||!fit(row.v,1)||b(row.v)!==3||
+        (desc.v&3)||!fit(desc.v+12,4)||text.site!==fn+30||bl(fn+32)!==text.copy||
+        !eq(fn+36,[null,0x1831,0x7808,0x2805,0xd146])||
+        !eq(fn+188,[null,null,0x7809,0x0089,0x1889,0x6809,null,null,0x1caf,0x1c38,0xbcf0,0xbc02,0x4708])||
+        byteFence(row.v,1)!==false||fence(desc.v+12,4)!==false)return null;
+
+    const writeTable=action.table-4*43,slot=writeTable+4*action.id;
+    if(!fit(slot,4))return null;
+    const writer=w(slot)-1;
+    if(!eq(writer,[0xb510,0x1c02,0x1c0c,0x2000|action.id,0x1c11,null,null,0x1c02,0x2a00,0xd101,
+        0x2000,0xe00b,0x7820,0x7010,0x7860,0x7050,0x0600,0x0e00,0x2824,0xd102])||
+        !eq(writer+46,[0x1c90,0xbc10,0xbc02,0x4708]))return null;
+    const allocator=bl(writer+10);
+    if(!eq(allocator,[0xb5f0,0x1c0c,0x0400,0x0c07,null,0x7840,0x2800,0xd107,null,0x1838,0x7806])||
+        lit(allocator+8,0)?.v!==action.event||lit(allocator+16,0)?.v!==getter.base)return null;
+    const dispatches=[];
+    for(let a=allocator-0x800;a<allocator-26;a+=2){
+        if(lit(a,0)?.v===writeTable&&eq(a+2,[0x882a,0x0092,0x1812,null,0x6820,0x1d29,0x6812])&&eq(bl(a+16),[0x4710]))
+            dispatches.push(a);
+    }
+    if(!dispatches.length||dispatches.length>4)return null;
+
+    const p=expand+56,dispatch=lit(expand+20,1);
+    if(!eq(expand,[0xb530,0x1c04,0x1c0d,0x782a,0x3501,0x1c10,0x38fa,0x2805,0xd863,0x0080,null,0x1840,0x6800,0x4687])||
+        dispatch?.v!==expand+32||!fit(dispatch.v,24)||w(dispatch.v+12)!==p||
+        !eq(p,[0x7828,0x3501,null,null,0x1c01,0x1c20,null,null,0x1c04,0xe7dc])||bl(p+12)!==expand)return null;
+    const provider=bl(p+4),pool=lit(provider+6,1);
+    if(!eq(provider,[0xb500,0x280d,0xd808,null,0x0080,0x1840,0x6800,null,null,0xe002])||
+        !pool||!fit(pool.v,4*14)||!eq(bl(provider+14),[0x4700]))return null;
+    const playerTag=w(pool.v+4),player=playerTag-1,save2=lit(player,0);
+    if(!(playerTag&1)||!save2||save2.v<0x03000000||save2.v>0x03007ffc||(save2.v&3)||
+        !eq(player+2,[0x6800,0x4770]))return null;
+
+    const template=w(desc.v+12);
+    if(!fit(template,3))return null;
+    const tokens=require("./menu-text-lowering").decode(rom,template,template+64);
+    if(!tokens||tokens.length<3||tokens[0].kind!=="placeholder"||tokens[0].operands.join()!=="1"||
+        tokens.slice(1,-1).some(x=>x.kind!=="glyph"||x.code>246||x.operands.length!==0)||
+        tokens[tokens.length-1].kind!=="end"||!tokens.slice(1,-1).some(x=>x.code!==0))return null;
+    const glyphs=tokens.slice(1,-1).map(x=>x.code),len=glyphs.length+3;
+    if(glyphs.length+8>64||Array.from({length:len},(_,i)=>i).some(i=>byteFence(template+i,1)!==false))return null;
+    const code=[[fn,216],[expand,76],[provider,38],[player,6],[writer,54],[allocator,42],[pool.v,56],
+        [row.a,4],[desc.a,4],[output.a,4],[action.at,4],[text.base,4],
+        ...dispatches.map(x=>[x,20])];
+    const cells=[[row.v,1],[desc.v+12,4],[template,len]];
+    if(cells.some(([a,n],i)=>code.concat(cells.slice(i+1)).some(([b,m])=>overlap(a,n,b,m))))return null;
+    return {classAt:row.v,descBase:desc.v,descAt:desc.v+12,template,glyphs,output:output.v,save2:save2.v,
+        expand,provider,providerRead:provider+12,playerTag,playerSlot:pool.v+4,
+        copyReturn:(fn+36)|1,expandReturn:(fn+204)|1,sites:[fn+40,fn+192,fn+198,expand+6,p]};
+}
+function source(q,getter=null,text=null,render=null){
     if(q?.kind!=="quest-log-action-callback")return null;
     const out=[
         "private static int word(Game g,int o){return g.copyStackWordAvailable(o)?g.copyStackWord(o):-1;}",
@@ -145,6 +247,51 @@ function source(q,getter=null){
         "int live=word(g,"+H(q.event)+"-sp),count=live>>>16;",
         "if(live==-1||r[3]!=count||(tick?((live&255)!="+q.id+"||((live>>>8)&255)!=repeat||count<1||count>Math.max(1,repeat)):count!=0))return -1;",
         "return g.readProvedCartByte(r[0],6);}");
+    if(getter&&text)out.push(
+        "static int textPointer(Game g){int[] r=g.R;int sp=r[13],frame=word(g,16);",
+        "boolean tick=frame=="+H(getter.tickReturn)+";",
+        "if((sp&3)!=0||!(sp>=0x02000000&&sp<=0x02040000-56||sp>=0x03000000&&sp<=0x03008000-56)||",
+        "r[0]!="+H(text.dest)+"||r[1]!="+H(text.base)+"||r[2]!="+H(text.base)+"||r[6]!=0||",
+        "(!tick&&frame!="+H(getter.startReturn)+")||word(g,24)!=(tick?"+H(q.links[1])+":"+H(q.links[0])+")||",
+        "word(g,36)!="+H(q.outer)+"||word(g,44)!="+H(q.invoke)+"||word(g,"+H(q.cell)+"-sp)!="+H(q.callback)+")return -1;",
+        "int live=word(g,"+H(q.event)+"-sp),count=live>>>16,p=r[5]-4-2*count;",
+        "if(live==-1||count>15||r[4]!=(tick?"+H(q.event)+":p)||word(g,0)!=r[4])return -1;",
+        "int repeat=recordRepeat(g,sp,p);",
+        "if(repeat<0||(tick?((live&255)!="+q.id+"||((live>>>8)&255)!=repeat||count<1||count>repeat):count!=0))return -1;",
+        "int cell=r[5]+1,off=(cell&~3)-sp;",
+        "if(!g.copyStackWordAvailable(off)||((g.copyStackWord(off)>>>((cell&3)*8))&255)!=0)return -1;",
+        "return g.readProvedCartWord(r[1],"+H(text.ptr)+");}");
+    if(getter&&text&&render)out.push(
+        "private static int playbackVariant(Game g,int base,int p,int cursor,int savedR4){",
+        "int frame=word(g,base+16),sp=g.R[13];boolean tick=frame=="+H(getter.tickReturn)+";",
+        "if((!tick&&frame!="+H(getter.startReturn)+")||word(g,base)!=(tick?"+H(q.event)+":p)||word(g,base)!=savedR4||",
+        "word(g,base+24)!=(tick?"+H(q.links[1])+":"+H(q.links[0])+")||word(g,base+36)!="+H(q.outer)+"||",
+        "word(g,base+44)!="+H(q.invoke)+"||word(g,"+H(q.cell)+"-sp)!="+H(q.callback)+")return -1;",
+        "int live=word(g,"+H(q.event)+"-sp),count=live>>>16,repeat=recordRepeat(g,sp,p);",
+        "if(live==-1||repeat<0||count>15||cursor!=p+4+2*count||",
+        "(tick?((live&255)!="+q.id+"||((live>>>8)&255)!=repeat||count<1||count>repeat):count!=0))return -1;",
+        "int off=((cursor+1)&~3)-sp;",
+        "return g.copyStackWordAvailable(off)?(g.copyStackWord(off)>>>(((cursor+1)&3)*8))&255:-1;}",
+        "private static int eventRecord(Game g,int sp){int clock=word(g,"+H(q.clock)+"-sp),idx=(clock>>>8)&255;",
+        "return clock==-1||idx>31?-1:word(g,"+H(q.counter)+"+4*idx-sp);}",
+        "static int renderField(Game g,int site){int[] r=g.R;int sp=r[13],p=eventRecord(g,sp);",
+        "if((sp&3)!=0||p<0||r[6]!=0||r[14]!="+H(render.copyReturn)+"||playbackVariant(g,0,p,r[5],r[4])!=0)return -1;",
+        "if(site==0&&r[0]=="+H(render.classAt)+"&&r[1]==r[0]||site==1&&r[0]=="+H(render.output)+"&&r[1]=="+H(render.classAt)+"&&r[2]=="+H(render.descBase)+")",
+        "return g.readProvedCartByte(r[1],3);",
+        "if(site==2&&r[0]=="+H(render.output)+"&&r[1]=="+H(render.descAt)+"&&r[2]=="+H(render.descBase)+")",
+        "return g.readProvedCartWord(r[1],"+H(render.template)+");return -1;}",
+        "private static final int[] RECAP_GLYPHS={"+render.glyphs.join(",")+"};",
+        "static int renderGlyph(Game g,boolean operand){int[] r=g.R;int sp=r[13],i=r[5]-"+H(render.template)+",p=eventRecord(g,sp);",
+        "if((sp&3)!=0||p<0||r[6]!=0||i<0||i>RECAP_GLYPHS.length+2||word(g,8)!="+H(render.expandReturn)+"||",
+        "playbackVariant(g,12,p,word(g,4),word(g,0))!=0)return -1;",
+        "int name=word(g,"+H(render.save2)+"-sp),len=-1;",
+        "if(name<0x02000000||name>0x02040000-8||(name&3)!=0)return -1;",
+        "for(int k=0;k<8;k++){int at=(name+(k&~3))-sp;",
+        "if(!g.copyStackWordAvailable(at))return -1;int c=(g.copyStackWord(at)>>>((k&3)*8))&255;",
+        "if(c==255){len=k;break;}if(c>246)return -1;}",
+        "if(len<0||r[4]!="+H(render.output)+"+(i>1?len+i-2:0)||operand!=(i==1))return -1;",
+        "int v=i==0?253:i==1?1:i==RECAP_GLYPHS.length+2?255:RECAP_GLYPHS[i-2];",
+        "return g.readProvedCartByte(r[5],v);}");
     return out.join("\n");
 }
-module.exports={prepare,prepareGetter,nominate,source};
+module.exports={prepare,prepareGetter,prepareText,prepareRender,nominate,source};

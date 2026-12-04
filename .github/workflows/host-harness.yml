@@ -130,6 +130,9 @@ jobs:
           node tools/tests/script-trainer-encounter.js
           node tools/tests/trainer-transition-row.js
           node tools/tests/trainer-transition-lut.js
+          node tools/tests/trainer-transition-phases.js
+          node tools/tests/trainer-transition-primary-type.js
+          node tools/tests/trainer-transition-primary-ramp.js
           node tools/tests/trainer-transition-strength.js
           node tools/tests/audio-player-stop.js --jvm
           node tools/tests/trainer-battle-music.js

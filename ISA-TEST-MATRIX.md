@@ -1,0 +1,56 @@
+# Matriz reproducible de ARM y Thumb
+
+El arnés de escritorio prueba el traductor y el Java que genera, sin
+Android, ROMs comerciales, descargas ni perfiles por juego. La matriz
+selecciona de `tools/coverage-matrix.json` las pruebas de codificación
+y ejecución; no activa automáticamente trabajos de CI.
+
+## Cómo ejecutarla
+
+En Linux, desde la raíz del repositorio, usa Node.js 20 o posterior, Bash,
+un compilador C99 disponible como `cc` (o indicado en `CC`) y un **JDK
+completo** (p. ej., Temurin 21) con `java` y `javac` en `PATH`. Si fijas
+`JAVA_HOME`, debe apuntar al mismo JDK. Las pruebas que solicitan
+`javac --release 8` necesitan el soporte real de esa opción; no uses un
+JRE ni sustituyas `--release 8` por `-source 8 -target 8` en una
+validación oficial.
+
+```sh
+# Enumera las pruebas; no las ejecuta.
+node tools/check-isa-inventory.js --plan
+
+# Ejecuta las pruebas en serie; devuelve un código no cero si alguna falla.
+node tools/check-isa-inventory.js --verify > isa-report.json
+```
+
+El JSON conserva el estado y las líneas de evidencia por prueba; el
+inventario agrega los contadores de codificaciones. Opcional: con `jq`,
+`jq '.gates | map(.) | group_by(.status) | map({estado: .[0].status, total: length})' isa-report.json`.
+
+## Qué se midió
+
+En el árbol restaurado (base `fff13b6`, más las 48 fuentes exactas de
+pruebas recuperadas de `15472e438f7e0d82f65037fc7a29a9e3f8e09212`),
+pasaron las **25 de 25** pruebas:
+
+- Inventario: 60,176 codificaciones Thumb clasificadas, sin faltantes ni
+  admisiones fuera del inventario, y 600 pares representativos de ARM
+  repartidos en 10 familias, sin faltantes.
+- Cuatro comparadores independientes escritos en C: 171,064 casos
+  cotejados con el Java traducido (ALU/flags: 18,216; multiplicación:
+  150,592; memoria: 576; transferencias múltiples: 1,680).
+- También hay 696,320 estados de aritmética Thumb de PC/SP, 2,560 casos
+  de predicación y 2,758 vectores de registros de estado. Los 266 accesos
+  no admitidos a esos registros se reportan explícitamente.
+
+**Alcance de esa ejecución:** el entorno de recuperación tenía el módulo
+compilador del JDK 21, pero no el ejecutable `javac` ni el archivo
+`ct.sym`. Un adaptador temporal externo al repositorio invocó el módulo
+con `-source 8 -target 8` en vez de `--release 8`. El resultado confirma
+la ejecución del arnés y la generación de clases objetivo 8 con ese
+compilador, pero no comprueba el uso exclusivo de APIs de Java 8. Para
+repetir esto último, ejecuta el comando con un JDK completo, sin adaptador.
+
+La muestra ARM no es exhaustiva. Esta matriz no prueba temporización
+física, un juego entero, la compilación APK ni Android. El comparador
+externo FuzzARM no se ejecuta en esta matriz.
