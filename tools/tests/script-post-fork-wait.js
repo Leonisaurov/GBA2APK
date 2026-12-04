@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),{discover}=require("../script-post-fork-wait");
+const assert=require("node:assert/strict"),{discover,afterCompact}=require("../script-post-fork-wait");
 const ROM=0x08000000;
 function fixture(delta,opcode){
     const rom=Buffer.alloc(0x2800),A=x=>ROM+x+delta;
@@ -30,6 +30,16 @@ for(const [d,op] of [[0,17],[0x100,35]]){
     const f=fixture(d,op),p=run(f);
     assert.deepEqual(p?.records,[{offset:f.offset,opcode:op,target:f.a|1,kind:"wait-frames",params:[2],operands:[52+op]}]);
     assert.deepEqual(p.targets,[f.a|1,f.tick|1]);assert.equal(p.frontier,f.offset+3);
+    const compact={base:p.base,end:p.end,runner:p.runner,parent:p.frontier,continuation:p.frontier+8,
+        child:p.frontier+64,cart:p.frontier+120,source:p.frontier+200};
+    f.B(compact.continuation,op);f.H(compact.continuation+1,27);
+    assert.deepEqual(afterCompact(f.rom,{compact,wait:p}),{offset:compact.continuation,opcode:op,
+        target:f.a|1,kind:"wait-frames",params:[2],operands:[27]});
+    for(const alt of [{child:compact.continuation},{cart:compact.continuation},{source:compact.continuation},
+        {runner:p.runner+2},{base:p.base+4},{continuation:compact.continuation+1}])
+        assert.equal(afterCompact(f.rom,{compact:{...compact,...alt},wait:p}),null);
+    f.B(compact.continuation,op+1);
+    assert.equal(afterCompact(f.rom,{compact,wait:p}),null);
     for(const mutation of [
         x=>x.B(x.offset,op+1),x=>x.B(x.spawn.records[0].offset,op+1),
         x=>x.H(x.tick+4,0x8809),x=>x.H(x.tick+14,0xd004),

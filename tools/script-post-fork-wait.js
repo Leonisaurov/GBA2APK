@@ -44,4 +44,18 @@ function discover(rom,{fork,spawn}={}){
         records:[{offset,opcode:old.opcode,target:old.target,kind:"wait-frames",params:[2],operands:[h(offset+1)]}],
         targets:[old.target,resume.v]};
 }
-module.exports={discover};
+// Continue only into another command using the same fully proved
+// timed native handler; the compact CALLSTD push returns to this byte.
+function afterCompact(rom,{compact,wait}={}){
+    if(!compact||!wait||wait.records?.length!==1||compact.parent!==wait.frontier||
+        compact.base!==wait.base||compact.end!==wait.end||compact.runner!==wait.runner||
+        compact.continuation!==compact.parent+8)return null;
+    const old=wait.records[0],offset=compact.continuation,off=offset-ROM;
+    if(old.kind!=="wait-frames"||!Number.isInteger(off)||off<0xc0||off+3>rom.length||
+        rom.readUInt8(off)!==old.opcode||
+        [[compact.child,8],[compact.cart,4],[compact.source,1],[wait.base,wait.end-wait.base]]
+            .some(([p,n])=>overlap(offset,3,p,n)))return null;
+    return {offset,opcode:old.opcode,target:old.target,kind:old.kind,params:[2],
+        operands:[rom.readUInt16LE(off+1)]};
+}
+module.exports={discover,afterCompact};

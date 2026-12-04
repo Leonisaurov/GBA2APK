@@ -1,5 +1,5 @@
 "use strict";
-const a=require("node:assert/strict"),{prove,emit}=require("../script-lookahead");
+const a=require("node:assert/strict"),{prove,emit,proveParent,emitChild,emitParent}=require("../script-lookahead");
 const BASE=0x08000000;
 for(const [o,ram] of [[0,0x03000340],[0x600,0x02003200]]){
     const r=Buffer.alloc(0x2000),p=0x200+o,q=p+0x100,tag=(BASE+p)|1,site=BASE+q+6,link=(BASE+p+30)|1,
@@ -36,6 +36,57 @@ for(const [o,ram] of [[0,0x03000340],[0x600,0x02003200]]){
         method(g,R,{command0(g,p){calls.push("command");a.equal(p,addr);return hit?0xf2:g.rb(p);}});
         expected[0]=hit?0xf2:0x88;
         a.deepEqual(R,expected);a.deepEqual(calls,typed?(hit?["command"]:["command","raw"]):["raw"]);
+    }
+    const parent=BASE+p+0x300,child=parent+0x40,cart=parent+0x80,base=parent+0x100;
+    w(cart-BASE,child);
+    function record(offset,opcode,kind){
+        const target=BASE+p+0x701+opcode*2;
+        r.writeUInt8(opcode,offset-BASE);w(base-BASE+4*opcode,target);
+        return {offset,opcode,kind,target};
+    }
+    const wait=record(parent+8,0x6b,"wait"),ret=record(child+7,3,"return"),
+        button={...record(child+6,0x32,"button-wait"),nativeYield:owner},
+        std=record(parent+6,9,"standard");
+    const compact={parent,child,cart,base,end:base+0x200,continuation:parent+8,
+        buttonReturnCursor:child+7,records:[ret,button,std]};
+    const pair=proveParent(r,{compact,wait});
+    a.equal(pair.site,site);a.equal(pair.parentSite,BASE+q+26);
+    a.equal(proveParent(r,{compact,wait:{...wait,offset:wait.offset+1}}),null);
+    a.equal(proveParent(r,{compact,wait:{...wait,target:wait.target+2}}),null);
+    a.equal(proveParent(r,{compact:{...compact,buttonReturnCursor:child+6},wait}),null);
+    const patch=Buffer.from(r);patch.writeUInt8(0x6c,wait.offset-BASE);
+    a.equal(proveParent(patch,{compact,wait}),null);
+
+    for(const current of [false,true]){
+        const siteCode=current?emitChild(pair,0):emitParent(pair);
+        const run=new Function("g","R","NativeScriptRecords",siteCode.replaceAll("int ","let "));
+        const addr=current?ret.offset:wait.offset,sp=ram+0x100,ctx=ram+0x300;
+        const good=new Map([[sp,link],[ram,ctx],[ctx,2],[ctx+8,ret.offset],[ctx+16,wait.offset]]);
+        function check(change,hit){
+            const regs=Array(16).fill(0x1234),mem=new Map(good),calls=[];
+            regs[13]=sp;regs[14]=link;regs[2]=ctx;regs[0]=addr;regs[1]=4;
+            change(regs,mem);
+            const before=regs.slice(),v=current?3:0x6b;
+            const g={copyStackWord(off){return mem.get(regs[13]+off)??-1;},
+                copyStackWordAvailable(off){return mem.has(regs[13]+off);},
+                rb(x){a.equal(x,before[0]);calls.push("raw");return 0xee;},
+                readProvedCartByte(x,b){a.equal(x,addr);a.equal(b,v);calls.push("proved");return v^0x80;}};
+            run(g,regs,{command0(g,p){return g.rb(p);}});
+            before[0]=hit?v^0x80:0xee;
+            a.deepEqual(regs,before);a.deepEqual(calls,[hit?"proved":"raw"]);
+        }
+        check(()=>{},true);
+        check((r,m)=>m.set(sp,link+2),false);
+        check((r,m)=>m.set(ram,ctx+0x40),false);
+        check((r,m)=>m.set(ctx+8,ret.offset+1),false);
+        check(r=>r[0]++,false);
+        if(!current){
+            check((r,m)=>m.set(ctx+16,wait.offset+1),false);
+            check((r,m)=>m.set(ctx,0),false);
+            check((r,m)=>m.set(ctx,20),false);
+            check(r=>r[1]=0,false);
+            check((r,m)=>m.delete(ctx),false);
+        }
     }
 }
 console.log("PASS two relocated current VM cursor lookaheads, exact wait parent, local guards, and unchanged fallback");

@@ -3020,7 +3020,7 @@ if (javaDir) {
                           c.nativeYields.some(k=>!compiled.has(k.tag))||
                           scriptRecords.sites.get(c.standardSite)!==`R[1]=NativeScriptRecords.standard${index}(g,R[1]);`||
                           (plan.standard.has(c.cart)&&plan.standard.get(c.cart)!==c.child))return;
-                      compactReady.set(c.parent,compactReady.has(c.parent)?null:{c,plan});
+                      compactReady.set(c.parent,compactReady.has(c.parent)?null:{c,plan,pause});
                     }
                   }
                 }
@@ -3045,9 +3045,38 @@ if (javaDir) {
             groups.forEach(g=>{if(g)g.admitted=g.admitted.filter(r=>{
               if(r.kind!=="compact")return true;
               const x=compactReady.get(r.parent);
-              if(n.get(r.parent)!==1||!x||!scriptRecordsModule.admitStagedEffects(x.plan,x.c))return false;
-              x.plan.standard.set(x.c.cart,x.c.child);
-              x.c.records.forEach(q=>x.plan.commandStarts.add(q.offset));
+              if(n.get(r.parent)!==1||!x)return false;
+              const c=x.c,continuation=postForkWaitModule.afterCompact(rom,{compact:c,wait:x.pause});
+              const pending=[];
+              if(continuation){
+                const helper=require("./script-lookahead"),pair=helper.proveParent(rom,{compact:c,wait:continuation});
+                const index=scriptRecords.plans.indexOf(x.plan);
+                if(pair&&index>=0){
+                  const old=scriptRecords.sites.get(pair.site),
+                    legacy=old===helper.emit(pair,index)&&x.plan.lookahead;
+                  if(legacy||!old){
+                    const scopes=new Map([[pair.site,helper.emitChild(pair,legacy?index:undefined)],
+                      [pair.parentSite,helper.emitParent(pair)]]);
+                    blocks.forEach(b=>{
+                      if(!(b.key&1)||b.aliasOf!==undefined)return;
+                      for(let i=0;i+1<b.lines.length;i++){
+                        const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[i]);
+                        if(!m)continue;
+                        const at=parseInt(m[1],16),replacement=scopes.get(at);
+                        if(!replacement||romU16(at-ROM_BASE)!==0x7800)continue;
+                        const expected=at===pair.site&&legacy?old:translateThumb(0x7800,at,null);
+                        if(b.lines[i+1]==="  "+expected)pending.push({at,b,i:i+1,replacement});
+                      }
+                    });
+                  }
+                }
+              }
+              const usesPeek=new Set(pending.map(y=>y.at)).size===2;
+              if(!scriptRecordsModule.admitStagedEffects(x.plan,
+                  usesPeek?{...c,records:[...c.records,continuation]}:c))return false;
+              if(usesPeek)pending.forEach(y=>{y.b.lines[y.i]="  "+y.replacement;});
+              x.plan.standard.set(c.cart,c.child);
+              c.records.forEach(q=>x.plan.commandStarts.add(q.offset));
               return true;
             });});
           }
