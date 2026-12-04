@@ -486,7 +486,7 @@ for(const [outer,rows] of phase.nested){
   for(const a of rows)for(const target of phase.banks.get(a))effectCallbacks.targets.add(target);
   (effectCallbacks.nested??=new Map()).set(outer,rows);
 }
-let actorWaitModule=null,actorWaitArms=[];
+let actorWaitModule=null,actorWaitArms=[],phaseDelayModule=null,phaseDelayRows=[];
 if(thumbCallbacks){
   const phaseChain=require("./thumb-phase-chain").prepare(rom);
   for(const [base,rows] of phaseChain.banks){
@@ -495,6 +495,10 @@ if(thumbCallbacks){
       effectCallbacks.banks.set(base,rows);effectCallbacks.sites.set(site,plan);
       for(const target of rows)effectCallbacks.targets.add(target);
     }
+  }
+  if(noCartridge&&javaDir&&[...phaseChain.sites.values()].some(p=>p.phaseCount===5)){
+    phaseDelayModule=require("./thumb-phase-delay-table");
+    phaseDelayRows=phaseDelayModule.prove(rom,phaseChain);
   }
   if(javaDir&&[...phaseChain.sites.values()].some(p=>p.provedPhase)){
     actorWaitModule=require("./actor-wait-countdown");
@@ -682,7 +686,7 @@ const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
 const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources]):null;
 const glyphAdvances=menuTextModule?.prepareGlyphAdvances(rom);
 if(glyphAdvances)for(const [site,code] of glyphAdvances.sites)menuText.sites.set(site,code);
-const animationFenceModule=specialVarsRows.length||worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
+const animationFenceModule=phaseDelayRows.length||specialVarsRows.length||worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
   require("./cart-interval-fence"):null;
 const animationFence=animationFenceModule?.cartridgeFence(rom.length);
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
@@ -3285,6 +3289,18 @@ if (javaDir) {
         site=>site>=ROM_BASE&&site-ROM_BASE+2<=rom.length&&romU16(site-ROM_BASE)===0x5e09?
           translateThumb(0x5e09,site,null):null,
         guarded=>guarded);
+    }
+    // These immutable durations can have an independently proved actor
+    // reader in another phase family. Preserve its original fence decision
+    // and publication before fencing any new readers of the same values.
+    for(const source of new Set(phaseDelayRows.map(p=>p.source))){
+      const witnesses=phaseDelayRows.filter(p=>p.source===source);
+      if(witnesses.length!==2||animationFence.intersects(source,8))continue;
+      const rows=new Map(witnesses.map(p=>[p.site,phaseDelayModule.emit(p)]));
+      if(rows.size!==2||[...rows.values()].some(x=>!x))continue;
+      const installed=animationFenceModule.replaceOriginalThumbSites(blocks,rows,
+        at=>romU16(at-ROM_BASE)===0x5e09?translateThumb(0x5e09,at,null):null,guard=>guard);
+      if(installed)animationFence.protect(source,8);
     }
   }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,

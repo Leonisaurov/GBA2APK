@@ -97,7 +97,19 @@ jobs:
           node tools/tests/script-lifecycle-state.js
           node tools/tests/script-lifecycle-walk.js
           node tools/tests/thumb-phase-five-seven.js
+          node tools/tests/arm7tdmi-coverage.js
+          node tools/tests/arm-literal-tagged-thumb.js
+          node tools/tests/thumb-provenance.js
+          bash java/check-executable-ram.sh
+          bash java/check-bios-visual-branches.sh
+          bash java/check-arm-predicated-adr-tail.sh
+          bash java/check-thumb-empty-stack-transfer.sh
+          bash java/check-crt-executable-banks.sh
+          node tools/tests/paired-pram-colors.js
+          node tools/tests/glyph-advances.js
+          node tools/tests/thumb-phase-delay-table.js
           bash java/check-direct-sound-gain.sh
+          bash java/check-direct-sound-dac-hold.sh
           node tools/tests/map-asset-admission-audit.js
           node tools/tests/script-map-movement-proof.js
           node tools/tests/sprite-bitmap-release.js

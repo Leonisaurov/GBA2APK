@@ -2416,36 +2416,36 @@ public final class Game {
             if(psgSampleTicks!=512)continue;
             psgSampleTicks=0;
             if(++psgSamplesToSequencer==64){psgSamplesToSequencer=0;clockSquareSequencer();}
-            int lr=raw16(io,0x80),ctrl=raw16(io,0x82),mix=0;
+            int lr=raw16(io,0x80),ctrl=raw16(io,0x82),left=0,right=0;
+            int ratio=ctrl&3,psgGain=ratio==3?0:1<<ratio;
             for(int ch=0;ch<2;ch++){
-                mix+=foldDirectSound(heldPcm[ch],ctrl,ch);
+                int sample=scaleDirectSound(heldPcm[ch],ctrl,ch);
+                if((ctrl&(0x100<<(4*ch)))!=0)right+=sample;
+                if((ctrl&(0x200<<(4*ch)))!=0)left+=sample;
                 if(!squareOn[ch])continue;
-                int right=(lr&(0x100<<ch))!=0?(lr&7)+1:0,left=(lr&(0x1000<<ch))!=0?((lr>>>4)&7)+1:0;
-                int duty=raw16(io,SQUARE_PARAMS[ch])>>>6&3,ratio=ctrl&3;
-                int amplitude=squareVolume[ch]*(right+left)*(ratio==3?0:1<<ratio)*8;
-                mix+=((SQUARE_DUTY[duty]>>>squarePhase[ch])&1)!=0?amplitude:-amplitude;
+                int duty=raw16(io,SQUARE_PARAMS[ch])>>>6&3;
+                int amplitude=squareVolume[ch]*psgGain*16;
+                if(((SQUARE_DUTY[duty]>>>squarePhase[ch])&1)==0)amplitude=-amplitude;
+                if((lr&(0x100<<ch))!=0)right+=amplitude*((lr&7)+1);
+                if((lr&(0x1000<<ch))!=0)left+=amplitude*(((lr>>>4)&7)+1);
             }
             if(waveOn){
-                int right=(lr&0x400)!=0?(lr&7)+1:0,left=(lr&0x4000)!=0?((lr>>>4)&7)+1:0;
-                int v=raw16(io,0x72),scale=(v&0x8000)!=0?3:WAVE_VOLUME[v>>>13&3],
-                    ratio=ctrl&3;
-                mix+=(waveLevel*2-15)*scale*(right+left)*(ratio==3?0:1<<ratio)*2;
+                int v=raw16(io,0x72),scale=(v&0x8000)!=0?3:WAVE_VOLUME[v>>>13&3];
+                int amplitude=(waveLevel*2-15)*scale*psgGain*4;
+                if((lr&0x400)!=0)right+=amplitude*((lr&7)+1);
+                if((lr&0x4000)!=0)left+=amplitude*(((lr>>>4)&7)+1);
             }
             if(noiseOn){
-                int right=(lr&0x800)!=0?(lr&7)+1:0,left=(lr&0x8000)!=0?((lr>>>4)&7)+1:0;
-                int ratio=ctrl&3,amplitude=noiseVolume*(right+left)*(ratio==3?0:1<<ratio)*8;
-                mix+=noiseLevel!=0?amplitude:-amplitude;
+                int amplitude=(noiseLevel!=0?1:-1)*noiseVolume*psgGain*16;
+                if((lr&0x800)!=0)right+=amplitude*((lr&7)+1);
+                if((lr&0x8000)!=0)left+=amplitude*(((lr>>>4)&7)+1);
             }
-            enqueueAudio(mix);
+            enqueueAudio(foldAudioBuses(left,right));
         }
     }
     private static int scaleDirectSound(int sample,int sound,int fifo){
         // SOUNDCNT_H bits 2/3 set full gain for FIFO A/B independently.
         return sample*((sound&(4<<fifo))!=0?128:64);
-    }
-    private static int foldDirectSound(int sample,int sound,int fifo){
-        int outputs=Integer.bitCount((sound>>>(8+4*fifo))&3);
-        return scaleDirectSound(sample,sound,fifo)*outputs/2;
     }
     public int audioRate(){
         return psgStream?PSG_RATE:timerAudioRate(raw16(io,0x82));
@@ -2484,8 +2484,11 @@ public final class Game {
             if((sound&(0x200<<shift))!=0)left+=scaled;
             sampled=true;
         }
-        if(sampled&&!psgStream)enqueueAudio((clipDirectBus(left)+clipDirectBus(right))/2);
+        if(sampled&&!psgStream)enqueueAudio(foldAudioBuses(left,right));
         if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}
+    }
+    private int foldAudioBuses(int left,int right){
+        return (clipDirectBus(left)+clipDirectBus(right))/2;
     }
     // Each physical output has its own DAC, before the host mono fold.
     private int clipDirectBus(int mix){

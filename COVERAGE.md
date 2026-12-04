@@ -323,11 +323,25 @@ dos conjuntos de mosaicos, paletas y eventos. Los gráficos crudos sin
 verificación se señalan por separado. La lista no confirma que el
 cargador haya ejecutado todas las rutas ni que se dibuje el mapa.
 
-En la regresión privada de FireRed, la traducción en Java sin ROM durante
-la ejecución llegó al laboratorio: el mapa cambió en el cuadro 6500 y se
-instanciaron cinco actores. El último cuadro completo, 6502, seguía en
-negro durante el fundido. El guion de llegada se detuvo en el cuadro
-6503. Esto no prueba el renderizado del interior ni el primer combate.
+En la regresión privada de FireRed, la traducción Java sin ROM en
+ejecución cambió al laboratorio en el cuadro 6500. Apareció el interior
+en el 6509, terminó el fundido en el 6523 y el jugador quedó frente a
+Oak. La corrida en frío y la reanudada coincidieron píxel por píxel en
+los 26 cuadros del tramo nuevo. El último cuadro completo es el 6528;
+todavía no se ha verificado la elección del inicial ni el primer combate.
+
+## Mezcla de Direct Sound
+
+`bash java/check-direct-sound-gain.sh` verifica 24 combinaciones
+sintéticas, tanto en la ruta por temporizador como en la mezcla con
+PSG. Usa dos canales independientes, ambos niveles de ganancia y
+salidas izquierda, derecha, ambas y silenciadas. La salida mono es
+el promedio de ambos lados, no su suma. La prueba no exige la misma
+amplitud absoluta entre motores; admite un núcleo mGBA opcional para
+comparar la ganancia relativa y el aislamiento estéreo. El resultado
+actual es JVM, no una prueba de Android. Una prueba adicional verifica
+el recorte por lado con sesgos DAC asimétricos y la retención de
+muestras cuando los temporizadores A/B tienen frecuencias distintas.
 
 ## Cómo comprobarlo
 
