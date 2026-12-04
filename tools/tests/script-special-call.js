@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
-const {execFileSync}=require("node:child_process"),{discover,prepare,source}=require("../script-special-call");
+const {execFileSync}=require("node:child_process"),{proveDispatch,discover,prepare,source}=require("../script-special-call");
 const ROM=0x08000000;
 for(let id=0;id<2;id++){
     const r=Buffer.alloc(0x4000),delta=id*0x600,interp=0x260+delta,half=0x380+delta,
@@ -34,6 +34,16 @@ for(let id=0;id<2;id++){
     // A neighboring valid-looking callback must not be nominated.
     w(slot+4,ROM+callback+1);
     const row={offset:ROM+offset,opcode,target:ROM+handler+1,operands:[index],runner:ROM+interp,base:ROM+ops,end:ROM+stop};
+    const dispatch=proveDispatch(r,row);
+    assert.ok(dispatch);
+    assert.equal(dispatch.cell,ROM+slot);
+    assert.equal(dispatch.callback,ROM+callback+1);
+    assert.equal(dispatch.half,ROM+half);
+    assert.equal(proveDispatch(r,{...row,operands:[index+1]}),null);
+    const foreign=Buffer.from(r);
+    foreign.writeUInt16LE(0x4770,callback);
+    assert.ok(proveDispatch(foreign,row),"common ABI does not grant or constrain callback behavior");
+    assert.deepEqual(discover(foreign,[row]),[]);
     const candidates=discover(r,[row,row]);
     assert.equal(candidates.length,1);
     const c=candidates[0];

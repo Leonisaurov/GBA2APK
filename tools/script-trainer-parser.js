@@ -26,6 +26,38 @@ function nominateHandler(rom,{base,end,runner}={}){
     return tags.size===1?[...tags][0]:null;
 }
 
+// Code nomination only: the native mode-9 descriptor, not a guessed ROM
+// script address, ties this continuation to the original script engine.
+function nominateMode9Child(rom,engine){
+    const tag=nominateHandler(rom,engine);
+    if(!tag)return null;
+    const fit=(p,n)=>Number.isInteger(p)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
+    const h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
+    const eq=(p,a)=>!(p&1)&&fit(p,2*a.length)&&a.every((x,i)=>h(p+2*i)===x);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const lit=(p,i)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|i<<8))return null;
+        const at=((p+4)&~3)+4*(h(p)&255);
+        return fit(at,4)?w(at):null;
+    };
+    const config=bl(tag+5),modes=lit(config+32,1);
+    if((modes&3)||!fit(modes,36))return null;
+    const leaf=w(modes+32),parse=bl(leaf+4),desc=lit(leaf,0),child=lit(leaf+8,0);
+    if(!eq(leaf+2,[0x1c29])||!eq(leaf+10,[0xe00a])||!eq(leaf+34,[0xbc30,0xbc02,0x4708])||
+        !eq(parse,[0xb530,0x1c04,0x1c0d,0x7920,0x2806,0xd835,0x0080])||
+        !eq(parse+16,[0x1840,0x6800,0x4687])||!fit(desc,72)||(desc&3)||!fit(child,16))return null;
+    const types=[0,1,1,5,2,2,5,5,6],widths=[2,2,2,4,4,4,4,4,4],dst=[];
+    for(let i=0;i<types.length;i++){
+        const at=desc+8*i,v=w(at),n=widths[i];
+        if(!ram(v,n)||(v&(n-1))||(h(at+4)&255)!==types[i]||
+            dst.some(([p,j])=>over(p,j,v,n)))return null;
+        dst.push([v,n]);
+    }
+    if(dst[0][0]!==lit(config+8,4))return null;
+    return {handler:tag,child,leaf:leaf|1,opponent:dst[1][0]};
+}
+
 // Inputs are independently owned entry addresses, not ROM search hits.
 // This nomination grants neither approach, child script, nor battle start.
 function discover(rom,{engine,entries}={},isProtected=()=>false){
@@ -194,4 +226,4 @@ function emit(dir,q,scope){
     if(!guarded)throw new TypeError("trainer parser requires original script custody");
     require("node:fs").writeFileSync(require("node:path").join(dir,"NativeTrainerParser.java"),guarded,{flag:"wx"});
 }
-module.exports={nominateHandler,coversTypeSwitch,discover,source,sites,emit};
+module.exports={nominateHandler,nominateMode9Child,coversTypeSwitch,discover,source,sites,emit};

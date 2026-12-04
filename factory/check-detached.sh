@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-[[ $# == 1 ]] || { echo "Uso: $0 fabrica.apk" >&2; exit 2; }
+[[ $# == 1 ]] || { echo "Uso: $0 fabrica.apk | --fixtures-only" >&2; exit 2; }
+[[ $1 != --* || $1 == --fixtures-only ]] || { echo "Opción no reconocida: $1" >&2; exit 2; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
 node - "$d" <<'NODE'
@@ -24,9 +25,6 @@ opaque.writeUInt32LE(0x08000600,0x214);
 opaque.writeUInt32LE(0x1337face,0x600);
 fs.writeFileSync(d+"/opaque.gba",opaque);
 NODE
-GBA2APK_FACTORY_DETACHED=0 bash "$root/factory/test.sh" "$1" "$d/stock.apk"
-export GBA2APK_FACTORY_DETACHED=1
-bash "$root/factory/test.sh" "$1" "$d/detached.apk"
 node "$root/java/tests/fixture.js" "$d/demo-new-hash.gba"
 node -e 'const fs=require("node:fs"),p=process.argv[1],b=fs.readFileSync(p);b[b.length-1]^=1;fs.writeFileSync(p,b)' "$d/demo-new-hash.gba"
 node "$root/tools/tests/copied-interworking-boot.js" "$d/copied-bridge.gba"
@@ -38,7 +36,21 @@ node "$root/tools/tests/local-thumb-dispatch-fixture.js" "$d"
 node "$root/tools/tests/bios-visual-fixture.js" "$d"
 node "$root/tools/tests/irq-bootstrap-fixture.js" "$d"
 node "$root/tools/tests/cpuset-bank-audit.js" "$d"
-for name in unprofiled unprofiled-alt demo-new-hash copied-bridge crt-catalog records-0 records-2 records-3 records-4 font-0 font-1 text-0 text-1 local-0 local-1 local-2 local-3 local-4 thumb-local-{0..11} bios-{0..41} irq-boot-{0..1} cpuset-bank-{0..1}; do
+names=(unprofiled unprofiled-alt demo-new-hash copied-bridge crt-catalog records-0 records-2 records-3 records-4
+  font-0 font-1 text-0 text-1 local-0 local-1 local-2 local-3 local-4 thumb-local-{0..11} bios-{0..41}
+  irq-boot-{0..1} cpuset-bank-{0..1})
+for name in "${names[@]}" opaque; do
+  [[ -s "$d/$name.gba" ]] || { echo "Falta el fixture sintético: $name" >&2; exit 1; }
+done
+cmp -s "$d/unprofiled.gba" "$d/unprofiled-alt.gba" && { echo "Las dos entradas sin perfil son iguales" >&2; exit 1; }
+if [[ $1 == --fixtures-only ]]; then
+  echo "PASS: ${#names[@]} entradas positivas y una negativa generadas; no se creó ni se firmó ningún APK"
+  exit 0
+fi
+GBA2APK_FACTORY_DETACHED=0 bash "$root/factory/test.sh" "$1" "$d/stock.apk"
+export GBA2APK_FACTORY_DETACHED=1
+bash "$root/factory/test.sh" "$1" "$d/detached.apk"
+for name in "${names[@]}"; do
   bash "$root/factory/test.sh" "$1" "$d/$name.apk" "$d/$name.gba"
   cmp <(unzip -Z1 "$d/$name.apk" | sort) <(printf 'AndroidManifest.xml\nclasses.dex\n')
 done

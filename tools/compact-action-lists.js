@@ -62,7 +62,7 @@ function inspect(b,load,provePages=false){
        ((shape.v|subtype.v)&3)||shape.v===subtype.v)return null;
     const rows=[];
     for(let i=0;i<bytes;i+=4){
-        const row=Array.from(b.subarray(off+i,off+i+4)),e=row.indexOf(7);
+        const row=Array.from({length:4},(_,j)=>b.readUInt8(off+i+j)),e=row.indexOf(7);
         if(row.some((v,j)=>v>7||e>=0&&j>e&&v!==0))return null;
         rows.push(Object.freeze(e===-1?row:row.slice(0,e+1)));
     }

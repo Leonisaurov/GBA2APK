@@ -689,6 +689,7 @@ const starterRivalOakFaceModule=starterRivalBattleTextModule?require("./script-r
 const starterRivalBattleDispatchModule=starterRivalOakFaceModule?require("./script-rival-battle-dispatch"):null;
 const starterRivalFinalApproachModule=starterRivalBattleDispatchModule?require("./script-rival-battle-final-approach"):null;
 const starterTrainerParserModule=starterRivalFinalApproachModule?require("./script-trainer-parser"):null;
+const trainerChildMusicModule=starterTrainerParserModule?require("./script-trainer-child-music"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
@@ -2571,8 +2572,10 @@ if (javaDir) {
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
   const trainerHandlerRoots=originalMapTransitions.flatMap(y=>y.linked?.prompts.flatMap(p=>{
-    const target=p.rivalDialogue&&starterTrainerParserModule?.nominateHandler(rom,p.rivalEngine);
-    return target?[target]:[];
+    if(!p.rivalDialogue||!starterTrainerParserModule)return [];
+    const target=starterTrainerParserModule.nominateHandler(rom,p.rivalEngine);
+    const mode=target&&starterTrainerParserModule.nominateMode9Child(rom,p.rivalEngine);
+    return target?[target,...(mode?trainerChildMusicModule.nominate(rom,{engine:p.rivalEngine,mode}):[])]:[];
   })??[]);
   const abiCallbacks=new Set([...trainerHandlerRoots,...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[]),...(y.secondText?.records.map(r=>r.target)??[]),...(y.secondText?.nativeYields.map(n=>n.tag)??[]),...(y.secondClose?.targets??[]),...(y.rival?.targets??[]),...(y.linked?.pairRecords.map(r=>r.target)??[]),...(y.linked?.third.nativeYields.map(n=>n.tag)??[]),...(y.linked?.fourth.nativeYields.map(n=>n.tag)??[]),...(y.linked?.terminal.targets??[]),
     ...(y.linked?.choice?[...y.linked.choice.rows.flatMap(row=>row.records.map(r=>r.target)),
@@ -3047,6 +3050,7 @@ if (javaDir) {
   const stagedMessageOwners=new Map(),stagedScriptReaders=new Map(),installedSpecialReadSites=new Map(),
     scriptMovementCells=[],scriptEffectCells=[],starterResultRows=[],starterRemoveRows=[],starterAcquisitionRows=[],starterNameCopies=[],starterLanguageCopies=[],starterBufferCopies=[];
   let starterFanfarePlan=null,starterTrainerPlan=null,starterTrainerScope=null;
+  let trainerChildInstall=null,trainerChildSource=null,trainerChildMusicSource=null;
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   const installedMovementReads=new Map();
   function stageNativeMovement(plan,index,compiled,t,p,prefix=[]){
@@ -4552,6 +4556,91 @@ if (javaDir) {
                                                                                                             starterTrainerParserModule.source(parser,scope)&&publish(receipts)){
                                                                                                           starterTrainerPlan=parser;starterTrainerScope=scope;
                                                                                                           for(const {b,n,body} of edits)b.lines[n]="  "+body;
+                                                                                                          // Stage behind all prior resolver owners; verify its final generated body before publishing.
+                                                                                                          trainerChildInstall=()=>{
+                                                                                                            const module=require("./script-trainer-child-motion");
+                                                                                                            const children=selection.map((x,j)=>module.prepareAbsent(rom,{
+                                                                                                              parser,approach:finale,selector:prompts[j].custody?.selector
+                                                                                                            },reserved));
+                                                                                                            if(children.some(q=>!q)||children.length!==3||
+                                                                                                                new Set(children.map(q=>q.actor.id)).size!==3)return;
+                                                                                                            const first=children[0],site=first.reader.site,hex="0x"+site.toString(16);
+                                                                                                            const byteReader=(at,rd,rn,plus=0)=>scriptRecords.sites.get(at)===
+                                                                                                              `R[${rd}]=NativeScriptRecords.byte${idx}(g,R[${rn}]${plus?"+1":""});`;
+                                                                                                            const {half:childHalf,word:childWord}=first.readers;
+                                                                                                            if(!byteReader(childHalf+4,0,2)||!byteReader(childHalf+10,1,2)||
+                                                                                                                ![[6,6,0,0],[12,5,0,0],[18,4,0,1],[24,0,2,1]].every(([off,rd,rn,plus])=>
+                                                                                                                  byteReader(childWord+off,rd,rn,plus)))return;
+                                                                                                            if(children.some(q=>q.reader.site!==site||q.reader.cell!==first.reader.cell||
+                                                                                                                q.readers.half!==childHalf||q.readers.word!==childWord||
+                                                                                                                q.records.length!==first.records.length||q.records.some((r,i)=>{
+                                                                                                                  const prior=first.records[i];
+                                                                                                                  return !compiled.has(r.target)||!["offset","opcode","target","kind"].every(k=>r[k]===prior[k])||
+                                                                                                                    !["params","operands"].every(k=>r[k].length===prior[k].length&&r[k].every((v,j)=>v===prior[k][j]));
+                                                                                                                })||
+                                                                                                                !q.targets.every(t=>compiled.has(t))))return;
+                                                                                                            const renderers=children.flatMap((child,j)=>finale.lanes.filter(l=>
+                                                                                                                l.dispatcher===selection[j]).map(l=>starterRivalTriggerModule.emitGate(triggers[j],
+                                                                                                                  l.lane.tile,"trainer-child-motion",motion[j],text[j],faces[j],
+                                                                                                                  l.lane,l,parser.records.find(r=>r.offset===l.trainer),child)));
+                                                                                                            if(renderers.length!==9||renderers.some(x=>typeof x!=="function"))return;
+                                                                                                            const prior=`  {int post=NativeScriptStarterAcquisition.read(g,R[1],${hex});if(post!=0)R[0]=post;else{ {int result=NativeScriptChoiceResults.read(g,R[1],${hex});if(result==0)result=NativeScriptChoiceRemove.read(g,R[1],${hex});if(result!=0)R[0]=result;else{ R[0]=NativeScriptSpecialVars.read(g,R[1],${hex}); }} }}`;
+                                                                                                            const found=[];
+                                                                                                            for(const b of blocks){
+                                                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                              for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(`  /* ${hex}:`)){
+                                                                                                                if(b.lines[n+1]!==prior)return;
+                                                                                                                found.push({b,n:n+1});
+                                                                                                              }
+                                                                                                            }
+                                                                                                            if(!found.length)return;
+                                                                                                            const id=plan.byteOwnerCode.length,owner=`NativeScriptRecords.ownerMatches${idx}(g,${id})`;
+                                                                                                            const body=children.map(q=>module.sourceAbsent(q,owner));
+                                                                                                            if(body.some(x=>!x)||!publish([{records:first.records,render:each(renderers)}]))return;
+                                                                                                            const calls=children.map(q=>`if(v==0)v=trainerChildLastTalkedAbsent${q.actor.id}(g,p,site);`).join("");
+                                                                                                            trainerChildSource=`package com.gba2apk.game;
+final class NativeTrainerChildMotion {
+${body.join("\n")}
+static int read(Game g,int p,int site){int v=0;${calls}return v;}
+}
+`;
+                                                                                                            found.forEach(({b,n})=>{b.lines[n]=`  {int guest=NativeTrainerChildMotion.read(g,R[1],${hex});if(guest!=0)R[0]=guest;else{ ${prior.trim()} }}`;});
+                                                                                                            const music=trainerChildMusicModule.prepare(rom,{absent:first},reserved);
+                                                                                                            if(!music||!music.targets.every(t=>compiled.has(t))||
+                                                                                                                !compiled.has(music.records[0].target)||music.dispatch.half!==childHalf)return;
+                                                                                                            const renders=children.flatMap((child,j)=>finale.lanes.filter(l=>
+                                                                                                                l.dispatcher===selection[j]).map(l=>starterRivalTriggerModule.emitGate(triggers[j],
+                                                                                                                  l.lane.tile,"trainer-child-music",motion[j],text[j],faces[j],l.lane,l,
+                                                                                                                  parser.records.find(r=>r.offset===l.trainer),child,{...music,absent:child})));
+                                                                                                            if(renders.length!==9||renders.some(x=>typeof x!=="function"))return;
+                                                                                                            const special=music.dispatch.site,c=music.classByte.site,t=music.category.site;
+                                                                                                            const oldSpecial=`R[0]=NativeScriptSpecialCall.read(g,R[1],0x${special.toString(16)});`;
+                                                                                                            const sites=new Map([[special,{rd:0,fn:"special(g,R[1])",old:oldSpecial}],
+                                                                                                              [c,{rd:1,fn:"classByte(g)",old:translateThumb(0x7889,c,null)}],
+                                                                                                              [t,{rd:0,fn:"category(g)",old:translateThumb(0x6800,t,null)}]]);
+                                                                                                            const pending=[],seen=new Set();
+                                                                                                            for(const b of blocks){
+                                                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                              for(let n=0;n+1<b.lines.length;n++){
+                                                                                                                const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),
+                                                                                                                  p=m&&parseInt(m[1],16),h=sites.get(p);
+                                                                                                                if(!h)continue;
+                                                                                                                if(!h.old||b.lines[n+1]!=="  "+h.old)return;
+                                                                                                                pending.push({b,n:n+1,h});seen.add(p);
+                                                                                                              }
+                                                                                                            }
+                                                                                                            const mi=plan.byteOwnerCode.length,mOwner=`NativeScriptRecords.ownerMatches${idx}(g,${mi})`;
+                                                                                                            const musicSource=trainerChildMusicModule.source(music,mOwner);
+                                                                                                            if(seen.size!==3||!musicSource||!publish([{records:music.records,render:each(renders)}]))return;
+                                                                                                            trainerChildMusicSource=`package com.gba2apk.game;
+final class NativeTrainerChildMusic {
+${musicSource}
+}
+`;
+                                                                                                            pending.forEach(({b,n,h})=>{b.lines[n]=
+                                                                                                              `  {int guest=NativeTrainerChildMusic.${h.fn};if(guest!=-1)R[${h.rd}]=guest;else{ ${h.old} }}`;});
+                                                                                                          };
+
                                                                                                         }
                                                                                                       }
                                                                                                     }
@@ -4635,6 +4724,7 @@ if (javaDir) {
       if(installed)animationFence.protect(source,8);
     }
   }
+  if(trainerChildInstall)trainerChildInstall();
   let questNameOutput=null,questMetadataOutput=null;const questExtraOutputs=[];
   if(noCartridge){
     const questModule=require("./quest-log-scratch-name"),
@@ -4699,6 +4789,39 @@ if (javaDir) {
                 questExtraOutputs.push({file:"NativeQuestLogEventWidth.java",
                   body:"package com.gba2apk.game;\nfinal class NativeQuestLogEventWidth {\n"+widthModule.source(width)+"\n}\n"});
               }
+            }
+          }
+        }
+        if(questExtraOutputs.some(out=>out.file==="NativeQuestLogSceneTable.java")){
+          const sceneModule=require("./quest-log-scene-table"),
+            priorFence=(a,n)=>animationFence?.intersects(a,n)??false,
+            windowFence=(a,n)=>animationFence?.intersectsBytes(a,n)??false,
+            entry=q.targets[0]&~1,dispatch=sceneModule.prepare(rom,{entry,name:q},priorFence),
+            recapWindowsModule=require("./quest-log-windows"),
+            recapWindows=recapWindowsModule.prepare(rom,{entry,name:q,dispatch,
+              genericPlans:windowLayout?.plans??[]},windowFence,priorFence);
+          if(recapWindows&&compiled.has(recapWindows.setup|1)&&compiled.has(recapWindows.adder|1)){
+            const sites=new Map(recapWindows.sites.map((r,i)=>[r.site,{r,i,
+              raw:translateThumb(romU16(r.site-ROM_BASE),r.site,null),
+              typed:r.owner==="add"?windowLayout?.sites.get(r.site):null}]));
+            const edits=[],matched=new Set();
+            let foreign=false;
+            for(const b of blocks){
+              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+              for(let n=0;n+1<b.lines.length;n++){
+                const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]);
+                const hit=m&&sites.get(parseInt(m[1],16));
+                if(!hit)continue;
+                const body=b.lines[n+1].trim();
+                if(body!==hit.raw&&body!==hit.typed){foreign=true;continue;}
+                edits.push({b,n:n+1,body,...hit});matched.add(hit.r.site);
+              }
+            }
+            if(!foreign&&matched.size===sites.size){
+              for(const {b,n,body,r,i} of edits)b.lines[n]=
+                `  {int v=NativeQuestLogWindows.read(g,${i});if(v!=-1)R[${r.rd}]=v;else{ ${body} }}`;
+              questExtraOutputs.push({file:"NativeQuestLogWindows.java",
+                body:"package com.gba2apk.game;\nfinal class NativeQuestLogWindows {\n"+recapWindowsModule.source(recapWindows)+"\n}\n"});
             }
           }
         }
@@ -4855,6 +4978,8 @@ if (javaDir) {
   if(starterBufferCopies.length)starterBufferModule.emit(javaDir,starterBufferCopies);
   if(starterFanfarePlan)starterFanfareModule.emit(javaDir,starterFanfarePlan);
   if(starterTrainerPlan)starterTrainerParserModule.emit(javaDir,starterTrainerPlan,starterTrainerScope);
+  if(trainerChildSource)fs.writeFileSync(path.join(javaDir,"NativeTrainerChildMotion.java"),trainerChildSource,{flag:"wx"});
+  if(trainerChildMusicSource)fs.writeFileSync(path.join(javaDir,"NativeTrainerChildMusic.java"),trainerChildMusicSource,{flag:"wx"});
   if(starterResultRows.length)starterResultsModule.emit(javaDir,starterResultRows,
     row=>`NativeScriptRecords.ownerMatches${row.plan}(g,${row.owner})`);
   if(starterRemoveRows.length)starterRemoveModule.emit(javaDir,starterRemoveRows,

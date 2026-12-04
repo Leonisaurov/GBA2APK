@@ -192,14 +192,14 @@ function bindParser(q,parser){
 }
 // Scope the original tile prefix without retaining the old species scratch
 // value: SETVAR replaces that lane natively during this very prefix.
-function emitGate(q,t,stage="tile",motion,compact,face,route,last,trainer){
-    const text=stage==="compact"||stage==="compact-peek",peek=stage==="compact-peek",dispatch=stage==="dispatch",trainerRoute=stage==="trainer",laneRoute=stage==="lane"||trainerRoute,
+function emitGate(q,t,stage="tile",motion,compact,face,route,last,trainer,child,music){
+    const text=stage==="compact"||stage==="compact-peek",peek=stage==="compact-peek",dispatch=stage==="dispatch",musicRoute=stage==="trainer-child-music",childRoute=stage==="trainer-child-motion"||musicRoute,trainerRoute=stage==="trainer"||childRoute,laneRoute=stage==="lane"||trainerRoute,
         oak=stage==="oak"||dispatch||laneRoute,
         c=compact?.compact,edge=compact?.edge;
     const rel=q?.release,rem=rel?.removal,n=rem?.n,give=rel?.dialogue?.reward?.give,select=rem?.custody?.selector;
     if(q?.kind!=="rival-battle-coordinate-trigger"||rel?.kind!=="starter-rival-field-release"||
         rem?.kind!=="rival-removal-state-proof"||give?.kind!=="starter-give-native"||
-        !q.tiles?.includes(t)||!["tile","opening","motion","compact","compact-peek","oak","dispatch","lane","trainer"].includes(stage)||
+        !q.tiles?.includes(t)||!["tile","opening","motion","compact","compact-peek","oak","dispatch","lane","trainer","trainer-child-motion","trainer-child-music"].includes(stage)||
         (stage!=="tile"&&(q.opening?.offset!==q.common||q.opening.frontier!==q.common+6))||
         ((stage==="motion"||text||oak)&&(motion?.kind!=="rival-battle-initial-motion"||motion.trigger!==q||
           motion.offset!==q.opening.frontier||motion.frontier!==q.common+26))||
@@ -239,6 +239,18 @@ function emitGate(q,t,stage="tile",motion,compact,face,route,last,trainer){
         last.stream?.owner?.events!==q.events||last.stream?.owner?.id!==rel.dialogue.approach.id))return null;
     if(trainerRoute&&(trainer?.kind!=="trainer-battle-configure"||trainer.offset!==last.trainer||
         trainer.frontier!==trainer.offset+14||trainer.operands?.[0]!==9))return null;
+    const parser=child?.parser,custody=rem?.custody,selected=custody?.row?.localId;
+    if(childRoute&&(parser?.kind!=="trainer-battle-parser-mode9"||
+        !parser.records.includes(trainer)||child.kind!=="trainer-child-motion-absent"||child.offset!==parser.child||child.frontier!==child.offset+10||
+        child.records?.length!==2||child.records[0].offset!==child.offset||child.records[1].offset!==child.offset+7||
+        child.reader?.cursor!==child.offset+3||!ram(child.reader.address,2)||!ram(child.noOp?.savedId,2)||
+        !Number.isInteger(selected)||selected<1||selected>254||selected===rel.dialogue.approach.id||child.actor?.id!==selected||
+        custody?.kind!=="starter-post-remove-custody"||!Number.isInteger(custody.flagOffset)||custody.flagOffset<4||custody.flagOffset>=0x6000||
+        ![1,2,4,8,16,32,64,128].includes(custody.flagMask)||child.actor?.flagOffset!==custody.flagOffset||
+        child.actor?.flagMask!==custody.flagMask||parser.descRows?.length!==9||
+        parser.descRows.some((r,i)=>r.width!==[2,2,2,4,4,4,4,4,4][i]||!ram(r.dst,r.width))))return null;
+    if(musicRoute&&(music?.kind!=="trainer-child-encounter-music"||music.absent!==child||music.parser!==parser||
+        music.offset!==child.frontier||music.frontier!==music.offset+3||music.dispatch.cursor!==music.frontier))return null;
     const y=c?.records?.[4]?.nativeYield;
     if(peek&&(!edge||!ram(y?.contextSlot,4)||(y.contextSlot&3)||!(y.tag&1)||y.width!==164||
         edge.returnLink!==y.tag+30||edge.contextSlot!==y.contextSlot||edge.child!==c.buttonReturnCursor||
@@ -248,10 +260,10 @@ function emitGate(q,t,stage="tile",motion,compact,face,route,last,trainer){
         pos=t.x|(t.y<<16),internal=(t.x+7)|((t.y+7)<<16),
         phase=2*q.phase.variable-0x7000,hold=2*q.permanent-0x7000,lane=2*q.scratch-0x7000,
         alt=rel.taken?.records?.[0]?.operands,whenSet=alt&&alt[0]>=0x4000&&alt[0]<0x8000&&alt[1]===1?2*alt[0]-0x7000:0,
-        flag=rel.flag.offset,limit=Math.max(phase,hold,lane,flag,whenSet)+2,
+        flag=rel.flag.offset,limit=Math.max(phase,hold,lane,flag,whenSet,childRoute?custody.flagOffset:0)+2,
         rivalTag=(oak&&!laneRoute?face.stream.object.id:(rel.dialogue?.approach?.id??0))|(q.number<<8)|(q.group<<16),
-        lo=trainerRoute?trainer.offset:laneRoute?last.offset:oak?face.offset:text?compact.offset:stage==="motion"?motion.offset:stage==="opening"?q.common:t.entry,
-        hi=trainerRoute?trainer.offset+1:laneRoute?last.frontier-1:oak?face.frontier-1:text?compact.frontier-1:stage==="motion"?motion.frontier-1:stage==="opening"?q.common+5:t.entry+10,
+        lo=musicRoute?music.offset:childRoute?child.offset:trainerRoute?trainer.offset:laneRoute?last.offset:oak?face.offset:text?compact.offset:stage==="motion"?motion.offset:stage==="opening"?q.common:t.entry,
+        hi=musicRoute?music.frontier:childRoute?child.frontier-1:trainerRoute?trainer.offset+1:laneRoute?last.frontier-1:oak?face.frontier-1:text?compact.frontier-1:stage==="motion"?motion.frontier-1:stage==="opening"?q.common+5:t.entry+10,
         checkLane=stage==="tile"?t.entry+6:lo,
         hex=v=>"0x"+(v>>>0).toString(16);
     const context=text?(peek?[
@@ -289,10 +301,23 @@ function emitGate(q,t,stage="tile",motion,compact,face,route,last,trainer){
         "(("+((text||dispatch||laneRoute)?"true":"pc>="+hex(checkLane))+")&&(!g.copyStackWordAvailable(((save+"+lane+")&~3)-sp)||g.rh(save+"+lane+")!="+t.lane+")))return false;",
         "if((g.rb(save+"+flag+")&"+rel.flag.mask+")!=0&&"+(whenSet?
           "(!g.copyStackWordAvailable(((save+"+whenSet+")&~3)-sp)||g.rh(save+"+whenSet+")!=1)":"true")+")return false;",
+        ...(childRoute?[
+            "if(!g.copyStackWordAvailable(((save+"+custody.flagOffset+")&~3)-sp)||"+
+              "(g.rb(save+"+custody.flagOffset+")&"+custody.flagMask+")==0||"+
+              "!g.copyStackWordAvailable("+hex(child.reader.address&~3)+"-sp)||g.rh("+hex(child.reader.address)+")!="+selected+")return false;",
+            "if(pc>="+hex(child.offset+7)+"&&(!g.copyStackWordAvailable("+hex(child.noOp.savedId&~3)+
+              "-sp)||g.rh("+hex(child.noOp.savedId)+")!="+selected+"))return false;",
+            ...parser.descRows.map((r,i)=>{
+              const value=[9,trainer.operands[1],trainer.operands[2],0,trainer.operands[3],trainer.operands[4],0,0,trainer.frontier][i];
+              return "if(!g.copyStackWordAvailable("+hex(r.dst&~3)+"-sp)||g."+ (r.width===2?"rh":"rw")+
+                "("+hex(r.dst)+")!="+hex(value)+")return false;";
+            })
+        ]:[]),
         "int players=0,rivals=0;for(int i=0;i<16;i++){int at="+hex(n.arena)+"+36*i-sp;",
         "if(!g.copyStackWordAvailable(at))return false;if((g.copyStackWord(at)&1)==0)continue;",
         "if(!g.copyStackWordAvailable(at+8))return false;int a=g.copyStackWord(at+8);",
         ...((text||oak)?["if((a&0xffffff)=="+hex(rivalTag)+"&&++rivals>1)return false;"]:[]),
+        ...(childRoute?["if((a&0xffffff)=="+hex(selected|(q.number<<8)|(q.group<<16))+")return false;"]:[]),
         "if((a&0xffffff)!="+hex(tag)+")continue;if(++players!=1||(a>>>28)!="+t.z+
           "||!g.copyStackWordAvailable(at+16)||g.copyStackWord(at+16)!="+hex(internal)+")return false;}",
         "return players==1"+((text||oak)?"&&rivals==1":"")+";}"

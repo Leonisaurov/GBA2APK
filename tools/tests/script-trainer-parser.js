@@ -1,5 +1,5 @@
 "use strict";
-const t=require("node:assert/strict"),{nominateHandler,coversTypeSwitch,discover,sites,source}=require("../script-trainer-parser"),R=0x08000000;
+const t=require("node:assert/strict"),{nominateHandler,nominateMode9Child,coversTypeSwitch,discover,sites,source}=require("../script-trainer-parser"),R=0x08000000;
 function fixture(z){
     const rom=Buffer.alloc(0x3200),at=p=>R+z+p,B=(p,v)=>rom.writeUInt8(v,p+z),
         H=(p,...v)=>v.forEach((x,i)=>rom.writeUInt16LE(x,p+z+2*i)),W=(p,v)=>rom.writeUInt32LE(v,p+z),
@@ -49,6 +49,9 @@ for(const z of [0,0x400]){
         };
     }
     t.equal(nominateHandler(f.rom,f.options.engine),f.at(f.hand)+1);
+    t.equal(nominateMode9Child(f.rom,f.options.engine).child,f.at(f.child));
+    const badMode=fixture(z);badMode.B(badMode.desc+68,5);
+    t.equal(nominateMode9Child(badMode.rom,badMode.options.engine),null);
     const bad=fixture(z);bad.H(bad.hand+10,0x60a1);
     t.equal(nominateHandler(bad.rom,bad.options.engine),null);
     t.equal(nominateHandler(f.rom,{...f.options.engine,end:f.options.engine.end+2}),null);

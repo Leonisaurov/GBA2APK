@@ -61,7 +61,13 @@ bash factory/test.sh fabrica.apk demo-generada.apk
 bash factory/test.sh fabrica.apk snek-generado.apk /ruta/snek.gba
 GBA2APK_FACTORY_DETACHED=1 bash factory/test.sh fabrica.apk demo-sin-rom.apk
 bash factory/check-detached.sh fabrica.apk
+bash factory/check-detached.sh --fixtures-only  # Sin SDK: solo generar los casos sintéticos
 ```
+
+`--fixtures-only` ejecuta todos los generadores sintéticos y comprueba que
+estén presentes las mismas entradas positivas y negativa de la batería.
+No usa la Fábrica ni comprueba APK. Omítelo para ejecutar la prueba de
+conversión, firma y rechazo de lecturas sin traducir.
 
 El test extrae el mismo paquete de compilación del APK de la fábrica, genera
 y prueba las clases en la JVM, verifica la firma del APK nuevo y compara
