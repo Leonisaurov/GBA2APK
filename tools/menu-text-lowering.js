@@ -1727,7 +1727,7 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
             }
             lines.push(`        return backgroundMessage${i}(g,p);`,"    }");
             for(const [j,r] of extra.entries())
-                lines.push(...require("./native-placeholder-transport").emit(r.transport,`extendedMessage${i}_${j}`));
+                lines.push(...require("./native-placeholder-transport").emit(r.transport,`extendedMessage${i}_${j}`,r.scriptOwner));
         }
     }
     lines.push("    static int read(Game g,int p){");
@@ -1885,4 +1885,61 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeMenuText.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads,prepareBackgroundMessageSources,finalizeBackgroundMessageSources,backgroundMessageMethod};
+// The caller supplies the original special-launch receipt from the
+// same proved scene lineage, not an address inferred from the new text.
+function directRewardMessage(reward,launch){
+    const m=reward?.records?.[2],b=reward?.buffer,d=reward?.direct;
+    if(reward?.kind!=="starter-reward-suffix"||reward.give?.frontier!==reward.offset||
+        b!==reward.records?.[1]||b?.kind!=="buffer-starter-species"||b.operands?.[0]!==0||
+        m?.kind!=="message"||m.params?.join()!=="4"||m.operands?.length!==1||!(m.target&1)||
+        d?.offset!==m.offset||d?.source!==m.operands[0]||d?.cursor!==m.offset+5||
+        !Number.isInteger(b.offset)||b.offset+4!==m.offset||reward.records[3]?.kind!=="message-wait"||
+        reward.records[3].offset!==d.cursor||!launch||!["base","end","runner"].every(k=>reward[k]===launch[k])||
+        !Number.isInteger(launch.ctx)||(launch.ctx&3)||!(launch.ctx>=0x02000000&&launch.ctx<=0x02040000-124||
+          launch.ctx>=0x03000000&&launch.ctx<=0x03008000-124)||!Number.isInteger(launch.offset)||launch.offset>=reward.offset)return null;
+    return {direct:true,parent:d.offset,source:d.source,handler:m.target-1,runner:reward.runner,
+        base:reward.base,end:reward.end,ctx:launch.ctx,bufferedNameProducer:b.offset};
+}
+const directRewardFields=["direct","parent","source","handler","runner","base","end","ctx","bufferedNameProducer"];
+function sameDirectRewardRow(a,b){return !!a&&!!b&&directRewardFields.every(k=>a[k]===b[k]);}
+
+// Qualify just this row, then restore every pre-existing native renderer
+// row by identity. The caller checks installed printer byte sites before
+// publishing; qualification does not write any script/data bytes.
+function qualifyDirectRewardMessage(menuText,nomination,reserved,rendererPresent){
+    const groups=menuText?.backgroundMessageScopes;
+    if(!nomination||!groups?.length||typeof reserved!=="function"||typeof rendererPresent!=="function")return null;
+    const prior=groups.map(g=>g?.admitted??[]),old=prior.flat();
+    if(old.some(r=>r.parent===nomination.parent))return null;
+    const fence=(a,n)=>reserved(a,n)!==false||old.some(r=>a<r.source+r.bytes.length&&r.source<a+n);
+    let selected=[];
+    try{
+        menuText.finalizeBackgroundMessageSources(fence,r=>sameDirectRewardRow(r,nomination));
+        selected=groups.flatMap((g,i)=>(g?.admitted??[]).filter(r=>sameDirectRewardRow(r,nomination)&&r.transport?.buffered)
+            .map(r=>({r,i})));
+    }finally{groups.forEach((g,i)=>{if(g)g.admitted=prior[i];});}
+    if(selected.length!==1||!rendererPresent(selected[0].r,selected[0].i))return null;
+    const bytes=new Map(old.map(r=>[r.source,r.bytes.length]));
+    bytes.set(selected[0].r.source,selected[0].r.bytes.length);
+    if([...bytes.values()].reduce((a,b)=>a+b,0)>32768)return null;
+    return selected[0];
+}
+
+// Bind an independently published message to the identical scoped owner
+// on opcode AND four pointer bytes. This never admits a command itself.
+function retainDirectRewardMessage(menuText,reward,nomination,selected,plan,owner){
+    const m=reward?.records?.[2],r=selected?.r,g=menuText?.backgroundMessageScopes?.[selected?.i];
+    if(!sameDirectRewardRow(r,nomination)||!r.transport?.buffered||!g?.rows?.some(x=>sameDirectRewardRow(x,r))||
+        !Number.isInteger(owner?.plan)||owner.plan<0||!Number.isInteger(owner?.index)||owner.index<0||
+        typeof plan?.byteOwnerCode?.[owner.index]!=="function"||!m||m.offset!==r.parent||m.target!==r.handler+1||
+        m.kind!=="message"||m.params?.join()!=="4"||m.operands?.length!==1||m.operands[0]!==r.source||
+        !plan.commandStarts?.has(r.parent)||plan.callbacks?.get(r.base+4*m.opcode)!==m.target)return false;
+    const raw=[m.opcode,...[0,1,2,3].map(i=>(r.source>>>(8*i))&255)];
+    if(raw.some((v,i)=>plan.bytes?.get(r.parent+i)!==v||plan.byteOwners?.get(r.parent+i)!==owner.index))return false;
+    if(menuText.backgroundMessageScopes.some(g=>g?.admitted.some(x=>x.parent===r.parent||
+        x.source<r.source+r.bytes.length&&r.source<x.source+x.bytes.length)))return false;
+    g.admitted=[...g.admitted,{...r,scriptOwner:owner}];
+    return true;
+}
+
+module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads,prepareBackgroundMessageSources,finalizeBackgroundMessageSources,backgroundMessageMethod,directRewardMessage,qualifyDirectRewardMessage,retainDirectRewardMessage};

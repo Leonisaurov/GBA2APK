@@ -55,8 +55,8 @@ function prepare(rom,row,isProtected){
 
 // Java-only supplier. The caller installs Permit in the existing row
 // branch and ReadDefault before raw fallback, passing original read PC.
-function emit(p,name){
-    if(p?.buffered)return emitBuffered(p,name);
+function emit(p,name,owner){
+    if(p?.buffered)return emitBuffered(p,name,owner);
     if(!p||!p.proof||!p.size||typeof name!=="string"||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))return null;
     const q=p.proof,d0=q.defaultMale,d1=q.defaultOther,
         ends=p.size.names.filter(r=>r.id===6).map(r=>hex(p.source+r.continuation));
@@ -186,12 +186,15 @@ function prepareBuffered(rom,row,isProtected){
     if(spans.some(([a,n])=>span(source,bytes.length,a,n))||isProtected(source,bytes.length)!==false)return null;
     const size=budget.analyze(bytes,{...proof,buffered:{maxName:10}});
     if(!size||!size.names.some(x=>x.id===2)||size.names.some(x=>x.id!==1&&x.id!==2))return null;
-    return {source,bytes,base,end,busy,links:[...links],proof,size,cursor,ret,direct:!!direct,buffered:{buffer,maxName:10}};
+    return {source,bytes,base,end,busy,links:[...links],proof,size,cursor,ret,direct:!!direct,ctx:row.ctx,buffered:{buffer,maxName:10}};
 }
 
-function emitBuffered(p,name){
+function emitBuffered(p,name,owner){
     if(typeof name!=="string"||!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name))return null;
-    const {source,bytes,base,end,busy,links,proof,size,cursor,ret,direct,buffered}=p;
+    const {source,bytes,base,end,busy,links,proof,size,cursor,ret,direct,ctx,buffered}=p;
+    if(direct&&(!Number.isInteger(ctx)||(ctx&3)||!ram(ctx,104)))return null;
+    const scope=Number.isInteger(owner?.plan)&&owner.plan>=0&&Number.isInteger(owner?.index)&&owner.index>=0?
+        `if(!NativeScriptRecords.ownerMatches${owner.plan}(g,${owner.index}))return false;`:"";
     const ht=hex, fn=name, player=size.names.some(x=>x.id===1), [a,b]=proof.copySites;
     const lines=[
         `private static boolean ${fn}Ram(int a,int n){return (a>=0x02000000&&a<=0x02040000-n)||(a>=0x03000000&&a<=0x03008000-n);}`,
@@ -205,8 +208,9 @@ function emitBuffered(p,name){
         "int o=c-sp,active=g.copyStackWord(o),depth=active&255;",
         `if(g.copyStackWord(o+8)!=${ht(cursor)}||g.copyStackWord(o+92)!=${ht(base)}||g.copyStackWord(o+96)!=${ht(end)}||`,
         `    g.copyStackWord(0)!=${ht(busy)}||g.copyStackWord(8)!=${ht(links[0])}||g.copyStackWord(12)!=${ht(links[1])}||g.copyStackWord(20)!=${ht(links[2])}||g.copyStackWord(28)!=${ht(links[3])})return false;`,
-        direct?"if((active&65535)!=256)return false;":
+        direct?`if((active&65535)!=256||c!=${ht(ctx)})return false;`:
             `if(depth<1||depth>19||(active&0xff00)!=0x100||g.copyStackWord(o+8+4*depth)!=${ht(ret)}||g.copyStackWord(o+100)!=${ht(source)})return false;`,
+        scope,
         `if(g.R[4]<${ht(proof.dest)}||g.R[4]>=${ht(proof.dest+size.maxOutput)})return false;`,
         `if(p!=${ht(source)}){String s="${encode(bytes)}";int j=(p-${ht(source)})<<1,v=(Character.digit(s.charAt(j),16)<<4)|Character.digit(s.charAt(j+1),16);return g.readProvedCartByte(p,v)==v;}`,
         `if(site!=${ht(a)}||g.R[14]!=${ht(links[0])}||g.R[4]!=${ht(proof.dest)}||!${fn}Name(g,sp,${ht(buffered.buffer)},10,true))return false;`,

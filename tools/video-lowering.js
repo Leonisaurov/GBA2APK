@@ -256,7 +256,7 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
         if(group.some((p,i)=>w(so+4*i)!==base+p||h(p)!==0||h(p+2)*4!==len))continue;
         for(const p of group)if(!add(target,base+p,dest,len,"map"))return "";
         if(sourceSites)sourceSites.set(base+start+4,
-            `R[0] = `+group.map((p,i)=>`R[1]==${hex(sourceTable)} && R[0]==${i*4} ? ${hex(base+p)} : `).join("")+
+            `R[0] = `+group.map((p,i)=>`R[1]==${hex(sourceTable)} && R[0]==${i*4} ? g.readProvedCartWord(R[1]+R[0],${hex(base+p)}) : `).join("")+
             "g.rw(R[1]+R[0]);");
     }
     // Frame selector which restarts on a zero pointer, then forwards a
@@ -285,7 +285,7 @@ exports.discover=function(rom,sourceSites=null,layoutModes=null){
         for(const p of group)if(!add(target,base+p,dest,len,kind))return "";
         if(sourceSites)sourceSites.set(base+start+16,
             `R[7] = `+[...group.map(p=>base+p),0].map((ptr,i)=>
-                `R[7]==${hex(sourceTable)} && R[0]==${i*4} ? ${hex(ptr)} : `).join("")+"g.rw(R[7]+R[0]);");
+                `R[7]==${hex(sourceTable)} && R[0]==${i*4} ? g.readProvedCartWord(R[7]+R[0],${hex(ptr)}) : `).join("")+"g.rw(R[7]+R[0]);");
     }
     // Appending up to two already witnessed packed tile ranges may advance
     // the destination. Require the exact owned records, not just plausible

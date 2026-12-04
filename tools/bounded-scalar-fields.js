@@ -2240,7 +2240,15 @@ module.exports.periodicCoordinatePairs=function(rom){
             const value=rows.reduceRight((text,pair,i)=>i===count-1?String(pair[lane]):
                 `${index}==${i}?${pair[lane]}:${text}`,"");
             sites.set(ROM+site,{guard:`Program.NO_CARTRIDGE&&${r}>=${base}&&${r}<=${base}+${4*(count-1)}&&((${r}-${base})&3)==0${signed?`&&R[3]==${2*lane}`:""}`,
-                assignment:`R[${dst}]=(${value})${signed?"":"&65535"};`});
+                assignment:`R[${dst}]=(${value})${signed?"":"&65535"};`,
+                // The sole unsigned lane uses the original immediate LDRH
+                // (R6+2). Its existing live owner check is exactly the
+                // disjoint set of effective addresses below, not a second
+                // register or a caller-state condition.
+                ...(signed?{}:{structural:{
+                    site:{width:2,dst,base:addressReg,offset:2,romLength:rom.length},
+                    rows:rows.map((pair,i)=>({cell:{address:a.value+4*i+2,width:2,backing:pair[1]&65535}})),
+                }})});
         }
         add(p+8,6,1,0,true);add(p+12,6,2,1,true);add(p+50,6,0,1,false);
         add(q+8,2,1,0,true);add(q+12,2,2,1,true);

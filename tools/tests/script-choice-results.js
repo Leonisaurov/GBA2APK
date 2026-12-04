@@ -121,3 +121,66 @@ for(const z of [0,0x300]){
     t.equal(api.noTail(f.r,{engine:f.engine,results:a,hide}),null);count++;
 }
 console.log(`native starter answer: 2 relocated proofs and ${count} denials; no award body read`);
+
+function nicknameFixture(z){
+    const f=extend(z),{H,W,V,L,lit,at}=f,base=0x400,offset=f.root-19,no=0x650,yes=f.offset+23,
+        close=0x1200,body=0x1220,cleanup=0x1250,restore=0x1280,finder=0x12a0,destroy=0x12e0,
+        task=0x1320,printer=0x1340,busy=0x02007000+z,arena=0x03002000+z;
+    W(f.offset+7,at(yes));W(f.offset+18,at(no));V(no,46);W(base+4*46,at(close)+1);
+    const message=f.engine.catalog.kinds.get(f.ops[2]).target-B-z-1,ready=0x8e0;
+    L(message+14,printer);lit(printer+4,4,printer+20,busy);lit(ready+2,0,ready+16,busy);
+    H(close,0xb500);L(close+2,body);H(close+6,0x2000,0xbc02,0x4708);
+    H(body,0xb500);L(body+2,cleanup);H(body+6,0x2000,0x2101);L(body+10,restore);
+    lit(body+14,1,body+24,busy);H(body+16,0x2000,0x7008,0xbc01,0x4700);
+    H(cleanup,0xb500);lit(cleanup+2,0,cleanup+24,at(task)+1);L(cleanup+4,finder);
+    H(cleanup+8,0x0600,0x0e00,0x28ff,0xd001);L(cleanup+16,destroy);H(cleanup+20,0xbc01,0x4700);
+    H(restore,0xb530,0x1c0c,0x0600,0x0e05,0x0624,0x0e24);
+    H(finder,0xb500,0x1c03,0x2200);lit(finder+6,1,finder+28,arena);
+    H(finder+8,0x7908,0x2801,0xd108,0x6808,0x4298,0xd105,0x0610,0x0e00,0xe007);
+    H(finder+32,0x3128,0x3201,0x2a0f,0xddef,0x20ff,0xbc02,0x4708);
+    H(destroy,0xb510,0x0600,0x0e00);lit(destroy+6,4,destroy+52,arena);
+    H(destroy+8,0x0081,0x1809,0x00c9,0x190a,0x7910,0x2800,0xd029,0x2000,0x7110);H(task,0x4770);
+    const bind={base:f.engine.base,end:f.engine.end,runner:f.engine.runner};
+    function record(p,opcode,kind,params,operands){
+        const target=at(0x1500+4*opcode)+1;W(base+4*opcode,target);V(p,opcode);
+        let k=p+1;params.forEach((n,i)=>{(n===1?V:n===2?H:W)(k,operands[i]);k+=n;});
+        return {offset:at(p),opcode,kind,target,params,operands};
+    }
+    const awardAt=offset-15,flags=[record(awardAt-6,47,"bit-set",[2],[301]),record(awardAt-3,47,"bit-set",[2],[302])];
+    const prior={kind:"starter-acquisition-tail",frontier:at(awardAt),records:flags},
+        award=record(awardAt,48,"give-native-party-creature",[2,1,2,4,4,1],[0x4020,5,0,0,0,0]),
+        give={kind:"starter-give-native",...bind,offset:at(awardAt),frontier:at(offset),prior,records:[award]},
+        records=[record(offset,49,"copy-starter-selector",[2,2],[0x4012,0x4011]),
+            record(offset+5,50,"buffer-starter-species",[1,2],[0,0x4020]),
+            record(offset+9,51,"message",[4],[at(f.txt+64)]),record(offset+14,52,"message-wait",[],[]),
+            record(offset+15,53,"play-starter-fanfare",[2],[0x13e]),record(offset+18,54,"wait-starter-fanfare",[],[])];
+    return {...f,yes,no,close,body,destroy,busy,arena,offset,awardAt,give,
+        reward:{kind:"starter-reward-suffix",...bind,offset:at(offset),frontier:at(f.root),give,records,buffer:records[1]}};
+}
+let rejected=0;
+for(const z of [0,0x300]){
+    const f=nicknameFixture(z),run=(f,fence=()=>false)=>api.nicknameNo(f.r,{engine:f.engine,reward:f.reward},fence);
+    for(const method of ["readUInt8","readUInt16LE","readUInt32LE"]){
+        f.r[method]=function(p){
+            const len=method==="readUInt8"?1:method==="readUInt16LE"?2:4;
+            t.ok(!(p<f.no+z&&p+len>f.yes+z)&&!(p<=f.no+1+z&&p+len>f.no+1+z),
+                "do not read Yes/naming or any rival continuation byte");
+            return Buffer.prototype[method].call(this,p);
+        };
+    }
+    const q=run(f);
+    t.ok(q);t.equal(q.kind,"starter-nickname-no");t.equal(q.reward,f.reward);
+    t.equal(q.no.target,f.at(f.no));t.equal(q.frontier,f.at(f.no+1));
+    t.equal(q.messageSource.bufferedNameProducer,f.reward.buffer.offset);
+    t.equal(q.records.length,12);t.equal(q.records.at(-1).kind,"close-message");
+    t.ok(q.records.every(x=>x.offset<f.at(f.yes)||x.offset>=f.at(f.no)));
+    for(const edit of [x=>x.V(x.no,6),x=>x.H(x.body+6,0x2001),x=>x.W(x.destroy+52,x.arena+4),
+        x=>x.H(x.awardAt-2,301),x=>x.H(x.offset+7,0x4021),x=>x.reward.buffer={...x.reward.buffer},
+        x=>x.W(x.offset+6,1),x=>x.H(x.offset+16,0x13f),x=>x.W(x.give.offset-B-z+2,31)]){
+        const bad=nicknameFixture(z);edit(bad);t.equal(run(bad),null,edit.toString());rejected++;
+    }
+    for(const addr of [f.at(f.root),f.at(f.offset+19+8),f.at(f.no),q.resultReaders[0].cell]){
+        t.equal(run(f,a=>a===addr),null);rejected++;
+    }
+}
+console.log(`PASS nickname No: two relocated native results and close-only receipts, ${rejected} denials, no Yes or rival reads`);

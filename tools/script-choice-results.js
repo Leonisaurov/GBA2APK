@@ -90,6 +90,71 @@ function discover(rom,{engine,prompt,isProtected}={}){
             parent:live.offset,scheduler:live.result.schedulerState}))};
 }
 
+// This proof ends at the No-specific CLOSEMESSAGE. The two original
+// result comparisons run unchanged, but we do not inspect or admit the
+// naming subscript or the shared rival continuation.
+function nicknameNo(rom,{engine,reward}={},isProtected){
+    if(!engine?.catalog?.opcodes?.get||reward?.kind!=="starter-reward-suffix"||
+        typeof isProtected!=="function"||reward.records?.length!==6||
+        reward.give?.kind!=="starter-give-native"||reward.give.prior?.kind!=="starter-acquisition-tail"||
+        reward.give.frontier!==reward.offset||reward.give.prior.frontier!==reward.give.offset||
+        reward.frontier!==reward.offset+19||!["base","end","runner"].every(k=>reward[k]===engine[k]&&reward[k]===reward.give[k]))
+        return null;
+    const {base,end,runner,fit,b,h,w}=tools(rom,engine),offset=reward.frontier,
+        flags=reward.give.prior.records?.slice(-2),award=reward.give.records?.[0],
+        recordSizes=[5,4,5,1,3,1],recordKinds=["copy-starter-selector","buffer-starter-species","message",
+            "message-wait","play-starter-fanfare","wait-starter-fanfare"];
+    const binds=(row,at,n)=>{
+        if(!fit(at,n)||!row||row.offset!==at||row.opcode!==b(at)||!(row.target&1)||
+            base+4*row.opcode>=end||w(base+4*row.opcode)!==row.target||
+            !Array.isArray(row.params)||!Array.isArray(row.operands)||row.params.length!==row.operands.length||
+            row.params.some(k=>![1,2,4].includes(k))||1+row.params.reduce((a,b)=>a+b,0)!==n)return false;
+        let p=at+1;
+        return row.params.every((sz,i)=>{
+            const operand=sz===1?b(p):sz===2?h(p):w(p);p+=sz;return operand===row.operands[i];
+        });
+    };
+    if(flags?.length!==2||flags.some((r,i)=>r.kind!=="bit-set"||r.params?.join()!=="2"||
+        !binds(r,reward.give.offset-6+i*3,3))||flags[0].target!==flags[1].target||
+        flags[0].operands[0]===flags[1].operands[0]||award?.kind!=="give-native-party-creature"||
+        award.offset!==reward.give.offset||!binds(award,reward.give.offset,15)||
+        reward.offset!==award.offset+15||reward.buffer!==reward.records[1]||
+        reward.buffer.operands?.[0]!==0||reward.buffer.operands?.[1]!==award.operands[0])return null;
+    let cursor=reward.offset;
+    for(const [i,rec] of reward.records.entries()){
+        if(rec.kind!==recordKinds[i]||!binds(rec,cursor,recordSizes[i]))return null;
+        cursor+=recordSizes[i];
+    }
+    const menu=yesno.discover(rom,{engine,root:offset});
+    if(!menu||menu.offset!==offset||isProtected(offset,8)!==false)return null;
+    // A shared child may already be proved by another menu. Descriptor
+    // ownership is checked at integration; the receipt only proves bytes.
+    const outcome=discover(rom,{engine,prompt:menu,isProtected:(p,n)=>{
+        const status=isProtected(p,n);
+        // Reuse the exact earlier known result cell of this same native
+        // menu task. Other protected overlaps still deny the candidate.
+        return status===true&&n===4&&reward.give.yes?.prompt?.result?.task===menu.result.task&&
+            reward.give.yes.rows?.some(r=>r.cell===p&&r.addr===menu.result.address&&
+                r.scheduler===menu.result.schedulerState&&r.base===base&&r.end===end)?false:status;
+    }});
+    if(!outcome||outcome.yes.target!==outcome.frontier||
+        outcome.no.target<=outcome.yes.target||outcome.no.target-outcome.yes.target>64||
+        isProtected(outcome.offset,outcome.frontier-outcome.offset)!==false||
+        isProtected(outcome.no.target,1)!==false)return null;
+    const at=outcome.no.target,opcode=b(at),slot=base+4*opcode;
+    if(slot>=end)return null;
+    const target=w(slot),native=require("./script-compact-close").proveClose(rom,{
+        close:target,busyYield:menu.nativeYields[0].tag,messageHandler:menu.messageSource.handler});
+    if(!native||native.spans.some(([a,n])=>over(at,1,a,n)||over(offset,8,a,n)||
+        over(outcome.offset,outcome.frontier-outcome.offset,a,n)||over(menu.child,10,a,n)))return null;
+    const close={offset:at,opcode,target,kind:"close-message",params:[],operands:[]};
+    return {kind:"starter-nickname-no",reward,base,end,runner,offset,frontier:at+1,menu,outcome,
+        no:{target:at},close,resultReaders:outcome.rows,
+        messageSource:{...menu.messageSource,bufferedNameProducer:reward.buffer.offset},
+        records:[...menu.records,...outcome.records,close],
+        targets:[...new Set([...menu.targets,...outcome.targets,target])]};
+}
+
 function noTail(rom,{engine,results,hide}={}){
     if(!engine||results?.kind!=="starter-choice-results"||hide?.results!==results||hide.answer!==0||
         hide.offset!==results.no.target||hide.frontier!==results.no.releaseAt||
@@ -144,4 +209,4 @@ function source(rows,owner){
     return [...out,"        return 0;","    }","}",""].join("\n");
 }
 function emit(dir,rows,owner){fs.writeFileSync(path.join(dir,"NativeScriptChoiceResults.java"),source(rows,owner));}
-module.exports={discover,noTail,source,emit};
+module.exports={discover,nicknameNo,noTail,source,emit};

@@ -65,7 +65,9 @@ function prepare(rom,reward,isProtected){
         if(bytes.length<2||bytes.at(-1)!==255||isProtected(source,bytes.length)!==false)return null;
         rows.push({id,source,bytes});
     }
-    return {slotSite:fn+32,glyphSite:copy+12,slot:slot.v,destination,slotReturn:(fn+22)|1,copyReturn:(fn+48)|1,
+    // VarGet returns via its saved stack link; live LR still names its
+    // internal resolver return, while the dispatch frame proves the owner.
+    return {slotSite:fn+32,glyphSite:copy+12,slot:slot.v,destination,slotReturn:(get+12)|1,copyReturn:(fn+48)|1,
         runnerReturn:(runner+110)|1,base,end,cursor:p+4,mode:mode.v,save:save.v,delta,rows};
 }
 

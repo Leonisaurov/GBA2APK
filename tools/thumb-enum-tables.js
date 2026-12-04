@@ -620,8 +620,8 @@ function prepare(rom,world=[]){
         if(values.some(x=>x>32)||new Set(values).size!==3)continue;
         delayTables.set(base+16,values);
         const lit="0x"+base.toString(16);
-        sites.set(ROM+p,`R[3] = R[2]==${lit} ? ${values[0]} : R[2]==${lit}+4 ? ${values[1]} : `+
-            `R[2]==${lit}+8 ? ${values[2]} : g.rw(R[2]+16);`);
+        sites.set(ROM+p,`R[3] = R[2]==${lit} ? g.readProvedCartWord(R[2]+16,${values[0]}) : R[2]==${lit}+4 ? g.readProvedCartWord(R[2]+16,${values[1]}) : `+
+            `R[2]==${lit}+8 ? g.readProvedCartWord(R[2]+16,${values[2]}) : g.rw(R[2]+16);`);
     }
     // A second consumer enters via nonzero/unsigned flags, then passes
     // the selected delay by register to the common constructor path.
@@ -635,8 +635,8 @@ function prepare(rom,world=[]){
         const base=source(p-4),values=delayTables.get(base);
         if(!values)continue;
         const key="0x"+base.toString(16);
-        sites.set(ROM+p,`R[1] = R[2]==${key}&&R[3]==4 ? ${values[1]} : `+
-            `R[2]==${key}&&R[3]==8 ? ${values[2]} : g.rw(R[2]+R[3]);`);
+        sites.set(ROM+p,`R[1] = R[2]==${key}&&R[3]==4 ? g.readProvedCartWord(R[2]+R[3],${values[1]}) : `+
+            `R[2]==${key}&&R[3]==8 ? g.readProvedCartWord(R[2]+R[3],${values[2]}) : g.rw(R[2]+R[3]);`);
     }
     return {sites,tables,memberships,flagSets,bitBanks,recordBanks};
 }

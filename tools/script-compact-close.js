@@ -49,11 +49,34 @@ function discover(rom,{compact,wait,after}={}){
     if(earlier?.kind!=="wait-frames"||earlier.offset!==wait.offset||earlier.opcode!==b(wait.offset)||
         earlier.target!==target(wait.offset)||earlier.target!==delay||earlier.opcode!==b(offset+1)||
         !(close&1)||close===delay||!(delay&1)||!(tick&1)||wait.targets?.[0]!==delay)return null;
+    const native=proveClose(rom,{close,busyYield:records[3].nativeYield?.tag,messageHandler:compact.messageHandler}),
+        timer=lit(delay+7,1),delayTick=lit(delay+11,1),timerTick=lit(tick+1,1);
+    if(!native||!timer||!ram(timer.v,2)||(timer.v&1)||over(timer.v,2,native.busy,1)||
+        delayTick?.v!==tick||timerTick?.v!==timer.v)return null;
+    const forbidden=[[base,end-base],[runner-16,136],...precedent,[child,8],[source,1],[cart,4],
+        ...native.spans,[delay-1,28],[tick-1,30],[wait.half,22],...[timer,delayTick,timerTick].map(x=>[x.at,4])];
+    if(forbidden.some(([p,n])=>over(offset,4,p,n)))return null;
+    return {base,end,runner,parent,offset,frontier:offset+4,records:[
+        {offset,opcode:b(offset),target:close,kind:"close-message",params:[],operands:[]},
+        {offset:offset+1,opcode:b(offset+1),target:delay,kind:"wait-frames",params:[2],operands:[h(offset+2)]}],
+        targets:[close,delay,tick]};
+}
+function proveClose(rom,{close,busyYield,messageHandler}={}){
+    if(!(close&1)||!(busyYield&1))return null;
+    const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&n>=0&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
+    const h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
+    const eq=(p,a)=>!(p&1)&&fit(p,2*a.length)&&a.every((v,i)=>h(p+2*i)===v);
+    const call=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const lit=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const at=((p+4)&~3)+4*(h(p)&255);
+        return fit(at,4)?{at,v:w(at)}:null;
+    };
     const a=close-1,body=call(a+2),cleanup=call(body+2),restore=call(body+10),busy=lit(body+14,1),
-        ownerBusy=lit(records[3].nativeYield?.tag+1,0),task=lit(cleanup+2,0),
+        ownerBusy=lit(busyYield+1,0),task=lit(cleanup+2,0),
         finder=call(cleanup+4),destroy=call(cleanup+16),arena=lit(finder+6,1),arena2=lit(destroy+6,4),
-        printer=call(compact.messageHandler+14),printerBusy=lit(printer+4,4),timer=lit(delay+7,1),
-        delayTick=lit(delay+11,1),timerTick=lit(tick+1,1);
+        printer=call(messageHandler+14),printerBusy=lit(printer+4,4);
     if(!eq(a,[0xb500])||!eq(a+6,[0x2000,0xbc02,0x4708])||
         !eq(body,[0xb500])||!eq(body+6,[0x2000,0x2101])||
         !eq(body+16,[0x2000,0x7008,0xbc01,0x4700])||!busy||!ram(busy.v,1)||
@@ -66,16 +89,9 @@ function discover(rom,{compact,wait,after}={}){
         !eq(finder+8,[0x7908,0x2801,0xd108,0x6808,0x4298,0xd105,0x0610,0x0e00,0xe007])||
         !eq(finder+32,[0x3128,0x3201,0x2a0f,0xddef,0x20ff,0xbc02,0x4708])||
         !eq(destroy,[0xb510,0x0600,0x0e00])||
-        !eq(destroy+8,[0x0081,0x1809,0x00c9,0x190a,0x7910,0x2800,0xd029,0x2000,0x7110])||
-        !timer||!ram(timer.v,2)||(timer.v&1)||over(timer.v,2,busy.v,1)||
-        delayTick?.v!==tick||timerTick?.v!==timer.v)return null;
-    const forbidden=[[base,end-base],[runner-16,136],...precedent,[child,8],[source,1],[cart,4],
-        [a,12],[body,24],[cleanup,24],[restore,12],[finder,46],[destroy,26],[task.v-1,2],
-        [delay-1,28],[tick-1,30],[wait.half,22],[printer,40],...[busy,ownerBusy,task,arena,arena2,printerBusy,timer,delayTick,timerTick].map(x=>[x.at,4])];
-    if(forbidden.some(([p,n])=>over(offset,4,p,n)))return null;
-    return {base,end,runner,parent,offset,frontier:offset+4,records:[
-        {offset,opcode:b(offset),target:close,kind:"close-message",params:[],operands:[]},
-        {offset:offset+1,opcode:b(offset+1),target:delay,kind:"wait-frames",params:[2],operands:[h(offset+2)]}],
-        targets:[close,delay,tick]};
+        !eq(destroy+8,[0x0081,0x1809,0x00c9,0x190a,0x7910,0x2800,0xd029,0x2000,0x7110]))return null;
+    return {busy:busy.v,spans:[[a,12],[body,24],[cleanup,24],[restore,12],[finder,46],[destroy,26],[task.v-1,2],
+        [printer,40],...[busy,ownerBusy,task,arena,arena2,printerBusy].map(x=>[x.at,4])]};
 }
-module.exports={discover};
+
+module.exports={discover,proveClose};

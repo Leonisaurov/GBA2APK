@@ -80,7 +80,7 @@ function discover(rom,{choice,dispatch,remove}={}){
         selector:branch.selector,species:species.operands[1],mode:fm,result:remove.reader.result,scheduler:remove.reader.scheduler};
 }
 
-function emitGate(q){
+function custodyGate(q,result){
     if(q?.kind!=="starter-post-remove-custody")return null;
     const n=q.choice.native,id=q.row.localId,group=q.choice.group,num=q.choice.number,
         tag=hex(id|(num<<8)|(group<<16)),meta=hex((n.overrideMagic|(group<<8)|(num<<16)|(id<<24))>>>0),
@@ -111,10 +111,24 @@ function emitGate(q){
             "if((g.copyStackWord(a-sp)&255)!="+id+")continue;",
             "if(++matched!=1||!g.copyStackWordAvailable(a+16-sp)||!g.copyStackWordAvailable(a+20-sp)||",
             "g.copyStackWord(a+16-sp)!="+hex(q.row.root)+"||(g.copyStackWord(a+20-sp)&65535)!="+q.flag+")return false;}",
-            "return matched==1&&g.rb("+hex(q.mode)+")==0&&g.rb("+hex(q.scheduler)+")==0&&g.rh("+hex(q.result)+")==1&&",
+            "return matched==1&&g.rb("+hex(q.mode)+")==0&&g.rb("+hex(q.scheduler)+")==0&&g.rh("+hex(q.result)+")=="+result+"&&",
             "   (g.rb(save+"+q.flagOffset+")&"+q.flagMask+")!=0&&g.rh(save+"+q.selectorOffset+")=="+q.selector+
                 "&&g.rh(save+"+q.speciesOffset+")=="+q.species+";}"
         ].join("\n");
     };
 }
-module.exports={discover,emitGate};
+function emitGate(q){return custodyGate(q,1);}
+function emitAwardGate(q,give){
+    const n=give?.native, award=give?.records?.[0],level=award?.operands?.[1];
+    if(q?.kind!=="starter-post-remove-custody"||give?.kind!=="starter-give-native"||give.prior?.custody!==q||
+        give.choice!==q.choice||give.yes?.prompt?.result?.address!==q.result||
+        give.records.length!==1||award.kind!=="give-native-party-creature"||level!==5||
+        !ram(n?.count,1)||!ram(n?.storage,100)||(n.storage&3)||n.count>=n.storage&&n.count<n.storage+100)return null;
+    // GIVEMON overwrites the selection result. A successful party copy
+    // returns 0; keep the original branch proof plus the now-live member.
+    const selection=custodyGate(q,0),count=hex(n.count),memberLevel=hex(n.storage+84);
+    return name=>selection(name+"Selection")+"\n"+
+        "private static boolean "+name+"(Game g){return g.rb("+count+")==1&&g.rb("+memberLevel+")=="+level+
+        "&&"+name+"Selection(g);}";
+}
+module.exports={discover,emitGate,emitAwardGate};

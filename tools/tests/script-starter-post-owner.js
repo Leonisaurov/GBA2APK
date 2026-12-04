@@ -1,5 +1,5 @@
 "use strict";
-const z=require("node:assert/strict"),{emitGate}=require("../script-starter-post-owner");
+const z=require("node:assert/strict"),{emitGate,emitAwardGate}=require("../script-starter-post-owner");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{execFileSync}=require("node:child_process");
 
 for(const [delta,id,selector,slot,flag] of [[0,5,0,4,0x228],[0x900,32,14,12,0x237]]){
@@ -13,7 +13,11 @@ for(const [delta,id,selector,slot,flag] of [[0,5,0,4,0x228],[0x900,32,14,12,0x23
         selectedSlot:selected,lastTalked,templateOffset:template,overrideMetaOffset:metaOff,overrideMagic:0x33,objectCount}},
         row:{localId:id,root},flag,flagOffset,flagMask,selectorOffset:selOff,speciesOffset:spOff,selector,species,
         mode,result,scheduler};
-    const java=emitGate(q)("ok");
+    const count=save+0x100,storage=save+0x400,give={kind:"starter-give-native",prior:{custody:q},choice:q.choice,
+        yes:{prompt:{result:{address:result}}},records:[{kind:"give-native-party-creature",operands:[0x4002,5]}],native:{count,storage}};
+    const java=emitGate(q)("ok")+"\n"+emitAwardGate(q,give)("after");
+    z.equal(emitAwardGate(q,{...give,prior:{custody:{...q}}}),null);
+    z.equal(emitAwardGate(q,{...give,native:{count:storage,storage}}),null);
     const code=`import java.util.*;
 public class Check {
   static class Game {
@@ -43,6 +47,15 @@ public class Check {
   }
   public static void main(String[] args){
     if(!ok(fresh()))throw new RuntimeException("live successor state rejected");
+    Game awarded=fresh();awarded.put(${count},1);awarded.put(${storage+84},5);
+    if(after(awarded))throw new RuntimeException("Yes result is not party award success");
+    awarded.put(${result},0);
+    if(!after(awarded)||ok(awarded))throw new RuntimeException("party reward result 0 rejected");
+    awarded.put(${count},0);if(after(awarded))throw new RuntimeException("empty party accepted");
+    awarded.put(${count},1);awarded.put(${storage+84},4);
+    if(after(awarded))throw new RuntimeException("stale party level accepted");
+    awarded.put(${storage+84},5);awarded.put(${result},2);
+    if(after(awarded))throw new RuntimeException("award fallback accepted");
     int[][] cases={{${save+flagOffset},0},{${result},0},{${result},255},{${scheduler},2},{${mode},1},
       {${save+selOff},${selector+1}},{${save+spOff},0},{${lastTalked&~3},0},
       {${save+4},${num|(group<<8)}},{${headerRam+4},0},{${aSelected},1},
@@ -62,4 +75,4 @@ public class Check {
     }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }
 z.equal(emitGate({kind:"unrelated"}),null);
-console.log("PASS two relocated Java custody gates, 46 false-state or unavailable-RAM checks");
+console.log("PASS two relocated Java custody gates, 46 false-state and 10 separate party-award checks");

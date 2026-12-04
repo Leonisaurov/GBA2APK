@@ -578,7 +578,7 @@ const spawnCandidates=laterMovementCandidates.flatMap(({n,proof})=>{
   const found=scriptMovementSpawn.discover(rom,requests,worldLayout.plans);
   if(!found.length||!found.every(c=>c.owner.events===found[0].owner.events&&
     c.owner.objectRow===found[0].owner.objectRow&&c.owner.id===found[0].owner.id&&c.offset===found[0].offset))return [];
-  return [{n,proof,row:found[0]}];
+  return [{n,proof,row:found[0],launch:specialCallInfo.get(effect.offset-3)}];
 });
 const scriptSpawnFork=spawnCandidates.length?require("./script-spawn-fork"):null;
 const spawnForks=spawnCandidates.flatMap(c=>{
@@ -676,6 +676,7 @@ const starterAcquisitionModule=starterPostModule?require("./script-starter-acqui
 const starterGiveModule=starterAcquisitionModule?require("./script-starter-give"):null;
 const starterRewardModule=starterGiveModule?require("./script-starter-reward"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
+const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
 const originalMapTransitions=postDoorStates.flatMap(q=>{
   const warp=mapTransitionModule.discover(rom,{prior:q.state,worldPlans:worldLayout.plans});
@@ -741,6 +742,9 @@ const starterMoveSites=starterMovePlan?starterMovesModule.sites(starterMovePlan)
 const starterExperienceModule=starterGiveRequests.length===1?require("./starter-experience-proof"):null;
 const starterExperiencePlan=starterExperienceModule?.discover(rom,{give:starterGiveRequests[0]});
 const starterExperienceSites=starterExperiencePlan?starterExperienceModule.sites(starterExperiencePlan):null;
+const starterLevelModule=starterExperiencePlan?require("./starter-level-read-proof"):null;
+const starterLevelPlan=starterLevelModule?.discover(rom,{give:starterGiveRequests[0],experience:starterExperiencePlan,includeCalc:true});
+const starterLevelSites=starterLevelPlan?starterLevelModule.sites(starterLevelPlan):null;
 const starterOriginModule=starterGiveRequests.length===1?require("./starter-origin-version"):null;
 const starterOriginPlan=starterOriginModule?.discover(rom,{give:starterGiveRequests[0]});
 const starterOriginSites=starterOriginPlan?starterOriginModule.sites(starterOriginPlan):null;
@@ -793,7 +797,12 @@ const postTextSources=originalMapTransitions.flatMap(c=>c.linked?.prompts.flatMa
   runner:q.runner,base:q.base,end:q.end,cart:q.cart,childCursor:q.childCursor,continuation:q.continuation
 }]:[])??[]);
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
-const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources,...extendedTextSources,...choiceTextSources,...postTextSources]):null;
+const starterRewardTextByReceipt=new Map();
+if(menuTextModule)for(const {q,linked} of originalMapTransitions)for(const {reward} of linked?.prompts??[]){
+  const proposal=menuTextModule.directRewardMessage(reward,q.x.z.f.x.c.launch);
+  if(proposal)starterRewardTextByReceipt.set(reward,proposal);
+}
+const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources,...extendedTextSources,...choiceTextSources,...postTextSources,...starterRewardTextByReceipt.values()]):null;
 const separateNameData=menuText?.backgroundMessageScopes?.flatMap(g=>
   g?.rows.flatMap(r=>r.defaultSpans??[])??[])??[];
 const overlapsTypedName=(site,width)=>separateNameData.some(([a,b])=>site<b&&a<site+width);
@@ -1813,7 +1822,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       }
       if(c===original&&c!==null){
         if(field&&auditPath)scalarFieldSites.add((a|1)>>>0);
-        c=guardedMemory.lower(c,[
+        const coordinate=coordinatePairs?.get(a);
+        const legacyChoices=[
           ["pointer-copy",pointerCopies?.sites.get(a)],["allocated-ascii",inlineAscii?.sites.get(a)],
           ["uniform-scalars",inlineAscii?.uniformSites.get(a)],["bounded-level-curve",levelCurves?.get(a)],["paired-tile-layout",tileLayouts?.sites.get(a)],
           ["tile-upload-dimensions",uploadLayouts?.sites.get(a)],["fifo-offsets",fifoOffsets?.sites.get(a)],
@@ -1822,8 +1832,15 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           ["gbfs-effects",gbfsEffect?.sites.get(a)],["maxmod-directory",maxmodDirectory?.sites.get(a)],["maxmod-instrument-direct",maxmodInstrument?.directSites?.get(a)],["maxmod-sample-direct",maxmodSample?.updater?.sites.get(a)],["maxmod-ui-effect",maxmodPcm?.thumbSites?.get(a)],["maxmod-sine",maxmodPitch?.sine?.get(a)],["maxmod-fraction",maxmodPitch?.fraction?.sites.get(a)],["partial-palette",partialPalettes?.sites.get(a)],
           ["vram-tile-table",vramUploads?.tableSites.get(a)],["connected-tile-index",vramUploads?.edgeLookupSites.get(a)],["tile-pointer-row",vramUploads?.pointerLookupSites.get(a)],["tagged-slice",taggedSlices?.sites.get(a)],
           ["packed-slice",sliceTiles?.sites.get(a)],["atlas-index",atlasIndices?.sites.get(a)],
-          ["compact-action-lists",compactActions?.sites.get(a)],["signed-displacement-pairs",kickTables?.get(a)],["periodic-coordinate-pairs",coordinatePairs?.get(a)],["counted-object-byte-pairs",objectBytePairs?.get(a)],["c-locale-case",cLocaleCase?.get(a)],["tonc-sine",toncSine?.get(a)],["scalar-field",field],
-        ],auditPath?`thumb:${a}`:undefined);
+          ["compact-action-lists",compactActions?.sites.get(a)],["signed-displacement-pairs",kickTables?.get(a)],["periodic-coordinate-pairs",coordinate],["counted-object-byte-pairs",objectBytePairs?.get(a)],["c-locale-case",cLocaleCase?.get(a)],["tonc-sine",toncSine?.get(a)],["scalar-field",field],
+        ],readAudit=auditPath?`thumb:${a}`:undefined;
+        // Do not mix address-only claims with existing opaque guards.
+        // Another legacy claimant retains exactly the original composition.
+        if(javaDir&&coordinate?.structural&&!legacyChoices.some(([owner,rows])=>
+            owner!=="periodic-coordinate-pairs"&&(Array.isArray(rows)?rows.some(Boolean):!!rows))){
+          const {site,rows}=coordinate.structural;
+          c=guardedMemory.lower(c,[["periodic-coordinate-pairs",rows]],readAudit,site);
+        }else c=guardedMemory.lower(c,legacyChoices,readAudit);
       }
       const initPlan=rootedInitSites.get(a);
       if(initPlan&&c!==null&&c===original){
@@ -1837,6 +1854,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       if(c===original&&c!==null&&starterGrowth?.sites.has(a))c=starterGrowth.sites.get(a);
       if(c===original&&c!==null&&starterMoveSites?.has(a))c=starterMoveSites.get(a);
       if(c===original&&c!==null&&starterExperienceSites?.has(a))c=starterExperienceSites.get(a);
+      if(c===original&&c!==null&&starterLevelSites?.has(a))c=starterLevelSites.get(a);
       if(c===original&&c!==null&&starterOriginSites?.has(a))c=starterOriginSites.get(a);
       if(c===original&&c!==null&&starterTailSites.has(a))c=starterTailSites.get(a);
       if(c===original&&c!==null&&starterDex?.sites.has(a))c=starterDex.sites.get(a);
@@ -2520,7 +2538,7 @@ if (javaDir) {
     ...(y.linked?.selection?.targets??[]),...(y.linked?.prompts.flatMap(x=>[...x.menu.targets,...(x.result?.targets??[]),...(x.hideNo?.targets??[]),
       ...(x.hideYes?.targets??[]),...(x.noTail?.targets??[]),...(x.remove?.targets??[]),
       ...(x.narration?.records.map(r=>r.target)??[]),...(x.narration?.nativeYields.map(n=>n.tag)??[]),
-      ...(x.tail?.targets??[]),...(x.give?.targets??[]),...(x.reward?.targets??[])])??[])]),...(portraitOam?.plans.map(p=>p.callback)??[]),...(starterMovePlan?.targets??[]),...(starterStatsPlan?.targets??[]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+      ...(x.tail?.targets??[]),...(x.give?.targets??[]),...(x.reward?.targets??[]),...(x.reward?.records.filter(r=>r.nativeYield).map(r=>r.nativeYield.tag)??[])])??[])]),...(portraitOam?.plans.map(p=>p.callback)??[]),...(starterMovePlan?.targets??[]),...(starterStatsPlan?.targets??[]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2985,6 +3003,7 @@ if (javaDir) {
   }
   const stagedMessageOwners=new Map(),stagedScriptReaders=new Map(),installedSpecialReadSites=new Map(),
     scriptMovementCells=[],scriptEffectCells=[],starterResultRows=[],starterRemoveRows=[],starterAcquisitionRows=[],starterNameCopies=[],starterLanguageCopies=[],starterBufferCopies=[];
+  let starterFanfarePlan=null;
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   const installedMovementReads=new Map();
   function stageNativeMovement(plan,index,compiled,t,p,prefix=[]){
@@ -3895,19 +3914,72 @@ if (javaDir) {
                     const a=parseInt(m[1],16),old=b.lines[n+1];
                     if(a===recordHook&&old===`  ${translateThumb(0x780c,a,null)}`)edits.push({k:0,b,n:n+1,old});
                     if(a===buffer.slotSite&&old===`  ${slotBody}`)edits.push({k:1,b,n:n+1,old});
-                    if(a===buffer.glyphSite&&old===`  ${glyphBody}`)edits.push({k:2,b,n:n+1,old});
+                    if(a===buffer.glyphSite&&(old===`  ${glyphBody}`||
+                        old==="  R[2]=NativeMenuText.read(g,R[1]);"))edits.push({k:2,b,n:n+1,old});
                   }
                 });
                 const withBuffer=new Set(edits.map(e=>e.k)).size===3;
-                const prefix=reward.records.slice(0,withBuffer?2:1),count=give.native.count,
-                  storage=give.native.storage,level=give.records[0].operands[1];
-                const rewardOwner=name=>render(name+"Selection")+
-                  `\nprivate static boolean ${name}(Game g){return g.rb(${count})==1&&g.rb(${storage}+84)==${level}&&${name}Selection(g);}`;
-                if(publish([{records:prefix,render:rewardOwner}])&&withBuffer){
+                const prefix=reward.records.slice(0,withBuffer?2:1);
+                const rewards=prompts.map(x=>starterPostModule.emitAwardGate(x.custody,x.give));
+                const rewardOwner=name=>rewards.map((fn,k)=>fn(name+"_"+k)).concat(
+                  `private static boolean ${name}(Game g){return ${rewards.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n");
+                if(rewards.every(fn=>typeof fn==="function")&&publish([{records:prefix,render:rewardOwner}])&&withBuffer){
                   const f=starterBufferCopies.length;starterBufferCopies.push(buffer);
                   for(const e of edits)e.b.lines[e.n]=e.k===0?`  R[4]=NativeScriptRecords.byte${idx}(g,R[1]);`:
                     e.k===1?`  {int v=NativeStarterBufferCopy.slot(g,R[4],${f});if(v!=0)R[2]=v;else{ ${e.old.trim()} }}`:
                     `  {int v=NativeStarterBufferCopy.glyph(g,R[1],${f});if(v>=0)R[2]=v;else{ ${e.old.trim()} }}`;
+                  const message=reward.records.slice(2,4),nomination=starterRewardTextByReceipt.get(reward);
+                  const msgReady=message.every(r=>compiled.has(r.target)&&(!r.nativeYield||compiled.has(r.nativeYield.tag)))&&
+                    !reserved(message[0].offset,6);
+                  const qualified=msgReady&&menuTextModule.qualifyDirectRewardMessage(menuText,nomination,reserved,rendererPresent);
+                  if(qualified){
+                    // Publish the text, its VM records and their owner together.
+                    // Failed validation cannot leave an opcode without the renderer.
+                    const next={...plan},maps=["bytes","callbacks","byteOwners"],
+                      sets=["provedBytes","provedHandlers","commandStarts"];
+                    for(const k of maps)next[k]=new Map(plan[k]);
+                    for(const k of sets)next[k]=new Set(plan[k]);
+                    next.byteOwnerCode=[...plan.byteOwnerCode];
+                    const owner={plan:idx,index:next.byteOwnerCode.length};
+                    if(scriptRecordsModule.admitScopedEffects(next,{base:reward.base,end:reward.end,
+                        owners:[{records:message,render:rewardOwner}]})){
+                      message.forEach(r=>next.commandStarts.add(r.offset));
+                      if(menuTextModule.retainDirectRewardMessage(menuText,reward,nomination,qualified,next,owner)){
+                        for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=next[k];
+                        const fan=reward.records.slice(4),fanOwner=plan.byteOwnerCode.length;
+                        const fanReady=!starterFanfarePlan&&fan.every(r=>compiled.has(r.target)&&(!r.nativeYield||compiled.has(r.nativeYield.tag)))&&
+                          !reserved(fan[0].offset,4);
+                        const firstSite=reward.fanfare.lookup+10,legacy=new Set();
+                        if(fanReady)for(const b of blocks){
+                          if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                          for(let n=0;n+1<b.lines.length;n++)if(
+                              b.lines[n].startsWith(`  /* 0x${firstSite.toString(16)}:`)&&
+                              b.lines[n+1].startsWith("  if (R[2] == 0x"))legacy.add(b.lines[n+1].trim());
+                        }
+                        const firstReader=legacy.size===1?{site:firstSite,body:[...legacy][0]}:undefined;
+                        const table=fanReady&&starterFanfareModule.discover(rom,{reward,firstReader},reserved);
+                        if(table){
+                          const replacements=starterFanfareModule.sites(table,`NativeScriptRecords.ownerMatches${idx}(g,${fanOwner})`);
+                          const originals=[0x8810,0x8808,0x8849],hooks=[];
+                          blocks.forEach(b=>{
+                            if(!(b.key&1)||b.aliasOf!==undefined)return;
+                            for(let n=0;n+1<b.lines.length;n++){
+                              const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]);
+                              if(!m)continue;
+                              const a=parseInt(m[1],16),d=table.load.indexOf(a);
+                              if(d>=0&&b.lines[n+1]===`  ${translateThumb(originals[d],a,null)}`)
+                                hooks.push({a,b,n:n+1});
+                            }
+                          });
+                          const proofRetained=!table.delegatedFirst||legacy.has(table.delegatedFirst.body);
+                          if(proofRetained&&new Set(hooks.map(v=>v.a)).size===3&&publish([{records:fan,render:rewardOwner}])){
+                            starterFanfarePlan=table;
+                            for(const {a,b,n} of hooks)b.lines[n]="  "+replacements.get(a);
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
               const address="0x"+site.toString(16);
@@ -4012,11 +4084,13 @@ if (javaDir) {
   if(starterGrowth?.plans.length)starterGrowthModule.emit(javaDir,starterGrowth.plans);
   if(starterMovePlan)starterMovesModule.emit(javaDir,starterMovePlan);
   if(starterExperiencePlan)starterExperienceModule.emit(javaDir,starterExperiencePlan);
+  if(starterLevelPlan)starterLevelModule.emit(javaDir,starterLevelPlan);
   if(starterOriginPlan)starterOriginModule.emit(javaDir,starterOriginPlan);
   if(starterTailPlans.length)starterTailModule.emit(javaDir,starterTailPlans);
   if(starterDex?.plans.length)starterDexModule.emit(javaDir,starterDex.plans);
   if(starterStatsPlan)starterStatsModule.emit(javaDir,starterStatsPlan);
   if(starterBufferCopies.length)starterBufferModule.emit(javaDir,starterBufferCopies);
+  if(starterFanfarePlan)starterFanfareModule.emit(javaDir,starterFanfarePlan);
   if(starterResultRows.length)starterResultsModule.emit(javaDir,starterResultRows,
     row=>`NativeScriptRecords.ownerMatches${row.plan}(g,${row.owner})`);
   if(starterRemoveRows.length)starterRemoveModule.emit(javaDir,starterRemoveRows,

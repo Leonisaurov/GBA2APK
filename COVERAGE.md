@@ -335,9 +335,13 @@ cuadro 9212. El diálogo final y el retorno del movimiento se verificaron
 en frío hasta el cuadro 10100. Otra corrida fría dibujó el retrato de
 Bulbasaur y su menú de confirmación (F10700), sin responder. En ramas
 reanudadas separadas, No devolvió el control y conservó el equipo vacío;
-Sí retiró el objeto y abrió el diálogo de entrega. Falta verificar que
-el Pokémon se añada realmente al equipo y que pueda combatir. Los casos
-se ejecutan en el arnés JVM, no en un dispositivo Android.
+Sí retiró el objeto y abrió el diálogo de entrega. Una prueba reanudada
+posterior confirmó que la rutina original añadió el inicial al equipo
+y que la suma de comprobación de su registro era válida.
+El cuadro de la entrega (F11324) se interrumpió al iniciar el siguiente
+comando del guion. Falta confirmar ese hito con un arranque en frío y
+probar combate y Guardar/Continuar. Los casos se ejecutan en el arnés JVM
+sin cargar la ROM, no en un dispositivo Android.
 
 ## Mezcla de Direct Sound
 

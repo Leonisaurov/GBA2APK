@@ -184,7 +184,7 @@ function bufferedFixture(z,direct){
     const bytes=direct?[253,1,3,253,2,255]:[3,253,2,255];
     V(alt,...bytes);
     const root={...row,bytes,source:at(alt),bufferedNameProducer:at(producer)};
-    if(direct)Object.assign(root,{kind:undefined,direct:true,ctx:0x03001200+z,parent:at(producer+4)});
+    if(direct)Object.assign(root,{kind:undefined,direct:true,ctx:0x03007180,parent:at(producer+4)});
     return {...f,root,buffer,producer,slots,copy,fan,alt};
 }
 let fd02Checks=0;
@@ -197,12 +197,13 @@ for(const [z,direct] of [[0,true],[0x300,false]]){
     }
     t.equal(transport.prepare(f.r,f.root,()=>true),null);
     if(!direct){const bad=bufferedFixture(z,direct);bad.H(bad.fan+6,0x4000);t.equal(transport.prepare(bad.r,bad.root,()=>false),null);}
-    const j=transport.emit(p,"buffered"),dir=fs.mkdtempSync(path.join(os.tmpdir(),"native-fd02-"));
+    const j=transport.emit(p,"buffered",direct?{plan:0,index:3}:null),dir=fs.mkdtempSync(path.join(os.tmpdir(),"native-fd02-"));
     const q=p.proof;
     try{
         const file=path.join(dir,"Test.java");
         fs.writeFileSync(file,[
             'import java.util.*;class Test {',
+            'static class NativeScriptRecords{static boolean allowed=true;static boolean ownerMatches0(Game g,int i){return i==3&&allowed;}}',
             'static class Game{int[] R=new int[16]; Map<Integer,Integer> ram=new HashMap<>(),over=new HashMap<>();',
             'int reads;boolean copyStackWordAvailable(int d){return ram.containsKey(R[13]+d);}',
             'int copyStackWord(int d){return ram.getOrDefault(R[13]+d,-1);}',
@@ -222,6 +223,8 @@ for(const [z,direct] of [[0,true],[0x300,false]]){
             'put(g,buf+10,1);put(g,buf+11,255);require(!bufferedPermit(g,at,site));put(g,buf+10,255);',
             'put(g,buf+5,253);require(!bufferedPermit(g,at,site));put(g,buf+5,23);',
             'put(g,buf,255);require(!bufferedPermit(g,at,site));put(g,buf,23);',
+            ...(direct?['NativeScriptRecords.allowed=false;require(!bufferedPermit(g,at,site));NativeScriptRecords.allowed=true;',
+                'int d=c+256;for(int j=0;j<=100;j+=4)g.ram.put(d+j,g.ram.getOrDefault(c+j,0));g.ram.put(sp+16,d);g.ram.put(sp+24,d);require(!bufferedPermit(g,at,site));g.ram.put(sp+16,c);g.ram.put(sp+24,c);']:[]),
             ...(direct?[`g.ram.put(${q.save2},dest);put(g,dest,17);put(g,dest+1,255);require(!bufferedPermit(g,at,site));g.ram.put(${q.save2},0x02003000);`]:[]),
             'r[14]++;require(!bufferedPermit(g,at,site));r[14]--;',
             'r[4]++;require(!bufferedPermit(g,at,site));r[4]--;',
@@ -232,7 +235,48 @@ for(const [z,direct] of [[0,true],[0x300,false]]){
             '}}'
         ].join("\n"));
         const run=spawnSync("java",[file],{encoding:"utf8"});
-        t.equal(run.status,0,run.stderr||String(run.error||""));fd02Checks+=direct?14:13;
+        t.equal(run.status,0,run.stderr||String(run.error||""));fd02Checks+=direct?16:13;
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 console.log(`native FD02 transport: direct acquisition and compact nickname, 15 structural denials, ${fd02Checks} JVM guards`);
+
+const menus=require("../menu-text-lowering");
+{
+    const f=bufferedFixture(0,true),r={...f.root,extended:true},parent=r.parent,
+        buffer={kind:"buffer-starter-species",offset:r.bufferedNameProducer,operands:[0,0x4002]},
+        msg={kind:"message",offset:parent,opcode:12,params:[4],target:r.handler+1,operands:[r.source]},
+        wait={kind:"message-wait",offset:parent+5},
+        bind={base:r.base,end:r.end,runner:r.runner},
+        reward={...bind,kind:"starter-reward-suffix",offset:buffer.offset-5,give:{frontier:buffer.offset-5},
+            buffer,records:[{},buffer,msg,wait],direct:{offset:parent,source:r.source,cursor:wait.offset}},
+        launch={...bind,offset:parent-500,ctx:r.ctx};
+    const nominated=menus.directRewardMessage(reward,launch);
+    t.deepEqual(nominated,Object.fromEntries(Object.keys(nominated).map(k=>[k,r[k]])));
+    for(const bad of [{runner:r.runner+2},{base:r.base+4},{end:r.end+4},{ctx:r.ctx+1},{offset:parent}])
+        t.equal(menus.directRewardMessage(reward,{...launch,...bad}),null);
+    const old={parent:parent-100,source:r.source+512,bytes:[1,255]},prior=[old],g={admitted:prior,rows:[r]};
+    const scopes={backgroundMessageScopes:[g],finalizeBackgroundMessageSources:(fence,verify)=>
+        menus.finalizeBackgroundMessageSources([g],new Map(),fence,verify,()=>false,f.r)};
+    t.equal(menus.qualifyDirectRewardMessage(scopes,nominated,()=>true,()=>true),null);
+    t.equal(g.admitted,prior);
+    t.equal(menus.qualifyDirectRewardMessage(scopes,nominated,()=>false,()=>false),null);
+    t.equal(g.admitted,prior);
+    g.rows.push({...r});t.equal(menus.qualifyDirectRewardMessage(scopes,nominated,()=>false,()=>true),null);g.rows.pop();
+    t.equal(g.admitted,prior);
+    const selected=menus.qualifyDirectRewardMessage(scopes,nominated,()=>false,(q,i)=>q.source===r.source&&i===0);
+    t.ok(selected);t.equal(g.admitted,prior);
+    const owner={plan:0,index:1},raw=[msg.opcode,...[0,1,2,3].map(i=>(msg.operands[0]>>>(8*i))&255)],
+        plan={byteOwnerCode:[()=>"",()=>""],commandStarts:new Set([parent]),callbacks:new Map([[r.base+4*msg.opcode,msg.target]]),
+            bytes:new Map(raw.map((v,i)=>[parent+i,v])),byteOwners:new Map(raw.map((_,i)=>[parent+i,1]))};
+    plan.byteOwners.set(parent+3,0);
+    t.equal(menus.retainDirectRewardMessage(scopes,reward,nominated,selected,plan,owner),false);
+    t.equal(g.admitted,prior);
+    plan.byteOwners.set(parent+3,1);
+    plan.bytes.set(parent+4,7);
+    t.equal(menus.retainDirectRewardMessage(scopes,reward,nominated,selected,plan,owner),false);
+    plan.bytes.set(parent+4,raw[4]);
+    t.equal(menus.retainDirectRewardMessage(scopes,reward,nominated,selected,plan,owner),true);
+    t.equal(g.admitted[0],old);t.deepEqual(g.admitted[1].scriptOwner,owner);
+    t.equal(menus.retainDirectRewardMessage(scopes,reward,nominated,selected,plan,owner),false);
+}
+console.log("PASS direct reward renderer: original launch identity, reversible proof, exact pointer-lane owner and retained prior scopes");
