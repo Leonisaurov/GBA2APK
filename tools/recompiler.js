@@ -4679,9 +4679,10 @@ if (javaDir) {
               `  {int v=NativeQuestLogSceneTable.target(g);if(v>=0)R[0]=v;else{ ${body} }}`;
             questExtraOutputs.push({file:"NativeQuestLogSceneTable.java",
               body:"package com.gba2apk.game;\nfinal class NativeQuestLogSceneTable {\n"+sceneModule.source(scene)+"\n}\n"});
-            const widthFence=(a,n)=>animationFence?.intersects(a,n)??false,
+            const widthFence=(a,n)=>animationFence?.intersectsBytes(a,n)??false,
+              priorDispatchFence=(a,n)=>animationFence?.intersects(a,n)??false,
               widthModule=require("./quest-log-event-width"),
-              width=widthModule.prepare(rom,{entry:q.targets[0]&~1,name:q,dispatch:scene},widthFence);
+              width=widthModule.prepare(rom,{entry:q.targets[0]&~1,name:q,dispatch:scene},widthFence,priorDispatchFence);
             if(width&&compiled.has(width.reader|1)&&romU16(width.site-ROM_BASE)===0x7800){
               const original=translateThumb(0x7800,width.site,null),reads=[];
               let foreignWidth=false;

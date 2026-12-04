@@ -3,7 +3,7 @@
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),run=require("node:child_process").execFileSync;
 const {source}=require("../quest-log-event-width");
 const q={kind:"quest-log-event-width",lower:3,upper:42,base:0x08001100,
-    repeatClearedId:33,counter:0x02025000,sizes:Array.from({length:40},(_,i)=>i===36?2:4+2*(i%9)),
+    repeatClearedId:33,counter:0x02025000,sizes:Array.from({length:40},(_,i)=>i===36?2:i===15?-1:4+2*(i%9)),
     stack:[[8,0x08000201],[24,0x02032000],[36,0x08000301],[40,0x03003000],
       [48,0x08000401],[56,0x08000501],[64,0x08000601]],
     dispatch:{buffer:0x02030000,scene:0x02032000,stage:0x03003000,save:0x03003010,
@@ -35,20 +35,20 @@ public class Probe {
       g.R[5]=${q.counter}+4*index;g.R[7]=index;g.R[8]=${q.dispatch.buffer};g.R[9]=index;
       for(int i=0;i<offsets.length;i++)g.put(sp+offsets[i],links[i]);g.put(sp,p);
       g.put(${q.dispatch.scene},scene);g.put(${q.dispatch.stage},1);g.put(${q.dispatch.save},b);g.put(head,2);
-      g.put(p&~3,packed);g.put(g.R[5],id);
+      g.put(p&~3,packed);g.put(g.R[5],p);
       expect(g,sizes[id-3]);
       for(int i=0;i<offsets.length;i++){g.put(sp+offsets[i],0);expect(g,-1);g.put(sp+offsets[i],links[i]);}
       g.R[0]++;expect(g,-1);g.R[0]--;
       g.R[1]++;expect(g,-1);g.R[1]--;
       g.R[4]++;expect(g,-1);g.R[4]--;
-      g.put(g.R[5],id+1);expect(g,-1);g.put(g.R[5],id);
+      g.put(g.R[5],p+2);expect(g,-1);g.put(g.R[5],p);
       g.put(p&~3,(token^1)<<shift);expect(g,-1);g.put(p&~3,packed);
       g.R[9]=32;expect(g,-1);g.R[9]=index;
       g.R[3]=start+256;g.put(sp,g.R[3]);expect(g,-1);g.R[3]=p;g.put(sp,p);
-      g.R[3]=start+254;g.put(sp,g.R[3]);g.put(g.R[3]&~3,token<<16);
+      g.R[3]=start+254;g.put(sp,g.R[3]);g.put(g.R[5],g.R[3]);g.put(g.R[3]&~3,token<<16);
       expect(g,id==39?2:-1);
     }
-    System.out.println("PASS 40 bounded synthetic lanes, repeat-clear and scene limit, no mutation");
+    System.out.println("PASS 40 bounded synthetic lanes, denied protected lane, repeat-clear and scene limit, no mutation");
   }
 }
 `);

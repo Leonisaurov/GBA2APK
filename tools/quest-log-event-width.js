@@ -31,13 +31,17 @@ function prepare(rom,{entry,name,dispatch}={},isProtected=()=>false,priorProtect
     const lower=3,upper=42,begin=base.v+lower,n=upper-lower+1;
     const spans=[[owner,38],[reader,68],[dispatch.table,168],[dispatch.reader,88],
         [counter.at,4],[limit.at,4],[base.at,4]];
-    if(!fit(begin,n)||isProtected(begin,n)!==false||
+    if(!fit(begin,n)||
         spans.some(([a,m])=>over(begin,n,a,m))||
         [[dispatch.scene,1],[dispatch.buffer,256]].some(([a,m])=>over(counter.v,128,a,m)))return null;
-    const sizes=Array.from({length:n},(_,i)=>b(begin+i));
+    const stockSizes=Array.from({length:n},(_,i)=>b(begin+i));
     // Width 2 is a header-only special terminator. Validate each original
     // slot, reject odd/zero/impossible widths instead of interpreting bytes.
-    if(sizes.some(v=>v<2||v>32||(v&1))||sizes.filter(v=>v===2).length!==1)return null;
+    if(stockSizes.some(v=>v<2||v>32||(v&1))||stockSizes.filter(v=>v===2).length!==1)return null;
+    // The native instruction reads one lane. A separate role may protect
+    // another lane in this schema: do not publish it or reject clean lanes.
+    const sizes=stockSizes.map((v,i)=>isProtected(begin+i,1)===false?v:-1);
+    if(!sizes.some(v=>v>0))return null;
     return {kind:"quest-log-event-width",owner,reader,site:reader+38,destinationReg:0,
         base:base.v,lower,upper,sizes,repeatClearedId:33,counter:counter.v,
         stack:[[8,(owner+14)|1],...dispatch.stack.map(([off,v])=>[off+12,v])],dispatch:known};
@@ -62,9 +66,9 @@ function source(q){
         "int kind=ram(g,sp,head)&255;if(kind!=1&&kind!=2)return -1;",
         "int token=ram(g,sp,p&~3);if(token==-1)return -1;",
         "token=(token>>>((p&2)*8))&65535;int repeat=id=="+q.repeatClearedId+"?0:token>>>12;",
-        "if((token&"+H(d.eventMask)+")!=id||r[1]!=token||r[4]!=repeat||ram(g,sp,r[5])!=id)return -1;",
+        "if((token&"+H(d.eventMask)+")!=id||r[1]!=token||r[4]!=repeat||ram(g,sp,r[5])!=p)return -1;",
         "int bytes=SIZE[id-"+q.lower+"],extent=bytes+(bytes-4)*repeat;",
-        "if(bytes==2&&repeat!=0||extent<2||extent>start+256-p)return -1;",
+        "if(bytes<2||bytes==2&&repeat!=0||extent<2||extent>start+256-p)return -1;",
         "return g.readProvedCartByte(r[0],bytes);}",
     ].join("\n");
 }

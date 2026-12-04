@@ -203,9 +203,23 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
                 used.add(p);
                 const state=facts.get(p).slice(),op=h(p),fmt=op&0xf800,lo=op&7,rd=op>>>8&7,
                     rn=op>>>3&7,sub=!!(op&0x200),alias=move(op);
+                // Nonnegative facts are SP-relative frame offsets; small
+                // integers use -(n+1), never an alias that can authorize an
+                // address on its own. Both merge only by exact agreement.
                 const set=(reg,value)=>{
                     if(reg>=13){done();return;}
-                    state[reg]=value!==null&&value>=0&&value<=bytes?value:null;
+                    state[reg]=Number.isInteger(value)&&value>=-bytes-1&&value<=bytes?value:null;
+                };
+                const scalar=value=>Number.isInteger(value)&&value>=0&&value<=bytes?-value-1:null;
+                const addImmediate=(fact,k)=>fact===null?null:fact<0?scalar(-fact-1+k):
+                    fact+k>=0?fact+k:null;
+                const combine=(left,right,minus)=>{
+                    if(left===null||right===null)return null;
+                    if(right>=0){
+                        if(minus)return left>=0?scalar(left-right):null;
+                        return left<0?addImmediate(right,-left-1):null;
+                    }
+                    return addImmediate(left,(-right-1)*(minus?-1:1));
                 };
                 const step=(q=p+2)=>{if(!merge(q,state))done();};
                 if(fmt===0xf000){
@@ -233,15 +247,18 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
                 }else if(alias)set(alias.dst,state[alias.src]);
                 else if(fmt===0xa800)set(rd,4*(op&255));
                 else if(fmt===0x3000||fmt===0x3800){
-                    const cur=state[rd];set(rd,cur===null?null:cur+(fmt===0x3000?1:-1)*(op&255));
+                    set(rd,addImmediate(state[rd],(fmt===0x3000?1:-1)*(op&255)));
                 }else if((op&0xfc00)===0x1c00){
-                    const cur=state[rn];set(lo,cur===null?null:cur+(sub?-1:1)*(op>>>6&7));
+                    set(lo,addImmediate(state[rn],(sub?-1:1)*(op>>>6&7)));
+                }else if((op&0xfc00)===0x1800){
+                    set(lo,combine(state[rn],state[op>>>6&7],sub));
                 }else if((op&0xfc00)===0x4400){
                     const k=(op>>>8)&3,r=lo|(op>>>4&8);
                     if(k===0&&r!==14)set(r,null);
                     else if(k===3){done();continue;}
                 }else if(fmt<=0x1800)set(lo,null);
-                else if([0x2000,0x4800,0xa000].includes(fmt))set(rd,null);
+                else if(fmt===0x2000)set(rd,scalar(op&255));
+                else if([0x4800,0xa000].includes(fmt))set(rd,null);
                 else if(fmt===0x2800){}
                 else if((op&0xfc00)===0x4000){
                     if(![8,10,11].includes(op>>>6&15))set(lo,null);
@@ -258,7 +275,7 @@ module.exports.stringPointerCopies=function stringPointerCopies(rom){
                 step();
             }
             const base=facts.get(first)?.[dst];
-            if(!failed&&base!==undefined&&base!==null&&(base&3)===0&&base+size<=bytes)
+            if(!failed&&base!==undefined&&base!==null&&base>=0&&(base&3)===0&&base+size<=bytes)
                 results.push({base,site:entry,frame:bytes});
         }
         return results.length===1?results[0]:null;
@@ -2101,6 +2118,13 @@ module.exports.levelCurves=function levelCurves(rom){
     const find=require("./halfword-candidates"),ROM=0x08000000,sites=new Map();
     const h=p=>rom.readUInt16LE(p),fit=(p,n)=>Number.isInteger(p)&&p>=0xc0&&p+n<=rom.length,
         eq=(p,...ops)=>fit(p,2*ops.length)&&ops.every((x,i)=>x===null||h(p+2*i)===x);
+    // The factory exposes integer ROM reads, not Node Buffer.readFloatLE.
+    // Widen the binary32 value exactly to JS Number from the same word.
+    const float32=p=>{
+        const bits=rom.readUInt32LE(p),e=(bits>>>23)&255,f=bits&0x7fffff;
+        const magnitude=e===255?(f?NaN:Infinity):(f+(e?0x800000:0))*Math.pow(2,(e||1)-150);
+        return bits>>>31?-magnitude:magnitude;
+    };
     const lit=(p,r)=>{
         if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
         const q=((p+4)&~3)+4*(h(p)&255);
@@ -2119,7 +2143,7 @@ module.exports.levelCurves=function levelCurves(rom){
             if(origin===null)return;
             const base=origin.value+offset,f=base-ROM;
             if((f&3)||!fit(f,4*count)||overlaps(f,4*count,origin.pool,4)||overlaps(f,4*count,p-0x5a,p+12-(p-0x5a)))return;
-            const vals=Array.from({length:count},(_,i)=>rom.readFloatLE(f+i*4));
+            const vals=Array.from({length:count},(_,i)=>float32(f+i*4));
             if(vals.some((v,i)=>!Number.isFinite(v)||v<0.001||v>64||i>0&&v<vals[i-1])||
                 vals[0]===vals.at(-1))return;
             const root=`R[4]>=0x02000000&&R[4]<=${hex(0x02040000-owner.value-4)}||R[4]>=0x03000000&&R[4]<=${hex(0x03008000-owner.value-4)}`,
@@ -2279,7 +2303,7 @@ module.exports.cLocaleCaseConversion=function(rom){
         const lit=((p+6)&~3)+12,base=w(lit),q=base-0x08000000;
         if(q<=0xc0||q+256>rom.length||q+256>0x02000000||q-1<lit+4&&p<q+256)continue;
         let match=true;
-        for(let c=-1;c<256;c++)if(rom[q+c]!==flags(c)){match=false;break;}
+        for(let c=-1;c<256;c++)if(rom.readUInt8(q+c)!==flags(c)){match=false;break;}
         if(!match)continue;
         sites.set(0x08000000+p+4,{
             guard:`Program.NO_CARTRIDGE&&R[3]==0x${base.toString(16)}u&&R[2]==3&&R[0]>=-1&&R[0]<=255`,

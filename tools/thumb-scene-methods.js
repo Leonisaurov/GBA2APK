@@ -876,8 +876,8 @@ function stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h}){
         if(!fit(off,4))return null;
         let out="";
         for(let i=0;i<=96&&fit(off+i,1);i++){
-            const c=rom[off+i];
-            if(!c)return out;
+            const c=rom.readUInt8(off+i);
+            if(c===0)return out;
             if(!(c>=48&&c<=57||c>=65&&c<=90||c>=97&&c<=122||c===95))break;
             out+=String.fromCharCode(c);
         }

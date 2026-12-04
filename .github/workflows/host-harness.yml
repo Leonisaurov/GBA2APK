@@ -134,6 +134,8 @@ jobs:
           node tools/tests/quest-log-scratch-name.js
           node tools/tests/quest-log-scene-table-jvm.js
           node tools/tests/quest-log-event-width-jvm.js
+          node tools/tests/factory-portable-readers.js
+          node tools/tests/thumb-stack-affine-catalog.js --jvm
           node tools/tests/quest-log-scratch-metadata-jvm.js
           node tools/tests/starter-experience-proof.js
           node tools/tests/starter-level-read-proof.js
