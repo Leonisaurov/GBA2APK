@@ -590,6 +590,11 @@ const compactCandidates=postForkWaits.flatMap(pause=>pause?scriptRecords.plans.f
   const compact=compactMessageModule.discover(rom,{catalog:e.catalog,wait:pause});
   return compact?[{plan,compact,pause}]:[];
 }):[]);
+const compactCloseModule=compactCandidates.length?require("./script-compact-close"):null;
+const compactCloses=compactCandidates.flatMap(({compact, pause})=>{
+  const close=compactCloseModule.discover(rom,{compact,wait:pause});
+  return close?[{compact,close}]:[];
+});
 const compactTextSources=compactCandidates.map(({compact:c})=>({
   kind:"compact",parent:c.parent,child:c.child,source:c.source,handler:c.messageHandler,
   runner:c.runner,base:c.base,end:c.end,cart:c.cart,childCursor:c.childCursor,continuation:c.continuation
@@ -2298,7 +2303,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -3020,7 +3025,7 @@ if (javaDir) {
                           c.nativeYields.some(k=>!compiled.has(k.tag))||
                           scriptRecords.sites.get(c.standardSite)!==`R[1]=NativeScriptRecords.standard${index}(g,R[1]);`||
                           (plan.standard.has(c.cart)&&plan.standard.get(c.cart)!==c.child))return;
-                      compactReady.set(c.parent,compactReady.has(c.parent)?null:{c,plan,pause});
+                      compactReady.set(c.parent,compactReady.has(c.parent)?null:{c,plan,pause,compiled});
                     }
                   }
                 }
@@ -3046,7 +3051,10 @@ if (javaDir) {
               if(r.kind!=="compact")return true;
               const x=compactReady.get(r.parent);
               if(n.get(r.parent)!==1||!x)return false;
-              const c=x.c,continuation=postForkWaitModule.afterCompact(rom,{compact:c,wait:x.pause});
+              const c=x.c,closes=compactCloses.filter(e=>e.compact===c&&e.close.targets.every(k=>x.compiled.has(k)));
+              const timer=postForkWaitModule.afterCompact(rom,{compact:c,wait:x.pause});
+              const continuationRecords=closes.length===1?closes[0].close.records:timer?[timer]:[];
+              const continuation=continuationRecords[0];
               const pending=[];
               if(continuation){
                 const helper=require("./script-lookahead"),pair=helper.proveParent(rom,{compact:c,wait:continuation});
@@ -3073,7 +3081,7 @@ if (javaDir) {
               }
               const usesPeek=new Set(pending.map(y=>y.at)).size===2;
               if(!scriptRecordsModule.admitStagedEffects(x.plan,
-                  usesPeek?{...c,records:[...c.records,continuation]}:c))return false;
+                  usesPeek?{...c,records:[...c.records,...continuationRecords]}:c))return false;
               if(usesPeek)pending.forEach(y=>{y.b.lines[y.i]="  "+y.replacement;});
               x.plan.standard.set(c.cart,c.child);
               c.records.forEach(q=>x.plan.commandStarts.add(q.offset));

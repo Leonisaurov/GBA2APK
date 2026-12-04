@@ -86,6 +86,7 @@ jobs:
           node tools/tests/script-spawn-fork.js
           node tools/tests/script-post-fork-wait.js
           node tools/tests/script-compact-message.js
+          node tools/tests/script-compact-close.js
           node tools/tests/script-map-movement-proof.js
           node tools/tests/sprite-bitmap-release.js
           node tools/tests/sprite-reset-speculative-seed.js
