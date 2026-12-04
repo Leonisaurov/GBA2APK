@@ -654,6 +654,7 @@ const mapTransitionModule=postDoorStates.length?require("./script-map-transition
 const transitionTailModule=mapTransitionModule?require("./script-transition-tail"):null;
 const orientationModule=mapTransitionModule?require("./script-map-entry-orientation"):null;
 const lifecycleStateModule=mapTransitionModule?require("./script-lifecycle-state"):null;
+const lifecycleWalkModule=lifecycleStateModule?require("./script-lifecycle-walk"):null;
 const originalMapTransitions=postDoorStates.flatMap(q=>{
   const warp=mapTransitionModule.discover(rom,{prior:q.state,worldPlans:worldLayout.plans});
   if(!warp)return [];
@@ -662,8 +663,12 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
     worldPlans:worldLayout.plans,previous:q.x.z.f.x.c.proof});
   const lifecycle=lifecycleStateModule.discover(rom,{warp,state:q.state,engine:q.engine,
     worldPlans:worldLayout.plans});
-  return [{q,warp,tail,orientation,lifecycle}];
+  const maps=mapMovementCandidates.filter(m=>m.x===q.x.z.f.x);
+  const walk=lifecycle&&maps.length===2?lifecycleWalkModule.discover(rom,{entry:lifecycle,warp,
+    previous:q.x.z.f.x.c.proof,priorMap:maps[0].proof,worldPlans:worldLayout.plans},()=>false):null;
+  return [{q,warp,tail,orientation,lifecycle,walk}];
 });
+const lifecycleWalkReads=scriptMovementRead?.prove(rom,originalMapTransitions.flatMap(c=>c.walk?[c.walk.proof]:[]))??[];
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
   c.site===proof.task.read&&c.source===proof.movement.start&&c.action===proof.movement.action)
@@ -1479,11 +1484,11 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false) {
       }
       if(serializerPacketLengths?.has(a))c=serializerPacketLengths.get(a);
       if(effectCallbacks?.sites.has(a)){
-        const {base,reg,address=reg,bankReg,byte,half,delta=0,writeback,provedPhase,baseRegister}=effectCallbacks.sites.get(a);
+        const {base,reg,address=reg,bankReg,byte,half,delta=0,writeback,provedPhase,baseRegister,phaseCount=7}=effectCallbacks.sites.get(a);
         const addr=writeback===undefined?`R[${address}]${delta?`+${delta}`:""}`:`R[${address}]&~3`;
         if(provedPhase){
           const rows=effectCallbacks.banks.get(base);
-          if(c===original&&c!==null&&rows?.length===7&&reg===2&&address===2&&baseRegister===3&&delta===0&&writeback===undefined){
+          if(c===original&&c!==null&&(phaseCount===5||phaseCount===7)&&rows?.length===phaseCount&&reg===2&&address===2&&baseRegister===3&&delta===0&&writeback===undefined){
             const fallback=c;
             const cases=rows.map((target,i)=>`case ${base+4*i}:R[2]=g.readProvedCartWord(R[2],${target});break;`).join("");
             c=`if(R[3]==${base}){switch(R[2]){${cases}default:${fallback}break;}}else{${fallback}}`;
@@ -2357,7 +2362,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2870,10 +2875,7 @@ if (javaDir) {
               }
             });
             if(new Set(pending.map(x=>x.at)).size===effects.sites.size){
-              pending.forEach(({a,b,i,code})=>{
-              b.lines[i]="  "+code;
-              stagedScriptReaders.set(a,{plan,code});
-            });
+              pending.forEach(({b,i,code})=>{b.lines[i]="  "+code;});
               const e=effects.cells[0];
               scriptEffectCells.push(e);animationFence.protect(e.select,4);
               if(e.body){
@@ -3193,7 +3195,7 @@ if (javaDir) {
                                   const candidates=originalMapTransitions.filter(y=>y.q===states[0]&&
                                     y.warp.targets.every(k=>compiled.has(k)));
                                   if(candidates.length===1){
-                                    const {warp,tail,orientation,lifecycle}=candidates[0];
+                                    const {warp,tail,orientation,lifecycle,walk}=candidates[0];
                                     const planReaders=readers=>{
                                       const sites=new Map(readers.map(y=>[y.at,y])),changes=[];
                                       blocks.forEach(b=>{
@@ -3233,8 +3235,22 @@ if (javaDir) {
                                       }
                                       if(completeTail&&lifecycle?.targets.every(k=>compiled.has(k))){
                                         const hooks=planReaders([{...lifecycle.reader,plus:0}]);
-                                        if(hooks&&scriptRecordsModule.admitStagedEffects(x.plan,lifecycle))
+                                        if(hooks&&scriptRecordsModule.admitStagedEffects(x.plan,lifecycle)){
                                           hooks.forEach(z=>{z.b.lines[z.i]=z.line;});
+                                          if(walk?.targets.every(k=>compiled.has(k))){
+                                            const path=walk.proof.movement,at=walk.proof.task.read;
+                                            const disjoint=sceneWalkClaims.every(p=>p.end<=path.start||path.end<=p.start);
+                                            const lease=disjoint?scriptMovementRead.prepare(lifecycleWalkReads.filter(c=>
+                                              c.site===at&&c.source===path.start&&c.guestId===walk.proof.object.id),
+                                              animationFence.intersects):null;
+                                            if(lease?.cells.length===1&&lease.sites.get(at)===installedMovementReads.get(at)&&
+                                                lease.sites.has(at)&&scriptRecordsModule.admitStagedEffects(x.plan,walk)){
+                                              scriptMovementCells.push(lease.cells[0]);
+                                              sceneWalkClaims.push(path);
+                                              animationFence.protect(path.start,path.end-path.start);
+                                            }
+                                          }
+                                        }
                                       }
                                     }
                                   }

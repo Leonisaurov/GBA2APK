@@ -97,11 +97,78 @@ function prepare(rom){
             helpers.some(q=>overlap(base,60,q,2)||live.some(([x,n])=>overlap(x,n,q,2))))return null;
         return [one,two];
     }
+    // Sibling 5/7 phase machines. Close each native table separately:
+    // the physical seam itself looks exactly like another Thumb pointer.
+    function fiveSeven(p,d,o){
+        const second=p+0x140,third=p+0x2c4,n=dispatch(second),m=dispatch(third),
+            own2=wrapper(second-36),own3=wrapper(third-36),{base,field,veneer}=d,off=field<<5;
+        if(!n||!m||!own2||!own3||n.base!==base+20||m.base!==base+52||
+            [n,m].some(x=>x.field!==field||x.veneer!==veneer)||
+            [own2,own3].some(x=>x.field!==o.field||x.root!==o.root||x.owner!==o.owner)||
+            !fit(base,56)||base<p+0x2e4&&p-36<base+56)return null;
+        const one=[32,52,96,164,212].map(x=>p+x),two=[32,52,96,156,188,264,312].map(x=>second+x);
+        if(one.some((x,i)=>w(base+4*i)!==BASE+x+1)||two.some((x,i)=>w(base+20+4*i)!==BASE+x+1))return null;
+        const [a,b,c,e,f]=one,[g,h,j,k,l,s,t]=two;
+        const init=bl(a+4),start=bl(b+26),poll=bl(c+6),select=literal(c+16,4);
+        if(!eq(init,0x7803,0x2203,0x4252,0x401a,0x2341,0x425b,0x401a,0x237f,0x401a,0x7002,
+            0x22ff,0x7702,0x2000,0x8008|off,0x4770)||
+            !fit(start,2)||!fit(poll,2)||select!==literal(j+14,5)||!fit(select-BASE,8)||
+            !fit(bl(b+12),2)||bl(h+12)!==bl(b+12)||bl(h+26)!==start||bl(j+4)!==poll||
+            litOverlap(select-BASE,8,base,56)||
+            [a,g].some(q=>!eq(q,0xb510,0x1c0c)||bl(q+4)!==init||
+                !eq(q+8,0x2001,0x8020|off,0xbc10,0xbc02,0x4708,0))||
+            [b,h].some(q=>!eq(q,0xb530,0x1c04,0x1c0d,0x7e20,0x0700,0x0f00)||
+                !eq(q+16,0x1c02,0x0612,0x0e12,0x1c20,0x1c29)||
+                !eq(q+30,0x2002,0x8028|off,0x2001,0xbc30,0xbc02,0x4708,0)))return null;
+        if(!eq(c,0xb5f0,0x1c06,0x1c0f)||!eq(c+10,0x0600,0x2800,0xd012)||
+            !eq(c+22,0x2503,0x1c29,0x4001,0x0049,0x1909,0x2000,0x5e09,0x1c38)||
+            !eq(c+42,0x7831,0x2003,0x4240,0x4008,0x7030,0x803d|off,0x2000,0xbcf0,0xbc02,0x4708,0)||
+            !eq(e,0xb530,0x1c04,0x1c0d,0x1c28)||!eq(e+12,0x0600,0x2800,0xd105,0x1c20)||
+            !eq(e+24,0x0600,0x2800,0xd003,0x2004,0x8028|off,0x2001,0xe000,0x2000,0xbc30,0xbc02,0x4708,0)||
+            !eq(f,0xb530,0xb081,0x1c04,0x1c0d)||!eq(f+10,0x4668,0x2204)||
+            !eq(f+18,0x1c20,0x2100)||!eq(f+26,0x0600,0x0e01,0x2900,0xd106)||
+            !eq(f+38,0x2103,0x4001,0x466a,0x1850,0x7801,0x1c20)||
+            !eq(f+54,0x2001,0x8028|off,0xb001,0xbc30,0xbc02,0x4708,0)||
+            !eq(j,0xb570,0x1c0e)||!eq(j+8,0x0600,0x2800,0xd012)||
+            !eq(j+20,0x2403,0x1c21,0x4001,0x0049,0x1949,0x2000,0x5e09,0x1c30)||
+            !eq(j+40,0x8034|off,0x2001,0xe003,0)||!eq(j+52,0x2000,0xbc70,0xbc02,0x4708)||
+            !eq(k,0xb510,0x1c0c,0x1c20)||bl(k+6)!==bl(e+8)||
+            !eq(k+10,0x0600,0x2800,0xd101,0x2000,0xe002,0x2004,0x8020|off,0x2001,0xbc10,0xbc02,0x4708)||
+            !eq(l,0xb5f0,0xb081,0x1c05,0x1c0e)||literal(l+8,1)!==BASE+base+48||
+            !eq(l+10,0x4668,0x2202)||!eq(l+22,0x2701,0x1c39,0x4001,0x466a,0x1850,0x7804,0x1c28,0x1c21)||
+            !eq(l+42,0x2005,0x8030|off,0x1c28,0x1c21)||
+            !eq(l+54,0x0600,0x2800,0xd000,0x8037|off,0x2001,0xb001,0xbcf0,0xbc02,0x4708)||
+            !eq(s,0xb530,0x1c04,0x1c0d,0x7e20,0x0900)||bl(s+24)!==start||
+            !eq(s+14,0x1c02,0x0612,0x0e12,0x1c20,0x1c29)||
+            !eq(s+28,0x7820,0x2102,0x4308,0x7020,0x2006,0x8028|off,0x2001,0xbc30,0xbc02,0x4708)||
+            !eq(t,0xb530,0x1c04,0x1c0d)||bl(t+6)!==poll||
+            !eq(t+10,0x0600,0x2800,0xd006,0x7820,0x2103,0x4249,0x4001,0x7021,
+                0x2001,0x8028|off,0x2000,0xbc30,0xbc02,0x4708,0))return null;
+        const copy=bl(l+14);
+        if(bl(f+14)!==copy||!eq(copy,0xb530,0x1c05,0x1c2c,0x1c0b,0x2a0f,0xd919)||
+            !eq(copy+64,0x3a01,0x2001,0x4240,0x4282,0xd007,0x1c01,0x7818,0x7020,0x3301,0x3401,
+                0x3a01,0x428a,0xd1f8,0x1c28,0xbd30))return null;
+        const helpers=[init,start,poll,copy,veneer,o.owner,bl(c+18),bl(c+38),bl(e+8),bl(e+20),
+            bl(f+22),bl(f+34),bl(f+50),bl(j+16),bl(j+36),bl(l+18),bl(l+50),bl(s+10)];
+        if(helpers.some(q=>!fit(q,2)||litOverlap(q,2,base,56)))return null;
+        return [{start:p,base,rows:one},{start:second,base:base+20,rows:two}];
+    }
+    const litOverlap=(a,n,b,m)=>a<b+m&&b<a+n;
     const banks=new Map(),sites=new Map(),targets=new Set();
     for(const load of find(rom,0xffff,0x6812,HEADER+48,rom.length-150)){
         const p=load-12,d=dispatch(p),owner=wrapper(p-36);
         if(!d||!owner||owner.field+2!==d.field)continue;
         const {base,field,veneer}=d,off=field<<5;
+        const split=fiveSeven(p,d,owner);
+        if(split&&split.every(x=>!banks.has(BASE+x.base))){
+            for(const {start,base,rows} of split){
+                const address=BASE+base, words=rows.map(t=>BASE+t+1);
+                banks.set(address,words);
+                sites.set(BASE+start+12,{base:address,reg:2,address:2,provedPhase:true,phaseCount:words.length,baseRegister:3});
+                for(const t of words)targets.add(t);
+            }
+            continue;
+        }
         const paired=seven(p,d,owner);
         if(paired&&!banks.has(BASE+base)&&!banks.has(BASE+base+28)){
             for(const [i,rs] of paired.entries()){

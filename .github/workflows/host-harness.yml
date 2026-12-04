@@ -95,6 +95,8 @@ jobs:
           node tools/tests/script-transition-tail.js
           node tools/tests/script-map-entry-orientation.js
           node tools/tests/script-lifecycle-state.js
+          node tools/tests/script-lifecycle-walk.js
+          node tools/tests/thumb-phase-five-seven.js
           bash java/check-direct-sound-gain.sh
           node tools/tests/map-asset-admission-audit.js
           node tools/tests/script-map-movement-proof.js
