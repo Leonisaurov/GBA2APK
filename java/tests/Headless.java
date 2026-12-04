@@ -51,6 +51,67 @@ public final class Headless {
         }
         checkpointOutsideRaster(g,path,write);
     }
+    /** Diagnostic capture only; never handles loading or modifies Game. */
+    static final class QuietCapture {
+        private final java.util.SortedSet<Integer> pending=new java.util.TreeSet<>();
+        private final int defer;
+        QuietCapture(java.util.Collection<Integer> targets,int defer){
+            if(defer<0||defer>120||targets==null||targets.isEmpty()||targets.size()>128)
+                throw new IllegalArgumentException("Captura quiet debe pedir cuadros y 0-120 de espera");
+            for(int n:targets)if(n<1||n>12000||!pending.add(n))throw new IllegalArgumentException("Cuadro quiet inválido");
+            this.defer=defer;
+        }
+        boolean needsStatus(int frame){return !pending.isEmpty()&&pending.first()<=frame;}
+        interface Writer { void write(int actual)throws Exception; }
+        void accept(int actual,CheckpointDmaGate.Status status,Writer writer,java.util.function.Consumer<String> report)throws Exception{
+            if(!needsStatus(actual))return;
+            if(status==null||status==CheckpointDmaGate.Status.INVALID_STATE)
+                throw new IOException("No se puede comprobar la cola DMA al cuadro "+actual);
+            boolean captured=false;
+            for(java.util.Iterator<Integer> it=pending.iterator();it.hasNext();){
+                int wanted=it.next();
+                if(wanted>actual)break;
+                if(actual-wanted<=defer&&status==CheckpointDmaGate.Status.QUIET){
+                    if(!captured){writer.write(actual);captured=true;}
+                    report.accept("CHECKPOINT "+(wanted==actual?"EXACT":"DEFERRED")+" requested="+wanted+" actual="+actual);
+                }else if(actual-wanted>=defer){
+                    report.accept("CHECKPOINT EXPIRED requested="+wanted+" last="+actual+" reason="+status);
+                }else continue;
+                it.remove();
+            }
+        }
+        void finish(int actual,java.util.function.Consumer<String> report){
+            for(int wanted:pending)report.accept("CHECKPOINT EXPIRED requested="+wanted+" last="+actual+" reason=RUN_ENDED");
+            pending.clear();
+        }
+    }
+    private static final class QuietGame {
+        private final int[] counts;
+        private final Field missing=field("missingIwram"), executable=field("preparedIwram"),
+            pendingCode=field("pendingIwram"), typed=field("typedDmaSrc"), appending=field("queuedTileAppending");
+        private final Field[] transientActivity=java.util.Arrays.stream(new String[]{
+            "activeRaster","timedRamDma","timedRamBus","timedRamControl","timedVideoArmCount","typedSkinPixels",
+            "queuedTileActive","queuedTilePixels","checkpointProgram","sioMultiplayer","sioSession"
+        }).map(QuietGame::field).toArray(Field[]::new);
+        private static Field field(String name){
+            try{Field f=Game.class.getDeclaredField(name);f.setAccessible(true);return f;}
+            catch(ReflectiveOperationException e){throw new IllegalStateException("Estado no reconocido: "+name,e);}
+        }
+        QuietGame()throws Exception{
+            if(!Program.NO_CARTRIDGE)throw new IOException("Captura quiet requiere un Program sin cartucho");
+            Field f;
+            try{f=Program.class.getDeclaredField("HEADLESS_QUEUE_COUNTS");}
+            catch(NoSuchFieldException e){throw new IOException("Falta metadato compilado --headless-quiet-checkpoints",e);}
+            f.setAccessible(true);
+            counts=((int[])f.get(null)).clone();
+        }
+        CheckpointDmaGate.Status inspect(Game g)throws Exception{
+            boolean active=typed.getInt(g)!=-1||appending.getBoolean(g)||pendingCode.getInt(g)!=-1;
+            for(Field f:transientActivity)active|=f.get(g)!=null;
+            return CheckpointDmaGate.inspect(counts,g.ewram,g.iwram,(java.util.BitSet)missing.get(g),
+                (java.util.BitSet)executable.get(g),g.dmaRunning,active);
+        }
+    }
     static void checkpoint(Game g,Path path,boolean write)throws Exception{
         if(write){
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();
@@ -224,6 +285,11 @@ public final class Headless {
                 if(snapshotDir==null||f<=g.frames()||f>permittedFrames||!snapshotFrames.add(f)||snapshotFrames.size()>128)
                     throw new IllegalArgumentException("Cuadro de snapshot inválido");
             }
+            String quietDefer=System.getenv("GBA2APK_SNAPSHOT_QUIET_MAX_DEFER");
+            if(quietDefer!=null&&(snapshotDir==null||exactFrames==null||resume!=null))
+                throw new IllegalArgumentException("Captura quiet exige directorio, cuadros exactos y ejecución sin restaurar snapshot");
+            final QuietCapture quiet=quietDefer==null?null:new QuietCapture(snapshotFrames,Integer.parseInt(quietDefer));
+            final QuietGame quietGame=quiet==null?null:new QuietGame();
             TouchKeys replayKeys=new TouchKeys();
             if(requireDetached)System.out.println("GBA2APK_DETACHED_READY");
             try {
@@ -245,7 +311,14 @@ public final class Headless {
                     if(capture!=null && i+1>=captureFrom &&
                         (i==0||i+1==captureFrom||(i+1)%captureInterval==0||i+1==permittedFrames))
                         ppm(g,Paths.get(capture,String.format(Locale.ROOT,"frame-%04d.ppm",i+1)).toString());
-                    if(snapshotDir!=null&&(exactFrames==null?(i+1)%snapshotInterval==0:snapshotFrames.contains(i+1))){
+                    if(quiet!=null){
+                        int actual=g.frames();
+                        if(quiet.needsStatus(actual))quiet.accept(actual,quietGame.inspect(g),f->{
+                            Path p=Paths.get(snapshotDir,"frame-"+f+".state");
+                            if(Files.exists(p))throw new IOException("Ya existe "+p.getFileName());
+                            checkpoint(g,p,true);
+                        },System.out::println);
+                    }else if(snapshotDir!=null&&(exactFrames==null?(i+1)%snapshotInterval==0:snapshotFrames.contains(i+1))){
                         Path checkpoint=Paths.get(snapshotDir,"frame-"+(i+1)+".state");
                         checkpoint(g,checkpoint,true);
                     }
@@ -262,6 +335,7 @@ public final class Headless {
                     }
                 }
             }
+            if(quiet!=null)quiet.finish(g.frames(),System.out::println);
             if(writeSave!=null)Files.write(Paths.get(writeSave),g.save());
             if(audio)check(nonZero>0,"PCM no silenciado: "+nonZero+" muestras");
             if(args.length>3)ppm(g,args[3]);

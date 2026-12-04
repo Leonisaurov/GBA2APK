@@ -34,6 +34,9 @@ const rom = fs.readFileSync(romPath);
 const javaPos = process.argv.indexOf("--java-dir");
 const javaDir = javaPos < 0 ? null : process.argv[javaPos + 1];
 const noCartridge = process.argv.includes("--no-cartridge");
+const headlessQuiet=process.argv.includes("--headless-quiet-checkpoints");
+if(headlessQuiet&&(!noCartridge||!javaDir))
+  throw Error("--headless-quiet-checkpoints requiere Java sin cartucho (solo JVM de pruebas)");
 // A long erased suffix is not an unbounded sequence of standalone Thumb
 // BL halves. Keep alignment and the first possible half/link at the edge;
 // the ROM bytes remain available to independent resource proofs.
@@ -684,6 +687,8 @@ const starterRivalInitialMotionModule=starterRivalTriggerModule?require("./scrip
 const starterRivalBattleTextModule=starterRivalInitialMotionModule?require("./script-rival-battle-compact-owner"):null;
 const starterRivalOakFaceModule=starterRivalBattleTextModule?require("./script-rival-battle-oak-face"):null;
 const starterRivalBattleDispatchModule=starterRivalOakFaceModule?require("./script-rival-battle-dispatch"):null;
+const starterRivalFinalApproachModule=starterRivalBattleDispatchModule?require("./script-rival-battle-final-approach"):null;
+const starterTrainerParserModule=starterRivalFinalApproachModule?require("./script-trainer-parser"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
@@ -2565,7 +2570,11 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[]),...(y.secondText?.records.map(r=>r.target)??[]),...(y.secondText?.nativeYields.map(n=>n.tag)??[]),...(y.secondClose?.targets??[]),...(y.rival?.targets??[]),...(y.linked?.pairRecords.map(r=>r.target)??[]),...(y.linked?.third.nativeYields.map(n=>n.tag)??[]),...(y.linked?.fourth.nativeYields.map(n=>n.tag)??[]),...(y.linked?.terminal.targets??[]),
+  const trainerHandlerRoots=originalMapTransitions.flatMap(y=>y.linked?.prompts.flatMap(p=>{
+    const target=p.rivalDialogue&&starterTrainerParserModule?.nominateHandler(rom,p.rivalEngine);
+    return target?[target]:[];
+  })??[]);
+  const abiCallbacks=new Set([...trainerHandlerRoots,...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[]),...(y.secondText?.records.map(r=>r.target)??[]),...(y.secondText?.nativeYields.map(n=>n.tag)??[]),...(y.secondClose?.targets??[]),...(y.rival?.targets??[]),...(y.linked?.pairRecords.map(r=>r.target)??[]),...(y.linked?.third.nativeYields.map(n=>n.tag)??[]),...(y.linked?.fourth.nativeYields.map(n=>n.tag)??[]),...(y.linked?.terminal.targets??[]),
     ...(y.linked?.choice?[...y.linked.choice.rows.flatMap(row=>row.records.map(r=>r.target)),
       y.linked.choice.native.lockWait.waitActive,y.linked.choice.native.lockWait.waitInactive,
       y.linked.choice.native.dispatcher|1,y.linked.choice.native.interaction|1,y.linked.choice.native.ramOverride|1]:[]),...(y.linked?.confirm?.targets??[]),...(y.linked?.choice?.shared.portrait?[y.linked.choice.shared.portrait.target]:[]),
@@ -3037,7 +3046,7 @@ if (javaDir) {
   }
   const stagedMessageOwners=new Map(),stagedScriptReaders=new Map(),installedSpecialReadSites=new Map(),
     scriptMovementCells=[],scriptEffectCells=[],starterResultRows=[],starterRemoveRows=[],starterAcquisitionRows=[],starterNameCopies=[],starterLanguageCopies=[],starterBufferCopies=[];
-  let starterFanfarePlan=null;
+  let starterFanfarePlan=null,starterTrainerPlan=null,starterTrainerScope=null;
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   const installedMovementReads=new Map();
   function stageNativeMovement(plan,index,compiled,t,p,prefix=[]){
@@ -4481,6 +4490,72 @@ if (javaDir) {
                                                                                                     {base:face.base,end:face.end,owners})){
                                                                                                   distinct.forEach(({r})=>rPlan.commandStarts.add(r.offset));
                                                                                                   for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=rPlan[k];
+                                                                                                  const input={dispatches:selection,worldPlans:worldLayout.plans},
+                                                                                                    structural=starterRivalFinalApproachModule.discover(rom,input,()=>false);
+                                                                                                  const finalFence=(a,n)=>motionFence(a,n)&&!structural?.handlers.some(h=>
+                                                                                                    (a===h.cell&&n===4||a===h.row&&n===12)&&
+                                                                                                    witnessRow({dispatcher:structural.lanes[0].stream.action.dispatcher,
+                                                                                                      bank:h.cell-4*h.action,cell:h.cell,row:h.row,entries:h.entries}));
+                                                                                                  const finale=structural&&starterRivalFinalApproachModule.discover(rom,input,finalFence);
+                                                                                                  if(finale&&finale.targets.every(k=>compiled.has(k))){
+                                                                                                    const data=scriptMovementRead.prepare(
+                                                                                                      starterRivalFinalApproachModule.candidates(rom,finale),motionFence);
+                                                                                                    const owners=finale.lanes.map(l=>{
+                                                                                                      const i=selection.indexOf(l.dispatcher),t=l.lane.tile;
+                                                                                                      return {records:l.records,render:i>=0&&starterRivalTriggerModule.emitGate(
+                                                                                                        triggers[i],t,"lane",motion[i],text[i],faces[i],l.lane,l)};
+                                                                                                    });
+                                                                                                    if(data.cells.length===9&&finale.lanes.every(x=>data.cells.some(v=>
+                                                                                                        v.source===x.source&&v.site===x.stream.task.read&&v.guestId===x.stream.object.id))&&
+                                                                                                        [...data.sites].every(([k,c])=>installedMovementReads.get(k)===c)&&
+                                                                                                        owners.every(o=>typeof o.render==="function")&&publish(owners)){
+                                                                                                      scriptMovementCells.push(...data.cells);
+                                                                                                      sceneWalkClaims.push(...finale.lanes.map(l=>l.stream.movement));
+                                                                                                      const parser=!starterTrainerPlan&&starterTrainerParserModule.discover(rom,{
+                                                                                                        engine:prompts[0].rivalEngine,entries:triggers[0].entries
+                                                                                                      },reserved);
+                                                                                                      if(parser&&parser.targets.every(t=>compiled.has(t))&&triggers.every(t=>
+                                                                                                          starterRivalTriggerModule.bindParser(t,parser))){
+                                                                                                        const sites=starterTrainerParserModule.sites(parser),seen=new Set(),edits=[];
+                                                                                                        let foreign=false;
+                                                                                                        for(const b of blocks){
+                                                                                                          if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                          for(let n=0;n+1<b.lines.length;n++){
+                                                                                                            const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),
+                                                                                                              a=m&&parseInt(m[1],16),body=sites.get(a);
+                                                                                                            if(!body)continue;
+                                                                                                            const old=translateThumb(romU16(a-ROM_BASE),a,null);
+                                                                                                            if(old&&b.lines[n+1]==="  "+old){
+                                                                                                              edits.push({b,n:n+1,body});seen.add(a);
+                                                                                                            }else{
+                                                                                                              const i=localThumbLoads.get(a);
+                                                                                                              if(i>=0&&starterTrainerParserModule.coversTypeSwitch(parser,a,localThumbPlans[i])&&
+                                                                                                                  b.lines[n+1]===`  NativeLocalThumbDispatch.${localThumbModule.owner(i)}.target${i}(g);`)seen.add(a);
+                                                                                                              else foreign=true;
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                        const ownerStart=plan.byteOwnerCode.length,ownerIds=new Map();
+                                                                                                        const receipts=parser.records.map((r,ord)=>{
+                                                                                                          const lanes=finale.lanes.filter(l=>l.trainer===r.offset);
+                                                                                                          const gates=lanes.map(l=>{
+                                                                                                            const i=selection.indexOf(l.dispatcher);
+                                                                                                            return i>=0?starterRivalTriggerModule.emitGate(triggers[i],l.lane.tile,
+                                                                                                              "trainer",motion[i],text[i],faces[i],l.lane,l,r):null;
+                                                                                                          });
+                                                                                                          ownerIds.set(r.offset,ownerStart+ord);
+                                                                                                          return {records:[r],render:lanes.length===3&&gates.every(f=>typeof f==="function")?
+                                                                                                            each(gates):null};
+                                                                                                        });
+                                                                                                        const scope={ctx:field.ctx,plan:idx,owners:ownerIds};
+                                                                                                        if(!foreign&&sites.size===15&&seen.size===sites.size&&receipts.every(o=>o.render)&&
+                                                                                                            starterTrainerParserModule.source(parser,scope)&&publish(receipts)){
+                                                                                                          starterTrainerPlan=parser;starterTrainerScope=scope;
+                                                                                                          for(const {b,n,body} of edits)b.lines[n]="  "+body;
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
                                                                                                 }
                                                                                               }
                                                                                             }
@@ -4587,6 +4662,45 @@ if (javaDir) {
           `  {int v=NativeQuestLogScratchName.${q.name}(g,R[3]);if(v>=0)R[0]=v;else{ ${body} }}`;
         questNameOutput="package com.gba2apk.game;\nfinal class NativeQuestLogScratchName {\n"+
           questModule.source(q)+"\n}\n";
+        const sceneModule=require("./quest-log-scene-table"),
+          scene=sceneModule.prepare(rom,{entry:q.targets[0]&~1,name:q},(a,n)=>animationFence?.intersects(a,n)??false);
+        if(scene&&scene.targets.every(t=>compiled.has(t))){
+          const old=translateThumb(0x6800,scene.site,null),found=[];
+          let foreign=false;
+          for(const b of blocks){
+            if(!(b.key&1)||b.aliasOf!==undefined)continue;
+            for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(`  /* 0x${scene.site.toString(16)}:`)){
+              const body=b.lines[n+1].trim();
+              if(body===old)found.push({b,n:n+1,body});else foreign=true;
+            }
+          }
+          if(!foreign&&found.length){
+            for(const {b,n,body} of found)b.lines[n]=
+              `  {int v=NativeQuestLogSceneTable.target(g);if(v>=0)R[0]=v;else{ ${body} }}`;
+            questExtraOutputs.push({file:"NativeQuestLogSceneTable.java",
+              body:"package com.gba2apk.game;\nfinal class NativeQuestLogSceneTable {\n"+sceneModule.source(scene)+"\n}\n"});
+            const widthFence=(a,n)=>animationFence?.intersects(a,n)??false,
+              widthModule=require("./quest-log-event-width"),
+              width=widthModule.prepare(rom,{entry:q.targets[0]&~1,name:q,dispatch:scene},widthFence);
+            if(width&&compiled.has(width.reader|1)&&romU16(width.site-ROM_BASE)===0x7800){
+              const original=translateThumb(0x7800,width.site,null),reads=[];
+              let foreignWidth=false;
+              for(const b of blocks){
+                if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(`  /* 0x${width.site.toString(16)}:`)){
+                  const body=b.lines[n+1].trim();
+                  if(body===original)reads.push({b,n:n+1,body});else foreignWidth=true;
+                }
+              }
+              if(!foreignWidth&&reads.length){
+                for(const {b,n,body} of reads)b.lines[n]=
+                  `  {int v=NativeQuestLogEventWidth.width(g);if(v>=0)R[0]=v;else{ ${body} }}`;
+                questExtraOutputs.push({file:"NativeQuestLogEventWidth.java",
+                  body:"package com.gba2apk.game;\nfinal class NativeQuestLogEventWidth {\n"+widthModule.source(width)+"\n}\n"});
+              }
+            }
+          }
+        }
         const metadataModule=require("./quest-log-scratch-metadata"),
           strict=(a,n)=>animationFence?.intersects(a,n)??false,
           metadataFence=(a,n)=>{
@@ -4658,8 +4772,14 @@ if (javaDir) {
       }
     }
   }
+  const quietModule=headlessQuiet?require("./queued-tile-checkpoint-metadata"):null,
+    quietCounts=quietModule?.compiledAddresses(queuedTileAnimation,blocks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
+  if(quietModule){
+    const programFile=path.join(javaDir,"Program.java");
+    fs.writeFileSync(programFile,quietModule.emitProgramField(fs.readFileSync(programFile,"utf8"),quietCounts));
+  }
   if(questNameOutput)fs.writeFileSync(path.join(javaDir,"NativeQuestLogScratchName.java"),questNameOutput,{flag:"wx"});
   if(questMetadataOutput)fs.writeFileSync(path.join(javaDir,"NativeQuestLogScratchMetadata.java"),questMetadataOutput,{flag:"wx"});
   for(const {file,body} of questExtraOutputs)fs.writeFileSync(path.join(javaDir,file),body,{flag:"wx"});
@@ -4733,6 +4853,7 @@ if (javaDir) {
   if(starterStatsPlan)starterStatsModule.emit(javaDir,starterStatsPlan);
   if(starterBufferCopies.length)starterBufferModule.emit(javaDir,starterBufferCopies);
   if(starterFanfarePlan)starterFanfareModule.emit(javaDir,starterFanfarePlan);
+  if(starterTrainerPlan)starterTrainerParserModule.emit(javaDir,starterTrainerPlan,starterTrainerScope);
   if(starterResultRows.length)starterResultsModule.emit(javaDir,starterResultRows,
     row=>`NativeScriptRecords.ownerMatches${row.plan}(g,${row.owner})`);
   if(starterRemoveRows.length)starterRemoveModule.emit(javaDir,starterRemoveRows,

@@ -122,6 +122,7 @@ jobs:
           node tools/tests/script-rival-field-trigger.js
           node tools/tests/script-rival-battle-initial-motion.js --jvm
           node tools/tests/script-rival-battle-compact-owner.js
+          node tools/tests/script-rival-battle-final-approach.js
           node tools/tests/script-trainer-parser.js
           node tools/tests/trainer-party-table-proof.js
           node tools/tests/battle-bg-textbox-proof.js
@@ -131,6 +132,8 @@ jobs:
           node tools/tests/script-starter-moves.js
           node tools/tests/script-starter-species-name.js --jvm
           node tools/tests/quest-log-scratch-name.js
+          node tools/tests/quest-log-scene-table-jvm.js
+          node tools/tests/quest-log-event-width-jvm.js
           node tools/tests/quest-log-scratch-metadata-jvm.js
           node tools/tests/starter-experience-proof.js
           node tools/tests/starter-level-read-proof.js
@@ -144,6 +147,7 @@ jobs:
           node tools/tests/arm-burst-interworking-proof.js
           node tools/tests/arm-burst-audit.js
           node tools/tests/queued-tile-checkpoint-gate.js --jvm
+          node tools/tests/headless-quiet-checkpoints.js
           node tools/tests/starter-species-tail.js --jvm
           node tools/tests/starter-national-dex.js --jvm
           node tools/tests/script-starter-stats.js
@@ -187,7 +191,7 @@ jobs:
           node tools/tests/dual-literal-publisher.js --jvm
           node tools/tests/task-lookup-miss-ff.js
           node tools/tests/timed-callback-setter.js
-          node tools/tests/queued-tile-animation.js --jvm
+          node tools/tests/queued-tile-animation.js --jvm --quiet-checkpoint
           bash experiments/queued-tile-receipt-runtime/check.sh
           bash java/check-separated-signed-row-thumb-switch.sh
           bash java/check-one-read-signed-row-thumb-switch.sh

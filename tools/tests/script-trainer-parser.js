@@ -1,5 +1,5 @@
 "use strict";
-const t=require("node:assert/strict"),{discover,sites,source}=require("../script-trainer-parser"),R=0x08000000;
+const t=require("node:assert/strict"),{nominateHandler,coversTypeSwitch,discover,sites,source}=require("../script-trainer-parser"),R=0x08000000;
 function fixture(z){
     const rom=Buffer.alloc(0x3200),at=p=>R+z+p,B=(p,v)=>rom.writeUInt8(v,p+z),
         H=(p,...v)=>v.forEach((x,i)=>rom.writeUInt16LE(x,p+z+2*i)),W=(p,v)=>rom.writeUInt32LE(v,p+z),
@@ -48,11 +48,28 @@ for(const z of [0,0x400]){
             return Buffer.prototype[method].call(this,p);
         };
     }
+    t.equal(nominateHandler(f.rom,f.options.engine),f.at(f.hand)+1);
+    const bad=fixture(z);bad.H(bad.hand+10,0x60a1);
+    t.equal(nominateHandler(bad.rom,bad.options.engine),null);
+    t.equal(nominateHandler(f.rom,{...f.options.engine,end:f.options.engine.end+2}),null);
     const q=discover(f.rom,f.options);
     t.deepEqual(q.descRows.map(r=>[r.type,r.pos]),[[0,0],[1,1],[1,3],[5,5],[2,5],[2,9],[5,13],[5,13],[6,13]]);
     t.deepEqual(q.records.map(r=>r.operands.slice(0,3)),[[9,277,3],[9,278,3],[9,279,3]]);
     t.equal(q.child,f.at(f.child));t.equal(sites(q).size,15);
+    const table={table:q.typeTable,rd:0,targets:q.dispatch.slice()};
+    t.equal(coversTypeSwitch(q,q.readers.typeSwitch,table),true);
+    for(const p of [{...table,rd:1},{...table,indexReg:1},{...table,indexBias:0},
+        {...table,loadOffset:0},{...table,table:q.typeTable+4},{...table,targets:q.dispatch.slice(1)},
+        {...table,values:q.dispatch.slice().reverse(),scale:2}])
+        t.equal(coversTypeSwitch(q,q.readers.typeSwitch,p),false);
+    t.equal(coversTypeSwitch(q,q.readers.typeSwitch+2,table),false);
     t.match(source(q),/word\(g,d\+16\)/);
+    const owners=new Map(q.records.map((r,i)=>[r.offset,40+i])),guard={ctx:0x03007100,plan:2,owners};
+    const scoped=source(q,guard);t.match(scoped,/c!=0x3007100/);t.match(scoped,/word\(g,c-s\)&65535\)!=256/);
+    for(const i of owners.values())t.ok(scoped.includes("ownerMatches2(g,"+i+")?cursor:0"));
+    t.equal(source(q,{...guard,ctx:guard.ctx+2}),null);
+    t.equal(source(q,{...guard,owners:new Map()}),null);
+    t.equal(source(q,{...guard,plan:-1}),null);
     for(const edit of [f=>f.B(f.scripts[0]+1,8),f=>f.H(f.scripts[0]+4,1),f=>f.H(f.scripts[0]+2,0),
         f=>f.W(f.scripts[1]+6,f.at(f.byte)),f=>f.W(f.c+48+8*4,f.at(f.leaf+1)),
         f=>f.W(f.parse+28+4*6,f.at(f.parse+114)),f=>f.H(f.parse+120,0x3404),f=>f.B(f.desc+8*7+4,6),

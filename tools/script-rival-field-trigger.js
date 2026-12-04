@@ -192,13 +192,14 @@ function bindParser(q,parser){
 }
 // Scope the original tile prefix without retaining the old species scratch
 // value: SETVAR replaces that lane natively during this very prefix.
-function emitGate(q,t,stage="tile",motion,compact,face,route){
-    const text=stage==="compact"||stage==="compact-peek",peek=stage==="compact-peek",dispatch=stage==="dispatch",oak=stage==="oak"||dispatch,
+function emitGate(q,t,stage="tile",motion,compact,face,route,last,trainer){
+    const text=stage==="compact"||stage==="compact-peek",peek=stage==="compact-peek",dispatch=stage==="dispatch",trainerRoute=stage==="trainer",laneRoute=stage==="lane"||trainerRoute,
+        oak=stage==="oak"||dispatch||laneRoute,
         c=compact?.compact,edge=compact?.edge;
     const rel=q?.release,rem=rel?.removal,n=rem?.n,give=rel?.dialogue?.reward?.give,select=rem?.custody?.selector;
     if(q?.kind!=="rival-battle-coordinate-trigger"||rel?.kind!=="starter-rival-field-release"||
         rem?.kind!=="rival-removal-state-proof"||give?.kind!=="starter-give-native"||
-        !q.tiles?.includes(t)||!["tile","opening","motion","compact","compact-peek","oak","dispatch"].includes(stage)||
+        !q.tiles?.includes(t)||!["tile","opening","motion","compact","compact-peek","oak","dispatch","lane","trainer"].includes(stage)||
         (stage!=="tile"&&(q.opening?.offset!==q.common||q.opening.frontier!==q.common+6))||
         ((stage==="motion"||text||oak)&&(motion?.kind!=="rival-battle-initial-motion"||motion.trigger!==q||
           motion.offset!==q.opening.frontier||motion.frontier!==q.common+26))||
@@ -228,11 +229,16 @@ function emitGate(q,t,stage="tile",motion,compact,face,route){
         !Number.isInteger(face.stream?.object?.id)||face.stream.object.id<1||face.stream.object.id>254||
         face.stream.owner?.id!==face.stream.object.id||
         face.stream.owner.events!==q.events||face.stream.owner.header!==q.header))return null;
-    if(dispatch&&(route?.kind!=="rival-battle-dispatch-lane"||route.q!==q||route.face!==face||route.tile!==t||
+    if((dispatch||laneRoute)&&(route?.kind!=="rival-battle-dispatch-lane"||route.q!==q||route.face!==face||route.tile!==t||
         route.first?.start!==q.selectorAt||route.first.end<=route.first.start||route.first.end>route.first.start+33||
         !q.branches.some(r=>r.selector===select&&r.root===route.second?.start&&
           r.trainerEntry===route.trainer&&r.lanes.some(l=>l.value===t.lane&&l.target===route.landing))||
         route.second.end<=route.second.start||route.second.end>route.second.start+33))return null;
+    if(laneRoute&&(!last||last.lane!==route||last.dispatcher?.q!==q||last.dispatcher.face!==face||
+        last.offset!==route.landing||last.frontier!==last.offset+15||last.trainer!==route.trainer||
+        last.stream?.owner?.events!==q.events||last.stream?.owner?.id!==rel.dialogue.approach.id))return null;
+    if(trainerRoute&&(trainer?.kind!=="trainer-battle-configure"||trainer.offset!==last.trainer||
+        trainer.frontier!==trainer.offset+14||trainer.operands?.[0]!==9))return null;
     const y=c?.records?.[4]?.nativeYield;
     if(peek&&(!edge||!ram(y?.contextSlot,4)||(y.contextSlot&3)||!(y.tag&1)||y.width!==164||
         edge.returnLink!==y.tag+30||edge.contextSlot!==y.contextSlot||edge.child!==c.buttonReturnCursor||
@@ -243,9 +249,9 @@ function emitGate(q,t,stage="tile",motion,compact,face,route){
         phase=2*q.phase.variable-0x7000,hold=2*q.permanent-0x7000,lane=2*q.scratch-0x7000,
         alt=rel.taken?.records?.[0]?.operands,whenSet=alt&&alt[0]>=0x4000&&alt[0]<0x8000&&alt[1]===1?2*alt[0]-0x7000:0,
         flag=rel.flag.offset,limit=Math.max(phase,hold,lane,flag,whenSet)+2,
-        rivalTag=(oak?face.stream.object.id:(rel.dialogue?.approach?.id??0))|(q.number<<8)|(q.group<<16),
-        lo=oak?face.offset:text?compact.offset:stage==="motion"?motion.offset:stage==="opening"?q.common:t.entry,
-        hi=oak?face.frontier-1:text?compact.frontier-1:stage==="motion"?motion.frontier-1:stage==="opening"?q.common+5:t.entry+10,
+        rivalTag=(oak&&!laneRoute?face.stream.object.id:(rel.dialogue?.approach?.id??0))|(q.number<<8)|(q.group<<16),
+        lo=trainerRoute?trainer.offset:laneRoute?last.offset:oak?face.offset:text?compact.offset:stage==="motion"?motion.offset:stage==="opening"?q.common:t.entry,
+        hi=trainerRoute?trainer.offset+1:laneRoute?last.frontier-1:oak?face.frontier-1:text?compact.frontier-1:stage==="motion"?motion.frontier-1:stage==="opening"?q.common+5:t.entry+10,
         checkLane=stage==="tile"?t.entry+6:lo,
         hex=v=>"0x"+(v>>>0).toString(16);
     const context=text?(peek?[
@@ -280,7 +286,7 @@ function emitGate(q,t,stage="tile",motion,compact,face,route){
         "g.copyStackWord(save-sp)!="+hex(pos)+"||(g.copyStackWord(save+4-sp)&65535)!="+hex(world)+"||",
         "g.rh(save+"+phase+")!=3||g.rh(save+"+hold+")!="+select+"||g.rb("+hex(give.native.count)+")!=1||g.rb("+hex(give.native.storage+84)+")!=5)return false;",
         "if(g.rb("+hex(rel.flag.mode)+")!=0||!g.copyStackWordAvailable(((save+"+flag+")&~3)-sp)||",
-        "(("+((text||dispatch)?"true":"pc>="+hex(checkLane))+")&&(!g.copyStackWordAvailable(((save+"+lane+")&~3)-sp)||g.rh(save+"+lane+")!="+t.lane+")))return false;",
+        "(("+((text||dispatch||laneRoute)?"true":"pc>="+hex(checkLane))+")&&(!g.copyStackWordAvailable(((save+"+lane+")&~3)-sp)||g.rh(save+"+lane+")!="+t.lane+")))return false;",
         "if((g.rb(save+"+flag+")&"+rel.flag.mask+")!=0&&"+(whenSet?
           "(!g.copyStackWordAvailable(((save+"+whenSet+")&~3)-sp)||g.rh(save+"+whenSet+")!=1)":"true")+")return false;",
         "int players=0,rivals=0;for(int i=0;i<16;i++){int at="+hex(n.arena)+"+36*i-sp;",

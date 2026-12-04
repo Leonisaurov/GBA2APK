@@ -2,8 +2,50 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),
     {execFileSync}=require("node:child_process"),{prepare}=require("../queued-tile-animation");
 const BASE=0x08000000,root=path.resolve(__dirname,"../.."),jvm=process.argv.includes("--jvm"),
+    quiet=process.argv.includes("--quiet-checkpoint"),
     onlyModulo=process.argv.includes("--modulo-only"),only576=process.argv.includes("--atlas576-only"),only1536=process.argv.includes("--atlas1536-only"),
     tmp=jvm?fs.mkdtempSync(path.join(process.env.TMPDIR||os.tmpdir(),"queued-tile-")):null;
+if(quiet&&(!jvm||onlyModulo||only576||only1536))throw Error("--quiet-checkpoint needs --jvm and no atlas filter");
+function runQuietCompilerCase({rom,boot,drain,count,seq,literal,bl}){
+    // Produce at the original publisher first, and wait for the guest's
+    // active-low A key. No Game field, typed lease or counter is forced.
+    literal(boot+6,3,boot+24,0x04000130);
+    seq(boot+8,[0x8819,0x2201,0x4211,0xd1fb]);
+    bl(boot+16,drain);seq(boot+20,[0x2709,0xe7fe]);
+    const cart=path.join(tmp,"typed-queue.gba"),empty=path.join(tmp,"empty.cart"),
+        out=path.join(tmp,"qout"),classes=path.join(tmp,"qclasses");
+    fs.writeFileSync(cart,rom);fs.writeFileSync(empty,"");
+    execFileSync(process.execPath,[path.join(root,"tools/recompiler.js"),cart,"160","--java-dir",out,
+        "--profile",path.join(root,"tools/profile-empty.json"),"--no-cartridge","--headless-quiet-checkpoints"],
+        {stdio:"inherit"});
+    fs.unlinkSync(cart);
+    assert.match(fs.readFileSync(path.join(out,"Program.java"),"utf8"),
+        new RegExp("HEADLESS_QUEUE_COUNTS=\\{"+count+"\\};"));
+    const bin=f=>process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin",f):f,
+        list=p=>fs.readdirSync(p).filter(f=>f.endsWith(".java")).map(f=>path.join(p,f));
+    const sources=["-d",classes,...list(out),...list(path.join(root,"java/src/com/gba2apk/game")),
+        path.join(root,"java/tests/Headless.java")];
+    try{execFileSync(bin("javac"),["--release","8",...sources],{stdio:"inherit"});}
+    catch(e){if(e.code!=="ENOENT")throw e;execFileSync(bin("java"),["-m","jdk.compiler/com.sun.tools.javac.Main",...sources],{stdio:"inherit"});}
+    const cleanEnv=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith("GBA2APK_")));
+    function run(name,frames,bound){
+        const dir=path.join(tmp,name),env={...cleanEnv,GBA2APK_REQUIRE_DETACHED:"1",
+            GBA2APK_KEYS:"2:1",GBA2APK_SNAPSHOT_DIR:dir,GBA2APK_SNAPSHOT_FRAMES:frames};
+        if(bound!==undefined)env.GBA2APK_SNAPSHOT_QUIET_MAX_DEFER=String(bound);
+        const got=execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Headless",empty,"--raw","3"],{encoding:"utf8",env});
+        assert.match(got,/GBA2APK_DETACHED_COMPLETE frames=3/);
+        assert.deepEqual(fs.readdirSync(dir),["frame-3.state"]);
+        return {checkpoint:fs.readFileSync(path.join(dir,"frame-3.state")),
+            trace:got.split("\n").filter(s=>s.startsWith("FRAME ")),report:got.split("\n").filter(s=>s.startsWith("CHECKPOINT "))};
+    }
+    const legacy=run("legacy","3"),deferred=run("deferred","1,2,3",2),expires=run("expires","1,2,3",1);
+    assert.deepEqual(legacy.report,[]);
+    assert.deepEqual(deferred.report,["CHECKPOINT DEFERRED requested=1 actual=3","CHECKPOINT DEFERRED requested=2 actual=3",
+        "CHECKPOINT EXACT requested=3 actual=3"]);
+    assert.deepEqual(expires.report,["CHECKPOINT EXPIRED requested=1 last=2 reason=PENDING_QUEUE",
+        "CHECKPOINT DEFERRED requested=2 actual=3","CHECKPOINT EXACT requested=3 actual=3"]);
+    for(const x of [deferred,expires]){assert.deepEqual(x.trace,legacy.trace);assert.deepEqual(x.checkpoint,legacy.checkpoint);}
+}
 try{
 for(const [id,a,count,rows,vid,size] of [
     [0,0x300,0x03001232,0x02003000,0x06003400,1536],
@@ -14,6 +56,7 @@ for(const [id,a,count,rows,vid,size] of [
     [5,0x11a2,0x030012ba,0x02002a10,0x06001220,576],
 ]){
     const modulo=size===128,ways=modulo?5:8;
+    if(quiet&&id!==3)continue;
     if(onlyModulo&&!modulo||only576&&size!==576||only1536&&size!==1536)continue;
     const rom=Buffer.alloc(0x8000),q=a+0x100,d=a+0x200,k=a+0x300,boot=0x240,ret=0x2a0,t=0x2000+(id===2?0x180:0),
         tab=t+ways*size-(id===0?16:id===2?32:0),h=(p,v)=>rom.writeUInt16LE(v,p),w=(p,v)=>rom.writeUInt32LE(v>>>0,p),
@@ -160,6 +203,7 @@ for(const [id,a,count,rows,vid,size] of [
         neighbor.writeUInt32LE(BASE+t+9*size,tab+20);
         assert.deepEqual(prepare(neighbor).plans,p.plans);
     }
+    if(quiet){runQuietCompilerCase({rom,boot,drain:d,count,seq,literal,bl});continue;}
     if(!jvm)continue;
     const r=path.join(tmp,"case"+id+".gba"),out=path.join(tmp,"g"+id),classes=path.join(tmp,"c"+id),probe=path.join(tmp,"Probe.java");
     fs.writeFileSync(r,rom);
@@ -248,5 +292,5 @@ public class Probe {
     execFileSync(bin("javac"),["--release","8","-d",classes,...list(out),...runtime,probe],{stdio:"inherit"});
     execFileSync(bin("java"),["-cp",classes,"com.gba2apk.game.Probe"],{stdio:"inherit"});
 }
-console.log("PASS relocated exact queued atlas families (1536 / 576 / 128) with per-page peer exclusion and exact owned pointer-tail projection");
+console.log(quiet?"PASS compiled native queue delayed/exact/expiry snapshots preserve stock state":"PASS relocated exact queued atlas families (1536 / 576 / 128) with per-page peer exclusion and exact owned pointer-tail projection");
 }finally{if(tmp)fs.rmSync(tmp,{recursive:true,force:true});}

@@ -2,6 +2,30 @@
 const ROM=0x08000000,over=(a,n,b,m)=>a<b+m&&b<a+n,hex=x=>"0x"+x.toString(16);
 const ram=(p,n)=>(p>=0x02000000&&p<=0x02040000-n)||(p>=0x03000000&&p<=0x03008000-n);
 
+// Seed only a unique native wrapper reached from a proved script runner's
+// opcode table. This does not grant any script bytes or runtime hooks.
+function nominateHandler(rom,{base,end,runner}={}){
+    const fit=(p,n)=>Number.isInteger(p)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
+    const h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
+    const eq=(p,a)=>!(p&1)&&fit(p,2*a.length)&&a.every((x,i)=>h(p+2*i)===x);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    if((base&3)||(end&3)||!Number.isInteger(end)||end-base<128||end-base>1024||!fit(base,end-base)||
+        !eq(runner,[0xb510,0x1c04,0x7860,0x2801,0xd019])||
+        !eq(runner+84,[0x7811,0x1c50,0x60a0,0x0089,0x6de0,0x1841,0x6e20,0x4281,0xd2e6,0x6809,0x1c20])||
+        !eq(bl(runner+106),[0x4708]))return null;
+    const tags=new Set();
+    for(let slot=base;slot<end;slot+=4){
+        const tag=w(slot),hand=tag-1,c=bl(hand+6);
+        if((tag&1)&&eq(hand,[0xb510,0x1c04,0x68a0])&&
+            eq(hand+10,[0x60a0,0x2000,0xbc10,0xbc02,0x4708])&&
+            eq(c,[0xb530,0x1c05])&&eq(c+10,[0x1c28])&&eq(bl(c+12),[0x7800,0x4770])&&
+            eq(c+16,[0x0600,0x0e00,0x8020,0x8820,0x3801,0x2808,0xd868,0x0080])&&
+            eq(c+34,[0x1840,0x6800,0x4687]))tags.add(tag);
+    }
+    return tags.size===1?[...tags][0]:null;
+}
+
 // Inputs are independently owned entry addresses, not ROM search hits.
 // This nomination grants neither approach, child script, nor battle start.
 function discover(rom,{engine,entries}={},isProtected=()=>false){
@@ -92,8 +116,15 @@ function discover(rom,{engine,entries}={},isProtected=()=>false){
             args:dispatch.slice(0,3).map(p=>(p+6)|1)},targets:[target,config+1,parse+1,leaf+1,...dispatch.map(p=>p+1)]};
 }
 
-function source(q){
+function source(q,scope){
     const {base,end,links}=q;
+    if(scope!==undefined){
+        const {ctx,plan,owners}=scope??{},id=i=>Number.isInteger(i)&&i>=0&&i<=16384;
+        if(!Number.isInteger(ctx)||(ctx&3)||!(ctx>=0x02000000&&ctx<=0x02040000-124||
+            ctx>=0x03000000&&ctx<=0x03008000-124)||!id(plan)||!(owners instanceof Map)||
+            owners.size!==q.records.length||q.records.some(r=>!id(owners.get(r.offset))))return null;
+    }
+    const permit=r=>scope?`NativeScriptRecords.ownerMatches${scope.plan}(g,${scope.owners.get(r.offset)})?cursor:0`:"cursor";
     const out=["package com.gba2apk.game;","final class NativeTrainerParser {",
         "private static boolean ram(int p){return (p&3)==0&&(p>=0x02000000&&p<=0x02040000-124||p>=0x03000000&&p<=0x03008000-124);}",
         "private static int word(Game g,int off){return g.copyStackWordAvailable(off)?g.copyStackWord(off):0;}",
@@ -101,8 +132,9 @@ function source(q){
         `if(word(g,d+8)!=${hex(links.hand)}||word(g,d+16)!=${hex(links.runner)}||parser&&word(g,8)!=${hex(links.parse)})return 0;`,
         "int c=word(g,d);",
         `if(!ram(c)||word(g,c-s+92)!=${hex(base)}||word(g,c-s+96)!=${hex(end)})return 0;`,
+        ...(scope?[`if(c!=${hex(scope.ctx)}||(word(g,c-s)&65535)!=256)return 0;`]:[]),
         "int cursor=word(g,c-s+8);",
-        "switch(cursor){",...q.records.map(x=>`case ${hex(x.offset+1)}:return cursor;`),
+        "switch(cursor){",...q.records.map(x=>`case ${hex(x.offset+1)}:return ${permit(x)};`),
         "default:return 0;}}",
         "private static int row(Game g){int origin=active(g,true);",
         `if(origin==0||g.ldrh(${hex(q.modeRAM)})!=${q.mode})return -1;`];
@@ -134,6 +166,17 @@ function source(q){
         "default:break;}break;"));
     return [...out,"default:break;} return g.rb(p);}","}",""].join("\n");
 }
+// A previously proved Thumb jump table may already translate this load.
+// Match its entire exact table and effective source/destination before accepting
+// that receipt; neither replace the generic dispatch nor claim its other users.
+function coversTypeSwitch(q,site,p){
+    return q?.kind==="trainer-battle-parser-mode9"&&site===q.readers.typeSwitch&&
+        p?.table===q.typeTable&&p.rd===0&&(p.indexReg??p.rd)===0&&
+        p.indexBias===undefined&&p.loadOffset===undefined&&
+        (p.values===undefined||p.scale===2)&&
+        [p.targets,p.values??p.targets].every(xs=>Array.isArray(xs)&&
+            xs.length===q.dispatch.length&&xs.every((v,i)=>v===q.dispatch[i]));
+}
 function sites(q){
     if(q?.kind!=="trainer-battle-parser-mode9")return new Map();
     const m=new Map(),r=q.readers;
@@ -146,5 +189,9 @@ function sites(q){
         m.set(at,`R[${reg}]=NativeTrainerParser.argument(g,${n},${i},R[${src}]+${i});`);
     return m;
 }
-function emit(dir,q){require("node:fs").writeFileSync(require("node:path").join(dir,"NativeTrainerParser.java"),source(q));}
-module.exports={discover,source,sites,emit};
+function emit(dir,q,scope){
+    const guarded=scope&&source(q,scope);
+    if(!guarded)throw new TypeError("trainer parser requires original script custody");
+    require("node:fs").writeFileSync(require("node:path").join(dir,"NativeTrainerParser.java"),guarded,{flag:"wx"});
+}
+module.exports={nominateHandler,coversTypeSwitch,discover,source,sites,emit};
