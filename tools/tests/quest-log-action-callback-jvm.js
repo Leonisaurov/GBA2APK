@@ -47,17 +47,21 @@ for(const rel of [0,0x280]){
     const render={classAt:R+0x5600+rel,output:0x02005300+rel,descBase:R+0x5800+rel,descAt:R+0x580c+rel,
         template:R+0x5a01+rel,copyReturn:R+0x2000+rel+37,expandReturn:R+0x2000+rel+205,
         save2:0x03005100+rel,glyphs:[0xc1,0xce,0xc0]};
+    const bd={src:R+0x7800+rel,heap:0x03006010+rel,holder:0x02006402+rel,arena:0x0200a000+rel,
+        link:R+0x7101+rel,buildReturn:R+0x7121+rel,printReturn:R+0x7141+rel,
+        advanceReturns:[R+0x7151+rel,R+0x7161+rel],tiles:Array.from({length:3},(_,i)=>Array.from({length:8},(_,j)=>100*i+j))};
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gba-recap-action-fixture."));
     try{
         fs.writeFileSync(path.join(dir,"Probe.java"),`
-class Emitted { ${source(q,getter,text,render)} }
+class Emitted { ${source(q,getter,text,render,bd)} }
 class Game {
- int[] R=new int[16];int reads;
+ int[] R=new int[16];int reads,writes;
+ void ww(int at,int v){writes++;mem.put(at,v);}
  java.util.Map<Integer,Integer> mem=new java.util.HashMap<>();
  boolean copyStackWordAvailable(int o){return mem.containsKey(R[13]+o);}
  int copyStackWord(int o){return mem.get(R[13]+o);}
  int readProvedCartByte(int p,int v){if(!((p==${at}&&v==6)||(p==${render.classAt}&&v==3)||p>=${render.template}&&p<${render.template+6}))throw new AssertionError();reads++;return v;}
- int readProvedCartWord(int at,int val){if(!((at==${q.at}&&val==${q.tag})||(at==${row}&&val==${chars})||(at==${render.descAt}&&val==${render.template})))throw new AssertionError();reads++;return val;}
+ int readProvedCartWord(int at,int val){if(!((at==${q.at}&&val==${q.tag})||(at==${row}&&val==${chars})||(at==${render.descAt}&&val==${render.template})||at>=${bd.src}&&at<${bd.src+96}))throw new AssertionError();reads++;return val;}
 }
 public class Probe {
  static void check(Game g,boolean tick,int expect){
@@ -78,7 +82,31 @@ public class Probe {
     int got=site>=3?Emitted.renderGlyph(g,site==4):Emitted.renderField(g,site);
     if(got!=want||g.reads-before!=(want<0?0:1)||!g.mem.equals(old))throw new AssertionError("render "+site+" got "+got);
  }
+
+ static void backdrop(){
+    for(int k=0;k<180;k++){
+      Game g=new Game();int[] r=g.R;int sp=r[13]=0x03007800,base=0x02005000,target=0x02024000,id=2;
+      int y=k/30,j=k%30,role=y==0?0:y==5?2:1;
+      r[14]=${bd.link};r[2]=0x04000008;r[9]=${bd.src};r[10]=id;r[8]=base;r[4]=j;r[5]=30*y;
+      r[6]=32*role;r[7]=y+1;r[0]=r[9]+r[6];r[1]=base+32*k;
+      g.mem.put(sp+28,${bd.buildReturn});g.mem.put(sp+60,${bd.printReturn});
+      g.mem.put(sp+68,k%2==0?${bd.advanceReturns[0]}:${bd.advanceReturns[1]});
+      g.mem.put(sp+80,${q.outer});g.mem.put(sp+88,${q.invoke});g.mem.put(${q.cell},${q.callback});
+      g.mem.put(${bd.heap},0x02000000);g.mem.put(base-16,1);g.mem.put(base-12,5760);
+      g.mem.put(${bd.holder+2},id);g.mem.put(${bd.arena}+12*id,0x1e000000);
+      g.mem.put(${bd.arena}+12*id+4,6);g.mem.put(${bd.arena}+12*id+8,target);
+      if(!Emitted.backdrop(g)||g.writes!=8||g.reads!=8)throw new AssertionError("tile "+k);
+      for(int i=0;i<8;i++)if(g.mem.get(r[1]+4*i)!=100*role+i)throw new AssertionError("pixel "+i);
+      for(int reg:new int[]{0,1,2,4,5,6,7,8,9,10,14}){
+         r[reg]^=4;if(Emitted.backdrop(g))throw new AssertionError("reg "+reg);r[reg]^=4;}
+      for(int key:new int[]{sp+28,sp+60,sp+68,sp+80,sp+88,${q.cell},${bd.heap},base-16,base-12,
+         ${bd.holder+2},${bd.arena}+12*id,${bd.arena}+12*id+4,${bd.arena}+12*id+8}){
+         int old=g.mem.remove(key);if(Emitted.backdrop(g))throw new AssertionError("owner ");g.mem.put(key,old);}
+      if(g.writes!=8||g.reads!=8)throw new AssertionError("rejection has side effect");
+    }
+ }
  public static void main(String[] x){
+    backdrop();
     for(boolean tick:new boolean[]{false,true})for(int reps:new int[]{0,3,15})for(int high:new int[]{0,2}){
         Game g=new Game();int[] r=g.R;
         int sp=r[13]=0x03007800,save=0x02002000,scene=2,idx=17,p=save+${q.offset}+scene*${q.stride}+4+high;
@@ -138,4 +166,4 @@ public class Probe {
         run(java,["-Xmx64m","-XX:ActiveProcessorCount=1","-cp",dir,"Probe"],{stdio:"inherit"});
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
-console.log("PASS relocated exact stock action start/tick, width and lexical pointer incompatibility, owner rejects, preserved state");
+console.log("PASS relocated exact stock action start/tick, width and lexical pointer incompatibility, owner rejects, 360 complete scoped backdrop tile checks");

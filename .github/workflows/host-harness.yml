@@ -131,12 +131,17 @@ jobs:
           node tools/tests/trainer-transition-row.js
           node tools/tests/trainer-transition-lut.js
           node tools/tests/trainer-transition-phases.js
+          node tools/tests/trainer-transition-effect.js
+          node tools/tests/trainer-window-effect.js
+          node tools/tests/battle-sprite-template-copy.js
+          node tools/tests/battle-scanline-descriptor.js
           node tools/tests/trainer-transition-primary-type.js
           node tools/tests/trainer-transition-primary-ramp.js
           node tools/tests/trainer-transition-strength.js
           node tools/tests/audio-player-stop.js --jvm
           node tools/tests/trainer-battle-music.js
           node tools/tests/thumb-call-via-register.js --jvm
+          node tools/tests/object-publish-thumb-switch.js
           node tools/tests/cpuset-closure-boundary.js
           node tools/tests/trainer-party-table-proof.js
           node tools/tests/battle-bg-textbox-proof.js

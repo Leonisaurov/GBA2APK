@@ -212,7 +212,81 @@ function prepareRender(rom,{action,getter,text}={},fence=()=>false,byteFence=fen
         expand,provider,providerRead:provider+12,playerTag,playerSlot:pool.v+4,
         copyReturn:(fn+36)|1,expandReturn:(fn+204)|1,sites:[fn+40,fn+192,fn+198,expand+6,p]};
 }
-function source(q,getter=null,text=null,render=null){
+// Three stock adjacent 4bpp tiles assemble one native 30x6 scratch
+// rectangle. The subsequent window transfer reads RAM and is untouched.
+function prepareBackdrop(rom,{action,render}={},fence=()=>false){
+    if(action?.kind!=="quest-log-action-callback"||!render)return null;
+    const fit=(p,n)=>Number.isInteger(p)&&p>=R+0xc0&&p<=R+rom.length-n,
+        h=p=>rom.readUInt16LE(p-R),w=p=>rom.readUInt32LE(p-R),
+        eq=(p,a)=>!(p&1)&&fit(p,2*a.length)&&a.every((v,i)=>v===null||h(p+2*i)===v),
+        bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+            p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1,
+        lit=(p,r)=>{
+            if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+            const a=((p+4)&~3)+4*(h(p)&255);
+            return fit(a,4)?{a,v:w(a)}:null;
+        },ram=(p,n)=>Number.isInteger(p)&&p>=0x02000000&&p<=0x02040000-n,
+        over=(a,n,b,m)=>a<b+m&&b<a+n;
+    const o=action.owner,advance=bl(o+156),print=bl(advance+60),build=bl(print+58),
+        src=lit(build+16,0),count=lit(build+80,2),bios=bl(build+82),
+        holder=lit(print+12,5),output=lit(print+8,2),styleIndex=lit(print+64,1),style=lit(print+78,1);
+    if(bl(o+120)!==advance||lit(advance+2,4)?.v!==action.clock||lit(advance+40,0)?.v!==action.event||
+        !eq(advance,[0xb510,null,0x7821,0x220f,0x400a,0x2a00,0xd118])||
+        !eq(advance+42,[0x8840,0x2800,0xd102,0x7860,0x3001,0x7060,0x7860,0x2820,0xd804])||
+        !eq(print,[0xb530,0xb085,0x2400,0x2100,null,0x7810,null,0x28ff,0xd00f])||
+        !eq(print+50,[0x78a8,null,null,0x78a8,null,null,0x78a8,null,0x1861,0x780b])||
+        !eq(print+70,[0x2101,0x9100,0x2200,0x9201,null,0x9102,0x9203,null,0x9104,0x2102,0x2202])||
+        output?.v!==render.output||lit(print+84,1)?.v!==render.output||
+        !holder||!ram(holder.v,3)||!src||!styleIndex||styleIndex.v!==src.v+96||!style||style.v!==src.v-4||
+        !eq(build,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x0600,0x0e00,0x4682,null,0x4681,0x20b4,0x0140])||
+        !eq(build+28,[0x4680,0x2800,0xd02c,0x2100,0x2900,0xd005,0x2905,0xd005,0x2001,0xe004])||
+        src.a!==build+48||!eq(build+52,[0x2000,0xe000,0x2002,0x2400,0x0146,0x0108,0x1c4f,0x1a40,0x0045,0x1929,
+            0x0149,0x4441,0x464a,0x1990,null,null,null,0x1c60,0x0600,0x0e04,0x2c1d,0xd9f2,0x0638,0x0e01,0x2905,0xd9dd,
+            0x22b4,0x0152,0x4650,0x4641,0x2300])||
+        !eq(build+118,[0x4640,null,null,0xbc38,0x4698,0x46a1,0x46aa,0xbcf0,0xbc01,0x4700])||
+        count?.v!==0x04000008||!eq(bios,[0xdf0b,0x4770]))return null;
+    const alloc=bl(build+24),free=bl(build+120),upload=bl(build+114),heap=lit(alloc+4,0);
+    if(!heap||heap.v<0x03000000||heap.v>0x03007ffc||(heap.v&3)||
+        lit(free+4,0)?.v!==heap.v||
+        !eq(alloc,[0xb500,0x1c01,null,0x6800,null,null,0xbc02,0x4708])||
+        !eq(free,[0xb500,0x1c01,null,0x6800,null,null,0xbc01,0x4700])||
+        !eq(upload,[0xb570,0x1c0e,0x0600,0x0e04,0x0415,0x041b,0x0c1a,0x2d00,0xd010])||
+        !eq(upload+66,[0x6801,0x1889,0x1c30])||bl(upload+40)!==bios||!eq(bl(upload+72),[0xdf11,0x4770]))return null;
+    const arena=lit(upload+52,1),allocator=bl(alloc+8);
+    if(!arena||!ram(arena.v,384)||(arena.v&3)||lit(upload+18,1)?.v!==arena.v||
+        !eq(allocator,[0xb5f0,0x1c0d,null,0x6010,null,0x6008,0x2003,0x4028,0x2800,0xd002,0x08a8,0x3001,0x0085])||
+        !eq(allocator+32,[0x8820,0x2800,0xd12c,0x6863,0x42ab,0xd329,0x1b58,0x281f,0xd80a,
+            0x2001,0x8020,0x1c20,0x3010,0xe02f])||
+        !eq(allocator+84,[0x2101,0x8021,0x6065]))return null;
+    if((src.v&3)||!fit(src.v,96)||fence(src.v,96)!==false||
+        [[src.a,4],[count.a,4],[holder.a,4],[output.a,4],[styleIndex.a,4],[style.a,4],
+            [build,144],[print,116],[advance,74],[upload,84],[bios,4],[allocator,122],[render.template,render.glyphs.length+3]]
+            .some(([p,n])=>over(src.v,96,p,n)))return null;
+    return {site:bios,src:src.v,tiles:[0,1,2].map(i=>Array.from({length:8},(_,j)=>w(src.v+32*i+4*j))),
+        heap:heap.v,holder:holder.v,arena:arena.v,link:(build+86)|1,
+        buildReturn:(print+62)|1,printReturn:(advance+64)|1,advanceReturns:[(o+124)|1,(o+160)|1]};
+}
+function backdropSource(q,p){
+    return [
+        "private static final int[][] BACKDROP={"+p.tiles.map(t=>"{"+t.map(H).join(",")+"}").join(",")+"};",
+        "static boolean backdrop(Game g){int[] r=g.R;int sp=r[13],base=r[8],win=r[10],x=r[4],y=r[5]/30;",
+        "if((sp&3)!=0||r[14]!="+H(p.link)+"||r[2]!=0x04000008||r[9]!="+H(p.src)+"||win<0||win>31||",
+        "base<0x02000010||base>0x02040000-5760||(base&3)!=0||x<0||x>29||r[5]!=30*y||y<0||y>5||",
+        "r[6]!=32*(y==0?0:y==5?2:1)||r[7]!=y+1||r[0]!=r[9]+r[6]||r[1]!=base+32*(r[5]+x))return false;",
+        "int advance=word(g,68);if(word(g,28)!="+H(p.buildReturn)+"||word(g,60)!="+H(p.printReturn)+"||",
+        "(advance!="+H(p.advanceReturns[0])+"&&advance!="+H(p.advanceReturns[1])+")||word(g,80)!="+H(q.outer)+"||word(g,88)!="+H(q.invoke)+"||",
+        "word(g,"+H(q.cell)+"-sp)!="+H(q.callback)+")return false;",
+        "int heap=word(g,"+H(p.heap)+"-sp),used=word(g,base-16-sp),size=word(g,base-12-sp);",
+        "if(heap<0x02000000||heap>base-16||(heap&3)!=0||(used&65535)!=1||size<5760||size>5791||(size&3)!=0)return false;",
+        "int id="+H(p.holder)+"+2,at=(id&~3)-sp;",
+        "if(!g.copyStackWordAvailable(at)||((g.copyStackWord(at)>>>((id&3)*8))&255)!=win)return false;",
+        "int row="+H(p.arena)+"+12*win-sp,mem=word(g,row+8);",
+        "if((word(g,row)>>>24)!=30||(word(g,row+4)&255)!=6||mem<0x02000000||mem>0x02040000-5760||(mem&3)!=0||mem<base+5760&&base<mem+5760)return false;",
+        "int[] tile=BACKDROP[r[6]>>>5];for(int j=0;j<8;j++)g.ww(r[1]+4*j,g.readProvedCartWord(r[0]+4*j,tile[j]));",
+        "return true;}"
+    ];
+}
+function source(q,getter=null,text=null,render=null,backdrop=null){
     if(q?.kind!=="quest-log-action-callback")return null;
     const out=[
         "private static int word(Game g,int o){return g.copyStackWordAvailable(o)?g.copyStackWord(o):-1;}",
@@ -292,6 +366,7 @@ function source(q,getter=null,text=null,render=null){
         "if(len<0||r[4]!="+H(render.output)+"+(i>1?len+i-2:0)||operand!=(i==1))return -1;",
         "int v=i==0?253:i==1?1:i==RECAP_GLYPHS.length+2?255:RECAP_GLYPHS[i-2];",
         "return g.readProvedCartByte(r[5],v);}");
+    if(render&&backdrop)out.push(...backdropSource(q,backdrop));
     return out.join("\n");
 }
-module.exports={prepare,prepareGetter,prepareText,prepareRender,nominate,source};
+module.exports={prepare,prepareGetter,prepareText,prepareRender,prepareBackdrop,nominate,source};

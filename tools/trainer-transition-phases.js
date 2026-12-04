@@ -105,4 +105,4 @@ function source(q,owner){
         ...q.targets.map((t,i)=>"case "+i+":return g.readProvedCartWord(p,"+X(t)+");"),"default:return -1;}}"
     ].join("\n");
 }
-module.exports={prepare,source,nominate};
+module.exports={prepare,source,nominate,nominateReceipt:structure};

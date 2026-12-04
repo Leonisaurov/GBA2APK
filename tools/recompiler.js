@@ -696,6 +696,10 @@ const trainerTransitionRowModule=trainerEncounterModule?require("./trainer-trans
 const trainerStrengthModule=trainerTransitionRowModule?require("./trainer-transition-strength"):null;
 const trainerTransitionLutModule=trainerTransitionRowModule?require("./trainer-transition-lut"):null;
 const trainerTransitionPhaseModule=trainerTransitionLutModule?require("./trainer-transition-phases"):null;
+const trainerTransitionEffectModule=trainerTransitionPhaseModule?require("./trainer-transition-effect"):null;
+const trainerWindowEffectModule=trainerTransitionEffectModule?require("./trainer-window-effect"):null;
+const battleSpriteTemplateModule=trainerTransitionPhaseModule?require("./battle-sprite-template-copy"):null;
+const battleScanlineDescriptorModule=battleSpriteTemplateModule?require("./battle-scanline-descriptor"):null;
 const trainerTransitionPrimaryTypeModule=trainerTransitionPhaseModule?require("./trainer-transition-primary-type"):null;
 const trainerTransitionPrimaryRampModule=trainerTransitionPrimaryTypeModule?require("./trainer-transition-primary-ramp"):null;
 const trainerBattleMusicModule=trainerTransitionRowModule?require("./trainer-battle-music"):null;
@@ -1472,7 +1476,7 @@ const ninstrOf = (ls) => ls.filter(l => l.trim().startsWith("/* 0x")).length;
 
 // BFS iterativo (evita desbordar la pila de JS en grafos grandes).
 function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,pointerGuess=false) {
-  if(pointerGuess&&overlapsTypedName(addr,thumb?2:4))return;
+  if(pointerGuess&&(overlapsTypedName(addr,thumb?2:4)||overlapsVerifiedBattleDescriptor(addr,thumb?2:4)))return;
   const key = ((addr & ~1) | (thumb ? 1 : 0)) >>> 0;
   // A speculative scan may have seen this address before the actual
   // predecessor was emitted. Retry only the prior size rejection.
@@ -1555,7 +1559,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
     // A guessed root cannot make a proved string executable by decoding
     // through the preceding bytes. All earlier authoritative phases still
     // decode their real edges and can conflict with the later text grant.
-    if(pointerGuess&&overlapsTypedName(a,thumb?2:4))break;
+    if(pointerGuess&&(overlapsTypedName(a,thumb?2:4)||overlapsVerifiedBattleDescriptor(a,thumb?2:4)))break;
     /* Corte en objetivo de rama: si la instrucción que VAMOS a leer es destino de
      * alguna rama conocida, ahí debe empezar un bloque propio. Sin esto el lazo
      * `bne 0x224` (dentro del bloque 0x220..0x226 de boot_test) hace que al volver
@@ -2539,6 +2543,12 @@ function drain(queue, stop, phase) {
   notePendingDirect(stack,phase,stop);
 }
 // A mapped RAM entry must be discovered even if it has no ROM-side caller.
+const verifiedBattleDescriptorData=new Set();
+function overlapsVerifiedBattleDescriptor(address,size){
+  for(const a of verifiedBattleDescriptorData)if(address<a+12&&a<address+size)return true;
+  return false;
+}
+
 if (javaDir) {
   let entries = [];
   try { entries = JSON.parse(relocKey); } catch (e) { /* no profile */ }
@@ -2602,10 +2612,21 @@ if (javaDir) {
     const args={engine:p.rivalEngine,mode},sound=mode?trainerChildMusicModule.nominate(rom,args):[],
       quest=mode?trainerChildQuestModule.nominate(rom,args):[];
     const encounter=sound.length&&quest.length===2&&trainerEncounterModule.nominateReceipt(rom,args);
-    const phases=encounter?trainerTransitionPhaseModule.nominate(rom,encounter):[];
+    const phase=encounter&&trainerTransitionPhaseModule.nominateReceipt(rom,encounter);
+    const phases=phase?[phase.parent,phase.child,...phase.targets]:[];
+    if(phase){
+      const templates=battleSpriteTemplateModule.prepare(rom,phase,windowTemplates);
+      const descriptor=templates&&battleScanlineDescriptorModule.prepare(rom,templates);
+      if(descriptor)verifiedBattleDescriptorData.add(descriptor.data);
+    }
+
     const primary=trainerTransitionPrimaryTypeModule.nominate(rom,phases);
+    const effects=phase&&trainerTransitionEffectModule.prepare(rom,{...phase,
+      lut:{values:trainerTransitionLutModule.codeSelectors(rom,encounter)}}),
+      window=effects&&trainerWindowEffectModule.prepare(rom,effects);
     return target?[target,...sound,...quest,...(encounter?encounter.targets:[]),
-      ...phases,...primary,...trainerTransitionPrimaryRampModule.nominate(rom,primary,phases)]:[];
+      ...phases,...primary,...trainerTransitionPrimaryRampModule.nominate(rom,primary,phases),
+      ...(effects?effects.rows.map(r=>r.tag):[]),...(window?window.states:[])]:[];
   })??[]);
   const recapObjectCallbacks=require("./quest-log-object-callback").discover(rom).map(x=>x.target);
   const recapActionRoots=require("./quest-log-action-callback").nominate(rom);
@@ -2709,6 +2730,7 @@ if (blocks.length < maxBlocks) {
     // Do not conjecture code at independently certified native text
     // data, but live/explicit instruction edges still build and fence it.
     if(prioritized.has(w)||scriptMaskBankAt(target)||
+        overlapsVerifiedBattleDescriptor(target,w&1?2:4)||
         overlapsTypedName(target,(w&1)?2:4)||
         spriteReset?.plans.some(p=>target>=p.source&&target<p.source+68))continue;
     const watched=watchPointerTargets.get(w);
@@ -4846,6 +4868,81 @@ ${musicSource}
                                                                                                               rampLoads.forEach(({b,n})=>{b.lines[n]=
                                                                                                                 `  {int rampFn=NativeTrainerTransitionRow.nativePrimaryRampPhase(g,R[0]);if(rampFn!=-1)R[1]=rampFn;else{ ${rampRaw} }}`;});
                                                                                                             })();
+                                                                                                            const effect=trainerTransitionEffectModule.prepare(rom,phases,reserved);
+                                                                                                            if(!effect)return;
+                                                                                                            const admitted=effect.rows.filter(r=>compiled.has(r.tag));
+                                                                                                            if(!admitted.length)return;
+                                                                                                            const effects={...effect,rows:admitted};
+                                                                                                            const installEffect=(sites,code)=>{
+                                                                                                              if(!code)return false;
+                                                                                                              const hooks=[],seen=new Set();
+                                                                                                              for(const b of blocks){
+                                                                                                                if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                                for(let n=0;n+1<b.lines.length;n++){
+                                                                                                                  const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),a=m&&parseInt(m[1],16),r=sites.get(a);
+                                                                                                                  if(!r)continue;
+                                                                                                                  const old=translateThumb(r.op,a,null);
+                                                                                                                  if(!old||b.lines[n+1]!=="  "+old)return false;
+                                                                                                                  hooks.push({b,n:n+1,r,old});seen.add(a);
+                                                                                                                }
+                                                                                                              }
+                                                                                                              if(seen.size!==sites.size)return false;
+                                                                                                              trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+code+"\n}\n";
+                                                                                                              for(const {b,n,r,old} of hooks)b.lines[n]=
+                                                                                                                `  {int chosen=NativeTrainerTransitionRow.${r.call};if(chosen!=${r.miss??-1})R[${r.rd}]=chosen;else{ ${old} }}`;
+                                                                                                              return true;
+                                                                                                            };
+                                                                                                            if(!installEffect(new Map(effects.sites.map(site=>[site,{op:0x6800,rd:0,
+                                                                                                              call:`nativeTransitionEffect(g,R[0],0x${site.toString(16)})`}])),
+                                                                                                              trainerTransitionEffectModule.source(effects,"active(g)")))return;
+                                                                                                            const window=trainerWindowEffectModule.prepare(rom,effects,reserved);
+                                                                                                            if(!window||!window.states.every(t=>compiled.has(t)))return;
+                                                                                                            const miss="NativeTrainerTransitionRow.WINDOW_MISS",
+                                                                                                              windowSites=new Map([[window.site,{op:0x6801,rd:1,call:"windowPhase(g)",miss}],
+                                                                                                                [window.delaySite,{op:0x8800,rd:0,call:"windowDelay(g)",miss}]]);
+                                                                                                            for(const r of window.geometrySites)windowSites.set(r.site,{...r,miss,
+                                                                                                              call:`windowGeometry(g,0x${r.site.toString(16)},R[${r.rn}]${r.rm<0?"":`+R[${r.rm}]`})`});
+                                                                                                            installEffect(windowSites,trainerWindowEffectModule.source(window,"active(g)"));
+                                                                                                            const spriteCopy=battleSpriteTemplateModule.prepare(rom,phases,windowTemplates);
+                                                                                                            if(!spriteCopy)return;
+                                                                                                            const copyBody=battleSpriteTemplateModule.source(spriteCopy),sitesToCopy=new Map(spriteCopy.sites.map((site,i)=>[site,i===1])),
+                                                                                                              copyHooks=[],copySeen=new Set();
+                                                                                                            if(!copyBody)return;
+                                                                                                            for(const b of blocks){
+                                                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                              for(let n=0;n+1<b.lines.length;n++){
+                                                                                                                const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),address=m&&parseInt(m[1],16);
+                                                                                                                if(!sitesToCopy.has(address))continue;
+                                                                                                                const old=translateThumb(0xc8a4,address,null);
+                                                                                                                if(!old||b.lines[n+1]!=="  "+old)return;
+                                                                                                                copyHooks.push({b,n:n+1,old,second:sitesToCopy.get(address)});copySeen.add(address);
+                                                                                                              }
+                                                                                                            }
+                                                                                                            if(copySeen.size!==2)return;
+                                                                                                            trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+copyBody+"\n}\n";
+                                                                                                            copyHooks.forEach(({b,n,old,second})=>{b.lines[n]=
+                                                                                                              `  if(!NativeTrainerTransitionRow.battleSpriteTemplate(g,${second})){ ${old} }`;});
+
+                                                                                                            const scroll=battleScanlineDescriptorModule.prepare(rom,spriteCopy,reserved);
+                                                                                                            if(!scroll)return;
+                                                                                                            const scrollCode=battleScanlineDescriptorModule.source(scroll),scrollOps=[0x6820,0x6861,0x68a2],
+                                                                                                              scrollReads=new Map(scroll.sites.map((site,i)=>[site,i])),scrollHooks=[],scrollSeen=new Set();
+                                                                                                            if(!scrollCode)return;
+                                                                                                            for(const b of blocks){
+                                                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                              for(let n=0;n+1<b.lines.length;n++){
+                                                                                                                const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),address=m&&parseInt(m[1],16),
+                                                                                                                  i=scrollReads.get(address);
+                                                                                                                if(i===undefined)continue;
+                                                                                                                const old=translateThumb(scrollOps[i],address,null);
+                                                                                                                if(!old||b.lines[n+1]!=="  "+old)return;
+                                                                                                                scrollHooks.push({b,n:n+1,old,i});scrollSeen.add(address);
+                                                                                                              }
+                                                                                                            }
+                                                                                                            if(scrollSeen.size!==3)return;
+                                                                                                            trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+scrollCode+"\n}\n";
+                                                                                                            scrollHooks.forEach(({b,n,old,i})=>{b.lines[n]=
+                                                                                                              `  {long value=NativeTrainerTransitionRow.battleScanlineDescriptor(g,${i});if(value>=0)R[${i}]=(int)value;else{ ${old} }}`;});
                                                                                                           };
 
                                                                                                         }
@@ -4932,7 +5029,7 @@ ${musicSource}
     }
   }
   if(trainerChildInstall)trainerChildInstall();
-  let questNameOutput=null,questMetadataOutput=null;const questExtraOutputs=[];
+  let questNameOutput=null,questMetadataOutput=null,recapMessageBackdrop=null;const questExtraOutputs=[];
   if(noCartridge){
     const questModule=require("./quest-log-scratch-name"),
       compiled=new Set(blocks.filter(b=>b.aliasOf===undefined).map(b=>b.key));
@@ -5083,8 +5180,26 @@ ${musicSource}
                         appliedRender=render;
                       }
                     }
+                    const backdrop=appliedRender?actionModule.prepareBackdrop(rom,{action,render:appliedRender},priorDispatchFence):null;
+                    let appliedBackdrop=null;
+                    if(backdrop&&compiled.has(backdrop.site|1)&&romU16(backdrop.site-ROM_BASE)===0xdf0b){
+                      const biosCopy=`gba_swi(11, ${backdrop.site});`,copies=[];
+                      let foreignBackdrop=false;
+                      for(const b of blocks){
+                        if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                        for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(`  /* 0x${backdrop.site.toString(16)}:`)){
+                          const body=b.lines[n+1].trim();
+                          if(body.includes(biosCopy))copies.push({b,n:n+1,body});else foreignBackdrop=true;
+                        }
+                      }
+                      if(!foreignBackdrop&&copies.length){
+                        for(const {b,n,body} of copies)b.lines[n]=`  if(!NativeQuestLogActionCallback.backdrop(g)){ ${body} }`;
+                        appliedBackdrop=backdrop;
+                        recapMessageBackdrop={action,render:appliedRender,backdrop};
+                      }
+                    }
                     questExtraOutputs.push({file:"NativeQuestLogActionCallback.java",
-                      body:"package com.gba2apk.game;\nfinal class NativeQuestLogActionCallback {\n"+actionModule.source(action,appliedGetter,appliedText,appliedRender)+"\n}\n"});
+                      body:"package com.gba2apk.game;\nfinal class NativeQuestLogActionCallback {\n"+actionModule.source(action,appliedGetter,appliedText,appliedRender,appliedBackdrop)+"\n}\n"});
                   }
                 }
               }
@@ -5141,10 +5256,30 @@ ${musicSource}
                   }
                 }
                 if(!foreignStyle&&seen.size===reads.size){
-                  for(const {b,n,body,r} of styleEdits)b.lines[n]=
-                    `  {int v=NativeQuestLogTextStyle.read(g,${r.lane});if(v>=0)R[${r.rd}]=v;else{ ${body} }}`;
+                  const later=recapMessageBackdrop?
+                    styleModule.prepareLater(rom,{initial:style,...recapMessageBackdrop},windowFence):null;
+                  let laterApplied=null;
+                  if(later&&romU16(later.site-ROM_BASE)===0x780b){
+                    const raw=translateThumb(0x780b,later.site,null),indexReads=[];
+                    let foreignIndex=false;
+                    for(const b of blocks){
+                      if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                      for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(`  /* 0x${later.site.toString(16)}:`)){
+                        if(b.lines[n+1].trim()===raw)indexReads.push({b,n:n+1});else foreignIndex=true;
+                      }
+                    }
+                    if(!foreignIndex&&indexReads.length){
+                      for(const {b,n} of indexReads)b.lines[n]=
+                        `  {int v=NativeQuestLogTextStyle.laterIndex(g);if(v>=0)R[3]=v;else{ ${raw} }}`;
+                      laterApplied=later;
+                    }
+                  }
+                  for(const {b,n,body,r} of styleEdits){
+                    const laterRead=laterApplied?`if(v<0)v=NativeQuestLogTextStyle.laterStyle(g,${r.lane});`:"";
+                    b.lines[n]=`  {int v=NativeQuestLogTextStyle.read(g,${r.lane});${laterRead}if(v>=0)R[${r.rd}]=v;else{ ${body} }}`;
+                  }
                   questExtraOutputs.push({file:"NativeQuestLogTextStyle.java",
-                    body:"package com.gba2apk.game;\nfinal class NativeQuestLogTextStyle {\n"+styleModule.source(style)+"\n}\n"});
+                    body:"package com.gba2apk.game;\nfinal class NativeQuestLogTextStyle {\n"+styleModule.source(style,laterApplied)+"\n}\n"});
                 }
               }
             }

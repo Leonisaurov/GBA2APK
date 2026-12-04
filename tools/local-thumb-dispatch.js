@@ -595,6 +595,41 @@ function partitionOwnedPrefix(h,p,cmp,next,pool,selector,receipt){
     return slots;
 }
 
+// Two independently used WRAM constants before an inline Thumb switch:
+// a pointer-cell load feeding a byte store through its live object pointer,
+// and a direct byte selector. Only classify their two literal slots; the
+// live dereference, store, compare and MOV PC are still original code.
+function objectPublishBytePrefix(h,w,cmp,next,pool,selector){
+    if(cmp<0xce)return null;
+    const selectorAt=cmp-4,ld=h(selectorAt),r=ld>>>8&7,byte=h(cmp-2);
+    const slot=(at,op)=>((at+4)&~3)+4*(op&255),aligned=(next+3)&~3;
+    const selectorSlot=slot(selectorAt,ld),field=byte>>>6&31;
+    const wram=(addr,width)=>addr>=0x02000000&&addr<=0x02040000-width||
+        addr>=0x03000000&&addr<=0x03008000-width;
+    if((ld&0xf800)!==0x4800||(byte&0xf83f)!==(0x7800|r<<3|selector)||
+        selectorSlot<aligned||selectorSlot+4>pool)return null;
+    const state=w(selectorSlot);
+    if(!wram(state,field+1))return null;
+    const matches=[];
+    for(let p=selectorAt-8,skip=0;p>=0xc0&&skip<=3;p-=2,skip++){
+        const load=h(p),base=load>>>8&7,read=h(p+2),obj=read&7,add=h(p+4),store=h(p+6),
+            source=store&7,offset=add&255,writeField=store>>>6&31,ptrSlot=slot(p,load);
+        if((load&0xf800)===0x4800&&read===(0x6800|base<<3|obj)&&
+            (add&0xff00)===(0x3000|obj<<8)&&offset>0&&
+            store===(0x7000|writeField<<6|obj<<3|source)&&source!==base&&source!==obj&&
+            ptrSlot>=aligned&&ptrSlot+4<=pool&&ptrSlot!==selectorSlot){
+            const ptr=w(ptrSlot);
+            if(!(ptr&3)&&wram(ptr,4)&&(state+field<ptr||state+field>=ptr+4))
+                matches.push([ptrSlot,selectorSlot]);
+        }
+        if(skip===3||p<0xc2)break;
+        const gap=h(p+6);
+        // These straight-line low-register ALU forms cannot branch, modify
+        // memory, or consume a third pool slot. CMP replaces their flags.
+        if((gap&0xf800)!==0x2000&&(gap&0xffc0)!==0x1c00&&(gap&0xffc0)!==0x4040)break;
+    }
+    return matches.length===1?matches[0]:null;
+}
 exports.inspect=function(rom,p,receipt){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
@@ -819,6 +854,14 @@ exports.inspect=function(rom,p,receipt){
             }
         }
     }
+    let objectPublishPrefix=false;
+    if(cmpAt>=0xc0&&fallback!==null&&!adr){
+        const slots=objectPublishBytePrefix(h,w,cmpAt,next,pool,selector);
+        if(slots&&rowLiteral<0&&(prefixLiteral<0||prefixLiteral===slots[1])){
+            [prefixLiteral,rowLiteral]=slots;
+            objectPublishPrefix=true;
+        }
+    }
     // Arithmetic immediately before a bounded switch can use a second local
     // constant. Accept only a proven sign-subtraction literal, with the
     // equivalent shift width fixed by its direct consumer.
@@ -884,8 +927,11 @@ exports.inspect=function(rom,p,receipt){
         }
         targets.push(ROM+target);
     }
+    if(objectPublishPrefix&&(Math.min(...targets)!==ROM+end||new Set(targets).size<2||
+        targets.some(t=>{const at=t-ROM,edge=h(at);return edge===0||edge===0xffff||(edge&0xf800)===0xf800;})))
+        return null;
     return {rd,table:ROM+table,targets,fallback:fallback===null?null:ROM+fallback,
-        ...(signedRowPrefix||owned?{unprovedTransferEntry:true,effectiveReadOnMiss:true}:{})};
+        ...(signedRowPrefix||owned||objectPublishPrefix?{unprovedTransferEntry:true,effectiveReadOnMiss:true}:{})};
 };
 
 const owner=i=>"B"+(i>>>5);

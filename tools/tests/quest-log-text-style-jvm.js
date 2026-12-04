@@ -78,3 +78,71 @@ public class Probe {
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 console.log("PASS two relocated stock style matchers/JVM guards, exact three lanes, generic precedence and failed ownership");
+
+// Same active palette bytes, but an independently owned, rendered later
+// message. Exercise both the native selector and its nested printer frame.
+for(const shift of [0,0x280]){
+    const initial={kind:"quest-log-text-style",src:0x08011800+shift,holder:0x02022002+shift,arena:0x02024000+shift,
+        callbackCell:0x03005000+shift,callback:0x08011101+shift,link:0x08011201+shift,
+        rows:[[0x05030201,0x00100203],[0x06030102,0x00200203],[0x07020103,0x00300403]],
+        values:[1,2,9],stack:[[76,0x08011301+shift]]};
+    const later={index:0x08013000+shift,value:17,link:0x08014001+shift,
+        output:0x02026000+shift,save2:0x03004100+shift,glyphs:[0xc0,0xbb],
+        printReturn:0x08014201+shift,advanceReturns:[0x08014301+shift,0x08014401+shift],
+        outer:0x08014501+shift,invoke:0x08014601+shift,cell:0x02027000+shift,callback:0x08014701+shift};
+    const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"quest-window-later-test-"));
+    try{
+        fs.writeFileSync(path.join(tmp,"Probe.java"),`
+class Emitted { ${source(initial,later)} }
+class Game {
+ int[] R=new int[16];int reads;
+ java.util.Map<Integer,Integer> mem=new java.util.HashMap<>();
+ boolean copyStackWordAvailable(int o){return mem.containsKey(R[13]+o);}
+ int copyStackWord(int o){return mem.get(R[13]+o);}
+ int readProvedCartByte(int at,int v){
+   if(!(at==${later.index}&&v==17||at>=${initial.src}&&at<${initial.src+3}))throw new AssertionError();
+   reads++;return v;
+ }
+}
+public class Probe {
+ static void test(Game g,int lane,int want){
+   int reads=g.reads;java.util.Map<Integer,Integer> old=new java.util.HashMap<>(g.mem);
+   int got=lane<0?Emitted.laterIndex(g):Emitted.laterStyle(g,lane);
+   if(got!=want||g.reads-reads!=(want<0?0:1)||!old.equals(g.mem))throw new AssertionError("lane "+lane);
+ }
+ public static void main(String[] args){
+   for(int slide:new int[]{0,40}){
+     Game g=new Game();int[] r=g.R;
+     int sp=r[13]=0x03007c00,id=3,player=0x0202e000;
+     g.mem.put(${initial.holder+2},id);
+     int row=${initial.arena}+12*id;
+     g.mem.put(row,${initial.rows[2][0]});g.mem.put(row+4,${initial.rows[2][1]});
+     g.mem.put(${later.cell},${later.callback});
+     g.mem.put(${later.save2},player);g.mem.put(player,0xffc1);
+     g.mem.put(${later.output},0xffbbc0c1);
+     g.mem.put(sp+slide+28,${later.printReturn});
+     g.mem.put(sp+slide+36,slide==0?${later.advanceReturns[0]}:${later.advanceReturns[1]});
+     g.mem.put(sp+slide+48,${later.outer});g.mem.put(sp+slide+56,${later.invoke});
+     if(slide==0){r[0]=id;r[1]=${later.index};r[4]=0;r[5]=${initial.holder};test(g,-1,17);
+        r[4]=1;test(g,-1,-1);r[4]=0;r[1]++;test(g,-1,-1);r[1]--;}
+     else{
+       r[6]=${initial.src};r[14]=${later.link};
+       g.mem.put(sp+4,id);g.mem.put(sp+36,${later.link});g.mem.put(sp+40,1);g.mem.put(sp+44,0);
+       g.mem.put(sp+48,${initial.src});g.mem.put(sp+52,0);g.mem.put(sp+56,${later.output});
+       int[] vals={1,2,9};for(int i=0;i<3;i++)test(g,i,vals[i]);
+       if(Emitted.read(g,0)!=-1)throw new AssertionError("original initial owner");
+       g.mem.put(sp+44,2);test(g,0,-1);g.mem.put(sp+44,0);g.mem.put(sp+4,id+1);test(g,0,-1);g.mem.put(sp+4,id);
+     }
+     for(int key:new int[]{row,row+4,${initial.holder+2},${later.cell},${later.save2},player,${later.output},
+         sp+slide+28,sp+slide+36,sp+slide+48,sp+slide+56}){
+         int old=g.mem.remove(key);test(g,slide==0?-1:1,-1);g.mem.put(key,old);}
+     g.mem.put(${later.output},0xffbbfec1);test(g,slide==0?-1:2,-1);
+   }
+ }
+}
+`);
+        run(process.env.JAVA||"java",["-Xmx128m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main","-d",tmp,path.join(tmp,"Probe.java")],{stdio:"inherit"});
+        run(process.env.JAVA||"java",["-Xmx64m","-XX:ActiveProcessorCount=1","-cp",tmp,"Probe"],{stdio:"inherit"});
+    }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}
+console.log("PASS two relocated later styles, only no-break variant zero, distinct stock caller and unchanged source");

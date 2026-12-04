@@ -4,10 +4,8 @@ const R=0x08000000,H=v=>"0x"+(v>>>0).toString(16),over=(a,n,b,m)=>a<b+m&&b<a+n;
 // Both columns are selected by the original comparison. Keep the arithmetic
 // and any terrain/party reads native; authorize only this final eight-byte
 // lookup, not its neighboring transition families or callback assets.
-function prepare(rom,rows,fence=()=>false){
-    if(rows?.kind!=="trainer-transition-row-bytes"||!Number.isInteger(rows.reader)||
-        rows.rows?.length!==3||rows.rows.some(x=>!Number.isInteger(x.row))||typeof fence!=="function")return null;
-    const p=rows.reader+144;
+function prove(rom,reader,trainerRows,fence){
+    const p=reader+144;
     const fit=(a,n)=>Number.isInteger(a)&&a>=R+0xc0&&a<=R+rom.length-n,
         h=a=>rom.readUInt16LE(a-R),w=a=>rom.readUInt32LE(a-R);
     const eq=(a,v)=>!(a&1)&&fit(a,2*v.length)&&v.every((x,i)=>h(a+2*i)===x);
@@ -27,12 +25,29 @@ function prepare(rom,rows,fence=()=>false){
         ![p+10,p+22,p+34].every(a=>fit(bl(a),2)))return null;
     const a=lit(p+46),b=lit(p+60);
     if(!a||!b||a.at===b.at||a.v!==b.v||(a.v&3)||!fit(a.v,8)||fence(a.v,8)!==false||
-        [[rows.reader,144+80],[a.at,4],[b.at,4],...rows.rows.map(x=>[x.row,40])].some(([x,n])=>over(x,n,a.v,8)))return null;
+        [[reader,144+80],[a.at,4],[b.at,4],...trainerRows.map(x=>[x.row,40])].some(([x,n])=>over(x,n,a.v,8)))return null;
     const values=Array.from({length:8},(_,i)=>rom.readUInt8(a.v+i-R));
     if(values.some(x=>x>18))return null;
-    return {kind:"trainer-transition-two-column-table",rows,table:a.v,values,
-        site:p+66};
+    return {table:a.v,values,site:p+66};
 }
+function prepare(rom,rows,fence=()=>false){
+    if(rows?.kind!=="trainer-transition-row-bytes"||!Number.isInteger(rows.reader)||
+        rows.rows?.length!==3||rows.rows.some(x=>!Number.isInteger(x.row))||typeof fence!=="function")return null;
+    const q=prove(rom,rows.reader,rows.rows,fence);
+    return q&&{kind:"trainer-transition-two-column-table",rows,...q};
+}
+
+// Early code ranking only. No early receipt can issue a runtime read.
+function codeSelectors(rom,encounter){
+    const w=encounter?.native?.transition,R0=w-R;
+    if(encounter?.kind!=="rival-trainer-encounter"||!Number.isInteger(w)||R0<0xc0||R0+12>rom.length)return [];
+    const h=p=>rom.readUInt16LE(R0+p);
+    if(h(0)!==0xb500||(h(2)&0xf800)!==0xf000||(h(4)&0xf800)!==0xf800||
+        h(6)!==0x0600||h(8)!==0x0e00||h(10)!==0x2100)return [];
+    const reader=w+6+((h(2)<<21)>>9)+2*(h(4)&2047);
+    return prove(rom,reader,[],()=>false)?.values??[];
+}
+
 function source(q,owner){
     if(q?.kind!=="trainer-transition-two-column-table"||typeof owner!=="string"||!owner.trim())return null;
     const r=q.rows,ctx=r.encounter?.quest?.ctx;
@@ -50,4 +65,4 @@ function source(q,owner){
         `int i=2*env+col;return r[1]==${H(q.table)}+i?g.readProvedCartByte(r[1],TRANSITION_TYPES[i]):-1;}`
     ].join("\n");
 }
-module.exports={prepare,source};
+module.exports={codeSelectors,prepare,source};
