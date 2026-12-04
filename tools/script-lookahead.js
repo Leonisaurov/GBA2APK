@@ -88,4 +88,52 @@ function emitParent(proof){
         "&&g.copyStackWord(scopedCtx+12+R[1]-R[13])=="+parent+")"+
         "R[0]=g.readProvedCartByte(R[0],"+hex(proof.parentOpcode)+");else R[0]=g.rb(R[0]);}";
 }
-module.exports={prove,emit,proveParent,emitParent,emitChild};
+// The two native loads are shared across all standard compact messages
+// in this engine. A late install must stage the whole unique receipt set
+// together, never let a later parent replace an earlier guard.
+function provedPairs(rows){
+    if(!Array.isArray(rows)||rows.length<1||rows.length>32)return null;
+    const first=rows[0];
+    if(!first)return null;
+    const canonical=new Map();
+    for(const x of rows){
+        if(!x||!["site","parentSite","returnLink","contextSlot","child","childOpcode","parent","parentOpcode"]
+            .every(k=>Number.isInteger(x[k])&&x[k]>=0)||
+            x.site!==first.site||x.parentSite!==first.parentSite||x.parentSite!==x.site+20||
+            x.returnLink!==first.returnLink||!(x.returnLink&1)||x.contextSlot!==first.contextSlot||
+            (x.contextSlot&3)||x.childOpcode!==3||x.parentOpcode>255)return null;
+        const old=canonical.get(x.parent);
+        if(old&&(old.child!==x.child||old.parentOpcode!==x.parentOpcode))return null;
+        if(!old)canonical.set(x.parent,x);
+    }
+    return [...canonical.values()].sort((a,b)=>a.parent-b.parent);
+}
+
+function emitParents(rows){
+    const ps=provedPairs(rows);
+    if(!ps)return null;
+    if(ps.length===1)return emitParent(ps[0]);
+    const routes=ps.map(p=>{
+        const parent=hex(p.parent);
+        return "case "+parent+":if(g.copyStackWord(scopedCtx+8-R[13])=="+hex(p.child)+
+            "&&g.copyStackWord(scopedCtx+12+R[1]-R[13])=="+parent+")"+
+            "R[0]=g.readProvedCartByte(R[0],"+hex(p.parentOpcode)+");else R[0]=g.rb(R[0]);break;";
+    }).join("");
+    return "{int scopedCtx=R[2],depth=0;if("+peekGuard(ps[0],88)+
+        "&&g.copyStackWordAvailable(scopedCtx-R[13])&&(depth=(g.copyStackWord(scopedCtx-R[13])&255))>=1"+
+        "&&depth<=19&&R[1]==4*(depth-1)){switch(R[0]){"+routes+"default:R[0]=g.rb(R[0]);break;}}else R[0]=g.rb(R[0]);}";
+}
+
+function emitChildren(rows,index){
+    const ps=provedPairs(rows);
+    if(!ps)return null;
+    const children=[...new Map(ps.map(p=>[p.child,p])).values()].sort((a,b)=>a.child-b.child);
+    if(children.length===1)return emitChild(children[0],index);
+    const fallback=index===undefined?"R[0]=g.rb(R[0]);":emit(ps[0],index);
+    if(!fallback)return null;
+    return "{int scopedCtx=R[2],active=0;if("+peekGuard(ps[0],12)+
+        "&&(active=g.copyStackWord(scopedCtx+8-R[13]))==R[0]&&("+
+        children.map(p=>"active=="+hex(p.child)).join("||")+
+        "))R[0]=g.readProvedCartByte(R[0],3);else "+fallback+"}";
+}
+module.exports={prove,emit,proveParent,emitParent,emitChild,emitParents,emitChildren};

@@ -78,5 +78,22 @@ for(let id=0;id<2;id++){
     }
     assert.equal(discover(r,{...opts,compact:{...compact,continuation:ROM+offset+1}}),null);
     assert.equal(discover(r,{...opts,wait:{...wait,frontier:ROM+parent+1}}),null);
+    const music=Buffer.from(r),priorWait=parent-24,prior=parent-4,setOp=10,resumeOp=11;
+    music[priorWait]=oDelay;music.writeUInt16LE(30,priorWait+1);
+    music.set([setOp,0,0,resumeOp],prior);
+    music.writeUInt32LE(ROM+cleanup+1,base+4*setOp);
+    music.writeUInt32LE(ROM+clearTask+1,base+4*resumeOp);
+    music.readUInt8=function(p){assert(p!==text&&p!==offset+4,"read beyond proved prefix");return Buffer.prototype.readUInt8.call(this,p);};
+    const timing={...wait,offset:ROM+priorWait,frontier:ROM+priorWait+3,records:[{...wait.records[0],offset:ROM+priorWait}]};
+    const set={offset:ROM+prior,opcode:setOp,target:ROM+cleanup+1,kind:"set-map-music-override",params:[2],operands:[0]},
+        resume={offset:ROM+prior+3,opcode:resumeOp,target:ROM+clearTask+1,kind:"resume-native-map-music",params:[],operands:[]};
+    const after={...shared,frontier:ROM+parent,records:[set,resume]};
+    assert.deepEqual(discover(music,{compact,wait:timing,after}),p);
+    assert.equal(discover(music,{compact,wait:timing}),null);
+    for(const bad of [{...after,frontier:after.frontier+1},{...after,runner:after.runner+2},
+        {...after,records:[{...set,operands:[1]},resume]},{...after,records:[set,{...resume,target:resume.target+2}]},
+        {...after,records:[set,{...resume,kind:"opaque"}]},{...after,records:[set,{...resume,offset:resume.offset+1}]}]){
+        assert.equal(discover(music,{compact,wait:timing,after:bad}),null);
+    }
 }
-console.log("PASS two relocated compact close and timed waits, 38 negative controls, ordinary frontier retained");
+console.log("PASS two relocated compact close and timed waits, 50 negative controls, independently timed after music, ordinary frontier retained");

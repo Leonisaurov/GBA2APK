@@ -632,6 +632,35 @@ function admitStagedEffects(plan,candidate){
     handlers.forEach((v,a)=>{if(!plan.callbacks.has(a)){plan.callbacks.set(a,v);plan.provedHandlers.add(a);}});
     return true;
 }
+// A newly proved parent can call an already translated standard child.
+// Keep the old ownership for complete, byte-identical records only. A
+// partial instruction, changed handler, or internally overlapping receipt
+// must not turn into permission to read the surrounding script.
+function admitAdditionalEffects(plan,candidate){
+    const {base,end}=candidate,seen=new Set(),unowned=[];
+    if(!Number.isInteger(base)||!Number.isInteger(end)||end<=base||!Array.isArray(candidate.records))return false;
+    for(const r of candidate.records){
+        if(!Number.isInteger(r.offset)||!Number.isInteger(r.opcode)||r.opcode<0||r.opcode>255||
+            !Number.isInteger(r.target)||!(r.target&1)||!Array.isArray(r.params)||
+            !Array.isArray(r.operands)||r.params.length!==r.operands.length||
+            r.params.some(n=>![1,2,4].includes(n))||r.operands.some(v=>!Number.isInteger(v)))return false;
+        const raw=[r.opcode];
+        r.operands.forEach((v,i)=>{for(let k=0;k<r.params[i];k++)raw.push((v>>>(8*k))&255);});
+        const first=r.offset,slot=base+4*r.opcode;
+        if(slot<base||slot>=end)return false;
+        let present=0,exact=0;
+        for(const [i,v] of raw.entries()){
+            const p=first+i;
+            if(seen.has(p))return false;
+            seen.add(p);
+            if(plan.bytes.has(p)){present++;if(plan.bytes.get(p)===v)exact++;}
+        }
+        if(present===0)unowned.push(r);
+        else if(exact!==raw.length||plan.callbacks.get(slot)!==r.target)return false;
+    }
+    return admitStagedEffects(plan,{base,end,records:unowned});
+}
+
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeScriptRecords {"];
     for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers,commandStarts,lookahead}] of plans.entries()){
@@ -658,4 +687,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeScriptRecords.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,admitSpecial,admitSpecialCalls,admitStagedEffects,emit};
+module.exports={prepare,admitSpecial,admitSpecialCalls,admitStagedEffects,admitAdditionalEffects,emit};

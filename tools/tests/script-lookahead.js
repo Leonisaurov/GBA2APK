@@ -1,5 +1,5 @@
 "use strict";
-const a=require("node:assert/strict"),{prove,emit,proveParent,emitChild,emitParent}=require("../script-lookahead");
+const a=require("node:assert/strict"),{prove,emit,proveParent,emitChild,emitParent,emitParents,emitChildren}=require("../script-lookahead");
 const BASE=0x08000000;
 for(const [o,ram] of [[0,0x03000340],[0x600,0x02003200]]){
     const r=Buffer.alloc(0x2000),p=0x200+o,q=p+0x100,tag=(BASE+p)|1,site=BASE+q+6,link=(BASE+p+30)|1,
@@ -88,5 +88,40 @@ for(const [o,ram] of [[0,0x03000340],[0x600,0x02003200]]){
             check((r,m)=>m.delete(ctx),false);
         }
     }
+    // Different compact parent, same physical lookahead loads; one
+    // additional child proves no crossed parent/RETURN privilege.
+    const parent2=parent+0x20,child2=child+0x20,cart2=cart+4;
+    w(cart2-BASE,child2);
+    const wait2=record(parent2+8,0x68,"close"),ret2=record(child2+7,3,"return"),
+        button2={...record(child2+6,0x32,"button-wait"),nativeYield:owner},
+        std2=record(parent2+6,9,"standard");
+    const compact2={...compact,parent:parent2,child:child2,cart:cart2,continuation:parent2+8,
+        buttonReturnCursor:child2+7,records:[ret2,button2,std2]};
+    const pair2=proveParent(r,{compact:compact2,wait:wait2});
+    const parents=emitParents([pair2,pair]),children=emitChildren([pair2,pair]);
+    a.equal(parents,emitParents([pair,pair2,pair]));
+    a.equal(emitParents([pair,{...pair,parentOpcode:0x68}]),null);
+    a.equal(emitParents([pair,{...pair2,contextSlot:ram+4}]),null);
+    a.equal(emitChildren([pair,{...pair2,returnLink:link+2}],0),null);
+    a.equal(emitParents([pair]),emitParent(pair));
+    a.equal(emitChildren([pair],0),emitChild(pair,0));
+    const execute=(code,p,active,saved,depth=2)=>{
+        const R=Array(16).fill(0),sp=ram+0x100,ctx=ram+0x300,read=[];
+        R[0]=p;R[1]=4;R[2]=ctx;R[13]=sp;R[14]=link;
+        const mem=new Map([[sp,link],[ram,ctx],[ctx,depth],[ctx+8,active],[ctx+16,saved]]);
+        const g={copyStackWord(off){return mem.get(sp+off)??-1;},copyStackWordAvailable(off){return mem.has(sp+off);},
+            rb(x){read.push(["raw",x]);return 0xee;},readProvedCartByte(x,v){read.push(["typed",x]);return v;}};
+        new Function("g","R","NativeScriptRecords",code.replaceAll("int ","let "))(g,R,{command0(g,p){return g.rb(p);}});
+        a.equal(read.length,1);return [R[0],...read[0]];
+    };
+    a.deepEqual(execute(parents,pair.parent,pair.child,pair.parent),[0x6b,"typed",pair.parent]);
+    a.deepEqual(execute(parents,pair2.parent,pair2.child,pair2.parent),[0x68,"typed",pair2.parent]);
+    a.deepEqual(execute(parents,pair2.parent,pair.child,pair2.parent),[0xee,"raw",pair2.parent]);
+    a.deepEqual(execute(parents,pair2.parent,pair2.child,pair.parent),[0xee,"raw",pair2.parent]);
+    a.deepEqual(execute(parents,pair2.parent,pair2.child,pair2.parent,20),[0xee,"raw",pair2.parent]);
+    a.deepEqual(execute(parents,pair2.parent+1,pair2.child,pair2.parent+1),[0xee,"raw",pair2.parent+1]);
+    a.deepEqual(execute(children,pair.child,pair.child,pair.parent),[3,"typed",pair.child]);
+    a.deepEqual(execute(children,pair2.child,pair2.child,pair2.parent),[3,"typed",pair2.child]);
+    a.deepEqual(execute(children,pair2.child,pair.child,pair2.parent),[0xee,"raw",pair2.child]);
 }
 console.log("PASS two relocated current VM cursor lookaheads, exact wait parent, local guards, and unchanged fallback");

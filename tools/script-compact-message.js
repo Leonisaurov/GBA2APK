@@ -4,19 +4,30 @@ const overlap=(a,n,b,m)=>a<b+m&&b<a+n;
 const widths={"literal-word":34,standard:38,message:26,"message-wait":14,"button-wait":50,return:12};
 
 // Prove aggregate script structure, not native routines or text assets.
-// catalog must be produced by script-records' native handler matcher, and
-// wait must be the independently discovered preceding staged effect. Neither
-// selecting a standard slot nor seeing this byte pattern confers read access.
-function discover(rom,{catalog,wait}={}){
-    if(!catalog||!wait)return null;
-    const {base,end,runner,offset,frontier:parent,records}=wait;
+// catalog must be produced by the native handler matcher. The preceding
+// staged wait or music pair only nominates this structure; it doesn't
+// confer access until the scene and renderer both admit the message.
+function discover(rom,{catalog,wait,after}={}){
+    if(!catalog||!!wait===!!after)return null;
+    const prior=wait??after,{base,end,runner,frontier:parent,records}=prior;
     const {kinds,stds,opcodes}=catalog;
-    const fit=(p,n)=>Number.isInteger(p)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
-    const b=p=>rom.readUInt8(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
+    const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
+    const b=p=>rom.readUInt8(p-ROM),h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
+    const owns=(r,p)=>fit(p,1)&&r?.offset===p&&r.opcode===b(p)&&base+4*b(p)<end&&r.target===w(base+4*b(p));
     if(!fit(base,end-base)||end<=base||(base&3)||(end&3)||!fit(runner-16,136)||
-        records?.length!==1||records[0].kind!=="wait-frames"||records[0].offset!==offset||
-        parent!==offset+3||!fit(offset,11)||records[0].opcode!==b(offset)||
-        base+4*b(offset)>=end||records[0].target!==w(base+4*b(offset))||b(parent+1)!==0)return null;
+        !fit(parent,9)||b(parent+1)!==0||!Array.isArray(records))return null;
+    let offset;
+    if(wait){
+        offset=wait.offset;
+        if(records.length!==1||records[0].kind!=="wait-frames"||parent!==offset+3||!owns(records[0],offset))return null;
+    }else{
+        const [set,resume]=records.slice(-2);
+        offset=parent-4;
+        if(!fit(offset,4)||!owns(set,offset)||!owns(resume,offset+3)||
+            set.kind!=="set-map-music-override"||set.params?.length!==1||set.params[0]!==2||
+            set.operands?.length!==1||set.operands[0]!==h(offset+1)||
+            resume.kind!=="resume-native-map-music"||resume.params?.length!==0||resume.operands?.length!==0)return null;
+    }
     const match=(p,role)=>{
         if(!fit(p,1))return null;
         const opcode=b(p),entry=(role==="return"?opcodes:kinds).get(opcode);
@@ -45,7 +56,7 @@ function discover(rom,{catalog,wait}={}){
         ...commands.map(r=>[r.target-1,widths[r.kind]]),...cb.map(y=>[y.tag-1,y.width])];
     const operands=[[0,source],[selector],[0],[],[],[]],params=[[1,4],[1],[4],[],[],[]];
     if(commands.some((r,i)=>r.params.length!==params[i].length||r.params.some((n,j)=>n!==params[i][j])))return null;
-    if([[offset,12],[child,8],[source,1]].some(([p,n],i,spans)=>
+    if([[offset,parent+9-offset],[child,8],[source,1]].some(([p,n],i,spans)=>
         excluded.some(([q,m])=>overlap(p,n,q,m))||spans.slice(i+1).some(([q,m])=>overlap(p,n,q,m))))return null;
     return {base,end,runner,parent,continuation,child,source,cart,standardSite:ROM+at,
         messageHandler:msg.target-1,childCursor:child+5,buttonReturnCursor:child+7,

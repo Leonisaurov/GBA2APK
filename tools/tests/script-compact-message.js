@@ -43,5 +43,40 @@ for(const [rel,op,sel] of [[0,80,2],[0x300,190,5]]){
         item.nativeYield=nativeYield;
     }
     const old=r.readUInt8(parent+8-ROM);b(parent+8,0xa7);a.deepEqual(project(),res);b(parent+8,old);
+    const musicAt=parent-4,firstMusic={offset:musicAt,kind:"set-map-music-override",opcode:op+7,
+        target:p(0x1800)|1,params:[2],operands:[0]},lastMusic={offset:parent-1,
+        kind:"resume-native-map-music",opcode:op+8,target:p(0x1900)|1,params:[],operands:[]};
+    for(const x of [firstMusic,lastMusic]){b(x.offset,x.opcode);w(base+4*x.opcode,x.target);}
+    b(musicAt+1,0);b(musicAt+2,0);
+    const after={base,end,runner,frontier:parent,records:[firstMusic,lastMusic]};
+    a.deepEqual(discover(r,{catalog,after}),res);
+    a.equal(discover(r,{catalog,wait,after}),null);
+    a.equal(discover(r,{catalog,after:{...after,records:[{...firstMusic,operands:[1]},lastMusic]}}),null);
+    a.equal(discover(r,{catalog,after:{...after,records:[firstMusic,{...lastMusic,params:[2]}]}}),null);
+    a.equal(discover(r,{catalog,after:{...after,records:[{...firstMusic,target:firstMusic.target+2},lastMusic]}}),null);
+
 }
 console.log("PASS 2 relocated compact message receipts, slot/handler/overlap/two waits, and no continuation grant");
+
+const records=require("../script-records"),base=ROM+0x100,end=base+0x200;
+const child={offset:ROM+0x801,opcode:1,target:ROM+0x2101,params:[2],operands:[123]};
+const parent={offset:ROM+0x701,opcode:2,target:ROM+0x2201,params:[1],operands:[11]};
+const candidate={base,end,records:[parent,child]};
+const make=()=>{
+    const plan={bytes:new Map(),callbacks:new Map(),provedBytes:new Set(),provedHandlers:new Set()};
+    a.equal(records.admitStagedEffects(plan,{base,end,records:[child]}),true);
+    return plan;
+};
+let p=make();
+a.equal(records.admitAdditionalEffects(p,candidate),true);
+a.equal(p.bytes.get(parent.offset+1),11);
+a.equal(p.bytes.get(child.offset+1),123);
+for(const corrupt of [x=>x.bytes.delete(child.offset+1),x=>x.bytes.set(child.offset+2,1),
+    x=>x.callbacks.set(base+4*child.opcode,child.target+2)]){
+    p=make();corrupt(p);
+    a.equal(records.admitAdditionalEffects(p,candidate),false);
+    a.equal(p.bytes.has(parent.offset),false);
+}
+p=make();
+a.equal(records.admitAdditionalEffects(p,{base,end,records:[parent,child,child]}),false);
+a.equal(p.bytes.has(parent.offset),false);

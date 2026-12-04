@@ -156,8 +156,11 @@ function prepareBackgroundMessageSources(rom,roots){
             links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111]};
         if(extended){
             const transport=require("./native-placeholder-transport");
-            if(!transport.prepare(rom,row,()=>false))continue;
+            const proposed=transport.prepare(rom,row,()=>false);
+            if(!proposed)continue;
             row.extended=true;
+            row.defaultSpans=[proposed.proof.defaultMale,proposed.proof.defaultOther]
+                .map(r=>[r.source,r.source+r.bytes.length]);
         }
         local.push(row);
     }

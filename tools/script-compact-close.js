@@ -4,7 +4,7 @@ const ram=(a,n)=>(a>=0x02000000&&a<=0x02040000-n)||(a>=0x03000000&&a<=0x03008000
 
 // A committed compact owner and an independently proved preceding delay
 // are prerequisites. Keep the original native close and countdown handlers.
-function discover(rom,{compact,wait}={}){
+function discover(rom,{compact,wait,after}={}){
     if(!compact||!wait)return null;
     const {base,end,runner,parent,child,source,cart,continuation:offset,records}=compact;
     const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&n>=0&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
@@ -17,12 +17,30 @@ function discover(rom,{compact,wait}={}){
         const at=((p+4)&~3)+4*(h(p)&255);
         return fit(at,4)?{at,v:w(at)}:null;
     };
-    if(base!==wait.base||end!==wait.end||runner!==wait.runner||parent!==wait.frontier||
-        parent!==wait.offset+3||offset!==parent+8||compact.childCursor!==child+5||
-        compact.buttonReturnCursor!==child+7||!fit(wait.offset,15)||!fit(child,8)||
+    if(base!==wait.base||end!==wait.end||runner!==wait.runner||wait.frontier!==wait.offset+3||
+        offset!==parent+8||compact.childCursor!==child+5||compact.buttonReturnCursor!==child+7||
+        !fit(wait.offset,3)||!fit(parent,12)||!fit(child,8)||
         !fit(source,1)||!fit(cart,4)||w(cart)!==child||w(parent+2)!==source||
         (base&3)||(end&3)||end-base<128||end-base>1024||!fit(base,end-base))return null;
     const target=p=>{const a=base+4*b(p);return a<end?w(a):0;};
+    const precedent=[[wait.offset,3],[parent,8]];
+    if(after===undefined){
+        if(parent!==wait.frontier)return null;
+    }else{
+        // A compact parent can immediately follow an independently proved
+        // music pair. The earlier wait only certifies the delay ABI; do
+        // not assume its cursor is also this scene's current predecessor.
+        if(!after||after.base!==base||after.end!==end||after.runner!==runner||after.frontier!==parent||
+            wait.frontier>parent-4||!fit(parent-4,4)||!Array.isArray(after.records)||after.records.length<2)return null;
+        const [set,resume]=after.records.slice(-2),p=parent-4;
+        if(set?.kind!=="set-map-music-override"||resume?.kind!=="resume-native-map-music"||
+            [set,resume].some((r,i)=>{
+                const q=p+3*i;
+                return r.offset!==q||r.opcode!==b(q)||r.target!==target(q)||!(r.target&1);
+            })||set.params?.length!==1||set.params[0]!==2||set.operands?.length!==1||set.operands[0]!==h(p+1)||
+            resume.params?.length!==0||resume.operands?.length!==0)return null;
+        precedent.push([p,4]);
+    }
     if(records?.length!==6||records.some((r,i)=>{
         const p=i<2?parent+[0,6][i]:child+[0,5,6,7][i-2];
         return r.offset!==p||r.opcode!==b(p)||r.target!==target(p);
@@ -51,7 +69,7 @@ function discover(rom,{compact,wait}={}){
         !eq(destroy+8,[0x0081,0x1809,0x00c9,0x190a,0x7910,0x2800,0xd029,0x2000,0x7110])||
         !timer||!ram(timer.v,2)||(timer.v&1)||over(timer.v,2,busy.v,1)||
         delayTick?.v!==tick||timerTick?.v!==timer.v)return null;
-    const forbidden=[[base,end-base],[runner-16,136],[wait.offset,11],[child,8],[source,1],[cart,4],
+    const forbidden=[[base,end-base],[runner-16,136],...precedent,[child,8],[source,1],[cart,4],
         [a,12],[body,24],[cleanup,24],[restore,12],[finder,46],[destroy,26],[task.v-1,2],
         [delay-1,28],[tick-1,30],[wait.half,22],[printer,40],...[busy,ownerBusy,task,arena,arena2,printerBusy,timer,delayTick,timerTick].map(x=>[x.at,4])];
     if(forbidden.some(([p,n])=>over(offset,4,p,n)))return null;
