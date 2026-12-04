@@ -642,6 +642,14 @@ const postDoorWalks=animatedDoors.flatMap(z=>{
   return [{z,walk,close}];
 });
 const doorMovementReads=scriptMovementRead?.prove(rom,postDoorWalks.flatMap(y=>y.walk.streams))??[];
+const postDoorStateModule=postDoorWalks.some(x=>x.close)?require("./script-post-door-state"):null;
+const postDoorStates=postDoorWalks.flatMap(x=>{
+  if(!x.close)return [];
+  const e=x.z.f.z.compact;
+  const catalog=compactCandidates.find(y=>y.compact===e)?.plan.engine.catalog;
+  const state=postDoorStateModule.discover(rom,{close:x.close,catalog});
+  return state?[{x,state}]:[];
+});
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
   c.site===proof.task.read&&c.source===proof.movement.start&&c.action===proof.movement.action)
@@ -2335,7 +2343,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -3155,7 +3163,15 @@ if (javaDir) {
                             sceneWalkClaims.push(...ms.map(y=>y.movement));
                             scriptMovementCells.push(...scoped.cells);
                             const close=staged[0].close;
-                            if(close?.targets.every(k=>compiled.has(k)))scriptRecordsModule.admitStagedEffects(x.plan,close);
+                            if(close?.targets.every(k=>compiled.has(k))&&scriptRecordsModule.admitStagedEffects(x.plan,close)){
+                              const states=postDoorStates.filter(y=>y.x===staged[0]&&y.state.targets.every(k=>compiled.has(k)));
+                              if(states.length===1){
+                                const state=states[0].state,idx=scriptRecords.plans.indexOf(x.plan);
+                                if(idx>=0&&scriptRecords.sites.get(state.half+4)===`R[0]=NativeScriptRecords.byte${idx}(g,R[2]);`&&
+                                    scriptRecords.sites.get(state.half+10)===`R[1]=NativeScriptRecords.byte${idx}(g,R[2]);`)
+                                  scriptRecordsModule.admitStagedEffects(x.plan,state);
+                              }
+                            }
                           }
                         }
                       }
