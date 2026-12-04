@@ -76,3 +76,28 @@ console.log("PASS physical cartridge ownership, static PC literals and exact lat
     coarse.protect(base+101,2);
     a.equal(coarse.intersectsBytes(base+103,2),true);
 }
+
+// A native scalar companion is visible to ordinary/exclusive consumers.
+// An exact scope may admit it, but a foreign reader or byte owner still wins.
+{
+    const at=base+3,w={site:base+128},h={site:base+160};
+    const f=cartridgeFence(256,{trackByteLanes:true});
+    const allow=(a,o)=>a===at&&o===w||a===at+1&&o===h;
+    assert(f.protectOwnedByte(at,w));
+    assert(f.protectOwnedByte(at,w));
+    assert(f.protectOwnedByte(at+1,h));
+    assert(f.intersectsExclusive(at,1));
+    assert(f.intersects(at-1,1)); // halfword ownership unchanged
+    assert(!f.intersectsBytes(at-1,1)); // exact lane isolation unchanged
+    assert(f.intersectsBytes(at,2,false));
+    assert(!f.intersectsBytes(at,2,true,allow));
+    assert(f.intersectsBytes(at,2,true,(_,o)=>o===w));
+    assert(f.protectOwnedByte(at,{site:base+190}));
+    assert(f.intersectsBytes(at,2,true,allow));
+    assert(!f.intersectsBytes(at+1,1,true,allow));
+    assert(f.protect(at+1,1));
+    assert(f.intersectsBytes(at+1,1,true,allow));
+    const coarse=cartridgeFence(256);
+    assert(coarse.protectOwnedByte(at,w));
+    assert(coarse.intersectsBytes(at,1,true,allow));
+}

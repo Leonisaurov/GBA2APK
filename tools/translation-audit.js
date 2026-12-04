@@ -142,11 +142,17 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
         if(!exit||exit.kind==="return")continue;
         const mode=block.key&1?"thumb":"arm",id=mode+":"+exit.site;
         const item=bySite.get(id)??{site:exit.site,family:mode+"."+(exit.family??"other"),entryReachable:false,
-            contexts:new Map()};
+            contexts:new Map(),stackShapes:new Map()};
         if(exit.targetContext){
             const {register,preceding}=exit.targetContext,key=register+":"+preceding;
             const old=item.contexts.get(key);
             item.contexts.set(key,{register,preceding,entryReachable:!!old?.entryReachable||seen.has(block.key)});
+            const stack=exit.targetContext.stackTransfer;
+            if(stack){
+                const key=stack.shape+":"+stack.frameTail+":"+stack.selectionOffset+":"+stack.advanceBytes,
+                    previous=item.stackShapes.get(key);
+                item.stackShapes.set(key,{...stack,entryReachable:!!previous?.entryReachable||seen.has(block.key)});
+            }
         }
         item.entryReachable||=seen.has(block.key);
         bySite.set(id,item);
@@ -177,14 +183,26 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
         r.emittedSites++;if(x.entryReachable)r.entryGraphSites++;if(x.kind==="return")r.returnSites++;
         predicatedFamily.set(x.family,r);
     }
-    const familyCounts=new Map(),contextCounts=new Map();
-    let contextualSites=0;
+    const familyCounts=new Map(),contextCounts=new Map(),stackShapeCounts=new Map(),stackShapeSamples=[];
+    let contextualSites=0,stackSites=0;
     const bank=r=>r<4?"r0-r3":r<8?"r4-r7":r<13?"r8-r12":r===13?"sp":r===14?"lr":"pc";
     for(const x of bySite.values()){
         const row=familyCounts.get(x.family)??{emittedSites:0,entryReachableSites:0};
         row.emittedSites++;if(x.entryReachable)row.entryReachableSites++;
         familyCounts.set(x.family,row);
         if(x.contexts.size)contextualSites++;
+        if(x.stackShapes.size)stackSites++;
+        const shapeBySite=new Map();
+        for(const row of x.stackShapes.values()){
+            const shape=row.shape+"/"+row.frameTail;
+            shapeBySite.set(shape,!!shapeBySite.get(shape)||row.entryReachable);
+            if(stackShapeSamples.length<24)stackShapeSamples.push({site:x.site,...row});
+        }
+        for(const [shape,entry] of shapeBySite){
+            const r=stackShapeCounts.get(shape)??{emittedSites:0,entryReachableSites:0};
+            r.emittedSites++;if(entry)r.entryReachableSites++;
+            stackShapeCounts.set(shape,r);
+        }
         for(const {register,preceding,entryReachable} of x.contexts.values()){
             const k=x.family+"/"+bank(register)+"/"+preceding;
             const count=contextCounts.get(k)??{emittedSites:0,entryReachableSites:0};
@@ -256,6 +274,10 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
                     scope:"local context only, not value provenance; a split site can have more than one predecessor context",
                     sites:contextualSites,byContext:Object.fromEntries([...contextCounts].sort())
                 },
+                thumbStackTransferShapes:{
+                    scope:"observed stack-load/BX syntax only; no saved-link provenance, no reclassification as returns",
+                    sites:stackSites,byShape:Object.fromEntries([...stackShapeCounts].sort()),examples:stackShapeSamples
+                },
                 thumbLinkHalves:{
                     scope:"corroborated incoming paths and typed literal overlaps; neither excludes other callers",
                     suffixSites:suffixSites.length,
@@ -293,7 +315,7 @@ module.exports.indirectFamily=function(thumb,op){
 
 // Label an observed adjacent instruction only when it writes the actual
 // transfer register. This neither traces an alias nor claims dominance.
-module.exports.thumbTargetContext=function(op,previous){
+module.exports.thumbTargetContext=function(op,previous,previous2=null){
     const kind=op&0xff87;
     if(kind!==0x4700&&kind!==0x4687)return null;
     const register=(op>>>3)&15;
@@ -311,7 +333,21 @@ module.exports.thumbTargetContext=function(op,previous){
         else if((format===0x2000||format===0x3000||format===0x3800||format===0xa000)&&n===register||
                  format===0x1800&&d===register)preceding="immediate-or-arithmetic";
     }
-    return {register,preceding};
+    const context={register,preceding};
+    if(kind===0x4700&&preceding==="stack-load"){
+        const pop=(previous&0xff00)===0xbc00,mask=previous&255,selected=mask&((1<<register)-1),bits=x=>{
+            let n=0;for(;x;x&=x-1)n++;return n;
+        };
+        // Frame-adjacent syntax is not data provenance: a stack slot
+        // can hold a synthesized pointer, parameter or overwritten LR.
+        const frameTail=previous2!==null&&(previous2&0xff0f)===0xbc00&&(previous2&0xf0)?
+            "adjacent-nonvolatile-pop":previous2!==null&&(previous2&0xff80)===0xb000&&(previous2&127)?
+            "adjacent-sp-release":"other";
+        context.stackTransfer=pop?{shape:(mask&(mask-1))?"pop-multi-bx":"pop-single-bx",frameTail,
+            selectionOffset:4*bits(selected),advanceBytes:4*bits(mask)}:
+            {shape:"load-sp-bx",frameTail,selectionOffset:4*(previous&255),advanceBytes:0};
+    }
+    return context;
 };
 
 // Report explicitly planned byte lanes, not coverage inferred from zeros or

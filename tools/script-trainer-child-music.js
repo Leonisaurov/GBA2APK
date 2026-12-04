@@ -6,7 +6,7 @@ const overlaps=(a,n,b,m)=>a<b+m&&b<a+n;
 
 // Read only the selected trainer classes and their one shared native branch.
 // A caller must separately establish script ownership and emit the native code.
-function proveMusic(rom,{dispatch,ids,opponent}={},fence=()=>false){
+function proveMusic(rom,{dispatch,ids,opponent,modeRAM}={},fence=()=>false){
     const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&n>0&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
     const ram=(p,n)=>Number.isInteger(p)&&((p>=0x02000000&&p<=0x02040000-n)||(p>=0x03000000&&p<=0x03008000-n));
     const b=p=>rom.readUInt8(p-ROM),h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
@@ -21,9 +21,9 @@ function proveMusic(rom,{dispatch,ids,opponent}={},fence=()=>false){
     };
     if(!(dispatch?.callback&1)||!Array.isArray(ids)||ids.length>16||
         new Set(ids).size!==ids.length||ids.some(x=>!Number.isInteger(x)||x<1||x>1023)||
-        !ram(opponent,2)||(opponent&1)||typeof fence!=="function")return null;
+        !ram(opponent,2)||(opponent&1)||!ram(modeRAM,2)||(modeRAM&1)||modeRAM===opponent||typeof fence!=="function")return null;
     const a=dispatch.callback-1,c=bl(a+32),trainer=lit(a+28,0),table=lit(c+4,2),bank=lit(a+46,1),quest=lit(a+2,0);
-    if(!eq(a,[0xb500])||!quest||!ram(quest.v,1)||!eq(a+4,[0x7800,0x3802,0x0600,0x0e00,0x2801,0xd942])||!trainer||trainer.v!==opponent||!eq(a+30,[0x8800])||
+    if(!eq(a,[0xb500])||!quest||!ram(quest.v,1)||!eq(a+4,[0x7800,0x3802,0x0600,0x0e00,0x2801,0xd942])||lit(a+16,0)?.v!==modeRAM||!eq(a+18,[0x8800,0x2801,0xd03e,0x2808,0xd03c])||!trainer||trainer.v!==opponent||!eq(a+30,[0x8800])||
         !eq(c,[0x0400,0x0c00])||!table||(table.v&3)||
         !eq(c+6,[0x0081,0x1809,0x00c9,0x1889,0x7889,0x207f,0x4008,0x4770])||
         !eq(a+36,[0x0600,0x0e00,0x280d,0xd831,0x0080])||!bank||(bank.v&3)||
@@ -61,7 +61,7 @@ function nominate(rom,{engine,mode}={}){
     const [m,q]=[[music,0x38],[quest,0x187]].map(([r,id])=>proveDispatch(rom,{...engine,...r,operands:[id]}));
     if(!m||!q||!fit(q.callback-1,12)||h(q.callback-1)!==0x4802||
         h(q.callback+1)!==0x4903||h(q.callback+3)!==0x7809||h(q.callback+5)!==0x8001||h(q.callback+7)!==0x4770)return [];
-    const receipt=proveMusic(rom,{dispatch:m,ids:[],opponent:mode.opponent});
+    const receipt=proveMusic(rom,{dispatch:m,ids:[],opponent:mode.opponent,modeRAM:mode.modeRAM});
     return receipt?[...receipt.targets,q.callback]:[];
 }
 
@@ -77,7 +77,7 @@ function prepare(rom,{absent}={},fence=()=>false){
     if(!dispatch||fence(dispatch.cell,4)!==false)return null;
     const ids=parser.records.map(r=>r.operands[1]);
     if(ids.length!==3)return null;
-    const music=proveMusic(rom,{dispatch,ids,opponent:parser.descRows[1]?.dst},fence);
+    const music=proveMusic(rom,{dispatch,ids,opponent:parser.descRows[1]?.dst,modeRAM:parser.modeRAM},fence);
     return music&&{kind:"trainer-child-encounter-music",parser,absent,offset,frontier:offset+3,
         records:[record],dispatch,...music};
 }
@@ -100,7 +100,7 @@ function source(q,owner){
         ...q.rows.map(x=>`case ${x.id}:return r[1]==${H(x.address-2)}?g.readProvedCartByte(r[1]+2,${x.value}):-1;`),
         "default:return -1;}}",
         "static int category(Game g){int[] r=g.R;",
-        `if(r[0]!=${H(t.cell)}||r[1]!=${H(t.cell)}||!held(g))return -1;`,
+        `if(r[0]!=${H(t.cell)}||r[1]!=${H(t.cell)}||r[14]!=${H(c.link)}||!held(g))return -1;`,
         `return g.readProvedCartWord(r[0],${H(t.target)});}`
     ].join("\n");
 }

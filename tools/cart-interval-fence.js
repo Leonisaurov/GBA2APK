@@ -7,6 +7,19 @@ const BASE=0x08000000;
 function cartridgeFence(physicalSize,{trackByteLanes=false}={}){
     const used=new Uint8Array(Math.ceil(physicalSize/16)),scalar=new Uint8Array(used.length);
     const lanes=trackByteLanes?new Uint8Array(Math.ceil(physicalSize/8)):null;
+    // Optional, explicitly scoped native owners stay visible to every
+    // ordinary fence consumer, including intersectsExclusive.
+    const ownedBytes=new Map(),ownedHalves=new Map();
+    function protectOwnedByte(start,owner){
+        if(!lanes||!owner||!Number.isInteger(owner.site)||!bounds(start,1,0))return protect(start,1);
+        const old=ownedBytes.get(start);
+        if(old)return old.site===owner.site&&old.ptr===owner.ptr&&old.offset===owner.offset&&
+            old.holder===owner.holder&&old.draw===owner.draw?true:protect(start,1);
+        ownedBytes.set(start,owner);
+        const half=(start-BASE)>>>1,octet=half>>>3;
+        ownedHalves.set(octet,(ownedHalves.get(octet)||0)|(1<<(half&7)));
+        return true;
+    }
     function bounds(start,bytes,shift=1){
         const first=start-BASE;
         return Number.isSafeInteger(first)&&Number.isSafeInteger(bytes)&&
@@ -33,18 +46,20 @@ function cartridgeFence(physicalSize,{trackByteLanes=false}={}){
         const interval=bounds(start,bytes);
         if(!interval)return true;
         const [first,last]=interval;
-        for(let j=first;j<=last;j++)if((used[j>>>3]|(includeShared?scalar[j>>>3]:0))&(1<<(j&7)))return true;
+        for(let j=first;j<=last;j++)if((used[j>>>3]|(ownedHalves.size&&ownedHalves.get(j>>>3)||0)|(includeShared?scalar[j>>>3]:0))&(1<<(j&7)))return true;
         return false;
     }
     // Only callers proved to read a single byte at each site may use
     // exact lane ownership. DMA and scalar consumers keep the wider guard.
-    function intersectsBytes(start,bytes,includeShared=true){
+    function intersectsBytes(start,bytes,includeShared=true,allowOwner=null){
         if(!lanes)return intersects(start,bytes,includeShared);
         const interval=bounds(start,bytes,0);
         if(!interval)return true;
         const [first,last]=interval;
         for(let j=first;j<=last;j++){
             if(lanes[j>>>3]&(1<<(j&7)))return true;
+            const owner=ownedBytes.size?ownedBytes.get(BASE+j):null;
+            if(owner&&(!allowOwner||allowOwner(BASE+j,owner)!==true))return true;
             if(includeShared&&(scalar[j>>>4]&(1<<((j>>>1)&7))))return true;
         }
         return false;
@@ -63,7 +78,7 @@ function cartridgeFence(physicalSize,{trackByteLanes=false}={}){
     function thumbLiteral(pc,h){
         if((h&0xf800)===0x4800)protect(((pc+4)&~3)+4*(h&255),4);
     }
-    return {protect,shareScalar,intersects,intersectsBytes,intersectsExclusive:(start,bytes)=>intersects(start,bytes,false),armLiteral,thumbLiteral};
+    return {protect,protectOwnedByte,shareScalar,intersects,intersectsBytes,intersectsExclusive:(start,bytes)=>intersects(start,bytes,false),armLiteral,thumbLiteral};
 }
 // Replace only the original Thumb SWI body. The decoder's block boundary,
 // following PC, linked targets, timing and any preexisting lowering stay.

@@ -1,6 +1,29 @@
 "use strict";
 const sceneModule=require("./quest-log-scene-table"),R=0x08000000,H=n=>"0x"+(n>>>0).toString(16);
 const over=(p,n,q,m)=>p<q+m&&q<p+n;
+// Only the original recap draw consumers may share the first two
+// dimension lanes. Derive both roles from the literal/load and dataflow.
+function companion(rom,site,ptr,offset){
+    if(offset!==3&&offset!==4)return null;
+    const e=rom.length+R;
+    const fit=(p,n)=>p>=R+0xc0&&p<=e-n;
+    const h=p=>rom.readUInt16LE(p-R),w=p=>rom.readUInt32LE(p-R);
+    const at=(p,r)=>{
+        if(!fit(p,2)||(h(p)&0xff00)!==(0x4800|r<<8))return null;
+        const a=((p+4)&~3)+4*(h(p)&255);
+        return fit(a,4)?{a,value:w(a)}:null;
+    };
+    const eq=(p,words)=>fit(p,words.length*2)&&words.every((v,i)=>v===null||h(p+i*2)===v);
+    const bl=p=>fit(p,4)&&(h(p)&0xf800)===0xf000&&(h(p+2)&0xf800)===0xf800?
+        p+4+((h(p)<<21)>>9)+2*(h(p+2)&2047):-1;
+    const width=offset===3,literal=at(site-2,width?2:4),holder=at(site-6,width?0:5),
+        draw=bl(site+(width?18:28));
+    const shape=width?[0x7800,null,0x78d1,0x00c9,0x9100,0x7911,0x00c9,0x9101,0x210f,0x2200,0x2300]:
+        [0x7828,null,0x7923,0x00db,0x3b01,0x8879,0x1a5b,0x041b,0x0c1b,0x78e1,0x00c9,0x9100,0x2601,0x9601,0x2100,0x2200];
+    if(literal?.value!==ptr||!holder||!eq(site-4,shape)||!fit(draw,2)||!fit(ptr,24)||
+        [literal.a,holder.a].some(a=>over(ptr,24,a,4)))return null;
+    return {site,ptr,offset,holder:holder.value,draw};
+}
 function prepare(rom,{entry,name,dispatch,genericPlans=[]}={},isProtected=()=>false,priorProtected=isProtected){
     if(!Array.isArray(genericPlans)||genericPlans.length>8||typeof isProtected!=="function"||
         typeof priorProtected!=="function"||dispatch?.kind!=="quest-log-scene-event-table")return null;
@@ -56,7 +79,10 @@ function prepare(rom,{entry,name,dispatch,genericPlans=[]}={},isProtected=()=>fa
     if(!arena||arena.v!==arena2?.v||!ram(arena.v,384)||over(holder.v,3,arena.v,384))return null;
     const first=ref.v,info=[[setup,62],[adder,0x150],[ref.at,4],[holder.at,4],[arena.at,4],[arena2.at,4],[slot.at,4],
         [pubs[0],12],[field,24],[optional,24],[cb,50]];
-    if(!fit(first,24)||isProtected(first,24)!==false||info.some(([p,n])=>over(first,24,p,n)))return null;
+    const compatible=(a,owner)=>owner.ptr===first&&a===first+owner.offset&&
+        (owner.offset===3||owner.offset===4)&&owner.holder===holder.v&&owner.draw===bl(setup+48)&&
+        JSON.stringify(companion(rom,owner.site,first,owner.offset))===JSON.stringify(owner);
+    if(!fit(first,24)||isProtected(first,24,compatible)!==false||info.some(([p,n])=>over(first,24,p,n)))return null;
     const rows=[];
     for(let i=0;i<3;i++){
         const p=first+8*i,kind=b(p),x=b(p+1),y=b(p+2),width=b(p+3),height=b(p+4),palette=b(p+5),tile=h(p+6);
@@ -100,4 +126,4 @@ function source(q){
     out.push("default:break;}return -1;}");
     return out.join("\n");
 }
-module.exports={prepare,source};
+module.exports={prepare,source,companion};

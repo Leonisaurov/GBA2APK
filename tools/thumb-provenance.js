@@ -179,4 +179,23 @@ function branchRegister(rom,site,reg){
     return paths.map(({args,pools,split,merge})=>({value:args[0],pools,split,merge}));
 }
 
-module.exports={copyArguments,literal,linearRegister,returnedRegister,returnTransfer,branchRegister};
+// GNU ARMv4T-style indirect call: BL sets its native Thumb LR, and the
+// exact one-instruction veneer BX Rn exchanges mode without touching LR.
+// Only nominate a local constant caller value. No ABI assumption about an
+// ordinary function and no statement about other veneer callers/entries.
+function callViaRegister(rom,start,site){
+    if((start|site)&1||start<0xc0||site<=start||site-start>24||
+        !Number.isInteger(start)||!Number.isInteger(site))return null;
+    const via=directCall(rom,site);
+    if(via===null||overlaps(via,2,start,site+4-start))return null;
+    const bx=rom.readUInt16LE(via),reg=(bx>>>3)&15;
+    if((bx&0xff87)!==0x4700||reg>=8)return null;
+    const proof=constants(rom,site,[reg],[[start,site,false]]),raw=proof?.args[0];
+    if(!Number.isInteger(raw)||!(raw&1)&&(raw&3))return null;
+    const width=raw&1?2:4,offset=(raw&-width)-ROM;
+    if(!valid(rom,offset,width)||overlaps(offset,width,start,site+4-start)||
+        overlaps(offset,width,via,2)||
+        proof.pools.some(p=>overlaps(p,4,via,2)||overlaps(p,4,offset,width)||overlaps(p,4,site,4)))return null;
+    return {target:raw,via:ROM+via+1,reg,producer:ROM+proof.start};
+}
+module.exports={copyArguments,literal,linearRegister,returnedRegister,returnTransfer,branchRegister,callViaRegister};

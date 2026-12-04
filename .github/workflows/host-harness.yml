@@ -126,6 +126,10 @@ jobs:
           node tools/tests/script-trainer-parser.js
           node tools/tests/script-trainer-child-motion.js
           node tools/tests/script-trainer-child-music.js
+          node tools/tests/script-trainer-child-quest-state.js
+          node tools/tests/script-trainer-encounter.js
+          node tools/tests/trainer-transition-row.js
+          node tools/tests/thumb-call-via-register.js --jvm
           node tools/tests/trainer-party-table-proof.js
           node tools/tests/battle-bg-textbox-proof.js
           node tools/tests/script-starter-buffer-copy.js --jvm
@@ -137,6 +141,8 @@ jobs:
           node tools/tests/quest-log-scene-table-jvm.js
           node tools/tests/quest-log-event-width-jvm.js
           node tools/tests/quest-log-windows-jvm.js
+          node tools/tests/quest-log-text-style-jvm.js
+          node tools/tests/quest-log-object-callback.js
           node tools/tests/factory-portable-readers.js
           node tools/tests/thumb-stack-affine-catalog.js --jvm
           node tools/tests/quest-log-scratch-metadata-jvm.js

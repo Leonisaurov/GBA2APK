@@ -59,3 +59,31 @@ candidatos que aún no tienen clave emitida (incluye posibles retornos de
 llamadas, no solo destinos de salto). Las transferencias indirectas con
 guardia se cuentan aparte; esa guardia no demuestra que el juego recorra
 el sitio. El informe no certifica si un banco llegó a instalarse en vivo.
+
+## Puentes de llamada por registro (ARMv4T)
+
+El compilador ya conserva la llamada Thumb al puente `BX Rn` cuando el
+llamador calcula un destino constante y la secuencia original permite probarlo.
+Se mantienen la instrucción de llamada y el cambio de modo originales. El
+análisis no captura los destinos que pudiera suministrar otro llamador,
+ni le concede acceso al literal o a los datos cercanos.
+
+`node tools/tests/thumb-call-via-register.js --jvm` prueba dos programas
+desligados: Thumb→Thumb y Thumb→ARM, en dos disposiciones, incluida la vuelta
+nativa. Los casos negativos rechazan, entre otros, registros alterados,
+puentes opacos y solapamientos.
+
+En RAM, identificar el destino y la copia que lo instala no basta. Una entrada
+adicional solo se incorpora cuando su propio grafo es compatible con los otros
+puntos de entrada y con los límites de código y literales del banco. El
+inventario debe distinguir ese rechazo de un destino que el presupuesto no
+alcanzó y de un retorno convencional que no añade código.
+
+## Qué mide la fábrica sin Android
+
+`bash factory/check-module-closure.sh` comprueba que los módulos del adaptador,
+los archivos empaquetados y las salidas Java declaradas estén de acuerdo.
+`bash factory/check-detached.sh --fixtures-only` construye y verifica las
+76 entradas sintéticas positivas y el control que debe fallar. No convierte
+ni firma APK en ese modo; la ruta con una APK de la fábrica es una prueba
+distinta.

@@ -47,15 +47,18 @@ function nominateMode9Child(rom,engine){
     if(!eq(leaf+2,[0x1c29])||!eq(leaf+10,[0xe00a])||!eq(leaf+34,[0xbc30,0xbc02,0x4708])||
         !eq(parse,[0xb530,0x1c04,0x1c0d,0x7920,0x2806,0xd835,0x0080])||
         !eq(parse+16,[0x1840,0x6800,0x4687])||!fit(desc,72)||(desc&3)||!fit(child,16))return null;
-    const types=[0,1,1,5,2,2,5,5,6],widths=[2,2,2,4,4,4,4,4,4],dst=[];
+    const types=[0,1,1,5,2,2,5,5,6],widths=[2,2,2,4,4,4,4,4,4],dst=[],
+        init=bl(config+4),loads=[0,6,40,14,20,24,28,36,32],stores=[4,8,42,18,22,26,30,38,34];
+    if(!eq(init+2,[0x2100])||!eq(init+16,[0x2100])||!eq(init+44,[0x4770]))return null;
     for(let i=0;i<types.length;i++){
         const at=desc+8*i,v=w(at),n=widths[i];
-        if(!ram(v,n)||(v&(n-1))||(h(at+4)&255)!==types[i]||
+        if(!ram(v,n)||(v&(n-1))||(h(at+4)&255)!==types[i]||lit(init+loads[i],0)!==v||
+            !eq(init+stores[i],[n===2?0x8001:0x6001])||
             dst.some(([p,j])=>over(p,j,v,n)))return null;
         dst.push([v,n]);
     }
     if(dst[0][0]!==lit(config+8,4))return null;
-    return {handler:tag,child,leaf:leaf|1,opponent:dst[1][0]};
+    return {handler:tag,child,leaf:leaf|1,modeRAM:dst[0][0],opponent:dst[1][0],flags:dst[2][0]};
 }
 
 // Inputs are independently owned entry addresses, not ROM search hits.
