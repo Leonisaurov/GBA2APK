@@ -674,6 +674,8 @@ const starterRemoveModule=starterHideModule?require("./script-starter-remove"):n
 const starterPostModule=starterRemoveModule?require("./script-starter-post-owner"):null;
 const starterAcquisitionModule=starterPostModule?require("./script-starter-acquisition"):null;
 const starterGiveModule=starterAcquisitionModule?require("./script-starter-give"):null;
+const starterRewardModule=starterGiveModule?require("./script-starter-reward"):null;
+const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 let starterDirections=null;
 const originalMapTransitions=postDoorStates.flatMap(q=>{
   const warp=mapTransitionModule.discover(rom,{prior:q.state,worldPlans:worldLayout.plans});
@@ -723,7 +725,8 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
       const narration=custody?compactMessageModule.discover(rom,{catalog:q.catalog,removed:custody}):null;
       const tail=narration?starterAcquisitionModule.discover(rom,{custody,compact:narration,lifecycle,state:q.state},()=>false):null;
       const give=tail?starterGiveModule.discover(rom,{engine:q.engine,yes:result,choice,prior:tail}):null;
-      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give};
+      const reward=give?starterRewardModule.discover(rom,{give,catalog:q.catalog}):null;
+      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give,reward};
     }):[];
   const linked=pairRecords?{third,fourth,terminal,pairRecords,choice,confirm,selection,prompts,catalog:q.catalog}:null;
   return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose,rival,linked}];
@@ -735,6 +738,26 @@ const starterGrowth=starterGrowthModule?.prepare(rom,starterGiveRequests);
 const starterMovesModule=starterGiveRequests.length===1?require("./script-starter-moves"):null;
 const starterMovePlan=starterMovesModule?.discover(rom,{give:starterGiveRequests[0]});
 const starterMoveSites=starterMovePlan?starterMovesModule.sites(starterMovePlan):null;
+const starterExperienceModule=starterGiveRequests.length===1?require("./starter-experience-proof"):null;
+const starterExperiencePlan=starterExperienceModule?.discover(rom,{give:starterGiveRequests[0]});
+const starterExperienceSites=starterExperiencePlan?starterExperienceModule.sites(starterExperiencePlan):null;
+const starterOriginModule=starterGiveRequests.length===1?require("./starter-origin-version"):null;
+const starterOriginPlan=starterOriginModule?.discover(rom,{give:starterGiveRequests[0]});
+const starterOriginSites=starterOriginPlan?starterOriginModule.sites(starterOriginPlan):null;
+const starterTailModule=starterGiveRequests.length?require("./starter-species-tail"):null;
+const starterTailPlans=[],starterTailSites=new Map();
+for(const phase of ["friendship","ability"]){
+  const selection=starterTailModule?.prepare(rom,starterGiveRequests,phase);
+  if(!selection)continue;
+  const base=starterTailPlans.length;
+  for(const [a,c] of selection.sites)starterTailSites.set(a,c.replace(/NativeStarterSpeciesTail\.read(\d+)/,(_,i)=>"NativeStarterSpeciesTail.read"+(base+Number(i))));
+  starterTailPlans.push(...selection.plans);
+}
+const starterDexModule=starterGiveRequests.length?require("./starter-national-dex"):null;
+const starterDex=starterDexModule?.prepare(rom,starterGiveRequests);
+const starterStatsModule=starterGiveRequests.length===1?require("./script-starter-stats"):null;
+const starterStatsPlan=starterStatsModule?.discover(rom,{give:starterGiveRequests[0],includeNature:true});
+const starterStatsSites=starterStatsPlan?starterStatsModule.sites(starterStatsPlan):null;
 const portraitRequests=originalMapTransitions.flatMap(x=>{
   const choice=x.linked?.confirm&&x.linked.choice,pic=choice?.shared.portrait;
   return pic?[{command:pic.target,selectors:choice.rows.map(r=>r.records[3].operands[1])}]:[];
@@ -1813,6 +1836,11 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       if(c===original&&c!==null&&portraitAssets?.sites.has(a))c=portraitAssets.sites.get(a);
       if(c===original&&c!==null&&starterGrowth?.sites.has(a))c=starterGrowth.sites.get(a);
       if(c===original&&c!==null&&starterMoveSites?.has(a))c=starterMoveSites.get(a);
+      if(c===original&&c!==null&&starterExperienceSites?.has(a))c=starterExperienceSites.get(a);
+      if(c===original&&c!==null&&starterOriginSites?.has(a))c=starterOriginSites.get(a);
+      if(c===original&&c!==null&&starterTailSites.has(a))c=starterTailSites.get(a);
+      if(c===original&&c!==null&&starterDex?.sites.has(a))c=starterDex.sites.get(a);
+      if(c===original&&c!==null&&starterStatsSites?.has(a))c=starterStatsSites.get(a);
       const portraitCopy=portraitOam?.sites.get(a);
       if(portraitCopy&&c!==null&&half===(portraitCopy.reg===1?0x6841:0x6800)){
         const stock=/^R\[(0|1)\]=NativeSpriteLayout\.oam[0-9]+\(g,R\[8\],R\[0\],(true|false)\);$/.exec(c);
@@ -2492,7 +2520,7 @@ if (javaDir) {
     ...(y.linked?.selection?.targets??[]),...(y.linked?.prompts.flatMap(x=>[...x.menu.targets,...(x.result?.targets??[]),...(x.hideNo?.targets??[]),
       ...(x.hideYes?.targets??[]),...(x.noTail?.targets??[]),...(x.remove?.targets??[]),
       ...(x.narration?.records.map(r=>r.target)??[]),...(x.narration?.nativeYields.map(n=>n.tag)??[]),
-      ...(x.tail?.targets??[]),...(x.give?.targets??[])])??[])]),...(portraitOam?.plans.map(p=>p.callback)??[]),...(starterMovePlan?.targets??[]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+      ...(x.tail?.targets??[]),...(x.give?.targets??[]),...(x.reward?.targets??[])])??[])]),...(portraitOam?.plans.map(p=>p.callback)??[]),...(starterMovePlan?.targets??[]),...(starterStatsPlan?.targets??[]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2956,7 +2984,7 @@ if (javaDir) {
     if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
   const stagedMessageOwners=new Map(),stagedScriptReaders=new Map(),installedSpecialReadSites=new Map(),
-    scriptMovementCells=[],scriptEffectCells=[],starterResultRows=[],starterRemoveRows=[],starterAcquisitionRows=[],starterNameCopies=[];
+    scriptMovementCells=[],scriptEffectCells=[],starterResultRows=[],starterRemoveRows=[],starterAcquisitionRows=[],starterNameCopies=[],starterLanguageCopies=[],starterBufferCopies=[];
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   const installedMovementReads=new Map();
   function stageNativeMovement(plan,index,compiled,t,p,prefix=[]){
@@ -3776,7 +3804,7 @@ if (javaDir) {
                     [...x.narration.records.map(r=>r.target),...x.narration.nativeYields.map(n=>n.tag),...x.tail.targets].every(t=>job.compiled.has(t)))){
                   const give=first.give&&prompts.every(x=>sameRecords(x.give?.records,first.give.records)&&
                     x.give.targets.every(t=>job.compiled.has(t)))?first.give:null;
-                  acquisitionReady.push({plan,idx,first,prompts,give,site,keep,approved,publish});
+                  acquisitionReady.push({plan,idx,first,prompts,give,site,keep,approved,publish,compiled:job.compiled});
                 }
               }
             }
@@ -3794,7 +3822,7 @@ if (javaDir) {
             const qualified=groups.flatMap((g,i)=>(g?.admitted??[]).filter(r=>r.postRemove).map(r=>({r,i})));
             groups.forEach((g,i)=>{if(g)g.admitted=saved[i];});
             for(const j of acquisitionReady){
-              const {first,plan,idx,give,site,keep,approved,publish,prompts}=j,c=first.narration,tail=first.tail;
+              const {first,plan,idx,give,site,keep,approved,publish,prompts,compiled}=j,c=first.narration,tail=first.tail;
               const selected=qualified.filter(x=>x.r.parent===c.parent&&byParent.get(c.parent)===j);
               if(selected.length!==1||!rendererPresent(selected[0].r,selected[0].i)||keep.some(x=>x.b.lines[x.j]!==approved)||
                   plan.standard.get(c.cart)!==c.child||
@@ -3817,7 +3845,8 @@ if (javaDir) {
                 [edge.parentSite,helper.emitParents(pairs)]]);
               if(![...scopes.values()].every(Boolean))continue;
               const hooks=[],giveEdits=[],readers=new Map((give?.readers??[]).map(d=>[d.at,d]));
-              const name=starterGiveModule.nameCopy(rom,give),nameEdits=[];
+              const name=starterGiveModule.nameCopy(rom,give),nameEdits=[],
+                lang=starterGiveModule.languageCopy(rom,give,name),langEdits=[];
               blocks.forEach(b=>{
                 if(!(b.key&1)||b.aliasOf!==undefined)return;
                 for(let n=0;n+1<b.lines.length;n++){
@@ -3827,6 +3856,8 @@ if (javaDir) {
                   if(body&&b.lines[n+1]==="  "+old.scopes.get(at))hooks.push({at,body,b,n:n+1});
                   if(name&&at===name.site&&b.lines[n+1]===`  ${translateThumb(0x7818,at,null)}`)
                     nameEdits.push({b,n:n+1});
+                  if(lang&&at===lang.site&&b.lines[n+1]===`  ${translateThumb(0x7820,at,null)}`)
+                    langEdits.push({b,n:n+1});
                   if(read){
                     const h=romU16(at-ROM_BASE),body=`R[${read.reg}]=NativeScriptRecords.byte${idx}(g,R[${read.src}]);`;
                     if(h===(0x7800|read.src<<3|read.reg)&&(b.lines[n+1]===`  ${translateThumb(h,at,null)}`||
@@ -3845,7 +3876,39 @@ if (javaDir) {
               if(grantGive&&nameEdits.length){
                 const family=starterNameCopies.length;
                 starterNameCopies.push(name);
+                starterLanguageCopies.push(langEdits.length?lang:null);
+                if(langEdits.length)langEdits.forEach(p=>{p.b.lines[p.n]=`  R[0]=NativeScriptStarterAcquisition.language(g,R[4],${family});`;});
                 nameEdits.forEach(p=>{p.b.lines[p.n]=`  R[0]=NativeScriptStarterAcquisition.name(g,R[3],${family});`;});
+              }
+              const reward=grantGive?prompts[0].reward:null;
+              if(reward&&prompts.every(x=>x.reward?.offset===reward.offset&&x.reward.frontier===reward.frontier)&&
+                  reward.targets.slice(0,2).every(t=>compiled.has(t))&&!reserved(reward.offset,9)){
+                const buffer=starterBufferModule.prepare(rom,reward,reserved);
+                const bufferRecord=reward.records[1],edits=[],recordHook=bufferRecord.target-1+4;
+                const slotBody=buffer&&translateThumb(0x6822,buffer.slotSite,null),
+                  glyphBody=buffer&&translateThumb(0x780a,buffer.glyphSite,null);
+                if(buffer)blocks.forEach(b=>{
+                  if(!(b.key&1)||b.aliasOf!==undefined)return;
+                  for(let n=0;n+1<b.lines.length;n++){
+                    const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]);
+                    if(!m)continue;
+                    const a=parseInt(m[1],16),old=b.lines[n+1];
+                    if(a===recordHook&&old===`  ${translateThumb(0x780c,a,null)}`)edits.push({k:0,b,n:n+1,old});
+                    if(a===buffer.slotSite&&old===`  ${slotBody}`)edits.push({k:1,b,n:n+1,old});
+                    if(a===buffer.glyphSite&&old===`  ${glyphBody}`)edits.push({k:2,b,n:n+1,old});
+                  }
+                });
+                const withBuffer=new Set(edits.map(e=>e.k)).size===3;
+                const prefix=reward.records.slice(0,withBuffer?2:1),count=give.native.count,
+                  storage=give.native.storage,level=give.records[0].operands[1];
+                const rewardOwner=name=>render(name+"Selection")+
+                  `\nprivate static boolean ${name}(Game g){return g.rb(${count})==1&&g.rb(${storage}+84)==${level}&&${name}Selection(g);}`;
+                if(publish([{records:prefix,render:rewardOwner}])&&withBuffer){
+                  const f=starterBufferCopies.length;starterBufferCopies.push(buffer);
+                  for(const e of edits)e.b.lines[e.n]=e.k===0?`  R[4]=NativeScriptRecords.byte${idx}(g,R[1]);`:
+                    e.k===1?`  {int v=NativeStarterBufferCopy.slot(g,R[4],${f});if(v!=0)R[2]=v;else{ ${e.old.trim()} }}`:
+                    `  {int v=NativeStarterBufferCopy.glyph(g,R[1],${f});if(v>=0)R[2]=v;else{ ${e.old.trim()} }}`;
+                }
               }
               const address="0x"+site.toString(16);
               keep.forEach(p=>{p.b.lines[p.j]=`  {int post=NativeScriptStarterAcquisition.read(g,R[1],${address});if(post!=0)R[0]=post;else{ ${approved.trim()} }}`;});
@@ -3948,13 +4011,19 @@ if (javaDir) {
   if(portraitCleanup?.plans.length)portraitCleanupModule.emit(javaDir,portraitCleanup.plans);
   if(starterGrowth?.plans.length)starterGrowthModule.emit(javaDir,starterGrowth.plans);
   if(starterMovePlan)starterMovesModule.emit(javaDir,starterMovePlan);
+  if(starterExperiencePlan)starterExperienceModule.emit(javaDir,starterExperiencePlan);
+  if(starterOriginPlan)starterOriginModule.emit(javaDir,starterOriginPlan);
+  if(starterTailPlans.length)starterTailModule.emit(javaDir,starterTailPlans);
+  if(starterDex?.plans.length)starterDexModule.emit(javaDir,starterDex.plans);
+  if(starterStatsPlan)starterStatsModule.emit(javaDir,starterStatsPlan);
+  if(starterBufferCopies.length)starterBufferModule.emit(javaDir,starterBufferCopies);
   if(starterResultRows.length)starterResultsModule.emit(javaDir,starterResultRows,
     row=>`NativeScriptRecords.ownerMatches${row.plan}(g,${row.owner})`);
   if(starterRemoveRows.length)starterRemoveModule.emit(javaDir,starterRemoveRows,
     row=>row.owners.map(k=>`NativeScriptRecords.ownerMatches${row.plan}(g,${k})`).join("||"));
   if(starterAcquisitionRows.length)starterAcquisitionModule.emit(javaDir,starterAcquisitionRows,
     row=>`NativeScriptRecords.ownerMatches${row.owner.plan}(g,${row.owner.index})`,
-    starterNameCopies.length?starterGiveModule.nameSource(starterNameCopies):"");
+    starterNameCopies.length?starterGiveModule.nameSource(starterNameCopies)+"\n"+starterGiveModule.languageSource(starterLanguageCopies):"");
   if(menuText&&menuText.sites.size)menuTextModule.emit(javaDir,menuText.exports,menuText.icons,menuText.glyphWidths,menuText.attributes,menuText.glyphTiles,menuText.colors,menuText.pages,menuText.cursorAtlases,menuText.fontMetrics,menuText.keyboards,glyphAdvances?.banks,glyphAdvances?.offsets,glyphAdvances?.atlasRows,menuText.backgroundMessageScopes);
   if(windowLayout&&(windowLayout.plans.length||windowDecor.plans.length||windowTemplates.plans.length||windowFonts.plans.length))windowModule.emit(javaDir,windowLayout.plans,windowDecor.plans,windowTemplates.plans,windowFonts.plans);
   if(windowBorder?.plans.length)windowBorderModule.emit(javaDir,windowBorder.plans);

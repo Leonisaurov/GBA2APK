@@ -153,3 +153,86 @@ for(const z of [0,0x300]){
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 console.log("native rival transport: real Java, both branches, RAM no-op, overlays and shifted recursive ownership");
+
+function bufferedFixture(z,direct){
+    const f=messageFixture(z),{at,H,W,V,row}=f;
+    const L=(p,q)=>{const d=q-p-4;H(p,0xf000|(d>>12&2047),0xf800|(d>>1&2047));},
+        lit=(p,i,q,v)=>{H(p,0x4800|(i<<8)|((q-((p+4)&~3))/4));W(q,v);},
+        op=(v,p)=>W(0x1100+4*v,at(p)|1),
+        producer=0x1300-14,copy=0x1b00,half=0x1b40,get=0x1b70,proc=0x1bc0,
+        wait=0x1c00,fan=0x1c30,waitFan=0x1c60,slots=0x1d00,table=0x1d60,leaf=0x1e00,
+        buffer=f.dest-72,alt=direct?0x1430:0x1400;
+    op(20,proc);op(21,wait);op(22,fan);op(23,waitFan);
+    V(producer,20,0,2,64,12);W(producer+5,at(alt));V(producer+9,21,22,1,0,23);
+    H(proc,0xb510,0x6881,0x780c,0x3101,0x6081);L(proc+10,half);H(proc+14,0x0400,0x0c00);
+    L(proc+18,get);H(proc+22,0x0400,0x0c00);lit(proc+26,1,proc+56,at(slots));
+    H(proc+28,0x00a4,0x1864,0x6822,0x210b,0x4341);lit(proc+38,0,proc+60,at(table));
+    H(proc+40,0x1809,0x1c10);L(proc+44,copy);H(proc+48,0x2000,0xbc10,0xbc02,0x4708);
+    H(half,0x1c03,0x689a,0x7810,0x3201,0x609a,0x7811,0x0209,0x4308,0x3201,0x609a,0x4770);
+    H(get,0xb510,0x0400,0x0c04,0x1c20);H(get+12,0x2800,0xd001,0x8800,0xe000,0x1c20,0xbc10,0xbc02,0x4708);
+    H(copy,0xb500,0x1c03,0xe002,0x701a,0x3301,0x3101,0x780a,0x1c10,0x28ff,0xd1f8,0x20ff,0x7018,0x1c18,0xbc02,0x4708);
+    H(wait,0xb500,0x4903);L(wait+4,half);H(wait+8,0x2001,0xbc02,0x4708);
+    H(waitFan,0xb500,0x4903);L(waitFan+4,half);H(waitFan+8,0x2001,0xbc02,0x4708);
+    H(fan,0xb500);L(fan+2,half);H(fan+6,0x0400,0x0c00);L(fan+10,get);H(fan+14,0x2000,0xbc02,0x4708);
+    for(const [i,p] of [buffer,buffer+32,buffer+52].entries()){
+        W(slots+4*i,p);W(f.vector+8+4*i,at(leaf+8*i)|1);
+        lit(leaf+8*i,0,leaf+8*i+4,p);H(leaf+8*i+2,0x4770);
+    }
+    H(0x1740,0xb570,0x1c03,0x6898,0x7806,0x3001,0x6098,0x7805,0x1c42,0x609a,0x7844,0x1c51,
+        0x6099,0x7850,0x3101,0x6099,0x0200,0x1900,0x0200,0x1940,0x0200,0x1980,0xbc70,0xbc02,0x4708);
+    V(0x1355,21); // original nickname child yields immediately after MESSAGE
+    const bytes=direct?[253,1,3,253,2,255]:[3,253,2,255];
+    V(alt,...bytes);
+    const root={...row,bytes,source:at(alt),bufferedNameProducer:at(producer)};
+    if(direct)Object.assign(root,{kind:undefined,direct:true,ctx:0x03001200+z,parent:at(producer+4)});
+    return {...f,root,buffer,producer,slots,copy,fan,alt};
+}
+let fd02Checks=0;
+for(const [z,direct] of [[0,true],[0x300,false]]){
+    const f=bufferedFixture(z,direct),p=transport.prepare(f.r,f.root,()=>false);
+    t.ok(p);t.equal(p.buffered.buffer,f.buffer);t.equal(p.size.maxOutput,direct?19:12);
+    for(const mutate of [f=>f.V(f.producer+1,1),f=>f.W(f.slots,f.buffer+1),f=>f.W(f.slots+4,f.buffer+31),
+        f=>f.H(f.copy+18,0xd1f9),f=>f.V(f.alt,252),f=>f.root.bufferedNameProducer+=2]){
+        const bad=bufferedFixture(z,direct);mutate(bad);t.equal(transport.prepare(bad.r,bad.root,()=>false),null);
+    }
+    t.equal(transport.prepare(f.r,f.root,()=>true),null);
+    if(!direct){const bad=bufferedFixture(z,direct);bad.H(bad.fan+6,0x4000);t.equal(transport.prepare(bad.r,bad.root,()=>false),null);}
+    const j=transport.emit(p,"buffered"),dir=fs.mkdtempSync(path.join(os.tmpdir(),"native-fd02-"));
+    const q=p.proof;
+    try{
+        const file=path.join(dir,"Test.java");
+        fs.writeFileSync(file,[
+            'import java.util.*;class Test {',
+            'static class Game{int[] R=new int[16]; Map<Integer,Integer> ram=new HashMap<>(),over=new HashMap<>();',
+            'int reads;boolean copyStackWordAvailable(int d){return ram.containsKey(R[13]+d);}',
+            'int copyStackWord(int d){return ram.getOrDefault(R[13]+d,-1);}',
+            'int readProvedCartByte(int p,int b){reads++;return over.getOrDefault(p,b);}}',
+            'static void require(boolean ok){if(!ok)throw new AssertionError();}',
+            'static void put(Game g,int a,int v){int s=(a&3)*8,w=g.ram.getOrDefault(a&~3,0);g.ram.put(a&~3,w&~(255<<s)|(v<<s));}',
+            ...j,'public static void main(String[] args){Game g=new Game();int[] r=g.R;',
+            'int sp=0x03007100,c=sp+128; r[13]=sp;g.ram.put(sp+16,c);g.ram.put(sp+24,c);',
+            `int at=${p.source},dest=${q.dest},site=${q.copySites[0]},buf=${p.buffered.buffer};r[4]=dest;r[5]=at;r[14]=${p.links[0]};`,
+            `g.ram.put(c,${direct?0x100:0x101});g.ram.put(c+8,${p.cursor});g.ram.put(c+12,${p.ret});`,
+            `g.ram.put(c+92,${p.base});g.ram.put(c+96,${p.end});g.ram.put(c+100,${p.source});`,
+            `g.ram.put(sp,${p.busy});`,
+            ...[8,12,20,28].map((x,i)=>`g.ram.put(sp+${x},${p.links[i]});`),
+            `g.ram.put(${q.save2},0x02003000);put(g,0x02003000,17);put(g,0x02003001,255);`,
+            'require(!bufferedPermit(g,at,site));require(g.reads==0);',
+            'for(int i=0;i<10;i++)put(g,buf+i,23);put(g,buf+10,255);require(bufferedPermit(g,at,site));',
+            'put(g,buf+10,1);put(g,buf+11,255);require(!bufferedPermit(g,at,site));put(g,buf+10,255);',
+            'put(g,buf+5,253);require(!bufferedPermit(g,at,site));put(g,buf+5,23);',
+            'put(g,buf,255);require(!bufferedPermit(g,at,site));put(g,buf,23);',
+            ...(direct?[`g.ram.put(${q.save2},dest);put(g,dest,17);put(g,dest+1,255);require(!bufferedPermit(g,at,site));g.ram.put(${q.save2},0x02003000);`]:[]),
+            'r[14]++;require(!bufferedPermit(g,at,site));r[14]--;',
+            'r[4]++;require(!bufferedPermit(g,at,site));r[4]--;',
+            'g.ram.put(sp+24,c+4);require(!bufferedPermit(g,at,site));g.ram.put(sp+24,c);',
+            'g.over.put(at+1,252);require(!bufferedPermit(g,at,site));r[5]++;require(!bufferedPermit(g,at+1,site));g.over.clear();',
+            'require(bufferedPermit(g,at+1,site));',
+            'r[5]=buf;int n=g.reads;require(!bufferedPermit(g,buf,site)&&bufferedReadDefault(g,buf,site)==-1&&g.reads==n);',
+            '}}'
+        ].join("\n"));
+        const run=spawnSync("java",[file],{encoding:"utf8"});
+        t.equal(run.status,0,run.stderr||String(run.error||""));fd02Checks+=direct?14:13;
+    }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}
+console.log(`native FD02 transport: direct acquisition and compact nickname, 15 structural denials, ${fd02Checks} JVM guards`);

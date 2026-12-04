@@ -81,7 +81,8 @@ function prepareBackgroundMessageSources(rom,roots){
     for(const root of roots){
         const {parent,child,source,handler,runner,ctx,base,end,direct,kind,cart,childCursor,continuation}=root??{};
         if(kind!==undefined&&kind!=="compact")continue;
-        const compact=kind==="compact",extended=compact&&root.extended===true,objectChoice=compact&&root.objectChoice===true;
+        const compact=kind==="compact",buffered=Number.isInteger(root.bufferedNameProducer),
+            extended=(compact&&root.extended===true)||buffered,objectChoice=compact&&root.objectChoice===true;
         if(compact&&direct)continue;
         if(![parent,source,handler,runner].every(Number.isInteger))continue;
         const p=parent-ROM,c=child-ROM,src=source-ROM,msg=handler-ROM,run=runner-ROM;
@@ -153,13 +154,14 @@ function prepareBackgroundMessageSources(rom,roots){
         const row={parent,child,source,bytes,expand:ROM+expand,busy:busy.v,spans,
             ...(direct?{direct:true,ctx,base,end,runner,handler,word:ROM+word}:{}),
             ...(compact?{kind,cart,base,end,runner,handler,childCursor,continuation}:{}),
-            links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111]};
+            links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111],
+            ...(buffered?{bufferedNameProducer:root.bufferedNameProducer}:{})};
         if(extended){
             const transport=require("./native-placeholder-transport");
             const proposed=transport.prepare(rom,row,()=>false);
             if(!proposed)continue;
             row.extended=true;
-            row.defaultSpans=[proposed.proof.defaultMale,proposed.proof.defaultOther]
+            row.defaultSpans=proposed.buffered?[]:[proposed.proof.defaultMale,proposed.proof.defaultOther]
                 .map(r=>[r.source,r.source+r.bytes.length]);
         }
         if(objectChoice)row.objectChoice=true;
@@ -178,7 +180,7 @@ function prepareBackgroundMessageSources(rom,roots){
             sites.set(x.expand+6,`R[2]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
             sites.set(x.expand+0x38,`R[0]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
         }
-        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&x.kind===y.kind&&x.extended===y.extended&&x.objectChoice===y.objectChoice&&x.postRemove===y.postRemove&&
+        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&x.kind===y.kind&&x.extended===y.extended&&x.bufferedNameProducer===y.bufferedNameProducer&&x.objectChoice===y.objectChoice&&x.postRemove===y.postRemove&&
             (x.kind!=="compact"||["cart","base","end","runner","handler","childCursor","continuation"].every(k=>x[k]===y[k]))&&
             (!x.direct||["ctx","base","end","runner","handler","word"].every(k=>x[k]===y[k]))))group.rows.push(x);
     }

@@ -114,9 +114,16 @@ jobs:
           node tools/tests/script-starter-post-owner.js
           node tools/tests/script-starter-acquisition.js
           node tools/tests/script-starter-give.js
+          node tools/tests/script-starter-reward.js
+          node tools/tests/script-starter-buffer-copy.js --jvm
           node tools/tests/starter-species-growth.js --jvm
           node tools/tests/script-starter-moves.js
-          node tools/tests/script-starter-species-name.js
+          node tools/tests/script-starter-species-name.js --jvm
+          node tools/tests/starter-experience-proof.js
+          node tools/tests/starter-origin-version.js
+          node tools/tests/starter-species-tail.js --jvm
+          node tools/tests/starter-national-dex.js --jvm
+          node tools/tests/script-starter-stats.js
           node tools/tests/script-starter-choice-branch.js
           node tools/tests/portrait-assets.js --jvm
           node tools/tests/portrait-oam.js --jvm

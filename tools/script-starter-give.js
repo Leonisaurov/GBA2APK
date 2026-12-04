@@ -164,4 +164,45 @@ function nameSource(plans){
     }
     return [...out,"}}return g.rb(p)&255;}"].join("\n");
 }
-module.exports={discover,nameCopy,nameSource};
+// The original setter's field dispatch identifies the language byte, not a
+// guessed ROM address or a replacement write to the boxed creature.
+function languageCopy(rom,give,name){
+    if(!name||give?.kind!=="starter-give-native")return null;
+    const fit=(a,n)=>Number.isInteger(a)&&a>=ROM+0xc0&&a<=ROM+rom.length-n;
+    const h=a=>rom.readUInt16LE(a-ROM),w=a=>rom.readUInt32LE(a-ROM),
+        eq=(a,rows)=>fit(a,rows.length*2)&&rows.every((v,i)=>h(a+2*i)===v),
+        bl=a=>fit(a,4)&&(h(a)&0xf800)===0xf000&&(h(a+2)&0xf800)===0xf800?
+            a+4+((h(a)<<21)>>9)+2*(h(a+2)&2047):-1,
+        lit=(a,r)=>{if(!fit(a,2)||(h(a)&0xff00)!==(0x4800|r<<8))return -1;
+            const p=((a+4)&~3)+4*(h(a)&255);return fit(p,4)?w(p):-1;};
+    const from=name.returns[0]-1, setter=bl(from+6),source=lit(from+10,2),
+        dispatch=lit(setter+138,1);
+    if(!eq(from,[0x1c38,0x2102,0x466a])||!eq(from+12,[0x1c38,0x2103])||
+        bl(from+16)!==setter||!eq(setter,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x1c07,0x468a,0x1c14])||
+        !eq(setter+128,[0x4650,0x2850,0xd900,0xe2c0,0x0080])||
+        !eq(setter+140,[0x1840,0x6800,0x4687])||
+        !fit(dispatch,81*4)||(dispatch&3)||!fit(source,1)||
+        [[setter,146],[dispatch,81*4],[give.native.box,0x2d8],[give.native.create,112],
+          [give.native.give,142],[give.offset,15],...name.rows.map(v=>[v.at,11])]
+            .some(([a,n])=>over(a,n,source,1)))return null;
+    const site=w(dispatch+12),value=rom.readUInt8(source-ROM);
+    if(!eq(site,[0x7820,0x74b8])||!fit(site+4,2)||(h(site+4)&0xf800)!==0xe000||value<1||value>8||
+        over(site,6,source,1))return null;
+    return {site,source,value,returns:[(from+20)|1,...name.returns.slice(1)]};
+}
+function languageSource(plans){
+    const hex=x=>"0x"+x.toString(16),lines=["static int language(Game g,int p,int family){int[] r=g.R;int s=r[13],b=r[7];",
+        "if((s&3)==0&&((s>=0x02000000&&s<=0x02040000-196)||(s>=0x03000000&&s<=0x03008000-196))&&",
+        "(b&3)==0&&((b>=0x02000000&&b<=0x02040000-80)||(b>=0x03000000&&b<=0x03008000-80))&&",
+        "r[10]==3&&r[2]==p&&r[4]==p&&r[3]==b&&g.copyStackWordAvailable(28)&&g.copyStackWordAvailable(92)&&",
+        "g.copyStackWordAvailable(144)&&g.copyStackWordAvailable(188)){switch(family){"];
+    for(const [i,v] of plans.entries()){
+        if(!v)continue;
+        const [a,b,c,d]=v.returns.map(hex);
+        lines.push("case "+i+":if(p=="+hex(v.source)+"&&r[14]=="+a+"&&g.copyStackWord(28)=="+a+
+            "&&g.copyStackWord(92)=="+b+"&&g.copyStackWord(144)=="+c+"&&g.copyStackWord(188)=="+d+
+            ")return g.readProvedCartByte(p,"+v.value+");break;");
+    }
+    return [...lines,"}}return g.rb(p)&255;}"].join("\n");
+}
+module.exports={discover,nameCopy,nameSource,languageCopy,languageSource};

@@ -8,6 +8,7 @@ const encode=bytes=>bytes.map(x=>x.toString(16).padStart(2,"0")).join("");
 // independently validated by the text/record pipeline. This supplier
 // rebinds native transport and never selects or approves a script row.
 function prepare(rom,row,isProtected){
+    if(Number.isInteger(row?.bufferedNameProducer))return prepareBuffered(rom,row,isProtected);
     if(row?.kind!=="compact"||row.direct||!Array.isArray(row.links)||row.links.length!==4||typeof isProtected!=="function")return null;
     const {parent,child,source,handler,runner,expand,busy,base,end,cart,childCursor,continuation,links,bytes}=row;
     if(![parent,child,source,handler,runner,expand,busy,base,end,cart,childCursor,continuation,...links].every(Number.isInteger)||
@@ -55,6 +56,7 @@ function prepare(rom,row,isProtected){
 // Java-only supplier. The caller installs Permit in the existing row
 // branch and ReadDefault before raw fallback, passing original read PC.
 function emit(p,name){
+    if(p?.buffered)return emitBuffered(p,name);
     if(!p||!p.proof||!p.size||typeof name!=="string"||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))return null;
     const q=p.proof,d0=q.defaultMale,d1=q.defaultOther,
         ends=p.size.names.filter(r=>r.id===6).map(r=>hex(p.source+r.continuation));
@@ -108,3 +110,108 @@ function emit(p,name){
     return template.map(line=>line.replace(/@([A-Z0-9]+)@/g,(_,k)=>args[k]));
 }
 module.exports={prepare,emit};
+
+// Narrow FD02 proof. The live encoded name is placed by the native producer
+// into StringVar1; the original resolver and recursive expander still read RAM.
+// Neither neighboring text nor any species-name cartridge data is granted here.
+function prepareBuffered(rom,row,isProtected){
+    if(typeof isProtected!=="function"||!Array.isArray(row.links)||row.links.length!==4||!Array.isArray(row.bytes))return null;
+    const {parent,source,base,end,runner,handler,expand,busy,links,bytes,direct,bufferedNameProducer:p}=row;
+    const fit=(a,n)=>Number.isInteger(a)&&Number.isInteger(n)&&n>0&&a>=ROM+0xc0&&a<=ROM+rom.length-n;
+    const h=a=>rom.readUInt16LE(a-ROM),w=a=>rom.readUInt32LE(a-ROM),b=a=>rom.readUInt8(a-ROM);
+    const eq=(a,v)=>!(a&1)&&fit(a,2*v.length)&&v.every((x,i)=>x===null||h(a+2*i)===x);
+    const bl=a=>fit(a,4)&&(h(a)&0xf800)===0xf000&&(h(a+2)&0xf800)===0xf800?
+        a+4+((h(a)<<21)>>9)+2*(h(a+2)&2047):-1;
+    const lit=(a,r)=>{
+        if(!fit(a,2)||(h(a)&0xff00)!==(0x4800|r<<8))return null;
+        const at=((a+4)&~3)+4*(h(a)&255);return fit(at,4)?{at,value:w(at)}:null;
+    };
+    const target=a=>fit(a,1)&&base+4*b(a)<end&&(w(base+4*b(a))&1)?w(base+4*b(a))-1:-1;
+    if(!fit(base,end-base)||(base&3)||(end&3)||end-base<128||end-base>1024||
+        !fit(p,14)||!fit(source,bytes.length)||bytes.some((x,i)=>b(source+i)!==x)||
+        !ram(busy,1)||b(p+1)!==0||h(p+2)<0x4000||h(p+2)>=0x8000||
+        !eq(runner,[0xb510,0x1c04,0x7860,0x2801,0xd019])||
+        !eq(runner+84,[0x7811,0x1c50,0x60a0,0x0089,0x6de0,0x1841,0x6e20,0x4281,0xd2e6,0x6809,0x1c20])||
+        !eq(bl(runner+106),[0x4708])||!eq(runner+110,[0x0600,0x0e00,0x2801,0xd1e3]))return null;
+    const prod=target(p),msg=target(p+4),wait=target(p+9),fan=target(p+10),waitFan=target(p+13),
+        half=bl(prod+10),varGet=bl(prod+18),copy=bl(prod+44),slots=lit(prod+26,1),table=lit(prod+38,0);
+    if(!eq(prod,[0xb510,0x6881,0x780c,0x3101,0x6081])||
+        !eq(prod+14,[0x0400,0x0c00])||!eq(prod+22,[0x0400,0x0c00])||
+        !eq(prod+28,[0x00a4,0x1864,0x6822,0x210b,0x4341])||
+        !eq(prod+40,[0x1809,0x1c10])||!eq(prod+48,[0x2000,0xbc10,0xbc02,0x4708])||
+        !slots||!fit(slots.value,12)||(slots.value&3)||!table||!fit(table.value,11)||
+        !eq(half,[0x1c03,0x689a,0x7810,0x3201,0x609a,0x7811,0x0209,0x4308,0x3201,0x609a,0x4770])||
+        !eq(varGet,[0xb510,0x0400,0x0c04,0x1c20])||
+        !eq(varGet+12,[0x2800,0xd001,0x8800,0xe000,0x1c20,0xbc10,0xbc02,0x4708])||
+        !eq(copy,[0xb500,0x1c03,0xe002,0x701a,0x3301,0x3101,0x780a,0x1c10,0x28ff,0xd1f8,0x20ff,0x7018,0x1c18,0xbc02,0x4708])||
+        msg!==handler||!eq(msg,[0xb510,0x1c04])||!eq(msg+8,[0x2800,0xd100,0x6e60])||
+        !eq(msg+18,[0x2000,0xbc10,0xbc02,0x4708]))return null;
+    const word=bl(msg+4),printer=bl(msg+14),body=bl(printer+14),proof=budget.inspect(rom,{body});
+    if(!eq(word,[0xb570,0x1c03,0x6898,0x7806,0x3001,0x6098,0x7805,0x1c42,0x609a,0x7844,0x1c51,
+            0x6099,0x7850,0x3101,0x6099,0x0200,0x1900,0x0200,0x1940,0x0200,0x1980,0xbc70,0xbc02,0x4708])||
+        !proof||proof.expand!==expand||!eq(printer,[0xb510,0x1c01])||lit(printer+4,4)?.value!==busy||
+        !eq(printer+6,[0x7820,0x2800,0xd109,0x1c08])||
+        links.some((x,i)=>x!==[body+11,printer+19,msg+19,runner+111][i]))return null;
+    const resolver=bl(expand+0x3c),vector=lit(resolver+6,1)?.value;
+    if(!fit(vector,56))return null;
+    const leafSpans=[],ptrs=[];
+    for(let i=2;i<=4;i++){
+        const tag=w(vector+4*i),leaf=tag-1,ptr=lit(leaf,0);
+        if(!(tag&1)||!ptr||!eq(leaf+2,[0x4770])||!ram(ptr.value,11)||
+            ptr.value!==w(slots.value+4*(i-2)))return null;
+        ptrs.push(ptr.value);leafSpans.push([leaf,4],[ptr.at,4]);
+    }
+    const [buffer,next,last]=ptrs;
+    if(next-buffer!==32||last-next!==20||proof.dest-last!==20||!ram(buffer,72))return null;
+    const spans=[[base,end-base],[runner,120],[p,14],[prod,56],[slots.value,12],[copy,30],...proof.protectedSpans,...leafSpans];
+    let cursor,ret=0;
+    if(direct){
+        if(parent!==p+4||w(parent+1)!==source)return null;
+        cursor=parent+5;
+    }else{
+        const {child,cart,childCursor,continuation}=row,first=target(parent),std=target(parent+6);
+        if(row.kind!=="compact"||parent!==p+14||!fit(parent,8)||!fit(cart,4)||!fit(child,8)||
+            b(parent+1)!==0||w(parent+2)!==source||w(cart)!==child||w(child+1)!==0||
+            childCursor!==child+5||continuation!==parent+8||target(child)!==msg||
+            target(child+5)!==wait||!eq(wait,[0xb500,null,null,null,0x2001,0xbc02,0x4708])||
+            !eq(fan,[0xb500])||bl(fan+2)!==half||!eq(fan+6,[0x0400,0x0c00])||!fit(bl(fan+10),2)||
+            !eq(fan+14,[0x2000,0xbc02,0x4708])||!eq(waitFan,[0xb500,null,null,null,0x2001,0xbc02,0x4708])||
+            !eq(first,[0xb530,0x1c04,0x68a0,0x7805,0x3001,0x60a0,0x1c20])||
+            bl(first+14)!==word||!eq(first+18,[0x00ad,0x3464,0x1964,0x6020,0x2000,0xbc30,0xbc02,0x4708])||
+            !eq(std,[0xb500,0x1c02,0x6890,0x7801,0x3001,0x6090,0x0089])||
+            !eq(std+20,[0x4281,0xd203,0x6809,0x1c10])||
+            lit(std+14,0)?.value+4*b(parent+7)!==cart||!lit(std+18,0)||cart>=lit(std+18,0).value)return null;
+        cursor=childCursor;ret=continuation;spans.push([parent,8],[child,8],[cart,4],[first,34],[std,38]);
+    }
+    if(spans.some(([a,n])=>span(source,bytes.length,a,n))||isProtected(source,bytes.length)!==false)return null;
+    const size=budget.analyze(bytes,{...proof,buffered:{maxName:10}});
+    if(!size||!size.names.some(x=>x.id===2)||size.names.some(x=>x.id!==1&&x.id!==2))return null;
+    return {source,bytes,base,end,busy,links:[...links],proof,size,cursor,ret,direct:!!direct,buffered:{buffer,maxName:10}};
+}
+
+function emitBuffered(p,name){
+    if(typeof name!=="string"||!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name))return null;
+    const {source,bytes,base,end,busy,links,proof,size,cursor,ret,direct,buffered}=p;
+    const ht=hex, fn=name, player=size.names.some(x=>x.id===1), [a,b]=proof.copySites;
+    const lines=[
+        `private static boolean ${fn}Ram(int a,int n){return (a>=0x02000000&&a<=0x02040000-n)||(a>=0x03000000&&a<=0x03008000-n);}`,
+        `private static boolean ${fn}Name(Game g,int sp,int p,int max,boolean nonEmpty){if(!${fn}Ram(p,max+1))return false;`,
+        "for(int i=0;i<=max;i++){int at=p+i,d=(at&~3)-sp;if(!g.copyStackWordAvailable(d))return false;",
+        "int v=(g.copyStackWord(d)>>>((at&3)*8))&255;if(v==255)return !nonEmpty||i>0;if(v>246)return false;}return false;}",
+        `static boolean ${fn}Permit(Game g,int p,int site){int sp=g.R[13];`,
+        `if((site!=${ht(a)}&&site!=${ht(b)})||p!=g.R[5]||p<${ht(source)}||p>=${ht(source+bytes.length)}||(sp&3)!=0||!${fn}Ram(sp,32))return false;`,
+        "int c=g.copyStackWord(16);",
+        `if(c!=g.copyStackWord(24)||(c&3)!=0||!${fn}Ram(c,104))return false;`,
+        "int o=c-sp,active=g.copyStackWord(o),depth=active&255;",
+        `if(g.copyStackWord(o+8)!=${ht(cursor)}||g.copyStackWord(o+92)!=${ht(base)}||g.copyStackWord(o+96)!=${ht(end)}||`,
+        `    g.copyStackWord(0)!=${ht(busy)}||g.copyStackWord(8)!=${ht(links[0])}||g.copyStackWord(12)!=${ht(links[1])}||g.copyStackWord(20)!=${ht(links[2])}||g.copyStackWord(28)!=${ht(links[3])})return false;`,
+        direct?"if((active&65535)!=256)return false;":
+            `if(depth<1||depth>19||(active&0xff00)!=0x100||g.copyStackWord(o+8+4*depth)!=${ht(ret)}||g.copyStackWord(o+100)!=${ht(source)})return false;`,
+        `if(g.R[4]<${ht(proof.dest)}||g.R[4]>=${ht(proof.dest+size.maxOutput)})return false;`,
+        `if(p!=${ht(source)}){String s="${encode(bytes)}";int j=(p-${ht(source)})<<1,v=(Character.digit(s.charAt(j),16)<<4)|Character.digit(s.charAt(j+1),16);return g.readProvedCartByte(p,v)==v;}`,
+        `if(site!=${ht(a)}||g.R[14]!=${ht(links[0])}||g.R[4]!=${ht(proof.dest)}||!${fn}Name(g,sp,${ht(buffered.buffer)},10,true))return false;`,
+        ...(player?[`int off=${ht(proof.save2)}-sp;if(!g.copyStackWordAvailable(off))return false;int n=g.copyStackWord(off);if(!${fn}Ram(n,8)||(n<${ht(proof.dest+size.maxOutput)}&&n+8>${ht(proof.dest)})||!${fn}Name(g,sp,n,7,false))return false;`]:[]),
+        `String data="${encode(bytes)}";for(int i=0;i<data.length();i+=2){int v=(Character.digit(data.charAt(i),16)<<4)|Character.digit(data.charAt(i+1),16);if(g.readProvedCartByte(p+(i>>>1),v)!=v)return false;}return true;}`,
+        `static int ${fn}ReadDefault(Game g,int p,int site){return -1;}`];
+    return lines;
+}

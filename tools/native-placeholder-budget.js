@@ -74,12 +74,13 @@ function analyze(bytes,proof){
         proof?.capacity!==1000||proof?.maxName!==NAME_MAX)return null;
     let output=1;
     const names=[];
+    const bufferMax=proof.buffered?.maxName===10?10:0;
     for(let i=0;i<bytes.length-1;i++){
         const x=bytes[i];
         if(x===0xfd){
             const id=bytes[++i];
-            if(i>=bytes.length-1||![1,6].includes(id))return null;
-            names.push({id,continuation:i+1});output+=NAME_MAX;
+            if(i>=bytes.length-1||(!(id===1||id===6||id===2&&bufferMax)))return null;
+            names.push({id,continuation:i+1});output+=id===2?bufferMax:NAME_MAX;
         }else if(plain(x)||x===0xfb||x===0xfe)output++;
         else return null;
     }

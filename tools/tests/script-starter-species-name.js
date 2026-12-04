@@ -1,6 +1,6 @@
 "use strict";
 const t=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),
-    {execFileSync}=require("node:child_process"),{nameCopy,nameSource}=require("../script-starter-give");
+    {execFileSync}=require("node:child_process"),{nameCopy,nameSource,languageCopy,languageSource}=require("../script-starter-give");
 const R=0x08000000;
 function make(bias){
     const rom=Buffer.alloc(0x2800),at=p=>R+bias+p,idx=p=>bias+p,
@@ -16,6 +16,11 @@ function make(bias){
     H(site,0x4668,0x89c1);L(site+4,fn);H(site+8,0x1c38,0x2102,0x466a);L(site+14,boxSetter);
     H(setter+324,0x1c18,0x1c21);L(setter+328,boxSetter);H(setter+332,0xbc10,0xbc01,0x4700);
     H(boxSetter,0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x1c07,0x468a,0x1c14);
+    const language=0x1401,dispatch=0x1500,leaf=0x1680;
+    const load=(a,r,d)=>{H(a,0x4800|(r<<8)|7);W(((a+4)&~3)+28,at(d));};
+    load(site+18,2,language);H(site+20,0x1c38,0x2103);L(site+24,boxSetter);B(language,5,8);
+    H(boxSetter+128,0x4650,0x2850,0xd900,0xe2c0,0x0080);load(boxSetter+138,1,dispatch);
+    H(boxSetter+140,0x1840,0x6800,0x4687);W(dispatch+12,at(leaf));H(leaf,0x7820,0x74b8,0xe003);
     H(fn,0xb5f0,0x1c06,0x0409,0x0c0d,0x2100,0x20ce,0x0040,0x4684,0x4f02,0x200b,0x4368,0x19c3,0x1c32,0xe004);
     W(fn+28,at(base));
     H(fn+32,0x3301,0x3201,0x3101,0x1874,0x2909,0xdc09,0x4565,0xd902,0x19c8,0x7800,0xe000,
@@ -25,12 +30,17 @@ function make(bias){
     B(base+77,56,42,11,255);
     const q={kind:"starter-give-native",species,targets:[at(handler)+1],records:[{target:at(handler)+1}],
         native:{box:at(box),create:at(create),give:at(award)}};
-    return {rom,at,H,L,B,q,site,setter,fn,base,boxSetter};
+    return {rom,at,H,L,B,q,site,setter,fn,base,boxSetter,language,dispatch,leaf,W};
 }
-const plans=[];
+const plans=[],languages=[];
 for(const bias of [0,0x500]){
     const f=make(bias),p=nameCopy(f.rom,f.q);
     t.ok(p);t.equal(p.site,f.at(f.fn+54));t.deepEqual(p.rows.map(x=>x.bytes.length),[3,10,4]);plans.push(p);
+    const l=languageCopy(f.rom,f.q,p);t.equal(l.site,f.at(f.leaf));t.equal(l.value,5);languages.push(l);
+    for(const mutate of [x=>x.H(x.site+22,0x2102),x=>x.H(x.leaf+2,0x74f8),
+        x=>x.W(x.dispatch+12,x.at(x.leaf+2)),x=>x.B(x.language,0),x=>x.L(x.site+24,x.boxSetter+2)]){
+        const x=make(bias);mutate(x);t.equal(languageCopy(x.rom,x.q,nameCopy(x.rom,x.q)),null);
+    }
     for(const mutate of [f=>f.H(f.fn+18,0x200c),f=>f.H(f.fn+40,0x290a),f=>f.H(f.site+2,0x8981),
         f=>f.L(f.setter+328,f.boxSetter+2),f=>f.B(f.base+11,253),f=>f.B(f.base+54,42),
         f=>f.q.species[0]=413,f=>f.q.species[2]=f.q.species[0]]){
@@ -40,9 +50,9 @@ for(const bias of [0,0x500]){
 if(process.argv.includes("--jvm")){
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),"species-name-fixture-"));
     try{
-        const cases=plans.map((p,i)=>`test(${i},${p.base},${p.returns.join(",")});`).join("");
+        const cases=plans.map((p,i)=>`test(${i},${p.base},${p.returns.join(",")});testLang(${i},${languages[i].source},${languages[i].returns.join(",")});`).join("");
         fs.writeFileSync(path.join(dir,"Probe.java"),`class Game {
-            int[] R=new int[16], stack=new int[180];int id,reads;
+            int[] R=new int[16], stack=new int[196];int id,reads;
             boolean copyStackWordAvailable(int p){return p>=0&&p<stack.length;}
             int copyStackWord(int p){return stack[p];}
             int ldrh(int p){if(p!=R[13]+34)throw new AssertionError();return id;}
@@ -51,6 +61,15 @@ if(process.argv.includes("--jvm")){
         }
         public class Probe {
           ${nameSource(plans)}
+          ${languageSource(languages)}
+          static void testLang(int i,int p,int a,int b,int c,int d){
+            Game g=new Game();int[] r=g.R;r[13]=0x03007000;r[14]=g.stack[28]=a;
+            g.stack[92]=b;g.stack[144]=c;g.stack[188]=d;r[10]=3;r[3]=r[7]=0x02002000;r[2]=r[4]=p;
+            check(language(g,p,i),5);check(language(g,p,1-i),167);
+            r[10]++;check(language(g,p,i),167);r[10]--;
+            check(language(g,p+1,i),167);g.stack[144]++;check(language(g,p,i),167);g.stack[144]--;
+            r[3]+=1;check(language(g,p,i),167);check(g.reads,1);
+          }
           static void check(int a,int b){if(a!=b)throw new AssertionError(a+" != "+b);}
           static void cursor(Game g,int row,int i){int[] r=g.R;r[3]=row+i;r[1]=i;r[2]=r[4]=r[6]+i;}
           static void test(int k,int base,int a,int b,int c,int d){
@@ -76,5 +95,5 @@ if(process.argv.includes("--jvm")){
         execFileSync("java",["-cp",dir,"Probe"],{stdio:"inherit"});
     }finally{fs.rmSync(dir,{force:true,recursive:true});}
 }
-console.log("PASS two relocated species-name copy receipts, 16 structural denials, no adjacent or EOS-padding byte publication"+
-    (process.argv.includes("--jvm")?"; 26 JVM guarded byte assertions":""));
+console.log("PASS two relocated species-name copy receipts, 16 name and 10 language structural denials, no adjacent or EOS-padding byte publication"+
+    (process.argv.includes("--jvm")?"; 40 JVM guarded byte assertions":""));
