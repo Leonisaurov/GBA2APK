@@ -81,7 +81,7 @@ function prepareBackgroundMessageSources(rom,roots){
     for(const root of roots){
         const {parent,child,source,handler,runner,ctx,base,end,direct,kind,cart,childCursor,continuation}=root??{};
         if(kind!==undefined&&kind!=="compact")continue;
-        const compact=kind==="compact",extended=compact&&root.extended===true;
+        const compact=kind==="compact",extended=compact&&root.extended===true,objectChoice=compact&&root.objectChoice===true;
         if(compact&&direct)continue;
         if(![parent,source,handler,runner].every(Number.isInteger))continue;
         const p=parent-ROM,c=child-ROM,src=source-ROM,msg=handler-ROM,run=runner-ROM;
@@ -162,6 +162,7 @@ function prepareBackgroundMessageSources(rom,roots){
             row.defaultSpans=[proposed.proof.defaultMale,proposed.proof.defaultOther]
                 .map(r=>[r.source,r.source+r.bytes.length]);
         }
+        if(objectChoice)row.objectChoice=true;
         local.push(row);
     }
     // No candidate may claim a distinct root's interior, or any of its
@@ -176,7 +177,7 @@ function prepareBackgroundMessageSources(rom,roots){
             sites.set(x.expand+6,`R[2]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
             sites.set(x.expand+0x38,`R[0]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
         }
-        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&x.kind===y.kind&&x.extended===y.extended&&
+        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&x.kind===y.kind&&x.extended===y.extended&&x.objectChoice===y.objectChoice&&
             (x.kind!=="compact"||["cart","base","end","runner","handler","childCursor","continuation"].every(k=>x[k]===y[k]))&&
             (!x.direct||["ctx","base","end","runner","handler","word"].every(k=>x[k]===y[k]))))group.rows.push(x);
     }
@@ -247,7 +248,8 @@ function backgroundMessagePart(id,rows){
         "        switch(g.copyStackWord(c-sp+8+4*depth)){");
     for(const r of rows){
         const bytes=r.bytes.map(x=>x.toString(16).padStart(2,"0")).join("");
-        out.push(`        case ${hex(r.parent+8)}:if(g.copyStackWord(0)==${hex(r.busy)}&&`+
+        const extra=r.scriptOwner?`NativeScriptRecords.ownerMatches${r.scriptOwner.plan}(g,${r.scriptOwner.index})&&`:"";
+        out.push(`        case ${hex(r.parent+8)}:if(${extra}g.copyStackWord(0)==${hex(r.busy)}&&`+
             `g.copyStackWord(8)==${hex(r.links[0])}&&g.copyStackWord(12)==${hex(r.links[1])}&&`+
             `g.copyStackWord(20)==${hex(r.links[2])}&&g.copyStackWord(28)==${hex(r.links[3])}&&`+
             (r.kind==="compact"?`(g.copyStackWord(c-sp)&0xff00)==0x100&&`+

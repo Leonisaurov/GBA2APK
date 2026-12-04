@@ -113,6 +113,9 @@ for(const delta of [0,0x360]){
     assert.ok(p.rows.every(x=>x.records.every(r=>r.offset<x.frontier)));
     assert.equal(p.native.ramOverride,f.override);
     assert.equal(p.shared.afterConfirmMovement,f.confirm+10);
+    assert.equal(p.shared.portrait.offset,f.confirm+10);
+    assert.deepEqual(p.shared.portrait.params,[2,1,1]);
+    assert.deepEqual(p.shared.portrait.readers.map(r=>[r.reg,r.src]),[[1,0],[2,0]]);
     assert.ok(!Object.hasOwn(p,"sites")&&!Object.hasOwn(p,"targets")&&!Object.hasOwn(p,"bytes"));
     if(process.argv.includes("--jvm")){
         const d=fs.mkdtempSync(path.join(os.tmpdir(),"object-choice-owner-")),n=p.native,

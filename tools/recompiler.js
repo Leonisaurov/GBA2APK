@@ -665,6 +665,10 @@ const lifecycleMusicModule=lifecycleClearModule?require("./script-lifecycle-musi
 const dialogueRivalModule=lifecycleMusicModule?require("./script-dialogue-rival-walk"):null;
 const dialogueReleaseModule=dialogueRivalModule?require("./script-dialogue-release"):null;
 const objectChoiceModule=dialogueReleaseModule?require("./script-object-choice-proof"):null;
+const starterConfirmModule=objectChoiceModule?require("./script-starter-confirm-walk"):null;
+const starterDispatchModule=starterConfirmModule?require("./script-starter-choice-branch"):null;
+const starterYesNoModule=starterDispatchModule?require("./script-choice-yesno"):null;
+let starterDirections=null;
 const originalMapTransitions=postDoorStates.flatMap(q=>{
   const warp=mapTransitionModule.discover(rom,{prior:q.state,worldPlans:worldLayout.plans});
   if(!warp)return [];
@@ -697,10 +701,17 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
   const terminal=fourth?dialogueReleaseModule.discover(rom,{third,fourth,state:q.state,engine:q.engine}):null;
   const pairRecords=terminal?compactMessageModule.linkedRecords(third,fourth,terminal):null;
   const choice=pairRecords?objectChoiceModule.discover(rom,{world:worldLayout,engine:q.engine,destination:warp.destination}):null;
-  const linked=pairRecords?{third,fourth,terminal,pairRecords,choice,catalog:q.catalog}:null;
+  const confirm=choice&&walk&&rival?starterConfirmModule.discover(rom,{choice,oak:walk.proof,prior:rival,
+    previous:q.x.z.f.x.c.proof,world:worldLayout,
+    directions:starterDirections??=require("./sprite-animations").directions(rom,publishedActorCatalog?.sites)},()=>false):null;
+  const selection=confirm?starterDispatchModule.discover(rom,{confirm,choice,engine:q.engine,lifecycle}):null;
+  const possible=selection?.branches.map(branch=>({branch,menu:starterYesNoModule.discover(rom,{engine:q.engine,root:branch.target})}))??[];
+  const prompts=possible.length===3&&possible.every(({menu})=>menu&&["child","cart","standardSite","runner"]
+    .every(k=>menu[k]===possible[0].menu[k]))?possible:[];
+  const linked=pairRecords?{third,fourth,terminal,pairRecords,choice,confirm,selection,prompts,catalog:q.catalog}:null;
   return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose,rival,linked}];
 });
-const lifecycleWalkReads=scriptMovementRead?.prove(rom,originalMapTransitions.flatMap(c=>c.walk?[c.walk.proof,...(c.continuation?.walks.map(y=>y.stream)??[]),...(c.rival?[c.rival.stream]:[])]:[]))??[];
+const lifecycleWalkReads=scriptMovementRead?.prove(rom,originalMapTransitions.flatMap(c=>c.walk?[c.walk.proof,...(c.continuation?.walks.map(y=>y.stream)??[]),...(c.rival?[c.rival.stream]:[]),...(c.linked?.confirm?[c.linked.confirm.stream]:[])]:[]))??[];
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
   c.site===proof.task.read&&c.source===proof.movement.start&&c.action===proof.movement.action)
@@ -714,8 +725,10 @@ const extendedTextSources=originalMapTransitions.flatMap(({dialogue,secondText,l
   kind:"compact",extended:true,parent:c.parent,child:c.child,source:c.source,handler:c.messageHandler,
   runner:c.runner,base:c.base,end:c.end,cart:c.cart,childCursor:c.childCursor,continuation:c.continuation
 })));
+const choiceTextSources=originalMapTransitions.flatMap(c=>c.linked?.prompts.map(({menu})=>
+  ({...menu.messageSource,objectChoice:true}))??[]);
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
-const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources,...extendedTextSources]):null;
+const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources,...extendedTextSources,...choiceTextSources]):null;
 const separateNameData=menuText?.backgroundMessageScopes?.flatMap(g=>
   g?.rows.flatMap(r=>r.defaultSpans??[])??[])??[];
 const overlapsTypedName=(site,width)=>separateNameData.some(([a,b])=>site<b&&a<site+width);
@@ -723,7 +736,8 @@ const glyphAdvances=menuTextModule?.prepareGlyphAdvances(rom);
 if(glyphAdvances)for(const [site,code] of glyphAdvances.sites)menuText.sites.set(site,code);
 const animationFenceModule=phaseDelayRows.length||specialVarsRows.length||worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
   require("./cart-interval-fence"):null;
-const animationFence=animationFenceModule?.cartridgeFence(rom.length);
+const animationFence=animationFenceModule?.cartridgeFence(rom.length,
+  {trackByteLanes:originalMapTransitions.some(x=>x.linked?.confirm)});
 const indexedTaskCatalog=thumbCallbacks?.indexedTaskCatalog(rom,compressedSprites?.pairedCounts,taskWriters);
 const spriteLayoutModule=noCartridge?require("./sprite-layout"):null;
 const spriteLayout=spriteLayoutModule?spriteLayoutModule.prepare(rom,indexedTaskCatalog,indexedFade.plans):null;
@@ -2409,7 +2423,8 @@ if (javaDir) {
   const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[]),...(y.secondText?.records.map(r=>r.target)??[]),...(y.secondText?.nativeYields.map(n=>n.tag)??[]),...(y.secondClose?.targets??[]),...(y.rival?.targets??[]),...(y.linked?.pairRecords.map(r=>r.target)??[]),...(y.linked?.third.nativeYields.map(n=>n.tag)??[]),...(y.linked?.fourth.nativeYields.map(n=>n.tag)??[]),...(y.linked?.terminal.targets??[]),
     ...(y.linked?.choice?[...y.linked.choice.rows.flatMap(row=>row.records.map(r=>r.target)),
       y.linked.choice.native.lockWait.waitActive,y.linked.choice.native.lockWait.waitInactive,
-      y.linked.choice.native.dispatcher|1,y.linked.choice.native.interaction|1,y.linked.choice.native.ramOverride|1]:[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+      y.linked.choice.native.dispatcher|1,y.linked.choice.native.interaction|1,y.linked.choice.native.ramOverride|1]:[]),...(y.linked?.confirm?.targets??[]),...(y.linked?.choice?.shared.portrait?[y.linked.choice.shared.portrait.target]:[]),
+    ...(y.linked?.selection?.targets??[]),...(y.linked?.prompts.flatMap(x=>x.menu.targets)??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -3062,15 +3077,16 @@ if (javaDir) {
         };
         menuText.finalizeBackgroundMessageSources(animationFence.intersects,verifyDirect);
         const owns=new Set(),counts=new Map(),compactReady=new Map(),sceneWalkClaims=[],extendedCompactReady=new Map(),installedCompactPeeks=new Map();
-        const stageMapWalk=(plan,compiled,receipt,proof)=>{
+        const stageMapWalk=(plan,compiled,receipt,proof,
+          publish=()=>scriptRecordsModule.admitStagedEffects(plan,receipt),isProtected=animationFence.intersects)=>{
           if(!receipt?.targets.every(k=>compiled.has(k)))return false;
           const path=proof.movement,at=proof.task.read;
           if(!sceneWalkClaims.every(p=>p.end<=path.start||path.end<=p.start))return false;
           const lease=scriptMovementRead.prepare(lifecycleWalkReads.filter(c=>
-            c.site===at&&c.source===path.start&&c.guestId===proof.object.id),animationFence.intersects);
+            c.site===at&&c.source===path.start&&c.guestId===proof.object.id),isProtected);
           if(lease.cells.length!==1||!lease.sites.has(at)||
               lease.sites.get(at)!==installedMovementReads.get(at)||
-              !scriptRecordsModule.admitStagedEffects(plan,receipt))return false;
+              !publish())return false;
           scriptMovementCells.push(lease.cells[0]);
           // Compare exact byte intervals before rounding the shared fence.
           sceneWalkClaims.push(path);
@@ -3391,10 +3407,12 @@ if (javaDir) {
           groups.forEach((g,i)=>{if(g)g.admitted=prior[i];});
           const ready=working.flatMap((rows,i)=>rows.map(r=>({r,i,job:extendedCompactReady.get(r.parent)})))
             .sort((a,b)=>Number(a.job.predecessor!==null)-Number(b.job.predecessor!==null));
-          const priorClosed=new Set(),rivalMoved=new Set();
+          const priorClosed=new Set(),rivalMoved=new Set(),choiceMenusReady=[];
           const rendererPresent=(r,i)=>{
-            const sites=new Map([[r.expand+6,`R[2]=NativeMenuText.backgroundMessageAt${i}(g,R[5],0x${(r.expand+6).toString(16)});`],
-              [r.expand+0x38,`R[0]=NativeMenuText.backgroundMessageAt${i}(g,R[5],0x${(r.expand+0x38).toString(16)});`]]);
+            const wrapped=groups[i].rows.some(x=>x.extended);
+            const code=at=>wrapped?`NativeMenuText.backgroundMessageAt${i}(g,R[5],0x${at.toString(16)});`:
+              `NativeMenuText.backgroundMessage${i}(g,R[5]);`;
+            const sites=new Map([[r.expand+6,`R[2]=${code(r.expand+6)}`],[r.expand+0x38,`R[0]=${code(r.expand+0x38)}`]]);
             const guarded=new Set();
             blocks.forEach(b=>{
               if(!(b.key&1)||b.aliasOf!==undefined)return;
@@ -3538,10 +3556,108 @@ if (javaDir) {
                   const branches=choice.rows.map(row=>({row,records:row.records.slice(6)}));
                   if(branches.every(({row,records})=>records.length===4&&records.every(verifyRecord)&&
                       !reserved(records[0].offset,row.frontier-records[0].offset))){
-                    publish(branches.map(({row,records})=>({records,render:objectChoiceModule.emitGate(choice,row)})));
+                    const branchesOwned=publish(branches.map(({row,records})=>({records,render:objectChoiceModule.emitGate(choice,row)})));
+                    const facing=p.confirm,watch=facing?.directionReader;
+                    if(branchesOwned&&facing?.choice===choice&&watch&&
+                        spriteAnimations?.sites.get(watch.site)===watch.body&&
+                        !reserved(facing.offset,facing.frontier-facing.offset)){
+                      const sites=blocks.flatMap(b=>{
+                        if(!(b.key&1)||b.aliasOf!==undefined)return [];
+                        return b.lines.flatMap((line,j)=>line.startsWith(`  /* 0x${watch.site.toString(16)}:`)?
+                          [b.lines[j+1]]:[]);
+                      });
+                      const render=starterConfirmModule.emitGate(facing,objectChoiceModule.emitGate);
+                      if(sites.length&&sites.every(body=>body==="  "+watch.body)&&render&&
+                          stageMapWalk(plan,job.compiled,facing,facing.stream,()=>publish([{records:facing.records,render}]),
+                            animationFence.intersectsBytes)){
+                        const pic=choice.shared.portrait;
+                        if(pic?.offset===facing.frontier&&pic.half===half&&job.compiled.has(pic.target)&&
+                            !reserved(pic.offset,pic.end-pic.offset)){
+                          const readers=new Map(pic.readers.map(q=>[q.at,q])),hooks=[];
+                          blocks.forEach(b=>{
+                            if(!(b.key&1)||b.aliasOf!==undefined)return;
+                            for(let j=0;j+1<b.lines.length;j++){
+                              const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[j]);
+                              if(!m)continue;
+                              const at=parseInt(m[1],16),d=readers.get(at);
+                              if(!d)continue;
+                              const h=romU16(at-ROM_BASE),body=`R[${d.reg}]=NativeScriptRecords.byte${idx}(g,R[${d.src}]);`;
+                              if(h!==(0x7800|d.src<<3|d.reg))continue;
+                              if(b.lines[j+1]===`  ${translateThumb(h,at,null)}`||
+                                  (b.lines[j+1]==="  "+body&&readOk(at,d.reg,d.src)))hooks.push({at,body,b,j:j+1});
+                            }
+                          });
+                          if(new Set(hooks.map(k=>k.at)).size===readers.size&&publish([{records:[pic],render}])){
+                            hooks.forEach(k=>{k.b.lines[k.j]="  "+k.body;});
+                            const select=p.selection,prompts=p.prompts;
+                            if(select?.choice===choice&&select.portraitAt===pic.offset&&select.offset===pic.end&&
+                                select.half===half&&prompts.length===3&&
+                                select.targets.every(t=>job.compiled.has(t))&&
+                                prompts.every(x=>x.menu.targets.every(t=>job.compiled.has(t)))){
+                              const lanes=[[6,6,0,0],[12,5,0,0],[18,4,0,1],[24,0,2,1]];
+                              const already=new Map([[select.reader.at,
+                                `R[${select.reader.reg}]=NativeScriptRecords.byte${idx}(g,R[${select.reader.src}]);`]]);
+                              const readersReady=lanes.every(([off,reg,src,plus])=>readOk(select.word+off,reg,src,plus))&&
+                                readOk(select.branchReader,4,0)&&readOk(select.predicateReader,0,0)&&
+                                Array.from({length:18},(_,i)=>plan.bytes.get(select.table+i)===rom.readUInt8(select.table-ROM_BASE+i)).every(Boolean);
+                              if(readersReady)choiceMenusReady.push({plan,idx,choice,select,prompts,publish,render,already});
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }
+            }
+          }
+          if(choiceMenusReady.length){
+            const saved=groups.map(g=>g?.admitted??[]),byParent=new Map();
+            for(const job of choiceMenusReady)for(const x of job.prompts){
+              const key=x.menu.offset;
+              byParent.set(key,byParent.has(key)?null:{...x,job});
+            }
+            menuText.finalizeBackgroundMessageSources(reserved,()=>false,r=>{
+              const x=byParent.get(r.parent),m=x?.menu.messageSource;
+              return !!r.objectChoice&&!!m&&["parent","child","source","cart","runner","base","end","childCursor","continuation"]
+                .every(k=>m[k]===r[k]);
+            });
+            const ready=groups.flatMap((g,i)=>(g?.admitted??[]).filter(r=>r.objectChoice).map(r=>({i,r})));
+            groups.forEach((g,i)=>{if(g)g.admitted=saved[i];});
+            for(const job of choiceMenusReady){
+              const {plan,idx,choice,select,prompts,publish,render,already}=job;
+              const matched=prompts.map(m=>ready.filter(({r})=>r.parent===m.menu.offset&&byParent.get(r.parent)?.job===job));
+              if(matched.some(rows=>rows.length!==1)||matched.some(rows=>!rendererPresent(rows[0].r,rows[0].i)))continue;
+              const base=prompts[0].menu,sites=new Map(base.readers.map(d=>[d.at,d])),edits=[],seen=new Set();
+              if(scriptRecords.sites.get(base.standardSite)!==`R[1]=NativeScriptRecords.standard${idx}(g,R[1]);`||
+                  (plan.standard.has(base.cart)&&plan.standard.get(base.cart)!==base.child)||
+                  prompts.some(x=>x.menu.readers.length!==sites.size||x.menu.readers.some(d=>{
+                    const previous=sites.get(d.at);
+                    return !previous||["reg","src","plus"].some(k=>previous[k]!==d[k]);
+                  })))continue;
+              blocks.forEach(b=>{
+                if(!(b.key&1)||b.aliasOf!==undefined)return;
+                for(let j=0;j+1<b.lines.length;j++){
+                  const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[j]);
+                  if(!m)continue;
+                  const at=parseInt(m[1],16),d=sites.get(at),code=already.get(at);
+                  if(code&&b.lines[j+1]==="  "+code)seen.add(at);
+                  if(!d)continue;
+                  const h=romU16(at-ROM_BASE),body=`R[${d.reg}]=NativeScriptRecords.byte${idx}(g,R[${d.src}]);`;
+                  if(h===(0x7800|d.src<<3|d.reg)&&(b.lines[j+1]===`  ${translateThumb(h,at,null)}`||
+                      (scriptRecords.sites.get(at)===body&&b.lines[j+1]==="  "+body)))edits.push({at,body,b,j:j+1});
+                }
+              });
+              if(seen.size!==already.size||new Set(edits.map(p=>p.at)).size!==sites.size)continue;
+              const choiceOwners=prompts.map(({branch,menu})=>{
+                const row=choice.rows.find(x=>x.root===branch.root&&x.localId===branch.localId);
+                return {records:menu.records.slice(0,2),render:objectChoiceModule.emitGate(choice,row)};
+              });
+              const start=plan.byteOwnerCode?.length??0;
+              if(!publish([{records:select.records,render},...choiceOwners,{records:base.records.slice(2),render}]))continue;
+              edits.forEach(x=>{x.b.lines[x.j]="  "+x.body;});
+              plan.standard.set(base.cart,base.child);
+              matched.forEach(([{i,r}],k)=>groups[i].admitted=[...groups[i].admitted,{...r,scriptOwner:{plan:idx,index:start+1+k}}]);
             }
           }
         }

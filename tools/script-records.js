@@ -698,6 +698,10 @@ function emit(dir,plans){
     for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers,commandStarts,lookahead,byteOwners,byteOwnerCode}] of plans.entries()){
         const ownerName=k=>`scriptByteOwner${i}_${k}`;
         for(const [k,render] of (byteOwnerCode??[]).entries())out.push(render(ownerName(k)));
+        if(byteOwnerCode?.length){
+            out.push(`static boolean ownerMatches${i}(Game g,int owner){switch(owner){`,
+                ...byteOwnerCode.map((_,k)=>`case ${k}:return ${ownerName(k)}(g);`),"default:return false;}}");
+        }
         const valueAt=(a,v,forceProved=false)=>{
             const owner=byteOwners?.get(a),value=(forceProved||provedBytes?.has(a))?`g.readProvedCartByte(p,${v})`:`${v}`;
             return owner===undefined?value:`${ownerName(owner)}(g)?${value}:g.rb(p)`;

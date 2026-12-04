@@ -60,3 +60,19 @@ console.log("PASS physical cartridge ownership, static PC literals and exact lat
     f.protect(base+9,1);
     assert(f.intersectsExclusive(base+8,4));
 }
+
+{
+    const {cartridgeFence}=require("../cart-interval-fence"),a=require("node:assert/strict"),base=0x08000000;
+    const held=cartridgeFence(256,{trackByteLanes:true});
+    a.equal(held.protect(base+101,2),true);
+    a.equal(held.intersects(base+103,2),true); // Coarse physical halfword.
+    a.equal(held.intersectsBytes(base+103,2),false);
+    a.equal(held.intersectsBytes(base+102,2),true);
+    a.equal(held.shareScalar(base+104,4),true);
+    a.equal(held.intersectsBytes(base+103,2),true);
+    a.equal(held.intersectsBytes(base+103,2,false),false);
+    a.equal(held.intersectsBytes(base+255,2),true);
+    const coarse=cartridgeFence(256);
+    coarse.protect(base+101,2);
+    a.equal(coarse.intersectsBytes(base+103,2),true);
+}

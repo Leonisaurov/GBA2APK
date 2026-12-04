@@ -4,15 +4,16 @@ const BASE=0x08000000;
 
 // One bit per physical halfword. Round protected byte lanes outward, so
 // an odd literal can never be mistaken for an unowned backing halfword.
-function cartridgeFence(physicalSize){
+function cartridgeFence(physicalSize,{trackByteLanes=false}={}){
     const used=new Uint8Array(Math.ceil(physicalSize/16)),scalar=new Uint8Array(used.length);
-    function bounds(start,bytes){
+    const lanes=trackByteLanes?new Uint8Array(Math.ceil(physicalSize/8)):null;
+    function bounds(start,bytes,shift=1){
         const first=start-BASE;
         return Number.isSafeInteger(first)&&Number.isSafeInteger(bytes)&&
-            first>=0&&bytes>0&&bytes<=physicalSize-first?[first>>>1,(first+bytes-1)>>>1]:null;
+            first>=0&&bytes>0&&bytes<=physicalSize-first?[first>>>shift,(first+bytes-1)>>>shift]:null;
     }
-    function mark(target,start,bytes){
-        const interval=bounds(start,bytes);
+    function mark(target,start,bytes,shift=1){
+        const interval=bounds(start,bytes,shift);
         if(!interval)return false;
         let [j,last]=interval;
         while(j<=last&&(j&7)){target[j>>>3]|=1<<(j&7);j++;}
@@ -20,7 +21,11 @@ function cartridgeFence(physicalSize){
         for(;j<=last;j++)target[j>>>3]|=1<<(j&7);
         return true;
     }
-    function protect(start,bytes){return mark(used,start,bytes);}
+    function protect(start,bytes){
+        if(!mark(used,start,bytes))return false;
+        if(lanes)mark(lanes,start,bytes,0);
+        return true;
+    }
     // Compatible callers must separately verify the exact aligned immutable
     // scalar. All existing generic conflict checks still see these lanes.
     function shareScalar(start,bytes){return (start&3)===0&&bytes===4&&mark(scalar,start,bytes);}
@@ -29,6 +34,19 @@ function cartridgeFence(physicalSize){
         if(!interval)return true;
         const [first,last]=interval;
         for(let j=first;j<=last;j++)if((used[j>>>3]|(includeShared?scalar[j>>>3]:0))&(1<<(j&7)))return true;
+        return false;
+    }
+    // Only callers proved to read a single byte at each site may use
+    // exact lane ownership. DMA and scalar consumers keep the wider guard.
+    function intersectsBytes(start,bytes,includeShared=true){
+        if(!lanes)return intersects(start,bytes,includeShared);
+        const interval=bounds(start,bytes,0);
+        if(!interval)return true;
+        const [first,last]=interval;
+        for(let j=first;j<=last;j++){
+            if(lanes[j>>>3]&(1<<(j&7)))return true;
+            if(includeShared&&(scalar[j>>>4]&(1<<((j>>>1)&7))))return true;
+        }
         return false;
     }
     function armLiteral(pc,w){
@@ -45,7 +63,7 @@ function cartridgeFence(physicalSize){
     function thumbLiteral(pc,h){
         if((h&0xf800)===0x4800)protect(((pc+4)&~3)+4*(h&255),4);
     }
-    return {protect,shareScalar,intersects,intersectsExclusive:(start,bytes)=>intersects(start,bytes,false),armLiteral,thumbLiteral};
+    return {protect,shareScalar,intersects,intersectsBytes,intersectsExclusive:(start,bytes)=>intersects(start,bytes,false),armLiteral,thumbLiteral};
 }
 // Replace only the original Thumb SWI body. The decoder's block boundary,
 // following PC, linked targets, timing and any preexisting lowering stay.

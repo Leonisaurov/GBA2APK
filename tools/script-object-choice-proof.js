@@ -211,7 +211,8 @@ function discover(rom,{world,engine,destination}={}){
                 0x7802,0x3001,0x60a8,0x1c20])||!fit(bl(j+38),2)||!eq(j+42,[0x1c20,0x2100])||
             !fit(bl(j+46),2)||!eq(j+50,[0x2000,0xbc30,0xbc02,0x4708]))return null;
         return {object:o,offset:o.script,end,prefix,last,confirm,fallback,lastMessage,
-            confirmActor:apply.operands[0],confirmAfterWait:wait.end};
+            confirmActor:apply.operands[0],confirmAfterWait:wait.end,
+            portrait:{...picture,half,readers:[{at:j+24,reg:1,src:0},{at:j+30,reg:2,src:0}]}};
     }
     const all=rows.map(stream).filter(Boolean),families=[];
     for(const x of all){
@@ -241,7 +242,7 @@ function discover(rom,{world,engine,destination}={}){
         rows:choices.map(x=>({row:x.object.row,localId:x.object.localId,root:x.offset,frontier:x.end,
             records:x.prefix.map(({end,...r})=>r)})),
         shared:{last:choices[0].last,confirm:choices[0].confirm,confirmActor:choices[0].confirmActor,
-            afterConfirmMovement:choices[0].confirmAfterWait}};
+            afterConfirmMovement:choices[0].confirmAfterWait,portrait:choices[0].portrait}};
 }
 // Compatible with script-records.admitScopedEffects: the returned
 // renderer owns only one row's enumerated bytes. It cannot retarget the
