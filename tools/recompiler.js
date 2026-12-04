@@ -681,7 +681,13 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
   const music=continuation?lifecycleMusicModule.discover(rom,{stages:continuation,state:q.state,warp}):null;
   const dialogue=music?compactMessageModule.discover(rom,{catalog:q.catalog,after:music}):null;
   const dialogueClose=dialogue?compactCloseModule.discover(rom,{compact:dialogue,wait:q.timing,after:music}):null;
-  return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose}];
+  const delay=dialogueClose?.records[1],secondWait=delay?.kind==="wait-frames"?{
+    base:dialogueClose.base,end:dialogueClose.end,runner:dialogueClose.runner,half:q.timing.half,
+    offset:delay.offset,frontier:dialogueClose.frontier,records:[delay],targets:[delay.target,dialogueClose.targets[2]]
+  }:null;
+  const secondText=secondWait?compactMessageModule.discover(rom,{catalog:q.catalog,wait:secondWait}):null;
+  const secondClose=secondText?compactCloseModule.discover(rom,{compact:secondText,wait:secondWait}):null;
+  return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose}];
 });
 const lifecycleWalkReads=scriptMovementRead?.prove(rom,originalMapTransitions.flatMap(c=>c.walk?[c.walk.proof,...(c.continuation?.walks.map(y=>y.stream)??[])]:[]))??[];
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
@@ -693,10 +699,10 @@ const movementEffectRoots=effectNominations?.targets??[];
 const movementRoots=[...scriptMovementCandidates,...laterMovementCandidates].flatMap(({proof:p})=>[
   p.apply.handler,p.wait.handler,p.wait.continuation,p.task.callback,p.action.dispatcher|1,...p.action.states
 ]);
-const extendedTextSources=originalMapTransitions.flatMap(({dialogue:c})=>c?[{
+const extendedTextSources=originalMapTransitions.flatMap(({dialogue,secondText})=>[dialogue,secondText].filter(Boolean).map(c=>({
   kind:"compact",extended:true,parent:c.parent,child:c.child,source:c.source,handler:c.messageHandler,
   runner:c.runner,base:c.base,end:c.end,cart:c.cart,childCursor:c.childCursor,continuation:c.continuation
-}]:[]);
+})));
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
 const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources,...extendedTextSources]):null;
 const separateNameData=menuText?.backgroundMessageScopes?.flatMap(g=>
@@ -2389,7 +2395,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[]),...(y.secondText?.records.map(r=>r.target)??[]),...(y.secondText?.nativeYields.map(n=>n.tag)??[]),...(y.secondClose?.targets??[])]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -3230,7 +3236,7 @@ if (javaDir) {
                                   const candidates=originalMapTransitions.filter(y=>y.q===states[0]&&
                                     y.warp.targets.every(k=>compiled.has(k)));
                                   if(candidates.length===1){
-                                    const {warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose}=candidates[0];
+                                    const {warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose}=candidates[0];
                                     const planReaders=readers=>{
                                       const sites=new Map(readers.map(y=>[y.at,y])),changes=[];
                                       blocks.forEach(b=>{
@@ -3303,17 +3309,23 @@ if (javaDir) {
                                                 }
                                                 if(walked===2&&music?.half===state.half&&music.targets.every(k=>compiled.has(k))&&
                                                     scriptRecordsModule.admitStagedEffects(x.plan,music)){
-                                                  if(dialogue&&dialogue.records.every(r=>compiled.has(r.target)&&
-                                                      (r.reads??[]).every(d=>scriptRecords.sites.get(ROM_BASE+d.at)===
-                                                        `R[${d.reg}]=NativeScriptRecords.byte${idx}(g,R[${d.src}]);`))&&
-                                                      dialogue.nativeYields.every(n=>compiled.has(n.tag))&&
-                                                      scriptRecords.sites.get(dialogue.standardSite)===
-                                                        `R[1]=NativeScriptRecords.standard${idx}(g,R[1]);`&&
-                                                      (!x.plan.standard.has(dialogue.cart)||x.plan.standard.get(dialogue.cart)===dialogue.child)){
-                                                    const k=dialogue.parent;
-                                                    extendedCompactReady.set(k,extendedCompactReady.has(k)?null:{c:dialogue,plan:x.plan,
-                                                      close:dialogueClose?.targets.every(t=>compiled.has(t))?dialogueClose:null});
-                                                  }
+                                                  const offer=(c,close,predecessor)=>{
+                                                    if(!c||!c.records.every(r=>compiled.has(r.target)&&
+                                                        (r.reads??[]).every(d=>scriptRecords.sites.get(ROM_BASE+d.at)===
+                                                          `R[${d.reg}]=NativeScriptRecords.byte${idx}(g,R[${d.src}]);`))||
+                                                        !c.nativeYields.every(n=>compiled.has(n.tag))||
+                                                        scriptRecords.sites.get(c.standardSite)!==
+                                                          `R[1]=NativeScriptRecords.standard${idx}(g,R[1]);`||
+                                                        (x.plan.standard.has(c.cart)&&x.plan.standard.get(c.cart)!==c.child))
+                                                      return false;
+                                                    const k=c.parent;
+                                                    extendedCompactReady.set(k,extendedCompactReady.has(k)?null:{
+                                                      c,plan:x.plan,predecessor,
+                                                      close:close?.targets.every(t=>compiled.has(t))?close:null});
+                                                    return true;
+                                                  };
+                                                  if(offer(dialogue,dialogueClose,null)&&dialogueClose)
+                                                    offer(secondText,secondClose,dialogue.parent);
                                                 }
                                               }
                                             }
@@ -3360,9 +3372,13 @@ if (javaDir) {
           const duplicate=new Map();
           working.flat().forEach(r=>duplicate.set(r.parent,(duplicate.get(r.parent)??0)+1));
           groups.forEach((g,i)=>{if(g)g.admitted=prior[i];});
-          for(const [i,rows] of working.entries())for(const r of rows){
-            if(!bounded||duplicate.get(r.parent)!==1)continue;
-            const {c,plan,close}=extendedCompactReady.get(r.parent);
+          const ready=working.flatMap((rows,i)=>rows.map(r=>({r,i,job:extendedCompactReady.get(r.parent)})))
+            .sort((a,b)=>Number(a.job.predecessor!==null)-Number(b.job.predecessor!==null));
+          const priorClosed=new Set();
+          for(const {r,i,job} of ready){
+            if(!bounded||duplicate.get(r.parent)!==1||
+                job.predecessor!==null&&!priorClosed.has(job.predecessor))continue;
+            const {c,plan,close}=job;
             const sites=new Map([[r.expand+6,`R[2]=NativeMenuText.backgroundMessageAt${i}(g,R[5],0x${(r.expand+6).toString(16)});`],
               [r.expand+0x38,`R[0]=NativeMenuText.backgroundMessageAt${i}(g,R[5],0x${(r.expand+0x38).toString(16)});`]]);
             const guarded=new Set();
@@ -3401,6 +3417,7 @@ if (javaDir) {
             if(nextPeek){
               pending.forEach(p=>{p.b.lines[p.j]="  "+p.body;});
               installedCompactPeeks.set(pair.site,nextPeek);
+              priorClosed.add(c.parent);
             }
             plan.standard.set(c.cart,c.child);
             bundle.records.forEach(q=>plan.commandStarts.add(q.offset));

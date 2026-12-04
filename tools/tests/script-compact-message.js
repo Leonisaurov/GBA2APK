@@ -55,6 +55,23 @@ for(const [rel,op,sel] of [[0,80,2],[0x300,190,5]]){
     a.equal(discover(r,{catalog,after:{...after,records:[firstMusic,{...lastMusic,params:[2]}]}}),null);
     a.equal(discover(r,{catalog,after:{...after,records:[{...firstMusic,target:firstMusic.target+2},lastMusic]}}),null);
 
+    const approach=Buffer.from(r),aAt=parent-10,wAt=parent-3,rPtr=p(0x2200);
+    const ar={kind:"apply-lifecycle-followup",offset:aAt,opcode:op+9,target:p(0x2000)|1,params:[2,4],operands:[9,rPtr]};
+    const wr={kind:"wait-lifecycle-followup",offset:wAt,opcode:op+10,target:p(0x2100)|1,params:[2],operands:[0]};
+    for(const x of [ar,wr]){approach.writeUInt8(x.opcode,x.offset-ROM);approach.writeUInt32LE(x.target,base+4*x.opcode-ROM);}
+    approach.writeUInt16LE(9,aAt+1-ROM);approach.writeUInt32LE(rPtr,aAt+3-ROM);approach.writeUInt16LE(0,wAt+1-ROM);
+    const movement={base,end,runner,offset:aAt,frontier:parent,records:[ar,wr]};
+    a.deepEqual(discover(approach,{catalog,movement}),res);
+    a.equal(discover(approach,{catalog,movement:{...movement,records:[{...ar,operands:[8,rPtr]},wr]}}),null);
+    const sequel=Buffer.from(r),second=parent+8,newText=source+128;
+    sequel.copy(sequel,second-ROM,parent-ROM,parent+8-ROM);
+    sequel.writeUInt32LE(newText,second+2-ROM);
+    const next=discover(sequel,{catalog,previousMessage:res});
+    a.ok(next);a.equal(next.parent,second);a.equal(next.source,newText);a.equal(next.child,child);
+    a.equal(discover(sequel,{catalog,previousMessage:{...res,childCursor:child+1}}),null);
+    sequel[second+1-ROM]=1;
+    a.equal(discover(sequel,{catalog,previousMessage:res}),null);
+
 }
 console.log("PASS 2 relocated compact message receipts, slot/handler/overlap/two waits, and no continuation grant");
 

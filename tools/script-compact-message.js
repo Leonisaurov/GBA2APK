@@ -7,9 +7,9 @@ const widths={"literal-word":34,standard:38,message:26,"message-wait":14,"button
 // catalog must be produced by the native handler matcher. The preceding
 // staged wait or music pair only nominates this structure; it doesn't
 // confer access until the scene and renderer both admit the message.
-function discover(rom,{catalog,wait,after}={}){
-    if(!catalog||!!wait===!!after)return null;
-    const prior=wait??after,{base,end,runner,frontier:parent,records}=prior;
+function discover(rom,{catalog,wait,after,movement,previousMessage}={}){
+    if(!catalog||[wait,after,movement,previousMessage].filter(Boolean).length!==1)return null;
+    const prior=wait??after??movement??previousMessage,{base,end,runner,records}=prior,parent=previousMessage?previousMessage.continuation:prior.frontier;
     const {kinds,stds,opcodes}=catalog;
     const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
     const b=p=>rom.readUInt8(p-ROM),h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
@@ -20,13 +20,30 @@ function discover(rom,{catalog,wait,after}={}){
     if(wait){
         offset=wait.offset;
         if(records.length!==1||records[0].kind!=="wait-frames"||parent!==offset+3||!owns(records[0],offset))return null;
-    }else{
+    }else if(after){
         const [set,resume]=records.slice(-2);
         offset=parent-4;
         if(!fit(offset,4)||!owns(set,offset)||!owns(resume,offset+3)||
             set.kind!=="set-map-music-override"||set.params?.length!==1||set.params[0]!==2||
             set.operands?.length!==1||set.operands[0]!==h(offset+1)||
             resume.kind!=="resume-native-map-music"||resume.params?.length!==0||resume.operands?.length!==0)return null;
+    }else if(movement){
+        const [start,finish]=records;
+        offset=movement.offset;
+        if(records.length!==2||parent!==offset+10||!fit(offset,10)||!owns(start,offset)||!owns(finish,offset+7)||
+            start.kind!=="apply-lifecycle-followup"||start.params?.length!==2||
+            start.params[0]!==2||start.params[1]!==4||start.operands?.length!==2||
+            start.operands[0]!==h(offset+1)||start.operands[1]!==w(offset+3)||
+            finish.kind!=="wait-lifecycle-followup"||finish.params?.length!==1||finish.params[0]!==2||
+            finish.operands?.length!==1||finish.operands[0]!==h(offset+8))return null;
+    }else{
+        const {parent:earlier,child:oldChild,source:oldSource,cart:oldCart,childCursor,buttonReturnCursor}=previousMessage;
+        offset=earlier;
+        if(parent!==earlier+8||records.length!==6||!fit(earlier,8)||!fit(oldChild,8)||!fit(oldCart,4)||
+            !fit(oldSource,1)||w(earlier+2)!==oldSource||w(oldCart)!==oldChild||
+            childCursor!==oldChild+5||buttonReturnCursor!==oldChild+7||
+            records.some((r,i)=>!owns(r,i<2?earlier+[0,6][i]:oldChild+[0,5,6,7][i-2]))||
+            records.map(r=>r.kind).join(",")!=="literal-word,standard,message,message-wait,button-wait,return")return null;
     }
     const match=(p,role)=>{
         if(!fit(p,1))return null;
