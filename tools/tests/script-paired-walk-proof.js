@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),{prove:priorProof}=require("../script-map-movement-proof"),{prove}=require("../script-paired-walk-proof"),B=0x08000000;
+const assert=require("node:assert/strict"),{prove:priorProof}=require("../script-map-movement-proof"),{prove,provePostDoor}=require("../script-paired-walk-proof"),B=0x08000000;
 function fixture(z,short){
     const r=Buffer.alloc(8192),at=p=>B+z+p,H=(p,...v)=>v.forEach((x,i)=>r.writeUInt16LE(x,z+p+2*i)),
         W=(p,x)=>r.writeUInt32LE(x,z+p),V=(p,...v)=>v.forEach((x,i)=>r.writeUInt8(x,z+p+i)),
@@ -86,5 +86,54 @@ for(const z of [0,0x300]){
     for(const site of [f.at(0xb40),f.at(0xc40),f.at(0x760),f.at(0x64c)]){
         assert.equal(prove(f.r,f.owner,p=>p===site),null);rejects++;
     }
+
+    const postSource=()=>{
+        const f=source(),{at,H,W,V}=f,{child}=f.owner,op=z?27:23,
+            flagCell=0x600+4*op,flagRow=0x780,entry=0x1100,done=0x1120;
+        W(flagCell,at(flagRow));W(flagCell+4,at(flagRow+8));
+        W(flagRow,at(entry)+1);W(flagRow+4,at(done)+1);W(flagRow+8,0);
+        H(entry,0x7842,0x2320,0x431a,0x7042,0x2001,0x8648,0x4770);
+        H(done,0x2001,0x4770);
+        V(0xc00,5,op,254);V(0xc40,11,5,op,254);
+        V(0xb3a,20,16,0,13,0,21);W(0x950,at(0x1140)+1);W(0x954,at(0x1160)+1);
+        V(0xb51,0x80); // first untouched parent byte; not a RETURN
+        const receipt={base:at(0x900),end:at(0x980),runner:at(0x100),offset:at(0xb3a),frontier:child.start,
+            child:{start:child.start,wait:child.wait,continuation:at(0xb51),applies:[
+                {address:child.start,actor:23,motion:at(0xc00)},{address:child.start+7,actor:255,motion:at(0xc40)}]},
+            records:[{kind:"animated-door-open",offset:at(0xb3a),opcode:20,target:at(0x1140)+1,params:[2,2],operands:[16,13]},
+                {kind:"animated-door-wait",offset:at(0xb3f),opcode:21,target:at(0x1160)+1,params:[],operands:[]}]};
+        return {...f,op,flagCell,flagRow,entry,done,newOwner:{door:receipt,priorMap:f.owner.priorMap,previous:f.owner.previous}};
+    };
+    const doorFixture=postSource(),post=provePostDoor(doorFixture.r,doorFixture.newOwner,()=>false);
+    assert.ok(post);
+    assert.equal(post.frontier,doorFixture.at(0xb51));
+    assert.equal(post.records.length,3);
+    assert.deepEqual(post.records.map(x=>x.operands),[[23,doorFixture.at(0xc00)],[255,doorFixture.at(0xc40)],[0]]);
+    for(const stream of post.streams){
+        const flag=stream.action.handlers.at(-1);
+        assert.equal(flag.action,doorFixture.op);
+        assert.equal(flag.kind,"flag-tail");
+        assert.deepEqual(flag.entries,[doorFixture.at(doorFixture.entry)+1,doorFixture.at(doorFixture.done)+1]);
+    }
+    const untouched=postSource();
+    untouched.V(0xb51,0xff);
+    assert.deepEqual(provePostDoor(untouched.r,untouched.newOwner,()=>false),post);
+    for(const change of [
+        f=>{delete f.newOwner.door;}, f=>f.newOwner.door.frontier++,f=>f.newOwner.door.child.continuation++,f=>f.newOwner.door.child.applies[1].motion++,
+        f=>f.newOwner.door.base+=4, f=>f.newOwner.door.records[0].target+=2,
+        f=>f.newOwner.door.records[1].kind="return",f=>f.V(0xb3b,17),f=>f.V(0xb3f,3),
+        f=>f.V(0xc00,f.op,5,254),f=>f.V(0xc42,5),f=>f.V(0xc42,19),
+        f=>f.W(f.flagCell+4,f.at(f.flagRow+12)),f=>f.H(f.entry+2,0x2310),
+        f=>f.H(f.entry+10,0x8688),f=>f.H(f.done,0x2000),f=>f.W(f.flagRow+4,f.at(f.entry)+1),
+        f=>f.V(0xc00,5,5,5,f.op,254)
+    ]){
+        const a=postSource();change(a);assert.equal(provePostDoor(a.r,a.newOwner,()=>false),null,change.toString());rejects++;
+    }
+    for(const protect of [doorFixture.entry,doorFixture.flagCell,doorFixture.flagRow,0xc40]){
+        // Code remains independently available: the external data fence
+        // is exercised on action slot, action row and movement data.
+        if(protect===doorFixture.entry)continue;
+        assert.equal(provePostDoor(doorFixture.r,doorFixture.newOwner,p=>p===doorFixture.at(protect)),null);rejects++;
+    }
 }
-console.log("paired walk witness: two relocated actor/player streams with native counted tail and "+rejects+" rejection controls");
+console.log("paired walk witness: two relocated actor/player streams, counted and post-door flag tails, "+rejects+" rejection controls");

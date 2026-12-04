@@ -633,6 +633,13 @@ const animatedDoors=postCloseForks.flatMap(f=>{
   const d=animatedDoorModule.discover(rom,{fork:f.fork,movement:f.x.c.proof});
   return d?[{f,d}]:[];
 });
+const postDoorWalks=animatedDoors.flatMap(z=>{
+  const maps=mapMovementCandidates.filter(m=>m.x===z.f.x);
+  if(maps.length!==2||!["id","arena","mapSlot","mapNumber","mapGroup"].every(k=>maps[0].proof.object[k]===maps[1].proof.object[k]))return [];
+  const walk=pairedWalkModule.provePostDoor(rom,{door:z.d,priorMap:maps[0].proof,previous:z.f.x.c.proof},()=>false);
+  return walk?[{z,walk}]:[];
+});
+const doorMovementReads=scriptMovementRead?.prove(rom,postDoorWalks.flatMap(y=>y.walk.streams))??[];
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
   c.site===proof.task.read&&c.source===proof.movement.start&&c.action===proof.movement.action)
@@ -2326,7 +2333,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>y.walk.targets),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -3131,7 +3138,23 @@ if (javaDir) {
                       sceneWalkClaims.push(...sources.map(y=>y.movement));
                       scriptMovementCells.push(...p.cells);
                       const doors=animatedDoors.filter(y=>y.f===f&&y.d.targets.every(k=>compiled.has(k)));
-                      if(doors.length===1)scriptRecordsModule.admitStagedEffects(x.plan,doors[0].d);
+                      if(doors.length===1&&scriptRecordsModule.admitStagedEffects(x.plan,doors[0].d)){
+                        const staged=postDoorWalks.filter(q=>q.z===doors[0]&&q.walk.targets.every(k=>compiled.has(k)));
+                        if(staged.length===1){
+                          const q=staged[0].walk,ms=q.streams;
+                          const scoped=scriptMovementRead.prepare(doorMovementReads.filter(d=>ms.some(y=>
+                            y.movement.start===d.source&&y.task.read===d.site&&y.object.id===d.guestId)),animationFence.intersects);
+                          const independent=ms.every((y,i)=>[...sceneWalkClaims,...ms.slice(i+1).map(z=>z.movement),
+                            {start:r.source,end:r.source+r.bytes.length}].every(p=>
+                              y.movement.end<=p.start||p.end<=y.movement.start));
+                          if(independent&&scoped.cells.length===ms.length&&
+                            [...scoped.sites].every(([at,body])=>installedMovementReads.get(at)===body)&&
+                            scriptRecordsModule.admitStagedEffects(x.plan,q)){
+                            sceneWalkClaims.push(...ms.map(y=>y.movement));
+                            scriptMovementCells.push(...scoped.cells);
+                          }
+                        }
+                      }
                     }
                   }
                 }
