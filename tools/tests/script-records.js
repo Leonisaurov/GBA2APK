@@ -287,3 +287,28 @@ for(const [id,f,opcode,close,count] of [[0,0x234,18,31,39],[1,0x282,34,3,45]]){
     }
 }
 console.log("PASS independently typed script records and retained operand/dispatch semantics, and two bounded coordinate prefixes");
+
+{
+    const scoped=require("../script-records"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+    const t=require("node:assert/strict"),a=0x08009000,b=0x08009100,base=0x08008000,end=base+0x100;
+    const owners=[{render:n=>"static boolean "+n+"(Game g){return true;}",
+        records:[{offset:a,opcode:1,target:0x0800a001,params:[2],operands:[7]}]},
+        {render:n=>"static boolean "+n+"(Game g){return false;}",
+        records:[{offset:b,opcode:2,target:0x0800b001,params:[1],operands:[9]}]}];
+    const make=()=>({bytes:new Map(),callbacks:new Map(),provedBytes:new Set(),provedHandlers:new Set(),
+        commandStarts:new Set([a,b,a+64]),lookahead:true});
+    let plan=make();
+    t.equal(scoped.admitScopedEffects(plan,{base,end,owners:[owners[0],owners[0]]}),false);
+    t.equal(plan.bytes.size,0);
+    plan=make();plan.bytes.set(a+64,0xab);
+    t.equal(scoped.admitScopedEffects(plan,{base,end,owners}),true);
+    t.equal(plan.byteOwners.size,5);
+    const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-script-owner-"));
+    try{
+        scoped.emit(temp,[plan]);
+        const java=fs.readFileSync(path.join(temp,"NativeScriptRecords.java"),"utf8");
+        t.match(java,/case 0x8009002:return scriptByteOwner0_0\(g\)\?g.readProvedCartByte\(p,0\):g.rb\(p\);/);
+        t.match(java,/case 0x8009101:return scriptByteOwner0_1\(g\)\?g.readProvedCartByte\(p,9\):g.rb\(p\);/);
+        t.match(java,/case 0x8009040:return g.readProvedCartByte\(p,171\);/);
+    }finally{fs.rmSync(temp,{recursive:true,force:true});}
+}

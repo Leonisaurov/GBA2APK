@@ -661,9 +661,47 @@ function admitAdditionalEffects(plan,candidate){
     return admitStagedEffects(plan,{base,end,records:unowned});
 }
 
+// Some event roots have native runtime custody in addition to a
+// static script shape. Publish each complete root atomically and gate
+// every opcode/operand lane, not only the first fetch.
+function admitScopedEffects(plan,{base,end,owners}={}){
+    if(!Number.isInteger(base)||!Number.isInteger(end)||end<=base||
+        !Array.isArray(owners)||!owners.length||(plan.byteOwners?.size??0)>16384)return false;
+    const ids=[],records=[],seen=new Set(),staged=[];
+    for(const [i,row] of owners.entries()){
+        if(!Array.isArray(row.records)||!row.records.length||typeof row.render!=="function")return false;
+        ids.push(row.render);
+        for(const r of row.records){
+            if(!Number.isInteger(r.offset)||!Number.isInteger(r.opcode)||r.opcode<0||r.opcode>255||
+                !Number.isInteger(r.target)||!(r.target&1)||!Array.isArray(r.params)||
+                !Array.isArray(r.operands)||r.operands.length!==r.params.length||
+                r.params.some(n=>![1,2,4].includes(n))||r.operands.some(v=>!Number.isInteger(v)))return false;
+            const n=1+r.params.reduce((x,y)=>x+y,0);
+            for(let j=0;j<n;j++){
+                const addr=r.offset+j;
+                if(seen.has(addr))return false;
+                seen.add(addr);staged.push([addr,i]);
+            }
+            records.push(r);
+        }
+    }
+    if(staged.length+(plan.byteOwners?.size??0)>16384||
+        !admitStagedEffects(plan,{base,end,records}))return false;
+    const old=plan.byteOwnerCode?.length??0;
+    (plan.byteOwnerCode??=[]).push(...ids);
+    for(const [addr,i] of staged)(plan.byteOwners??=new Map()).set(addr,old+i);
+    return true;
+}
+
 function emit(dir,plans){
     const out=["package com.gba2apk.game;","final class NativeScriptRecords {"];
-    for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers,commandStarts,lookahead}] of plans.entries()){
+    for(const [i,{bytes,callbacks,standard,provedBytes,provedHandlers,commandStarts,lookahead,byteOwners,byteOwnerCode}] of plans.entries()){
+        const ownerName=k=>`scriptByteOwner${i}_${k}`;
+        for(const [k,render] of (byteOwnerCode??[]).entries())out.push(render(ownerName(k)));
+        const valueAt=(a,v,forceProved=false)=>{
+            const owner=byteOwners?.get(a),value=(forceProved||provedBytes?.has(a))?`g.readProvedCartByte(p,${v})`:`${v}`;
+            return owner===undefined?value:`${ownerName(owner)}(g)?${value}:g.rb(p)`;
+        };
         const ordered=[...bytes].sort((a,b)=>a[0]-b[0]),parts=[];
         for(let k=0;k<ordered.length;k+=64)parts.push(ordered.slice(k,k+64));
         out.push(`static int byte${i}(Game g,int p){`);
@@ -672,13 +710,13 @@ function emit(dir,plans){
         out.push("return g.rb(p);}");
         for(const [j,part] of parts.entries())
             out.push(`private static int bytes${i}_${j}(Game g,int p){switch(p){`,
-                ...part.map(([a,v])=>`case ${hex(a)}:return ${provedBytes?.has(a)?`g.readProvedCartByte(p,${v})`:v};`),"default:return g.rb(p);}}");
+                ...part.map(([a,v])=>`case ${hex(a)}:return ${valueAt(a,v)};`),"default:return g.rb(p);}}");
         out.push(`static int handler${i}(Game g,int p){switch(p){`,
             ...[...callbacks].map(([a,v])=>`case ${hex(a)}:return ${provedHandlers?.has(a)?`g.readProvedCartWord(p,${hex(v)})`:hex(v)};`),"default:return g.rw(p);}}");
         if(lookahead&&commandStarts?.size){
             const approved=[...commandStarts].sort((a,b)=>a-b);
             out.push(`static int command${i}(Game g,int p){switch(p){`);
-            approved.forEach(a=>out.push(`case ${hex(a)}:return g.readProvedCartByte(p,${bytes.get(a)});`));
+            approved.forEach(a=>out.push(`case ${hex(a)}:return ${valueAt(a,bytes.get(a),true)};`));
             out.push("default:return g.rb(p);}}");
         }
         if(standard?.size)out.push(`static int standard${i}(Game g,int p){switch(p){`,
@@ -687,4 +725,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeScriptRecords.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,admitSpecial,admitSpecialCalls,admitStagedEffects,admitAdditionalEffects,emit};
+module.exports={prepare,admitSpecial,admitSpecialCalls,admitStagedEffects,admitAdditionalEffects,admitScopedEffects,emit};

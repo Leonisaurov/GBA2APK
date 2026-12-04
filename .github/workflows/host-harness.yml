@@ -103,6 +103,8 @@ jobs:
           node tools/tests/script-lifecycle-placement.js
           node tools/tests/script-lifecycle-clear.js
           node tools/tests/script-lifecycle-music.js
+          node tools/tests/script-dialogue-rival-walk.js
+          node tools/tests/script-dialogue-release.js
           node tools/tests/native-placeholder-budget.js
           node tools/tests/native-name-speculative-seed.js
           node tools/tests/thumb-phase-five-seven.js

@@ -1,5 +1,5 @@
 "use strict";
-const a=require("node:assert/strict"),{discover}=require("../script-compact-message");
+const a=require("node:assert/strict"),{discover,linkedRecords}=require("../script-compact-message");
 const ROM=0x08000000;
 for(const [rel,op,sel] of [[0,80,2],[0x300,190,5]]){
     const r=Buffer.alloc(0x4200);
@@ -68,6 +68,11 @@ for(const [rel,op,sel] of [[0,80,2],[0x300,190,5]]){
     sequel.writeUInt32LE(newText,second+2-ROM);
     const next=discover(sequel,{catalog,previousMessage:res});
     a.ok(next);a.equal(next.parent,second);a.equal(next.source,newText);a.equal(next.child,child);
+    const tail={base,end,runner,offset:next.continuation,records:[{offset:next.continuation,kind:"end"}]};
+    a.equal(linkedRecords(res,next,tail).length,9);
+    a.equal(linkedRecords(res,next,{...tail,offset:tail.offset+1}),null);
+    a.equal(linkedRecords(res,{...next,records:next.records.map((x,i)=>i===2?{...x,operands:[1]}:x)},tail),null);
+    a.equal(linkedRecords(res,next,{...tail,records:[...tail.records,res.records[0]]}),null);
     a.equal(discover(sequel,{catalog,previousMessage:{...res,childCursor:child+1}}),null);
     sequel[second+1-ROM]=1;
     a.equal(discover(sequel,{catalog,previousMessage:res}),null);

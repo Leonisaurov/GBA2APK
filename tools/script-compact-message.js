@@ -79,4 +79,19 @@ function discover(rom,{catalog,wait,after,movement,previousMessage}={}){
         messageHandler:msg.target-1,childCursor:child+5,buttonReturnCursor:child+7,
         records:commands.map((r,i)=>({...r,operands:operands[i]})),nativeYields:cb};
 }
-module.exports={discover};
+// Link two independent parent receipts that reuse the same physical
+// standard child. The terminal comes from its own native proof.
+function linkedRecords(left,right,terminal){
+    if(!left||!right||!terminal||left.continuation!==right.parent||
+        right.continuation!==terminal.offset||
+        !["base","end","runner"].every(k=>left[k]===right[k]&&left[k]===terminal[k])||
+        !["child","cart","childCursor","standardSite","buttonReturnCursor"].every(k=>left[k]===right[k])||
+        left.records?.length!==6||right.records?.length!==6||!terminal.records?.length)return null;
+    const same=(a,b)=>["offset","opcode","target","kind"].every(k=>a[k]===b[k])&&
+        ["params","operands"].every(k=>Array.isArray(a[k])&&Array.isArray(b[k])&&
+            a[k].length===b[k].length&&a[k].every((v,i)=>v===b[k][i]));
+    if(!left.records.slice(2).every((r,i)=>same(r,right.records[i+2])))return null;
+    const records=[...left.records,...right.records.slice(0,2),...terminal.records];
+    return new Set(records.map(r=>r.offset)).size===records.length?records:null;
+}
+module.exports={discover,linkedRecords};

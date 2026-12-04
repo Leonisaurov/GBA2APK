@@ -327,8 +327,12 @@ En la regresión privada de FireRed, la traducción Java sin ROM en
 ejecución cambió al laboratorio en el cuadro 6500. Apareció el interior
 en el 6509, terminó el fundido en el 6523 y el jugador quedó frente a
 Oak. La corrida en frío y la reanudada coincidieron píxel por píxel en
-los 26 cuadros del tramo nuevo. El último cuadro completo es el 6528;
-todavía no se ha verificado la elección del inicial ni el primer combate.
+los 26 cuadros del tramo nuevo. Una corrida posterior confirmó al
+jugador frente a Oak en el cuadro 6765. También verificó que el arnés
+muestra el nombre guardado, espera una pulsación para cerrar el primer
+diálogo y permite avanzar todas las páginas del siguiente hasta el
+cuadro 9212. Se conserva el guardado. Todavía no se ha verificado la
+elección del inicial ni el primer combate.
 
 ## Mezcla de Direct Sound
 
