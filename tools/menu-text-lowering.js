@@ -163,6 +163,7 @@ function prepareBackgroundMessageSources(rom,roots){
                 .map(r=>[r.source,r.source+r.bytes.length]);
         }
         if(objectChoice)row.objectChoice=true;
+        if(compact&&root.postRemove===true)row.postRemove=true;
         local.push(row);
     }
     // No candidate may claim a distinct root's interior, or any of its
@@ -177,7 +178,7 @@ function prepareBackgroundMessageSources(rom,roots){
             sites.set(x.expand+6,`R[2]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
             sites.set(x.expand+0x38,`R[0]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
         }
-        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&x.kind===y.kind&&x.extended===y.extended&&x.objectChoice===y.objectChoice&&
+        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&x.kind===y.kind&&x.extended===y.extended&&x.objectChoice===y.objectChoice&&x.postRemove===y.postRemove&&
             (x.kind!=="compact"||["cart","base","end","runner","handler","childCursor","continuation"].every(k=>x[k]===y[k]))&&
             (!x.direct||["ctx","base","end","runner","handler","word"].every(k=>x[k]===y[k]))))group.rows.push(x);
     }

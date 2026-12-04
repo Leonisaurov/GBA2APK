@@ -43,6 +43,15 @@ for(const [rel,op,sel] of [[0,80,2],[0x300,190,5]]){
         item.nativeYield=nativeYield;
     }
     const old=r.readUInt8(parent+8-ROM);b(parent+8,0xa7);a.deepEqual(project(),res);b(parent+8,old);
+    const choice={},prev={...wait,choice,hide:{answer:1},
+        records:[{...wait.records[0],kind:"remove-selected-starter-object",operands:[0]}]};
+    const removed={kind:"starter-post-remove-custody",remove:prev,choice,offset:parent};
+    a.deepEqual(discover(r,{catalog,removed}),res);
+    a.equal(discover(r,{catalog,wait,removed}),null);
+    a.equal(discover(r,{catalog,removed:{...removed,choice:{}}}),null);
+    a.equal(discover(r,{catalog,removed:{...removed,offset:parent+1}}),null);
+    a.equal(discover(r,{catalog,removed:{...removed,remove:{...prev,hide:{answer:0}}}}),null);
+    a.equal(discover(r,{catalog,removed:{...removed,remove:{...prev,records:[{...prev.records[0],operands:[1]}]}}}),null);
     const musicAt=parent-4,firstMusic={offset:musicAt,kind:"set-map-music-override",opcode:op+7,
         target:p(0x1800)|1,params:[2],operands:[0]},lastMusic={offset:parent-1,
         kind:"resume-native-map-music",opcode:op+8,target:p(0x1900)|1,params:[],operands:[]};

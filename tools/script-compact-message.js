@@ -7,9 +7,9 @@ const widths={"literal-word":34,standard:38,message:26,"message-wait":14,"button
 // catalog must be produced by the native handler matcher. The preceding
 // staged wait or music pair only nominates this structure; it doesn't
 // confer access until the scene and renderer both admit the message.
-function discover(rom,{catalog,wait,after,movement,previousMessage}={}){
-    if(!catalog||[wait,after,movement,previousMessage].filter(Boolean).length!==1)return null;
-    const prior=wait??after??movement??previousMessage,{base,end,runner,records}=prior,parent=previousMessage?previousMessage.continuation:prior.frontier;
+function discover(rom,{catalog,wait,after,movement,previousMessage,removed}={}){
+    if(!catalog||[wait,after,movement,previousMessage,removed].filter(Boolean).length!==1)return null;
+    const prior=wait??after??movement??previousMessage??removed.remove??{},{base,end,runner,records}=prior,parent=previousMessage?previousMessage.continuation:prior.frontier;
     const {kinds,stds,opcodes}=catalog;
     const fit=(p,n)=>Number.isInteger(p)&&Number.isInteger(n)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
     const b=p=>rom.readUInt8(p-ROM),h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
@@ -36,6 +36,14 @@ function discover(rom,{catalog,wait,after,movement,previousMessage}={}){
             start.operands[0]!==h(offset+1)||start.operands[1]!==w(offset+3)||
             finish.kind!=="wait-lifecycle-followup"||finish.params?.length!==1||finish.params[0]!==2||
             finish.operands?.length!==1||finish.operands[0]!==h(offset+8))return null;
+    }else if(removed){
+        offset=removed.remove?.offset;
+        const r=records[0];
+        if(removed.kind!=="starter-post-remove-custody"||removed.remove?.choice!==removed.choice||
+            removed.remove?.hide?.answer!==1||removed.offset!==parent||records.length!==1||
+            !fit(offset,3)||parent!==offset+3||!owns(r,offset)||
+            r.kind!=="remove-selected-starter-object"||r.params?.length!==1||r.params[0]!==2||
+            r.operands?.length!==1||r.operands[0]!==h(offset+1))return null;
     }else{
         const {parent:earlier,child:oldChild,source:oldSource,cart:oldCart,childCursor,buttonReturnCursor}=previousMessage;
         offset=earlier;

@@ -112,6 +112,11 @@ jobs:
           node tools/tests/script-starter-hide-portrait.js
           node tools/tests/script-starter-remove.js
           node tools/tests/script-starter-post-owner.js
+          node tools/tests/script-starter-acquisition.js
+          node tools/tests/script-starter-give.js
+          node tools/tests/starter-species-growth.js --jvm
+          node tools/tests/script-starter-moves.js
+          node tools/tests/script-starter-species-name.js
           node tools/tests/script-starter-choice-branch.js
           node tools/tests/portrait-assets.js --jvm
           node tools/tests/portrait-oam.js --jvm

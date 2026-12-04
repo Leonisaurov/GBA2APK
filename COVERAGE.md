@@ -331,8 +331,13 @@ los 26 cuadros del tramo nuevo. Una corrida posterior confirmó al
 jugador frente a Oak en el cuadro 6765. También verificó que el arnés
 muestra el nombre guardado, espera una pulsación para cerrar el primer
 diálogo y permite avanzar todas las páginas del siguiente hasta el
-cuadro 9212. Se conserva el guardado. Todavía no se ha verificado la
-elección del inicial ni el primer combate.
+cuadro 9212. El diálogo final y el retorno del movimiento se verificaron
+en frío hasta el cuadro 10100. Otra corrida fría dibujó el retrato de
+Bulbasaur y su menú de confirmación (F10700), sin responder. En ramas
+reanudadas separadas, No devolvió el control y conservó el equipo vacío;
+Sí retiró el objeto y abrió el diálogo de entrega. Falta verificar que
+el Pokémon se añada realmente al equipo y que pueda combatir. Los casos
+se ejecutan en el arnés JVM, no en un dispositivo Android.
 
 ## Mezcla de Direct Sound
 
