@@ -40,18 +40,20 @@ function prove(rom,rows){
     for(let i=0;i<rows.length;i++){
         if(!rows[i])continue;
         const {kind,object,movement,task}=rows[i];
-        const map=kind==="offline-map-movement-shape",bytes=map?movement?.bytes:[movement?.action,0xfe];
+        const paired=kind==="offline-paired-movement-shape",map=kind==="offline-map-movement-shape"||
+            paired&&object?.id!==255, bytes=map||paired?movement?.bytes:[movement?.action,0xfe];
         if(!object||object.slots!==16||object.stride!==36||task?.slots!==16||task.stride!==4||!(task.callback&1)||
-            !Array.isArray(bytes)||bytes.length<2||bytes.length>16||!ok(movement?.start,bytes.length)||
+            !Array.isArray(bytes)||bytes.length<2||bytes.length>(paired?32:16)||!ok(movement?.start,bytes.length)||
             movement.end!==movement.start+bytes.length||bytes[bytes.length-1]!==0xfe||
             !bytes.every((b,i)=>Number.isInteger(b)&&b>=0&&b<=255&&
               (i===bytes.length-1||b!==0xfe)&&rom.readUInt8(movement.start-ROM+i)===b))continue;
+        if(paired&&movement.role!=="bounded-paired-walk-then-terminal")continue;
         if(map){
-            if(movement.role!=="bounded-map-walk-then-terminal"||object.id<1||object.id>254||
+            if(!paired&&movement.role!=="bounded-map-walk-then-terminal"||object.id<1||object.id>254||
                 !ram(object.mapSlot,4)||(object.mapSlot&3)||
                 ![object.mapNumber,object.mapGroup].every(v=>Number.isInteger(v)&&v>=0&&v<=255))continue;
-        }else if(kind!=="offline-structure-only"||object.id!==255||
-            !["single-counted-sprite-action-then-terminal","single-native-effect-action-then-terminal"].includes(movement.role))continue;
+        }else if(object.id!==255||!paired&&(kind!=="offline-structure-only"||
+            !["single-counted-sprite-action-then-terminal","single-native-effect-action-then-terminal"].includes(movement.role)))continue;
         const from=movement.start,main=task.callback-1,work=task.worker,cursor=task.cursorBase,actorArena=object.arena;
         if(task.read!==work+72||!ram(cursor,64)||(cursor&3)||!ram(actorArena,16*36)||(actorArena&3)||
             overlap(cursor,64,actorArena,16*36))continue;
@@ -104,7 +106,7 @@ function prove(rom,rows){
         if(!outer||[[main,66],[work,132],[getSlot,34],[getActor,48],[getCursor,12],[done,54],
             [doneStore,32],[busy,28],[ready,34],[readyLeaf,20],[advance,12],[high,58]]
             .some(([p,n])=>overlap(from,bytes.length,p,n)))continue;
-        out.push({site:task.read,source:from,action:bytes[0],...(map?{bytes,guestId:object.id,mapSlot:object.mapSlot,
+        out.push({site:task.read,source:from,action:bytes[0],...(map||paired?{bytes,guestId:object.id,mapSlot:object.mapSlot,
             mapNumber:object.mapNumber,mapGroup:object.mapGroup}:{}),actorArena,taskArena,cursorBase:cursor,
             callback:task.callback,caller:main+49,outer,links});
     }

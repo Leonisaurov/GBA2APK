@@ -83,6 +83,35 @@ class Probe {
             if(v!=expected||g.proved!=(expected==223?0:1)||g.fallback!=(expected==223?1:0))
                 throw new AssertionError("map "+mode+" "+v+" "+expected);
         }
+        // A native done bit belongs to a slot, not the task or its callback.
+        for(int done=0;done<4;done++)for(int stream=0;stream<2;stream++){
+            Game g=new Game();int[] r=g.R;
+            int sp=0x03000100,tid=${tid},task=${taskArena}+40*tid,base=${actorArena},cursors=${cursorBase};
+            int slot1=3,slot2=4,actor1=2,actor2=9,map=0x0201e000;
+            int p1=${cell.source},p2=${walk.source}+3;
+            r[13]=sp;r[7]=tid;r[14]=${cell.links[0]};
+            g.put(sp+20,${cell.caller});g.put(sp+44,${cell.outer});
+            g.put(task,${cell.callback});g.put(task+4,1);
+            g.put(task+8,((done&1)!=0?1<<slot1:0)|((done&2)!=0?1<<slot2:0));
+            g.put(task+12,0xff0000ff|(actor1<<8)|(actor2<<16));
+            g.put(cursors+slot1*4,p1);g.put(cursors+slot2*4,p2);
+            for(int i=0;i<16;i++)g.put(base+36*i,0);
+            g.put(base+36*actor1,1);g.put(base+36*actor1+8,255);
+            g.put(base+36*actor2,1);g.put(base+36*actor2+8,0x080507);
+            g.put(${walk.mapSlot},map);g.put(map+4,0x0508);
+            int p=stream==0?p1:p2,slot=stream==0?slot1:slot2,actor=stream==0?actor1:actor2;
+            r[4]=base+36*actor;r[6]=p;r[8]=slot;
+            int v=NativeScriptMovementRead.read(g,p,${cell.site});
+            int expect=(done&(1<<stream))!=0?223:stream==0?(${cell.action}^1):5;
+            if(v!=expect||g.proved!=(expect==223?0:1)||g.fallback!=(expect==223?1:0))
+                throw new AssertionError("concurrent "+done+"/"+stream+" "+v+" vs "+expect);
+            g.proved=g.fallback=0;r[6]=stream==0?p2:p1;
+            if(NativeScriptMovementRead.read(g,r[6],${cell.site})!=223||g.proved!=0||g.fallback!=1)
+                throw new AssertionError("foreign cursor "+done+"/"+stream);
+            g.proved=g.fallback=0;r[6]=p;r[4]=base+36*(stream==0?actor2:actor1);
+            if(NativeScriptMovementRead.read(g,p,${cell.site})!=223||g.proved!=0||g.fallback!=1)
+                throw new AssertionError("foreign actor "+done+"/"+stream);
+        }
     }
 }
 class Game {
@@ -97,4 +126,4 @@ class Game {
         execFileSync("java",[file],{stdio:"inherit"});
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
-console.log("PASS two relocated movement-read guards"+(process.argv.includes("--jvm")?", three exact live LR paths, terminator/overlay, and 42 stateless fallback controls":""));
+console.log("PASS two relocated movement-read guards"+(process.argv.includes("--jvm")?", three exact live LR paths, terminator/overlay, and 42 stateless fallback controls and two simultaneous scheduler slots":""));

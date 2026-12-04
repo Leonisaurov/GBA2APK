@@ -610,6 +610,24 @@ const mapMovementReads=scriptMovementRead?.prove(rom,mapMovementCandidates.map(c
 const mapMovementRoots=mapMovementCandidates.flatMap(c=>[
   c.child.returnTarget,...c.proof.action.handlers.flatMap(h=>[...h.entries,h.init|1,h.tick|1])
 ]);
+const postCloseForkModule=compactCloses.length?require("./script-post-close-fork"):null;
+const postCloseForks=compactCloses.flatMap(z=>{
+  const candidates=spawnForks.filter((x,i)=>postForkWaits[i]?.frontier===z.compact.parent&&
+    x.fork.base===z.close.base&&x.fork.end===z.close.end&&x.fork.runner===z.close.runner);
+  if(candidates.length!==1)return [];
+  const x=candidates[0],fork=postCloseForkModule.discover(rom,{close:z.close,fork:x.fork,movement:x.c.proof});
+  return fork?[{z,x,fork}]:[];
+});
+const pairedWalkModule=postCloseForks.length?require("./script-paired-walk-proof"):null;
+const pairedWalks=postCloseForks.flatMap(f=>{
+  const prior=mapMovementCandidates.filter(y=>y.x===f.x);
+  if(prior.length!==2||!["id","arena","mapSlot","mapNumber","mapGroup"].every(k=>prior[0].proof.object[k]===prior[1].proof.object[k]))return [];
+  return f.fork.children.flatMap(child=>{
+    const proof=pairedWalkModule.prove(rom,{child,priorMap:prior[0].proof,previous:f.x.c.proof},()=>false);
+    return proof?[{f,child,proof}]:[];
+  });
+});
+const pairedMovementReads=scriptMovementRead?.prove(rom,pairedWalks.flatMap(x=>x.proof.streams))??[];
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
   c.site===proof.task.read&&c.source===proof.movement.start&&c.action===proof.movement.action)
@@ -2303,7 +2321,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2949,7 +2967,7 @@ if (javaDir) {
           return true;
         };
         menuText.finalizeBackgroundMessageSources(animationFence.intersects,verifyDirect);
-        const owns=new Set(),counts=new Map(),compactReady=new Map();
+        const owns=new Set(),counts=new Map(),compactReady=new Map(),sceneWalkClaims=[];
         menuText.backgroundMessageScopes.forEach(g=>g?.admitted.forEach(r=>{
           counts.set(r.parent,(counts.get(r.parent)??0)+1);
         }));
@@ -2995,7 +3013,7 @@ if (javaDir) {
                     const walkClaims=[];
                     mapMovementCandidates.filter(y=>y.x===forks[0]).forEach(y=>{
                       const {child,proof:p}=y;
-                      if(walkClaims.some(q=>q.start<p.movement.end&&p.movement.start<q.end))return;
+                      if([...sceneWalkClaims,...walkClaims].some(q=>q.start<p.movement.end&&p.movement.start<q.end))return;
                       if(![child.returnTarget,...p.action.handlers.flatMap(h=>h.entries)].every(k=>compiled.has(k)))return;
                       const scope=scriptMovementRead.prepare(mapMovementReads.filter(q=>q.site===p.task.read&&
                         q.source===p.movement.start&&q.callback===p.task.callback&&q.guestId===p.object.id),animationFence.intersects);
@@ -3014,7 +3032,10 @@ if (javaDir) {
                     // physical halfword without sharing any byte lane.
                     // Compare themselves above, then publish their
                     // halfword claims for every later independent owner.
-                    walkClaims.forEach(m=>animationFence.protect(m.start,m.end-m.start));
+                    // Adjacent later movement streams can share a physical halfword
+                    // but not a byte. Delay painting the coarse fence until these
+                    // sibling scene claims have all been checked exactly.
+                    sceneWalkClaims.push(...walkClaims);
                     const pause=postForkWaits[spawnForks.indexOf(forks[0])];
                     if(walkClaims.length===f.children.length&&pause&&pause.targets.every(k=>compiled.has(k))&&
                         check(pause.half+4,0,2,0)&&check(pause.half+10,1,2,0)&&scriptRecordsModule.admitStagedEffects(plan,pause)){
@@ -3038,7 +3059,8 @@ if (javaDir) {
           const saved=menuText.backgroundMessageScopes.map(g=>g?.admitted??[]);
           menuText.finalizeBackgroundMessageSources(animationFence.intersects,r=>owns.has(r.parent),r=>{
             const x=compactReady.get(r.parent),c=x?.c;
-            return !!c&&r.source===c.source&&r.child===c.child&&r.runner===c.runner&&r.cart===c.cart&&
+            return !!c&&!sceneWalkClaims.some(w=>w.start<r.source+r.bytes.length&&r.source<w.end)&&
+              r.source===c.source&&r.child===c.child&&r.runner===c.runner&&r.cart===c.cart&&
               r.base===c.base&&r.end===c.end&&r.childCursor===c.childCursor&&r.continuation===c.continuation;
           });
           const groups=menuText.backgroundMessageScopes;
@@ -3083,12 +3105,37 @@ if (javaDir) {
               if(!scriptRecordsModule.admitStagedEffects(x.plan,
                   usesPeek?{...c,records:[...c.records,...continuationRecords]}:c))return false;
               if(usesPeek)pending.forEach(y=>{y.b.lines[y.i]="  "+y.replacement;});
+              if(usesPeek&&closes.length===1){
+                const forks=postCloseForks.filter(y=>y.z===closes[0]);
+                if(forks.length===1){
+                  const f=forks[0],walks=pairedWalks.filter(y=>y.f===f),compiled=x.compiled;
+                  if(walks.length===f.fork.children.length&&f.fork.targets.every(k=>compiled.has(k))&&
+                      walks.every(y=>y.proof.targets.every(k=>compiled.has(k)))){
+                    const sources=walks.flatMap(y=>y.proof.streams);
+                    const p=scriptMovementRead.prepare(pairedMovementReads.filter(q=>sources.some(y=>
+                      q.source===y.movement.start&&q.site===y.task.read&&q.guestId===y.object.id)),animationFence.intersects);
+                    const disjoint=sources.every((y,i)=>{
+                      const a=y.movement;
+                      return [...sceneWalkClaims,...sources.slice(i+1).map(z=>z.movement),
+                        {start:r.source,end:r.source+r.bytes.length}].every(b=>a.end<=b.start||b.end<=a.start);
+                    });
+                    if(disjoint&&p.cells.length===sources.length&&
+                        [...p.sites].every(([at,body])=>installedMovementReads.get(at)===body)&&
+                        scriptRecordsModule.admitStagedEffects(x.plan,
+                          {...f.fork,records:[...f.fork.records,...walks.flatMap(y=>y.proof.records)]})){
+                      sceneWalkClaims.push(...sources.map(y=>y.movement));
+                      scriptMovementCells.push(...p.cells);
+                    }
+                  }
+                }
+              }
               x.plan.standard.set(c.cart,c.child);
               c.records.forEach(q=>x.plan.commandStarts.add(q.offset));
               return true;
             });});
           }
         }
+        sceneWalkClaims.forEach(m=>animationFence.protect(m.start,m.end-m.start));
       }
     }
     if(worldLayout?.hasTileTransitionAssetCandidates){
