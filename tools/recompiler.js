@@ -2817,7 +2817,7 @@ if (javaDir) {
     experimentalLeaf=require("../experiments/scoped-leaf-foundation/leaf-proof").scopedEmitterPlan(rom,blocks,spec,translateThumb);
     if(!experimentalLeaf)throw new Error("cierre experimental Thumb no comprobado");
   }
-  const stagedMessageOwners=new Map(),scriptMovementCells=[],scriptEffectCells=[];
+  const stagedMessageOwners=new Map(),stagedScriptReaders=new Map(),scriptMovementCells=[],scriptEffectCells=[];
   let scriptSpecialCells=[],scriptCallCells=[],scriptSpecialInstalled=false,scriptCallInstalled=false;
   const installedMovementReads=new Map();
   function stageNativeMovement(plan,index,compiled,t,p,prefix=[]){
@@ -2870,7 +2870,10 @@ if (javaDir) {
               }
             });
             if(new Set(pending.map(x=>x.at)).size===effects.sites.size){
-              pending.forEach(({b,i,code})=>{b.lines[i]="  "+code;});
+              pending.forEach(({a,b,i,code})=>{
+              b.lines[i]="  "+code;
+              stagedScriptReaders.set(a,{plan,code});
+            });
               const e=effects.cells[0];
               scriptEffectCells.push(e);animationFence.protect(e.select,4);
               if(e.body){
@@ -2978,7 +2981,10 @@ if (javaDir) {
             });
             if(new Set(pending.map(x=>x.a)).size!==sites.size||
               !scriptRecordsModule.admitStagedEffects(plan,c))return;
-            pending.forEach(({b,i,code})=>{b.lines[i]="  "+code;});
+            pending.forEach(({a,b,i,code})=>{
+              b.lines[i]="  "+code;
+              stagedScriptReaders.set(a,{plan,code});
+            });
             if(c.messageCandidate){
               const key=c.messageCandidate.offset;
               stagedMessageOwners.set(key,stagedMessageOwners.has(key)?null:{c,plan,index,compiled});
@@ -3203,8 +3209,11 @@ if (javaDir) {
                                           const current=b.lines[i+1],line=`  ${code}`;
                                           // A fixed-operand proof may already own this exact byte reader.
                                           // Accept only a canonical same-plan hook, never a conflicting hook.
+                                          const owned=stagedScriptReaders.get(at);
+                                          const priorLine=`R[${d.reg}]=NativeScriptRecords.byte${idx}(g,R[${d.src}]+${d.plus});`;
                                           if(current!==`  ${translateThumb(h,at,null)}`&&
-                                              !(current===line&&scriptRecords.sites.get(at)===code))continue;
+                                              !(current===line&&scriptRecords.sites.get(at)===code)&&
+                                              !(owned?.plan===x.plan&&owned.code===priorLine&&current==="  "+priorLine))continue;
                                           changes.push({at,b,i:i+1,line});
                                         }
                                       });
