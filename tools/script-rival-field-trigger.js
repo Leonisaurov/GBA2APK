@@ -163,8 +163,18 @@ function discover(rom,{release,engine,worldPlans}={},isProtected=()=>false){
     }
     if(entries.some(p=>[...mapSpans,...occupied,...tiles.map(t=>[t.entry,12])].some(([q,n])=>over(p,1,q,n)))||
         allMotion.some(p=>[...occupied,...mapSpans].some(([q,n])=>over(p,2,q,n))))return null;
+    const persist=bl(sound+42),queue=bl(sound+48),pointer=lit(queue,1),nativeSave=release.removal?.n?.save;
+    const opening=eq(sound+24,[0x7800,0x3802,0x0600,0x0e00,0x2801,0xd907,0x2a01,0xd102,0x1c08])&&
+      eq(sound+46,[0x1c28])&&eq(sound+52,[0x2000,0xbc30,0xbc02,0x4708])&&ram(nativeSave,4)&&
+      lit(persist,1)===nativeSave&&eq(persist+2,[0x6809,0x8588,0x4770])&&ram(pointer,5)&&!(pointer&1)&&
+      eq(queue+2,[0x8008])&&lit(queue+4,1)===pointer+2&&eq(queue+6,[0x2000,0x8008])&&
+      lit(queue+10,1)===pointer+4&&eq(queue+12,[0x2001,0x7008,0x4770])&&isProtected(common,6)===false?
+        {offset:common,frontier:common+6,attribute:{at:sound+16,opcode:0x7802,reg:2,src:0},
+          records:[rec(common,"save-replace-lifecycle-state",[1],[0]),
+            rec(common+2,"queue-original-scene-song",[2,1],[h(common+3),b(common+5)])],
+          targets:[target(common),sound|1,persist|1,queue|1]}:null;
     return {kind:"rival-battle-coordinate-trigger",release,base,end,runner,group:choice.group,number:choice.number,header:choice.header,
-        events:choice.events,phase:{...phase},permanent,scratch,tiles,common,selectorAt,branches,entries,
+        events:choice.events,phase:{...phase},permanent,scratch,tiles,common,opening,selectorAt,branches,entries,
         records:tiles.flatMap(t=>t.records),targets:[...new Set(tiles.flatMap(t=>t.records.flatMap(r=>[r.target,...(r.nativeYield?[r.nativeYield.tag]:[])])))]};
 }
 function bindParser(q,parser){
@@ -180,4 +190,56 @@ function bindParser(q,parser){
     }
     return {kind:"rival-coordinate-to-trainer",trigger:q,parser,bindings};
 }
-module.exports={discover,bindParser};
+// Scope the original tile prefix without retaining the old species scratch
+// value: SETVAR replaces that lane natively during this very prefix.
+function emitGate(q,t,stage="tile"){
+    const rel=q?.release,rem=rel?.removal,n=rem?.n,give=rel?.dialogue?.reward?.give,select=rem?.custody?.selector;
+    if(q?.kind!=="rival-battle-coordinate-trigger"||rel?.kind!=="starter-rival-field-release"||
+        rem?.kind!=="rival-removal-state-proof"||give?.kind!=="starter-give-native"||
+        !q.tiles?.includes(t)||!["tile","opening"].includes(stage)||
+        (stage==="opening"&&(q.opening?.offset!==q.common||q.opening.frontier!==q.common+6))||
+        !q.branches?.some(b=>b.selector===select)||
+        !["base","end","runner"].every(k=>q[k]===rel[k]&&rel[k]===rem[k])||
+        !Number.isInteger(t.entry)||!Number.isInteger(t.x)||t.x<0||t.x>127||!Number.isInteger(t.y)||t.y<0||t.y>127||
+        !Number.isInteger(t.z)||t.z<1||t.z>15||!Number.isInteger(q.group)||q.group<0||q.group>255||
+        !Number.isInteger(q.number)||q.number<0||q.number>255||!Number.isInteger(q.events)||!Number.isInteger(t.lane)||t.lane<1||t.lane>3||
+        !Number.isInteger(rel.flag?.offset)||rel.flag.offset<4||rel.flag.offset>=0x6000||!ram(rel.flag.mode,1)||
+        !ram(rel.ctx,104)||(rel.ctx&3)||!ram(n?.save,4)||(n.save&3)||!ram(n.arena,576)||(n.arena&3)||
+        !ram(n.headerRam,28)||(n.headerRam&3)||!ram(give.native?.count,1)||!ram(give.native?.storage,100)||
+        give.records?.[0]?.operands?.[1]!==5||
+        ![q.phase?.variable,q.permanent,q.scratch].every(v=>Number.isInteger(v)&&v>=0x4000&&v<0x8000)||
+        q.phase.value!==3||q.phase.variable===q.permanent)return null;
+    const world=(q.group|(q.number<<8)),tag=255|(q.number<<8)|(q.group<<16),
+        pos=t.x|(t.y<<16),internal=(t.x+7)|((t.y+7)<<16),
+        phase=2*q.phase.variable-0x7000,hold=2*q.permanent-0x7000,lane=2*q.scratch-0x7000,
+        alt=rel.taken?.records?.[0]?.operands,whenSet=alt&&alt[0]>=0x4000&&alt[0]<0x8000&&alt[1]===1?2*alt[0]-0x7000:0,
+        flag=rel.flag.offset,limit=Math.max(phase,hold,lane,flag,whenSet)+2,
+        lo=stage==="opening"?q.common:t.entry,hi=stage==="opening"?q.common+5:t.entry+10,
+        checkLane=stage==="opening"?q.common:t.entry+6,
+        hex=v=>"0x"+(v>>>0).toString(16);
+    return name=>[
+        "private static boolean "+name+"(Game g){int sp=g.R[13],d="+hex(rel.ctx)+"-sp;",
+        "if((sp&3)!=0||!(sp>=0x02000000&&sp<=0x0203fffc||sp>=0x03000000&&sp<=0x03007ffc)||",
+        "!g.copyStackWordAvailable(d)||!g.copyStackWordAvailable(d+8)||!g.copyStackWordAvailable(d+92)||!g.copyStackWordAvailable(d+96)||",
+        "(g.copyStackWord(d)&65535)!=256||g.copyStackWord(d+92)!="+hex(q.base)+"||g.copyStackWord(d+96)!="+hex(q.end)+")return false;",
+        "int pc=g.copyStackWord(d+8);if(pc<"+hex(lo)+"||pc>"+hex(hi)+"||",
+        "!g.copyStackWordAvailable("+hex(n.save)+"-sp)||!g.copyStackWordAvailable("+hex(n.headerRam+4)+"-sp)||",
+        "g.copyStackWord("+hex(n.headerRam+4)+"-sp)!="+hex(q.events)+")return false;",
+        "int save=g.copyStackWord("+hex(n.save)+"-sp);if((save&3)!=0||save<0x02000000||save>0x02040000-"+limit+"||",
+        "!g.copyStackWordAvailable(save-sp)||!g.copyStackWordAvailable(save+4-sp)||",
+        "!g.copyStackWordAvailable(((save+"+phase+")&~3)-sp)||!g.copyStackWordAvailable(((save+"+hold+")&~3)-sp)||",
+        "g.copyStackWord(save-sp)!="+hex(pos)+"||(g.copyStackWord(save+4-sp)&65535)!="+hex(world)+"||",
+        "g.rh(save+"+phase+")!=3||g.rh(save+"+hold+")!="+select+"||g.rb("+hex(give.native.count)+")!=1||g.rb("+hex(give.native.storage+84)+")!=5)return false;",
+        "if(g.rb("+hex(rel.flag.mode)+")!=0||!g.copyStackWordAvailable(((save+"+flag+")&~3)-sp)||",
+        "(pc>="+hex(checkLane)+"&&(!g.copyStackWordAvailable(((save+"+lane+")&~3)-sp)||g.rh(save+"+lane+")!="+t.lane+")))return false;",
+        "if((g.rb(save+"+flag+")&"+rel.flag.mask+")!=0&&"+(whenSet?
+          "(!g.copyStackWordAvailable(((save+"+whenSet+")&~3)-sp)||g.rh(save+"+whenSet+")!=1)":"true")+")return false;",
+        "int players=0;for(int i=0;i<16;i++){int at="+hex(n.arena)+"+36*i-sp;",
+        "if(!g.copyStackWordAvailable(at))return false;if((g.copyStackWord(at)&1)==0)continue;",
+        "if(!g.copyStackWordAvailable(at+8))return false;int a=g.copyStackWord(at+8);",
+        "if((a&0xffffff)!="+hex(tag)+")continue;if(++players!=1||(a>>>28)!="+t.z+
+          "||!g.copyStackWordAvailable(at+16)||g.copyStackWord(at+16)!="+hex(internal)+")return false;}",
+        "return players==1;}"
+    ].join("\n");
+}
+module.exports={discover,bindParser,emitGate};

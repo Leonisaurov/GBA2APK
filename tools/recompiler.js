@@ -679,6 +679,7 @@ const starterRivalApproachModule=starterRewardModule?require("./script-starter-r
 const starterRivalDialogueModule=starterRivalApproachModule?require("./script-starter-rival-dialogue"):null;
 const starterRivalRemovalModule=starterRivalDialogueModule?require("./script-rival-removal-proof"):null;
 const starterRivalReleaseModule=starterRivalRemovalModule?require("./script-starter-rival-release"):null;
+const starterRivalTriggerModule=starterRivalReleaseModule?require("./script-rival-field-trigger"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
@@ -736,7 +737,7 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
         {nickname,prior:rival,phases:continuation,previous:q.x.z.f.x.c.proof,catalog:q.catalog}):null;
       const rivalDialogue=approach&&selection&&placement?starterRivalDialogueModule.discover(rom,
         {approach,selection,placement,catalog:q.catalog,decode:require("./menu-text-lowering").decode}):null;
-      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give,reward,nickname,approach,rivalDialogue,rivalPlacement:placement};
+      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give,reward,nickname,approach,rivalDialogue,rivalPlacement:placement,rivalEngine:q.engine};
     }):[];
   const linked=pairRecords?{third,fourth,terminal,pairRecords,choice,confirm,selection,prompts,catalog:q.catalog}:null;
   return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose,rival,linked}];
@@ -4268,6 +4269,42 @@ if (javaDir) {
                                                                         for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=rPlan[k];
                                                                         for(const {b,n,shared} of edits)b.lines[n]="  "+(shared?
                                                                           body.replace("v<0?g.rb(p):",`v<0?NativeScriptRecords.byte${idx}(g,p):`):body);
+                                                                        const triggers=released.map((release,k)=>starterRivalTriggerModule.discover(rom,
+                                                                          {release,engine:prompts[k].rivalEngine,worldPlans:worldLayout.plans},reserved));
+                                                                        const firstTrigger=triggers[0];
+                                                                        if(firstTrigger&&triggers.every(t=>t&&t.tiles.length===3&&t.common===firstTrigger.common&&
+                                                                            t.targets.every(target=>compiled.has(target)))&&
+                                                                            ok(d.reward.half+4,0,2)&&ok(d.reward.half+10,1,2)){
+                                                                          const groups=firstTrigger.tiles.map((tile,i)=>{
+                                                                            const gates=triggers.map(t=>t.tiles[i].entry===tile.entry?
+                                                                              starterRivalTriggerModule.emitGate(t,t.tiles[i]):null);
+                                                                            return {records:tile.records,render:gates.every(f=>typeof f==="function")?each(gates):null};
+                                                                          });
+                                                                          if(groups.every(x=>x.render)&&publish(groups)&&firstTrigger.opening&&
+                                                                              triggers.every(t=>t.opening?.offset===firstTrigger.opening.offset&&
+                                                                                t.opening.targets.every(k=>compiled.has(k)))){
+                                                                            const s=firstTrigger.opening.attribute,
+                                                                              want=`R[${s.reg}]=NativeScriptRecords.byte${idx}(g,R[${s.src}]);`,
+                                                                              raw=translateThumb(s.opcode,s.at,null),edits=[];
+                                                                            let matched=false,foreign=false;
+                                                                            if(raw&&romU16(s.at-ROM_BASE)===s.opcode)for(const b of blocks){
+                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                              for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(
+                                                                                  `  /* 0x${s.at.toString(16)}:`)){
+                                                                                const code=b.lines[n+1].trim();
+                                                                                if(code===raw)edits.push({b,n:n+1});
+                                                                                else if(code===want||code===want.replace(`R[${s.src}]);`,`R[${s.src}]+0);`))matched=true;
+                                                                                else foreign=true;
+                                                                              }
+                                                                            }
+                                                                            const gates=triggers.flatMap(t=>t.tiles.map(tile=>
+                                                                              starterRivalTriggerModule.emitGate(t,tile,"opening")));
+                                                                            if(!foreign&&(matched||edits.length)&&gates.every(f=>typeof f==="function")&&
+                                                                                publish([{records:firstTrigger.opening.records,render:each(gates)}])){
+                                                                              for(const {b,n} of edits)b.lines[n]="  "+want;
+                                                                            }
+                                                                          }
+                                                                        }
                                                                       }
                                                                     }
                                                                   }
@@ -4334,8 +4371,39 @@ if (javaDir) {
       if(installed)animationFence.protect(source,8);
     }
   }
+  let questNameOutput=null;
+  if(noCartridge){
+    const questModule=require("./quest-log-scratch-name"),
+      compiled=new Set(blocks.filter(b=>b.aliasOf===undefined).map(b=>b.key));
+    const candidates=[];
+    for(const key of compiled){
+      if(!(key&1))continue;
+      const q=questModule.prepare(rom,key-1,(a,n)=>animationFence?.intersects(a,n)??false);
+      if(q&&q.targets.every(t=>compiled.has(t)))candidates.push(q);
+    }
+    if(candidates.length===1){
+      const q=candidates[0],old=translateThumb(0x7818,q.site,null),edits=[];
+      let foreign=false;
+      for(const b of blocks){
+        if(!(b.key&1)||b.aliasOf!==undefined)continue;
+        for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(`  /* 0x${q.site.toString(16)}:`)){
+          const body=b.lines[n+1].trim();
+          if(body===old||/^R\[0\]=NativeScriptStarterAcquisition\.name\(g,R\[3\],\d+\);$/.test(body))
+            edits.push({b,n:n+1,body});
+          else foreign=true;
+        }
+      }
+      if(!foreign&&edits.length){
+        for(const {b,n,body} of edits)b.lines[n]=
+          `  {int v=NativeQuestLogScratchName.${q.name}(g,R[3]);if(v>=0)R[0]=v;else{ ${body} }}`;
+        questNameOutput="package com.gba2apk.game;\nfinal class NativeQuestLogScratchName {\n"+
+          questModule.source(q)+"\n}\n";
+      }
+    }
+  }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
+  if(questNameOutput)fs.writeFileSync(path.join(javaDir,"NativeQuestLogScratchName.java"),questNameOutput,{flag:"wx"});
   if(maxmodEvents?.emit)maxmodEvents.emit(javaDir);
   maxmodDirectoryModule?.emit(javaDir,maxmodDirectory);
   maxmodInstrumentModule?.emit(javaDir,maxmodInstrument);

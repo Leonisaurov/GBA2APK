@@ -128,6 +128,7 @@ jobs:
           node tools/tests/starter-species-growth.js --jvm
           node tools/tests/script-starter-moves.js
           node tools/tests/script-starter-species-name.js --jvm
+          node tools/tests/quest-log-scratch-name.js
           node tools/tests/starter-experience-proof.js
           node tools/tests/starter-level-read-proof.js
           node tools/tests/starter-origin-version.js
@@ -139,6 +140,7 @@ jobs:
           node tools/tests/arm-word-burst-copy-proof.js
           node tools/tests/arm-burst-interworking-proof.js
           node tools/tests/arm-burst-audit.js
+          node tools/tests/queued-tile-checkpoint-gate.js --jvm
           node tools/tests/starter-species-tail.js --jvm
           node tools/tests/starter-national-dex.js --jvm
           node tools/tests/script-starter-stats.js
