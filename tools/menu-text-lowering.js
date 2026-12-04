@@ -155,13 +155,15 @@ function prepareBackgroundMessageSources(rom,roots){
             ...(direct?{direct:true,ctx,base,end,runner,handler,word:ROM+word}:{}),
             ...(compact?{kind,cart,base,end,runner,handler,childCursor,continuation}:{}),
             links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111],
-            ...(buffered?{bufferedNameProducer:root.bufferedNameProducer}:{})};
+            ...(buffered?{bufferedNameProducer:root.bufferedNameProducer}:{}),
+            ...(root.mixedRival!==undefined||root.mixedRivalBuffer!==undefined?
+                {mixedRival:root.mixedRival,mixedRivalBuffer:root.mixedRivalBuffer}:{})};
         if(extended){
             const transport=require("./native-placeholder-transport");
             const proposed=transport.prepare(rom,row,()=>false);
             if(!proposed)continue;
             row.extended=true;
-            row.defaultSpans=proposed.buffered?[]:[proposed.proof.defaultMale,proposed.proof.defaultOther]
+            row.defaultSpans=proposed.buffered&&!proposed.mixedRival?[]:[proposed.proof.defaultMale,proposed.proof.defaultOther]
                 .map(r=>[r.source,r.source+r.bytes.length]);
         }
         if(objectChoice)row.objectChoice=true;
@@ -1909,9 +1911,50 @@ function sameDirectRewardRow(a,b){return !!a&&!!b&&directRewardFields.every(k=>a
 // Qualify just this row, then restore every pre-existing native renderer
 // row by identity. The caller checks installed printer byte sites before
 // publishing; qualification does not write any script/data bytes.
+function ordinaryDirectRow(a,b){return !a?.mixedRival&&!b?.mixedRival&&sameDirectRewardRow(a,b);}
 function qualifyDirectRewardMessage(menuText,nomination,reserved,rendererPresent){
     if(nomination?.direct!==true)return null;
-    return qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,sameDirectRewardRow,true);
+    return qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,ordinaryDirectRow,true);
+}
+// Native mixed direct messages require a separate buffer proof and primary
+// field VM identity. A direct reward nomination cannot authorize this row.
+function directRivalMessage(dialogue,field,bufferProof){
+    const r=dialogue?.records,a=dialogue?.approach,b=dialogue?.buffer,m=r?.[6],w=r?.[7],
+        d=dialogue?.direct,t=dialogue?.directText,ctx=field?.ctx;
+    if(dialogue?.kind!=="starter-rival-dialogue"||a?.kind!=="starter-rival-approach"||
+        dialogue.offset!==a.frontier||dialogue.reward!==a.reward||
+        !["base","end","runner"].every(k=>dialogue[k]===field?.[k])||
+        !Number.isInteger(ctx)||(ctx&3)||!(ctx>=0x02000000&&ctx<=0x02040000-124||
+            ctx>=0x03000000&&ctx<=0x03008000-124)||
+        r?.length!==8||!b||b!==r[5]||b.kind!=="buffer-rival-starter-species"||
+        b.params?.join()!=="1,2"||b.operands?.length!==2||b.operands[0]!==0||b.offset!==dialogue.offset+15||
+        b.offset+4!==m?.offset||m.kind!=="message"||m.params?.join()!=="4"||m.operands?.length!==1||!(m.target&1)||
+        w?.kind!=="message-wait"||w.offset!==m.offset+5||w.params?.length!==0||w.operands?.length!==0||
+        d?.offset!==m.offset||d.source!==m.operands[0]||d.cursor!==w.offset||dialogue.frontier!==w.offset+1||
+        t?.source!==d.source||!Number.isInteger(t.width)||t.width<2||t.width>160||t.end!==t.source+t.width||
+        t.placeholders?.join()!=="6,2"||
+        bufferProof?.kind!=="rival-starter-buffer-copy"||bufferProof.rival!==dialogue||
+        bufferProof.base!==dialogue.base||bufferProof.end!==dialogue.end||bufferProof.cursor!==m.offset||
+        !Number.isInteger(bufferProof.mode))return null;
+    return {direct:true,parent:m.offset,source:d.source,handler:m.target-1,runner:dialogue.runner,
+        base:dialogue.base,end:dialogue.end,ctx,bufferedNameProducer:b.offset,
+        mixedRival:dialogue,mixedRivalBuffer:bufferProof};
+}
+function sameDirectRivalRow(a,b){
+    return sameDirectRewardRow(a,b)&&a.direct===true&&a.mixedRival?.kind==="starter-rival-dialogue"&&
+        a.mixedRival===b.mixedRival&&a.mixedRivalBuffer===b.mixedRivalBuffer;
+}
+function mixedTransport(r,n){
+    return r?.transport?.mixedRival&&r.transport.ctx===n.ctx&&r.transport.cursor===n.parent+5&&
+        r.transport.size?.names?.map(x=>x.id).join()==="6,2"&&r.bytes?.length===n.mixedRival.directText.width;
+}
+function qualifyDirectRivalMessage(menuText,nomination,reserved,rendererPresent){
+    if(!sameDirectRivalRow(nomination,nomination))return null;
+    return qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,sameDirectRivalRow,true,r=>mixedTransport(r,nomination));
+}
+function retainDirectRivalMessage(menuText,dialogue,nomination,selected,plan,owner){
+    if(!dialogue||nomination?.mixedRival!==dialogue||!mixedTransport(selected?.r,nomination))return false;
+    return retainDirectMessage(menuText,dialogue.records[6],nomination,selected,plan,owner,sameDirectRivalRow);
 }
 const nicknameFields=["kind","parent","source","handler","runner","base","end","child","cart",
     "childCursor","continuation","bufferedNameProducer"];
@@ -1923,7 +1966,7 @@ function qualifyNicknameMessage(menuText,nomination,reserved,rendererPresent){
     if(!sameNicknameRow(nomination,nomination))return null;
     return qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,sameNicknameRow,false);
 }
-function qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,matches,direct){
+function qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,matches,direct,transportReady=r=>r.transport?.buffered){
     const groups=menuText?.backgroundMessageScopes;
     if(!nomination||!groups?.length||typeof reserved!=="function"||typeof rendererPresent!=="function")return null;
     const prior=groups.map(g=>g?.admitted??[]),old=prior.flat();
@@ -1933,7 +1976,7 @@ function qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,mat
     try{
         const eligible=r=>matches(r,nomination);
         menuText.finalizeBackgroundMessageSources(fence,direct?eligible:()=>false,direct?()=>false:eligible);
-        selected=groups.flatMap((g,i)=>(g?.admitted??[]).filter(r=>eligible(r)&&r.transport?.buffered)
+        selected=groups.flatMap((g,i)=>(g?.admitted??[]).filter(r=>eligible(r)&&transportReady(r))
             .map(r=>({r,i})));
     }finally{groups.forEach((g,i)=>{if(g)g.admitted=prior[i];});}
     if(selected.length!==1||!rendererPresent(selected[0].r,selected[0].i))return null;
@@ -1946,8 +1989,11 @@ function qualifyBufferedMessage(menuText,nomination,reserved,rendererPresent,mat
 // Bind an independently published message to the identical scoped owner
 // on opcode AND four pointer bytes. This never admits a command itself.
 function retainDirectRewardMessage(menuText,reward,nomination,selected,plan,owner){
-    const m=reward?.records?.[2],r=selected?.r,g=menuText?.backgroundMessageScopes?.[selected?.i];
-    if(!sameDirectRewardRow(r,nomination)||!r.transport?.buffered||!g?.rows?.some(x=>sameDirectRewardRow(x,r))||
+    return retainDirectMessage(menuText,reward?.records?.[2],nomination,selected,plan,owner,ordinaryDirectRow);
+}
+function retainDirectMessage(menuText,m,nomination,selected,plan,owner,matches){
+    const r=selected?.r,g=menuText?.backgroundMessageScopes?.[selected?.i];
+    if(!matches(r,nomination)||!r.transport?.buffered||!g?.rows?.some(x=>matches(x,r))||
         !Number.isInteger(owner?.plan)||owner.plan<0||!Number.isInteger(owner?.index)||owner.index<0||
         typeof plan?.byteOwnerCode?.[owner.index]!=="function"||!m||m.offset!==r.parent||m.target!==r.handler+1||
         m.kind!=="message"||m.params?.join()!=="4"||m.operands?.length!==1||m.operands[0]!==r.source||
@@ -1985,4 +2031,4 @@ function retainNicknameMessage(menuText,nick,selected,plan,owner){
     g.admitted=[...g.admitted,{...r,scriptOwner:owner}];
     return true;
 }
-module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads,prepareBackgroundMessageSources,finalizeBackgroundMessageSources,backgroundMessageMethod,directRewardMessage,qualifyDirectRewardMessage,retainDirectRewardMessage,qualifyNicknameMessage,retainNicknameMessage};
+module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads,prepareBackgroundMessageSources,finalizeBackgroundMessageSources,backgroundMessageMethod,directRewardMessage,qualifyDirectRewardMessage,retainDirectRewardMessage,qualifyNicknameMessage,retainNicknameMessage,directRivalMessage,qualifyDirectRivalMessage,retainDirectRivalMessage};

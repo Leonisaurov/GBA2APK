@@ -342,9 +342,21 @@ Un arranque en frío con una copia del guardado también confirmó la
 entrega y conservó el guardado original; esa prueba se detuvo después
 del premio, en F11324. Una prueba reanudada posterior dibujó completo
 el mensaje de entrega y pasó la espera de la fanfarria sin otra pulsación.
-El cuadro F11682 se detuvo antes de que se dibujara el siguiente diálogo.
-Falta probar una partida nueva, combate y Guardar/Continuar. Los casos se ejecutan en el arnés JVM sin cargar la
-ROM, no en un dispositivo Android.
+El menú original de apodo recibió No; el rival caminó, mostró su primer
+diálogo y retiró su Poké Ball por la rutina nativa. El mensaje de que
+recibió su inicial ya se dibuja completo; el arnés se detiene antes de
+la segunda fanfarria. Aún no se ha verificado el primer combate ni un
+guardado después de recibir al inicial. Los casos se ejecutan en el arnés JVM sin cargar la ROM, no en
+un dispositivo Android.
+
+Una ruta independiente arrancó sin batería ni estado, completó el prólogo,
+entró al dormitorio y distinguió un movimiento frente al control sin
+botones. Guardar desde el menú normal escribió una generación completa.
+Un proceso nuevo cargó solamente esa batería, mostró Continuar, restauró
+la posición y permitió moverse. El control sin batería fue a partida
+nueva. Un segundo Guardar conservó la generación anterior; otro
+arranque con esa batería restauró la posición más reciente. No se
+modificó el guardado original.
 
 ## Mezcla de Direct Sound
 

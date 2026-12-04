@@ -310,12 +310,29 @@ function emitMixedRival(p,name,owner){
 // native field. Qualify only an independently admitted FD02 renderer with
 // the original printer, helper and both nested calls. A compact caller
 // supplies its separately proved field VM context (not the special VM).
-function preparePackedTextOption(rom,row,isProtected,fieldContext){
-    const q=row?.transport,links=row?.links,body=links?.[0]-11,direct=q?.direct===true,
+function preparePackedTextOption(rom,row,isProtected,fieldContext,dialogue){
+    const t=row?.transport,intro=dialogue?.intro,rival=dialogue!==undefined,records=intro?.records;
+    if(rival&&(
+        dialogue?.kind!=="starter-rival-dialogue"||dialogue.approach?.kind!=="starter-rival-approach"||
+        dialogue.offset!==dialogue.approach.frontier||dialogue.reward!==dialogue.approach.reward||
+        row?.kind!=="compact"||row.direct||!row.extended||
+        !t||t.direct!==undefined||t.buffered||t.size?.names?.map(n=>n.id).join()!=="6"||
+        !["base","end","runner"].every(k=>row[k]===dialogue[k]&&fieldContext?.[k]===row[k])||
+        !["parent","child","source","cart","childCursor","continuation"].every(k=>row[k]===intro?.[k])||
+        t.source!==row.source||t.bytes!==row.bytes||t.childCursor!==row.childCursor||
+        t.continuation!==row.continuation||t.base!==row.base||t.end!==row.end||
+        t.links?.join()!==row.links?.join()||
+        dialogue.introText?.source!==row.source||dialogue.introText?.width!==row.bytes.length||
+        dialogue.introText?.placeholders?.join()!=="6"||intro.parent!==dialogue.offset+2||
+        intro.continuation!==dialogue.remove?.offset||records?.length!==6||
+        records[0]!==dialogue.records?.[1]||records[1]!==dialogue.records?.[2]||
+        records[2]?.kind!=="message"||records[2].offset!==row.child||
+        records[2].target!==(row.handler|1)||records[2].operands?.join()!=="0"))return null;
+    const q=rival?{...t,direct:false,cursor:t.childCursor,ret:t.continuation}:t,links=row?.links,body=links?.[0]-11,direct=q?.direct===true,
         compact=q?.direct===false&&row?.kind==="compact"&&!row.direct&&q.cursor===row.childCursor&&
             q.cursor===row.child+5&&q.ret===row.continuation&&q.ret===row.parent+8,
-        ctx=direct?q.ctx:fieldContext;
-    if(!q?.buffered||(direct?row.direct!==true:!compact)||q.source!==row.source||
+        ctx=direct?q.ctx:rival?fieldContext?.ctx:fieldContext;
+    if((!rival&&!q?.buffered)||(direct?row.direct!==true:!compact)||q.source!==row.source||
         !Array.isArray(links)||links.length!==4||typeof isProtected!=="function"||
         !Number.isInteger(ctx)||!ram(ctx,124)||(ctx&3))return null;
     const fit=(p,n)=>Number.isInteger(p)&&p>=ROM+0xc0&&p<=ROM+rom.length-n;
@@ -359,7 +376,7 @@ function preparePackedTextOption(rom,row,isProtected,fieldContext){
         if((v&15)>3||(v>>>4)>3)return null;
         bytes.push(v);
     }
-    return {name:"packedTextOption"+row.parent.toString(16),site:entry+22,bank:bank.v,bytes,ctx,cursor:q.cursor,direct,ret:q.ret,source:row.source,
+    return {name:"packedTextOption"+row.parent.toString(16),site:entry+22,bank:bank.v,bytes,ctx,cursor:q.cursor,direct,rival,ret:q.ret,source:row.source,
         base:q.base,end:q.end,mode:mode.v,savedOption:savedOption.v,actorSlot:actorSlot.v,actorArena:actorArena.v,
         links:[(caller+68)|1,(helper+32)|1,(body+16)|1,links[1],links[2],links[3]]};
 }
@@ -373,7 +390,7 @@ function emitPackedTextOption(p,owner){
         `   g.copyStackWord(40)!=${hex(p.ctx)}||g.copyStackWord(44)!=${e}||g.copyStackWord(48)!=${hex(p.ctx)}||g.copyStackWord(52)!=${f})return -1;`,
         ...(p.direct?["if((g.copyStackWord(d)&65535)!=256)return -1;"]:[
             "int active=g.copyStackWord(d),depth=active&255;",
-            `if(depth<1||depth>19||(active&0xff00)!=0x100||g.copyStackWord(d+8+4*depth)!=${hex(p.ret)}||`,
+            `if(${p.rival?"depth!=1":"depth<1||depth>19"}||(active&0xff00)!=0x100||g.copyStackWord(d+8+4*depth)!=${hex(p.ret)}||`,
             `   g.copyStackWord(d+100)!=${hex(p.source)})return -1;`]),
         `if(g.copyStackWord(d+8)!=${hex(p.cursor)}||`,
         `   g.copyStackWord(d+92)!=${hex(p.base)}||g.copyStackWord(d+96)!=${hex(p.end)}||`,

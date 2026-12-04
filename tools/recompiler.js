@@ -677,6 +677,7 @@ const starterGiveModule=starterAcquisitionModule?require("./script-starter-give"
 const starterRewardModule=starterGiveModule?require("./script-starter-reward"):null;
 const starterRivalApproachModule=starterRewardModule?require("./script-starter-rival-approach"):null;
 const starterRivalDialogueModule=starterRivalApproachModule?require("./script-starter-rival-dialogue"):null;
+const starterRivalRemovalModule=starterRivalDialogueModule?require("./script-rival-removal-proof"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
@@ -734,7 +735,7 @@ const originalMapTransitions=postDoorStates.flatMap(q=>{
         {nickname,prior:rival,phases:continuation,previous:q.x.z.f.x.c.proof,catalog:q.catalog}):null;
       const rivalDialogue=approach&&selection&&placement?starterRivalDialogueModule.discover(rom,
         {approach,selection,placement,catalog:q.catalog,decode:require("./menu-text-lowering").decode}):null;
-      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give,reward,nickname,approach,rivalDialogue};
+      return {...x,result,hideNo,hideYes,noTail,remove,custody,narration,tail,give,reward,nickname,approach,rivalDialogue,rivalPlacement:placement};
     }):[];
   const linked=pairRecords?{third,fourth,terminal,pairRecords,choice,confirm,selection,prompts,catalog:q.catalog}:null;
   return [{q,warp,tail,orientation,lifecycle,walk,placement,continuation,music,dialogue,dialogueClose,secondText,secondClose,rival,linked}];
@@ -805,13 +806,21 @@ const postTextSources=originalMapTransitions.flatMap(c=>c.linked?.prompts.flatMa
   runner:q.runner,base:q.base,end:q.end,cart:q.cart,childCursor:q.childCursor,continuation:q.continuation
 }]:[])??[]);
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
-const starterRewardTextByReceipt=new Map(),starterFieldByReceipt=new Map();
+const starterRewardTextByReceipt=new Map(),starterFieldByReceipt=new Map(),starterRivalTextByReceipt=new Map();
 if(menuTextModule)for(const {q,linked} of originalMapTransitions){
   const field=objectChoiceModule?.interactionContext(rom,linked?.choice),previous=q.x.z.f.x.c.launch;
   if(!field||!previous||!["base","end","runner"].every(k=>field[k]===previous[k]))continue;
-  for(const {reward} of linked?.prompts??[]){
+  for(const [pi,{reward,rivalDialogue}] of (linked?.prompts??[]).entries()){
     const proposal=menuTextModule.directRewardMessage(reward,{...previous,ctx:field.ctx});
-    if(proposal){starterRewardTextByReceipt.set(reward,proposal);starterFieldByReceipt.set(reward,field);}
+    if(proposal){
+      starterRewardTextByReceipt.set(reward,proposal);
+      starterFieldByReceipt.set(reward,field);
+      if(pi===0&&rivalDialogue&&menuTextModule.directRivalMessage){
+        const buffer=starterBufferModule.prepareRival(rom,rivalDialogue,()=>false);
+        const proof=buffer&&menuTextModule.directRivalMessage(rivalDialogue,field,buffer);
+        if(proof)starterRivalTextByReceipt.set(rivalDialogue,proof);
+      }
+    }
   }
 }
 const starterNicknameSources=originalMapTransitions.flatMap(x=>x.linked?.prompts
@@ -821,7 +830,7 @@ const starterRivalIntroSources=originalMapTransitions.flatMap(x=>x.linked?.promp
   return c?[{kind:"compact",extended:true,rivalIntro:true,parent:c.parent,child:c.child,source:c.source,
     handler:c.messageHandler,runner:c.runner,base:c.base,end:c.end,cart:c.cart,childCursor:c.childCursor,continuation:c.continuation}]:[];
 })??[]);
-const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources,...extendedTextSources,...choiceTextSources,...postTextSources,...starterRewardTextByReceipt.values(),...starterNicknameSources,...starterRivalIntroSources]):null;
+const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources,...extendedTextSources,...choiceTextSources,...postTextSources,...starterRewardTextByReceipt.values(),...starterNicknameSources,...starterRivalIntroSources,...starterRivalTextByReceipt.values()]):null;
 const separateNameData=menuText?.backgroundMessageScopes?.flatMap(g=>
   g?.rows.flatMap(r=>r.defaultSpans??[])??[])??[];
 const overlapsTypedName=(site,width)=>separateNameData.some(([a,b])=>site<b&&a<site+width);
@@ -2557,7 +2566,7 @@ if (javaDir) {
     ...(y.linked?.selection?.targets??[]),...(y.linked?.prompts.flatMap(x=>[...x.menu.targets,...(x.result?.targets??[]),...(x.hideNo?.targets??[]),
       ...(x.hideYes?.targets??[]),...(x.noTail?.targets??[]),...(x.remove?.targets??[]),
       ...(x.narration?.records.map(r=>r.target)??[]),...(x.narration?.nativeYields.map(n=>n.tag)??[]),
-      ...(x.tail?.targets??[]),...(x.give?.targets??[]),...(x.reward?.targets??[]),...(x.reward?.records.filter(r=>r.nativeYield).map(r=>r.nativeYield.tag)??[]),...(x.nickname?.targets??[]),...(x.approach?.targets??[]),...(x.rivalDialogue?.targets??[])])??[])]),...(portraitOam?.plans.map(p=>p.callback)??[]),...(starterMovePlan?.targets??[]),...(starterStatsPlan?.targets??[]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+      ...(x.tail?.targets??[]),...(x.give?.targets??[]),...(x.reward?.targets??[]),...(x.reward?.records.filter(r=>r.nativeYield).map(r=>r.nativeYield.tag)??[]),...(x.nickname?.targets??[]),...(x.approach?.targets??[]),...(x.rivalDialogue?.targets??[]),...(x.rivalDialogue?.records.filter(r=>r.nativeYield).map(r=>r.nativeYield.tag)??[])])??[])]),...(portraitOam?.plans.map(p=>p.callback)??[]),...(starterMovePlan?.targets??[]),...(starterStatsPlan?.targets??[]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -4082,15 +4091,17 @@ if (javaDir) {
                                           const renderIntro=name=>readers.map((f,k)=>f(name+"_"+k)).concat(
                                             `private static boolean ${name}(Game g){return ${readers.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n");
                                           const state=d.stateRead,read=`R[${state.reg}]=NativeScriptRecords.byte${idx}(g,R[${state.src}]);`,
-                                            oldRow=installedMovementReads.get(state.at),stateBody=translateThumb(0x780a,state.at,null),stateHooks=[];
-                                          if(stateBody&&oldRow===undefined)for(const b of blocks){
+                                            stateBody=translateThumb(0x780a,state.at,null),stateHooks=[];
+                                          let already=false,foreign=false;
+                                          if(stateBody&&romU16(state.at-ROM_BASE)===0x780a)for(const b of blocks){
                                             if(!(b.key&1)||b.aliasOf!==undefined)continue;
-                                            for(let j=0;j+1<b.lines.length;j++)if(
-                                                b.lines[j].startsWith(`  /* 0x${state.at.toString(16)}:`)&&
-                                                b.lines[j+1]===`  ${stateBody}`)stateHooks.push({b,n:j+1});
+                                            for(let j=0;j+1<b.lines.length;j++)if(b.lines[j].startsWith(`  /* 0x${state.at.toString(16)}:`)){
+                                              if(b.lines[j+1]===`  ${stateBody}`)stateHooks.push({b,n:j+1});
+                                              else if(b.lines[j+1]==="  "+read)already=true;
+                                              else foreign=true;
+                                            }
                                           }
-                                          if(readers.every(f=>typeof f==="function")&&
-                                              (stateHooks.length||scriptRecords.sites.get(state.at)===read)){
+                                          if(readers.every(f=>typeof f==="function")&&!foreign&&(stateHooks.length||already)){
                                             const keeper=groups.map(g=>g?.admitted??[]),oldTexts=keeper.flat(),
                                               matches=r=>r.kind==="compact"&&r.extended&&!r.bufferedNameProducer&&
                                                 r.parent===c.parent&&r.source===c.source&&r.child===c.child&&r.cart===c.cart&&
@@ -4117,8 +4128,13 @@ if (javaDir) {
                                               const alias=own&&(unowned||scriptRecordsModule.appendExactScopedAlias(kPlan,
                                                 {base:d.base,end:d.end,records:shared,priorOwner:prior,planIndex:idx,render:renderIntro}));
                                               const edge=helper.proveParent(rom,{compact:c,wait:d.remove}),parentOld=edge&&installedCompactPeeks.get(edge.site);
-                                              if(alias&&parentOld){
-                                                const pairs=[...parentOld.pairs,{...edge,owner:identity}],
+                                              const peek=parentOld?prompts.map(x=>starterPostModule.emitRivalIntroPeekGate(
+                                                x.custody,x.give,x.rivalDialogue,field,edge)):[];
+                                              if(alias&&parentOld&&peek.length===3&&peek.every(fn=>typeof fn==="function")){
+                                                const peekIdentity={plan:idx,index:kPlan.byteOwnerCode.length};
+                                                kPlan.byteOwnerCode.push(name=>peek.map((f,k)=>f(name+"_"+k)).concat(
+                                                  `private static boolean ${name}(Game g){return ${peek.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n"));
+                                                const pairs=[...parentOld.pairs,{...edge,owner:peekIdentity}],
                                                   scopes=new Map([[edge.site,helper.emitChildren(pairs,parentOld.legacyIndex)],
                                                     [edge.parentSite,helper.emitParents(pairs)]]),patch=[];
                                                 if([...scopes.values()].every(Boolean))for(const b of blocks){
@@ -4133,10 +4149,77 @@ if (javaDir) {
                                                 if(new Set(patch.map(e=>e.a)).size===2){
                                                   d.records.slice(0,3).forEach(r=>kPlan.commandStarts.add(r.offset));
                                                   for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=kPlan[k];
-                                                  groups[row.i].admitted=[...groups[row.i].admitted,{...row.r,scriptOwner:identity}];
+                                                  const rivalStyle=styleHooks.length?
+                                                    require("./native-placeholder-transport").preparePackedTextOption(rom,row.r,reserved,field,d):null;
+                                                  const chained=rivalStyle?.site===option?.site&&styleHooks.length;
+                                                  groups[row.i].admitted=[...groups[row.i].admitted,
+                                                    {...row.r,scriptOwner:identity,...(chained?{packedTextOption:rivalStyle}:{})}];
+                                                  if(chained)for(const {b,n,old} of styleHooks)b.lines[n]=
+                                                    `  {int v=NativeMenuText.${option.name}(g,R[0]);${pairedStyle?`if(v<0)v=NativeMenuText.${compactOption.name}(g,R[0]);`:""}if(v<0)v=NativeMenuText.${rivalStyle.name}(g,R[0]);if(v>=0)R[0]=v;else{ ${old.trim()} }}`;
                                                   for(const {b,n} of stateHooks)b.lines[n]="  "+read;
                                                   for(const {b,n,code} of patch)b.lines[n]="  "+code;
                                                   installedCompactPeeks.set(edge.site,{pairs,scopes,legacyIndex:parentOld.legacyIndex});
+                                                  const after=prompts.map(x=>starterRivalRemovalModule.discover(rom,{
+                                                    dialogue:x.rivalDialogue,custody:x.custody,context:field,placement:x.rivalPlacement
+                                                  },reserved));
+                                                  if(after.every(q=>q&&q.offset===d.remove.offset&&q.stateRead.at===state.at&&
+                                                      q.records.every(r=>compiled.has(r.target)))&&ok(d.reward.half+4,0,2)&&ok(d.reward.half+10,1,2)){
+                                                    const restore=["remove","state"].map((phase,i)=>{
+                                                      const rs=after.map((q,k)=>starterRivalRemovalModule.emitGate(q,phase,
+                                                        starterPostModule.emitAwardGate(prompts[k].custody,prompts[k].give)));
+                                                      return {records:[after[0].records[i]],render:rs.every(fn=>typeof fn==="function")?
+                                                        name=>rs.map((f,k)=>f(name+"_"+k)).concat(
+                                                          `private static boolean ${name}(Game g){return ${rs.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n"):null};
+                                                    });
+                                                    if(restore.every(o=>o.render)&&publish(restore)){
+                                                      const nominee=starterRivalTextByReceipt.get(d),
+                                                        backs=nominee?.mixedRivalBuffer,
+                                                        other=backs&&starterBufferModule.prepareRival(rom,d,reserved);
+                                                      const fork=(phase,records)=>{
+                                                        const list=after.map((q,k)=>starterRivalRemovalModule.emitGate(q,phase,
+                                                          starterPostModule.emitAwardGate(prompts[k].custody,prompts[k].give)));
+                                                        return {records,render:list.every(x=>typeof x==="function")?
+                                                          name=>list.map((f,k)=>f(name+"_"+k)).concat(
+                                                            `private static boolean ${name}(Game g){return ${list.map((_,k)=>name+"_"+k+"(g)").join("||")};}`).join("\n"):null};
+                                                      };
+                                                      const bRecords=after[0].followup?.buffer?.records,
+                                                        identical=other&&other.slotSite===buffer.slotSite&&other.glyphSite===buffer.glyphSite&&
+                                                          other.rows.length===backs.rows.length&&other.rows.every((v,k)=>{
+                                                            const r=backs.rows[k];return v.id===r.id&&v.source===r.source&&v.bytes.join()===r.bytes.join();});
+                                                      const buf=identical&&bRecords?.length===1&&compiled.has(bRecords[0].target)&&fork("buffer",bRecords);
+                                                      if(buf?.render&&publish([buf])){
+                                                        const rf=starterBufferCopies.length;
+                                                        starterBufferCopies.push(other);
+                                                        for(const e of edits)if(e.k===1)e.b.lines[e.n]=
+                                                          `  {int v=NativeStarterBufferCopy.slot(g,R[4],${f});if(v==0)v=NativeStarterBufferCopy.slot(g,R[4],${rf});if(v!=0)R[2]=v;else{ ${e.old.trim()} }}`;
+                                                        else if(e.k===2)e.b.lines[e.n]=
+                                                          `  {int v=NativeStarterBufferCopy.glyph(g,R[1],${f});if(v<0)v=NativeStarterBufferCopy.glyph(g,R[1],${rf});if(v>=0)R[2]=v;else{ ${e.old.trim()} }}`;
+                                                        const mRecords=after[0].followup?.message?.records,
+                                                          msg=mRecords?.length===2&&mRecords.every(r=>compiled.has(r.target)&&
+                                                            (!r.nativeYield||compiled.has(r.nativeYield.tag)))&&fork("message",mRecords);
+                                                        const mixed=msg?.render&&menuTextModule.qualifyDirectRivalMessage(menuText,nominee,reserved,rendererPresent);
+                                                        if(mixed){
+                                                          const mPlan={...plan};
+                                                          for(const k of maps)mPlan[k]=new Map(plan[k]);
+                                                          for(const k of sets)mPlan[k]=new Set(plan[k]);
+                                                          mPlan.byteOwnerCode=[...plan.byteOwnerCode];
+                                                          const nOwner={plan:idx,index:plan.byteOwnerCode.length};
+                                                          if(scriptRecordsModule.admitScopedEffects(mPlan,{base:d.base,end:d.end,owners:[msg]})){
+                                                            mRecords.forEach(r=>mPlan.commandStarts.add(r.offset));
+                                                            const mixedStyle=styleHooks.length?
+                                                              require("./native-placeholder-transport").preparePackedTextOption(rom,mixed.r,reserved):null;
+                                                            const active=mixedStyle?.site===option?.site&&styleHooks.length;
+                                                            if(active)mixed.r.packedTextOption=mixedStyle;
+                                                            if(menuTextModule.retainDirectRivalMessage(menuText,d,nominee,mixed,mPlan,nOwner)){
+                                                              for(const k of [...maps,...sets,"byteOwnerCode"])plan[k]=mPlan[k];
+                                                              if(active)for(const {b,n,old} of styleHooks)b.lines[n]=
+                                                                `  {int v=NativeMenuText.${option.name}(g,R[0]);${pairedStyle?`if(v<0)v=NativeMenuText.${compactOption.name}(g,R[0]);`:""}${chained?`if(v<0)v=NativeMenuText.${rivalStyle.name}(g,R[0]);`:""}if(v<0)v=NativeMenuText.${mixedStyle.name}(g,R[0]);if(v>=0)R[0]=v;else{ ${old.trim()} }}`;
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
                                                 }
                                               }
                                             }

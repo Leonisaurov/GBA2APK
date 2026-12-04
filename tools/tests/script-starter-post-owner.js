@@ -1,5 +1,5 @@
 "use strict";
-const z=require("node:assert/strict"),{emitGate,emitAwardGate,emitNicknameGate,emitRivalApproachGate,emitRivalIntroGate}=require("../script-starter-post-owner");
+const z=require("node:assert/strict"),{emitGate,emitAwardGate,emitNicknameGate,emitRivalApproachGate,emitRivalIntroGate,emitRivalIntroPeekGate}=require("../script-starter-post-owner");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{execFileSync}=require("node:child_process");
 
 for(const [delta,id,selector,slot,flag] of [[0,5,0,4,0x228],[0x900,32,14,12,0x237]]){
@@ -60,6 +60,16 @@ for(const [delta,id,selector,slot,flag] of [[0,5,0,4,0x228],[0x900,32,14,12,0x23
     const dialogue={...binding,kind:"starter-rival-dialogue",approach,reward:nick.reward,offset:join,intro,
         introText:{source,placeholders:[6]},records:[record(join,"save-replace-lifecycle-state",[1],[0]),...intro.records.slice(0,2),
             {offset:resume},{},{},{},{}]};
+    const y={tag:0x081de101+delta,width:164,contextSlot:ctx+0x200};
+    intro.records[4].nativeYield=y;intro.records[5].opcode=3;
+    dialogue.remove=dialogue.records[3];Object.assign(dialogue.remove,{kind:"remove-rival-starter-object",opcode:83});
+    const edge={contextSlot:y.contextSlot,child:childR+7,childOpcode:3,parent:resume,parentOpcode:83,
+        site:y.tag+200,parentSite:y.tag+220,returnLink:y.tag+30};
+    const peek=emitRivalIntroPeekGate(q,give,dialogue,context,edge);
+    z.ok(peek);
+    for(const alter of [{child:edge.child+1},{parent:edge.parent+1},{parentOpcode:84},
+        {parentSite:edge.parentSite+2},{returnLink:edge.returnLink+2},{contextSlot:edge.contextSlot+4}])
+        z.equal(emitRivalIntroPeekGate(q,give,dialogue,context,{...edge,...alter}),null);
     const talk=emitRivalIntroGate(q,give,dialogue,context);
     z.ok(talk);
     for(const altered of [
@@ -70,7 +80,7 @@ for(const [delta,id,selector,slot,flag] of [[0,5,0,4,0x228],[0x900,32,14,12,0x23
         {...dialogue,records:[dialogue.records[0],{...dialogue.records[1]},...dialogue.records.slice(2)]}
     ])z.equal(emitRivalIntroGate(q,give,altered,context),null);
     z.equal(emitRivalIntroGate(q,give,dialogue,{...context,mode}),null);
-    const java=[emitGate(q)("ok"),emitAwardGate(q,give)("after"),...phase,head("head"),walk("walk"),talk("talk")].join("\n");
+    const java=[emitGate(q)("ok"),emitAwardGate(q,give)("after"),...phase,head("head"),walk("walk"),talk("talk"),peek("peek")].join("\n");
     z.equal(emitAwardGate(q,{...give,prior:{custody:{...q}}}),null);
     z.equal(emitAwardGate(q,{...give,native:{count:storage,storage}}),null);
     const code=`import java.util.*;
@@ -156,6 +166,17 @@ public class Check {
     if(talk(rival))throw new AssertionError("past original return");
     rival.put(${ctx+8},${childR+7});rival.put(${arena+36},0);
     if(talk(rival))throw new AssertionError("rival no longer active");
+    rival.put(${arena+36},1);
+    rival.put(${ctx},0x010201);rival.put(${ctx+4},${y.tag});rival.put(${ctx+8},${childR+7});
+    rival.put(${ctx+12},${resume});rival.put(${ctx+100},${source});
+    rival.put(${y.contextSlot},${ctx});rival.put(rival.R[13],${edge.returnLink});rival.put(rival.R[13]+4,${ctx});
+    rival.R[0]=${resume};rival.R[2]=${ctx};rival.R[4]=${y.contextSlot};rival.R[14]=${edge.returnLink};
+    if(!peek(rival)||talk(rival))throw new AssertionError("native peek must not grant ordinary dispatch");
+    int[][] peekAddress={{${ctx},257},{${ctx},514},{${ctx+4},0},{${ctx+8},${childR+6}},
+       {${ctx+12},${resume+1}},{${ctx+100},${source+1}},{${y.contextSlot},${ctx+4}},
+       {rival.R[13],0},{rival.R[13]+4,0},{${result},1}};
+    for(int[] c:peekAddress){int old=rival.m.get(c[0]);rival.put(c[0],c[1]);if(peek(rival))throw new AssertionError("peek wrong state "+c[0]);rival.put(c[0],old);}
+    for(int r:new int[]{0,1,2,4,14}){int old=rival.R[r];rival.R[r]=old+1;if(peek(rival))throw new AssertionError("peek wrong register "+r);rival.R[r]=old;}
     int[][] cases={{${save+flagOffset},0},{${result},0},{${result},255},{${scheduler},2},{${mode},1},
       {${save+selOff},${selector+1}},{${save+spOff},0},{${lastTalked&~3},0},
       {${save+4},${num|(group<<8)}},{${headerRam+4},0},{${aSelected},1},
@@ -180,3 +201,5 @@ console.log("PASS two relocated Java custody gates, 46 false-state and 10 separa
 console.log("PASS rival approach gate: 14 negative receipt controls and 20 JVM head/branch actor and VM checks");
 
 console.log("PASS rival intro gate: 12 negative receipt and 20 JVM root/child controls");
+
+console.log("PASS rival intro native parent-only peek: 12 static denials, 32 isolated JVM controls");

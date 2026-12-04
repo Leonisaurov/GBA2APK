@@ -214,7 +214,7 @@ function emitRivalApproachGate(q,give,approach,context,phase){
 }
 // Only the native intro's root trio and original standard child. The
 // continuation (object removal) and second message need separate owners.
-function emitRivalIntroGate(q,give,dialogue,context){
+function rivalIntroGate(q,give,dialogue,context,peek){
     const a=dialogue?.approach,intr=dialogue?.intro,r=dialogue?.records,n=q?.choice?.native,
         receipt=dialogue?.introText,ctx=context?.ctx,x=dialogue?.offset;
     if(dialogue?.kind!=="starter-rival-dialogue"||dialogue.reward!==a?.reward||
@@ -242,11 +242,22 @@ function emitRivalIntroGate(q,give,dialogue,context){
         "   !g.copyStackWordAvailable(d+92)||!g.copyStackWordAvailable(d+96))return false;",
         "int m=g.copyStackWord(d)&65535,pc=g.copyStackWord(d+8);",
         "if(g.copyStackWord(d+92)!="+hex(a.base)+"||g.copyStackWord(d+96)!="+hex(a.end)+")return false;",
+        ...(peek?[
+            "if(m!=513||pc!="+hex(intr.buttonReturnCursor)+"||g.R[2]!="+hex(ctx)+
+                "||g.R[1]!=0||g.R[0]!="+hex(intr.continuation)+"||g.R[14]!="+hex(peek.returnLink)+
+                "||g.R[4]!="+hex(peek.contextSlot)+"||g.copyStackWord(0)!="+hex(peek.returnLink)+
+                "||g.copyStackWord(4)!="+hex(ctx)+"||!g.copyStackWordAvailable("+hex(peek.contextSlot)+"-sp)"+
+                "||g.copyStackWord("+hex(peek.contextSlot)+"-sp)!="+hex(ctx)+")return false;",
+            "if(!g.copyStackWordAvailable(d+4)||g.copyStackWord(d+4)!="+hex(peek.callback)+
+                "||!g.copyStackWordAvailable(d+12)||g.copyStackWord(d+12)!="+hex(intr.continuation)+
+                "||!g.copyStackWordAvailable(d+100)||g.copyStackWord(d+100)!="+hex(intr.source)+")return false;"
+        ]:[
         "if(m==256){if(pc<"+hex(x)+"||pc>="+hex(intr.continuation)+")return false;}",
         "else if(m==257){if(pc<"+hex(intr.child)+"||pc>"+hex(intr.child+8)+
             "||!g.copyStackWordAvailable(d+12)||g.copyStackWord(d+12)!="+hex(intr.continuation)+
             "||!g.copyStackWordAvailable(d+100)||g.copyStackWord(d+100)!="+hex(intr.source)+")return false;}",
-        "else return false;",
+        "else return false;"
+        ]),
         "int rival=0;for(int i=0;i<16;i++){int a="+hex(n.arena)+"+36*i-sp;",
         "if(!g.copyStackWordAvailable(a))return false;if((g.copyStackWord(a)&1)==0)continue;",
         "if(!g.copyStackWordAvailable(a+8))return false;",
@@ -254,4 +265,18 @@ function emitRivalIntroGate(q,give,dialogue,context){
         "return rival==1;}"
     ].join("\n");
 }
-module.exports={discover,emitGate,emitAwardGate,emitNicknameGate,emitRivalApproachGate,emitRivalIntroGate};
+function emitRivalIntroGate(q,give,dialogue,context){return rivalIntroGate(q,give,dialogue,context,null);}
+// A WAITBUTTON native callback may peek the frozen caller as a condition,
+// but that does not acquire any dispatch authority over the parent command.
+function emitRivalIntroPeekGate(q,give,dialogue,context,edge){
+    const intr=dialogue?.intro,button=intr?.records?.[4],y=button?.nativeYield,
+        ret=intr?.records?.[5],next=dialogue?.remove;
+    if(!edge||!Number.isInteger(y?.tag)||!(y.tag&1)||y.width!==164||
+        !Number.isInteger(y.contextSlot)||!ram(y.contextSlot,4)||(y.contextSlot&3)||
+        edge.contextSlot!==y.contextSlot||edge.child!==ret?.offset||edge.childOpcode!==3||
+        ret?.opcode!==3||edge.parent!==next?.offset||next!==dialogue.records?.[3]||
+        next.kind!=="remove-rival-starter-object"||edge.parentOpcode!==next.opcode||
+        !Number.isInteger(edge.site)||edge.parentSite!==edge.site+20||edge.returnLink!==y.tag+30)return null;
+    return rivalIntroGate(q,give,dialogue,context,{...edge,callback:y.tag});
+}
+module.exports={discover,emitGate,emitAwardGate,emitNicknameGate,emitRivalApproachGate,emitRivalIntroGate,emitRivalIntroPeekGate};

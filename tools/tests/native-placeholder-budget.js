@@ -305,8 +305,10 @@ console.log("PASS direct reward renderer: original launch identity, reversible p
 }
 console.log("PASS compact nickname renderer custody: exact parent LOADWORD/CALLSTD owner, standard child, prior rows preserved");
 
-function packedOptionFixture(z,direct){
-    const f=bufferedFixture(z,direct),{at,V,H,W,root}=f,helper=0x2000,caller=0x2100,entry=0x2200,bank=0x2300,
+function packedOptionFixture(z,kind){
+    const f=kind==="rival"?messageFixture(z):bufferedFixture(z,kind!=="nickname");
+    if(kind==="rival"){f.root={...f.row,extended:true,rivalIntro:true,bytes:[253,6,3,255]};f.V(0x1400,...f.root.bytes);}
+    const {at,V,H,W,root}=f,helper=0x2000,caller=0x2100,entry=0x2200,bank=0x2300,
         mode=0x03006500+z,saved=0x0200a000+z,slot=0x03006504+z,arena=0x0200b000+z;
     const L=(p,q)=>{const d=(q-p-4)>>1;H(p,0xf000|(d>>11&2047),0xf800|(d&2047));},
         lit=(p,i,q,v)=>{H(p,0x4800|(i<<8)|((q-((p+4)&~3))/4));W(q,v);};
@@ -322,26 +324,35 @@ function packedOptionFixture(z,direct){
     H(entry,0xb500,0x0400,0x0c01,0x0c42,0x2001,0x4001,0x0089,0x2a4b,0xd808);lit(entry+18,0,entry+32,at(bank));
     H(entry+20,0x1810,0x7800,0x4108,0x210f,0x4008,0xe002);H(entry+36,0x2003,0xbc02,0x4708);
     V(bank,...Array(76).fill(0x31),255);V(bank+75,0x12);
-    return {...f,root,helper,caller,entry,bank,fieldCtx:0x03007180};
+    return {...f,root,helper,caller,entry,bank};
 }
-for(const [z,direct] of [[0,true],[0x300,true],[0,false],[0x300,false]]){
-    const f=packedOptionFixture(z,direct),run=(f,prot=()=>false)=>{
+for(const [z,kind] of [[0,"direct"],[0x300,"direct"],[0,"nickname"],[0x300,"nickname"],[0,"rival"],[0x300,"rival"]]){
+    const f=packedOptionFixture(z,kind),run=(f,prot=()=>false)=>{
         const row={...f.root,transport:transport.prepare(f.r,f.root,()=>false)};
-        return transport.preparePackedTextOption(f.r,row,prot,direct?undefined:f.fieldCtx);
+        if(kind==="direct")return transport.preparePackedTextOption(f.r,row,prot);
+        const ctx=0x03007500+z;
+        if(kind==="nickname")return transport.preparePackedTextOption(f.r,row,prot,ctx);
+        const {base,end,runner,parent,source,child,cart,childCursor,continuation,handler}=row,offset=parent-2,
+            field={base,end,runner,ctx},reward={},
+            records=[{}, {}, {kind:"message",offset:child,target:handler|1,operands:[0]}, {}, {}, {}],
+            d={kind:"starter-rival-dialogue",base,end,runner,offset,reward,
+                approach:{kind:"starter-rival-approach",frontier:offset,reward},
+                intro:{parent,source,child,cart,childCursor,continuation,records},
+                introText:{source,width:row.bytes.length,placeholders:[6]},
+                records:[{},records[0],records[1]],remove:{offset:continuation}};
+        t.equal(transport.preparePackedTextOption(f.r,row,prot,field),null);
+        t.equal(transport.preparePackedTextOption(f.r,row,prot,{...field,runner:runner+2},d),null);
+        t.equal(transport.preparePackedTextOption(f.r,row,prot,field,{...d,introText:{...d.introText,placeholders:[6,2]}}),null);
+        t.equal(transport.preparePackedTextOption(f.r,row,prot,field,{...d,remove:{offset:continuation+1}}),null);
+        return transport.preparePackedTextOption(f.r,row,prot,field,d);
     },p=run(f);
     t.ok(p);t.equal(p.site,f.at(f.entry+22));t.equal(p.bytes.length,76);t.equal(p.bytes.at(-1),0x12);
     for(const edit of [x=>x.H(x.entry+14,0x2a4c),x=>x.H(x.entry+22,0x7801),x=>x.V(x.bank+75,0x34),
         x=>x.H(x.caller+44,0x7900),x=>x.H(x.helper+24,0x4012),x=>x.H(x.entry+24,0x4109),
-        x=>{x.root.ctx=0x03007ffc;x.fieldCtx=0x03007ffc;}]){
-        const other=packedOptionFixture(z,direct);edit(other);t.equal(run(other),null);
+        x=>x.root.ctx=0x03007ffc]){
+        const other=packedOptionFixture(z,kind);edit(other);if(kind==="direct"||other.root.ctx===undefined)t.equal(run(other),null);
     }
     t.equal(run(f,(a,n)=>a===p.bank&&n===76),null);
-    if(!direct){
-        const row={...f.root,transport:transport.prepare(f.r,f.root,()=>false)};
-        t.equal(transport.preparePackedTextOption(f.r,row,()=>false),null);
-        t.equal(transport.preparePackedTextOption(f.r,{...row,continuation:row.continuation+1},()=>false,f.fieldCtx),null);
-        t.equal(transport.preparePackedTextOption(f.r,{...row,childCursor:row.childCursor+1},()=>false,f.fieldCtx),null);
-    }
     t.deepEqual(transport.emitPackedTextOption(p),[]);
     const code=transport.emitPackedTextOption(p,{plan:0,index:1}),dir=fs.mkdtempSync(path.join(os.tmpdir(),"native-packed-option-"));
     try{
@@ -358,16 +369,12 @@ for(const [z,direct] of [[0,true],[0x300,true],[0,false],[0x300,false]]){
             `int ctx=${p.ctx},bank=${p.bank},a=${p.actorArena}+5;r[13]=sp;r[0]=bank+46;r[2]=46;r[3]=${p.mode};r[4]=1;r[14]=${l0};`,
             `g.m.put(sp,${l0});g.m.put(sp+4,${l1});g.m.put(sp+32,${l2});g.m.put(sp+36,${l3});`,
             `g.m.put(sp+40,ctx);g.m.put(sp+44,${l4});g.m.put(sp+48,ctx);g.m.put(sp+52,${l5});`,
-            `g.m.put(ctx,${direct?256:257});g.m.put(ctx+8,${p.cursor});g.m.put(ctx+92,${p.base});g.m.put(ctx+96,${p.end});`,
-            ...(!direct?[`g.m.put(ctx+12,${p.ret});g.m.put(ctx+100,${p.source});`]:[]),
+            `g.m.put(ctx,${p.direct?256:257});g.m.put(ctx+8,${p.cursor});g.m.put(ctx+92,${p.base});g.m.put(ctx+96,${p.end});`,
+            ...(!p.direct?[`g.m.put(ctx+12,${p.ret});g.m.put(ctx+100,${p.source});`]:[]),
             `g.m.put(${p.mode},1);g.m.put(${p.savedOption},255);g.m.put(${p.actorSlot},0);g.m.put(a,92);`,
+            ...(p.rival?[`g.m.put(ctx,258);g.m.put(ctx+16,${p.ret});eq(${n}(g,r[0]),-1);g.m.put(ctx,257);`,
+                `g.m.put(ctx+100,${p.source+1});eq(${n}(g,r[0]),-1);g.m.put(ctx+100,${p.source});`]:[]),
             `eq(${n}(g,r[0]),49);g.m.put(a,93);eq(${n}(g,r[0]),-1);r[1]=4;eq(${n}(g,r[0]),49);`,
-            ...(!direct?[
-                `g.m.put(ctx,256);eq(${n}(g,r[0]),-1);g.m.put(ctx,257);`,
-                `g.m.put(ctx+12,${p.ret}+8);eq(${n}(g,r[0]),-1);g.m.put(ctx+12,${p.ret});`,
-                `g.m.put(ctx+100,${p.source}+1);eq(${n}(g,r[0]),-1);g.m.put(ctx+100,${p.source});`,
-                `g.m.put(ctx+8,${p.cursor}+1);eq(${n}(g,r[0]),-1);g.m.put(ctx+8,${p.cursor});`
-            ]:[]),
             `g.owns=false;eq(${n}(g,r[0]),-1);g.owns=true;g.m.put(sp+48,ctx+4);eq(${n}(g,r[0]),-1);g.m.put(sp+48,ctx);`,
             `g.m.put(${p.actorSlot},16);eq(${n}(g,r[0]),-1);g.m.put(${p.actorSlot},0);g.m.put(${p.savedOption},254);eq(${n}(g,r[0]),-1);`,
             `g.m.put(${p.savedOption},255);r[2]=75;r[0]=bank+75;g.m.put(a,151);eq(${n}(g,r[0]),18);`,
@@ -378,7 +385,7 @@ for(const [z,direct] of [[0,true],[0x300,true],[0,false],[0x300,false]]){
         t.equal(run.status,0,run.stderr||String(run.error||""));
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
-console.log("native packed actor text class: two relocated 76-byte tables each for direct and compact; 38 structural denials, 48 JVM checks");
+console.log("native packed actor text class: direct, nickname and FD06 rival intro, two relocations each, with structural and JVM denials");
 
 function mixedFixture(z){
     const f=bufferedFixture(z,true),root=f.root,{source,parent,base,end,runner,bufferedNameProducer:p}=root;
@@ -459,3 +466,37 @@ for(const delta of [0,0x300]){
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 console.log("mixed FD06 + FD02 direct transport: two relocations, separate default/rival buffer grants and real JVM validation");
+for(const delta of [0,0x300]){
+    const f=mixedFixture(delta),r={...f.root,extended:true},d=r.mixedRival,b=r.mixedRivalBuffer,p=r.parent,
+        field={base:r.base,end:r.end,runner:r.runner,ctx:r.ctx,mode:0x03001000+delta},m=d.records[6];
+    Object.assign(b,{kind:"rival-starter-buffer-copy",rival:d});
+    const n=menus.directRivalMessage(d,field,b);
+    t.ok(n);t.equal(n.mixedRivalBuffer,b);t.equal(n.ctx,field.ctx);
+    for(const shift of [{runner:field.runner+2},{ctx:field.ctx+1},{end:field.end+4}])
+        t.equal(menus.directRivalMessage(d,{...field,...shift},b),null);
+    t.equal(menus.directRivalMessage(d,field,{...b,rival:{...d}}),null);
+    t.equal(menus.directRivalMessage(d,field,{...b,cursor:b.cursor+1}),null);
+    const prev=[{parent:p-200,source:r.source+200,bytes:[22,255]}],g={admitted:prev,rows:[r]},
+        menu={backgroundMessageScopes:[g],finalizeBackgroundMessageSources:(fence,choose)=>
+            menus.finalizeBackgroundMessageSources([g],new Map(),fence,choose,()=>false,f.r)};
+    const yes=()=>true,no=()=>false;
+    t.equal(menus.qualifyDirectRewardMessage(menu,n,no,yes),null);
+    t.equal(menus.qualifyDirectRivalMessage(menu,n,yes,yes),null);
+    t.equal(menus.qualifyDirectRivalMessage(menu,n,no,no),null);
+    g.rows.push({...r});
+    t.equal(menus.qualifyDirectRivalMessage(menu,n,no,yes),null);g.rows.pop();
+    const selected=menus.qualifyDirectRivalMessage(menu,n,no,yes);
+    t.ok(selected);t.equal(g.admitted,prev);
+    const owner={plan:0,index:1},raw=[m.opcode,...[0,1,2,3].map(i=>r.source>>>(8*i)&255)],
+        plan={byteOwnerCode:[()=>"",()=>""],commandStarts:new Set([p]),callbacks:new Map([[r.base+4*m.opcode,m.target]]),
+            bytes:new Map(raw.map((v,i)=>[p+i,v])),byteOwners:new Map(raw.map((_,i)=>[p+i,1]))};
+    const retain=()=>menus.retainDirectRivalMessage(menu,d,n,selected,plan,owner);
+    for(let i=0;i<5;i++){
+        plan.byteOwners.set(p+i,0);t.equal(retain(),false);plan.byteOwners.set(p+i,1);
+        plan.bytes.set(p+i,256);t.equal(retain(),false);plan.bytes.set(p+i,raw[i]);
+    }
+    t.equal(menus.retainDirectRivalMessage(menu,{...d},n,selected,plan,owner),false);
+    t.equal(retain(),true);t.equal(g.admitted[0],prev[0]);t.equal(g.admitted[1].scriptOwner,owner);
+    t.equal(retain(),false);
+}
+console.log("PASS mixed direct menu qualification and exact pointer-byte retention in two relocations");
