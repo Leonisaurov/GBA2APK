@@ -731,6 +731,10 @@ const portraitOamModule=portraitAssets?.plans.length?require("./portrait-oam"):n
 const portraitOam=portraitOamModule?.prepare(rom,portraitAssets.plans);
 const portraitWeatherModule=portraitAssets?.plans.length?require("./portrait-weather-copy"):null;
 const portraitWeather=portraitWeatherModule?.prepare(rom,portraitAssets.plans);
+const portraitCleanupReceipts=originalMapTransitions.flatMap(x=>x.linked?.prompts.flatMap(m=>
+  [m.hideNo,m.hideYes].filter(Boolean))??[]);
+const portraitCleanupModule=portraitCleanupReceipts.length?require("./portrait-cleanup"):null;
+const portraitCleanup=portraitCleanupModule?.prepare(rom,portraitCleanupReceipts);
 const lifecycleWalkReads=scriptMovementRead?.prove(rom,originalMapTransitions.flatMap(c=>c.walk?[c.walk.proof,...(c.continuation?.walks.map(y=>y.stream)??[]),...(c.rival?[c.rival.stream]:[]),...(c.linked?.confirm?[c.linked.confirm.stream]:[])]:[]))??[];
 const scriptMovementEffect=laterMovementCandidates.length?require("./script-movement-effect"):null;
 const movementEffectCandidates=laterMovementCandidates.flatMap(({proof})=>movementReadCandidates.filter(c=>
@@ -1801,6 +1805,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       }
       if(c!==null&&half===0xdf0b&&portraitWeather?.swis.has(a)){
         const guard=portraitWeather.swis.get(a);
+        c=`if(!(${guard})){ ${c} }`;
+      }
+      if(c!==null&&half===0xc81c&&portraitCleanup?.sites.has(a)){
+        const guard=portraitCleanup.sites.get(a);
         c=`if(!(${guard})){ ${c} }`;
       }
       if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
@@ -3827,6 +3835,7 @@ if (javaDir) {
   if(portraitAssets?.plans.length)portraitAssetsModule.emit(javaDir,portraitAssets.plans);
   if(portraitOam?.plans.length)portraitOamModule.emit(javaDir,portraitOam.plans);
   if(portraitWeather?.plans.length)portraitWeatherModule.emit(javaDir,portraitWeather.plans);
+  if(portraitCleanup?.plans.length)portraitCleanupModule.emit(javaDir,portraitCleanup.plans);
   if(starterResultRows.length)starterResultsModule.emit(javaDir,starterResultRows,
     row=>`NativeScriptRecords.ownerMatches${row.plan}(g,${row.owner})`);
   if(starterRemoveRows.length)starterRemoveModule.emit(javaDir,starterRemoveRows,

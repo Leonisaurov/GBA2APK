@@ -79,13 +79,18 @@ function emitChild(proof,index){
         "R[0]=g.readProvedCartByte(R[0],"+hex(proof.childOpcode)+");else "+fallback+"}";
 }
 
+function ownerCheck(owner){
+    if(owner===undefined)return "";
+    return owner&&[owner.plan,owner.index].every(x=>Number.isInteger(x)&&x>=0&&x<=16384)?
+        `&&NativeScriptRecords.ownerMatches${owner.plan}(g,${owner.index})`:null;
+}
 function emitParent(proof){
-    if(!proof||!Number.isInteger(proof.parentSite))return null;
+    if(!proof||!Number.isInteger(proof.parentSite)||ownerCheck(proof.owner)===null)return null;
     const child=hex(proof.child),parent=hex(proof.parent);
     return "{int scopedCtx=R[2],depth=0;if("+peekGuard(proof,88)+"&&R[0]=="+parent+
         "&&g.copyStackWord(scopedCtx+8-R[13])=="+child+"&&g.copyStackWordAvailable(scopedCtx-R[13])"+
         "&&(depth=(g.copyStackWord(scopedCtx-R[13])&255))>=1&&depth<=19&&R[1]==4*(depth-1)"+
-        "&&g.copyStackWord(scopedCtx+12+R[1]-R[13])=="+parent+")"+
+        "&&g.copyStackWord(scopedCtx+12+R[1]-R[13])=="+parent+ownerCheck(proof.owner)+")"+
         "R[0]=g.readProvedCartByte(R[0],"+hex(proof.parentOpcode)+");else R[0]=g.rb(R[0]);}";
 }
 // The two native loads are shared across all standard compact messages
@@ -101,9 +106,9 @@ function provedPairs(rows){
             .every(k=>Number.isInteger(x[k])&&x[k]>=0)||
             x.site!==first.site||x.parentSite!==first.parentSite||x.parentSite!==x.site+20||
             x.returnLink!==first.returnLink||!(x.returnLink&1)||x.contextSlot!==first.contextSlot||
-            (x.contextSlot&3)||x.childOpcode!==3||x.parentOpcode>255)return null;
+            (x.contextSlot&3)||x.childOpcode!==3||x.parentOpcode>255||ownerCheck(x.owner)===null)return null;
         const old=canonical.get(x.parent);
-        if(old&&(old.child!==x.child||old.parentOpcode!==x.parentOpcode))return null;
+        if(old&&(old.child!==x.child||old.parentOpcode!==x.parentOpcode||ownerCheck(old.owner)!==ownerCheck(x.owner)))return null;
         if(!old)canonical.set(x.parent,x);
     }
     return [...canonical.values()].sort((a,b)=>a.parent-b.parent);
@@ -116,7 +121,7 @@ function emitParents(rows){
     const routes=ps.map(p=>{
         const parent=hex(p.parent);
         return "case "+parent+":if(g.copyStackWord(scopedCtx+8-R[13])=="+hex(p.child)+
-            "&&g.copyStackWord(scopedCtx+12+R[1]-R[13])=="+parent+")"+
+            "&&g.copyStackWord(scopedCtx+12+R[1]-R[13])=="+parent+ownerCheck(p.owner)+")"+
             "R[0]=g.readProvedCartByte(R[0],"+hex(p.parentOpcode)+");else R[0]=g.rb(R[0]);break;";
     }).join("");
     return "{int scopedCtx=R[2],depth=0;if("+peekGuard(ps[0],88)+

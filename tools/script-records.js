@@ -661,6 +661,19 @@ function admitAdditionalEffects(plan,candidate){
     return admitStagedEffects(plan,{base,end,records:unowned});
 }
 
+function ownsUnscopedEffects(plan,{base,end,records}={}){
+    if(!Number.isInteger(base)||!Number.isInteger(end)||end<=base||!Array.isArray(records)||!records.length)return false;
+    return records.every(r=>{
+        if(!Number.isInteger(r.offset)||!Number.isInteger(r.opcode)||r.opcode<0||r.opcode>255||
+            (base+4*r.opcode)>=end||plan.callbacks.get(base+4*r.opcode)!==r.target||
+            !Array.isArray(r.params)||!Array.isArray(r.operands)||r.params.length!==r.operands.length||
+            r.params.some(n=>![1,2,4].includes(n))||r.operands.some(v=>!Number.isInteger(v)))return false;
+        const row=[r.opcode];
+        r.operands.forEach((v,i)=>{for(let j=0;j<r.params[i];j++)row.push((v>>>(8*j))&255);});
+        return row.every((v,i)=>plan.bytes.get(r.offset+i)===v&&!plan.byteOwners?.has(r.offset+i));
+    });
+}
+
 // Some event roots have native runtime custody in addition to a
 // static script shape. Publish each complete root atomically and gate
 // every opcode/operand lane, not only the first fetch.
@@ -729,4 +742,4 @@ function emit(dir,plans){
     out.push("}");
     fs.writeFileSync(path.join(dir,"NativeScriptRecords.java"),out.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepare,admitSpecial,admitSpecialCalls,admitStagedEffects,admitAdditionalEffects,admitScopedEffects,emit};
+module.exports={prepare,admitSpecial,admitSpecialCalls,admitStagedEffects,admitAdditionalEffects,admitScopedEffects,ownsUnscopedEffects,emit};

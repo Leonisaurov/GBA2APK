@@ -102,3 +102,10 @@ for(const corrupt of [x=>x.bytes.delete(child.offset+1),x=>x.bytes.set(child.off
 p=make();
 a.equal(records.admitAdditionalEffects(p,{base,end,records:[parent,child,child]}),false);
 a.equal(p.bytes.has(parent.offset),false);
+
+p=make();
+a.equal(records.ownsUnscopedEffects(p,{base,end,records:[child]}),true);
+p.byteOwners=new Map([[child.offset+1,0]]);
+a.equal(records.ownsUnscopedEffects(p,{base,end,records:[child]}),false);
+p=make();p.bytes.set(child.offset+1,child.operands[0]+1);
+a.equal(records.ownsUnscopedEffects(p,{base,end,records:[child]}),false);
