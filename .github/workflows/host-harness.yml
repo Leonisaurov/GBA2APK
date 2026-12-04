@@ -129,7 +129,12 @@ jobs:
           node tools/tests/script-trainer-child-quest-state.js
           node tools/tests/script-trainer-encounter.js
           node tools/tests/trainer-transition-row.js
+          node tools/tests/trainer-transition-lut.js
+          node tools/tests/trainer-transition-strength.js
+          node tools/tests/audio-player-stop.js --jvm
+          node tools/tests/trainer-battle-music.js
           node tools/tests/thumb-call-via-register.js --jvm
+          node tools/tests/cpuset-closure-boundary.js
           node tools/tests/trainer-party-table-proof.js
           node tools/tests/battle-bg-textbox-proof.js
           node tools/tests/script-starter-buffer-copy.js --jvm
@@ -140,6 +145,7 @@ jobs:
           node tools/tests/quest-log-scratch-name.js
           node tools/tests/quest-log-scene-table-jvm.js
           node tools/tests/quest-log-event-width-jvm.js
+          node tools/tests/quest-log-action-callback-jvm.js
           node tools/tests/quest-log-windows-jvm.js
           node tools/tests/quest-log-text-style-jvm.js
           node tools/tests/quest-log-object-callback.js

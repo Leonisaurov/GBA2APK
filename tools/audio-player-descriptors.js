@@ -63,6 +63,34 @@ function inspect(rom,read){
     }
     return {read:BASE+read,base:BASE+base,workspace,rows};
 }
+// Alternate native consumer of the already proved player catalog. Only
+// row +0 is read here; Stop and its RAM effects remain entirely native.
+function inspectStop(rom,read,plans){
+    const p=read-16,ok=(a,n)=>Number.isInteger(a)&&a>=HEADER&&a+n<=rom.length,
+        h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
+    const eq=(a,v)=>!(a&1)&&ok(a,2*v.length)&&v.every((x,i)=>h(a+2*i)===x);
+    const bl=a=>ok(a,4)&&(h(a)&0xf800)===0xf000&&(h(a+2)&0xf800)===0xf800?
+        a+4+((h(a)<<21)>>9)+2*(h(a+2)&2047):-1;
+    const lit=(a,r)=>{
+        if(!ok(a,2)||(h(a)&0xff00)!==(0x4800|r<<8))return null;
+        const at=((a+4)&~3)+4*(h(a)&255);
+        return ok(at,4)?{at,v:w(at)}:null;
+    };
+    const count=lit(p+2,0),base=lit(p+12,5),tail=lit(p+30,5),stop=bl(p+18),token=lit(stop+6,0);
+    if(!Array.isArray(plans)||!eq(p,[0xb530])||!count||count.v<1||count.v>32||!base||(base.v&3)||
+        !tail||(tail.v&3)||!inRam(tail.v,64)||!eq(p+4,[0x0400,0x0c00,0x2800,0xd008])||
+        !eq(p+14,[0x1c04,0x6828])||!eq(p+22,[0x350c,0x3c01,0x2c00,0xd1f8])||
+        !eq(p+32,[0x2401,0x1c28])||bl(p+36)!==stop||
+        !eq(p+40,[0x3540,0x3c01,0x2c00,0xdaf8,0xbc30,0xbc01,0x4700])||
+        !eq(stop,[0xb570,0x1c06,0x6b71])||!token||
+        !eq(stop+8,[0x4281,0xd114,0x1c48,0x6370,0x6870,0x2180,0x0609,0x4308,0x6070,0x7a34,0x6af5,0x2c00,0xdd07]))return null;
+    const donor=base.v-BASE,width=12*count.v;
+    if(!ok(donor,width)||[[p,54],[stop,38],...([count,base,tail,token].map(x=>[x.at,4]))]
+        .some(([a,n])=>overlaps(donor,width,a,n)))return null;
+    const matches=plans.filter(x=>x.base===base.v&&x.rows.length===count.v&&x.stopToken===token.v);
+    return matches.length===1?matches[0]:null;
+}
+
 const fields=[
     {name:"player",pc:0,reg:4,field:0,fallback:"rw"},
     {name:"track",pc:2,reg:1,field:4,fallback:"rw"},
@@ -98,10 +126,16 @@ function prepare(rom){
             const target=lit(open+0x5a,0),off=target-BASE-1,token=lit(open+0x1a,0);
             if((target&1)&&ok(off,16)&&shape(off+2,[0x6b43,0x429a,0xd000,0x4770,0x3301,0x6343,0xb501])&&
                 token!==null&&token===lit(off,2)&&token===lit(open+0x5e,0)){
-                callbackTargets.add(target);mixerTokens.add(token);
+                callbackTargets.add(target);mixerTokens.add(token);plan.stopToken=token;
             }
         }
         if(plans.length===MAX_PLANS)break;
+    }
+    if(plans.some(p=>p.stopToken!==undefined))for(const read of find(rom,0xffff,0x6828,HEADER+16,rom.length-37)){
+        const plan=inspectStop(rom,read,plans),site=BASE+read;
+        if(!plan||sites.has(site))continue;
+        sites.set(site,`R[0]=NativeAudioPlayerDescriptors.stopPlayer${plans.indexOf(plan)}(g,R[5],R[4]);`);
+        plan.stopRead=true;
     }
     if(mixerTokens.size)for(const p of find(rom,0xffff,0x61e5,HEADER+60,rom.length-16)){
         const f=p-60;
@@ -156,8 +190,12 @@ function emit(dir,plans){
                 `        if(row<0||row>=${n}||cursor!=0x${p.base.toString(16)}+row*12)return g.${f.fallback}(cursor+${f.field});`,
                 `        return ${f.name.toUpperCase()}${id}[row];`,"    }");
         }
+        if(p.stopRead)lines.push(`    static int stopPlayer${id}(Game g,int cursor,int remaining){`,
+            `        int row=${n}-remaining;`,
+            `        if(row<0||row>=${n}||cursor!=0x${p.base.toString(16)}+row*12)return g.rw(cursor);`,
+            `        return g.readProvedCartWord(cursor,PLAYER${id}[row]);`,"    }");
     }
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeAudioPlayerDescriptors.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={inspect,prepare,emit};
+module.exports={inspect,inspectStop,prepare,emit};

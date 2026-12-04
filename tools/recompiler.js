@@ -693,6 +693,9 @@ const trainerChildMusicModule=starterTrainerParserModule?require("./script-train
 const trainerChildQuestModule=starterTrainerParserModule?require("./script-trainer-child-quest-state"):null;
 const trainerEncounterModule=starterTrainerParserModule?require("./script-trainer-encounter"):null;
 const trainerTransitionRowModule=trainerEncounterModule?require("./trainer-transition-row"):null;
+const trainerStrengthModule=trainerTransitionRowModule?require("./trainer-transition-strength"):null;
+const trainerTransitionLutModule=trainerTransitionRowModule?require("./trainer-transition-lut"):null;
+const trainerBattleMusicModule=trainerTransitionRowModule?require("./trainer-battle-music"):null;
 const starterBufferModule=starterRewardModule?require("./script-starter-buffer-copy"):null;
 const starterFanfareModule=starterRewardModule?require("./starter-fanfare-table"):null;
 let starterDirections=null;
@@ -2598,7 +2601,8 @@ if (javaDir) {
     return target?[target,...sound,...quest,...(sound.length&&quest.length===2?trainerEncounterModule.nominate(rom,args):[])]:[];
   })??[]);
   const recapObjectCallbacks=require("./quest-log-object-callback").discover(rom).map(x=>x.target);
-  const abiCallbacks=new Set([...trainerHandlerRoots,...recapObjectCallbacks,...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[]),...(y.secondText?.records.map(r=>r.target)??[]),...(y.secondText?.nativeYields.map(n=>n.tag)??[]),...(y.secondClose?.targets??[]),...(y.rival?.targets??[]),...(y.linked?.pairRecords.map(r=>r.target)??[]),...(y.linked?.third.nativeYields.map(n=>n.tag)??[]),...(y.linked?.fourth.nativeYields.map(n=>n.tag)??[]),...(y.linked?.terminal.targets??[]),
+  const recapActionRoots=require("./quest-log-action-callback").nominate(rom);
+  const abiCallbacks=new Set([...recapActionRoots,...trainerHandlerRoots,...recapObjectCallbacks,...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...compactCloses.flatMap(x=>x.close.targets),...postCloseForks.flatMap(x=>x.fork.targets),...pairedWalks.flatMap(x=>x.proof.targets),...animatedDoors.flatMap(x=>x.d.targets),...postDoorWalks.flatMap(y=>[...y.walk.targets,...(y.close?.targets??[])]),...postDoorStates.flatMap(y=>y.state.targets),...originalMapTransitions.flatMap(y=>[...y.warp.targets,...(y.tail?.targets??[]),...(y.orientation?.targets??[]),...(y.lifecycle?.targets??[]),...(y.walk?.targets??[]),...(y.placement?.targets??[]),...(y.continuation?.clear.targets??[]),...(y.continuation?.walks.flatMap(w=>w.targets)??[]),...(y.music?.targets??[]),...(y.dialogue?.records.map(r=>r.target)??[]),...(y.dialogue?.nativeYields.map(n=>n.tag)??[]),...(y.dialogueClose?.targets??[]),...(y.secondText?.records.map(r=>r.target)??[]),...(y.secondText?.nativeYields.map(n=>n.tag)??[]),...(y.secondClose?.targets??[]),...(y.rival?.targets??[]),...(y.linked?.pairRecords.map(r=>r.target)??[]),...(y.linked?.third.nativeYields.map(n=>n.tag)??[]),...(y.linked?.fourth.nativeYields.map(n=>n.tag)??[]),...(y.linked?.terminal.targets??[]),
     ...(y.linked?.choice?[...y.linked.choice.rows.flatMap(row=>row.records.map(r=>r.target)),
       y.linked.choice.native.lockWait.waitActive,y.linked.choice.native.lockWait.waitInactive,
       y.linked.choice.native.dispatcher|1,y.linked.choice.native.interaction|1,y.linked.choice.native.ramOverride|1]:[]),...(y.linked?.confirm?.targets??[]),...(y.linked?.choice?.shared.portrait?[y.linked.choice.shared.portrait.target]:[]),
@@ -4725,6 +4729,59 @@ ${musicSource}
                                                                                                             for(const {b,n,r,old} of rawSites){
                                                                                                               b.lines[n]=`  {int trainer=NativeTrainerTransitionRow.trainerTransitionByte(g,R[${r.src}]+${r.plus},0x${r.site.toString(16)});if(trainer!=-1)R[${r.reg}]=trainer;else{ ${old} }}`;
                                                                                                             }
+                                                                                                            (()=>{
+                                                                                                              const strength=trainerStrengthModule.prepare(rom,transition,reserved);
+                                                                                                              if(!strength||!compiled.has(strength.entry))return;
+                                                                                                              const strengthSites=new Map(strength.readers.map(r=>[r.site,r])),strengthLoads=[],strengthSeen=new Set();
+                                                                                                              for(const b of blocks){
+                                                                                                                if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                                for(let n=0;n+1<b.lines.length;n++){
+                                                                                                                  const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]),p=m&&parseInt(m[1],16),r=strengthSites.get(p);
+                                                                                                                  if(!r)continue;
+                                                                                                                  const old=translateThumb(r.op,p,null);
+                                                                                                                  if(!old||b.lines[n+1]!=="  "+old)return;
+                                                                                                                  strengthLoads.push({b,n:n+1,r,old});strengthSeen.add(p);
+                                                                                                                }
+                                                                                                              }
+                                                                                                              const strengthCode=trainerStrengthModule.source(strength,"active(g)");
+                                                                                                              if(!strengthCode||strengthSeen.size!==strengthSites.size)return;
+                                                                                                              trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+strengthCode+"\n}\n";
+                                                                                                              for(const {b,n,r,old} of strengthLoads){
+                                                                                                                b.lines[n]=`  {int aggregate=NativeTrainerTransitionRow.trainerStrength(g,R[${r.src}]+${r.plus},0x${r.site.toString(16)});if(aggregate!=-1)R[${r.reg}]=aggregate;else{ ${old} }}`;
+                                                                                                              }
+                                                                                                            })();
+                                                                                                            const lut=trainerTransitionLutModule.prepare(rom,transition,reserved);
+                                                                                                            if(!lut)return;
+                                                                                                            const lutRaw=translateThumb(0x7808,lut.site,null),lutSource=trainerTransitionLutModule.source(lut,"active(g)"),
+                                                                                                              lutHooks=[],tag=`  /* 0x${lut.site.toString(16)}:`;
+                                                                                                            if(!lutRaw||!lutSource)return;
+                                                                                                            for(const b of blocks){
+                                                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                              for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(tag)){
+                                                                                                                if(b.lines[n+1]!=="  "+lutRaw)return;
+                                                                                                                lutHooks.push({b,n:n+1});
+                                                                                                              }
+                                                                                                            }
+                                                                                                            if(!lutHooks.length)return;
+                                                                                                            trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+lutSource+"\n}\n";
+                                                                                                            lutHooks.forEach(({b,n})=>{b.lines[n]=
+                                                                                                              `  {int type=NativeTrainerTransitionRow.trainerTransitionType(g);if(type!=-1)R[0]=type;else{ ${lutRaw} }}`;});
+                                                                                                            const bgm=trainerBattleMusicModule.prepare(rom,transition);
+                                                                                                            if(!bgm)return;
+                                                                                                            const bgmRaw=translateThumb(0x7840,bgm.site,null),bgmCode=trainerBattleMusicModule.source(bgm,"active(g)"),
+                                                                                                              bgmHooks=[],marker=`  /* 0x${bgm.site.toString(16)}:`;
+                                                                                                            if(!bgmRaw||!bgmCode)return;
+                                                                                                            for(const b of blocks){
+                                                                                                              if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                                                                                                              for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(marker)){
+                                                                                                                if(b.lines[n+1]!=="  "+bgmRaw)return;
+                                                                                                                bgmHooks.push({b,n:n+1});
+                                                                                                              }
+                                                                                                            }
+                                                                                                            if(!bgmHooks.length)return;
+                                                                                                            trainerTransitionRowSource=trainerTransitionRowSource.slice(0,-2)+bgmCode+"\n}\n";
+                                                                                                            bgmHooks.forEach(({b,n})=>{b.lines[n]=
+                                                                                                              `  {int songClass=NativeTrainerTransitionRow.battleMusicClass(g);if(songClass!=-1)R[0]=songClass;else{ ${bgmRaw} }}`;});
                                                                                                           };
 
                                                                                                         }
@@ -4874,6 +4931,46 @@ ${musicSource}
                   `  {int v=NativeQuestLogEventWidth.width(g);if(v>=0)R[0]=v;else{ ${body} }}`;
                 questExtraOutputs.push({file:"NativeQuestLogEventWidth.java",
                   body:"package com.gba2apk.game;\nfinal class NativeQuestLogEventWidth {\n"+widthModule.source(width)+"\n}\n"});
+                const actionModule=require("./quest-log-action-callback"),
+                  action=actionModule.prepare(rom,{width},priorDispatchFence);
+                if(action&&compiled.has(action.tag)&&compiled.has(action.step|1)&&compiled.has(action.tick|1)){
+                  const at=new Map(action.sites.map((p,i)=>[p,i])),edits=[],seen=new Set();
+                  let foreignAction=false;
+                  for(const b of blocks){
+                    if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                    for(let n=0;n+1<b.lines.length;n++){
+                      const m=/^  \/\* 0x([0-9a-f]+):/.exec(b.lines[n]);
+                      const p=m?parseInt(m[1],16):-1;
+                      if(!at.has(p))continue;
+                      const i=at.get(p),op=romU16(p-ROM_BASE),body=b.lines[n+1].trim();
+                      if(op!==0x6801||body!==translateThumb(op,p,null)){foreignAction=true;continue;}
+                      edits.push({b,n:n+1,body,i});seen.add(p);
+                    }
+                  }
+                  if(!foreignAction&&seen.size===at.size){
+                    for(const {b,n,body,i} of edits)b.lines[n]=
+                      `  {int v=NativeQuestLogActionCallback.target(g,${i===1});if(v>=0)R[1]=v;else{ ${body} }}`;
+                    const getter=actionModule.prepareGetter(rom,{width,action},widthFence);
+                    let appliedGetter=null;
+                    if(getter&&compiled.has(getter.getter|1)&&romU16(getter.site-ROM_BASE)===0x7800){
+                      const raw=translateThumb(0x7800,getter.site,null),getters=[];
+                      let foreignGetter=false;
+                      for(const b of blocks){
+                        if(!(b.key&1)||b.aliasOf!==undefined)continue;
+                        for(let n=0;n+1<b.lines.length;n++)if(b.lines[n].startsWith(`  /* 0x${getter.site.toString(16)}:`)){
+                          if(b.lines[n+1].trim()===raw)getters.push({b,n:n+1});else foreignGetter=true;
+                        }
+                      }
+                      if(!foreignGetter&&getters.length){
+                        for(const {b,n} of getters)b.lines[n]=
+                          `  {int v=NativeQuestLogActionCallback.width(g);if(v>=0)R[0]=v;else{ ${raw} }}`;
+                        appliedGetter=getter;
+                      }
+                    }
+                    questExtraOutputs.push({file:"NativeQuestLogActionCallback.java",
+                      body:"package com.gba2apk.game;\nfinal class NativeQuestLogActionCallback {\n"+actionModule.source(action,appliedGetter)+"\n}\n"});
+                  }
+                }
               }
             }
           }

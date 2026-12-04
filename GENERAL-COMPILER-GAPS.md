@@ -87,3 +87,21 @@ los archivos empaquetados y las salidas Java declaradas estén de acuerdo.
 76 entradas sintéticas positivas y el control que debe fallar. No convierte
 ni firma APK en ese modo; la ruta con una APK de la fábrica es una prueba
 distinta.
+
+### Regresión sintética: continuaciones y retornos dentro de un banco
+
+`node tools/tests/cpuset-closure-boundary.js` comprueba dos ubicaciones de
+un puente Thumb→ARM y dos ubicaciones de un epílogo que restaura registros
+altos. Un bucle cerrado dentro del banco sí permite descartar la
+continuación de una llamada. Una salida mediante un puente con destino
+fijo fuera del banco sigue sin probar que la llamada no retorne, aunque
+ese ejemplo sintético contenga un bucle terminal en el destino. Una
+variante que sí puede retornar debe conservar su continuación y detectar
+el choque con el literal. No se aprueban las rutas externas eliminando
+la continuación.
+
+Por separado, un marco sintético con ramas y registros altos permite
+reconocer el enlace entrante de la función cuando ambos caminos lo
+conservan. Sobrescribir su ranura o entrar después del guardado invalida
+esa prueba. El test verifica los análisis de código fuente, no la
+instalación real en RAM, la ejecución del APK ni la jugabilidad.
