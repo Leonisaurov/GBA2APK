@@ -345,6 +345,12 @@ muestras cuando los temporizadores A/B tienen frecuencias distintas.
 
 ## Cómo comprobarlo
 
+`node tools/coverage-suite.js --availability` indica qué pruebas están
+presentes en el checkout y señala las fuentes faltantes. La disponibilidad
+no cuenta como una prueba ejecutada. Si falta una fuente registrada, el
+plan y la suite completa no dan un resultado parcial por completado.
+
+
 ```sh
 node tools/coverage-suite.js --plan
 node tools/coverage-suite.js --full /tmp/gba2apk-coverage.json

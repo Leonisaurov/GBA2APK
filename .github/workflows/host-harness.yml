@@ -45,6 +45,10 @@ jobs:
           bash java/check-code-domains-audit.sh
           node tools/tests/arm7tdmi-coverage.js
           node tools/tests/lazy-pointer-roots.js
+          bash java/check-dynamic-bios-resources.sh
+          bash java/check-fastset-rgb-palette.sh
+          node tools/tests/mp2k-dpcm-tail-bounds.js
+          node tools/tests/save-media-evidence.js
           node tools/tests/crt-audit-byte-coverage.js
           node tools/tests/arm-post-pre-startup-audit.js
           node tools/tests/thumb-gnu-startup-copy.js
@@ -96,6 +100,9 @@ jobs:
           node tools/tests/script-map-entry-orientation.js
           node tools/tests/script-lifecycle-state.js
           node tools/tests/script-lifecycle-walk.js
+          node tools/tests/script-lifecycle-placement.js
+          node tools/tests/script-lifecycle-clear.js
+          node tools/tests/native-placeholder-budget.js
           node tools/tests/thumb-phase-five-seven.js
           node tools/tests/arm7tdmi-coverage.js
           node tools/tests/arm-literal-tagged-thumb.js
@@ -111,6 +118,16 @@ jobs:
           bash java/check-direct-sound-gain.sh
           bash java/check-direct-sound-dac-hold.sh
           node tools/tests/map-asset-admission-audit.js
+          node tools/tests/coverage-availability.js
+          node tools/tests/indirect-context.js
+          node tools/tests/literal-entry-overlaps.js
+          node tools/tests/missing-audit-routes.js
+          node tools/tests/thumb-callback-catalog.js
+          node tools/tests/lazy-pointer-roots.js
+          bash java/check-dynamic-bios-resources.sh
+          bash java/check-fastset-rgb-palette.sh
+          node tools/tests/mp2k-dpcm-tail-bounds.js
+          node tools/tests/save-media-evidence.js
           node tools/tests/script-map-movement-proof.js
           node tools/tests/sprite-bitmap-release.js
           node tools/tests/sprite-reset-speculative-seed.js

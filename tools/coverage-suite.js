@@ -4,9 +4,9 @@ const {createHash,randomUUID}=require("node:crypto");
 const root=path.resolve(__dirname,"..");
 const matrix=require("./coverage-matrix.json");
 const [mode="--quick",out,option]=process.argv.slice(2),resume=option==="--resume";
-if(!["--quick","--full","--plan"].includes(mode)||process.argv.length>5||
-    (option!==undefined&&(!resume||!out))||(mode==="--plan"&&out)){
-    console.error("Uso: node tools/coverage-suite.js [--quick|--full] [resultado.json [--resume]] | --plan");
+if(!["--quick","--full","--plan","--availability"].includes(mode)||process.argv.length>5||
+    (option!==undefined&&(!resume||!out))||(["--plan","--availability"].includes(mode)&&out)){
+    console.error("Uso: node tools/coverage-suite.js [--quick|--full] [resultado.json [--resume]] | --plan | --availability");
     process.exit(2);
 }
 const axes=new Set(),used=new Set();
@@ -18,11 +18,28 @@ for(const axis of matrix.axes){
         used.add(gate);
     }
 }
+const unavailable=new Map();
 for(const [id,test] of Object.entries(matrix.gates)){
     if(!used.has(id)||Object.hasOwn(test,"node")===Object.hasOwn(test,"bash"))throw new Error(`Prueba inválida: ${id}`);
     const file=test.node??test.bash;
-    if(path.isAbsolute(file)||file.split("/").some(x=>x===".."||x==="")||!fs.statSync(path.join(root,file)).isFile())
+    if(path.isAbsolute(file)||file.split("/").some(x=>x===".."||x===""))
         throw new Error(`Ruta inválida: ${file}`);
+    const stat=fs.statSync(path.join(root,file),{throwIfNoEntry:false});
+    if(stat&&!stat.isFile())throw new Error(`Ruta inválida: ${file}`);
+    if(!stat)unavailable.set(id,file);
+}
+if(mode==="--availability"){
+    const gates=Object.fromEntries(Object.entries(matrix.gates).map(([id,v])=>
+        [id,{file:v.node??v.bash,status:unavailable.has(id)?"missing-source":"available-not-run"}]));
+    const total=Object.keys(gates).length;
+    process.stdout.write(JSON.stringify({version:matrix.version,total,available:total-unavailable.size,
+        missing:unavailable.size,gates},null,2)+"\n");
+    process.exit(0);
+}
+if(unavailable.size){
+    const [first,file]=unavailable.entries().next().value;
+    console.error(`Faltan ${unavailable.size} fuentes de prueba, empezando por ${first}: ${file}. Usa --availability para inventariarlas.`);
+    process.exit(2);
 }
 if(mode==="--plan"){
     process.stdout.write(JSON.stringify(matrix,null,2)+"\n");

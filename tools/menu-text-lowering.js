@@ -81,7 +81,7 @@ function prepareBackgroundMessageSources(rom,roots){
     for(const root of roots){
         const {parent,child,source,handler,runner,ctx,base,end,direct,kind,cart,childCursor,continuation}=root??{};
         if(kind!==undefined&&kind!=="compact")continue;
-        const compact=kind==="compact";
+        const compact=kind==="compact",extended=compact&&root.extended===true;
         if(compact&&direct)continue;
         if(![parent,source,handler,runner].every(Number.isInteger))continue;
         const p=parent-ROM,c=child-ROM,src=source-ROM,msg=handler-ROM,run=runner-ROM;
@@ -136,9 +136,10 @@ function prepareBackgroundMessageSources(rom,roots){
         if(!(tagged&1)||!pointer||(pointer.v&3)||!ram(pointer.v,4)||!eq(leaf+2,0x6800,0x4770))continue;
         const bytes=[];
         let terminated=false;
-        for(let j=0;j<128&&fit(src+j,1);j++){
+        for(let j=0;j<(extended?512:128)&&fit(src+j,1);j++){
             const b=rom.readUInt8(src+j);bytes.push(b);
             if(b===255){terminated=j>0;break;}
+            if(extended)continue; // Native transport validates the entire bounded grammar below.
             if(direct&&b>246&&b!==254)break;
             if(b===253){
                 if(j>=127||!fit(src+j+1,1)||rom.readUInt8(src+j+1)!==1)break;
@@ -149,10 +150,16 @@ function prepareBackgroundMessageSources(rom,roots){
         const spans=[...(direct?[[p,5],[base-ROM,end-base]]:compact?[[p,8],[c,8],[base-ROM,end-base],[cart-ROM,4]]:[[p,9],[c,10]]),[run,120],[msg,26],[word,48],[printer,40],[body,24],
             [expand,0xec],[resolver,30],[vector.v-ROM,56],[leaf,6],[pointer.a,4],[busy.a,4],[dest.a,4]];
         if(spans.some(([a,n])=>over(src,bytes.length,a,n)))continue;
-        local.push({parent,child,source,bytes,expand:ROM+expand,busy:busy.v,spans,
+        const row={parent,child,source,bytes,expand:ROM+expand,busy:busy.v,spans,
             ...(direct?{direct:true,ctx,base,end,runner,handler,word:ROM+word}:{}),
             ...(compact?{kind,cart,base,end,runner,handler,childCursor,continuation}:{}),
-            links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111]});
+            links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111]};
+        if(extended){
+            const transport=require("./native-placeholder-transport");
+            if(!transport.prepare(rom,row,()=>false))continue;
+            row.extended=true;
+        }
+        local.push(row);
     }
     // No candidate may claim a distinct root's interior, or any of its
     // independently classified native/parser/script spans.
@@ -166,7 +173,7 @@ function prepareBackgroundMessageSources(rom,roots){
             sites.set(x.expand+6,`R[2]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
             sites.set(x.expand+0x38,`R[0]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
         }
-        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&x.kind===y.kind&&
+        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&x.kind===y.kind&&x.extended===y.extended&&
             (x.kind!=="compact"||["cart","base","end","runner","handler","childCursor","continuation"].every(k=>x[k]===y[k]))&&
             (!x.direct||["ctx","base","end","runner","handler","word"].every(k=>x[k]===y[k]))))group.rows.push(x);
     }
@@ -1659,21 +1666,31 @@ function prepare(rom,fontPlans=[],messageSources=[]){
         if(base.sites.get(a)!=="R[2]=NativeMenuText.read(g,R[5]);"||
             base.sites.get(b)!=="R[0]=NativeMenuText.read(g,R[5]);")continue;
         active[i]=g;
-        base.sites.set(a,sites.get(a));base.sites.set(b,sites.get(b));
+        if(g.rows?.some(r=>r.extended)){
+            base.sites.set(a,`R[2]=NativeMenuText.backgroundMessageAt${i}(g,R[5],${hex(a)});`);
+            base.sites.set(b,`R[0]=NativeMenuText.backgroundMessageAt${i}(g,R[5],${hex(b)});`);
+        }else{
+            base.sites.set(a,sites.get(a));base.sites.set(b,sites.get(b));
+        }
     }
     base.backgroundMessageScopes=active;
     base.finalizeBackgroundMessageSources=(intersects,directReady,compactReady)=>
-        finalizeBackgroundMessageSources(active,base.exports,intersects,directReady,compactReady);
+        finalizeBackgroundMessageSources(active,base.exports,intersects,directReady,compactReady,rom);
     return base;
 }
-function finalizeBackgroundMessageSources(active,exports,intersects,directReady=()=>false,compactReady=()=>false){
+function finalizeBackgroundMessageSources(active,exports,intersects,directReady=()=>false,compactReady=()=>false,rom){
     const owned=new Map();
     let bytes=0;
     for(const g of active)if(g){
         g.admitted=typeof intersects!=="function"?[]:g.rows.filter(r=>
             intersects(r.source,r.bytes.length)===false&&(!r.direct||directReady(r))&&
             (r.kind!=="compact"||(typeof compactReady==="function"&&compactReady(r)===true))&&
-            !r.bytes.some((_,i)=>exports.has(r.source+i)));
+            !r.bytes.some((_,i)=>exports.has(r.source+i))).flatMap(r=>{
+            if(!r.extended)return [r];
+            if(!rom)return [];
+            const scope=require("./native-placeholder-transport").prepare(rom,r,intersects);
+            return scope?[{...r,transport:scope}]:[];
+        });
         for(const r of g.admitted)if(!owned.has(r.source)){
             owned.set(r.source,r.bytes.length);bytes+=r.bytes.length;
         }
@@ -1687,7 +1704,23 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
     for(const [i,g] of (backgroundMessageScopes??[]).entries())if(g){
         const counts=new Map();
         for(const r of g.admitted)counts.set(r.parent,(counts.get(r.parent)??0)+1);
-        lines.push(...backgroundMessageMethod(i,g.admitted.filter(r=>counts.get(r.parent)===1)));
+        const owned=g.admitted.filter(r=>counts.get(r.parent)===1);
+        lines.push(...backgroundMessageMethod(i,owned.filter(r=>!r.extended)));
+        if(g.rows?.some(r=>r.extended)){
+            const extra=owned.filter(r=>r.extended&&r.transport);
+            lines.push(`    static int backgroundMessageAt${i}(Game g,int p,int site){`);
+            for(const [j,r] of extra.entries()){
+                const name=`extendedMessage${i}_${j}`,data=r.bytes.map(b=>b.toString(16).padStart(2,"0")).join("");
+                lines.push(`        if(${name}Permit(g,p,site)){`,
+                    `            int j=2*(p-${hex(r.source)});String b="${data}";`,
+                    "            return g.readProvedCartByte(p,(Character.digit(b.charAt(j),16)<<4)|Character.digit(b.charAt(j+1),16));",
+                    "        }",
+                    `        int def${j}=${name}ReadDefault(g,p,site);if(def${j}>=0)return def${j};`);
+            }
+            lines.push(`        return backgroundMessage${i}(g,p);`,"    }");
+            for(const [j,r] of extra.entries())
+                lines.push(...require("./native-placeholder-transport").emit(r.transport,`extendedMessage${i}_${j}`));
+        }
     }
     lines.push("    static int read(Game g,int p){");
     for(const [i,part] of parts.entries())lines.push(`        if(p>=${hex(part[0][0])}&&p<=${hex(part[part.length-1][0])})return row${i}(g,p);`);
