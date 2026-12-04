@@ -89,6 +89,7 @@ jobs:
           node tools/tests/script-compact-close.js
           node tools/tests/script-post-close-fork.js
           node tools/tests/script-paired-walk-proof.js
+          node tools/tests/script-animated-door.js
           node tools/tests/script-map-movement-proof.js
           node tools/tests/sprite-bitmap-release.js
           node tools/tests/sprite-reset-speculative-seed.js
