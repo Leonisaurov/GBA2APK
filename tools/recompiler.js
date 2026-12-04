@@ -583,6 +583,17 @@ const spawnForks=spawnCandidates.flatMap(c=>{
 });
 const postForkWaitModule=spawnForks.length?require("./script-post-fork-wait"):null;
 const postForkWaits=spawnForks.map(x=>postForkWaitModule.discover(rom,{fork:x.fork,spawn:x.c.row}));
+const compactMessageModule=postForkWaits.some(Boolean)?require("./script-compact-message"):null;
+const compactCandidates=postForkWaits.flatMap(pause=>pause?scriptRecords.plans.flatMap(plan=>{
+  const e=plan.engine;
+  if(e.base!==pause.base||e.end!==pause.end||e.runner!==pause.runner)return [];
+  const compact=compactMessageModule.discover(rom,{catalog:e.catalog,wait:pause});
+  return compact?[{plan,compact,pause}]:[];
+}):[]);
+const compactTextSources=compactCandidates.map(({compact:c})=>({
+  kind:"compact",parent:c.parent,child:c.child,source:c.source,handler:c.messageHandler,
+  runner:c.runner,base:c.base,end:c.end,cart:c.cart,childCursor:c.childCursor,continuation:c.continuation
+}));
 const scriptMapMovement=spawnForks.length?require("./script-map-movement-proof"):null;
 const mapMovementCandidates=spawnForks.flatMap(x=>x.fork.children.flatMap(child=>{
   const request={apply:child.start,wait:child.wait,runner:x.fork.runner,base:x.fork.base,end:x.fork.end,
@@ -604,7 +615,7 @@ const movementRoots=[...scriptMovementCandidates,...laterMovementCandidates].fla
   p.apply.handler,p.wait.handler,p.wait.continuation,p.task.callback,p.action.dispatcher|1,...p.action.states
 ]);
 const menuTextModule=noCartridge?require("./menu-text-lowering"):null;
-const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages]):null;
+const menuText=menuTextModule?menuTextModule.prepare(rom,windowFonts?windowFonts.plans:[],[...(scriptRecords?.messageSources??[]),...directMessages,...compactTextSources]):null;
 const glyphAdvances=menuTextModule?.prepareGlyphAdvances(rom);
 if(glyphAdvances)for(const [site,code] of glyphAdvances.sites)menuText.sites.set(site,code);
 const animationFenceModule=specialVarsRows.length||worldLayout?.hasTileTransitionAssetCandidates||actorWaitArms.length||menuText?.backgroundMessageScopes?.length?
@@ -2287,7 +2298,7 @@ if (javaDir) {
   }
   // The signed startup copy proves a closed IRQ catalog. Reserve its entries
   // before a large cartridge's speculative pointer scan can spend the budget.
-  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
+  const abiCallbacks=new Set([...(scriptRecords?.targets??[]),...specialCallRoots,...stagedEffects.flatMap(c=>c.targets),...directMessages.map(r=>r.handler+1),...waitRoots,...messageTails.flatMap(c=>c.targets),...movementRoots,...movementEffectRoots,...spawnCandidates.flatMap(c=>c.row.targets),...spawnForks.flatMap(c=>[...c.fork.targets]),...compactCandidates.flatMap(({compact:c})=>[...c.records.map(r=>r.target),...c.nativeYields.map(y=>y.tag)]),...mapMovementRoots,...followingMovements.flatMap(n=>n.targets),...(irqBoot?.records.flatMap(r=>r.callbackTargets)??[]),
     ...(audioPlayers?.callbackTargets??[]),...(thumbCallbacks?.discoverSetterTargets(rom)??[]),
     ...taskCallbackTargets,...(effectCallbacks?.targets??[]),...(stackCallbackCopies?.targets??[]),
     ...Array.from(boundedAllocatedStates?.values()??[]).flatMap(p=>p.targets),
@@ -2933,7 +2944,7 @@ if (javaDir) {
           return true;
         };
         menuText.finalizeBackgroundMessageSources(animationFence.intersects,verifyDirect);
-        const owns=new Set(),counts=new Map();
+        const owns=new Set(),counts=new Map(),compactReady=new Map();
         menuText.backgroundMessageScopes.forEach(g=>g?.admitted.forEach(r=>{
           counts.set(r.parent,(counts.get(r.parent)??0)+1);
         }));
@@ -3001,8 +3012,16 @@ if (javaDir) {
                     walkClaims.forEach(m=>animationFence.protect(m.start,m.end-m.start));
                     const pause=postForkWaits[spawnForks.indexOf(forks[0])];
                     if(walkClaims.length===f.children.length&&pause&&pause.targets.every(k=>compiled.has(k))&&
-                        check(pause.half+4,0,2,0)&&check(pause.half+10,1,2,0))
-                      scriptRecordsModule.admitStagedEffects(plan,pause);
+                        check(pause.half+4,0,2,0)&&check(pause.half+10,1,2,0)&&scriptRecordsModule.admitStagedEffects(plan,pause)){
+                      const candidates=compactCandidates.filter(x=>x.plan===plan&&x.pause===pause);
+                      if(candidates.length!==1)return;
+                      const c=candidates[0].compact;
+                      if(c.records.some(q=>!compiled.has(q.target)||(q.reads??[]).some(v=>!check(ROM_BASE+v.at,v.reg,v.src,0)))||
+                          c.nativeYields.some(k=>!compiled.has(k.tag))||
+                          scriptRecords.sites.get(c.standardSite)!==`R[1]=NativeScriptRecords.standard${index}(g,R[1]);`||
+                          (plan.standard.has(c.cart)&&plan.standard.get(c.cart)!==c.child))return;
+                      compactReady.set(c.parent,compactReady.has(c.parent)?null:{c,plan});
+                    }
                   }
                 }
               }
@@ -3010,6 +3029,29 @@ if (javaDir) {
           }
         }));
         menuText.backgroundMessageScopes.forEach(g=>{if(g)g.admitted=g.admitted.filter(r=>!r.direct||owns.has(r.parent));});
+        if(compactReady.size){
+          const saved=menuText.backgroundMessageScopes.map(g=>g?.admitted??[]);
+          menuText.finalizeBackgroundMessageSources(animationFence.intersects,r=>owns.has(r.parent),r=>{
+            const x=compactReady.get(r.parent),c=x?.c;
+            return !!c&&r.source===c.source&&r.child===c.child&&r.runner===c.runner&&r.cart===c.cart&&
+              r.base===c.base&&r.end===c.end&&r.childCursor===c.childCursor&&r.continuation===c.continuation;
+          });
+          const groups=menuText.backgroundMessageScopes;
+          if(saved.some((rows,i)=>rows.some(r=>!groups[i]?.admitted.includes(r)))){
+            groups.forEach((g,i)=>{if(g)g.admitted=saved[i];});
+          }else{
+            const n=new Map();
+            groups.forEach(g=>g?.admitted.forEach(r=>n.set(r.parent,(n.get(r.parent)??0)+1)));
+            groups.forEach(g=>{if(g)g.admitted=g.admitted.filter(r=>{
+              if(r.kind!=="compact")return true;
+              const x=compactReady.get(r.parent);
+              if(n.get(r.parent)!==1||!x||!scriptRecordsModule.admitStagedEffects(x.plan,x.c))return false;
+              x.plan.standard.set(x.c.cart,x.c.child);
+              x.c.records.forEach(q=>x.plan.commandStarts.add(q.offset));
+              return true;
+            });});
+          }
+        }
       }
     }
     if(worldLayout?.hasTileTransitionAssetCandidates){

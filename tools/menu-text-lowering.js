@@ -79,7 +79,10 @@ function prepareBackgroundMessageSources(rom,roots){
     const over=(a,n,b,m)=>a<b+m&&b<a+n;
     const local=[];
     for(const root of roots){
-        const {parent,child,source,handler,runner,ctx,base,end,direct}=root??{};
+        const {parent,child,source,handler,runner,ctx,base,end,direct,kind,cart,childCursor,continuation}=root??{};
+        if(kind!==undefined&&kind!=="compact")continue;
+        const compact=kind==="compact";
+        if(compact&&direct)continue;
         if(![parent,source,handler,runner].every(Number.isInteger))continue;
         const p=parent-ROM,c=child-ROM,src=source-ROM,msg=handler-ROM,run=runner-ROM;
         if(direct){
@@ -87,6 +90,18 @@ function prepareBackgroundMessageSources(rom,roots){
                 (base&3)||(end&3)||end-base<128||end-base>1024||!fit(base-ROM,end-base)||
                 !fit(p,5)||w(p+1)!==source||base+4*rom.readUInt8(p)>=end||
                 w(base-ROM+4*rom.readUInt8(p))!==handler+1||over(p,5,base-ROM,end-base))continue;
+        }else if(compact){
+            // Native LOADWORD + CALLSTD with an unguarded MESSAGE child.
+            // Classification belongs to the script provider, not this text
+            // parser. Re-bind its pointer/cursor lanes; nominate, never admit.
+            if(![child,cart,base,end].every(Number.isInteger)||(cart&3)||
+                (base&3)||(end&3)||end-base<128||end-base>1024||!fit(base-ROM,end-base)||
+                !fit(p,8)||!fit(c,8)||!fit(cart-ROM,4)||w(cart-ROM)!==child||
+                childCursor!==child+5||continuation!==parent+8||
+                rom.readUInt8(p+1)!==0||w(p+2)!==source||w(c+1)!==0||
+                base+4*rom.readUInt8(c)>=end||w(base-ROM+4*rom.readUInt8(c))!==handler+1||
+                over(p,8,c,8)||[[p,8],[c,8],[cart-ROM,4]].some(([a,n])=>over(a,n,base-ROM,end-base))||
+                over(cart-ROM,4,p,8)||over(cart-ROM,4,c,8))continue;
         }else if(!Number.isInteger(child)||!fit(p,9)||!fit(c,10)||
             rom.readUInt8(p+1)!==0||w(p+2)!==source||w(c+2)!==0||over(p,9,c,10))continue;
         if(!fit(src,2)||!eq(msg,0xb510,0x1c04)||
@@ -131,11 +146,12 @@ function prepareBackgroundMessageSources(rom,roots){
             }else if(b>246&&b!==251&&b!==254)break;
         }
         if(!terminated)continue;
-        const spans=[...(direct?[[p,5],[base-ROM,end-base]]:[[p,9],[c,10]]),[run,120],[msg,26],[word,48],[printer,40],[body,24],
+        const spans=[...(direct?[[p,5],[base-ROM,end-base]]:compact?[[p,8],[c,8],[base-ROM,end-base],[cart-ROM,4]]:[[p,9],[c,10]]),[run,120],[msg,26],[word,48],[printer,40],[body,24],
             [expand,0xec],[resolver,30],[vector.v-ROM,56],[leaf,6],[pointer.a,4],[busy.a,4],[dest.a,4]];
         if(spans.some(([a,n])=>over(src,bytes.length,a,n)))continue;
         local.push({parent,child,source,bytes,expand:ROM+expand,busy:busy.v,spans,
             ...(direct?{direct:true,ctx,base,end,runner,handler,word:ROM+word}:{}),
+            ...(compact?{kind,cart,base,end,runner,handler,childCursor,continuation}:{}),
             links:[ROM+body+11,ROM+printer+19,ROM+msg+19,ROM+run+111]});
     }
     // No candidate may claim a distinct root's interior, or any of its
@@ -150,7 +166,8 @@ function prepareBackgroundMessageSources(rom,roots){
             sites.set(x.expand+6,`R[2]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
             sites.set(x.expand+0x38,`R[0]=NativeMenuText.backgroundMessage${id}(g,R[5]);`);
         }
-        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&
+        if(!group.rows.some(y=>x.parent===y.parent&&x.child===y.child&&x.source===y.source&&x.direct===y.direct&&x.kind===y.kind&&
+            (x.kind!=="compact"||["cart","base","end","runner","handler","childCursor","continuation"].every(k=>x[k]===y[k]))&&
             (!x.direct||["ctx","base","end","runner","handler","word"].every(k=>x[k]===y[k]))))group.rows.push(x);
     }
     return {groups,sites};
@@ -223,7 +240,9 @@ function backgroundMessagePart(id,rows){
         out.push(`        case ${hex(r.parent+8)}:if(g.copyStackWord(0)==${hex(r.busy)}&&`+
             `g.copyStackWord(8)==${hex(r.links[0])}&&g.copyStackWord(12)==${hex(r.links[1])}&&`+
             `g.copyStackWord(20)==${hex(r.links[2])}&&g.copyStackWord(28)==${hex(r.links[3])}&&`+
-            `g.copyStackWord(c-sp+8)==${hex(r.child+6)}&&g.copyStackWord(c-sp+100)==${hex(r.source)}&&`+
+            (r.kind==="compact"?`(g.copyStackWord(c-sp)&0xff00)==0x100&&`+
+                `g.copyStackWord(c-sp+92)==${hex(r.base)}&&g.copyStackWord(c-sp+96)==${hex(r.end)}&&`:"")+
+            `g.copyStackWord(c-sp+8)==${hex(r.kind==="compact"?r.childCursor:r.child+6)}&&g.copyStackWord(c-sp+100)==${hex(r.source)}&&`+
             `p>=${hex(r.source)}&&p<${hex(r.source+r.bytes.length)}){`,
             `            int i=2*(p-${hex(r.source)});String b="${bytes}";`,
             "            return g.readProvedCartByte(p,(Character.digit(b.charAt(i),16)<<4)|Character.digit(b.charAt(i+1),16));",
@@ -1643,21 +1662,25 @@ function prepare(rom,fontPlans=[],messageSources=[]){
         base.sites.set(a,sites.get(a));base.sites.set(b,sites.get(b));
     }
     base.backgroundMessageScopes=active;
-    base.finalizeBackgroundMessageSources=(intersects,directReady=()=>false)=>{
-        const owned=new Map();
-        let bytes=0;
-        for(const g of active)if(g){
-            g.admitted=typeof intersects!=="function"?[]:g.rows.filter(r=>
-                intersects(r.source,r.bytes.length)===false&&
-                (!r.direct||directReady(r))&&!r.bytes.some((_,i)=>base.exports.has(r.source+i)));
-            for(const r of g.admitted)if(!owned.has(r.source)){
-                owned.set(r.source,r.bytes.length);bytes+=r.bytes.length;
-            }
-        }
-        if(bytes>32768)for(const g of active)if(g)g.admitted=[];
-    };
+    base.finalizeBackgroundMessageSources=(intersects,directReady,compactReady)=>
+        finalizeBackgroundMessageSources(active,base.exports,intersects,directReady,compactReady);
     return base;
 }
+function finalizeBackgroundMessageSources(active,exports,intersects,directReady=()=>false,compactReady=()=>false){
+    const owned=new Map();
+    let bytes=0;
+    for(const g of active)if(g){
+        g.admitted=typeof intersects!=="function"?[]:g.rows.filter(r=>
+            intersects(r.source,r.bytes.length)===false&&(!r.direct||directReady(r))&&
+            (r.kind!=="compact"||(typeof compactReady==="function"&&compactReady(r)===true))&&
+            !r.bytes.some((_,i)=>exports.has(r.source+i)));
+        for(const r of g.admitted)if(!owned.has(r.source)){
+            owned.set(r.source,r.bytes.length);bytes+=r.bytes.length;
+        }
+    }
+    if(bytes>32768)for(const g of active)if(g)g.admitted=[];
+}
+
 function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,cursorAtlases,fontMetrics,keyboards,glyphAdvances,glyphShifts,glyphRows,backgroundMessageScopes){
     const lines=["package com.gba2apk.game;","final class NativeMenuText {"],rows=[...data].sort((x,y)=>x[0]-y[0]),parts=[];
     for(let p=0;p<rows.length;p+=96)parts.push(rows.slice(p,p+96));
@@ -1821,4 +1844,4 @@ function emit(dir,data,icons,glyphWidths,attributes,glyphTiles,colors,pages,curs
     lines.push("}");
     fs.writeFileSync(path.join(dir,"NativeMenuText.java"),lines.join("\n")+"\n",{flag:"wx"});
 }
-module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads,prepareBackgroundMessageSources,backgroundMessageMethod};
+module.exports={prepareGlyphAdvances,relocatedGlyphMetric,prepare,decode,emit,directiveReads,prepareBackgroundMessageSources,finalizeBackgroundMessageSources,backgroundMessageMethod};

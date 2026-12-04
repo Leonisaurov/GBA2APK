@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),{prepareBackgroundMessageSources:prepare,backgroundMessageMethod}=require("../menu-text-lowering");
+const assert=require("node:assert/strict"),{prepareBackgroundMessageSources:prepare,backgroundMessageMethod,finalizeBackgroundMessageSources:finalize}=require("../menu-text-lowering");
 const B=0x08000000;
 for(const [bias,ram] of [[0,0x02000000],[0x600,0x03000000]]){
     const r=Buffer.alloc(0x3000),p=0xc0+bias,c=p+0x20,src=p+0x60,m=p+0x100,reader=m+0x24,printer=m+0x80,
@@ -62,6 +62,44 @@ for(const [bias,ram] of [[0,0x02000000],[0x600,0x03000000]]){
         assert((part.match(/case 0x/g)??[]).length<=16);
     for(const [slot,v] of [[8,exp+0x49],[24,ctx+4],[off,0],[off,20],[off+12,B+p+9],[off+8,B+c+7],[off+100,B+src+1]])
         assert.equal(session(B+src,{[slot]:v}),-5);
+    // A compact child has no leading lock, and its handler's zero pointer
+    // sits one byte earlier. Nomination may not publish text without a
+    // confirmed script provider, even when text and command spans fit.
+    const table=p+0x800,cart=p+0x910,opMsg=7;
+    const compact={...root,kind:"compact",base:B+table,end:B+table+128,cart:B+cart,
+        childCursor:B+c+5,continuation:B+p+8};
+    r[c]=opMsg;r[c+5]=0x31;w(cart,B+c);w(table+4*opMsg,B+m+1);
+    const compactPlan=prepare(r,[compact]);
+    const group=compactPlan.groups[0],compactRow=group.rows[0];
+    assert.equal(compactPlan.sites.size,2);assert.deepEqual(group.admitted,[]);
+    assert.equal(compactRow.kind,"compact");assert.deepEqual(compactRow.bytes,scriptText);
+    assert.equal(prepare(r,[root]).groups.length,0); // old pointer lane crosses the first wait
+    for(const [o,v] of [[c+1,1],[c+4,1],[cart,0],[table+4*opMsg,0],[p+1,1]]){
+        const bad=Buffer.from(r);bad[o]=v;assert.equal(prepare(bad,[compact]).groups.length,0);
+    }
+    for(const bad of [{childCursor:B+c+6},{continuation:B+p+7},{cart:B+table},{kind:"unknown"},{direct:true}]){
+        assert.equal(prepare(r,[{...compact,...bad}]).groups.length,0);
+    }
+    finalize([group],new Map(),()=>false);assert.deepEqual(group.admitted,[]);
+    finalize([group],new Map(),()=>false,()=>true,()=>1);assert.deepEqual(group.admitted,[]);
+    finalize([group],new Map(),()=>true,undefined,()=>true);assert.deepEqual(group.admitted,[]);
+    finalize([group],new Map([[B+src,0]]),()=>false,undefined,()=>true);assert.deepEqual(group.admitted,[]);
+    finalize([group],new Map(),()=>false,undefined,r=>r===compactRow);
+    assert.deepEqual(group.admitted,[compactRow]);
+    const compactMethod=backgroundMessageMethod(1,group.admitted).slice(1,-1).join("\n")
+        .replace(/\bint /g,"let ").replace(/\bString /g,"let ");
+    const compactRead=new Function("g","p","read","Character",compactMethod);
+    const compactStack={...stack,[off]:0x101,[off+8]:B+c+5,[off+92]:compact.base,[off+96]:compact.end};
+    const play=(addr,patch={},overlay)=>compactRead({
+        R:{13:sp},copyStackWord:o=>({...compactStack,...patch})[o]??-1,readProvedCartByte:(a,v)=>overlay??v
+    },addr,()=>-5,{digit:(c,n)=>parseInt(c,n)});
+    scriptText.forEach((v,i)=>assert.equal(play(B+src+i),v));
+    assert.equal(play(B+src+scriptText.length),-5);
+    assert.equal(play(B+src,{},0x40),0x40);
+    for(const [slot,v] of [[0,0],[8,0],[12,0],[16,0],[20,0],[24,0],[28,0],
+        [off,1],[off,0x201],[off+8,B+c+6],[off+12,B+p+7],[off+92,compact.base+4],
+        [off+96,compact.end-4],[off+100,B+src+1]])
+        assert.equal(play(B+src,{[slot]:v}),-5);
     // Stub only the existing native FD resolver: two live names produce
     // different expansion. A recursive RAM read does not borrow source.
     const expandName=name=>{

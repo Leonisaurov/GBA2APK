@@ -550,6 +550,7 @@ function prepare(rom,world=[]){
         }
         const i=tentative.length, local=new Map(), ambiguous=new Set();
         const plan={bytes,callbacks,streams:model.streams,coordinatePrefixes,standard,provedBytes,provedHandlers,
+            engine:{base:model.base,end:model.end,runner:ROM+model.runner,catalog:model.messages},
             commandStarts:new Set(commands.map(c=>c.offset)),lookahead:ownedLookaheads.length>0};
         const claim=(p,code)=>{
             if(local.has(p)&&local.get(p)!==code)ambiguous.add(p);
