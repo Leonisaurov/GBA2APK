@@ -476,6 +476,69 @@ for(const [offset,form] of psrLayouts){
         assert.equal(r.admission,false);
     }
 }
+// Independent layouts demonstrate ascending register/address association even
+// in decrement forms; a stale pre-load register must not survive a RAM load.
+function ldmFixture(offset,mode,variant="known"){
+    const f=fixture(offset),p=f.root,target=p+0x40,other=p+0x54,table=p+0xa0;
+    const checkWb=variant==="check-writeback",pr=p+4,init=p+8,load=p+12,
+        compare=load+(checkWb?8:4),xfer=compare+4;
+    const up=mode[0]==="i",pre=mode[1]==="b",wb=pre||checkWb||variant==="base-in-list";
+    const [rn,lo,hi]=up?[4,1,7]:[6,2,9];
+    const base=table+(up?(pre?-4:0):pre?8:4)+(variant==="unaligned"?1:0);
+    const mask=(1<<lo)|(1<<hi);
+    f.armB(p,target,1); // Independently give stock CFG the terminal case.
+    f.w(pr,variant==="unknown"?0xe1a00000:variant==="ram"?0xe3a00402|(rn<<12):
+        0xe28f0000|(rn<<12)|(base-pr-8));
+    f.w(init,0xe28f0000|(hi<<12)|(other-init-8));
+    f.w(load,((variant==="predicated"?1:14)<<28)|0x08100000|(pre?0x01000000:0)|
+        (up?0x00800000:0)|(wb?0x00200000:0)|(rn<<16)|
+        (variant==="empty"?0:mask|(variant==="pc"?0x8000:0)|(variant==="base-in-list"?1<<rn:0))|
+        (variant==="user-bank"?0x00400000:0));
+    if(checkWb){
+        f.w(load+4,0xe590000c|(rn<<16)|(hi<<12));
+        f.w(base+(up?8:-8)+12,target);
+    }
+    const compareGroup={ia:0xe3500000,ib:0xe3100000,da:0xe3300000,db:0xe3700000};
+    f.w(compare,compareGroup[mode]|(hi<<16)|(variant==="compare-rd"?0x1000:0));
+    f.w(xfer,0xe12fff10|hi);
+    f.armB(target,target);f.armB(other,other);
+    f.w(table,0x14563289);f.w(table+4,target);
+    return {...f,load,compare,xfer,target,other,table,hi,blocks:[f.row(p,false,[p,pr,init,load,...(checkWb?[load+4]:[]),compare,xfer]),
+        f.row(target,false,[target]),f.row(other,false,[other])]};
+}
+const ldmLayouts=[[0x180,"ia"],[0x580,"db"]];
+for(const [offset,mode] of [...ldmLayouts,[0x280,"ib"],[0x480,"da"]]){
+    const f=ldmFixture(offset,mode),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+    assert.deepEqual(r.derivedWordReadExamples.filter(x=>x.key===f.load),[
+        {key:f.load,address:f.table,value:0x14563289},{key:f.load,address:f.table+4,value:f.target}]);
+    assert(r.indirectExamples.some(x=>x.from===f.xfer&&x.key===f.target&&x.register===f.hi));
+    assert.equal(r.status,"closed-within-model",JSON.stringify(r));
+    assert.equal(r.admission,false);
+}
+for(const mode of ["ia","ib","da","db"]){
+    const f=ldmFixture(0x180,mode,"check-writeback"),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+    assert.equal(r.derivedWordReads,3,JSON.stringify(r));
+    assert(r.indirectExamples.some(x=>x.from===f.xfer&&x.key===f.target),JSON.stringify(r));
+    assert.equal(r.status,"closed-within-model");
+}
+{
+    const f=ldmFixture(0x540,"db","compare-rd"),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+    assert(!rooted(r,f.xfer));
+    assert(unresolved(r,f.compare,"unsupported-rooted-transfer"));
+}
+for(const variant of ["unknown","ram","unaligned","empty","pc","base-in-list","user-bank","predicated"]){
+    const f=ldmFixture(0x540,"db",variant),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true}),
+        targets=r.indirectExamples.filter(x=>x.from===f.xfer).map(x=>x.key).sort((a,b)=>a-b);
+    if(variant==="predicated"){
+        assert.deepEqual(targets,[f.target,f.other]); // predicate false retains old facts
+    }else{
+        assert.deepEqual(targets,[]);
+        assert.equal(r.derivedWordReads,0);
+        assert.equal(r.status,"indeterminate",variant);
+        assert(r.unresolvedExamples.some(x=>x.key===f.load&&x.reason.includes("block-load")));
+    }
+    assert.equal(r.admission,false);
+}
 // The full inventory reaches the old 32K-site ceiling before graph
 // traversal, even though two relocated roots each need four sites.
 function withUnrelatedSites(f,thumb){
@@ -547,6 +610,24 @@ try{
         assert.deepEqual(files(dir),files(plain));
         for(const file of files(dir))
             assert.deepEqual(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(plain,file)),file);
+    }
+    for(const [offset,mode] of ldmLayouts){
+        const f=ldmFixture(offset,mode),stem=path.join(root,"ldm-"+offset),profile=path.join(root,"empty.json");
+        fs.writeFileSync(stem+".gba",f.rom);
+        const run=(suffix,...flags)=>{
+            const dir=stem+suffix,report=dir+".json";
+            const r=spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),stem+".gba","96",
+                "--java-dir",dir,"--no-cartridge","--profile",profile,"--audit",report,"--audit-rooted-rom-cfg",...flags],
+                {encoding:"utf8"});
+            assert.equal(r.status,0,r.stderr);
+            return [dir,JSON.parse(fs.readFileSync(report,"utf8")).codeDiscovery.rootedRomCfg];
+        };
+        const [base,before]=run("-base"),[test,after]=run("-derived","--audit-rooted-derived-loads","--audit-rooted-sparse-inventory");
+        assert(!rooted(before,f.xfer));
+        assert(after.indirectExamples.some(x=>x.from===f.xfer&&x.key===f.target),JSON.stringify(after));
+        assert.deepEqual(files(base),files(test));
+        for(const name of files(base))
+            assert.deepEqual(fs.readFileSync(path.join(base,name)),fs.readFileSync(path.join(test,name)),name);
     }
     for(const [offset,form] of psrLayouts){
         const f=psrFixture(offset,form),stem=path.join(root,"psr-"+offset),profile=path.join(root,"empty.json");
@@ -717,4 +798,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 33 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 37 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares and LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");

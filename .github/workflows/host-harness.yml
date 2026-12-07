@@ -271,8 +271,10 @@ jobs:
           node tools/tests/thumb-bl-continuation-witness.js
           node tools/tests/late-thumb-leaf-candidate.js --jvm
           node tools/tests/natural-cap-thumb-leaf.js --jvm
+          node tools/tests/closed-thumb-startup-authority.js --jvm
           node tools/tests/aot-fragmented-wram-install.js
           node tools/tests/arm-cpuset-transfer-receipt.js
+          node tools/tests/arm-dma3-transfer-receipt.js
           node tools/tests/thumb-cpuset-transfer-receipt.js
           node tools/tests/coverage-evidence.js
           node tools/tests/detached-immediate-video-dma.js

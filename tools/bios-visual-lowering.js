@@ -178,6 +178,9 @@ function callArguments(rom,p,thumb,count){
             else if(kind==="eor")value^=operand;
             else if(kind==="bic")value&=~operand;
             else if(kind==="and")value&=operand;
+            else if(kind==="lsl")value<<=operand;
+            else if(kind==="lsr")value=operand===32?0:value>>>operand;
+            else if(kind==="asr")value=operand===32?value>>31:value>>operand;
             else value+=operand;
             value>>>=0;
         }
@@ -191,6 +194,8 @@ function callArguments(rom,p,thumb,count){
         let ref=literal(rom,q,thumb,12);
         if(!ref&&thumb&&(ins&0xf800)===0xa000)
             ref={rd:ins>>>8&7,value:ROM+((q+4)&~3)+4*(ins&255)};
+        if(!ref&&thumb&&(ins&0xf800)===0x2000)
+            ref={rd:ins>>>8&7,value:ins&255}; // MOVS Rd,#imm8; original flags remain.
         const armClass=(ins&0xffff0000)>>>0;
         if(!ref&&!thumb&&(armClass===0xe28f0000||armClass===0xe24f0000)){
             const rd=ins>>>12&15,low=ins&255,shift=(ins>>>8&15)*2;
@@ -220,8 +225,10 @@ function callArguments(rom,p,thumb,count){
         if(thumb){
             if((ins&0xff00)===0x4600){
                 dst=(ins&7)|((ins>>>4)&8);src=(ins>>>3)&15;
-            }else if((ins&0xffc0)===0){ // Thumb LSLS #0 copies the value; flags remain in stock code.
+            }else if((ins&0xe000)===0&&(ins&0x1800)!==0x1800){
                 dst=ins&7;src=(ins>>>3)&7;
+                const kind=["lsl","lsr","asr"][(ins>>>11)&3],amount=(ins>>>6)&31;
+                logical={kind,operand:amount||(kind==="lsl"?0:32)};
             }else if((ins&0xf800)===0x3000||(ins&0xf800)===0x3800){
                 dst=src=(ins>>>8)&7;delta=(ins&255)*((ins&0x0800)?-1:1);
             }else if((ins&0xfe00)===0x1c00||(ins&0xfe00)===0x1e00){

@@ -76,7 +76,37 @@ for(const mode of ["thumbHalf","armMinus"]){
     h(p+2,0x4900|((other-p-4)>>2));w(other,DST);
     assert.equal(visual.inspect(rom,p+6,true)?.sourceEnd,BASE+source+38);
 }
-console.log("PC-relative RLE owner: four relocated ARM/Thumb ADR plans, stack/predicate/flags/code or pool overlap refused; two live alternate entries.");
+function shiftedFixture(two,variant){
+    const p=two?0x282:0x180,pool=(p+0x44)&~3,source=(p+0x110)&~3,rom=Buffer.alloc(0x700,0xff);
+    const h=(a,v)=>rom.writeUInt16LE(v,a),w=(a,v)=>rom.writeUInt32LE(v>>>0,a);
+    w(0,0xea00002e);rom[0xb2]=0x96;
+    w(0xc0,0xe59f5004);w(0xc4,0xe59fc004);w(0xc8,0xe12fff1c);
+    // Bypass the constant producer; the old guard must reject even though
+    // all later shifts and the SWI still execute normally.
+    w(0xcc,two?0x76543210:3);w(0xd0,BASE+p+(variant==="bypass"?(two?4:2):0)+1);
+    const words=two?[0x4d00|((pool-((p+4)&~3))>>2),variant==="bad-shift"?0x1029:0x0829,
+        0x3102,0x0609]:[variant==="unknown"?0x46c0:0x2502,0x0629];
+    if(variant==="reg-shift")words[1]=0x40a9;
+    words.push(0x3120);
+    const adr=p+2*words.length;
+    words.push(0xa000|((source-((adr+4)&~3))>>2));
+    const site=p+2*words.length;
+    words.push(0xdf14,0xe7fe);words.forEach((op,i)=>h(p+2*i,op));
+    w(pool,0x80000012);
+    Buffer.from([0x30,5,0,0,0x80,0x63,1,0x29,0xb1]).copy(rom,source);
+    return {rom,thumb:true,source,site,variant,dest:0x02000020,dstGuard:true};
+}
+for(const two of [false,true]){
+    for(const variant of ["valid","bypass"]){
+        const f=shiftedFixture(two,variant),proof=visual.inspect(f.rom,f.site,true);
+        assert.equal(proof?.source,BASE+f.source);assert.equal(proof?.dest,f.dest);
+        if(process.argv.includes("--jvm"))run(f);
+    }
+    for(const variant of two?["bad-shift","reg-shift"]:["unknown","reg-shift"]){
+        const f=shiftedFixture(two,variant);assert.equal(visual.inspect(f.rom,f.site,true),null,variant);
+    }
+}
+console.log("PC-relative RLE owner: four relocated ARM/Thumb ADR plans, stack/predicate/flags/code or pool overlap refused; two old and two shift-based live alternate entries; two new shift layouts.");
 
 function run(f){
     const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-pc-relative-resource-"));
@@ -92,13 +122,15 @@ package com.gba2apk.game;
 final class Check {
     public static void main(String[] argv) {
         if(!Program.NO_CARTRIDGE)throw new AssertionError();
-        Game g=new Game(new byte[0]);int p=${DST};
+        Game g=new Game(new byte[0]);int p=${f.dest??DST};
         g.ww(p-4,0x174263ab);g.ww(p,0xcafebabe);g.ww(p+4,0xcafebabe);g.ww(p+8,0xfa3107ac);
-        ${f.variant==="bypass"?`try {
+        ${f.variant==="bypass"?`${f.dstGuard?"g.R[1]=1;":""}
+        try {
             g.stepFrame(700000);
             throw new AssertionError("wrong live source accepted");
         }catch(IllegalStateException e){
-            if(!e.getMessage().contains("transferencia BIOS no pertenece al recurso traducido")||g.R[0]!=${f.alternate})throw e;
+            if(!e.getMessage().contains("transferencia BIOS no pertenece al recurso traducido")||
+                ${f.dstGuard?"g.R[1]==p":`g.R[0]!=${f.alternate}`})throw e;
         }`:`g.stepFrame(700000);
         if(g.R[0]!=${BASE+f.source+9}||g.R[1]!=p+8)throw new AssertionError("progress");`}
         if(g.rw(p)!=${f.variant==="bypass"?"0xcafebabe":"0x29636363"}||

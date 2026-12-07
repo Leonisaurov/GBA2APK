@@ -294,6 +294,37 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 next(fall,key,"sequential",live);
             }
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
+        }else if(derivedWordLoads&&cond<15&&(op&0x0f90f000)===0x03100000&&
+                  ((op>>>16)&15)!==15){
+            // ARM immediate TST/TEQ/CMP/CMN affect only flags. The model
+            // explores both predicate paths and does not infer their truth.
+            next(fall,key,"sequential",registers);
+        }else if(derivedWordLoads&&cond<15&&(op&0x0e100000)===0x08100000){
+            // ARM LDM with a conventional nonempty list, no user-bank or
+            // exception return, and no ambiguous base/writeback overlap.
+            // Read ascending registers from ascending word addresses in
+            // every addressing direction. Never reinterpret mutable RAM
+            // as immutable evidence.
+            const pre=!!(op&0x01000000),up=!!(op&0x00800000),wb=!!(op&0x00200000),
+                rn=(op>>>16)&15,list=op&0xffff;
+            if((op&0x00400000)||!list||(list&0x8000)||rn===15||wb&&(list&(1<<rn))){
+                opaque(key,"unsupported-rooted-block-load-form",key);
+            }else{
+                const regs=[];
+                for(let r=0;r<15;r++)if(list&(1<<r))regs.push(r);
+                const base=registers[rn],bytes=4*regs.length;
+                const start=base===undefined?undefined:
+                    up?base+(pre?4:0):base-bytes+(pre?0:4);
+                const known=start!==undefined&&fit(start,bytes)&&!(start&3);
+                if(!known)opaque(key,start===undefined?"unknown-rooted-block-load-base":
+                    start&3?"unaligned-rooted-block-load":"noncanonical-rooted-block-load",key);
+                let live=registers;
+                for(let i=0;i<regs.length;i++)
+                    live=set(live,regs[i],known?derivedWord(key,start+4*i):undefined);
+                if(wb)live=set(live,rn,known?base+(up?bytes:-bytes):undefined);
+                next(fall,key,"sequential",live);
+            }
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(derivedWordLoads&&cond<15&&(op&0x0f300000)===0x05000000&&
                   ((op>>>16)&15)!==15&&((op>>>12)&15)!==15){
             // ARM STR/STRB immediate without writeback; executing it and
