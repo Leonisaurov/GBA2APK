@@ -105,7 +105,11 @@
   // Match the Node host's empty-profile scope. Scan aligned words
   // through the Java bridge instead of pretending the shim has Node's Buffer.
   if(bridge.detached()&&romSize>=0xc4){
-    const profile=JSON.parse(fs.readFileSync("profile.json","utf8"));
+    // Some host bridge consumers exercise the shim without a profile.
+    // Absence is not an empty-profile receipt for IRQ admission.
+    let text=null;
+    try{text=fs.readFileSync("profile.json","utf8");}catch(ignored){}
+    const profile=text===null?null:JSON.parse(text);
     if(profile&&Object.keys(profile).length===2&&
       Array.isArray(profile.seeds)&&profile.seeds.length===0&&
       Array.isArray(profile.relocations)&&profile.relocations.length===0){
