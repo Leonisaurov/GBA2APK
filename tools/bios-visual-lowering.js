@@ -195,8 +195,11 @@ function callArguments(rom,p,thumb,count){
                 dst=ins&7;src=(ins>>>3)&7;delta=(ins>>>6&7)*((ins&0x200)?-1:1);
             }else return null;
         }else{
-            if(((ins&0xffff0ff0)>>>0)===0xe1a00000){dst=(ins>>>12)&15;src=ins&15;}
-            else if(((ins&0xfff00000)>>>0)===0xe2800000||((ins&0xfff00000)>>>0)===0xe2400000){
+            // The original instructions still execute and retain their flag
+            // effects (S=1); only their value transformation is folded here.
+            // Condition AL, no shift in MOV, and no SP/PC remain mandatory.
+            if(((ins&0xffef0ff0)>>>0)===0xe1a00000){dst=(ins>>>12)&15;src=ins&15;}
+            else if(((ins&0xffe00000)>>>0)===0xe2800000||((ins&0xffe00000)>>>0)===0xe2400000){
                 dst=(ins>>>12)&15;src=(ins>>>16)&15;
                 const low=ins&255,shift=(ins>>>8&15)*2;
                 delta=((low>>>shift|low<<((32-shift)&31))>>>0)*((ins&0x00400000)?-1:1);

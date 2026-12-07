@@ -7,7 +7,7 @@ function fixture(thumb,off,service,kind){
     const dest=thumb?0x02012400:0x03004300, rom=Buffer.alloc(0x700+off,0xff);
     const w=(a,v)=>rom.writeUInt32LE(v>>>0,a),h=(a,v)=>rom.writeUInt16LE(v,a);
     w(0,0xea00002e);rom[0xb2]=0x96;w(0xc0,0xe59fc000);w(0xc4,0xe12fff1c);w(0xc8,ROM+start+Number(thumb));
-    let site;
+    let site,flags=null;
     if(thumb){
         h(start,0x4d00|((pool+4-((start+4)&~3))>>2));
         h(start+2,0x4e00|((pool-((start+6)&~3))>>2));
@@ -16,10 +16,20 @@ function fixture(thumb,off,service,kind){
         site=start+8;h(site,0xdf00|service);h(site+2,0xe7fe);
     }else{
         w(start,0xe59f5000|(pool-start-8));w(start+4,0xe59f6000|(pool+4-start-12));
-        w(start+8,0xe1a01006);w(start+12,0xe1a00005);
+        if(kind==="flag-math"){
+            w(start+8,0xe2950c01); // ADDS r0,r5,#0x100 (rotated immediate)
+            w(start+12,0xe2561040); // SUBS r1,r6,#0x40
+            flags=0x20000000; // positive result, carry/no borrow, no overflow
+        }else{
+            const ins=kind==="flag-move"?0xe1b00005:
+                kind==="conditional"?0x01b00005:kind==="arm-shift"?0xe1b00085:
+                kind==="arm-pc"?0xe1b0f005:0xe1a00005;
+            w(start+8,0xe1a01006);w(start+12,ins);
+            if(kind==="flag-move")flags=0x30000000; // positive, C and V unchanged
+        }
         site=start+16;w(site,0xef000000|(service<<16));w(site+4,0xeafffffe);
     }
-    w(pool,ROM+source);w(pool+4,dest);
+    w(pool,ROM+source-(kind==="flag-math"?0x100:0));w(pool+4,dest+(kind==="flag-math"?0x40:0));
     if(service===0x14){
         const bytes=kind==="overlap"?[0x30,5,0,0,4,0x31,0x42,0x53]:
             kind==="malformed"?[0x30,5,0,0,0x83,0x6a]:[0x30,5,0,0,0x80,0x6a,1,0x12,0xb4];
@@ -31,7 +41,7 @@ function fixture(thumb,off,service,kind){
     }
     // Nonzero result after reading all eight symbols; the first is low nibble.
     const words=service===0x14?[0x126a6a6a,0x000000b4]:[0xc33c3cc3];
-    return {rom,thumb,site,service,source,dest,words,extent:service===0x14?9:12};
+    return {rom,thumb,site,service,source,dest,words,flags,extent:service===0x14?9:12};
 }
 for(const [thumb,off] of [[false,0],[true,0x84]])for(const service of [0x13,0x14]){
     const f=fixture(thumb,off,service),plan=visual.inspect(f.rom,f.site,thumb);
@@ -44,6 +54,19 @@ for(const [thumb,off] of [[false,0],[true,0x84]])for(const service of [0x13,0x14
     if(process.argv.includes("--jvm")){run(f,true);run(fixture(thumb,off,service,"malformed"),false);}
 }
 console.log("ARM and relocated Thumb aliases: exact RLE/Huffman output and bounds; malformed, truncated, data/pool overlap and non-copy shift refused.");
+
+for(const [offset,kind] of [[0x140,"flag-math"],[0x28,"flag-move"]])for(const service of [0x13,0x14]){
+    const f=fixture(false,offset,service,kind),p=visual.inspect(f.rom,f.site,false);
+    assert.equal(p?.source,ROM+f.source,kind);
+    assert.equal(p?.sourceEnd,ROM+f.source+f.extent,kind);
+    assert.equal(p?.destEnd,f.dest+4*f.words.length,kind);
+    if(process.argv.includes("--jvm"))run(f,true);
+}
+for(const kind of ["conditional","arm-shift","arm-pc"])for(const service of [0x13,0x14]){
+    const f=fixture(false,0xa4,service,kind);
+    assert.equal(visual.inspect(f.rom,f.site,false),null,kind);
+}
+console.log("Relocated ARM MOVS and rotated ADDS/SUBS preserve resource identity and flags; predicated, shifted and PC forms refused.");
 
 function run(f,valid){
     const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-bios-argument-alias-"));
@@ -63,6 +86,7 @@ final class Check {
         g.ww(dest-4,0x5627abcd);g.ww(dest+${f.words.length*4},0xabcd5627);
         for(int i=0;i<${f.words.length};i++)g.ww(dest+4*i,-1);
         g.R[3]=0x5eed;
+        ${f.flags===null?"":"g.CPSR|=0xf0000000;"}
         ${valid?"g.stepFrame(700000);":`try { g.stepFrame(700000); }
         catch(IllegalStateException e){
             for(int i=0;i<${f.words.length};i++)if(g.rw(dest+4*i)!=-1)
@@ -73,6 +97,7 @@ final class Check {
             return;
         }`}
 
+        if(${f.flags!==null}&&(g.CPSR & 0xf0000000)!=${f.flags??0})throw new AssertionError("ARM flags: "+Integer.toHexString(g.CPSR));
         int[] expected={${f.words.map(w=>"0x"+w.toString(16)).join(",")}};
         for(int i=0;i<expected.length;i++)if(g.rw(dest+4*i)!=expected[i])
             throw new AssertionError("decoded word "+i+" = "+Integer.toHexString(g.rw(dest+4*i)));
