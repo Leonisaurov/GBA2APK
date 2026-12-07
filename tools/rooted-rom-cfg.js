@@ -103,21 +103,29 @@ function analyze(rom,entry,blocks){
     // any unmodelled register effect forgets the old token. No stack recovery.
     const directLink=(from,fall)=>({14:fall,linkedCall:from});
     const linkOf=(state,reg)=>reg===14?state.linkedCall:state.copiedLinks?.[reg];
-    function bx(key,reg,registers){
+    function transfer(key,reg,registers,mode){
         const raw=registers[reg];
         if(raw===undefined){opaque(key,"unsupported-rooted-transfer",key);return;}
-        if(!(raw&1)&&(raw&3)){opaque(key,"unaligned-arm-literal-target",key);return;}
+        const move=mode!==undefined;
+        if(!move&&!(raw&1)&&(raw&3)){opaque(key,"unaligned-arm-literal-target",key);return;}
+        // Ordinary MOV to PC does not interwork on ARMv4T. The known
+        // operand may be misaligned or carry a mode bit; clear it according
+        // to the executing ISA rather than interpreting it as a BX target.
+        const target=move?(mode?((raw&~1)|1):(raw&~3))>>>0:raw;
         const call=linkOf(registers,reg);
-        if(call!==undefined){
-            linkedReturns.set(call+":"+key+":"+raw,{call,from:key,key:raw,kind:reg===14?"direct-bl-to-bx-lr":"direct-bl-to-bx-copied-link"});
+        if(call!==undefined&&target===raw){
+            const kind=move?"direct-bl-to-mov-pc":reg===14?"direct-bl-to-bx-lr":"direct-bl-to-bx-copied-link";
+            linkedReturns.set(call+":"+key+":"+target,{call,from:key,key:target,kind});
             const resumed={...registers};
             delete resumed.linkedCall;
             delete resumed.copiedLinks;
-            next(raw,key,"linked-return-target",resumed);
+            next(target,key,"linked-return-target",resumed);
             return;
         }
-        if(!indirect.has(key+":"+raw))indirect.set(key+":"+raw,{from:key,key:raw,register:reg});
-        next(raw,key,"register-bx-target",registers);
+        // An LR from the other ISA is only a numeric branch target here.
+        if(!indirect.has(key+":"+target))indirect.set(key+":"+target,{from:key,key:target,register:reg,
+            ...(move?{operand:raw,mechanism:"mov-pc"}:{})});
+        next(target,key,move?"register-mov-pc-target":"register-bx-target",registers);
     }
     next(entry,null,"header-arm-b");
     for(let i=0;i<queue.length;i++){
@@ -133,7 +141,9 @@ function analyze(rom,entry,blocks){
             else if((op&0xf000)===0xd000&&(op>>>8&15)<14){
                 next(tagged(p+4+2*signed(op&255,8),true),key,"thumb-bcc",registers);
                 next(fall,key,"predicated-fallthrough",registers);
-            }else if((op&0xff87)===0x4700)bx(key,(op>>>3)&15,registers);
+            }else if((op&0xff87)===0x4700)transfer(key,(op>>>3)&15,registers);
+            else if((op&0xff87)===0x4687&&(op>>>3&15)!==15)
+                transfer(key,(op>>>3)&15,registers,true);
             else if((op&0xf800)===0x4800){
                 const pool=((p+4)&~3)+4*(op&255);
                 if(!fit(pool,4)){opaque(key,"unproved-thumb-literal-read",key);continue;}
@@ -142,7 +152,9 @@ function analyze(rom,entry,blocks){
             }else if((op&0xff00)===0x4600&&(op&0xc0)!==0&&(op&0x87)!==0x87){
                 const dst=(op&7)|((op>>>4)&8),src=(op>>>3)&15;
                 next(fall,key,"sequential",set(registers,dst,registers[src],linkOf(registers,src)));
-            }else if((op&0xf800)===0x2000)
+            }else if((op&0xf800)===0xa000)
+                next(fall,key,"sequential",set(registers,(op>>>8)&7,((p+4)&~3)+4*(op&255)));
+            else if((op&0xf800)===0x2000)
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,op&255));
             else if((op&0xf800)===0x2800)next(fall,key,"sequential",registers); // CMP imm8
             else if(linear(op,true))next(fall,key,"sequential");
@@ -157,13 +169,16 @@ function analyze(rom,entry,blocks){
             // Even a predicated BL has a distinct proved bypass path.
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(cond<15&&(op&0x0ffffff0)===0x012fff10){
-            bx(key,op&15,registers);
+            transfer(key,op&15,registers);
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(((op&0xff7ff000)>>>0)===(0xe51f0000|((op>>>12&15)<<12))>>>0&&(op>>>12&15)<13){
             const reg=op>>>12&15,pool=p+8+((op&0x00800000)?1:-1)*(op&4095);
             if(!fit(pool,4)||(pool&3)){opaque(key,"unproved-arm-literal-read",key);continue;}
             literalWords.add(pool);
             next(fall,key,"sequential",set(registers,reg,w(pool)));
+        }else if(cond<15&&(op&0x0ffffff0)===0x01a0f000&&(op&15)!==15){
+            transfer(key,op&15,registers,false);
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(((op&0xffff0ff0)>>>0)===0xe1a00000&&(op>>>12&15)!==15&&(op&15)!==15){
             const dst=op>>>12&15,src=op&15;
             next(fall,key,"sequential",set(registers,dst,registers[src],linkOf(registers,src)));

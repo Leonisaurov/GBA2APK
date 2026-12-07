@@ -694,10 +694,10 @@ public final class Game {
         int n=empty?16:Integer.bitCount(mask),base=R[rn];
         if(empty)mask=0x8000;
         int next=base+(up?n:-n)*4, address=up?base+(pre?4:0):base-4*n+(pre?0:4);
-        // Normal block transfers align. SRAM's byte-wide bus instead
-        // consumes the byte selected by the unaligned store address.
-        // Keep the existing rule for loads, empty lists and region crossings.
-        if(load||empty||address<0x0e000000||address>0x0fffffff-4*(n-1))address&=~3;
+        // Ordinary block transfers align. The byte-wide save bus instead
+        // selects the original byte address, including for word-shaped loads.
+        // Keep the existing rule for empty lists and region crossings.
+        if(empty||address<0x0e000000||address>0x0fffffff-4*(n-1))address&=~3;
         boolean pc=(mask&0x8000)!=0,user=s&&(!load||!pc);
         int pcValue=0,index=0;
         for(int r=0;r<16;r++)if((mask&(1<<r))!=0){

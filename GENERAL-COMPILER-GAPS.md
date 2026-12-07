@@ -144,6 +144,12 @@ node tools/recompiler.js /ruta/a/fixture.gba 1500 \
   confirma huella de fuentes y contexto de herramientas. Una huella igual
   no autentica el informe ni certifica toda una arquitectura.
 
+En la CLI Node con un perfil explícitamente vacío, el reconocimiento del
+IRQ ARM proveniente del BIOS está activo por defecto. Solo añade el
+manejador si conserva los bloques emitidos antes y queda presupuesto.
+Compara contra `--no-reserve-rom-arm-irq` para verificar retención. Esto no
+cambia la ruta predeterminada de Factory ni admite IRQ no comprobadas.
+
 Mantén separadas las pruebas estáticas, la ejecución JVM sin cartucho, los
 resultados de ROMs independientes y la firma de una APK sintética. Para la
 última, `factory/ci/check-host-signed-synthetic.sh --preflight` solo valida la

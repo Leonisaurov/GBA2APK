@@ -594,11 +594,10 @@ function initializeRanges(rom){
     const entry=8+4*((w(0)<<8)>>8);
     if(!fit(entry,20))return plans;
     const ramRegions=[[0x02000000,0x02040000],[0x03000000,0x03008000],[0x05000000,0x05000400],[0x06000000,0x06018000]];
-    const literal=(p,rd)=>{
-        const v=w(p);
-        if(((v&0xff7ff000)>>>0)!==(0xe51f0000|(rd<<12))>>>0)return null;
+    const literal=(p,v)=>{
+        if(((v&0xff7f0000)>>>0)!==0xe51f0000||(v>>>12&15)===15)return null;
         const q=p+8+((v&0x800000)?1:-1)*(v&4095);
-        return !(q&3)&&fit(q,4)?w(q):null;
+        return !(q&3)&&fit(q,4)?{at:q,value:w(q)}:null;
     };
     const region=(func,lo,len)=>{
         const p=func-ROM-1;
@@ -614,20 +613,29 @@ function initializeRanges(rom){
     };
     for(let p=entry+12;p<entry+44&&fit(p,4);p+=4){
         if(w(p)!==0xef0b0000)continue;
-        // No branch, call or input-dependent change to the initial loads.
+        // The final three producers can be scheduled in any order. Decode
+        // only unconditional literal loads or rotated MOV immediates, indexed
+        // by destination register rather than their syntactic order.
+        const supplied=new Map(),pools=new Set();
         let straight=true;
-        for(let q=entry;q<p-12;q+=4){
-            const v=w(q),pcLoad=(v&0xff7f0000)>>>0;
-            if(pcLoad!==0xe51f0000&&((v&0xfff00000)>>>0)!==0xe5800000&&
-                ((v&0xfff00000)>>>0)!==0xe3a00000){straight=false;break;}
+        for(let q=entry;q<p;q+=4){
+            const op=w(q),rd=op>>>12&15,lit=literal(q,op),mov=(op&0xffff0000)>>>0===0xe3a00000;
+            if(lit){pools.add(lit.at);}
+            if(q<p-12){
+                if(!lit&&!(mov&&rd!==15)&&((op&0xfff00000)>>>0)!==0xe5800000){straight=false;break;}
+                continue;
+            }
+            if(rd>2||supplied.has(rd)||!lit&&!mov){straight=false;break;}
+            const r=(op>>>8&15)*2,x=op&255;
+            supplied.set(rd,lit?lit.value:((x>>>r)|(x<<(32-r)))>>>0);
         }
-        if(!straight)continue;
-        const src=literal(p-12,0),dst=literal(p-8,1),ctrl=literal(p-4,2);
-        if(src===null||dst===null||ctrl===null||(src|dst)&3||((ctrl&0xffe00000)>>>0)!==0&&
+        if(!straight||[...pools].some(q=>overlaps(q,4,entry,p+4-entry)))continue;
+        const [src,dst,ctrl]=[0,1,2].map(r=>supplied.get(r));
+        if((src|dst)&3||((ctrl&0xffe00000)>>>0)!==0&&
                 ((ctrl&0xffe00000)>>>0)!==0x04000000)continue;
         const bytes=(ctrl&0x1fffff)*((ctrl&0x04000000)?4:2),base=src-ROM;
         if(bytes<68||bytes>4096||(bytes&3)||!fit(base,bytes)||dst<0x02000000||dst+bytes>0x02040000||
-            overlaps(base,bytes,entry,p+4-entry))continue;
+            overlaps(base,bytes,entry,p+4-entry)||[...pools].some(q=>overlaps(q,4,base,bytes)))continue;
         let n=0,at=base;
         while(n<64&&at+12<=base+bytes&&w(at)===0&&w(at+4)===0&&w(at+8)===n){n++;at+=12;}
         if(n<3||(base+bytes-at)%16)continue;

@@ -258,6 +258,63 @@ for(const [offset,thumbCaller] of [[0,false],[0x440,true]]){
         if(variant==="overwrite")assert(unresolved(q,x.done,"unproved-call-continuation"));
     }
 }
+// No-exchange PC writes have different mode and alignment semantics from
+// BX. ADR uses the aligned PC base, even when the ADR itself is in the
+// second halfword of a word. Require an independently emitted target site.
+function movPc(offset,t,variant="known",phase=0){
+    const f=fixture(offset,{branch:"unconditional"}),p=t?f.thumb:f.root,unit=t?2:4,
+        producer=p+(1+phase)*unit,to=p+0x50,mov=producer+unit,after=mov+unit,reg=t?4:7;
+    const raw=t?to:to|3;
+    if(t){
+        f.thumbBCC(p,to); // independent emitted target; does not confer proof at MOV.
+        if(phase)f.h(p+2,0x46c0);
+        f.h(producer,variant==="unknown"?0x46c0:0xa400|((to-((producer+4)&~3))>>2));
+        f.h(mov,0x4687|(reg<<3));f.thumbB(to,to);
+    }else{
+        f.armB(p,to,1);
+        const pool=p+0x38;
+        f.w(producer,variant==="unknown"?0xe1a00000:0xe59f7000|(pool-producer-8));
+        f.w(pool,raw);
+        f.w(mov,(variant==="movs"?0x11b0f000:variant==="shifted"?0x11a0f080:0x11a0f000)|reg);
+        f.armB(after,after);f.armB(to,to);
+    }
+    const addresses=[p,...(phase?[p+unit]:[]),producer,mov,...(t?[]:[after])];
+    const rows=[f.row(p,t,addresses),f.row(to,t,[to])];
+    return {...f,mov:mov|Number(t),after,target:to|Number(t),raw,reg,
+        blocks:t?[f.blocks[0],...rows]:rows};
+}
+for(const [offset,t,phase] of [[0xc0,false,0],[0x440,true,0],[0x480,true,1]]){
+    const f=movPc(offset,t,"known",phase),r=analyze(f.rom,f.root,f.blocks);
+    assert.deepEqual(r.indirectExamples.filter(e=>e.from===f.mov),
+        [{from:f.mov,key:f.target,register:f.reg,operand:f.raw,mechanism:"mov-pc"}]);
+    assert.equal(r.status,"closed-within-model");assert.equal(r.admission,false);
+    if(!t)assert(rooted(r,f.after)); // conditional false path also modeled
+    for(const variant of t?["unknown"]:["unknown","movs","shifted"]){
+        const x=movPc(offset,t,variant,phase),q=analyze(x.rom,x.root,x.blocks);
+        assert(unresolved(q,x.mov,"unsupported-rooted-transfer"));
+        assert(!q.indirectExamples.some(e=>e.from===x.mov));assert.equal(q.status,"indeterminate");
+    }
+}
+for(const [offset,t] of [[0x60,false],[0x490,true]]){
+    const f=linkedFixture(offset,t);
+    if(t)f.h(f.returnSite,0x46f7); // MOV pc,lr
+    else f.w(f.returnSite,0xe1a0f00e);
+    const r=analyze(f.rom,f.root,f.blocks),tag=p=>p|Number(t);
+    assert.deepEqual(r.linkedReturnExamples,[
+        {call:tag(f.first),from:tag(f.returnSite),key:tag(f.after),kind:"direct-bl-to-mov-pc"},
+        {call:tag(f.second),from:tag(f.returnSite),key:tag(f.done),kind:"direct-bl-to-mov-pc"}
+    ]);
+    assert.equal(r.status,"closed-within-model");
+}
+{
+    // A mixed-mode transfer must use BX for an interworking return.
+    const f=mixedLink(0,false),pc=f.ret&~1;
+    f.h(pc,0x46b7); // MOV pc,r6, raw BL link is a word-aligned ARM address.
+    const r=analyze(f.rom,f.root,f.blocks);
+    assert.equal(r.linkedReturnEdges,0);
+    assert(r.indirectExamples.some(e=>e.from===f.ret&&e.key===(f.done|1)&&e.operand===f.done));
+    assert(unresolved(r,f.done,"unproved-call-continuation"));
+}
 const root=fs.mkdtempSync(path.join(os.tmpdir(),"rooted-rom-cfg-"));
 try{
     for(const offset of [0,0x440]){
@@ -329,5 +386,21 @@ try{
         assert(!r.indirectExamples.some(e=>e.from===f.join&&e.key===f.targetB));
         assert.equal(r.admission,false);
     }
+    for(const [offset,t,phase] of [[0xc0,false,0],[0x440,true,0],[0x480,true,1]]){
+        const f=movPc(offset,t,"known",phase),stem=path.join(root,"mov-pc-"+offset),
+            rom=stem+".gba",profile=path.join(root,"empty.json");
+        fs.writeFileSync(rom,f.rom);
+        const run=(out,audit,...flags)=>spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"96",
+            "--java-dir",out,"--no-cartridge","--profile",profile,"--audit",audit,...flags],{encoding:"utf8"});
+        const audited=run(stem,stem+".json","--audit-rooted-rom-cfg");
+        assert.equal(audited.status,0,audited.stderr);
+        const cfg=JSON.parse(fs.readFileSync(stem+".json","utf8")).codeDiscovery.rootedRomCfg;
+        assert(cfg.indirectExamples.some(x=>x.from===f.mov&&x.key===f.target&&x.operand===f.raw),JSON.stringify(cfg));
+        const plain=run(stem+"-plain",stem+"-plain.json");
+        assert.equal(plain.status,0,plain.stderr);
+        assert.deepEqual(files(stem),files(stem+"-plain"));
+        for(const name of files(stem))
+            assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
+    }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 8 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns and unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 11 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC and unsupported/missing/alias/suffix controls");

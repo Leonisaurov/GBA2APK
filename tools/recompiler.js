@@ -93,7 +93,6 @@ if(watchPointerArg!==-1){
     watchPointerTargets.set(key,{key,firstCandidate:null,occurrences:0,priorityAttempts:0,rawAttempts:0});
   }
 }
-const reserveRomArmIrq=javaDir&&noCartridge&&process.argv.includes("--reserve-rom-arm-irq");
 let pointerWordsFound=null,rawPointerExamined=0;
 function* bufferPointers(){
   // Unaligned reads turn Thumb halfwords into false pointer candidates.
@@ -131,6 +130,16 @@ if (profile !== null && (!profile || typeof profile !== "object" ||
     !Array.isArray(profile.seeds) || !Array.isArray(profile.relocations))) {
   throw new Error("El perfil requiere los arrays seeds y relocations");
 }
+// The host CLI can retire a proven BIOS ARM vector additively after the
+// ordinary budget settles. Profile overlays and the staged Factory shim
+// keep their previous behavior; the Factory does not bundle this verifier.
+const explicitRomArmIrq=process.argv.includes("--reserve-rom-arm-irq");
+const suppressRomArmIrq=process.argv.includes("--no-reserve-rom-arm-irq");
+if(explicitRomArmIrq&&suppressRomArmIrq)throw Error("Opciones de reserva IRQ ROM incompatibles");
+const hostEmptyIrqProfile=typeof process.versions?.node==="string"&&profile!==null&&
+  profile.seeds.length===0&&profile.relocations.length===0&&Object.keys(profile).length===2;
+const reserveRomArmIrq=javaDir&&noCartridge&&!suppressRomArmIrq&&(explicitRomArmIrq||
+  hostEmptyIrqProfile&&rom.includes("\xfc\x7f\x00\x03",0,"latin1"));
 const reserveDirectFrontier=process.argv.includes("--reserve-direct-frontier");
 const reserveThumbFrontier=process.argv.includes("--reserve-direct-frontier-thumb");
 const reserveCpuSetFrontier=process.argv.includes("--reserve-direct-frontier-cpuset");

@@ -1,6 +1,6 @@
 "use strict";
 
-// Stock CLI proof that optional IRQ reservation preserves ordinary code.
+// Stock host CLI proof that default IRQ reservation preserves ordinary code.
 // Caps refuse a new handler, while roomy builds add only an intact leaf.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os");
 const {spawnSync}=require("node:child_process");
@@ -48,25 +48,32 @@ try{
     function test(f,budget,name,expected){
         const input=path.join(root,name+".gba");fs.writeFileSync(input,f.rom);
         const outputs=[];
-        for(const opt of [false,true]){
-            const dir=path.join(root,name+(opt?"-reservation":"-normal"));
+        for(const mode of ["disabled","default","explicit"]){
+            const dir=path.join(root,name+"-"+mode);
             const result=spawnSync(process.execPath,[compiler,input,String(budget),"--profile",profile,
                 "--no-cartridge","--java-dir",dir,"--audit",dir+".audit",
-                ...(opt?["--reserve-rom-arm-irq"]:[])],{encoding:"utf8"});
+                ...(mode==="disabled"?["--no-reserve-rom-arm-irq"]:mode==="explicit"?["--reserve-rom-arm-irq"]:[])],{encoding:"utf8"});
             assert.equal(result.status,0,result.stderr);
             outputs.push(readDetachedDispatch(dir,false,true));
             const report=JSON.parse(fs.readFileSync(dir+".audit","utf8"));
-            if(opt){
+            if(mode!=="disabled"){
                 assert.equal(report.romArmIrqReservation.status,expected,result.stderr);
                 assert.equal(report.romArmIrqReservation.added,Number(expected==="added"));
             }else assert.equal(report.romArmIrqReservation,undefined);
         }
-        const delta=compareDetachedDispatch(...outputs);
-        assert.deepEqual(delta.removed,[]);
-        assert.deepEqual(delta.added,expected==="added"?[keyString(f.irq)]:[]);
-        assert.deepEqual(delta.changedBlockBodies,[]);
-        assert.deepEqual(delta.changedCycleCosts,[]);
-        if(expected!=="added")assert.equal(delta.baselineCount,delta.candidateCount);
+        for(const current of outputs.slice(1)){
+            const delta=compareDetachedDispatch(outputs[0],current);
+            assert.deepEqual(delta.removed,[]);
+            assert.deepEqual(delta.added,expected==="added"?[keyString(f.irq)]:[]);
+            assert.deepEqual(delta.changedBlockBodies,[]);
+            assert.deepEqual(delta.changedCycleCosts,[]);
+            if(expected!=="added")assert.equal(delta.baselineCount,delta.candidateCount);
+        }
+        const explicitParity=compareDetachedDispatch(outputs[1],outputs[2]);
+        assert.deepEqual(explicitParity.added,[]);
+        assert.deepEqual(explicitParity.removed,[]);
+        assert.deepEqual(explicitParity.changedBlockBodies,[]);
+        assert.deepEqual(explicitParity.changedCycleCosts,[]);
     }
     for(const offset of [0,0x120]){
         const good=fixture(offset);
@@ -75,5 +82,36 @@ try{
         test(fixture(offset,false),10,"non-publisher-"+offset,"unproved");
         test(fixture(offset,true,true),96,"late-ingress-"+offset,"late-conflict");
     }
+    const input=path.join(root,"room-0.gba");
+    const annotated=path.join(root,"annotated.json");
+    fs.writeFileSync(annotated,'{"seeds":[],"relocations":[],"observed":[]}');
+    const noHostMarker=path.join(root,"no-host-marker.js");
+    fs.writeFileSync(noHostMarker,`
+        const Module=require("node:module"),fs=require("node:fs");
+        const original=Module._extensions[".js"];
+        Module._extensions[".js"]=(module,file)=>{
+            if(file!==${JSON.stringify(compiler)})return original(module,file);
+            const shadow='const process=Object.create(require("node:process"),{versions:{value:undefined}});';
+            module._compile(shadow+"\\n"+fs.readFileSync(file,"utf8").replace(/^#![^\\n]*\\n/,""),file);
+        };
+    `);
+    const baseline=readDetachedDispatch(path.join(root,"room-0-disabled"),false,true,true);
+    for(const [name,p,prefix] of [["annotated",annotated,[]],
+        ["no-host-marker",profile,["--require",noHostMarker]]]){
+        const dir=path.join(root,name);
+        const result=spawnSync(process.execPath,[...prefix,compiler,input,"96",...(p?["--profile",p]:[]),
+            "--no-cartridge","--java-dir",dir,"--audit",dir+".audit"],{encoding:"utf8"});
+        assert.equal(result.status,0,result.stderr);
+        const report=JSON.parse(fs.readFileSync(dir+".audit","utf8"));
+        assert.equal(report.romArmIrqReservation,undefined);
+        const delta=compareDetachedDispatch(baseline,readDetachedDispatch(dir,false,true,true));
+        for(const k of ["added","removed","changedBlockBodies","changedCycleCosts",
+            "addedAncillaryJava","removedAncillaryJava","changedAncillaryJava"])
+            assert.deepEqual(delta[k],[],k);
+    }
+    const conflict=spawnSync(process.execPath,[compiler,input,"96","--no-cartridge","--java-dir",
+        path.join(root,"conflict"),"--reserve-rom-arm-irq","--no-reserve-rom-arm-irq"],{encoding:"utf8"});
+    assert.notEqual(conflict.status,0);
+    assert.match(conflict.stderr,/Opciones de reserva IRQ ROM incompatibles/);
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("IRQ retention: 2 relocated budget refusals with exact block retention, 2 additive controls, 2 rejected non-publishers, 2 late ingress conflicts; 16 stock no-ROM AOT builds");
+console.log("IRQ retention: 2 relocated budget refusals with exact block retention, 2 additive controls, 2 rejected non-publishers, 2 late ingress conflicts; 26 stock no-ROM AOT builds including host/profile scope and opt-out");
