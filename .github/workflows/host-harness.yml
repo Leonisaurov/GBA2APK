@@ -270,6 +270,7 @@ jobs:
           node tools/tests/rooted-rom-cfg.js
           node tools/tests/thumb-bl-continuation-witness.js
           node tools/tests/late-thumb-leaf-candidate.js --jvm
+          node tools/tests/natural-cap-thumb-leaf.js --jvm
           node tools/tests/aot-fragmented-wram-install.js
           node tools/tests/arm-cpuset-transfer-receipt.js
           node tools/tests/thumb-cpuset-transfer-receipt.js
