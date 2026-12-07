@@ -725,32 +725,57 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
                 result.push(p);
         if(result.length>64)return [];
     }
-    // Immediate DMA3 may also install known code well after startup. Prove
-    // the three stores and their constant producers before classifying bytes.
-    for(const p of candidateOffsets(rom,0xffc0,0x6080,0xcc,rom.length-1)){
-        const op=h(p),base=(op>>>3)&7,value=op&7;
-        const srcOp=h(p-4),dstOp=h(p-2),srcReg=srcOp&7,dstReg=dstOp&7;
-        if(srcOp!==(0x6000|(base<<3)|srcReg)||dstOp!==(0x6040|(base<<3)|dstReg)||
-            new Set([base,srcReg,dstReg,value]).size!==4)continue;
-        const {source:argumentsFrom,choices}=copyArguments(rom,p-4,[base,srcReg,dstReg,value]);
-        const atSite=[];
-        for(const proof of choices){
-            const [port,source,dest,control]=proof.args,mode=control>>>16;
-            if(port!==0x040000d4||mode!==0x8000&&mode!==0x8400||(source|dest)&3)break;
-            const bytes=(control&65535)*(mode===0x8400?4:2),limit=dest>=0x02000000&&dest<0x02040000?
-                0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
-            if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
-                overlaps(source-ROM,bytes,proof.start,p+2-proof.start)||
-                proof.pools.some(at=>overlaps(source-ROM,bytes,at,4)||overlaps(at,4,p-4,6)))break;
-            const roots=exportedRamEntries(rom,source,dest,bytes);
-            if(!roots.length)break;
-            atSite.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,dma:{base,value},
-                mechanism:"DMA3",argumentsFrom});
+    // Immediate DMA3 may also install known code well after startup.
+    // Preserve the control-store width: the final STRH observes an already
+    // programmed count, whereas STR writes count and enable in one operation.
+    // STMIA programs all three words in ascending register order and writes
+    // back the base after the same successful transfer.
+    for(const [mask,trigger,back,kind] of [[0xffc0,0x6080,4,"word"],
+        [0xffc0,0x8140,6,"half"],[0xf800,0xc000,0,"stm"]]){
+        const half=kind==="half",stm=kind==="stm";
+        for(const p of candidateOffsets(rom,mask,trigger,0xc8+back,rom.length-1)){
+            const op=h(p),value=op&7;
+            const base=(op>>>(stm?8:3))&7;
+            let regs,dma;
+            if(stm){
+                const list=op&255;
+                // Exclude base in list: writeback and base-store semantics
+                // then depend on order and cannot use this simple proof.
+                if(list&(1<<base))continue;
+                const stored=[];
+                for(let r=0;r<8;r++)if(list&(1<<r))stored.push(r);
+                if(stored.length!==3)continue;
+                regs=[base,...stored];
+                dma={base,stm:stored,writeback:true};
+            }else{
+                const srcOp=h(p-back),dstOp=h(p-back+2),srcReg=srcOp&7,dstReg=dstOp&7;
+                const countOp=half?h(p-2):0,countReg=countOp&7;
+                regs=[base,srcReg,dstReg,value,...(half?[countReg]:[])];
+                if(srcOp!==(0x6000|(base<<3)|srcReg)||dstOp!==(0x6040|(base<<3)|dstReg)||
+                    half&&countOp!==(0x8100|(base<<3)|countReg)||new Set(regs).size!==regs.length)continue;
+                dma={base,value,...(half?{half:true}:{})};
+            }
+            const {source:argumentsFrom,choices}=copyArguments(rom,p-back,regs);
+            const atSite=[];
+            for(const proof of choices){
+                const [port,source,dmaDest,written,count]=proof.args;
+                const control=half?(((written&65535)<<16)|(count&65535))>>>0:written,mode=control>>>16;
+                if(port!==0x040000d4||mode!==0x8000&&mode!==0x8400||(source&3))break;
+                const bytes=(control&65535)*(mode===0x8400?4:2),dest=dmaCodeDestination(dmaDest,bytes);
+                if(dest===null||!fit(source-ROM,bytes)||
+                    overlaps(source-ROM,bytes,proof.start,p+2-proof.start)||
+                    proof.pools.some(at=>overlaps(source-ROM,bytes,at,4)||overlaps(at,4,p-back,back+2)))break;
+                const roots=exportedRamEntries(rom,source,dest,bytes);
+                if(!roots.length)break;
+                atSite.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,
+                    ...(dmaDest!==dest?{dmaDest}:{}),dma,mechanism:"DMA3",argumentsFrom});
+            }
+            if(atSite.length===choices.length)
+                for(const p of atSite)if(!result.some(q=>q.site===p.site&&q.source===p.source&&
+                    q.dest===p.dest&&q.dmaDest===p.dmaDest&&q.control===p.control))
+                    result.push(p);
+            if(result.length>64)return [];
         }
-        if(atSite.length===choices.length)
-            for(const p of atSite)if(!result.some(q=>q.site===p.site&&q.source===p.source&&q.dest===p.dest&&q.control===p.control))
-                result.push(p);
-        if(result.length>64)return [];
     }
     // ARM compilers can place SAD, DAD and CNT with one STMIA. Use the
     // register-list order, not the order of the four literal producers.
