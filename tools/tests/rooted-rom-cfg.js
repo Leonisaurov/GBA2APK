@@ -90,6 +90,69 @@ for(const offset of [0,0x440]){
     assert.equal(q.returnCandidates,1);
     assert(!unresolved(q,p.bx,"unproved-call-continuation"));
 }
+// Independent joining paths: ARM with a positive/negative PC-relative
+// literal on each predecessor; Thumb through two low registers into r9.
+function diamond(offset,mode,variant){
+    const x=fixture(offset,{branch:"unconditional"});
+    const branch=mode==="arm"?x.root:x.thumb, a=branch+0x20,b=branch+0x40,join=branch+0x60,
+        first=branch+0x80,second=branch+0xa0,leftPool=branch+0x14,rightPool=branch+0x70;
+    const targetA=first|1,targetB=variant==="same"?targetA:second;
+    const r=mode==="arm"?6:9;
+    const p1=mode==="arm"?a:a+2,p2=mode==="arm"?b:b+2,step=mode==="arm"?4:2;
+    if(mode==="arm"){
+        x.armB(branch,b,1);x.armB(branch+4,a);
+        x.w(a,0xe51f6000|(a+8-leftPool));
+        x.w(b,variant==="unknown"?0xe1a00000:0xe59f6000|(rightPool-b-8));
+        x.armB(a+4,join);x.armB(b+4,join);x.w(join,0xe12fff16);
+    }else{
+        const left=branch+0x30,right=branch+0x50;
+        x.thumbBCC(branch,b);x.thumbB(branch+2,a);
+        x.h(a,0x4a00|((left-((a+4)&~3))>>2));
+        x.h(b,0x4c00|((right-((b+4)&~3))>>2));
+        x.w(left,targetA);x.w(right,targetB);
+        x.h(a+2,0x4691); // MOV r9,r2
+        x.h(b+2,variant==="unknown"?0x46c0:0x46a1); // MOV r9,r4
+        x.thumbB(a+4,join);x.thumbB(b+4,join);x.h(join,0x4748);
+    }
+    x.w(leftPool,targetA);x.w(rightPool,targetB);
+    x.thumbB(first,first);x.armB(second,second);
+    const t=mode==="thumb",rows=[
+        x.row(branch,t,[branch,branch+step]),
+        x.row(a,t,t?[a,p1,a+4]:[a,a+4]),x.row(b,t,t?[b,p2,b+4]:[b,b+4]),
+        x.row(join,t,[join]),x.row(first,true,[first]),x.row(second,false,[second])];
+    x.blocks=t?[x.blocks[0],...rows]:rows;
+    return {...x,join:join|Number(t),targetA,targetB,r};
+}
+for(const [offset,mode] of [[0x80,"arm"],[0x500,"thumb"]]){
+    for(const variant of ["distinct","same","unknown"]){
+        const f=diamond(offset,mode,variant),r=analyze(f.rom,f.root,f.blocks);
+        const atJoin=r.indirectExamples.filter(e=>e.from===f.join);
+        assert.deepEqual(atJoin.map(e=>e.key).sort((a,b)=>a-b),
+            variant==="distinct"?[f.targetA,f.targetB]:[f.targetA]);
+        assert(atJoin.every(e=>e.register===f.r));
+        assert(rooted(r,f.targetA));
+        assert.equal(rooted(r,f.targetB),variant!=="unknown");
+        assert.equal(r.status,variant==="unknown"?"indeterminate":"closed-within-model");
+        assert.equal(unresolved(r,f.join,"unsupported-rooted-transfer"),variant==="unknown");
+        assert.equal(r.admission,false);
+    }
+}
+// A family can accumulate more states than the diagnostic models. It must
+// stay indeterminate instead of silently accepting the first twelve values.
+{
+    const f=fixture(0x140),rows=[];
+    for(let i=0;i<15;i++){
+        const p=f.root+4*i;
+        f.w(p,0x13a00000|i); // MOVNE r0,#i
+        rows.push(p);
+    }
+    const stop=f.root+4*rows.length;
+    f.armB(stop,stop);rows.push(stop);
+    const r=analyze(f.rom,f.root,[f.row(f.root,false,rows)]);
+    assert.equal(r.status,"indeterminate");
+    assert(r.unresolvedExamples.some(e=>e.reason==="register-state-budget"));
+    assert.equal(r.admission,false);
+}
 const root=fs.mkdtempSync(path.join(os.tmpdir(),"rooted-rom-cfg-"));
 try{
     for(const offset of [0,0x440]){
@@ -114,5 +177,19 @@ try{
         for(const file of files(dir))
             assert.deepEqual(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(plain,file)),file);
     }
+    for(const [offset,mode] of [[0x80,"arm"],[0x500,"thumb"]]){
+        const f=diamond(offset,mode,"unknown"),rom=path.join(root,"join-"+mode+".gba"),
+            audit=path.join(root,"join-"+mode+".json");
+        fs.writeFileSync(rom,f.rom);
+        const run=spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"96",
+            "--java-dir",path.join(root,"join-"+mode),"--no-cartridge","--profile",path.join(root,"empty.json"),
+            "--audit",audit,"--audit-rooted-rom-cfg"],{encoding:"utf8"});
+        assert.equal(run.status,0,run.stderr);
+        const r=JSON.parse(fs.readFileSync(audit,"utf8")).codeDiscovery.rootedRomCfg;
+        assert(r.indirectExamples.some(e=>e.from===f.join&&e.key===f.targetA),JSON.stringify(r));
+        assert(unresolved(r,f.join,"unsupported-rooted-transfer"));
+        assert(!r.indirectExamples.some(e=>e.from===f.join&&e.key===f.targetB));
+        assert.equal(r.admission,false);
+    }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 2 stock CLI audits, interior edges, open call hypotheses, and unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 4 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins and unsupported/missing/alias/suffix controls");

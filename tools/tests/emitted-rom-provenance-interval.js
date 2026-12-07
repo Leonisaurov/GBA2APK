@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),{inspect}=require("../emitted-rom-provenance-interval");
+const assert=require("node:assert/strict"),{inspect,inspectTypedClaims}=require("../emitted-rom-provenance-interval");
 const ROM=0x08000000;
 function fixture(reloc,reach){
     const rom=Buffer.alloc(0xc00),a=x=>ROM+reloc+x,
@@ -83,4 +83,64 @@ for(const reloc of [0,0x400]){
     const poolAlias=Buffer.from(rom);poolAlias.writeUInt32LE((entry|1)+2,interior.pool-ROM);
     assert.equal(inspect(poolAlias,opts).reason,"native-edge-mismatch");
 }
+for(const reloc of [0,0x400]){
+    const f=fixture(reloc,"interior"),c=f.candidate;
+    const claims=[
+        {id:"bank",owner:"video-loader",type:"tiles",start:c,bytes:8},
+        {id:"different-owner",owner:"audio-loader",type:"pcm",start:c+3,bytes:2},
+        {id:"different-type",owner:"video-loader",type:"palette",start:c+6,bytes:2},
+        {id:"duplicate-span",owner:"video-loader",type:"tiles",start:c+5,bytes:1},
+        {id:"adjacent",owner:"audio-loader",type:"pcm",start:c+8,bytes:4},
+        {id:"literal-data",owner:"unknown",type:"bytes",start:f.pool+1,bytes:2}
+    ];
+    const opts={...f.opts,claims};
+    const r=inspectTypedClaims(f.rom,opts);
+    assert.equal(r.status,"closed-within-model");
+    assert.deepEqual(r.claims[0].declaredOverlaps,[
+        {with:"different-owner",kind:"owner-conflict",start:c+3,bytes:2},
+        {with:"different-type",kind:"type-conflict",start:c+6,bytes:2},
+        {with:"duplicate-span",kind:"same-owner-type-overlap",start:c+5,bytes:1}
+    ]);
+    assert.equal(r.claims[0].codeStatus,"trusted-overlap");
+    assert.equal(r.claims[0].rootedCodeSites,1);
+    assert.equal(r.claims[0].unrootedCodeSites,2);
+    assert.deepEqual(r.claims[4].declaredOverlaps,[]);
+    assert.equal(r.claims[4].codeStatus,"no-emitted-overlap");
+    assert.equal(r.admission,false);
+    assert.equal(r.claims[5].rootedCodeSites,0);
+    assert.deepEqual(r.claims[5].rootedBranchOperandExamples,[{loadSite:f.veneer,start:f.pool,bytes:4}]);
+    const malformed=inspectTypedClaims(f.rom,{...opts,claims:[...claims,{...claims[0],start:c+50}]});
+    assert.equal(malformed.reason,"claim-bounds-or-shape");
+    const overflow=inspectTypedClaims(f.rom,{...opts,claims:[{...claims[0],bytes:Number.MAX_SAFE_INTEGER}]});
+    assert.equal(overflow.reason,"claim-bounds-or-shape");
+    const unverifiable=inspectTypedClaims(f.rom,{...opts,roots:[]});
+    assert.equal(unverifiable.claims[0].rootedCodeSites,null);
+    assert.equal(unverifiable.claims[0].declaredOverlaps.length,3);
+
+    // A syntactically authentic continuation is not a proven return.
+    // Replace the root's direct B by BL. Put the disputed resource on
+    // the continuation, including a candidate correctly pointing there.
+    const original=f.root+4,fall=original+4;
+    const rom=Buffer.from(f.rom);
+    rom.writeUInt32LE((0xeb000000|((f.veneer-original-8)>>2&0xffffff))>>>0,original-ROM);
+    rom.writeUInt32LE(0xeafffffe,fall-ROM);
+    const edge=(from,to,site,kind)=>({from,to,site,kind,provenance:"authenticated-native-edge"});
+    const callOpts={...f.opts,blocks:[...opts.blocks,{key:fall,provenance:"emitted-decoder-sites",sites:[{pc:fall,width:4}]}],
+        edges:[...opts.edges,edge(f.root,fall,original,"return-candidate"),edge(fall,fall,fall,"encoded")],
+        claims:[{id:"return-body",owner:"test",type:"data",start:fall,bytes:4}]};
+    const q=inspectTypedClaims(rom,callOpts);
+    assert.equal(q.status,"indeterminate");
+    assert.equal(q.claims[0].codeStatus,"indeterminate");
+    assert.equal(q.claims[0].rootedCodeSites,0);
+    assert.equal(q.claims[0].unrootedCodeSites,1);
+    assert(q.openExamples.some(e=>e.reason==="unproved-call-continuation"&&e.target===fall));
+    // Predicating that same BL provides an independently rooted bypass
+    // only when the actual fallthrough edge has a native receipt.
+    rom.writeUInt32LE((0x1b000000|((f.veneer-original-8)>>2&0xffffff))>>>0,original-ROM);
+    assert.equal(inspectTypedClaims(rom,callOpts).claims[0].rootedCodeSites,0);
+    const pred=inspectTypedClaims(rom,{...callOpts,edges:[...callOpts.edges,edge(f.root,fall,original,"fallthrough")]});
+    assert.equal(pred.status,"closed-within-model");
+    assert.equal(pred.claims[0].codeStatus,"trusted-overlap");
+}
+console.log("Typed claims: 2 layouts; owner/type/pair overlaps, adjacency, malformed bounds, open return hypothesis and independently reached bypass");
 console.log("Emitted ROM interval audit: two relocations, speculative/descendant distinction, trusted interior edge and open graphs refused; no admission");

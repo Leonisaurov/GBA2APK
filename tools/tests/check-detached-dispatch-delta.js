@@ -111,6 +111,25 @@ try {
     const damaged=fs.readFileSync(lastShard,"utf8").trimEnd().slice(0,-1);
     fs.writeFileSync(lastShard,damaged);
     assert.equal(run(b,corrupt,"--exact-blocks").status,2);
+    const materialized = image("materialized",[["0x8000004","0x8000019"]]);
+    const mutated = image("changed-resource",[["0x8000004","0x8000019"]]);
+    const withResource = (dir,value) => fs.writeFileSync(path.join(dir,"NativeFixture.java"),
+        "final class NativeFixture { static final int PIXEL = " + value + "; }\n");
+    withResource(materialized,0x001f);
+    withResource(mutated,0x03e0);
+    assert.equal(run(materialized,mutated,"--exact-blocks").status,0);
+    const resourceChange = run(materialized,mutated,"--exact-blocks","--exact-ancillary");
+    assert.equal(resourceChange.status,1);
+    assert.deepEqual(JSON.parse(resourceChange.stdout).changedAncillaryJava,["NativeFixture.java"]);
+    assert.deepEqual(JSON.parse(resourceChange.stdout).changedBlockBodies,[]);
+    assert.equal(run(materialized,materialized,"--exact-blocks","--exact-ancillary").status,0);
+    assert.deepEqual(JSON.parse(run(materialized,b,"--exact-ancillary").stdout).removedAncillaryJava,
+        ["NativeFixture.java"]);
+    assert.deepEqual(JSON.parse(run(b,materialized,"--exact-ancillary").stdout).addedAncillaryJava,
+        ["NativeFixture.java"]);
+    fs.appendFileSync(path.join(mutated,"Program.java"),"static final int RESOURCE_LIMIT = 6;\n");
+    assert.deepEqual(JSON.parse(run(materialized,mutated,"--exact-ancillary").stdout).changedAncillaryJava,
+        ["NativeFixture.java","Program.java"]);
     const signedFirst=first.replace("R[0]=a","R[0]=(short)a");
     const nested=image("guard-signed-inherited",[["0x8000004","0x8000019"]],{
         body:{"0x8000019":[extra+" "+signedFirst+" R[0]=g.rw(R[0]); }}}}"]}

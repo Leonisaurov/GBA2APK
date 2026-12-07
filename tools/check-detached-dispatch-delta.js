@@ -70,7 +70,7 @@ const digest = data => crypto.createHash("sha256").update(data).digest("hex");
 
 const keyText = key => "0x" + key.toString(16).padStart(8, "0");
 
-function readDetachedDispatch(dir, preserveGuards = false, exactBlocks = false) {
+function readDetachedDispatch(dir, preserveGuards = false, exactBlocks = false, exactAncillary = false) {
     const program = fs.readFileSync(path.join(dir, "Program.java"), "utf8");
     const count = /^\s*public static final int BLOCKS=(\d+);\s*$/m.exec(program);
     const hash = /^\s*public static final String ROM_SHA256="([0-9a-f]{64})";\s*$/m.exec(program);
@@ -78,7 +78,19 @@ function readDetachedDispatch(dir, preserveGuards = false, exactBlocks = false) 
         throw new Error("not a recognized detached Program.java");
     }
 
-    const files = fs.readdirSync(dir).filter(name => /^JavaBlock\d+\.java$/.test(name));
+    const generated = fs.readdirSync(dir).sort();
+    const files = generated.filter(name => /^JavaBlock\d+\.java$/.test(name));
+    const ancillary = exactAncillary ? new Map() : null;
+    if (ancillary) for (const name of generated) {
+        // Program contains startup/resource constants and the dispatch router.
+        // Native helpers contain materialized data and logic. Keep both
+        // byte-exact; resharding may legitimately change Program but cannot
+        // be treated as an exact package comparison.
+        if (!name.endsWith(".java") || /^JavaBlock\d+\.java$/.test(name)) continue;
+        const file = path.join(dir, name);
+        if (!fs.lstatSync(file).isFile()) throw new Error("invalid generated Java file " + name);
+        ancillary.set(name, digest(fs.readFileSync(file)));
+    }
     const routed = new Set(Array.from(program.matchAll(/\b(JavaBlock\d+)\.run\(g, k\)/g),
         match => match[1] + ".java"));
     if (!files.length || files.length !== routed.size || files.some(file => !routed.has(file))) {
@@ -115,7 +127,7 @@ function readDetachedDispatch(dir, preserveGuards = false, exactBlocks = false) 
         if (exact) readExactBodies(lines, b + 1, exactMethods, exact, file);
     }
     if (keys.size !== Number(count[1])) throw new Error("Program.BLOCKS does not match emitted keys");
-    return { hash: hash[1], keys, ...(guards ? {guards} : {}), ...(exact ? {exact} : {}) };
+    return { hash: hash[1], keys, ...(guards ? {guards} : {}), ...(exact ? {exact} : {}), ...(ancillary ? {ancillary} : {}) };
 }
 
 function compareDetachedDispatch(before, after) {
@@ -170,6 +182,13 @@ function compareDetachedDispatch(before, after) {
             }
         }
     }
+    if (Boolean(before.ancillary) !== Boolean(after.ancillary)) throw new Error("inconsistent ancillary Java inventory");
+    if (before.ancillary) {
+        result.removedAncillaryJava = [...before.ancillary.keys()].filter(n => !after.ancillary.has(n));
+        result.addedAncillaryJava = [...after.ancillary.keys()].filter(n => !before.ancillary.has(n));
+        result.changedAncillaryJava = [...before.ancillary.keys()].filter(n =>
+            after.ancillary.has(n) && before.ancillary.get(n) !== after.ancillary.get(n));
+    }
     return result;
 }
 
@@ -178,13 +197,16 @@ if (require.main === module) {
         const [base, candidate, ...options] = process.argv.slice(2);
         const guards = options.includes("--preserve-guard-calls");
         const exact = options.includes("--exact-blocks");
-        if (!base || !candidate || options.length !== Number(guards)+Number(exact)) {
-            throw new Error("usage: node tools/check-detached-dispatch-delta.js BASELINE_JAVA CANDIDATE_JAVA [--preserve-guard-calls] [--exact-blocks]");
+        const ancillary = options.includes("--exact-ancillary");
+        if (!base || !candidate || options.length !== Number(guards)+Number(exact)+Number(ancillary)) {
+            throw new Error("usage: node tools/check-detached-dispatch-delta.js BASELINE_JAVA CANDIDATE_JAVA [--preserve-guard-calls] [--exact-blocks] [--exact-ancillary]");
         }
-        const result = compareDetachedDispatch(...[base,candidate].map(p => readDetachedDispatch(p, guards, exact)));
+        const result = compareDetachedDispatch(...[base,candidate].map(p => readDetachedDispatch(p, guards, exact, ancillary)));
         process.stdout.write(JSON.stringify(result, null, 2) + "\n");
         process.exitCode = (result.removed.length || result.removedGuardCalls?.length || result.changedGuardOrder?.length ||
-            result.changedBlockBodies?.length || result.changedCycleCosts?.length) ? 1 : 0;
+            result.changedBlockBodies?.length || result.changedCycleCosts?.length ||
+            result.removedAncillaryJava?.length || result.addedAncillaryJava?.length ||
+            result.changedAncillaryJava?.length) ? 1 : 0;
     } catch (error) {
         process.stderr.write("dispatch delta: " + error.message + "\n");
         process.exitCode = 2;

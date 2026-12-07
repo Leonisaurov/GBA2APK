@@ -5,13 +5,13 @@
 // are indeterminate, never proof that an overlapped interval is safe.
 const ROM=0x08000000,overlap=(a,n,b,m)=>a<b+m&&b<a+n;
 const sign=(x,n)=>x<<(32-n)>>(32-n);
-function inspect(rom,{blocks,roots,edges,start,bytes}={}){
+function graphInventory(rom,{blocks,roots,edges}={}){
     const fail=reason=>({status:"indeterminate",reason,refuse:true});
     if(!Buffer.isBuffer(rom)||!Array.isArray(blocks)||!blocks.length||blocks.length>2048||
         !Array.isArray(roots)||roots.length!==1||!Array.isArray(edges)||edges.length>4096)return fail("shape");
     const end=ROM+Math.min(rom.length,0x02000000),fit=(p,n)=>Number.isSafeInteger(p)&&Number.isSafeInteger(n)&&
         p>=ROM&&n>0&&p<=end-n,h=p=>rom.readUInt16LE(p-ROM),w=p=>rom.readUInt32LE(p-ROM);
-    if(!fit(start,bytes)||!fit(ROM,4))return fail("bounds");
+    if(!fit(ROM,4))return fail("bounds");
     const map=new Map(),lookup=new Map();let total=0;
     for(const b of blocks){
         if(!b||!Number.isSafeInteger(b.key)||b.key>=end||map.has(b.key)||!Array.isArray(b.sites)||!b.sites.length||
@@ -69,6 +69,7 @@ function inspect(rom,{blocks,roots,edges,start,bytes}={}){
         }
         return b.sites.length;
     }
+    const rootedLiteralLoads=new Map();
     function routes(b){
         const thumb=Boolean(b.key&1),body=b.sites,last=body[body.length-1],pc=last.pc,after=pc+last.width;
         const edges=[],add=(to,kind)=>edges.push({to,site:pc,kind});
@@ -87,7 +88,7 @@ function inspect(rom,{blocks,roots,edges,start,bytes}={}){
             if(cond<15&&(op&0x0e000000)===0x0a000000){
                 add(pc+8+4*sign(op&0xffffff,24),"encoded");
                 if(op&0x01000000)add(after,"return-candidate");
-                else if(cond!==14)add(after,"fallthrough");
+                if(cond!==14)add(after,"fallthrough");
             }else if(body.length>=2&&((op&0xfffffff0)>>>0)===0xe12fff10){
                 const at=pc-4,load=w(at),reg=op&15;
                 if(reg>=13||((load&0xfffff000)>>>0)!==(0xe59f0000|(reg<<12))>>>0)return null;
@@ -95,6 +96,7 @@ function inspect(rom,{blocks,roots,edges,start,bytes}={}){
                 if(!fit(pool,4)||(pool&3)||body.some(s=>overlap(s.pc,s.width,pool,4)))return null;
                 const raw=w(pool);
                 if(!(raw&1)&&(raw&3))return null;
+                rootedLiteralLoads.set(at,{loadSite:at,start:pool,bytes:4});
                 add(raw,"literal-bx");
             }else if(linear(pc,false))add(after,"split");
             else return null;
@@ -114,20 +116,85 @@ function inspect(rom,{blocks,roots,edges,start,bytes}={}){
         if(claimed.some(x=>!native.some(n=>n.kind===x.kind&&n.site===x.site&&n.to===x.to)))
             return fail("native-edge-mismatch");
         for(const n of native){
+            if(n.kind==="return-candidate"){
+                unknown.push({key:k,target:n.to,reason:"unproved-call-continuation"});
+                continue;
+            }
             if(!claimed.some(x=>n.kind===x.kind&&n.site===x.site&&n.to===x.to))
                 unknown.push({key:k,target:n.to,reason:"missing-rooted-edge"});
             else todo.push(n.to);
         }
     }
-    const proven=[],speculative=[];
+    const rootedSites=[],unrootedSites=[];
     for(const b of blocks)for(let i=0;i<b.sites.length;i++){
         const s=b.sites[i],authenticated=i<(rooted.get(b.key)??0);
         if(authenticated&&(b.key&1)&&s.width===4&&rooted.has((s.pc+2)|1))
             return fail("rooted-branch-to-bl-suffix");
-        if(overlap(s.pc,s.width,start,bytes))(authenticated?proven:speculative).push({key:b.key,pc:s.pc,width:s.width});
+        (authenticated?rootedSites:unrootedSites).push({key:b.key,pc:s.pc,width:s.width});
     }
+    // A candidate continuation reached by a separate encoded edge is
+    // covered structurally, although the call's return is not proved.
+    return {rootedSites,unrootedSites,rootedLiteralLoads:[...rootedLiteralLoads.values()],unknown:unknown.filter(x=>
+        x.reason!=="unproved-call-continuation"||!rooted.has(x.target)),fit};
+}
+function classify(inventory,start,bytes){
+    if(!inventory.fit)return inventory;
+    if(!inventory.fit(start,bytes))return {status:"indeterminate",reason:"bounds",refuse:true};
+    const at=s=>overlap(s.pc,s.width,start,bytes);
+    const proven=inventory.rootedSites.filter(at),speculative=inventory.unrootedSites.filter(at);
+    const {unknown}=inventory;
     const status=proven.length?"trusted-overlap":unknown.length?"indeterminate":
         speculative.length?"only-unrooted-overlap":"no-emitted-overlap";
     return {status,refuse:true,proven,speculative,unknown};
 }
-module.exports={inspect};
+function inspect(rom,opts={}){
+    return classify(graphInventory(rom,opts),opts.start,opts.bytes);
+}
+
+// Labels are caller declarations, not proof of the data's type or producer.
+// Compare all physical spans using a single shared code evidence inventory.
+// Overlapping declared claims remain visible even when the graph is open.
+function inspectTypedClaims(rom,opts={}){
+    const reject=reason=>({status:"indeterminate",reason,admission:false});
+    const claims=opts.claims;
+    if(!Array.isArray(claims)||!claims.length||claims.length>128)return reject("claim-budget-or-shape");
+    const ids=new Set();
+    const label=s=>typeof s==="string"&&/^[A-Za-z0-9._:-]{1,80}$/.test(s);
+    const end=ROM+Math.min(Buffer.isBuffer(rom)?rom.length:0,0x02000000);
+    for(const c of claims){
+        if(!c||!label(c.id)||!label(c.owner)||!label(c.type)||ids.has(c.id)||
+            !Number.isSafeInteger(c.start)||!Number.isSafeInteger(c.bytes)||
+            c.start<ROM+0xc0||c.bytes<1||c.start>end-c.bytes)return reject("claim-bounds-or-shape");
+        ids.add(c.id);
+    }
+    const inventory=graphInventory(rom,opts);
+    const conflicts=new Map(claims.map(c=>[c.id,[]]));
+    for(let i=0;i<claims.length;i++)for(let j=i+1;j<claims.length;j++){
+        const a=claims[i],b=claims[j];
+        if(!overlap(a.start,a.bytes,b.start,b.bytes))continue;
+        const start=Math.max(a.start,b.start),bytes=Math.min(a.start+a.bytes,b.start+b.bytes)-start;
+        const kind=a.owner!==b.owner?"owner-conflict":a.type!==b.type?"type-conflict":"same-owner-type-overlap";
+        conflicts.get(a.id).push({with:b.id,kind,start,bytes});
+        conflicts.get(b.id).push({with:a.id,kind,start,bytes});
+    }
+    return {
+        status:!inventory.fit||inventory.unknown.length?"indeterminate":"closed-within-model",
+        reason:inventory.reason??null,
+        openEdges:inventory.unknown?.length??null,
+        openExamples:inventory.unknown?.slice(0,24)??[],
+        claims:claims.map(c=>{
+            const evidence=classify(inventory,c.start,c.bytes);
+            const literals=inventory.rootedLiteralLoads?.filter(l=>overlap(l.start,l.bytes,c.start,c.bytes));
+            return {id:c.id,owner:c.owner,type:c.type,start:c.start,bytes:c.bytes,
+                declaredOverlaps:conflicts.get(c.id),codeStatus:evidence.status,
+                rootedCodeSites:evidence.proven?.length??null,
+                rootedBranchOperandReads:literals?.length??null,
+                rootedBranchOperandExamples:literals?.slice(0,8)??[],
+                unrootedCodeSites:evidence.speculative?.length??null,
+                rootedExamples:evidence.proven?.slice(0,8)??[],
+                unrootedExamples:evidence.speculative?.slice(0,8)??[]};
+        }),
+        admission:false
+    };
+}
+module.exports={inspect,inspectTypedClaims};

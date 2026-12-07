@@ -9,10 +9,11 @@ const signed=(v,n)=>v<<(32-n)>>(32-n);
 const tagged=(p,t)=>p+Number(t);
 function analyze(rom,entry,blocks){
     const scope="structural original-ROM edges before pointer sweep; no executable or resource admission";
-    const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set();
+    const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),indirect=new Map();
     const result=reason=>({scope,status:(reason||unknown.size)?"indeterminate":"closed-within-model",reason:reason??null,
         decodedSites:sites.size,rootedSites:rooted.size,unrootedSites:sites.size-rooted.size,
-        returnCandidates:returnCandidates.size,unresolved:unknown.size,literalWords:literalWords.size,
+        returnCandidates:returnCandidates.size,indirectEdges:indirect.size,
+        indirectExamples:[...indirect.values()].slice(0,32),unresolved:unknown.size,literalWords:literalWords.size,
         unresolvedExamples:[...unknown.values()].slice(0,32),rootedExamples:[...rooted.values()].slice(0,32),
         returnCandidateExamples:[...returnCandidates.values()].slice(0,32),admission:false});
     if(!Buffer.isBuffer(rom)||rom.length<HEADER+4||!Array.isArray(blocks))return result("input-shape");
@@ -55,11 +56,28 @@ function analyze(rom,entry,blocks){
         (op&0xff00)===0xb000||(op&0xfe00)===0xb400||
         (op&0xff00)===0xbc00&&!!(op&255)||(op&0xf000)===0xc000&&!!(op&255):
         op===0xe1a00000||op>>>28<15&&(op>>>12&15)!==15&&((op&0x0fef0000)===0x03a00000);
-    const queue=[],queued=new Set();
-    function next(key,from,kind){
-        if(queued.has(key))return;
-        queued.add(key);
-        queue.push({key,from,kind});
+    // Keep independent constant states at a join rather than correlating
+    // values from unrelated paths. Unknown arrivals do not inherit constants
+    // from prior arrivals. Untyped instructions forget all registers.
+    const queue=[],queued=new Map(),empty=Object.freeze({});
+    const set=(state,reg,value)=>{
+        const out={...state};
+        if(value===undefined)delete out[reg];else out[reg]=value>>>0;
+        return out;
+    };
+    let budget=false;
+    function next(key,from,kind,registers=empty){
+        const seen=queued.get(key)??new Set();
+        let sig=JSON.stringify(registers);
+        if(seen.has(sig))return;
+        if(seen.size>=12){
+            opaque(key,"register-state-budget",from);
+            registers=empty;sig="{}";
+            if(seen.has(sig))return;
+        }
+        if(queue.length>=LIMIT*4){budget=true;return;}
+        seen.add(sig);queued.set(key,seen);
+        queue.push({key,from,kind,registers});
     }
     function opaque(key,reason,from){
         const id=key+":"+reason;
@@ -69,46 +87,67 @@ function analyze(rom,entry,blocks){
         returnCandidates.set(from,{from,key,kind:"return-candidate"});
         opaque(key,"unproved-call-continuation",from);
     }
+    function bx(key,reg,registers){
+        const raw=registers[reg];
+        if(raw===undefined){opaque(key,"unsupported-rooted-transfer",key);return;}
+        if(!(raw&1)&&(raw&3)){opaque(key,"unaligned-arm-literal-target",key);return;}
+        if(!indirect.has(key+":"+raw))indirect.set(key+":"+raw,{from:key,key:raw,register:reg});
+        next(raw,key,"register-bx-target",registers);
+    }
     next(entry,null,"header-arm-b");
     for(let i=0;i<queue.length;i++){
-        const edge=queue[i],{key}=edge,s=sites.get(key);
-        if(!s){opaque(key,"missing-decoded-entry",edge.from);continue;}
-        rooted.set(key,{...edge,width:s.n});
+        const {key,from,kind,registers}=queue[i],s=sites.get(key);
+        if(!s){opaque(key,"missing-decoded-entry",from);continue;}
+        if(!rooted.has(key))rooted.set(key,{key,from,kind,width:s.n});
         const {p,t,n}=s,fall=tagged(p+n,t),op=t?h(p):w(p);
         if(t){
             if(n===4){
                 next(tagged(p+4+(signed(op&2047,11)<<12)+2*(h(p+2)&2047),true),key,"thumb-bl");
                 continuation(key,fall);
-            }else if((op&0xf800)===0xe000)next(tagged(p+4+2*signed(op&2047,11),true),key,"thumb-b");
+            }else if((op&0xf800)===0xe000)next(tagged(p+4+2*signed(op&2047,11),true),key,"thumb-b",registers);
             else if((op&0xf000)===0xd000&&(op>>>8&15)<14){
-                next(tagged(p+4+2*signed(op&255,8),true),key,"thumb-bcc");
-                next(fall,key,"predicated-fallthrough");
-            }else if(linear(op,true))next(fall,key,"sequential");
+                next(tagged(p+4+2*signed(op&255,8),true),key,"thumb-bcc",registers);
+                next(fall,key,"predicated-fallthrough",registers);
+            }else if((op&0xff87)===0x4700)bx(key,(op>>>3)&15,registers);
+            else if((op&0xf800)===0x4800){
+                const pool=((p+4)&~3)+4*(op&255);
+                if(!fit(pool,4)){opaque(key,"unproved-thumb-literal-read",key);continue;}
+                literalWords.add(pool);
+                next(fall,key,"sequential",set(registers,(op>>>8)&7,w(pool)));
+            }else if((op&0xff00)===0x4600&&(op&0xc0)!==0&&(op&0x87)!==0x87){
+                const dst=(op&7)|((op>>>4)&8),src=(op>>>3)&15;
+                next(fall,key,"sequential",set(registers,dst,registers[src]));
+            }else if((op&0xf800)===0x2000)
+                next(fall,key,"sequential",set(registers,(op>>>8)&7,op&255));
+            else if((op&0xf800)===0x2800)next(fall,key,"sequential",registers); // CMP imm8
+            else if(linear(op,true))next(fall,key,"sequential");
             else opaque(key,"unsupported-rooted-transfer",key);
             continue;
         }
         const cond=op>>>28;
         if(cond<15&&(op&0x0e000000)===0x0a000000){
             const link=!!(op&0x01000000);
-            next(p+8+4*signed(op&0xffffff,24),key,link?"arm-bl":"arm-b");
+            next(p+8+4*signed(op&0xffffff,24),key,link?"arm-bl":"arm-b",link?empty:registers);
             if(link)continuation(key,fall);
             // Even a predicated BL has a distinct proved bypass path.
-            if(cond!==14)next(fall,key,"predicated-fallthrough");
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
+        }else if(cond<15&&(op&0x0ffffff0)===0x012fff10){
+            bx(key,op&15,registers);
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(((op&0xff7ff000)>>>0)===(0xe51f0000|((op>>>12&15)<<12))>>>0&&(op>>>12&15)<13){
             const reg=op>>>12&15,pool=p+8+((op&0x00800000)?1:-1)*(op&4095);
             if(!fit(pool,4)||(pool&3)){opaque(key,"unproved-arm-literal-read",key);continue;}
             literalWords.add(pool);
-            if(fit(fall,4)&&w(fall)===(0xe12fff10|reg)>>>0&&sites.has(fall)&&pool!==p&&pool!==fall){
-                // This receipt applies to the LDR->BX path only. Independently
-                // arriving at BX earns neither the target nor closure.
-                const raw=w(pool);
-                if(!rooted.has(fall))rooted.set(fall,{key:fall,from:key,kind:"literal-bx-pair",width:4});
-                if(!(raw&1)&&(raw&3))opaque(fall,"unaligned-arm-literal-target",key);
-                else next(raw,fall,"literal-bx-target");
-            }else next(fall,key,"sequential");
+            next(fall,key,"sequential",set(registers,reg,w(pool)));
+        }else if(op===0xe1a00000)next(fall,key,"sequential",registers);
+        else if(cond<15&&(op&0x0fef0000)===0x03a00000&&(op>>>12&15)!==15){
+            const rotate=2*((op>>>8)&15),imm=op&255;
+            next(fall,key,"sequential",set(registers,(op>>>12)&15,(imm>>>rotate)|(imm<<(32-rotate))));
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(linear(op,false))next(fall,key,"sequential");
         else opaque(key,"unsupported-rooted-transfer",key);
     }
+    if(budget)return result("register-state-budget");
     // A continuation independently reached by a genuine edge is rooted;
     // the response still lists the call-site hypothesis separately.
     for(const [id,o] of unknown)if(o.reason==="unproved-call-continuation"&&rooted.has(o.key))unknown.delete(id);
