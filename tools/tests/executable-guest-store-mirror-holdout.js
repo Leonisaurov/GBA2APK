@@ -13,7 +13,7 @@ function run(bin,args,cwd){
     try{return execFileSync(bin,args,{cwd,encoding:"utf8",stdio:"pipe"});}
     catch(e){throw Error(bin+" failed:\n"+e.stdout+"\n"+e.stderr);}
 }
-function fixture(thumb,ewram,mutant){
+function fixture(thumb,ewram,mutant,checkpoint){
     const rom=Buffer.alloc(0x600);
     const w=(p,v)=>rom.writeUInt32LE(v>>>0,p);
     const h=(p,v)=>rom.writeUInt16LE(v&65535,p);
@@ -58,16 +58,34 @@ function fixture(thumb,ewram,mutant){
         branch(writer+60,writer+60);
         w(body,0xe3a0002a);w(body+4,0xe12fff1e);
     }
-    return {rom,len,dest,mirror,entry,stop:base+writer+(thumb?28:60)};
+    let idle=thumb?28:60;
+    if(checkpoint){
+        // Complete the frame before checkpointing. Keep bank discovery
+        // independently present in the original guest branch not taken.
+        idle=thumb?40:72;
+        if(thumb){
+            h(writer+24,0x2900); // CMP r1,#0; normal direct call for zero
+            h(writer+26,0xd105); // BNE writer+40
+            h(writer+28,0xf000);h(writer+30,0xf800); // BL writer+32
+            b(writer+idle,writer+idle);
+        }else{
+            w(writer+48,0xe3510000);
+            branch(writer+52,writer+idle,1);
+            w(writer+56,0xe59f5000|(pool+16-writer-64));
+            w(writer+60,0xe1a0e00f);w(writer+64,0xe12fff15);
+            branch(writer+68,writer+idle);branch(writer+idle,writer+idle);
+        }
+    }
+    return {rom,len,dest,mirror,entry,stop:base+writer+idle};
 }
-function verify(thumb,ewram,mutant=false){
-    const {rom,len,dest,mirror,entry,stop}=fixture(thumb,ewram,mutant);
+function verify(thumb,ewram,mutant=false,checkpoint=false){
+    const {rom,len,dest,mirror,entry,stop}=fixture(thumb,ewram,mutant&&!checkpoint,checkpoint);
     const d=fs.mkdtempSync(path.join(tmp,"case-")), cart=path.join(d,"fixture.gba"), gen=path.join(d,"gen"), classes=path.join(d,"classes"), check=path.join(d,"Guest.java");
     fs.writeFileSync(cart,rom);
     run(process.execPath,[path.join(root,"tools/recompiler.js"),cart,"1024",
         "--profile",path.join(root,"tools/profile-empty.json"),"--no-cartridge","--typed-crt","--java-dir",gen],d);
     fs.unlinkSync(cart);
-    fs.writeFileSync(check,`package com.gba2apk.game;
+    if(!checkpoint)fs.writeFileSync(check,`package com.gba2apk.game;
 final class Guest {
     static final int DEST=${dest}, MIRROR=${mirror}, LEN=${len}, ENTRY=${entry};
     static void eq(String label, int a,int b){
@@ -106,18 +124,34 @@ final class Guest {
         System.out.println("PASS "+checks+" detached guest stores");
     }
 }`);
+    const testPath=name=>path.join(root,"java/tests",name+".java");
+    let headless=testPath("Headless");
+    if(checkpoint&&mutant){
+        const good=fs.readFileSync(headless,"utf8");
+        const assign="if(!Modifier.isFinal(f.getModifiers()))f.set(g,v);";
+        if(!good.includes(assign))throw Error("checkpoint mutation anchor missing");
+        headless=path.join(d,"Headless.java");
+        fs.writeFileSync(headless,good.replace(assign,'if(f.getName().equals("preparedIwram"))continue; '+assign));
+    }
+    const checks=checkpoint?[headless,testPath("WramCheckpointContract")]:[check];
     run(java,["-Xmx360m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
-        "-source","8","-target","8","-d",classes,...sources(gen),...sources(path.join(root,"java/src/com/gba2apk/game")),check],d);
-    const result=spawnSync(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.Guest"],{cwd:d,encoding:"utf8"});
+        "-source","8","-target","8","-d",classes,...sources(gen),...sources(path.join(root,"java/src/com/gba2apk/game")),...checks],d);
+    const testArgs=checkpoint?["WramCheckpointContract",dest,mirror,entry,len,stop]:["Guest"];
+    const result=spawnSync(java,["-Xmx96m","-cp",classes,"com.gba2apk.game."+testArgs[0],...testArgs.slice(1).map(String)],{cwd:d,encoding:"utf8"});
     if(result.error)throw result.error;
-    if(mutant){
+    if(mutant&&checkpoint){
+        if(result.status!==1||!result.stderr.includes("AssertionError: restored invalidation image changed"))
+            throw Error("checkpoint mutant not rejected on stale proof: "+result.stderr);
+    }else if(mutant){
         if(result.status!==1||!(result.stderr.includes("AssertionError: canonical written lane")||result.stderr.includes("AssertionError: stale executable dispatch")))
             throw Error("mutant not rejected for store behavior: "+result.stderr);
     }else if(result.status!==0)throw Error(result.stderr);
     else process.stdout.write(result.stdout);
 }
 try{
-    for(const thumb of [false,true])for(const ewram of [false,true])verify(thumb,ewram);
-    verify(true,true,true);
-    console.log("One guest STRB-to-NOP mutation rejected.");
+    const checkpoint=process.argv.includes("--checkpoint");
+    for(const thumb of [false,true])for(const ewram of [false,true])verify(thumb,ewram,false,checkpoint);
+    verify(true,true,true,checkpoint);
+    console.log(checkpoint?"One restore mutation retaining the stale executable map rejected.":
+        "One guest STRB-to-NOP mutation rejected.");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

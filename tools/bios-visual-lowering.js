@@ -171,7 +171,19 @@ function callArguments(rom,p,thumb,count){
     const width=thumb?2:4,loads=new Array(count);
     const needed=Array.from({length:count},(_,i)=>({reg:i,regIn:i,delta:0}));
     for(let q=p-width;q>=Math.max(0xc0,p-8*width);q-=width){
-        const ref=literal(rom,q,thumb,12);
+        const ins=thumb?rom.readUInt16LE(q):rom.readUInt32LE(q);
+        // ADR uses the original instruction PC, not a ROM read. Thumb's PC
+        // is aligned to a word; ARM uses the current instruction plus eight.
+        // An ARM S=1 PC-relative ADD/SUB is not an ADR producer here.
+        let ref=literal(rom,q,thumb,12);
+        if(!ref&&thumb&&(ins&0xf800)===0xa000)
+            ref={rd:ins>>>8&7,value:ROM+((q+4)&~3)+4*(ins&255)};
+        const armClass=(ins&0xffff0000)>>>0;
+        if(!ref&&!thumb&&(armClass===0xe28f0000||armClass===0xe24f0000)){
+            const rd=ins>>>12&15,low=ins&255,shift=(ins>>>8&15)*2;
+            const imm=(low>>>shift|low<<((32-shift)&31))>>>0;
+            if(rd<=12)ref={rd,value:(ROM+q+8+imm*((ins&0x00400000)?-1:1))>>>0};
+        }
         if(ref){
             for(let i=needed.length-1;i>=0;i--){
                 const {reg,regIn,delta}=needed[i];
@@ -179,10 +191,9 @@ function callArguments(rom,p,thumb,count){
                 loads[regIn]={...ref,value:(ref.value+delta)>>>0};
                 needed.splice(i,1);
             }
-            if(!needed.length)return {first:q,values:loads.map(r=>r.value),pools:loads.map(r=>r.literal)};
+            if(!needed.length)return {first:q,values:loads.map(r=>r.value),pools:loads.flatMap(r=>r.literal===undefined?[]:[r.literal])};
             continue;
         }
-        const ins=thumb?rom.readUInt16LE(q):rom.readUInt32LE(q);
         let dst,src,delta=0;
         if(thumb){
             if((ins&0xff00)===0x4600){

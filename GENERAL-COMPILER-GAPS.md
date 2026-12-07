@@ -105,3 +105,43 @@ reconocer el enlace entrante de la función cuando ambos caminos lo
 conservan. Sobrescribir su ranura o entrar después del guardado invalida
 esa prueba. El test verifica los análisis de código fuente, no la
 instalación real en RAM, la ejecución del APK ni la jugabilidad.
+
+## Probar una familia sin jugar la ROM
+
+Usa un fixture propio, sintético o redistribuible. Genera Java desligado con
+un perfil vacío y un presupuesto explícito. Mantén el informe y el Java
+generado fuera de Git:
+
+```sh
+result=$(mktemp -d)
+node tools/recompiler.js /ruta/a/fixture.gba 1500 \
+  --java-dir "$result/generated" --no-cartridge \
+  --profile tools/profile-empty.json --audit "$result/audit.json" \
+  --audit-rooted-rom-cfg
+```
+
+- `findings` y `coverage.missingRoutes` distinguen destinos que no se emitieron
+  por presupuesto, por rechazo del decodificador o por causa no clasificada.
+  `codeDiscovery.rootedRomCfg` analiza desde la cabecera original: una ruta o
+  retorno indeterminado **no** es un permiso para asumir que es válido o
+  que no existe.
+- `node tools/check-detached-dispatch-delta.js BASELINE CANDIDATO --exact-blocks --exact-ancillary`
+  verifica bloques conservados, sus costos y Java auxiliar. Una adición de
+  bloques puede cambiar legítimamente `Program.java`; revisa ese cambio antes
+  de aceptar la diferencia. La comparación no ejecuta el juego.
+- `node tools/check-typed-rom-claims.js ROM WITNESS.json DETACHED_JAVA` acepta
+  un testigo explícito de intervalos/propietarios y rutas en el formato de
+  `emitted-rom-provenance-interval.js` (versionado y vinculado al SHA-256 de la
+  ROM). Los ejemplos truncados de la auditoría no son ese testigo. La salida
+  local no concede admisión de código ni de recursos.
+- `node tools/coverage-suite.js --availability` inventaría las entradas de
+  prueba. Si generaste un informe con `--quick` o `--full` en un archivo
+  fuera del árbol, `node tools/coverage-evidence.js INFORME --verify-current`
+  confirma huella de fuentes y contexto de herramientas. Una huella igual
+  no autentica el informe ni certifica toda una arquitectura.
+
+Mantén separadas las pruebas estáticas, la ejecución JVM sin cartucho, los
+resultados de ROMs independientes y la firma de una APK sintética. Para la
+última, `factory/ci/check-host-signed-synthetic.sh --preflight` solo valida la
+presencia de herramientas. El flujo optativo de host ejecuta la firma con
+una clave temporal; no ejecuta ART ni publica la APK.

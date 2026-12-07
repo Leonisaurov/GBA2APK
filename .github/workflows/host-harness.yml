@@ -52,6 +52,10 @@ jobs:
           node tools/tests/thumb-counted-install-audit.js --jvm
           node tools/tests/thumb-adr-absolute-word-holdout.js --jvm
           node tools/tests/executable-guest-store-mirror-holdout.js
+          node tools/tests/executable-guest-store-mirror-holdout.js --checkpoint
+          node tools/tests/detached-save-bus-lanes.js
+          node tools/tests/bios-pc-relative-resource.js --jvm
+          node tools/tests/check-typed-rom-claims.js
           node tools/tests/lazy-pointer-roots.js
           bash java/check-dynamic-bios-resources.sh
           bash java/check-fastset-rgb-palette.sh

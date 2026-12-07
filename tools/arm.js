@@ -440,14 +440,15 @@ function translateThumb(half, addr, nextHalf) {
     const base = `(R[${rb}] + R[${ro}])`;
     if (((h >> 9) & 1) === 0) {
       switch ((h >> 10) & 3) {
-        case 0: return `gba_ww((${base}) & ~3u, R[${rd}]);`;
+        // Bus handlers align ordinary memory; save SRAM uses the raw byte lane.
+        case 0: return `gba_ww(${base}, R[${rd}]);`;
         case 1: return `gba_wb(${base}, (uint8_t)R[${rd}]);`;
         case 2: return `R[${rd}] = gba_rw(${base});`;
         case 3: return `R[${rd}] = (uint32_t)gba_rb(${base});`;
       }
     } else {
       switch ((h >> 10) & 3) {
-        case 0: return `gba_wh((${base}) & ~1u, (uint16_t)R[${rd}]);`;
+        case 0: return `gba_wh(${base}, (uint16_t)R[${rd}]);`;
         case 1: return `R[${rd}] = (uint32_t)(int32_t)(int8_t)gba_rb(${base});`;   // LDSB
         case 2: return `R[${rd}] = gba_ldrh(${base});`;             // LDRH
         case 3: return `R[${rd}] = gba_ldrsh(${base});`;   // LDSH
@@ -458,7 +459,7 @@ function translateThumb(half, addr, nextHalf) {
   // THUMB.9 load/store word/byte offset inmediato: 011 oo iiiii bbb ddd
   if ((h & 0xE000) === 0x6000) {
     const op = (h >> 11) & 3, imm = (h >> 6) & 0x1f, rb = (h >> 3) & 7, rd = h & 7;
-    if (op === 0) return `gba_ww(((R[${rb}] + ${imm << 2}) & ~3u), R[${rd}]);`;
+    if (op === 0) return `gba_ww((R[${rb}] + ${imm << 2}), R[${rd}]);`;
     if (op === 1) return `R[${rd}] = gba_rw(R[${rb}] + ${imm << 2});`;
     if (op === 2) return `gba_wb((R[${rb}] + ${imm}), (uint8_t)R[${rd}]);`;
     return `R[${rd}] = (uint32_t)gba_rb((R[${rb}] + ${imm}));`;
