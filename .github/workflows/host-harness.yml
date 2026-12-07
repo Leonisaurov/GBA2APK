@@ -44,6 +44,11 @@ jobs:
           bash factory/check-module-closure.sh
           bash java/check-code-domains-audit.sh
           node tools/tests/arm7tdmi-coverage.js
+          node tools/tests/rooted-rom-cfg.js
+          node tools/tests/emitted-rom-provenance-interval.js
+          node tools/tests/check-detached-dispatch-delta.js
+          node tools/tests/thumb-counted-install-audit.js --jvm
+          node tools/tests/executable-guest-store-mirror-holdout.js
           node tools/tests/lazy-pointer-roots.js
           bash java/check-dynamic-bios-resources.sh
           bash java/check-fastset-rgb-palette.sh
