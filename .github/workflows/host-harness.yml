@@ -316,3 +316,7 @@ jobs:
           node tools/tests/typed-cart-load-consumer.js --jvm
           node tools/tests/thumb-counted-multiple-copy.js
           node tools/tests/crt-copy-family-boundary.js
+          node tools/tests/arm-counted-startup-copy.js
+          node tools/tests/closed-startup-byte-roles.js
+          node tools/tests/crt-complete-interval-holdout.js --adapter
+          node tools/tests/closed-thumb-crt-copy.js

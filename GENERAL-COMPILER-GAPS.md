@@ -221,3 +221,23 @@ certifica ni los deduce de la propia lectura. Un caso con origen desconocido,
 entrada alternativa, cola sin modelar o conflicto de intervalos se rechaza.
 El módulo no cambia el Java ni autoriza código en RAM. Las ROMs de juegos
 siguen siendo evidencia de aceptación, no firmas que decidan la traducción.
+
+El diagnóstico ARM complementario distingue copias por byte o palabra con
+postincremento y copias por bloques `LDMIA/STMIA`. Contrasta el contador
+y el salto de vuelta con el avance efectivo. El validador de roles de bytes
+contrasta código/literales con un mapa de datos independiente, ligado al hash
+y a los bytes originales. Ni reconoce por sí solo quién produjo ese mapa ni
+trata como datos cualquier dirección mencionada en un literal.
+
+No se debe aplicar una traducción parcial al bucle: acreditar un prefijo
+no acredita la última iteración. Las pruebas del intervalo completo
+incluyen caminos alternos, último byte protegido y conflicto de propietario.
+
+`node tools/tests/closed-thumb-crt-copy.js` prueba el adaptador en los
+sitios reales de emisión del compilador mediante un gancho exclusivo del
+arnés. Dos copias completas funcionan en JVM sin cartucho; una prueba
+independiente comprueba que las dos apariciones emitidas del mismo lector
+cambien juntas o queden intactas. Esto no es una opción de la CLI oficial.
+Antes de habilitarla hay que obtener evidencia de los datos por una vía
+independiente y resolver los falsos candidatos a código del escaneo de
+punteros sin quitar ninguna entrada auténtica.
