@@ -272,6 +272,7 @@ jobs:
           node tools/tests/late-thumb-leaf-candidate.js --jvm
           node tools/tests/natural-cap-thumb-leaf.js --jvm
           node tools/tests/closed-thumb-startup-authority.js --jvm
+          node tools/tests/closed-thumb-recovery-cli.js --jvm
           node tools/tests/aot-fragmented-wram-install.js
           node tools/tests/arm-cpuset-transfer-receipt.js
           node tools/tests/arm-dma3-transfer-receipt.js
@@ -312,3 +313,4 @@ jobs:
           node tools/tests/bios-pc-relative-resource.js --jvm
           node tools/tests/check-typed-rom-claims.js
           node tools/tests/typed-immutable-rom-ledger.js
+          node tools/tests/typed-cart-load-consumer.js --jvm

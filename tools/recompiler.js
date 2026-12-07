@@ -141,6 +141,9 @@ if (profile !== null && (!profile || typeof profile !== "object" ||
     !Array.isArray(profile.seeds) || !Array.isArray(profile.relocations))) {
   throw new Error("El perfil requiere los arrays seeds y relocations");
 }
+const closedThumbCli=process.argv.includes("--closed-thumb-startup-recovery")?
+  require("./closed-thumb-recovery-cli.js"):null;
+const closedThumbDirs=closedThumbCli?.validate(process.argv.slice(2),profile);
 // The host CLI can retire a proven BIOS ARM vector additively after the
 // ordinary budget settles. Profile overlays and the staged Factory shim
 // keep their previous behavior; the Factory does not bundle this verifier.
@@ -5654,6 +5657,12 @@ ${musicSource}
   if(auditPath){
     const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks,
       pendingDirectAtLimit,rejectedDecodeStarts,diagnosticRom:typedCrtArg&&noCartridge?rom:null});
+    if(closedThumbCli)summary.closedThumbStartupRecovery=closedThumbCli.stage(closedThumbDirs,{
+      rom,blocks,erasedTail,limit:maxBlocks,pending:pendingDirectAtLimit,discarded,
+      emit:(dir,candidateBlocks)=>require("./java_backend")(dir,rom,entryTarget,candidateBlocks,noCartridge,cartFetchTiming,
+        !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,
+        irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix)
+    });
     summary.armSoftwareBurstCopy=require("./arm-burst-audit").inventory(rom,entryTarget,blocks);
     const ramBiosByService={};
     for(const call of installedBiosCalls){

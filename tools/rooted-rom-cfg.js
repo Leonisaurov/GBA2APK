@@ -256,6 +256,25 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 const value=derivedWord(key,base===undefined?undefined:base+offset);
                 next(fall,key,"sequential",set(registers,dst,value));
             }
+            else if(derivedWordLoads&&(op&0xf000)===0xc000){
+                // Thumb LDMIA/STMIA: ascending low registers, base in an
+                // LDM list suppresses writeback. Empty lists stay open.
+                const list=op&255,rn=(op>>>8)&7,load=!!(op&0x0800),base=registers[rn];
+                if(!list){opaque(key,"unsupported-rooted-block-load-form",key);continue;}
+                const regs=[];
+                for(let r=0;r<8;r++)if(list&(1<<r))regs.push(r);
+                const bytes=4*regs.length,known=base!==undefined&&fit(base,bytes)&&!(base&3);
+                let live=registers;
+                if(load){
+                    if(!known)opaque(key,base===undefined?"unknown-rooted-block-load-base":
+                        base&3?"unaligned-rooted-block-load":"noncanonical-rooted-block-load",key);
+                    for(let i=0;i<regs.length;i++)
+                        live=set(live,regs[i],known?derivedWord(key,base+4*i):undefined);
+                }
+                if(!load||!(list&(1<<rn)))
+                    live=set(live,rn,base===undefined?undefined:base+bytes);
+                next(fall,key,"sequential",live);
+            }
             else if(linear(op,true))next(fall,key,"sequential");
             else opaque(key,"unsupported-rooted-transfer",key);
             continue;

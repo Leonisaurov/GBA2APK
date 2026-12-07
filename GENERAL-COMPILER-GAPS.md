@@ -192,3 +192,12 @@ una ruta raíz llega a esa zona. El conteo del modo `root-demand` describe
 sitios examinados, no todo el cartucho. El tope de sitios sigue igual;
 agotarlo se reporta como indeterminado. No modifica la salida Java, el modo
 predeterminado ni la evidencia que usa la traducción para admitir código.
+
+En el CLI de Node, `--closed-thumb-startup-recovery CANDIDATE_DIR`
+prueba la recuperación de una sola rutina Thumb `BX LR` en imágenes de
+arranque pequeñas y completamente clasificadas. Requiere un límite explícito
+de 1–256 bloques, `--no-cartridge`, `--profile` vacío, `--audit` con archivo
+nuevo, y directorios hermanos separados para `--java-dir` y la salida candidata.
+No altera el resultado de `--java-dir`: la salida adicional aparece solo si
+el bloque fue diferido por el límite y se verifica la conservación exacta de
+lo ya traducido. No se habilita por defecto ni en la Fábrica.

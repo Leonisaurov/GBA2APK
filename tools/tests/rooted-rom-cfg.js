@@ -539,6 +539,52 @@ for(const variant of ["unknown","ram","unaligned","empty","pc","base-in-list","u
     }
     assert.equal(r.admission,false);
 }
+// Two separately laid-out Thumb block reads: normal writeback can point
+// at the next word; base-in-list must retain the loaded value instead.
+function thumbLdmFixture(offset,baseInList,variant="known"){
+    const f=fixture(offset),p=f.thumb,producer=p+2,load=p+4,xfer=p+8,to=p+0x58,
+        table=p+0xa0,rn=baseInList?2:5,lo=baseInList?rn:1,hi=baseInList?6:7;
+    f.thumbBCC(p,variant==="join"?load:to);
+    const source=table+Number(variant==="unaligned");
+    f.h(producer,variant==="unknown"?0x46c0:variant==="unaligned"?0x4800|(rn<<8)|((p+0x90-((producer+4)&~3))>>2):
+        0xa000|(rn<<8)|((source-((producer+4)&~3))>>2));
+    if(variant==="unaligned")f.w(p+0x90,BOOT+(source-BOOT));
+    f.h(load,0xc800|(rn<<8)|(variant==="empty"?0:(1<<lo)|(1<<hi)));
+    f.h(load+2,0x6800|(rn<<3)|hi); // LDR hi,[rn,#0] distinguishes the two effects.
+    f.h(xfer,0x4700|(hi<<3));f.thumbB(to,to);
+    f.w(table,baseInList?table+8:0x12345678);f.w(table+4,0xffffffff);f.w(table+8,to|1);
+    const blocks=[f.blocks[0],f.row(p,true,[p,producer,load,load+2,xfer]),f.row(to,true,[to])];
+    return {...f,blocks,load:load|1,xfer:xfer|1,target:to|1,table};
+}
+const thumbLdmLayouts=[[0x100,false],[0x460,true]];
+for(const [offset,inside] of thumbLdmLayouts){
+    const f=thumbLdmFixture(offset,inside),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+    assert.equal(r.derivedWordReads,3,JSON.stringify(r));
+    assert(r.indirectExamples.some(x=>x.from===f.xfer&&x.key===f.target));
+    assert.equal(r.status,"closed-within-model");assert.equal(r.admission,false);
+}
+for(const [variant,reason] of [["unknown","unknown-rooted-block-load-base"],["join","unknown-rooted-block-load-base"],
+    ["unaligned","unaligned-rooted-block-load"],["empty","unsupported-rooted-block-load-form"]]){
+    const f=thumbLdmFixture(0x3a0,true,variant),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+    assert(unresolved(r,f.load,reason),JSON.stringify(r));
+    assert.equal(r.indirectExamples.some(x=>x.from===f.xfer&&x.key===f.target),variant==="join");
+    assert.equal(r.status,"indeterminate");assert.equal(r.admission,false);
+}
+// An ordinary Thumb STMIA keeps unrelated register facts, and its
+// writeback is arithmetic, never a claim about values written to RAM.
+{
+    const f=fixture(0x520),p=f.thumb,pool=p+0x40,target=p+0x50;
+    f.h(p,0x4a00|((pool-((p+4)&~3))>>2));f.w(pool,0x02000000);
+    f.h(p+2,0xa500|((target-((p+6)&~3))>>2));
+    f.h(p+4,0xc201); // STMIA r2!,{r0}, resident WRAM
+    f.h(p+6,0x46af); // MOV pc,r5 preserves Thumb
+    f.thumbB(target,target);
+    const r=analyze(f.rom,f.root,[f.blocks[0],f.row(p,true,[p,p+2,p+4,p+6]),f.row(target,true,[target])],
+        {derivedWordLoads:true});
+    assert(r.indirectExamples.some(x=>x.from===(p+7)&&x.key===(target|1)));
+    assert.equal(r.derivedWordReads,0);
+    assert.equal(r.status,"closed-within-model");
+}
 // The full inventory reaches the old 32K-site ceiling before graph
 // traversal, even though two relocated roots each need four sites.
 function withUnrelatedSites(f,thumb){
@@ -610,6 +656,21 @@ try{
         assert.deepEqual(files(dir),files(plain));
         for(const file of files(dir))
             assert.deepEqual(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(plain,file)),file);
+    }
+    for(const [offset,inside] of thumbLdmLayouts){
+        const f=thumbLdmFixture(offset,inside),stem=path.join(root,"thumb-ldm-"+offset),profile=path.join(root,"empty.json");
+        fs.writeFileSync(stem+".gba",f.rom);
+        const run=(suffix,...flags)=>{
+            const directory=stem+suffix,report=directory+".json",p=spawnSync(process.execPath,
+                [path.join(__dirname,"..","recompiler.js"),stem+".gba","96","--java-dir",directory,
+                "--profile",profile,"--no-cartridge","--audit",report,"--audit-rooted-rom-cfg",...flags],{encoding:"utf8"});
+            assert.equal(p.status,0,p.stderr);
+            return [directory,JSON.parse(fs.readFileSync(report,"utf8")).codeDiscovery.rootedRomCfg];
+        };
+        const [base]=run("-base"),[derived,audit]=run("-derived","--audit-rooted-derived-loads","--audit-rooted-sparse-inventory");
+        assert(audit.indirectExamples.some(x=>x.from===f.xfer&&x.key===f.target),JSON.stringify(audit));
+        assert.deepEqual(files(base),files(derived));
+        for(const file of files(base))assert.deepEqual(fs.readFileSync(path.join(base,file)),fs.readFileSync(path.join(derived,file)));
     }
     for(const [offset,mode] of ldmLayouts){
         const f=ldmFixture(offset,mode),stem=path.join(root,"ldm-"+offset),profile=path.join(root,"empty.json");
@@ -798,4 +859,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 37 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares and LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 41 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares and ARM/Thumb LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
