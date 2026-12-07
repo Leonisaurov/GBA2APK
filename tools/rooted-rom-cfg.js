@@ -9,11 +9,12 @@ const signed=(v,n)=>v<<(32-n)>>(32-n);
 const tagged=(p,t)=>p+Number(t);
 function analyze(rom,entry,blocks){
     const scope="structural original-ROM edges before pointer sweep; no executable or resource admission";
-    const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),indirect=new Map();
+    const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),indirect=new Map(),linkedReturns=new Map();
     const result=reason=>({scope,status:(reason||unknown.size)?"indeterminate":"closed-within-model",reason:reason??null,
         decodedSites:sites.size,rootedSites:rooted.size,unrootedSites:sites.size-rooted.size,
         returnCandidates:returnCandidates.size,indirectEdges:indirect.size,
-        indirectExamples:[...indirect.values()].slice(0,32),unresolved:unknown.size,literalWords:literalWords.size,
+        indirectExamples:[...indirect.values()].slice(0,32),
+        linkedReturnEdges:linkedReturns.size,linkedReturnExamples:[...linkedReturns.values()].slice(0,32),unresolved:unknown.size,literalWords:literalWords.size,
         unresolvedExamples:[...unknown.values()].slice(0,32),rootedExamples:[...rooted.values()].slice(0,32),
         returnCandidateExamples:[...returnCandidates.values()].slice(0,32),admission:false});
     if(!Buffer.isBuffer(rom)||rom.length<HEADER+4||!Array.isArray(blocks))return result("input-shape");
@@ -62,6 +63,7 @@ function analyze(rom,entry,blocks){
     const queue=[],queued=new Map(),empty=Object.freeze({});
     const set=(state,reg,value)=>{
         const out={...state};
+        if(reg===14)delete out.linkedCall;
         if(value===undefined)delete out[reg];else out[reg]=value>>>0;
         return out;
     };
@@ -87,10 +89,22 @@ function analyze(rom,entry,blocks){
         returnCandidates.set(from,{from,key,kind:"return-candidate"});
         opaque(key,"unproved-call-continuation",from);
     }
+    // This token belongs to one executed direct BL edge, not to a
+    // conventional return address inferred from the CFG. A second call or
+    // any unmodelled register effect forgets the old token. No stack recovery.
+    const directLink=(from,fall)=>({14:fall,linkedCall:from});
     function bx(key,reg,registers){
         const raw=registers[reg];
         if(raw===undefined){opaque(key,"unsupported-rooted-transfer",key);return;}
         if(!(raw&1)&&(raw&3)){opaque(key,"unaligned-arm-literal-target",key);return;}
+        if(reg===14&&registers.linkedCall!==undefined){
+            const call=registers.linkedCall;
+            linkedReturns.set(call+":"+key+":"+raw,{call,from:key,key:raw,kind:"direct-bl-to-bx-lr"});
+            const resumed={...registers};
+            delete resumed.linkedCall;
+            next(raw,key,"linked-return-target",resumed);
+            return;
+        }
         if(!indirect.has(key+":"+raw))indirect.set(key+":"+raw,{from:key,key:raw,register:reg});
         next(raw,key,"register-bx-target",registers);
     }
@@ -102,7 +116,7 @@ function analyze(rom,entry,blocks){
         const {p,t,n}=s,fall=tagged(p+n,t),op=t?h(p):w(p);
         if(t){
             if(n===4){
-                next(tagged(p+4+(signed(op&2047,11)<<12)+2*(h(p+2)&2047),true),key,"thumb-bl");
+                next(tagged(p+4+(signed(op&2047,11)<<12)+2*(h(p+2)&2047),true),key,"thumb-bl",directLink(key,fall));
                 continuation(key,fall);
             }else if((op&0xf800)===0xe000)next(tagged(p+4+2*signed(op&2047,11),true),key,"thumb-b",registers);
             else if((op&0xf000)===0xd000&&(op>>>8&15)<14){
@@ -127,7 +141,7 @@ function analyze(rom,entry,blocks){
         const cond=op>>>28;
         if(cond<15&&(op&0x0e000000)===0x0a000000){
             const link=!!(op&0x01000000);
-            next(p+8+4*signed(op&0xffffff,24),key,link?"arm-bl":"arm-b",link?empty:registers);
+            next(p+8+4*signed(op&0xffffff,24),key,link?"arm-bl":"arm-b",link?directLink(key,fall):registers);
             if(link)continuation(key,fall);
             // Even a predicated BL has a distinct proved bypass path.
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
@@ -150,6 +164,8 @@ function analyze(rom,entry,blocks){
     if(budget)return result("register-state-budget");
     // A continuation independently reached by a genuine edge is rooted;
     // the response still lists the call-site hypothesis separately.
+    // An edge in linkedReturnExamples records one modeled context and is
+    // not a proof that every callee path returns.
     for(const [id,o] of unknown)if(o.reason==="unproved-call-continuation"&&rooted.has(o.key))unknown.delete(id);
     for(const pool of literalWords)if(rooted.has(pool)||rooted.has(pool|1)||rooted.has(pool+3)||rooted.get(pool-1)?.width===4)
         return result("rooted-code-literal-overlap");

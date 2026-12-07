@@ -153,6 +153,64 @@ for(const [offset,mode] of [[0x80,"arm"],[0x500,"thumb"]]){
     assert(r.unresolvedExamples.some(e=>e.reason==="register-state-budget"));
     assert.equal(r.admission,false);
 }
+// The same subroutine is reached via two direct BLs. The second call
+// is available only after the first reaches its own continuation.
+function linkedFixture(offset,t,variant="leaf"){
+    const f=fixture(offset,{branch:"unconditional"});
+    const base=t?f.thumb:f.root,unit=t?2:4,first=base,after=first+4,second=base+0x20,
+        done=second+4,callee=base+0x50,returnSite=callee+unit,inner=base+0x78;
+    const call=(from,to)=>{
+        if(!t){f.armB(from,to,14,true);return;}
+        const d=to-from-4;
+        f.h(from,0xf000|((d>>12)&2047));f.h(from+2,0xf800|((d>>1)&2047));
+    };
+    const branch=t?f.thumbB:f.armB;
+    const bxLR=t?p=>f.h(p,0x4770):p=>f.w(p,0xe12fff1e);
+    call(first,callee);branch(after,second);call(second,callee);branch(done,done);
+    if(t)f.h(callee,0x0000); // Falls under the broad linear rule and forgets LR.
+    else f.w(callee,0xe1a00000);
+    if(t&&variant!=="opaque")f.h(callee,0x46c0); // Canonical NOP, no LR effect.
+    bxLR(returnSite);
+    const calleeRows=[callee,returnSite];
+    if(variant==="nested"){
+        call(callee,inner);
+        calleeRows[1]=callee+4;
+        bxLR(callee+4);
+        bxLR(inner);
+    }else if(variant==="overwrite"){
+        if(t)f.h(callee,0x4686); // MOV lr,r0: r0 is not known here.
+        else f.w(callee,0xe3a0e001); // MOV lr,#1: known value, not the caller.
+    }else if(variant==="opaque"&&!t)f.w(callee,0xe92d4000); // STMFD is outside this model.
+    const rows=[f.row(first,t,[first,after]),f.row(second,t,[second,done]),
+        f.row(callee,t,calleeRows),f.row(inner,t,[inner])];
+    f.blocks=t?[f.blocks[0],...rows]:rows;
+    return {...f,first,second,after,done,callee,returnSite,inner};
+}
+for(const [offset,t] of [[0x60,false],[0x490,true]]){
+    const tag=p=>p|Number(t);
+    const f=linkedFixture(offset,t),r=analyze(f.rom,f.root,f.blocks);
+    assert.deepEqual(r.linkedReturnExamples,[
+        {call:tag(f.first),from:tag(f.returnSite),key:tag(f.after),kind:"direct-bl-to-bx-lr"},
+        {call:tag(f.second),from:tag(f.returnSite),key:tag(f.done),kind:"direct-bl-to-bx-lr"}
+    ]);
+    assert.equal(r.status,"closed-within-model");
+    assert.equal(r.admission,false);
+    assert(rooted(r,tag(f.done)));
+    for(const variant of ["opaque","overwrite","nested"]){
+        const x=linkedFixture(offset,t,variant),q=analyze(x.rom,x.root,x.blocks);
+        assert.equal(q.status,"indeterminate");
+        assert(!q.linkedReturnExamples.some(e=>e.call===tag(x.first)));
+        assert(unresolved(q,tag(x.after),"unproved-call-continuation"));
+        assert(!rooted(q,tag(x.done)));
+        if(variant==="nested")assert(q.linkedReturnExamples.some(e=>e.from===tag(x.inner)));
+    }
+    // Removing the LR dispatcher's decoder receipt must not turn the
+    // encoded instruction into a new root: reports stay diagnostic-only.
+    const missing={...f,blocks:f.blocks.map(b=>b.key===tag(f.callee)?{...b,lines:[stamp(f.callee)]}:b)};
+    const q=analyze(missing.rom,missing.root,missing.blocks);
+    assert.equal(q.linkedReturnEdges,0);
+    assert(unresolved(q,tag(f.returnSite),"missing-decoded-entry"));
+}
 const root=fs.mkdtempSync(path.join(os.tmpdir(),"rooted-rom-cfg-"));
 try{
     for(const offset of [0,0x440]){
@@ -177,6 +235,23 @@ try{
         for(const file of files(dir))
             assert.deepEqual(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(plain,file)),file);
     }
+    for(const [offset,t] of [[0x60,false],[0x490,true]]){
+        const f=linkedFixture(offset,t),rom=path.join(root,"link-"+offset+".gba"),
+            audit=path.join(root,"link-"+offset+".json"),out=path.join(root,"link-"+offset),
+            profile=path.join(root,"empty.json");
+        fs.writeFileSync(rom,f.rom);
+        const run=(dir,report,...flags)=>spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"96",
+            "--java-dir",dir,"--no-cartridge","--profile",profile,"--audit",report,...flags],{encoding:"utf8"});
+        const audited=run(out,audit,"--audit-rooted-rom-cfg");
+        assert.equal(audited.status,0,audited.stderr);
+        const rr=JSON.parse(fs.readFileSync(audit,"utf8")).codeDiscovery.rootedRomCfg;
+        assert.equal(rr.linkedReturnEdges,2,JSON.stringify(rr));
+        const plain=run(out+"-plain",audit+"-plain");
+        assert.equal(plain.status,0,plain.stderr);
+        assert.deepEqual(files(out),files(out+"-plain"));
+        for(const file of files(out))
+            assert.deepEqual(fs.readFileSync(path.join(out,file)),fs.readFileSync(path.join(out+"-plain",file)),file);
+    }
     for(const [offset,mode] of [[0x80,"arm"],[0x500,"thumb"]]){
         const f=diamond(offset,mode,"unknown"),rom=path.join(root,"join-"+mode+".gba"),
             audit=path.join(root,"join-"+mode+".json");
@@ -192,4 +267,4 @@ try{
         assert.equal(r.admission,false);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 4 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins and unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 6 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR returns and unsupported/missing/alias/suffix controls");

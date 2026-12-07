@@ -56,6 +56,37 @@ try{
         assert.equal(actual.fail,0);
         assert.equal(actual["missing-source"]+actual["not-run"],ids.length);
     }
+    const reader=path.resolve(__dirname,"../coverage-evidence.js");
+    const suiteDir=path.join(root,"sandbox"),toolsDir=path.join(suiteDir,"tools");
+    fs.mkdirSync(toolsDir,{recursive:true});
+    for(const basename of ["coverage-suite.js","coverage-evidence.js","coverage-fingerprint.js"])
+        fs.copyFileSync(path.resolve(__dirname,"..",basename),path.join(toolsDir,basename));
+    const tiny={version:1,scope:"test",axes:[{id:"generic",domain:"test",open:["not universal"],gates:["verified"]}],
+        gates:{verified:{node:"tools/synthetic-check.js",quick:true}}};
+    fs.writeFileSync(path.join(toolsDir,"coverage-matrix.json"),JSON.stringify(tiny));
+    const source=path.join(toolsDir,"synthetic-check.js");
+    const passedSource='console.log("PASS synthetic")';
+    fs.writeFileSync(source,passedSource);
+    const isolated=(script,args,options={})=>spawnSync(process.execPath,[path.join(toolsDir,script),...args],
+        {encoding:"utf8",...options});
+    const out=path.join(root,"genuine-final.json");
+    assert.equal(isolated("coverage-suite.js",["--quick",out]).status,0);
+    const read=()=>isolated("coverage-evidence.js",[out,"--verify-current"]);
+    const first=read();
+    assert.equal(first.status,0,first.stderr);
+    assert.equal(JSON.parse(first.stdout).fingerprintVerifiedAgainstCurrentTree,true);
+    fs.writeFileSync(source,passedSource.replace("PASS","SKIP"));
+    assert.match(read().stderr,/source\/tool fingerprint differs/);
+    fs.writeFileSync(source,passedSource);
+    const drift=isolated("coverage-evidence.js",[out,"--verify-current"],
+        {env:{...process.env,GBA2APK_VERIFIER_ENV_TEST:"changed"}});
+    assert.match(drift.stderr,/source\/tool fingerprint differs/);
+    assert.equal(isolated("coverage-evidence.js",["--verify-current"]).status,2);
+    const noHash=spawnSync(process.execPath,[reader,path.join(root,"isa.json"),"--verify-current"],{encoding:"utf8"});
+    assert.equal(noHash.status,2);
+    assert.match(noHash.stderr,/does not contain a source fingerprint/);
+    fs.unlinkSync(source);
+    assert.equal(read().status,2);
     const bad=spawnSync(process.execPath,[path.resolve(__dirname,"../coverage-evidence.js"),root]);
     assert.equal(bad.status,2);
     console.log("PASS host evidence reader: 6 honest states, inventory and ISA stock CLI inputs, stale sources and malformed claims rejected");

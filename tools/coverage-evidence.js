@@ -29,8 +29,16 @@ function reportKind(report){
     return "final";
 }
 
-function summarize(report,root=ROOT){
+function summarize(report,root=ROOT,verify=false){
     const kind=report?reportKind(report):"current-inventory";
+    let fingerprintVerified=false;
+    if(verify){
+        if(!["journal","final"].includes(kind)||typeof report.sourceFingerprint!=="string"||!/^[0-9a-f]{64}$/.test(report.sourceFingerprint))
+            throw Error("Report does not contain a source fingerprint");
+        const current=require("./coverage-fingerprint").fingerprint(root,matrix);
+        if(current!==report.sourceFingerprint)throw Error("Current source/tool fingerprint differs from the report");
+        fingerprintVerified=true;
+    }
     const results={};
     for(const id of ordered){
         const gate=matrix.gates[id],file=gate.node??gate.bash;
@@ -69,17 +77,19 @@ function summarize(report,root=ROOT){
     return {
         meaning:"Fixture execution observed in this report only; no architecture, title, or APK certification",
         reportKind:kind,sourceFingerprint:report?.sourceFingerprint??null,
-        fingerprintVerifiedAgainstCurrentTree:false,
+        fingerprintVerifiedAgainstCurrentTree:fingerprintVerified,
         uniqueGateCount:ordered.length,...counts(ordered),axes,gates:results
     };
 }
 if(require.main===module){
     try{
-        const argv=process.argv.slice(2);
-        if(argv.length>1)throw Error("Usage: node tools/coverage-evidence.js [suite-report.json|suite-report.json.progress.json]");
+        const args=process.argv.slice(2),verify=args.includes("--verify-current");
+        const argv=args.filter(x=>x!=="--verify-current");
+        if(argv.length>1||args.length!==argv.length+Number(verify)||verify&&argv.length!==1)
+            throw Error("Usage: node tools/coverage-evidence.js [suite-report.json|suite-report.json.progress.json] [--verify-current]");
         const input=argv.length?JSON.parse(fs.readFileSync(argv[0],"utf8")):null;
         if(argv.length&&!object(input))throw Error("Expected a host report object");
-        process.stdout.write(JSON.stringify(summarize(input),null,2)+"\n");
+        process.stdout.write(JSON.stringify(summarize(input,ROOT,verify),null,2)+"\n");
     }catch(e){
         console.error(e.message);
         process.exitCode=2;
