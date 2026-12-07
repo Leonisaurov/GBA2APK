@@ -43,7 +43,16 @@ for(let i=0;i<3;i++){
     assert.deepEqual(planned[0].rows[0].bank.externalTargets,[returnToRom]);
     assert.deepEqual(planned[0].rows[0].bank.guardedCalls,
         [literalTail?{offset:8,literalOffset:20,target:returnToRom}:{offset:8,reg:2,target:returnToRom}]);
-    for(const target of [arm,ROM+source0,ROM+0xb42,ROM+0x1270,...(literalTail?[ROM+0xb41]:[])]){
+    // ARM LDR PC from a proved literal can stay inside its installed bank.
+    // BX does not inherit this particular proof; the literal cannot be code.
+    if(literalTail){
+        const loop=Buffer.from(b);loop.writeUInt32LE(arm,source0+20);
+        const local=api.closedPlans(loop);
+        assert.equal(local.length,1);
+        assert.deepEqual(local[0].rows[0].bank.externalTargets,[]);
+        assert.deepEqual(local[0].rows[0].bank.guardedCalls,[{offset:8,literalOffset:20,target:arm}]);
+    }
+    for(const target of [literalTail?arm+2:arm,arm+20,ROM+source0,ROM+0xb42,ROM+0x1270,...(literalTail?[ROM+0xb41]:[])]){
         const invalid=Buffer.from(b);invalid.writeUInt32LE(target,source0+20);
         assert.equal(api.closedPlans(invalid).length,0);
     }

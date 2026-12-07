@@ -503,8 +503,14 @@ function classify(rom,bank,details=false){
                 if((instr>>>12&15)===15){
                     const target=at>=start&&at+4<=end&&!(at&3)?w(at):0;
                     // Unlike BX, loading PC on ARM7TDMI does not switch ISA.
-                    // Accept only an unconditional, aligned ROM destination.
-                    if(cond===14&&bank.entryPoints&&target>=ROM+0xc0&&!(target&3)&&target-ROM+4<=rom.length&&
+                    // Prove a canonical aligned local target and leave the
+                    // actual RAM word and condition to the native transfer.
+                    const local=start+target-bank.dest;
+                    if(!(target&3)&&local>=start&&local+4<=end&&local!==at){
+                        edge(local,false);
+                        guardedCalls.push({offset:p-start,literalOffset:at-start,target,
+                            ...(cond===14?{}:{condition:cond})});
+                    }else if(cond===14&&bank.entryPoints&&target>=ROM+0xc0&&!(target&3)&&target-ROM+4<=rom.length&&
                         !(target>=bank.source&&target<bank.source+bank.bytes)){
                         externalTargets.add(target);
                         guardedCalls.push({offset:p-start,literalOffset:at-start,target});
