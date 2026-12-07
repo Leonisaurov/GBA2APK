@@ -16,6 +16,16 @@ const java=read(path.join(root,"factory/src/com/gba2apk/factory/CompilerFiles.ja
 const inputs=java.match(/String\[\] INPUTS=\{([^}]+)\};/s);
 assert.ok(inputs,"packaged Java input list");
 const platform=unique([...inputs[1].matchAll(/"([^"]+)"/g)].map(m=>m[1]),"Java inputs");
+// build.sh appends these actual source files after staging the compiler.
+const javaRuntimeFiles=["java/src","java/android"].flatMap(tree=>
+    fs.readdirSync(path.join(root,tree,"com/gba2apk/game"))
+        .filter(name=>name.endsWith(".java")));
+const runtimeRule=java.match(/String\[\] BUNDLE_RUNTIME=\{([^}]+)\};/s);
+assert.ok(runtimeRule,"packaged child runtime list");
+const extractRuntime=unique([...runtimeRule[1].matchAll(/"([^"]+)"/g)].map(m=>m[1]),"extract runtime list");
+assert.deepEqual(extractRuntime,unique(["node-shim.js","android.jar","ChildManifest.xml",...javaRuntimeFiles],
+    "actual child runtime"),"build.sh runtime inputs and CompilerFiles.extract allowlist differ");
+assert.ok([...extractRuntime].every(name=>!platform.has(name)),"input/runtime names must be disjoint");
 const staged=new Set(fs.readdirSync(bundle));
 const expected=new Set(platform);
 expected.add("node-shim.js");
