@@ -269,6 +269,7 @@ jobs:
           java -version
           node tools/tests/rooted-rom-cfg.js
           node tools/tests/thumb-bl-continuation-witness.js
+          node tools/tests/aot-fragmented-wram-install.js
           node tools/tests/coverage-evidence.js
           node tools/tests/detached-immediate-video-dma.js
           node tools/tests/emitted-rom-provenance-interval.js
