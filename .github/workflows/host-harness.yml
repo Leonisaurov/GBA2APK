@@ -314,3 +314,5 @@ jobs:
           node tools/tests/check-typed-rom-claims.js
           node tools/tests/typed-immutable-rom-ledger.js
           node tools/tests/typed-cart-load-consumer.js --jvm
+          node tools/tests/thumb-counted-multiple-copy.js
+          node tools/tests/crt-copy-family-boundary.js

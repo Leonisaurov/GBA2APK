@@ -201,3 +201,23 @@ nuevo, y directorios hermanos separados para `--java-dir` y la salida candidata.
 No altera el resultado de `--java-dir`: la salida adicional aparece solo si
 el bloque fue diferido por el límite y se verifica la conservación exacta de
 lo ya traducido. No se habilita por defecto ni en la Fábrica.
+
+### Copias inicializadas de arranque: tres pruebas, no firmas de juego
+
+Una instrucción decodificada no garantiza que la copia pueda ejecutarse sin
+cartucho. La prueba debe separar tres estados:
+
+| Estado | Evidencia necesaria |
+| --- | --- |
+| Forma de la copia confirmada | Entrada y retroceso cerrados, decremento igual al avance y mismas palabras leídas y escritas. |
+| Origen materializable | Procedencia independiente para el intervalo completo; un literal que apunta a ROM no reclama esos datos. |
+| Ejecución confirmada | Java sin cartucho; copia exacta, memoria vecina intacta y efectos originales sobre registros, banderas y control. |
+
+`node tools/tests/thumb-counted-multiple-copy.js` comprueba las dos primeras
+condiciones para una familia Thumb con una lista variable de registros en
+`LDMIA/STMIA` y un contador exacto. El diagnóstico exige recibir el conjunto
+completo de predecesores y la procedencia del origen de otras fuentes; no los
+certifica ni los deduce de la propia lectura. Un caso con origen desconocido,
+entrada alternativa, cola sin modelar o conflicto de intervalos se rechaza.
+El módulo no cambia el Java ni autoriza código en RAM. Las ROMs de juegos
+siguen siendo evidencia de aceptación, no firmas que decidan la traducción.

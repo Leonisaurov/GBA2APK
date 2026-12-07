@@ -126,10 +126,134 @@ final class TypedCartConsumer {
         "--release","8","-d",classes,...src(d),...src(runtime)],{stdio:"pipe"});
     execFileSync(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.TypedCartConsumer"],{stdio:"inherit"});
 }
+function multiple(layout){
+    const d=path.join(temp,"multiple"+layout),classes=path.join(d,"classes");
+    fs.mkdirSync(d);
+    const rom=Buffer.alloc(0x1100,0xff),pc=B+(layout?0x366:0x140),a=B+(layout?0xd84:0x590);
+    const words=layout?[0x9736adcf,0x5421faca,0xa437e15d,0x92362389,0x93847261,0xf1b3c551,0x3899c691,0xa2b64394]:
+        [0x4589a271,0x7268f337,0xbe38a839,0xff89c837,0xab573918,0x354b8491,0x435dcdb9,0x994acdc7];
+    const cells=words.map((value,i)=>({address:a+4*i,width:4,value}));
+    cells.forEach(x=>rom.writeUInt32LE(x.value,x.address-B));
+    const claim={id:"source",owner:"external authority",type:"immutable-copy-source",start:a,bytes:32,aliases:[1,2],cells};
+    const opt=[0,0x2000000,0x4000000].map(m=>({id:claim.id,address:a+m}));
+    const shapes=layout?[[0,0x96],[7,0xff],[2,4]]:[[3,0xa1],[4,0x5a],[6,0xff],[0,0x80]];
+    const sites=shapes.map(([base,list],i)=>{
+        const site=pc+16*i,key=site+1,opcode=0xc800|(base<<8)|list;
+        put(rom,site,true,opcode);
+        const original=stock(opcode,site,true),opts={key,original,claims:[claim],options:opt};
+        const proof=lower(rom,opts),regs=Array.from({length:8},(_,r)=>r).filter(r=>list&(1<<r));
+        assert.equal(proof.status,"guarded-typed-cart-load-multiple");
+        assert.deepEqual([proof.base,proof.registers,proof.writeback,proof.accepted,proof.denied,proof.admission],
+            [base,regs,!(list&(1<<base)),3,0,false]);
+        assert(proof.code.includes(`default: { ${original} }`));
+        const deny=(changes,reason)=>{
+            const result=lower(rom,{...opts,...changes});
+            assert.deepEqual([result.status,result.reason,result.code],["unchanged",reason,changes.original??original]);
+        };
+        deny({original:original+" R[7]=0;"},"stock-effect");
+        deny({options:[{id:claim.id,address:a+1}]},"no-proved-cell");
+        deny({options:[{id:claim.id,address:a+32}]},"no-proved-cell");
+        deny({options:[{id:claim.id,address:0x0d000000}]},"no-proved-cell");
+        deny({options:[opt[1]],claims:[{...claim,aliases:[2]}]},"no-proved-cell");
+        deny({protectedSpans:[{start:a+4*(regs.length-1)+0x2000000,bytes:1}]},"no-proved-cell");
+        if(regs.length>1){
+            const left={...claim,bytes:4,cells:cells.slice(0,1)};
+            const right={...claim,id:"adjacent",start:a+4,bytes:28,cells:cells.slice(1)};
+            deny({claims:[left,right]},"no-proved-cell");
+            const late={...claim,id:"conflict",owner:"different owner",start:a+4,bytes:4,cells:cells.slice(1,2)};
+            deny({claims:[claim,late]},"no-proved-cell");
+        }
+        for(const invalid of [0xc800|(base<<8),0xc000|(base<<8)|list,0xbc01]){
+            const alt=Buffer.from(rom);put(alt,site,true,invalid);
+            assert.equal(lower(alt,{...opts,original:stock(invalid,site,true)}).reason,"encoding");
+        }
+        return {key,site,base,regs,proof,original};
+    });
+    if(!process.argv.includes("--jvm"))return;
+    const hex=n=>"0x"+(n>>>0).toString(16);
+    const blocks=sites.flatMap(x=>[false,true].map(staged=>({
+        key:x.key+(staged?0:4),ninstr:1,lines:[staged?x.proof.code:x.original,
+            stock(0x4770,x.site+2,true).replace(/goto gba_dispatch;/g,"return;")]
+    })));
+    emit(d,rom,sites[0].key,blocks,true,false);
+    fs.writeFileSync(path.join(d,"MultipleCartConsumer.java"),`package com.gba2apk.game;
+import java.util.Arrays;
+final class MultipleCartConsumer {
+  static final int[][] S={${sites.map(x=>"{"+[x.key,x.base,...x.regs].map(hex).join(",")+"}").join(",")}};
+  static final int[] A={${opt.map(x=>hex(x.address)).join(",")}};
+  static final int[] W={${words.map(hex).join(",")}};
+  static void check(boolean w,String why){if(!w)throw new AssertionError(why);}
+  static void setup(Game g,int[] s,int input,int key){
+    for(int i=0;i<8;i++)g.R[i]=0x5d680000+i;
+    g.R[s[1]]=input;g.R[15]=key&~1;g.R[14]=0x080000c1;g.CPSR=0xa000003f;
+  }
+  static void cart(int[] s,int a,int unaligned,boolean overlay,int failLane){
+    Game g=new Game(new byte[0]); final int[] reads={0};
+    final int base=a+unaligned,len=s.length-2,key=s[0];
+    final int[] want=W.clone();
+    if(overlay){ g.beginPrint(a+4*(len-1),0x080000c0,"AZ19");want[len-1]=0x39315a41; }
+    setup(g,s,base,key);
+    final int[] expected=g.R.clone();
+    g.wordObserver=(isRead,at,value)->{
+      check(isRead&&reads[0]<len&&at==a+4*reads[0]&&value==want[reads[0]],"bus addresses/order/data");
+      for(int i=0;i<8;i++)check(g.R[i]==expected[i],"earlier writes and original base");
+      if(reads[0]==failLane)throw new IllegalStateException("observer stop");
+      expected[s[2+reads[0]]]=value;reads[0]++;
+    };
+    try{
+      check(Program.run(g,key)!=0,"found");
+      check(failLane<0&&reads[0]==len&&g.R[15]==0x080000c0&&g.CPSR==0xa000003f,"return");
+      boolean loaded=false;
+      for(int n=2;n<s.length;n++)loaded|=s[n]==s[1];
+      if(!loaded)expected[s[1]]=base+4*len;
+    }catch(IllegalStateException e){
+      check(e.getMessage().equals("observer stop")&&reads[0]==failLane,"partial failure");
+    }
+    for(int i=0;i<8;i++)check(g.R[i]==expected[i],"final registers");
+  }
+  static void fallback(int[] s,int input,boolean fail){
+    int[][] states=new int[2][];
+    for(int j=0;j<2;j++){
+      Game g=new Game(new byte[0]);int key=s[0]+j*4;
+      if(!fail)for(int i=0;i<8;i++){
+        g.ww(0x03000040+4*i,W[i]^0x45ff5345);
+        g.wb(0x0e000040+4*i,41+i);
+      }
+      setup(g,s,input,key);
+      try{check(Program.run(g,key)!=0&&!fail,"fallback result");}
+      catch(IllegalStateException ex){
+        check(fail&&ex.getMessage().contains("lectura de cartucho no traducida"),"detached failure");
+      }
+      states[j]=g.R.clone();
+    }
+    // Program sets PC to the used block before an unhandled read.
+    if(fail){check(states[1][15]==states[0][15]+4,"stock trap site");states[1][15]-=4;}
+    check(Arrays.equals(states[0],states[1]),"stock fallback parity");
+  }
+  public static void main(String[] argv){
+    check(Program.NO_CARTRIDGE,"detached");
+    for(int[] s:S){
+      for(int a:A)for(int low=0;low<4;low++){
+        cart(s,a,low,false,-1);cart(s,a,low,true,-1);
+        cart(s,a,low,false,s.length-3);
+      }
+      fallback(s,0x03000043,false);
+      fallback(s,0x0e000040,false);
+      fallback(s,A[0]+32,true);
+    }
+  }
+}
+`);
+    const src=p=>fs.readdirSync(p).filter(n=>n.endsWith(".java")).map(n=>path.join(p,n));
+    execFileSync(java,["-Xmx360m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
+        "--release","8","-d",classes,...src(d),...src(runtime)],{stdio:"pipe"});
+    execFileSync(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.MultipleCartConsumer"],{stdio:"inherit"});
+}
 try{
     for(const layout of [0,1]){
         const f=fixture(layout);
         if(process.argv.includes("--jvm"))detached(f,layout);
+        multiple(layout);
     }
-    console.log("PASS typed cart consumers: 12 exact ARM/Thumb loads, two layouts, aliases/conflicts, stock fallback and no admission");
+    console.log("PASS typed cart consumers: 12 exact ARM/Thumb single loads, 7 Thumb LDMIA shapes, two layouts, aliases/conflicts, stock fallback and no admission");
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
