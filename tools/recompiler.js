@@ -71,6 +71,10 @@ const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:proc
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
   throw new Error("--audit requiere salida Java y un archivo de informe nuevo");
+const auditRootedCfg=process.argv.includes("--audit-rooted-rom-cfg");
+if(auditRootedCfg&&(!auditPath||!noCartridge))
+  throw Error("--audit-rooted-rom-cfg requiere Java sin cartucho y --audit");
+let rootedCfgReport=null;
 // An explicit target list only observes scheduling. It never adds roots.
 const watchPointerArg=process.argv.indexOf("--audit-pointer-targets");
 const watchPointerTargets=new Map();
@@ -2683,6 +2687,8 @@ if (javaDir) {
   top.push(...callbackEdges);
   if (top.length > 1) console.error(`[recomp] semillas forzadas: ${top.length - 1}`);
   drain(top,undefined,"entry-and-proven-roots");
+  if(auditRootedCfg)
+    rootedCfgReport=require("./rooted-rom-cfg").analyze(rom,entryTarget,blocks);
 }
 
 // Fase B: sembrado conservador — todo word del ROM que parezca puntero a
@@ -5600,6 +5606,7 @@ ${musicSource}
     };
     summary.codeDiscovery={erasedTailStart:erasedTail===rom.length?null:ROM_BASE+erasedTail,
       discardedTailEntrances:paddingStarts.size};
+    if(rootedCfgReport)summary.codeDiscovery.rootedRomCfg=rootedCfgReport;
     summary.saveMedia=require("./java_backend").saveMedia(rom,noCartridge);
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
     if(iwramByteCopyTiming)summary.timing={model:"iwram-arm-byte-copy-retire",

@@ -655,6 +655,20 @@ function dmaCodeDestination(address,bytes){
         offset+bytes>limit?null:(region<<24)|offset;
 }
 
+// A BIOS copy reads via the original Game Pak wait-state window and
+// writes via the original WRAM bus address. The immutable file interval
+// and executable owner are physical; don't grant a raw read or dispatch
+// at an alias. Leave WS2's upper half out (EEPROM aperture).
+function cpuCodeIntervals(rom,src,dst,bytes){
+    if((src|dst)&3||bytes<32||bytes>0x2000||(bytes&3))return null;
+    const window=src>>>24, offset=src&0x01ffffff;
+    if(window<8||window>12||offset+bytes>(window===12?0x01000000:0x02000000)||
+        !fits(offset,bytes,rom.length))return null;
+    const dest=dmaCodeDestination(dst,bytes);
+    return dest===null?null:{source:ROM+offset,dest,
+        ...(src!==ROM+offset?{cpuSource:src}:{}),...(dst!==dest?{cpuDest:dst}:{})};
+}
+
 // Associate a direct startup CpuSet/CpuFastSet bank (including a proven second
 // stage) with the veneers that export its RAM entry points. A candidate
 // is not dispatched until its reachable code and literal roles are proved.
@@ -680,21 +694,18 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         for(let p=entry+12;p<=entry+32&&fit(p,4);p+=4){
             const op=w(p),fast=op===0xef0c0000;
             if(!fast&&op!==0xef0b0000)continue;
-            const source=ldr(p-12,0),dest=ldr(p-8,1),control=ldr(p-4,2);
-            if(source===null||dest===null||control===null||(source|dest)&3||
+            const rawSource=ldr(p-12,0),rawDest=ldr(p-8,1),control=ldr(p-4,2);
+            if(rawSource===null||rawDest===null||control===null||
                 ((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)continue;
             const count=control&0x1fffff;
             // FastSet transfers groups of eight words. Reject a rounded
             // partial span instead of translating from a guessed size.
             if(fast&&(count&7))continue;
-            const bytes=count*(fast||(control&0x04000000)?4:2);
-            const regionEnd=dest>=0x02000000&&dest<0x02040000?0x02040000:
-                dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
-            if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||
-                !fit(source-ROM,bytes)||overlaps(source-ROM,bytes,entry,p+4-entry))continue;
-            const entryPoints=exportedRamEntries(rom,source,dest,bytes);
+            const bytes=count*(fast||(control&0x04000000)?4:2),interval=cpuCodeIntervals(rom,rawSource,rawDest,bytes);
+            if(!interval||overlaps(interval.source-ROM,bytes,entry,p+4-entry))continue;
+            const entryPoints=exportedRamEntries(rom,interval.source,interval.dest,bytes);
             if(!entryPoints.length)continue;
-            const bank={source,dest,bytes,control,site:ROM+p,entryPoints,mechanism:fast?"CpuFastSet":"CpuSet"};
+            const bank={...interval,bytes,control,site:ROM+p,entryPoints,mechanism:fast?"CpuFastSet":"CpuSet"};
             result.push(bank);
         }
     }
@@ -706,22 +717,21 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         const fast=service===0xdf0c,{source:argumentsFrom,choices}=copyArguments(rom,p,[0,1,2]);
         const atSite=[];
         for(const proof of choices){
-            const [source,dest,control]=proof.args;
-            if((source|dest)&3||((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)break;
+            const [rawSource,rawDest,control]=proof.args;
+            if(((control&0xffe00000)>>>0)!==0&&((control&0xffe00000)>>>0)!==0x04000000)break;
             const count=control&0x1fffff;
             if(fast&&(count&7))break;
-            const bytes=count*(fast||(control&0x04000000)?4:2),regionEnd=dest>=0x02000000&&dest<0x02040000?
-                0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
-            if(bytes<32||bytes>0x2000||dest+bytes>regionEnd||!fit(source-ROM,bytes)||
-                overlaps(source-ROM,bytes,proof.start,p+2-proof.start)||
-                proof.pools.some(at=>overlaps(source-ROM,bytes,at,4)))break;
-            const roots=exportedRamEntries(rom,source,dest,bytes);
+            const bytes=count*(fast||(control&0x04000000)?4:2),interval=cpuCodeIntervals(rom,rawSource,rawDest,bytes);
+            if(!interval||overlaps(interval.source-ROM,bytes,proof.start,p+2-proof.start)||
+                proof.pools.some(at=>overlaps(interval.source-ROM,bytes,at,4)))break;
+            const roots=exportedRamEntries(rom,interval.source,interval.dest,bytes);
             if(!roots.length)break;
-            atSite.push({source,dest,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,
+            atSite.push({...interval,bytes,control,site:ROM+p,entryPoints:roots,thumb:true,
                 mechanism:fast?"CpuFastSet":"CpuSet",argumentsFrom});
         }
         if(atSite.length===choices.length)
-            for(const p of atSite)if(!result.some(q=>q.site===p.site&&q.source===p.source&&q.dest===p.dest&&q.control===p.control))
+            for(const p of atSite)if(!result.some(q=>q.site===p.site&&q.source===p.source&&q.dest===p.dest&&
+                q.cpuSource===p.cpuSource&&q.cpuDest===p.cpuDest&&q.control===p.control))
                 result.push(p);
         if(result.length>64)return [];
     }
@@ -1780,7 +1790,7 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
             continue;
         }
         out.push(`static boolean armBank${i}(Game g){int[] r=g.R;`,
-            `if(r[0]!=${hex(p.source)}||r[1]!=${hex(p.dest)}||r[2]!=${hex(p.control)})return false;`,
+            `if(r[0]!=${hex(p.cpuSource??p.source)}||r[1]!=${hex(p.cpuDest??p.dest)}||r[2]!=${hex(p.control)})return false;`,
             `g.installTypedRamBank(${hex(p.dest)},${p.bytes},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});`,
             "return true;}");
     }
