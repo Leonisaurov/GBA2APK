@@ -222,7 +222,7 @@ function boundedPcRelative(rom,p){
 // alternate layout require an explicit default case, a matched function
 // frame, and a bounded control-flow path from every case back to its join
 // or the same frame epilogue. A nearby decodable address is not enough.
-function reconvergingAbsolute(rom,cmp,p,fallback,targets,pool){
+function reconvergingAbsolute(rom,cmp,p,fallback,targets,pool,table,end){
     const h=q=>rom.readUInt16LE(q),fit=(q,n)=>q>=0xc0&&q+n<=rom.length,
         eq=(q,...ops)=>fit(q,ops.length*2)&&ops.every((v,i)=>h(q+2*i)===v);
     if(fallback>p+0x100||!targets.includes(ROM+fallback))return false;
@@ -271,13 +271,18 @@ function reconvergingAbsolute(rom,cmp,p,fallback,targets,pool){
     }
     if(exit<0)return false;
     const limit=p+0x800;
-    if(targets.some(t=>t-ROM>limit))return false;
+    const data=(q,width)=>q<pool+4&&q+width>pool||q<end&&q+width>table;
+    if(targets.some(t=>t-ROM>limit)||data(exit,18))return false;
     const join=start=>{
         const todo=[start],seen=new Set();
+        let joined=false;
         for(let i=0;i<todo.length;i++){
             const q=todo[i];
-            if(q<p+4||q>limit||q>=pool&&q<pool+4||seen.has(q)||!fit(q,2))continue;
-            if(q===exit||q===fallback)return true;
+            // A case may reach its join and still have a different edge into
+            // its table. This is known data, not a speculative code seed.
+            if(data(q,2))return false;
+            if(q<p+4||q>limit||seen.has(q)||!fit(q,2))continue;
+            if(q===exit||q===fallback){joined=true;continue;}
             if(seen.size>=1536)return false;
             seen.add(q);
             const op=h(q),top=op&0xf800;
@@ -286,13 +291,20 @@ function reconvergingAbsolute(rom,cmp,p,fallback,targets,pool){
                 if((op&0x0f00)<0x0e00)todo.push(q+4+((op<<24)>>23),q+2);
                 continue;
             }
-            if(top===0xf000){if(fit(q,4)&&(h(q+2)&0xf800)===0xf800)todo.push(q+4);continue;}
+            if(top===0xf000){
+                if(fit(q,4)&&(h(q+2)&0xf800)===0xf800){
+                    const callee=q+4+((op<<21)>>9)+2*(h(q+2)&2047);
+                    if(data(q,4)||data(callee,2))return false;
+                    todo.push(q+4);
+                }
+                continue;
+            }
             if(top===0xf800||(op&0xff00)===0x4700||(op&0xfd87)===0x4487||
                 (op&0xff00)===0xbd00||(op&0xfe00)===0xb400||
                 (op&0xff00)===0xbc00||op===0||op===0xffff)continue;
             todo.push(q+2);
         }
-        return false;
+        return joined;
     };
     return [...new Set(targets)].every(t=>join(t-ROM));
 }
@@ -316,17 +328,19 @@ function indexedAbsolute(rom,p){
         pool=((literalAt+4)&~3)+4*(ld&255);
     if(n<2||n>64||fallback<p+4||fallback>p+0x800||!fit(fallback,2)||pool<p+4||!fit(pool,4))return null;
     const baseValue=w(pool),table=baseValue-ROM,end=table+4*n;
-    if((table&3)||!fit(table,4*n)||table<fallback+2&&end>cmpAt||table<pool+4&&end>pool)return null;
+    if((table&3)||!fit(table,4*n)||table<fallback+2&&end>cmpAt||table<pool+4&&end>pool||
+       fallback<pool+4&&fallback+2>pool)return null;
     const targets=[];
     for(let i=0;i<n;i++){
         const target=w(table+4*i),off=target-ROM;
-        if((off&1)||off<p+4||off>p+0x800||!fit(off,2)||off>=pool&&off<pool+4)return null;
+        if((off&1)||off<p+4||off>p+0x800||!fit(off,2)||
+           off<pool+4&&off+2>pool||off<end&&off+2>table)return null;
         const edge=h(off);
         if((edge&0xf800)===0xf800||edge===0||edge===0xffff)return null;
         targets.push(target);
     }
     if(new Set(targets).size<2||targets.some(t=>t-ROM>fallback)&&
-        (!direct||!reconvergingAbsolute(rom,cmpAt,p,fallback,targets,pool)))return null;
+        (!direct||!reconvergingAbsolute(rom,cmpAt,p,fallback,targets,pool,table,end)))return null;
     return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
 }
 
