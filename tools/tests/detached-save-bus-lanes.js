@@ -28,6 +28,14 @@ function fixture(layout,mutant){
         seeds.push(key);
         return key;
     }));
+    const multiple=Array.from({length:4},(_,mode)=>{
+        const p=layout+0x200+12*mode;
+        const increment=(mode&1)!==0, before=(mode&2)!==0;
+        w(p,0xe8210029|(increment?0x800000:0)|(before?0x1000000:0));
+        w(p+4,0xe12fff1e);
+        seeds.push(base+p);
+        return base+p;
+    });
     const cart=path.join(dir,"fixture.gba"),profile=path.join(dir,"profile.json"),classes=path.join(dir,"classes");
     fs.writeFileSync(cart,rom);
     fs.writeFileSync(profile,JSON.stringify({seeds,relocations:[]}));
@@ -38,6 +46,7 @@ function fixture(layout,mutant){
 package com.gba2apk.game;
 final class CheckSaveLanes {
     static final int[][] keys={${keys.map(k=>"{"+k.join(",")+"}").join(",")}};
+    static final int[] multiple={${multiple.join(",")}};
     static final int LAND=0x080000c0, CPSR=0x9000001f, DATA=0x8cfe3475;
     static int checked;
     static void eq(String what,int actual,int expected) {
@@ -87,6 +96,36 @@ final class CheckSaveLanes {
         execute(g,1,8,0x04000201,1);
         eq("odd Thumb halfword to aligned IRQ enable",execute(g,0,4,0x04000200,0),1);
     }
+    static void armMultiple(){
+        final int[] values={0x76543210,0xfedcba98,0x1ab26d09};
+        for(int mode=0;mode<4;mode++)for(int lane=0;lane<4;lane++)
+        for(int start:new int[]{0x0e002120,0x0f3c2120,0x02042120,0x0300a120}){
+            Game g=new Game(new byte[0]);
+            final boolean up=(mode&1)!=0,pre=(mode&2)!=0,save=(start>>>24)>=14;
+            int base=start+lane;
+            g.CPSR=CPSR;g.R[15]=multiple[mode];g.R[14]=LAND;
+            g.R[1]=base;g.R[0]=values[0];g.R[3]=values[1];g.R[5]=values[2];
+            if(Program.run(g,multiple[mode])==0)throw new AssertionError("guest STM missing");
+            eq("STM return",g.R[15],LAND);eq("STM writeback",g.R[1],base+(up?12:-12));
+            // Ascending register order is independent of addressing mode;
+            // reference positions are expressed as signed word indices.
+            int startWord=(up?0:-3)+((up==pre)?1:0);
+            int first=start+startWord*4;
+            if(save){
+                byte[] expected=new byte[g.save().length];
+                java.util.Arrays.fill(expected,(byte)255);
+                for(int i=0;i<values.length;i++)
+                    expected[(first+lane+4*i)&65535]=(byte)(values[i]>>>(lane*8));
+                if(!java.util.Arrays.equals(expected,g.save()))
+                    throw new AssertionError("STM SRAM byte lane "+lane+" mode "+mode);
+                checked++;
+            }else{
+                eq("STM lower guard",g.rw(first-4),0);
+                for(int i=0;i<values.length;i++)eq("STM WRAM aligned word",g.rw(first+4*i),values[i]);
+                eq("STM upper guard",g.rw(first+12),0);
+            }
+        }
+    }
     public static void main(String[] args){
         if(!Program.NO_CARTRIDGE||Program.SAVE_KIND!=0)throw new AssertionError("not detached SRAM");
         for(int mode=0;mode<2;mode++)for(int window:new int[]{0x0e000000,0x0e0f0000,0x0f000000,0x0fff0000})
@@ -111,6 +150,7 @@ final class CheckSaveLanes {
             }
         }
         ordinaryMemory();
+        armMultiple();
         System.out.println("PASS "+checked+" exact detached SRAM and ordinary-memory bus assertions");
     }
 }

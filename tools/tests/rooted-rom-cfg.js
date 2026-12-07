@@ -211,6 +211,53 @@ for(const [offset,t] of [[0x60,false],[0x490,true]]){
     assert.equal(q.linkedReturnEdges,0);
     assert(unresolved(q,tag(f.returnSite),"missing-decoded-entry"));
 }
+// Original BL keeps its mode-tagged return address across a literal BX
+// veneer. The target makes an explicit unshifted copy and branches via it.
+function mixedLink(offset,thumbCaller,variant){
+    const f=fixture(offset,{branch:"unconditional"});
+    const {root,h,w,armB,row}=f,call=thumbCaller?root+0x100:root,done=call+4,
+        veneer=call+0x20,veneerPool=veneer+0xc,callee=root+0x180,
+        reg=thumbCaller?2:6,copyUnit=thumbCaller?4:2,ret=callee+copyUnit*(variant?2:1);
+    let entry=[];
+    if(thumbCaller){
+        w(root,0xe59f3000);w(root+4,0xe12fff13);w(root+8,call|1);
+        entry=[row(root,false,[root,root+4])];
+        const d=veneer-call-4;
+        h(call,0xf000|((d>>12)&2047));h(call+2,0xf800|((d>>1)&2047));
+        f.thumbB(done,done);
+        h(veneer,0x4b02);h(veneer+2,0x4718);w(veneerPool,callee);
+        w(callee,0xe1a0000e|(reg<<12));  // MOV r2,lr
+        if(variant==="overwrite")w(callee+4,0xe3a00007|(reg<<12));
+        if(variant==="equal-literal"){
+            w(callee+4,0xe59f0004|(reg<<12));w(callee+16,done|1);
+        }
+        w(ret,0xe12fff10|reg);
+    }else{
+        armB(call,veneer,14,true);armB(done,done);
+        w(veneer,0xe59f3004);w(veneer+4,0xe12fff13);w(veneerPool,callee|1);
+        h(callee,0x4670|reg); // MOV r6,lr
+        if(variant==="overwrite")h(callee+2,0x2007|(reg<<8));
+        if(variant==="equal-literal"){
+            h(callee+2,0x4802|(reg<<8));w(callee+12,done);
+        }
+        h(ret,0x4700|(reg<<3));
+    }
+    const tag=(p,t)=>p|Number(t);
+    return {...f,call:tag(call,thumbCaller),done:tag(done,thumbCaller),ret:tag(ret,!thumbCaller),
+        blocks:[...entry,row(call,thumbCaller,[call,done]),row(veneer,thumbCaller,[veneer,veneer+(thumbCaller?2:4)]),
+            row(callee,!thumbCaller,variant?[callee,callee+copyUnit,ret]:[callee,ret])]};
+}
+for(const [offset,thumbCaller] of [[0,false],[0x440,true]]){
+    const f=mixedLink(offset,thumbCaller),r=analyze(f.rom,f.root,f.blocks);
+    assert.deepEqual(r.linkedReturnExamples,[{call:f.call,from:f.ret,key:f.done,kind:"direct-bl-to-bx-copied-link"}]);
+    assert.equal(r.status,"closed-within-model");assert.equal(r.admission,false);
+    for(const variant of ["overwrite","equal-literal"]){
+        const x=mixedLink(offset,thumbCaller,variant),q=analyze(x.rom,x.root,x.blocks);
+        assert.equal(q.linkedReturnEdges,0);
+        assert.equal(rooted(q,x.done),variant==="equal-literal");
+        if(variant==="overwrite")assert(unresolved(q,x.done,"unproved-call-continuation"));
+    }
+}
 const root=fs.mkdtempSync(path.join(os.tmpdir(),"rooted-rom-cfg-"));
 try{
     for(const offset of [0,0x440]){
@@ -252,6 +299,22 @@ try{
         for(const file of files(out))
             assert.deepEqual(fs.readFileSync(path.join(out,file)),fs.readFileSync(path.join(out+"-plain",file)),file);
     }
+    for(const [offset,thumbCaller] of [[0,false],[0x440,true]]){
+        const f=mixedLink(offset,thumbCaller),stem=path.join(root,"mixed-"+offset),rom=stem+".gba",
+            profile=path.join(root,"empty.json");
+        fs.writeFileSync(rom,f.rom);
+        const run=(out,audit,...flags)=>spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"96",
+            "--java-dir",out,"--no-cartridge","--profile",profile,"--audit",audit,...flags],{encoding:"utf8"});
+        const audited=run(stem,stem+".json","--audit-rooted-rom-cfg");
+        assert.equal(audited.status,0,audited.stderr);
+        const cfg=JSON.parse(fs.readFileSync(stem+".json","utf8")).codeDiscovery.rootedRomCfg;
+        assert(cfg.linkedReturnExamples.some(x=>x.call===f.call&&x.from===f.ret&&x.key===f.done),JSON.stringify(cfg));
+        const plain=run(stem+"-plain",stem+"-plain.json");
+        assert.equal(plain.status,0,plain.stderr);
+        assert.deepEqual(files(stem),files(stem+"-plain"));
+        for(const name of files(stem))
+            assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
+    }
     for(const [offset,mode] of [[0x80,"arm"],[0x500,"thumb"]]){
         const f=diamond(offset,mode,"unknown"),rom=path.join(root,"join-"+mode+".gba"),
             audit=path.join(root,"join-"+mode+".json");
@@ -267,4 +330,4 @@ try{
         assert.equal(r.admission,false);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 6 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR returns and unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 8 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns and unsupported/missing/alias/suffix controls");

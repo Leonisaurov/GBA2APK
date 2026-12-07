@@ -505,9 +505,11 @@ function translateThumb(half, addr, nextHalf) {
     if (L === 0) { // PUSH (STMDB): el registro de NÚMERO MÁS BAJO queda en la
                    // dirección MÁS BAJA; LR (R14) es el de número más alto.
       const total = listBitsCount(list) + (pcr ? 1 : 0);
+      // The bus aligns normal word targets, but SRAM uses the raw low
+      // bits to choose a byte lane for every multiple-transfer store.
       let s = `{ uint32_t _sp=R[13]; uint32_t _ns=_sp - ${4*total}u; int _i, _k=0;`;
-      s += ` for (_i=0; _i<8; _i++) if (${list} & (1<<_i)) { gba_ww((_ns + 4*_k) & ~3u, R[_i]); _k++; }`;
-      if (pcr) s += ` gba_ww((_ns + 4*_k) & ~3u, R[14]);`;
+      s += ` for (_i=0; _i<8; _i++) if (${list} & (1<<_i)) { gba_ww(_ns + 4*_k, R[_i]); _k++; }`;
+      if (pcr) s += ` gba_ww(_ns + 4*_k, R[14]);`;
       s += ` R[13]=_ns; }`;
       return s;
     }
@@ -530,7 +532,7 @@ function translateThumb(half, addr, nextHalf) {
     }
     let s = `{ uint32_t _b=R[${rb}]; int _i, _k=0;`;
     s += ` for (_i=0; _i<8; _i++) if (${list} & (1<<_i)) {`;
-    s += L ? ` R[_i]=gba_rw((_b + 4*_k) & ~3u);` : ` gba_ww((_b + 4*_k) & ~3u, (_i==${rb} && _k!=0 ? _b+${4*n} : R[_i]));`;
+    s += L ? ` R[_i]=gba_rw((_b + 4*_k) & ~3u);` : ` gba_ww(_b + 4*_k, (_i==${rb} && _k!=0 ? _b+${4*n} : R[_i]));`;
     s += ` _k++; }`;
     if(!L || !(list & (1<<rb))) s += ` R[${rb}] = _b + ${4 * n};`;
     s += " }";

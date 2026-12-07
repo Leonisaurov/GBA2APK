@@ -8,7 +8,7 @@ const stamp=/^\s*\/\* 0x([0-9a-f]+):/i;
 const overlap=(a,n,b,m)=>a<b+m&&b<a+n;
 
 // This opt-in bridge has no user-provided interval. A separately validated
-// BIOS asset must consume the very same encoded bytes, at an independently
+// BIOS asset must consume the very same source bytes, at an independently
 // rooted original service site whose lowering survives through emission.
 function lower(rom,blocks,boot,assets,ownerSites,installedBanks){
     const rows=[];
@@ -31,8 +31,14 @@ function lower(rom,blocks,boot,assets,ownerSites,installedBanks){
         const owners=assets.map((p,i)=>({p,i})).filter(({p})=>overlap(source,bytes,p.source,p.sourceEnd-p.source));
         if(owners.length!==1)continue;
         const {p:asset,i:owner}=owners[0];
-        if(!actual.has(owner)||asset.source!==source||asset.sourceEnd!==source+bytes||
-            asset.fast||asset.direct||asset.info||!asset.data.length)continue;
+        if(!actual.has(owner)||asset.source!==source||asset.sourceEnd!==source+bytes||asset.direct)continue;
+        // Fixed-source CpuFastSet reads one aligned word regardless of its
+        // output length. That does not type the bytes after this word.
+        if(asset.fast){
+            if(bytes!==4||(source&3)||asset.info||asset.data.length||
+                (asset.control&0xfff00000)!==0x01000000||
+                asset.fill!==rom.readUInt32LE(source-ROM))continue;
+        }else if(asset.info||!asset.data.length)continue;
         if(installedBanks.some(b=>Number.isSafeInteger(b.source)&&Number.isSafeInteger(b.bytes)&&
             overlap(source,bytes,b.source,b.bytes))){
             result.status="installed-code-overlap";continue;

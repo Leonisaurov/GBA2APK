@@ -44,19 +44,6 @@ jobs:
           bash factory/check-module-closure.sh
           bash java/check-code-domains-audit.sh
           node tools/tests/arm7tdmi-coverage.js
-          node tools/tests/rooted-rom-cfg.js
-          node tools/tests/coverage-evidence.js
-          node tools/tests/detached-immediate-video-dma.js
-          node tools/tests/emitted-rom-provenance-interval.js
-          node tools/tests/check-detached-dispatch-delta.js
-          node tools/tests/thumb-counted-install-audit.js --jvm
-          node tools/tests/thumb-counted-bios-source-holdout.js --jvm
-          node tools/tests/thumb-adr-absolute-word-holdout.js --jvm
-          node tools/tests/executable-guest-store-mirror-holdout.js
-          node tools/tests/executable-guest-store-mirror-holdout.js --checkpoint
-          node tools/tests/detached-save-bus-lanes.js
-          node tools/tests/bios-pc-relative-resource.js --jvm
-          node tools/tests/check-typed-rom-claims.js
           node tools/tests/lazy-pointer-roots.js
           bash java/check-dynamic-bios-resources.sh
           bash java/check-fastset-rgb-palette.sh
@@ -265,3 +252,34 @@ jobs:
           bash java/check-direct-palette-bank.sh
           bash java/check-detached-probe.sh
           bash java/check-link-transports.sh
+  architecture-holdouts:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/respaldo-gba2apk-2026-11-30'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run the detached architecture holdouts
+        run: |
+          set -Eeuo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:?GitHub JDK 21 missing}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          node --version
+          java -version
+          node tools/tests/rooted-rom-cfg.js
+          node tools/tests/coverage-evidence.js
+          node tools/tests/detached-immediate-video-dma.js
+          node tools/tests/emitted-rom-provenance-interval.js
+          node tools/tests/check-detached-dispatch-delta.js
+          node tools/tests/thumb-counted-install-audit.js --jvm
+          node tools/tests/thumb-counted-bios-source-holdout.js --jvm
+          node tools/tests/thumb-adr-absolute-word-holdout.js --jvm
+          node tools/tests/executable-guest-store-mirror-holdout.js
+          node tools/tests/executable-guest-store-mirror-holdout.js --checkpoint
+          node tools/tests/detached-save-bus-lanes.js
+          node tools/tests/detached-thumb-multistore-lanes.js
+          node tools/tests/aot-frontier-summary.js
+          node tools/tests/thumb-counted-exec-receipt.js --jvm
+          node tools/tests/bios-pc-relative-resource.js --jvm
+          node tools/tests/check-typed-rom-claims.js

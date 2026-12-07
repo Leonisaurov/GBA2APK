@@ -125,6 +125,10 @@ node tools/recompiler.js /ruta/a/fixture.gba 1500 \
   `codeDiscovery.rootedRomCfg` analiza desde la cabecera original: una ruta o
   retorno indeterminado **no** es un permiso para asumir que es válido o
   que no existe.
+- `node tools/aot-frontier-summary.js "$result/audit.json"` ordena las
+  familias de saltos indirectos y separa el límite real de bloques de otras
+  fronteras. Cero rutas directas faltantes no significa que todos los datos
+  de arranque estén materializados ni que la ROM pueda ejecutarse.
 - `node tools/check-detached-dispatch-delta.js BASELINE CANDIDATO --exact-blocks --exact-ancillary`
   verifica bloques conservados, sus costos y Java auxiliar. Una adición de
   bloques puede cambiar legítimamente `Program.java`; revisa ese cambio antes

@@ -61,9 +61,17 @@ function analyze(rom,entry,blocks){
     // values from unrelated paths. Unknown arrivals do not inherit constants
     // from prior arrivals. Untyped instructions forget all registers.
     const queue=[],queued=new Map(),empty=Object.freeze({});
-    const set=(state,reg,value)=>{
+    const set=(state,reg,value,link)=>{
         const out={...state};
-        if(reg===14)delete out.linkedCall;
+        if(reg===14){
+            delete out.linkedCall;
+            if(link!==undefined)out.linkedCall=link;
+        }else if(link!==undefined||Object.hasOwn(out.copiedLinks??{},reg)){
+            const aliases={...out.copiedLinks};
+            if(link===undefined)delete aliases[reg];else aliases[reg]=link;
+            if(Object.keys(aliases).length)out.copiedLinks=aliases;
+            else delete out.copiedLinks;
+        }
         if(value===undefined)delete out[reg];else out[reg]=value>>>0;
         return out;
     };
@@ -90,18 +98,21 @@ function analyze(rom,entry,blocks){
         opaque(key,"unproved-call-continuation",from);
     }
     // This token belongs to one executed direct BL edge, not to a
-    // conventional return address inferred from the CFG. A second call or
+    // conventional return address inferred from the CFG. Exact unshifted
+    // register moves may carry it across an interworking veneer. A second call or
     // any unmodelled register effect forgets the old token. No stack recovery.
     const directLink=(from,fall)=>({14:fall,linkedCall:from});
+    const linkOf=(state,reg)=>reg===14?state.linkedCall:state.copiedLinks?.[reg];
     function bx(key,reg,registers){
         const raw=registers[reg];
         if(raw===undefined){opaque(key,"unsupported-rooted-transfer",key);return;}
         if(!(raw&1)&&(raw&3)){opaque(key,"unaligned-arm-literal-target",key);return;}
-        if(reg===14&&registers.linkedCall!==undefined){
-            const call=registers.linkedCall;
-            linkedReturns.set(call+":"+key+":"+raw,{call,from:key,key:raw,kind:"direct-bl-to-bx-lr"});
+        const call=linkOf(registers,reg);
+        if(call!==undefined){
+            linkedReturns.set(call+":"+key+":"+raw,{call,from:key,key:raw,kind:reg===14?"direct-bl-to-bx-lr":"direct-bl-to-bx-copied-link"});
             const resumed={...registers};
             delete resumed.linkedCall;
+            delete resumed.copiedLinks;
             next(raw,key,"linked-return-target",resumed);
             return;
         }
@@ -130,7 +141,7 @@ function analyze(rom,entry,blocks){
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,w(pool)));
             }else if((op&0xff00)===0x4600&&(op&0xc0)!==0&&(op&0x87)!==0x87){
                 const dst=(op&7)|((op>>>4)&8),src=(op>>>3)&15;
-                next(fall,key,"sequential",set(registers,dst,registers[src]));
+                next(fall,key,"sequential",set(registers,dst,registers[src],linkOf(registers,src)));
             }else if((op&0xf800)===0x2000)
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,op&255));
             else if((op&0xf800)===0x2800)next(fall,key,"sequential",registers); // CMP imm8
@@ -153,7 +164,10 @@ function analyze(rom,entry,blocks){
             if(!fit(pool,4)||(pool&3)){opaque(key,"unproved-arm-literal-read",key);continue;}
             literalWords.add(pool);
             next(fall,key,"sequential",set(registers,reg,w(pool)));
-        }else if(op===0xe1a00000)next(fall,key,"sequential",registers);
+        }else if(((op&0xffff0ff0)>>>0)===0xe1a00000&&(op>>>12&15)!==15&&(op&15)!==15){
+            const dst=op>>>12&15,src=op&15;
+            next(fall,key,"sequential",set(registers,dst,registers[src],linkOf(registers,src)));
+        }
         else if(cond<15&&(op&0x0fef0000)===0x03a00000&&(op>>>12&15)!==15){
             const rotate=2*((op>>>8)&15),imm=op&255;
             next(fall,key,"sequential",set(registers,(op>>>12)&15,(imm>>>rotate)|(imm<<(32-rotate))));
