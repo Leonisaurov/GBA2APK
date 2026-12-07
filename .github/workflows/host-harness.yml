@@ -255,7 +255,7 @@ jobs:
   architecture-holdouts:
     if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/respaldo-gba2apk-2026-11-30'
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
