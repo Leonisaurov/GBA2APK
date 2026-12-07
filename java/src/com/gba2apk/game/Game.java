@@ -1374,6 +1374,26 @@ public final class Game {
         }
         return observedReadWord(address,value);
     }
+    // Explicit static alias lane claim, not a generic cartridge reader.
+    // Keep region 0x0d out of this proof (save-chip/EEPROM selection).
+    int readProvedCartMirror(int raw,int canonical,int width,int backing){
+        if(width!=1&&width!=2&&width!=4)throw new IllegalArgumentException("invalid proved mirror width");
+        if(!provedCartRange(canonical,width)||(raw&(width-1))!=0||
+                raw<0x0a000000||raw>0x0d000000-width||
+                canonical!=0x08000000+(raw&0x1ffffff))
+            return width==1?rb(raw):width==2?ldrh(raw):rw(raw);
+        int value=0;
+        // Original mirrored loads see raw transient overlays first, then
+        // canonical string-resource bytes. Only ordinary 8/9 words may
+        // use scopedStringWord; retain the observed raw address here.
+        for(int i=0;i<width;i++){
+            int lane=transientCartByte(raw+i);
+            if(lane==NO_CART_OVERLAY)lane=Program.stringResourceByte(canonical+i);
+            value|=(lane<0?((backing>>>(8*i))&255):lane)<<(8*i);
+        }
+        return width==4?observedReadWord(raw,value):value;
+    }
+
     void wb(int a,int v) {
         int region=(a>>>24)&15;
         if(region==5){writePaletteHalf(a&1022,(v&255)*257);return;}

@@ -10,7 +10,10 @@ const tagged=(p,t)=>p+Number(t);
 function analyze(rom,entry,blocks){
     const scope="structural original-ROM edges before pointer sweep; no executable or resource admission";
     const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),indirect=new Map(),linkedReturns=new Map();
+    const modeOverlaps=[];
+    let modeOverlapCount=0;
     const result=reason=>({scope,status:(reason||unknown.size)?"indeterminate":"closed-within-model",reason:reason??null,
+        crossModeOverlapPairs:modeOverlapCount,crossModeOverlapExamples:modeOverlaps,
         decodedSites:sites.size,rootedSites:rooted.size,unrootedSites:sites.size-rooted.size,
         returnCandidates:returnCandidates.size,indirectEdges:indirect.size,
         indirectExamples:[...indirect.values()].slice(0,32),
@@ -190,6 +193,21 @@ function analyze(rom,entry,blocks){
         }else if(linear(op,false))next(fall,key,"sequential");
         else opaque(key,"unsupported-rooted-transfer",key);
     }
+    // A mode tag distinguishes dispatch keys, not physical ROM bytes.
+    // Independently rooted ARM and Thumb interpretations may both be real;
+    // report the overlap instead of treating either as exclusively owned.
+    for(const [thumbKey,thumb] of rooted){
+        if(!(thumbKey&1))continue;
+        const p=thumbKey-1,end=p+thumb.width;
+        for(let armKey=p&~3;armKey<end;armKey+=4){
+            if(!rooted.has(armKey))continue;
+            modeOverlapCount++;
+            if(modeOverlaps.length<32){
+                const start=Math.max(p,armKey);
+                modeOverlaps.push({armKey,thumbKey,start,bytes:Math.min(end,armKey+4)-start});
+            }
+        }
+    }
     if(budget)return result("register-state-budget");
     // A continuation independently reached by a genuine edge is rooted;
     // the response still lists the call-site hypothesis separately.
@@ -198,6 +216,6 @@ function analyze(rom,entry,blocks){
     for(const [id,o] of unknown)if(o.reason==="unproved-call-continuation"&&rooted.has(o.key))unknown.delete(id);
     for(const pool of literalWords)if(rooted.has(pool)||rooted.has(pool|1)||rooted.has(pool+3)||rooted.get(pool-1)?.width===4)
         return result("rooted-code-literal-overlap");
-    return result(null);
+    return result(modeOverlapCount?"rooted-cross-mode-overlap":null);
 }
 module.exports={analyze};

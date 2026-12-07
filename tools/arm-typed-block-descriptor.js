@@ -5,7 +5,7 @@
 const BASE=0x08000000;
 const overlap=(a,b)=>a.start<b.start+b.bytes&&b.start<a.start+a.bytes;
 const signed24=v=>(v<<8)>>8;
-function inspect(rom,{claims,protectedRanges}={}){
+function inspect(rom,{claims,protectedRanges,continuationWord=0xeafffffe}={}){
     const reject=reason=>({status:"indeterminate",reason,admission:false});
     if(!Buffer.isBuffer(rom)||rom.length<0xd0||rom.length>0x02000000)return reject("image");
     const fits=(p,n)=>Number.isSafeInteger(p)&&Number.isSafeInteger(n)&&n>0&&p>=BASE+0xc0&&p<=BASE+rom.length-n;
@@ -20,7 +20,7 @@ function inspect(rom,{claims,protectedRanges}={}){
         return reject("literal-pool");
     const regs=Array.from({length:13},(_,r)=>r).filter(r=>Boolean(list&(1<<r)));
     if(((op&0xfe000000)>>>0)!==0xe8000000||((op>>>16)&15)!==rn||(flags!==9&&flags!==11)||
-        (list&0xe000)||(list&(1<<rn))||regs.length<2||regs.length>8||w(boot+8)!==0xeafffffe)
+        (list&0xe000)||(list&(1<<rn))||regs.length<2||regs.length>8||w(boot+8)!==continuationWord)
         return reject("bounded-arm-ldmia");
     const src=w(pool),span=regs.length*4;
     if(!fits(src,span)||(src&3))return reject("source-range");
@@ -40,8 +40,13 @@ function inspect(rom,{claims,protectedRanges}={}){
         flags===11?` R[${rn}]+= ${span};`:""} } else { ${original} } }`;
     return {status:"guarded-arm-ldmia",site:boot+4,span,admission:false,
         lower(line,site){
-            return site===boot+4&&typeof line==="string"&&
-                line.replace(/\s+/g,"")===`if(g.cond(0xe)){${original.replace(/\s+/g,"")}}`?body:line;
+            if(site!==boot+4||typeof line!=="string")return line;
+            const old=line.replace(/\s+/g,""),compact=original.replace(/\s+/g,"");
+            if(old===`if(g.cond(0xe)){${compact}}`)return body;
+            if(old===`if(gba_cond(0xe,CPSR)){${compact.replace("g.jblock","gba_jblock")}}`)
+                return body.replace("g.cond(0xe)","gba_cond(0xe, CPSR)")
+                    .replace(original,original.replace("g.jblock","gba_jblock"));
+            return line;
         }};
 }
 module.exports={inspect};

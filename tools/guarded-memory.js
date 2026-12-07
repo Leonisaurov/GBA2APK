@@ -24,8 +24,8 @@ function createGuardedMemory(){
     // Optional narrow path for an exact, unsigned, single-register load.
     // The compiler supplies the operand from the already-decoded instruction.
     // Providers supply each complete immutable cell and its backing value,
-    // never a Java predicate/effect. Distinct physical addresses are mutually
-    // exclusive by construction. This does NOT discover cartridge ownership
+    // never a Java predicate/effect. Mirror cells explicitly name their
+    // matching canonical byte; disagreeing owners of that cell are refused. This does NOT discover cartridge ownership
     // or validate that a caller's claimed backing came from an immutable bank.
     function lowerCells(original,choices,key,site){
         const reject=()=>{remember(key,{alternatives:0,conflicts:0,owners:[],structural:true,rejected:true});return original;};
@@ -41,10 +41,11 @@ function createGuardedMemory(){
         const compact=typeof original==="string"?original.replace(/\s+/g,""):"";
         const operands=offset||index!==undefined?[addr,`(${addr})`]:[addr,`(${addr})`,`${addr}+0`,`(${addr}+0)`];
         const exact=operands.some(e=>compact===`${rd}=g.${raw}(${e});`||compact===`${rd}=gba_${raw}(${e});`||
-            (width!==4&&compact===`${rd}=(uint32_t)gba_${raw}(${e});`));
+            (width!==4&&(compact===`${rd}=(uint32_t)gba_${raw}(${e});`||
+                compact===`${rd}=(int)g.${raw}(${e});`)));
         if(!exact)return reject();
 
-        const byAddress=new Map();let n=0;
+        const byAddress=new Map(), physical=new Map(), conflicts=new Set();let n=0;
         for(const option of choices){
             if(!Array.isArray(option)||option.length!==2)return reject();
             const [namespace,rows]=option;
@@ -53,22 +54,29 @@ function createGuardedMemory(){
                 if(row===null||row===undefined)continue;
                 if(++n>MAX_CELLS||typeof namespace!=="string"||!namespace.trim()||
                     !row.cell||row.guard!==undefined||row.assignment!==undefined)return reject();
-                const {address,width:claimWidth,backing}=row.cell;
+                const {address,width:claimWidth,backing,canonical}=row.cell;
                 if(!Number.isSafeInteger(address)||claimWidth!==width||(address&(width-1))||
-                    address<ROM+0xc0||address>ROM+romLength-width||
+                    address<ROM+0xc0||address>0x0d000000-width||
                     !Number.isSafeInteger(backing)||backing<0||backing>=2**(8*width))return reject();
+                const mirrored=address>=0x0a000000, source=ROM+(address&0x1ffffff);
+                if(source<ROM+0xc0||source>ROM+romLength-width||
+                    (mirrored?canonical!==source:canonical!==undefined&&canonical!==source))return reject();
+                const known=physical.get(source);
+                if(known===undefined)physical.set(source,backing);
+                else if(known!==backing)conflicts.add(source);
                 const prior=byAddress.get(address);
-                if(!prior)byAddress.set(address,{backing,owners:new Set([namespace]),conflict:false});
-                else if(prior.backing!==backing)prior.conflict=true;
+                if(!prior)byAddress.set(address,{backing,source,mirrored,owners:new Set([namespace])});
                 else prior.owners.add(namespace);
             }
         }
         if(!byAddress.size)return original;
-        const admitted=[...byAddress].filter(([,cell])=>!cell.conflict).sort((a,b)=>a[0]-b[0]);
+        const admitted=[...byAddress].filter(([,cell])=>!conflicts.has(cell.source)).sort((a,b)=>a[0]-b[0]);
         const owners=[...new Set(admitted.flatMap(([,cell])=>[...cell.owners]))].sort();
         remember(key,{alternatives:admitted.length,conflicts:byAddress.size-admitted.length,owners,structural:true});
         if(!admitted.length)return original;
-        const cases=admitted.map(([a,c])=>`case ${hex(a)}: ${rd}=g.${read}(${addr},${hex(c.backing)}); break;`);
+        const cases=admitted.map(([a,c])=>`case ${hex(a)}: ${rd}=g.${c.mirrored?
+            `readProvedCartMirror(${addr},${hex(c.source)},${width},${hex(c.backing)})`:
+            `${read}(${addr},${hex(c.backing)})`}; break;`);
         return `switch(${addr}){ ${cases.join(" ")} default: { ${original} } }`;
     }
 

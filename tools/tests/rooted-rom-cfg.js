@@ -402,5 +402,44 @@ try{
         for(const name of files(stem))
             assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
     }
+    for(const [offset,phase] of [[0,0],[0x500,2]]){
+        const f=fixture(offset),q=BOOT+offset+0x280,other=q+0x20;
+        // ARM MOV immediate at q contains Thumb NOP and Thumb B halfwords.
+        // A conditional split genuinely reaches both modes, including a
+        // Thumb target inside the upper halfword of the original ARM word.
+        const thumbTarget=q+phase,loop=q+2+4+0x3a0*2;
+        f.armB(f.root,q,1);
+        f.w(f.root+4,0xe59f3014);f.w(f.root+8,0xe12fff13);
+        f.w(f.root+0x20,thumbTarget|1);
+        f.w(q,0xe3a046c0);f.armB(q+4,q+4);
+        f.thumbB(loop,loop);f.thumbB(other,other);
+        const blocks=[f.row(f.root,false,[f.root,f.root+4,f.root+8]),
+            f.row(q,false,[q,q+4]),f.row(q,true,[q,q+2]),
+            f.row(loop,true,[loop]),f.row(other,true,[other])];
+        const r=analyze(f.rom,f.root,blocks);
+        assert.equal(r.reason,"rooted-cross-mode-overlap",JSON.stringify(r));
+        assert.equal(r.status,"indeterminate");
+        assert.equal(r.admission,false);
+        assert.equal(r.crossModeOverlapPairs,phase?1:2);
+        assert.deepEqual(r.crossModeOverlapExamples.find(x=>x.thumbKey===(thumbTarget|1)),
+            {armKey:q,thumbKey:thumbTarget|1,start:thumbTarget,bytes:2});
+        const stem=path.join(root,"cross-mode-"+phase),rom=stem+".gba";
+        fs.writeFileSync(rom,f.rom);
+        const run=(dir,audit,...flags)=>spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"96",
+            "--java-dir",dir,"--no-cartridge","--profile",path.join(root,"empty.json"),
+            "--audit",audit,...flags],{encoding:"utf8"});
+        const audited=run(stem,stem+".json","--audit-rooted-rom-cfg"),plain=run(stem+"-plain",stem+"-plain.json");
+        assert.equal(audited.status,0,audited.stderr);assert.equal(plain.status,0,plain.stderr);
+        const cfg=JSON.parse(fs.readFileSync(stem+".json","utf8")).codeDiscovery.rootedRomCfg;
+        assert.equal(cfg.crossModeOverlapPairs,phase?1:2,JSON.stringify(cfg));
+        assert.deepEqual(files(stem),files(stem+"-plain"));
+        for(const name of files(stem))
+            assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
+        // The same decoded Thumb bytes, no genuine edge to them.
+        f.w(f.root+0x20,other|1);
+        const reject=analyze(f.rom,f.root,blocks);
+        assert.equal(reject.status,"closed-within-model",JSON.stringify(reject));
+        assert.equal(reject.crossModeOverlapPairs,0);
+    }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 11 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC and unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 13 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC and cross-mode byte overlap/unsupported/missing/alias/suffix controls");

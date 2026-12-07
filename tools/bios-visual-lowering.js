@@ -184,6 +184,15 @@ function callArguments(rom,p,thumb,count){
             const imm=(low>>>shift|low<<((32-shift)&31))>>>0;
             if(rd<=12)ref={rd,value:(ROM+q+8+imm*((ins&0x00400000)?-1:1))>>>0};
         }
+        // MOV{S}/MVN{S} with an ARM rotated immediate produce an exact
+        // constant without borrowing authority from a neighboring pool.
+        // The original op still runs, including its condition and flags.
+        const armImmediate=(ins&0xffef0000)>>>0;
+        if(!ref&&!thumb&&(armImmediate===0xe3a00000||armImmediate===0xe3e00000)){
+            const rd=ins>>>12&15,low=ins&255,shift=(ins>>>8&15)*2;
+            const imm=low>>>shift|low<<((32-shift)&31);
+            if(rd<=12)ref={rd,value:((armImmediate===0xe3e00000)?~imm:imm)>>>0};
+        }
         if(ref){
             for(let i=needed.length-1;i>=0;i--){
                 const {reg,regIn,delta}=needed[i];

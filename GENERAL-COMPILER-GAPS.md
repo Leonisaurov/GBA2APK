@@ -134,6 +134,10 @@ node tools/recompiler.js /ruta/a/fixture.gba 1500 \
   una lectura de cartucho de un bloque faltante y solo atribuye el fallo al
   presupuesto si coincide la clave ARM/Thumb exacta. No copia el historial
   ni imprime bytes del estado de memoria.
+- Si falta un destino de `BL` Thumb, `node tools/audit-emitted-thumb-calls.js ROM JAVA_DIR AUDIT.json`
+  verifica ambos semicomandos y la huella de la ROM contra el Java emitido.
+  No toma la ausencia de un destino en una muestra como prueba de que el
+  decodificador lo rechazó.
 - `node tools/check-detached-dispatch-delta.js BASELINE CANDIDATO --exact-blocks --exact-ancillary`
   verifica bloques conservados, sus costos y Java auxiliar. Una adición de
   bloques puede cambiar legítimamente `Program.java`; revisa ese cambio antes
