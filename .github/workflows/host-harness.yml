@@ -284,6 +284,11 @@ jobs:
           node tools/tests/irq-reservation-budget-holdout.js
           node tools/tests/arm-cpuset-ordered-resource.js --jvm
           node tools/tests/thumb-typed-descriptor.js --jvm
+          node tools/tests/classify-detached-stop.js
+          node tools/tests/arm-cpuset-startup-holdout.js
+          node tools/tests/arm-typed-block-descriptor.js --jvm
+          node tools/tests/thumb-rooted-descriptor-bios.js --jvm
+          node tools/tests/thumb-counted-ingress-jvm.js
           node tools/tests/thumb-counted-ingress-trace.js
           node tools/tests/aot-frontier-summary.js
           node tools/tests/thumb-counted-exec-receipt.js --jvm

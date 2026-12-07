@@ -50,6 +50,9 @@ if [[ $backend == apkc ]]; then
     bash "$root/factory/ci/build-pinned-apkc.sh" "$GBA2APK_APKC_BIN"
 fi
 bash "$root/factory/build.sh" --backend "$backend" "$work/factory.apk"
+# Exercise the newly staged IRQ module under Rhino with these same pinned
+# jars before verifying the separately compiled and signed synthetic APK.
+node "$root/factory/tests/check-rhino-rom-irq.js"
 # No ROM argument: test the repository-authored embedded synthetic demo.
 GBA2APK_FACTORY_DETACHED=1 bash "$root/factory/test.sh" "$work/factory.apk" "$work/child.apk"
 "$sdk/apksigner" verify --min-sdk-version 26 --verbose "$work/child.apk" >"$work/verify.txt"

@@ -129,6 +129,11 @@ node tools/recompiler.js /ruta/a/fixture.gba 1500 \
   familias de saltos indirectos y separa el límite real de bloques de otras
   fronteras. Cero rutas directas faltantes no significa que todos los datos
   de arranque estén materializados ni que la ROM pueda ejecutarse.
+- Para un fallo en Java sin ROM, `node tools/classify-detached-stop.js JVM.log AUDIT.json`
+  combina el registro con la auditoría de esa misma compilación. Distingue
+  una lectura de cartucho de un bloque faltante y solo atribuye el fallo al
+  presupuesto si coincide la clave ARM/Thumb exacta. No copia el historial
+  ni imprime bytes del estado de memoria.
 - `node tools/check-detached-dispatch-delta.js BASELINE CANDIDATO --exact-blocks --exact-ancillary`
   verifica bloques conservados, sus costos y Java auxiliar. Una adición de
   bloques puede cambiar legítimamente `Program.java`; revisa ese cambio antes
@@ -147,8 +152,9 @@ node tools/recompiler.js /ruta/a/fixture.gba 1500 \
 En la CLI Node con un perfil explícitamente vacío, el reconocimiento del
 IRQ ARM proveniente del BIOS está activo por defecto. Solo añade el
 manejador si conserva los bloques emitidos antes y queda presupuesto.
-Compara contra `--no-reserve-rom-arm-irq` para verificar retención. Esto no
-cambia la ruta predeterminada de Factory ni admite IRQ no comprobadas.
+Compara contra `--no-reserve-rom-arm-irq` para verificar retención. Factory también activa la prueba con perfil
+vacío si ve un literal alineado del vector BIOS, pero ese indicio no
+autoriza nada por sí solo: se exige la misma reserva comprobada.
 
 Mantén separadas las pruebas estáticas, la ejecución JVM sin cartucho, los
 resultados de ROMs independientes y la firma de una APK sintética. Para la

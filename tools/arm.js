@@ -514,7 +514,7 @@ function translateThumb(half, addr, nextHalf) {
       return s;
     }
     // POP (LDMIA): en ARMv4T conserva Thumb; solo alinea PC.
-    let s = `{ uint32_t _sp=R[13]; uint32_t _from=${thumbBlockReadBase("_sp",n)}; int _i, _k=0;`;
+    let s = `{ uint32_t _sp=R[13]; uint32_t _from=${thumbBlockBusBase("_sp",n)}; int _i, _k=0;`;
     s += ` for (_i=0; _i<8; _i++) if (${list} & (1<<_i)) { R[_i]=gba_rw(_from + 4*_k); _k++; }`;
     if (pcr) s += ` { uint32_t _pv=gba_rw(_from + ${4 * listBitsCount(list)}); R[15] = _pv & ~1u; }`;
     s += ` R[13] = _sp + ${4 * n}; }`;
@@ -528,9 +528,9 @@ function translateThumb(half, addr, nextHalf) {
     const n = listBitsCount(list);
     if(!n){
       if(L) return `R[15] = gba_rw(R[${rb}] & ~3u) & ~1u; R[${rb}] += 64u; goto gba_dispatch;`;
-      return `gba_ww(R[${rb}] & ~3u, ${tpc(addr)+2}u); R[${rb}] += 64u;`;
+      return `gba_ww(${thumbBlockBusBase(`R[${rb}]`,1)}, ${tpc(addr)+2}u); R[${rb}] += 64u;`;
     }
-    let s = `{ uint32_t _b=R[${rb}]; ${L?`uint32_t _from=${thumbBlockReadBase("_b",n)}; `:""}int _i, _k=0;`;
+    let s = `{ uint32_t _b=R[${rb}]; ${L?`uint32_t _from=${thumbBlockBusBase("_b",n)}; `:""}int _i, _k=0;`;
     s += ` for (_i=0; _i<8; _i++) if (${list} & (1<<_i)) {`;
     s += L ? ` R[_i]=gba_rw(_from + 4*_k);` : ` gba_ww(_b + 4*_k, (_i==${rb} && _k!=0 ? _b+${4*n} : R[_i]));`;
     s += ` _k++; }`;
@@ -581,9 +581,9 @@ function translateThumb(half, addr, nextHalf) {
   return null; // indefinido / datos
 }
 
-// A non-empty in-window SRAM load keeps the byte address. Everywhere
-// else use an aligned block base; unlike LDR, do not rotate ordinary words.
-function thumbBlockReadBase(base,n){
+// A proved in-window SRAM block transfer keeps the byte address. Else
+// use an aligned block base; unlike LDR, do not rotate ordinary words.
+function thumbBlockBusBase(base,n){
   return `(${base} >= 0x0e000000u && ${base} <= 0x${(0x0fffffff-4*(n-1)).toString(16)}u ? ${base} : (${base} & ~3u))`;
 }
 function sext(v, bits) { const m = 1 << (bits - 1); return ((v & (m - 1)) - (v & m)) | 0; }
