@@ -410,6 +410,78 @@ function tableFixture(offset,kind,variant="known"){
     if(!t&&variant==="overlap")rows.push(f.row(pool,false,[pool]));
     return {...f,blocks:rows,load:tag(load),xfer:tag(xfer),target:tag(to),resume,pool,value:t?to|1:to|3};
 }
+function indexedTableFixture(offset,t,variant="known"){
+    const f=fixture(offset),p=t?f.thumb:f.root,step=t?2:4,baseProducer=p+step,index=baseProducer+step,
+        load=index+step,xfer=t?load+2:load,resume=load+4,target=p+0x60,decoy=p+0x68,
+        subtract=!t&&offset>0x300,count=subtract?3:2,shift=subtract?3:2,
+        delta=t?12:count*(1<<shift)*(subtract?-1:1),
+        pool=variant==="pc-base"?load+8+delta:p+0xa0,base=pool-delta;
+    const tag=n=>n|Number(t),witness=pool+(subtract?-4:4),body=[p,baseProducer,index,load],
+        encodedIndex=(t?12:count)+Number(variant==="unaligned");
+    if(t){
+        const r=offset>0x300?4:1,d=offset>0x300?r:2,b=offset>0x300?7:0;
+        f.thumbBCC(p,variant==="unknown-base"?index:variant==="unknown-index"?load:target);
+        f.h(baseProducer,0xa000|(b<<8)|((base-((baseProducer+4)&~3))>>2));
+        f.h(index,0x2000|(r<<8)|encodedIndex);
+        f.h(load,(variant==="byte"?0x5c00:0x5800)|(r<<6)|(b<<3)|d);
+        f.h(xfer,0x4700|(d<<3));body.push(xfer);
+        f.thumbB(target,target);f.thumbB(decoy,decoy);
+    }else{
+        const b=variant==="pc-base"?15:subtract?6:0,r=subtract?5:1,cond=subtract?1:14;
+        f.armB(p,variant==="overlap"?pool:variant==="unknown-base"?index:variant==="unknown-index"?load:target,1);
+        f.w(baseProducer,variant==="pc-base"?0xe1a00000:variant==="alias"?0xe3a0040a|(b<<12):
+            0xe28f0000|(b<<12)|(base-baseProducer-8));
+        f.w(index,0xe3a00000|(r<<12)|encodedIndex);
+        f.w(load,(cond<<28)|(variant==="post-index"?0x0610f000:0x0710f000)|(subtract?0:0x00800000)|(b<<16)|(shift<<7)|
+            (variant==="pc-index"?15:r)|(variant==="writeback"?0x00200000:0)|
+            (variant==="shift-register"?0x10:variant==="other-shift"?0x20:0)|
+            (variant==="byte"?0x00400000:0));
+        // Put a real unaligned base in Rn; a scaled index alone cannot do it.
+        if(variant==="unaligned")f.w(baseProducer,0xe28f0000|(b<<12)|(base-baseProducer-8+1));
+        f.armB(target,target);f.armB(decoy,decoy);f.armB(resume,resume);
+    }
+    const value=target|(t?1:3);
+    f.w(pool,variant==="overlap"?0xeafffffe:value);f.w(witness,tag(decoy));
+    const blocks=[...(t?[f.blocks[0]]:[]),f.row(p,t,body),f.row(target,t,[target]),f.row(decoy,t,[decoy])];
+    if(!t)blocks.push(f.row(resume,false,[resume]));
+    if(variant==="overlap")blocks.push(f.row(pool,false,[pool]));
+    return {...f,blocks,load:tag(load),xfer:tag(xfer),target:tag(target),decoy:tag(decoy),resume,pool,value};
+}
+const indexedTableLayouts=[[0x20,false],[0x400,false],[0xc0,false,"pc-base"],[0x60,true],[0x420,true]];
+for(const [offset,t,variant] of indexedTableLayouts){
+    const f=indexedTableFixture(offset,t,variant),before=analyze(f.rom,f.root,f.blocks),
+        after=analyze(f.rom,f.root,f.blocks,{sparseInventory:true,derivedWordLoads:true});
+    assert(!before.indirectExamples.some(e=>e.from===f.xfer));
+    assert(after.derivedWordReadExamples.some(e=>e.key===f.load&&e.address===f.pool&&e.value===f.value));
+    const edge=after.indirectExamples.find(e=>e.from===f.xfer);
+    assert.equal(edge?.key,f.target);assert(!rooted(after,f.decoy));assert.equal(after.admission,false);
+    if(!t)assert.equal(edge.mechanism,"ldr-pc");
+    if(!t&&offset>0x300)assert(rooted(after,f.resume),"predicated LDR PC bypass missing");
+}
+for(const [t,variant,reason] of [
+    [false,"unknown-base","unknown-derived-word-base"],[false,"unknown-index","unknown-derived-word-base"],
+    [false,"unaligned","unaligned-derived-word"],[false,"alias","noncanonical-derived-word"],
+    [false,"byte","unsupported-rooted-transfer"],[false,"writeback","unsupported-rooted-transfer"],
+    [false,"post-index","unsupported-rooted-transfer"],
+    [false,"shift-register","unsupported-rooted-transfer"],[false,"other-shift","unsupported-rooted-transfer"],
+    [false,"pc-index","unsupported-rooted-transfer"],
+    [true,"unknown-base","unknown-derived-word-base"],[true,"unknown-index","unknown-derived-word-base"],
+    [true,"unaligned","unaligned-derived-word"],[true,"byte","unsupported-rooted-transfer"],
+]){
+    const f=indexedTableFixture(0x80,t,variant),
+        r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true,sparseInventory:true});
+    const site=t&&variant==="byte"?f.xfer:f.load;
+    assert(unresolved(r,site,reason),JSON.stringify({t,variant,r}));
+    // The unknown paths have a valid sibling. An unresolved result even
+    // after a successful sibling proves it did not borrow that witness.
+    if(!variant.startsWith("unknown-"))assert(!r.indirectExamples.some(e=>e.from===f.xfer));
+    assert(!rooted(r,f.decoy));assert.equal(r.admission,false);
+}
+{
+    const f=indexedTableFixture(0x40,false,"overlap"),
+        r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true,sparseInventory:true});
+    assert.equal(r.reason,"rooted-code-literal-overlap");assert.equal(r.admission,false);
+}
 const tableLayouts=[[0x80,"arm-positive"],[0x440,"arm-negative"],[0x40,"thumb"],[0x380,"thumb"]];
 for(const [offset,kind] of tableLayouts){
     const f=tableFixture(offset,kind);
@@ -709,6 +781,27 @@ try{
         for(const p of files(base))
             assert.deepEqual(fs.readFileSync(path.join(base,p)),fs.readFileSync(path.join(test,p)),p);
     }
+    for(const [offset,t,variant] of indexedTableLayouts){
+        const f=indexedTableFixture(offset,t,variant),stem=path.join(root,"indexed-"+offset),profile=path.join(root,"empty.json");
+        fs.writeFileSync(stem+".gba",f.rom);
+        const run=(suffix,...flags)=>{
+            const dir=stem+suffix,report=dir+".json",result=spawnSync(process.execPath,
+                [path.join(__dirname,"..","recompiler.js"),stem+".gba","96","--java-dir",dir,
+                "--profile",profile,"--no-cartridge","--audit",report,"--audit-rooted-rom-cfg",...flags],
+                {encoding:"utf8"});
+            assert.equal(result.status,0,result.stderr);
+            return [dir,JSON.parse(fs.readFileSync(report,"utf8")).codeDiscovery.rootedRomCfg];
+        };
+        const [base,before]=run("-base");
+        const [test,after]=run("-derived","--audit-rooted-derived-loads","--audit-rooted-sparse-inventory");
+        assert(!before.indirectExamples.some(e=>e.from===f.xfer));
+        assert(after.derivedWordReadExamples.some(e=>e.key===f.load&&e.address===f.pool&&e.value===f.value));
+        assert(after.indirectExamples.some(e=>e.from===f.xfer&&e.key===f.target),JSON.stringify(after));
+        assert(!rooted(after,f.decoy));assert.equal(after.admission,false);
+        assert.deepEqual(files(base),files(test));
+        for(const name of files(base))
+            assert.deepEqual(fs.readFileSync(path.join(base,name)),fs.readFileSync(path.join(test,name)),name);
+    }
     for(const [offset,kind] of tableLayouts){
         const f=tableFixture(offset,kind),stem=path.join(root,"table-"+offset),profile=path.join(root,"empty.json");
         fs.writeFileSync(stem+".gba",f.rom);
@@ -859,4 +952,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 41 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares and ARM/Thumb LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 51 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares, ARM/Thumb indexed word tables, and ARM/Thumb LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");

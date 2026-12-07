@@ -249,11 +249,13 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 // infers a value from the write.
                 next(fall,key,"sequential",registers);
             }
-            else if(derivedWordLoads&&(op&0xf800)===0x6800){
-                // Thumb LDR Rd,[Rn,#imm5*4] may load a pointer from a
-                // known pool/table. Unknown paths must not inherit it.
-                const dst=op&7,base=registers[(op>>>3)&7],offset=((op>>>6)&31)*4;
-                const value=derivedWord(key,base===undefined?undefined:base+offset);
+            else if(derivedWordLoads&&((op&0xf800)===0x6800||(op&0xfe00)===0x5800)){
+                // Thumb word LDR with an immediate or low-register index.
+                // Loading a pointer is diagnostic, not resource admission.
+                const dst=op&7,base=registers[(op>>>3)&7],
+                    offset=(op&0xf800)===0x6800?((op>>>6)&31)*4:registers[(op>>>6)&7];
+                const address=base===undefined||offset===undefined?undefined:(base+offset)>>>0;
+                const value=derivedWord(key,address);
                 next(fall,key,"sequential",set(registers,dst,value));
             }
             else if(derivedWordLoads&&(op&0xf000)===0xc000){
@@ -349,12 +351,17 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
             // ARM STR/STRB immediate without writeback; executing it and
             // skipping it preserve the same general-register state.
             next(fall,key,"sequential",registers);
-        }else if(derivedWordLoads&&cond<15&&(op&0x0f700000)===0x05100000){
-            // ARM pre-indexed immediate word LDR, no writeback. R15
-            // destination stays ARM (unlike BX) and aligns down to a word.
+        }else if(derivedWordLoads&&cond<15&&((op&0x0f700000)===0x05100000||
+                  ((op&0x0f700070)===0x07100000&&(op&15)!==15))){
+            // ARM pre-indexed word LDR, no writeback. Register offsets
+            // initially cover only LSL immediate (including no shift).
+            // R15 destination stays ARM and aligns down to a word.
             const rn=(op>>>16)&15,dst=(op>>>12)&15,base=rn===15?p+8:registers[rn],
-                delta=(op&0x00800000?1:-1)*(op&4095);
-            const address=base===undefined?undefined:base+delta,value=derivedWord(key,address);
+                index=op&0x02000000?registers[op&15]:op&4095,
+                magnitude=index===undefined?undefined:
+                    op&0x02000000?(index<<((op>>>7)&31))>>>0:index;
+            const address=base===undefined||magnitude===undefined?undefined:
+                (base+((op&0x00800000)?magnitude:-magnitude))>>>0,value=derivedWord(key,address);
             if(dst===15){
                 if(value!==undefined){
                     const target=(value&~3)>>>0;
