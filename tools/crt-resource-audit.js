@@ -644,6 +644,17 @@ function initializeRanges(rom){
     return plans;
 }
 
+// The DMA address register retains its original bus address. Only use this
+// single, non-wrapping WRAM interval for ownership and canonical code roots.
+function dmaCodeDestination(address,bytes){
+    const region=address>>>24;
+    if(region!==2&&region!==3)return null;
+    const limit=region===2?0x40000:0x7ffc,mask=region===2?0x3ffff:0x7fff;
+    const offset=address&mask;
+    return (address&3)||bytes<4||bytes>0x2000||(bytes&3)||
+        offset+bytes>limit?null:(region<<24)|offset;
+}
+
 // Associate a direct startup CpuSet/CpuFastSet bank (including a proven second
 // stage) with the veneers that export its RAM entry points. A candidate
 // is not dispatched until its reachable code and literal roles are proved.
@@ -753,16 +764,16 @@ function discoverArmStartupBanks(rom,initializers=initializeRanges(rom)){
         }
         return sites.length<=65536?sites:[];
     };
-    const armDmaPlan=(p,start,pools,source,dest,control,dma,argumentsFrom)=>{
+    const armDmaPlan=(p,start,pools,source,dmaDest,control,dma,argumentsFrom)=>{
         const mode=control>>>16;
-        if(mode!==0x8000&&mode!==0x8400||(source|dest)&3)return null;
-        const bytes=(control&65535)*(mode===0x8400?4:2),limit=dest>=0x02000000&&dest<0x02040000?
-            0x02040000:dest>=0x03000000&&dest<0x03007ffc?0x03007ffc:0;
-        if(bytes<4||bytes>0x2000||(bytes&3)||dest+bytes>limit||!fit(source-ROM,bytes)||
+        if(mode!==0x8000&&mode!==0x8400||(source&3))return null;
+        const bytes=(control&65535)*(mode===0x8400?4:2),dest=dmaCodeDestination(dmaDest,bytes);
+        if(dest===null||!fit(source-ROM,bytes)||
             overlaps(source-ROM,bytes,start,p+4-start)||
             pools.some(pool=>overlaps(source-ROM,bytes,pool,4)||overlaps(start,p+4-start,pool,4)))return null;
         const entryPoints=exportedRamEntries(rom,source,dest,bytes);
-        return entryPoints.length?{source,dest,bytes,control,site:ROM+p,entryPoints,dma,mechanism:"DMA3",argumentsFrom}:null;
+        return entryPoints.length?{source,dest,bytes,control,site:ROM+p,entryPoints,
+            ...(dmaDest!==dest?{dmaDest}:{}),dma,mechanism:"DMA3",argumentsFrom}:null;
     };
     for(const p of armSites(0xffd00000,0xe8800000,0xd0)){
         const op=w(p),base=op>>>16&15,writeback=(op&0x200000)!==0,regs=[];
@@ -1738,7 +1749,7 @@ function emitJava(dir,plans,initializers=[],armBanks=[]){
         }
         if(p.dma){
             const {base,value,stm,writeback,half}=p.dma;
-            const data=`${hex(p.source)},${hex(p.dest)},${hex(p.control)},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}}`;
+            const data=`${hex(p.source)},${hex(p.dmaDest??p.dest)},${hex(p.control)},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}}`;
             if(stm)out.push(`static boolean armBank${i}(Game g){return g.writeProvenDmaRamStm(${base},${stm.join(",")},${writeback},${data});}`);
             else out.push(`static boolean armBank${i}(Game g){return g.${half?"writeProvenDmaRamHalf":"writeProvenDmaRamBank"}(g.R[${base}]+${half?10:8},g.R[${value}],${data});}`);
             continue;

@@ -1732,10 +1732,21 @@ public final class Game {
         if(register!=0x040000de||(written&65535)!=(control>>>16)||raw16(io,0xdc)!=(control&65535))return false;
         return commitProvenDmaRamBank(true,source,dest,control,spans,offsets,values);
     }
+    private static int dmaCodePhysicalDestination(int dest,int bytes){
+        // Only a single contiguous, aligned WRAM interval; the vector slot
+        // is never part of a typed DMA bank, even through an IWRAM mirror.
+        int region=dest>>>24;
+        if(region!=2&&region!=3)return -1;
+        int offset=dest&(region==2?0x3ffff:0x7fff);
+        int limit=region==2?0x40000:0x7ffc;
+        return (dest&3)!=0||bytes<4||bytes>0x8000||(bytes&3)!=0||offset+bytes>limit?
+            -1:(region<<24)|offset;
+    }
     private boolean commitProvenDmaRamBank(boolean half,int source,int dest,int control,int[] spans,int[] offsets,int[] values){
         int mode=control>>>16;
         if(!Program.NO_CARTRIDGE||typedDmaSrc!=-1||dmaRunning[3]||
             mode!=0x8000&&mode!=0x8400||rw(0x040000d4)!=source||rw(0x040000d8)!=dest||
+            dmaCodePhysicalDestination(dest,(control&65535)*(mode==0x8400?4:2))<0||
             (raw16(io,0xde)&0x8000)!=0)return false;
         typedDmaSrc=source;typedDmaDst=dest;typedDmaControl=control;
         typedDmaSpans=spans;typedDmaOffsets=offsets;typedDmaValues=values;
@@ -2006,7 +2017,7 @@ public final class Game {
             }
             if(i==3&&typedDmaSrc!=-1&&c==(typedDmaControl>>>16)&&s==typedDmaSrc&&d==typedDmaDst&&count==(typedDmaControl&0xffff)){
                 final int bytes=count*unit;
-                installTypedRamBank(d,bytes,typedDmaSpans,typedDmaOffsets,typedDmaValues);
+                installTypedRamBank(dmaCodePhysicalDestination(d,bytes),bytes,typedDmaSpans,typedDmaOffsets,typedDmaValues);
                 dmaSrc[i]=s+bytes;dmaDst[i]=d+bytes;
                 put16(io,ch+10,c&0x7fff);
                 return;
