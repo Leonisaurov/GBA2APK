@@ -177,3 +177,11 @@ vacío y auditoría. No admite destinos ejecutables nuevos ni cambia la Fábrica
 o la configuración predeterminada. Los casos sin prueba conservan el código
 
 original; este alcance no demuestra todos los productores de recursos.
+
+La opción `--audit-rooted-derived-loads` (junto con `--audit-rooted-rom-cfg`)
+diagnostica lectores de palabras alineadas de ROM canónica: ARM LDR inmediato
+sin writeback, incluyendo destino PC que conserva modo ARM, y Thumb LDR
+inmediato con base conocida. No concede propiedad al dato ni destinos
+ejecutables. Una ruta con base desconocida se conserva como abierta; lecturas
+desalineadas y espejos no se infieren. Este modo no cambia la salida Java
+ni se usa como prueba para la admisión de otros módulos.

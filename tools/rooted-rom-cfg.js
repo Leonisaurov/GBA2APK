@@ -7,9 +7,9 @@ const BASE=0x08000000, HEADER=0xc0, LIMIT=32768;
 const stamp=/^\s*\/\* 0x([0-9a-f]+):/;
 const signed=(v,n)=>v<<(32-n)>>(32-n);
 const tagged=(p,t)=>p+Number(t);
-function analyze(rom,entry,blocks){
+function analyze(rom,entry,blocks,{derivedWordLoads=false}={}){
     const scope="structural original-ROM edges before pointer sweep; no executable or resource admission";
-    const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),indirect=new Map(),linkedReturns=new Map();
+    const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),derivedWords=new Map(),indirect=new Map(),linkedReturns=new Map();
     const modeOverlaps=[];
     let modeOverlapCount=0;
     const result=reason=>({scope,status:(reason||unknown.size)?"indeterminate":"closed-within-model",reason:reason??null,
@@ -18,6 +18,8 @@ function analyze(rom,entry,blocks){
         returnCandidates:returnCandidates.size,indirectEdges:indirect.size,
         indirectExamples:[...indirect.values()].slice(0,32),
         linkedReturnEdges:linkedReturns.size,linkedReturnExamples:[...linkedReturns.values()].slice(0,32),unresolved:unknown.size,literalWords:literalWords.size,
+        ...(derivedWordLoads?{derivedWordReads:derivedWords.size,
+            derivedWordReadExamples:[...derivedWords.values()].slice(0,32)}:{}),
         unresolvedExamples:[...unknown.values()].slice(0,32),rootedExamples:[...rooted.values()].slice(0,32),
         returnCandidateExamples:[...returnCandidates.values()].slice(0,32),admission:false});
     if(!Buffer.isBuffer(rom)||rom.length<HEADER+4||!Array.isArray(blocks))return result("input-shape");
@@ -100,6 +102,15 @@ function analyze(rom,entry,blocks){
         returnCandidates.set(from,{from,key,kind:"return-candidate"});
         opaque(key,"unproved-call-continuation",from);
     }
+    function derivedWord(key,address){
+        if(address===undefined){opaque(key,"unknown-derived-word-base",key);return;}
+        if(!fit(address,4)){opaque(key,"noncanonical-derived-word",key);return;}
+        if(address&3){opaque(key,"unaligned-derived-word",key);return;}
+        const value=w(address);
+        literalWords.add(address);
+        derivedWords.set(key+":"+address,{key,address,value});
+        return value;
+    }
     const armImmediate=op=>{
         const rotate=2*((op>>>8)&15),imm=op&255;
         return ((imm>>>rotate)|(imm<<(32-rotate)))>>>0;
@@ -174,6 +185,13 @@ function analyze(rom,entry,blocks){
             else if((op&0xf800)===0x2000)
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,op&255));
             else if((op&0xf800)===0x2800)next(fall,key,"sequential",registers); // CMP imm8
+            else if(derivedWordLoads&&(op&0xf800)===0x6800){
+                // Thumb LDR Rd,[Rn,#imm5*4] may load a pointer from a
+                // known pool/table. Unknown paths must not inherit it.
+                const dst=op&7,base=registers[(op>>>3)&7],offset=((op>>>6)&31)*4;
+                const value=derivedWord(key,base===undefined?undefined:base+offset);
+                next(fall,key,"sequential",set(registers,dst,value));
+            }
             else if(linear(op,true))next(fall,key,"sequential");
             else opaque(key,"unsupported-rooted-transfer",key);
             continue;
@@ -193,6 +211,20 @@ function analyze(rom,entry,blocks){
             if(!fit(pool,4)||(pool&3)){opaque(key,"unproved-arm-literal-read",key);continue;}
             literalWords.add(pool);
             next(fall,key,"sequential",set(registers,reg,w(pool)));
+        }else if(derivedWordLoads&&cond<15&&(op&0x0f700000)===0x05100000){
+            // ARM pre-indexed immediate word LDR, no writeback. R15
+            // destination stays ARM (unlike BX) and aligns down to a word.
+            const rn=(op>>>16)&15,dst=(op>>>12)&15,base=rn===15?p+8:registers[rn],
+                delta=(op&0x00800000?1:-1)*(op&4095);
+            const address=base===undefined?undefined:base+delta,value=derivedWord(key,address);
+            if(dst===15){
+                if(value!==undefined){
+                    const target=(value&~3)>>>0;
+                    indirect.set(key+":"+target,{from:key,key:target,operand:value,address,mechanism:"ldr-pc"});
+                    next(target,key,"memory-ldr-pc-target",registers);
+                }
+            }else next(fall,key,"sequential",set(registers,dst,value));
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(cond<15&&((op&0x0fff0000)===0x028f0000||(op&0x0fff0000)===0x024f0000)
                   &&(op>>>12&15)!==15){
             // ARM ADR is ADD/SUB (immediate, S=0) from architectural PC+8.

@@ -74,6 +74,9 @@ if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
 const auditRootedCfg=process.argv.includes("--audit-rooted-rom-cfg");
 if(auditRootedCfg&&(!auditPath||!noCartridge))
   throw Error("--audit-rooted-rom-cfg requiere Java sin cartucho y --audit");
+const auditRootedDerivedLoads=process.argv.includes("--audit-rooted-derived-loads");
+if(auditRootedDerivedLoads&&!auditRootedCfg)
+  throw Error("--audit-rooted-derived-loads requiere --audit-rooted-rom-cfg");
 let rootedCfgReport=null;
 const typedCountedBiosArg=process.argv.includes("--typed-thumb-counted-bios-source");
 const typedDescriptorBiosArg=process.argv.includes("--typed-thumb-rooted-descriptor");
@@ -2710,8 +2713,10 @@ if (javaDir) {
   if (top.length > 1) console.error(`[recomp] semillas forzadas: ${top.length - 1}`);
   drain(top,undefined,"entry-and-proven-roots");
   if(auditRootedCfg||typedCountedBiosArg){
-    const boot=require("./rooted-rom-cfg").analyze(rom,entryTarget,blocks);
-    if(auditRootedCfg)rootedCfgReport=boot;
+    const cfg=require("./rooted-rom-cfg");
+    const boot=typedCountedBiosArg||!auditRootedDerivedLoads?cfg.analyze(rom,entryTarget,blocks):null;
+    if(auditRootedCfg)rootedCfgReport=auditRootedDerivedLoads?
+      cfg.analyze(rom,entryTarget,blocks,{derivedWordLoads:true}):boot;
     if(typedCountedBiosArg)typedCountedBiosBoot=boot;
   }
 }

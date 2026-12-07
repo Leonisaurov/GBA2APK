@@ -372,6 +372,72 @@ for(const [kind,variant,reason,hasEdge] of [
     assert.equal(r.status,"indeterminate");assert.equal(r.admission,false);assert.equal(r.linkedReturnEdges,0);
     if(variant==="missing"||variant==="suffix")assert(!rooted(r,x.target));
 }
+// Independent tables: an aligned word is proved by numeric address, not by
+// being the next literal in a familiar compiler's one exact corridor.
+function tableFixture(offset,kind,variant="known"){
+    const f=fixture(offset),t=kind==="thumb",p=t?f.thumb:f.root;
+    const producer=p+(t?2:4),load=producer+(t?2:4),to=p+0x54;
+    const pool=p+0x98,delta=t?12:kind==="arm-negative"?-12:20,base=pool-delta;
+    const reg=t?5:kind==="arm-negative"?7:3,dst=2;
+    const resume=load+(t?4:4),xfer=t?load+2:load,tag=p=>p|Number(t);
+    const rows=t?[f.blocks[0]]:[];
+    if(t){
+        f.thumbBCC(p,to);
+        f.h(producer,variant==="unknown"?0x46c0:0xa000|(reg<<8)|((base-((producer+4)&~3))>>2));
+        f.h(load,0x6800|((delta>>2)<<6)|(reg<<3)|dst);
+        f.h(xfer,0x4700|(dst<<3));
+        f.thumbB(to,to);
+        if(variant==="join")f.thumbBCC(p,load);
+    }else{
+        f.armB(p,variant==="overlap"?pool:to,1);
+        const addr=variant==="alias"?0x0a000000:base;
+        const bias=addr+Number(variant==="unaligned")-producer-8;
+        // Alias control uses an architecturally legal ARM rotated MOV rather
+        // than a special synthetic register state.
+        f.w(producer,variant==="unknown"?0xe1a00000:variant==="alias"?0xe3a00000|(reg<<12)|0x40a:
+            (bias>=0?0xe28f0000:0xe24f0000)|(reg<<12)|Math.abs(bias));
+        const cond=variant==="conditional"?1:14;
+        f.w(load,(cond<<28)|(delta>=0?0x05900000:0x05100000)|(reg<<16)|0xf000|Math.abs(delta)|
+            (variant==="writeback"?0x00200000:0));
+        f.armB(resume,resume);f.armB(to,to);
+    }
+    // ARM LDR PC aligns instead of interworking, even with an odd word.
+    f.w(pool,variant==="overlap"?0xeafffffe:t?to|1:to|3);
+    rows.push(f.row(p,t,[p,producer,load,...(t?[xfer]:[])]),f.row(to,t,[to]));
+    if(!t)rows.push(f.row(resume,false,[resume]));
+    if(!t&&variant==="overlap")rows.push(f.row(pool,false,[pool]));
+    return {...f,blocks:rows,load:tag(load),xfer:tag(xfer),target:tag(to),resume,pool,value:t?to|1:to|3};
+}
+const tableLayouts=[[0x80,"arm-positive"],[0x440,"arm-negative"],[0x40,"thumb"],[0x380,"thumb"]];
+for(const [offset,kind] of tableLayouts){
+    const f=tableFixture(offset,kind);
+    const baseline=analyze(f.rom,f.root,f.blocks);
+    assert(!baseline.indirectExamples.some(e=>e.from===f.xfer));
+    assert.equal(baseline.derivedWordReads,undefined);
+    const r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+    assert(r.derivedWordReadExamples.some(e=>e.key===f.load&&e.address===f.pool&&e.value===f.value),JSON.stringify(r));
+    const edge=r.indirectExamples.find(e=>e.from===f.xfer&&e.key===f.target);
+    assert(edge);if(kind!=="thumb")assert.equal(edge.mechanism,"ldr-pc");
+    assert.equal(r.status,"closed-within-model",JSON.stringify(r));assert.equal(r.admission,false);
+}
+for(const [kind,variant,reason] of [
+    ["arm-positive","unknown","unknown-derived-word-base"],
+    ["arm-positive","unaligned","unaligned-derived-word"],
+    ["arm-positive","alias","noncanonical-derived-word"],
+    ["arm-negative","writeback","unsupported-rooted-transfer"],
+    ["thumb","unknown","unknown-derived-word-base"],
+    ["thumb","join","unknown-derived-word-base"],
+    ["arm-positive","overlap","rooted-code-literal-overlap"]
+]){
+    const f=tableFixture(0x100,kind,variant),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+    assert(r.reason===reason||r.unresolvedExamples.some(e=>e.reason===reason),JSON.stringify(r));
+    assert.equal(r.status,"indeterminate");assert.equal(r.admission,false);
+    assert.equal(r.indirectExamples.some(e=>e.from===f.xfer&&e.key===f.target),variant==="join",variant);
+}
+{
+    const f=tableFixture(0x80,"arm-negative","conditional"),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+    assert(rooted(r,f.resume)&&r.indirectExamples.some(e=>e.from===f.xfer&&e.key===f.target));
+}
 const root=fs.mkdtempSync(path.join(os.tmpdir(),"rooted-rom-cfg-"));
 try{
     for(const offset of [0,0x440]){
@@ -395,6 +461,25 @@ try{
         assert.deepEqual(files(dir),files(plain));
         for(const file of files(dir))
             assert.deepEqual(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(plain,file)),file);
+    }
+    for(const [offset,kind] of tableLayouts){
+        const f=tableFixture(offset,kind),stem=path.join(root,"table-"+offset),profile=path.join(root,"empty.json");
+        fs.writeFileSync(stem+".gba",f.rom);
+        function run(suffix,...flags){
+            const directory=stem+suffix,report=directory+".json";
+            const r=spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),stem+".gba","96",
+                "--java-dir",directory,"--no-cartridge","--profile",profile,"--audit",report,...flags],{encoding:"utf8"});
+            assert.equal(r.status,0,r.stderr);
+            return [directory,JSON.parse(fs.readFileSync(report,"utf8")).codeDiscovery.rootedRomCfg];
+        }
+        const [older,original]=run("-base","--audit-rooted-rom-cfg");
+        const [newer,extended]=run("-derived","--audit-rooted-rom-cfg","--audit-rooted-derived-loads");
+        assert.equal(original.derivedWordReads,undefined);
+        assert(extended.derivedWordReadExamples.some(e=>e.key===f.load&&e.address===f.pool),JSON.stringify(extended));
+        assert(extended.indirectExamples.some(e=>e.from===f.xfer&&e.key===f.target),JSON.stringify(extended));
+        assert.deepEqual(files(older),files(newer));
+        for(const file of files(older))
+            assert.deepEqual(fs.readFileSync(path.join(older,file)),fs.readFileSync(path.join(newer,file)),file);
     }
     for(const [offset,t] of [[0x60,false],[0x490,true]]){
         const f=linkedFixture(offset,t),rom=path.join(root,"link-"+offset+".gba"),
@@ -515,4 +600,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 17 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic holdouts and cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 25 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, cross-mode byte overlap/unsupported/missing/alias/suffix controls");
