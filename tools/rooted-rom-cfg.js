@@ -7,13 +7,15 @@ const BASE=0x08000000, HEADER=0xc0, LIMIT=32768;
 const stamp=/^\s*\/\* 0x([0-9a-f]+):/;
 const signed=(v,n)=>v<<(32-n)>>(32-n);
 const tagged=(p,t)=>p+Number(t);
-function analyze(rom,entry,blocks,{derivedWordLoads=false}={}){
+function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}={}){
     const scope="structural original-ROM edges before pointer sweep; no executable or resource admission";
     const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),derivedWords=new Map(),indirect=new Map(),linkedReturns=new Map();
     const modeOverlaps=[];
+    let indexedBlocks=0,inspectedBlocks=0;
     let modeOverlapCount=0;
     const result=reason=>({scope,status:(reason||unknown.size)?"indeterminate":"closed-within-model",reason:reason??null,
         crossModeOverlapPairs:modeOverlapCount,crossModeOverlapExamples:modeOverlaps,
+        ...(sparseInventory?{inventoryMode:"root-demand",indexedBlocks,inspectedBlocks}:{}),
         decodedSites:sites.size,rootedSites:rooted.size,unrootedSites:sites.size-rooted.size,
         returnCandidates:returnCandidates.size,indirectEdges:indirect.size,
         indirectExamples:[...indirect.values()].slice(0,32),
@@ -29,22 +31,29 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false}={}){
     const head=w(BASE);
     if(head>>>24!==0xea||entry!==BASE+8+4*signed(head&0xffffff,24)||!fit(entry,4))return result("header-root");
     if(blocks.length>LIMIT)return result("inventory-budget");
-    let count=0;
-    for(const block of blocks){
+    let count=0,linesRead=0,inventoryBudget=false;
+    function describe(block){
         if(!block||block.aliasOf!==undefined||block.auditRoot==="pointer-scan"||
-            !Number.isSafeInteger(block.key)||!Array.isArray(block.lines))continue;
-        const t=!!(block.key&1),unit=t?2:4;
-        let p=block.key-Number(t);
-        if(p%unit||!fit(p,unit))continue;
+            !Number.isSafeInteger(block.key)||!Array.isArray(block.lines))return null;
+        const t=!!(block.key&1),unit=t?2:4,start=block.key-Number(t);
+        if(start%unit||!fit(start,unit)||!block.lines.length)return null;
+        // Any valid emitted stamp can cover at most four physical bytes.
+        // No complete advance through later stamps without the earlier ones.
+        return {block,t,unit,start,end:Math.min(end,start+4*block.lines.length)};
+    }
+    function inspect({block,t,unit,start}){
+        inspectedBlocks++;
+        let p=start;
         for(const line of block.lines){
+            if(sparseInventory&&++linesRead>8*LIMIT){inventoryBudget=true;return;}
             const m=typeof line==="string"&&stamp.exec(line);
             if(!m)continue;
-            if(++count>LIMIT)return result("inventory-budget");
+            if(++count>LIMIT){inventoryBudget=true;return;}
             if(!fit(p,unit)||parseInt(m[1],16)!==p||p===block.auditUnsupported)break;
             let n=unit;
             if(t){
                 const op=h(p)&0xf800;
-                if(op===0xf800)break; // explicit second-half entries remain open
+                if(op===0xf800)break;
                 if(op===0xf000){
                     if(!fit(p,4)||(h(p+2)&0xf800)!==0xf800)break;
                     n=4;
@@ -53,6 +62,54 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false}={}){
             sites.set(tagged(p,t),{p,t,n});
             p+=n;
         }
+    }
+    let siteAt=key=>sites.get(key);
+    if(!sparseInventory){
+        for(const block of blocks){
+            const range=describe(block);
+            if(range)inspect(range);
+            if(inventoryBudget)return result("inventory-budget");
+        }
+    }else{
+        // Index only block metadata. The tree covers a conservative
+        // physical extent, without parsing stamp text in unrelated blocks.
+        // All possible owners of a reached address (not just a preferred
+        // block) are visited; original instruction boundaries decide membership.
+        const ranges=[[],[]];
+        for(const block of blocks){
+            const range=describe(block);
+            if(range){ranges[Number(range.t)].push(range);indexedBlocks++;}
+        }
+        function tree(ranges){
+            ranges.sort((a,b)=>a.start-b.start);
+            function node(lo,hi){
+                if(lo===hi)return null;
+                const mid=(lo+hi)>>>1,item=ranges[mid],
+                    left=node(lo,mid),right=node(mid+1,hi);
+                return {item,left,right,min:left?.min??item.start,
+                    max:Math.max(item.end,left?.max??0,right?.max??0)};
+            }
+            return node(0,ranges.length);
+        }
+        const trees=ranges.map(tree),lookedUp=new Set();
+        let examinedNodes=0;
+        function visit(node,p){
+            if(!node||p<node.min||p>=node.max||inventoryBudget)return;
+            if(++examinedNodes>16*LIMIT){inventoryBudget=true;return;}
+            const {item,left,right}=node;
+            if(!item.inspected&&p>=item.start&&p<item.end){
+                item.inspected=true;
+                inspect(item);
+            }
+            visit(left,p);visit(right,p);
+        }
+        siteAt=key=>{
+            if(!lookedUp.has(key)){
+                lookedUp.add(key);
+                visit(trees[key&1],key-(key&1));
+            }
+            return sites.get(key);
+        };
     }
     // This whitelist is of encoding families with ordinary sequential PC
     // semantics, not of addresses or stock title labels. Everything else
@@ -147,7 +204,8 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false}={}){
     }
     next(entry,null,"header-arm-b");
     for(let i=0;i<queue.length;i++){
-        const {key,from,kind,registers}=queue[i],s=sites.get(key);
+        const {key,from,kind,registers}=queue[i],s=siteAt(key);
+        if(inventoryBudget)break;
         if(!s){opaque(key,"missing-decoded-entry",from);continue;}
         if(!rooted.has(key))rooted.set(key,{key,from,kind,width:s.n});
         const {p,t,n}=s,fall=tagged(p+n,t),op=t?h(p):w(p);
@@ -185,6 +243,12 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false}={}){
             else if((op&0xf800)===0x2000)
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,op&255));
             else if((op&0xf800)===0x2800)next(fall,key,"sequential",registers); // CMP imm8
+            else if(derivedWordLoads&&[0x6000,0x7000,0x8000].includes(op&0xf800)){
+                // Thumb STR/STRB/STRH immediate does not change register
+                // provenance. This graph neither simulates the bus nor
+                // infers a value from the write.
+                next(fall,key,"sequential",registers);
+            }
             else if(derivedWordLoads&&(op&0xf800)===0x6800){
                 // Thumb LDR Rd,[Rn,#imm5*4] may load a pointer from a
                 // known pool/table. Unknown paths must not inherit it.
@@ -211,6 +275,11 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false}={}){
             if(!fit(pool,4)||(pool&3)){opaque(key,"unproved-arm-literal-read",key);continue;}
             literalWords.add(pool);
             next(fall,key,"sequential",set(registers,reg,w(pool)));
+        }else if(derivedWordLoads&&cond<15&&(op&0x0f300000)===0x05000000&&
+                  ((op>>>16)&15)!==15&&((op>>>12)&15)!==15){
+            // ARM STR/STRB immediate without writeback; executing it and
+            // skipping it preserve the same general-register state.
+            next(fall,key,"sequential",registers);
         }else if(derivedWordLoads&&cond<15&&(op&0x0f700000)===0x05100000){
             // ARM pre-indexed immediate word LDR, no writeback. R15
             // destination stays ARM (unlike BX) and aligns down to a word.
@@ -260,6 +329,7 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false}={}){
             }
         }
     }
+    if(inventoryBudget)return result("inventory-budget");
     if(budget)return result("register-state-budget");
     // A continuation independently reached by a genuine edge is rooted;
     // the response still lists the call-site hypothesis separately.

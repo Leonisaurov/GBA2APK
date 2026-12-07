@@ -185,3 +185,10 @@ inmediato con base conocida. No concede propiedad al dato ni destinos
 ejecutables. Una ruta con base desconocida se conserva como abierta; lecturas
 desalineadas y espejos no se infieren. Este modo no cambia la salida Java
 ni se usa como prueba para la admisión de otros módulos.
+
+`--audit-rooted-sparse-inventory` se combina con `--audit-rooted-rom-cfg`.
+Indexa los límites posibles de cada bloque y examina las instrucciones cuando
+una ruta raíz llega a esa zona. El conteo del modo `root-demand` describe
+sitios examinados, no todo el cartucho. El tope de sitios sigue igual;
+agotarlo se reporta como indeterminado. No modifica la salida Java, el modo
+predeterminado ni la evidencia que usa la traducción para admitir código.

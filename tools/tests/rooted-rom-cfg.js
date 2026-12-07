@@ -376,7 +376,7 @@ for(const [kind,variant,reason,hasEdge] of [
 // being the next literal in a familiar compiler's one exact corridor.
 function tableFixture(offset,kind,variant="known"){
     const f=fixture(offset),t=kind==="thumb",p=t?f.thumb:f.root;
-    const producer=p+(t?2:4),load=producer+(t?2:4),to=p+0x54;
+    const unit=t?2:4,producer=p+unit,store=producer+unit,load=store+unit,to=p+0x54;
     const pool=p+0x98,delta=t?12:kind==="arm-negative"?-12:20,base=pool-delta;
     const reg=t?5:kind==="arm-negative"?7:3,dst=2;
     const resume=load+(t?4:4),xfer=t?load+2:load,tag=p=>p|Number(t);
@@ -384,6 +384,7 @@ function tableFixture(offset,kind,variant="known"){
     if(t){
         f.thumbBCC(p,to);
         f.h(producer,variant==="unknown"?0x46c0:0xa000|(reg<<8)|((base-((producer+4)&~3))>>2));
+        f.h(store,[0x6000,0x7000,0x8000][(offset>>>5)%3]|(1<<6)|(3<<3)|dst);
         f.h(load,0x6800|((delta>>2)<<6)|(reg<<3)|dst);
         f.h(xfer,0x4700|(dst<<3));
         f.thumbB(to,to);
@@ -397,13 +398,14 @@ function tableFixture(offset,kind,variant="known"){
         f.w(producer,variant==="unknown"?0xe1a00000:variant==="alias"?0xe3a00000|(reg<<12)|0x40a:
             (bias>=0?0xe28f0000:0xe24f0000)|(reg<<12)|Math.abs(bias));
         const cond=variant==="conditional"?1:14;
+        f.w(store,variant==="store-writeback"?0xe5a30004:kind==="arm-negative"?0x05412001:0xe5812004);
         f.w(load,(cond<<28)|(delta>=0?0x05900000:0x05100000)|(reg<<16)|0xf000|Math.abs(delta)|
             (variant==="writeback"?0x00200000:0));
         f.armB(resume,resume);f.armB(to,to);
     }
     // ARM LDR PC aligns instead of interworking, even with an odd word.
     f.w(pool,variant==="overlap"?0xeafffffe:t?to|1:to|3);
-    rows.push(f.row(p,t,[p,producer,load,...(t?[xfer]:[])]),f.row(to,t,[to]));
+    rows.push(f.row(p,t,[p,producer,store,load,...(t?[xfer]:[])]),f.row(to,t,[to]));
     if(!t)rows.push(f.row(resume,false,[resume]));
     if(!t&&variant==="overlap")rows.push(f.row(pool,false,[pool]));
     return {...f,blocks:rows,load:tag(load),xfer:tag(xfer),target:tag(to),resume,pool,value:t?to|1:to|3};
@@ -425,6 +427,7 @@ for(const [kind,variant,reason] of [
     ["arm-positive","unaligned","unaligned-derived-word"],
     ["arm-positive","alias","noncanonical-derived-word"],
     ["arm-negative","writeback","unsupported-rooted-transfer"],
+    ["arm-positive","store-writeback","unsupported-rooted-transfer"],
     ["thumb","unknown","unknown-derived-word-base"],
     ["thumb","join","unknown-derived-word-base"],
     ["arm-positive","overlap","rooted-code-literal-overlap"]
@@ -437,6 +440,54 @@ for(const [kind,variant,reason] of [
 {
     const f=tableFixture(0x80,"arm-negative","conditional"),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
     assert(rooted(r,f.resume)&&r.indirectExamples.some(e=>e.from===f.xfer&&e.key===f.target));
+}
+// The full inventory reaches the old 32K-site ceiling before graph
+// traversal, even though two relocated roots each need four sites.
+function withUnrelatedSites(f,thumb){
+    const width=thumb?2:4,base=thumb?0x18000:0x4000;
+    const rom=Buffer.alloc(base+8400*8*width);f.rom.copy(rom);
+    const extra=[];
+    for(let i=0;i<4200;i++){
+        const off=base+i*8*width,addr=BOOT+off,body=[];
+        for(let j=0;j<8;j++){
+            const p=off+j*width;body.push(BOOT+p);
+            if(thumb)rom.writeUInt16LE(0x46c0,p);
+            else rom.writeUInt32LE(0xe1a00000,p);
+        }
+        extra.push(f.row(addr,thumb,body));
+    }
+    return {...f,rom,blocks:[...extra,...f.blocks]};
+}
+for(const [off,thumb] of [[0,false],[0x440,true]]){
+    const f=fixture(off,{branch:"unconditional",negativePool:thumb}),n=withUnrelatedSites(f,thumb);
+    const full=analyze(n.rom,f.root,n.blocks),small=analyze(f.rom,f.root,f.blocks),
+        sparse=analyze(n.rom,f.root,n.blocks,{sparseInventory:true});
+    assert.equal(full.reason,"inventory-budget");
+    assert.equal(full.rootedSites,0);
+    assert.equal(sparse.status,small.status);
+    assert.equal(sparse.inventoryMode,"root-demand");
+    assert(sparse.indexedBlocks>=4200);
+    assert(sparse.inspectedBlocks<10);
+    assert(sparse.decodedSites<20);
+    assert.deepEqual(sparse.rootedExamples,small.rootedExamples);
+    assert.deepEqual(sparse.unresolvedExamples,small.unresolvedExamples);
+    const open=withUnrelatedSites(fixture(off,{branch:"suffix"}),thumb);
+    const rejected=analyze(open.rom,open.root,open.blocks,{sparseInventory:true});
+    assert(unresolved(rejected,(open.thumb+4)|1,"missing-decoded-entry"));
+}
+{
+    const f=tableFixture(0x100,"arm-positive","overlap"),n=withUnrelatedSites(f,true),
+        r=analyze(n.rom,n.root,n.blocks,{sparseInventory:true,derivedWordLoads:true});
+    assert.equal(r.reason,"rooted-code-literal-overlap");
+    assert.equal(r.admission,false);
+}
+{
+    // With many potential spans that really cover the root, the relevant
+    // inspection still fails closed instead of discarding alternative owners.
+    const f=fixture(0),body=Array.from({length:8},(_,j)=>f.root+4*j);
+    const r=analyze(f.rom,f.root,Array.from({length:4200},()=>f.row(f.root,false,body)),
+        {sparseInventory:true});
+    assert.equal(r.reason,"inventory-budget");assert.equal(r.admission,false);
 }
 const root=fs.mkdtempSync(path.join(os.tmpdir(),"rooted-rom-cfg-"));
 try{
@@ -474,12 +525,19 @@ try{
         }
         const [older,original]=run("-base","--audit-rooted-rom-cfg");
         const [newer,extended]=run("-derived","--audit-rooted-rom-cfg","--audit-rooted-derived-loads");
+        const [sparseDir,sparse]=run("-sparse","--audit-rooted-rom-cfg","--audit-rooted-derived-loads",
+            "--audit-rooted-sparse-inventory");
         assert.equal(original.derivedWordReads,undefined);
+        assert.equal(sparse.inventoryMode,"root-demand");
+        assert.deepEqual(sparse.derivedWordReadExamples,extended.derivedWordReadExamples);
+        assert.deepEqual(sparse.indirectExamples,extended.indirectExamples);
         assert(extended.derivedWordReadExamples.some(e=>e.key===f.load&&e.address===f.pool),JSON.stringify(extended));
         assert(extended.indirectExamples.some(e=>e.from===f.xfer&&e.key===f.target),JSON.stringify(extended));
-        assert.deepEqual(files(older),files(newer));
-        for(const file of files(older))
-            assert.deepEqual(fs.readFileSync(path.join(older,file)),fs.readFileSync(path.join(newer,file)),file);
+        for(const candidate of [newer,sparseDir]){
+            assert.deepEqual(files(older),files(candidate));
+            for(const file of files(older))
+                assert.deepEqual(fs.readFileSync(path.join(older,file)),fs.readFileSync(path.join(candidate,file)),file);
+        }
     }
     for(const [offset,t] of [[0x60,false],[0x490,true]]){
         const f=linkedFixture(offset,t),rom=path.join(root,"link-"+offset+".gba"),
@@ -575,6 +633,11 @@ try{
             f.row(q,false,[q,q+4]),f.row(q,true,[q,q+2]),
             f.row(loop,true,[loop]),f.row(other,true,[other])];
         const r=analyze(f.rom,f.root,blocks);
+        const noisy=withUnrelatedSites({...f,blocks},phase!==0);
+        const sparse=analyze(noisy.rom,noisy.root,noisy.blocks,{sparseInventory:true});
+        assert.equal(sparse.reason,r.reason);
+        assert.deepEqual(sparse.rootedExamples,r.rootedExamples);
+        assert.deepEqual(sparse.crossModeOverlapExamples,r.crossModeOverlapExamples);
         assert.equal(r.reason,"rooted-cross-mode-overlap",JSON.stringify(r));
         assert.equal(r.status,"indeterminate");
         assert.equal(r.admission,false);
@@ -600,4 +663,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 25 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 29 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
