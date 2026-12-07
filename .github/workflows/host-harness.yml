@@ -293,6 +293,7 @@ jobs:
           node tools/tests/guarded-cart-mirror-lanes.js --jvm
           node tools/tests/bios-arm-immediate-resource.js --jvm
           node tools/tests/thumb-backward-byte-copy.js --jvm
+          node tools/tests/thumb-backward-bios-copy.js --jvm
           node tools/tests/audit-emitted-thumb-calls.js
           node tools/tests/thumb-counted-ingress-jvm.js
           node tools/tests/thumb-counted-ingress-trace.js

@@ -78,6 +78,8 @@ let rootedCfgReport=null;
 const typedCountedBiosArg=process.argv.includes("--typed-thumb-counted-bios-source");
 const typedDescriptorBiosArg=process.argv.includes("--typed-thumb-rooted-descriptor");
 const typedArmDescriptorBiosArg=process.argv.includes("--typed-arm-rooted-descriptor");
+const typedBackwardBiosArg=process.argv.includes("--typed-thumb-backward-bios-copy");
+let typedBackwardBiosReport=null;
 let typedDescriptorBiosReport=null,typedArmDescriptorBiosReport=null;
 let typedCountedBiosBoot=null,typedCountedBiosRows=[];
 // An explicit target list only observes scheduling. It never adds roots.
@@ -277,7 +279,7 @@ if(scopeArg!==-1&&(!noCartridge||!javaDir||cartFetchTiming||cpuCheckpoints||deta
 
 const biosVisualArg=process.argv.includes("--bios-visual");
 if(biosVisualArg&&!noCartridge)throw new Error("--bios-visual requiere modo sin cartucho");
-if((typedCountedBiosArg||typedDescriptorBiosArg||typedArmDescriptorBiosArg)&&(!biosVisualArg||!noCartridge||!javaDir||!auditPath||
+if((typedCountedBiosArg||typedDescriptorBiosArg||typedArmDescriptorBiosArg||typedBackwardBiosArg)&&(!biosVisualArg||!noCartridge||!javaDir||!auditPath||
     !profile||profile.seeds.length||profile.relocations.length||Object.keys(profile).some(k=>k!=="seeds"&&k!=="relocations")))
   throw Error("Las opciones de datos BIOS tipados requieren BIOS visual, Java sin cartucho, auditoría y perfil vacío");
 const typedCountedBiosOwners=new Map();
@@ -304,7 +306,7 @@ function lowerBiosVisual(off,thumb,n){
         const plan=biosVisualModule.inspect(rom,off,thumb,!local);
         if(plan&&(!plan.direct||!knownWrapper)&&biosVisualPlans.length<128&&biosVisualBytes+plan.data.length<=0x40000){
             const i=registerBiosVisual(plan),guarded=!!plan.direct;
-            if((typedCountedBiosArg||typedDescriptorBiosArg||typedArmDescriptorBiosArg)&&!guarded)typedCountedBiosOwners.set(i,ROM_BASE+off+Number(thumb));
+            if((typedCountedBiosArg||typedDescriptorBiosArg||typedArmDescriptorBiosArg||typedBackwardBiosArg)&&!guarded)typedCountedBiosOwners.set(i,ROM_BASE+off+Number(thumb));
             const code=`NativeBiosVisual.${guarded?"direct":"apply"}${i}(g);`;
             biosVisualSites.set(key,{code,guarded});
             return code;
@@ -5516,6 +5518,7 @@ ${musicSource}
   if(typedCountedBiosArg)
     typedCountedBiosRows=require("./thumb-counted-bios-source").lower(rom,blocks,typedCountedBiosBoot,biosVisualPlans,typedCountedBiosOwners,installedBanks);
   if(typedDescriptorBiosArg)typedDescriptorBiosReport=require("./thumb-rooted-descriptor-bios").lower(rom,blocks,entryTarget,biosVisualPlans,typedCountedBiosOwners,installedBanks);
+  if(typedBackwardBiosArg)typedBackwardBiosReport=require("./thumb-backward-byte-copy").lower(rom,blocks,entryTarget,biosVisualPlans,typedCountedBiosOwners,installedBanks);
   if(typedArmDescriptorBiosArg)typedArmDescriptorBiosReport=require("./arm-rooted-descriptor-bios").lower(rom,blocks,entryTarget,biosVisualPlans,typedCountedBiosOwners,installedBanks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
@@ -5686,6 +5689,7 @@ ${musicSource}
     if(rootedCfgReport)summary.codeDiscovery.rootedRomCfg=rootedCfgReport;
     if(romArmIrqReservation)summary.romArmIrqReservation=romArmIrqReservation;
     if(typedDescriptorBiosReport)summary.typedThumbRootedDescriptor=typedDescriptorBiosReport;
+    if(typedBackwardBiosReport)summary.typedThumbBackwardBiosCopy=typedBackwardBiosReport;
     if(typedArmDescriptorBiosReport)summary.typedArmRootedDescriptor=typedArmDescriptorBiosReport;
     if(typedCountedBiosArg)summary.typedCountedBiosSources={
       scope:"guarded original Thumb data reads with independently rooted BIOS asset provenance; not executable RAM admission",

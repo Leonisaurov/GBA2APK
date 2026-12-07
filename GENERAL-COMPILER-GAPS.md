@@ -165,3 +165,15 @@ resultados de ROMs independientes y la firma de una APK sintética. Para la
 última, `factory/ci/check-host-signed-synthetic.sh --preflight` solo valida la
 presencia de herramientas. El flujo optativo de host ejecuta la firma con
 una clave temporal; no ejecuta ART ni publica la APK.
+
+La opción de CLI `--typed-thumb-backward-bios-copy` traduce copias inversas
+
+Thumb de 4, 8, 12 o 16 bytes cuando un recurso BIOS emitido e independiente
+
+acredita todo el origen. Requiere `--bios-visual`, Java sin cartucho, un perfil
+
+vacío y auditoría. No admite destinos ejecutables nuevos ni cambia la Fábrica
+
+o la configuración predeterminada. Los casos sin prueba conservan el código
+
+original; este alcance no demuestra todos los productores de recursos.
