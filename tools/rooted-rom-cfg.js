@@ -100,6 +100,10 @@ function analyze(rom,entry,blocks){
         returnCandidates.set(from,{from,key,kind:"return-candidate"});
         opaque(key,"unproved-call-continuation",from);
     }
+    const armImmediate=op=>{
+        const rotate=2*((op>>>8)&15),imm=op&255;
+        return ((imm>>>rotate)|(imm<<(32-rotate)))>>>0;
+    };
     // This token belongs to one executed direct BL edge, not to a
     // conventional return address inferred from the CFG. Exact unshifted
     // register moves may carry it across an interworking veneer. A second call or
@@ -157,6 +161,16 @@ function analyze(rom,entry,blocks){
                 next(fall,key,"sequential",set(registers,dst,registers[src],linkOf(registers,src)));
             }else if((op&0xf800)===0xa000)
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,((p+4)&~3)+4*(op&255)));
+            else if((op&0xf800)===0x3000||(op&0xf800)===0x3800||(op&0xfc00)===0x1c00){
+                // Thumb ADD/SUB immediate can set/clear the interworking tag of
+                // an ADR-derived code pointer. Keep only its numeric value.
+                const wide=(op&0xe000)===0x2000,
+                    dst=wide?(op>>>8)&7:op&7,src=wide?dst:(op>>>3)&7,
+                    amount=wide?op&255:(op>>>6)&7,subtract=!!(op&(wide?0x800:0x200));
+                const base=registers[src];
+                next(fall,key,"sequential",set(registers,dst,
+                    base===undefined?undefined:base+(subtract?-amount:amount)));
+            }
             else if((op&0xf800)===0x2000)
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,op&255));
             else if((op&0xf800)===0x2800)next(fall,key,"sequential",registers); // CMP imm8
@@ -179,6 +193,13 @@ function analyze(rom,entry,blocks){
             if(!fit(pool,4)||(pool&3)){opaque(key,"unproved-arm-literal-read",key);continue;}
             literalWords.add(pool);
             next(fall,key,"sequential",set(registers,reg,w(pool)));
+        }else if(cond<15&&((op&0x0fff0000)===0x028f0000||(op&0x0fff0000)===0x024f0000)
+                  &&(op>>>12&15)!==15){
+            // ARM ADR is ADD/SUB (immediate, S=0) from architectural PC+8.
+            // Keep an independent bypass for a predicated producer.
+            const imm=armImmediate(op),subtract=(op&0x0fff0000)===0x024f0000;
+            next(fall,key,"sequential",set(registers,(op>>>12)&15,p+8+(subtract?-imm:imm)));
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(cond<15&&(op&0x0ffffff0)===0x01a0f000&&(op&15)!==15){
             transfer(key,op&15,registers,false);
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
@@ -187,8 +208,7 @@ function analyze(rom,entry,blocks){
             next(fall,key,"sequential",set(registers,dst,registers[src],linkOf(registers,src)));
         }
         else if(cond<15&&(op&0x0fef0000)===0x03a00000&&(op>>>12&15)!==15){
-            const rotate=2*((op>>>8)&15),imm=op&255;
-            next(fall,key,"sequential",set(registers,(op>>>12)&15,(imm>>>rotate)|(imm<<(32-rotate))));
+            next(fall,key,"sequential",set(registers,(op>>>12)&15,armImmediate(op)));
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(linear(op,false))next(fall,key,"sequential");
         else opaque(key,"unsupported-rooted-transfer",key);

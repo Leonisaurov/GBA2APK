@@ -315,6 +315,63 @@ for(const [offset,t] of [[0x60,false],[0x490,true]]){
     assert(r.indirectExamples.some(e=>e.from===f.ret&&e.key===(f.done|1)&&e.operand===f.done));
     assert(unresolved(r,f.done,"unproved-call-continuation"));
 }
+// Local-label address production without a literal pool at the producer.
+// Vary ISA, direction, register, placement and immediate-field shape.
+function adrFixture(offset,kind,variant="known"){
+    const t=kind.startsWith("thumb"),f=fixture(offset),p=t?f.thumb:f.root;
+    const forward=kind!=="arm-back",reg=t?(kind==="thumb-wide"?4:7):(forward?3:8);
+    const unit=t?2:4,phase=kind==="thumb-narrow"?1:0,producer=p+(1+phase)*unit;
+    const to=t?p+0x60:producer+8+(forward?0x100:-0x20);
+    const xfer=producer+4, target=to|Number(t);
+    const rows=t?[f.blocks[0]]:[];
+    if(t){
+        f.thumbBCC(p,to); // independently decoded original target for CLI audit
+        if(phase)f.h(p+2,0x46c0);
+        f.h(producer,0xa000|(reg<<8)|((to-((producer+4)&~3))>>2));
+        // ADD #1 tags the pointer; narrow subtraction instead derives the
+        // same pointer from a preceding label address four bytes higher.
+        if(kind==="thumb-narrow")f.h(producer,0xa000|(reg<<8)|((to+4-((producer+4)&~3))>>2));
+        const adjust=kind==="thumb-wide"?0x3401:0x1e00|(3<<6)|(reg<<3)|reg;
+        // ADDS r4,r6,#0 uses an unknown source in the wide-layout control.
+        f.h(producer+2,variant==="unaligned"?0x3402:variant==="unknown"?(0x1c04|(6<<3)):adjust);
+        f.h(xfer,0x4700|(reg<<3));f.thumbB(to,to);
+    }else{
+        f.armB(p,to,1);
+        const opcode=forward?0xe28f0000:0xe24f0000;
+        const cond=variant==="predicated"?0x10000000:0xe0000000;
+        const imm=forward?0xf40:0x20; // ROR(0x40,30)=0x100.
+        f.w(producer,((opcode&0x0fffffff)|cond|(reg<<12)|imm)
+            |(variant==="flags"?0x00100000:0));
+        f.w(xfer,0xe12fff10|reg);f.armB(to,to);
+    }
+    if(variant==="join")f.thumbBCC(p,xfer);
+    if(variant==="suffix")f.h(to,0xf800);
+    rows.push(f.row(p,t,[p,...(phase?[p+2]:[]),producer,...(t?[producer+2]:[]),xfer]));
+    if(variant!=="missing")rows.push(f.row(to,t,[to]));
+    return {...f,blocks:rows,xfer:xfer|Number(t),target,reg,producer:producer|Number(t)};
+}
+const adrLayouts=[[0x80,"arm-fwd"],[0x4c0,"arm-back"],[0,"thumb-wide"],[0x3c0,"thumb-narrow"]];
+for(const [offset,kind] of adrLayouts){
+    const x=adrFixture(offset,kind),r=analyze(x.rom,x.root,x.blocks);
+    assert.deepEqual(r.indirectExamples.filter(e=>e.from===x.xfer),[{from:x.xfer,key:x.target,register:x.reg}]);
+    assert(rooted(r,x.target));assert.equal(r.status,"closed-within-model",JSON.stringify(r));
+    assert.equal(r.admission,false);assert.equal(r.linkedReturnEdges,0);
+}
+for(const [kind,variant,reason,hasEdge] of [
+    ["arm-fwd","predicated","unsupported-rooted-transfer",true],
+    ["arm-fwd","flags","unsupported-rooted-transfer",false],
+    ["thumb-wide","unknown","unsupported-rooted-transfer",false],
+    ["thumb-wide","join","unsupported-rooted-transfer",true],
+    ["thumb-wide","unaligned","unaligned-arm-literal-target",false],
+    ["thumb-wide","missing","missing-decoded-entry",true],
+    ["thumb-wide","suffix","missing-decoded-entry",true],
+]){
+    const x=adrFixture(0x40,kind,variant),r=analyze(x.rom,x.root,x.blocks);
+    assert(r.unresolvedExamples.some(e=>e.reason===reason),JSON.stringify(r));
+    assert.equal(r.indirectExamples.some(e=>e.from===x.xfer&&e.key===x.target),hasEdge);
+    assert.equal(r.status,"indeterminate");assert.equal(r.admission,false);assert.equal(r.linkedReturnEdges,0);
+    if(variant==="missing"||variant==="suffix")assert(!rooted(r,x.target));
+}
 const root=fs.mkdtempSync(path.join(os.tmpdir(),"rooted-rom-cfg-"));
 try{
     for(const offset of [0,0x440]){
@@ -402,6 +459,22 @@ try{
         for(const name of files(stem))
             assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
     }
+    for(const [offset,kind] of adrLayouts){
+        const f=adrFixture(offset,kind),stem=path.join(root,"adr-"+kind),rom=stem+".gba";
+        fs.writeFileSync(rom,f.rom);
+        const run=(out,audit,...flags)=>spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"96",
+            "--java-dir",out,"--no-cartridge","--profile",path.join(root,"empty.json"),"--audit",audit,...flags],{encoding:"utf8"});
+        const audited=run(stem,stem+".json","--audit-rooted-rom-cfg");
+        assert.equal(audited.status,0,audited.stderr);
+        const cfg=JSON.parse(fs.readFileSync(stem+".json","utf8")).codeDiscovery.rootedRomCfg;
+        assert(cfg.indirectExamples.some(e=>e.from===f.xfer&&e.key===f.target),JSON.stringify(cfg));
+        assert.equal(cfg.admission,false);
+        const plain=run(stem+"-plain",stem+"-plain.json");
+        assert.equal(plain.status,0,plain.stderr);
+        assert.deepEqual(files(stem),files(stem+"-plain"));
+        for(const name of files(stem))
+            assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
+    }
     for(const [offset,phase] of [[0,0],[0x500,2]]){
         const f=fixture(offset),q=BOOT+offset+0x280,other=q+0x20;
         // ARM MOV immediate at q contains Thumb NOP and Thumb B halfwords.
@@ -442,4 +515,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 13 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC and cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 17 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic holdouts and cross-mode byte overlap/unsupported/missing/alias/suffix controls");

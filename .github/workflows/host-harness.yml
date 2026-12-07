@@ -277,6 +277,7 @@ jobs:
           node tools/tests/thumb-adr-absolute-word-holdout.js --jvm
           node tools/tests/executable-guest-store-mirror-holdout.js
           node tools/tests/executable-guest-store-mirror-holdout.js --checkpoint
+          node tools/tests/executable-guest-swap-mirror-holdout.js
           node tools/tests/detached-save-bus-lanes.js
           node tools/tests/detached-thumb-multistore-lanes.js
           node tools/tests/detached-block-load-lanes.js
