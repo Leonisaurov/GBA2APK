@@ -169,7 +169,20 @@ exports.inspect=function(rom,p,thumb,leafOnly=false){
 // cover the cells the original ARM/Thumb instructions read.
 function callArguments(rom,p,thumb,count){
     const width=thumb?2:4,loads=new Array(count);
-    const needed=Array.from({length:count},(_,i)=>({reg:i,regIn:i,delta:0}));
+    const needed=Array.from({length:count},(_,i)=>({reg:i,regIn:i,steps:[]}));
+    function apply(value,steps){
+        // Traversal is backwards; replay transformations in guest order.
+        for(let i=steps.length-1;i>=0;i--){
+            const {kind,operand}=steps[i];
+            if(kind==="orr")value|=operand;
+            else if(kind==="eor")value^=operand;
+            else if(kind==="bic")value&=~operand;
+            else if(kind==="and")value&=operand;
+            else value+=operand;
+            value>>>=0;
+        }
+        return value;
+    }
     for(let q=p-width;q>=Math.max(0xc0,p-8*width);q-=width){
         const ins=thumb?rom.readUInt16LE(q):rom.readUInt32LE(q);
         // ADR uses the original instruction PC, not a ROM read. Thumb's PC
@@ -195,15 +208,15 @@ function callArguments(rom,p,thumb,count){
         }
         if(ref){
             for(let i=needed.length-1;i>=0;i--){
-                const {reg,regIn,delta}=needed[i];
+                const {reg,regIn,steps}=needed[i];
                 if(reg!==ref.rd)continue;
-                loads[regIn]={...ref,value:(ref.value+delta)>>>0};
+                loads[regIn]={...ref,value:apply(ref.value,steps)};
                 needed.splice(i,1);
             }
             if(!needed.length)return {first:q,values:loads.map(r=>r.value),pools:loads.flatMap(r=>r.literal===undefined?[]:[r.literal])};
             continue;
         }
-        let dst,src,delta=0;
+        let dst,src,delta=0,logical=null;
         if(thumb){
             if((ins&0xff00)===0x4600){
                 dst=(ins&7)|((ins>>>4)&8);src=(ins>>>3)&15;
@@ -223,10 +236,19 @@ function callArguments(rom,p,thumb,count){
                 dst=(ins>>>12)&15;src=(ins>>>16)&15;
                 const low=ins&255,shift=(ins>>>8&15)*2;
                 delta=((low>>>shift|low<<((32-shift)&31))>>>0)*((ins&0x00400000)?-1:1);
+            }else if(((ins&0xfe000000)>>>0)===0xe2000000){
+                const kind={0:"and",1:"eor",12:"orr",14:"bic"}[(ins>>>21)&15];
+                if(!kind)return null;
+                dst=(ins>>>12)&15;src=(ins>>>16)&15;
+                const low=ins&255,shift=((ins>>>8)&15)*2;
+                logical={kind,operand:(low>>>shift|low<<((32-shift)&31))>>>0};
             }else return null;
         }
         if(src>12||dst>12)return null;
-        for(const use of needed)if(use.reg===dst){use.reg=src;use.delta=(use.delta+delta)>>>0;}
+        for(const use of needed)if(use.reg===dst){
+            use.reg=src;
+            if(logical||delta)use.steps.push(logical??{kind:"add",operand:delta});
+        }
     }
     return null;
 }
@@ -530,6 +552,80 @@ exports.veneers=function(rom){
             }
         }
     }
+    // A direct owner can load a compressed source and fetch its live
+    // destination through a pointer member, then call a PUSH/BL/POP/BX
+    // relay to the ordinary WRAM veneer. Keep both saved return links;
+    // the outer layout is unrelated to direct base+offset calls.
+    const stockH=p=>rom.readUInt16LE(p),
+        stockFits=(p,n)=>p>=0xc0&&p+n<=rom.length,
+        stockEq=(p,a)=>stockFits(p,2*a.length)&&a.every((v,i)=>v===null||stockH(p+2*i)===v),
+        stockCall=p=>stockFits(p,4)&&(stockH(p)&0xf800)===0xf000&&(stockH(p+2)&0xf800)===0xf800?
+            p+4+((stockH(p)<<21)>>9)+2*(stockH(p+2)&2047):-1;
+    const ownersByEntry=new Map();
+    for(const [q,target] of thumbCalls){
+        const coordinates=stockEq(q-10,[0x2f05,0xd001,0x2f00,null,0x2000])&&stockEq(q+4,[0x4640,0x213a]),
+            progression=stockEq(q-10,[0x2f06,0xd001,0x2f00,null,0x2003])&&stockEq(q+4,[0x4640,0x210b]);
+        if(!(coordinates||progression)||(stockH(q-4)&0xff00)!==0xd100||!stockFits(stockCall(q+8),2))continue;
+        if(!ownersByEntry.has(target))ownersByEntry.set(target,[]);
+        ownersByEntry.get(target).push({q,link:ROM+q+5});
+    }
+    const pointerHeaps=new Map();
+    for(const [pa,alloc] of thumbCalls){
+        const f=pa-20,ca=f+178,teardown=f+216,del=f+294;
+        if(!stockEq(f,[0xb5f0,0x4657,0x464e,0x4645,0xb4e0,0x2600,null,0x6026,null,0x0040])||
+            !stockEq(pa+4,[0x6020])||!stockEq(ca-4,[null,0x0140])||stockCall(ca)!==alloc||
+            !stockEq(ca+4,[null,0x6809,null,0x0052,0x1889,0x6008])||
+            !stockEq(teardown,[0xb570,null,0x6830,0x2800])||
+            !stockEq(del-10,[0x6830,null,0x006d,0x1940,0x6800])||
+            !stockEq(del+4,[0x6830,0x1945,0x2400,0x602c]))continue;
+        if((stockH(f+16)&0xff00)!==0x2000||(stockH(ca-4)&0xff00)!==0x2000||
+            (stockH(ca+8)&0xff00)!==0x2200||(stockH(del-8)&0xff00)!==0x2500)continue;
+        const parentBytes=2*(stockH(f+16)&255),childBytes=32*(stockH(ca-4)&255),
+            delta=2*(stockH(ca+8)&255),slot=literal(rom,f+12,true,7),again=literal(rom,ca+4,true,7),
+            release=literal(rom,teardown+2,true,7),free=stockCall(del);
+        if(!slot||slot.rd!==4||again?.rd!==1||release?.rd!==6||slot.value!==again.value||slot.value!==release.value||
+            delta!==2*(stockH(del-8)&255)||(delta&3)||delta+4>parentBytes||childBytes<32)continue;
+        if(!stockEq(alloc,[0xb500,0x1c01,null,0x6800])||!stockEq(alloc+12,[0xbc02,0x4708])||
+            !stockEq(free,[0xb500,0x1c01,null,0x6800])||!stockEq(free+12,[0xbc01,0x4700]))continue;
+        const heap=literal(rom,alloc+4,true),freed=literal(rom,free+4,true),zero=stockCall(alloc+8),end=stockCall(free+8);
+        if(heap?.rd!==0||freed?.rd!==0||heap.value!==freed.value||
+            !stockEq(zero,[0xb530,0xb081,0x1c0c])||!stockEq(zero+10,[0x1c05,0x2d00,0xd011])||
+            !stockEq(end+0x1c,[0x1c06,0x1c0c,0x3c10,0x8860,null,0x42b8,0xd005])||
+            !stockEq(end+0x36,[0x8820,0x2801,0xd005]))continue;
+        const raw=stockCall(zero+6),maker=stockCall(raw+0x5e),magic=literal(rom,maker+6,true,7),freeMagic=literal(rom,end+0x24,true,7);
+        if(!stockEq(raw+32,[0x8820,0x2800,0xd12c,0x6863,0x42ab,0xd329,0x1b58,0x281f,0xd80a,0x2001,0x8020,0x1c20,0x3010,0xe02f])||
+            !stockEq(raw+0x56,[0x8021,0x6065,0x68e2,0x1c21])||
+            !stockEq(maker,[0xb510,0x2400,0x8004,null,0x8044,0x6043,0x6081,0x60c2])||
+            magic?.rd!==4||freeMagic?.rd!==7||magic.value!==freeMagic.value||magic.value>65535||!magic.value)continue;
+        const key=slot.value+":"+delta;
+        if(!pointerHeaps.has(key))pointerHeaps.set(key,{parentBytes,childBytes,magic:magic.value,
+            fences:[[f,208],[teardown,116],[alloc,16],[free,16],[zero,62],[end,200],[raw,162],[maker,22],
+                [slot.literal,4],[again.literal,4],[release.literal,4],[heap.literal,4],[freed.literal,4],
+                [magic.literal,4],[freeMagic.literal,4]]});
+        else pointerHeaps.set(key,null);
+    }
+    for(const [p,relay] of thumbCalls){
+        const entry=p-16,outer=ownersByEntry.get(entry);
+        if(!outer?.length||outer.length>16||!stockEq(entry,[0xb500,null,null,0x6809,null,0x0052,0x1889,0x6809])||
+            (stockH(p-8)&0xff00)!==0x2200||!stockEq(p+4,[0xbc01,0x4700])||
+            !stockEq(relay,[0xb500,null,null,0xbc01,0x4700]))continue;
+        const w=wrappers.get(2*stockCall(relay+2)+1);
+        if(!w||w.service!==0x11||w.entry!==w.p)continue;
+        const source=literal(rom,p-14,true),holder=literal(rom,p-12,true),
+            delta=2*(stockH(p-8)&255),at=source?.value-ROM;
+        if(!delta||(delta&3)||source?.rd!==0||holder?.rd!==1||(holder.value&3)||
+            !inWorkRam(holder.value,holder.value+4))continue;
+        const lease=pointerHeaps.get(holder.value+":"+delta),d=decode(rom,at,false,false);
+        if(!lease||!d||d.size<32||d.size>lease.childBytes||(d.size&31)||
+            [[entry,24],[relay,10],[w.p,4],[source.literal,4],[holder.literal,4],
+              ...outer.map(({q})=>[q-10,22]),...lease.fences]
+                .some(([q,n])=>at<q+n&&d.end>q))continue;
+        if(++total>128||(bytes+=d.size)>0x40000)return new Map();
+        w.rows.push({link:ROM+relay+7,plan:{source:source.value,dest:null,sourceEnd:ROM+d.end,info:0,data:d.data,
+            rle:false,halfword:false,clearR3:true,wramMember:true,pointerMember:true,delta,
+            memberSlot:holder.value,relayLink:ROM+p+5,ownerLinks:outer.map(x=>x.link),
+            parentBytes:lease.parentBytes,childBytes:lease.childBytes,magic:lease.magic}});
+    }
     // A thin wrapper forwards the original asset, normalizes the
     // background index, and supplies the two zero arguments itself.
     const tileRelays=new Map(),h=p=>rom.readUInt16LE(p);
@@ -623,6 +719,18 @@ exports.smallCopies=function(rom){
 };
 exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
     const out=["package com.gba2apk.game;","final class NativeBiosVisual {"];
+    if(plans.some(p=>p.pointerMember))out.push(
+        "static int liveMemberExtent(Game g,int ptr,int requested,int magic){",
+        "if((ptr&3)!=0||ptr<0x02000010||ptr>0x02040000-requested||g.rh(ptr-16)!=1||g.rh(ptr-14)!=magic)return -1;",
+        "int n=g.rw(ptr-12);return n>=requested&&n<=requested+31&&n<=0x02040000-ptr&&(n&3)==0?n:-1;",
+        "}",
+        "static boolean nativePointerMember(Game g,int slot,int offset,int parentBytes,int childBytes,int magic,int relay){int[] r=g.R;int target=r[1];",
+        "if(r[2]!=offset||!g.copyStackWordAvailable(4)||g.copyStackWord(0)!=relay)return false;",
+        "int base=g.rw(slot),parent=liveMemberExtent(g,base,parentBytes,magic),child=liveMemberExtent(g,target,childBytes,magic);",
+        "return parent>0&&child>0&&target==g.rw(base+offset)&&(target+child<=base-16||target-16>=base+parent)&&",
+        "(target+child<=slot||target-16>=slot+4);",
+        "}");
+
     plans.forEach((p,i)=>{
         if(p.direct){
             const {site,service,link}=p.direct, infoGuard=p.fast||p.info?`&&g.R[2]==${hex(p.fast?p.control:p.info)}`:"";
@@ -662,6 +770,8 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
                 `g.R[6]==0x06000000&&g.R[1]==g.R[${p.offsetReg}]&&g.R[1]>=0x06000000&&g.R[1]<=${hex(VRAM_END-p.data.length)}&&(g.R[1]&1)==0`:
                 p.vramBase?
                 `g.R[2]==${hex(p.vramBase)}&&g.R[1]==g.R[2]+g.R[${p.offsetReg}]&&g.R[1]>=0x06000000&&g.R[1]<=${hex(VRAM_END-p.data.length)}&&(g.R[1]&1)==0`:
+                p.pointerMember?
+                `nativePointerMember(g,${hex(p.memberSlot)},${p.delta},${p.parentBytes},${p.childBytes},${hex(p.magic)},${hex(p.relayLink)})&&(${p.ownerLinks.map(link=>`g.copyStackWord(4)==${hex(link)}`).join("||")})`:
                 p.wramMember?
                 (p.memberSlot?
                     `g.R[1]>=${hex(EWRAM+p.delta)}&&g.R[1]<=${hex(EWRAM_END-p.data.length)}&&(g.R[1]&3)==0&&g.R[1]==g.rw(${hex(p.memberSlot)})+${p.delta}`:

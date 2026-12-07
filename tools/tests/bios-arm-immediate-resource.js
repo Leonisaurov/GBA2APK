@@ -3,13 +3,27 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("nod
 const {execFileSync}=require("node:child_process"),visual=require("../bios-visual-lowering");
 const root=path.resolve(__dirname,"../.."),ROM=0x08000000,DST=0x02000020;
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
-function fixture(second,kind="valid"){
-    const rom=Buffer.alloc(0x700,0xff),p=second?0x320:0x1c0,source=second?0x580:0x4a0,pool=p+0x30;
+function fixture(second,kind="valid",mixed=false){
+    const rom=Buffer.alloc(0x780,0xff),p=mixed?(second?0x380:0x220):second?0x320:0x1c0,
+        source=mixed?(second?0x640:0x500):second?0x580:0x4a0,pool=p+0x48;
     const w=(i,v)=>rom.writeUInt32LE(v>>>0,i);
-    const op=second?0xe3f01000:0xe3a01402; // MVNS #0 or MOV #0x02000000.
+    const op=second?0xe3f01000:mixed?0xe3a05402:0xe3a01402; // MVNS #0 or MOV #0x02000000.
     const words=[kind==="conditional"?op&0x0fffffff:kind==="reserved"?op|0x10000:op];
-    if(second)words.push(0xe2811402); // 0xffffffff + 0x02000000 (modulo 2^32).
-    words.push(second?0xe2811021:0xe2811020); // ADD to nonzero guarded address.
+    if(mixed){
+        if(second){
+            // AND r6,r1,#0x02000000; ORR r1,r6,#0x3f; BIC r1,r1,#0x1f.
+            words.push(0xe2016402,0xe386103f,0xe3c1101f);
+        }else{
+            // ORR r1,r5,#0x2f; ADD r1,r1,#1; EOR r1,r1,#0x10. Order matters.
+            words.push(0xe385102f,0xe2811001,0xe2211010);
+        }
+        if(kind==="logical-predicate")words[1]&=0x0fffffff;
+        if(kind==="logical-sp")words[1]=(words[1]&0xfff0ffff)|0x000d0000;
+        if(kind==="logical-reg")words[1]&=~0x02000000;
+    }else{
+        if(second)words.push(0xe2811402); // 0xffffffff + 0x02000000 (modulo 2^32).
+        words.push(second?0xe2811021:0xe2811020); // ADD to nonzero guarded address.
+    }
     const load=p+4*words.length;
     words.push(0xe59f0000|(pool-load-8)); // LDR r0,source.
     const site=p+4*words.length;
@@ -64,4 +78,14 @@ for(const second of [false,true]){
         if(process.argv.includes("--jvm"))testJvm(f);
     }
 }
-console.log("PASS ARM BIOS immediate producer: two relocated MOV/MVNS layouts, four static and two live guard controls");
+for(const second of [false,true]){
+    for(const kind of ["logical-predicate","logical-sp","logical-reg"]){
+        const f=fixture(second,kind,true);assert.equal(visual.inspect(f.rom,f.site,false),null,kind);
+    }
+    for(const kind of ["valid","bypass"]){
+        const f=fixture(second,kind,true),p=visual.inspect(f.rom,f.site,false);
+        assert.equal(p?.source,ROM+f.source);assert.equal(p?.dest,DST);assert.equal(p?.destEnd,DST+8);
+        if(process.argv.includes("--jvm"))testJvm(f);
+    }
+}
+console.log("PASS ARM BIOS immediate producer: four relocated MOV/MVNS and logical layouts, ten static and four live guard controls");

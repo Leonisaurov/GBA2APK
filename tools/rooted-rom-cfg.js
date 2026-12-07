@@ -275,6 +275,25 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
             if(!fit(pool,4)||(pool&3)){opaque(key,"unproved-arm-literal-read",key);continue;}
             literalWords.add(pool);
             next(fall,key,"sequential",set(registers,reg,w(pool)));
+        }else if(derivedWordLoads&&cond<15&&((op&0x0ff0f000)===0x0320f000||
+                  (op&0x0ff0fff0)===0x0120f000)){
+            // Live CPSR only. ARMv4T MSR does not write the live Thumb
+            // bit. Without a tracked prior privilege/mode, a control-byte
+            // write can switch banks: forget R8–R14 (including link tokens).
+            const fields=(op>>>16)&15,immediate=!!(op&0x02000000),rm=op&15;
+            const value=immediate?armImmediate(op):registers[rm];
+            if(![1,8,9].includes(fields)||(!immediate&&rm===15)){
+                opaque(key,"unsupported-rooted-psr-fields",key);
+            }else if((fields&1)&&value===undefined){
+                opaque(key,"unknown-rooted-psr-control",key);
+            }else if((fields&1)&&![0x10,0x11,0x12,0x13,0x17,0x1b,0x1f].includes(value&31)){
+                opaque(key,"invalid-rooted-psr-mode",key);
+            }else{
+                let live=registers;
+                if(fields&1)for(let reg=8;reg<=14;reg++)live=set(live,reg,undefined);
+                next(fall,key,"sequential",live);
+            }
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(derivedWordLoads&&cond<15&&(op&0x0f300000)===0x05000000&&
                   ((op>>>16)&15)!==15&&((op>>>12)&15)!==15){
             // ARM STR/STRB immediate without writeback; executing it and

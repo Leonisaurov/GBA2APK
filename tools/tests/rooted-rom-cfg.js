@@ -441,6 +441,41 @@ for(const [kind,variant,reason] of [
     const f=tableFixture(0x80,"arm-negative","conditional"),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
     assert(rooted(r,f.resume)&&r.indirectExamples.some(e=>e.from===f.xfer&&e.key===f.target));
 }
+// Startup mode writes can switch exposed R8-R14; the diagnostic
+// never inherits a banked address from before the write.
+function psrFixture(offset,form,variant="known"){
+    const f=fixture(offset),p=f.root,to=p+0x44,producer=p+4,init=p+8,psr=p+12,xfer=p+16;
+    const reg=variant==="banked"||variant==="conditional"||variant==="flags-banked"?9:3;
+    f.armB(p,to,1);
+    f.w(producer,0xe28f0000|(reg<<12)|(to-producer-8));
+    f.w(init,variant==="unknown"?0xe1a00000:0xe3a060df);
+    const cond=variant==="conditional"?0x10000000:0xe0000000;
+    const fields=variant==="flags-banked"?8:variant==="fields"?3:form==="register"?9:1;
+    const src=form==="register"?0x0120f006:0x0320f000|(variant==="invalid"?0x00:0xd3);
+    f.w(psr,cond|src|(fields<<16)|(variant==="spsr"?0x00400000:0));
+    f.w(xfer,0xe12fff10|reg);
+    f.armB(to,to);
+    return {...f,psr,xfer,to,reg,blocks:[f.row(p,false,[p,producer,init,psr,xfer]),f.row(to,false,[to])]};
+}
+const psrLayouts=[[0x120,"register"],[0x680,"immediate"]];
+for(const [offset,form] of psrLayouts){
+    for(const [variant,expected,reason] of [
+        ["known",true,null],
+        ["banked",false,"unsupported-rooted-transfer"],
+        ["conditional",true,"unsupported-rooted-transfer"],
+        ["flags-banked",true,null],
+        ["fields",false,"unsupported-rooted-psr-fields"],
+        ["spsr",false,"unsupported-rooted-transfer"],
+        ...(form==="register"?[["unknown",false,"unknown-rooted-psr-control"]]:
+            [["invalid",false,"invalid-rooted-psr-mode"]])
+    ]){
+        const f=psrFixture(offset,form,variant),r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+        assert.equal(r.indirectExamples.some(x=>x.from===f.xfer&&x.key===f.to),expected);
+        assert.equal(r.status,reason?"indeterminate":"closed-within-model",JSON.stringify(r));
+        if(reason)assert(unresolved(r,variant==="banked"||variant==="conditional"?f.xfer:f.psr,reason));
+        assert.equal(r.admission,false);
+    }
+}
 // The full inventory reaches the old 32K-site ceiling before graph
 // traversal, even though two relocated roots each need four sites.
 function withUnrelatedSites(f,thumb){
@@ -512,6 +547,25 @@ try{
         assert.deepEqual(files(dir),files(plain));
         for(const file of files(dir))
             assert.deepEqual(fs.readFileSync(path.join(dir,file)),fs.readFileSync(path.join(plain,file)),file);
+    }
+    for(const [offset,form] of psrLayouts){
+        const f=psrFixture(offset,form),stem=path.join(root,"psr-"+offset),profile=path.join(root,"empty.json");
+        fs.writeFileSync(stem+".gba",f.rom);
+        function run(suffix,...flags){
+            const directory=stem+suffix,report=directory+".json";
+            const r=spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),stem+".gba","96",
+                "--java-dir",directory,"--no-cartridge","--profile",profile,"--audit",report,
+                "--audit-rooted-rom-cfg",...flags],{encoding:"utf8"});
+            assert.equal(r.status,0,r.stderr);
+            return [directory,JSON.parse(fs.readFileSync(report,"utf8")).codeDiscovery.rootedRomCfg];
+        }
+        const [base,b0]=run("-original");
+        const [test,b1]=run("-extended","--audit-rooted-derived-loads","--audit-rooted-sparse-inventory");
+        assert(!rooted(b0,f.xfer));
+        assert(b1.indirectExamples.some(x=>x.from===f.xfer&&x.key===f.to),JSON.stringify(b1));
+        assert.deepEqual(files(base),files(test));
+        for(const p of files(base))
+            assert.deepEqual(fs.readFileSync(path.join(base,p)),fs.readFileSync(path.join(test,p)),p);
     }
     for(const [offset,kind] of tableLayouts){
         const f=tableFixture(offset,kind),stem=path.join(root,"table-"+offset),profile=path.join(root,"empty.json");
@@ -663,4 +717,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 29 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 33 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
