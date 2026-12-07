@@ -344,6 +344,43 @@ function indexedAbsolute(rom,p){
     return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
 }
 
+// A compiler may form an absolute word-table base with ADR rather than
+// a pointer literal. Admit a bounded resident table after the dispatch,
+// either inline (all destinations after it) or after the local default.
+// The original ADR, shifts, guard and MOV PC all execute unmodified.
+function indexedPcAddressAbsolute(rom,p){
+    const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),fit=(q,n)=>q>=0xc0&&q+n<=Math.min(rom.length,0x02000000);
+    if(!fit(p-8,12)||(p&1))return null;
+    const op=h(p),rd=op&7,base=op>>>3&7,ix=op>>>6&7,
+        isAdr=op=>(op&0xff00)===(0xa000|base<<8),
+        addressFirst=isAdr(h(p-4)),adrAt=p-(addressFirst?4:2),
+        adr=h(adrAt),shift=h(p-(addressFirst?2:4)),input=shift>>>3&7;
+    if((op&0xfe00)!==0x5800||base===ix||!isAdr(adr)||(shift&0xffc7)!==(0x0080|ix)||
+        addressFirst&&base===input||h(p+2)!==(0x4687|rd<<3))return null;
+    const br=h(p-6),direct=(br&0xff00)===0xd800,guard=p-(direct?8:10);
+    if(!fit(guard,2)||(h(guard)&0xff00)!==(0x2800|input<<8)||
+        !direct&&(h(p-8)!==0xd900||(br&0xf800)!==0xe000))return null;
+    const count=(h(guard)&255)+1,table=((adrAt+4)&~3)+4*(adr&255),
+        end=table+4*count,next=p+4,
+        fallback=p-2+(direct?((br<<24)>>23):((br<<21)>>20));
+    if(count<2||count>64||table<next||!fit(table,4*count)||
+        fallback<next||fallback>p+0x7fe||!fit(fallback,2))return null;
+    const inline=table===((next+3)&~3)&&fallback>=end;
+    if(inline&&table!==next&&h(next)!==0&&h(next)!==0x46c0)return null;
+    if(!inline&&table<fallback+2)return null;
+    const targets=[];
+    for(let at=table;at<end;at+=4){
+        const target=w(at),q=target-ROM;
+        if(q&1||q<(inline?end:next)||q>fallback||!fit(q,2)||
+            h(q)===0||h(q)===0xffff||(h(q)&0xf800)===0xf800)return null;
+        targets.push(target);
+    }
+    if(new Set(targets).size<2)return null;
+    return {rd,indexReg:ix,baseReg:base,table:ROM+table,targets,values:targets,
+        scale:2,movOffset:2,fallback:ROM+fallback,originalReadOnMiss:true,
+        unprovedTransferEntry:true,verifiedIndexedCartRead:true};
+}
+
 // LSL #2; CMP; BHI default (or BLS over an explicit default B);
 // LDR literal; LDR word [base,index]; MOV PC. Keep the unsigned branch
 // and use the original selector or the actual shifted byte displacement.
@@ -584,6 +621,7 @@ function pairedDrawAbsolute(rom,p){
 }
 
 exports.inspectScaledBeforeBound=scaledBeforeBoundAbsolute;
+exports.inspectIndexedPcAddress=indexedPcAddressAbsolute;
 exports.inspectBoundedPcRelative=boundedPcRelative;
 
 // Owns only the partition of data before the switch table, never a
@@ -650,7 +688,7 @@ function objectPublishBytePrefix(h,w,cmp,next,pool,selector){
 exports.inspect=function(rom,p,receipt){
     if(p<0xc6||(p&1)||p+4>rom.length)return null;
     const h=at=>rom.readUInt16LE(at),w=at=>rom.readUInt32LE(at);
-    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??scaledBeforeBoundAbsolute(rom,p)??retainedAbsolute(rom,p)??stackTableAbsolute(rom,p)??pairedDrawAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
+    if((h(p)&0xf800)===0x5800)return indexedAbsolute(rom,p)??indexedPcAddressAbsolute(rom,p)??scaledBeforeBoundAbsolute(rom,p)??retainedAbsolute(rom,p)??stackTableAbsolute(rom,p)??pairedDrawAbsolute(rom,p)??inlinePublishedAbsolute(rom,p)??relative(rom,p);
     if((h(p)&0xf800)===0x7800)return boundedPcRelative(rom,p);
     if((h(p)&0xf800)===0x8800)return boundedPcRelative(rom,p)??pcBiasedHalfword(rom,p);
     const shift=h(p-6),literal=h(p-4),sum=h(p-2),rd=shift&7;
@@ -995,7 +1033,7 @@ exports.emit=function(dir,plans,helpers=[]){
             const value=p.loadOffset===undefined?HEX(target):
                 `g.${p.scale?"readProvedCartHalf":"readProvedCartByte"}(g.R[${p.rd}]+${p.loadOffset},${HEX(target)})`;
             out.push(`case ${n}:g.R[${p.rd}]=${p.effectiveReadOnMiss?
-                `g.readProvedCartWord(g.R[${p.rd}],${value})`:value};return;`);
+                `g.readProvedCartWord(g.R[${p.rd}],${value})`:p.verifiedIndexedCartRead?`g.readProvedCartWord(g.R[${p.baseReg}]+delta,${value})`:value};return;`);
         });
         out.push('default:throw new AssertionError("selector Thumb");}}');
         if((i&31)===31||i+1===plans.length)out.push("}");
