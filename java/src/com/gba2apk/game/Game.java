@@ -35,6 +35,10 @@ public final class Game {
     final int[] sp=new int[32], lr=new int[32], spsr=new int[32], fiq=new int[5], nonFiq=new int[5];
     final int[] timers=new int[4], timerTicks=new int[4], dmaSrc=new int[4], dmaDst=new int[4];
     final boolean[] dmaRunning=new boolean[4];
+    private final int[] dmaReadLatch=new int[4];
+    private int dmaReadLatchKnown=15; // fresh Game has deterministic zero latches
+    // A legacy checkpoint omitted this bus state. Do not fabricate it.
+    void invalidateDmaReadLatches(){dmaReadLatchKnown=0;Arrays.fill(dmaReadLatch,0);}
     final int[] keysTrace=new int[64];
     int CPSR=0x1f, pendingShift, cycle, serial, traceCount, key, blocks;
     private final int[] audio=new int[8192], afHead=new int[2], afTail=new int[2];
@@ -2015,6 +2019,25 @@ public final class Game {
         }else eepromReadPage=page*8;
         eepromBytes=size;
     }
+    private int dmaLatchWord(int channel,int value,int width){
+        if(width==2){value&=0xffff;value|=value<<16;}
+        dmaReadLatch[channel]=value;dmaReadLatchKnown|=1<<channel;
+        return value;
+    }
+    private int dmaReadBeat(int channel,int source,int destination,int width){
+        // DMA sources below EWRAM do not drive the DMA read latch. A
+        // detached cart read is different: keep the ordinary bus checks.
+        int word;
+        if(source<0||source>=0x02000000)
+            word=dmaLatchWord(channel,width==4?rw(source):rh(source),width);
+        else {
+            if((dmaReadLatchKnown&(1<<channel))==0)
+                unsupported("valor previo DMA no disponible");
+            word=dmaReadLatch[channel];
+        }
+        // The aligned write selects the destination half of the full latch.
+        return width==4?word:(word>>>((destination&2)*8))&0xffff;
+    }
     private void dma(int i){
         if(dmaRunning[i])return;
         dmaRunning[i]=true;
@@ -2027,6 +2050,8 @@ public final class Game {
             if(eepromPort(s)||eepromPort(d)){
                 if(i!=3||unit!=2||(c&0x3000)!=0)unsupported("EEPROM necesita DMA3 inmediato de 16 bits");
                 eepromDma(s,d,srcStep,dstStep,count);
+                // This path models the serial protocol, not the original bus beat.
+                dmaReadLatchKnown&=~(1<<i);
                 dmaSrc[i]=s+count*srcStep;if(dm!=3)dmaDst[i]=d+count*dstStep;
                 if((c&0x4000)!=0)flag(8+i);
                 put16(io,ch+10,c&0x7fff);
@@ -2036,7 +2061,7 @@ public final class Game {
                 for(int j=0;j<count;j++){
                     int k=j*4,word=0;
                     for(int q=0;q<4;q++)word|=Character.digit(typedSkinPixels.charAt(k+q),16)<<(q*4);
-                    wh(d+2*j,word);
+                    wh(d+2*j,dmaLatchWord(i,word,2));
                 }
                 dmaSrc[i]=s+count*2;dmaDst[i]=d+count*2;
                 put16(io,ch+10,c&0x7fff);
@@ -2045,6 +2070,8 @@ public final class Game {
             if(i==3&&typedDmaSrc!=-1&&c==(typedDmaControl>>>16)&&s==typedDmaSrc&&d==typedDmaDst&&count==(typedDmaControl&0xffff)){
                 final int bytes=count*unit;
                 installTypedRamBank(dmaCodePhysicalDestination(d,bytes),bytes,typedDmaSpans,typedDmaOffsets,typedDmaValues);
+                // Sparse executable materialization has no complete final bus word.
+                dmaReadLatchKnown&=~(1<<i);
                 dmaSrc[i]=s+bytes;dmaDst[i]=d+bytes;
                 put16(io,ch+10,c&0x7fff);
                 return;
@@ -2055,6 +2082,7 @@ public final class Game {
                 if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
                 preparedIwram.set(pos,pos+bootIrqBytes);missingIwram.set(pos,pos+bootIrqBytes);
                 for(int j=0;j<bootIrqOffsets.length;j++)ww(d+bootIrqOffsets[j],bootIrqValues[j]);
+                dmaReadLatchKnown&=~(1<<i);
                 dmaSrc[i]=s+bootIrqBytes;dmaDst[i]=d+bootIrqBytes;
                 bootIrqSrc=-1;bootIrqOffsets=bootIrqValues=null;
                 put16(io,ch+10,c&0x7fff);
@@ -2065,9 +2093,10 @@ public final class Game {
                 // One activation even if a test observer reenters during ww.
                 queuedTileActive=null;
                 String pixels=queuedTilePixels;
-                for(int n=0;n<count;n++,s+=srcStep,d+=dstStep)wh(d,queuedTileHalf(pixels,s,n));
+                for(int n=0;n<count;n++,s+=srcStep,d+=dstStep)wh(d,dmaLatchWord(i,queuedTileHalf(pixels,s,n),2));
             }else for(int n=0;n<count;n++,s+=srcStep,d+=dstStep) {
-                if(unit==4)ww(d,rw(s));else wh(d,rh(s));
+                int value=dmaReadBeat(i,s,d,unit);
+                if(unit==4)ww(d,value);else wh(d,value);
             }
             dmaSrc[i]=s;if(dm!=3)dmaDst[i]=d;
             if((c&0x4000)!=0)flag(8+i);
@@ -2089,7 +2118,10 @@ public final class Game {
         timedRamBus=new TimedDma.Bus(){
             public int readCycles(int id,int a,int w,boolean seq){return ramDmaCycles(a,w);}
             public int writeCycles(int id,int a,int w,boolean seq){return ramDmaCycles(a,w);}
-            public int read(int id,int a,int w,long tick){return w==4?rw(a):rh(a);}
+            public int read(int id,int a,int w,long tick){
+                // Experimental scheduler only admits resident RAM reads.
+                return dmaLatchWord(id,w==4?rw(a):rh(a),w);
+            }
             public void write(int id,int a,int w,int value,long tick){
                 if(w==4)ww(a,value);else wh(a,value);
             }
@@ -2269,7 +2301,8 @@ public final class Game {
                 if(clip!=null){
                     word=0;
                     for(int k=0;k<4;k++)word|=(clip.sample(src+k)&255)<<(8*k);
-                }else word=rw(src);
+                    word=dmaLatchWord(i,word,4);
+                }else word=dmaReadBeat(i,src,0x040000a0+ch*4,4);
                 fifoWord(ch,word);
             }
             dmaSrc[i]=src;

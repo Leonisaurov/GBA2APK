@@ -20,12 +20,14 @@ public final class Headless {
     // schema allow resuming after recompilation of the same input, not after
     // changing the runtime format. Never package these with either Android app.
     private static final int TRACE_LIMIT=32*1024*1024, ARRAY_LIMIT=1024*1024;
-    private static final String TRACE_VERSION="GBA2APK test snapshot 3";
-    private static Field[] snapshotFields(Game g){
+    private static final String LEGACY_TRACE_VERSION="GBA2APK test snapshot 3";
+    private static final String TRACE_VERSION="GBA2APK test snapshot 4";
+    private static Field[] snapshotFields(Game g,boolean legacy){
         return java.util.Arrays.stream(Game.class.getDeclaredFields())
             .filter(f->!Modifier.isStatic(f.getModifiers())&&!Modifier.isTransient(f.getModifiers())&&!java.util.Arrays.asList("rom","romCoverage",
                 "audioResources","pcmCache","blockObserver","wordObserver","iwramReadObserver").contains(f.getName()))
-            // Keep the legacy schema byte-identical for non-EEPROM builds.
+            .filter(f->!legacy||!f.getName().startsWith("dmaReadLatch"))
+            // Keep the DMA latch independent of EEPROM-specific layout.
             .filter(f->g.hasEeprom()||!f.getName().startsWith("eeprom")&&!f.getName().equals("serialEeprom"))
             .sorted(java.util.Comparator.comparing(Field::getName)).toArray(Field[]::new);
     }
@@ -118,7 +120,7 @@ public final class Headless {
             try(DataOutputStream out=new DataOutputStream(bytes)){
                 out.writeUTF(TRACE_VERSION);out.writeUTF(Program.ROM_SHA256);
                 out.writeBoolean(Program.NO_CARTRIDGE);out.writeInt(g.frames());
-                for(Field f:snapshotFields(g)){
+                for(Field f:snapshotFields(g,false)){
                     f.setAccessible(true);out.writeUTF(f.getName());out.writeUTF(f.getType().getName());
                     writeValue(out,f.getType(),f.get(g));
                 }
@@ -142,11 +144,16 @@ public final class Headless {
             if(f.read()!=-1||!java.security.MessageDigest.isEqual(sig,checksum(payload)))
                 throw new IOException("Punto de control dañado");
         }
-        Field[] fields=snapshotFields(g);
-        Object[] values=new Object[fields.length];
+        Field[] fields;
+        Object[] values;
+        boolean legacy;
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload))){
-            if(!in.readUTF().equals(TRACE_VERSION)||!in.readUTF().equals(Program.ROM_SHA256)||
+            String version=in.readUTF();
+            legacy=version.equals(LEGACY_TRACE_VERSION);
+            if((!legacy&&!version.equals(TRACE_VERSION))||!in.readUTF().equals(Program.ROM_SHA256)||
                 in.readBoolean()!=Program.NO_CARTRIDGE)throw new IOException("Punto de control incompatible");
+            fields=snapshotFields(g,legacy);
+            values=new Object[fields.length];
             int frame=in.readInt();
             for(int i=0;i<fields.length;i++){
                 Field f=fields[i];f.setAccessible(true);
@@ -162,6 +169,7 @@ public final class Headless {
         }
         // Restored guest bytes do not carry a host-owned DMA publication.
         g.revokeQueuedTileReceipts();
+        if(legacy)g.invalidateDmaReadLatches();
         for(int i=0;i<fields.length;i++){
             Field f=fields[i];Object v=values[i];
             if(!Modifier.isFinal(f.getModifiers()))f.set(g,v);
