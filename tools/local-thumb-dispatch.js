@@ -344,25 +344,26 @@ function indexedAbsolute(rom,p){
     return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:baseValue,targets,values:targets,scale:2,movOffset:2,fallback:ROM+fallback};
 }
 
-// LSL #2; CMP; BLS over one explicit default B; LDR literal;
-// LDR word [base,index]; MOV PC. This form compares either the original
-// selector (still live) or its unsigned byte displacement after LSL.
+// LSL #2; CMP; BHI default (or BLS over an explicit default B);
+// LDR literal; LDR word [base,index]; MOV PC. Keep the unsigned branch
+// and use the original selector or the actual shifted byte displacement.
 function scaledBeforeBoundAbsolute(rom,p){
     if(p<0xca||p+4>rom.length)return null;
     const h=q=>rom.readUInt16LE(q),w=q=>rom.readUInt32LE(q),fit=(q,n)=>q>=0xc0&&q+n<=rom.length;
     const op=h(p),rd=op&7,base=op>>>3&7,ix=op>>>6&7,
-        lsl=h(p-10),input=lsl>>>3&7,cmp=h(p-8),checked=cmp>>>8&7,
-        skip=h(p-4),ld=h(p-2);
+        skip=h(p-4),direct=(skip&0xff00)===0xd800,guard=p-(direct?8:10),
+        lsl=h(guard),input=lsl>>>3&7,cmp=h(guard+2),checked=cmp>>>8&7,
+        ld=h(p-2);
     if((op&0xf800)!==0x5800||base===ix||(lsl&0xffc7)!==(0x0080|ix)||
         (cmp&0xf800)!==0x2800||(checked!==ix&&checked!==input)||
-        h(p-6)!==0xd900||(skip&0xf800)!==0xe000||
+        !direct&&(h(p-6)!==0xd900||(skip&0xf800)!==0xe000)||
         (ld&0xff00)!==(0x4800|base<<8)||h(p+2)!==(0x4687|rd<<3))return null;
     const count=(checked===ix?(cmp&255)>>>2:cmp&255)+1,
-        fallback=p+((skip<<21)>>20),pool=((p+2)&~3)+4*(ld&255);
+        fallback=p+(direct?((skip<<24)>>23):((skip<<21)>>20)),pool=((p+2)&~3)+4*(ld&255);
     if(count<2||count>64||fallback<p+4||fallback>p+0x800||!fit(fallback,2)||
         pool<p+4||!fit(pool,4)||fallback>=pool&&fallback<pool+4)return null;
     const table=w(pool)-ROM,end=table+4*count;
-    if((table&3)||!fit(table,4*count)||table<p+4&&end>p-10||
+    if((table&3)||!fit(table,4*count)||table<p+4&&end>guard||
        table<pool+4&&end>pool||table<fallback+2&&end>fallback)return null;
     const targets=[];
     for(let at=table;at<end;at+=4){
@@ -374,7 +375,9 @@ function scaledBeforeBoundAbsolute(rom,p){
     }
     if(new Set(targets).size<2)return null;
     return {rd,...(rd===ix?{}:{indexReg:ix}),baseReg:base,table:ROM+table,targets,values:targets,
-        scale:2,movOffset:2,fallback:ROM+fallback,scaledBeforeBound:checked===ix?"shifted":"original"};
+        scale:2,movOffset:2,fallback:ROM+fallback,scaledBeforeBound:checked===ix?"shifted":"original",
+        // An adjacency proof does not close alternate entries to the reader.
+        ...(direct?{unprovedTransferEntry:true,originalReadOnMiss:true}:{})};
 }
 
 // Switch base restored from a high register; targets share a local join.

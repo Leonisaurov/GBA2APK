@@ -187,6 +187,8 @@ function callArguments(rom,p,thumb,count){
         if(thumb){
             if((ins&0xff00)===0x4600){
                 dst=(ins&7)|((ins>>>4)&8);src=(ins>>>3)&15;
+            }else if((ins&0xffc0)===0){ // Thumb LSLS #0 copies the value; flags remain in stock code.
+                dst=ins&7;src=(ins>>>3)&7;
             }else if((ins&0xf800)===0x3000||(ins&0xf800)===0x3800){
                 dst=src=(ins>>>8)&7;delta=(ins&255)*((ins&0x0800)?-1:1);
             }else if((ins&0xfe00)===0x1c00||(ins&0xfe00)===0x1e00){
