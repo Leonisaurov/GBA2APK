@@ -25,13 +25,14 @@ assert.deepEqual(modules,new Set([...staged].filter(f=>f.endsWith(".js")&&f!=="n
 
 // These paths require CLI-only audit or trace flags that node-shim never
 // passes. Keep the exceptions scoped to their importing file.
-const cliOnly=new Set(["translation-audit","rooted-rom-cfg","palette-copy-lowering","tile-copy-lowering","startup-data-lowering",
+const cliOnly=new Set(["translation-audit","rooted-rom-cfg","thumb-rom-arm-irq-vector","palette-copy-lowering","tile-copy-lowering","startup-data-lowering",
     "mixer-table-lowering","screen-map-lowering","ui-text-lowering","rooted-arm-switch-proof","bounded-direct-frontier","arm-cpuset-frontier","constructor-walker-cfg","arm-burst-audit","queued-tile-checkpoint-metadata"].map(name=>"recompiler.js:"+name+".js"));
 assert.ok(!shim.includes("--arm-rooted-switch"),"experimental rooted ARM switch proof must stay CLI-only");
 assert.ok(!shim.includes("--reserve-direct-frontier"),"frontier reservation must stay CLI-only");
 assert.ok(!shim.includes("--rooted-init-walkers"),"rooted constructor walkers must stay CLI-only");
 assert.ok(!shim.includes("--audit-pointer-targets"),"pointer scheduling diagnostics must stay CLI-only");
 assert.ok(!shim.includes("--audit-rooted-rom-cfg"),"ROM CFG diagnostics must stay CLI-only");
+assert.ok(!shim.includes("--reserve-rom-arm-irq"),"BIOS ROM IRQ reservation must stay CLI-only");
 for(const flag of ["--typed-crt-scalar-gain","--typed-crt-palette-sentinel","--typed-crt-oversize-legacy","--typed-crt-tonc-packed","--typed-crt-newlib-header","--typed-crt-newlib-bins"])
     assert.ok(!shim.includes(flag),"diagnostic CRT option must stay CLI-only: "+flag);
 const used=new Set();

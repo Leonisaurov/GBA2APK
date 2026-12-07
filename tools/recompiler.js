@@ -91,6 +91,7 @@ if(watchPointerArg!==-1){
     watchPointerTargets.set(key,{key,firstCandidate:null,occurrences:0,priorityAttempts:0,rawAttempts:0});
   }
 }
+const reserveRomArmIrq=javaDir&&noCartridge&&process.argv.includes("--reserve-rom-arm-irq");
 let pointerWordsFound=null,rawPointerExamined=0;
 function* bufferPointers(){
   // Unaligned reads turn Thumb halfwords into false pointer candidates.
@@ -1518,7 +1519,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
   const directEdge=(addr,thumb,site,local=false,kind="encoded-target",condition=null)=>({addr,thumb,...(local?{local}:{}),
     ...(rootedArmSwitchArg&&kind==="encoded-target"?{
       rootedSwitchRoot,rootedSwitchWitness:keyAt(site,(key&1)!==0)
-    }:{}),...(auditPath?{auditDirect:{from:key,site},auditRoute:{kind,condition}}:{})});
+    }:{}),...((auditPath||reserveRomArmIrq)?{auditDirect:{from:key,site},auditRoute:{kind,condition}}:{})});
   const rootedSwitchReads=rootedArmSwitchArg?[]:null;
   let thumbMeaningful=0,thumbPaddingRun=0,thumbMaxPaddingRun=0;
   const seedTarget = (target,typedThumbTable) => {
@@ -1940,7 +1941,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         const guard=portraitCleanup.sites.get(a);
         c=`if(!(${guard})){ ${c} }`;
       }
-      if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
+      if (c === null) { if(auditPath||reserveRomArmIrq)auditUnsupported=a; lines.push(`  /* (dato) 0x${(half >>> 0).toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       if(auditPath&&(half&0xff00)===0xdf00)auditBiosCalls.push({site:a,service:half&255});
@@ -2272,7 +2273,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           p.lowered=true;
         }
       }
-      if (c === null) { if(auditPath)auditUnsupported=a; lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
+      if (c === null) { if(auditPath||reserveRomArmIrq)auditUnsupported=a; lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
       lines.push(`  R[15] = 0x${((a + 8) >>> 0).toString(16)}u;`);
@@ -2691,6 +2692,15 @@ if (javaDir) {
     rootedCfgReport=require("./rooted-rom-cfg").analyze(rom,entryTarget,blocks);
 }
 
+// Discover publication before the speculative sweep, but do not spend
+// the ordinary dispatch budget or influence later proof stages.
+const romArmIrqModule=reserveRomArmIrq?require("./thumb-rom-arm-irq-vector"):null;
+const irqLeafProtected=(a,n)=>overlapsTypedName(a,n)||overlapsVerifiedBattleDescriptor(a,n)||
+  (animationFence?.intersects(a,n)??false);
+const rootedRomArmIrq=romArmIrqModule?.discover(rom,entryTarget,blocks,irqLeafProtected);
+let romArmIrqReservation=reserveRomArmIrq?
+  {status:rootedRomArmIrq?"pending":"unproved",added:0}:null;
+
 // Fase B: sembrado conservador — todo word del ROM que parezca puntero a
 // código (impar=Thumb alineado a 2, par=ARM alineado a 4). Las entradas de
 // dato que resulten no forman bloque (el traductor aborta en "(dato)").
@@ -2752,7 +2762,7 @@ if (blocks.length < maxBlocks) {
         spriteReset?.plans.some(p=>target>=p.source&&target<p.source+68))continue;
     const watched=watchPointerTargets.get(w);
     if(watched)watched.rawAttempts++;
-    drain([{addr:w&~1,thumb:!!(w&1),auditRoot:auditPath?"pointer-scan":undefined}],undefined,"pointer-scan");
+    drain([{addr:w&~1,thumb:!!(w&1),auditRoot:auditPath||reserveRomArmIrq?"pointer-scan":undefined}],undefined,"pointer-scan");
     examined++;
     if(blocks.length>=maxBlocks)break;
   }
@@ -5440,6 +5450,47 @@ ${musicSource}
   }
   const quietModule=headlessQuiet?require("./queued-tile-checkpoint-metadata"):null,
     quietCounts=quietModule?.compiledAddresses(queuedTileAnimation,blocks);
+  if(rootedRomArmIrq){
+    const {start,end}=rootedRomArmIrq;
+    const present=blocks.some(b=>b.key===start&&b.aliasOf===undefined);
+    let status=present?"already-emitted":"";
+    if(!status&&blocks.length>=maxBlocks)status="budget";
+    if(!status){
+      // The raw scan may have guessed the odd BIOS word as a Thumb
+      // pointer. Preserve that compatibility block as before, but do not
+      // let it lend authority to the ARM leaf. Only isolate the pure raw
+      // guess at this exact word when no decoded edge targets it. Other
+      // entries, including guessed interiors, still trigger a refusal.
+      const wrongModeKey=(start|1)>>>0;
+      const rawGuess=(rootedRomArmIrq.raw&1)&&!branchTargets.has(wrongModeKey)?
+        blocks.find(b=>b.key===wrongModeKey&&b.auditRoot==="pointer-scan"&&b.aliasOf===undefined&&
+          b.lines.every(line=>{
+            const m=/^\s*\/\* 0x([0-9a-f]+):/i.exec(line);
+            if(!m)return true;
+            const site=parseInt(m[1],16);
+            return site>=start&&site+2<=end&&
+              ((rom.readUInt16LE(site-ROM_BASE)&0xf800)!==0xf000||site+4<=end);
+          })):null;
+      const inventory=rawGuess?blocks.filter(b=>b!==rawGuess):blocks;
+      const current=romArmIrqModule.discover(rom,entryTarget,inventory,irqLeafProtected);
+      if(!current||Object.keys(rootedRomArmIrq).some(k=>current[k]!==rootedRomArmIrq[k])||
+          visited.has(start)||discarded.has(start))status="late-conflict";
+      for(let a=start+4;!status&&a<end;a+=4)if(branchTargets.has(a))status="late-conflict";
+    }
+    if(!status){
+      const before=blocks.length,outgoing=[];
+      buildBlockTop(start,false,outgoing,"proven-bios-arm-irq-vector");
+      const leaf=blocks[before];
+      if(blocks.length!==before+1||leaf.key!==start||leaf.continuation||leaf.succs.length||
+          ninstrOf(leaf.lines)!==(end-start)/4){
+        // The verifier only admits a closed leaf. Never publish a partial
+        // block after a disagreement with the translator.
+        blocks.length=before;
+        status="decode-disagreement";
+      }else status="added";
+    }
+    romArmIrqReservation={status,added:Number(status==="added"),target:start};
+  }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
   if(quietModule){
@@ -5607,6 +5658,7 @@ ${musicSource}
     summary.codeDiscovery={erasedTailStart:erasedTail===rom.length?null:ROM_BASE+erasedTail,
       discardedTailEntrances:paddingStarts.size};
     if(rootedCfgReport)summary.codeDiscovery.rootedRomCfg=rootedCfgReport;
+    if(romArmIrqReservation)summary.romArmIrqReservation=romArmIrqReservation;
     summary.saveMedia=require("./java_backend").saveMedia(rom,noCartridge);
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
     if(iwramByteCopyTiming)summary.timing={model:"iwram-arm-byte-copy-retire",
