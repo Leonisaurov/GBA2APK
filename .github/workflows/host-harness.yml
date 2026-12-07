@@ -50,6 +50,7 @@ jobs:
           node tools/tests/emitted-rom-provenance-interval.js
           node tools/tests/check-detached-dispatch-delta.js
           node tools/tests/thumb-counted-install-audit.js --jvm
+          node tools/tests/thumb-counted-bios-source-holdout.js --jvm
           node tools/tests/thumb-adr-absolute-word-holdout.js --jvm
           node tools/tests/executable-guest-store-mirror-holdout.js
           node tools/tests/executable-guest-store-mirror-holdout.js --checkpoint
