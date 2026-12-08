@@ -1,0 +1,59 @@
+"use strict";
+
+// Opt-in CLI transaction for an ADD-to-PC discovery experiment. A trial
+// can spend the same finite block budget differently; only a strictly
+// additive Java image may escape the staging directory.
+const fs=require("node:fs"),path=require("node:path"),{spawnSync}=require("node:child_process");
+const {compareAdditiveJavaRetention}=require("./check-additive-java-retention");
+const rawFlag="--thumb-add-pc-unpublished-trial";
+
+function run(script,args) {
+    const [rom,budget,...options]=args;
+    const map=new Map();
+    for(let i=0;i<options.length;i++){
+        const k=options[i];
+        if(map.has(k))throw Error("Opción duplicada en --prove-thumb-add-pc-slice");
+        if(k==="--prove-thumb-add-pc-slice"||k==="--no-cartridge")map.set(k,true);
+        else if((k==="--java-dir"||k==="--profile")&&options[i+1]&&!options[i+1].startsWith("--"))
+            map.set(k,options[++i]);
+        else throw Error("Opción incompatible con --prove-thumb-add-pc-slice: "+k);
+    }
+    if(!rom||!/^[1-9][0-9]{0,4}$/.test(budget??"")||
+        map.size!==4||!map.has("--java-dir")||!map.has("--profile")||!map.has("--no-cartridge"))
+        throw Error("--prove-thumb-add-pc-slice requiere ROM, presupuesto, --java-dir, --no-cartridge y --profile");
+    const p=JSON.parse(fs.readFileSync(map.get("--profile"),"utf8"));
+    if(!p||typeof p!=="object"||Object.keys(p).length!==2||
+        !Array.isArray(p.seeds)||p.seeds.length||!Array.isArray(p.relocations)||p.relocations.length)
+        throw Error("--prove-thumb-add-pc-slice requiere un perfil vacío");
+    const out=path.resolve(map.get("--java-dir")),parent=path.dirname(out);
+    function requireFresh() {
+        try { fs.lstatSync(out); }
+        catch(e) { if(e.code==="ENOENT")return; throw e; }
+        throw Error("--prove-thumb-add-pc-slice requiere una salida nueva: "+out);
+    }
+    requireFresh();
+    const temp=fs.mkdtempSync(path.join(parent,".gba-addpc-stage-"));
+    try {
+        const base=path.join(temp,"base"),trial=path.join(temp,"trial");
+        const emit=(dest,extra)=>spawnSync(process.execPath,
+            [script,rom,budget,"--profile",map.get("--profile"),"--java-dir",dest,"--no-cartridge",...extra],
+            {encoding:"utf8",timeout:180000,maxBuffer:4*1024*1024,
+                env:{...process.env,GBA2APK_ADD_PC_STAGE:temp}});
+        const baseline=emit(base,[]);
+        if(baseline.error||baseline.status!==0)throw Error(baseline.stderr||baseline.error?.message||"Falló Java base");
+        const candidate=emit(trial,[rawFlag]);
+        let status="trial-failed",choice=base;
+        if(!candidate.error&&candidate.status===0){
+            try {
+                const result=compareAdditiveJavaRetention(base,trial);
+                if(result.additive){choice=trial;status="additive";}
+                else status=result.retained?"no-addition":"retention-denied";
+            } catch {status="unrecognized-emission";}
+        }
+        requireFresh();
+        fs.renameSync(choice,out);
+        process.stdout.write((choice===trial?candidate:baseline).stdout??"");
+        process.stderr.write("[thumb-add-pc] "+status+"\n");
+    } finally { fs.rmSync(temp,{recursive:true,force:true}); }
+}
+module.exports={run,rawFlag};

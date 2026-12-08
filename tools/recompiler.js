@@ -23,6 +23,12 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { disasmARM, translateARM, disasmThumb, translateThumb } = require("./arm.js");
+if(process.argv.includes("--prove-thumb-add-pc-slice")){
+  if(typeof process.versions?.node!=="string")
+    throw Error("--prove-thumb-add-pc-slice requiere Node");
+  require("./staged-thumb-add-pc").run(__filename,process.argv.slice(2));
+  process.exit(0);
+}
 
 // ---------------------------------------------------------------------------
 // 1. LECTURA DEL ROM
@@ -140,6 +146,18 @@ const profile = profileArg === -1 ? null :
 if (profile !== null && (!profile || typeof profile !== "object" ||
     !Array.isArray(profile.seeds) || !Array.isArray(profile.relocations))) {
   throw new Error("El perfil requiere los arrays seeds y relocations");
+}
+// Experimental registration of a bounded local target. It does not
+// rewrite the guest transfer or extend PC/data authority.
+const proveThumbAddPcSlice=process.argv.includes("--thumb-add-pc-unpublished-trial");
+if(proveThumbAddPcSlice){
+  if(typeof process.versions?.node!=="string"||!javaDir||!noCartridge||!profile||
+      Object.keys(profile).length!==2||profile.seeds.length||profile.relocations.length)
+    throw Error("La prueba Thumb ADD-PC requiere Node, Java sin cartucho y perfil vacío");
+  if(process.env.GBA2APK_ADD_PC_STAGE!==path.dirname(path.resolve(javaDir))||
+      path.basename(javaDir)!=="trial"||
+      !path.basename(process.env.GBA2APK_ADD_PC_STAGE).startsWith(".gba-addpc-stage-"))
+    throw Error("La prueba interna Thumb ADD-PC requiere la salida temporal de la validación");
 }
 const closedThumbCli=process.argv.includes("--closed-thumb-startup-recovery")?
   require("./closed-thumb-recovery-cli.js"):null;
@@ -2214,6 +2232,21 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         const previous = romU16(off-2), rm = (half >>> 3) & 15;
         if ((previous & 0xF800) === 0x2000 && ((previous >>> 8)&7) === rm)
           seedTarget((a+4+(previous&255))|1);
+        else if(proveThumbAddPcSlice&&rm<8&&n>=2){
+          let start=off-2;
+          while(off-start<24&&seenLocal.has(ROM_BASE+start-2))start-=2;
+          const proof=thumbProvenance.linearRegister(rom,start,off,rm);
+          if(proof){
+            const raw=(a+4+proof.value)>>>0, pos=(raw&~1)-ROM_BASE;
+            // Keep the transfer dynamic. This is only an edge from the
+            // proven current block, never evidence about alternative entry.
+            if(pos>=0xc0&&pos+2<=erasedTail&&
+                (pos+2<=start||pos>=off+2)&&!proof.pools.some(p=>pos<p+4&&p<pos+2)&&
+                seedTarget((raw|1)>>>0)&&auditPath)
+              computedThumbTargets.set(a,{site:a,target:(raw|1)>>>0,kind:"add-pc",
+                source:"local-constant-slice",otherIncomingEdgesProvenAbsent:false});
+          }
+        }
       }
       if ((isBx || isMovPc) && prevAddr === a - 2) {
         const rm = (half >>> 3) & 15;

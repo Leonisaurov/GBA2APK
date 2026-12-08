@@ -338,3 +338,8 @@ jobs:
           node tools/tests/arm-literal-footprint.js
           node tools/tests/arm-literal-footprint-jvm.js
           node tools/tests/thumb-add-pc-gap.js
+          node tools/tests/thumb-add-pc-gap.js --expect-translated
+          node tools/tests/thumb-add-pc-slice-holdout.js
+          node tools/tests/thumb-add-pc-budget-retention.js
+          node tools/tests/thumb-called-crt-root.js --emitted
+          node tools/tests/bios-compressed-dual-role.js

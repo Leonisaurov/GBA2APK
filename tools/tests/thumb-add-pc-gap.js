@@ -37,7 +37,7 @@ function verify(layout,shape,temp){
     const missing=shape==="nonadjacent"&&!expectTranslated;
     fs.writeFileSync(input,rom);fs.mkdirSync(classes);
     run(process.execPath,["tools/recompiler.js",input,"64","--profile","tools/profile-empty.json",
-        "--java-dir",output,"--no-cartridge"]);fs.unlinkSync(input);
+        "--java-dir",output,"--no-cartridge",...(expectTranslated?["--prove-thumb-add-pc-slice"]:[])]);fs.unlinkSync(input);
     const java=sources(output),blocks=java.filter(x=>/^JavaBlock.*\.java$/.test(path.basename(x)))
         .map(x=>fs.readFileSync(x,"utf8")).join("\n");
     assert.equal(blocks.includes("case 0x"+targetKey.toString(16)+":"),!missing,
