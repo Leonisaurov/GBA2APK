@@ -21,7 +21,8 @@ function run(script,args) {
     if(!rom||!/^[1-9][0-9]{0,4}$/.test(budget??"")||
         map.size!==4||!map.has("--java-dir")||!map.has("--profile")||!map.has("--no-cartridge"))
         throw Error("--prove-thumb-add-pc-slice requiere ROM, presupuesto, --java-dir, --no-cartridge y --profile");
-    const p=JSON.parse(fs.readFileSync(map.get("--profile"),"utf8"));
+    const profileBytes=fs.readFileSync(map.get("--profile"));
+    const p=JSON.parse(profileBytes.toString("utf8"));
     if(!p||typeof p!=="object"||Object.keys(p).length!==2||
         !Array.isArray(p.seeds)||p.seeds.length||!Array.isArray(p.relocations)||p.relocations.length)
         throw Error("--prove-thumb-add-pc-slice requiere un perfil vacío");
@@ -35,8 +36,14 @@ function run(script,args) {
     const temp=fs.mkdtempSync(path.join(parent,".gba-addpc-stage-"));
     try {
         const base=path.join(temp,"base"),trial=path.join(temp,"trial");
+        // Both children consume the same original bytes regardless of later
+        // changes to the caller's ROM/profile paths. Cache the already validated
+        // profile bytes, including any insignificant formatting.
+        const input=path.join(temp,"input.gba"),profile=path.join(temp,"profile.json");
+        fs.writeFileSync(input,fs.readFileSync(rom),{flag:"wx",mode:0o400});
+        fs.writeFileSync(profile,profileBytes,{flag:"wx",mode:0o400});
         const emit=(dest,extra)=>spawnSync(process.execPath,
-            [script,rom,budget,"--profile",map.get("--profile"),"--java-dir",dest,"--no-cartridge",...extra],
+            [script,input,budget,"--profile",profile,"--java-dir",dest,"--no-cartridge",...extra],
             {encoding:"utf8",timeout:180000,maxBuffer:4*1024*1024,
                 env:{...process.env,GBA2APK_ADD_PC_STAGE:temp}});
         const baseline=emit(base,[]);

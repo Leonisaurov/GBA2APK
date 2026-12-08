@@ -1018,6 +1018,15 @@ public final class Game {
             if((halfword&&(dst&1)!=0)||stored>destEnd-dst)
                 unsupported("destino de compresión BIOS fuera de búfer");
         }
+        // The scoped SWI 12 path consumes the entire valid LZ stream but
+        // only commits completed VRAM halfwords. Keep the previous rounded
+        // physical destination check, so this doesn't admit edge cases that
+        // detached mode used to reject. Leave mirror/odd destinations, ROM
+        // sources and other services on their existing path.
+        boolean pairedRamLz=halfword&&!rle&&size>0&&(src&3)==0&&(dst&1)==0&&
+                (src>=0x02000000&&src<0x02040000||src>=0x03000000&&src<0x03007f00)&&
+                dst>=0x06000000&&((size+1)&~1)<=0x06018000-dst;
+        if(pairedRamLz&&sourceEnd==0)sourceEnd=packedBufferEnd(src,true);
         byte[] out=new byte[size];
         src+=4;int p=0;
         while(p<size) {
@@ -1036,7 +1045,12 @@ public final class Game {
                 }
             }
         }
-        if(halfword){
+        if(pairedRamLz){
+            // Parsing (including all bounds checks) completed before any
+            // writes. An unpaired byte advances the pointers, not memory.
+            for(int j=0;j+1<size;j+=2)wh(dst+j,(out[j]&255)|((out[j+1]&255)<<8));
+            R[0]=src;R[1]=dst+size;
+        }else if(halfword){
             for(int j=0;j<size;j+=2)wh(dst+j,(out[j]&255)|(j+1<size?(out[j+1]&255)<<8:0));
         }else for(int j=0;j<size;j++)wb(dst+j,out[j]);
     }
