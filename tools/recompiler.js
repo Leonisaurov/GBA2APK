@@ -146,7 +146,10 @@ const closedThumbCli=process.argv.includes("--closed-thumb-startup-recovery")?
 const closedThumbDirs=closedThumbCli?.validate(process.argv.slice(2),profile);
 // This Node-only experiment changes only pointer guesses, not authoritative
 // roots, emitted data, or source-role discovery. An absent proof is inert.
-const closedDataFenceFlag="--closed-startup-data-fence";
+const closedCrtCopyFlag="--closed-startup-crt-copy";
+const closedCrtCli=process.argv.includes(closedCrtCopyFlag)?require("./closed-startup-crt-cli.js"):null;
+const closedDataFenceFlag=closedCrtCli?closedCrtCopyFlag:"--closed-startup-data-fence";
+let closedCrtPrepared=null,closedCrtReport=null;
 let closedDataFence=null,closedDataFenceReport=null;
 if(process.argv.includes(closedDataFenceFlag)){
   const args=process.argv.slice(2);
@@ -166,9 +169,17 @@ if(process.argv.includes(closedDataFenceFlag)){
   if(options.size!==5)throw Error(closedDataFenceFlag+" requiere --java-dir, --no-cartridge, --profile y --audit");
   const stat=fs.statSync(options.get(closedDataFenceFlag));
   if(!stat.isFile()||stat.size>65536)throw Error("Mapa de datos fuera del límite");
-  const evidence=JSON.parse(fs.readFileSync(options.get(closedDataFenceFlag),"utf8"));
-  closedDataFence=require("./closed-startup-data-fence.js").inspect(rom,evidence);
-  closedDataFenceReport={status:closedDataFence?"certified":"unproved",blocked:0};
+  const evidenceText=fs.readFileSync(options.get(closedDataFenceFlag),"utf8");
+  if(closedCrtCli){
+    closedCrtCli.outputs(javaDir,auditPath);
+    closedCrtPrepared=closedCrtCli.prepare(rom,evidenceText);
+    closedCrtReport=closedCrtPrepared.report??null;
+    closedDataFence=closedCrtPrepared.fence??null;
+    if(closedDataFence)closedDataFenceReport={status:"certified",blocked:0};
+  }else{
+    closedDataFence=require("./closed-startup-data-fence.js").inspect(rom,JSON.parse(evidenceText));
+    closedDataFenceReport={status:closedDataFence?"certified":"unproved",blocked:0};
+  }
 }
 function fencedPointerInstruction(a,thumb){
   if(!closedDataFence)return false;
@@ -5580,6 +5591,13 @@ ${musicSource}
   if(typedDescriptorBiosArg)typedDescriptorBiosReport=require("./thumb-rooted-descriptor-bios").lower(rom,blocks,entryTarget,biosVisualPlans,typedCountedBiosOwners,installedBanks);
   if(typedBackwardBiosArg)typedBackwardBiosReport=require("./thumb-backward-byte-copy").lower(rom,blocks,entryTarget,biosVisualPlans,typedCountedBiosOwners,installedBanks);
   if(typedArmDescriptorBiosArg)typedArmDescriptorBiosReport=require("./arm-rooted-descriptor-bios").lower(rom,blocks,entryTarget,biosVisualPlans,typedCountedBiosOwners,installedBanks);
+  if(closedCrtPrepared?.evidence){
+    closedCrtReport=closedCrtCli.stage(rom,blocks,closedCrtPrepared.evidence);
+    if(closedCrtReport.status!=="lowered-one-closed-copy"){
+      closedCrtCli.baseline({script:__filename,rom,limit:maxBlocks,profile,javaDir,auditPath,report:closedCrtReport});
+      process.exit(0);
+    }
+  }
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
   if(quietModule){
@@ -5706,6 +5724,7 @@ ${musicSource}
     const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks,
       pendingDirectAtLimit,rejectedDecodeStarts,diagnosticRom:typedCrtArg&&noCartridge?rom:null});
     if(closedDataFenceReport)summary.closedStartupDataFence=closedDataFenceReport;
+    if(closedCrtReport)summary.closedStartupCrtCopy=closedCrtReport;
     if(closedThumbCli)summary.closedThumbStartupRecovery=closedThumbCli.stage(closedThumbDirs,{
       rom,blocks,erasedTail,limit:maxBlocks,pending:pendingDirectAtLimit,discarded,
       emit:(dir,candidateBlocks)=>require("./java_backend")(dir,rom,entryTarget,candidateBlocks,noCartridge,cartFetchTiming,

@@ -255,3 +255,18 @@ incluidas ambas mitades de Thumb `BL`, pero solo en rutas que el escaneo de
 punteros supuso. Un salto demostrado hacia esos bytes impide certificar el
 mapa. Con evidencia insuficiente, la auditoría marca `unproved` y el Java
 permanece igual. El filtro no traduce datos ni conecta el adaptador de copias.
+
+`--closed-startup-crt-copy EVIDENCE_JSON` es una segunda opción
+experimental para Node, con las mismas condiciones que el filtro anterior
+y un solo intervalo de datos demostrado. Genera Java sin cartucho para una
+familia cerrada de copias Thumb de hasta 32 iteraciones. Conserva los efectos
+de la copia original y sustituye todos los sitios de lectura juntos. Si no
+puede hacerlo, conserva el Java que habría generado sin la opción, incluso
+cuando el filtro de datos ya había empezado a examinar candidatos.
+
+El extractor separado `tools/elf32-arm-initialized-data.js` comprueba
+secciones de datos inicializados de un ELF ARM acompañado por su huella
+de confianza y compara sus bytes con la ROM final. No convierte un ELF
+cualquiera en prueba de procedencia, no concede permiso de ejecución y aún
+no está conectado a la CLI. Ninguna opción cambia el comportamiento de
+Factory o implica soporte para una ROM comercial.
