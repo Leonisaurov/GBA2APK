@@ -274,6 +274,7 @@ jobs:
           node tools/tests/closed-thumb-startup-authority.js --jvm
           node tools/tests/closed-thumb-recovery-cli.js --jvm
           node tools/tests/aot-fragmented-wram-install.js
+          node tools/tests/fragmented-wram-live.js
           node tools/tests/arm-cpuset-transfer-receipt.js
           node tools/tests/arm-dma3-transfer-receipt.js
           node tools/tests/thumb-cpuset-transfer-receipt.js
@@ -336,3 +337,4 @@ jobs:
           node tools/tests/thumb-called-crt-java-load.js --jvm
           node tools/tests/arm-literal-footprint.js
           node tools/tests/arm-literal-footprint-jvm.js
+          node tools/tests/thumb-add-pc-gap.js
