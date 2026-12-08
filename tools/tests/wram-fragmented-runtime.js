@@ -12,6 +12,7 @@ const {inspect}=require(path.join(root,"tools/arm-rooted-fragment-install.js"));
 const {inspect:proveDonors}=require(path.join(root,"tools/arm-rooted-wram-donor.js"));
 const {emit:renderRegistration}=require(path.join(root,"tools/wram-fragmented-java-manifest.js"));
 const {createHash}=require("node:crypto");
+const rooted=process.argv.includes("--rooted-single-input");
 const B=0x08000000, bytes=12, sha=x=>createHash("sha256").update(x).digest("hex");
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
 const sources=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
@@ -28,22 +29,43 @@ function candidateScript(tmp){
     const src=fs.readFileSync(orig,"utf8"),
         needle='  require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,';
     assert.equal(src.split(needle).length,2);
-    fs.writeFileSync(driver,src.replace(needle,`
+    const rootedPatch=`
+  const stage = require("./wram-rooted-java-plan").stage(rom,blocks);
+  if(stage.status === "candidate-rooted-fragmented-java-plan"){
+    if(stage.blocks.length !== blocks.length+5)throw Error("fixture-rooted: unexpected additional blocks");
+    fs.mkdirSync(javaDir,{recursive:true});
+    fs.writeFileSync(require("node:path").join(javaDir,stage.registration.file),stage.registration.source,{flag:"wx"});
+    fs.writeFileSync(process.env.GBA_WRAM_TEST_ID,stage.imageId,{flag:"wx"});
+    blocks.splice(0,blocks.length,...stage.blocks);
+  }else{
+    console.error("[rooted-wram] unchanged: "+stage.reason);
+  }
+`;
+    fs.writeFileSync(driver,src.replace(needle,(rooted?rootedPatch:`
   const plan = JSON.parse(fs.readFileSync(process.env.GBA_WRAM_TEST_PLAN,"utf8"));
   const stage = require("./wram-fragmented-java-blocks").stage(rom,plan.image,plan.heads,blocks);
   if(stage.status !== "candidate-fragmented-java-blocks")throw Error("fixture-stage: "+stage.reason);
   if(stage.blocks.length !== blocks.length+5)throw Error("fixture-stage: unexpected additional blocks");
   fs.writeFileSync(process.env.GBA_WRAM_TEST_ID,stage.imageId,{flag:"wx"});
   blocks.splice(0,blocks.length,...stage.blocks);
-`+needle));
+`)+needle));
     return driver;
 }
 function fixturePlan(s,index){
-    const evidence=fixture(s,"complete"),f=fixture(s,"complete",true),
+    const f=fixture(s,"complete",true),
         at=f.labels.join+4,op=f.rom.readUInt32LE(at),literal=at+8+(op&0xfff),
         v=s.ram+(index?3*s.mirror:0), keyed=v|1, target=(v+8)|1, link=(v+4)|1;
     assert.equal(f.rom.readUInt32LE(literal),s.ram|1);
     f.rom.writeUInt32LE(keyed,literal);
+    const contents=Buffer.concat([f.rom.subarray(s.prefix,s.prefix+2),f.rom.subarray(s.suffix,s.suffix+10)]);
+    if(rooted){
+        // Remove the duplicate raw sample. Only the real original STRH
+        // constants and their emitted store semantics are evidence.
+        f.rom.fill(0xff,s.prefix,s.prefix+2);
+        f.rom.fill(0xff,s.suffix,s.suffix+10);
+        return {f,image:{virtualStart:v,returnAddress:B+f.labels.returned},contents};
+    }
+    const evidence=fixture(s,"complete");
     const owners=[{id:"prefix",source:B+s.prefix,bytes:2},{id:"suffix",source:B+s.suffix,bytes:10}]
         .map(x=>({...x,provenance:"attested-immutable-rom-owner"}));
     // Separately prove the original ROM-donor image geometry. The live
@@ -62,7 +84,6 @@ function fixturePlan(s,index){
         });
         return {address:v+offset,isa:"Thumb",width,origins,...(!offset?{target,link}:{})};
     });
-    const contents=Buffer.concat([f.rom.subarray(s.prefix,s.prefix+2),f.rom.subarray(s.suffix,s.suffix+10)]);
     return {f,image,heads,contents};
 }
 function launch(config,tmp,driver){
@@ -70,24 +91,46 @@ function launch(config,tmp,driver){
     const dir=fs.mkdtempSync(path.join(tmp,"case-")),gen=path.join(dir,"gen"),cls=path.join(dir,"classes"),
         cart=path.join(dir,"fixture.gba"),plan=path.join(dir,"plan.json"),idPath=path.join(dir,"id"),
         probe=path.join(dir,"FragmentRuntimeProbe.java");
-    fs.mkdirSync(cls);fs.writeFileSync(cart,f.rom);fs.writeFileSync(plan,JSON.stringify({image,heads}));
+    fs.mkdirSync(cls);fs.writeFileSync(cart,f.rom);
+    if(!rooted)fs.writeFileSync(plan,JSON.stringify({image,heads}));
     const cli=spawnSync(process.execPath,[driver,cart,"160","--profile",path.join(root,"tools/profile-empty.json"),
         "--java-dir",gen,"--no-cartridge"],{cwd:root,encoding:"utf8",maxBuffer:8*1024*1024,
         env:{...process.env,GBA_WRAM_TEST_PLAN:plan,GBA_WRAM_TEST_ID:idPath}});
     assert.equal(cli.status,0,cli.stdout+cli.stderr);
+    if(rooted){
+        const stock=path.join(dir,"stock");
+        run(process.execPath,[path.join(root,"tools/recompiler.js"),cart,"160","--profile",
+            path.join(root,"tools/profile-empty.json"),"--java-dir",stock,"--no-cartridge"]);
+        const registration=fs.readFileSync(path.join(gen,"FragmentedThumbCodeRegistration.java"));
+        run(process.execPath,[path.join(root,"tools/check-additive-java-retention.js"),stock,gen,
+            "--fragmented-thumb-registration-sha256",sha(registration)]);
+        const cappedStock=path.join(dir,"stock-capped"),cappedCandidate=path.join(dir,"candidate-capped");
+        const command=(driver,out)=>[driver,cart,"3","--profile",path.join(root,"tools/profile-empty.json"),
+            "--java-dir",out,"--no-cartridge"];
+        run(process.execPath,command(path.join(root,"tools/recompiler.js"),cappedStock));
+        const dry=spawnSync(process.execPath,command(driver,cappedCandidate),{cwd:root,encoding:"utf8",
+            env:{...process.env,GBA_WRAM_TEST_ID:path.join(dir,"capped-id")}});
+        assert.equal(dry.status,0,dry.stdout+dry.stderr);
+        assert.match(dry.stderr,/\[rooted-wram\] unchanged: (outer-not-emitted|required-arm-instruction-not-emitted)/);
+        const snapshot=dir=>fs.readdirSync(dir).sort().map(n=>[n,sha(fs.readFileSync(path.join(dir,n)))]);
+        assert.deepEqual(snapshot(cappedCandidate),snapshot(cappedStock),"rejected plan must leave precise stock output");
+        assert(!fs.existsSync(path.join(dir,"capped-id")));
+    }
     fs.unlinkSync(cart);
-    fs.unlinkSync(plan);
+    if(!rooted)fs.unlinkSync(plan);
     const id=fs.readFileSync(idPath,"utf8");assert.match(id,/^[0-9a-f]{64}$/);
-    const donorProof=proveDonors(f.rom);
-    assert.equal(donorProof.status,"proved-reset-wram-donors");
-    // Scope remains a harness with explicit complete site inventory; the
-    // registration must derive values and validate bytes from the input.
-    const sites=[f.labels.prefixSeen-8,f.labels.prefixSeen+24,f.labels.suffixSeen-8,
-        f.labels.suffixSeen+24].map(site=>B+site);
-    const registration=renderRegistration(f.rom,{image,heads,donorProof,sites});
-    assert.equal(registration.status,"candidate-java-registration",JSON.stringify(registration));
-    assert.equal(registration.imageId,id);
-    fs.writeFileSync(path.join(gen,registration.file),registration.source);
+    if(!rooted){
+        const donorProof=proveDonors(f.rom);
+        assert.equal(donorProof.status,"proved-reset-wram-donors");
+        // Scope remains a harness with explicit complete site inventory; the
+        // registration must derive values and validate bytes from the input.
+        const sites=[f.labels.prefixSeen-8,f.labels.prefixSeen+24,f.labels.suffixSeen-8,
+            f.labels.suffixSeen+24].map(site=>B+site);
+        const registration=renderRegistration(f.rom,{image,heads,donorProof,sites});
+        assert.equal(registration.status,"candidate-java-registration",JSON.stringify(registration));
+        assert.equal(registration.imageId,id);
+        fs.writeFileSync(path.join(gen,registration.file),registration.source);
+    }
     const v=image.virtualStart,outer=image.returnAddress;
     const logical=[0,8,10,4,6].map(off=>(v+off)|1);
     fs.writeFileSync(probe,`
@@ -175,5 +218,5 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"wram-fragment-runtime-"));
 try{
     const driver=candidateScript(tmp);
     layouts.forEach((s,index)=>launch({s,index},tmp,driver));
-    console.log("Fragmented WRAM Java: 4 completed dual-DMA Thumb BL→ARM routes and 4 equal-byte alias refusals; no ROM at run time");
+    console.log("Fragmented WRAM Java: 4 completed dual-DMA Thumb BL→ARM routes and 4 equal-byte alias refusals; no ROM at run time"+(rooted?" (single original input)":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

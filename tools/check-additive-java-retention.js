@@ -9,6 +9,7 @@ const {compareDetachedDispatch} = require("./check-detached-dispatch-delta");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const hex = n => "0x" + n.toString(16);
 const pkg = "package com.gba2apk.game;";
+const registration = "FragmentedThumbCodeRegistration.java";
 const int = s => { const n = Number(s); if (!Number.isSafeInteger(n)) throw Error("unsafe integer"); return n; };
 const need = (valid, message) => { if (!valid) throw Error(message); };
 
@@ -129,17 +130,32 @@ function read(dir) {
     }
     return {hash:romHash[1],keys,exact,ancillary};
 }
-function compareAdditiveJavaRetention(base,candidate) {
-    const result=compareDetachedDispatch(read(base),read(candidate));
+function compareAdditiveJavaRetention(base,candidate,{fragmentedThumbRegistrationSha256}={}) {
+    const before=read(base), after=read(candidate), allowed=[];
+    if(fragmentedThumbRegistrationSha256!==undefined) {
+        need(typeof fragmentedThumbRegistrationSha256==="string" &&
+             /^[a-f0-9]{64}$/.test(fragmentedThumbRegistrationSha256),
+             "invalid fragmented Thumb registration SHA-256");
+        need(!before.ancillary.has(registration),
+             "fragmented Thumb registration already exists in baseline");
+        need(after.ancillary.get(registration)===fragmentedThumbRegistrationSha256,
+             "candidate fragmented Thumb registration missing or SHA-256 mismatch");
+        allowed.push(registration);
+    }
+    const result=compareDetachedDispatch(before,after);
     const retained=Object.entries(result).every(([name,values])=>
-        name==="added" || !Array.isArray(values) || values.length===0);
-    return {...result,retained,additive:retained && result.added.length>0};
+        name==="added" || !Array.isArray(values) ||
+        (name==="addedAncillaryJava"?values.every(p=>allowed.includes(p)):values.length===0));
+    return {...result,...(allowed.length?{approvedNewRegistration:registration}:{}),
+        retained,additive:retained && result.added.length>0};
 }
 if(require.main===module) {
     try {
-        const args=process.argv.slice(2);
-        need(args.length===2,"usage: node tools/check-additive-java-retention.js BASELINE_JAVA CANDIDATE_JAVA");
-        const result=compareAdditiveJavaRetention(...args);
+        const [base,candidate,flag,digest,...rest]=process.argv.slice(2);
+        need(base && candidate && !rest.length &&
+            (flag===undefined || flag==="--fragmented-thumb-registration-sha256" && digest!==undefined),
+            "usage: node tools/check-additive-java-retention.js BASELINE_JAVA CANDIDATE_JAVA [--fragmented-thumb-registration-sha256 SHA256]");
+        const result=compareAdditiveJavaRetention(base,candidate,{fragmentedThumbRegistrationSha256:digest});
         process.stdout.write(JSON.stringify(result,null,2)+"\n");
         process.exitCode=result.additive?0:1;
     } catch(error) {
