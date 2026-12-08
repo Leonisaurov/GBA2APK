@@ -325,3 +325,5 @@ jobs:
           node tools/tests/closed-startup-data-fence-cli.js
           node tools/tests/closed-startup-crt-cli-jvm.js
           node tools/tests/elf32-arm-initialized-data.js
+          node tools/tests/closed-startup-crt-elf-pipeline.js
+          node tools/tests/thumb-compact-interval-load.js --jvm

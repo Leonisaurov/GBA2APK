@@ -61,15 +61,16 @@ function install(rom,blocks,evidence){
         const ins=i===0?[B+pred]:i===3?[p-2,p+6]:[p-2];
         incoming.set(p,{complete:true,from:new Set(ins)});
     }
-    return finish(rom,blocks,claim,entry,pred,incoming,protectedSpans);
+    return finish(rom,blocks,claim,entry,pred,incoming,protectedSpans,evidence.expectedDestination);
 }
 
-function finish(rom,blocks,claim,entry,pred,incoming,protectedSpans){
+function finish(rom,blocks,claim,entry,pred,incoming,protectedSpans,expectedDestination){
     const no=reason=>({status:"unchanged",reason,admission:false});
     const plan=inspect(rom,{entry:B+entry,predecessor:B+pred,incoming,
         owns:({start,end,kind})=>kind==="initialized-data"&&
             start===claim.start&&end===claim.start+claim.bytes});
     if(!plan||plan.iterations>32)return no("copy-proof");
+    if(expectedDestination!==undefined&&plan.destination!==expectedDestination)return no("elf-destination");
     const options=Array.from({length:plan.iterations},(_,i)=>
         ({id:claim.id,address:plan.source+i*plan.bytesPerIteration}));
     const marker=`  /* 0x${plan.load.toString(16)}:`, matches=[];

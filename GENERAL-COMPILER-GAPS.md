@@ -270,3 +270,16 @@ de confianza y compara sus bytes con la ROM final. No convierte un ELF
 cualquiera en prueba de procedencia, no concede permiso de ejecución y aún
 no está conectado a la CLI. Ninguna opción cambia el comportamiento de
 Factory o implica soporte para una ROM comercial.
+
+La variante `--closed-startup-crt-elf LINKED_ELF --trusted-elf-sha256 SHA256`
+obtiene el intervalo del ELF en lugar de un JSON armado a mano. La huella
+esperada debe venir de una fuente independiente y confiable. La CLI exige
+una sola sección inicializada admitida y comprueba que tanto el origen de
+los datos como el destino en RAM coincidan con lo que hace la copia. Un ELF
+de identidad incorrecta o con un destino distinto conserva la salida original.
+
+La huella identifica el ELF; no acredita que toda la ROM se produjo en la
+misma compilación. La ROM se analiza por separado. Los bytes de la sección
+reclamada se comparan con la ROM y el grafo de arranque debe probarse de nuevo.
+Esta opción no habilita el traductor a partir de una ROM arbitraria ni cambia
+el comportamiento de Factory.

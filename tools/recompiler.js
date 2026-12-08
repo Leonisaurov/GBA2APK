@@ -147,8 +147,10 @@ const closedThumbDirs=closedThumbCli?.validate(process.argv.slice(2),profile);
 // This Node-only experiment changes only pointer guesses, not authoritative
 // roots, emitted data, or source-role discovery. An absent proof is inert.
 const closedCrtCopyFlag="--closed-startup-crt-copy";
-const closedCrtCli=process.argv.includes(closedCrtCopyFlag)?require("./closed-startup-crt-cli.js"):null;
-const closedDataFenceFlag=closedCrtCli?closedCrtCopyFlag:"--closed-startup-data-fence";
+const closedCrtElfFlag="--closed-startup-crt-elf",trustedElfHashFlag="--trusted-elf-sha256";
+const closedCrtElf=process.argv.includes(closedCrtElfFlag);
+const closedCrtCli=(closedCrtElf||process.argv.includes(closedCrtCopyFlag))?require("./closed-startup-crt-cli.js"):null;
+const closedDataFenceFlag=closedCrtElf?closedCrtElfFlag:closedCrtCli?closedCrtCopyFlag:"--closed-startup-data-fence";
 let closedCrtPrepared=null,closedCrtReport=null;
 let closedDataFence=null,closedDataFenceReport=null;
 if(process.argv.includes(closedDataFenceFlag)){
@@ -162,17 +164,24 @@ if(process.argv.includes(closedDataFenceFlag)){
     const k=args[i];
     if(options.has(k))throw Error("Opción duplicada en "+closedDataFenceFlag);
     if(k==="--no-cartridge")options.set(k,true);
-    else if([closedDataFenceFlag,"--java-dir","--profile","--audit"].includes(k)&&
+    else if(([closedDataFenceFlag,"--java-dir","--profile","--audit"].includes(k)||
+        (closedCrtElf&&k===trustedElfHashFlag))&&
         args[i+1]&&!args[i+1].startsWith("--"))options.set(k,args[++i]);
     else throw Error("Opción incompatible con "+closedDataFenceFlag+": "+k);
   }
-  if(options.size!==5)throw Error(closedDataFenceFlag+" requiere --java-dir, --no-cartridge, --profile y --audit");
-  const stat=fs.statSync(options.get(closedDataFenceFlag));
-  if(!stat.isFile()||stat.size>65536)throw Error("Mapa de datos fuera del límite");
-  const evidenceText=fs.readFileSync(options.get(closedDataFenceFlag),"utf8");
+  if(options.size!==(closedCrtElf?6:5))throw Error(closedDataFenceFlag+
+    " requiere --java-dir, --no-cartridge, --profile y --audit"+(closedCrtElf?" y "+trustedElfHashFlag:""));
+  const evidencePath=options.get(closedDataFenceFlag);
+  let evidenceText;
+  if(!closedCrtElf){
+    const stat=fs.statSync(evidencePath);
+    if(!stat.isFile()||stat.size>65536)throw Error("Mapa de datos fuera del límite");
+    evidenceText=fs.readFileSync(evidencePath,"utf8");
+  }
   if(closedCrtCli){
     closedCrtCli.outputs(javaDir,auditPath);
-    closedCrtPrepared=closedCrtCli.prepare(rom,evidenceText);
+    closedCrtPrepared=closedCrtElf?closedCrtCli.prepareElf(rom,evidencePath,options.get(trustedElfHashFlag)):
+      closedCrtCli.prepare(rom,evidenceText);
     closedCrtReport=closedCrtPrepared.report??null;
     closedDataFence=closedCrtPrepared.fence??null;
     if(closedDataFence)closedDataFenceReport={status:"certified",blocked:0};
