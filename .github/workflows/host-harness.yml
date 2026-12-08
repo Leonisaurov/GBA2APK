@@ -332,3 +332,7 @@ jobs:
           node tools/tests/thumb-called-crt-copy.js
           node tools/tests/thumb-called-crt-guard.js
           node tools/tests/thumb-called-crt-jvm.js
+          node tools/tests/thumb-called-crt-render-sites.js
+          node tools/tests/thumb-called-crt-java-load.js --jvm
+          node tools/tests/arm-literal-footprint.js
+          node tools/tests/arm-literal-footprint-jvm.js
