@@ -294,6 +294,7 @@ jobs:
           node tools/tests/detached-block-load-lanes.js
           node tools/tests/detached-flash-command-lanes.js
           node tools/tests/irq-reservation-budget-holdout.js
+          node tools/tests/irq-split-pending.js
           node tools/tests/arm-cpuset-ordered-resource.js --jvm
           node tools/tests/thumb-typed-descriptor.js --jvm
           node tools/tests/classify-detached-stop.js
@@ -328,3 +329,6 @@ jobs:
           node tools/tests/closed-startup-crt-elf-pipeline.js
           node tools/tests/thumb-compact-interval-load.js --jvm
           node tools/tests/closed-startup-crt-compact-cli.js
+          node tools/tests/thumb-called-crt-copy.js
+          node tools/tests/thumb-called-crt-guard.js
+          node tools/tests/thumb-called-crt-jvm.js
