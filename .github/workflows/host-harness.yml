@@ -320,3 +320,6 @@ jobs:
           node tools/tests/closed-startup-byte-roles.js
           node tools/tests/crt-complete-interval-holdout.js --adapter
           node tools/tests/closed-thumb-crt-copy.js
+          node tools/tests/closed-startup-data-fence.js
+          node tools/tests/closed-startup-data-fence-boundaries.js
+          node tools/tests/closed-startup-data-fence-cli.js

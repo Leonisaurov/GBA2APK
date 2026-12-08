@@ -241,3 +241,17 @@ cambien juntas o queden intactas. Esto no es una opción de la CLI oficial.
 Antes de habilitarla hay que obtener evidencia de los datos por una vía
 independiente y resolver los falsos candidatos a código del escaneo de
 punteros sin quitar ninguna entrada auténtica.
+
+`--closed-startup-data-fence EVIDENCE_JSON` es un filtro experimental de
+Node, no una opción de Factory. Se usa con `--no-cartridge`, `--profile`
+vacío, `--java-dir`, `--audit` y un presupuesto de 1–256. Solo considera
+imágenes pequeñas (hasta 4 KiB) cuyo arranque ARM/Thumb cerrado y roles de
+bytes se pueden verificar. El JSON debe aportar un mapa de datos de origen
+independiente; copiar al mapa un puntero extraído de la ROM no acredita ese
+origen.
+
+Una instrucción que atraviesa el intervalo se rechaza con su ancho completo,
+incluidas ambas mitades de Thumb `BL`, pero solo en rutas que el escaneo de
+punteros supuso. Un salto demostrado hacia esos bytes impide certificar el
+mapa. Con evidencia insuficiente, la auditoría marca `unproved` y el Java
+permanece igual. El filtro no traduce datos ni conecta el adaptador de copias.

@@ -35,7 +35,7 @@ assert.deepEqual(modules,new Set([...staged].filter(f=>f.endsWith(".js")&&f!=="n
 
 // These paths require CLI-only audit or trace flags that node-shim never
 // passes. Keep the exceptions scoped to their importing file.
-const cliOnly=new Set(["translation-audit","closed-thumb-recovery-cli","rooted-rom-cfg","thumb-counted-bios-source","thumb-rooted-descriptor-bios","arm-rooted-descriptor-bios","thumb-backward-byte-copy","palette-copy-lowering","tile-copy-lowering","startup-data-lowering",
+const cliOnly=new Set(["translation-audit","closed-thumb-recovery-cli","closed-startup-data-fence","rooted-rom-cfg","thumb-counted-bios-source","thumb-rooted-descriptor-bios","arm-rooted-descriptor-bios","thumb-backward-byte-copy","palette-copy-lowering","tile-copy-lowering","startup-data-lowering",
     "mixer-table-lowering","screen-map-lowering","ui-text-lowering","rooted-arm-switch-proof","bounded-direct-frontier","arm-cpuset-frontier","constructor-walker-cfg","arm-burst-audit","queued-tile-checkpoint-metadata"].map(name=>"recompiler.js:"+name+".js"));
 assert.ok(!shim.includes("--arm-rooted-switch"),"experimental rooted ARM switch proof must stay CLI-only");
 assert.ok(!shim.includes("--reserve-direct-frontier"),"frontier reservation must stay CLI-only");
@@ -46,6 +46,9 @@ assert.ok(!shim.includes("--typed-thumb-backward-bios-copy"),"backward Thumb ass
 assert.ok(!shim.includes("--typed-arm-rooted-descriptor"),"rooted ARM descriptor bridge must stay CLI-only");
 assert.ok(!shim.includes("--typed-thumb-rooted-descriptor"),"rooted Thumb descriptor bridge must stay CLI-only");
 assert.ok(!shim.includes("--closed-thumb-startup-recovery"),"closed Thumb recovery must stay CLI-only");
+assert.ok(!shim.includes("--closed-startup-data-fence"),"closed startup data fencing must stay CLI-only");
+for(const file of ["closed-startup-data-fence.js","closed-startup-byte-roles.js","closed-thumb-crt-copy.js","typed-cart-load-consumer.js"])
+    assert.ok(!staged.has(file),"Node-only startup proof must not be staged in Factory: "+file);
 assert.ok(!shim.includes("--audit-rooted-rom-cfg"),"ROM CFG diagnostics must stay CLI-only");
 for(const flag of ["--typed-crt-scalar-gain","--typed-crt-palette-sentinel","--typed-crt-oversize-legacy","--typed-crt-tonc-packed","--typed-crt-newlib-header","--typed-crt-newlib-bins"])
     assert.ok(!shim.includes(flag),"diagnostic CRT option must stay CLI-only: "+flag);

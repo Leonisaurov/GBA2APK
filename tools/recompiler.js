@@ -144,6 +144,43 @@ if (profile !== null && (!profile || typeof profile !== "object" ||
 const closedThumbCli=process.argv.includes("--closed-thumb-startup-recovery")?
   require("./closed-thumb-recovery-cli.js"):null;
 const closedThumbDirs=closedThumbCli?.validate(process.argv.slice(2),profile);
+// This Node-only experiment changes only pointer guesses, not authoritative
+// roots, emitted data, or source-role discovery. An absent proof is inert.
+const closedDataFenceFlag="--closed-startup-data-fence";
+let closedDataFence=null,closedDataFenceReport=null;
+if(process.argv.includes(closedDataFenceFlag)){
+  const args=process.argv.slice(2);
+  if(typeof process.versions?.node!=="string"||!/^[1-9][0-9]{0,2}$/.test(args[1])||
+      maxBlocks>256||!profile||Object.keys(profile).length!==2||
+      profile.seeds.length||profile.relocations.length)
+    throw Error(closedDataFenceFlag+" requiere Node, perfil vacío y presupuesto de 1 a 256");
+  const options=new Map();
+  for(let i=2;i<args.length;i++){
+    const k=args[i];
+    if(options.has(k))throw Error("Opción duplicada en "+closedDataFenceFlag);
+    if(k==="--no-cartridge")options.set(k,true);
+    else if([closedDataFenceFlag,"--java-dir","--profile","--audit"].includes(k)&&
+        args[i+1]&&!args[i+1].startsWith("--"))options.set(k,args[++i]);
+    else throw Error("Opción incompatible con "+closedDataFenceFlag+": "+k);
+  }
+  if(options.size!==5)throw Error(closedDataFenceFlag+" requiere --java-dir, --no-cartridge, --profile y --audit");
+  const stat=fs.statSync(options.get(closedDataFenceFlag));
+  if(!stat.isFile()||stat.size>65536)throw Error("Mapa de datos fuera del límite");
+  const evidence=JSON.parse(fs.readFileSync(options.get(closedDataFenceFlag),"utf8"));
+  closedDataFence=require("./closed-startup-data-fence.js").inspect(rom,evidence);
+  closedDataFenceReport={status:closedDataFence?"certified":"unproved",blocked:0};
+}
+function fencedPointerInstruction(a,thumb){
+  if(!closedDataFence)return false;
+  const off=a-ROM_BASE;
+  // Match the decoder's BL pair, including its suffix. Neither a suffix on
+  // its own nor a prefix followed by a non-suffix consumes four bytes.
+  const span=!thumb?4:off>=0&&off+4<=erasedTail&&
+      (romU16(off)&0xf800)===0xf000&&(romU16(off+2)&0xf800)===0xf800?4:2;
+  if(!closedDataFence.intersects(a,span))return false;
+  closedDataFenceReport.blocked++;
+  return true;
+}
 // The host CLI can retire a proven BIOS ARM vector additively after the
 // ordinary budget settles. Profile overlays and the staged Factory shim
 // keep their previous behavior; the Factory does not bundle this verifier.
@@ -1513,6 +1550,7 @@ const ninstrOf = (ls) => ls.filter(l => l.trim().startsWith("/* 0x")).length;
 
 // BFS iterativo (evita desbordar la pila de JS en grafos grandes).
 function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,pointerGuess=false) {
+  if(pointerGuess&&fencedPointerInstruction(addr,thumb))return;
   if(pointerGuess&&(overlapsTypedName(addr,thumb?2:4)||overlapsVerifiedBattleDescriptor(addr,thumb?2:4)))return;
   const key = ((addr & ~1) | (thumb ? 1 : 0)) >>> 0;
   // A speculative scan may have seen this address before the actual
@@ -1593,6 +1631,11 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
   while (n < MAX_INSTR_PER_BLOCK && blocks.length < maxBlocks) {
     const off = a - ROM_BASE;
     if (!inRom(off) || off>=erasedTail || seenLocal.has(a >>> 0)) break;
+    if(pointerGuess&&n>0&&fencedPointerInstruction(a,thumb)){
+      // Dropping the guess is safer than inventing a fallthrough into data.
+      // A later authentic root may still decode from this block's start.
+      visited.delete(key);return;
+    }
     // A guessed root cannot make a proved string executable by decoding
     // through the preceding bytes. All earlier authoritative phases still
     // decode their real edges and can conflict with the later text grant.
@@ -2531,6 +2574,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
     else if(auditPath)
       auditExternal.push({site:prevAddr,target:keyAt(a,thumb),kind:"sequential-past-rom"});
   }
+  if(pointerGuess&&closedDataFence&&succs.some(s=>fencedPointerInstruction(s.addr,s.thumb))){
+    // Do not publish a suspect edge or add it to global branchTargets.
+    visited.delete(key);return;
+  }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
     auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot,
     ...(auditGnuCrtWordReads?{auditGnuCrtWordReads}:{}),
@@ -2796,6 +2843,7 @@ if (blocks.length < maxBlocks) {
         overlapsVerifiedBattleDescriptor(target,w&1?2:4)||
         overlapsTypedName(target,(w&1)?2:4)||
         spriteReset?.plans.some(p=>target>=p.source&&target<p.source+68))continue;
+    if(fencedPointerInstruction(target,!!(w&1)))continue;
     const watched=watchPointerTargets.get(w);
     if(watched)watched.rawAttempts++;
     drain([{addr:w&~1,thumb:!!(w&1),auditRoot:auditPath||reserveRomArmIrq?"pointer-scan":undefined}],undefined,"pointer-scan");
@@ -5657,6 +5705,7 @@ ${musicSource}
   if(auditPath){
     const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks,
       pendingDirectAtLimit,rejectedDecodeStarts,diagnosticRom:typedCrtArg&&noCartridge?rom:null});
+    if(closedDataFenceReport)summary.closedStartupDataFence=closedDataFenceReport;
     if(closedThumbCli)summary.closedThumbStartupRecovery=closedThumbCli.stage(closedThumbDirs,{
       rom,blocks,erasedTail,limit:maxBlocks,pending:pendingDirectAtLimit,discarded,
       emit:(dir,candidateBlocks)=>require("./java_backend")(dir,rom,entryTarget,candidateBlocks,noCartridge,cartFetchTiming,
