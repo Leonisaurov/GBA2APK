@@ -259,7 +259,9 @@ permanece igual. El filtro no traduce datos ni conecta el adaptador de copias.
 `--closed-startup-crt-copy EVIDENCE_JSON` es una segunda opción
 experimental para Node, con las mismas condiciones que el filtro anterior
 y un solo intervalo de datos demostrado. Genera Java sin cartucho para una
-familia cerrada de copias Thumb de hasta 32 iteraciones. Conserva los efectos
+familia cerrada de copias Thumb. A partir de 33 iteraciones verifica el
+intervalo y el paso completos, en vez de emitir un caso por vuelta. El
+límite de imagen de 4 KiB sigue vigente. Conserva los efectos
 de la copia original y sustituye todos los sitios de lectura juntos. Si no
 puede hacerlo, conserva el Java que habría generado sin la opción, incluso
 cuando el filtro de datos ya había empezado a examinar candidatos.

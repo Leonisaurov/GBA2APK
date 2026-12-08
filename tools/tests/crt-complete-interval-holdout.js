@@ -77,7 +77,7 @@ function test() {
             assert.equal(fragment.accepted,plan.iterations-1);
             assert.equal(fragment.denied,1);
         }else{
-            assert.equal(lowerRows(f,spec.iterations).status,"unchanged","document current helper bound");
+            assert.equal(lowerRows(f,spec.iterations).status,"unchanged","legacy switch helper remains bounded");
             const fragment=lowerRows(f,32);
             assert.equal(fragment.status,"guarded-typed-cart-load-multiple");
             assert.equal(fragment.accepted,32);
@@ -111,7 +111,9 @@ require.cache[path].exports=function(output,rom,entry,blocks,...rest){
         assert.equal(r.iterations,test.iterations);
         const old=JSON.parse(before), changes=blocks.flatMap((b,i)=>b.lines.filter((line,j)=>line!==old[i].lines[j]));
         assert.equal(changes.length,2);
-        assert.ok(changes.every(x=>(x.match(/case 0x/g)||[]).length===test.iterations));
+        if(test.iterations<=32)
+            assert.ok(changes.every(x=>(x.match(/case 0x/g)||[]).length===test.iterations));
+        else assert.ok(changes.every(x=>x.includes("readProvedCartWord")&&!/case 0x/.test(x)));
     }
     fs.writeFileSync(test.receipt,JSON.stringify(r));
     return original(output,rom,entry,blocks,...rest);
@@ -132,9 +134,12 @@ require.cache[path].exports=function(output,rom,entry,blocks,...rest){
         run("closed-nine",make(S[0]),"lowered-one-closed-copy");
         run("prefix-only",make(S[0],"prefix-only"),"unchanged","unclassified-payload");
         run("rooted-bypass",make(S[0],"extra-ingress"),"unchanged","closed-entry");
-        run("full-owner-over-limit",make(S[1]),"unchanged","copy-proof");
-        run("prefix-over-limit",make(S[1],"prefix-only"),"unchanged","unclassified-payload");
-        console.log("CRT adapter holdout: nine iterations lowered at both emitted sites; four stock CLI refusals with exact inventory retained");
+        run("full-owner-compact-copy",make(S[1]),"lowered-one-closed-copy");
+        const missing=make(S[1]);
+        missing.claims[0].cells.pop();
+        run("compact-missing-last-word",missing,"unchanged","immutable-lanes");
+        run("compact-prefix-only",make(S[1],"prefix-only"),"unchanged","unclassified-payload");
+        console.log("CRT adapter holdout: nine and 33 iterations lowered at both emitted sites; four stock CLI refusals with exact inventory retained");
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 if(require.main===module){

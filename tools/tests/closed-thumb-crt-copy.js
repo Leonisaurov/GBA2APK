@@ -43,6 +43,13 @@ require.cache[backend].exports=function(dest,rom,entry,blocks,...args){
     const source=blocks.find(b=>b.lines.some(l=>l.includes("LDMIA")));
     blocks.push({...source,lines:source.lines.slice()});
   }
+  if(witness.mutation==="second-effect"){
+    const marker="  /* 0x"+witness.site.toString(16)+":";
+    const slots=blocks.flatMap(b=>b.lines.map((line,i)=>({b,line,i})).filter(x=>x.line.startsWith(marker)));
+    assert.equal(slots.length,2);
+    const {b,i}=slots[1];
+    b.lines[i+1]+=" /* stale rendered effect */";
+  }
   const before=JSON.stringify(blocks);
   const result=install(rom,blocks,witness.evidence);
   assert.equal(result.status,witness.status,JSON.stringify(result));
@@ -68,7 +75,7 @@ function compile(f,name,claim,status,reason,mutation){
     fs.mkdirSync(base); fs.writeFileSync(input,f.r);
     run(process.execPath,["--require",preload,"tools/recompiler.js",input,"64","--profile",
         "tools/profile-empty.json","--no-cartridge","--java-dir",gen],{
-        GBA_TEST_CRT_WITNESS:JSON.stringify({status,reason,mutation,evidence:{version:1,sha256:mutation==="stale"?"0".repeat(64):hash(f.r),claim}})});
+        GBA_TEST_CRT_WITNESS:JSON.stringify({status,reason,mutation,site:B+f.p+6,evidence:{version:1,sha256:mutation==="stale"?"0".repeat(64):hash(f.r),claim}})});
     fs.unlinkSync(input);
     return {base,gen};
 }
@@ -109,8 +116,10 @@ try{
     alternate.r.writeUInt16LE(0xd000,alternate.pred);
     compile(alternate,"conditional-ingress",alternate.claim,"unchanged","closed-entry");
     const oversize=fixture(0,true),good=fixture(1);
-    compile(oversize,"all-or-nothing-cap33",oversize.claim,"unchanged","copy-proof");
+    compile(oversize,"compact-missing-last-word",{...oversize.claim,cells:oversize.claim.cells.slice(0,-1)},
+        "unchanged","immutable-lanes");
+    compile(oversize,"compact-second-rendering-stale",oversize.claim,"unchanged","emitted-effect","second-effect");
     compile(good,"foreign-evidence",good.claim,"unchanged","input","stale");
     compile(good,"duplicate-emitted-site",good.claim,"unchanged","emitted-site","duplicate");
-    console.log("Closed Thumb CRT adapter: 2 stock CLI-backed detached JVM copies, 8 unchanged refusals");
+    console.log("Closed Thumb CRT adapter: 2 stock CLI-backed detached JVM copies, 9 unchanged refusals");
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

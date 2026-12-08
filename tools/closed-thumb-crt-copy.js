@@ -7,6 +7,7 @@
 const {createHash}=require("node:crypto");
 const {inspect}=require("./thumb-counted-multiple-copy.js");
 const {lower}=require("./typed-cart-load-consumer.js");
+const {lower:lowerCompact}=require("./thumb-compact-interval-load.js");
 const {translateThumb}=require("./arm.js");
 const B=0x08000000;
 const sign=(n,w)=>n<<(32-w)>>(32-w);
@@ -69,10 +70,8 @@ function finish(rom,blocks,claim,entry,pred,incoming,protectedSpans,expectedDest
     const plan=inspect(rom,{entry:B+entry,predecessor:B+pred,incoming,
         owns:({start,end,kind})=>kind==="initialized-data"&&
             start===claim.start&&end===claim.start+claim.bytes});
-    if(!plan||plan.iterations>32)return no("copy-proof");
+    if(!plan)return no("copy-proof");
     if(expectedDestination!==undefined&&plan.destination!==expectedDestination)return no("elf-destination");
-    const options=Array.from({length:plan.iterations},(_,i)=>
-        ({id:claim.id,address:plan.source+i*plan.bytesPerIteration}));
     const marker=`  /* 0x${plan.load.toString(16)}:`, matches=[];
     for(const b of blocks){
         if(!b||!Array.isArray(b.lines))return no("unknown-inventory");
@@ -92,9 +91,25 @@ function finish(rom,blocks,claim,entry,pred,incoming,protectedSpans,expectedDest
         const actual=b.lines[i];
         if(typeof actual!=="string"||actual.trim()!==stock.trim())return no("emitted-effect");
     }
-    const result=lower(rom,{key:plan.load+1,original:stock,claims:[claim],protectedSpans,options});
-    if(result.status!=="guarded-typed-cart-load-multiple"||
-        result.accepted!==plan.iterations||result.denied!==0)return no("immutable-lanes");
+    const common={key:plan.load+1,original:stock,claims:[claim],protectedSpans};
+    let result;
+    if(plan.iterations<=32){
+        // Keep the legacy rendering unchanged for already verified short copies.
+        const options=Array.from({length:plan.iterations},(_,i)=>
+            ({id:claim.id,address:plan.source+i*plan.bytesPerIteration}));
+        result=lower(rom,{...common,options});
+        if(result.status!=="guarded-typed-cart-load-multiple"||
+            result.accepted!==plan.iterations||result.denied!==0)return no("immutable-lanes");
+    }else{
+        // The compact renderer verifies every source word before emitting one
+        // closed range/stride guard. No partial iteration set is admissible.
+        result=lowerCompact(rom,{...common,start:plan.source,bytes:plan.bytes,id:claim.id});
+        if(result.status!=="guarded-compact-thumb-interval-load"||
+            result.iterations!==plan.iterations||result.words!==plan.bytes/4||
+            result.stride!==plan.bytesPerIteration||result.base!==plan.registers.src||
+            !result.writeback||result.registers.length!==plan.lanes.length||
+            !plan.lanes.every((r,i)=>r===result.registers[i]))return no("immutable-lanes");
+    }
     for(const {b,i} of matches){
         const actual=b.lines[i];
         b.lines[i]=actual.replace(actual.trim(),()=>result.code);

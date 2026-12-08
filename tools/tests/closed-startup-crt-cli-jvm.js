@@ -123,10 +123,21 @@ try {
             compile(f,"existing-audit",f.evidence,{existingAudit:true});
         }
     }
-    const over=image(0,33);
-    const stock=compile(over,"oversize-stock");
-    const refused=compile(over,"oversize-complete",over.evidence);
+    // This semantically equivalent terminal layout certifies the data fence
+    // but is outside the adapter's exact CFG shape. Declining it must undo
+    // the already-applied fence, not leave fewer emitted stock blocks.
+    const exit=image(0,33);
+    const exitLoop=exit.entry+0x20;
+    exit.rom.writeUInt16LE(0xe000|(((exitLoop-(exit.entry+14)-4)/2)&2047),exit.entry+14);
+    exit.rom.writeUInt16LE(0xffff,exit.entry+16);
+    exit.rom.writeUInt16LE(0xe7fe,exitLoop);
+    exit.evidence.romSha256=hash(exit.rom);
+    assert.ok(require("../closed-startup-data-fence").inspect(exit.rom,exit.evidence));
+    const stock=compile(exit,"alternate-exit-stock");
+    const refused=compile(exit,"alternate-exit-complete",exit.evidence);
     assert.equal(refused.audit.closedStartupCrtCopy?.status,"baseline-retained");
+    assert.equal(refused.audit.closedStartupCrtCopy?.reason,"closed-entry");
+    assert.equal(refused.audit.closedStartupDataFence,undefined);
     assert.deepEqual(refused.output,stock.output);
     console.log("Closed CRT public CLI: two full detached JVM copies (32 and 5 iterations), five byte-identical stock rollbacks and one untouched audit sentinel");
 } finally {

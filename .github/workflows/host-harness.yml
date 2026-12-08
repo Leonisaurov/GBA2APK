@@ -327,3 +327,4 @@ jobs:
           node tools/tests/elf32-arm-initialized-data.js
           node tools/tests/closed-startup-crt-elf-pipeline.js
           node tools/tests/thumb-compact-interval-load.js --jvm
+          node tools/tests/closed-startup-crt-compact-cli.js
