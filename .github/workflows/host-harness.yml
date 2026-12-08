@@ -342,6 +342,7 @@ jobs:
           node tools/tests/thumb-add-pc-slice-holdout.js
           node tools/tests/thumb-add-pc-budget-retention.js
           node tools/tests/thumb-indirect-architecture-holdout.js --expect-high-registers
+          node tools/tests/thumb-stack-pc-architecture-holdout.js --expect-resolved
           node tools/tests/staged-thumb-add-pc-snapshot.js
           node tools/tests/thumb-called-crt-root.js --emitted
           node tools/tests/thumb-called-crt-stage.js
@@ -354,6 +355,11 @@ jobs:
           node tools/tests/wram-code-image-receipts.js
           node tools/tests/wram-fragmented-thumb-aot.js
           node tools/tests/wram-fragmented-java-blocks.js
+          node tools/tests/wram-fragmented-runtime.js
+          receipt_classes="$(mktemp -d)"
+          javac --release 8 -d "$receipt_classes" java/src/com/gba2apk/game/FragmentedThumbCode.java java/tests/FragmentedThumbCodeProbe.java
+          java -cp "$receipt_classes" com.gba2apk.game.FragmentedThumbCodeProbe
+          rm -rf "$receipt_classes"
           node tools/tests/wram-fragmented-dma-manifest.js
           node tools/tests/wram-fragment-dma-latch.js
           node tools/tests/dynamic-bios-lz77-vram.js --expect-reference
@@ -363,5 +369,7 @@ jobs:
           node tools/tests/dynamic-bios-lz77-physical-window.js --expect-reference
           node tools/tests/dynamic-bios-lz77-wram.js --expect-lz11-hle-effects --expect-rle14-hle-effects
           node tools/tests/dynamic-bios-rle-wram.js --expect-reference
+          node tools/tests/dynamic-bios-rle-vram.js --expect-reference
+          node tools/tests/bios-lz77-wram-source-alias.js
           node tools/tests/bios-lz77-wram-lowering.js --expect-dynamic-r0-r1
           node tools/tests/bios-compressed-dual-role.js

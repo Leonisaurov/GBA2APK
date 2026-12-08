@@ -2195,6 +2195,35 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           }
         }
       }
+      // A stack veneer may push a computed highest register and pop that
+      // same word into PC. Other popped registers must match the lower list.
+      // Seed a candidate only; alternate ingress/stack effects are not
+      // ruled out and the actual PUSH/POP are never rewritten.
+      if((half&0xff00)===0xbd00&&prevAddr===a-2){
+        const popMask=half&255;
+        for(let push=off-2;off-push<=12&&seenLocal.has(ROM_BASE+push);push-=2){
+          const op=romU16(push);
+          if((op&0xff00)===0xb400){
+            const mask=op&255,reg=31-Math.clz32(mask);
+            if(mask&&popMask===(mask^(1<<reg))){
+              let start=push-2;
+              while(push-start<24&&seenLocal.has(ROM_BASE+start-2))start-=2;
+              if(seenLocal.has(ROM_BASE+start)){
+                const proof=thumbProvenance.linearRegister(rom,start,push,reg);
+                if(proof){
+                  const target=proof.value&~1,offset=target-ROM_BASE;
+                  if(offset>=0xc0&&offset+2<=erasedTail&&
+                      !proof.pools.some(p=>offset<p+4&&p<offset+2)&&seedTarget((target|1)>>>0)&&auditPath)
+                    computedThumbTargets.set(a,{site:a,target:(target|1)>>>0,kind:"pop-pc",
+                      source:"stack-register-candidate",otherIncomingEdgesProvenAbsent:false});
+                }
+              }
+            }
+            break;
+          }
+          if(op!==0x46c0&&(op&0xe000)!==0x2000&&(op&0xffc0)!==0x4280)break;
+        }
+      }
       // A Thumb return address may be intentionally manufactured with
       // ADR/ADD and stored by PUSH {...,LR}, then consumed by POP {...,PC}.
       if((half&0xff00)===0xbd00&&n>=4&&prevAddr===a-2&&romU16(off-2)===(0xb500|(half&255))){

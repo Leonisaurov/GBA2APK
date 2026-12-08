@@ -71,6 +71,17 @@ public final class Game {
     WordObserver wordObserver;
     java.util.function.IntConsumer iwramReadObserver;
     private java.util.BitSet missingIwram, preparedIwram;
+    private FragmentedThumbCode fragmentedThumbCode;
+    void installExperimentalFragmentedThumbCode(FragmentedThumbCode code){
+        if(!Program.NO_CARTRIDGE||code==null||fragmentedThumbCode!=null||privateLeafFrame||!code.claimGame())
+            throw new IllegalArgumentException("instalación experimental de código Thumb");
+        fragmentedThumbCode=code;
+    }
+    void requireFragmentedThumbCode(String imageId,int pc,int bytes){
+        if(!privateLeafFrame||key!=(pc|1)||fragmentedThumbCode==null||
+                !fragmentedThumbCode.check(imageId,pc,bytes))
+            unsupported("imagen Thumb fragmentada todavía no preparada");
+    }
     private int pendingIwram=-1;
     private int[] paletteCopy;
     private int paletteCopyBase,paletteCopyReturn,paletteCopyMode;
@@ -207,6 +218,9 @@ public final class Game {
         privateLeafFrame=true;
         try{runFrame(budget,raster);}finally{
             revokePrivateLeaf();
+            // Grants are never serialized with save states. Neither a
+            // restored frame nor a prior live frame can reuse a DMA grant.
+            if(fragmentedThumbCode!=null)fragmentedThumbCode.clear();
             privateLeafFrame=false;
             activeRaster=null;historicalLayerPalettes=null;paletteRowsSampled=paletteRowsPreserved=0;
         }
@@ -1041,10 +1055,13 @@ public final class Game {
         // absolute aligned address. Only widen the original byte writes
         // when RAM banks are disjoint and the padded extent is legal.
         boolean paddedRamRle=byteRam&&rle&&packedEnd!=byteDestEnd;
+        boolean pairedRamRle=halfword&&rle&&size>0&&(src&3)==0&&packedEnd!=0&&
+                packedEnd-src>=4&&(dst&1)==0&&dst>=0x06000000&&dst<vramEnd;
         int paddedBytes=(size+3)&~3;
-        if(paddedRamRle&&paddedBytes>byteDestEnd-dst)
+        if((paddedRamRle&&paddedBytes>byteDestEnd-dst)||
+                (pairedRamRle&&paddedBytes>vramEnd-dst))
             unsupported("destino de compresión BIOS fuera de búfer");
-        if((pairedRamLz||byteRamLz||paddedRamRle)&&sourceEnd==0)sourceEnd=packedEnd;
+        if((pairedRamLz||byteRamLz||paddedRamRle||pairedRamRle)&&sourceEnd==0)sourceEnd=packedEnd;
         byte[] out=new byte[size];
         src+=4;int p=0;
         while(p<size) {
@@ -1071,11 +1088,12 @@ public final class Game {
                 }
             }
         }
-        if(pairedRamLz){
-            // Parsing (including all bounds checks) completed before any
-            // writes. An unpaired byte advances the pointers, not memory.
+        if(pairedRamLz||pairedRamRle){
+            // Parsing completed before any writes. An unpaired byte never
+            // latches. RLE writes its complete padding pairs after that gap.
             for(int j=0;j+1<size;j+=2)wh(dst+j,(out[j]&255)|((out[j+1]&255)<<8));
-            R[0]=src;R[1]=dst+size;
+            if(pairedRamRle)for(int j=(size+1)&~1;j<paddedBytes;j+=2)wh(dst+j,0);
+            R[0]=src;R[1]=dst+(pairedRamRle?paddedBytes:size);
         }else if(halfword){
             for(int j=0;j<size;j+=2)wh(dst+j,(out[j]&255)|(j+1<size?(out[j+1]&255)<<8:0));
         }else{
@@ -1470,7 +1488,10 @@ public final class Game {
         }
         store(a,v);
     }
-    private void store(int a,int v) {
+    private void store(int a,int v){store(a,v,null);}
+    private void store(int a,int v,FragmentedThumbCode.Ticket receipt){
+        if(fragmentedThumbCode!=null&&((a>>>24)&15)>=2&&((a>>>24)&15)<=3)
+            fragmentedThumbCode.invalidate(a,1,receipt);
         switch((a>>>24)&15) {
             case 2:{
                 int at=a&0x3ffff,key=0x8000+at;
@@ -2092,6 +2113,7 @@ public final class Game {
     private void dma(int i){
         if(dmaRunning[i])return;
         dmaRunning[i]=true;
+        FragmentedThumbCode.Ticket receipt=null;
         try{
             int ch=0xb0+12*i,c=raw16(io,ch+10), count=raw16(io,ch+8)&(i==3?0xffff:0x3fff);
             if(count==0)count=i==3?65536:16384;
@@ -2145,14 +2167,38 @@ public final class Game {
                 queuedTileActive=null;
                 String pixels=queuedTilePixels;
                 for(int n=0;n<count;n++,s+=srcStep,d+=dstStep)wh(d,dmaLatchWord(i,queuedTileHalf(pixels,s,n),2));
-            }else for(int n=0;n<count;n++,s+=srcStep,d+=dstStep) {
-                int value=dmaReadBeat(i,s,d,unit);
-                if(unit==4)ww(d,value);else wh(d,value);
+            }else{
+                // Bind only the exact immediate ARM/WRAM path. Read the
+                // unmangled MMIO tuple: ignored bits and alignment aliases
+                // must not accidentally match an attested DMA signature.
+                if(fragmentedThumbCode!=null&&privateLeafFrame&&i==3&&c==0x8000&&
+                        (CPSR&CPSR_T)==0&&timedRamDma==null&&checkpointProgram==null&&
+                        !dmaRunning[0]&&!dmaRunning[1]&&!dmaRunning[2]&&
+                        (s>>>24==2||s>>>24==3)&&(d>>>24==2||d>>>24==3)){
+                    int rawSource=raw16(io,ch)|(raw16(io,ch+2)<<16);
+                    int rawDest=raw16(io,ch+4)|(raw16(io,ch+6)<<16);
+                    receipt=fragmentedThumbCode.begin(R[15]-8,i,rawSource,rawDest,c,count,true);
+                }
+                for(int n=0;n<count;n++,s+=srcStep,d+=dstStep){
+                    int value=dmaReadBeat(i,s,d,unit);
+                    if(receipt!=null){
+                        store(d,value,receipt);store(d+1,value>>>8,receipt);
+                        fragmentedThumbCode.beat(receipt,s,d,value);
+                    }else if(unit==4)ww(d,value);else wh(d,value);
+                }
             }
             dmaSrc[i]=s;if(dm!=3)dmaDst[i]=d;
             if((c&0x4000)!=0)flag(8+i);
             if((c&0x200)==0||(c&0x3000)==0)put16(io,ch+10,c&0x7fff);
-        }finally{dmaRunning[i]=false;}
+            if(receipt!=null){
+                fragmentedThumbCode.finish(receipt,dmaSrc[i],dmaDst[i],raw16(io,ch+10),
+                        dmaReadLatch[i],(dmaReadLatchKnown&(1<<i))!=0,true);
+                receipt=null;
+            }
+        }finally{
+            if(receipt!=null)fragmentedThumbCode.abort(receipt);
+            dmaRunning[i]=false;
+        }
     }
     // Opt-in prototype. DMA runs on the device clock, but CPU dispatch is
     // still atomic at a translated block boundary; no intra-block IRQ claim.

@@ -18,7 +18,7 @@ function elfFor(rom,rows) {
     row(sh+40,[0,1,6,B,codeAt,first,0,0,4,0]);rom.copy(elf,codeAt,0,first);
     rows.forEach(({source,destination,bytes},i)=>{
         const off=dataFile(i);
-        row(ph+32*(i+1),[1,off,destination,source,bytes,bytes+4,6,4]);
+        row(ph+32*(i+1),[1,off,destination,source,bytes,destination===0x03007ff8?bytes:bytes+4,6,4]);
         row(sh+40*(i+2),[0,1,3,destination,off,bytes,0,0,4,0]);
         rom.copy(elf,off,source-B,source-B+bytes);
     });
@@ -123,6 +123,18 @@ if(process.argv.includes("--jvm")){
             assert.match(compile(goodDir,options(f.data)),/staged-called-crt-copy/);
             assert.notDeepEqual(snapshot(goodDir),baseBytes);
             const [a,b]=f.data;
+            const alias=x=>x.destination+(x.destination<0x03000000?0x40000:0x8000);
+            for(const [name,rows,reason] of [
+                ["first-wram-alias",[{...a,destination:alias(a)},b],"elf-alias-load"],
+                ["second-wram-alias",[a,{...b,destination:alias(b)}],"elf-alias-load"],
+                ["bios-reserved-vma",[a,{...b,destination:0x03007ff8}],"closed-root"],
+                ["io-register-vma",[{...a,destination:0x04000100},b],"closed-root"],
+                ["both-invalid",[{...a,destination:0x05000100},{...b,destination:0x06000100}],"no-initialized-data"]
+            ]){
+                const out=path.join(dir,name);
+                const report=compile(out,options(rows));assert(report.includes("[closed-thumb-called-crt] unchanged: "+reason),name+": "+report);
+                assert.deepEqual(snapshot(out),baseBytes,name);
+            }
             for(const [name,rows,pin] of [["wrong-vma",[a,{...b,destination:b.destination+0x100}]],
                 ["swapped",[ {...a,destination:b.destination},{...b,destination:a.destination}]],
                 ["digest",f.data,"0".repeat(64)]]){
@@ -175,6 +187,6 @@ final class CalledElfProbe {
                 ...javaFiles(path.join(root,"java/src/com/gba2apk/game")),probe]);
             execute(java,["-Xmx128m","-cp",classes,"com.gba2apk.game.CalledElfProbe"]);
         }
-        console.log("Called ELF CLI/JVM: two detached images, four initialized intervals plus two empty calls, eight exact stock refusals");
+        console.log("Called ELF CLI/JVM: two detached images, four initialized intervals plus two empty calls, eighteen exact stock refusals");
     }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }

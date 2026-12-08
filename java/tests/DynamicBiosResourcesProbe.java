@@ -37,9 +37,9 @@ public final class DynamicBiosResourcesProbe {
         g.ww(SRC,0x330);g.wh(SRC+4,0x5c80);
         g.ww(0x06017ffc,0x12345678);g.ww(0x06010000,0x01020304);
         call(g,0x15,SRC,0x06017ffc,thumb);
-        equal(g.rw(0x06017ffc),0x005c5c5c);equal(g.rw(0x06010000),0x01020304);
+        equal(g.rw(0x06017ffc),0x12345c5c);equal(g.rw(0x06010000),0x01020304);
         reject(()->call(g,0x15,SRC,0x06017ffe,thumb),"destino de compresión");
-        equal(g.rw(0x06017ffc),0x005c5c5c);equal(g.rw(0x06010000),0x01020304);
+        equal(g.rw(0x06017ffc),0x12345c5c);equal(g.rw(0x06010000),0x01020304);
 
         int stack=g.R[13],input=stack-16;
         g.ww(input,0x430);g.wh(input+4,0x5c81);g.ww(stack,0x23456789);

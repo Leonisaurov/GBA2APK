@@ -89,6 +89,9 @@ function constants(rom,site,wanted,path=null,options={}){
             // neither an ordinary input nor a fall-through output.
             values[(op&7)|((op>>>4)&8)]=values[(op>>>3)&15];
             usesHighMove=true;
+        }else if(options.highMoves&&((op&0xffc0)===0x4280||(op&0xf800)===0x2800)){
+            // Compare modifies flags, not the register facts of a decoded
+            // fall-through. Other proof consumers keep their prior rules.
         }else if(op!==0x46c0){
             if(strict)return null;
             values.fill(null);pools.length=0;call=null;usesHighMove=false;start=p+2;
