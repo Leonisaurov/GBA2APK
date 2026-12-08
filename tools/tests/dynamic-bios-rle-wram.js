@@ -109,11 +109,10 @@ final class RleWramProbe {
             positive(rom,E+0x3c0,I+0x1921,PACKETS[j],EXPECTED[j],REF);
             positive(rom,I+0x1960,E+0x3c1,PACKETS[j],EXPECTED[j],REF);
         }
-        // Same-bank physical overlap: live decoding could overwrite a
-        // later unread literal. Leave the existing unpadded snapshot
-        // behavior out of the disjoint extension rather than claiming parity.
+        // The produced byte overlaps the next unread literal. In the
+        // canonical same-bank reference it propagates through the packet.
         positive(rom,E+0x480,E+0x486,new int[]{3,0xa1,0xb2,0xc3,0xd4},
-            new int[]{0xa1,0xb2,0xc3,0xd4},false);
+            REF?new int[]{0xa1,0xa1,0xa1,0xa1}:new int[]{0xa1,0xb2,0xc3,0xd4},REF);
         if(Program.NO_CARTRIDGE){
             String source="flujo de compresión BIOS fuera de búfer";
             reject(rom,E+0x3fffc,I+0x1921,1,new int[0],source);
@@ -141,5 +140,5 @@ final class RleWramProbe {
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-rle14-"));
 try {
     for(const thumb of [false,true])for(const detached of [true,false])probe(thumb,detached,temp);
-    console.log("SWI14 ARM/Thumb: 56 literal/run padding, 4 legacy overlaps, 6 truncations, 4 padded-boundary controls ("+(expectReference?"reference":"baseline")+")");
+    console.log("SWI14 ARM/Thumb: 56 literal/run padding, 4 overlap controls, 6 truncations, 4 padded-boundary controls ("+(expectReference?"reference":"baseline")+")");
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

@@ -9,6 +9,8 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("nod
 const root=process.env.GBA_WRAM_RUNTIME_TEST_ROOT||path.resolve(__dirname,"../..");
 const {fixture,layouts}=require(path.join(root,"tools/tests/fragmented-wram-live.js"));
 const {inspect}=require(path.join(root,"tools/arm-rooted-fragment-install.js"));
+const {inspect:proveDonors}=require(path.join(root,"tools/arm-rooted-wram-donor.js"));
+const {emit:renderRegistration}=require(path.join(root,"tools/wram-fragmented-java-manifest.js"));
 const {createHash}=require("node:crypto");
 const B=0x08000000, bytes=12, sha=x=>createHash("sha256").update(x).digest("hex");
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
@@ -76,7 +78,17 @@ function launch(config,tmp,driver){
     fs.unlinkSync(cart);
     fs.unlinkSync(plan);
     const id=fs.readFileSync(idPath,"utf8");assert.match(id,/^[0-9a-f]{64}$/);
-    const v=image.virtualStart,outer=image.returnAddress,source=f.donor;
+    const donorProof=proveDonors(f.rom);
+    assert.equal(donorProof.status,"proved-reset-wram-donors");
+    // Scope remains a harness with explicit complete site inventory; the
+    // registration must derive values and validate bytes from the input.
+    const sites=[f.labels.prefixSeen-8,f.labels.prefixSeen+24,f.labels.suffixSeen-8,
+        f.labels.suffixSeen+24].map(site=>B+site);
+    const registration=renderRegistration(f.rom,{image,heads,donorProof,sites});
+    assert.equal(registration.status,"candidate-java-registration",JSON.stringify(registration));
+    assert.equal(registration.imageId,id);
+    fs.writeFileSync(path.join(gen,registration.file),registration.source);
+    const v=image.virtualStart,outer=image.returnAddress;
     const logical=[0,8,10,4,6].map(off=>(v+off)|1);
     fs.writeFileSync(probe,`
 package com.gba2apk.game;
@@ -91,7 +103,7 @@ final class FragmentRuntimeProbe {
         int[] expected={${[...contents].join(",")}},keys={${logical.join(",")}},seen={0,0,0};
         // Only harness registration and canaries are host-written. Guest
         // code creates donor bytes and initiates every image transfer.
-        REGISTER_FRAGMENTED_TEST_HOOK
+        g.installExperimentalFragmentedThumbCode(FragmentedThumbCodeRegistration.create());
         for(int i=-1;i<=expected.length;i++)g.wb(base+i,0xa5);
         g.blockObserver=key->{
             if(key==${B+f.labels.prefixSeen}||key==${B+f.labels.suffixSeen}){
@@ -154,27 +166,10 @@ final class FragmentRuntimeProbe {
         }
     }
 }
-`.replace("REGISTER_FRAGMENTED_TEST_HOOK",setup({id,image,heads,source,s,f,contents})));
+`);
     run(java,["-Xmx260m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
         "-source","8","-target","8","-d",cls,...sources(gen),...sources(path.join(root,"java/src/com/gba2apk/game")),probe]);
     run(java,["-Xmx128m","-cp",cls,"com.gba2apk.game.FragmentRuntimeProbe"]);
-}
-function setup({id,image,heads,source,s,f,contents}){
-    const paths=[
-        [f.labels.prefixSeen-8,false],[f.labels.prefixSeen+24,true],
-        [f.labels.suffixSeen-8,true],[f.labels.suffixSeen+24,false]
-    ];
-    const signatures=paths.map(([site,suffix])=>{
-        const data=suffix?contents.subarray(2):contents.subarray(0,2),
-            half=data.readUInt16LE(data.length-2), latch=half|(half<<16),
-            raw=s.ram+s.mirror*(suffix?2:1)+(suffix?2:0);
-        assert.equal(f.rom.readUInt32LE(site),0xe5801008,"original DMA control trigger");
-        return `new FragmentedThumbCode.Signature(${B+site},${suffix?source.suffix:source.prefix},`+
-            `${raw},${data.length/2},${latch},"${sha(data)}")`;
-    });
-    return `g.installExperimentalFragmentedThumbCode(new FragmentedThumbCode("${id}",${s.ram},`+
-        `${bytes},${image.virtualStart},new int[]{${heads.flatMap(h=>[h.address,h.width]).join(",")}},`+
-        signatures.join(",")+"));";
 }
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"wram-fragment-runtime-"));
 try{

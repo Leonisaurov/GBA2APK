@@ -1010,6 +1010,13 @@ public final class Game {
         if(limit!=0&&src>=limit)unsupported("flujo de compresión BIOS fuera de búfer");
         return rb(src);
     }
+    private int packedInputByte(int address,int limit,byte[] output,int dest,int produced,boolean feedback){
+        if(feedback&&address-dest>=0&&address-dest<produced){
+            if(limit!=0&&address>=limit)unsupported("flujo de compresión BIOS fuera de búfer");
+            return output[address-dest]&255;
+        }
+        return packedByte(address,limit);
+    }
     private static int packedWorkRamEnd(int address){
         if(address>=0x02000000&&address<0x02040000)return 0x02040000;
         // A guest may build a packet in its system stack, but the
@@ -1051,10 +1058,14 @@ public final class Game {
         boolean byteRam=!halfword&&size>0&&(src&3)==0&&packedEnd!=0&&
                 packedEnd-src>=4&&byteDestEnd!=0;
         boolean byteRamLz=byteRam&&!rle&&size<=byteDestEnd-dst;
+        // A later input read can see a prior output byte in the same
+        // canonical RAM bank. Overlay only committed logical output in
+        // the scratch buffer; malformed streams never mutate guest RAM.
         // SWI 14 pads to a multiple of four bytes of output, not an
-        // absolute aligned address. Only widen the original byte writes
-        // when RAM banks are disjoint and the padded extent is legal.
-        boolean paddedRamRle=byteRam&&rle&&packedEnd!=byteDestEnd;
+        // absolute aligned address. Only widen writes under a canonical
+        // RAM contract; padding runs after the last token is consumed.
+        boolean paddedRamRle=byteRam&&rle;
+        boolean feedback=(byteRamLz||paddedRamRle)&&packedEnd==byteDestEnd;
         boolean pairedRamRle=halfword&&rle&&size>0&&(src&3)==0&&packedEnd!=0&&
                 packedEnd-src>=4&&(dst&1)==0&&dst>=0x06000000&&dst<vramEnd;
         int paddedBytes=(size+3)&~3;
@@ -1065,16 +1076,22 @@ public final class Game {
         byte[] out=new byte[size];
         src+=4;int p=0;
         while(p<size) {
-            int flags=packedByte(src++,sourceEnd);
+            int flags=packedInputByte(src++,sourceEnd,out,dst,p,feedback);
             if(rle){
                 int n=(flags&127)+((flags&128)!=0?3:1);
-                if((flags&128)!=0){byte value=(byte)packedByte(src++,sourceEnd);while(n-->0&&p<size)out[p++]=value;}
-                else while(n-->0&&p<size)out[p++]=(byte)packedByte(src++,sourceEnd);
+                if((flags&128)!=0){
+                    byte value=(byte)packedInputByte(src++,sourceEnd,out,dst,p,feedback);
+                    while(n-->0&&p<size)out[p++]=value;
+                }else while(n-->0&&p<size){
+                    out[p]=(byte)packedInputByte(src++,sourceEnd,out,dst,p,feedback);p++;
+                }
             }else for(int bit=128;bit>0&&p<size;bit>>>=1){
-                if((flags&bit)==0)out[p++]=(byte)packedByte(src++,sourceEnd);
-                else{
+                if((flags&bit)==0){
+                    out[p]=(byte)packedInputByte(src++,sourceEnd,out,dst,p,feedback);p++;
+                }else{
                     if(sourceEnd!=0&&sourceEnd-src<2)unsupported("flujo de compresión BIOS fuera de búfer");
-                    int a=packedByte(src++,sourceEnd),b=packedByte(src++,sourceEnd), n=(a>>>4)+3, dist=((a&15)<<8)+b+1;
+                    int a=packedInputByte(src++,sourceEnd,out,dst,p,feedback);
+                    int b=packedInputByte(src++,sourceEnd,out,dst,p,feedback), n=(a>>>4)+3, dist=((a&15)<<8)+b+1;
                     if(dist>p)unsupported("referencia LZ77 inválida");
                     while(n-->0&&p<size){
                         // SWI 12's paired VRAM view cannot read back the
@@ -1098,13 +1115,10 @@ public final class Game {
             for(int j=0;j<size;j+=2)wh(dst+j,(out[j]&255)|(j+1<size?(out[j+1]&255)<<8:0));
         }else{
             for(int j=0;j<size;j++)wb(dst+j,out[j]);
-            // For disjoint canonical RAM, output-only backreferences
-            // don't modify unread packed bytes. Keep the overlap and ROM
-            // cases on their previous contracts, including their registers.
             if(paddedRamRle){
                 for(int j=size;j<paddedBytes;j++)wb(dst+j,0);
                 R[0]=src;R[1]=dst+paddedBytes;
-            }else if(byteRamLz&&(src<=dst||dst+size<=R[0])){
+            }else if(byteRamLz){
                 R[0]=src;R[1]=dst+size;
             }
         }

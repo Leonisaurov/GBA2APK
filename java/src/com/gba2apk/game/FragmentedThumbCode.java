@@ -27,8 +27,16 @@ final class FragmentedThumbCode {
 
     static final class Signature {
         final int site,source,destination,count,lastLatch,physical;
+        private final boolean pinnedLatch;
         private final byte[] streamDigest;
         Signature(int site,int source,int destination,int count,int lastLatch,String beatSha256) {
+            this(site,source,destination,count,lastLatch,true,beatSha256);
+        }
+        Signature(int site,int source,int destination,int count,String beatSha256) {
+            this(site,source,destination,count,0,false,beatSha256);
+        }
+        private Signature(int site,int source,int destination,int count,int lastLatch,boolean pinnedLatch,
+                          String beatSha256) {
             if((site&3)!=0||site<ROM_BASE+0xc0||site>ROM_END-4||count<1||count>MAX_BYTES/2||
                     (source&1)!=0||
                     !(source>=ROM_BASE+0xc0&&source<=ROM_END-count*2||physical(source,count*2,true)>=0)||
@@ -37,12 +45,12 @@ final class FragmentedThumbCode {
             int p=physical(destination,count*2,true);
             if(p<0)throw new IllegalArgumentException("destino DMA3 fragmentado inválido");
             this.site=site;this.source=source;this.destination=destination;
-            this.count=count;this.lastLatch=lastLatch;this.physical=p;
+            this.count=count;this.lastLatch=lastLatch;this.physical=p;this.pinnedLatch=pinnedLatch;
             streamDigest=digestBytes(beatSha256);
         }
         private boolean sameFragment(Signature s) {
             return physical==s.physical&&source==s.source&&count==s.count&&
-                    lastLatch==s.lastLatch&&Arrays.equals(streamDigest,s.streamDigest);
+                    pinnedLatch==s.pinnedLatch&&lastLatch==s.lastLatch&&Arrays.equals(streamDigest,s.streamDigest);
         }
     }
 
@@ -134,7 +142,7 @@ final class FragmentedThumbCode {
         active=null;
         Signature s=ticket.signature;
         if(ticket.seen!=s.count||nextSource!=s.source+s.count*2||nextDestination!=s.destination+s.count*2||
-                finalControl!=0||!latchKnown||!idle||latch!=s.lastLatch||
+                finalControl!=0||!latchKnown||!idle||(s.pinnedLatch&&latch!=s.lastLatch)||
                 latch!=(ticket.last|(ticket.last<<16))||
                 !MessageDigest.isEqual(s.streamDigest,ticket.digest.digest()))return false;
         int off=s.physical-physicalBase;

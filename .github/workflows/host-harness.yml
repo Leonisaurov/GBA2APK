@@ -370,6 +370,10 @@ jobs:
           node tools/tests/dynamic-bios-lz77-wram.js --expect-lz11-hle-effects --expect-rle14-hle-effects
           node tools/tests/dynamic-bios-rle-wram.js --expect-reference
           node tools/tests/dynamic-bios-rle-vram.js --expect-reference
-          node tools/tests/bios-lz77-wram-source-alias.js
+          node tools/tests/bios-lz77-wram-source-alias.js --expect-alias-liveness
+          node tools/tests/dynamic-bios-rle-wram-overlap.js --expect-live-reference --expect-disjoint-reference
+          node tools/tests/arm-relative-destination-table-holdout.js
+          node tools/tests/arm-rooted-wram-donor.js
+          GBA_FRAGMENTED_RUNTIME_CLASS="$PWD/java/src/com/gba2apk/game/FragmentedThumbCode.java" node tools/tests/wram-fragmented-java-manifest.js
           node tools/tests/bios-lz77-wram-lowering.js --expect-dynamic-r0-r1
           node tools/tests/bios-compressed-dual-role.js

@@ -67,6 +67,17 @@ public final class CompilerFilesTest {
         CompilerFiles.configureProfile(automatic,null);
         if(!CompilerFiles.read(automatic,"profile.json").equals(empty))
             throw new AssertionError("quedaron datos del diagnóstico al quitar el perfil");
+        // The Factory producer includes all core .java files. It must be
+        // able to unpack this runtime dependency without exposing it to JS.
+        Path runtime=Files.createDirectory(out.resolve("runtime-source"));
+        byte[] core="package com.gba2apk.game; final class FragmentedThumbCode {}\n".getBytes(StandardCharsets.UTF_8);
+        Files.write(runtime.resolve("FragmentedThumbCode.java"),core);
+        Path extracted=Files.createDirectory(out.resolve("runtime-extracted"));
+        CompilerFiles.extract(new ByteArrayInputStream(zip(runtime,null)),extracted);
+        if(!java.util.Arrays.equals(core,Files.readAllBytes(extracted.resolve("FragmentedThumbCode.java"))))
+            throw new AssertionError("faltó la clase de código Thumb fragmentado del paquete");
+        reject(()->CompilerFiles.read(extracted,"FragmentedThumbCode.java"));
+        reject(()->CompilerFiles.extract(new ByteArrayInputStream(zip(null,"FragmentedThumbCodeExtra.java")),extracted));
         Path unpacked=Files.createDirectory(out.resolve("unpacked"));
         byte[] full=zip(inputs,null);
         CompilerFiles.extract(new ByteArrayInputStream(full),unpacked);

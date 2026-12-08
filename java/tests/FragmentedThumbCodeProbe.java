@@ -111,6 +111,16 @@ public final class FragmentedThumbCodeProbe {
         complete(f,P2,S2,d2,HI);ok(f.check(ID,v,4),"unrelated sealed fragment preserved");
         f.clear();ok(!f.check(ID,v,4),"reset/restore with no provenance");
 
+        FragmentedThumbCode unpinned=new FragmentedThumbCode(ID,p,12,v,heads,
+            new FragmentedThumbCode.Signature(P1,S1,d1,LO.length,digest(LO)),
+            new FragmentedThumbCode.Signature(P2,S2,d2,HI.length,digest(HI)));
+        complete(unpinned,P1,S1,d1,LO);
+        t=begin(unpinned,P2,S2,d2,HI.length);beats(unpinned,t,S2,d2,HI);
+        ok(!unpinned.finish(t,S2+10,d2+10,0,latch(HI)^1,true,true),"latch must match observed beat without a literal");
+        ok(!unpinned.check(ID,v,4),"latch mismatch blocks split BL");
+        complete(unpinned,P2,S2,d2,HI);
+        ok(unpinned.check(ID,v,4),"digest-only signatures use true bus latch");
+
         deny(()->new FragmentedThumbCode(ID,p,12,v,heads,lo,lo),"duplicate site");
         deny(()->new FragmentedThumbCode(ID,p,12,v,new int[]{v,4,v+2,2},lo,hi),"overlapping heads");
         deny(()->new FragmentedThumbCode(ID,p,12,v,heads,lo,hiOtherAlias,
