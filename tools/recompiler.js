@@ -34,7 +34,8 @@ if(process.argv.includes("--prove-thumb-add-pc-slice")){
 // 1. LECTURA DEL ROM
 // ---------------------------------------------------------------------------
 
-const closedCalledThumbCli=process.argv.includes("--closed-thumb-called-crt-copy")?
+const closedCalledThumbCli=(process.argv.includes("--closed-thumb-called-crt-copy")||
+  process.argv.includes("--closed-thumb-called-crt-elf"))?
   require("./closed-thumb-called-crt-cli"):null;
 const closedCalledThumbOptions=closedCalledThumbCli?.parseOptions(process.argv.slice(2));
 const romPath = process.argv[2] || "../../roms/rom.gba";

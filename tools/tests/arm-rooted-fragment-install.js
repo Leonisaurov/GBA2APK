@@ -30,6 +30,43 @@ for(const s of layouts){
         if(reason)assert.equal(out.reason,reason);
         refused++;
     };
+    assert.equal(p.virtualStart,s.ram);
+    assert.equal(p.virtualEnd,s.ram+12);
+    assert.equal(p.launchSite,B+labels.join+8);
+    assert.equal(p.returnAddress,B+labels.returned);
+    // DMA already writes at +one/+two mirrors in the original fixture.
+    // Launch through a third alias, and prove the same physical image using
+    // a separate fourth alias as the optional witness coordinate frame.
+    const mirrored=Buffer.from(rom),entryLiteralSite=labels.join+4;
+    const entryLiteral=entryLiteralSite+8+(get(mirrored,entryLiteralSite)&0xfff);
+    const architectural=s.ram+3*s.mirror;
+    assert.equal(get(mirrored,entryLiteral),s.ram|1);
+    set(mirrored,entryLiteral,architectural|1);
+    const canonicalWitness=opts(s,mirrored),m=inspect(mirrored,canonicalWitness);
+    assert.equal(m.admission,false);
+    assert.equal(m.status,"composed-image-at-attested-launch",JSON.stringify(m));
+    assert.equal(m.destination,s.ram,"physical image base does not move");
+    assert.equal(m.virtualStart,architectural);
+    assert.equal(m.virtualEnd,architectural+12);
+    assert.equal(m.launchKey,architectural|1);
+    assert.equal(m.launchSite,p.launchSite);
+    assert.equal(m.returnAddress,p.returnAddress);
+    assert.deepEqual(m.intervals,p.intervals);
+    assert.deepEqual(m.pairs,[{address:architectural,target:(architectural+8)|1,link:(architectural+4)|1,
+        sourceHalves:[B+s.prefix,B+s.suffix]}]);
+    const fourth=s.ram+4*s.mirror;
+    const mirroredWitness={...canonicalWitness,destination:fourth,thumbBl:[
+        {address:fourth,target:(fourth+8)|1}
+    ]};
+    assert.deepEqual(inspect(mirrored,mirroredWitness),m,"a uniform witness alias confers no extra authority");
+    deny(mirrored,{...canonicalWitness,thumbBl:[{address:s.ram,target:(architectural+8)|1}]},
+        "virtual-witness-window");
+    deny(mirrored,{...canonicalWitness,thumbBl:[{address:architectural,target:(s.ram+8)|1}]},
+        "virtual-witness-window");
+    deny(mirrored,{...canonicalWitness,thumbBl:[{address:s.ram,target:(s.ram+6)|1}]},"bl-target");
+    const other=Buffer.from(mirrored);
+    set(other,entryLiteral,(architectural+2)|1);
+    deny(other,opts(s,other),"image-shape");
     for(const kind of ["missing","overwrite"]){
         const {rom:r}=fixture(s,kind);
         deny(r,opts(s,r),"incomplete-image-at-launch");
@@ -55,4 +92,4 @@ for(const s of layouts){
     const badOpt=opts(s,rom);badOpt.owners[0].source=B+s.pool;deny(rom,badOpt);
     const digest=opts(s,rom);digest.romSha256="0".repeat(64);deny(rom,digest,"input");
 }
-console.log("Rooted fragmented DMA3: two original all-path image proofs; "+refused+" refusals; no RAM execution");
+console.log("Rooted fragmented DMA3: two original + two virtual-mirror all-path image proofs; "+refused+" refusals; no RAM execution");

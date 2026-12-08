@@ -100,7 +100,29 @@ function inspect(rom,{romSha256,owners,destination,bytes,thumbBl}={}){
     for(const pc of literalPool)if(!mark(pc,4,2))return fail("role-literal");
     for(const o of bound)if(!mark(o.source,o.bytes,3))return fail("role-owner-conflict");
     for(let i=0xc0;i<rom.length;i++)if(!roles[i]&&rom[i]!==0xff)return fail("unclassified-byte");
-    return prove(rom,{complete:true,roots:[entry],blocks:ops,owners:bound},
-        {destination,bytes,thumbBl,at:launch.at,launchKey:launch.launchKey});
+    // The witness describes one image window, not permission to make
+    // arbitrary mirrors architectural entry points. Rebase that entire
+    // window onto BX's original virtual address before decoding any BL.
+    // The underlying lane join separately checks physical image identity.
+    if(!Number.isSafeInteger(destination)||destination<0x02000000||destination>=0x04000000||
+        destination%2||!Number.isSafeInteger(bytes)||bytes<4||bytes>256||
+        !Array.isArray(thumbBl)||!thumbBl.length||thumbBl.length>16)
+        return fail("virtual-image-shape");
+    const virtualStart=launch.launchKey-1,virtualEnd=virtualStart+bytes;
+    if(virtualStart<0x02000000||virtualEnd>0x04000000)return fail("virtual-launch-range");
+    const inside=(addr,n)=>Number.isSafeInteger(addr)&&addr%2===0&&
+        addr>=destination&&addr+n<=destination+bytes;
+    const rebased=[];
+    for(const w of thumbBl){
+        if(!inside(w?.address,4)||!Number.isSafeInteger(w?.target)||w.target%2!==1||
+            !inside(w.target-1,2))return fail("virtual-witness-window");
+        rebased.push({address:virtualStart+(w.address-destination),
+            target:virtualStart+(w.target-1-destination)+1});
+    }
+    const result=prove(rom,{complete:true,roots:[entry],blocks:ops,owners:bound},
+        {destination,bytes,thumbBl:rebased,at:launch.at,launchKey:launch.launchKey});
+    return result.admission===false&&result.status==="composed-image-at-attested-launch"?
+        {...result,virtualStart,virtualEnd,launchSite:launch.at+8,returnAddress:launch.returnAddress}:
+        result;
 }
 module.exports={inspect};

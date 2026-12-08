@@ -1041,7 +1041,15 @@ public final class Game {
                     if(sourceEnd!=0&&sourceEnd-src<2)unsupported("flujo de compresión BIOS fuera de búfer");
                     int a=packedByte(src++,sourceEnd),b=packedByte(src++,sourceEnd), n=(a>>>4)+3, dist=((a&15)<<8)+b+1;
                     if(dist>p)unsupported("referencia LZ77 inválida");
-                    while(n-->0&&p<size){out[p]=out[p-dist];p++;}
+                    while(n-->0&&p<size){
+                        // SWI 12's paired VRAM view cannot read back the
+                        // pending low byte until its halfword is stored.
+                        // Read that one lane from existing VRAM; completed
+                        // pairs already have their live values in out[].
+                        out[p]=pairedRamLz&&dist==1&&(p&1)!=0?
+                                (byte)rh(dst+p-1):out[p-dist];
+                        p++;
+                    }
                 }
             }
         }

@@ -345,9 +345,13 @@ jobs:
           node tools/tests/thumb-called-crt-root.js --emitted
           node tools/tests/thumb-called-crt-stage.js
           node tools/tests/closed-thumb-called-crt-cli-jvm.js
-          node tools/tests/closed-called-elf-sections.js
+          node tools/tests/closed-called-elf-sections.js --jvm
+          node tools/tests/closed-called-crt-elf-vma.js
           node tools/tests/arm-interleaved-dma3-halfword.js
           node tools/tests/arm-rooted-fragment-install.js
+          node tools/tests/wram-code-image-receipts.js
           node tools/tests/dynamic-bios-lz77-vram.js --expect-reference
           node tools/tests/dynamic-bios-lz77-bounds.js
+          node tools/tests/dynamic-bios-lz77-backref.js --expect-halfword-reference
+          node tools/tests/dynamic-bios-lz77-mirrors.js
           node tools/tests/bios-compressed-dual-role.js

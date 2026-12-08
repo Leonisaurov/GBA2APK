@@ -54,7 +54,8 @@ function fixture(i){
         0x1800|(lane<<6)|(remaining<<3)|remaining,0x4380|(lane<<3)|remaining,0xd003,
         0xc800|(source<<8)|(1<<lane),0xc000|(destination<<8)|(1<<lane),
         0x3804|(remaining<<8),0xd1fb,0x4770].forEach((v,k)=>h(loop+2*k,v));
-    return {rom,data,registers:{source,destination,end,remaining,lane}};
+    return {rom,data,calls,terminal:B+start+42,continuations:calls.map((_,j)=>B+start+13+j*14),
+        registers:{source,destination,end,remaining,lane}};
 }
 for(const i of [0,1]){
     const {rom,data,registers}=fixture(i),e=elfFor(rom,data);
@@ -89,3 +90,91 @@ for(const i of [0,1]){
     assert.equal(read(e.elf,"0".repeat(64)).reason,"elf-identity");
 }
 console.log("Called ELF sections: 2 synthetic closed corridors, two positive owners and zero caller, separate VMA audit and 12 extractor refusals");
+
+
+if(process.argv.includes("--jvm")){
+    const os=require("node:os"),{spawnSync}=require("node:child_process");
+    const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-called-elf-jvm-"));
+    const execute=(bin,args)=>{
+        const p=spawnSync(bin,args,{cwd:root,encoding:"utf8",maxBuffer:8*1024*1024,timeout:120000});
+        if(p.error)throw p.error;
+        assert.equal(p.status,0,p.stdout+p.stderr);
+        return p.stderr;
+    };
+    const snapshot=dir=>fs.readdirSync(dir).sort().map(n=>[n,fs.readFileSync(path.join(dir,n)).toString("hex")]);
+    const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
+    const javaFiles=dir=>fs.readdirSync(dir).filter(n=>n.endsWith(".java")).sort().map(n=>path.join(dir,n));
+    try{
+        for(const i of [0,1]){
+            const f=fixture(i),dir=fs.mkdtempSync(path.join(tmp,"linked-")),cart=path.join(dir,"input.gba"),
+                elf=path.join(dir,"input.elf"),classes=path.join(dir,"classes"),goodDir=path.join(dir,"good");
+            fs.writeFileSync(cart,f.rom);fs.mkdirSync(classes);
+            const compile=(out,flags=[],cap=256)=>execute(process.execPath,[
+                "tools/recompiler.js",cart,String(cap),"--profile","tools/profile-empty.json",
+                "--java-dir",out,"--no-cartridge",...flags]);
+            const options=(rows,pin)=>{
+                const bytes=elfFor(f.rom,rows).elf;
+                fs.writeFileSync(elf,bytes);
+                return ["--closed-thumb-called-crt-elf",elf,"--trusted-called-crt-elf-sha256",pin??sha(bytes),
+                    "--called-crt-registers",Object.values(f.registers).join(",")];
+            };
+            const base=path.join(dir,"stock");compile(base);
+            const baseBytes=snapshot(base);
+            assert.match(compile(goodDir,options(f.data)),/staged-called-crt-copy/);
+            assert.notDeepEqual(snapshot(goodDir),baseBytes);
+            const [a,b]=f.data;
+            for(const [name,rows,pin] of [["wrong-vma",[a,{...b,destination:b.destination+0x100}]],
+                ["swapped",[ {...a,destination:b.destination},{...b,destination:a.destination}]],
+                ["digest",f.data,"0".repeat(64)]]){
+                const out=path.join(dir,name);
+                assert.match(compile(out,options(rows,pin)),/\[closed-thumb-called-crt\] unchanged\b/);
+                assert.deepEqual(snapshot(out),baseBytes,name);
+            }
+            const small=path.join(dir,"small"),refused=path.join(dir,"small-refused");
+            compile(small,[],3);
+            assert.match(compile(refused,options(f.data),3),/unchanged: closed-emitted-program/);
+            assert.deepEqual(snapshot(refused),snapshot(small),"budget denial produced exact stock");
+            fs.unlinkSync(cart);fs.unlinkSync(elf);
+            const bytes=x=>Array.from(f.rom.subarray(x.source-B,x.source-B+x.bytes));
+            const probe=path.join(dir,"CalledElfProbe.java");
+            fs.writeFileSync(probe,`
+package com.gba2apk.game;
+final class CalledElfProbe {
+    static void eq(int a,int b,String why) {
+        if(a!=b)throw new AssertionError(why+": "+Integer.toHexString(a)+" != "+Integer.toHexString(b));
+    }
+    public static void main(String[] args){
+        if(!Program.NO_CARTRIDGE)throw new AssertionError("expected detached Java");
+        Game g=new Game(new byte[0]);
+        int[] pcs={${f.continuations}}, sources={${f.calls.map(x=>x.source)}},
+            destinations={${f.calls.map(x=>x.destination)}};
+        int[][] expected={${f.calls.map(x=>"{"+bytes(x)+"}")}};
+        for(int j=0;j<3;j++)for(int k=-1;k<=expected[j].length+1;k++)g.wb(destinations[j]+k,0x63);
+        int[] continued={0};
+        g.blockObserver=key->{
+            int j=continued[0];if(j>=pcs.length||key!=pcs[j])return;
+            int n=expected[j].length;
+            eq(g.R[14],key,"tagged link");eq(g.CPSR&0x20,0x20,"Thumb continuation");
+            eq(g.R[${f.registers.source}],sources[j]+n,"source writeback");
+            eq(g.R[${f.registers.destination}],destinations[j]+n,"destination writeback");
+            eq(g.R[${f.registers.end}],destinations[j]+n,"end unchanged");
+            eq(g.R[${f.registers.remaining}],0,"zero remaining");
+            for(int k=0;k<n;k++)eq(g.rb(destinations[j]+k),expected[j][k],"initialized byte");
+            eq(g.rb(destinations[j]-1),0x63,"front guard");
+            eq(g.rb(destinations[j]+n),0x63,"back guard");
+            eq(g.rb(destinations[j]+n+1),0x63,"back guard +1");
+            continued[0]++;
+        };
+        g.stepLogicFrame(700000);
+        eq(continued[0],3,"three ordered returns");
+        eq(g.R[15],${f.terminal},"closed terminal");
+    }
+}`);
+            execute(java,["-Xmx260m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
+                "-source","8","-target","8","-d",classes,...javaFiles(goodDir),
+                ...javaFiles(path.join(root,"java/src/com/gba2apk/game")),probe]);
+            execute(java,["-Xmx128m","-cp",classes,"com.gba2apk.game.CalledElfProbe"]);
+        }
+        console.log("Called ELF CLI/JVM: two detached images, four initialized intervals plus two empty calls, eight exact stock refusals");
+    }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}

@@ -34,6 +34,10 @@ if(mode==="race"&&trial){
     fs.mkdirSync(process.env.OUT);
     fs.writeFileSync(path.join(process.env.OUT,"sentinel"),"unchanged");
 }
+if(mode==="base-dirlink"&&!trial){
+    fs.rmdirSync(out);fs.symlinkSync(process.env.FOREIGN,out,"dir");
+    process.exit(0);
+}
 const h=createHash("sha256").update(bytes).digest("hex");
 const keys=trial?[0x8000201,0x8000205]:[0x8000201];
 const pkg="package com.gba2apk.game;";
@@ -51,6 +55,12 @@ write("JavaBlock0.java",[pkg,"import static com.gba2apk.game.Game.*;",
  ...keys.flatMap((k,i)=>["static void f"+i+"(Game g) { int[] R = g.R;","",
     "R[0] = "+(mode==="retention-denied"&&trial&&i===0?9:i)+";","}"]),
  "}"]);
+if(mode==="base-filelink"&&!trial||mode==="trial-filelink"&&trial)
+    fs.symlinkSync(path.join(process.env.FOREIGN,"sentinel.java"),path.join(out,"Unexpected.java"));
+if(mode==="base-nonjava"&&!trial||mode==="trial-nonjava"&&trial)
+    fs.writeFileSync(path.join(out,"Unexpected.bin"),"not Java output");
+if(mode==="trial-extra-java"&&trial)
+    fs.writeFileSync(path.join(out,"Unexpected.java"),"class Unexpected {}");
 process.stdout.write(trial?"trial output":"base output");
 `;
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gba-addpc-snapshot-test-"));
@@ -60,10 +70,13 @@ try {
     const script=path.join(dir,"child.js"),driver=path.join(dir,"driver.js");
     fs.writeFileSync(script,child);
     fs.writeFileSync(driver,'require(process.env.WRAPPER).run(process.env.CHILD,process.argv.slice(2));');
-    for(const mode of ["additive","retention-denied","trial-failed","base-failed","race","existing","missing-rom"]){
+    for(const mode of ["additive","retention-denied","trial-failed","base-failed","race","existing","missing-rom",
+        "base-dirlink","base-filelink","base-nonjava","trial-filelink","trial-nonjava","trial-extra-java"]){
         const work=path.join(dir,mode);fs.mkdirSync(work);
         const rom=path.join(work,"original.gba"),profile=path.join(work,"original.json"),
             out=path.join(work,"out"),log=path.join(work,"log");
+        const foreign=path.join(work,"foreign");fs.mkdirSync(foreign);
+        fs.writeFileSync(path.join(foreign,"sentinel.java"),"unchanged");
         fs.writeFileSync(profile,originalProfile);
         if(mode!=="missing-rom")fs.writeFileSync(rom,original);
         if(mode==="existing"){
@@ -71,9 +84,10 @@ try {
         }
         const result=spawnSync(process.execPath,[driver,rom,"64","--profile",profile,"--java-dir",out,
             "--no-cartridge","--prove-thumb-add-pc-slice"],{encoding:"utf8",
-            env:{...process.env,WRAPPER:wrapper,CHILD:script,ROM:rom,PROFILE:profile,LOG:log,OUT:out,MODE:mode,
+            env:{...process.env,WRAPPER:wrapper,CHILD:script,ROM:rom,PROFILE:profile,LOG:log,OUT:out,MODE:mode,FOREIGN:foreign,
                 EXPECT_ROM:original.toString("hex"),EXPECT_PROFILE:originalProfile.toString("hex")}});
         assert.ifError(result.error);
+        assert.equal(fs.readFileSync(path.join(foreign,"sentinel.java"),"utf8"),"unchanged");
         assert(!fs.readdirSync(work).some(n=>n.startsWith(".gba-addpc-stage-")),mode+" stale staging");
         if(mode==="missing-rom"||mode==="existing"){
             assert.notEqual(result.status,0,mode);
@@ -83,20 +97,23 @@ try {
             continue;
         }
         const seen=fs.readFileSync(log,"utf8").trim().split("\n").map(x=>JSON.parse(x));
-        assert.deepEqual(seen.map(x=>x[0]),mode==="base-failed"?[false]:[false,true]);
+        assert.deepEqual(seen.map(x=>x[0]),mode.startsWith("base-")?[false]:[false,true]);
         if(seen.length===2)assert.deepEqual(seen[0].slice(1),seen[1].slice(1));
-        if(mode==="base-failed"||mode==="race"){
+        if(mode.startsWith("base-")||mode==="race"){
             assert.notEqual(result.status,0,mode);
             if(mode==="race") assert.deepEqual(fs.readdirSync(out),["sentinel"]);
             else assert(!fs.existsSync(out),"failure unexpectedly published Java");
             continue;
         }
         assert.equal(result.status,0,result.stderr);
-        assert(result.stderr.includes("[thumb-add-pc] "+mode),result.stderr);
+        const status=mode==="trial-filelink"||mode==="trial-nonjava"?"unrecognized-emission":
+            mode==="trial-extra-java"?"retention-denied":mode;
+        assert(result.stderr.includes("[thumb-add-pc] "+status),result.stderr);
+        assert.deepEqual(fs.readdirSync(out).sort(),["JavaBlock0.java","Program.java"]);
         assert.equal(result.stdout,mode==="additive"?"trial output":"base output");
         const generated=fs.readFileSync(path.join(out,"Program.java"),"utf8");
         assert(generated.includes('ROM_SHA256="'+createHash("sha256").update(original).digest("hex")+'"'));
         assert(generated.includes("BLOCKS="+(mode==="additive"?2:1)+";"));
     }
-    console.log("Staged Thumb ADD-PC: original ROM/profile isolated in both children, seven publish/rollback cases");
+    console.log("Staged Thumb ADD-PC: original ROM/profile isolated in both children, thirteen publish/rollback and inventory cases");
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

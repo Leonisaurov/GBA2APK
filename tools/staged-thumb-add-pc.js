@@ -7,6 +7,16 @@ const fs=require("node:fs"),path=require("node:path"),{spawnSync}=require("node:
 const {compareAdditiveJavaRetention}=require("./check-additive-java-retention");
 const rawFlag="--thumb-add-pc-unpublished-trial";
 
+function requireJavaInventory(dir) {
+    if(!fs.lstatSync(dir).isDirectory())
+        throw Error("Salida Java temporal no es un directorio real");
+    const names=fs.readdirSync(dir);
+    if(!names.includes("Program.java")||names.some(name=>
+        !/^[A-Za-z_$][A-Za-z0-9_$]*\.java$/.test(name)||
+        !fs.lstatSync(path.join(dir,name)).isFile()))
+        throw Error("Salida Java temporal contiene archivos no esperados");
+}
+
 function run(script,args) {
     const [rom,budget,...options]=args;
     const map=new Map();
@@ -48,15 +58,19 @@ function run(script,args) {
                 env:{...process.env,GBA2APK_ADD_PC_STAGE:temp}});
         const baseline=emit(base,[]);
         if(baseline.error||baseline.status!==0)throw Error(baseline.stderr||baseline.error?.message||"Falló Java base");
+        requireJavaInventory(base);
         const candidate=emit(trial,[rawFlag]);
         let status="trial-failed",choice=base;
         if(!candidate.error&&candidate.status===0){
             try {
+                requireJavaInventory(base);
+                requireJavaInventory(trial);
                 const result=compareAdditiveJavaRetention(base,trial);
                 if(result.additive){choice=trial;status="additive";}
                 else status=result.retained?"no-addition":"retention-denied";
             } catch {status="unrecognized-emission";}
         }
+        requireJavaInventory(choice);
         requireFresh();
         fs.renameSync(choice,out);
         process.stdout.write((choice===trial?candidate:baseline).stdout??"");
