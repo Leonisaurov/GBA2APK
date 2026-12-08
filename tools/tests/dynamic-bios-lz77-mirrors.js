@@ -2,7 +2,7 @@
 
 // Real ARM/Thumb SWI12 on aligned RAM packets and explicit VRAM mappings.
 // Historical mGBA HLE ROM-input evidence is used only for the known
-// canonical-end odd-tail difference, never inferred for mirror inputs.
+// canonical-end odd-tail expectation, never inferred for mirror inputs.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{spawnSync}=require("node:child_process");
 const root=process.env.GBA_LZ_MIRROR_ROOT||path.resolve(__dirname,"../..");
@@ -78,8 +78,8 @@ final class LzMirrorProbe {
         byte[] rom=detached?new byte[0]:Files.readAllBytes(Paths.get(a[0]));
         String outOfRange="destino de compresión BIOS fuera de búfer", mirror="búfer BIOS fuera de memoria de recursos";
         test(rom,END-2,2,0x17ffe,0,false,true,"last canonical halfword");
-        test(rom,END-2,3,0x17ffe,0x10000,detached,false,
-            detached?outOfRange:"odd canonical crossing legacy writes in first mirror");
+        test(rom,END-2,3,0x17ffe,0x10000,false,true,
+            "odd logical end crosses, last complete pair stays canonical");
         test(rom,END-2,4,0x17ffe,0x10000,detached,false,
             detached?outOfRange:"even canonical crossing legacy writes in first mirror");
         test(rom,END+2,3,0x10002,0x10004,detached,false,

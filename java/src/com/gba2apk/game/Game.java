@@ -1013,19 +1013,21 @@ public final class Game {
         int size=header>>>8;
         if((header&255)!=(rle?0x30:0x10)||size>0x40000)
             unsupported("cabecera o tamaño de compresión BIOS fuera de rango");
+        // SWI 12 with a disjoint, aligned WRAM source writes only
+        // complete VRAM pairs. A final unpaired byte consumes input and
+        // advances R1, even just beyond the canonical destination window.
+        // No physical write may enter a mirror, and no mirror entry,
+        // VRAM input, ROM input or other decompressor is broadened.
+        int vramEnd=0x06018000, pairedBytes=size&~1;
+        boolean pairedRamLz=halfword&&!rle&&size>0&&(src&3)==0&&(dst&1)==0&&
+                (src>=0x02000000&&src<0x02040000||src>=0x03000000&&src<0x03007f00)&&
+                dst>=0x06000000&&dst<vramEnd&&pairedBytes<=vramEnd-dst;
         if(Program.NO_CARTRIDGE&&size!=0){
-            int destEnd=packedBufferEnd(dst,false),stored=halfword?(size+1)&~1:size;
+            int destEnd=packedBufferEnd(dst,false);
+            int stored=pairedRamLz?pairedBytes:halfword?(size+1)&~1:size;
             if((halfword&&(dst&1)!=0)||stored>destEnd-dst)
                 unsupported("destino de compresión BIOS fuera de búfer");
         }
-        // The scoped SWI 12 path consumes the entire valid LZ stream but
-        // only commits completed VRAM halfwords. Keep the previous rounded
-        // physical destination check, so this doesn't admit edge cases that
-        // detached mode used to reject. Leave mirror/odd destinations, ROM
-        // sources and other services on their existing path.
-        boolean pairedRamLz=halfword&&!rle&&size>0&&(src&3)==0&&(dst&1)==0&&
-                (src>=0x02000000&&src<0x02040000||src>=0x03000000&&src<0x03007f00)&&
-                dst>=0x06000000&&((size+1)&~1)<=0x06018000-dst;
         if(pairedRamLz&&sourceEnd==0)sourceEnd=packedBufferEnd(src,true);
         byte[] out=new byte[size];
         src+=4;int p=0;

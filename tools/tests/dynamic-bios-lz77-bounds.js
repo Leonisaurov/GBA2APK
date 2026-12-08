@@ -93,12 +93,14 @@ final class LzBoundsProbe {
                 new int[]{0x10,5,0,0,0x40,0xad,0,2},"referencia LZ77 inválida");
         refused("bad type",0x020003c0,DST,new int[]{0x30,3,0,0},"cabecera o tamaño de compresión BIOS fuera de rango");
         refused("unaligned source",0x020003c1,DST,LIT3,"cabecera de compresión BIOS fuera de búfer");
-        refused("odd logical extent crosses canonical end",0x020003c0,END-2,LIT3,
-                "destino de compresión BIOS fuera de búfer");
+        refused("missing final byte beyond canonical logical end",0x0203fff8,END-2,
+                new int[]{0x10,5,0,0,0,0xad,0x7b,0x62},"destino de compresión BIOS fuera de búfer");
+        refused("admitted odd tail cannot skip a truncated token",0x0203fff8,END-2,
+                new int[]{0x10,3,0,0,0x20,0xad,0x7b,0},"flujo de compresión BIOS fuera de búfer");
         refused("even physical extent crosses canonical end",0x020003c0,END-2,LIT4,
                 "destino de compresión BIOS fuera de búfer");
         overlapLegacy();
-        System.out.println("9 atomic refusals and 1 separate legacy overlap control");
+        System.out.println("10 atomic refusals and 1 separate legacy overlap control");
     }
 }
 `);
@@ -106,10 +108,10 @@ final class LzBoundsProbe {
         "-source","8","-target","8","-d",classes,...javaSources(out),
         ...javaSources(path.join(root,"java/src/com/gba2apk/game")),probeFile]);
     assert.equal(run(java,["-Xmx128m","-cp",classes,"com.gba2apk.game.LzBoundsProbe"]).trim(),
-        "9 atomic refusals and 1 separate legacy overlap control");
+        "10 atomic refusals and 1 separate legacy overlap control");
 }
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-lz-bounds-"));
 try {
     for(const thumb of [false,true])probe(thumb,temp);
-    console.log("SWI12 ARM/Thumb: 18 atomic refusals, 2 separate legacy overlap controls");
+    console.log("SWI12 ARM/Thumb: 20 atomic refusals, 2 separate legacy overlap controls");
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

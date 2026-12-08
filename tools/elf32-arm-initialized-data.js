@@ -78,6 +78,12 @@ function extract(rom,elf,{trustedElfSha256}={}){
             sections.some(t=>t!==s&&(((t.flags&2)!==0&&overlaps(s.vma,s.size,t.vma,t.size))||
             (t.type!==8&&overlaps(s.offset,s.size,t.offset,t.size)))))
             return fail("data-section-overlap");
+        // An allocated section can independently declare a ROM role for
+        // these bytes even if no competing PT_LOAD or file range exists.
+        // Treat canonical and physically mirrored section VMAs alike.
+        if(sections.some(t=>t!==s&&(t.flags&2)!==0&&
+            [0,ROM_MAX,2*ROM_MAX].some(delta=>overlaps(start+delta,s.size,t.vma,t.size))))
+            return fail("data-rom-section-overlap");
         const bytes=elf.subarray(s.offset,s.offset+s.size);
         if(!bytes.equals(rom.subarray(start-ROM,start-ROM+s.size)))return fail("data-rom-mismatch");
         if(ranges.length===32||ranges.some(r=>overlaps(start,s.size,r.start,r.bytes)))

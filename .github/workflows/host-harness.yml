@@ -347,11 +347,16 @@ jobs:
           node tools/tests/closed-thumb-called-crt-cli-jvm.js
           node tools/tests/closed-called-elf-sections.js --jvm
           node tools/tests/closed-called-crt-elf-vma.js
+          node tools/tests/elf32-arm-layout-ambiguity.js
           node tools/tests/arm-interleaved-dma3-halfword.js
           node tools/tests/arm-rooted-fragment-install.js
           node tools/tests/wram-code-image-receipts.js
+          node tools/tests/wram-fragmented-thumb-aot.js
+          node tools/tests/wram-fragment-dma-latch.js
           node tools/tests/dynamic-bios-lz77-vram.js --expect-reference
           node tools/tests/dynamic-bios-lz77-bounds.js
           node tools/tests/dynamic-bios-lz77-backref.js --expect-halfword-reference
           node tools/tests/dynamic-bios-lz77-mirrors.js
+          node tools/tests/dynamic-bios-lz77-physical-window.js --expect-reference
+          node tools/tests/dynamic-bios-lz77-wram.js
           node tools/tests/bios-compressed-dual-role.js
