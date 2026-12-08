@@ -996,11 +996,16 @@ public final class Game {
         if(limit!=0&&src>=limit)unsupported("flujo de compresión BIOS fuera de búfer");
         return rb(src);
     }
-    private int packedBufferEnd(int address,boolean read){
-        // A guest can construct a packed resource in its system stack. Use
-        // the same upper boundary as biosWorkRam, below BIOS/IRQ stack space.
+    private static int packedWorkRamEnd(int address){
+        if(address>=0x02000000&&address<0x02040000)return 0x02040000;
+        // A guest may build a packet in its system stack, but the
+        // BIOS/IRQ area above this boundary is not a resource buffer.
         if(address>=0x03000000&&address<0x03007f00)return 0x03007f00;
-        return biosBufferEnd(address,read);
+        return 0;
+    }
+    private int packedBufferEnd(int address,boolean read){
+        int end=packedWorkRamEnd(address);
+        return end!=0?end:biosBufferEnd(address,read);
     }
 
     private void unpack(boolean rle,boolean halfword){
@@ -1028,7 +1033,18 @@ public final class Game {
             if((halfword&&(dst&1)!=0)||stored>destEnd-dst)
                 unsupported("destino de compresión BIOS fuera de búfer");
         }
-        if(pairedRamLz&&sourceEnd==0)sourceEnd=packedBufferEnd(src,true);
+        int packedEnd=packedWorkRamEnd(src), byteDestEnd=packedWorkRamEnd(dst);
+        boolean byteRam=!halfword&&size>0&&(src&3)==0&&packedEnd!=0&&
+                packedEnd-src>=4&&byteDestEnd!=0;
+        boolean byteRamLz=byteRam&&!rle&&size<=byteDestEnd-dst;
+        // SWI 14 pads to a multiple of four bytes of output, not an
+        // absolute aligned address. Only widen the original byte writes
+        // when RAM banks are disjoint and the padded extent is legal.
+        boolean paddedRamRle=byteRam&&rle&&packedEnd!=byteDestEnd;
+        int paddedBytes=(size+3)&~3;
+        if(paddedRamRle&&paddedBytes>byteDestEnd-dst)
+            unsupported("destino de compresión BIOS fuera de búfer");
+        if((pairedRamLz||byteRamLz||paddedRamRle)&&sourceEnd==0)sourceEnd=packedEnd;
         byte[] out=new byte[size];
         src+=4;int p=0;
         while(p<size) {
@@ -1062,7 +1078,18 @@ public final class Game {
             R[0]=src;R[1]=dst+size;
         }else if(halfword){
             for(int j=0;j<size;j+=2)wh(dst+j,(out[j]&255)|(j+1<size?(out[j+1]&255)<<8:0));
-        }else for(int j=0;j<size;j++)wb(dst+j,out[j]);
+        }else{
+            for(int j=0;j<size;j++)wb(dst+j,out[j]);
+            // For disjoint canonical RAM, output-only backreferences
+            // don't modify unread packed bytes. Keep the overlap and ROM
+            // cases on their previous contracts, including their registers.
+            if(paddedRamRle){
+                for(int j=size;j<paddedBytes;j++)wb(dst+j,0);
+                R[0]=src;R[1]=dst+paddedBytes;
+            }else if(byteRamLz&&(src<=dst||dst+size<=R[0])){
+                R[0]=src;R[1]=dst+size;
+            }
+        }
     }
     // RAM-generated resources have no compile-time backing. Decode them
     // with the same bounded format used by the static resource contracts.

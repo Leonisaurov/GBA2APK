@@ -49,9 +49,9 @@ function leaf(rom,target,incoming,callerStart,callerEnd){
 
 function constants(rom,site,wanted,path=null,options={}){
     const h=p=>rom.readUInt16LE(p);
-    let values=options.incoming?.slice()??Array(8).fill(null);
+    let values=options.incoming?.slice()??Array(options.highMoves?15:8).fill(null);
     const pools=[];
-    let call=null;
+    let call=null,usesHighMove=false;
     let start=path?path[0][0]:Math.max(0xc0,site-24);
     const unary=(r,v,f)=>values[r]=v===null?null:f(v)>>>0;
     const binary=(r,a,b,f)=>values[r]=a===null||b===null?null:f(a,b)>>>0;
@@ -83,13 +83,19 @@ function constants(rom,site,wanted,path=null,options={}){
             unary(dst,values[src],v=>mode===0?v<<bits:mode===1?(bits?v>>>bits:0):
                 (bits?v>>bits:v>>31));
         }else if((op&0xffc0)===0x4300)binary(dst,values[dst],values[src],(a,b)=>a|b);
-        else if(op!==0x46c0){
+        else if(options.highMoves&&op!==0x46c0&&(op&0xff00)===0x4600&&(op&0xc0)!==0&&
+                ((op&7)|((op>>>4)&8))<15&&((op>>>3)&15)<15){
+            // Unshifted Thumb MOV into/from a high register. PC is
+            // neither an ordinary input nor a fall-through output.
+            values[(op&7)|((op>>>4)&8)]=values[(op>>>3)&15];
+            usesHighMove=true;
+        }else if(op!==0x46c0){
             if(strict)return null;
-            values.fill(null);pools.length=0;call=null;start=p+2;
+            values.fill(null);pools.length=0;call=null;usesHighMove=false;start=p+2;
         }
     }
     if(wanted.some(r=>values[r]===null)||pools.some(p=>overlaps(p,4,start,site+2-start)))return null;
-    return {args:wanted.map(r=>values[r]),start,pools,values,call};
+    return {args:wanted.map(r=>values[r]),start,pools,values,call,usesHighMove};
 }
 
 // Bounded forward diamond (conditional split and one unconditional merge).
@@ -134,12 +140,13 @@ function copyArguments(rom,site,regs){
 // A decoded fall-through ending at a register transfer. The caller supplies
 // the already-decoded instruction interval, never an arbitrary address scan.
 function linearRegister(rom,start,site,reg){
-    if(!Number.isInteger(reg)||reg<0||reg>=8||!valid(rom,site,2)||
+    if(!Number.isInteger(reg)||reg<0||reg>=15||!valid(rom,site,2)||
        (start|site)&1||start<0xc0||site<=start||site-start>24)return null;
     // After an unmodeled instruction, start from unknown registers. A
     // fully reconstructed suffix needs no facts from before that barrier.
-    const result=constants(rom,site,[reg],[[start,site,false]]);
-    return result&&site-result.start>=4?{value:result.args[0],pools:result.pools}:null;
+    const result=constants(rom,site,[reg],[[start,site,false]],{highMoves:true});
+    return result&&site-result.start>=4?{value:result.args[0],pools:result.pools,
+        ...(result.usesHighMove?{usesHighMove:true}:{})}:null;
 }
 
 // The caller identifies the exact BL edge and the decoded continuation.

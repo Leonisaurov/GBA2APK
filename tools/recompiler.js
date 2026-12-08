@@ -2148,7 +2148,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       }
       // Infer register targets from a known fall-through; never replace the
       // actual transfer or infer values through an unknown read.
-      if(fl.term==="dyn"&&(isBx||isMovPc)&&((half>>>3)&15)<8){
+      if(fl.term==="dyn"&&(isBx||isMovPc)&&((half>>>3)&15)<15){
         const reg=(half>>>3)&15;
         const arms=thumbProvenance.branchRegister(rom,off,reg);
         if(arms.length){
@@ -2178,7 +2178,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         }
         let proof;
         if(prevAddr===a-2&&n>=2&&
-           (romU16(off-2)&0xff00)!==(0x4800|((half>>>3)&7)<<8)){
+           (reg>=8||(romU16(off-2)&0xff00)!==(0x4800|(reg<<8)))){
           let start=off-2;
           while(off-start<24&&seenLocal.has(ROM_BASE+start-2))start-=2;
           proof=thumbProvenance.linearRegister(rom,start,off,reg);
@@ -2188,8 +2188,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           const aligned=raw&(raw&1?~1:~3),size=raw&1?2:4;
           if(aligned>=ROM_BASE+0xc0&&aligned-ROM_BASE+size<=erasedTail&&
               !proof.pools.some(p=>aligned-ROM_BASE<p+4&&p<aligned-ROM_BASE+size)&&seedTarget(raw)){
-            auditExit=null;
-            if(auditPath)computedThumbTargets.set(a,{site:a,target:(aligned|(raw&1))>>>0,kind:isBx?"bx":"mov-pc"});
+            const highPath=reg>=8||proof.usesHighMove;
+            if(!highPath)auditExit=null;
+            if(auditPath)computedThumbTargets.set(a,{site:a,target:(aligned|(raw&1))>>>0,kind:isBx?"bx":"mov-pc",
+              ...(highPath?{source:"high-register-constant-slice",otherIncomingEdgesProvenAbsent:false}:{})});
           }
         }
       }
