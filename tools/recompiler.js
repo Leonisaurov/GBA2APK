@@ -34,6 +34,9 @@ if(process.argv.includes("--prove-thumb-add-pc-slice")){
 // 1. LECTURA DEL ROM
 // ---------------------------------------------------------------------------
 
+const closedCalledThumbCli=process.argv.includes("--closed-thumb-called-crt-copy")?
+  require("./closed-thumb-called-crt-cli"):null;
+const closedCalledThumbOptions=closedCalledThumbCli?.parseOptions(process.argv.slice(2));
 const romPath = process.argv[2] || "../../roms/rom.gba";
 const maxBlocks = parseInt(process.argv[3] || "20000", 10);
 const rom = fs.readFileSync(romPath);
@@ -159,6 +162,9 @@ if(proveThumbAddPcSlice){
       !path.basename(process.env.GBA2APK_ADD_PC_STAGE).startsWith(".gba-addpc-stage-"))
     throw Error("La prueba interna Thumb ADD-PC requiere la salida temporal de la validación");
 }
+const closedCalledThumb=closedCalledThumbCli?.prepare(rom,closedCalledThumbOptions,profile)??null;
+const calledThumbStage=closedCalledThumb?.evidence?require("./thumb-called-crt-stage"):null;
+const calledThumbPrepared=calledThumbStage?.prepare(rom,closedCalledThumb.evidence)??null;
 const closedThumbCli=process.argv.includes("--closed-thumb-startup-recovery")?
   require("./closed-thumb-recovery-cli.js"):null;
 const closedThumbDirs=closedThumbCli?.validate(process.argv.slice(2),profile);
@@ -207,6 +213,10 @@ if(process.argv.includes(closedDataFenceFlag)){
     closedDataFence=require("./closed-startup-data-fence.js").inspect(rom,JSON.parse(evidenceText));
     closedDataFenceReport={status:closedDataFence?"certified":"unproved",blocked:0};
   }
+}
+if(calledThumbPrepared?.fence){
+  closedDataFence=calledThumbPrepared.fence;
+  closedDataFenceReport={status:"certified-called-thumb",blocked:0};
 }
 function fencedPointerInstruction(a,thumb){
   if(!closedDataFence)return false;
@@ -5640,6 +5650,18 @@ ${musicSource}
       process.exit(0);
     }
   }
+  const calledThumb=calledThumbPrepared?.fence?
+    calledThumbStage.stagePrepared(rom,blocks,calledThumbPrepared):null;
+  if(closedCalledThumb){
+    const report=calledThumb??calledThumbPrepared??closedCalledThumb;
+    console.error("[closed-thumb-called-crt] "+report.status+(report.reason?": "+report.reason:""));
+    if(calledThumbPrepared?.fence&&calledThumb?.status!=="staged-called-crt-copy"){
+      closedCalledThumbCli.baseline(__filename,rom,maxBlocks,javaDir);
+      process.exit(0);
+    }
+  }
+  if(calledThumb?.status==="staged-called-crt-copy")
+    blocks.splice(0,blocks.length,...calledThumb.blocks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
   if(quietModule){
