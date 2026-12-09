@@ -23,10 +23,15 @@ try {
         src=src.replace(before,after);
     };
     insert("    private void runFrame(int budget,int[] raster){",`
-    final VerifiedAotEdge testEdges=new VerifiedAotEdge(Program.ENTRY);
-    private boolean testNaturalBoundary;
-    private int[] testCarryRegisters;
-    private int testCarryPsr,testCarryCycle,testCarryCell;
+    final transient VerifiedAotEdge testEdges=new VerifiedAotEdge(Program.ENTRY);
+    private transient boolean testNaturalBoundary;
+    private transient int[] testCarryRegisters;
+    private transient int testCarryPsr,testCarryCycle,testCarryCell;
+    void revokeTestEdgeCheckpoint() {
+        testEdges.interrupt();
+        testCarryRegisters=null;
+        testNaturalBoundary=false;
+    }
     private boolean sameTestCarry() {
         return testCarryRegisters==null ||
             (CPSR==testCarryPsr && cycle==testCarryCycle && rw(0x02000000)==testCarryCell
@@ -64,8 +69,15 @@ try {
     insert(boundary,boundary.replace("publishVisible(raster); return;","publishVisible(raster); testNaturalBoundary=true; return;"));
     const game=path.join(tmp,"Game.java");
     fs.writeFileSync(game,src);
+    // Run the actual checkpoint codec, with revocation at the validated
+    // commit point alongside the existing non-serialized DMA receipt hook.
+    const codec=path.join(tmp,"Headless.java"),
+        raw=fs.readFileSync(path.join(root,"java/tests/Headless.java"),"utf8"),
+        revocation="        g.revokeQueuedTileReceipts();";
+    assert.equal(raw.split(revocation).length,2,"unique checkpoint authority seam");
+    fs.writeFileSync(codec,raw.replace(revocation,revocation+"\n        g.revokeTestEdgeCheckpoint();"));
     run(["-Xmx260m","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
         "-d",tmp,...javaFiles(runtime).filter(f=>path.basename(f)!=="Game.java"),game,
-        path.join(tests,"VerifiedAotEdge.java"),path.join(tests,"VerifiedAotEdgeFrameProbe.java")]);
+        codec,path.join(tests,"VerifiedAotEdge.java"),path.join(tests,"VerifiedAotEdgeFrameProbe.java")]);
     console.log(run(["-Xmx96m","-cp",tmp,"com.gba2apk.game.VerifiedAotEdgeFrameProbe"]));
 } finally {fs.rmSync(tmp,{recursive:true,force:true});}

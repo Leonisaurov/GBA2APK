@@ -1,5 +1,8 @@
 package com.gba2apk.game;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 // Test fixture Program for the disposable Game instrumented by
 // tools/tests/verified-edge-frame.js. Not a ROM or a translated program.
 final class Program {
@@ -47,7 +50,31 @@ final class VerifiedAotEdgeFrameProbe {
         }
         throw new AssertionError("expected rejection");
     }
-    public static void main(String[] args) {
+    private static void actualCheckpoint() throws Exception {
+        Path save=Files.createTempFile("aot-edge-checkpoint-",".bin");
+        try {
+            Game g=fresh();g.R[0]=3;g.stepLogicFrame(32);
+            int frame=g.frames(),pc=g.R[15];
+            Headless.checkpointOutsideRaster(g,save,true);
+            g.stepLogicFrame(32);
+            check(g.R[7]==1,"saving without restoring keeps live permit");
+
+            g=fresh();g.R[0]=3;g.stepLogicFrame(32);
+            Headless.checkpointOutsideRaster(g,save,false);
+            check(g.frames()==frame&&g.R[15]==pc&&g.R[7]==0,"same-Game equivalent restore");
+            rejects(g,"entrada AOT sin transición");
+
+            g=fresh();Headless.checkpointOutsideRaster(g,save,false);
+            check(g.frames()==frame&&g.R[15]==pc&&g.R[7]==0,"fresh Game resumes equivalent checkpoint");
+            rejects(g,"entrada AOT sin transición");
+
+            g=fresh();Headless.checkpointOutsideRaster(g,save,true);
+            g=fresh();Headless.checkpointOutsideRaster(g,save,false);
+            check(g.frames()==0&&g.R[15]==Program.ENTRY,"round trip at cold entry");
+            rejects(g,"entrada AOT sin transición");
+        } finally { Files.deleteIfExists(save); }
+    }
+    public static void main(String[] args) throws Exception {
         Game g=fresh();g.stepLogicFrame(32);check(g.R[7]==1,"valid entry executes exactly once");
         g.R[15]=Program.NEXT;rejects(g,"entrada AOT sin transición");
 
@@ -88,6 +115,7 @@ final class VerifiedAotEdgeFrameProbe {
 
         g=fresh();g.testEdges.interrupt(); // Model host invalidation before restore.
         rejects(g,"entrada AOT sin transición");
-        System.out.println("Verified AOT edge through Game frame: "+checks+" checks");
+        actualCheckpoint();
+        System.out.println("Verified AOT edge through Game frame and checkpoint: "+checks+" checks");
     }
 }
