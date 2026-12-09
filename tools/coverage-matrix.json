@@ -67,6 +67,8 @@
         "architectural-pc-dispatch",
         "static-frontier-summary",
         "immutable-rom-ownership",
+        "rooted-fastset-ownership",
+        "rooted-fastset-detached-emitter",
         "generated-arm-edge-harness",
         "static-audit",
         "lazy-pointer-roots",
@@ -242,6 +244,7 @@
         "cpu-checkpoint-core",
         "generated-cpu-checkpoints",
         "bios-reset",
+        "bios-sound-reset",
         "bios-low-power",
         "square-psg",
         "mp2k-dpcm-tail-bounds",
@@ -296,6 +299,16 @@
     }
   ],
   "gates": {
+    "rooted-fastset-ownership": {
+      "node": "tools/tests/rooted-bios-fastset-copy.js",
+      "quick": true
+    },
+    "rooted-fastset-detached-emitter": {
+      "node": "tools/tests/rooted-fastset-java.js"
+    },
+    "bios-sound-reset": {
+      "bash": "java/check-bios-sound-reset.sh"
+    },
     "architectural-pc-dispatch": {
       "node": "tools/tests/pc-self-flow.js"
     },

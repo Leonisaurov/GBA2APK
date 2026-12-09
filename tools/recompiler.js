@@ -161,6 +161,12 @@ if (profile !== null && (!profile || typeof profile !== "object" ||
     !Array.isArray(profile.seeds) || !Array.isArray(profile.relocations))) {
   throw new Error("El perfil requiere los arrays seeds y relocations");
 }
+const rootedFastSetCli=process.argv.includes("--typed-rooted-bios-fastset-copy")?
+  require("./rooted-fastset-cli"):null;
+if(rootedFastSetCli){
+  if(typeof process.versions?.node!=="string")throw Error("La prueba CpuFastSet requiere Node");
+  rootedFastSetCli.validate(process.argv.slice(2),profile,{javaDir,noCartridge,auditPath});
+}
 // Experimental registration of a bounded local target. It does not
 // rewrite the guest transfer or extend PC/data authority.
 const proveThumbAddPcSlice=process.argv.includes("--thumb-add-pc-unpublished-trial");
@@ -5715,6 +5721,7 @@ ${musicSource}
   const wramPlan=wramTrial?rootedWram.trial(rom,blocks,javaDir,maxBlocks):null;
   const wramAdmitted=wramPlan?.status==="candidate-rooted-fragmented-java-plan";
   if(wramAdmitted)blocks.splice(0,blocks.length,...wramPlan.blocks);
+  const rootedFastSetStage=rootedFastSetCli?.stage(rom,blocks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
     !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted);
   if(wramAdmitted)rootedWram.emitRegistration(javaDir,wramPlan);
@@ -5775,6 +5782,7 @@ ${musicSource}
   if(localThumbPlans.length||localThumbHelpers.length)localThumbModule.emit(javaDir,localThumbPlans,localThumbHelpers);
   if(compactActions?.plans.length)compactActionModule.emit(javaDir,compactActions);
   if(biosVisualPlans.length||smallCopies?.plans.length)biosVisualModule.emit(javaDir,biosVisualPlans,biosVisualVeneers,smallCopies?.plans);
+  rootedFastSetStage?.emit(javaDir);
   if(paletteCopy)require("./palette-copy-lowering").emit(javaDir,paletteCopy.copies);
   if(tileCopy)require("./tile-copy-lowering").emit(javaDir,tileCopy.records);
   if(startup)require("./startup-data-lowering").emit(javaDir,rom,startup);
@@ -5891,6 +5899,7 @@ ${musicSource}
     summary.codeDiscovery={erasedTailStart:erasedTail===rom.length?null:ROM_BASE+erasedTail,
       discardedTailEntrances:paddingStarts.size};
     if(rootedCfgReport)summary.codeDiscovery.rootedRomCfg=rootedCfgReport;
+    if(rootedFastSetStage)summary.typedRootedBiosFastSetCopy=rootedFastSetStage.report;
     if(romArmIrqReservation)summary.romArmIrqReservation=romArmIrqReservation;
     if(typedDescriptorBiosReport)summary.typedThumbRootedDescriptor=typedDescriptorBiosReport;
     if(typedBackwardBiosReport)summary.typedThumbBackwardBiosCopy=typedBackwardBiosReport;

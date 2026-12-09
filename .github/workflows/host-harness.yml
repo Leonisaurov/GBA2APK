@@ -269,6 +269,10 @@ jobs:
           java -version
           node tools/tests/rooted-rom-cfg.js
           node tools/tests/pc-self-flow.js
+          node tools/tests/rooted-bios-fastset-copy.js
+          node tools/tests/rooted-fastset-java.js
+          bash java/check-bios-sound-reset.sh
+          node tools/tests/cpufastset-wram-copy-diagnostic.js --expect-lowered
           node tools/tests/thumb-bl-continuation-witness.js
           node tools/tests/late-thumb-leaf-candidate.js --jvm
           node tools/tests/natural-cap-thumb-leaf.js --jvm

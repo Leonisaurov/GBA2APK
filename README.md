@@ -64,3 +64,21 @@ El primer comando solo lista las pruebas, no las ejecuta. Usa `--full`
 para incluir las pruebas largas con Java y el arnés. El informe separa las
 pruebas aprobadas, fallidas y no ejecutadas. Una prueba aprobada no certifica
 la familia completa, un juego completo ni una APK instalada en Android.
+
+## Copias de datos de BIOS con origen comprobado
+
+La CLI Node también puede traducir copias incrementales `CpuFastSet` de ROM a
+WRAM. El análisis experimental parte del arranque, exige un flujo cerrado en
+su modelo y descarta cualquier candidato que se mezcle con código o literales:
+
+```sh
+node tools/recompiler.js entrada.gba 96 --profile tools/profile-empty.json \
+  --no-cartridge --java-dir salida-java-nueva --audit informe-nuevo.json \
+  --typed-rooted-bios-fastset-copy
+```
+
+Usa un presupuesto de 1 a 256 bloques. El campo `typedRootedBiosFastSetCopy`
+del informe distingue los sitios traducidos de las pruebas inconclusas. Una
+prueba inconclusa deja el Java base intacto. Esta opción no habilita código
+ejecutable en WRAM, no está integrada en Fábrica y no demuestra compatibilidad
+con todos los patrones de BIOS.
