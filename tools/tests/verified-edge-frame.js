@@ -24,6 +24,14 @@ try {
     };
     insert("    private void runFrame(int budget,int[] raster){",`
     final VerifiedAotEdge testEdges=new VerifiedAotEdge(Program.ENTRY);
+    private boolean testNaturalBoundary;
+    private int[] testCarryRegisters;
+    private int testCarryPsr,testCarryCycle,testCarryCell;
+    private boolean sameTestCarry() {
+        return testCarryRegisters==null ||
+            (CPSR==testCarryPsr && cycle==testCarryCycle && rw(0x02000000)==testCarryCell
+                && Arrays.equals(R,testCarryRegisters));
+    }
     private boolean quietTestEdge() {
         if(!Program.NO_CARTRIDGE || waitKind!=0 || irqInFlight() || (CPSR&0x3f)!=0x1f
                 || timedRamDma!=null || checkpointProgram!=null || (io[0x208]&1)!=0) return false;
@@ -32,17 +40,28 @@ try {
     }
     private void runFrame(int budget,int[] raster){`);
     insert("        try{runFrame(budget,raster);}finally{",`
-        testEdges.beginFrame(R[15],quietTestEdge());
+        testEdges.beginFrame(serial,R[15],quietTestEdge()&&sameTestCarry());
+        testNaturalBoundary=false;
         try{runFrame(budget,raster);}finally{
-            testEdges.interrupt();`);
+            if(testNaturalBoundary&&quietTestEdge()){
+                testEdges.finishFrame(serial,R[15],true);
+                testCarryRegisters=R.clone();
+                testCarryPsr=CPSR;testCarryCycle=cycle;testCarryCell=rw(0x02000000);
+            }else{
+                testEdges.interrupt();
+                testCarryRegisters=null;
+            }`);
     insert("            if (key==IRQ_RETURN) {",`
             if(!testEdges.beforeDispatch(key,Program.isNew(key),
-                 quietTestEdge() && R[15]==key)) unsupported("entrada AOT sin transición");
+                 quietTestEdge() && R[15]==key && sameTestCarry())) unsupported("entrada AOT sin transición");
+            testCarryRegisters=null;
             if (key==IRQ_RETURN) {`);
     insert("            if(spent==0)spent=flashReadThunk(key);",`
             int successor=(R[15]&~1)|((CPSR&CPSR_T)!=0?1:0);
             testEdges.afterDispatch(key,successor,spent>0&&Program.edge(key,successor),quietTestEdge());
             if(spent==0)spent=flashReadThunk(key);`);
+    const boundary="            blocks++; advance(spent,raster);\n            if(serial!=t){publishVisible(raster); return;}";
+    insert(boundary,boundary.replace("publishVisible(raster); return;","publishVisible(raster); testNaturalBoundary=true; return;"));
     const game=path.join(tmp,"Game.java");
     fs.writeFileSync(game,src);
     run(["-Xmx260m","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",

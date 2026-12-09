@@ -10,7 +10,7 @@ final class VerifiedAotEdgeProbe {
 
     private static VerifiedAotEdge started() {
         VerifiedAotEdge g = new VerifiedAotEdge(START);
-        g.beginFrame(START, true);
+        g.beginFrame(0, START, true);
         expect(g.beforeDispatch(START, false, true), true);
         return g;
     }
@@ -38,7 +38,7 @@ final class VerifiedAotEdgeProbe {
             if (i == 4) { expect(g.beforeDispatch(NEXT, false, true), true); g.afterDispatch(NEXT, ARM, false, true); }
             if (i == 5) { expect(g.beforeDispatch(ARM, true, false), false); }
             if (i == 6) { g.interrupt(); }  // Restore, exception, or interrupted guest.
-            if (i == 7) { g.beginFrame(START, true); } // Cannot rearm cold admission.
+            if (i == 7) { g.beginFrame(0, START, true); } // Cannot rearm cold admission.
             expect(g.beforeDispatch(ARM, true, true), false);
         }
 
@@ -56,16 +56,25 @@ final class VerifiedAotEdgeProbe {
         // Restore into a new Game must revoke cold admission before dispatch.
         g = new VerifiedAotEdge(START);
         g.interrupt();
-        g.beginFrame(START, true);
+        g.beginFrame(0, START, true);
         expect(g.beforeDispatch(START, false, true), true);
         g.afterDispatch(START, ARM, true, true);
         expect(g.beforeDispatch(ARM, true, true), false);
         g = new VerifiedAotEdge(START);
-        g.beginFrame(ARM, true);
+        g.beginFrame(0, ARM, true);
         expect(g.beforeDispatch(ARM, true, true), false);
         g = new VerifiedAotEdge(START);
-        g.beginFrame(START, false);
+        g.beginFrame(0, START, false);
         expect(g.beforeDispatch(ARM, true, true), false);
+        for (int i = 0; i < 7; i++) {
+            g = started();
+            g.afterDispatch(START, ARM, true, true);
+            g.finishFrame(i==1?2:1, i==2?NEXT:ARM, i!=3);
+            if (i==4) g.interrupt();
+            g.beginFrame(i==5?0:1, ARM, i!=6);
+            expect(g.beforeDispatch(ARM, true, true), i==0);
+            if (i==0) expect(g.enterBody(ARM), true);
+        }
         System.out.println("Verified AOT edge adjacency: " + checks + " checks");
     }
 }

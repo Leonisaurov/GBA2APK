@@ -10,17 +10,18 @@ final class Program {
     static int stringResourceByte(int address){return -1;}
     static int scopedStringWord(Game g,int address){return -1;}
     static boolean isNew(int key){ return (key&~1)==NEXT; }
-    static boolean edge(int from,int to){ return from==ENTRY && to==NEXT; }
+    static boolean edge(int from,int to){ return (from==ENTRY || from==NEXT) && to==NEXT; }
     static int run(Game g,int k){
         if(k==ENTRY){
             if(g.R[0]==1)return run(g,NEXT); // Nested call without a top-level edge.
             g.R[15]=NEXT;
             if(g.R[0]==2)throw new IllegalStateException("probe exception");
-            return g.R[0]==3 ? 280896 : 1;
+            return g.R[0]==3 ? 280896 : g.R[0]==5 ? 280899 : 1;
         }
         if(k==NEXT){
             if(!g.testEdges.enterBody(k))throw new IllegalStateException("cuerpo AOT sin transición");
             g.R[7]++;
+            if(g.R[0]==4){g.R[15]=NEXT;return 280896;}
             g.R[15]=IDLE;
             return 1;
         }
@@ -57,6 +58,25 @@ final class VerifiedAotEdgeFrameProbe {
 
         g=fresh();g.R[0]=3;g.stepLogicFrame(32);
         check(g.R[7]==0,"frame ended before successor");
+        g.stepLogicFrame(32);
+        check(g.R[7]==1,"live successor reaches next frame");
+
+        g=fresh();g.R[0]=3;g.stepLogicFrame(32);g.testEdges.interrupt();
+        rejects(g,"entrada AOT sin transición");
+
+        g=fresh();g.R[0]=5;g.stepLogicFrame(32);g.stepLogicFrame(32);
+        check(g.R[7]==1,"frame overshoot carries exact live state");
+        g=fresh();g.R[0]=3;g.stepLogicFrame(32);g.R[1]=3;
+        rejects(g,"entrada AOT sin transición");
+        g=fresh();g.R[0]=3;g.stepLogicFrame(32);g.ww(0x02040000,1);
+        rejects(g,"entrada AOT sin transición");
+
+        g=fresh();g.R[0]=4;
+        for(int i=0;i<5;i++){
+            g.stepLogicFrame(32);
+            check(g.R[7]==i+1,"closed loop continues without replaying admission");
+        }
+        g.wh(0x040000ba,0x9000);
         rejects(g,"entrada AOT sin transición");
 
         g=fresh();
