@@ -53,18 +53,18 @@ function candidateScript(tmp){
 `)+needle));
     return driver;
 }
-function fixturePlan(s,index){
-    const f=fixture(s,"complete",true),
+function fixturePlan(s,index,cut){
+    const f=fixture(s,"complete",true,cut),
         at=f.labels.join+4,op=f.rom.readUInt32LE(at),literal=at+8+(op&0xfff),
         v=s.ram+(index?3*s.mirror:0), keyed=v|1, target=(v+8)|1, link=(v+4)|1;
     assert.equal(f.rom.readUInt32LE(literal),s.ram|1);
     f.rom.writeUInt32LE(keyed,literal);
-    const contents=Buffer.concat([f.rom.subarray(s.prefix,s.prefix+2),f.rom.subarray(s.suffix,s.suffix+10)]);
+    const contents=Buffer.concat([f.rom.subarray(s.prefix,s.prefix+cut),f.rom.subarray(s.suffix,s.suffix+bytes-cut)]);
     if(rooted){
         // Remove the duplicate raw sample. Only the real original STRH
         // constants and their emitted store semantics are evidence.
-        f.rom.fill(0xff,s.prefix,s.prefix+2);
-        f.rom.fill(0xff,s.suffix,s.suffix+10);
+        f.rom.fill(0xff,s.prefix,s.prefix+cut);
+        f.rom.fill(0xff,s.suffix,s.suffix+bytes-cut);
         return {f,image:{virtualStart:v,returnAddress:B+f.labels.returned},contents};
     }
     const evidence=fixture(s,"complete");
@@ -89,7 +89,7 @@ function fixturePlan(s,index){
     return {f,image,heads,contents};
 }
 function launch(config,tmp,driver){
-    const {s,index}=config,{f,image,heads,contents}=fixturePlan(s,index);
+    const {s,index,cut}=config,{f,image,heads,contents}=fixturePlan(s,index,cut);
     const dir=fs.mkdtempSync(path.join(tmp,"case-")),gen=path.join(dir,"gen"),cls=path.join(dir,"classes"),
         cart=path.join(dir,"fixture.gba"),plan=path.join(dir,"plan.json"),idPath=path.join(dir,"id"),
         probe=path.join(dir,"FragmentRuntimeProbe.java");
@@ -143,7 +143,7 @@ final class FragmentRuntimeProbe {
         if(got!=expected)throw new AssertionError(what+": "+Integer.toHexString(got)+" / "+Integer.toHexString(expected));
     }
     static final class Returned extends RuntimeException {}
-    static void run(boolean reverse, boolean corrupt){
+    static void run(boolean reverse, int corruptLane){
         Game g=new Game(new byte[0]);g.keys(reverse?1:0);
         int base=${s.ram},virtual=${v},mirror=${s.mirror};
         int[] expected={${[...contents].join(",")}},keys={${logical.join(",")}},seen={0,0,0};
@@ -156,7 +156,7 @@ final class FragmentRuntimeProbe {
                 eq(key,reverse?${B+f.labels.suffixSeen}:${B+f.labels.prefixSeen},"encountered first original transfer");
                 eq(seen[0]++,0,"transfer boundary count");
                 for(int i=0;i<expected.length;i++){
-                    boolean written=reverse?i>=2:i<2;
+                    boolean written=reverse?i>=${cut}:i<${cut};
                     eq(g.rb(base+mirror+i),written?expected[i]:0xa5,"first fragment only "+i);
                 }
             }
@@ -168,7 +168,7 @@ final class FragmentRuntimeProbe {
                 if(n==0){
                     for(int i=0;i<expected.length;i++)eq(g.rb(base+i),expected[i],"full physical lane "+i);
                     eq(g.rh(0x040000de)&0x8000,0,"DMA disabled on entry");
-                    if(corrupt)g.wb(base+mirror*4+3,expected[3]); // an equal-byte ordinary write revokes provenance
+                    if(corruptLane>=0)g.wb(base+mirror*4+corruptLane,expected[corruptLane]); // an equal-byte ordinary write revokes provenance
                 }
                 else {
                     eq(g.R[14],${(v+4)|1},"BL virtual tagged return");
@@ -187,9 +187,9 @@ final class FragmentRuntimeProbe {
             g.stepLogicFrame(4096);
             throw new AssertionError("fixture did not reach its original ARM continuation");
         }catch(Returned end){
-            if(corrupt)throw new AssertionError("equal-byte mirror write resurrected a receipt");
+            if(corruptLane>=0)throw new AssertionError("equal-byte mirror write resurrected a receipt");
         }catch(IllegalStateException refusal){
-            if(!corrupt||seen[1]!=1||seen[2]!=0||!refusal.getMessage().contains("fragmentad"))throw refusal;
+            if(corruptLane<0||seen[1]!=1||seen[2]!=0||!refusal.getMessage().contains("fragmentad"))throw refusal;
             eq(g.R[4],0,"callee not dispatched");
             eq(g.R[5],0,"continuation not dispatched");
             return;
@@ -201,14 +201,14 @@ final class FragmentRuntimeProbe {
         eq(g.rb(base+expected.length),0xa5,"right canary");
         // Observe the actual bus latch through a later independent DMA3.
         // This host postcondition changes no byte in the installed image.
-        int out=base+0x80,last=reverse?0xf000:0x4770;
+        int out=base+0x80,last=reverse?${contents.readUInt16LE(cut-2)}:0x4770;
         g.ww(0x040000d4,0x3ff0);g.ww(0x040000d8,out);g.ww(0x040000dc,0x84000001);
         eq(g.rw(out),last|(last<<16),"latched final guest halfword");
     }
     public static void main(String[] args){
         if(!Program.NO_CARTRIDGE)throw new AssertionError("no-cart build flag");
         for(boolean reverse:new boolean[]{false,true}){
-            run(reverse,false);run(reverse,true);
+            run(reverse,-1);run(reverse,1);run(reverse,3);
         }
     }
 }
@@ -220,6 +220,8 @@ final class FragmentRuntimeProbe {
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"wram-fragment-runtime-"));
 try{
     const driver=production?path.join(root,"tools/recompiler.js"):candidateScript(tmp);
-    layouts.forEach((s,index)=>launch({s,index},tmp,driver));
-    console.log("Fragmented WRAM Java: 4 completed dual-DMA Thumb BL→ARM routes and 4 equal-byte alias refusals; no ROM at run time"+(rooted?" (single original input)":""));
+    const cuts=rooted?[2,4,6]:[2],n=layouts.length*cuts.length*2;
+    layouts.forEach((s,index)=>cuts.forEach(cut=>launch({s,index,cut},tmp,driver)));
+    console.log("Fragmented WRAM Java: "+n+" completed dual-DMA Thumb BL→ARM routes and "+(n*2)+
+        " equal-byte alias refusals; no ROM at run time"+(rooted?" (single original input)":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

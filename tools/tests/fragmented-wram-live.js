@@ -12,7 +12,8 @@ const payload=[0xf000,0xf802,0x255d,0x4730,0x2449,0x4770];
 // BL +4 jumps to +8, writes r4 then returns to +4, which writes r5 and BX r6.
 const image=Buffer.alloc(payload.length*2);
 payload.forEach((w,i)=>image.writeUInt16LE(w,i*2));
-function fixture(s,kind,ramDonors=false){
+function fixture(s,kind,ramDonors=false,cut=2){
+    assert(Number.isInteger(cut)&&cut>0&&cut<image.length&&cut%2===0);
     const rom=Buffer.alloc(0x900,0xff);rom[0xb2]=0x96;
     const put=(at,v)=>rom.writeUInt32LE(v>>>0,at);
     let pc=s.start,pool=s.pool;
@@ -28,15 +29,16 @@ function fixture(s,kind,ramDonors=false){
     function dma(which){
         // Different mirrors are intentional: both paths refer to the same physical bytes.
         lit(0,0x040000d4);lit(1,donor[which]);emit(0xe5801000);
-        const off=which==="prefix"?0:2;
+        const off=which==="prefix"?0:cut;
         lit(1,s.ram+s.mirror*(off?2:1)+off);emit(0xe5801004);
-        lit(1,0x80000000+(off?5:1));emit(0xe5801008); // count + immediate 16-bit enable
+        lit(1,0x80000000+(off?image.length-cut:cut)/2);emit(0xe5801008); // count + immediate 16-bit enable
     }
     mark("entry");
     if(ramDonors){
-        lit(0,donor.prefix);lit(1,payload[0]);emit(0xe1c010b0);
+        lit(0,donor.prefix);
+        for(let off=0;off<cut;off+=2){lit(1,payload[off/2]);emit(0xe1c010b0|off);}
         lit(0,donor.suffix);
-        for(let i=1;i<payload.length;i++){lit(1,payload[i]);emit(0xe1c010b0|(i-1)*2);}
+        for(let off=cut;off<image.length;off+=2){lit(1,payload[off/2]);emit(0xe1c010b0|(off-cut));}
     }
     lit(0,0x04000130);
     emit(0xe1d010b0);emit(0xe3110001);branch("reverse",0); // A pressed goes suffix first.
@@ -54,7 +56,7 @@ function fixture(s,kind,ramDonors=false){
     mark("returned");branch("returned");put(retSlot,B+labels.returned);
     for(const [from,to,cond] of edges)put(from,cond<<28|0x0a000000|((labels[to]-from-8)>>2)&0xffffff);
     assert(pc<s.pool&&pool<=Math.min(s.prefix,s.suffix));
-    image.copy(rom,s.prefix,0,2);image.copy(rom,s.suffix,2);
+    image.copy(rom,s.prefix,0,cut);image.copy(rom,s.suffix,cut);
     return {rom,labels,donor};
 }
 function run(exe,args){

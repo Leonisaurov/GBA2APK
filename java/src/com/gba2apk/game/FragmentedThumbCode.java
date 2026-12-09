@@ -104,9 +104,10 @@ final class FragmentedThumbCode {
         if(distinct<2)throw new IllegalArgumentException("imagen Thumb no fragmentada");
         for(int off=0;off<bytes;off++)
             if(lanes[off]==null)throw new IllegalArgumentException("cobertura DMA3 incompleta");
+        // Either one or two disjoint fragments may supply a complete BL;
+        // each halfword must have one owner, and check() requires all lanes.
         for(int off=0;off<bytes;off++)if(heads[off]==4&&
-                (lanes[off].sameFragment(lanes[off+2])||
-                 !lanes[off].sameFragment(lanes[off+1])||!lanes[off+2].sameFragment(lanes[off+3])))
+                (!lanes[off].sameFragment(lanes[off+1])||!lanes[off+2].sameFragment(lanes[off+3])))
             throw new IllegalArgumentException("par Thumb sin dos mitades certificadas");
     }
 

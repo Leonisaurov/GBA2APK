@@ -99,7 +99,9 @@ function plan(rom,proof){
         const n=(pc-virtualStart)/2,row=cells[n],low=cells[n+1],hi=row.half;
         let width=2,target=null,continuationKey=null,bind=null,emit,dest,thumb=true;
         if((hi&0xf800)===0xf000){
-            if(!low||(low.half&0xf800)!==0xf800||row.fragment===low.fragment)return no("split-bl");
+            // Whether one fragment or two supplies this pair, each halfword
+            // was reconstructed from its independently proven donor lanes.
+            if(!low||(low.half&0xf800)!==0xf800)return no("bl-pair");
             const upper=hi&2047,targetPc=pc+4+(upper-(upper>=1024?2048:0))*4096+(low.half&2047)*2;
             if(!inImage(targetPc)||!inImage(pc+4)||targetPc===pc+2)return no("bl-window");
             width=4;dest=targetPc;target=dest|1;link=continuationKey=(pc+4)|1;

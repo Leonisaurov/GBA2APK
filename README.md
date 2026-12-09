@@ -35,8 +35,10 @@ se publica esa salida intacta. Un código de salida cero por sí solo no
 confirma que se haya traducido el código copiado a RAM.
 
 Los casos se verifican con el arnés antes de usar juegos como pruebas de
-aceptación. El comando siguiente comprueba cuatro recorridos en Java sin ROM
-y que una escritura posterior en la misma RAM invalide el bloque afectado:
+aceptación. El comando siguiente comprueba doce recorridos en Java sin ROM:
+la llamada Thumb puede llegar
+entera en un fragmento o repartida entre dos. Una escritura posterior en
+cualquiera de las dos mitades invalida el bloque afectado:
 
 ```sh
 node tools/tests/wram-fragmented-runtime.js --production-cli
@@ -44,3 +46,21 @@ node tools/tests/wram-fragmented-runtime.js --production-cli
 
 Esta prueba no certifica otros patrones de copia a RAM, código generado
 durante la partida, compatibilidad universal ni instalación en Android.
+
+## Cobertura por familias, no por juegos
+
+La [matriz de cobertura](tools/coverage-matrix.json) organiza pruebas del
+traductor por familias. Distingue el descubrimiento de destinos, la propiedad
+de datos de ROM, el código copiado a RAM y el DMA de video, incluido guardar y
+restaurar entre cuadros. Una prueba puede aportar evidencia a más de una familia.
+
+```sh
+node tools/coverage-suite.js --availability
+node tools/coverage-suite.js --quick evidencia.json
+node tools/coverage-evidence.js evidencia.json --verify-current
+```
+
+El primer comando solo lista las pruebas, no las ejecuta. Usa `--full`
+para incluir las pruebas largas con Java y el arnés. El informe separa las
+pruebas aprobadas, fallidas y no ejecutadas. Una prueba aprobada no certifica
+la familia completa, un juego completo ni una APK instalada en Android.

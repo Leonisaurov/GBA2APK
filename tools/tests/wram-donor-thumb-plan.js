@@ -5,12 +5,12 @@ const {plan}=require("../wram-donor-thumb-plan");
 const {fixture,layouts}=require("./fragmented-wram-live");
 const B=0x08000000;
 let accepted=0,rejected=0;
-function run(s,shift){
-    const f=fixture(s,"complete",true), rom=f.rom;
+function run(s,shift,cut){
+    const f=fixture(s,"complete",true,cut), rom=f.rom;
     // The original ROM fixture's unrelated payload locations are blank.
     // The only origin of each instruction halfword is an ARM LDR/STRH
     // initializer literal in the same tested program.
-    rom.fill(0xff,s.prefix,s.prefix+2);rom.fill(0xff,s.suffix,s.suffix+10);
+    rom.fill(0xff,s.prefix,s.prefix+cut);rom.fill(0xff,s.suffix,s.suffix+12-cut);
     const base=s.ram+shift,ldr=f.labels.join+4,pool=ldr+8+(rom.readUInt32LE(ldr)&0xfff);
     rom.writeUInt32LE(base|1,pool);
     const proof=inspect(rom), result=plan(rom,proof);
@@ -24,12 +24,13 @@ function run(s,shift){
     const first=result.heads[0], all=proof.donorProof.stores;
     assert.equal(first.targetKey,base+9);assert.equal(first.continuationKey,base+5);
     const previous=first.origins[0], next=first.origins[2];
-    assert.notEqual(previous.fragment,next.fragment);assert.notEqual(previous.donorPhysical+2,next.donorPhysical);
-    assert.equal(previous.donorPhysical,f.donor.prefix);assert.equal(next.donorPhysical,f.donor.suffix);
+    const secondHalfPhysical=cut===2?f.donor.suffix:f.donor.prefix+2;
+    assert.equal(previous.fragment===next.fragment,cut!==2);
+    assert.equal(previous.donorPhysical,f.donor.prefix);assert.equal(next.donorPhysical,secondHalfPhysical);
     assert.equal(first.origins[1].sourceAddress,previous.sourceLiteral+1);
     assert.equal(first.origins[3].sourceAddress,next.sourceLiteral+1);
     assert.equal(previous.storeSite,all.find(x=>x.raw===f.donor.prefix).site);
-    assert.equal(next.storeSite,all.find(x=>x.raw===f.donor.suffix).site);
+    assert.equal(next.storeSite,all.find(x=>x.raw===secondHalfPhysical).site);
     assert.equal(rom.readUInt16LE(previous.sourceLiteral-B),0xf000);
     assert.equal(rom.readUInt16LE(next.sourceLiteral-B),0xf802);
     assert.equal(result.heads[2].bind.register,6);assert.equal(result.heads.at(-1).bind.register,14);
@@ -56,7 +57,7 @@ function run(s,shift){
     deny(...mut(previous.sourceLiteral,0xf7ff),"bl-window");
     deny(...mut(next.sourceLiteral,0xff00),"bl-window");
     deny(...mut(next.sourceLiteral,0xf801),"incomplete-thumb");
-    deny(...mut(next.sourceLiteral,0x46c0),"split-bl");
+    deny(...mut(next.sourceLiteral,0x46c0),"bl-pair");
     const op=result.heads.find(h=>h.address===base+10).origins[0].sourceLiteral;
     deny(...mut(op,0x4738),"unsupported-thumb");
     deny(...mut(op,0x4730),"incomplete-thumb");
@@ -68,5 +69,5 @@ function run(s,shift){
     assert.equal(rewrite.heads[4].emit,result.heads[4].emit);
     accepted++;
 }
-for(const s of layouts)for(const shift of [0,s.mirror])run(s,shift);
+for(const s of layouts)for(const shift of [0,s.mirror])for(const cut of [2,4,6])run(s,shift,cut);
 console.log("STRH-only WRAM Thumb AOT: "+accepted+" candidates, "+rejected+" no-effect declines; no contiguous ROM twin");
