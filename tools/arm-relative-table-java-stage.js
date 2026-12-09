@@ -81,7 +81,54 @@ function stage(rom,stock,budget){
     }
     if(!additions.length)return deny("no-new-heads");
     if(stock.length+additions.length>budget)return deny("budget");
+    const projected=stock.concat(additions),all=new Map(projected.map(b=>[b.key,b]));
+    const origin=keys.get(proof.begin), metadata=[];
+    const immutable=(x)=>Object.freeze(x);
+    const pcLine=pc=>`R[15] = 0x${(pc+8).toString(16)}u;`;
+    const instructionPrefix=(raw,pcs,expected)=>{
+        if(!Array.isArray(raw)||raw.length<pcs.length*3)return null;
+        return pcs.every((pc,i)=>pc>=B&&pc+4<=B+rom.length&&raw[i*3]?.trim()===`/* 0x${pc.toString(16)}: ${disasmARM(w(pc),pc)} */`&&
+            raw[i*3+1]?.trim()===pcLine(pc)&&raw[i*3+2]?.trim()===expected(pc))
+            ?immutable(pcs.slice()):null;
+    };
+    const corridor=Array.from({length:(proof.site-proof.begin)/4+1},(_,i)=>proof.begin+i*4);
+    const cells=immutable(proof.entries.map((e,i)=>immutable({
+        slot:i,address:proof.table+i*4,physicalOffset:(proof.table+i*4)&(proof.table>>>24===2?0x3ffff:0x7fff),
+        bank:proof.table>>>24,offset:e.offset,literal:e.literal,nextKey:e.target
+    })));
+    const inline=new Map(proof.entries.map((e,i)=>[proof.begin+4+i*8,
+        `R[${(w(proof.begin+4+i*8)>>>12)&15}] = 0x${(e.offset>>>0).toString(16)}u;`]));
+    const prefix=origin?.lines.length===corridor.length*3&&instructionPrefix(origin.lines,
+        corridor,pc=>inline.get(pc)??effect(pc));
+    if(!prefix)return deny("exact-corridor-effects");
+    const edge=(sourceKey,ins,nextKey,kind,instructions,extra={})=>
+        immutable({sourceKey,instruction:ins,nextKey,kind,instructions,...extra});
+    const guard=proof.site-8;
+    const common={indexRegister:proof.index,tableAddress:proof.table,cells};
+    metadata.push(edge(proof.begin,guard,proof.fallback,"unsigned-outside",
+        immutable(prefix.slice(0,-2)),common));
+    for(const cell of cells)metadata.push(edge(proof.begin,proof.site,cell.nextKey,"relative-case",
+        prefix,{...common,cell}));
+    for(const key of seen){
+        const b=all.get(key), pcs=[];
+        for(let off=0;off<b.lines.length&&/^\s*\/\*/.test(b.lines[off]);off+=3)
+            pcs.push(key+off/3*4);
+        const exact=instructionPrefix(b.lines,pcs,effect);
+        if(!exact?.length)return deny("exact-tail-effects");
+        const last=exact[exact.length-1],op=w(last),isBranch=(op&0x0f000000)===0x0a000000;
+        if(!exact.every(pc=>tail.has(pc))||
+           exact.slice(0,-1).some(pc=>tail.get(pc).length!==1||tail.get(pc)[0]!==pc+4))
+            return deny("nonlinear-tail-prefix");
+        const rest=b.lines.slice(exact.length*3).map(x=>x.trim());
+        if(isBranch?(op>>>28)!==14||rest.length:
+            rest.length!==2||rest[0]!==`R[15] = 0x${(last+4).toString(16)}u;`||rest[1]!=="return;")
+            return deny("exact-tail-exit");
+        const exits=tail.get(last);
+        if(exits.length!==1||b.succs?.length!==1||b.succs[0].thumb||b.succs[0].addr!==exits[0]||!all.has(exits[0]))
+            return deny("tail-edge-disagreement");
+        metadata.push(edge(key,last,exits[0],isBranch?"arm-branch":"arm-fallthrough",exact));
+    }
     return Object.freeze({status:"candidate-closed-arm-table",admission:false,proof,
-        additions:Object.freeze(additions),blocks:Object.freeze(stock.concat(additions))});
+        transitionMetadata:immutable(metadata),additions:Object.freeze(additions),blocks:Object.freeze(projected)});
 }
 module.exports={stage};

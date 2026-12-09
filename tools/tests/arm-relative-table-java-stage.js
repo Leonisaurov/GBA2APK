@@ -54,6 +54,28 @@ function fixture(s){
     if(unknown.reason!=="closed-rom-proof"||unknown.blocks!==blocks)throw Error("unknown rollback");
     const staged=stage(rom,blocks,maxBlocks);
     if(staged.status!=="candidate-closed-arm-table")throw Error(staged.reason);
+    const q=staged.proof, rows=staged.transitionMetadata;
+    const guard=rows.find(x=>x.kind==="unsigned-outside");
+    if(guard.sourceKey!==q.begin||guard.instruction!==q.site-8||guard.nextKey!==q.fallback||
+       guard.instructions.at(-1)!==q.site-8||guard.instructions.includes(q.site-4))
+       throw Error("guard prefix");
+    for(const {slot,offset,literal,target} of q.entries){
+      const e=rows.find(x=>x.kind==="relative-case"&&x.cell.slot===slot);
+      const address=q.table+4*slot, bank=q.table>>>24;
+      if(!e||e.sourceKey!==q.begin||e.instruction!==q.site||e.nextKey!==target||
+         e.indexRegister!==q.index||e.instructions.at(-2)!==q.site-4||
+         e.instructions.at(-1)!==q.site||e.cell.offset!==offset||e.cell.literal!==literal||
+         e.cell.address!==address||e.cell.bank!==bank||
+         e.cell.physicalOffset!==(address&(bank===2?0x3ffff:0x7fff)))throw Error("case metadata");
+      const entry=rows.find(x=>x.kind==="arm-branch"&&x.sourceKey===target);
+      const terminal=rows.find(x=>x.kind==="arm-branch"&&x.sourceKey===target+4);
+      if(!entry||entry.instructions.length!==2||entry.instructions[0]!==target||entry.instructions[1]!==target+4||entry.nextKey!==target+4||
+         !terminal||terminal.instructions[0]!==target+4||terminal.nextKey!==target+4)
+          throw Error("new tail metadata");
+    }
+    const corrupt=blocks.map(b=>b.key!==q.begin?b:{...b,lines:b.lines.map((line,i)=>i===2?"  R[2] = 0;":line)});
+    const denial=stage(rom,corrupt,maxBlocks);
+    if(denial.reason!=="exact-corridor-effects"||denial.blocks!==corrupt)throw Error("prefix forgery accepted");
     blocks.splice(0,blocks.length,...staged.blocks);
   }
 `+needle));
