@@ -839,6 +839,7 @@ public final class Game {
                 if((R[0]&4)!=0){preserveLayerPalette();Arrays.fill(palette,(byte)0);}
                 if((R[0]&8)!=0)Arrays.fill(vram,(byte)0);
                 if((R[0]&16)!=0)Arrays.fill(oam,(byte)0);
+                if((R[0]&32)!=0)resetSerialRegisters();
                 if((R[0]&64)!=0)resetSoundRegisters();
                 if((R[0]&128)!=0)resetGeneralRegisters();
                 else put16(io,0,0x80);
@@ -925,6 +926,15 @@ public final class Game {
         Arrays.fill(io,8,0x56,(byte)0);
         for(int i=0x20;i<=0x36;i+=0x10){put16(io,i,0x100);put16(io,i+6,0x100);}
         if(activeRaster!=null)Arrays.fill(activeRaster,AFFINE_CURSOR,AFFINE_CURSOR+4,0);
+    }
+    private void resetSerialRegisters(){
+        // Common modeled SIO reset: leave multiplayer mode through the MMIO
+        // write path so an outstanding round cannot complete after the reset.
+        // JoyBus and additional raw serial data writes vary across BIOS/HLE
+        // references and are not part of this modeled reset.
+        setIo(SIO_CONTROL,0);
+        setIo(SIO_RCNT,0x8000);
+        setIo(SIO_SEND,0);
     }
     private void resetSoundRegisters(){
         // RegisterRamReset bit 6 resets sound control state and both physical

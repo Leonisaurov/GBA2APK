@@ -8,6 +8,7 @@ const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypt
 const ROM=0x08000000,ROM_SIZE=0x02000000,MAX_COPIES=32,CLASS="RootedFastSetCopy";
 const uint=x=>Number.isInteger(x)&&x>=0&&x<=0xffffffff;
 const hex=x=>"0x"+x.toString(16);
+const isFastSet=(op,thumb)=>thumb?op===0xdf0c:(op>>>28)!==15&&(op&0x0fffffff)===0x0f0c0000;
 function prepare(rom,proof){
     if(!Buffer.isBuffer(rom)||rom.length<0xc4||rom.length>ROM_SIZE||
        proof?.status!=="proved"||!Array.isArray(proof.copies)||!proof.copies.length||
@@ -17,7 +18,7 @@ function prepare(rom,proof){
         if(!c||![c.site,c.source,c.destination,c.words,c.control].every(uint))return null;
         const thumb=!!(c.site&1),at=(c.site&~1)-ROM,offset=c.source-ROM,bytes=c.words*4;
         if(bySite.has(c.site)||at<0xc0||at+(thumb?2:4)>rom.length||(!thumb&&(at&3))||
-           (thumb?rom.readUInt16LE(at)!==0xdf0c:rom.readUInt32LE(at)!==0xef0c0000)||
+           !isFastSet(thumb?rom.readUInt16LE(at):rom.readUInt32LE(at),thumb)||
            c.words<8||c.words>64||(c.words&7)||c.control!==c.words||
            offset<0xc0||(offset&3)||offset+bytes>rom.length||
            (c.destination&3)||
@@ -77,4 +78,4 @@ function prepare(rom,proof){
         }
     });
 }
-module.exports={prepare};
+module.exports={prepare,isFastSet};

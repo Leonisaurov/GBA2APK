@@ -30,6 +30,28 @@ function summarize(audit){
     const rooted=audit.codeDiscovery?.rootedRomCfg;
     if(rooted&&(!["indeterminate","closed-within-model"].includes(rooted.status)||rooted.admission!==false))
         fail("rooted CFG scope");
+    let rootedControlFlow=null;
+    if(rooted){
+        rootedControlFlow={status:rooted.status,
+            unresolved:count(rooted.unresolved,"rooted frontier"),
+            analysisStop:rooted.reason??null,
+            byReason:null};
+        if(rootedControlFlow.analysisStop!==null&&
+            !/^[a-z][a-z0-9-]*$/.test(rootedControlFlow.analysisStop))fail("rooted stop reason");
+        const raw=rooted.unresolvedByReason;
+        if(raw!==undefined){
+            if(!raw||typeof raw!=="object"||Array.isArray(raw))fail("rooted reason inventory");
+            let observed=0;
+            rootedControlFlow.byReason=Object.fromEntries(Object.entries(raw).sort(([a],[b])=>a.localeCompare(b)).map(([reason,row])=>{
+                if(!/^[a-z][a-z0-9-]*$/.test(reason)||!row)fail("rooted frontier reason");
+                const arm=count(row.arm,reason+" ARM"),thumb=count(row.thumb,reason+" Thumb");
+                if(!arm&&!thumb)fail("empty rooted reason");
+                observed+=arm+thumb;
+                return [reason,{arm,thumb}];
+            }));
+            if(observed!==rootedControlFlow.unresolved)fail("rooted reason breakdown");
+        }
+    }
     return {
         scope:"Static AOT frontiers only; counts are not runtime coverage and categories may overlap",
         emittedBlocks:count(audit.translatedBlocks,"block count"),
@@ -41,7 +63,7 @@ function summarize(audit){
         conventionalReturnSites:count(f.indirectReturns,"return count"),
         ordinaryUnloweredSites:count(f.unloweredSites,"unlowered sites"),
         installedRamStaticCandidatesMissing:count(c.codeDomains.installedBanks?.missingStaticCandidates,"RAM static candidates"),
-        rootedControlFlow:rooted?{status:rooted.status,unresolved:count(rooted.unresolved,"rooted frontier")}:null,
+        rootedControlFlow,
         certifiesCompatibility:false
     };
 }

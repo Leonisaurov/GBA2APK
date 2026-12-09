@@ -10,6 +10,7 @@ const tagged=(p,t)=>p+Number(t);
 function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}={}){
     const scope="structural original-ROM edges before pointer sweep; no executable or resource admission";
     const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),derivedWords=new Map(),indirect=new Map(),linkedReturns=new Map();
+    const unresolvedByReason=new Map();
     const modeOverlaps=[];
     let indexedBlocks=0,inspectedBlocks=0;
     let modeOverlapCount=0;
@@ -20,6 +21,7 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
         returnCandidates:returnCandidates.size,indirectEdges:indirect.size,
         indirectExamples:[...indirect.values()].slice(0,32),
         linkedReturnEdges:linkedReturns.size,linkedReturnExamples:[...linkedReturns.values()].slice(0,32),unresolved:unknown.size,literalWords:literalWords.size,
+        unresolvedByReason:Object.fromEntries([...unresolvedByReason].sort(([a],[b])=>a.localeCompare(b))),
         ...(derivedWordLoads?{derivedWordReads:derivedWords.size,
             derivedWordReadExamples:[...derivedWords.values()].slice(0,32)}:{}),
         unresolvedExamples:[...unknown.values()].slice(0,32),rootedExamples:[...rooted.values()].slice(0,32),
@@ -153,7 +155,11 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
     }
     function opaque(key,reason,from){
         const id=key+":"+reason;
-        if(!unknown.has(id))unknown.set(id,{key,reason,from});
+        if(unknown.has(id))return;
+        unknown.set(id,{key,reason,from});
+        const counts=unresolvedByReason.get(reason)??{arm:0,thumb:0};
+        counts[key&1?"thumb":"arm"]++;
+        unresolvedByReason.set(reason,counts);
     }
     function continuation(from,key){
         returnCandidates.set(from,{from,key,kind:"return-candidate"});
@@ -236,7 +242,10 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,w(pool)));
             }else if((op&0xff00)===0x4600&&(op&0xc0)!==0&&(op&0x87)!==0x87){
                 const dst=(op&7)|((op>>>4)&8),src=(op>>>3)&15;
-                next(fall,key,"sequential",set(registers,dst,registers[src],linkOf(registers,src)));
+                // MOV sees the pipeline PC at either halfword phase; unlike
+                // ADR it does not round that architectural operand to a word.
+                next(fall,key,"sequential",set(registers,dst,
+                    src===15?(p+4)>>>0:registers[src],src===15?undefined:linkOf(registers,src)));
             }else if((op&0xf800)===0xa000)
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,((p+4)&~3)+4*(op&255)));
             else if((op&0xf800)===0x3000||(op&0xf800)===0x3800||(op&0xfc00)===0x1c00){

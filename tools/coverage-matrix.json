@@ -52,6 +52,7 @@
         "block-oracle",
         "arm-block-runtime-parity",
         "architectural-pc-dispatch",
+        "thumb-mov-pc-provenance",
         "banked-register-transfers",
         "psr-modes"
       ],
@@ -65,10 +66,13 @@
       "gates": [
         "rooted-control-flow",
         "architectural-pc-dispatch",
+        "thumb-mov-pc-provenance",
         "static-frontier-summary",
         "immutable-rom-ownership",
         "rooted-fastset-ownership",
         "rooted-fastset-detached-emitter",
+        "rooted-fastset-detached-cli",
+        "rooted-fastset-arm-predicates",
         "generated-arm-edge-harness",
         "static-audit",
         "lazy-pointer-roots",
@@ -245,6 +249,7 @@
         "generated-cpu-checkpoints",
         "bios-reset",
         "bios-sound-reset",
+        "bios-serial-reset",
         "bios-low-power",
         "square-psg",
         "mp2k-dpcm-tail-bounds",
@@ -281,6 +286,8 @@
       "domain": "Detached execution, automatic profiles, generated Java parity and rejection of unclassified reads",
       "gates": [
         "rooted-wram-detached-cli",
+        "rooted-fastset-detached-cli",
+        "rooted-fastset-arm-predicates",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "checkpoint",
@@ -306,8 +313,20 @@
     "rooted-fastset-detached-emitter": {
       "node": "tools/tests/rooted-fastset-java.js"
     },
+    "rooted-fastset-detached-cli": {
+      "node": "tools/tests/rooted-fastset-cli-integration.js"
+    },
+    "rooted-fastset-arm-predicates": {
+      "node": "tools/tests/rooted-fastset-predicate.js"
+    },
+    "bios-serial-reset": {
+      "bash": "java/check-bios-serial-reset.sh"
+    },
     "bios-sound-reset": {
       "bash": "java/check-bios-sound-reset.sh"
+    },
+    "thumb-mov-pc-provenance": {
+      "node": "tools/tests/thumb-mov-pc-provenance.js"
     },
     "architectural-pc-dispatch": {
       "node": "tools/tests/pc-self-flow.js"

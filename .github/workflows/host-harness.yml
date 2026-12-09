@@ -272,7 +272,9 @@ jobs:
           node tools/tests/rooted-bios-fastset-copy.js
           node tools/tests/rooted-fastset-java.js
           bash java/check-bios-sound-reset.sh
-          node tools/tests/cpufastset-wram-copy-diagnostic.js --expect-lowered
+          bash java/check-bios-serial-reset.sh
+          node tools/tests/rooted-fastset-cli-integration.js
+          node tools/tests/rooted-fastset-predicate.js
           node tools/tests/thumb-bl-continuation-witness.js
           node tools/tests/late-thumb-leaf-candidate.js --jvm
           node tools/tests/natural-cap-thumb-leaf.js --jvm
@@ -318,6 +320,7 @@ jobs:
           node tools/tests/thumb-counted-ingress-jvm.js
           node tools/tests/thumb-counted-ingress-trace.js
           node tools/tests/aot-frontier-summary.js
+          node tools/tests/thumb-mov-pc-provenance.js
           node tools/tests/thumb-counted-exec-receipt.js --jvm
           node tools/tests/bios-pc-relative-resource.js --jvm
           node tools/tests/check-typed-rom-claims.js

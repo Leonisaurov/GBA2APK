@@ -79,6 +79,24 @@ node tools/recompiler.js entrada.gba 96 --profile tools/profile-empty.json \
 
 Usa un presupuesto de 1 a 256 bloques. El campo `typedRootedBiosFastSetCopy`
 del informe distingue los sitios traducidos de las pruebas inconclusas. Una
-prueba inconclusa deja el Java base intacto. Esta opción no habilita código
+prueba inconclusa deja el Java base intacto. En ARM se conserva la condición
+original: cuando es falsa no se lee ni se escribe la copia. Esta opción no habilita código
 ejecutable en WRAM, no está integrada en Fábrica y no demuestra compatibilidad
 con todos los patrones de BIOS.
+
+
+## Diagnóstico general del traductor
+
+Con `--audit-rooted-rom-cfg` activado al generar un informe de auditoría, ejecuta
+`node tools/aot-frontier-summary.js informe-nuevo.json`. El informe agrupa todos
+los puntos sin resolver por causa y por modo ARM/Thumb, no solo los ejemplos
+visibles. Separa el presupuesto de emisión del límite del propio análisis.
+El inventario es estático y no certifica ejecución ni autoriza clasificar
+regiones como código o recursos. La búsqueda normal de bloques Thumb reconoce
+`MOV Rd, PC` como origen de una dirección incluso cuando no empieza en un límite
+de palabra; el salto conserva su cálculo dinámico en el Java generado.
+
+La BIOS Java modela las escrituras comunes a SIOCNT, RCNT y al registro de
+envío de `RegisterRamReset` bit 5. Sigue la misma ruta de salida del modo
+multijugador que una escritura normal; no cubre JoyBus ni demuestra paridad
+eléctrica con consolas físicas.

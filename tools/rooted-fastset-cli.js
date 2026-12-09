@@ -5,7 +5,7 @@
 const fs=require("node:fs");
 const {translateARM,translateThumb}=require("./arm.js");
 const {analyze}=require("./rooted-bios-fastset-copy");
-const {prepare}=require("./rooted-fastset-java");
+const {prepare,isFastSet}=require("./rooted-fastset-java");
 const flag="--typed-rooted-bios-fastset-copy";
 const debug=new Set(["--bios-visual","--audit-rooted-rom-cfg"]);
 function validate(args,profile,{javaDir,noCartridge,auditPath}){
@@ -41,19 +41,25 @@ function stage(rom,blocks){
             const p=Number.parseInt(match[1],16),key=p+Number(thumb),off=p-0x08000000;
             if(!expected.has(key))continue;
             const op=thumb?rom.readUInt16LE(off):rom.readUInt32LE(off);
-            if(thumb?op!==0xdf0c:op!==0xef0c0000){conflicts.add(key);continue;}
+            if(!isFastSet(op,thumb)){conflicts.add(key);continue;}
             const stock=thumb?translateThumb(op,p,null):translateARM(op,p);
             const at=i+(thumb?1:2);
-            if(lines[at]!==("  "+stock)){conflicts.add(key);continue;}
+            // Preserve the original emitter's exact ARM condition wrapper. A
+            // false condition must not invoke the helper or its runtime guards.
+            const body=`gba_swi(${thumb?12:0x0c0000}, ${p});`;
+            const atBody=stock?.indexOf(body)??-1;
+            if(lines[at]!==("  "+stock)||atBody<0||stock.lastIndexOf(body)!==atBody){
+                conflicts.add(key);continue;
+            }
             const rows=placements.get(key)??[];
-            rows.push({lines,at});placements.set(key,rows);
+            rows.push({lines,at,prefix:stock.slice(0,atBody),suffix:stock.slice(atBody+body.length)});placements.set(key,rows);
         }
     }
     for(const [key,rows] of placements){
         if(conflicts.has(key))continue;
         const java=candidate.call(key);
         if(!java)continue;
-        for(const {lines,at} of rows)lines[at]="  "+java;
+        for(const {lines,at,prefix,suffix} of rows)lines[at]="  "+prefix+java+suffix;
         const {site,source,destination,words}=expected.get(key);
         report.sites.push({site,source,destination,words});
     }

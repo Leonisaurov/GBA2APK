@@ -84,10 +84,12 @@ function constants(rom,site,wanted,path=null,options={}){
                 (bits?v>>bits:v>>31));
         }else if((op&0xffc0)===0x4300)binary(dst,values[dst],values[src],(a,b)=>a|b);
         else if(options.highMoves&&op!==0x46c0&&(op&0xff00)===0x4600&&(op&0xc0)!==0&&
-                ((op&7)|((op>>>4)&8))<15&&((op>>>3)&15)<15){
-            // Unshifted Thumb MOV into/from a high register. PC is
-            // neither an ordinary input nor a fall-through output.
-            values[(op&7)|((op>>>4)&8)]=values[(op>>>3)&15];
+                ((op&7)|((op>>>4)&8))<15){
+            // High-register MOV reads the architectural PC at p+4;
+            // unlike ADR, it does not round this operand to a word.
+            // A destination of PC is still a transfer, not fall-through.
+            const source=(op>>>3)&15;
+            values[(op&7)|((op>>>4)&8)]=source===15?ROM+p+4:values[source];
             usesHighMove=true;
         }else if(options.highMoves&&((op&0xffc0)===0x4280||(op&0xf800)===0x2800)){
             // Compare modifies flags, not the register facts of a decoded
