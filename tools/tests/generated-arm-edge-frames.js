@@ -26,7 +26,7 @@ function fixture(s){
     return {rom};
 }
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),
-    {execFileSync}=require("node:child_process"),{translateARM,disasmARM}=require("../arm"),
+    {execFileSync,spawnSync}=require("node:child_process"),{translateARM,disasmARM}=require("../arm"),
     emit=require("../java_backend"),{plan}=require("../arm-relative-table-java-descriptor");
 const root=path.resolve(__dirname,"../.."),runtime=path.join(root,"java/src/com/gba2apk/game"),
     test=path.join(root,"java/tests/verified-edge");
@@ -55,15 +55,15 @@ function stockFor(rom,p){
     return [{key:p.begin,lines:rows(p.begin,p.site),ninstr:(p.site-p.begin)/4,succs:[{addr:p.fallback,thumb:false}]},
         {key:p.fallback,lines:rows(p.fallback,p.fallback),ninstr:1,succs:[{addr:p.fallback,thumb:false}]}];
 }
-function game(){
+function game(natural=false){
     let src=fs.readFileSync(path.join(runtime,"Game.java"),"utf8");
     const insert=(before,after)=>{assert.equal(src.split(before).length,2);src=src.replace(before,after);};
     insert("    private void runFrame(int budget,int[] raster){",`
-    final VerifiedAotEdge testEdges=new VerifiedAotEdge(Program.ENTRY);
-    private final int[] armHistory=new int[40];
-    private int armUsed,carryPSR,carryCycle;
-    private boolean armNatural;
-    private int[] carryRegs,carryCells;
+    transient final VerifiedAotEdge testEdges=new VerifiedAotEdge(Program.ENTRY);
+    private transient final int[] armHistory=new int[40];
+    private transient int armUsed,carryPSR,carryCycle;
+    private transient boolean armNatural;
+    private transient int[] carryRegs,carryCells;
     void testInstruction(int pc){armHistory[armUsed++]=pc;}
     void testArmBody(int key){if(!testEdges.enterBody(key))unsupported("ARM edge permit body");}
     private boolean armPrivate(int key){
@@ -127,7 +127,8 @@ function game(){
     const end="            blocks++; advance(spent,raster);\n            if(serial!=t){publishVisible(raster); return;}";
     // Deterministic test clock: advance one full frame after the real block.
     // This deliberately does not make a native cycle-parity claim.
-    insert(end,"            blocks++; advance(280896,raster);\n            if(serial!=t){publishVisible(raster); armNatural=true; return;}");
+    insert(end,end.replace("advance(spent,raster)", natural?"advance(spent,raster)":"advance(280896,raster)")
+        .replace("publishVisible(raster); return;","publishVisible(raster); armNatural=true; return;"));
     return src;
 }
 try{
@@ -150,6 +151,33 @@ try{
             ...files(runtime).filter(f=>path.basename(f)!=="Game.java"),...files(gen),derived,
             path.join(test,"VerifiedAotEdge.java"),path.join(test,"GeneratedArmEdgeProbe.java")]);
         run(["-Xmx96m","-cp",dir,"com.gba2apk.game.GeneratedArmEdgeProbe"]);
+        const natural=path.join(dir,"natural");fs.mkdirSync(natural);
+        fs.writeFileSync(derived,game(true));
+        run(["-Xmx260m","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8","-d",natural,
+            ...files(runtime).filter(f=>path.basename(f)!=="Game.java"),...files(gen),derived,
+            path.join(test,"VerifiedAotEdge.java"),path.join(root,"java/tests/Headless.java")]);
+        const empty=path.join(dir,"empty"),snapshots=path.join(dir,"snapshots");
+        fs.writeFileSync(empty,Buffer.alloc(0));
+        function headless(n,env){
+            const base=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith("GBA2APK_")));
+            const z=spawnSync(java,["-Xmx96m","-cp",natural,"com.gba2apk.game.Headless",empty,"--raw",String(n)],
+                {encoding:"utf8",timeout:90000,env:{...base,...env}});
+            if(z.error)throw z.error;
+            return z;
+        }
+        const live=headless(2,{GBA2APK_SNAPSHOT_DIR:snapshots,GBA2APK_SNAPSHOT_INTERVAL:"1"});
+        assert.equal(live.status,0,live.stdout+live.stderr);
+        const terminal=(proof.targets[0]+4).toString(16).padStart(8,"0");
+        for(const frame of [1,2])
+            assert.match(live.stdout,new RegExp("FRAME "+frame+" PC="+terminal+" CPSR=[0-9a-f]+ R7=64"));
+        const saved=path.join(snapshots,"frame-1.state");
+        const content=fs.readFileSync(saved);
+        assert(content.length>1000&&!content.includes("testEdges")&&!content.includes("carryRegs"));
+        const resumed=headless(2,{GBA2APK_RESUME:saved});
+        assert.notEqual(resumed.status,0);
+        assert.match(resumed.stderr,/ARM edge permit/);
+        assert(!resumed.stdout.includes("FRAME 2"),resumed.stdout);
+
     }
-    console.log("Generated ARM edges: 2 relocated detached JVM layouts; 5 targets across frames and 25 denied invalidations/direct entries");
+    console.log("Generated ARM edges: 2 relocated detached JVM layouts; 5 targets across frames and 25 denied invalidations/direct entries; 2 exact Headless checkpoint resumes denied at natural frame boundaries");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
