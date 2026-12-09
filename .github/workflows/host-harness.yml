@@ -358,6 +358,8 @@ jobs:
           node tools/tests/wram-fragmented-java-blocks.js
           node tools/tests/wram-fragmented-runtime.js
           node tools/tests/wram-fragmented-runtime.js --rooted-single-input
+          node tools/tests/wram-fragmented-runtime.js --production-cli
+          node tools/tests/staged-rooted-wram.js
           receipt_classes="$(mktemp -d)"
           javac --release 8 -d "$receipt_classes" java/src/com/gba2apk/game/FragmentedThumbCode.java java/tests/FragmentedThumbCodeProbe.java
           java -cp "$receipt_classes" com.gba2apk.game.FragmentedThumbCodeProbe
@@ -378,7 +380,7 @@ jobs:
           node tools/tests/arm-rooted-wram-donor.js
           node tools/tests/arm-rooted-wram-dma-paths.js
           node tools/tests/wram-donor-thumb-plan.js
-          node tools/tests/arm-relative-destination-table.js
+          node tools/tests/arm-relative-destination-table.js --jvm
           GBA_FRAGMENTED_RUNTIME_CLASS="$PWD/java/src/com/gba2apk/game/FragmentedThumbCode.java" node tools/tests/wram-fragmented-java-manifest.js
           node tools/tests/bios-lz77-wram-lowering.js --expect-dynamic-r0-r1
           node tools/tests/bios-compressed-dual-role.js

@@ -12,7 +12,9 @@ const {inspect}=require(path.join(root,"tools/arm-rooted-fragment-install.js"));
 const {inspect:proveDonors}=require(path.join(root,"tools/arm-rooted-wram-donor.js"));
 const {emit:renderRegistration}=require(path.join(root,"tools/wram-fragmented-java-manifest.js"));
 const {createHash}=require("node:crypto");
-const rooted=process.argv.includes("--rooted-single-input");
+const production=process.argv.includes("--production-cli");
+const rooted=production||process.argv.includes("--rooted-single-input");
+const flags=production?["--prove-rooted-fragmented-wram"]:[];
 const B=0x08000000, bytes=12, sha=x=>createHash("sha256").update(x).digest("hex");
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
 const sources=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
@@ -94,31 +96,32 @@ function launch(config,tmp,driver){
     fs.mkdirSync(cls);fs.writeFileSync(cart,f.rom);
     if(!rooted)fs.writeFileSync(plan,JSON.stringify({image,heads}));
     const cli=spawnSync(process.execPath,[driver,cart,"160","--profile",path.join(root,"tools/profile-empty.json"),
-        "--java-dir",gen,"--no-cartridge"],{cwd:root,encoding:"utf8",maxBuffer:8*1024*1024,
+        "--java-dir",gen,"--no-cartridge",...flags],{cwd:root,encoding:"utf8",maxBuffer:8*1024*1024,
         env:{...process.env,GBA_WRAM_TEST_PLAN:plan,GBA_WRAM_TEST_ID:idPath}});
     assert.equal(cli.status,0,cli.stdout+cli.stderr);
+    if(production)assert.match(cli.stderr,/\[rooted-wram\] additive/);
     if(rooted){
         const stock=path.join(dir,"stock");
         run(process.execPath,[path.join(root,"tools/recompiler.js"),cart,"160","--profile",
             path.join(root,"tools/profile-empty.json"),"--java-dir",stock,"--no-cartridge"]);
         const registration=fs.readFileSync(path.join(gen,"FragmentedThumbCodeRegistration.java"));
         run(process.execPath,[path.join(root,"tools/check-additive-java-retention.js"),stock,gen,
-            "--fragmented-thumb-registration-sha256",sha(registration)]);
+            "--fragmented-thumb-registration-sha256",sha(registration),...(production?["--fragmented-thumb-entry-hook"]:[])]);
         const cappedStock=path.join(dir,"stock-capped"),cappedCandidate=path.join(dir,"candidate-capped");
         const command=(driver,out)=>[driver,cart,"3","--profile",path.join(root,"tools/profile-empty.json"),
             "--java-dir",out,"--no-cartridge"];
         run(process.execPath,command(path.join(root,"tools/recompiler.js"),cappedStock));
-        const dry=spawnSync(process.execPath,command(driver,cappedCandidate),{cwd:root,encoding:"utf8",
+        const dry=spawnSync(process.execPath,[...command(driver,cappedCandidate),...flags],{cwd:root,encoding:"utf8",
             env:{...process.env,GBA_WRAM_TEST_ID:path.join(dir,"capped-id")}});
         assert.equal(dry.status,0,dry.stdout+dry.stderr);
-        assert.match(dry.stderr,/\[rooted-wram\] unchanged: (outer-not-emitted|required-arm-instruction-not-emitted)/);
+        assert.match(dry.stderr,production?/\[rooted-wram\] (outer-not-emitted|required-arm-instruction-not-emitted)/:/\[rooted-wram\] unchanged: (outer-not-emitted|required-arm-instruction-not-emitted)/);
         const snapshot=dir=>fs.readdirSync(dir).sort().map(n=>[n,sha(fs.readFileSync(path.join(dir,n)))]);
         assert.deepEqual(snapshot(cappedCandidate),snapshot(cappedStock),"rejected plan must leave precise stock output");
         assert(!fs.existsSync(path.join(dir,"capped-id")));
     }
     fs.unlinkSync(cart);
     if(!rooted)fs.unlinkSync(plan);
-    const id=fs.readFileSync(idPath,"utf8");assert.match(id,/^[0-9a-f]{64}$/);
+    const id=production?/new FragmentedThumbCode\("([a-f0-9]+)"/.exec(fs.readFileSync(path.join(gen,"FragmentedThumbCodeRegistration.java"),"utf8"))[1]:fs.readFileSync(idPath,"utf8");assert.match(id,/^[0-9a-f]{64}$/);
     if(!rooted){
         const donorProof=proveDonors(f.rom);
         assert.equal(donorProof.status,"proved-reset-wram-donors");
@@ -146,7 +149,7 @@ final class FragmentRuntimeProbe {
         int[] expected={${[...contents].join(",")}},keys={${logical.join(",")}},seen={0,0,0};
         // Only harness registration and canaries are host-written. Guest
         // code creates donor bytes and initiates every image transfer.
-        g.installExperimentalFragmentedThumbCode(FragmentedThumbCodeRegistration.create());
+        ${production?"":"g.installExperimentalFragmentedThumbCode(FragmentedThumbCodeRegistration.create());"}
         for(int i=-1;i<=expected.length;i++)g.wb(base+i,0xa5);
         g.blockObserver=key->{
             if(key==${B+f.labels.prefixSeen}||key==${B+f.labels.suffixSeen}){
@@ -216,7 +219,7 @@ final class FragmentRuntimeProbe {
 }
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"wram-fragment-runtime-"));
 try{
-    const driver=candidateScript(tmp);
+    const driver=production?path.join(root,"tools/recompiler.js"):candidateScript(tmp);
     layouts.forEach((s,index)=>launch({s,index},tmp,driver));
     console.log("Fragmented WRAM Java: 4 completed dual-DMA Thumb BL→ARM routes and 4 equal-byte alias refusals; no ROM at run time"+(rooted?" (single original input)":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

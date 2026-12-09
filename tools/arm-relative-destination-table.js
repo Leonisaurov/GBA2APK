@@ -67,4 +67,57 @@ function inspect(rom,site,{ingress,stable,ledger,sourceClaims}={}){
     return Object.freeze({admission:false,begin,site,fallback,table,bytes,index,state:"ARM",
         entries:Object.freeze(entries),targets:Object.freeze([...new Set(entries.map(e=>e.target))])});
 }
-module.exports={inspect};
+// Recognize a bounded closed reset-rooted family, without trusting an
+// externally listed CFG. Ownership and exclusion of asynchronous effects
+// are still independently attested facts. Unknown ARM/Thumb effects reject.
+function findRooted(rom,{stable,ledger,sourceClaims}={}){
+    const LIMIT=64;
+    if(!Buffer.isBuffer(rom)||rom.length>WINDOW||rom.length<0xc4)return null;
+    const end=B+rom.length,w=a=>rom.readUInt32LE(a-B);
+    const reset=w(B);
+    if(u(reset&0xff000000)!==0xea000000)return null;
+    const begin=B+8+4*signed24(reset&0xffffff);
+    if(!fit(begin,end))return null;
+    let proof=null;
+    for(let count=2;count<=MAX;count++){
+        const site=begin+4*(2*count+4);
+        if(!fit(site,end))break;
+        // Only consider an exact candidate after this many paired stores.
+        // inspect checks the actual count, all producers and every local edge.
+        if((w(site-12)&0xfff)!==count-1)continue;
+        const from=new Map();
+        for(let pc=begin;pc<=site;pc+=4)from.set(pc,new Set([pc===begin?B:pc-4]));
+        const p=inspect(rom,site,{stable,ledger,sourceClaims,
+            ingress:{root:B,complete:true,resetRooted:true,entryPredecessor:B,from}});
+        if(p){if(proof)return null;proof=p;}
+    }
+    if(!proof)return null;
+    const literals=new Set(proof.entries.map(x=>x.literal));
+    const outside=[proof.fallback,...proof.targets], tail=new Map();
+    while(outside.length){
+        const pc=outside.pop();
+        if(tail.has(pc))continue;
+        if(tail.size>=LIMIT||!fit(pc,end)||literals.has(pc)||
+            span(begin,proof.site+4,pc,4))return null;
+        const nw=w(pc), cond=nw>>>28;
+        let edges;
+        if(cond<15&&u(nw&0x0f000000)===0x0a000000){
+            const dest=pc+8+4*signed24(nw&0xffffff);
+            edges=cond===14?[dest]:[pc+4,dest];
+        }else if(u(nw&0xffff0000)===0xe3a00000&&((nw>>>12)&15)<13){
+            // Only unconditional immediate MOV without flags is transparent.
+            edges=[pc+4];
+        }else return null;
+        tail.set(pc,Object.freeze(edges));
+        outside.push(...edges);
+    }
+    // Entry, established contiguous corridor, BHI fallthrough/taken, ADD
+    // destinations and every terminal continuation are now explicit.
+    const edges=[Object.freeze({from:B,to:Object.freeze([begin])})];
+    for(let pc=begin;pc<=proof.site;pc+=4)edges.push(Object.freeze({from:pc,
+        to:Object.freeze(pc===proof.site?proof.targets:pc===proof.site-8?
+            [pc+4,proof.fallback]:[pc+4])}));
+    for(const [from,to] of tail)edges.push(Object.freeze({from,to}));
+    return Object.freeze({...proof,root:B,edges:Object.freeze(edges)});
+}
+module.exports={inspect,findRooted};

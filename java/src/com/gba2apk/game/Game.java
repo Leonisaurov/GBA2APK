@@ -77,6 +77,21 @@ public final class Game {
             throw new IllegalArgumentException("instalación experimental de código Thumb");
         fragmentedThumbCode=code;
     }
+    // Generated code may use this only in Program.run's exact prologue;
+    // unlike the test hook it executes inside the live first dispatch.
+    private transient boolean generatedFragmentedEntry;
+    void initializeFragmentedThumbCodeAtEntry(int entry,
+            java.util.function.Supplier<FragmentedThumbCode> registration){
+        if(!generatedFragmentedEntry||!Program.NO_CARTRIDGE||entry!=Program.ENTRY||
+                entry!=key||R[15]!=entry||CPSR!=0x1f||fragmentedThumbCode!=null)return;
+        // Consume the window before evaluating the generated supplier, so
+        // an exception or a nested call never leaves the gate armed.
+        generatedFragmentedEntry=false;
+        FragmentedThumbCode code=java.util.Objects.requireNonNull(registration).get();
+        if(code==null||!code.claimGame())
+            throw new IllegalArgumentException("instalación generada de código Thumb");
+        fragmentedThumbCode=code;
+    }
     void requireFragmentedThumbCode(String imageId,int pc,int bytes){
         if(!privateLeafFrame||key!=(pc|1)||fragmentedThumbCode==null||
                 !fragmentedThumbCode.check(imageId,pc,bytes))
@@ -492,6 +507,11 @@ public final class Game {
                 System.arraycopy(irqScratch,0,R,0,4);R[12]=irqScratch[4];
                 irqResume&=~N;
                 exception_return(irqResume); spent=3;
+            }
+            else if(Program.NO_CARTRIDGE&&fragmentedThumbCode==null&&serial==0&&cycle==0&&
+                    blocks==0&&traceCount==1&&key==Program.ENTRY&&R[15]==key&&CPSR==0x1f){
+                generatedFragmentedEntry=true;
+                try{spent=Program.run(this,key);}finally{generatedFragmentedEntry=false;}
             }
             else spent=Program.run(this,key);
             if(spent==0)spent=flashReadThunk(key);

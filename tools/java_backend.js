@@ -297,7 +297,8 @@ function irqTimerMmioCuts(blocks,rom,mixedTimerPrefix=false){
   return out;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false) {
+  if(fragmentedThumbEntry&&(!noCartridge||experimentalLeaf))throw Error("Registro WRAM requiere Java ordinario sin cartucho");
   if(mixedTimerPrefix&&!irqTimerMmioBoundaries)throw Error("Prefijo mixto requiere límites de temporizador");
   if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
   if(experimentalLeaf&&(!noCartridge||cartFetchTiming||cpuCheckpoints||irqScalarBoundaries))
@@ -490,7 +491,10 @@ ${privateDispatch}
     return ticks;
   }
   private static int runOrdinary(Game g,int k) {${ordinaryRun}}`:
-    `  static int run(Game g,int k) {${ordinaryRun}}`;
+    fragmentedThumbEntry?`  static int run(Game g,int k) {
+    if(k==ENTRY) g.initializeFragmentedThumbCodeAtEntry(k, FragmentedThumbCodeRegistration::create);
+    ${ordinaryRun}
+  }`:`  static int run(Game g,int k) {${ordinaryRun}}`;
   fs.writeFileSync(path.join(dir,"Program.java"), `package ${qualified};
 public final class Program {
   public static final int ENTRY=${hex(entry)};

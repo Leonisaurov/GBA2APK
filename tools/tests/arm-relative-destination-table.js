@@ -1,5 +1,5 @@
 "use strict";
-const assert=require("node:assert/strict"),{inspect}=require("../arm-relative-destination-table"),
+const assert=require("node:assert/strict"),{inspect,findRooted}=require("../arm-relative-destination-table"),
     {buildLedger}=require("../typed-immutable-rom-ledger");
 const B=0x08000000,u=x=>x>>>0;
 const layouts=[
@@ -41,6 +41,31 @@ for(const spec of layouts){
         entries:spec.targets.map((target,slot)=>({slot,literal:a.claim.cells[slot].address,
             offset:target-a.end-8,target:B+target})),targets:spec.targets.map(target=>B+target)});
     assert(proof.entries.some(e=>e.offset<0)&&proof.entries.some(e=>e.offset>0));
+    const options={stable:a.args.stable,sourceClaims:a.args.sourceClaims,ledger:a.args.ledger};
+    const automatic=findRooted(a.rom,options);
+    assert.deepEqual(automatic.targets,proof.targets);
+    assert.deepEqual(automatic.edges.find(x=>x.from===B).to,[proof.begin]);
+    assert.deepEqual(automatic.edges.find(x=>x.from===proof.site-8).to,[proof.site-4,proof.fallback]);
+    assert.deepEqual(automatic.edges.find(x=>x.from===proof.site).to,proof.targets);
+    for(const target of proof.targets){
+        assert.deepEqual(automatic.edges.find(x=>x.from===target).to,[target+4]);
+        assert.deepEqual(automatic.edges.find(x=>x.from===target+4).to,[target+4]);
+    }
+    const denyGraph=modify=>{
+        const c=fixture(spec);modify(c);
+        assert.equal(findRooted(c.rom,c.args),null);refused++;
+    };
+    denyGraph(c=>c.w(c.fallback-B,armB(c.fallback-B,spec.start+4,14)));
+    denyGraph(c=>c.w(spec.targets[0],armB(spec.targets[0],c.end-4,14)));
+    // Any tail's conditional alternate edge may re-enter the initializer.
+    denyGraph(c=>c.w(spec.targets[0],armB(spec.targets[0],spec.start+4,1)));
+    denyGraph(c=>c.w(spec.targets[0],armB(spec.targets[0],c.claim.start-B,14)));
+    denyGraph(c=>c.w(spec.targets[0],0xe12fff13)); // unresolved BX
+    denyGraph(c=>c.w(spec.targets[0],0xeb000003)); // unknown call
+    denyGraph(c=>c.w(spec.targets[0],0xe3a0f03f)); // MOV into PC is not transparent
+    denyGraph(c=>c.w(spec.targets[0],0xe3b07003)); // flags outside scoped tail
+    denyGraph(c=>c.w(0,armB(0,spec.start+4,14)));
+    denyGraph(c=>c.args.stable.noAsyncGuestMutation=false);
     passed++;
     const fails=change=>{
         const c=fixture(spec);change(c);
@@ -76,4 +101,89 @@ for(const spec of layouts){
         c.w(c.claim.start-B,value);c.args.ledger=buildLedger(c.rom,{claims:[c.claim]});
     });
 }
-console.log(`ARM relative table: ${passed} original-byte relocated complete proofs, ${refused} refusals`);
+console.log(`ARM relative table: ${passed} original-byte relocated complete proofs (local and automatically rooted), ${refused} refusals`);
+
+if(process.argv.includes("--jvm")){
+    // Only the private harness copy reserves these blocks. Neither the
+    // diagnostic nor the production compiler admits them.
+    const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),
+        {execFileSync}=require("node:child_process");
+    const root=process.env.GBA_ARM_RELATIVE_ROOT||path.resolve(__dirname,"../..");
+    const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"arm-rooted-table-jvm-"));
+    const files=d=>fs.readdirSync(d).filter(p=>p.endsWith(".java")).map(p=>path.join(d,p));
+    function run(exe,args,env=process.env){
+        try{return execFileSync(exe,args,{cwd:root,encoding:"utf8",maxBuffer:10*1024*1024,stdio:"pipe",env});}
+        catch(e){throw Error((e.stdout||"")+(e.stderr||"")||e.message);}
+    }
+    try{
+        const tools=path.join(tmp,"tools");fs.mkdirSync(tools);
+        const orig=path.join(root,"tools/recompiler.js"),recompiler=path.join(tools,"recompiler.js");
+        for(const n of fs.readdirSync(path.join(root,"tools")))if(n!=="recompiler.js")
+            fs.symlinkSync(path.join(root,"tools",n),path.join(tools,n));
+        const src=fs.readFileSync(orig,"utf8"),needle='  drain(top,undefined,"entry-and-proven-roots");';
+        assert.equal(src.split(needle).length,2);
+        fs.writeFileSync(recompiler,src.replace(needle,needle+
+            '\n  drain(JSON.parse(process.env.GBA_TEST_ARM_ROOTS).map(addr=>({addr,thumb:false})),undefined,"test-arm-table-closure");'));
+        let runs=0;
+        for(const [i,s] of layouts.entries()){
+            const a=fixture(s),p=findRooted(a.rom,a.args),entryCount=p.entries.length,
+                dir=path.join(tmp,String(i)),cart=path.join(dir,"input.gba"),gen=path.join(dir,"gen"),
+                classes=path.join(dir,"classes"),probe=path.join(dir,"Probe.java");
+            fs.mkdirSync(classes,{recursive:true});fs.writeFileSync(cart,a.rom);
+            run(process.execPath,[recompiler,cart,"128","--profile",path.join(root,"tools/profile-empty.json"),
+                "--java-dir",gen,"--no-cartridge"],{...process.env,GBA_TEST_ARM_ROOTS:JSON.stringify(p.targets)});
+            fs.unlinkSync(cart);
+            fs.writeFileSync(probe,`
+package com.gba2apk.game;
+final class Probe {
+    static void eq(int got,int expected,String name) {
+        if(got!=expected)throw new AssertionError(name+": "+Integer.toHexString(got));
+    }
+    public static void main(String[] args) {
+        if(!Program.NO_CARTRIDGE)throw new AssertionError("detached policy");
+        final int[] targets={${p.targets}},offsets={${p.entries.map(x=>x.offset)}};
+        final int n=targets.length;
+        for (int ix=-1;ix<=n;ix++) {
+            Game g=new Game(new byte[0]);
+            final int expected=(ix<0||ix>=n) ? ${p.fallback} : targets[ix];
+            final int[] seen={0,0},fallbackCount={0};
+            g.R[${s.index}]=ix;
+            g.ww(${p.table+4*entryCount},0x3293dca7);
+            g.blockObserver=k->{
+                if(k==expected){seen[0]++;seen[1]=g.CPSR;}
+                if(k==${p.fallback})fallbackCount[0]++;
+                if(k!=expected)for(int t:targets)if(k==t)throw new AssertionError("other target");
+            };
+            boolean bounded=false;
+            final int terminal=expected==${p.fallback}?expected:expected+4;
+            try {g.stepLogicFrame(128);}
+            catch(IllegalStateException e){
+                if(!e.getMessage().startsWith("límite de bloques por cuadro PC="+Integer.toHexString(terminal)+" modo=ARM"))throw e;
+                bounded=true;
+            }
+            if(!bounded||seen[0]==0)throw new AssertionError("expected terminal loop");
+            if(expected==${p.fallback}){
+                if(fallbackCount[0]==0)throw new AssertionError("guard fallback");
+                eq(g.R[7],0,"no target marker");
+            }else{
+                eq(seen[0],1,"exact selected entry");
+                eq(fallbackCount[0],0,"guard not taken");
+                eq(g.R[7],0x40+ix,"selected marker");
+                eq(g.R[${s.out}],offsets[ix],"actual indexed offset");
+            }
+            eq(seen[1]&0x3f,0x1f,"mode at selected entry");
+            for(int k=0;k<n;k++)eq(g.rw(${p.table}+4*k),offsets[k],"guest initializer");
+            eq(g.rw(${p.table+4*entryCount}),0x3293dca7,"table guard");
+        }
+    }
+}`);
+            const bin=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"java";
+            run(bin,["-Xmx240m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
+                "-source","8","-target","8","-d",classes,...files(gen),
+                ...files(path.join(root,"java/src/com/gba2apk/game")),probe]);
+            run(bin,["-Xmx96m","-cp",classes,"com.gba2apk.game.Probe"]);
+            runs+=entryCount+2;
+        }
+        console.log("ARM rooted relative table: "+runs+" detached JVM executions with privately reserved case blocks");
+    }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}

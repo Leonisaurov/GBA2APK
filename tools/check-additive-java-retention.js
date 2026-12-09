@@ -10,6 +10,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const hex = n => "0x" + n.toString(16);
 const pkg = "package com.gba2apk.game;";
 const registration = "FragmentedThumbCodeRegistration.java";
+const entryHook = "    if(k==ENTRY) g.initializeFragmentedThumbCodeAtEntry(k, FragmentedThumbCodeRegistration::create);";
 const int = s => { const n = Number(s); if (!Number.isSafeInteger(n)) throw Error("unsafe integer"); return n; };
 const need = (valid, message) => { if (!valid) throw Error(message); };
 
@@ -52,7 +53,7 @@ function addBraces(state, line) {
     need(!quote,"unterminated Java literal");
 }
 
-function read(dir) {
+function read(dir, withEntryHook=false) {
     const names=fs.readdirSync(dir).sort();
     for(const name of names) need(fs.lstatSync(path.join(dir,name)).isFile(),"non-regular output: "+name);
     const files=names.filter(n=>/^JavaBlock\d+\.java$/.test(n));
@@ -110,11 +111,20 @@ function read(dir) {
         const mid=Math.floor((lo+hi)/2);
         return "if(Integer.compareUnsigned(k,"+hex(edges[mid])+")<=0){"+lookup(lo,mid)+"}else{"+lookup(mid+1,hi)+"}";
     }
-    const router=program.length-3;
-    const ordinary=/^  static int run\(Game g,int k\) \{(.*)\}$/.exec(program[router]);
+    const router=program.length-(withEntryHook?6:3);
+    const routerLines=withEntryHook?4:1;
+    let dispatch;
+    if(withEntryHook) {
+        need(program[router]==="  static int run(Game g,int k) {" &&
+            program[router+1]===entryHook && program[router+2]?.startsWith("    ") &&
+            program[router+3]==="  }","unrecognized fragmented Thumb entry hook");
+        dispatch=program[router+2].slice(4);
+    } else {
+        dispatch=/^  static int run\(Game g,int k\) \{(.*)\}$/.exec(program[router])?.[1];
+    }
     const prefix="int spent=NativeStackFlashLoops.run(g,k);if(spent>0)return spent;";
-    const preserve=ordinary?.[1].startsWith(prefix)?prefix:"";
-    need(ordinary && ordinary[1]===preserve+lookup(0,shards-1),"unrecognized or incorrect Program.java shard router");
+    const preserve=dispatch?.startsWith(prefix)?prefix:"";
+    need(dispatch===preserve+lookup(0,shards-1),"unrecognized or incorrect Program.java shard router");
     // The router must be a real top-level member, not text inside an open
     // comment, method or initializer. Preserve the full helper text untouched.
     const state={depth:1,floor:1,comment:false,escaped:false};
@@ -122,7 +132,7 @@ function read(dir) {
     need(state.depth===1 && !state.escaped && !state.comment,"invalid Program.java helper boundary");
     const stable=program.slice();
     stable[4]="  public static final int BLOCKS=<validated count>;";
-    stable[router]="  static int run(Game g,int k) {"+preserve+"<validated shard router>}";
+    stable.splice(router,routerLines,"  static int run(Game g,int k) {"+preserve+"<validated shard router>}");
     const ancillary=new Map([["Program.java",hash(stable.join("\n"))]]);
     for(const name of names) {
         if(name==="Program.java" || /^JavaBlock\d+\.java$/.test(name)) continue;
@@ -130,8 +140,11 @@ function read(dir) {
     }
     return {hash:romHash[1],keys,exact,ancillary};
 }
-function compareAdditiveJavaRetention(base,candidate,{fragmentedThumbRegistrationSha256}={}) {
-    const before=read(base), after=read(candidate), allowed=[];
+function compareAdditiveJavaRetention(base,candidate,{fragmentedThumbRegistrationSha256,fragmentedThumbEntryHook=false}={}) {
+    need(typeof fragmentedThumbEntryHook==="boolean","invalid fragmented Thumb entry hook selector");
+    need(!fragmentedThumbEntryHook || fragmentedThumbRegistrationSha256!==undefined,
+        "fragmented Thumb entry hook requires a pre-verified registration SHA-256");
+    const before=read(base), after=read(candidate,fragmentedThumbEntryHook), allowed=[];
     if(fragmentedThumbRegistrationSha256!==undefined) {
         need(typeof fragmentedThumbRegistrationSha256==="string" &&
              /^[a-f0-9]{64}$/.test(fragmentedThumbRegistrationSha256),
@@ -147,15 +160,18 @@ function compareAdditiveJavaRetention(base,candidate,{fragmentedThumbRegistratio
         name==="added" || !Array.isArray(values) ||
         (name==="addedAncillaryJava"?values.every(p=>allowed.includes(p)):values.length===0));
     return {...result,...(allowed.length?{approvedNewRegistration:registration}:{}),
+        ...(fragmentedThumbEntryHook?{verifiedEntryHook:true}:{}),
         retained,additive:retained && result.added.length>0};
 }
 if(require.main===module) {
     try {
-        const [base,candidate,flag,digest,...rest]=process.argv.slice(2);
+        const [base,candidate,flag,digest,entry,...rest]=process.argv.slice(2);
         need(base && candidate && !rest.length &&
-            (flag===undefined || flag==="--fragmented-thumb-registration-sha256" && digest!==undefined),
-            "usage: node tools/check-additive-java-retention.js BASELINE_JAVA CANDIDATE_JAVA [--fragmented-thumb-registration-sha256 SHA256]");
-        const result=compareAdditiveJavaRetention(base,candidate,{fragmentedThumbRegistrationSha256:digest});
+            (flag===undefined || flag==="--fragmented-thumb-registration-sha256" && digest!==undefined) &&
+            (entry===undefined || entry==="--fragmented-thumb-entry-hook"),
+            "usage: node tools/check-additive-java-retention.js BASELINE_JAVA CANDIDATE_JAVA [--fragmented-thumb-registration-sha256 SHA256 [--fragmented-thumb-entry-hook]]");
+        const result=compareAdditiveJavaRetention(base,candidate,{fragmentedThumbRegistrationSha256:digest,
+            fragmentedThumbEntryHook:entry!==undefined});
         process.stdout.write(JSON.stringify(result,null,2)+"\n");
         process.exitCode=result.additive?0:1;
     } catch(error) {

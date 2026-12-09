@@ -34,6 +34,15 @@ if(process.argv.includes("--prove-thumb-add-pc-slice")){
 // 1. LECTURA DEL ROM
 // ---------------------------------------------------------------------------
 
+if(process.argv.includes("--prove-rooted-fragmented-wram")){
+  if(typeof process.versions?.node!=="string")throw Error("--prove-rooted-fragmented-wram requiere Node");
+  require("./staged-rooted-wram").run(__filename,process.argv.slice(2));
+  process.exit(0);
+}
+const wramBase=process.argv.includes("--rooted-fragmented-wram-unpublished-base");
+const wramTrial=process.argv.includes("--rooted-fragmented-wram-unpublished-trial");
+if(wramBase&&wramTrial)throw Error("Etapas WRAM incompatibles");
+const rootedWram=wramBase||wramTrial?require("./staged-rooted-wram"):null;
 const closedCalledThumbCli=(process.argv.includes("--closed-thumb-called-crt-copy")||
   process.argv.includes("--closed-thumb-called-crt-elf"))?
   require("./closed-thumb-called-crt-cli"):null;
@@ -43,6 +52,7 @@ const maxBlocks = parseInt(process.argv[3] || "20000", 10);
 const rom = fs.readFileSync(romPath);
 const javaPos = process.argv.indexOf("--java-dir");
 const javaDir = javaPos < 0 ? null : process.argv[javaPos + 1];
+if(rootedWram)rootedWram.requireStageOutput(javaDir,wramBase?"base":"trial");
 const noCartridge = process.argv.includes("--no-cartridge");
 const headlessQuiet=process.argv.includes("--headless-quiet-checkpoints");
 if(headlessQuiet&&(!noCartridge||!javaDir))
@@ -5694,8 +5704,13 @@ ${musicSource}
   }
   if(calledThumb?.status==="staged-called-crt-copy")
     blocks.splice(0,blocks.length,...calledThumb.blocks);
+  if(wramBase)rootedWram.captureStock(rom,blocks,javaDir);
+  const wramPlan=wramTrial?rootedWram.trial(rom,blocks,javaDir,maxBlocks):null;
+  const wramAdmitted=wramPlan?.status==="candidate-rooted-fragmented-java-plan";
+  if(wramAdmitted)blocks.splice(0,blocks.length,...wramPlan.blocks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted);
+  if(wramAdmitted)rootedWram.emitRegistration(javaDir,wramPlan);
   if(quietModule){
     const programFile=path.join(javaDir,"Program.java");
     fs.writeFileSync(programFile,quietModule.emitProgramField(fs.readFileSync(programFile,"utf8"),quietCounts));
