@@ -40,6 +40,9 @@ try{
     emit(gen,rom,reset,rows,true,false);
     fs.writeFileSync(source,`
 package com.gba2apk.game;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 final class HBlankVideoDmaProbe {
   static final int SRC=0x02040000, DISP=0x04000004, LINE=0x04000006, IF=0x04000202;
   static int scenarios,checks;
@@ -126,8 +129,56 @@ final class HBlankVideoDmaProbe {
     }
     scenarios++;
   }
-  public static void main(String[] args){
+  static void roundTrip(boolean thumb,int ch,int width,boolean palette) throws Exception {
+    int dest=(palette?0x05000000:0x06000000)+16,
+        mirror=dest+(palette?0x400:0x20000),base=0x040000b0+12*ch,
+        first=16,beats=3,bytes=width*beats,irq=1<<(8+ch);
+    Game g=new Game(new byte[0]);
+    for(int i=0;i<64;i++)g.wb(SRC+i,lane(i));
+    for(int i=-2;i<bytes+2;i+=2)g.wh(dest+i,0xa5a5);
+    put(g,thumb,4,base,SRC+first);
+    put(g,thumb,4,base+4,mirror);
+    put(g,thumb,2,base+8,beats);
+    put(g,thumb,2,base+10,0xd260|(width==4?0x400:0));
+    g.stepLogicFrame(12000);
+    eq(g.frames(),1,"save at real frame boundary");
+    memory(g,dest,mirror,first,bytes);
+    eq(g.rh(IF),irq,"first DMA IRQ");
+    g.wh(IF,irq);
+    Path begin=Files.createTempFile("dma-f1-",".bin"),
+         expected=Files.createTempFile("dma-f2-",".bin"),
+         actual=Files.createTempFile("dma-resumed-",".bin");
+    try{
+      Headless.checkpointOutsideRaster(g,begin,true);
+      g.stepLogicFrame(12000);
+      memory(g,dest,mirror,first+bytes,bytes);
+      eq(g.rh(IF),irq,"second DMA IRQ");
+      Headless.checkpointOutsideRaster(g,expected,true);
+      for(boolean same:new boolean[]{true,false}){
+        Game resumed=same?g:new Game(new byte[0]);
+        Headless.checkpointOutsideRaster(resumed,begin,false);
+        eq(resumed.frames(),1,"restored frame");
+        eq(resumed.rh(IF),0,"restored acknowledgment");
+        memory(resumed,dest,mirror,first,bytes);
+        resumed.stepLogicFrame(12000);
+        eq(resumed.frames(),2,"resumed frame");
+        eq(resumed.rh(IF),irq,"resumed DMA IRQ");
+        memory(resumed,dest,mirror,first+bytes,bytes);
+        Headless.checkpointOutsideRaster(resumed,actual,true);
+        eq(Arrays.equals(Files.readAllBytes(actual),Files.readAllBytes(expected))?1:0,1,
+            "complete F2 checkpoint equals continuous run");
+      }
+    }finally{Files.deleteIfExists(begin);Files.deleteIfExists(expected);Files.deleteIfExists(actual);}
+    scenarios++;
+  }
+  public static void main(String[] args) throws Exception {
     if(!Program.NO_CARTRIDGE)throw new AssertionError("detached run required");
+    if(args.length!=0&&args[0].equals("checkpoint")){
+      for(boolean thumb:new boolean[]{false,true})for(int ch=0;ch<4;ch++)
+        for(int width:new int[]{2,4})for(boolean palette:new boolean[]{false,true})roundTrip(thumb,ch,width,palette);
+      System.out.println("Detached VBlank DMA checkpoint: "+scenarios+" scenarios, "+checks+" checks");
+      return;
+    }
     boolean vblank=args.length!=0;
     for(boolean thumb:new boolean[]{false,true})for(int ch=0;ch<4;ch++)for(int width:new int[]{2,4})
       for(boolean palette:new boolean[]{false,true})for(boolean repeat:new boolean[]{false,true})
@@ -138,8 +189,9 @@ final class HBlankVideoDmaProbe {
 }
 `);
     run(["-Xmx260m","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
-        "-d",cls,...files(gen),...files(path.join(root,"java/src/com/gba2apk/game")),source]);
+        "-d",cls,...files(gen),...files(path.join(root,"java/src/com/gba2apk/game")),path.join(root,"java/tests/Headless.java"),source]);
     const args=["-Xmx128m","-cp",cls,"com.gba2apk.game.HBlankVideoDmaProbe"];
     console.log(run(args));
     console.log(run([...args,"vblank"]));
+    console.log(run([...args,"checkpoint"]));
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
