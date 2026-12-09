@@ -1480,6 +1480,10 @@ function armFlow(instr, addr) {
   // Predication keeps the sequential path as well as the taken edge.
   if(cond!==15&&(instr&0x0fffffff)===0x012fff1f)
     return {term:AL?"uncond":null,succ:[(addr+8)>>>0]};
+  // Unshifted, non-S MOV pc,pc uses that same PC value and preserves ARM.
+  // Do not infer a mode or address for SPSR restore or a register shift.
+  if(cond!==15&&(instr&0x0fffffff)===0x01a0f00f)
+    return {term:AL?"uncond":null,succ:[(addr+8)>>>0]};
   // ADD/SUB pc,pc,#imm derives a closed address from the architectural
   // ARM PC. An S form may restore T from SPSR: retain both aligned slices
   // for the Java backend and leave the mode switch to instruction semantics.
@@ -1557,6 +1561,9 @@ function thumbFlow(half, next) {
   }
   if ((h & 0xFC00) === 0x4400 && ((h >> 8) & 3) === 3 && ((h >> 7) & 1) === 0)
     return { term: "dyn" };                            // BX (AL siempre)
+  // High-register MOV pc,pc reads the halfword's PC (+4), not the
+  // word-aligned literal base, and keeps the target in Thumb mode.
+  if(h===0x46ff)return {term:"uncond",target:t=>(t+4)>>>0,targetKind:"pc-derived"};
   if ((h & 0xFC00) === 0x4400 &&
       [0,2].includes((h >>> 8) & 3) && ((h & 7) | ((h >>> 4) & 8)) === 15)
     return { term: "dyn" };                            // ADD/MOV pc (high register)
@@ -2095,7 +2102,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         const t = fl.target(a) >>> 0;
         if (t >= ROM_BASE && inRom(t - ROM_BASE)) {
           const conditional=!fl.term&&(half&0xf000)===0xd000;
-          succs.push(directEdge(t&~1,true,a,conditional,"encoded-target",conditional?half>>>8&15:null));
+          succs.push(directEdge(t&~1,true,a,conditional,fl.targetKind??"encoded-target",conditional?half>>>8&15:null));
         }
         else if(auditPath)auditExternal.push({site:a,target:t|1,kind:"direct-outside-rom"});
       }

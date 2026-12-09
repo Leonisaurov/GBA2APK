@@ -179,6 +179,15 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
     const directLink=(from,fall)=>({14:fall,linkedCall:from});
     const linkOf=(state,reg)=>reg===14?state.linkedCall:state.copiedLinks?.[reg];
     function transfer(key,reg,registers,mode){
+        if(reg===15){
+            // R15 here is the architectural PC operand, not a register
+            // provenance fact. MOV stays in the executing instruction set;
+            // BX selects ARM here because the pipeline address is even.
+            const thumb=!!(key&1),pc=(key&~1)+(thumb?4:8),move=mode!==undefined;
+            const target=move&&thumb?tagged(pc,true):(pc&~3)>>>0;
+            next(target,key,move?"architectural-pc-mov":"architectural-pc-bx",registers);
+            return;
+        }
         const raw=registers[reg];
         if(raw===undefined){opaque(key,"unsupported-rooted-transfer",key);return;}
         const move=mode!==undefined;
@@ -218,7 +227,7 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 next(tagged(p+4+2*signed(op&255,8),true),key,"thumb-bcc",registers);
                 next(fall,key,"predicated-fallthrough",registers);
             }else if((op&0xff87)===0x4700)transfer(key,(op>>>3)&15,registers);
-            else if((op&0xff87)===0x4687&&(op>>>3&15)!==15)
+            else if((op&0xff87)===0x4687)
                 transfer(key,(op>>>3)&15,registers,true);
             else if((op&0xf800)===0x4800){
                 const pool=((p+4)&~3)+4*(op&255);
@@ -377,7 +386,7 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
             const imm=armImmediate(op),subtract=(op&0x0fff0000)===0x024f0000;
             next(fall,key,"sequential",set(registers,(op>>>12)&15,p+8+(subtract?-imm:imm)));
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
-        }else if(cond<15&&(op&0x0ffffff0)===0x01a0f000&&(op&15)!==15){
+        }else if(cond<15&&(op&0x0ffffff0)===0x01a0f000){
             transfer(key,op&15,registers,false);
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(((op&0xffff0ff0)>>>0)===0xe1a00000&&(op>>>12&15)!==15&&(op&15)!==15){

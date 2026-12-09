@@ -268,6 +268,7 @@ jobs:
           node --version
           java -version
           node tools/tests/rooted-rom-cfg.js
+          node tools/tests/pc-self-flow.js
           node tools/tests/thumb-bl-continuation-witness.js
           node tools/tests/late-thumb-leaf-candidate.js --jvm
           node tools/tests/natural-cap-thumb-leaf.js --jvm

@@ -44,6 +44,46 @@ function fixture(offset,{branch="conditional",negativePool=false}={}){
 }
 const rooted=(r,key)=>r.rootedExamples.some(e=>e.key===key);
 const unresolved=(r,key,reason)=>r.unresolvedExamples.some(e=>e.key===key&&e.reason===reason);
+
+// Full-width ARM and both Thumb halfword phases. Thumb MOV preserves its
+// mode and halfword phase; BX instead switches to a word-aligned ARM
+// entry. A valid synthetic stamp after the transfer is not reachability.
+const architecturalMovCli=[];
+for(const offset of [0x20,0x460]){
+    for(const thumb of [false,true])for(const phase of thumb?[0,2]:[0])
+    for(const mechanism of ["mov","bx"])for(const predicated of thumb?[false]:[false,true]){
+        const x=fixture(offset),site=thumb?x.thumb+phase:x.root;
+        const staysThumb=thumb&&mechanism==="mov",sourceKey=site+Number(thumb),
+            target=thumb?staysThumb?site+4:site-phase+4:site+8,branchKey=target+Number(staysThumb),
+            fall=site+(thumb?2:4),fallKey=fall+Number(thumb);
+        if(thumb)x.w(x.pool,sourceKey);
+        const op=thumb?mechanism==="mov"?0x46ff:0x4778:
+            (predicated?0x10000000:0xe0000000)|(mechanism==="mov"?0x01a0f00f:0x012fff1f);
+        (thumb?x.h:x.w)(site,op);
+        (thumb?x.thumbB:x.armB)(fall,fall);
+        (staysThumb?x.thumbB:x.armB)(target,target);
+        if(mechanism==="mov")architecturalMovCli.push({rom:Buffer.from(x.rom),sourceKey,branchKey,fallKey,predicated});
+        const transfer=x.row(site,thumb,[site,fall]),targetRow=x.row(target,staysThumb,[target]);
+        const blocks=[...(thumb?[x.blocks[0]]:[]),transfer,targetRow];
+        for(const sparseInventory of [false,true]){
+            const result=analyze(x.rom,x.root,blocks,{sparseInventory});
+            assert.equal(result.status,"closed-within-model");
+            assert.deepEqual(result.rootedExamples.find(a=>a.key===branchKey),
+                {key:branchKey,from:sourceKey,kind:"architectural-pc-"+mechanism,width:staysThumb?2:4});
+            assert.equal(rooted(result,fallKey),predicated);
+            assert.equal(result.indirectEdges,thumb?1:0); // entry veneer is the only register edge
+            assert.equal(result.admission,false);
+            const missing=analyze(x.rom,x.root,blocks.slice(0,-1),{sparseInventory});
+            assert(unresolved(missing,branchKey,"missing-decoded-entry"));
+            (thumb?x.h:x.w)(site,thumb?mechanism==="mov"?0x4687:0x4700:
+                mechanism==="mov"?0xe1a0f000:0xe12fff10); // unknown R0, not PC
+            const dynamic=analyze(x.rom,x.root,blocks,{sparseInventory});
+            assert(unresolved(dynamic,sourceKey,"unsupported-rooted-transfer"));
+            assert(!rooted(dynamic,branchKey));
+            (thumb?x.h:x.w)(site,op);
+        }
+    }
+}
 for(const offset of [0,0x440]){
     const x=fixture(offset,{negativePool:offset!==0});
     const r=analyze(x.rom,x.root,x.blocks);
@@ -707,6 +747,19 @@ for(const [off,thumb] of [[0,false],[0x440,true]]){
 }
 const root=fs.mkdtempSync(path.join(os.tmpdir(),"rooted-rom-cfg-"));
 try{
+    for(const [i,f] of architecturalMovCli.entries()){
+        const stem=path.join(root,"architectural-mov-"+i),rom=stem+".gba",report=stem+".json";
+        fs.writeFileSync(rom,f.rom);
+        const run=spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"32","--java-dir",stem,
+            "--no-cartridge","--profile",path.join(__dirname,"..","profile-empty.json"),"--audit",report,
+            "--audit-rooted-rom-cfg"],{encoding:"utf8"});
+        assert.equal(run.status,0,run.stderr);
+        const cfg=JSON.parse(fs.readFileSync(report,"utf8")).codeDiscovery.rootedRomCfg;
+        assert.equal(cfg.status,"closed-within-model",JSON.stringify(cfg));
+        assert(cfg.rootedExamples.some(e=>e.key===f.branchKey&&e.from===f.sourceKey&&e.kind==="architectural-pc-mov"));
+        assert.equal(rooted(cfg,f.fallKey),f.predicated);
+        assert.equal(cfg.admission,false);
+    }
     for(const offset of [0,0x440]){
         const profile=path.join(root,"empty.json");
         fs.writeFileSync(profile,JSON.stringify({seeds:[],relocations:[]}));
@@ -952,4 +1005,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 51 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares, ARM/Thumb indexed word tables, and ARM/Thumb LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 59 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, architectural PC operands and mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares, ARM/Thumb indexed word tables, and ARM/Thumb LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");

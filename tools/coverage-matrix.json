@@ -51,6 +51,7 @@
         "bus-oracle",
         "block-oracle",
         "arm-block-runtime-parity",
+        "architectural-pc-dispatch",
         "banked-register-transfers",
         "psr-modes"
       ],
@@ -63,6 +64,7 @@
       "domain": "Code discovery, PC-relative literals, indirect branches, initialized RAM and executable relocations",
       "gates": [
         "rooted-control-flow",
+        "architectural-pc-dispatch",
         "static-frontier-summary",
         "immutable-rom-ownership",
         "generated-arm-edge-harness",
@@ -294,6 +296,9 @@
     }
   ],
   "gates": {
+    "architectural-pc-dispatch": {
+      "node": "tools/tests/pc-self-flow.js"
+    },
     "rooted-control-flow": {
       "node": "tools/tests/rooted-rom-cfg.js",
       "quick": true
