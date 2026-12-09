@@ -280,6 +280,7 @@ jobs:
           node tools/tests/thumb-cpuset-transfer-receipt.js
           node tools/tests/coverage-evidence.js
           node tools/tests/detached-immediate-video-dma.js
+          node tools/tests/detached-hblank-video-dma.js
           node tools/tests/detached-dma-source-latch.js
           node tools/tests/emitted-rom-provenance-interval.js
           node tools/tests/check-detached-dispatch-delta.js
