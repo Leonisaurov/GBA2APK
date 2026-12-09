@@ -13,15 +13,20 @@ const run=args=>{
     return a.stdout.trim();
 };
 const files=d=>fs.readdirSync(d).filter(f=>f.endsWith(".java")).map(f=>path.join(d,f));
-const reset=0x080000c0,arm=0x08000100,thumb=0x08000200;
+const reset=0x08000300,arm=0x08000100,thumb=0x08000200;
 const armOps=[0xe5c10000,0xe1c100b0,0xe5810000],thumbOps=[0x7008,0x8008,0x6008];
 const fix=x=>x.replaceAll("goto gba_dispatch;","return;");
 try{
     const gen=path.join(temp,"gen"),cls=path.join(temp,"classes"),source=path.join(temp,"HBlankVideoDmaProbe.java");
     const rom=Buffer.alloc(0x400,0xff),rows=[];
     const add=(key,lines)=>rows.push({key,lines:lines.map(fix),ninstr:lines.length,succs:[]});
-    rom.writeUInt32LE(0xeafffffe,reset&0xffffff);
-    add(reset,[translateARM(0xeafffffe,reset)]);
+    const idle=[];
+    for(let i=0;i<32;i++){
+        const at=reset+4*i,op=i===31?0xeaffffdf:0xe1a08008;
+        rom.writeUInt32LE(op,at&0xffffff);
+        idle.push(translateARM(op,at));
+    }
+    add(reset,idle);
     armOps.forEach((op,i)=>{
         const at=arm+8*i;
         rom.writeUInt32LE(op,at&0xffffff);rom.writeUInt32LE(0xe12fff1e,(at+4)&0xffffff);
@@ -57,7 +62,7 @@ final class HBlankVideoDmaProbe {
       eq(g.rb(mirror+off),expected,"mirrored video lane");
     }
   }
-  static void scenario(boolean thumb,int channel,int width,boolean palette,boolean repeat,boolean irq,int setup,boolean active){
+  static void scenario(boolean thumb,int channel,int width,boolean palette,boolean repeat,boolean irq,int setup,boolean active,boolean vblank){
     Game g=new Game(new byte[0]);
     int dst=(palette?0x05000000:0x06000000)+16,
         mirror=dst+(palette?0x400:0x20000),base=0x040000b0+12*channel,
@@ -66,7 +71,7 @@ final class HBlankVideoDmaProbe {
     for(int i=-2;i<bytes+2;i+=2)g.wh(dst+i,0xa5a5);
     put(g,thumb,4,base,SRC+first+width-1);
     put(g,thumb,4,base+4,mirror+1);
-    int control=0x2000|0x60|(repeat?0x200:0)|(width==4?0x400:0)|(irq?0x4000:0)|(active?0x8000:0);
+    int control=(vblank?0x1000:0x2000)|0x60|(repeat?0x200:0)|(width==4?0x400:0)|(irq?0x4000:0)|(active?0x8000:0);
     if(setup==0)put(g,thumb,4,base+8,(control<<16)|beats);
     else{
       put(g,thumb,2,base+8,beats);
@@ -79,23 +84,28 @@ final class HBlankVideoDmaProbe {
     }
     memory(g,dst,mirror,-1,bytes);
     eq(g.rh(IF),0,"not immediate");
-    int[] phase={0};
+    int[] phase={0}, preFirst={0};
     g.blockObserver=key->{
       int line=g.rh(LINE),status=g.rh(DISP);
-      int hit=(status&2)==0?-1:line;
-      if(phase[0]==0&&hit==0){
+      int hit=(status&(vblank?1:2))==0?-1:line;
+      int firstLine=vblank?160:0;
+      if(vblank&&phase[0]==0&&line==159&&preFirst[0]++==0){
+        memory(g,dst,mirror,-1,bytes);
+        eq(g.rh(IF),0,"no DMA on preceding HBlanks");
+      }
+      if(phase[0]==0&&hit==firstLine){
         memory(g,dst,mirror,active?first:-1,bytes);
         eq(g.rh(IF),active&&irq?mask:0,"first HBlank IRQ");
         eq(g.rh(base+10)&0x8000,active&&repeat?0x8000:0,"retire or repeat after line 0");
         g.wh(IF,mask);
         phase[0]=1;
       }
-      if(phase[0]==1&&line==1&&hit<0){
+      if(phase[0]==1&&line==(vblank?0:1)&&hit<0){
         memory(g,dst,mirror,active?first:-1,bytes);
         eq(g.rh(IF),0,"IRQ acknowledged before line 1");
         phase[0]=2;
       }
-      if(phase[0]==2&&hit==1){
+      if(phase[0]==2&&hit==(vblank?160:1)){
         memory(g,dst,mirror,!active?-1:repeat?first+bytes:first,bytes);
         eq(g.rh(IF),active&&repeat&&irq?mask:0,"second HBlank IRQ");
         eq(g.rh(base+10)&0x8000,active&&repeat?0x8000:0,"after line 1");
@@ -103,21 +113,33 @@ final class HBlankVideoDmaProbe {
         throw new TwoTransfers();
       }
     };
-    try{g.stepLogicFrame(3000);throw new AssertionError("observer missed second HBlank");}
-    catch(TwoTransfers done){eq(phase[0],2,"ordered transfer phases");}
+    try{
+      g.stepLogicFrame(vblank?12000:3000);
+      if(vblank){
+        eq(g.frames(),1,"first full frame");
+        g.stepLogicFrame(12000);
+      }
+      throw new AssertionError("observer missed second transfer window");
+    }catch(TwoTransfers done){
+      eq(phase[0],2,"ordered transfer phases");
+      if(vblank)eq(preFirst[0]>0?1:0,1,"preceding visible line observed");
+    }
     scenarios++;
   }
   public static void main(String[] args){
     if(!Program.NO_CARTRIDGE)throw new AssertionError("detached run required");
+    boolean vblank=args.length!=0;
     for(boolean thumb:new boolean[]{false,true})for(int ch=0;ch<4;ch++)for(int width:new int[]{2,4})
       for(boolean palette:new boolean[]{false,true})for(boolean repeat:new boolean[]{false,true})
-        for(int setup=0;setup<3;setup++)scenario(thumb,ch,width,palette,repeat,(setup&1)==0,setup,true);
-    for(boolean thumb:new boolean[]{false,true})for(int ch=0;ch<4;ch++)scenario(thumb,ch,4,true,true,true,2,false);
-    System.out.println("Detached HBlank video DMA: "+scenarios+" scenarios, "+checks+" checks");
+        for(int setup=0;setup<3;setup++)scenario(thumb,ch,width,palette,repeat,(setup&1)==0,setup,true,vblank);
+    for(boolean thumb:new boolean[]{false,true})for(int ch=0;ch<4;ch++)scenario(thumb,ch,4,true,true,true,2,false,vblank);
+    System.out.println("Detached "+(vblank?"VBlank":"HBlank")+" video DMA: "+scenarios+" scenarios, "+checks+" checks");
   }
 }
 `);
     run(["-Xmx260m","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
         "-d",cls,...files(gen),...files(path.join(root,"java/src/com/gba2apk/game")),source]);
-    console.log(run(["-Xmx128m","-cp",cls,"com.gba2apk.game.HBlankVideoDmaProbe"]));
+    const args=["-Xmx128m","-cp",cls,"com.gba2apk.game.HBlankVideoDmaProbe"];
+    console.log(run(args));
+    console.log(run([...args,"vblank"]));
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
