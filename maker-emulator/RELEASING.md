@@ -5,9 +5,10 @@ only source, tests that generate their own fixtures, notices and licenses. Never
 stage ROMs, saves, keystores, build output or credentials. Public Release assets
 are exactly `GBA2APK-Maker.apk` and `GBA2APK-Maker.apk.sha256`.
 
-The root repository workflow `.github/workflows/maker-release.yml` runs on a
-`maker-vX.Y.Z` tag and verifies that its APK shows the same version. The tag
-should address the exact public source commit, after source review. Do not retag
+A release tag `maker-vX.Y.Z` should address the exact public source commit,
+after source review. Both publication routes verify that the APK shows the
+version encoded in that tag. Pushing the tag does not start the optional
+protected signing workflow. Do not retag
 a published version: increment the Android version code and version name for the
 next release. Restrict who can create/update/delete `maker-v*` in a tag ruleset.
 
@@ -31,10 +32,19 @@ gh release create "$GITHUB_REF_NAME" -R Leonisaurov/GBA2APK --verify-tag \
   GBA2APK-Maker.apk GBA2APK-Maker.apk.sha256
 ```
 
-Verify both draft assets against the local files (REST SHA-256 digests or
-download/compare), then publish the draft without making it the repository
-default latest release. The workflow deliberately will not overwrite an
-existing release. An incomplete failed draft requires owner inspection; do not
+Dispatch the normal publication workflow on `main` with the draft tag, its
+exact source commit and the local APK's SHA-256:
+
+```sh
+SOURCE_SHA="$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
+APK_SHA256="$(sha256sum GBA2APK-Maker.apk | cut -d ' ' -f 1)"
+gh workflow run maker-publish-signed.yml --repo Leonisaurov/GBA2APK --ref main \
+  -f tag="$GITHUB_REF_NAME" -f target_sha="$SOURCE_SHA" -f apk_sha256="$APK_SHA256"
+```
+
+This route verifies the exact source and both draft assets before publishing
+without making Maker the repository's default latest release. The signing key
+stays off GitHub. An incomplete failed draft requires owner inspection; do not
 publish or replace it blindly.
 
 ## Optional protected signing environment
@@ -45,11 +55,18 @@ keystore as single-line base64 secret `MAKER_RELEASE_KEYSTORE_B64`, its password
 as secret `MAKER_RELEASE_KEY_PASS`, and public SHA-256 certificate fingerprint as
 variable `MAKER_RELEASE_CERT_SHA256`. Optionally set `MAKER_RELEASE_KEY_ALIAS`
 (default `maker`). Do not paste the key into chat or add it to git or an artifact.
-The signing build and verified tag push are distinct permissions; the GitHub
-connector's read-only release endpoint cannot publish a binary. A push performed
-by another workflow's `GITHUB_TOKEN` may not trigger this workflow; use an
-authorized human/App push, or dispatch it on the tag after the workflow exists
-on the default branch.
+The optional `.github/workflows/maker-release.yml` only runs by manual
+dispatch on the tag. The workflow must exist on the default branch and the
+selected tag must point to the reviewed source containing the manual-only
+workflow. After pushing that tag, an authorized publisher can dispatch:
+
+```sh
+gh workflow run maker-release.yml --repo Leonisaurov/GBA2APK --ref "$GITHUB_REF_NAME"
+```
+
+Select the tag rather than a branch in GitHub Actions. Do not run this route
+for a release already created via the normal signed-draft path; the workflow
+deliberately will not overwrite it.
 
 This configuration is deliberately absent by default and the job will refuse
 to publish rather than generate a new key or change certificate. No authenticated
@@ -61,4 +78,4 @@ from untested CI runs.
 
 References: [GitHub releases](https://docs.github.com/en/rest/releases/releases),
 [release assets and digests](https://docs.github.com/en/rest/releases/assets),
-[workflow token behavior](https://docs.github.com/en/actions/how-tos/security-for-github-actions/security-guides/automatic-token-authentication).
+[manual workflow dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
