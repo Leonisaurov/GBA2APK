@@ -18,7 +18,7 @@ final class CheatIndex {
             this.sha=sha;this.source=source;this.aliases=aliases;
         }
         boolean matches(Cart c){
-            return c!=null&&code.equals(c.code)&&revision==c.rev&&size==c.size&&sha.equals(c.sha);
+            return c!=null&&sha!=null&&code.equals(c.code)&&revision==c.rev&&size==c.size&&sha.equals(c.sha);
         }
     }
     static final class Cart {
@@ -41,7 +41,19 @@ final class CheatIndex {
         new Edition("Pokémon Emerald","BPEE","Inglés",0,16777216,CheatCatalog.US,
             "https://gamehacking.org/game/5630","pokemon esmeralda ingles english usa europe"),
         new Edition("Pokémon Edición Esmeralda","BPES","Español",0,16777216,CheatCatalog.ES,
-            "https://gamehacking.org/game/5623","pokemon emerald espanol spanish espana spain")
+            "https://gamehacking.org/game/5623","pokemon emerald espanol spanish espana spain"),
+        new Edition("Pokémon Version Émeraude","BPEF","Francés",0,16777216,
+            "e79b40e6189550b4870b06918a5c59e04d3a2e1d7c92718aeda92181201f51e4",
+            "https://gamehacking.org/game/5647","pokemon emerald esmeralda france french francais"),
+        new Edition("Pocket Monsters Emerald","BPEJ","Japonés",0,16777216,
+            "33f5610b9186b4add09fef68895deb00f552b997b3d133b5a961e5123506343c",
+            "https://gamehacking.org/game/5611","pokemon esmeralda japan japon japanese"),
+        // Discovery only: the inspected board records do not include a
+        // SHA-256 for these entries. Never claim an exact match for them.
+        new Edition("Pokémon Smaragd-Edition","BPED","Alemán",0,16777216,null,
+            "https://gamehacking.org/game/5646","pokemon emerald esmeralda alemania deutsch germany"),
+        new Edition("Pokémon Versione Smeraldo","BPEI","Italiano",0,16777216,null,
+            "https://gamehacking.org/game/5657","pokemon emerald esmeralda italia italy")
     );
 
     static Edition installed(Cart cart){

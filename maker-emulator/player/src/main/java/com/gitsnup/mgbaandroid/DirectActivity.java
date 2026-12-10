@@ -338,7 +338,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         final int start=candy?4:3;
         final String[] labels=new String[start+cheatEnabled.length];
         labels[0]="Buscar por juego, código o edición";
-        labels[1]="Importar lista RetroArch (.cht)";
+        labels[1]="Importar de RetroArch o mGBA";
         labels[2]="Importar catálogo local (.tsv)";
         if(candy)labels[3]="Añadir a la bolsa · experimental";
         for(int i=0;i<cheatEnabled.length;i++){
@@ -421,7 +421,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private void showCheatEdition(CheatIndex.Edition e){
         boolean same=e.matches(cheatCart);
         java.util.List<CheatCatalog.Entry> entries=same?CheatCatalog.suggested(cheatCart):java.util.Collections.emptyList();
-        String explanation=!same?"Esta edición no coincide con tu ROM instalada. Sus trucos no se pueden guardar aquí.":
+        String explanation=!same?"No pude confirmar una coincidencia exacta con la ROM instalada. Esta ficha externa no aplica trucos.":
             entries.isEmpty()?"Esta es tu edición. No hay códigos incorporados para esta variante; puedes consultar la ficha o importar un archivo que corresponda a ella.":
             "Esta edición coincide con tu ROM. Las sugerencias se guardan desactivadas.";
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(e.title+" · "+e.language+" · "+e.code)
@@ -429,7 +429,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             .setNeutralButton("Ver ficha en GameHacking",(d,w)->openCheatSource(e.source));
         if(!entries.isEmpty())dialog.setPositiveButton("Ver sugerencias",(d,w)->showCheatChoices(entries,
             "Trucos sugeridos · "+cheatIdentity,true));
-        else if(same)dialog.setPositiveButton("Importar .cht",(d,w)->beginCheatImport());
+        else if(same)dialog.setPositiveButton("Importar colección",(d,w)->beginCheatImport());
         dialog.show();
     }
     private void openCheatSource(String url){
@@ -437,7 +437,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         catch(android.content.ActivityNotFoundException e){cheatMessage("No encontré un navegador");}
     }
     private void beginCheatImport(){
-        new AlertDialog.Builder(this).setTitle("Formato de tu lista .cht")
+        new AlertDialog.Builder(this).setTitle("Formato si el archivo no lo indica")
             .setItems(CHEAT_FORMATS,(dialog,format)->pickCheatFile(PICK_CHEATS+format))
             .setNegativeButton("Volver",null).show();
     }
@@ -453,7 +453,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         final Uri uri=data.getData();final int format=request-PICK_CHEATS;
         if(format==CHEAT_FORMATS.length){readCheatList(uri,format);return;}
         new AlertDialog.Builder(this).setTitle("¿La lista es para esta edición?")
-            .setMessage("El archivo .cht no acredita la región ni la revisión. Comprueba que es para la ROM instalada. Ningún código se activará al importarlo.")
+            .setMessage("Las listas de RetroArch y mGBA no acreditan la región ni la revisión. Comprueba que es para la ROM instalada. Ningún código se activará al importarlo.")
             .setPositiveButton("Mostrar lista",(d,w)->readCheatList(uri,format)).setNegativeButton("Cancelar",null).show();
     }
     private void readCheatList(Uri uri,int format){
@@ -469,7 +469,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     else showCheatChoices(entries,catalog?"Catálogo local · tu edición":"Trucos del archivo",false);
                 });
             }catch(IOException|SecurityException ex){
-                runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())cheatMessage(catalog?"No pude leer el catálogo .tsv":"No pude leer la lista .cht");});
+                runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())cheatMessage(catalog?"No pude leer el catálogo .tsv":"No pude leer la colección");});
             }
         },"LocalCheatImport").start();
     }

@@ -12,6 +12,7 @@ final class CheatCatalog {
     static final String SOURCE="https://github.com/libretro/libretro-database";
     static final String US="a9dec84dfe7f62ab2220bafaef7479da0929d066ece16a6885f6226db19085af";
     static final String ES="e32c82bd10f174cf4019123b36f3ef7729105fb6634d9aa6b61413ee5101a55e";
+    private static final Pattern LIBRETRO=Pattern.compile("(?m)^[ \t]*cheats[ \t]*=");
     private static final Pattern FIELD=Pattern.compile("cheat([0-9]{1,4})_(desc|code)\\s*=\\s*\"([^\"]*)\"\\s*");
     static final class Entry {
         final String name,codes,source;
@@ -50,6 +51,10 @@ final class CheatCatalog {
         String s=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(readBytes(in))).toString();
         if(s.startsWith("\uFEFF"))s=s.substring(1);
+        // RetroArch exports can also use leading # comments.
+        String first=s.trim();
+        if((first.startsWith("#")||first.startsWith("!"))&&!LIBRETRO.matcher(s).find())
+            return readMgba(s,format);
         Map<Integer,String> names=new TreeMap<>(),codes=new TreeMap<>();
         Set<Integer> bad=new HashSet<>();
         for(String line:s.split("\r\n|\n|\r")){
@@ -87,6 +92,51 @@ final class CheatCatalog {
             if(result.size()==128)break;
         }
         return result;
+    }
+    // Native mGBA export: # name, optional !disabled/!reset, and explicit
+    // GameShark/Action Replay directives. Only the normal disabled-validation
+    // path may turn one of these entries into a saved group.
+    private static List<Entry> readMgba(String s,int fallback){
+        List<Entry> out=new ArrayList<>();
+        String title=null;
+        StringBuilder codes=new StringBuilder();
+        int next=fallback,current=fallback;
+        boolean invalid=false,blocked=false,after=false;
+        for(String raw:s.split("\r\n|\n|\r")){
+            String line=raw.trim();
+            if(line.isEmpty())continue;
+            if(line.startsWith("#")){
+                appendMgba(out,title,codes,current,invalid);
+                if(out.size()==128)return out;
+                title=line.substring(1).trim();codes.setLength(0);
+                current=next;invalid=blocked;after=false;
+            }else if(line.startsWith("!")){
+                String directive=line.substring(1).trim().toLowerCase(Locale.ROOT);
+                after=true;
+                switch(directive){
+                    case "disabled":break; // Always off in Maker, regardless of the file.
+                    case "reset":next=fallback;blocked=false;break;
+                    case "gsav1":next=1;break;
+                    case "gsav1 raw":next=2;break;
+                    case "parv3":next=3;break;
+                    case "parv3 raw":next=4;break;
+                    default:blocked=true;
+                }
+            }else if(title==null||after||line.length()>128||codes.length()>8192-line.length()-1){
+                invalid=true;
+            }else{
+                if(codes.length()>0)codes.append('\n');
+                codes.append(line);
+            }
+        }
+        appendMgba(out,title,codes,current,invalid);
+        return out;
+    }
+    private static void appendMgba(List<Entry> out,String title,StringBuilder lines,int format,boolean invalid){
+        if(invalid||title==null||title.isEmpty()||title.length()>60||
+            title.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))return;
+        String fixed=CheatInput.normalize(format,lines.toString());
+        if(fixed!=null)out.add(new Entry(title,format,fixed,"mGBA · edición no acreditada por el archivo"));
     }
     private CheatCatalog(){}
 }

@@ -65,3 +65,23 @@ Referencias de estructura: [símbolos BPEE](https://github.com/pret/pokeemerald/
 [grupos del mapa](https://github.com/pret/pokeemerald/blob/master/data/maps/map_groups.json).
 La prueba nativa de escritorio usa tres bolsas sintéticas con reubicación y claves
 distintas y compara toda la memoria. No prueba juego completo ni Android físico.
+
+## Fichas regionales y colecciones mGBA
+
+- La edición francesa BPEF (rev. 0) y la japonesa BPEJ (rev. 0) se comparan
+  localmente con los volcados de referencia documentados:
+  [BPEF, GBHWDB](https://gbhwdb.gekkio.fi/cartridges/AGB-BPEF-0/3615retro-1.html)
+  y [BPEJ, GBHWDB](https://gbhwdb.gekkio.fi/cartridges/AGB-BPEJ-0/fexcollects-1.html)
+  (metadata CC BY-SA 4.0). Sus fichas de [Francia](https://gamehacking.org/game/5647)
+  y [Japón](https://gamehacking.org/game/5611) se abren solo a petición.
+- Las fichas de [Alemania](https://gamehacking.org/game/5646) e
+  [Italia](https://gamehacking.org/game/5657) son enlaces orientativos, no
+  verificaciones de ROM: los registros de placa consultados no publican su
+  SHA-256. No heredan códigos BPEE ni se atribuyen compatibilidad automática.
+- «Importar de RetroArch o mGBA» lee las colecciones de texto oficiales de
+  [mGBA](https://github.com/mgba-emu/mgba/blob/master/src/core/cheats.c)
+  organizadas en grupos `# nombre`. Si el archivo no declara el formato
+  de un grupo, aplica el que seleccionaste. Las directivas conocidas de
+  GameShark/Action Replay fijan el formato de ese grupo. No admite activar,
+  instalar un maestro ni saltar el filtro de RAM al importar. Las directivas
+  no reconocidas no producen grupos importables.

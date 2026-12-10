@@ -30,6 +30,18 @@ public final class CheatCatalogTest {
         require(read("cheat0_desc = \"Prueba\"\ncheat0_code = \"0203f000:12+0203f001:34\"",5).get(0).codes.equals("0203F000:12\n0203F001:34"));
         require(read("cheat0_desc = \"Ejemplo\"\ncheat0_code = \"3203F000+0000+basura\"",0).isEmpty());
         require(read("cheat0_desc = \"Ejemplo\"\ncheat0_code = \"3203F000+0000\"\ncheat0_desc = \"duplicado\"",0).isEmpty());
+        List<CheatCatalog.Entry> mgba=read("\ufeff!disabled\r\n# Poción\r\n8203F000 0001\r\n"
+          +"!PARv3 raw\n# Otro tipo\n0223F000 00003344\n"
+          +"!master\n# directorio no admitido\n0223F000 00005555\n"
+          +"!reset\n# listado incompleto\n8203F000 0005\ntag falso\n"
+          +"# siguiente\n8203F0020006\n",0);
+        require(mgba.size()==3&&mgba.get(0).name.equals("Poción")&&mgba.get(0).format==0);
+        require(mgba.get(1).format==4&&mgba.get(1).codes.equals("0223F000 00003344"));
+        require(mgba.get(2).codes.equals("8203F002 0006")&&mgba.get(2).format==0);
+        require(read("# comentario RetroArch\n"+text.replace("\ufeff",""),0).size()==2);
+        require(read("# sin formato explícito\n8203F000 0001",3).isEmpty());
+        require(read("!GSAv1 raw\n# GSA\n1203F000 00001122",0).get(0).format==2);
+        require(read("!reset\n# VBA\n0203F000:01",5).get(0).format==5);
         try{CheatCatalog.read(new ByteArrayInputStream(new byte[CheatCatalog.MAX_BYTES+1]),0);throw new AssertionError("cap");}
         catch(IOException ok){}
         try{CheatCatalog.read(new ByteArrayInputStream(new byte[]{(byte)0xff}),0);throw new AssertionError("utf8");}

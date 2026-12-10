@@ -13,10 +13,22 @@ public final class CheatIndexTest {
         CheatIndex.Cart es=new CheatIndex.Cart("BPES",0,16777216,CheatCatalog.ES);
         CheatIndex.Cart us=new CheatIndex.Cart("BPEE",0,16777216,CheatCatalog.US);
         List<CheatIndex.Edition> all=CheatIndex.find("  Pokémon  Esmeralda ");
-        ok(all.size()==2);
+        ok(all.size()==6);
         CheatIndex.Edition s=CheatIndex.find("POKEMON Espana").get(0),e=CheatIndex.find("emerald inglés").get(0);
         ok(s.matches(es)&&!s.matches(us)&&e.matches(us)&&!e.matches(es));
         ok(s.source.endsWith("/5623")&&e.source.endsWith("/5630"));
+        CheatIndex.Edition fr=CheatIndex.find("Emeraude francais").get(0), jp=CheatIndex.find("emerald japones").get(0);
+        ok(fr.source.endsWith("/5647")&&jp.source.endsWith("/5611"));
+        CheatIndex.Cart frCart=new CheatIndex.Cart("BPEF",0,16777216,"e79b40e6189550b4870b06918a5c59e04d3a2e1d7c92718aeda92181201f51e4");
+        CheatIndex.Cart jpCart=new CheatIndex.Cart("BPEJ",0,16777216,"33f5610b9186b4add09fef68895deb00f552b997b3d133b5a961e5123506343c");
+        ok(fr.matches(frCart)&&jp.matches(jpCart)&&!fr.matches(jpCart)&&!jp.matches(frCart));
+        ok(CheatIndex.installed(frCart)==fr&&CheatIndex.installed(jpCart)==jp);
+        ok(CheatCatalog.suggested(frCart).isEmpty()&&CheatCatalog.suggested(jpCart).isEmpty());
+        CheatIndex.Edition de=CheatIndex.find("BPED").get(0), it=CheatIndex.find("BPEI").get(0);
+        ok(de.source.endsWith("/5646")&&it.source.endsWith("/5657"));
+        ok(!de.matches(new CheatIndex.Cart("BPED",0,16777216,null))&&
+            !it.matches(new CheatIndex.Cart("BPEI",0,16777216,CheatCatalog.US)));
+
         ok(CheatIndex.find("BPES").size()==1&&CheatIndex.find("BPEE").size()==1&&CheatIndex.find("Rubi").isEmpty());
         ok(!s.matches(new CheatIndex.Cart("BPES",0,16777216,CheatCatalog.US)));
         ok(!s.matches(new CheatIndex.Cart("BPES",1,16777216,CheatCatalog.ES)));
