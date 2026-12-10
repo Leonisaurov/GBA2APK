@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Host-only tests of the Android gate's screenshot, UI, route, and APK fences."""
+import hashlib
+import importlib.util
+from pathlib import Path
+import socket
+import struct
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+
+here=Path(__file__).resolve().parent
+spec=importlib.util.spec_from_file_location("lab",here/"sdk-link-android.py")
+lab=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lab)
+
+
+class Lab(unittest.TestCase):
+    def test_png_all_filters(self):
+        def chunk(name,buf):
+            return struct.pack(">I",len(buf))+name+buf+struct.pack(">I",zlib.crc32(name+buf))
+        def generate(filter_code,color=6):
+            channels=4 if color==6 else 3
+            w,h=24,20
+            field=bytearray()
+            prev=[0]*(w*channels)
+            for y in range(h):
+                row=(list((23,213,19,255)) if color==6 else [23,213,19])*w
+                field.append(filter_code)
+                for j,k in enumerate(row):
+                    a=row[j-channels] if j>=channels else 0
+                    b=prev[j]; c=prev[j-channels] if j>=channels else 0
+                    delta=(0,a,b,(a+b)//2,lab.png.paeth(a,b,c))[filter_code]
+                    field.append((k-delta)&255)
+                prev=row
+            return lab.png.PNG+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,color,0,0,0))+chunk(
+                b"IDAT",zlib.compress(field))+chunk(b"IEND",b"")
+        for color in (2,6):
+            for filt in range(5):
+                data=generate(filt,color)
+                self.assertEqual(lab.png.sample(data),(24,20,(23,213,19)))
+                with self.assertRaises(ValueError): lab.png.sample(data[:-1])
+        data=bytearray(generate(0)); data[51]^=1
+        with self.assertRaises(ValueError): lab.png.sample(data)
+
+    def test_input_exact_and_targeted(self):
+        text="gbalink1:10.0.2.2:4242:"+"A"*43+":"+"B"*32
+        app="app.gbamaker.game.g0000000000000000"
+        field=ET.Element("node",attrib={"package":app,"class":"android.widget.EditText","text":text,
+                                        "bounds":"[3,11][9,17]"})
+        self.assertIsNotNone(lab.INVITE.fullmatch(text))
+        self.assertTrue(lab.same_input([field],app,text))
+        self.assertFalse(lab.same_input([field,field],app,text))
+        self.assertFalse(lab.same_input([field],app,text[:-1]))
+        self.assertFalse(lab.same_input([field],"different.package",text))
+        self.assertFalse(lab.same_input([],app,text))
+        self.assertEqual(lab.center(field),("6","14"))
+
+    def test_route_probe_is_bounded_and_separate(self):
+        class Shell:
+            def run(self,*args,**kwargs):
+                if args[:-1]!=("shell","toybox","nc","-w","4","10.0.2.2"):
+                    raise AssertionError("probe exposed anything besides SDK alias")
+                with socket.create_connection(("127.0.0.1",int(args[-1])),timeout=2) as sock:
+                    return sock.recv(128)
+        lab.route_probe(Shell())
+
+    def test_apk_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            d=Path(d)
+            # Intentionally not an actual ROM/APK; this tests only provenance matching.
+            game=b"exact fixture test bytes"
+            (d/"link-a-role1.gba").write_bytes(game)
+            package="app.gbamaker.game.g"+hashlib.sha256(game).hexdigest()[:16]
+            component=package+"/com.gitsnup.mgbaandroid.DirectActivity"
+            (d/"component.txt").write_text(component)
+            def built(payload,unwanted=""):
+                with zipfile.ZipFile(d/"fixture.apk","w") as out:
+                    out.writestr("assets/game.gba",payload)
+                    if unwanted: out.writestr(unwanted,b"unwanted")
+            built(game)
+            self.assertEqual(lab.apk_gate(d/"fixture.apk",d/"component.txt",d),(package,component))
+            for payload,extra in ((game+b"x",""),(game,"assets/another.gba"),(game,"assets/save.sav"),(game,"assets/leak.p12")):
+                built(payload,extra)
+                with self.assertRaises(lab.Fail): lab.apk_gate(d/"fixture.apk",d/"component.txt",d)
+
+
+if __name__=="__main__":
+    unittest.main()

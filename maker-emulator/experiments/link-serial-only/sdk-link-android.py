@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Disposable single SDK AVD gate; no third-party Python packages or uploads."""
+import argparse
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("maker_link_png", HERE/"sdk-link-png.py")
+png = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(png)
+PACKAGE = re.compile(r"app\.gbamaker\.game\.g[0-9a-f]{16}")
+INVITE = re.compile(r"gbalink1:10\.0\.2\.2:[1-9][0-9]{0,4}:[A-Za-z0-9_-]{43}:[A-Za-z0-9_-]{32}")
+BOUNDS = re.compile(r"\[(\d+),(\d+)]\[(\d+),(\d+)]")
+
+
+class Fail(RuntimeError):
+    pass
+
+
+def step(name):
+    print(name, flush=True)
+
+
+def wait(label, probe, seconds):
+    until = time.monotonic()+seconds
+    while time.monotonic()<until:
+        result = probe()
+        if result:
+            return result
+        time.sleep(.18)
+    raise Fail(label)
+
+
+def center(node):
+    m = BOUNDS.fullmatch(node.get("bounds", ""))
+    if not m:
+        raise Fail("UI control has no valid bounds")
+    x1, y1, x2, y2 = map(int, m.groups())
+    if x1>=x2 or y1>=y2:
+        raise Fail("UI control is not visible")
+    return (str((x1+x2)//2),str((y1+y2)//2))
+
+
+def same_input(nodes, app, expected):
+    fields = [x for x in nodes if x.get("package")==app and x.get("class")=="android.widget.EditText"]
+    return len(fields)==1 and fields[0].get("text")==expected
+
+
+def apk_gate(apk, component_path, peer):
+    expected = (peer/"link-a-role1.gba").read_bytes()
+    app, slash, cls = component_path.read_text().strip().partition("/")
+    if not PACKAGE.fullmatch(app) or not slash or cls!="com.gitsnup.mgbaandroid.DirectActivity":
+        raise Fail("unexpected component for an authored Link fixture")
+    if not app.endswith(hashlib.sha256(expected).hexdigest()[:16]):
+        raise Fail("component does not bind the exact authored role-1 bytes")
+    with zipfile.ZipFile(apk) as image:
+        games = [n for n in image.namelist() if n.lower().endswith((".gba",".agb",".gb",".gbc",".sav",".key",".p12",".jks",".pem",".keystore",".state"))]
+        if games!=["assets/game.gba"] or image.getinfo(games[0]).file_size!=len(expected) or image.read(games[0])!=expected:
+            raise Fail("APK must contain only the exact authored role-1 fixture, no save/key")
+    return app, app+"/"+cls
+
+
+class Device:
+    def __init__(self, adb, serial, work):
+        self.cmd = [adb,"-s",serial]
+        self.work = work
+        self.xml = "/data/local/tmp/maker-kvm-link-ui.xml"
+        self.pic = "/data/local/tmp/maker-kvm-link.png"
+    def run(self,*args,seconds=12,private=None,optional=False):
+        try:
+            out = subprocess.run(self.cmd+list(args),input=private,stdin=subprocess.DEVNULL if private is None else None,
+                                 stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=seconds)
+            if out.returncode and not optional:
+                raise Fail("ADB command failed (private command details omitted)")
+            return out.stdout if not out.returncode else None
+        except subprocess.TimeoutExpired:
+            if not optional:
+                raise Fail("ADB command timed out (private command details omitted)") from None
+            return None
+    def dump(self):
+        path=self.work/"ui.xml"
+        try:
+            path.unlink(missing_ok=True)
+            if self.run("shell","uiautomator","dump",self.xml,seconds=8,optional=True) is None:
+                return []
+            if self.run("pull",self.xml,str(path),seconds=5,optional=True) is None:
+                return []
+            return list(ET.parse(path).getroot().iter("node"))
+        except (OSError,ET.ParseError):
+            return []
+        finally:
+            path.unlink(missing_ok=True)
+            self.run("shell","rm","-f",self.xml,seconds=5,optional=True)
+    def color(self):
+        path=self.work/"frame.png"
+        try:
+            path.unlink(missing_ok=True)
+            if self.run("shell","screencap","-p",self.pic,seconds=8,optional=True) is None:
+                return None
+            if self.run("pull",self.pic,str(path),seconds=6,optional=True) is None:
+                return None
+            return png.sample(path.read_bytes())
+        except (OSError,ValueError,zlib.error):
+            return None
+    def tap(self,*coords):
+        self.run("shell","input","tap",*coords)
+
+
+def route_probe(d,binary=None):
+    # Not the Link listener and does not see invitations. This shell probe
+    # does not claim that Android's selected NetworkSocketFactory agrees.
+    marker=b"MAKER_SDK_LINK_ROUTE"
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1",0))
+        listener.listen(1)
+        listener.settimeout(6)
+        p=listener.getsockname()[1]
+        accepted=[]
+        def serve():
+            try:
+                conn,_=listener.accept()
+                with conn:
+                    conn.sendall(marker+b"\n")
+                    accepted.append(True)
+            except OSError:
+                pass
+        t=threading.Thread(target=serve,daemon=True)
+        t.start()
+        path="/data/local/tmp/maker-sdk-link-route"
+        if binary is not None and binary.is_file():
+            try:
+                d.run("push",str(binary),path,seconds=8)
+                d.run("shell","chmod","700",path)
+                out=d.run("shell",path,str(p),seconds=7,optional=True)
+            finally:
+                d.run("shell","rm","-f",path,optional=True)
+        else:
+            out=d.run("shell","toybox","nc","-w","4","10.0.2.2",str(p),seconds=7,optional=True)
+        t.join(timeout=7)
+        if not accepted or out is None or marker not in out:
+            raise Fail("route_preflight: adb shell did not reach desktop SDK loopback; cannot infer app TLS behavior")
+    step("PASS route_preflight: Android shell reached SDK loopback, app-specific TLS still untested")
+
+
+def run(args):
+    apk=args.player/"link-role1-qa.apk"
+    app,component=apk_gate(apk,args.player/"component.txt",args.peer)
+    p=None
+    with tempfile.TemporaryDirectory(dir=args.private,prefix="link-ui-") as td:
+        work=Path(td)
+        d=Device(args.adb,args.serial,work)
+        if d.run("shell","getprop","ro.kernel.qemu").strip()!=b"1":
+            raise Fail("refusing anything other than a disposable SDK emulator")
+        route_probe(d,args.peer/"sdk-link-route")
+        d.run("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
+        d.run("install","--no-streaming",str(apk),seconds=65)
+        d.run("shell","am","start","-n",component,seconds=18)
+        step("PASS Android APK installed/launched: exact authored ROM, no private cartridge")
+        def color_mode(name):
+            value=d.color()
+            if value is None:
+                return None
+            w,h,(r,g,b)=value
+            if w<=h:
+                return None
+            good = b>200 and r<60 and g<60 if name=="blue" else (
+                r>200 and g>200 and b<60 if name=="amber" else g>200 and r<60 and b<60)
+            return (w,h) if good else None
+        w,h=wait("fixture_blue: no complete landscape blue frame",lambda:color_mode("blue"),35)
+        step("PASS fixture_blue: Android native Player rendered the first A gate")
+        def node(nodes,*labels):
+            return next((n for n in nodes if n.get("package")==app and
+                         (n.get("text") in labels or n.get("content-desc") in labels)),None)
+        m=node(d.dump(),"Menú del juego")
+        d.tap(*center(m)) if m is not None else d.tap(str(w//2),str(round(min(w,h)*.061)))
+        d.tap(*center(wait("link_menu: Cable Link missing",lambda:node(d.dump(),"Cable Link"),12)))
+        d.tap(*center(wait("invite_menu: paste invitation missing",lambda:node(d.dump(),"Pegar invitación"),12)))
+        def invitation_dialog():
+            nodes=d.dump()
+            if node(nodes,"Unirme") is not None:
+                return nodes
+            # Choosing an interface is only needed if multiple approved
+            # IPv4 Wi-Fi/Ethernet networks are offered by the lab AVD.
+            dialog=node(nodes,"Elige la IP de tu red local")
+            if dialog is not None:
+                local=next((n for n in nodes if n.get("package")==app and
+                            re.fullmatch(r"10\.0\.2\.(15|16)",n.get("text",""))),None)
+                if local is not None:
+                    d.tap(*center(local))
+            return None
+        nodes=wait("invite_dialog: no Android EditText/Unirme",invitation_dialog,18)
+        field=next((n for n in nodes if n.get("package")==app and n.get("class")=="android.widget.EditText"),None)
+        if field is None:
+            raise Fail("invite_dialog: no app invitation text field")
+        host=args.peer/"host"
+        host.mkdir(mode=0o700)
+        (host/"cart.gba").write_bytes((args.peer/"link-a-role0.gba").read_bytes())
+        keytool=os.environ.get("KEYTOOL","keytool")
+        completed=subprocess.run([keytool,"-genkeypair","-keyalg","RSA","-keysize","2048","-alias","test",
+                                  "-dname","CN=EphemeralMakerAVDFixture","-validity","1","-storetype","PKCS12",
+                                  "-keystore",str(host/"lab-key.p12"),"-storepass","lab-only-password"],
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+        if completed.returncode:
+            raise Fail("host_invitation: ephemeral fixture signing identity failed")
+        with (args.private/"desktop-peer.log").open("wb") as log:
+            p=subprocess.Popen([os.environ.get("JAVA_BIN","java"),"-ea","-cp",str(args.peer),
+                                "com.gitsnup.mgbaandroid.DirectLinkFixturePeer",str(args.peer),str(host),"listen-sdk"],
+                               stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
+                               start_new_session=True)
+            try:
+                def read_code():
+                    try: value=(host/"invite.txt").read_text().strip()
+                    except OSError: return None
+                    return value if INVITE.fullmatch(value) else None
+                token=wait("host_invitation: private SDK invite did not start",read_code,18)
+                d.tap(*center(field))
+                # Don't put the invitation on the runner's adb command line.
+                d.run("shell","sh","-s",private=("input text '"+token+"'\n").encode())
+                def checked_submit():
+                    live=d.dump()
+                    return node(live,"Unirme") if same_input(live,app,token) else None
+                checked=wait("invite_input: Android did not contain the exact private invitation",checked_submit,18)
+                step("PASS invite_input: Android EditText equals issued token (value not retained)")
+                d.tap(*center(checked))
+                del token
+                (host/"approve").touch()
+                def exited_form():
+                    live=d.dump()
+                    return bool(live) and node(live,"Unirme") is None
+                wait("invite_submit: Android did not leave the invitation dialog",exited_form,15)
+                step("PASS invite_submit: Android left the invitation form")
+                def host_line(text):
+                    return text in (args.private/"desktop-peer.log").read_text(errors="replace")
+                def paired():
+                    if host_line("Accept timed out"):
+                        raise Fail("app_tcp: input/route passed but desktop accepted no app connection")
+                    if p.poll() is not None:
+                        raise Fail("app_pairing: desktop exited before encrypted pairing was verified")
+                    return host_line("WAIT_A_1")
+                wait("app_pairing: desktop did not reach authenticated WAIT_A_1",paired,73)
+                step("PASS app_pairing: APK and native desktop peer completed the real TLS invitation")
+                d.run("shell","input","keyevent","96")
+                (host/"press-a-1").touch()
+                wait("round_one: desktop never completed first cable round",lambda:host_line("WAIT_A_2"),35)
+                wait("round_one: Android did not show amber A",lambda:color_mode("amber"),25)
+                step("PASS round_one: both players completed four cable exchanges without a reset")
+                d.run("shell","input","keyevent","96")
+                (host/"press-a-2").touch()
+                wait("round_two: desktop never verified both exact rounds",lambda:(host/"verified").exists(),35)
+                wait("round_two: Android did not show green result",lambda:color_mode("green"),25)
+                step("PASS ANDROID LINK: role-1 APK + exact native TLS peer, two fresh A gates, eight serial transactions")
+            finally:
+                if host.is_dir():
+                    (host/"cancel").touch()
+                d.run("shell","rm","-f",d.xml,d.pic,optional=True)
+                if p.poll() is None:
+                    try: p.wait(timeout=4)
+                    except subprocess.TimeoutExpired:
+                        import signal
+                        os.killpg(p.pid,signal.SIGTERM)
+                        try: p.wait(timeout=3)
+                        except subprocess.TimeoutExpired: os.killpg(p.pid,signal.SIGKILL); p.wait()
+                for name in ("invite.txt","lab-key.p12"):
+                    (host/name).unlink(missing_ok=True)
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--adb",required=True)
+    parser.add_argument("--serial",required=True)
+    for name in ("player","peer","private"):
+        parser.add_argument("--"+name,type=Path,required=True)
+    try: run(parser.parse_args())
+    except (Fail,OSError,ValueError,zipfile.BadZipFile,subprocess.TimeoutExpired) as exc:
+        # An untrusted SDK command/XML may include the invitation. Only
+        # authored Fail labels are fit to include in CI logs.
+        print("FAIL "+(str(exc) if isinstance(exc,Fail) else "local fixture/ADB preflight error"),file=sys.stderr)
+        sys.exit(1)
