@@ -196,6 +196,36 @@ def saved_hub_state(nodes,package):
     return "transition-or-window-unavailable"
 
 
+def saved_row_state(tree,package,name):
+    parents={child:parent for parent in tree.iter() for child in parent}
+    named=[n for n in tree.iter("node") if n.get("package")==package and
+           n.get("text")==name and fully_visible(n)]
+    if len(named)!=1:
+        return ("missing" if not named else "ambiguous"),None,None
+    target=named[0]
+    row=target
+    listbox=None
+    while (parent:=parents.get(row)) is not None:
+        if parent.get("package")!=package:break
+        if parent.get("class")=="android.widget.ListView":
+            listbox=rect(parent) if fully_visible(parent) else None
+            break
+        row=parent
+    if listbox is None:return "outside-list",None,None
+    state=[]
+    for child in row.iter("node"):
+        if child.get("package")!=package or not fully_visible(child):continue
+        a=rect(child)
+        if not (listbox[0]<=a[0]<a[2]<=listbox[2] and listbox[1]<=a[1]<a[3]<=listbox[3]):
+            continue
+        text=" ".join((child.get("text") or child.get("content-desc") or "").split())
+        if text.startswith("Apagado · "):state.append("off")
+        elif text.startswith("Activo · "):state.append("active")
+        elif text.startswith("QA Local Row ") and text!=name:
+            return "ambiguous",None,None
+    return (state[0] if len(state)==1 else "ambiguous" if state else "no-status"),rect(target),listbox
+
+
 def focus_marker(snapshot,package):
     value=next((line.split("=",1)[1].strip() for line in snapshot.splitlines()
                 if line.lstrip().startswith("mCurrentFocus=")), None)
@@ -471,6 +501,33 @@ class PlayerDevice(cover.Device):
                         return not also_other
         return False
 
+    def find_saved_off(self,name):
+        observed=set()
+        for _ in range(18):
+            try:
+                tree=self.fresh_ui_tree("/data/local/tmp/maker-player-cheats-dump.xml")
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+                observed.add("snapshot-unavailable");time.sleep(.25);continue
+            state,label_box,list_box=saved_row_state(tree,self.player,name)
+            observed.add(state)
+            if state=="off":return
+            if state=="active":
+                raise AssertionError(f"Saved fixture row {name} reports Activo")
+            if state=="missing":
+                self.swipe_results()
+            elif state=="no-status" and (label_box[1]-list_box[1]<48 or list_box[3]-label_box[3]<48):
+                # Name may be visible while its status is clipped. Only
+                # nudge inside the exact list and never borrow a neighbor's
+                # status. Never touch the row/activate a code.
+                x=(list_box[0]+list_box[2])//2
+                y=(list_box[1]+list_box[3])//2
+                delta=54 if label_box[1]-list_box[1]<48 else -54
+                if list_box[1]+8<y+delta<list_box[3]-8:
+                    self.run("shell","input","swipe",str(x),str(y),str(x),str(y+delta),"300")
+                else:time.sleep(.25)
+            else:time.sleep(.25)
+        raise AssertionError(f"No verified Apagado for {name}; observed={','.join(sorted(observed))}")
+
     def no_vacant_rows(self):
         nodes=self.dump()
         assert not any(re.search(r"(?:Nuevo grupo|Ranura vacía) *\d+",n.get("text",""),re.I)
@@ -544,8 +601,7 @@ def imported_selection(dev,cht_name,*,batch=False):
 def assert_saved_off(dev,*,batch=False):
     if batch:
         for i in (0,16,ROWS-1):
-            dev.find_row(label(i))
-            assert dev.row_contains(label(i),detail="Apagado · "),"a saved batch group is not shown as off"
+            dev.find_saved_off(label(i))
             dev.no_vacant_rows()
         return
     # Two named rows, each with its independently associated Apagado detail.
@@ -554,7 +610,7 @@ def assert_saved_off(dev,*,batch=False):
     visible={n.get("text","") for n in nodes if n.get("package")==dev.player and n.get("text","").startswith("QA Local Row ")}
     assert visible=={label(0),label(ROWS-1)},"saved hub owes exactly the two selected groups"
     for i in (0,ROWS-1):
-        assert dev.row_contains(label(i),detail="Apagado · "),"stored group is not displayed as off"
+        dev.find_saved_off(label(i))
 
 
 def saved_filter(dev):
@@ -599,7 +655,7 @@ def saved_filter(dev):
     dev.finds(sees(ROWS-1),label="filtered last saved row survives keyboard dismissal")
     dev.tap_player("Ocultar filtro")
     dev.find_row(label(0),down=False)
-    assert dev.row_contains(label(0),detail="Apagado · "),"hiding filter did not restore first disabled row"
+    dev.find_saved_off(label(0))
     assert not any(field(n) for n in dev.dump()),"saved filter editor stayed visible"
     print("PASS saved filter compact typing → visible result → close keyboard → restore complete library",flush=True)
 
@@ -797,6 +853,36 @@ def self_test():
         "stopped",{31}) == set()
     assert ScriptedProcess([sample(f"31 {package}"),sample(f"47 {package}")]).wait_processes(
         "new",{31})=={47}
+    def saved_tree(detail=None,*,owner=package,extra=""):
+        return ET.fromstring(f"""<hierarchy><node package='{package}' class='android.widget.ListView' bounds='[10,80][710,340]'>
+          <node package='{package}' bounds='[10,90][710,150]'><node package='{package}' text='{label(0)}' bounds='[18,105][150,126]'/>
+          {f"<node package='{owner}' text='{detail}' bounds='[18,128][240,150]'/>" if detail else ""}</node>
+          <node package='{package}' bounds='[10,151][710,211]'><node package='{package}' text='{label(1)}' bounds='[18,154][150,176]'/>
+          <node package='{package}' text='Apagado · Local' bounds='[18,180][170,200]'/></node>{extra}</node></hierarchy>""")
+    name=label(0)
+    assert saved_row_state(saved_tree("Apagado · Local"),package,name)[0]=="off"
+    assert saved_row_state(saved_tree("Activo · Local"),package,name)[0]=="active"
+    assert saved_row_state(saved_tree(),package,name)[0]=="no-status" # not neighbor's off
+    assert saved_row_state(saved_tree("Apagado · Local",owner="foreign"),package,name)[0]=="no-status"
+    outside=saved_tree("Apagado · Local")
+    next(n for n in outside.iter("node") if n.get("text")=="Apagado · Local").set("bounds","[18,328][240,356]")
+    assert saved_row_state(outside,package,name)[0]=="no-status"
+    assert saved_row_state(saved_tree("Apagado · Local"),package,label(23))[0]=="missing"
+    class ScriptedRow(PlayerDevice):
+        def __init__(self,frames):
+            self.player=package;self.frames=iter(frames);self.swipes=[]
+        def fresh_ui_tree(self,_):return next(self.frames)
+        def run(self,*args):self.swipes.append(args)
+    clipped=ScriptedRow([saved_tree(),saved_tree("Apagado · Local")])
+    clipped.find_saved_off(name)
+    assert len(clipped.swipes)==1 and clipped.swipes[0][:3]==("shell","input","swipe")
+    active=ScriptedRow([saved_tree("Activo · Local")])
+    try:
+        active.find_saved_off(name)
+        raise AssertionError("active fixture row accepted")
+    except AssertionError as error:
+        assert str(error).endswith("reports Activo")
+    assert active.swipes==[]
     print("PASS authored ROM, 24 disabled WRAM-only entries, safe startup diagnostics; no Android ran")
 
 
