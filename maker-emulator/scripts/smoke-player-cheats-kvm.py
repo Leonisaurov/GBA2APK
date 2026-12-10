@@ -22,7 +22,7 @@ spec.loader.exec_module(cover)
 MAKER="app.gbamaker.maker"
 PLAYER="com.gitsnup.mgbaandroid.DirectActivity"
 ROWS=24
-VERSIONS={"0.1.15":16,"0.1.17":18,"0.1.18":19,"0.1.19":20,"0.1.22":23}
+VERSIONS={"0.1.15":16,"0.1.17":18,"0.1.18":19,"0.1.19":20,"0.1.22":23,"0.1.23":24}
 LANDSCAPE=(720,400)
 
 
@@ -638,7 +638,7 @@ def run(args):
         # Wait for the import to commit; no force-stop during async validation.
         dev.await_saved_hub()
         assert_saved_off(dev,batch=batch)
-        previous=dev.wait_processes("new") if args.maker_version=="0.1.22" else None
+        previous=dev.wait_processes("new") if VERSIONS[args.maker_version]>=VERSIONS["0.1.22"] else None
         dev.run("shell","am","force-stop",package)
         if previous is not None:
             dev.wait_processes("stopped",previous)
@@ -784,7 +784,7 @@ def self_test():
         except AssertionError as error:
             assert str(error).startswith("Save finished without a populated saved hub")
         assert fail.scrolled==[]
-    assert VERSIONS["0.1.22"]==23
+    assert VERSIONS["0.1.22"]==23 and VERSIONS["0.1.23"]==24
     sample=lambda *lines:"PID NAME\n" + "\n".join(lines)
     assert process_ids(sample(f"31 {package}",f"44 {package}:aux",f"51 {package}longer","12 worker name with spaces"),package)=={31}
     assert process_ids(sample(f"44 {package}:aux","12 init"),package)==set()
