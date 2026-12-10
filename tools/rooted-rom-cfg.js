@@ -490,9 +490,12 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
         }else if(cond<15&&(op&0x0ffffff0)===0x01a0f000){
             transfer(key,op&15,registers,false);
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
-        }else if(cond<15&&(op&0x0fff0ff0)===0x01a00000&&(op>>>12&15)!==15){
-            // Unshifted ARM MOV reads architectural PC+8, not a saved
-            // general-register fact. Only real register copies carry a BL link.
+        }else if(cond<15&&(op&0x0fef0ff0)===0x01a00000&&(op>>>12&15)!==15&&
+                  (!(op&0x100000)||(op&15)!==15)){
+            // Unshifted ARM MOV/MOVS to a general register copies every
+            // bit; MOVS changes flags, whose branch outcomes stay open.
+            // Rd=PC is handled separately; MOVS PC is an exception return.
+            // Preserve the existing read-PC rule for unflagged MOV only.
             const dst=op>>>12&15,src=op&15;
             next(fall,key,"sequential",set(registers,dst,src===15?p+8:registers[src],
                 src===15?undefined:linkOf(registers,src)));
