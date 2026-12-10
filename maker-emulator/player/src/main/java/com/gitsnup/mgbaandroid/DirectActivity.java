@@ -56,6 +56,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private static final String LAN_LINK_OPT_IN="lan_link_opt_in_v1";
     private DirectLanOptIn lanOptIn;
     private DirectLanPanel lanPanel;
+    private ClassicLinkPanel bluetoothPanel;
     private volatile boolean cableStarting;
     private volatile int cableAttempt;
     // The LAN invitation controller calls this after authenticating and
@@ -414,6 +415,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         setSoundActive(false);
         active=false; input.clear(); queue.removeCallbacks(tick);
         if(lanPanel!=null)lanPanel.stop();
+        if(bluetoothPanel!=null){bluetoothPanel.destroy();bluetoothPanel=null;}
         if(coopPanel!=null)coopPanel.stop();
         stopLink();
         super.onPause();
@@ -424,6 +426,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         clearChatPresentation();
         battery.close();
         if(lanPanel!=null)lanPanel.destroy();
+        if(bluetoothPanel!=null){bluetoothPanel.destroy();bluetoothPanel=null;}
         if(coopPanel!=null)coopPanel.destroy();
         rumble.close();
         motion.running(false);
@@ -1219,12 +1222,28 @@ public final class DirectActivity extends Activity implements InputManager.Input
         stopLink();
         Toast.makeText(this,"Link Wi‑Fi desactivado",Toast.LENGTH_SHORT).show();
     }
+    private void showBluetoothLink(){
+        if(!active||closed||!ClassicLinkPanel.available(this))return;
+        if(coopOwner!=null || (cable.running()||cableStarting) &&
+           (bluetoothPanel==null||!bluetoothPanel.ownsCable())){
+            Toast.makeText(this,"Cierra el otro enlace antes de usar Bluetooth.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if(bluetoothPanel==null)bluetoothPanel=new ClassicLinkPanel(this,
+            ()->active&&!closed&&!isFinishing(),this::startAuthenticatedLink);
+        bluetoothPanel.show();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] names,int[] grants){
+        super.onRequestPermissionsResult(code,names,grants);
+        if(code==ClassicLinkPanel.REQUEST && bluetoothPanel!=null)bluetoothPanel.result();
+    }
     private void showSaveMenu(){
         input.cancelTouch();
         java.util.ArrayList<PlayerMenu.Item> cards=new java.util.ArrayList<>();
         cards.add(new PlayerMenu.Item("Partidas","Partidas",PlayerMenu.Icon.SAVE,this::showPartidas));
         cards.add(new PlayerMenu.Item("Trucos","Trucos del juego",PlayerMenu.Icon.CHEAT,this::showCheats));
         if(LAN_LINK_MENU)cards.add(new PlayerMenu.Item("Link","Link Wi-Fi experimental",PlayerMenu.Icon.LINK,this::showExperimentalLink));
+        if(ClassicLinkPanel.available(this))cards.add(new PlayerMenu.Item("Bluetooth","Link Bluetooth experimental",PlayerMenu.Icon.LINK,this::showBluetoothLink));
         if(coopMenuEligible())cards.add(new PlayerMenu.Item("Co‑op","Jugar juntos por Wi-Fi",PlayerMenu.Icon.LINK,this::showCoopMenu));
         cards.add(new PlayerMenu.Item("Mandos","Mandos y accesorios",PlayerMenu.Icon.PAD,this::showAccessories));
         cards.add(new PlayerMenu.Item("Sonido","Sonido",PlayerMenu.Icon.SOUND,this::showPlayback));
