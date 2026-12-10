@@ -403,6 +403,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
         Button add=sheet.button("Añadir",()->{sheet.dialog.dismiss();editCheat(0);});
         add.setContentDescription("Añadir un código manualmente");
         sheet.appendAction(actions,add);
+        if(hasCheatResultDraft())sheet.appendAction(actions,sheet.button("Resultados",()->{
+            sheet.dialog.dismiss();reopenCheatResults();
+        }));
         CheatSheet.Rows adapter=new CheatSheet.Rows(sheet,false);
         sheet.empty.setText("Aún no hay trucos guardados.");
         adapter.set(rows);sheet.list.setAdapter(adapter);
