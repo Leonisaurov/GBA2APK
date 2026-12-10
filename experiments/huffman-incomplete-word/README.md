@@ -56,3 +56,30 @@ refused. Eight detached stock CLI builds verify that remainder assets are
 not emitted. Observed against mGBA libretro 0.11.0 HLE; no second BIOS
 implementation or physical hardware was exercised, and no production
 semantics are changed.
+
+## Optional independent HLE cross-check (VBA-M)
+
+Pass `--vbam-libretro /trusted/vbam_libretro.so` to the same matrix command.
+The harness does not download cores or BIOS files. It supplies no BIOS,
+explicitly disables the VBA-M external BIOS option, and reads the guest's
+authored completion witness from the core's EWRAM rather than assuming a
+shared save-state format.
+
+Observed with mGBA 0.11.0 and VBA-M 2.1.3 (115defb; official Libretro
+Linux x86-64 build, SHA-256
+`156dee1827dee4c36b8f88ab9ef6a9918b1e4e89a62195a4228fe0b1b982e31c`).
+Both HLEs write the same rounded output and preserve both adjacent guard
+words in every matrix case. In six refill cases, flipping **only** the
+second input word changes only bytes beyond the declared output length in
+both emulators. Four shorter controls do not change, since their symbols
+fit within the first input word. This proves the second word contributes
+to the stored tail in those six cases, not that either implementation has
+no unused speculative reads.
+
+The HLEs **disagree on guest registers**: mGBA advances R0 over the
+consumed input and R1 over the rounded output; VBA-M leaves both registers
+unchanged in these fixtures. Compare the
+[VBA-M Huffman handler](https://github.com/libretro/vbam-libretro/blob/115defb3a318/src/gba/bios.cpp),
+which keeps cursors local. This is still not a physical-BIOS ABI oracle;
+do not choose one register behavior, infer an exact physical read trace,
+or enable production lowering from the agreement on stored bytes.

@@ -18,10 +18,10 @@ def run(*args):
     return subprocess.run(args, timeout=15, text=True, check=True,
                           stdout=subprocess.PIPE).stdout
 
-def expected(bits, rounded, depth):
+def expected(bits, rounded, depth, words=WORDS):
     # Given the fixture's fixed-depth paths, split a single binary string.
     # This also handles a symbol straddling an input word without a BIOS decoder.
-    stream = "".join(f"{word:032b}" for word in WORDS)
+    stream = "".join(f"{word:032b}" for word in words)
     codes = [int(stream[i:i + depth], 2) for i in range(0, len(stream) - depth + 1, depth)]
     leaves = LEAVES[bits] if depth == 2 else [i * (17 if bits == 8 else 1) for i in range(1,9)]
     symbols = [leaves[code] for code in codes]
@@ -64,6 +64,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mgba_libretro", type=Path)
     parser.add_argument("--llvm-bin", type=Path, help="Directory containing clang, ld.lld, llvm-nm and llvm-objcopy")
+    parser.add_argument("--vbam-libretro", type=Path, help="Optional explicitly trusted VBA-M HLE core")
     opts = parser.parse_args()
     tool = lambda name: str(opts.llvm_bin.resolve() / name) if opts.llvm_bin else name
     source = (HERE / "matrix.s").read_text()
@@ -93,12 +94,38 @@ def main():
             if depth == 3:
                 assert declared*(8//bits)*depth <= 32 < rounded*(8//bits)*depth
             assert all(data[declared:rounded]), "padded bytes must be real nonzero symbols"
-            snapshot = [int(value, 16) for value in run(
-                "python3", ROOT / "java/tests/holdout/snapshot_mgba.py", oracle, rom).split()]
-            rows = [int.from_bytes(data[i:i + 4], "little") for i in range(0, rounded, 4)]
-            assert snapshot[:6] == [0x13579BDF, rows[-1], 0x13579BDF, ROM + packed + tree_bytes + 4*words,
-                                    dest + rounded, 0x7C592AB1], (config, snapshot, rows, words)
-            assert snapshot[6:6 + min(len(rows), 4)] == rows[:4], (config, snapshot, rows)
+            def check_witnesses(path, output, source_words):
+                rows = [int.from_bytes(output[i:i + 4], "little") for i in range(0, rounded, 4)]
+                mgba = [int(value, 16) for value in run(
+                    "python3", ROOT / "java/tests/holdout/snapshot_mgba.py", oracle, path).split()]
+                assert mgba[:6] == [0x13579BDF, rows[-1], 0x13579BDF, ROM + packed + tree_bytes + 4*source_words,
+                                    dest + rounded, 0x7C592AB1], (config, mgba, rows, source_words)
+                assert mgba[6:6 + min(len(rows), 4)] == rows[:4], (config, mgba, rows)
+                if opts.vbam_libretro:
+                    # VBA-M keeps cursors local, unlike mGBA. Do not normalize
+                    # away the disagreement in the guest registers.
+                    witnesses = [line[len("HUFFMAN_WITNESS "):].split() for line in run(
+                        "python3", HERE / "snapshot-vbam.py", opts.vbam_libretro, path).splitlines()
+                        if line.startswith("HUFFMAN_WITNESS ")]
+                    assert len(witnesses) == 1 and len(witnesses[0]) == 10, (config, witnesses)
+                    vbam = [int(value, 16) for value in witnesses[0]]
+                    assert vbam[:6] == [0x13579BDF, rows[-1], 0x13579BDF, ROM + packed,
+                                         dest, 0x7C592AB1], (config, vbam, rows)
+                    assert vbam[6:6 + min(len(rows), 4)] == rows[:4], (config, vbam, rows)
+
+            check_witnesses(rom, data, words)
+            if opts.vbam_libretro and (depth == 3 or (depth == 2 and rounded == 4 and remainder == 3)):
+                stream = (WORDS[0], WORDS[1] ^ 0xffffffff, WORDS[2])
+                changed, changed_words = expected(bits, rounded, depth, stream)
+                assert (changed != data) == (depth == 3)
+                assert changed[:declared] == data[:declared], "refill mutation must not affect declared bytes"
+                mutant = tmp / "second-word.gba"
+                raw = bytearray(rom.read_bytes())
+                start = packed + tree_bytes + 4
+                assert int.from_bytes(raw[start:start+4], "little") == WORDS[1]
+                raw[start:start+4] = stream[1].to_bytes(4, "little")
+                mutant.write_bytes(raw)
+                check_witnesses(mutant, changed, changed_words)
             payload = json.dumps(dict(call=syms["call_swi"]-ROM, start=packed, bits=bits,
                                       thumb=bool(thumb), rounded=rounded, dest=dest, data=list(data), words=words, treeBytes=tree_bytes))
             run("node", "-e", PLAN, ROOT, rom, payload)
@@ -108,6 +135,9 @@ def main():
                     "--profile", ROOT / "tools/profile-empty.json", "--no-cartridge", "--bios-visual")
                 assert not (output / "NativeBiosVisual.java").exists(), "stock CLI unexpectedly emitted lowering"
     print("PASS 30 mGBA HLE rounded Huffman writes/cursors/guards (6 round-up-only input refills); 30 aligned static controls and 8 stock detached refusals")
+
+    if opts.vbam_libretro:
+        print("PASS independent VBA-M HLE agrees on all stored words and guards but leaves R0/R1 unchanged; 6 refill mutations change only the rounded tail, 4 short controls are unchanged")
 
 if __name__ == "__main__":
     main()
