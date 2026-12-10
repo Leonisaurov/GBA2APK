@@ -11,7 +11,10 @@ final class CheatBatch {
 
     static boolean matches(CheatCatalog.Entry entry,String query,int format){
         if(format>=0&&entry.format!=format)return false;
-        String hay=plain(entry.name+" "+entry.source);
+        return matchesText(entry.name+" "+entry.source,query);
+    }
+    static boolean matchesText(String text,String query){
+        String hay=plain(text);
         for(String token:plain(query).split(" "))if(!token.isEmpty()&&!hay.contains(token))return false;
         return true;
     }

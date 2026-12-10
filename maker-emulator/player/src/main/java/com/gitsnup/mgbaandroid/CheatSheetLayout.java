@@ -3,9 +3,9 @@ package com.gitsnup.mgbaandroid;
 final class CheatSheetLayout {
     private CheatSheetLayout(){}
     static boolean compactWhileTyping(int heightDp,boolean filtering,boolean focused){
-        // 48 dp title + 48 dp filter toggle + 48 dp editor + 48 dp footer
-        // leaves no tappable results at short IME heights; show only editor/list.
-        return heightDp>0&&heightDp<192&&filtering&&focused;
+        // Four normal control rows can take 192 dp before any list content.
+        // Reserve at least one 48 dp result row rather than waiting for zero.
+        return heightDp>0&&heightDp<240&&filtering&&focused;
     }
     static int[] occupied(String[] names){
         int count=0;

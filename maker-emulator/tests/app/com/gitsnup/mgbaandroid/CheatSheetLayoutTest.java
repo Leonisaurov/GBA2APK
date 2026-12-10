@@ -12,10 +12,10 @@ public final class CheatSheetLayoutTest {
         ok(CheatSheetLayout.firstFree(names,enabled)==1);
         Arrays.fill(names,"guardado");ok(CheatSheetLayout.firstFree(names,enabled)==-1);
         int checked=0;
-        for(int h:new int[]{0,96,110,128,144,160,175,191,192,240,320,480}){
+        for(int h:new int[]{0,96,110,128,144,160,175,191,192,215,239,240,320,480}){
             for(boolean filters:new boolean[]{false,true})for(boolean focus:new boolean[]{false,true}){
                 boolean compact=CheatSheetLayout.compactWhileTyping(h,filters,focus);
-                if(!filters||!focus||h==0||h>=192)ok(!compact);
+                if(!filters||!focus||h==0||h>=240)ok(!compact);
                 else {ok(compact);ok(h-48>=48);}
                 // With default collapsed filters the header/summary/footer
                 // leave more than a 48 dp target on usual landscape heights.
@@ -23,6 +23,10 @@ public final class CheatSheetLayoutTest {
                 checked++;
             }
         }
+        ok(CheatBatch.matchesText("Poción máxima Libretro Apagado","pocion libretro"));
+        ok(CheatBatch.matchesText("Poción máxima Libretro Apagado","APAGADO máxima"));
+        ok(!CheatBatch.matchesText("Poción máxima Libretro Apagado","activo"));
+        ok(!CheatBatch.matchesText("Caramelo raro Local Activo","libretro caramelo"));
         System.out.println("PASS "+checked+" viewport/IME states, saved-only rows and safe slot reuse");
     }
 }

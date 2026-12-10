@@ -31,7 +31,9 @@ final class CheatSheet {
         Button exit=button("Atrás",()->{dialog.dismiss();if(back!=null)back.run();});
         header.addView(exit,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT));
         title=text(label,18,TEXT);title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        title.setPadding(dp(10),dp(4),0,dp(4));if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
+        title.setPadding(dp(10),dp(4),dp(4),dp(4));
+        title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));root.addView(header,new LinearLayout.LayoutParams(-1,-2));
         options=new LinearLayout(host);options.setOrientation(LinearLayout.VERTICAL);root.addView(options,new LinearLayout.LayoutParams(-1,-2));
         FrameLayout content=new FrameLayout(host);
@@ -69,6 +71,7 @@ final class CheatSheet {
     void appendAction(LinearLayout target,Button b){
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(2),dp(2),dp(2),dp(2));target.addView(b,lp);
     }
+    void headerAction(Button button){header.addView(button,new LinearLayout.LayoutParams(-2,-2));}
     void trailingAction(Button button){footer.addView(button,new LinearLayout.LayoutParams(-2,-2));}
     void show(){
         if(host.isFinishing()||host.isDestroyed())return;
@@ -77,12 +80,20 @@ final class CheatSheet {
         Window window=dialog.getWindow();
         if(window!=null)window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
     }
-    void adjustForInput(View sayFilters,View filterToggle,EditText query){
+    void adjustForInput(LinearLayout filters,View toolbar,EditText query,Runnable finish,View... secondary){
+        Button done=button("Listo",finish);
+        done.setContentDescription("Cerrar teclado y volver a las acciones");
+        done.setVisibility(View.GONE);
+        filters.addView(done,new LinearLayout.LayoutParams(-2,-2));
         Runnable update=()->{
             int height=Math.round(root.getHeight()/host.getResources().getDisplayMetrics().density);
-            boolean compact=CheatSheetLayout.compactWhileTyping(height,sayFilters.getVisibility()==View.VISIBLE,query.hasFocus());
+            boolean compact=CheatSheetLayout.compactWhileTyping(height,filters.getVisibility()==View.VISIBLE,query.hasFocus());
             int chrome=compact?View.GONE:View.VISIBLE;
-            if(header.getVisibility()!=chrome){header.setVisibility(chrome);footer.setVisibility(chrome);filterToggle.setVisibility(chrome);}
+            if(header.getVisibility()!=chrome){
+                header.setVisibility(chrome);footer.setVisibility(chrome);toolbar.setVisibility(chrome);
+                for(View view:secondary)view.setVisibility(chrome);
+                done.setVisibility(compact?View.VISIBLE:View.GONE);
+            }
         };
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->update.run());
         query.setOnFocusChangeListener((v,focused)->update.run());
