@@ -1,0 +1,97 @@
+--- a/src/gba/cart/ereader.c
++++ b/src/gba/cart/ereader.c
+@@ -366,6 +366,9 @@
+ void GBACartEReaderScan(struct GBACartEReader* ereader, const void* data, size_t size) {
+ 	if (!ereader->dots) {
+ 		ereader->dots = anonymousMemoryMap(EREADER_DOTCODE_SIZE);
++		if (!ereader->dots) {
++			return;
++		}
+ 	}
+ 	ereader->scanX = -24;
+ 	memset(ereader->dots, 0, EREADER_DOTCODE_SIZE);
+@@ -502,7 +505,7 @@
+ 		const uint8_t* blockData;
+ 		uint8_t parsedBlockData[104];
+ 		if (parsed) {
+-			memset(parsedBlockData, 0, sizeof(*parsedBlockData));
++			memset(parsedBlockData, 0, sizeof(parsedBlockData));
+ 			const uint8_t* header = BLOCK_HEADER[size == 1344 ? 0 : 1];
+ 			parsedBlockData[0] = header[(2 * i) % 0x18];
+ 			parsedBlockData[1] = header[(2 * i) % 0x18 + 1];
+@@ -684,37 +687,46 @@
+ 	mLOG(GBA_HW, STUB, "Unimplemented e-Reader Control1 write: %02X", value);
+ }
+ 
++static uint8_t _eReaderDotAt(const uint8_t* row, int64_t column, unsigned sample) {
++	int64_t subpixel = column + sample;
++	if (subpixel < 0) {
++		return 0;
++	}
++	int64_t x = subpixel / 3 + 16;
++	return x < EREADER_DOTCODE_STRIDE ? row[x] : 0;
++}
++
+ void _eReaderReadData(struct GBACartEReader* ereader) {
+ 	memset(ereader->data, 0, EREADER_BLOCK_SIZE);
+ 	if (!ereader->dots) {
+ 		_eReaderScanCard(ereader);
+ 	}
+ 	if (ereader->dots) {
+-		int y = ereader->scanY - 10;
++		int64_t y = (int64_t) ereader->scanY - 10;
+ 		if (y < 0 || y >= 120) {
+ 			memset(ereader->data, 0, EREADER_BLOCK_SIZE);
+ 		} else {
+ 			int i;
+-			uint8_t* origin = &ereader->dots[EREADER_DOTCODE_STRIDE * (y / 3) + 16];
++			const uint8_t* row = &ereader->dots[EREADER_DOTCODE_STRIDE * (y / 3)];
+ 			for (i = 0; i < 20; ++i) {
+ 				uint16_t word = 0;
+-				int x = ereader->scanX + i * 16;
+-				word |= origin[(x +  0) / 3] << 8;
+-				word |= origin[(x +  1) / 3] << 9;
+-				word |= origin[(x +  2) / 3] << 10;
+-				word |= origin[(x +  3) / 3] << 11;
+-				word |= origin[(x +  4) / 3] << 12;
+-				word |= origin[(x +  5) / 3] << 13;
+-				word |= origin[(x +  6) / 3] << 14;
+-				word |= origin[(x +  7) / 3] << 15;
+-				word |= origin[(x +  8) / 3];
+-				word |= origin[(x +  9) / 3] << 1;
+-				word |= origin[(x + 10) / 3] << 2;
+-				word |= origin[(x + 11) / 3] << 3;
+-				word |= origin[(x + 12) / 3] << 4;
+-				word |= origin[(x + 13) / 3] << 5;
+-				word |= origin[(x + 14) / 3] << 6;
+-				word |= origin[(x + 15) / 3] << 7;
++				int64_t x = (int64_t) ereader->scanX + i * 16;
++				word |= _eReaderDotAt(row, x, 0) << 8;
++				word |= _eReaderDotAt(row, x, 1) << 9;
++				word |= _eReaderDotAt(row, x, 2) << 10;
++				word |= _eReaderDotAt(row, x, 3) << 11;
++				word |= _eReaderDotAt(row, x, 4) << 12;
++				word |= _eReaderDotAt(row, x, 5) << 13;
++				word |= _eReaderDotAt(row, x, 6) << 14;
++				word |= _eReaderDotAt(row, x, 7) << 15;
++				word |= _eReaderDotAt(row, x, 8);
++				word |= _eReaderDotAt(row, x, 9) << 1;
++				word |= _eReaderDotAt(row, x, 10) << 2;
++				word |= _eReaderDotAt(row, x, 11) << 3;
++				word |= _eReaderDotAt(row, x, 12) << 4;
++				word |= _eReaderDotAt(row, x, 13) << 5;
++				word |= _eReaderDotAt(row, x, 14) << 6;
++				word |= _eReaderDotAt(row, x, 15) << 7;
+ 				STORE_16(word, (19 - i) << 1, ereader->data);
+ 			}
+ 		}
+@@ -755,6 +767,9 @@
+ 			continue;
+ 		}
+ 		ereader->cards[i].data = malloc(size);
++		if (!ereader->cards[i].data) {
++			return;
++		}
+ 		memcpy(ereader->cards[i].data, data, size);
+ 		ereader->cards[i].size = size;
+ 		return;
