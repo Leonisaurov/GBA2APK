@@ -85,3 +85,27 @@ distintas y compara toda la memoria. No prueba juego completo ni Android físico
   GameShark/Action Replay fijan el formato de ese grupo. No admite activar,
   instalar un maestro ni saltar el filtro de RAM al importar. Las directivas
   no reconocidas no producen grupos importables.
+
+## Catálogo en línea de GBA2APK
+
+En el APK del juego, **Trucos → Buscar trucos en línea → Consultar** descarga
+`maker-emulator/catalog/cheats-v1.tsv` de la rama principal pública de GBA2APK
+(GitHub Raw por HTTPS), solo con confirmación. No se envía el título, la ROM,
+su código ni su huella, ni se descarga nada al abrir el juego. GitHub sí recibe
+los datos habituales de conexión. No se usan redirecciones, catálogos de terceros
+ni una supuesta API universal. La aplicación coteja código, revisión, tamaño y
+SHA-256 localmente. Seleccionar y guardar un truco lo deja apagado y sujeto
+a la misma validación de mGBA que un truco local.
+
+El formato es `GBA2APK-CHEATS-1`. Las entradas pueden ampliarse por PR sin
+cambiar el APK. Incluye por fila la edición/revisión exacta, la fuente y licencia.
+Antes de aceptar entradas se debe verificar el código y su efecto (incluidas
+escrituras vecinas), revisar si se autoriza la redistribución y conservar la
+atribución. No publiquen ROMs ni códigos que requieran parches o maestros
+rechazados por el motor. Si se cambia el formato, se publica otra ruta
+versionada; no se reemplaza este esquema en caliente.
+
+La revisión inicial trae las dos sugerencias ya revisadas, para **BPEE rev. 0**
+inglés (Libretro Database, CC BY-SA 4.0, selección y nombres adaptados). No
+descarga importaciones privadas ni extrapola trucos a BPES u otras ediciones.
+Si no hay coincidencias o no hay red, la importación local sigue disponible.

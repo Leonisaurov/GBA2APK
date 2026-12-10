@@ -325,7 +325,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private static final String[] CHEAT_FORMATS={"CodeBreaker","GameShark v1/v2","GameShark v1/v2 (raw)",
         "Action Replay v3","Action Replay v3 (raw)","VBA (dirección:valor)"};
     private SharedPreferences cheatPrefs;
-    private boolean cheatBatchBusy;
+    private boolean cheatBatchBusy,cheatCatalogBusy;
     private String cheatIdentity="";
     private CheatIndex.Cart cheatCart;
     private static final int PICK_CHEATS=7235;
@@ -335,24 +335,54 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(linkControlsLocked()){cheatMessage("Los trucos no están disponibles durante Link");return;}
         if(cheatPrefs==null){cheatMessage("Todavía se está abriendo el juego");return;}
         final boolean candy=CheatCatalog.emeraldCandySupported(cheatCart);
-        final int start=candy?4:3;
+        final int start=candy?5:4;
         final String[] labels=new String[start+cheatEnabled.length];
         labels[0]="Buscar por juego, código o edición";
         labels[1]="Importar de RetroArch o mGBA";
         labels[2]="Importar catálogo local (.tsv)";
-        if(candy)labels[3]="Añadir a la bolsa · experimental";
+        labels[3]="Buscar trucos en línea";
+        if(candy)labels[4]="Añadir a la bolsa · experimental";
         for(int i=0;i<cheatEnabled.length;i++){
             String name=cheatPrefs.getString("name"+i,"");
             labels[i+start]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name;
         }
-        new AlertDialog.Builder(this).setTitle("Trucos locales")
+        new AlertDialog.Builder(this).setTitle("Trucos")
             .setItems(labels,(dialog,slot)->{
                 if(slot==0)browseCheatIndex();
                 else if(slot==1)beginCheatImport();
                 else if(slot==2)pickCheatFile(PICK_CHEATS+CHEAT_FORMATS.length);
-                else if(candy&&slot==3)chooseEmeraldItem();
+                else if(slot==3)offerOnlineCheatCatalog();
+                else if(candy&&slot==4)chooseEmeraldItem();
                 else chooseCheat(slot-start);
             }).setNegativeButton("Volver",null).show();
+    }
+    private void offerOnlineCheatCatalog(){
+        if(cheatCatalogBusy){cheatMessage("Ya se está consultando el catálogo");return;}
+        if(linkControlsLocked()||cheatBatchBusy||cheatPrefs==null)return;
+        final CheatIndex.Cart cart=cheatCart;
+        if(cart==null){cheatMessage("Todavía no pude identificar esta ROM");return;}
+        new AlertDialog.Builder(this).setTitle("¿Consultar el catálogo de GBA2APK?")
+            .setMessage("Se descarga el mismo catálogo público para todos desde GitHub. GitHub recibe tu conexión, no tu ROM, su huella ni el título. La coincidencia se revisa en este dispositivo. Nada se activa al descargar.")
+            .setPositiveButton("Consultar",(d,w)->fetchOnlineCheats(cart))
+            .setNegativeButton("Cancelar",null).show();
+    }
+    private void fetchOnlineCheats(CheatIndex.Cart cart){
+        if(cheatCatalogBusy||linkControlsLocked()||cheatBatchBusy||cart!=cheatCart)return;
+        cheatCatalogBusy=true;
+        cheatMessage("Consultando catálogo…");
+        new Thread(()->{
+            java.util.List<CheatCatalog.Entry> rows=null;
+            try{rows=OnlineCheatCatalog.fetch(cart);}
+            catch(IOException|SecurityException ignored){}
+            final java.util.List<CheatCatalog.Entry> entries=rows;
+            runOnUiThread(()->{
+                cheatCatalogBusy=false;
+                if(isFinishing()||isDestroyed()||!active||cart!=cheatCart||cheatBatchBusy||linkControlsLocked())return;
+                if(entries==null)cheatMessage("No pude descargar el catálogo. Los trucos locales siguen disponibles");
+                else if(entries.isEmpty())cheatMessage("Todavía no hay trucos en línea para esta edición exacta");
+                else showCheatChoices(entries,"Catálogo en línea · "+cheatIdentity,false);
+            });
+        },"OnlineCheatCatalog").start();
     }
     private void chooseEmeraldItem(){
         if(!CheatCatalog.emeraldCandySupported(cheatCart)||linkControlsLocked()||cheatBatchBusy)return;
