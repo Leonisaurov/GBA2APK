@@ -368,6 +368,9 @@
       "node": "tools/tests/rooted-rom-literal-claims.js",
       "quick": true
     },
+    "arm-spsr-adr-return": {
+      "node": "tools/tests/arm-spsr-adr-return.js"
+    },
     "arm-predicated-undefined": {
       "node": "tools/tests/arm-predicated-undefined.js"
     },
