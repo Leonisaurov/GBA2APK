@@ -17,8 +17,12 @@ final class RetailCoverCatalog {
     static final String[] REGIONS={"Cualquier región","España","EE. UU. / Norteamérica","Europa","Japón","Francia","Alemania","Italia","Australia","Brasil"};
     private static final String[] REGION_KEYS={"","spain","usa","europe","japan","france","germany","italy","australia","brazil"};
     private static final Set<String> REGION_SET=new HashSet<>(Arrays.asList(REGION_KEYS));
-    private static final Set<String> QUALIFIERS=new HashSet<>(Arrays.asList(
-        "world","korea","china","taiwan","asia","canada","netherlands","sweden","denmark","russia","unknown","en","es","fr","de","it","pt","ja"));
+    private static final Set<String> OTHER_REGIONS=new HashSet<>(Arrays.asList(
+        "world","korea","china","taiwan","asia","canada","netherlands","sweden","denmark","russia","unknown"));
+    private static final Set<String> LANGUAGES=new HashSet<>(Arrays.asList(Locale.getISOLanguages()));
+    private static final Pattern EDITION_TAG=Pattern.compile(
+        "rev [0-9]+|v ?[0-9 ]+|demo|sample|beta|prototype|proto|kiosk|virtual console|switch online|aftermarket|unl|pirate|test");
+    private static final Pattern ART_TAG=Pattern.compile("(?:alt|alternate)(?: ([1-9][0-9]?))?");
     private static final Pattern TAIL=Pattern.compile("\\s*\\(([^()]*)\\)$");
 
     static final class Entry {
@@ -32,13 +36,13 @@ final class RetailCoverCatalog {
             +url+"\n"+page+"\nAdaptación: redimensionada como ícono.\n";}
     }
     private static final class Card {
-        final String basename,display,matchKey,region,version;
+        final String basename,display,matchKey,region,version,artVariant;
         final int kind;
         Card(String path){
             int slash=path.indexOf('/');kind=kind(path.substring(0,slash));
             basename=path.substring(slash+1);
             display=basename.substring(0,basename.length()-4);
-            Name n=identify(display);matchKey=n.title;region=n.regions;version=n.version;
+            Name n=identify(display);matchKey=n.title;region=n.regions;version=n.version;artVariant=n.artVariant;
         }
         Entry entry(){
             String folder=kind==0?"Named_Boxarts":kind==1?"Named_Titles":"Named_Snaps";
@@ -65,6 +69,7 @@ final class RetailCoverCatalog {
             if (!(requested.title.equals(card.matchKey) || (!other.isEmpty()&&other.equals(card.matchKey))))continue;
             if(!regionFilter.isEmpty()&&!hasRegion(card.region,regionFilter))continue;
             if(!requested.version.isEmpty()&&!requested.version.equals(card.version))continue;
+            if(!requested.artVariant.isEmpty()&&!requested.artVariant.equals(card.artVariant))continue;
             // A regular title must not return demo, kiosk or Virtual Console art silently.
             if(requested.version.isEmpty()&&!card.version.isEmpty()&&!card.version.matches("rev [0-9]+"))continue;
             candidates.add(card);
@@ -74,7 +79,7 @@ final class RetailCoverCatalog {
         List<Entry> result=new ArrayList<>();
         Set<String> seen=new HashSet<>();
         for(Card c:candidates){
-            if(!seen.add(c.kind+"\t"+c.region))continue;
+            if(!seen.add(c.kind+"\t"+c.region+"\t"+c.artVariant))continue;
             result.add(c.entry());
             if(result.size()==CoverSearchPlan.MAX_RESULTS)break;
         }
@@ -84,7 +89,7 @@ final class RetailCoverCatalog {
     private static int score(Card c,Name query,String preferred){
         return (query.title.equals(c.matchKey)?120:90)
             +(hasRegion(c.region,preferred)?60:0)
-            +(c.version.isEmpty()?10:0)+(c.kind==0?8:c.kind==1?5:3);
+            +(c.version.isEmpty()?10:0)+(c.kind==0?8:c.kind==1?5:3)+(c.artVariant.isEmpty()?1:0);
     }
     private static boolean hasRegion(String labels,String wanted){
         if(wanted.isEmpty())return false;
@@ -100,28 +105,45 @@ final class RetailCoverCatalog {
         }
     }
     private static final class Name{
-        final String title,regions,version;
-        Name(String title,String regions,String version){this.title=title;this.regions=regions;this.version=version;}
+        final String title,regions,version,artVariant;
+        Name(String title,String regions,String version,String artVariant){
+            this.title=title;this.regions=regions;this.version=version;this.artVariant=artVariant;
+        }
     }
     private static Name identify(String title){
-        Set<String> regions=new LinkedHashSet<>();
+        Set<String> regions=new TreeSet<>();
         List<String> versions=new ArrayList<>();
+        String artVariant="";
         for(int limit=0;limit<6;limit++){
             Matcher m=TAIL.matcher(title);
             if(!m.find())break;
             String text=key(m.group(1));
-            String[] groups=m.group(1).split(",");
-            boolean geographic=true;
-            for(String g:groups)if(!REGION_SET.contains(key(g))&&!QUALIFIERS.contains(key(g)))geographic=false;
-            if(geographic){ for(String g:groups)if(REGION_SET.contains(key(g)) && !key(g).isEmpty())regions.add(key(g)); }
-            else if(text.matches("rev [0-9]+|v ?[0-9 ]+|demo|sample|beta|prototype|proto|kiosk|virtual console|switch online|aftermarket|unl|pirate|test|\\w{2}( \\w{2}){1,4}")){
-                if(!text.matches("\\w{2}( \\w{2}){1,4}"))versions.add(text);
-            } else break;
+            String[] groups=m.group(1).split(",",-1);
+            boolean geography=groups.length<=16, languages=groups.length<=16;
+            for(String group:groups){
+                String token=key(group);
+                geography&=!token.isEmpty()&&(REGION_SET.contains(token)||OTHER_REGIONS.contains(token));
+                String language=group.trim().toLowerCase(Locale.ROOT);
+                languages&=language.length()==2&&LANGUAGES.contains(language);
+            }
+            Matcher art=ART_TAG.matcher(text);
+            if(geography){
+                for(String group:groups){
+                    String token=key(group);
+                    if(REGION_SET.contains(token))regions.add(token);
+                }
+            }else if(languages){
+                // Languages do not imply a country; keep peeling until the region.
+            }else if(art.matches()&&artVariant.isEmpty()){
+                artVariant=art.group(1)==null?"alternate":"alternate "+art.group(1);
+            }else if(EDITION_TAG.matcher(text).matches()){
+                versions.add(text);
+            }else break;
             title=title.substring(0,m.start());
         }
         Collections.reverse(versions);
         String normalized=key(title).replaceAll("(^| )(the|edition|edicion|version)(?= |$)"," ").replaceAll(" +"," ").trim();
-        return new Name(normalized,String.join(",",regions),String.join(" ",versions));
+        return new Name(normalized,String.join(",",regions),String.join(" ",versions),artVariant);
     }
     private static String key(String title){
         return Normalizer.normalize(title,Normalizer.Form.NFKD).toLowerCase(Locale.ROOT).replaceAll("\\p{M}+","")

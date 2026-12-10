@@ -10,6 +10,41 @@ public final class AdditionalCoverCatalogTest {
         return RetailCoverCatalog.find(index,title,alias,region,hint);
     }
 
+    private static void languageAndArtworkCases(){
+        List<String> index=Arrays.asList(
+            "Named_Boxarts/Synthetic World (USA, Europe) (En,Fr,De,Es,It,Nl).png",
+            "Named_Titles/Synthetic World (USA, Europe) (En,Fr,De,Es,It,Nl).png",
+            "Named_Boxarts/Synthetic Track (Europe) (Es,Pt,Fr,De,Nl,It).png",
+            "Named_Boxarts/Synthetic Track (Europe) (Es,Pt,Fr,De,Nl,It) (Rev 1).png",
+            "Named_Boxarts/Synthetic World (Europe) (En,Zz).png",
+            "Named_Boxarts/Synthetic World (Europe) (En,,Es).png",
+            "Named_Boxarts/Synthetic World (Europe) (En,Nl) (Demo).png",
+            "Named_Boxarts/Synthetic Art (USA, Europe).png",
+            "Named_Boxarts/Synthetic Art (Europe, USA) (Alternate).png",
+            "Named_Boxarts/Synthetic Art (USA, Europe) (Alt).png",
+            "Named_Boxarts/Synthetic Art (USA, Europe) (Alt 2).png",
+            "Named_Boxarts/Synthetic Art (Spain) (Alt).png",
+            "Named_Boxarts/Synthetic Art (Europe) (Alt) (Virtual Console).png",
+            "Named_Boxarts/Synthetic Art (Europe) (Prototype) (Alternate).png",
+            "Named_Boxarts/Synthetic Art (Europe) (Alt Text).png");
+        List<RetailCoverCatalog.Entry> world=find(index,"Synthetic World",null,3,"");
+        check(world.size()==2&&world.get(0).title.endsWith("(En,Fr,De,Es,It,Nl)"),"six languages preserve prior Europe region");
+        check(find(index,"Synthetic World",null,1,"").isEmpty(),"Es language alone never means Spain");
+        check(find(index,"Synthetic World (USA, Europe) (En,Fr,De,Es,It,Nl)",null,3,"").size()==2,
+            "a full upstream edition label still matches its region");
+        List<RetailCoverCatalog.Entry> track=find(index,"Synthetic Track (Europe) (Rev 1)",null,3,"");
+        check(track.size()==1&&track.get(0).title.endsWith("(Rev 1)"),"language suffix doesn't alter revision enforcement");
+        check(find(index,"Synthetic Track (Europe) (Rev 2)",null,3,"").isEmpty(),"unknown revision not substituted");
+        List<RetailCoverCatalog.Entry> art=find(index,"Synthetic Art",null,3,"");
+        check(art.size()==3&&art.get(0).title.endsWith("(USA, Europe)")
+            &&art.stream().anyMatch(e->e.title.endsWith("(Alt 2)")), "standard plus distinct alternate artworks survive region and dedupe");
+        check(find(index,"Synthetic Art (Alternate)",null,3,"").size()==1,
+            "explicit alternate matches only same variant, not alternate 2 or standard");
+        check(find(index,"Synthetic Art",null,1,"").size()==1,"alternate artwork cannot cross a regional filter");
+        check(art.stream().noneMatch(e->e.title.contains("Virtual Console")||e.title.contains("Prototype")||e.title.contains("Alt Text")),
+            "art qualifier cannot bypass edition vetoes or normalize unknown suffixes");
+    }
+
     public static void main(String[] args) throws Exception {
         boolean live=args.length==1;
         List<String> index=live?Files.readAllLines(Paths.get(args[0]),StandardCharsets.UTF_8):Arrays.asList(
@@ -51,6 +86,15 @@ public final class AdditionalCoverCatalogTest {
         check(find(index,"/private/Metroid Fusion.gba",null,0,"").isEmpty(),"no local paths allowed");
         check(!RetailCoverCatalog.validPath("Named_Logos/logo.png")&&!RetailCoverCatalog.validPath("Named_Boxarts/a/b.png"),
             "only three known artwork directories with one file segment");
-        System.out.println("PASS "+(live?"live index":"fixture")+" matches Esmeralda, Minish Cap, Metroid; exact regions/variants and bounded source policy.");
+        languageAndArtworkCases();
+        if(live){
+            check(find(index,"Batman Begins",null,3,"").stream().anyMatch(e->e.url.contains("/Named_Boxarts/")),
+                "live Batman boxart with six languages and Europe");
+            check(find(index,"The Lord of the Rings - The Two Towers",null,3,"").stream()
+                .anyMatch(e->e.url.contains("/Named_Boxarts/")),"live Two Towers boxart with six languages and Europe");
+            check(find(index,"Pokemon - Emerald Version",null,3,"").stream().anyMatch(e->e.url.endsWith("(Alternate).png")),
+                "live Emerald alternate appears with Europe filter");
+        }
+        System.out.println("PASS "+(live?"live index":"fixture")+" exact regions, multilingual qualifiers, alternate artwork, edition vetos and source bounds.");
     }
 }
