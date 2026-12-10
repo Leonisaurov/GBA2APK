@@ -16,6 +16,7 @@ for name in DirectLanPresencePanel DirectLanRequest LanPresence DirectLanTls; do
     cp "../../player/src/main/java/com/gitsnup/mgbaandroid/$name.java" "$tmp/src/"
 done
 cp presence-probe/*.java "$tmp/src/"
+python3 -B instrument-sdk-minimal-presence.py "$tmp/src/DirectLanPresencePanel.java"
 "$JAVA_HOME/bin/javac" -source 8 -target 8 -Xlint:-options -cp "$sdk" -d "$tmp/classes" "$tmp/src/"*.java
 python3 - "$tmp/classes" "$tmp/classes.jar" <<'PY'
 import pathlib,sys,zipfile
@@ -37,4 +38,4 @@ PY
 mkdir "$out"
 "$tools/apksigner" sign --ks "$tmp/local.p12" --ks-pass pass:DisposableProbeOnly --out "$out/presence-probe.apk" "$tmp/aligned.apk"
 "$tools/apksigner" verify "$out/presence-probe.apk"
-echo 'PASS Android 35 presence probe compiles unchanged production protocol and UI; signed, no ROM/assets/native libraries'
+echo 'PASS Android 35 presence probe compiles production protocol and UI with disposable phase markers; signed, no ROM/assets/native libraries'

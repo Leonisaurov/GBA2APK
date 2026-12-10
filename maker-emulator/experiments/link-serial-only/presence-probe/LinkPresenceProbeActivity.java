@@ -14,6 +14,7 @@ public final class LinkPresenceProbeActivity extends Activity {
     private DirectLanPresencePanel panel;
     private TextView notice;
     private boolean active;
+    static void trace(String phase){android.util.Log.i("MakerPresenceProbe",phase);}
     private static final class Local {
         final Network network;
         final LinkAddress address;
@@ -44,8 +45,13 @@ public final class LinkPresenceProbeActivity extends Activity {
         return now.size()==1&&now.get(0).network.equals(original.network)&&now.get(0).address.equals(original.address);
     }
     private void open(boolean advertise){
+        trace(advertise?"ANNOUNCE_CLICK":"SEARCH_CLICK");
         List<Local> wifi=available();
-        if(!active||wifi.size()!=1){notice.setText("No hay una única Wi-Fi válida");return;}
+        if(!active||wifi.size()!=1){
+            trace(!active?"WIFI_INACTIVE":wifi.isEmpty()?"WIFI_ZERO_CANDIDATES":"WIFI_MULTIPLE_CANDIDATES");
+            notice.setText("No hay una única Wi-Fi válida");return;
+        }
+        trace("WIFI_UNIQUE");
         if(panel!=null)panel.stop();
         Local chosen=wifi.get(0);
         panel=new DirectLanPresencePanel(this,chosen.network,chosen.address.getAddress(),

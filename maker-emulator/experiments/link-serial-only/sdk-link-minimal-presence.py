@@ -17,6 +17,28 @@ COMPONENT=APP+"/com.gitsnup.mgbaandroid.LinkPresenceProbeActivity"
 HOME="Laboratorio de presencia Wi-Fi"
 
 
+PHASES=frozenset(
+    b"ANNOUNCE_CLICK SEARCH_CLICK WIFI_INACTIVE WIFI_ZERO_CANDIDATES WIFI_MULTIPLE_CANDIDATES WIFI_UNIQUE "
+    b"PLATFORM_UNSUPPORTED NSD_UNAVAILABLE WIFI_CHANGED_BEFORE_SHOW SEARCH_PANEL_ENTERED SEARCH_DIALOG_SHOWN "
+    b"MULTICAST_LOCK_BEGIN MULTICAST_LOCK_ACQUIRED START_SECURITY START_ARGUMENT START_STATE START_RUNTIME_OTHER "
+    b"WIFI_CHANGED_DURING_LEASE PRESENCE_EXPIRED NSD_DISCOVERY_CALL NSD_DISCOVERY_SUBMITTED NSD_DISCOVERY_ACTIVE "
+    b"NSD_DISCOVERY_INTERNAL_ERROR NSD_DISCOVERY_ALREADY_ACTIVE NSD_DISCOVERY_MAX_LIMIT NSD_DISCOVERY_OTHER_CODE "
+    b"PRESENCE_FAILED".split())
+
+
+def phases(raw):
+    return [line.decode("ascii") for line in (raw or b"").splitlines() if line in PHASES]
+
+
+def transition(raw):
+    if raw is None:return "logcat unavailable"
+    events=phases(raw)
+    if "SEARCH_CLICK" not in events:return "SEARCH_CLICK not observed"
+    # The last raw tap callback (not a previous search) is the diagnosis basis.
+    recent=events[len(events)-1-events[::-1].index("SEARCH_CLICK"):]
+    return " > ".join(recent)
+
+
 def owner_button(nodes,owners,title,label,list_item=False):
     if owners!="player" or presence.unique(nodes,APP,title) is None:return None
     return (presence.list_item(nodes,APP,label) if list_item else presence.unique(nodes,APP,label,True))
@@ -147,7 +169,22 @@ def run(args):
         lab.step("PASS minimal_presence_network: two distinct WLAN peers, no relay, ROM, Player or fullscreen")
         host,guest=(Peer(d,i) for i,d in enumerate(devices))
         host.original_surface();guest.original_surface()
-        exercise(host,guest)
+        try:
+            exercise(host,guest)
+        except lab.Fail:
+            for peer in (host,guest):
+                d=peer.d
+                raw=d.run("logcat","-d","-v","raw","-s","MakerPresenceProbe:I",seconds=7,optional=True)
+                nodes=d.dump()
+                owned=[label for label in (HOME,presence.SEARCH,"Cerrar","No hay una única Wi-Fi válida")
+                       if presence.unique(nodes,APP,label) is not None]
+                wm=dual["active_focus"](d,APP)
+                os_status=dual["diagnose_app_error"](d,APP) if wm=="app-error" else "none"
+                lab.step(f"INFO minimal presence role {peer.role}: "+transition(raw)+
+                         f"; focus={wm} ui={dual['ui_owner'](nodes,APP)} "+
+                         f"home={HOME in owned} search={presence.SEARCH in owned} "+
+                         f"close={'Cerrar' in owned} no-unique-wifi={'No hay una única Wi-Fi válida' in owned} os={os_status}")
+            raise
 
 
 def self_test():
@@ -162,7 +199,14 @@ def self_test():
                        ([title,n("Disponible",enabled="false")],"player")):
         assert owner_button(tree,owner,presence.ASK,"Disponible") is None
     assert owner_button([n(HOME),n("Jugador abcdef")],"player",HOME,"Jugador abcdef",True) is None
-    print("PASS minimal presence modal owner, unrelated/disabled/duplicate control and unscoped alias negatives")
+    assert transition(None)=="logcat unavailable"
+    assert transition(b"Wi-Fi title\nSEARCH_DIALOG_SHOWN")=="SEARCH_CLICK not observed"
+    assert transition(b"SEARCH_CLICK\nWIFI_ZERO_CANDIDATES")== "SEARCH_CLICK > WIFI_ZERO_CANDIDATES"
+    assert transition(b"SEARCH_CLICK\nNSD_DISCOVERY_ACTIVE\nSEARCH_CLICK\nprivate data\nSTART_SECURITY")==(
+                      "SEARCH_CLICK > START_SECURITY")
+    assert transition(b"SEARCH_CLICK\nWIFI_UNIQUE\nSEARCH_DIALOG_SHOWN\nNSD_DISCOVERY_ACTIVE")==(
+                      "SEARCH_CLICK > WIFI_UNIQUE > SEARCH_DIALOG_SHOWN > NSD_DISCOVERY_ACTIVE")
+    print("PASS minimal presence owner/selector negatives and safe distinct tap, Wi-Fi, NSD and UI phase causes")
 
 
 def main():
