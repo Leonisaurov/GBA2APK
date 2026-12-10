@@ -22,7 +22,7 @@ spec.loader.exec_module(cover)
 MAKER="app.gbamaker.maker"
 PLAYER="com.gitsnup.mgbaandroid.DirectActivity"
 ROWS=24
-VERSIONS={"0.1.15":16,"0.1.17":18,"0.1.18":19,"0.1.19":20}
+VERSIONS={"0.1.15":16,"0.1.17":18,"0.1.18":19,"0.1.19":20,"0.1.22":23}
 LANDSCAPE=(720,400)
 
 
@@ -221,6 +221,24 @@ def resumed_marker(snapshot,package):
     return "not-player-direct"
 
 
+def process_ids(raw,package):
+    # Distinguish "all gone" from an unavailable dump. Match the synthetic
+    # Player's exact Linux process name; prefixes and sub-processes don't count.
+    lines=(raw or "").splitlines()
+    if not lines or lines[0].split()!=["PID","NAME"]:
+        return None
+    processes=set()
+    for line in lines[1:]:
+        values=line.split(maxsplit=1)
+        if not values:
+            continue
+        if len(values)!=2 or not values[0].isdigit():
+            return None
+        if values[1]==package:
+            processes.add(int(values[0]))
+    return processes
+
+
 def crash_marker(snapshot,package):
     owner=re.escape(package)+r"(?=[,\s]|$)"
     if re.search(r"^Process:\s*"+owner,snapshot,re.M):return "java-record"
@@ -275,6 +293,16 @@ class PlayerDevice(cover.Device):
         self.run("shell","svc","power","stayon","true",timeout=8)
         self.run("shell","input","keyevent","224",timeout=8)
         self.lab_output("shell","wm","dismiss-keyguard")
+
+    def wait_processes(self,expected,previous=frozenset()):
+        deadline=time.monotonic()+12
+        while time.monotonic()<deadline:
+            found=process_ids(self.lab_output("shell","ps","-A","-o","PID,NAME"),self.player)
+            if found is not None:
+                if expected=="stopped" and not found:return found
+                if expected=="new" and len(found)==1 and found.isdisjoint(previous):return found
+            time.sleep(.25)
+        raise AssertionError(f"Expected synthetic Player process state {expected}; {self.diagnostic()}")
 
     def diagnostic(self):
         focus=self.current_focus()
@@ -610,16 +638,25 @@ def run(args):
         # Wait for the import to commit; no force-stop during async validation.
         dev.await_saved_hub()
         assert_saved_off(dev,batch=batch)
+        previous=dev.wait_processes("new") if args.maker_version=="0.1.22" else None
         dev.run("shell","am","force-stop",package)
+        if previous is not None:
+            dev.wait_processes("stopped",previous)
         dev.open(package)
+        if previous is not None:
+            dev.wait_processes("new",previous)
+            print("PASS force-stop removed the original Player process; fresh Player process after launch",flush=True)
         dev.cheat_hub()
-        if VERSIONS[args.maker_version]>=VERSIONS["0.1.19"]:
-            saved_filter(dev)
         assert_saved_off(dev,batch=batch)
         if batch:
             print("PASS saved-off library exceeds 16: first, 17th and last remain off after force-stop",flush=True)
         else:
             print("PASS reopening generated Player preserves only saved groups, still off",flush=True)
+        if VERSIONS[args.maker_version]>=VERSIONS["0.1.19"]:
+            # Put the filter at the start of a new hub so the compact test
+            # actually exercises the filter, not an inherited scroll offset.
+            dev.find_row(label(0),down=False)
+            saved_filter(dev)
 
 
 def self_test():
@@ -747,6 +784,19 @@ def self_test():
         except AssertionError as error:
             assert str(error).startswith("Save finished without a populated saved hub")
         assert fail.scrolled==[]
+    assert VERSIONS["0.1.22"]==23
+    sample=lambda *lines:"PID NAME\n" + "\n".join(lines)
+    assert process_ids(sample(f"31 {package}",f"44 {package}:aux",f"51 {package}longer","12 worker name with spaces"),package)=={31}
+    assert process_ids(sample(f"44 {package}:aux","12 init"),package)==set()
+    assert process_ids(sample("bad log"),package) is None and process_ids(None,package) is None
+    class ScriptedProcess(PlayerDevice):
+        def __init__(self,frames):
+            self.player=package;self.frames=iter(frames)
+        def lab_output(self,*_):return next(self.frames)
+    assert ScriptedProcess([None,sample(f"31 {package}"),sample("12 init")]).wait_processes(
+        "stopped",{31}) == set()
+    assert ScriptedProcess([sample(f"31 {package}"),sample(f"47 {package}")]).wait_processes(
+        "new",{31})=={47}
     print("PASS authored ROM, 24 disabled WRAM-only entries, safe startup diagnostics; no Android ran")
 
 
