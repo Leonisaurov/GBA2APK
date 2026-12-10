@@ -53,7 +53,23 @@ public final class LibretroCheatCatalogTest {
         LibretroCheatCatalog.Match es=LibretroCheatCatalog.lookup(BPES,source);
         check(es.edition.endsWith("(Spain)")&&es.rows.isEmpty()&&urls.size()==8);
         CheatIndex.Cart forged=new CheatIndex.Cart("BPEE",0,16777216,CheatCatalog.US,EN,0x8c4d3108L);
-        check(LibretroCheatCatalog.lookup(forged,source).edition==null&&urls.size()==10);
+        LibretroCheatCatalog.Match mismatch=LibretroCheatCatalog.lookup(forged,source);
+        check(mismatch.edition==null&&urls.size()==10);
+        String noCatalog=CheatDiagnostics.catalogEmpty("Libretro",es.edition,es.artifact,es.report,0);
+        String noMatch=CheatDiagnostics.catalogEmpty("Libretro",mismatch.edition,mismatch.artifact,mismatch.report,0);
+        check(noCatalog.contains("no tiene catálogo")&&noMatch.contains("coincida con tu ROM")&&!noMatch.equals(noCatalog));
+        check(CheatDiagnostics.catalogEmpty("Libretro",en.edition,en.artifact,en.report,1)==null);
+        LibretroCheatCatalog.Match bad=LibretroCheatCatalog.fromArtifact(name,revision,en.artifact,raw(
+            "cheats = 1\ncheat0_desc=\"Sintético\"\ncheat0_code=\"NOPE\"\n"));
+        String unsupported=CheatDiagnostics.catalogEmpty("Libretro",bad.edition,bad.artifact,bad.report,0);
+        check(unsupported.contains("formato")&&!unsupported.equals(noMatch)&&!unsupported.equals(noCatalog));
+        for(String empty:new String[]{noCatalog,noMatch,unsupported}){
+            check(CheatDiagnostics.pickerEmpty(0,empty).equals(empty));
+            check(empty.length()<76&&!empty.contains("\n"));
+        }
+        check(CheatDiagnostics.pickerEmpty(1,null).contains("filtros"));
+        String explanation=CheatDiagnostics.explanation(en.report,1,java.util.Collections.emptyMap());
+        check(explanation.contains("Formato no admitido: 1")&&!explanation.contains("Datos inválidos"));
         try{LibretroCheatCatalog.identify(raw(dat+game("Other","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}
         catch(IOException expected){}
         try{LibretroCheatCatalog.identify(raw("clrmamepro (\n)\n"+game("../bad","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}

@@ -497,7 +497,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         final CheatProviders.Provider provider;
         final CheatIndex.Cart cart;
         final boolean sourced;
-        String title,reasons;
+        String title,reasons,catalogEmpty;
+        int unsupportedFormat;
         boolean cached,refreshing,refreshFailed;
         long checkedAtMillis;
         CheatResults pending;
@@ -505,6 +506,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         void changed(){if(onRefresh!=null)onRefresh.run();}
         static boolean sameRows(CheatResults a,CheatResults b){
             if(!java.util.Objects.equals(a.title,b.title)||!java.util.Objects.equals(a.reasons,b.reasons)
+                    ||!java.util.Objects.equals(a.catalogEmpty,b.catalogEmpty)||a.unsupportedFormat!=b.unsupportedFormat
                     ||a.draft.entries.size()!=b.draft.entries.size())return false;
             for(int i=0;i<a.draft.entries.size();i++){
                 CheatCatalog.Entry x=a.draft.entries.get(i),y=b.draft.entries.get(i);
@@ -516,7 +518,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         int adopt(CheatResults next){
             int withdrawn=draft.replace(next.draft.entries);
             title=next.title;reasons=next.reasons;checkedAtMillis=next.checkedAtMillis;
-            cached=next.cached;pending=null;refreshFailed=false;
+            cached=next.cached;catalogEmpty=next.catalogEmpty;unsupportedFormat=next.unsupportedFormat;
+            pending=null;refreshFailed=false;
             return withdrawn;
         }
         CheatResults(java.util.List<CheatCatalog.Entry> rows,String title,boolean sourced,String reasons,
@@ -592,21 +595,25 @@ public final class DirectActivity extends Activity implements InputManager.Input
                         if(previous!=null)previous.changed();
                         return;
                     }
-                    if(result==null||result.edition==null){
+                    if(result==null){
                         if(previous!=null){previous.refreshFailed=true;previous.changed();}
                         if(!background){
-                            cheatMessage(result==null?(previous==null?"No pude consultar "+provider.label:
-                                "No pude actualizar. Conservé la copia anterior y tu selección."):
-                                provider.label+" no reconoció esta ROM exacta");
+                            cheatMessage(previous==null?"No pude consultar "+provider.label:
+                                "No pude actualizar. Conservé la copia anterior y tu selección.");
                             if(previous!=null)showCheatChoices(previous);else chooseCheatProvider();
                         }
                         return;
                     }
-                    String reasons=CheatDiagnostics.explanation(result.report,admitted.size(),refusals)
+                    String empty=CheatDiagnostics.catalogEmpty(provider.label,result.edition,result.artifact,
+                        result.report,admitted.size());
+                    String reasons=(result.artifact==null?empty:
+                        CheatDiagnostics.explanation(result.report,admitted.size(),refusals))
                         +"\n\nFuente: "+provider.owner
                         +(result.revision==null?"":" · "+result.revision.substring(0,Math.min(12,result.revision.length())));
                     final CheatResults fresh=new CheatResults(admitted,result.heading(),false,reasons,provider,cart);
-                    fresh.checkedAtMillis=result.checkedAtMillis;fresh.cached=cached;
+                    fresh.checkedAtMillis=result.checkedAtMillis;fresh.cached=cached;fresh.catalogEmpty=empty;
+                    fresh.unsupportedFormat=result.report.badSyntax+
+                        refusals.getOrDefault(CheatDiagnostics.Reason.NATIVE_SYNTAX,0);
                     if(background&&previous!=null){
                         // Keep the open draft untouched until the user explicitly
                         // switches to a different validated result.
@@ -802,8 +809,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         final java.util.ArrayList<CheatCatalog.Entry> visible=new java.util.ArrayList<>();
         final CheatSheet.Rows adapter=new CheatSheet.Rows(sheet,true);
         adapter.checkedAt=i->selection.has(visible.get(i));sheet.list.setAdapter(adapter);
-        sheet.empty.setText(selection.entries.isEmpty()?"No hay códigos compatibles para esta edición.":
-            "No hay resultados con estos filtros.");
+        sheet.empty.setText(CheatDiagnostics.pickerEmpty(selection.entries.size(),result.catalogEmpty));
         final TextView summary=sheet.text("",12,CheatSheet.SECONDARY);
         summary.setPadding(sheet.dp(4),0,sheet.dp(4),0);
         summary.setMaxLines(3);summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -836,7 +842,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
             String freshness=result.checkedAtMillis>0?(result.cached?"\nCaché: ":"\nConsultada: ")+
                 java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
                 .format(new java.util.Date(result.checkedAtMillis)):"";
-            summary.setText(selection.size()+" elegidos · "+visible.size()+" resultados"+freshness);
+            String unsupported=result.unsupportedFormat>0?"\nFormato no admitido: "+result.unsupportedFormat:"";
+            summary.setText(selection.size()+" elegidos · "+visible.size()+" resultados"+unsupported+freshness);
             checkForUpdates.setText(result.refreshing?"Consultando…":result.pending!=null?"Ver nuevos":
                 result.refreshFailed?"Reintentar":"Actualizar");
             checkForUpdates.setEnabled(!result.refreshing);
