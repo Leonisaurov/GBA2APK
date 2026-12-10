@@ -1380,6 +1380,9 @@ public final class Game {
                     if(lane==3)return io[off]&(off==0xdf?0xff:0xf7);
                 }
                 if(off==0x201||off==0x203)return io[off]&0x3f;
+                // The unused half adjacent to WAITCNT does not echo writes.
+                // This also hides bytes left by older checkpoints.
+                if(off==0x206||off==0x207)return 0;
                 if(off==0x208)return io[off]&1;
                 if(off==0x209)return 0;
                 return off<io.length ? io[off]&255 : 0;
@@ -2028,6 +2031,7 @@ public final class Game {
         if(off==0x200){put16(io,off,val&IRQ_MASK);return;}
         if(off==0x202){put16(io,off,raw16(io,off)&IRQ_MASK&~val);return;}
         if(off==0x204){put16(io,off,val&0x5fff);return;}
+        if(off==0x206)return;
         if(off==0x208){put16(io,off,val&1);return;}
         if(off>=0x102&&off<=0x10e&&(off&3)==2){
             int i=(off-0x102)/4,old=raw16(io,off);

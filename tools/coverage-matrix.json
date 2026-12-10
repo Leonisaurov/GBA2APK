@@ -256,6 +256,7 @@
         "detached-vcount-irq-crossings",
         "detached-audio-fifo-dma-modes",
         "detached-dma-count-readback",
+        "detached-waitcnt-reserved-lanes",
         "timed-dma",
         "timed-dma-core",
         "affine-dma-resource-audit",
@@ -406,6 +407,9 @@
     },
     "detached-timer-hot-cascade": {
       "node": "tools/tests/detached-timer-hot-cascade.js"
+    },
+    "detached-waitcnt-reserved-lanes": {
+      "node": "tools/tests/detached-waitcnt-reserved-lanes.js"
     },
     "detached-dma-count-readback": {
       "node": "tools/tests/detached-dma-count-readback.js"
