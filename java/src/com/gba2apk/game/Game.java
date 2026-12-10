@@ -1163,6 +1163,11 @@ public final class Game {
                 }
             }
         }
+        // Test the bytes this writer actually stores, including WRAM RLE
+        // padding and the halfword fallback's final lane.
+        if(Program.NO_CARTRIDGE)
+            requireUnlockedBiosOutput(dst,pairedRamLz?pairedBytes:pairedRamRle?paddedBytes:
+                    halfword?((size+1)&~1):paddedRamRle?paddedBytes:size);
         if(pairedRamLz||pairedRamRle){
             // Parsing completed before any writes. An unpaired byte never
             // latches. RLE writes its complete padding pairs after that gap.
@@ -1220,6 +1225,7 @@ public final class Game {
             }
             if(opaque>=index&&opaque-index<bytes)rb(start+opaque-index);
         }
+        requireUnlockedBiosOutput(to,bytes);
         int sum=0;
         if(word){
             for(int n=0;n<bytes;n+=2){sum=(sum+rh(start+n))&65535;wh(to+n,sum);}
@@ -1262,6 +1268,7 @@ public final class Game {
                 if((bit+=dstWidth)==32){decoded[at++]=word;bit=0;word=0;}
             }
         }
+        requireUnlockedBiosOutput(to,bytes);
         for(int i=0;i<decoded.length;i++)ww(to+4*i,decoded[i]);
         R[0]=from+count;R[1]=to+bytes;
     }
@@ -1305,15 +1312,18 @@ public final class Game {
             }
             current=root;
         }
-        // A whole decoded result may still overlap a locked IWRAM
-        // veneer. Validate the complete physical output before its first
-        // word, rather than publishing a prefix and failing on a later word.
-        if((to>>>24)==3&&lockedCrtBank!=null){
+        requireUnlockedBiosOutput(to,bytes);
+        for(int i=0;i<bytes;i+=4)ww(to+i,(data[i]&255)|((data[i+1]&255)<<8)|((data[i+2]&255)<<16)|(data[i+3]<<24));
+        R[0]=stream;R[1]=to+bytes;
+    }
+    // The dynamic BIOS resource callers already bound the actual store
+    // span to a canonical memory window. Refuse protected physical IWRAM
+    // lanes as one output, before any prefix (or its provenance) changes.
+    private void requireUnlockedBiosOutput(int to,int bytes){
+        if(bytes>0&&(to>>>24)==3&&lockedCrtBank!=null){
             int pos=to&0x7fff,locked=lockedCrtBank.nextSetBit(pos);
             if(locked>=0&&locked-pos<bytes)unsupported("reescritura de puente CRT traducido");
         }
-        for(int i=0;i<bytes;i+=4)ww(to+i,(data[i]&255)|((data[i+1]&255)<<8)|((data[i+2]&255)<<16)|(data[i+3]<<24));
-        R[0]=stream;R[1]=to+bytes;
     }
     private int saveRead(int a){
         if(serialEeprom)return 255;

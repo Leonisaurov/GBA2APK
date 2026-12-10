@@ -201,6 +201,7 @@
         "detached-static-bios-delta-filters",
         "bios-huffman-tree-bounds",
         "detached-bios-huffman-destination",
+        "detached-bios-codec-destination",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "bios-graphics",
@@ -429,6 +430,9 @@
     },
     "detached-bios-huffman-destination": {
       "node": "tools/tests/detached-bios-huffman-destination.js"
+    },
+    "detached-bios-codec-destination": {
+      "node": "tools/tests/detached-bios-codec-destination.js"
     },
     "bios-huffman-tree-bounds": {
       "node": "tools/tests/bios-huffman-tree-bounds.js"
