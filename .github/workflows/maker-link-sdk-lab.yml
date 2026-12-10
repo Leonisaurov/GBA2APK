@@ -11,6 +11,7 @@ on:
           - two-android-wifi-reversed-unlink
           - two-android-wifi-opt-in-lifecycle
           - two-android-wifi-aosp-focus-only
+          - two-android-wifi-aosp-unlink
           - android-keystore-probe
           - android-keystore-probe-api28
           - android-stream-tls-keystore-probe
@@ -59,7 +60,7 @@ jobs:
           case "$LINK_TOPOLOGY" in
             android-desktop|android-keystore-probe-api28) api=28 ;;
             two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|android-keystore-probe|android-stream-tls-keystore-probe) api=35 ;;
-            two-android-wifi-aosp-focus-only) api=35; tag=default ;;
+            two-android-wifi-aosp-focus-only|two-android-wifi-aosp-unlink) api=35; tag=default ;;
             *) echo 'Unsupported disposable Link lab topology' >&2; exit 64 ;;
           esac
           "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
@@ -96,10 +97,12 @@ jobs:
               bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
               bash "$scripts/run-sdk-link-kvm.sh" "$lab/materials/player" "$lab/materials/peer"
               ;;
-            two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|two-android-wifi-aosp-focus-only)
+            two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|two-android-wifi-aosp-focus-only|two-android-wifi-aosp-unlink)
               export MAKER_LINK_DUAL_QA=1
               if [[ "$LINK_TOPOLOGY" == two-android-wifi-aosp-focus-only ]]; then
                 export MAKER_LINK_DUAL_IMAGE_TAG=default MAKER_LINK_DUAL_FOCUS_ONLY=1
+              elif [[ "$LINK_TOPOLOGY" == two-android-wifi-aosp-unlink ]]; then
+                export MAKER_LINK_DUAL_IMAGE_TAG=default MAKER_LINK_DUAL_UNLINK=1
               fi
               if [[ "$LINK_TOPOLOGY" == two-android-wifi-reversed-unlink ]]; then export MAKER_LINK_DUAL_REVERSED_UNLINK=1; fi
               if [[ "$LINK_TOPOLOGY" == two-android-wifi-opt-in-lifecycle ]]; then export MAKER_LINK_DUAL_LIFECYCLE=1; fi

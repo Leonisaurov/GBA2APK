@@ -17,7 +17,12 @@ image_tag="${MAKER_LINK_DUAL_IMAGE_TAG:-google_apis}"
 case "$image_tag" in google_apis|default) ;; *) echo 'Unsupported Android35 lab image tag' >&2; exit 64 ;; esac
 focus_only="${MAKER_LINK_DUAL_FOCUS_ONLY:-0}"
 case "$focus_only" in 0|1) ;; *) echo 'Invalid focus-only switch' >&2; exit 64 ;; esac
-if [[ "$focus_only" == 1 && ("${MAKER_LINK_DUAL_REVERSED_UNLINK:-0}" == 1 || "${MAKER_LINK_DUAL_LIFECYCLE:-0}" == 1) ]]; then
+unlink="${MAKER_LINK_DUAL_UNLINK:-0}"
+case "$unlink" in 0|1) ;; *) echo 'Invalid unlink switch' >&2; exit 64 ;; esac
+if [[ "$unlink" == 1 && "$image_tag" != default ]]; then
+    echo 'AOSP unlink requires the standard AOSP image selector' >&2; exit 64
+fi
+if [[ "$focus_only" == 1 && ("$unlink" == 1 || "${MAKER_LINK_DUAL_REVERSED_UNLINK:-0}" == 1 || "${MAKER_LINK_DUAL_LIFECYCLE:-0}" == 1) ]]; then
     echo 'Focus-only does not prove lifecycle or unlink' >&2; exit 64
 fi
 if [[ "$image_tag" == default ]]; then
@@ -107,6 +112,10 @@ host_idx=0 guest_idx=1
 more=()
 if [[ "$image_tag" == default ]]; then more+=(--aosp-standard); fi
 if [[ "$focus_only" == 1 ]]; then more+=(--focus-only); fi
+if [[ "$unlink" == 1 ]]; then
+    more+=(--verify-disconnect)
+    echo 'INFO AOSP standard host/guest assignments; validating real guest disconnect after two rounds'
+fi
 if [[ ${MAKER_LINK_DUAL_REVERSED_UNLINK:-} == 1 ]]; then
     host_idx=1 guest_idx=0
     more+=(--verify-disconnect)
