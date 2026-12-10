@@ -103,6 +103,15 @@ class Dual(unittest.TestCase):
         with self.assertRaises(dual.lab.Fail):
             dual.canvas_progress((*expected,dual.RED),expected)
 
+    def test_unlink_requires_a_new_host_transition_and_real_guest_button(self):
+        accepted=(dual.BLUE,"APP_PAIRED",dual.AMBER,dual.GREEN)
+        self.assertTrue(dual.canvas_progress(accepted+("PEER_CABLE_FELL_BACK_SOLO",),
+                                           accepted+("PEER_CABLE_FELL_BACK_SOLO",)))
+        for incomplete in (accepted,("PEER_CABLE_FELL_BACK_SOLO",)+accepted):
+            self.assertFalse(dual.canvas_progress(incomplete,accepted+("PEER_CABLE_FELL_BACK_SOLO",)))
+        self.assertFalse(dual.canvas_progress(accepted+("LOCAL_CABLE_OWNER_STOPPED",),
+                           accepted+("USER_LINK_DISCONNECT","LOCAL_CABLE_OWNER_STOPPED")))
+
     def test_external_nomatch_never_claims_visual_pass(self):
         class Device:
             capture_state="decoded"

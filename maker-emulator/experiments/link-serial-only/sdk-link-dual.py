@@ -437,6 +437,25 @@ def phases(device):
                                            seconds=5,optional=True))
 
 
+def verify_disconnect(pool,devices,apps,authenticated_rounds):
+    host,guest=devices
+    # Use the real guest Link menu to request the closure, not a socket hack.
+    guest.tap(*lab.center(open_android_link_menu(guest,apps[1],1)))
+    click(guest,apps[1],"Desconectar",24)
+    expected=(("PEER_CABLE_FELL_BACK_SOLO",),("USER_LINK_DISCONNECT","LOCAL_CABLE_OWNER_STOPPED"))
+    wait_both(pool,devices,lambda d:require_canvas(d,devices.index(d),
+               authenticated_rounds+expected[devices.index(d)]))
+    for role,(device,app) in enumerate(zip(devices,apps)):
+        device.tap(*lab.center(open_android_link_menu(device,app,role)))
+        def idle():
+            snap=device.dump()
+            return True if (lab.find_node(snap,app,"Crear invitación",actionable=True) is not None and
+                            lab.find_node(snap,app,"Pegar invitación",actionable=True) is not None and
+                            lab.find_node(snap,app,"Desconectar") is None) else None
+        lab.wait(f"role {role} did not return to the unpaired invitation menu",idle,25)
+    lab.step("PASS dual_unlink: real guest disconnect; host resumed solo and both can start fresh invitations")
+
+
 def run(args):
     if args.host_serial==args.guest_serial:
         raise lab.Fail("two different disposable AVDs are required")
@@ -506,6 +525,8 @@ def run(args):
                 wait_both(pool,devices,
                           lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"green"))
                 lab.step("PASS TWO ANDROID APK LINK: exact Canvas gates and eight authenticated serial transactions in two rounds; see external_visual separately")
+                if args.verify_disconnect:
+                    verify_disconnect(pool,devices,apps,authenticated+(AMBER,GREEN))
 
         finally:
             for i,d in enumerate(devices):
@@ -519,6 +540,7 @@ if __name__=="__main__":
         p.add_argument("--"+name,required=True)
     for name in ("materials","private"):
         p.add_argument("--"+name,required=True,type=Path)
+    p.add_argument("--verify-disconnect",action="store_true")
     try:
         run(p.parse_args())
     except (lab.Fail,OSError,ValueError,zipfile.BadZipFile,subprocess.TimeoutExpired) as exc:

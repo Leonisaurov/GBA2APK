@@ -54,6 +54,11 @@ def instrument(source):
          marker("FIRST_CORE_FRAME") + "if(pixels[9]==0xff0000ff){" + marker("FIRST_CORE_BLUE") + "}}"),
         ("if(fresh && !canvasReported){canvasReported=true;drawn=true;",
          "if(fresh && !canvasReported){canvasReported=true;drawn=true;" + marker("FIRST_CANVAS_FRAME")),
+        ("if(linking && !cable.running()){",
+         "if(linking && !cable.running()){"+marker("PEER_CABLE_FELL_BACK_SOLO")),
+        ("if(queue!=null)queue.post(()->cable.stop());",
+         "if(queue!=null)queue.post(()->{boolean wasLinked=cable.running();cable.stop();"+
+         "if(wasLinked){"+marker("LOCAL_CABLE_OWNER_STOPPED")+"}});"),
         ("private void showSaveMenu(){","private void showSaveMenu(){" + marker("PLAYER_MENU_OPEN")),
     ))
     panel = source/"DirectLanPanel.java"
@@ -71,6 +76,8 @@ def instrument(source):
         ("int role=invite==null?0:1;", "int role=invite==null?0:1;" + marker("WORKER_STARTED")),
         ("}catch(Exception ex){activity.runOnUiThread(()->{",
          "}catch(Exception ex){" + marker("WORKER_FAILED") + classified_failure() + "activity.runOnUiThread(()->{"),
+        ('setPositiveButton("Desconectar",(d,w)->stop())',
+         'setPositiveButton("Desconectar",(d,w)->{'+marker("USER_LINK_DISCONNECT")+'stop();})'),
         ("peer.paired(role,channel);", "peer.paired(role,channel);" + marker("APP_PAIRED")),
     ))
     keys = source/"DirectLanKeys.java"

@@ -8,6 +8,7 @@ on:
         options:
           - android-desktop
           - two-android-wifi
+          - two-android-wifi-reversed-unlink
           - android-keystore-probe
           - android-keystore-probe-api28
         default: android-desktop
@@ -53,7 +54,7 @@ jobs:
           yes | "$sdkman" --sdk_root="$sdk" --licenses >/dev/null || true
           case "$LINK_TOPOLOGY" in
             android-desktop|android-keystore-probe-api28) api=28 ;;
-            two-android-wifi|android-keystore-probe) api=35 ;;
+            two-android-wifi|two-android-wifi-reversed-unlink|android-keystore-probe) api=35 ;;
             *) echo 'Unsupported disposable Link lab topology' >&2; exit 64 ;;
           esac
           "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
@@ -71,7 +72,7 @@ jobs:
           scripts=maker-emulator/experiments/link-serial-only
           lab="$(mktemp -d "$RUNNER_TEMP/maker-link-compile.XXXXXXXX")"
           trap 'rm -rf -- "$lab"' EXIT
-          if [[ "$LINK_TOPOLOGY" == two-android-wifi ]]; then export MAKER_LINK_DUAL_QA=1; fi
+          if [[ "$LINK_TOPOLOGY" == two-android-wifi* ]]; then export MAKER_LINK_DUAL_QA=1; fi
           MAKER_LINK_LAB_COMPILE_ONLY=1 bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/output"
       - name: Verify selected synthetic Link topology
         env:
@@ -90,8 +91,9 @@ jobs:
               bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
               bash "$scripts/run-sdk-link-kvm.sh" "$lab/materials/player" "$lab/materials/peer"
               ;;
-            two-android-wifi)
+            two-android-wifi|two-android-wifi-reversed-unlink)
               export MAKER_LINK_DUAL_QA=1
+              if [[ "$LINK_TOPOLOGY" == two-android-wifi-reversed-unlink ]]; then export MAKER_LINK_DUAL_REVERSED_UNLINK=1; fi
               bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
               bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials"
               ;;

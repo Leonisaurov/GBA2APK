@@ -91,5 +91,12 @@ for i in 0 1; do
     "$adb" -s "${serial[i]}" shell wm dismiss-keyguard || true
 done
 echo "PASS dual_boot: two disposable Android API $api AVDs, emulator $version"
-timeout 430 python3 -B sdk-link-dual.py --adb "$adb" --host-serial "${serial[0]}" \
-    --guest-serial "${serial[1]}" --materials "$mat" --private "$tmp"
+host_idx=0 guest_idx=1
+more=()
+if [[ ${MAKER_LINK_DUAL_REVERSED_UNLINK:-} == 1 ]]; then
+    host_idx=1 guest_idx=0
+    more+=(--verify-disconnect)
+    echo 'INFO reversed host/guest AVD assignments; checking real menu disconnect after two rounds'
+fi
+timeout 570 python3 -B sdk-link-dual.py --adb "$adb" --host-serial "${serial[host_idx]}" \
+    --guest-serial "${serial[guest_idx]}" --materials "$mat" --private "$tmp" "${more[@]}"
