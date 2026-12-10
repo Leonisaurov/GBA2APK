@@ -2,7 +2,7 @@ name: Maker co-op Player menu (manual, one offline AVD)
 'on':
   workflow_dispatch:
   push:
-    branches: [maker-coop-v4-candidate]
+    branches: [maker-coop-v4-player]
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   coop-player-ui:
-    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/maker-coop-v4-candidate'
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/maker-coop-v4-player'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
