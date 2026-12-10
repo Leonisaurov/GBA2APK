@@ -31,6 +31,7 @@ sed -i 's/targetSdkVersion="34"/targetSdkVersion="35"/g' "$W/maker/AndroidManife
 cp -a player/src/main/res/. "$W/player/res/"
 cp -a player/src/main/java/. "$W/player/src/"
 cp -a "${PLAYER_LIBRARIES:?}/." "$W/player/lib/"
+cp -a maker/src/main/res/. "$W/maker/res/"
 cp -a maker/src/main/java/. "$W/maker/src/"
 cp -a maker/src/main/assets/. "$W/maker/assets/"
 cp "$BASE/LICENSE" "$W/player/assets/mGBA-LICENSE.txt"

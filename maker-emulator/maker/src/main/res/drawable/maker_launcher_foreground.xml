@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Cartridge label and export arrow remain inside the adaptive safe zone. -->
+    <path android:fillColor="#102841" android:pathData="M36,28H64L76,40V72Q76,80 68,80H36Q28,80 28,72V36Q28,28 36,28Z" />
+    <path android:fillColor="#D6F6F1" android:pathData="M36,30H63L74,41V70Q74,76 68,76H36Q30,76 30,70V36Q30,30 36,30Z" />
+    <path android:fillColor="#233B61" android:pathData="M40,39H64Q67,39 67,42V58Q67,61 64,61H40Q37,61 37,58V42Q37,39 40,39Z" />
+    <path android:fillColor="#60E8C6" android:pathData="M43,48H55V44L62,50L55,56V52H43Z" />
+    <path android:fillColor="#416880" android:pathData="M39,67H44V72H39ZM49,67H54V72H49ZM59,67H64V72H59Z" />
+</vector>

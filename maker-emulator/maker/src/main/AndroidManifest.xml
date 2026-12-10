@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="GBA2APK Maker"
+        android:icon="@mipmap/maker_launcher" android:roundIcon="@mipmap/maker_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:supportsRtl="true">
         <provider android:name="app.gbamaker.maker.InstallArchiveProvider"

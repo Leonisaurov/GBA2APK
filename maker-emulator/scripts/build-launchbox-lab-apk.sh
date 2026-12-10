@@ -132,7 +132,8 @@ mapfile -d '' maker_classes < <(find "$temp/maker-classes" -name '*.class' -prin
 "$bt/d8" --release --min-api 26 --lib "$jar" --output "$temp/maker-dex" "${maker_classes[@]}" "$temp/apksig.jar"
 maker_assets=()
 if [[ -d maker/src/main/assets ]]; then maker_assets=(-A maker/src/main/assets); fi
-"$bt/aapt2" link "${maker_assets[@]}" --manifest maker/src/main/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 35 -I "$jar" -o "$temp/maker-unsigned.apk"
+"$bt/aapt2" compile --dir maker/src/main/res -o "$temp/maker-res.zip"
+"$bt/aapt2" link -R "$temp/maker-res.zip" "${maker_assets[@]}" --manifest maker/src/main/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 35 -I "$jar" -o "$temp/maker-unsigned.apk"
 python3 scripts/zip-append.py "$temp/maker-unsigned.apk" "$temp/maker-dex" "$temp/no-libs" "$temp/assets"
 "$bt/zipalign" -f 4 "$temp/maker-unsigned.apk" "$temp/maker-aligned.apk"
 # One-off throwaway lab key; never a product key, never exported from the runner.

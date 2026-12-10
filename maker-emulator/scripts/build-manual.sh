@@ -50,9 +50,10 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], 'w', zipf
             out.writestr(name, src.read(name))
 PY
 dex "$WORK/maker-dex" "${MC[@]}" "$WORK/apksig.jar"
+"$BT/aapt2" compile --dir maker/src/main/res -o "$WORK/maker-res.zip"
 "$BT/aapt2" link --manifest maker/src/main/AndroidManifest.xml --rename-manifest-package app.gbamaker.maker \
     --min-sdk-version 26 --target-sdk-version 35 \
-    -I "$ANDROID_JAR" -o "$WORK/maker-unsigned.apk"
+    -I "$ANDROID_JAR" -R "$WORK/maker-res.zip" -o "$WORK/maker-unsigned.apk"
 python3 scripts/zip-append.py "$WORK/maker-unsigned.apk" "$WORK/maker-dex" "$WORK/empty-libs" "$WORK/assets-maker"
 "$BT/zipalign" -f 4 "$WORK/maker-unsigned.apk" "$WORK/maker-aligned.apk"
 "$JAVA" -jar "$APK_SIG" sign --ks "$KEY" --ks-key-alias "$KEY_ALIAS" --ks-pass env:MAKER_KEY_PASS \
