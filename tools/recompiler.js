@@ -1598,6 +1598,21 @@ function armCopiedAdrValue(reg,site,exactTail,read){
   return null;
 }
 
+// ADD/SUB PC,PC,Rm with an immediate shifter: ARM reads PC as site+8.
+// Register-specified shifts use another PC phase; S may change the ISA;
+// RRX also consumes live carry. None is covered by this local proof.
+function armLocalShiftedPc(producer,op,site){
+  const cc=op>>>28,reg=op&15,shape=op&0x0ffff010,
+    kind=op>>>5&3,amount=op>>>7&31;
+  if(cc===15||reg>=13||(shape!==0x008ff000&&shape!==0x004ff000)||
+      ((producer&0xfffff000)>>>0)!==((0xe3a00000|(reg<<12))>>>0)||(!amount&&kind))return null;
+  const operand=armRotatedImmediate(producer);
+  const offset=(kind===0?operand<<amount:kind===1?operand>>>amount:kind===2?
+    operand>>amount:(operand>>>amount)|(operand<<(32-amount)))>>>0;
+  const target=(site+8+(shape===0x004ff000?-offset:offset))>>>0;
+  return (target&3)?null:{target,condition:cc,operand,offset,kind,amount};
+}
+
 function blockSlot(op,reg){
   const list=op&65535;
   if(!(list&(1<<reg)))return null;
@@ -1761,6 +1776,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
   let auditExit=null,auditUnsupported=null,auditUndefinedTaken=null,auditSpsrAdrReturn=null,
       auditSpsrStackReturn=null,auditArmCopiedAdr=null,exactArmTail=0;
+  const auditShiftedPc=[];
   // A genuine reset B and an uninterrupted immediate-ALU prefix are a small,
   // independent proof. In particular this is not available to profile
   // seeds, pointer guesses, or relocated/copied blocks.
@@ -2576,7 +2592,29 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         edge.auditDirect={from:key,site:a};
         edge.auditRoute={kind:"rom-literal-target",condition:instr>>>28};
       }
-      let closedPredicatedVeneer=false;
+      let closedPredicatedVeneer=false,closedLocalShiftedPc=false;
+      if((fl.term==="dyn"||fl.predicatedIndirect)&&javaDir&&noCartridge&&hostEmptyProfile&&relocKey==="[]"&&
+          !pointerGuess&&!(a&3)&&off>=0xc4&&exactArmTail>=1&&prevAddr===a-4&&c===original){
+        const index=armLocalShiftedPc(romU32(off-4),instr,a);
+        if(index){
+          const {condition,target}=index,source=a-4,end=a+4,
+            alternate=succs.some(e=>e.addr>=source&&e.addr<end&&(e.addr!==source||e.thumb))||
+              branchTargets.has(keyAt(a,false))||
+              [source,source+2,a,a+2].some(p=>branchTargets.has(keyAt(p,true)));
+          const free=(p,w)=>!closedDataFence?.intersects(p,w)&&!overlapsTypedName(p,w)&&
+            !overlapsVerifiedBattleDescriptor(p,w);
+          if(!alternate&&target>=ROM_BASE+0xc0&&target-ROM_BASE+4<=erasedTail&&
+              (target+4<=source||target>=end)&&free(source,8)&&free(target,4)&&
+              (condition===14||end-ROM_BASE+4<=erasedTail&&free(end,4))){
+            succs.push(directEdge(target,false,a,false,"arm-pc-shifted-offset",condition));
+            if(condition!==14)succs.push(directEdge(end,false,a,false,"predicated-fallthrough",condition^1));
+            auditShiftedPc.push({site:a,producer:source,...index,...(condition===14?{}:{fallthrough:end})});
+            closedPredicatedVeneer=condition!==14;
+            closedLocalShiftedPc=true;
+            if(rootedArmSwitchArg)noteRootedSwitchAdverse(a,target);
+          }
+        }
+      }
       if(fl.predicatedIndirect&&(instr&0x0ffffff0)===0x012fff10&&(instr&15)<14&&
           n>=1&&prevAddr===a-4&&off+8<=erasedTail){
         // A taken BX sees an unconditional adjacent producer in this
@@ -2615,7 +2653,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         auditPredicatedArms.push({site:a,condition:instr>>>28,
           kind:(instr&0x0fffffff)===0x012fff1e?"return":"dynamic",
           family:translationAudit.indirectFamily(false,instr)});
-      if((auditPath||rootedArmSwitchArg)&&fl.term==="dyn"&&!closedPcLiteral&&!guardedLocalTransfers.has(a))
+      if((auditPath||rootedArmSwitchArg)&&fl.term==="dyn"&&!closedPcLiteral&&!closedLocalShiftedPc&&!guardedLocalTransfers.has(a))
         auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit?.indirectFamily(false,instr)};
       for(let i=0;i<fl.succ.length;i++){
         const t=fl.succ[i],b=(instr&0x0e000000)===0x0a000000;
@@ -2864,7 +2902,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,auditUndefinedTaken,
     ...(auditSpsrAdrReturn?{auditSpsrAdrReturn}:{}),...(auditSpsrStackReturn?{auditSpsrStackReturn}:{}),
-    ...(auditArmCopiedAdr?{auditArmCopiedAdr}:{}),
+    ...(auditArmCopiedAdr?{auditArmCopiedAdr}:{}),...(auditShiftedPc.length?{auditShiftedPc}:{}),
     auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot,
     ...(auditGnuCrtWordReads?{auditGnuCrtWordReads}:{}),
     ...(rootedArmSwitchArg?{rootedSwitchRoot,rootedSwitchReads}:{}) });
@@ -6216,6 +6254,11 @@ ${musicSource}
     if(armCopiedAddressTransfers.length)summary.armCopiedAddressTransfers={
       scope:"original local ARM ADR and unshifted copies; exact register branch destination, not execution evidence",
       sites:armCopiedAddressTransfers.map(r=>({...r,emitted:emittedKeys.has(r.target)}))
+    };
+    const pcShiftedOffsets=blocks.flatMap(b=>b.auditShiftedPc??[]);
+    if(pcShiftedOffsets.length)summary.armPcShiftedOffsets={
+      scope:"original nearby MOV immediate and ADD/SUB PC,PC,Rm with immediate shift; ARM mode preserved",
+      sites:pcShiftedOffsets.map(r=>({...r,emitted:emittedKeys.has(r.target)}))
     };
     if(rootedArmSwitchAudit)summary.armRootedSwitches={
       scope:"rooted decoder proof with exact guards; no claim of complete indirect reachability",

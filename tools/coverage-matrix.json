@@ -75,6 +75,7 @@
         "rooted-scalar-rom-loads",
         "rooted-arm-scaled-address",
         "arm-copied-adr-transfer",
+        "arm-pc-shifted-local-offset",
         "rooted-arm-right-shifted-address",
         "arm-predicated-undefined",
         "rooted-fastset-ownership",
@@ -374,6 +375,9 @@
     "rooted-rom-literal-claims": {
       "node": "tools/tests/rooted-rom-literal-claims.js",
       "quick": true
+    },
+    "arm-pc-shifted-local-offset": {
+      "node": "tools/tests/arm-pc-shifted-local-offset.js"
     },
     "arm-copied-adr-transfer": {
       "node": "tools/tests/arm-copied-adr-transfer.js"
