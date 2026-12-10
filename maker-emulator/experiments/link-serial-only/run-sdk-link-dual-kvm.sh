@@ -4,6 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [[ ${MAKER_LINK_DUAL_QA:-} == 1 && $# == 1 ]] || {
     echo 'Usage: MAKER_LINK_DUAL_QA=1 run-sdk-link-dual-kvm.sh /private/materials' >&2; exit 64; }
+presence="${MAKER_LINK_DUAL_PRESENCE:-0}"
+lifecycle="${MAKER_LINK_DUAL_LIFECYCLE:-0}"
+reversed="${MAKER_LINK_DUAL_REVERSED_UNLINK:-0}"
+case "$presence$lifecycle$reversed" in
+    000|001|010|100) ;;
+    *) echo 'Select at most one explicit dual Link lab mode using 0 or 1' >&2; exit 64 ;;
+esac
 : "${ANDROID_SDK_ROOT:?}"
 export ANDROID_SDK_ROOT="$(realpath "$ANDROID_SDK_ROOT")" ANDROID_HOME="$(realpath "$ANDROID_SDK_ROOT")"
 mat="$(realpath "$1")"
@@ -93,19 +100,18 @@ done
 echo "PASS dual_boot: two disposable Android API $api AVDs, emulator $version"
 host_idx=0 guest_idx=1
 more=()
-if [[ ${MAKER_LINK_DUAL_REVERSED_UNLINK:-} == 1 ]]; then
+if [[ $reversed == 1 ]]; then
     host_idx=1 guest_idx=0
     more+=(--verify-disconnect)
     echo 'INFO reversed host/guest AVD assignments; checking real menu disconnect after two rounds'
 fi
 max_seconds=570
-if [[ ${MAKER_LINK_DUAL_PRESENCE:-} == 1 ]]; then
-    [[ ${MAKER_LINK_DUAL_LIFECYCLE:-} == 0 && ${MAKER_LINK_DUAL_REVERSED_UNLINK:-} == 0 ]] || exit 64
+if [[ $presence == 1 ]]; then
     more+=(--verify-presence)
     max_seconds=750
     echo 'INFO scoped Wi-Fi presence: consent, reject/accept, manual handoff and expiry'
 fi
-if [[ ${MAKER_LINK_DUAL_LIFECYCLE:-} == 1 ]]; then
+if [[ $lifecycle == 1 ]]; then
     more+=(--verify-lifecycle)
     max_seconds=850
     echo 'INFO opt-in lifecycle checks: guest rejection, host cancel, pause, new invitation, saves'
