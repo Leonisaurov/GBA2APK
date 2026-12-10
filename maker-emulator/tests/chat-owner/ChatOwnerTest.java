@@ -1,0 +1,83 @@
+package com.gitsnup.mgbaandroid;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+
+final class ChatOwnerTest {
+    static void ok(boolean b){if(!b)throw new AssertionError();}
+    static final class Native implements DirectCoopOwner.Core {
+        boolean exact; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,acks,reads,publishes;
+        byte[] next;
+        Native(boolean exact){this.exact=exact;}
+        public boolean exactChatProfile(){return exact;}
+        public byte[] confirmedText(){reads++;return next==null?null:next.clone();}
+        public boolean ackText(long e,long t){ok(e==epoch&&t>0);acks++;return true;}
+        public boolean arm(){return true;}
+        public long[] menuPoll(){return new long[]{++heartbeat,0,reply,action};}
+        public int nextTicket(){return ++n;}
+        public boolean menuWrite(int k,int t,int f){menu=k;ticket=t;return true;}
+        public byte[] localName(int t,int d){return new byte[]{65,0,0,0,0,0,0,0,0};}
+        public boolean profile(int t,int c,byte[] name,int look){return true;}
+        public long[] sample(){return new long[]{heartbeat,epoch,commit,epoch==0?1:9,map,3,4,1};}
+        public boolean publish(long e,long sender,int c,int seq,int map,int x,int y,int flags){epoch=e;commit=c;publishes++;return true;}
+        public void disarm(boolean clear){}
+        void choose(int k,int value){ok(menu==k);reply=ticket;action=value;}
+        void text(int ticket){next=ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt((int)epoch).putInt(ticket).put(new byte[]{72,101,108,108,111}).array();}
+    }
+    static final class Wire implements DirectCoopOwner.Link {
+        final boolean host,cap; boolean closed,failNext; Wire peer; byte[] last; int sent;
+        ArrayDeque<byte[]> incoming=new ArrayDeque<>();
+        Wire(boolean h,boolean c){host=h;cap=c;}
+        public boolean host(){return host;}
+        public boolean chatCapable(){return cap;}
+        public boolean closed(){return closed;}
+        public byte[] poll(){return incoming.poll();}
+        public void close(){closed=true;}
+        public void send(byte[] p)throws IOException{
+            if(p[0]==0x47){
+                if(failNext)throw new IOException("synthetic queue refused");
+                sent++;last=p.clone();
+            }
+            peer.incoming.add(p.clone());
+        }
+    }
+    static final class Rig {
+        Native a,b; Wire x,y; DirectCoopOwner A,B; long now;
+        Rig(boolean exact,boolean capability){
+            a=new Native(exact);b=new Native(exact);
+            x=new Wire(true,capability);y=new Wire(false,capability);x.peer=y;y.peer=x;
+            A=new DirectCoopOwner(a,x,s->{});B=new DirectCoopOwner(b,y,s->{});
+            ok(A.bind()&&B.bind());
+        }
+        void ticks(int n){while(n-->0){A.pulse(++now);B.pulse(now);}}
+        void grant(){ticks(3);a.choose(2,4);ticks(3);b.choose(1,1);ticks(36);}
+    }
+    public static void main(String[] args){
+        Rig r=new Rig(true,true);
+        // Syntactically chat-like content from an invited transport without play grant.
+        r.y.incoming.add(ByteBuffer.allocate(23).putInt(0x47424301).putInt(2)
+                .putShort((short)7).putInt(1).putInt(1).putInt(1).put((byte)65).array());
+        r.ticks(3);ok(r.B.pollChatNotice()==null&&r.b.reads==0);
+        r.grant();
+        r.a.text(1);r.ticks(3);
+        ok(r.x.sent==1&&r.a.acks==1&&"Hello".equals(r.B.pollChatNotice())&&r.B.pollChatNotice()==null);
+        r.y.incoming.add(r.x.last.clone());r.ticks(2);ok(r.B.pollChatNotice()==null);
+        r.a.text(2);r.ticks(2);r.b.map=8;
+        ok(r.B.pollChatNotice()==null);
+        r.b.map=7;r.ticks(24);
+        ok(r.B.pollChatNotice()==null);
+        r.a.text(3);r.x.failNext=true;r.ticks(3);
+        ok(r.A.retired()&&r.a.acks==2&&r.x.sent==2);
+        r.ticks(5);ok(r.a.acks==2&&r.x.sent==2);
+        for(boolean[] flags:new boolean[][]{{false,true},{true,false}}){
+            Rig no=new Rig(flags[0],flags[1]);no.grant();no.a.text(1);
+            byte[] attack=Arrays.copyOf(r.x.last,r.x.last.length);
+            no.y.incoming.add(attack);no.ticks(5);
+            ok(no.x.sent==0&&no.a.reads==0&&no.B.pollChatNotice()==null);
+        }
+        System.out.println("PASS owner chat grant/exact ABI/route/outbox/ACK/replay/load contrast");
+    }
+}

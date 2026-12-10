@@ -8,6 +8,9 @@ import java.security.SecureRandom;
 /** No network path has access to Core. Only this owner and its typed guest replies can drive it. */
 final class DirectCoopOwner {
     interface Core {
+        default boolean exactChatProfile(){return false;}
+        default byte[] confirmedText(){return null;}
+        default boolean ackText(long epoch,long ticket){return false;}
         boolean arm();
         long[] menuPoll();
         int nextTicket();
@@ -19,6 +22,7 @@ final class DirectCoopOwner {
         void disarm(boolean clear);
     }
     interface Link extends DirectCoopConsent.Send {
+        default boolean chatCapable(){return false;}
         boolean host();
         boolean closed();
         byte[] poll();
@@ -31,6 +35,45 @@ final class DirectCoopOwner {
     private final Notice notice;
     private final DirectCoopConsent protocol;
     private final long epoch,sender;
+    private final DirectCoopChat chat=new DirectCoopChat();
+    private long claimedText,lastNow;
+    private int chatPublishedMap=-1;
+    private boolean chatAllowed(){
+        return !retired&&!link.closed()&&core.exactChatProfile()&&link.chatCapable()&&
+                protocol.allowed()&&profiled&&lastNow-lastRemoteAt<2500;
+    }
+    private void chatContext(long[] sample){
+        DirectCoopConsent.Scene other=protocol.scene();
+        int local=sample!=null&&sample.length==8&&sample[1]==epoch&&(sample[3]&9)==9
+                ?(int)sample[4]:-1;
+        chat.context(protocol.grant(),local,other==null?-1:other.map,sequence,other==null?0:other.seq,
+                chatAllowed()&&local>=0&&local==chatPublishedMap);
+    }
+    String pollChatNotice(){
+        checkOwner();
+        if(!chatAllowed())return null;
+        chatContext(core.sample());
+        return chat.poll();
+    }
+    private void emitConfirmedChat(long[] sample)throws IOException{
+        if(!chatAllowed())return;
+        chatContext(sample);
+        DirectCoopChat.Scope scope=chat.gestureScope();
+        if(scope==null)return;
+        byte[] row=core.confirmedText();
+        if(row==null)return;
+        try{
+            if(row.length<9||row.length>20)throw new IOException("invalid confirmed outbox");
+            java.nio.ByteBuffer r=java.nio.ByteBuffer.wrap(row).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            long e=Integer.toUnsignedLong(r.getInt()),t=Integer.toUnsignedLong(r.getInt());
+            if(e!=epoch||t<=claimedText)return;
+            claimedText=t;
+            for(int i=8;i<row.length;i++)if(row[i]<32||row[i]>126)throw new IOException("invalid outbox text");
+            String text=new String(row,8,row.length-8,StandardCharsets.US_ASCII);
+            if(!chat.sendExplicit(scope,text,link::send))throw new IOException("confirmed outbox denied");
+            if(link.closed()||!core.ackText(e,t))throw new IOException("outbox ACK denied");
+        }finally{java.util.Arrays.fill(row,(byte)0);}
+    }
     private int ticket,menuKind,menuLease,menuWrittenKind,menuWrittenTicket,decisionTicket,decision;
     private long prevHeartbeat=-1,heartbeatSeenAt,lastWrite=-6,lastRemoteAt;
     private int freshCount,commit;
@@ -107,9 +150,20 @@ final class DirectCoopOwner {
         if(fresh){prevHeartbeat=m[0];heartbeatSeenAt=clock;freshCount++;}
         if(link.closed()){retire(fresh);return;}
         if(clock-heartbeatSeenAt>=120){retire(false);return;}
+        lastNow=now;
         int before=protocol.status();
         protocol.tick(now);
-        for(int i=0;i<4;i++){byte[] data=link.poll();if(data==null)break;protocol.receive(data,now);}
+        for(int i=0;i<4;i++){
+            byte[] data=link.poll();
+            if(data==null)break;
+            if(data.length>0&&data[0]==0x47){
+                if(!link.chatCapable())throw new IOException("unnegotiated chat frame");
+                if(chatAllowed()){
+                    chatContext(core.sample());
+                    chat.receive(data);
+                }
+            }else protocol.receive(data,now);
+        }
         if(before!=protocol.status()&&protocol.status()==DirectCoopConsent.IDLE){
             menuKind=0;decisionTicket=decision=0;
             notice.event("La invitación de partida se cerró.");
@@ -163,7 +217,9 @@ final class DirectCoopOwner {
         if(clock%6==0&&active){
             if(sequence==DirectCoopConsent.U32)throw new IOException("presence overflow");
             link.send(protocol.publish(new DirectCoopConsent.Scene(++sequence,(int)s[4],(int)s[5],(int)s[6],((int)s[3]>>>1)&3)));
+            chatPublishedMap=(int)s[4];
         }
+        emitConfirmedChat(s);
         if(clock-lastWrite<6||!active||remote==null)return;
         if(commit==0){
             if(s[7]!=1||s[1]!=0||s[2]!=0||(s[3]&8)!=0)throw new IOException("not idle");
@@ -183,6 +239,7 @@ final class DirectCoopOwner {
     void retire(boolean clear){
         checkOwner();
         if(retired)return;retired=true;withdrawableTicket=0;
+        chat.close();
         try{core.disarm(clear);}finally{link.close();}
     }
     boolean retired(){return retired;}
