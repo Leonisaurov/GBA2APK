@@ -25,9 +25,10 @@ final class CheatProviders {
         final Provider provider;
         final String edition,revision,artifact;
         final List<CheatCatalog.Entry> rows;
-        Result(Provider provider,String edition,String revision,String artifact,List<CheatCatalog.Entry> rows){
+        final CheatCatalog.ParseReport report;
+        Result(Provider provider,String edition,String revision,String artifact,List<CheatCatalog.Entry> rows,CheatCatalog.ParseReport report){
             this.provider=provider;this.edition=edition;this.revision=revision;this.artifact=artifact;
-            this.rows=Collections.unmodifiableList(new java.util.ArrayList<>(rows));
+            this.rows=Collections.unmodifiableList(new java.util.ArrayList<>(rows));this.report=report;
         }
         String heading(){return edition==null?provider.label:provider.label+" · "+edition;}
     }
@@ -36,7 +37,7 @@ final class CheatProviders {
             "Se compara la ROM aquí con el índice No-Intro. Si coincide, GitHub recibe el título de la colección solicitada, tu IP y datos de conexión, no tu ROM ni sus huellas. Los códigos externos pueden fallar o afectar tu partida. Nada se activa al descargar.",
             (provider,cart)->{
                 LibretroCheatCatalog.Match found=LibretroCheatCatalog.lookup(cart,source);
-                return new Result(provider,found.edition,found.revision,found.artifact,found.rows);
+                return new Result(provider,found.edition,found.revision,found.artifact,found.rows,found.report);
             });
     }
     static final Provider LIBRETRO=libretro(LibretroCheatCatalog::get);

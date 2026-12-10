@@ -21,6 +21,10 @@ enum { DIRECT_PCM_RATE=32768, DIRECT_PCM_CHANNELS=2, DIRECT_PCM_FRAMES=640 };
 void direct_audio_enable(struct Direct *d, bool enabled);
 size_t direct_audio_take(struct Direct *d, int16_t *interleaved_lr, size_t capacity_frames);
 enum { DIRECT_CHEAT_SLOTS=16 };
+enum DirectCheatPreview { DIRECT_CHEAT_SYNTAX=-10,DIRECT_CHEAT_PATCH=-11,
+    DIRECT_CHEAT_INCOMPLETE=-12,DIRECT_CHEAT_OUTSIDE_RAM=-13,DIRECT_CHEAT_LIMIT=-14,
+    DIRECT_CHEAT_OPERATION=-15,DIRECT_CHEAT_CONDITIONAL=-16,DIRECT_CHEAT_NO_WRITES=-17 };
+/* Only index -1 with enable=false returns specific preview reasons. */
 int direct_cheat_set(struct Direct *d,int index,int format,const char *normalized,bool enabled);
 void direct_cheat_lock(struct Direct *d,bool locked);
 /* Called on the same owner as direct_frame. -1 if unavailable/invalid. */

@@ -13,7 +13,7 @@ done
 
 P=player/src/main/java/com/gitsnup/mgbaandroid
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
-  "$P"/{InputState,GamepadProfile,FramePacer,PadLayout,PadSettings,RumblePulse,MotionSample,SpeedPcm,SlotPreviewStore,CheatCatalog,LibretroCheatCatalog,CheatProviders,CheatInput,CheatIndex,CheatBatch,CheatSheetLayout,ToolbarGeometry,PlayerMenuLayout,BatteryBackup}.java \
+  "$P"/{InputState,GamepadProfile,FramePacer,PadLayout,PadSettings,RumblePulse,MotionSample,SpeedPcm,SlotPreviewStore,CheatCatalog,LibretroCheatCatalog,CheatProviders,CheatDiagnostics,CheatInput,CheatIndex,CheatBatch,CheatSheetLayout,ToolbarGeometry,PlayerMenuLayout,BatteryBackup}.java \
   player/native/tests/{InputTest,GamepadProfileTest,RumblePulseTest,MotionSampleTest,SlotPreviewStoreTest,ToolbarGeometryTest,PlayerMenuLayoutTest}.java \
   tests/touch-layout/PadLayoutTest.java tests/app/com/gitsnup/mgbaandroid/{MisterEwramSubset,FramePacerTest,SpeedPcmTest,CheatCatalogTest,LibretroCheatCatalogTest,CheatProvidersTest,CheatIndexTest,CheatBatchTest,CheatSheetLayoutTest,BatteryBackupTest}.java
 "$JAVA" -cp "$OUT" InputTest

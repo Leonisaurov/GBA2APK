@@ -48,10 +48,37 @@ int main(void) {
     assert(!direct_cheat_set(d,3,0,NULL,false));
     assert(!direct_cheat_set(d,4,0,NULL,false));
 
+    // Pinned CodeBreaker KEYINPUT predicate: activation is still separate.
+    {
+        const char *code="D0000020 0005\n8203F000 BEEF"; // Select + A, active low.
+        const unsigned masks[]={0,1,4,5,0,5};
+        const unsigned values[]={0,0,0,0xbeef,0,0xbeef};
+        assert(!direct_cheat_set(d,-1,0,code,false));
+        assert(!direct_cheat_set(d,0,0,code,false));
+        writew(d,0);direct_frame(d,5,pixels);assert(readw(d)==0);
+        assert(!direct_cheat_set(d,0,0,code,true));
+        for(unsigned i=0;i<sizeof masks/sizeof masks[0];++i){
+            writew(d,0);direct_frame(d,masks[i],pixels);assert(readw(d)==values[i]);
+        }
+        assert(!direct_cheat_set(d,0,0,NULL,false));writew(d,0);
+        assert(!direct_cheat_set(d,0,0,"74000130 03FA\n8203F000 CAFE",true));
+        direct_frame(d,5,pixels);assert(readw(d)==0xcafe);
+        writew(d,0);direct_frame(d,7,pixels);assert(readw(d)==0); // Exact key pattern.
+        assert(!direct_cheat_set(d,0,0,NULL,false));
+        assert(direct_cheat_set(d,-1,0,"74000132 03FA\n8203F000 CAFE",false)==DIRECT_CHEAT_OUTSIDE_RAM);
+        assert(direct_cheat_set(d,-1,0,"D0000020 0000\n8203F000 BEEF",false)==DIRECT_CHEAT_OUTSIDE_RAM);
+        assert(direct_cheat_set(d,-1,0,"D0000020 0400\n8203F000 BEEF",false)==DIRECT_CHEAT_OUTSIDE_RAM);
+        assert(direct_cheat_set(d,-1,0,"D0000020 0005\n84000130 BEEF",false)==DIRECT_CHEAT_OUTSIDE_RAM);
+        assert(direct_cheat_set(d,-1,0,"D0000020 0005",false)==DIRECT_CHEAT_CONDITIONAL);
+        assert(direct_cheat_set(d,-1,0,"D0000021 0005\n8203F000 BEEF",false)==DIRECT_CHEAT_SYNTAX);
+        assert(direct_cheat_set(d,-1,0,"100005E6 0007\n8203F000 BEEF",false)==DIRECT_CHEAT_PATCH);
+        assert(direct_cheat_set(d,-1,0,"4203F000 1234\n00010001 0002",false)==DIRECT_CHEAT_OPERATION);
+    }
+
     // Network preview validates only, preserving all stored groups and guest RAM.
     assert(!direct_cheat_set(d,0,5,"0203F000:CAFE",true));
     assert(!direct_cheat_set(d,-1,5,"0203F000:BEEF",false));
-    assert(direct_cheat_set(d,-1,5,"04000000:ABCD",false)==-1);
+    assert(direct_cheat_set(d,-1,5,"04000000:ABCD",false)==DIRECT_CHEAT_OUTSIDE_RAM);
     assert(direct_cheat_set(d,-1,5,"0203F000:BEEF",true)==-1);
     assert(direct_cheat_set(d,-1,5,NULL,false)==-1);
     assert(readw(d)==0);

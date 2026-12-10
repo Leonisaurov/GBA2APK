@@ -14,6 +14,18 @@ final class CheatCatalog {
     static final String ES="e32c82bd10f174cf4019123b36f3ef7729105fb6634d9aa6b61413ee5101a55e";
     private static final Pattern LIBRETRO=Pattern.compile("(?m)^[ \t]*cheats[ \t]*=");
     private static final Pattern FIELD=Pattern.compile("cheat([0-9]{1,4})_(desc|code)\\s*=\\s*\"([^\"]*)\"\\s*");
+    private static final Pattern DECLARED=Pattern.compile("cheats[ \t]*=[ \t]*([0-9]{1,4})");
+    private static final Pattern INDEXED=Pattern.compile("cheat([0-9]{1,4})_(?:desc|code)[ \t]*=.*");
+    static final class ParseReport {
+        final int declared,total,invalidFields,badSyntax,overLimit;
+        final List<Entry> rows;
+        ParseReport(int declared,int total,int invalidFields,int badSyntax,int overLimit,List<Entry> rows){
+            this.declared=declared;this.total=total;this.invalidFields=invalidFields;this.badSyntax=badSyntax;this.overLimit=overLimit;
+            this.rows=Collections.unmodifiableList(new ArrayList<>(rows));
+        }
+        int notParsed(){return invalidFields+badSyntax+overLimit;}
+        static ParseReport empty(){return new ParseReport(-1,0,0,0,0,Collections.emptyList());}
+    }
     static final class Entry {
         final String name,codes,source;
         final int format;
@@ -46,19 +58,30 @@ final class CheatCatalog {
         String first=s.trim();
         if((first.startsWith("#")||first.startsWith("!"))&&!LIBRETRO.matcher(s).find())
             return readMgba(s,format);
-        return readLibretro(s,format);
+        return parseLibretro(s,format).rows;
     }
     static List<Entry> readLibretro(InputStream in,int format)throws IOException{
+        return parseLibretro(in,format).rows;
+    }
+    static ParseReport parseLibretro(InputStream in,int format)throws IOException{
         String s=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(readBytes(in))).toString();
         if(s.startsWith("\uFEFF"))s=s.substring(1);
         if(!LIBRETRO.matcher(s).find())throw new IOException("Colección Libretro inválida");
-        return readLibretro(s,format);
+        return parseLibretro(s,format);
     }
-    private static List<Entry> readLibretro(String s,int format){
+    private static ParseReport parseLibretro(String s,int format){
         Map<Integer,String> names=new TreeMap<>(),codes=new TreeMap<>();
         Set<Integer> bad=new HashSet<>();
+        Set<Integer> indexed=new TreeSet<>();int declared=-1;
         for(String line:s.split("\r\n|\n|\r")){
-            Matcher m=FIELD.matcher(line.trim());
+            line=line.trim();
+            Matcher header=DECLARED.matcher(line);
+            if(header.matches()){
+                if(declared==-1)declared=Integer.parseInt(header.group(1));else declared=-2;
+            }
+            Matcher found=INDEXED.matcher(line);
+            if(found.matches())indexed.add(Integer.parseInt(found.group(1)));
+            Matcher m=FIELD.matcher(line);
             if(!m.matches())continue;
             int i=Integer.parseInt(m.group(1));
             if(i>=1024)continue;
@@ -66,10 +89,12 @@ final class CheatCatalog {
             if(out.put(i,m.group(3))!=null)bad.add(i);
         }
         ArrayList<Entry> result=new ArrayList<>();
-        for(Map.Entry<Integer,String> row:names.entrySet()){
-            int i=row.getKey();String title=row.getValue().trim();
-            if(bad.contains(i)||title.length()<1||title.length()>60||title.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))continue;
-            String raw=codes.get(i);if(raw==null||raw.length()>8192)continue;
+        int invalid=0,syntax=0,limited=0;
+        for(int i:indexed){
+            String title=names.getOrDefault(i,"").trim();
+            String raw=codes.get(i);
+            if(bad.contains(i)||title.length()<1||title.length()>60||title.matches("(?s).*[\\p{Cc}\\p{Cf}].*")
+                ||raw==null||raw.length()>8192){invalid++;continue;}
             // Libretro files can use plus between address/value or between
             // whole instructions. A format is chosen by the user, never guessed.
             String digits=raw.replace('+',' ').trim(),normalized=CheatInput.normalize(format,digits);
@@ -88,10 +113,11 @@ final class CheatCatalog {
                 }
                 if(valid)normalized=CheatInput.normalize(format,lines.toString());
             }else if(normalized==null)normalized=CheatInput.normalize(format,raw.replace('+','\n'));
-            if(normalized!=null)result.add(new Entry(title,format,normalized));
-            if(result.size()==128)break;
+            if(normalized==null)syntax++;
+            else if(result.size()==128)limited++;
+            else result.add(new Entry(title,format,normalized));
         }
-        return result;
+        return new ParseReport(declared,indexed.size(),invalid,syntax,limited,result);
     }
     // Native mGBA export: # name, optional !disabled/!reset, and explicit
     // GameShark/Action Replay directives. Only the normal disabled-validation

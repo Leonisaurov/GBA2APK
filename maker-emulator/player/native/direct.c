@@ -181,23 +181,35 @@ static bool cheat_wram(int64_t addr,int width) {
     return addr%width==0 && ((addr>=0x02000000 && addr+width<=0x02040000) ||
                             (addr>=0x03000000 && addr+width<=0x03008000));
 }
-static bool cheat_valid(struct mCheatSet *set) {
+static bool cheat_key_condition(const struct mCheat *op,int format) {
+    // The pinned CodeBreaker D0000020 and 74000130 encodings test active-low
+    // keypad bits. No other I/O reads or any I/O writes are permitted.
+    return format==0 && (op->type==CHEAT_IF_EQ || (op->type==CHEAT_IF_NAND && op->operand>0)) &&
+        op->address==0x04000130 && op->width==2 && op->repeat==1 && !op->negativeRepeat &&
+        (uint32_t)op->operand<=0x03ff && !op->addressOffset && !op->operandOffset;
+}
+static int cheat_validation(struct mCheatSet *set,int format) {
     const struct GBACheatSet *gba=(struct GBACheatSet*)set;
     size_t n=mCheatListSize(&set->list);
-    if(gba->hook || gba->incompleteCheat!=COMPLETE || gba->incompletePatch ||
-       gba->currentBlock!=COMPLETE || mCheatPatchListSize(&set->romPatches) ||
-       !n || n>256)return false;
+    if(gba->hook || gba->cbMaster || gba->incompletePatch || mCheatPatchListSize(&set->romPatches))
+        return DIRECT_CHEAT_PATCH;
+    if(gba->incompleteCheat!=COMPLETE || gba->currentBlock!=COMPLETE)
+        return DIRECT_CHEAT_INCOMPLETE;
+    if(!n)return DIRECT_CHEAT_NO_WRITES;
+    if(n>256)return DIRECT_CHEAT_LIMIT;
     unsigned remaining=256;
     bool writes=false;
     for(size_t i=0;i<n;++i) {
         const struct mCheat *op=mCheatListGetConstPointer(&set->list,i);
-        if(!cheat_wram(op->address,op->width) || !op->repeat)return false;
+        if(!op->repeat)return DIRECT_CHEAT_INCOMPLETE;
         switch(op->type) {
         case CHEAT_ASSIGN: {
             const int64_t end=(int64_t)op->address+(int64_t)(op->repeat-1)*op->addressOffset;
-            if(op->repeat>remaining || op->operandOffset || (end>>24)!=(op->address>>24) ||
-               !cheat_wram(end,op->width) ||
-               op->addressOffset%op->width)return false;
+            if(op->repeat>remaining)return DIRECT_CHEAT_LIMIT;
+            if(op->operandOffset)return DIRECT_CHEAT_OPERATION;
+            if(!cheat_wram(op->address,op->width) || (end>>24)!=(op->address>>24) ||
+               !cheat_wram(end,op->width) || op->addressOffset%op->width)
+                return DIRECT_CHEAT_OUTSIDE_RAM;
             remaining-=op->repeat;
             writes=true;
             break;
@@ -205,13 +217,15 @@ static bool cheat_valid(struct mCheatSet *set) {
         case CHEAT_IF_EQ: case CHEAT_IF_NE: case CHEAT_IF_LT: case CHEAT_IF_GT:
         case CHEAT_IF_LE: case CHEAT_IF_GE: case CHEAT_IF_ULT: case CHEAT_IF_UGT:
         case CHEAT_IF_AND: case CHEAT_IF_LAND: case CHEAT_IF_NAND:
-            if((uint64_t)op->repeat+op->negativeRepeat>=n-i)return false;
+            if(!cheat_wram(op->address,op->width) && !cheat_key_condition(op,format))
+                return DIRECT_CHEAT_OUTSIDE_RAM;
+            if((uint64_t)op->repeat+op->negativeRepeat>=n-i)return DIRECT_CHEAT_CONDITIONAL;
             break;
         default:
-            return false;
+            return DIRECT_CHEAT_OPERATION;
         }
     }
-    return writes;
+    return writes?0:DIRECT_CHEAT_NO_WRITES;
 }
 static bool cheat_hex(const char *s,size_t n) {
     for(size_t i=0;i<n;i++)if(!((s[i]>='0'&&s[i]<='9') ||
@@ -226,7 +240,7 @@ int direct_cheat_set(struct Direct *d,int index,int format,const char *lines,boo
 #ifdef MAKER_LINK
     if(d->link_lock && enable)return -2;
 #endif
-    if(format<0 || format>5 || !*lines || strlen(lines)>8192)return -1;
+    if(format<0 || format>5 || !*lines || strlen(lines)>8192)return preview?DIRECT_CHEAT_SYNTAX:-1;
     struct mCheatDevice *dev=d->core->cheatDevice(d->core);
     struct mCheatSet *set=dev->createSet(dev,NULL);
     set->enabled=false;
@@ -240,6 +254,7 @@ int direct_cheat_set(struct Direct *d,int index,int format,const char *lines,boo
         StringListDeinit(&dirs);
     }
     size_t count=0;
+    int result=DIRECT_CHEAT_SYNTAX;
     do {
         char line[18];
         size_t n=strcspn(lines,"\n");
@@ -253,7 +268,8 @@ int direct_cheat_set(struct Direct *d,int index,int format,const char *lines,boo
         if(!mCheatAddLine(set,line,type))goto invalid;
         lines+=n;
     } while(*lines++=='\n');
-    if(!cheat_valid(set))goto invalid;
+    result=cheat_validation(set,format);
+    if(result)goto invalid;
     if(preview){mCheatSetDeinit(set);return 0;}
     cheat_remove(d,index);
     if(enable) {
@@ -264,7 +280,7 @@ int direct_cheat_set(struct Direct *d,int index,int format,const char *lines,boo
     return 0;
 invalid:
     mCheatSetDeinit(set);
-    return -1;
+    return preview?result:-1;
 }
 
 int direct_battery_snapshot(struct Direct *d,uint8_t **bytes,size_t *count) {

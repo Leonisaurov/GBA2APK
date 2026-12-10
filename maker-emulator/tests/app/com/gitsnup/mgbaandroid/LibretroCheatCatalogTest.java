@@ -43,6 +43,13 @@ public final class LibretroCheatCatalogTest {
         };
         LibretroCheatCatalog.Match en=LibretroCheatCatalog.lookup(BPEE,source);
         check(name.equals(en.edition)&&en.rows.size()==1&&en.rows.get(0).source.equals("Libretro · "+name)&&urls.size()==3);
+        check(en.report.declared==2&&en.report.total==2&&en.report.badSyntax==1&&en.report.notParsed()==1);
+        CheatCatalog.ParseReport malformed=CheatCatalog.parseLibretro(new java.io.ByteArrayInputStream(raw(
+            "cheats = 2\ncheat0_desc=broken\ncheat0_code=\"82000000 0001\"\ncheat1_code=\"82000000 0001\"\n")),0);
+        check(malformed.total==2&&malformed.invalidFields==2&&malformed.rows.isEmpty());
+        check(CheatDiagnostics.nativeReason(-13)==CheatDiagnostics.Reason.OUTSIDE_RAM
+            &&CheatDiagnostics.nativeReason(-10)==CheatDiagnostics.Reason.NATIVE_SYNTAX
+            &&CheatDiagnostics.nativeReason(-1)==CheatDiagnostics.Reason.UNAVAILABLE);
         LibretroCheatCatalog.Match es=LibretroCheatCatalog.lookup(BPES,source);
         check(es.edition.endsWith("(Spain)")&&es.rows.isEmpty()&&urls.size()==8);
         CheatIndex.Cart forged=new CheatIndex.Cart("BPEE",0,16777216,CheatCatalog.US,EN,0x8c4d3108L);
