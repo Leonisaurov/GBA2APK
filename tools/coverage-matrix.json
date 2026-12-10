@@ -193,6 +193,7 @@
       "gates": [
         "detached-display-control-masks",
         "detached-bios-bitunpack",
+        "static-bios-bitunpack-tail",
         "detached-bios-delta-filters",
         "detached-static-bios-delta-filters",
         "bios-huffman-tree-bounds",
@@ -424,6 +425,9 @@
     },
     "detached-bios-delta-filters": {
       "node": "tools/tests/dynamic-bios-delta-differential.js"
+    },
+    "static-bios-bitunpack-tail": {
+      "node": "tools/tests/static-bios-bitunpack-tail.js"
     },
     "detached-bios-bitunpack": {
       "node": "tools/tests/dynamic-bios-bitunpack-differential.js"
