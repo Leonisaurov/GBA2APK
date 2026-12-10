@@ -74,3 +74,26 @@ arrives. The launcher removes the lab key and invitation on exit/timeout.
    active desktop peer, use **touch "$WORK/host/cancel"**. Hardware, Android
    versions beyond the AVD tested, Bluetooth, USB and commercial games all
    remain separate acceptance gates.
+
+## Install the isolated fixture directly
+
+If the disposable Android device has already proved Maker's generation path,
+skip reinstalling Maker and generating the game on every network attempt.
+Prepare the x86_64 Player template with the lab-only menu gate enabled, the
+two LAN permissions, and a version name ending in `-lab`. Then:
+
+~~~sh
+bash build-sdk-player-fixture.sh /absolute/qa-player-template.apk /new/private/output
+adb install --no-streaming /new/private/output/link-role1-qa.apk
+adb shell am start -n "$(cat /new/private/output/component.txt)"
+~~~
+
+The builder compiles the authored role fixture from source, uses an ephemeral
+test key, verifies its certificate, verifies exact ROM bytes and 16 KiB native
+alignment, and excludes the key and standalone ROM from the output directory.
+It rejects a production template. Never offer this game APK as a Maker release.
+
+Use a temporary directory with sufficient disk space for the AVD overlays.
+A full RAM-backed temporary filesystem can stall boot or truncate Android
+screenshots before any Link communication occurs. Prefer a KVM-enabled runner
+when available, and use the same namespace for the AVD and desktop peer.
