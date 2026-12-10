@@ -11,6 +11,18 @@ def paeth(a, b, c):
     return a if aa <= bb and aa <= cc else b if bb <= cc else c
 
 
+def viewport(data):
+    """Resolve actual display dimensions, independent of pixel color/content."""
+    if len(data)<33 or data[:16]!=PNG+b"\x00\x00\x00\x0dIHDR":
+        raise ValueError("incomplete Android PNG header")
+    if zlib.crc32(data[12:29])!=struct.unpack_from(">I",data,29)[0]:
+        raise ValueError("PNG header checksum mismatch")
+    w,h=struct.unpack_from(">II",data,16)
+    if not (8<=w<=4096 and 8<=h<=4096):
+        raise ValueError("invalid Android viewport dimensions")
+    return w,h
+
+
 def decode(data):
     if len(data) > 16_000_000 or not data.startswith(PNG):
         raise ValueError("not a complete Android PNG")

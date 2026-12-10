@@ -122,12 +122,16 @@ def enter(device,app,token):
 
 
 def focus_kind(raw,app):
-    # Don't log actual window titles: system/IME diagnostics are only labels.
-    matches=re.findall(rb"(?m)^[ \t]*mCurrentFocus=Window\{[^\r\n]*? u\d+ ([^\s}]+)",raw or b"")
-    if len(matches)!=1:
+    # WindowManager can include inactive displays with null focus. Only
+    # one exact non-null window identity may authorize system-UI dismissal.
+    windows=set(re.findall(rb"(?m)^[ \t]*mCurrentFocus=Window\{[^\r\n{}]*? u\d+ ([^\r\n{}]+)\}[ \t]*\r?$",
+                           raw or b""))
+    if len(windows)!=1:
         return "unknown"
-    name=matches[0].decode("ascii",errors="replace")
-    if name==app+"/com.gitsnup.mgbaandroid.DirectActivity":
+    name=windows.pop().decode("ascii",errors="replace")
+    if name=="ImmersiveModeConfirmation":
+        return "immersive-confirmation"
+    if name in (app+"/com.gitsnup.mgbaandroid.DirectActivity",app+"/.DirectActivity"):
         return "game"
     if name.startswith(app+"/"):
         return "app-window"
@@ -139,6 +143,98 @@ def focus_kind(raw,app):
     if name in ("Keyguard","StatusBar","NotificationShade"):
         return "system-window"
     return "other-window"
+
+
+def active_focus(device,app):
+    for section in (("windows",),("displays",),()):
+        raw=device.run("shell","dumpsys","window",*section,seconds=4,optional=True)
+        state=focus_kind(raw,app)
+        if state!="unknown":
+            return state
+    return "unknown"
+
+
+def resumed_game(raw,app):
+    names=set(re.findall(rb"(?m)^[ \t]*(?:topResumedActivity|mResumedActivity)[ \t]*[:=][ \t]*"
+                         rb"ActivityRecord\{[^\r\n{}]*? u\d+ ([^\s}]+)",raw or b""))
+    if len(names)!=1:
+        return False
+    name=names.pop().decode("ascii",errors="replace")
+    return name in (app+"/com.gitsnup.mgbaandroid.DirectActivity",app+"/.DirectActivity")
+
+
+def display_viewport(device):
+    # Ask the compositor, never infer from a virtual accessibility node.
+    raw=device.run("exec-out","screencap","-p",seconds=6,optional=True)
+    if raw is not None:
+        try:
+            return lab.png.viewport(raw)
+        except ValueError:
+            pass
+    return device.color(lab.png.viewport)
+
+
+def fullscreen_prompt(nodes,viewport):
+    if viewport is None or viewport[0]<=viewport[1]:
+        return None
+    w,h=viewport
+    matches=[]
+    for n in nodes:
+        if not (n.get("package") in ("android","com.android.systemui") and
+                n.get("resource-id")=="android:id/ok" and
+                n.get("class")=="android.widget.Button" and
+                n.get("enabled")=="true" and n.get("clickable")=="true"):
+            continue
+        m=lab.BOUNDS.fullmatch(n.get("bounds",""))
+        if m is None:
+            continue
+        x1,y1,x2,y2=map(int,m.groups())
+        if 0<=x1<x2<=w and 0<=y1<y2<=h:
+            matches.append(n)
+    return matches[0] if len(matches)==1 else None
+
+
+def open_android_link_menu(device,app,role,seconds=70):
+    dismissed=False
+    toolbar_taps=0
+    details=("unknown","empty")
+    def probe():
+        nonlocal dismissed,toolbar_taps,details
+        nodes=device.dump()
+        focus=active_focus(device,app)
+        own=any(n.get("package")==app for n in nodes)
+        details=(focus,"app" if own else "foreign" if nodes else "empty")
+        if focus=="immersive-confirmation":
+            if dismissed:
+                return None
+            prompt=fullscreen_prompt(nodes,display_viewport(device))
+            if (prompt is not None and
+                resumed_game(device.run("shell","dumpsys","activity","activities",seconds=6,optional=True),app) and
+                active_focus(device,app)=="immersive-confirmation"):
+                device.tap(*lab.center(prompt))
+                dismissed=True
+                lab.step(f"PASS dual_system_prompt: role {role} confirmed exact Android fullscreen tutorial")
+            return None
+        # A known different focused window is never acted on; a fresh
+        # exact app-owned actionable node is allowed if WM dumps are absent.
+        if focus not in ("game","app-window","unknown"):
+            return None
+        link=lab.find_node(nodes,app,"Cable Link","Link",actionable=True)
+        if link is not None:
+            return link
+        if lab.find_node(nodes,app,"Cerrar menú del juego") is not None:
+            return None
+        toolbar=lab.find_node(nodes,app,"Menú del juego",actionable=True)
+        if toolbar is not None and toolbar_taps<3:
+            device.tap(*lab.center(toolbar))
+            toolbar_taps+=1
+        return None
+    try:
+        return lab.wait(f"dual_menu: role {role} did not expose the exact actionable Link control",probe,seconds)
+    except lab.Fail:
+        lab.step(f"INFO dual_menu role {role}: focus={details[0]} ui={details[1]} "
+                 f"toolbar-taps={toolbar_taps} fullscreen-confirmed={dismissed}")
+        raise
 
 
 def color_kind(sample):
@@ -188,7 +284,10 @@ def external_frame(device,role,app,expected):
         dims=f"{sample[0]}x{sample[1]}" if sample is not None else "unknown"
         lab.step(f"UNVERIFIED external_visual: role {role} {expected}; focus={focus_kind(raw,app)} "
                  f"capture={device.capture_state} dimensions={dims} signature={signature}")
-    return sample[:2] if sample is not None and sample[0]>sample[1] else None
+    if sample is not None and sample[0]>sample[1]:
+        return sample[:2]
+    viewport=display_viewport(device)
+    return viewport if viewport is not None and viewport[0]>viewport[1] else None
 
 
 def foreground_controls(device,app):
@@ -269,8 +368,8 @@ def run(args):
                 lab.step("PASS dual_blue_canvas: both distinct role fixtures drew the exact blue A gate")
                 blue=wait_both(pool,devices,
                                lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"blue"))
-                for d,app in zip(devices,apps):
-                    d.tap(*lab.center(lab.open_link_menu(d,app)))
+                for role,(d,app) in enumerate(zip(devices,apps)):
+                    d.tap(*lab.center(open_android_link_menu(d,app,role)))
                 lab.step("PASS dual_ui: tapped exact actionable Link controls in both apps")
                 h,g=devices
                 choose(g,apps[1],ips[1],False)

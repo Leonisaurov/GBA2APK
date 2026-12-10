@@ -114,6 +114,40 @@ class Dual(unittest.TestCase):
         self.assertTrue(text.startswith("UNVERIFIED external_visual:"))
         self.assertIn("signature=unmatched",text)
 
+    def test_fullscreen_confirmation_requires_exact_owner_button_window_and_resume(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        def window(title): return (f"  mCurrentFocus=Window{{abc u0 {title}}}\n").encode()
+        direct=app+"/.DirectActivity"
+        resume=(f"topResumedActivity=ActivityRecord{{aaa u0 {direct} t9}}\n").encode()
+        node=ET.Element("node",{"package":"android","resource-id":"android:id/ok","class":"android.widget.Button",
+                                  "enabled":"true","clickable":"true","bounds":"[120,60][180,100]"})
+        self.assertEqual(dual.focus_kind(window("ImmersiveModeConfirmation"),app),"immersive-confirmation")
+        self.assertEqual(dual.focus_kind(window("evil/ImmersiveModeConfirmation"),app),"other-window")
+        self.assertEqual(dual.focus_kind(window("ImmersiveModeConfirmation")+window(direct),app),"unknown")
+        self.assertTrue(dual.resumed_game(resume,app))
+        self.assertFalse(dual.resumed_game(resume,app+"different"))
+        self.assertIs(dual.fullscreen_prompt([node],(720,400)),node)
+        for bad in (dict(package=app),{"resource-id":"android:id/button1"},
+                    dict(clickable="false"),dict(bounds="[120,60][780,100]")):
+            self.assertIsNone(dual.fullscreen_prompt([ET.Element("node",dict(node.attrib,**bad))],(720,400)))
+        self.assertIsNone(dual.fullscreen_prompt([node,node],(720,400)))
+        self.assertIsNone(dual.fullscreen_prompt([node],(400,720)))
+
+        link=ET.Element("node",dict(node.attrib,package=app,text="Link"))
+        toolbar=ET.Element("node",dict(node.attrib,package=app,text="Menú del juego"))
+        class Device:
+            frames=iter(([node],[toolbar],[link]))
+            focus=iter(("immersive-confirmation","immersive-confirmation","game","app-window"))
+            taps=[]
+            def dump(self): return next(self.frames)
+            def run(self,*args,**kwargs): return resume
+            def tap(self,*xy): self.taps.append(xy)
+        device=Device()
+        with patch.object(dual,"display_viewport",return_value=(720,400)), patch.object(
+                 dual,"active_focus",side_effect=lambda *args:next(device.focus)), patch.object(dual.lab.time,"sleep"):
+            self.assertIs(dual.open_android_link_menu(device,app,0),link)
+        self.assertEqual(device.taps,[("150","80"),("150","80")])
+
     def test_invite_must_belong_to_exact_wlan_host_and_app(self):
         app="app.gbamaker.game.g1234567890abcdef"
         address="10.0.2.17"
