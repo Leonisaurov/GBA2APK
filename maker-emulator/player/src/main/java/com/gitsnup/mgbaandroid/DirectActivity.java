@@ -30,7 +30,6 @@ public final class DirectActivity extends Activity implements InputManager.Input
     static native int nativeLoad(long player,int slot);
     static native void nativeAudioEnable(long player,boolean enabled);
     static native int nativeAudioTake(long player,short[] pcm);
-    static native int nativeEmeraldItem(long player,int item);
     static native int nativeCheat(long player,int index,int format,String lines,boolean enabled);
     private static final String TAG="MakerDirectProof";
     private final Object bitmapLock=new Object();

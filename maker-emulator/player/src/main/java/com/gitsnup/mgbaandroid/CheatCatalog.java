@@ -6,7 +6,7 @@ import java.nio.charset.*;
 import java.util.*;
 import java.util.regex.*;
 
-/** Local ROM identification and an intentionally small, reviewed cheat list. */
+/** Local ROM metadata and general cheat collection parsing. */
 final class CheatCatalog {
     static final int MAX_BYTES=256*1024;
     static final String SOURCE="https://github.com/libretro/libretro-database";
@@ -26,15 +26,6 @@ final class CheatCatalog {
         if(cart!=null&&cart.code.matches("[A-Z0-9]{4}"))
             return "Cabecera "+cart.code+" · rev. "+cart.rev+" · edición no verificada";
         return "ROM sin edición verificada";
-    }
-    static boolean emeraldCandySupported(CheatIndex.Cart cart){
-        CheatIndex.Edition edition=CheatIndex.installed(cart);
-        return edition!=null&&US.equals(edition.sha);
-    }
-    static List<Entry> suggested(CheatIndex.Cart cart){
-        if(!emeraldCandySupported(cart))return Collections.emptyList();
-        return Arrays.asList(new Entry("Sin encuentros normales al caminar",0,"320375D4 0000"),
-            new Entry("Detener el contador de pasos del Safari",0,"8203A04E 0258"));
     }
     static byte[] readBytes(InputStream in)throws IOException{
         if(in==null)throw new IOException("No se pudo abrir el archivo");

@@ -23,7 +23,6 @@ public final class CheatIndexTest {
         CheatIndex.Cart jpCart=new CheatIndex.Cart("BPEJ",0,16777216,"33f5610b9186b4add09fef68895deb00f552b997b3d133b5a961e5123506343c");
         ok(fr.matches(frCart)&&jp.matches(jpCart)&&!fr.matches(jpCart)&&!jp.matches(frCart));
         ok(CheatIndex.installed(frCart)==fr&&CheatIndex.installed(jpCart)==jp);
-        ok(CheatCatalog.suggested(frCart).isEmpty()&&CheatCatalog.suggested(jpCart).isEmpty());
         CheatIndex.Edition de=CheatIndex.find("BPED").get(0), it=CheatIndex.find("BPEI").get(0);
         ok(de.source.endsWith("/5646")&&it.source.endsWith("/5657"));
         ok(!de.matches(new CheatIndex.Cart("BPED",0,16777216,null))&&
