@@ -26,7 +26,10 @@ public final class CoopTrust {
         try(DataInputStream input=new DataInputStream(new FileInputStream(patch))){
             if(input.readInt()!=0x42505331)return null;
         }
-        return VERIFIER.admitBuilt(patch,stock,stockSize,output,outputSize);
+        byte[] admitted=VERIFIER.admitBuilt(patch,stock,stockSize,output,outputSize);
+        if(admitted!=null&&outputSize!=16L*1024*1024)
+            throw new IOException("El perfil cooperativo v4 necesita una ROM de salida de 16 MiB.");
+        return admitted;
     }
     public static CoopProfile.VerifiedCoopProfile parseVerified(byte[] record,byte[] actual,long n)throws IOException{
         return VERIFIER.parseVerified(record,actual,n);

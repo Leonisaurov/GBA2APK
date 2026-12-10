@@ -25,7 +25,7 @@ def bps_vli(n):
 
 
 def roms():
-    rom=bytearray(512)
+    rom=bytearray(16*1024*1024)
     struct.pack_into("<I",rom,0,0xea00002e)
     rom[0xa0:0xac]=b"COOP LAB QA "
     rom[0xac:0xb0]=b"QCP4"
@@ -41,9 +41,13 @@ def roms():
 
 
 def patch_sections(base,target):
-    # BPS TargetRead, original bytes only; no dependency on known ROM contents.
+    # One eight-byte fixture marker changes. SourceRead keeps the 16 MiB
+    # test cartridge compact without any data from commercial carts.
+    start,end=0x1c0,0x1c8
+    assert base[:start]==target[:start] and base[end:]==target[end:]
     prefix=b"BPS1"+bps_vli(len(base))+bps_vli(len(target))
-    suffix=bps_vli(((len(target)-1)<<2)|1)+target
+    suffix=(bps_vli((start-1)<<2)+bps_vli(((end-start-1)<<2)|1)+target[start:end]
+            +bps_vli((len(target)-end-1)<<2))
     suffix+=struct.pack("<II",zlib.crc32(base),zlib.crc32(target))
     return prefix,suffix
 
