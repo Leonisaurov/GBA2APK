@@ -271,12 +271,15 @@ final class MakerHome extends ScrollView {
         final View anchorTile=gameTiles.get(anchor),focus=restoreFocus;
         final int anchorOffset=offset;
         // Wait for real row heights (font scale, mixed notes); never restore stale refreshes.
-        gameList.post(()->{
-            if(render!=listRender)return;
-            if(focus!=null&&focus.isEnabled())focus.requestFocus();
-            gameList.scrollTo(0,HistoryViewport.scrollY(viewport,
-                anchorTile==null?-1:anchorTile.getTop(),anchorOffset,
-                Math.max(0,gameRows.getHeight()-gameList.getHeight())));
+        gameList.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener(){
+            @Override public void onGlobalLayout(){
+                gameList.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                if(render!=listRender)return;
+                if(focus!=null&&focus.isEnabled())focus.requestFocus();
+                gameList.scrollTo(0,HistoryViewport.scrollY(viewport,
+                    anchorTile==null?-1:anchorTile.getTop(),anchorOffset,
+                    Math.max(0,gameRows.getHeight()-gameList.getHeight())));
+            }
         });
     }
 
