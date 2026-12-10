@@ -200,6 +200,7 @@
         "detached-bios-delta-source-ownership",
         "detached-static-bios-delta-filters",
         "bios-huffman-tree-bounds",
+        "detached-bios-huffman-destination",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "bios-graphics",
@@ -425,6 +426,9 @@
     },
     "rooted-scalar-rom-loads": {
       "node": "tools/tests/rooted-scalar-rom-loads.js"
+    },
+    "detached-bios-huffman-destination": {
+      "node": "tools/tests/detached-bios-huffman-destination.js"
     },
     "bios-huffman-tree-bounds": {
       "node": "tools/tests/bios-huffman-tree-bounds.js"
