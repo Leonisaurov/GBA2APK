@@ -32,6 +32,7 @@ struct Direct {
     uint32_t coop_heartbeat, coop_epoch, coop_commit, coop_ready, coop_write_heartbeat;
     bool coop_retired,coop_granted;
     uint32_t coop_menu_written;
+    uint32_t coop_magic;
     uint16_t coop_ticket; /* Lifetime-scoped, never reused across healthy TLS sessions. */
 #endif
 

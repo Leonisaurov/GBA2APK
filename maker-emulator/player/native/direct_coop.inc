@@ -1,6 +1,6 @@
 /* Included in direct.c to keep the co-op mailbox constrained to its core owner. */
 #include <jni.h>
-enum { COOP_BASE=0x3ff00, COOP_ROM_SIZE=0x1000000, COOP_MAGIC=0x34422046 };
+enum { COOP_BASE=0x3ff00, COOP_ROM_SIZE=0x1000000, COOP_MAGIC=0x34422046, COOP_CHAT_MAGIC=0x37422046 };
 #define COOP(Name) Java_com_gitsnup_mgbaandroid_DirectCoopNative_##Name
 static uint32_t coop_u32(const uint8_t *p) {
     return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;
@@ -20,10 +20,13 @@ static struct GBA *coop_board(struct Direct *d){
     if(!g||!g->memory.wram||!g->memory.rom||g->memory.romSize!=COOP_ROM_SIZE)return NULL;
     return g;
 }
+static bool coop_chat_header(const uint8_t *p){
+    return coop_u32(p+52)==COOP_CHAT_MAGIC&&coop_u32(p+92)==~(uint32_t)COOP_CHAT_MAGIC;
+}
 static uint8_t *coop_area(struct Direct *d){
     struct GBA *g=coop_board(d);
     if(!g||d->coop_rom!=g->memory.rom||d->coop_mailbox!=(uint8_t*)g->memory.wram+COOP_BASE)return NULL;
-    return d->coop_mailbox;
+    return d->coop_magic!=COOP_CHAT_MAGIC||coop_chat_header(d->coop_mailbox)?d->coop_mailbox:NULL;
 }
 static bool coop_clean(const uint8_t *p){
     for(unsigned i=0;i<32;i++)if(p[i])return false;
@@ -64,17 +67,26 @@ JNIEXPORT jboolean JNICALL COOP(enabled)(JNIEnv *e,jclass cls){
     (void)e;(void)cls;return JNI_TRUE;
 }
 /* Java has already verified its local signed profile and the authenticated peer. */
-JNIEXPORT jboolean JNICALL COOP(arm)(JNIEnv *e,jclass cls,jlong ptr,jbyteArray expectedRomSha,jint expectedSize){
-    (void)cls;
+static jboolean coop_arm(JNIEnv *e,jlong ptr,jbyteArray expectedRomSha,jint expectedSize,uint32_t magic){
     struct Direct *d=(struct Direct*)(uintptr_t)ptr;
     struct GBA *g=coop_board(d);
     if(expectedSize!=COOP_ROM_SIZE||!g||d->coop_mailbox||!coop_hash(e,g,expectedRomSha))return JNI_FALSE;
     uint8_t *p=(uint8_t*)g->memory.wram+COOP_BASE;
     if(!coop_clean(p)||p[105]||!coop_u32(p+32)||coop_u32(p+36)||coop_u32(p+48)||(coop_u16(p+46)&9)!=1)
         return JNI_FALSE;
+    if(magic==COOP_CHAT_MAGIC){
+        if(!coop_chat_header(p)||coop_u32(p+232)||coop_u32(p+236))return JNI_FALSE;
+    }else if(coop_chat_header(p))return JNI_FALSE;
     d->coop_rom=g->memory.rom;
     d->coop_mailbox=p;
+    d->coop_magic=magic;
     return JNI_TRUE;
+}
+JNIEXPORT jboolean JNICALL COOP(arm)(JNIEnv *e,jclass cls,jlong ptr,jbyteArray proof,jint size){
+    (void)cls;return coop_arm(e,ptr,proof,size,COOP_MAGIC);
+}
+JNIEXPORT jboolean JNICALL COOP(armChat)(JNIEnv *e,jclass cls,jlong ptr,jbyteArray proof,jint size){
+    (void)cls;return coop_arm(e,ptr,proof,size,COOP_CHAT_MAGIC);
 }
 static bool coop_fresh(struct Direct *d,const uint8_t *p,uint32_t was){
     return p && d->coop_ready>=2 && d->coop_heartbeat>was &&
@@ -175,6 +187,62 @@ JNIEXPORT jlongArray JNICALL COOP(sample)(JNIEnv *e,jclass cls,jlong ptr){
     if(result)(*e)->SetLongArrayRegion(e,result,0,8,vals);
     return result;
 }
+/* ABI 7 is explicit; never infer capability from live guest memory alone. */
+static uint8_t *coop_chat_area(struct Direct *d){
+    uint8_t *p=coop_area(d);
+    if(!p||d->coop_magic!=COOP_CHAT_MAGIC||!d->coop_granted||!coop_fresh(d,p,0)||
+       !d->coop_epoch||d->coop_commit<2||coop_u32(p+36)!=d->coop_epoch||
+       p[82]>8||p[83]>1)return NULL;
+    return p;
+}
+JNIEXPORT jlongArray JNICALL COOP(chatContact)(JNIEnv *e,jclass cls,jlong ptr){
+    (void)cls;
+    uint8_t *p=coop_chat_area((struct Direct*)(uintptr_t)ptr);
+    if(!p)return NULL;
+    jlong vals[]={p[82],coop_u32(p+84)};
+    jlongArray result=(*e)->NewLongArray(e,2);
+    if(result)(*e)->SetLongArrayRegion(e,result,0,2,vals);
+    return result;
+}
+static unsigned coop_chat_outbox(struct Direct *d,uint8_t **out){
+    uint8_t *p=coop_chat_area(d);
+    if(!p||coop_u32(p)!=COOP_CHAT_MAGIC||(coop_u16(p+46)&9)!=9||p[83]!=1||
+       p[82]>3||coop_u32(p+4)!=d->coop_epoch||coop_u32(p+208)!=d->coop_epoch||
+       !coop_u32(p+84)||coop_u32(p+232)||coop_u32(p+236))return 0;
+    uint32_t ahead=coop_u32(p+212)-coop_u32(p+32);
+    if(!ahead||ahead>120)return 0;
+    unsigned n=0,nonblank=0;
+    for(;n<16&&p[216+n]!=255;n++){
+        unsigned c=p[216+n];
+        bool valid=(c>='0'&&c<='9')||(c>='A'&&c<='Z')||(c>='a'&&c<='z')||
+            c==' '||c=='!'||c=='?'||c=='.'||c==',';
+        if(!valid||n>=12)return 0;
+        if(c!=' ')nonblank++;
+    }
+    if(!n||!nonblank)return 0;
+    for(unsigned i=n;i<16;i++)if(p[216+i]!=255)return 0;
+    *out=p;
+    return n;
+}
+JNIEXPORT jbyteArray JNICALL COOP(confirmedText)(JNIEnv *e,jclass cls,jlong ptr){
+    (void)cls;
+    uint8_t *p=NULL,row[8+12];
+    unsigned n=coop_chat_outbox((struct Direct*)(uintptr_t)ptr,&p);
+    if(!n)return NULL;
+    coop_put(row,coop_u32(p+208));coop_put(row+4,coop_u32(p+84));
+    memcpy(row+8,p+216,n);
+    jbyteArray result=(*e)->NewByteArray(e,8+n);
+    if(result)(*e)->SetByteArrayRegion(e,result,0,8+n,(const jbyte*)row);
+    return result;
+}
+JNIEXPORT jboolean JNICALL COOP(ackText)(JNIEnv *e,jclass cls,jlong ptr,jlong epoch,jlong ticket){
+    (void)e;(void)cls;
+    uint8_t *p=NULL;
+    if(!coop_chat_outbox((struct Direct*)(uintptr_t)ptr,&p)||
+       epoch!=coop_u32(p+208)||ticket!=coop_u32(p+84))return JNI_FALSE;
+    coop_put(p+232,(uint32_t)epoch);coop_put(p+236,(uint32_t)ticket);
+    return JNI_TRUE;
+}
 JNIEXPORT jboolean JNICALL COOP(publish)(JNIEnv *e,jclass cls,jlong ptr,jlong epoch,jlong sender,
     jint commit,jint seq,jint map,jint x,jint y,jint flags){
     (void)e;(void)cls;
@@ -196,7 +264,7 @@ JNIEXPORT jboolean JNICALL COOP(publish)(JNIEnv *e,jclass cls,jlong ptr,jlong ep
         for(unsigned bit=0;bit<8;bit++)crc=(uint16_t)((crc<<1)^((crc&0x8000)?0x1021:0));
     }
     words[9]=crc;
-    coop_put(p,COOP_MAGIC);
+    coop_put(p,d->coop_magic);
     coop_put(p+4,(uint32_t)epoch);
     for(unsigned i=0;i<10;i++){p[12+2*i]=(uint8_t)words[i];p[13+2*i]=(uint8_t)(words[i]>>8);}
     coop_put(p+8,(uint32_t)commit); /* only owner executes guest frames; publish last */
@@ -215,12 +283,13 @@ JNIEXPORT void JNICALL COOP(disarm)(JNIEnv *e,jclass cls,jlong ptr,jboolean clea
         if(d->coop_commit)memset(p,0,32);
         if(d->coop_granted)memset(p+96,0,9);
         memset(p+105,0,7);
+        if(d->coop_magic==COOP_CHAT_MAGIC)memset(p+232,0,8);
         /* Healthy owner release may re-arm after the guest observes cleanup.
          * Preserve +248..250 exactly; new owner must skip the old reply ticket.
          * No pointer or capability from the previous TLS connection survives. */
         d->coop_granted=false;
         d->coop_rom=NULL;d->coop_mailbox=NULL;
-        d->coop_epoch=d->coop_heartbeat=d->coop_ready=d->coop_commit=0;
+        d->coop_epoch=d->coop_heartbeat=d->coop_ready=d->coop_commit=d->coop_magic=0;
         d->coop_write_heartbeat=d->coop_menu_written=0;
         return;
     }

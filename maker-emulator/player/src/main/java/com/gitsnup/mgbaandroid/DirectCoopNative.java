@@ -8,6 +8,10 @@ final class DirectCoopNative {
         try{return enabled();}catch(UnsatisfiedLinkError off){return false;}
     }
     static native boolean arm(long core,byte[] expectedRomSha,int expectedSize);
+    static native boolean armChat(long core,byte[] expectedRomSha,int expectedSize);
+    static native long[] chatContact(long core);
+    static native byte[] confirmedText(long core);
+    static native boolean ackText(long core,long epoch,long ticket);
     static native long[] menuPoll(long core);
     static native int nextTicket(long core);
     static native boolean menuWrite(long core,int kind,int ticket,int frames);
