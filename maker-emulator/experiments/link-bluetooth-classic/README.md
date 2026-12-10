@@ -80,7 +80,9 @@ After both boot and are unlocked, restrict actions to their exact serials:
     done
 
 In each exact guest UI, first try the Bluetooth button without granting
-permission; it must report `PERMISSIONS_REQUIRED`. Approve Nearby Devices
+permission; it must report `PERMISSIONS_REQUIRED` and change the label of
+that same button to request Nearby Devices. Tap the relabeled button, then
+approve Nearby Devices
 in the OS dialog and enable via the standard system prompt. Set *host*
 discoverable via its button and approve the system's timed prompt. On the
 *guest*, start Classic discovery and wait for `DISCOVERY_ONE_PEER`.
@@ -164,3 +166,17 @@ one 120 ms stationary touchscreen press on that same re-attested control.
 It refuses to retry after any observed button touch/cancel, click, dispatch
 or result. The app can distinguish a DOWN that reached its window inside
 or outside the button; no raw event geometry is published.
+
+The second request now uses the same Android Button/view and physical row
+as the first proven negative touch. The first touch only checks access and
+relabels the button. The second touch alone dispatches the Nearby request;
+Stock Allow still owns the effective grant.
+
+Run 48643683075 confirmed shared-scene and both adapters, then a valid
+host permission-required check. Both attempt commands ran; the final trace
+contained activity-level DOWN inside the target geometry, but no button
+DOWN, click, or framework dispatch. The trace was deduplicated and does not
+identify which individual injection reached the activity. This is not an
+OS permission denial, a pairing failure or a verified fix. The first tap's
+trace is now reported separately, and the request lookup requires the same
+computed point as the first, known-good negative touch.

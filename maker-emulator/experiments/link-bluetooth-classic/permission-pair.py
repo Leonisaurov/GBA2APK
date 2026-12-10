@@ -94,19 +94,23 @@ def nearby_status(log, start):
     return ",".join(dict.fromkeys(m for m in log[start:] if m in NEARBY_MARKERS)) or "none"
 
 
-def request_nearby(a):
+def request_nearby(a, measured):
     before = a.log()
+    def same_control(nodes):
+        point = probe_nearby_target(nodes)
+        return point if point == measured else None
     try:
-        a.prompt("nearby_request_button", probe_nearby_target, 16, stable=True)
+        a.prompt("nearby_request_button", same_control, 16, stable=True)
         try:
             a.observed("NEARBY_POINTER_DOWN", before.count("NEARBY_POINTER_DOWN"), 4)
         except ObservationMissing:
             # Retry touch delivery, not the permission request. Abort if the
             # first tap reached either the target handler or request path.
             first = a.log()
+            a.stage("nearby_first_trace", nearby_status(first, len(before)))
             if not may_retry_touch(first, before):
                 raise
-            a.prompt("nearby_request_dwell", probe_nearby_target, 16, stable=True,
+            a.prompt("nearby_request_dwell", same_control, 16, stable=True,
                      press=lambda xy: a.dwell(xy, before))
             a.observed("NEARBY_POINTER_DOWN", before.count("NEARBY_POINTER_DOWN"))
         a.observed("NEARBY_POINTER_UP", before.count("NEARBY_POINTER_UP"))
@@ -175,7 +179,7 @@ class Android:
         self.cmd("shell", "input", "touchscreen", "swipe", x, y, x, y, "120")
 
     def button(self, text, label):
-        self.prompt(label + "_button", lambda n: target(n, {APP}, {text}, ""), 12)
+        return self.prompt(label + "_button", lambda n: target(n, {APP}, {text}, ""), 12)
 
     def prompt(self, label, predicate, seconds, stable=False, press=None):
         self.stage(label, "begin")
@@ -192,7 +196,7 @@ class Android:
                 if xy and (not stable or xy == last_xy):
                     (press or self.tap)(xy)
                     self.stage(label, "tap")
-                    return
+                    return xy
                 last_xy = xy
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
                 last_xy = None
@@ -224,8 +228,9 @@ class Android:
 
     def action(self, button, stage):
         after = self.log().count(stage)
-        self.button(button, stage)
+        point = self.button(button, stage)
         self.observed(stage, after)
+        return point
 
 
 def exercise(adb):
@@ -238,8 +243,8 @@ def exercise(adb):
             "shell", "getprop", "persist.sys.locale") not in {"", "en-US"}:
             raise RuntimeError("unexpected emulator SDK or non-US test locale")
         a.cmd("shell", "wm", "dismiss-keyguard")
-        a.action("2. Encender Bluetooth", "PERMISSIONS_REQUIRED")
-        request_nearby(a)
+        negative_target = a.action("2. Encender Bluetooth", "PERMISSIONS_REQUIRED")
+        request_nearby(a, negative_target)
         a.button("2. Encender Bluetooth", "adapter_enable")
         # Some stock AOSP images already boot with the controller enabled.
         if not a.log().count("ADAPTER_ON"):

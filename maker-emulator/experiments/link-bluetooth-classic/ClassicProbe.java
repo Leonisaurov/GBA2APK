@@ -9,6 +9,7 @@ import android.os.*;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowInsets;
 import android.util.Log;
 import android.widget.*;
@@ -22,13 +23,15 @@ public final class ClassicProbe extends Activity {
     private static final String[] PERMISSIONS={Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_ADVERTISE};
     private static final int ENABLE=1,VISIBLE=2,GRANT=3;
+    private static final String ENABLE_TITLE="2. Encender Bluetooth";
+    private static final String NEARBY_TITLE="1. Permisos de dispositivos cercanos";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Map<String,BluetoothDevice> matches=new HashMap<>();
     private BluetoothAdapter adapter;
     private LinearLayout form;
     private TextView status;
     private Button nearby;
-    private boolean inquiry, registered, requestingNearby;
+    private boolean inquiry, registered, requestingNearby, nearbyArmed;
     private long scanEpoch;
     private Attempt active;
 
@@ -56,9 +59,16 @@ public final class ClassicProbe extends Activity {
             mark("NO_CLASSIC_ADAPTER");return;
         }
         mark("CLASSIC_ADAPTER_PRESENT");
-        nearby=button("1. Permisos de dispositivos cercanos",this::requestNearby);
+        // Keep the successfully exercised enable row as one stable hit box.
+        // First touch demonstrates denial; another explicit touch requests
+        // access. Never call the framework request on the first touch.
+        Button heading=button("Prueba de permisos y Bluetooth",()->{});
+        heading.setEnabled(false);
+        heading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        nearby=button(ENABLE_TITLE,this::advanceAdapter);
         nearby.setContentDescription("maker_classic_nearby_request");
         nearby.setOnTouchListener((view,event)->{
+            if(!nearbyArmed)return false;
             switch(event.getActionMasked()){
                 case MotionEvent.ACTION_DOWN: Log.i(TAG,"NEARBY_POINTER_DOWN");break;
                 case MotionEvent.ACTION_UP: Log.i(TAG,"NEARBY_POINTER_UP");break;
@@ -66,10 +76,6 @@ public final class ClassicProbe extends Activity {
                 default: break;
             }
             return false;
-        });
-        button("2. Encender Bluetooth",()->{
-            if(adapter.isEnabled())mark("ADAPTER_ON");
-            else startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),ENABLE);
         });
         button("Anfitrión: visible en la radio",()->{
             if(!adapter.setName(HOST)){mark("HOST_NAME_FAILED");return;}
@@ -93,7 +99,7 @@ public final class ClassicProbe extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event){
-        if(event.getActionMasked()==MotionEvent.ACTION_DOWN && nearby!=null && !permitted()){
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN && nearby!=null && nearbyArmed && !permitted()){
             Rect bounds=new Rect();
             if(nearby.isShown() && nearby.getGlobalVisibleRect(bounds)){
                 int[] position=new int[2];
@@ -114,10 +120,21 @@ public final class ClassicProbe extends Activity {
     private Button button(String title,Runnable task){
         Button b=new Button(this);b.setAllCaps(false);b.setText(title);form.addView(b);
         b.setOnClickListener(v->{
-            if(!title.startsWith("1.")&&!permitted()){mark("PERMISSIONS_REQUIRED");return;}
+            if(v!=nearby&&!permitted()){mark("PERMISSIONS_REQUIRED");return;}
             try{task.run();}catch(SecurityException denied){mark("PERMISSION_REJECTED");}
         });
         return b;
+    }
+    private void advanceAdapter(){
+        if(!permitted()){
+            if(nearbyArmed){requestNearby();return;}
+            nearbyArmed=true;
+            nearby.setText(NEARBY_TITLE);
+            mark("PERMISSIONS_REQUIRED");
+            return;
+        }
+        if(adapter.isEnabled())mark("ADAPTER_ON");
+        else startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),ENABLE);
     }
     private void requestNearby(){
         Log.i(TAG,"NEARBY_CLICK_RECEIVED");
@@ -146,7 +163,9 @@ public final class ClassicProbe extends Activity {
         else if(p.length!=PERMISSIONS.length || p.length!=results.length)
             Log.i(TAG,"NEARBY_RESULT_PARTIAL");
         else Log.i(TAG,"NEARBY_RESULT_COMPLETE");
-        mark(permitted()?"PERMISSIONS_GRANTED":"PERMISSIONS_DENIED");
+        boolean granted=permitted();
+        if(granted){nearbyArmed=false;nearby.setText(ENABLE_TITLE);}
+        mark(granted?"PERMISSIONS_GRANTED":"PERMISSIONS_DENIED");
     }
     @Override public void onActivityResult(int n,int result,Intent data){
         super.onActivityResult(n,result,data);
