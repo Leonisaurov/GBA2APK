@@ -98,8 +98,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private DirectChatOverlay chatOverlay;
     private volatile boolean chatEnabled;
     private volatile long chatGeneration;
+    private volatile long coopLifecycle;
     private long chatSerial;
     private volatile DirectCoopOwner chatOwner;
+    private volatile long chatOwnerLifecycle;
     private boolean chatProfileEligible(){return DirectChatEndpoints.profileSupportsChat(coopProfile);}
     private void setChatEnabled(boolean enabled){
         chatEnabled=enabled&&chatProfileEligible();
@@ -112,16 +114,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void refreshChatPresentation(){
         clearChatPresentation();
-        if(active&&!closed&&hasWindowFocus()&&chatEnabled&&chatOwner!=null)
+        if(active&&!closed&&hasWindowFocus()&&chatEnabled&&chatOwner!=null&&chatOwnerLifecycle==coopLifecycle)
             chatOverlay.startScope(chatGeneration);
     }
     private void pollChat(DirectCoopOwner expected){
-        if(expected!=chatOwner||!chatEnabled)return;
+        if(expected!=chatOwner||chatOwnerLifecycle!=coopLifecycle||!chatEnabled)return;
         String line=DirectChatEndpoints.poll(expected);
         if(line==null)return;
         long generation=chatGeneration, id=++chatSerial;
         runOnUiThread(()->{
-            if(active&&!closed&&hasWindowFocus()&&chatEnabled&&chatOwner==expected&&coopOwner==expected
+            if(active&&!closed&&hasWindowFocus()&&chatEnabled&&chatOwner==expected&&coopOwner==expected&&chatOwnerLifecycle==coopLifecycle
                     &&generation==chatGeneration)chatOverlay.onVerifiedText(generation,id,line);
         });
     }
@@ -185,14 +187,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
     /** Called only for this Activity’s authenticated, profile-bound co-op panel. */
     private void attachCoop(DirectCoopSession admitted){
         final VerifiedCoopProfile profile=coopProfile;
+        final long lifecycle=coopLifecycle;
         queue.post(()->{
-            if(profile==null||profile!=coopProfile||core==0||closed||!active||!drawn||linkControlsLocked()
+            if(lifecycle!=coopLifecycle||profile==null||profile!=coopProfile||core==0||closed||!active||!drawn||linkControlsLocked()
                 ||activeSpeed!=FramePacer.NORMAL){admitted.close();coopNotice("Vuelve al mapa y desactiva el avance rápido antes de conectar.");return;}
             DirectCoopOwner owner=new DirectCoopOwner(DirectCoopOwner.nativeCore(core,profile),admitted,this::coopNotice);
             if(owner.startAndBind(admitted::start)){
+                if(lifecycle!=coopLifecycle||!active||closed){owner.retire(false);return;}
                 coopOwner=owner;
                 if(chatEnabled&&chatProfileEligible()&&DirectChatEndpoints.negotiated(admitted)){
-                    chatOwner=owner;chatSerial=0;
+                    chatOwnerLifecycle=lifecycle;chatOwner=owner;chatSerial=0;
                     runOnUiThread(()->{if(coopOwner==owner&&chatOwner==owner)refreshChatPresentation();});
                 }
                 coopNotice("Link conectado. Abre Start > Coop para invitar; estar conectados no comparte datos del juego.");}
@@ -400,6 +404,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         });
     }
     @Override public void onPause(){
+        ++coopLifecycle;
         chatOwner=null; // Reject pending callbacks synchronously, before asking the core owner to retire.
         clearChatPresentation();
         if(display!=null)display.cancelSpeed();
@@ -414,6 +419,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         super.onPause();
     }
     @Override public void onDestroy(){
+        ++coopLifecycle;
         chatOwner=null;
         clearChatPresentation();
         battery.close();
