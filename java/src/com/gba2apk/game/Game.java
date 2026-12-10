@@ -1395,6 +1395,10 @@ public final class Game {
                 if(off==0x206||off==0x207)return 0;
                 if(off==0x208)return io[off]&1;
                 if(off==0x209)return 0;
+                // This runtime enters the cartridge after skipping BIOS. No
+                // translated guest runs as BIOS, so the boot-completed byte
+                // stays set; do not expose stale bytes from old checkpoints.
+                if(off==0x300)return 1;
                 if(off>=8&&off<=0x53)
                     return io[off]&255&(displayControlMask(off&~1)>>>((off&1)*8));
                 return off<io.length ? io[off]&255 : 0;
@@ -2063,6 +2067,7 @@ public final class Game {
         if(off==0x204){put16(io,off,val&0x5fff);return;}
         if(off==0x206)return;
         if(off==0x208){put16(io,off,val&1);return;}
+        if(off==0x300)val=(val&0xff00)|1; // POSTFLG low lane only; HALTCNT is not modeled here.
         if(off>=0x102&&off<=0x10e&&(off&3)==2){
             int i=(off-0x102)/4,old=raw16(io,off);
             // Timer zero cannot select cascade; unused bits read zero.

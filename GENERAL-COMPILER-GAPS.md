@@ -289,12 +289,10 @@ el comportamiento de Factory.
 ### POSTFLG: lectura por byte sin BIOS físico
 
 `node tools/tests/detached-postflg-differential.js /ruta/mgba_libretro.so`
-reproduce un contraste sin cartucho durante la ejecución Java. Antes y
-después de seis escrituras `STRB` a POSTFLG, el inicio HLE de mGBA lee
-`1` y Java empieza en `0` y conserva cada byte escrito. `--strict`
-continúa fallando: esta prueba documenta una frontera, no habilita soporte.
-
-La diferencia mezcla inicialización de arranque y semántica de bits
-escribibles. Este experimento no decide el resultado de un BIOS físico,
-lecturas de anchura mayor ni comportamiento de HALTCNT en la dirección
-adyacente. Una futura corrección debe probar esas fronteras por separado.
+compara el arranque sin BIOS físico y seis escrituras `STRB` a POSTFLG
+en ARM y Thumb.
+Java sin cartucho arranca en el juego con POSTFLG en `1`; las escrituras
+del invitado no cambian ese byte, como en el modo sin BIOS de mGBA.
+Los estados de guardado anteriores no restauran un valor visible erróneo
+en ese byte. La prueba no acredita lecturas de mayor anchura, ejecución
+dentro de un BIOS físico ni HALTCNT en la dirección adyacente.

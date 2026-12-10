@@ -1,21 +1,36 @@
 "use strict";
-// An exact negative, not a parity gate. No BIOS dump, real ROM, or sleep
+// Post-BIOS-skip byte parity. No BIOS dump, commercial ROM, or sleep
 // register stimulus. Provide a trusted mGBA libretro core to reproduce it.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{spawnSync}=require("node:child_process");
-const core=process.argv[2]&&path.resolve(process.argv[2]),strict=process.argv[3]==="--strict";
-if(!core||(process.argv.length!==3&&!strict)||process.argv.length>4)
+const core=process.argv[2]&&path.resolve(process.argv[2]);
+if(!core||(process.argv.length!==3&&!(process.argv.length===4&&process.argv[3]==="--strict")))
     throw Error("usage: node detached-postflg-differential.js /path/to/mgba_libretro.so [--strict]");
 const root=path.resolve(__dirname,"../.."),java=process.env.JAVA_HOME?
     path.join(process.env.JAVA_HOME,"bin/java"):"java";
 const first=0x1d7e42e8,last=0x7c592ab1,mailbox=0x02000400,
     writes=[null,255,0,2,1,128,164],observations=writes.length+2;
-function fixture(){
-    const rom=Buffer.alloc(0x400);let pc=0xc0,pool=0x200;
+function fixture(thumb){
+    // Larger than EWRAM: the little veneer must not be identified as multiboot.
+    const rom=Buffer.alloc(0x40004);let pc=0xc0,pool=0x200;
     const w=(offset,word)=>rom.writeUInt32LE(word>>>0,offset),op=word=>{w(pc,word);pc+=4;};
+    w(0,0xea00002e);rom[0xb2]=0x96;
+    if(thumb){
+        op(0xe59f3000);op(0xe12fff13);op(0x08000101);
+        pc=0x100;pool=0x240;
+        const t=word=>{rom.writeUInt16LE(word,pc);pc+=2;};
+        const literal=(r,v)=>{t(0x4800|(r<<8)|((pool-((pc+4)&~3))>>>2));w(pool,v);pool+=4;};
+        const snap=i=>t(0x600a|(i<<6));
+        literal(0,0x04000300);literal(1,mailbox);literal(2,first);snap(0);
+        for(const [i,value] of writes.entries()){
+            if(value!==null){t(0x2200|value);t(0x7002);}
+            t(0x7802);snap(i+1);
+        }
+        literal(2,last);snap(observations-1);t(0x2200);t(0xe7fe);
+        return rom;
+    }
     const lit=(r,v)=>{op(0xe59f0000|(r<<12)|(pool-pc-8));w(pool,v);pool+=4;};
     const snap=(i)=>op(0xe5812000|(4*i)); // STR r2,[r1,#mailbox lane]
-    w(0,0xea00002e);rom[0xb2]=0x96;
     lit(0,0x04000300);lit(1,mailbox);
     lit(2,first);snap(0);
     for(const [i,value] of writes.entries()){
@@ -64,7 +79,7 @@ try:
         data=buf.raw;left,right=struct.pack("<I",start),struct.pack("<I",end)
         offsets=[i for i in range(len(data)-4*n+1) if data.startswith(left,i) and
                  data.startswith(right,i+4*(n-1))]
-        assert len(offsets)==1,f"exactly one complete guest mailbox, found {offsets}"
+        assert len(offsets)==1,f"exactly one complete guest mailbox, found {offsets}, markers {data.find(left)} {data.find(right)}"
         print(" ".join(f"{word:08x}" for word in struct.unpack_from(f"<{n}I",data,offsets[0])))
     finally:core.retro_unload_game()
 finally:core.retro_deinit()
@@ -93,11 +108,12 @@ function decode(line){
     assert.equal(all.shift(),first);assert.equal(all.pop(),last);
     return all;
 }
+for(const thumb of [false,true]){
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-postflg-byte-"));
 try{
     const file=path.join(tmp,"synthetic.gba"),gen=path.join(tmp,"gen"),classes=path.join(tmp,"classes"),
         driver=path.join(tmp,"PostFlagProbe.java");
-    fs.mkdirSync(classes);fs.writeFileSync(file,fixture());fs.writeFileSync(driver,jvmSource);
+    fs.mkdirSync(classes);fs.writeFileSync(file,fixture(thumb));fs.writeFileSync(driver,jvmSource);
     const expected=decode(run("python3",["-c",oracleSource,core,file,first,last,observations],tmp));
     run(process.execPath,["tools/recompiler.js",file,"96","--profile","tools/profile-empty.json",
         "--java-dir",gen,"--no-cartridge"],root);
@@ -107,11 +123,9 @@ try{
         "-source","8","-target","8","-d",classes,...sources(gen),
         ...sources(path.join(root,"java/src/com/gba2apk/game")),driver],tmp);
     const actual=decode(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.PostFlagProbe"],tmp));
-    console.log("Guest POSTFLG: writes=[initial,"+writes.slice(1)+"] mGBA="+expected+" detached Java="+actual);
-    if(strict)assert.deepEqual(actual,expected,"POSTFLG exact parity");
-    else{
-        assert.deepEqual(expected,[1,1,1,1,1,1,1],"known skip-BIOS mGBA oracle");
-        assert.deepEqual(actual,[0,255,0,2,1,128,164],"known detached raw-byte echo (negative)");
-        console.log("REPRODUCED POSTFLG byte divergence; no HALTCNT or physical hardware claim");
-    }
+    console.log((thumb?"Thumb":"ARM")+" guest POSTFLG: writes=[initial,"+writes.slice(1)+"] mGBA="+expected+" detached Java="+actual);
+    assert.deepEqual(expected,[1,1,1,1,1,1,1],"skip-BIOS mGBA oracle");
+    assert.deepEqual(actual,expected,"POSTFLG exact parity");
+    console.log("PASS POSTFLG byte parity; no HALTCNT or physical BIOS claim");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}
