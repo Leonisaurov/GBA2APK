@@ -113,3 +113,18 @@ Interpretation:
 
 Use the local Android run or one operator-driven remote KVM run; this
 repository change deliberately does not register or dispatch a workflow.
+
+## Manual CI: topology and adapters only
+
+Use **Maker Bluetooth Classic topology (manual, no artifacts)**, or
+`gh workflow run maker-bluetooth-classic-preflight.yml --ref BRANCH` once the
+workflow is registered on the default branch. It creates two disposable
+official AOSP 35 AVDs, requires a single verbose netsim snapshot that
+identifies both exact devices and their Classic radios, and independently
+checks the Android feature and probe's adapter from each guest. It needs
+no APK, permission grants or secrets from a user and destroys the temporary
+AVDs, APK and signer. Unknown netsim formats or missing AVD/Classic evidence
+fail as inconclusive, not as an assertion that Bluetooth cannot work.
+
+A green run **does not** cover discovery, OS pairing or RFCOMM. Those
+remain the separate operator-driven experiment above.

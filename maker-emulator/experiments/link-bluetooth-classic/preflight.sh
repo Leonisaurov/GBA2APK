@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Only a disposable CI runner; never attach to an existing/personal emulator.
+set -euo pipefail
+cd "$(dirname "$0")"
+[[ "${MAKER_BT_CLASSIC_DISPOSABLE:-}" == 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || {
+  echo 'Refusing to manage AVDs outside a disposable GitHub-hosted runner' >&2; exit 64; }
+: "${ANDROID_SDK_ROOT:?}" "${RUNNER_TEMP:?}"
+test -c /dev/kvm && test -r /dev/kvm && test -w /dev/kvm
+sdk="$ANDROID_SDK_ROOT"
+adb="$sdk/platform-tools/adb"
+emulator="$sdk/emulator/emulator"
+netsim="$sdk/emulator/netsim"
+avdmanager="$sdk/cmdline-tools/latest/bin/avdmanager"
+[[ -x "$emulator" && -x "$netsim" ]] || { echo 'INCONCLUSIVE: emulator or bundled netsim CLI unavailable'; exit 1; }
+emulator_version="$(timeout 15 "$emulator" -version)"
+printf '%s\n' "$emulator_version" | head -1
+if [[ "$emulator_version" =~ version[[:space:]]+([0-9]+)\.([0-9]+)\.[0-9]+ ]]; then
+  (( 10#${BASH_REMATCH[1]} > 36 || (10#${BASH_REMATCH[1]} == 36 && 10#${BASH_REMATCH[2]} >= 5) )) ||
+    { echo 'INCONCLUSIVE: emulator lacks the documented 36.5+ baseline'; exit 1; }
+else
+  echo 'INCONCLUSIVE: could not establish emulator version'; exit 1
+fi
+umask 077
+lab="$(mktemp -d "$RUNNER_TEMP/maker-bt-classic.XXXXXXXX")"
+export ANDROID_USER_HOME="$lab/android" ANDROID_AVD_HOME="$lab/android/avd" ANDROID_TMP="$lab/tmp"
+mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_TMP"
+declare -a pids=()
+declare -a launched_ports=()
+cleanup() {
+  local result="$?"
+  set +e
+  trap - EXIT
+  for port in "${launched_ports[@]}"; do timeout 6 "$adb" -s "emulator-$port" emu kill >/dev/null 2>&1; done
+  for pid in "${pids[@]}"; do
+    for i in {1..12}; do kill -0 "$pid" 2>/dev/null || break; sleep .25; done
+    kill -TERM -- "-$pid" 2>/dev/null
+    for i in {1..12}; do kill -0 "$pid" 2>/dev/null || break; sleep .25; done
+    kill -KILL -- "-$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+  done
+  rm -rf -- "$lab"
+  exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+devices="$(timeout 12 "$adb" devices)"
+if grep -Eq '^emulator-[0-9]+[[:space:]]' <<<"$devices"; then
+  echo 'Refusing nonempty emulator list before this disposable run' >&2; exit 1
+fi
+bash build.sh "$lab/apk"
+for name in classic-host classic-guest; do
+  printf 'no\n' | timeout 45 "$avdmanager" create avd --name "$name" \
+    --package 'system-images;android-35;default;x86_64' --device pixel_2
+done
+launch() {
+  local name="$1" port="$2"
+  setsid "$emulator" -avd "$name" -port "$port" -accel on -gpu swiftshader_indirect \
+    -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 \
+    -netsim-args="--logtostderr" >"$lab/$name.log" 2>&1 &
+  pids+=("$!"); launched_ports+=("$port")
+}
+launch classic-host 5558
+launch classic-guest 5560
+deadline=$((SECONDS+190))
+while ((SECONDS<deadline)); do
+  for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || { echo 'INCONCLUSIVE: an emulator exited during boot'; exit 1; }; done
+  if [[ "$(timeout 4 "$adb" -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null || true)" == 1 &&
+        "$(timeout 4 "$adb" -s emulator-5560 shell getprop sys.boot_completed 2>/dev/null || true)" == 1 ]]; then break; fi
+  sleep 2
+done
+for port in 5558 5560; do
+  serial="emulator-$port"
+  [[ "$(timeout 8 "$adb" -s "$serial" shell getprop ro.kernel.qemu)" == 1 &&
+     "$(timeout 8 "$adb" -s "$serial" shell getprop sys.boot_completed)" == 1 &&
+     "$(timeout 8 "$adb" -s "$serial" shell getprop ro.build.version.sdk)" == 35 ]] ||
+    { echo 'INCONCLUSIVE: expected booted official API 35 emulator'; exit 1; }
+done
+timeout 12 "$netsim" version || { echo 'INCONCLUSIVE: bundled netsim CLI could not query its daemon'; exit 1; }
+deadline=$((SECONDS+35))
+topology_ok=0
+while ((SECONDS<deadline)); do
+  if timeout 8 "$netsim" -v devices >"$lab/devices.txt" 2>"$lab/netsim.err" &&
+     python3 topology.py <"$lab/devices.txt" >"$lab/topology.txt" 2>"$lab/topology.err"; then
+    cat "$lab/topology.txt"; topology_ok=1; break
+  fi
+  sleep 2
+done
+if (( ! topology_ok )); then
+  # Do not print unfiltered daemon output (may contain addresses/paths).
+  if [[ -s "$lab/topology.err" ]]; then cat "$lab/topology.err"; fi
+  echo 'INCONCLUSIVE: one daemon did not report both exact Classic AVDs'; exit 1
+fi
+for port in 5558 5560; do
+  serial="emulator-$port"
+  timeout 8 "$adb" -s "$serial" shell svc wifi disable
+  timeout 8 "$adb" -s "$serial" shell svc data disable
+  features="$(timeout 10 "$adb" -s "$serial" shell pm list features)"
+  grep -Fx 'feature:android.hardware.bluetooth' <<<"$features" >/dev/null ||
+    { echo "INCONCLUSIVE $serial: OS does not declare Classic"; exit 1; }
+  timeout 60 "$adb" -s "$serial" install --no-streaming "$lab/apk/ClassicLab.apk"
+  timeout 25 "$adb" -s "$serial" shell am start -W -n app.gbamaker.bluetoothlab/.ClassicProbe >/dev/null
+  pid="$(timeout 6 "$adb" -s "$serial" shell pidof app.gbamaker.bluetoothlab)"
+  [[ "$pid" =~ ^[0-9]+$ ]] || { echo "INCONCLUSIVE $serial: diagnostic process absent"; exit 1; }
+  logs="$(timeout 8 "$adb" -s "$serial" logcat -d --pid="$pid" -s MakerClassicLab:I)"
+  grep -Eq 'MakerClassicLab:[[:space:]]+CLASSIC_ADAPTER_PRESENT[[:space:]]*$' <<<"$logs" ||
+    { echo "INCONCLUSIVE $serial: app did not attest a Classic adapter"; exit 1; }
+  echo "PASS $serial: OS Classic feature and application adapter present"
+done
+echo 'PASS topology and Classic adapter preflight only; no permission grants, inquiry, pairing or RFCOMM exercised'

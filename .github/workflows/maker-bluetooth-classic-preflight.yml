@@ -1,0 +1,55 @@
+name: Maker Bluetooth Classic topology (manual, no artifacts)
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maker-bluetooth-classic-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  topology:
+    if: github.repository == 'Leonisaurov/GBA2APK' && startsWith(github.ref, 'refs/heads/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run host controls and enable runner KVM
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          lab=maker-emulator/experiments/link-bluetooth-classic
+          python3 "$lab/topology.py" --self-test
+          bash "$lab/build.sh" --self-test
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-maker-classic-preflight-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for i in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Install official emulator and standard AOSP 35 into private SDK
+        run: |
+          set -euo pipefail
+          runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdk="$RUNNER_TEMP/maker-classic-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          cp -aL --reflink=auto "$runner_sdk/cmdline-tools/latest" "$sdk/cmdline-tools/latest"
+          test -s "$runner_sdk/licenses/android-sdk-license"
+          cp -a "$runner_sdk/licenses" "$sdk/licenses"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' \
+            'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-35;default;x86_64'
+          test -s "$sdk/system-images/android-35/default/x86_64/system.img"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+      - name: Confirm both AVDs in one netsim scene and read Classic adapter capability
+        env:
+          MAKER_BT_CLASSIC_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          bash maker-emulator/experiments/link-bluetooth-classic/preflight.sh
