@@ -158,3 +158,9 @@ scrollable form inside real system-bar/cutout insets. The harness requires
 one fully contained app-owned button at the same physical target in two
 fresh UI reads. It applies a normal touch and requires app-side DOWN, UP,
 and click evidence before waiting on Android's stock permission dialog.
+
+If the unique Nearby target receives no first pointer event, the lab permits
+one 120 ms stationary touchscreen press on that same re-attested control.
+It refuses to retry after any observed button touch/cancel, click, dispatch
+or result. The app can distinguish a DOWN that reached its window inside
+or outside the button; no raw event geometry is published.

@@ -7,6 +7,7 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.os.*;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.view.MotionEvent;
 import android.view.WindowInsets;
 import android.util.Log;
@@ -26,6 +27,7 @@ public final class ClassicProbe extends Activity {
     private BluetoothAdapter adapter;
     private LinearLayout form;
     private TextView status;
+    private Button nearby;
     private boolean inquiry, registered, requestingNearby;
     private long scanEpoch;
     private Attempt active;
@@ -54,7 +56,7 @@ public final class ClassicProbe extends Activity {
             mark("NO_CLASSIC_ADAPTER");return;
         }
         mark("CLASSIC_ADAPTER_PRESENT");
-        Button nearby=button("1. Permisos de dispositivos cercanos",this::requestNearby);
+        nearby=button("1. Permisos de dispositivos cercanos",this::requestNearby);
         nearby.setContentDescription("maker_classic_nearby_request");
         nearby.setOnTouchListener((view,event)->{
             switch(event.getActionMasked()){
@@ -88,6 +90,20 @@ public final class ClassicProbe extends Activity {
         f.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
         registerReceiver(events,f,Context.RECEIVER_EXPORTED);
         registered=true;
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN && nearby!=null && !permitted()){
+            Rect bounds=new Rect();
+            if(nearby.isShown() && nearby.getGlobalVisibleRect(bounds)){
+                int[] position=new int[2];
+                nearby.getRootView().getLocationOnScreen(position);
+                bounds.offset(position[0],position[1]);
+                boolean inside=bounds.contains((int)event.getRawX(),(int)event.getRawY());
+                Log.i(TAG,inside?"NEARBY_ACTIVITY_DOWN_INSIDE":"NEARBY_ACTIVITY_DOWN_OTHER");
+            }else Log.i(TAG,"NEARBY_ACTIVITY_TARGET_HIDDEN");
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     private void mark(String text){status.setText(text);Log.i(TAG,text);}

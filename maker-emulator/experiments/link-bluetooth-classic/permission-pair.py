@@ -81,6 +81,7 @@ def window_category(nodes):
 
 NEARBY_MARKERS = frozenset({
     "NEARBY_POINTER_DOWN", "NEARBY_POINTER_UP", "NEARBY_POINTER_CANCEL",
+    "NEARBY_ACTIVITY_DOWN_INSIDE", "NEARBY_ACTIVITY_DOWN_OTHER", "NEARBY_ACTIVITY_TARGET_HIDDEN",
     "NEARBY_CLICK_RECEIVED", "NEARBY_CLICK_FOCUSED", "NEARBY_CLICK_UNFOCUSED",
     "NEARBY_DUPLICATE_BLOCKED", "NEARBY_ALREADY_GRANTED", "NEARBY_DISPATCH_RETURNED",
     "NEARBY_DISPATCH_REJECTED", "NEARBY_FOCUS_LEFT", "NEARBY_FOCUS_RETURNED",
@@ -97,7 +98,17 @@ def request_nearby(a):
     before = a.log()
     try:
         a.prompt("nearby_request_button", probe_nearby_target, 16, stable=True)
-        a.observed("NEARBY_POINTER_DOWN", before.count("NEARBY_POINTER_DOWN"))
+        try:
+            a.observed("NEARBY_POINTER_DOWN", before.count("NEARBY_POINTER_DOWN"), 4)
+        except ObservationMissing:
+            # Retry touch delivery, not the permission request. Abort if the
+            # first tap reached either the target handler or request path.
+            first = a.log()
+            if not may_retry_touch(first, before):
+                raise
+            a.prompt("nearby_request_dwell", probe_nearby_target, 16, stable=True,
+                     press=lambda xy: a.dwell(xy, before))
+            a.observed("NEARBY_POINTER_DOWN", before.count("NEARBY_POINTER_DOWN"))
         a.observed("NEARBY_POINTER_UP", before.count("NEARBY_POINTER_UP"))
         a.observed("NEARBY_CLICK_RECEIVED", before.count("NEARBY_CLICK_RECEIVED"))
         a.observed("NEARBY_DISPATCH_RETURNED", before.count("NEARBY_DISPATCH_RETURNED"))
@@ -116,6 +127,17 @@ def request_nearby(a):
 def pairing_target(nodes, peer):
     return target(nodes, DIALOGS, {"Pair", "PAIR"}, r"android:id/button1",
                   ("pair", peer))
+
+
+class ObservationMissing(RuntimeError):
+    pass
+
+
+def may_retry_touch(log, before):
+    stop = {"NEARBY_POINTER_DOWN", "NEARBY_POINTER_UP", "NEARBY_POINTER_CANCEL",
+            "NEARBY_CLICK_RECEIVED", "NEARBY_DISPATCH_RETURNED",
+            "NEARBY_DISPATCH_REJECTED", "PERMISSIONS_GRANTED", "PERMISSIONS_DENIED"}
+    return all(log.count(mark) == before.count(mark) for mark in stop)
 
 
 class Android:
@@ -146,10 +168,16 @@ class Android:
     def tap(self, xy):
         self.cmd("shell", "input", "tap", str(xy[0]), str(xy[1]))
 
+    def dwell(self, xy, before):
+        if not may_retry_touch(self.log(), before):
+            raise RuntimeError(self.role + " nearby_request_dwell late input; won't repeat")
+        x, y = map(str, xy)
+        self.cmd("shell", "input", "touchscreen", "swipe", x, y, x, y, "120")
+
     def button(self, text, label):
         self.prompt(label + "_button", lambda n: target(n, {APP}, {text}, ""), 12)
 
-    def prompt(self, label, predicate, seconds, stable=False):
+    def prompt(self, label, predicate, seconds, stable=False, press=None):
         self.stage(label, "begin")
         windows = set()
         dumps = 0
@@ -162,7 +190,7 @@ class Android:
                 dumps += 1
                 xy = predicate(nodes)
                 if xy and (not stable or xy == last_xy):
-                    self.tap(xy)
+                    (press or self.tap)(xy)
                     self.stage(label, "tap")
                     return
                 last_xy = xy
@@ -192,7 +220,7 @@ class Android:
                                     "BOND_READ_UNEXPECTED"}:
                 raise RuntimeError(self.role + " " + stage + " app_rejected=" + log[-1])
             time.sleep(.4)
-        raise RuntimeError(self.role + " " + stage + " no_new_app_observation")
+        raise ObservationMissing(self.role + " " + stage + " no_new_app_observation")
 
     def action(self, button, stage):
         after = self.log().count(stage)
@@ -287,6 +315,9 @@ def selftest():
         def __init__(self):
             super().__init__("/unused/adb", HOST)
             self.calls = []
+            self.events = []
+        def log(self):
+            return self.events
         def cmd(self, *args, timeout=8):
             self.calls.append(args)
             if args[:2] == ("shell", "cat"):
@@ -306,6 +337,21 @@ def selftest():
     assert nearby_status(["NEARBY_CLICK_RECEIVED", "SECRET_FROM_DEVICE",
                           "NEARBY_RESULT_EMPTY", "NEARBY_RESULT_EMPTY"], 1) == "NEARBY_RESULT_EMPTY"
     assert nearby_status(["SECRET_FROM_DEVICE"], 0) == "none"
+    stub.dwell((200, 77), [])
+    assert stub.calls[-1] == ("shell", "input", "touchscreen", "swipe", "200", "77",
+                              "200", "77", "120")
+    stub.events = ["NEARBY_POINTER_DOWN"]
+    before = len(stub.calls)
+    try:
+        stub.dwell((200, 77), [])
+    except RuntimeError as err:
+        assert "late input" in str(err) and len(stub.calls) == before
+    else:
+        raise AssertionError("retry sent after observed pointer")
+    assert may_retry_touch(["NEARBY_ACTIVITY_DOWN_OTHER"], [])
+    assert not may_retry_touch(["NEARBY_POINTER_CANCEL"], [])
+    assert not may_retry_touch(["NEARBY_DISPATCH_RETURNED"], [])
+    assert not may_retry_touch(["PERMISSIONS_DENIED"], [])
     probe = ('<node package="{0}" class="android.widget.ScrollView" content-desc="maker_classic_probe_scroll"'
              ' bounds="[0,0][400,800]"><node package="{0}" class="android.widget.Button"'
              ' text="1. Permisos de dispositivos cercanos" content-desc="maker_classic_nearby_request"'
