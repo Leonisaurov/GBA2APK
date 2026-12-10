@@ -40,7 +40,7 @@ if n!=1 or '<uses-sdk' in s: raise SystemExit("Expected the production Player ma
 lines=['    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>']
 for p in ("INTERNET","ACCESS_NETWORK_STATE"):
     if f'android.permission.{p}"' not in s:
-        lines.append(f'    <uses-permission android:name="android.permission.{p}"/>')
+        raise SystemExit("Expected the real opt-in Player manifest's LAN permissions")
 line=s.index("\n")
 manifest.write_text(s[:line]+"\n"+"\n".join(lines)+s[line:])
 PY

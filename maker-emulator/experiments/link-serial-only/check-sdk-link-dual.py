@@ -281,6 +281,37 @@ class Dual(unittest.TestCase):
         self.assertIsNone(dual.state_control([close,unrelated],app,"Guardar rápido",False))
         self.assertIsNone(dual.state_control([disabled],app,"Guardar rápido",False))
 
+    def test_actual_opt_in_requires_owner_no_host_actions_and_no_listener(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        def node(text,**attrs):
+            return ET.Element("node",dict({"package":app,"text":text,"enabled":"true","clickable":"true"},**attrs))
+        title=node("Link Wi‑Fi experimental")
+        allow=node("Activar para este juego")
+        self.assertIs(dual.lab.consent_button([title,allow],app,"Activar para este juego"),allow)
+        for nodes in ([title,node("Activar para este juego",package="other.app")],
+                      [title,allow,node("Crear invitación")], [allow]):
+            self.assertIsNone(dual.lab.consent_button(nodes,app,"Activar para este juego"))
+        dual.check_link_idle_events(("APP_READY",dual.BLUE,"LAN_CONSENT_SHOWN"))
+        dual.check_link_idle_events(("APP_READY",dual.BLUE,"LAN_CONSENT_GRANTED"),allow_consent=True)
+        for unsafe in ((),("LAN_CONSENT_GRANTED",),("LAN_CONSENT_SHOWN","HOST_BOUND"),
+                       ("TCP_CONNECT_BEGIN",),("ATTEMPT_STARTED",)):
+            with self.assertRaises(dual.lab.Fail): dual.check_link_idle_events(unsafe)
+        with self.assertRaises(dual.lab.Fail):
+            dual.check_link_idle_events(("LAN_CONSENT_GRANTED","HOST_BOUND"),allow_consent=True)
+
+    def test_task_refocus_requires_existing_exact_player_and_known_different_top(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        actual=(f"  * Hist #0: ActivityRecord{{11 u0 {app}/.DirectActivity t9}}\n").encode()
+        launcher=b"topResumedActivity=ActivityRecord{22 u0 com.android.launcher3/.Launcher t1}\n"
+        current=(f"topResumedActivity=ActivityRecord{{11 u0 {app}/.DirectActivity t9}}\n").encode()
+        self.assertTrue(dual.existing_player_not_foreground(launcher+actual,app))
+        for snapshot in (None,launcher,actual,current+actual,launcher+current+actual):
+            self.assertFalse(dual.existing_player_not_foreground(snapshot,app))
+        self.assertEqual(dual.focus_kind(b" mCurrentFocus=Window{feb u0 com.android.launcher3/.Launcher}\n",app),
+                         "launcher")
+        self.assertEqual(dual.ui_owner([ET.Element("node",{"package":"android"}),ET.Element("node",
+                                            {"package":"app.some.private.id"})],app),"android+foreign")
+
     def test_invite_must_belong_to_exact_wlan_host_and_app(self):
         app="app.gbamaker.game.g1234567890abcdef"
         address="10.0.2.17"

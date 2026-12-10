@@ -67,6 +67,10 @@ def instrument(source):
         ("if(queue!=null)queue.post(()->cable.stop());",
          "if(queue!=null)queue.post(()->{boolean wasLinked=cable.running();cable.stop();"+
          "if(wasLinked){"+marker("LOCAL_CABLE_OWNER_STOPPED")+"}});"),
+        ('new AlertDialog.Builder(this).setTitle("Link Wi‑Fi experimental")',
+         marker("LAN_CONSENT_SHOWN")+'new AlertDialog.Builder(this).setTitle("Link Wi‑Fi experimental")'),
+        ("lanOptIn.setEnabled(true);","lanOptIn.setEnabled(true);"+marker("LAN_CONSENT_GRANTED")),
+        ("lanOptIn.setEnabled(false);","lanOptIn.setEnabled(false);"+marker("LAN_CONSENT_REVOKED")),
         ("private void showSaveMenu(){","private void showSaveMenu(){" + marker("PLAYER_MENU_OPEN")),
     ))
     panel = source/"DirectLanPanel.java"

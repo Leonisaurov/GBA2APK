@@ -39,6 +39,7 @@ PHASES = frozenset((
     b"HOST_CERT_SELECTED",b"HOST_PRIVATE_KEY_SELECTED",b"HOST_TOKEN_ACCEPTED",b"HOST_TOKEN_REJECTED",
     b"USER_LINK_DISCONNECT",b"LOCAL_CABLE_OWNER_STOPPED",b"PEER_CABLE_FELL_BACK_SOLO",
     b"APP_PAUSED",b"LOCAL_CABLE_OWNER_STARTED",b"HOST_KEY_ALIAS_REMOVED",
+    b"LAN_CONSENT_SHOWN",b"LAN_CONSENT_GRANTED",b"LAN_CONSENT_REVOKED",
     b"USER_INVITE_CANCEL",b"USER_INVITE_REJECT",b"QUICK_STATE_PERSISTED",b"QUICK_STATE_RELOADED",
     b"GUEST_TRUST_CHECK",b"GUEST_PIN_VERIFIED",b"GUEST_PIN_MISMATCH",
 ))
@@ -101,6 +102,30 @@ def open_link_menu(device, app, seconds=38):
         return None
 
     return wait("link_menu: player toolbar did not expose an actionable Link button",probe,seconds)
+
+
+
+def consent_button(nodes,app,label):
+    if find_node(nodes,app,"Link Wi‑Fi experimental") is None:
+        return None
+    if any(find_node(nodes,app,n) is not None for n in ("Crear invitación","Pegar invitación")):
+        return None
+    return find_node(nodes,app,label,actionable=True)
+
+
+def idle_link(nodes,app):
+    return (find_node(nodes,app,"Cable Link por red local") is not None and
+            find_node(nodes,app,"Crear invitación",actionable=True) is not None and
+            find_node(nodes,app,"Pegar invitación",actionable=True) is not None and
+            find_node(nodes,app,"Desconectar") is None)
+
+
+def activate_link(device,app):
+    button=wait("opt-in: exact experimental Link consent dialog unavailable",
+                lambda:consent_button(device.dump(),app,"Activar para este juego"),25)
+    device.tap(*center(button))
+    wait("opt-in: idle Link actions did not appear after consent",
+         lambda:True if idle_link(device.dump(),app) else None,25)
 
 
 def center(node):
@@ -281,6 +306,7 @@ def run(args):
         def node(nodes,*labels):
             return find_node(nodes,app,*labels)
         d.tap(*center(open_link_menu(d,app)))
+        activate_link(d,app)
         d.tap(*center(wait("invite_menu: paste invitation missing",lambda:node(d.dump(),"Pegar invitación"),12)))
         def invitation_dialog():
             nodes=d.dump()

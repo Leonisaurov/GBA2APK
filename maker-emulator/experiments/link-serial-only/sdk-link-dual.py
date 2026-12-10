@@ -247,6 +247,12 @@ def focus_kind(raw,app):
         return "keyboard"
     if name in ("Keyguard","StatusBar","NotificationShade"):
         return "system-window"
+    if name.startswith(("com.android.launcher3/","com.google.android.apps.nexuslauncher/")):
+        return "launcher"
+    if name.startswith(("com.google.android.setupwizard/","com.android.provision/")):
+        return "setup"
+    if name.startswith(("Application Not Responding:","Application Error:")):
+        return "app-error"
     return "other-window"
 
 
@@ -299,16 +305,61 @@ def fullscreen_prompt(nodes,viewport):
     return matches[0] if len(matches)==1 else None
 
 
-def open_android_link_menu(device,app,role,seconds=70):
+def ui_owner(nodes,app):
+    known={"android":"android", "com.android.systemui":"systemui",
+           "com.android.launcher3":"launcher", "com.google.android.apps.nexuslauncher":"launcher",
+           "com.google.android.setupwizard":"setup", "com.android.provision":"setup",
+           "com.android.permissioncontroller":"permissions","com.google.android.permissioncontroller":"permissions",
+           "com.android.inputmethod.latin":"keyboard","com.google.android.inputmethod.latin":"keyboard"}
+    owners={("player" if n.get("package")==app else known.get(n.get("package"),"foreign"))
+            for n in nodes}
+    return "+".join(sorted(owners)) if owners else "empty"
+
+
+def existing_player_not_foreground(raw,app):
+    if raw is None or resumed_game(raw,app):
+        return False
+    # Require a different explicit top-resumed activity AND an exact
+    # existing Player record; missing/unparseable dumps cannot authorize.
+    names=re.findall(rb"(?m)^\s*topResumedActivity\s*[=:]\s*ActivityRecord\{[^\r\n{}]*? u\d+ ([^\s}]+)",raw)
+    expected=(app.encode()+b"/.DirectActivity",app.encode()+b"/com.gitsnup.mgbaandroid.DirectActivity")
+    if len(set(names))!=1 or names[0] in expected:
+        return False
+    return any(re.search(rb"(?m)^\s*\* Hist[^\r\n]*ActivityRecord\{[^\r\n{}]*? u\d+ "+
+                         re.escape(name)+rb"(?=[\s}])",raw) is not None for name in expected)
+
+
+def exact_keyguard(device):
+    raw=device.run("shell","dumpsys","window","policy",seconds=5,optional=True)
+    return re.search(rb"(?m)^[ \t]*(?:mShowingLockscreen|mKeyguardShowing)=true[ \t]*\r?$",raw or b"") is not None
+
+
+def open_android_link_menu(device,app,role,seconds=90):
+    # At most one verified task refocus per AVD during this disposable run.
+    recovered=getattr(device,"link_task_refocused",False)
+    keyguard_dismissed=False
     dismissed=False
     toolbar_taps=0
     details=("unknown","empty")
     def probe():
-        nonlocal dismissed,toolbar_taps,details
+        nonlocal dismissed,toolbar_taps,details,recovered,keyguard_dismissed
         nodes=device.dump()
         focus=active_focus(device,app)
-        own=any(n.get("package")==app for n in nodes)
-        details=(focus,"app" if own else "foreign" if nodes else "empty")
+        details=(focus,ui_owner(nodes,app))
+        if focus=="system-window" and not keyguard_dismissed and exact_keyguard(device):
+            device.run("shell","input","keyevent","224")  # Wakeup; never a coordinate tap.
+            device.run("shell","wm","dismiss-keyguard",optional=True)
+            keyguard_dismissed=True
+            return None
+        if focus=="launcher" and not recovered:
+            snapshot=device.run("shell","dumpsys","activity","activities",seconds=6,optional=True)
+            if existing_player_not_foreground(snapshot,app) and events(device).count("CORE_OPEN")==1:
+                recovered=True
+                device.link_task_refocused=True
+                device.run("shell","am","start","-W","--activity-reorder-to-front","-n",
+                           app+"/com.gitsnup.mgbaandroid.DirectActivity",seconds=25)
+                lab.step(f"INFO dual_menu role {role}: brought the exact existing Player task forward")
+                return None
         if focus=="immersive-confirmation":
             if dismissed:
                 return None
@@ -324,8 +375,10 @@ def open_android_link_menu(device,app,role,seconds=70):
         # exact app-owned actionable node is allowed if WM dumps are absent.
         if focus not in ("game","app-window","unknown"):
             return None
-        link=lab.find_node(nodes,app,"Cable Link","Link",actionable=True)
+        link=lab.find_node(nodes,app,"Cable Link","Link","Link Wi-Fi experimental",actionable=True)
         if link is not None:
+            if recovered and events(device).count("CORE_OPEN")!=1:
+                raise lab.Fail("Player task refocus restarted a fixture core")
             return link
         if lab.find_node(nodes,app,"Cerrar menú del juego") is not None:
             return None
@@ -338,7 +391,7 @@ def open_android_link_menu(device,app,role,seconds=70):
         return lab.wait(f"dual_menu: role {role} did not expose the exact actionable Link control",probe,seconds)
     except lab.Fail:
         lab.step(f"INFO dual_menu role {role}: focus={details[0]} ui={details[1]} "
-                 f"toolbar-taps={toolbar_taps} fullscreen-confirmed={dismissed}")
+                 f"toolbar-taps={toolbar_taps} fullscreen-confirmed={dismissed} refocused={recovered}")
         raise
 
 
@@ -458,6 +511,53 @@ def expect_new(device,before,required,label,forbidden=(),seconds=36):
             raise lab.Fail(label+": rejected/cancelled attempt advanced unexpectedly")
         return fresh if canvas_progress(fresh,required) else None
     return lab.wait(label,probe,seconds)
+
+
+LINK_TRAFFIC=("ATTEMPT_STARTED","WORKER_STARTED","HOST_BOUND","TCP_CONNECT_BEGIN",
+              "APP_PAIRED","LOCAL_CABLE_OWNER_STARTED")
+
+
+def check_link_idle_events(current,allow_consent=False):
+    forbidden=LINK_TRAFFIC if allow_consent else LINK_TRAFFIC+("LAN_CONSENT_GRANTED",)
+    if not current or any(x in current for x in forbidden):
+        raise lab.Fail("consent-only stage unexpectedly started Link activity or evidence was missing")
+
+
+def verify_opt_in(device,app,role):
+    check_link_idle_events(events(device))
+    enter_link(device,app,role)
+    cancel=lab.wait("opt_in: default-off consent dialog unavailable",
+                    lambda:lab.consent_button(device.dump(),app,"Volver"),25)
+    lab.step(f"PASS opt_in_default_off: role {role} needs real first-use consent")
+    device.tap(*lab.center(cancel))
+    foreground_controls(device,app)
+    check_link_idle_events(events(device))
+    enter_link(device,app,role)
+    # Reopening must still require consent after dismissing it; never connect yet.
+    lab.activate_link(device,app)
+    expect_new(device,(),("LAN_CONSENT_SHOWN","LAN_CONSENT_SHOWN","LAN_CONSENT_GRANTED"),
+               "opt_in: consent dismissal/reopen/activation events missing",LINK_TRAFFIC)
+    check_link_idle_events(events(device),allow_consent=True)
+    click(device,app,"Volver")
+    foreground_controls(device,app)
+    check_link_idle_events(events(device),allow_consent=True)
+    lab.step(f"PASS opt_in_no_listener: role {role} opened, dismissed, and enabled without starting Link")
+
+
+def verify_opt_out(device,app,role):
+    old=events(device)
+    enter_link(device,app,role)
+    lab.wait("opt_out: expected unpaired Link menu",lambda:True if lab.idle_link(device.dump(),app) else None,22)
+    click(device,app,"Desactivar Link")
+    expect_new(device,old,("LAN_CONSENT_REVOKED",),"opt_out: real revocation not observed",LINK_TRAFFIC)
+    enter_link(device,app,role)
+    button=lab.wait("opt_out: exact opt-in prompt did not return",
+                     lambda:lab.consent_button(device.dump(),app,"Volver"),25)
+    device.tap(*lab.center(button))
+    foreground_controls(device,app)
+    expect_new(device,old,("LAN_CONSENT_REVOKED","LAN_CONSENT_SHOWN"),"opt_out did not stay off",
+               LINK_TRAFFIC+("LAN_CONSENT_GRANTED",))
+    lab.step(f"PASS opt_out: role {role} returned to consent gate without reopening Link")
 
 
 def enter_link(device,app,role):
@@ -660,6 +760,8 @@ def run(args):
                 lab.step("PASS dual_blue_canvas: both distinct role fixtures drew the exact blue A gate")
                 blue=wait_both(pool,devices,
                                lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"blue"))
+                for role,(d,app) in enumerate(zip(devices,apps)):
+                    verify_opt_in(d,app,role)
                 if args.verify_lifecycle:
                     prepare_lifecycle(devices,apps,ips,components)
                 else:
@@ -698,6 +800,8 @@ def run(args):
                     for d,app in zip(devices,apps):
                         verify_state_resume(d,app)
                     lab.step("PASS lifecycle_saves: both actual Player quick states persisted and reloaded after unlink")
+                    for role,(d,app) in enumerate(zip(devices,apps)):
+                        verify_opt_out(d,app,role)
 
         finally:
             for i,d in enumerate(devices):
