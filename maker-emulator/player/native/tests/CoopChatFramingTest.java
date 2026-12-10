@@ -29,6 +29,22 @@ public final class CoopChatFramingTest {
             try{consent(true,true,invalid,false);throw new AssertionError("invalid consent accepted");}
             catch(IOException expected){++count;}
         }
+        byte[] a=new byte[16],b=new byte[16],c=new byte[16];a[0]=1;b[0]=2;c[0]=3;
+        long epoch=CoopChatFraming.deriveEpoch(a,b);
+        check(epoch>0&&epoch<=0xffffffffL&&epoch==CoopChatFraming.deriveEpoch(a,b));
+        check(epoch!=CoopChatFraming.deriveEpoch(a,c)&&epoch!=CoopChatFraming.deriveEpoch(b,a));
+        for(byte[] invalid:new byte[][]{new byte[16],a,new byte[15]}){
+            try{CoopChatFraming.deriveEpoch(a,invalid);throw new AssertionError("invalid nonce accepted");}
+            catch(IOException expected){++count;}
+        }
+        PipedInputStream hostIn=new PipedInputStream(),joinIn=new PipedInputStream();
+        try(PipedOutputStream hostOut=new PipedOutputStream(joinIn);PipedOutputStream joinOut=new PipedOutputStream(hostIn)){
+            java.util.concurrent.FutureTask<Long> host=new java.util.concurrent.FutureTask<>(()->
+                CoopChatFraming.busyEpoch(true,new DataInputStream(hostIn),new DataOutputStream(hostOut)));
+            Thread worker=new Thread(host);worker.setDaemon(true);worker.start();
+            long join=CoopChatFraming.busyEpoch(false,new DataInputStream(joinIn),new DataOutputStream(joinOut));
+            check(join==host.get(2,java.util.concurrent.TimeUnit.SECONDS));
+        }
         byte[] presence=new byte[16];presence[0]=(byte)0xe8;
         cycle(false,presence);cycle(true,presence);
         for(int length:new int[]{23,41,102}){

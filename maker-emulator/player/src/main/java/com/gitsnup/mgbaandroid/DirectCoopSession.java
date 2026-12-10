@@ -14,6 +14,7 @@ final class DirectCoopSession implements AutoCloseable,DirectCoopOwner.Link {
     private final DataOutputStream out;
     private final ArrayBlockingQueue<byte[]> incoming=new ArrayBlockingQueue<>(24), outgoing=new ArrayBlockingQueue<>(24);
     private final boolean host, chat;
+    private final long busyEpoch;
     private volatile boolean closed;
     private boolean started;
     private static byte[] profile(VerifiedCoopProfile verified)throws GeneralSecurityException{
@@ -21,10 +22,10 @@ final class DirectCoopSession implements AutoCloseable,DirectCoopOwner.Link {
         byte[] digest=verified.profileDigest();
         if(digest==null||digest.length!=32)throw new GeneralSecurityException("Co-op profile fingerprint");
         MessageDigest md=MessageDigest.getInstance("SHA-256");
-        md.update((verified.chatCapable()?"GBA2APK:coop:verified-abi7:length-framed:v1":
+        md.update((verified.chatCapable()?"GBA2APK:coop:verified-abi7:length-framed-keyboard-lease:v2":
             "GBA2APK:coop:verified-abi4:withdraw-before-identity:v1").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         md.update(digest);
-        return ByteBuffer.allocate(36).put((byte)(verified.chatCapable()?4:3)).put((byte)3).putShort((short)1).put(md.digest()).array();
+        return ByteBuffer.allocate(36).put((byte)(verified.chatCapable()?4:3)).put((byte)3).putShort((short)(verified.chatCapable()?2:1)).put(md.digest()).array();
     }
     private DirectCoopSession(javax.net.ssl.SSLSocket s,boolean host,VerifiedCoopProfile profile,boolean chatOptIn)throws IOException,GeneralSecurityException{
         socket=s;this.host=host;socket.setSoTimeout(4000);
@@ -35,6 +36,7 @@ final class DirectCoopSession implements AutoCloseable,DirectCoopOwner.Link {
         out.writeByte(match?1:0);out.flush();
         if(in.readUnsignedByte()!=1||!match)throw new IOException("v3 profile not mutually accepted");
         chat=CoopChatFraming.consent(profile.chatCapable(),chatOptIn,in,out);
+        busyEpoch=chat?CoopChatFraming.busyEpoch(host,in,out):0;
         socket.setSoTimeout(200);
     }
     static DirectCoopSession fromLan(DirectCoopLanTls.Authenticated proof,VerifiedCoopProfile profile)throws Exception{
@@ -51,6 +53,8 @@ final class DirectCoopSession implements AutoCloseable,DirectCoopOwner.Link {
     public boolean closed(){return closed;}
     boolean isClosed(){return closed;}
     public boolean chatCapable(){return chat&&!closed;}
+    public boolean busyCapable(){return chatCapable()&&busyEpoch!=0;}
+    public long busyEpoch(){return busyCapable()?busyEpoch:0;}
     public byte[] poll(){return incoming.poll();}
     public void send(byte[] b)throws IOException{
         if(closed||!CoopChatFraming.valid(chat,b)||!outgoing.offer(b.clone()))throw new IOException("co-op transport unavailable");
