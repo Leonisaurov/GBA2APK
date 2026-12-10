@@ -1,0 +1,198 @@
+package app.gbamaker.bluetoothlab;
+
+import android.Manifest;
+import android.app.Activity;
+import android.bluetooth.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.os.*;
+import android.util.Log;
+import android.widget.*;
+import java.io.*;
+import java.security.SecureRandom;
+import java.util.*;
+
+public final class ClassicProbe extends Activity {
+    private static final String TAG="MakerClassicLab", HOST="MakerClassicLab-Host";
+    private static final UUID SERVICE=UUID.fromString("a144cfa4-c535-4fc1-b144-3ea0e14e1067");
+    private static final String[] PERMISSIONS={Manifest.permission.BLUETOOTH_CONNECT,
+        Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_ADVERTISE};
+    private static final int ENABLE=1,VISIBLE=2,GRANT=3;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Map<String,BluetoothDevice> matches=new HashMap<>();
+    private BluetoothAdapter adapter;
+    private LinearLayout form;
+    private TextView status;
+    private boolean inquiry, registered;
+    private long scanEpoch;
+    private Attempt active;
+
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);
+        ScrollView scroll=new ScrollView(this);
+        form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(form);setContentView(scroll);
+        status=new TextView(this);form.addView(status);
+        BluetoothManager manager=getSystemService(BluetoothManager.class);
+        adapter=manager==null?null:manager.getAdapter();
+        if(adapter==null||!getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)){
+            mark("NO_CLASSIC_ADAPTER");return;
+        }
+        mark("CLASSIC_ADAPTER_PRESENT");
+        button("1. Permisos de dispositivos cercanos",()->requestPermissions(PERMISSIONS,GRANT));
+        button("2. Encender Bluetooth",()->{
+            if(adapter.isEnabled())mark("ADAPTER_ON");
+            else startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),ENABLE);
+        });
+        button("Anfitrión: visible en la radio",()->{
+            if(!adapter.setName(HOST)){mark("HOST_NAME_FAILED");return;}
+            Intent i=new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
+            i.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,120);
+            startActivityForResult(i,VISIBLE);
+        });
+        button("Anfitrión: abrir servidor RFCOMM",()->start(true));
+        button("Invitado: buscar anfitrión",this::scan);
+        button("Invitado: emparejar anfitrión",this::bond);
+        button("Invitado: probar conexión RFCOMM",()->start(false));
+        button("Cerrar sesión de prueba",()->{stop();mark("STOPPED");});
+        IntentFilter f=new IntentFilter(BluetoothDevice.ACTION_FOUND);
+        f.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
+        f.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        registerReceiver(events,f,Context.RECEIVER_EXPORTED);
+        registered=true;
+    }
+
+    private void mark(String text){status.setText(text);Log.i(TAG,text);}
+    private boolean permitted(){
+        for(String p:PERMISSIONS)if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED)return false;
+        return true;
+    }
+    private void button(String title,Runnable task){
+        Button b=new Button(this);b.setAllCaps(false);b.setText(title);form.addView(b);
+        b.setOnClickListener(v->{
+            if(!title.startsWith("1.")&&!permitted()){mark("PERMISSIONS_REQUIRED");return;}
+            try{task.run();}catch(SecurityException denied){mark("PERMISSION_REJECTED");}
+        });
+    }
+    @Override public void onRequestPermissionsResult(int n,String[] p,int[] results){
+        super.onRequestPermissionsResult(n,p,results);
+        if(n==GRANT)mark(permitted()?"PERMISSIONS_GRANTED":"PERMISSIONS_DENIED");
+    }
+    @Override public void onActivityResult(int n,int result,Intent data){
+        super.onActivityResult(n,result,data);
+        if(n==ENABLE)mark(result==RESULT_OK?"ADAPTER_ON":"ENABLE_NOT_APPROVED");
+        if(n==VISIBLE)mark(result>0?"DISCOVERABLE_APPROVED":"DISCOVERABLE_NOT_APPROVED");
+    }
+    private final BroadcastReceiver events=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent i){
+            if(!permitted())return;
+            try{
+                String action=i.getAction();
+                BluetoothDevice d=i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                if(inquiry&&BluetoothDevice.ACTION_FOUND.equals(action)&&d!=null
+                    &&(HOST.equals(i.getStringExtra(BluetoothDevice.EXTRA_NAME))||HOST.equals(d.getName()))){
+                    matches.put(d.getAddress(),d);
+                }else if(inquiry&&BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)){
+                    inquiry=false;
+                    mark(matches.isEmpty()?"DISCOVERY_NO_PEER":matches.size()==1?"DISCOVERY_ONE_PEER":"DISCOVERY_AMBIGUOUS");
+                }else if(BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(action)&&d!=null
+                    &&peer()!=null&&peer().equals(d)){
+                    int bond=d.getBondState();
+                    if(bond==BluetoothDevice.BOND_BONDED)mark("BOND_CONFIRMED");
+                    if(bond==BluetoothDevice.BOND_NONE)mark("BOND_NOT_ESTABLISHED");
+                }
+            }catch(SecurityException denied){mark("PERMISSION_REJECTED");}
+        }
+    };
+    private BluetoothDevice peer(){return matches.size()==1?matches.values().iterator().next():null;}
+    private void scan(){
+        if(active!=null||inquiry){mark("BUSY");return;}
+        if(!adapter.isEnabled()){mark("ADAPTER_NOT_ON");return;}
+        long epoch=++scanEpoch;
+        matches.clear();inquiry=adapter.startDiscovery();
+        if(!inquiry){mark("DISCOVERY_START_FAILED");return;}
+        mark("DISCOVERY_STARTED");
+        main.postDelayed(()->{
+            if(!inquiry||epoch!=scanEpoch)return;
+            inquiry=false;
+            if(permitted())try{adapter.cancelDiscovery();}catch(SecurityException ignored){}
+            matches.clear();mark("DISCOVERY_TIMEOUT");
+        },25000);
+    }
+    private void bond(){
+        BluetoothDevice p=peer();
+        if(inquiry||p==null){mark("SCAN_FOR_ONE_PEER_FIRST");return;}
+        if(p.getBondState()==BluetoothDevice.BOND_BONDED){mark("BOND_CONFIRMED");return;}
+        mark(p.createBond()?"BOND_REQUESTED":"BOND_START_FAILED");
+    }
+
+    private static final class Attempt {
+        volatile boolean stopped;
+        Closeable object;
+        synchronized <T extends Closeable> T own(T next)throws IOException{
+            if(stopped){next.close();throw new IOException("Closed");}
+            object=next;return next;
+        }
+        synchronized void close(){
+            stopped=true;
+            if(object!=null)try{object.close();}catch(IOException ignored){}
+            object=null;
+        }
+    }
+    private void start(boolean host){
+        if(active!=null||inquiry){mark("BUSY");return;}
+        if(!adapter.isEnabled()){mark("ADAPTER_NOT_ON");return;}
+        BluetoothDevice p=peer();
+        if(!host&&(p==null||p.getBondState()!=BluetoothDevice.BOND_BONDED)){
+            mark("BOND_REQUIRED");return;
+        }
+        final Attempt a=new Attempt();active=a;
+        mark(host?"HOST_START":"CLIENT_START");
+        main.postDelayed(()->{
+            if(active!=a)return;
+            stop();mark("RFCOMM_TIMEOUT");
+        },host?90000:25000);
+        new Thread(()->{
+            String finalStatus="RFCOMM_SETUP_FAILED";
+            try{
+                if(host){
+                    try(BluetoothServerSocket socket=a.own(adapter.listenUsingRfcommWithServiceRecord("Maker Classic Lab",SERVICE))){
+                        stage(a,"RFCOMM_LISTENING");
+                        try(BluetoothSocket peerSocket=a.own(socket.accept(85000))){
+                            if(peerSocket.getRemoteDevice().getBondState()!=BluetoothDevice.BOND_BONDED)
+                                throw new IOException("Unbonded peer");
+                            stage(a,"RFCOMM_ACCEPTED_BONDED");
+                            finalStatus="RFCOMM_BYTES_MISMATCH_OR_IO";
+                            ProbeProtocol.server(new DataInputStream(peerSocket.getInputStream()),
+                                new DataOutputStream(peerSocket.getOutputStream()),new SecureRandom());
+                        }
+                    }
+                }else{
+                    if(adapter.isDiscovering())adapter.cancelDiscovery();
+                    try(BluetoothSocket socket=a.own(p.createRfcommSocketToServiceRecord(SERVICE))){
+                        socket.connect();stage(a,"RFCOMM_CONNECTED_BONDED");
+                        finalStatus="RFCOMM_BYTES_MISMATCH_OR_IO";
+                        ProbeProtocol.client(new DataInputStream(socket.getInputStream()),
+                            new DataOutputStream(socket.getOutputStream()),new SecureRandom());
+                    }
+                }
+                finalStatus=host?"RFCOMM_OK_HOST":"RFCOMM_OK_GUEST";
+            }catch(SecurityException denied){finalStatus="PERMISSION_REJECTED";}
+            catch(IOException failure){/* stage plus fixed result; never expose peer address */}
+            final String result=finalStatus;
+            main.post(()->{if(active==a){stop();mark(result);}});
+        },"classic-lab").start();
+    }
+    private void stage(Attempt a,String value){main.post(()->{if(active==a)mark(value);});}
+    private void stop(){
+        ++scanEpoch;
+        Attempt a=active;active=null;if(a!=null)a.close();
+        if(inquiry&&permitted())try{adapter.cancelDiscovery();}catch(SecurityException ignored){}
+        inquiry=false;
+    }
+    @Override public void onDestroy(){
+        stop();main.removeCallbacksAndMessages(null);
+        if(registered)unregisterReceiver(events);
+        super.onDestroy();
+    }
+}
