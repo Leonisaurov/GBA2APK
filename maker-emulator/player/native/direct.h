@@ -1,0 +1,22 @@
+#ifndef MAKER_DIRECT_H
+#define MAKER_DIRECT_H
+#include <stdint.h>
+enum { DIRECT_W=240, DIRECT_H=160, DIRECT_PIXELS=DIRECT_W*DIRECT_H };
+struct Direct;
+struct Direct *direct_open(const char *path, const char **error);
+uint32_t direct_frame(struct Direct *d, uint32_t keys, uint32_t *argb);
+// Operations share the direct_frame owner; no concurrent calls on a Direct.
+enum { DIRECT_SAVE_QUICK=-1, DIRECT_SAVE_AUTO=0, DIRECT_SAVE_SLOT_COUNT=5 };
+enum DirectStateResult {
+    DIRECT_STATE_OK=0, DIRECT_STATE_MISSING=1, DIRECT_STATE_INVALID=2,
+    DIRECT_STATE_IO=3, DIRECT_STATE_INCOMPATIBLE=4
+};
+int direct_save(struct Direct *d, int slot);
+int direct_load(struct Direct *d, int slot);
+#include <stddef.h>
+#include <stdbool.h>
+enum { DIRECT_PCM_RATE=32768, DIRECT_PCM_CHANNELS=2, DIRECT_PCM_FRAMES=640 };
+void direct_audio_enable(struct Direct *d, bool enabled);
+size_t direct_audio_take(struct Direct *d, int16_t *interleaved_lr, size_t capacity_frames);
+void direct_close(struct Direct *d);
+#endif

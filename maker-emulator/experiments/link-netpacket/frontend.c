@@ -1,0 +1,209 @@
+/* Two real libretro frontends through a private, connected local socketpair.
+ * Intended for the designated CC0 fixture only, not a public network service.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include "libretro.h"
+#include <errno.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define MAX_PACKET 65536U
+#define STEP_LIMIT 540U
+#define MAX_ROM (1024U * 1024U)
+static int role, wire, control;
+static bool fail, ready, saw_active, summary_ok, rom_rejected;
+static size_t packets_out, packets_in, frames;
+static struct retro_netpacket_callback net;
+
+static void delay(void) {
+    const struct timespec ts = {0, 1700000};
+    nanosleep(&ts, NULL);
+}
+static void mark_ready(const char* msg) {
+    if (msg && strstr(msg, "GBA Wi-Fi Link ready: player ")) ready = true;
+}
+static void log_cb(enum retro_log_level level, const char* fmt, ...) {
+    char text[1200];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(text, sizeof(text), fmt, args);
+    va_end(args);
+    mark_ready(text);
+    if (strstr(text, "exact ROM mismatch")) rom_rejected = true;
+    char* stats = strstr(text, " status=");
+    if (strstr(text, " fixture P") && stats) {
+        unsigned a, b, t0, t1, e0, e1, d0, d1;
+        if (sscanf(stats, " status=%x/%x transfers=%u/%u errors=%u/%u timeouts=%u/%u",
+                &a, &b, &t0, &t1, &e0, &e1, &d0, &d1) == 8) {
+            if (a == 3 && b == 3 && t0 >= 8 && t1 >= 8 && !e0 && !e1 && !d0 && !d1)
+                summary_ok = true;
+        }
+        fprintf(stderr, "P%d %s", role, text);
+    } else if (level >= RETRO_LOG_WARN || strstr(text, "GBA Wi-Fi Link")) {
+        fprintf(stderr, "P%d %s", role, text);
+    }
+}
+static bool env_cb(unsigned cmd, void* data) {
+    switch (cmd) {
+    case RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE:
+        if (!data || net.start) return false;
+        net = *(const struct retro_netpacket_callback*)data;
+        return true;
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
+        ((struct retro_log_callback*)data)->log = log_cb;
+        return true;
+    case RETRO_ENVIRONMENT_SET_MESSAGE:
+        mark_ready(((struct retro_message*)data)->msg);
+        return true;
+    case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
+        mark_ready(((struct retro_message_ext*)data)->msg);
+        return true;
+    case RETRO_ENVIRONMENT_GET_VARIABLE: {
+        struct retro_variable* var = data;
+        if (!strcmp(var->key, "mgba_link_netplay_latency")) {
+            var->value = "stable";
+            return true;
+        }
+        return false;
+    }
+    case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
+        return true;
+    default:
+        return false;
+    }
+}
+static void send_cb(int flags, const void* data, size_t size, uint16_t dst) {
+    if (!data && !size && (flags & RETRO_NETPACKET_FLUSH_HINT)) return;
+    if (!data || !size || size > MAX_PACKET || (dst != (unsigned)(1-role) && dst != RETRO_NETPACKET_BROADCAST)) {
+        fail = true;
+        return;
+    }
+    /* Buffer is intentionally fixed by kernel. Overload fails the run rather
+       than dropping reliable bytes, allocating indefinitely, or blocking. */
+    int n = send(wire, data, size, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (n < 0 || (size_t)n != size) {
+        fail = true;
+        return;
+    }
+    ++packets_out;
+}
+static void recv_cb(void) {
+    unsigned char packet[MAX_PACKET];
+    for (unsigned i=0; i<32 && !fail; ++i) {
+        ssize_t n = recv(wire, packet, sizeof(packet), MSG_DONTWAIT | MSG_TRUNC);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0 || n > (ssize_t)sizeof(packet)) {
+            fail = true;
+            break;
+        }
+        ++packets_in;
+        net.receive(packet, (size_t)n, (uint16_t)(1-role));
+    }
+}
+static void video(const void* pixels, unsigned w, unsigned h, size_t pitch) {
+    if (pixels && w == 240 && h == 160 && pitch >= 480) ++frames;
+}
+static size_t audio(const int16_t* data, size_t count) { (void)data; return count; }
+static void poll_input(void) {}
+static int16_t input(unsigned p, unsigned d, unsigned i, unsigned key) {
+    (void)p; (void)d; (void)i;
+    /* Each endpoint has distinct inputs. Fixture tests cable words itself. */
+    return ready && (frames/20)%2 && key == (role ? RETRO_DEVICE_ID_JOYPAD_A : RETRO_DEVICE_ID_JOYPAD_B);
+}
+static void barrier(void) {
+    char b = 'Y';
+    if (send(control, &b, 1, MSG_NOSIGNAL) != 1 || recv(control, &b, 1, 0) != 1)
+        fail = true;
+}
+
+static int endpoint(int which, int fd, int ctl, const unsigned char* rom, size_t size, bool mismatch) {
+    role = which; wire = fd; control = ctl;
+    /* A global timeout bounds any deadlocked run or barrier. */
+    alarm(18);
+    retro_set_environment(env_cb);
+    retro_set_video_refresh(video);
+    retro_set_audio_sample_batch(audio);
+    retro_set_input_poll(poll_input);
+    retro_set_input_state(input);
+    retro_init();
+    struct retro_game_info game = { .path="probe.gba", .data=rom, .size=size };
+    if (!retro_load_game(&game) || !net.start || !net.stop || !net.receive || !net.poll ||
+            !net.connected || !net.disconnected || !net.protocol_version ||
+            strcmp(net.protocol_version,"mgba-gba-link-replicated-v2"))
+        return 2;
+    unsigned char* save = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+    if (!save || retro_get_memory_size(RETRO_MEMORY_SAVE_RAM) < 32) return 3;
+    unsigned char own = (unsigned char)(role ? 0xC1 : 0xA0);
+    save[23] = own;
+    for (unsigned i=0; i<5; ++i) retro_run();
+    barrier();
+    net.start((uint16_t)role, send_cb, recv_cb);
+    if (!role && !net.connected(1)) return 4;
+    for (unsigned i=0; i<(mismatch ? 70U : STEP_LIMIT) && !fail; ++i) {
+        recv_cb();
+        net.poll();
+        retro_run();
+        if (ready && retro_serialize_size() == 0) saw_active = true;
+        delay();
+    }
+    barrier();
+    if (!role) net.disconnected(1);
+    net.stop();
+    retro_run();
+    bool persisted = save[23] == own;
+    if (!persisted) fprintf(stderr,"P%d local save marker changed %02x\n",role,save[23]);
+    fprintf(stderr,"P%d ready=%d active=%d cable=%d own-save=%d video=%zu sent=%zu received=%zu failed=%d\n",
+            role,ready,saw_active,summary_ok,persisted,frames,packets_out,packets_in,fail);
+    retro_unload_game();
+    retro_deinit();
+    if (mismatch) return !(rom_rejected && !ready && !saw_active && persisted && packets_in && !fail);
+    return !(ready && saw_active && summary_ok && persisted && frames > 100 &&
+            packets_out > 100 && packets_in > 100 && !fail);
+}
+
+int main(int argc, char** argv) {
+    bool mismatch = argc == 3 && !strcmp(argv[2], "--different-rom");
+    if (argc != 2 && !mismatch) return 64;
+    FILE* file = fopen(argv[1], "rb");
+    if (!file) return 65;
+    unsigned char* rom=malloc(MAX_ROM);
+    if (!rom) return 66;
+    size_t n = fread(rom, 1, MAX_ROM, file);
+    if (ferror(file) || n < 192 || n >= MAX_ROM-1 || !feof(file)) return 65;
+    fclose(file);
+    int pair[2], gate[2];
+    if (socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair) || socketpair(AF_UNIX,SOCK_SEQPACKET,0,gate)) return 66;
+    for (unsigned i=0; i<2; ++i) {
+        int buf = 1024 * 1024;
+        if (setsockopt(pair[i],SOL_SOCKET,SO_SNDBUF,&buf,sizeof(buf))) return 66;
+    }
+    pid_t children[2];
+    for (int i=0; i<2; ++i) {
+        children[i] = fork();
+        if (children[i] < 0) return 67;
+        if (!children[i]) {
+            close(pair[1-i]); close(gate[1-i]);
+            if (mismatch && i == 1) rom[n++] = 0;
+            _exit(endpoint(i,pair[i],gate[i],rom,n,mismatch));
+        }
+    }
+    close(pair[0]); close(pair[1]); close(gate[0]); close(gate[1]);
+    free(rom);
+    bool ok = true;
+    for (int i=0;i<2;++i) {
+        int status;
+        if (waitpid(children[i], &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) ok=false;
+    }
+    if (ok) puts(mismatch ? "PASS exact ROM mismatch rejected before Link; both save markers preserved" :
+        "PASS cmd 78; real two-process Multi-Pak fixture; independent save backing; no Android/hardware claim");
+    return !ok;
+}

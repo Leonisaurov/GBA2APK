@@ -1,0 +1,28 @@
+plugins { id "com.android.application" version "8.9.3" }
+
+android {
+    namespace "app.gbamaker.maker"
+    compileSdk 35
+    defaultConfig {
+        applicationId "app.gbamaker.maker"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0-dev"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    sourceSets.main.assets.srcDir(rootProject.layout.projectDirectory.dir("local-template"))
+    androidResources { noCompress += ["apk"] }
+}
+dependencies { implementation "com.android.tools.build:apksig:8.9.3" }
+
+tasks.register("requirePlayerTemplate") {
+    doLast {
+        if (!rootProject.file("local-template/player.apk").isFile())
+            throw new GradleException("Missing local-template/player.apk. Build the pinned player template first.")
+    }
+}
+tasks.named("preBuild").configure { dependsOn("requirePlayerTemplate") }

@@ -1,5 +1,8 @@
 # GBA2APK
 
-Migración de código sin ROMs ni historial antiguo. El importador provisional de APKs con mGBA estará separado en `maker-emulator/`.
+Este repositorio empieza sin las ROMs ni la historia antigua. 
 
-La copia del código está en preparación.
+- [Maker provisional](maker-emulator/): importa de forma local y empaqueta la ROM elegida con mGBA. No incluye juegos.
+- El traductor nativo GBA→APK se migrará aparte; no se confunde con Maker.
+
+La migración del resto del código aún no está completa.
