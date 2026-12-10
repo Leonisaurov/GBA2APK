@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import zlib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 spec=importlib.util.spec_from_file_location("player_lab",Path(__file__).with_name("smoke-player-cheats-kvm.py"))
@@ -97,6 +98,75 @@ def catalog_viewport(dev):
         time.sleep(.25)
     raise AssertionError("Expected API 35 landscape capture at 720×400 and 160 dpi")
 
+class CatalogDevice(lab.PlayerDevice):
+    """API 35 startup follows the Link lab, not the API 28 focus parser."""
+    def current_focus(self):
+        for section in (("windows",),("displays",),()):
+            raw=self.lab_output("shell","dumpsys","window",*section) or ""
+            observed=lab.focus_marker(raw,self.player)
+            if observed!="unavailable":return observed
+        return "unavailable"
+
+    def wait_toolbar(self, seconds=75, pause=time.sleep):
+        stop=time.monotonic()+seconds
+        dismissed=False
+        while time.monotonic()<stop:
+            focus=self.current_focus()
+            try:
+                nodes=self.dump()
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+                pause(.25)
+                continue
+            if self.resumed()!="player-direct":
+                pause(.25)
+                continue
+            if focus=="immersive-confirmation":
+                prompt=lab.immersive_confirmation(nodes)
+                if prompt is not None and not dismissed and self.current_focus()==focus:
+                    self.click(prompt)
+                    dismissed=True
+            elif focus in ("player-direct","player-owned-other-window","unavailable"):
+                # A missing WM field is not proof of a wrong window. Require
+                # the exact owned, actionable toolbar and the resumed activity.
+                node=next((n for n in nodes if self.word("Menú del juego")(n) and lab.actionable(n)),None)
+                if node is not None:return node
+            pause(.25)
+        raise AssertionError("API 35 Player toolbar unavailable; "+self.diagnostic())
+
+
+def check_startup_guard():
+    package="app.gbamaker.game.g0123456789abcdef"
+    node=ET.Element("node",{"package":package,"text":"Menú del juego","bounds":"[100,10][148,58]",
+                            "enabled":"true","clickable":"true"})
+    foreign=ET.Element("node",dict(node.attrib,package="android"))
+
+    class Device(CatalogDevice):
+        def __init__(self):
+            self.player=package
+            self.probes=iter([("launcher",node,"player-direct"),
+                              ("unavailable",foreign,"player-direct"),
+                              ("unavailable",node,"not-player-direct"),
+                              ("unavailable",node,"player-direct")])
+            self.dumped=0
+        def current_focus(self):
+            self.probe=next(self.probes)
+            return self.probe[0]
+        def dump(self):
+            self.dumped+=1
+            return [self.probe[1]]
+        def resumed(self):return self.probe[2]
+        def click(self,_):raise AssertionError("Unsafe startup tap")
+
+    dev=Device()
+    assert dev.wait_toolbar(pause=lambda _:None) is node and dev.dumped==4
+
+def shell_identity(dev,root):
+    # Android's legacy uiautomator bridge should run as ordinary adb shell.
+    # Root lasts only through creation of the per-app sandbox seed/firewall.
+    dev.run("root" if root else "unroot")
+    dev.run("wait-for-device",timeout=40)
+    assert dev.run("shell","id","-u")==("0" if root else "2000")
+
 def assert_case(dev, case):
     dev.screen=catalog_viewport(dev)
     dev.cheat_hub(shortcut=True)
@@ -151,12 +221,11 @@ def main():
             if args.self_test:continue
             if i==0:
                 lab.VERSIONS[args.maker_version]=args.maker_code
-                dev=lab.PlayerDevice(args.adb,args.serial)
+                dev=CatalogDevice(args.adb,args.serial)
                 for prop,want in (("ro.kernel.qemu","1"),("ro.build.version.sdk","35"),
                                   ("sys.boot_completed","1"),("ro.debuggable","1")):
                     assert dev.run("shell","getprop",prop)==want
-                dev.run("root");dev.run("wait-for-device",timeout=40)
-                assert dev.run("shell","id","-u")=="0"
+                shell_identity(dev,False)
                 dev.run("shell","svc","wifi","disable")
                 dev.run("shell","svc","data","disable")
                 dev.run("shell","wm","size","400x720")
@@ -166,13 +235,19 @@ def main():
             if f"package:{package}" in dev.run("shell","pm","list","packages",package).splitlines():
                 raise RuntimeError("Use a fresh disposable AVD")
             dev.run("install","--no-streaming",str(apk),timeout=120)
-            seed_guest(dev,package,record)
+            shell_identity(dev,True)
+            try:
+                seed_guest(dev,package,record)
+            finally:
+                shell_identity(dev,False)
+            dev.wake()
             dev.open(package)
             assert_case(dev,case)
             dev.run("shell","am","force-stop",package)
     if args.self_test:
         check_compact_capture()
-        print("PASS 4 authored cart/cache states, message contract, and API35 viewport parser; Android not run")
+        check_startup_guard()
+        print("PASS 4 authored cart/cache states, messages, API35 viewport and toolbar guard; Android not run")
 
 
 if __name__=="__main__":
