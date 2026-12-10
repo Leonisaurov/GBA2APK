@@ -97,7 +97,7 @@ class Device(battery.Device):
             nodes=self.dump()
             if self.current_focus() not in ("player-direct","player-owned-other-window"):continue
             node=battery.dialog_action(nodes,self.player,label,detail=True)
-            if node:
+            if node is not None:
                 if tap:self.click(node)
                 return
             close=next((n for n in nodes if n.get("package")==self.player and
@@ -114,14 +114,32 @@ class Device(battery.Device):
             time.sleep(.25)
         raise AssertionError(f"Missing real {label} action in Partidas; {self.diagnostic()}")
 
+    def state_fingerprint(self,slot):
+        # Lab-only, read-only observation of precisely our synthetic player's
+        # state. Neither file bytes nor fingerprints are logged.
+        assert slot in ("quick","auto")
+        assert re.fullmatch(r"app\.gbamaker\.game\.g[0-9a-f]{16}",self.player)
+        path=f"/data/user/0/{self.player}/files/cartridge.gba.{slot}.state"
+        out=self.run("shell",f"p={path}; if [ -f \"$p\" ]; then sha256sum \"$p\" && stat -c '%i:%Y:%s' \"$p\"; else echo absent; fi",timeout=6)
+        if out.strip()=="absent":return None
+        match=re.fullmatch(r"([0-9a-f]{64})[ \t]+[^\n]+\n([0-9]+:[0-9]+:[1-9][0-9]*)",out.strip())
+        if not match:raise AssertionError(f"Cannot attest synthetic {slot} state metadata")
+        return match.groups()
+
+    def await_state(self,slot,previous,seconds):
+        deadline=time.monotonic()+seconds
+        while time.monotonic()<deadline:
+            current=self.state_fingerprint(slot)
+            if current is not None and current!=previous:return current
+            time.sleep(.25)
+        raise AssertionError(f"Synthetic {slot} state was not created/replaced")
+
     def restart(self):
         previous=self.wait_processes("new")
         self.run("shell","am","force-stop",self.player,timeout=15)
         self.wait_processes("stopped")
-        started=time.monotonic()
         self.open(self.player)
         self.wait_processes("new",previous)
-        return started
 
 
 def run(args):
@@ -133,6 +151,9 @@ def run(args):
     assert d.run("shell","getprop","ro.kernel.qemu")=="1"
     assert d.run("shell","getprop","ro.build.version.sdk")=="28"
     assert d.run("shell","getprop","sys.boot_completed")=="1"
+    d.run("root",timeout=12)
+    d.run("wait-for-device",timeout=20)
+    assert d.run("shell","id","-u")=="0","Detached lab requires root access to verify its own synthetic fixture"
     with tempfile.TemporaryDirectory(prefix="maker-resume-sdk-") as tmp:
         w=Path(tmp)
         rom=w/"authored-resume.gba"
@@ -148,25 +169,27 @@ def run(args):
         d.open(pkg)
         d.screen=d.viewport()
         d.expect_phase("red")
-        # Warm up Android's first-immersive system dialog, then start a new
-        # measured process. Any earlier auto state was red (A was not sent).
-        started=d.restart()
+        # No A has been sent: this independently observed auto file can only
+        # contain the red fixture. Observe it on disk, not via timing or toast.
+        assert d.state_fingerprint("quick") is None
+        auto_red=d.await_state("auto",None,65)
         d.expect_phase("red")
+        print("PASS red boot and red autosave existed before any A input",flush=True)
         d.run("shell","input","keyevent","KEYCODE_X")
         d.expect_phase("blue")
         d.saves()
         d.save_action("Guardar rápido")
-        # Give the owner thread time to finish staging the quick state. A
-        # stopped process <30s from launch cannot have auto-saved this blue.
-        time.sleep(1.25)
+        quick_blue=d.await_state("quick",None,12)
         previous=d.wait_processes("new")
         d.run("shell","am","force-stop",d.player,timeout=15)
         d.wait_processes("stopped")
-        assert time.monotonic()-started<29.0,"Quick-only test exceeded the automatic save interval"
+        assert d.state_fingerprint("quick")==quick_blue,"Quick file changed before cold launch"
+        assert d.state_fingerprint("auto")==auto_red,"Autosave changed; quick-vs-auto source is not isolated"
+        assert quick_blue[0]!=auto_red[0],"The blue quick and red auto state bytes must differ"
         d.open(d.player)
         d.wait_processes("new",previous)
         d.expect_phase("blue")
-        print("PASS quick state restored the blue fixture in a distinct process, before any blue autosave was possible",flush=True)
+        print("PASS new process restored blue quick state with unchanged distinct red autosave",flush=True)
         d.saves()
         d.save_action("Desactivar reanudación")
         # The preference's alternate action must be present before stopping.
@@ -198,7 +221,35 @@ def self_test():
     assert phase(test_image((0,0,255),(0,0,255)))=="unmatched"
     assert phase(test_image((255,0,0),(0,0,0)))=="unmatched"
     assert phase(test_image((0,255,0),(0,255,0)))=="unmatched"
-    print("PASS authored resume ROM and screenshot signatures with missing-stripe/flat-color controls")
+    from xml.etree import ElementTree as ET
+    package="app.gbamaker.game.gf0123456789abcde"
+    heading=ET.Element("node",{"content-desc":"Cerrar Partidas","package":package,
+        "clickable":"true","enabled":"true","bounds":"[60,0][110,50]"})
+    leaf=ET.Element("node",{"class":"android.widget.Button","text":"Guardar rápido",
+        "package":package,"clickable":"true","enabled":"true","bounds":"[30,95][220,147]"})
+    class Mock(Device):
+        player=package
+        def dump(self):return [heading,leaf]
+        def current_focus(self):return "player-direct"
+        def click(self,node):self.clicked=node
+        def run(self,*args,**kwargs):
+            assert args[0]=="shell" and f"/data/user/0/{package}/files/cartridge.gba.auto.state" in args[1]
+            return self.answer
+    d=Mock("fake","emulator-0")
+    d.save_action("Guardar rápido")
+    assert d.clicked is leaf
+    d.answer="absent"
+    assert d.state_fingerprint("auto") is None
+    d.answer=f"{'1'*64}  cartridge.gba.auto.state\n101:1000:2048"
+    assert d.state_fingerprint("auto")==("1"*64,"101:1000:2048")
+    d.answer="Permission denied"
+    try:
+        d.state_fingerprint("auto")
+    except AssertionError as failure:
+        assert str(failure)=="Cannot attest synthetic auto state metadata"
+    else:
+        raise AssertionError("Unverified state metadata must not count")
+    print("PASS authored resume ROM, screenshot signatures, leaf Button selection and exact state metadata controls")
 
 
 def main():
