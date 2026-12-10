@@ -269,6 +269,7 @@
         "detached-audio-fifo-dma-modes",
         "detached-dma-count-readback",
         "detached-waitcnt-reserved-lanes",
+        "detached-postflg-byte",
         "detached-soundcnt-readback",
         "timed-dma",
         "timed-dma-core",
@@ -441,6 +442,9 @@
     },
     "detached-timer-hot-cascade": {
       "node": "tools/tests/detached-timer-hot-cascade.js"
+    },
+    "detached-postflg-byte": {
+      "node": "tools/tests/detached-postflg-differential.js"
     },
     "detached-timer-control-lanes": {
       "node": "tools/tests/detached-timer-control-lanes.js"

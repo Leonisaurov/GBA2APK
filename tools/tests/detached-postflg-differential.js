@@ -4,8 +4,8 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{spawnSync}=require("node:child_process");
 const core=process.argv[2]&&path.resolve(process.argv[2]);
-if(!core||(process.argv.length!==3&&!(process.argv.length===4&&process.argv[3]==="--strict")))
-    throw Error("usage: node detached-postflg-differential.js /path/to/mgba_libretro.so [--strict]");
+if(process.argv.length>3&&!(process.argv.length===4&&process.argv[3]==="--strict"))
+    throw Error("usage: node detached-postflg-differential.js [/path/to/mgba_libretro.so]");
 const root=path.resolve(__dirname,"../.."),java=process.env.JAVA_HOME?
     path.join(process.env.JAVA_HOME,"bin/java"):"java";
 const first=0x1d7e42e8,last=0x7c592ab1,mailbox=0x02000400,
@@ -109,23 +109,26 @@ function decode(line){
     return all;
 }
 for(const thumb of [false,true]){
-const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-postflg-byte-"));
-try{
-    const file=path.join(tmp,"synthetic.gba"),gen=path.join(tmp,"gen"),classes=path.join(tmp,"classes"),
-        driver=path.join(tmp,"PostFlagProbe.java");
-    fs.mkdirSync(classes);fs.writeFileSync(file,fixture(thumb));fs.writeFileSync(driver,jvmSource);
-    const expected=decode(run("python3",["-c",oracleSource,core,file,first,last,observations],tmp));
-    run(process.execPath,["tools/recompiler.js",file,"96","--profile","tools/profile-empty.json",
-        "--java-dir",gen,"--no-cartridge"],root);
-    fs.unlinkSync(file);
-    const sources=dir=>fs.readdirSync(dir).filter(n=>n.endsWith(".java")).map(n=>path.join(dir,n));
-    run(java,["-Xmx300m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
-        "-source","8","-target","8","-d",classes,...sources(gen),
-        ...sources(path.join(root,"java/src/com/gba2apk/game")),driver],tmp);
-    const actual=decode(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.PostFlagProbe"],tmp));
-    console.log((thumb?"Thumb":"ARM")+" guest POSTFLG: writes=[initial,"+writes.slice(1)+"] mGBA="+expected+" detached Java="+actual);
-    assert.deepEqual(expected,[1,1,1,1,1,1,1],"skip-BIOS mGBA oracle");
-    assert.deepEqual(actual,expected,"POSTFLG exact parity");
-    console.log("PASS POSTFLG byte parity; no HALTCNT or physical BIOS claim");
-}finally{fs.rmSync(tmp,{recursive:true,force:true});}
+    const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-postflg-byte-"));
+    try{
+        const file=path.join(tmp,"synthetic.gba"),gen=path.join(tmp,"gen"),classes=path.join(tmp,"classes"),
+            driver=path.join(tmp,"PostFlagProbe.java");
+        fs.mkdirSync(classes);fs.writeFileSync(file,fixture(thumb));fs.writeFileSync(driver,jvmSource);
+        const expected=writes.map(()=>1);
+        if(core){
+            const oracle=decode(run("python3",["-c",oracleSource,core,file,first,last,observations],tmp));
+            assert.deepEqual(oracle,expected,"skip-BIOS mGBA oracle");
+        }
+        run(process.execPath,["tools/recompiler.js",file,"96","--profile","tools/profile-empty.json",
+            "--java-dir",gen,"--no-cartridge"],root);
+        fs.unlinkSync(file);
+        const sources=dir=>fs.readdirSync(dir).filter(n=>n.endsWith(".java")).map(n=>path.join(dir,n));
+        run(java,["-Xmx300m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
+            "-source","8","-target","8","-d",classes,...sources(gen),
+            ...sources(path.join(root,"java/src/com/gba2apk/game")),driver],tmp);
+        const actual=decode(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.PostFlagProbe"],tmp));
+        console.log((thumb?"Thumb":"ARM")+" guest POSTFLG: writes=[initial,"+writes.slice(1)+"] "+(core?"mGBA":"expected")+"="+expected+" detached Java="+actual);
+        assert.deepEqual(actual,expected,"POSTFLG exact parity");
+        console.log("PASS POSTFLG byte parity"+(core?" against mGBA":" (host; mGBA not run)")+"; no HALTCNT or physical BIOS claim");
+    }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }

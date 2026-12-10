@@ -290,7 +290,8 @@ el comportamiento de Factory.
 
 `node tools/tests/detached-postflg-differential.js /ruta/mgba_libretro.so`
 compara el arranque sin BIOS físico y seis escrituras `STRB` a POSTFLG
-en ARM y Thumb.
+en ARM y Thumb. La matriz también ejecuta la misma prueba sin depender
+de mGBA, con la expectativa fija del arranque sin BIOS.
 Java sin cartucho arranca en el juego con POSTFLG en `1`; las escrituras
 del invitado no cambian ese byte, como en el modo sin BIOS de mGBA.
 Los estados de guardado anteriores no restauran un valor visible erróneo
