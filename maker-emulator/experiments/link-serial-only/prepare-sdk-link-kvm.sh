@@ -30,9 +30,10 @@ import pathlib,re,sys
 root=pathlib.Path(sys.argv[1])/"player"/"src"/"main"
 a=root/"java/com/gitsnup/mgbaandroid/DirectActivity.java"
 s=a.read_text()
-old="private static final boolean LAN_LINK_MENU=false;"
-if s.count(old)!=1: raise SystemExit("Expected the untouched production Link gate")
-a.write_text(s.replace(old,"private static final boolean LAN_LINK_MENU=true;"))
+gate=r"(?m)^( +private static final boolean LAN_LINK_MENU=)(?:true|false);$"
+s,n=re.subn(gate,r"\g<1>true;",s)
+if n!=1: raise SystemExit("Expected exactly one canonical Link menu gate")
+a.write_text(s)
 manifest=root/"AndroidManifest.xml"
 s=manifest.read_text()
 s,n=re.subn(r'(android:versionName=")([0-9.]+)(")',r'\g<1>\g<2>-lab\3',s,count=1)
@@ -44,7 +45,7 @@ for p in ("INTERNET","ACCESS_NETWORK_STATE"):
 line=s.index("\n")
 manifest.write_text(s[:line]+"\n"+"\n".join(lines)+s[line:])
 PY
-echo 'PASS build isolation: only disposable tracked source copy has Link and LAN permissions enabled'
+echo 'PASS build isolation: prepared Link gate and LAN permissions in disposable tracked source copy'
 kit="$scratch/template"
 mkdir -p "$kit"/{src,res,lib}
 cp -- "$q/player/src/main/AndroidManifest.xml" "$kit/"

@@ -43,15 +43,24 @@ importantes: aún no se exportan guardados. La misma ROM puede generar el mismo
 identificador, pero una APK firmada por otro Maker no puede actualizar la de
 tu teléfono. No se probó un mando físico.
 
-La edición pública sigue de un jugador: el menú de Link de Wi‑Fi está bajo una
-guardia de compilación apagada. Si se activa para una candidata, cada juego
-instalado pide «Activar para este juego» antes de ofrecerlo. Activar no conecta:
-solo «Crear invitación» o «Unirme» abren una conexión en la misma subred
-privada IPv4. Es experimental y requiere que los juegos entren a un modo de
-cable compatible. No incluye descubrimiento, Bluetooth ni USB para Link.
-El fork mGBA Wi-Fi Link 0.2.0 requiere dos ROMs idénticas y un frontend Netpacket.
-Cable Club de FireRed sigue pendiente de prueba; Union Room es otro protocolo.
-Mando Bluetooth no equivale a Link Bluetooth. USB-IP no es USB-C directo.
+## Link Wi‑Fi experimental
+
+1. Actualicen Maker y **ambos vuelvan a generar e instalar su APK del juego**.
+   Actualizar Maker por sí solo no cambia las APK que ya se generaron.
+2. Con los dos dispositivos en la **misma subred Wi‑Fi privada IPv4** y con
+   el juego abierto, entren a **Link Wi-Fi experimental** y elijan
+   **Activar para este juego**. Está apagado por defecto en cada juego;
+   activarlo o abrir el menú no abre ninguna conexión.
+3. Uno elige **Crear invitación** y comparte el código en privado; el otro
+   elige **Unirme** y pega el código. El anfitrión acepta al invitado.
+   Después, entren al modo cable del juego. Pueden cancelar o desactivar
+   Link; salir de la app desconecta la sesión.
+
+No hay descubrimiento automático ni Link por Bluetooth o USB; un mando
+Bluetooth es independiente. Las pruebas automatizadas cubren el enlace con
+un cartucho sintético, no garantizan intercambios en Pokémon ni
+compatibilidad con todos los títulos. Union Room usa otro protocolo y no
+forma parte de este enlace por cable.
 
 ## Construcción
 

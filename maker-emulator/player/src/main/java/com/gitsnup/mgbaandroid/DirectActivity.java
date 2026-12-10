@@ -48,7 +48,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     // All native calls, including close, execute on one HandlerThread.
     private long core;
     // Build gate: even when enabled, every installation must explicitly opt in.
-    private static final boolean LAN_LINK_MENU=false;
+    private static final boolean LAN_LINK_MENU=true;
     private final DirectLinkOwner cable=new DirectLinkOwner();
     private static final String LAN_LINK_OPT_IN="lan_link_opt_in_v1";
     private DirectLanOptIn lanOptIn;
