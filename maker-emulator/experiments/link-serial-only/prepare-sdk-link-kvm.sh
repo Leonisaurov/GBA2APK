@@ -51,12 +51,8 @@ cp -- "$q/player/src/main/AndroidManifest.xml" "$kit/"
 cp -a "$q/player/src/main/java/." "$kit/src/"
 # Only Android compilation sees Android logging; the JVM peer uses pristine shared TLS.
 cp "$q/experiments/link-serial-only/LinkLabTlsTrace.java" "$kit/src/com/gitsnup/mgbaandroid/"
-key_profile=()
-if [[ ${MAKER_LINK_DUAL_QA:-} == 1 ]]; then
-    key_profile+=(--dual-probed-key)
-    echo 'INFO only disposable dual role APKs use the Android provider-probed RSA signing profile'
-fi
-python3 -B "$q/experiments/link-serial-only/instrument-sdk-link-lab.py"     "$kit/src/com/gitsnup/mgbaandroid" "${key_profile[@]}"
+# Lab and candidate use the same host-key implementation; no key-profile override.
+python3 -B "$q/experiments/link-serial-only/instrument-sdk-link-lab.py" "$kit/src/com/gitsnup/mgbaandroid"
 cp -a "$q/player/src/main/res/." "$kit/res/"
 if [[ ${MAKER_LINK_LAB_COMPILE_ONLY:-} == 1 ]]; then
     sdk_jar="$ANDROID_SDK_ROOT/platforms/android-35/android.jar"

@@ -23,19 +23,7 @@ def inject(path, pairs):
     path.write_text(s)
 
 
-KEY_DIGESTS=".setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_SHA384,KeyProperties.DIGEST_SHA512)"
-DUAL_KEY_DIGESTS=(".setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_SHA384,"
-                  "KeyProperties.DIGEST_SHA512,KeyProperties.DIGEST_NONE)"
-                  "\n                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)")
-
-
-def allow_probed_dual_key(keys):
-    # Only a disposable Android role APK. Key purposes stay SIGN/VERIFY;
-    # Conscrypt's private-key Cipher delegates the raw sign operation.
-    inject(keys,((KEY_DIGESTS,DUAL_KEY_DIGESTS),))
-
-
-def instrument(source,dual_key=False):
+def instrument(source):
     activity = source/"DirectActivity.java"
     def canvas_state(flag,phase,bg,glyph):
         # Sample both uniform background and actual glyph foreground/hole;
@@ -86,12 +74,10 @@ def instrument(source,dual_key=False):
         ("peer.paired(role,channel);", "peer.paired(role,channel);" + marker("APP_PAIRED")),
     ))
     keys = source/"DirectLanKeys.java"
-    if dual_key:
-        allow_probed_dual_key(keys)
-    decision = ('android.util.Log.i("MakerLinkLab", "RSA".equals(t) ? "HOST_KEY_RSA" : "HOST_KEY_OTHER_TYPE");')
+    decision = ('android.util.Log.i("MakerLinkLab", "EC".equals(t) ? "HOST_KEY_EC" : "RSA".equals(t) ? "HOST_KEY_RSA" : "HOST_KEY_OTHER_TYPE");')
     inject(keys, (
-        ('return "RSA".equals(t)?new String[]{alias}:null;',
-         decision+'return "RSA".equals(t)?new String[]{alias}:null;'),
+        ('return type.equals(t)?new String[]{alias}:null;',
+         decision+'return type.equals(t)?new String[]{alias}:null;'),
         ('chooseServerAlias(String t,Principal[] i,Socket socket){',
          'chooseServerAlias(String t,Principal[] i,Socket socket){'+decision),
         ('chooseEngineServerAlias(String t,Principal[] i,SSLEngine engine){',
@@ -140,6 +126,5 @@ def instrument(source,dual_key=False):
 if __name__ == "__main__":
     p=argparse.ArgumentParser()
     p.add_argument("source",type=Path)
-    p.add_argument("--dual-probed-key",action="store_true")
     a=p.parse_args()
-    instrument(a.source,a.dual_probed_key)
+    instrument(a.source)

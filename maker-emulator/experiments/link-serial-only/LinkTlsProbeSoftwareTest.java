@@ -27,15 +27,25 @@ public final class LinkTlsProbeSoftwareTest {
         KeyPair pair=generator.generateKeyPair();
         X509Certificate cert=LinkTlsProbeCertificate.create(pair);
         cert.checkValidity();cert.verify(pair.getPublic());
-        KeyManager mgr;
-        if(ec){
-            mgr=new EcProbeKeyManager("jvm-control",pair.getPrivate(),cert);
-        }else{
-            java.lang.reflect.Constructor<?> constructor=Class.forName("com.gitsnup.mgbaandroid.DirectLanKeys$HostKey")
-                .getDeclaredConstructor(String.class,PrivateKey.class,X509Certificate.class);
-            constructor.setAccessible(true);
-            mgr=(KeyManager)constructor.newInstance("jvm-control",pair.getPrivate(),cert);
+        java.lang.reflect.Constructor<?> constructor=Class.forName("com.gitsnup.mgbaandroid.DirectLanKeys$HostKey")
+            .getDeclaredConstructor(String.class,PrivateKey.class,X509Certificate.class);
+        constructor.setAccessible(true);
+        javax.net.ssl.X509ExtendedKeyManager identity=(javax.net.ssl.X509ExtendedKeyManager)
+            constructor.newInstance("jvm-control",pair.getPrivate(),cert);
+        String right=ec?"EC":"RSA", wrong=ec?"RSA":"EC";
+        check(identity.chooseServerAlias(right,null,null).equals("jvm-control"));
+        check(identity.chooseServerAlias(wrong,null,null)==null);
+        check(identity.getPrivateKey("unrelated-alias")==null&&identity.getCertificateChain("unrelated-alias")==null);
+        check(identity.chooseClientAlias(new String[]{right},null,null)==null);
+        KeyPairGenerator opposite=KeyPairGenerator.getInstance(wrong);
+        if(ec)opposite.initialize(2048); else opposite.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        try{
+            constructor.newInstance("invalid",opposite.generateKeyPair().getPrivate(),cert);
+            throw new AssertionError("mismatched public/private algorithm accepted");
+        }catch(java.lang.reflect.InvocationTargetException e){
+            check(e.getCause() instanceof IllegalArgumentException);
         }
+        KeyManager mgr=identity;
         InetAddress loop=InetAddress.getByAddress(new byte[]{127,0,0,1});
         for(String p:new String[]{"TLSv1.2","TLSv1.3"}){
             protocol=p;

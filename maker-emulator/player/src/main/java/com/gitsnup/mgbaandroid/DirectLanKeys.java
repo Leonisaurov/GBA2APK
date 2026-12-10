@@ -7,6 +7,7 @@ import java.math.BigInteger;
 import java.net.Socket;
 import java.security.*;
 import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
 import java.util.Date;
 import java.util.UUID;
 import javax.net.ssl.*;
@@ -29,36 +30,45 @@ final class DirectLanKeys implements Closeable {
         final String alias=PREFIX+UUID.randomUUID();
         boolean ready=false;
         try{
-            KeyPairGenerator gen=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA,STORE);
+            KeyPairGenerator gen=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,STORE);
             long now=System.currentTimeMillis();
             gen.initialize(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_SIGN|KeyProperties.PURPOSE_VERIFY)
-                .setKeySize(2048)
-                .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,KeyProperties.SIGNATURE_PADDING_RSA_PSS)
-                .setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_SHA384,KeyProperties.DIGEST_SHA512)
+                .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                // Conscrypt delegates ECDSA signing of an already-computed
+                // handshake digest; no cipher or RSA padding is authorized.
+                .setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_NONE)
                 .setCertificateSubject(new X500Principal("CN=GBA Link Local"))
                 .setCertificateSerialNumber(new BigInteger(120,new SecureRandom()).setBit(120))
                 .setCertificateNotBefore(new Date(now-60000)).setCertificateNotAfter(new Date(now+86400000)).build());
             KeyPair pair=gen.generateKeyPair();
             X509Certificate cert=(X509Certificate)store.getCertificate(alias);
-            if(cert==null)throw new KeyStoreException("No se creó la identidad de Link");
+            PrivateKey privateKey=pair.getPrivate();
+            if(cert==null||!"EC".equals(privateKey.getAlgorithm())||privateKey.getFormat()!=null)
+                throw new KeyStoreException("No se creó la identidad local no exportable de Link");
+            DirectLanKeys result=new DirectLanKeys(store,alias,privateKey,cert);
             ready=true;
-            return new DirectLanKeys(store,alias,pair.getPrivate(),cert);
+            return result;
         }finally{if(!ready)try{store.deleteEntry(alias);}catch(KeyStoreException ignored){}}
     }
     @Override public void close(){try{store.deleteEntry(alias);}catch(KeyStoreException ignored){}}
     private static final class HostKey extends X509ExtendedKeyManager {
-        final String alias;final PrivateKey key;final X509Certificate cert;
-        HostKey(String alias,PrivateKey key,X509Certificate cert){this.alias=alias;this.key=key;this.cert=cert;}
+        final String alias,type;final PrivateKey key;final X509Certificate cert;
+        HostKey(String alias,PrivateKey key,X509Certificate cert){
+            String algorithm=cert.getPublicKey().getAlgorithm();
+            if(!algorithm.equals(key.getAlgorithm())||!("EC".equals(algorithm)||"RSA".equals(algorithm)))
+                throw new IllegalArgumentException("Tipo de identidad de Link inválido");
+            this.alias=alias;this.type=algorithm;this.key=key;this.cert=cert;
+        }
         @Override public String[] getClientAliases(String t,Principal[] i){return null;}
         @Override public String chooseClientAlias(String[] t,Principal[] i,Socket socket){return null;}
         @Override public String[] getServerAliases(String t,Principal[] i){
-            return "RSA".equals(t)?new String[]{alias}:null;
+            return type.equals(t)?new String[]{alias}:null;
         }
         @Override public String chooseServerAlias(String t,Principal[] i,Socket socket){
-            return "RSA".equals(t)?alias:null;
+            return type.equals(t)?alias:null;
         }
         @Override public String chooseEngineServerAlias(String t,Principal[] i,SSLEngine engine){
-            return "RSA".equals(t)?alias:null;
+            return type.equals(t)?alias:null;
         }
         @Override public X509Certificate[] getCertificateChain(String a){return alias.equals(a)?new X509Certificate[]{cert}:null;}
         @Override public PrivateKey getPrivateKey(String a){return alias.equals(a)?key:null;}

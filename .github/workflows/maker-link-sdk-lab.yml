@@ -9,6 +9,7 @@ on:
           - android-desktop
           - two-android-wifi
           - android-keystore-probe
+          - android-keystore-probe-api28
         default: android-desktop
 permissions:
   contents: read
@@ -51,7 +52,7 @@ jobs:
           sdkman="$sdk/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkman" --sdk_root="$sdk" --licenses >/dev/null || true
           case "$LINK_TOPOLOGY" in
-            android-desktop) api=28 ;;
+            android-desktop|android-keystore-probe-api28) api=28 ;;
             two-android-wifi|android-keystore-probe) api=35 ;;
             *) echo 'Unsupported disposable Link lab topology' >&2; exit 64 ;;
           esac
@@ -61,7 +62,7 @@ jobs:
           test -s "$sdk/system-images/android-$api/google_apis/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Check instrumented Link Java and D8 without an AVD
-        if: inputs.topology != 'android-keystore-probe'
+        if: inputs.topology != 'android-keystore-probe' && inputs.topology != 'android-keystore-probe-api28'
         env:
           LINK_TOPOLOGY: ${{ inputs.topology }}
         run: |
@@ -94,8 +95,9 @@ jobs:
               bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
               bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials"
               ;;
-            android-keystore-probe)
+            android-keystore-probe|android-keystore-probe-api28)
               export MAKER_LINK_TLS_PROVIDER_QA=1
+              if [[ "$LINK_TOPOLOGY" == android-keystore-probe-api28 ]]; then export MAKER_LINK_PROVIDER_API=28; fi
               bash "$scripts/check-sdk-link-tls-probe.sh"
               bash "$scripts/build-sdk-link-tls-probe.sh" "$lab/probe"
               bash "$scripts/run-sdk-link-tls-probe.sh" "$lab/probe/linklab-tls.apk"
