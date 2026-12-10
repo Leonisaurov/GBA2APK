@@ -160,26 +160,57 @@ def color_kind(sample):
     return "other-color"
 
 
-def initial_frame(device,role,app):
-    last=None
-    def probe():
-        nonlocal last
-        last=device.color(lab.png.fixture)
-        return last[:2] if last is not None and last[2]=="blue" else None
-    try:
-        return lab.wait(f"dual_blue: role {role} did not display the accurate fixture signature",probe,45)
-    except lab.Fail:
-        raw=device.run("shell","dumpsys","window","windows",seconds=6,optional=True)
-        signature=last[2] if last is not None else "unavailable"
-        dims=f"{last[0]}x{last[1]}" if last is not None else "unknown"
-        lab.step(f"INFO role {role} Android frame check: focus={focus_kind(raw,app)} "
-                 f"capture={device.capture_state} dimensions={dims} signature={signature}")
-        raise
+BLUE="FIXTURE_BLUE_IN_CANVAS"
+AMBER="FIXTURE_AMBER_IN_CANVAS"
+GREEN="FIXTURE_GREEN_IN_CANVAS"
+RED="FIXTURE_RED_IN_CANVAS"
 
 
-def color(device,wanted):
+def canvas_progress(seen,required):
+    if RED in seen:
+        raise lab.Fail("authored game fixture reported a serial error")
+    remaining=iter(seen)
+    return all(any(actual==want for actual in remaining) for want in required)
+
+
+def require_canvas(device,role,required):
+    return lab.wait(f"dual_canvas: role {role} did not reach ordered {required[-1]}",
+                    lambda:True if canvas_progress(phases(device),required) else None,45)
+
+
+def external_frame(device,role,app,expected):
     sample=device.color(lab.png.fixture)
-    return sample[:2] if sample is not None and sample[2]==wanted else None
+    if sample is not None and sample[2]==expected:
+        lab.step(f"PASS external_visual: role {role} screenshot matched {expected}")
+    else:
+        raw=device.run("shell","dumpsys","window","windows",seconds=6,optional=True)
+        signature=sample[2] if sample is not None else "unavailable"
+        dims=f"{sample[0]}x{sample[1]}" if sample is not None else "unknown"
+        lab.step(f"UNVERIFIED external_visual: role {role} {expected}; focus={focus_kind(raw,app)} "
+                 f"capture={device.capture_state} dimensions={dims} signature={signature}")
+    return sample[:2] if sample is not None and sample[0]>sample[1] else None
+
+
+def foreground_controls(device,app):
+    # Use the real virtual accessibility toolbar in the foreground game;
+    # neither a compositor color nor a network dialog is proof of input focus.
+    def controls():
+        nodes=device.dump()
+        if any(lab.find_node(nodes,app,text) is not None for text in
+               ("Preparando Link local","¿Aceptar al invitado?","Pega la invitación","Cerrar menú del juego")):
+            return None
+        return lab.find_node(nodes,app,"Menú del juego",actionable=True)
+    return lab.wait("dual_input: accessible game controls not foreground",controls,22)
+
+
+def approve_host(device,app):
+    def approval():
+        nodes=device.dump()
+        if lab.find_node(nodes,app,"¿Aceptar al invitado?") is None:
+            return None
+        return lab.find_node(nodes,app,"Aceptar",actionable=True)
+    d=lab.wait("dual_approval: host did not show the exact guest approval dialog",approval,30)
+    device.tap(*lab.center(d))
 
 
 def wait_both(pool,devices,probe):
@@ -187,7 +218,10 @@ def wait_both(pool,devices,probe):
     return [f.result() for f in work]
 
 
-def press_a(device,dimensions):
+def press_a(device,app,dimensions):
+    foreground_controls(device,app)
+    if dimensions is None:
+        raise lab.Fail("dual_input: did not obtain landscape display geometry for a real A gesture")
     # Fresh default A center from the real Player PadSettings/PadLayout.
     # A 160 ms stationary gesture spans frames, unlike a zero-duration key tap.
     w,h=dimensions
@@ -231,11 +265,13 @@ def run(args):
                 raise lab.Fail("the two exact role APKs did not produce distinct packages")
             lab.step("PASS shared_wifi: distinct AVD WLAN IPs; no redirect, relay or invitation rewrite")
             with ThreadPoolExecutor(max_workers=2) as pool:
+                wait_both(pool,devices,lambda d:require_canvas(d,devices.index(d),(BLUE,)))
+                lab.step("PASS dual_blue_canvas: both distinct role fixtures drew the exact blue A gate")
                 blue=wait_both(pool,devices,
-                               lambda d:initial_frame(d,devices.index(d),apps[devices.index(d)]))
-                lab.step("PASS dual_blue: both signed distinct role fixtures rendered blue")
+                               lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"blue"))
                 for d,app in zip(devices,apps):
                     d.tap(*lab.center(lab.open_link_menu(d,app)))
+                lab.step("PASS dual_ui: tapped exact actionable Link controls in both apps")
                 h,g=devices
                 choose(g,apps[1],ips[1],False)
                 hnodes=choose(h,apps[0],ips[0],True)
@@ -244,21 +280,25 @@ def run(args):
                     raise lab.Fail("host: invitation did not identify the host's WLAN address")
                 enter(g,apps[1],token)
                 del token,hnodes
-                click(h,apps[0],"Aceptar",30)
+                approve_host(h,apps[0])
                 wait_both(pool,devices,lambda d:lab.wait("dual_tls: not both Android app peers paired",
                        lambda:True if "APP_PAIRED" in phases(d) else None,40))
                 guest_phases=phases(g)
                 if not all(x in guest_phases for x in ("TCP_CONNECTED","TLS_VERIFIED","HOST_APPROVED")):
                     raise lab.Fail("dual_tls: missing guest app wire milestones")
                 lab.step("PASS dual_tls: guest Android reached host Android directly over WLAN and both paired")
-                wait_both(pool,devices,lambda d:press_a(d,blue[devices.index(d)]))
-                amber=wait_both(pool,devices,lambda d:lab.wait("dual_amber: incomplete first cable round",
-                                                                 lambda:color(d,"amber"),40))
+                authenticated=(BLUE,"APP_PAIRED")
+                wait_both(pool,devices,lambda d:press_a(d,apps[devices.index(d)],blue[devices.index(d)]))
+                wait_both(pool,devices,lambda d:require_canvas(d,devices.index(d),authenticated+(AMBER,)))
                 lab.step("PASS dual_round_one: both Android games validated four serial exchanges and re-entered")
-                wait_both(pool,devices,lambda d:press_a(d,amber[devices.index(d)]))
-                wait_both(pool,devices,lambda d:lab.wait("dual_green: incomplete second cable round",
-                                                         lambda:color(d,"green"),40))
-                lab.step("PASS TWO ANDROID APK LINK: both fixtures green, eight exact serial transactions in two rounds")
+                amber=wait_both(pool,devices,
+                                lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"amber"))
+                wait_both(pool,devices,lambda d:press_a(d,apps[devices.index(d)],amber[devices.index(d)]))
+                wait_both(pool,devices,lambda d:require_canvas(d,devices.index(d),authenticated+(AMBER,GREEN)))
+                wait_both(pool,devices,
+                          lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"green"))
+                lab.step("PASS TWO ANDROID APK LINK: exact Canvas gates and eight authenticated serial transactions in two rounds; see external_visual separately")
+
         finally:
             for i,d in enumerate(devices):
                 lab.step(f"Android Link role {i} phases: "+(" > ".join(phases(d)) or "(none)"))

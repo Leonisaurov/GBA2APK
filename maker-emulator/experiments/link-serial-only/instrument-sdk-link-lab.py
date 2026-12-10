@@ -21,14 +21,27 @@ def inject(path, pairs):
 
 def instrument(source):
     activity = source/"DirectActivity.java"
+    def canvas_state(flag,phase,bg,glyph):
+        # Sample both uniform background and actual glyph foreground/hole;
+        # green/red must be flat where the fixture removes the A prompt.
+        middle="0xffffffff" if glyph else bg
+        return (f"if(!{flag} && game.getPixel(9,0)=={bg} && game.getPixel(220,100)=={bg} && "
+                f"game.getPixel(120,56)=={middle} && game.getPixel(120,64)=={bg}){{{flag}=true;"
+                + marker(phase) + "}}")
+    blue="0xff0000ff"
+    amber="0xffffff00"
+    green="0xff00ff00"
+    red="0xffff0000"
     inject(activity, (
         ("super.onCreate(state);","super.onCreate(state);" + marker("APP_READY")),
         ("private boolean canvasReported;",
-         "private boolean canvasReported,labBlueRendered;"),
+         "private boolean canvasReported,labBlueRendered,labAmberRendered,labGreenRendered,labRedRendered;"),
         ("if(fresh)c.drawBitmap(game,null,gameRect,paint);",
          "if(fresh){c.drawBitmap(game,null,gameRect,paint);" +
-         "if(!labBlueRendered && game.getPixel(9,0)==0xff0000ff && game.getPixel(120,56)==0xffffffff && "
-         "game.getPixel(120,64)==0xff0000ff){labBlueRendered=true;" + marker("FIXTURE_BLUE_IN_CANVAS") + "}}"),
+         canvas_state("labBlueRendered","FIXTURE_BLUE_IN_CANVAS",blue,True) +
+         canvas_state("labAmberRendered","FIXTURE_AMBER_IN_CANVAS",amber,True) +
+         canvas_state("labGreenRendered","FIXTURE_GREEN_IN_CANVAS",green,False) +
+         canvas_state("labRedRendered","FIXTURE_RED_IN_CANVAS",red,False) + "}"),
         ("super.onResume();","super.onResume();" + marker("APP_RESUMED")),
         ("if(core==0)throw new IOException(\"native load\");",
          "if(core==0)throw new IOException(\"native load\");" + marker("CORE_OPEN")),

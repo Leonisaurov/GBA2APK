@@ -95,6 +95,25 @@ class Dual(unittest.TestCase):
         self.assertEqual(dual.lab.png.fixture(image("blue","dot"))[2],"unmatched")
         self.assertEqual(dual.lab.png.fixture(image("green","solid")),(w,h,"green"))
 
+    def test_canvas_rounds_require_ordered_authenticated_states(self):
+        expected=(dual.BLUE,"APP_PAIRED",dual.AMBER,dual.GREEN)
+        self.assertTrue(dual.canvas_progress(("APP_READY",*expected),expected))
+        self.assertFalse(dual.canvas_progress((dual.BLUE,dual.AMBER,"APP_PAIRED",dual.GREEN),expected))
+        self.assertFalse(dual.canvas_progress((dual.BLUE,dual.AMBER,dual.GREEN),expected))
+        with self.assertRaises(dual.lab.Fail):
+            dual.canvas_progress((*expected,dual.RED),expected)
+
+    def test_external_nomatch_never_claims_visual_pass(self):
+        class Device:
+            capture_state="decoded"
+            def color(self,sampler): return (720,400,"unmatched")
+            def run(self,*args,**kwargs): return b""
+        with patch.object(dual.lab,"step") as record:
+            self.assertEqual(dual.external_frame(Device(),0,"test.app","blue"),(720,400))
+        text=record.call_args.args[0]
+        self.assertTrue(text.startswith("UNVERIFIED external_visual:"))
+        self.assertIn("signature=unmatched",text)
+
     def test_invite_must_belong_to_exact_wlan_host_and_app(self):
         app="app.gbamaker.game.g1234567890abcdef"
         address="10.0.2.17"
