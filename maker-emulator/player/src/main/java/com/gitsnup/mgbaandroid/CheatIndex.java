@@ -1,0 +1,102 @@
+package com.gitsnup.mgbaandroid;
+
+import java.io.*;
+import java.nio.charset.*;
+import java.text.Normalizer;
+import java.util.*;
+
+/** Versioned built-in edition index and offline, cartridge-bound catalog contributions. */
+final class CheatIndex {
+    static final String DIRECTORY="https://gamehacking.org/system/gba";
+    static final String MAGIC="GBA2APK-CHEATS-1";
+    static final class Edition {
+        final String title,code,language,sha,source,aliases;
+        final int revision;
+        final long size;
+        Edition(String title,String code,String language,int revision,long size,String sha,String source,String aliases){
+            this.title=title;this.code=code;this.language=language;this.revision=revision;this.size=size;
+            this.sha=sha;this.source=source;this.aliases=aliases;
+        }
+        boolean matches(Cart c){
+            return c!=null&&code.equals(c.code)&&revision==c.rev&&size==c.size&&sha.equals(c.sha);
+        }
+    }
+    static final class Cart {
+        final String code,sha;
+        final int rev;
+        final long size;
+        Cart(String code,int rev,long size,String sha){
+            this.code=code;this.rev=rev;this.size=size;this.sha=sha;
+        }
+        static Cart read(File cart,String sha)throws IOException{
+            try(RandomAccessFile file=new RandomAccessFile(cart,"r")){
+                if(file.length()<192)return null;
+                file.seek(0xac);byte[] code=new byte[4];file.readFully(code);
+                file.seek(0xbc);int rev=file.readUnsignedByte();
+                return new Cart(new String(code,StandardCharsets.US_ASCII),rev,file.length(),sha);
+            }
+        }
+    }
+    private static final List<Edition> EDITIONS=Arrays.asList(
+        new Edition("Pokémon Emerald","BPEE","Inglés",0,16777216,CheatCatalog.US,
+            "https://gamehacking.org/game/5630","pokemon esmeralda ingles english usa europe"),
+        new Edition("Pokémon Edición Esmeralda","BPES","Español",0,16777216,CheatCatalog.ES,
+            "https://gamehacking.org/game/5623","pokemon emerald espanol spanish espana spain")
+    );
+
+    static List<Edition> find(String query){
+        String q=normalized(query);
+        ArrayList<Edition> out=new ArrayList<>();
+        for(Edition e:EDITIONS){
+            String hay=normalized(e.title+" "+e.code+" "+e.language+" "+e.aliases);
+            Set<String> tokens=new HashSet<>(Arrays.asList(hay.split(" ")));
+            boolean fits=true;
+            for(String token:q.split(" ")){
+                if(token.isEmpty())continue;
+                boolean prefix=false;
+                for(String have:tokens)if(have.startsWith(token)){prefix=true;break;}
+                if(!prefix){fits=false;break;}
+            }
+            if(fits)out.add(e);
+        }
+        return out;
+    }
+    private static String normalized(String text){
+        String clipped=text==null?"":text.substring(0,Math.min(120,text.length()));
+        return Normalizer.normalize(clipped,Normalizer.Form.NFD).replaceAll("\\p{M}+","")
+            .toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+"," ").trim();
+    }
+
+    static List<CheatCatalog.Entry> contribution(InputStream in,Cart cart)throws IOException{
+        BufferedReader reader=new BufferedReader(new InputStreamReader(new ByteArrayInputStream(CheatCatalog.readBytes(in)),
+            StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)));
+        String first=reader.readLine();
+        if(first!=null&&first.startsWith("\uFEFF"))first=first.substring(1);
+        if(!MAGIC.equals(first))throw new IOException("Formato de catálogo no reconocido");
+        ArrayList<CheatCatalog.Entry> out=new ArrayList<>();
+        Set<String> seen=new HashSet<>();String line;
+        for(int n=0;(line=reader.readLine())!=null;){
+            if(++n>1024)throw new IOException("Demasiadas filas");
+            if(line.isEmpty()||line.startsWith("#"))continue;
+            String[] f=line.split("\t",-1);
+            if(f.length!=8||!f[0].matches("[A-Z0-9]{4}")||!f[1].matches("[0-9]{1,3}")
+                ||!f[2].matches("[0-9]{3,8}")||!f[3].matches("[a-f0-9]{64}")
+                ||!f[4].matches("[0-5]")||!printable(f[5],60)||!printable(f[7],160))
+                throw new IOException("Fila de catálogo inválida");
+            int rev=Integer.parseInt(f[1]),size=Integer.parseInt(f[2]),format=f[4].charAt(0)-'0';
+            if(rev>255||size<192||size>32*1024*1024)throw new IOException("Identidad de ROM no válida");
+            String code=CheatInput.normalize(format,f[6].replace('|','\n'));
+            if(code==null)throw new IOException("Código inválido");
+            if(cart!=null&&f[0].equals(cart.code)&&rev==cart.rev&&size==cart.size&&f[3].equals(cart.sha)
+                &&seen.add(format+":"+code))
+                out.add(new CheatCatalog.Entry(f[5],format,code,f[7]));
+            if(out.size()>128)throw new IOException("Demasiados resultados para este cartucho");
+        }
+        return out;
+    }
+    private static boolean printable(String s,int max){
+        return !s.trim().isEmpty()&&s.length()<=max&&!s.matches("(?s).*[\\p{Cc}\\p{Cf}].*");
+    }
+    private CheatIndex(){}
+}

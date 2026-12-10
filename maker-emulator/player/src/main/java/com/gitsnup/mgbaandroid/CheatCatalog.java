@@ -14,9 +14,10 @@ final class CheatCatalog {
     static final String ES="e32c82bd10f174cf4019123b36f3ef7729105fb6634d9aa6b61413ee5101a55e";
     private static final Pattern FIELD=Pattern.compile("cheat([0-9]{1,4})_(desc|code)\\s*=\\s*\"([^\"]*)\"\\s*");
     static final class Entry {
-        final String name,codes;
+        final String name,codes,source;
         final int format;
-        Entry(String name,int format,String codes){this.name=name;this.format=format;this.codes=codes;}
+        Entry(String name,int format,String codes){this(name,format,codes,"");}
+        Entry(String name,int format,String codes,String source){this.name=name;this.format=format;this.codes=codes;this.source=source;}
     }
     static String identify(File cart,String sha)throws IOException{
         try(RandomAccessFile file=new RandomAccessFile(cart,"r")){
@@ -38,7 +39,7 @@ final class CheatCatalog {
         return Arrays.asList(new Entry("Desactivar los encuentros aleatorios",0,"320375D4 0000"),
             new Entry("Detener el contador de pasos del Safari",0,"8203A04E 0258"));
     }
-    static List<Entry> read(InputStream in,int format)throws IOException{
+    static byte[] readBytes(InputStream in)throws IOException{
         if(in==null)throw new IOException("No se pudo abrir el archivo");
         ByteArrayOutputStream data=new ByteArrayOutputStream();
         byte[] buf=new byte[4096];int n;
@@ -47,8 +48,11 @@ final class CheatCatalog {
             if(data.size()>MAX_BYTES-n)throw new IOException("Archivo demasiado grande");
             data.write(buf,0,n);
         }
+        return data.toByteArray();
+    }
+    static List<Entry> read(InputStream in,int format)throws IOException{
         String s=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data.toByteArray())).toString();
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(readBytes(in))).toString();
         if(s.startsWith("\uFEFF"))s=s.substring(1);
         Map<Integer,String> names=new TreeMap<>(),codes=new TreeMap<>();
         Set<Integer> bad=new HashSet<>();
