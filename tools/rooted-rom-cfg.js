@@ -393,27 +393,39 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
             // ARM STR/STRB immediate without writeback; executing it and
             // skipping it preserve the same general-register state.
             next(fall,key,"sequential",registers);
-        }else if(derivedWordLoads&&cond<15&&((op&0x0f700000)===0x05100000||
-                  ((op&0x0f700010)===0x07100000&&(op&15)!==15&&(op&0x00000fe0)!==0x60))){
-            // ARM pre-indexed word LDR, no writeback. Immediate shifts
-            // follow ARMv4T's offset shifter; RRX needs unknown live C.
-            // R15 destination stays ARM and aligns down to a word.
-            const rn=(op>>>16)&15,dst=(op>>>12)&15,base=rn===15?p+8:registers[rn],
+        }else if(derivedWordLoads&&cond<15&&(op&0x0c500000)===0x04100000&&
+                  (!(op&0x02000000)||(!(op&16)&&(op&15)!==15&&(op&0x00000fe0)!==0x60))){
+            // ARM word LDR. Normal post-index reads the old base and
+            // writes the adjusted base; pre-index reads the adjusted base.
+            // Don't model LDRT, PC writeback or overlapping base/destination.
+            // RRX needs unknown live C; a non-writeback PC load stays ARM.
+            const pre=!!(op&0x01000000),wBit=!!(op&0x00200000),wb=!pre||wBit,
+                rn=(op>>>16)&15,dst=(op>>>12)&15;
+            if((!pre&&wBit)||(wb&&(rn===15||dst===15||rn===dst))){
+                opaque(key,"unsupported-rooted-transfer",key);
+                if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
+                continue;
+            }
+            const base=rn===15?p+8:registers[rn],
                 index=op&0x02000000?registers[op&15]:op&4095,
                 amount=(op>>>7)&31,mode=(op>>>5)&3,
                 magnitude=index===undefined||!(op&0x02000000)?index:
                     (mode===0?index<<amount:mode===1?(amount?index>>>amount:0):
                         mode===2?index>>(amount||31):
                         (index>>>amount)|(index<<(32-amount)))>>>0;
-            const address=base===undefined||magnitude===undefined?undefined:
-                (base+((op&0x00800000)?magnitude:-magnitude))>>>0,value=derivedWord(key,address);
+            const adjusted=base===undefined||magnitude===undefined?undefined:
+                (base+((op&0x00800000)?magnitude:-magnitude))>>>0,
+                address=pre?adjusted:base,value=derivedWord(key,address);
             if(dst===15){
                 if(value!==undefined){
                     const target=(value&~3)>>>0;
                     indirect.set(key+":"+target,{from:key,key:target,operand:value,address,mechanism:"ldr-pc"});
                     next(target,key,"memory-ldr-pc-target",registers);
                 }
-            }else next(fall,key,"sequential",set(registers,dst,value));
+            }else{
+                const live=set(registers,dst,value);
+                next(fall,key,"sequential",wb?set(live,rn,adjusted):live);
+            }
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(cond<15&&((op&0x0ff00000)===0x02800000||(op&0x0ff00000)===0x02400000)
                   &&(op>>>12&15)!==15){
