@@ -254,6 +254,7 @@
         "detached-timer-hot-cascade",
         "detached-vcount-irq-crossings",
         "detached-audio-fifo-dma-modes",
+        "detached-dma-count-readback",
         "timed-dma",
         "timed-dma-core",
         "affine-dma-resource-audit",
@@ -398,6 +399,9 @@
     },
     "detached-timer-hot-cascade": {
       "node": "tools/tests/detached-timer-hot-cascade.js"
+    },
+    "detached-dma-count-readback": {
+      "node": "tools/tests/detached-dma-count-readback.js"
     },
     "detached-audio-fifo-dma-modes": {
       "node": "tools/tests/detached-audio-fifo-dma-modes.js"
