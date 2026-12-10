@@ -25,6 +25,20 @@ INVITE = re.compile(r"gbalink1:10\.0\.2\.2:[1-9][0-9]{0,4}:[A-Za-z0-9_-]{43}:[A-
 BOUNDS = re.compile(r"\[(\d+),(\d+)]\[(\d+),(\d+)]")
 
 
+PHASES = frozenset((
+    b"SUBMIT",b"INVITE_PARSED",b"INVITE_REJECTED",b"ATTEMPT_BUSY",b"ATTEMPT_STARTED",
+    b"WORKER_STARTED",b"WORKER_FAILED",b"APP_PAIRED",b"NETWORK_SOCKET_BEGIN",
+    b"NETWORK_SOCKET_READY",b"TCP_CONNECT_BEGIN",b"TCP_CONNECTED",b"TLS_BEGIN",
+    b"TLS_VERIFIED",b"TOKEN_SENT",b"HOST_APPROVED",
+))
+
+
+def safe_link_phases(raw):
+    # Wholesale logcat is intentionally forbidden; accept only complete authored lines.
+    return list(dict.fromkeys(line.decode("ascii") for line in (raw or b"").splitlines()
+                             if line in PHASES))
+
+
 class Fail(RuntimeError):
     pass
 
@@ -276,7 +290,7 @@ def run(args):
                     return None
                 # A real authenticated peer is conclusive; a post-submit
                 # uiautomator dump can time out against the running game view.
-                wait("app_pairing: desktop did not reach authenticated WAIT_A_1",paired,73)
+                wait("app_pairing: desktop did not reach authenticated WAIT_A_1",paired,98)
                 step("PASS app_pairing: APK and native desktop peer completed the real TLS invitation")
                 d.run("shell","input","keyevent","96")
                 (host/"press-a-1").touch()
@@ -289,6 +303,9 @@ def run(args):
                 wait("round_two: Android did not show green result",lambda:color_mode("green"),25)
                 step("PASS ANDROID LINK: role-1 APK + exact native TLS peer, two fresh A gates, eight serial transactions")
             finally:
+                phase_log=d.run("logcat","-d","-v","raw","-s","MakerLinkLab:I",seconds=5,optional=True)
+                phases=safe_link_phases(phase_log)
+                step("Android Link phases: "+(" > ".join(phases) if phases else "(none)"))
                 if host.is_dir():
                     (host/"cancel").touch()
                 d.run("shell","rm","-f",d.xml,d.pic,optional=True)

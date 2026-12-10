@@ -87,6 +87,12 @@ class Lab(unittest.TestCase):
                      b"mInputShown=true\nmInputShown=false",b"mInputShown=trueBad"):
             self.assertFalse(lab.ime_shown(dump))
 
+    def test_android_phases_emit_only_allowlisted_whole_lines(self):
+        data=(b"SUBMIT\r\nprivate INVITE_PARSED\nWORKER_STARTED\nTLS_VERIFIED private\n"
+              b"TLS_VERIFIED\nSUBMIT\n")
+        self.assertEqual(lab.safe_link_phases(data),["SUBMIT","WORKER_STARTED","TLS_VERIFIED"])
+        self.assertEqual(lab.safe_link_phases(None),[])
+
     def test_route_probe_is_bounded_and_separate(self):
         class Shell:
             def run(self,*args,**kwargs):
