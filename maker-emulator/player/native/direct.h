@@ -18,5 +18,8 @@ int direct_load(struct Direct *d, int slot);
 enum { DIRECT_PCM_RATE=32768, DIRECT_PCM_CHANNELS=2, DIRECT_PCM_FRAMES=640 };
 void direct_audio_enable(struct Direct *d, bool enabled);
 size_t direct_audio_take(struct Direct *d, int16_t *interleaved_lr, size_t capacity_frames);
+enum { DIRECT_CHEAT_SLOTS=16 };
+int direct_cheat_set(struct Direct *d,int index,int format,const char *normalized,bool enabled);
+void direct_cheat_lock(struct Direct *d,bool locked);
 void direct_close(struct Direct *d);
 #endif

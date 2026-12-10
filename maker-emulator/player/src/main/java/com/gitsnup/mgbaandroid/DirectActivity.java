@@ -2,7 +2,10 @@ package com.gitsnup.mgbaandroid;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.widget.Toast;
+import android.widget.*;
+import android.content.SharedPreferences;
+import android.text.InputFilter;
+import java.security.MessageDigest;
 import android.graphics.*;
 import android.os.Bundle;
 import android.os.Handler;
@@ -24,6 +27,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     static native int nativeLoad(long player,int slot);
     static native void nativeAudioEnable(long player,boolean enabled);
     static native int nativeAudioTake(long player,short[] pcm);
+    static native int nativeCheat(long player,int index,int format,String lines,boolean enabled);
     private static final String TAG="MakerDirectProof";
     private final Object bitmapLock=new Object();
     private final Bitmap game=Bitmap.createBitmap(240,160,Bitmap.Config.ARGB_8888);
@@ -115,12 +119,14 @@ public final class DirectActivity extends Activity implements InputManager.Input
             try{
                 File cart=new File(getFilesDir(),"cartridge.gba");
                 File staging=new File(getFilesDir(),"cartridge.new");
+                MessageDigest romHash=MessageDigest.getInstance("SHA-256");
                 try(InputStream src=getAssets().open("game.gba"); FileOutputStream out=new FileOutputStream(staging)){
                     byte[] b=new byte[32768];
                     long size=0;
                     for(int n;(n=src.read(b))!=-1;){
                         size+=n;
                         if(size>32L*1024*1024)throw new IOException("oversized");
+                        romHash.update(b,0,n);
                         out.write(b,0,n);
                     }
                     out.getFD().sync();
@@ -128,6 +134,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 if(!staging.renameTo(cart))throw new IOException("rename");
                 core=nativeOpen(cart.getAbsolutePath());
                 if(core==0)throw new IOException("native load");
+                StringBuilder key=new StringBuilder("cheats-");
+                for(byte b:romHash.digest())key.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
+                final SharedPreferences prefs=getSharedPreferences(key.toString(),MODE_PRIVATE);
+                runOnUiThread(()->cheatPrefs=prefs);
                 if(active && !closed){
                     queue.removeCallbacks(tick);
                     pacer.reset(SystemClock.uptimeMillis(),activeSpeed);
@@ -210,9 +220,107 @@ public final class DirectActivity extends Activity implements InputManager.Input
         }
         return super.dispatchGenericMotionEvent(e);
     }
+
+    private static final String[] CHEAT_FORMATS={"CodeBreaker","GameShark v1/v2","GameShark v1/v2 (raw)",
+        "Action Replay v3","Action Replay v3 (raw)","VBA (dirección:valor)"};
+    private SharedPreferences cheatPrefs;
+    private final boolean[] cheatEnabled=new boolean[16];
+    private void showCheats(){
+        if(cheatPrefs==null){cheatMessage("Todavía se está abriendo el juego");return;}
+        final String[] labels=new String[16];
+        for(int i=0;i<labels.length;i++){
+            String name=cheatPrefs.getString("name"+i,"");
+            labels[i]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name;
+        }
+        new AlertDialog.Builder(this).setTitle("Trucos locales")
+            .setItems(labels,(dialog,slot)->chooseCheat(slot)).setNegativeButton("Volver",null).show();
+    }
+    private void chooseCheat(int slot){
+        final String name=cheatPrefs.getString("name"+slot,"");
+        if(name.isEmpty()){editCheat(slot);return;}
+        new AlertDialog.Builder(this).setTitle(name)
+            .setItems(new String[]{cheatEnabled[slot]?"Apagar":"Activar","Editar"},(dialog,choice)->{
+                if(choice==1){editCheat(slot);return;}
+                if(cheatEnabled[slot])applyCheat(slot,0,null,false,()->cheatMessage("Truco apagado"));
+                else confirmCheat(slot,cheatPrefs.getInt("format"+slot,0),cheatPrefs.getString("code"+slot,""),name);
+            }).setNegativeButton("Volver",null).show();
+    }
+    private void confirmCheat(int slot,int format,String lines,String title){
+        new AlertDialog.Builder(this).setTitle("¿Activar «"+title+"»?")
+            .setMessage("Los trucos pueden cambiar tu partida. Desactivarlos no deshace sus efectos.")
+            .setNegativeButton("Dejar apagado",null)
+            .setPositiveButton("Activar",(ask,which)->applyCheat(slot,format,lines,true,()->cheatMessage("Truco activo")))
+            .show();
+    }
+    private void cheatMessage(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    private void applyCheat(int slot,int format,String codes,boolean enable,Runnable success){
+        queue.post(()->{
+            final int r=closed||core==0?-1:nativeCheat(core,slot,format,codes,enable);
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed())return;
+                if(r==0){cheatEnabled[slot]=enable;success.run();}
+                else cheatMessage(r==-2?"No se permiten trucos durante Link":
+                    "Código inválido o no admitido. Solo se admiten trucos acotados en RAM.");
+            });
+        });
+    }
+    private void editCheat(int slot){
+        final EditText name=new EditText(this);
+        name.setSingleLine(true);
+        name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});
+        name.setHint("Nombre del truco");
+        name.setText(cheatPrefs.getString("name"+slot,""));
+        final Spinner format=new Spinner(this);
+        format.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,CHEAT_FORMATS));
+        format.setSelection(cheatPrefs.getInt("format"+slot,0));
+        final EditText codes=new EditText(this);
+        codes.setHint("Un código por línea");
+        codes.setMinLines(3);
+        codes.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8192)});
+        codes.setText(cheatPrefs.getString("code"+slot,""));
+        LinearLayout panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(name);panel.addView(format);panel.addView(codes);
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(panel);
+        final AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Grupo "+(slot+1)).setView(scroll)
+            .setNegativeButton("Cancelar",null).setNeutralButton("Quitar",null).setPositiveButton("Guardar",null).create();
+        dialog.setOnShowListener(d->{
+            Button save=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            save.setOnClickListener(v->{
+                final int f=format.getSelectedItemPosition();
+                final String title=name.getText().toString().trim();
+                if(title.isEmpty()){name.setError("Escribe un nombre");return;}
+                final String normalized=CheatInput.normalize(f,codes.getText().toString());
+                if(normalized==null){codes.setError("Revisa la longitud y el formato de cada línea");return;}
+                // Saving is explicitly separate from activating. Editing stops the old group.
+                save.setEnabled(false);
+                applyCheat(slot,f,normalized,false,()->{
+                    cheatPrefs.edit().putString("name"+slot,title).putInt("format"+slot,f)
+                        .putString("code"+slot,normalized).apply();
+                    dialog.dismiss();
+                    confirmCheat(slot,f,normalized,title);
+                });
+                // Release the button even if native validation refuses the group.
+                save.postDelayed(()->save.setEnabled(true),500);
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                if(cheatEnabled[slot]){
+                    applyCheat(slot,0,null,false,()->{dialog.dismiss();cheatMessage("Truco apagado");});
+                }else new AlertDialog.Builder(this).setTitle("¿Borrar el grupo?")
+                    .setNegativeButton("Cancelar",null).setPositiveButton("Borrar",(ask,which)->{
+                        cheatPrefs.edit().remove("name"+slot).remove("format"+slot).remove("code"+slot).apply();
+                        dialog.dismiss();
+                    }).show();
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText(cheatEnabled[slot]?"Apagar":"Borrar");
+        });
+        dialog.show();
+    }
+
     private void showSaveMenu(){
         input.cancelTouch();
-        final String[] items=new String[17];
+        final String[] items=new String[18];
         items[0]="Guardar rápido";
         items[1]="Cargar rápido";
         items[2]="Cargar autoguardado";
@@ -224,7 +332,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
         items[14]=activeSpeed==FramePacer.NORMAL?"Activar velocidad alternativa":"Volver a 1×";
         items[15]="Elegir velocidad alternativa";
         items[16]="Configurar mando";
+        items[17]="Trucos del juego";
         new AlertDialog.Builder(this).setTitle("Partidas").setItems(items,(dialog,which)->{
+            if(which==17){showCheats();return;}
             if(which==16&&gamepad!=null){gamepad.show(()->{input.clear();display.invalidate();});return;}
             if(which==14){toggleSpeed();return;}
             if(which==15){selectSpeed();return;}

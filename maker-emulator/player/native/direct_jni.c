@@ -37,3 +37,13 @@ JNIEXPORT jint JNICALL CLS(nativeLoad)(JNIEnv *env,jclass type,jlong ptr,jint sl
     (void)env;(void)type;
     return direct_load((struct Direct*)(uintptr_t)ptr,slot);
 }
+
+JNIEXPORT jint JNICALL CLS(nativeCheat)(JNIEnv *env,jclass type,jlong ptr,jint index,jint format,jstring lines,jboolean enabled) {
+    (void)type;
+    if(lines && (*env)->GetStringUTFLength(env,lines)>8192)return -1;
+    const char *raw=lines?(*env)->GetStringUTFChars(env,lines,NULL):NULL;
+    if(lines&&!raw)return -1;
+    int result=direct_cheat_set((struct Direct*)(uintptr_t)ptr,index,format,raw,enabled);
+    if(raw)(*env)->ReleaseStringUTFChars(env,lines,raw);
+    return result;
+}

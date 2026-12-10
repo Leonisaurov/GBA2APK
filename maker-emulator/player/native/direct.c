@@ -1,5 +1,6 @@
 #include "direct.h"
 #include <mgba/core/config.h>
+#include <mgba/internal/gba/cheats.h>
 #include <mgba/core/core.h>
 #include <mgba/core/serialize.h>
 #include <mgba-util/crc32.h>
@@ -16,6 +17,8 @@
 struct Direct {
     struct mCore *core;
     char *path;
+    struct mCheatSet *cheats[DIRECT_CHEAT_SLOTS];
+    bool cheat_locked;
     unsigned char romSha1[20];
     mColor pixels[DIRECT_PIXELS];
     struct mAVStream pcm_stream;
@@ -73,9 +76,112 @@ size_t direct_audio_take(struct Direct *d, int16_t *samples, size_t capacity) {
     d->pcm_frames=0; /* Always discard overflow: do not carry a late backlog. */
     return n;
 }
+
+// Disabled entries never attach to mGBA. Only bounded direct WRAM assignments
+// and comparisons are accepted; no executable ROM patches, hooks or pointers.
+static void cheat_remove(struct Direct *d,int index) {
+    struct mCheatSet *old=d->cheats[index];
+    if(old) {
+        mCheatRemoveSet(d->core->cheatDevice(d->core),old);
+        mCheatSetDeinit(old);
+        d->cheats[index]=NULL;
+    }
+}
+void direct_cheat_lock(struct Direct *d,bool locked) {
+    if(!d)return;
+    d->cheat_locked=locked;
+    if(locked)for(int i=0;i<DIRECT_CHEAT_SLOTS;++i)cheat_remove(d,i);
+}
+static bool cheat_wram(int64_t addr,int width) {
+    if(width!=1 && width!=2 && width!=4)return false;
+    return addr%width==0 && ((addr>=0x02000000 && addr+width<=0x02040000) ||
+                            (addr>=0x03000000 && addr+width<=0x03008000));
+}
+static bool cheat_valid(struct mCheatSet *set) {
+    const struct GBACheatSet *gba=(struct GBACheatSet*)set;
+    size_t n=mCheatListSize(&set->list);
+    if(gba->hook || gba->incompleteCheat!=COMPLETE || gba->incompletePatch ||
+       gba->currentBlock!=COMPLETE || mCheatPatchListSize(&set->romPatches) ||
+       !n || n>256)return false;
+    unsigned remaining=256;
+    bool writes=false;
+    for(size_t i=0;i<n;++i) {
+        const struct mCheat *op=mCheatListGetConstPointer(&set->list,i);
+        if(!cheat_wram(op->address,op->width) || !op->repeat)return false;
+        switch(op->type) {
+        case CHEAT_ASSIGN: {
+            const int64_t end=(int64_t)op->address+(int64_t)(op->repeat-1)*op->addressOffset;
+            if(op->repeat>remaining || op->operandOffset || (end>>24)!=(op->address>>24) ||
+               !cheat_wram(end,op->width) ||
+               op->addressOffset%op->width)return false;
+            remaining-=op->repeat;
+            writes=true;
+            break;
+        }
+        case CHEAT_IF_EQ: case CHEAT_IF_NE: case CHEAT_IF_LT: case CHEAT_IF_GT:
+        case CHEAT_IF_LE: case CHEAT_IF_GE: case CHEAT_IF_ULT: case CHEAT_IF_UGT:
+        case CHEAT_IF_AND: case CHEAT_IF_LAND: case CHEAT_IF_NAND:
+            if((uint64_t)op->repeat+op->negativeRepeat>=n-i)return false;
+            break;
+        default:
+            return false;
+        }
+    }
+    return writes;
+}
+static bool cheat_hex(const char *s,size_t n) {
+    for(size_t i=0;i<n;i++)if(!((s[i]>='0'&&s[i]<='9') ||
+        (s[i]>='A'&&s[i]<='F') || (s[i]>='a'&&s[i]<='f'))) return false;
+    return true;
+}
+int direct_cheat_set(struct Direct *d,int index,int format,const char *lines,bool enable) {
+    if(!d || index<0 || index>=DIRECT_CHEAT_SLOTS)return -1;
+    if(!lines) { cheat_remove(d,index); return 0; }
+    if(d->cheat_locked && enable)return -2;
+    if(format<0 || format>5 || !*lines || strlen(lines)>8192)return -1;
+    struct mCheatDevice *dev=d->core->cheatDevice(d->core);
+    struct mCheatSet *set=dev->createSet(dev,NULL);
+    set->enabled=false;
+    int type=format==0 ? GBA_CHEAT_CODEBREAKER : format<=2 ? GBA_CHEAT_GAMESHARK :
+             format<=4 ? GBA_CHEAT_PRO_ACTION_REPLAY : GBA_CHEAT_VBA;
+    if(format==2 || format==4) {
+        struct StringList dirs;
+        StringListInit(&dirs,1);
+        *StringListAppend(&dirs)=format==2?"GSAv1 raw":"PARv3 raw";
+        set->parseDirectives(set,&dirs);
+        StringListDeinit(&dirs);
+    }
+    size_t count=0;
+    do {
+        char line[18];
+        size_t n=strcspn(lines,"\n");
+        size_t tail=n>8?n-9:0;
+        if(++count>64 || n>=sizeof line || !cheat_hex(lines,n>=8?8:0) ||
+           (format==5 ? (tail!=2 && tail!=4 && tail!=8) || lines[8]!=':' :
+                        tail!=(format==0?4:8) || lines[8]!=' ') ||
+           !cheat_hex(lines+9,tail))goto invalid;
+        memcpy(line,lines,n);
+        line[n]=0;
+        if(!mCheatAddLine(set,line,type))goto invalid;
+        lines+=n;
+    } while(*lines++=='\n');
+    if(!cheat_valid(set))goto invalid;
+    cheat_remove(d,index);
+    if(enable) {
+        set->enabled=true;
+        mCheatAddSet(dev,set);
+        d->cheats[index]=set;
+    } else mCheatSetDeinit(set);
+    return 0;
+invalid:
+    mCheatSetDeinit(set);
+    return -1;
+}
+
 void direct_close(struct Direct *d) {
     if(!d)return;
     direct_audio_enable(d,false);
+    direct_cheat_lock(d,true);
     d->core->unloadROM(d->core);
     mCoreConfigDeinit(&d->core->config);
     d->core->deinit(d->core);
