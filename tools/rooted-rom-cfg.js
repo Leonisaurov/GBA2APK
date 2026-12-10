@@ -478,6 +478,18 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 next(fall,key,"sequential",wb?set(live,rn,adjusted):live);
             }
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
+        }else if(derivedWordLoads&&cond<15&&
+                  ((op&0x0ff00070)===0x00800000||(op&0x0ff00070)===0x00400000)&&
+                  (op>>>12&15)!==15&&(op&15)!==15){
+            // A32 ADD/SUB (S=0), register operand with immediate LSL.
+            // The offset and base are facts from the same incoming path.
+            // No flags, register-controlled shifts, or PC-write semantics.
+            const rn=(op>>>16)&15,base=rn===15?p+8:registers[rn],rm=registers[op&15];
+            const subtract=(op&0x0ff00000)===0x00400000;
+            const shifted=rm===undefined?undefined:(rm<<((op>>>7)&31))>>>0;
+            const value=base===undefined||shifted===undefined?undefined:base+(subtract?-shifted:shifted);
+            next(fall,key,"sequential",set(registers,(op>>>12)&15,value));
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(cond<15&&((op&0x0ff00000)===0x02800000||(op&0x0ff00000)===0x02400000)
                   &&(op>>>12&15)!==15){
             // Immediate ARM ADD/SUB, S=0, including ADR when Rn is PC.
