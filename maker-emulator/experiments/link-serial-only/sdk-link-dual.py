@@ -869,6 +869,8 @@ def verify_disconnect(pool,devices,apps):
 
 
 def run(args):
+    if args.focus_only and (args.verify_disconnect or args.verify_lifecycle):
+        raise lab.Fail("focus-only does not prove lifecycle or unlink")
     if args.host_serial==args.guest_serial:
         raise lab.Fail("two different disposable AVDs are required")
     with tempfile.TemporaryDirectory(dir=args.private,prefix="link-dual-ui-") as root:
@@ -884,6 +886,17 @@ def run(args):
         if any(d.run("shell","getprop","ro.kernel.qemu").strip()!=b"1" for d in devices):
             raise lab.Fail("refusing anything other than two disposable SDK emulators")
         try:
+            if args.aosp_standard:
+                preflight=importlib.util.spec_from_file_location("aosp_preflight",
+                    Path(__file__).with_name("check-aosp-presence-ready.py"))
+                aosp=importlib.util.module_from_spec(preflight)
+                preflight.loader.exec_module(aosp)
+                with ThreadPoolExecutor(max_workers=2) as ready:
+                    gates=[ready.submit(aosp.wait_ready,d,role) for role,d in enumerate(devices)]
+                    try:
+                        for gate in gates:gate.result()
+                    except RuntimeError as exc:raise lab.Fail(str(exc)) from None
+                lab.step("PASS aosp_readiness: exact HOME, unlocked user, PM and NSD before installing either APK")
             with ThreadPoolExecutor(max_workers=2) as network:
                 requests=[network.submit(provision_wifi,d,i) for i,d in enumerate(devices)]
                 ips=[job.result() for job in requests]
@@ -919,6 +932,10 @@ def run(args):
                        for role,(d,app) in enumerate(zip(devices,apps))]
                 for gate in gates:gate.result()
                 lab.step("PASS dual_both_ready: both exact Player toolbars visible before any Link menu")
+                if args.focus_only:
+                    for d in devices:check_link_idle_events(events(d))
+                    lab.step("PASS focus_only: no Link menu, consent, or transport exercised")
+                    return
                 for role,(d,app) in enumerate(zip(devices,apps)):
                     verify_opt_in(d,app,role)
                 if args.verify_lifecycle:
@@ -974,6 +991,8 @@ if __name__=="__main__":
         p.add_argument("--"+name,required=True)
     for name in ("materials","private"):
         p.add_argument("--"+name,required=True,type=Path)
+    p.add_argument("--aosp-standard",action="store_true")
+    p.add_argument("--focus-only",action="store_true")
     p.add_argument("--verify-disconnect",action="store_true")
     p.add_argument("--verify-lifecycle",action="store_true")
     try:

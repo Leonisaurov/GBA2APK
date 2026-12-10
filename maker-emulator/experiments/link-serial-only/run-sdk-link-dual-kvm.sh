@@ -13,11 +13,21 @@ emu="$ANDROID_SDK_ROOT/emulator/emulator"
 adb="$ANDROID_SDK_ROOT/platform-tools/adb"
 avd="$(realpath "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager")"
 api=35
-image="system-images;android-$api;google_apis;x86_64"
+image_tag="${MAKER_LINK_DUAL_IMAGE_TAG:-google_apis}"
+case "$image_tag" in google_apis|default) ;; *) echo 'Unsupported Android35 lab image tag' >&2; exit 64 ;; esac
+focus_only="${MAKER_LINK_DUAL_FOCUS_ONLY:-0}"
+case "$focus_only" in 0|1) ;; *) echo 'Invalid focus-only switch' >&2; exit 64 ;; esac
+if [[ "$focus_only" == 1 && ("${MAKER_LINK_DUAL_REVERSED_UNLINK:-0}" == 1 || "${MAKER_LINK_DUAL_LIFECYCLE:-0}" == 1) ]]; then
+    echo 'Focus-only does not prove lifecycle or unlink' >&2; exit 64
+fi
+if [[ "$image_tag" == default ]]; then
+    python3 -B check-aosp-presence-ready.py --sdk "$ANDROID_SDK_ROOT"
+fi
+image="system-images;android-$api;$image_tag;x86_64"
 aapt="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2"
 [[ "$avd" == "$ANDROID_SDK_ROOT/cmdline-tools/"*/bin/avdmanager &&
     -x "$avd" && -x "$emu" && -x "$adb" && -x "$aapt" &&
-    -s "$ANDROID_SDK_ROOT/system-images/android-$api/google_apis/x86_64/system.img" ]] || {
+    -s "$ANDROID_SDK_ROOT/system-images/android-$api/$image_tag/x86_64/system.img" ]] || {
     echo 'Dual lab needs a physical isolated SDK cmdline-tools + Android 35 image' >&2; exit 78; }
 version="$(bash ./sdk-link-wifi-version.sh "$ANDROID_SDK_ROOT/emulator/source.properties")"
 echo "PASS dual_emulator_version: SDK Emulator $version advertises shared Wi-Fi"
@@ -87,18 +97,23 @@ for i in 0 1; do
     [[ "$actual_api" == "$api" ]] || { echo "FAIL dual_boot: role $i did not boot the selected API $api"; exit 78; }
     "$adb" -s "${serial[i]}" shell wm size 400x720
     "$adb" -s "${serial[i]}" shell wm density 160
-    "$adb" -s "${serial[i]}" shell input keyevent 82
-    "$adb" -s "${serial[i]}" shell wm dismiss-keyguard || true
+    if [[ "$image_tag" == google_apis ]]; then
+        "$adb" -s "${serial[i]}" shell input keyevent 82
+        "$adb" -s "${serial[i]}" shell wm dismiss-keyguard || true
+    fi
 done
-echo "PASS dual_boot: two disposable Android API $api AVDs, emulator $version"
+echo "PASS dual_boot: two disposable Android API $api AVDs, image=$image_tag emulator $version"
 host_idx=0 guest_idx=1
 more=()
+if [[ "$image_tag" == default ]]; then more+=(--aosp-standard); fi
+if [[ "$focus_only" == 1 ]]; then more+=(--focus-only); fi
 if [[ ${MAKER_LINK_DUAL_REVERSED_UNLINK:-} == 1 ]]; then
     host_idx=1 guest_idx=0
     more+=(--verify-disconnect)
     echo 'INFO reversed host/guest AVD assignments; checking real menu disconnect after two rounds'
 fi
 max_seconds=570
+if [[ "$image_tag" == default ]]; then max_seconds=680; fi
 if [[ ${MAKER_LINK_DUAL_LIFECYCLE:-} == 1 ]]; then
     more+=(--verify-lifecycle)
     max_seconds=850
