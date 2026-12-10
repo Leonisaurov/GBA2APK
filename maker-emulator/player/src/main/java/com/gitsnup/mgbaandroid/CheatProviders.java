@@ -1,0 +1,48 @@
+package com.gitsnup.mgbaandroid;
+
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/** Transport-neutral source registration. Only enabled providers can fetch. */
+final class CheatProviders {
+    interface Lookup { Result find(Provider provider,CheatIndex.Cart cart)throws IOException; }
+    static final class Provider {
+        final String id,label,owner,home,disabledReason,consent;
+        private final Lookup lookup;
+        Provider(String id,String label,String owner,String home,String disabledReason,String consent,Lookup lookup){
+            this.id=id;this.label=label;this.owner=owner;this.home=home;this.disabledReason=disabledReason;
+            this.consent=consent;this.lookup=lookup;
+        }
+        boolean enabled(){return lookup!=null;}
+        Result find(CheatIndex.Cart cart)throws IOException{
+            if(!enabled())throw new IOException(disabledReason);
+            return lookup.find(this,cart);
+        }
+    }
+    static final class Result {
+        final Provider provider;
+        final String edition,revision,artifact;
+        final List<CheatCatalog.Entry> rows;
+        Result(Provider provider,String edition,String revision,String artifact,List<CheatCatalog.Entry> rows){
+            this.provider=provider;this.edition=edition;this.revision=revision;this.artifact=artifact;
+            this.rows=Collections.unmodifiableList(new java.util.ArrayList<>(rows));
+        }
+        String heading(){return edition==null?provider.label:provider.label+" · "+edition;}
+    }
+    static Provider libretro(LibretroCheatCatalog.Source source){
+        return new Provider("libretro","Libretro","Libretro Database",CheatCatalog.SOURCE,null,
+            "Se compara la ROM aquí con el índice No-Intro. Si coincide, GitHub recibe el título de la colección solicitada, tu IP y datos de conexión, no tu ROM ni sus huellas. Los códigos externos pueden fallar o afectar tu partida. Nada se activa al descargar.",
+            (provider,cart)->{
+                LibretroCheatCatalog.Match found=LibretroCheatCatalog.lookup(cart,source);
+                return new Result(provider,found.edition,found.revision,found.artifact,found.rows);
+            });
+    }
+    static final Provider LIBRETRO=libretro(LibretroCheatCatalog::get);
+    static final Provider MISTER=new Provider("mister","MiSTer / GameHacking.org","GameHacking.org y sus colaboradores; distribución MiSTer",
+        "https://github.com/MiSTer-devel/Cheats_MiSTer",
+        "No disponible: pendiente de confirmar el permiso de uso y validar los códigos binarios de GBA.",null,null);
+    static final List<Provider> ALL=Collections.unmodifiableList(Arrays.asList(LIBRETRO,MISTER));
+    private CheatProviders(){}
+}

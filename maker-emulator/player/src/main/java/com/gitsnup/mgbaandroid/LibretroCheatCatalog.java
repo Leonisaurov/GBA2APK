@@ -18,30 +18,33 @@ final class LibretroCheatCatalog {
     static final int DAT_LIMIT=2*1024*1024;
     private static final Pattern ROM=Pattern.compile("rom \\( name \"([^\"\\p{Cntrl}]+)\\.gba\" size ([0-9]{3,8}) crc ([A-F0-9]{8}) md5 [A-F0-9]{32} sha1 ([A-F0-9]{40}) serial \"([A-Z0-9]{4})\" \\)");
     static final class Match {
-        final String edition;
+        final String edition,revision,artifact;
         final List<CheatCatalog.Entry> rows;
-        Match(String edition,List<CheatCatalog.Entry> rows){this.edition=edition;this.rows=rows;}
+        Match(String edition,String revision,String artifact,List<CheatCatalog.Entry> rows){
+            this.edition=edition;this.revision=revision;this.artifact=artifact;this.rows=Collections.unmodifiableList(new ArrayList<>(rows));
+        }
     }
     interface Source { byte[] get(String address,int bound)throws IOException; }
     static Match lookup(CheatIndex.Cart cart,Source source)throws IOException{
-        if(cart==null||cart.sha1==null||!cart.sha1.matches("[A-F0-9]{40}"))return new Match(null,Collections.emptyList());
+        if(cart==null||cart.sha1==null||!cart.sha1.matches("[A-F0-9]{40}"))return new Match(null,null,null,Collections.emptyList());
         String revision=sourceRevision(source.get(REF,REF_LIMIT));
         byte[] dat=source.get(dat(revision),DAT_LIMIT);
         if(dat==null)throw new IOException("Índice Libretro no disponible");
         String name=identify(dat,cart);
-        if(name==null)return new Match(null,Collections.emptyList());
+        if(name==null)return new Match(null,revision,null,Collections.emptyList());
         // No title guesses, revision fallback, generic labels, or region substitutions.
         for(String suffix:new String[]{" (Code Breaker).cht"," (CodeBreaker).cht"," (Codebreaker).cht"}){
             String filename=URLEncoder.encode(name+suffix,"UTF-8").replace("+","%20");
-            byte[] file=source.get(BASE+revision+"/cht/"+GBA+"/"+filename,CheatCatalog.MAX_BYTES);
+            String artifact=BASE+revision+"/cht/"+GBA+"/"+filename;
+            byte[] file=source.get(artifact,CheatCatalog.MAX_BYTES);
             if(file!=null){
                 List<CheatCatalog.Entry> entries=new ArrayList<>();
                 for(CheatCatalog.Entry row:CheatCatalog.readLibretro(new ByteArrayInputStream(file),0))
                     entries.add(new CheatCatalog.Entry(row.name,row.format,row.codes,"Libretro · "+name));
-                return new Match(name,entries);
+                return new Match(name,revision,artifact,entries);
             }
         }
-        return new Match(name,Collections.emptyList());
+        return new Match(name,revision,null,Collections.emptyList());
     }
     static String sourceRevision(byte[] reply)throws IOException{
         if(reply==null || reply.length>REF_LIMIT)throw new IOException("Referencia Libretro no disponible");

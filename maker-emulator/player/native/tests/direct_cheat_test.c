@@ -10,6 +10,28 @@ int main(void) {
     assert(d && !error);
     direct_frame(d,0,pixels);
     writew(d,0);
+    // Same canonical EWRAM subset exercised by the offline MiSTer model:
+    // physical changed/inactive lanes must match a masked 32-bit read/modify/write.
+    {
+        const uint32_t old=0x12345678u;
+        const char *const codes[]={"0203F000:A1","0203F001:B2","0203F002:C3","0203F003:D4",
+            "0203F000:B2A1","0203F002:D4C3","0203F000:D4C3B2A1"};
+        const uint32_t outcomes[]={0x123456a1u,0x1234b278u,0x12c35678u,0xd4345678u,
+            0x1234b2a1u,0xd4c35678u,0xd4c3b2a1u};
+        for(unsigned i=0;i<7;i++){
+            d->core->busWrite32(d->core,W,old);
+            d->core->busWrite32(d->core,W-4,0xabcdef01u);
+            d->core->busWrite32(d->core,W+4,0x98765432u);
+            assert(!direct_cheat_set(d,-1,5,codes[i],false));
+            assert(!direct_cheat_set(d,0,5,codes[i],true));
+            direct_frame(d,0,pixels);
+            assert(d->core->busRead32(d->core,W)==outcomes[i]);
+            assert(d->core->busRead32(d->core,W-4)==0xabcdef01u);
+            assert(d->core->busRead32(d->core,W+4)==0x98765432u);
+            assert(!direct_cheat_set(d,0,5,NULL,false));
+        }
+        writew(d,0);
+    }
     // Catalogue entries: validating/saving must not activate either write.
     d->core->busWrite8(d->core,0x020375d4,11);
     d->core->busWrite16(d->core,0x0203a04e,22);

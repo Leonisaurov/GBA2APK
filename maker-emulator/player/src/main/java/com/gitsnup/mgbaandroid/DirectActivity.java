@@ -341,7 +341,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(cheatPrefs==null){cheatMessage("Todavía se está abriendo el juego");return;}
         final int start=4;
         final String[] labels=new String[start+cheatEnabled.length];
-        labels[0]="Buscar trucos en Libretro";
+        labels[0]="Buscar trucos por proveedor";
         labels[1]="Importar de RetroArch o mGBA";
         labels[2]="Importar catálogo local (.tsv)";
         labels[3]="Consultar el índice de ediciones";
@@ -353,32 +353,48 @@ public final class DirectActivity extends Activity implements InputManager.Input
         }
         new AlertDialog.Builder(this).setTitle("Trucos")
             .setItems(labels,(dialog,slot)->{
-                if(slot==0)offerOnlineCheatCatalog();
+                if(slot==0)chooseCheatProvider();
                 else if(slot==1)beginCheatImport();
                 else if(slot==2)pickCheatFile(PICK_CHEATS+CHEAT_FORMATS.length);
                 else if(slot==3)browseCheatIndex();
                 else chooseCheat(slot-start);
             }).setNegativeButton("Volver",null).show();
     }
-    private void offerOnlineCheatCatalog(){
+    private void chooseCheatProvider(){
+        final java.util.List<CheatProviders.Provider> providers=CheatProviders.ALL;
+        String[] labels=new String[providers.size()];
+        for(int i=0;i<labels.length;i++){
+            CheatProviders.Provider p=providers.get(i);
+            labels[i]=p.label+(p.enabled()?"":" · todavía no disponible");
+        }
+        new AlertDialog.Builder(this).setTitle("Proveedores de trucos")
+            .setItems(labels,(d,i)->offerOnlineCheatCatalog(providers.get(i)))
+            .setNegativeButton("Volver",null).show();
+    }
+    private void offerOnlineCheatCatalog(CheatProviders.Provider provider){
+        if(!provider.enabled()){
+            new AlertDialog.Builder(this).setTitle(provider.label)
+                .setMessage(provider.disabledReason).setNegativeButton("Volver",null).show();
+            return;
+        }
         if(cheatCatalogBusy){cheatMessage("Ya se está consultando el catálogo");return;}
         if(linkControlsLocked()||cheatBatchBusy||cheatPrefs==null)return;
         final CheatIndex.Cart cart=cheatCart;
         if(cart==null){cheatMessage("Todavía no pude identificar esta ROM");return;}
-        new AlertDialog.Builder(this).setTitle("¿Buscar trucos en Libretro?")
-            .setMessage("Se compara la ROM aquí con el índice No-Intro. Si coincide, GitHub recibe el título de la colección solicitada, tu IP y datos de conexión, no tu ROM ni sus huellas. Los códigos externos pueden fallar o afectar tu partida. Nada se activa al descargar.")
-            .setPositiveButton("Buscar",(d,w)->fetchOnlineCheats(cart))
+        new AlertDialog.Builder(this).setTitle("¿Buscar trucos en "+provider.label+"?")
+            .setMessage(provider.consent)
+            .setPositiveButton("Buscar",(d,w)->fetchOnlineCheats(provider,cart))
             .setNegativeButton("Cancelar",null).show();
     }
-    private void fetchOnlineCheats(CheatIndex.Cart cart){
+    private void fetchOnlineCheats(CheatProviders.Provider provider,CheatIndex.Cart cart){
         if(cheatCatalogBusy||linkControlsLocked()||cheatBatchBusy||cart!=cheatCart)return;
         cheatCatalogBusy=true;
-        cheatMessage("Buscando en Libretro…");
+        cheatMessage("Buscando en "+provider.label+"…");
         new Thread(()->{
-            LibretroCheatCatalog.Match answer=null;
-            try{answer=LibretroCheatCatalog.lookup(cart,LibretroCheatCatalog::get);}
+            CheatProviders.Result answer=null;
+            try{answer=provider.find(cart);}
             catch(IOException|SecurityException ignored){}
-            final LibretroCheatCatalog.Match result=answer;
+            final CheatProviders.Result result=answer;
             if(!queue.post(()->{
                 final java.util.ArrayList<CheatCatalog.Entry> admitted=new java.util.ArrayList<>();
                 if(result!=null&&!closed&&core!=0&&!linkControlsLocked()){
@@ -390,21 +406,22 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 runOnUiThread(()->{
                     cheatCatalogBusy=false;
                     if(isFinishing()||isDestroyed()||!active||cart!=cheatCart||cheatBatchBusy||linkControlsLocked())return;
-                    if(result==null){cheatMessage("No pude consultar Libretro. La importación local sigue disponible");return;}
-                    if(result.edition==null){cheatMessage("No-Intro no reconoció esta ROM exacta");return;}
-                    if(result.rows.isEmpty()){cheatMessage("Libretro no ofrece códigos CodeBreaker para esta edición exacta");return;}
+                    if(result==null){cheatMessage("No pude consultar "+provider.label+". La importación local sigue disponible");return;}
+                    if(result.edition==null){cheatMessage(provider.label+" no reconoció esta ROM exacta");return;}
+                    if(result.rows.isEmpty()){cheatMessage(provider.label+" no ofrece códigos compatibles para esta edición exacta");return;}
                     int rejected=result.rows.size()-admitted.size();
-                    new AlertDialog.Builder(this).setTitle("Libretro · "+result.edition)
+                    new AlertDialog.Builder(this).setTitle(result.heading())
                         .setMessage(admitted.size()+" códigos aceptados por el motor · "+rejected+" incompatibles descartados. "
-                            +"Esto no garantiza su efecto en el juego. Haz una copia de tu partida antes de activar un código.")
+                            +"Esto no garantiza su efecto en el juego. Haz una copia de tu partida antes de activar un código.\n\nFuente: "+provider.owner
+                            +(result.revision==null?"":" · "+result.revision.substring(0,Math.min(12,result.revision.length()))))
                         .setNegativeButton("Volver",null)
                         .setPositiveButton(admitted.isEmpty()?"Cerrar":"Ver códigos",(d,w)->{
                             if(!admitted.isEmpty()&&!linkControlsLocked())
-                                showCheatChoices(admitted,"Libretro · guardar apagados",false);
+                                showCheatChoices(admitted,result.heading(),false);
                         }).show();
                 });
             }))runOnUiThread(()->cheatCatalogBusy=false);
-        },"LibretroCheatCatalog").start();
+        },"CheatCatalogLookup").start();
     }
     private void browseCheatIndex(){
         final LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
@@ -448,7 +465,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(e.title+" · "+e.language+" · "+e.code)
             .setMessage(explanation).setNegativeButton("Volver",null)
             .setNeutralButton("Ver ficha en GameHacking",(d,w)->openCheatSource(e.source));
-        if(same)dialog.setPositiveButton("Buscar en Libretro",(d,w)->offerOnlineCheatCatalog());
+        if(same)dialog.setPositiveButton("Buscar en Libretro",(d,w)->offerOnlineCheatCatalog(CheatProviders.LIBRETRO));
         dialog.show();
     }
     private void openCheatSource(String url){

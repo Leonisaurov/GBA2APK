@@ -1,6 +1,6 @@
 # Trucos de catálogos externos
 
-**Trucos → Buscar trucos en Libretro** consulta el estado actual de [Libretro Database](https://github.com/libretro/libretro-database). Maker usa la misma revisión del proveedor para leer el índice No-Intro y descargar la colección. No incluye una lista de códigos mantenida a mano.
+**Trucos → Buscar trucos por proveedor → Libretro** consulta el estado actual de [Libretro Database](https://github.com/libretro/libretro-database). Maker usa la misma revisión del proveedor para leer el índice No-Intro y descargar la colección. No incluye una lista de códigos mantenida a mano.
 
 El índice se descarga entero y la comparación por SHA-1, CRC32, tamaño y código de cartucho se hace en el dispositivo. La app no envía esos datos ni tu ROM. Si encuentra coincidencia, GitHub recibe el nombre público de la edición en la ruta del archivo solicitado y los datos habituales de conexión; la interfaz pide confirmación antes de consultar.
 
@@ -13,3 +13,21 @@ Sigue disponible la importación de colecciones RetroArch (.cht), exportaciones 
 - En un catálogo local solo aparecen entradas de la edición exacta. No se transmiten archivos ni se activan códigos al importar.
 
 `catalog/cheats-v1.tsv` se conserva congelado por compatibilidad con Maker 0.1.11 y 0.1.12. Las versiones nuevas no lo consultan.
+
+### Registro de proveedores y MiSTer
+
+Cada proveedor define identificador, responsable, origen y consentimiento.
+Cada búsqueda conserva proveedor, edición exacta, revisión de origen y
+artefacto consultado. El núcleo del juego sigue rechazando códigos no
+admitidos y el guardado nunca activa un truco. Libretro sigue activo.
+
+MiSTer / GameHacking.org está registrado pero desactivado: falta aclarar
+el permiso de reutilización del catálogo y validar más operaciones. El
+modelo experimental **sin acceso a red ni al juego** comprueba sólo
+escrituras incondicionales de 1, 2 o 4 bytes con máscara contigua y
+dirección canónica EWRAM, según
+[las instrucciones del núcleo GBA de MiSTer](https://github.com/MiSTer-devel/GBA_MiSTer/blob/93790a023395bbd90e5eaf4dfb2cb5910afd55f5/rtl/gba_cheats.vhd).
+No admite instrucciones condicionales, máscaras disjuntas, IWRAM, ROM,
+registros de hardware, direcciones espejo ni metadatos no reconocidos.
+El arnés comprueba equivalencia byte a byte; esto **no** certifica que los
+códigos sean seguros para una partida, ni permite descargarlos/activarlos.
