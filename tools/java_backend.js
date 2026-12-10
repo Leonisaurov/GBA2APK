@@ -275,7 +275,7 @@ function irqTimerMmioCuts(blocks,rom,mixedTimerPrefix=false){
              (read&&ea!==0x04000100)))){ok=false;break;}
         const expression=read?`R[${rd}] = g.ldrh((R[${rb}] + ${disp}));`:
             half?`g.wh((R[${rb}] + ${disp}), (short)R[${rd}]);`:
-            `g.ww(((R[${rb}] + ${disp}) & ~0x3), R[${rd}]);`;
+            `g.ww((R[${rb}] + ${disp}), R[${rd}]);`;
         if(v!==expression){ok=false;break;}
         if(read)literal[rd]=null;
         if(!prefixStore){bounds.add(j);bounds.add(j+1);}
