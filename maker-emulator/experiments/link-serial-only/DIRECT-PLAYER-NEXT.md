@@ -58,3 +58,38 @@ sent for a raw Multi-Pak link. The linked games can themselves send game data.
    and no regression in ordinary single-player rendering, controller,
    audio, SRAM and state I/O. Very frequent handshakes may need tighter
    engineering than a per-transfer Wi-Fi round trip; no parity claim yet.
+
+## Native slice/queue increment
+
+`player/native/direct_link.[ch]` is a native component built into the two
+Player libraries but **not activated by the Player**. The boundary takes
+owner-thread operations only: attach a new generation, confirm peer mode,
+poll bounded outgoing typed events, admit validated incoming events,
+advance a bounded CPU slice, or cancel. It has no sockets, sleeps, clocks,
+JNI registration or Android permission code. A host parks at an SIO offer
+until its exact answer; duplicate, wrong-role, wrong-generation,
+wrong-round and bad-baud events do not advance it. Queue overflow ends the
+session rather than silently losing messages. Cancellation deschedules the
+custom event and clears the driver before the caller resumes solo.
+Do not use the in-memory event struct as a wire representation.
+
+The host test below executes the two distinct actual guest ROMs through
+this reusable component. Both finish two generations (exit/reentry without
+reset); combined frame publications are counted separately per Core and no
+virtual cycles pass over repeated WAIT calls. It also checks bounded queue
+overflow and aborting a scheduled completion without a fresh IRQ. The
+disabled path exercises the stock solo renderer, samples and SRAM on both
+sides; dormant Link plus two arm/cancel operations match all 12 frame
+buffers and the actual stereo PCM sample bytes exactly.
+
+    MGBA_SOURCE=/pinned/maker/mgba MGBA_HOST=/host/static/build \
+      GBA_LLVM=/path/to/ndk/llvm/bin \
+      bash player/native/tests/check-direct-link.sh
+
+Still required for a usable APK: the owner-thread JNI adapter, timed peer
+admission and event scheduling across independently advancing devices,
+authenticated transport, pending/live locks for speed/cheats/states,
+foreground lifecycle, and release-gate tests over Android. Cooperative
+cycle balancing in this proof is not a substitute for solving independent
+guest scheduling and real transport latency. Native test success does not
+mean Wi-Fi, Bluetooth or USB are connected.
