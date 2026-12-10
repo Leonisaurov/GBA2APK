@@ -82,6 +82,19 @@ El comando devuelve un error si uno de los casos ejecutados discrepa.
 
 ## Contratos adicionales de recursos
 
+El contrato de filtros delta de BIOS (SWI 0x16, 0x17 y 0x18) ejecuta
+instrucciones ARM y Thumb traducidas que reciben fuentes creadas en WRAM.
+Coteja el resultado, el entorno del destino y los registros con un
+oráculo independiente, ya sin el cartucho sintético. Verifica 24 casos
+de salida y 20 rechazos sin modificar los parámetros ni el destino.
+La matriz no requiere un emulador externo. Para cotejar también los
+24 casos válidos con el BIOS emulado de mGBA, se puede pasar la ruta
+de un núcleo libretro confiable como argumento a
+`node tools/tests/dynamic-bios-delta-differential.js`.
+No certifica temporización de hardware ni la admisión estática de
+recursos equivalentes cuando la fuente procede de la ROM.
+
+
 La fábrica coteja la lista cerrada de salidas Java con los archivos
 declarados por cada emisor. También verifica que las clases de recursos
 solo puedan emitirse al traducir sin cartucho y que no se acepten nombres

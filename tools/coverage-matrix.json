@@ -72,6 +72,7 @@
         "rooted-rom-literal-claims",
         "rooted-scalar-rom-loads",
         "rooted-arm-scaled-address",
+        "rooted-arm-right-shifted-address",
         "rooted-fastset-ownership",
         "rooted-fastset-detached-emitter",
         "rooted-fastset-detached-cli",
@@ -145,6 +146,7 @@
         "rooted-wram-transfer-proof",
         "rooted-wram-detached-cli",
         "executable-wram-timed-dma-overwrite",
+        "executable-wram-timed-checkpoint-boundary",
         "executable-ram",
         "cpuset-closed-flow",
         "audit-code-domains",
@@ -185,6 +187,7 @@
       "domain": "Tiles, maps, sprites, OAM, palettes, windows, scroll, decompression and glyph streams",
       "gates": [
         "detached-bios-bitunpack",
+        "detached-bios-delta-filters",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "bios-graphics",
@@ -245,6 +248,7 @@
         "irq",
         "mutable-irq",
         "keypad-irq",
+        "detached-keypad-selector-lanes",
         "timer-registers",
         "detached-timer-hot-cascade",
         "detached-vcount-irq-crossings",
@@ -361,6 +365,15 @@
       "node": "tools/tests/rooted-rom-literal-claims.js",
       "quick": true
     },
+    "rooted-arm-right-shifted-address": {
+      "node": "tools/tests/arm-rooted-right-shifted-address.js"
+    },
+    "executable-wram-timed-checkpoint-boundary": {
+      "node": "tools/tests/executable-wram-timed-checkpoint-boundary.js"
+    },
+    "detached-keypad-selector-lanes": {
+      "node": "tools/tests/detached-keypad-selector-lanes.js"
+    },
     "rooted-arm-scaled-address": {
       "node": "tools/tests/arm-rooted-scaled-address.js"
     },
@@ -372,6 +385,9 @@
     },
     "rooted-scalar-rom-loads": {
       "node": "tools/tests/rooted-scalar-rom-loads.js"
+    },
+    "detached-bios-delta-filters": {
+      "node": "tools/tests/dynamic-bios-delta-differential.js"
     },
     "detached-bios-bitunpack": {
       "node": "tools/tests/dynamic-bios-bitunpack-differential.js"
