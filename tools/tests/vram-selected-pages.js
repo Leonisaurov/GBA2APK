@@ -1,9 +1,9 @@
 "use strict";
 const fs=require("node:fs"),assert=require("node:assert/strict"),ROM=0x08000000,out=process.argv[2],
     crt=require("../crt-resource-audit"),model=require("../vram-tile-uploads").vramTileUploads;
-for(const [id,p,dest,v,bankSrc,index,tr,temp,n,sourceOffset] of [
-    [0,0x4a6,0x03002800,0x750,0xa00,0,1,3,96,32],
-    [1,0x568,0x02001100,0x820,0xbf0,3,5,6,160,116],
+for(const [id,reset,p,dest,v,bankSrc,index,tr,temp,n,sourceOffset] of [
+    [0,0x240,0x4a6,0x03002800,0x750,0xa00,0,1,3,96,32],
+    [1,0x2b0,0x568,0x02001100,0x820,0xbf0,3,5,6,160,116],
 ]){
     const b=fs.readFileSync(`${out}/decimal-${id}.gba`),table=0x1260,all=[0x1400,0x1680],
         target=0x06001000+id*0x200,tail=p+60,producers=[p+28,p+40],filler=p+20,slot=0x02000800,
@@ -15,6 +15,9 @@ for(const [id,p,dest,v,bankSrc,index,tr,temp,n,sourceOffset] of [
     // Use a nearby literal pool for the table switch and each setup.
     const cell=(p+0x152)&~3;
     w(v+8,dest+56);
+    // The base decimal fixture may have a Thumb setup prefix before p-2.
+    // Enter the new selected-page initializer directly after the shared DMA.
+    w(reset+0xb0,(ROM+p-2)|1);
     h(p-2,0x2000|index<<8);h(p,0x2802|index<<8);h(p+2,0xd900);jump(p+4,filler);
     lit(p+6,tr,cell,ROM+table);
     h(p+8,0x0080|index<<3|index);h(p+10,0x5800|index<<6|tr<<3|index);h(p+12,0x4687|index<<3);
