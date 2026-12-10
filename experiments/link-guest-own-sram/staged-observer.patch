@@ -1,0 +1,13 @@
+--- a/java/src/com/gba2apk/game/Game.java
++++ b/java/src/com/gba2apk/game/Game.java
+@@ -1139,7 +1139,10 @@
+         if(flash&&flashId&&off<2)return off==0 ? 0xc2 : save.length>65536 ? 0x09 : 0x1c;
+         return save[flashBank*65536+off]&255;
+     }
++    // JVM fixture only: observe every write attempt, even unchanged bytes.
++    transient java.util.function.IntConsumer linkBatteryWriteWitness;
+     private void saveWrite(int a,int val){
++        if(linkBatteryWriteWitness!=null)linkBatteryWriteWitness.accept(a);
+         if(serialEeprom)return;
+         int x=a&0xffff;val&=255;
+         if(!flash){save[x]=(byte)val;return;}

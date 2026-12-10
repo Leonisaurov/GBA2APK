@@ -1,0 +1,69 @@
+--- a/java/src/com/gba2apk/game/Game.java
++++ b/java/src/com/gba2apk/game/Game.java
+@@ -174,6 +174,58 @@
+         sioMultiplayer.writeSend(raw16(io,SIO_SEND));
+         sioSession=new MultiplayerSession(sioMultiplayer,child,mailbox);
+     }
++    private transient boolean subsetRenderedOutput;
++    void subsetRestoreReleasedVideo(){subsetRenderedOutput=true;}
++    boolean subsetDetached(){return sioMultiplayer==null&&sioSession==null;}
++    boolean subsetIdle(){
++        return subsetDetached()&&subsetRenderedOutput&&activeRaster==null&&!privateLeafFrame&&privateLeaf==null&&
++            checkpointProgram==null&&timedRamDma==null&&waitKind==0&&waitMask==0&&irqResume==0&&
++            pendingIwram==-1&&(preparedIwram==null||preparedIwram.isEmpty())&&
++            (missingIwram==null||missingIwram.isEmpty())&&typedDmaSrc==-1&&bootIrqSrc==-1&&
++            virtualCrtCode==null&&lockedCrtBank==null&&
++            paletteCopy==null&&tilesCopy==null&&printableText==null&&
++            afHead[0]==afTail[0]&&afHead[1]==afTail[1]&&
++            !flash&&!serialEeprom;
++    }
++    private boolean audioSubsetIdle(){
++        return subsetIdle()&&psgStream&&!squareOn[0]&&squareOn[1]&&!waveOn&&!noiseOn&&
++            afHead[0]==afTail[0]&&afHead[1]==afTail[1]&&
++            fifoRemaining[0]==0&&fifoRemaining[1]==0&&heldPcm[0]==0&&heldPcm[1]==0&&
++            raw16(io,0x80)==0x2277&&raw16(io,0x82)==0&&raw16(io,0x68)==0xc280&&
++            raw16(io,0x6c)==0x06b7&&raw16(io,0x84)==0x82&&raw16(io,0x88)==0x0200;
++    }
++    private static InstantSlots.CorruptSlotException badAudio(){
++        return new InstantSlots.CorruptSlotException("unsupported PSG state or queue");
++    }
++    private void validateAudioSubset()throws java.io.IOException{
++        if(!audioSubsetIdle()||squareLength[1]!=64||squareVolume[1]<0||squareVolume[1]>12||
++            squareEnvelope[1]<1||squareEnvelope[1]>2||squarePhase[1]<0||squarePhase[1]>7||
++            squareTicks[1]<0||squareTicks[1]>=5264||psgSampleTicks<0||psgSampleTicks>=512||
++            psgSamplesToSequencer<0||psgSamplesToSequencer>=64||psgSequencer<0||psgSequencer>7||
++            pcmHead-pcmTail<0||pcmHead-pcmTail>audio.length)throw badAudio();
++    }
++    void writeAudioSubset(java.io.DataOutputStream out)throws java.io.IOException{
++        synchronized(audio){
++            validateAudioSubset();
++            out.writeInt(squareLength[1]);out.writeInt(squareVolume[1]);out.writeInt(squareEnvelope[1]);
++            out.writeInt(squarePhase[1]);out.writeInt(squareTicks[1]);
++            out.writeInt(psgSampleTicks);out.writeInt(psgSamplesToSequencer);out.writeInt(psgSequencer);
++            int n=pcmHead-pcmTail;out.writeInt(n);
++            for(int i=0;i<n;i++)out.writeShort(audio[(pcmTail+i)&(audio.length-1)]);
++        }
++    }
++    void readAudioSubset(java.io.DataInputStream in)throws java.io.IOException{
++        // Fresh unpublished scratch instance only.
++        psgStream=squareOn[1]=true;
++        squareLength[1]=in.readInt();squareVolume[1]=in.readInt();squareEnvelope[1]=in.readInt();
++        squarePhase[1]=in.readInt();squareTicks[1]=in.readInt();
++        psgSampleTicks=in.readInt();psgSamplesToSequencer=in.readInt();psgSequencer=in.readInt();
++        int n=in.readInt();
++        if(n<0||n>audio.length)throw badAudio();
++        pcmTail=0;pcmHead=n;
++        validateAudioSubset();
++        for(int i=0;i<n;i++)audio[i]=in.readShort();
++    }
+     boolean multiplayerSessionLive(){return sioSession!=null&&sioSession.isLive();}
+     void detachMultiplayer(){
+         if(sioSession==null)return;
+@@ -194,6 +246,7 @@
+     private void stepFrame(int budget,boolean renderOutput) {
+         if (budget<1) throw new IllegalArgumentException("Presupuesto inválido");
+         revokePrivateLeaf();
++        if(renderOutput)subsetRenderedOutput=true;
+         int[] raster=renderOutput?new int[VISIBLE_COMPLETE+1]:null;
+         if(raster!=null)for(int bg=0;bg<2;bg++)for(int axis=0;axis<2;axis++)
+             raster[AFFINE_CURSOR+bg*2+axis]=affineReference(0x28+bg*16+axis*4);

@@ -1,0 +1,1073 @@
+{
+  "version": 1,
+  "scope": "Translator contracts independent of game titles. A test passes only when its process exits successfully. Coverage of a contract is not coverage of every ROM that may use it.",
+  "axes": [
+    {
+      "id": "android-playback-control",
+      "domain": "Frame ownership, foreground lifecycle and pause versus local link",
+      "gates": ["app-pause", "android-audio-contract", "instant-slot-storage"],
+      "open": ["Physical Android lifecycle, state slots, rewind and timing control"]
+    },
+    {
+      "id": "local-link",
+      "domain": "Two-console multiplayer register state and local transports, independently of the executable Android app",
+      "gates": ["link-multiplayer-core", "usb-wired-link", "usb-discovery", "link-transports", "link-session", "link-game", "link-diagnostic", "link-lifecycle-contract", "virtual-link", "link-attempt", "lan-discovery"],
+      "open": ["Bit-level timing, Android transport selection UI and physical two-device validation"]
+    },
+    {
+      "id": "instruction-encoding",
+      "domain": "ARM7TDMI v4T instruction encodings, mode switching, conditions and branch halves",
+      "gates": [
+        "instruction-inventory",
+        "thumb-sp-arithmetic",
+        "thumb-empty-stack-transfer",
+        "arm-predication",
+        "arm-predicated-adr-tail",
+        "arm-literal-pc-evidence",
+        "arm-literal-tagged-thumb",
+        "thumb-link-halves",
+        "sequential-rom-boundary",
+        "thumb-relift-link-boundary",
+        "conditional-link",
+        "arm-pc-immediate",
+        "arm-rotated-literals",
+        "arm-subword-literals",
+        "thumb-rotated-fields",
+        "pc-local-slots",
+        "pc-multi-slots",
+        "interworking"
+      ],
+      "open": [
+        "ARM 32-bit encoding families are sampled, not enumerated",
+        "reserved and unpredictable instructions, exceptional states and cycle-exact timing are not certified"
+      ]
+    },
+    {
+      "id": "instruction-execution",
+      "domain": "Registers, NZCV, ALU, multiply, loads/writes, lists, byte order and alignment",
+      "gates": [
+        "alu-oracle",
+        "multiply-oracle",
+        "bus-oracle",
+        "block-oracle",
+        "arm-block-runtime-parity",
+        "architectural-pc-dispatch",
+        "thumb-mov-pc-provenance",
+        "banked-register-transfers",
+        "psr-modes"
+      ],
+      "open": [
+        "coverage of architectural edge conditions is limited to the vectors exercised"
+      ]
+    },
+    {
+      "id": "code-and-data",
+      "domain": "Code discovery, PC-relative literals, indirect branches, initialized RAM and executable relocations",
+      "gates": [
+        "rooted-control-flow",
+        "architectural-pc-dispatch",
+        "thumb-mov-pc-provenance",
+        "static-frontier-summary",
+        "immutable-rom-ownership",
+        "rooted-rom-literal-claims",
+        "rooted-fastset-ownership",
+        "rooted-fastset-detached-emitter",
+        "rooted-fastset-detached-cli",
+        "rooted-fastset-arm-predicates",
+        "rooted-fastset-wram-isolation",
+        "generated-arm-edge-harness",
+        "static-audit",
+        "lazy-pointer-roots",
+        "rust-diagnostic-structure",
+        "audit-static-vs-runtime",
+        "audit-code-domains",
+        "literal-entry-overlaps",
+        "missing-audit-routes",
+        "reproducible-emission",
+        "reproducible-typed-resources",
+        "semantic-recovery-audit",
+        "guarded-memory",
+        "computed-thumb-register-targets",
+        "indirect-register-context",
+        "thumb-stack-provenance",
+        "relocated-holdouts",
+        "arm-dispatch",
+        "outlined-arm-dispatch",
+        "thumb-dispatch",
+        "pc-biased-thumb-dispatch",
+        "indexed-absolute-thumb-dispatch",
+        "scaled-before-bound-thumb-dispatch",
+        "relative-thumb-live-base",
+        "split-stack-thumb-dispatch",
+        "compact-action-lists",
+        "thumb-scene-methods",
+        "hsm-factory-vtable",
+        "thumb-gcc-branch-guards",
+        "inline-published-thumb-dispatch",
+        "semantic-ram-tables",
+        "thumb-callback-catalog",
+        "thumb-phase-chain",
+        "computed-bucket-vtables",
+        "thumb-enum-tables",
+        "thumb-delay-selector",
+        "iwram",
+        "memory-ranges",
+        "arm-inline-scalar",
+        "arm-derived-register-word",
+        "arm-derived-word",
+        "arm-derived-writeback",
+        "bounded-scalar-fields",
+        "string-pointer-copies",
+        "inline-allocated-ascii",
+        "reused-inline-ascii",
+        "retained-inline-ascii",
+        "uniform-allocated-scalars",
+        "scoped-string-copies",
+        "crt",
+        "nullable-crt-slot",
+        "crt-forwarder",
+        "thumb-crt-callbacks",
+        "constructor-arrays",
+        "world-layout",
+        "script-records",
+        "resource-contract"
+      ],
+      "open": [
+        "arbitrary indirect targets, mixed initialization tables and structures not proved from the input"
+      ]
+    },
+    {
+      "id": "executable-ram",
+      "domain": "ARM/Thumb code copied from ROM to IWRAM or EWRAM, exported entries, interworking and invalidation",
+      "gates": [
+        "rooted-wram-transfer-proof",
+        "rooted-wram-detached-cli",
+        "executable-ram",
+        "cpuset-closed-flow",
+        "audit-code-domains",
+        "table-executable-ram",
+        "normal-gamepak-probe",
+        "ordinary-cart-mode",
+        "classic-erased-slot",
+        "gbfs-archive-lookup",
+        "gbfs-member-lookup",
+        "gbfs-effect-catalog",
+        "gbfs-catalog-lists",
+        "maxmod-bank-header",
+        "decimal-pair-copy",
+        "wrapped-marker-copy",
+        "word-loop-executable-ram",
+        "ram-mixer-tables",
+        "ram-mixer-pcm",
+        "thumb-provenance",
+        "late-ram-copy",
+        "dma-ram-copy",
+        "dma-arm-stm",
+        "partial-crt-code-islands",
+        "stack-word-materialization",
+        "crt-semantic-admissions",
+        "crt-reentrancy",
+        "iwram",
+        "memory-ranges",
+        "crt-forwarder",
+        "resource-contract"
+      ],
+      "open": [
+        "arbitrary generated or self-modifying code, indirect destinations without proof, and unclassified data sharing a copied bank",
+        "other DMA modes, copies with unknown source, or different executable images sharing the same addresses are not proved"
+      ]
+    },
+    {
+      "id": "graphics-and-text",
+      "domain": "Tiles, maps, sprites, OAM, palettes, windows, scroll, decompression and glyph streams",
+      "gates": [
+        "detached-video-dma-immediate",
+        "detached-video-dma-blanking",
+        "bios-graphics",
+        "bios-visual-branches",
+        "bios-angles",
+        "stack-affine-q12",
+        "bitmap-affine",
+        "lcd-effects",
+        "obj-palette-variants",
+        "palette-large-frame",
+        "dynamic-bios-resources",
+        "forced-resource-variants",
+        "fastset-rgb-palette",
+        "string-consumer-literals",
+        "scoped-range-strings",
+        "glyph-advances",
+        "immutable-sprite-directory",
+        "tagged-slice-descriptors",
+        "paired-tile-layout-tables",
+        "tile-upload-dimensions",
+        "packed-slice-tiles",
+        "packed-tile-pair-copy",
+        "bgr555-partial-palette",
+        "palette-dual-view-quota",
+        "scanline-bgr555",
+        "visible-affine-boundary",
+        "paired-obj-pages",
+        "owned-obj-pages",
+        "neighbor-tile-catalog",
+        "ram-packed-obj-dma",
+        "rolling-bgr555",
+        "paired-pram-colors",
+        "settings-vram-tile",
+        "tagged-renderer-row-atlas",
+        "vram-tile-uploads",
+        "vram-tile-pointer-tables",
+        "vram-tile-atlas",
+        "vram-selected-pages",
+        "vram-tile-dispatch",
+        "mono-glyphs",
+        "arm-nul-glyph",
+        "packed-glyphs",
+        "menu-option-rows",
+        "window-border-tiles",
+        "resource-contract"
+      ],
+      "open": [
+        "not all GBA rendering modes, effects, formats or frame timings are verified"
+      ]
+    },
+    {
+      "id": "audio-and-io",
+      "domain": "Key input, IRQ, timers, DMA, PSG, PCM, sequences, waveforms and sample loading",
+      "gates": [
+        "detached-video-dma-immediate",
+        "detached-video-dma-blanking",
+        "public-demo",
+        "irq",
+        "mutable-irq",
+        "keypad-irq",
+        "timer-registers",
+        "timed-dma",
+        "timed-dma-core",
+        "affine-dma-resource-audit",
+        "affine-line-latch",
+        "visible-affine-cpu-model",
+        "cpu-checkpoint-core",
+        "generated-cpu-checkpoints",
+        "bios-reset",
+        "bios-sound-reset",
+        "bios-serial-reset",
+        "bios-low-power",
+        "square-psg",
+        "mp2k-dpcm-tail-bounds",
+        "paired-fifo-offsets",
+        "ram-mixer-pcm",
+        "resource-contract"
+      ],
+      "open": [
+        "cycle-accurate IRQ/DMA/APU behavior and all audio engines are not certified"
+      ]
+    },
+    {
+      "id": "persistence",
+      "domain": "Save media, bounded flash structures, reloading from disk and exact frame checkpoints",
+      "gates": [
+        "generated-arm-edge-harness",
+        "detached-video-dma-blanking",
+        "save-media",
+        "battery-durability-prototype",
+        "eeprom-media",
+        "save-media-evidence",
+        "managed-sram-descriptors",
+        "midframe-hardware-replay",
+        "checkpoint",
+        "resource-contract"
+      ],
+      "open": [
+        "EEPROM ready timing is approximate and compiler detection requires its SDK marker",
+        "save and reload in a synthetic test are not equivalent to a game's own save flow"
+      ]
+    },
+    {
+      "id": "runtime-without-rom",
+      "domain": "Detached execution, automatic profiles, generated Java parity and rejection of unclassified reads",
+      "gates": [
+        "rooted-wram-detached-cli",
+        "rooted-fastset-detached-cli",
+        "rooted-fastset-arm-predicates",
+        "rooted-fastset-wram-isolation",
+        "detached-video-dma-immediate",
+        "detached-video-dma-blanking",
+        "checkpoint",
+        "coverage-journal",
+        "compiler-module-closure",
+        "synthetic-apk-layout",
+        "relocated-holdouts",
+        "record-cursors",
+        "recovered-detached",
+        "detached-no-opcode-fallback",
+        "resource-contract"
+      ],
+      "open": [
+        "Synthetic layout checks and JVM execution; actual app packaging, installation and Android UX are not part of this suite"
+      ]
+    }
+  ],
+  "gates": {
+    "rooted-fastset-ownership": {
+      "node": "tools/tests/rooted-bios-fastset-copy.js",
+      "quick": true
+    },
+    "rooted-fastset-detached-emitter": {
+      "node": "tools/tests/rooted-fastset-java.js"
+    },
+    "rooted-fastset-detached-cli": {
+      "node": "tools/tests/rooted-fastset-cli-integration.js"
+    },
+    "rooted-fastset-arm-predicates": {
+      "node": "tools/tests/rooted-fastset-predicate.js"
+    },
+    "rooted-fastset-wram-isolation": {
+      "node": "tools/tests/rooted-fastset-wram-combination.js",
+      "quick": true
+    },
+    "bios-serial-reset": {
+      "bash": "java/check-bios-serial-reset.sh"
+    },
+    "bios-sound-reset": {
+      "bash": "java/check-bios-sound-reset.sh"
+    },
+    "thumb-mov-pc-provenance": {
+      "node": "tools/tests/thumb-mov-pc-provenance.js"
+    },
+    "architectural-pc-dispatch": {
+      "node": "tools/tests/pc-self-flow.js"
+    },
+    "rooted-control-flow": {
+      "node": "tools/tests/rooted-rom-cfg.js",
+      "quick": true
+    },
+    "static-frontier-summary": {
+      "node": "tools/tests/aot-frontier-summary.js",
+      "quick": true
+    },
+    "immutable-rom-ownership": {
+      "node": "tools/tests/typed-immutable-rom-ledger.js",
+      "quick": true
+    },
+    "rooted-rom-literal-claims": {
+      "node": "tools/tests/rooted-rom-literal-claims.js",
+      "quick": true
+    },
+    "rooted-wram-transfer-proof": {
+      "node": "tools/tests/aot-fragmented-wram-install.js",
+      "quick": true
+    },
+    "rooted-wram-detached-cli": {
+      "node": "tools/tests/staged-rooted-wram.js"
+    },
+    "generated-arm-edge-harness": {
+      "node": "tools/tests/generated-arm-edge-frames.js"
+    },
+    "detached-video-dma-immediate": {
+      "node": "tools/tests/detached-immediate-video-dma.js"
+    },
+    "detached-video-dma-blanking": {
+      "node": "tools/tests/detached-hblank-video-dma.js"
+    },
+    "fastset-rgb-palette": {
+      "bash": "java/check-fastset-rgb-palette.sh",
+      "quick": true
+    },
+    "affine-dma-resource-audit": {
+      "node": "tools/tests/arm-dma-affine-ramp.js",
+      "quick": true
+    },
+    "battery-durability-prototype": {
+      "bash": "java/check-battery-save-order.sh",
+      "quick": true
+    },
+    "synthetic-apk-layout": {
+      "bash": "java/check-synthetic-apk-layout.sh",
+      "quick": true
+    },
+    "rust-diagnostic-structure": {
+      "node": "tools/tests/rust-diagnostic-location.js",
+      "quick": true
+    },
+    "scaled-before-bound-thumb-dispatch": {
+      "bash": "java/check-scaled-before-bound-thumb-dispatch.sh",
+      "quick": true
+    },
+    "split-stack-thumb-dispatch": {
+      "bash": "java/check-split-stack-thumb-dispatch.sh",
+      "quick": true
+    },
+    "relative-thumb-live-base": {
+      "bash": "java/check-relative-thumb-base-shared.sh",
+      "quick": true
+    },
+    "sequential-rom-boundary": {
+      "bash": "java/check-sequential-rom-boundary.sh",
+      "quick": true
+    },
+    "arm-literal-tagged-thumb": {
+      "node": "tools/tests/arm-literal-tagged-thumb.js",
+      "quick": true
+    },
+    "arm-literal-pc-evidence": {
+      "node": "tools/tests/arm-literal-pc-evidence.js",
+      "quick": true
+    },
+    "arm-predicated-adr-tail": {
+      "bash": "java/check-arm-predicated-adr-tail.sh",
+      "quick": true
+    },
+    "lazy-pointer-roots": {
+      "node": "tools/tests/lazy-pointer-roots.js",
+      "quick": true
+    },
+    "missing-audit-routes": {
+      "node": "tools/tests/missing-audit-routes.js",
+      "quick": true
+    },
+    "literal-entry-overlaps": {
+      "node": "tools/tests/literal-entry-overlaps.js",
+      "quick": true
+    },
+    "audit-static-vs-runtime": {
+      "bash": "java/check-audit-evidence.sh",
+      "quick": true
+    },
+    "audit-code-domains": {
+      "bash": "java/check-code-domains-audit.sh",
+      "quick": true
+    },
+    "stack-affine-q12": {
+      "node": "tools/tests/q12-sine.js",
+      "quick": true
+    },
+    "neighbor-tile-catalog": {
+      "bash": "java/check-neighbor-tile-catalog.sh",
+      "quick": true
+    },
+    "owned-obj-pages": {
+      "bash": "java/check-owned-page-catalog.sh",
+      "quick": true
+    },
+    "ram-packed-obj-dma": {
+      "bash": "java/check-ram-packed-obj-dma.sh",
+      "quick": true
+    },
+    "compact-action-lists": {
+      "bash": "java/check-compact-action-lists.sh",
+      "quick": true
+    },
+    "visible-affine-boundary": {
+      "bash": "java/check-visible-affine-boundary.sh",
+      "quick": true
+    },
+    "mp2k-dpcm-tail-bounds": {
+      "node": "tools/tests/mp2k-dpcm-tail-bounds.js",
+      "quick": true
+    },
+    "midframe-hardware-replay": {
+      "bash": "java/check-midframe-hardware-replay.sh",
+      "quick": true
+    },
+    "thumb-stack-provenance": {
+      "node": "tools/tests/stack-provenance/verify-shape.js",
+      "quick": true
+    },
+    "indirect-register-context": {
+      "node": "tools/tests/indirect-context.js",
+      "quick": true
+    },
+    "computed-thumb-register-targets": {
+      "bash": "java/check-computed-thumb-register-targets.sh"
+    },
+    "guarded-memory": {
+      "node": "tools/tests/guarded-memory.js",
+      "quick": true
+    },
+    "coverage-journal": {
+      "node": "tools/tests/coverage-journal.js",
+      "quick": true
+    },
+    "compiler-module-closure": {
+      "bash": "factory/check-module-closure.sh",
+      "quick": true
+    },
+    "android-audio-contract": {
+      "bash": "java/check-android-audio-contract.sh",
+      "quick": true
+    },
+    "instant-slot-storage": {
+      "bash": "java/check-instant-slots.sh",
+      "quick": true
+    },
+    "app-pause": {
+      "bash": "java/check-app-pause.sh",
+      "quick": true
+    },
+    "link-multiplayer-core": {
+      "bash": "java/check-link-multiplayer-core.sh",
+      "quick": true
+    },
+    "virtual-link": {
+      "bash": "java/check-virtual-link.sh",
+      "quick": true
+    },
+    "lan-discovery": {
+      "bash": "java/check-lan-discovery.sh",
+      "quick": true
+    },
+    "link-attempt": {
+      "bash": "java/check-link-attempt.sh",
+      "quick": true
+    },
+    "usb-discovery": {
+      "bash": "java/check-usb-discovery.sh",
+      "quick": true
+    },
+    "link-lifecycle-contract": {
+      "bash": "java/check-link-lifecycle-contract.sh",
+      "quick": true
+    },
+    "link-diagnostic": {
+      "bash": "java/check-link-diagnostic.sh",
+      "quick": true
+    },
+    "link-game": {
+      "bash": "java/check-link-game.sh",
+      "quick": true
+    },
+    "link-session": {
+      "bash": "java/check-link-session.sh",
+      "quick": true
+    },
+    "link-transports": {
+      "bash": "java/check-link-transports.sh",
+      "quick": true
+    },
+    "usb-wired-link": {
+      "bash": "java/check-wired-link.sh",
+      "quick": true
+    },
+    "arm-predication": {
+      "bash": "java/check-arm-predication.sh",
+      "quick": true
+    },
+    "thumb-empty-stack-transfer": {
+      "bash": "java/check-thumb-empty-stack-transfer.sh",
+      "quick": true
+    },
+    "thumb-sp-arithmetic": {
+      "bash": "java/check-thumb-sp-arithmetic.sh",
+      "quick": true
+    },
+    "instruction-inventory": {
+      "node": "tools/tests/arm7tdmi-coverage.js",
+      "quick": true
+    },
+    "thumb-relift-link-boundary": {
+      "bash": "java/check-thumb-relift-link-boundary.sh",
+      "quick": true
+    },
+    "thumb-link-halves": {
+      "bash": "java/check-thumb-link-halves.sh",
+      "quick": true
+    },
+    "pc-multi-slots": {
+      "bash": "java/check-pc-multi-slots.sh"
+    },
+    "pc-local-slots": {
+      "bash": "java/check-pc-local-slots.sh"
+    },
+    "semantic-recovery-audit": {
+      "node": "tools/tests/semantic-recovery-audit.js",
+      "quick": true
+    },
+    "reproducible-typed-resources": {
+      "bash": "java/check-reproducible-resources.sh",
+      "quick": true
+    },
+    "visible-affine-cpu-model": {
+      "bash": "java/check-visible-affine-cpu.sh",
+      "quick": true
+    },
+    "reproducible-emission": {
+      "bash": "java/check-reproducible-emission.sh",
+      "quick": true
+    },
+    "thumb-rotated-fields": {
+      "bash": "java/check-thumb-rotated-fields.sh",
+      "quick": true
+    },
+    "arm-subword-literals": {
+      "bash": "java/check-arm-subword-literals.sh",
+      "quick": true
+    },
+    "arm-rotated-literals": {
+      "bash": "java/check-arm-rotated-literals.sh",
+      "quick": true
+    },
+    "arm-pc-immediate": {
+      "bash": "java/check-arm-pc-immediate.sh",
+      "quick": true
+    },
+    "conditional-link": {
+      "bash": "java/check-arm-conditional-link.sh"
+    },
+    "interworking": {
+      "bash": "java/check-arm-startup-interworking.sh"
+    },
+    "alu-oracle": {
+      "bash": "java/check-detached-alu.sh",
+      "quick": true
+    },
+    "multiply-oracle": {
+      "bash": "java/check-detached-multiply.sh"
+    },
+    "bus-oracle": {
+      "bash": "java/check-detached-bus.sh",
+      "quick": true
+    },
+    "arm-block-runtime-parity": {
+      "bash": "java/check-arm-block-runtime-parity.sh",
+      "quick": true
+    },
+    "block-oracle": {
+      "bash": "java/check-detached-block.sh"
+    },
+    "banked-register-transfers": {
+      "bash": "java/check-banked-transfers.sh",
+      "quick": true
+    },
+    "psr-modes": {
+      "bash": "java/check-psr-vectors.sh",
+      "quick": true
+    },
+    "static-audit": {
+      "bash": "java/check-static-audit.sh"
+    },
+    "outlined-arm-dispatch": {
+      "bash": "java/check-outlined-arm-dispatch.sh"
+    },
+    "arm-dispatch": {
+      "bash": "java/check-local-arm-dispatch.sh"
+    },
+    "thumb-phase-chain": {
+      "bash": "java/check-thumb-phase-chain.sh"
+    },
+    "inline-published-thumb-dispatch": {
+      "bash": "tools/tests/check-inline-published-thumb-dispatch.sh",
+      "quick": true
+    },
+    "semantic-ram-tables": {
+      "bash": "java/check-semantic-ram-tables.sh",
+      "quick": true
+    },
+    "thumb-gcc-branch-guards": {
+      "bash": "java/check-thumb-gcc-branch-guards.sh",
+      "quick": true
+    },
+    "thumb-scene-methods": {
+      "node": "tools/tests/thumb-scene-methods.js",
+      "quick": true
+    },
+    "hsm-factory-vtable": {
+      "node": "tools/tests/hsm-factory-vtable.js",
+      "quick": true
+    },
+    "indexed-absolute-thumb-dispatch": {
+      "bash": "java/check-indexed-absolute-thumb-dispatch.sh"
+    },
+    "pc-biased-thumb-dispatch": {
+      "bash": "java/check-pc-biased-thumb-dispatch.sh"
+    },
+    "thumb-dispatch": {
+      "bash": "java/check-local-thumb-dispatch.sh"
+    },
+    "iwram": {
+      "bash": "java/check-iwram.sh"
+    },
+    "paired-fifo-offsets": {
+      "bash": "java/check-paired-fifo-offsets.sh",
+      "quick": true
+    },
+    "vram-tile-dispatch": {
+      "bash": "java/check-vram-tile-dispatch.sh",
+      "quick": true
+    },
+    "vram-selected-pages": {
+      "bash": "java/check-vram-selected-pages.sh",
+      "quick": true
+    },
+    "vram-tile-atlas": {
+      "bash": "java/check-vram-tile-atlas.sh"
+    },
+    "vram-tile-pointer-tables": {
+      "bash": "java/check-vram-tile-pointer-tables.sh"
+    },
+    "vram-tile-uploads": {
+      "bash": "java/check-vram-tile-uploads.sh"
+    },
+    "rolling-bgr555": {
+      "node": "tools/tests/rolling-bgr555.js",
+      "quick": true
+    },
+    "paired-pram-colors": {
+      "node": "tools/tests/paired-pram-colors.js",
+      "quick": true
+    },
+    "settings-vram-tile": {
+      "node": "tools/tests/settings-vram-tile.js",
+      "quick": true
+    },
+    "tagged-renderer-row-atlas": {
+      "bash": "tools/tests/check-tagged-renderer-row-atlas.sh",
+      "quick": true
+    },
+    "scanline-bgr555": {
+      "node": "tools/tests/scanline-bgr555.js",
+      "quick": true
+    },
+    "paired-obj-pages": {
+      "node": "tools/tests/paired-obj-pages.js",
+      "quick": true
+    },
+    "palette-dual-view-quota": {
+      "node": "tools/tests/palette-dual-view-quota.js",
+      "quick": true
+    },
+    "bgr555-partial-palette": {
+      "bash": "java/check-bgr555-partial-palette.sh"
+    },
+    "packed-tile-pair-copy": {
+      "bash": "java/check-packed-tile-pair-copy.sh"
+    },
+    "packed-slice-tiles": {
+      "bash": "java/check-packed-slice-tiles.sh",
+      "quick": true
+    },
+    "tile-upload-dimensions": {
+      "bash": "java/check-tile-upload-dimensions.sh",
+      "quick": true
+    },
+    "paired-tile-layout-tables": {
+      "bash": "java/check-paired-tile-layout-tables.sh",
+      "quick": true
+    },
+    "tagged-slice-descriptors": {
+      "bash": "java/check-tagged-slice-descriptors.sh",
+      "quick": true
+    },
+    "scoped-range-strings": {
+      "node": "tools/tests/scoped-range-strings.js",
+      "quick": true
+    },
+    "glyph-advances": {
+      "node": "tools/tests/glyph-advances.js",
+      "quick": true
+    },
+    "immutable-sprite-directory": {
+      "bash": "tools/tests/check-sprite-directory-immutable.sh",
+      "quick": true
+    },
+    "string-consumer-literals": {
+      "bash": "java/check-string-consumer-literals.sh",
+      "quick": true
+    },
+    "scoped-string-copies": {
+      "bash": "java/check-scoped-string-copies.sh",
+      "quick": true
+    },
+    "uniform-allocated-scalars": {
+      "bash": "java/check-uniform-allocated-scalars.sh"
+    },
+    "retained-inline-ascii": {
+      "bash": "java/check-retained-inline-ascii.sh"
+    },
+    "reused-inline-ascii": {
+      "bash": "java/check-reused-inline-ascii.sh"
+    },
+    "inline-allocated-ascii": {
+      "bash": "java/check-inline-allocated-ascii.sh"
+    },
+    "string-pointer-copies": {
+      "bash": "java/check-string-pointer-copies.sh",
+      "quick": true
+    },
+    "bounded-scalar-fields": {
+      "bash": "java/check-bounded-scalar-fields.sh",
+      "quick": true
+    },
+    "arm-derived-word": {
+      "bash": "java/check-arm-derived-word.sh",
+      "quick": true
+    },
+    "arm-derived-writeback": {
+      "bash": "java/check-arm-derived-writeback.sh",
+      "quick": true
+    },
+    "arm-derived-register-word": {
+      "bash": "java/check-arm-derived-register-word.sh",
+      "quick": true
+    },
+    "arm-inline-scalar": {
+      "bash": "java/check-arm-inline-scalar.sh"
+    },
+    "memory-ranges": {
+      "bash": "java/check-memory-range-startup.sh"
+    },
+    "nullable-crt-slot": {
+      "bash": "java/check-nullable-crt-slot.sh",
+      "quick": true
+    },
+    "crt": {
+      "bash": "java/check-typed-crt.sh"
+    },
+    "thumb-crt-callbacks": {
+      "bash": "java/check-thumb-crt-callbacks.sh"
+    },
+    "crt-forwarder": {
+      "bash": "java/check-typed-crt-forwarder.sh"
+    },
+    "lcd-effects": {
+      "bash": "java/check-lcd-effects.sh",
+      "quick": true
+    },
+    "palette-large-frame": {
+      "bash": "java/check-palette-large-frame.sh"
+    },
+    "obj-palette-variants": {
+      "bash": "java/check-object-palette-variants.sh",
+      "quick": true
+    },
+    "forced-resource-variants": {
+      "bash": "java/check-forced-resource-variants.sh",
+      "quick": true
+    },
+    "bitmap-affine": {
+      "bash": "java/check-bitmap-affine.sh"
+    },
+    "bios-angles": {
+      "bash": "java/check-bios-angles.sh",
+      "quick": true
+    },
+    "bios-visual-branches": {
+      "bash": "java/check-bios-visual-branches.sh",
+      "quick": true
+    },
+    "bios-graphics": {
+      "bash": "java/check-bios-visual.sh"
+    },
+    "window-border-tiles": {
+      "bash": "java/check-window-border-tiles.sh"
+    },
+    "menu-option-rows": {
+      "bash": "java/check-menu-option-rows.sh"
+    },
+    "packed-glyphs": {
+      "bash": "java/check-packed-glyphs.sh"
+    },
+    "arm-nul-glyph": {
+      "bash": "java/check-arm-nul-glyph.sh"
+    },
+    "mono-glyphs": {
+      "bash": "java/check-mono-glyph.sh"
+    },
+    "public-demo": {
+      "bash": "java/test.sh",
+      "quick": true
+    },
+    "mutable-irq": {
+      "bash": "java/check-mutable-irq.sh",
+      "quick": true
+    },
+    "irq": {
+      "bash": "java/check-irq-bootstrap.sh"
+    },
+    "bios-low-power": {
+      "bash": "java/check-bios-low-power.sh",
+      "quick": true
+    },
+    "bios-reset": {
+      "bash": "java/check-bios-reset.sh",
+      "quick": true
+    },
+    "keypad-irq": {
+      "bash": "java/check-keypad-irq.sh",
+      "quick": true
+    },
+    "timer-registers": {
+      "bash": "java/check-timer-registers.sh",
+      "quick": true
+    },
+    "generated-cpu-checkpoints": {
+      "bash": "java/check-generated-cpu-checkpoints.sh",
+      "quick": true
+    },
+    "cpu-checkpoint-core": {
+      "bash": "java/check-cpu-checkpoint-core.sh",
+      "quick": true
+    },
+    "affine-line-latch": {
+      "bash": "java/check-affine-line-latch.sh",
+      "quick": true
+    },
+    "timed-dma-core": {
+      "bash": "java/check-timed-dma-core.sh",
+      "quick": true
+    },
+    "timed-dma": {
+      "bash": "java/check-timed-dma.sh",
+      "quick": true
+    },
+    "square-psg": {
+      "bash": "java/check-psg-square.sh"
+    },
+    "save-media": {
+      "bash": "java/check-detached-save-media.sh"
+    },
+    "checkpoint": {
+      "bash": "java/test-checkpoint.sh",
+      "quick": true
+    },
+    "record-cursors": {
+      "bash": "java/check-record-cursor.sh"
+    },
+    "detached-no-opcode-fallback": {
+      "bash": "java/check-detached-no-opcode-fallback.sh",
+      "quick": true
+    },
+    "recovered-detached": {
+      "bash": "java/check-recovered-detached.sh"
+    },
+    "world-layout": {
+      "bash": "java/check-world-layout.sh",
+      "quick": true
+    },
+    "script-records": {
+      "node": "tools/tests/script-records.js",
+      "quick": true
+    },
+    "resource-contract": {
+      "bash": "factory/check-compiler-contract.sh"
+    },
+    "dynamic-bios-resources": {
+      "bash": "java/check-dynamic-bios-resources.sh"
+    },
+    "relocated-holdouts": {
+      "bash": "java/check-relocated-holdouts.sh",
+      "quick": true
+    },
+    "managed-sram-descriptors": {
+      "bash": "java/check-managed-sram-descriptors.sh"
+    },
+    "save-media-evidence": {
+      "node": "tools/tests/save-media-evidence.js",
+      "quick": true
+    },
+    "eeprom-media": {
+      "bash": "java/check-eeprom.sh"
+    },
+    "executable-ram": {
+      "bash": "java/check-executable-ram.sh",
+      "quick": true
+    },
+    "cpuset-closed-flow": {
+      "bash": "java/check-cpuset-bank.sh",
+      "quick": true
+    },
+    "computed-bucket-vtables": {
+      "bash": "java/check-computed-bucket-vtables.sh",
+      "quick": true
+    },
+    "thumb-callback-catalog": {
+      "node": "tools/tests/thumb-callback-catalog.js",
+      "quick": true
+    },
+    "thumb-delay-selector": {
+      "node": "tools/tests/thumb-delay-selector.js",
+      "quick": true
+    },
+    "thumb-enum-tables": {
+      "node": "tools/tests/thumb-enum-tables.js",
+      "quick": true
+    },
+    "wrapped-marker-copy": {
+      "bash": "java/check-wrapped-marker-copy.sh"
+    },
+    "decimal-pair-copy": {
+      "bash": "java/check-decimal-pair-copy.sh"
+    },
+    "maxmod-bank-header": {
+      "bash": "java/check-maxmod-bank-header.sh"
+    },
+    "gbfs-catalog-lists": {
+      "bash": "java/check-gbfs-catalog-lists.sh"
+    },
+    "gbfs-effect-catalog": {
+      "bash": "java/check-gbfs-effect-catalog.sh"
+    },
+    "gbfs-member-lookup": {
+      "bash": "java/check-gbfs-member-lookup.sh"
+    },
+    "gbfs-archive-lookup": {
+      "bash": "java/check-gbfs-archive-lookup.sh"
+    },
+    "classic-erased-slot": {
+      "bash": "java/check-classic-erased-slot.sh"
+    },
+    "ordinary-cart-mode": {
+      "bash": "java/check-ordinary-cart-mode.sh"
+    },
+    "normal-gamepak-probe": {
+      "bash": "java/check-normal-gamepak-probe.sh"
+    },
+    "table-executable-ram": {
+      "bash": "java/check-crt-executable-banks.sh"
+    },
+    "crt-reentrancy": {
+      "bash": "java/check-crt-reentrancy.sh",
+      "quick": true
+    },
+    "crt-semantic-admissions": {
+      "bash": "java/check-crt-semantic-admissions.sh",
+      "quick": true
+    },
+    "stack-word-materialization": {
+      "bash": "java/check-stack-word-materialization.sh",
+      "quick": true
+    },
+    "partial-crt-code-islands": {
+      "bash": "java/check-partial-crt-code-islands.sh",
+      "quick": true
+    },
+    "constructor-arrays": {
+      "bash": "java/check-constructor-arrays.sh",
+      "quick": true
+    },
+    "ram-mixer-pcm": {
+      "bash": "java/check-ram-mixer-pcm.sh"
+    },
+    "ram-mixer-tables": {
+      "bash": "java/check-ram-mixer-tables.sh",
+      "quick": true
+    },
+    "word-loop-executable-ram": {
+      "bash": "java/check-crt-word-copy.sh",
+      "quick": true
+    },
+    "dma-ram-copy": {
+      "bash": "java/check-dma-ram-copy.sh"
+    },
+    "dma-arm-stm": {
+      "bash": "java/check-dma-arm-stm.sh"
+    },
+    "thumb-provenance": {
+      "node": "tools/tests/thumb-provenance.js"
+    },
+    "late-ram-copy": {
+      "bash": "java/check-late-ram-copy.sh",
+      "quick": true
+    }
+  }
+}

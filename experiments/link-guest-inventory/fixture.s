@@ -1,0 +1,67 @@
+.syntax unified
+.cpu arm7tdmi
+.arm
+.global _start
+_start: b boot
+.org 0xb2
+.byte 0x96
+.org 0xc0
+boot:
+    mov r8,#0x02000000
+    mov r4,#100
+    str r4,[r8]
+    ldr r1,sioctrl
+    strh r0,[r1,#2]            @ SEND, actual guest write
+    strh r2,[r1]               @ set multiplayer mode/IRQ
+    b poll
+poll:
+    ldrh r3,[r1]
+    tst r3,#0x40
+    bne error
+    tst r3,#0x80
+    bne poll
+    tst r3,#8
+    beq poll
+    ldr r9,ifreg
+    ldrh r4,[r9]
+    tst r4,#0x80
+    beq maybe_start
+    ldr r7,slots
+    ldrh r5,[r7]                @ parent's guest-visible slot
+    ldrh r6,[r7,#2]             @ child's guest-visible slot
+    ldr r10,empty
+    cmp r5,r10
+    beq error
+    cmp r6,r10
+    beq error
+    tst r3,#4                   @ choose the other player's payload
+    moveq r4,r6
+    movne r4,r5
+    ldr r3,[r8]
+    add r3,r3,r4
+    str r3,[r8]                 @ guest-applied semantic inventory
+    mov r3,#1
+    str r3,[r8,#4]              @ confirmed exchange marker
+    mov r3,#0x80
+    strh r3,[r9]                @ acknowledge SIO IF
+    b done
+maybe_start:
+    tst r3,#4                   @ only parent can start
+    bne poll
+    ldrh r7,[r1,#8]              @ KEYINPUT
+    tst r7,#1                    @ A is active low
+    bne poll
+    orr r2,r2,#0x80
+    strh r2,[r1]                 @ translated parent requests round
+    b poll
+done:
+    b done
+error:
+    mov r3,#0x2a
+    str r3,[r8,#8]
+    b done
+.align 2
+sioctrl: .word 0x04000128
+slots:   .word 0x04000120
+ifreg:   .word 0x04000202
+empty:   .word 0x0000ffff

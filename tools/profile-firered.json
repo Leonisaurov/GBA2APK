@@ -1,0 +1,28 @@
+{
+  "seeds": [
+    { "addr": "0x08000248", "thumb": false },
+    { "addr": "0x08000738", "thumb": true },
+    "0x080003a5",
+    "0x081e3bf1",
+    {
+      "addr": "0x081e3bf2",
+      "thumb": true
+    }
+  ],
+  "relocations": [
+    {
+      "note": "IntrMain (ARM). El bucle de arranque en 0x080005d4 escribe 0x03003580 y la tabla de 0x080006ec dice (0x08000248 -> 0x03003580). El dispatcher para ahí con UNDEF=1. Ojo: 0x081e9f98 es TABLA de punteros, no código — clonar desde ella no cubre esta región.",
+      "rom": "0x08000248",
+      "iwram": "0x03003580",
+      "len": "0x600",
+      "thumb": false
+    },
+    {
+      "note": "CpuSet (SWI 0x0B) observado escribiendo 0x030028e0..0x03002b1a desde PC=0x081e3bd4, fuente 0x081dc114.",
+      "rom": "0x081dc114",
+      "iwram": "0x030028e0",
+      "len": "0x400",
+      "thumb": true
+    }
+  ]
+}

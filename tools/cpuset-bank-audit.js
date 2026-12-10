@@ -1,0 +1,695 @@
+"use strict";
+const find=require("./halfword-candidates"),{translateARM,translateThumb}=require("./arm.js");
+const ROM=0x08000000,IWRAM=0x03000000,VECTOR=0x03007ffc;
+const signed=(n,b)=>(n<<(32-b))>>(32-b);
+
+// Prove that every path in a small, in-bank control-flow graph stays in
+// that graph forever. Do not infer this from padding, names, or a single
+// backward branch. Calls, memory, indirect transfers and unknown opcodes
+// are deliberately outside this proof.
+function closedLocalLoop(rom,start,end,entry,thumb){
+    const pending=[[entry,thumb]],seen=new Set();
+    while(pending.length){
+        const [pc,t]=pending.pop(),key=pc*2+Number(t),width=t?2:4;
+        if(seen.has(key))continue;
+        if(seen.size===64||pc<start||pc+width>end||(pc&(width-1)))return false;
+        seen.add(key);
+        if(t){
+            const op=rom.readUInt16LE(pc);
+            if((op&0xf800)===0xe000)pending.push([pc+4+2*signed(op&2047,11),t]);
+            else if((op&0xf000)===0xd000&&((op>>>8)&15)<14)
+                pending.push([pc+4+2*signed(op&255,8),t],[pc+2,t]);
+            else if(op===0x4778)pending.push([(pc+4)&~3,false]);
+            else if(op===0x46ff)pending.push([pc+4,true]); // MOV PC,PC keeps Thumb and the halfword phase
+            else if(op<0x4000||op===0x46c0)pending.push([pc+2,t]);
+            else return false;
+        }else{
+            const op=rom.readUInt32LE(pc),cond=op>>>28;
+            // Exact ARM no-op or unpredicated BX of the +8 pipeline PC.
+            // Neither changes registers (except PC) or the instruction set.
+            if(op===0xe1a00000){pending.push([pc+4,false]);continue;}
+            if(op===0xe12fff1f){pending.push([pc+8,false]);continue;}
+            // B but not BL, in a valid ARMv4T condition.
+            if(cond>=15||(op&0x0f000000)!==0x0a000000)return false;
+            pending.push([pc+8+4*signed(op&0xffffff,24),t]);
+            if(cond!==14)pending.push([pc+4,t]);
+        }
+    }
+    return true;
+}
+
+// Bound a Thumb CpuSet producer without a title, hash or fixed source address.
+function inspect(rom,p){
+    const h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
+    if(p<0xcc||p+4>rom.length)return null;
+    const hi=h(p),lo=h(p+2);
+    if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800||
+       h(p-10)!==0x2102||h(p-8)!==0x4249||h(p-6)!==0x4008)return null;
+    const wrapper=p+4+(signed(hi&2047,11)<<12)+2*(lo&2047);
+    if(wrapper<0xc0||wrapper+4>rom.length||h(wrapper)!==0xdf0b||h(wrapper+2)!==0x4770)return null;
+    const literal=(site,reg)=>{
+        const op=h(site),at=((site+4)&~3)+(op&255)*4;
+        return (op&0xff00)===(0x4800|(reg<<8))&&at>=p+4&&at+4<=rom.length?
+            {at,value:w(at)}:null;
+    };
+    const a=literal(p-12,0),b=literal(p-4,1),c=literal(p-2,2);
+    if(!a||!b||!c||!(a.value&1)||(c.value&0xfff00000)!==0x04000000)return null;
+    const source=a.value&~1,dest=b.value,control=c.value,bytes=(control&0xfffff)*4,end=source-ROM+bytes;
+    if(((source|dest)&3)||source<ROM+0xc0||!bytes||bytes>0x2000||end>rom.length||
+        dest<IWRAM||dest+bytes>VECTOR)return null;
+    const overlaps=(start,stop)=>source-ROM<stop&&end>start;
+    if(overlaps(p-12,p+4)||overlaps(wrapper,wrapper+4)||[a,b,c].some(x=>overlaps(x.at,x.at+4)))return null;
+    return {source,dest,bytes,control,call:ROM+p,link:ROM+p+5,wrapper:ROM+wrapper};
+}
+
+function classify(rom,bank,details=false){
+    const thumbEntry=bank.thumbEntry!==false,closedLoops=new Map(),nonReturningCalls=[];
+    const start=bank.source-ROM,end=start+bank.bytes,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
+    const roots=bank.entryPoints||[bank.dest|Number(thumbEntry)],queue=[],seen=new Map(),code=new Set(),literal=new Set(),
+        entries=new Set(),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
+        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set(),guardedCalls=[],
+        incomingKeys=new Map(),framedReturns=new Map(),exceptionReturns=[];
+    let originKey=null;
+    function mayReturnAfterCall(pc,target,thumb){
+        const key=target*2+Number(thumb);
+        if(!closedLoops.has(key))closedLoops.set(key,closedLocalLoop(rom,start,end,target,thumb));
+        if(!closedLoops.get(key))return true;
+        nonReturningCalls.push({site:bank.dest+pc-start,target:bank.dest+target-start,isa:thumb?"Thumb":"ARM"});
+        return false;
+    }
+    function edge(p,thumb,prev=null,entry=true,via="edge"){
+        if(p<start||p+(thumb?2:4)>end||(p&(thumb?1:3))){
+            findings.add("destino fuera del banco");return;
+        }
+        if(bank.clippedText){
+            const {base,bytes,calls}=bank.clippedText,off=p-start;
+            const veneer=calls.find(c=>thumb?off===c.veneer:off===c.veneer+4||off===c.veneer+8);
+            if(!veneer&&!(thumb&&off>=base&&off<base+bytes)){
+                unresolved.add((bank.dest+off)|Number(thumb));return;
+            }
+            if(veneer){
+                const need=thumb?2*(start+veneer.site)+1:off===veneer.veneer+4?
+                    2*(start+veneer.veneer)+1:2*(start+veneer.veneer+4);
+                if(originKey!==need){findings.add("entrada alternativa a puente de texto");return;}
+            }else if((h(p)&0xf800)===0xf000&&!calls.some(c=>c.site===off)){
+                findings.add("llamada no tipada en prefijo de texto");return;
+            }
+        }
+        if(bank.partialVblank){
+            const {base,boundaries,ownerCall,setupCall,queueLoop,audio,auxAudio,sceneCall}=bank.partialVblank,local=p-start-base;
+            const allowed=thumb?((local>=0&&local<(audio?0x12a:queueLoop?0x120:0xc2))||
+                    (audio&&local>=0x154&&local<0x1ae)||(local>=0x1ae&&local<(audio?0x1d2:setupCall?0x1ce:0x1c8))||
+                    local===ownerCall?.veneer||local===setupCall?.veneer)
+                :setupCall&&[4,8].some(delta=>local===setupCall.veneer+delta);
+            if(audio&&local===audio.veneer&&audio.sites.some(site=>originKey===2*(start+base+site)+1))return;
+            if(auxAudio&&bank.dest+p-start+1===auxAudio.entry&&originKey===2*(start+base+0x18a)+1)return;
+            if(!allowed||boundaries.includes(local)){
+                unresolved.add((bank.dest+p-start)|Number(thumb));
+                return;
+            }
+            if(local===ownerCall?.veneer&&originKey!==2*(start+base+ownerCall.site)+1&&
+                !(sceneCall&&originKey===2*(start+base+sceneCall.site)+1)){
+                findings.add("entrada alternativa al callback VBlank");return;
+            }
+            if(setupCall){
+                const v=setupCall.veneer, need=local===v?2*(start+base+setupCall.site)+1:
+                    local===v+4?2*(start+base+v)+1:local===v+8?2*(start+base+v+4):null;
+                if(need!==null&&originKey!==need){findings.add("entrada alternativa a puente VBlank");return;}
+            }
+            // Reaching another instruction inside this bounded prefix is
+            // fine, but no unknown branch/BL is copied into the frontier.
+            if(thumb&&(h(p)&0xf800)===0xf000&&local!==ownerCall?.site&&local!==sceneCall?.site&&local!==setupCall?.site&&!audio?.sites.includes(local)&&!(auxAudio&&local===0x18a)){findings.add("llamada no tipada en prefijo VBlank");return;}
+        }
+        if(bank.auxAudio&&p-start===bank.auxAudio.veneer&&
+            (!thumb||!bank.auxAudio.sites.some(site=>originKey===2*(start+site)+1))){
+            findings.add("entrada alternativa a callback de audio");return;
+        }
+        if(entry)entries.add((bank.dest+p-start)|Number(thumb));
+        queue.push({p,thumb,prev,via,originKey});
+    }
+    function pool(p){
+        if(p<start||p+4>end||(p&3)){findings.add("literal fuera del banco");return;}
+        literals.add(p-start);
+        for(let i=0;i<4;i++){
+            if(code.has(p+i))findings.add("código se solapa con literal");
+            literal.add(p+i);
+        }
+    }
+    function thumbLocalLiteralTarget(p,rm,prev,keepThumb=false){
+        if(rm>=8||prev!==p-2||((start^bank.dest)&3)!==0||
+            (h(prev)&0xff00)!==(0x4800|(rm<<8)))return null;
+        const at=((prev+4)&~3)+4*(h(prev)&255);
+        if(at<start||at+4>end)return null;
+        const value=w(at),thumb=keepThumb||!!(value&1),width=thumb?2:4,address=(value&~1)>>>0,
+            target=start+address-bank.dest;
+        if((address&(width-1))!==0||target<start||target+width>end||
+            target<at+4&&target+width>at)return null;
+        return {value,target,thumb};
+    }
+    function armLocalLiteralTarget(p,rm,producer){
+        if(rm>=13||((producer&0xff7ff000)>>>0)!==((0xe51f0000|(rm<<12))>>>0))return null;
+        const at=p+4+((producer&0x800000)?1:-1)*(producer&4095);
+        if(at<start||at+4>end||(at&3))return null;
+        const value=w(at),thumb=!!(value&1),width=thumb?2:4,addr=(value&~1)>>>0,
+            target=start+addr-bank.dest;
+        if((addr&(width-1))||target<start||target+width>end||target<at+4&&target+width>at)return null;
+        return {at,target,value,thumb};
+    }
+    function thumbLeafReturn(p,rm,prev){
+        if(!bank.entryPoints||rm>=8||prev!==p-2||p-4<start||h(p-2)!==(0xbc00|(1<<rm)))return false;
+        const restore=h(p-4),mask=restore&255;
+        if((restore&0xff00)!==0xbc00||!mask||(mask&(1<<rm)))return false;
+        const candidates=roots.filter(r=>r&1).map(r=>start+(r&~1)-bank.dest).filter(q=>q<=p-4&&p-q<=128);
+        if(!candidates.length)return false;
+        const begin=Math.max(...candidates);
+        if(h(begin)!==(0xb500|mask))return false;
+        let linkWord=0;
+        for(let bits=mask;bits;bits&=bits-1)linkWord++;
+        for(let q=begin+2;q<p-4;q+=2){
+            const op=h(q);
+            // With this flat frame SP never changes before the restore.
+            // PUSH places LR after its low registers; STR SP-relative to
+            // that word invalidates the return proof, like the CFG path.
+            if((op&0xf800)===0x9000&&(op&255)===linkWord)return false;
+            if((op&0xf600)===0xb400||(op&0xff00)===0xb000||(op&0xf800)>=0xf000||
+                (op&0xfc00)===0x4400||(op&0xff00)===0xdf00) return false;
+            const cond=(op&0xf000)===0xd000&&((op>>>8)&15)<14,branch=(op&0xf800)===0xe000;
+            if(cond||branch){
+                const t=q+4+2*signed(op&(cond?255:2047),cond?8:11);
+                if(t<begin+2||t>p-4)return false;
+            }
+        }
+        // The flat proof has the same entry precondition as a deeper
+        // frame. Validate it after all CFG predecessors are collected:
+        // a separately discovered root or branch can bypass PUSH.
+        const frame=new Set();
+        for(let q=begin+2;q<=p;q+=2)frame.add(2*q+1);
+        framedReturns.set(2*p+1,{entry:2*begin+1,frame});
+        return true;
+    }
+    // Follow the saved-link frame through ordinary Thumb-1 control flow,
+    // not just an adjacent POP. Linker/compiler prologues may save high
+    // registers in a second PUSH and restore them in different registers.
+    function thumbFramedReturn(p,rm,prev){
+        if(!bank.entryPoints||rm>=8||prev!==p-2||p-4<start||h(p-2)!==(0xbc00|(1<<rm)))return false;
+        const candidates=roots.filter(r=>r&1).map(r=>start+(r&~1)-bank.dest)
+            .filter(q=>q<p-4&&p-q<=0x1800&&(h(q)&0xff00)===0xb500);
+        for(const root of candidates){
+            const popcount=v=>{let n=0;for(;v;v&=v-1)n++;return n;};
+            const seen=new Map(),work=[[root+2,4*(1+popcount(h(root)&255))]];
+            let reached=false,invalid=false;
+            for(let i=0;i<work.length&&!invalid&&i<1024;i++){
+                const [at,depth]=work[i];
+                if(bank.clippedText?.frameBounds){
+                    const {base,bytes}=bank.clippedText;
+                    // The same edge is deliberately unsupported by edge().
+                    // It cannot serve as evidence for a balanced return.
+                    if(at<start+base||at>=start+base+bytes)continue;
+                }
+                if(at===p-2){if(depth!==4)invalid=true;else reached=true;continue;}
+                if(at===p||at<root+2||at+2>end||(at&1)||depth<4||depth>0x2000){invalid=true;break;}
+                if(seen.has(at)){if(seen.get(at)!==depth)invalid=true;continue;}
+                seen.set(at,depth);
+                const op=h(at),form=op&0xf800,put=(q,d=depth)=>work.push([q,d]);
+                if(op===0xb400||op===0xbc00){invalid=true;break;} // special PC transfer, not a stack no-op
+                if((op&0xfe00)===0xb400){put(at+2,depth+4*popcount(op&511));continue;}
+                if((op&0xff00)===0xbc00){
+                    const d=depth-4*popcount(op&255);
+                    // Another balanced POP; BX exit does not flow into
+                    // the selected return site.
+                    if(d===0&&at+4<=end&&[1,2,4,8,16,32,64,128].some(mask=>
+                        (op&255)===mask&&h(at+2)===(0x4700|((31-Math.clz32(mask))<<3))))continue;
+                    put(at+2,d);continue;
+                }
+                if((op&0xff00)===0xbd00)continue;
+                if((op&0xff00)===0xb000){put(at+2,depth+((op&128)?4:-4)*(op&127));continue;}
+                if(form===0x9000&&(op&255)*4===depth-4){invalid=true;break;}
+                if((op&0xfc00)===0x4400){
+                    const kind=(op>>>8)&3,rd=(op&7)|(op>>>4&8);
+                    if(kind===3||(rd===15&&kind!==1))continue;
+                    if(rd===13&&kind!==1){invalid=true;break;}
+                }
+                if(form===0xe000){put(at+4+2*signed(op&2047,11));continue;}
+                if((op&0xf000)===0xd000&&(op&0x0f00)<0x0e00){put(at+4+2*signed(op&255,8));put(at+2);continue;}
+                if(form===0xf000){
+                    if(at+4>end||(h(at+2)&0xf800)!==0xf800){invalid=true;break;}
+                    put(at+4);continue;
+                }
+                if(form===0xf800||translateThumb(op,ROM+at,null)===null){invalid=true;break;}
+                put(at+2);
+            }
+            if(reached&&!invalid&&work.length<=1024){
+                const frame=new Set([...seen.keys(),p-2,p].map(q=>2*q+1));
+                framedReturns.set(2*p+1,{entry:2*root+1,frame});
+                return true;
+            }
+        }
+        return false;
+    }
+    function registeredCall(p){
+        // This consumer selects a callback from an IRQ mask table. A matched
+        // registration for another table is not a proof for this dispatcher.
+        if(!bank.irqRegistrations?.length||p-0x84<start||p+8>end)return null;
+        const entry=p-0x84;
+        if(!roots.includes(bank.dest+entry-start))return null;
+        const load=w(entry+0x28),literal=entry+0x30+((load&0x800000)?1:-1)*(load&4095);
+        if(((load&0xff7ff000)>>>0)!==0xe51f2000||literal<start||literal+4>end||(literal&3))return null;
+        const table=w(literal);
+        const selector=[0xe5920004,0xe3500000,0x0a000003,0xe0100001,0x1a000005,0xe2822008,0xeafffff8];
+        const call=[0xe5922000,0xe3520000,0x0afffff8,0xe10f1000,0xe3c110df,0xe381101f,
+            0xe129f001,0xe1c300b2,0xe52de004,0xe28fe000,0xe12fff12,0xe49de004];
+        if(!selector.every((v,i)=>w(entry+0x30+4*i)===v)||!call.every((v,i)=>w(entry+0x5c+4*i)===v))return null;
+        // Every instruction after selecting a non-null target is straight
+        // line, apart from the guarded exit on null.
+        for(let at=entry+0x60;at<=p;at+=4){
+            const from=origins.get(at*2);
+            if(!from||from.size!==1||!from.has(at-4))return null;
+        }
+        const targets=[...new Set(bank.irqRegistrations.filter(r=>r.table===table).map(r=>r.target))]
+            .sort((a,b)=>a-b);
+        return targets.length&&targets.length<=32?targets:null;
+    }
+    for(const address of roots)edge(start+(address&~1)-bank.dest,!!(address&1),null,true,"root");
+    for(let cursor=0;cursor<queue.length;cursor++){
+        const {p,thumb,prev,via,originKey:from}=queue[cursor],key=p*2+Number(thumb);
+        originKey=key;
+        if(!incomingKeys.has(key))incomingKeys.set(key,new Set());
+        incomingKeys.get(key).add(from);
+        if(!origins.has(key))origins.set(key,new Set());
+        origins.get(key).add(prev);
+        if(details){
+            if(!incoming.has(key))incoming.set(key,new Set());
+            incoming.get(key).add(via);
+        }
+        if(seen.has(key)){
+            if(links.has(key)&&links.get(key)!==prev)findings.add("transferencia alcanzable sin definición contigua");
+            continue;
+        }
+        seen.set(key,true);
+        const instr=thumb?h(p):w(p);
+        const pair=thumb&&(instr&0xf800)===0xf000&&p+4<=end&&(h(p+2)&0xf800)===0xf800;
+        const width=thumb&&!pair?2:4;
+        const translated=thumb?translateThumb(instr,ROM+p,pair?h(p+2):null):translateARM(instr,ROM+p);
+        if(translated===null||p+width>end){findings.add("opcode no traducido");continue;}
+        instructions.push({offset:p-start,thumb,width});
+        for(let j=0;j<width;j++){
+            if(code.has(p+j)||literal.has(p+j))findings.add("intervalos de código incompatibles");
+            code.add(p+j);
+        }
+        let next=true;
+        if(thumb){
+            if(pair){
+                const target=p+4+(signed(instr&2047,11)<<12)+2*(h(p+2)&2047);
+                edge(target,true);
+                if(mayReturnAfterCall(p,target,true))edge(p+4,true);
+                next=false;
+            }else if((instr&0xf800)===0xe000){
+                edge(p+4+2*signed(instr&2047,11),true);next=false;
+            }else if((instr&0xf000)===0xd000&&((instr>>8)&15)<14){
+                edge(p+4+2*signed(instr&255,8),true);
+            }else if((instr&0xff87)===0x4700){
+                const rm=(instr>>>3)&15,localLiteral=thumbLocalLiteralTarget(p,rm,prev);
+                if(rm===15){
+                    edge((p+4)&~3,false);stateChanges.add(bank.dest+p-start);
+                }else if(rm<8&&prev===p-2&&(h(prev)&0xff00)===(0xa000|(rm<<8))){
+                    const t=((prev+4)&~3)+4*(h(prev)&255);
+                    links.set(key,prev);edge(t,false);stateChanges.add(bank.dest+p-start);
+                }else if(rm<8&&prev===p-2&&p-4>=start&&
+                    ((start^bank.dest)&3)===0&&
+                    (h(p-4)&0xff00)===(0xa000|(rm<<8))&&
+                    (h(prev)===(0x3001|(rm<<8)) || h(prev)===(0x3003|(rm<<8)))&&
+                    origins.get(prev*2+1)?.size===1&&origins.get(prev*2+1).has(p-4)){
+                    // ADR uses the live (relocated) word phase. ADD tags
+                    // the pointer for Thumb, and optionally selects +2.
+                    // The guest still executes both producers and BX.
+                    const t=(p&~3)+4*(h(p-4)&255)+(h(prev)&2);
+                    links.set(prev*2+1,p-4);links.set(key,prev);edge(t,true);
+                }else if(localLiteral){
+                    // A variable RAM literal is not a runtime guarantee:
+                    // keep the guest load and guard the live BX register.
+                    links.set(key,prev);edge(localLiteral.target,localLiteral.thumb);
+                    if(!localLiteral.thumb)stateChanges.add(bank.dest+p-start);
+                    guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value});
+                }else if(rm===3&&bank.partialVblank?.ownerCall&&
+                    p-start===bank.partialVblank.base+bank.partialVblank.ownerCall.veneer&&
+                    (from===2*(start+bank.partialVblank.base+bank.partialVblank.ownerCall.site)+1||
+                    bank.partialVblank.sceneCall&&from===2*(start+bank.partialVblank.base+bank.partialVblank.sceneCall.site)+1)){
+                    // Keep the guest BL/BX and its actual Thumb LR. Only the
+                    // published owner's exact callback can use this veneer.
+                    const {target}=bank.partialVblank.ownerCall;
+                    externalTargets.add(target);
+                    const {base,ownerCall,sceneCall}=bank.partialVblank;
+                    if(sceneCall){
+                        for(const destination of sceneCall.targets)externalTargets.add(destination);
+                        const link=site=>(bank.dest+base+site+4)|1;
+                        guardedCalls.push({offset:p-start,reg:3,origins:[
+                            {link:link(ownerCall.site),targets:[target]},
+                            {link:link(sceneCall.site),targets:sceneCall.targets}]});
+                    }else guardedCalls.push({offset:p-start,reg:3,target});
+                }else if(rm===0&&bank.partialVblank?.audio&&prev===p-2&&
+                    p-start===bank.partialVblank.base+bank.partialVblank.audio.returnBx&&h(prev)===0xbc01){
+                    // The validated Thumb epilogue uses real POP/BX;
+                    // never substitute the linked PC or synthesize a return.
+                    links.set(key,prev);
+                }else if(rm===3&&bank.auxAudio&&p-start===bank.auxAudio.veneer){
+                    const {target}=bank.auxAudio;
+                    externalTargets.add(target);guardedCalls.push({offset:p-start,reg:3,target});
+                }else if(rm<13&&prev===p-2&&h(prev)===(0x4670|(rm&7)|((rm&8)<<4))){
+                    // MOV Rm,LR; BX Rm is the same live return as BX LR,
+                    // but only when no other incoming edge skips MOV.
+                    links.set(key,prev);
+                }else if(thumbLeafReturn(p,rm,prev)||thumbFramedReturn(p,rm,prev)){
+                    links.set(key,prev);
+                }else if(rm!==14){
+                    const target=(bank.dest+p-start)|1;
+                    findings.add("BX indirecto sin destino probado");unresolved.add(target);
+                    // A scoped epilogue is dispatched by the translated BX,
+                    // never by speculative extra entries from the copied bytes.
+                    if(rm<8&&prev===p-2&&h(prev)===(0xbc00|(1<<rm))&&p-10>=start&&
+                        [0x4680,0x4689,0x4692,0x469b].every((x,i)=>h(p-10+2*i)===x)){
+                        stackReturns.add(target);links.set(key,prev);
+                    }
+                }
+                next=false;
+            }else if((instr&0xffc7)===0x4487&&prev===p-2&&
+                (h(prev)&0xff00)===(0x2000|((instr>>>3)&7)<<8)){
+                // An adjacent MOVS fixes ADD PC's displacement. Keep the
+                // producer, NZ flags and ADD itself; only add its exact
+                // Thumb entry. Another incoming edge invalidates this.
+                links.set(key,prev);
+                edge(p+4+(h(prev)&0xfe),true);next=false;
+            }else if((instr&0xffc7)===0x4687){
+                const rm=(instr>>>3)&7,local=thumbLocalLiteralTarget(p,rm,prev,true);
+                if(local){
+                    // Unlike BX, MOV PC ignores bit 0 and never switches ISA.
+                    // Keep the live RAM load and permit only the same address.
+                    const addr=local.value&~1;
+                    links.set(key,prev);edge(local.target,true);
+                    guardedCalls.push({offset:p-start,reg:rm,targets:[addr,addr|1]});
+                }else findings.add("control Thumb indirecto");
+                next=false;
+            }else if(instr===0x46ff){
+                // MOV PC,PC reads architectural Thumb PC (+4). Unlike
+                // BX PC, it keeps Thumb state and bit 1 of the fetch.
+                edge(p+4,true);next=false;
+            }else if((instr&0xff00)===0xbd00)next=false;
+            else if((instr&0xf800)===0x4800)pool(((p+4)&~3)+4*(instr&255));
+            else if((instr&0xff87)===0x4687||(instr&0xff87)===0x4487||
+                    (instr&0xf8ff)===0xc800||instr===0xbc00||(instr&0xf800)===0xf800){
+                findings.add("control Thumb indirecto");
+                if((instr&0xf8ff)===0xc800)unresolved.add((bank.dest+p-start)|1);
+                next=false;
+            }
+        }else{
+            const cond=instr>>>28;
+            if(cond===15){
+                // ARMv4T NV never executes. It cannot name a copied
+                // bank entry, a live literal, or an indirect frontier.
+            }else if((instr&0x0e000000)===0x0a000000){
+                const target=p+8+4*signed(instr&0xffffff,24);
+                edge(target,false,null,true,(instr&0x01000000)?"call":"branch");
+                if((instr&0x01000000)&&mayReturnAfterCall(p,target,false))edge(p+4,false);
+                next=cond!==14;
+            }else if((instr&0x0ffffff0)===0x012fff10){
+                const rm=instr&15,adr=prev===p-4?w(prev):0,kind=(adr&0xfff00000)>>>0;
+                // This proof is for the newly supported predicated branch.
+                // Keep the existing unconditional bank-admission rules.
+                const localLiteral=cond<14?armLocalLiteralTarget(p,rm,adr):null;
+                if(rm===15){
+                    edge(p+8,false,null,true,"branch");
+                }else if((cond===14||rm<13)&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
+                   (kind===0xe2800000||kind===0xe2400000)){
+                    // ADR is unconditional even if BX is predicated.
+                    // Keep the ARM fall-through and the predecessor proof.
+                    const byte=adr&255,rotate=((adr>>>8)&15)*2,
+                        delta=((byte>>>rotate)|(byte<<(32-rotate)))>>>0,
+                        target=prev+8+(kind===0xe2800000?delta:-delta),intoThumb=(target&1)!==0;
+                    links.set(key,prev);edge(target&~1,intoThumb);
+                    if(intoThumb)stateChanges.add(bank.dest+p-start);
+                }else if(localLiteral){
+                    // The slot is mutable. Validate the live register only
+                    // on the predicate's taken path, before changing PC/T.
+                    links.set(key,prev);pool(localLiteral.at);
+                    edge(localLiteral.target,localLiteral.thumb);
+                    guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value,condition:cond});
+                    if(localLiteral.thumb)stateChanges.add(bank.dest+p-start);
+                }else if(cond===14&&bank.entryPoints&&rm<13&&adr===0xe1a0e00f&&p-12>=start&&
+                    ((w(p-8)&0xffff0000)>>>0)===0xe92d0000&&(w(p-8)&(1<<14))&&
+                    ((w(p-12)&0xff7ff000)>>>0)===((0xe51f0000|(rm<<12))>>>0)&&
+                    origins.has((p-8)*2)&&origins.get((p-8)*2).size===1&&origins.get((p-8)*2).has(p-12)&&
+                    origins.has((p-4)*2)&&origins.get((p-4)*2).size===1&&origins.get((p-4)*2).has(p-8)){
+                    const load=w(p-12),at=p-4+((load&0x800000)?1:-1)*(load&4095);
+                    const target=at>=start&&at+4<=end&&!(at&3)?w(at):0;
+                    if(target<ROM+0xc0||target-ROM+4>rom.length||(target&1)===0&&(target&3)){
+                        findings.add("llamada ARM externa inválida");unresolved.add(bank.dest+p-start);
+                    }else{
+                        for(const [address,prior] of [[p-8,p-12],[p-4,p-8],[p,p-4]])links.set(address*2,prior);
+                        pool(at);externalTargets.add(target);edge(p+4,false,null,true,"call-return");
+                    }
+                }else if(cond===14&&bank.entryPoints&&rm<13&&adr===0xe28fe000&&p-12>=start&&p+8<=end&&
+                    w(p-8)===0xe52de004&&w(p+4)===0xe49de004&&
+                    ((w(p-12)&0xff7ff000)>>>0)===((0xe51f0000|(rm<<12))>>>0)&&
+                    origins.get((p-8)*2)?.size===1&&origins.get((p-8)*2).has(p-12)&&
+                    origins.get((p-4)*2)?.size===1&&origins.get((p-4)*2).has(p-8)){
+                    // Save LR with STR, form the link with ADD rather than
+                    // MOV, then reload LR after the called routine returns.
+                    const load=w(p-12),at=p-4+((load&0x800000)?1:-1)*(load&4095);
+                    const target=at>=start&&at+4<=end&&!(at&3)?w(at):0,addr=(target&~1)>>>0;
+                    if(addr<ROM+0xc0||addr-ROM+((target&1)?2:4)>rom.length||!(target&1)&&(addr&3)||
+                        addr>=bank.source&&addr<bank.source+bank.bytes){
+                        findings.add("llamada ARM externa inválida");unresolved.add(bank.dest+p-start);
+                    }else{
+                        for(const [address,prior] of [[p-8,p-12],[p-4,p-8],[p,p-4]])links.set(address*2,prior);
+                        pool(at);externalTargets.add(target);guardedCalls.push({offset:p-start,reg:rm,target});
+                        edge(p+4,false,null,true,"call-return");
+                    }
+                }else if(cond===14&&bank.entryPoints&&rm<13&&
+                    ((adr&0xff7ff000)>>>0)===((0xe51f0000|(rm<<12))>>>0)){
+                    // A copied linker veneer can tail-branch back to ROM.
+                    // The preceding unconditional word load must dominate
+                    // BX; a direct entry at BX invalidates that proof.
+                    const at=p+4+((adr&0x800000)?1:-1)*(adr&4095);
+                    const target=at>=start&&at+4<=end&&!(at&3)?w(at):0,addr=(target&~1)>>>0;
+                    if(addr<ROM+0xc0||addr-ROM+((target&1)?2:4)>rom.length||
+                        (!(target&1)&&(addr&3))||addr>=bank.source&&addr<bank.source+bank.bytes){
+                        findings.add("salto ARM externo inválido");unresolved.add(bank.dest+p-start);
+                    }else{
+                        links.set(key,prev);pool(at);externalTargets.add(target);
+                        guardedCalls.push({offset:p-start,reg:rm,target});
+                        if(target&1)stateChanges.add(bank.dest+p-start);
+                    }
+                }else if(bank.irqEntry===bank.dest+p-start-88&&roots.includes(bank.irqEntry)&&
+                    instr===0xe12fff13&&adr===0xe1a0e00f&&origins.get(key)?.size===1){
+                    // Exact CRT-owned IRQ dispatcher. Preserve the live
+                    // callback and ordinary AOT dispatch (unknown PC fails).
+                    // Only the statically established return PC is added.
+                    links.set(key,prev);unresolved.add(bank.dest+p-start);
+                    edge(p+4,false,null,true,"irq-callback-return");
+                }else if(rm!==14){
+                    const targets=(instr===0xe12fff12&&prev===p-4)?registeredCall(p):null;
+                    if(targets){
+                        for(let at=p-0x24;at<=p;at+=4)links.set(at*2,at-4);
+                        for(const target of targets)externalTargets.add(target);
+                        guardedCalls.push({offset:p-start,reg:2,targets});
+                        edge(p+4,false,null,true,"registered-call-return");
+                    }else{
+                        findings.add("BX indirecto sin destino probado");unresolved.add(bank.dest+p-start);
+                    }
+                }
+                next=cond!==14;
+            }else if((instr&0x0f7f0000)===0x051f0000){
+                const at=p+8+((instr&0x800000)?1:-1)*(instr&4095);
+                pool(at);
+                if((instr>>>12&15)===15){
+                    const target=at>=start&&at+4<=end&&!(at&3)?w(at):0;
+                    // Unlike BX, loading PC on ARM7TDMI does not switch ISA.
+                    // Prove a canonical aligned local target and leave the
+                    // actual RAM word and condition to the native transfer.
+                    const local=start+target-bank.dest;
+                    if(!(target&3)&&local>=start&&local+4<=end&&local!==at){
+                        edge(local,false);
+                        guardedCalls.push({offset:p-start,literalOffset:at-start,target,
+                            ...(cond===14?{}:{condition:cond})});
+                    }else if(cond===14&&bank.entryPoints&&target>=ROM+0xc0&&!(target&3)&&target-ROM+4<=rom.length&&
+                        !(target>=bank.source&&target<bank.source+bank.bytes)){
+                        externalTargets.add(target);
+                        guardedCalls.push({offset:p-start,literalOffset:at-start,target});
+                    }else{
+                        findings.add("lectura ARM indirecta al PC");
+                        unresolved.add(bank.dest+p-start);
+                    }
+                    next=cond!==14;
+                }
+            }else if((instr&0x0c10f000)===0x0410f000){
+                findings.add("lectura ARM indirecta al PC");
+                unresolved.add(bank.dest+p-start);next=cond!==14;
+            }else if((instr&0x0e1ff070)===0x000ff000&&((instr>>>21&15)===2||(instr>>>21&15)===4)&&
+                (instr&15)<13&&prev===p-4&&
+                (w(prev)&0xfffff000)===((0xe3a00000|((instr&15)<<12))|0)){
+                // PC arithmetic by a low register from one unconditional
+                // MOV immediate; only the immediate LSL form is proved.
+                const producer=w(prev),byte=producer&255,rotate=(producer>>>8&15)*2,
+                    literal=((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0,
+                    delta=(literal<<(instr>>>7&31))>>>0;
+                links.set(key,prev);
+                if(delta>bank.bytes+8)findings.add("desplazamiento ARM fuera del banco");
+                else edge(p+8+((instr>>>21&15)===4?delta:-delta),false);
+                next=cond!==14;
+            }else if((instr&0x0e1ff000)===0x020ff000&&
+                       ((instr>>>21&15)===2||(instr>>>21&15)===4)){
+                // Immediate ADD/SUB of architectural PC with S clear
+                // predicts a position inside this copy, not a ROM address.
+                // The real instruction still controls predicate and result.
+                const byte=instr&255,rotate=(instr>>>8&15)*2,
+                    delta=((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0;
+                const target=p+8+((instr>>>21&15)===4?delta:-delta);
+                edge(target,false);next=cond!==14;
+            }else if((instr&0x0c000000)===0&&((instr>>>12)&15)===15&&
+                     ![8,9,10,11].includes((instr>>>21)&15)){
+                const ret=(instr&0x0fffffff)===0x01a0f00e;
+                if(!ret)findings.add("control ARM indirecto");
+                next=cond!==14;
+            }else if((instr&0x0e100000)===0x08100000&&((instr&0x8000)||!(instr&65535))){
+                // A syntactically ordinary stack epilogue can restore
+                // the ISA from SPSR. Report this separate frontier; do
+                // not infer a target mode from the loaded PC bit zero.
+                if((instr&0x00408000)===0x00408000)exceptionReturns.push({
+                    site:bank.dest+p-start,condition:cond,baseReg:(instr>>>16)&15,
+                    writeback:!!(instr&0x00200000),registerMask:instr&0xffff,
+                    modeSource:"SPSR",targetSource:"memory",proof:"unproved"});
+                // Empty LDM also fetches a PC from memory. Unlike the
+                // ordinary LDM SP!,{...,PC} form, don't assume a return.
+                if(!(instr&65535)||((instr>>>16)&15)!==13){
+                    findings.add("control ARM indirecto");
+                    unresolved.add(bank.dest+p-start);
+                }
+                next=cond!==14;
+            }
+        }
+        if(next)edge(p+width,thumb,p,false);
+    }
+    for(const [key,{entry,frame}] of framedReturns){
+        for(const node of frame){
+            if([...incomingKeys.get(node)??[]].some(from=>from!==entry&&!frame.has(from))){
+                findings.add("entrada al interior de un marco Thumb");
+                unresolved.add((bank.dest+((key-1)/2)-start)|1);
+                break;
+            }
+        }
+    }
+    const classified=code.size+Array.from(literal).filter(p=>!code.has(p)).length;
+    return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
+        entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),exceptionReturns,
+        nonReturningCalls,
+        ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns),externalTargets:Array.from(externalTargets),guardedCalls,
+            callOnlyArm:instructions.filter(i=>!i.thumb&&incoming.get((start+i.offset)*2).size===1&&
+                incoming.get((start+i.offset)*2).has("call")).map(i=>i.offset)}:{}),
+        scope:"solo diagnóstico; no instala código ni datos"};
+}
+function audit(rom){
+    if(rom.length<0xf0)return [];
+    const results=[];
+    for(const p of find(rom,0xf800,0xf000,0xcc,rom.length-3)){
+        const bank=inspect(rom,p);
+        if(bank)results.push({...bank,...classify(rom,bank)});
+        if(results.length>=64)break;
+    }
+    return results;
+}
+module.exports={inspect,classify,audit};
+module.exports.installable=function(rom){
+    const plans=[];
+    for(const b of audit(rom)){
+        if(b.findings.some(f=>f!=="BX indirecto sin destino probado")||b.unclassifiedBytes<0)continue;
+        const d=classify(rom,b,true);
+        if(d.findings.some(f=>f!=="BX indirecto sin destino probado")||
+           d.unresolved.some(x=>!d.stackReturns.includes(x)))continue;
+        const at=b.source-ROM,values=d.literals.map(p=>rom.readUInt32LE(at+p));
+        function typed(v){
+            if(v>=ROM&&v-ROM<rom.length||v>=0x02000000&&v<0x02040000||
+               v>=IWRAM&&v<VECTOR||v>=0x04000000&&v<0x04000400||v<=65535)return true;
+            for(let k=0;k<32;k+=8){const c=(v>>>k)&255;if(c<32||c>126)return false;}
+            return true;
+        }
+        if(values.some(v=>!typed(v)))continue;
+        const spans=[];
+        for(const ins of d.instructions.slice().sort((a,b)=>a.offset-b.offset)){
+            if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
+            else spans.push(ins.offset,ins.offset+ins.width);
+        }
+        plans.push({...b,instructions:d.instructions,literals:d.literals,values,spans,guardedCalls:d.guardedCalls});
+        if(plans.length>8)return [];
+    }
+    return plans;
+};
+
+module.exports.emit=function(dir,plans){
+    const fs=require("node:fs"),path=require("node:path"),hex=v=>"0x"+(v>>>0).toString(16);
+    const lines=["package com.gba2apk.game;","final class NativeCpuSetBank {"];
+    for(const [i,p] of plans.entries()){
+        lines.push(`static boolean copy${i}(Game g){`,
+            `if(g.R[14]!=${hex(p.link)}||g.R[0]!=${hex(p.source)}||g.R[1]!=${hex(p.dest)}||g.R[2]!=${hex(p.control)})return false;`,
+            `g.installCpuSetBank(${hex(p.source)},${hex(p.dest)},${hex(p.control)},${p.bytes},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});`,
+            "return true;}");
+    }
+    lines.push("}");
+    fs.writeFileSync(path.join(dir,"NativeCpuSetBank.java"),lines.join("\n")+"\n",{flag:"wx"});
+};
+if(require.main===module){
+    const fs=require("node:fs");
+    if(process.argv.length!==4)throw Error("Uso: node tools/cpuset-bank-audit.js entrada.gba informe.json");
+    fs.writeFileSync(process.argv[3],JSON.stringify(audit(fs.readFileSync(process.argv[2])),null,2)+"\n",{flag:"wx"});
+}
+
+// The seven packed-event LDRB operations have distinct roles even when
+// their encodings are identical. Require the installed ARM row driver's
+// owner context, saved row pointer, channel/mask checks and local arms as
+// well as each exact load. Relative positions are within this routine,
+// never absolute ROM/RAM positions or a title-specific entry.
+function maxmodEventSites(rom,banks){
+    const signatures=[
+        [0x00,[0xe92d4ff0,0xe3a07001,0xe3a0e000,0xe3a08028,0xe5903014,0xe5d34001,
+            0xe59f310c,0xe5901024,0xe5936000,0xe59f3104,0xe5d0c018,0xe5831004,0xe59f30fc,
+            0xe1a0c2ac,0xe00cc007,0xe5d35000,0xe38cc010]],
+        [0x44,[0xe1a09001,0xe4d92001,0xe212307f,0x0a00002e,0xe2433001,0xe20330ff,0xe1550003,
+            0x9a00002f,0xe18ee317,0xe0236398,0xe3120080,0x15d12001,0x15c32001,0xe5d3a001,0x12819002]],
+        [0x80,[0xe21a2001,0x0a000007,0xe4d92001,0xe35200fe,0x03a02080,0x0a000003,0xe35200ff,
+            0x15c32016,0x03a02040,0x13a02000,0xe31a0002,0x01a01009,0x0a000009,0xe3520000,
+            0xe2891001,0x1a000006,0xe5d99000,0xe1540009]],
+        [0xdc,[0xe31a0004,0x14d19001,0x15c39003,0xe31a0008,0x0a000004,0xe5d19000,0xe5c39004,
+            0xe5d19001,0xe5c39005,0xe2811002,0xe182222a,0xe5c32008,0xeaffffcc,0xe5809024]],
+    ];
+    const roles=[
+        [0x48,"control",9,0,2,1,14],[0x70,"mask",1,1,2,0,1],[0x88,"note",9,0,2,1,14],
+        [0xc0,"instrument",9,0,9,0,14],[0xe0,"volume",1,0,9,1,1],[0xf0,"effect",1,0,9,0,14],
+        [0xf8,"parameter",1,1,9,0,14],
+    ];
+    const result=[];
+    for(const bank of banks){
+        const {source,dest,bytes}=bank,start=source-ROM;
+        if(!Number.isInteger(bytes)||start<0xc0||start+bytes>rom.length||
+            ((source|dest)&3)||dest<IWRAM||dest+bytes>VECTOR)continue;
+        const thumb=new Set(),arm=new Set();
+        for(const ins of bank.instructions??[]){
+            if(ins.thumb)thumb.add(ins.offset);
+            else if(ins.width===4)arm.add(ins.offset);
+        }
+        for(const entry of arm){
+            if((entry&3)||entry<0||entry+0x118>bytes||
+                rom.readUInt32LE(start+entry)!==0xe92d4ff0)continue;
+            const shape=signatures.every(([at,ops])=>ops.every((word,i)=>{
+                const off=entry+at+4*i;
+                return arm.has(off)&&!thumb.has(off)&&rom.readUInt32LE(start+off)===word;
+            }));
+            if(!shape)continue;
+            for(const [at,field,pointerReg,delta,destination,writeback,condition] of roles){
+                const offset=entry+at,romAddress=source+offset,address=dest+offset;
+                result.push({address,romAddress,bankSource:source,bankDest:dest,offset,
+                    field,pointerReg,delta,destination,writeback,condition});
+            }
+            if(result.length>32)return [];
+        }
+    }
+    return result;
+}
+module.exports.maxmodEventSites=maxmodEventSites;

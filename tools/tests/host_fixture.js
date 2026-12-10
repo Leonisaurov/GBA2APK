@@ -1,0 +1,46 @@
+"use strict";
+
+// ROM original de 1 KiB; no contiene ningún dato de un juego comercial.
+module.exports = function hostFixture() {
+  const rom = Buffer.alloc(1024);
+  const base = 0x08000000;
+  const w = (off, word) => rom.writeUInt32LE(word >>> 0, off);
+  const h = (off, half) => rom.writeUInt16LE(half, off);
+  w(0, 0xEA00007E);            // B 0x200
+  w(0x200, 0xE59F1000);       // LDR r1,[pc]; BX r1 (ARM -> Thumb)
+  w(0x204, 0xE12FFF11);
+  w(0x208, base + 0x221);
+  h(0x220, 0x4801);            // LDR r0,[pc,#4]
+  h(0x222, 0xB401);            // PUSH {r0}
+  h(0x224, 0xBD00);            // POP {pc}: Thumb debe mantenerse aunque el destino sea par
+  w(0x228, base + 0x230);
+  h(0x230, 0x2551);            // marca Thumb; SWI 6: Div(30,4)
+  h(0x232, 0x201E); h(0x234, 0x2104); h(0x236, 0xDF06);
+  h(0x238, 0x4A01); h(0x23A, 0x4710); // BX r2 -> ARM
+  w(0x240, base + 0x260);
+  w(0x260, 0xE59FF000);       // LDR pc,[pc]: bit 0 se ignora
+  w(0x268, base + 0x281);
+  w(0x280, 0xE3A06062);       // MOV r6,#0x62
+  w(0x284, 0xE59F3004);
+  w(0x288, 0xE8B38000);       // LDMIA r3!,{pc}: bit 0 se ignora
+  w(0x290, base + 0x294);
+  w(0x294, base + 0x2A1);
+  w(0x2A0, 0xE3A07073);       // MOV r7,#0x73
+  w(0x2A4, 0xEA000015);       // B 0x300
+  // Tres franjas de color escritas desde la CPU recompilada.
+  w(0x300, 0xE59FA078); w(0x304, 0xE59FB078);
+  w(0x308, 0xE1CAB0B0);       // STRH r11,[r10] -> DISPCNT
+  w(0x30C, 0xE59FA074);       // VRAM
+  w(0x310, 0xE59FB074); w(0x314, 0xE59F8074); // rojo, 48 filas
+  w(0x318, 0xE48AB004); w(0x31C, 0xE2588001); w(0x320, 0x1AFFFFFC);
+  w(0x324, 0xE59FB068); w(0x328, 0xE59F8068); // verde, 64 filas
+  w(0x32C, 0xE48AB004); w(0x330, 0xE2588001); w(0x334, 0x1AFFFFFC);
+  w(0x338, 0xE59FB05C); w(0x33C, 0xE59F804C); // azul, 48 filas
+  w(0x340, 0xE48AB004); w(0x344, 0xE2588001); w(0x348, 0x1AFFFFFC);
+  w(0x34C, 0xEAFFFFFE);       // B .
+  w(0x380, 0x04000000); w(0x384, 0x00000403); w(0x388, 0x06000000);
+  w(0x38C, 0x001F001F); w(0x390, 48 * 120);
+  w(0x394, 0x03E003E0); w(0x398, 64 * 120);
+  w(0x39C, 0x7C007C00);
+  return rom;
+};

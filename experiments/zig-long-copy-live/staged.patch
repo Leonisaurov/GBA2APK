@@ -1,0 +1,43 @@
+--- a/tools/recompiler.js
++++ b/tools/recompiler.js
+@@ -247,6 +247,12 @@
+     return `NativeBiosVisual.veneer${i}(g);`;
+ }
+ const typedCrtArg=process.argv.includes("--typed-crt");
++const zigLiveIndex=process.argv.indexOf("--experimental-zig-copy");
++const zigLive=zigLiveIndex<0?null:require("./zig-live-hook");
++const zigPlan=zigLive?.admit(rom,process.argv[zigLiveIndex+1]);
++if(zigLive&&(!zigPlan||!noCartridge||!javaDir||!typedCrtArg))
++    throw Error("unproved synthetic Zig live-copy contract");
++
+ if(typedCrtArg&&!noCartridge)throw new Error("--typed-crt requiere modo sin cartucho");
+ const typedCrtScalarGain=process.argv.includes("--typed-crt-scalar-gain");
+ if(typedCrtScalarGain&&(!typedCrtArg||!javaDir||!auditPath))
+@@ -1263,6 +1269,7 @@
+         c=thumbGnuStartupGuard+`{ ${c} }`;
+         if(auditPath)auditGnuCrtWordReads=true;
+       }
++      if(zigPlan)c=zigLive.hook(zigPlan,a,c);
+       const bitmapSite=mode3Bitmaps?.sites.get(a);
+       if(bitmapSite&&c!==null)c=mode3Copy.expression(bitmapSite,c);
+       if(crtWordSites.has(a)&&c!==null){
+@@ -2567,6 +2574,7 @@
+   if(vramUploads&&(vramUploads.dispatches.length||vramUploads.gridPlans.length||vramUploads.edgePlans.length||vramUploads.pointerPlans.length||vramUploads.pagePlans.length||vramUploads.neighborPlans.length))
+     vramUploadModule.emit(javaDir,vramUploads.dispatches,vramUploads.gridPlans,vramUploads.edgePlans,vramUploads.pointerPlans,vramUploads.pagePlans,vramUploads.neighborPlans);
+   if(video)videoModule.emit(javaDir,rom,video.records);
++  if(zigPlan)zigLive.emit(javaDir,zigPlan);
+   if(thumbGnuStartupGuard)thumbGnuStartupCopy.emitJava(javaDir,thumbGnuStartupPlans);
+   if(mode3Bitmaps?.images.length)mode3Copy.emitJava(javaDir,mode3Bitmaps.images);
+   if(typedCrt.length||initRanges.length||armStartupBanks.length)
+--- a/java/src/com/gba2apk/game/Game.java
++++ b/java/src/com/gba2apk/game/Game.java
+@@ -1369,7 +1369,9 @@
+         }
+         store(a,v);
+     }
++    transient java.util.function.IntConsumer zigWriteWitness;
+     private void store(int a,int v) {
++        if(zigWriteWitness!=null)zigWriteWitness.accept(a);
+         switch((a>>>24)&15) {
+             case 2:{
+                 int at=a&0x3ffff,key=0x8000+at;

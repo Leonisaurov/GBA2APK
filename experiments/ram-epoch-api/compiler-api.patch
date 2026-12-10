@@ -1,0 +1,22 @@
+--- a/tools/recompiler.js
++++ b/tools/recompiler.js
+@@ -1726,7 +1726,7 @@
+         epochSites.push(a);
+       }
+       if(exactCall&&c===original&&c!==null&&seenLocal.has(exactCall.entryProducer)&&seenLocal.has(a-4)){
+-        c="if(g.experimentalRamImage!="+exactCall.id+"||R["+exactCall.caller+"]!="+exactCall.entry+
++        c="if(g.epochImage()!="+exactCall.id+"||R["+exactCall.caller+"]!="+exactCall.entry+
+           "||R[14]!="+exactCall.returnPc+")g.unsupported(\"unmatched executable image caller\"); "+c;
+         succs.push(directEdge(exactCall.returnPc,false,a,false,"epoch-leaf-return",14));
+         epochSites.push(a);
+--- a/tools/java_backend.js
++++ b/tools/java_backend.js
+@@ -490,7 +490,7 @@
+     return ticks;
+   }
+   private static int runOrdinary(Game g,int k) {${ordinaryRun}}`:
+-    `  static int run(Game g,int k) {${exactRamEpoch?"if(EpochBank.owns(k))return EpochBank.run(g,k);":""}${ordinaryRun}}`;
++    `  static int run(Game g,int k) {${exactRamEpoch?"EpochBank.ensureRuntime(g);if(EpochBank.owns(k))return EpochBank.run(g,k);":""}${ordinaryRun}}`;
+   fs.writeFileSync(path.join(dir,"Program.java"), `package ${qualified};
+ public final class Program {
+   public static final int ENTRY=${hex(entry)};

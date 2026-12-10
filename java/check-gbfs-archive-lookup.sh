@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
+j="${JAVA_HOME:+$JAVA_HOME/bin/}"
+node "$root/tools/tests/gbfs-archive-lookup.js" "$d"
+mkdir "$d/bundle"
+bash "$root/factory/stage-compiler.sh" "$d/bundle"
+node "$root/factory/tests/shim-parity.js" "$d/bundle" "$d" "$d/parity" --discard-verified-node
+for id in hit miss malformed; do
+    node "$root/tools/recompiler.js" "$d/gbfs-$id.gba" 160 --java-dir "$d/g-$id" \
+        --profile "$root/tools/profile-empty.json" --no-cartridge --audit "$d/$id.json"
+    if [[ $id == malformed ]];then count=0;else count=1;fi
+    node -e 'const a=require(process.argv[1]);if(a.coverage.typedModels.startupAndMemory.classicGbfsArchiveLookups!==Number(process.argv[2]))process.exit(1)' "$d/$id.json" "$count"
+    "${j}javac" --release 8 -d "$d/c-$id" "$d/g-$id/"*.java "$root"/java/src/com/gba2apk/game/*.java "$root/java/tests/GbfsArchiveLookupProbe.java"
+    rm "$d/gbfs-$id.gba";read -r -a expect <"$d/gbfs-$id.expect"
+    "${j}java" -cp "$d/c-$id" com.gba2apk.game.GbfsArchiveLookupProbe "${expect[@]}"
+done

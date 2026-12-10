@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.gba2apk.linkprobe">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <application android:label="GBA Link CI" android:debuggable="true" android:allowBackup="false">
+        <activity android:name="com.gba2apk.game.AndroidLanProbe" android:exported="true" android:launchMode="singleTop"/>
+    </application>
+</manifest>
