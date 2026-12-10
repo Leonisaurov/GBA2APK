@@ -1,0 +1,81 @@
+name: Maker released Link SDK lab (manual, no artifacts)
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maker-link-release-sdk-lab
+  cancel-in-progress: false
+jobs:
+  released-link-ui:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify harness fixtures
+        run: python3 maker-emulator/scripts/smoke-maker-link-release-kvm.py --self-test
+      - name: Enable KVM and install API 28
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-maker-link-release-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for attempt in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-28;google_apis;x86_64'
+          test -s "$sdk/system-images/android-28/google_apis/x86_64/system.img"
+      - name: Verify exact public Maker 0.1.26 and an explicitly opened Wi-Fi listener
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          export PATH="$sdk/platform-tools:$sdk/build-tools/35.0.0:$PATH"
+          tmp="$(mktemp -d "$RUNNER_TEMP/maker-link-release.XXXXXXXX")"
+          export ANDROID_USER_HOME="$tmp/android" ANDROID_AVD_HOME="$tmp/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          emulator_pid=
+          cleanup() {
+            local status="$1"
+            trap - EXIT
+            if [[ -n "$emulator_pid" ]]; then
+              # ADB acknowledges shutdown before QEMU finishes writing its AVD.
+              # Wait before removing it. This PID is only the local disposable AVD.
+              timeout 6 adb -s emulator-5558 emu kill >/dev/null 2>&1 || true
+              for attempt in {1..20}; do kill -0 "$emulator_pid" 2>/dev/null || break; sleep .25; done
+              if kill -0 "$emulator_pid" 2>/dev/null; then
+                kill -TERM "$emulator_pid" 2>/dev/null || true
+                for attempt in {1..12}; do kill -0 "$emulator_pid" 2>/dev/null || break; sleep .25; done
+              fi
+              if kill -0 "$emulator_pid" 2>/dev/null; then
+                kill -KILL "$emulator_pid" 2>/dev/null || true
+              fi
+              wait "$emulator_pid" 2>/dev/null || true
+            fi
+            if ! rm -rf -- "$tmp"; then
+              sleep .25
+              rm -rf -- "$tmp" || echo "::warning::Disposable AVD cleanup incomplete; runner will discard it"
+            fi
+            exit "$status"
+          }
+          trap 'cleanup "$?"' EXIT
+          hash=779010992f7339d886ec58c0c7c4bd2e230b3e3d79694118540ce8c33ef3ab25
+          curl --fail --silent --show-error --location --max-time 45 \
+            https://github.com/Leonisaurov/GBA2APK/releases/download/maker-v0.1.26/GBA2APK-Maker.apk \
+            -o "$tmp/Maker.apk"
+          printf '%s  %s\n' "$hash" "$tmp/Maker.apk" | sha256sum --check
+          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name maker-link-release-lab \
+            --package 'system-images;android-28;google_apis;x86_64' --device pixel_2
+          "$sdk/emulator/emulator" -avd maker-link-release-lab -port 5558 -accel on -gpu swiftshader_indirect \
+            -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 >"$tmp/emulator.log" 2>&1 &
+          emulator_pid=$!
+          for i in {1..60}; do
+            if [[ "$(timeout 3 adb -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(timeout 8 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { tail -40 "$tmp/emulator.log"; exit 1; }
+          python3 maker-emulator/scripts/smoke-maker-link-release-kvm.py \
+            --serial emulator-5558 --disposable-avd --maker "$tmp/Maker.apk" --sha256 "$hash" --aapt2 "$sdk/build-tools/35.0.0/aapt2" --apksigner "$sdk/build-tools/35.0.0/apksigner"
