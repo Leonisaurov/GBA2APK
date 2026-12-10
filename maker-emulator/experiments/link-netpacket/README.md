@@ -37,3 +37,37 @@ reset while pairing on a player's behalf.
 - [Network service discovery](https://developer.android.com/reference/android/net/nsd/NsdManager.html) for opt-in host announcement and guest listing; advertise the Maker service version only, not ROM name/hash or the save. Discovery is not a cryptographic identity. Keep manual LAN address entry on networks that block mDNS. Review [local network permission](https://developer.android.com/privacy-and-security/local-network-permission) when changing target SDK.
 - [Secure Bluetooth Classic RFCOMM](https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices) for a chosen paired phone, not headsets/controllers. Android 12+ needs user-granted `BLUETOOTH_CONNECT` for communication; add scan/discoverability only for a separate feature. Close the listening socket after one authorized peer.
 - [Android USB host/accessory overview](https://developer.android.com/develop/connectivity/usb) distinguishes roles and device support. A generic USB-C cable by itself does not create a reliable app-to-app stream with stock phones. Any USB-network path is still IP, labeled accordingly.
+
+## Privacy gate (replicated upstream)
+
+Do not wire this protocol to production games by default. Each endpoint sends
+the authenticated peer its current logical machine state (`0x61000` bytes,
+including CPU/registers and live memories) plus the entire active cartridge
+save (up to `0x20000` bytes), along with role/frame/RTC metadata. This is a
+replica data transfer, not just a virtual cable. Copies for the remote role
+remain in RAM in the unmodified fork, but the peer device can read and retain
+them. Encryption protects transit, not from the chosen peer. No original ROM
+file is sent in the v2 replica envelopes, but the content identity is sent
+and volatile memory can contain data copied out of the ROM. Advertise neither
+in discovery. See the pinned fork's
+[`GBAReplicaCapture`](https://github.com/Aelvryx/mgba-wifi-link/blob/86cc1c26eaf26b5024689c5cb723aa6152efb795/src/gba/replica.c#L331)
+and
+[`_sendLocalReplica`](https://github.com/Aelvryx/mgba-wifi-link/blob/86cc1c26eaf26b5024689c5cb723aa6152efb795/src/gba/sio/netplay/session-v2.c#L611).
+
+`bash check-disclosure.sh /pinned/source /host/build` creates an isolated
+SRAM-active variant of the pinned CC0 ROM, then fills both synthetic cartridges'
+32-KiB saves from two different deterministic patterns. The Java relay
+reassembles and, if needed, decompresses the actual network packets in RAM.
+It verifies every SRAM byte in each direction and a synthetic live EWRAM
+marker. The one-byte ROM mismatch control verifies that HELLO was exchanged
+but that neither side emitted a replica. It never saves, prints or accepts a
+regular user cartridge or private save.
+
+If a future isolated experimental replicated mode is offered at all, require
+separate named-peer approval **on both sides before** `net.start`, in plain
+language about both save and live memory. Use a bounded session-specific
+authenticated channel, separate explicitly chosen disposable saves (not an
+automatic copy of the normal save), no shadow files, no remote payload logs,
+and no automatic launch after discovery. Do not promise “private against the
+peer” for that mode. For normal Maker Link, see the no-snapshot
+[serial-only prototype](../link-serial-only/README.md).

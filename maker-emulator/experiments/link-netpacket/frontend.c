@@ -27,7 +27,7 @@ static bool fail, ready, saw_active, summary_ok, rom_rejected, use_tcp, teardown
 static unsigned char received[MAX_PACKET+4];
 static size_t have, expected;
 static pid_t relay_pid=-1;
-static bool java_relay;
+static bool java_relay, disclosure;
 static size_t packets_out, packets_in, frames;
 static struct retro_netpacket_callback net;
 
@@ -189,6 +189,16 @@ static int endpoint(int which, int fd, int second, int ctl, const unsigned char*
     unsigned char own = (unsigned char)(role ? 0xC1 : 0xA0);
     save[23] = own;
     for (unsigned i=0; i<5; ++i) retro_run();
+    if (disclosure) {
+        size_t size=retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+        // Generated CC0 shim must actually force 32KiB SRAM.
+        if (size!=32768 || save[0]!=0x53) {
+            fprintf(stderr,"P%d synthetic cartridge did not activate SRAM: %zu\n",role,size);
+            return 8;
+        }
+        for (size_t i=0;i<size;++i) save[i]=(unsigned char)(i*71 ^ (i>>8) ^ own);
+        save[23]=own;
+    }
     const unsigned rounds=second<0?1:2;
     for (unsigned round=0; round<rounds; ++round) {
         if (round) {
@@ -251,7 +261,8 @@ static int tcp_pair(int out[2]) {
                     close(server);
                     char port[6];
                     snprintf(port,sizeof(port),"%u",ntohs(address.sin_port));
-                    execlp(java,java,"-cp",classes,"app.gbamaker.linkexperiment.LinkWireRelay",port,(char*)NULL);
+                    execlp(java,java,"-cp",classes,"app.gbamaker.linkexperiment.LinkWireRelay",port,
+                        disclosure?"--synthetic-disclosure":(char*)NULL,(char*)NULL);
                     _exit(68);
                 }
                 if (relay_pid>0) {
@@ -280,17 +291,19 @@ static int tcp_pair(int out[2]) {
 }
 
 int main(int argc, char** argv) {
-    if (argc<2 || argc>4) return 64;
+    if (argc<2 || argc>5) return 64;
     bool mismatch=false,reconnect=false;
     for (int i=2;i<argc;++i) {
         if (!strcmp(argv[i],"--tcp") && !use_tcp) use_tcp=true;
         else if (!strcmp(argv[i],"--java-relay") && !use_tcp) java_relay=use_tcp=true;
+        else if (!strcmp(argv[i],"--disclosure") && !disclosure) disclosure=true;
         else if (!strcmp(argv[i],"--different-rom") && !mismatch) mismatch=true;
         else if (!strcmp(argv[i],"--reconnect") && !reconnect) reconnect=true;
         else if (!strcmp(argv[i],"--reconnect-reset") && !reconnect) reconnect=reset_reconnect=true;
         else return 64;
     }
     if (reconnect && (!use_tcp || mismatch || java_relay)) return 64;
+    if (disclosure && !java_relay) return 64;
     FILE* file = fopen(argv[1], "rb");
     if (!file) return 65;
     unsigned char* rom=malloc(MAX_ROM);
