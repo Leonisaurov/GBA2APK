@@ -23,6 +23,10 @@ struct Direct {
     bool cheat_locked;
     unsigned char romSha1[20];
     mColor pixels[DIRECT_PIXELS];
+    struct mRumble cart_rumble;
+    uint32_t rumble_elapsed, rumble_on;
+    int rumble_strength;
+    bool rumble_state, rumble_attached;
     struct GBALuminanceSource solar_source;
     int solar_level;
     struct mAVStream pcm_stream;
@@ -49,6 +53,55 @@ int direct_solar_set(struct Direct *d, int level) {
     if(level<0 || level>10 || direct_solar_level(d)<0)return -1;
     d->solar_level=level;
     return level;
+}
+static struct Direct *rumble_owner(struct mRumble *adapter) {
+    return (struct Direct *)((char *)adapter - offsetof(struct Direct,cart_rumble));
+}
+static void rumble_reset(struct mRumble *adapter, bool on) {
+    struct Direct *d=rumble_owner(adapter);
+    d->rumble_elapsed=d->rumble_on=0;
+    d->rumble_strength=0;
+    d->rumble_state=on;
+}
+static void rumble_edge(struct mRumble *adapter, bool on, uint32_t delta) {
+    struct Direct *d=rumble_owner(adapter);
+    /* Clamp after clock discontinuities (e.g. loading a game state). */
+    const uint32_t room=VIDEO_TOTAL_LENGTH-d->rumble_elapsed;
+    if(delta>room)delta=room;
+    d->rumble_elapsed+=delta;
+    if(d->rumble_state)d->rumble_on+=delta;
+    d->rumble_state=on;
+}
+static void rumble_integrate(struct mRumble *adapter, uint32_t period) {
+    struct Direct *d=rumble_owner(adapter);
+    if(!period){rumble_reset(adapter,false);return;}
+    uint32_t on=d->rumble_on;
+    if(d->rumble_state && period>d->rumble_elapsed)on+=period-d->rumble_elapsed;
+    if(on>period)on=period;
+    d->rumble_strength=(int)(((uint64_t)on*255+period/2)/period);
+    d->rumble_elapsed=d->rumble_on=0;
+}
+bool direct_rumble_supported(struct Direct *d) {
+    if(!d || d->core->platform(d->core)!=mPLATFORM_GBA)return false;
+    const struct GBA *gba=(const struct GBA *)d->core->board;
+    return (gba->memory.hw.devices & HW_RUMBLE)!=0;
+}
+void direct_rumble_enable(struct Direct *d, bool enabled) {
+    if(!d)return;
+    enabled=enabled && direct_rumble_supported(d);
+    if(enabled==d->rumble_attached)return;
+    d->rumble_attached=enabled;
+    rumble_reset(&d->cart_rumble,false);
+    if(!enabled){d->core->setPeripheral(d->core,mPERIPH_RUMBLE,NULL);return;}
+    d->cart_rumble.reset=rumble_reset;
+    d->cart_rumble.setRumble=rumble_edge;
+    d->cart_rumble.integrate=rumble_integrate;
+    struct GBA *gba=(struct GBA *)d->core->board;
+    gba->lastRumble=mTimingCurrentTime(&gba->timing);
+    d->core->setPeripheral(d->core,mPERIPH_RUMBLE,&d->cart_rumble);
+}
+int direct_rumble_strength(struct Direct *d) {
+    return d && d->rumble_attached ? d->rumble_strength : 0;
 }
 static struct Direct *pcm_owner(struct mAVStream *s) {
     return (struct Direct *)((char *)s - offsetof(struct Direct,pcm_stream));
@@ -203,6 +256,7 @@ invalid:
 void direct_close(struct Direct *d) {
     if(!d)return;
     direct_audio_enable(d,false);
+    direct_rumble_enable(d,false);
     direct_cheat_lock(d,true);
     d->core->unloadROM(d->core);
     mCoreConfigDeinit(&d->core->config);

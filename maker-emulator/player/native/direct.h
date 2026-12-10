@@ -24,5 +24,9 @@ void direct_cheat_lock(struct Direct *d,bool locked);
 /* Called on the same owner as direct_frame. -1 if unavailable/invalid. */
 int direct_solar_level(struct Direct *d);
 int direct_solar_set(struct Direct *d, int level);
+/* Cartridge rumble only; all calls must execute on the core owner. */
+bool direct_rumble_supported(struct Direct *d);
+void direct_rumble_enable(struct Direct *d, bool enabled);
+int direct_rumble_strength(struct Direct *d);
 void direct_close(struct Direct *d);
 #endif
