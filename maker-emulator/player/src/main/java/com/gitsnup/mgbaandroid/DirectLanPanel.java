@@ -1,0 +1,182 @@
+package com.gitsnup.mgbaandroid;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.net.*;
+import android.text.InputType;
+import android.widget.EditText;
+import android.widget.Toast;
+import java.net.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.*;
+import javax.net.ssl.SSLSocket;
+
+/** Foreground, explicitly confirmed manual LAN pairing. No discovery/broadcast yet. */
+final class DirectLanPanel {
+    interface Peer {
+        void paired(int role,DirectLanWire wire);
+        void stopped();
+    }
+    private final Activity activity;
+    private final Peer peer;
+    private final ThreadPoolExecutor work=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<>(1),r->background("MakerLanPair",r));
+    private Attempt attempt;
+    private DirectLanWire channel;
+    private AlertDialog dialog;
+
+    private static final class Local {
+        final Network net;final InetAddress address;
+        Local(Network n,InetAddress a){net=n;address=a;}
+    }
+    private static final class Attempt {
+        volatile boolean cancelled;
+        volatile DirectLanTls.Host host;
+        volatile DirectLanWire wire;
+        final CountDownLatch approval=new CountDownLatch(1);
+        volatile boolean allowed;
+        void stop(){
+            cancelled=true;approval.countDown();
+            DirectLanWire w=wire;
+            if(w!=null)w.close();
+            DirectLanTls.Host h=host;
+            if(h!=null)background("MakerLanCancel",()->{try{h.close();}catch(Exception ignored){}}).start();
+        }
+    }
+    DirectLanPanel(Activity a,Peer p){activity=a;peer=p;}
+    private static Thread background(String name,Runnable r){
+        Thread t=new Thread(r,name);t.setDaemon(true);return t;
+    }
+    private void dismiss(){
+        if(dialog!=null){dialog.dismiss();dialog=null;}
+    }
+    private void show(AlertDialog d){dismiss();dialog=d;d.show();}
+    private void toast(String text){Toast.makeText(activity,text,Toast.LENGTH_LONG).show();}
+    private boolean current(Attempt p){return attempt==p&&!p.cancelled&&!activity.isDestroyed()&&!activity.isFinishing();}
+    private List<Local> networks(){
+        ArrayList<Local> list=new ArrayList<>();
+        ConnectivityManager cm=(ConnectivityManager)activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if(cm==null)return list;
+        for(Network n:cm.getAllNetworks()){
+            NetworkCapabilities c=cm.getNetworkCapabilities(n);
+            if(c==null||!(c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||
+                          c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)))continue;
+            LinkProperties p=cm.getLinkProperties(n);if(p==null)continue;
+            for(LinkAddress a:p.getLinkAddresses()){
+                InetAddress ip=a.getAddress();
+                if(ip instanceof Inet4Address&&ip.isSiteLocalAddress()){list.add(new Local(n,ip));break;}
+            }
+        }
+        return list;
+    }
+    void showMenu(){
+        if(channel!=null&&channel.isClosed())stop();
+        if(channel!=null||attempt!=null){
+            show(new AlertDialog.Builder(activity).setTitle("Cable Link")
+                .setMessage(channel==null?"Emparejamiento pendiente.":"Canal cifrado listo. Entra al modo Link de ambos juegos.")
+                .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->stop()).create());
+            return;
+        }
+        show(new AlertDialog.Builder(activity).setTitle("Cable Link por red local")
+            .setMessage("Conecta ambos Android a la misma red. Solo se comunican las señales del cable GBA y los datos que el propio juego envía por ese cable.")
+            .setNeutralButton("Volver",null)
+            .setNegativeButton("Pegar invitación",(d,w)->selectNetwork(false))
+            .setPositiveButton("Crear invitación",(d,w)->selectNetwork(true)).create());
+    }
+    private void selectNetwork(boolean host){
+        List<Local> local=networks();
+        if(local.isEmpty()){toast("No encontré una red Wi‑Fi o Ethernet local IPv4");return;}
+        if(local.size()==1){pick(local.get(0),host);return;}
+        String[] choices=new String[local.size()];
+        for(int i=0;i<choices.length;i++)choices[i]=local.get(i).address.getHostAddress();
+        show(new AlertDialog.Builder(activity).setTitle("Elige la IP de tu red local")
+            .setItems(choices,(d,i)->pick(local.get(i),host)).setNegativeButton("Volver",null).create());
+    }
+    private void pick(Local local,boolean host){
+        if(host){begin(local,null);return;}
+        EditText code=new EditText(activity);code.setSingleLine(true);
+        code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        code.setHint("gbalink1:…");
+        android.widget.LinearLayout box=new android.widget.LinearLayout(activity);
+        box.setPadding(24,0,24,0);box.addView(code,new android.widget.LinearLayout.LayoutParams(-1,-2));
+        show(new AlertDialog.Builder(activity).setTitle("Pega la invitación")
+            .setView(box).setNegativeButton("Volver",null)
+            .setPositiveButton("Unirme",(d,w)->{
+                try{begin(local,DirectLanTls.parse(code.getText().toString()));}
+                catch(Exception ex){toast("Invitación local inválida");}
+            }).create());
+    }
+    private void begin(Local local,DirectLanTls.Invite invite){
+        if(attempt!=null||channel!=null)return;
+        Attempt p=new Attempt();attempt=p;
+        show(new AlertDialog.Builder(activity).setTitle("Preparando Link local")
+            .setMessage("Mantén esta aplicación abierta.").setNegativeButton("Cancelar",(d,w)->stop())
+            .setOnCancelListener(d->stop()).create());
+        try{
+            work.execute(()->{
+                int role=invite==null?0:1;
+                try{
+                    SSLSocket socket=role==0?hostSocket(local,p):DirectLanTls.join(invite,local.net.getSocketFactory());
+                    p.wire=new DirectLanWire(socket);
+                    if(p.cancelled){p.wire.close();return;}
+                    activity.runOnUiThread(()->{
+                        if(!current(p)){p.wire.close();return;}
+                        attempt=null;channel=p.wire;dismiss();
+                        peer.paired(role,channel);toast("Canal listo. Entra a Link en ambos juegos.");
+                    });
+                }catch(Exception ex){activity.runOnUiThread(()->{
+                    if(current(p)){stop();toast("No se pudo enlazar. Confirma la misma red e intenta otra vez.");}
+                });}
+            });
+        }catch(RejectedExecutionException ex){stop();toast("Espera unos segundos y vuelve a intentar");}
+    }
+    private SSLSocket hostSocket(Local local,Attempt p) throws Exception {
+        try(DirectLanKeys keys=DirectLanKeys.create();
+            DirectLanTls.Host host=DirectLanTls.host(local.address,keys.managers,keys.certificate)){
+            p.host=host;
+            if(p.cancelled)throw new IllegalStateException();
+            activity.runOnUiThread(()->{
+                if(current(p)){
+                    String code=host.invite.encode();
+                    AlertDialog invitation=new AlertDialog.Builder(activity).setTitle("Tu invitación de un solo uso")
+                        .setMessage(code).setNegativeButton("Cancelar",(d,w)->stop())
+                        .setPositiveButton("Copiar",null).setOnCancelListener(d->stop()).create();
+                    show(invitation);
+                    invitation.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                        ClipboardManager cb=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                        if(cb!=null){
+                            ClipData data=ClipData.newPlainText("Invitación Link local",code);
+                            android.os.PersistableBundle privateClip=new android.os.PersistableBundle();
+                            privateClip.putBoolean("android.content.extra.IS_SENSITIVE",true);
+                            data.getDescription().setExtras(privateClip);cb.setPrimaryClip(data);
+                            toast("Invitación copiada");
+                        }
+                    });
+                }
+            });
+            return host.accept(()->{
+                activity.runOnUiThread(()->{
+                    if(!current(p)){p.approval.countDown();return;}
+                    show(new AlertDialog.Builder(activity).setTitle("¿Aceptar al invitado?")
+                        .setMessage("Tiene tu invitación de esta sesión. Acepta solo si esperabas a esta persona.")
+                        .setNegativeButton("Rechazar",(d,w)->p.approval.countDown())
+                        .setPositiveButton("Aceptar",(d,w)->{p.allowed=true;p.approval.countDown();})
+                        .setOnCancelListener(d->p.approval.countDown()).create());
+                });
+                try{return p.approval.await(20,TimeUnit.SECONDS)&&p.allowed&&!p.cancelled;}
+                catch(InterruptedException ex){Thread.currentThread().interrupt();return false;}
+            });
+        }finally{p.host=null;}
+    }
+    void stop(){
+        Attempt p=attempt;attempt=null;if(p!=null)p.stop();
+        DirectLanWire w=channel;channel=null;if(w!=null){w.close();peer.stopped();}
+        dismiss();
+    }
+    void destroy(){stop();work.shutdownNow();}
+}
