@@ -36,6 +36,12 @@ final class CompactPlayerDialog {
         }
     }
 
+    static final class Section {
+        final String title;
+        final Action[] actions;
+        Section(String title,Action... actions){this.title=title;this.actions=actions;}
+    }
+
     private final Activity activity;
     private final String title;
     private final SecondaryMenuLayout layout;
@@ -85,6 +91,49 @@ final class CompactPlayerDialog {
             lp.setMargins(0,0,0,dp(5));rows.addView(row,lp);
         }
         display(modal,rows);
+    }
+    void showSections(Section... sections){
+        Dialog modal=dialog();
+        if(modal==null)return;
+        LinearLayout body=column();
+        for(int i=0;i<sections.length;i++){
+            Section section=sections[i];
+            if(i>0){
+                View separator=new View(activity);
+                separator.setBackgroundColor(OUTLINE);
+                LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,dp(1));
+                rule.setMargins(dp(4),dp(7),dp(4),dp(2));
+                body.addView(separator,rule);
+            }
+            TextView heading=new TextView(activity);
+            heading.setText(section.title);heading.setTextSize(13);heading.setTextColor(SUBTLE);
+            heading.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+            heading.setPadding(dp(5),dp(6),dp(4),dp(6));
+            if(Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
+            body.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+            for(Action item:section.actions){
+                Button row=new Button(activity);
+                android.text.SpannableStringBuilder label=new android.text.SpannableStringBuilder(item.title);
+                if(item.detail!=null&&!item.detail.isEmpty()){
+                    label.append("\n");int start=label.length();label.append(item.detail);
+                    label.setSpan(new android.text.style.RelativeSizeSpan(.86f),start,label.length(),0);
+                    label.setSpan(new android.text.style.ForegroundColorSpan(item.enabled?SUBTLE:DISABLED),
+                        start,label.length(),0);
+                }
+                row.setAllCaps(false);row.setText(label);
+                row.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+                row.setSingleLine(false);row.setTextSize(15);
+                row.setTextColor(item.enabled?TEXT:DISABLED);
+                row.setMinHeight(dp(SecondaryMenuLayout.MIN_TARGET));
+                row.setMinimumHeight(dp(SecondaryMenuLayout.MIN_TARGET));
+                row.setPadding(dp(13),dp(8),dp(13),dp(8));
+                row.setBackground(surface(TILE,11));row.setEnabled(item.enabled);
+                row.setOnClickListener(v->{modal.dismiss();if(item.go!=null)item.go.run();});
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+                lp.bottomMargin=dp(5);body.addView(row,lp);
+            }
+        }
+        display(modal,body);
     }
     /** Wraps an existing bounded submenu body. Caller owns its buttons/confirmations. */
     Dialog show(View body){

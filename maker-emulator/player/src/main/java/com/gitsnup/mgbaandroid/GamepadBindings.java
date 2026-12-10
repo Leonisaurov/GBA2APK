@@ -47,21 +47,38 @@ final class GamepadBindings {
                 .setPositiveButton("Entendido",null).show();
             return;
         }
-        String[] names=new String[devices.size()];
-        for(int i=0;i<names.length;i++)names[i]=devices.get(i).getName();
-        new AlertDialog.Builder(activity).setTitle("Configurar mando").setItems(names,
-            (dialog,pos)->select(devices.get(pos),clear)).setNegativeButton("Volver",null).show();
+        CompactPlayerDialog.Action[] rows=new CompactPlayerDialog.Action[devices.size()];
+        for(int i=0;i<rows.length;i++){
+            InputDevice pad=devices.get(i);
+            rows[i]=new CompactPlayerDialog.Action(pad.getName(),"Configurar botones",true,()->select(pad,clear));
+        }
+        new CompactPlayerDialog(activity,"Mando físico").showSections(
+            new CompactPlayerDialog.Section("Mandos conectados",rows));
     }
     private void select(InputDevice pad,Runnable clear) {
-        new AlertDialog.Builder(activity).setTitle(pad.getName()).setItems(GamepadProfile.LABELS,
-            (dialog,pos)->capture(pad,pos,clear)).setNegativeButton("Volver",null)
-            .setNeutralButton("Restaurar", (dialog,which)->{
-                SharedPreferences.Editor edit=prefs.edit();
-                String prefix=pad.getDescriptor()+"/";
-                for(String k:prefs.getAll().keySet())if(k.startsWith(prefix))edit.remove(k);
-                edit.apply(); clear.run();
-                Toast.makeText(activity,"Asignación original restaurada",Toast.LENGTH_SHORT).show();
-            }).show();
+        CompactPlayerDialog.Action[] buttons=new CompactPlayerDialog.Action[6];
+        CompactPlayerDialog.Action[] directions=new CompactPlayerDialog.Action[GamepadProfile.LABELS.length-buttons.length];
+        for(int i=0;i<GamepadProfile.LABELS.length;i++){
+            final int pos=i;
+            CompactPlayerDialog.Action row=new CompactPlayerDialog.Action(GamepadProfile.LABELS[pos],"",true,
+                ()->capture(pad,pos,clear));
+            if(i<buttons.length)buttons[i]=row;else directions[i-buttons.length]=row;
+        }
+        new CompactPlayerDialog(activity,pad.getName()).showSections(
+            new CompactPlayerDialog.Section("Botones",buttons),
+            new CompactPlayerDialog.Section("Cruceta",directions),
+            new CompactPlayerDialog.Section("Restablecer",
+                new CompactPlayerDialog.Action("Restaurar asignación original","",true,()->{
+                    new AlertDialog.Builder(activity).setTitle("Restaurar asignación original")
+                        .setMessage("Solo se borrarán los cambios de este mando.")
+                        .setPositiveButton("Restaurar",(dialog,which)->{
+                            SharedPreferences.Editor edit=prefs.edit();
+                            String prefix=pad.getDescriptor()+"/";
+                            for(String k:prefs.getAll().keySet())if(k.startsWith(prefix))edit.remove(k);
+                            edit.apply();clear.run();
+                            Toast.makeText(activity,"Asignación original restaurada",Toast.LENGTH_SHORT).show();
+                        }).setNegativeButton("Cancelar",null).show();
+                })));
     }
     private void capture(InputDevice pad,int pos,Runnable clear) {
         AlertDialog chooser=new AlertDialog.Builder(activity).setTitle("Asignar "+GamepadProfile.LABELS[pos])

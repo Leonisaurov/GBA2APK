@@ -1027,17 +1027,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
         input.cancelTouch();
         java.util.ArrayList<PlayerMenu.Item> cards=new java.util.ArrayList<>();
         cards.add(new PlayerMenu.Item("Partidas","Partidas",PlayerMenu.Icon.SAVE,this::showPartidas));
+        cards.add(new PlayerMenu.Item("Trucos","Trucos del juego",PlayerMenu.Icon.CHEAT,this::showCheats));
         if(lanPanel!=null)cards.add(new PlayerMenu.Item("Link","Cable Link",PlayerMenu.Icon.LINK,lanPanel::showMenu));
         cards.add(new PlayerMenu.Item("Mandos","Mandos y accesorios",PlayerMenu.Icon.PAD,this::showAccessories));
         cards.add(new PlayerMenu.Item("Sonido","Sonido",PlayerMenu.Icon.SOUND,this::showPlayback));
-        cards.add(new PlayerMenu.Item("Trucos","Trucos del juego",PlayerMenu.Icon.CHEAT,this::showCheats));
         cards.add(new PlayerMenu.Item("Info","Acerca del juego",PlayerMenu.Icon.INFO,this::showGameInfo));
         new PlayerMenu(this).show(cards.toArray(new PlayerMenu.Item[0]));
-    }
-    private void menu(String title,String[] rows,Runnable... actions){
-        CompactPlayerDialog.Action[] items=new CompactPlayerDialog.Action[rows.length];
-        for(int i=0;i<rows.length;i++)items[i]=new CompactPlayerDialog.Action(rows[i],"",true,actions[i]);
-        new CompactPlayerDialog(this,title).show(items);
     }
     private void showPartidas(){
         boolean available=!linkControlsLocked();
@@ -1059,11 +1054,15 @@ public final class DirectActivity extends Activity implements InputManager.Input
         battery.offer(queue,()->linkControlsLocked()?0:core);
     }
     private void showAccessories(){
-        menu("Mandos y accesorios",new String[]{"Controles táctiles","Configurar mando",
-            "Sensor solar","Vibración","Movimiento del cartucho"},this::showTouchMenu,
-            ()->{if(gamepad!=null)gamepad.show(()->{input.clear();display.invalidate();});},
-            ()->DirectSolar.offer(this,queue,()->core),()->rumble.offer(this,queue,()->core),
-            ()->motion.offer(queue,()->core));
+        new CompactPlayerDialog(this,"Mandos y accesorios").showSections(
+            new CompactPlayerDialog.Section("Cómo jugar",
+                new CompactPlayerDialog.Action("Controles táctiles","En pantalla",true,this::showTouchMenu),
+                new CompactPlayerDialog.Action("Mando físico","Botones y ejes",true,
+                    ()->{if(gamepad!=null)gamepad.show(()->{input.clear();display.invalidate();});})),
+            new CompactPlayerDialog.Section("Accesorios del cartucho",
+                new CompactPlayerDialog.Action("Sensor solar","",true,()->DirectSolar.offer(this,queue,()->core)),
+                new CompactPlayerDialog.Action("Vibración","",true,()->rumble.offer(this,queue,()->core)),
+                new CompactPlayerDialog.Action("Movimiento","Giroscopio e inclinación",true,()->motion.offer(queue,()->core))));
     }
     private void showPlayback(){
         new CompactPlayerDialog(this,"Sonido").show(new CompactPlayerDialog.Action(
@@ -1113,18 +1112,24 @@ public final class DirectActivity extends Activity implements InputManager.Input
         input.cancelTouch();
         display.clearStick();
         PadSettings profile=display.settings;
-        menu("Controles táctiles",new String[]{"Mover controles",profile.stick?"Cambiar a cruceta":"Cambiar a joystick",
-            "Tema y colores","Restablecer controles"},
-            ()->display.startEdit(),
-            ()->{profile.stick=!profile.stick;savePad(profile);display.invalidate();},
-            ()->new AlertDialog.Builder(this).setTitle("Tema y colores")
-                .setSingleChoiceItems(PadSettings.THEMES,profile.theme,(picker,theme)->{
-                    profile.theme=theme;savePad(profile);display.invalidate();picker.dismiss();
-                }).setNegativeButton("Volver",null).show(),
-            ()->new AlertDialog.Builder(this).setTitle("Restablecer controles")
-                .setMessage("Se restaurarán las posiciones, la cruceta y los colores originales.")
-                .setPositiveButton("Restablecer",(confirm,button)->display.setPad(new PadSettings(),true))
-                .setNegativeButton("Cancelar",null).show());
+        new CompactPlayerDialog(this,"Controles táctiles").showSections(
+            new CompactPlayerDialog.Section("En pantalla",
+                new CompactPlayerDialog.Action("Mover controles","",true,()->display.startEdit()),
+                new CompactPlayerDialog.Action(profile.stick?"Usar cruceta":"Usar joystick",
+                    profile.stick?"Actual: joystick":"Actual: cruceta",true,
+                    ()->{profile.stick=!profile.stick;savePad(profile);display.invalidate();})),
+            new CompactPlayerDialog.Section("Apariencia",
+                new CompactPlayerDialog.Action("Tema y colores",PadSettings.THEMES[profile.theme],true,
+                    ()->new AlertDialog.Builder(this).setTitle("Tema y colores")
+                        .setSingleChoiceItems(PadSettings.THEMES,profile.theme,(picker,theme)->{
+                            profile.theme=theme;savePad(profile);display.invalidate();picker.dismiss();
+                        }).setNegativeButton("Volver",null).show())),
+            new CompactPlayerDialog.Section("Restablecer",
+                new CompactPlayerDialog.Action("Restablecer controles","",true,
+                    ()->new AlertDialog.Builder(this).setTitle("Restablecer controles")
+                        .setMessage("Se restaurarán las posiciones, la cruceta y los colores originales.")
+                        .setPositiveButton("Restablecer",(confirm,button)->display.setPad(new PadSettings(),true))
+                        .setNegativeButton("Cancelar",null).show())));
     }
     @Override public void onBackPressed(){
         if(display!=null&&display.editing){display.finishEdit(false);return;}
@@ -1138,7 +1143,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         private boolean canvasReported;
         private PadSettings settings=readPad(), beforeEdit;
         private PadLayout layout=new PadLayout(0,0,settings);
-        private final RectF touchMenuHit=new RectF(),speedHit=new RectF();
+        private final RectF touchMenuHit=new RectF(),speedHit=new RectF(),cheatsHit=new RectF();
         private boolean editing;
         private ToolbarGeometry toolbar=new ToolbarGeometry(0,0,1);
         private int speedPointer=-1;
@@ -1184,10 +1189,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
             float r=touch/2f;bounds.set(x-r,y-r,x+r,y+r);
         }
         private void layoutToolbar(){
-            ToolbarGeometry g=toolbar=new ToolbarGeometry(getWidth(),getHeight(),getResources().getDisplayMetrics().density);
+            ToolbarGeometry g=toolbar=new ToolbarGeometry(getWidth(),getHeight(),getResources().getDisplayMetrics().density,!editing);
             setToolbarHit(saveMenuHit,g.x(0),g.centerY,g.hit);
             setToolbarHit(touchMenuHit,g.x(-1),g.centerY,g.hit);
             setToolbarHit(speedHit,g.x(1),g.centerY,g.hit);
+            setToolbarHit(cheatsHit,g.x(2),g.centerY,g.hit);
             if(editing)saveMenuHit.inset(-g.hit*.35f,0);
         }
         private void drawToolbarIcons(Canvas c,float radius){
@@ -1209,7 +1215,19 @@ public final class DirectActivity extends Activity implements InputManager.Input
             c.drawRect(cx-radius*.35f,cy-radius*.16f,cx-radius*.20f,cy+radius*.16f,paint);
             c.drawCircle(cx+radius*.22f,cy+radius*.09f,radius*.08f,paint);
             c.drawCircle(cx+radius*.40f,cy-radius*.09f,radius*.08f,paint);
+            cx=cheatsHit.centerX();cy=cheatsHit.centerY();
+            paint.setColor(0xe3282835);c.drawCircle(cx,cy,radius,paint);
+            paint.setColor(linkControlsLocked()?0xff8f9bab:0xff9fdfff);
+            cheatIcon.rewind();
+            cheatIcon.moveTo(cx+radius*.12f,cy-radius*.65f);
+            cheatIcon.lineTo(cx-radius*.46f,cy+radius*.08f);
+            cheatIcon.lineTo(cx-radius*.05f,cy+radius*.08f);
+            cheatIcon.lineTo(cx-radius*.12f,cy+radius*.65f);
+            cheatIcon.lineTo(cx+radius*.46f,cy-radius*.08f);
+            cheatIcon.lineTo(cx+radius*.05f,cy-radius*.08f);
+            cheatIcon.close();c.drawPath(cheatIcon,paint);
         }
+        private final Path cheatIcon=new Path();
         void startEdit(){
             beforeEdit=settings;
             editing=true;layoutToolbar();setPad(settings.copy(),false);
@@ -1265,16 +1283,17 @@ public final class DirectActivity extends Activity implements InputManager.Input
             paint.setFilterBitmap(false);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         }
-        private static final int TOUCH=1, MENU=2, FAST=3, NONE=-1;
+        private static final int TOUCH=1, MENU=2, FAST=3, CHEATS=4, NONE=-1;
         private int accessibilityFocus=NONE, hovered=NONE;
         private RectF toolbarBounds(int id){
             if(id==MENU)return saveMenuHit;
             if(editing)return null;
-            return id==TOUCH?touchMenuHit:id==FAST?speedHit:null;
+            return id==TOUCH?touchMenuHit:id==FAST?speedHit:id==CHEATS?cheatsHit:null;
         }
         private CharSequence toolbarLabel(int id){
             if(id==TOUCH)return "Controles táctiles";
             if(id==MENU)return editing?"Guardar controles":"Menú del juego";
+            if(id==CHEATS)return "Abrir trucos";
             return activeSpeed==FramePacer.NORMAL?"Avance rápido desactivado":"Avance rápido activado";
         }
         private void toolbarEvent(int id,int type){
@@ -1294,7 +1313,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     Display.this.onInitializeAccessibilityNodeInfo(host);
                     if(!editing)host.addChild(Display.this,TOUCH);
                     host.addChild(Display.this,MENU);
-                    if(!editing)host.addChild(Display.this,FAST);
+                    if(!editing){
+                        host.addChild(Display.this,FAST);
+                        host.addChild(Display.this,CHEATS);
+                    }
                     return host;
                 }
                 RectF region=toolbarBounds(id);
@@ -1338,6 +1360,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     if(id==MENU){if(editing)finishEdit(true);else showSaveMenu();}
                     else if(id==TOUCH)showTouchMenu();
                     else if(id==FAST)toggleSpeed();
+                    else if(id==CHEATS)showCheats();
                     toolbarEvent(id,AccessibilityEvent.TYPE_VIEW_CLICKED);
                     return true;
                 }
@@ -1353,7 +1376,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             if(manager!=null&&manager.isTouchExplorationEnabled()){
                 int next=NONE;
                 if(event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT)
-                    for(int i=TOUCH;i<=FAST;i++){
+                    for(int i=TOUCH;i<=CHEATS;i++){
                         RectF hit=toolbarBounds(i);
                         if(hit!=null&&hit.contains(event.getX(),event.getY())){next=i;break;}
                     }
@@ -1432,6 +1455,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
             }
             if(action==MotionEvent.ACTION_DOWN && saveMenuHit.contains(e.getX(),e.getY())){
                 performClick();showSaveMenu();return true;
+            }
+            if(action==MotionEvent.ACTION_DOWN && cheatsHit.contains(e.getX(),e.getY())){
+                performClick();showCheats();return true;
             }
             if(action==MotionEvent.ACTION_DOWN && speedHit.contains(e.getX(),e.getY())){
                 input.cancelTouch();clearStick();
