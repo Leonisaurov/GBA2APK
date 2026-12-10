@@ -1305,6 +1305,13 @@ public final class Game {
             }
             current=root;
         }
+        // A whole decoded result may still overlap a locked IWRAM
+        // veneer. Validate the complete physical output before its first
+        // word, rather than publishing a prefix and failing on a later word.
+        if((to>>>24)==3&&lockedCrtBank!=null){
+            int pos=to&0x7fff,locked=lockedCrtBank.nextSetBit(pos);
+            if(locked>=0&&locked-pos<bytes)unsupported("reescritura de puente CRT traducido");
+        }
         for(int i=0;i<bytes;i+=4)ww(to+i,(data[i]&255)|((data[i+1]&255)<<8)|((data[i+2]&255)<<16)|(data[i+3]<<24));
         R[0]=stream;R[1]=to+bytes;
     }
