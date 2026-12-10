@@ -46,7 +46,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private volatile String status="Abriendo cartucho…";
     // All native calls, including close, execute on one HandlerThread.
     private long core;
+    // The production menu stays off until two Android APKs pass the Link release gate.
+    private static final boolean LAN_LINK_MENU=false;
     private final DirectLinkOwner cable=new DirectLinkOwner();
+    private DirectLanPanel lanPanel;
     private volatile boolean cableStarting;
     private volatile int cableAttempt;
     // The LAN invitation controller calls this after authenticating and
@@ -187,6 +190,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
         owner.start();
         queue=new Handler(owner.getLooper());
         audio=new DirectAudio();
+        if(LAN_LINK_MENU)lanPanel=new DirectLanPanel(this,new DirectLanPanel.Peer(){
+            @Override public void paired(int role,DirectLanWire wire){startAuthenticatedLink(role,new DirectLanChannel(wire));}
+            @Override public void stopped(){stopLink();}
+        });
         motion=new DirectMotion(this);
         display=new Display();
         setContentView(display);
@@ -246,10 +253,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
         queue.post(()->{rumble.ownerFrame(core);motion.ownerFrame(core);});
         setSoundActive(false);
         active=false; input.clear(); queue.removeCallbacks(tick);
+        if(lanPanel!=null)lanPanel.stop();
         stopLink();
         super.onPause();
     }
     @Override public void onDestroy(){
+        if(lanPanel!=null)lanPanel.destroy();
         rumble.close();
         motion.running(false);
         audio.close();
@@ -504,9 +513,15 @@ public final class DirectActivity extends Activity implements InputManager.Input
 
     private void showSaveMenu(){
         input.cancelTouch();
-        menu("Menú del juego",new String[]{"Partidas","Mandos y accesorios",
-            "Sonido","Trucos del juego","Acerca del juego"},
-            this::showPartidas,this::showAccessories,this::showPlayback,this::showCheats,this::showGameInfo);
+        if(lanPanel==null){
+            menu("Menú del juego",new String[]{"Partidas","Mandos y accesorios",
+                "Sonido","Trucos del juego","Acerca del juego"},
+                this::showPartidas,this::showAccessories,this::showPlayback,this::showCheats,this::showGameInfo);
+        }else{
+            menu("Menú del juego",new String[]{"Partidas","Cable Link","Mandos y accesorios",
+                "Sonido","Trucos del juego","Acerca del juego"},
+                this::showPartidas,lanPanel::showMenu,this::showAccessories,this::showPlayback,this::showCheats,this::showGameInfo);
+        }
     }
     private void menu(String title,String[] rows,Runnable... actions){
         new AlertDialog.Builder(this).setTitle(title)
