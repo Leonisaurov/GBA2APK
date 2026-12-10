@@ -57,6 +57,12 @@ final class ClassicAsyncChannelTest {
                 }
                 guest.guest(TOKEN);
                 invited.get(3,TimeUnit.SECONDS);
+                if(test==4){
+                    Future<Long> checkHost=StreamTlsLabTest.THREADS.submit(()->ClassicAsyncTranscript.exchange(host,true));
+                    check(ClassicAsyncTranscript.exchange(guest,false)>0);
+                    check(checkHost.get(3,TimeUnit.SECONDS)>0);
+                    return;
+                }
                 ClassicAsyncChannel a=new ClassicAsyncChannel(host),b=new ClassicAsyncChannel(guest);
                 try{
                     StreamTlsLabTest.denied(()->new ClassicAsyncChannel(host));

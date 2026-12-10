@@ -20,7 +20,7 @@ mkdir -m 0700 "$out"
 mkdir "$scratch/classes" "$scratch/dex"
 stream=../link-serial-only/stream-tls
 lan=../../player/src/main/java/com/gitsnup/mgbaandroid
-javac -source 8 -target 8 -cp "$sdk" -d "$scratch/classes" ClassicProbe.java ProbeProtocol.java     "$stream/StreamTlsLab.java" "$lan"/DirectLan{Keys,Tls,Wire}.java tls-link/Classic{AndroidTls,SerialTranscript}.java
+javac -source 8 -target 8 -cp "$sdk" -d "$scratch/classes" ClassicProbe.java ProbeProtocol.java     "$stream/StreamTlsLab.java" "$lan"/DirectLan{Keys,Tls,Wire}.java "$lan"/DirectLink{Owner,Native}.java tls-link/Classic{AndroidTls,SerialTranscript,AsyncChannel,AsyncTranscript}.java
 python3 - "$scratch/classes" "$scratch/classes.jar" <<'PY'
 from pathlib import Path
 import sys,zipfile

@@ -34,7 +34,7 @@ public final class ClassicAndroidTls {
             byte[] pin=sha(keys.certificate);
             return PREFIX+OUT.encodeToString(pin)+"."+OUT.encodeToString(token);
         }
-        public void exchange(InputStream in,OutputStream out,Closeable socket,BooleanSupplier approval)
+        public long exchange(InputStream in,OutputStream out,Closeable socket,BooleanSupplier approval, boolean async)
                 throws IOException {
             if(closed || used)throw new IOException("Invite retired");
             used=true;
@@ -42,8 +42,10 @@ public final class ClassicAndroidTls {
             try(StreamTlsLab channel=new StreamTlsLab(engine,in,out,socket)){
                 channel.handshake();
                 channel.host(token,approval);
+                if(async)return ClassicAsyncTranscript.exchange(channel,true);
                 ClassicSerialTranscript.host(channel,7,1);
                 channel.shutdown();
+                return -1;
             }
         }
         @Override public void close(){
@@ -64,7 +66,7 @@ public final class ClassicAndroidTls {
            !OUT.encodeToString(token).equals(parts[2]))throw new IllegalArgumentException("Malformed lab invite");
         return new byte[][]{pin,token};
     }
-    public static void guest(String invite, InputStream in,OutputStream out,Closeable socket) throws Exception {
+    public static long guest(String invite, InputStream in,OutputStream out,Closeable socket,boolean async) throws Exception {
         byte[][] data=decode(invite);
         try{
             byte[] expected=data[0];
@@ -85,8 +87,10 @@ public final class ClassicAndroidTls {
             try(StreamTlsLab channel=new StreamTlsLab(engine,in,out,socket)){
                 channel.handshake();
                 channel.guest(data[1]);
+                if(async)return ClassicAsyncTranscript.exchange(channel,false);
                 ClassicSerialTranscript.guest(channel,7,1);
                 channel.expectEnd();
+                return -1;
             }
         }finally{Arrays.fill(data[1],(byte)0);}
     }

@@ -72,7 +72,7 @@ public final class ClassicSerialTranscriptTest {
                     run(server,pin,version,trial);
                     System.out.println("PASS typed serial TLS stream "+version+" "+trial);
                 }
-                for(int i=0;i<4;i++){
+                for(int i=0;i<5;i++){
                     ClassicAsyncChannelTest.run(server,pin,version,i);
                     System.out.println("PASS async Classic Link channel "+version+" case "+i);
                 }

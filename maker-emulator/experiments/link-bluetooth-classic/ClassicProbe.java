@@ -352,8 +352,8 @@ public final class ClassicProbe extends Activity {
                                 throw new IOException("Unexpected peer bond");
                             stage(a,tls?"RFCOMM_TLS_ACCEPTED_BONDED":"RFCOMM_ACCEPTED_BONDED");
                             finalStatus=tls?"RFCOMM_TLS_EXCHANGE_FAILED":"RFCOMM_BYTES_MISMATCH_OR_IO";
-                            if(tls)identity.exchange(peerSocket.getInputStream(),peerSocket.getOutputStream(),
-                                     peerSocket,()->approveTls(a));
+                            if(tls)markAsyncMetric(identity.exchange(peerSocket.getInputStream(),peerSocket.getOutputStream(),
+                                     peerSocket,()->approveTls(a),ciHandoff()),true);
                             else ProbeProtocol.server(new DataInputStream(peerSocket.getInputStream()),
                                 new DataOutputStream(peerSocket.getOutputStream()),new SecureRandom());
                         }
@@ -363,18 +363,24 @@ public final class ClassicProbe extends Activity {
                     try(BluetoothSocket socket=a.own(p.createRfcommSocketToServiceRecord(tls?TLS_SERVICE:SERVICE))){
                         socket.connect();stage(a,tls?"RFCOMM_TLS_CONNECTED_BONDED":"RFCOMM_CONNECTED_BONDED");
                         finalStatus=tls?"RFCOMM_TLS_EXCHANGE_FAILED":"RFCOMM_BYTES_MISMATCH_OR_IO";
-                        if(tls)ClassicAndroidTls.guest(invite,socket.getInputStream(),socket.getOutputStream(),socket);
+                        if(tls)markAsyncMetric(ClassicAndroidTls.guest(invite,socket.getInputStream(),
+                                socket.getOutputStream(),socket,ciHandoff()),false);
                         else ProbeProtocol.client(new DataInputStream(socket.getInputStream()),
                             new DataOutputStream(socket.getOutputStream()),new SecureRandom());
                     }
                 }
-                finalStatus=tls?(host?"RFCOMM_TLS_OK_HOST":"RFCOMM_TLS_OK_GUEST"):
+                finalStatus=tls?(ciHandoff()?
+                        (host?"RFCOMM_TLS_ASYNC_OK_HOST":"RFCOMM_TLS_ASYNC_OK_GUEST"):
+                        (host?"RFCOMM_TLS_OK_HOST":"RFCOMM_TLS_OK_GUEST")):
                                 (host?"RFCOMM_OK_HOST":"RFCOMM_OK_GUEST");
             }catch(SecurityException denied){finalStatus="PERMISSION_REJECTED";}
             catch(Exception failure){/* stage plus fixed result; no peer identifiers or invite */}
             final String result=finalStatus;
             main.post(()->{if(active==a){stop();mark(result);}});
         },"classic-lab").start();
+    }
+    private static void markAsyncMetric(long us,boolean host){
+        if(us>=0)Log.i(TAG,"ASYNC_RFCOMM_TLS_100_ROUNDS_"+(host?"HOST":"GUEST")+" "+us+"us");
     }
     private void stage(Attempt a,String value){main.post(()->{if(active==a)mark(value);});}
     private void stop(){

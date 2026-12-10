@@ -82,3 +82,13 @@ missing. Loopback timings are not estimates for Bluetooth radio.
 No generated APK, Android TLS provider/worker combination or native
 two-core Bluetooth game is exercised by these new tests. The existing
 Wi-Fi implementation is unchanged.
+
+On the follow-up async lab, opt-in `tls_serial=true` invokes
+`ClassicAsyncTranscript` on both actual RFCOMM sockets after authenticated
+consent. The host must receive a guest MODE before sending any application
+frame. Both peers then enqueue every own frame before reading the other's,
+verify 100 OFFER/ANSWER rounds and exchange a final stop MODE. CI requires
+both async-specific markers and per-peer elapsed microseconds; plain scripted
+RFCOMM or a manual synchronous acceptance cannot satisfy these gates.
+The explicit rejection run remains first. The exact Android transcript is
+also exercised over fragmented host loopback with both TLS versions.

@@ -233,6 +233,17 @@ class Android:
         raw = self.cmd("logcat", "-d", "--pid=" + pid, "-s", TAG + ":I")
         return re.findall(r"MakerClassicLab:\s+([A-Z_]+)\s*$", raw, re.M)
 
+    def async_elapsed_us(self):
+        pid = self.cmd("shell", "pidof", APP)
+        if not re.fullmatch(r"\d+", pid):
+            raise RuntimeError("probe not running")
+        raw = self.cmd("logcat", "-d", "--pid=" + pid, "-s", TAG + ":I")
+        samples = re.findall(r"MakerClassicLab:\s+ASYNC_RFCOMM_TLS_100_ROUNDS_" + self.role.upper()
+                             + r" ([1-9][0-9]{0,7})us\s*$", raw, re.M)
+        if len(samples) != 1:
+            raise RuntimeError(self.role + " missing or ambiguous timing of async Bluetooth rounds")
+        return int(samples[0])
+
     def socket_button(self, text, label):
         self.stage(label, "begin")
         for attempt in range(3):
@@ -333,12 +344,14 @@ def exercise_tls_serial(host, guest, accept):
     host.observed("RFCOMM_TLS_APPROVAL_REQUIRED", h.count("RFCOMM_TLS_APPROVAL_REQUIRED"), 28)
     host.prompt("tls_user_consent", lambda n: tls_consent(n, accept), 11)
     if accept:
-        host.observed("RFCOMM_TLS_OK_HOST", h.count("RFCOMM_TLS_OK_HOST"), 24)
-        guest.observed("RFCOMM_TLS_OK_GUEST", g.count("RFCOMM_TLS_OK_GUEST"), 24)
-        print("PASS: typed GBA serial events crossed pinned TLS and secure RFCOMM both ways", flush=True)
+        host.observed("RFCOMM_TLS_ASYNC_OK_HOST", h.count("RFCOMM_TLS_ASYNC_OK_HOST"), 24)
+        guest.observed("RFCOMM_TLS_ASYNC_OK_GUEST", g.count("RFCOMM_TLS_ASYNC_OK_GUEST"), 24)
+        print("PASS: 100 independent bilateral GBA serial rounds crossed pinned TLS and secure RFCOMM", flush=True)
+        print("Emulated transport: 100 bilateral rounds host={} us, guest={} us".format(
+            host.async_elapsed_us(), guest.async_elapsed_us()), flush=True)
     else:
         for a, before, role in ((host, h, "HOST"), (guest, g, "GUEST")):
-            fail, ok = "RFCOMM_TLS_EXCHANGE_FAILED", "RFCOMM_TLS_OK_" + role
+            fail, ok = "RFCOMM_TLS_EXCHANGE_FAILED", "RFCOMM_TLS_ASYNC_OK_" + role
             a.observed(fail, before.count(fail), 24)
             if a.log().count(ok) != before.count(ok):
                 raise RuntimeError("serial succeeded after explicit denial")
