@@ -29,15 +29,17 @@ public final class MakerHistory {
     private static final String OWNED = "read_grants_acquired_by_history";
     private final Store store;
     private final Grants grants;
+    private final HistoryCoverStore covers;
 
     public enum ReadState { AVAILABLE, NO_PERSISTED_READ, UNAVAILABLE }
 
     public static final class Entry {
         public final String id, romName, patchName, label, packageName;
+        final String coverId;
         public final Uri romUri, patchUri, iconUri;
 
         private Entry(String id, Uri romUri, String romName, Uri patchUri, String patchName,
-                      Uri iconUri, String label, String packageName) {
+                      Uri iconUri, String label, String packageName, String coverId) {
             this.id = id;
             this.romUri = romUri;
             this.romName = romName;
@@ -46,6 +48,7 @@ public final class MakerHistory {
             this.iconUri = iconUri;
             this.label = label;
             this.packageName = packageName;
+            this.coverId = coverId;
         }
 
         public String displayName() {
@@ -68,13 +71,19 @@ public final class MakerHistory {
     }
 
     MakerHistory(Store store, Grants grants) {
+        this(store,grants,null);
+    }
+
+    MakerHistory(Store store, Grants grants, HistoryCoverStore covers) {
         this.store = store;
         this.grants = grants;
+        this.covers = covers;
     }
 
     public MakerHistory(Context context) {
         final SharedPreferences prefs = context.getSharedPreferences("maker_history", Context.MODE_PRIVATE);
         final ContentResolver resolver = context.getContentResolver();
+        covers = new HistoryCoverStore(context.getFilesDir().toPath().resolve("history-covers"));
         store = new Store() {
             public String records() { return prefs.getString(RECORDS, "[]"); }
             public Set<String> owned() { return prefs.getStringSet(OWNED, Collections.emptySet()); }
@@ -114,6 +123,14 @@ public final class MakerHistory {
     /** Replaces a record after the user explicitly reselects a document. */
     public Entry saveReplacing(String oldId, Uri rom, String romName, Uri patch, String patchName,
                                Uri icon, String label, String packageName) throws IOException {
+        return saveReplacing(oldId,rom,romName,patch,patchName,icon,label,packageName,null,null);
+    }
+
+    Entry saveReplacing(String oldId, Uri rom, String romName, Uri patch, String patchName,
+                        Uri icon, String label, String packageName, byte[] coverPng,
+                        String credits) throws IOException {
+        if((coverPng==null)!=(credits==null) || (coverPng!=null && (icon!=null || covers==null)))
+            throw new IOException("Portada de historial inválida.");
         rom = requireContent(rom);
         patch = patch == null ? null : requireContent(patch);
         icon = icon == null ? null : requireContent(icon);
@@ -129,15 +146,21 @@ public final class MakerHistory {
                 Entry e = entries.get(i);
                 if (e.id.equals(id) || existingIdFor(e, rom, patch, profile)) entries.remove(i);
             }
+            String coverId=coverPng==null?null:covers.put(coverPng,credits);
             Entry result = new Entry(id == null ? UUID.randomUUID().toString() : id,
                     rom, name(romName, "ROM"), patch, patch == null ? "" : name(patchName, "Parche"),
-                    icon, clip(label), profile);
+                    icon, clip(label), profile, coverId);
             entries.add(0, result);
             while (entries.size() > LIMIT) entries.remove(entries.size() - 1);
             Set<String> owned = new LinkedHashSet<>(store.owned());
             // First commit the saved entry. Only then acquire any new grant, recording
             // ownership intent before the OS call so interruption cannot strand it.
-            write(entries, owned);
+            try { write(entries, owned); }
+            catch (IOException | RuntimeException e) {
+                if(coverId!=null)try{covers.remove(coverId);}catch(IOException cleanup){e.addSuppressed(cleanup);}
+                throw e;
+            }
+            pruneCovers(entries);
             for (String raw : references(Collections.singletonList(result))) {
                 Uri uri = Uri.parse(raw);
                 if (grants.hasRead(uri)) continue; // never take ownership of preexisting grants
@@ -161,9 +184,22 @@ public final class MakerHistory {
             List<Entry> entries = decode(store.records());
             Set<String> owned = new LinkedHashSet<>(store.owned());
             entries.removeIf(e -> e.id.equals(id));
-            write(entries, owned); // Preserve shared grants if this commit fails.
+            write(entries, owned); // Preserve shared grants and previously stored covers if this commit fails.
+            pruneCovers(entries);
             cleanup(entries, owned);
         }
+    }
+
+    HistoryCoverStore.Cover readCover(Entry entry) throws IOException {
+        if(entry.coverId==null || covers==null)return null;
+        synchronized(LOCK){return covers.get(entry.coverId);}
+    }
+
+    private void pruneCovers(List<Entry> entries) throws IOException {
+        if(covers==null)return;
+        Set<String> retained=new LinkedHashSet<>();
+        for(Entry e:entries)if(e.coverId!=null)retained.add(e.coverId);
+        covers.prune(retained);
     }
 
     /** True only for a currently persisted READ grant, not proof the file still exists. */
@@ -249,12 +285,17 @@ public final class MakerHistory {
                 JSONObject v = array.getJSONObject(i);
                 entries.add(new Entry(v.getString("id"), requireContent(Uri.parse(v.getString("rom"))),
                         v.getString("romName"), optional(v, "patch"), v.optString("patchName"),
-                        optional(v, "icon"), v.optString("label"), v.optString("package")));
+                        optional(v, "icon"), v.optString("label"), v.optString("package"), optionalCover(v)));
             }
             return entries;
         } catch (JSONException malformed) {
             throw new IOException("No se pudo leer el historial privado.", malformed);
         }
+    }
+
+    private static String optionalCover(JSONObject v) {
+        String id=v.optString("cover",null);
+        return HistoryCoverStore.validId(id)?id:null;
     }
 
     private static Uri optional(JSONObject v, String key) throws IOException {
@@ -270,6 +311,7 @@ public final class MakerHistory {
                         .put("label", e.label).put("package", e.packageName);
                 if (e.patchUri != null) v.put("patch", e.patchUri.toString());
                 if (e.iconUri != null) v.put("icon", e.iconUri.toString());
+                if (e.coverId != null) v.put("cover",e.coverId);
                 array.put(v);
             }
         } catch (JSONException failure) {

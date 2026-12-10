@@ -18,7 +18,7 @@ elige «Buscar portada», para consultar un título confirmado en Wikimedia Comm
 La búsqueda no envía ROM, parche, ruta ni hash. Los íconos pixelados y las imágenes
 que elige localmente el usuario funcionan sin Internet. Si no hay una coincidencia
 con licencia compatible, puede usar cualquiera de esas opciones. Una portada
-encontrada en línea requiere seleccionarse de nuevo al reconstruir desde el historial.
+encontrada en línea se conserva localmente para reconstruir desde el historial sin red.
 
 ## En Android
 
@@ -32,7 +32,7 @@ encontrada en línea requiere seleccionarse de nuevo al reconstruir desde el his
    El audio se silencia fuera de 1×; alcanzar el multiplicador depende del dispositivo.
 5. En **Partidas** están el guardado rápido, el autoguardado y cinco ranuras,
    el mapeo de mandos HID reconocidos por Android, los grupos locales de trucos
-   y el sensor solar manual en juegos compatibles. Los trucos afectan solo RAM
+   y el sensor solar manual o la vibración opcional en juegos compatibles. Los trucos afectan solo RAM
    y no se reactivan al reabrir el juego.
 
 El guardado de cartucho es independiente. El autoguardado toma un estado cada

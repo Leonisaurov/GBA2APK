@@ -340,13 +340,23 @@ public final class MakerActivity extends Activity {
                 game=null;
                 Uri artwork=previous==null?null:previous.iconUri;
                 boolean artworkMissing=artwork!=null && history.readState(artwork)!=MakerHistory.ReadState.AVAILABLE;
+                HistoryCoverStore.Cover archived=null;
+                boolean lostCover=false;
+                if(previous!=null && previous.coverId!=null){
+                    try{archived=history.readCover(previous);lostCover=archived==null;}
+                    catch(IOException ex){lostCover=true;}
+                }
+                final boolean coverMissing=lostCover;
                 Choice c=new Choice(previous!=null&&!previous.label.isEmpty()?previous.label:recommendation,
                     previous!=null&&previous.packageName.startsWith(CUSTOM_PREFIX)?previous.packageName:stage.defaultId,
-                    artworkMissing?null:artwork);
+                    artworkMissing?null:artwork,archived==null?null:archived.png,archived==null?null:archived.credits);
                 runOnUiThread(()->{
                     if(isFinishing()||isDestroyed()){delete(stage.game);return;}
                     prepared=stage;
-                    if(edit || artworkMissing)showOptions(stage,c);
+                    if(edit || artworkMissing || coverMissing){
+                        showOptions(stage,c);
+                        if(coverMissing)status.setText("La portada guardada ya no está disponible. Elige otra o usa el ícono pixelado.");
+                    }
                     else try{confirmOptions(stage,c);}catch(IOException e){showOptions(stage,c);status.setText(message(e));}
                 });
             }catch(Exception e){finishStatus("No pude preparar el juego: "+message(e));}
@@ -516,8 +526,11 @@ public final class MakerActivity extends Activity {
                 else new AlertDialog.Builder(this).setTitle("¿Quitar del historial?")
                     .setMessage("La ROM, el parche y las partidas no se borrarán.")
                     .setNegativeButton("Cancelar",null).setPositiveButton("Quitar",(b,c)->{
-                        try{history.forget(e.id);finishStatus("Juego quitado del historial.");}
-                        catch(IOException ex){finishStatus("No pude quitarlo del historial.");}
+                        busy("Quitando del historial…");
+                        executor.execute(()->{
+                            try{history.forget(e.id);finishStatus("Juego quitado del historial.");}
+                            catch(IOException ex){finishStatus("No pude quitarlo del historial.");}
+                        });
                     }).show();
             }).show();
         }).setNegativeButton("Cerrar",null).show();
@@ -579,9 +592,9 @@ public final class MakerActivity extends Activity {
             }
             boolean savedHistory=true;
             try{
-                if(stage.previous==null)
-                    history.save(stage.rom,stage.romName,stage.patch,stage.patchName,choice.artwork,choice.label,choice.id);
-                else history.saveReplacing(stage.previous.id,stage.rom,stage.romName,stage.patch,stage.patchName,choice.artwork,choice.label,choice.id);
+                history.saveReplacing(stage.previous==null?null:stage.previous.id,
+                    stage.rom,stage.romName,stage.patch,stage.patchName,choice.artwork,
+                    choice.label,choice.id,choice.coverPng,choice.coverCredits);
             }catch(IOException | RuntimeException e){savedHistory=false;}
             String safe=choice.label.replaceAll("[^\\p{L}\\p{N} _.-]","_").trim();
             final String displayName=(safe.isEmpty()?"Juego-GBA":safe)+"-GBA.apk";
