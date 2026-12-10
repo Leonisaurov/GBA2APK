@@ -1039,6 +1039,16 @@ public final class Game {
 
     private void writeBiosDecoded(int dest,int destEnd,int zeroFrom,
                                   boolean rle,boolean halfword,String[] data){
+        if((dest>>>24)==3&&lockedCrtBank!=null){
+            // The translated helper may retain a logical end different
+            // from the physical stores. Check the payload and any actual
+            // RLE padding before publishing either span.
+            int payload=0;
+            for(String group:data)payload+=group.length()/2;
+            requireUnlockedBiosOutput(dest,halfword?payload&~1:payload);
+            if(rle&&zeroFrom<destEnd)
+                requireUnlockedBiosOutput(zeroFrom,halfword?(destEnd-zeroFrom+1)&~1:destEnd-zeroFrom);
+        }
         int at=dest,pending=0;
         for(String group:data)for(int p=0;p<group.length();p+=2){
             int next=Character.digit(group.charAt(p),16)*16+Character.digit(group.charAt(p+1),16);

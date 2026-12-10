@@ -202,6 +202,7 @@
         "bios-huffman-tree-bounds",
         "detached-bios-huffman-destination",
         "detached-bios-codec-destination",
+        "detached-bios-static-destination",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "bios-graphics",
@@ -433,6 +434,9 @@
     },
     "detached-bios-codec-destination": {
       "node": "tools/tests/detached-bios-codec-destination.js"
+    },
+    "detached-bios-static-destination": {
+      "node": "tools/tests/detached-bios-static-destination.js"
     },
     "bios-huffman-tree-bounds": {
       "node": "tools/tests/bios-huffman-tree-bounds.js"
