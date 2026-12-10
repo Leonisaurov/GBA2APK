@@ -35,6 +35,22 @@ def target(nodes, packages, text, pattern, witnesses=()):
     return valid[0] if len(valid) == 1 else None
 
 
+
+def window_category(nodes):
+    packages = {n.get("package") for n in nodes}
+    # These are fixed labels, never dump a package or visible text supplied
+    # by the device. The hierarchy may contain a pairing passkey.
+    categories = []
+    for name, group in (
+        ("probe", {APP}), ("permission_controller", {PERMISSION}),
+        ("bluetooth_or_settings", DIALOGS), ("system_ui", {"com.android.systemui"}),
+        ("launcher", {"com.android.launcher3", "com.android.launcher3.go"}),
+    ):
+        if packages & group:
+            categories.append(name)
+    return "+".join(categories) if categories else "other"
+
+
 def pairing_target(nodes, peer):
     return target(nodes, DIALOGS, {"Pair", "PAIR"}, r"android:id/button1",
                   ("pair", peer))
@@ -52,28 +68,45 @@ class Android:
         return p.stdout.decode("utf-8", "replace").strip()
 
     def nodes(self):
+        # uiautomator can print an error yet exit 0; never read a previous window.
+        self.cmd("shell", "rm", "-f", REMOTE)
         self.cmd("shell", "uiautomator", "dump", REMOTE, timeout=12)
         xml = self.cmd("shell", "cat", REMOTE)
         return list(ET.fromstring(xml).iter("node"))
 
+    @property
+    def role(self):
+        return "host" if self.serial == HOST else "guest"
+
+    def stage(self, label, outcome):
+        print("CLASSIC_TIER2 {} {} {}".format(self.role, label, outcome), flush=True)
+
     def tap(self, xy):
         self.cmd("shell", "input", "tap", str(xy[0]), str(xy[1]))
 
-    def button(self, text):
-        self.prompt(lambda n: target(n, {APP}, {text}, ""), 12)
+    def button(self, text, label):
+        self.prompt(label + "_button", lambda n: target(n, {APP}, {text}, ""), 12)
 
-    def prompt(self, predicate, seconds):
+    def prompt(self, label, predicate, seconds):
+        self.stage(label, "begin")
+        windows = set()
+        dumps = 0
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             try:
-                xy = predicate(self.nodes())
+                nodes = self.nodes()
+                windows.add(window_category(nodes))
+                dumps += 1
+                xy = predicate(nodes)
                 if xy:
                     self.tap(xy)
+                    self.stage(label, "tap")
                     return
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
                 pass
             time.sleep(.45)
-        raise RuntimeError("expected control or stock consent not found")
+        raise RuntimeError("{} {} no_control dumps={} window={}".format(
+            self.role, label, dumps, ",".join(sorted(windows)) or "unavailable"))
 
     def log(self):
         pid = self.cmd("shell", "pidof", APP)
@@ -83,21 +116,23 @@ class Android:
         return re.findall(r"MakerClassicLab:\s+([A-Z_]+)\s*$", raw, re.M)
 
     def observed(self, stage, after, seconds=12):
+        self.stage(stage, "await")
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             log = self.log()
             if log.count(stage) > after:
+                self.stage(stage, "observed")
                 return
             if log and log[-1] in {"PERMISSION_REJECTED","DISCOVERY_NO_PEER","DISCOVERY_AMBIGUOUS",
                                     "DISCOVERY_TIMEOUT","BOND_START_FAILED","BOND_NOT_ESTABLISHED",
                                     "BOND_READ_UNEXPECTED"}:
-                raise RuntimeError("app stage " + log[-1])
+                raise RuntimeError(self.role + " " + stage + " app_rejected=" + log[-1])
             time.sleep(.4)
-        raise RuntimeError("missing new app observation " + stage)
+        raise RuntimeError(self.role + " " + stage + " no_new_app_observation")
 
     def action(self, button, stage):
         after = self.log().count(stage)
-        self.button(button)
+        self.button(button, stage)
         self.observed(stage, after)
 
 
@@ -113,48 +148,58 @@ def exercise(adb):
         a.cmd("shell", "wm", "dismiss-keyguard")
         a.action("2. Encender Bluetooth", "PERMISSIONS_REQUIRED")
         before = a.log().count("PERMISSIONS_GRANTED")
-        a.button("1. Permisos de dispositivos cercanos")
-        a.prompt(lambda n: target(n, {PERMISSION}, {"Allow", "ALLOW"},
+        a.button("1. Permisos de dispositivos cercanos", "nearby_request")
+        a.prompt("nearby_dialog", lambda n: target(n, {PERMISSION}, {"Allow", "ALLOW"},
                  PERMISSION + r":id/permission_allow_button", ("Maker Classic Lab", "nearby")), 16)
         a.observed("PERMISSIONS_GRANTED", before)
-        a.button("2. Encender Bluetooth")
+        a.button("2. Encender Bluetooth", "adapter_enable")
         # Some stock AOSP images already boot with the controller enabled.
         if not a.log().count("ADAPTER_ON"):
             try:
-                a.prompt(lambda n: target(n, DIALOGS, {"Allow", "ALLOW"},
+                a.prompt("adapter_enable_dialog", lambda n: target(n, DIALOGS, {"Allow", "ALLOW"},
                     r"android:id/button1", ("Bluetooth", "Maker Classic Lab")), 7)
-            except RuntimeError:
-                pass
+            except RuntimeError as e:
+                # If the adapter was already ON, the dialog is not expected.
+                if not a.log().count("ADAPTER_ON"):
+                    raise e
         a.observed("ADAPTER_ON", 0)
         print("PASS {}: app path denied before stock Nearby Devices consent and granted after".format(a.serial), flush=True)
     host.action("Anfitrión: verificar vínculo", "BOND_READ_EMPTY")
     guest.action("Invitado: verificar vínculo", "BOND_READ_EMPTY")
     guest.action("Invitado: nombre de prueba", "GUEST_NAME_SET")
-    host.button("Anfitrión: visible en la radio")
-    host.prompt(lambda n: target(n, DIALOGS, {"Allow","ALLOW"},
+    host.button("Anfitrión: visible en la radio", "discoverable_request")
+    host.prompt("discoverable_dialog", lambda n: target(n, DIALOGS, {"Allow","ALLOW"},
                 r"android:id/button1", ("visible",)), 15)
     host.observed("DISCOVERABLE_APPROVED", 0)
-    guest.button("Invitado: buscar anfitrión")
+    guest.button("Invitado: buscar anfitrión", "inquiry")
     guest.observed("DISCOVERY_ONE_PEER", 0, 30)
     print("PASS: stock discoverability approved; guest discovered one named Classic host", flush=True)
-    guest.button("Invitado: emparejar anfitrión")
+    guest.button("Invitado: emparejar anfitrión", "bond_request")
     guest.observed("BOND_REQUESTED", 0)
     # Each system prompt is confirmed only on its own AVD and expected named peer.
     end, confirmed = time.monotonic() + 22, set()
+    windows = {host: set(), guest: set()}
+    host.stage("pairing_dialog", "begin")
+    guest.stage("pairing_dialog", "begin")
     while len(confirmed) < 2 and time.monotonic() < end:
         for a, peer in ((host, NAME_GUEST), (guest, NAME_HOST)):
             if a in confirmed:
                 continue
             try:
-                xy = pairing_target(a.nodes(), peer)
+                nodes = a.nodes()
+                windows[a].add(window_category(nodes))
+                xy = pairing_target(nodes, peer)
                 if xy:
                     a.tap(xy)
                     confirmed.add(a)
+                    a.stage("pairing_dialog", "tap")
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
                 pass
         time.sleep(.35)
     if len(confirmed) != 2:
-        raise RuntimeError("matching stock pairing controls not seen on both AVDs")
+        missing = " ".join(a.role + "=" + (",".join(sorted(windows[a])) or "unavailable")
+                           for a in (host, guest) if a not in confirmed)
+        raise RuntimeError("pairing_dialog no_control " + missing)
     guest.observed("BOND_CONFIRMED", 0, 22)
     host.action("Anfitrión: verificar vínculo", "BOND_READ_GUEST")
     guest.action("Invitado: verificar vínculo", "BOND_READ_HOST")
@@ -173,7 +218,32 @@ def selftest():
     assert pairing_target(nodes(pair.replace("button1", "button2")), NAME_HOST) is None
     assert pairing_target(nodes(pair + pair), NAME_HOST) is None
     assert pairing_target(nodes(pair.replace("[4,9]", "[9999,9]")), NAME_HOST) is None
-    print("PASS pairing selector scoped by package, expected peer, one visible positive button")
+    assert window_category(nodes(pair)) == "bluetooth_or_settings"
+    assert window_category(nodes(pair.replace("com.android.settings", "other.secret")
+                                      .replace("MakerClassicLab-Host", "123456"))) == "other"
+    assert window_category(nodes('<node package="com.android.systemui"/>'
+                                 '<node package="app.gbamaker.bluetoothlab"/>')) == "probe+system_ui"
+    class Stub(Android):
+        def __init__(self):
+            super().__init__("/unused/adb", HOST)
+            self.calls = []
+        def cmd(self, *args, timeout=8):
+            self.calls.append(args)
+            if args[:2] == ("shell", "cat"):
+                return "<root><node/></root>"
+            return ""
+    stub = Stub()
+    assert len(stub.nodes()) == 1
+    assert stub.calls == [("shell", "rm", "-f", REMOTE),
+                          ("shell", "uiautomator", "dump", REMOTE),
+                          ("shell", "cat", REMOTE)]
+    try:
+        stub.prompt("nearby_dialog", lambda n: None, 0)
+    except RuntimeError as err:
+        assert str(err) == "host nearby_dialog no_control dumps=0 window=unavailable"
+    else:
+        raise AssertionError("missing staged timeout")
+    print("PASS pairing selector, stage attribution, sanitized windows and fresh hierarchy read")
 
 
 if __name__ == "__main__":
