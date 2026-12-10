@@ -38,6 +38,7 @@ public final class MakerActivity extends Activity {
     private static final String KEY="gba-maker-player-v1";
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
+    private final ExecutorService coverWorkers=Executors.newFixedThreadPool(CoverProvider.values().length);
     private Button pick, pickPatch, save, install, update;
     private MakerHome home;
     private MakerUpdates.Release availableUpdate;
@@ -407,7 +408,7 @@ public final class MakerActivity extends Activity {
             try{startActivityForResult(pickIcon,PICK_ICON);}
             catch(ActivityNotFoundException e){showOptions(stage,draft);}
         };
-        search.setOnClickListener(v->showCoverRoutes(stage,label.getText().toString(),dialog,search,applyCover,chooseOwnImage,true));
+        search.setOnClickListener(v->chooseSuggestionSources(stage,label.getText().toString(),dialog,search,applyCover,chooseOwnImage));
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->chooseOwnImage.run());
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String title=label.getText().toString().trim();
@@ -429,7 +430,7 @@ public final class MakerActivity extends Activity {
     }
 
     private void previewOriginal(Prepared stage,String name,AlertDialog owner,Button search,CoverChoice result){
-        showCoverGallery(stage,name,owner,search,result,null,false,null);
+        showCoverGallery(stage,name,owner,search,result,null,false,Collections.emptyList());
     }
 
     private void showCoverPreview(Prepared stage,AlertDialog owner,String title,String message,
@@ -447,175 +448,172 @@ public final class MakerActivity extends Activity {
             }).show();
     }
 
-    private void showCoverRoutes(Prepared stage,String title,AlertDialog owner,Button search,
-                                 CoverChoice result,Runnable chooseOwnImage,boolean offerOnline){
+    private void chooseSuggestionSources(Prepared stage,String title,AlertDialog owner,Button search,
+                                         CoverChoice result,Runnable chooseOwnImage){
         if(!coverDialogActive(stage,owner))return;
-        String reference=CoverCatalogPolicy.LAUNCHBOX;
-        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
-        java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
-        if(stage.coverComparison.hasConsulted()){
-            labels.add("Comparar resultados ya consultados");
-            actions.add(()->showCoverGallery(stage,title,owner,search,result,chooseOwnImage,true,null));
-        }
-        labels.add("Buscar carátulas y capturas en Libretro");
-        actions.add(()->chooseRetailIndex(stage,title,owner,search,result,chooseOwnImage));
-        if(reference!=null){
-            labels.add("Consultar LaunchBox en el navegador");
-            actions.add(()->new AlertDialog.Builder(this).setTitle("Portadas de referencia")
-                .setMessage("Puedes buscar allí imágenes y ediciones. Se abrirá el catálogo en tu navegador sin enviar datos del juego. "
-                    +"La ficha no concede permiso para incorporar la portada en una APK; solo puedes importar una imagen que tengas derecho a utilizar.")
-                .setNegativeButton("Volver",null)
-                .setPositiveButton("Abrir LaunchBox",(d,w)->{
-                    if(!coverDialogActive(stage,owner))return;
-                    Intent browser=new Intent(Intent.ACTION_VIEW,Uri.parse(reference)).addCategory(Intent.CATEGORY_BROWSABLE);
-                    try{startActivity(browser);}
-                    catch(ActivityNotFoundException ex){coverError(stage,owner,search,"No hay navegador disponible para abrir LaunchBox.");}
-                }).show());
-        }
-        labels.add("Usar una imagen que guardé");
-        actions.add(chooseOwnImage);
-        labels.add("Ver diseño original sin internet");
-        actions.add(()->showCoverGallery(stage,title,owner,search,result,chooseOwnImage,false,null));
-        if(offerOnline){
-            labels.add("Buscar imágenes reutilizables en Wikimedia");
-            actions.add(()->chooseCover(stage,title,owner,search,result,chooseOwnImage));
-        }
-        new AlertDialog.Builder(this).setTitle("Portada o ícono").setItems(labels.toArray(new String[0]),
-            (d,index)->{if(coverDialogActive(stage,owner))actions.get(index).run();})
-            .setNegativeButton("Cerrar",null).show();
-    }
-
-    private void chooseRetailIndex(Prepared stage,String title,AlertDialog owner,Button search,
-                                   CoverChoice result,Runnable chooseOwnImage){
-        if(!coverDialogActive(stage,owner))return;
+        ScrollView scroll=new ScrollView(this);
         LinearLayout form=new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(coverDp(18),0,coverDp(18),0);
+        scroll.addView(form);
         EditText typed=new EditText(this);
         typed.setSingleLine(true);
-        typed.setHint("Título exacto en el catálogo");
         typed.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});
-        typed.setText(title);
+        typed.setHint("Título exacto o nombre de la edición");
+        String proposedTitle=stage.coverIdentity.suggestedQuery(title,stage.patch!=null);
+        typed.setText(proposedTitle);
         form.addView(typed);
-        TextView regionHeader=new TextView(this);
-        regionHeader.setText("Filtrar edición por región");
-        form.addView(regionHeader);
+        galleryHeading(form,"Región para las carátulas de Libretro");
         android.widget.Spinner regions=new android.widget.Spinner(this);
-        android.widget.ArrayAdapter<String> choices=new android.widget.ArrayAdapter<>(this,
-            android.R.layout.simple_spinner_dropdown_item,RetailCoverCatalog.REGIONS);
-        regions.setAdapter(choices);
+        regions.setAdapter(new android.widget.ArrayAdapter<>(this,
+            android.R.layout.simple_spinner_dropdown_item,RetailCoverCatalog.REGIONS));
         form.addView(regions);
-        new AlertDialog.Builder(this).setTitle("Buscar en Libretro")
-            .setMessage("Se consulta el índice público de GBA en GitHub y se cargan hasta seis imágenes. "
-                +"El título, la región y los datos de tu ROM se comparan en tu dispositivo. "
-                +"El arte sigue siendo de sus titulares; úsalo solo si tienes derecho a hacerlo.")
-            .setView(form).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",(d,w)->{
-                final String name=typed.getText().toString().trim();
-                final String alias=stage.coverIdentity.suggestedQuery(CoverSearchPlan.normalizeTitle(name),stage.patch!=null);
-                final int region=regions.getSelectedItemPosition();
-                if(name.length()<2 || name.indexOf('/')>=0 || name.indexOf('\\')>=0){
-                    coverError(stage,owner,search,"Escribe solo el título del juego, no una ruta.");return;
-                }
-                search.setEnabled(false);
-                search.setText("Consultando Libretro…");
-                java.util.concurrent.atomic.AtomicBoolean active=new java.util.concurrent.atomic.AtomicBoolean(true);
-                AlertDialog progress=new AlertDialog.Builder(this).setTitle("Consultando Libretro")
-                    .setMessage("La primera búsqueda descarga el índice público. Puedes cancelar.")
-                    .setNegativeButton("Cancelar",null).create();
-                java.util.concurrent.Future<?> task=executor.submit(()->{
-                    try{
-                        RetailIndex.Snapshot index=RetailIndex.load(getCacheDir());
-                        if(!active.get())return;
-                        List<CoverCatalog.Cover> matches=CoverCatalog.retailCovers(index,name,alias,region,
-                            stage.patch==null?stage.coverIdentity.code:"");
-                        runOnUiThread(()->{
-                            if(!active.getAndSet(false) || !coverDialogActive(stage,owner))return;
-                            progress.dismiss();
-                            search.setEnabled(true);search.setText("Buscar portada");
-                            String note=matches.isEmpty()?"No encontré ese título en esa región. Prueba el nombre exacto de la edición, otro idioma o Cualquier región.":null;
-                            if(index.cached)note=(note==null?"":note+"\n")+"Libretro no respondió; resultados del último índice guardado.";
-                            CoverComparison.Batch<CoverCatalog.Cover> batch=stage.coverComparison.record(
-                                CoverComparison.Source.LIBRETRO,name+" · "+RetailCoverCatalog.REGIONS[region],matches,note);
-                            showCoverGallery(stage,name,owner,search,result,chooseOwnImage,true,batch);
-                        });
-                    }catch(IOException e){
-                        runOnUiThread(()->{
-                            if(!active.getAndSet(false) || !coverDialogActive(stage,owner))return;
-                            progress.dismiss();
-                            search.setEnabled(true);search.setText("Buscar portada");
-                            stage.coverComparison.failure(CoverComparison.Source.LIBRETRO,name,"No pude consultar Libretro. "+message(e));
-                            showCoverGallery(stage,name,owner,search,result,chooseOwnImage,true,null);
-                        });
+        java.util.EnumMap<CoverProvider,android.widget.CheckBox> enabled=new java.util.EnumMap<>(CoverProvider.class);
+        for(CoverProvider provider:CoverProvider.values()){
+            android.widget.CheckBox option=new android.widget.CheckBox(this);
+            option.setText(provider.label+" · "+provider.kind);
+            option.setChecked(provider==CoverProvider.LIBRETRO);
+            form.addView(option);
+            enabled.put(provider,option);
+            galleryHeading(form,provider.consent);
+        }
+        EditText motif=new EditText(this);
+        motif.setSingleLine(true);
+        motif.setHint("Motivo para Openverse, ej. green gemstone");
+        motif.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
+        form.addView(motif);
+        TextView preview=new TextView(this);
+        form.addView(preview);
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Buscar sugerencias de portada")
+            .setMessage("Confirma las fuentes que quieres consultar. Sus resultados aparecen juntos, con su origen y licencia.")
+            .setView(scroll).setNegativeButton("Cancelar",null)
+            .setPositiveButton("Buscar en fuentes elegidas",null);
+        if(stage.coverComparison.hasConsulted())dialog.setNeutralButton("Ver resultados actuales",
+            (d,w)->showCoverGallery(stage,title,owner,search,result,chooseOwnImage,true,Collections.emptyList()));
+        AlertDialog consent=dialog.create();
+        consent.show();
+        Runnable refresh=()->{
+            String current=typed.getText().toString().trim(), theme=motif.getText().toString().trim();
+            List<String> outgoing=new java.util.ArrayList<>();
+            boolean valid=(current.length()>=2&&current.indexOf('/')<0&&current.indexOf('\\')<0) ||
+                !enabled.get(CoverProvider.LIBRETRO).isChecked();
+            if(enabled.get(CoverProvider.WIKIMEDIA).isChecked()){
+                try{outgoing.add("Wikimedia: "+coverSearchPlan(stage,current).preview());}
+                catch(IllegalArgumentException e){valid=false;}
+            }
+            if(enabled.get(CoverProvider.OPENVERSE).isChecked()){
+                if(theme.equals(OpenversePolicy.query(theme)))outgoing.add("Openverse: "+theme);
+                else valid=false;
+            }
+            preview.setText(outgoing.isEmpty()?"Libretro coteja el título en tu dispositivo.":String.join("\n",outgoing));
+            boolean any=false;
+            for(android.widget.CheckBox option:enabled.values())any|=option.isChecked();
+            consent.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(valid&&any);
+        };
+        android.text.TextWatcher watcher=new android.text.TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count){refresh.run();}
+            @Override public void afterTextChanged(android.text.Editable s){}
+        };
+        typed.addTextChangedListener(watcher);motif.addTextChangedListener(watcher);
+        for(android.widget.CheckBox option:enabled.values())option.setOnCheckedChangeListener((v,checked)->refresh.run());
+        consent.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String name=typed.getText().toString().trim(), theme=motif.getText().toString().trim();
+            int region=regions.getSelectedItemPosition();
+            java.util.EnumMap<CoverProvider,ProviderQuery> chosen=new java.util.EnumMap<>(CoverProvider.class);
+            if(enabled.get(CoverProvider.LIBRETRO).isChecked()){
+                String alias=stage.coverIdentity.suggestedQuery(CoverSearchPlan.normalizeTitle(name),stage.patch!=null);
+                chosen.put(CoverProvider.LIBRETRO,new ProviderQuery(name+" · "+RetailCoverCatalog.REGIONS[region],()->{
+                    RetailIndex.Snapshot index=RetailIndex.load(getCacheDir());
+                    String detected=null, editionNote=null;
+                    if(stage.patch==null && name.equals(proposedTitle.trim())){
+                        try{detected=CatalogRomEdition.resolve(stage.game,getCacheDir());}
+                        catch(IOException ex){editionNote="No pude consultar el índice de ediciones; usé el título visible.";}
                     }
-                });
-                progress.setOnDismissListener(dismissed->{
-                    if(active.getAndSet(false)){
-                        task.cancel(true);
-                        search.setEnabled(true);search.setText("Buscar portada");
-                    }
-                });
-                progress.show();
-            }).show();
+                    String exact=detected==null?name:detected;
+                    String alternate=detected==null?alias:name;
+                    List<CoverCatalog.Cover> matches=CoverCatalog.retailCovers(index,exact,alternate,region,
+                        stage.patch==null?stage.coverIdentity.code:"");
+                    String note=matches.isEmpty()?"No hay coincidencias para ese título y región. Escribe el nombre exacto de la edición o prueba Cualquier región.":null;
+                    if(detected!=null)editionNote="Edición identificada en tu dispositivo: "+detected;
+                    if(editionNote!=null)note=(note==null?"":note+"\n")+editionNote;
+                    if(index.cached)note=(note==null?"":note+"\n")+"Libretro no respondió; se usó el último catálogo guardado.";
+                    return new CoverSearchResponse(matches,note);
+                }));
+            }
+            if(enabled.get(CoverProvider.WIKIMEDIA).isChecked()){
+                CoverSearchPlan plan=coverSearchPlan(stage,name);
+                chosen.put(CoverProvider.WIKIMEDIA,new ProviderQuery(plan.preview(),()->{
+                    List<CoverCatalog.Cover> cards=CoverCatalog.search(plan);
+                    return new CoverSearchResponse(cards,cards.isEmpty()?"No devolvió imágenes que el Maker pueda incorporar.":null);
+                }));
+            }
+            if(enabled.get(CoverProvider.OPENVERSE).isChecked()){
+                chosen.put(CoverProvider.OPENVERSE,new ProviderQuery(theme,()->{
+                    List<CoverCatalog.Cover> cards=new java.util.ArrayList<>();
+                    for(OpenversePolicy.Artwork art:OpenverseSearch.search(theme,OpenverseSearch.Collection.WORDPRESS))
+                        cards.add(new CoverCatalog.Cover(art));
+                    return new CoverSearchResponse(cards,cards.isEmpty()?"No devolvió fotos admitidas para ese motivo.":null);
+                }));
+            }
+            consent.dismiss();
+            runSuggestionSearch(chosen,stage,title,owner,search,result,chooseOwnImage);
+        });
+        refresh.run();
     }
 
-    private void chooseCover(Prepared stage,String suggested,AlertDialog owner,Button search,CoverChoice result,
-                             Runnable chooseOwnImage){
-        EditText searchTitle=new EditText(this);
-        searchTitle.setSingleLine(true);
-        searchTitle.setText(suggested);
-        LinearLayout searchForm=new LinearLayout(this);
-        searchForm.setOrientation(LinearLayout.VERTICAL);
-        int padding=(int)(20*getResources().getDisplayMetrics().density);
-        searchForm.setPadding(padding,0,padding,0);
-        TextView preview=new TextView(this);
-        searchForm.addView(searchTitle);
-        searchForm.addView(preview);
-        AlertDialog consentDialog=new AlertDialog.Builder(this).setTitle("Buscar en Wikimedia Commons")
-            .setMessage("Buscar hará hasta dos consultas con estos títulos y cargará hasta seis miniaturas desde Wikimedia. No se envían ROM, parche, ruta ni huella del archivo."
-                +(stage.patch==null?"":" El parche puede conservar el nombre del juego original: confirma qué portada buscas."))
-            .setView(searchForm).setNegativeButton("Cancelar",null)
-            .setNeutralButton("Ícono sin internet",(d,w)->previewOriginal(stage,searchTitle.getText().toString(),owner,search,result))
-            .setPositiveButton("Buscar",(consent,button)->{
-                final String query=searchTitle.getText().toString().trim();
-                final CoverSearchPlan plan;
-                try{plan=coverSearchPlan(stage,query);}
-                catch(IllegalArgumentException ex){coverError(stage,owner,search,message(ex));return;}
-                search.setEnabled(false);
-                search.setText("Buscando portada…");
-                executor.execute(()->{
-                    try{
-                        final List<CoverCatalog.Cover> options=CoverCatalog.search(plan);
-                        runOnUiThread(()->{
-                            if(!coverDialogActive(stage,owner))return;
-                            search.setEnabled(true);search.setText("Buscar portada");
-                            CoverComparison.Batch<CoverCatalog.Cover> batch=stage.coverComparison.record(CoverComparison.Source.WIKIMEDIA,
-                                query,options,options.isEmpty()?"No devolvió imágenes que el Maker pueda incorporar.":null);
-                            showCoverGallery(stage,query,owner,search,result,chooseOwnImage,true,batch);
-                        });
-                    }catch(Exception e){runOnUiThread(()->{
-                        if(!coverDialogActive(stage,owner))return;
-                        search.setEnabled(true);search.setText("Buscar portada");
-                        stage.coverComparison.failure(CoverComparison.Source.WIKIMEDIA,query,"No pude consultar Wikimedia.");
-                        showCoverGallery(stage,query,owner,search,result,chooseOwnImage,true,null);
-                    });}
-                });
-            }).create();
-        Runnable refreshTerms=()->{
-            try{
-                preview.setText("Títulos que se enviarán: "+coverSearchPlan(stage,searchTitle.getText().toString()).preview());
-                consentDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
-            }catch(IllegalArgumentException ex){
-                preview.setText(message(ex));
-                consentDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+    private static final class CoverSearchResponse {
+        final List<CoverCatalog.Cover> cards;
+        final String note;
+        CoverSearchResponse(List<CoverCatalog.Cover> cards,String note){this.cards=cards;this.note=note;}
+    }
+    @FunctionalInterface private interface ProviderSearch { CoverSearchResponse run() throws Exception; }
+    private static final class ProviderQuery {
+        final String summary;
+        final ProviderSearch search;
+        ProviderQuery(String summary,ProviderSearch search){this.summary=summary;this.search=search;}
+    }
+    private void runSuggestionSearch(java.util.EnumMap<CoverProvider,ProviderQuery> queries,Prepared stage,String title,
+                                     AlertDialog owner,Button search,CoverChoice result,Runnable chooseOwnImage){
+        if(queries.isEmpty()||!coverDialogActive(stage,owner))return;
+        search.setEnabled(false);search.setText("Consultando fuentes…");
+        java.util.concurrent.atomic.AtomicBoolean active=new java.util.concurrent.atomic.AtomicBoolean(true);
+        List<java.util.concurrent.Future<?>> tasks=new java.util.ArrayList<>();
+        List<CoverComparison.Batch<CoverCatalog.Cover>> fresh=new java.util.ArrayList<>();
+        int[] remaining={queries.size()};
+        AlertDialog progress=new AlertDialog.Builder(this).setTitle("Consultando fuentes elegidas")
+            .setMessage("Cada fuente tarda lo suyo. Puedes cancelar sin perder resultados anteriores.")
+            .setNegativeButton("Cancelar",null).create();
+        progress.setOnDismissListener(d->{
+            if(active.getAndSet(false)){
+                for(java.util.concurrent.Future<?> task:tasks)task.cancel(true);
+                search.setEnabled(true);search.setText("Buscar portada");
             }
-        };
-        consentDialog.show();
-        searchTitle.addTextChangedListener(new android.text.TextWatcher(){
-            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            @Override public void onTextChanged(CharSequence s,int start,int before,int count){refreshTerms.run();}
-            @Override public void afterTextChanged(android.text.Editable text){}
         });
-        refreshTerms.run();
+        progress.show();
+        for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet()){
+            CoverProvider provider=item.getKey();
+            ProviderQuery query=item.getValue();
+            tasks.add(coverWorkers.submit(()->{
+                CoverSearchResponse response=null;
+                String issue=null;
+                try{response=query.search.run();}
+                catch(Exception ex){issue="No pude consultar "+provider.label+". "+message(ex);}
+                final CoverSearchResponse completed=response;
+                final String error=issue;
+                runOnUiThread(()->{
+                    if(!active.get()||!coverDialogActive(stage,owner))return;
+                    if(completed==null)stage.coverComparison.failure(provider,query.summary,error);
+                    else fresh.add(stage.coverComparison.record(provider,query.summary,completed.cards,completed.note));
+                    if(--remaining[0]==0){
+                        active.set(false);
+                        progress.dismiss();
+                        search.setEnabled(true);search.setText("Buscar portada");
+                        showCoverGallery(stage,title,owner,search,result,chooseOwnImage,true,fresh);
+                    }else progress.setMessage("Completadas: "+(queries.size()-remaining[0])+" de "+queries.size()+".");
+                });
+            }));
+        }
     }
 
     private static CoverSearchPlan coverSearchPlan(Prepared stage,String typed){
@@ -628,7 +626,7 @@ public final class MakerActivity extends Activity {
     }
 
     private void showCoverGallery(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,
-                                  Runnable chooseOwnImage,boolean compare,CoverComparison.Batch<CoverCatalog.Cover> fresh){
+                                  Runnable chooseOwnImage,boolean compare,List<CoverComparison.Batch<CoverCatalog.Cover>> fresh){
         if(!coverDialogActive(stage,owner))return;
         ScrollView scroll=new ScrollView(this);
         LinearLayout rows=new LinearLayout(this);
@@ -637,27 +635,42 @@ public final class MakerActivity extends Activity {
         scroll.addView(rows);
         AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(compare?"Compara portadas por fuente":"Elige un diseño sin internet")
             .setView(scroll).setNegativeButton("Volver",null);
-        if(chooseOwnImage!=null)builder.setNeutralButton(compare?"Consultar otra fuente":"Otras opciones",
-            (d,w)->showCoverRoutes(stage,title,owner,search,result,chooseOwnImage,true));
+        if(chooseOwnImage!=null){
+            builder.setNeutralButton("Buscar otras sugerencias",(d,w)->chooseSuggestionSources(stage,title,owner,search,result,chooseOwnImage));
+            builder.setPositiveButton("Usar mi imagen",(d,w)->chooseOwnImage.run());
+        }
         AlertDialog gallery=builder.create();
         CoverChoice use=(png,credit)->{result.accept(png,credit);gallery.dismiss();};
 
-        CoverTile[] remote=new CoverTile[fresh==null?0:fresh.items.size()];
+        java.util.Map<CoverComparison.Batch<CoverCatalog.Cover>,CoverTile[]> remote=new java.util.HashMap<>();
         if(compare)for(CoverComparison.Batch<CoverCatalog.Cover> batch:stage.coverComparison.groups()){
             galleryHeading(rows,batch.source.label+" · "+batch.source.kind+"\n"+batch.query
                 +(batch.note==null?"":"\n"+batch.note));
             LinearLayout row=null;
+            CoverTile[] tiles=fresh.contains(batch)?new CoverTile[batch.items.size()]:null;
+            if(tiles!=null)remote.put(batch,tiles);
             for(int i=0;i<batch.items.size();i++){
                 if(i%2==0)row=galleryRow(rows);
                 CoverCatalog.Cover cover=batch.items.get(i);
                 CoverTile tile=new CoverTile(row,cover.name(),batch.source.label+" · "+
-                    (batch==fresh?"Cargando…":"Miniatura sin cargar. Vuelve a consultar esta fuente."));
+                    (tiles!=null?"Cargando…":"Miniatura sin cargar. Vuelve a consultar esta fuente."));
                 if(batch.previews[i]!=null)showComparedTile(stage,owner,use,batch,tile,cover,batch.previews[i]);
-                if(batch==fresh)remote[i]=tile;
+                if(tiles!=null)tiles[i]=tile;
             }
             if(batch.items.size()%2!=0)gallerySpacer(row);
         }
 
+        if(compare){
+            Button external=new Button(this);
+            external.setText("Ver referencia en LaunchBox");
+            rows.addView(external);
+            external.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("LaunchBox en el navegador")
+                .setMessage("Se abre el catálogo como referencia sin pasarle la ROM ni el título. La ficha no concede permiso para incorporar las portadas.")
+                .setNegativeButton("Volver",null).setPositiveButton("Abrir LaunchBox",(d,w)->{
+                    try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(CoverCatalogPolicy.LAUNCHBOX)).addCategory(Intent.CATEGORY_BROWSABLE));}
+                    catch(ActivityNotFoundException ex){coverError(stage,owner,search,"No hay navegador disponible.");}
+                }).show());
+        }
         galleryHeading(rows,"Diseños originales · sin internet");
         CoverIdentity.Art art=stage.coverIdentity.art(title,stage.patch!=null);
         LinearLayout row=null;
@@ -673,31 +686,36 @@ public final class MakerActivity extends Activity {
         }
         if(CoverGalleryPlan.LOCAL_LABELS.length%2!=0)gallerySpacer(row);
         gallery.show();
-        if(fresh==null || fresh.items.isEmpty())return;
+        if(remote.isEmpty())return;
         java.util.concurrent.atomic.AtomicBoolean open=new java.util.concurrent.atomic.AtomicBoolean(true);
-        java.util.concurrent.Future<?> load=executor.submit(()->CoverGalleryPlan.load(fresh.items,open::get,
-            cover->GameArtwork.fromImage(new ByteArrayInputStream(CoverCatalog.thumbnail(cover))),
-            new CoverGalleryPlan.Events<CoverCatalog.Cover>(){
-                @Override public void ready(int i,CoverCatalog.Cover cover,byte[] png){
-                    runOnUiThread(()->{
-                        if(!gallery.isShowing() || !coverDialogActive(stage,owner))return;
-                        fresh.keepPreview(i,png);
-                        showComparedTile(stage,owner,use,fresh,remote[i],cover,png);
-                    });
-                }
-                @Override public void unavailable(int i,CoverCatalog.Cover cover){
-                    runOnUiThread(()->{
-                        if(gallery.isShowing())remote[i].label.setText(cover.name()+"\n"+fresh.source.label+" · No disponible");
-                    });
-                }
-            }));
-        gallery.setOnDismissListener(d->{open.set(false);load.cancel(true);});
+        List<java.util.concurrent.Future<?>> loading=new java.util.ArrayList<>();
+        for(java.util.Map.Entry<CoverComparison.Batch<CoverCatalog.Cover>,CoverTile[]> entry:remote.entrySet()){
+            CoverComparison.Batch<CoverCatalog.Cover> batch=entry.getKey();
+            CoverTile[] tiles=entry.getValue();
+            loading.add(coverWorkers.submit(()->CoverGalleryPlan.load(batch.items,open::get,
+                cover->GameArtwork.fromImage(new ByteArrayInputStream(CoverCatalog.thumbnail(cover))),
+                new CoverGalleryPlan.Events<CoverCatalog.Cover>(){
+                    @Override public void ready(int i,CoverCatalog.Cover cover,byte[] png){
+                        runOnUiThread(()->{
+                            if(!gallery.isShowing() || !coverDialogActive(stage,owner))return;
+                            batch.keepPreview(i,png);
+                            showComparedTile(stage,owner,use,batch,tiles[i],cover,png);
+                        });
+                    }
+                    @Override public void unavailable(int i,CoverCatalog.Cover cover){
+                        runOnUiThread(()->{
+                            if(gallery.isShowing())tiles[i].label.setText(cover.name()+"\n"+batch.source.label+" · No disponible");
+                        });
+                    }
+                })));
+        }
+        gallery.setOnDismissListener(d->{open.set(false);for(java.util.concurrent.Future<?> task:loading)task.cancel(true);});
     }
 
     private void showComparedTile(Prepared stage,AlertDialog owner,CoverChoice use,
                                   CoverComparison.Batch<CoverCatalog.Cover> batch,CoverTile tile,
                                   CoverCatalog.Cover cover,byte[] png){
-        tile.show(png,batch.source.label+" · "+cover.shortLicense(),
+        tile.show(png,(batch.source==CoverProvider.OPENVERSE?cover.sourceLabel():batch.source.label)+" · "+cover.shortLicense(),
             ()->showCoverPreview(stage,owner,cover.name(),
                 batch.source.label+" · Confirma que sea la edición que buscabas.\n"+cover.attribution(),
                 png,cover.attribution(),use));
@@ -993,6 +1011,7 @@ public final class MakerActivity extends Activity {
         if(prepared!=null){delete(prepared.game);prepared=null;draft=null;}
         updates.shutdown();
         executor.shutdown();
+        coverWorkers.shutdownNow();
         super.onDestroy();
     }
 

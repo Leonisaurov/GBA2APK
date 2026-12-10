@@ -16,21 +16,29 @@ final class CoverCatalog {
 
     static final class Cover {
         final String title, image, page, license, author, credit, description;
+        final OpenversePolicy.Artwork themedPhoto;
         Cover(String title, String image, String page, String license, String author, String credit, String description) {
             this.title=title; this.image=image; this.page=page; this.license=license; this.author=author; this.credit=credit; this.description=description;
+            this.themedPhoto=null;
+        }
+        Cover(OpenversePolicy.Artwork image){
+            title=image.title;this.image=image.asset;page=image.landing;license=image.license;author=image.author;
+            credit=image.attribution();description="Foto temática de WordPress, encontrada en Openverse.";themedPhoto=image;
         }
         boolean privateCover(){return RetailCoverCatalog.allowed(image);}
         String sourceLabel(){
+            if(themedPhoto!=null)return themedPhoto.source;
             if(privateCover())return "Libretro · arte del editor";
             return "Wikimedia Commons";
         }
         String shortLicense(){
+            if(themedPhoto!=null)return themedPhoto.shortLicense();
             if(privateCover())return "Arte de sus titulares";
             return license.contains("/publicdomain/")?"CC0":"CC BY 4.0";
         }
         String name() { return title.startsWith("File:")?title.substring(5):title; }
         String attribution() {
-            if(privateCover())return credit;
+            if(privateCover()||themedPhoto!=null)return credit;
             return name()+"\n"+(author.isEmpty()?"":author+"\n")+(credit.isEmpty()?"":credit+"\n")
                 +page+"\n"+license+"\nAdaptación: redimensionada para usarse como ícono.\n";
         }
@@ -101,7 +109,7 @@ final class CoverCatalog {
     }
 
     static byte[] thumbnail(Cover cover) throws IOException {
-        return request(cover.image,MAX_IMAGE,false);
+        return cover.themedPhoto==null?request(cover.image,MAX_IMAGE,false):OpenverseSearch.download(cover.themedPhoto);
     }
 
     static final String ORIGINAL_CREDIT="Diseño original generado en tu dispositivo por GBA2APK Maker. No es una portada oficial.";
