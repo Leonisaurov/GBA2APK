@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify two Android APKs on direct shared virtual Wi-Fi; no port forwarding."""
 import argparse
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import ipaddress
@@ -166,7 +167,7 @@ def set_invitation_text(device,app,token):
         device.run("shell","-T",cleanup,seconds=6,optional=True)
 
 
-def enter(device,app,token):
+def enter(device,app,token,prior=None):
     ime_label="unknown"
     def ime():
         nonlocal ime_label
@@ -214,7 +215,7 @@ def enter(device,app,token):
         lab.step(f"PASS dual_invite_input: invitation rechecked, IME hidden, actionable positive button; focus={focus}")
         device.tap(*lab.center(button))
         def submitted():
-            made=phases(device)
+            made=phases(device) if prior is None else (phase_delta(device,prior) or ())
             if "INVITE_REJECTED" in made:
                 raise lab.Fail("guest: application rejected the exact invitation")
             return True if "SUBMIT" in made and "INVITE_PARSED" in made else None
@@ -406,12 +407,12 @@ def foreground_controls(device,app):
     return lab.wait("dual_input: accessible game controls not foreground",controls,22)
 
 
-def approve_host(device,app):
+def approve_host(device,app,decision="Aceptar"):
     def approval():
         nodes=device.dump()
         if lab.find_node(nodes,app,"¿Aceptar al invitado?") is None:
             return None
-        return lab.find_node(nodes,app,"Aceptar",actionable=True)
+        return lab.find_node(nodes,app,decision,actionable=True)
     d=lab.wait("dual_approval: host did not show the exact guest approval dialog",approval,30)
     device.tap(*lab.center(d))
 
@@ -437,14 +438,175 @@ def phases(device):
                                            seconds=5,optional=True))
 
 
-def verify_disconnect(pool,devices,apps,authenticated_rounds):
+def events(device):
+    raw=device.run("logcat","-d","-v","raw","-s","MakerLinkLab:I",seconds=5,optional=True)
+    return tuple(lab.safe_link_phases(raw,unique=False))
+
+
+def phase_delta(device,before):
+    now=events(device)
+    # A stale cursor or truncated log is no evidence of a new event.
+    return now[len(before):] if now[:len(before)]==before else None
+
+
+def expect_new(device,before,required,label,forbidden=(),seconds=36):
+    def probe():
+        fresh=phase_delta(device,before)
+        if fresh is None:
+            return None
+        if any(x in fresh for x in forbidden):
+            raise lab.Fail(label+": rejected/cancelled attempt advanced unexpectedly")
+        return fresh if canvas_progress(fresh,required) else None
+    return lab.wait(label,probe,seconds)
+
+
+def enter_link(device,app,role):
+    device.tap(*lab.center(open_android_link_menu(device,app,role)))
+
+
+def new_invite(host,app,ip,seen):
+    nodes=choose(host,app,ip,True)
+    invitation=invite_from(nodes,app,ip)
+    if invitation is None:
+        raise lab.Fail("host: original invitation did not identify the host's WLAN address")
+    signature=hashlib.sha256(invitation.encode("ascii")).digest()
+    if signature in seen:
+        raise lab.Fail("host reused an old invitation")
+    seen.add(signature)
+    return invitation
+
+
+def authenticate_attempt(devices,apps,ips,seen,decision):
+    host,guest=devices
+    old=[events(host),events(guest)]
+    enter_link(host,apps[0],0);enter_link(guest,apps[1],1)
+    choose(guest,apps[1],ips[1],False)
+    invitation=new_invite(host,apps[0],ips[0],seen)
+    enter(guest,apps[1],invitation,old[1])
+    del invitation
+    approve_host(host,apps[0],decision)
+    if decision=="Rechazar":
+        forbid=("APP_PAIRED","LOCAL_CABLE_OWNER_STARTED")
+        expect_new(host,old[0],("HOST_TOKEN_ACCEPTED","USER_INVITE_REJECT","HOST_KEY_ALIAS_REMOVED","WORKER_FAILED"),
+                   "host: guest rejection / key cleanup missing",forbid)
+        expect_new(guest,old[1],("TLS_VERIFIED","TOKEN_SENT","WORKER_FAILED"),"guest: refused invitation not observed",forbid)
+        foreground_controls(host,apps[0]);foreground_controls(guest,apps[1])
+        for i,d in enumerate(devices):
+            expect_new(d,old[i],("WORKER_FAILED",),"rejected invitation did not settle",forbid)
+        lab.step("PASS lifecycle_reject: exact guest rejected in real UI, key alias removed, no cable owner")
+        return
+    expect_new(host,old[0],("HOST_TLS_VERIFIED","HOST_TOKEN_ACCEPTED","HOST_KEY_ALIAS_REMOVED","APP_PAIRED"),
+               "host: new invitation not authenticated")
+    expect_new(guest,old[1],("TCP_CONNECTED","GUEST_PIN_VERIFIED","TLS_VERIFIED","HOST_APPROVED","APP_PAIRED"),
+               "guest: new invitation not authenticated")
+    for i,d in enumerate(devices):
+        expect_new(d,old[i],("LOCAL_CABLE_OWNER_STARTED",),"native cable owner did not start")
+
+
+def cancel_invitation(host,app,ip,seen):
+    old=events(host)
+    enter_link(host,app,0)
+    new_invite(host,app,ip,seen)
+    click(host,app,"Cancelar")
+    expect_new(host,old,("HOST_BOUND","USER_INVITE_CANCEL","HOST_KEY_ALIAS_REMOVED","WORKER_FAILED"),
+               "host: cancelled invitation did not release listener/key",("APP_PAIRED","LOCAL_CABLE_OWNER_STARTED"))
+    foreground_controls(host,app)
+    lab.step("PASS lifecycle_cancel: cancelled pending real invitation, listener/key released, no cable owner")
+
+
+def parts(device,app):
+    device.tap(*lab.center(foreground_controls(device,app)))
+    click(device,app,"Partidas")
+
+
+def state_control(nodes,app,label,enabled):
+    if lab.find_node(nodes,app,"Cerrar Partidas",actionable=True) is None:
+        return None
+    found=[]
+    for n in nodes:
+        if n.get("package")!=app or n.get("class")!="android.widget.Button":
+            continue
+        text=n.get("text","").splitlines()
+        if not text or text[0]!=label or n.get("enabled")!=("true" if enabled else "false"):
+            continue
+        if enabled and n.get("clickable")!="true":
+            continue
+        if not enabled and "No disponible durante Link" not in text[1:]:
+            continue
+        found.append(n)
+    return found[0] if len(found)==1 else None
+
+
+def verify_state_locked(device,app):
+    parts(device,app)
+    for label in ("Guardar rápido","Cargar rápido","Guardar en ranura","Cargar ranura"):
+        moves=0
+        def disabled():
+            nonlocal moves
+            nodes=device.dump()
+            if state_control(nodes,app,label,False) is not None:
+                return True
+            pane=[n for n in nodes if n.get("package")==app and n.get("class")=="android.widget.ScrollView"
+                  and n.get("scrollable")=="true"]
+            if (moves<3 and len(pane)==1 and
+                lab.find_node(nodes,app,"Cerrar Partidas",actionable=True) is not None):
+                bounds=lab.BOUNDS.fullmatch(pane[0].get("bounds",""))
+                if bounds is not None:
+                    x1,y1,x2,y2=map(int,bounds.groups())
+                    if x1<x2 and y2-y1>=60:
+                        x=(x1+x2)//2
+                        device.run("shell","input","swipe",str(x),str((y1+4*y2)//5),
+                                   str(x),str((4*y1+y2)//5),"250")
+                        moves+=1
+            return None
+        lab.wait("save/load controls failed to show Link's disabled reason",disabled,26)
+    click(device,app,"Cerrar Partidas")
+
+
+def verify_state_resume(device,app):
+    # At this point verify_disconnect left the idle Link menu open.
+    click(device,app,"Volver")
+    for label,marker in (("Guardar rápido","QUICK_STATE_PERSISTED"),("Cargar rápido","QUICK_STATE_RELOADED")):
+        old=events(device)
+        parts(device,app)
+        row=lab.wait("solo save/load control is not active",lambda:state_control(device.dump(),app,label,True),22)
+        device.tap(*lab.center(row))
+        expect_new(device,old,(marker,),"native quick file did not persist/reload after unlink")
+
+
+def prepare_lifecycle(devices,apps,ips,components):
+    seen=set()
+    host,guest=devices
+    authenticate_attempt(devices,apps,ips,seen,"Rechazar")
+    cancel_invitation(host,apps[0],ips[0],seen)
+    authenticate_attempt(devices,apps,ips,seen,"Aceptar")
+    for d,app in zip(devices,apps):
+        verify_state_locked(d,app)
+    lab.step("PASS lifecycle_lock: both real Partidas dialogs disable quick and slot save/load while linked")
+    prior_h,prior_g=events(host),events(guest)
+    guest.run("shell","input","keyevent","3")  # Home, not an emulator restart
+    expect_new(guest,prior_g,("APP_PAUSED","LOCAL_CABLE_OWNER_STOPPED"),"guest pause did not stop its cable owner")
+    expect_new(host,prior_h,("PEER_CABLE_FELL_BACK_SOLO",),"host did not resume solo after guest backgrounded")
+    guest.run("shell","am","start","-W","--activity-reorder-to-front","-n",components[1],seconds=25)
+    expect_new(guest,prior_g,("APP_PAUSED","APP_RESUMED"),"guest did not resume after backgrounding",("CORE_OPEN",))
+    if any(events(d).count("CORE_OPEN")!=1 for d in devices):
+        raise lab.Fail("pause/reopen unexpectedly rebooted a fixture")
+    lab.step("PASS lifecycle_pause: guest backgrounded; both cable owners reset, same Player activities resumed")
+    authenticate_attempt(devices,apps,ips,seen,"Aceptar")
+    if any(events(d).count("APP_PAIRED")!=2 or events(d).count("CORE_OPEN")!=1 for d in devices):
+        raise lab.Fail("fresh invitation did not reconnect both existing Player activities exactly twice")
+    lab.step("PASS lifecycle_reconnect: a fresh accepted invitation reconnected both without restarting either core")
+
+
+def verify_disconnect(pool,devices,apps):
+    previous=[events(d) for d in devices]
     host,guest=devices
     # Use the real guest Link menu to request the closure, not a socket hack.
     guest.tap(*lab.center(open_android_link_menu(guest,apps[1],1)))
     click(guest,apps[1],"Desconectar",24)
     expected=(("PEER_CABLE_FELL_BACK_SOLO",),("USER_LINK_DISCONNECT","LOCAL_CABLE_OWNER_STOPPED"))
-    wait_both(pool,devices,lambda d:require_canvas(d,devices.index(d),
-               authenticated_rounds+expected[devices.index(d)]))
+    wait_both(pool,devices,lambda d:expect_new(d,previous[devices.index(d)],expected[devices.index(d)],
+              "real disconnect did not stop both cable owners"))
     for role,(device,app) in enumerate(zip(devices,apps)):
         device.tap(*lab.center(open_android_link_menu(device,app,role)))
         def idle():
@@ -463,6 +625,7 @@ def run(args):
         root=Path(root)
         devices=[]
         apps=[]
+        components=[]
         endpoint_paths=[args.materials/"player-host",args.materials/"player"]
         for role,serial in enumerate((args.host_serial,args.guest_serial)):
             p=root/str(role)
@@ -480,6 +643,7 @@ def run(args):
                 apk=path/f"link-role{role}-qa.apk"
                 app,component=lab.apk_gate(apk,path/"component.txt",args.materials/"peer",role)
                 apps.append(app)
+                components.append(component)
                 d.run("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
                 d.run("install","--no-streaming",str(apk),seconds=75)
                 if role==1:
@@ -496,24 +660,27 @@ def run(args):
                 lab.step("PASS dual_blue_canvas: both distinct role fixtures drew the exact blue A gate")
                 blue=wait_both(pool,devices,
                                lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"blue"))
-                for role,(d,app) in enumerate(zip(devices,apps)):
-                    d.tap(*lab.center(open_android_link_menu(d,app,role)))
-                lab.step("PASS dual_ui: tapped exact actionable Link controls in both apps")
-                h,g=devices
-                choose(g,apps[1],ips[1],False)
-                hnodes=choose(h,apps[0],ips[0],True)
-                token=invite_from(hnodes,apps[0],ips[0])
-                if token is None:
-                    raise lab.Fail("host: invitation did not identify the host's WLAN address")
-                enter(g,apps[1],token)
-                del token,hnodes
-                approve_host(h,apps[0])
-                wait_both(pool,devices,lambda d:lab.wait("dual_tls: not both Android app peers paired",
-                       lambda:True if "APP_PAIRED" in phases(d) else None,40))
-                guest_phases=phases(g)
-                if not all(x in guest_phases for x in ("TCP_CONNECTED","TLS_VERIFIED","HOST_APPROVED")):
-                    raise lab.Fail("dual_tls: missing guest app wire milestones")
-                lab.step("PASS dual_tls: guest Android reached host Android directly over WLAN and both paired")
+                if args.verify_lifecycle:
+                    prepare_lifecycle(devices,apps,ips,components)
+                else:
+                    for role,(d,app) in enumerate(zip(devices,apps)):
+                        d.tap(*lab.center(open_android_link_menu(d,app,role)))
+                    lab.step("PASS dual_ui: tapped exact actionable Link controls in both apps")
+                    h,g=devices
+                    choose(g,apps[1],ips[1],False)
+                    hnodes=choose(h,apps[0],ips[0],True)
+                    token=invite_from(hnodes,apps[0],ips[0])
+                    if token is None:
+                        raise lab.Fail("host: invitation did not identify the host's WLAN address")
+                    enter(g,apps[1],token)
+                    del token,hnodes
+                    approve_host(h,apps[0])
+                    wait_both(pool,devices,lambda d:lab.wait("dual_tls: not both Android app peers paired",
+                           lambda:True if "APP_PAIRED" in phases(d) else None,40))
+                    guest_phases=phases(g)
+                    if not all(x in guest_phases for x in ("TCP_CONNECTED","TLS_VERIFIED","HOST_APPROVED")):
+                        raise lab.Fail("dual_tls: missing guest app wire milestones")
+                    lab.step("PASS dual_tls: guest Android reached host Android directly over WLAN and both paired")
                 authenticated=(BLUE,"APP_PAIRED")
                 wait_both(pool,devices,lambda d:press_a(d,apps[devices.index(d)],blue[devices.index(d)]))
                 wait_both(pool,devices,lambda d:require_canvas(d,devices.index(d),authenticated+(AMBER,)))
@@ -525,8 +692,12 @@ def run(args):
                 wait_both(pool,devices,
                           lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"green"))
                 lab.step("PASS TWO ANDROID APK LINK: exact Canvas gates and eight authenticated serial transactions in two rounds; see external_visual separately")
-                if args.verify_disconnect:
-                    verify_disconnect(pool,devices,apps,authenticated+(AMBER,GREEN))
+                if args.verify_disconnect or args.verify_lifecycle:
+                    verify_disconnect(pool,devices,apps)
+                if args.verify_lifecycle:
+                    for d,app in zip(devices,apps):
+                        verify_state_resume(d,app)
+                    lab.step("PASS lifecycle_saves: both actual Player quick states persisted and reloaded after unlink")
 
         finally:
             for i,d in enumerate(devices):
@@ -541,6 +712,7 @@ if __name__=="__main__":
     for name in ("materials","private"):
         p.add_argument("--"+name,required=True,type=Path)
     p.add_argument("--verify-disconnect",action="store_true")
+    p.add_argument("--verify-lifecycle",action="store_true")
     try:
         run(p.parse_args())
     except (lab.Fail,OSError,ValueError,zipfile.BadZipFile,subprocess.TimeoutExpired) as exc:

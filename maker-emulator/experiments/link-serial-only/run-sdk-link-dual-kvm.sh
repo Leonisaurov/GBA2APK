@@ -98,5 +98,11 @@ if [[ ${MAKER_LINK_DUAL_REVERSED_UNLINK:-} == 1 ]]; then
     more+=(--verify-disconnect)
     echo 'INFO reversed host/guest AVD assignments; checking real menu disconnect after two rounds'
 fi
-timeout 570 python3 -B sdk-link-dual.py --adb "$adb" --host-serial "${serial[host_idx]}" \
+max_seconds=570
+if [[ ${MAKER_LINK_DUAL_LIFECYCLE:-} == 1 ]]; then
+    more+=(--verify-lifecycle)
+    max_seconds=850
+    echo 'INFO opt-in lifecycle checks: guest rejection, host cancel, pause, new invitation, saves'
+fi
+timeout "$max_seconds" python3 -B sdk-link-dual.py --adb "$adb" --host-serial "${serial[host_idx]}" \
     --guest-serial "${serial[guest_idx]}" --materials "$mat" --private "$tmp" "${more[@]}"

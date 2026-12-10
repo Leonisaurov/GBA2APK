@@ -38,6 +38,8 @@ PHASES = frozenset((
     b"HOST_TLS_BEGIN",b"HOST_TLS_VERIFIED",b"HOST_KEY_RSA",b"HOST_KEY_EC",b"HOST_KEY_OTHER_TYPE",
     b"HOST_CERT_SELECTED",b"HOST_PRIVATE_KEY_SELECTED",b"HOST_TOKEN_ACCEPTED",b"HOST_TOKEN_REJECTED",
     b"USER_LINK_DISCONNECT",b"LOCAL_CABLE_OWNER_STOPPED",b"PEER_CABLE_FELL_BACK_SOLO",
+    b"APP_PAUSED",b"LOCAL_CABLE_OWNER_STARTED",b"HOST_KEY_ALIAS_REMOVED",
+    b"USER_INVITE_CANCEL",b"USER_INVITE_REJECT",b"QUICK_STATE_PERSISTED",b"QUICK_STATE_RELOADED",
     b"GUEST_TRUST_CHECK",b"GUEST_PIN_VERIFIED",b"GUEST_PIN_MISMATCH",
 ))
 
@@ -50,10 +52,10 @@ TLS_FAILURES=frozenset(
 )
 
 
-def safe_link_phases(raw):
+def safe_link_phases(raw,unique=True):
     # Wholesale logcat is intentionally forbidden; accept only complete authored lines.
-    return list(dict.fromkeys(line.decode("ascii") for line in (raw or b"").splitlines()
-                             if line in PHASES or line in TLS_FAILURES))
+    events=[line.decode("ascii") for line in (raw or b"").splitlines() if line in PHASES or line in TLS_FAILURES]
+    return list(dict.fromkeys(events)) if unique else events
 
 
 class Fail(RuntimeError):

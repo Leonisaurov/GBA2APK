@@ -255,6 +255,32 @@ class Dual(unittest.TestCase):
             self.assertIsNone(dual.invitation_editor(nodes,app))
         self.assertIs(dual.invitation_editor([title,join,own,other],app),own)
 
+    def test_lifecycle_cursor_counts_new_auth_and_denies_forged_pair(self):
+        old=("CORE_OPEN","APP_PAIRED","APP_PAUSED")
+        with patch.object(dual,"events",return_value=old+("APP_RESUMED","APP_PAIRED")):
+            self.assertEqual(dual.phase_delta(None,old),("APP_RESUMED","APP_PAIRED"))
+        with patch.object(dual,"events",return_value=("APP_PAIRED","APP_RESUMED")):
+            self.assertIsNone(dual.phase_delta(None,old))
+        with patch.object(dual,"events",return_value=old+("WORKER_FAILED","APP_PAIRED")):
+            with self.assertRaises(dual.lab.Fail):
+                dual.expect_new(None,old,("WORKER_FAILED",),"denied must never pair",("APP_PAIRED",))
+        raw=b"APP_PAIRED\nprivate credentials\nAPP_PAIRED\n"
+        self.assertEqual(dual.lab.safe_link_phases(raw,unique=False),["APP_PAIRED","APP_PAIRED"])
+
+    def test_real_state_control_owner_disabled_reason_and_enabled(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        close=ET.Element("node",{"package":app,"content-desc":"Cerrar Partidas","enabled":"true","clickable":"true"})
+        attrs={"package":app,"text":"Guardar rápido\nNo disponible durante Link","class":"android.widget.Button",
+               "enabled":"false","clickable":"true"}
+        disabled=ET.Element("node",attrs)
+        enabled=ET.Element("node",dict(attrs,text="Guardar rápido",enabled="true"))
+        unrelated=ET.Element("node",dict(attrs,package="unrelated"))
+        self.assertIs(dual.state_control([close,disabled],app,"Guardar rápido",False),disabled)
+        self.assertIs(dual.state_control([close,enabled],app,"Guardar rápido",True),enabled)
+        self.assertIsNone(dual.state_control([close,enabled],app,"Guardar rápido",False))
+        self.assertIsNone(dual.state_control([close,unrelated],app,"Guardar rápido",False))
+        self.assertIsNone(dual.state_control([disabled],app,"Guardar rápido",False))
+
     def test_invite_must_belong_to_exact_wlan_host_and_app(self):
         app="app.gbamaker.game.g1234567890abcdef"
         address="10.0.2.17"

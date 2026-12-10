@@ -46,6 +46,14 @@ def instrument(source):
          canvas_state("labAmberRendered","FIXTURE_AMBER_IN_CANVAS",amber,True) +
          canvas_state("labGreenRendered","FIXTURE_GREEN_IN_CANVAS",green,False) +
          canvas_state("labRedRendered","FIXTURE_RED_IN_CANVAS",red,False) + "}"),
+        ("public void onPause(){","public void onPause(){"+marker("APP_PAUSED")),
+        ("clearActiveCheats();\n                queue.removeCallbacks(tick);",
+         "clearActiveCheats();"+marker("LOCAL_CABLE_OWNER_STARTED")+"\n                queue.removeCallbacks(tick);"),
+        ("final int result=core==0||closed||linkControlsLocked()?3:load?nativeLoad(core,slot):nativeSave(core,slot);",
+         "final int result=core==0||closed||linkControlsLocked()?3:load?nativeLoad(core,slot):nativeSave(core,slot);"+
+         'if(result==0 && slot==-1){File quick=new File(getFilesDir(),"cartridge.gba.quick.state");'+
+         'if(quick.isFile() && quick.length()>128){if(load){'+marker("QUICK_STATE_RELOADED")+
+         '}else{'+marker("QUICK_STATE_PERSISTED")+'}}}'),
         ("super.onResume();","super.onResume();" + marker("APP_RESUMED")),
         ("if(core==0)throw new IOException(\"native load\");",
          "if(core==0)throw new IOException(\"native load\");" + marker("CORE_OPEN")),
@@ -76,6 +84,10 @@ def instrument(source):
         ("int role=invite==null?0:1;", "int role=invite==null?0:1;" + marker("WORKER_STARTED")),
         ("}catch(Exception ex){activity.runOnUiThread(()->{",
          "}catch(Exception ex){" + marker("WORKER_FAILED") + classified_failure() + "activity.runOnUiThread(()->{"),
+        ('.setMessage(code).setNegativeButton("Cancelar",(d,w)->stop())',
+         '.setMessage(code).setNegativeButton("Cancelar",(d,w)->{'+marker("USER_INVITE_CANCEL")+'stop();})'),
+        ('setNegativeButton("Rechazar",(d,w)->p.approval.countDown())',
+         'setNegativeButton("Rechazar",(d,w)->{'+marker("USER_INVITE_REJECT")+'p.approval.countDown();})'),
         ('setPositiveButton("Desconectar",(d,w)->stop())',
          'setPositiveButton("Desconectar",(d,w)->{'+marker("USER_LINK_DISCONNECT")+'stop();})'),
         ("peer.paired(role,channel);", "peer.paired(role,channel);" + marker("APP_PAIRED")),
@@ -83,6 +95,9 @@ def instrument(source):
     keys = source/"DirectLanKeys.java"
     decision = ('android.util.Log.i("MakerLinkLab", "EC".equals(t) ? "HOST_KEY_EC" : "RSA".equals(t) ? "HOST_KEY_RSA" : "HOST_KEY_OTHER_TYPE");')
     inject(keys, (
+        ('@Override public void close(){try{store.deleteEntry(alias);}catch(KeyStoreException ignored){}}',
+         '@Override public void close(){try{store.deleteEntry(alias);if(!store.containsAlias(alias)){'+
+         marker("HOST_KEY_ALIAS_REMOVED")+'}}catch(KeyStoreException ignored){}}'),
         ('return type.equals(t)?new String[]{alias}:null;',
          decision+'return type.equals(t)?new String[]{alias}:null;'),
         ('chooseServerAlias(String t,Principal[] i,Socket socket){',
