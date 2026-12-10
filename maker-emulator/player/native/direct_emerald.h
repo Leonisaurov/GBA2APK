@@ -21,9 +21,24 @@ static inline int emerald_item_once(struct EmeraldBus b,int requested){
         SAVE1_PTR=0x03005d8c,SAVE2_PTR=0x03005d90,STORAGE_PTR=0x03005d94,
         SAVE1_BASE=0x02025a00,SAVE2_BASE=0x02024a54,STORAGE_BASE=0x02029808,
         POCKETS=0x02039dd8,ITEM_POCKET_OFFSET=0x560,KEY_OFFSET=0xac,
-        RELOC_MAX=124,ITEM_CAPACITY=30,STACK_MAX=99,POTION=13,RARE_CANDY=68
+        RELOC_MAX=124,ITEM_CAPACITY=30,STACK_MAX=99
     };
-    if(requested!=POTION && requested!=RARE_CANDY)return EMERALD_ITEM_UNSUPPORTED;
+    /* Exact retail IDs from pret/pokeemerald include/constants/items.h;
+     * each is POCKET_ITEMS in src/data/items.h. No balls, berries or key items. */
+    switch(requested){
+        case 13: /* Potion */
+        case 14: /* Antidote */
+        case 19: /* Full Restore */
+        case 20: /* Max Potion */
+        case 21: /* Hyper Potion */
+        case 22: /* Super Potion */
+        case 23: /* Full Heal */
+        case 24: /* Revive */
+        case 25: /* Max Revive */
+        case 68: /* Rare Candy */
+            break;
+        default: return EMERALD_ITEM_UNSUPPORTED;
+    }
     if(b.read32(b.ctx,MAIN_CALLBACK)!=CB2_OVERWORLD || (b.read8(b.ctx,MAIN_FLAGS)&2) ||
        b.read8(b.ctx,GUEST_LINK_ACTIVE) || b.read8(b.ctx,GUEST_PEERS))
         return EMERALD_ITEM_NOT_IN_FIELD;

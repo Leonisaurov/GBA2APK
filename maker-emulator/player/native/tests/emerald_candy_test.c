@@ -43,7 +43,36 @@ static void unchanged(int status){
     assert(emerald_item_once(bus,68)==status);assert(!f.writes);
     assert(!memcmp(&f.mem,&expected,sizeof expected));
 }
+static void exercise_selection(void){
+    static const unsigned supported[]={13,14,19,20,21,22,23,24,25,68};
+    static const int rejected[]={-1,0,1,12,15,18,26,67,69,377,65549};
+    for(unsigned i=0;i<sizeof supported/sizeof supported[0];++i){
+        for(unsigned shift=0;shift<=124;shift+=4){
+            const unsigned id=supported[i];
+            const uint16_t key=(uint16_t)(0xab73u+65u*shift+199u*i);
+            uint32_t items=seed(shift,key);
+            put(&f.mem,items,26|((uint32_t)(2^key)<<16),4);
+            put(&f.mem,items+8,24|((uint32_t)(99^key)<<16),4);
+            expected=f.mem;put(&expected,items+4,id|((uint32_t)(1^key)<<16),4);
+            assert(emerald_item_once(bus,(int)id)==EMERALD_ITEM_OK&&f.writes==1&&f.width==4&&f.addr==items+4);
+            assert(!memcmp(&f.mem,&expected,sizeof expected));
+
+            items=seed(shift,key);
+            put(&f.mem,items,26|((uint32_t)(2^key)<<16),4);
+            put(&f.mem,items+116,id|((uint32_t)(98^key)<<16),4);
+            expected=f.mem;put(&expected,items+118,99^key,2);
+            assert(emerald_item_once(bus,(int)id)==EMERALD_ITEM_OK&&f.writes==1&&f.width==2&&f.addr==items+118);
+            assert(!memcmp(&f.mem,&expected,sizeof expected));
+        }
+    }
+    for(unsigned i=0;i<sizeof rejected/sizeof rejected[0];++i){
+        seed(i*4,0x6178);expected=f.mem;
+        assert(emerald_item_once(bus,rejected[i])==EMERALD_ITEM_UNSUPPORTED&&!f.writes);
+        assert(!memcmp(&f.mem,&expected,sizeof expected));
+    }
+}
 int main(void){
+    exercise_selection();
     uint16_t key=0x9ace;uint32_t items=seed(0,key);
     expected=f.mem;put(&expected,items+4,68|((uint32_t)(1^key)<<16),4);
     assert(emerald_item_once(bus,68)==EMERALD_ITEM_OK&&f.writes==1&&f.width==4&&f.addr==items+4);
@@ -80,5 +109,5 @@ int main(void){
     seed(4,key);put(&f.mem,0x030022b4,1,1);unchanged(EMERALD_ITEM_NOT_IN_FIELD);
     seed(4,key);put(&f.mem,0x03003124,1,1);unchanged(EMERALD_ITEM_NOT_IN_FIELD);
     seed(4,key);put(&f.mem,0x02025a00+4+4,26,1);unchanged(EMERALD_ITEM_NOT_IN_FIELD);
-    puts("PASS Candy and Potion each make one edit in independently relocated/keyed bags; all rejected paths byte-identical");
+    puts("PASS 640 exact single edits for ten items across all 32 bag relocations; rejections byte-identical");
 }

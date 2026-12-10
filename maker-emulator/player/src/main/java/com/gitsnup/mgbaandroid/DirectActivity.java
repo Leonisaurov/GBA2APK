@@ -386,8 +386,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void chooseEmeraldItem(){
         if(!CheatCatalog.emeraldCandySupported(cheatCart)||linkControlsLocked()||cheatBatchBusy)return;
-        final String[] names={"Caramelo Raro","Poción"};
-        final int[] ids={68,13};
+        final String[] names={"Caramelo Raro","Poción","Superpoción","Hiperpoción","Poción Máxima",
+            "Restaurar Todo","Antídoto","Cura Total","Revivir","Revivir Máximo"};
+        final int[] ids={68,13,22,21,20,19,14,23,24,25};
         new AlertDialog.Builder(this).setTitle("Añadir un objeto")
             .setItems(names,(dialog,which)->offerEmeraldItem(ids[which],names[which]))
             .setNegativeButton("Cancelar",null).show();

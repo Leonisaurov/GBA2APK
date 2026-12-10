@@ -43,7 +43,14 @@ trucos al importar.
 ## Añadir objetos a la bolsa (experimental)
 
 Con Emerald inglés BPEE revisión 0 con huella exacta, **Trucos → Añadir a la bolsa ·
-experimental** permite elegir entre un Caramelo Raro y una Poción.
+experimental** permite elegir un Caramelo Raro, Poción, Superpoción, Hiperpoción,
+Poción Máxima, Restaurar Todo, Antídoto, Cura Total, Revivir o Revivir Máximo.
+Sus IDs y el bolsillo de objetos se verificaron contra
+[las constantes](https://github.com/pret/pokeemerald/blob/master/include/constants/items.h)
+y [la tabla de objetos](https://github.com/pret/pokeemerald/blob/master/src/data/items.h)
+de pret/pokeemerald. No hay Pokémon seleccionables ni soporte de bolsa BPES
+en esta versión; la identidad comercial BPES no basta para acreditar su
+callback de campo y todos los controles de estado a la hora de escribir.
 No es un código maestro, no parchea la ROM y no escribe el archivo de guardado.
 Antes de probar, exporta una copia de tu partida. La opción solo se ejecuta
 en una ciudad/ruta al aire libre con Link y trucos desactivados. No es una
