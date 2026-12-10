@@ -1,6 +1,9 @@
 package com.gitsnup.mgbaandroid;
 
 import android.app.Activity;
+import com.gba2apk.coop.CoopProfile;
+import com.gba2apk.coop.CoopProfile.VerifiedCoopProfile;
+import com.gba2apk.coop.CoopTrust;
 import android.app.AlertDialog;
 import android.widget.*;
 import android.content.SharedPreferences;
@@ -60,7 +63,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     // sockets or expose a menu. UI-thread entry, core-owner execution.
     void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel){
         if(channel==null)return;
-        if(!active || closed || cableStarting || cable.running()){
+        if(!active || closed || cableStarting || cable.running() || coopOwner!=null){
             channel.close(); return;
         }
         cableStarting=true;
@@ -69,7 +72,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         setSoundActive(active);
         queue.post(()->{
             try {
-                if(core==0 || !active || closed || attempt!=cableAttempt){channel.close();return;}
+                if(core==0 || !active || closed || coopOwner!=null || attempt!=cableAttempt){channel.close();return;}
                 if(!cable.start(core,role,channel)){
                     runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,cable.status(),Toast.LENGTH_SHORT).show();});
                     return;
@@ -88,7 +91,78 @@ public final class DirectActivity extends Activity implements InputManager.Input
         cableStarting=false;
         if(queue!=null)queue.post(()->cable.stop());
     }
-    boolean linkControlsLocked(){return cableStarting || cable.running();}
+    private volatile DirectCoopOwner coopOwner;
+    private volatile VerifiedCoopProfile coopProfile;
+    private DirectCoopPanel coopPanel;
+    private boolean coopMenuEligible(){return coopProfile!=null;}
+    private boolean mayUseCoop(){
+        return coopMenuEligible()&&lanOptIn!=null&&lanOptIn.permits(active&&!closed&&!isFinishing()&&!isDestroyed());
+    }
+    private VerifiedCoopProfile exactCoopProfile(byte[] rom,long size){
+        if(!DirectCoopNative.built())return null;
+        String asset=CoopProfile.ASSET.substring("assets/".length());
+        try(InputStream in=getAssets().open(asset)){
+            java.io.ByteArrayOutputStream raw=new java.io.ByteArrayOutputStream();
+            byte[] buffer=new byte[128];
+            for(int n;(n=in.read(buffer))!=-1;){
+                if(n>CoopProfile.MAX_PROFILE_BYTES-raw.size())return null;
+                raw.write(buffer,0,n);
+            }
+            VerifiedCoopProfile profile=CoopTrust.verifier().parseVerified(raw.toByteArray(),rom,size);
+            return profile!=null&&profile.abi()==4&&profile.romSize()==16*1024*1024?profile:null;
+        }catch(java.io.IOException|RuntimeException bad){return null;}
+    }
+    private void showCoopMenu(){
+        if(!coopMenuEligible()||lanOptIn==null||!active||closed)return;
+        if(!lanOptIn.isEnabled()){
+            new AlertDialog.Builder(this).setTitle("Co‑op")
+                .setMessage("Activa Link por Wi‑Fi para emparejar con el mismo parche. Solo si ambos aceptan jugar dentro del juego se comparten nombre, apariencia y ubicación. No se comparten partidas.")
+                .setNegativeButton("Volver",null).setPositiveButton("Activar Link",(d,w)->{
+                    if(!active||closed||isFinishing()||isDestroyed())return;
+                    lanOptIn.setEnabled(true);
+                    getPreferences(MODE_PRIVATE).edit().putBoolean(LAN_LINK_OPT_IN,true).apply();
+                    showCoopMenu();
+                }).show();
+            return;
+        }
+        if(!mayUseCoop())return;
+        if(coopPanel==null)coopPanel=new DirectCoopPanel(this,new DirectCoopPanel.Peer(){
+            @Override public void paired(DirectCoopSession admission){attachCoop(admission);}
+            @Override public void stopped(){ /* transport closes; normal core frame retires it */ }
+            @Override public Runnable pendingWithdrawal(){
+                DirectCoopOwner expected=coopOwner;
+                final int ticket=expected==null?0:expected.pendingWithdrawalTicket();
+                if(ticket==0)return null;
+                return ()->queue.post(()->{
+                    if(!active||closed||coopOwner!=expected||!expected.withdraw(ticket,SystemClock.elapsedRealtime()))
+                        coopNotice("Esa invitación ya no está pendiente.");
+                });
+            }
+        },this::mayUseCoop,()->{
+            if(coopPanel!=null){coopPanel.destroy();coopPanel=null;}
+            disableLanLink();
+        },coopProfile);
+        coopPanel.showMenu();
+    }
+    boolean linkControlsLocked(){return cableStarting || cable.running() || coopOwner!=null;}
+    /** Called only for this Activity’s authenticated, profile-bound co-op panel. */
+    private void attachCoop(DirectCoopSession admitted){
+        final VerifiedCoopProfile profile=coopProfile;
+        queue.post(()->{
+            if(profile==null||profile!=coopProfile||core==0||closed||!active||!drawn||linkControlsLocked()
+                ||activeSpeed!=FramePacer.NORMAL){admitted.close();coopNotice("Vuelve al mapa y desactiva el avance rápido antes de conectar.");return;}
+            DirectCoopOwner owner=new DirectCoopOwner(DirectCoopOwner.nativeCore(core,profile),admitted,this::coopNotice);
+            if(owner.startAndBind(admitted::start)){coopOwner=owner;coopNotice("Link conectado. Abre Start > Coop para invitar; estar conectados no comparte datos del juego.");}
+            else {coopNotice("No se pudo vincular el mapa. Abre el juego sin cargar un estado rápido e inténtalo desde el mapa.");}
+        });
+    }
+    private void coopNotice(String message){
+        runOnUiThread(()->{if(active&&!closed&&!isDestroyed())Toast.makeText(this,message,Toast.LENGTH_LONG).show();});
+    }
+    private void stopCoop(){
+        DirectCoopOwner old=coopOwner;
+        if(old!=null){old.retire(true);coopOwner=null;}
+    }
     String linkStatus(){return cable.status();}
     private SlotPreviewStore slots;
     private final FramePacer pacer=new FramePacer();
@@ -171,7 +245,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,cable.status(),Toast.LENGTH_SHORT).show();});
             }
             if(frame==DirectLinkOwner.SOLO)frame=nativeFrame(core,keys,pixels);
-            if(frame<0){active=false; motion.running(false);motion.ownerFrame(core); rumble.running(false);rumble.ownerFrame(core); status="Falló la ejecución del cuadro";display.postInvalidate();return;}
+            if(frame<0){stopCoop();active=false; motion.running(false);motion.ownerFrame(core); rumble.running(false);rumble.ownerFrame(core); status="Falló la ejecución del cuadro";display.postInvalidate();return;}
+            DirectCoopOwner mod=coopOwner;
+            if(mod!=null){
+                mod.pulse(SystemClock.elapsedRealtime());
+                if(mod.retired())coopOwner=null;
+            }
             rumble.ownerFrame(core);
             synchronized(bitmapLock){game.setPixels(pixels,0,240,0,0,240,160);fresh=true;}
             if(!reported){reported=true;Log.i(TAG,"Decoded first mGBA frame "+frame);}
@@ -199,7 +278,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         owner.start();
         queue=new Handler(owner.getLooper());
         audio=new DirectAudio();
-        if(LAN_LINK_MENU)lanOptIn=new DirectLanOptIn(getPreferences(MODE_PRIVATE).getBoolean(LAN_LINK_OPT_IN,false));
+        if(LAN_LINK_MENU||DirectCoopNative.built())lanOptIn=new DirectLanOptIn(getPreferences(MODE_PRIVATE).getBoolean(LAN_LINK_OPT_IN,false));
         motion=new DirectMotion(this);
         display=new Display();
         setContentView(display);
@@ -234,6 +313,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 });
                 StringBuilder key=new StringBuilder("cheats-");
                 byte[] romFingerprint=romHash.digest();
+                coopProfile=exactCoopProfile(romFingerprint,cart.length());
                 slots=new SlotPreviewStore(getFilesDir(),romFingerprint);
                 for(byte b:romFingerprint)key.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
                 final SharedPreferences prefs=getSharedPreferences(key.toString(),MODE_PRIVATE);
@@ -274,22 +354,24 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(display!=null)display.cancelSpeed();
         rumble.running(false);
         motion.running(false);
-        queue.post(()->{rumble.ownerFrame(core);motion.ownerFrame(core);});
+        queue.post(()->{stopCoop();rumble.ownerFrame(core);motion.ownerFrame(core);});
         setSoundActive(false);
         active=false; input.clear(); queue.removeCallbacks(tick);
         if(lanPanel!=null)lanPanel.stop();
+        if(coopPanel!=null)coopPanel.stop();
         stopLink();
         super.onPause();
     }
     @Override public void onDestroy(){
         battery.close();
         if(lanPanel!=null)lanPanel.destroy();
+        if(coopPanel!=null)coopPanel.destroy();
         rumble.close();
         motion.running(false);
         audio.close();
         closed=true;active=false;input.clear();
         if(inputManager!=null)inputManager.unregisterInputDeviceListener(this);
-        queue.post(()->{cable.stop();if(core!=0)nativeClose(core);core=0;owner.quitSafely();});
+        queue.post(()->{stopCoop();cable.stop();if(core!=0)nativeClose(core);core=0;owner.quitSafely();});
         super.onDestroy();
     }
     @Override public void onWindowFocusChanged(boolean focused){
@@ -1072,6 +1154,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         lanOptIn.setEnabled(false);
         getPreferences(MODE_PRIVATE).edit().putBoolean(LAN_LINK_OPT_IN,false).apply();
         if(lanPanel!=null){lanPanel.destroy();lanPanel=null;}
+        if(coopPanel!=null){coopPanel.destroy();coopPanel=null;}
+        if(queue!=null)queue.post(this::stopCoop);
         stopLink();
         Toast.makeText(this,"Link Wi‑Fi desactivado",Toast.LENGTH_SHORT).show();
     }
@@ -1081,6 +1165,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         cards.add(new PlayerMenu.Item("Partidas","Partidas",PlayerMenu.Icon.SAVE,this::showPartidas));
         cards.add(new PlayerMenu.Item("Trucos","Trucos del juego",PlayerMenu.Icon.CHEAT,this::showCheats));
         if(LAN_LINK_MENU)cards.add(new PlayerMenu.Item("Link","Link Wi-Fi experimental",PlayerMenu.Icon.LINK,this::showExperimentalLink));
+        if(coopMenuEligible())cards.add(new PlayerMenu.Item("Co‑op","Jugar juntos por Wi-Fi",PlayerMenu.Icon.LINK,this::showCoopMenu));
         cards.add(new PlayerMenu.Item("Mandos","Mandos y accesorios",PlayerMenu.Icon.PAD,this::showAccessories));
         cards.add(new PlayerMenu.Item("Sonido","Sonido",PlayerMenu.Icon.SOUND,this::showPlayback));
         cards.add(new PlayerMenu.Item("Info","Acerca del juego",PlayerMenu.Icon.INFO,this::showGameInfo));

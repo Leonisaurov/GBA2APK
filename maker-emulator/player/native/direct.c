@@ -1,5 +1,8 @@
 #include "direct.h"
 #include "direct_motion.h"
+#ifdef MAKER_COOP
+#include <pthread.h>
+#endif
 #ifdef MAKER_LINK
 #include "direct_link_bridge.h"
 #endif
@@ -22,6 +25,16 @@
 
 struct Direct {
     struct mCore *core;
+#ifdef MAKER_COOP
+    pthread_t coop_thread;
+    const void *coop_rom;
+    uint8_t *coop_mailbox;
+    uint32_t coop_heartbeat, coop_epoch, coop_commit, coop_ready, coop_write_heartbeat;
+    bool coop_retired,coop_granted;
+    uint32_t coop_menu_written;
+    uint16_t coop_ticket; /* Lifetime-scoped, never reused across healthy TLS sessions. */
+#endif
+
 #ifdef MAKER_LINK
     struct DirectLink *link;
     bool link_lock;
@@ -237,6 +250,9 @@ int direct_cheat_set(struct Direct *d,int index,int format,const char *lines,boo
     if(!d || (!preview && index<0) || index>=DIRECT_CHEAT_SLOTS)return -1;
     if(!lines) { cheat_remove(d,index); return 0; }
     if(d->cheat_locked && enable)return -2;
+#ifdef MAKER_COOP
+    if(d->coop_mailbox&&!d->coop_retired&&enable)return -2;
+#endif
 #ifdef MAKER_LINK
     if(d->link_lock && enable)return -2;
 #endif
@@ -345,6 +361,9 @@ struct Direct *direct_open(const char *path, const char **error) {
     if(!c){ free(d->path); free(d); *error="unrecognized cartridge"; return NULL; }
     if(!c->init(c)){c->deinit(c);free(d->path);free(d); *error="core init"; return NULL;}
     d->core=c;
+#ifdef MAKER_COOP
+    d->coop_thread=pthread_self();
+#endif
     mCoreInitConfig(c,"maker-direct-proof");
     struct mCoreOptions cfg={ .useBios=false, .audioSync=false, .videoSync=false, .volume=0x100 };
     mCoreConfigLoadDefaults(&c->config,&cfg);
@@ -392,6 +411,9 @@ uint32_t direct_frame(struct Direct *d, uint32_t keys, uint32_t *argb) {
 }
 #ifdef MAKER_LINK
 int direct_link_begin_game(struct Direct *d,uint64_t generation,unsigned role) {
+#ifdef MAKER_COOP
+    if(d&&d->coop_mailbox&&!d->coop_retired)return DIRECT_LINK_BEGIN_FAILED;
+#endif
     if (!d || d->link_lock) return DIRECT_LINK_BEGIN_FAILED;
     for (unsigned i=0;i<DIRECT_CHEAT_SLOTS;++i)
         if (d->cheats[i]) return DIRECT_LINK_BEGIN_CHEATS;  // never silently remove a user's active groups
@@ -481,6 +503,9 @@ static bool readAll(int fd,void *ptr,size_t n) {
 }
 
 int direct_save(struct Direct *d,int slot) {
+#ifdef MAKER_COOP
+    if(d&&d->coop_mailbox&&!d->coop_retired)return DIRECT_STATE_LINK_ACTIVE;
+#endif
 #ifdef MAKER_LINK
     if(d && d->link_lock)return DIRECT_STATE_LINK_ACTIVE;
 #endif
@@ -518,6 +543,9 @@ int direct_save(struct Direct *d,int slot) {
 }
 
 int direct_load(struct Direct *d,int slot) {
+#ifdef MAKER_COOP
+    if(d&&d->coop_mailbox&&!d->coop_retired)return DIRECT_STATE_LINK_ACTIVE;
+#endif
 #ifdef MAKER_LINK
     if(d && d->link_lock)return DIRECT_STATE_LINK_ACTIVE;
 #endif
@@ -559,7 +587,13 @@ int direct_load(struct Direct *d,int slot) {
             struct VFile *vf=VFileFromConstMemory(body,n);
             if (!vf) result=DIRECT_STATE_IO;
             else {
-                if (mCoreLoadStateNamed(d->core,vf,SAVESTATE_RTC)) result=DIRECT_STATE_OK;
+                if (mCoreLoadStateNamed(d->core,vf,SAVESTATE_RTC)) {
+                    result=DIRECT_STATE_OK;
+#ifdef MAKER_COOP
+                    /* Restoring a native snapshot could restore a stale guest invitation. */
+                    d->coop_retired=true;
+#endif
+                }
                 vf->close(vf);
             }
         }
@@ -572,3 +606,7 @@ int direct_motion_kind(struct Direct *d){return d?d->motion.kind:0;}
 int direct_motion_submit(struct Direct *d,int x,int y,int z){
     return d?direct_motion_inputs(&d->motion,x,y,z):-1;
 }
+
+#ifdef MAKER_COOP
+#include "direct_coop.inc"
+#endif
