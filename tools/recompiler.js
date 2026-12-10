@@ -1581,6 +1581,23 @@ function armLocalStackSpsrReturn(banked,stackInit,producer,store,saved,ret,site)
   return {addr:(raw&(thumb?~1:~3))>>>0,thumb,control,stack,slot};
 }
 
+// Walk backwards through up to three strictly adjacent original ARM MOV
+// or MOVS register copies. The issuer only consumes the value: the actual
+// copies, status flags and register branch remain emitted instructions.
+function armCopiedAdrValue(reg,site,exactTail,read){
+  const copies=[];
+  for(let depth=1;depth<=3&&depth+1<=exactTail;depth++){
+    const at=site-depth*4,word=read(at);
+    if(((word&0xffef0ff0)>>>0)!==0xe1a00000||(word>>>12&15)!==reg)return null;
+    reg=word&15;
+    if(reg>=13)return null;
+    copies.unshift(at);
+    const producer=at-4,raw=armAdrTarget(read(producer),producer,reg);
+    if(raw!==null)return {raw,producer,copies};
+  }
+  return null;
+}
+
 function blockSlot(op,reg){
   const list=op&65535;
   if(!(list&(1<<reg)))return null;
@@ -1743,7 +1760,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
    * destino se siembra como bloque propio. `branchTargets` se llena en un pre-pase. */
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
   let auditExit=null,auditUnsupported=null,auditUndefinedTaken=null,auditSpsrAdrReturn=null,
-      auditSpsrStackReturn=null,exactArmTail=0;
+      auditSpsrStackReturn=null,auditArmCopiedAdr=null,exactArmTail=0;
   // A genuine reset B and an uninterrupted immediate-ALU prefix are a small,
   // independent proof. In particular this is not available to profile
   // seeds, pointer guesses, or relocated/copied blocks.
@@ -2717,7 +2734,30 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
             }
           }
         }
-        if(bx||movPc){
+        if((bx||movPc)&&(instr&15)<13&&javaDir&&noCartridge&&hostEmptyProfile&&relocKey==="[]"&&!pointerGuess&&
+            !(a&3)&&exactArmTail>=2&&c===original){
+          const proof=armCopiedAdrValue(instr&15,a,exactArmTail,p=>romU32(p-ROM_BASE));
+          if(proof){
+            const thumb=bx&&!!(proof.raw&1),target=(proof.raw&(thumb?~1:~3))>>>0,width=thumb?2:4,
+              begin=proof.producer,end=a+4;
+            let alternate=succs.some(e=>e.addr>=begin&&e.addr<end&&(e.addr!==begin||e.thumb));
+            for(let p=begin;p<end&&!alternate;p+=2)
+              alternate=branchTargets.has(keyAt(p,true))||
+                (p!==begin&&!(p&3)&&branchTargets.has(keyAt(p,false)));
+            const free=(p,w)=>!closedDataFence?.intersects(p,w)&&!overlapsTypedName(p,w)&&
+              !overlapsVerifiedBattleDescriptor(p,w);
+            if(!alternate&&(thumb||!(proof.raw&3))&&begin>=ROM_BASE+0xc0&&
+                target>=ROM_BASE+0xc0&&target-ROM_BASE+width<=erasedTail&&
+                (target+width<=begin||target>=end)&&free(begin,end-begin)&&free(target,width)){
+              succs.push(directEdge(target,thumb,a,false,"arm-copied-adr-transfer",14));
+              auditArmCopiedAdr={site:a,producer:begin,copies:proof.copies,raw:proof.raw,target:keyAt(target,thumb),
+                transfer:bx?"BX":"MOV PC",mode:thumb?"Thumb":"ARM"};
+              auditExit=null;
+              closedBxTarget=bx;
+            }
+          }
+        }
+        if((bx||movPc)&&!auditArmCopiedAdr){
           const r=instr&15;
           let previous=romU32(off-4),at=prevAddr;
           // ARMv4T interworking call: materialize the target, form the link
@@ -2824,6 +2864,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,auditUndefinedTaken,
     ...(auditSpsrAdrReturn?{auditSpsrAdrReturn}:{}),...(auditSpsrStackReturn?{auditSpsrStackReturn}:{}),
+    ...(auditArmCopiedAdr?{auditArmCopiedAdr}:{}),
     auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot,
     ...(auditGnuCrtWordReads?{auditGnuCrtWordReads}:{}),
     ...(rootedArmSwitchArg?{rootedSwitchRoot,rootedSwitchReads}:{}) });
@@ -6170,6 +6211,11 @@ ${musicSource}
     if(spsrStackReturns.length)summary.armSpsrStackReturns={
       scope:"original A32 reset prefix; same canonical WRAM slot written and loaded by LDM^; no runtime coverage claim",
       sites:spsrStackReturns.map(r=>({...r,emitted:emittedKeys.has(r.target)}))
+    };
+    const armCopiedAddressTransfers=blocks.flatMap(b=>b.auditArmCopiedAdr?[b.auditArmCopiedAdr]:[]);
+    if(armCopiedAddressTransfers.length)summary.armCopiedAddressTransfers={
+      scope:"original local ARM ADR and unshifted copies; exact register branch destination, not execution evidence",
+      sites:armCopiedAddressTransfers.map(r=>({...r,emitted:emittedKeys.has(r.target)}))
     };
     if(rootedArmSwitchAudit)summary.armRootedSwitches={
       scope:"rooted decoder proof with exact guards; no claim of complete indirect reachability",
