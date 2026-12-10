@@ -18,14 +18,11 @@ if [[ "$netsim" != "$sdk/emulator/netsim" ]]; then
     { echo 'INCONCLUSIVE: refusing unexpected netsim CLI path'; exit 1; }
   printf '%s  %s\n' 829a677717f262d7aff69e4fb4e6d6ca7e07a4cc8a729e20b88b4b36730a464a "$netsim" | sha256sum --check
 fi
-emulator_version="$(timeout 15 "$emulator" -version)"
-printf '%s\n' "$emulator_version" | head -1
-if [[ "$emulator_version" =~ version[[:space:]]+([0-9]+)\.([0-9]+)\.[0-9]+ ]]; then
-  (( 10#${BASH_REMATCH[1]} > 36 || (10#${BASH_REMATCH[1]} == 36 && 10#${BASH_REMATCH[2]} >= 5) )) ||
-    { echo 'INCONCLUSIVE: emulator lacks the documented 36.5+ baseline'; exit 1; }
-else
-  echo 'INCONCLUSIVE: could not establish emulator version'; exit 1
-fi
+# The no-AVD version wrapper selects desktop QEMU and can fail loading
+# libpulse even when the headless emulator is usable. Trust the SDK package
+# metadata only for the version gate; real capability is proved after boot.
+emulator_version="$(python3 topology.py --sdk-version "$sdk/emulator/source.properties")"
+printf 'Android Emulator SDK revision: %s\n' "$emulator_version"
 umask 077
 lab="$(mktemp -d "$RUNNER_TEMP/maker-bt-classic.XXXXXXXX")"
 export ANDROID_USER_HOME="$lab/android" ANDROID_AVD_HOME="$lab/android/avd" ANDROID_TMP="$lab/tmp"
