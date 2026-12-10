@@ -47,6 +47,7 @@
       "domain": "Registers, NZCV, ALU, multiply, loads/writes, lists, byte order and alignment",
       "gates": [
         "alu-oracle",
+        "detached-condition-family",
         "multiply-oracle",
         "bus-oracle",
         "block-oracle",
@@ -202,6 +203,7 @@
         "detached-video-dma-blanking",
         "bios-graphics",
         "bios-visual-branches",
+        "detached-bios-unsigned-sqrt",
         "bios-angles",
         "stack-affine-q12",
         "bitmap-affine",
@@ -717,6 +719,9 @@
     "interworking": {
       "bash": "java/check-arm-startup-interworking.sh"
     },
+    "detached-condition-family": {
+      "node": "tools/tests/detached-condition-family.js"
+    },
     "alu-oracle": {
       "bash": "java/check-detached-alu.sh",
       "quick": true
@@ -950,6 +955,9 @@
     "bios-angles": {
       "bash": "java/check-bios-angles.sh",
       "quick": true
+    },
+    "detached-bios-unsigned-sqrt": {
+      "node": "tools/tests/detached-bios-unsigned-sqrt.js"
     },
     "bios-visual-branches": {
       "bash": "java/check-bios-visual-branches.sh",
