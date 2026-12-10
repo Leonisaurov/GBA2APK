@@ -18,7 +18,9 @@ sdk="$ANDROID_SDK_ROOT/platforms/android-35/android.jar"
 bt="$ANDROID_SDK_ROOT/build-tools/35.0.0"
 mkdir -m 0700 "$out"
 mkdir "$scratch/classes" "$scratch/dex"
-javac -source 8 -target 8 -cp "$sdk" -d "$scratch/classes" ClassicProbe.java ProbeProtocol.java
+stream=../link-serial-only/stream-tls
+lan=../../player/src/main/java/com/gitsnup/mgbaandroid
+javac -source 8 -target 8 -cp "$sdk" -d "$scratch/classes" ClassicProbe.java ProbeProtocol.java     "$stream/StreamTlsLab.java" "$lan"/DirectLan{Keys,Tls,Wire}.java tls-link/Classic{AndroidTls,SerialTranscript}.java
 python3 - "$scratch/classes" "$scratch/classes.jar" <<'PY'
 from pathlib import Path
 import sys,zipfile

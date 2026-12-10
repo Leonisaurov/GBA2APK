@@ -2,24 +2,32 @@ package app.gbamaker.bluetoothlab;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.bluetooth.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.os.*;
+import android.text.InputType;
+import com.gitsnup.mgbaandroid.ClassicAndroidTls;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.util.Log;
 import android.widget.*;
 import java.io.*;
 import java.security.SecureRandom;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class ClassicProbe extends Activity {
     private static final String TAG="MakerClassicLab", HOST="MakerClassicLab-Host", GUEST="MakerClassicLab-Guest";
     private static final UUID SERVICE=UUID.fromString("a144cfa4-c535-4fc1-b144-3ea0e14e1067");
+    private static final UUID TLS_SERVICE=UUID.fromString("c0a8598b-5840-456d-a651-e0dc74c11c52");
     private static final String[] PERMISSIONS={Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_ADVERTISE};
     private static final int ENABLE=1,VISIBLE=2,GRANT=3;
@@ -34,6 +42,7 @@ public final class ClassicProbe extends Activity {
     private boolean inquiry, registered, requestingNearby, nearbyArmed;
     private long scanEpoch;
     private Attempt active;
+    private AlertDialog tlsDialog;
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -90,6 +99,8 @@ public final class ClassicProbe extends Activity {
         button("Invitado: emparejar anfitrión",this::bond);
         button("Anfitrión: abrir servidor RFCOMM",()->start(true));
         button("Invitado: probar conexión RFCOMM",()->start(false));
+        button("Anfitrión: prueba TLS por Bluetooth",()->start(true,true,null));
+        button("Invitado: ingresar invitación TLS",this::askInvite);
         button("Cerrar sesión de prueba",()->{stop();mark("STOPPED");});
         IntentFilter f=new IntentFilter(BluetoothDevice.ACTION_FOUND);
         f.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
@@ -247,7 +258,48 @@ public final class ClassicProbe extends Activity {
         BluetoothDevice d=bonds.iterator().next();
         return name.equals(d.getName()) && d.getBondState()==BluetoothDevice.BOND_BONDED?d:null;
     }
-    private void start(boolean host){
+    private void askInvite(){
+        if(active!=null || inquiry){mark("BUSY");return;}
+        EditText entry=new EditText(this);
+        entry.setSingleLine(true);
+        entry.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        AlertDialog prompt=new AlertDialog.Builder(this).setTitle("Invitación TLS fuera de banda")
+            .setView(entry).setNegativeButton("Cancelar",null)
+            .setPositiveButton("Conectar",(d,w)->{
+                String invite=entry.getText().toString();entry.setText("");
+                start(false,true,invite);
+            }).create();
+        prompt.setOnDismissListener(d->entry.setText(""));
+        prompt.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        prompt.show();
+    }
+    private void displayInvite(Attempt a,String invite){
+        main.post(()->{
+            if(active!=a)return;
+            TextView text=new TextView(this);text.setText(invite);
+            tlsDialog=new AlertDialog.Builder(this).setTitle("Entrega este código fuera de banda")
+                .setView(text).setPositiveButton("Cerrar",null).create();
+            tlsDialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            tlsDialog.show();
+        });
+    }
+    private boolean approveTls(Attempt a){
+        CountDownLatch done=new CountDownLatch(1);
+        AtomicBoolean approved=new AtomicBoolean();
+        main.post(()->{
+            if(active!=a){done.countDown();return;}
+            if(tlsDialog!=null)tlsDialog.dismiss();
+            tlsDialog=new AlertDialog.Builder(this).setTitle("Autorizar sesión TLS del invitado emparejado")
+                .setPositiveButton("Autorizar",(d,w)->approved.set(true))
+                .setNegativeButton("Rechazar",null).create();
+            tlsDialog.setOnDismissListener(d->done.countDown());
+            tlsDialog.show();mark("RFCOMM_TLS_APPROVAL_REQUIRED");
+        });
+        try{return done.await(20,TimeUnit.SECONDS) && approved.get() && !a.stopped;}
+        catch(InterruptedException interrupted){Thread.currentThread().interrupt();return false;}
+    }
+    private void start(boolean host){start(host,false,null);}
+    private void start(boolean host,boolean tls,String invite){
         if(active!=null||inquiry){mark("BUSY");return;}
         if(!adapter.isEnabled()){mark("ADAPTER_NOT_ON");return;}
         final BluetoothDevice p=expectedBond(host?GUEST:HOST);
@@ -255,39 +307,46 @@ public final class ClassicProbe extends Activity {
             mark("BOND_REQUIRED");return;
         }
         final Attempt a=new Attempt();active=a;
-        mark(host?"HOST_START":"CLIENT_START");
+        mark(tls?"RFCOMM_TLS_START":host?"HOST_START":"CLIENT_START");
         main.postDelayed(()->{
             if(active!=a)return;
             stop();mark("RFCOMM_TIMEOUT");
-        },host?90000:25000);
+        },host?90000:(tls?60000:25000));
         new Thread(()->{
             String finalStatus="RFCOMM_SETUP_FAILED";
             try{
                 if(host){
-                    try(BluetoothServerSocket socket=a.own(adapter.listenUsingRfcommWithServiceRecord("Maker Classic Lab",SERVICE))){
-                        stage(a,"RFCOMM_LISTENING");
+                    try(ClassicAndroidTls.Host identity=tls?new ClassicAndroidTls.Host():null;
+                        BluetoothServerSocket socket=a.own(adapter.listenUsingRfcommWithServiceRecord(
+                                "Maker Classic Lab",tls?TLS_SERVICE:SERVICE))){
+                        if(tls)displayInvite(a,identity.invite());
+                        stage(a,tls?"RFCOMM_TLS_LISTENING":"RFCOMM_LISTENING");
                         try(BluetoothSocket peerSocket=a.own(socket.accept(85000))){
                             BluetoothDevice remote=peerSocket.getRemoteDevice();
                             if(!p.equals(remote) || remote.getBondState()!=BluetoothDevice.BOND_BONDED)
                                 throw new IOException("Unexpected peer bond");
-                            stage(a,"RFCOMM_ACCEPTED_BONDED");
-                            finalStatus="RFCOMM_BYTES_MISMATCH_OR_IO";
-                            ProbeProtocol.server(new DataInputStream(peerSocket.getInputStream()),
+                            stage(a,tls?"RFCOMM_TLS_ACCEPTED_BONDED":"RFCOMM_ACCEPTED_BONDED");
+                            finalStatus=tls?"RFCOMM_TLS_EXCHANGE_FAILED":"RFCOMM_BYTES_MISMATCH_OR_IO";
+                            if(tls)identity.exchange(peerSocket.getInputStream(),peerSocket.getOutputStream(),
+                                     peerSocket,()->approveTls(a));
+                            else ProbeProtocol.server(new DataInputStream(peerSocket.getInputStream()),
                                 new DataOutputStream(peerSocket.getOutputStream()),new SecureRandom());
                         }
                     }
                 }else{
                     if(adapter.isDiscovering())adapter.cancelDiscovery();
-                    try(BluetoothSocket socket=a.own(p.createRfcommSocketToServiceRecord(SERVICE))){
-                        socket.connect();stage(a,"RFCOMM_CONNECTED_BONDED");
-                        finalStatus="RFCOMM_BYTES_MISMATCH_OR_IO";
-                        ProbeProtocol.client(new DataInputStream(socket.getInputStream()),
+                    try(BluetoothSocket socket=a.own(p.createRfcommSocketToServiceRecord(tls?TLS_SERVICE:SERVICE))){
+                        socket.connect();stage(a,tls?"RFCOMM_TLS_CONNECTED_BONDED":"RFCOMM_CONNECTED_BONDED");
+                        finalStatus=tls?"RFCOMM_TLS_EXCHANGE_FAILED":"RFCOMM_BYTES_MISMATCH_OR_IO";
+                        if(tls)ClassicAndroidTls.guest(invite,socket.getInputStream(),socket.getOutputStream(),socket);
+                        else ProbeProtocol.client(new DataInputStream(socket.getInputStream()),
                             new DataOutputStream(socket.getOutputStream()),new SecureRandom());
                     }
                 }
-                finalStatus=host?"RFCOMM_OK_HOST":"RFCOMM_OK_GUEST";
+                finalStatus=tls?(host?"RFCOMM_TLS_OK_HOST":"RFCOMM_TLS_OK_GUEST"):
+                                (host?"RFCOMM_OK_HOST":"RFCOMM_OK_GUEST");
             }catch(SecurityException denied){finalStatus="PERMISSION_REJECTED";}
-            catch(IOException failure){/* stage plus fixed result; never expose peer address */}
+            catch(Exception failure){/* stage plus fixed result; no peer identifiers or invite */}
             final String result=finalStatus;
             main.post(()->{if(active==a){stop();mark(result);}});
         },"classic-lab").start();
@@ -296,6 +355,7 @@ public final class ClassicProbe extends Activity {
     private void stop(){
         ++scanEpoch;
         Attempt a=active;active=null;if(a!=null)a.close();
+        if(tlsDialog!=null){tlsDialog.dismiss();tlsDialog=null;}
         if(inquiry&&permitted())try{adapter.cancelDiscovery();}catch(SecurityException ignored){}
         inquiry=false;
     }

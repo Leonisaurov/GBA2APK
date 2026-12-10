@@ -27,3 +27,23 @@ provider/AndroidKeyStore pipe control and negative wrong pin/token cases to
 localize failures. A fresh authenticated lease is needed after disconnect;
 no state/ROUND replay to hide uncertainty. No wire change, public Player
 feature, game tests or Bluetooth controller claim follows from this holdout.
+
+## Manual Android entry point (prepared; not executed here)
+
+Build the same disposable ClassicLab APK (API 35) with `../build.sh` from
+this directory. Follow the parent README for two fresh visible API 35 AVDs
+in one netsim scene, stock Nearby Devices/grant, discovery and mutual bond.
+Keep Wi-Fi and data off. On the host tap **Anfitrión: prueba TLS por
+Bluetooth**. The disposable host creates one fresh AndroidKeyStore identity
+and shows a single-use code with its public pin and token in a protected
+dialog. Type the exact code into **Invitado: ingresar invitación TLS** on
+the expected guest via the operator's independent channel. Do not collect
+screenshots, UI dumps, clipboard entries or ADB trace logs of the code.
+After the guest's TLS and token checks, visibly select **Autorizar** in
+the host consent dialog. Require *both* `RFCOMM_TLS_OK_HOST` and
+`RFCOMM_TLS_OK_GUEST` (only fixed markers; no credentials). Also run fresh
+sessions with modified pin, modified token, and visible **Rechazar**.
+For the first two no host approval should appear; rejection must not show
+serial proof. For each attempt use the newly displayed code, never reuse
+one. Existing tier 3 CI doesn't invoke these controls. No physical radio,
+controller, native core, commercial game or public app is exercised.
