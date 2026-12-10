@@ -67,7 +67,15 @@ def stage(source, dest):
     assert old.count(METHOD)==1 and HOOK not in old
     p.write_text(old.replace(METHOD,HOOK,1))
     assert p.read_text().replace(HOOK,METHOD,1)==old
-    print("PASS isolated source archive: test transport only; no production working file changed",flush=True)
+    activity=p.with_name("MakerActivity.java")
+    original=activity.read_text()
+    entry="            RetailIndex.Snapshot index=RetailIndex.load(getCacheDir());"
+    injected=('            if("Japón".equals(RetailCoverCatalog.REGIONS[region]))'
+              'throw new IOException("Fixture-only catalog unavailable");\n')
+    assert original.count(entry)==1 and injected not in original
+    activity.write_text(original.replace(entry,injected+entry,1))
+    assert activity.read_text().replace(injected,"",1)==original
+    print("PASS isolated source archive: fixture transport and one offline region only",flush=True)
 
 
 def flat_png(rgb):
@@ -217,7 +225,13 @@ def run(args,work,rom,cache):
     # First load must contain the foreign tile (negative control of filter oracle).
     dev.see("Portadas: 3");dev.finds(tile(FOREIGN),scroll=True,label="foreign control before region filter")
     dev.tap("Filtros");dev.see("Filtros y fuentes")
-    dev.tap("Cualquier región",scroll=True);dev.tap("Europa",scroll=True)
+    dev.tap("Cualquier región",scroll=True);dev.tap("Japón",scroll=True)
+    dev.click(dev.finds(cover.consent_button("positive"),label="apply failing Japan filter"))
+    dev.see("Libretro · Sin conexión")
+    assert not any(any(tile(name)(node) for name in ART) for node in dev.dump()),"old-region art still selectable"
+    print("PASS failed different-region query leaves no old-region tiles selectable",flush=True)
+    dev.tap("Filtros");dev.see("Filtros y fuentes")
+    dev.tap("Japón",scroll=True);dev.tap("Europa",scroll=True)
     dev.click(dev.finds(cover.consent_button("positive"),label="apply Europe filter"))
     dev.see("Portadas: 2")
     for name in (MAIN,ALT):dev.finds(tile(name),scroll=True,label=name)

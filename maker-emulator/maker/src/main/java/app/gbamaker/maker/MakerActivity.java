@@ -855,6 +855,8 @@ public final class MakerActivity extends Activity {
             cancelTasks();
             int epoch=searchEpoch;
             int[] remaining={queries.size()};
+            for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet())
+                stage.coverComparison.begin(item.getKey(),item.getValue().summary);
             render(remaining[0]);
             for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet()){
                 CoverProvider provider=item.getKey();

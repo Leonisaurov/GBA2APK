@@ -23,7 +23,13 @@ final class CoverComparison<T> {
         }
     }
 
-    private final LinkedHashMap<CoverProvider,Batch<T>> bySource=new LinkedHashMap<>();
+    private final EnumMap<CoverProvider,Batch<T>> bySource=new EnumMap<>(CoverProvider.class);
+    void begin(CoverProvider source,String query){
+        Batch<T> previous=bySource.get(source);
+        // A stale thumbnail from another title, region or theme must not
+        // remain selectable while the new request is running.
+        if(previous!=null&&!previous.query.equals(query))bySource.remove(source);
+    }
     Batch<T> record(CoverProvider source,String query,List<T> items,String note){
         Batch<T> batch=new Batch<>(source,query,items,note);
         bySource.put(source,batch);
@@ -31,7 +37,8 @@ final class CoverComparison<T> {
     }
     void failure(CoverProvider source,String query,String note){
         Batch<T> existing=bySource.get(source);
-        if(existing==null)existing=record(source,query,Collections.emptyList(),note);
+        if(existing==null||!existing.query.equals(query))
+            existing=record(source,query,Collections.emptyList(),note);
         else existing.note=note+" Se conservan los resultados anteriores.";
         existing.state=State.FAILED;
     }
