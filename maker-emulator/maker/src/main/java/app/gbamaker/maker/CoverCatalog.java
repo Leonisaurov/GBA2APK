@@ -13,8 +13,6 @@ final class CoverCatalog {
     private static final String API = "https://commons.wikimedia.org/w/api.php";
     private static final String UA = "GBA2APK-Maker (https://github.com/Leonisaurov/GBA2APK)";
     private static final int MAX_JSON = 256 * 1024, MAX_IMAGE = 2 * 1024 * 1024;
-    private static final String CC0 = "https://creativecommons.org/publicdomain/zero/1.0/";
-    private static final String BY = "https://creativecommons.org/licenses/by/4.0/";
 
     static final class Cover {
         final String title, image, page, license, author, credit;
@@ -35,7 +33,7 @@ final class CoverCatalog {
         String url=API+"?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6"
             +"&gsrlimit=5&gsrsearch="+query+"&prop=imageinfo&iiprop=url%7Cmime%7Csize%7Cextmetadata"
             +"&iiurlwidth=384&iiextmetadatafilter=LicenseShortName%7CLicenseUrl%7CArtist%7CCredit%7CRestrictions%7CNonFree";
-        return parse(new JSONObject(new String(request(url,"commons.wikimedia.org",MAX_JSON,true),StandardCharsets.UTF_8)));
+        return parse(new JSONObject(new String(request(url,MAX_JSON,true),StandardCharsets.UTF_8)));
     }
 
     static List<Cover> parse(JSONObject result) {
@@ -52,16 +50,16 @@ final class CoverCatalog {
             JSONObject metadata=image.optJSONObject("extmetadata");
             if(metadata==null || !value(metadata,"Restrictions").trim().isEmpty() ||
                 !value(metadata,"NonFree").trim().isEmpty()) continue;
-            String name=value(metadata,"LicenseShortName").trim(), license=value(metadata,"LicenseUrl").trim();
-            boolean cc0=name.equals("CC0") && CC0.equals(license);
-            boolean by=name.equals("CC BY 4.0") && BY.equals(license);
-            if(!cc0 && !by)continue;
+            String name=value(metadata,"LicenseShortName").trim();
+            String license=CoverCatalogPolicy.license(name,value(metadata,"LicenseUrl").trim());
+            if(license==null)continue;
+            boolean by=name.equals("CC BY 4.0");
             String author=plain(value(metadata,"Artist")), credit=plain(value(metadata,"Credit"));
             if(by && (author.isEmpty() || author.equalsIgnoreCase("unknown"))) continue;
             if(author.length()>1200 || credit.length()>1600) continue; // Do not truncate credits.
             String title=page.optString("title"), thumb=image.optString("thumburl"), source=image.optString("descriptionurl");
             if(title.length()<=5 || title.length()>250 || !title.startsWith("File:") ||
-                !allowed(thumb,"upload.wikimedia.org","/wikipedia/commons/") ||
+                !CoverCatalogPolicy.thumbnail(thumb) ||
                 !allowed(source,"commons.wikimedia.org","/wiki/File:")) continue;
             covers.add(new Cover(title,thumb,source,license,author,credit));
         }
@@ -69,7 +67,7 @@ final class CoverCatalog {
     }
 
     static byte[] thumbnail(Cover cover) throws IOException {
-        return request(cover.image,"upload.wikimedia.org",MAX_IMAGE,false);
+        return request(cover.image,MAX_IMAGE,false);
     }
 
     private static String value(JSONObject object,String field){
@@ -95,8 +93,8 @@ final class CoverCatalog {
         return "image/png".equals(type) || "image/jpeg".equals(type);
     }
 
-    private static byte[] request(String address,String host,int cap,boolean json) throws IOException {
-        if(!allowed(address,host,json?"/w/api.php":"/wikipedia/commons/"))
+    private static byte[] request(String address,int cap,boolean json) throws IOException {
+        if(!(json?allowed(address,"commons.wikimedia.org","/w/api.php"):CoverCatalogPolicy.thumbnail(address)))
             throw new IOException("El catálogo devolvió una dirección no admitida.");
         HttpsURLConnection connection=(HttpsURLConnection)new URL(address).openConnection();
         connection.setInstanceFollowRedirects(false);
