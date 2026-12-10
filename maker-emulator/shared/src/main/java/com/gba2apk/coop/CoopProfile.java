@@ -19,7 +19,7 @@ import java.util.zip.CRC32;
 /** A signed local admission record. No ROM, BPS, trust key or per-title hash is bundled here. */
 public final class CoopProfile {
     public static final String ASSET="assets/coop-profile.v1";
-    public static final int ABI=4;
+    public static final int ABI=4, CHAT_ABI=7;
     public static final int MAX_PROFILE_BYTES=185;
     private static final int PAYLOAD=112, SHA=32, MAX_ROM=32*1024*1024, MIN_ROM=192;
     private static final long MAX_PATCH=128L*1024*1024;
@@ -40,7 +40,8 @@ public final class CoopProfile {
             patch=Arrays.copyOfRange(record,48,80);
             rom=Arrays.copyOfRange(record,80,112);
         }
-        public int abi(){return ABI;}
+        public int abi(){return record[5]&255;}
+        public boolean chatCapable(){return abi()==CHAT_ABI;}
         public int romSize(){return romSize;}
         public byte[] romSha256(){return rom.clone();}
         /** Same signed payload implies the same ID, even with a different valid ECDSA signature. */
@@ -112,7 +113,7 @@ public final class CoopProfile {
             if(untrusted==null||untrusted.length<PAYLOAD+9||untrusted.length>MAX_PROFILE_BYTES)
                 throw new IOException("Invalid co-op profile length");
             byte[] record=untrusted.clone();
-            if(!hasPrefix(record,MAGIC)||record[4]!=1||record[5]!=ABI||record[6]!=0||record[7]!=0)
+            if(!hasPrefix(record,MAGIC)||record[4]!=1||(record[5]!=ABI&&record[5]!=CHAT_ABI)||record[6]!=0||record[7]!=0)
                 throw new IOException("Unsupported co-op profile or mailbox ABI");
             ByteBuffer fields=ByteBuffer.wrap(record);
             int stockSize=fields.getInt(8),romSize=fields.getInt(12),sigLen=record[PAYLOAD]&255;

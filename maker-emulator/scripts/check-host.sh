@@ -37,4 +37,5 @@ bash player/native/tests/check-secondary-menu.sh
 "$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.StartupResumeTest
 
 bash tests/check-coop-profile.sh
+bash player/native/tests/check-coop-chat-framing.sh
 python3 scripts/check-public-coop-apk.py
