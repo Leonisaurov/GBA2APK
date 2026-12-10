@@ -38,4 +38,5 @@ bash player/native/tests/check-secondary-menu.sh
 
 bash tests/check-coop-profile.sh
 bash player/native/tests/check-coop-chat-framing.sh
+bash tests/chat-owner/check.sh
 python3 scripts/check-public-coop-apk.py
