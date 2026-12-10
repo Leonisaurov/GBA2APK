@@ -631,15 +631,14 @@ public final class DirectActivity extends Activity implements InputManager.Input
 
     private void showSaveMenu(){
         input.cancelTouch();
-        if(lanPanel==null){
-            menu("Menú del juego",new String[]{"Partidas","Mandos y accesorios",
-                "Sonido","Trucos del juego","Acerca del juego"},
-                this::showPartidas,this::showAccessories,this::showPlayback,this::showCheats,this::showGameInfo);
-        }else{
-            menu("Menú del juego",new String[]{"Partidas","Cable Link","Mandos y accesorios",
-                "Sonido","Trucos del juego","Acerca del juego"},
-                this::showPartidas,lanPanel::showMenu,this::showAccessories,this::showPlayback,this::showCheats,this::showGameInfo);
-        }
+        java.util.ArrayList<PlayerMenu.Item> cards=new java.util.ArrayList<>();
+        cards.add(new PlayerMenu.Item("Partidas","Partidas",PlayerMenu.Icon.SAVE,this::showPartidas));
+        if(lanPanel!=null)cards.add(new PlayerMenu.Item("Link","Cable Link",PlayerMenu.Icon.LINK,lanPanel::showMenu));
+        cards.add(new PlayerMenu.Item("Mandos","Mandos y accesorios",PlayerMenu.Icon.PAD,this::showAccessories));
+        cards.add(new PlayerMenu.Item("Sonido","Sonido",PlayerMenu.Icon.SOUND,this::showPlayback));
+        cards.add(new PlayerMenu.Item("Trucos","Trucos del juego",PlayerMenu.Icon.CHEAT,this::showCheats));
+        cards.add(new PlayerMenu.Item("Info","Acerca del juego",PlayerMenu.Icon.INFO,this::showGameInfo));
+        new PlayerMenu(this).show(cards.toArray(new PlayerMenu.Item[0]));
     }
     private void menu(String title,String[] rows,Runnable... actions){
         new AlertDialog.Builder(this).setTitle(title)
