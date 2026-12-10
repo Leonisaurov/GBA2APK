@@ -27,24 +27,31 @@ public final class LibretroCheatCatalogTest {
         String name="A & B (USA, Europe) (Rev 1)";
         String first=game(name,"BPEE","1F1C08FB",EN);
         String dat="clrmamepro (\n)\n"+first+game("A & B (Spain)","BPES","8C4D3108",ES);
+        String revision="493bd57d76085920649f3e2e07fb14c766fc638b";
         List<String> urls=new ArrayList<>();
         LibretroCheatCatalog.Source source=(url,bound)->{
             urls.add(url);
             check(!url.contains(EN)&&!url.contains(ES)&&!url.contains("BPEE")&&!url.contains("BPES")&&!url.contains("?"));
-            if(url.equals(LibretroCheatCatalog.DAT)){check(bound==LibretroCheatCatalog.DAT_LIMIT);return raw(dat);}
+            if(url.equals(LibretroCheatCatalog.REF)){
+                check(bound==LibretroCheatCatalog.REF_LIMIT);
+                return raw("{\"object\":{\"sha\":\""+revision+"\"}}");
+            }
+            if(url.equals(LibretroCheatCatalog.dat(revision))){check(bound==LibretroCheatCatalog.DAT_LIMIT);return raw(dat);}
             check(bound==CheatCatalog.MAX_BYTES);
             if(url.endsWith("A%20%26%20B%20%28USA%2C%20Europe%29%20%28Rev%201%29%20%28Code%20Breaker%29.cht"))return raw(CHT);
             check(url.contains("Spain"));return null;
         };
         LibretroCheatCatalog.Match en=LibretroCheatCatalog.lookup(BPEE,source);
-        check(name.equals(en.edition)&&en.rows.size()==1&&urls.size()==2);
+        check(name.equals(en.edition)&&en.rows.size()==1&&urls.size()==3);
         LibretroCheatCatalog.Match es=LibretroCheatCatalog.lookup(BPES,source);
-        check(es.edition.endsWith("(Spain)")&&es.rows.isEmpty()&&urls.size()==6);
+        check(es.edition.endsWith("(Spain)")&&es.rows.isEmpty()&&urls.size()==8);
         CheatIndex.Cart forged=new CheatIndex.Cart("BPEE",0,16777216,CheatCatalog.US,EN,0x8c4d3108L);
-        check(LibretroCheatCatalog.lookup(forged,source).edition==null&&urls.size()==7);
+        check(LibretroCheatCatalog.lookup(forged,source).edition==null&&urls.size()==10);
         try{LibretroCheatCatalog.identify(raw(dat+game("Other","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}
         catch(IOException expected){}
         try{LibretroCheatCatalog.identify(raw("clrmamepro (\n)\n"+game("../bad","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}
+        catch(IOException expected){}
+        try{LibretroCheatCatalog.sourceRevision(raw("{\"object\":{\"sha\":\"../../main\"}}"));throw new AssertionError();}
         catch(IOException expected){}
         System.out.println("Libretro exact No-Intro identity, edition-qualified URL, privacy and refusal gates passed");
     }

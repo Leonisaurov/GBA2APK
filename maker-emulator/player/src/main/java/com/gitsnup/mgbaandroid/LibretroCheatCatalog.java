@@ -9,10 +9,12 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** Pinned No-Intro identity + exact, explicitly tagged Libretro CodeBreaker files. */
 final class LibretroCheatCatalog {
-    static final String PIN="493bd57d76085920649f3e2e07fb14c766fc638b";
-    private static final String BASE="https://raw.githubusercontent.com/libretro/libretro-database/"+PIN+"/";
+    static final String REF="https://api.github.com/repos/libretro/libretro-database/git/ref/heads/master";
+    private static final String BASE="https://raw.githubusercontent.com/libretro/libretro-database/";
     private static final String GBA="Nintendo%20-%20Game%20Boy%20Advance";
-    static final String DAT=BASE+"metadat/no-intro/"+GBA+".dat";
+    static final int REF_LIMIT=8192;
+    private static final Pattern REF_SHA=Pattern.compile("\"object\"\\s*:\\s*\\{[^{}]*?\"sha\"\\s*:\\s*\"([0-9a-f]{40})\"");
+    static String dat(String revision){return BASE+revision+"/metadat/no-intro/"+GBA+".dat";}
     static final int DAT_LIMIT=2*1024*1024;
     private static final Pattern ROM=Pattern.compile("rom \\( name \"([^\"\\p{Cntrl}]+)\\.gba\" size ([0-9]{3,8}) crc ([A-F0-9]{8}) md5 [A-F0-9]{32} sha1 ([A-F0-9]{40}) serial \"([A-Z0-9]{4})\" \\)");
     static final class Match {
@@ -23,17 +25,26 @@ final class LibretroCheatCatalog {
     interface Source { byte[] get(String address,int bound)throws IOException; }
     static Match lookup(CheatIndex.Cart cart,Source source)throws IOException{
         if(cart==null||cart.sha1==null||!cart.sha1.matches("[A-F0-9]{40}"))return new Match(null,Collections.emptyList());
-        byte[] dat=source.get(DAT,DAT_LIMIT);
+        String revision=sourceRevision(source.get(REF,REF_LIMIT));
+        byte[] dat=source.get(dat(revision),DAT_LIMIT);
         if(dat==null)throw new IOException("Índice Libretro no disponible");
         String name=identify(dat,cart);
         if(name==null)return new Match(null,Collections.emptyList());
         // No title guesses, revision fallback, generic labels, or region substitutions.
         for(String suffix:new String[]{" (Code Breaker).cht"," (CodeBreaker).cht"," (Codebreaker).cht"}){
             String filename=URLEncoder.encode(name+suffix,"UTF-8").replace("+","%20");
-            byte[] file=source.get(BASE+"cht/"+GBA+"/"+filename,CheatCatalog.MAX_BYTES);
+            byte[] file=source.get(BASE+revision+"/cht/"+GBA+"/"+filename,CheatCatalog.MAX_BYTES);
             if(file!=null)return new Match(name,CheatCatalog.readLibretro(new ByteArrayInputStream(file),0));
         }
         return new Match(name,Collections.emptyList());
+    }
+    static String sourceRevision(byte[] reply)throws IOException{
+        if(reply==null || reply.length>REF_LIMIT)throw new IOException("Referencia Libretro no disponible");
+        Matcher m=REF_SHA.matcher(new String(reply,StandardCharsets.UTF_8));
+        if(!m.find())throw new IOException("Referencia Libretro inválida");
+        String value=m.group(1);
+        if(m.find())throw new IOException("Referencia Libretro ambigua");
+        return value;
     }
     static String identify(byte[] dat,CheatIndex.Cart cart)throws IOException{
         if(dat.length>DAT_LIMIT)throw new IOException("Índice demasiado grande");
@@ -66,6 +77,7 @@ final class LibretroCheatCatalog {
         try{
             c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(5000);c.setReadTimeout(5000);
             c.setRequestProperty("Accept-Encoding","identity");
+            c.setRequestProperty("User-Agent","GBA2APK-Maker (https://github.com/Leonisaurov/GBA2APK)");
             int response=c.getResponseCode();
             if(response==404)return null;
             if(response!=200)throw new IOException("Fuente no disponible");
