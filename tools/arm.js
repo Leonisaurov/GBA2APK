@@ -90,6 +90,23 @@ function withCond(instr, body) {
   return `if (gba_cond(0x${cond.toString(16)}, CPSR)) { ${body} }`;
 }
 
+// CDP to absent p14 remains unsupported. The detached backend may guard
+// only the false-predicate path at a separately proven original ARM site.
+function armPredicatedAbsentCdp(instr) {
+  const cond=instr>>>28;
+  return cond<14&&(instr&0x0f000f10)===0x0e000e00?cond:null;
+}
+
+// Proven sequential prefix for guarded p14 CDP. Normal decoder admission
+// alone does not certify unpredictable PC operands or miscellaneous PSR forms.
+function armSequentialImmediateAlu(instr) {
+  if((instr>>>28)===15||(instr&0x0e000000)!==0x02000000)return false;
+  const op=(instr>>>21)&15, rn=(instr>>>16)&15, rd=(instr>>>12)&15;
+  if(op>=8&&op<=11)return !!(instr&0x00100000)&&rd===0&&rn<15;
+  if(op===13||op===15)return rn===0&&rd<15;
+  return rn<15&&rd<15;
+}
+
 // Traduce una instrucción ARM a C real (o null si es de copiado de datos).
 // El cuerpo SIN condición; withCond() lo envuelve. Así la semántica queda
 // centralizada en gba_ops.h (gba_dp) y las pruebas ejercitan ese mismo núcleo.
@@ -660,4 +677,4 @@ function disasmThumb(half, addr, nextHalf) {
   return `.hword 0x${h.toString(16).padStart(4, "0")}`;
 }
 
-module.exports = { CONDS, condName, helperARM, disasmARM, translateARM, translateThumb, disasmThumb, tpc, listBitsCount };
+module.exports = { CONDS, condName, helperARM, disasmARM, translateARM, translateThumb, disasmThumb, tpc, listBitsCount, armPredicatedAbsentCdp, armSequentialImmediateAlu };

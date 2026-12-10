@@ -94,6 +94,8 @@ module.exports=function translationAudit({entry,blocks,discarded,budget,pendingD
         if(block.auditExit)indirect.push({block:key,...block.auditExit});
         if(block.auditUnsupported!==null&&block.auditUnsupported!==undefined)
             unsupported.push({block:key,site:block.auditUnsupported});
+        if(block.auditUndefinedTaken)
+            unsupported.push({block:key,...block.auditUndefinedTaken,reason:"predicate-true-unsupported"});
         for(const target of block.auditExternal??[])external.push({block:key,...target});
     }
     const missingRows=[...missing.values()],budgetTruncated=missingRows.filter(r=>r.reason==="budget-truncated"),

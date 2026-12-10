@@ -22,7 +22,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { disasmARM, translateARM, disasmThumb, translateThumb } = require("./arm.js");
+const { disasmARM, translateARM, disasmThumb, translateThumb, armPredicatedAbsentCdp, armSequentialImmediateAlu } = require("./arm.js");
 if(process.argv.includes("--prove-thumb-add-pc-slice")){
   if(typeof process.versions?.node!=="string")
     throw Error("--prove-thumb-add-pc-slice requiere Node");
@@ -252,10 +252,10 @@ function fencedPointerInstruction(a,thumb){
 const explicitRomArmIrq=process.argv.includes("--reserve-rom-arm-irq");
 const suppressRomArmIrq=process.argv.includes("--no-reserve-rom-arm-irq");
 if(explicitRomArmIrq&&suppressRomArmIrq)throw Error("Opciones de reserva IRQ ROM incompatibles");
-const hostEmptyIrqProfile=typeof process.versions?.node==="string"&&profile!==null&&
+const hostEmptyProfile=typeof process.versions?.node==="string"&&profile!==null&&
   profile.seeds.length===0&&profile.relocations.length===0&&Object.keys(profile).length===2;
 const reserveRomArmIrq=javaDir&&noCartridge&&!suppressRomArmIrq&&(explicitRomArmIrq||
-  hostEmptyIrqProfile&&rom.includes("\xfc\x7f\x00\x03",0,"latin1"));
+  hostEmptyProfile&&rom.includes("\xfc\x7f\x00\x03",0,"latin1"));
 const reserveDirectFrontier=process.argv.includes("--reserve-direct-frontier");
 const reserveThumbFrontier=process.argv.includes("--reserve-direct-frontier-thumb");
 const reserveCpuSetFrontier=process.argv.includes("--reserve-direct-frontier-cpuset");
@@ -1696,7 +1696,13 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
    * Si la instrucción siguiente ya es destino de alguna rama, se corta aquí y ese
    * destino se siembra como bloque propio. `branchTargets` se llena en un pre-pase. */
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
-  let auditExit=null,auditUnsupported=null;
+  let auditExit=null,auditUnsupported=null,auditUndefinedTaken=null;
+  // A genuine reset B and an uninterrupted immediate-ALU prefix are a small,
+  // independent proof. In particular this is not available to profile
+  // seeds, pointer guesses, or relocated/copied blocks.
+  let resetLinear=!!(javaDir&&noCartridge&&hostEmptyProfile&&relocKey==="[]"&&
+    !thumb&&!pointerGuess&&key===entryTarget&&addr>=ROM_BASE+0xc0&&
+    (romU32(0)>>>24)===0xea);
   const guardedLocalTransfers=new Set(),auditLiteralReads=[],auditThumbLinks=[],auditBiosCalls=[];
   let auditGnuCrtWordReads=false;
   const auditExternal=[],auditPredicatedArms=[];
@@ -2464,6 +2470,23 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           p.lowered=true;
         }
       }
+      const absentCdp=c===null&&resetLinear&&n>0&&prevAddr===a-4&&off+8<=erasedTail?
+        armPredicatedAbsentCdp(instr):null;
+      if(absentCdp!==null&&!closedDataFence?.intersects(a,4)&&!overlapsTypedName(a,4)&&
+          !overlapsVerifiedBattleDescriptor(a,4)){
+        const after=(a+4)>>>0,site=a.toString(16);
+        lines.push(`  /* 0x${site}: ${asm} */`,
+          `  R[15] = 0x${((a+8)>>>0).toString(16)}u;`,
+          `  if (g.cond(${absentCdp})) g.unsupported("CDP p14 no disponible en 0x${site}");`,
+          `  R[15] = 0x${after.toString(16)}u;`, "  return;");
+        auditUndefinedTaken={site:a,condition:absentCdp,family:"arm.cdp-p14"};
+        continuation={addr:after,returns:true};
+        succs.push(directEdge(after,false,a,true,"predicated-fallthrough",absentCdp^1));
+        if(animationFence)animationFence.protect(a,4);
+        n++; // The skipped word still consumes an ordinary A32 instruction slot.
+        term=true;
+        break;
+      }
       if (c === null) { if(auditPath||reserveRomArmIrq)auditUnsupported=a; lines.push(`  /* (dato) 0x${instr.toString(16)} */`); break; }
       lines.push(`  /* 0x${a.toString(16)}: ${asm} */`);
       /* ARM: R15 en ejecución = dirección de instrucción + 8 (pipeline) */
@@ -2475,6 +2498,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       lines.push(`  ${c.replace(/goto gba_dispatch;/g, "return;")}`);
       if(auditPath&&armSwi)auditBiosCalls.push({site:a,service:instr>>>16&255});
       const fl = armFlow(instr, a);
+      resetLinear=resetLinear&&original!==null&&c===original&&armSequentialImmediateAlu(instr);
       if(animationFence){
         animationFence.protect(a,4);
         animationFence.armLiteral(a,instr);
@@ -2696,7 +2720,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
     // Do not publish a suspect edge or add it to global branchTargets.
     visited.delete(key);return;
   }
-  blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,
+  blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,auditUndefinedTaken,
     auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot,
     ...(auditGnuCrtWordReads?{auditGnuCrtWordReads}:{}),
     ...(rootedArmSwitchArg?{rootedSwitchRoot,rootedSwitchReads}:{}) });
@@ -3056,6 +3080,7 @@ if (blocks.length < maxBlocks) {
   for (const pair of cloneInputs) {
     if (added >= cloneCap) break;
     const b=pair[0],r=pair[1];
+    if(b.auditUndefinedTaken)continue; // Only original ROM reset is proven.
     const newKey = ((r.iwram + (b.key & ~1) - r.rom) | (b.key & 1)) >>> 0;
     if (visited.has(newKey)) { clashed++; continue; }
     /* El C emitido lleva direcciones ABSOLUTAS de ROM (R[15] = 0x8000374u por
