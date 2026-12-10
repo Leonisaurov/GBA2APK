@@ -29,10 +29,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
 public final class MakerActivity extends Activity {
-    private static final int PICK=21, SAVE=22, INSTALL_PERMISSION=23, INSTALL=24, MAX=32*1024*1024;
+    private static final int PICK=21, SAVE=22, INSTALL_PERMISSION=23, INSTALL=24, PICK_PATCH_BASE=25, PICK_PATCH=26, MAX=32*1024*1024;
     private static final String KEY="gba-maker-player-v1";
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
-    private Button pick, save, install;
+    private Button pick, pickPatch, save, install;
+    private Uri patchBase;
     private String installing;
     private TextView status;
     private File pending;
@@ -64,12 +65,12 @@ public final class MakerActivity extends Activity {
         column.addView(help);
         pick=new Button(this);
         pick.setText("Elegir ROM .gba");
-        pick.setOnClickListener(v->{
-            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            launch(i,PICK);
-        });
+        pick.setOnClickListener(v->chooseDocument(PICK));
         column.addView(pick);
+        pickPatch=new Button(this);
+        pickPatch.setText("Elegir ROM + parche BPS/UPS");
+        pickPatch.setOnClickListener(v->chooseDocument(PICK_PATCH_BASE));
+        column.addView(pickPatch);
         install=new Button(this);
         install.setText("Instalar");
         install.setEnabled(false);
@@ -91,6 +92,11 @@ public final class MakerActivity extends Activity {
         status.setPadding(0,margin,0,0);
         column.addView(status);
         if(state!=null){
+            String base=state.getString("patchBase");
+            if(base!=null){
+                patchBase=Uri.parse(base);
+                busy("Elige el parche BPS o UPS de tu ROM.");
+            }
             String cached=state.getString("pending");
             if(cached!=null){
                 try{
@@ -98,7 +104,7 @@ public final class MakerActivity extends Activity {
                     fileName=state.getString("filename","Juego-GBA.apk");
                     installing=cached.equals(state.getString("installing"))?cached:null;
                     if(installing!=null)busy("Esperando la confirmación de Android…");
-                    else ready();
+                    else if(patchBase==null)ready();
                 }catch(IOException ex){status.setText("El archivo temporal ya no está disponible. Vuelve a crear la APK.");}
             }
         }
@@ -107,12 +113,23 @@ public final class MakerActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state){
         if(pending!=null){state.putString("pending",pending.getName());state.putString("filename",fileName);}
         if(installing!=null)state.putString("installing",installing);
+        if(patchBase!=null)state.putString("patchBase",patchBase.toString());
         super.onSaveInstanceState(state);
+    }
+
+    private void chooseDocument(int code){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.setType("*/*");
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        launch(i,code);
     }
 
     private void launch(Intent i,int code){
         try{startActivityForResult(i,code);}
-        catch(ActivityNotFoundException e){status.setText("No encontré un selector de archivos en este Android.");}
+        catch(ActivityNotFoundException e){
+            if(code==PICK_PATCH)patchBase=null;
+            finishStatus("No encontré un selector de archivos en este Android.");
+        }
     }
 
     private void requestInstall(){
@@ -166,11 +183,22 @@ public final class MakerActivity extends Activity {
                     :"Android no pudo completar la instalación. Puedes guardar la APK.");
             return;
         }
-        if(result!=RESULT_OK || data==null || data.getData()==null)return;
+        if(result!=RESULT_OK || data==null || data.getData()==null){
+            if(request==PICK_PATCH){patchBase=null;finishStatus("No se seleccionó un parche.");}
+            return;
+        }
         Uri uri=data.getData();
-        if(request==PICK){
-            busy("Preparando tu APK…");
-            executor.execute(()->build(uri,sourceName(uri)));
+        if(request==PICK_PATCH_BASE){
+            patchBase=uri;
+            busy("Elige el parche BPS o UPS de tu ROM.");
+            chooseDocument(PICK_PATCH);
+        }else if(request==PICK_PATCH){
+            final Uri base=patchBase;
+            patchBase=null;
+            if(base==null){finishStatus("Vuelve a elegir la ROM y el parche.");return;}
+            beginBuild(base,uri);
+        }else if(request==PICK){
+            beginBuild(uri,null);
         }else if(request==SAVE){
             if(pending==null){finishStatus("La APK temporal ya no está disponible. Vuelve a crearla.");return;}
             final File source=pending;
@@ -190,33 +218,60 @@ public final class MakerActivity extends Activity {
         }
     }
 
+    private void beginBuild(Uri rom,Uri patch){
+        // Never present a previously signed (different) game as the new result.
+        delete(pending);
+        pending=null;
+        busy(patch==null?"Preparando tu APK…":"Verificando y aplicando el parche…");
+        executor.execute(()->{
+            String name=sourceName(rom);
+            if(patch!=null)name+="-"+sourceName(patch);
+            build(rom,name.substring(0,Math.min(name.length(),70)),patch);
+        });
+    }
+
     private static long copy(InputStream in,OutputStream out,long limit) throws IOException {
         byte[] bytes=new byte[65536];long total=0;
         for(int n;(n=in.read(bytes))!=-1;){
-            if(n>limit-total)throw new IOException("La ROM supera 32 MiB");
+            if(n>limit-total)throw new IOException(limit==RomPatches.MAX_PATCH_BYTES
+                    ?"El parche supera 128 MiB.":"La ROM supera 32 MiB.");
             out.write(bytes,0,n);total+=n;
         }
         return total;
     }
 
-    private void build(Uri uri,String name){
-        File scratch=null,un=null,signed=null;
+    private void build(Uri uri,String name,Uri patchUri){
+        File scratch=null,un=null,signed=null,patch=null,patched=null;
         try{
             scratch=File.createTempFile("import-",".bin",getCacheDir());
             un=File.createTempFile("unsigned-",".apk",getCacheDir());
             File folder=InstallArchiveProvider.directory(this);
             if(!folder.isDirectory() && !folder.mkdir())throw new IOException("No pude preparar la APK temporal");
             signed=File.createTempFile("signed-",".apk",folder);
-            MessageDigest sha=MessageDigest.getInstance("SHA-256");
-            try(InputStream raw=getContentResolver().openInputStream(uri)){
+            try(InputStream raw=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(scratch)){
                 if(raw==null)throw new IOException("No se pudo abrir la ROM");
-                try(InputStream in=new DigestInputStream(raw,sha);OutputStream out=new FileOutputStream(scratch)){
-                    if(copy(in,out,MAX)<192)throw new IOException("El archivo no tiene una cabecera GBA");
+                if(copy(raw,out,MAX)<192)throw new IOException("El archivo no tiene una cabecera GBA");
+            }
+            File game=scratch;
+            if(patchUri!=null){
+                patch=File.createTempFile("patch-",".bin",getCacheDir());
+                patched=File.createTempFile("patched-",".gba",getCacheDir());
+                try(InputStream raw=getContentResolver().openInputStream(patchUri);OutputStream out=new FileOutputStream(patch)){
+                    if(raw==null)throw new IOException("No se pudo abrir el parche.");
+                    copy(raw,out,RomPatches.MAX_PATCH_BYTES);
                 }
+                RomPatches.apply(scratch,patch,patched);
+                if(patched.length()<192 || patched.length()>MAX)throw new IOException("La ROM parcheada tiene un tamaño incompatible.");
+                game=patched;
+            }
+            MessageDigest sha=MessageDigest.getInstance("SHA-256");
+            try(InputStream in=new DigestInputStream(new FileInputStream(game),sha)){
+                byte[] block=new byte[65536];
+                while(in.read(block)!=-1){ /* Digest verified output bytes. */ }
             }
             String id=PackageId.forDigest(sha.digest());
             try(InputStream tpl=getAssets().open("player.apk");
-                    InputStream rom=new FileInputStream(scratch);OutputStream out=new FileOutputStream(un)){
+                    InputStream rom=new FileInputStream(game);OutputStream out=new FileOutputStream(un)){
                 TemplateApk.materialize(tpl,rom,out,manifest->PackageId.replace(manifest,id));
             }
             KeyStore store=KeyStore.getInstance("AndroidKeyStore");
@@ -244,17 +299,19 @@ public final class MakerActivity extends Activity {
                 delete(pending);
                 pending=finished;
                 fileName=name+"-GBA.apk";
-                finishStatus("APK creada y firma verificada. Puedes instalarla o guardar una copia.");
+                finishStatus(patchUri==null
+                        ?"APK creada y firma verificada. Puedes instalarla o guardar una copia."
+                        :"Parche verificado. Puedes instalar la APK o guardar una copia.");
             });
         }catch(Exception failure){finishStatus("No pude crear la APK: "+message(failure));}
-        finally{delete(scratch);delete(un);delete(signed);}
+        finally{delete(scratch);delete(un);delete(signed);delete(patch);delete(patched);}
     }
 
     private void busy(String text){
-        pick.setEnabled(false);save.setEnabled(false);install.setEnabled(false);status.setText(text);
+        pick.setEnabled(false);pickPatch.setEnabled(false);save.setEnabled(false);install.setEnabled(false);status.setText(text);
     }
     private void ready(){
-        pick.setEnabled(true);save.setEnabled(pending!=null);install.setEnabled(pending!=null);
+        pick.setEnabled(true);pickPatch.setEnabled(true);save.setEnabled(pending!=null);install.setEnabled(pending!=null);
     }
     private void finishStatus(String text){runOnUiThread(()->{
         ready();status.setText(text);
@@ -266,7 +323,7 @@ public final class MakerActivity extends Activity {
         try(android.database.Cursor rows=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
             if(rows!=null&&rows.moveToFirst()&&rows.getString(0)!=null)name=rows.getString(0);
         }catch(RuntimeException ignored){}
-        name=name.replaceFirst("(?i)\\.gba$","").replaceAll("[^\\p{L}\\p{N} _.-]","_").trim();
+        name=name.replaceFirst("(?i)\\.(gba|bps|ups)$","").replaceAll("[^\\p{L}\\p{N} _.-]","_").trim();
         return name.isEmpty()?"Mi juego":name.substring(0,Math.min(name.length(),70));
     }
 }
