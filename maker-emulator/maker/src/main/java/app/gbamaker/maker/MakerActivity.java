@@ -503,17 +503,50 @@ public final class MakerActivity extends Activity {
         new CoverGallery(stage,name,owner,search,result,null).open();
     }
 
-    private void showCoverPreview(Prepared stage,AlertDialog owner,String title,String message,
+    private void showCoverPreview(Prepared stage,AlertDialog owner,String title,String license,String message,
                                   byte[] png,String credits,CoverChoice result){
+        if(!coverDialogActive(stage,owner))return;
+        boolean retailerArt=RetailCoverCatalog.retailerAttribution(credits)||LaunchBoxArtPolicy.attribution(credits);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout content=new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20),dp(4),dp(20),dp(4));
+        scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
+
         android.widget.ImageView image=new android.widget.ImageView(this);
         image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png,0,png.length));
-        image.setAdjustViewBounds(true);
-        image.setMaxHeight((int)(160*getResources().getDisplayMetrics().density));
-        boolean retailerArt=RetailCoverCatalog.retailerAttribution(credits)||LaunchBoxArtPolicy.attribution(credits);
-        String action=retailerArt?"Confirmo que puedo usarla":"Usar como ícono";
-        if(retailerArt)message+="\n\nConfirma solo si tienes derecho a usar esta imagen. Maker no comparte tu APK. Si vas a compartirla, comprueba que tu permiso también lo permita o elige un diseño original.";
-        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setView(image)
-            .setNegativeButton("Descartar",null).setPositiveButton(action,(dialog,w)->{
+        image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        content.addView(image,new LinearLayout.LayoutParams(-1,dp(136)));
+        TextView summary=new TextView(this);
+        summary.setGravity(android.view.Gravity.CENTER);
+        summary.setPadding(0,dp(5),0,0);
+        summary.setText(retailerArt?"Al usarla confirmas que tienes permiso.":license);
+        content.addView(summary,new LinearLayout.LayoutParams(-1,-2));
+
+        TextView details=new TextView(this);
+        details.setPadding(0,0,0,dp(8));
+        details.setTextIsSelectable(true);
+        details.setText(retailerArt?message+"\n\nMaker no comparte tu APK. Si la compartes, comprueba que tu permiso también lo permita.":
+            message);
+        details.setVisibility(View.GONE);
+        Button disclosure=new Button(this,null,android.R.attr.borderlessButtonStyle);
+        disclosure.setText("Detalles");
+        disclosure.setAllCaps(false);
+        disclosure.setMinHeight(dp(48));disclosure.setMinimumHeight(dp(48));
+        disclosure.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);
+        disclosure.setOnClickListener(v->{
+            boolean expanded=details.getVisibility()!=View.VISIBLE;
+            details.setVisibility(expanded?View.VISIBLE:View.GONE);
+            disclosure.setText(expanded?"Ocultar detalles":"Detalles");
+        });
+        content.addView(disclosure,new LinearLayout.LayoutParams(-1,-2));
+        content.addView(details,new LinearLayout.LayoutParams(-1,-2));
+
+        // Leave the button panel outside the single scrolling view, even when
+        // attribution has long URLs or uses the system's large text setting.
+        new AlertDialog.Builder(this).setTitle(labelText(title)).setView(scroll)
+            .setNegativeButton("Descartar",null).setPositiveButton("Usar portada",(dialog,w)->{
                 if(coverDialogActive(stage,owner))result.accept(png,credits);
             }).show();
     }
@@ -738,7 +771,7 @@ public final class MakerActivity extends Activity {
                 CoverTile tile=new CoverTile(row,label,"Original");
                 try{
                     byte[] png=CoverCatalog.originalIcon(art,i);
-                    tile.show(png,"Original",()->showCoverPreview(stage,owner,label+" · "+labelText(title),
+                    tile.show(png,"Original",()->showCoverPreview(stage,owner,label+" · "+labelText(title),"Diseño original",
                         CoverCatalog.ORIGINAL_CREDIT,png,CoverCatalog.ORIGINAL_CREDIT,use));
                 }catch(IOException ex){tile.label.setText(label+"\nNo disponible");}
             }
@@ -911,7 +944,7 @@ public final class MakerActivity extends Activity {
                     coverError(stage,owner,search,"No pude abrir esa imagen directamente. "+failed);return;
                 }
                 String credit=LaunchBoxArtPolicy.credit(page,url);
-                showCoverPreview(stage,owner,"¿Usar esta carátula?",credit,loaded,credit,(bytes,attribution)->{
+                showCoverPreview(stage,owner,"¿Usar esta carátula?",null,credit,loaded,credit,(bytes,attribution)->{
                     result.accept(bytes,attribution);
                     closeBrowser.run();
                 });
@@ -925,7 +958,7 @@ public final class MakerActivity extends Activity {
                                   CoverComparison.Batch<CoverCatalog.Cover> batch,CoverTile tile,
                                   CoverCatalog.Cover cover,byte[] png){
         tile.show(png,(batch.source==CoverProvider.OPENVERSE?cover.sourceLabel():batch.source.label)+" · "+cover.shortLicense(),
-            ()->showCoverPreview(stage,owner,cover.name(),
+            ()->showCoverPreview(stage,owner,cover.name(),cover.shortLicense(),
                 batch.source.label+" · Confirma que sea la edición que buscabas.\n"+cover.attribution(),
                 png,cover.attribution(),use));
     }
