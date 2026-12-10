@@ -1,0 +1,33 @@
+name: Lint Actions workflows
+'on':
+  pull_request:
+    paths: ['.github/workflows/**']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/**']
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check every Actions workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          asset=actionlint_1.7.7_linux_amd64.tar.gz
+          sha=023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
+          curl --fail --silent --show-error --location --retry 2 --max-time 30 \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.7/$asset" -o "$tmp/$asset"
+          printf '%s  %s\n' "$sha" "$tmp/$asset" | sha256sum --check
+          tar --extract --gzip --file "$tmp/$asset" --directory "$tmp" actionlint
+          # Keep this check focused on YAML, workflow syntax, and expressions.
+          "$tmp/actionlint" -color=false -shellcheck='' -pyflakes=''
