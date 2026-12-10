@@ -11,6 +11,7 @@ import tempfile
 import time
 import uuid
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -46,6 +47,21 @@ def self_test():
     assert find_spanish_card(mock)
     mock.set("package","com.android.chrome")
     assert not find_spanish_card(mock)
+    # A semantic role is only allowed in the exact dialog and never overrides
+    # a visible wrong label or acts on an inactive/foreign button.
+    title=ET.Element("node",{"package":MAKER,"text":"Confirmación de prueba"})
+    attrs={"package":MAKER,"class":"android.widget.Button","resource-id":"android:id/button1",
+           "enabled":"true","clickable":"true","bounds":"[10,12][20,35]"}
+    primary=ET.Element("node",attrs)
+    assert dialog_button([title,primary],"Confirmación de prueba","Abrir",1) is primary
+    assert dialog_button([primary],"Confirmación de prueba","Abrir",1) is None
+    assert dialog_button([title,primary,primary],"Confirmación de prueba","Abrir",1) is None
+    primary.set("text","Close")
+    assert dialog_button([title,primary],"Confirmación de prueba","Abrir",1) is None
+    primary.set("text","ABRIR")
+    assert dialog_button([title,primary],"Confirmación de prueba","Abrir",1) is primary
+    primary.set("package","com.android.chrome")
+    assert dialog_button([title,primary],"Confirmación de prueba","Abrir",1) is None
     fixture=io.BytesIO()
     with zipfile.ZipFile(fixture,"w") as z:
         z.writestr("assets/game.gba",shared.fixture())
@@ -70,6 +86,34 @@ def check_options_disclosure(dev):
     print("PASS default package stays out of the creation flow and can be expanded",flush=True)
 
 
+def dialog_button(nodes,title,label,role):
+    if not any(shared.Device.exact(title)(n) for n in nodes):
+        return None
+    candidates=[]
+    for node in nodes:
+        matching_label=shared.Device.exact(label)(node)
+        matching_role=node.get("resource-id")==f"android:id/button{role}" and not node.get("text","").strip()
+        if (node.get("package")==MAKER and node.get("class")=="android.widget.Button"
+                and node.get("clickable")=="true" and node.get("enabled")=="true"
+                and node.get("bounds","[0,0][0,0]")!="[0,0][0,0]" and (matching_label or matching_role)):
+            candidates.append(node)
+    return candidates[0] if len(candidates)==1 else None
+
+
+def tap_dialog_button(dev,title,label,role):
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        try:
+            node=dialog_button(dev.dump(),title,label,role)
+            if node is not None and dev.current_focus()=="maker":
+                dev.click(node)
+                return
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+            pass
+        time.sleep(.2)
+    raise AssertionError(f"Visible Maker dialog did not expose actionable {label}; {dev.diagnostic()}")
+
+
 def gallery(dev):
     dev.tap("Buscar portada",scroll=True)
     dev.see("Portadas")
@@ -79,13 +123,20 @@ def gallery(dev):
                 n.get("enabled")=="true" and desc.startswith("Carátula de prueba, Libretro"))
     dev.click(dev.finds(loaded_poster,label="clickable loaded Libretro thumbnail"))
     dev.see("Carátula de prueba")
-    dev.tap("Descartar")
+    dev.see("Al usarla confirmas que tienes permiso.")
+    dev.tap("Detalles")
+    dev.see("Ocultar detalles")
+    dev.tap("Ocultar detalles")
+    dev.see("Detalles")
+    tap_dialog_button(dev,"Carátula de prueba","Descartar",2)
     dev.see("Portadas")
+    dev.finds(loaded_poster,label="same loaded thumbnail after cancellation")
     dev.tap("Filtros y fuentes",scroll=True)
     dev.see("Filtros y fuentes")
-    dev.tap("Volver")
+    dev.see("Región de Libretro")
+    tap_dialog_button(dev,"Filtros y fuentes","Volver",2)
     dev.see("Portadas")
-    print("PASS Buscar portada → direct visual result → preview; optional filters return to gallery",flush=True)
+    print("PASS Buscar portada → direct visual result → preview/details/discard → same gallery; filters secondary",flush=True)
 
 
 def launchbox(dev,mode,entered_gallery=False):
@@ -99,7 +150,7 @@ def launchbox(dev,mode,entered_gallery=False):
                   n.get("content-desc")=="Título para LaunchBox" and bool(n.get("text","").strip()) and
                   n.get("class")=="android.widget.EditText",
                   label="prefilled LaunchBox game title")
-    dev.tap("Abrir LaunchBox")
+    tap_dialog_button(dev,"LaunchBox dentro de Maker","Abrir LaunchBox",1)
     dev.see("Cerrar LaunchBox")
     dev.finds(lambda n:n.get("package")==MAKER and n.get("class")=="android.webkit.WebView",
               label="internal LaunchBox WebView")
@@ -113,7 +164,6 @@ def select_spain(dev,mode):
     if mode=="fixture":dev.tap("Portada española de prueba",scroll=True)
     else:dev.click(dev.finds(find_spanish_card,seconds=40,scroll=True,label="official Spanish front cover link"))
     dev.see("¿Usar esta carátula?",seconds=38)
-    dev.see("Confirmo que puedo usarla",seconds=16)
     assert dev.current_focus()=="maker","native confirmation opened externally"
 
 
@@ -165,10 +215,10 @@ def run(args):
             dev.see("Portadas")
             launchbox(dev,args.mode,entered_gallery=True)
             select_spain(dev,args.mode)
-            dev.tap("Descartar")
+            tap_dialog_button(dev,"¿Usar esta carátula?","Descartar",2)
             dev.see("Cerrar LaunchBox")
             select_spain(dev,args.mode)
-            dev.tap("Confirmo que puedo usarla")
+            tap_dialog_button(dev,"¿Usar esta carátula?","Usar portada",1)
             dev.see("Ícono: carátula elegida de LaunchBox",scroll=True)
             assert dev.current_focus()=="maker"
             print("PASS gesture → native preview → discard → confirm → selected in Maker",flush=True)
