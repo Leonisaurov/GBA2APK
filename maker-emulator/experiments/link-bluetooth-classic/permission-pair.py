@@ -295,21 +295,40 @@ def tls_consent(nodes, accept):
                   ("Autorizar sesión TLS del invitado emparejado",))
 
 
+def private_handoff(host, guest):
+    # shell v2 propagates the remote status and keeps remote stderr separate.
+    # exec-out merges remote errors into its stdout and supplies no reliable
+    # remote exit status. Avoid nested shell quoting for the app sandbox.
+    fmt = rb"CB1\.[a-zA-Z0-9_-]{43}\.[a-zA-Z0-9_-]{32}"
+    def call(phone, operation, *args, data=None):
+        process = subprocess.run([phone.adb, "-s", phone.serial, "shell", "-T", "run-as", APP, *args],
+                                 input=data if data is not None else b"", stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, timeout=10)
+        if process.returncode or process.stderr:
+            error = process.stderr
+            kind = ("not-debuggable" if b"not debuggable" in error else
+                    "missing" if b"No such file" in error else
+                    "permission" if b"Permission denied" in error else "unknown")
+            raise RuntimeError("disposable TLS handoff " + operation + " failed (" + kind + ")")
+        return process.stdout
+    secret = call(host, "read", "/system/bin/cat", "files/ci-invite-out")
+    try:
+        call(host, "unlink", "/system/bin/rm", "files/ci-invite-out")
+        if not re.fullmatch(fmt, secret):
+            raise RuntimeError("invalid disposable TLS handoff format")
+        call(guest, "prepare", "/system/bin/mkdir", "-p", "files")
+        echoed = call(guest, "write", "/system/bin/tee", "files/ci-invite-in", data=secret)
+        if echoed != secret:
+            raise RuntimeError("disposable TLS handoff write mismatch")
+    finally:
+        del secret
+
+
 def exercise_tls_serial(host, guest, accept):
     h, g = host.log(), guest.log()
     host.socket_button("Anfitrión: prueba TLS por Bluetooth", "tls_listen")
     host.observed("RFCOMM_TLS_LISTENING", h.count("RFCOMM_TLS_LISTENING"), 18)
-    secret = host.cmd("exec-out", "run-as", APP, "sh", "-c",
-                      "'cat files/ci-invite-out && rm files/ci-invite-out'")
-    if not re.fullmatch(r"CB1\.[a-zA-Z0-9_-]{43}\.[a-zA-Z0-9_-]{32}", secret):
-        raise RuntimeError("invalid disposable TLS handoff")
-    try:
-        argv = [guest.adb, "-s", guest.serial, "shell", "-T", "run-as", APP, "sh", "-c",
-                "'umask 077; mkdir -p files && cat > files/ci-invite-in'"]
-        subprocess.run(argv, input=secret.encode("ascii"), stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=10, check=True)
-    finally:
-        del secret
+    private_handoff(host, guest)
     guest.socket_button("Invitado: ingresar invitación TLS", "tls_connect")
     host.observed("RFCOMM_TLS_APPROVAL_REQUIRED", h.count("RFCOMM_TLS_APPROVAL_REQUIRED"), 28)
     host.prompt("tls_user_consent", lambda n: tls_consent(n, accept), 11)
