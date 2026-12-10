@@ -7,7 +7,7 @@ umask 077
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 cp ../../player/src/main/java/com/gitsnup/mgbaandroid/DirectLan{Keys,Tls}.java \
-   LinkLabTlsTrace.java LinkTlsProbeSoftwareTest.java tls-probe/LinkTlsProbeCertificate.java "$tmp/"
+   LinkLabTlsTrace.java LinkTlsProbeSoftwareTest.java tls-probe/{LinkTlsProbeCertificate,EcProbeKeyManager}.java "$tmp/"
 python3 - "$tmp/DirectLanTls.java" <<'PY'
 from pathlib import Path
 import sys

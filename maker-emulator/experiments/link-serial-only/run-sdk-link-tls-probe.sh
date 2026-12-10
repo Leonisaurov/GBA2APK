@@ -55,7 +55,7 @@ run=0
 timeout 210 "$adb" -s "$serial" shell am instrument -w -r \
     app.gbamaker.linklabtls/com.gitsnup.mgbaandroid.LinkTlsProviderInstrumentation >"$tmp/result" 2>&1 || run=$?
 # Only closed-set provider result keys, and fixed capitalized markers.
-sed -nE 's/^INSTRUMENTATION_RESULT: ((PRODUCTION|SOFTWARE|DIGEST_NONE|SIGN_RAW_PADDING)_(SETUP|PKCS1_CIPHER|RAW_CIPHER|TLS1[23](_BAD_PIN)?)=[A-Z0-9_]{1,90})\r?$/\1/p' "$tmp/result"
+sed -nE 's/^INSTRUMENTATION_RESULT: ((PRODUCTION|SOFTWARE|DIGEST_NONE|SIGN_RAW_PADDING|RAW_PADDING_ONLY|EC_P256_SHA256|EC_P256_RAW_SIGN)_(SETUP|PKCS1_CIPHER|RAW_CIPHER|RAW_SIGN|TLS1[23](_BAD_PIN)?)=[A-Z0-9_]{1,90})\r?$/\1/p' "$tmp/result"
 if [[ "$run" != 0 ]] || ! grep -Eq '^INSTRUMENTATION_CODE: -1\r?$' "$tmp/result"; then
     echo 'FAIL Android provider probe did not pass its software/negative controls'; exit 1
 fi

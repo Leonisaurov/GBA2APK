@@ -17,14 +17,25 @@ public final class LinkTlsProbeSoftwareTest {
     private static void check(boolean v){if(!v)throw new AssertionError("TLS probe software control");}
 
     public static void main(String[] args)throws Exception{
-        KeyPairGenerator rsa=KeyPairGenerator.getInstance("RSA");rsa.initialize(2048);
-        KeyPair pair=rsa.generateKeyPair();
+        for(boolean ec:new boolean[]{false,true})test(ec);
+    }
+
+    private static void test(boolean ec)throws Exception{
+        KeyPairGenerator generator=KeyPairGenerator.getInstance(ec?"EC":"RSA");
+        if(ec)generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        else generator.initialize(2048);
+        KeyPair pair=generator.generateKeyPair();
         X509Certificate cert=LinkTlsProbeCertificate.create(pair);
         cert.checkValidity();cert.verify(pair.getPublic());
-        java.lang.reflect.Constructor<?> constructor=Class.forName("com.gitsnup.mgbaandroid.DirectLanKeys$HostKey")
-            .getDeclaredConstructor(String.class,PrivateKey.class,X509Certificate.class);
-        constructor.setAccessible(true);
-        KeyManager mgr=(KeyManager)constructor.newInstance("jvm-control",pair.getPrivate(),cert);
+        KeyManager mgr;
+        if(ec){
+            mgr=new EcProbeKeyManager("jvm-control",pair.getPrivate(),cert);
+        }else{
+            java.lang.reflect.Constructor<?> constructor=Class.forName("com.gitsnup.mgbaandroid.DirectLanKeys$HostKey")
+                .getDeclaredConstructor(String.class,PrivateKey.class,X509Certificate.class);
+            constructor.setAccessible(true);
+            mgr=(KeyManager)constructor.newInstance("jvm-control",pair.getPrivate(),cert);
+        }
         InetAddress loop=InetAddress.getByAddress(new byte[]{127,0,0,1});
         for(String p:new String[]{"TLSv1.2","TLSv1.3"}){
             protocol=p;
@@ -49,7 +60,7 @@ public final class LinkTlsProbeSoftwareTest {
                 }
             }
             check(approvals.get()==1);
-            System.out.println("PASS JVM software "+p+" exact pin and wrong-pin refusal before approval");
+            System.out.println("PASS JVM software "+(ec?"EC P-256 ":"RSA ")+p+" exact pin and wrong-pin refusal before approval");
         }
     }
 }

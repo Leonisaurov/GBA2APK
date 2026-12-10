@@ -12,6 +12,8 @@ import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.SecureRandom;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.Date;
@@ -40,7 +42,7 @@ public final class LinkTlsProviderInstrumentation extends Instrumentation {
         @Override public void close(){clean.run();}
         PrivateKey key(){
             X509ExtendedKeyManager m=(X509ExtendedKeyManager)managers[0];
-            return m.getPrivateKey(m.getServerAliases("RSA",null)[0]);
+            return m.getPrivateKey(m.getServerAliases(cert.getPublicKey().getAlgorithm(),null)[0]);
         }
     }
 
@@ -56,6 +58,7 @@ public final class LinkTlsProviderInstrumentation extends Instrumentation {
             X509Certificate cert=LinkTlsProbeCertificate.create(pair);
             return new Identity(new KeyManager[]{policy(alias,pair.getPrivate(),cert)},cert,()->{});
         }
+        if(variant>=5)return ecIdentity(alias,variant==6);
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         boolean ready=false;
         try{
@@ -63,11 +66,13 @@ public final class LinkTlsProviderInstrumentation extends Instrumentation {
             KeyGenParameterSpec.Builder spec=new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_SIGN|
                 KeyProperties.PURPOSE_VERIFY).setKeySize(2048)
                 .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,KeyProperties.SIGNATURE_PADDING_RSA_PSS)
-                .setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_SHA384,KeyProperties.DIGEST_SHA512,KeyProperties.DIGEST_NONE)
+                .setDigests(variant==4?new String[]{KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_SHA384,
+                    KeyProperties.DIGEST_SHA512}:new String[]{KeyProperties.DIGEST_SHA256,
+                    KeyProperties.DIGEST_SHA384,KeyProperties.DIGEST_SHA512,KeyProperties.DIGEST_NONE})
                 .setCertificateSubject(new X500Principal("CN=Link TLS Probe"))
                 .setCertificateSerialNumber(new BigInteger(120,new SecureRandom()).setBit(120))
                 .setCertificateNotBefore(new Date(now-60000)).setCertificateNotAfter(new Date(now+600000));
-            if(variant==3)spec.setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE);
+            if(variant==3||variant==4)spec.setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE);
             KeyPairGenerator g=KeyPairGenerator.getInstance("RSA","AndroidKeyStore");
             g.initialize(spec.build());
             KeyPair pair=g.generateKeyPair();
@@ -76,6 +81,46 @@ public final class LinkTlsProviderInstrumentation extends Instrumentation {
             ready=true;
             return result;
         }finally{if(!ready)remove(ks,alias);}
+    }
+
+    private static Identity ecIdentity(String alias,boolean rawSign) throws Exception{
+        KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        boolean ready=false;
+        try{
+            long now=System.currentTimeMillis();
+            String[] digests=rawSign?new String[]{KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_NONE}:
+                new String[]{KeyProperties.DIGEST_SHA256};
+            KeyGenParameterSpec spec=new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_SIGN|
+                KeyProperties.PURPOSE_VERIFY).setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                .setDigests(digests).setCertificateSubject(new X500Principal("CN=Link TLS EC Probe"))
+                .setCertificateSerialNumber(new BigInteger(120,new SecureRandom()).setBit(120))
+                .setCertificateNotBefore(new Date(now-60000)).setCertificateNotAfter(new Date(now+600000)).build();
+            KeyPairGenerator g=KeyPairGenerator.getInstance("EC","AndroidKeyStore");g.initialize(spec);
+            KeyPair pair=g.generateKeyPair();
+            X509Certificate cert=(X509Certificate)ks.getCertificate(alias);
+            Identity result=new Identity(new KeyManager[]{new EcProbeKeyManager(alias,pair.getPrivate(),cert)},cert,
+                                         ()->remove(ks,alias));
+            ready=true;
+            return result;
+        }finally{if(!ready)remove(ks,alias);}
+    }
+
+    private static String rawEc(Identity id){
+        final byte[] input=new byte[32];
+        input[31]=1;
+        byte[] signature=null;
+        try{
+            Signature op=Signature.getInstance("NONEwithECDSA");
+            op.initSign(id.key());op.update(input);signature=op.sign();
+            Signature check=Signature.getInstance("NONEwithECDSA");
+            check.initVerify(id.cert);check.update(input);
+            return check.verify(signature)?"OK":"UNEXPECTED";
+        }catch(Exception failure){
+            return LinkLabTlsTrace.failure(true,failure);
+        }finally{
+            Arrays.fill(input,(byte)0);
+            if(signature!=null)Arrays.fill(signature,(byte)0);
+        }
     }
 
     private static void remove(KeyStore store,String alias){try{store.deleteEntry(alias);}catch(Exception ignored){}}
@@ -134,7 +179,8 @@ public final class LinkTlsProviderInstrumentation extends Instrumentation {
     @Override public void onStart(){
         Bundle results=new Bundle();
         boolean valid=true;
-        String[] names={"PRODUCTION","SOFTWARE","DIGEST_NONE","SIGN_RAW_PADDING"};
+        String[] names={"PRODUCTION","SOFTWARE","DIGEST_NONE","SIGN_RAW_PADDING","RAW_PADDING_ONLY",
+                        "EC_P256_SHA256","EC_P256_RAW_SIGN"};
         if(!"app.gbamaker.linklabtls".equals(getTargetContext().getPackageName())){
             finish(Activity.RESULT_CANCELED,results);
             return;
@@ -142,8 +188,12 @@ public final class LinkTlsProviderInstrumentation extends Instrumentation {
         for(int variant=0;variant<names.length;variant++){
             String label=names[variant];
             try(Identity id=identity(variant)){
-                results.putString(label+"_PKCS1_CIPHER",crypto(id.key(),"PKCS1Padding"));
-                results.putString(label+"_RAW_CIPHER",crypto(id.key(),"NoPadding"));
+                if(variant>=5){
+                    results.putString(label+"_RAW_SIGN",rawEc(id));
+                }else{
+                    results.putString(label+"_PKCS1_CIPHER",crypto(id.key(),"PKCS1Padding"));
+                    results.putString(label+"_RAW_CIPHER",crypto(id.key(),"NoPadding"));
+                }
                 for(String version:new String[]{"TLSv1.2","TLSv1.3"}){
                     protocol=version;
                     String tag=label+(version.endsWith("2")?"_TLS12":"_TLS13");
