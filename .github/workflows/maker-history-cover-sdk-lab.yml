@@ -1,0 +1,83 @@
+name: Maker local history cover lab (manual, no artifacts)
+'on':
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        type: string
+        description: 'Exact published Maker release to test.'
+        required: true
+      expected_sha256:
+        type: string
+        description: 'SHA-256 of GBA2APK-Maker.apk for that release.'
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: maker-local-history-cover-lab
+  cancel-in-progress: false
+jobs:
+  history-cover:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test synthetic local PNG and history assertions
+        run: python3 maker-emulator/scripts/smoke-maker-history-cover.py --self-test
+      - name: Install API 28 with KVM
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-maker-history-cover-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for attempt in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-28;google_apis;x86_64'
+          test -s "$sdk/system-images/android-28/google_apis/x86_64/system.img"
+      - name: Edit an exact Maker history entry and verify cold regeneration
+        env:
+          TAG: ${{ inputs.release_tag }}
+          SHA: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^maker-v[0-9]+[.][0-9]+[.][0-9]+$ && "$SHA" =~ ^[a-fA-F0-9]{64}$ ]]
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          export PATH="$sdk/platform-tools:$sdk/build-tools/35.0.0:$PATH"
+          tmp="$(mktemp -d "$RUNNER_TEMP/maker-history-cover.XXXXXXXX")"
+          export ANDROID_USER_HOME="$tmp/android" ANDROID_AVD_HOME="$tmp/android/avd"
+          emulator_pid=''
+          cleanup() {
+            status="$1"
+            trap - EXIT
+            if [[ -n "$emulator_pid" ]]; then
+              timeout 3 adb -s emulator-5564 emu kill >/dev/null 2>&1 || true
+              for attempt in {1..20}; do kill -0 "$emulator_pid" 2>/dev/null || break; sleep .25; done
+              if kill -0 "$emulator_pid" 2>/dev/null; then kill -KILL "$emulator_pid" 2>/dev/null || true; fi
+              wait "$emulator_pid" 2>/dev/null || true
+            fi
+            if ! rm -rf -- "$tmp"; then
+              sleep .25
+              rm -rf -- "$tmp" || echo '::warning::Disposable AVD cleanup incomplete; runner will discard it'
+            fi
+            exit "$status"
+          }
+          trap 'cleanup "$?"' EXIT
+          mkdir -p "$ANDROID_AVD_HOME"
+          curl --fail --silent --show-error --location --max-time 45             "https://github.com/Leonisaurov/GBA2APK/releases/download/$TAG/GBA2APK-Maker.apk" -o "$tmp/Maker.apk"
+          printf '%s  %s\n' "${SHA,,}" "$tmp/Maker.apk" | sha256sum --check
+          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name maker-history-cover-lab             --package 'system-images;android-28;google_apis;x86_64' --device pixel_2
+          "$sdk/emulator/emulator" -avd maker-history-cover-lab -port 5564 -accel on -gpu swiftshader_indirect             -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 >"$tmp/emulator.log" 2>&1 &
+          emulator_pid=$!
+          for i in {1..60}; do
+            if [[ "$(timeout 3 adb -s emulator-5564 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(timeout 8 adb -s emulator-5564 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] ||
+            { echo 'Android did not boot; no history UI test ran.'; exit 1; }
+          python3 maker-emulator/scripts/smoke-maker-history-cover.py             --serial emulator-5564 --disposable-avd --apk "$tmp/Maker.apk" --sha256 "$SHA" --version "${TAG#maker-v}"
