@@ -285,3 +285,16 @@ misma compilación. La ROM se analiza por separado. Los bytes de la sección
 reclamada se comparan con la ROM y el grafo de arranque debe probarse de nuevo.
 Esta opción no habilita el traductor a partir de una ROM arbitraria ni cambia
 el comportamiento de Factory.
+
+### POSTFLG: lectura por byte sin BIOS físico
+
+`node tools/tests/detached-postflg-differential.js /ruta/mgba_libretro.so`
+reproduce un contraste sin cartucho durante la ejecución Java. Antes y
+después de seis escrituras `STRB` a POSTFLG, el inicio HLE de mGBA lee
+`1` y Java empieza en `0` y conserva cada byte escrito. `--strict`
+continúa fallando: esta prueba documenta una frontera, no habilita soporte.
+
+La diferencia mezcla inicialización de arranque y semántica de bits
+escribibles. Este experimento no decide el resultado de un BIOS físico,
+lecturas de anchura mayor ni comportamiento de HALTCNT en la dirección
+adyacente. Una futura corrección debe probar esas fronteras por separado.
