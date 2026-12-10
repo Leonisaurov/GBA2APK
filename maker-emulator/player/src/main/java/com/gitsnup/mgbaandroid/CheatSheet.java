@@ -94,6 +94,7 @@ final class CheatSheet {
     static final class Rows extends BaseAdapter {
         final CheatSheet sheet;final boolean checkable;
         java.util.List<Row> rows=java.util.Collections.emptyList();
+        java.util.function.IntPredicate checkedAt;
         Rows(CheatSheet sheet,boolean checkable){this.sheet=sheet;this.checkable=checkable;}
         void set(java.util.List<Row> rows){this.rows=rows;notifyDataSetChanged();}
         @Override public int getCount(){return rows.size();}
@@ -103,6 +104,7 @@ final class CheatSheet {
             RowView view=recycled instanceof RowView?(RowView)recycled:new RowView(sheet,checkable);
             Row row=rows.get(i);view.name.setText(row.label);view.details.setText(row.detail);
             view.details.setVisibility(row.detail.isEmpty()?View.GONE:View.VISIBLE);
+            if(checkedAt!=null)view.setChecked(checkedAt.test(i));
             return view;
         }
     }
