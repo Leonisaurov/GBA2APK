@@ -1,0 +1,122 @@
+name: Maker regional cover gallery (manual, offline guest)
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maker-retail-cover-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  regional-gallery-ui:
+    if: github.repository == 'Leonisaurov/GBA2APK' && startsWith(github.ref, 'refs/heads/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: maker-emulator
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify source, KVM, and authored gallery fixtures
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if git ls-tree -r --name-only HEAD -- . | grep -Ei '\.(gba|agb|gb|gbc|sav|srm|ss[0-9]|state|bios|p12|pfx|jks|keystore|pem|key|pk8)$'; then
+            echo 'Refusing tracked cartridge, save, or signing material under maker-emulator.' >&2
+            exit 1
+          fi
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          python3 scripts/smoke-maker-retail-cover-kvm.py --self-test
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-maker-retail-cover-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for i in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Install pinned Android build inputs and AOSP API 35
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
+          sdk="$RUNNER_TEMP/maker-retail-cover-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          # Same isolation as the Link lab: no unpinned runner preview platform
+          # and no symlink that can lead avdmanager back to the runner's SDK.
+          cp -aL --reflink=auto "$runner_sdk/cmdline-tools/latest" "$sdk/cmdline-tools/latest"
+          # Reuse credentials-free licenses already accepted by the runner.
+          # Do not auto-accept new or legacy agreements in this workflow.
+          test -s "$runner_sdk/licenses/android-sdk-license"
+          cp -a "$runner_sdk/licenses" "$sdk/licenses"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" \
+            'platform-tools' 'emulator' 'platforms;android-35' 'build-tools;35.0.0' \
+            'ndk;28.1.13356709' 'cmake;3.22.1' 'system-images;android-35;default;x86_64'
+          test -s "$sdk/platforms/android-35/android.jar"
+          test -s "$sdk/system-images/android-35/default/x86_64/system.img"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+      - name: Build ephemeral candidate and exercise the regional gallery
+        run: |
+          set -euo pipefail
+          umask 077
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          export PATH="$JAVA_HOME/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/build-tools/35.0.0:$PATH"
+          tmp="$(mktemp -d "$RUNNER_TEMP/maker-retail-cover.XXXXXXXX")"
+          emulator_pid=
+          cleanup() {
+            local status="$1"
+            trap - EXIT
+            if [[ -n "$emulator_pid" ]]; then
+              timeout 6 adb -s emulator-5558 emu kill >/dev/null 2>&1 || true
+              for i in {1..20}; do kill -0 "$emulator_pid" 2>/dev/null || break; sleep .25; done
+              kill -TERM "$emulator_pid" 2>/dev/null || true
+              for i in {1..12}; do kill -0 "$emulator_pid" 2>/dev/null || break; sleep .25; done
+              kill -KILL "$emulator_pid" 2>/dev/null || true
+              wait "$emulator_pid" 2>/dev/null || true
+            fi
+            rm -rf -- "$tmp" || echo "::warning::Disposable runner cleanup incomplete"
+            exit "$status"
+          }
+          trap 'cleanup "$?"' EXIT
+          python3 scripts/smoke-maker-retail-cover-kvm.py --stage-source "$GITHUB_WORKSPACE" "$tmp/source"
+          cd "$tmp/source/maker-emulator"
+          export NATIVE_OUT="$tmp/native" MGBA_BUILD_BASE="$tmp/native" PLAYER_LIBRARIES="$tmp/direct-libs"
+          export MGBA_ANDROID_SRC="$NATIVE_OUT/upstream" SDL2_SRC="$NATIVE_OUT/SDL2-2.30.9"
+          export NATIVE_JOBS=2 APKC_JOBS=2
+          bash scripts/build-native.sh x86_64
+          bash scripts/build-direct-native.sh x86_64
+          bash scripts/prepare-release-tools.sh "$tmp/tools"
+          export APKC_BUILD_DIR="$tmp/build" APKC_BIN="$tmp/tools/apkc" APKSIG_LIBRARY="$tmp/tools/apksig.jar"
+          export MAKER_KEYSTORE="$tmp/disposable-candidate.p12" MAKER_KEY_ALIAS=maker
+          export MAKER_KEY_PASS=OfflineCoverFixtureOnly
+          keytool -genkeypair -keyalg RSA -keysize 2048 -alias maker -dname CN=MakerRetailCoverFixture \
+            -validity 1 -storetype PKCS12 -keystore "$MAKER_KEYSTORE" -storepass "$MAKER_KEY_PASS"
+          bash scripts/build-apkc.sh
+          rm -f -- "$MAKER_KEYSTORE"
+          unset MAKER_KEY_PASS MAKER_KEYSTORE
+          apk="$APKC_BUILD_DIR/GBA2APK-Maker.apk"
+          sha="$(sha256sum "$apk" | cut -d' ' -f1)"
+          echo "Testing commit $GITHUB_SHA with fixture transport only; lab Maker SHA-256 $sha"
+          export ANDROID_USER_HOME="$tmp/android" ANDROID_AVD_HOME="$tmp/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name maker-retail-cover-lab --package 'system-images;android-35;default;x86_64' --device pixel_2
+          "$ANDROID_SDK_ROOT/emulator/emulator" -avd maker-retail-cover-lab -port 5558 -accel on \
+            -gpu swiftshader_indirect -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics \
+            -cores 2 -memory 2048 >"$tmp/emulator.log" 2>&1 &
+          emulator_pid=$!
+          for i in {1..90}; do
+            if [[ "$(timeout 3 adb -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            kill -0 "$emulator_pid" 2>/dev/null || { tail -30 "$tmp/emulator.log"; exit 1; }
+            sleep 2
+          done
+          [[ "$(timeout 8 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || {
+            tail -30 "$tmp/emulator.log"; exit 1;
+          }
+          TMPDIR="$tmp" python3 scripts/smoke-maker-retail-cover-kvm.py --disposable-avd --serial emulator-5558 \
+            --apk "$apk" --sha256 "$sha" --sdk "$ANDROID_SDK_ROOT"
