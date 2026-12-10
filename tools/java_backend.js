@@ -92,6 +92,11 @@ function checkpointParts(block,rom){
     if(!thumb&&body.shift()!==`R[15] = ${hex(p.pc+8)};`)return null;
     const isStore=thumb?(w&0xf800)===0x6000:
       ((w&0xfff00000)>>>0)===0xe5800000&&((w>>>16)&15)<13&&((w>>>12)&15)<13;
+    const wordBase=thumb?(w>>>3)&7:(w>>>16)&15,wordRd=thumb?w&7:(w>>>12)&15;
+    const wordDisp=thumb?((w>>>6)&31)*4:w&4095;
+    // The exact current Thumb lowering leaves word alignment to Game.ww.
+    const wordBody=thumb?`g.ww((R[${wordBase}] + ${wordDisp}), R[${wordRd}]);`:
+      `{ int _b1=R[${wordBase}]; g.ww((_b1 + ${wordDisp}), R[${wordRd}]); }`;
     const isAddSub=thumb?(w&0xf000)===0x3000:
       ((w&0xffb00000)>>>0)===0xe2800000&&((w>>>16)&15)<13&&((w>>>12)&15)<13;
     const isHalf=thumb?(w&0xf800)===0x8800:
@@ -102,18 +107,14 @@ function checkpointParts(block,rom){
       `{ int _b${halfBase}=R[${halfBase}]; R[${halfRd}] = (int)g.ldrh((_b${halfBase} + ${halfOffset})); }`;
     const isBx=!thumb&&((w&0xfffffff0)>>>0)===0xe12fff10&&(w&15)<13;
     const isJump=thumb&&(w&0xf800)===0xe000;
-    if((isHalf&&body[0]===halfBody)||isStore&&/^\{ int _b1=R\[\d+\]; g\.ww\(\(_b1 \+ \d+\), R\[\d+\]\); \}$|^g\.ww\(\(\(R\[\d+\] \+ \d+\) & ~0x3\), R\[\d+\]\);$/.test(body[0]||"")||
+    if((isHalf&&body[0]===halfBody)||isStore&&body[0]===wordBody||
        isAddSub&&/^g\.alu\((?:2|4),\d+,\d+,g\.imm\(\d+,\d+\),(?:true|false),false,false\);$/.test(body[0]||"")){
       body.shift();
       if(!tail&&body.length)return null;
       if(tail&&(body.length!==2||!isPcSet(body[0],p.pc+width)||body[1]!=="if(g.endBlock())return;"))return null;
       p.flow=tail?"dispatch":"next";
       if(isHalf)p.preflight=`g.requireCheckpointReadHalf(g.R[${halfBase}]+${halfOffset});`;
-      if(isStore){
-        const base=thumb?(w>>>3)&7:(w>>>16)&15;
-        const displacement=thumb?((w>>>6)&31)*4:w&4095;
-        p.preflight=`g.requireCheckpointWord(g.R[${base}]+${displacement});`;
-      }
+      if(isStore)p.preflight=`g.requireCheckpointWord(g.R[${wordBase}]+${wordDisp});`;
 
     }else if(tail&&isBx&&body.length===1&&
       body[0]===`{ g.CPSR = (g.CPSR & ~CPSR_T) | ((R[${w&15}] & 1) != 0 ? CPSR_T : 0x0); R[15] = R[${w&15}] & ~0x1; if(g.endBlock())return; }`){

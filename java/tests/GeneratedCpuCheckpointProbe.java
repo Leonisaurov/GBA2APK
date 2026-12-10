@@ -136,6 +136,28 @@ public final class GeneratedCpuCheckpointProbe {
         eq(0x08000120,g.R[15],"rejected SIO word leaves architectural PC unchanged");
         eq(0,g.cycle,"rejected SIO word does not consume clock");
     }
+    private static void thumbWordPreflight(){
+        Game g=new Game(new byte[0]);setup(g);
+        g.R[15]=THUMB;g.CPSR|=Game.CPSR_T;
+        g.R[3]=0x04000209; // Aligns to IME, outside the allowed checkpoint MMIO words.
+        g.R[0]=1;
+        CpuCheckpoint cpu=new CpuCheckpoint(Cursor.dispatch(THUMB,true));
+        Window clock=new Window(g);
+        try{
+            Program.runCheckpoint(g,cpu,clock);
+            throw new AssertionError("disallowed Thumb word retired");
+        }catch(IllegalStateException expected){
+            if(!expected.getMessage().contains("no atómico"))throw expected;
+        }
+        eq(0,g.ldrh(0x04000208),"rejected Thumb word leaves IME disabled");
+        eq(THUMB,g.R[15],"rejected Thumb word leaves PC at the original instruction");
+        eq(THUMB,cpu.next().pc,"rejected Thumb word leaves checkpoint outstanding");
+        eq(0,clock.now,"rejected Thumb word consumes no instruction cycles");
+        g.R[3]=RAM+0x23; // Same opcode must still use the word-aligned RAM bus address.
+        eq(Result.BLOCK_DONE,Program.runCheckpoint(g,cpu,clock),"Thumb retry on safe memory");
+        eq(1,g.rw(RAM+0x20),"unaligned Thumb word store aligned by bus");
+        eq(2,g.rw(RAM+0x24),"unaligned Thumb word store with decoded offset aligned by bus");
+    }
     private static void missingCheckpointNeverFallsBack(){
         Game g=new Game(new byte[0]);setup(g);g.R[15]=UNPROVEN;
         g.enableExperimentalCpuCheckpoints(Program::runCheckpoint);
@@ -195,7 +217,7 @@ public final class GeneratedCpuCheckpointProbe {
         eq(0,fallbackClock.now,"miss does not charge");
         if(Program.run(miss,UNPROVEN)<=0)throw new AssertionError("legacy dispatch should remain available");
         eq(42,miss.rw(RAM+8),"explicit legacy dispatch stays independent");
-        frameClock();rejectedWordIsAtomic();mmioWindowAndDividers();rejectedSioDoesNotSend();missingCheckpointNeverFallsBack();
+        frameClock();rejectedWordIsAtomic();mmioWindowAndDividers();rejectedSioDoesNotSend();thumbWordPreflight();missingCheckpointNeverFallsBack();
         System.out.println("PASS generated ARM/Thumb checkpoint deferral and resume, BX, PC, isolated fallback, shared DMA clock, frame-boundary resume, atomic MMIO refusal, and timer dividers");
     }
 }
