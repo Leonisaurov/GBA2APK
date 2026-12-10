@@ -19,8 +19,19 @@ final class CoverCatalog {
         Cover(String title, String image, String page, String license, String author, String credit, String description) {
             this.title=title; this.image=image; this.page=page; this.license=license; this.author=author; this.credit=credit; this.description=description;
         }
+        boolean privateCover(){return RetailCoverCatalog.allowed(image);}
+        String sourceLabel(){
+            if(privateCover())return "Libretro · arte del editor";
+            return CartridgePhotoCatalog.allowed(image)?"Game Boy Hardware Database":"Wikimedia Commons";
+        }
+        String shortLicense(){
+            if(privateCover())return "Arte de sus titulares";
+            return CartridgePhotoCatalog.LICENSE.equals(license)?"CC BY-SA 4.0":
+                license.contains("/publicdomain/")?"CC0":"CC BY 4.0";
+        }
         String name() { return title.startsWith("File:")?title.substring(5):title; }
         String attribution() {
+            if(privateCover())return credit;
             return name()+"\n"+(author.isEmpty()?"":author+"\n")+(credit.isEmpty()?"":credit+"\n")
                 +page+"\n"+license+"\nAdaptación: redimensionada para usarse como ícono.\n";
         }
@@ -81,6 +92,25 @@ final class CoverCatalog {
             covers.add(new Cover(title,thumb,source,license,author,credit,summary));
         }
         return covers;
+    }
+
+    static List<Cover> retailCovers(CoverIdentity identity,String canonicalTitle,boolean patched){
+        List<Cover> covers=new ArrayList<>();
+        for(RetailCoverCatalog.Entry e:RetailCoverCatalog.find(identity.code,canonicalTitle,patched))
+            covers.add(new Cover(e.title,e.url,e.page,"", "",e.credit(),"Imagen de la edición indicada, no implica permiso ni aprobación del editor."));
+        return covers;
+    }
+
+    static List<Cover> cartridgePhotos(CoverIdentity identity,boolean patched){
+        List<Cover> photos=new ArrayList<>();
+        for(String url:CartridgePhotoCatalog.sources(identity.code,identity.revision,patched)){
+            boolean front=CartridgePhotoCatalog.FRONT.equals(url);
+            photos.add(new Cover("Esmeralda (España) · placa "+(front?"frontal":"trasera"),
+                url,CartridgePhotoCatalog.PAGE,CartridgePhotoCatalog.LICENSE,CartridgePhotoCatalog.AUTHOR,
+                "Fotografía de Game Boy Hardware Database. Imagen adaptada bajo CC BY-SA 4.0; la licencia aplica a esta imagen, no a otros contenidos de la APK.",
+                "Fotografía de la placa del cartucho. No es la portada ni la etiqueta del juego."));
+        }
+        return photos;
     }
 
     static byte[] thumbnail(Cover cover) throws IOException {
@@ -177,7 +207,7 @@ final class CoverCatalog {
     }
 
     private static byte[] request(String address,int cap,boolean json) throws IOException {
-        if(!(json?allowed(address,"commons.wikimedia.org","/w/api.php"):CoverCatalogPolicy.thumbnail(address)))
+        if(!(json?allowed(address,"commons.wikimedia.org","/w/api.php"):(CoverCatalogPolicy.thumbnail(address) || CartridgePhotoCatalog.allowed(address) || RetailCoverCatalog.allowed(address))))
             throw new IOException("El catálogo devolvió una dirección no admitida.");
         HttpsURLConnection connection=(HttpsURLConnection)new URL(address).openConnection();
         connection.setInstanceFollowRedirects(false);

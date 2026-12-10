@@ -423,6 +423,7 @@ public final class MakerActivity extends Activity {
     }
 
     private static String coverLabel(String credits){
+        if(RetailCoverCatalog.retailerAttribution(credits))return "Ícono: imagen del editor · sin licencia libre verificada";
         return CoverCatalog.ORIGINAL_CREDIT.equals(credits)?"Ícono: diseño original":"Ícono: portada elegida";
     }
 
@@ -436,8 +437,11 @@ public final class MakerActivity extends Activity {
         image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png,0,png.length));
         image.setAdjustViewBounds(true);
         image.setMaxHeight((int)(160*getResources().getDisplayMetrics().density));
+        boolean retailerArt=RetailCoverCatalog.retailerAttribution(credits);
+        String action=retailerArt?"Confirmo que puedo usarla":"Usar como ícono";
+        if(retailerArt)message+="\n\nConfirma solo si tienes derecho a usar esta imagen. Maker no comparte tu APK. Si vas a compartirla, comprueba que tu permiso también lo permita o elige un diseño original.";
         new AlertDialog.Builder(this).setTitle(title).setMessage(message).setView(image)
-            .setNegativeButton("Descartar",null).setPositiveButton("Usar como ícono",(dialog,w)->{
+            .setNegativeButton("Descartar",null).setPositiveButton(action,(dialog,w)->{
                 if(coverDialogActive(stage,owner))result.accept(png,credits);
             }).show();
     }
@@ -449,6 +453,18 @@ public final class MakerActivity extends Activity {
         String reference=CoverCatalogPolicy.referencePage(alias);
         java.util.ArrayList<String> labels=new java.util.ArrayList<>();
         java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
+        List<CoverCatalog.Cover> retail=CoverCatalog.retailCovers(stage.coverIdentity,alias,stage.patch!=null);
+        if(!retail.isEmpty()){
+            labels.add("Libretro · carátulas y capturas de Esmeralda");
+            actions.add(()->chooseCuratedSource(stage,title,owner,search,result,chooseOwnImage,retail,
+                "Se cargarán hasta cinco imágenes desde el catálogo de Libretro en GitHub: carátulas regionales, pantalla de título y captura. El arte del editor sigue siendo de sus titulares. No hay una licencia libre verificada; solo puedes usarlo si tienes derecho a hacerlo."));
+        }
+        List<CoverCatalog.Cover> hardware=CoverCatalog.cartridgePhotos(stage.coverIdentity,stage.patch!=null);
+        if(!hardware.isEmpty()){
+            labels.add("GB Hardware Database · fotos de la placa");
+            actions.add(()->chooseCuratedSource(stage,title,owner,search,result,chooseOwnImage,hardware,
+                "Se cargarán 2 fotos de la placa española. Son imágenes reutilizables con atribución CC BY-SA 4.0, no carátulas."));
+        }
         if(reference!=null){
             labels.add("Ver las portadas regionales en LaunchBox");
             actions.add(()->new AlertDialog.Builder(this).setTitle("Portadas de referencia")
@@ -473,6 +489,15 @@ public final class MakerActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Portada o ícono").setItems(labels.toArray(new String[0]),
             (d,index)->{if(coverDialogActive(stage,owner))actions.get(index).run();})
             .setNegativeButton("Cerrar",null).show();
+    }
+
+    private void chooseCuratedSource(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,
+                                     Runnable chooseOwnImage,List<CoverCatalog.Cover> covers,String explanation){
+        if(!coverDialogActive(stage,owner) || covers.isEmpty())return;
+        new AlertDialog.Builder(this).setTitle(covers.get(0).sourceLabel())
+            .setMessage(explanation+" No se envían tu ROM, su código, ruta ni huella.")
+            .setNegativeButton("Volver",null)
+            .setPositiveButton("Ver galería",(d,w)->showCoverGallery(stage,title,owner,search,result,chooseOwnImage,covers,null)).show();
     }
 
     private void chooseCover(Prepared stage,String suggested,AlertDialog owner,Button search,CoverChoice result,
@@ -562,7 +587,7 @@ public final class MakerActivity extends Activity {
         int count=Math.min(CoverSearchPlan.MAX_RESULTS,covers.size());
         CoverTile[] remote=new CoverTile[count];
         if(count>0){
-            galleryHeading(rows,"Imágenes reutilizables de Wikimedia · no necesariamente oficiales");
+            galleryHeading(rows,covers.get(0).sourceLabel());
             LinearLayout row=null;
             for(int i=0;i<count;i++){
                 if(i%2==0)row=galleryRow(rows);
@@ -595,7 +620,7 @@ public final class MakerActivity extends Activity {
                 @Override public void ready(int i,CoverCatalog.Cover cover,byte[] png){
                     runOnUiThread(()->{
                         if(!gallery.isShowing() || !coverDialogActive(stage,owner))return;
-                        String license=cover.license.contains("/publicdomain/")?"CC0":"CC BY 4.0";
+                        String license=cover.shortLicense();
                         remote[i].show(png,license,()->showCoverPreview(stage,owner,cover.name(),
                             "Confirma que sea la edición que buscabas.\n"+cover.attribution(),png,cover.attribution(),use));
                     });
