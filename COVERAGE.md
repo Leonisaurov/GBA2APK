@@ -94,6 +94,13 @@ de un núcleo libretro confiable como argumento a
 No certifica temporización de hardware ni la admisión estática de
 recursos equivalentes cuando la fuente procede de la ROM.
 
+La prueba complementaria `tools/tests/static-bios-delta-differential.js`
+comprueba precisamente fuentes de ROM con procedencia demostrada usando
+`--bios-visual --audit`: incluye Diff8Wram de un byte y Diff16 con
+destino alineado en WRAM. No amplía el acceso a direcciones ambiguas,
+reservadas o fuera del rango. Con el núcleo mGBA opcional, la prueba
+exige coincidencia de bytes, guardas y punteros para sus casos válidos.
+
 
 La fábrica coteja la lista cerrada de salidas Java con los archivos
 declarados por cada emisor. También verifica que las clases de recursos

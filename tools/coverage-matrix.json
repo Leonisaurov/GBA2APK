@@ -188,6 +188,7 @@
       "gates": [
         "detached-bios-bitunpack",
         "detached-bios-delta-filters",
+        "detached-static-bios-delta-filters",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "bios-graphics",
@@ -385,6 +386,9 @@
     },
     "rooted-scalar-rom-loads": {
       "node": "tools/tests/rooted-scalar-rom-loads.js"
+    },
+    "detached-static-bios-delta-filters": {
+      "node": "tools/tests/static-bios-delta-differential.js"
     },
     "detached-bios-delta-filters": {
       "node": "tools/tests/dynamic-bios-delta-differential.js"

@@ -11,7 +11,8 @@ const root=path.resolve(__dirname,"../.."), java=process.env.JAVA_HOME?
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-static-delta-"));
 const MARK=0x7c592ab1, GUARD=0x13579bdf;
 function run(cmd,args){
-    const r=spawnSync(cmd,args,{cwd:root,timeout:45000,encoding:"utf8"});
+    const flags=cmd===java?["-XX:-UsePerfData",...args]:args;
+    const r=spawnSync(cmd,flags,{cwd:root,timeout:45000,encoding:"utf8"});
     if(r.error)throw r.error;
     assert.equal(r.status,0,r.stdout+r.stderr);
     return r.stdout.trim();
