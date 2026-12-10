@@ -31,6 +31,15 @@ public final class CoverCatalogPolicyTest {
             check(!CoverCatalogPolicy.thumbnail(bad),"reject CDN "+bad);
         check(CoverCatalogPolicy.LAUNCHBOX.equals("https://gamesdb.launchbox-app.com/")
             && !CoverCatalogPolicy.thumbnail(CoverCatalogPolicy.LAUNCHBOX),"fixed website, not an import API");
+        String reference=CoverCatalogPolicy.launchBoxSearch("Pokémon Edición Esmeralda");
+        check(reference.startsWith(CoverCatalogPolicy.LAUNCHBOX+"games/results/Pok%C3%A9mon%20Edici%C3%B3n%20Esmeralda?"),
+            "use the provider's browser search route");
+        check(reference.contains("platform=Nintendo+Game+Boy+Advance")&&!CoverCatalogPolicy.thumbnail(reference),
+            "GBA-scoped, not a downloadable thumbnail");
+        check(CoverCatalogPolicy.launchBoxSearch("https://evil.invalid/").equals(CoverCatalogPolicy.LAUNCHBOX)
+            &&CoverCatalogPolicy.launchBoxSearch("../").equals(CoverCatalogPolicy.LAUNCHBOX),"cannot navigate to arbitrary targets");
+        check(CoverCatalogPolicy.launchBoxSearch("A&B?mode=evil").contains("A%26B%3Fmode%3Devil"),
+            "special characters stay in the search term");
         System.out.println("PASS Commons real metadata/CDN fixtures and strict host, path, scheme and license policy");
     }
 }

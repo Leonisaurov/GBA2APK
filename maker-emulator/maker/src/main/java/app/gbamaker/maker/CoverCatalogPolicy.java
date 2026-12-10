@@ -14,6 +14,18 @@ final class CoverCatalogPolicy {
 
     // Browser reference only, not an image URL or an import/search provider.
     static final String LAUNCHBOX="https://gamesdb.launchbox-app.com/";
+    static String launchBoxSearch(String text){
+        String title=text==null?"":text.trim();
+        if(title.length()<2||title.length()>120||title.contains("/")||title.contains("\\")||
+            title.equals("..")||title.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
+            return LAUNCHBOX;
+        try{
+            String encoded=java.net.URLEncoder.encode(title,"UTF-8");
+            return LAUNCHBOX+"games/results/"+encoded.replace("+","%20")
+                +"?platform=Nintendo+Game+Boy+Advance&searchText="+encoded+
+                "+platform%3ANintendo+Game+Boy+Advance";
+        }catch(java.io.UnsupportedEncodingException impossible){return LAUNCHBOX;}
+    }
 
     static String license(String name,String address){
         String base="CC0".equals(name)?CC0:"CC BY 4.0".equals(name)?BY:null;

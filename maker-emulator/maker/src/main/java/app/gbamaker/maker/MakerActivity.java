@@ -662,14 +662,22 @@ public final class MakerActivity extends Activity {
 
         if(compare){
             Button external=new Button(this);
-            external.setText("Ver referencia en LaunchBox");
+            external.setText("Buscar este juego en LaunchBox");
             rows.addView(external);
-            external.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("LaunchBox en el navegador")
-                .setMessage("Se abre el catálogo como referencia sin pasarle la ROM ni el título. La ficha no concede permiso para incorporar las portadas.")
-                .setNegativeButton("Volver",null).setPositiveButton("Abrir LaunchBox",(d,w)->{
-                    try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(CoverCatalogPolicy.LAUNCHBOX)).addCategory(Intent.CATEGORY_BROWSABLE));}
-                    catch(ActivityNotFoundException ex){coverError(stage,owner,search,"No hay navegador disponible.");}
-                }).show());
+            external.setOnClickListener(v->{
+                final String publicTitle=stage.coverIdentity.suggestedQuery(CoverSearchPlan.normalizeTitle(title),stage.patch!=null);
+                final String destination=CoverCatalogPolicy.launchBoxSearch(publicTitle);
+                new AlertDialog.Builder(this).setTitle("LaunchBox en el navegador")
+                    .setMessage((CoverCatalogPolicy.LAUNCHBOX.equals(destination)
+                        ?"Se abrirá el catálogo."
+                        :"Se buscará «"+publicTitle+"» para Game Boy Advance.")
+                        +" No se envía tu ROM ni su huella. LaunchBox es una referencia externa, no concede derechos sobre las portadas.")
+                    .setNegativeButton("Volver",null).setPositiveButton("Abrir LaunchBox",(d,w)->{
+                        if(!coverDialogActive(stage,owner))return;
+                        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(destination)).addCategory(Intent.CATEGORY_BROWSABLE));}
+                        catch(ActivityNotFoundException ex){coverError(stage,owner,search,"No hay navegador disponible.");}
+                    }).show();
+            });
         }
         galleryHeading(rows,"Diseños originales · sin internet");
         CoverIdentity.Art art=stage.coverIdentity.art(title,stage.patch!=null);
