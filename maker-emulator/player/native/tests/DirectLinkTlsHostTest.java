@@ -15,7 +15,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import javax.net.ssl.KeyManagerFactory;
-import javax.net.ssl.SSLSocket;
 import static com.gitsnup.mgbaandroid.DirectLinkHostTest.*;
 
 public final class DirectLinkTlsHostTest {
@@ -143,9 +142,9 @@ public final class DirectLinkTlsHostTest {
         ExecutorService threads=Executors.newFixedThreadPool(3,r->{Thread t=new Thread(r,"DirectLinkTlsTest");t.setDaemon(true);return t;});
         Experiment e=new Experiment(drop);
         try(DirectLanTls.Host h=new DirectLanTls.Host(loopback,km.getKeyManagers(),cert,true)){
-            Future<SSLSocket> accepted=threads.submit(()->h.accept(()->true));
+            Future<DirectLanTls.AuthorizedStream> accepted=threads.submit(()->h.acceptChannel(()->true));
             // Real pin and invitation-token checks in production source.
-            try(DirectLanWire guest=new DirectLanWire(DirectLanTls.join(DirectLanTls.parse(h.invite.encode(),true)));
+            try(DirectLanWire guest=new DirectLanWire(DirectLanTls.joinChannel(DirectLanTls.parse(h.invite.encode(),true)));
                 DirectLanWire host=new DirectLanWire(accepted.get(8,TimeUnit.SECONDS))){
                 Future<Long> a=threads.submit(()->player(left,0,new Wire(new DirectLanChannel(host),0,e),e));
                 Future<Long> b=threads.submit(()->player(right,1,new Wire(new DirectLanChannel(guest),1,e),e));

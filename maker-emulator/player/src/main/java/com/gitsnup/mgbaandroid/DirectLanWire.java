@@ -1,14 +1,13 @@
 package com.gitsnup.mgbaandroid;
 
 import java.io.*;
-import java.net.Socket;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Fixed serial event framing. Socket I/O never runs on the emulation owner or UI. */
+/** Fixed serial event framing. Blocking I/O never runs on the emulation owner or UI. */
 final class DirectLanWire implements Closeable {
     private static final int CAP=16;
-    private final Socket socket;
+    private final DirectLanTls.AuthorizedStream stream;
     private final ArrayBlockingQueue<Event> incoming=new ArrayBlockingQueue<>(CAP),outgoing=new ArrayBlockingQueue<>(CAP);
     private final AtomicBoolean closed=new AtomicBoolean();
     private final Thread read,write;
@@ -23,9 +22,8 @@ final class DirectLanWire implements Closeable {
             this.kind=kind;this.epoch=epoch;this.round=round;this.word=word;this.baud=baud;
         }
     }
-    DirectLanWire(Socket socket){ // already authorized and encrypted; do not create from an arbitrary IP stream
-        if(!(socket instanceof javax.net.ssl.SSLSocket))throw new IllegalArgumentException("TLS session required");
-        this.socket=socket;
+    DirectLanWire(DirectLanTls.AuthorizedStream stream){
+        this.stream=java.util.Objects.requireNonNull(stream);
         read=worker("MakerLinkRx",this::readLoop);
         write=worker("MakerLinkTx",this::writeLoop);
         read.start();write.start();
@@ -45,7 +43,7 @@ final class DirectLanWire implements Closeable {
     }
     private void readLoop(){
         try{
-            DataInputStream in=new DataInputStream(new BufferedInputStream(socket.getInputStream()));
+            DataInputStream in=new DataInputStream(new BufferedInputStream(stream.input()));
             while(!closed.get()){
                 Event p=readEvent(in);
                 if(!incoming.offer(p))break;
@@ -54,7 +52,7 @@ final class DirectLanWire implements Closeable {
     }
     private void writeLoop(){
         try{
-            DataOutputStream out=new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
+            DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream.output()));
             while(!closed.get()){
                 writeEvent(out,outgoing.take());out.flush();
             }
@@ -72,6 +70,6 @@ final class DirectLanWire implements Closeable {
     @Override public void close(){
         if(!closed.compareAndSet(false,true))return;
         incoming.clear();outgoing.clear();read.interrupt();write.interrupt();
-        worker("MakerLinkClose",()->{try{socket.close();}catch(IOException ignored){}}).start();
+        worker("MakerLinkClose",()->{try{stream.close();}catch(IOException ignored){}}).start();
     }
 }

@@ -21,6 +21,24 @@ final class DirectLanTls {
     private static final Base64.Decoder DECODER=Base64.getUrlDecoder();
     private static final String VERSION="gbalink1";
 
+    /** Only a peer that completed authentication and approval can reach the game wire. */
+    static final class AuthorizedStream implements Closeable {
+        private final InputStream input;
+        private final OutputStream output;
+        private final Closeable transport;
+        private AuthorizedStream(InputStream input,OutputStream output,Closeable transport){
+            this.input=input;this.output=output;this.transport=transport;
+        }
+        InputStream input(){return input;}
+        OutputStream output(){return output;}
+        @Override public void close() throws IOException {transport.close();}
+    }
+
+    private static AuthorizedStream authorize(SSLSocket socket) throws IOException {
+        try{return new AuthorizedStream(socket.getInputStream(),socket.getOutputStream(),socket);}
+        catch(IOException e){try{socket.close();}catch(IOException suppressed){e.addSuppressed(suppressed);}throw e;}
+    }
+
     static final class Invite {
         final InetAddress addr;
         final int port;
@@ -88,6 +106,12 @@ final class DirectLanTls {
                 invite=new Invite(addr,server.getLocalPort(),pin,token);
             }catch(IOException|RuntimeException e){server.close();throw e;}
             finally{Arrays.fill(token,(byte)0);}
+        }
+        AuthorizedStream acceptChannel(BooleanSupplier approve) throws IOException {
+            return acceptChannel(a->true,approve);
+        }
+        AuthorizedStream acceptChannel(Predicate<InetAddress> permitAddress,BooleanSupplier approve) throws IOException {
+            return authorize(accept(permitAddress,approve));
         }
         // Network thread only. Caller explicitly approves matching invite on host.
         SSLSocket accept(BooleanSupplier approve) throws IOException {return accept(a->true,approve);}
@@ -169,6 +193,13 @@ final class DirectLanTls {
         }
     }
 
+    static AuthorizedStream joinChannel(Invite invite) throws GeneralSecurityException,IOException {
+        return authorize(join(invite));
+    }
+    static AuthorizedStream joinChannel(Invite invite,SocketFactory network,AttemptSocket cancellation)
+        throws GeneralSecurityException,IOException {
+        return authorize(join(invite,network,cancellation));
+    }
     static SSLSocket join(Invite invite) throws GeneralSecurityException,IOException {
         return join(invite,SocketFactory.getDefault());
     }

@@ -13,7 +13,6 @@ import java.security.cert.X509Certificate;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import javax.net.ssl.KeyManagerFactory;
-import javax.net.ssl.SSLSocket;
 import static com.gitsnup.mgbaandroid.DirectLinkHostTest.*;
 
 /** A single desktop endpoint for the authored A-gated diagnostics only.
@@ -29,7 +28,7 @@ public final class DirectLinkFixturePeer {
     private static final class Monitor implements DirectLinkOwner.Channel {
         final DirectLanChannel channel;
         final int[][] words=new int[5][3];
-        Monitor(SSLSocket s){channel=new DirectLanChannel(new DirectLanWire(s));}
+        Monitor(DirectLanTls.AuthorizedStream s){channel=new DirectLanChannel(new DirectLanWire(s));}
         public boolean send(DirectLinkOwner.Packet p){
             if(!channel.send(p))return false;
             if(p.kind!=DirectLinkOwner.MODE){
@@ -61,7 +60,7 @@ public final class DirectLinkFixturePeer {
         System.out.println("INVITATION_READY (read the private test control file)");
     }
     private static int peek(long core,int slot){return read(core,BASE+slot*4,4);}
-    private static void run(Path control,int role,SSLSocket socket) throws Exception {
+    private static void run(Path control,int role,DirectLanTls.AuthorizedStream socket) throws Exception {
         long core=open(control.resolve("cart.gba").toString());
         check(core!=0,"open fixture");
         DirectLinkOwner owner=new DirectLinkOwner();
@@ -143,7 +142,7 @@ public final class DirectLinkFixturePeer {
             String code=new String(Files.readAllBytes(Paths.get(args[3])),StandardCharsets.US_ASCII).trim();
             DirectLanTls.Invite invite=DirectLanTls.parse(code,true);
             check(invite.addr.equals(LOOPBACK),"desktop self-test only dials 127.0.0.1");
-            try(SSLSocket s=DirectLanTls.join(invite)){run(control,1,s);}
+            try(DirectLanTls.AuthorizedStream s=DirectLanTls.joinChannel(invite)){run(control,1,s);}
             return;
         }
         boolean sdk="listen-sdk".equals(args[2]);
@@ -157,7 +156,7 @@ public final class DirectLinkFixturePeer {
             String invitation=h.invite.encode();
             if(sdk) invitation=invitation.replaceFirst("^gbalink1:127\\.0\\.0\\.1:", "gbalink1:10.0.2.2:");
             publish(control,invitation);
-            try(SSLSocket s=h.accept(()->awaitApproval(control))){run(control,0,s);}
+            try(DirectLanTls.AuthorizedStream s=h.acceptChannel(()->awaitApproval(control))){run(control,0,s);}
         }finally{Files.deleteIfExists(control.resolve("invite.txt"));}
     }
 }

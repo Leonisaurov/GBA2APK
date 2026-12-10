@@ -5,7 +5,9 @@ import java.net.*;
 import java.nio.file.*;
 import java.security.*;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.*;
 import javax.net.SocketFactory;
 
@@ -21,6 +23,31 @@ public final class DirectLanTest {
     }
     private static void same(DirectLanWire.Event a,DirectLanWire.Event b){
         ok(a.kind==b.kind&&a.epoch==b.epoch&&a.round==b.round&&a.word==b.word&&a.baud==b.baud);
+    }
+    private static void legacyFrames(SSLSocket old,DirectLanWire modern) throws Exception {
+        // Frozen v1 frame, independent of the production encoder/decoder.
+        byte[] packet={1,2,(byte)0xf1,0x23,0,0,0,0,0,0,0,7,0,0,0,1};
+        DirectLanWire.Event sample=new DirectLanWire.Event(1,7,1,0xf123,2);
+        old.setSoTimeout(2000);
+        old.getOutputStream().write(packet);old.getOutputStream().flush();
+        DirectLanWire.Event[] got={null};
+        waitFor(()->(got[0]=modern.poll())!=null);same(sample,got[0]);
+        ok(modern.send(sample));
+        byte[] bytes=new byte[packet.length];new DataInputStream(old.getInputStream()).readFully(bytes);
+        ok(Arrays.equals(packet,bytes));
+    }
+    private static void legacyCompatibility(InetAddress local,KeyManager[] keys,X509Certificate cert,ExecutorService e)
+        throws Exception {
+        try(DirectLanTls.Host h=new DirectLanTls.Host(local,keys,cert,true)){
+            Future<SSLSocket> old=e.submit(()->h.accept(()->true));
+            try(DirectLanWire guest=new DirectLanWire(DirectLanTls.joinChannel(h.invite));
+                SSLSocket host=old.get(8,TimeUnit.SECONDS)){legacyFrames(host,guest);}
+        }
+        try(DirectLanTls.Host h=new DirectLanTls.Host(local,keys,cert,true)){
+            Future<DirectLanTls.AuthorizedStream> newHost=e.submit(()->h.acceptChannel(()->true));
+            try(SSLSocket guest=DirectLanTls.join(h.invite);
+                DirectLanWire host=new DirectLanWire(newHost.get(8,TimeUnit.SECONDS))){legacyFrames(guest,host);}
+        }
     }
     private static void optInAndSubnet() throws Exception {
         DirectLanOptIn setup=new DirectLanOptIn(false);
@@ -108,6 +135,7 @@ public final class DirectLanTest {
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{
+            legacyCompatibility(localhost,km.getKeyManagers(),cert,e);
             try(DirectLanTls.Host h=new DirectLanTls.Host(localhost,km.getKeyManagers(),cert,true)){
                 final String code=h.invite.encode();
                 for(String bad:new String[]{code,code.replace("127.0.0.1","8.8.8.8"),
@@ -115,8 +143,8 @@ public final class DirectLanTest {
                     code.replace("127.0.0.1","192.168.01.2"),code.replaceFirst(":[0-9]+:",":65536:"),
                     code+"!",code.replace("gbalink1","gbalink2")})fail(()->DirectLanTls.parse(bad));
                 ok(DirectLanTls.parse(code.replace("127.0.0.1","192.168.1.2")).addr.isSiteLocalAddress());
-                Future<SSLSocket> accepted=e.submit(()->h.accept(()->true));
-                try(DirectLanWire guest=new DirectLanWire(DirectLanTls.join(DirectLanTls.parse(code,true)));
+                Future<DirectLanTls.AuthorizedStream> accepted=e.submit(()->h.acceptChannel(()->true));
+                try(DirectLanWire guest=new DirectLanWire(DirectLanTls.joinChannel(DirectLanTls.parse(code,true)));
                     DirectLanWire host=new DirectLanWire(accepted.get(8,TimeUnit.SECONDS))){
                     DirectLanWire.Event[] tests={new DirectLanWire.Event(0,1,0,1,0),
                         new DirectLanWire.Event(1,7,1,0xf123,2),new DirectLanWire.Event(2,7,0xffffffffL,0x2345,3)};
@@ -137,12 +165,14 @@ public final class DirectLanTest {
                 String[] f=h.invite.encode().split(":");
                 if(n<2){int i=n==0?3:4;f[i]=(f[i].startsWith("A")?"B":"A")+f[i].substring(1);}
                 final String bad=String.join(":",f);
+                AtomicInteger approvals=new AtomicInteger();
                 Future<Void> server=e.submit(()->{
-                    try(SSLSocket s=h.accept(()->false)){throw new AssertionError("accepted");}
+                    try(DirectLanTls.AuthorizedStream s=h.acceptChannel(()->{approvals.incrementAndGet();return false;})){throw new AssertionError("accepted");}
                     catch(IOException expected){return null;}
                 });
-                fail(()->DirectLanTls.join(DirectLanTls.parse(bad,true)));
+                fail(()->DirectLanTls.joinChannel(DirectLanTls.parse(bad,true)));
                 server.get(8,TimeUnit.SECONDS);
+                ok(approvals.get()==(n==2?1:0));
             }
             fail(()->new DirectLanWire.Event(0,1,0,0,1));
             fail(()->new DirectLanWire.Event(1,1,0,1,0));
@@ -150,6 +180,6 @@ public final class DirectLanTest {
             fail(()->new DirectLanWire.Event(1,0,1,1,0));
             fail(()->new DirectLanWire.Event(2,1,1,65536,0));
         }finally{e.shutdownNow();}
-        System.out.println("PASS LAN opt-in, same subnet, cancellation and retry, TLS pin/secret, bilateral approval, and bounded wire");
+        System.out.println("PASS LAN opt-in, same subnet, cancellation and retry, TLS pin/secret, bilateral approval, legacy v1 in both roles, and bounded wire");
     }
 }

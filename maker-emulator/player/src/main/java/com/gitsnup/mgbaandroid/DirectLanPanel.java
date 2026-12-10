@@ -14,7 +14,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
-import javax.net.ssl.SSLSocket;
 
 /** Foreground, explicitly confirmed manual LAN pairing. Explicit opt-in presence is separate from pairing. */
 final class DirectLanPanel {
@@ -161,8 +160,8 @@ final class DirectLanPanel {
                 int role=invite==null?0:1;
                 try{
                     if(p.cancelled)return;
-                    SSLSocket socket=role==0?hostSocket(local,p):DirectLanTls.join(invite,local.net.getSocketFactory(),p.guest);
-                    p.wire=new DirectLanWire(socket);
+                    DirectLanTls.AuthorizedStream stream=role==0?hostSocket(local,p):DirectLanTls.joinChannel(invite,local.net.getSocketFactory(),p.guest);
+                    p.wire=new DirectLanWire(stream);
                     if(p.cancelled){p.wire.close();return;}
                     activity.runOnUiThread(()->{
                         if(!current(p)){p.wire.close();return;}
@@ -176,7 +175,7 @@ final class DirectLanPanel {
             });
         }catch(RejectedExecutionException ex){stop();toast("Espera unos segundos y vuelve a intentar");}
     }
-    private SSLSocket hostSocket(Local local,Attempt p) throws Exception {
+    private DirectLanTls.AuthorizedStream hostSocket(Local local,Attempt p) throws Exception {
         try(DirectLanKeys keys=DirectLanKeys.create();
             DirectLanTls.Host host=DirectLanTls.host(local.address,keys.managers,keys.certificate)){
             p.host=host;
@@ -200,7 +199,7 @@ final class DirectLanPanel {
                     });
                 }
             });
-            return host.accept(local::reaches,()->{
+            return host.acceptChannel(local::reaches,()->{
                 activity.runOnUiThread(()->{
                     if(!current(p)){p.approval.countDown();return;}
                     show(new AlertDialog.Builder(activity).setTitle("¿Aceptar al invitado?")
