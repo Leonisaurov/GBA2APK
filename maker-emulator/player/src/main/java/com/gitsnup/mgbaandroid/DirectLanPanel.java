@@ -16,7 +16,7 @@ import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 import javax.net.ssl.SSLSocket;
 
-/** Foreground, explicitly confirmed manual LAN pairing. No discovery/broadcast yet. */
+/** Foreground, explicitly confirmed manual LAN pairing. Explicit opt-in presence is separate from pairing. */
 final class DirectLanPanel {
     interface Peer {
         void paired(int role,DirectLanWire wire);
@@ -31,6 +31,7 @@ final class DirectLanPanel {
     private Attempt attempt;
     private DirectLanWire channel;
     private AlertDialog dialog;
+    private DirectLanPresencePanel presencePanel;
 
     private static final class Local {
         final Network net;final InetAddress address; final int prefix;
@@ -92,11 +93,34 @@ final class DirectLanPanel {
                 .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->stop()).create());
             return;
         }
+        if(DirectLanPresencePanel.supported()){
+            show(new AlertDialog.Builder(activity).setTitle("Cable Link por red local")
+                .setItems(new String[]{"Buscar personas","Mostrarme disponible","Crear invitación","Pegar invitación"},(d,i)->{
+                    if(i<2)openPresence(i==1);
+                    else selectNetwork(i==2);
+                }).setNegativeButton("Volver",null)
+                .setNeutralButton("Desactivar Link",(d,w)->disable.run()).create());
+            return;
+        }
         show(new AlertDialog.Builder(activity).setTitle("Cable Link por red local")
             .setMessage("Conecta ambos Android a la misma red. Solo se comunican las señales del cable GBA y los datos que el propio juego envía por ese cable.")
             .setNeutralButton("Desactivar Link",(d,w)->disable.run())
             .setNegativeButton("Pegar invitación",(d,w)->selectNetwork(false))
             .setPositiveButton("Crear invitación",(d,w)->selectNetwork(true)).create());
+    }
+    private void openPresence(boolean available){
+        if(!permitted.getAsBoolean())return;
+        List<Local> wifi=networks();
+        // Never advertise/browse on an ambiguous or non-Wi-Fi network.
+        if(wifi.size()!=1){toast("Se requiere una sola conexión Wi‑Fi local para buscar. Puedes usar una invitación manual.");return;}
+        Local local=wifi.get(0);
+        if(presencePanel!=null)presencePanel.stop();
+        presencePanel=new DirectLanPresencePanel(activity,local.net,local.address,local::reaches,()->{
+            if(!permitted.getAsBoolean()||activity.isDestroyed()||activity.isFinishing())return false;
+            for(Local current:networks())if(current.net.equals(local.net)&&current.address.equals(local.address)&&current.prefix==local.prefix)return true;
+            return false;
+        },()->selectNetwork(false),()->selectNetwork(true));
+        presencePanel.show(available);
     }
     private void selectNetwork(boolean host){
         if(!permitted.getAsBoolean())return;
@@ -191,6 +215,7 @@ final class DirectLanPanel {
         }finally{p.host=null;}
     }
     void stop(){
+        if(presencePanel!=null){presencePanel.stop();presencePanel=null;}
         Attempt p=attempt;attempt=null;if(p!=null)p.stop();
         DirectLanWire w=channel;channel=null;if(w!=null){w.close();peer.stopped();}
         dismiss();

@@ -51,16 +51,21 @@ tu teléfono. No se probó un mando físico.
    el juego abierto, entren a **Link Wi-Fi experimental** y elijan
    **Activar para este juego**. Está apagado por defecto en cada juego;
    activarlo o abrir el menú no abre ninguna conexión.
-3. Uno elige **Crear invitación** y comparte el código en privado; el otro
-   elige **Unirme** y pega el código. El anfitrión acepta al invitado.
-   Después, entren al modo cable del juego. Pueden cancelar o desactivar
-   Link; salir de la app desconecta la sesión.
+3. En Android 13 o posterior pueden usar **Buscar personas** y **Mostrarme
+   disponible**. Anunciarse requiere confirmar un alias temporal y dura hasta
+   un minuto. Seleccionar un alias no conecta: deben enviar una solicitud y
+   la otra persona puede aceptar o rechazar.
+4. Aceptar la solicitud no abre el juego ni reemplaza la invitación verificada.
+   Uno elige **Crear invitación** y comparte el código en privado; el otro
+   elige **Unirme** y lo pega. El anfitrión acepta al invitado. Esta ruta
+   manual sigue disponible sin búsqueda, incluso en versiones anteriores.
+5. Después entren al modo cable del juego. Pueden cancelar o desactivar Link;
+   salir de la app desconecta la sesión.
 
-No hay descubrimiento automático ni Link por Bluetooth o USB; un mando
-Bluetooth es independiente. Las pruebas automatizadas cubren el enlace con
-un cartucho sintético, no garantizan intercambios en Pokémon ni
-compatibilidad con todos los títulos. Union Room usa otro protocolo y no
-forma parte de este enlace por cable.
+Probamos descubrimiento, solicitudes y regreso al juego solo con dos
+reproductores sintéticos en Android 15 emulado. No hay Link por Bluetooth o
+USB; un mando Bluetooth es independiente. La prueba no certifica
+intercambios en Pokémon, Union Room ni funcionamiento en teléfonos físicos.
 
 ## Construcción
 

@@ -1,0 +1,149 @@
+package com.gitsnup.mgbaandroid;
+
+import java.io.*;
+import java.net.*;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Predicate;
+import java.util.function.Consumer;
+import javax.net.SocketFactory;
+
+/** Unauthenticated invitation knock only. Never carries an invite, pin, ROM or game packets. */
+final class DirectLanRequest {
+    private static final String TYPE_LABEL="_gba2apk-r._tcp";
+    static final String NSD_TYPE=TYPE_LABEL+".";
+    // Android discovery and resolution can render the same type differently.
+    // AOSP NsdServiceTest checks the trailing-dot discovery and leading-dot
+    // resolved forms. Do not trim or extract a type from any larger string.
+    static boolean isOwnServiceType(String type){
+        return NSD_TYPE.equals(type)||TYPE_LABEL.equals(type)||("."+TYPE_LABEL).equals(type);
+    }
+    static final int VERSION=0x47425231; // GBR1
+    static final int ACCEPT=1, DECLINE=0, BUSY=2;
+    private static final int MS=2500, ANSWER_MS=22000, NONCE=16;
+    interface Consent { boolean ask() throws InterruptedException; }
+
+    // Each advertisement has a fresh 128-bit id. It identifies a window, not a person.
+    static byte[] id(String hex) throws IOException {
+        if(hex==null||!hex.matches("[a-f0-9]{32}"))throw new IOException("Id inválido");
+        byte[] out=new byte[NONCE];
+        for(int i=0;i<out.length;i++)out[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
+        return out;
+    }
+
+    static final class Host implements Closeable {
+        final ServerSocket server;
+        private final byte[] expected;
+        private final Predicate<InetAddress> local;
+        private final Consent consent;
+        private final Consumer<Boolean> finish;
+        private final ThreadPoolExecutor reads = new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,
+            new SynchronousQueue<>(), r->{Thread t=new Thread(r,"LinkKnock");t.setDaemon(true);return t;});
+        private final Set<Socket> sockets=new HashSet<>();
+        private boolean closed, pending, approved;
+        // Bound UI prompts even when the host continues to advertise after a rejection.
+        private long nextPromptNs;
+        Host(InetAddress address,String advertised,Predicate<InetAddress> local,Consent consent,Consumer<Boolean> finish) throws IOException {
+            expected=id(advertised);
+            this.local=local;this.consent=consent;this.finish=finish;
+            server=new ServerSocket();
+            try{server.bind(new InetSocketAddress(address,0),3);}
+            catch(IOException|RuntimeException e){server.close();throw e;}
+            Thread acceptor=new Thread(this::listen,"LinkKnockListen");acceptor.setDaemon(true);acceptor.start();
+        }
+        int port(){return server.getLocalPort();}
+        private void listen(){
+            while(!server.isClosed()){
+                Socket s;
+                try{s=server.accept();}
+                catch(IOException error){break;}
+                synchronized(this){
+                    if(closed||!local.test(s.getInetAddress())){quiet(s);continue;}
+                    try{sockets.add(s);reads.execute(()->serve(s));}
+                    catch(RejectedExecutionException e){sockets.remove(s);quiet(s);}
+                }
+            }
+        }
+        private synchronized boolean beginPrompt(){
+            long now=System.nanoTime();
+            if(closed||pending||approved||(nextPromptNs!=0&&now-nextPromptNs<0))return false;
+            pending=true;return true;
+        }
+        private synchronized void endPrompt(boolean allow){
+            if(allow&&!closed)approved=true;
+            pending=false;nextPromptNs=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+        }
+        private synchronized boolean active(){return !closed;}
+        private void serve(Socket s){
+            boolean ownsPrompt=false;
+            try{
+                byte[] frame=readExact(s,4+2*NONCE,MS);
+                java.nio.ByteBuffer wire=java.nio.ByteBuffer.wrap(frame);
+                DataOutputStream out=new DataOutputStream(s.getOutputStream());
+                byte[] target=new byte[NONCE],serial=new byte[NONCE];
+                if(wire.getInt()!=VERSION)return;
+                wire.get(target);wire.get(serial);
+                if(!MessageDigest.isEqual(expected,target)||!active())return;
+                ownsPrompt=beginPrompt();
+                boolean allow=ownsPrompt&&consent.ask();
+                if(!active())return;
+                out.writeInt(VERSION);out.write(serial);out.writeByte(ownsPrompt?(allow?ACCEPT:DECLINE):BUSY);out.flush();
+                if(ownsPrompt){endPrompt(allow);ownsPrompt=false;if(active())finish.accept(allow);}
+            }catch(IOException ignored){}
+            catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+            finally{
+                if(ownsPrompt){endPrompt(false);if(active())finish.accept(false);}
+                quiet(s);
+                synchronized(this){sockets.remove(s);}
+            }
+        }
+        @Override public void close(){
+            synchronized(this){
+                if(closed)return;
+                closed=true;
+                quiet(server);
+                for(Socket s:sockets)quiet(s);
+                reads.shutdownNow();
+            }
+        }
+    }
+
+    /** Network thread only; caller already scoped address and requested explicitly. */
+    static int send(InetAddress destination,int port,String advertised,SocketFactory factory,
+                    Predicate<InetAddress> local,DirectLanTls.AttemptSocket cancel) throws IOException {
+        byte[] target=id(advertised);
+        if(!local.test(destination)||port<1||port>65535)throw new IOException("Fuera de la red local");
+        try(Socket socket=factory.createSocket()){
+            cancel.register(socket);
+            socket.connect(new InetSocketAddress(destination,port),MS);
+            byte[] serial=new byte[NONCE];new SecureRandom().nextBytes(serial);
+            DataOutputStream out=new DataOutputStream(socket.getOutputStream());
+            out.writeInt(VERSION);out.write(target);out.write(serial);out.flush();
+            java.nio.ByteBuffer wire=java.nio.ByteBuffer.wrap(readExact(socket,5+NONCE,ANSWER_MS));
+            if(wire.getInt()!=VERSION)throw new IOException("Respuesta inválida");
+            byte[] echoed=new byte[NONCE];wire.get(echoed);
+            if(!MessageDigest.isEqual(serial,echoed))throw new IOException("Respuesta de otra solicitud");
+            int choice=wire.get()&255;
+            if(choice>BUSY)throw new IOException("Respuesta inválida");
+            return choice;
+        }finally{cancel.release();}
+    }
+    /** Absolute frame deadline; trickling bytes cannot extend the admission window. */
+    private static byte[] readExact(Socket socket,int bytes,int timeoutMs) throws IOException {
+        byte[] frame=new byte[bytes];
+        long end=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        InputStream input=socket.getInputStream();
+        for(int offset=0;offset<bytes;){
+            long remaining=end-System.nanoTime();
+            if(remaining<=0)throw new SocketTimeoutException();
+            socket.setSoTimeout((int)Math.max(1,TimeUnit.NANOSECONDS.toMillis(remaining)));
+            int n=input.read(frame,offset,bytes-offset);
+            if(n<0)throw new EOFException();
+            offset+=n;
+        }
+        return frame;
+    }
+    private static void quiet(Closeable c){try{c.close();}catch(IOException ignored){}}
+}
