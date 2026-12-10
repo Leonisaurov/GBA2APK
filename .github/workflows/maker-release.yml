@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.repository == 'Leonisaurov/GBA2APK_b' && github.ref_type == 'tag'
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: maker-release

@@ -25,7 +25,7 @@ bash maker-emulator/scripts/verify-release.sh /path/to/GBA2APK-Maker.apk
 # After creating/pushing the annotated tag at the exact source commit:
 # From a clean staging directory containing only the verified APK:
 sha256sum GBA2APK-Maker.apk > GBA2APK-Maker.apk.sha256
-gh release create "$GITHUB_REF_NAME" -R Leonisaurov/GBA2APK_b --verify-tag \
+gh release create "$GITHUB_REF_NAME" -R Leonisaurov/GBA2APK --verify-tag \
   --draft --latest=false --title "GBA2APK Maker ${GITHUB_REF_NAME#maker-v}" \
   --notes 'Standalone mGBA-based Maker. Bring your own ROM.' \
   GBA2APK-Maker.apk GBA2APK-Maker.apk.sha256
