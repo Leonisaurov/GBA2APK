@@ -1,10 +1,10 @@
 name: Maker LaunchBox WebView lab (manual, no artifacts)
-on:
+'on':
   workflow_dispatch:
     inputs:
       route:
         type: choice
-        description: Fixture runs offline; live-gallery needs LaunchBox; product-open needs a readable release asset.
+        description: 'Fixture runs offline; live-gallery needs LaunchBox; product-open needs a readable release asset.'
         options:
           - fixture
           - live-gallery
@@ -12,10 +12,10 @@ on:
         default: fixture
       release_tag:
         type: string
-        description: For product-open only: release tag containing the signed Maker APK.
+        description: 'For product-open only: release tag containing the signed Maker APK.'
       expected_sha256:
         type: string
-        description: For product-open only: exact expected APK SHA-256.
+        description: 'For product-open only: exact expected APK SHA-256.'
 permissions:
   contents: read
 concurrency:
