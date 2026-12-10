@@ -394,18 +394,27 @@ public final class Headless {
         frame(g,buttons);short[] samples=new short[1];
         check(g.drainAudio(samples)==1&&samples[0]==-64,"Direct Sound: FIFO A al 50% produce PCM en Java");
         Game gdma=new Game(bytes);
-        gdma.ww(0x02000200,0x000000fe);
+        gdma.ww(0x02000200,0x817f01fe);
         gdma.ww(0x040000c8,0x02000200);gdma.ww(0x040000cc,0x040000a4);
         gdma.ww(0x040000d0,0xb6400000);
-        gdma.wh(0x04000082,0x7000);gdma.ww(0x04000104,0x0080fffe);
+        // At a 512-cycle period the frame does not fill the PCM ring.
+        gdma.wh(0x04000082,0x7000);gdma.ww(0x04000104,0x0081fff8);
         gdma.stepFrame(700000);
-        check(gdma.drainAudio(samples)==1&&samples[0]==-128,"DMA2 alimenta FIFO B al 50% con timer 1");
+        short[] dmaSamples=new short[5];
+        // Empty FIFO samples silence first; its refill supplies the next
+        // four signed bytes, least-significant first, at half gain.
+        check(gdma.drainAudio(dmaSamples)==dmaSamples.length&&java.util.Arrays.equals(dmaSamples,
+            new short[]{0,-128,64,8128,-8128}),
+            "DMA2 alimenta FIFO B al 50% a partir del segundo pulso del timer 1");
         g.ww(0x02001000,0x00000910);
         g.wb(0x02001004,0x10);g.wb(0x02001005,'A');g.wb(0x02001006,'B');g.wb(0x02001007,'C');
         g.wb(0x02001008,0x30);g.wb(0x02001009,2);
+        g.wh(0x06010008,0xa56e); // The ninth byte has no complete VRAM pair.
         g.R[0]=0x02001000;g.R[1]=0x06010000;g.swi(0x120000,0);
-        check(g.rh(0x06010000)==0x4241&&g.rh(0x06010006)==0x4241&&g.rb(0x06010008)=='C',
-            "BIOS LZ77 admite copia solapada y escribe VRAM por medias palabras");
+        check(g.rh(0x06010000)==0x4241&&g.rh(0x06010002)==0x4143
+            &&g.rh(0x06010004)==0x4342&&g.rh(0x06010006)==0x4241
+            &&g.rh(0x06010008)==0xa56e&&g.R[0]==0x0200100a&&g.R[1]==0x06010009,
+            "BIOS LZ77: copia solapada, pares completos en VRAM y avance por la cola impar");
         int source=0x02002000,out=0x02002100;
         g.ww(source,0x00800100);g.wh(source+4,0x40ff);
         g.ww(source+8,0x01000100);g.wh(source+12,0x8000);
