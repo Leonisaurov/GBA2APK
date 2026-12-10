@@ -10,6 +10,7 @@ async function main(){
     try{
         fs.mkdirSync(here("tools"));
         fs.copyFileSync(path.join(__dirname,"../coverage-suite.js"),script);
+        fs.copyFileSync(path.join(__dirname,"../coverage-fingerprint.js"),here("tools/coverage-fingerprint.js"));
         const configure=(tests)=>fs.writeFileSync(here("tools/coverage-matrix.json"),JSON.stringify({
             version:1,scope:"fixture",axes:[{id:"a",gates:Object.keys(tests),open:["none"]}],gates:tests
         }));
@@ -18,7 +19,8 @@ async function main(){
         fs.writeFileSync(here("pass.js"),'console.log("PASS test evidence");');
         fs.writeFileSync(here("fail.js"),'console.error("fixture fails");process.exitCode=5;');
         configure({works:{node:"pass.js",quick:true},broken:{node:"fail.js"}});
-        assert.equal(run("--quick","quick.json").status,0);
+        const quick=run("--quick","quick.json");
+        assert.equal(quick.status,0,quick.stderr);
         assert.equal(read("quick.json").gates.broken.status,"not-run");
         assert.equal(fs.existsSync(here("quick.json.progress.json")),false);
         assert.equal(run("--full","full.json").status,1);
