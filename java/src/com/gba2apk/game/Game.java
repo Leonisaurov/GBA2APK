@@ -1001,6 +1001,24 @@ public final class Game {
         if(clearR3)R[3]=0;
     }
 
+    // Separate from the VRAM-only halfword writer contract. Restrict this
+    // generated exception to the canonical WRAM range used by Diff16.
+    void installBiosDiff16Wram(int source,int dest,int sourceEnd,int destEnd,String[] data){
+        int bytes=destEnd-dest;
+        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||(dest&1)!=0||
+                !biosWorkRam(dest,destEnd)||destEnd>0x03007e00||(bytes&1)!=0)
+            unsupported("filtro BIOS Diff16 fuera del recurso WRAM traducido");
+        int encoded=0,expected=bytes*2;
+        for(String group:data){
+            if((group.length()&1)!=0||group.length()>expected-encoded)
+                unsupported("longitud Diff16 WRAM inválida");
+            encoded+=group.length();
+        }
+        if(encoded!=expected)unsupported("longitud Diff16 WRAM inválida");
+        writeBiosDecoded(dest,destEnd,destEnd,false,true,data);
+        R[0]=sourceEnd;R[1]=destEnd;
+    }
+
     void installBiosLz77VramMirror(int source,int dest,int sourceEnd,int destEnd,String[] data){
         int local=dest&0x1ffff;
         int room=(local<0x18000?0x18000:0x20000)-local;

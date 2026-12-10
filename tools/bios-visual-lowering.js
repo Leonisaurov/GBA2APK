@@ -109,7 +109,7 @@ function decodeHuffman(rom,p){
 function decodeDelta(rom,p,service){
     if(p<0xc0||(p&3)||p+4>rom.length)return null;
     const word=service===0x18,header=rom.readUInt32LE(p),size=header>>>8;
-    if((header&255)!==(word?0x82:0x81)||size<2||size>0x18000||
+    if((header&255)!==(word?0x82:0x81)||size<(service===0x16?1:2)||size>0x18000||
         (service!==0x16&&(size&1))||p+4+size>rom.length)return null;
     p+=4;
     let value=0;
@@ -294,7 +294,10 @@ function assetPlan(rom,p,service,siteBytes,proof){
     // SWI 12 alone can address a VRAM mirror. Require a contiguous
     // physical span and retain the caller's original logical addresses.
     const mirror=service===0x12&&dest>=VRAM_END&&dest<VRAM_BUS_END;
-    if(!(halfword?mirror||dest>=VRAM&&dest<VRAM_END:inWorkRam(dest,dest+1))||
+    // Diff16 uses halfword stores to either WRAM or VRAM. Other 16-bit
+    // decompression modes retain their existing VRAM-only contract.
+    const diff16Wram=service===0x18&&inWorkRam(dest,dest+2)&&dest+2<=0x03007e00;
+    if(!(halfword?mirror||diff16Wram||dest>=VRAM&&dest<VRAM_END:inWorkRam(dest,dest+1))||
         (halfword&&(dest&1))||((huff||count===3)&&(dest&3)))return null;
     const d=count===3?decodeBitPack(rom,source-ROM,info-ROM):
         huff?decodeHuffman(rom,source-ROM):service>=0x16?decodeDelta(rom,source-ROM,service):
@@ -307,13 +310,14 @@ function assetPlan(rom,p,service,siteBytes,proof){
     const contractCrosses=(a,b)=>info&&info-ROM<b&&info-ROM+8>a;
     const vramOffset=dest&0x1ffff;
     const mirrorRoom=(vramOffset<0x18000?0x18000:0x20000)-vramOffset;
-    if(!(halfword?(mirror?destEnd<=VRAM_BUS_END&&destEnd-dest<=mirrorRoom:
+    if(!(diff16Wram?inWorkRam(dest,destEnd)&&destEnd<=0x03007e00:
+        halfword?(mirror?destEnd<=VRAM_BUS_END&&destEnd-dest<=mirrorRoom:
         dest>=VRAM&&destEnd<=VRAM_END):inWorkRam(dest,destEnd))||
         protectedRanges.some(([a,b])=>crosses(a,b)||contractCrosses(a,b))||
         (info&&crosses(info-ROM,info-ROM+8)))return null;
     return {source,dest,info,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),
         rle,halfword,clearR3:service===0x11||service===0x12,
-        ...(mirror?{vramMirror:true}:{}),...(leafLink?{leafLink}:{})};
+        ...(mirror?{vramMirror:true}:{}),...(diff16Wram?{diff16Wram:true}:{}),...(leafLink?{leafLink}:{})};
 }
 // Same wrapper link, different whole argument tuples. A discovered but
 // incomplete diamond must not silently degrade into its final arm.
@@ -751,7 +755,9 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
         const dest=dynamic?"g.R[1]":hex(p.dest);
         const end=dynamic?`g.R[1]+${p.data.length}`:hex(p.destEnd);
         const zero=dynamic?end:hex(p.zeroFrom);
-        const install=p.vramMirror?
+        const install=p.diff16Wram?
+            `g.installBiosDiff16Wram(${hex(p.source)},${dest},${hex(p.sourceEnd)},${end},DATA${i})`:
+            p.vramMirror?
             `g.installBiosLz77VramMirror(${hex(p.source)},${dest},${hex(p.sourceEnd)},${end},DATA${i})`:
             `g.installBiosDecoded(${hex(p.source)},${dest},${hex(p.info)},${hex(p.sourceEnd)},${end},${zero},${p.rle},${p.halfword},${p.clearR3},DATA${i})`;
         out.push(`static void apply${i}(Game g){${install};}`,

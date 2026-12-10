@@ -209,7 +209,7 @@ for(const [i,f] of fixtures.concat(wrap(fixtures),ramFixtures,wrap(ramFixtures),
         }
     }
     assert.equal(p.sourceEnd,ROM+sourceEnd);
-    const other=Buffer.from(b);other.writeUInt32LE(f.fast?0x04000000:f.wram?VIDEO:0x02000000,destLiteral);assert.equal(prove(other),null);
+    const other=Buffer.from(b);other.writeUInt32LE(f.fast||f.delta===0x18?0x04000000:f.wram?VIDEO:0x02000000,destLiteral);assert.equal(prove(other),null);
     const bad=Buffer.from(b);
     if(f.fast)bad.writeUInt32LE(8,contractLiteral);
     else if(f.pack)bad[info+2]=3;else bad[gbaSrc]^=1;
