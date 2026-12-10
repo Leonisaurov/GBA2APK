@@ -45,6 +45,20 @@ class Dual(unittest.TestCase):
             self.assertEqual(dual.provision_wifi(device,1),"10.0.2.17")
         self.assertEqual(device.requested,1)
 
+    def test_startup_focus_and_color_labels_never_emit_window_text(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        def window(name):
+            return ("  mCurrentFocus=Window{123 u0 "+name+"}\r\n").encode()
+        self.assertEqual(dual.focus_kind(window(app+"/com.gitsnup.mgbaandroid.DirectActivity"),app),"game")
+        self.assertEqual(dual.focus_kind(window("com.android.systemui/.SomeDialog"),app),"system-window")
+        self.assertEqual(dual.focus_kind(window("com.android.inputmethod.latin/.Ime"),app),"keyboard")
+        self.assertEqual(dual.focus_kind(window("private-value"),app),"other-window")
+        self.assertEqual(dual.focus_kind(None,app),"unknown")
+        self.assertEqual(dual.color_kind((720,400,(0,0,255))),"blue")
+        self.assertEqual(dual.color_kind((400,720,(0,0,255))),"portrait")
+        self.assertEqual(dual.color_kind((720,400,(10,20,30))),"dark")
+        self.assertEqual(dual.color_kind(None),"unavailable")
+
     def test_invite_must_belong_to_exact_wlan_host_and_app(self):
         app="app.gbamaker.game.g1234567890abcdef"
         address="10.0.2.17"

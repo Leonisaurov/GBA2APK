@@ -23,6 +23,14 @@ def instrument(source):
     activity = source/"DirectActivity.java"
     inject(activity, (
         ("super.onCreate(state);","super.onCreate(state);" + marker("APP_READY")),
+        ("super.onResume();","super.onResume();" + marker("APP_RESUMED")),
+        ("if(core==0)throw new IOException(\"native load\");",
+         "if(core==0)throw new IOException(\"native load\");" + marker("CORE_OPEN")),
+        ("if(!reported){reported=true;Log.i(TAG,\"Decoded first mGBA frame \"+frame);}",
+         "if(!reported){reported=true;Log.i(TAG,\"Decoded first mGBA frame \"+frame);" +
+         marker("FIRST_CORE_FRAME") + "if(pixels[9]==0xff0000ff){" + marker("FIRST_CORE_BLUE") + "}}"),
+        ("if(fresh && !canvasReported){canvasReported=true;drawn=true;",
+         "if(fresh && !canvasReported){canvasReported=true;drawn=true;" + marker("FIRST_CANVAS_FRAME")),
         ("private void showSaveMenu(){","private void showSaveMenu(){" + marker("PLAYER_MENU_OPEN")),
     ))
     panel = source/"DirectLanPanel.java"

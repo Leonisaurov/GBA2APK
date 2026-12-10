@@ -121,6 +121,60 @@ def enter(device,app,token):
     device.tap(*lab.center(submit))
 
 
+def focus_kind(raw,app):
+    # Don't log actual window titles: system/IME diagnostics are only labels.
+    matches=re.findall(rb"(?m)^[ \t]*mCurrentFocus=Window\{[^\r\n]*? u\d+ ([^\s}]+)",raw or b"")
+    if len(matches)!=1:
+        return "unknown"
+    name=matches[0].decode("ascii",errors="replace")
+    if name==app+"/com.gitsnup.mgbaandroid.DirectActivity":
+        return "game"
+    if name.startswith(app+"/"):
+        return "app-window"
+    if name.startswith(("com.android.systemui/","com.google.android.permissioncontroller/",
+                        "com.android.permissioncontroller/","com.android.settings/")):
+        return "system-window"
+    if name.startswith(("com.google.android.inputmethod.latin/","com.android.inputmethod.latin/")):
+        return "keyboard"
+    if name in ("Keyguard","StatusBar","NotificationShade"):
+        return "system-window"
+    return "other-window"
+
+
+def color_kind(sample):
+    if sample is None:
+        return "unavailable"
+    w,h,(r,g,b)=sample
+    if w<=h:
+        return "portrait"
+    if b>200 and max(r,g)<60:
+        return "blue"
+    if min(r,g)>200 and b<60:
+        return "amber"
+    if g>200 and max(r,b)<60:
+        return "green"
+    if r>200 and max(g,b)<60:
+        return "red"
+    if max(r,g,b)<60:
+        return "dark"
+    return "other-color"
+
+
+def initial_frame(device,role,app):
+    last=None
+    def probe():
+        nonlocal last
+        last=device.color()
+        return last[:2] if color_kind(last)=="blue" else None
+    try:
+        return lab.wait(f"dual_blue: role {role} did not display its first fixture frame",probe,45)
+    except lab.Fail:
+        raw=device.run("shell","dumpsys","window","windows",seconds=6,optional=True)
+        lab.step(f"INFO role {role} Android frame check: focus={focus_kind(raw,app)} "
+                 f"capture={device.capture_state} viewport-color={color_kind(last)}")
+        raise
+
+
 def color(device,wanted):
     sample=device.color()
     if sample is None:
@@ -180,8 +234,8 @@ def run(args):
                 raise lab.Fail("the two exact role APKs did not produce distinct packages")
             lab.step("PASS shared_wifi: distinct AVD WLAN IPs; no redirect, relay or invitation rewrite")
             with ThreadPoolExecutor(max_workers=2) as pool:
-                blue=wait_both(pool,devices,lambda d:lab.wait("dual_blue: a fixture did not render blue",
-                                                               lambda:color(d,"blue"),45))
+                blue=wait_both(pool,devices,
+                               lambda d:initial_frame(d,devices.index(d),apps[devices.index(d)]))
                 lab.step("PASS dual_blue: both signed distinct role fixtures rendered blue")
                 for d,app in zip(devices,apps):
                     d.tap(*lab.center(lab.open_link_menu(d,app)))

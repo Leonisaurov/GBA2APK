@@ -31,7 +31,8 @@ PHASES = frozenset((
     b"WORKER_STARTED",b"WORKER_FAILED",b"APP_PAIRED",b"NETWORK_SOCKET_BEGIN",
     b"NETWORK_SOCKET_READY",b"TCP_CONNECT_BEGIN",b"TCP_CONNECTED",b"TLS_BEGIN",
     b"TLS_VERIFIED",b"TOKEN_SENT",b"HOST_APPROVED",b"APP_READY",
-    b"PLAYER_MENU_OPEN",b"LINK_MENU_OPEN",b"JOIN_FORM_OPEN",
+    b"PLAYER_MENU_OPEN",b"LINK_MENU_OPEN",b"JOIN_FORM_OPEN",b"APP_RESUMED",
+    b"CORE_OPEN",b"FIRST_CORE_FRAME",b"FIRST_CORE_BLUE",b"FIRST_CANVAS_FRAME",
 ))
 
 
@@ -139,6 +140,7 @@ class Device:
         self.work = work
         self.xml = "/data/local/tmp/maker-kvm-link-ui.xml"
         self.pic = "/data/local/tmp/maker-kvm-link.png"
+        self.capture_state = "not-requested"
     def run(self,*args,seconds=12,private=None,optional=False):
         try:
             out = subprocess.run(self.cmd+list(args),input=private,stdin=subprocess.DEVNULL if private is None else None,
@@ -167,12 +169,17 @@ class Device:
     def color(self):
         path=self.work/"frame.png"
         try:
+            self.capture_state="no-screencap"
             path.unlink(missing_ok=True)
             if self.run("shell","screencap","-p",self.pic,seconds=8,optional=True) is None:
                 return None
+            self.capture_state="no-pull"
             if self.run("pull",self.pic,str(path),seconds=6,optional=True) is None:
                 return None
-            return png.sample(path.read_bytes())
+            self.capture_state="decode-error"
+            result=png.sample(path.read_bytes())
+            self.capture_state="decoded"
+            return result
         except (OSError,ValueError,zlib.error):
             return None
     def tap(self,*coords):
