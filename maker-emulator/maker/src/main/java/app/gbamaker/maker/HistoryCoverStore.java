@@ -14,15 +14,22 @@ final class HistoryCoverStore {
     private static final int MAGIC=0x47424331, MAX_CREDITS=16*1024;
     private static final Pattern ID=Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final String SUFFIX=".art";
+    // Internal provenance for locally selected artwork. It is not a license or
+    // an attribution assertion, and must not be emitted into a generated APK.
+    private static final String LOCAL="gbaa:local-image:v1";
     private final Path root;
 
     static final class Cover {
         final byte[] png;
         final String credits;
         Cover(byte[] png,String credits){this.png=png;this.credits=credits;}
+        static Cover local(byte[] png){return new Cover(png,LOCAL);}
     }
 
     HistoryCoverStore(Path root){this.root=root;}
+
+    static boolean isLocal(String credits){return LOCAL.equals(credits);}
+    static String apkCredits(String credits){return isLocal(credits)?null:credits;}
 
     static boolean validId(String id){return id!=null && ID.matcher(id).matches();}
 

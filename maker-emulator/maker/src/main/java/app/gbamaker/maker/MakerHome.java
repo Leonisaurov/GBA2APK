@@ -82,7 +82,10 @@ final class MakerHome extends ScrollView {
     static final class GameRow {
         final MakerHistory.Entry entry;
         final Bitmap icon;
-        GameRow(MakerHistory.Entry entry,Bitmap icon){this.entry=entry;this.icon=icon;}
+        final boolean customIcon;
+        GameRow(MakerHistory.Entry entry,Bitmap icon,boolean customIcon){
+            this.entry=entry;this.icon=icon;this.customIcon=customIcon;
+        }
     }
     interface GameAction { void run(MakerHistory.Entry entry,int action); }
     static final int REBUILD=0,EDIT=1,PLAY=2,FORGET=3;
@@ -241,7 +244,9 @@ final class MakerHome extends ScrollView {
             LinearLayout details=new LinearLayout(getContext());
             details.setGravity(Gravity.CENTER_VERTICAL);
             ImageView art=new ImageView(getContext());
-            art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            art.setImportantForAccessibility(item.customIcon?View.IMPORTANT_FOR_ACCESSIBILITY_YES:
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            if(item.customIcon)art.setContentDescription("Portada guardada: "+name);
             art.setBackground(rect(0xff182432,0,8));
             art.setClipToOutline(true);
             art.setScaleType(ImageView.ScaleType.FIT_CENTER);

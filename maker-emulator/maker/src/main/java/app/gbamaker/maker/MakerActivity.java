@@ -195,8 +195,8 @@ public final class MakerActivity extends Activity {
         if(request==PICK_ICON){
             if(prepared!=null && draft!=null){
                 if(result==RESULT_OK && data!=null && data.getData()!=null)
-                    draft=new Choice(draft.label,draft.id,data.getData());
-                showOptions(prepared,draft);
+                    loadLocalCover(prepared,draft,data.getData());
+                else showOptions(prepared,draft);
             }else finishStatus("Vuelve a elegir el juego para cambiar su ícono.");
             return;
         }
@@ -257,13 +257,52 @@ public final class MakerActivity extends Activity {
 
     private static final class Choice {
         final String label,id;
-        final Uri artwork;
         final byte[] coverPng;
         final String coverCredits;
-        Choice(String label,String id,Uri artwork){this(label,id,artwork,null,null);}
-        Choice(String label,String id,Uri artwork,byte[] coverPng,String coverCredits){
-            this.label=label;this.id=id;this.artwork=artwork;this.coverPng=coverPng;this.coverCredits=coverCredits;
+        Choice(String label,String id,byte[] coverPng,String coverCredits){
+            this.label=label;this.id=id;this.coverPng=coverPng;this.coverCredits=coverCredits;
         }
+    }
+
+    private HistoryCoverStore.Cover localCover(Uri artwork)throws IOException{
+        if(!android.content.ContentResolver.SCHEME_CONTENT.equals(artwork.getScheme()) ||
+            artwork.getAuthority()==null || artwork.getAuthority().isEmpty())
+            throw new IOException("Usa el selector de archivos de Android para elegir la imagen.");
+        try(InputStream in=getContentResolver().openInputStream(artwork)){
+            if(in==null)throw new IOException("No pude abrir la imagen elegida.");
+            return HistoryCoverStore.Cover.local(GameArtwork.fromImage(in));
+        }
+    }
+
+    private HistoryCoverStore.Cover savedCover(MakerHistory.Entry entry)throws IOException{
+        HistoryCoverStore.Cover archived=history.readCover(entry);
+        if(archived!=null || entry.iconUri==null)return archived;
+        // Existing profiles used to keep only a SAF URI. Read it if the
+        // already-persisted grant works; the next build archives the PNG.
+        if(!history.hasReadGrant(entry.iconUri))throw new IOException("La portada guardada ya no está disponible.");
+        return localCover(entry.iconUri);
+    }
+
+    private void loadLocalCover(Prepared stage,Choice previous,Uri artwork){
+        status.setText("Abriendo tu imagen…");
+        executor.execute(()->{
+            HistoryCoverStore.Cover decoded=null;
+            try{decoded=localCover(artwork);}
+            catch(IOException | RuntimeException ignored){/* Keep the previous choice on failure. */}
+            final HistoryCoverStore.Cover cover=decoded;
+            runOnUiThread(()->{
+                if(prepared!=stage||isFinishing()||isDestroyed())return;
+                if(cover==null){
+                    String error="No pude abrir la imagen. Se conservó la portada anterior.";
+                    status.setText(error);
+                    android.widget.Toast.makeText(this,error,android.widget.Toast.LENGTH_LONG).show();
+                    showOptions(stage,previous);
+                }else{
+                    status.setText("Imagen lista.");
+                    showOptions(stage,new Choice(previous.label,previous.id,cover.png,cover.credits));
+                }
+            });
+        });
     }
 
     private void beginBuild(Uri rom,Uri patch){prepare(rom,patch,null,true);}
@@ -316,22 +355,20 @@ public final class MakerActivity extends Activity {
                 Prepared stage=new Prepared(game,rom,patch,romName,patchName,recommendation,sha.digest(),previous,CoverIdentity.read(game));
                 if(base.equals(game))base=null;
                 game=null;
-                Uri artwork=previous==null?null:previous.iconUri;
-                boolean artworkMissing=artwork!=null && history.readState(artwork)!=MakerHistory.ReadState.AVAILABLE;
                 HistoryCoverStore.Cover archived=null;
                 boolean lostCover=false;
-                if(previous!=null && previous.coverId!=null){
-                    try{archived=history.readCover(previous);lostCover=archived==null;}
-                    catch(IOException ex){lostCover=true;}
+                if(previous!=null && (previous.coverId!=null || previous.iconUri!=null)){
+                    try{archived=savedCover(previous);lostCover=archived==null;}
+                    catch(IOException | RuntimeException ex){lostCover=true;}
                 }
                 final boolean coverMissing=lostCover;
                 Choice c=new Choice(previous!=null&&!previous.label.isEmpty()?previous.label:recommendation,
                     previous!=null&&previous.packageName.startsWith(CUSTOM_PREFIX)?previous.packageName:stage.defaultId,
-                    artworkMissing?null:artwork,archived==null?null:archived.png,archived==null?null:archived.credits);
+                    archived==null?null:archived.png,archived==null?null:archived.credits);
                 runOnUiThread(()->{
                     if(isFinishing()||isDestroyed()){delete(stage.game);return;}
                     prepared=stage;
-                    if(edit || artworkMissing || coverMissing){
+                    if(edit || coverMissing){
                         showOptions(stage,c);
                         if(coverMissing)status.setText("La portada guardada ya no está disponible. Elige otra o usa el ícono pixelado.");
                     }
@@ -394,7 +431,6 @@ public final class MakerActivity extends Activity {
         artDetails.addView(icon,new LinearLayout.LayoutParams(0,-2,1));
         form.addView(artDetails);
 
-        final Uri[] chosen={c.artwork};
         final byte[][] cover={c.coverPng};
         final String[] credits={c.coverCredits};
         Button defaultIcon=optionButton("Restaurar ícono pixelado");
@@ -404,9 +440,9 @@ public final class MakerActivity extends Activity {
                 icon.setText(coverLabel(credits[0]));
             }else{
                 thumbnail.setImageResource(android.R.drawable.ic_menu_gallery);
-                icon.setText(chosen[0]==null?"Ícono pixelado, según el nombre":"Imagen elegida de tus archivos");
+                icon.setText("Ícono pixelado, según el nombre");
             }
-            defaultIcon.setVisibility(chosen[0]!=null||cover[0]!=null?View.VISIBLE:View.GONE);
+            defaultIcon.setVisibility(cover[0]!=null?View.VISIBLE:View.GONE);
         };
         Button search=optionButton("Buscar portada");
         form.addView(search);
@@ -415,7 +451,7 @@ public final class MakerActivity extends Activity {
         Button original=optionButton("Ver diseños sin internet");
         form.addView(original);
         form.addView(defaultIcon);
-        defaultIcon.setOnClickListener(v->{chosen[0]=null;cover[0]=null;credits[0]=null;showArt.run();});
+        defaultIcon.setOnClickListener(v->{cover[0]=null;credits[0]=null;showArt.run();});
         showArt.run();
 
         final LinearLayout advanced=new LinearLayout(this);
@@ -448,12 +484,12 @@ public final class MakerActivity extends Activity {
         dialog.setOnCancelListener(d->cancelPrepared(stage));
         dialog.show();
         CoverChoice applyCover=(png,credit)->{
-            chosen[0]=null;cover[0]=png;credits[0]=credit;showArt.run();
+            cover[0]=png;credits[0]=credit;showArt.run();
         };
         original.setOnClickListener(v->previewOriginal(stage,label.getText().toString(),dialog,search,applyCover));
         Runnable chooseOwnImage=()->{
             if(!coverDialogActive(stage,dialog))return;
-            draft=new Choice(label.getText().toString(),id.getText().toString(),chosen[0],cover[0],credits[0]);
+            draft=new Choice(label.getText().toString(),id.getText().toString(),cover[0],credits[0]);
             dialog.dismiss();
             Intent pickIcon=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                     .addCategory(Intent.CATEGORY_OPENABLE);
@@ -466,7 +502,7 @@ public final class MakerActivity extends Activity {
             String title=label.getText().toString().trim();
             try{PackageId.validateLabel(title);}catch(IOException ex){label.requestFocus();label.setError(message(ex));return;}
             try{
-                confirmOptions(stage,new Choice(title,id.getText().toString().trim(),chosen[0],cover[0],credits[0]));
+                confirmOptions(stage,new Choice(title,id.getText().toString().trim(),cover[0],credits[0]));
                 dialog.dismiss();
             }catch(IOException ex){
                 advancedOpen[0]=true;drawAdvanced.run();
@@ -494,6 +530,7 @@ public final class MakerActivity extends Activity {
     }
 
     private static String coverLabel(String credits){
+        if(HistoryCoverStore.isLocal(credits))return "Ícono: imagen elegida de tus archivos";
         if(LaunchBoxArtPolicy.attribution(credits))return "Ícono: carátula elegida de LaunchBox";
         if(RetailCoverCatalog.retailerAttribution(credits))return "Ícono: imagen del editor · sin licencia libre verificada";
         return CoverCatalog.ORIGINAL_CREDIT.equals(credits)?"Ícono: diseño original":"Ícono: portada elegida";
@@ -1069,14 +1106,15 @@ public final class MakerActivity extends Activity {
                 for(MakerHistory.Entry entry:history.list()){
                     Bitmap icon=null;
                     try{
-                        HistoryCoverStore.Cover cover=history.readCover(entry);
+                        HistoryCoverStore.Cover cover=savedCover(entry);
                         if(cover!=null)icon=BitmapFactory.decodeByteArray(cover.png,0,cover.png.length);
                     }catch(IOException | RuntimeException unavailable){/* Use a deterministic local fallback. */}
+                    boolean customIcon=icon!=null;
                     if(icon==null)try{
                         byte[] fallback=GameArtwork.titleIcon(entry.displayName());
                         icon=BitmapFactory.decodeByteArray(fallback,0,fallback.length);
                     }catch(IOException | RuntimeException unavailable){/* MakerHome uses a system fallback. */}
-                    rows.add(new MakerHome.GameRow(entry,icon));
+                    rows.add(new MakerHome.GameRow(entry,icon,customIcon));
                 }
             }catch(IOException | RuntimeException unreadable){error="No pude abrir el historial.";}
             final String warning=error;
@@ -1148,16 +1186,11 @@ public final class MakerActivity extends Activity {
             File folder=InstallArchiveProvider.directory(this);
             if(!folder.isDirectory() && !folder.mkdir())throw new IOException("No pude preparar la APK temporal");
             signed=File.createTempFile("signed-",".apk",folder);
-            byte[] icon;
-            if(choice.coverPng!=null)icon=choice.coverPng;
-            else if(choice.artwork==null)icon=GameArtwork.titleIcon(choice.label);
-            else try(InputStream in=getContentResolver().openInputStream(choice.artwork)){
-                if(in==null)throw new IOException("No pude abrir la imagen elegida.");
-                icon=GameArtwork.fromImage(in);
-            }
+            byte[] icon=choice.coverPng==null?GameArtwork.titleIcon(choice.label):choice.coverPng;
             try(InputStream tpl=getAssets().open("player.apk");
                     InputStream rom=new FileInputStream(stage.game);OutputStream out=new FileOutputStream(un)){
-                TemplateApk.materialize(tpl,rom,out,manifest->PackageId.replace(manifest,choice.id,choice.label),icon,choice.coverCredits);
+                TemplateApk.materialize(tpl,rom,out,manifest->PackageId.replace(manifest,choice.id,choice.label),
+                    icon,HistoryCoverStore.apkCredits(choice.coverCredits));
             }
             KeyStore store=KeyStore.getInstance("AndroidKeyStore");
             store.load(null);
@@ -1188,12 +1221,14 @@ public final class MakerActivity extends Activity {
             boolean savedHistory=true;
             try{
                 history.saveReplacing(stage.previous==null?null:stage.previous.id,
-                    stage.rom,stage.romName,stage.patch,stage.patchName,choice.artwork,
+                    stage.rom,stage.romName,stage.patch,stage.patchName,null,
                     choice.label,choice.id,choice.coverPng,choice.coverCredits);
             }catch(IOException | RuntimeException e){savedHistory=false;}
             String safe=choice.label.replaceAll("[^\\p{L}\\p{N} _.-]","_").trim();
             final String displayName=(safe.isEmpty()?"Juego-GBA":safe)+"-GBA.apk";
-            final String warning=savedHistory?"":" No se guardó la referencia en Historial.";
+            final String warning=savedHistory?"":choice.coverPng!=null
+                ?" La APK tiene tu portada, pero no se pudo actualizar el historial."
+                :" No se pudo actualizar el historial.";
             final File finished=signed;
             signed=null;
             runOnUiThread(()->{
@@ -1202,7 +1237,7 @@ public final class MakerActivity extends Activity {
                 pending=finished;
                 fileName=displayName;
                 finishStatus("APK firmada. Puedes instalarla o guardar una copia."+warning);
-                if(stage.previous!=null)home.noteGame(stage.previous.id,null);
+                if(stage.previous!=null)home.noteGame(stage.previous.id,warning.isEmpty()?null:"No se pudo actualizar el historial.");
                 refreshHistory();
                 home.revealOutput();
             });

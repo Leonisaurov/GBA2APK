@@ -155,11 +155,12 @@ public final class MakerHistory {
             Set<String> owned = new LinkedHashSet<>(store.owned());
             // First commit the saved entry. Only then acquire any new grant, recording
             // ownership intent before the OS call so interruption cannot strand it.
-            try { write(entries, owned); }
-            catch (IOException | RuntimeException e) {
-                if(coverId!=null)try{covers.remove(coverId);}catch(IOException cleanup){e.addSuppressed(cleanup);}
-                throw e;
-            }
+            // Android SharedPreferences can update its in-memory value even
+            // when commit returns false. Keep both archives in that case:
+            // the old one still belongs to the disk record and the new one
+            // can belong to the process view. A later successful commit
+            // prunes whichever archive is no longer referenced.
+            write(entries, owned);
             pruneCovers(entries);
             for (String raw : references(Collections.singletonList(result))) {
                 Uri uri = Uri.parse(raw);
