@@ -67,10 +67,16 @@ public final class ClassicSerialTranscriptTest {
         byte[] pin=MessageDigest.getInstance("SHA-256").digest(ks.getCertificate("probe").getEncoded());
         try {
             for(String version:new String[]{"TLSv1.2","TLSv1.3"})
+            {
                 for(Case trial:Case.values()){
                     run(server,pin,version,trial);
                     System.out.println("PASS typed serial TLS stream "+version+" "+trial);
                 }
+                for(int i=0;i<4;i++){
+                    ClassicAsyncChannelTest.run(server,pin,version,i);
+                    System.out.println("PASS async Classic Link channel "+version+" case "+i);
+                }
+            }
         } finally {StreamTlsLabTest.THREADS.shutdownNow();}
     }
 }

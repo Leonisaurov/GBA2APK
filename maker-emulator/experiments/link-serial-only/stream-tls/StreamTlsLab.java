@@ -18,12 +18,13 @@ final class StreamTlsLab implements Closeable {
     final Closeable carrier;
     final ByteBuffer encrypted=ByteBuffer.allocate(CAP),clear=ByteBuffer.allocate(CAP);
     private final ByteBuffer tx=ByteBuffer.allocate(CAP);
-    private boolean authorized;
+    private boolean authorized, asyncClaimed;
     StreamTlsLab(SSLEngine engine,InputStream in,OutputStream out,Closeable carrier){
         this.engine=engine;this.in=in;this.out=out;this.carrier=carrier;
         encrypted.flip();clear.flip();
     }
     void handshake() throws IOException {
+        if(asyncClaimed)throw new SSLException("TLS lease was transferred");
         engine.setEnabledProtocols(Arrays.stream(engine.getEnabledProtocols())
             .filter(x->x.equals("TLSv1.3")||x.equals("TLSv1.2")).toArray(String[]::new));
         if(engine.getSession().getPacketBufferSize()>CAP || engine.getSession().getApplicationBufferSize()>CAP)
@@ -125,14 +126,58 @@ final class StreamTlsLab implements Closeable {
         if(n<0||n>CAP)throw new IllegalArgumentException("oversize lab payload");
         return exact(n);
     }
+    // One-time ownership transition after single-owner invitation handshake.
+    // SSLEngine permits one wrapping and one unwrapping thread concurrently.
+    // No renegotiation or handshake work is run after the transition: if a
+    // provider asks for it, terminate this lease and require fresh consent.
+    synchronized void claimAsync() throws SSLException {
+        requireAuthorized();
+        asyncReady();
+        asyncClaimed=true;
+    }
+    private void asyncReady() throws SSLException {
+        if(engine.getHandshakeStatus()!=SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING)
+            throw new SSLException("TLS asynchronous lease needs a fresh handshake");
+    }
+    private void verifyAsync(SSLEngineResult result) throws IOException {
+        if(result.getStatus()==SSLEngineResult.Status.CLOSED)throw new EOFException("TLS lease ended");
+        if(result.getHandshakeStatus()!=SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING)
+            throw new SSLException("TLS asynchronous lease refused renegotiation");
+    }
+    void writeAsync(byte[] data) throws IOException {
+        if(!asyncClaimed)throw new SSLException("TLS lease not claimed");
+        ByteBuffer b=ByteBuffer.wrap(data);
+        while(b.hasRemaining()){
+            asyncReady();
+            SSLEngineResult r=wrap(b);
+            verifyAsync(r);
+            if(r.bytesConsumed()==0 && r.bytesProduced()==0)throw new SSLException("TLS writer stalled");
+        }
+    }
+    byte[] readAsync(int n) throws IOException {
+        if(!asyncClaimed || n!=16)throw new SSLException("Not an async serial frame");
+        byte[] frame=new byte[n];
+        for(int i=0;i<n;i++){
+            while(!clear.hasRemaining()){
+                asyncReady();
+                SSLEngineResult r=unwrap();
+                verifyAsync(r);
+                if(r.bytesConsumed()==0 && r.bytesProduced()==0 && r.getStatus()==SSLEngineResult.Status.OK)
+                    throw new SSLException("TLS reader stalled");
+            }
+            frame[i]=clear.get();
+        }
+        return frame;
+    }
     void expectEnd() throws IOException {
         requireAuthorized();
         if(receive()!=-1)throw new SSLException("expected authenticated end");
     }
     private void requireAuthorized() throws SSLException {
-        if(!authorized)throw new SSLException("serial traffic not authorized");
+        if(!authorized||asyncClaimed)throw new SSLException("serial traffic not authorized");
     }
     void shutdown() throws IOException {
+        if(asyncClaimed)throw new SSLException("TLS lease was transferred");
         engine.closeOutbound();
         while(!engine.isOutboundDone())wrap(ByteBuffer.allocate(0));
     }

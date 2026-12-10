@@ -8,5 +8,5 @@ lan=../../../player/src/main/java/com/gitsnup/mgbaandroid
 "${KEYTOOL:-keytool}" -genkeypair -keyalg EC -groupname secp256r1 -alias probe -dname CN=EphemeralClassicSerialLab \
     -validity 1 -storetype PKCS12 -keystore "$work/probe.p12" -storepass lab-only-transcript >/dev/null 2>&1
 "${JAVAC:-javac}" --release 8 -d "$work" "$stream"/StreamTlsLab{,Test}.java "$lan"/DirectLan{Tls,Wire}.java \
-    ClassicSerialTranscript{,Test}.java
+    "$lan"/DirectLink{Owner,Native}.java ClassicSerialTranscript{,Test}.java ClassicAsyncChannel{,Test}.java
 timeout 35 "${JAVA:-java}" -cp "$work" com.gitsnup.mgbaandroid.ClassicSerialTranscriptTest "$work/probe.p12"

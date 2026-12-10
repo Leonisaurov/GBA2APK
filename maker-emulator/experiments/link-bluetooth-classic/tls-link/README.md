@@ -64,3 +64,21 @@ accept a different fresh session. A pass requires the actual typed serial
 transcript on **both** sides and neither success marker after rejection.
 This tier still does not run guest cores, the public game Player, or real
 Bluetooth hardware.
+
+## Host asynchronous Player-channel candidate
+
+`ClassicAsyncChannel` implements the generated Player's nonblocking
+`DirectLinkOwner.Channel` interface in the experiment only. After pin,
+token and consent, it assigns exactly one TLS wrap and one unwrap
+worker. Transport-side reads/writes may block; owner calls never wait on
+I/O. Each direction has a 16-packet queue. Overflow, malformed frames,
+transport EOF and unexpected post-admission handshake close the channel
+and purge pending frames; no retry or session reuse is inferred.
+`check.sh` tests 100 simultaneous bilateral rounds per TLS version on
+fragmented loopback, guest MODE before host sends, incoming delivery
+while the same peer's TLS writer is blocked, both queue saturation
+paths, remote close and refusal to construct a channel when consent is
+missing. Loopback timings are not estimates for Bluetooth radio.
+No generated APK, Android TLS provider/worker combination or native
+two-core Bluetooth game is exercised by these new tests. The existing
+Wi-Fi implementation is unchanged.
