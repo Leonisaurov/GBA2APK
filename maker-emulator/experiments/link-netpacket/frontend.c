@@ -1,4 +1,4 @@
-/* Two real libretro frontends through a private, connected local socketpair.
+/* Two real libretro frontends through a private local socketpair or loopback TCP.
  * Intended for the designated CC0 fixture only, not a public network service.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -11,6 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <arpa/inet.h>
+#include <netinet/tcp.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -19,7 +22,9 @@
 #define STEP_LIMIT 540U
 #define MAX_ROM (1024U * 1024U)
 static int role, wire, control;
-static bool fail, ready, saw_active, summary_ok, rom_rejected;
+static bool fail, ready, saw_active, summary_ok, rom_rejected, use_tcp;
+static unsigned char received[MAX_PACKET+4];
+static size_t have, expected;
 static size_t packets_out, packets_in, frames;
 static struct retro_netpacket_callback net;
 
@@ -88,14 +93,43 @@ static void send_cb(int flags, const void* data, size_t size, uint16_t dst) {
     }
     /* Buffer is intentionally fixed by kernel. Overload fails the run rather
        than dropping reliable bytes, allocating indefinitely, or blocking. */
-    int n = send(wire, data, size, MSG_DONTWAIT | MSG_NOSIGNAL);
-    if (n < 0 || (size_t)n != size) {
+    ssize_t n;
+    size_t wire_size=size;
+    if (use_tcp) {
+        uint32_t header=htonl((uint32_t)size);
+        struct iovec chunks[]={{.iov_base=&header,.iov_len=4},{.iov_base=(void*)data,.iov_len=size}};
+        struct msghdr message={.msg_iov=chunks,.msg_iovlen=2};
+        n=sendmsg(wire,&message,MSG_DONTWAIT|MSG_NOSIGNAL);
+        wire_size+=4;
+    } else n=send(wire,data,size,MSG_DONTWAIT|MSG_NOSIGNAL);
+    if (n < 0 || (size_t)n != wire_size) {
         fail = true;
         return;
     }
     ++packets_out;
 }
+static void recv_tcp(void) {
+    for (unsigned i=0; i<64 && !fail; ++i) {
+        size_t want=have<4?4:expected+4;
+        ssize_t n=recv(wire,received+have,want-have,MSG_DONTWAIT);
+        if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
+        if (n<0 && errno==EINTR) continue;
+        if (n<=0) { fail=true; break; }
+        have+=(size_t)n;
+        if (have==4) {
+            uint32_t header;
+            memcpy(&header,received,4);
+            expected=ntohl(header);
+            if (!expected || expected>MAX_PACKET) { fail=true; break; }
+        } else if (have>4 && have==expected+4) {
+            ++packets_in;
+            net.receive(received+4,expected,(uint16_t)(1-role));
+            have=expected=0;
+        }
+    }
+}
 static void recv_cb(void) {
+    if (use_tcp) { recv_tcp(); return; }
     unsigned char packet[MAX_PACKET];
     for (unsigned i=0; i<32 && !fail; ++i) {
         ssize_t n = recv(wire, packet, sizeof(packet), MSG_DONTWAIT | MSG_TRUNC);
@@ -170,9 +204,36 @@ static int endpoint(int which, int fd, int ctl, const unsigned char* rom, size_t
             packets_out > 100 && packets_in > 100 && !fail);
 }
 
+static int tcp_pair(int out[2]) {
+    int server=socket(AF_INET,SOCK_STREAM,0);
+    if (server<0) return -1;
+    struct sockaddr_in address={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+    socklen_t size=sizeof(address);
+    out[0]=out[1]=-1;
+    int ok=0;
+    if (bind(server,(const struct sockaddr*)&address,sizeof(address))==0 && listen(server,1)==0
+            && getsockname(server,(struct sockaddr*)&address,&size)==0) {
+        out[0]=socket(AF_INET,SOCK_STREAM,0);
+        if (out[0]>=0 && connect(out[0],(const struct sockaddr*)&address,size)==0) {
+            out[1]=accept(server,NULL,NULL);
+            int on=1;
+            ok=out[1]>=0 && setsockopt(out[0],IPPROTO_TCP,TCP_NODELAY,&on,sizeof(on))==0
+                         && setsockopt(out[1],IPPROTO_TCP,TCP_NODELAY,&on,sizeof(on))==0;
+        }
+    }
+    close(server);
+    if (!ok) for (unsigned i=0;i<2;++i) if (out[i]>=0) close(out[i]);
+    return ok?0:-1;
+}
+
 int main(int argc, char** argv) {
-    bool mismatch = argc == 3 && !strcmp(argv[2], "--different-rom");
-    if (argc != 2 && !mismatch) return 64;
+    if (argc<2 || argc>4) return 64;
+    bool mismatch=false;
+    for (int i=2;i<argc;++i) {
+        if (!strcmp(argv[i],"--tcp") && !use_tcp) use_tcp=true;
+        else if (!strcmp(argv[i],"--different-rom") && !mismatch) mismatch=true;
+        else return 64;
+    }
     FILE* file = fopen(argv[1], "rb");
     if (!file) return 65;
     unsigned char* rom=malloc(MAX_ROM);
@@ -181,7 +242,8 @@ int main(int argc, char** argv) {
     if (ferror(file) || n < 192 || n >= MAX_ROM-1 || !feof(file)) return 65;
     fclose(file);
     int pair[2], gate[2];
-    if (socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair) || socketpair(AF_UNIX,SOCK_SEQPACKET,0,gate)) return 66;
+    if ((use_tcp ? tcp_pair(pair) : socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair))
+        || socketpair(AF_UNIX,SOCK_SEQPACKET,0,gate)) return 66;
     for (unsigned i=0; i<2; ++i) {
         int buf = 1024 * 1024;
         if (setsockopt(pair[i],SOL_SOCKET,SO_SNDBUF,&buf,sizeof(buf))) return 66;
@@ -203,7 +265,8 @@ int main(int argc, char** argv) {
         int status;
         if (waitpid(children[i], &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) ok=false;
     }
-    if (ok) puts(mismatch ? "PASS exact ROM mismatch rejected before Link; both save markers preserved" :
-        "PASS cmd 78; real two-process Multi-Pak fixture; independent save backing; no Android/hardware claim");
+    if (ok) printf("PASS %s: %s\n",use_tcp?"framed localhost TCP":"Unix seqpacket",mismatch ?
+        "exact ROM mismatch rejected before Link; both save markers preserved" :
+        "cmd 78; real two-process Multi-Pak fixture; independent save backing; no Android/hardware claim");
     return !ok;
 }
