@@ -57,3 +57,28 @@ pending data from the live strip; flash contents do not change. The sequence
 does not restart the cartridge or manually mutate scanner state. Production
 should not force a scan or clear private scanner fields merely to report
 success early. No UI, camera, image decoder, or commercial card is involved.
+
+## Android result and emulation owner boundary (lab only)
+
+`ExperimentalEReaderSaf.picker()` creates a single-document
+`ACTION_OPEN_DOCUMENT` request with `CATEGORY_OPENABLE` and the local-only
+hint; the latter is not a trust boundary against third-party providers.
+`deliver()` accepts one content URI on RESULT_OK or cancels the outstanding
+session-local token; it does not keep or re-open the URI. It hands the stream
+to a non-UI, non-core executor and closes it after reading. Size is bounded
+even if provider metadata is missing or inaccurate. A moved, unavailable,
+revoked, or truncated document cannot reach the native queue. No manifest,
+camera/storage permissions, persisted URI grant, or private disk copy is
+required. A blocking provider retains the one reader slot until it returns;
+cancellation discards bytes rather than assuming every provider can be
+interrupted.
+
+Create one hand-off per core session; call `close()` before retiring that
+session. The owner alone drains at a safe emulation boundary. Import reads
+and hand-off are tested on the JVM; the SDK adapter is compiled, not run in
+Android. The hardened native host contrast separately checks a wrong-thread
+offer, one strip queued ahead, and a duplicate refusal while a prior offer
+is still pending, using the real GBA core. A successful offer signifies
+queued, not decoded or accepted by the guest; cancellation cannot retract a
+card already accepted by the owner. There is no Activity wiring, JNI glue,
+Player publishing, commercial cartridge, or Android end-to-end claim.

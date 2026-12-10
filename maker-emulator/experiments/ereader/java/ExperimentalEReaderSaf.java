@@ -3,7 +3,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import java.io.IOException;
-import java.io.InputStream;
 
 /** No production Activity, manifest permission, or JNI entry point calls this prototype. */
 final class ExperimentalEReaderSaf {
@@ -12,15 +11,21 @@ final class ExperimentalEReaderSaf {
         return new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*").putExtra(Intent.EXTRA_LOCAL_ONLY,true);
     }
-    /** Read off the UI/core owners. Caller must handle cancel. */
-    static byte[] read(Activity activity, Intent result) throws IOException {
-        Uri uri=result==null?null:result.getData();
-        if (uri==null || !"content".equals(uri.getScheme()) || result.getClipData()!=null)
-            throw new IOException("Elige un único documento raw local");
-        try (InputStream stream=activity.getContentResolver().openInputStream(uri)) {
-            return EReaderRaw.read(stream);
-        } catch (SecurityException denied) {
-            throw new IOException("No se pudo leer el documento elegido",denied);
+    /** Invoke from the Activity result handler with its original, session-local token. */
+    static void deliver(Activity activity, int resultCode, Intent result, long token,
+                        EReaderImportOwner handoff, java.util.concurrent.Executor reader) {
+        if (resultCode != Activity.RESULT_OK) {
+            handoff.cancel(token);
+            return;
         }
+        Uri uri = result == null ? null : result.getData();
+        if (uri == null || !"content".equals(uri.getScheme()) || result.getClipData() != null) {
+            // Invalid success is an error, distinct from a cancelled picker.
+            handoff.selected(token, Thread.currentThread(),
+                () -> { throw new IOException("Elige un único documento raw local"); }, reader);
+            return;
+        }
+        android.content.ContentResolver resolver = activity.getContentResolver();
+        handoff.selected(token, Thread.currentThread(), () -> resolver.openInputStream(uri), reader);
     }
 }

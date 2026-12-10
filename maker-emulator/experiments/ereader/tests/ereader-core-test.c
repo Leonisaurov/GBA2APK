@@ -6,6 +6,9 @@
 #include <mgba/gba/interface.h>
 #include <mgba/internal/gba/gba.h>
 #include <mgba-util/vfs.h>
+#ifdef CHECK_EREADER_OWNER
+#include "../native/ereader-lab-owner.h"
+#endif
 
 enum { CONTROL0 = 0x0e00ffb0, CONTROL1 = 0x0e00ffb1 };
 
@@ -96,6 +99,20 @@ static void serialByte(struct mCore* core, unsigned value) {
     }
 }
 
+#ifdef CHECK_EREADER_OWNER
+struct ForeignOffer {
+    pthread_t owner;
+    struct mCore* core;
+    const uint8_t* raw;
+    size_t size;
+};
+static void* foreignOffer(void* opaque) {
+    struct ForeignOffer* test = opaque;
+    assert(!EReaderLabOwnerOffer(test->owner, test->core, test->raw, test->size));
+    return NULL;
+}
+#endif
+
 static bool sequential(const char* first, const char* second) {
     struct mCore* core = openCore("PSAE");
     struct GBA* gba = core->board;
@@ -132,7 +149,17 @@ static bool sequential(const char* first, const char* second) {
     assert(!queueRaw(core, b, sizeof(b))); /* first pass still active */
 
     /* Exercise stock queue, not the previous lab's one-shot guard. */
+#ifdef CHECK_EREADER_OWNER
+    pthread_t owner = pthread_self(), foreign;
+    struct ForeignOffer test = {owner, core, b, sizeof(b)};
+    assert(!pthread_create(&foreign, NULL, foreignOffer, &test));
+    assert(!pthread_join(foreign, NULL));
+    assert(!r->cards[0].data);
+    assert(EReaderLabOwnerOffer(owner, core, b, sizeof(b)));
+    assert(!EReaderLabOwnerOffer(owner, core, a, sizeof(a)));
+#else
     GBACartEReaderQueueCard(gba, b, sizeof(b));
+#endif
     assert(r->cards[0].data && r->cards[0].size == sizeof(b));
     assert(r->dots[dot] == 1); /* enqueue does not replace current strip */
     core->busWrite8(core, CONTROL0, 0);

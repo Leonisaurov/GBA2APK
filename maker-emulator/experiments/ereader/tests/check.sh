@@ -16,11 +16,12 @@ cc -std=gnu11 -D_GNU_SOURCE -DENABLE_VFS -DENABLE_DIRECTORIES -DM_CORE_GBA -I"$w
 core_flags=(-std=gnu11 -D_GNU_SOURCE -DENABLE_VFS -DENABLE_DIRECTORIES -DM_CORE_GBA
     -I"$MGBA_SOURCE/include" -I"$MGBA_HOST/include")
 cc "${core_flags[@]}" tests/ereader-core-test.c "$MGBA_HOST/libmgba.a" -lm -o "$work/core-stock"
-cc "${core_flags[@]}" tests/ereader-core-test.c "$work/ereader-hardened.c" \
+cc "${core_flags[@]}" -DCHECK_EREADER_OWNER -pthread tests/ereader-core-test.c "$work/ereader-hardened.c" \
     "$MGBA_HOST/libmgba.a" -lm -o "$work/core-hardened"
 javac --release 8 -cp "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" -d "$work" \
-    java/*.java tests/EReaderRawTest.java tests/EReaderLocalFixture.java
+    java/*.java tests/EReaderRawTest.java tests/EReaderLocalFixture.java tests/EReaderImportOwnerTest.java
 java -cp "$work" com.gitsnup.mgbaandroid.EReaderRawTest
+java -cp "$work" com.gitsnup.mgbaandroid.EReaderImportOwnerTest
 
 # Author original, deliberately minimal raw test strips; neither is a retail card.
 python3 - "$work" <<'PYFIX'
