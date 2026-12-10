@@ -34,13 +34,25 @@ PHASES = frozenset((
     b"PLAYER_MENU_OPEN",b"LINK_MENU_OPEN",b"JOIN_FORM_OPEN",b"APP_RESUMED",
     b"CORE_OPEN",b"FIRST_CORE_FRAME",b"FIRST_CORE_BLUE",b"FIRST_CANVAS_FRAME",b"FIXTURE_BLUE_IN_CANVAS",
     b"FIXTURE_AMBER_IN_CANVAS",b"FIXTURE_GREEN_IN_CANVAS",b"FIXTURE_RED_IN_CANVAS",
+    b"HOST_BOUND",b"HOST_TCP_ACCEPTED",b"HOST_REMOTE_LOCAL",b"HOST_REMOTE_NOT_LOCAL",
+    b"HOST_TLS_BEGIN",b"HOST_TLS_VERIFIED",b"HOST_KEY_RSA",b"HOST_KEY_OTHER_TYPE",
+    b"HOST_CERT_SELECTED",b"HOST_PRIVATE_KEY_SELECTED",b"HOST_TOKEN_ACCEPTED",b"HOST_TOKEN_REJECTED",
+    b"GUEST_TRUST_CHECK",b"GUEST_PIN_VERIFIED",b"GUEST_PIN_MISMATCH",
 ))
+
+
+TLS_FAILURES=frozenset(
+    side+reason for side in (b"HOST_FAILURE_",b"GUEST_FAILURE_") for reason in
+    (b"CERT_EXPIRED",b"CERT_NOT_YET_VALID",b"CERT",b"KEY",b"SIGNATURE",
+     b"TIMEOUT",b"CONNECT",b"EOF",b"NO_CERT",b"SIGNATURE_SCHEME",
+     b"PROTOCOL",b"HANDSHAKE",b"TLS",b"OTHER")
+)
 
 
 def safe_link_phases(raw):
     # Wholesale logcat is intentionally forbidden; accept only complete authored lines.
     return list(dict.fromkeys(line.decode("ascii") for line in (raw or b"").splitlines()
-                             if line in PHASES))
+                             if line in PHASES or line in TLS_FAILURES))
 
 
 class Fail(RuntimeError):

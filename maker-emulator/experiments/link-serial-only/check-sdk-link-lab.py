@@ -144,6 +144,9 @@ class Lab(unittest.TestCase):
               b"TLS_VERIFIED\nSUBMIT\n")
         self.assertEqual(lab.safe_link_phases(data),["SUBMIT","WORKER_STARTED","TLS_VERIFIED"])
         self.assertEqual(lab.safe_link_phases(None),[])
+        self.assertEqual(lab.safe_link_phases(b"HOST_TLS_BEGIN\nHOST_FAILURE_KEY\n"
+                         b"GUEST_FAILURE_cert-date-private\nGUEST_FAILURE_CERT sentinel\nGUEST_TRUST_CHECK\n"),
+                         ["HOST_TLS_BEGIN","HOST_FAILURE_KEY","GUEST_TRUST_CHECK"])
 
     def test_route_probe_is_bounded_and_separate(self):
         class Shell:
