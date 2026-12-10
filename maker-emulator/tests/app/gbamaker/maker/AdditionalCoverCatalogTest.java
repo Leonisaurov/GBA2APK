@@ -51,9 +51,6 @@ public final class AdditionalCoverCatalogTest {
         check(find(index,"/private/Metroid Fusion.gba",null,0,"").isEmpty(),"no local paths allowed");
         check(!RetailCoverCatalog.validPath("Named_Logos/logo.png")&&!RetailCoverCatalog.validPath("Named_Boxarts/a/b.png"),
             "only three known artwork directories with one file segment");
-        List<String> hardware=CartridgePhotoCatalog.sources("BPES",0,false);
-        check(hardware.size()==2&&hardware.stream().allMatch(CartridgePhotoCatalog::allowed),"Gekkio remains a separate licensed photo source");
-        check(CartridgePhotoCatalog.sources("BPES",0,true).isEmpty(),"no stock PCB assumed for patches");
         System.out.println("PASS "+(live?"live index":"fixture")+" matches Esmeralda, Minish Cap, Metroid; exact regions/variants and bounded source policy.");
     }
 }

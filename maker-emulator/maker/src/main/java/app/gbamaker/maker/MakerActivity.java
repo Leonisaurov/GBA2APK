@@ -449,22 +449,15 @@ public final class MakerActivity extends Activity {
     private void showCoverRoutes(Prepared stage,String title,AlertDialog owner,Button search,
                                  CoverChoice result,Runnable chooseOwnImage,boolean offerOnline){
         if(!coverDialogActive(stage,owner))return;
-        String alias=stage.coverIdentity.suggestedQuery(title,stage.patch!=null);
-        String reference=CoverCatalogPolicy.referencePage(alias);
+        String reference=CoverCatalogPolicy.LAUNCHBOX;
         java.util.ArrayList<String> labels=new java.util.ArrayList<>();
         java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
         labels.add("Buscar carátulas y capturas en Libretro");
         actions.add(()->chooseRetailIndex(stage,title,owner,search,result,chooseOwnImage));
-        List<CoverCatalog.Cover> hardware=CoverCatalog.cartridgePhotos(stage.coverIdentity,stage.patch!=null);
-        if(!hardware.isEmpty()){
-            labels.add("GB Hardware Database · fotos de la placa");
-            actions.add(()->chooseCuratedSource(stage,title,owner,search,result,chooseOwnImage,hardware,
-                "Se cargarán 2 fotos de la placa española. Son imágenes reutilizables con atribución CC BY-SA 4.0, no carátulas."));
-        }
         if(reference!=null){
-            labels.add("Ver las portadas regionales en LaunchBox");
+            labels.add("Consultar LaunchBox en el navegador");
             actions.add(()->new AlertDialog.Builder(this).setTitle("Portadas de referencia")
-                .setMessage("LaunchBox muestra las variantes de España y Norteamérica. Se abrirá en tu navegador sin enviar tu ROM. "
+                .setMessage("Puedes buscar allí imágenes y ediciones. Se abrirá el catálogo en tu navegador sin enviar datos del juego. "
                     +"La ficha no concede permiso para incorporar la portada en una APK; solo puedes importar una imagen que tengas derecho a utilizar.")
                 .setNegativeButton("Volver",null)
                 .setPositiveButton("Abrir LaunchBox",(d,w)->{
@@ -554,15 +547,6 @@ public final class MakerActivity extends Activity {
                 });
                 progress.show();
             }).show();
-    }
-
-    private void chooseCuratedSource(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,
-                                     Runnable chooseOwnImage,List<CoverCatalog.Cover> covers,String explanation){
-        if(!coverDialogActive(stage,owner) || covers.isEmpty())return;
-        new AlertDialog.Builder(this).setTitle(covers.get(0).sourceLabel())
-            .setMessage(explanation+" No se envían tu ROM, su código, ruta ni huella.")
-            .setNegativeButton("Volver",null)
-            .setPositiveButton("Ver galería",(d,w)->showCoverGallery(stage,title,owner,search,result,chooseOwnImage,covers,null)).show();
     }
 
     private void chooseCover(Prepared stage,String suggested,AlertDialog owner,Button search,CoverChoice result,

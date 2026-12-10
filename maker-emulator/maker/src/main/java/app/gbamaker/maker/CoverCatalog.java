@@ -22,12 +22,11 @@ final class CoverCatalog {
         boolean privateCover(){return RetailCoverCatalog.allowed(image);}
         String sourceLabel(){
             if(privateCover())return "Libretro · arte del editor";
-            return CartridgePhotoCatalog.allowed(image)?"Game Boy Hardware Database":"Wikimedia Commons";
+            return "Wikimedia Commons";
         }
         String shortLicense(){
             if(privateCover())return "Arte de sus titulares";
-            return CartridgePhotoCatalog.LICENSE.equals(license)?"CC BY-SA 4.0":
-                license.contains("/publicdomain/")?"CC0":"CC BY 4.0";
+            return license.contains("/publicdomain/")?"CC0":"CC BY 4.0";
         }
         String name() { return title.startsWith("File:")?title.substring(5):title; }
         String attribution() {
@@ -99,18 +98,6 @@ final class CoverCatalog {
         for(RetailCoverCatalog.Entry e:RetailCoverCatalog.find(index.paths,title,alias,region,localCodeHint))
             covers.add(new Cover(e.title,e.url,e.page,"", "",e.credit(),"Imagen de la edición indicada, no implica permiso ni aprobación del editor."));
         return covers;
-    }
-
-    static List<Cover> cartridgePhotos(CoverIdentity identity,boolean patched){
-        List<Cover> photos=new ArrayList<>();
-        for(String url:CartridgePhotoCatalog.sources(identity.code,identity.revision,patched)){
-            boolean front=CartridgePhotoCatalog.FRONT.equals(url);
-            photos.add(new Cover("Esmeralda (España) · placa "+(front?"frontal":"trasera"),
-                url,CartridgePhotoCatalog.PAGE,CartridgePhotoCatalog.LICENSE,CartridgePhotoCatalog.AUTHOR,
-                "Fotografía de Game Boy Hardware Database. Imagen adaptada bajo CC BY-SA 4.0; la licencia aplica a esta imagen, no a otros contenidos de la APK.",
-                "Fotografía de la placa del cartucho. No es la portada ni la etiqueta del juego."));
-        }
-        return photos;
     }
 
     static byte[] thumbnail(Cover cover) throws IOException {
@@ -207,7 +194,7 @@ final class CoverCatalog {
     }
 
     private static byte[] request(String address,int cap,boolean json) throws IOException {
-        if(!(json?allowed(address,"commons.wikimedia.org","/w/api.php"):(CoverCatalogPolicy.thumbnail(address) || CartridgePhotoCatalog.allowed(address) || RetailCoverCatalog.allowed(address))))
+        if(!(json?allowed(address,"commons.wikimedia.org","/w/api.php"):(CoverCatalogPolicy.thumbnail(address) || RetailCoverCatalog.allowed(address))))
             throw new IOException("El catálogo devolvió una dirección no admitida.");
         HttpsURLConnection connection=(HttpsURLConnection)new URL(address).openConnection();
         connection.setInstanceFollowRedirects(false);
