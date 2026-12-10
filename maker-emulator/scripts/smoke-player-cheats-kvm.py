@@ -184,9 +184,7 @@ def imported_selection(dev,cht_name):
     dev.tap_player("Importar")
     dev.tap_player("Archivo RetroArch o mGBA")
     dev.tap_player("CodeBreaker")
-    dev.downloads()
-    dev.click(dev.finds(lambda n:dev.is_documents(n) and norm(n.get("text"))==norm(cht_name),
-                       label="synthetic CHT in Downloads"))
+    dev.click(dev.downloads(fixture_name=cht_name))
     dev.tap_player("Mostrar lista")
     dev.finds(dev.word("Trucos del archivo"),label="imported cheats chooser")
     # This is checked before any search edit or opening advanced filters.

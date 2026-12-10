@@ -191,6 +191,10 @@ class Device:
                                         ("la apk temporal ya no","pending-missing")):
                         if text.startswith(prefix):known.add(name)
                 elif self.is_documents(node):
+                    if self.is_downloads_root(node):known.add("downloads-root")
+                    if self.is_roots_button(node):known.add("roots-button")
+                    if text in ("recent","recientes"):known.add("recents-label")
+                    if text in ("downloads","descargas"):known.add("downloads-label")
                     if node.get("resource-id")=="android:id/button1" or node.get("resource-id","").endswith(":id/button_save"):
                         known.add("primary-enabled" if node.get("enabled")=="true" else "primary-disabled")
                     if self.is_title_editor(node):
@@ -203,15 +207,56 @@ class Device:
         state="unknown" if ime is None else "shown" if ime else "hidden"
         return f"focused={kind}, ime={state}, known-visible-states={flags}"
 
-    def downloads(self):
-        docs=self.is_documents
-        self.finds(docs,label="Android DocumentsUI")
-        self.click(self.finds(lambda n:docs(n) and n.get("enabled")=="true" and n.get("content-desc","") in
-                             ("Show roots","Mostrar raíces","Open navigation drawer","Abrir panel de navegación"),
-                             label="DocumentsUI roots drawer"))
-        self.click(self.finds(lambda n:docs(n) and fold(n.get("text")) in ("downloads","descargas") and
-                             not n.get("resource-id","").endswith(":id/toolbar_title"),
-                             label="Downloads root row"))
+    @staticmethod
+    def is_roots_button(node):
+        return (Device.is_documents(node) and node.get("enabled")=="true"
+                and node.get("content-desc","") in ("Show roots","Mostrar raíces",
+                    "Open navigation drawer","Abrir panel de navegación"))
+
+    @staticmethod
+    def is_downloads_root(node):
+        # AOSP RootItem binds its title to android.R.id.title. A toolbar
+        # header or file called Downloads is not a root-picker row.
+        return (Device.is_documents(node) and node.get("enabled")=="true"
+                and node.get("resource-id")=="android:id/title"
+                and node.get("class")=="android.widget.TextView"
+                and fold(node.get("text")) in ("downloads","descargas"))
+
+    def downloads(self, fixture_name=None):
+        def is_fixture(node):
+            return (fixture_name is not None and self.is_documents(node)
+                    and node.get("enabled")=="true"
+                    and fold(node.get("text"))==fold(fixture_name))
+
+        # Recents may already display the unique authored fixture. Likewise
+        # the roots drawer may already be open on a fresh picker. Check both
+        # before doing an unconditional toggle, using a single fresh tree.
+        first_node=self.finds_ordered((is_fixture,self.is_downloads_root,self.is_roots_button),
+                                      label="Downloads fixture, visible root or drawer button")
+        if is_fixture(first_node):return first_node
+        if self.is_roots_button(first_node):
+            self.click(first_node)
+            first_node=self.finds(self.is_downloads_root,label="Downloads root after drawer opened")
+        self.click(first_node)
+        if fixture_name is not None:
+            return self.finds(is_fixture,label="authored fixture after selecting Downloads")
+
+    def finds_ordered(self, predicates, *, label):
+        # Match by priority within one snapshot, not by XML traversal order.
+        # The picker navigation button can be visible while the drawer is open.
+        def visible(node):
+            return node.get("bounds","[0,0][0,0]")!="[0,0][0,0]"
+        deadline=time.monotonic()+26
+        while time.monotonic()<deadline:
+            try:
+                nodes=self.dump()
+                for predicate in predicates:
+                    item=next((node for node in nodes if visible(node) and predicate(node)),None)
+                    if item is not None:return item
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+                pass
+            time.sleep(.25)
+        raise AssertionError(f"Android UI element missing: {label}; {self.diagnostic()}")
 
     def exported(self,target):
         from shlex import quote
@@ -263,9 +308,7 @@ class Device:
 
 def import_fixture(dev,name):
     dev.tap("Elegir ROM .gba")
-    dev.downloads()
-    dev.click(dev.finds(lambda n:fold(n.get("text")) == fold(name)
-                        and "documentsui" in n.get("package","").lower()))
+    dev.click(dev.downloads(fixture_name=name))
     dev.see("Personalizar juego")
 
 
@@ -403,7 +446,33 @@ def self_test():
     assert ime_state(shown.replace("mInputShown=true","mInputShown=false")) is False
     for unknown in (None,"","mInputShown=true","prefix "+shown,shown+shown,shown.replace("true\r","trueExtra\r")):
         assert ime_state(unknown) is None
-    print("PASS fixture header/checksum, PNG fingerprint/carryover, default negatives; no Android ran")
+    def doc(text="", rid="", desc=""):
+        return ET.Element("node",{"text":text,"resource-id":rid,"content-desc":desc,
+                         "class":"android.widget.TextView","package":"com.android.documentsui",
+                         "enabled":"true","bounds":"[0,0][100,100]"})
+    root=doc("Downloads","android:id/title")
+    toolbar=doc("Downloads","com.android.documentsui:id/toolbar_title")
+    button=doc(desc="Show roots")
+    file=doc("MakerCoverTest.gba")
+    class PickerFixture(Device):
+        def __init__(self,*screens):
+            self.screens=iter(screens)
+            self.screen=(400,720)
+            self.clicks=[]
+        def dump(self):
+            return next(self.screens)
+        def click(self,node):
+            self.clicks.append(node)
+    already=PickerFixture([button,toolbar,file])
+    assert already.downloads(fixture_name="MakerCoverTest.gba") is file and not already.clicks
+    open_drawer=PickerFixture([button,toolbar,root],[file])
+    assert open_drawer.downloads(fixture_name="MakerCoverTest.gba") is file and open_drawer.clicks==[root]
+    closed_drawer=PickerFixture([toolbar,button],[toolbar,root],[file])
+    assert closed_drawer.downloads(fixture_name="MakerCoverTest.gba") is file
+    assert closed_drawer.clicks==[button,root] and not Device.is_downloads_root(toolbar)
+    export=PickerFixture([toolbar,button],[toolbar,root])
+    assert export.downloads() is None and export.clicks==[button,root]
+    print("PASS fixture header/checksum, PNG fingerprint/carryover, default negatives, SAF routing; no Android ran")
 
 
 def main():
