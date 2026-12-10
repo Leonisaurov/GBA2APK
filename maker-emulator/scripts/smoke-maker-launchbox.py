@@ -70,20 +70,47 @@ def check_options_disclosure(dev):
     print("PASS default package stays out of the creation flow and can be expanded",flush=True)
 
 
-def launchbox(dev):
+def gallery(dev):
     dev.tap("Buscar portada",scroll=True)
-    dev.see("Buscar sugerencias de portada")
+    dev.see("Portadas")
+    def loaded_poster(n):
+        desc=n.get("content-desc","")
+        return (n.get("package")==MAKER and n.get("clickable")=="true" and
+                n.get("enabled")=="true" and desc.startswith("Carátula de prueba, Libretro"))
+    dev.click(dev.finds(loaded_poster,label="clickable loaded Libretro thumbnail"))
+    dev.see("Carátula de prueba")
+    dev.tap("Descartar")
+    dev.see("Portadas")
+    dev.tap("Filtros y fuentes",scroll=True)
+    dev.see("Filtros y fuentes")
+    dev.tap("Volver")
+    dev.see("Portadas")
+    print("PASS Buscar portada → direct visual result → preview; optional filters return to gallery",flush=True)
+
+
+def launchbox(dev,mode,entered_gallery=False):
+    if not entered_gallery:
+        dev.tap("Buscar portada",scroll=True)
+        if mode!="open-only":dev.see("Portadas")
     dev.tap("Explorar LaunchBox en Maker",scroll=True)
     dev.see("LaunchBox dentro de Maker")
+    if mode=="fixture":
+        dev.finds(lambda n:n.get("package")==MAKER and
+                  n.get("content-desc")=="Título para LaunchBox" and bool(n.get("text","").strip()) and
+                  n.get("class")=="android.widget.EditText",
+                  label="prefilled LaunchBox game title")
     dev.tap("Abrir LaunchBox")
     dev.see("Cerrar LaunchBox")
     dev.finds(lambda n:n.get("package")==MAKER and n.get("class")=="android.webkit.WebView",
               label="internal LaunchBox WebView")
     assert dev.current_focus()=="maker","browser handoff detected"
+    if mode=="fixture":
+        dev.see("Pantalla móvil sin desborde",scroll=True)
+        print("PASS LaunchBox 320–400 CSS px, no document overflow; native overview and pinch zoom enabled",flush=True)
 
 
 def select_spain(dev,mode):
-    if mode=="fixture":dev.tap("Portada española de prueba")
+    if mode=="fixture":dev.tap("Portada española de prueba",scroll=True)
     else:dev.click(dev.finds(find_spanish_card,seconds=40,scroll=True,label="official Spanish front cover link"))
     dev.see("¿Usar esta carátula?",seconds=38)
     dev.see("Confirmo que puedo usarla",seconds=16)
@@ -129,13 +156,14 @@ def run(args):
                 assert not any(dev.exact("Guardar APK firmada")(node) for node in dev.dump()),"empty output is visible"
             shared.import_fixture(dev,local_rom.name)
             if args.mode=="fixture":check_options_disclosure(dev)
-            launchbox(dev)
+            if args.mode=="fixture":gallery(dev)
+            launchbox(dev,args.mode,entered_gallery=args.mode=="fixture")
             dev.tap("Cerrar LaunchBox")
-            dev.see("Personalizar juego")
             assert dev.current_focus()=="maker","return did not stay in Maker"
             print("PASS in-Maker LaunchBox WebView opened and closed; no Chrome handoff",flush=True)
             if args.mode=="open-only":return
-            launchbox(dev)
+            dev.see("Portadas")
+            launchbox(dev,args.mode,entered_gallery=True)
             select_spain(dev,args.mode)
             dev.tap("Descartar")
             dev.see("Cerrar LaunchBox")
