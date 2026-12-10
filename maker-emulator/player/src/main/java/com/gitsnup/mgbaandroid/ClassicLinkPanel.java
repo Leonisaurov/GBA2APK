@@ -35,6 +35,41 @@ final class ClassicLinkPanel {
     private ClassicAsyncChannel current;
     private AlertDialog dialog;
     private boolean retired;
+    private Boolean fixtureMode;
+    private boolean fixture(){
+        if(fixtureMode!=null)return fixtureMode;
+        fixtureMode=false;
+        try{
+            android.content.pm.ApplicationInfo info=activity.getPackageManager().getApplicationInfo(
+                activity.getPackageName(),PackageManager.GET_META_DATA);
+            if((info.flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0 || info.metaData==null ||
+                !info.metaData.getBoolean("app.gbamaker.LAB_CLASSIC_FIXTURE",false))return false;
+            java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
+            try(InputStream in=activity.getAssets().open("game.gba")){
+                byte[] b=new byte[1024];int n,total=0;
+                while((n=in.read(b))!=-1){total+=n;if(total>2048)return false;md.update(b,0,n);}
+            }
+            StringBuilder sum=new StringBuilder();
+            for(byte v:md.digest())sum.append(String.format(java.util.Locale.ROOT,"%02x",v&255));
+            String hex=sum.toString();
+            fixtureMode=hex.equals("9fda6f78ffa4cf66df645b1be965a6dc83e9b47cda3b79c9ba6d7c62c2471ac6")||
+                hex.equals("aac40a2624be81284c252f0df1070fb19f4530a292a6d6a2466929f9938e60da");
+        }catch(Exception unavailable){fixtureMode=false;}
+        return fixtureMode;
+    }
+    private void fixtureMark(String phase){if(fixture())android.util.Log.i("MakerClassicPlayer",phase);}
+    private String fixtureInvite() throws IOException {
+        File f=new File(activity.getFilesDir(),"ci-invite-in");
+        try(InputStream in=new FileInputStream(f)){
+            if(!f.delete())throw new IOException();
+            byte[] bytes=new byte[80];
+            try{
+                new DataInputStream(in).readFully(bytes);
+                if(in.read()!=-1)throw new IOException();
+                return new String(bytes,java.nio.charset.StandardCharsets.US_ASCII);
+            }finally{Arrays.fill(bytes,(byte)0);}
+        }
+    }
     ClassicLinkPanel(Activity activity,BooleanSupplier live,Peer peer){
         this.activity=activity;this.live=live;this.peer=peer;ui=new HandlerThreadlessUi(activity);
     }
@@ -94,10 +129,14 @@ final class ClassicLinkPanel {
     private void askCode(BluetoothDevice device){
         EditText entry=new EditText(activity);
         entry.setSingleLine(true);
+        entry.setEnabled(!fixture());
         entry.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Invitación Bluetooth")
             .setView(entry).setNegativeButton("Cancelar",null).setPositiveButton("Conectar",(d,w)->{
-                String code=entry.getText().toString().trim();entry.setText("");
+                final String code;
+                try{code=fixture()?fixtureInvite():entry.getText().toString().trim();}
+                catch(IOException missing){message("Invitación de prueba no disponible.");return;}
+                entry.setText("");
                 try{byte[][] checked=ClassicPeerTls.decode(code);Arrays.fill(checked[1],(byte)0);}
                 catch(IllegalArgumentException bad){message("Invitación Bluetooth inválida.");return;}
                 start(device,false,code);
@@ -140,10 +179,11 @@ final class ClassicLinkPanel {
                     current=accepted;
                     Toast.makeText(activity,"Bluetooth autorizado. Abre Link dentro del juego.",Toast.LENGTH_SHORT).show();
                     peer.paired(host?0:1,accepted);
+                    fixtureMark("PLAYER_CLASSIC_CHANNEL_ACCEPTED");
                 });
             }catch(Exception rejected){
                 if(channel!=null)channel.close();
-                ui.post(()->{if(pending==a){cancel();if(usable())message("No se autorizó o no se pudo conectar por Bluetooth.");}});
+                ui.post(()->{if(pending==a){fixtureMark("PLAYER_CLASSIC_ATTEMPT_ENDED");cancel();if(usable())message("No se autorizó o no se pudo conectar por Bluetooth.");}});
             }
         }).start();
     }
@@ -155,7 +195,14 @@ final class ClassicLinkPanel {
         ui.post(()->{
             if(pending!=a||!usable())return;
             TextView text=new TextView(activity);
-            text.setText(code);text.setTextIsSelectable(true);text.setPadding(22,22,22,22);
+            if(fixture()){
+                try(OutputStream out=activity.openFileOutput("ci-invite-out",Activity.MODE_PRIVATE)){
+                    out.write(code.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                }catch(IOException fault){cancel();message("No se preparó la invitación de prueba.");return;}
+                text.setText("Invitación de laboratorio preparada.");
+                fixtureMark("PLAYER_CLASSIC_INVITE_READY");
+            }else{text.setText(code);text.setTextIsSelectable(true);}
+            text.setPadding(22,22,22,22);
             secureDialog(new AlertDialog.Builder(activity).setTitle("Comparte la invitación fuera de Bluetooth")
                 .setView(text).setNegativeButton("Cancelar",(d,w)->cancel())
                 .setOnCancelListener(d->cancel()).create());
@@ -171,8 +218,8 @@ final class ClassicLinkPanel {
             catch(SecurityException changed){completed.countDown();return;}
             AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Autorizar Link Bluetooth")
                 .setMessage("¿Conectar con "+name+"?")
-                .setNegativeButton("Rechazar",null)
-                .setPositiveButton("Autorizar",(d,w)->yes.set(true)).create();
+                .setNegativeButton("Rechazar",(d,w)->fixtureMark("PLAYER_CLASSIC_DENIED_TAP"))
+                .setPositiveButton("Autorizar",(d,w)->{yes.set(true);fixtureMark("PLAYER_CLASSIC_APPROVED_TAP");}).create();
             popup.setOnDismissListener(d->completed.countDown());showDialog(popup);
         });
         try{return completed.await(20,TimeUnit.SECONDS)&&yes.get()&&!a.closed.get();}
@@ -190,6 +237,8 @@ final class ClassicLinkPanel {
     private void hideDialog(){if(dialog!=null){dialog.dismiss();dialog=null;}}
     private void cancel(){
         Attempt a=pending;pending=null;hideDialog();
+        if(fixture())for(String name:new String[]{"ci-invite-out","ci-invite-in"})
+            new File(activity.getFilesDir(),name).delete();
         if(a!=null)a.cancel();
     }
     void destroy(){

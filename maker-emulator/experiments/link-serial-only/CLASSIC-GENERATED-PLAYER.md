@@ -43,3 +43,25 @@ freshly assembled synthetic role cartridges. No user or retail asset.
 This result would cover generated Player UX + native serial in two AVDs,
 not a commercial game, Android hardware Bluetooth, or a Maker release.
 The previously verified instrumented APK and host tests are independent.
+
+## Reproducible disposable CI gate
+
+On the isolated candidate branch, dispatch
+`maker-bluetooth-classic-preflight.yml -f generated_player=true` once.
+The same workflow's existing stock permission/discovery/bond steps
+prepare the two AVDs, with Wi-Fi and mobile data disabled. It then installs
+two freshly generated, separately signed lab APKs at the exact Player
+entry point. The gate uses the real options/Bluetooth tile, role chooser,
+paired-device row, Android Nearby Devices prompt, guest Connect, and host
+Rechazar/Autorizar controls. It requires rejection with no accepted-channel
+marker, then uses a fresh invitation; it checks both games' real blue,
+amber, and green screen signatures and quick-save affordance after
+disconnect. It is not run until a maintainer dispatches the opt-in.
+
+Only this workflow's disposable debug fixtures permit private run-as
+transfer of the invitation. The Player checks both the special metadata
+and exact SHA-256 of one of the two synthetic role ROMs before this handoff
+is available. The code is never put on screen, in the command line or logs
+by this variant, and is removed on both sides as it is consumed. This test
+plumbing neither approves the connection nor starts either game for the
+operator. It does not change the public Player manifest or make a release.

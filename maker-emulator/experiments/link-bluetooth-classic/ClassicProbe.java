@@ -6,6 +6,11 @@ import android.bluetooth.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.os.*;
+import android.graphics.Insets;
+import android.graphics.Rect;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
 import android.util.Log;
 import android.widget.*;
 import java.io.*;
@@ -13,25 +18,40 @@ import java.security.SecureRandom;
 import java.util.*;
 
 public final class ClassicProbe extends Activity {
-    private static final String TAG="MakerClassicLab", HOST="MakerClassicLab-Host";
+    private static final String TAG="MakerClassicLab", HOST="MakerClassicLab-Host", GUEST="MakerClassicLab-Guest";
     private static final UUID SERVICE=UUID.fromString("a144cfa4-c535-4fc1-b144-3ea0e14e1067");
     private static final String[] PERMISSIONS={Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_ADVERTISE};
     private static final int ENABLE=1,VISIBLE=2,GRANT=3;
+    private static final String ENABLE_TITLE="2. Encender Bluetooth";
+    private static final String NEARBY_TITLE="1. Permisos de dispositivos cercanos";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Map<String,BluetoothDevice> matches=new HashMap<>();
     private BluetoothAdapter adapter;
     private LinearLayout form;
     private TextView status;
-    private boolean inquiry, registered;
+    private Button nearby;
+    private boolean inquiry, registered, requestingNearby, nearbyArmed;
     private long scanEpoch;
     private Attempt active;
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        // API 35 is edge-to-edge. Keep actual pointer hit boxes out of the
+        // status/nav bars; a visible UIAutomator node alone doesn't ensure this.
+        getWindow().setDecorFitsSystemWindows(false);
         ScrollView scroll=new ScrollView(this);
+        scroll.setContentDescription("maker_classic_probe_scroll");
+        scroll.setClipToPadding(true);
+        scroll.setOnApplyWindowInsetsListener((view, window)->{
+            Insets safe=window.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            int margin=Math.round(12*getResources().getDisplayMetrics().density);
+            view.setPadding(safe.left+margin,safe.top+margin,safe.right+margin,safe.bottom+margin);
+            return WindowInsets.CONSUMED;
+        });
         form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(form);setContentView(scroll);
+        scroll.addView(form);setContentView(scroll);scroll.requestApplyInsets();
         status=new TextView(this);form.addView(status);
         BluetoothManager manager=getSystemService(BluetoothManager.class);
         adapter=manager==null?null:manager.getAdapter();
@@ -39,10 +59,23 @@ public final class ClassicProbe extends Activity {
             mark("NO_CLASSIC_ADAPTER");return;
         }
         mark("CLASSIC_ADAPTER_PRESENT");
-        button("1. Permisos de dispositivos cercanos",()->requestPermissions(PERMISSIONS,GRANT));
-        button("2. Encender Bluetooth",()->{
-            if(adapter.isEnabled())mark("ADAPTER_ON");
-            else startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),ENABLE);
+        // Keep the successfully exercised enable row as one stable hit box.
+        // First touch demonstrates denial; another explicit touch requests
+        // access. Never call the framework request on the first touch.
+        Button heading=button("Prueba de permisos y Bluetooth",()->{});
+        heading.setEnabled(false);
+        heading.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        nearby=button(ENABLE_TITLE,this::advanceAdapter);
+        nearby.setContentDescription("maker_classic_nearby_request");
+        nearby.setOnTouchListener((view,event)->{
+            if(!nearbyArmed)return false;
+            switch(event.getActionMasked()){
+                case MotionEvent.ACTION_DOWN: Log.i(TAG,"NEARBY_POINTER_DOWN");break;
+                case MotionEvent.ACTION_UP: Log.i(TAG,"NEARBY_POINTER_UP");break;
+                case MotionEvent.ACTION_CANCEL: Log.i(TAG,"NEARBY_POINTER_CANCEL");break;
+                default: break;
+            }
+            return false;
         });
         button("Anfitrión: visible en la radio",()->{
             if(!adapter.setName(HOST)){mark("HOST_NAME_FAILED");return;}
@@ -50,9 +83,12 @@ public final class ClassicProbe extends Activity {
             i.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,120);
             startActivityForResult(i,VISIBLE);
         });
-        button("Anfitrión: abrir servidor RFCOMM",()->start(true));
+        button("Anfitrión: verificar vínculo",()->readBond(GUEST));
+        button("Invitado: verificar vínculo",()->readBond(HOST));
+        button("Invitado: nombre de prueba",()->mark(adapter.setName(GUEST)?"GUEST_NAME_SET":"GUEST_NAME_FAILED"));
         button("Invitado: buscar anfitrión",this::scan);
         button("Invitado: emparejar anfitrión",this::bond);
+        button("Anfitrión: abrir servidor RFCOMM",()->start(true));
         button("Invitado: probar conexión RFCOMM",()->start(false));
         button("Cerrar sesión de prueba",()->{stop();mark("STOPPED");});
         IntentFilter f=new IntentFilter(BluetoothDevice.ACTION_FOUND);
@@ -62,21 +98,74 @@ public final class ClassicProbe extends Activity {
         registered=true;
     }
 
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN && nearby!=null && nearbyArmed && !permitted()){
+            Rect bounds=new Rect();
+            if(nearby.isShown() && nearby.getGlobalVisibleRect(bounds)){
+                int[] position=new int[2];
+                nearby.getRootView().getLocationOnScreen(position);
+                bounds.offset(position[0],position[1]);
+                boolean inside=bounds.contains((int)event.getRawX(),(int)event.getRawY());
+                Log.i(TAG,inside?"NEARBY_ACTIVITY_DOWN_INSIDE":"NEARBY_ACTIVITY_DOWN_OTHER");
+            }else Log.i(TAG,"NEARBY_ACTIVITY_TARGET_HIDDEN");
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
     private void mark(String text){status.setText(text);Log.i(TAG,text);}
     private boolean permitted(){
         for(String p:PERMISSIONS)if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED)return false;
         return true;
     }
-    private void button(String title,Runnable task){
+    private Button button(String title,Runnable task){
         Button b=new Button(this);b.setAllCaps(false);b.setText(title);form.addView(b);
         b.setOnClickListener(v->{
-            if(!title.startsWith("1.")&&!permitted()){mark("PERMISSIONS_REQUIRED");return;}
+            if(v!=nearby&&!permitted()){mark("PERMISSIONS_REQUIRED");return;}
             try{task.run();}catch(SecurityException denied){mark("PERMISSION_REJECTED");}
         });
+        return b;
+    }
+    private void advanceAdapter(){
+        if(!permitted()){
+            if(nearbyArmed){requestNearby();return;}
+            nearbyArmed=true;
+            nearby.setText(NEARBY_TITLE);
+            mark("PERMISSIONS_REQUIRED");
+            return;
+        }
+        if(adapter.isEnabled())mark("ADAPTER_ON");
+        else startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),ENABLE);
+    }
+    private void requestNearby(){
+        Log.i(TAG,"NEARBY_CLICK_RECEIVED");
+        if(requestingNearby){Log.i(TAG,"NEARBY_DUPLICATE_BLOCKED");return;}
+        if(permitted()){Log.i(TAG,"NEARBY_ALREADY_GRANTED");return;}
+        Log.i(TAG,hasWindowFocus()?"NEARBY_CLICK_FOCUSED":"NEARBY_CLICK_UNFOCUSED");
+        requestingNearby=true;
+        try{
+            requestPermissions(PERMISSIONS,GRANT);
+            Log.i(TAG,"NEARBY_DISPATCH_RETURNED");
+        }catch(SecurityException | IllegalArgumentException e){
+            requestingNearby=false;
+            Log.i(TAG,"NEARBY_DISPATCH_REJECTED");
+            mark("PERMISSION_REJECTED");
+        }
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(requestingNearby)Log.i(TAG,focused?"NEARBY_FOCUS_RETURNED":"NEARBY_FOCUS_LEFT");
     }
     @Override public void onRequestPermissionsResult(int n,String[] p,int[] results){
         super.onRequestPermissionsResult(n,p,results);
-        if(n==GRANT)mark(permitted()?"PERMISSIONS_GRANTED":"PERMISSIONS_DENIED");
+        if(n!=GRANT)return;
+        requestingNearby=false;
+        if(p.length==0 || results.length==0)Log.i(TAG,"NEARBY_RESULT_EMPTY");
+        else if(p.length!=PERMISSIONS.length || p.length!=results.length)
+            Log.i(TAG,"NEARBY_RESULT_PARTIAL");
+        else Log.i(TAG,"NEARBY_RESULT_COMPLETE");
+        boolean granted=permitted();
+        if(granted){nearbyArmed=false;nearby.setText(ENABLE_TITLE);}
+        mark(granted?"PERMISSIONS_GRANTED":"PERMISSIONS_DENIED");
     }
     @Override public void onActivityResult(int n,int result,Intent data){
         super.onActivityResult(n,result,data);
@@ -119,6 +208,19 @@ public final class ClassicProbe extends Activity {
             matches.clear();mark("DISCOVERY_TIMEOUT");
         },25000);
     }
+    private void readBond(String expected){
+        if(!adapter.isEnabled()){mark("BOND_READ_ADAPTER_OFF");return;}
+        Set<BluetoothDevice> bonds=adapter.getBondedDevices();
+        if(bonds.isEmpty()){mark("BOND_READ_EMPTY");return;}
+        if(bonds.size()==1){
+            BluetoothDevice d=bonds.iterator().next();
+            if(expected.equals(d.getName()) && d.getBondState()==BluetoothDevice.BOND_BONDED){
+                mark(expected.equals(HOST)?"BOND_READ_HOST":"BOND_READ_GUEST");
+                return;
+            }
+        }
+        mark("BOND_READ_UNEXPECTED");
+    }
     private void bond(){
         BluetoothDevice p=peer();
         if(inquiry||p==null){mark("SCAN_FOR_ONE_PEER_FIRST");return;}
@@ -139,11 +241,17 @@ public final class ClassicProbe extends Activity {
             object=null;
         }
     }
+    private BluetoothDevice expectedBond(String name){
+        Set<BluetoothDevice> bonds=adapter.getBondedDevices();
+        if(bonds.size()!=1)return null;
+        BluetoothDevice d=bonds.iterator().next();
+        return name.equals(d.getName()) && d.getBondState()==BluetoothDevice.BOND_BONDED?d:null;
+    }
     private void start(boolean host){
         if(active!=null||inquiry){mark("BUSY");return;}
         if(!adapter.isEnabled()){mark("ADAPTER_NOT_ON");return;}
-        BluetoothDevice p=peer();
-        if(!host&&(p==null||p.getBondState()!=BluetoothDevice.BOND_BONDED)){
+        final BluetoothDevice p=expectedBond(host?GUEST:HOST);
+        if(p==null || (!host && !p.equals(peer()))){
             mark("BOND_REQUIRED");return;
         }
         final Attempt a=new Attempt();active=a;
@@ -159,8 +267,9 @@ public final class ClassicProbe extends Activity {
                     try(BluetoothServerSocket socket=a.own(adapter.listenUsingRfcommWithServiceRecord("Maker Classic Lab",SERVICE))){
                         stage(a,"RFCOMM_LISTENING");
                         try(BluetoothSocket peerSocket=a.own(socket.accept(85000))){
-                            if(peerSocket.getRemoteDevice().getBondState()!=BluetoothDevice.BOND_BONDED)
-                                throw new IOException("Unbonded peer");
+                            BluetoothDevice remote=peerSocket.getRemoteDevice();
+                            if(!p.equals(remote) || remote.getBondState()!=BluetoothDevice.BOND_BONDED)
+                                throw new IOException("Unexpected peer bond");
                             stage(a,"RFCOMM_ACCEPTED_BONDED");
                             finalStatus="RFCOMM_BYTES_MISMATCH_OR_IO";
                             ProbeProtocol.server(new DataInputStream(peerSocket.getInputStream()),

@@ -15,6 +15,11 @@ sed -e 's/android:versionName="\([^"]*\)"/android:versionName="\1-lab"/' \
     -e '/<uses-permission android:name="android.permission.VIBRATE"/a\    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>' \
     -e '/<activity android:name/i\        <meta-data android:name="app.gbamaker.LAB_CLASSIC_LINK" android:value="true"/>' \
     "$root/player/src/main/AndroidManifest.xml" > "$temp/manifest.xml"
+if [[ "${MAKER_BT_GENERATED_CI:-0}" == 1 ]]; then
+    [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${MAKER_BT_CLASSIC_DISPOSABLE:-0}" == 1 ]] || exit 64
+    sed -i -e 's/<application /<application android:debuggable="true" /' \
+      -e '/<activity android:name/i\        <meta-data android:name="app.gbamaker.LAB_CLASSIC_FIXTURE" android:value="true"/>' "$temp/manifest.xml"
+fi
 mapfile -d '' src < <(find "$root/player/src/main/java" "$root/shared/src/main/java" -name '*.java' -print0)
 java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$jar" -d "$temp/cls" "${src[@]}"
 mapfile -d '' code < <(find "$temp/cls" -name '*.class' -print0)

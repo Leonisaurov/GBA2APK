@@ -80,7 +80,9 @@ After both boot and are unlocked, restrict actions to their exact serials:
     done
 
 In each exact guest UI, first try the Bluetooth button without granting
-permission; it must report `PERMISSIONS_REQUIRED`. Approve Nearby Devices
+permission; it must report `PERMISSIONS_REQUIRED` and change the label of
+that same button to request Nearby Devices. Tap the relabeled button, then
+approve Nearby Devices
 in the OS dialog and enable via the standard system prompt. Set *host*
 discoverable via its button and approve the system's timed prompt. On the
 *guest*, start Classic discovery and wait for `DISCOVERY_ONE_PEER`.
@@ -114,7 +116,7 @@ Interpretation:
 Use the local Android run or one operator-driven remote KVM run; this
 repository change deliberately does not register or dispatch a workflow.
 
-## Manual CI: topology and adapters only
+## Manual CI: topology and adapters by default
 
 Use **Maker Bluetooth Classic topology (manual, no artifacts)**, or
 `gh workflow run maker-bluetooth-classic-preflight.yml --ref BRANCH` once the
@@ -126,8 +128,15 @@ no APK, permission grants or secrets from a user and destroys the temporary
 AVDs, APK and signer. Unknown netsim formats or missing AVD/Classic evidence
 fail as inconclusive, not as an assertion that Bluetooth cannot work.
 
-A green run **does not** cover discovery, OS pairing or RFCOMM. Those
-remain the separate operator-driven experiment above.
+A default green run **does not** cover discovery, OS pairing or RFCOMM.
+An explicit `permission_pair: true` dispatch adds scoped interactions with
+stock permission, detectability and pairing prompts on the two disposable
+API 35 guests. It checks denial before permission, actual Classic inquiry,
+empty bonds before pairing, and exact positive readback on **both** sides
+via `BluetoothAdapter.getBondedDevices` and `BOND_BONDED`. It never opens
+RFCOMM. Unknown UI formats fail the tier as inconclusive; do not use
+blind-coordinate taps, silent permission grants or hidden pairing APIs to
+work around them.
 
 
 The SDK may include `netsimd` but omit `netsim`. In that case the
@@ -138,3 +147,50 @@ installed SDK declares `NetsimCliUi`, the run requests it only on its
 temporary AVD launches. The client must query that daemon successfully;
 no cross-version compatibility is presumed. Readable adapters are reported
 independently, but that is not a substitute for a same-daemon inventory.
+
+If the Nearby prompt is not found, read the fixed `nearby_trace` markers:
+no click means input was not delivered to the probe handler; a click and
+dispatch without callback distinguishes a pending framework request from a
+completed empty/partial/denied callback. Focus loss is corroboration only,
+not evidence of consent. No marker replaces the validated stock Allow tap
+and the app's immediate checks of all three permissions.
+
+For the Nearby request button specifically, the API 35 lab keeps its
+scrollable form inside real system-bar/cutout insets. The harness requires
+one fully contained app-owned button at the same physical target in two
+fresh UI reads. It applies a normal touch and requires app-side DOWN, UP,
+and click evidence before waiting on Android's stock permission dialog.
+
+If the unique Nearby target receives no first pointer event, the lab permits
+one 120 ms stationary touchscreen press on that same re-attested control.
+It refuses to retry after any observed button touch/cancel, click, dispatch
+or result. The app can distinguish a DOWN that reached its window inside
+or outside the button; no raw event geometry is published.
+
+The second request now uses the same Android Button/view and physical row
+as the first proven negative touch. The first touch only checks access and
+relabels the button. The second touch alone dispatches the Nearby request;
+Stock Allow still owns the effective grant.
+
+Run 48643683075 confirmed shared-scene and both adapters, then a valid
+host permission-required check. Both attempt commands ran; the final trace
+contained activity-level DOWN inside the target geometry, but no button
+DOWN, click, or framework dispatch. The trace was deduplicated and does not
+identify which individual injection reached the activity. This is not an
+OS permission denial, a pairing failure or a verified fix. The first tap's
+trace is now reported separately, and the request lookup requires the same
+computed point as the first, known-good negative touch.
+
+### Optional tier 3: secure Classic RFCOMM
+
+Run [48646870617](https://github.com/Leonisaurov/GBA2APK/actions/runs/48646870617)
+verified both stock permission/enable paths, host discoverability, inquiry,
+both named pairing prompts, and bilateral bond readback. It did not connect
+a socket. On a disposable workflow run, set `secure_rfcomm: true` to repeat
+tiers 1/2 and then open the secure RFCOMM listener on the host. The command
+waits for the listener before allowing the guest to connect, checks the
+exact expected single bonded peer at both socket boundaries, and requires
+both nonce transcript success markers. Wi-Fi and cellular data remain off.
+No insecure fallback, payload logging or additional Android permission is
+introduced. This is still the standalone diagnostic; it does not validate
+physical radios, Bluetooth gamepads, Maker integration or GBA Link.
