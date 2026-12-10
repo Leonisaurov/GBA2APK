@@ -1,4 +1,5 @@
 #include "direct.h"
+#include "direct_motion.h"
 #include <mgba/core/config.h>
 #include <mgba/internal/gba/cheats.h>
 #include <mgba/core/core.h>
@@ -19,6 +20,7 @@
 struct Direct {
     struct mCore *core;
     char *path;
+    struct DirectMotion motion;
     struct mCheatSet *cheats[DIRECT_CHEAT_SLOTS];
     bool cheat_locked;
     unsigned char romSha1[20];
@@ -285,6 +287,7 @@ struct Direct *direct_open(const char *path, const char **error) {
     c->checksum(c,d->romSha1,mCHECKSUM_SHA1);
     (void)mCoreAutoloadSave(c);
     c->reset(c);
+    direct_motion_bind(&d->motion,c);
     if(direct_solar_level(d)>=0) {
         d->solar_source.readLuminance=solar_read;
         c->setPeripheral(c,mPERIPH_GBA_LUMINANCE,&d->solar_source);
@@ -437,4 +440,9 @@ int direct_load(struct Direct *d,int slot) {
     }
     free(body);
     return result;
+}
+
+int direct_motion_kind(struct Direct *d){return d?d->motion.kind:0;}
+int direct_motion_submit(struct Direct *d,int x,int y,int z){
+    return d?direct_motion_inputs(&d->motion,x,y,z):-1;
 }

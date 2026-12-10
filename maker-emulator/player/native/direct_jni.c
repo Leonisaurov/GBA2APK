@@ -47,3 +47,14 @@ JNIEXPORT jint JNICALL CLS(nativeCheat)(JNIEnv *env,jclass type,jlong ptr,jint i
     if(raw)(*env)->ReleaseStringUTFChars(env,lines,raw);
     return result;
 }
+
+JNIEXPORT jint JNICALL Java_com_gitsnup_mgbaandroid_DirectMotion_kind(
+        JNIEnv *e,jclass c,jlong ptr){
+    (void)e;(void)c;
+    return direct_motion_kind((struct Direct *)(uintptr_t)ptr);
+}
+JNIEXPORT jint JNICALL Java_com_gitsnup_mgbaandroid_DirectMotion_submit(
+        JNIEnv *e,jclass c,jlong ptr,jint x,jint y,jint z){
+    (void)e;(void)c;
+    return direct_motion_submit((struct Direct *)(uintptr_t)ptr,x,y,z);
+}

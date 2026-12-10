@@ -52,6 +52,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private long nextAuto;
     private DirectAudio audio;
     private final DirectRumble rumble=new DirectRumble();
+    private DirectMotion motion;
     private final short[] pcm=new short[DirectAudio.MAX_FRAMES*DirectAudio.CHANNELS];
     private boolean showSound=true;
     private boolean audioCapture;
@@ -88,8 +89,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private final Runnable tick=new Runnable(){
         @Override public void run(){
             if(!active || closed || core==0)return;
+            motion.ownerFrame(core);
             int frame=nativeFrame(core,input.frame(),pixels);
-            if(frame<0){active=false; rumble.running(false);rumble.ownerFrame(core); status="Falló la ejecución del cuadro";display.postInvalidate();return;}
+            if(frame<0){active=false; motion.running(false);motion.ownerFrame(core); rumble.running(false);rumble.ownerFrame(core); status="Falló la ejecución del cuadro";display.postInvalidate();return;}
             rumble.ownerFrame(core);
             synchronized(bitmapLock){game.setPixels(pixels,0,240,0,0,240,160);fresh=true;}
             if(!reported){reported=true;Log.i(TAG,"Decoded first mGBA frame "+frame);}
@@ -115,6 +117,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         owner.start();
         queue=new Handler(owner.getLooper());
         audio=new DirectAudio();
+        motion=new DirectMotion(this);
         display=new Display();
         setContentView(display);
         queue.post(()->{
@@ -156,6 +159,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         super.onResume();
         active=true;
         rumble.running(true);
+        motion.running(true);
         if(drawn)setSoundActive(true);
         queue.post(()->{
             queue.removeCallbacks(tick);
@@ -164,13 +168,15 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     @Override public void onPause(){
         rumble.running(false);
-        queue.post(()->rumble.ownerFrame(core));
+        motion.running(false);
+        queue.post(()->{rumble.ownerFrame(core);motion.ownerFrame(core);});
         setSoundActive(false);
         active=false; input.clear(); queue.removeCallbacks(tick);
         super.onPause();
     }
     @Override public void onDestroy(){
         rumble.close();
+        motion.running(false);
         audio.close();
         closed=true;active=false;input.clear();
         if(inputManager!=null)inputManager.unregisterInputDeviceListener(this);
@@ -338,7 +344,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private void showSaveMenu(){
         input.cancelTouch();
         final String credits=readCoverCredits();
-        final String[] items=new String[credits==null?20:21];
+        final String[] items=new String[credits==null?21:22];
         items[0]="Guardar rápido";
         items[1]="Cargar rápido";
         items[2]="Cargar autoguardado";
@@ -353,11 +359,13 @@ public final class DirectActivity extends Activity implements InputManager.Input
         items[17]="Trucos del juego";
         items[18]="Sensor solar";
         items[19]="Vibración";
-        if(credits!=null)items[20]="Créditos de la portada";
+        items[20]="Movimiento del cartucho";
+        if(credits!=null)items[21]="Créditos de la portada";
         new AlertDialog.Builder(this).setTitle("Partidas").setItems(items,(dialog,which)->{
             if(which==18){DirectSolar.offer(this,queue,()->core);return;}
             if(which==19){rumble.offer(this,queue,()->core);return;}
-            if(which==20){
+            if(which==20){motion.offer(queue,()->core);return;}
+            if(which==21){
                 new AlertDialog.Builder(this).setTitle("Créditos de la portada").setMessage(credits)
                     .setPositiveButton("Cerrar",null).show();
                 return;

@@ -3,6 +3,8 @@
 #include <stdint.h>
 enum { DIRECT_W=240, DIRECT_H=160, DIRECT_PIXELS=DIRECT_W*DIRECT_H };
 struct Direct;
+int direct_motion_kind(struct Direct *d);
+int direct_motion_submit(struct Direct *d, int x, int y, int z);
 struct Direct *direct_open(const char *path, const char **error);
 uint32_t direct_frame(struct Direct *d, uint32_t keys, uint32_t *argb);
 // Operations share the direct_frame owner; no concurrent calls on a Direct.
