@@ -18,6 +18,11 @@ import java.util.zip.ZipOutputStream;
 /** Streams a trusted Player template and a user-provided GBA cartridge into an unsigned APK. */
 public final class TemplateApk {
     public static final String ROM_ENTRY = "assets/game.gba";
+    // APKC / AAPT2 lower drawable-nodpi to drawable-nodpi-v4.
+    public static final String ICON_ENTRY = "res/drawable-nodpi-v4/maker_game_icon.png";
+    public static final int ICON_SIZE = 192;
+    static final int MAX_ICON_BYTES = 256 * 1024;
+    private static final byte[] PNG_SIGNATURE = {(byte)137,80,78,71,13,10,26,10};
     public static final int MAX_ROM_BYTES = 32 * 1024 * 1024;
     private static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
     private static final long MAX_TEMPLATE_BYTES = 512L * 1024 * 1024;
@@ -41,6 +46,23 @@ public final class TemplateApk {
      */
     public static long materialize(InputStream playerApk, InputStream rom, OutputStream unsignedApk,
                                    ManifestTransform patch) throws IOException {
+        return materialize(playerApk, rom, unsignedApk, patch, null);
+    }
+
+    /**
+     * Optionally replaces the one compiled launcher drawable in the trusted template.
+     * Provide only the normalized square PNG, never the original image stream.
+     */
+    public static long materialize(InputStream playerApk, InputStream rom, OutputStream unsignedApk,
+                                   ManifestTransform patch, byte[] iconPng) throws IOException {
+        final byte[] icon;
+        if (iconPng == null) {
+            icon = null;
+        } else {
+            if (iconPng.length > MAX_ICON_BYTES) throw new IOException("Launcher PNG exceeds size limit");
+            icon = iconPng.clone();
+            verifyIcon(icon);
+        }
         byte[] header = new byte[HEADER_BYTES];
         for (int i = 0; i < header.length; i++) {
             int b = rom.read();
@@ -53,7 +75,7 @@ public final class TemplateApk {
         long total = 0;
         byte[] chunk = new byte[32768];
         Set<String> names = new HashSet<>();
-        boolean manifest = false, dex = false;
+        boolean manifest = false, dex = false, iconWritten = false;
         try (ZipInputStream in = new ZipInputStream(new FilterInputStream(playerApk) {
                  @Override public void close() {}
              }); ZipOutputStream out = new ZipOutputStream(target)) {
@@ -64,6 +86,8 @@ public final class TemplateApk {
                     throw new IOException("Invalid or duplicate Player APK entry");
                 if (name.equalsIgnoreCase(ROM_ENTRY) || name.regionMatches(true, 0, ROM_ENTRY + "/", 0, ROM_ENTRY.length() + 1))
                     throw new IOException("Player template already contains a cartridge");
+                if (icon != null && name.equalsIgnoreCase(ICON_ENTRY) && !name.equals(ICON_ENTRY))
+                    throw new IOException("Unexpected launcher icon path in Player APK");
                 if (signature(name) || entry.isDirectory()) {
                     total += copy(in, null, chunk, MAX_TEMPLATE_BYTES - total);
                     continue;
@@ -85,6 +109,16 @@ public final class TemplateApk {
                     aligned(out, target, fresh);
                     out.write(generated);
                     manifest = true;
+                } else if (icon != null && name.equals(ICON_ENTRY)) {
+                    byte[] placeholder = readBounded(in, Math.min(MAX_ICON_BYTES, MAX_TEMPLATE_BYTES - total),
+                            "Player launcher PNG exceeds size limit");
+                    total += placeholder.length;
+                    verifyIcon(placeholder);
+                    ZipEntry fresh = new ZipEntry(name);
+                    setStored(fresh, icon);
+                    aligned(out, target, fresh);
+                    out.write(icon);
+                    iconWritten = true;
                 } else {
                     ZipEntry fresh = new ZipEntry(name);
                     if (!nativeLib && entry.getMethod() == ZipEntry.STORED) {
@@ -105,6 +139,7 @@ public final class TemplateApk {
                 }
                 out.closeEntry();
             }
+            if (icon != null && !iconWritten) throw new IOException("Missing compiled Player launcher icon");
             if (!manifest || !dex) throw new IOException("Missing required Player APK entries");
             out.putNextEntry(new ZipEntry(ROM_ENTRY));
             out.write(header);
@@ -152,6 +187,11 @@ public final class TemplateApk {
 
     private static byte[] readManifest(InputStream in, long limit) throws IOException {
         if (limit < 8) throw new IOException("Player APK exceeds size limit");
+        return readBounded(in, limit, "Player Android manifest exceeds size limit");
+    }
+
+    private static byte[] readBounded(InputStream in, long limit, String error) throws IOException {
+        if (limit < 0) throw new IOException(error);
         byte[] bytes = new byte[(int)limit];
         int size = 0;
         while (size < bytes.length) {
@@ -159,8 +199,43 @@ public final class TemplateApk {
             if (n < 0) return Arrays.copyOf(bytes, size);
             size += n;
         }
-        if (in.read() != -1) throw new IOException("Player Android manifest exceeds size limit");
+        if (in.read() != -1) throw new IOException(error);
         return bytes;
+    }
+
+    private static int networkWord(byte[] bytes, int at) {
+        return ((bytes[at] & 255) << 24) | ((bytes[at+1] & 255) << 16)
+                | ((bytes[at+2] & 255) << 8) | (bytes[at+3] & 255);
+    }
+
+    // Bounds/shape/integrity check for the encoder's output and for the trusted
+    // compiled placeholder. Image decoding and normalization live in GameArtwork.
+    static void verifyIcon(byte[] bytes) throws IOException {
+        IOException invalid = new IOException("Invalid 192x192 launcher PNG");
+        if (bytes.length < 57 || bytes.length > MAX_ICON_BYTES) throw invalid;
+        for (int i=0; i<PNG_SIGNATURE.length; i++) if (bytes[i] != PNG_SIGNATURE[i]) throw invalid;
+        CRC32 crc = new CRC32();
+        boolean data = false;
+        int at = PNG_SIGNATURE.length;
+        while (at <= bytes.length - 12) {
+            final int size = networkWord(bytes, at), type = networkWord(bytes, at+4);
+            if (size < 0 || size > bytes.length-at-12) throw invalid;
+            crc.reset();
+            crc.update(bytes, at+4, size+4);
+            if ((int)crc.getValue() != networkWord(bytes, at+8+size)) throw invalid;
+            if (at == PNG_SIGNATURE.length) {
+                if (type != 0x49484452 || size != 13 || networkWord(bytes, at+8) != ICON_SIZE
+                        || networkWord(bytes, at+12) != ICON_SIZE || bytes[at+18] != 0
+                        || bytes[at+19] != 0 || (bytes[at+20] & 255) > 1) throw invalid;
+            } else if (type == 0x49484452) throw invalid;
+            if (type == 0x49444154 && size > 0) data = true;
+            at += size+12;
+            if (type == 0x49454e44) {
+                if (!data || size != 0 || at != bytes.length) throw invalid;
+                return;
+            }
+        }
+        throw invalid;
     }
 
     private static void verifyManifest(byte[] bytes) throws IOException {

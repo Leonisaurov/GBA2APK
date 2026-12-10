@@ -1,0 +1,104 @@
+name: GBA2APK Maker release
+on:
+  push:
+    tags: ['maker-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maker-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'Leonisaurov/GBA2APK_b' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: maker-release
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: maker-emulator
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate tag and release configuration
+        env:
+          MAKER_CERT: ${{ vars.MAKER_RELEASE_CERT_SHA256 }}
+          MAKER_KEYSTORE_B64: ${{ secrets.MAKER_RELEASE_KEYSTORE_B64 }}
+          MAKER_KEY_PASS: ${{ secrets.MAKER_RELEASE_KEY_PASS }}
+        run: |
+          if git ls-tree -r --name-only HEAD -- maker-emulator |
+              grep -Ei '\.(gba|agb|gb|gbc|sav|srm|ss[0-9]|state|bios|p12|pfx|jks|keystore|pem|key|pk8)$'; then
+            echo 'Forbidden ROM/save/signing extension tracked at release tag.'; exit 1
+          fi
+          [[ "$GITHUB_REF_NAME" =~ ^maker-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Expected maker-vX.Y.Z'; exit 1; }
+          [[ "${MAKER_CERT,,}" == 001af7901ae175352ee125888c7d1d2019d3940ef8dc1aa30d89b35d8d209287 && -n "$MAKER_KEYSTORE_B64" && -n "$MAKER_KEY_PASS" ]] ||
+            { echo 'Existing Maker signing configuration is required; no debug signing fallback.'; exit 1; }
+      - name: Build native cores from pinned inputs
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_SDK_ROOT="$RUNNER_TEMP/maker-android-sdk"
+          mkdir "$ANDROID_SDK_ROOT"
+          yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
+          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.1.13356709' 'cmake;3.22.1'
+          bash scripts/build-native.sh arm64-v8a x86_64
+          MGBA_BUILD_BASE="$PWD/build/native" PLAYER_LIBRARIES="$PWD/build/direct-libs" \
+            bash scripts/build-direct-native.sh arm64-v8a x86_64
+          bash scripts/prepare-release-tools.sh "$RUNNER_TEMP/maker-release-tools"
+      - name: Build and sign with the existing Maker certificate
+        env:
+          MAKER_CERT: ${{ vars.MAKER_RELEASE_CERT_SHA256 }}
+          MAKER_KEYSTORE_B64: ${{ secrets.MAKER_RELEASE_KEYSTORE_B64 }}
+          MAKER_KEY_PASS: ${{ secrets.MAKER_RELEASE_KEY_PASS }}
+          MAKER_KEY_ALIAS: ${{ vars.MAKER_RELEASE_KEY_ALIAS }}
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_SDK_ROOT="$RUNNER_TEMP/maker-android-sdk"
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          export MGBA_ANDROID_SRC="$PWD/build/native/upstream" SDL2_SRC="$PWD/build/native/SDL2-2.30.9"
+          export PLAYER_LIBRARIES="$PWD/build/direct-libs"
+          export APKC_BUILD_DIR="$RUNNER_TEMP/maker-release-build"
+          export APKC_BIN="$RUNNER_TEMP/maker-release-tools/apkc"
+          export APKSIG_LIBRARY="$RUNNER_TEMP/maker-release-tools/apksig.jar"
+          umask 077
+          MAKER_KEYSTORE="$(mktemp "$RUNNER_TEMP/maker-release-key.XXXXXXXX")"
+          export MAKER_KEYSTORE
+          trap 'rm -f -- "$MAKER_KEYSTORE"' EXIT
+          printf '%s' "$MAKER_KEYSTORE_B64" | base64 --decode > "$MAKER_KEYSTORE"
+          unset MAKER_KEYSTORE_B64
+          bash scripts/build-apkc.sh
+          unset MAKER_KEY_PASS
+          bash scripts/verify-release.sh "$APKC_BUILD_DIR/GBA2APK-Maker.apk"
+          mkdir "$RUNNER_TEMP/maker-release"
+          cp "$APKC_BUILD_DIR/GBA2APK-Maker.apk" "$RUNNER_TEMP/maker-release/"
+          cd "$RUNNER_TEMP/maker-release"
+          sha256sum GBA2APK-Maker.apk > GBA2APK-Maker.apk.sha256
+      - name: Publish both verified release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          cd "$RUNNER_TEMP/maker-release"
+          sha256sum --check GBA2APK-Maker.apk.sha256
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --latest=false \
+            --title "GBA2APK Maker ${tag#maker-v}" \
+            --notes 'Standalone Android Maker (mGBA-based). Bring your own ROM. This is separate from the GBA-to-Java translator.' \
+            GBA2APK-Maker.apk GBA2APK-Maker.apk.sha256
+          # Upload failures leave an unpublished draft; never overwrite an existing asset.
+          apk_hash="$(sha256sum GBA2APK-Maker.apk | cut -d' ' -f1)"
+          sum_hash="$(sha256sum GBA2APK-Maker.apk.sha256 | cut -d' ' -f1)"
+          # Use REST's raw asset digest, not gh's legacy JSON asset projection.
+          release_id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -ser --arg tag "$tag" '[.[][] | select(.draft and .tag_name == $tag) | .id] | if length == 1 then .[0] else error("Expected exactly one draft release") end')"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" |
+            jq -e --arg apk "$apk_hash" --arg sum "$sum_hash" '
+              (length == 2) and
+              any(.[]; .name == "GBA2APK-Maker.apk" and .state == "uploaded" and .digest == ("sha256:" + $apk)) and
+              any(.[]; .name == "GBA2APK-Maker.apk.sha256" and .state == "uploaded" and .digest == ("sha256:" + $sum))
+            '
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false

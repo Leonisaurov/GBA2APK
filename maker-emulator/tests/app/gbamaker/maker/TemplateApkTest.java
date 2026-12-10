@@ -138,8 +138,96 @@ public final class TemplateApkTest {
                 System.arraycopy(newBytes,0,input,i,bytes.length);
     }
 
+    private static byte[] png(int size,int pixel) throws IOException {
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(size, size,
+                java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        for (int y=0;y<size;y++) for (int x=0;x<size;x++) image.setRGB(x,y,pixel^(x<<8)^y);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        if (!javax.imageio.ImageIO.write(image, "png", bytes)) throw new IOException("No PNG encoder");
+        return bytes.toByteArray();
+    }
+
+    private static byte[] withIcon(String path, byte[] icon) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream out = new ZipOutputStream(bytes)) {
+            entry(out, "AndroidManifest.xml", MANIFEST, false);
+            entry(out, "classes.dex", new byte[112], false);
+            entry(out, "resources.arsc", ARSC, true);
+            entry(out, "res/drawable/untouched.png", new byte[]{5,0}, true);
+            entry(out, path, icon, false);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static byte[] generate(byte[] template, byte[] icon) throws IOException {
+        ByteArrayOutputStream dest = new ByteArrayOutputStream();
+        TemplateApk.materialize(new ByteArrayInputStream(template), new ByteArrayInputStream(rom()), dest, null, icon);
+        return dest.toByteArray();
+    }
+
+    private static Map<String, byte[]> contents(byte[] apk) throws IOException {
+        Map<String, byte[]> all = new HashMap<>();
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(apk))) {
+            ZipEntry e;
+            byte[] buf = new byte[8192];
+            while ((e=zip.getNextEntry())!=null) {
+                ByteArrayOutputStream payload = new ByteArrayOutputStream();
+                int n;
+                while ((n=zip.read(buf))!=-1) payload.write(buf,0,n);
+                all.put(e.getName(),payload.toByteArray());
+            }
+        }
+        return all;
+    }
+
+    private static void iconFails(byte[] template, byte[] icon, String error) throws Exception {
+        try {
+            generate(template, icon);
+            throw new AssertionError("expected rejection: "+error);
+        } catch (IOException e) {
+            check(e.getMessage().contains(error), e.toString());
+        }
+    }
+
+    private static void iconTests(String[] args) throws Exception {
+        byte[] normal = png(TemplateApk.ICON_SIZE,0xff334455);
+        byte[] fresh = png(TemplateApk.ICON_SIZE,0xffbb9900);
+        byte[] template = withIcon(TemplateApk.ICON_ENTRY,normal);
+        byte[] result = generate(template,fresh);
+        Map<String,byte[]> old = contents(generate(template,null)), changed = contents(result);
+        check(old.keySet().equals(changed.keySet()),"no extra paths");
+        check(Arrays.equals(old.get(TemplateApk.ICON_ENTRY),normal),"legacy placeholder retained");
+        check(Arrays.equals(changed.get(TemplateApk.ICON_ENTRY),fresh),"raw normalized PNG replaced exactly");
+        for (String name: old.keySet()) if (!name.equals(TemplateApk.ICON_ENTRY))
+            check(Arrays.equals(old.get(name),changed.get(name)),"unrelated entry retained: "+name);
+        for (String name: Arrays.asList("AndroidManifest.xml","resources.arsc","res/drawable/untouched.png",
+                TemplateApk.ICON_ENTRY))
+            check(localDataOffset(result,name)%4==0,"icon rewrite preserves ZIP alignment: "+name);
+        byte[] crc = fresh.clone();
+        crc[crc.length-1] ^= 1;
+        iconFails(template,crc,"Invalid 192x192 launcher PNG");
+        iconFails(template,Arrays.copyOf(fresh,fresh.length+1),"Invalid 192x192 launcher PNG");
+        iconFails(template,png(TemplateApk.ICON_SIZE-1,0xff008800),"Invalid 192x192 launcher PNG");
+        iconFails(template,new byte[TemplateApk.MAX_ICON_BYTES+1],"exceeds size limit");
+        iconFails(withIcon(TemplateApk.ICON_ENTRY,new byte[]{5,9}),fresh,"Invalid 192x192 launcher PNG");
+        iconFails(sample(null,true,true),fresh,"Missing compiled Player launcher icon");
+        iconFails(withIcon("res/drawable-nodpi/maker_game_icon.png",normal),fresh,
+                "Missing compiled Player launcher icon");
+
+        if (args.length != 0) {
+            if (args.length != 2) throw new IllegalArgumentException("TemplateApkTest [APKC_TEMPLATE RESULT]");
+            byte[] actual = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0]));
+            byte[] custom = generate(actual,fresh);
+            check(Arrays.equals(contents(custom).get(TemplateApk.ICON_ENTRY),fresh),"APKC compiled launcher rewritten");
+            check(Arrays.equals(contents(actual).get("resources.arsc"),contents(custom).get("resources.arsc")),
+                    "APKC resource table remains byte-exact");
+            java.nio.file.Files.write(java.nio.file.Paths.get(args[1]),custom);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         positives();
+        iconTests(args);
         byte[] template=sample(null,true,true);
         byte[] rom=rom();
         fails(template,new ByteArrayInputStream(new byte[12]),"Truncated GBA header");
@@ -175,6 +263,6 @@ public final class TemplateApkTest {
         };
         check(TemplateApk.materialize(new ByteArrayInputStream(template),atLimit,new ByteArrayOutputStream())
                ==TemplateApk.MAX_ROM_BYTES,"exact 32 MiB bound");
-        System.out.println("PASS APK streaming, manifest patch, resource/local ZIP alignment, signatures, native libs, and GBA bounds");
+        System.out.println("PASS APK streaming, manifest patch, resource/local ZIP alignment, signatures, native libs, launcher artwork, and GBA bounds");
     }
 }

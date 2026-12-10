@@ -26,8 +26,9 @@ mapfile -d '' MAKER < <(find maker/src/main/java -name '*.java' -print0)
 javac -cp "$ANDROID_JAR" -d "$WORK/player-classes" "${PLAYER[@]}"
 mapfile -d '' PC < <(find "$WORK/player-classes" -name '*.class' -print0)
 dex "$WORK/player-dex" "${PC[@]}"
+"$BT/aapt2" compile --dir player/src/main/res -o "$WORK/player-res.zip"
 "$BT/aapt2" link --manifest player/src/main/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 34 \
-    --version-code 1 --version-name 0.1.0-dev -I "$ANDROID_JAR" -o "$WORK/player-unsigned.apk"
+    -I "$ANDROID_JAR" -R "$WORK/player-res.zip" -o "$WORK/player-unsigned.apk"
 # Open source provenance remains available from each player's APK and README.
 cp "$UPSTREAM/LICENSE" "$WORK/assets-player/mGBA-LICENSE.txt"
 cp NOTICE.txt "$WORK/assets-player/SOURCE-NOTICE.txt"
@@ -49,7 +50,7 @@ with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], 'w', zipf
 PY
 dex "$WORK/maker-dex" "${MC[@]}" "$WORK/apksig.jar"
 "$BT/aapt2" link --manifest maker/src/main/AndroidManifest.xml --rename-manifest-package app.gbamaker.maker \
-    --min-sdk-version 26 --target-sdk-version 35 --version-code 1 --version-name 0.1.0-dev \
+    --min-sdk-version 26 --target-sdk-version 35 \
     -I "$ANDROID_JAR" -o "$WORK/maker-unsigned.apk"
 python3 scripts/zip-append.py "$WORK/maker-unsigned.apk" "$WORK/maker-dex" "$WORK/empty-libs" "$WORK/assets-maker"
 "$BT/zipalign" -f 4 "$WORK/maker-unsigned.apk" "$WORK/maker-aligned.apk"

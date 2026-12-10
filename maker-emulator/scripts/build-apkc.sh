@@ -28,6 +28,7 @@ for part in player maker; do
   printf '%s\n' '<resources><string name="build_about">GBA2APK Maker</string></resources>' > "$W/$part/res/values/strings.xml"
 done
 sed -i 's/targetSdkVersion="34"/targetSdkVersion="35"/g' "$W/maker/AndroidManifest.xml"
+cp -a player/src/main/res/. "$W/player/res/"
 cp -a player/src/main/java/. "$W/player/src/"
 cp -a "${PLAYER_LIBRARIES:?}/." "$W/player/lib/"
 cp -a maker/src/main/java/. "$W/maker/src/"

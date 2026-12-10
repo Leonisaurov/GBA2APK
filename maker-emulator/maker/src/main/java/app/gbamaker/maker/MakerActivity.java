@@ -1,6 +1,7 @@
 package app.gbamaker.maker;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.ClipData;
 import android.content.ActivityNotFoundException;
@@ -15,6 +16,7 @@ import android.security.keystore.KeyProperties;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -25,14 +27,18 @@ import java.nio.file.Files;
 import java.security.*;
 import java.security.cert.X509Certificate;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
 public final class MakerActivity extends Activity {
-    private static final int PICK=21, SAVE=22, INSTALL_PERMISSION=23, INSTALL=24, PICK_PATCH_BASE=25, PICK_PATCH=26, MAX=32*1024*1024;
+    private static final int PICK=21, SAVE=22, INSTALL_PERMISSION=23, INSTALL=24, PICK_PATCH_BASE=25, PICK_PATCH=26, PICK_ICON=27, MAX=32*1024*1024;
     private static final String KEY="gba-maker-player-v1";
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
-    private Button pick, pickPatch, save, install;
+    private Button pick, pickPatch, save, install, historyButton;
+    private MakerHistory history;
+    private Prepared prepared;
+    private Choice draft;
     private Uri patchBase;
     private String installing;
     private TextView status;
@@ -41,6 +47,7 @@ public final class MakerActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        history=new MakerHistory(this);
         ScrollView scroll=new ScrollView(this);
         LinearLayout column=new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -71,6 +78,10 @@ public final class MakerActivity extends Activity {
         pickPatch.setText("Elegir ROM + parche BPS/UPS");
         pickPatch.setOnClickListener(v->chooseDocument(PICK_PATCH_BASE));
         column.addView(pickPatch);
+        historyButton=new Button(this);
+        historyButton.setText("Historial");
+        historyButton.setOnClickListener(v->showHistory());
+        column.addView(historyButton);
         install=new Button(this);
         install.setText("Instalar");
         install.setEnabled(false);
@@ -183,6 +194,14 @@ public final class MakerActivity extends Activity {
                     :"Android no pudo completar la instalación. Puedes guardar la APK.");
             return;
         }
+        if(request==PICK_ICON){
+            if(prepared!=null && draft!=null){
+                if(result==RESULT_OK && data!=null && data.getData()!=null)
+                    draft=new Choice(draft.label,draft.id,data.getData());
+                showOptions(prepared,draft);
+            }else finishStatus("Vuelve a elegir el juego para cambiar su ícono.");
+            return;
+        }
         if(result!=RESULT_OK || data==null || data.getData()==null){
             if(request==PICK_PATCH){patchBase=null;finishStatus("No se seleccionó un parche.");}
             return;
@@ -218,16 +237,174 @@ public final class MakerActivity extends Activity {
         }
     }
 
-    private void beginBuild(Uri rom,Uri patch){
-        // Never present a previously signed (different) game as the new result.
+    private static final String CUSTOM_PREFIX="app.gbamaker.game.custom.";
+
+    private static final class Prepared {
+        final File game;
+        final Uri rom,patch;
+        final String romName,patchName,defaultLabel,defaultId,sha;
+        final MakerHistory.Entry previous;
+        Prepared(File game,Uri rom,Uri patch,String romName,String patchName,String label,
+                 byte[] digest,MakerHistory.Entry previous){
+            this.game=game;this.rom=rom;this.patch=patch;this.romName=romName;this.patchName=patchName;
+            this.defaultLabel=label;this.defaultId=PackageId.forDigest(digest);
+            StringBuilder h=new StringBuilder(64);
+            for(byte v:digest)h.append(Character.forDigit((v>>>4)&15,16)).append(Character.forDigit(v&15,16));
+            sha=h.toString();
+            this.previous=previous;
+        }
+    }
+
+    private static final class Choice {
+        final String label,id;
+        final Uri artwork;
+        Choice(String label,String id,Uri artwork){this.label=label;this.id=id;this.artwork=artwork;}
+    }
+
+    private void beginBuild(Uri rom,Uri patch){prepare(rom,patch,null,true);}
+
+    private void prepare(Uri rom,Uri patch,MakerHistory.Entry previous,boolean edit){
         delete(pending);
         pending=null;
-        busy(patch==null?"Preparando tu APK…":"Verificando y aplicando el parche…");
+        busy(patch==null?"Preparando tu juego…":"Verificando y aplicando el parche…");
         executor.execute(()->{
-            String name=sourceName(rom);
-            if(patch!=null)name+="-"+sourceName(patch);
-            build(rom,name.substring(0,Math.min(name.length(),70)),patch);
+            File base=null,patchFile=null,game=null;
+            try{
+                if(previous!=null){
+                    if(history.readState(rom)!=MakerHistory.ReadState.AVAILABLE
+                        || (patch!=null && history.readState(patch)!=MakerHistory.ReadState.AVAILABLE))
+                        throw new IOException("Ya no tengo acceso a la ROM o al parche. Vuelve a elegirlos.");
+                }
+                base=File.createTempFile("import-",".bin",getCacheDir());
+                try(InputStream raw=getContentResolver().openInputStream(rom);OutputStream out=new FileOutputStream(base)){
+                    if(raw==null)throw new IOException("No se pudo abrir la ROM.");
+                    if(copy(raw,out,MAX)<192)throw new IOException("El archivo no tiene una cabecera GBA.");
+                }
+                game=base;
+                if(patch!=null){
+                    patchFile=File.createTempFile("patch-",".bin",getCacheDir());
+                    game=File.createTempFile("patched-",".gba",getCacheDir());
+                    try(InputStream raw=getContentResolver().openInputStream(patch);OutputStream out=new FileOutputStream(patchFile)){
+                        if(raw==null)throw new IOException("No se pudo abrir el parche.");
+                        copy(raw,out,RomPatches.MAX_PATCH_BYTES);
+                    }
+                    RomPatches.apply(base,patchFile,game);
+                    if(game.length()<192 || game.length()>MAX)
+                        throw new IOException("La ROM parcheada tiene un tamaño incompatible.");
+                }
+                MessageDigest sha=MessageDigest.getInstance("SHA-256");
+                try(InputStream in=new DigestInputStream(new FileInputStream(game),sha)){
+                    byte[] block=new byte[65536];
+                    while(in.read(block)!=-1){ /* Digest final ROM bytes. */ }
+                }
+                String romName=sourceName(rom),patchName=patch==null?null:sourceName(patch);
+                String recommendation=labelText(RomPresentation.title(game,romName));
+                Prepared stage=new Prepared(game,rom,patch,romName,patchName,recommendation,sha.digest(),previous);
+                if(base.equals(game))base=null;
+                game=null;
+                Uri artwork=previous==null?null:previous.iconUri;
+                boolean artworkMissing=artwork!=null && history.readState(artwork)!=MakerHistory.ReadState.AVAILABLE;
+                Choice c=new Choice(previous!=null&&!previous.label.isEmpty()?previous.label:recommendation,
+                    previous!=null&&previous.packageName.startsWith(CUSTOM_PREFIX)?previous.packageName:stage.defaultId,
+                    artworkMissing?null:artwork);
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()){delete(stage.game);return;}
+                    prepared=stage;
+                    if(edit || artworkMissing)showOptions(stage,c);
+                    else try{confirmOptions(stage,c);}catch(IOException e){showOptions(stage,c);status.setText(message(e));}
+                });
+            }catch(Exception e){finishStatus("No pude preparar el juego: "+message(e));}
+            finally{delete(base);delete(game);delete(patchFile);}
         });
+    }
+
+    private static String labelText(String raw){
+        String text=raw==null?"":raw.replaceAll("[\\p{Cc}\\p{Cf}]","").trim();
+        if(text.isEmpty())return "Juego GBA";
+        int chars=text.codePointCount(0,text.length());
+        return chars<=48?text:text.substring(0,text.offsetByCodePoints(0,48));
+    }
+
+    private void showOptions(Prepared stage,Choice c){
+        draft=c;
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);
+        int margin=(int)(20*getResources().getDisplayMetrics().density);
+        form.setPadding(margin,0,margin,0);
+        ScrollView content=new ScrollView(this);content.addView(form);
+        TextView titleLabel=new TextView(this);titleLabel.setText("Nombre del juego");form.addView(titleLabel);
+        EditText label=new EditText(this);label.setSingleLine(true);label.setText(c.label);form.addView(label);
+        TextView packageLabel=new TextView(this);
+        packageLabel.setText("Paquete recomendado: "+stage.defaultId+"\nPara elegir otro, escribe un nombre bajo "+CUSTOM_PREFIX);
+        form.addView(packageLabel);
+        EditText id=new EditText(this);id.setSingleLine(true);id.setText(c.id);form.addView(id);
+        Button reset=new Button(this);reset.setText("Usar paquete recomendado");
+        reset.setOnClickListener(v->id.setText(stage.defaultId));form.addView(reset);
+        TextView icon=new TextView(this);icon.setText(c.artwork==null?"Ícono: genérico":"Ícono: imagen elegida");form.addView(icon);
+        final Uri[] chosen={c.artwork};
+        Button defaultIcon=new Button(this);defaultIcon.setText("Usar ícono genérico");
+        defaultIcon.setOnClickListener(v->{chosen[0]=null;icon.setText("Ícono: genérico");});form.addView(defaultIcon);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Personalizar juego").setView(content)
+                .setPositiveButton("Crear APK",null).setNeutralButton("Elegir ícono",null)
+                .setNegativeButton("Cancelar",(d,b)->cancelPrepared(stage)).create();
+        dialog.setOnCancelListener(d->cancelPrepared(stage));
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            draft=new Choice(label.getText().toString(),id.getText().toString(),chosen[0]);
+            dialog.dismiss();
+            Intent pickIcon=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
+                    .addCategory(Intent.CATEGORY_OPENABLE);
+            try{startActivityForResult(pickIcon,PICK_ICON);}
+            catch(ActivityNotFoundException e){showOptions(stage,draft);}
+        });
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String title=label.getText().toString().trim();
+            try{PackageId.validateLabel(title);}catch(IOException ex){label.setError(message(ex));return;}
+            try{
+                confirmOptions(stage,new Choice(title,id.getText().toString().trim(),chosen[0]));
+                dialog.dismiss();
+            }catch(IOException ex){id.setError(message(ex));}
+        });
+    }
+
+    private void cancelPrepared(Prepared stage){
+        if(prepared==stage){prepared=null;draft=null;delete(stage.game);}
+        finishStatus("No se creó otra APK.");
+    }
+
+    private void confirmOptions(Prepared stage,Choice c)throws IOException{
+        if(prepared!=stage)throw new IOException("Vuelve a elegir el juego.");
+        PackageId.validateId(c.id);
+        PackageId.validateLabel(c.label);
+        if(!c.id.equals(stage.defaultId) && (!c.id.startsWith(CUSTOM_PREFIX)||c.id.length()==CUSTOM_PREFIX.length()))
+            throw new IOException("Conserva el recomendado o usa "+CUSTOM_PREFIX+"un_nombre");
+        String owner=getSharedPreferences("maker-package-owners",MODE_PRIVATE).getString(c.id,null);
+        if(owner!=null&&!owner.equals(stage.sha))
+            throw new IOException("Ese paquete ya pertenece a otro juego. Usa el recomendado u otro nombre.");
+        prepared=null;draft=null;
+        busy("Generando tu APK…");
+        executor.execute(()->build(stage,c));
+    }
+
+    private void showHistory(){
+        List<MakerHistory.Entry> entries;
+        try{entries=history.list();}
+        catch(IOException ex){finishStatus("No pude abrir el historial.");return;}
+        if(entries.isEmpty()){finishStatus("Todavía no hay juegos en el historial.");return;}
+        String[] labels=new String[entries.size()];
+        for(int i=0;i<labels.length;i++)labels[i]=entries.get(i).displayName()+"\n"+entries.get(i).packageName;
+        new AlertDialog.Builder(this).setTitle("Historial de juegos").setItems(labels,(list,index)->{
+            MakerHistory.Entry e=entries.get(index);
+            new AlertDialog.Builder(this).setTitle(e.displayName()).setItems(
+                new String[]{"Regenerar APK","Editar y regenerar","Quitar del historial"},(d,i)->{
+                if(i==0 || i==1)prepare(e.romUri,e.patchUri,e,i==1);
+                else new AlertDialog.Builder(this).setTitle("¿Quitar del historial?")
+                    .setMessage("La ROM, el parche y las partidas no se borrarán.")
+                    .setNegativeButton("Cancelar",null).setPositiveButton("Quitar",(b,c)->{
+                        try{history.forget(e.id);finishStatus("Juego quitado del historial.");}
+                        catch(IOException ex){finishStatus("No pude quitarlo del historial.");}
+                    }).show();
+            }).show();
+        }).setNegativeButton("Cerrar",null).show();
     }
 
     private static long copy(InputStream in,OutputStream out,long limit) throws IOException {
@@ -240,39 +417,22 @@ public final class MakerActivity extends Activity {
         return total;
     }
 
-    private void build(Uri uri,String name,Uri patchUri){
-        File scratch=null,un=null,signed=null,patch=null,patched=null;
+    private void build(Prepared stage,Choice choice){
+        File un=null,signed=null;
         try{
-            scratch=File.createTempFile("import-",".bin",getCacheDir());
             un=File.createTempFile("unsigned-",".apk",getCacheDir());
             File folder=InstallArchiveProvider.directory(this);
             if(!folder.isDirectory() && !folder.mkdir())throw new IOException("No pude preparar la APK temporal");
             signed=File.createTempFile("signed-",".apk",folder);
-            try(InputStream raw=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(scratch)){
-                if(raw==null)throw new IOException("No se pudo abrir la ROM");
-                if(copy(raw,out,MAX)<192)throw new IOException("El archivo no tiene una cabecera GBA");
+            byte[] icon;
+            if(choice.artwork==null)icon=GameArtwork.defaultIcon();
+            else try(InputStream in=getContentResolver().openInputStream(choice.artwork)){
+                if(in==null)throw new IOException("No pude abrir la imagen elegida.");
+                icon=GameArtwork.fromImage(in);
             }
-            File game=scratch;
-            if(patchUri!=null){
-                patch=File.createTempFile("patch-",".bin",getCacheDir());
-                patched=File.createTempFile("patched-",".gba",getCacheDir());
-                try(InputStream raw=getContentResolver().openInputStream(patchUri);OutputStream out=new FileOutputStream(patch)){
-                    if(raw==null)throw new IOException("No se pudo abrir el parche.");
-                    copy(raw,out,RomPatches.MAX_PATCH_BYTES);
-                }
-                RomPatches.apply(scratch,patch,patched);
-                if(patched.length()<192 || patched.length()>MAX)throw new IOException("La ROM parcheada tiene un tamaño incompatible.");
-                game=patched;
-            }
-            MessageDigest sha=MessageDigest.getInstance("SHA-256");
-            try(InputStream in=new DigestInputStream(new FileInputStream(game),sha)){
-                byte[] block=new byte[65536];
-                while(in.read(block)!=-1){ /* Digest verified output bytes. */ }
-            }
-            String id=PackageId.forDigest(sha.digest());
             try(InputStream tpl=getAssets().open("player.apk");
-                    InputStream rom=new FileInputStream(game);OutputStream out=new FileOutputStream(un)){
-                TemplateApk.materialize(tpl,rom,out,manifest->PackageId.replace(manifest,id));
+                    InputStream rom=new FileInputStream(stage.game);OutputStream out=new FileOutputStream(un)){
+                TemplateApk.materialize(tpl,rom,out,manifest->PackageId.replace(manifest,choice.id,choice.label),icon);
             }
             KeyStore store=KeyStore.getInstance("AndroidKeyStore");
             store.load(null);
@@ -293,25 +453,40 @@ public final class MakerActivity extends Activity {
                 .setMinCheckedPlatformVersion(26).build().verify();
             if(!check.isVerified() || !check.isVerifiedUsingV2Scheme())
                 throw new IOException("La APK no superó la verificación de firma v2");
+            if(choice.id.startsWith(CUSTOM_PREFIX)){
+                android.content.SharedPreferences owners=getSharedPreferences("maker-package-owners",MODE_PRIVATE);
+                String owner=owners.getString(choice.id,null);
+                if((owner!=null&&!owner.equals(stage.sha)) ||
+                        !owners.edit().putString(choice.id,stage.sha).commit())
+                    throw new IOException("No pude reservar ese paquete sin riesgo de sobrescribir otro juego.");
+            }
+            boolean savedHistory=true;
+            try{
+                if(stage.previous==null)
+                    history.save(stage.rom,stage.romName,stage.patch,stage.patchName,choice.artwork,choice.label,choice.id);
+                else history.saveReplacing(stage.previous.id,stage.rom,stage.romName,stage.patch,stage.patchName,choice.artwork,choice.label,choice.id);
+            }catch(IOException | RuntimeException e){savedHistory=false;}
+            String safe=choice.label.replaceAll("[^\\p{L}\\p{N} _.-]","_").trim();
+            final String displayName=(safe.isEmpty()?"Juego-GBA":safe)+"-GBA.apk";
+            final String warning=savedHistory?"":" No se guardó la referencia en Historial.";
             final File finished=signed;
             signed=null;
             runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()){delete(finished);return;}
                 delete(pending);
                 pending=finished;
-                fileName=name+"-GBA.apk";
-                finishStatus(patchUri==null
-                        ?"APK creada y firma verificada. Puedes instalarla o guardar una copia."
-                        :"Parche verificado. Puedes instalar la APK o guardar una copia.");
+                fileName=displayName;
+                finishStatus("APK firmada. Puedes instalarla o guardar una copia."+warning);
             });
         }catch(Exception failure){finishStatus("No pude crear la APK: "+message(failure));}
-        finally{delete(scratch);delete(un);delete(signed);delete(patch);delete(patched);}
+        finally{delete(stage.game);delete(un);delete(signed);}
     }
 
     private void busy(String text){
-        pick.setEnabled(false);pickPatch.setEnabled(false);save.setEnabled(false);install.setEnabled(false);status.setText(text);
+        pick.setEnabled(false);pickPatch.setEnabled(false);historyButton.setEnabled(false);save.setEnabled(false);install.setEnabled(false);status.setText(text);
     }
     private void ready(){
-        pick.setEnabled(true);pickPatch.setEnabled(true);save.setEnabled(pending!=null);install.setEnabled(pending!=null);
+        pick.setEnabled(true);pickPatch.setEnabled(true);historyButton.setEnabled(true);save.setEnabled(pending!=null);install.setEnabled(pending!=null);
     }
     private void finishStatus(String text){runOnUiThread(()->{
         ready();status.setText(text);
