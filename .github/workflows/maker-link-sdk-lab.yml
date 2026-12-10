@@ -62,12 +62,15 @@ jobs:
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Check instrumented Link Java and D8 without an AVD
         if: inputs.topology != 'android-keystore-probe'
+        env:
+          LINK_TOPOLOGY: ${{ inputs.topology }}
         run: |
           set -euo pipefail
           export JAVA_HOME="${JAVA_HOME_21_X64:?No runner JDK 21}"
           scripts=maker-emulator/experiments/link-serial-only
           lab="$(mktemp -d "$RUNNER_TEMP/maker-link-compile.XXXXXXXX")"
           trap 'rm -rf -- "$lab"' EXIT
+          if [[ "$LINK_TOPOLOGY" == two-android-wifi ]]; then export MAKER_LINK_DUAL_QA=1; fi
           MAKER_LINK_LAB_COMPILE_ONLY=1 bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/output"
       - name: Verify selected synthetic Link topology
         env:

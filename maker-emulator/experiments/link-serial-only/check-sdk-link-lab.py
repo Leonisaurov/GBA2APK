@@ -46,6 +46,28 @@ class Lab(unittest.TestCase):
         data=bytearray(generate(0)); data[51]^=1
         with self.assertRaises(ValueError): lab.png.sample(data)
 
+    def test_key_profile_only_changes_disposable_dual_signing_inputs(self):
+        module=importlib.util.spec_from_file_location("lab_instrument",here/"instrument-sdk-link-lab.py")
+        instrument=importlib.util.module_from_spec(module)
+        module.loader.exec_module(instrument)
+        source=here/"../../player/src/main/java/com/gitsnup/mgbaandroid/DirectLanKeys.java"
+        original=source.read_text()
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"DirectLanKeys.java"
+            path.write_text(original)
+            instrument.allow_probed_dual_key(path)
+            result=path.read_text()
+            self.assertEqual(result.replace(instrument.DUAL_KEY_DIGESTS,instrument.KEY_DIGESTS),original)
+            self.assertIn("KeyProperties.PURPOSE_SIGN|KeyProperties.PURPOSE_VERIFY",result)
+            self.assertNotIn("PURPOSE_ENCRYPT",result)
+            self.assertNotIn("PURPOSE_DECRYPT",result)
+            self.assertIn("DIGEST_NONE",result)
+            self.assertIn("ENCRYPTION_PADDING_NONE",result)
+            # Unexpected source or reapplication must fail closed.
+            with self.assertRaises(SystemExit):
+                instrument.allow_probed_dual_key(path)
+        self.assertEqual(source.read_text(),original)
+
     def test_input_exact_and_targeted(self):
         text="gbalink1:10.0.2.2:4242:"+"A"*43+":"+"B"*32
         app="app.gbamaker.game.g0000000000000000"
