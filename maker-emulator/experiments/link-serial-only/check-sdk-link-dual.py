@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import importlib.util
 from pathlib import Path
+import struct
+import zlib
 import unittest
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
@@ -58,6 +60,36 @@ class Dual(unittest.TestCase):
         self.assertEqual(dual.color_kind((400,720,(0,0,255))),"portrait")
         self.assertEqual(dual.color_kind((720,400,(10,20,30))),"dark")
         self.assertEqual(dual.color_kind(None),"unavailable")
+
+    def test_spatial_fixture_no_single_blue_pixel_or_solid_screen(self):
+        w,h=360,200
+        glyph=(14,17,17,31,17,17,17)
+        def image(phase,mode):
+            rgb={"blue":(0,0,255),"amber":(255,255,0),"green":(0,255,0)}[phase]
+            k=1.125  # centered letterboxed GBA framebuffer, slightly smaller than max
+            stream=bytearray()
+            for y in range(h):
+                stream.append(0)
+                for x in range(w):
+                    gx=(x-w/2)/k+120
+                    gy=(y-h/2-4)/k+80
+                    inside=0<=gx<240 and 0<=gy<160
+                    color=rgb if inside else (0,0,0)
+                    if mode=="dot":
+                        color=rgb if (x,y)==(162,52) else (0,0,0)
+                    if (mode=="glyph" and 100<=gx<140 and 52<=gy<108 and
+                        glyph[int((gy-52)//8)]&(16>>int((gx-100)//8))):
+                        color=(255,255,255)
+                    stream.extend(color)
+            def chunk(name,data):
+                return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data))
+            return (dual.lab.png.PNG+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+
+                    chunk(b"IDAT",zlib.compress(stream))+chunk(b"IEND",b""))
+        for phase in ("blue","amber"):
+            self.assertEqual(dual.lab.png.fixture(image(phase,"glyph")),(w,h,phase))
+            self.assertEqual(dual.lab.png.fixture(image(phase,"solid"))[2],"unmatched")
+        self.assertEqual(dual.lab.png.fixture(image("blue","dot"))[2],"unmatched")
+        self.assertEqual(dual.lab.png.fixture(image("green","solid")),(w,h,"green"))
 
     def test_invite_must_belong_to_exact_wlan_host_and_app(self):
         app="app.gbamaker.game.g1234567890abcdef"

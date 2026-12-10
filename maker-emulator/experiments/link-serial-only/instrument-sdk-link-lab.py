@@ -23,6 +23,12 @@ def instrument(source):
     activity = source/"DirectActivity.java"
     inject(activity, (
         ("super.onCreate(state);","super.onCreate(state);" + marker("APP_READY")),
+        ("private boolean canvasReported;",
+         "private boolean canvasReported,labBlueRendered;"),
+        ("if(fresh)c.drawBitmap(game,null,gameRect,paint);",
+         "if(fresh){c.drawBitmap(game,null,gameRect,paint);" +
+         "if(!labBlueRendered && game.getPixel(9,0)==0xff0000ff && game.getPixel(120,56)==0xffffffff && "
+         "game.getPixel(120,64)==0xff0000ff){labBlueRendered=true;" + marker("FIXTURE_BLUE_IN_CANVAS") + "}}"),
         ("super.onResume();","super.onResume();" + marker("APP_RESUMED")),
         ("if(core==0)throw new IOException(\"native load\");",
          "if(core==0)throw new IOException(\"native load\");" + marker("CORE_OPEN")),

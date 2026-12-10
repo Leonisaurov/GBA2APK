@@ -164,25 +164,22 @@ def initial_frame(device,role,app):
     last=None
     def probe():
         nonlocal last
-        last=device.color()
-        return last[:2] if color_kind(last)=="blue" else None
+        last=device.color(lab.png.fixture)
+        return last[:2] if last is not None and last[2]=="blue" else None
     try:
-        return lab.wait(f"dual_blue: role {role} did not display its first fixture frame",probe,45)
+        return lab.wait(f"dual_blue: role {role} did not display the accurate fixture signature",probe,45)
     except lab.Fail:
         raw=device.run("shell","dumpsys","window","windows",seconds=6,optional=True)
+        signature=last[2] if last is not None else "unavailable"
+        dims=f"{last[0]}x{last[1]}" if last is not None else "unknown"
         lab.step(f"INFO role {role} Android frame check: focus={focus_kind(raw,app)} "
-                 f"capture={device.capture_state} viewport-color={color_kind(last)}")
+                 f"capture={device.capture_state} dimensions={dims} signature={signature}")
         raise
 
 
 def color(device,wanted):
-    sample=device.color()
-    if sample is None:
-        return None
-    w,h,(r,g,b)=sample
-    active={"blue":b>200 and max(r,g)<60,"amber":min(r,g)>200 and b<60,
-            "green":g>200 and max(r,b)<60}[wanted]
-    return (w,h) if w>h and active else None
+    sample=device.color(lab.png.fixture)
+    return sample[:2] if sample is not None and sample[2]==wanted else None
 
 
 def wait_both(pool,devices,probe):

@@ -32,7 +32,7 @@ PHASES = frozenset((
     b"NETWORK_SOCKET_READY",b"TCP_CONNECT_BEGIN",b"TCP_CONNECTED",b"TLS_BEGIN",
     b"TLS_VERIFIED",b"TOKEN_SENT",b"HOST_APPROVED",b"APP_READY",
     b"PLAYER_MENU_OPEN",b"LINK_MENU_OPEN",b"JOIN_FORM_OPEN",b"APP_RESUMED",
-    b"CORE_OPEN",b"FIRST_CORE_FRAME",b"FIRST_CORE_BLUE",b"FIRST_CANVAS_FRAME",
+    b"CORE_OPEN",b"FIRST_CORE_FRAME",b"FIRST_CORE_BLUE",b"FIRST_CANVAS_FRAME",b"FIXTURE_BLUE_IN_CANVAS",
 ))
 
 
@@ -166,7 +166,7 @@ class Device:
         finally:
             path.unlink(missing_ok=True)
             self.run("shell","rm","-f",self.xml,seconds=5,optional=True)
-    def color(self):
+    def color(self,sampler=png.sample):
         path=self.work/"frame.png"
         try:
             self.capture_state="no-screencap"
@@ -177,7 +177,7 @@ class Device:
             if self.run("pull",self.pic,str(path),seconds=6,optional=True) is None:
                 return None
             self.capture_state="decode-error"
-            result=png.sample(path.read_bytes())
+            result=sampler(path.read_bytes())
             self.capture_state="decoded"
             return result
         except (OSError,ValueError,zlib.error):
