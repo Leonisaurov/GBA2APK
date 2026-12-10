@@ -192,6 +192,7 @@
         "detached-bios-bitunpack",
         "detached-bios-delta-filters",
         "detached-static-bios-delta-filters",
+        "bios-huffman-tree-bounds",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "bios-graphics",
@@ -400,6 +401,9 @@
     },
     "rooted-scalar-rom-loads": {
       "node": "tools/tests/rooted-scalar-rom-loads.js"
+    },
+    "bios-huffman-tree-bounds": {
+      "node": "tools/tests/bios-huffman-tree-bounds.js"
     },
     "detached-static-bios-delta-filters": {
       "node": "tools/tests/static-bios-delta-differential.js"

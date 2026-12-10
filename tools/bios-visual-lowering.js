@@ -65,10 +65,11 @@ function decodeHuffman(rom,p){
     const root=p+5,treeEnd=root+2*rom.readUInt8(p+4)+1;
     if(treeEnd<=root+2||(treeEnd&3)||treeEnd+4>rom.length)return null;
     const nodes=new Map(),seen=new Set([root]);
-    function verify(addr,depth){
-        if(depth>32)return false;
+    // The byte-sized tree length and strictly forward, unique edges bound
+    // recursion independently of the 32-bit units of compressed input.
+    function verify(addr){
         const flags=rom.readUInt8(addr),pair=(addr&~1)+2+2*(flags&63),edges=[];
-        if(pair<root||pair+1>=treeEnd)return false;
+        if(pair<=addr||pair+1>=treeEnd)return false;
         for(let bit=0;bit<2;bit++){
             const target=pair+bit,leaf=(flags&(128>>>bit))!==0;
             if(seen.has(target))return false;
@@ -78,14 +79,14 @@ function decodeHuffman(rom,p){
                 if(value>=(1<<bits))return false;
                 edges.push({value,target});
             }else{
-                if(!verify(target,depth+1))return false;
+                if(!verify(target))return false;
                 edges.push({value:-1,target});
             }
         }
         nodes.set(addr,edges);
         return true;
     }
-    if(!verify(root,0))return null;
+    if(!verify(root))return null;
     let at=treeEnd,remain=0,word=0,node=root,low=0,nibble=false;
     const data=[];
     while(data.length<size){

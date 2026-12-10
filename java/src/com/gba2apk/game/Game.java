@@ -1260,10 +1260,12 @@ public final class Game {
         int root=from+5,stream=root+2*rb(from+4)+1;
         if(stream<=root+2||(stream&3)!=0||stream>sourceEnd-4)
             unsupported("árbol Huffman BIOS fuera de búfer");
-        // Forward-only tree edges, no arbitrary pointer chasing. Decode
-        // before writing so malformed streams leave the destination intact.
+        // The one-byte tree size bounds each symbol's path: every edge
+        // advances within that interval. The input stream is also bounded
+        // one word at a time. Permit paths crossing a 32-bit input word.
+        // Decode before writing so malformed streams leave output intact.
         byte[] data=new byte[bytes];
-        int treeEnd=stream,current=root,remain=0,bitword=0,dst=0,low=0,depth=0;
+        int treeEnd=stream,current=root,remain=0,bitword=0,dst=0,low=0;
         boolean odd=false;
         while(dst<bytes){
             if(remain==0){
@@ -1272,7 +1274,7 @@ public final class Game {
             }
             int branch=bitword>>>31,controls=rb(current);
             int next=(current&~1)+2+2*(controls&63)+branch;
-            if(next<=current||next>=treeEnd||++depth>32)
+            if(next<=current||next>=treeEnd)
                 unsupported("nodo Huffman BIOS fuera de árbol");
             bitword<<=1;remain--;
             if((controls&(128>>>branch))==0){current=next;continue;}
@@ -1284,7 +1286,7 @@ public final class Game {
                 else low=symbol;
                 odd=!odd;
             }
-            current=root;depth=0;
+            current=root;
         }
         for(int i=0;i<bytes;i+=4)ww(to+i,(data[i]&255)|((data[i+1]&255)<<8)|((data[i+2]&255)<<16)|(data[i+3]<<24));
         R[0]=stream;R[1]=to+bytes;
