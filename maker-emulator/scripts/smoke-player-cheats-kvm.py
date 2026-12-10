@@ -11,6 +11,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -136,6 +137,19 @@ def immersive_confirmation(nodes):
     return found[0] if len(found)==1 else None
 
 
+def png_viewport(data):
+    # UiAutomator's accessibility bounds can expose only virtual toolbar
+    # buttons. Use the compositor's own display dimensions, not a UI node.
+    if len(data)<33 or data[:16]!=b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR":
+        raise ValueError("Android screenshot has no full PNG header")
+    if zlib.crc32(data[12:29])!=struct.unpack_from(">I",data,29)[0]:
+        raise ValueError("Android screenshot header checksum failed")
+    w,h=struct.unpack_from(">II",data,16)
+    if not(1<=w<=4096 and 1<=h<=4096):
+        raise ValueError("Android screenshot dimensions are not plausible")
+    return w,h
+
+
 def focus_marker(snapshot,package):
     value=next((line.split("=",1)[1].strip() for line in snapshot.splitlines()
                 if line.lstrip().startswith("mCurrentFocus=")), None)
@@ -184,6 +198,12 @@ class PlayerDevice(cover.Device):
 
     def dump(self):
         return self.fresh_ui_tree("/data/local/tmp/maker-player-cheats-dump.xml").findall(".//node")
+
+    def viewport(self):
+        # Read only during this guarded, synthetic AVD run. The raster is
+        # never stored, attached, or logged; only its dimensions are reported.
+        frame=subprocess.check_output(self.cmd+["exec-out","screencap","-p"],timeout=10)
+        return png_viewport(frame)
 
     def wake(self):
         # The caller already attested this is a booted disposable API 28 AVD.
@@ -493,11 +513,10 @@ def run(args):
         dev.run("push",str(cht),"/sdcard/Download/"+cht.name)
         dev.run("install","--no-streaming",str(apk),timeout=120)
         dev.open(package)
-        landscape=max((rect(n) for n in dev.dump() if n.get("package")==package and fully_visible(n)),
-                      key=lambda b:(b[2]-b[0])*(b[3]-b[1]),default=None)
-        assert landscape is not None and landscape[2]-landscape[0]==720 and (
-            340<=landscape[3]-landscape[1]<=400), "Player is not in the 720x400 landscape lab viewport"
-        dev.screen=LANDSCAPE
+        actual=dev.viewport()
+        assert actual==LANDSCAPE,f"Expected 720x400 Player display; actual display dimensions {actual}"
+        print("PASS actionable Player toolbar and compositor-confirmed 720x400 landscape",flush=True)
+        dev.screen=actual
         batch=VERSIONS[args.maker_version]>=VERSIONS["0.1.17"]
         imported_selection(dev,cht.name,batch=batch)
         # Wait for the import to commit; no force-stop during async validation.
@@ -573,6 +592,18 @@ def self_test():
         assert str(failure).startswith("Actionable landscape Player toolbar missing")
     assert unrelated.clicked==[]
     assert ScriptedStartup("player-direct").wait_toolbar(seconds=2) is toolbar
+    def header(w,h):
+        block=b"IHDR"+struct.pack(">IIBBBBB",w,h,8,6,0,0,0)
+        return b"\x89PNG\r\n\x1a\n"+struct.pack(">I",13)+block+struct.pack(">I",zlib.crc32(block))
+    assert png_viewport(header(720,400))==LANDSCAPE
+    assert png_viewport(header(400,720))!=LANDSCAPE
+    for invalid in (header(720,400)[:-1],header(0,720),header(720,400)[:-1]+b"\x00",
+                    b"[336,0][384,48]"):
+        try:
+            png_viewport(invalid)
+            raise AssertionError("invalid compositor input accepted")
+        except ValueError:
+            pass
     print("PASS authored ROM, 24 disabled WRAM-only entries, safe startup diagnostics; no Android ran")
 
 
