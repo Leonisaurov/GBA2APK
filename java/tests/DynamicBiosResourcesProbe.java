@@ -108,6 +108,21 @@ public final class DynamicBiosResourcesProbe {
             g.ww(info,0x08020001);g.ww(info+4,0x80000100);
             reject(()->call(g,0x10,SRC,DST,thumb),"fuera de ancho");
             equal(g.rw(DST),0x800000e3);
+            // Five source bytes use exactly one complete output word at the
+            // final WRAM word. Partial-output alias layouts stay unsupported.
+            g.ww(SRC,0x44332211);g.wb(SRC+4,0x55);
+            g.ww(info,0x08080005);g.ww(info+4,0);
+            int bankEnd=0x0203fffc;
+            g.ww(bankEnd-4,0x778899aa);
+            call(g,0x10,SRC,bankEnd,thumb);
+            equal(g.rw(bankEnd),0x44332211);equal(g.rw(bankEnd-4),0x778899aa);
+            equal(g.R[0],SRC+5);equal(g.R[1],bankEnd+4);
+            for(int alias:new int[]{SRC,info}){
+                reject(()->call(g,0x10,SRC,alias,thumb),"tamaño BitUnPack");
+                equal(g.rw(SRC),0x44332211);equal(g.rb(SRC+4),0x55);
+                equal(g.rw(info),0x08080005);equal(g.rw(info+4),0);
+                equal(g.R[0],SRC);equal(g.R[1],alias);equal(g.R[2],info);
+            }
             g.ww(SRC,0x424);g.ww(SRC+4,0x0b03ff01);g.ww(DST,0xaabbccdd);
             reject(()->call(g,0x13,SRC,DST,thumb),"fuera de árbol");
             equal(g.rw(DST),0xaabbccdd);

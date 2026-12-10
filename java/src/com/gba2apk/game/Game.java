@@ -1229,11 +1229,15 @@ public final class Game {
         if(srcWidth<1||srcWidth>8||(srcWidth&(srcWidth-1))!=0||dstWidth<srcWidth||dstWidth>32||
                 (dstWidth&(dstWidth-1))!=0)
             unsupported("ancho BitUnPack BIOS fuera de rango");
-        int bytes=count*dstWidth/srcWidth;
-        if(count==0||count>sourceEnd-from||bytes>0x40000||bytes>destEnd-to||(bytes&3)!=0)
+        int expandedBytes=count*dstWidth/srcWidth,bytes=expandedBytes&~3;
+        if(count==0||count>sourceEnd-from||expandedBytes>0x40000||bytes>destEnd-to||
+                (bytes!=expandedBytes&&bytes!=0&&
+                 ((from<to+bytes&&to<from+count)||(info<to+bytes&&to<info+8))))
             unsupported("tamaño BitUnPack BIOS fuera de rango");
+        // The BIOS consumes the source byte count but only stores complete
+        // 32-bit words. Keep the partial tail away from the destination.
         int[] decoded=new int[bytes/4];
-        int at=0,bit=0,mask=(1<<srcWidth)-1;
+        int at=0,bit=0,mask=(1<<srcWidth)-1,word=0;
         long bias=encodedBias&0x7fffffffL,limit=1L<<dstWidth;
         for(int i=0;i<count;i++){
             int v=rb(from+i);
@@ -1241,8 +1245,8 @@ public final class Game {
                 int index=(v>>>k)&mask;
                 long value=index+((index!=0||encodedBias<0)?bias:0);
                 if(value>=limit)unsupported("valor BitUnPack BIOS fuera de ancho");
-                decoded[at]|=(int)value<<bit;
-                if((bit+=dstWidth)==32){bit=0;at++;}
+                word|=(int)value<<bit;
+                if((bit+=dstWidth)==32){decoded[at++]=word;bit=0;word=0;}
             }
         }
         for(int i=0;i<decoded.length;i++)ww(to+4*i,decoded[i]);

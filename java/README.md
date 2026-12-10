@@ -263,6 +263,10 @@ región de destino y que no haya una media palabra parcial en VRAM.
 `BitUnPack` (SWI 0x10) valida además el descriptor de R2, los anchos de
 entrada/salida y el sesgo opcional sobre cero. Solo traduce palabras
 completas a EWRAM alineada, sin desbordar campos ni solapar código o descriptor.
+Con datos preparados en RAM, la implementación dinámica consume también las
+entradas que dejan una palabra de salida incompleta. Solo escribe las palabras
+completas: R0 avanza por la entrada y R1 solo por los bytes escritos. Se
+verifican ambas modalidades ARM/Thumb contra mGBA HLE.
 `CpuFastSet` (SWI 0x0c) traduce solo el modo relleno con una palabra constante,
 en lotes completos de ocho palabras a EWRAM o VRAM alineadas. No convierte
 copias arbitrarias de datos del cartucho; también conserva la salida de R1 y R3.

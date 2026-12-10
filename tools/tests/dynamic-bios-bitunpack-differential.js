@@ -53,7 +53,10 @@ const cases=[
     {srcWidth:2,dstWidth:8,bias:0x80000030,bytes:[0xe4,0x1b]},
     {srcWidth:4,dstWidth:16,bias:0x240,bytes:[0x50,0x93]},
     {srcWidth:8,dstWidth:32,bias:0x80000017,bytes:[0,0xff]},
-    {srcWidth:8,dstWidth:8,bias:0,bytes:[0x5d,0x81,0xa4,0xd2,0xe3],reject:"tamaño"},
+    ...[1,2,3,5,6,7].map(n=>({srcWidth:8,dstWidth:8,bias:0,
+        bytes:[0x5d,0x81,0xa4,0xd2,0xe3,0x77,0x69].slice(0,n)})),
+    {srcWidth:4,dstWidth:8,bias:0x30,bytes:[0x59,0x87,0x34]},
+    {srcWidth:2,dstWidth:4,bias:0x80000003,bytes:[0x8a]},
     {srcWidth:2,dstWidth:2,bias:1,bytes:[0x54,0x11,0x22,0x40,0xc6,0x39,0xea,0x00],reject:"valor"}
 ];
 function expected({srcWidth,dstWidth,bias,bytes}){
@@ -120,5 +123,5 @@ try{
         if(c.reject)assert.match(actual,c.reject==="tamaño"?/^tamaño BitUnPack BIOS fuera de rango PC=/:/^valor BitUnPack BIOS fuera de ancho PC=/);
         else assert.equal(actual,answer,`detached JVM mode=${thumb} bank=${swap} case=${idx}`);
     }
-    console.log(`BitUnPack SWI10: 16 exact detached ARM/Thumb cross-bank cases, 8 atomic refusals${oracle?", plus 24 mGBA HLE comparisons":""}`);
+    console.log(`BitUnPack SWI10: 48 exact detached ARM/Thumb cross-bank cases (32 partial), 4 atomic refusals${oracle?", plus 52 mGBA HLE comparisons":""}`);
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
