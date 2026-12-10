@@ -10,10 +10,19 @@ const tagged=(p,t)=>p+Number(t);
 function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}={}){
     const scope="structural original-ROM edges before pointer sweep; no executable or resource admission";
     const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),derivedWords=new Map(),indirect=new Map(),linkedReturns=new Map();
-    const unresolvedByReason=new Map();
     const modeOverlaps=[];
     let indexedBlocks=0,inspectedBlocks=0;
     let modeOverlapCount=0;
+    function countUnresolvedByReason(){
+        // Count the frontier that remains after rooted continuations are removed.
+        const reasons=new Map();
+        for(const {key,reason} of unknown.values()){
+            const counts=reasons.get(reason)??{arm:0,thumb:0};
+            counts[key&1?"thumb":"arm"]++;
+            reasons.set(reason,counts);
+        }
+        return Object.fromEntries([...reasons].sort(([a],[b])=>a.localeCompare(b)));
+    }
     const result=reason=>({scope,status:(reason||unknown.size)?"indeterminate":"closed-within-model",reason:reason??null,
         crossModeOverlapPairs:modeOverlapCount,crossModeOverlapExamples:modeOverlaps,
         ...(sparseInventory?{inventoryMode:"root-demand",indexedBlocks,inspectedBlocks}:{}),
@@ -21,7 +30,7 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
         returnCandidates:returnCandidates.size,indirectEdges:indirect.size,
         indirectExamples:[...indirect.values()].slice(0,32),
         linkedReturnEdges:linkedReturns.size,linkedReturnExamples:[...linkedReturns.values()].slice(0,32),unresolved:unknown.size,literalWords:literalWords.size,
-        unresolvedByReason:Object.fromEntries([...unresolvedByReason].sort(([a],[b])=>a.localeCompare(b))),
+        unresolvedByReason:countUnresolvedByReason(),
         ...(derivedWordLoads?{derivedWordReads:derivedWords.size,
             derivedWordReadExamples:[...derivedWords.values()].slice(0,32)}:{}),
         unresolvedExamples:[...unknown.values()].slice(0,32),rootedExamples:[...rooted.values()].slice(0,32),
@@ -157,9 +166,6 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
         const id=key+":"+reason;
         if(unknown.has(id))return;
         unknown.set(id,{key,reason,from});
-        const counts=unresolvedByReason.get(reason)??{arm:0,thumb:0};
-        counts[key&1?"thumb":"arm"]++;
-        unresolvedByReason.set(reason,counts);
     }
     function continuation(from,key){
         returnCandidates.set(from,{from,key,kind:"return-candidate"});
@@ -398,9 +404,13 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
         }else if(cond<15&&(op&0x0ffffff0)===0x01a0f000){
             transfer(key,op&15,registers,false);
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
-        }else if(((op&0xffff0ff0)>>>0)===0xe1a00000&&(op>>>12&15)!==15&&(op&15)!==15){
+        }else if(cond<15&&(op&0x0fff0ff0)===0x01a00000&&(op>>>12&15)!==15){
+            // Unshifted ARM MOV reads architectural PC+8, not a saved
+            // general-register fact. Only real register copies carry a BL link.
             const dst=op>>>12&15,src=op&15;
-            next(fall,key,"sequential",set(registers,dst,registers[src],linkOf(registers,src)));
+            next(fall,key,"sequential",set(registers,dst,src===15?p+8:registers[src],
+                src===15?undefined:linkOf(registers,src)));
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }
         else if(cond<15&&(op&0x0fef0000)===0x03a00000&&(op>>>12&15)!==15){
             next(fall,key,"sequential",set(registers,(op>>>12)&15,armImmediate(op)));

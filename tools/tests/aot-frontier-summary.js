@@ -72,6 +72,51 @@ try {
         const edges=report.codeDiscovery.rootedRomCfg.indirectExamples;
         assert(edges.some(e=>e.from===base+pc+5&&e.key===key&&e.operand===base+target));
     }
+    // A linked return removes the continuation from the final frontier, not
+    // from the history of hypotheses. Check both tagging modes via stock CLI.
+    for(const thumb of [false,true]){
+        const base=0x08000000,entry=thumb?0x100:0xc0,callee=entry+0x20,
+            after=entry+4,mode=thumb?"thumb":"arm",tag=offset=>base+offset+Number(thumb);
+        for(const closed of [true,false]){
+            const image=Buffer.alloc(0x200);
+            image.writeUInt32LE(0xea00002e,0);
+            if(thumb){
+                image.writeUInt32LE(0xe59f0000,0xc0); // LDR r0,[pc,#0]; BX r0
+                image.writeUInt32LE(0xe12fff10,0xc4);
+                image.writeUInt32LE(tag(entry),0xc8);
+                image.writeUInt16LE(0xf000,entry);   // BL +0x1c from architectural PC
+                image.writeUInt16LE(0xf80e,entry+2);
+                image.writeUInt16LE(0xe7fe,after);   // B .
+                image.writeUInt16LE(closed?0x4770:0x4710,callee); // BX LR or BX r2
+            }else{
+                image.writeUInt32LE(0xeb000006,entry); // BL +0x18 from architectural PC
+                image.writeUInt32LE(0xeafffffe,after); // B .
+                image.writeUInt32LE(closed?0xe12fff1e:0xe12fff12,callee);
+            }
+            const name=mode+(closed?"-linked":"-open"),fixture=path.join(root,name+".gba");
+            fs.writeFileSync(fixture,image);
+            const [summary,report]=build(32,fixture,name);
+            const cfg=report.codeDiscovery.rootedRomCfg;
+            assert.equal(cfg.returnCandidates,1);
+            assert.deepEqual(cfg.returnCandidateExamples,[{from:tag(entry),key:tag(after),kind:"return-candidate"}]);
+            assert.equal(cfg.linkedReturnEdges,Number(closed));
+            if(closed){
+                assert.deepEqual(cfg.linkedReturnExamples,[
+                    {call:tag(entry),from:tag(callee),key:tag(after),kind:"direct-bl-to-bx-lr"}
+                ]);
+                assert.equal(summary.rootedControlFlow.status,"closed-within-model");
+                assert.equal(summary.rootedControlFlow.unresolved,0);
+                assert.deepEqual(summary.rootedControlFlow.byReason,{});
+            }else{
+                const counts={arm:Number(!thumb),thumb:Number(thumb)};
+                assert.equal(summary.rootedControlFlow.status,"indeterminate");
+                assert.equal(summary.rootedControlFlow.unresolved,2);
+                assert.deepEqual(summary.rootedControlFlow.byReason,{
+                    "unproved-call-continuation":counts,"unsupported-rooted-transfer":counts
+                });
+            }
+        }
+    }
     assert.throws(()=>summarize({...data,completeGameProven:true}),/scope/);
     const malformed=JSON.parse(JSON.stringify(data));
     malformed.coverage.indirectTransfers.byFamily["arm.bx-register"].entryReachableSites=2;
@@ -82,5 +127,5 @@ try {
     malformed.codeDiscovery.rootedRomCfg.unresolvedByReason["unsupported-rooted-transfer"].arm=1;
     malformed.coverage.missingRoutes.routes=1;
     assert.throws(()=>summarize(malformed),/breakdown/);
-    console.log("PASS AOT frontier summary groups 41 original-byte unresolved sites by reason and mode independently of the 32 example limit");
+    console.log("PASS AOT frontier summary groups 41 original-byte unresolved sites by reason and mode independently of the 32 example limit and counts only final linked or open frontiers");
 }finally{fs.rmSync(root,{recursive:true,force:true});}

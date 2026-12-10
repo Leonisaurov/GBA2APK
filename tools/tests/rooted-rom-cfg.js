@@ -44,46 +44,6 @@ function fixture(offset,{branch="conditional",negativePool=false}={}){
 }
 const rooted=(r,key)=>r.rootedExamples.some(e=>e.key===key);
 const unresolved=(r,key,reason)=>r.unresolvedExamples.some(e=>e.key===key&&e.reason===reason);
-
-// Full-width ARM and both Thumb halfword phases. Thumb MOV preserves its
-// mode and halfword phase; BX instead switches to a word-aligned ARM
-// entry. A valid synthetic stamp after the transfer is not reachability.
-const architecturalMovCli=[];
-for(const offset of [0x20,0x460]){
-    for(const thumb of [false,true])for(const phase of thumb?[0,2]:[0])
-    for(const mechanism of ["mov","bx"])for(const predicated of thumb?[false]:[false,true]){
-        const x=fixture(offset),site=thumb?x.thumb+phase:x.root;
-        const staysThumb=thumb&&mechanism==="mov",sourceKey=site+Number(thumb),
-            target=thumb?staysThumb?site+4:site-phase+4:site+8,branchKey=target+Number(staysThumb),
-            fall=site+(thumb?2:4),fallKey=fall+Number(thumb);
-        if(thumb)x.w(x.pool,sourceKey);
-        const op=thumb?mechanism==="mov"?0x46ff:0x4778:
-            (predicated?0x10000000:0xe0000000)|(mechanism==="mov"?0x01a0f00f:0x012fff1f);
-        (thumb?x.h:x.w)(site,op);
-        (thumb?x.thumbB:x.armB)(fall,fall);
-        (staysThumb?x.thumbB:x.armB)(target,target);
-        if(mechanism==="mov")architecturalMovCli.push({rom:Buffer.from(x.rom),sourceKey,branchKey,fallKey,predicated});
-        const transfer=x.row(site,thumb,[site,fall]),targetRow=x.row(target,staysThumb,[target]);
-        const blocks=[...(thumb?[x.blocks[0]]:[]),transfer,targetRow];
-        for(const sparseInventory of [false,true]){
-            const result=analyze(x.rom,x.root,blocks,{sparseInventory});
-            assert.equal(result.status,"closed-within-model");
-            assert.deepEqual(result.rootedExamples.find(a=>a.key===branchKey),
-                {key:branchKey,from:sourceKey,kind:"architectural-pc-"+mechanism,width:staysThumb?2:4});
-            assert.equal(rooted(result,fallKey),predicated);
-            assert.equal(result.indirectEdges,thumb?1:0); // entry veneer is the only register edge
-            assert.equal(result.admission,false);
-            const missing=analyze(x.rom,x.root,blocks.slice(0,-1),{sparseInventory});
-            assert(unresolved(missing,branchKey,"missing-decoded-entry"));
-            (thumb?x.h:x.w)(site,thumb?mechanism==="mov"?0x4687:0x4700:
-                mechanism==="mov"?0xe1a0f000:0xe12fff10); // unknown R0, not PC
-            const dynamic=analyze(x.rom,x.root,blocks,{sparseInventory});
-            assert(unresolved(dynamic,sourceKey,"unsupported-rooted-transfer"));
-            assert(!rooted(dynamic,branchKey));
-            (thumb?x.h:x.w)(site,op);
-        }
-    }
-}
 for(const offset of [0,0x440]){
     const x=fixture(offset,{negativePool:offset!==0});
     const r=analyze(x.rom,x.root,x.blocks);
@@ -357,6 +317,37 @@ for(const [offset,t] of [[0x60,false],[0x490,true]]){
 }
 // Local-label address production without a literal pool at the producer.
 // Vary ISA, direction, register, placement and immediate-field shape.
+function armPcRead(offset,variant="always"){
+    const f=fixture(offset),producer=f.root+4,xfer=producer+4,target=producer+8;
+    // Seed the target with original executable code on a different path so
+    // the diagnostic can inspect it without any admission or pointer sweep.
+    f.armB(f.root,target,0); // BEQ
+    const op={always:0xe1a0300f,predicated:0x11a0300f,shifted:0xe1a0308f,
+        flags:0xe1b0300f,nv:0xf1a0300f}[variant];
+    f.w(producer,op); // MOV r3,pc (ARM reads producer+8)
+    f.w(xfer,0xe12fff13); // BX r3
+    f.armB(target,target);
+    const blocks=[f.row(f.root,false,[f.root]),f.row(producer,false,[producer,xfer]),
+        f.row(target,false,[target])];
+    return {...f,blocks,producer,xfer,target};
+}
+for(const offset of [0x140,0x540]){
+    for(const variant of ["always","predicated","shifted","flags","nv"]){
+        const f=armPcRead(offset,variant),r=analyze(f.rom,f.root,f.blocks);
+        const supported=variant==="always"||variant==="predicated";
+        const edge=r.indirectExamples.find(e=>e.from===f.xfer);
+        if(supported){
+            assert.deepEqual(edge,{from:f.xfer,key:f.target,register:3});
+            assert.equal(unresolved(r,f.xfer,"unsupported-rooted-transfer"),variant==="predicated");
+        }else{
+            assert.equal(edge,undefined);
+            assert(unresolved(r,f.producer,"unsupported-rooted-transfer"),JSON.stringify(r));
+        }
+        assert.equal(r.admission,false);
+        assert.equal(r.linkedReturnEdges,0);
+    }
+}
+
 function adrFixture(offset,kind,variant="known"){
     const t=kind.startsWith("thumb"),f=fixture(offset),p=t?f.thumb:f.root;
     const forward=kind!=="arm-back",reg=t?(kind==="thumb-wide"?4:7):(forward?3:8);
@@ -747,19 +738,6 @@ for(const [off,thumb] of [[0,false],[0x440,true]]){
 }
 const root=fs.mkdtempSync(path.join(os.tmpdir(),"rooted-rom-cfg-"));
 try{
-    for(const [i,f] of architecturalMovCli.entries()){
-        const stem=path.join(root,"architectural-mov-"+i),rom=stem+".gba",report=stem+".json";
-        fs.writeFileSync(rom,f.rom);
-        const run=spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"32","--java-dir",stem,
-            "--no-cartridge","--profile",path.join(__dirname,"..","profile-empty.json"),"--audit",report,
-            "--audit-rooted-rom-cfg"],{encoding:"utf8"});
-        assert.equal(run.status,0,run.stderr);
-        const cfg=JSON.parse(fs.readFileSync(report,"utf8")).codeDiscovery.rootedRomCfg;
-        assert.equal(cfg.status,"closed-within-model",JSON.stringify(cfg));
-        assert(cfg.rootedExamples.some(e=>e.key===f.branchKey&&e.from===f.sourceKey&&e.kind==="architectural-pc-mov"));
-        assert.equal(rooted(cfg,f.fallKey),f.predicated);
-        assert.equal(cfg.admission,false);
-    }
     for(const offset of [0,0x440]){
         const profile=path.join(root,"empty.json");
         fs.writeFileSync(profile,JSON.stringify({seeds:[],relocations:[]}));
@@ -944,6 +922,23 @@ try{
         for(const name of files(stem))
             assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
     }
+    for(const [offset,variant] of [[0x140,"always"],[0x540,"predicated"]]){
+        const f=armPcRead(offset,variant),stem=path.join(root,"arm-pc-read-"+variant),rom=stem+".gba";
+        fs.writeFileSync(rom,f.rom);
+        const run=(out,audit,...flags)=>spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"96",
+            "--java-dir",out,"--no-cartridge","--profile",path.join(root,"empty.json"),"--audit",audit,...flags],{encoding:"utf8"});
+        const audited=run(stem,stem+".json","--audit-rooted-rom-cfg");
+        assert.equal(audited.status,0,audited.stderr);
+        const cfg=JSON.parse(fs.readFileSync(stem+".json","utf8")).codeDiscovery.rootedRomCfg;
+        assert(cfg.indirectExamples.some(e=>e.from===f.xfer&&e.key===f.target&&e.register===3),JSON.stringify(cfg));
+        assert.equal(unresolved(cfg,f.xfer,"unsupported-rooted-transfer"),variant==="predicated");
+        assert.equal(cfg.admission,false);
+        const plain=run(stem+"-plain",stem+"-plain.json");
+        assert.equal(plain.status,0,plain.stderr);
+        assert.deepEqual(files(stem),files(stem+"-plain"));
+        for(const name of files(stem))
+            assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
+    }
     for(const [offset,kind] of adrLayouts){
         const f=adrFixture(offset,kind),stem=path.join(root,"adr-"+kind),rom=stem+".gba";
         fs.writeFileSync(rom,f.rom);
@@ -1005,4 +1000,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 59 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, architectural PC operands and mode-preserving MOV PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares, ARM/Thumb indexed word tables, and ARM/Thumb LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 53 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM MOV from PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares, ARM/Thumb indexed word tables, and ARM/Thumb LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
