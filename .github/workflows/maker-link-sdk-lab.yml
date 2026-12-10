@@ -29,13 +29,19 @@ jobs:
       - name: Install pinned build inputs and API 28 lab image
         run: |
           set -euo pipefail
-          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
+          runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
           export JAVA_HOME="${JAVA_HOME_21_X64:?No runner JDK 21}"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdkman="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$sdkman" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
-          "$sdkman" --sdk_root="$ANDROID_SDK_ROOT" 'platform-tools' 'emulator' 'platforms;android-35' \
+          sdkman="$runner_sdk/cmdline-tools/latest/bin/sdkmanager"
+          sdk="$RUNNER_TEMP/maker-link-sdk"
+          mkdir "$sdk"
+          # Prevent APKC from selecting an unrelated runner preview platform.
+          ln -s "$runner_sdk/cmdline-tools" "$sdk/cmdline-tools"
+          yes | "$sdkman" --sdk_root="$sdk" --licenses >/dev/null || true
+          "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
             'build-tools;35.0.0' 'cmake;3.22.1' 'ndk;28.1.13356709' 'system-images;android-28;google_apis;x86_64'
+          test -f "$sdk/platforms/android-35/android.jar"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Verify one synthetic APK against the native TLS peer
         run: |
           set -euo pipefail
