@@ -274,9 +274,18 @@ public final class MakerActivity extends Activity {
             File base=null,patchFile=null,game=null;
             try{
                 if(previous!=null){
-                    if(history.readState(rom)!=MakerHistory.ReadState.AVAILABLE
-                        || (patch!=null && history.readState(patch)!=MakerHistory.ReadState.AVAILABLE))
-                        throw new IOException("Ya no tengo acceso a la ROM o al parche. Vuelve a elegirlos.");
+                    MakerHistory.ReadState romAccess=history.readState(rom);
+                    if(romAccess!=MakerHistory.ReadState.AVAILABLE){
+                        sourceUnavailable(previous,false,romAccess);
+                        return;
+                    }
+                    if(patch!=null){
+                        MakerHistory.ReadState patchAccess=history.readState(patch);
+                        if(patchAccess!=MakerHistory.ReadState.AVAILABLE){
+                            sourceUnavailable(previous,true,patchAccess);
+                            return;
+                        }
+                    }
                 }
                 base=File.createTempFile("import-",".bin",getCacheDir());
                 try(InputStream raw=getContentResolver().openInputStream(rom);OutputStream out=new FileOutputStream(base)){
@@ -328,6 +337,23 @@ public final class MakerActivity extends Activity {
                 });
             }catch(Exception e){finishStatus("No pude preparar el juego: "+message(e));}
             finally{delete(base);delete(game);delete(patchFile);}
+        });
+    }
+
+    private void sourceUnavailable(MakerHistory.Entry entry,boolean patch,MakerHistory.ReadState state){
+        runOnUiThread(()->{
+            if(isFinishing()||isDestroyed())return;
+            ready();
+            String file=patch?"El parche":"La ROM";
+            home.noteGame(entry.id,file+(state==MakerHistory.ReadState.NO_PERSISTED_READ
+                ?" requiere permiso.":" ya no se puede abrir."));
+            new AlertDialog.Builder(this).setTitle("No se puede regenerar")
+                .setMessage(file+" original ya no está disponible para Maker. El historial guarda "
+                    +"la referencia, no una copia. Si instalaste la APK, Jugar sigue disponible; "
+                    +"tus partidas no se borraron.")
+                .setNegativeButton("Volver",null)
+                .setPositiveButton("Elegir archivos",(d,w)->chooseDocument(patch||entry.patchUri!=null?PICK_PATCH_BASE:PICK))
+                .show();
         });
     }
 
@@ -609,7 +635,9 @@ public final class MakerActivity extends Activity {
             play.setComponent(new ComponentName(entry.packageName,"com.gitsnup.mgbaandroid.DirectActivity"));
             play.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(play);
+            home.playAttempt(entry.id,true);
         }catch(IOException | ActivityNotFoundException | SecurityException unavailable){
+            home.playAttempt(entry.id,false);
             new AlertDialog.Builder(this).setTitle("No pude abrir el juego")
                 .setMessage("Si aún no está instalado, regenera su APK e instálala desde Maker.")
                 .setNegativeButton("Cancelar",null)
@@ -689,7 +717,9 @@ public final class MakerActivity extends Activity {
                 pending=finished;
                 fileName=displayName;
                 finishStatus("APK firmada. Puedes instalarla o guardar una copia."+warning);
+                if(stage.previous!=null)home.noteGame(stage.previous.id,null);
                 refreshHistory();
+                home.revealOutput();
             });
         }catch(Exception failure){finishStatus("No pude crear la APK: "+message(failure));}
         finally{delete(stage.game);delete(un);delete(signed);}

@@ -20,6 +20,8 @@ import android.text.TextUtils;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -42,6 +44,39 @@ final class MakerHome extends ScrollView {
     private final ScrollView gameList;
     private final ArrayList<ImageButton> gameButtons=new ArrayList<>();
     private boolean gamesEnabled=true;
+    private final Map<String,View> gameTiles=new HashMap<>();
+    private final Map<String,TextView> gameNotes=new HashMap<>();
+    private final Map<String,String> notes=new HashMap<>();
+    private String selectedGame;
+    private int listRender;
+
+    private static final String PLAY_FAILED="No se pudo abrir la APK. Instálala o regénérala.";
+
+    void playAttempt(String id,boolean opened){
+        if(!opened)noteGame(id,PLAY_FAILED);
+        else if(PLAY_FAILED.equals(notes.get(id)))noteGame(id,null);
+    }
+
+    void revealOutput(){
+        install.post(()->{
+            if(install.isEnabled())install.requestRectangleOnScreen(
+                new Rect(0,0,install.getWidth(),install.getHeight()),false);
+        });
+    }
+
+    void noteGame(String id,String note){
+        if(note==null)notes.remove(id);else notes.put(id,note);
+        TextView text=gameNotes.get(id);
+        if(text!=null){text.setText(note);text.setVisibility(note==null?GONE:VISIBLE);}
+    }
+
+    private void selectGame(String id){
+        View old=gameTiles.get(selectedGame);
+        if(old!=null)old.setBackground(rect(0xff1c3038,EDGE,12));
+        selectedGame=id;
+        View tile=gameTiles.get(id);
+        if(tile!=null)tile.setBackground(rect(0xff1c3038,ACCENT,12));
+    }
 
     static final class GameRow {
         final MakerHistory.Entry entry;
@@ -125,6 +160,7 @@ final class MakerHome extends ScrollView {
 
         LinearLayout previous=card(body,12);
         add(previous,label("Juegos anteriores",20,WHITE,true,true),0);
+        add(previous,label("El historial no indica instalación. Jugar abre la APK si está instalada.",13,SOFT,false,false),4);
         gameList=new ScrollView(context){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
                 int limit=dp(400);
@@ -147,12 +183,33 @@ final class MakerHome extends ScrollView {
     }
 
     void setGames(List<GameRow> rows,String problem,GameAction listener){
+        int viewport=gameList.getScrollY();
+        String anchor=null,focusId=null;
+        int offset=0,focusAction=-1;
+        for(int i=0;i<gameRows.getChildCount();i++){
+            View child=gameRows.getChildAt(i);
+            if(anchor==null&&child.getTag() instanceof String&&child.getBottom()>viewport){
+                anchor=(String)child.getTag();
+                offset=viewport-child.getTop();
+            }
+        }
+        View focused=gameRows.findFocus();
+        if(focused!=null&&focused.getTag() instanceof ActionTarget){
+            ActionTarget old=(ActionTarget)focused.getTag();
+            focusId=old.id;
+            focusAction=old.action;
+        }
+        final int render=++listRender;
         gameRows.removeAllViews();
         gameButtons.clear();
+        gameTiles.clear();
+        gameNotes.clear();
         if(problem!=null || rows.isEmpty()){
             add(gameRows,label(problem!=null?problem:"Todavía no hay juegos en el historial.",14,SOFT,false,false),0);
+            if(problem==null){selectedGame=null;notes.clear();}
             return;
         }
+        View restoreFocus=null;
         for(GameRow item:rows){
             MakerHistory.Entry entry=item.entry;
             String name=entry.displayName();
@@ -162,7 +219,9 @@ final class MakerHome extends ScrollView {
             tile.setOrientation(narrow?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
             tile.setGravity(Gravity.CENTER_VERTICAL);
             tile.setPadding(dp(8),dp(7),dp(6),dp(7));
-            tile.setBackground(rect(0xff1c3038,EDGE,12));
+            tile.setTag(entry.id);
+            gameTiles.put(entry.id,tile);
+            tile.setBackground(rect(0xff1c3038,entry.id.equals(selectedGame)?ACCENT:EDGE,12));
             LinearLayout details=new LinearLayout(getContext());
             details.setGravity(Gravity.CENTER_VERTICAL);
             ImageView art=new ImageView(getContext());
@@ -184,6 +243,12 @@ final class MakerHome extends ScrollView {
             pack.setTextDirection(View.TEXT_DIRECTION_LTR);
             pack.setMaxLines(2);pack.setEllipsize(TextUtils.TruncateAt.END);
             add(title,pack,2);
+            String note=notes.get(entry.id);
+            TextView state=label(note==null?"":note,13,ACCENT,false,false);
+            state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            state.setVisibility(note==null?GONE:VISIBLE);
+            gameNotes.put(entry.id,state);
+            add(title,state,3);
             details.addView(title,new LinearLayout.LayoutParams(0,WRAP,1));
             tile.addView(details,new LinearLayout.LayoutParams(narrow?MATCH:0,WRAP,narrow?0:1));
             LinearLayout controls=new LinearLayout(getContext());
@@ -194,8 +259,31 @@ final class MakerHome extends ScrollView {
             addGameAction(controls,entry,FORGET,"Quitar del historial",listener);
             if(narrow)add(tile,controls,5);
             else tile.addView(controls,new LinearLayout.LayoutParams(WRAP,WRAP));
+            for(int j=0;j<controls.getChildCount();j++){
+                View button=controls.getChildAt(j);
+                ActionTarget target=(ActionTarget)button.getTag();
+                if(target.id.equals(focusId)&&target.action==focusAction)restoreFocus=button;
+            }
             add(gameRows,tile,gameRows.getChildCount()==0?0:7);
         }
+        notes.keySet().retainAll(gameTiles.keySet());
+        if(!gameTiles.containsKey(selectedGame))selectedGame=null;
+        final View anchorTile=gameTiles.get(anchor),focus=restoreFocus;
+        final int anchorOffset=offset;
+        // Wait for real row heights (font scale, mixed notes); never restore stale refreshes.
+        gameList.post(()->{
+            if(render!=listRender)return;
+            if(focus!=null&&focus.isEnabled())focus.requestFocus();
+            gameList.scrollTo(0,HistoryViewport.scrollY(viewport,
+                anchorTile==null?-1:anchorTile.getTop(),anchorOffset,
+                Math.max(0,gameRows.getHeight()-gameList.getHeight())));
+        });
+    }
+
+    private static final class ActionTarget {
+        final String id;
+        final int action;
+        ActionTarget(String id,int action){this.id=id;this.action=action;}
     }
 
     void setGamesEnabled(boolean enabled){
@@ -207,7 +295,18 @@ final class MakerHome extends ScrollView {
         ImageButton v=new ImageButton(getContext());
         v.setPadding(dp(10),dp(10),dp(10),dp(10));
         v.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        v.setTag(new ActionTarget(game.id,action));
         v.setContentDescription(name+": "+game.displayName());
+        if(!game.packageName.isEmpty())
+            v.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+                @Override public void onInitializeAccessibilityNodeInfo(View host,
+                    android.view.accessibility.AccessibilityNodeInfo info){
+                    super.onInitializeAccessibilityNodeInfo(host,info);
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,
+                        name+" ("+game.packageName+")"));
+                }
+            });
         v.setTooltipText(name);
         v.setImageDrawable(new ActionIcon(action));
         v.setImageTintList(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
@@ -219,7 +318,7 @@ final class MakerHome extends ScrollView {
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),base,rect(WHITE,0,10)));
         v.setStateListAnimator(null);
         v.setEnabled(gamesEnabled);v.setAlpha(gamesEnabled?1f:.65f);
-        v.setOnClickListener(pressed->listener.run(game,action));
+        v.setOnClickListener(pressed->{selectGame(game.id);listener.run(game,action);});
         gameButtons.add(v);
         row.addView(v,new LinearLayout.LayoutParams(dp(48),dp(48)));
     }
