@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify exact Maker 0.1.26 -> installed game APK -> local Link, on a fresh rooted AVD."""
+"""Verify an exact released Maker version -> installed game APK -> local Link, on a fresh rooted AVD."""
 import argparse
 import hashlib
 import importlib.util
@@ -68,14 +68,22 @@ def ui(d,ready,label):
     return wait(label,probe)
 
 
+def manual_only_idle(nodes,player):
+    return dual.exact_idle_link(nodes,player) and not any(
+        n.get("package")==player and n.get("text") in ("Buscar personas","Mostrarme disponible")
+        for n in nodes
+    )
+
+
 def run(args):
     assert args.disposable_avd and re.fullmatch(r"emulator-[0-9]+",args.serial)
     assert re.fullmatch(r"[0-9a-f]{64}",args.sha256)
+    assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",args.version)
     assert hashlib.sha256(args.maker.read_bytes()).hexdigest()==args.sha256
     def signed(apk,pattern,version=None):
         subprocess.run([args.apksigner,"verify",str(apk)],check=True)
         return pkg(subprocess.check_output([args.aapt2,"dump","badging",str(apk)],text=True),pattern,version)
-    maker=signed(args.maker,re.escape(args.maker_package),"0.1.26")
+    maker=signed(args.maker,re.escape(args.maker_package),args.version)
     d=resume.Device(args.adb,args.serial)
     assert d.run("shell","getprop","ro.kernel.qemu")=="1"
     assert d.run("shell","getprop","sys.boot_completed")=="1"
@@ -106,7 +114,7 @@ def run(args):
             cover.import_fixture(maker_ui,rom.name)
             maker_ui.tap("Crear APK")
             maker_ui.exported(out)
-            player=signed(out,GAME,"0.1.26")
+            player=signed(out,GAME,args.version)
             with zipfile.ZipFile(out) as archive:
                 names=[n for n in archive.namelist() if n.endswith(".gba")]
                 assert len(names)==1 and archive.read(names[0])==rom.read_bytes()
@@ -134,7 +142,7 @@ def run(args):
             def idle():
                 return ui(d,dual_idle,"Player idle Link dialog missing")
             def dual_idle(nodes):
-                return dual.exact_idle_link(nodes,player)
+                return manual_only_idle(nodes,player)
             def back_idle():
                 idle()
                 d.run("shell","input","keyevent","4")
@@ -197,6 +205,19 @@ def self_test():
         except AssertionError:pass
         else:raise AssertionError("Bad table counted as no listener")
     assert pkg("package: name='app.gbamaker.game.gaabbccddeeff0011' versionCode='26' versionName='0.1.26'",GAME,"0.1.26")
+    latest="package: name='app.gbamaker.game.gaabbccddeeff0011' versionCode='27' versionName='0.1.27'"
+    assert pkg(latest,GAME,"0.1.27")
+    try:pkg(latest,GAME,"0.1.26")
+    except AssertionError:pass
+    else:raise AssertionError("wrong version accepted")
+    player="app.gbamaker.game.gaabbccddeeff0011"
+    def node(label, button=False):
+        return {"package":player,"text":label,"enabled":"true","clickable":str(button).lower()}
+    menu=[node("Cable Link por red local")]+[node(label,True) for label in
+          ("Crear invitación","Pegar invitación","Desactivar Link")]
+    assert manual_only_idle(menu,player)
+    for label in ("Buscar personas","Mostrarme disponible"):
+        assert not manual_only_idle(menu+[node(label,True)],player)
     print("PASS release/package and real TCP LISTEN-UID table positive and negative controls")
 
 
@@ -205,6 +226,7 @@ if __name__=="__main__":
     p.add_argument("--maker",type=Path)
     p.add_argument("--maker-package",required=False,default=MAKER)
     p.add_argument("--sha256")
+    p.add_argument("--version")
     p.add_argument("--serial")
     p.add_argument("--adb",default="adb")
     p.add_argument("--aapt2",default="aapt2")
@@ -214,5 +236,5 @@ if __name__=="__main__":
     args=p.parse_args()
     if args.self_test:self_test()
     else:
-        if not all((args.maker,args.sha256,args.serial,args.disposable_avd)):p.error("Maker, trusted SHA, and disposable serial required")
+        if not all((args.maker,args.sha256,args.version,args.serial,args.disposable_avd)):p.error("Maker, trusted SHA, exact version, and disposable serial required")
         run(args)

@@ -1,6 +1,14 @@
 name: Maker released Link SDK lab (manual, no artifacts)
 'on':
   workflow_dispatch:
+    inputs:
+      release:
+        description: Previously verified release whose exact APK is tested
+        type: choice
+        default: '0.1.27'
+        options:
+          - '0.1.27'
+          - '0.1.26'
 permissions:
   contents: read
 concurrency:
@@ -29,7 +37,9 @@ jobs:
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-28;google_apis;x86_64'
           test -s "$sdk/system-images/android-28/google_apis/x86_64/system.img"
-      - name: Verify exact public Maker 0.1.26 and an explicitly opened Wi-Fi listener
+      - name: Verify exact public Maker and the manual Wi-Fi fallback on API 28
+        env:
+          MAKER_VERSION: ${{ inputs.release }}
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
@@ -62,9 +72,13 @@ jobs:
             exit "$status"
           }
           trap 'cleanup "$?"' EXIT
-          hash=779010992f7339d886ec58c0c7c4bd2e230b3e3d79694118540ce8c33ef3ab25
+          case "$MAKER_VERSION" in
+            0.1.26) hash=779010992f7339d886ec58c0c7c4bd2e230b3e3d79694118540ce8c33ef3ab25 ;;
+            0.1.27) hash=2949403a5095792b5d166620c0e19895e3cc69918454d5076610d45b83a2c08a ;;
+            *) echo 'Unknown Maker release; add a trusted SHA-256 before testing' >&2; exit 64 ;;
+          esac
           curl --fail --silent --show-error --location --max-time 45 \
-            https://github.com/Leonisaurov/GBA2APK/releases/download/maker-v0.1.26/GBA2APK-Maker.apk \
+            "https://github.com/Leonisaurov/GBA2APK/releases/download/maker-v${MAKER_VERSION}/GBA2APK-Maker.apk" \
             -o "$tmp/Maker.apk"
           printf '%s  %s\n' "$hash" "$tmp/Maker.apk" | sha256sum --check
           printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name maker-link-release-lab \
@@ -78,4 +92,4 @@ jobs:
           done
           [[ "$(timeout 8 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { tail -40 "$tmp/emulator.log"; exit 1; }
           python3 maker-emulator/scripts/smoke-maker-link-release-kvm.py \
-            --serial emulator-5558 --disposable-avd --maker "$tmp/Maker.apk" --sha256 "$hash" --aapt2 "$sdk/build-tools/35.0.0/aapt2" --apksigner "$sdk/build-tools/35.0.0/apksigner"
+            --serial emulator-5558 --disposable-avd --maker "$tmp/Maker.apk" --sha256 "$hash" --version "$MAKER_VERSION" --aapt2 "$sdk/build-tools/35.0.0/aapt2" --apksigner "$sdk/build-tools/35.0.0/apksigner"
