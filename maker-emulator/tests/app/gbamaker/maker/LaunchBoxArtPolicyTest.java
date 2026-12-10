@@ -1,0 +1,35 @@
+package app.gbamaker.maker;
+
+public final class LaunchBoxArtPolicyTest {
+    private static final String GAME="https://gamesdb.launchbox-app.com/games/images/2243-pokmon-emerald-version";
+    private static final String SPAIN="https://images.launchbox-app.com/cfc2454e-b2f0-484b-b537-ecf0b25affab.jpg";
+    private static void check(boolean value,String label){if(!value)throw new AssertionError(label);}
+    public static void main(String[] args){
+        check(LaunchBoxArtPolicy.page("https://gamesdb.launchbox-app.com/platforms/games/29-nintendo-game-boy-advance"),
+            "default public GBA browse page; no title submitted");
+        check(LaunchBoxArtPolicy.page(GAME),"official game's visible public gallery");
+        check(LaunchBoxArtPolicy.selectedImage(SPAIN,GAME,true),"explicit Spanish front selection");
+        check(!LaunchBoxArtPolicy.selectedImage(SPAIN,GAME,false),"no preview without user action");
+        check(!LaunchBoxArtPolicy.selectedImage(SPAIN,"https://gamesdb.launchbox-app.com/account",true),"source must be public");
+        check(!LaunchBoxArtPolicy.page("https://gamesdb.launchbox-app.com/Metadata.zip"),"no data export in WebView");
+        check(!LaunchBoxArtPolicy.resource("https://gamesdb.launchbox-app.com/Metadata.zip"),"even as subresource no data export");
+        check(!LaunchBoxArtPolicy.resource("https://tracker.example/pixel"),"offsite subresources blocked");
+        for(String value:new String[]{SPAIN.replace("https:","http:"),SPAIN.replace(".jpg",".svg"),SPAIN.replace(".jpg",".gif"),
+                SPAIN+"?redirect=bad",SPAIN+"#anchor",SPAIN.replace("images.launchbox-app.com","images.launchbox-app.com.evil"),
+                SPAIN.replace("images.launchbox-app.com","images.launchbox-app.com@attacker.example"),
+                SPAIN.replace("images.launchbox-app.com","images.launchbox-app.com:443"),
+                SPAIN.replace("com/cfc","com/%2e%2e/cfc"),SPAIN.replace("com/cfc","com/%2f/cfc"),
+                GAME,"file:///sdcard/icon.png","data:image/png;base64,AA=="})
+            check(!LaunchBoxArtPolicy.directImage(value),"reject unsupported format, embedded direction or host: "+value);
+        check("image/jpeg".equals(LaunchBoxArtPolicy.mimeFor(SPAIN)),"match JPEG header to allowed suffix");
+        check(LaunchBoxArtPolicy.matchesSignature("image/jpeg",new byte[]{-1,-40,-1,-32}),"JPEG magic");
+        check(!LaunchBoxArtPolicy.matchesSignature("image/jpeg","<html>".getBytes(java.nio.charset.StandardCharsets.UTF_8)),"reject disguised HTML");
+        check(LaunchBoxArtPolicy.matchesSignature("image/png",new byte[]{-119,80,78,71,13,10,26,10}),"PNG magic");
+        String attribution=LaunchBoxArtPolicy.credit(GAME+"?search=secret",SPAIN);
+        check(LaunchBoxArtPolicy.attribution(attribution)&&attribution.contains(SPAIN)&&attribution.contains(GAME)
+            &&!attribution.contains("secret"),"public image provenance, not private search terms");
+        check(!LaunchBoxArtPolicy.credit("https://gamesdb.launchbox-app.com/games/results/pasted-private-search",SPAIN)
+            .contains("pasted-private-search"),"shareable icon credits redact manual query");
+        System.out.println("PASS manual LaunchBox gesture, real Spanish media URL, HTTPS/MIME/source boundaries and attribution privacy");
+    }
+}

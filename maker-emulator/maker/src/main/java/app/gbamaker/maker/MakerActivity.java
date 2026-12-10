@@ -425,6 +425,7 @@ public final class MakerActivity extends Activity {
     }
 
     private static String coverLabel(String credits){
+        if(LaunchBoxArtPolicy.attribution(credits))return "Ícono: carátula elegida de LaunchBox";
         if(RetailCoverCatalog.retailerAttribution(credits))return "Ícono: imagen del editor · sin licencia libre verificada";
         return CoverCatalog.ORIGINAL_CREDIT.equals(credits)?"Ícono: diseño original":"Ícono: portada elegida";
     }
@@ -439,7 +440,7 @@ public final class MakerActivity extends Activity {
         image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png,0,png.length));
         image.setAdjustViewBounds(true);
         image.setMaxHeight((int)(160*getResources().getDisplayMetrics().density));
-        boolean retailerArt=RetailCoverCatalog.retailerAttribution(credits);
+        boolean retailerArt=RetailCoverCatalog.retailerAttribution(credits)||LaunchBoxArtPolicy.attribution(credits);
         String action=retailerArt?"Confirmo que puedo usarla":"Usar como ícono";
         if(retailerArt)message+="\n\nConfirma solo si tienes derecho a usar esta imagen. Maker no comparte tu APK. Si vas a compartirla, comprueba que tu permiso también lo permita o elige un diseño original.";
         new AlertDialog.Builder(this).setTitle(title).setMessage(message).setView(image)
@@ -484,6 +485,9 @@ public final class MakerActivity extends Activity {
         form.addView(motif);
         TextView preview=new TextView(this);
         form.addView(preview);
+        Button launchbox=new Button(this);
+        launchbox.setText("Explorar LaunchBox en Maker");
+        form.addView(launchbox);
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Buscar sugerencias de portada")
             .setMessage("Confirma las fuentes que quieres consultar. Sus resultados aparecen juntos, con su origen y licencia.")
             .setView(scroll).setNegativeButton("Cancelar",null)
@@ -491,6 +495,7 @@ public final class MakerActivity extends Activity {
         if(stage.coverComparison.hasConsulted())dialog.setNeutralButton("Ver resultados actuales",
             (d,w)->showCoverGallery(stage,title,owner,search,result,chooseOwnImage,true,Collections.emptyList()));
         AlertDialog consent=dialog.create();
+        launchbox.setOnClickListener(v->{consent.dismiss();startLaunchBox(stage,owner,search,result);});
         consent.show();
         Runnable refresh=()->{
             String current=typed.getText().toString().trim(), theme=motif.getText().toString().trim();
@@ -661,23 +666,10 @@ public final class MakerActivity extends Activity {
         }
 
         if(compare){
-            Button external=new Button(this);
-            external.setText("Buscar este juego en LaunchBox");
-            rows.addView(external);
-            external.setOnClickListener(v->{
-                final String publicTitle=stage.coverIdentity.suggestedQuery(CoverSearchPlan.normalizeTitle(title),stage.patch!=null);
-                final String destination=CoverCatalogPolicy.launchBoxSearch(publicTitle);
-                new AlertDialog.Builder(this).setTitle("LaunchBox en el navegador")
-                    .setMessage((CoverCatalogPolicy.LAUNCHBOX.equals(destination)
-                        ?"Se abrirá el catálogo."
-                        :"Se buscará «"+publicTitle+"» para Game Boy Advance.")
-                        +" No se envía tu ROM ni su huella. LaunchBox es una referencia externa, no concede derechos sobre las portadas.")
-                    .setNegativeButton("Volver",null).setPositiveButton("Abrir LaunchBox",(d,w)->{
-                        if(!coverDialogActive(stage,owner))return;
-                        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(destination)).addCategory(Intent.CATEGORY_BROWSABLE));}
-                        catch(ActivityNotFoundException ex){coverError(stage,owner,search,"No hay navegador disponible.");}
-                    }).show();
-            });
+            Button launchbox=new Button(this);
+            launchbox.setText("Explorar LaunchBox en Maker");
+            rows.addView(launchbox);
+            launchbox.setOnClickListener(v->startLaunchBox(stage,owner,search,use));
         }
         galleryHeading(rows,"Diseños originales · sin internet");
         CoverIdentity.Art art=stage.coverIdentity.art(title,stage.patch!=null);
@@ -718,6 +710,49 @@ public final class MakerActivity extends Activity {
                 })));
         }
         gallery.setOnDismissListener(d->{open.set(false);for(java.util.concurrent.Future<?> task:loading)task.cancel(true);});
+    }
+
+    private void startLaunchBox(Prepared stage,AlertDialog owner,Button search,CoverChoice result){
+        if(!coverDialogActive(stage,owner))return;
+        new AlertDialog.Builder(this).setTitle("LaunchBox dentro de Maker")
+            .setMessage("Navega tú por las carátulas. Toca o mantén pulsada una imagen para verla y confirmar si quieres usarla. "
+                +"Maker no enviará el título del juego ni datos de tu ROM. Usa la imagen solo si tienes derecho a hacerlo.")
+            .setNegativeButton("Volver",null).setPositiveButton("Abrir LaunchBox",(d,w)->{
+                if(coverDialogActive(stage,owner))LaunchBoxBrowser.show(this,(url,page,close)->
+                    previewLaunchBox(stage,owner,search,result,url,page,close));
+            }).show();
+    }
+
+    private void previewLaunchBox(Prepared stage,AlertDialog owner,Button search,CoverChoice result,
+                                  String url,String page,Runnable closeBrowser){
+        if(!coverDialogActive(stage,owner)||!LaunchBoxArtPolicy.selectedImage(url,page,true))return;
+        java.util.concurrent.atomic.AtomicBoolean waiting=new java.util.concurrent.atomic.AtomicBoolean(true);
+        AlertDialog progress=new AlertDialog.Builder(this).setTitle("Cargando carátula…")
+            .setMessage("Solo se carga la imagen que elegiste.")
+            .setNegativeButton("Cancelar",null).create();
+        java.util.concurrent.Future<?> task=coverWorkers.submit(()->{
+            byte[] png=null;
+            String error=null;
+            try{png=LaunchBoxArtDownload.preview(url,page);}
+            catch(IOException ex){error=message(ex);}
+            final byte[] loaded=png;
+            final String failed=error;
+            runOnUiThread(()->{
+                if(!waiting.getAndSet(false))return;
+                progress.dismiss();
+                if(!coverDialogActive(stage,owner))return;
+                if(loaded==null){
+                    coverError(stage,owner,search,"No pude abrir esa imagen directamente. "+failed);return;
+                }
+                String credit=LaunchBoxArtPolicy.credit(page,url);
+                showCoverPreview(stage,owner,"¿Usar esta carátula?",credit,loaded,credit,(bytes,attribution)->{
+                    result.accept(bytes,attribution);
+                    closeBrowser.run();
+                });
+            });
+        });
+        progress.setOnDismissListener(d->{if(waiting.getAndSet(false))task.cancel(true);});
+        progress.show();
     }
 
     private void showComparedTile(Prepared stage,AlertDialog owner,CoverChoice use,

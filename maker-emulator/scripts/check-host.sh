@@ -5,9 +5,9 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 JAVA="${JAVA_BIN:-java}"
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
-  maker/src/main/java/app/gbamaker/maker/{TemplateApk,PackageId,HistoryCoverStore,HistoryViewport,CoverCatalogPolicy,CoverIdentity,CoverSearchPlan,CoverGalleryPlan,CoverComparison,RetailCoverCatalog,CatalogRomEdition,CoverProvider,OpenversePolicy}.java \
-  tests/app/gbamaker/maker/{TemplateApkTest,HistoryCoverStoreTest,HistoryViewportTest,CoverCatalogPolicyTest,CoverIdentityTest,CoverSearchPlanTest,CoverGalleryPlanTest,CoverComparisonTest,AdditionalCoverCatalogTest,CatalogRomEditionTest,OpenversePolicyTest}.java tests/app/gbamaker/player/*.java
-for test in maker.TemplateApkTest maker.HistoryCoverStoreTest maker.HistoryViewportTest maker.CoverCatalogPolicyTest maker.CoverIdentityTest maker.CoverSearchPlanTest maker.CoverGalleryPlanTest maker.CoverComparisonTest maker.AdditionalCoverCatalogTest maker.CatalogRomEditionTest maker.OpenversePolicyTest player.InputRouterTest player.SaveFilesTest; do
+  maker/src/main/java/app/gbamaker/maker/{TemplateApk,PackageId,HistoryCoverStore,HistoryViewport,CoverCatalogPolicy,CoverIdentity,CoverSearchPlan,CoverGalleryPlan,CoverComparison,RetailCoverCatalog,CatalogRomEdition,CoverProvider,OpenversePolicy,LaunchBoxArtPolicy}.java \
+  tests/app/gbamaker/maker/{TemplateApkTest,HistoryCoverStoreTest,HistoryViewportTest,CoverCatalogPolicyTest,CoverIdentityTest,CoverSearchPlanTest,CoverGalleryPlanTest,CoverComparisonTest,AdditionalCoverCatalogTest,CatalogRomEditionTest,OpenversePolicyTest,LaunchBoxArtPolicyTest}.java tests/app/gbamaker/player/*.java
+for test in maker.TemplateApkTest maker.HistoryCoverStoreTest maker.HistoryViewportTest maker.CoverCatalogPolicyTest maker.CoverIdentityTest maker.CoverSearchPlanTest maker.CoverGalleryPlanTest maker.CoverComparisonTest maker.AdditionalCoverCatalogTest maker.CatalogRomEditionTest maker.OpenversePolicyTest maker.LaunchBoxArtPolicyTest player.InputRouterTest player.SaveFilesTest; do
   "$JAVA" -cp "$OUT" "app.gbamaker.$test"
 done
 
