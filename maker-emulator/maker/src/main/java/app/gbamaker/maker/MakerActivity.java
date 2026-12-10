@@ -369,34 +369,86 @@ public final class MakerActivity extends Activity {
     private void showOptions(Prepared stage,Choice c){
         draft=c;
         LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);
-        int margin=(int)(20*getResources().getDisplayMetrics().density);
-        form.setPadding(margin,0,margin,0);
+        int margin=dp(20);
         ScrollView content=new ScrollView(this);content.addView(form);
-        TextView titleLabel=new TextView(this);titleLabel.setText("Nombre del juego");form.addView(titleLabel);
-        EditText label=new EditText(this);label.setSingleLine(true);label.setText(c.label);form.addView(label);
-        TextView packageLabel=new TextView(this);
-        packageLabel.setText("Paquete recomendado: "+stage.defaultId+"\nPara elegir otro, escribe un nombre bajo "+CUSTOM_PREFIX);
-        form.addView(packageLabel);
-        EditText id=new EditText(this);id.setSingleLine(true);id.setText(c.id);form.addView(id);
-        Button reset=new Button(this);reset.setText("Usar paquete recomendado");
-        reset.setOnClickListener(v->id.setText(stage.defaultId));form.addView(reset);
-        TextView icon=new TextView(this);icon.setText(c.coverPng!=null?coverLabel(c.coverCredits):c.artwork==null?"Ícono: pixelado, según el nombre":"Ícono: imagen elegida");form.addView(icon);
+        form.setPadding(margin,dp(10),margin,dp(12));
+        TextView titleLabel=optionHeading("Nombre del juego");
+        form.addView(titleLabel);
+        EditText label=new EditText(this);label.setSingleLine(true);label.setText(c.label);
+        label.setId(View.generateViewId());titleLabel.setLabelFor(label.getId());
+        form.addView(label);
+        TextView artworkLabel=optionHeading("Portada");
+        LinearLayout.LayoutParams artworkLabelParams=new LinearLayout.LayoutParams(-1,-2);
+        artworkLabelParams.topMargin=dp(12);
+        form.addView(artworkLabel,artworkLabelParams);
+        LinearLayout artDetails=new LinearLayout(this);
+        artDetails.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.ImageView thumbnail=new android.widget.ImageView(this);
+        thumbnail.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        thumbnail.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams thumbnailParams=new LinearLayout.LayoutParams(dp(48),dp(48));
+        thumbnailParams.setMarginEnd(dp(10));
+        artDetails.addView(thumbnail,thumbnailParams);
+        TextView icon=new TextView(this);
+        icon.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        artDetails.addView(icon,new LinearLayout.LayoutParams(0,-2,1));
+        form.addView(artDetails);
+
         final Uri[] chosen={c.artwork};
         final byte[][] cover={c.coverPng};
         final String[] credits={c.coverCredits};
-        Button defaultIcon=new Button(this);defaultIcon.setText("Usar ícono pixelado");
-        defaultIcon.setOnClickListener(v->{chosen[0]=null;cover[0]=null;credits[0]=null;icon.setText("Ícono: pixelado, según el nombre");});form.addView(defaultIcon);
-        Button search=new Button(this);search.setText("Buscar portada");
+        Button defaultIcon=optionButton("Restaurar ícono pixelado");
+        Runnable showArt=()->{
+            if(cover[0]!=null){
+                thumbnail.setImageBitmap(BitmapFactory.decodeByteArray(cover[0],0,cover[0].length));
+                icon.setText(coverLabel(credits[0]));
+            }else{
+                thumbnail.setImageResource(android.R.drawable.ic_menu_gallery);
+                icon.setText(chosen[0]==null?"Ícono pixelado, según el nombre":"Imagen elegida de tus archivos");
+            }
+            defaultIcon.setVisibility(chosen[0]!=null||cover[0]!=null?View.VISIBLE:View.GONE);
+        };
+        Button search=optionButton("Buscar portada");
         form.addView(search);
-        Button original=new Button(this);original.setText("Ver diseños sin internet");
+        Button own=optionButton("Elegir ícono");
+        form.addView(own);
+        Button original=optionButton("Ver diseños sin internet");
         form.addView(original);
+        form.addView(defaultIcon);
+        defaultIcon.setOnClickListener(v->{chosen[0]=null;cover[0]=null;credits[0]=null;showArt.run();});
+        showArt.run();
+
+        final LinearLayout advanced=new LinearLayout(this);
+        advanced.setOrientation(LinearLayout.VERTICAL);
+        Button showAdvanced=optionButton("");
+        form.addView(showAdvanced);
+        form.addView(advanced);
+        final boolean[] advancedOpen={!stage.defaultId.equals(c.id)};
+        Runnable drawAdvanced=()->{
+            advanced.setVisibility(advancedOpen[0]?View.VISIBLE:View.GONE);
+            showAdvanced.setText(advancedOpen[0]?"Ocultar paquete de Android":"Editar paquete de Android");
+        };
+        showAdvanced.setOnClickListener(v->{advancedOpen[0]=!advancedOpen[0];drawAdvanced.run();});
+        drawAdvanced.run();
+        TextView packageLabel=optionHeading("Paquete de Android");
+        advanced.addView(packageLabel);
+        EditText id=new EditText(this);id.setSingleLine(true);id.setText(c.id);
+        id.setId(View.generateViewId());packageLabel.setLabelFor(id.getId());
+        advanced.addView(id);
+        TextView packageHelp=new TextView(this);
+        packageHelp.setText("Para elegir otro, empieza con "+CUSTOM_PREFIX);
+        advanced.addView(packageHelp);
+        Button reset=optionButton("Usar paquete recomendado");
+        reset.setOnClickListener(v->{id.setText(stage.defaultId);id.setError(null);});
+        advanced.addView(reset);
+
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Personalizar juego").setView(content)
-                .setPositiveButton("Crear APK",null).setNeutralButton("Elegir ícono",null)
+                .setPositiveButton("Crear APK",null)
                 .setNegativeButton("Cancelar",(d,b)->cancelPrepared(stage)).create();
         dialog.setOnCancelListener(d->cancelPrepared(stage));
         dialog.show();
         CoverChoice applyCover=(png,credit)->{
-            chosen[0]=null;cover[0]=png;credits[0]=credit;icon.setText(coverLabel(credit));
+            chosen[0]=null;cover[0]=png;credits[0]=credit;showArt.run();
         };
         original.setOnClickListener(v->previewOriginal(stage,label.getText().toString(),dialog,search,applyCover));
         Runnable chooseOwnImage=()->{
@@ -409,15 +461,32 @@ public final class MakerActivity extends Activity {
             catch(ActivityNotFoundException e){showOptions(stage,draft);}
         };
         search.setOnClickListener(v->chooseSuggestionSources(stage,label.getText().toString(),dialog,search,applyCover,chooseOwnImage));
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->chooseOwnImage.run());
+        own.setOnClickListener(v->chooseOwnImage.run());
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String title=label.getText().toString().trim();
-            try{PackageId.validateLabel(title);}catch(IOException ex){label.setError(message(ex));return;}
+            try{PackageId.validateLabel(title);}catch(IOException ex){label.requestFocus();label.setError(message(ex));return;}
             try{
                 confirmOptions(stage,new Choice(title,id.getText().toString().trim(),chosen[0],cover[0],credits[0]));
                 dialog.dismiss();
-            }catch(IOException ex){id.setError(message(ex));}
+            }catch(IOException ex){
+                advancedOpen[0]=true;drawAdvanced.run();
+                id.requestFocus();id.setError(message(ex));
+            }
         });
+    }
+    private int dp(int dp){return Math.round(dp*getResources().getDisplayMetrics().density);}
+    private TextView optionHeading(String text){
+        TextView title=new TextView(this);
+        title.setText(text);title.setTextSize(16);
+        title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        if(android.os.Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
+        return title;
+    }
+    private Button optionButton(String text){
+        Button button=new Button(this);
+        button.setText(text);button.setAllCaps(false);
+        button.setMinHeight(dp(48));button.setMinimumHeight(dp(48));
+        return button;
     }
 
     @FunctionalInterface private interface CoverChoice {
@@ -1064,7 +1133,8 @@ public final class MakerActivity extends Activity {
     }
     private void ready(){
         controlsBusy=false;
-        pick.setEnabled(true);pickPatch.setEnabled(true);home.setGamesEnabled(true);save.setEnabled(pending!=null);install.setEnabled(pending!=null);
+        pick.setEnabled(true);pickPatch.setEnabled(true);home.setGamesEnabled(true);
+        home.setOutputAvailable(pending!=null);save.setEnabled(pending!=null);install.setEnabled(pending!=null);
         refreshUpdate();
     }
     private void finishStatus(String text){runOnUiThread(()->{

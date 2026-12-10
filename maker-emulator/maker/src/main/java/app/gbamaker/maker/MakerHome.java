@@ -42,6 +42,7 @@ final class MakerHome extends ScrollView {
     final TextView status;
     private final LinearLayout gameRows;
     private final ScrollView gameList;
+    private final View outputPanel,outputHeading,outputActions;
     private final ArrayList<ImageButton> gameButtons=new ArrayList<>();
     private boolean gamesEnabled=true;
     private final Map<String,View> gameTiles=new HashMap<>();
@@ -121,9 +122,9 @@ final class MakerHome extends ScrollView {
         add(source,pickPatch,7);
 
         LinearLayout output=card(body,12);
-        add(output,label("2. Tu APK",20,WHITE,true,true),0);
-        TextView outputHelp=label("Cuando esté lista, instálala o guarda una copia.",14,SOFT,false,false);
-        add(output,outputHelp,4);
+        outputPanel=output;
+        outputHeading=label("2. Tu APK",20,WHITE,true,true);
+        add(output,outputHeading,0);
         install=button("Instalar",true);
         save=button("Guardar APK firmada",false);
         install.setEnabled(false);save.setEnabled(false);
@@ -141,22 +142,22 @@ final class MakerHome extends ScrollView {
             add(actions,install,0);
             add(actions,save,7);
         }
-        add(output,actions,11);
+        outputActions=actions;
+        add(output,actions,8);
         status=label("",14,ACCENT,false,false);
         status.setTextIsSelectable(false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
-        add(output,status,10);
+        add(output,status,0);
         status.addTextChangedListener(new TextWatcher(){
             @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             @Override public void onTextChanged(CharSequence s,int start,int before,int count){
                 status.setVisibility(s.length()==0?View.GONE:View.VISIBLE);
+                refreshOutput();
             }
             @Override public void afterTextChanged(Editable e){}
         });
-
-        update=button("Buscar actualizaciones",false);
-        add(body,update,12);
+        setOutputAvailable(false);
 
         LinearLayout previous=card(body,12);
         add(previous,label("Juegos anteriores",20,WHITE,true,true),0);
@@ -179,7 +180,22 @@ final class MakerHome extends ScrollView {
         add(previous,gameList,7);
         add(gameRows,label("Cargando juegos…",14,SOFT,false,false),0);
 
+        update=button("Buscar actualizaciones",false);
+        add(body,update,12);
         add(body,label("Maker no sube tu ROM. La APK la incluye: compártela solo si tienes permiso.",13,SOFT,false,false),13);
+    }
+
+    void setOutputAvailable(boolean available){
+        outputHeading.setVisibility(available?VISIBLE:GONE);
+        outputActions.setVisibility(available?VISIBLE:GONE);
+        refreshOutput();
+    }
+
+    private void refreshOutput(){
+        outputPanel.setVisibility(outputActions.getVisibility()==VISIBLE||status.length()>0?VISIBLE:GONE);
+        LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)status.getLayoutParams();
+        int margin=outputActions.getVisibility()==VISIBLE?dp(8):0;
+        if(params.topMargin!=margin){params.topMargin=margin;status.setLayoutParams(params);}
     }
 
     void setGames(List<GameRow> rows,String problem,GameAction listener){

@@ -58,6 +58,18 @@ def self_test():
     print("PASS lab predicates and synthetic export verification; Android not run")
 
 
+def check_options_disclosure(dev):
+    dev.see("Editar paquete de Android",scroll=True)
+    assert not any(dev.exact("Paquete de Android")(node) for node in dev.dump()),"advanced package is not collapsed"
+    dev.tap("Editar paquete de Android")
+    dev.see("Paquete de Android",scroll=True)
+    dev.see("Usar paquete recomendado",scroll=True)
+    dev.tap("Ocultar paquete de Android",scroll=True)
+    dev.see("Editar paquete de Android")
+    assert not any(dev.exact("Paquete de Android")(node) for node in dev.dump()),"advanced package did not close"
+    print("PASS default package stays out of the creation flow and can be expanded",flush=True)
+
+
 def launchbox(dev):
     dev.tap("Buscar portada",scroll=True)
     dev.see("Buscar sugerencias de portada")
@@ -112,7 +124,11 @@ def run(args):
             dev.run("push",str(local_rom),remote_rom)
             dev.run("install","--no-streaming",str(args.apk),timeout=120)
             dev.open_maker()
+            if args.mode=="fixture":
+                dev.see("Elegir ROM .gba")
+                assert not any(dev.exact("Guardar APK firmada")(node) for node in dev.dump()),"empty output is visible"
             shared.import_fixture(dev,local_rom.name)
+            if args.mode=="fixture":check_options_disclosure(dev)
             launchbox(dev)
             dev.tap("Cerrar LaunchBox")
             dev.see("Personalizar juego")
