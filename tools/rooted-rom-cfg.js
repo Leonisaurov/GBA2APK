@@ -479,14 +479,15 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
             }
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(derivedWordLoads&&cond<15&&
-                  ((op&0x0ff00070)===0x00800000||(op&0x0ff00070)===0x00400000)&&
-                  (op>>>12&15)!==15&&(op&15)!==15){
-            // A32 ADD/SUB (S=0), register operand with immediate LSL.
+                  ((op&0x0ff00010)===0x00800000||(op&0x0ff00010)===0x00400000)&&
+                  (op&0x60)!==0x60&&(op>>>12&15)!==15&&(op&15)!==15){
+            // A32 ADD/SUB (S=0), immediate LSL/LSR/ASR register operand.
             // The offset and base are facts from the same incoming path.
-            // No flags, register-controlled shifts, or PC-write semantics.
+            // ROR/RRX, register-controlled shifts, and PC writes stay open.
             const rn=(op>>>16)&15,base=rn===15?p+8:registers[rn],rm=registers[op&15];
-            const subtract=(op&0x0ff00000)===0x00400000;
-            const shifted=rm===undefined?undefined:(rm<<((op>>>7)&31))>>>0;
+            const subtract=(op&0x0ff00000)===0x00400000,mode=(op>>>5)&3,amount=(op>>>7)&31;
+            const shifted=rm===undefined?undefined:(mode===0?rm<<amount:
+                mode===1?(amount?rm>>>amount:0):rm>>(amount||31))>>>0;
             const value=base===undefined||shifted===undefined?undefined:base+(subtract?-shifted:shifted);
             next(fall,key,"sequential",set(registers,(op>>>12)&15,value));
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
