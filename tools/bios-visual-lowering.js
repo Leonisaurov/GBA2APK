@@ -131,7 +131,7 @@ function decodeBitPack(rom,source,info){
     const length=rom.readUInt16LE(info),from=rom.readUInt8(info+2),to=rom.readUInt8(info+3);
     if(!length||source+length>rom.length||
         [1,2,4,8].indexOf(from)<0||[1,2,4,8,16,32].indexOf(to)<0||to<from||
-        (length*8/from*to)%32!==0||length*to/from>0x18000)return null;
+        length*to/from>0x18000)return null;
     const rawBias=rom.readUInt32LE(info+4),bias=rawBias&0x7fffffff,
         includeZero=rawBias>=0x80000000,mask=(1<<from)-1,limit=Math.pow(2,to);
     const data=[];
@@ -149,7 +149,9 @@ function decodeBitPack(rom,source,info){
             }
         }
     }
-    return {data,end:source+length,size:data.length};
+    // The last field can leave an incomplete word: consume all source
+    // bytes (including discarded fields), but publish only complete words.
+    return {data,end:source+length,size:data.length,partial:used!==0};
 }
 exports.inspect=function(rom,p,thumb,leafOnly=false){
     const width=thumb?2:4;
@@ -304,7 +306,7 @@ function assetPlan(rom,p,service,siteBytes,proof){
         huff?decodeHuffman(rom,source-ROM):service>=0x16?decodeDelta(rom,source-ROM,service):
         decode(rom,source-ROM,rle,halfword);
     if(!d)return null;
-    const bytes=halfword?d.size&~1:d.size;
+    const bytes=halfword?d.size&~1:d.size,bitPackPartial=count===3&&d.partial;
     const destEnd=dest+(rle?(d.size+3)&~3:d.size);
     const zeroFrom=dest+(halfword?(d.size+1)&~1:d.size);
     const crosses=(a,b)=>source-ROM<b&&d.end>a;
@@ -313,12 +315,13 @@ function assetPlan(rom,p,service,siteBytes,proof){
     const mirrorRoom=(vramOffset<0x18000?0x18000:0x20000)-vramOffset;
     if(!(diff16Wram?inWorkRam(dest,destEnd)&&destEnd<=0x03007e00:
         halfword?(mirror?destEnd<=VRAM_BUS_END&&destEnd-dest<=mirrorRoom:
-        dest>=VRAM&&destEnd<=VRAM_END):inWorkRam(dest,destEnd))||
+        dest>=VRAM&&destEnd<=VRAM_END):inWorkRam(dest,bitPackPartial&&!bytes?dest+1:destEnd))||
         protectedRanges.some(([a,b])=>crosses(a,b)||contractCrosses(a,b))||
         (info&&crosses(info-ROM,info-ROM+8)))return null;
     return {source,dest,info,sourceEnd:ROM+d.end,destEnd,zeroFrom,data:d.data.slice(0,bytes),
         rle,halfword,clearR3:service===0x11||service===0x12,
-        ...(mirror?{vramMirror:true}:{}),...(diff16Wram?{diff16Wram:true}:{}),...(leafLink?{leafLink}:{})};
+        ...(mirror?{vramMirror:true}:{}),...(diff16Wram?{diff16Wram:true}:{}),
+        ...(bitPackPartial?{bitPackPartial:true}:{}),...(leafLink?{leafLink}:{})};
 }
 // Same wrapper link, different whole argument tuples. A discovered but
 // incomplete diamond must not silently degrade into its final arm.
@@ -743,6 +746,15 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
         "(target+child<=slot||target-16>=slot+4);",
         "}");
 
+    if(plans.some(p=>p.bitPackPartial))out.push(
+        "static void installBitPackPartial(Game g,int source,int dest,int info,int sourceEnd,int destEnd,String[] data){",
+        "if(!Program.NO_CARTRIDGE||g.R[0]!=source||g.R[1]!=dest||g.R[2]!=info)g.unsupported(\"BitUnPack parcial fuera del recurso traducido\");",
+        "int at=dest;",
+        "for(String group:data)for(int i=0;i<group.length();i+=8){",
+        "int word=0;for(int b=0;b<4;b++){int p=i+2*b;word|=((Character.digit(group.charAt(p),16)<<4)|Character.digit(group.charAt(p+1),16))<<(8*b);}",
+        "g.ww(at,word);at+=4;}",
+        "g.R[0]=sourceEnd;g.R[1]=destEnd;",
+        "}");
     plans.forEach((p,i)=>{
         if(p.direct){
             const {site,service,link}=p.direct, infoGuard=p.fast||p.info?`&&g.R[2]==${hex(p.fast?p.control:p.info)}`:"";
@@ -756,7 +768,9 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
         const dest=dynamic?"g.R[1]":hex(p.dest);
         const end=dynamic?`g.R[1]+${p.data.length}`:hex(p.destEnd);
         const zero=dynamic?end:hex(p.zeroFrom);
-        const install=p.diff16Wram?
+        const install=p.bitPackPartial?
+            `installBitPackPartial(g,${hex(p.source)},${dest},${hex(p.info)},${hex(p.sourceEnd)},${end},DATA${i})`:
+            p.diff16Wram?
             `g.installBiosDiff16Wram(${hex(p.source)},${dest},${hex(p.sourceEnd)},${end},DATA${i})`:
             p.vramMirror?
             `g.installBiosLz77VramMirror(${hex(p.source)},${dest},${hex(p.sourceEnd)},${end},DATA${i})`:
