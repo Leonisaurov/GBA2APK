@@ -72,7 +72,7 @@ launch() {
   local name="$1" port="$2"
   setsid "$emulator" -avd "$name" -port "$port" -accel on -gpu swiftshader_indirect \
     -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 \
-    "${inventory_feature[@]}" -netsim-args="--logtostderr" >"$lab/$name.log" 2>&1 &
+    "${inventory_feature[@]}" >"$lab/$name.log" 2>&1 &
   pids+=("$!"); launched_ports+=("$port")
 }
 launch classic-host 5558

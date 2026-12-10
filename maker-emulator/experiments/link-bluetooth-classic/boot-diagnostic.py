@@ -4,6 +4,8 @@ import sys
 
 RULES = (
     ("missing-library", r"error while loading shared libraries|cannot open shared object file"),
+    ("netsim-logging-argument", r"unknown (?:option|argument)[^\n]{0,150}netsim-args"),
+    ("netsim-inventory-feature", r"unknown (?:option|argument|feature)[^\n]{0,150}NetsimCliUi"),
     ("unsupported-argument", r"unknown (?:option|argument|feature)|unrecognized (?:option|argument)|invalid command.line"),
     ("kvm", r"(?:kvm|acceleration).{0,100}(?:denied|failed|not installed|not usable|not available)|/dev/kvm.{0,100}permission"),
     ("missing-image", r"cannot find avd|broken avd system path|missing (?:system|kernel) image|cannot find (?:system|kernel) image"),
