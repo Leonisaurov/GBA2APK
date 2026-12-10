@@ -1,0 +1,24 @@
+package com.gitsnup.mgbaandroid;
+
+import static com.gitsnup.mgbaandroid.InputState.*;
+
+/** Android-independent policy for target ordering, analog calibration and validated bindings. */
+final class GamepadProfile {
+    static final int[] TARGETS={A,B,START,SELECT,L,R,UP,DOWN,LEFT,RIGHT};
+    static final String[] LABELS={"A","B","Start","Select","L","R","Arriba","Abajo","Izquierda","Derecha"};
+
+    static int mapped(int stored,int fallback) {
+        for(int bit:TARGETS)if(stored==bit)return bit;
+        return fallback;
+    }
+    static float axis(float v,float min,float max,float flat) {
+        if(!Float.isFinite(v)||!Float.isFinite(min)||!Float.isFinite(max)||
+           !Float.isFinite(flat)||min>=max||flat<0)return 0;
+        float center=min<=0&&max>=0?0:(min+max)*.5f;
+        float delta=v-center;
+        if(!Float.isFinite(delta)||Math.abs(delta)<=flat)return 0;
+        float span=delta>0?max-center:center-min;
+        if(span<=flat||!Float.isFinite(span))return 0;
+        return Math.max(-1,Math.min(1,delta/span));
+    }
+}

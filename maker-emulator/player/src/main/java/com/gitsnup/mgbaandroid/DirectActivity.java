@@ -36,6 +36,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private volatile boolean fresh;
     private final InputState input=new InputState();
     private InputManager inputManager;
+    private GamepadBindings gamepad;
     private volatile String status="Abriendo cartucho…";
     // All native calls, including close, execute on one HandlerThread.
     private long core;
@@ -101,6 +102,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         getWindow().getDecorView().setSystemUiVisibility(5894);
         int savedSpeed=getPreferences(MODE_PRIVATE).getInt("preferred_speed",4);
         if(FramePacer.valid(savedSpeed))preferredSpeed=savedSpeed;
+        gamepad=new GamepadBindings(this);
         inputManager=(InputManager)getSystemService(INPUT_SERVICE);
         if(inputManager!=null)inputManager.registerInputDeviceListener(this,new Handler(getMainLooper()));
         owner=new HandlerThread("DirectCoreOwner");
@@ -176,13 +178,14 @@ public final class DirectActivity extends Activity implements InputManager.Input
             case KeyEvent.KEYCODE_DPAD_LEFT: return LEFT;
             case KeyEvent.KEYCODE_DPAD_UP: return UP;
             case KeyEvent.KEYCODE_DPAD_DOWN: return DOWN;
-            case KeyEvent.KEYCODE_BUTTON_L1: case KeyEvent.KEYCODE_A: return L;
-            case KeyEvent.KEYCODE_BUTTON_R1: case KeyEvent.KEYCODE_S: return R;
+            case KeyEvent.KEYCODE_BUTTON_L2: case KeyEvent.KEYCODE_BUTTON_L1: case KeyEvent.KEYCODE_A: return L;
+            case KeyEvent.KEYCODE_BUTTON_R2: case KeyEvent.KEYCODE_BUTTON_R1: case KeyEvent.KEYCODE_S: return R;
             default: return 0;
         }
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e){
-        int bit=androidKey(e.getKeyCode());
+        int fallback=androidKey(e.getKeyCode());
+        int bit=gamepad==null?fallback:gamepad.button(e,fallback);
         int action=e.getAction();
         if(bit==0 || (action!=KeyEvent.ACTION_DOWN && action!=KeyEvent.ACTION_UP))
             return super.dispatchKeyEvent(e);
@@ -196,10 +199,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         InputDevice.MotionRange range=device.getMotionRange(axis,e.getSource());
         if(range==null)return 0;
         float v=e.getAxisValue(axis);
-        if(Math.abs(v)<=range.getFlat())return 0;
-        float max=v>0?range.getMax():-range.getMin();
-        if(!Float.isFinite(max)||max<=0)return 0;
-        return Math.max(-1,Math.min(1,v/max));
+        return GamepadProfile.axis(v,range.getMin(),range.getMax(),range.getFlat());
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
         if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&& e.getActionMasked()==MotionEvent.ACTION_MOVE){
@@ -212,7 +212,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void showSaveMenu(){
         input.cancelTouch();
-        final String[] items=new String[16];
+        final String[] items=new String[17];
         items[0]="Guardar rápido";
         items[1]="Cargar rápido";
         items[2]="Cargar autoguardado";
@@ -223,7 +223,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
         items[13]=showSound?"Silenciar audio":"Activar audio";
         items[14]=activeSpeed==FramePacer.NORMAL?"Activar velocidad alternativa":"Volver a 1×";
         items[15]="Elegir velocidad alternativa";
+        items[16]="Configurar mando";
         new AlertDialog.Builder(this).setTitle("Partidas").setItems(items,(dialog,which)->{
+            if(which==16&&gamepad!=null){gamepad.show(()->{input.clear();display.invalidate();});return;}
             if(which==14){toggleSpeed();return;}
             if(which==15){selectSpeed();return;}
             if(which==13){showSound=!showSound;setSoundActive(active);return;}
