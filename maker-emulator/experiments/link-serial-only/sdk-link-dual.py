@@ -102,6 +102,31 @@ def choose(device,app,ip,host):
     return lab.wait("network selection or invitation form unavailable",dialog,30)
 
 
+def invitation_editor(nodes,app):
+    # To type, we need the actual app-owned alert, one enabled editor, and
+    # a genuine framework focus bit from a fresh hierarchy.
+    if (lab.find_node(nodes,app,"Pega la invitación") is None or
+        lab.find_node(nodes,app,"Unirme") is None):
+        return None
+    own=[n for n in nodes if n.get("package")==app and n.get("class")=="android.widget.EditText"]
+    if len(own)!=1 or own[0].get("enabled")!="true":
+        return None
+    return own[0]
+
+
+def editor_state(field,expected):
+    if field is None:
+        return "editor-unavailable"
+    value=field.get("text","")
+    if value==expected:
+        return "exact"
+    if value in ("","gbalink1:…"):
+        return "empty-or-hint"
+    if expected.startswith(value):
+        return "partial"
+    return "altered"
+
+
 def enter(device,app,token):
     ime_label="unknown"
     def ime():
@@ -115,17 +140,29 @@ def enter(device,app,token):
         button=("actionable" if eligible is not None else
                 "not-actionable" if lab.find_node(nodes,app,"Unirme") is not None else
                 "missing" if nodes else "tree-unavailable")
-        return f"focus={active_focus(device,app)} ime={ime_label} positive-button={button}"
+        field=invitation_editor(nodes,app)
+        focused=field is not None and field.get("focused")=="true"
+        return (f"focus={active_focus(device,app)} ime={ime_label} positive-button={button} "
+                f"editor-focused={focused} editor-state={editor_state(field,token)}")
     def checked():
         nodes=device.dump()
         if not lab.same_input(nodes,app,token):
             return None
         return lab.find_node(nodes,app,"Unirme",actionable=True)
     try:
-        fields=[n for n in device.dump() if n.get("package")==app and n.get("class")=="android.widget.EditText"]
-        if len(fields)!=1:
-            raise lab.Fail("guest: private invitation form missing")
-        device.tap(*lab.center(fields[0]))
+        field=lab.wait("guest: exact app invitation editor unavailable",
+                       lambda:invitation_editor(device.dump(),app),15)
+        if editor_state(field,token)!="empty-or-hint":
+            raise lab.Fail("guest: invitation editor was not initially empty")
+        device.tap(*lab.center(field))
+        def focused_editor():
+            node=invitation_editor(device.dump(),app)
+            return node if node is not None and node.get("focused")=="true" else None
+        lab.wait("guest: exact editable invitation field never got input focus",focused_editor,18)
+        lab.step("PASS dual_invite_focus: app-owned invitation editor has input focus")
+        # Observe IME independently of whether text injection is successful.
+        ime()
+        # The exact allowed invitation is passed over private stdin only.
         device.run("shell","sh","-s",private=("input text '"+token+"'\n").encode())
         lab.wait("guest: exact invitation and actionable button not verified",checked,20)
         initial=lab.wait("guest: could not confirm the Android IME state",ime,12)

@@ -148,41 +148,69 @@ class Dual(unittest.TestCase):
             self.assertIs(dual.open_android_link_menu(device,app,0),link)
         self.assertEqual(device.taps,[("150","80"),("150","80")])
 
-    def test_guest_form_waits_for_ime_and_real_listener(self):
+    def test_guest_form_waits_for_focus_before_typing_and_real_listener(self):
         app="app.gbamaker.game.g1234567890abcdef"
         token="gbalink1:10.0.2.17:4567:"+"A"*43+":"+"B"*32
-        field=ET.Element("node",{"package":app,"class":"android.widget.EditText",
-                                  "bounds":"[20,20][400,60]","text":token})
+        attrs={"package":app,"class":"android.widget.EditText","bounds":"[20,20][400,60]",
+               "enabled":"true"}
+        title=ET.Element("node",{"package":app,"text":"Pega la invitación"})
         button=ET.Element("node",{"package":app,"text":"Unirme","class":"android.widget.Button",
                                    "bounds":"[400,100][500,150]","clickable":"true","enabled":"true"})
         def text_ime(state):
             return (b"  mRequestedShowExplicitly=true mShowForced=false\n"
                     b"  mImeHiddenByDisplayPolicy=false\n  mInputShown="+state+b"\n")
         class Device:
-            def __init__(self,known):
-                self.known=known
+            def __init__(self,scenario):
+                self.scenario=scenario
                 self.actions=[]
-            def dump(self): return [field,button]
+                self.samples=0
+            def dump(self):
+                self.samples+=1
+                selected=("210","40") in self.actions and self.samples>=3 and self.scenario!="unfocused"
+                typed=("text",) in self.actions
+                value=(token[:-1] if self.scenario=="partial" else token) if typed else ""
+                field=ET.Element("node",dict(attrs,text=value,focused=str(selected).lower()))
+                return [title,button,field]
             def tap(self,*xy): self.actions.append(xy)
             def run(self,*a,**kw):
                 if a[-1]=="input_method":
-                    if not self.known: return b"mInputShown=true"
+                    if self.scenario=="unknown-ime": return b"mInputShown=true"
                     return text_ime(b"false" if ("back",) in self.actions else b"true")
                 if a[-1]=="4": self.actions.append(("back",))
+                if kw.get("private") is not None:
+                    assert a==("shell","sh","-s")
+                    self.actions.append(("text",))
                 return b""
         def bounded_wait(label,probe,seconds):
-            outcome=probe()
-            if outcome is None: raise dual.lab.Fail(label)
-            return outcome
-        for known,expected in ((True,[("210","40"),("back",),("450","125")]),
-                               (False,[("210","40")])):
-            device=Device(known)
-            with patch.object(dual.lab,"wait",side_effect=bounded_wait), patch.object(dual.lab,"step"), patch.object(
+            for _ in range(4):
+                outcome=probe()
+                if outcome is not None: return outcome
+            raise dual.lab.Fail(label)
+        available=[("210","40"),("text",)]
+        for scenario,expected in (("normal",available+[("back",),("450","125")]),
+                                  ("unknown-ime",available),("partial",available),
+                                  ("unfocused",[("210","40")])):
+            device=Device(scenario)
+            with patch.object(dual.lab,"wait",side_effect=bounded_wait), patch.object(dual.lab,"step") as log, patch.object(
                  dual,"active_focus",return_value="app-window"), patch.object(dual,"phases",return_value=["SUBMIT","INVITE_PARSED"]):
-                if known: dual.enter(device,app,token)
+                if scenario=="normal": dual.enter(device,app,token)
                 else:
                     with self.assertRaises(dual.lab.Fail): dual.enter(device,app,token)
             self.assertEqual(device.actions,expected)
+            self.assertTrue(all(token not in str(call) for call in log.call_args_list))
+            if scenario=="partial":
+                self.assertIn("editor-state=partial",str(log.call_args_list[-1]))
+
+    def test_invitation_editor_rejects_other_owner_or_duplicate_fields(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        title=ET.Element("node",{"package":app,"text":"Pega la invitación"})
+        join=ET.Element("node",{"package":app,"text":"Unirme"})
+        attrs={"package":app,"class":"android.widget.EditText","enabled":"true","focused":"true"}
+        own=ET.Element("node",attrs)
+        other=ET.Element("node",dict(attrs,package="other.app"))
+        for nodes in ([title,join,other],[title,join,own,own],[join,own],[title,own]):
+            self.assertIsNone(dual.invitation_editor(nodes,app))
+        self.assertIs(dual.invitation_editor([title,join,own,other],app),own)
 
     def test_invite_must_belong_to_exact_wlan_host_and_app(self):
         app="app.gbamaker.game.g1234567890abcdef"
