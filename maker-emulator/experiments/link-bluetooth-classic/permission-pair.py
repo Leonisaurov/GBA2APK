@@ -64,6 +64,28 @@ def probe_nearby_target(nodes):
     return center(buttons[0])
 
 
+def probe_viewport(nodes):
+    if any(n.get("package") != APP for n in nodes):
+        return None
+    panes = [n for n in nodes if n.get("class") == "android.widget.ScrollView"
+             and n.get("content-desc") == "maker_classic_probe_scroll"]
+    if len(panes) != 1:
+        return None
+    m = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", panes[0].get("bounds", ""))
+    if not m or not center(panes[0]):
+        return None
+    return tuple(map(int, m.groups()))
+
+
+def socket_target(nodes, text):
+    r = probe_viewport(nodes)
+    point = target(nodes, {APP}, {text}, "")
+    if not r or not point:
+        return None
+    x, y, xx, yy = r
+    return point if x+24 < point[0] < xx-24 and y+50 < point[1] < yy-90 else None
+
+
 def window_category(nodes):
     packages = {n.get("package") for n in nodes}
     # These are fixed labels, never dump a package or visible text supplied
@@ -211,6 +233,25 @@ class Android:
         raw = self.cmd("logcat", "-d", "--pid=" + pid, "-s", TAG + ":I")
         return re.findall(r"MakerClassicLab:\s+([A-Z_]+)\s*$", raw, re.M)
 
+    def socket_button(self, text, label):
+        self.stage(label, "begin")
+        for attempt in range(3):
+            nodes = self.nodes()
+            r = probe_viewport(nodes)
+            if r is None:
+                raise RuntimeError(self.role + " " + label + " foreign-or-missing-probe")
+            xy = socket_target(nodes, text)
+            if xy:
+                self.tap(xy)
+                self.stage(label, "tap")
+                return
+            if attempt < 2:
+                x, y, xx, yy = r
+                mid = (x+xx)//2
+                self.cmd("shell", "input", "touchscreen", "swipe", str(mid),
+                         str(y+(yy-y)*3//4), str(mid), str(y+(yy-y)//3), "300")
+        raise RuntimeError(self.role + " " + label + " no-safe-control")
+
     def observed(self, stage, after, seconds=12):
         self.stage(stage, "await")
         end = time.monotonic() + seconds
@@ -221,7 +262,8 @@ class Android:
                 return
             if log and log[-1] in {"PERMISSION_REJECTED","DISCOVERY_NO_PEER","DISCOVERY_AMBIGUOUS",
                                     "DISCOVERY_TIMEOUT","BOND_START_FAILED","BOND_NOT_ESTABLISHED",
-                                    "BOND_READ_UNEXPECTED"}:
+                                    "BOND_READ_UNEXPECTED","BOND_REQUIRED","RFCOMM_SETUP_FAILED",
+                                    "RFCOMM_TIMEOUT","RFCOMM_BYTES_MISMATCH_OR_IO"}:
                 raise RuntimeError(self.role + " " + stage + " app_rejected=" + log[-1])
             time.sleep(.4)
         raise ObservationMissing(self.role + " " + stage + " no_new_app_observation")
@@ -233,7 +275,20 @@ class Android:
         return point
 
 
-def exercise(adb):
+def exercise_secure_rfcomm(host, guest, publish=True):
+    h, g = host.log(), guest.log()
+    host.socket_button("Anfitrión: abrir servidor RFCOMM", "rfcomm_listen")
+    host.observed("RFCOMM_LISTENING", h.count("RFCOMM_LISTENING"))
+    guest.socket_button("Invitado: probar conexión RFCOMM", "rfcomm_connect")
+    guest.observed("RFCOMM_CONNECTED_BONDED", g.count("RFCOMM_CONNECTED_BONDED"), 26)
+    host.observed("RFCOMM_ACCEPTED_BONDED", h.count("RFCOMM_ACCEPTED_BONDED"))
+    guest.observed("RFCOMM_OK_GUEST", g.count("RFCOMM_OK_GUEST"))
+    host.observed("RFCOMM_OK_HOST", h.count("RFCOMM_OK_HOST"))
+    if publish:
+        print("PASS: secure Classic RFCOMM exchanged and verified the synthetic transcript on both Android apps", flush=True)
+
+
+def exercise(adb, rfcomm=False):
     if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("MAKER_BT_CLASSIC_DISPOSABLE") != "1":
         raise RuntimeError("not a disposable runner")
     host, guest = Android(adb, HOST), Android(adb, GUEST)
@@ -296,7 +351,11 @@ def exercise(adb):
     guest.observed("BOND_CONFIRMED", 0, 22)
     host.action("Anfitrión: verificar vínculo", "BOND_READ_GUEST")
     guest.action("Invitado: verificar vínculo", "BOND_READ_HOST")
-    print("PASS: both Android apps read exactly one expected BOND_BONDED peer; RFCOMM not exercised", flush=True)
+    print("PASS: both Android apps read exactly one expected BOND_BONDED peer (tier 2)", flush=True)
+    if rfcomm:
+        exercise_secure_rfcomm(host, guest)
+    else:
+        print("RFCOMM not exercised", flush=True)
 
 
 def selftest():
@@ -365,15 +424,36 @@ def selftest():
     assert probe_nearby_target(nodes(probe.replace("[24,50]", "[24,5]"))) is None
     assert probe_nearby_target(nodes(probe.replace("[376,105]", "[376,70]"))) is None
     assert probe_nearby_target(nodes(probe + '<node package="com.android.systemui"/>')) is None
-    print("PASS pairing selector, stage attribution, sanitized windows/trace and fresh hierarchy read")
+    assert probe_viewport(nodes(probe)) == (0, 0, 400, 800)
+    assert socket_target(nodes(probe), "1. Permisos de dispositivos cercanos") == (200, 77)
+    assert socket_target(nodes(probe.replace("[24,50][376,105]", "[24,730][376,790]")),
+                         "1. Permisos de dispositivos cercanos") is None
+    assert probe_viewport(nodes(probe + '<node package="com.android.systemui"/>')) is None
+    timeline = []
+    class FakeSocketPhone:
+        def __init__(self, role, prior):
+            self.role, self.prior = role, prior
+        def log(self):
+            return self.prior
+        def socket_button(self, text, label):
+            timeline.append((self.role, label))
+        def observed(self, stage, after, seconds=12):
+            timeline.append((self.role, stage, after))
+    exercise_secure_rfcomm(FakeSocketPhone("host", ["RFCOMM_OK_HOST"]),
+                           FakeSocketPhone("guest", ["RFCOMM_CONNECTED_BONDED"]), publish=False)
+    assert timeline == [("host", "rfcomm_listen"), ("host", "RFCOMM_LISTENING", 0),
+                        ("guest", "rfcomm_connect"), ("guest", "RFCOMM_CONNECTED_BONDED", 1),
+                        ("host", "RFCOMM_ACCEPTED_BONDED", 0), ("guest", "RFCOMM_OK_GUEST", 0),
+                        ("host", "RFCOMM_OK_HOST", 1)]
+    print("PASS pairing selector, staged traces, probe viewport and safe socket controls")
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         selftest()
-    elif len(sys.argv) == 2:
+    elif len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--secure-rfcomm"):
         try:
-            exercise(sys.argv[1])
+            exercise(sys.argv[1], len(sys.argv) == 3)
         except RuntimeError as e:
             sys.exit("INCONCLUSIVE permission/pair lab: " + str(e))
         except (subprocess.SubprocessError, ET.ParseError):

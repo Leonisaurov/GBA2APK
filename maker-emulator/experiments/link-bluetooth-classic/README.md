@@ -180,3 +180,17 @@ identify which individual injection reached the activity. This is not an
 OS permission denial, a pairing failure or a verified fix. The first tap's
 trace is now reported separately, and the request lookup requires the same
 computed point as the first, known-good negative touch.
+
+### Optional tier 3: secure Classic RFCOMM
+
+Run [48646870617](https://github.com/Leonisaurov/GBA2APK/actions/runs/48646870617)
+verified both stock permission/enable paths, host discoverability, inquiry,
+both named pairing prompts, and bilateral bond readback. It did not connect
+a socket. On a disposable workflow run, set `secure_rfcomm: true` to repeat
+tiers 1/2 and then open the secure RFCOMM listener on the host. The command
+waits for the listener before allowing the guest to connect, checks the
+exact expected single bonded peer at both socket boundaries, and requires
+both nonce transcript success markers. Wi-Fi and cellular data remain off.
+No insecure fallback, payload logging or additional Android permission is
+introduced. This is still the standalone diagnostic; it does not validate
+physical radios, Bluetooth gamepads, Maker integration or GBA Link.

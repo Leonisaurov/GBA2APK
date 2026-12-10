@@ -241,11 +241,17 @@ public final class ClassicProbe extends Activity {
             object=null;
         }
     }
+    private BluetoothDevice expectedBond(String name){
+        Set<BluetoothDevice> bonds=adapter.getBondedDevices();
+        if(bonds.size()!=1)return null;
+        BluetoothDevice d=bonds.iterator().next();
+        return name.equals(d.getName()) && d.getBondState()==BluetoothDevice.BOND_BONDED?d:null;
+    }
     private void start(boolean host){
         if(active!=null||inquiry){mark("BUSY");return;}
         if(!adapter.isEnabled()){mark("ADAPTER_NOT_ON");return;}
-        BluetoothDevice p=peer();
-        if(!host&&(p==null||p.getBondState()!=BluetoothDevice.BOND_BONDED)){
+        final BluetoothDevice p=expectedBond(host?GUEST:HOST);
+        if(p==null || (!host && !p.equals(peer()))){
             mark("BOND_REQUIRED");return;
         }
         final Attempt a=new Attempt();active=a;
@@ -261,8 +267,9 @@ public final class ClassicProbe extends Activity {
                     try(BluetoothServerSocket socket=a.own(adapter.listenUsingRfcommWithServiceRecord("Maker Classic Lab",SERVICE))){
                         stage(a,"RFCOMM_LISTENING");
                         try(BluetoothSocket peerSocket=a.own(socket.accept(85000))){
-                            if(peerSocket.getRemoteDevice().getBondState()!=BluetoothDevice.BOND_BONDED)
-                                throw new IOException("Unbonded peer");
+                            BluetoothDevice remote=peerSocket.getRemoteDevice();
+                            if(!p.equals(remote) || remote.getBondState()!=BluetoothDevice.BOND_BONDED)
+                                throw new IOException("Unexpected peer bond");
                             stage(a,"RFCOMM_ACCEPTED_BONDED");
                             finalStatus="RFCOMM_BYTES_MISMATCH_OR_IO";
                             ProbeProtocol.server(new DataInputStream(peerSocket.getInputStream()),
