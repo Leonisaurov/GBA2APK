@@ -70,6 +70,8 @@
         "static-frontier-summary",
         "immutable-rom-ownership",
         "rooted-rom-literal-claims",
+        "rooted-scalar-rom-loads",
+        "rooted-arm-scaled-address",
         "rooted-fastset-ownership",
         "rooted-fastset-detached-emitter",
         "rooted-fastset-detached-cli",
@@ -142,6 +144,7 @@
       "gates": [
         "rooted-wram-transfer-proof",
         "rooted-wram-detached-cli",
+        "executable-wram-timed-dma-overwrite",
         "executable-ram",
         "cpuset-closed-flow",
         "audit-code-domains",
@@ -181,6 +184,7 @@
       "id": "graphics-and-text",
       "domain": "Tiles, maps, sprites, OAM, palettes, windows, scroll, decompression and glyph streams",
       "gates": [
+        "detached-bios-bitunpack",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "bios-graphics",
@@ -242,6 +246,9 @@
         "mutable-irq",
         "keypad-irq",
         "timer-registers",
+        "detached-timer-hot-cascade",
+        "detached-vcount-irq-crossings",
+        "detached-audio-fifo-dma-modes",
         "timed-dma",
         "timed-dma-core",
         "affine-dma-resource-audit",
@@ -353,6 +360,27 @@
     "rooted-rom-literal-claims": {
       "node": "tools/tests/rooted-rom-literal-claims.js",
       "quick": true
+    },
+    "rooted-arm-scaled-address": {
+      "node": "tools/tests/arm-rooted-scaled-address.js"
+    },
+    "executable-wram-timed-dma-overwrite": {
+      "node": "tools/tests/executable-wram-timed-dma-overwrite.js"
+    },
+    "detached-vcount-irq-crossings": {
+      "node": "tools/tests/detached-vcount-irq-crossings.js"
+    },
+    "rooted-scalar-rom-loads": {
+      "node": "tools/tests/rooted-scalar-rom-loads.js"
+    },
+    "detached-bios-bitunpack": {
+      "node": "tools/tests/dynamic-bios-bitunpack-differential.js"
+    },
+    "detached-timer-hot-cascade": {
+      "node": "tools/tests/detached-timer-hot-cascade.js"
+    },
+    "detached-audio-fifo-dma-modes": {
+      "node": "tools/tests/detached-audio-fifo-dma-modes.js"
     },
     "rooted-wram-transfer-proof": {
       "node": "tools/tests/aot-fragmented-wram-install.js",
