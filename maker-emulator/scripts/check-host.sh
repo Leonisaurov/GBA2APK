@@ -35,3 +35,6 @@ bash player/native/tests/check-secondary-menu.sh
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
   "$P/StartupResume.java" tests/app/com/gitsnup/mgbaandroid/StartupResumeTest.java
 "$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.StartupResumeTest
+
+bash tests/check-coop-profile.sh
+python3 scripts/check-public-coop-apk.py
