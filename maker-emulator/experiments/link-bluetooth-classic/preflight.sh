@@ -133,4 +133,9 @@ if (( ! topology_ok )); then
   if [[ -s "$lab/topology.err" ]]; then cat "$lab/topology.err"; fi
   echo 'INCONCLUSIVE: one daemon did not report both exact Classic AVDs'; exit 1
 fi
-echo 'PASS topology and Classic adapter preflight only; no permission grants, inquiry, pairing or RFCOMM exercised'
+echo 'PASS topology and Classic adapter preflight (tier 1)'
+if [[ "${MAKER_BT_PERMISSION_PAIR:-0}" == 1 ]]; then
+  python3 permission-pair.py "$adb"
+else
+  echo 'No permission grants, inquiry, pairing or RFCOMM exercised'
+fi

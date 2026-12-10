@@ -114,7 +114,7 @@ Interpretation:
 Use the local Android run or one operator-driven remote KVM run; this
 repository change deliberately does not register or dispatch a workflow.
 
-## Manual CI: topology and adapters only
+## Manual CI: topology and adapters by default
 
 Use **Maker Bluetooth Classic topology (manual, no artifacts)**, or
 `gh workflow run maker-bluetooth-classic-preflight.yml --ref BRANCH` once the
@@ -126,8 +126,15 @@ no APK, permission grants or secrets from a user and destroys the temporary
 AVDs, APK and signer. Unknown netsim formats or missing AVD/Classic evidence
 fail as inconclusive, not as an assertion that Bluetooth cannot work.
 
-A green run **does not** cover discovery, OS pairing or RFCOMM. Those
-remain the separate operator-driven experiment above.
+A default green run **does not** cover discovery, OS pairing or RFCOMM.
+An explicit `permission_pair: true` dispatch adds scoped interactions with
+stock permission, detectability and pairing prompts on the two disposable
+API 35 guests. It checks denial before permission, actual Classic inquiry,
+empty bonds before pairing, and exact positive readback on **both** sides
+via `BluetoothAdapter.getBondedDevices` and `BOND_BONDED`. It never opens
+RFCOMM. Unknown UI formats fail the tier as inconclusive; do not use
+blind-coordinate taps, silent permission grants or hidden pairing APIs to
+work around them.
 
 
 The SDK may include `netsimd` but omit `netsim`. In that case the

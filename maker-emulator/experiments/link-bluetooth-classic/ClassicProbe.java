@@ -13,7 +13,7 @@ import java.security.SecureRandom;
 import java.util.*;
 
 public final class ClassicProbe extends Activity {
-    private static final String TAG="MakerClassicLab", HOST="MakerClassicLab-Host";
+    private static final String TAG="MakerClassicLab", HOST="MakerClassicLab-Host", GUEST="MakerClassicLab-Guest";
     private static final UUID SERVICE=UUID.fromString("a144cfa4-c535-4fc1-b144-3ea0e14e1067");
     private static final String[] PERMISSIONS={Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_ADVERTISE};
@@ -50,9 +50,12 @@ public final class ClassicProbe extends Activity {
             i.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,120);
             startActivityForResult(i,VISIBLE);
         });
-        button("Anfitrión: abrir servidor RFCOMM",()->start(true));
+        button("Anfitrión: verificar vínculo",()->readBond(GUEST));
+        button("Invitado: verificar vínculo",()->readBond(HOST));
+        button("Invitado: nombre de prueba",()->mark(adapter.setName(GUEST)?"GUEST_NAME_SET":"GUEST_NAME_FAILED"));
         button("Invitado: buscar anfitrión",this::scan);
         button("Invitado: emparejar anfitrión",this::bond);
+        button("Anfitrión: abrir servidor RFCOMM",()->start(true));
         button("Invitado: probar conexión RFCOMM",()->start(false));
         button("Cerrar sesión de prueba",()->{stop();mark("STOPPED");});
         IntentFilter f=new IntentFilter(BluetoothDevice.ACTION_FOUND);
@@ -118,6 +121,19 @@ public final class ClassicProbe extends Activity {
             if(permitted())try{adapter.cancelDiscovery();}catch(SecurityException ignored){}
             matches.clear();mark("DISCOVERY_TIMEOUT");
         },25000);
+    }
+    private void readBond(String expected){
+        if(!adapter.isEnabled()){mark("BOND_READ_ADAPTER_OFF");return;}
+        Set<BluetoothDevice> bonds=adapter.getBondedDevices();
+        if(bonds.isEmpty()){mark("BOND_READ_EMPTY");return;}
+        if(bonds.size()==1){
+            BluetoothDevice d=bonds.iterator().next();
+            if(expected.equals(d.getName()) && d.getBondState()==BluetoothDevice.BOND_BONDED){
+                mark(expected.equals(HOST)?"BOND_READ_HOST":"BOND_READ_GUEST");
+                return;
+            }
+        }
+        mark("BOND_READ_UNEXPECTED");
     }
     private void bond(){
         BluetoothDevice p=peer();
