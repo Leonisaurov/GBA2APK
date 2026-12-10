@@ -5,6 +5,7 @@ bt="${ANDROID_SDK_ROOT:?}/build-tools/35.0.0"
 expected="${MAKER_CERT:?Existing Maker certificate SHA256 required}"
 [[ "$expected" =~ ^[A-Fa-f0-9]{64}$ ]]
 signature="$("$bt/apksigner" verify --verbose --print-certs "$apk")"
+grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$signature"
 mapfile -t fingerprints < <(printf '%s\n' "$signature" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([A-Fa-f0-9]{64})$/\1/p')
 [[ ${#fingerprints[@]} = 1 && "${fingerprints[0],,}" = "${expected,,}" ]] ||
   { echo 'Maker signing certificate mismatch; refusing release.' >&2; exit 1; }

@@ -1,0 +1,64 @@
+name: Publish verified Maker draft
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing Maker release draft tag (maker-vX.Y.Z)
+        type: string
+        required: true
+      target_sha:
+        description: Full commit SHA recorded on the draft
+        type: string
+        required: true
+      apk_sha256:
+        description: Locally signed APK SHA-256
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: maker-verified-draft-publication
+  cancel-in-progress: false
+jobs:
+  verify-source:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.target_sha }}
+          persist-credentials: false
+      - name: Check host tests for the exact APK source
+        env:
+          SOURCE_SHA: ${{ inputs.target_sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          JAVA_BIN="${JAVA_HOME_21_X64:?}/bin/java" bash maker-emulator/scripts/check-host.sh
+  publish:
+    needs: verify-source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Ensure Android signature verification tools exist
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:?}"
+          if [[ ! -x "$sdk/build-tools/35.0.0/apksigner" ]]; then
+            sdkmanager --sdk_root="$sdk" 'build-tools;35.0.0'
+          fi
+      - name: Verify signed draft and publish on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAKER_DRAFT_TAG: ${{ inputs.tag }}
+          MAKER_TARGET_SHA: ${{ inputs.target_sha }}
+          MAKER_APK_SHA: ${{ inputs.apk_sha256 }}
+        run: |
+          export ANDROID_SDK_ROOT="${ANDROID_HOME:?}"
+          bash maker-emulator/scripts/publish-signed-draft.sh
