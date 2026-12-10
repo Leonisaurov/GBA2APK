@@ -19,8 +19,10 @@ launch and returns ADB to the ordinary shell for UI interaction.
 The fixtures are an authored 512-byte GBA boot loop, one matching DAT row,
 four fake box-art paths, and four original flat-color PNGs. Spain-language
 availability is deliberately not used as a geographical proxy. The test
-checks an initially selectable USA control, applies Europa in the real
-gallery, expects precisely the two European retail cards (base and
+checks an initially selectable USA control, switches to Japón with an
+injected offline catalog response, and checks that none of the old cards
+remain selectable. The real gallery then applies Europa, expects precisely
+the two European retail cards (base and
 alternate), selects alternate, observes its color in the preview, and
 exports via DocumentsUI. The exported APK must verify its signature and
 contain the exact authored cart, selected icon pixels, and alternate credit.
