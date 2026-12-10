@@ -21,10 +21,24 @@ final class CheatDiagnostics {
             default:return Reason.UNAVAILABLE;
         }
     }
+    static String catalogEmpty(String provider,String edition,String artifact,
+            CheatCatalog.ParseReport parsed,int accepted){
+        if(edition==null)return provider+" no encontró una edición que coincida con tu ROM.";
+        if(artifact==null)return provider+" no tiene catálogo de trucos para esta edición.";
+        if(accepted>0)return null;
+        if(parsed.total==0)return "El catálogo de esta edición está vacío.";
+        if(parsed.badSyntax==parsed.total)return "El formato de estos códigos no es compatible.";
+        return "Ningún código del catálogo superó la validación.";
+    }
+    static String pickerEmpty(int entries,String status){
+        if(entries>0)return "No hay resultados con estos filtros.";
+        return status!=null?status:"No hay códigos disponibles.";
+    }
     static String explanation(CheatCatalog.ParseReport parsed,int accepted,java.util.Map<Reason,Integer> rejected){
         StringBuilder out=new StringBuilder("En el catálogo: "+parsed.total+" · admitidos: "+accepted);
-        if(parsed.notParsed()>0)out.append("\nNo se leyeron ").append(parsed.notParsed())
-            .append(": formato, datos incompletos o límite de tamaño.");
+        if(parsed.badSyntax>0)out.append("\nFormato no admitido: ").append(parsed.badSyntax);
+        if(parsed.invalidFields>0)out.append("\nDatos inválidos o incompletos: ").append(parsed.invalidFields);
+        if(parsed.overLimit>0)out.append("\nPor encima del límite de lectura: ").append(parsed.overLimit);
         for(Reason reason:Reason.values()){
             int count=rejected.getOrDefault(reason,0);
             if(count==0||reason==Reason.ACCEPTED)continue;
