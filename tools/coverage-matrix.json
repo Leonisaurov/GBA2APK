@@ -260,6 +260,7 @@
         "timer-registers",
         "detached-timer-hot-cascade",
         "detached-vcount-irq-crossings",
+        "detached-vcount-write-edge",
         "detached-audio-fifo-dma-modes",
         "detached-dma-count-readback",
         "detached-waitcnt-reserved-lanes",
@@ -408,6 +409,9 @@
     },
     "detached-vcount-irq-crossings": {
       "node": "tools/tests/detached-vcount-irq-crossings.js"
+    },
+    "detached-vcount-write-edge": {
+      "node": "tools/tests/detached-vcount-write-edge.js"
     },
     "rooted-scalar-rom-loads": {
       "node": "tools/tests/rooted-scalar-rom-loads.js"
