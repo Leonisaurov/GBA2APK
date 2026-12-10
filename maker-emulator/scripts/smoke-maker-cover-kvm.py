@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke exact Maker 0.1.12 on a fresh disposable accelerated Android AVD."""
+"""Smoke exact Maker 0.1.12 or 0.1.14 on a fresh disposable Android API 28 AVD."""
 import argparse
 import hashlib
 import io
@@ -50,6 +50,14 @@ def verify_generated(archive, rom, original):
 
 def fold(text):
     return (text or "").strip().casefold()
+
+
+def ime_state(dump):
+    # AOSP API 28 field line. Never log the raw dump with editor/composition state.
+    matches=re.findall(r"(?m)^[ \t]*mShowRequested=(?:true|false) "
+                       r"mShowExplicitlyRequested=(?:true|false) "
+                       r"mShowForced=(?:true|false) mInputShown=(true|false)[ \t]*\r?$",dump or "")
+    return None if len(matches)!=1 else matches[0]=="true"
 
 
 class Device:
@@ -110,15 +118,66 @@ class Device:
     def is_documents(node):
         return "documentsui" in node.get("package","").lower()
 
+    def current_focus(self):
+        state=self.run("shell","dumpsys","window","windows",timeout=8)
+        line=next((line for line in state.splitlines() if "mCurrentFocus=" in line),"").lower()
+        if "documentsui" in line:return "documentsui"
+        if MAKER in line:return "maker"
+        return "other-window" if line else "unknown"
+
+    def input_method_visible(self):
+        try:
+            return ime_state(self.run("shell","dumpsys","input_method",timeout=8))
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            return None
+
+    @staticmethod
+    def is_title_editor(node):
+        return Device.is_documents(node) and node.get("class")=="android.widget.EditText" and (
+            node.get("resource-id")=="android:id/title"
+            or node.get("resource-id","").endswith(":id/display_name"))
+
+    @staticmethod
+    def is_save_button(node):
+        return Device.is_documents(node) and node.get("enabled")=="true" and node.get("clickable")=="true" and (
+            node.get("resource-id")=="android:id/button1"
+            or node.get("resource-id","").endswith(":id/button_save")
+            or fold(node.get("text")) in ("save","guardar"))
+
+    def submit_android28_save(self):
+        # Android 9's SaveFragment handles KEYCODE_ENTER from the focused
+        # filename editor with the same performSave() used by the Save button.
+        # Never dispatch Back merely because a coordinate appears obstructed.
+        editor=self.finds(self.is_title_editor,label="DocumentsUI create-document filename editor")
+        assert editor.get("text","").strip(),"DocumentsUI filename editor was empty"
+        if editor.get("focused")!="true":self.click(editor)
+        self.finds(lambda n:self.is_title_editor(n) and n.get("focused")=="true",
+                   label="focused DocumentsUI filename editor")
+        hidden=self.input_method_visible()
+        if hidden is True:
+            if self.current_focus()!="documentsui":
+                raise AssertionError("IME shown but DocumentsUI is not focused")
+            self.back()
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline:
+                hidden=self.input_method_visible()
+                if hidden is False:break
+                time.sleep(.25)
+        if hidden is not False or self.current_focus()!="documentsui":
+            raise AssertionError(f"Could not verify DocumentsUI with hidden IME; {self.diagnostic()}")
+        # Re-read after keyboard dismissal/window relayout; old coordinates
+        # and a stale focus assertion do not prove Enter targets the editor.
+        self.finds(lambda n:self.is_title_editor(n) and n.get("focused")=="true",
+                   label="filename editor retained focus after IME check")
+        self.finds(self.is_save_button,label="enabled DocumentsUI Save in Downloads")
+        self.run("shell","input","keyevent","66")
+        print("PASS SAF lab: focused filename + hidden IME, sent Android 9 Save Enter",flush=True)
+
     def diagnostic(self):
         """Summarize only known states; never publish raw UI text, file names or dumps."""
         kind="unknown"
         try:
-            state=self.run("shell","dumpsys","window","windows",timeout=8)
-            line=next((line for line in state.splitlines() if "mCurrentFocus=" in line),"").lower()
-            if "documentsui" in line:kind="documentsui"
-            elif MAKER in line:kind="maker"
-            elif line:kind="other-window"
+            kind=self.current_focus()
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
             pass
         try:
@@ -132,13 +191,17 @@ class Device:
                                         ("la apk temporal ya no","pending-missing")):
                         if text.startswith(prefix):known.add(name)
                 elif self.is_documents(node):
-                    if node.get("resource-id","").endswith(":id/button_save"):
-                        known.add("save-enabled" if node.get("enabled")=="true" else "save-disabled")
+                    if node.get("resource-id")=="android:id/button1" or node.get("resource-id","").endswith(":id/button_save"):
+                        known.add("primary-enabled" if node.get("enabled")=="true" else "primary-disabled")
+                    if self.is_title_editor(node):
+                        known.add("filename-focused" if node.get("focused")=="true" else "filename-unfocused")
                     if text in ("replace","reemplazar","sobrescribir"):known.add("overwrite-prompt")
             flags=",".join(sorted(known)) or "none-visible"
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
             flags="unavailable"
-        return f"focused={kind}, known-visible-states={flags}"
+        ime=self.input_method_visible()
+        state="unknown" if ime is None else "shown" if ime else "hidden"
+        return f"focused={kind}, ime={state}, known-visible-states={flags}"
 
     def downloads(self):
         docs=self.is_documents
@@ -156,11 +219,7 @@ class Device:
         self.click(self.finds(lambda n:self.exact("Guardar APK firmada")(n) and n.get("enabled")=="true",
                              scroll=True,seconds=90,label="enabled Maker APK export"))
         self.downloads()
-        self.click(self.finds(lambda n:self.is_documents(n) and n.get("enabled")=="true"
-                       and n.get("clickable")=="true"
-                       and (n.get("resource-id","").endswith(":id/button_save")
-                            or fold(n.get("text")) in ("save","guardar")),
-                       label="enabled DocumentsUI Save (create document)"))
+        self.submit_android28_save()
         # On small viewports Maker's status is below the visible area after SAF returns.
         # Require a fresh complete ZIP in the selected Downloads root, not that status text.
         deadline=time.monotonic()+95
@@ -210,6 +269,36 @@ def import_fixture(dev,name):
     dev.see("Personalizar juego")
 
 
+def check_cover_menu(dev, version):
+    dev.tap("Buscar portada",scroll=True)
+    if version=="0.1.12":
+        dev.see("Portada o ícono")
+        for label in ("Libretro · carátulas y capturas","GB Hardware Database · fotos de la placa",
+                      "Ver las portadas regionales en LaunchBox","Usar una imagen que guardé",
+                      "Ver diseño original sin internet","Buscar imágenes reutilizables en Wikimedia"):
+            dev.see(label,scroll=True)
+        print("PASS route labels for authored BPES; no external source claims",flush=True)
+        dev.tap("Ver diseño original sin internet",scroll=True)
+        return
+
+    dev.see("Buscar sugerencias de portada")
+    dev.see("Región para las carátulas de Libretro",scroll=True)
+    for label,checked in (("Libretro · Arte del editor","true"),
+                          ("Wikimedia Commons · Imágenes reutilizables","false"),
+                          ("Openverse · Fotos temáticas CC0","false")):
+        node=dev.see(label,scroll=True)
+        assert node.get("class")=="android.widget.CheckBox" and node.get("checked")==checked, "unexpected defaults"
+    submit=dev.see("Buscar en fuentes elegidas")
+    assert submit.get("enabled")=="true","Libretro default not ready"
+    # Empty thematic input must not result in a broad network query.
+    dev.tap("Openverse · Fotos temáticas CC0",scroll=True)
+    assert dev.see("Buscar en fuentes elegidas").get("enabled")=="false","empty theme did not block submit"
+    dev.tap("Openverse · Fotos temáticas CC0",scroll=True)
+    dev.tap("Cancelar")
+    print("PASS unified BPES provider labels, local defaults, and empty theme negative; no provider invoked",flush=True)
+    dev.tap("Ver diseños sin internet",scroll=True)
+
+
 def run(args):
     if os.name!="posix" or not os.access("/dev/kvm",os.R_OK|os.W_OK):
         raise RuntimeError("KVM host unavailable; no Android smoke ran")
@@ -218,11 +307,13 @@ def run(args):
     sha=hashlib.sha256(args.apk.read_bytes()).hexdigest()
     assert sha==args.sha256.lower(),"local APK does not match the exact expected release"
     badging=subprocess.check_output([args.aapt2,"dump","badging",str(args.apk)],text=True)
-    assert "package: name='app.gbamaker.maker' versionCode='13' versionName='0.1.12'" in badging
+    version_code={"0.1.12":13,"0.1.14":15}[args.maker_version]
+    assert f"package: name='{MAKER}' versionCode='{version_code}' versionName='{args.maker_version}'" in badging
     subprocess.run([args.apksigner,"verify",str(args.apk)],check=True)
     dev=Device(args.adb,args.serial)
     assert dev.run("shell","getprop","ro.kernel.qemu")=="1"
     assert dev.run("shell","getprop","sys.boot_completed")=="1"
+    assert dev.run("shell","getprop","ro.build.version.sdk")=="28","SAF input contract is Android API 28 only"
     assert f"package:{MAKER}" not in dev.run("shell","pm","list","packages",MAKER).splitlines(), "use a fresh AVD"
     sizes=re.findall(r"(\d+)x(\d+)",dev.run("shell","wm","size"))
     if sizes:dev.screen=tuple(map(int,sizes[-1]))
@@ -240,14 +331,7 @@ def run(args):
         dev.run("install","--no-streaming",str(args.apk),timeout=120)
         dev.open_maker()
         import_fixture(dev,f.name)
-        dev.tap("Buscar portada",scroll=True)
-        dev.see("Portada o ícono")
-        for label in ("Libretro · carátulas y capturas","GB Hardware Database · fotos de la placa",
-                      "Ver las portadas regionales en LaunchBox","Usar una imagen que guardé",
-                      "Ver diseño original sin internet","Buscar imágenes reutilizables en Wikimedia"):
-            dev.see(label,scroll=True)
-        print("PASS route labels for authored BPES; no external source claims",flush=True)
-        dev.tap("Ver diseño original sin internet",scroll=True)
+        check_cover_menu(dev,args.maker_version)
         dev.see("Elige una portada o un ícono")
         tile=lambda n:n.get("package")==MAKER and n.get("content-desc","").startswith("Gema pixelada, Original,")
         dev.click(dev.finds(tile,scroll=True))
@@ -313,6 +397,12 @@ def self_test():
     assert Device.complete_apk(sample)
     assert not Device.complete_apk(io.BytesIO(sample.getvalue()[:-32]))
     assert not Device.complete_apk(fake_archive(1,ORIGINAL))
+    shown=("  mShowRequested=true mShowExplicitlyRequested=false "
+           "mShowForced=false mInputShown=true\r\n")
+    assert ime_state(shown) is True
+    assert ime_state(shown.replace("mInputShown=true","mInputShown=false")) is False
+    for unknown in (None,"","mInputShown=true","prefix "+shown,shown+shown,shown.replace("true\r","trueExtra\r")):
+        assert ime_state(unknown) is None
     print("PASS fixture header/checksum, PNG fingerprint/carryover, default negatives; no Android ran")
 
 
@@ -321,6 +411,7 @@ def main():
     p.add_argument("--self-test",action="store_true",help="test fixture/archive oracles without Android")
     p.add_argument("--fixture-only",type=Path,help="write authored 512-byte BPES fixture; no Android")
     p.add_argument("--apk",type=Path)
+    p.add_argument("--maker-version",choices=("0.1.12","0.1.14"),default="0.1.12")
     p.add_argument("--sha256")
     p.add_argument("--adb",default="adb")
     p.add_argument("--aapt2",default="aapt2")
