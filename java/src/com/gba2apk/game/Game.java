@@ -1381,6 +1381,10 @@ public final class Game {
                     if(lane==2)return io[off]&0xe0;
                     if(lane==3)return io[off]&(off==0xdf?0xff:0xf7);
                 }
+                // Sound mixer reset strobes and reserved bits never read back,
+                // even if a checkpoint predates the backing-register mask.
+                if(off==0x82)return io[off]&0x0f;
+                if(off==0x83)return io[off]&0x77;
                 if(off==0x201||off==0x203)return io[off]&0x3f;
                 // The unused half adjacent to WAITCNT does not echo writes.
                 // This also hides bytes left by older checkpoints.
@@ -2095,7 +2099,7 @@ public final class Game {
         if(off==0x82){
             if((val&0x800)!=0){afHead[0]=afTail[0]=fifoShift[0]=fifoRemaining[0]=heldPcm[0]=0;}
             if((val&0x8000)!=0){afHead[1]=afTail[1]=fifoShift[1]=fifoRemaining[1]=heldPcm[1]=0;}
-            put16(io,off,val&~0x8800);
+            put16(io,off,val&0x770f);
             if(!psgStream&&(val&0x300)!=0&&(val&0x3000)!=0&&
                     ((val>>>10)&1)!=((val>>>14)&1)){
                 // Two independent timers update held PCM. Use the existing
