@@ -46,6 +46,43 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private volatile String status="Abriendo cartucho…";
     // All native calls, including close, execute on one HandlerThread.
     private long core;
+    private final DirectLinkOwner cable=new DirectLinkOwner();
+    private volatile boolean cableStarting;
+    private volatile int cableAttempt;
+    // The LAN invitation controller calls this after authenticating and
+    // obtaining confirmation for the exact peer. These hooks do not open
+    // sockets or expose a menu. UI-thread entry, core-owner execution.
+    void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel){
+        if(channel==null)return;
+        if(!active || closed || cableStarting || cable.running()){
+            channel.close(); return;
+        }
+        cableStarting=true;
+        final int attempt=++cableAttempt;
+        activeSpeed=FramePacer.NORMAL;
+        setSoundActive(active);
+        queue.post(()->{
+            try {
+                if(core==0 || !active || closed || attempt!=cableAttempt){channel.close();return;}
+                if(!cable.start(core,role,channel)){
+                    runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,cable.status(),Toast.LENGTH_SHORT).show();});
+                    return;
+                }
+                queue.removeCallbacks(tick);
+                pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
+                queue.post(tick);
+            } finally {
+                if(attempt==cableAttempt)cableStarting=false;
+            }
+        });
+    }
+    void stopLink(){
+        ++cableAttempt;
+        cableStarting=false;
+        if(queue!=null)queue.post(()->cable.stop());
+    }
+    boolean linkControlsLocked(){return cableStarting || cable.running();}
+    String linkStatus(){return cable.status();}
     private SlotPreviewStore slots;
     private final FramePacer pacer=new FramePacer();
     private static final int[] SPEEDS={4,6,8,10};
@@ -74,6 +111,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(core!=0)nativeAudioEnable(core,enabled);
     }
     private void applySpeed(int rate){
+        if(linkControlsLocked()){
+            Toast.makeText(this,"Enlace: velocidad fija en 1×",Toast.LENGTH_SHORT).show();
+            return;
+        }
         if(activeSpeed==rate)return;
         activeSpeed=rate;
         final boolean enable=active && showSound && drawn;
@@ -88,6 +129,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
         applySpeed(activeSpeed==FramePacer.NORMAL?preferredSpeed:FramePacer.NORMAL);
     }
     private void selectSpeed(){
+        if(linkControlsLocked()){
+            Toast.makeText(this,"Enlace: velocidad fija en 1×",Toast.LENGTH_SHORT).show();
+            return;
+        }
         input.cancelTouch();
         new AlertDialog.Builder(this).setTitle("Avance rápido")
             .setSingleChoiceItems(SPEED_LABELS,java.util.Arrays.binarySearch(SPEEDS,preferredSpeed),(dialog,which)->{
@@ -103,14 +148,26 @@ public final class DirectActivity extends Activity implements InputManager.Input
         @Override public void run(){
             if(!active || closed || core==0)return;
             motion.ownerFrame(core);
-            int frame=nativeFrame(core,input.frame(),pixels);
+            final int keys=input.frame();
+            final boolean linking=cable.running();
+            int frame=cable.render(core,keys,pixels,SystemClock.uptimeMillis());
+            if(frame==DirectLinkOwner.PENDING){
+                // A slice is not a displayed frame; no clock/audio/save step.
+                queue.postDelayed(this,1);
+                return;
+            }
+            if(linking && !cable.running()){
+                pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
+                runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,cable.status(),Toast.LENGTH_SHORT).show();});
+            }
+            if(frame==DirectLinkOwner.SOLO)frame=nativeFrame(core,keys,pixels);
             if(frame<0){active=false; motion.running(false);motion.ownerFrame(core); rumble.running(false);rumble.ownerFrame(core); status="Falló la ejecución del cuadro";display.postInvalidate();return;}
             rumble.ownerFrame(core);
             synchronized(bitmapLock){game.setPixels(pixels,0,240,0,0,240,160);fresh=true;}
             if(!reported){reported=true;Log.i(TAG,"Decoded first mGBA frame "+frame);}
             long now=SystemClock.uptimeMillis();
             if(now>=nextAuto){
-                if(nextAuto!=0)nativeSave(core,0);
+                if(nextAuto!=0 && !linkControlsLocked())nativeSave(core,0);
                 nextAuto=now+30_000;
             }
             display.postInvalidate();
@@ -189,6 +246,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         queue.post(()->{rumble.ownerFrame(core);motion.ownerFrame(core);});
         setSoundActive(false);
         active=false; input.clear(); queue.removeCallbacks(tick);
+        stopLink();
         super.onPause();
     }
     @Override public void onDestroy(){
@@ -197,7 +255,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         audio.close();
         closed=true;active=false;input.clear();
         if(inputManager!=null)inputManager.unregisterInputDeviceListener(this);
-        queue.post(()->{if(core!=0)nativeClose(core);core=0;owner.quitSafely();});
+        queue.post(()->{cable.stop();if(core!=0)nativeClose(core);core=0;owner.quitSafely();});
         super.onDestroy();
     }
     @Override public void onWindowFocusChanged(boolean focused){
@@ -257,6 +315,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private static final int PICK_CHEATS=7235;
     private final boolean[] cheatEnabled=new boolean[16];
     private void showCheats(){
+        if(linkControlsLocked()){cheatMessage("Los trucos no están disponibles durante Link");return;}
         if(cheatPrefs==null){cheatMessage("Todavía se está abriendo el juego");return;}
         final String[] labels=new String[18];
         labels[0]="Sugerencias para este juego";
@@ -487,8 +546,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
         });
     }
     private void stateAction(int slot,boolean load){
+        if(linkControlsLocked()){cheatMessage("Los estados no están disponibles durante Link");return;}
         queue.post(()->{
-            final int result=core==0||closed?3:load?nativeLoad(core,slot):nativeSave(core,slot);
+            final int result=core==0||closed||linkControlsLocked()?3:load?nativeLoad(core,slot):nativeSave(core,slot);
             if(result==0){
                 if(load)fresh=false;
                 else if(slot>0&&slots!=null)slots.record(slot,fresh?pixels:null);
