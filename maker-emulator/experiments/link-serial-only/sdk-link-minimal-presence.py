@@ -204,7 +204,7 @@ class Peer:
             now=self.phases()
             if now[:len(start)]!=start:return None
             return True if any(name==marker for name,_ in now[len(start):]) else None
-        lab.wait(f"presence role {self.role}: fresh {marker} callback not observed",18)
+        lab.wait(f"presence role {self.role}: fresh {marker} callback not observed",check,18)
 
     def announce(self):
         before=self.phases()
