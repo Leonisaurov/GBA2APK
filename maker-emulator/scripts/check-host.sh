@@ -4,6 +4,9 @@ cd "$(dirname "$0")/.."
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 JAVA="${JAVA_BIN:-java}"
+printf '%s  %s\n' 9caac977a0af0c2229abd397eee3345899c4020da2a1a0b711c1cc543fe3719d \
+  maker/src/main/assets/launchbox/bootstrap-5.3.9.min.css | sha256sum --check
+test -s maker/src/main/assets/launchbox/BOOTSTRAP-LICENSE.txt
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
   maker/src/main/java/app/gbamaker/maker/{TemplateApk,PackageId,HistoryCoverStore,HistoryViewport,CoverCatalogPolicy,CoverIdentity,CoverSearchPlan,CoverGalleryPlan,CoverComparison,RetailCoverCatalog,CatalogRomEdition,CoverProvider,OpenversePolicy,LaunchBoxArtPolicy}.java \
   tests/app/gbamaker/maker/{TemplateApkTest,HistoryCoverStoreTest,HistoryViewportTest,CoverCatalogPolicyTest,CoverIdentityTest,CoverSearchPlanTest,CoverGalleryPlanTest,CoverComparisonTest,AdditionalCoverCatalogTest,CatalogRomEditionTest,OpenversePolicyTest,LaunchBoxArtPolicyTest}.java tests/app/gbamaker/player/*.java

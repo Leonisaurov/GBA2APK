@@ -93,7 +93,17 @@ final class LaunchBoxBrowser {
                 return false;
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView ignored,WebResourceRequest request){
-                return LaunchBoxArtPolicy.resource(request.getUrl().toString())?null:
+                String url=request.getUrl().toString();
+                if(LaunchBoxArtPolicy.responsiveCss(url,request.isForMainFrame(),request.getMethod())){
+                    try{
+                        // Match the site's SRI bytes without contacting the CDN. Keep CORS scoped to LaunchBox.
+                        return new WebResourceResponse("text/css","utf-8",200,"OK",
+                            java.util.Collections.singletonMap("Access-Control-Allow-Origin",
+                                "https://gamesdb.launchbox-app.com"),
+                            activity.getAssets().open(LaunchBoxArtPolicy.CSS_ASSET));
+                    }catch(java.io.IOException missing){/* Continue to the same deny response as all third-party URLs. */}
+                }
+                return LaunchBoxArtPolicy.resource(url)?null:
                     new WebResourceResponse("text/plain","utf-8",new ByteArrayInputStream(new byte[0]));
             }
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap favicon){

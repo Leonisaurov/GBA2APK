@@ -35,6 +35,7 @@ cp NOTICE.txt "$WORK/assets-player/SOURCE-NOTICE.txt"
 test -f "$ABI_LIBS/arm64-v8a/libmain.so"
 python3 scripts/zip-append.py "$WORK/player-unsigned.apk" "$WORK/player-dex" "$ABI_LIBS" "$WORK/assets-player"
 cp "$WORK/player-unsigned.apk" "$WORK/assets-maker/player.apk"
+cp -a maker/src/main/assets/. "$WORK/assets-maker/"
 cp NOTICE.txt "$WORK/assets-maker/SOURCE-NOTICE.txt"
 cp licenses/APACHE-2.0.txt "$WORK/assets-maker/APKSIG-LICENSE.txt"
 # The SDK apksigner.jar includes its apksig API, whose same code runs on Android.

@@ -26,6 +26,14 @@ public final class LaunchBoxArtPolicyTest {
         check(!LaunchBoxArtPolicy.page("https://gamesdb.launchbox-app.com/Metadata.zip"),"no data export in WebView");
         check(!LaunchBoxArtPolicy.resource("https://gamesdb.launchbox-app.com/Metadata.zip"),"even as subresource no data export");
         check(!LaunchBoxArtPolicy.resource("https://tracker.example/pixel"),"offsite subresources blocked");
+        String css=LaunchBoxArtPolicy.CSS_URL;
+        check(!LaunchBoxArtPolicy.resource(css)&&LaunchBoxArtPolicy.responsiveCss(css,false,"GET"),
+            "only the exact Bootstrap stylesheet can be served offline; CDN itself remains blocked");
+        check(!LaunchBoxArtPolicy.responsiveCss(css,true,"GET")
+            &&!LaunchBoxArtPolicy.responsiveCss(css,false,"POST")
+            &&!LaunchBoxArtPolicy.responsiveCss(css+"?override",false,"GET")
+            &&!LaunchBoxArtPolicy.responsiveCss(css.replace("5.3.9","5.3.8"),false,"GET"),
+            "main-frame, changed URL, version or method cannot access the offline stylesheet");
         for(String value:new String[]{SPAIN.replace("https:","http:"),SPAIN.replace(".jpg",".svg"),SPAIN.replace(".jpg",".gif"),
                 SPAIN+"?redirect=bad",SPAIN+"#anchor",SPAIN.replace("images.launchbox-app.com","images.launchbox-app.com.evil"),
                 SPAIN.replace("images.launchbox-app.com","images.launchbox-app.com@attacker.example"),

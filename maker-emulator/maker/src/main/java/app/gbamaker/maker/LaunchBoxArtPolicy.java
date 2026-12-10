@@ -10,6 +10,12 @@ final class LaunchBoxArtPolicy {
     private static final String SITE="gamesdb.launchbox-app.com", CDN="images.launchbox-app.com";
     private static final String CREDIT="LaunchBox · imagen del editor (derecho de uso confirmado)";
     private static final Pattern FILE=Pattern.compile("/(?:r[0-9]{1,4}_)?[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}[.](?:png|jpg|jpeg)",Pattern.CASE_INSENSITIVE);
+    // This exact public stylesheet is packaged offline; resource() still denies the CDN.
+    static final String CSS_URL="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css";
+    static final String CSS_ASSET="launchbox/bootstrap-5.3.9.min.css";
+    static boolean responsiveCss(String url,boolean mainFrame,String method){
+        return !mainFrame&&"GET".equals(method)&&CSS_URL.equals(url);
+    }
     static final int MAX_IMAGE=6*1024*1024;
     private LaunchBoxArtPolicy(){}
 
