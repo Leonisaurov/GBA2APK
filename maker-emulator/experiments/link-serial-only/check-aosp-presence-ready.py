@@ -14,7 +14,8 @@ PACKAGE=f"system-images;android-{API};{TAG};{ABI}"
 EXPECTED={"AndroidVersion.ApiLevel":API,"SystemImage.Abi":ABI,"SystemImage.TagId":TAG}
 OS_APP="com.android.launcher3"
 COMPONENT=re.compile(rb"([A-Za-z0-9_.]+)/([A-Za-z0-9_.]+)")
-FOCUSED=re.compile(rb"(?m)^\s*mCurrentFocus=Window\{[^\r\n{}]*? u0 ([^\r\n{}]+)\}[ \t]*\r?$")
+FOCUS_FIELD=re.compile(rb"^mCurrentFocus[ \t]*=[ \t]*(.*)$")
+FOCUSED_WINDOW=re.compile(rb"Window\{[^\r\n{}]*? u0 ([^\r\n{}]+)\}")
 
 
 def package_ok(sdk):
@@ -51,6 +52,41 @@ def home_component(raw):
     return value if value[0]==OS_APP.encode() else None
 
 
+def focus_evidence(raw):
+    """Collect exact non-null WM fields for one view. Ignore unset displays."""
+    signatures=set()
+    invalid=False
+    for line in (raw or b"").splitlines():
+        field=FOCUS_FIELD.fullmatch(line.strip())
+        if field is None or field[1]==b"null":continue
+        window=FOCUSED_WINDOW.fullmatch(field[1])
+        if window is None:
+            invalid=True
+            continue
+        name=window[1].strip()
+        if not name:
+            invalid=True
+            continue
+        # WM may print short or qualified class names in different views.
+        # Preserve an unknown owner's exact identity in memory only.
+        identity=normalized(name)
+        signatures.add(("component",identity) if identity is not None else ("other",name))
+    return signatures,invalid
+
+
+def reconcile_focus(views):
+    seen=set()
+    invalid=False
+    for view in views:
+        signatures,bad=focus_evidence(view)
+        seen.update(signatures)
+        invalid|=bad
+    if len(seen)>1:return "focus-ambiguous",None
+    if invalid:return "focus-unverifiable",None
+    if not seen:return "focus-absent",None
+    return "exact",seen.pop()
+
+
 def classify(boot,api,abi,user,packages,nsd,home,windows):
     if (boot or b"").strip()!=b"1":return "boot-not-complete"
     if (api or b"").strip()!=API.encode() or (abi or b"").strip()!=ABI.encode():
@@ -63,12 +99,12 @@ def classify(boot,api,abi,user,packages,nsd,home,windows):
     if (nsd or b"").strip()!=b"Service servicediscovery: found":return "nsd-binder-not-ready"
     expected=home_component(home)
     if expected is None:return "standard-launcher-unresolved"
-    focus=set(FOCUSED.findall(windows or b""))
-    if len(focus)!=1:return "focus-unknown-or-ambiguous"
-    name=focus.pop()
-    if name.startswith(b"Application Not Responding:"):return "foreign-anr"
-    if name.startswith(b"Application Error:"):return "foreign-app-error"
-    if normalized(name)!=expected:return "home-not-foreground"
+    reason,focus=reconcile_focus(windows)
+    if focus is None:return reason
+    kind,owner=focus
+    if kind=="other" and owner.startswith(b"Application Not Responding:"):return "foreign-anr"
+    if kind=="other" and owner.startswith(b"Application Error:"):return "foreign-app-error"
+    if kind!="component" or owner!=expected:return "home-not-foreground"
     return "ready"
 
 
@@ -79,7 +115,10 @@ def snapshot(device):
         run("getprop","ro.product.cpu.abi"),run("am","get-started-user-state","0"),
         run("cmd","package","list","packages","--user","0"),run("service","check","servicediscovery"),
         run("cmd","package","resolve-activity","--brief","--user","0","-a","android.intent.action.MAIN","-c","android.intent.category.HOME"),
-        run("dumpsys","window","windows"))
+        # Match the general diagnostic's three supported WM views; collect
+        # all three rather than stop at the first usable one, so another
+        # conflicting window cannot accidentally authorize an install.
+        tuple(run("dumpsys","window",*section) for section in (("windows",),("displays",),())))
 
 
 def wait_ready(device,role,seconds=95,*,clock=time.monotonic,pause=time.sleep,read=snapshot):
@@ -116,7 +155,7 @@ def self_test():
     home=b"priority=0 preferredOrder=0\ncom.android.launcher3/.Launcher"
     focus=b"  mCurrentFocus=Window{aa88 u0 com.android.launcher3/com.android.launcher3.Launcher}\n"
     good=(b"1",b"35",b"x86_64",b"RUNNING_UNLOCKED",b"package:android\npackage:com.android.launcher3",
-          b"Service servicediscovery: found",home,focus)
+          b"Service servicediscovery: found",home,(focus,))
     assert classify(*good)=="ready"
     for i,wrong,reason in (
         (0,b"0","boot-not-complete"),(1,b"34","guest-api-or-abi-unverified"),
@@ -125,12 +164,29 @@ def self_test():
         (4,b"package:android\npackage:com.android.vending","not-aosp-standard"),
         (4,b"error","pm-not-ready"),(5,b"Service servicediscovery: not found","nsd-binder-not-ready"),
         (6,b"android/.ResolverActivity","standard-launcher-unresolved"),(6,None,"standard-launcher-unresolved"),
-        (7,b" mCurrentFocus=Window{aa88 u0 Application Not Responding: other.private}\n","foreign-anr"),
-        (7,b" mCurrentFocus=Window{aa88 u0 Application Error: other.private}\n","foreign-app-error"),
-        (7,b" mCurrentFocus=Window{bb88 u0 android/.Other}\n","home-not-foreground"),
-        (7,focus+b" mCurrentFocus=Window{bb88 u0 android/.Other}\n","focus-unknown-or-ambiguous")):
+        (7,(b" mCurrentFocus=Window{aa88 u0 Application Not Responding: other.private}\n",),"foreign-anr"),
+        (7,(b" mCurrentFocus=Window{aa88 u0 Application Error: other.private}\n",),"foreign-app-error"),
+        (7,(b" mCurrentFocus=Window{bb88 u0 android/.Other}\n",),"home-not-foreground")):
         state=list(good);state[i]=wrong
         assert classify(*state)==reason,(i,reason,classify(*state))
+    missing=b"Window manager dump without a current focus field"
+    null=b"  mCurrentFocus=null\n"
+    short=b"  mCurrentFocus=Window{bb88 u0 com.android.launcher3/.Launcher}\n"
+    other=b"  mCurrentFocus=Window{aa88 u0 android/.Other}\n"
+    error=b"  mCurrentFocus=Window{aa88 u0 Application Not Responding: private subject}\n"
+    garbled=b"  mCurrentFocus=unexpected-format\n"
+    wrong_user=b"  mCurrentFocus=Window{bb88 u10 com.android.launcher3/.Launcher}\n"
+    # windows absent, displays/global have exact HOME (reproduces the
+    # observed generic diagnostic/full source divergence without assuming
+    # which source held the actual value).
+    for views,reason in (
+        ((missing,focus,null),"ready"),((None,null,focus),"ready"),
+        ((focus,short,null),"ready"),((missing,None,null),"focus-absent"),
+        ((focus,short,other),"focus-ambiguous"),((focus,error,focus),"focus-ambiguous"),
+        ((focus+other,missing,null),"focus-ambiguous"),((error,missing,error),"foreign-anr"),
+        ((garbled,short,None),"focus-unverifiable"),((wrong_user,focus,None),"focus-unverifiable"),
+        ((short,other,short),"focus-ambiguous")):
+        assert classify(*good[:-1],views)==reason,(views,reason)
     ticks=[0];probes=[]
     seq=iter(("boot-not-complete","ready","foreign-anr","ready","ready"))
     def read(_):
