@@ -13,6 +13,22 @@ final class LaunchBoxArtPolicy {
     static final int MAX_IMAGE=6*1024*1024;
     private LaunchBoxArtPolicy(){}
 
+    /** A normal public browser route, opened only after the user confirms the displayed query. */
+    static String searchUrl(String userTitle){
+        String title=userTitle==null?"":userTitle.trim();
+        if(title.length()<2||title.length()>120||title.equals("..")||
+            title.contains("/")||title.indexOf('\\')>=0||
+            title.codePoints().anyMatch(c->Character.isISOControl(c)||Character.getType(c)==Character.FORMAT))
+            return null;
+        try{
+            String encoded=java.net.URLEncoder.encode(title,"UTF-8");
+            String url=HOME+"games/results/"+encoded.replace("+","%20")
+                +"?platform=Nintendo+Game+Boy+Advance&searchText="+encoded
+                +"+platform%3ANintendo+Game+Boy+Advance";
+            return page(url)?url:null;
+        }catch(java.io.UnsupportedEncodingException impossible){return null;}
+    }
+
     private static URI parsed(String value){
         if(value==null||value.length()>1500)return null;
         try{

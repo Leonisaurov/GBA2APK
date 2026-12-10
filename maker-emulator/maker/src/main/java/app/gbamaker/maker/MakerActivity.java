@@ -860,14 +860,37 @@ public final class MakerActivity extends Activity {
     }
 
     private void startLaunchBox(Prepared stage,AlertDialog owner,Button search,CoverChoice result){
+        startLaunchBox(stage,owner,search,result,
+            stage.coverIdentity.suggestedQuery(stage.defaultLabel,stage.patch!=null));
+    }
+
+    private void startLaunchBox(Prepared stage,AlertDialog owner,Button search,CoverChoice result,String title){
         if(!coverDialogActive(stage,owner))return;
-        new AlertDialog.Builder(this).setTitle("LaunchBox dentro de Maker")
-            .setMessage("Navega tú por las carátulas. Toca o mantén pulsada una imagen para verla y confirmar si quieres usarla. "
-                +"Maker no enviará el título del juego ni datos de tu ROM. Usa la imagen solo si tienes derecho a hacerlo.")
-            .setNegativeButton("Volver",null).setPositiveButton("Abrir LaunchBox",(d,w)->{
-                if(coverDialogActive(stage,owner))LaunchBoxBrowser.show(this,(url,page,close)->
-                    previewLaunchBox(stage,owner,search,result,url,page,close));
-            }).show();
+        LinearLayout queryBox=new LinearLayout(this);
+        queryBox.setOrientation(LinearLayout.VERTICAL);
+        queryBox.setPadding(coverDp(24),0,coverDp(24),0);
+        EditText query=new EditText(this);
+        query.setSingleLine(true);
+        query.setHint("Título del juego");
+        query.setContentDescription("Título para LaunchBox");
+        query.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(120)});
+        query.setText(title);
+        queryBox.addView(query,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog confirm=new AlertDialog.Builder(this).setTitle("LaunchBox dentro de Maker")
+            .setMessage("Se enviará solo este título a LaunchBox para buscar en GBA.")
+            .setView(queryBox).setNegativeButton("Volver",null).setPositiveButton("Abrir LaunchBox",null).create();
+        if(confirm.getWindow()!=null)confirm.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        confirm.setOnShowListener(d->confirm.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!coverDialogActive(stage,owner)){confirm.dismiss();return;}
+            String chosen=query.getText().toString();
+            if(LaunchBoxArtPolicy.searchUrl(chosen)==null){
+                query.setError("Escribe un título, no un enlace ni una ruta.");
+                return;
+            }
+            confirm.dismiss();
+            LaunchBoxBrowser.show(this,chosen,(url,page,close)->previewLaunchBox(stage,owner,search,result,url,page,close));
+        }));
+        confirm.show();
     }
 
     private void previewLaunchBox(Prepared stage,AlertDialog owner,Button search,CoverChoice result,

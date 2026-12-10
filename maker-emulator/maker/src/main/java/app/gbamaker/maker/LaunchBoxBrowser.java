@@ -19,32 +19,38 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.ByteArrayInputStream;
 
-/** Manual browsing only: no automated query, DOM reading, JavaScript, or Android bridge. */
+/** User-directed public navigation only: no DOM reading, JavaScript, or Android bridge. */
 final class LaunchBoxBrowser {
-    private static final String GBA="https://gamesdb.launchbox-app.com/platforms/games/29-nintendo-game-boy-advance";
 
     @FunctionalInterface interface Selection { void choose(String image,String page,Runnable closeBrowser); }
     private LaunchBoxBrowser(){}
 
-    static void show(Activity activity,Selection action){
-        if(activity.isFinishing()||activity.isDestroyed())return;
+    static void show(Activity activity,String title,Selection action){
+        final String startUrl=LaunchBoxArtPolicy.searchUrl(title);
+        if(startUrl==null||activity.isFinishing()||activity.isDestroyed())return;
         final float density=activity.getResources().getDisplayMetrics().density;
         Dialog dialog=new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout root=new LinearLayout(activity);root.setOrientation(LinearLayout.VERTICAL);
         LinearLayout toolbar=new LinearLayout(activity);
         TextView hint=new TextView(activity);
-        String instructions="Toca una carátula directa o mantenla pulsada para usarla.";
+        String instructions="Toca una portada";
         hint.setText(instructions);
         hint.setPadding((int)(12*density),0,(int)(12*density),(int)(4*density));
         Button back=new Button(activity);back.setText("Atrás");back.setAllCaps(false);toolbar.addView(back);
-        Button home=new Button(activity);home.setText("GBA");home.setAllCaps(false);toolbar.addView(home);
+        Button home=new Button(activity);home.setText("Resultados");home.setAllCaps(false);toolbar.addView(home);
         Button close=new Button(activity);close.setText("Cerrar LaunchBox");close.setAllCaps(false);toolbar.addView(close);
         root.addView(toolbar);root.addView(hint);
         WebView web=new WebView(activity);
         web.setBackgroundColor(Color.WHITE);
         root.addView(web,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1));
         WebSettings options=web.getSettings();
+        // Honor the site's width=device-width metadata; fit older, fixed-width pages on entry.
+        options.setUseWideViewPort(true);
+        options.setLoadWithOverviewMode(true);
+        options.setSupportZoom(true);
+        options.setBuiltInZoomControls(true);
+        options.setDisplayZoomControls(false);
         options.setJavaScriptEnabled(false);
         options.setDomStorageEnabled(false);
         options.setAllowContentAccess(false);
@@ -61,7 +67,7 @@ final class LaunchBoxBrowser {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
         web.setDownloadListener((url,ua,suggested,mime,len)->hint.setText("La descarga de archivos no está habilitada. Elige una imagen directa."));
 
-        final String[] lastPage={GBA}, selected={null};
+        final String[] lastPage={startUrl}, selected={null};
         final long[] selectedAt={0L};
         java.util.function.BiPredicate<String,Boolean> choose=(url,gesture)->{
             if(!dialog.isShowing()||!LaunchBoxArtPolicy.selectedImage(url,lastPage[0],gesture))return false;
@@ -142,7 +148,7 @@ final class LaunchBoxBrowser {
             return false;
         });
         back.setOnClickListener(v->{if(web.canGoBack())web.goBack();else dialog.dismiss();});
-        home.setOnClickListener(v->web.loadUrl(GBA));
+        home.setOnClickListener(v->web.loadUrl(startUrl));
         close.setOnClickListener(v->dialog.dismiss());
         dialog.setContentView(root);
         dialog.setOnDismissListener(d->{
@@ -155,6 +161,6 @@ final class LaunchBoxBrowser {
         });
         dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
-        web.loadUrl(GBA);
+        web.loadUrl(startUrl);
     }
 }

@@ -8,6 +8,18 @@ public final class LaunchBoxArtPolicyTest {
         check(LaunchBoxArtPolicy.page("https://gamesdb.launchbox-app.com/platforms/games/29-nintendo-game-boy-advance"),
             "default public GBA browse page; no title submitted");
         check(LaunchBoxArtPolicy.page(GAME),"official game's visible public gallery");
+        String titleSearch=LaunchBoxArtPolicy.searchUrl(" Pokémon Edición Esmeralda ");
+        check(("https://gamesdb.launchbox-app.com/games/results/Pok%C3%A9mon%20Edici%C3%B3n%20Esmeralda"
+            +"?platform=Nintendo+Game+Boy+Advance&searchText=Pok%C3%A9mon+Edici%C3%B3n+Esmeralda"
+            +"+platform%3ANintendo+Game+Boy+Advance").equals(titleSearch),
+            "public results for the exact, user-confirmed GBA query");
+        check(LaunchBoxArtPolicy.page(titleSearch),"initial results can be navigated and used as an image referrer");
+        check(LaunchBoxArtPolicy.searchUrl("Mega Man & Bass #1?").contains("Mega%20Man%20%26%20Bass%20%231%3F"),
+            "title punctuation cannot inject a new query or fragment");
+        for(String invalid:new String[]{null,"","x","..","../game","https://example.invalid/game",
+            "C:"+((char)92)+"game","name\nline","left\u202eright",new String(new char[121]).replace((char)0,'a')})
+            check(LaunchBoxArtPolicy.searchUrl(invalid)==null,"invalid search must not open the generic catalogue");
+
         check(LaunchBoxArtPolicy.selectedImage(SPAIN,GAME,true),"explicit Spanish front selection");
         check(!LaunchBoxArtPolicy.selectedImage(SPAIN,GAME,false),"no preview without user action");
         check(!LaunchBoxArtPolicy.selectedImage(SPAIN,"https://gamesdb.launchbox-app.com/account",true),"source must be public");
