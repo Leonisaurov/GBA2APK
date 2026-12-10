@@ -22,11 +22,20 @@ emu="$ANDROID_SDK_ROOT/emulator/emulator"
 adb="$ANDROID_SDK_ROOT/platform-tools/adb"
 avd="$(realpath "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager")"
 api=35
-image="system-images;android-$api;google_apis;x86_64"
+image_tag="${MAKER_LINK_MINIMAL_PRESENCE_IMAGE:-google_apis}"
+case "$image_tag" in
+    google_apis) ;;
+    default)
+        [[ "$minimal" == 1 ]] || { echo 'Standard AOSP is allowed only for the standalone presence probe' >&2; exit 64; }
+        python3 -B check-aosp-presence-ready.py --sdk "$ANDROID_SDK_ROOT"
+        ;;
+    *) echo 'Unsupported Android lab image tag' >&2; exit 64 ;;
+esac
+image="system-images;android-$api;$image_tag;x86_64"
 aapt="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2"
 [[ "$avd" == "$ANDROID_SDK_ROOT/cmdline-tools/"*/bin/avdmanager &&
     -x "$avd" && -x "$emu" && -x "$adb" && -x "$aapt" &&
-    -s "$ANDROID_SDK_ROOT/system-images/android-$api/google_apis/x86_64/system.img" ]] || {
+    -s "$ANDROID_SDK_ROOT/system-images/android-$api/$image_tag/x86_64/system.img" ]] || {
     echo 'Dual lab needs a physical isolated SDK cmdline-tools + Android 35 image' >&2; exit 78; }
 version="$(bash ./sdk-link-wifi-version.sh "$ANDROID_SDK_ROOT/emulator/source.properties")"
 echo "PASS dual_emulator_version: SDK Emulator $version advertises shared Wi-Fi"
@@ -102,13 +111,17 @@ for i in 0 1; do
     [[ "$actual_api" == "$api" ]] || { echo "FAIL dual_boot: role $i did not boot the selected API $api"; exit 78; }
     "$adb" -s "${serial[i]}" shell wm size 400x720
     "$adb" -s "${serial[i]}" shell wm density 160
-    "$adb" -s "${serial[i]}" shell input keyevent 82
-    "$adb" -s "${serial[i]}" shell wm dismiss-keyguard || true
+    if [[ "$image_tag" == google_apis ]]; then
+        "$adb" -s "${serial[i]}" shell input keyevent 82
+        "$adb" -s "${serial[i]}" shell wm dismiss-keyguard || true
+    fi
 done
 echo "PASS dual_boot: two disposable Android API $api AVDs, emulator $version"
 if [[ $minimal == 1 ]]; then
+    app_extra=()
+    if [[ "$image_tag" == default ]]; then app_extra+=(--aosp-standard); fi
     timeout 420 python3 -B sdk-link-minimal-presence.py --adb "$adb" --host-serial "${serial[0]}" \
-        --guest-serial "${serial[1]}" --materials "$mat" --private "$tmp"
+        --guest-serial "${serial[1]}" --materials "$mat" --private "$tmp" "${app_extra[@]}"
     exit 0
 fi
 host_idx=0 guest_idx=1

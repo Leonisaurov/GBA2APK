@@ -373,6 +373,9 @@ def exercise(host,guest):
 
 
 def run(args):
+    aosp=None
+    if args.aosp_standard:
+        aosp=runpy.run_path(str(Path(__file__).with_name("check-aosp-presence-ready.py")))
     if args.host_serial==args.guest_serial or any(not x.startswith("emulator-") for x in
                                                 (args.host_serial,args.guest_serial)):
         raise lab.Fail("requires two explicitly chosen disposable emulators")
@@ -392,6 +395,14 @@ def run(args):
                 ips=list(pool.map(lambda item:dual["provision_wifi"](*item),zip(devices,(0,1))))
             if len(set(ips))!=2:
                 raise lab.Fail("presence probe needs distinct real WLAN addresses")
+            if aosp is not None:
+                for peer in peers:peer.stage="aosp-before-install"
+                def preflight(peer):
+                    try:aosp["wait_ready"](peer.d,peer.role)
+                    except RuntimeError as e:raise lab.Fail(str(e)) from None
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    list(pool.map(preflight,peers))
+                lab.step("PASS aosp_before_install: both API35 x86_64, user unlocked, PM/NSD binder and stable AOSP launcher; WLAN ready")
             for peer in peers:
                 peer.stage="install"
                 peer.d.run("install","--no-streaming",str(apk),seconds=80)
@@ -561,6 +572,7 @@ def main():
         self_test()
         return
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--aosp-standard",action="store_true")
     for key in ("adb","host-serial","guest-serial"):parser.add_argument("--"+key,required=True)
     for key in ("materials","private"):parser.add_argument("--"+key,required=True,type=Path)
     try:run(parser.parse_args())

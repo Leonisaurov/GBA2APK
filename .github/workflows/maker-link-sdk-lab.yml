@@ -12,6 +12,7 @@ on:
           - two-android-wifi-opt-in-lifecycle
           - two-android-wifi-presence
           - two-android-minimal-presence
+          - two-android-minimal-presence-aosp
           - android-keystore-probe
           - android-keystore-probe-api28
         default: android-desktop
@@ -55,18 +56,31 @@ jobs:
           cp -aL --reflink=auto "$runner_sdk/cmdline-tools/latest" "$sdk/cmdline-tools/latest"
           sdkman="$sdk/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkman" --sdk_root="$sdk" --licenses >/dev/null || true
+          image_tag=google_apis
           case "$LINK_TOPOLOGY" in
+            two-android-minimal-presence-aosp) api=35; image_tag=default ;;
             android-desktop|android-keystore-probe-api28) api=28 ;;
             two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|two-android-wifi-presence|two-android-minimal-presence|android-keystore-probe) api=35 ;;
             *) echo 'Unsupported disposable Link lab topology' >&2; exit 64 ;;
           esac
-          "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
-            'build-tools;35.0.0' 'cmake;3.22.1' 'ndk;28.1.13356709' "system-images;android-$api;google_apis;x86_64"
+          if [[ "$image_tag" == default ]]; then
+            check=maker-emulator/experiments/link-serial-only/check-aosp-presence-ready.py
+            python3 -B "$check" --self-test
+            if ! "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
+                'build-tools;35.0.0' "system-images;android-35;default;x86_64"; then
+              echo 'FAIL isolated SDK: cannot install exact standard AOSP Android 35 x86_64 image' >&2
+              exit 78
+            fi
+            python3 -B "$check" --sdk "$sdk"
+          else
+            "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
+              'build-tools;35.0.0' 'cmake;3.22.1' 'ndk;28.1.13356709' "system-images;android-$api;google_apis;x86_64"
+          fi
           test -f "$sdk/platforms/android-35/android.jar"
-          test -s "$sdk/system-images/android-$api/google_apis/x86_64/system.img"
+          test -s "$sdk/system-images/android-$api/$image_tag/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Check instrumented Link Java and D8 without an AVD
-        if: inputs.topology != 'android-keystore-probe' && inputs.topology != 'android-keystore-probe-api28' && inputs.topology != 'two-android-minimal-presence'
+        if: inputs.topology != 'android-keystore-probe' && inputs.topology != 'android-keystore-probe-api28' && inputs.topology != 'two-android-minimal-presence' && inputs.topology != 'two-android-minimal-presence-aosp'
         env:
           LINK_TOPOLOGY: ${{ inputs.topology }}
         run: |
@@ -131,8 +145,9 @@ jobs:
               fi
               bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials"
               ;;
-            two-android-minimal-presence)
+            two-android-minimal-presence|two-android-minimal-presence-aosp)
               export MAKER_LINK_MINIMAL_PRESENCE_QA=1 MAKER_LINK_DUAL_QA=1
+              if [[ "$LINK_TOPOLOGY" == two-android-minimal-presence-aosp ]]; then export MAKER_LINK_MINIMAL_PRESENCE_IMAGE=default; fi
               python3 -B "$scripts/check-nsd-found-host.py"
               bash "$scripts/build-sdk-link-presence-probe.sh" "$lab/probe"
               bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/probe"
