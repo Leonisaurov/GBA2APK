@@ -37,8 +37,10 @@ final class ClassicLinkPanel {
     private boolean retired;
     private Boolean fixtureMode;
     private boolean fixture(){
-        if(fixtureMode!=null)return fixtureMode;
-        fixtureMode=false;
+        if(fixtureMode==null)fixtureMode=fixtureEligible(activity);
+        return fixtureMode;
+    }
+    static boolean fixtureEligible(Activity activity){
         try{
             android.content.pm.ApplicationInfo info=activity.getPackageManager().getApplicationInfo(
                 activity.getPackageName(),PackageManager.GET_META_DATA);
@@ -52,10 +54,9 @@ final class ClassicLinkPanel {
             StringBuilder sum=new StringBuilder();
             for(byte v:md.digest())sum.append(String.format(java.util.Locale.ROOT,"%02x",v&255));
             String hex=sum.toString();
-            fixtureMode=hex.equals("9fda6f78ffa4cf66df645b1be965a6dc83e9b47cda3b79c9ba6d7c62c2471ac6")||
+            return hex.equals("9fda6f78ffa4cf66df645b1be965a6dc83e9b47cda3b79c9ba6d7c62c2471ac6")||
                 hex.equals("aac40a2624be81284c252f0df1070fb19f4530a292a6d6a2466929f9938e60da");
-        }catch(Exception unavailable){fixtureMode=false;}
-        return fixtureMode;
+        }catch(Exception unavailable){return false;}
     }
     private void fixtureMark(String phase){if(fixture())android.util.Log.i("MakerClassicPlayer",phase);}
     private String fixtureInvite() throws IOException {

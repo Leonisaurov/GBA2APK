@@ -57,6 +57,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private DirectLanOptIn lanOptIn;
     private DirectLanPanel lanPanel;
     private ClassicLinkPanel bluetoothPanel;
+    private boolean classicFixture;
+    private void classicMark(String phase){if(classicFixture)Log.i("MakerClassicPlayer",phase);}
     private volatile boolean cableStarting;
     private volatile int cableAttempt;
     // The LAN invitation controller calls this after authenticating and
@@ -65,6 +67,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel){
         if(channel==null)return;
         if(!active || closed || cableStarting || cable.running() || coopOwner!=null){
+            if(channel instanceof ClassicAsyncChannel)classicMark("PLAYER_CLASSIC_OWNER_GATE_BUSY");
             channel.close(); return;
         }
         cableStarting=true;
@@ -73,11 +76,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
         setSoundActive(active);
         queue.post(()->{
             try {
-                if(core==0 || !active || closed || coopOwner!=null || attempt!=cableAttempt){channel.close();return;}
+                if(core==0 || !active || closed || coopOwner!=null || attempt!=cableAttempt){
+                    if(channel instanceof ClassicAsyncChannel)classicMark("PLAYER_CLASSIC_OWNER_GATE_STALE");
+                    channel.close();return;
+                }
                 if(!cable.start(core,role,channel)){
+                    if(channel instanceof ClassicAsyncChannel)classicMark("PLAYER_CLASSIC_OWNER_GATE_FAILED");
                     runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,cable.status(),Toast.LENGTH_SHORT).show();});
                     return;
                 }
+                if(channel instanceof ClassicAsyncChannel)classicMark("PLAYER_CLASSIC_OWNER_STARTED");
                 clearActiveCheats();
                 queue.removeCallbacks(tick);
                 pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
@@ -289,6 +297,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 return;
             }
             if(linking && !cable.running()){
+                classicMark("PLAYER_CLASSIC_CABLE_SOLO");
                 pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
                 runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,cable.status(),Toast.LENGTH_SHORT).show();});
             }
@@ -315,6 +324,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     };
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        classicFixture=ClassicLinkPanel.fixtureEligible(this);
         getWindow().getDecorView().setSystemUiVisibility(5894);
         resumeOnOpen=getPreferences(MODE_PRIVATE).getBoolean(RESUME_ON_OPEN,true);
         final boolean restoreAtStartup=resumeOnOpen;
@@ -1364,6 +1374,18 @@ public final class DirectActivity extends Activity implements InputManager.Input
         private final String[] arrows={"↑","↓","←","→"};
         private final Rect gameRect=new Rect();
         private boolean canvasReported;
+        private int lastClassicCanvas;
+        private void classicCanvas(){
+            if(!classicFixture)return;
+            int color=game.getPixel(9,0);
+            if(color==lastClassicCanvas || game.getPixel(220,100)!=color || game.getPixel(120,64)!=color)return;
+            int glyph=game.getPixel(120,56);
+            String tag=color==0xff0000ff&&glyph==0xffffffff?"BLUE":
+                color==0xffffff00&&glyph==0xffffffff?"AMBER":
+                color==0xff00ff00&&glyph==color?"GREEN":
+                color==0xffff0000&&glyph==color?"RED":null;
+            if(tag!=null){lastClassicCanvas=color;classicMark("PLAYER_CLASSIC_CANVAS_"+tag);}
+        }
         private PadSettings settings=readPad(), beforeEdit;
         private PadLayout layout=new PadLayout(0,0,settings);
         private final RectF touchMenuHit=new RectF(),speedHit=new RectF(),cheatsHit=new RectF();
@@ -1619,7 +1641,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             int x=(getWidth()-w)/2,y=(getHeight()-h)/2;
             gameRect.set(x,y,x+w,y+h);
             synchronized(bitmapLock){
-                if(fresh)c.drawBitmap(game,null,gameRect,paint);
+                if(fresh){c.drawBitmap(game,null,gameRect,paint);classicCanvas();}
             }
             if(!fresh){
                 paint.setColor(Color.WHITE);

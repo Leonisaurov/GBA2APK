@@ -117,7 +117,20 @@ def marks(d,app):
 
 
 def wait_mark(d,app,before,key):
-    lab.wait("Did not attest expected " + key.decode(),lambda:True if marks(d,app).count(key)>before.count(key) else None,24)
+    finished={b"PLAYER_CLASSIC_OWNER_GATE_BUSY",b"PLAYER_CLASSIC_OWNER_GATE_STALE",
+              b"PLAYER_CLASSIC_OWNER_GATE_FAILED",b"PLAYER_CLASSIC_CABLE_SOLO",
+              b"PLAYER_CLASSIC_CANVAS_RED"}
+    def probe():
+        seen=marks(d,app)
+        if seen.count(key)>before.count(key):
+            return True
+        if key not in {b"PLAYER_CLASSIC_ATTEMPT_ENDED",b"PLAYER_CLASSIC_DENIED_TAP"}:
+            for stop in sorted(finished):
+                if seen.count(stop)>before.count(stop):
+                    raise lab.Fail(stop.decode())
+        return None
+    lab.wait("Did not attest expected " + key.decode(),probe,24)
+    print("Observed "+key.decode(),flush=True)
 
 
 def journey(h,g,happ,gapp,accept):
@@ -144,19 +157,24 @@ def journey(h,g,happ,gapp,accept):
     outcome=b"PLAYER_CLASSIC_CHANNEL_ACCEPTED" if accept else b"PLAYER_CLASSIC_ATTEMPT_ENDED"
     for d,app,base in ((h,happ,hb),(g,gapp,gb)):
         wait_mark(d,app,base,outcome)
+        if accept:
+            wait_mark(d,app,base,b"PLAYER_CLASSIC_OWNER_STARTED")
         if not accept and marks(d,app).count(b"PLAYER_CLASSIC_CHANNEL_ACCEPTED")!=base.count(b"PLAYER_CLASSIC_CHANNEL_ACCEPTED"):
             raise lab.Fail("Accepted marker after explicit reject")
         if not accept:
             tap(d,app,"Aceptar","Player did not show rejected attempt feedback")
 
 
-def color(d,name):
-    def check():
-        shown=d.color(lab.png.fixture)
-        if shown and shown[2]=="red":
-            raise lab.Fail("Native game fixture reported red serial mismatch")
-        return shown[:2] if shown and shown[2]==name else None
-    return lab.wait("Generated Player did not render " + name,check,28)
+def canvas(d,app,name):
+    key=("PLAYER_CLASSIC_CANVAS_"+name.upper()).encode()
+    wait_mark(d,app,[],key)
+
+
+def dimensions(d):
+    dims=dual.display_viewport(d)
+    if dims is None or dims[0]<=dims[1]:
+        raise lab.Fail("Could not measure real landscape Player viewport")
+    return dims
 
 
 def main():
@@ -184,19 +202,24 @@ def main():
             i=devices.index(d)
             d.run("shell","am","start","-n",components[i],seconds=25)
             dual.prepare_game_focus(d,apps[i],i,errors[i])
-            color(d,"blue")
+            canvas(d,apps[i],"blue")
             player_menu(d,apps[i])
             allow_nearby(d,apps[i])
         dual.wait_both(pool,devices,prep)
         print("Both generated Players reached the blue frame and used Android Nearby permission UI",flush=True)
         journey(*devices,*apps,False)
-        dual.wait_both(pool,devices,lambda d:color(d,"blue"))
+        for d,app in zip(devices,apps):
+            if any(key in marks(d,app) for key in (b"PLAYER_CLASSIC_OWNER_STARTED",
+                    b"PLAYER_CLASSIC_CANVAS_AMBER",b"PLAYER_CLASSIC_CANVAS_GREEN")):
+                raise lab.Fail("Native owner or game advanced after explicit rejection")
         print("PASS generated Player: explicit visible reject kept both games at the blue gate",flush=True)
         journey(*devices,*apps,True)
         for gate,next_gate in (("blue","amber"),("amber","green")):
-            dims=dual.wait_both(pool,devices,lambda d:color(d,gate))
+            print("Driving real Player A from "+gate+" to "+next_gate,flush=True)
+            dims=dual.wait_both(pool,devices,dimensions)
             dual.wait_both(pool,devices,lambda d:dual.press_a(d,apps[devices.index(d)],dims[devices.index(d)]))
-            dual.wait_both(pool,devices,lambda d:color(d,next_gate))
+            print("Both A gestures submitted from "+gate,flush=True)
+            dual.wait_both(pool,devices,lambda d:canvas(d,apps[devices.index(d)],next_gate))
         print("PASS generated Player Bluetooth: both games crossed blue/amber/green after consent (8 serial transfers)",flush=True)
         player_menu(devices[0],apps[0])
         tap(devices[0],apps[0],"Desconectar","Bluetooth owner disconnect unavailable")
@@ -242,6 +265,14 @@ if __name__=="__main__":
         sys.exit(0)
     try:
         main()
-    except (lab.Fail, subprocess.SubprocessError, OSError, ValueError):
+    except lab.Fail as failure:
+        # Do not serialize arbitrary ADB/helper errors to the workflow.
+        detail=str(failure)
+        if detail not in {"Could not measure real landscape Player viewport",
+                          "Native owner or game advanced after explicit rejection"} and not re.fullmatch(
+                 r"(Did not attest expected )?PLAYER_CLASSIC_[A-Z_]+",detail):
+            detail="unclassified fixture stage"
+        sys.exit("INCONCLUSIVE: "+detail)
+    except (subprocess.SubprocessError, OSError, ValueError):
         # ADB/UI payloads are never rendered into workflow logs.
         sys.exit("INCONCLUSIVE: generated Player Bluetooth gate did not complete; see only fixed stage milestones.")

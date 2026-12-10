@@ -65,3 +65,12 @@ is available. The code is never put on screen, in the command line or logs
 by this variant, and is removed on both sides as it is consumed. This test
 plumbing neither approves the connection nor starts either game for the
 operator. It does not change the public Player manifest or make a release.
+
+The workflow also attests the exact cable owner accepting the transport
+before sending input. The three game phases are checked against fixed
+pixels in the bitmap actually submitted to the Player Canvas, not
+against a shell screenshot that can include transient overlays. These
+markers are compiled out by the runtime fixture gate for ordinary games:
+they require the disposable debug manifest and one of the two exact role
+digests. The runner still measures the Android viewport and taps the
+actual touch control; it never synthesizes a game state.
