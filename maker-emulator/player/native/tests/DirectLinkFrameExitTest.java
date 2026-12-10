@@ -1,0 +1,73 @@
+package com.gitsnup.mgbaandroid;
+import java.util.ArrayDeque;
+
+final class DirectLinkFrameExitTest {
+    private static final int MODE=DirectLinkOwner.MODE, OFFER=DirectLinkOwner.OFFER;
+    private static final int ANSWER=DirectLinkOwner.ANSWER;
+    static void check(boolean p,String why){if(!p)throw new AssertionError(why);}
+    static final class Channel implements DirectLinkOwner.Channel {
+        final ArrayDeque<DirectLinkOwner.Packet> in=new ArrayDeque<>(),out=new ArrayDeque<>();
+        boolean closed;
+        public boolean send(DirectLinkOwner.Packet p){return !closed && out.add(p);}
+        public DirectLinkOwner.Packet poll(){return in.poll();}
+        public boolean isClosed(){return closed;}
+        public void close(){closed=true;}
+        void mode(long epoch,boolean ready){in.add(new DirectLinkOwner.Packet(MODE,epoch,0,ready?1:0,0));}
+        void answer(long epoch,int word){in.add(new DirectLinkOwner.Packet(ANSWER,epoch,1,word,0));}
+    }
+    static final class Core implements DirectLinkOwner.Core {
+        long generation;
+        int pending,frames,accepts,cancels,peers,word;
+        boolean emit;
+        public int begin(long c,long g,int role){
+            check(g>generation,"native generation must grow");generation=g;return 1;
+        }
+        public boolean multi(long c){return true;}
+        public boolean peer(long c,long g,boolean mode){
+            check(generation==g && mode,"bad native peer readiness");++peers;return true;
+        }
+        public int transfer(long c){return pending;}
+        public boolean take(long c,long[] e){
+            if(!emit)return false;
+            emit=false;e[0]=generation;e[1]=1;e[2]=0x1122;e[3]=OFFER;e[4]=0;return true;
+        }
+        public boolean accept(long c,long g,DirectLinkOwner.Packet p){
+            check(generation==g && p.kind==ANSWER && pending==1,"unsolicited answer reached native");
+            pending=2;word=p.word;++accepts;return true;
+        }
+        public int work(long c,int k,int n,int[] p){
+            if(pending==1)return DirectLinkOwner.NATIVE_WAIT;
+            if(pending==2){
+                pending=0;p[0]=word;
+            }
+            return ++frames;
+        }
+        public void cancel(long c){++cancels;pending=0;emit=false;}
+        void start(){pending=1;emit=true;}
+    }
+    static void packet(Channel ch,int kind,long epoch,int word){
+        DirectLinkOwner.Packet p=ch.out.poll();
+        check(p!=null && p.kind==kind && p.epoch==epoch && p.word==word,"bad outbound packet");
+    }
+    public static void main(String[] args){
+        int[] pixels=new int[1];
+        Channel ch=new Channel();Core core=new Core();DirectLinkOwner owner=new DirectLinkOwner(core);
+        check(owner.start(1,0,ch),"start");
+        ch.mode(1,true);core.start();
+        check(owner.render(1,0,pixels,0)==DirectLinkOwner.PENDING,"first offer waits");
+        packet(ch,MODE,1,1);packet(ch,OFFER,1,0x1122);
+        ch.answer(1,0x3456);ch.mode(1,false);
+        check(owner.render(1,0,pixels,1)==1 && pixels[0]==0x3456,"publish old completed frame once");
+        check(owner.render(1,0,pixels,2)==2,"continues to serve frames while peer in menus");
+        check(core.generation==2 && core.cancels==1 && core.peers==1,"must retire generation even when every slice produces FRAME");
+        packet(ch,MODE,2,1);
+        ch.mode(1,true);ch.answer(1,0xeeee);ch.mode(2,true);
+        check(owner.render(1,0,pixels,3)==3 && core.peers==2 && core.accepts==1,"new MODE accepted, stale input fenced");
+        core.start();check(owner.render(1,0,pixels,4)==DirectLinkOwner.PENDING,"next offer waits");
+        packet(ch,OFFER,2,0x1122);
+        ch.answer(2,0x789a);
+        check(owner.render(1,0,pixels,5)==4 && pixels[0]==0x789a && core.accepts==2 &&
+              ch.out.isEmpty()&&!ch.closed,"complete fresh native exchange");
+        System.out.println("PASS MODE=false during clock -> completed frame -> retired epoch -> new v1 exchange");
+    }
+}

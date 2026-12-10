@@ -20,7 +20,8 @@ for role in 0 1; do
     "$GBA_LLVM/llvm-objcopy" -O binary "$work/role$role.elf" "$work/role$role.gba"
     for variant in drop tls tls-drop; do cp "$work/role$role.gba" "$work/$variant$role.gba"; done
 done
-"${JAVAC:-javac}" --release 8 -d "$work" "$src"/DirectLink{Owner,Native}.java "$src"/DirectLan{Tls,Wire,Channel}.java DirectLinkHostTest.java DirectLinkTlsHostTest.java
+"${JAVAC:-javac}" --release 8 -d "$work" "$src"/DirectLink{Owner,Native}.java "$src"/DirectLan{Tls,Wire,Channel}.java DirectLinkHostTest.java DirectLinkTlsHostTest.java DirectLinkFrameExitTest.java
+timeout 10 "${JAVA:-java}" -ea -cp "$work" com.gitsnup.mgbaandroid.DirectLinkFrameExitTest
 if ! timeout 45 "${JAVA:-java}" -ea -cp "$work" com.gitsnup.mgbaandroid.DirectLinkHostTest \
     "$work/link.so" "$work/role0.gba" "$work/role1.gba" "$work/drop0.gba" "$work/drop1.gba" >"$work/result" 2>&1; then
     tail -80 "$work/result" >&2; exit 1

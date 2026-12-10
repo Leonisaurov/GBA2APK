@@ -187,6 +187,12 @@ final class DirectLinkOwner {
                 // Do not send a fresh offer after the other game has left.
                 // Give the guest at least an ordinary slice to observe the
                 // completed IRQ and payload before changing the mode.
+                if(r>=0) {
+                    // FRAME is also an ordinary slice past the completed
+                    // IRQ. Publish it once even if the new MODE send fails.
+                    nextEpoch();
+                    return r;
+                }
                 if(r==NATIVE_YIELD && !nextEpoch())return SOLO;
                 if(r==NATIVE_WAIT) {
                     if(!nextEpoch())return SOLO;
