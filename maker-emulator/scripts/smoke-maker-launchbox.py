@@ -92,7 +92,8 @@ def dialog_button(nodes,title,label,role):
     candidates=[]
     for node in nodes:
         matching_label=shared.Device.exact(label)(node)
-        matching_role=node.get("resource-id")==f"android:id/button{role}" and not node.get("text","").strip()
+        matching_role=(role in (1,2,3) and node.get("resource-id")==f"android:id/button{role}"
+                       and not node.get("text","").strip())
         if (node.get("package")==MAKER and node.get("class")=="android.widget.Button"
                 and node.get("clickable")=="true" and node.get("enabled")=="true"
                 and node.get("bounds","[0,0][0,0]")!="[0,0][0,0]" and (matching_label or matching_role)):
@@ -131,12 +132,19 @@ def gallery(dev):
     tap_dialog_button(dev,"Carátula de prueba","Descartar",2)
     dev.see("Portadas")
     dev.finds(loaded_poster,label="same loaded thumbnail after cancellation")
-    dev.tap("Filtros y fuentes",scroll=True)
+    print("PASS Buscar portada → direct visual result → preview/details/discard → same gallery",flush=True)
+    dev.finds(lambda n:dev.exact("Mi imagen")(n) and n.get("class")=="android.widget.Button"
+              and n.get("enabled")=="true" and n.get("clickable")=="true",
+              label="native Mi imagen action in gallery")
+    tap_dialog_button(dev,"Portadas","Filtros",0)
     dev.see("Filtros y fuentes")
     dev.see("Región de Libretro")
-    tap_dialog_button(dev,"Filtros y fuentes","Volver",2)
+    # The user's action is applying the chosen filters, not just dismissing
+    # their dialog. Prove the normal search action returns to a visible grid.
+    tap_dialog_button(dev,"Filtros y fuentes","Buscar",1)
     dev.see("Portadas")
-    print("PASS Buscar portada → direct visual result → preview/details/discard → same gallery; filters secondary",flush=True)
+    dev.finds(loaded_poster,label="selectable gallery thumbnail after applying filters")
+    print("PASS gallery actions visible; applying filters returns to selectable gallery",flush=True)
 
 
 def launchbox(dev,mode,entered_gallery=False):
@@ -156,7 +164,15 @@ def launchbox(dev,mode,entered_gallery=False):
               label="internal LaunchBox WebView")
     assert dev.current_focus()=="maker","browser handoff detected"
     if mode=="fixture":
-        dev.see("Pantalla móvil sin desborde",scroll=True)
+        statuses={
+            "Pantalla móvil sin desborde": True,
+            "CSS móvil no cargado": False,
+            "Tamaño móvil inválido": False,
+            "Desborde horizontal": False,
+        }
+        status=dev.finds(lambda n:n.get("package")==MAKER and n.get("text") in statuses,
+                         scroll=True,label="one of the WebView fixture's layout outcomes").get("text")
+        assert statuses[status],f"LaunchBox fixture: {status}"
         print("PASS LaunchBox 320–400 CSS px, no document overflow; native overview and pinch zoom enabled",flush=True)
 
 
