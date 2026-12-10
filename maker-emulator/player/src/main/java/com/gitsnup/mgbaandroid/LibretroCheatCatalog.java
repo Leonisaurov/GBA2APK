@@ -34,7 +34,12 @@ final class LibretroCheatCatalog {
         for(String suffix:new String[]{" (Code Breaker).cht"," (CodeBreaker).cht"," (Codebreaker).cht"}){
             String filename=URLEncoder.encode(name+suffix,"UTF-8").replace("+","%20");
             byte[] file=source.get(BASE+revision+"/cht/"+GBA+"/"+filename,CheatCatalog.MAX_BYTES);
-            if(file!=null)return new Match(name,CheatCatalog.readLibretro(new ByteArrayInputStream(file),0));
+            if(file!=null){
+                List<CheatCatalog.Entry> entries=new ArrayList<>();
+                for(CheatCatalog.Entry row:CheatCatalog.readLibretro(new ByteArrayInputStream(file),0))
+                    entries.add(new CheatCatalog.Entry(row.name,row.format,row.codes,"Libretro · "+name));
+                return new Match(name,entries);
+            }
         }
         return new Match(name,Collections.emptyList());
     }

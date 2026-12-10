@@ -347,7 +347,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
         labels[3]="Consultar el índice de ediciones";
         for(int i=0;i<cheatEnabled.length;i++){
             String name=cheatPrefs.getString("name"+i,"");
-            labels[i+start]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name;
+            String source=cheatPrefs.getString("source"+i,"");
+            labels[i+start]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name
+                +(source.isEmpty()?"":" · "+source);
         }
         new AlertDialog.Builder(this).setTitle("Trucos")
             .setItems(labels,(dialog,slot)->{
@@ -545,7 +547,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void showCheatAttribution(){
         new AlertDialog.Builder(this).setTitle("Fuente y licencia")
-            .setMessage("Libretro Database · CC BY-SA 4.0. Selección de dos entradas, descripciones adaptadas.\n"
+            .setMessage("Libretro Database · Revise la fuente y la edición de cada código.\n"
                +CheatCatalog.SOURCE+"\nhttps://creativecommons.org/licenses/by-sa/4.0/")
             .setPositiveButton("Cerrar",null).show();
     }
@@ -572,7 +574,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 SharedPreferences.Editor edit=prefs.edit();
                 for(CheatBatch.Added a:result.added){
                     edit.putString("name"+a.slot,a.entry.name).putInt("format"+a.slot,a.entry.format)
-                        .putString("code"+a.slot,a.entry.codes);
+                        .putString("code"+a.slot,a.entry.codes).putString("source"+a.slot,a.entry.source);
                     cheatEnabled[a.slot]=false;
                 }
                 if(!result.added.isEmpty())edit.apply();
@@ -589,7 +591,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private void chooseCheat(int slot){
         final String name=cheatPrefs.getString("name"+slot,"");
         if(name.isEmpty()){editCheat(slot);return;}
-        new AlertDialog.Builder(this).setTitle(name)
+        final String source=cheatPrefs.getString("source"+slot,"");
+        new AlertDialog.Builder(this).setTitle(source.isEmpty()?name:name+" · "+source)
             .setItems(new String[]{cheatEnabled[slot]?"Apagar":"Activar","Editar"},(dialog,choice)->{
                 if(choice==1){editCheat(slot);return;}
                 if(cheatEnabled[slot])applyCheat(slot,0,null,false,()->cheatMessage("Truco apagado"));
@@ -647,8 +650,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 // Saving is explicitly separate from activating. Editing stops the old group.
                 save.setEnabled(false);
                 applyCheat(slot,f,normalized,false,()->{
-                    cheatPrefs.edit().putString("name"+slot,title).putInt("format"+slot,f)
-                        .putString("code"+slot,normalized).apply();
+                    boolean changed=f!=cheatPrefs.getInt("format"+slot,-1)
+                        ||!normalized.equals(cheatPrefs.getString("code"+slot,""));
+                    SharedPreferences.Editor edit=cheatPrefs.edit().putString("name"+slot,title).putInt("format"+slot,f)
+                        .putString("code"+slot,normalized);
+                    if(changed)edit.remove("source"+slot);
+                    edit.apply();
                     dialog.dismiss();
                     confirmCheat(slot,f,normalized,title);
                 });
@@ -660,7 +667,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     applyCheat(slot,0,null,false,()->{dialog.dismiss();cheatMessage("Truco apagado");});
                 }else new AlertDialog.Builder(this).setTitle("¿Borrar el grupo?")
                     .setNegativeButton("Cancelar",null).setPositiveButton("Borrar",(ask,which)->{
-                        cheatPrefs.edit().remove("name"+slot).remove("format"+slot).remove("code"+slot).apply();
+                        cheatPrefs.edit().remove("name"+slot).remove("format"+slot).remove("code"+slot).remove("source"+slot).apply();
                         dialog.dismiss();
                     }).show();
             });

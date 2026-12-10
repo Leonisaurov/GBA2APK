@@ -42,7 +42,7 @@ public final class LibretroCheatCatalogTest {
             check(url.contains("Spain"));return null;
         };
         LibretroCheatCatalog.Match en=LibretroCheatCatalog.lookup(BPEE,source);
-        check(name.equals(en.edition)&&en.rows.size()==1&&urls.size()==3);
+        check(name.equals(en.edition)&&en.rows.size()==1&&en.rows.get(0).source.equals("Libretro · "+name)&&urls.size()==3);
         LibretroCheatCatalog.Match es=LibretroCheatCatalog.lookup(BPES,source);
         check(es.edition.endsWith("(Spain)")&&es.rows.isEmpty()&&urls.size()==8);
         CheatIndex.Cart forged=new CheatIndex.Cart("BPEE",0,16777216,CheatCatalog.US,EN,0x8c4d3108L);
