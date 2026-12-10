@@ -21,8 +21,8 @@ javac(){
 dex(){
   "$JAVA" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" --output "$1" "${@:2}"
 }
-mapfile -d '' PLAYER < <(find player/src/main/java -name '*.java' -print0)
-mapfile -d '' MAKER < <(find maker/src/main/java -name '*.java' -print0)
+mapfile -d '' PLAYER < <(find player/src/main/java shared/src/main/java -name '*.java' -print0)
+mapfile -d '' MAKER < <(find maker/src/main/java shared/src/main/java -name '*.java' -print0)
 javac -cp "$ANDROID_JAR" -d "$WORK/player-classes" "${PLAYER[@]}"
 mapfile -d '' PC < <(find "$WORK/player-classes" -name '*.class' -print0)
 dex "$WORK/player-dex" "${PC[@]}"

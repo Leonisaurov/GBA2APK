@@ -118,6 +118,33 @@ public final class TemplateApkTest {
             check(localDataOffset(out,entry)%4==0, "4-byte local alignment");
     }
 
+    private static void coopCustody() throws Exception {
+        byte[] fixtureRecord=new byte[183]; // Packaging only. Signature admission is independently tested.
+        fixtureRecord[0]='G';fixtureRecord[1]='C';fixtureRecord[2]='P';fixtureRecord[3]='R';
+        byte[] template=sample(null,true,true),cart=rom();
+        ByteArrayOutputStream approved=new ByteArrayOutputStream();
+        TemplateApk.materialize(new ByteArrayInputStream(template),new ByteArrayInputStream(cart),
+            approved,null,null,null,fixtureRecord);
+        Map<String,byte[]> positive=contents(approved.toByteArray()),ordinary=contents(generate(template,null));
+        check(Arrays.equals(positive.remove(TemplateApk.COOP_PROFILE_ENTRY),fixtureRecord),"exact admitted record");
+        check(positive.keySet().equals(ordinary.keySet()),"record is the only additional asset");
+        for(String name:ordinary.keySet())check(Arrays.equals(ordinary.get(name),positive.get(name)),
+            "no changed data outside profile: "+name);
+        for(String name:Arrays.asList(TemplateApk.COOP_PROFILE_ENTRY,"ASSETS/COOP-PROFILE.V1",
+                TemplateApk.COOP_PROFILE_ENTRY+"/payload")){
+            fails(sample(name,true,true),new ByteArrayInputStream(cart),"already contains a co-op profile");
+        }
+        for(byte[] bad:new byte[][]{new byte[183],Arrays.copyOf(fixtureRecord,186),Arrays.copyOf(fixtureRecord,120)}){
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            try{
+                TemplateApk.materialize(new ByteArrayInputStream(template),new ByteArrayInputStream(cart),out,null,null,null,bad);
+                throw new AssertionError("bad profile shape accepted");
+            }catch(IOException refusal){
+                check(refusal.getMessage().contains("profile envelope")&&out.size()==0,"profile refusal before write");
+            }
+        }
+    }
+
     private static void check(boolean ok, String why){if(!ok)throw new AssertionError(why);}
 
     private static void fails(byte[] template,InputStream rom,String message) throws Exception {
@@ -240,6 +267,7 @@ public final class TemplateApkTest {
 
     public static void main(String[] args) throws Exception {
         positives();
+        coopCustody();
         iconTests(args);
         byte[] template=sample(null,true,true);
         byte[] rom=rom();

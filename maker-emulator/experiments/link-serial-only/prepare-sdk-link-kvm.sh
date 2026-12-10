@@ -50,6 +50,7 @@ kit="$scratch/template"
 mkdir -p "$kit"/{src,res,lib}
 cp -- "$q/player/src/main/AndroidManifest.xml" "$kit/"
 cp -a "$q/player/src/main/java/." "$kit/src/"
+cp -a "$q/shared/src/main/java/." "$kit/src/"
 # Only Android compilation sees Android logging; the JVM peer uses pristine shared TLS.
 cp "$q/experiments/link-serial-only/LinkLabTlsTrace.java" "$kit/src/com/gitsnup/mgbaandroid/"
 # Lab and candidate use the same host-key implementation; no key-profile override.

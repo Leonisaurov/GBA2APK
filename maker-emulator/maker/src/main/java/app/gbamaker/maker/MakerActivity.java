@@ -1,5 +1,7 @@
 package app.gbamaker.maker;
 
+import com.gba2apk.coop.CoopTrust;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
@@ -243,15 +245,17 @@ public final class MakerActivity extends Activity {
         final String romName,patchName,defaultLabel,defaultId,sha;
         final MakerHistory.Entry previous;
         final CoverIdentity coverIdentity;
+        final byte[] coopRecord;
         final CoverComparison<CoverCatalog.Cover> coverComparison=new CoverComparison<>();
         Prepared(File game,Uri rom,Uri patch,String romName,String patchName,String label,
-                 byte[] digest,MakerHistory.Entry previous,CoverIdentity coverIdentity){
+                 byte[] digest,MakerHistory.Entry previous,CoverIdentity coverIdentity,byte[] coopRecord){
             this.game=game;this.rom=rom;this.patch=patch;this.romName=romName;this.patchName=patchName;
             this.defaultLabel=label;this.defaultId=PackageId.forDigest(digest);
             StringBuilder h=new StringBuilder(64);
             for(byte v:digest)h.append(Character.forDigit((v>>>4)&15,16)).append(Character.forDigit(v&15,16));
             sha=h.toString();
             this.previous=previous;this.coverIdentity=coverIdentity;
+            this.coopRecord=coopRecord==null?null:coopRecord.clone();
         }
     }
 
@@ -345,14 +349,12 @@ public final class MakerActivity extends Activity {
                     if(game.length()<192 || game.length()>MAX)
                         throw new IOException("La ROM parcheada tiene un tamaño incompatible.");
                 }
-                MessageDigest sha=MessageDigest.getInstance("SHA-256");
-                try(InputStream in=new DigestInputStream(new FileInputStream(game),sha)){
-                    byte[] block=new byte[65536];
-                    while(in.read(block)!=-1){ /* Digest final ROM bytes. */ }
-                }
+                byte[] gameDigest=digestOf(game);
+                byte[] coopRecord=patchFile==null?null:CoopTrust.admitBuilt(patchFile,
+                    digestOf(base),base.length(),gameDigest,game.length());
                 String romName=sourceName(rom),patchName=patch==null?null:sourceName(patch);
                 String recommendation=labelText(RomPresentation.title(game,romName));
-                Prepared stage=new Prepared(game,rom,patch,romName,patchName,recommendation,sha.digest(),previous,CoverIdentity.read(game));
+                Prepared stage=new Prepared(game,rom,patch,romName,patchName,recommendation,gameDigest,previous,CoverIdentity.read(game),coopRecord);
                 if(base.equals(game))base=null;
                 game=null;
                 HistoryCoverStore.Cover archived=null;
@@ -396,6 +398,15 @@ public final class MakerActivity extends Activity {
         });
     }
 
+    private static byte[] digestOf(File file) throws IOException, java.security.NoSuchAlgorithmException {
+        MessageDigest sha=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new DigestInputStream(new FileInputStream(file),sha)){
+            byte[] block=new byte[65536];
+            while(in.read(block)!=-1){ /* Hash the locally staged file. */ }
+        }
+        return sha.digest();
+    }
+
     private static String labelText(String raw){
         String text=raw==null?"":raw.replaceAll("[\\p{Cc}\\p{Cf}]","").trim();
         if(text.isEmpty())return "Juego GBA";
@@ -409,6 +420,12 @@ public final class MakerActivity extends Activity {
         int margin=dp(20);
         ScrollView content=new ScrollView(this);content.addView(form);
         form.setPadding(margin,dp(10),margin,dp(12));
+        if(stage.coopRecord!=null){
+            form.addView(optionHeading("Parche cooperativo compatible"));
+            TextView tip=new TextView(this);
+            tip.setText("Empareja por Wi-Fi desde Co-op. Luego envía o acepta una invitación dentro del juego.");
+            form.addView(tip);
+        }
         TextView titleLabel=optionHeading("Nombre del juego");
         form.addView(titleLabel);
         EditText label=new EditText(this);label.setSingleLine(true);label.setText(c.label);
@@ -1192,7 +1209,7 @@ public final class MakerActivity extends Activity {
             try(InputStream tpl=getAssets().open("player.apk");
                     InputStream rom=new FileInputStream(stage.game);OutputStream out=new FileOutputStream(un)){
                 TemplateApk.materialize(tpl,rom,out,manifest->PackageId.replace(manifest,choice.id,choice.label),
-                    icon,HistoryCoverStore.apkCredits(choice.coverCredits));
+                    icon,HistoryCoverStore.apkCredits(choice.coverCredits),stage.coopRecord);
             }
             KeyStore store=KeyStore.getInstance("AndroidKeyStore");
             store.load(null);

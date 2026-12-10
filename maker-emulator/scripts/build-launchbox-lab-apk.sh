@@ -120,7 +120,7 @@ mapfile -d '' player_classes < <(find "$temp/player-classes" -name '*.class' -pr
 "$bt/aapt2" compile --dir "$temp/player-res" -o "$temp/player-res.zip"
 "$bt/aapt2" link -I "$jar" --manifest "$temp/PlayerManifest.xml" -R "$temp/player-res.zip" -o "$temp/assets/player.apk"
 python3 scripts/zip-append.py "$temp/assets/player.apk" "$temp/player-dex" "$temp/no-libs" "$temp/no-assets"
-mapfile -d '' maker < <(find "$temp/maker-source" -name '*.java' -print0)
+mapfile -d '' maker < <(find "$temp/maker-source" shared/src/main/java -name '*.java' -print0)
 java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -classpath "$jar:$apksig" -d "$temp/maker-classes" "${maker[@]}"
 python3 - "$apksig" "$temp/apksig.jar" <<'PY'
 import sys,zipfile
