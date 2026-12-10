@@ -1,0 +1,94 @@
+name: Maker LaunchBox WebView lab (manual, no artifacts)
+on:
+  workflow_dispatch:
+    inputs:
+      route:
+        type: choice
+        description: Fixture runs offline; live-gallery needs LaunchBox; product-open needs a readable release asset.
+        options:
+          - fixture
+          - live-gallery
+          - product-open
+        default: fixture
+      release_tag:
+        type: string
+        description: For product-open only: release tag containing the signed Maker APK.
+      expected_sha256:
+        type: string
+        description: For product-open only: exact expected APK SHA-256.
+permissions:
+  contents: read
+concurrency:
+  group: maker-launchbox-webview-lab
+  cancel-in-progress: false
+jobs:
+  launchbox-webview:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check smoketest fixtures
+        run: python3 maker-emulator/scripts/smoke-maker-launchbox.py --self-test
+      - name: Install API 28 with KVM
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-maker-launchbox-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for attempt in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator'             'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-28;google_apis;x86_64'
+          test -s "$sdk/system-images/android-28/google_apis/x86_64/system.img"
+      - name: Exercise Maker in a disposable AVD
+        env:
+          ROUTE: ${{ inputs.route }}
+          TAG: ${{ inputs.release_tag }}
+          SHA: ${{ inputs.expected_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          export ANDROID_SDK_ROOT="$sdk"
+          export PATH="$sdk/platform-tools:$sdk/build-tools/35.0.0:$PATH"
+          tmp="$(mktemp -d "$RUNNER_TEMP/maker-launchbox.XXXXXXXX")"
+          export ANDROID_USER_HOME="$tmp/android" ANDROID_AVD_HOME="$tmp/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          trap 'adb -s emulator-5562 emu kill >/dev/null 2>&1 || true; rm -rf -- "$tmp"' EXIT
+          args=()
+          case "$ROUTE" in
+            fixture|live-gallery)
+              unset GH_TOKEN
+              bash maker-emulator/scripts/build-launchbox-lab-apk.sh "$ROUTE" "$tmp/Maker.apk"
+              digest="$(sha256sum "$tmp/Maker.apk" | cut -d ' ' -f 1)"
+              args+=(--mode "$ROUTE" --verify-export)
+              ;;
+            product-open)
+              [[ "$TAG" =~ ^maker-v[0-9]+[.][0-9]+[.][0-9]+$ && "$SHA" =~ ^[a-fA-F0-9]{64}$ ]]
+              gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern GBA2APK-Maker.apk --dir "$tmp" || {
+                echo 'This contents:read token could not read the exact asset (draft access may be restricted). No product smoke ran.'; exit 1;
+              }
+              unset GH_TOKEN
+              digest="$SHA"
+              args+=(--mode open-only --version "${TAG#maker-v}")
+              ;;
+            *) exit 2 ;;
+          esac
+          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name maker-launchbox-lab             --package 'system-images;android-28;google_apis;x86_64' --device pixel_2
+          "$sdk/emulator/emulator" -avd maker-launchbox-lab -port 5562 -accel on -gpu swiftshader_indirect             -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 >"$tmp/emulator.log" 2>&1 &
+          for i in {1..60}; do
+            if [[ "$(timeout 3 adb -s emulator-5562 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(timeout 8 adb -s emulator-5562 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] ||
+             { echo 'Android did not boot; no UI test ran.'; exit 1; }
+          adb -s emulator-5562 shell wm size 400x720
+          adb -s emulator-5562 shell wm density 160
+          python3 maker-emulator/scripts/smoke-maker-launchbox.py "${args[@]}" \
+            --serial emulator-5562 --disposable-avd --apk "$tmp/Maker.apk" --sha256 "$digest"
