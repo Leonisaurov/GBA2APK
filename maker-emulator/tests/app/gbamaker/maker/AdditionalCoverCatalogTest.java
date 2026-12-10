@@ -23,6 +23,18 @@ public final class AdditionalCoverCatalogTest {
                 &&!RetailCoverCatalog.allowed(e.url.replace("raw.githubusercontent.com","raw.githubusercontent.com.evil.invalid")),
                 "reject suffix, downgrade and arbitrary hosts");
         }
+        check(RetailCoverCatalog.find("BPRS","Pokémon FireRed",false).get(0).url.endsWith("(Spain).png"),
+            "Spanish FireRed precedes English art even if display title is English");
+        check(RetailCoverCatalog.find("AMTE",null,false).get(0).url.endsWith("Metroid%20Fusion%20(USA).png"),
+            "separate game family by exact code");
+        check(RetailCoverCatalog.find("", "Mario Kart - Super Circuit",false).size()==1,
+            "normalized full title without a cartridge code");
+        check(RetailCoverCatalog.find("", "Metroid",false).isEmpty(),"no guesses from partial title");
+        check(RetailCoverCatalog.find("AMTE",null,true).isEmpty(),"no stock art assumed for patched Metroid");
+        for(String code:new String[]{"BPRS","BPGS","AXVS","AXPS","BPRE","BPGE","AXVE","AXPE","AWRE","AW2E","BZME","AMKE","AMTE"}){
+            RetailCoverCatalog.Entry e=RetailCoverCatalog.find(code,null,false).get(0);
+            check(e.code.equals(code)&&RetailCoverCatalog.allowed(e.url),"verified extra entry "+code);
+        }
         List<String> hardware=CartridgePhotoCatalog.sources("BPES",0,false);
         check(hardware.size()==2&&CartridgePhotoCatalog.allowed(hardware.get(0))&&CartridgePhotoCatalog.allowed(hardware.get(1)),
             "two reviewed PCB photos");
