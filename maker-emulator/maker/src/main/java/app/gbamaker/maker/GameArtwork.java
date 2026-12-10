@@ -62,6 +62,37 @@ public final class GameArtwork {
         }
     }
 
+    /** Original deterministic offline icon based on the label; no network needed. */
+    public static byte[] titleIcon(String title) throws IOException {
+        String letters=java.text.Normalizer.normalize(title,java.text.Normalizer.Form.NFD)
+                .toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]","");
+        if(letters.isEmpty())return defaultIcon();
+        letters=letters.substring(0,Math.min(2,letters.length()));
+        int[] palette={0xff427a87,0xff9c4265,0xff6559af,0xff3b765a,0xffa15131};
+        Bitmap image=Bitmap.createBitmap(SIZE,SIZE,Bitmap.Config.ARGB_8888);
+        try{
+            Canvas canvas=new Canvas(image);
+            Paint brush=new Paint();
+            int color=palette[(title.hashCode()&Integer.MAX_VALUE)%palette.length];
+            canvas.drawColor(0xff182432);
+            brush.setColor(color);
+            canvas.drawRect(16,16,SIZE-16,SIZE-16,brush);
+            brush.setColor(0xff182432);
+            canvas.drawRect(32,48,SIZE-32,SIZE-48,brush);
+            Bitmap pixel=Bitmap.createBitmap(24,14,Bitmap.Config.ARGB_8888);
+            try{
+                Paint text=new Paint();
+                text.setColor(0xfff8f4dd);
+                text.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE,android.graphics.Typeface.BOLD));
+                text.setTextSize(11);
+                text.setTextAlign(Paint.Align.CENTER);
+                new Canvas(pixel).drawText(letters,12,11,text);
+                canvas.drawBitmap(pixel,null,new RectF(32,64,SIZE-32,SIZE-56),brush);
+            }finally{pixel.recycle();}
+            return png(image);
+        }finally{image.recycle();}
+    }
+
     /** Original generic handheld illustration, independent of any game's branding. */
     public static byte[] defaultIcon() throws IOException {
         Bitmap image = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);

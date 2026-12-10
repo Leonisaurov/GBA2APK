@@ -318,9 +318,21 @@ public final class DirectActivity extends Activity implements InputManager.Input
         dialog.show();
     }
 
+    private String readCoverCredits(){
+        try(InputStream in=getAssets().open("COVER-CREDITS.txt"); ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] block=new byte[1024];
+            for(int n;(n=in.read(block))!=-1;){
+                if(n>16384-out.size())return null;
+                out.write(block,0,n);
+            }
+            return out.toString("UTF-8");
+        }catch(IOException e){return null;}
+    }
+
     private void showSaveMenu(){
         input.cancelTouch();
-        final String[] items=new String[18];
+        final String credits=readCoverCredits();
+        final String[] items=new String[credits==null?18:19];
         items[0]="Guardar rápido";
         items[1]="Cargar rápido";
         items[2]="Cargar autoguardado";
@@ -333,7 +345,13 @@ public final class DirectActivity extends Activity implements InputManager.Input
         items[15]="Elegir velocidad alternativa";
         items[16]="Configurar mando";
         items[17]="Trucos del juego";
+        if(credits!=null)items[18]="Créditos de la portada";
         new AlertDialog.Builder(this).setTitle("Partidas").setItems(items,(dialog,which)->{
+            if(which==18){
+                new AlertDialog.Builder(this).setTitle("Créditos de la portada").setMessage(credits)
+                    .setPositiveButton("Cerrar",null).show();
+                return;
+            }
             if(which==17){showCheats();return;}
             if(which==16&&gamepad!=null){gamepad.show(()->{input.clear();display.invalidate();});return;}
             if(which==14){toggleSpeed();return;}

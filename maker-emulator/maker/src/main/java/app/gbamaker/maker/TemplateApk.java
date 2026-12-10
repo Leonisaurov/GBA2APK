@@ -18,6 +18,7 @@ import java.util.zip.ZipOutputStream;
 /** Streams a trusted Player template and a user-provided GBA cartridge into an unsigned APK. */
 public final class TemplateApk {
     public static final String ROM_ENTRY = "assets/game.gba";
+    public static final String COVER_CREDITS_ENTRY = "assets/COVER-CREDITS.txt";
     // APKC / AAPT2 lower drawable-nodpi to drawable-nodpi-v4.
     public static final String ICON_ENTRY = "res/drawable-nodpi-v4/maker_game_icon.png";
     public static final int ICON_SIZE = 192;
@@ -55,6 +56,14 @@ public final class TemplateApk {
      */
     public static long materialize(InputStream playerApk, InputStream rom, OutputStream unsignedApk,
                                    ManifestTransform patch, byte[] iconPng) throws IOException {
+        return materialize(playerApk,rom,unsignedApk,patch,iconPng,null);
+    }
+
+    public static long materialize(InputStream playerApk, InputStream rom, OutputStream unsignedApk,
+                                   ManifestTransform patch, byte[] iconPng, String coverCredits) throws IOException {
+        byte[] credits=coverCredits==null?null:coverCredits.getBytes(StandardCharsets.UTF_8);
+        if(credits!=null && (credits.length>16*1024 || iconPng==null))
+            throw new IOException("Invalid icon attribution");
         final byte[] icon;
         if (iconPng == null) {
             icon = null;
@@ -86,6 +95,7 @@ public final class TemplateApk {
                     throw new IOException("Invalid or duplicate Player APK entry");
                 if (name.equalsIgnoreCase(ROM_ENTRY) || name.regionMatches(true, 0, ROM_ENTRY + "/", 0, ROM_ENTRY.length() + 1))
                     throw new IOException("Player template already contains a cartridge");
+                if (name.equalsIgnoreCase(COVER_CREDITS_ENTRY)) throw new IOException("Player template already contains cover credits");
                 if (icon != null && name.equalsIgnoreCase(ICON_ENTRY) && !name.equals(ICON_ENTRY))
                     throw new IOException("Unexpected launcher icon path in Player APK");
                 if (signature(name) || entry.isDirectory()) {
@@ -141,6 +151,11 @@ public final class TemplateApk {
             }
             if (icon != null && !iconWritten) throw new IOException("Missing compiled Player launcher icon");
             if (!manifest || !dex) throw new IOException("Missing required Player APK entries");
+            if(credits!=null){
+                out.putNextEntry(new ZipEntry(COVER_CREDITS_ENTRY));
+                out.write(credits);
+                out.closeEntry();
+            }
             out.putNextEntry(new ZipEntry(ROM_ENTRY));
             out.write(header);
             long romLength = header.length + copy(rom, out, chunk, MAX_ROM_BYTES - header.length);

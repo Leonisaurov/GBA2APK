@@ -198,6 +198,19 @@ public final class TemplateApkTest {
         check(old.keySet().equals(changed.keySet()),"no extra paths");
         check(Arrays.equals(old.get(TemplateApk.ICON_ENTRY),normal),"legacy placeholder retained");
         check(Arrays.equals(changed.get(TemplateApk.ICON_ENTRY),fresh),"raw normalized PNG replaced exactly");
+        String credits="Portada de prueba — crédito y URL\n";
+        ByteArrayOutputStream attributed=new ByteArrayOutputStream();
+        TemplateApk.materialize(new ByteArrayInputStream(template),new ByteArrayInputStream(rom()),attributed,null,fresh,credits);
+        Map<String,byte[]> credited=contents(attributed.toByteArray());
+        check(Arrays.equals(credited.get(TemplateApk.COVER_CREDITS_ENTRY),credits.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                "UTF-8 attribution preserved exactly");
+        check(!changed.containsKey(TemplateApk.COVER_CREDITS_ENTRY),"unattributed build does not add credits");
+        try{
+            TemplateApk.materialize(new ByteArrayInputStream(template),new ByteArrayInputStream(rom()),
+                new ByteArrayOutputStream(),null,null,credits);
+            throw new AssertionError("credits without icon accepted");
+        }catch(IOException expected){check(expected.getMessage().contains("attribution"),"credits without icon refused");}
+        iconFails(sample(TemplateApk.COVER_CREDITS_ENTRY,true,true),fresh,"already contains cover credits");
         for (String name: old.keySet()) if (!name.equals(TemplateApk.ICON_ENTRY))
             check(Arrays.equals(old.get(name),changed.get(name)),"unrelated entry retained: "+name);
         for (String name: Arrays.asList("AndroidManifest.xml","resources.arsc","res/drawable/untouched.png",

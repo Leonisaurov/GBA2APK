@@ -289,7 +289,12 @@ public final class MakerActivity extends Activity {
     private static final class Choice {
         final String label,id;
         final Uri artwork;
-        Choice(String label,String id,Uri artwork){this.label=label;this.id=id;this.artwork=artwork;}
+        final byte[] coverPng;
+        final String coverCredits;
+        Choice(String label,String id,Uri artwork){this(label,id,artwork,null,null);}
+        Choice(String label,String id,Uri artwork,byte[] coverPng,String coverCredits){
+            this.label=label;this.id=id;this.artwork=artwork;this.coverPng=coverPng;this.coverCredits=coverCredits;
+        }
     }
 
     private void beginBuild(Uri rom,Uri patch){prepare(rom,patch,null,true);}
@@ -370,17 +375,24 @@ public final class MakerActivity extends Activity {
         EditText id=new EditText(this);id.setSingleLine(true);id.setText(c.id);form.addView(id);
         Button reset=new Button(this);reset.setText("Usar paquete recomendado");
         reset.setOnClickListener(v->id.setText(stage.defaultId));form.addView(reset);
-        TextView icon=new TextView(this);icon.setText(c.artwork==null?"Ícono: genérico":"Ícono: imagen elegida");form.addView(icon);
+        TextView icon=new TextView(this);icon.setText(c.coverPng!=null?"Ícono: portada elegida":c.artwork==null?"Ícono: pixelado, según el nombre":"Ícono: imagen elegida");form.addView(icon);
         final Uri[] chosen={c.artwork};
-        Button defaultIcon=new Button(this);defaultIcon.setText("Usar ícono genérico");
-        defaultIcon.setOnClickListener(v->{chosen[0]=null;icon.setText("Ícono: genérico");});form.addView(defaultIcon);
+        final byte[][] cover={c.coverPng};
+        final String[] credits={c.coverCredits};
+        Button defaultIcon=new Button(this);defaultIcon.setText("Usar ícono pixelado");
+        defaultIcon.setOnClickListener(v->{chosen[0]=null;cover[0]=null;credits[0]=null;icon.setText("Ícono: pixelado, según el nombre");});form.addView(defaultIcon);
+        Button search=new Button(this);search.setText("Buscar portada");
+        form.addView(search);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Personalizar juego").setView(content)
                 .setPositiveButton("Crear APK",null).setNeutralButton("Elegir ícono",null)
                 .setNegativeButton("Cancelar",(d,b)->cancelPrepared(stage)).create();
         dialog.setOnCancelListener(d->cancelPrepared(stage));
         dialog.show();
+        search.setOnClickListener(v->chooseCover(stage,label.getText().toString(),dialog,search,(png,credit)->{
+            chosen[0]=null;cover[0]=png;credits[0]=credit;icon.setText("Ícono: portada elegida");
+        }));
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
-            draft=new Choice(label.getText().toString(),id.getText().toString(),chosen[0]);
+            draft=new Choice(label.getText().toString(),id.getText().toString(),chosen[0],cover[0],credits[0]);
             dialog.dismiss();
             Intent pickIcon=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                     .addCategory(Intent.CATEGORY_OPENABLE);
@@ -391,9 +403,82 @@ public final class MakerActivity extends Activity {
             String title=label.getText().toString().trim();
             try{PackageId.validateLabel(title);}catch(IOException ex){label.setError(message(ex));return;}
             try{
-                confirmOptions(stage,new Choice(title,id.getText().toString().trim(),chosen[0]));
+                confirmOptions(stage,new Choice(title,id.getText().toString().trim(),chosen[0],cover[0],credits[0]));
                 dialog.dismiss();
             }catch(IOException ex){id.setError(message(ex));}
+        });
+    }
+
+    @FunctionalInterface private interface CoverChoice {
+        void accept(byte[] png,String attribution);
+    }
+
+    private void chooseCover(Prepared stage,String suggested,AlertDialog owner,Button search,CoverChoice result){
+        EditText searchTitle=new EditText(this);
+        searchTitle.setSingleLine(true);
+        searchTitle.setText(suggested);
+        new AlertDialog.Builder(this).setTitle("Buscar en Wikimedia Commons")
+            .setMessage("Se enviará solo el título que confirmes, no la ROM ni el parche. Puedes ajustar el nombre o la región."
+                +(stage.patch==null?"":" El parche puede conservar el nombre del juego original: confirma qué portada buscas."))
+            .setView(searchTitle).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",(d,w)->{
+                final String query=searchTitle.getText().toString().trim();
+                search.setEnabled(false);
+                search.setText("Buscando portada…");
+                executor.execute(()->{
+                    try{
+                        final List<CoverCatalog.Cover> options=CoverCatalog.search(query);
+                        runOnUiThread(()->{
+                            if(!coverDialogActive(stage,owner))return;
+                            search.setEnabled(true);search.setText("Buscar portada");
+                            if(options.isEmpty()){
+                                new AlertDialog.Builder(this).setMessage(
+                                    "No encontré una portada con una licencia compatible. Puedes usar el ícono pixelado o una imagen propia.")
+                                    .setPositiveButton("Entendido",null).show();
+                                return;
+                            }
+                            String[] names=new String[options.size()];
+                            for(int i=0;i<names.length;i++)names[i]=options.get(i).name();
+                            new AlertDialog.Builder(this).setTitle("Elige una portada para ver")
+                                .setItems(names,(list,index)->previewCover(stage,owner,search,options.get(index),result))
+                                .setNegativeButton("Cancelar",null).show();
+                        });
+                    }catch(Exception e){coverError(stage,owner,search,"No pude consultar portadas. Puedes usar una imagen propia o el ícono pixelado.");}
+                });
+            }).show();
+    }
+
+    private boolean coverDialogActive(Prepared stage,AlertDialog owner){
+        return prepared==stage && owner.isShowing() && !isFinishing() && !isDestroyed();
+    }
+
+    private void previewCover(Prepared stage,AlertDialog owner,Button search,CoverCatalog.Cover cover,CoverChoice result){
+        search.setEnabled(false);
+        search.setText("Cargando portada…");
+        executor.execute(()->{
+            try{
+                byte[] png=GameArtwork.fromImage(new ByteArrayInputStream(CoverCatalog.thumbnail(cover)));
+                runOnUiThread(()->{
+                    if(!coverDialogActive(stage,owner))return;
+                    search.setEnabled(true);search.setText("Buscar portada");
+                    android.widget.ImageView image=new android.widget.ImageView(this);
+                    image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png,0,png.length));
+                    image.setAdjustViewBounds(true);
+                    image.setMaxHeight((int)(160*getResources().getDisplayMetrics().density));
+                    new AlertDialog.Builder(this).setTitle(cover.name())
+                        .setMessage("Confirma que sea la edición que buscabas.\n"+cover.attribution()).setView(image)
+                        .setNegativeButton("Descartar",null).setPositiveButton("Usar como ícono",(dialog,w)->{
+                            if(coverDialogActive(stage,owner))result.accept(png,cover.attribution());
+                        }).show();
+                });
+            }catch(Exception ex){coverError(stage,owner,search,"No pude abrir esa portada.");}
+        });
+    }
+
+    private void coverError(Prepared stage,AlertDialog owner,Button search,String error){
+        runOnUiThread(()->{
+            if(!coverDialogActive(stage,owner))return;
+            search.setEnabled(true);search.setText("Buscar portada");
+            new AlertDialog.Builder(this).setMessage(error).setPositiveButton("Entendido",null).show();
         });
     }
 
@@ -456,14 +541,15 @@ public final class MakerActivity extends Activity {
             if(!folder.isDirectory() && !folder.mkdir())throw new IOException("No pude preparar la APK temporal");
             signed=File.createTempFile("signed-",".apk",folder);
             byte[] icon;
-            if(choice.artwork==null)icon=GameArtwork.defaultIcon();
+            if(choice.coverPng!=null)icon=choice.coverPng;
+            else if(choice.artwork==null)icon=GameArtwork.titleIcon(choice.label);
             else try(InputStream in=getContentResolver().openInputStream(choice.artwork)){
                 if(in==null)throw new IOException("No pude abrir la imagen elegida.");
                 icon=GameArtwork.fromImage(in);
             }
             try(InputStream tpl=getAssets().open("player.apk");
                     InputStream rom=new FileInputStream(stage.game);OutputStream out=new FileOutputStream(un)){
-                TemplateApk.materialize(tpl,rom,out,manifest->PackageId.replace(manifest,choice.id,choice.label),icon);
+                TemplateApk.materialize(tpl,rom,out,manifest->PackageId.replace(manifest,choice.id,choice.label),icon,choice.coverCredits);
             }
             KeyStore store=KeyStore.getInstance("AndroidKeyStore");
             store.load(null);
