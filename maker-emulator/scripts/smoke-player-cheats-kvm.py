@@ -21,7 +21,8 @@ spec.loader.exec_module(cover)
 MAKER="app.gbamaker.maker"
 PLAYER="com.gitsnup.mgbaandroid.DirectActivity"
 ROWS=24
-VERSIONS={"0.1.15":16,"0.1.17":18}
+VERSIONS={"0.1.15":16,"0.1.17":18,"0.1.18":19,"0.1.19":20}
+LANDSCAPE=(720,400)
 
 
 def fixture_rom():
@@ -111,15 +112,39 @@ def norm(s):
 
 
 def rect(n):
-    b=tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
+    b=tuple(map(int,re.findall(r"-?\d+",n.get("bounds",""))))
     return b if len(b)==4 and b[2]>b[0] and b[3]>b[1] else None
+
+
+def fully_visible(node):
+    box=rect(node)
+    return (box is not None and 0<=box[0]<box[2]<=LANDSCAPE[0]
+            and 0<=box[1]<box[3]<=LANDSCAPE[1])
+
+
+def actionable(node):
+    return fully_visible(node) and node.get("enabled")=="true" and node.get("clickable")=="true"
+
+
+def immersive_confirmation(nodes):
+    # Framework Android 9's ImmersiveModeConfirmation inflates R.id.ok.
+    # This predicate is necessary but NOT sufficient; require its exact
+    # WindowManager title and verify that Player remains resumed.
+    found=[n for n in nodes if n.get("package") in ("android","com.android.systemui")
+           and n.get("resource-id")=="android:id/ok"
+           and n.get("class")=="android.widget.Button" and actionable(n)]
+    return found[0] if len(found)==1 else None
 
 
 def focus_marker(snapshot,package):
     value=next((line.split("=",1)[1].strip() for line in snapshot.splitlines()
                 if line.lstrip().startswith("mCurrentFocus=")), None)
     if value in (None,"null"):return "unavailable"
+    if re.fullmatch(r"Window\{[0-9a-f]+ u\d+ ImmersiveModeConfirmation\}",value,re.I):
+        return "immersive-confirmation"
     if package+"/"+PLAYER in value or package+"/.DirectActivity" in value:return "player-direct"
+    if re.search(r"(?:^|[\s{])"+re.escape(package)+r"(?=[/\s}]|$)",value):
+        return "player-owned-other-window"
     if re.search(r"\b(?:Keyguard|StatusBar|NotificationShade)\b",value):
         return "system-ui"
     if re.search(r"\b(?:com\.android\.launcher3|com\.google\.android\.apps\.nexuslauncher)/",value):
@@ -154,9 +179,22 @@ class PlayerDevice(cover.Device):
         raw=self.lab_output("shell","dumpsys","window","windows")
         return focus_marker(raw or "",self.player)
 
+    def resumed(self):
+        return resumed_marker(self.lab_output("shell","dumpsys","activity","activities") or "",self.player)
+
+    def dump(self):
+        return self.fresh_ui_tree("/data/local/tmp/maker-player-cheats-dump.xml").findall(".//node")
+
+    def wake(self):
+        # The caller already attested this is a booted disposable API 28 AVD.
+        # WAKEUP is idempotent; MENU (82) is a user action in the foreground app.
+        self.run("shell","svc","power","stayon","true",timeout=8)
+        self.run("shell","input","keyevent","224",timeout=8)
+        self.lab_output("shell","wm","dismiss-keyguard")
+
     def diagnostic(self):
         focus=self.current_focus()
-        resumed=resumed_marker(self.lab_output("shell","dumpsys","activity","activities") or "",self.player)
+        resumed=self.resumed()
         policy=self.lab_output("shell","dumpsys","window","policy") or ""
         keyguard=next((v for v in ("showing","not-showing")
                       if re.search(r"(?m)^\s*(?:mShowingLockscreen|mKeyguardShowing)="
@@ -188,10 +226,42 @@ class PlayerDevice(cover.Device):
         if re.search(r"(?m)^Status:\s*ok\s*$",start) is None:
             raise AssertionError(f"Player activity start not acknowledged; {self.diagnostic()}")
         print("PASS Player activity start acknowledged by Android",flush=True)
-        # ACTION_START and a composed window do not establish a mGBA frame.
-        # Keep the toolbar as the next separate proof and allow slow API28 dumps.
-        self.finds(lambda n:self.word("Menú del juego")(n) and n.get("enabled")=="true"
-                   and n.get("clickable")=="true" and rect(n),seconds=60,label="actionable Player toolbar")
+        self.wait_toolbar()
+
+    def wait_toolbar(self, seconds=65, pause=time.sleep):
+        # The API 28 fullscreen tutorial is a separate system window, not
+        # evidence of either the app working or failing. Only acknowledge the
+        # exact prompt surfaced by the framework, at most once per launch.
+        # GitHub run 48480686903 did not identify its actual blocking window.
+        deadline=time.monotonic()+seconds
+        dismissed=False
+        observed="unavailable"
+        scans=0
+        while time.monotonic()<deadline:
+            focus=self.current_focus()
+            observed=focus if focus!="unavailable" else observed
+            try:
+                nodes=self.dump()
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+                pause(.25)
+                continue
+            scans+=1
+            if focus=="immersive-confirmation":
+                prompt=immersive_confirmation(nodes)
+                if (prompt is not None and not dismissed
+                    and self.resumed()=="player-direct" and self.current_focus()==focus):
+                    self.click(prompt)
+                    dismissed=True
+                    print("Observed and acknowledged Android's fullscreen tutorial",flush=True)
+            else:
+                for node in nodes:
+                    if (self.word("Menú del juego")(node) and actionable(node)
+                       and self.resumed()=="player-direct" and self.current_focus() in
+                           ("player-direct","player-owned-other-window")):
+                        return node
+            pause(.25)
+        raise AssertionError(f"Actionable landscape Player toolbar missing ({scans} fresh scans, "
+                             f"observed-focus={observed}); {self.diagnostic()}")
 
     def word(self,text):
         return lambda n:n.get("package")==self.player and norm(text) in (norm(n.get("text")),norm(n.get("content-desc")))
@@ -200,9 +270,31 @@ class PlayerDevice(cover.Device):
         self.click(self.finds(self.word(text),label="Player expected control"))
 
     def cheat_hub(self):
-        self.tap_player("Menú del juego")
-        self.tap_player("Trucos")
+        self.click(self.wait_toolbar())
+        nodes=self.menu_actions()
+        self.click(nodes["Trucos"])
         self.finds(self.word("Trucos"),label="cheats hub")
+
+    def menu_actions(self):
+        def check(nodes):
+            wanted=("Cerrar menú del juego","Trucos")
+            found={label:next((n for n in nodes if self.word(label)(n) and actionable(n)),None)
+                   for label in wanted}
+            if any(n is None for n in found.values()):
+                return None
+            a,b=(rect(found[label]) for label in wanted)
+            if min(a[2],b[2])>max(a[0],b[0]) and min(a[3],b[3])>max(a[1],b[1]):
+                raise AssertionError("Menu close and cheats controls overlap in landscape")
+            return found
+        deadline=time.monotonic()+20
+        while time.monotonic()<deadline:
+            try:
+                if (found:=check(self.dump())) is not None:
+                    return found
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+                pass
+            time.sleep(.25)
+        raise AssertionError(f"Compact game menu lacks visible cheats and close controls; {self.diagnostic()}")
 
     def swipe_results(self,down=True):
         panes=[n for n in self.dump() if n.get("package")==self.player and
@@ -269,7 +361,11 @@ def imported_selection(dev,cht_name,*,batch=False):
     first=dev.no_vacant_rows()
     assert not any(n.get("class") in ("android.widget.Spinner","android.widget.EditText") and rect(n)
                    for n in first if n.get("package")==dev.player),"filters are expanded by default"
-    assert any(label(0) in n.get("text","") for n in first),"first result is obscured at 720x400"
+    assert any(dev.word(label(0))(n) and fully_visible(n) for n in first),(
+        "first result is obscured at 720x400")
+    result_views=[n for n in first if n.get("package")==dev.player
+                  and n.get("class")=="android.widget.ListView" and fully_visible(n)]
+    assert any(rect(n)[3]-rect(n)[1]>=48 for n in result_views),"compact results lost the visible list"
     dev.tap_player("Filtros")
     dev.finds(lambda n:n.get("package")==dev.player and n.get("class")=="android.widget.EditText",
               label="expanded name filter")
@@ -325,6 +421,53 @@ def assert_saved_off(dev,*,batch=False):
         assert dev.row_contains(label(i),detail="Apagado · "),"stored group is not displayed as off"
 
 
+def saved_filter(dev):
+    title=dev.word("Trucos")
+    field=lambda n:(n.get("package")==dev.player and n.get("class")=="android.widget.EditText"
+                    and fully_visible(n))
+    def sees(n):
+        return lambda node:dev.word(label(n))(node) and fully_visible(node)
+    dev.finds(lambda n:dev.word("Filtrar")(n) and actionable(n),label="collapsed saved filter toggle")
+    assert not any(field(n) for n in dev.dump()),"saved filter expanded by default"
+    dev.tap_player("Filtrar")
+    dev.click(dev.finds(field,label="saved filter text editor"))
+    dev.finds(lambda n:field(n) and n.get("focused")=="true",label="focused saved filter")
+    if not dev.input_method_visible() is True:
+        until=time.monotonic()+9
+        while time.monotonic()<until and dev.input_method_visible() is not True:
+            time.sleep(.25)
+    assert dev.input_method_visible() is True,"keyboard never opened; compact typing untested"
+    # These two ASCII digits uniquely match QA Local Row 23. No remote input.
+    dev.run("shell","input","text","23")
+    dev.finds(lambda n:field(n) and n.get("text")=="23" and n.get("focused")=="true",
+              label="typed exact saved filter")
+    dev.finds(sees(ROWS-1),label="matching last saved row remains visible while typing")
+    nodes=dev.dump()
+    assert dev.input_method_visible() is True and any(sees(ROWS-1)(n) for n in nodes),(
+        "saved result must be visible in a fresh snapshot while the keyboard is open")
+    assert not any(sees(0)(n) for n in nodes),"saved filter showed an unmatched row"
+    close=dev.word("Cerrar teclado y volver a las acciones")
+    done=next((n for n in nodes if close(n) and actionable(n)),None)
+    if done is not None:
+        dev.click(done)
+    elif dev.current_focus() in ("player-direct","player-owned-other-window") and dev.input_method_visible() is True:
+        # On platforms that still have height for the main toolbar, there is
+        # no compact Listo button. Android Back dismisses the observed IME only.
+        dev.back()
+    else:
+        raise AssertionError("No verified way to dismiss the Player keyboard")
+    until=time.monotonic()+10
+    while time.monotonic()<until and dev.input_method_visible() is not False:time.sleep(.25)
+    assert dev.input_method_visible() is False,"saved filter keyboard stayed open"
+    dev.finds(title,label="saved cheats hub restored")
+    dev.finds(sees(ROWS-1),label="filtered last saved row survives keyboard dismissal")
+    dev.tap_player("Ocultar filtro")
+    dev.find_row(label(0),down=False)
+    assert dev.row_contains(label(0),detail="Apagado · "),"hiding filter did not restore first disabled row"
+    assert not any(field(n) for n in dev.dump()),"saved filter editor stayed visible"
+    print("PASS saved filter compact typing → visible result → close keyboard → restore complete library",flush=True)
+
+
 def run(args):
     if os.name!="posix" or not os.access("/dev/kvm",os.R_OK|os.W_OK):
         raise RuntimeError("KVM host unavailable; no Android Players were run")
@@ -344,15 +487,18 @@ def run(args):
         dev.run("shell","svc","data","disable")
         dev.run("shell","wm","size","400x720")
         dev.run("shell","wm","density","160")
-        dev.run("shell","input","keyevent","82")
-        dev.lab_output("shell","wm","dismiss-keyguard")
+        dev.wake()
+        dev.run("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
         dev.run("shell","mkdir","-p","/sdcard/Download")
         dev.run("push",str(cht),"/sdcard/Download/"+cht.name)
         dev.run("install","--no-streaming",str(apk),timeout=120)
         dev.open(package)
-        landscape=max((rect(n) for n in dev.dump() if rect(n)),key=lambda b:(b[2]-b[0])*(b[3]-b[1]))
-        assert landscape[2]-landscape[0]==720 and 340<=landscape[3]-landscape[1]<=400, "Player is not in the 720x400 landscape lab viewport"
-        batch=args.maker_version=="0.1.17"
+        landscape=max((rect(n) for n in dev.dump() if n.get("package")==package and fully_visible(n)),
+                      key=lambda b:(b[2]-b[0])*(b[3]-b[1]),default=None)
+        assert landscape is not None and landscape[2]-landscape[0]==720 and (
+            340<=landscape[3]-landscape[1]<=400), "Player is not in the 720x400 landscape lab viewport"
+        dev.screen=LANDSCAPE
+        batch=VERSIONS[args.maker_version]>=VERSIONS["0.1.17"]
         imported_selection(dev,cht.name,batch=batch)
         # Wait for the import to commit; no force-stop during async validation.
         dev.finds(lambda n:n.get("package")==package and label(0) in n.get("text",""),
@@ -361,6 +507,8 @@ def run(args):
         dev.run("shell","am","force-stop",package)
         dev.open(package)
         dev.cheat_hub()
+        if VERSIONS[args.maker_version]>=VERSIONS["0.1.19"]:
+            saved_filter(dev)
         assert_saved_off(dev,batch=batch)
         if batch:
             print("PASS saved-off library exceeds 16: first, 17th and last remain off after force-stop",flush=True)
@@ -392,6 +540,39 @@ def self_test():
     assert crash_marker(f"Process: {package}, PID: 42",package)=="java-record"
     assert crash_marker(f"pid: 42, tid: 43 >>> {package} <<<",package)=="native-record"
     assert crash_marker(f"Process: {package}extra, PID: 42",package)=="no-matching-record"
+    assert focus_marker("  mCurrentFocus=Window{2a9 u0 ImmersiveModeConfirmation}",package)=="immersive-confirmation"
+    assert focus_marker("  mCurrentFocus=Window{2a9 u0 fake/ImmersiveModeConfirmation}",package)=="other-window"
+    assert focus_marker(f"  mCurrentFocus=Window{{a2 u0 {package}/.Dialog}}",package)=="player-owned-other-window"
+    okay=ET.Element("node",{"package":"android","resource-id":"android:id/ok","class":"android.widget.Button",
+                            "enabled":"true","clickable":"true","bounds":"[330,140][390,188]"})
+    assert immersive_confirmation([okay]) is okay
+    assert immersive_confirmation([okay,okay]) is None
+    assert immersive_confirmation([ET.Element("node",dict(okay.attrib, package=package))]) is None
+    assert immersive_confirmation([ET.Element("node",dict(okay.attrib, bounds="[-5,140][20,188]"))]) is None
+    toolbar=ET.Element("node",{"package":package,"content-desc":"Menú del juego","enabled":"true",
+                              "clickable":"true","bounds":"[336,0][384,48]"})
+    class ScriptedStartup(PlayerDevice):
+        def __init__(self,focus):
+            self.player=package;self.focus=focus;self.clicked=[];self.iteration=0
+        def current_focus(self):return self.focus
+        def resumed(self):return "player-direct"
+        def dump(self):
+            self.iteration+=1
+            if self.iteration==1:raise ET.ParseError("API 28 null root")
+            return [okay,toolbar]
+        def click(self,n):
+            self.clicked.append(n);self.focus="player-direct"
+        def diagnostic(self):return "mocked known states only"
+    blocked=ScriptedStartup("immersive-confirmation")
+    assert blocked.wait_toolbar(seconds=2) is toolbar and blocked.clicked==[okay]
+    unrelated=ScriptedStartup("other-window")
+    try:
+        unrelated.wait_toolbar(seconds=.02,pause=lambda _:None)
+        raise AssertionError("an unrelated foreground window incorrectly passed")
+    except AssertionError as failure:
+        assert str(failure).startswith("Actionable landscape Player toolbar missing")
+    assert unrelated.clicked==[]
+    assert ScriptedStartup("player-direct").wait_toolbar(seconds=2) is toolbar
     print("PASS authored ROM, 24 disabled WRAM-only entries, safe startup diagnostics; no Android ran")
 
 

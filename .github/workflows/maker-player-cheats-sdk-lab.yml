@@ -1,6 +1,18 @@
 name: Maker Player cheats SDK lab (manual, no artifacts)
-on:
+'on':
   workflow_dispatch:
+    inputs:
+      route:
+        description: 'Run the pinned public 0.1.17 or an exact release candidate.'
+        type: choice
+        options: [baseline, candidate]
+        default: baseline
+      release_tag:
+        description: 'Candidate only: Maker release tag containing the APK.'
+        type: string
+      expected_sha256:
+        description: 'Candidate only: exact SHA-256 of the Maker APK.'
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -29,7 +41,12 @@ jobs:
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-28;google_apis;x86_64'
           test -s "$sdk/system-images/android-28/google_apis/x86_64/system.img"
-      - name: Probe published Maker 0.1.17 in a disposable guest
+      - name: Probe an exact Maker Player in a disposable guest
+        env:
+          ROUTE: ${{ inputs.route }}
+          TAG: ${{ inputs.release_tag }}
+          SHA: ${{ inputs.expected_sha256 }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
@@ -38,10 +55,28 @@ jobs:
           export ANDROID_USER_HOME="$tmp/android" ANDROID_AVD_HOME="$tmp/android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           trap 'adb -s emulator-5558 emu kill >/dev/null 2>&1 || true; rm -rf -- "$tmp"' EXIT
-          curl --fail --silent --show-error --location --max-time 45 \
-            https://github.com/Leonisaurov/GBA2APK/releases/download/maker-v0.1.17/GBA2APK-Maker.apk \
-            -o "$tmp/Maker.apk"
-          hash=0bd8e00183da690996e6648d75e5f622d6e85270e984869d85207cfda1c8accf
+          case "$ROUTE" in
+            baseline)
+              unset GH_TOKEN
+              version=0.1.17
+              hash=0bd8e00183da690996e6648d75e5f622d6e85270e984869d85207cfda1c8accf
+              curl --fail --silent --show-error --location --max-time 45 \
+                https://github.com/Leonisaurov/GBA2APK/releases/download/maker-v0.1.17/GBA2APK-Maker.apk \
+                -o "$tmp/Maker.apk"
+              ;;
+            candidate)
+              [[ "$TAG" =~ ^maker-v0[.]1[.](15|17|18|19)$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]
+              version="${TAG#maker-v}"
+              hash="$SHA"
+              timeout 50 gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern GBA2APK-Maker.apk --dir "$tmp" || {
+                echo 'Could not read the exact release with contents:read (a private draft may be unavailable). No Android test ran.'
+                exit 1
+              }
+              unset GH_TOKEN
+              mv "$tmp/GBA2APK-Maker.apk" "$tmp/Maker.apk"
+              ;;
+            *) exit 2 ;;
+          esac
           printf '%s  %s\n' "$hash" "$tmp/Maker.apk" | sha256sum --check
           printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name maker-player-cheats-lab \
             --package 'system-images;android-28;google_apis;x86_64' --device pixel_2
@@ -52,8 +87,5 @@ jobs:
             sleep 2
           done
           [[ "$(timeout 8 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { tail -40 "$tmp/emulator.log"; exit 1; }
-          adb -s emulator-5558 shell input keyevent 82
-          adb -s emulator-5558 shell wm size 400x720
-          adb -s emulator-5558 shell wm density 160
           python3 maker-emulator/scripts/smoke-player-cheats-kvm.py \
-            --maker-version 0.1.17 --serial emulator-5558 --disposable-avd --maker "$tmp/Maker.apk" --sha256 "$hash" --sdk "$sdk"
+            --maker-version "$version" --serial emulator-5558 --disposable-avd --maker "$tmp/Maker.apk" --sha256 "$hash" --sdk "$sdk"
