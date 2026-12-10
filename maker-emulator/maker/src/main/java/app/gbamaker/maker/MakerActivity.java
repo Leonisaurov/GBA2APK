@@ -237,14 +237,15 @@ public final class MakerActivity extends Activity {
         final Uri rom,patch;
         final String romName,patchName,defaultLabel,defaultId,sha;
         final MakerHistory.Entry previous;
+        final CoverIdentity coverIdentity;
         Prepared(File game,Uri rom,Uri patch,String romName,String patchName,String label,
-                 byte[] digest,MakerHistory.Entry previous){
+                 byte[] digest,MakerHistory.Entry previous,CoverIdentity coverIdentity){
             this.game=game;this.rom=rom;this.patch=patch;this.romName=romName;this.patchName=patchName;
             this.defaultLabel=label;this.defaultId=PackageId.forDigest(digest);
             StringBuilder h=new StringBuilder(64);
             for(byte v:digest)h.append(Character.forDigit((v>>>4)&15,16)).append(Character.forDigit(v&15,16));
             sha=h.toString();
-            this.previous=previous;
+            this.previous=previous;this.coverIdentity=coverIdentity;
         }
     }
 
@@ -297,7 +298,7 @@ public final class MakerActivity extends Activity {
                 }
                 String romName=sourceName(rom),patchName=patch==null?null:sourceName(patch);
                 String recommendation=labelText(RomPresentation.title(game,romName));
-                Prepared stage=new Prepared(game,rom,patch,romName,patchName,recommendation,sha.digest(),previous);
+                Prepared stage=new Prepared(game,rom,patch,romName,patchName,recommendation,sha.digest(),previous,CoverIdentity.read(game));
                 if(base.equals(game))base=null;
                 game=null;
                 Uri artwork=previous==null?null:previous.iconUri;
@@ -347,7 +348,7 @@ public final class MakerActivity extends Activity {
         EditText id=new EditText(this);id.setSingleLine(true);id.setText(c.id);form.addView(id);
         Button reset=new Button(this);reset.setText("Usar paquete recomendado");
         reset.setOnClickListener(v->id.setText(stage.defaultId));form.addView(reset);
-        TextView icon=new TextView(this);icon.setText(c.coverPng!=null?"Ícono: portada elegida":c.artwork==null?"Ícono: pixelado, según el nombre":"Ícono: imagen elegida");form.addView(icon);
+        TextView icon=new TextView(this);icon.setText(c.coverPng!=null?coverLabel(c.coverCredits):c.artwork==null?"Ícono: pixelado, según el nombre":"Ícono: imagen elegida");form.addView(icon);
         final Uri[] chosen={c.artwork};
         final byte[][] cover={c.coverPng};
         final String[] credits={c.coverCredits};
@@ -355,14 +356,18 @@ public final class MakerActivity extends Activity {
         defaultIcon.setOnClickListener(v->{chosen[0]=null;cover[0]=null;credits[0]=null;icon.setText("Ícono: pixelado, según el nombre");});form.addView(defaultIcon);
         Button search=new Button(this);search.setText("Buscar portada");
         form.addView(search);
+        Button original=new Button(this);original.setText("Ver ícono original sin internet");
+        form.addView(original);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Personalizar juego").setView(content)
                 .setPositiveButton("Crear APK",null).setNeutralButton("Elegir ícono",null)
                 .setNegativeButton("Cancelar",(d,b)->cancelPrepared(stage)).create();
         dialog.setOnCancelListener(d->cancelPrepared(stage));
         dialog.show();
-        search.setOnClickListener(v->chooseCover(stage,label.getText().toString(),dialog,search,(png,credit)->{
-            chosen[0]=null;cover[0]=png;credits[0]=credit;icon.setText("Ícono: portada elegida");
-        }));
+        CoverChoice applyCover=(png,credit)->{
+            chosen[0]=null;cover[0]=png;credits[0]=credit;icon.setText(coverLabel(credit));
+        };
+        search.setOnClickListener(v->chooseCover(stage,label.getText().toString(),dialog,search,applyCover));
+        original.setOnClickListener(v->previewOriginal(stage,label.getText().toString(),dialog,search,applyCover));
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
             draft=new Choice(label.getText().toString(),id.getText().toString(),chosen[0],cover[0],credits[0]);
             dialog.dismiss();
@@ -385,14 +390,41 @@ public final class MakerActivity extends Activity {
         void accept(byte[] png,String attribution);
     }
 
+    private static String coverLabel(String credits){
+        return CoverCatalog.ORIGINAL_CREDIT.equals(credits)?"Ícono: diseño original":"Ícono: portada elegida";
+    }
+
+    private void previewOriginal(Prepared stage,String name,AlertDialog owner,Button search,CoverChoice result){
+        if(!coverDialogActive(stage,owner))return;
+        try{
+            byte[] png=CoverCatalog.originalIcon(stage.coverIdentity.art(name,stage.patch!=null));
+            showCoverPreview(stage,owner,"Ícono original · "+labelText(name),CoverCatalog.ORIGINAL_CREDIT,
+                png,CoverCatalog.ORIGINAL_CREDIT,result);
+        }catch(IOException ex){coverError(stage,owner,search,"No pude dibujar el ícono. Puedes elegir una imagen o usar el ícono pixelado.");}
+    }
+
+    private void showCoverPreview(Prepared stage,AlertDialog owner,String title,String message,
+                                  byte[] png,String credits,CoverChoice result){
+        android.widget.ImageView image=new android.widget.ImageView(this);
+        image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png,0,png.length));
+        image.setAdjustViewBounds(true);
+        image.setMaxHeight((int)(160*getResources().getDisplayMetrics().density));
+        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setView(image)
+            .setNegativeButton("Descartar",null).setPositiveButton("Usar como ícono",(dialog,w)->{
+                if(coverDialogActive(stage,owner))result.accept(png,credits);
+            }).show();
+    }
+
     private void chooseCover(Prepared stage,String suggested,AlertDialog owner,Button search,CoverChoice result){
         EditText searchTitle=new EditText(this);
         searchTitle.setSingleLine(true);
-        searchTitle.setText(suggested);
+        searchTitle.setText(stage.coverIdentity.suggestedQuery(suggested,stage.patch!=null));
         new AlertDialog.Builder(this).setTitle("Buscar en Wikimedia Commons")
             .setMessage("Se enviará solo el título que confirmes, no la ROM ni el parche. Puedes ajustar el nombre o la región."
                 +(stage.patch==null?"":" El parche puede conservar el nombre del juego original: confirma qué portada buscas."))
-            .setView(searchTitle).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",(d,w)->{
+            .setView(searchTitle).setNegativeButton("Cancelar",null)
+            .setNeutralButton("Ícono sin internet",(d,w)->previewOriginal(stage,searchTitle.getText().toString(),owner,search,result))
+            .setPositiveButton("Buscar",(consent,button)->{
                 final String query=searchTitle.getText().toString().trim();
                 search.setEnabled(false);
                 search.setText("Buscando portada…");
@@ -404,17 +436,25 @@ public final class MakerActivity extends Activity {
                             search.setEnabled(true);search.setText("Buscar portada");
                             if(options.isEmpty()){
                                 new AlertDialog.Builder(this).setMessage(
-                                    "No encontré una portada con una licencia compatible. Puedes usar el ícono pixelado o una imagen propia.")
-                                    .setPositiveButton("Entendido",null).show();
+                                    "No encontré una portada que pueda incluir en tu APK. Puedes usar un diseño original para este juego.")
+                                    .setNegativeButton("Volver",null)
+                                    .setPositiveButton("Ver diseño",(d,w)->previewOriginal(stage,query,owner,search,result)).show();
                                 return;
                             }
                             String[] names=new String[options.size()];
                             for(int i=0;i<names.length;i++)names[i]=options.get(i).name();
-                            new AlertDialog.Builder(this).setTitle("Elige una portada para ver")
+                            new AlertDialog.Builder(this).setTitle("Imágenes disponibles, no necesariamente oficiales")
                                 .setItems(names,(list,index)->previewCover(stage,owner,search,options.get(index),result))
+                                .setNeutralButton("Ícono sin internet",(d,w)->previewOriginal(stage,query,owner,search,result))
                                 .setNegativeButton("Cancelar",null).show();
                         });
-                    }catch(Exception e){coverError(stage,owner,search,"No pude consultar portadas. Puedes usar una imagen propia o el ícono pixelado.");}
+                    }catch(Exception e){runOnUiThread(()->{
+                        if(!coverDialogActive(stage,owner))return;
+                        search.setEnabled(true);search.setText("Buscar portada");
+                        new AlertDialog.Builder(this).setMessage("No pude consultar portadas. El diseño original está disponible sin internet.")
+                            .setNegativeButton("Volver",null)
+                            .setPositiveButton("Ver diseño",(dialog,w)->previewOriginal(stage,query,owner,search,result)).show();
+                    });}
                 });
             }).show();
     }
@@ -432,15 +472,8 @@ public final class MakerActivity extends Activity {
                 runOnUiThread(()->{
                     if(!coverDialogActive(stage,owner))return;
                     search.setEnabled(true);search.setText("Buscar portada");
-                    android.widget.ImageView image=new android.widget.ImageView(this);
-                    image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png,0,png.length));
-                    image.setAdjustViewBounds(true);
-                    image.setMaxHeight((int)(160*getResources().getDisplayMetrics().density));
-                    new AlertDialog.Builder(this).setTitle(cover.name())
-                        .setMessage("Confirma que sea la edición que buscabas.\n"+cover.attribution()).setView(image)
-                        .setNegativeButton("Descartar",null).setPositiveButton("Usar como ícono",(dialog,w)->{
-                            if(coverDialogActive(stage,owner))result.accept(png,cover.attribution());
-                        }).show();
+                    showCoverPreview(stage,owner,cover.name(),"Confirma que sea la edición que buscabas.\n"+cover.attribution(),
+                        png,cover.attribution(),result);
                 });
             }catch(Exception ex){coverError(stage,owner,search,"No pude abrir esa portada.");}
         });

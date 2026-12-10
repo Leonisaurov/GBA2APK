@@ -70,6 +70,48 @@ final class CoverCatalog {
         return request(cover.image,MAX_IMAGE,false);
     }
 
+    static final String ORIGINAL_CREDIT="Diseño original generado en tu dispositivo por GBA2APK Maker. No es una portada oficial.";
+
+    static byte[] originalIcon(CoverIdentity.Art art) throws IOException {
+        android.graphics.Bitmap icon=android.graphics.Bitmap.createBitmap(192,192,android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Bitmap tile=android.graphics.Bitmap.createBitmap(24,24,android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            android.graphics.Canvas canvas=new android.graphics.Canvas(tile);
+            android.graphics.Paint brush=new android.graphics.Paint();
+            canvas.drawColor(0xff172439);
+            brush.setColor(art.color);
+            for(int row=1;row<23;row++){
+                int cut=Math.max(0,4-Math.min(row-1,22-row));
+                canvas.drawRect(1+cut,row,23-cut,row+1,brush);
+            }
+            brush.setColor(0xff172439);
+            canvas.drawRect(3,15,21,21,brush);
+            for(int y=4;y<=13;y++){
+                int half=5-Math.abs(8-y);
+                if(half<=0)continue;
+                brush.setColor(0xffc6ffe3);
+                canvas.drawRect(12-half,y,12+half,y+1,brush);
+                brush.setColor(0xff75d6bf);
+                canvas.drawRect(12,y,12+half,y+1,brush);
+            }
+            brush.setColor(0xfff6f7df);
+            int star=5+(art.seed&3);
+            canvas.drawRect(star,5,star+1,6,brush);
+            canvas.drawRect(17,10,18,11,brush);
+            brush.setTextAlign(android.graphics.Paint.Align.CENTER);
+            brush.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE,android.graphics.Typeface.BOLD));
+            brush.setTextSize(6);
+            canvas.drawText(art.initials,12,20,brush);
+            new android.graphics.Canvas(icon).drawBitmap(tile,null,new android.graphics.Rect(0,0,192,192),null);
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            if(!icon.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))
+                throw new IOException("No pude crear el ícono de este juego.");
+            byte[] bytes=out.toByteArray();
+            TemplateApk.verifyIcon(bytes);
+            return bytes;
+        } finally { tile.recycle();icon.recycle(); }
+    }
+
     private static String value(JSONObject object,String field){
         JSONObject meta=object.optJSONObject(field);
         return meta==null?"":meta.optString("value","");
