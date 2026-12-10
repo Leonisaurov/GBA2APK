@@ -128,6 +128,14 @@ def focus_marker(snapshot,package):
     return "other-window"
 
 
+def resumed_marker(snapshot,package):
+    values=re.findall(r"(?m)^\s*(?:mResumedActivity\s*[:=]|topResumedActivity\s*=)\s*(.+)$",snapshot)
+    if not values or all(value=="null" for value in values):return "unknown"
+    if any(package+"/"+PLAYER in value or package+"/.DirectActivity" in value for value in values):
+        return "player-direct"
+    return "not-player-direct"
+
+
 def crash_marker(snapshot,package):
     owner=re.escape(package)+r"(?=[,\s]|$)"
     if re.search(r"^Process:\s*"+owner,snapshot,re.M):return "java-record"
@@ -148,6 +156,7 @@ class PlayerDevice(cover.Device):
 
     def diagnostic(self):
         focus=self.current_focus()
+        resumed=resumed_marker(self.lab_output("shell","dumpsys","activity","activities") or "",self.player)
         policy=self.lab_output("shell","dumpsys","window","policy") or ""
         keyguard=next((v for v in ("showing","not-showing")
                       if re.search(r"(?m)^\s*(?:mShowingLockscreen|mKeyguardShowing)="
@@ -171,7 +180,7 @@ class PlayerDevice(cover.Device):
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
             own.add("uia-unavailable")
         ui=",".join(sorted(own)) or "no-player-nodes"
-        return f"focus={focus}, keyguard={keyguard}, process={process}, crash={crash_state}, gfx={gfx}, ui={ui}"
+        return f"focus={focus}, resumed={resumed}, keyguard={keyguard}, process={process}, crash={crash_state}, gfx={gfx}, ui={ui}"
 
     def open(self,package):
         self.player=package
@@ -217,8 +226,7 @@ class PlayerDevice(cover.Device):
 
     def row_contains(self,name,*,checked=None,detail=None):
         f="/data/local/tmp/maker-player-cheats-dump.xml"
-        self.run("shell","uiautomator","dump",f)
-        tree=ET.fromstring(self.run("shell","cat",f))
+        tree=self.fresh_ui_tree(f)
         parents={child:parent for parent in tree.iter() for child in parent}
         for node in tree.iter("node"):
             if node.get("package")!=self.player or node.get("text")!=name:continue
@@ -378,6 +386,9 @@ def self_test():
     assert focus_marker("  mCurrentFocus=Window{aaa u0 com.android.systemui/StatusBar}",package)=="system-ui"
     assert focus_marker("  mCurrentFocus=Window{aaa u0 com.android.launcher3/.Launcher}",package)=="launcher"
     assert focus_marker("  mCurrentFocus=null",package)=="unavailable"
+    assert resumed_marker(f"mResumedActivity: ActivityRecord{{123 u0 {package}/{PLAYER} t3}}",package)=="player-direct"
+    assert resumed_marker("topResumedActivity=null",package)=="unknown"
+    assert resumed_marker("mResumedActivity: ActivityRecord{123 u0 other/.Main t3}",package)=="not-player-direct"
     assert crash_marker(f"Process: {package}, PID: 42",package)=="java-record"
     assert crash_marker(f"pid: 42, tid: 43 >>> {package} <<<",package)=="native-record"
     assert crash_marker(f"Process: {package}extra, PID: 42",package)=="no-matching-record"

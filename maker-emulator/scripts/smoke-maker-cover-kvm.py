@@ -68,10 +68,19 @@ class Device:
     def run(self, *args, timeout=40):
         return subprocess.check_output(self.cmd + list(args), text=True, timeout=timeout).strip()
 
+    def fresh_ui_tree(self, path="/data/local/tmp/maker-cover-kvm.xml"):
+        # API28 uiautomator can return zero on a null root without writing.
+        # Remove the previous snapshot or subsequent reads can false-pass
+        # against a previous dialog/window.
+        self.run("shell", "rm", "-f", path, timeout=8)
+        self.run("shell", "uiautomator", "dump", path, timeout=12)
+        doc=ET.fromstring(self.run("shell", "cat", path, timeout=8))
+        if doc.tag!="hierarchy" or doc.find(".//node") is None:
+            raise ET.ParseError("empty automation hierarchy")
+        return doc
+
     def dump(self):
-        f = "/data/local/tmp/maker-cover-kvm.xml"
-        self.run("shell", "uiautomator", "dump", f)
-        return ET.fromstring(self.run("shell", "cat", f)).findall(".//node")
+        return self.fresh_ui_tree().findall(".//node")
 
     def click(self, node):
         xy = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
@@ -312,6 +321,12 @@ def import_fixture(dev,name):
     dev.see("Personalizar juego")
 
 
+def consent_button(which):
+    rid={"positive":"android:id/button1","cancel":"android:id/button2"}[which]
+    return lambda n:(n.get("package")==MAKER and n.get("resource-id")==rid
+                     and n.get("class")=="android.widget.Button")
+
+
 def check_cover_menu(dev, version):
     dev.tap("Buscar portada",scroll=True)
     if version=="0.1.12":
@@ -331,13 +346,15 @@ def check_cover_menu(dev, version):
                           ("Openverse · Fotos temáticas CC0","false")):
         node=dev.see(label,scroll=True)
         assert node.get("class")=="android.widget.CheckBox" and node.get("checked")==checked, "unexpected defaults"
-    submit=dev.see("Buscar en fuentes elegidas")
-    assert submit.get("enabled")=="true","Libretro default not ready"
+    print("PASS cover consent sources and default choices on Android",flush=True)
+    submit=lambda:dev.finds(consent_button("positive"),label="cover consent primary action android:id/button1")
+    assert submit().get("enabled")=="true","Libretro default not ready"
     # Empty thematic input must not result in a broad network query.
     dev.tap("Openverse · Fotos temáticas CC0",scroll=True)
-    assert dev.see("Buscar en fuentes elegidas").get("enabled")=="false","empty theme did not block submit"
+    assert submit().get("enabled")=="false","empty theme did not block submit"
     dev.tap("Openverse · Fotos temáticas CC0",scroll=True)
-    dev.tap("Cancelar")
+    assert submit().get("enabled")=="true","returning to Libretro default did not restore readiness"
+    dev.click(dev.finds(consent_button("cancel"),label="cover consent cancel android:id/button2"))
     print("PASS unified BPES provider labels, local defaults, and empty theme negative; no provider invoked",flush=True)
     dev.tap("Ver diseños sin internet",scroll=True)
 
@@ -472,6 +489,24 @@ def self_test():
     assert closed_drawer.clicks==[button,root] and not Device.is_downloads_root(toolbar)
     export=PickerFixture([toolbar,button],[toolbar,root])
     assert export.downloads() is None and export.clicks==[button,root]
+    action=ET.Element("node",{"package":MAKER,"resource-id":"android:id/button1",
+                            "class":"android.widget.Button","text":"Buscar en\nfuentes elegidas",
+                            "enabled":"false"})
+    assert consent_button("positive")(action) and not consent_button("cancel")(action)
+    action.set("package","com.android.documentsui")
+    assert not consent_button("positive")(action)
+    class SnapshotProbe(Device):
+        def __init__(self,raw):
+            self.raw=raw
+            self.calls=[]
+        def run(self,*args,**kwargs):
+            self.calls.append(args[1])
+            return self.raw if args[1]=="cat" else ""
+    snapshot=SnapshotProbe('<hierarchy><node package="app.gbamaker.maker"/></hierarchy>')
+    assert len(snapshot.dump())==1 and snapshot.calls==["rm","uiautomator","cat"]
+    try:SnapshotProbe("<hierarchy/>").dump()
+    except ET.ParseError:pass
+    else:raise AssertionError("accepted stale/empty accessibility tree")
     print("PASS fixture header/checksum, PNG fingerprint/carryover, default negatives, SAF routing; no Android ran")
 
 
