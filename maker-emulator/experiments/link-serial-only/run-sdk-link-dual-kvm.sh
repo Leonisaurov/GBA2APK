@@ -18,11 +18,14 @@ aapt="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2"
     -x "$avd" && -x "$emu" && -x "$adb" && -x "$aapt" &&
     -s "$ANDROID_SDK_ROOT/system-images/android-28/google_apis/x86_64/system.img" ]] || {
     echo 'Dual lab needs a physical isolated SDK cmdline-tools + Android 28 image' >&2; exit 78; }
-version="$("$emu" -version 2>&1 | sed -nE 's/.*[Ee]mulator version ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -1)"
-if [[ -z "$version" || "$(printf '%s\n' 36.5.0 "$version" | sort -V | head -1)" != 36.5.0 ]]; then
-    echo 'Shared Wi-Fi needs Android Emulator 36.5+; did not fall back to port forwarding' >&2; exit 78
+version="$(bash ./sdk-link-wifi-version.sh "$ANDROID_SDK_ROOT/emulator/source.properties")"
+echo "PASS dual_emulator_version: SDK Emulator $version advertises shared Wi-Fi"
+if ! accel="$("$emu" -accel-check 2>&1)" ||
+   ! grep -Eiq 'KVM.*(usable|installed)' <<<"$accel"; then
+    echo 'FAIL dual_accel: emulator did not confirm KVM acceleration' >&2
+    printf '%s\n' "$accel" | tail -8 >&2
+    exit 78
 fi
-"$emu" -accel-check | grep -Eiq 'KVM.*(usable|installed)' || exit 78
 umask 077
 tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/maker-dual-link.XXXXXXXX")"
 declare -a pids=()
