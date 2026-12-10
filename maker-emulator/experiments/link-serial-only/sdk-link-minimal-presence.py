@@ -39,9 +39,25 @@ def transition(raw):
     return " > ".join(recent)
 
 
+def modal_role(label):
+    if label in ("Cerrar","Cancelar","Rechazar"):return "android:id/button2"
+    if label in ("Disponible","Enviar solicitud","Aceptar","Crear invitación","Pegar invitación"):
+        # The manual paste action in the unverified peer detail is neutral;
+        # this probe only observes paste in the approved handoff (positive).
+        return "android:id/button1"
+    return None
+
+
 def owner_button(nodes,owners,title,label,list_item=False):
     if owners!="player" or presence.unique(nodes,APP,title) is None:return None
-    return (presence.list_item(nodes,APP,label) if list_item else presence.unique(nodes,APP,label,True))
+    if list_item:return presence.list_item(nodes,APP,label)
+    if title==HOME:return presence.unique(nodes,APP,label,True)
+    role=modal_role(label)
+    if role is None:return None
+    matches=[n for n in nodes if n.get("package")==APP and n.get("resource-id")==role and
+             n.get("class")=="android.widget.Button" and n.get("clickable")=="true" and
+             n.get("enabled")=="true" and n.get("text","").casefold()==label.casefold()]
+    return matches[0] if len(matches)==1 else None
 
 
 class Peer:
@@ -183,21 +199,36 @@ def run(args):
                 lab.step(f"INFO minimal presence role {peer.role}: "+transition(raw)+
                          f"; focus={wm} ui={dual['ui_owner'](nodes,APP)} "+
                          f"home={HOME in owned} search={presence.SEARCH in owned} "+
-                         f"close={'Cerrar' in owned} no-unique-wifi={'No hay una única Wi-Fi válida' in owned} os={os_status}")
+                         f"close={owner_button(nodes,dual['ui_owner'](nodes,APP),presence.SEARCH,'Cerrar') is not None} "
+                         f"negative-role={any(n.get('package')==APP and n.get('resource-id')=='android:id/button2' for n in nodes)} "
+                         f"no-unique-wifi={'No hay una única Wi-Fi válida' in owned} os={os_status}")
             raise
 
 
 def self_test():
     from xml.etree.ElementTree import Element
-    def n(text,app=APP,enabled="true"):
-        return Element("node",{"text":text,"enabled":enabled,"clickable":"true","package":app})
+    def n(text,app=APP,enabled="true",resource="",cls="android.widget.Button"):
+        return Element("node",{"text":text,"enabled":enabled,"clickable":"true","package":app,
+                               "resource-id":resource,"class":cls})
     title=n(presence.ASK)
-    allow=n("Disponible")
+    allow=n("Disponible",resource="android:id/button1")
     assert owner_button([title,allow],"player",presence.ASK,"Disponible") is allow
     for tree,owner in (([allow],"player"),([title,allow],"android"),([title,allow,allow],"player"),
-                       ([title,n("Disponible","other.app")],"player"),
-                       ([title,n("Disponible",enabled="false")],"player")):
+                       ([title,n("Disponible","other.app",resource="android:id/button1")],"player"),
+                       ([title,n("Disponible",enabled="false",resource="android:id/button1")],"player"),
+                       ([title,n("DISPONIBLE",resource="android:id/button2")],"player"),
+                       ([title,n("DISPONIBLE",resource="other:id/button1")],"player"),
+                       ([title,n("DISPONIBLE",resource="android:id/button1",cls="android.widget.TextView")],"player"),
+                       ([title,n("DISPONIBLE AHORA",resource="android:id/button1")],"player")):
         assert owner_button(tree,owner,presence.ASK,"Disponible") is None
+    shown=n(presence.SEARCH)
+    for text in ("Cerrar","CERRAR"):
+        close=n(text,resource="android:id/button2")
+        assert owner_button([shown,close],"player",presence.SEARCH,"Cerrar") is close
+    assert owner_button([shown,n("CERRAR",resource="android:id/button1")],"player",presence.SEARCH,"Cerrar") is None
+    assert owner_button([shown,n("Cerrar aviso",resource="android:id/button2")],"player",presence.SEARCH,"Cerrar") is None
+    accented=n("CREAR INVITACIÓN",resource="android:id/button1")
+    assert owner_button([n(presence.ACCEPTED),accented],"player",presence.ACCEPTED,"Crear invitación") is accented
     assert owner_button([n(HOME),n("Jugador abcdef")],"player",HOME,"Jugador abcdef",True) is None
     assert transition(None)=="logcat unavailable"
     assert transition(b"Wi-Fi title\nSEARCH_DIALOG_SHOWN")=="SEARCH_CLICK not observed"
