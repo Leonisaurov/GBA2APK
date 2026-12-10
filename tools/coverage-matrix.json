@@ -197,6 +197,7 @@
         "detached-bios-bitunpack",
         "static-bios-bitunpack-tail",
         "detached-bios-delta-filters",
+        "detached-bios-delta-source-ownership",
         "detached-static-bios-delta-filters",
         "bios-huffman-tree-bounds",
         "detached-video-dma-immediate",
@@ -430,6 +431,9 @@
     },
     "detached-static-bios-delta-filters": {
       "node": "tools/tests/static-bios-delta-differential.js"
+    },
+    "detached-bios-delta-source-ownership": {
+      "node": "tools/tests/detached-bios-delta-source-ownership.js"
     },
     "detached-bios-delta-filters": {
       "node": "tools/tests/dynamic-bios-delta-differential.js"
