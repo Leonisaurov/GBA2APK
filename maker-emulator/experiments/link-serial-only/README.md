@@ -1,51 +1,31 @@
 # Multi-Pak serial-only prototype (host)
 
-A different route for normal Maker Link: keep the existing Direct `mCore` on
-each device and give its SIO port a `GBASIODriver`. The peer gets cable events
-and the words deliberately written by the game to `SIOMLT_SEND`, not a copy
-of the cartridge save, ROM, volatile memory, controller history, or CPU.
-The game's normal multiplayer still intentionally sends game-defined data
-(e.g. a creature and trainer metadata in a trade). Never label it “no data
-sharing.”
+This keeps one stock Maker `mCore` per player. An mGBA SIO driver sends
+cable-control events and the words the game writes to `SIOMLT_SEND`, not a
+copy of cartridge SRAM, ROM, CPU or other live memory. A game can still
+intentionally send its own game data, such as trade contents.
 
     MGBA_SOURCE=/pinned/maker/mgba MGBA_HOST=/host/static/build bash check.sh
 
-This lab pair uses two stock mGBA cores and a private UNIX message socketpair.
-The emulated MMIO bus starts and completes each transfer; the two data words
-cross the test socket in bounded 8-byte envelopes. Checks cover all four baud
-clocks, the exact last BUSY cycle, ID, the four result registers (including a
-legitimate 0xffff), IRQ enabled/disabled, eight stale reply denials, cancellation
-with a queued completion, and independent SRAM bytes. It uses controlled
-MMIO stimulus, not two guest CPUs running a multiplayer game. It is not being
-compiled into a Player APK and does not listen on LAN.
+Two native cores share private UNIX message sockets. The controlled MMIO test
+checks all four baud clocks, exact last BUSY cycle, IDs, results (including
+a legitimate 0xffff), IRQ enabled/disabled, stale reply denial, in-flight
+cancellation and distinct SRAM bytes.
 
-A production bridge still needs:
+Pass the pinned Link fork source as an optional argument to run its
+SHA-256-checked public CC0 continuous Multi-Pak fixture on both stock guest
+CPUs. Both complete at least 12 transfers across all four baud clocks, without
+data errors, dropped/duplicated IRQs or timeouts.
 
-- Separate UI/engine scheduling. Only the owning emulation thread changes SIO.
-  Transport threads move bounded framed peer messages and never touch guest
-  memory. Pause virtual time at bounded transfer synchronization points
-  instead of advancing an arbitrary number of guest cycles while waiting.
-  Use a wall-clock timeout that disconnects with visible error; never present
-  a timeout as a completed transaction.
-- Real mode-entry/exit and session state. Ready only after both guests publish
-  eligible Multi-Pak mode and their peer is admitted. Use authenticated
-  session generation and sequence numbers, reject stale frames, and establish
-  a fresh round if the game exits and re-enters cable mode. Detach cancels
-  timers, clears BUSY and previously accepted packets, never writes success
-  or raises a fresh guest IRQ. If disconnect occurs during a trade, tell both
-  players that its outcome cannot be assumed.
-- LAN NSD opt-in host visibility with manual IP fallback, an authenticated
-  encrypted peer channel and explicit host/guest confirmation **before**
-  mounting SIO. No passive background advertising, Internet listener or
-  ROM/save upload. No remote ROM input or full-save protocol fields. On
-  BLE, RFCOMM and USB-network alternatives, preserve the same rules; USB
-  direct still needs supported host/accessory roles and verification.
-- A Link lock in the Player for connection attempts as well as active games:
-  speed 1x, disable cheats & state save/load/rewind; foreground-only initially.
-  Existing cartridge save data stays local to each mGBA core. Never
-  auto-restore a previous guest state on peer disconnect.
-- Validate with both guests actually running a purpose-built rearmable ROM,
-  then a commercial Multi-Pak game on private user-owned copies. Measure
-  expected word traffic, latency, playable frame/audio rate, and timeout
-  behavior; per-transfer networking can be too slow for some games.
-  RFU, multiboot and non-MULTI SIO modes are not implemented here.
+Set `GBA_LLVM` to the directory containing clang/lld/llvm-objcopy (such as
+an Android NDK LLVM bin) to compile two distinct, authored ARMv4T roles. Each
+boots once, advances 15 real emulated frames, plays four transfers, exits to
+GPIO for four frames, re-enters without resetting, and plays four new transfers.
+The test uses a fresh stream after mode exit, rejects a prior-session response,
+and verifies the new cable results and local SRAM writes. The binaries only
+exist in the test's temporary directory and use an emulator-only header.
+
+All test traffic is bounded 8-byte envelopes (cable word, type, baud and
+sequence); these experiments do not expose LAN, run a Player APK or establish
+Android latency. See the [Direct Player wiring checklist](DIRECT-PLAYER-NEXT.md)
+for the remaining scheduler, lifecycle, security and release gates.
