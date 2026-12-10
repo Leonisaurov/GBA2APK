@@ -46,6 +46,12 @@ public final class ClassicProbe extends Activity {
     private boolean ciHandoff(){
         return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0;
     }
+    private boolean nativeFixture(){
+        if(!ciHandoff())return false;
+        try(InputStream in=getAssets().open("classic-native-marker")){
+            return in.read()==1 && in.read()==-1;
+        }catch(IOException absent){return false;}
+    }
     private void useCiInvite(){
         File path=new File(getFilesDir(),"ci-invite-in");
         try(InputStream in=new FileInputStream(path)){
@@ -353,7 +359,7 @@ public final class ClassicProbe extends Activity {
                             stage(a,tls?"RFCOMM_TLS_ACCEPTED_BONDED":"RFCOMM_ACCEPTED_BONDED");
                             finalStatus=tls?"RFCOMM_TLS_EXCHANGE_FAILED":"RFCOMM_BYTES_MISMATCH_OR_IO";
                             if(tls)markAsyncMetric(identity.exchange(peerSocket.getInputStream(),peerSocket.getOutputStream(),
-                                     peerSocket,()->approveTls(a),ciHandoff()),true);
+                                     peerSocket,()->approveTls(a),ciHandoff(),nativeFixture()?this:null),true);
                             else ProbeProtocol.server(new DataInputStream(peerSocket.getInputStream()),
                                 new DataOutputStream(peerSocket.getOutputStream()),new SecureRandom());
                         }
@@ -364,12 +370,13 @@ public final class ClassicProbe extends Activity {
                         socket.connect();stage(a,tls?"RFCOMM_TLS_CONNECTED_BONDED":"RFCOMM_CONNECTED_BONDED");
                         finalStatus=tls?"RFCOMM_TLS_EXCHANGE_FAILED":"RFCOMM_BYTES_MISMATCH_OR_IO";
                         if(tls)markAsyncMetric(ClassicAndroidTls.guest(invite,socket.getInputStream(),
-                                socket.getOutputStream(),socket,ciHandoff()),false);
+                                socket.getOutputStream(),socket,ciHandoff(),nativeFixture()?this:null),false);
                         else ProbeProtocol.client(new DataInputStream(socket.getInputStream()),
                             new DataOutputStream(socket.getOutputStream()),new SecureRandom());
                     }
                 }
-                finalStatus=tls?(ciHandoff()?
+                finalStatus=tls?(nativeFixture()?
+                        (host?"RFCOMM_NATIVE_OK_HOST":"RFCOMM_NATIVE_OK_GUEST"):ciHandoff()?
                         (host?"RFCOMM_TLS_ASYNC_OK_HOST":"RFCOMM_TLS_ASYNC_OK_GUEST"):
                         (host?"RFCOMM_TLS_OK_HOST":"RFCOMM_TLS_OK_GUEST")):
                                 (host?"RFCOMM_OK_HOST":"RFCOMM_OK_GUEST");
@@ -379,8 +386,9 @@ public final class ClassicProbe extends Activity {
             main.post(()->{if(active==a){stop();mark(result);}});
         },"classic-lab").start();
     }
-    private static void markAsyncMetric(long us,boolean host){
-        if(us>=0)Log.i(TAG,"ASYNC_RFCOMM_TLS_100_ROUNDS_"+(host?"HOST":"GUEST")+" "+us+"us");
+    private void markAsyncMetric(long us,boolean host){
+        if(us>=0)Log.i(TAG,(nativeFixture()?"NATIVE_RFCOMM_TLS_8_TRANSFERS_":"ASYNC_RFCOMM_TLS_100_ROUNDS_")
+            +(host?"HOST":"GUEST")+" "+us+"us");
     }
     private void stage(Attempt a,String value){main.post(()->{if(active==a)mark(value);});}
     private void stop(){

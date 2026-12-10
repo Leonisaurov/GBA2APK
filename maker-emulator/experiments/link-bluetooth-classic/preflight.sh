@@ -138,6 +138,7 @@ if [[ "${MAKER_BT_PERMISSION_PAIR:-0}" == 1 ]]; then
   args=()
   [[ "${MAKER_BT_SECURE_RFCOMM:-0}" != 1 ]] || args+=(--secure-rfcomm)
   [[ "${MAKER_BT_TLS_SERIAL:-0}" != 1 ]] || args+=(--tls-serial)
+  [[ "${MAKER_BT_NATIVE_PLAYER:-0}" != 1 ]] || args+=(--native-player)
   python3 permission-pair.py "$adb" "${args[@]}"
 else
   echo 'No permission grants, inquiry, pairing or RFCOMM exercised'

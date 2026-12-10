@@ -108,3 +108,19 @@ cut: virtual clocks remain parked pending the answer, no reply is invented,
 and solo frames/local state become available again. This is a native
 cable execution test with the same Classic channel, not a Bluetooth
 radio or Android Player test; the Android lab above is separate evidence.
+
+## Instrumented Android Player gate (opt-in)
+
+The same manual workflow also offers `native_player=true`. It builds an
+isolated API 35 ClassicLab APK with the exact DirectLinkOwner, the Maker's
+JNI bridge and pinned mGBA, and two freshly assembled synthetic cartridge
+roles. The APK and its one-day disposable signing identity are not
+published. No ROM is accepted from outside this test. Stock pair and
+in-app Link approval remain required; explicitly rejecting must not start
+either native core. Once a fresh invitation is accepted, both independently
+paced owners must complete eight real serial transactions over two cable
+epochs on secure RFCOMM and pinned TLS, report native-specific acceptance
+and per-peer elapsed time, and permit a solo frame and save again. The
+fixture also checks its distinct local SRAM bytes. The default message-only
+tier and the public Player remain unchanged. This gate does not test
+retail games, real Bluetooth radios, or the public Player Activity/menu.

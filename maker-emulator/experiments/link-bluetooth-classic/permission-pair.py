@@ -233,12 +233,13 @@ class Android:
         raw = self.cmd("logcat", "-d", "--pid=" + pid, "-s", TAG + ":I")
         return re.findall(r"MakerClassicLab:\s+([A-Z_]+)\s*$", raw, re.M)
 
-    def async_elapsed_us(self):
+    def async_elapsed_us(self, native):
         pid = self.cmd("shell", "pidof", APP)
         if not re.fullmatch(r"\d+", pid):
             raise RuntimeError("probe not running")
         raw = self.cmd("logcat", "-d", "--pid=" + pid, "-s", TAG + ":I")
-        samples = re.findall(r"MakerClassicLab:\s+ASYNC_RFCOMM_TLS_100_ROUNDS_" + self.role.upper()
+        label = "NATIVE_RFCOMM_TLS_8_TRANSFERS_" if native else "ASYNC_RFCOMM_TLS_100_ROUNDS_"
+        samples = re.findall(r"MakerClassicLab:\s+" + label + self.role.upper()
                              + r" ([1-9][0-9]{0,7})us\s*$", raw, re.M)
         if len(samples) != 1:
             raise RuntimeError(self.role + " missing or ambiguous timing of async Bluetooth rounds")
@@ -335,7 +336,7 @@ def private_handoff(host, guest):
         del secret
 
 
-def exercise_tls_serial(host, guest, accept):
+def exercise_tls_serial(host, guest, accept, native=False):
     h, g = host.log(), guest.log()
     host.socket_button("Anfitrión: prueba TLS por Bluetooth", "tls_listen")
     host.observed("RFCOMM_TLS_LISTENING", h.count("RFCOMM_TLS_LISTENING"), 18)
@@ -343,22 +344,34 @@ def exercise_tls_serial(host, guest, accept):
     guest.socket_button("Invitado: ingresar invitación TLS", "tls_connect")
     host.observed("RFCOMM_TLS_APPROVAL_REQUIRED", h.count("RFCOMM_TLS_APPROVAL_REQUIRED"), 28)
     host.prompt("tls_user_consent", lambda n: tls_consent(n, accept), 11)
+    prefix = "RFCOMM_NATIVE_OK_" if native else "RFCOMM_TLS_ASYNC_OK_"
     if accept:
-        host.observed("RFCOMM_TLS_ASYNC_OK_HOST", h.count("RFCOMM_TLS_ASYNC_OK_HOST"), 24)
-        guest.observed("RFCOMM_TLS_ASYNC_OK_GUEST", g.count("RFCOMM_TLS_ASYNC_OK_GUEST"), 24)
-        print("PASS: 100 independent bilateral GBA serial rounds crossed pinned TLS and secure RFCOMM", flush=True)
-        print("Emulated transport: 100 bilateral rounds host={} us, guest={} us".format(
-            host.async_elapsed_us(), guest.async_elapsed_us()), flush=True)
+        host.observed(prefix + "HOST", h.count(prefix + "HOST"), 25)
+        guest.observed(prefix + "GUEST", g.count(prefix + "GUEST"), 25)
+        if native:
+            for a, before, role in ((host, h, "HOST"), (guest, g, "GUEST")):
+                mark = "RFCOMM_NATIVE_CORE_STARTED_" + role
+                if a.log().count(mark) != before.count(mark)+1:
+                    raise RuntimeError("missing or ambiguous native fixture start")
+        print("PASS: both native mGBA cores completed 8 synthetic cable transactions and 2 epochs over pinned TLS and RFCOMM"
+              if native else "PASS: 100 independent bilateral GBA serial rounds crossed pinned TLS and secure RFCOMM", flush=True)
+        print("Emulated {} elapsed: host={} us, guest={} us".format(
+            "native fixture" if native else "100 bilateral rounds",
+            host.async_elapsed_us(native), guest.async_elapsed_us(native)), flush=True)
     else:
         for a, before, role in ((host, h, "HOST"), (guest, g, "GUEST")):
-            fail, ok = "RFCOMM_TLS_EXCHANGE_FAILED", "RFCOMM_TLS_ASYNC_OK_" + role
+            fail, ok = "RFCOMM_TLS_EXCHANGE_FAILED", prefix + role
             a.observed(fail, before.count(fail), 24)
-            if a.log().count(ok) != before.count(ok):
+            log = a.log()
+            if log.count(ok) != before.count(ok):
                 raise RuntimeError("serial succeeded after explicit denial")
+            start = "RFCOMM_NATIVE_CORE_STARTED_" + role
+            if native and log.count(start) != before.count(start):
+                raise RuntimeError("native core reached after explicit denial")
         print("PASS: explicit rejection prevented GBA serial exchange on both AVDs", flush=True)
 
 
-def exercise(adb, rfcomm=False, tls=False):
+def exercise(adb, rfcomm=False, tls=False, native=False):
     if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("MAKER_BT_CLASSIC_DISPOSABLE") != "1":
         raise RuntimeError("not a disposable runner")
     host, guest = Android(adb, HOST), Android(adb, GUEST)
@@ -425,8 +438,8 @@ def exercise(adb, rfcomm=False, tls=False):
     if rfcomm:
         exercise_secure_rfcomm(host, guest)
     if tls:
-        exercise_tls_serial(host, guest, False)
-        exercise_tls_serial(host, guest, True)
+        exercise_tls_serial(host, guest, False, native)
+        exercise_tls_serial(host, guest, True, native)
     if not (rfcomm or tls):
         print("RFCOMM not exercised", flush=True)
 
@@ -530,9 +543,10 @@ def selftest():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         selftest()
-    elif 2 <= len(sys.argv) <= 4 and not set(sys.argv[2:]) - {"--secure-rfcomm", "--tls-serial"}:
+    elif 2 <= len(sys.argv) <= 5 and not set(sys.argv[2:]) - {"--secure-rfcomm", "--tls-serial", "--native-player"}:
         try:
-            exercise(sys.argv[1], "--secure-rfcomm" in sys.argv[2:], "--tls-serial" in sys.argv[2:])
+            exercise(sys.argv[1], "--secure-rfcomm" in sys.argv[2:],
+                     "--tls-serial" in sys.argv[2:], "--native-player" in sys.argv[2:])
         except RuntimeError as e:
             sys.exit("INCONCLUSIVE permission/pair lab: " + str(e))
         except (subprocess.SubprocessError, ET.ParseError):

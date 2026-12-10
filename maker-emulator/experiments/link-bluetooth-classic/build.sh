@@ -20,7 +20,8 @@ mkdir -m 0700 "$out"
 mkdir "$scratch/classes" "$scratch/dex"
 stream=../link-serial-only/stream-tls
 lan=../../player/src/main/java/com/gitsnup/mgbaandroid
-javac -source 8 -target 8 -cp "$sdk" -d "$scratch/classes" ClassicProbe.java ProbeProtocol.java     "$stream/StreamTlsLab.java" "$lan"/DirectLan{Keys,Tls,Wire}.java "$lan"/DirectLink{Owner,Native}.java tls-link/Classic{AndroidTls,SerialTranscript,AsyncChannel,AsyncTranscript}.java
+tests=../../player/native/tests
+javac -source 8 -target 8 -cp "$sdk" -d "$scratch/classes" ClassicProbe.java ProbeProtocol.java     "$stream/StreamTlsLab.java" "$lan"/DirectLan{Keys,Tls,Wire}.java "$lan"/DirectLink{Owner,Native}.java "$tests/DirectLinkHostTest.java" tls-link/Classic{AndroidTls,SerialTranscript,AsyncChannel,AsyncTranscript,NativePlayer}.java
 python3 - "$scratch/classes" "$scratch/classes.jar" <<'PY'
 from pathlib import Path
 import sys,zipfile
@@ -34,11 +35,27 @@ if [[ "${MAKER_BT_TLS_SERIAL:-0}" == 1 ]]; then
     [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${MAKER_BT_CLASSIC_DISPOSABLE:-0}" == 1 ]] || exit 64
     sed 's/<application /<application android:debuggable="true" /' AndroidManifest.xml >"$scratch/ci-manifest.xml"
     manifest="$scratch/ci-manifest.xml"
+    if [[ "${MAKER_BT_NATIVE_PLAYER:-0}" == 1 ]]; then
+        sed -i 's/<application /<application android:extractNativeLibs="true" /' "$manifest"
+    fi
 fi
 "$bt/aapt2" link -I "$sdk" --manifest "$manifest" -o "$scratch/unpacked.apk"
-python3 - "$scratch/unpacked.apk" "$scratch/dex/classes.dex" <<'PY'
+fixture=""
+if [[ "${MAKER_BT_NATIVE_PLAYER:-0}" == 1 ]]; then
+    [[ "${MAKER_BT_TLS_SERIAL:-0}" == 1 ]] || exit 64
+    fixture="$scratch/native"
+    bash tls-link/build-native-fixture.sh "$fixture"
+fi
+python3 - "$scratch/unpacked.apk" "$scratch/dex/classes.dex" "$fixture" <<'PY'
 import sys,zipfile
-with zipfile.ZipFile(sys.argv[1],"a") as z:z.write(sys.argv[2],"classes.dex")
+from pathlib import Path
+with zipfile.ZipFile(sys.argv[1],"a") as z:
+    z.write(sys.argv[2],"classes.dex")
+    if sys.argv[3]:
+        fixture=Path(sys.argv[3])
+        z.write(fixture/"libclassic_link_fixture.so","lib/x86_64/libclassic_link_fixture.so")
+        for role in (0,1): z.write(fixture/f"role{role}.gba",f"assets/classic-role{role}.gba")
+        z.writestr("assets/classic-native-marker",bytes([1]))
 PY
 "$bt/zipalign" -f 4 "$scratch/unpacked.apk" "$scratch/aligned.apk"
 keytool -genkeypair -keyalg RSA -keysize 2048 -alias classic -dname CN=MakerDisposableClassicLab \
