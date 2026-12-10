@@ -12,6 +12,7 @@ on:
           - two-android-wifi-opt-in-lifecycle
           - android-keystore-probe
           - android-keystore-probe-api28
+          - android-stream-tls-keystore-probe
         default: android-desktop
 permissions:
   contents: read
@@ -55,7 +56,7 @@ jobs:
           yes | "$sdkman" --sdk_root="$sdk" --licenses >/dev/null || true
           case "$LINK_TOPOLOGY" in
             android-desktop|android-keystore-probe-api28) api=28 ;;
-            two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|android-keystore-probe) api=35 ;;
+            two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|android-keystore-probe|android-stream-tls-keystore-probe) api=35 ;;
             *) echo 'Unsupported disposable Link lab topology' >&2; exit 64 ;;
           esac
           "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
@@ -64,7 +65,7 @@ jobs:
           test -s "$sdk/system-images/android-$api/google_apis/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Check instrumented Link Java and D8 without an AVD
-        if: inputs.topology != 'android-keystore-probe' && inputs.topology != 'android-keystore-probe-api28'
+        if: inputs.topology != 'android-keystore-probe' && inputs.topology != 'android-keystore-probe-api28' && inputs.topology != 'android-stream-tls-keystore-probe'
         env:
           LINK_TOPOLOGY: ${{ inputs.topology }}
         run: |
@@ -98,6 +99,35 @@ jobs:
               if [[ "$LINK_TOPOLOGY" == two-android-wifi-opt-in-lifecycle ]]; then export MAKER_LINK_DUAL_LIFECYCLE=1; fi
               bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
               bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials"
+              ;;
+            android-stream-tls-keystore-probe)
+              export MAKER_LINK_STREAM_TLS_QA=1
+              lab_stream="$scripts/stream-tls"
+              bash "$lab_stream/build-android.sh" "$lab/probe"
+              sdk="$ANDROID_SDK_ROOT"
+              export ANDROID_USER_HOME="$lab/android" ANDROID_AVD_HOME="$lab/android/avd"
+              mkdir -p "$ANDROID_AVD_HOME"
+              printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd \
+                --name maker-link-engine-probe --package 'system-images;android-35;google_apis;x86_64' --device pixel_2
+              "$sdk/emulator/emulator" -avd maker-link-engine-probe -port 5558 -accel on \
+                -gpu swiftshader_indirect -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics \
+                -cores 2 -memory 2048 >"$lab/emulator.log" 2>&1 &
+              emulator_pid=$!
+              cleanup_stream() {
+                local status="$?"
+                trap - EXIT
+                timeout 8 "$sdk/platform-tools/adb" -s emulator-5558 emu kill >/dev/null 2>&1 || true
+                kill -TERM "$emulator_pid" 2>/dev/null || true
+                rm -rf -- "$lab" || true
+                exit "$status"
+              }
+              trap cleanup_stream EXIT
+              for attempt in {1..90}; do
+                if [[ "$(timeout 3 "$sdk/platform-tools/adb" -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+                kill -0 "$emulator_pid" 2>/dev/null || exit 1
+                sleep 2
+              done
+              ADB="$sdk/platform-tools/adb" bash "$lab_stream/run-android.sh" emulator-5558 "$lab/probe/linklab-stream-tls.apk"
               ;;
             android-keystore-probe|android-keystore-probe-api28)
               export MAKER_LINK_TLS_PROVIDER_QA=1
