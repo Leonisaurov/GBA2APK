@@ -70,7 +70,7 @@ class Device:
         assert len(xy) == 4 and xy[2] > xy[0] and xy[3] > xy[1], node.attrib
         self.run("shell", "input", "tap", str((xy[0]+xy[2])//2), str((xy[1]+xy[3])//2))
 
-    def finds(self, predicate, *, seconds=26, scroll=False):
+    def finds(self, predicate, *, seconds=26, scroll=False, label=None):
         stop = time.monotonic() + seconds
         w,h = self.screen
         loops = 0
@@ -88,7 +88,7 @@ class Device:
                 time.sleep(.2)
             except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
                 time.sleep(.5)
-        raise AssertionError(f"Android UI element missing ({loops} scans): {predicate}")
+        raise AssertionError(f"Android UI element missing ({loops} scans): {label or 'expected control'}; {self.diagnostic()}")
 
     @staticmethod
     def exact(text, package=MAKER):
@@ -106,29 +106,96 @@ class Device:
     def open_maker(self):
         self.run("shell","am","start","-W","-n",f"{MAKER}/{MAKER}.MakerActivity")
 
-    def downloads(self):
-        self.finds(lambda n:"documentsui" in n.get("package","").lower())
-        self.click(self.finds(lambda n:n.get("content-desc","") in
-                             ("Show roots","Mostrar raíces","Open navigation drawer","Abrir panel de navegación")))
-        self.click(self.finds(lambda n:fold(n.get("text")) in ("downloads","descargas") and
-                             "documentsui" in n.get("package","").lower()))
+    @staticmethod
+    def is_documents(node):
+        return "documentsui" in node.get("package","").lower()
 
-    def exported(self, target):
-        before=self.apks()
-        self.tap("Guardar APK firmada",scroll=True,seconds=90)
-        self.downloads()
-        self.click(self.finds(lambda n:"documentsui" in n.get("package","").lower()
-                       and (n.get("resource-id","").endswith(":id/button_save")
-                            or fold(n.get("text")) in ("save","guardar"))))
-        self.finds(lambda n:n.get("package")==MAKER and (n.get("text","").startswith("APK guardada.")),
-                   seconds=90)
-        files=self.apks()-before
-        assert len(files)==1,files
-        remote="/sdcard/Download/"+files.pop()
-        self.run("pull",remote,str(target),timeout=90)
-        # Only delete the test export, never other downloads.
+    def diagnostic(self):
+        """Summarize only known states; never publish raw UI text, file names or dumps."""
+        kind="unknown"
+        try:
+            state=self.run("shell","dumpsys","window","windows",timeout=8)
+            line=next((line for line in state.splitlines() if "mCurrentFocus=" in line),"").lower()
+            if "documentsui" in line:kind="documentsui"
+            elif MAKER in line:kind="maker"
+            elif line:kind="other-window"
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            pass
+        try:
+            known=set()
+            for node in self.dump():
+                package=node.get("package","")
+                text=fold(node.get("text"))
+                if package==MAKER:
+                    for prefix,name in (("apk guardada.","saved"),("guardando la apk","writing"),
+                                        ("no pude escribir la apk","write-error"),
+                                        ("la apk temporal ya no","pending-missing")):
+                        if text.startswith(prefix):known.add(name)
+                elif self.is_documents(node):
+                    if node.get("resource-id","").endswith(":id/button_save"):
+                        known.add("save-enabled" if node.get("enabled")=="true" else "save-disabled")
+                    if text in ("replace","reemplazar","sobrescribir"):known.add("overwrite-prompt")
+            flags=",".join(sorted(known)) or "none-visible"
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+            flags="unavailable"
+        return f"focused={kind}, known-visible-states={flags}"
+
+    def downloads(self):
+        docs=self.is_documents
+        self.finds(docs,label="Android DocumentsUI")
+        self.click(self.finds(lambda n:docs(n) and n.get("enabled")=="true" and n.get("content-desc","") in
+                             ("Show roots","Mostrar raíces","Open navigation drawer","Abrir panel de navegación"),
+                             label="DocumentsUI roots drawer"))
+        self.click(self.finds(lambda n:docs(n) and fold(n.get("text")) in ("downloads","descargas") and
+                             not n.get("resource-id","").endswith(":id/toolbar_title"),
+                             label="Downloads root row"))
+
+    def exported(self,target):
         from shlex import quote
-        self.run("shell","rm","--",quote(remote))
+        before=self.apks()
+        self.click(self.finds(lambda n:self.exact("Guardar APK firmada")(n) and n.get("enabled")=="true",
+                             scroll=True,seconds=90,label="enabled Maker APK export"))
+        self.downloads()
+        self.click(self.finds(lambda n:self.is_documents(n) and n.get("enabled")=="true"
+                       and n.get("clickable")=="true"
+                       and (n.get("resource-id","").endswith(":id/button_save")
+                            or fold(n.get("text")) in ("save","guardar")),
+                       label="enabled DocumentsUI Save (create document)"))
+        # On small viewports Maker's status is below the visible area after SAF returns.
+        # Require a fresh complete ZIP in the selected Downloads root, not that status text.
+        deadline=time.monotonic()+95
+        last_size=-1
+        last_state="no new APK"
+        while time.monotonic()<deadline:
+            try:
+                files=self.apks()-before
+                if len(files)>1:raise AssertionError("More than one fresh APK in disposable Downloads")
+                if files:
+                    remote="/sdcard/Download/"+next(iter(files))
+                    size=int(self.run("shell","stat","-c","%s",quote(remote),timeout=8))
+                    if size>16*1024*1024:raise AssertionError("Generated synthetic APK exceeded the lab bound")
+                    last_state="new APK incomplete or still being written"
+                    if size>1024 and size!=last_size:
+                        last_size=size
+                        self.run("pull",remote,str(target),timeout=30)
+                        if target.stat().st_size==size and self.complete_apk(target):
+                            self.run("shell","rm","--",quote(remote))
+                            print("PASS DocumentsUI export: one complete new APK in Downloads",flush=True)
+                            return
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,FileNotFoundError,ValueError):
+                last_size=-1
+            time.sleep(.6)
+        raise AssertionError(f"DocumentsUI export failed ({last_state}); {self.diagnostic()}")
+
+    @staticmethod
+    def complete_apk(target):
+        try:
+            with zipfile.ZipFile(target) as z:
+                return ({"AndroidManifest.xml","classes.dex"} <= set(z.namelist())
+                        and sum(x.file_size for x in z.infolist()) <= 64*1024*1024
+                        and z.testzip() is None)
+        except (zipfile.BadZipFile,RuntimeError,NotImplementedError):
+            return False
 
     def apks(self):
         return {x for x in self.run("shell","ls","-1","/sdcard/Download").splitlines()
@@ -239,6 +306,13 @@ def self_test():
         raise RuntimeError("missing credit accepted")
     except KeyError:
         pass
+    sample=fake_archive(1,ORIGINAL)
+    with zipfile.ZipFile(sample,"a") as app:
+        app.writestr("AndroidManifest.xml",b"fixture")
+        app.writestr("classes.dex",b"fixture")
+    assert Device.complete_apk(sample)
+    assert not Device.complete_apk(io.BytesIO(sample.getvalue()[:-32]))
+    assert not Device.complete_apk(fake_archive(1,ORIGINAL))
     print("PASS fixture header/checksum, PNG fingerprint/carryover, default negatives; no Android ran")
 
 
