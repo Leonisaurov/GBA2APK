@@ -63,6 +63,13 @@ key="$scratch/disposable-signing.p12"
 (cd "$kit" && "$scratch/tools/apkc" build --signer jvm --keystore "$key" --storepass MakerLabEphemeralOnly --keyalias lab) \
     >"$scratch/template.log" 2>&1 || { tail -20 "$scratch/template.log"; exit 1; }
 bash "$q/experiments/link-serial-only/build-sdk-player-fixture.sh" "$kit/build/app.apk" "$out/player"
+if [[ ${MAKER_LINK_DUAL_QA:-} == 1 ]]; then
+    bash "$q/experiments/link-serial-only/build-sdk-player-fixture.sh" "$kit/build/app.apk" "$out/player-host" 0
+    mkdir "$out/peer"
+    bash "$q/experiments/link-serial-only/build-android-a-fixtures.sh" "$out/peer"
+    echo 'PASS prepared two distinct disposable Android role APKs; no desktop peer or APK uploads'
+    exit 0
+fi
 export MGBA_SOURCE="$scratch/native/upstream" MGBA_PIC="$scratch/hostcore"
 cmake="$ANDROID_SDK_ROOT/cmake/3.22.1/bin/cmake"
 ninja="$ANDROID_SDK_ROOT/cmake/3.22.1/bin/ninja"

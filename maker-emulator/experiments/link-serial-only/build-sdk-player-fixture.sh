@@ -2,8 +2,9 @@
 set -euo pipefail
 : "${ANDROID_SDK_ROOT:?Set Android SDK root}"
 : "${GBA_LLVM:?Set Android NDK clang, lld and objcopy directory}"
-[[ $# == 2 ]] || { echo "Usage: $0 /absolute/QA-player-template.apk /new/absolute/output-directory" >&2; exit 2; }
-template="$1" out="$2"
+[[ $# == 2 || $# == 3 ]] || { echo "Usage: $0 /absolute/QA-player-template.apk /new/absolute/output-directory [role:0|1]" >&2; exit 2; }
+template="$1" out="$2" role="${3:-1}"
+[[ "$role" == 0 || "$role" == 1 ]] || exit 2
 [[ "$template" == /* && -f "$template" && "$out" == /* && ! -e "$out" ]] || exit 2
 cd "$(dirname "$0")"
 bt="$ANDROID_SDK_ROOT/build-tools/35.0.0"
@@ -25,11 +26,11 @@ java="${JAVA_BIN:-java}"
 "$java" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$bt/lib/apksigner.jar" -d "$scratch" \
     "$m"/{TemplateApk,PackageId}.java LinkFixtureApk.java
 id="$("$java" -cp "$scratch:$bt/lib/apksigner.jar" app.gbamaker.maker.LinkFixtureApk \
-    "$template" "$scratch/link-a-role1.gba" "$scratch/fixture.p12" "$scratch/link-role1-qa.apk")"
-"$bt/zipalign" -c -P 16 4 "$scratch/link-role1-qa.apk"
-"$bt/aapt2" dump badging "$scratch/link-role1-qa.apk" >"$scratch/fixture"
+    "$template" "$scratch/link-a-role$role.gba" "$scratch/fixture.p12" "$scratch/link-role$role-qa.apk")"
+"$bt/zipalign" -c -P 16 4 "$scratch/link-role$role-qa.apk"
+"$bt/aapt2" dump badging "$scratch/link-role$role-qa.apk" >"$scratch/fixture"
 grep -qF "package: name='$id'" "$scratch/fixture"
 mkdir "$out"
-cp -- "$scratch/link-role1-qa.apk" "$out/"
+cp -- "$scratch/link-role$role-qa.apk" "$out/"
 printf '%s\n' "$id/com.gitsnup.mgbaandroid.DirectActivity" >"$out/component.txt"
 echo "PASS isolated x86_64 fixture pack/sign/align; no release key or external ROM"

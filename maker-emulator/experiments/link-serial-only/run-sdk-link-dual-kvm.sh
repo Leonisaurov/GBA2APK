@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# On-demand local/CI lab only. Two fresh KVM AVDs, no uploads or network relay.
+set -euo pipefail
+cd "$(dirname "$0")"
+[[ ${MAKER_LINK_DUAL_QA:-} == 1 && $# == 1 ]] || {
+    echo 'Usage: MAKER_LINK_DUAL_QA=1 run-sdk-link-dual-kvm.sh /private/materials' >&2; exit 64; }
+: "${ANDROID_SDK_ROOT:?}"
+export ANDROID_SDK_ROOT="$(realpath "$ANDROID_SDK_ROOT")" ANDROID_HOME="$(realpath "$ANDROID_SDK_ROOT")"
+mat="$(realpath "$1")"
+[[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] || {
+    echo 'KVM preflight: inaccessible /dev/kvm; no dual AVD started' >&2; exit 78; }
+emu="$ANDROID_SDK_ROOT/emulator/emulator"
+adb="$ANDROID_SDK_ROOT/platform-tools/adb"
+avd="$(realpath "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager")"
+image="system-images;android-28;google_apis;x86_64"
+aapt="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2"
+[[ "$avd" == "$ANDROID_SDK_ROOT/cmdline-tools/"*/bin/avdmanager &&
+    -x "$avd" && -x "$emu" && -x "$adb" && -x "$aapt" &&
+    -s "$ANDROID_SDK_ROOT/system-images/android-28/google_apis/x86_64/system.img" ]] || {
+    echo 'Dual lab needs a physical isolated SDK cmdline-tools + Android 28 image' >&2; exit 78; }
+version="$("$emu" -version 2>&1 | sed -nE 's/.*[Ee]mulator version ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -1)"
+if [[ -z "$version" || "$(printf '%s\n' 36.5.0 "$version" | sort -V | head -1)" != 36.5.0 ]]; then
+    echo 'Shared Wi-Fi needs Android Emulator 36.5+; did not fall back to port forwarding' >&2; exit 78
+fi
+"$emu" -accel-check | grep -Eiq 'KVM.*(usable|installed)' || exit 78
+umask 077
+tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/maker-dual-link.XXXXXXXX")"
+declare -a pids=()
+declare -a serial=(emulator-5580 emulator-5582)
+cleanup(){
+    for i in "${!pids[@]}"; do
+        timeout 5 "$adb" -s "${serial[i]}" emu kill >/dev/null 2>&1 || kill "${pids[i]}" 2>/dev/null || true
+    done
+    for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+    rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+for role in 0 1; do
+    path="$mat/player"; [[ "$role" == 0 ]] && path="$mat/player-host"
+    "$aapt" dump badging "$path/link-role$role-qa.apk" >"$tmp/apk-$role"
+    grep -Eq "^package: name='app[.]gbamaker[.]game[.]g[0-9a-f]{16}'.* versionName='[0-9.]+-lab'" "$tmp/apk-$role" || {
+        echo 'Refusing any APK other than a -lab role fixture' >&2; exit 64; }
+done
+unset ANDROID_SDK_HOME
+export ANDROID_USER_HOME="$tmp/android-user" ANDROID_EMULATOR_HOME="$tmp/android-user"
+export ANDROID_AVD_HOME="$tmp/avd"
+mkdir "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+# Both AVDs share one emulator/netsim home and network stack but distinct data/ports.
+export ANDROID_EMULATOR_TMP_DIR="$tmp/emulator-tmp"
+mkdir "$ANDROID_EMULATOR_TMP_DIR"
+"$adb" start-server >/dev/null
+if "$adb" devices | awk '$1 ~ /^emulator-/{found=1} END{exit(!found)}'; then
+    echo 'Dual lab did not touch an already connected AVD' >&2; exit 78
+fi
+for i in 0 1; do
+    name="maker-dual-$BASHPID-$i"
+    if ! printf 'no\n' | "$avd" create avd -n "$name" -k "$image" >"$tmp/create-$i" 2>&1; then
+        tail -15 "$tmp/create-$i"; exit 78
+    fi
+    port="${serial[i]#emulator-}"
+    "$emu" -avd "$name" -port "$port" -accel on -no-window -no-snapshot -no-boot-anim -noaudio         -no-metrics -gpu swiftshader_indirect -memory 1536 -cores 2 -feature -Vulkan,WiFiPacketStream         >"$tmp/emulator-$i.log" 2>&1 &
+    pids[i]=$!
+done
+end=$((SECONDS+230))
+for i in 0 1; do
+    until [[ "$(timeout 4 "$adb" -s "${serial[i]}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; do
+        if ((SECONDS>=end)) || ! kill -0 "${pids[i]}" 2>/dev/null; then
+            echo "FAIL dual_boot: role $i did not boot within a shared KVM deadline"
+            tail -18 "$tmp/emulator-$i.log"; exit 1
+        fi
+        sleep 2
+    done
+    "$adb" -s "${serial[i]}" shell wm size 400x720
+    "$adb" -s "${serial[i]}" shell wm density 160
+    "$adb" -s "${serial[i]}" shell input keyevent 82
+    "$adb" -s "${serial[i]}" shell wm dismiss-keyguard || true
+    "$adb" -s "${serial[i]}" shell svc wifi enable
+done
+echo "PASS dual_boot: two disposable Android 28 AVDs, emulator $version"
+# Distinct IPs are checked before installing; give virtual DHCP bounded time.
+for i in 0 1; do
+    end=$((SECONDS+35))
+    while ! timeout 5 "$adb" -s "${serial[i]}" shell ip -o -4 addr show dev wlan0 | grep -Eq 'inet 10[.]0[.]2[.]'; do
+        if ((SECONDS>=end)); then echo "FAIL shared_wifi: role $i never got WLAN DHCP"; exit 78; fi
+        sleep 2
+    done
+done
+timeout 430 python3 -B sdk-link-dual.py --adb "$adb" --host-serial "${serial[0]}" \
+    --guest-serial "${serial[1]}" --materials "$mat" --private "$tmp"

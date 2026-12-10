@@ -1,6 +1,14 @@
 name: Maker Link SDK lab (manual, no artifacts)
 on:
   workflow_dispatch:
+    inputs:
+      topology:
+        description: Synthetic Link acceptance topology (no uploads)
+        type: choice
+        options:
+          - android-desktop
+          - two-android-wifi
+        default: android-desktop
 permissions:
   contents: read
 concurrency:
@@ -44,7 +52,9 @@ jobs:
           test -f "$sdk/platforms/android-35/android.jar"
           test -s "$sdk/system-images/android-28/google_apis/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
-      - name: Verify one synthetic APK against the native TLS peer
+      - name: Verify selected synthetic Link topology
+        env:
+          LINK_TOPOLOGY: ${{ inputs.topology }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
@@ -54,5 +64,15 @@ jobs:
           lab="$(mktemp -d "$RUNNER_TEMP/maker-link-job.XXXXXXXX")"
           trap 'rm -rf -- "$lab"' EXIT
           scripts=maker-emulator/experiments/link-serial-only
-          bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
-          bash "$scripts/run-sdk-link-kvm.sh" "$lab/materials/player" "$lab/materials/peer"
+          case "$LINK_TOPOLOGY" in
+            android-desktop)
+              bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
+              bash "$scripts/run-sdk-link-kvm.sh" "$lab/materials/player" "$lab/materials/peer"
+              ;;
+            two-android-wifi)
+              export MAKER_LINK_DUAL_QA=1
+              bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
+              bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials"
+              ;;
+            *) echo 'Unsupported disposable Link lab topology' >&2; exit 64 ;;
+          esac

@@ -61,3 +61,24 @@ The host-only contract tests (without starting an AVD) are run with
 **python3 -B check-sdk-link-lab.py**. A headless Linux loopback test and a
 green AVD result, even when both pass, do not establish two physical
 Android phones, Bluetooth, direct USB, or commercial game compatibility.
+
+
+## Optional two-Android direct virtual Wi-Fi topology
+
+Run the manual workflow with `topology=two-android-wifi` or set both
+`MAKER_LINK_KVM_QA=1` and `MAKER_LINK_DUAL_QA=1`, run
+`prepare-sdk-link-kvm.sh /private/materials`, and then
+`run-sdk-link-dual-kvm.sh /private/materials`. Use an empty disposable KVM
+runner and Android Emulator 36.5+; see
+[Android's shared Wi-Fi and legacy isolation documentation](https://developer.android.com/studio/run/emulator-networking-interconnect).
+
+Both AVDs boot fresh with API 28. The gate requires distinct `wlan0`
+addresses and the Android host's unchanged invitation for its real WLAN
+IP: no loopback alias as destination, port forwarding, native desktop peer,
+or relay. It uses both exact authored fixture APKs, confirms the host ACCEPT
+and guest's Android TCP/TLS logs, and requires simultaneous blue→amber→green
+acceptance from the two game instances with two separate A gestures.
+Token content, key, ROM, APK, screenshots and raw logcat are not uploaded.
+If shared WLAN provisioning fails, the run stops; it must not be marked a
+transport success. Even a green result establishes only Android emulated
+Wi-Fi, not physical devices, Bluetooth, USB, or a commercial ROM.

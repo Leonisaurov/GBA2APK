@@ -117,17 +117,19 @@ def same_input(nodes, app, expected):
     return len(fields)==1 and fields[0].get("text")==expected
 
 
-def apk_gate(apk, component_path, peer):
-    expected = (peer/"link-a-role1.gba").read_bytes()
+def apk_gate(apk, component_path, peer, role=1):
+    if role not in (0,1):
+        raise Fail("unrecognized authored Link role")
+    expected = (peer/f"link-a-role{role}.gba").read_bytes()
     app, slash, cls = component_path.read_text().strip().partition("/")
     if not PACKAGE.fullmatch(app) or not slash or cls!="com.gitsnup.mgbaandroid.DirectActivity":
         raise Fail("unexpected component for an authored Link fixture")
     if not app.endswith(hashlib.sha256(expected).hexdigest()[:16]):
-        raise Fail("component does not bind the exact authored role-1 bytes")
+        raise Fail("component does not bind the exact authored role bytes")
     with zipfile.ZipFile(apk) as image:
         games = [n for n in image.namelist() if n.lower().endswith((".gba",".agb",".gb",".gbc",".sav",".key",".p12",".jks",".pem",".keystore",".state"))]
         if games!=["assets/game.gba"] or image.getinfo(games[0]).file_size!=len(expected) or image.read(games[0])!=expected:
-            raise Fail("APK must contain only the exact authored role-1 fixture, no save/key")
+            raise Fail("APK must contain only the exact authored role fixture, no save/key")
     return app, app+"/"+cls
 
 
