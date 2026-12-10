@@ -119,6 +119,62 @@ final class CheatSheet {
             return view;
         }
     }
+    static final class SavedRow {
+        final long id;
+        final String name,detail;
+        final boolean checked;
+        SavedRow(long id,String name,String detail,boolean checked){
+            this.id=id;this.name=name;this.detail=detail;this.checked=checked;
+        }
+    }
+    static final class SavedRows extends BaseAdapter {
+        final CheatSheet sheet;
+        java.util.List<SavedRow> rows=java.util.Collections.emptyList();
+        java.util.function.BiConsumer<Long,Boolean> toggle;
+        java.util.function.LongConsumer edit;
+        SavedRows(CheatSheet sheet){this.sheet=sheet;}
+        void set(java.util.List<SavedRow> rows){this.rows=rows;notifyDataSetChanged();}
+        @Override public int getCount(){return rows.size();}
+        @Override public Object getItem(int i){return rows.get(i);}
+        @Override public long getItemId(int i){return rows.get(i).id;}
+        @Override public boolean hasStableIds(){return true;}
+        @Override public View getView(int i,View recycled,ViewGroup parent){
+            SavedRowView view=recycled instanceof SavedRowView?(SavedRowView)recycled:new SavedRowView(sheet);
+            SavedRow row=rows.get(i);
+            view.name.setText(row.name);view.detail.setText(row.detail);
+            view.check.setContentDescription(row.name);
+            view.check.setChecked(row.checked);
+            view.check.setOnClickListener(v->{
+                // A tap requests the change, but only the owner thread can confirm it.
+                if(toggle!=null)toggle.accept(row.id,!view.check.isChecked());
+            });
+            view.edit.setContentDescription("Editar "+row.name);
+            view.edit.setOnClickListener(v->{if(edit!=null)edit.accept(row.id);});
+            return view;
+        }
+    }
+    private static final class SavedRowView extends LinearLayout {
+        final CheckBox check;
+        final TextView name,detail;
+        final Button edit;
+        SavedRowView(CheatSheet sheet){
+            super(sheet.host);setGravity(Gravity.CENTER_VERTICAL);setMinimumHeight(sheet.dp(48));
+            check=new CheckBox(sheet.host){
+                @Override public void toggle(){/* No optimistic state or accessibility announcement. */}
+                @Override public CharSequence getAccessibilityClassName(){return CheckBox.class.getName();}
+            };
+            check.setGravity(Gravity.CENTER);
+            check.setButtonTintList(ColorStateList.valueOf(ACCENT));
+            check.setMinWidth(sheet.dp(48));check.setMinHeight(sheet.dp(48));
+            addView(check,new LayoutParams(sheet.dp(48),-2));
+            LinearLayout words=new LinearLayout(sheet.host);words.setOrientation(VERTICAL);
+            words.setPadding(0,sheet.dp(6),sheet.dp(8),sheet.dp(6));
+            name=sheet.text("",15,TEXT);detail=sheet.text("",12,SECONDARY);
+            words.addView(name);words.addView(detail);addView(words,new LayoutParams(0,-2,1));
+            edit=sheet.button("Editar",()->{});
+            addView(edit,new LayoutParams(-2,-2));
+        }
+    }
     private static final class RowView extends LinearLayout implements Checkable {
         final TextView name,details,check;
         private boolean checked;

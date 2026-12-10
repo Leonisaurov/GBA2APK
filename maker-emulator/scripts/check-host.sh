@@ -26,3 +26,7 @@ done
 bash player/native/tests/check-direct-lan.sh
 
 bash player/native/tests/check-secondary-menu.sh
+
+"$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$OUT" -d "$OUT" \
+  "$P/LiveCheatSlots.java" tests/app/com/gitsnup/mgbaandroid/LiveCheatSlotsTest.java
+"$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.LiveCheatSlotsTest

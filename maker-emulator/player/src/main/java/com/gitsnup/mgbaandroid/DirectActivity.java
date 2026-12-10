@@ -372,17 +372,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
         for(int i=0;i<slots.length;i++)if(slots[i]==id)return i;
         return -1;
     }
-    private int freeActiveSlot(){
-        for(int i=0;i<ownerActiveCheats.length;i++)if(ownerActiveCheats[i]==0)return i;
-        return -1;
-    }
     private void stopActiveCheat(long id){
-        int slot=activeSlot(ownerActiveCheats,id);
-        if(slot>=0){
-            nativeCheat(core,slot,0,null,false);
-            ownerActiveCheats[slot]=0;
+        if(LiveCheatSlots.change(ownerActiveCheats,id,false,
+            (slot,enable)->nativeCheat(core,slot,0,null,enable))==0)
             activeCheats=ownerActiveCheats.clone();
-        }
     }
     private String savedCheatQuery="";
     private boolean savedCheatFilterOpen;
@@ -393,7 +386,6 @@ public final class DirectActivity extends Activity implements InputManager.Input
         CheatSheet sheet=new CheatSheet(this,"Trucos",this::showSaveMenu);
         if(savedCheats==null){cheatMessage("No pude leer la biblioteca de trucos. No se sobrescribió el archivo.");return;}
         final java.util.List<StoredCheats.Entry> entries=savedCheats.entries();
-        final long[] running=activeCheats;
         LinearLayout actions=new LinearLayout(this);
         sheet.options.addView(actions,new LinearLayout.LayoutParams(-1,-2));
         sheet.appendAction(actions,sheet.button("Buscar",()->{sheet.dialog.dismiss();chooseCheatProvider();}));
@@ -404,9 +396,18 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(hasCheatResultDraft())sheet.appendAction(actions,sheet.button("Resultados",()->{
             sheet.dialog.dismiss();reopenCheatResults();
         }));
-        CheatSheet.Rows adapter=new CheatSheet.Rows(sheet,false);
+        CheatSheet.SavedRows adapter=new CheatSheet.SavedRows(sheet);
+        sheet.list.setItemsCanFocus(true);
         sheet.list.setAdapter(adapter);
-        final java.util.ArrayList<StoredCheats.Entry> visible=new java.util.ArrayList<>();
+        final TextView feedback=sheet.text("",13,CheatSheet.ACCENT);
+        feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        feedback.setVisibility(View.GONE);
+        sheet.options.addView(feedback,new LinearLayout.LayoutParams(-1,-2));
+        java.util.function.Consumer<String> explain=text->{
+            if(!sheet.dialog.isShowing()){if(!text.isEmpty())cheatMessage(text);return;}
+            feedback.setText(text);
+            feedback.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);
+        };
         final EditText query=new EditText(this);
         query.setSingleLine(true);query.setTextSize(14);query.setMinHeight(sheet.dp(48));
         query.setTextColor(CheatSheet.TEXT);query.setHintTextColor(CheatSheet.SECONDARY);
@@ -435,23 +436,29 @@ public final class DirectActivity extends Activity implements InputManager.Input
         });
         Runnable refresh=()->{
             savedCheatQuery=query.getText().toString();
-            visible.clear();
-            java.util.ArrayList<CheatSheet.Row> rows=new java.util.ArrayList<>();
+            long[] running=activeCheats;
+            java.util.ArrayList<CheatSheet.SavedRow> rows=new java.util.ArrayList<>();
             for(StoredCheats.Entry e:entries){
-                String state=activeSlot(running,e.id)>=0?"Activo":"Apagado";
+                boolean checked=activeSlot(running,e.id)>=0;
+                String state=checked?"Activo":"Apagado";
                 String source=e.source.isEmpty()?"Local":e.source;
                 if(!CheatBatch.matchesText(e.name+" "+source+" "+state,savedCheatQuery))continue;
-                visible.add(e);rows.add(new CheatSheet.Row(e.name,state+" · "+source));
+                rows.add(new CheatSheet.SavedRow(e.id,e.name,state+" · "+source,checked));
             }
             sheet.empty.setText(entries.isEmpty()?"Aún no hay trucos guardados.":"No hay trucos guardados con ese filtro.");
             adapter.set(rows);
         };
         watchCheatQuery(query,refresh);
-        sheet.list.setOnItemClickListener((p,v,i,id)->{
-            if(i>=visible.size())return;
-            long entry=visible.get(i).id;
-            sheet.dialog.dismiss();chooseCheat(entry);
-        });
+        adapter.toggle=(id,enabled)->{
+            StoredCheats.Entry entry=savedCheats==null?null:savedCheats.get(id);
+            if(entry==null){explain.accept("El truco ya no está guardado.");return;}
+            toggleSavedCheat(entry,enabled,explain,refresh);
+        };
+        adapter.edit=id->{
+            if(cheatBatchBusy){explain.accept("Espera a que termine el cambio.");return;}
+            if(linkControlsLocked()){explain.accept("Los trucos no están disponibles durante Link.");return;}
+            sheet.dialog.dismiss();editCheat(id);
+        };
         sheet.adjustForInput(filters,actions,query,()->finishCheatTyping(sheet,query));
         refresh.run();sheet.show();
     }
@@ -902,46 +909,37 @@ public final class DirectActivity extends Activity implements InputManager.Input
             });
         }))cheatBatchBusy=false;
     }
-    private void chooseCheat(long id){
-        StoredCheats.Entry entry=savedCheats==null?null:savedCheats.get(id);
-        if(entry==null)return;
-        boolean enabled=activeSlot(activeCheats,id)>=0;
-        new AlertDialog.Builder(this).setTitle(entry.source.isEmpty()?entry.name:entry.name+" · "+entry.source)
-            .setItems(new String[]{enabled?"Apagar":"Activar","Editar"},(dialog,choice)->{
-                if(choice==1){editCheat(id);return;}
-                if(enabled)toggleSavedCheat(entry,false);
-                else new AlertDialog.Builder(this).setTitle("¿Activar «"+entry.name+"»?")
-                    .setMessage("Los trucos pueden cambiar tu partida. Desactivarlos no deshace sus efectos.")
-                    .setNegativeButton("Dejar apagado",null).setPositiveButton("Activar",(d,w)->toggleSavedCheat(entry,true)).show();
-            }).setNegativeButton("Volver",(d,w)->showCheats()).setOnCancelListener(d->showCheats()).show();
-    }
     private void cheatMessage(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-    private void toggleSavedCheat(StoredCheats.Entry entry,boolean enable){
-        if(cheatBatchBusy||linkControlsLocked())return;
+    // Enablement is session-only. This action never rewrites the saved cheat library.
+    private void toggleSavedCheat(StoredCheats.Entry entry,boolean enable,
+                                  java.util.function.Consumer<String> explain,Runnable refresh){
+        if(linkControlsLocked()){explain.accept("Los trucos no están disponibles durante Link.");refresh.run();return;}
+        if(cheatBatchBusy){explain.accept("Espera a que termine el cambio.");return;}
+        if(queue==null||closed){explain.accept("El juego no está abierto.");return;}
+        explain.accept("");
         cheatBatchBusy=true;
         if(!queue.post(()->{
             int result=-1;
-            if(!closed&&core!=0&&!linkControlsLocked()){
-                int slot=activeSlot(ownerActiveCheats,entry.id);
-                if(enable){
-                    if(slot<0)slot=freeActiveSlot();
-                    if(slot<0)result=-50;
-                    else {
-                        result=nativeCheat(core,slot,entry.format,entry.codes,true);
-                        if(result==0){ownerActiveCheats[slot]=entry.id;activeCheats=ownerActiveCheats.clone();}
-                    }
-                }else{stopActiveCheat(entry.id);result=0;}
+            if(linkControlsLocked())result=-51;
+            else if(!closed&&core!=0){
+                result=LiveCheatSlots.change(ownerActiveCheats,entry.id,enable,(slot,on)->
+                    nativeCheat(core,slot,on?entry.format:0,on?entry.codes:null,on));
+                if(result==0)activeCheats=ownerActiveCheats.clone();
             }
             final int outcome=result;
             runOnUiThread(()->{
                 cheatBatchBusy=false;
                 if(isFinishing()||isDestroyed())return;
-                if(outcome==0)cheatMessage(enable?"Truco activo":"Truco apagado");
-                else if(outcome==-50)cheatMessage("Hay 16 trucos activos. Apaga uno antes de activar otro; puedes guardar más apagados.");
-                else cheatMessage("No se pudo cambiar el truco");
-                if(!linkControlsLocked())showCheats();
+                if(linkControlsLocked()||outcome==-51)explain.accept("Los trucos no están disponibles durante Link.");
+                else if(outcome==LiveCheatSlots.FULL)explain.accept("Hay 16 trucos activos. Apaga uno para activar otro.");
+                else if(outcome!=0)explain.accept("No se pudo cambiar el truco.");
+                else explain.accept("");
+                refresh.run();
             });
-        }))cheatBatchBusy=false;
+        })){
+            cheatBatchBusy=false;
+            explain.accept("El juego no está abierto.");
+        }
     }
     private void editCheat(long id){
         final StoredCheats.Entry entry=savedCheats==null?null:savedCheats.get(id);
