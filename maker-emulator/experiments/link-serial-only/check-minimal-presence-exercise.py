@@ -57,11 +57,14 @@ class FakeAdb:
                 self.mark(who,"PRESENCE_EXPIRED")
                 self.views[who]="home"
 
+    def package_for(self,who):
+        return APP
+
     def node(self,who,path,kind,text,resource="",tap=False):
         y=(len(self.touchmap)+1)*24
         # Unique vertical point for every instantiated node, including non-buttons.
         node=ET.SubElement(path,"node",{"bounds":f"[10,{y}][134,{y+18}]",
-            "package":APP,"class":"android.widget."+kind,"text":text,"resource-id":resource,
+            "package":self.package_for(who),"class":"android.widget."+kind,"text":text,"resource-id":resource,
             "clickable":str(tap).lower(),"enabled":"true"})
         self.touchmap[lab.center(node)]=text
         return node
@@ -151,6 +154,77 @@ class FakeAdb:
         return subprocess.CompletedProcess(cmd,0,stdout,b"")
 
 
+class PlayerAdb(FakeAdb):
+    APPS=("app.gbamaker.game.g0001020304050607","app.gbamaker.game.g08090a0b0c0d0e0f")
+
+    def __init__(self,auto_game=False):
+        super().__init__()
+        self.auto_game=auto_game
+        self.game=[["APP_READY","CORE_OPEN","FIXTURE_BLUE_IN_CANVAS"] for _ in ROLE]
+
+    def package_for(self,who):return self.APPS[who]
+
+    def xml(self,who):
+        state=self.views[who]
+        if state not in ("home","toolbar","options","editor","saves"):return super().xml(who)
+        self.touchmap={}
+        tree=ET.Element("hierarchy")
+        node=lambda k,label,rid="",tap=False:self.node(who,tree,k,label,rid,tap)
+        if state=="home":node("Button","Menú del juego",tap=True)
+        elif state=="toolbar":
+            node("Button","Cerrar menú del juego",tap=True)
+            node("Button","Link",tap=True);node("Button","Partidas",tap=True)
+        elif state=="options":
+            node("TextView",p.TITLE)
+            node("Button","VOLVER","android:id/button2",True)
+            node("Button","DESACTIVAR LINK","android:id/button3",True)
+            items=node("ListView","")
+            for label in p.OPTIONS:self.node(who,items,"TextView",label)
+        elif state=="editor":
+            node("TextView","Pega la invitación")
+            node("Button","VOLVER","android:id/button2",True)
+            node("Button","UNIRME","android:id/button1",True)
+        elif state=="saves":
+            node("Button","Cerrar Partidas",tap=True)
+            node("Button","Guardar rápido",tap=True)
+        return ET.tostring(tree,encoding="utf-8")
+
+    def tapped(self,who,xy):
+        self.xml(who);action=self.touchmap[xy];state=self.views[who]
+        if state not in ("home","toolbar","options","editor","saves"):
+            super().tapped(who,xy)
+            if state=="ask" and action=="CANCELAR":self.game[who].append("PRESENCE_CONSENT_CANCEL")
+            if self.auto_game and state=="confirm" and action=="ACEPTAR":
+                self.game[0].append("ATTEMPT_STARTED")
+            return
+        self.touch.append((who,state,action))
+        if state=="home" and action=="Menú del juego":self.views[who]="toolbar"
+        elif state=="toolbar" and action=="Link":self.views[who]="options"
+        elif state=="toolbar" and action=="Partidas":self.views[who]="saves"
+        elif state=="options" and action=="Buscar personas":
+            self.views[who]="search"
+            self.browsed_when_host_was_home=self.views[0]=="home"
+            self.end[who]=self.t+60
+            self.mark(who,"SEARCH_CLICK");self.mark(who,"NSD_DISCOVERY_ACTIVE")
+        elif state=="options" and action=="Mostrarme disponible":
+            self.views[who]="ask";self.mark(who,"ANNOUNCE_CLICK")
+            self.game[who].append("PRESENCE_CONSENT_OPEN")
+        elif state=="options" and action=="Pegar invitación":self.views[who]="editor"
+        elif state=="editor" and action=="VOLVER":self.views[who]="home"
+        elif state=="saves" and action=="Guardar rápido":
+            self.game[who].append("QUICK_STATE_PERSISTED");self.views[who]="home"
+        else:raise AssertionError((who,state,action))
+
+    def invoke(self,cmd,**kw):
+        who=ROLE.index(cmd[2]);args=cmd[3:]
+        if args[:2]==["shell","dumpsys"]:
+            component=self.APPS[who]+"/com.gitsnup.mgbaandroid.DirectActivity"
+            return subprocess.CompletedProcess(cmd,0,f"mCurrentFocus=Window{{1cd u0 {component}}}\n".encode(),b"")
+        if args==["logcat","-d","-v","raw","-s","MakerLinkLab:I"]:
+            return subprocess.CompletedProcess(cmd,0,"\n".join(self.game[who]).encode(),b"")
+        return super().invoke(cmd,**kw)
+
+
 class CompleteExercise(unittest.TestCase):
     def exercise(self,sim,fail=None):
         self.lines=[]
@@ -179,6 +253,41 @@ class CompleteExercise(unittest.TestCase):
                          "minimal_presence_accept","minimal_presence_expiry"):
             self.assertIn(expected,out)
         self.assertNotIn("Jugador",out)
+
+    def full_player(self,sim,failure=None):
+        from types import SimpleNamespace
+        runner=runpy.run_path(str(Path(__file__).with_name("sdk-link-dual.py")))
+        api=SimpleNamespace(**runner)
+        self.lines=[]
+        with TemporaryDirectory() as tmp, patch.object(subprocess,"run",side_effect=sim.invoke), \
+             patch.object(unit["time"],"monotonic",side_effect=sim.now), \
+             patch.object(unit["time"],"sleep",side_effect=sim.advance), \
+             patch.object(api.lab,"step",side_effect=self.lines.append):
+            paths=[Path(tmp)/str(i) for i in range(2)]
+            for path in paths:path.mkdir()
+            devices=[api.lab.Device("fake-adb",ROLE[i],paths[i]) for i in range(2)]
+            try:
+                if failure:
+                    with self.assertRaisesRegex(api.lab.Fail,failure):unit["run_player"](api,devices,sim.APPS)
+                else:unit["run_player"](api,devices,sim.APPS)
+            finally:
+                unit["run_player"].__globals__["lab"]=lab
+
+    def test_shared_flow_drives_two_actual_player_adapters_and_manual_solo(self):
+        sim=PlayerAdb()
+        self.full_player(sim)
+        self.assertEqual(sim.callbacks,["rechazar","aceptar"])
+        self.assertEqual(sim.views,["home","home"])
+        self.assertTrue(all("QUICK_STATE_PERSISTED" in stream for stream in sim.game))
+        self.assertEqual(sum(x[1:] == ("options","Pegar invitación") for x in sim.touch),2)
+        self.assertTrue(any("player_presence_manual" in line for line in self.lines))
+        self.assertTrue(any("player_presence_solo" in line for line in self.lines))
+
+    def test_player_nearby_accept_cannot_be_reported_green_if_game_was_started(self):
+        sim=PlayerAdb(auto_game=True)
+        self.full_player(sim,"accept-handoff.*game_transport_ATTEMPT_STARTED")
+        self.assertFalse(any("player_presence_manual" in line for line in self.lines))
+        self.assertFalse(any("QUICK_STATE_PERSISTED" in stream for stream in sim.game))
 
     def test_live_browser_negative_control_is_distinct_from_expiry(self):
         sim=FakeAdb(inverse_absent=True)

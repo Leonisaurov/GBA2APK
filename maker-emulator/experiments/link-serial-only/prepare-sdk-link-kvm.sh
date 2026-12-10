@@ -52,6 +52,14 @@ cp -- "$q/player/src/main/AndroidManifest.xml" "$kit/"
 cp -a "$q/player/src/main/java/." "$kit/src/"
 # Only Android compilation sees Android logging; the JVM peer uses pristine shared TLS.
 cp "$q/experiments/link-serial-only/LinkLabTlsTrace.java" "$kit/src/com/gitsnup/mgbaandroid/"
+# Player presence integration reuses the same observation-only markers
+# as the plain Activity probe. Instrument only the disposable overlay.
+if [[ ${MAKER_LINK_DUAL_PLAYER_AOSP:-0} == 1 ]]; then
+    package_dir="$kit/src/com/gitsnup/mgbaandroid"
+    cp "$q/experiments/link-serial-only/LinkPresenceLabTrace.java" "$package_dir/"
+    python3 -B "$q/experiments/link-serial-only/instrument-sdk-minimal-presence.py" \
+        "$package_dir/DirectLanPresencePanel.java" "$package_dir/DirectLanRequest.java" --player
+fi
 # Lab and candidate use the same host-key implementation; no key-profile override.
 python3 -B "$q/experiments/link-serial-only/instrument-sdk-link-lab.py" "$kit/src/com/gitsnup/mgbaandroid"
 cp -a "$q/player/src/main/res/." "$kit/res/"

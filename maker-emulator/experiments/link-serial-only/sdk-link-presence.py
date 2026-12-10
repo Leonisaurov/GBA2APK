@@ -35,10 +35,19 @@ def list_item(nodes,app,label):
     return all_matches[0] if len(all_matches)==1 else None
 
 
+def exact_native_button(nodes,app,label,button_id):
+    matches=[n for n in nodes if n.get("package")==app and n.get("resource-id")==button_id and
+             n.get("class")=="android.widget.Button" and n.get("clickable")=="true" and
+             n.get("enabled")=="true" and n.get("text","").casefold()==label.casefold()]
+    return matches[0] if len(matches)==1 else None
+
+
 def idle(nodes,app):
     return (unique(nodes,app,TITLE) is not None and
-            unique(nodes,app,"Volver",True) is not None and
-            unique(nodes,app,"Desactivar Link",True) is not None and
+            (exact_native_button(nodes,app,"Volver","android:id/button2") is not None or
+             unique(nodes,app,"Volver",True) is not None) and
+            (exact_native_button(nodes,app,"Desactivar Link","android:id/button3") is not None or
+             unique(nodes,app,"Desactivar Link",True) is not None) and
             all(list_item(nodes,app,label) is not None for label in OPTIONS))
 
 

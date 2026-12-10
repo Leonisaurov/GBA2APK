@@ -69,11 +69,11 @@ def modal_role(label):
     return None
 
 
-def owner_button(nodes,owners,title,label,list_item=False):
-    if owners!="player" or presence.unique(nodes,APP,title) is None:return None
+def owner_button(nodes,owners,title,label,list_item=False,app=APP):
+    if owners!="player" or presence.unique(nodes,app,title) is None:return None
     if list_item:
-        return presence.list_item(nodes,APP,label) if title==presence.SEARCH and presence.ALIASES.fullmatch(label) else None
-    if title==HOME:return presence.unique(nodes,APP,label,True) if label in ("Mostrarme disponible","Buscar personas") else None
+        return presence.list_item(nodes,app,label) if title==presence.SEARCH and presence.ALIASES.fullmatch(label) else None
+    if title==HOME:return presence.unique(nodes,app,label,True) if label in ("Mostrarme disponible","Buscar personas") else None
     allowed={presence.SEARCH:("Cerrar",),presence.ASK:("Cancelar","Disponible"),
              presence.ACCEPT:("Rechazar","Aceptar"),
              presence.ACCEPTED:("Cerrar","Pegar invitación","Crear invitación")}
@@ -81,11 +81,11 @@ def owner_button(nodes,owners,title,label,list_item=False):
         return None
     role=modal_role(label)
     if role is None:return None
-    return android_button(nodes,label,role)
+    return android_button(nodes,label,role,app)
 
 
-def android_button(nodes,label,role):
-    matches=[n for n in nodes if n.get("package")==APP and n.get("resource-id")==role and
+def android_button(nodes,label,role,app=APP):
+    matches=[n for n in nodes if n.get("package")==app and n.get("resource-id")==role and
              n.get("class")=="android.widget.Button" and n.get("clickable")=="true" and
              n.get("enabled")=="true" and n.get("text","").casefold()==label.casefold()]
     return matches[0] if len(matches)==1 else None
@@ -130,9 +130,10 @@ class StableInitialView:
 
 
 class Peer:
-    def __init__(self,device,role):
+    def __init__(self,device,role,app=APP):
         self.d=device
         self.role=role
+        self.app=app
         self.stage="initial"
         self.start_state=("unknown","unknown","empty",0)
 
@@ -157,25 +158,25 @@ class Peer:
         self.no_handoff()
 
     def owned_sample(self):
-        if dual["active_focus"](self.d,APP) not in ("game","app-window"):return []
+        if dual["active_focus"](self.d,self.app) not in ("game","app-window"):return []
         nodes=self.d.dump()
-        if dual["ui_owner"](nodes,APP)!="player" or dual["active_focus"](self.d,APP) not in ("game","app-window"):
+        if dual["ui_owner"](nodes,self.app)!="player" or dual["active_focus"](self.d,self.app) not in ("game","app-window"):
             return []
         return nodes
 
     def get(self,prompt,label=None,*,items=False):
         nodes=self.owned_sample()
         if not nodes:return None
-        if label is None:return presence.unique(nodes,APP,prompt)
-        match=owner_button(nodes,"player",prompt,label,items)
+        if label is None:return presence.unique(nodes,self.app,prompt)
+        match=owner_button(nodes,"player",prompt,label,items,self.app)
         # Both choices must be visible before handling an approval; a
         # stale or partially redrawn alert cannot authorize a touch.
         if prompt==presence.ACCEPT and label in ("Aceptar","Rechazar"):
             other="Aceptar" if label=="Rechazar" else "Rechazar"
-            if owner_button(nodes,"player",prompt,other) is None:return None
+            if owner_button(nodes,"player",prompt,other,app=self.app) is None:return None
         if prompt==presence.ACCEPTED and label in ("Crear invitación","Pegar invitación"):
             other="Crear invitación" if label=="Pegar invitación" else "Pegar invitación"
-            if owner_button(nodes,"player",prompt,other) is not None:return None
+            if owner_button(nodes,"player",prompt,other,app=self.app) is not None:return None
         return match
 
     def see(self,prompt,label=None,seconds=18):
@@ -185,14 +186,14 @@ class Peer:
     def tap(self,prompt,label,seconds=18,items=False):
         node=lab.wait(f"presence probe role {self.role}: actionable selector unavailable "+
                       ("peer row" if items else label),lambda:self.get(prompt,label,items=items),seconds)
-        if dual["active_focus"](self.d,APP) not in ("game","app-window"):
+        if dual["active_focus"](self.d,self.app) not in ("game","app-window"):
             raise lab.Fail(f"presence probe role {self.role}: lost app focus before action; no tap sent")
         self.d.tap(*lab.center(node))
 
     def alias(self):
         nodes=self.owned_sample()
-        if presence.unique(nodes,APP,presence.VISIBLE) is None:return None
-        aliases={n.get("text") for n in nodes if n.get("package")==APP and presence.ALIASES.fullmatch(n.get("text",""))}
+        if presence.unique(nodes,self.app,presence.VISIBLE) is None:return None
+        aliases={n.get("text") for n in nodes if n.get("package")==self.app and presence.ALIASES.fullmatch(n.get("text",""))}
         return next(iter(aliases)) if len(aliases)==1 else None
 
     def phases(self):
@@ -206,9 +207,15 @@ class Peer:
             return True if any(name==marker for name,_ in now[len(start):]) else None
         lab.wait(f"presence role {self.role}: fresh {marker} callback not observed",check,18)
 
+    def open_option(self,label):
+        self.tap(HOME,label)
+
+    def is_home(self,nodes):
+        return presence.unique(nodes,self.app,HOME) is not None
+
     def announce(self):
         before=self.phases()
-        self.tap(HOME,"Mostrarme disponible")
+        self.open_option("Mostrarme disponible")
         self.tap(presence.ASK,"Disponible")
         opened=time.monotonic()
         alias=lab.wait("probe host advertisement dialog unavailable",self.alias,12)
@@ -217,7 +224,7 @@ class Peer:
 
     def browse(self):
         before=self.phases()
-        self.tap(HOME,"Buscar personas")
+        self.open_option("Buscar personas")
         self.see(presence.SEARCH,"Cerrar")
         self.await_new_phase(before,"NSD_DISCOVERY_ACTIVE")
 
@@ -229,9 +236,9 @@ class Peer:
     def await_peer(self,alias):
         def observe():
             nodes=self.owned_sample()
-            found=owner_button(nodes,"player",presence.SEARCH,alias,True)
+            found=owner_button(nodes,"player",presence.SEARCH,alias,True,self.app)
             if found is not None:return "seen"
-            if presence.unique(nodes,APP,HOME) is not None:
+            if self.is_home(nodes):
                 return "browser-ended"
             return None
         try:return lab.wait("independent order did not show peer row",observe,23)
@@ -239,18 +246,18 @@ class Peer:
 
     def order_summary(self,alias,outcome):
         nodes=self.owned_sample()
-        view=("peer-row" if owner_button(nodes,"player",presence.SEARCH,alias,True) is not None else
-              "browser" if owner_button(nodes,"player",presence.SEARCH,"Cerrar") is not None else
-              "home" if presence.unique(nodes,APP,HOME) is not None else "unverified")
+        view=("peer-row" if owner_button(nodes,"player",presence.SEARCH,alias,True,self.app) is not None else
+              "browser" if owner_button(nodes,"player",presence.SEARCH,"Cerrar",app=self.app) is not None else
+              "home" if self.is_home(nodes) else "unverified")
         return classify_order(outcome,self.order_tail("SEARCH_CLICK"),view)
 
     def close_order_surface(self,alias,advertiser):
         nodes=self.owned_sample()
         title=alias if advertiser else presence.SEARCH
-        if presence.unique(nodes,APP,HOME) is not None:
+        if self.is_home(nodes):
             self.original_surface()
             return
-        if advertiser and presence.unique(nodes,APP,presence.VISIBLE) is None:
+        if advertiser and presence.unique(nodes,self.app,presence.VISIBLE) is None:
             raise lab.Fail("order cleanup refused an unknown advertiser window")
         self.tap(title,"Cerrar") if not advertiser else self.close_advertisement(alias)
         self.original_surface()
@@ -260,11 +267,11 @@ class Peer:
         # advertiser-only body and exact native negative button.
         def control():
             nodes=self.owned_sample()
-            if presence.unique(nodes,APP,alias) is None or presence.unique(nodes,APP,presence.VISIBLE) is None:
+            if presence.unique(nodes,self.app,alias) is None or presence.unique(nodes,self.app,presence.VISIBLE) is None:
                 return None
-            return android_button(nodes,"Cerrar","android:id/button2")
+            return android_button(nodes,"Cerrar","android:id/button2",self.app)
         button=lab.wait("advertiser-only dialog close control missing",control,15)
-        if dual["active_focus"](self.d,APP) not in ("game","app-window"):
+        if dual["active_focus"](self.d,self.app) not in ("game","app-window"):
             raise lab.Fail("lost advertiser focus before close; no tap sent")
         self.d.tap(*lab.center(button))
 
@@ -274,7 +281,7 @@ class Peer:
 
     def no_handoff(self):
         nodes=self.d.dump()
-        if any(n.get("package")==APP and n.get("text","").startswith("Handoff explícito") for n in nodes):
+        if any(n.get("package")==self.app and n.get("text","").startswith("Handoff explícito") for n in nodes):
             raise lab.Fail("presence unexpectedly activated the manual handoff callback")
 
 
@@ -308,34 +315,37 @@ def order_trial(host,guest,order):
     return summary
 
 
-def exercise(host,guest):
+def exercise(host,guest,audit=lambda _stage:None):
     # Independent negative: don't reuse the old browser's 60s lease for the
     # real request. Opening/dismissing consent itself must not advertise.
     guest.browse()
-    host.tap(HOME,"Mostrarme disponible")
+    host.open_option("Mostrarme disponible")
     host.see(presence.ASK,"Disponible")
     host.tap(presence.ASK,"Cancelar")
     host.original_surface()
     for _ in range(2):
         nodes=guest.owned_sample()
-        if owner_button(nodes,"player",presence.SEARCH,"Cerrar") is None:
+        if owner_button(nodes,"player",presence.SEARCH,"Cerrar",app=guest.app) is None:
             raise lab.Fail("guest discovery closed before consent control")
-        if any(presence.ALIASES.fullmatch(n.get("text","")) for n in nodes if n.get("package")==APP):
+        if any(presence.ALIASES.fullmatch(n.get("text","")) for n in nodes if n.get("package")==guest.app):
             raise lab.Fail("probe advertised a synthetic peer before opt-in")
     guest.tap(presence.SEARCH,"Cerrar")
     guest.original_surface()
+    audit("cancel-to-solo")
     lab.step("PASS minimal_presence_opt_in: cancel left the active browser without an announced peer; both independent sessions closed")
 
     primary=order_trial(host,guest,"publisher-first")
     alternate=order_trial(host,guest,"browser-first")
     if primary!="exact-alias-observed":
         raise lab.Fail("presence independent order: publisher-first="+primary+"; browser-first="+alternate)
+    audit("discovery-only")
     lab.step("PASS minimal_presence_publisher_first: actual alias observed; browser-first control="+alternate)
 
     def send(alias):
         guest.tap(presence.SEARCH,alias,24,items=True)
         if host.alias()!=alias or host.get(presence.ACCEPT) is not None:
             raise lab.Fail("selection left the advertised peer unexpectedly or sent without confirmation")
+        audit("before-explicit-send")
         guest.tap(alias,"Enviar solicitud")
 
     alias,_=host.announce()
@@ -343,6 +353,7 @@ def exercise(host,guest):
     send(alias)
     host.tap(presence.ACCEPT,"Rechazar",16)
     host.original_surface();guest.original_surface()
+    audit("reject-to-solo")
     lab.step("PASS minimal_presence_reject: real NSD -> explicit request -> reject -> both home")
 
     alias,_=host.announce()
@@ -355,6 +366,7 @@ def exercise(host,guest):
     for target in (host,guest):
         target.tap(presence.ACCEPTED,"Cerrar")
         target.original_surface()
+    audit("accept-handoff")
     lab.step("PASS minimal_presence_accept: approval offered manual handoff without invoking it")
 
     alias,start=host.announce()
@@ -365,11 +377,88 @@ def exercise(host,guest):
     host.original_surface(seconds=45)
     def absent():
         nodes=guest.owned_sample()
-        return True if (owner_button(nodes,"player",presence.SEARCH,"Cerrar") is not None and
-                        presence.list_item(nodes,APP,alias) is None) else None
+        return True if (owner_button(nodes,"player",presence.SEARCH,"Cerrar",app=guest.app) is not None and
+                        presence.list_item(nodes,guest.app,alias) is None) else None
     lab.wait("stale peer alias remained, or discovery closed before removal",absent,24)
     guest.tap(presence.SEARCH,"Cerrar");guest.original_surface()
+    audit("expiry-to-solo")
     lab.step("PASS minimal_presence_expiry: actual alias disappeared from open browse after host lease expired")
+
+
+def run_player(api,devices,apps):
+    global lab
+    lab=api.lab  # Share the caller's Fail class and real ADB helpers.
+    class PlayerPeer(Peer):
+        def open_option(self,label):
+            api.enter_link(self.d,self.app,self.role)
+            def target():
+                nodes=self.owned_sample()
+                if not presence.idle(nodes,self.app):return None
+                return presence.list_item(nodes,self.app,label)
+            row=lab.wait(f"Player role {self.role}: exact Link option {label} unavailable",target,23)
+            if api.active_focus(self.d,self.app) not in ("game","app-window"):
+                raise lab.Fail(f"Player role {self.role}: lost focus before Link option; no tap sent")
+            self.d.tap(*lab.center(row))
+
+        def is_home(self,nodes):
+            avoid=(presence.TITLE,presence.ASK,presence.ACCEPT,presence.ACCEPTED,presence.SEARCH,presence.VISIBLE,
+                   "Pega la invitación","Cerrar menú del juego","Tu invitación de un solo uso")
+            if any(presence.unique(nodes,self.app,title) is not None for title in avoid):return False
+            return lab.find_node(nodes,self.app,"Menú del juego",actionable=True) is not None
+
+        def original_surface(self,seconds=18):
+            lab.wait(f"Player role {self.role}: solo game controls unavailable",
+                     lambda:True if self.is_home(self.owned_sample()) else None,seconds)
+
+    peers=[PlayerPeer(d,i,app) for i,(d,app) in enumerate(zip(devices,apps))]
+    initials=[api.phase_observation(d) for d in devices]
+
+    def audit(stage):
+        fresh=[presence.assert_clean(api,d,initial,stage,role)
+               for role,(d,initial) in enumerate(zip(devices,initials))]
+        if stage=="cancel-to-solo":
+            if not api.canvas_progress(fresh[0],("PRESENCE_CONSENT_OPEN","PRESENCE_CONSENT_CANCEL")):
+                raise lab.Fail("Player exact presence Cancel callback not proven")
+            if any(x in fresh[0] for x in ("PRESENCE_AVAILABLE_START","PRESENCE_KNOCK_BOUND")):
+                raise lab.Fail("Player opened an advertisement while cancelling consent")
+        return fresh
+
+    try:
+        audit("initial-player")
+        exercise(*peers,audit=audit)
+        # No invitation handoff is activated by accepting the nearby
+        # request. The normal, user-initiated paste editor remains separate.
+        for peer in peers:
+            peer.open_option("Pegar invitación")
+            def editor():
+                nodes=peer.owned_sample()
+                if presence.unique(nodes,peer.app,"Pega la invitación") is None:return None
+                if android_button(nodes,"Unirme","android:id/button1",peer.app) is None:return None
+                return android_button(nodes,"Volver","android:id/button2",peer.app)
+            back=lab.wait(f"Player role {peer.role}: manual invitation editor missing",editor,24)
+            if api.active_focus(peer.d,peer.app) not in ("game","app-window"):
+                raise lab.Fail("manual invitation lost Player focus; no tap sent")
+            peer.d.tap(*lab.center(back))
+            peer.original_surface()
+        audit("manual-paste-cancelled")
+        lab.step("PASS player_presence_manual: explicit manual invitation editor still opens and cancels without game transport")
+        for peer in peers:
+            old=api.events(peer.d)
+            api.parts(peer.d,peer.app)
+            row=lab.wait(f"Player role {peer.role}: solo quick-save unavailable after presence",
+                        lambda:api.state_control(peer.owned_sample(),peer.app,"Guardar rápido",True),22)
+            if api.active_focus(peer.d,peer.app) not in ("game","app-window"):
+                raise lab.Fail("solo quick-save lost Player focus; no tap sent")
+            peer.d.tap(*lab.center(row))
+            api.expect_new(peer.d,old,("QUICK_STATE_PERSISTED",),"solo quick-save did not persist the synthetic game")
+            peer.original_surface()
+        audit("both-solo-saves")
+        lab.step("PASS player_presence_solo: both original cartridge cores stayed solo and saved after nearby acceptance/cancel")
+    except lab.Fail:
+        for peer in peers:
+            raw=peer.d.run("logcat","-d","-v","raw","-s","MakerPresenceProbe:I",seconds=7,optional=True)
+            lab.step(f"INFO actual Player presence role {peer.role}: "+transition(raw))
+        raise
 
 
 def run(args):

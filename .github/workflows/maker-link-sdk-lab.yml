@@ -13,6 +13,7 @@ on:
           - two-android-wifi-presence
           - two-android-minimal-presence
           - two-android-minimal-presence-aosp
+          - two-android-player-presence-aosp
           - android-keystore-probe
           - android-keystore-probe-api28
         default: android-desktop
@@ -58,7 +59,7 @@ jobs:
           yes | "$sdkman" --sdk_root="$sdk" --licenses >/dev/null || true
           image_tag=google_apis
           case "$LINK_TOPOLOGY" in
-            two-android-minimal-presence-aosp) api=35; image_tag=default ;;
+            two-android-minimal-presence-aosp|two-android-player-presence-aosp) api=35; image_tag=default ;;
             android-desktop|android-keystore-probe-api28) api=28 ;;
             two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|two-android-wifi-presence|two-android-minimal-presence|android-keystore-probe) api=35 ;;
             *) echo 'Unsupported disposable Link lab topology' >&2; exit 64 ;;
@@ -66,8 +67,12 @@ jobs:
           if [[ "$image_tag" == default ]]; then
             check=maker-emulator/experiments/link-serial-only/check-aosp-presence-ready.py
             python3 -B "$check" --self-test
+            extra=()
+            if [[ "$LINK_TOPOLOGY" == two-android-player-presence-aosp ]]; then
+              extra=('cmake;3.22.1' 'ndk;28.1.13356709')
+            fi
             if ! "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
-                'build-tools;35.0.0' "system-images;android-35;default;x86_64"; then
+                'build-tools;35.0.0' "system-images;android-35;default;x86_64" "${extra[@]}"; then
               echo 'FAIL isolated SDK: cannot install exact standard AOSP Android 35 x86_64 image' >&2
               exit 78
             fi
@@ -89,7 +94,8 @@ jobs:
           scripts=maker-emulator/experiments/link-serial-only
           lab="$(mktemp -d "$RUNNER_TEMP/maker-link-compile.XXXXXXXX")"
           trap 'rm -rf -- "$lab"' EXIT
-          if [[ "$LINK_TOPOLOGY" == two-android-wifi* ]]; then export MAKER_LINK_DUAL_QA=1; fi
+          if [[ "$LINK_TOPOLOGY" == two-android-wifi* || "$LINK_TOPOLOGY" == two-android-player-presence-aosp ]]; then export MAKER_LINK_DUAL_QA=1; fi
+          if [[ "$LINK_TOPOLOGY" == two-android-player-presence-aosp ]]; then export MAKER_LINK_DUAL_PLAYER_AOSP=1; fi
           MAKER_LINK_LAB_COMPILE_ONLY=1 bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/output"
       - name: Verify selected synthetic Link topology
         env:
@@ -143,6 +149,13 @@ jobs:
                 fi
                 exit "$status"
               fi
+              bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials"
+              ;;
+            two-android-player-presence-aosp)
+              export MAKER_LINK_DUAL_QA=1 MAKER_LINK_DUAL_PLAYER_AOSP=1 MAKER_LINK_MINIMAL_PRESENCE_IMAGE=default
+              python3 -B "$scripts/check-nsd-found-host.py"
+              python3 -B "$scripts/check-minimal-presence-exercise.py"
+              bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
               bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials"
               ;;
             two-android-minimal-presence|two-android-minimal-presence-aosp)

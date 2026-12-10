@@ -112,6 +112,10 @@ def consent_button(nodes,app,label):
         return None
     if any(find_node(nodes,app,n) is not None for n in ("Crear invitación","Pegar invitación")):
         return None
+    role={"Activar para este juego":"android:id/button1","Volver":"android:id/button2"}.get(label)
+    if role is not None:
+        button=presence.exact_native_button(nodes,app,label,role)
+        if button is not None:return button
     return find_node(nodes,app,label,actionable=True)
 
 

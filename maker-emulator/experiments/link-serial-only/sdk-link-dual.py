@@ -7,6 +7,7 @@ import importlib.util
 import ipaddress
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -846,6 +847,14 @@ def run(args):
                 ips=[job.result() for job in requests]
             if ips[0]==ips[1]:
                 raise lab.Fail("shared_wifi: isolated/duplicate AVD WLAN addresses; no direct test")
+            if args.verify_player_presence_aosp:
+                aosp=runpy.run_path(str(Path(__file__).with_name("check-aosp-presence-ready.py")))
+                def preflight(role):
+                    try:aosp["wait_ready"](devices[role],role)
+                    except RuntimeError as e:raise lab.Fail(str(e)) from None
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    list(pool.map(preflight,range(2)))
+                lab.step("PASS Player AOSP before install: both exact images preflighted without window intervention")
             for role,(d,path) in enumerate(zip(devices,endpoint_paths)):
                 apk=path/f"link-role{role}-qa.apk"
                 app,component=lab.apk_gate(apk,path/"component.txt",args.materials/"peer",role)
@@ -869,6 +878,10 @@ def run(args):
                                lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"blue"))
                 for role,(d,app) in enumerate(zip(devices,apps)):
                     verify_prelink(d,app,role,args.verify_presence or args.verify_prelink_control)
+                if args.verify_player_presence_aosp:
+                    probe=runpy.run_path(str(Path(__file__).with_name("sdk-link-minimal-presence.py")))
+                    probe["run_player"](sys.modules[__name__],devices,apps)
+                    return
                 if args.verify_prelink_control:
                     lab.step("PASS prelink control: both clean AVDs reached actual default-off consent, activated and returned solo")
                     return
@@ -932,6 +945,7 @@ if __name__=="__main__":
     p.add_argument("--verify-lifecycle",action="store_true")
     mode=p.add_mutually_exclusive_group()
     mode.add_argument("--verify-presence",action="store_true")
+    mode.add_argument("--verify-player-presence-aosp",action="store_true")
     mode.add_argument("--verify-prelink-control",action="store_true")
     try:
         run(p.parse_args())

@@ -156,5 +156,15 @@ def replace(source,pairs):
 
 
 if __name__=="__main__":
-    instrument_panel(Path(sys.argv[1]))
-    instrument_request(Path(sys.argv[2]))
+    panel,request=map(Path,sys.argv[1:3])
+    instrument_panel(panel)
+    instrument_request(request)
+    if sys.argv[3:]==["--player"]:
+        replace(panel, (('void show(boolean available){',
+             'void show(boolean available){LinkPresenceProbeActivity.trace(available?"ANNOUNCE_CLICK":"SEARCH_CLICK");'),))
+        for source in (panel,request):
+            text=source.read_text()
+            old="LinkPresenceProbeActivity.trace("
+            if old not in text:raise SystemExit("Missing expected disposable presence trace")
+            source.write_text(text.replace(old,"LinkPresenceLabTrace.trace("))
+    elif sys.argv[3:]:raise SystemExit("Unsupported disposable presence instrumentation mode")

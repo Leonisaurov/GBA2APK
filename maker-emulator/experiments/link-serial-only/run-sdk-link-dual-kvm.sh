@@ -9,8 +9,9 @@ lifecycle="${MAKER_LINK_DUAL_LIFECYCLE:-0}"
 reversed="${MAKER_LINK_DUAL_REVERSED_UNLINK:-0}"
 control="${MAKER_LINK_DUAL_PRELINK_CONTROL:-0}"
 minimal="${MAKER_LINK_MINIMAL_PRESENCE_QA:-0}"
-case "$presence$lifecycle$reversed$control$minimal" in
-    00000|00001|00010|00100|01000|10000) ;;
+player_aosp="${MAKER_LINK_DUAL_PLAYER_AOSP:-0}"
+case "$presence$lifecycle$reversed$control$minimal$player_aosp" in
+    000000|000001|000010|000100|001000|010000|100000) ;;
     *) echo 'Select at most one explicit dual Link lab mode using 0 or 1' >&2; exit 64 ;;
 esac
 : "${ANDROID_SDK_ROOT:?}"
@@ -24,9 +25,11 @@ avd="$(realpath "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager")"
 api=35
 image_tag="${MAKER_LINK_MINIMAL_PRESENCE_IMAGE:-google_apis}"
 case "$image_tag" in
-    google_apis) ;;
+    google_apis)
+        [[ $player_aosp == 0 ]] || { echo 'Player AOSP requires the standard AOSP image selector' >&2; exit 64; }
+        ;;
     default)
-        [[ "$minimal" == 1 ]] || { echo 'Standard AOSP is allowed only for the standalone presence probe' >&2; exit 64; }
+        [[ "$minimal" == 1 || "$player_aosp" == 1 ]] || { echo 'Standard AOSP is allowed only for a scoped presence lab' >&2; exit 64; }
         python3 -B check-aosp-presence-ready.py --sdk "$ANDROID_SDK_ROOT"
         ;;
     *) echo 'Unsupported Android lab image tag' >&2; exit 64 ;;
@@ -132,6 +135,11 @@ if [[ $reversed == 1 ]]; then
     echo 'INFO reversed host/guest AVD assignments; checking real menu disconnect after two rounds'
 fi
 max_seconds=570
+if [[ $player_aosp == 1 ]]; then
+    more+=(--verify-player-presence-aosp)
+    max_seconds=900
+    echo 'INFO full Player presence integration: standard AOSP preflight, real Player menus and no cable on approval'
+fi
 if [[ $control == 1 ]]; then
     more+=(--verify-prelink-control)
     max_seconds=425
