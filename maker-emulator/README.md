@@ -13,28 +13,33 @@ del repositorio. El archivo de Maker no contiene ninguna ROM. Solo las APKs
 que genera el usuario incluyen su ROM; no comparta una APK de juego si no
 tiene derecho a distribuirla.
 
-Un proyecto aparte del traductor GBA2APK. Aquí la APK creada sí lleva mGBA y
-una copia de la ROM elegida. El Maker se entrega sin ROM ni BIOS y no solicita
-permisos de Internet.
+El Maker usa Internet para buscar actualizaciones al abrirse y, solo si se
+elige «Buscar portada», para consultar un título confirmado en Wikimedia Commons.
+La búsqueda no envía ROM, parche, ruta ni hash. Los íconos pixelados y las imágenes
+que elige localmente el usuario funcionan sin Internet. Si no hay una coincidencia
+con licencia compatible, puede usar cualquiera de esas opciones. Una portada
+encontrada en línea requiere seleccionarse de nuevo al reconstruir desde el historial.
 
 ## En Android
 
-1. Instala GBA2APK-Maker.apk (Android 8 o posterior, procesador ARM64).
-2. Desde Maker elige tu .gba y guarda la APK que genera. Para mantener la ROM en
-   el teléfono, guarda esa APK en una carpeta local.
-3. Instala esa segunda APK y abre Juego GBA. Android puede pedir permiso para
-   instalar desde Archivos cuando abres una APK por primera vez.
-4. En AJUSTES del juego: tamaño, opacidad, altura y visibilidad de controles;
-   guardado/carga rápidos, restauración manual del autoguardado y cinco ranuras.
-   El guardado de cartucho es independiente. El autoguardado toma un estado cada
-   30 segundos de juego activo y no se restaura por sí solo.
+1. Instala GBA2APK-Maker.apk (Android 8 o posterior; ARM64 o x86_64).
+2. Elige tu archivo .gba, con opción de aplicar un parche BPS o UPS. Puedes
+   instalar el juego desde Maker o guardar la APK firmada. Android pide permiso
+   por origen cuando corresponde, y confirma la instalación por separado.
+3. En **Controles**, elige tema, cruceta o joystick y modifica la posición.
+   **Guardar** confirma la distribución; **Atrás** cancela los cambios.
+4. **Vel.** alterna entre 1× y la velocidad elegida en **Partidas** (0.5×–5×).
+   El audio se silencia fuera de 1×; alcanzar el multiplicador depende del dispositivo.
+5. En **Partidas** están el guardado rápido, el autoguardado y cinco ranuras,
+   el mapeo de mandos HID reconocidos por Android, los grupos locales de trucos
+   y el sensor solar manual en juegos compatibles. Los trucos afectan solo RAM
+   y no se reactivan al reabrir el juego.
 
-Los mandos que Android presenta a SDL usan la asignación predeterminada de
-mGBA, incluido el joystick a direcciones. No se probó un mando físico ni se
-integró un editor de asignaciones. No desinstales un juego con una partida
-importante: esta beta aún no exporta guardados. La misma ROM genera el mismo
+El guardado de cartucho es independiente. El autoguardado toma un estado cada
+30 segundos y no se restaura por sí solo. No desinstales juegos con partidas
+importantes: aún no se exportan guardados. La misma ROM puede generar el mismo
 identificador, pero una APK firmada por otro Maker no puede actualizar la de
-tu teléfono. Comparte sólo APKs cuyos contenidos tengas derecho a distribuir.
+tu teléfono. No se probó un mando físico.
 
 Esta beta es de un jugador. Wi-Fi, Bluetooth y USB para Link aún no se integran.
 El fork mGBA Wi-Fi Link 0.2.0 requiere dos ROMs idénticas y un frontend Netpacket.
