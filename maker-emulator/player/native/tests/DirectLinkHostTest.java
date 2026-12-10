@@ -8,6 +8,7 @@ public final class DirectLinkHostTest {
     static native long open(String path);
     static native void close(long core);
     static native int read(long core,int address,int width);
+    static native long cycles(long core);
     static native int frameSolo(long core,int keys,int[] pixels);
     static native int stateSave(long core);
     static native int stateLoad(long core);

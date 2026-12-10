@@ -18,11 +18,20 @@ for role in 0 1; do
         -ffreestanding -fno-builtin -nostdlib -fuse-ld=lld -Wl,-T,"$fixture/rearm.ld" \
         -DLOCAL_ROLE="$role" "$fixture/rearm-header.s" "$fixture/rearm-guest.c" -o "$work/role$role.elf"
     "$GBA_LLVM/llvm-objcopy" -O binary "$work/role$role.elf" "$work/role$role.gba"
-    cp "$work/role$role.gba" "$work/drop$role.gba"
+    for variant in drop tls tls-drop; do cp "$work/role$role.gba" "$work/$variant$role.gba"; done
 done
-"${JAVAC:-javac}" --release 8 -d "$work" "$src/DirectLinkOwner.java" "$src/DirectLinkNative.java" DirectLinkHostTest.java
+"${JAVAC:-javac}" --release 8 -d "$work" "$src"/DirectLink{Owner,Native}.java "$src"/DirectLan{Tls,Wire,Channel}.java DirectLinkHostTest.java DirectLinkTlsHostTest.java
 if ! timeout 45 "${JAVA:-java}" -ea -cp "$work" com.gitsnup.mgbaandroid.DirectLinkHostTest \
     "$work/link.so" "$work/role0.gba" "$work/role1.gba" "$work/drop0.gba" "$work/drop1.gba" >"$work/result" 2>&1; then
     tail -80 "$work/result" >&2; exit 1
 fi
 grep '^PASS ' "$work/result"
+
+keytool="${KEYTOOL:-keytool}"
+"$keytool" -genkeypair -keyalg RSA -keysize 2048 -alias test -dname CN=EphemeralMakerTlsFixture \
+    -validity 1 -storetype PKCS12 -keystore "$work/key.p12" -storepass lab-only-password >/dev/null 2>&1
+if ! timeout 45 "${JAVA:-java}" -ea -cp "$work" com.gitsnup.mgbaandroid.DirectLinkTlsHostTest \
+    "$work/link.so" "$work/key.p12" "$work/tls0.gba" "$work/tls1.gba" "$work/tls-drop0.gba" "$work/tls-drop1.gba" >"$work/tls-result" 2>&1; then
+    tail -100 "$work/tls-result" >&2; exit 1
+fi
+grep '^PASS ' "$work/tls-result"

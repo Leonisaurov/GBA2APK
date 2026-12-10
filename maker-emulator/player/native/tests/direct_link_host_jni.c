@@ -40,3 +40,8 @@ JNIEXPORT jint JNICALL CLS(stateLoad)(JNIEnv *e,jclass c,jlong core) {
 JNIEXPORT jint JNICALL CLS(cheat)(JNIEnv *e,jclass c,jlong core,jboolean on) {
     (void)e;(void)c; return direct_cheat_set(PLAYER(core),0,5,on?"0203FE00:57":NULL,on!=0);
 }
+JNIEXPORT jlong JNICALL CLS(cycles)(JNIEnv *e,jclass c,jlong core) {
+    (void)e;(void)c;
+    const struct GBA *g=PLAYER(core)->core->board;
+    return (jlong)(uint32_t)mTimingCurrentTime(&g->timing);
+}
