@@ -36,6 +36,34 @@ def target(nodes, packages, text, pattern, witnesses=()):
 
 
 
+def probe_nearby_target(nodes):
+    # Only the probe's unique ScrollView and exact request Button. Reject
+    # clipped, overlapping or foreign windows, not just matching text in XML.
+    if any(n.get("package") != APP for n in nodes):
+        return None
+    def rect(n):
+        m = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds", ""))
+        return tuple(map(int, m.groups())) if m and center(n) else None
+    panes = [n for n in nodes if n.get("class") == "android.widget.ScrollView"
+             and n.get("content-desc") == "maker_classic_probe_scroll"]
+    buttons = [n for n in nodes if n.get("class") == "android.widget.Button"
+               and n.get("text") == "1. Permisos de dispositivos cercanos"
+               and n.get("content-desc") == "maker_classic_nearby_request"
+               and n.get("enabled") == "true" and n.get("clickable") == "true"]
+    if len(panes) != 1 or len(buttons) != 1 or buttons[0] not in list(panes[0].iter("node")):
+        return None
+    pane, button = rect(panes[0]), rect(buttons[0])
+    if not pane or not button:
+        return None
+    x, y, xx, yy = button
+    # App-side insets + margins ensure a fully visible Android button. Reject
+    # partial scroll clipping even where XML still reports it as clickable.
+    if xx-x < 24 or yy-y < 32 or not (pane[0]+4 < x < xx < pane[2]-4
+                                     and pane[1]+12 < y < yy < pane[3]-12):
+        return None
+    return center(buttons[0])
+
+
 def window_category(nodes):
     packages = {n.get("package") for n in nodes}
     # These are fixed labels, never dump a package or visible text supplied
@@ -52,6 +80,7 @@ def window_category(nodes):
 
 
 NEARBY_MARKERS = frozenset({
+    "NEARBY_POINTER_DOWN", "NEARBY_POINTER_UP", "NEARBY_POINTER_CANCEL",
     "NEARBY_CLICK_RECEIVED", "NEARBY_CLICK_FOCUSED", "NEARBY_CLICK_UNFOCUSED",
     "NEARBY_DUPLICATE_BLOCKED", "NEARBY_ALREADY_GRANTED", "NEARBY_DISPATCH_RETURNED",
     "NEARBY_DISPATCH_REJECTED", "NEARBY_FOCUS_LEFT", "NEARBY_FOCUS_RETURNED",
@@ -67,7 +96,9 @@ def nearby_status(log, start):
 def request_nearby(a):
     before = a.log()
     try:
-        a.button("1. Permisos de dispositivos cercanos", "nearby_request")
+        a.prompt("nearby_request_button", probe_nearby_target, 16, stable=True)
+        a.observed("NEARBY_POINTER_DOWN", before.count("NEARBY_POINTER_DOWN"))
+        a.observed("NEARBY_POINTER_UP", before.count("NEARBY_POINTER_UP"))
         a.observed("NEARBY_CLICK_RECEIVED", before.count("NEARBY_CLICK_RECEIVED"))
         a.observed("NEARBY_DISPATCH_RETURNED", before.count("NEARBY_DISPATCH_RETURNED"))
         a.prompt("nearby_dialog", lambda n: target(n, {PERMISSION}, {"Allow", "ALLOW"},
@@ -118,10 +149,11 @@ class Android:
     def button(self, text, label):
         self.prompt(label + "_button", lambda n: target(n, {APP}, {text}, ""), 12)
 
-    def prompt(self, label, predicate, seconds):
+    def prompt(self, label, predicate, seconds, stable=False):
         self.stage(label, "begin")
         windows = set()
         dumps = 0
+        last_xy = None
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             try:
@@ -129,12 +161,13 @@ class Android:
                 windows.add(window_category(nodes))
                 dumps += 1
                 xy = predicate(nodes)
-                if xy:
+                if xy and (not stable or xy == last_xy):
                     self.tap(xy)
                     self.stage(label, "tap")
                     return
+                last_xy = xy
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
-                pass
+                last_xy = None
             time.sleep(.45)
         raise RuntimeError("{} {} no_control dumps={} window={}".format(
             self.role, label, dumps, ",".join(sorted(windows)) or "unavailable"))
@@ -273,6 +306,14 @@ def selftest():
     assert nearby_status(["NEARBY_CLICK_RECEIVED", "SECRET_FROM_DEVICE",
                           "NEARBY_RESULT_EMPTY", "NEARBY_RESULT_EMPTY"], 1) == "NEARBY_RESULT_EMPTY"
     assert nearby_status(["SECRET_FROM_DEVICE"], 0) == "none"
+    probe = ('<node package="{0}" class="android.widget.ScrollView" content-desc="maker_classic_probe_scroll"'
+             ' bounds="[0,0][400,800]"><node package="{0}" class="android.widget.Button"'
+             ' text="1. Permisos de dispositivos cercanos" content-desc="maker_classic_nearby_request"'
+             ' clickable="true" enabled="true" bounds="[24,50][376,105]"/></node>').format(APP)
+    assert probe_nearby_target(nodes(probe)) == (200, 77)
+    assert probe_nearby_target(nodes(probe.replace("[24,50]", "[24,5]"))) is None
+    assert probe_nearby_target(nodes(probe.replace("[376,105]", "[376,70]"))) is None
+    assert probe_nearby_target(nodes(probe + '<node package="com.android.systemui"/>')) is None
     print("PASS pairing selector, stage attribution, sanitized windows/trace and fresh hierarchy read")
 
 

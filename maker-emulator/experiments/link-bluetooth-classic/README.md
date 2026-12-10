@@ -152,3 +152,9 @@ dispatch without callback distinguishes a pending framework request from a
 completed empty/partial/denied callback. Focus loss is corroboration only,
 not evidence of consent. No marker replaces the validated stock Allow tap
 and the app's immediate checks of all three permissions.
+
+For the Nearby request button specifically, the API 35 lab keeps its
+scrollable form inside real system-bar/cutout insets. The harness requires
+one fully contained app-owned button at the same physical target in two
+fresh UI reads. It applies a normal touch and requires app-side DOWN, UP,
+and click evidence before waiting on Android's stock permission dialog.

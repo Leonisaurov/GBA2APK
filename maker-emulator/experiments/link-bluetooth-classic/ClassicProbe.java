@@ -6,6 +6,9 @@ import android.bluetooth.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.os.*;
+import android.graphics.Insets;
+import android.view.MotionEvent;
+import android.view.WindowInsets;
 import android.util.Log;
 import android.widget.*;
 import java.io.*;
@@ -29,9 +32,21 @@ public final class ClassicProbe extends Activity {
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        // API 35 is edge-to-edge. Keep actual pointer hit boxes out of the
+        // status/nav bars; a visible UIAutomator node alone doesn't ensure this.
+        getWindow().setDecorFitsSystemWindows(false);
         ScrollView scroll=new ScrollView(this);
+        scroll.setContentDescription("maker_classic_probe_scroll");
+        scroll.setClipToPadding(true);
+        scroll.setOnApplyWindowInsetsListener((view, window)->{
+            Insets safe=window.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            int margin=Math.round(12*getResources().getDisplayMetrics().density);
+            view.setPadding(safe.left+margin,safe.top+margin,safe.right+margin,safe.bottom+margin);
+            return WindowInsets.CONSUMED;
+        });
         form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(form);setContentView(scroll);
+        scroll.addView(form);setContentView(scroll);scroll.requestApplyInsets();
         status=new TextView(this);form.addView(status);
         BluetoothManager manager=getSystemService(BluetoothManager.class);
         adapter=manager==null?null:manager.getAdapter();
@@ -39,7 +54,17 @@ public final class ClassicProbe extends Activity {
             mark("NO_CLASSIC_ADAPTER");return;
         }
         mark("CLASSIC_ADAPTER_PRESENT");
-        button("1. Permisos de dispositivos cercanos",this::requestNearby);
+        Button nearby=button("1. Permisos de dispositivos cercanos",this::requestNearby);
+        nearby.setContentDescription("maker_classic_nearby_request");
+        nearby.setOnTouchListener((view,event)->{
+            switch(event.getActionMasked()){
+                case MotionEvent.ACTION_DOWN: Log.i(TAG,"NEARBY_POINTER_DOWN");break;
+                case MotionEvent.ACTION_UP: Log.i(TAG,"NEARBY_POINTER_UP");break;
+                case MotionEvent.ACTION_CANCEL: Log.i(TAG,"NEARBY_POINTER_CANCEL");break;
+                default: break;
+            }
+            return false;
+        });
         button("2. Encender Bluetooth",()->{
             if(adapter.isEnabled())mark("ADAPTER_ON");
             else startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),ENABLE);
@@ -70,12 +95,13 @@ public final class ClassicProbe extends Activity {
         for(String p:PERMISSIONS)if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED)return false;
         return true;
     }
-    private void button(String title,Runnable task){
+    private Button button(String title,Runnable task){
         Button b=new Button(this);b.setAllCaps(false);b.setText(title);form.addView(b);
         b.setOnClickListener(v->{
             if(!title.startsWith("1.")&&!permitted()){mark("PERMISSIONS_REQUIRED");return;}
             try{task.run();}catch(SecurityException denied){mark("PERMISSION_REJECTED");}
         });
+        return b;
     }
     private void requestNearby(){
         Log.i(TAG,"NEARBY_CLICK_RECEIVED");
