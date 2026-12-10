@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   exact-catalog-ui:
-    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref_type == 'branch'
+    if: github.repository == 'Leonisaurov/GBA2APK' && startsWith(github.ref, 'refs/heads/')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
@@ -37,16 +37,27 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           for i in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
           test -r /dev/kvm && test -w /dev/kvm
-      - name: Install pinned Android build inputs and AOSP API 28
+      - name: Install pinned Android build inputs and AOSP API 35
         run: |
           set -euo pipefail
           export JAVA_HOME="${JAVA_HOME_21_X64:?}"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
+          sdk="$RUNNER_TEMP/maker-catalog-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          # Same isolation as the Link lab: no unpinned runner preview platform
+          # and no symlink that can lead avdmanager back to the runner's SDK.
+          cp -aL --reflink=auto "$runner_sdk/cmdline-tools/latest" "$sdk/cmdline-tools/latest"
+          # Reuse credentials-free licenses already accepted by the runner.
+          # Do not auto-accept new or legacy agreements in this workflow.
+          test -s "$runner_sdk/licenses/android-sdk-license"
+          cp -a "$runner_sdk/licenses" "$sdk/licenses"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" \
             'platform-tools' 'emulator' 'platforms;android-35' 'build-tools;35.0.0' \
-            'ndk;28.1.13356709' 'cmake;3.22.1' 'system-images;android-28;default;x86_64'
-          test -s "$sdk/system-images/android-28/default/x86_64/system.img"
+            'ndk;28.1.13356709' 'cmake;3.22.1' 'system-images;android-35;default;x86_64'
+          test -s "$sdk/platforms/android-35/android.jar"
+          test -s "$sdk/system-images/android-35/default/x86_64/system.img"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Build ephemeral candidate and exercise local synthetic catalogs
         run: |
           set -euo pipefail
@@ -102,7 +113,7 @@ jobs:
           export ANDROID_USER_HOME="$tmp/android" ANDROID_AVD_HOME="$tmp/android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           printf 'no\n' | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create avd \
-            --name maker-catalog-lab --package 'system-images;android-28;default;x86_64' --device pixel_2
+            --name maker-catalog-lab --package 'system-images;android-35;default;x86_64' --device pixel_2
           "$ANDROID_SDK_ROOT/emulator/emulator" -avd maker-catalog-lab -port 5558 -accel on \
             -gpu swiftshader_indirect -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics \
             -cores 2 -memory 2048 >"$tmp/emulator.log" 2>&1 &

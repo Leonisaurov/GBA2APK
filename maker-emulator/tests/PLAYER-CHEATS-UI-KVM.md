@@ -37,12 +37,12 @@ Android. A packaging result alone does not certify the UI or persistence.
 
 ## Exact-edition catalog messages (offline, candidate Maker)
 
-Use a fresh, root-capable **AOSP API 28** AVD, not a Play Store image. Run
+Use a fresh, root-capable **AOSP API 35** AVD, not a Play Store image. Run
 from `maker-emulator/`. The helper verifies the supplied Maker hash and
 version using Build Tools 35.0.0 and uses its exact embedded Player template:
 
     python3 scripts/smoke-player-cheat-catalog-kvm.py --self-test
-    "$ANDROID_SDK_ROOT/emulator/emulator" -avd disposable-api28 -accel on -no-snapshot -port 5558
+    "$ANDROID_SDK_ROOT/emulator/emulator" -avd disposable-api35 -accel on -no-snapshot -port 5558
     # Once booted, use the actual candidate values (version code is an integer):
     python3 scripts/smoke-player-cheat-catalog-kvm.py --disposable-avd \
       --serial emulator-5558 --maker /absolute/path/to/candidate.apk \

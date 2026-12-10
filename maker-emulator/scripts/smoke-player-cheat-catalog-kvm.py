@@ -7,6 +7,8 @@ import re
 import struct
 import subprocess
 import tempfile
+import time
+import zlib
 from pathlib import Path
 
 spec=importlib.util.spec_from_file_location("player_lab",Path(__file__).with_name("smoke-player-cheats-kvm.py"))
@@ -64,8 +66,39 @@ def seed_guest(dev, package, record):
         dev.run("shell","rm","-f",tmp)
 
 
+def compact_capture(size, density, png):
+    # API 35 no longer reports API 28's ViewportInternal/Viewport fields.
+    # Cross-check explicit wm overrides with SurfaceFlinger's rotated capture.
+    return (lab.window_override(size)==(400,720) and lab.window_override(density,density=True)==160
+            and lab.png_viewport(png)==lab.LANDSCAPE)
+
+
+def check_compact_capture():
+    def header(w,h):
+        ihdr=b"IHDR"+struct.pack(">IIBBBBB",w,h,8,2,0,0,0)
+        return b"\x89PNG\r\n\x1a\n"+struct.pack(">I",13)+ihdr+struct.pack(">I",zlib.crc32(ihdr))
+    size="Physical size: 1080x1920\nOverride size: 400x720\n"
+    density="Physical density: 420\nOverride density: 160\n"
+    assert compact_capture(size,density,header(720,400))
+    assert not compact_capture(size,density,header(400,720))
+    assert not compact_capture(size,density,header(1920,1080))
+    assert not compact_capture(size,density.replace("160","320"),header(720,400))
+
+def catalog_viewport(dev):
+    deadline=time.monotonic()+20
+    while time.monotonic()<deadline:
+        try:
+            size=dev.run("shell","wm","size",timeout=5)
+            density=dev.run("shell","wm","density",timeout=5)
+            capture=subprocess.check_output(dev.cmd+["exec-out","screencap","-p"],timeout=6)
+            if compact_capture(size,density,capture):return lab.LANDSCAPE
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ValueError):
+            pass
+        time.sleep(.25)
+    raise AssertionError("Expected API 35 landscape capture at 720×400 and 160 dpi")
+
 def assert_case(dev, case):
-    dev.screen=dev.viewport()
+    dev.screen=catalog_viewport(dev)
     dev.cheat_hub(shortcut=True)
     dev.tap_player("Buscar")
     dev.finds(dev.word("Buscar trucos"),label="provider picker")
@@ -119,7 +152,7 @@ def main():
             if i==0:
                 lab.VERSIONS[args.maker_version]=args.maker_code
                 dev=lab.PlayerDevice(args.adb,args.serial)
-                for prop,want in (("ro.kernel.qemu","1"),("ro.build.version.sdk","28"),
+                for prop,want in (("ro.kernel.qemu","1"),("ro.build.version.sdk","35"),
                                   ("sys.boot_completed","1"),("ro.debuggable","1")):
                     assert dev.run("shell","getprop",prop)==want
                 dev.run("root");dev.run("wait-for-device",timeout=40)
@@ -137,7 +170,9 @@ def main():
             dev.open(package)
             assert_case(dev,case)
             dev.run("shell","am","force-stop",package)
-    if args.self_test:print("PASS 4 authored cart/cache states and message contract; Android not run")
+    if args.self_test:
+        check_compact_capture()
+        print("PASS 4 authored cart/cache states, message contract, and API35 viewport parser; Android not run")
 
 
 if __name__=="__main__":
