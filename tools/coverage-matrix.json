@@ -76,6 +76,7 @@
         "rooted-arm-scaled-address",
         "arm-copied-adr-transfer",
         "arm-pc-shifted-local-offset",
+        "detached-arm-ldr-pc-index",
         "rooted-arm-right-shifted-address",
         "arm-predicated-undefined",
         "rooted-fastset-ownership",
@@ -380,6 +381,9 @@
     },
     "arm-pc-shifted-local-offset": {
       "node": "tools/tests/arm-pc-shifted-local-offset.js"
+    },
+    "detached-arm-ldr-pc-index": {
+      "node": "tools/tests/detached-arm-ldr-pc-index.js"
     },
     "arm-copied-adr-transfer": {
       "node": "tools/tests/arm-copied-adr-transfer.js"
