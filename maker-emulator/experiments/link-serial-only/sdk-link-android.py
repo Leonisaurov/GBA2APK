@@ -54,9 +54,16 @@ def center(node):
     return (str((x1+x2)//2),str((y1+y2)//2))
 
 
-def find_node(nodes, app, *labels):
+def find_node(nodes, app, *labels, actionable=False):
     return next((n for n in nodes if n.get("package")==app and
-                 (n.get("text") in labels or n.get("content-desc") in labels)),None)
+                 (n.get("text") in labels or n.get("content-desc") in labels) and
+                 (not actionable or (n.get("clickable")=="true" and n.get("enabled")=="true"))),None)
+
+
+def ime_shown(dump):
+    # Never print dumpsys: its output may include typed or composed text.
+    states = re.findall(rb"(?m)^\s*mInputShown=(true|false)\b",dump or b"")
+    return states == [b"true"]
 
 
 def same_input(nodes, app, expected):
@@ -235,25 +242,40 @@ def run(args):
                 d.run("shell","sh","-s",private=("input text '"+token+"'\n").encode())
                 def checked_submit():
                     live=d.dump()
-                    return node(live,"Unirme") if same_input(live,app,token) else None
-                checked=wait("invite_input: Android did not contain the exact private invitation",checked_submit,18)
+                    return find_node(live,app,"Unirme",actionable=True) if same_input(live,app,token) else None
+                checked=wait("invite_input: exact private invitation and clickable positive button not confirmed",checked_submit,18)
                 step("PASS invite_input: Android EditText equals issued token (value not retained)")
+                ime=d.run("shell","dumpsys","input_method",seconds=5,optional=True)
+                if ime_shown(ime):
+                    # Dismiss only a reported IME and recheck the exact form:
+                    # Back must never close an already hidden keyboard's dialog.
+                    d.run("shell","input","keyevent","4")
+                    checked=wait("invite_input: exact invitation unavailable after hiding Android IME",
+                                 checked_submit,12)
+                    step("PASS invite_input: Android IME dismissed; exact form checked again")
                 d.tap(*center(checked))
+                step("PASS invite_action: invoked the enabled app positive button")
                 del token
                 (host/"approve").touch()
-                def exited_form():
-                    live=d.dump()
-                    return True if live and node(live,"Unirme") is None else None
-                wait("invite_submit: Android did not leave the invitation dialog",exited_form,15)
-                step("PASS invite_submit: Android left the invitation form")
                 def host_line(text):
                     return text in (args.private/"desktop-peer.log").read_text(errors="replace")
                 def paired():
-                    if host_line("Accept timed out"):
-                        raise Fail("app_tcp: input/route passed but desktop accepted no app connection")
-                    if p.poll() is not None:
+                    if host_line("WAIT_A_1"):
+                        return True
+                    if host_line("Accept timed out") or p.poll() is not None:
+                        live=d.dump()
+                        if node(live,"Unirme") is not None:
+                            raise Fail("invite_submit: invitation form still active and desktop never paired")
+                        if node(live,"Invitación local inválida") is not None:
+                            raise Fail("invite_submit: app rejected the exact invitation")
+                        if node(live,"Preparando Link local") is not None:
+                            step("INFO Android remained in local Link preparation")
+                        if host_line("Accept timed out"):
+                            raise Fail("app_tcp: input/route passed but desktop accepted no app connection")
                         raise Fail("app_pairing: desktop exited before encrypted pairing was verified")
-                    return True if host_line("WAIT_A_1") else None
+                    return None
+                # A real authenticated peer is conclusive; a post-submit
+                # uiautomator dump can time out against the running game view.
                 wait("app_pairing: desktop did not reach authenticated WAIT_A_1",paired,73)
                 step("PASS app_pairing: APK and native desktop peer completed the real TLS invitation")
                 d.run("shell","input","keyevent","96")

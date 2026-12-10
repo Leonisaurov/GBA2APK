@@ -71,6 +71,22 @@ class Lab(unittest.TestCase):
                 self.assertIs(result,button)
                 self.assertEqual(lab.center(result),("12","14"))
 
+    def test_submit_targets_enabled_clickable_app_positive_button(self):
+        app="app.gbamaker.game.g0000000000000000"
+        base={"package":app,"text":"Unirme","class":"android.widget.Button",
+              "bounds":"[20,24][32,36]","clickable":"true","enabled":"true"}
+        disabled=ET.Element("node",dict(base,enabled="false"))
+        no_click=ET.Element("node",dict(base,clickable="false"))
+        button=ET.Element("node",base)
+        self.assertIsNone(lab.find_node([disabled,no_click],app,"Unirme",actionable=True))
+        self.assertIs(lab.find_node([disabled,no_click,button],app,"Unirme",actionable=True),button)
+
+    def test_ime_dismissal_only_on_confirmed_api28_state(self):
+        self.assertTrue(lab.ime_shown(b"  mInputShown=true mShowRequested=true\r\n"))
+        for dump in (None,b"",b"mInputShown=false",b"token contains mInputShown=true",
+                     b"mInputShown=true\nmInputShown=false",b"mInputShown=trueBad"):
+            self.assertFalse(lab.ime_shown(dump))
+
     def test_route_probe_is_bounded_and_separate(self):
         class Shell:
             def run(self,*args,**kwargs):
