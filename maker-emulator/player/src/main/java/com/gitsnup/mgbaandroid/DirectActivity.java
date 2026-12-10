@@ -410,10 +410,14 @@ public final class DirectActivity extends Activity implements InputManager.Input
             final CheatProviders.Result result=answer;
             if(!queue.post(()->{
                 final java.util.ArrayList<CheatCatalog.Entry> admitted=new java.util.ArrayList<>();
+                final java.util.EnumMap<CheatDiagnostics.Reason,Integer> refusals=
+                    new java.util.EnumMap<>(CheatDiagnostics.Reason.class);
                 if(result!=null&&!closed&&core!=0&&!linkControlsLocked()){
                     for(CheatCatalog.Entry e:result.rows){
                         if(linkControlsLocked()||closed)break;
-                        if(nativeCheat(core,-1,e.format,e.codes,false)==0)admitted.add(e);
+                        CheatDiagnostics.Reason verdict=CheatDiagnostics.nativeReason(nativeCheat(core,-1,e.format,e.codes,false));
+                        if(verdict==CheatDiagnostics.Reason.ACCEPTED)admitted.add(e);
+                        else refusals.merge(verdict,1,Integer::sum);
                     }
                 }
                 runOnUiThread(()->{
@@ -421,17 +425,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     if(isFinishing()||isDestroyed()||!active||cart!=cheatCart||cheatBatchBusy||linkControlsLocked())return;
                     if(result==null){cheatMessage("No pude consultar "+provider.label+". La importación local sigue disponible");return;}
                     if(result.edition==null){cheatMessage(provider.label+" no reconoció esta ROM exacta");return;}
-                    if(result.rows.isEmpty()){cheatMessage(provider.label+" no ofrece códigos compatibles para esta edición exacta");return;}
-                    int rejected=result.rows.size()-admitted.size();
-                    new AlertDialog.Builder(this).setTitle(result.heading())
-                        .setMessage(admitted.size()+" códigos aceptados por el motor · "+rejected+" incompatibles descartados. "
-                            +"Esto no garantiza su efecto en el juego. Haz una copia de tu partida antes de activar un código.\n\nFuente: "+provider.owner
-                            +(result.revision==null?"":" · "+result.revision.substring(0,Math.min(12,result.revision.length()))))
-                        .setNegativeButton("Volver",null)
-                        .setPositiveButton(admitted.isEmpty()?"Cerrar":"Ver códigos",(d,w)->{
-                            if(!admitted.isEmpty()&&!linkControlsLocked())
-                                showCheatChoices(admitted,result.heading(),false);
-                        }).show();
+                    if(result.rows.isEmpty()&&result.report.total==0){
+                        cheatMessage(provider.label+" no ofrece códigos compatibles para esta edición exacta");return;
+                    }
+                    String reasons=CheatDiagnostics.explanation(result.report,admitted.size(),refusals)
+                        +"\n\nFuente: "+provider.owner
+                        +(result.revision==null?"":" · "+result.revision.substring(0,Math.min(12,result.revision.length())));
+                    if(admitted.isEmpty()){
+                        new AlertDialog.Builder(this).setTitle(result.heading()).setMessage(reasons)
+                            .setPositiveButton("Volver",null).show();
+                    }else showCheatChoices(admitted,result.heading(),false,reasons);
                 });
             }))runOnUiThread(()->cheatCatalogBusy=false);
         },"CheatCatalogLookup").start();
@@ -545,6 +548,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
         },"LocalCheatImport").start();
     }
     private void showCheatChoices(java.util.List<CheatCatalog.Entry> entries,String title,boolean sourced){
+        showCheatChoices(entries,title,sourced,null);
+    }
+    private void showCheatChoices(java.util.List<CheatCatalog.Entry> entries,String title,boolean sourced,String reasons){
         final CheatSheet sheet=new CheatSheet(this,title,this::showCheats);
         final LinearLayout tools=new LinearLayout(this);tools.setGravity(Gravity.CENTER_VERTICAL);
         sheet.options.addView(tools,new LinearLayout.LayoutParams(-1,-2));
@@ -590,7 +596,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
             sheet.dialog.dismiss();saveSelectedCheats(selection.selected());
         });
         View spacer=new View(this);sheet.footer.addView(spacer,new LinearLayout.LayoutParams(0,1,1));
-        if(sourced)sheet.trailingAction(sheet.button("Fuente",this::showCheatAttribution));
+        if(reasons!=null)sheet.trailingAction(sheet.button("Detalles",()->new AlertDialog.Builder(this)
+            .setTitle("Compatibilidad de códigos").setMessage(reasons).setPositiveButton("Cerrar",null).show()));
+        else if(sourced)sheet.trailingAction(sheet.button("Fuente",this::showCheatAttribution));
         sheet.trailingAction(save);
         Runnable updateSummary=()->{
             summary.setText(selection.size()+"/"+CheatBatch.LIMIT+" elegidos · "+visible.size()+" resultados");

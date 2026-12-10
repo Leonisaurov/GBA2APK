@@ -21,5 +21,28 @@ final class CheatDiagnostics {
             default:return Reason.UNAVAILABLE;
         }
     }
+    static String explanation(CheatCatalog.ParseReport parsed,int accepted,java.util.Map<Reason,Integer> rejected){
+        StringBuilder out=new StringBuilder("En el catálogo: "+parsed.total+" · admitidos: "+accepted);
+        if(parsed.notParsed()>0)out.append("\nNo se leyeron ").append(parsed.notParsed())
+            .append(": formato, datos incompletos o límite de tamaño.");
+        for(Reason reason:Reason.values()){
+            int count=rejected.getOrDefault(reason,0);
+            if(count==0||reason==Reason.ACCEPTED)continue;
+            final String label;
+            switch(reason){
+                case NATIVE_SYNTAX:label="el motor no reconoce la instrucción";break;
+                case PATCH_OR_HOOK:label="requiere un código maestro o modifica código del juego";break;
+                case INCOMPLETE:label="faltan instrucciones del grupo";break;
+                case OUTSIDE_RAM:label="acceso fuera de las zonas permitidas";break;
+                case LIMIT:label="rebasa el límite del motor";break;
+                case CONDITIONAL:label="condición no válida";break;
+                case OPERATION:label="operación de memoria no admitida";break;
+                case NO_WRITES:label="no contiene una acción utilizable";break;
+                default:label="no pudo verificarse";
+            }
+            out.append("\n").append(count).append(" · ").append(label);
+        }
+        return out.append("\n\nQue el motor acepte un código no garantiza su efecto en el juego. Guarda una copia de tu partida antes de activarlo.").toString();
+    }
     private CheatDiagnostics(){}
 }
