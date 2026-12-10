@@ -9,10 +9,12 @@ import re
 import struct
 import subprocess
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from pathlib import Path
+from shlex import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 def module(name,path):
@@ -100,6 +102,47 @@ class Device(cover.Device):
         return "offline authored fixture, no third-party media"
 
 
+def deliver_rom(dev, rom, wait=45, pause=time.sleep):
+    """Stage through adb, then cross the real shared-storage boundary as shell."""
+    dest="/sdcard/Download/"+rom.name
+    expected=hashlib.sha256(rom.read_bytes()).hexdigest()
+    assert dev.run("shell","id","-u",timeout=5)=="2000", "expected ordinary adb shell"
+    stage=dev.run("shell","mktemp","/data/local/tmp/maker-cover-rom.XXXXXXXX",timeout=5)
+    assert re.fullmatch(r"/data/local/tmp/maker-cover-rom\.[A-Za-z0-9]+",stage), "unexpected staging path"
+    try:
+        # Never let an adb push progress message substitute for a successful
+        # exit or for readback. Using shell redirection on the emulated
+        # Downloads mount avoids adb-sync chmod/mtime at that boundary.
+        dev.run("push",str(rom),stage,timeout=12)
+        staged=dev.run("shell","sha256sum",stage,timeout=5)
+        if staged.partition(" ")[0]!=expected:raise AssertionError("staged ROM hash mismatch")
+        deadline=time.monotonic()+wait
+        state="no ready user/storage evidence"
+        while time.monotonic()<deadline:
+            try:
+                current=dev.run("shell","am","get-current-user",timeout=5)
+                state="disposable user 0 not foreground"
+                if current=="0":
+                    state="user 0 locked"
+                    unlocked=dev.run("shell","am","get-started-user-state","0",timeout=5)
+                    if unlocked=="RUNNING_UNLOCKED":
+                        state="Downloads write not ready"
+                        dev.run("shell",f"mkdir -p /sdcard/Download && cat {quote(stage)} > {quote(dest)}",timeout=8)
+                        state="Downloads readback not ready"
+                        saved=dev.run("shell",f"sha256sum {quote(dest)}",timeout=5)
+                        if saved.partition(" ")[0]!=expected:raise AssertionError("Downloads ROM hash mismatch")
+                        print("PASS unlocked user 0: authored ROM written and hash-verified in Downloads",flush=True)
+                        return
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+                # Boot completion does not guarantee the user's FUSE mount
+                # is ready for a successful write/readback. Retry only bounded.
+                pass
+            pause(.5)
+        raise AssertionError("Android Downloads did not become usable: "+state)
+    finally:
+        dev.run("shell","rm","-f",stage,timeout=5)
+
+
 def seed(dev, cache):
     dev.run("root");dev.run("wait-for-device",timeout=40)
     assert dev.run("shell","id","-u")=="0"
@@ -166,9 +209,10 @@ def run(args,work,rom,cache):
     dev.run("shell","svc","wifi","disable");dev.run("shell","svc","data","disable")
     dev.run("shell","wm","size","400x820");dev.run("shell","wm","density","160");dev.screen=(400,820)
     dev.run("shell","input","keyevent","224");dev.run("shell","wm","dismiss-keyguard")
-    dev.run("shell","mkdir","-p","/sdcard/Download");dev.run("push",str(rom),"/sdcard/Download/"+rom.name)
+    deliver_rom(dev,rom)
     dev.run("install","--no-streaming",str(apk),timeout=120)
     seed(dev,cache);dev.open_maker();cover.import_fixture(dev,rom.name)
+    print("PASS DocumentsUI exposed the authored ROM and Maker opened its customization dialog",flush=True)
     dev.tap("Buscar portada",scroll=True);dev.see("Portadas")
     # First load must contain the foreign tile (negative control of filter oracle).
     dev.see("Portadas: 3");dev.finds(tile(FOREIGN),scroll=True,label="foreign control before region filter")
@@ -195,6 +239,46 @@ def run(args,work,rom,cache):
     print("PASS regional tiles, alternate visible and selected, preview pixels and exported icon/credits",flush=True)
 
 
+def check_download_boundary(rom):
+    expected=hashlib.sha256(rom.read_bytes()).hexdigest()
+    temp="/data/local/tmp/maker-cover-rom.FixtureProbe"
+    attempts=[("shell","id","-u"),("shell","mktemp","/data/local/tmp/maker-cover-rom.XXXXXXXX"),
+              ("push",str(rom),temp),("shell","sha256sum",temp)]
+    copy=("shell",f"mkdir -p /sdcard/Download && cat {temp} > {quote('/sdcard/Download/'+rom.name)}")
+    checksum=("shell",f"sha256sum {quote('/sdcard/Download/'+rom.name)}")
+    foreground=("shell","am","get-current-user")
+    unlocked=("shell","am","get-started-user-state","0")
+    cleanup=("shell","rm","-f",temp)
+
+    class Fake:
+        def __init__(self,calls):self.calls=list(calls)
+        def run(self,*args,timeout):
+            route,result=self.calls.pop(0)
+            assert args==route and timeout>0,(args,route)
+            if isinstance(result,Exception):raise result
+            return result
+
+    denied=subprocess.CalledProcessError(1,copy)
+    prefix=list(zip(attempts,["2000",temp,"push complete",expected+"  fixture"]))
+    good=Fake(prefix+[(foreground,"10"),(foreground,"0"),(unlocked,"RUNNING_LOCKED"),
+                      (foreground,"0"),(unlocked,"RUNNING_UNLOCKED"),(copy,denied),
+                      (foreground,"0"),(unlocked,"RUNNING_UNLOCKED"),(copy,""),
+                      (checksum,expected+"  fixture"),(cleanup,"")])
+    deliver_rom(good,rom,pause=lambda _:None)
+    assert not good.calls
+    failed=Fake(prefix[:2]+[(attempts[2],subprocess.CalledProcessError(1,attempts[2],
+                 output="1 file pushed")),(cleanup,"")])
+    try:deliver_rom(failed,rom,pause=lambda _:None)
+    except subprocess.CalledProcessError:pass
+    else:raise AssertionError("adb push progress must not override its failure")
+    assert not failed.calls
+    wrong=Fake(prefix+[(foreground,"0"),(unlocked,"RUNNING_UNLOCKED"),(copy,""),
+                       (checksum,"0"*64+"  fixture"),(cleanup,"")])
+    try:deliver_rom(wrong,rom,pause=lambda _:None)
+    except AssertionError as failure:assert str(failure)=="Downloads ROM hash mismatch"
+    else:raise AssertionError("wrong Downloads bytes were accepted")
+    assert not wrong.calls
+
 def self_test(work,rom,cache):
     assert sum(rom.read_bytes()[0xa0:0xbe])+0x19 & 255 == 0
     assert (cache/"libretro-gba-index-v1").read_text().splitlines()==["Named_Boxarts/"+n+".png" for n in ART]
@@ -215,7 +299,8 @@ def self_test(work,rom,cache):
     assert preview_title(ALT)==preview_title(MAIN) and preview_title(ALT)!="Carátula · "+ALT
     assert tile(ALT)(ET.Element("node",{"package":MAKER,"clickable":"true","enabled":"true",
         "content-desc":"Carátula · "+ALT+", Libretro"}))
-    print("PASS authored media, APK colour/credit control, and owned tile oracle; Android not run")
+    check_download_boundary(rom)
+    print("PASS authored media, APK colour/credit, owned tile, and Downloads readiness controls; Android not run")
 
 
 def main():
