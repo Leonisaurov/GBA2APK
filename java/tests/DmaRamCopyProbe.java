@@ -7,7 +7,7 @@ public final class DmaRamCopyProbe {
     private static void execute(Game g,int marker,int count){
         g.keys(1);g.stepFrame(700000);
         if(g.R[7]!=marker||!Program.NO_CARTRIDGE)throw new AssertionError("detached DMA bank did not execute");
-        if(g.rh(0x040000dc)!=count||(g.rh(0x040000de)&0x8000)!=0)throw new AssertionError("wrong DMA3 completion");
+        if(g.dmaCountLatch(3)!=count||g.rh(0x040000dc)!=0||(g.rh(0x040000de)&0x8000)!=0)throw new AssertionError("wrong DMA3 completion");
     }
     private static void closed(Game g,int dest,int size){
         try{g.requireStartupCode(dest,size);throw new AssertionError("unprepared DMA bank accepted");}

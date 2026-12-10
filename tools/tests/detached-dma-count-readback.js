@@ -1,6 +1,6 @@
 "use strict";
-// Original guest instructions across all four DMA channels. Readback is a
-// diagnostic, separately from the mandatory transfer, guard and control checks.
+// Original guest instructions across all four DMA channels. A prior build's
+// echoed latch is classified for diagnosis, but fails this regression.
 // An optional trusted mGBA libretro build must agree with the independent zero
 // model for DMAxCNT_L; this does not model prefetch/open-bus for SAD/DAD or FIFO.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
@@ -199,6 +199,7 @@ try{
         const bad=row.slice();bad[column]^=0x80;
         assert.throws(()=>check(bad,c,"corrupted control"));
     }
-    console.log(`DMAxCNT_L diagnostic: ${counts.zero} zero-read and ${counts["programmed-latch"]} programmed-latch Java rows; all 32 transfer/guard/IRQ controls passed`);
+    assert.deepEqual(counts,{zero:CASES*4,"programmed-latch":0},"DMAxCNT_L guest readback must not expose the programmed latch");
+    console.log("DMAxCNT_L: 32 detached zero-read rows, all transfer/guard/IRQ controls passed");
     if(oracle)console.log("mGBA reference: 32 zero-read rows, all transfer/guard/IRQ controls passed (not hardware)");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

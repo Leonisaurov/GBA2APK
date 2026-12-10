@@ -69,7 +69,7 @@ public final class DetachedEepromProbe {
         }else{
             for(int attempt=0;attempt<2;attempt++){
                 Headless.checkpoint(g,state,false);
-                check(g.rw(SRC_DMA)==IN&&g.rw(DST_DMA)==port&&g.rh(COUNT_DMA)==(bits==6?73:81),
+                check(g.rw(SRC_DMA)==IN&&g.rw(DST_DMA)==port&&g.dmaCountLatch(3)==(bits==6?73:81)&&g.rh(COUNT_DMA)==0,
                     "prepared registers restored");
                 writeAfterStaging(g,port,bits,target,size);
                 check(java.util.Arrays.equals(g.save(),Files.readAllBytes(expected)),

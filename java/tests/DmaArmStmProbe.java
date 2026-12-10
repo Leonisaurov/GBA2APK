@@ -14,7 +14,7 @@ public final class DmaArmStmProbe {
         g.ww(dest-4,0x1234abcd);g.ww(dest+32,0x5678dcba);
         g.stepLogicFrame(700000);
         g.requireStartupCode(dest,used);
-        if(g.reg(6)!=mark||g.reg(base)!=baseAfter||g.ldrh(0x040000dc)!=count||
+        if(g.reg(6)!=mark||g.reg(base)!=baseAfter||g.dmaCountLatch(3)!=count||g.ldrh(0x040000dc)!=0||
             g.dmaSrc[3]!=source+32||g.dmaDst[3]!=dest+32||g.rw(dest-4)!=0x1234abcd||g.rw(dest+32)!=0x5678dcba)
             throw new AssertionError("wrong code, writeback, DMA state or neighbors");
         sealed(()->g.rw(source),"cartucho no traducida");
@@ -35,7 +35,7 @@ public final class DmaArmStmProbe {
         }
         wrong.R[valueReg]=control;
         if(NativeCrtData.armBank0(wrong)||wrong.rw(0x040000d4)!=originalSrc||wrong.rw(0x040000d8)!=originalDst||
-            wrong.ldrh(0x040000dc)!=(half?count:0)||wrong.ldrh(0x040000de)!=0||wrong.R[base]!=0x040000d4)
+            wrong.dmaCountLatch(3)!=(half?count:0)||wrong.ldrh(0x040000dc)!=0||wrong.ldrh(0x040000de)!=0||wrong.R[base]!=0x040000d4)
             throw new AssertionError("stale live destination allowed partial execution");
         sealed(()->wrong.requireStartupCode(dest,used),"todavía no preparada");
         if(half){
@@ -45,7 +45,7 @@ public final class DmaArmStmProbe {
                 int liveCount=count+(mismatch==0?1:0);
                 denied.wh(0x040000dc,liveCount);denied.R[valueReg]=control|(mismatch==1?0x1000:0);
                 denied.ww(dest,0x31415926);
-                if(NativeCrtData.armBank0(denied)||denied.ldrh(0x040000dc)!=liveCount||
+                if(NativeCrtData.armBank0(denied)||denied.dmaCountLatch(3)!=liveCount||denied.ldrh(0x040000dc)!=0||
                     denied.ldrh(0x040000de)!=0||denied.rw(dest)!=0x31415926)
                     throw new AssertionError("invalid live count, timing or source changed DMA or RAM");
                 sealed(()->denied.requireStartupCode(dest,used),"todavía no preparada");

@@ -1370,6 +1370,9 @@ public final class Game {
                     int v=readMultiplayerHalf(off&~1);
                     return (v>>>((off&1)*8))&255;
                 }
+                // DMAxCNT_L is write-only but has a fixed zero readback.
+                // Scheduling and proven-bank guards use the separate backing latch.
+                if(off>=0xb8&&off<=0xdd&&(off-0xb8)%12<2)return 0;
                 if(off==0x201||off==0x203)return io[off]&0x3f;
                 if(off==0x208)return io[off]&1;
                 if(off==0x209)return 0;
@@ -1904,7 +1907,7 @@ public final class Game {
         return commitProvenDmaRamBank(false,source,dest,control,spans,offsets,values);
     }
     boolean writeProvenDmaRamHalf(int register,int written,int source,int dest,int control,int[] spans,int[] offsets,int[] values){
-        if(register!=0x040000de||(written&65535)!=(control>>>16)||raw16(io,0xdc)!=(control&65535))return false;
+        if(register!=0x040000de||(written&65535)!=(control>>>16)||dmaCountLatch(3)!=(control&65535))return false;
         return commitProvenDmaRamBank(true,source,dest,control,spans,offsets,values);
     }
     private static int dmaCodePhysicalDestination(int dest,int bytes){
@@ -2187,8 +2190,7 @@ public final class Game {
         dmaRunning[i]=true;
         FragmentedThumbCode.Ticket receipt=null;
         try{
-            int ch=0xb0+12*i,c=raw16(io,ch+10), count=raw16(io,ch+8)&(i==3?0xffff:0x3fff);
-            if(count==0)count=i==3?65536:16384;
+            int ch=0xb0+12*i,c=raw16(io,ch+10),count=dmaProgrammedCount(i);
             int unit=(c&0x400)!=0?4:2,s=dmaSrc[i]&~(unit-1),d=dmaDst[i]&~(unit-1);
             int dm=(c>>>5)&3,sm=(c>>>7)&3,srcStep=sm==0?unit:sm==1?-unit:0;
             int dstStep=dm==1?-unit:dm==2?0:unit;
@@ -2373,8 +2375,9 @@ public final class Game {
         timedRamControl[i]=c;
         return timedRamDma.request(i,timedRamDma.now(),new TimedDma.Transfer(s,d,unit,count,ss,ds,dm==3));
     }
+    int dmaCountLatch(int channel){return raw16(io,0xb8+12*channel);}
     private int dmaProgrammedCount(int i){
-        int count=raw16(io,0xb8+12*i)&(i==3?0xffff:0x3fff);
+        int count=dmaCountLatch(i)&(i==3?0xffff:0x3fff);
         return count!=0?count:i==3?65536:16384;
     }
     private void timedDma(int when){

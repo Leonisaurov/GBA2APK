@@ -23,7 +23,7 @@ public final class DmaArmBankProbe {
             throw new AssertionError("banco o llamada indirecta incorrecta");
         if(g.rw(dst-4)!=0x12345678||g.rw(dst+bytes)!=0x87654321||
             g.dmaSrc[3]!=src+bytes||g.dmaDst[3]!=dst+bytes||
-            g.rw(0x040000dc)!=(v[9]&0x7fffFFFF))throw new AssertionError("efecto DMA incorrecto");
+            g.dmaCountLatch(3)!=(v[9]&0xffff)||g.rw(0x040000dc)!=(v[9]&0x7fff0000))throw new AssertionError("efecto DMA incorrecto");
         rejects(()->g.rw(dst),"IWRAM no convertido");
         rejects(()->g.rw(src),"cartucho no traducida");
         g.requireStartupCode(dst,4);g.wh(dst,0xffff);
