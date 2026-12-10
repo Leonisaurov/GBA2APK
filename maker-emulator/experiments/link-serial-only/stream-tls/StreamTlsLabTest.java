@@ -1,3 +1,5 @@
+package com.gitsnup.mgbaandroid;
+
 import java.io.*;
 import java.nio.file.*;
 import java.security.*;

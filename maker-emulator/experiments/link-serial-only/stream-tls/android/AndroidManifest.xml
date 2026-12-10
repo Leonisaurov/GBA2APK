@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.gbamaker.linklabstreamtls" android:versionCode="1" android:versionName="1.0-lab-only">
+    <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="35"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:label="Disposable Link stream TLS" android:testOnly="true"
+        android:allowBackup="false" android:usesCleartextTraffic="false"/>
+    <instrumentation android:name="com.gitsnup.mgbaandroid.StreamTlsAndroidInstrumentation"
+        android:targetPackage="app.gbamaker.linklabstreamtls" android:functionalTest="true"/>
+</manifest>
