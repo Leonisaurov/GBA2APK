@@ -22,7 +22,7 @@ spec.loader.exec_module(cover)
 MAKER="app.gbamaker.maker"
 PLAYER="com.gitsnup.mgbaandroid.DirectActivity"
 ROWS=24
-VERSIONS={"0.1.15":16,"0.1.17":18,"0.1.18":19,"0.1.19":20,"0.1.22":23,"0.1.23":24}
+VERSIONS={"0.1.15":16,"0.1.17":18,"0.1.18":19,"0.1.19":20,"0.1.22":23,"0.1.23":24,"0.1.24":25}
 LANDSCAPE=(720,400)
 
 
@@ -224,6 +224,41 @@ def saved_row_state(tree,package,name):
         elif text.startswith("QA Local Row ") and text!=name:
             return "ambiguous",None,None
     return (state[0] if len(state)==1 else "ambiguous" if state else "no-status"),rect(target),listbox
+
+
+def saved_toggle_state(tree,package,name):
+    # A title, checkbox and confirmed-state detail must belong to the same
+    # generated Player row in the exact saved-cheats hub, never a dialog,
+    # imported selection or foreign window.
+    owned=[n for n in tree.iter("node") if n.get("package")==package and fully_visible(n)]
+    words={norm(n.get("text")) for n in owned}
+    if any(text.startswith("¿activar") or text in ("dejar apagado","activar") for text in words):
+        return "activation-dialog",None
+    if not {"trucos","importar"}<=words:
+        return "not-saved-hub",None
+    state,_,box=saved_row_state(tree,package,name)
+    if state not in ("off","active"):return state,None
+    parents={child:parent for parent in tree.iter() for child in parent}
+    target=next(n for n in owned if n.get("text")==name)
+    row=target
+    while (parent:=parents.get(row)) is not None:
+        if parent.get("package")!=package:return "foreign-row",None
+        if parent.get("class")=="android.widget.ListView":break
+        row=parent
+    if parent is None:return "outside-list",None
+    checkbox=[n for n in row.iter("node")
+              if n.get("package")==package and n.get("class")=="android.widget.CheckBox"
+              and n.get("content-desc")==name and n.get("checkable")=="true"]
+    if len(checkbox)!=1:return ("missing-checkbox" if not checkbox else "ambiguous-checkbox"),None
+    control=checkbox[0]
+    if not actionable(control):return "checkbox-not-actionable",None
+    a=rect(control)
+    if not (box[0]<=a[0]<a[2]<=box[2] and box[1]<=a[1]<a[3]<=box[3]
+            and a[2]-a[0]>=48 and a[3]-a[1]>=48):
+        return "checkbox-clipped",None
+    if control.get("checked")!=("true" if state=="active" else "false"):
+        return "checkbox-detail-disagree",None
+    return state,control
 
 
 def focus_marker(snapshot,package):
@@ -528,6 +563,23 @@ class PlayerDevice(cover.Device):
             else:time.sleep(.25)
         raise AssertionError(f"No verified Apagado for {name}; observed={','.join(sorted(observed))}")
 
+    def await_saved_toggle(self,name,expected,*,seconds=25,pause=time.sleep):
+        until=time.monotonic()+seconds
+        observed=set()
+        while time.monotonic()<until:
+            try:
+                tree=self.fresh_ui_tree("/data/local/tmp/maker-player-cheats-dump.xml")
+                state,node=saved_toggle_state(tree,self.player,name)
+                observed.add(state)
+                if state=="activation-dialog":
+                    raise AssertionError("One-touch cheat toggle opened an activation dialog")
+                if state==expected and self.current_focus() in ("player-direct","player-owned-other-window"):
+                    return node
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+                observed.add("snapshot-unavailable")
+            pause(.2)
+        raise AssertionError(f"Expected one-touch cheat state {expected}, observed={','.join(sorted(observed))}")
+
     def no_vacant_rows(self):
         nodes=self.dump()
         assert not any(re.search(r"(?:Nuevo grupo|Ranura vacía) *\d+",n.get("text",""),re.I)
@@ -660,6 +712,23 @@ def saved_filter(dev):
     print("PASS saved filter compact typing → visible result → close keyboard → restore complete library",flush=True)
 
 
+def one_touch_cheats(dev):
+    name=label(0)
+    dev.find_row(name,down=False)
+    # Exactly one ADB tap in each direction. The next operation is a fresh
+    # observation, not another tap or a click on a confirmation dialog.
+    off=dev.await_saved_toggle(name,"off")
+    dev.click(off)
+    active=dev.await_saved_toggle(name,"active")
+    dev.click(active)
+    off=dev.await_saved_toggle(name,"off")
+    print("PASS one touch activates and one touch disables the same saved code without a dialog",flush=True)
+    # Start the restart test active; imported library stays saved but no cheat
+    # should be armed by implicit startup in a different Player process.
+    dev.click(off)
+    dev.await_saved_toggle(name,"active")
+
+
 def run(args):
     if os.name!="posix" or not os.access("/dev/kvm",os.R_OK|os.W_OK):
         raise RuntimeError("KVM host unavailable; no Android Players were run")
@@ -694,6 +763,8 @@ def run(args):
         # Wait for the import to commit; no force-stop during async validation.
         dev.await_saved_hub()
         assert_saved_off(dev,batch=batch)
+        quick_toggle=VERSIONS[args.maker_version]>=VERSIONS["0.1.24"]
+        if quick_toggle:one_touch_cheats(dev)
         previous=dev.wait_processes("new") if VERSIONS[args.maker_version]>=VERSIONS["0.1.22"] else None
         dev.run("shell","am","force-stop",package)
         if previous is not None:
@@ -704,6 +775,10 @@ def run(args):
             print("PASS force-stop removed the original Player process; fresh Player process after launch",flush=True)
         dev.cheat_hub()
         assert_saved_off(dev,batch=batch)
+        if quick_toggle:
+            dev.find_row(label(0),down=False)
+            dev.await_saved_toggle(label(0),"off")
+            print("PASS previously active code is saved but unchecked in a new process",flush=True)
         if batch:
             print("PASS saved-off library exceeds 16: first, 17th and last remain off after force-stop",flush=True)
         else:
@@ -883,6 +958,39 @@ def self_test():
     except AssertionError as error:
         assert str(error).endswith("reports Activo")
     assert active.swipes==[]
+    def toggle_tree(detail,checked,*,extra="",owner=package):
+        base=saved_tree(detail,extra=extra)
+        for title in ("Trucos","Importar"):
+            ET.SubElement(base,"node",{"package":package,"text":title,"bounds":"[1,2][75,60]"})
+        row=next(n for n in base.iter("node") if n.get("bounds")=="[10,90][710,150]")
+        ET.SubElement(row,"node",{"package":owner,"class":"android.widget.CheckBox","content-desc":name,
+                                "checkable":"true","checked":checked,"enabled":"true","clickable":"true",
+                                "bounds":"[400,90][448,138]"})
+        return base
+    assert saved_toggle_state(toggle_tree("Activo · Local","true"),package,name)[0]=="active"
+    assert saved_toggle_state(toggle_tree("Apagado · Local","false"),package,name)[0]=="off"
+    assert saved_toggle_state(toggle_tree("Activo · Local","false"),package,name)[0]=="checkbox-detail-disagree"
+    assert saved_toggle_state(toggle_tree("Apagado · Local","false",owner="foreign"),package,name)[0]=="missing-checkbox"
+    clipped_toggle=toggle_tree("Apagado · Local","false")
+    next(n for n in clipped_toggle.iter("node") if n.get("class")=="android.widget.CheckBox").set(
+        "bounds","[400,90][447,138]")
+    assert saved_toggle_state(clipped_toggle,package,name)[0]=="checkbox-clipped"
+    dialog=toggle_tree("Apagado · Local","false",extra=f"<node package='{package}' text='¿Activar código?' bounds='[1,2][60,40]'/>")
+    assert saved_toggle_state(dialog,package,name)[0]=="activation-dialog"
+    class OneTouch:
+        def __init__(self):self.checked=False;self.calls=[]
+        def find_row(self,row,down):assert row==name and down is False
+        def await_saved_toggle(self,row,state):
+            assert row==name and (state=="active")==self.checked
+            self.calls.append(("observe",state))
+            return state
+        def click(self,current):
+            assert (current=="active")==self.checked
+            self.calls.append(("touch",current));self.checked=not self.checked
+    fake=OneTouch()
+    one_touch_cheats(fake)
+    assert fake.calls==[("observe","off"),("touch","off"),("observe","active"),
+                        ("touch","active"),("observe","off"),("touch","off"),("observe","active")]
     print("PASS authored ROM, 24 disabled WRAM-only entries, safe startup diagnostics; no Android ran")
 
 
