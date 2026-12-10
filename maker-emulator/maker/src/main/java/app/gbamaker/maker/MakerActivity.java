@@ -491,19 +491,29 @@ public final class MakerActivity extends Activity {
                              Runnable chooseOwnImage){
         EditText searchTitle=new EditText(this);
         searchTitle.setSingleLine(true);
-        searchTitle.setText(stage.coverIdentity.suggestedQuery(suggested,stage.patch!=null));
-        new AlertDialog.Builder(this).setTitle("Buscar en Wikimedia Commons")
-            .setMessage("Se enviará solo el título que confirmes, no la ROM ni el parche. Puedes ajustar el nombre o la región."
+        searchTitle.setText(suggested);
+        LinearLayout searchForm=new LinearLayout(this);
+        searchForm.setOrientation(LinearLayout.VERTICAL);
+        int padding=(int)(20*getResources().getDisplayMetrics().density);
+        searchForm.setPadding(padding,0,padding,0);
+        TextView preview=new TextView(this);
+        searchForm.addView(searchTitle);
+        searchForm.addView(preview);
+        AlertDialog consentDialog=new AlertDialog.Builder(this).setTitle("Buscar en Wikimedia Commons")
+            .setMessage("Buscar hará hasta dos consultas con los títulos que ves abajo, una más específica y otra más amplia. No se envían ROM, parche, ruta ni huella del archivo."
                 +(stage.patch==null?"":" El parche puede conservar el nombre del juego original: confirma qué portada buscas."))
-            .setView(searchTitle).setNegativeButton("Cancelar",null)
+            .setView(searchForm).setNegativeButton("Cancelar",null)
             .setNeutralButton("Ícono sin internet",(d,w)->previewOriginal(stage,searchTitle.getText().toString(),owner,search,result))
             .setPositiveButton("Buscar",(consent,button)->{
                 final String query=searchTitle.getText().toString().trim();
+                final CoverSearchPlan plan;
+                try{plan=coverSearchPlan(stage,query);}
+                catch(IllegalArgumentException ex){coverError(stage,owner,search,message(ex));return;}
                 search.setEnabled(false);
                 search.setText("Buscando portada…");
                 executor.execute(()->{
                     try{
-                        final List<CoverCatalog.Cover> options=CoverCatalog.search(query);
+                        final List<CoverCatalog.Cover> options=CoverCatalog.search(plan);
                         runOnUiThread(()->{
                             if(!coverDialogActive(stage,owner))return;
                             search.setEnabled(true);search.setText("Buscar portada");
@@ -526,7 +536,28 @@ public final class MakerActivity extends Activity {
                             "No pude consultar Wikimedia. Puedes ver otras opciones o usar el diseño sin internet.");
                     });}
                 });
-            }).show();
+            }).create();
+        Runnable refreshTerms=()->{
+            try{
+                preview.setText("Títulos que se enviarán: "+coverSearchPlan(stage,searchTitle.getText().toString()).preview());
+                consentDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+            }catch(IllegalArgumentException ex){
+                preview.setText(message(ex));
+                consentDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            }
+        };
+        consentDialog.show();
+        searchTitle.addTextChangedListener(new android.text.TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count){refreshTerms.run();}
+            @Override public void afterTextChanged(android.text.Editable text){}
+        });
+        refreshTerms.run();
+    }
+
+    private static CoverSearchPlan coverSearchPlan(Prepared stage,String typed){
+        String normalized=CoverSearchPlan.normalizeTitle(typed);
+        return CoverSearchPlan.of(typed,stage.coverIdentity.suggestedQuery(normalized,stage.patch!=null));
     }
 
     private boolean coverDialogActive(Prepared stage,AlertDialog owner){

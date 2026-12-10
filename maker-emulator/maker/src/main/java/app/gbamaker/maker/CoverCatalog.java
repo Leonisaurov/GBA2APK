@@ -15,9 +15,9 @@ final class CoverCatalog {
     private static final int MAX_JSON = 256 * 1024, MAX_IMAGE = 2 * 1024 * 1024;
 
     static final class Cover {
-        final String title, image, page, license, author, credit;
-        Cover(String title, String image, String page, String license, String author, String credit) {
-            this.title=title; this.image=image; this.page=page; this.license=license; this.author=author; this.credit=credit;
+        final String title, image, page, license, author, credit, description;
+        Cover(String title, String image, String page, String license, String author, String credit, String description) {
+            this.title=title; this.image=image; this.page=page; this.license=license; this.author=author; this.credit=credit; this.description=description;
         }
         String name() { return title.startsWith("File:")?title.substring(5):title; }
         String attribution() {
@@ -26,21 +26,36 @@ final class CoverCatalog {
         }
     }
 
-    static List<Cover> search(String title) throws IOException, JSONException {
-        String expression=title.replaceAll("[^\\p{L}\\p{N} .,'’&-]", " ").trim();
-        if(expression.length()<2 || expression.length()>120) throw new IOException("Escribe un título de 2 a 120 caracteres.");
-        String query=URLEncoder.encode("\""+expression+"\" \"Game Boy Advance\" (cover OR boxart OR portada)", "UTF-8");
-        String url=API+"?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6"
-            +"&gsrlimit=5&gsrsearch="+query+"&prop=imageinfo&iiprop=url%7Cmime%7Csize%7Cextmetadata"
-            +"&iiurlwidth=384&iiextmetadatafilter=LicenseShortName%7CLicenseUrl%7CArtist%7CCredit%7CRestrictions%7CNonFree";
-        return parse(new JSONObject(new String(request(url,MAX_JSON,true),StandardCharsets.UTF_8)));
+    static List<Cover> search(CoverSearchPlan plan) throws IOException, JSONException {
+        Map<String,Cover> unique=new LinkedHashMap<>();
+        for(int i=0;i<plan.count();i++){
+            String query=URLEncoder.encode(plan.query(i),"UTF-8");
+            String url=API+"?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6"
+                +"&gsrlimit="+CoverSearchPlan.PER_QUERY+"&gsrsearch="+query+"&prop=imageinfo&iiprop=url%7Cmime%7Csize%7Cextmetadata"
+                +"&iiurlwidth=384&iiextmetadatafilter=LicenseShortName%7CLicenseUrl%7CArtist%7CCredit%7CRestrictions%7CNonFree%7CImageDescription";
+            try{
+                JSONObject response=new JSONObject(new String(request(url,MAX_JSON,true),StandardCharsets.UTF_8));
+                if(response.has("error"))throw new IOException("Wikimedia no pudo procesar la búsqueda.");
+                for(Cover cover:parse(response)){
+                    if(plan.score(cover.name(),cover.description)>=0)unique.putIfAbsent(cover.page,cover);
+                }
+            }catch(IOException | JSONException failure){
+                // In particular never continue querying after a rate limit.
+                if(unique.isEmpty())throw failure;
+                break;
+            }
+        }
+        List<Cover> ranked=new ArrayList<>(unique.values());
+        ranked.sort(Comparator.comparingInt((Cover c)->plan.score(c.name(),c.description)).reversed()
+            .thenComparing(Cover::name));
+        return ranked.subList(0,Math.min(CoverSearchPlan.MAX_RESULTS,ranked.size()));
     }
 
     static List<Cover> parse(JSONObject result) {
         ArrayList<Cover> covers=new ArrayList<>();
         JSONObject query=result.optJSONObject("query");
         JSONArray pages=query==null?null:query.optJSONArray("pages");
-        for(int i=0;pages!=null && i<Math.min(5,pages.length());i++){
+        for(int i=0;pages!=null && i<Math.min(CoverSearchPlan.PER_QUERY,pages.length());i++){
             JSONObject page=pages.optJSONObject(i);
             if(page==null || page.optInt("ns",-1)!=6) continue;
             JSONArray info=page.optJSONArray("imageinfo");
@@ -61,7 +76,9 @@ final class CoverCatalog {
             if(title.length()<=5 || title.length()>250 || !title.startsWith("File:") ||
                 !CoverCatalogPolicy.thumbnail(thumb) ||
                 !allowed(source,"commons.wikimedia.org","/wiki/File:")) continue;
-            covers.add(new Cover(title,thumb,source,license,author,credit));
+            String summary=value(metadata,"ImageDescription");
+            summary=summary.length()>4096?"":plain(summary);
+            covers.add(new Cover(title,thumb,source,license,author,credit,summary));
         }
         return covers;
     }
