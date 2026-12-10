@@ -7,6 +7,7 @@ import java.security.*;
 import java.security.cert.X509Certificate;
 import java.util.concurrent.*;
 import javax.net.ssl.*;
+import javax.net.SocketFactory;
 
 public final class DirectLanTest {
     private static void ok(boolean condition){if(!condition)throw new AssertionError();}
@@ -21,12 +22,90 @@ public final class DirectLanTest {
     private static void same(DirectLanWire.Event a,DirectLanWire.Event b){
         ok(a.kind==b.kind&&a.epoch==b.epoch&&a.round==b.round&&a.word==b.word&&a.baud==b.baud);
     }
+    private static void optInAndSubnet() throws Exception {
+        DirectLanOptIn setup=new DirectLanOptIn(false);
+        ok(!setup.permits(true)&&!setup.permits(false));
+        setup.setEnabled(true);
+        ok(setup.permits(true)&&!setup.permits(false));
+        setup.setEnabled(false);
+        ok(!setup.permits(true));
+        InetAddress us=InetAddress.getByName("192.168.43.130");
+        InetAddress close=InetAddress.getByName("192.168.43.131");
+        InetAddress other=InetAddress.getByName("192.168.43.5");
+        ok(DirectLanOptIn.sameSubnet(us,25,close));
+        ok(DirectLanOptIn.sameSubnet(us,24,other));
+        ok(!DirectLanOptIn.sameSubnet(us,25,other));
+        ok(!DirectLanOptIn.sameSubnet(us,24,us));
+        ok(!DirectLanOptIn.sameSubnet(us,0,other));
+        ok(!DirectLanOptIn.sameSubnet(us,33,other));
+        ok(!DirectLanOptIn.sameSubnet(us,1,InetAddress.getByName("8.8.8.8")));
+        ok(!DirectLanOptIn.sameSubnet(us,1,InetAddress.getByName("::1")));
+    }
+    private static void cancelAndRetry(InetAddress localhost,KeyManager[] km,X509Certificate cert)
+            throws Exception {
+        ExecutorService both=Executors.newFixedThreadPool(2);
+        try{
+            DirectLanTls.AttemptSocket previous=new DirectLanTls.AttemptSocket();
+            try(DirectLanTls.Host h=new DirectLanTls.Host(localhost,km,cert,true)){
+                CountDownLatch approvalReached=new CountDownLatch(1),approvalRelease=new CountDownLatch(1);
+                Future<?> host=both.submit(()->{
+                    try{
+                        h.accept(()->{
+                            approvalReached.countDown();
+                            try{approvalRelease.await(8,TimeUnit.SECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}
+                            return false;
+                        }).close();
+                        throw new AssertionError("cancelled attempt was accepted");
+                    }catch(IOException expected){}
+                });
+                Future<?> guest=both.submit(()->{
+                    try{
+                        DirectLanTls.join(h.invite,SocketFactory.getDefault(),previous).close();
+                        throw new AssertionError("cancelled attempt was accepted");
+                    }catch(IOException expected){}catch(GeneralSecurityException ex){throw new AssertionError(ex);}
+                });
+                try{
+                    ok(approvalReached.await(8,TimeUnit.SECONDS));
+                    previous.stop();
+                    guest.get(3,TimeUnit.SECONDS); // interrupted while host was still awaiting approval
+                }finally{approvalRelease.countDown();}
+                host.get(8,TimeUnit.SECONDS);
+            }
+            Socket late=new Socket();
+            fail(()->{previous.register(late);return null;});
+            ok(late.isClosed());
+            try(DirectLanTls.Host h=new DirectLanTls.Host(localhost,km,cert,true)){
+                Future<SSLSocket> accepted=both.submit(()->h.accept(address->localhost.equals(address),()->true));
+                DirectLanTls.AttemptSocket fresh=new DirectLanTls.AttemptSocket();
+                try(SSLSocket guest=DirectLanTls.join(h.invite,SocketFactory.getDefault(),fresh);
+                    SSLSocket host=accepted.get(8,TimeUnit.SECONDS)){
+                    fresh.release();
+                    previous.stop(); // delayed cancellation cannot close the replacement
+                    fresh.stop();    // after handoff it cannot close the wire either
+                    guest.getOutputStream().write(41);
+                    guest.getOutputStream().flush();
+                    host.setSoTimeout(2000);
+                    ok(host.getInputStream().read()==41);
+                }
+            }
+            try(DirectLanTls.Host h=new DirectLanTls.Host(localhost,km,cert,true)){
+                Future<?> denied=both.submit(()->{
+                    try{h.accept(address->false,()->{throw new AssertionError("approval before subnet");}).close();throw new AssertionError("foreign subnet accepted");}
+                    catch(IOException expected){}
+                });
+                fail(()->DirectLanTls.join(h.invite));
+                denied.get(8,TimeUnit.SECONDS);
+            }
+        }finally{both.shutdownNow();}
+    }
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
         KeyManagerFactory km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());km.init(store,pass);
         X509Certificate cert=(X509Certificate)store.getCertificate("test");
         InetAddress localhost=InetAddress.getByAddress(new byte[]{127,0,0,1});
+        optInAndSubnet();
+        cancelAndRetry(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{
             try(DirectLanTls.Host h=new DirectLanTls.Host(localhost,km.getKeyManagers(),cert,true)){
@@ -71,6 +150,6 @@ public final class DirectLanTest {
             fail(()->new DirectLanWire.Event(1,0,1,1,0));
             fail(()->new DirectLanWire.Event(2,1,1,65536,0));
         }finally{e.shutdownNow();}
-        System.out.println("PASS local TLS pin/secret, bilateral approval, both directions, fixed events, queue cap and fail-closed input");
+        System.out.println("PASS LAN opt-in, same subnet, cancellation and retry, TLS pin/secret, bilateral approval, and bounded wire");
     }
 }

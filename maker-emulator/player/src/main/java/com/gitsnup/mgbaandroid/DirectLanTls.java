@@ -7,6 +7,7 @@ import java.security.cert.*;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import javax.net.SocketFactory;
 import javax.net.ssl.*;
 
@@ -89,7 +90,8 @@ final class DirectLanTls {
             finally{Arrays.fill(token,(byte)0);}
         }
         // Network thread only. Caller explicitly approves matching invite on host.
-        SSLSocket accept(BooleanSupplier approve) throws IOException {
+        SSLSocket accept(BooleanSupplier approve) throws IOException {return accept(a->true,approve);}
+        SSLSocket accept(Predicate<InetAddress> permitAddress,BooleanSupplier approve) throws IOException {
             synchronized(this){
                 if(used||closed)throw new IOException("Invitación cerrada");
                 used=true;
@@ -103,6 +105,7 @@ final class DirectLanTls {
                     inFlight=socket;
                 }
                 if(!local(socket.getInetAddress(),testLoopback))throw new IOException("Invitación solo local");
+                if(!permitAddress.test(socket.getInetAddress()))throw new IOException("Invitación fuera de la subred");
                 socket.setSoTimeout(CONNECT_MS);
                 socket.setTcpNoDelay(true);
                 socket.startHandshake();
@@ -136,16 +139,51 @@ final class DirectLanTls {
             try{server.close();}finally{if(socket!=null)socket.close();}
         }
     }
+    /** Owns only one attempt's outgoing socket until authenticated handoff. */
+    static final class AttemptSocket {
+        private Socket socket;
+        private boolean stopped;
+
+        synchronized void register(Socket next) throws IOException {
+            if(stopped||socket!=null) {
+                close(next);
+                throw new IOException("Invitación cerrada");
+            }
+            socket=next;
+        }
+
+        synchronized void release() { socket=null; }
+
+        void stop() {
+            Socket current;
+            synchronized(this) {
+                stopped=true;
+                current=socket;
+                socket=null;
+            }
+            close(current);
+        }
+
+        private static void close(Closeable item) {
+            if(item!=null)try { item.close(); } catch(IOException ignored) {}
+        }
+    }
+
     static SSLSocket join(Invite invite) throws GeneralSecurityException,IOException {
         return join(invite,SocketFactory.getDefault());
     }
     static SSLSocket join(Invite invite,SocketFactory localNetwork) throws GeneralSecurityException,IOException {
+        return join(invite,localNetwork,null);
+    }
+    static SSLSocket join(Invite invite,SocketFactory localNetwork,AttemptSocket cancellation)
+        throws GeneralSecurityException,IOException {
         SSLContext ctx=SSLContext.getInstance("TLS");
         ctx.init(null,new TrustManager[]{new ExactPeer(invite.pin)},RANDOM);
         Socket tcp=localNetwork.createSocket();
         SSLSocket socket=null;
         boolean ok=false;
         try{
+            if(cancellation!=null)cancellation.register(tcp);
             tcp.connect(new InetSocketAddress(invite.addr,invite.port),CONNECT_MS);
             socket=(SSLSocket)ctx.getSocketFactory().createSocket(tcp,invite.addr.getHostAddress(),invite.port,true);
             socket.setEnabledProtocols(strongProtocols(socket.getSupportedProtocols()));

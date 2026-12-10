@@ -9,5 +9,5 @@ keytool="${jdk}keytool"; [[ -x "$keytool" ]] || keytool=keytool
     -validity 1 -storetype PKCS12 -keystore "$tmp/key.p12" -storepass lab-only-password >/dev/null 2>&1
 src=../../src/main/java/com/gitsnup/mgbaandroid
 "$java" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$tmp" \
-   "$src"/DirectLan{Tls,Wire}.java DirectLanTest.java
+   "$src"/DirectLan{Tls,Wire,OptIn}.java DirectLanTest.java
 "$java" -cp "$tmp" com.gitsnup.mgbaandroid.DirectLanTest "$tmp/key.p12"

@@ -47,9 +47,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private volatile String status="Abriendo cartucho…";
     // All native calls, including close, execute on one HandlerThread.
     private long core;
-    // The production menu stays off until two Android APKs pass the Link release gate.
+    // Build gate: even when enabled, every installation must explicitly opt in.
     private static final boolean LAN_LINK_MENU=false;
     private final DirectLinkOwner cable=new DirectLinkOwner();
+    private static final String LAN_LINK_OPT_IN="lan_link_opt_in_v1";
+    private DirectLanOptIn lanOptIn;
     private DirectLanPanel lanPanel;
     private volatile boolean cableStarting;
     private volatile int cableAttempt;
@@ -197,10 +199,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         owner.start();
         queue=new Handler(owner.getLooper());
         audio=new DirectAudio();
-        if(LAN_LINK_MENU)lanPanel=new DirectLanPanel(this,new DirectLanPanel.Peer(){
-            @Override public void paired(int role,DirectLanWire wire){startAuthenticatedLink(role,new DirectLanChannel(wire));}
-            @Override public void stopped(){stopLink();}
-        });
+        if(LAN_LINK_MENU)lanOptIn=new DirectLanOptIn(getPreferences(MODE_PRIVATE).getBoolean(LAN_LINK_OPT_IN,false));
         motion=new DirectMotion(this);
         display=new Display();
         setContentView(display);
@@ -1035,12 +1034,46 @@ public final class DirectActivity extends Activity implements InputManager.Input
         }catch(IOException e){return null;}
     }
 
+    private boolean mayUseLanLink(){
+        return LAN_LINK_MENU&&lanOptIn!=null&&lanOptIn.permits(active&&!closed&&!isFinishing()&&!isDestroyed());
+    }
+    private void showExperimentalLink(){
+        if(!LAN_LINK_MENU||lanOptIn==null||!active||closed)return;
+        if(lanOptIn.isEnabled()){
+            if(lanPanel==null)lanPanel=new DirectLanPanel(this,new DirectLanPanel.Peer(){
+                @Override public void paired(int role,DirectLanWire wire){
+                    if(mayUseLanLink())startAuthenticatedLink(role,new DirectLanChannel(wire));
+                    else wire.close();
+                }
+                @Override public void stopped(){stopLink();}
+            },this::mayUseLanLink,this::disableLanLink);
+            lanPanel.showMenu();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Link Wi‑Fi experimental")
+            .setMessage("Solo en la misma red local y con el juego abierto. Activarlo no inicia una conexión. Para jugar, crea una invitación o usa la de otra persona. Algunos juegos pueden no funcionar.")
+            .setNegativeButton("Volver",null)
+            .setPositiveButton("Activar para este juego",(d,w)->{
+                if(!active||closed||isFinishing()||isDestroyed())return;
+                lanOptIn.setEnabled(true);
+                getPreferences(MODE_PRIVATE).edit().putBoolean(LAN_LINK_OPT_IN,true).apply();
+                showExperimentalLink();
+            }).show();
+    }
+    private void disableLanLink(){
+        if(lanOptIn==null)return;
+        lanOptIn.setEnabled(false);
+        getPreferences(MODE_PRIVATE).edit().putBoolean(LAN_LINK_OPT_IN,false).apply();
+        if(lanPanel!=null){lanPanel.destroy();lanPanel=null;}
+        stopLink();
+        Toast.makeText(this,"Link Wi‑Fi desactivado",Toast.LENGTH_SHORT).show();
+    }
     private void showSaveMenu(){
         input.cancelTouch();
         java.util.ArrayList<PlayerMenu.Item> cards=new java.util.ArrayList<>();
         cards.add(new PlayerMenu.Item("Partidas","Partidas",PlayerMenu.Icon.SAVE,this::showPartidas));
         cards.add(new PlayerMenu.Item("Trucos","Trucos del juego",PlayerMenu.Icon.CHEAT,this::showCheats));
-        if(lanPanel!=null)cards.add(new PlayerMenu.Item("Link","Cable Link",PlayerMenu.Icon.LINK,lanPanel::showMenu));
+        if(LAN_LINK_MENU)cards.add(new PlayerMenu.Item("Link","Link Wi-Fi experimental",PlayerMenu.Icon.LINK,this::showExperimentalLink));
         cards.add(new PlayerMenu.Item("Mandos","Mandos y accesorios",PlayerMenu.Icon.PAD,this::showAccessories));
         cards.add(new PlayerMenu.Item("Sonido","Sonido",PlayerMenu.Icon.SOUND,this::showPlayback));
         cards.add(new PlayerMenu.Item("Info","Acerca del juego",PlayerMenu.Icon.INFO,this::showGameInfo));

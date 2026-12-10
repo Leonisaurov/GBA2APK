@@ -43,7 +43,12 @@ importantes: aún no se exportan guardados. La misma ROM puede generar el mismo
 identificador, pero una APK firmada por otro Maker no puede actualizar la de
 tu teléfono. No se probó un mando físico.
 
-Esta beta es de un jugador. Wi-Fi, Bluetooth y USB para Link aún no se integran.
+La edición pública sigue de un jugador: el menú de Link de Wi‑Fi está bajo una
+guardia de compilación apagada. Si se activa para una candidata, cada juego
+instalado pide «Activar para este juego» antes de ofrecerlo. Activar no conecta:
+solo «Crear invitación» o «Unirme» abren una conexión en la misma subred
+privada IPv4. Es experimental y requiere que los juegos entren a un modo de
+cable compatible. No incluye descubrimiento, Bluetooth ni USB para Link.
 El fork mGBA Wi-Fi Link 0.2.0 requiere dos ROMs idénticas y un frontend Netpacket.
 Cable Club de FireRed sigue pendiente de prueba; Union Room es otro protocolo.
 Mando Bluetooth no equivale a Link Bluetooth. USB-IP no es USB-C directo.
