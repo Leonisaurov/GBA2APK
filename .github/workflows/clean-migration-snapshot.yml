@@ -1,0 +1,38 @@
+name: Clean GBA2APK source snapshot
+on:
+  push:
+    branches: [respaldo-gba2apk-2026-11-30]
+    paths:
+      - '.github/workflows/clean-migration-snapshot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    if: github.repository == 'Leonisaurov/GBA2APK'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: be7ec2087989cdb235e8fad90c79b2aefae78ea5
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Build a clean tree-only source archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "be7ec2087989cdb235e8fad90c79b2aefae78ea5"
+          if git ls-tree -r --name-only HEAD | grep -Ei '\.(gba|agb|gb|gbc|sav|srm|apk|ss[0-9]|state|jks|p12|pem|pfx|keystore|pk8)$'; then
+            echo 'Found a prohibited artifact in the snapshot'; exit 1
+          fi
+          test -d maker-emulator
+          git archive --format=zip --prefix=GBA2APK2/ -o "$RUNNER_TEMP/GBA2APK2-source.zip" HEAD
+          (cd "$RUNNER_TEMP"; sha256sum GBA2APK2-source.zip > GBA2APK2-source.zip.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: GBA2APK2-source-only
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/GBA2APK2-source.zip
+            ${{ runner.temp }}/GBA2APK2-source.zip.sha256
