@@ -1,5 +1,18 @@
 # GBA2APK Maker · beta 0.1
 
+## Versiones y actualizaciones
+
+Instala Maker desde los [Releases de GBA2APK](https://github.com/Leonisaurov/GBA2APK/releases).
+Maker revisa si hay un release estable nuevo al abrirse. Si lo hay, ofrece
+descargarlo y comprueba el SHA-256, la versión, el paquete y el certificado de
+firma antes de abrir el instalador de Android. El instalador siempre solicita
+confirmación. La descarga temporal no se añade a Descargas.
+
+Maker es el empaquetador provisional con mGBA, separado del traductor nativo
+del repositorio. El archivo de Maker no contiene ninguna ROM. Solo las APKs
+que genera el usuario incluyen su ROM; no comparta una APK de juego si no
+tiene derecho a distribuirla.
+
 Un proyecto aparte del traductor GBA2APK. Aquí la APK creada sí lleva mGBA y
 una copia de la ROM elegida. El Maker se entrega sin ROM ni BIOS y no solicita
 permisos de Internet.

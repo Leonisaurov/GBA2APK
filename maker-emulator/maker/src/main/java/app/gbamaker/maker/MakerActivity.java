@@ -35,7 +35,11 @@ public final class MakerActivity extends Activity {
     private static final int PICK=21, SAVE=22, INSTALL_PERMISSION=23, INSTALL=24, PICK_PATCH_BASE=25, PICK_PATCH=26, PICK_ICON=27, MAX=32*1024*1024;
     private static final String KEY="gba-maker-player-v1";
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
-    private Button pick, pickPatch, save, install, historyButton;
+    private final ExecutorService updates=Executors.newSingleThreadExecutor();
+    private Button pick, pickPatch, save, install, historyButton, update;
+    private MakerUpdates.Release availableUpdate;
+    private boolean checkingUpdate, controlsBusy, resumed, updatePromptShown;
+    private File updateArchive;
     private MakerHistory history;
     private Prepared prepared;
     private Choice draft;
@@ -99,6 +103,13 @@ public final class MakerActivity extends Activity {
             launch(i,SAVE);
         });
         column.addView(save);
+        update=new Button(this);
+        update.setText("Buscar actualizaciones de Maker");
+        update.setOnClickListener(v->{
+            if(updateArchive!=null)requestInstall(updateArchive);
+            else if(availableUpdate==null)checkUpdates(true);else downloadUpdate(availableUpdate);
+        });
+        column.addView(update);
         status=new TextView(this);
         status.setPadding(0,margin,0,0);
         column.addView(status);
@@ -118,7 +129,17 @@ public final class MakerActivity extends Activity {
                     else if(patchBase==null)ready();
                 }catch(IOException ex){status.setText("El archivo temporal ya no está disponible. Vuelve a crear la APK.");}
             }
+            String updateFile=state.getString("installing");
+            if(updateFile!=null && updateFile.startsWith("signed-update-")){
+                try{
+                    updateArchive=InstallArchiveProvider.find(this,updateFile);
+                    installing=updateFile;
+                    busy("Esperando la confirmación de Android…");
+                }catch(IOException ex){status.setText("La actualización temporal ya no está disponible.");}
+            }
         }
+        // Check once for this cold open, but never interrupt a restored installer.
+        if(state==null&&!controlsBusy)checkUpdates(false);
     }
 
     @Override protected void onSaveInstanceState(Bundle state){
@@ -144,10 +165,20 @@ public final class MakerActivity extends Activity {
     }
 
     private void requestInstall(){
-        if(pending==null || installing!=null)return;
+        requestInstall(pending);
+    }
+
+    private File selectedInstall(){
+        if(installing==null)return null;
+        if(updateArchive!=null && installing.equals(updateArchive.getName()))return updateArchive;
+        return pending!=null && installing.equals(pending.getName())?pending:null;
+    }
+
+    private void requestInstall(File archive){
+        if(archive==null || installing!=null)return;
         try{
-            InstallArchiveProvider.forFile(this,pending);
-            installing=pending.getName();
+            InstallArchiveProvider.forFile(this,archive);
+            installing=archive.getName();
             if(!getPackageManager().canRequestPackageInstalls()){
                 busy("Permite la instalación desde GBA2APK Maker y vuelve para continuar.");
                 Intent settings=new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -160,8 +191,7 @@ public final class MakerActivity extends Activity {
     }
 
     private void openInstaller() throws IOException {
-        Uri uri=InstallArchiveProvider.forFile(this,pending);
-        if(!pending.getName().equals(installing))throw new FileNotFoundException();
+        Uri uri=InstallArchiveProvider.forFile(this,selectedInstall());
         Intent i=new Intent(Intent.ACTION_INSTALL_PACKAGE);
         i.setDataAndType(uri,InstallArchiveProvider.MIME);
         i.setClipData(ClipData.newRawUri("APK",uri));
@@ -173,14 +203,15 @@ public final class MakerActivity extends Activity {
 
     private void finishInstall(String message){
         installing=null;
+        delete(updateArchive);
+        updateArchive=null;
         finishStatus(message);
     }
 
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==INSTALL_PERMISSION){
-            if(installing==null || pending==null || !pending.getName().equals(installing)
-                    || !getPackageManager().canRequestPackageInstalls()){
+            if(selectedInstall()==null || !getPackageManager().canRequestPackageInstalls()){
                 finishInstall("No se concedió permiso para instalar. Puedes intentarlo de nuevo o guardar la APK.");
             }else try{openInstaller();}
             catch(IOException | ActivityNotFoundException | SecurityException ex){
@@ -482,11 +513,85 @@ public final class MakerActivity extends Activity {
         finally{delete(stage.game);delete(un);delete(signed);}
     }
 
+    private void checkUpdates(boolean showResult){
+        if(checkingUpdate || controlsBusy)return;
+        checkingUpdate=true;
+        update.setEnabled(false);
+        if(showResult)status.setText("Buscando actualizaciones del Maker…");
+        updates.execute(()->{
+            MakerUpdates.Release found=null;String error=null;
+            try{found=MakerUpdates.find(this);}
+            catch(IOException | RuntimeException ex){error=message(ex);}
+            final MakerUpdates.Release item=found;
+            final String failure=error;
+            runOnUiThread(()->{
+                checkingUpdate=false;
+                if(isFinishing()||isDestroyed())return;
+                availableUpdate=item;
+                refreshUpdate();
+                if(showResult && !controlsBusy)status.setText(failure!=null
+                        ?"No pude consultar las actualizaciones: "+failure:item==null
+                        ?"Ya tienes la versión más reciente.":"Maker "+item.version+" está disponible.");
+                offerUpdateWhenIdle();
+            });
+        });
+    }
+
+    private void offerUpdateWhenIdle(){
+        MakerUpdates.Release release=availableUpdate;
+        if(release==null || updatePromptShown || controlsBusy || !resumed ||
+                prepared!=null || installing!=null || isFinishing() || isDestroyed())return;
+        updatePromptShown=true;
+        new AlertDialog.Builder(this).setTitle("Actualización disponible")
+                .setMessage("Maker "+release.version+" está disponible. ¿Quieres descargarla? Android te pedirá confirmar la instalación.")
+                .setNegativeButton("Ahora no",null)
+                .setPositiveButton("Descargar",(dialog,which)->downloadUpdate(release)).show();
+    }
+
+    private void downloadUpdate(MakerUpdates.Release release){
+        if(controlsBusy || installing!=null)return;
+        busy("Descargando y verificando Maker "+release.version+"…");
+        updates.execute(()->{
+            try{
+                final File verified=MakerUpdates.prepare(this,release);
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()){delete(verified);return;}
+                    updateArchive=verified;
+                    if(resumed)requestInstall(verified);
+                    else finishStatus("Actualización verificada. Toca Instalar actualización cuando vuelvas.");
+                });
+            }catch(IOException | RuntimeException ex){
+                runOnUiThread(()->{
+                    if(!isFinishing()&&!isDestroyed())finishStatus("No pude preparar la actualización: "+message(ex));
+                });
+            }
+        });
+    }
+
+    private void refreshUpdate(){
+        update.setEnabled(!controlsBusy&&!checkingUpdate);
+        update.setText(updateArchive!=null?"Instalar actualización":availableUpdate==null
+                ?"Buscar actualizaciones de Maker":"Descargar e instalar Maker "+availableUpdate.version);
+    }
+
+    @Override protected void onResume(){super.onResume();resumed=true;offerUpdateWhenIdle();}
+    @Override protected void onPause(){resumed=false;super.onPause();}
+    @Override protected void onDestroy(){
+        if(installing==null)delete(updateArchive);
+        if(prepared!=null){delete(prepared.game);prepared=null;draft=null;}
+        updates.shutdown();
+        executor.shutdown();
+        super.onDestroy();
+    }
+
     private void busy(String text){
-        pick.setEnabled(false);pickPatch.setEnabled(false);historyButton.setEnabled(false);save.setEnabled(false);install.setEnabled(false);status.setText(text);
+        controlsBusy=true;
+        pick.setEnabled(false);pickPatch.setEnabled(false);historyButton.setEnabled(false);save.setEnabled(false);install.setEnabled(false);refreshUpdate();status.setText(text);
     }
     private void ready(){
+        controlsBusy=false;
         pick.setEnabled(true);pickPatch.setEnabled(true);historyButton.setEnabled(true);save.setEnabled(pending!=null);install.setEnabled(pending!=null);
+        refreshUpdate();
     }
     private void finishStatus(String text){runOnUiThread(()->{
         ready();status.setText(text);
