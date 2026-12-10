@@ -96,6 +96,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private volatile int activeSpeed=FramePacer.NORMAL;
     private int preferredSpeed=DEFAULT_FAST;
     private long nextAuto;
+    private static final String RESUME_ON_OPEN="resume-on-open";
+    private boolean resumeOnOpen;
     private DirectAudio audio;
     private final DirectBatteryExport battery=new DirectBatteryExport(this);
     private final DirectRumble rumble=new DirectRumble();
@@ -184,6 +186,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().getDecorView().setSystemUiVisibility(5894);
+        resumeOnOpen=getPreferences(MODE_PRIVATE).getBoolean(RESUME_ON_OPEN,true);
+        final boolean restoreAtStartup=resumeOnOpen;
         int savedSpeed=getPreferences(MODE_PRIVATE).getInt("preferred_speed",DEFAULT_FAST);
         if(java.util.Arrays.binarySearch(SPEEDS,savedSpeed)>=0)preferredSpeed=savedSpeed;
         gamepad=new GamepadBindings(this);
@@ -221,6 +225,14 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 if(!staging.renameTo(cart))throw new IOException("rename");
                 core=nativeOpen(cart.getAbsolutePath());
                 if(core==0)throw new IOException("native load");
+                // Only once per core open, before any frame. onResume() only unpauses.
+                int restored=StartupResume.restore(cart,restoreAtStartup,
+                    ()->closed||linkControlsLocked(),slot->nativeLoad(core,slot)==0);
+                if(restored!=StartupResume.NONE)runOnUiThread(()->{
+                    if(active&&!isFinishing()&&!isDestroyed())Toast.makeText(this,
+                        restored==StartupResume.QUICK?"Guardado rápido reanudado":"Autoguardado reanudado",
+                        Toast.LENGTH_SHORT).show();
+                });
                 StringBuilder key=new StringBuilder("cheats-");
                 byte[] romFingerprint=romHash.digest();
                 slots=new SlotPreviewStore(getFilesDir(),romFingerprint);
@@ -1043,6 +1055,13 @@ public final class DirectActivity extends Activity implements InputManager.Input
             new CompactPlayerDialog.Action("Guardar en ranura",blocked,available,()->pickSlot(false)),
             new CompactPlayerDialog.Action("Cargar ranura",blocked,available,()->pickSlot(true)),
             new CompactPlayerDialog.Action("Cargar autoguardado",blocked,available,()->stateAction(0,true)),
+            new CompactPlayerDialog.Action(resumeOnOpen?"Desactivar reanudación":"Activar reanudación",
+                resumeOnOpen?"Reanuda el último estado al abrir":"Abre el cartucho sin cargar un estado",
+                true,()->{
+                    resumeOnOpen=!resumeOnOpen;
+                    getPreferences(MODE_PRIVATE).edit().putBoolean(RESUME_ON_OPEN,resumeOnOpen).apply();
+                    showPartidas();
+                }),
             new CompactPlayerDialog.Action("Exportar guardado del cartucho",
                 available?"Crea una copia .sav, no un estado del juego":blocked,available,this::exportBattery));
     }

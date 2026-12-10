@@ -37,7 +37,8 @@ encontrada en línea se conserva localmente para reconstruir desde el historial 
    y no se reactivan al reabrir el juego.
 
 El guardado de cartucho es independiente. El autoguardado toma un estado cada
-30 segundos y no se restaura por sí solo. No desinstales juegos con partidas
+30 segundos. Al abrir el juego se reanuda el último estado válido guardado
+(autoguardado o guardado rápido); puedes desactivar esta opción en **Partidas**. No desinstales juegos con partidas
 importantes: aún no se exportan guardados. La misma ROM puede generar el mismo
 identificador, pero una APK firmada por otro Maker no puede actualizar la de
 tu teléfono. No se probó un mando físico.
