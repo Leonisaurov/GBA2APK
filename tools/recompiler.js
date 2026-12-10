@@ -1538,15 +1538,47 @@ function armAdrTarget(instr, address, register) {
 // ARMv4T exception return with an exact locally written SPSR control byte
 // and original PC-relative address. This selects a successor only; no CPU
 // state or instruction is replaced and the runtime still restores SPSR.
+function armRotatedImmediate(word){
+  const rot=(word>>>8&15)*2,v=word&255;
+  return ((v>>>rot)|(v<<((32-rot)&31)))>>>0;
+}
+function armImmediateSpsrControl(writer){
+  if(((writer&0xfff1f000)>>>0)!==0xe361f000)return null;
+  const control=armRotatedImmediate(writer)&255;
+  return [0x10,0x11,0x12,0x13,0x17,0x1b,0x1f].includes(control&31)?control:null;
+}
 function armImmediateSpsrReturn(writer,adr,ret,site){
-  if(((ret&0xfffffff0)>>>0)!==0xe1b0f000||(ret&15)===15||
-      ((writer&0xfff1f000)>>>0)!==0xe361f000)return null;
-  const rot=(writer>>>8&15)*2,v=writer&255;
-  const control=((v>>>rot)|(v<<((32-rot)&31)))&255;
-  if(![0x10,0x11,0x12,0x13,0x17,0x1b,0x1f].includes(control&31))return null;
+  if(((ret&0xfffffff0)>>>0)!==0xe1b0f000||(ret&15)===15)return null;
+  const control=armImmediateSpsrControl(writer);
+  if(control===null)return null;
   const raw=armAdrTarget(adr,site-4,ret&15),thumb=!!(control&32);
   if(raw===null||(!thumb&&(raw&3)))return null;
   return {addr:(raw&(thumb?~1:~3))>>>0,thumb,control};
+}
+
+// CPSR transfer with a known privileged bank and both interrupt masks.
+function armMaskedImmediateBank(word){
+  if(((word&0xfffff000)>>>0)!==0xe321f000)return null;
+  const v=armRotatedImmediate(word);
+  return (v&~31)===0xc0&&
+    [0x11,0x12,0x13,0x17,0x1b,0x1f].includes(v&31)?v&31:null;
+}
+function armLocalStackSpsrReturn(banked,stackInit,producer,store,saved,ret,site){
+  const bank=armMaskedImmediateBank(banked);
+  if(bank===null||bank===0x1f||
+      ((stackInit&0xfffff000)>>>0)!==0xe3a0d000||
+      ((store&0xffff0000)>>>0)!==0xe58d0000||
+      ((ret&0xffff0000)>>>0)!==0xe8fd0000)return null;
+  const mask=ret&65535,rd=store>>>12&15;
+  if(!(mask&0x8000)||(mask&0x2000)||rd>=13)return null; // LDMIA SP! with PC, without SP in the list.
+  const control=armImmediateSpsrControl(saved);
+  if(control===null)return null;
+  const len=4*bits16(mask),stack=armRotatedImmediate(stackInit),slot=stack+len-4;
+  if((store&4095)!==len-4||(stack&3)||
+      !(stack>=0x02000000&&stack+len<=0x02040000||stack>=0x03000000&&stack+len<=0x03008000))return null;
+  const raw=armAdrTarget(producer,site-12,rd),thumb=!!(control&32);
+  if(raw===null||(!thumb&&(raw&3)))return null;
+  return {addr:(raw&(thumb?~1:~3))>>>0,thumb,control,stack,slot};
 }
 
 function blockSlot(op,reg){
@@ -1710,7 +1742,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
    * Si la instrucción siguiente ya es destino de alguna rama, se corta aquí y ese
    * destino se siembra como bloque propio. `branchTargets` se llena en un pre-pase. */
   const nextIsTarget = () => branchTargets.has(((a | (thumb ? 1 : 0)) >>> 0));
-  let auditExit=null,auditUnsupported=null,auditUndefinedTaken=null,auditSpsrAdrReturn=null,exactArmTail=0;
+  let auditExit=null,auditUnsupported=null,auditUndefinedTaken=null,auditSpsrAdrReturn=null,
+      auditSpsrStackReturn=null,exactArmTail=0;
   // A genuine reset B and an uninterrupted immediate-ALU prefix are a small,
   // independent proof. In particular this is not available to profile
   // seeds, pointer guesses, or relocated/copied blocks.
@@ -2611,6 +2644,40 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
             }
           }
         }
+        // A local word in WRAM is not immutable ROM data. Admit only a
+        // reset-local store and its exact LDM^ slot. The genuine reset
+        // prefix has no MMIO, DMA setup, calls or alternative entries.
+        // This adds a candidate block; the ordinary LDM/SPSR still runs.
+        if(javaDir&&noCartridge&&hostEmptyProfile&&relocKey==="[]"&&!pointerGuess&&
+            key===entryTarget&&key>=ROM_BASE+0xc0&&(romU32(0)>>>24)===0xea&&
+            !(a&3)&&n>=5&&exactArmTail===n&&a===key+4*n&&c===javaArmBlock(instr)){
+          const begin=a-20,words=[20,16,12,8,4].map(k=>romU32(off-k)),
+            candidate=armLocalStackSpsrReturn(...words,instr,a);
+          if(candidate){
+            let sound=!succs.length;
+            for(let p=key;p<a&&sound;p+=4){
+              if(branchTargets.has(keyAt(p,true))||branchTargets.has(keyAt(p+2,true))||
+                  (p!==key&&branchTargets.has(keyAt(p,false))))sound=false;
+              if(p<begin){
+                const w=romU32(p-ROM_BASE);
+                if(!armSequentialImmediateAlu(w)&&armMaskedImmediateBank(w)===null)sound=false;
+              }
+            }
+            if(branchTargets.has(keyAt(a,true))||branchTargets.has(keyAt(a+2,true))||
+                branchTargets.has(keyAt(a,false)))sound=false;
+            const width=candidate.thumb?2:4,target=candidate.addr,
+              free=(p,w)=>!closedDataFence?.intersects(p,w)&&!overlapsTypedName(p,w)&&
+                !overlapsVerifiedBattleDescriptor(p,w);
+            if(sound&&target>=ROM_BASE+0xc0&&target-ROM_BASE+width<=erasedTail&&
+                (target+width<=key||target>=a+4)&&free(key,a+4-key)&&free(target,width)){
+              succs.push(directEdge(target,candidate.thumb,a,false,"spsr-ldm-stack-return",14));
+              auditSpsrStackReturn={site:a,writer:a-4,addressProducer:a-12,store:a-8,stack:candidate.stack,
+                slot:candidate.slot,control:candidate.control,target:keyAt(target,candidate.thumb),
+                mode:candidate.thumb?"Thumb":"ARM"};
+              auditExit=null;
+            }
+          }
+        }
         const bx=(instr & 0xFFFFFFF0)===(0xE12FFF10 | 0);
         const movPc=(instr & 0xFFFFFFF0)===(0xE1A0F000 | 0);
         // An immediately stored ADR value can be read back with LDR pc.
@@ -2756,7 +2823,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
     visited.delete(key);return;
   }
   blocks.push({ key, lines, ninstr: Math.max(n, 1), succs, continuation,auditExit,auditExternal,auditUnsupported,auditUndefinedTaken,
-    ...(auditSpsrAdrReturn?{auditSpsrAdrReturn}:{}),
+    ...(auditSpsrAdrReturn?{auditSpsrAdrReturn}:{}),...(auditSpsrStackReturn?{auditSpsrStackReturn}:{}),
     auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot,
     ...(auditGnuCrtWordReads?{auditGnuCrtWordReads}:{}),
     ...(rootedArmSwitchArg?{rootedSwitchRoot,rootedSwitchReads}:{}) });
@@ -6098,6 +6165,11 @@ ${musicSource}
     if(spsrAddressReturns.length)summary.armSpsrAddressReturns={
       scope:"original adjacent SPSR control/ADR/MOVS PC; known static successor, not evidence of live exception entry",
       sites:spsrAddressReturns.map(r=>({...r,emitted:emittedKeys.has(r.target)}))
+    };
+    const spsrStackReturns=blocks.flatMap(b=>b.auditSpsrStackReturn?[b.auditSpsrStackReturn]:[]);
+    if(spsrStackReturns.length)summary.armSpsrStackReturns={
+      scope:"original A32 reset prefix; same canonical WRAM slot written and loaded by LDM^; no runtime coverage claim",
+      sites:spsrStackReturns.map(r=>({...r,emitted:emittedKeys.has(r.target)}))
     };
     if(rootedArmSwitchAudit)summary.armRootedSwitches={
       scope:"rooted decoder proof with exact guards; no claim of complete indirect reachability",
