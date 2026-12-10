@@ -104,7 +104,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private void setChatEnabled(boolean enabled){
         chatEnabled=enabled&&chatProfileEligible();
         getPreferences(MODE_PRIVATE).edit().putBoolean(CHAT_OPT_IN,chatEnabled).apply();
-        if(!chatEnabled)clearChatPresentation();
+        if(!chatEnabled){chatOwner=null;clearChatPresentation();}
     }
     private void clearChatPresentation(){
         if(chatOverlay!=null)chatOverlay.endScope();
@@ -400,6 +400,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         });
     }
     @Override public void onPause(){
+        chatOwner=null; // Reject pending callbacks synchronously, before asking the core owner to retire.
         clearChatPresentation();
         if(display!=null)display.cancelSpeed();
         rumble.running(false);
@@ -413,6 +414,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         super.onPause();
     }
     @Override public void onDestroy(){
+        chatOwner=null;
         clearChatPresentation();
         battery.close();
         if(lanPanel!=null)lanPanel.destroy();
