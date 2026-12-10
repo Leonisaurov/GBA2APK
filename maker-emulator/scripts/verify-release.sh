@@ -43,3 +43,7 @@ grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$playe
 mapfile -t player_fingerprints < <(printf '%s\n' "$player_signature" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([A-Fa-f0-9]{64})$/\1/p')
 [[ ${#player_fingerprints[@]} = 1 && "${player_fingerprints[0],,}" = "${expected,,}" ]]
 echo 'PASS embedded Player package, version, signing continuity and ABIs'
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+python3 "$script_dir/verify-public-coop-apk.py" "$apk" \
+  --coop-class 'Lcom/gitsnup/mgbaandroid/DirectCoopConsent;' --cert-sha256 "$expected" \
+  --aapt2 "$bt/aapt2" --apksigner "$bt/apksigner"
