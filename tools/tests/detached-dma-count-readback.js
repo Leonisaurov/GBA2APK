@@ -1,15 +1,16 @@
 "use strict";
-// Original guest instructions across all four DMA channels. A prior build's
-// echoed latch is classified for diagnosis, but fails this regression.
-// An optional trusted mGBA libretro build must agree with the independent zero
-// model for DMAxCNT_L; this does not model prefetch/open-bus for SAD/DAD or FIFO.
+// Original guest instructions across all four DMA channels. The required
+// results separate CNT_L zero from CNT_H readable bits and the transfer latch.
+// Optional mGBA also observes SAD/DAD reads with intentional prefetch changes;
+// Java remains opaque for those open-bus semantics rather than copying an
+// emulator guess into production.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{spawnSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../.."),java=process.env.JAVA_HOME?
     path.join(process.env.JAVA_HOME,"bin/java"):"java",oracle=process.argv[2]&&path.resolve(process.argv[2]);
 if(process.argv.length>3)throw Error("usage: node detached-dma-count-readback.js [trusted-mGBA-libretro.so]");
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-dma-cnt-read-"));
-const ROM=0x08000000, SINK=0x02000400, MARK=0x7c592ab1, CASES=8, COLS=16;
+const ROM=0x08000000, SINK=0x02000400, MARK=0x7c592ab1, CASES=8, COLS=24;
 function run(cmd,args){
     const p=spawnSync(cmd,cmd===java?["-XX:-UsePerfData",...args]:args,{cwd:root,encoding:"utf8",timeout:65000});
     if(p.error)throw p.error;
@@ -51,6 +52,13 @@ function fixture(thumb,reloc){
         w(pc,0xe59f0000);w(pc+4,0xe12fff10);w(pc+8,ROM+entry+1);
     }else w(pc,0xea000000|((entry-pc-8)>>2));
     const snap=(from,size,to)=>{mem(true,size,1,0,from);mem(false,2,1,2,to);};
+    const prefetch=[thumb?0x2633:0xe3a06033,thumb?0x2675:0xe3a06075];
+    const snapWithPrefetch=(from,to,variant)=>{
+        mem(true,1,1,0,from);
+        op(thumb?0x46c0:0xe1a00000);
+        op(prefetch[variant]);
+        mem(false,2,1,2,to);
+    };
     for(let id=0;id<CASES;id++){
         const channel=id&3,word=id>=4,count=2+((channel+reloc+word)&1),
             seed=0x102*(channel+1)+reloc+(word?0x40:0),control=0x4000|(word?0x400:0);
@@ -59,7 +67,8 @@ function fixture(thumb,reloc){
         pc=begin;pool=(next-0x80+3)&~3;
         const pattern=[0xbd281bfb,0xfdd7098a,0x81ae1562].map((v,j)=>(v^((id+1)<<(j*3)))>>>0);
         const guard=[0x12c3a087,0x95d7f123,0x4f6c8e21,0xa9bf0653,0x7ab5e849].map((v,j)=>(v^(id<<(j+1)))>>>0);
-        cases.push({channel,word,count,seed,control,pattern,guard});
+        const before=control|0x81f, after=control|0x1f;
+        cases.push({channel,word,count,seed,control,before,after,src,dst,pattern,guard,prefetch});
         lit(2,SINK+id*COLS*4);
         lit(3,dst-4);lit(4,src);
         guard.forEach((v,i)=>{lit(1,v);mem(false,2,1,3,i*4);});
@@ -68,21 +77,28 @@ function fixture(thumb,reloc){
         lit(0,0x040000b0+channel*12);
         mem(false,2,4,0,0);lit(1,dst);mem(false,2,1,0,4);
         // A large count tests both low/high lanes but is never enabled.
-        if(word){lit(1,(control<<16)|seed);mem(false,2,1,0,8);}
+        if(word){lit(1,(before<<16)|seed);mem(false,2,1,0,8);}
         else{
-            lit(1,control);mem(false,1,1,0,10);
+            lit(1,before&255);mem(false,0,1,0,10);
+            lit(1,before>>>8);mem(false,0,1,0,11);
             lit(1,seed&255);mem(false,0,1,0,8);
             lit(1,seed>>>8);mem(false,0,1,0,9);
         }
         snap(8,0,0);snap(9,0,4);snap(8,1,8);snap(8,2,12);snap(10,1,16);
+        snap(10,0,64);snap(11,0,68);
+        for(let i=0;i<2;i++){
+            snapWithPrefetch(0,80+4*i,i);
+            snapWithPrefetch(4,88+4*i,i);
+        }
         if(word){
-            lit(1,((control|0x8000)<<16)|count);mem(false,2,1,0,8);
+            lit(1,((after|0x8000)<<16)|count);mem(false,2,1,0,8);
         }else{
             lit(1,count);mem(false,1,1,0,8);
-            lit(1,control|0x8000);mem(false,1,1,0,10);
+            lit(1,after|0x8000);mem(false,1,1,0,10);
         }
         // The guest sees the immediate DMA completed before its next loads.
         snap(8,0,20);snap(9,0,24);snap(8,1,28);snap(8,2,32);snap(10,1,36);
+        snap(10,0,72);snap(11,0,76);
         for(let i=0;i<5;i++){mem(true,2,1,3,i*4);mem(false,2,1,2,40+i*4);}
         lit(0,0x04000202);snap(0,1,60);
         branch(next);
@@ -103,7 +119,7 @@ final class DmaCountReadback {
         if(!Program.NO_CARTRIDGE)throw new AssertionError("requires detached code");
         Game g=new Game(new byte[0]);
         g.stepLogicFrame(20000);
-        for(int i=0;i<129;i++)System.out.printf("%08x ",g.rw(0x02000400+i*4));
+        for(int i=0;i<${CASES*COLS+1};i++)System.out.printf("%08x ",g.rw(0x02000400+i*4));
     }
 }`;
 const oracleSource=String.raw`
@@ -132,6 +148,7 @@ core.retro_serialize_size.restype=c.c_size_t
 core.retro_serialize.argtypes=[c.c_void_p,c.c_size_t];core.retro_serialize.restype=c.c_bool
 core.retro_init()
 try:
+    snapshots=int(sys.argv[3]); size=(snapshots-1)*4
     assert core.retro_load_game(c.byref(game))
     try:
         for _ in range(4):core.retro_run()
@@ -139,8 +156,8 @@ try:
         assert core.retro_serialize(buf,len(buf))
         data=buf.raw;needle=struct.pack("<I",0x7c592ab1)
         off=data.find(needle)
-        assert off>=512 and data.find(needle,off+1)==-1,f"unique guest completion marker first={off} second={data.find(needle,off+1)}"
-        print(" ".join(f"{n:08x}" for n in struct.unpack_from("<129I",data,off-512)))
+        assert off>=size and data.find(needle,off+1)==-1,f"unique guest completion marker first={off} second={data.find(needle,off+1)}"
+        print(" ".join(f"{n:08x}" for n in struct.unpack_from(f"<{snapshots}I",data,off-size)))
     finally:
         core.retro_unload_game()
 finally:
@@ -154,32 +171,40 @@ function transferred({pattern,guard,word,count}){
     return Array.from({length:5},(_,i)=>to.readUInt32LE(i*4));
 }
 function expectedRead(c,kind){
-    const before=kind==="zero"?0:c.seed,after=kind==="zero"?0:c.count;
-    return [before&255,before>>>8,before,((c.control<<16)|before)>>>0,c.control,
-        after&255,after>>>8,after,((c.control<<16)|after)>>>0,c.control];
+    const mask=c.channel===3?0xffe0:0xf7e0;
+    const before=c.before&(kind==="masked"?mask:0xffff), after=c.after&(kind==="masked"?mask:0xffff);
+    return [0,0,0,(before<<16)>>>0,before,0,0,0,(after<<16)>>>0,after,
+        before&255,before>>>8,after&255,after>>>8];
 }
 function check(words,c,label){
-    assert.deepEqual(words.slice(10),[...transferred(c),1<<(8+c.channel)],label+" transfer/guards/IRQ");
-    const got=words.slice(0,10);
-    for(const kind of ["zero","programmed-latch"]){
+    assert.deepEqual(words.slice(10,16),[...transferred(c),1<<(8+c.channel)],label+" transfer/guards/IRQ");
+    const got=[...words.slice(0,10),...words.slice(16,20)];
+    for(const kind of ["masked","echoed"]){
         if(got.every((x,i)=>x===expectedRead(c,kind)[i]))return kind;
     }
     assert.fail(label+" unknown readback signature: "+got.map(n=>n.toString(16)).join(" "));
 }
 function decode(s){
-    assert.match(s,/^(?:[0-9a-f]{8} ){128}[0-9a-f]{8}$/,"complete guest snapshot");
+    assert.match(s,new RegExp(`^(?:[0-9a-f]{8} ){${CASES*COLS}}[0-9a-f]{8}$`),"complete guest snapshot");
     const w=s.split(" ").map(n=>parseInt(n,16));
     assert.equal(w.pop(),MARK);
     return Array.from({length:CASES},(_,i)=>w.slice(i*COLS,(i+1)*COLS));
 }
+function openBusKind(words,c){
+    const values=words.slice(20), echo=[c.src&65535,c.src&65535,c.dst&65535,c.dst&65535];
+    const driven=c.prefetch.map(v=>v&65535), expected=[...driven,...driven];
+    for(const [kind,model] of [["prefetch",expected],["echoed",echo],["zero",[0,0,0,0]]])
+        if(values.every((v,i)=>v===model[i]))return kind;
+    return "unclassified";
+}
 try{
-    const counts={zero:0,"programmed-latch":0},probe=path.join(tmp,"DmaCountReadback.java");
+    const counts={masked:0,echoed:0}, busObservations={prefetch:0,echoed:0,zero:0,unclassified:0}, probe=path.join(tmp,"DmaCountReadback.java");
     fs.writeFileSync(probe,javaSource);
     for(const thumb of [false,true])for(const relocation of [false,true]){
         const d=fs.mkdtempSync(path.join(tmp,"case-")),cart=path.join(d,"guest.gba"),
             gen=path.join(d,"generated"),out=path.join(d,"out"),f=fixture(thumb,relocation);
         fs.mkdirSync(out);fs.writeFileSync(cart,f.rom);
-        const native=oracle?decode(run("python3",["-c",oracleSource,oracle,cart])):null;
+        const native=oracle?decode(run("python3",["-c",oracleSource,oracle,cart,String(CASES*COLS+1)])):null;
         run(process.execPath,["tools/recompiler.js",cart,"320","--profile","tools/profile-empty.json",
             "--java-dir",gen,"--no-cartridge"]);
         fs.unlinkSync(cart);
@@ -189,17 +214,22 @@ try{
         for(const [i,c] of f.cases.entries()){
             const label=`${thumb?"Thumb":"ARM"} layout=${+relocation} chan=${c.channel} width=${c.word?32:16}`;
             counts[check(actual[i],c,"Java "+label)]++;
-            if(native)assert.equal(check(native[i],c,"mGBA "+label),"zero");
+            busObservations[openBusKind(actual[i],c)]++;
+            if(native){
+                assert.equal(check(native[i],c,"mGBA "+label),"masked");
+                assert.equal(openBusKind(native[i],c),"prefetch","mGBA "+label+" SAD/DAD");
+            }
         }
     }
-    // Deliberately corrupt a result guard and a count-read lane; a diagnostic may
-    // classify the named divergence but must never silently accept other errors.
-    const c=fixture(false,false).cases[0], row=[...expectedRead(c,"zero"),...transferred(c),256];
+    // Refuse injected result corruption on count, an unrelated guard, and IF.
+    const c=fixture(false,false).cases[0], obs=expectedRead(c,"masked"),
+        row=[...obs.slice(0,10),...transferred(c),256,...obs.slice(10),0,0,0,0];
     for(const column of [0,10,15]){
         const bad=row.slice();bad[column]^=0x80;
         assert.throws(()=>check(bad,c,"corrupted control"));
     }
-    assert.deepEqual(counts,{zero:CASES*4,"programmed-latch":0},"DMAxCNT_L guest readback must not expose the programmed latch");
-    console.log("DMAxCNT_L: 32 detached zero-read rows, all transfer/guard/IRQ controls passed");
-    if(oracle)console.log("mGBA reference: 32 zero-read rows, all transfer/guard/IRQ controls passed (not hardware)");
+    assert.deepEqual(counts,{masked:CASES*4,echoed:0},"CNT_L reads zero and CNT_H masks unused bits");
+    console.log(`DMA CNT_L/CNT_H: ${counts.masked} masked, ${counts.echoed} echoed rows; all 32 transfer/guard/IRQ controls passed`);
+    console.log("Open-bus diagnostic only (no SAD/DAD behavior change): "+JSON.stringify(busObservations));
+    if(oracle)console.log("mGBA reference: 32 zero-count/masked-control rows and 32 prefetch-sensitive SAD/DAD rows (not hardware)");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

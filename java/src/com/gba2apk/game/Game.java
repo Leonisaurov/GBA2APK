@@ -1370,9 +1370,15 @@ public final class Game {
                     int v=readMultiplayerHalf(off&~1);
                     return (v>>>((off&1)*8))&255;
                 }
-                // DMAxCNT_L is write-only but has a fixed zero readback.
-                // Scheduling and proven-bank guards use the separate backing latch.
-                if(off>=0xb8&&off<=0xdd&&(off-0xb8)%12<2)return 0;
+                if(off>=0xb8&&off<=0xdf){
+                    int lane=(off-0xb8)%12;
+                    // CNT_L is write-only with fixed zero readback. CNT_H
+                    // exposes only defined bits; DREQ exists only on DMA3.
+                    // Neither read view changes the backing DMA registers.
+                    if(lane<2)return 0;
+                    if(lane==2)return io[off]&0xe0;
+                    if(lane==3)return io[off]&(off==0xdf?0xff:0xf7);
+                }
                 if(off==0x201||off==0x203)return io[off]&0x3f;
                 if(off==0x208)return io[off]&1;
                 if(off==0x209)return 0;
