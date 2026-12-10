@@ -874,6 +874,9 @@ public final class Game {
                 if(count!=0&&(R[0]>>>24)>=0x10)
                     unsupported("BIOS SWI "+Integer.toHexString(no)+" origen alto no modelado: 0x"+Integer.toHexString(R[0]));
                 int step=word?4:2,s=R[0]&~(step-1),d=R[1]&~(step-1);
+                requireUnlockedBiosOutput(d,count*step);
+                // For admitted copies retain bus order, including forward
+                // overlap only visible through a physical RAM mirror.
                 for(int i=0;i<count;i++,d+=step){
                     int v=word?rw(s):rh(s);
                     if(word)ww(d,v);else wh(d,v);
@@ -1327,13 +1330,24 @@ public final class Game {
         for(int i=0;i<bytes;i+=4)ww(to+i,(data[i]&255)|((data[i+1]&255)<<8)|((data[i+2]&255)<<16)|(data[i+3]<<24));
         R[0]=stream;R[1]=to+bytes;
     }
-    // The BIOS resource callers already bound the actual store
-    // span to a canonical memory window. Refuse protected physical IWRAM
-    // lanes as one output, before any prefix (or its provenance) changes.
+    // Inspect the physical lanes that store() would reach, without ever
+    // staging the data or changing the read/write ordering of a legal copy.
+    // CPUSet can cross region and 32 KiB IWRAM mirror boundaries; resource
+    // writers already constrain their spans to a single canonical window.
     void requireUnlockedBiosOutput(int to,int bytes){
-        if(bytes>0&&(to>>>24)==3&&lockedCrtBank!=null){
-            int pos=to&0x7fff,locked=lockedCrtBank.nextSetBit(pos);
-            if(locked>=0&&locked-pos<bytes)unsupported("reescritura de puente CRT traducido");
+        if(lockedCrtBank==null)return;
+        while(bytes>0){
+            int chunk=Math.min(bytes,0x01000000-(to&0xffffff));
+            if(((to>>>24)&15)==3){
+                int pos=to&0x7fff,first=Math.min(chunk,0x8000-pos);
+                int locked=lockedCrtBank.nextSetBit(pos);
+                if(locked>=0&&locked-pos<first)unsupported("reescritura de puente CRT traducido");
+                if(chunk>first){
+                    locked=lockedCrtBank.nextSetBit(0);
+                    if(locked>=0&&locked<chunk-first)unsupported("reescritura de puente CRT traducido");
+                }
+            }
+            to+=chunk;bytes-=chunk;
         }
     }
     private int saveRead(int a){
