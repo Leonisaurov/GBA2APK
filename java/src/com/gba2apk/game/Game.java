@@ -2043,6 +2043,14 @@ public final class Game {
         if(off>=8&&off<=0x52)val&=displayControlMask(off);
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
         if(off==0x130||off==6)return;
+        if(off==4){
+            int old=raw16(io,off),line=row();
+            put16(io,off,val);
+            // Retargeting onto this line can create the compare edge without
+            // any time elapsing. Enabling the IRQ during a match is not an edge.
+            if((val&0x20)!=0&&line==((val>>>8)&255)&&line!=(old>>>8))flag(2);
+            return;
+        }
         if(off==0x132){
             int before=raw16(io,off),pressed=(~raw16(io,0x130))&1023;
             val&=0xc3ff;
