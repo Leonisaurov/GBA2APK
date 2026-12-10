@@ -180,6 +180,22 @@ def compact_viewport(size,density,dump):
             and logical_viewport(dump) in ((720,400,1),(720,400,3)))
 
 
+def saved_hub_state(nodes,package):
+    # Only summarize the authored fixture and known application states;
+    # never log arbitrary UI text or take screenshots.
+    names={norm(n.get("text")) for n in nodes if n.get("package")==package and fully_visible(n)}
+    if "trucos" in names and "importar" in names:
+        if "aún no hay trucos guardados." in names:return "hub-empty"
+        if norm(label(0)) in names:return "hub-first-row"
+        if any(norm(label(i)) in names for i in range(1,ROWS)):return "hub-scrolled"
+        return "hub-no-visible-fixture-rows"
+    if "guardar apagados" in names:
+        return "chooser-still-visible"
+    if "menú del juego" in names:return "returned-to-menu"
+    if "¿la lista es para esta edición?" in names:return "returned-to-import-warning"
+    return "transition-or-window-unavailable"
+
+
 def focus_marker(snapshot,package):
     value=next((line.split("=",1)[1].strip() for line in snapshot.splitlines()
                 if line.lstrip().startswith("mCurrentFocus=")), None)
@@ -365,6 +381,28 @@ class PlayerDevice(cover.Device):
             time.sleep(.25)
         raise AssertionError(f"Compact game menu lacks visible cheats and close controls; {self.diagnostic()}")
 
+    def await_saved_hub(self):
+        until=time.monotonic()+40
+        observed=set()
+        while time.monotonic()<until:
+            try:
+                state=saved_hub_state(self.dump(),self.player)
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+                state="transition-or-window-unavailable"
+            observed.add(state)
+            if state=="hub-first-row":
+                return
+            if state=="hub-scrolled":
+                # The app's save completion opens a new hub. If the first
+                # row is outside its viewport, look for it in the hub only.
+                self.find_row(label(0),down=False)
+                return
+            if state in ("hub-empty","returned-to-menu","returned-to-import-warning"):
+                raise AssertionError(f"Save finished without a populated saved hub: {state}")
+            time.sleep(.25)
+        raise AssertionError(f"Save did not reach the populated hub; states={','.join(sorted(observed))}; "
+                             f"{self.diagnostic()}")
+
     def swipe_results(self,down=True):
         panes=[n for n in self.dump() if n.get("package")==self.player and
               n.get("class") in ("android.widget.ListView","android.widget.ScrollView")
@@ -457,8 +495,9 @@ def imported_selection(dev,cht_name,*,batch=False):
         summary(ROWS)
         dev.find_row(label(ROWS-1))
         assert dev.row_contains(label(ROWS-1),checked=True),"last batch result lost its check while scrolling"
-        dev.click(dev.finds(lambda n:save(n) and n.get("enabled")=="true",label="save enabled for 24 selected"))
         print("PASS landscape bulk selection: 0 → 24 → 0 → 24; last result checked after scrolling",flush=True)
+        dev.click(dev.finds(lambda n:save(n) and actionable(n),label="visible actionable save for 24 selected"))
+        print("Tapped Guardar apagados once; awaiting a populated saved hub",flush=True)
         return
 
     dev.click(dev.find_row(label(0)))
@@ -569,8 +608,7 @@ def run(args):
         batch=VERSIONS[args.maker_version]>=VERSIONS["0.1.17"]
         imported_selection(dev,cht.name,batch=batch)
         # Wait for the import to commit; no force-stop during async validation.
-        dev.finds(lambda n:n.get("package")==package and label(0) in n.get("text",""),
-                  label="first saved group shown after import")
+        dev.await_saved_hub()
         assert_saved_off(dev,batch=batch)
         dev.run("shell","am","force-stop",package)
         dev.open(package)
@@ -676,6 +714,39 @@ def self_test():
     assert not compact_viewport(size,"Physical density: 160",pie)
     assert not compact_viewport(size,density.replace("160","240"),pie)
     assert not compact_viewport(size+size,density,pie)
+    def known(*words,owner=package):
+        return [ET.Element("node",{"package":owner,"text":text,"bounds":"[10,10][120,48]"})
+                for text in words]
+    for expected,words in (
+            ("chooser-still-visible",("Trucos del archivo","Guardar apagados",label(0))),
+            ("transition-or-window-unavailable",()),
+            ("returned-to-menu",("Menú del juego","Trucos")),
+            ("returned-to-import-warning",("¿La lista es para esta edición?",)),
+            ("hub-empty",("Trucos","Importar","Aún no hay trucos guardados.")),
+            ("hub-no-visible-fixture-rows",("Trucos","Importar")),
+            ("hub-scrolled",("Trucos","Importar",label(16))),
+            ("hub-first-row",("Trucos","Importar",label(0)))):
+        assert saved_hub_state(known(*words),package)==expected
+    assert saved_hub_state(known("Trucos","Importar",label(0),owner="other"),package)=="transition-or-window-unavailable"
+    class ScriptedSave(PlayerDevice):
+        def __init__(self,frames):
+            self.player=package;self.frames=iter(frames);self.scrolled=[]
+        def dump(self):return next(self.frames)
+        def find_row(self,name,down=True):
+            self.scrolled.append((name,down))
+    for last,scrolled in ((label(0),[]),(label(16),[(label(0),False)])):
+        save_path=ScriptedSave([known("Trucos del archivo","Guardar apagados"),[],
+                               known("Trucos","Importar",last)])
+        save_path.await_saved_hub()
+        assert save_path.scrolled==scrolled
+    for text in (("Trucos","Importar","Aún no hay trucos guardados."),("Menú del juego","Trucos")):
+        fail=ScriptedSave([known(*text)])
+        try:
+            fail.await_saved_hub()
+            raise AssertionError("failed or canceled save accepted")
+        except AssertionError as error:
+            assert str(error).startswith("Save finished without a populated saved hub")
+        assert fail.scrolled==[]
     print("PASS authored ROM, 24 disabled WRAM-only entries, safe startup diagnostics; no Android ran")
 
 
