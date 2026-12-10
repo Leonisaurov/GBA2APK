@@ -13,6 +13,22 @@ spec.loader.exec_module(dual)
 
 
 class Dual(unittest.TestCase):
+    def test_android_error_diagnostic_keeps_no_external_payload(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        def wm(title):
+            return f"  mCurrentFocus=Window{{999 u0 {title}}}\n".encode()
+        self.assertEqual(dual.focused_error(wm(f"Application Not Responding: {app}"),app),("anr","player"))
+        self.assertEqual(dual.focused_error(wm("Application Error: com.example.private"),app),("error","other"))
+        self.assertIsNone(dual.focused_error(wm("Application Error: com.example.a")+wm("Application Error: android"),app))
+        raw=(f"1790000000.022 22 22 I am_anr: [0,42,{app},945,SECRET_TEXT]\n"
+             "1790000001.001 22 22 I am_crash: [0,419,com.example.private,9,SECRET_TEXT]\n").encode()
+        events=dual.error_events(raw,app)
+        self.assertEqual(set(events.values()),{("am_anr","player"),("am_crash","other")})
+        self.assertNotIn("SECRET_TEXT",repr(events))
+        self.assertNotIn("com.example",repr(events))
+        self.assertEqual(dual.memory_bucket(b"MemAvailable: 55001 kB\n"),"under-128MiB")
+        self.assertEqual(dual.memory_bucket(b"MemAvailable: 55001 kB\nMemAvailable: 5 kB\n"),"unknown")
+
     def test_virtual_wifi_requires_one_guest_net_assignment(self):
         def address(ip): return f"3: wlan0 inet {ip}/24".encode()
         self.assertEqual(dual.wifi_ip(address("10.0.2.17")),"10.0.2.17")

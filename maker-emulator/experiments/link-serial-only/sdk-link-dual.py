@@ -343,6 +343,66 @@ def exact_keyguard(device):
     return re.search(rb"(?m)^[ \t]*(?:mShowingLockscreen|mKeyguardShowing)=true[ \t]*\r?$",raw or b"") is not None
 
 
+def error_process(name,app):
+    if name==app or name.startswith(app+":"):return "player"
+    if name=="com.android.systemui":return "systemui"
+    if name in ("system_server","android"):return "system-server"
+    return "other" if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*(?::[A-Za-z0-9_.]+)?",name) else "unknown"
+
+
+def focused_error(raw,app):
+    titles=set(re.findall(rb"(?m)^[ \t]*mCurrentFocus=Window\{[^\r\n{}]*? u\d+ "
+                          rb"(Application Not Responding:|Application Error:) ([^\r\n{}]+)\}[ \t]*\r?$",
+                          raw or b""))
+    if len(titles)!=1 or focus_kind(raw,app)!="app-error":return None
+    kind,name=titles.pop()
+    return ("anr" if kind==b"Application Not Responding:" else "error",
+            error_process(name.decode("ascii","replace"),app))
+
+
+def error_events(raw,app):
+    if raw is None:return None
+    events={}
+    for line in raw.splitlines():
+        match=re.search(rb"\b(am_anr|am_crash|am_kill)\s*:\s*\[(\d+),(\d+),([^,\]]+),",line)
+        # Preserve only typed data in keys, never raw reason, message, names, or PID.
+        if match:
+            tag,user,pid,name=match.groups()
+            stamp=re.match(rb"^\s*(\d{9,}\.\d+)\s",line)
+            if stamp:
+                events[(stamp[1],tag,user,pid)]=(tag.decode("ascii"),error_process(name.decode("ascii","replace"),app))
+    return events
+
+
+def memory_bucket(raw):
+    got=re.findall(rb"(?m)^MemAvailable:[ \t]+([0-9]+) kB[ \t]*\r?$",raw or b"")
+    if len(got)!=1:return "unknown"
+    kb=int(got[0])
+    return "under-128MiB" if kb<128*1024 else "128-511MiB" if kb<512*1024 else "512MiB-or-more"
+
+
+def capture_error_events(device,app):
+    return error_events(device.run("shell","logcat","-d","-b","events","-v","epoch","-t","160","-s",
+                                   "am_anr","am_crash","am_kill",seconds=6,optional=True),app)
+
+
+def summarize_error(device,app,before):
+    snapshots=[focused_error(device.run("shell","dumpsys","window",*section,seconds=4,optional=True),app)
+               for section in (("windows",),("displays",),())]
+    known={x for x in snapshots if x is not None}
+    focus="/".join(known.pop()) if len(known)==1 else "ambiguous" if known else "unknown"
+    after=capture_error_events(device,app)
+    if after is None or before is None:
+        event_note="unavailable"
+    else:
+        stages=sorted({"/".join(v) for k,v in after.items() if k not in before})
+        event_note=",".join(stages) if stages else "no-new-typed-event"
+    guest=memory_bucket(device.run("shell","cat","/proc/meminfo",seconds=4,optional=True))
+    try:host=memory_bucket(Path("/proc/meminfo").read_bytes())
+    except OSError:host="unknown"
+    return f"window={focus} events={event_note} guest-memory={guest} runner-memory={host}"
+
+
 def open_android_link_menu(device,app,role,seconds=90):
     # At most one verified task refocus per AVD during this disposable run.
     recovered=getattr(device,"link_task_refocused",False)
@@ -350,6 +410,7 @@ def open_android_link_menu(device,app,role,seconds=90):
     dismissed=False
     toolbar_taps=0
     details=("unknown","empty")
+    errors_before=capture_error_events(device,app)
     def probe():
         nonlocal dismissed,toolbar_taps,details,recovered,keyguard_dismissed
         nodes=device.dump()
@@ -401,6 +462,8 @@ def open_android_link_menu(device,app,role,seconds=90):
     except lab.Fail:
         lab.step(f"INFO dual_menu role {role}: focus={details[0]} ui={details[1]} "
                  f"toolbar-taps={toolbar_taps} fullscreen-confirmed={dismissed} refocused={recovered}")
+        if details[0]=="app-error":
+            lab.step(f"INFO dual_error role {role}: {summarize_error(device,app,errors_before)}")
         raise
 
 
