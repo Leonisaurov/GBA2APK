@@ -29,5 +29,5 @@ patch("java/src/com/gba2apk/game/Game.java",[
  ("            else spent=Program.run(this,key);","            else {queueInit.before(key);spent=Program.run(this,key);}"),
  ("        irqResume=R[15]|N;","        queueInit.clear();\n        irqResume=R[15]|N;"),
  ("        int t=serial,keysControl=raw16(io,0x132);","        queueInit.clear();\n        int t=serial,keysControl=raw16(io,0x132);"),
- ("    private void store(int a,int v) {","    private void store(int a,int v) {\n        if(zigWriteWitness!=null)zigWriteWitness.accept(a);")
+ ("    private void store(int a,int v,FragmentedThumbCode.Ticket receipt){","    private void store(int a,int v,FragmentedThumbCode.Ticket receipt){\n        if(zigWriteWitness!=null)zigWriteWitness.accept(a);")
 ])
