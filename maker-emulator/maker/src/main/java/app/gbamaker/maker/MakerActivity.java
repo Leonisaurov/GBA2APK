@@ -6,14 +6,12 @@ import android.content.Intent;
 import android.content.ClipData;
 import android.content.ActivityNotFoundException;
 import android.provider.DocumentsContract;
-import android.view.WindowInsets;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -52,48 +50,19 @@ public final class MakerActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         history=new MakerHistory(this);
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout column=new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setGravity(Gravity.CENTER_HORIZONTAL);
-        int margin=(int)(24*getResources().getDisplayMetrics().density);
-        column.setPadding(margin,margin,margin,margin);
-        scroll.setOnApplyWindowInsetsListener((view,insets)->{
-            if(android.os.Build.VERSION.SDK_INT>=30){
-                android.graphics.Insets edges=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-                column.setPadding(margin+edges.left,margin+edges.top,margin+edges.right,margin+edges.bottom);
-            }
-            return insets;
-        });
-        scroll.addView(column);
-        setContentView(scroll);
-        TextView title=new TextView(this);
-        title.setText("GBA2APK Maker"); title.setTextSize(28);
-        column.addView(title);
-        TextView help=new TextView(this);
-        help.setText("Elige tu ROM .gba y conviértela en una app independiente. Maker no sube tu ROM. Instálala directamente o guarda una copia de la APK. La ROM queda incluida: no compartas esa APK si no tienes permiso para distribuir el juego.");
-        help.setPadding(0,margin,0,margin);
-        column.addView(help);
-        pick=new Button(this);
-        pick.setText("Elegir ROM .gba");
+        MakerHome home=new MakerHome(this);
+        setContentView(home);
+        pick=home.pick;
+        pickPatch=home.pickPatch;
+        historyButton=home.history;
+        install=home.install;
+        save=home.save;
+        update=home.update;
+        status=home.status;
         pick.setOnClickListener(v->chooseDocument(PICK));
-        column.addView(pick);
-        pickPatch=new Button(this);
-        pickPatch.setText("Elegir ROM + parche BPS/UPS");
         pickPatch.setOnClickListener(v->chooseDocument(PICK_PATCH_BASE));
-        column.addView(pickPatch);
-        historyButton=new Button(this);
-        historyButton.setText("Historial");
         historyButton.setOnClickListener(v->showHistory());
-        column.addView(historyButton);
-        install=new Button(this);
-        install.setText("Instalar");
-        install.setEnabled(false);
         install.setOnClickListener(v->requestInstall());
-        column.addView(install);
-        save=new Button(this);
-        save.setText("Guardar APK firmada");
-        save.setEnabled(false);
         save.setOnClickListener(v->{
             if(pending==null)return;
             Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -102,17 +71,10 @@ public final class MakerActivity extends Activity {
             i.putExtra(Intent.EXTRA_TITLE,fileName);
             launch(i,SAVE);
         });
-        column.addView(save);
-        update=new Button(this);
-        update.setText("Buscar actualizaciones de Maker");
         update.setOnClickListener(v->{
             if(updateArchive!=null)requestInstall(updateArchive);
             else if(availableUpdate==null)checkUpdates(true);else downloadUpdate(availableUpdate);
         });
-        column.addView(update);
-        status=new TextView(this);
-        status.setPadding(0,margin,0,0);
-        column.addView(status);
         if(state!=null){
             String base=state.getString("patchBase");
             if(base!=null){
