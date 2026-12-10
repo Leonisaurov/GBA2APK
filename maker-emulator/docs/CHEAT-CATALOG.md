@@ -31,3 +31,15 @@ No admite instrucciones condicionales, máscaras disjuntas, IWRAM, ROM,
 registros de hardware, direcciones espejo ni metadatos no reconocidos.
 El arnés comprueba equivalencia byte a byte; esto **no** certifica que los
 códigos sean seguros para una partida, ni permite descargarlos/activarlos.
+
+### Caché local del catálogo
+
+El almacenamiento del catálogo conserva bytes de la última respuesta válida
+para la ROM exacta, por separado de los trucos guardados. Mostrarla no
+requiere Internet. Los códigos se analizan otra vez y se someten al motor
+actual: no persistimos el resultado de la validación ni su activación.
+Tras consentimiento, una actualización consulta primero la referencia de
+Libretro con `If-None-Match`; un `304` o la misma revisión evita volver
+a descargar la colección y el índice. Un fallo de red o una respuesta
+inválida no borra la copia anterior. La caché limita espacio por bytes y
+su limpieza no modifica los trucos guardados ni las partidas.

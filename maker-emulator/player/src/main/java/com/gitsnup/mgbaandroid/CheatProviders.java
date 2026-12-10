@@ -1,6 +1,7 @@
 package com.gitsnup.mgbaandroid;
 
 import java.io.IOException;
+import java.io.File;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -26,7 +27,12 @@ final class CheatProviders {
         final String edition,revision,artifact;
         final List<CheatCatalog.Entry> rows;
         final CheatCatalog.ParseReport report;
+        final long checkedAtMillis;
         Result(Provider provider,String edition,String revision,String artifact,List<CheatCatalog.Entry> rows,CheatCatalog.ParseReport report){
+            this(provider,edition,revision,artifact,rows,report,0);
+        }
+        Result(Provider provider,String edition,String revision,String artifact,List<CheatCatalog.Entry> rows,CheatCatalog.ParseReport report,long checkedAtMillis){
+            this.checkedAtMillis=checkedAtMillis;
             this.provider=provider;this.edition=edition;this.revision=revision;this.artifact=artifact;
             this.rows=Collections.unmodifiableList(new java.util.ArrayList<>(rows));this.report=report;
         }
@@ -41,6 +47,17 @@ final class CheatProviders {
             });
     }
     static final Provider LIBRETRO=libretro(LibretroCheatCatalog::get);
+    static Result cachedLibretro(File directory,CheatIndex.Cart cart)throws IOException{
+        return cachedResult(new LibretroCatalogCache(directory,LibretroCheatCatalog::getConditional).read(cart));
+    }
+    static Result refreshLibretro(File directory,CheatIndex.Cart cart)throws IOException{
+        return cachedResult(new LibretroCatalogCache(directory,LibretroCheatCatalog::getConditional).refresh(cart));
+    }
+    static Result cachedResult(LibretroCatalogCache.Snapshot snapshot){
+        if(snapshot==null)return null;
+        LibretroCheatCatalog.Match match=snapshot.match;
+        return new Result(LIBRETRO,match.edition,match.revision,match.artifact,match.rows,match.report,snapshot.checkedAtMillis);
+    }
     static final Provider MISTER=new Provider("mister","MiSTer / GameHacking.org","GameHacking.org y sus colaboradores; distribución MiSTer",
         "https://github.com/MiSTer-devel/Cheats_MiSTer",
         "No disponible: pendiente de confirmar el permiso de uso y validar los códigos binarios de GBA.",null,null);

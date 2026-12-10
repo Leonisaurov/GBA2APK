@@ -29,6 +29,9 @@ final class LibretroCheatCatalog {
     static Match lookup(CheatIndex.Cart cart,Source source)throws IOException{
         if(cart==null||cart.sha1==null||!cart.sha1.matches("[A-F0-9]{40}"))return new Match(null,null,null,Collections.emptyList(),CheatCatalog.ParseReport.empty());
         String revision=sourceRevision(source.get(REF,REF_LIMIT));
+        return lookupAt(cart,revision,source);
+    }
+    static Match lookupAt(CheatIndex.Cart cart,String revision,Source source)throws IOException{
         byte[] dat=source.get(dat(revision),DAT_LIMIT);
         if(dat==null)throw new IOException("Índice Libretro no disponible");
         String name=identify(dat,cart);
@@ -39,15 +42,24 @@ final class LibretroCheatCatalog {
             String artifact=BASE+revision+"/cht/"+GBA+"/"+filename;
             byte[] file=source.get(artifact,CheatCatalog.MAX_BYTES);
             if(file!=null){
-                List<CheatCatalog.Entry> entries=new ArrayList<>();
-                CheatCatalog.ParseReport report=CheatCatalog.parseLibretro(new ByteArrayInputStream(file),0);
-                for(CheatCatalog.Entry row:report.rows)
-                    entries.add(new CheatCatalog.Entry(row.name,row.format,row.codes,"Libretro · "+name));
-                return new Match(name,revision,artifact,entries,report);
+                return fromArtifact(name,revision,artifact,file);
             }
         }
         return new Match(name,revision,null,Collections.emptyList(),CheatCatalog.ParseReport.empty());
     }
+    static Match fromArtifact(String edition,String revision,String artifact,byte[] file)throws IOException{
+        if(file==null)return new Match(edition,revision,null,Collections.emptyList(),CheatCatalog.ParseReport.empty());
+        List<CheatCatalog.Entry> entries=new ArrayList<>();
+        CheatCatalog.ParseReport report=CheatCatalog.parseLibretro(new ByteArrayInputStream(file),0);
+        for(CheatCatalog.Entry row:report.rows)
+            entries.add(new CheatCatalog.Entry(row.name,row.format,row.codes,"Libretro · "+edition));
+        return new Match(edition,revision,artifact,entries,report);
+    }
+    static final class HttpResult {
+        final int status;final String etag;final byte[] data;
+        HttpResult(int status,String etag,byte[] data){this.status=status;this.etag=etag;this.data=data;}
+    }
+    interface Transport { HttpResult get(String address,int bound,String etag)throws IOException; }
     static String sourceRevision(byte[] reply)throws IOException{
         if(reply==null || reply.length>REF_LIMIT)throw new IOException("Referencia Libretro no disponible");
         Matcher m=REF_SHA.matcher(new String(reply,StandardCharsets.UTF_8));
@@ -83,13 +95,19 @@ final class LibretroCheatCatalog {
         return selected;
     }
     static byte[] get(String address,int bound)throws IOException{
+        return getConditional(address,bound,null).data;
+    }
+    static HttpResult getConditional(String address,int bound,String etag)throws IOException{
         HttpsURLConnection c=(HttpsURLConnection)new URL(address).openConnection();
         try{
             c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(5000);c.setReadTimeout(5000);
             c.setRequestProperty("Accept-Encoding","identity");
             c.setRequestProperty("User-Agent","GBA2APK-Maker (https://github.com/Leonisaurov/GBA2APK)");
+            if(etag!=null)c.setRequestProperty("If-None-Match",etag);
             int response=c.getResponseCode();
-            if(response==404)return null;
+            String returnedTag=c.getHeaderField("ETag");
+            if(response==304&&etag!=null)return new HttpResult(304,returnedTag,null);
+            if(response==404)return new HttpResult(404,returnedTag,null);
             if(response!=200)throw new IOException("Fuente no disponible");
             String encoding=c.getContentEncoding();
             if(encoding!=null&&!encoding.equalsIgnoreCase("identity"))throw new IOException("Codificación no admitida");
@@ -103,7 +121,7 @@ final class LibretroCheatCatalog {
                         throw new IOException("Descarga demasiado lenta o grande");
                     out.write(b,0,n);
                 }
-                return out.toByteArray();
+                return new HttpResult(200,returnedTag,out.toByteArray());
             }
         }finally{c.disconnect();}
     }
