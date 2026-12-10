@@ -6,6 +6,7 @@ from pathlib import Path
 import runpy
 import re
 import sys
+import subprocess
 import tempfile
 import time
 
@@ -67,8 +68,14 @@ def modal_role(label):
 
 def owner_button(nodes,owners,title,label,list_item=False):
     if owners!="player" or presence.unique(nodes,APP,title) is None:return None
-    if list_item:return presence.list_item(nodes,APP,label)
-    if title==HOME:return presence.unique(nodes,APP,label,True)
+    if list_item:
+        return presence.list_item(nodes,APP,label) if title==presence.SEARCH and presence.ALIASES.fullmatch(label) else None
+    if title==HOME:return presence.unique(nodes,APP,label,True) if label in ("Mostrarme disponible","Buscar personas") else None
+    allowed={presence.SEARCH:("Cerrar",),presence.ASK:("Cancelar","Disponible"),
+             presence.ACCEPT:("Rechazar","Aceptar"),
+             presence.ACCEPTED:("Cerrar","Pegar invitación","Crear invitación")}
+    if label not in allowed.get(title,("Enviar solicitud",) if presence.ALIASES.fullmatch(title) else ()):
+        return None
     role=modal_role(label)
     if role is None:return None
     matches=[n for n in nodes if n.get("package")==APP and n.get("resource-id")==role and
@@ -77,17 +84,92 @@ def owner_button(nodes,owners,title,label,list_item=False):
     return matches[0] if len(matches)==1 else None
 
 
+def initial_focus(device):
+    for part in (("windows",),("displays",),()):
+        raw=device.run("shell","dumpsys","window",*part,seconds=4,optional=True)
+        name=dual["focused_name"](raw)
+        if name is None:continue
+        if name in (COMPONENT,APP+"/.LinkPresenceProbeActivity"):return "exact-activity"
+        kind=dual["focus_kind"](raw,APP)
+        return "foreign-window" if kind=="other-window" else kind
+    return "unknown"
+
+
+def initial_view(before,after,owner,nodes):
+    if before!="exact-activity" or after!=before or owner!="player":return None
+    home=presence.unique(nodes,APP,HOME)
+    search=presence.unique(nodes,APP,"Buscar personas",True)
+    advertise=presence.unique(nodes,APP,"Mostrarme disponible",True)
+    if home is None or search is None or advertise is None:return None
+    if (home.get("class")!="android.widget.TextView" or
+            any(n.get("class")!="android.widget.Button" for n in (search,advertise))):return None
+    try:
+        boxes=tuple((n.get("bounds"),lab.center(n)) for n in (home,search,advertise))
+    except lab.Fail:
+        return None
+    return boxes if len({xy for _,xy in boxes})==3 else None
+
+
+class StableInitialView:
+    def __init__(self):
+        self.previous=None
+
+    def observe(self,signature):
+        # An empty/partial/rotated/foreign sample resets this gate. Two
+        # consecutive complete samples must have the same geometry.
+        duplicate=signature is not None and signature==self.previous
+        self.previous=signature
+        return True if duplicate else None
+
+
 class Peer:
     def __init__(self,device,role):
         self.d=device
         self.role=role
+        self.stage="initial"
+        self.start_state=("unknown","unknown","empty",0)
+
+    def await_initial(self,seconds=70):
+        self.stage="initial-ui"
+        stable=StableInitialView()
+        def read():
+            before=initial_focus(self.d)
+            # Do not dismiss, tap, refocus, or otherwise alter foreign windows.
+            # Let transient startup/rotation pass; persistent errors fail closed.
+            if before!="exact-activity":
+                self.start_state=(before,before,"unread",0)
+                return stable.observe(None)
+            nodes=self.d.dump()
+            owner=dual["ui_owner"](nodes,APP)
+            after=initial_focus(self.d)
+            self.start_state=(before,after,owner,sum(presence.unique(nodes,APP,t) is not None for t in
+                                                       (HOME,"Buscar personas","Mostrarme disponible")))
+            return stable.observe(initial_view(before,after,owner,nodes))
+        lab.wait(f"presence probe role {self.role}: no stable initial Activity under exact focus",read,seconds)
+        self.stage="initial-ready"
+        self.no_handoff()
+
+    def owned_sample(self):
+        if dual["active_focus"](self.d,APP) not in ("game","app-window"):return []
+        nodes=self.d.dump()
+        if dual["ui_owner"](nodes,APP)!="player" or dual["active_focus"](self.d,APP) not in ("game","app-window"):
+            return []
+        return nodes
 
     def get(self,prompt,label=None,*,items=False):
-        nodes=self.d.dump()
-        owner=dual["ui_owner"](nodes,APP)
-        if owner!="player" or dual["active_focus"](self.d,APP) not in ("game","app-window"):return None
+        nodes=self.owned_sample()
+        if not nodes:return None
         if label is None:return presence.unique(nodes,APP,prompt)
-        return owner_button(nodes,owner,prompt,label,items)
+        match=owner_button(nodes,"player",prompt,label,items)
+        # Both choices must be visible before handling an approval; a
+        # stale or partially redrawn alert cannot authorize a touch.
+        if prompt==presence.ACCEPT and label in ("Aceptar","Rechazar"):
+            other="Aceptar" if label=="Rechazar" else "Rechazar"
+            if owner_button(nodes,"player",prompt,other) is None:return None
+        if prompt==presence.ACCEPTED and label in ("Crear invitación","Pegar invitación"):
+            other="Crear invitación" if label=="Pegar invitación" else "Pegar invitación"
+            if owner_button(nodes,"player",prompt,other) is not None:return None
+        return match
 
     def see(self,prompt,label=None,seconds=18):
         return lab.wait(f"presence probe role {self.role}: expected own dialog {prompt}",
@@ -96,12 +178,13 @@ class Peer:
     def tap(self,prompt,label,seconds=18,items=False):
         node=lab.wait(f"presence probe role {self.role}: actionable selector unavailable "+
                       ("peer row" if items else label),lambda:self.get(prompt,label,items=items),seconds)
+        if dual["active_focus"](self.d,APP) not in ("game","app-window"):
+            raise lab.Fail(f"presence probe role {self.role}: lost app focus before action; no tap sent")
         self.d.tap(*lab.center(node))
 
     def alias(self):
-        nodes=self.d.dump()
-        if (dual["ui_owner"](nodes,APP)!="player" or presence.unique(nodes,APP,presence.VISIBLE) is None or
-                dual["active_focus"](self.d,APP) not in ("game","app-window")):return None
+        nodes=self.owned_sample()
+        if presence.unique(nodes,APP,presence.VISIBLE) is None:return None
         aliases={n.get("text") for n in nodes if n.get("package")==APP and presence.ALIASES.fullmatch(n.get("text",""))}
         return next(iter(aliases)) if len(aliases)==1 else None
 
@@ -132,9 +215,10 @@ def exercise(host,guest):
     # Probe a short, stable window of the actual discovery list. Then the
     # same open browser must see a real advertisement after explicit consent.
     for _ in range(2):
-        if guest.get(presence.SEARCH) is None:
+        nodes=guest.owned_sample()
+        if owner_button(nodes,"player",presence.SEARCH,"Cerrar") is None:
             raise lab.Fail("guest discovery closed before consent control")
-        if any(presence.ALIASES.fullmatch(n.get("text","")) for n in guest.d.dump() if n.get("package")==APP):
+        if any(presence.ALIASES.fullmatch(n.get("text","")) for n in nodes if n.get("package")==APP):
             raise lab.Fail("probe advertised a synthetic peer before opt-in")
     lab.step("PASS minimal_presence_opt_in: cancel left the active browser without an announced peer")
 
@@ -146,14 +230,14 @@ def exercise(host,guest):
 
     alias,_=host.announce()
     send(alias)
-    host.tap(presence.ACCEPT,"Rechazar",10)
+    host.tap(presence.ACCEPT,"Rechazar",16)
     host.original_surface();guest.original_surface()
     lab.step("PASS minimal_presence_reject: real NSD -> explicit request -> reject -> both home")
 
     alias,_=host.announce()
     guest.tap(HOME,"Buscar personas")
     send(alias)
-    host.tap(presence.ACCEPT,"Aceptar",10)
+    host.tap(presence.ACCEPT,"Aceptar",16)
     host.see(presence.ACCEPTED,"Crear invitación")
     guest.see(presence.ACCEPTED,"Pegar invitación")
     host.no_handoff();guest.no_handoff()
@@ -169,9 +253,8 @@ def exercise(host,guest):
              lambda:guest.get(presence.SEARCH,alias,items=True),23)
     host.original_surface(seconds=45)
     def absent():
-        nodes=guest.d.dump()
-        return True if (dual["ui_owner"](nodes,APP)=="player" and
-                        presence.unique(nodes,APP,presence.SEARCH) is not None and
+        nodes=guest.owned_sample()
+        return True if (owner_button(nodes,"player",presence.SEARCH,"Cerrar") is not None and
                         presence.list_item(nodes,APP,alias) is None) else None
     lab.wait("stale peer alias remained, or discovery closed before removal",absent,24)
     guest.tap(presence.SEARCH,"Cerrar");guest.original_surface()
@@ -191,21 +274,29 @@ def run(args):
             if d.run("shell","getprop","ro.kernel.qemu").strip()!=b"1":
                 raise lab.Fail("refusing non-emulator surface")
             devices.append(d)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            ips=list(pool.map(lambda item:dual["provision_wifi"](*item),zip(devices,(0,1))))
-        if len(set(ips))!=2:
-            raise lab.Fail("presence probe needs distinct real WLAN addresses")
-        for d in devices:
-            d.run("install","--no-streaming",str(apk),seconds=80)
-            launch=d.run("shell","am","start","-W","-n",COMPONENT,seconds=30)
-            if b"Status: ok" not in launch:raise lab.Fail("test Activity did not start")
-        lab.step("PASS minimal_presence_network: two distinct WLAN peers, no relay, ROM, Player or fullscreen")
         host,guest=(Peer(d,i) for i,d in enumerate(devices))
-        host.original_surface();guest.original_surface()
+        peers=(host,guest)
         try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                ips=list(pool.map(lambda item:dual["provision_wifi"](*item),zip(devices,(0,1))))
+            if len(set(ips))!=2:
+                raise lab.Fail("presence probe needs distinct real WLAN addresses")
+            for peer in peers:
+                peer.stage="install"
+                peer.d.run("install","--no-streaming",str(apk),seconds=80)
+                peer.stage="launch"
+                launch=peer.d.run("shell","am","start","-W","-n",COMPONENT,seconds=30)
+                if not re.search(rb"(?m)^Status:[ \t]*ok[ \t]*\r?$",launch or b""):
+                    raise lab.Fail(f"presence probe role {peer.role}: test Activity launch not acknowledged")
+                peer.stage="launch-acknowledged"
+            lab.step("PASS minimal_presence_network: two distinct WLAN peers, no relay, ROM, Player or fullscreen")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(lambda peer:peer.await_initial(),peers))
+            lab.step("PASS minimal_presence_startup: both exact Activity views and focus were stable before UI actions")
+            for peer in peers:peer.stage="exercise"
             exercise(host,guest)
-        except lab.Fail:
-            for peer in (host,guest):
+        except (lab.Fail,subprocess.TimeoutExpired,OSError):
+            for peer in peers:
                 d=peer.d
                 raw=d.run("logcat","-d","-v","raw","-s","MakerPresenceProbe:I",seconds=7,optional=True)
                 nodes=d.dump()
@@ -213,7 +304,9 @@ def run(args):
                        if presence.unique(nodes,APP,label) is not None]
                 wm=dual["active_focus"](d,APP)
                 os_status=dual["diagnose_app_error"](d,APP) if wm=="app-error" else "none"
-                lab.step(f"INFO minimal presence role {peer.role}: "+transition(raw)+
+                start=peer.start_state
+                lab.step(f"INFO minimal presence role {peer.role}: stage={peer.stage} startup-before={start[0]} "
+                         f"startup-after={start[1]} startup-owner={start[2]} startup-markers={start[3]}; "+transition(raw)+
                          f"; focus={wm} ui={dual['ui_owner'](nodes,APP)} "+
                          f"home={HOME in owned} search={presence.SEARCH in owned} "+
                          f"close={owner_button(nodes,dual['ui_owner'](nodes,APP),presence.SEARCH,'Cerrar') is not None} "
@@ -247,6 +340,21 @@ def self_test():
     accented=n("CREAR INVITACIÓN",resource="android:id/button1")
     assert owner_button([n(presence.ACCEPTED),accented],"player",presence.ACCEPTED,"Crear invitación") is accented
     assert owner_button([n(HOME),n("Jugador abcdef")],"player",HOME,"Jugador abcdef",True) is None
+    request_prompt=n(presence.ACCEPT)
+    reject=n("RECHAZAR",resource="android:id/button2")
+    approve=n("ACEPTAR",resource="android:id/button1")
+    assert owner_button([request_prompt,reject],"player",presence.ACCEPT,"Rechazar") is reject
+    assert owner_button([shown,reject],"player",presence.SEARCH,"Rechazar") is None
+    class ModalPeer(Peer):
+        def owned_sample(self):return self.nodes
+    modal=ModalPeer(None,0)
+    modal.nodes=[request_prompt,reject]
+    assert modal.get(presence.ACCEPT,"Rechazar") is None
+    modal.nodes.append(approve)
+    assert modal.get(presence.ACCEPT,"Rechazar") is reject
+    assert modal.get(presence.ACCEPT,"Aceptar") is approve
+    modal.nodes=[n(presence.ACCEPTED),accented,n("PEGAR INVITACIÓN",resource="android:id/button1")]
+    assert modal.get(presence.ACCEPTED,"Crear invitación") is None
     assert transition(None)=="logcat unavailable"
     assert transition(b"Wi-Fi title\nSEARCH_DIALOG_SHOWN")=="SEARCH_CLICK not observed"
     assert transition(b"SEARCH_CLICK\nWIFI_ZERO_CANDIDATES")== "SEARCH_CLICK > WIFI_ZERO_CANDIDATES"
@@ -261,6 +369,45 @@ def self_test():
     assert transition(b"SEARCH_CLICK 1000\nNSD_RESOLVED 1050\nRESOLVED_TYPE_LEGACY 1070\n"
                       b"RESOLVED_WRONG_NETWORK 1234567890123\nGUEST_TCP_CONNECT 1080 sensitive")==(
                       "SEARCH_CLICK(+0ms) > NSD_RESOLVED(+50ms) > RESOLVED_TYPE_LEGACY(+70ms)")
+    focus="exact-activity"
+    def startup_tree(offset):
+        row=[n(HOME,cls="android.widget.TextView"),n("Buscar personas"),n("Mostrarme disponible")]
+        for i,element in enumerate(row):
+            y=50+60*i+offset
+            element.set("bounds",f"[20,{y}][270,{y+40}]")
+        return row
+    first=startup_tree(0)
+    rotated=startup_tree(23)
+    a=initial_view(focus,focus,"player",first)
+    b=initial_view(focus,focus,"player",rotated)
+    assert a is not None and b is not None and a!=b
+    assert initial_view(focus,focus,"player",first[:-1]) is None
+    assert initial_view(focus,focus,"player",first+[first[-1]]) is None
+    assert initial_view(focus,focus,"player+android",first) is None
+    g=StableInitialView()
+    for (pre,post,owner,tree) in (("unknown","unknown","empty",[]),
+                                  (focus,"app-error","android",first),
+                                  (focus,focus,"player",first),
+                                  (focus,focus,"player",rotated),
+                                  (focus,focus,"player",rotated[:-1]),
+                                  ("foreign-window","foreign-window","foreign",rotated),
+                                  (focus,focus,"player",rotated)):
+        assert g.observe(initial_view(pre,post,owner,tree)) is None
+    assert g.observe(initial_view(focus,focus,"player",rotated)) is True
+    class ErrorDevice:
+        def __init__(self):self.dump_calls=0;self.actions=[]
+        def run(self,*cmd,**kwargs):
+            self.actions.append(cmd)
+            return b" mCurrentFocus=Window{abc u0 Application Not Responding: other.pack}\n"
+        def dump(self):self.dump_calls+=1;return []
+    d=ErrorDevice()
+    peer=Peer(d,1)
+    assert initial_focus(d)=="app-error"
+    try:peer.await_initial(seconds=.08)
+    except lab.Fail:pass
+    else:raise AssertionError("foreign Android error passed startup")
+    assert d.dump_calls==0 and all(cmd[:3]==("shell","dumpsys","window") for cmd in d.actions)
+    print("PASS plain Activity late focus/rotation/partial XML, duplicate controls and foreign ANR without action")
     print("PASS minimal presence owner/selector negatives and safe distinct tap, Wi-Fi, NSD and UI phase causes")
 
 
@@ -272,8 +419,8 @@ def main():
     for key in ("adb","host-serial","guest-serial"):parser.add_argument("--"+key,required=True)
     for key in ("materials","private"):parser.add_argument("--"+key,required=True,type=Path)
     try:run(parser.parse_args())
-    except lab.Fail as exc:
-        print("FAIL "+str(exc),file=sys.stderr)
+    except (lab.Fail,subprocess.TimeoutExpired,OSError) as exc:
+        print("FAIL "+(str(exc) if isinstance(exc,lab.Fail) else "presence probe ADB/host transport error"),file=sys.stderr)
         raise SystemExit(1)
 
 
