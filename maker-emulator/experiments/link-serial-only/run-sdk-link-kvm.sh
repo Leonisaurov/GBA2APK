@@ -5,6 +5,8 @@ cd "$(dirname "$0")"
 [[ ${MAKER_LINK_KVM_QA:-} == 1 ]] || { echo 'Set MAKER_LINK_KVM_QA=1 to opt in to a fresh disposable AVD.' >&2; exit 64; }
 [[ "$#" == 2 ]] || { echo 'Usage: run-sdk-link-kvm.sh /private/lab-player-output /private/prepared-desktop-work' >&2; exit 64; }
 : "${ANDROID_SDK_ROOT:?}"
+export ANDROID_SDK_ROOT="$(realpath "$ANDROID_SDK_ROOT")"
+export ANDROID_HOME="$ANDROID_SDK_ROOT"
 player="$(realpath "$1")"; peer="$(realpath "$2")"
 [[ -f "$player/link-role1-qa.apk" && -f "$player/component.txt" && -f "$peer/link.so" && ! -e "$peer/host" ]] || {
     echo 'Use the lab fixture output and a freshly prepared desktop counterpart.' >&2; exit 64; }
@@ -16,6 +18,17 @@ sdk="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
 aapt="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2"
 [[ -x "$emu" && -x "$adb" && -x "$sdk/avdmanager" && -x "$aapt" ]] || {
     echo 'Install Emulator, platform-tools, cmdline-tools/latest, and build-tools 35.0.0.' >&2; exit 78; }
+avdmanager="$(realpath "$sdk/avdmanager")"
+if [[ "$avdmanager" != "$ANDROID_SDK_ROOT/cmdline-tools/"*/bin/avdmanager ]]; then
+    echo 'AVD SDK preflight: cmdline-tools resolves outside the isolated SDK; copy latest into this SDK.' >&2
+    exit 78
+fi
+API=28
+image="system-images;android-$API;google_apis;x86_64"
+if [[ ! -s "$ANDROID_SDK_ROOT/system-images/android-$API/google_apis/x86_64/system.img" ]]; then
+    echo "AVD SDK preflight: no Android system.img for $image in the selected SDK." >&2
+    exit 78
+fi
 "$emu" -accel-check | grep -Eiq 'KVM.*(usable|installed)' || {
     echo 'KVM preflight: Emulator did not confirm acceleration.' >&2; exit 78; }
 umask 077
@@ -23,8 +36,12 @@ tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/maker-sdk-link.XXXXXXXX")"
 serial=emulator-${MAKER_LINK_AVD_PORT:-5580}
 port="${serial#emulator-}"
 [[ "$port" =~ ^[0-9]{4}$ ]] && (( port>=5554 && port<=5682 && !(port%2) )) || exit 64
+unset ANDROID_SDK_HOME
+export ANDROID_USER_HOME="$tmp/android-user"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
 export ANDROID_AVD_HOME="$tmp/avd"
-mkdir "$ANDROID_AVD_HOME"
+mkdir "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
+avd_name="maker-link-$BASHPID" # capture once, outside the pipeline/background subshells
 pid=
 cleanup(){
     if [[ -n "$pid" ]]; then
@@ -44,11 +61,13 @@ grep -Eq "^package: name='app[.]gbamaker[.]game[.]g[0-9a-f]{16}'.* versionName='
 if "$adb" devices | awk '$1 ~ /^emulator-/{found=1} END{exit(!found)}'; then
     echo 'An SDK AVD is already connected; this single-AVD lab did not change it.' >&2; exit 78
 fi
-API=28
-image="system-images;android-$API;google_apis;x86_64"
-printf 'no\n' | "$sdk/avdmanager" create avd -n "maker-link-$BASHPID" -k "$image" >"$tmp/avd-create.log" 2>&1 || {
-    echo "Install the same x86_64 image: $image" >&2; exit 78; }
-"$emu" -avd "maker-link-$BASHPID" -port "$port" -accel on -no-snapshot -no-window \
+if ! printf 'no\n' | "$avdmanager" create avd -n "$avd_name" -k "$image" >"$tmp/avd-create.log" 2>&1 \
+        || [[ ! -f "$ANDROID_AVD_HOME/$avd_name.avd/config.ini" ]]; then
+    echo "FAIL avd_create: avdmanager could not configure $image" >&2
+    tail -25 "$tmp/avd-create.log" >&2
+    exit 78
+fi
+"$emu" -avd "$avd_name" -port "$port" -accel on -no-snapshot -no-window \
     -noaudio -no-boot-anim -no-metrics -gpu swiftshader_indirect -memory 1536 -cores 2 -feature -Vulkan \
     >"$tmp/emulator.log" 2>&1 &
 pid=$!

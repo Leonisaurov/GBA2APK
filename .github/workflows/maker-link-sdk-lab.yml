@@ -32,15 +32,17 @@ jobs:
           runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
           export JAVA_HOME="${JAVA_HOME_21_X64:?No runner JDK 21}"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdkman="$runner_sdk/cmdline-tools/latest/bin/sdkmanager"
           sdk="$RUNNER_TEMP/maker-link-sdk"
-          mkdir "$sdk"
-          # Prevent APKC from selecting an unrelated runner preview platform.
-          ln -s "$runner_sdk/cmdline-tools" "$sdk/cmdline-tools"
+          mkdir -p "$sdk/cmdline-tools"
+          # Keep APKC off the runner's preview platforms. Do not symlink these
+          # tools: avdmanager derives its SDK root from its physical path.
+          cp -aL --reflink=auto "$runner_sdk/cmdline-tools/latest" "$sdk/cmdline-tools/latest"
+          sdkman="$sdk/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkman" --sdk_root="$sdk" --licenses >/dev/null || true
           "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
             'build-tools;35.0.0' 'cmake;3.22.1' 'ndk;28.1.13356709' 'system-images;android-28;google_apis;x86_64'
           test -f "$sdk/platforms/android-35/android.jar"
+          test -s "$sdk/system-images/android-28/google_apis/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Verify one synthetic APK against the native TLS peer
         run: |
