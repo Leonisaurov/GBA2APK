@@ -8,8 +8,9 @@ presence="${MAKER_LINK_DUAL_PRESENCE:-0}"
 lifecycle="${MAKER_LINK_DUAL_LIFECYCLE:-0}"
 reversed="${MAKER_LINK_DUAL_REVERSED_UNLINK:-0}"
 control="${MAKER_LINK_DUAL_PRELINK_CONTROL:-0}"
-case "$presence$lifecycle$reversed$control" in
-    0000|0001|0010|0100|1000) ;;
+minimal="${MAKER_LINK_MINIMAL_PRESENCE_QA:-0}"
+case "$presence$lifecycle$reversed$control$minimal" in
+    00000|00001|00010|00100|01000|10000) ;;
     *) echo 'Select at most one explicit dual Link lab mode using 0 or 1' >&2; exit 64 ;;
 esac
 : "${ANDROID_SDK_ROOT:?}"
@@ -49,19 +50,25 @@ cleanup(){
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-for role in 0 1; do
-    path="$mat/player"; [[ "$role" == 0 ]] && path="$mat/player-host"
-    "$aapt" dump badging "$path/link-role$role-qa.apk" >"$tmp/apk-$role"
-    grep -Eq "^package: name='app[.]gbamaker[.]game[.]g[0-9a-f]{16}'.* versionName='[0-9.]+-lab'" "$tmp/apk-$role" ||
-        { echo 'Refusing any APK other than a -lab role fixture' >&2; exit 64; }
-    grep -Fxq "targetSdkVersion:'34'" "$tmp/apk-$role" ||
-        { echo 'Unexpected lab target SDK; no permission assumptions made' >&2; exit 64; }
-    "$aapt" dump permissions "$path/link-role$role-qa.apk" >"$tmp/permissions-$role"
-    for permission in INTERNET ACCESS_NETWORK_STATE; do
-        grep -Eq "uses-permission: name='android[.]permission[.]$permission'$" "$tmp/permissions-$role" ||
-            { echo "Missing required lab permission: $permission" >&2; exit 64; }
+if [[ $minimal == 1 ]]; then
+    "$aapt" dump badging "$mat/presence-probe.apk" >"$tmp/probe-badging"
+    grep -Eq "^package: name='app[.]gbamaker[.]linklabpresence'.*versionName='1[.]0-lab-only'" "$tmp/probe-badging"
+    "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify "$mat/presence-probe.apk"
+else
+    for role in 0 1; do
+        path="$mat/player"; [[ "$role" == 0 ]] && path="$mat/player-host"
+        "$aapt" dump badging "$path/link-role$role-qa.apk" >"$tmp/apk-$role"
+        grep -Eq "^package: name='app[.]gbamaker[.]game[.]g[0-9a-f]{16}'.* versionName='[0-9.]+-lab'" "$tmp/apk-$role" ||
+            { echo 'Refusing any APK other than a -lab role fixture' >&2; exit 64; }
+        grep -Fxq "targetSdkVersion:'34'" "$tmp/apk-$role" ||
+            { echo 'Unexpected lab target SDK; no permission assumptions made' >&2; exit 64; }
+        "$aapt" dump permissions "$path/link-role$role-qa.apk" >"$tmp/permissions-$role"
+        for permission in INTERNET ACCESS_NETWORK_STATE; do
+            grep -Eq "uses-permission: name='android[.]permission[.]$permission'$" "$tmp/permissions-$role" ||
+                { echo "Missing required lab permission: $permission" >&2; exit 64; }
+        done
     done
-done
+fi
 unset ANDROID_SDK_HOME
 export ANDROID_USER_HOME="$tmp/android-user" ANDROID_EMULATOR_HOME="$tmp/android-user"
 export ANDROID_AVD_HOME="$tmp/avd"
@@ -99,6 +106,11 @@ for i in 0 1; do
     "$adb" -s "${serial[i]}" shell wm dismiss-keyguard || true
 done
 echo "PASS dual_boot: two disposable Android API $api AVDs, emulator $version"
+if [[ $minimal == 1 ]]; then
+    timeout 420 python3 -B sdk-link-minimal-presence.py --adb "$adb" --host-serial "${serial[0]}" \
+        --guest-serial "${serial[1]}" --materials "$mat" --private "$tmp"
+    exit 0
+fi
 host_idx=0 guest_idx=1
 more=()
 if [[ $reversed == 1 ]]; then

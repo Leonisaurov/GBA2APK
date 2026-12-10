@@ -11,6 +11,7 @@ on:
           - two-android-wifi-reversed-unlink
           - two-android-wifi-opt-in-lifecycle
           - two-android-wifi-presence
+          - two-android-minimal-presence
           - android-keystore-probe
           - android-keystore-probe-api28
         default: android-desktop
@@ -56,7 +57,7 @@ jobs:
           yes | "$sdkman" --sdk_root="$sdk" --licenses >/dev/null || true
           case "$LINK_TOPOLOGY" in
             android-desktop|android-keystore-probe-api28) api=28 ;;
-            two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|two-android-wifi-presence|android-keystore-probe) api=35 ;;
+            two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|two-android-wifi-presence|two-android-minimal-presence|android-keystore-probe) api=35 ;;
             *) echo 'Unsupported disposable Link lab topology' >&2; exit 64 ;;
           esac
           "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
@@ -65,7 +66,7 @@ jobs:
           test -s "$sdk/system-images/android-$api/google_apis/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Check instrumented Link Java and D8 without an AVD
-        if: inputs.topology != 'android-keystore-probe' && inputs.topology != 'android-keystore-probe-api28'
+        if: inputs.topology != 'android-keystore-probe' && inputs.topology != 'android-keystore-probe-api28' && inputs.topology != 'two-android-minimal-presence'
         env:
           LINK_TOPOLOGY: ${{ inputs.topology }}
         run: |
@@ -129,6 +130,11 @@ jobs:
                 exit "$status"
               fi
               bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials"
+              ;;
+            two-android-minimal-presence)
+              export MAKER_LINK_MINIMAL_PRESENCE_QA=1 MAKER_LINK_DUAL_QA=1
+              bash "$scripts/build-sdk-link-presence-probe.sh" "$lab/probe"
+              bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/probe"
               ;;
             android-keystore-probe|android-keystore-probe-api28)
               export MAKER_LINK_TLS_PROVIDER_QA=1
