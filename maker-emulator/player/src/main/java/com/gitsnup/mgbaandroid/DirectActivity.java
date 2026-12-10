@@ -44,6 +44,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private volatile String status="Abriendo cartucho…";
     // All native calls, including close, execute on one HandlerThread.
     private long core;
+    private SlotPreviewStore slots;
     private final FramePacer pacer=new FramePacer();
     private static final int[] SPEEDS={1,2,4,6,8,10};
     private static final String[] SPEED_LABELS={"0.5×","1×","2×","3×","4×","5×"};
@@ -140,7 +141,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 core=nativeOpen(cart.getAbsolutePath());
                 if(core==0)throw new IOException("native load");
                 StringBuilder key=new StringBuilder("cheats-");
-                for(byte b:romHash.digest())key.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
+                byte[] romFingerprint=romHash.digest();
+                slots=new SlotPreviewStore(getFilesDir(),romFingerprint);
+                for(byte b:romFingerprint)key.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
                 final SharedPreferences prefs=getSharedPreferences(key.toString(),MODE_PRIVATE);
                 runOnUiThread(()->cheatPrefs=prefs);
                 if(active && !closed){
@@ -343,50 +346,63 @@ public final class DirectActivity extends Activity implements InputManager.Input
 
     private void showSaveMenu(){
         input.cancelTouch();
+        menu("Menú del juego",new String[]{"Partidas","Mandos y accesorios",
+            "Velocidad y sonido","Trucos del juego","Acerca del juego"},
+            this::showPartidas,this::showAccessories,this::showPlayback,this::showCheats,this::showGameInfo);
+    }
+    private void menu(String title,String[] rows,Runnable... actions){
+        new AlertDialog.Builder(this).setTitle(title)
+            .setItems(rows,(d,i)->actions[i].run()).setNegativeButton("Cerrar",null).show();
+    }
+    private void showPartidas(){
+        menu("Partidas",new String[]{"Guardar rápido","Cargar rápido","Guardar en ranura",
+            "Cargar ranura","Cargar autoguardado"},
+            ()->stateAction(-1,false),()->stateAction(-1,true),()->pickSlot(false),
+            ()->pickSlot(true),()->stateAction(0,true));
+    }
+    private void showAccessories(){
+        menu("Mandos y accesorios",new String[]{"Controles táctiles","Configurar mando",
+            "Sensor solar","Vibración","Movimiento del cartucho"},this::showTouchMenu,
+            ()->{if(gamepad!=null)gamepad.show(()->{input.clear();display.invalidate();});},
+            ()->DirectSolar.offer(this,queue,()->core),()->rumble.offer(this,queue,()->core),
+            ()->motion.offer(queue,()->core));
+    }
+    private void showPlayback(){
+        menu("Velocidad y sonido",new String[]{showSound?"Silenciar audio":"Activar audio",
+            activeSpeed==FramePacer.NORMAL?"Activar velocidad alternativa":"Volver a 1×",
+            "Elegir velocidad alternativa"},
+            ()->{showSound=!showSound;setSoundActive(active);},this::toggleSpeed,this::selectSpeed);
+    }
+    private void showGameInfo(){
         final String credits=readCoverCredits();
-        final String[] items=new String[credits==null?21:22];
-        items[0]="Guardar rápido";
-        items[1]="Cargar rápido";
-        items[2]="Cargar autoguardado";
-        for(int i=0;i<5;i++){
-            items[3+i*2]="Guardar en ranura "+(i+1);
-            items[4+i*2]="Cargar ranura "+(i+1);
-        }
-        items[13]=showSound?"Silenciar audio":"Activar audio";
-        items[14]=activeSpeed==FramePacer.NORMAL?"Activar velocidad alternativa":"Volver a 1×";
-        items[15]="Elegir velocidad alternativa";
-        items[16]="Configurar mando";
-        items[17]="Trucos del juego";
-        items[18]="Sensor solar";
-        items[19]="Vibración";
-        items[20]="Movimiento del cartucho";
-        if(credits!=null)items[21]="Créditos de la portada";
-        new AlertDialog.Builder(this).setTitle("Partidas").setItems(items,(dialog,which)->{
-            if(which==18){DirectSolar.offer(this,queue,()->core);return;}
-            if(which==19){rumble.offer(this,queue,()->core);return;}
-            if(which==20){motion.offer(queue,()->core);return;}
-            if(which==21){
-                new AlertDialog.Builder(this).setTitle("Créditos de la portada").setMessage(credits)
-                    .setPositiveButton("Cerrar",null).show();
-                return;
-            }
-            if(which==17){showCheats();return;}
-            if(which==16&&gamepad!=null){gamepad.show(()->{input.clear();display.invalidate();});return;}
-            if(which==14){toggleSpeed();return;}
-            if(which==15){selectSpeed();return;}
-            if(which==13){showSound=!showSound;setSoundActive(active);return;}
-            final int slot=which<2?-1:which==2?0:(which-3)/2+1;
-            final boolean load=which==1||which==2||(which>=3&&((which-3)&1)==1);
-            queue.post(()->{
-                final int result=core==0?3:load?nativeLoad(core,slot):nativeSave(core,slot);
-                runOnUiThread(()->{
-                    if(isFinishing()||isDestroyed())return;
-                    String message=result==0?(load?"Partida cargada":"Partida guardada"):
-                        result==1?"Ranura vacía":result==4?"El estado pertenece a otro cartucho":"No se pudo completar la operación";
-                    Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
-                });
+        new AlertDialog.Builder(this).setTitle("Acerca del juego")
+            .setMessage(credits==null?"Juego de GBA generado con GBA2APK Maker.":credits)
+            .setPositiveButton("Cerrar",null).show();
+    }
+    private void pickSlot(boolean load){
+        queue.post(()->{
+            final SlotPreviewStore.Entry[] entries=new SlotPreviewStore.Entry[5];
+            for(int i=0;i<entries.length;i++)
+                entries[i]=slots==null?new SlotPreviewStore.Entry(i+1,0,false,null):slots.get(i+1);
+            runOnUiThread(()->{
+                if(!isFinishing()&&!isDestroyed())new SlotPicker(this,entries,load,slot->stateAction(slot,load)).show();
             });
-        }).setNegativeButton("Volver",null).show();
+        });
+    }
+    private void stateAction(int slot,boolean load){
+        queue.post(()->{
+            final int result=core==0||closed?3:load?nativeLoad(core,slot):nativeSave(core,slot);
+            if(result==0){
+                if(load)fresh=false;
+                else if(slot>0&&slots!=null)slots.record(slot,fresh?pixels:null);
+            }
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed())return;
+                String message=result==0?(load?"Partida cargada":"Partida guardada"):
+                    result==1?"Ranura vacía":result==4?"El estado pertenece a otro cartucho":"No se pudo completar la operación";
+                Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+            });
+        });
     }
     private static final String PAD_PREF="profile-v1";
     private PadSettings readPad(){
@@ -537,7 +553,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             c.drawRoundRect(saveMenuHit,base*.018f,base*.018f,paint);
             paint.setColor(Color.WHITE);
             paint.setTextSize(base*.043f);
-            c.drawText(editing?"GUARDAR":"PARTIDAS",saveMenuHit.centerX(),saveMenuHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
+            c.drawText(editing?"GUARDAR":"MENÚ",saveMenuHit.centerX(),saveMenuHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
             if(!editing){
                 touchMenuHit.set(saveMenuHit);touchMenuHit.offset(-base*.30f,0);
                 paint.setColor(0xd0282835);
