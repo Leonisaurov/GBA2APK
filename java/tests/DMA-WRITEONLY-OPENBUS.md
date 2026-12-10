@@ -142,3 +142,42 @@ el temporizador, la contención, IRQ/retornos, escrituras concurrentes,
 DMA inválido o incompleto, ni reanudación desde un estado intermedio;
 estos casos requieren evidencia adicional. No hay cambios de salida
 ni nueva implementación de bus en el runtime.
+
+## Una excepción separa dos instrucciones contiguas
+
+```sh
+python3 tools/tests/dma-openbus-irq-oracle.py /ruta/mgba_libretro.so
+```
+
+Este tercer oráculo usa un cartucho original y el BIOS de referencia
+de mGBA, no una ROM de juego. En 24 pares (ARM, las dos fases Thumb,
+los cuatro canales y los dos anchos), un Timer0 ya armado vence
+durante un DMA inmediato largo de 64 unidades entre dos bancos RAM.
+El DMA hace una transferencia real en ambos casos. La carga LDRH que
+lee el SAD de otro canal está **inmediatamente después** de la
+instrucción que activa el DMA. En un lado se permite entrar en IRQ;
+en el otro, IME mantiene pendiente la misma solicitud. El manejador
+comprueba IF y SPSR y guarda el PC exacto de retorno leído del marco
+que dejó el BIOS de referencia. Ese PC debe ser el LDRH, no un
+NOP ni una instrucción posterior. Sin IRQ ejecutada se observa la
+última unidad del DMA; con auténtica excepción y retorno, se observa
+prefetch. Desactivar sólo la solicitud de IRQ de Timer0, manteniendo
+el temporizador en marcha y la transferencia, reproduce la lectura
+del DMA en otros 24 controles.
+
+Otros 120 pares usan en cambio la IRQ propia de un DMA de una
+unidad y varían la separación hasta la carga. El PC guardado
+clasificó 64 IRQ después de la lectura y 56 antes; habilitar o
+tener pendiente la solicitud no basta para afirmar que el retorno
+afectó a la lectura. Las 288 filas verifican el destino y los
+vecinos del DMA, además de la entrada o no entrada del manejador,
+el modo interrumpido y los flags de la fuente cuando corresponden.
+
+Esta evidencia favorece ligar un comprobante de bus a una ruta
+dinámica **sin excepción interpuesta**, no sólo al PC, los opcodes,
+la última unidad y el hecho de que el DMA se terminó. Una futura
+prueba debe invalidar esa autoridad ante la entrada de una
+excepción y no heredarla automáticamente al volver. El umbral de
+instrucciones de la tabla de control es un dato del oráculo mGBA
+probado; no certifica tiempos de hardware, otros BIOS, latencias
+de prioridades ni una implementación Java del estado del bus.
