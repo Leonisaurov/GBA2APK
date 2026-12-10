@@ -460,7 +460,7 @@ public final class MakerActivity extends Activity {
             try{startActivityForResult(pickIcon,PICK_ICON);}
             catch(ActivityNotFoundException e){showOptions(stage,draft);}
         };
-        search.setOnClickListener(v->chooseSuggestionSources(stage,label.getText().toString(),dialog,search,applyCover,chooseOwnImage));
+        search.setOnClickListener(v->openCoverGallery(stage,label.getText().toString(),dialog,search,applyCover,chooseOwnImage));
         own.setOnClickListener(v->chooseOwnImage.run());
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String title=label.getText().toString().trim();
@@ -500,7 +500,7 @@ public final class MakerActivity extends Activity {
     }
 
     private void previewOriginal(Prepared stage,String name,AlertDialog owner,Button search,CoverChoice result){
-        showCoverGallery(stage,name,owner,search,result,null,false,Collections.emptyList());
+        new CoverGallery(stage,name,owner,search,result,null).open();
     }
 
     private void showCoverPreview(Prepared stage,AlertDialog owner,String title,String message,
@@ -518,9 +518,27 @@ public final class MakerActivity extends Activity {
             }).show();
     }
 
-    private void chooseSuggestionSources(Prepared stage,String title,AlertDialog owner,Button search,
-                                         CoverChoice result,Runnable chooseOwnImage){
+    private void openCoverGallery(Prepared stage,String title,AlertDialog owner,Button search,
+                                  CoverChoice result,Runnable chooseOwnImage){
         if(!coverDialogActive(stage,owner))return;
+        CoverGallery gallery=new CoverGallery(stage,title,owner,search,result,chooseOwnImage);
+        gallery.open();
+        if(!stage.coverComparison.hasConsulted()){
+            String name=stage.coverIdentity.suggestedQuery(title,stage.patch!=null).trim();
+            if(name.length()<2||name.indexOf('/')>=0||name.indexOf('\\')>=0){
+                gallery.setStatus("Edita el título en Filtros y fuentes.",false);
+            }else{
+                java.util.EnumMap<CoverProvider,ProviderQuery> defaults=new java.util.EnumMap<>(CoverProvider.class);
+                defaults.put(CoverProvider.LIBRETRO,retailQuery(stage,name,name,0));
+                gallery.load(defaults);
+            }
+        }
+    }
+
+    private void chooseSuggestionSources(CoverGallery gallery){
+        Prepared stage=gallery.stage;
+        String title=gallery.title;
+        if(!gallery.isOpen())return;
         ScrollView scroll=new ScrollView(this);
         LinearLayout form=new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -529,59 +547,53 @@ public final class MakerActivity extends Activity {
         EditText typed=new EditText(this);
         typed.setSingleLine(true);
         typed.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});
-        typed.setHint("Título exacto o nombre de la edición");
+        typed.setHint("Título o edición");
         String proposedTitle=stage.coverIdentity.suggestedQuery(title,stage.patch!=null);
-        typed.setText(proposedTitle);
+        typed.setText(gallery.lastTitle==null?proposedTitle:gallery.lastTitle);
         form.addView(typed);
-        galleryHeading(form,"Región para las carátulas de Libretro");
+        galleryHeading(form,"Región de Libretro");
         android.widget.Spinner regions=new android.widget.Spinner(this);
         regions.setAdapter(new android.widget.ArrayAdapter<>(this,
             android.R.layout.simple_spinner_dropdown_item,RetailCoverCatalog.REGIONS));
         form.addView(regions);
+        regions.setSelection(gallery.lastRegion);
         java.util.EnumMap<CoverProvider,android.widget.CheckBox> enabled=new java.util.EnumMap<>(CoverProvider.class);
         for(CoverProvider provider:CoverProvider.values()){
             android.widget.CheckBox option=new android.widget.CheckBox(this);
-            option.setText(provider.label+" · "+provider.kind);
-            option.setChecked(provider==CoverProvider.LIBRETRO);
+            option.setText(provider==CoverProvider.OPENVERSE?"Openverse · Fotos CC0":provider.label);
+            option.setChecked(gallery.lastSources.contains(provider));
             form.addView(option);
             enabled.put(provider,option);
-            galleryHeading(form,provider.consent);
         }
         EditText motif=new EditText(this);
         motif.setSingleLine(true);
-        motif.setHint("Motivo para Openverse, ej. green gemstone");
+        motif.setHint("Motivo para Openverse");
         motif.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
+        motif.setText(gallery.lastMotif);
         form.addView(motif);
         TextView preview=new TextView(this);
         form.addView(preview);
-        Button launchbox=new Button(this);
-        launchbox.setText("Explorar LaunchBox en Maker");
-        form.addView(launchbox);
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Buscar sugerencias de portada")
-            .setMessage("Confirma las fuentes que quieres consultar. Sus resultados aparecen juntos, con su origen y licencia.")
-            .setView(scroll).setNegativeButton("Cancelar",null)
-            .setPositiveButton("Buscar en fuentes elegidas",null);
-        if(stage.coverComparison.hasConsulted())dialog.setNeutralButton("Ver resultados actuales",
-            (d,w)->showCoverGallery(stage,title,owner,search,result,chooseOwnImage,true,Collections.emptyList()));
-        AlertDialog consent=dialog.create();
-        launchbox.setOnClickListener(v->{consent.dismiss();startLaunchBox(stage,owner,search,result);});
+        AlertDialog consent=new AlertDialog.Builder(this).setTitle("Filtros y fuentes")
+            .setView(scroll).setNegativeButton("Volver",null)
+            .setPositiveButton("Buscar",null).create();
         consent.show();
+        consent.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         Runnable refresh=()->{
             String current=typed.getText().toString().trim(), theme=motif.getText().toString().trim();
             List<String> outgoing=new java.util.ArrayList<>();
             boolean valid=(current.length()>=2&&current.indexOf('/')<0&&current.indexOf('\\')<0) ||
                 !enabled.get(CoverProvider.LIBRETRO).isChecked();
             if(enabled.get(CoverProvider.WIKIMEDIA).isChecked()){
-                try{outgoing.add("Wikimedia: "+coverSearchPlan(stage,current).preview());}
+                try{outgoing.add("Wikimedia recibe: "+coverSearchPlan(stage,current).preview());}
                 catch(IllegalArgumentException e){valid=false;}
             }
-            if(enabled.get(CoverProvider.OPENVERSE).isChecked()){
-                if(theme.equals(OpenversePolicy.query(theme)))outgoing.add("Openverse: "+theme);
-                else valid=false;
-            }
-            preview.setText(outgoing.isEmpty()?"Libretro coteja el título en tu dispositivo.":String.join("\n",outgoing));
-            boolean any=false;
-            for(android.widget.CheckBox option:enabled.values())any|=option.isChecked();
+            boolean themed=enabled.get(CoverProvider.OPENVERSE).isChecked();
+            motif.setVisibility(themed?View.VISIBLE:View.GONE);
+            boolean validMotif=themed&&theme.equals(OpenversePolicy.query(theme));
+            if(themed)outgoing.add(validMotif?"Openverse recibe: "+theme:"Openverse se omite sin motivo válido.");
+            preview.setText(outgoing.isEmpty()?"Libretro coteja localmente. No se envía tu ROM.":String.join("\n",outgoing));
+            boolean any=enabled.get(CoverProvider.LIBRETRO).isChecked()||
+                enabled.get(CoverProvider.WIKIMEDIA).isChecked()||validMotif;
             consent.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(valid&&any);
         };
         android.text.TextWatcher watcher=new android.text.TextWatcher(){
@@ -596,24 +608,7 @@ public final class MakerActivity extends Activity {
             int region=regions.getSelectedItemPosition();
             java.util.EnumMap<CoverProvider,ProviderQuery> chosen=new java.util.EnumMap<>(CoverProvider.class);
             if(enabled.get(CoverProvider.LIBRETRO).isChecked()){
-                String alias=stage.coverIdentity.suggestedQuery(CoverSearchPlan.normalizeTitle(name),stage.patch!=null);
-                chosen.put(CoverProvider.LIBRETRO,new ProviderQuery(name+" · "+RetailCoverCatalog.REGIONS[region],()->{
-                    RetailIndex.Snapshot index=RetailIndex.load(getCacheDir());
-                    String detected=null, editionNote=null;
-                    if(stage.patch==null && name.equals(proposedTitle.trim())){
-                        try{detected=CatalogRomEdition.resolve(stage.game,getCacheDir());}
-                        catch(IOException ex){editionNote="No pude consultar el índice de ediciones; usé el título visible.";}
-                    }
-                    String exact=detected==null?name:detected;
-                    String alternate=detected==null?alias:name;
-                    List<CoverCatalog.Cover> matches=CoverCatalog.retailCovers(index,exact,alternate,region,
-                        stage.patch==null?stage.coverIdentity.code:"");
-                    String note=matches.isEmpty()?"No hay coincidencias para ese título y región. Escribe el nombre exacto de la edición o prueba Cualquier región.":null;
-                    if(detected!=null)editionNote="Edición identificada en tu dispositivo: "+detected;
-                    if(editionNote!=null)note=(note==null?"":note+"\n")+editionNote;
-                    if(index.cached)note=(note==null?"":note+"\n")+"Libretro no respondió; se usó el último catálogo guardado.";
-                    return new CoverSearchResponse(matches,note);
-                }));
+                chosen.put(CoverProvider.LIBRETRO,retailQuery(stage,name,proposedTitle,region));
             }
             if(enabled.get(CoverProvider.WIKIMEDIA).isChecked()){
                 CoverSearchPlan plan=coverSearchPlan(stage,name);
@@ -622,7 +617,7 @@ public final class MakerActivity extends Activity {
                     return new CoverSearchResponse(cards,cards.isEmpty()?"No devolvió imágenes que el Maker pueda incorporar.":null);
                 }));
             }
-            if(enabled.get(CoverProvider.OPENVERSE).isChecked()){
+            if(enabled.get(CoverProvider.OPENVERSE).isChecked()&&theme.equals(OpenversePolicy.query(theme))){
                 chosen.put(CoverProvider.OPENVERSE,new ProviderQuery(theme,()->{
                     List<CoverCatalog.Cover> cards=new java.util.ArrayList<>();
                     for(OpenversePolicy.Artwork art:OpenverseSearch.search(theme,OpenverseSearch.Collection.WORDPRESS))
@@ -630,8 +625,11 @@ public final class MakerActivity extends Activity {
                     return new CoverSearchResponse(cards,cards.isEmpty()?"No devolvió fotos admitidas para ese motivo.":null);
                 }));
             }
+            if(chosen.isEmpty())return;
+            gallery.lastSources=java.util.EnumSet.copyOf(chosen.keySet());
+            gallery.lastTitle=name;gallery.lastMotif=theme;gallery.lastRegion=region;
             consent.dismiss();
-            runSuggestionSearch(chosen,stage,title,owner,search,result,chooseOwnImage);
+            gallery.load(chosen);
         });
         refresh.run();
     }
@@ -647,47 +645,21 @@ public final class MakerActivity extends Activity {
         final ProviderSearch search;
         ProviderQuery(String summary,ProviderSearch search){this.summary=summary;this.search=search;}
     }
-    private void runSuggestionSearch(java.util.EnumMap<CoverProvider,ProviderQuery> queries,Prepared stage,String title,
-                                     AlertDialog owner,Button search,CoverChoice result,Runnable chooseOwnImage){
-        if(queries.isEmpty()||!coverDialogActive(stage,owner))return;
-        search.setEnabled(false);search.setText("Consultando fuentes…");
-        java.util.concurrent.atomic.AtomicBoolean active=new java.util.concurrent.atomic.AtomicBoolean(true);
-        List<java.util.concurrent.Future<?>> tasks=new java.util.ArrayList<>();
-        List<CoverComparison.Batch<CoverCatalog.Cover>> fresh=new java.util.ArrayList<>();
-        int[] remaining={queries.size()};
-        AlertDialog progress=new AlertDialog.Builder(this).setTitle("Consultando fuentes elegidas")
-            .setMessage("Cada fuente tarda lo suyo. Puedes cancelar sin perder resultados anteriores.")
-            .setNegativeButton("Cancelar",null).create();
-        progress.setOnDismissListener(d->{
-            if(active.getAndSet(false)){
-                for(java.util.concurrent.Future<?> task:tasks)task.cancel(true);
-                search.setEnabled(true);search.setText("Buscar portada");
+    private ProviderQuery retailQuery(Prepared stage,String name,String proposedTitle,int region){
+        String alias=stage.coverIdentity.suggestedQuery(CoverSearchPlan.normalizeTitle(name),stage.patch!=null);
+        return new ProviderQuery(name+" · "+RetailCoverCatalog.REGIONS[region],()->{
+            RetailIndex.Snapshot index=RetailIndex.load(getCacheDir());
+            String detected=null;
+            if(stage.patch==null && name.equals(proposedTitle.trim())){
+                try{detected=CatalogRomEdition.resolve(stage.game,getCacheDir());}
+                catch(IOException ignored){/* Title lookup still works without the edition index. */}
             }
+            String exact=detected==null?name:detected;
+            String alternate=detected==null?alias:name;
+            List<CoverCatalog.Cover> matches=CoverCatalog.retailCovers(index,exact,alternate,region,
+                stage.patch==null?stage.coverIdentity.code:"");
+            return new CoverSearchResponse(matches,index.cached?"Catálogo guardado":null);
         });
-        progress.show();
-        for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet()){
-            CoverProvider provider=item.getKey();
-            ProviderQuery query=item.getValue();
-            tasks.add(coverWorkers.submit(()->{
-                CoverSearchResponse response=null;
-                String issue=null;
-                try{response=query.search.run();}
-                catch(Exception ex){issue="No pude consultar "+provider.label+". "+message(ex);}
-                final CoverSearchResponse completed=response;
-                final String error=issue;
-                runOnUiThread(()->{
-                    if(!active.get()||!coverDialogActive(stage,owner))return;
-                    if(completed==null)stage.coverComparison.failure(provider,query.summary,error);
-                    else fresh.add(stage.coverComparison.record(provider,query.summary,completed.cards,completed.note));
-                    if(--remaining[0]==0){
-                        active.set(false);
-                        progress.dismiss();
-                        search.setEnabled(true);search.setText("Buscar portada");
-                        showCoverGallery(stage,title,owner,search,result,chooseOwnImage,true,fresh);
-                    }else progress.setMessage("Completadas: "+(queries.size()-remaining[0])+" de "+queries.size()+".");
-                });
-            }));
-        }
     }
 
     private static CoverSearchPlan coverSearchPlan(Prepared stage,String typed){
@@ -699,86 +671,192 @@ public final class MakerActivity extends Activity {
         return prepared==stage && owner.isShowing() && !isFinishing() && !isDestroyed();
     }
 
-    private void showCoverGallery(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,
-                                  Runnable chooseOwnImage,boolean compare,List<CoverComparison.Batch<CoverCatalog.Cover>> fresh){
-        if(!coverDialogActive(stage,owner))return;
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout rows=new LinearLayout(this);
-        rows.setOrientation(LinearLayout.VERTICAL);
-        rows.setPadding(coverDp(12),coverDp(8),coverDp(12),coverDp(8));
-        scroll.addView(rows);
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(compare?"Compara portadas por fuente":"Elige un diseño sin internet")
-            .setView(scroll).setNegativeButton("Volver",null);
-        if(chooseOwnImage!=null){
-            builder.setNeutralButton("Buscar otras sugerencias",(d,w)->chooseSuggestionSources(stage,title,owner,search,result,chooseOwnImage));
-            builder.setPositiveButton("Usar mi imagen",(d,w)->chooseOwnImage.run());
-        }
-        AlertDialog gallery=builder.create();
-        CoverChoice use=(png,credit)->{result.accept(png,credit);gallery.dismiss();};
-
-        java.util.Map<CoverComparison.Batch<CoverCatalog.Cover>,CoverTile[]> remote=new java.util.HashMap<>();
-        if(compare)for(CoverComparison.Batch<CoverCatalog.Cover> batch:stage.coverComparison.groups()){
-            galleryHeading(rows,batch.source.label+" · "+batch.source.kind+"\n"+batch.query
-                +(batch.note==null?"":"\n"+batch.note));
-            LinearLayout row=null;
-            CoverTile[] tiles=fresh.contains(batch)?new CoverTile[batch.items.size()]:null;
-            if(tiles!=null)remote.put(batch,tiles);
-            for(int i=0;i<batch.items.size();i++){
-                if(i%2==0)row=galleryRow(rows);
-                CoverCatalog.Cover cover=batch.items.get(i);
-                CoverTile tile=new CoverTile(row,cover.name(),batch.source.label+" · "+
-                    (tiles!=null?"Cargando…":"Miniatura sin cargar. Vuelve a consultar esta fuente."));
-                if(batch.previews[i]!=null)showComparedTile(stage,owner,use,batch,tile,cover,batch.previews[i]);
-                if(tiles!=null)tiles[i]=tile;
+    private final class CoverGallery {
+        final Prepared stage;
+        final String title;
+        final AlertDialog owner,gallery;
+        final CoverChoice use;
+        final TextView status;
+        final LinearLayout remote,feedback;
+        final android.widget.ProgressBar spinner;
+        final List<java.util.concurrent.Future<?>> tasks=new java.util.ArrayList<>();
+        final java.util.Set<CoverComparison.Batch<CoverCatalog.Cover>> loadingBatches=new java.util.HashSet<>();
+        final java.util.Map<CoverComparison.Batch<CoverCatalog.Cover>,CoverTile[]> boundTiles=new java.util.HashMap<>();
+        final java.util.Map<CoverComparison.Batch<CoverCatalog.Cover>,boolean[]> unavailableTiles=new java.util.HashMap<>();
+        java.util.EnumSet<CoverProvider> lastSources=java.util.EnumSet.of(CoverProvider.LIBRETRO);
+        String lastTitle,lastMotif="";
+        int lastRegion,searchEpoch,pendingSources;
+        boolean opened;
+        CoverGallery(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,
+                     Runnable chooseOwnImage){
+            this.stage=stage;this.title=title;this.owner=owner;
+            boolean compare=chooseOwnImage!=null;
+            LinearLayout panel=new LinearLayout(MakerActivity.this);
+            panel.setOrientation(LinearLayout.VERTICAL);
+            panel.setPadding(coverDp(12),coverDp(6),coverDp(12),coverDp(8));
+            ScrollView scroll=new ScrollView(MakerActivity.this);
+            LinearLayout rows=new LinearLayout(MakerActivity.this);
+            rows.setOrientation(LinearLayout.VERTICAL);
+            scroll.addView(rows);
+            status=new TextView(MakerActivity.this);
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            feedback=new LinearLayout(MakerActivity.this);
+            feedback.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            feedback.setPadding(coverDp(4),coverDp(4),coverDp(4),coverDp(6));
+            spinner=new android.widget.ProgressBar(MakerActivity.this,null,android.R.attr.progressBarStyleSmall);
+            spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams loader=new LinearLayout.LayoutParams(coverDp(18),coverDp(18));
+            loader.setMarginEnd(coverDp(8));
+            feedback.addView(spinner,loader);
+            feedback.addView(status);
+            remote=new LinearLayout(MakerActivity.this);
+            remote.setOrientation(LinearLayout.VERTICAL);
+            if(compare){
+                panel.addView(feedback);
+                rows.addView(remote);
             }
-            if(batch.items.size()%2!=0)gallerySpacer(row);
-        }
+            panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            final Button launchbox=compare?optionButton("Explorar LaunchBox en Maker"):null;
+            if(compare)panel.addView(launchbox);
+            AlertDialog.Builder builder=new AlertDialog.Builder(MakerActivity.this)
+                .setTitle(compare?"Portadas":"Diseños sin internet").setView(panel).setNegativeButton("Volver",null);
+            if(compare){
+                builder.setNeutralButton("Filtros y fuentes",null);
+                builder.setPositiveButton("Mi imagen",(d,w)->chooseOwnImage.run());
+            }
+            gallery=builder.create();
+            use=(png,credit)->{result.accept(png,credit);gallery.dismiss();};
+            if(compare)launchbox.setOnClickListener(v->startLaunchBox(stage,owner,search,use));
 
-        if(compare){
-            Button launchbox=new Button(this);
-            launchbox.setText("Explorar LaunchBox en Maker");
-            rows.addView(launchbox);
-            launchbox.setOnClickListener(v->startLaunchBox(stage,owner,search,use));
+            galleryHeading(rows,compare?"Diseños sin internet":"Elige un diseño");
+            CoverIdentity.Art art=stage.coverIdentity.art(title,stage.patch!=null);
+            LinearLayout row=null;
+            for(int i=0;i<CoverGalleryPlan.LOCAL_LABELS.length;i++){
+                if(i%2==0)row=galleryRow(rows);
+                String label=CoverGalleryPlan.LOCAL_LABELS[i];
+                CoverTile tile=new CoverTile(row,label,"Original");
+                try{
+                    byte[] png=CoverCatalog.originalIcon(art,i);
+                    tile.show(png,"Original",()->showCoverPreview(stage,owner,label+" · "+labelText(title),
+                        CoverCatalog.ORIGINAL_CREDIT,png,CoverCatalog.ORIGINAL_CREDIT,use));
+                }catch(IOException ex){tile.label.setText(label+"\nNo disponible");}
+            }
+            if(CoverGalleryPlan.LOCAL_LABELS.length%2!=0)gallerySpacer(row);
+            gallery.setOnDismissListener(d->{opened=false;cancelTasks();});
         }
-        galleryHeading(rows,"Diseños originales · sin internet");
-        CoverIdentity.Art art=stage.coverIdentity.art(title,stage.patch!=null);
-        LinearLayout row=null;
-        for(int i=0;i<CoverGalleryPlan.LOCAL_LABELS.length;i++){
-            if(i%2==0)row=galleryRow(rows);
-            String label=CoverGalleryPlan.LOCAL_LABELS[i];
-            CoverTile tile=new CoverTile(row,label,"Original");
-            try{
-                byte[] png=CoverCatalog.originalIcon(art,i);
-                tile.show(png,"Original",()->showCoverPreview(stage,owner,label+" · "+labelText(title),
-                    CoverCatalog.ORIGINAL_CREDIT,png,CoverCatalog.ORIGINAL_CREDIT,use));
-            }catch(IOException ex){tile.label.setText(label+"\nNo disponible");}
+        void open(){
+            if(!coverDialogActive(stage,owner))return;
+            opened=true;
+            gallery.show();
+            Button filters=gallery.getButton(AlertDialog.BUTTON_NEUTRAL);
+            if(filters!=null&&filters.getVisibility()==View.VISIBLE){
+                filters.setOnClickListener(v->chooseSuggestionSources(this));
+                render(0);
+            }
         }
-        if(CoverGalleryPlan.LOCAL_LABELS.length%2!=0)gallerySpacer(row);
-        gallery.show();
-        if(remote.isEmpty())return;
-        java.util.concurrent.atomic.AtomicBoolean open=new java.util.concurrent.atomic.AtomicBoolean(true);
-        List<java.util.concurrent.Future<?>> loading=new java.util.ArrayList<>();
-        for(java.util.Map.Entry<CoverComparison.Batch<CoverCatalog.Cover>,CoverTile[]> entry:remote.entrySet()){
-            CoverComparison.Batch<CoverCatalog.Cover> batch=entry.getKey();
-            CoverTile[] tiles=entry.getValue();
-            loading.add(coverWorkers.submit(()->CoverGalleryPlan.load(batch.items,open::get,
+        boolean isOpen(){return opened&&gallery.isShowing()&&coverDialogActive(stage,owner);}
+        void cancelTasks(){
+            searchEpoch++;
+            for(java.util.concurrent.Future<?> task:tasks)task.cancel(true);
+            tasks.clear();loadingBatches.clear();unavailableTiles.clear();
+        }
+        void load(java.util.EnumMap<CoverProvider,ProviderQuery> queries){
+            if(queries.isEmpty()||!isOpen())return;
+            cancelTasks();
+            int epoch=searchEpoch;
+            int[] remaining={queries.size()};
+            render(remaining[0]);
+            for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet()){
+                CoverProvider provider=item.getKey();
+                ProviderQuery query=item.getValue();
+                tasks.add(coverWorkers.submit(()->{
+                    CoverSearchResponse response=null;
+                    try{response=query.search.run();}
+                    catch(Exception ignored){/* A failed source does not hide the others. */}
+                    final CoverSearchResponse completed=response;
+                    runOnUiThread(()->{
+                        if(epoch!=searchEpoch||!isOpen())return;
+                        if(completed==null)stage.coverComparison.failure(provider,query.summary,"No se pudo conectar");
+                        else stage.coverComparison.record(provider,query.summary,completed.cards,completed.note);
+                        render(--remaining[0]);
+                    });
+                }));
+            }
+        }
+        void setStatus(String message,boolean searching){
+            status.setText(message);
+            spinner.setVisibility(searching?View.VISIBLE:View.GONE);
+            feedback.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
+        }
+        void render(int pending){
+            pendingSources=pending;
+            remote.removeAllViews();boundTiles.clear();
+            for(CoverComparison.Batch<CoverCatalog.Cover> batch:stage.coverComparison.groups())renderBatch(batch);
+            refreshStatus();
+        }
+        void refreshStatus(){
+            List<CoverComparison.Batch<CoverCatalog.Cover>> groups=stage.coverComparison.groups();
+            int ready=0,waiting=0,unavailable=0;
+            for(CoverComparison.Batch<CoverCatalog.Cover> batch:groups){
+                boolean[] missing=unavailableTiles.get(batch);
+                for(int i=0;i<batch.items.size();i++){
+                    if(batch.previews[i]!=null)ready++;
+                    else if(missing!=null&&missing[i])unavailable++;
+                    else waiting++;
+                }
+            }
+            boolean searching=pendingSources>0||waiting>0;
+            String message=ready>0?(ready==1?"1 portada":"Portadas: "+ready):
+                pendingSources>0?"Buscando portadas…":
+                waiting>0?"Cargando miniaturas…":
+                unavailable>0?"No se pudieron cargar las miniaturas":
+                !groups.isEmpty()?"Sin portadas en línea":"";
+            setStatus(message,searching);
+        }
+        private void renderBatch(CoverComparison.Batch<CoverCatalog.Cover> batch){
+            String hint=batch.state==CoverComparison.State.FAILED?(batch.items.isEmpty()?" · Sin conexión":" · Sin conexión, resultados anteriores"):
+                batch.items.isEmpty()?" · Sin resultados":batch.note==null?"":" · "+batch.note;
+            galleryHeading(remote,batch.source.label+hint);
+            LinearLayout row=null;
+            CoverTile[] tiles=new CoverTile[batch.items.size()];
+            boundTiles.put(batch,tiles);
+            boolean[] missing=unavailableTiles.computeIfAbsent(batch,key->new boolean[tiles.length]);
+            for(int i=0;i<tiles.length;i++){
+                if(i%2==0)row=galleryRow(remote);
+                CoverCatalog.Cover cover=batch.items.get(i);
+                CoverTile tile=new CoverTile(row,cover.name(),missing[i]?"No disponible":"Cargando…");
+                tiles[i]=tile;
+                if(batch.previews[i]!=null)showComparedTile(stage,owner,use,batch,tile,cover,batch.previews[i]);
+            }
+            if(tiles.length%2!=0)gallerySpacer(row);
+            if(tiles.length==0)return;
+            int epoch=searchEpoch;
+            // One batch load per generation. Bind to the current tiles even if another provider just finished.
+            if(!loadingBatches.add(batch))return;
+            tasks.add(coverWorkers.submit(()->CoverGalleryPlan.load(batch.items,
+                ()->!Thread.currentThread().isInterrupted(),
                 cover->GameArtwork.fromImage(new ByteArrayInputStream(CoverCatalog.thumbnail(cover))),
                 new CoverGalleryPlan.Events<CoverCatalog.Cover>(){
                     @Override public void ready(int i,CoverCatalog.Cover cover,byte[] png){
                         runOnUiThread(()->{
-                            if(!gallery.isShowing() || !coverDialogActive(stage,owner))return;
+                            if(epoch!=searchEpoch||!isOpen())return;
                             batch.keepPreview(i,png);
-                            showComparedTile(stage,owner,use,batch,tiles[i],cover,png);
+                            CoverTile[] current=boundTiles.get(batch);
+                            if(current!=null)showComparedTile(stage,owner,use,batch,current[i],cover,png);
+                            refreshStatus();
                         });
                     }
                     @Override public void unavailable(int i,CoverCatalog.Cover cover){
                         runOnUiThread(()->{
-                            if(gallery.isShowing())tiles[i].label.setText(cover.name()+"\n"+batch.source.label+" · No disponible");
+                            if(epoch!=searchEpoch||!isOpen())return;
+                            missing[i]=true;
+                            CoverTile[] current=boundTiles.get(batch);
+                            if(current!=null)current[i].label.setText(cover.name()+"\nNo disponible");
+                            refreshStatus();
                         });
                     }
                 })));
         }
-        gallery.setOnDismissListener(d->{open.set(false);for(java.util.concurrent.Future<?> task:loading)task.cancel(true);});
     }
 
     private void startLaunchBox(Prepared stage,AlertDialog owner,Button search,CoverChoice result){
@@ -837,6 +915,8 @@ public final class MakerActivity extends Activity {
     private void galleryHeading(LinearLayout parent,String text){
         TextView heading=new TextView(this);
         heading.setText(text);
+        heading.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         heading.setPadding(coverDp(6),coverDp(6),coverDp(6),coverDp(10));
         parent.addView(heading);
     }
@@ -861,9 +941,13 @@ public final class MakerActivity extends Activity {
             row.addView(item,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
             image=new android.widget.ImageView(MakerActivity.this);
             image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            image.setBackgroundColor(0xff213039);
             item.addView(image,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,coverDp(106)));
             label=new TextView(MakerActivity.this);
             label.setText(name+"\n"+status);
+            label.setMaxLines(3);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             label.setGravity(android.view.Gravity.CENTER);
             item.addView(label);
         }
