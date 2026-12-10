@@ -44,6 +44,10 @@ final class CheatIndex {
             "https://gamehacking.org/game/5623","pokemon emerald espanol spanish espana spain")
     );
 
+    static Edition installed(Cart cart){
+        for(Edition e:EDITIONS)if(e.matches(cart))return e;
+        return null;
+    }
     static List<Edition> find(String query){
         String q=normalized(query);
         ArrayList<Edition> out=new ArrayList<>();

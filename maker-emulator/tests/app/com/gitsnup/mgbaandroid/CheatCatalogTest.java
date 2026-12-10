@@ -9,14 +9,18 @@ public final class CheatCatalogTest {
     }
     public static void main(String[] args)throws IOException{
         final long size=16777216;
-        String us=CheatCatalog.identify("BPEE",0,size,CheatCatalog.US);
-        String es=CheatCatalog.identify("BPES",0,size,CheatCatalog.ES);
-        require(CheatCatalog.suggested(us).size()==2);
-        require(es.contains("España")&&CheatCatalog.suggested(es).isEmpty());
-        for(String wrong : new String[]{
-            CheatCatalog.identify("BPES",0,size,CheatCatalog.US), CheatCatalog.identify("BPEE",1,size,CheatCatalog.US),
-            CheatCatalog.identify("BPEE",0,size+1,CheatCatalog.US), CheatCatalog.identify("BPEE",0,size,"00"+CheatCatalog.US)})
-            require(CheatCatalog.suggested(wrong).isEmpty());
+        CheatIndex.Cart us=new CheatIndex.Cart("BPEE",0,size,CheatCatalog.US);
+        CheatIndex.Cart es=new CheatIndex.Cart("BPES",0,size,CheatCatalog.ES);
+        require(CheatCatalog.identity(us).equals("Pokémon Emerald · BPEE · Inglés"));
+        require(CheatCatalog.identity(es).equals("Pokémon Edición Esmeralda · BPES · Español"));
+        require(CheatCatalog.suggested(us).size()==2&&CheatCatalog.emeraldCandySupported(us));
+        require(CheatCatalog.suggested(es).isEmpty()&&!CheatCatalog.emeraldCandySupported(es));
+        for(CheatIndex.Cart wrong : new CheatIndex.Cart[]{
+            new CheatIndex.Cart("BPES",0,size,CheatCatalog.US), new CheatIndex.Cart("BPEE",1,size,CheatCatalog.US),
+            new CheatIndex.Cart("BPEE",0,size+1,CheatCatalog.US), new CheatIndex.Cart("BPEE",0,size,"00"+CheatCatalog.US)}) {
+            require(CheatCatalog.suggested(wrong).isEmpty()&&!CheatCatalog.emeraldCandySupported(wrong));
+            require(CheatCatalog.identity(wrong).contains("no verificada"));
+        }
         String text="\ufeffcheats = 2\r\ncheat0_desc = \"Encuentros\"\r\ncheat0_code = \"3203F000+0000+8203F002+1234\"\ncheat0_enable = true\n"
             +"cheat1_desc = \"Ejemplo 2\"\ncheat1_code = \"8203F004 5678\"\n";
         List<CheatCatalog.Entry> parsed=read(text,0);

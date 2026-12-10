@@ -39,3 +39,29 @@ las entradas que quieras guardar. Al cambiar el filtro, la selección permanece.
 «Guardar apagados» verifica cada código e informa de duplicados, entradas
 incompatibles y falta de espacio. No reemplaza grupos existentes ni activa
 trucos al importar.
+
+## Añadir un Caramelo Raro (experimental)
+
+Con Emerald inglés BPEE revisión 0 con huella exacta, **Trucos → Añadir 1
+Caramelo Raro · experimental** modifica la bolsa del juego una sola vez.
+No es un código maestro, no parchea la ROM y no escribe el archivo de guardado.
+Antes de probar, exporta una copia de tu partida. La opción solo se ejecuta
+en una ciudad/ruta al aire libre con Link y trucos desactivados. No es una
+opción para Esmeralda BPES o variantes que mantengan el código pero cambien bytes.
+
+La ruta nativa vuelve a verificar edición exacta (SHA-1 de cartucho, cabecera
+y tamaño), escena, tres punteros de bloques con la misma reubicación, bolsillo
+y clave; verifica todas las filas antes de sumar uno a una pila con espacio o
+crear una entrada vacía. Si la bolsa no coincide, no escribe nada. La ruta no
+implementa elección de especie: el código de encuentros depende de qué
+estructura usa cada edición y los ganchos/parches del cartucho no están admitidos.
+
+Referencias de estructura: [símbolos BPEE](https://github.com/pret/pokeemerald/tree/symbols),
+[guardado reubicado](https://github.com/pret/pokeemerald/blob/master/src/load_save.c),
+[bolsa/clave](https://github.com/pret/pokeemerald/blob/master/src/item.c),
+[ID de Caramelo Raro](https://github.com/pret/pokeemerald/blob/master/include/constants/items.h),
+[campos de RAM](https://github.com/pret/pokeemerald/blob/master/include/global.h),
+[escena](https://github.com/pret/pokeemerald/blob/master/include/main.h) y
+[grupos del mapa](https://github.com/pret/pokeemerald/blob/master/data/maps/map_groups.json).
+La prueba nativa de escritorio usa dos bolsas sintéticas con reubicación y claves
+distintas y compara toda la memoria. No prueba juego completo ni Android físico.

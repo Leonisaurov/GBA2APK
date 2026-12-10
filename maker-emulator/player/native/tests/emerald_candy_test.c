@@ -1,0 +1,75 @@
+#include "../direct_emerald.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+struct Memory { uint8_t ewram[0x40000],iwram[0x8000]; };
+struct Fixture { struct Memory mem;unsigned writes,width;uint32_t addr; };
+static struct Fixture f;
+static struct Memory expected;
+static uint8_t *byte(struct Memory *m,uint32_t a){
+    if(a>=0x02000000&&a<0x02040000)return &m->ewram[a-0x02000000];
+    assert(a>=0x03000000&&a<0x03008000);
+    return &m->iwram[a-0x03000000];
+}
+static void put(struct Memory *m,uint32_t a,uint32_t v,unsigned n){
+    for(unsigned i=0;i<n;++i)*byte(m,a+i)=(uint8_t)(v>>(8*i));
+}
+static uint8_t r8(void *c,uint32_t a){return *byte(&((struct Fixture*)c)->mem,a);}
+static uint32_t r32(void *c,uint32_t a){
+    uint32_t out=0;for(unsigned i=0;i<4;++i)out|=(uint32_t)r8(c,a+i)<<(8*i);return out;
+}
+static void write_width(void *c,uint32_t a,uint32_t value,unsigned n){
+    struct Fixture *t=c;t->writes++;t->width=n;t->addr=a;put(&t->mem,a,value,n);
+}
+static void w16(void *c,uint32_t a,uint16_t v){write_width(c,a,v,2);}
+static void w32(void *c,uint32_t a,uint32_t v){write_width(c,a,v,4);}
+static const struct EmeraldBus bus={&f,r8,r32,w16,w32};
+static uint32_t seed(unsigned shift,uint16_t key){
+    memset(&f,0,sizeof f);
+    const uint32_t s1=0x02025a00+shift,s2=0x02024a54+shift,items=s1+0x560;
+    put(&f.mem,0x030022c4,0x08085e5d,4);
+    put(&f.mem,0x03005d8c,s1,4);put(&f.mem,0x03005d90,s2,4);
+    put(&f.mem,0x03005d94,0x02029808+shift,4);
+    put(&f.mem,0x02039dd8,items,4);put(&f.mem,0x02039ddc,30,1);
+    put(&f.mem,s2+0xac,0x9f380000|key,4);
+    for(unsigned i=0;i<30;++i)put(&f.mem,items+i*4,(uint32_t)key<<16,4);
+    put(&f.mem,items,13|((uint32_t)(2^key)<<16),4);
+    put(&f.mem,items-1,0x59,1);put(&f.mem,items+120,0x77,1);
+    return items;
+}
+static void unchanged(int status){
+    expected=f.mem;
+    assert(emerald_candy_once(bus)==status);assert(!f.writes);
+    assert(!memcmp(&f.mem,&expected,sizeof expected));
+}
+int main(void){
+    uint16_t key=0x9ace;uint32_t items=seed(0,key);
+    expected=f.mem;put(&expected,items+4,68|((uint32_t)(1^key)<<16),4);
+    assert(emerald_candy_once(bus)==CANDY_OK&&f.writes==1&&f.width==4&&f.addr==items+4);
+    assert(!memcmp(&f.mem,&expected,sizeof expected));
+
+    key=0xf090;items=seed(124,key);
+    put(&f.mem,items+44,68|((uint32_t)(8^key)<<16),4);
+    expected=f.mem;put(&expected,items+46,(uint16_t)(9^key),2);
+    assert(emerald_candy_once(bus)==CANDY_OK&&f.writes==1&&f.width==2&&f.addr==items+46);
+    assert(!memcmp(&f.mem,&expected,sizeof expected));
+
+    items=seed(4,key);
+    for(unsigned i=0;i<30;++i)put(&f.mem,items+i*4,68|((uint32_t)(99^key)<<16),4);
+    unchanged(CANDY_FULL);
+    seed(4,key);put(&f.mem,0x03005d8c,0x04000000,4);unchanged(CANDY_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x03005d90,0x02024a54,4);unchanged(CANDY_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x03005d94,0x02029808,4);unchanged(CANDY_INVALID_BAG);
+    items=seed(4,key);put(&f.mem,0x02039dd8,items+4,4);unchanged(CANDY_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x02039ddc,31,1);unchanged(CANDY_INVALID_BAG);
+    items=seed(4,key);put(&f.mem,items+120-2,key^100,2);unchanged(CANDY_INVALID_BAG);
+    items=seed(4,key);put(&f.mem,items+116,0xffff,2);unchanged(CANDY_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x02024a54+4+0xac,key^0xffff,2);unchanged(CANDY_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x030022c4,0,4);unchanged(CANDY_NOT_IN_FIELD);
+    seed(4,key);put(&f.mem,0x030026f9,2,1);unchanged(CANDY_NOT_IN_FIELD);
+    seed(4,key);put(&f.mem,0x030022b4,1,1);unchanged(CANDY_NOT_IN_FIELD);
+    seed(4,key);put(&f.mem,0x03003124,1,1);unchanged(CANDY_NOT_IN_FIELD);
+    seed(4,key);put(&f.mem,0x02025a00+4+4,26,1);unchanged(CANDY_NOT_IN_FIELD);
+    puts("PASS Candy exactly one edit into two relocated/keyed bags; all rejected paths byte-identical");
+}

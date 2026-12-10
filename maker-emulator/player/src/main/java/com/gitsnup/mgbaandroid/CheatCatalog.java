@@ -19,24 +19,20 @@ final class CheatCatalog {
         Entry(String name,int format,String codes){this(name,format,codes,"");}
         Entry(String name,int format,String codes,String source){this.name=name;this.format=format;this.codes=codes;this.source=source;}
     }
-    static String identify(File cart,String sha)throws IOException{
-        try(RandomAccessFile file=new RandomAccessFile(cart,"r")){
-            if(file.length()<192)return "Otra ROM";
-            file.seek(0xac);byte[] code=new byte[4];file.readFully(code);
-            file.seek(0xbc);int rev=file.readUnsignedByte();
-            return identify(new String(code,StandardCharsets.US_ASCII),rev,file.length(),sha);
-        }
+    static String identity(CheatIndex.Cart cart){
+        CheatIndex.Edition edition=CheatIndex.installed(cart);
+        if(edition!=null)return edition.title+" · "+edition.code+" · "+edition.language;
+        if(cart!=null&&cart.code.matches("[A-Z0-9]{4}"))
+            return "Cabecera "+cart.code+" · rev. "+cart.rev+" · edición no verificada";
+        return "ROM sin edición verificada";
     }
-    static String identify(String game,int rev,long size,String sha){
-        if(rev==0 && size==16777216){
-            if("BPEE".equals(game)&&US.equals(sha))return "Pokémon Esmeralda (edición inglesa)";
-            if("BPES".equals(game)&&ES.equals(sha))return "Pokémon Edición Esmeralda (España)";
-        }
-        return "ROM sin catálogo verificado";
+    static boolean emeraldCandySupported(CheatIndex.Cart cart){
+        CheatIndex.Edition edition=CheatIndex.installed(cart);
+        return edition!=null&&US.equals(edition.sha);
     }
-    static List<Entry> suggested(String identity){
-        if(!"Pokémon Esmeralda (edición inglesa)".equals(identity))return Collections.emptyList();
-        return Arrays.asList(new Entry("Desactivar los encuentros aleatorios",0,"320375D4 0000"),
+    static List<Entry> suggested(CheatIndex.Cart cart){
+        if(!emeraldCandySupported(cart))return Collections.emptyList();
+        return Arrays.asList(new Entry("Sin encuentros normales al caminar",0,"320375D4 0000"),
             new Entry("Detener el contador de pasos del Safari",0,"8203A04E 0258"));
     }
     static byte[] readBytes(InputStream in)throws IOException{

@@ -30,6 +30,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     static native int nativeLoad(long player,int slot);
     static native void nativeAudioEnable(long player,boolean enabled);
     static native int nativeAudioTake(long player,short[] pcm);
+    static native int nativeEmeraldCandy(long player);
     static native int nativeCheat(long player,int index,int format,String lines,boolean enabled);
     private static final String TAG="MakerDirectProof";
     private final Object bitmapLock=new Object();
@@ -224,7 +225,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 for(byte b:romFingerprint)key.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
                 final SharedPreferences prefs=getSharedPreferences(key.toString(),MODE_PRIVATE);
                 final CheatIndex.Cart detected=CheatIndex.Cart.read(cart,key.substring("cheats-".length()));
-                final String identity=detected==null?"Otra ROM":CheatCatalog.identify(detected.code,detected.rev,detected.size,detected.sha);
+                final String identity=CheatCatalog.identity(detected);
                 runOnUiThread(()->{cheatPrefs=prefs;cheatIdentity=identity;cheatCart=detected;});
                 if(active && !closed){
                     queue.removeCallbacks(tick);
@@ -333,21 +334,46 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(cheatBatchBusy){cheatMessage("Hay una importación de trucos en curso");return;}
         if(linkControlsLocked()){cheatMessage("Los trucos no están disponibles durante Link");return;}
         if(cheatPrefs==null){cheatMessage("Todavía se está abriendo el juego");return;}
-        final String[] labels=new String[19];
+        final boolean candy=CheatCatalog.emeraldCandySupported(cheatCart);
+        final int start=candy?4:3;
+        final String[] labels=new String[start+cheatEnabled.length];
         labels[0]="Buscar por juego, código o edición";
         labels[1]="Importar lista RetroArch (.cht)";
         labels[2]="Importar catálogo local (.tsv)";
+        if(candy)labels[3]="Añadir 1 Caramelo Raro · experimental";
         for(int i=0;i<cheatEnabled.length;i++){
             String name=cheatPrefs.getString("name"+i,"");
-            labels[i+3]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name;
+            labels[i+start]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name;
         }
         new AlertDialog.Builder(this).setTitle("Trucos locales")
             .setItems(labels,(dialog,slot)->{
                 if(slot==0)browseCheatIndex();
                 else if(slot==1)beginCheatImport();
                 else if(slot==2)pickCheatFile(PICK_CHEATS+CHEAT_FORMATS.length);
-                else chooseCheat(slot-3);
+                else if(candy&&slot==3)offerEmeraldCandy();
+                else chooseCheat(slot-start);
             }).setNegativeButton("Volver",null).show();
+    }
+    private void offerEmeraldCandy(){
+        if(!CheatCatalog.emeraldCandySupported(cheatCart)||linkControlsLocked()||cheatBatchBusy)return;
+        new AlertDialog.Builder(this).setTitle("¿Añadir 1 Caramelo Raro?")
+            .setMessage("Experimental, solo Pokémon Emerald BPEE original. Haz una copia de tu partida antes de probar. Úsalo en una ciudad o ruta al aire libre, con los demás trucos apagados. Cambia la bolsa una vez; no guarda la partida.")
+            .setPositiveButton("Añadir uno",(dialog,which)->{
+                if(cheatBatchBusy||linkControlsLocked())return;
+                cheatBatchBusy=true;
+                queue.post(()->{
+                    int result=closed||core==0||linkControlsLocked()||!active?5:nativeEmeraldCandy(core);
+                    runOnUiThread(()->{
+                        cheatBatchBusy=false;
+                        if(isFinishing()||isDestroyed())return;
+                        String[] msg={"Añadí 1 Caramelo Raro a la bolsa","Esta ROM no es compatible",
+                            "Cierra los menús del juego y vuelve a una ciudad o ruta al aire libre",
+                            "No pude verificar la bolsa; no hice cambios","La bolsa no tiene espacio",
+                            "Desconecta Link y apaga los demás trucos"};
+                        cheatMessage(result>=0&&result<msg.length?msg[result]:"No pude editar la bolsa");
+                    });
+                });
+            }).setNegativeButton("Cancelar",null).show();
     }
     private void browseCheatIndex(){
         final LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
@@ -386,7 +412,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void showCheatEdition(CheatIndex.Edition e){
         boolean same=e.matches(cheatCart);
-        java.util.List<CheatCatalog.Entry> entries=same?CheatCatalog.suggested(cheatIdentity):java.util.Collections.emptyList();
+        java.util.List<CheatCatalog.Entry> entries=same?CheatCatalog.suggested(cheatCart):java.util.Collections.emptyList();
         String explanation=!same?"Esta edición no coincide con tu ROM instalada. Sus trucos no se pueden guardar aquí.":
             entries.isEmpty()?"Esta es tu edición. No hay códigos incorporados para esta variante; puedes consultar la ficha o importar un archivo que corresponda a ella.":
             "Esta edición coincide con tu ROM. Las sugerencias se guardan desactivadas.";
