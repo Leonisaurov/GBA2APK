@@ -37,7 +37,8 @@ def wait(label, probe, seconds):
     until = time.monotonic()+seconds
     while time.monotonic()<until:
         result = probe()
-        if result:
+        # XML leaf elements are falsey on older Python versions.
+        if result is not None:
             return result
         time.sleep(.18)
     raise Fail(label)
@@ -51,6 +52,11 @@ def center(node):
     if x1>=x2 or y1>=y2:
         raise Fail("UI control is not visible")
     return (str((x1+x2)//2),str((y1+y2)//2))
+
+
+def find_node(nodes, app, *labels):
+    return next((n for n in nodes if n.get("package")==app and
+                 (n.get("text") in labels or n.get("content-desc") in labels)),None)
 
 
 def same_input(nodes, app, expected):
@@ -181,11 +187,10 @@ def run(args):
         w,h=wait("fixture_blue: no complete landscape blue frame",lambda:color_mode("blue"),35)
         step("PASS fixture_blue: Android native Player rendered the first A gate")
         def node(nodes,*labels):
-            return next((n for n in nodes if n.get("package")==app and
-                         (n.get("text") in labels or n.get("content-desc") in labels)),None)
+            return find_node(nodes,app,*labels)
         m=node(d.dump(),"Menú del juego")
         d.tap(*center(m)) if m is not None else d.tap(str(w//2),str(round(min(w,h)*.061)))
-        d.tap(*center(wait("link_menu: Cable Link missing",lambda:node(d.dump(),"Cable Link"),12)))
+        d.tap(*center(wait("link_menu: Cable Link missing",lambda:node(d.dump(),"Cable Link","Link"),12)))
         d.tap(*center(wait("invite_menu: paste invitation missing",lambda:node(d.dump(),"Pegar invitación"),12)))
         def invitation_dialog():
             nodes=d.dump()
@@ -238,7 +243,7 @@ def run(args):
                 (host/"approve").touch()
                 def exited_form():
                     live=d.dump()
-                    return bool(live) and node(live,"Unirme") is None
+                    return True if live and node(live,"Unirme") is None else None
                 wait("invite_submit: Android did not leave the invitation dialog",exited_form,15)
                 step("PASS invite_submit: Android left the invitation form")
                 def host_line(text):
@@ -248,17 +253,17 @@ def run(args):
                         raise Fail("app_tcp: input/route passed but desktop accepted no app connection")
                     if p.poll() is not None:
                         raise Fail("app_pairing: desktop exited before encrypted pairing was verified")
-                    return host_line("WAIT_A_1")
+                    return True if host_line("WAIT_A_1") else None
                 wait("app_pairing: desktop did not reach authenticated WAIT_A_1",paired,73)
                 step("PASS app_pairing: APK and native desktop peer completed the real TLS invitation")
                 d.run("shell","input","keyevent","96")
                 (host/"press-a-1").touch()
-                wait("round_one: desktop never completed first cable round",lambda:host_line("WAIT_A_2"),35)
+                wait("round_one: desktop never completed first cable round",lambda:True if host_line("WAIT_A_2") else None,35)
                 wait("round_one: Android did not show amber A",lambda:color_mode("amber"),25)
                 step("PASS round_one: both players completed four cable exchanges without a reset")
                 d.run("shell","input","keyevent","96")
                 (host/"press-a-2").touch()
-                wait("round_two: desktop never verified both exact rounds",lambda:(host/"verified").exists(),35)
+                wait("round_two: desktop never verified both exact rounds",lambda:True if (host/"verified").exists() else None,35)
                 wait("round_two: Android did not show green result",lambda:color_mode("green"),25)
                 step("PASS ANDROID LINK: role-1 APK + exact native TLS peer, two fresh A gates, eight serial transactions")
             finally:

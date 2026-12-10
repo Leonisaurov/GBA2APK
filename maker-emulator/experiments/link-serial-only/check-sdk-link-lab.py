@@ -58,6 +58,19 @@ class Lab(unittest.TestCase):
         self.assertFalse(lab.same_input([],app,text))
         self.assertEqual(lab.center(field),("6","14"))
 
+    def test_wait_clickable_link_leaf_by_label_or_description(self):
+        app="app.gbamaker.game.g0000000000000000"
+        for label,desc in (("Link","Cable Link"),("Link",""),("","Cable Link")):
+            with self.subTest(label=label,desc=desc):
+                button=ET.Element("node",{"package":app,"class":"android.widget.Button",
+                                          "text":label,"content-desc":desc,"bounds":"[2,4][22,24]"})
+                wrong=ET.Element("node",dict(button.attrib,package="other.package"))
+                frames=iter(([wrong],[wrong,button]))
+                result=lab.wait("Link not visible",
+                                lambda:lab.find_node(next(frames),app,"Cable Link","Link"),1)
+                self.assertIs(result,button)
+                self.assertEqual(lab.center(result),("12","14"))
+
     def test_route_probe_is_bounded_and_separate(self):
         class Shell:
             def run(self,*args,**kwargs):
