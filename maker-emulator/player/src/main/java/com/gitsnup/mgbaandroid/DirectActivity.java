@@ -46,10 +46,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private long core;
     private SlotPreviewStore slots;
     private final FramePacer pacer=new FramePacer();
-    private static final int[] SPEEDS={1,2,4,6,8,10};
-    private static final String[] SPEED_LABELS={"0.5×","1×","2×","3×","4×","5×"};
+    private static final int[] SPEEDS={4,6,8,10};
+    private static final String[] SPEED_LABELS={"2×","3×","4×","5×"};
+    private static final int DEFAULT_FAST=4;
     private volatile int activeSpeed=FramePacer.NORMAL;
-    private int preferredSpeed=4;
+    private int preferredSpeed=DEFAULT_FAST;
     private long nextAuto;
     private DirectAudio audio;
     private final DirectRumble rumble=new DirectRumble();
@@ -59,29 +60,38 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private boolean audioCapture;
     private boolean drawn;
     private void setSoundActive(boolean requested){
-        final boolean enable=requested && showSound && drawn && activeSpeed==FramePacer.NORMAL;
-        audio.setActive(enable);
+        final boolean enable=requested && showSound && drawn;
+        final int rate=activeSpeed;
+        queue.post(()->configureAudio(enable,rate));
+    }
+    // The pacer, converter, and mGBA PCM capture change together on the core owner.
+    private void configureAudio(boolean enabled,int rate){
+        if(closed)return;
+        audio.configure(enabled,rate);
+        audioCapture=enabled;
+        if(core!=0)nativeAudioEnable(core,enabled);
+    }
+    private void applySpeed(int rate){
+        if(activeSpeed==rate)return;
+        activeSpeed=rate;
+        final boolean enable=active && showSound && drawn;
         queue.post(()->{
-            if(core==0 || closed)return;
-            audioCapture=enable;
-            nativeAudioEnable(core,enable);
+            configureAudio(enable,rate);
+            pacer.reset(SystemClock.uptimeMillis(),rate);
         });
+        if(display!=null)display.invalidate();
+        Toast.makeText(this,"Velocidad "+(rate/2)+"×",Toast.LENGTH_SHORT).show();
     }
     private void toggleSpeed(){
-        int nextRate=activeSpeed==FramePacer.NORMAL?preferredSpeed:FramePacer.NORMAL;
-        activeSpeed=nextRate;
-        setSoundActive(active);
-        queue.post(()->pacer.reset(SystemClock.uptimeMillis(),nextRate));
-        String label=SPEED_LABELS[java.util.Arrays.binarySearch(SPEEDS,nextRate)];
-        Toast.makeText(this,"Velocidad "+label,Toast.LENGTH_SHORT).show();
+        applySpeed(activeSpeed==FramePacer.NORMAL?preferredSpeed:FramePacer.NORMAL);
     }
     private void selectSpeed(){
         input.cancelTouch();
-        new AlertDialog.Builder(this).setTitle("Velocidad alternativa")
+        new AlertDialog.Builder(this).setTitle("Avance rápido")
             .setSingleChoiceItems(SPEED_LABELS,java.util.Arrays.binarySearch(SPEEDS,preferredSpeed),(dialog,which)->{
                 preferredSpeed=SPEEDS[which];
                 getPreferences(MODE_PRIVATE).edit().putInt("preferred_speed",preferredSpeed).apply();
-                if(activeSpeed!=FramePacer.NORMAL)toggleSpeed();
+                if(activeSpeed!=FramePacer.NORMAL)applySpeed(preferredSpeed);
                 dialog.dismiss();
             }).setNegativeButton("Volver",null).show();
     }
@@ -109,8 +119,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().getDecorView().setSystemUiVisibility(5894);
-        int savedSpeed=getPreferences(MODE_PRIVATE).getInt("preferred_speed",4);
-        if(FramePacer.valid(savedSpeed))preferredSpeed=savedSpeed;
+        int savedSpeed=getPreferences(MODE_PRIVATE).getInt("preferred_speed",DEFAULT_FAST);
+        if(java.util.Arrays.binarySearch(SPEEDS,savedSpeed)>=0)preferredSpeed=savedSpeed;
         gamepad=new GamepadBindings(this);
         inputManager=(InputManager)getSystemService(INPUT_SERVICE);
         if(inputManager!=null)inputManager.registerInputDeviceListener(this,new Handler(getMainLooper()));
@@ -170,6 +180,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         });
     }
     @Override public void onPause(){
+        if(display!=null)display.cancelSpeed();
         rumble.running(false);
         motion.running(false);
         queue.post(()->{rumble.ownerFrame(core);motion.ownerFrame(core);});
@@ -188,7 +199,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
-        if(!focused){input.clear();if(display!=null){display.clearStick();display.invalidate();}}
+        if(!focused){input.clear();if(display!=null){display.cancelSpeed();display.clearStick();display.invalidate();}}
     }
     @Override public void onInputDeviceAdded(int id){}
     @Override public void onInputDeviceChanged(int id){onInputDeviceRemoved(id);}
@@ -446,6 +457,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
         private PadLayout layout=new PadLayout(0,0,settings);
         private final RectF touchMenuHit=new RectF(),speedHit=new RectF();
         private boolean editing;
+        private int speedPointer=-1;
+        private boolean speedCaptured,speedArmed;
+        private float speedDownX,speedDownY;
+        private final Runnable longSpeed=()->{
+            if(speedArmed && active && !closed && !editing){
+                speedArmed=false;
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                selectSpeed();
+            }
+        };
         private int dragId=-1, dragTarget=-1, stickId=-1;
         private float dragX,dragY,dragStartX,dragStartY,stickX,stickY;
         void setPad(PadSettings profile,boolean persist){
@@ -454,6 +475,30 @@ public final class DirectActivity extends Activity implements InputManager.Input
             input.cancelTouch();clearStick();invalidate();
         }
         void clearStick(){stickId=-1;stickX=stickY=0;}
+        void cancelSpeed(){
+            removeCallbacks(longSpeed);
+            speedPointer=-1;speedCaptured=speedArmed=false;
+        }
+        private void drawFastForward(Canvas c,float base){
+            paint.setColor(activeSpeed==FramePacer.NORMAL?0xd0282835:0xeb16495d);
+            c.drawRoundRect(speedHit,base*.018f,base*.018f,paint);
+            paint.setColor(Color.WHITE);
+            float cx=speedHit.centerX()-base*.054f,cy=speedHit.centerY();
+            float tip=base*.052f,r=base*.025f;
+            for(int i=0;i<2;i++){
+                float left=cx+i*tip;
+                fastIcon.reset();
+                fastIcon.moveTo(left,cy-r);
+                fastIcon.lineTo(left+tip,cy);
+                fastIcon.lineTo(left,cy+r);
+                fastIcon.close();
+                c.drawPath(fastIcon,paint);
+            }
+            paint.setTextSize(base*.039f);
+            c.drawText((activeSpeed/2)+"×",speedHit.centerX()+base*.071f,
+                cy-(paint.ascent()+paint.descent())/2,paint);
+        }
+        private final Path fastIcon=new Path();
         void startEdit(){
             beforeEdit=settings;
             editing=true;setPad(settings.copy(),false);
@@ -499,7 +544,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         private final HashMap<Integer,Integer> pointers=new HashMap<>();
         @Override protected void onSizeChanged(int w,int h,int ow,int oh){
             layout=new PadLayout(w,h,settings);
-            clearStick();dragId=dragTarget=-1;
+            cancelSpeed();clearStick();dragId=dragTarget=-1;
             input.cancelTouch();
         }
         Display(){super(DirectActivity.this);paint.setFilterBitmap(false);}
@@ -562,11 +607,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 paint.setTextSize(base*.039f);
                 c.drawText("CONTROLES",touchMenuHit.centerX(),touchMenuHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
                 speedHit.set(saveMenuHit);speedHit.offset(base*.30f,0);
-                paint.setColor(activeSpeed==FramePacer.NORMAL?0xd0282835:0xeb16495d);
-                c.drawRoundRect(speedHit,base*.018f,base*.018f,paint);
-                paint.setColor(Color.WHITE);
-                c.drawText("VEL. "+SPEED_LABELS[java.util.Arrays.binarySearch(SPEEDS,activeSpeed)],
-                    speedHit.centerX(),speedHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
+                drawFastForward(c,base);
             }
             paint.setTextAlign(Paint.Align.LEFT);
             if(fresh && !canvasReported){canvasReported=true;drawn=true;Log.i(TAG,"First mGBA bitmap drawn on Android Canvas");setSoundActive(active);}
@@ -575,13 +616,36 @@ public final class DirectActivity extends Activity implements InputManager.Input
             if(editing)return editTouch(e);
             int action=e.getActionMasked(),index=e.getActionIndex();
             if(action==MotionEvent.ACTION_CANCEL){
-                input.cancelTouch();clearStick();invalidate();return true;
+                cancelSpeed();input.cancelTouch();clearStick();invalidate();return true;
             }
             if(action==MotionEvent.ACTION_DOWN && saveMenuHit.contains(e.getX(),e.getY())){
                 performClick();showSaveMenu();return true;
             }
             if(action==MotionEvent.ACTION_DOWN && speedHit.contains(e.getX(),e.getY())){
-                input.cancelTouch();performClick();toggleSpeed();invalidate();return true;
+                input.cancelTouch();clearStick();
+                speedPointer=e.getPointerId(index);
+                speedDownX=e.getX(index);speedDownY=e.getY(index);
+                speedCaptured=speedArmed=true;
+                postDelayed(longSpeed,ViewConfiguration.getLongPressTimeout());
+                return true;
+            }
+            if(speedCaptured){
+                if(action==MotionEvent.ACTION_MOVE && speedArmed){
+                    int pointer=e.findPointerIndex(speedPointer);
+                    float slop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                    if(pointer<0 || !speedHit.contains(e.getX(pointer),e.getY(pointer)) ||
+                          Math.abs(e.getX(pointer)-speedDownX)>slop || Math.abs(e.getY(pointer)-speedDownY)>slop){
+                        speedArmed=false;removeCallbacks(longSpeed);
+                    }
+                }else if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP) &&
+                           e.getPointerId(index)==speedPointer){
+                    boolean tap=speedArmed && speedHit.contains(e.getX(index),e.getY(index));
+                    speedArmed=false;
+                    removeCallbacks(longSpeed);
+                    if(tap){performClick();toggleSpeed();}
+                }
+                if(action==MotionEvent.ACTION_UP)cancelSpeed();
+                return true;
             }
             if(action==MotionEvent.ACTION_DOWN && touchMenuHit.contains(e.getX(),e.getY())){
                 performClick();showTouchMenu();return true;

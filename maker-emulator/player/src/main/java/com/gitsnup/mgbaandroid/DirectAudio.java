@@ -12,7 +12,11 @@ import java.util.concurrent.locks.LockSupport;
 final class DirectAudio {
     static final int RATE=32768, CHANNELS=2, MAX_FRAMES=640;
     private static final int SLOTS=4;
-    private final short[][] queue=new short[SLOTS][MAX_FRAMES*CHANNELS];
+    private static final int OUTPUT_FRAMES=MAX_FRAMES*2; // lower rate control can duplicate frames
+    private final short[][] queue=new short[SLOTS][OUTPUT_FRAMES*CHANNELS];
+    private final SpeedPcm converter=new SpeedPcm(); // core owner only
+    private final short[] converted=new short[OUTPUT_FRAMES*CHANNELS];
+    private int configuredSpeed=FramePacer.NORMAL;
     private final int[] length=new int[SLOTS];
     private final long[] stamps=new long[SLOTS];
     private volatile long write, read, generation;
@@ -25,10 +29,13 @@ final class DirectAudio {
         playback.start();
     }
 
-    /** Activity/UI thread only. No wait, Android audio access, or queue reset on caller. */
-    void setActive(boolean active) {
-        if(closed || ((generation & 1L)!=0)==active)return;
-        generation++;
+    /** Core owner only. New rate/session invalidates all old packets and flushes AudioTrack. */
+    void configure(boolean active,int speed) {
+        if(closed || (((generation&1L)!=0)==active && configuredSpeed==speed))return;
+        converter.reset(speed);
+        configuredSpeed=speed;
+        long epoch=generation;
+        generation=(((epoch>>>1)+1)<<1)|(active?1L:0L);
         LockSupport.unpark(playback);
     }
 
@@ -37,11 +44,13 @@ final class DirectAudio {
         long epoch=generation;
         if(closed || (epoch & 1L)==0 || frames<=0 || frames>MAX_FRAMES ||
             interleaved==null || interleaved.length<frames*CHANNELS)return false;
+        // Consume the resampler phase even if playback falls behind and this packet is dropped.
+        int n=converter.convert(interleaved,frames,converted)*CHANNELS;
+        if(n==0)return false;
         long pos=write;
         if(pos-read>=SLOTS)return false;
         int i=(int)pos&(SLOTS-1);
-        int n=frames*CHANNELS;
-        System.arraycopy(interleaved,0,queue[i],0,n);
+        System.arraycopy(converted,0,queue[i],0,n);
         length[i]=n;
         stamps[i]=epoch;
         write=pos+1;
