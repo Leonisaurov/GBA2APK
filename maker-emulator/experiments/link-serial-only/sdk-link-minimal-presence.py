@@ -25,6 +25,9 @@ PHASES=frozenset(
     b"MULTICAST_LOCK_BEGIN MULTICAST_LOCK_ACQUIRED START_SECURITY START_ARGUMENT START_STATE START_RUNTIME_OTHER "
     b"WIFI_CHANGED_DURING_LEASE PRESENCE_EXPIRED NSD_DISCOVERY_CALL NSD_DISCOVERY_SUBMITTED NSD_DISCOVERY_ACTIVE "
     b"NSD_DISCOVERY_INTERNAL_ERROR NSD_DISCOVERY_ALREADY_ACTIVE NSD_DISCOVERY_MAX_LIMIT NSD_DISCOVERY_OTHER_CODE "
+    b"NSD_FOUND_CALLBACK FOUND_STALE_LEASE FOUND_NO_NETWORK FOUND_WRONG_NETWORK FOUND_TYPE_CANONICAL "
+    b"FOUND_TYPE_LEGACY FOUND_TYPE_NO_TRAILING_DOT FOUND_TYPE_OTHER FOUND_TYPE_REFUSED FOUND_NAME_REFUSED "
+    b"FOUND_ROW_ADMITTED FOUND_LEDGER_REFUSED FOUND_LIST_RENDERED "
     b"PRESENCE_FAILED SEND_CLICK SEND_WIFI_CHANGED SEND_STALE_LEASE SEND_SERVICE_GONE NSD_RESOLVE_BEGIN "
     b"NSD_RESOLVE_INTERNAL_ERROR NSD_RESOLVE_ALREADY_ACTIVE NSD_RESOLVE_MAX_LIMIT NSD_RESOLVE_OTHER_CODE "
     b"RESOLVE_STALE NSD_RESOLVED RESOLVED_WIFI_CHANGED RESOLVED_NO_NETWORK RESOLVED_WRONG_NETWORK "
@@ -78,6 +81,10 @@ def owner_button(nodes,owners,title,label,list_item=False):
         return None
     role=modal_role(label)
     if role is None:return None
+    return android_button(nodes,label,role)
+
+
+def android_button(nodes,label,role):
     matches=[n for n in nodes if n.get("package")==APP and n.get("resource-id")==role and
              n.get("class")=="android.widget.Button" and n.get("clickable")=="true" and
              n.get("enabled")=="true" and n.get("text","").casefold()==label.casefold()]
@@ -188,11 +195,78 @@ class Peer:
         aliases={n.get("text") for n in nodes if n.get("package")==APP and presence.ALIASES.fullmatch(n.get("text",""))}
         return next(iter(aliases)) if len(aliases)==1 else None
 
+    def phases(self):
+        return phase_samples(self.d.run("logcat","-d","-v","raw","-s","MakerPresenceProbe:I",
+                                       seconds=6,optional=True))
+
+    def await_new_phase(self,start,marker):
+        def check():
+            now=self.phases()
+            if now[:len(start)]!=start:return None
+            return True if any(name==marker for name,_ in now[len(start):]) else None
+        lab.wait(f"presence role {self.role}: fresh {marker} callback not observed",18)
+
     def announce(self):
+        before=self.phases()
         self.tap(HOME,"Mostrarme disponible")
         self.tap(presence.ASK,"Disponible")
         opened=time.monotonic()
-        return lab.wait("probe host advertisement dialog unavailable",self.alias,12),opened
+        alias=lab.wait("probe host advertisement dialog unavailable",self.alias,12)
+        self.await_new_phase(before,"HOST_NSD_REGISTERED")
+        return alias,opened
+
+    def browse(self):
+        before=self.phases()
+        self.tap(HOME,"Buscar personas")
+        self.see(presence.SEARCH,"Cerrar")
+        self.await_new_phase(before,"NSD_DISCOVERY_ACTIVE")
+
+    def order_tail(self,trigger):
+        snapshot=self.phases()
+        start=next((i for i in range(len(snapshot)-1,-1,-1) if snapshot[i][0]==trigger),None)
+        return () if start is None else tuple(name for name,_ in snapshot[start:])
+
+    def await_peer(self,alias):
+        def observe():
+            nodes=self.owned_sample()
+            found=owner_button(nodes,"player",presence.SEARCH,alias,True)
+            if found is not None:return "seen"
+            if presence.unique(nodes,APP,HOME) is not None:
+                return "browser-ended"
+            return None
+        try:return lab.wait("independent order did not show peer row",observe,23)
+        except lab.Fail:return "row-deadline"
+
+    def order_summary(self,alias,outcome):
+        nodes=self.owned_sample()
+        view=("peer-row" if owner_button(nodes,"player",presence.SEARCH,alias,True) is not None else
+              "browser" if owner_button(nodes,"player",presence.SEARCH,"Cerrar") is not None else
+              "home" if presence.unique(nodes,APP,HOME) is not None else "unverified")
+        return classify_order(outcome,self.order_tail("SEARCH_CLICK"),view)
+
+    def close_order_surface(self,alias,advertiser):
+        nodes=self.owned_sample()
+        title=alias if advertiser else presence.SEARCH
+        if presence.unique(nodes,APP,HOME) is not None:
+            self.original_surface()
+            return
+        if advertiser and presence.unique(nodes,APP,presence.VISIBLE) is None:
+            raise lab.Fail("order cleanup refused an unknown advertiser window")
+        self.tap(title,"Cerrar") if not advertiser else self.close_advertisement(alias)
+        self.original_surface()
+
+    def close_advertisement(self,alias):
+        # Alias dialog is not the similarly named peer detail. Require the
+        # advertiser-only body and exact native negative button.
+        def control():
+            nodes=self.owned_sample()
+            if presence.unique(nodes,APP,alias) is None or presence.unique(nodes,APP,presence.VISIBLE) is None:
+                return None
+            return android_button(nodes,"Cerrar","android:id/button2")
+        button=lab.wait("advertiser-only dialog close control missing",control,15)
+        if dual["active_focus"](self.d,APP) not in ("game","app-window"):
+            raise lab.Fail("lost advertiser focus before close; no tap sent")
+        self.d.tap(*lab.center(button))
 
     def original_surface(self,seconds=18):
         self.see(HOME,"Buscar personas",seconds)
@@ -204,23 +278,59 @@ class Peer:
             raise lab.Fail("presence unexpectedly activated the manual handoff callback")
 
 
+def classify_order(observation,guest,view):
+    if observation=="seen":return "exact-alias-observed"
+    if "PRESENCE_EXPIRED" in guest and view=="home":return "search-expired-before-row"
+    if observation=="browser-ended":return "search-ended-unclassified"
+    if view!="browser":return "browser-not-attested-at-deadline"
+    if "FOUND_LIST_RENDERED" in guest:return "list-rendered-without-exact-alias-control"
+    if "FOUND_ROW_ADMITTED" in guest:return "admitted-without-list-render"
+    if "NSD_FOUND_CALLBACK" in guest:return "found-callback-not-admitted"
+    if "NSD_DISCOVERY_ACTIVE" in guest:return "no-found-callback-on-live-search"
+    return "nsd-discovery-not-attested"
+
+
+def order_trial(host,guest,order):
+    if order not in ("publisher-first","browser-first"):raise ValueError("order")
+    host.original_surface();guest.original_surface()
+    if order=="browser-first":guest.browse()
+    alias,_=host.announce()
+    if order=="publisher-first":guest.browse()
+    observation=guest.await_peer(alias)
+    summary=guest.order_summary(alias,observation)
+    # Only traces emitted by disposable apps are filtered and only aggregate
+    # states reach stdout; no aliases, addresses, packets, or raw logs saved.
+    lab.step(f"INFO minimal presence order {order}: {summary}; "
+             f"guest={','.join(guest.order_tail('SEARCH_CLICK')) or 'none'}; "
+             f"host={','.join(host.order_tail('ANNOUNCE_CLICK')) or 'none'}")
+    guest.close_order_surface(alias,False)
+    host.close_order_surface(alias,True)
+    return summary
+
+
 def exercise(host,guest):
-    # Presence is absent while the advertiser merely has the consent dialog.
-    guest.tap(HOME,"Buscar personas")
-    guest.see(presence.SEARCH,"Cerrar")
+    # Independent negative: don't reuse the old browser's 60s lease for the
+    # real request. Opening/dismissing consent itself must not advertise.
+    guest.browse()
     host.tap(HOME,"Mostrarme disponible")
     host.see(presence.ASK,"Disponible")
     host.tap(presence.ASK,"Cancelar")
     host.original_surface()
-    # Probe a short, stable window of the actual discovery list. Then the
-    # same open browser must see a real advertisement after explicit consent.
     for _ in range(2):
         nodes=guest.owned_sample()
         if owner_button(nodes,"player",presence.SEARCH,"Cerrar") is None:
             raise lab.Fail("guest discovery closed before consent control")
         if any(presence.ALIASES.fullmatch(n.get("text","")) for n in nodes if n.get("package")==APP):
             raise lab.Fail("probe advertised a synthetic peer before opt-in")
-    lab.step("PASS minimal_presence_opt_in: cancel left the active browser without an announced peer")
+    guest.tap(presence.SEARCH,"Cerrar")
+    guest.original_surface()
+    lab.step("PASS minimal_presence_opt_in: cancel left the active browser without an announced peer; both independent sessions closed")
+
+    primary=order_trial(host,guest,"publisher-first")
+    alternate=order_trial(host,guest,"browser-first")
+    if primary!="exact-alias-observed":
+        raise lab.Fail("presence independent order: publisher-first="+primary+"; browser-first="+alternate)
+    lab.step("PASS minimal_presence_publisher_first: actual alias observed; browser-first control="+alternate)
 
     def send(alias):
         guest.tap(presence.SEARCH,alias,24,items=True)
@@ -229,13 +339,14 @@ def exercise(host,guest):
         guest.tap(alias,"Enviar solicitud")
 
     alias,_=host.announce()
+    guest.browse()
     send(alias)
     host.tap(presence.ACCEPT,"Rechazar",16)
     host.original_surface();guest.original_surface()
     lab.step("PASS minimal_presence_reject: real NSD -> explicit request -> reject -> both home")
 
     alias,_=host.announce()
-    guest.tap(HOME,"Buscar personas")
+    guest.browse()
     send(alias)
     host.tap(presence.ACCEPT,"Aceptar",16)
     host.see(presence.ACCEPTED,"Crear invitación")
@@ -248,7 +359,7 @@ def exercise(host,guest):
 
     alias,start=host.announce()
     time.sleep(max(0,start+23-time.monotonic()))
-    guest.tap(HOME,"Buscar personas")
+    guest.browse()
     lab.wait("expiry control did not see the exact pre-expiry alias",
              lambda:guest.get(presence.SEARCH,alias,items=True),23)
     host.original_surface(seconds=45)
@@ -407,6 +518,40 @@ def self_test():
     except lab.Fail:pass
     else:raise AssertionError("foreign Android error passed startup")
     assert d.dump_calls==0 and all(cmd[:3]==("shell","dumpsys","window") for cmd in d.actions)
+    assert transition(b"SEARCH_CLICK 10\nNSD_FOUND_CALLBACK 20\nFOUND_TYPE_OTHER 20\nFOUND_TYPE_REFUSED 20") == (
+        "SEARCH_CLICK(+0ms) > NSD_FOUND_CALLBACK(+10ms) > FOUND_TYPE_OTHER(+10ms) > FOUND_TYPE_REFUSED(+10ms)")
+    assert transition(b"SEARCH_CLICK 10\nNSD_FOUND_CALLBACK 20\nFOUND_TYPE_CANONICAL 21\n"
+                      b"FOUND_ROW_ADMITTED 23\nFOUND_LIST_RENDERED 25 secret")==(
+        "SEARCH_CLICK(+0ms) > NSD_FOUND_CALLBACK(+10ms) > FOUND_TYPE_CANONICAL(+11ms) > FOUND_ROW_ADMITTED(+13ms)")
+    assert classify_order("browser-ended",("SEARCH_CLICK","NSD_DISCOVERY_ACTIVE","PRESENCE_EXPIRED"),"home")=="search-expired-before-row"
+    assert classify_order("browser-ended",("SEARCH_CLICK","NSD_DISCOVERY_ACTIVE","PRESENCE_FAILED"),"home")=="search-ended-unclassified"
+    assert classify_order("row-deadline",("SEARCH_CLICK","NSD_DISCOVERY_ACTIVE"),"browser")=="no-found-callback-on-live-search"
+    assert classify_order("row-deadline",("NSD_FOUND_CALLBACK","FOUND_TYPE_REFUSED"),"browser")=="found-callback-not-admitted"
+    assert classify_order("row-deadline",("FOUND_ROW_ADMITTED","FOUND_LIST_RENDERED"),"browser")=="list-rendered-without-exact-alias-control"
+    for order in ("publisher-first","browser-first"):
+        calls=[]
+        class Side:
+            def __init__(self,side):self.side=side
+            def original_surface(self):calls.append(self.side+"-home")
+            def browse(self):calls.append("guest-browse-active")
+            def announce(self):
+                calls.append("host-registration-complete")
+                return "Jugador abcdef",0
+            def await_peer(self,alias):
+                assert alias=="Jugador abcdef";calls.append("peer-outcome")
+                return "seen" if order=="publisher-first" else "browser-ended"
+            def order_summary(self,alias,outcome):
+                return classify_order(outcome,("NSD_DISCOVERY_ACTIVE","PRESENCE_EXPIRED"),"home")
+            def order_tail(self,_):return ()
+            def close_order_surface(self,alias,advertiser):
+                assert advertiser==(self.side=="host")
+                calls.append(self.side+"-closed")
+        observed=order_trial(Side("host"),Side("guest"),order)
+        expected=["host-registration-complete","guest-browse-active"]
+        assert calls==["host-home","guest-home"]+(expected if order=="publisher-first" else expected[::-1])+[
+                       "peer-outcome","guest-closed","host-closed"]
+        assert observed==("exact-alias-observed" if order=="publisher-first" else "search-expired-before-row")
+    print("PASS independent opposite order, fresh/closed sessions and classified expiry vs no callback")
     print("PASS plain Activity late focus/rotation/partial XML, duplicate controls and foreign ANR without action")
     print("PASS minimal presence owner/selector negatives and safe distinct tap, Wi-Fi, NSD and UI phase causes")
 

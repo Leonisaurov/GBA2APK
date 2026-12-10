@@ -133,6 +133,7 @@ jobs:
               ;;
             two-android-minimal-presence)
               export MAKER_LINK_MINIMAL_PRESENCE_QA=1 MAKER_LINK_DUAL_QA=1
+              python3 -B "$scripts/check-nsd-found-host.py"
               bash "$scripts/build-sdk-link-presence-probe.sh" "$lab/probe"
               bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/probe"
               ;;

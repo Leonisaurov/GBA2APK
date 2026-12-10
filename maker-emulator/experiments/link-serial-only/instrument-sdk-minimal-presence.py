@@ -46,7 +46,30 @@ def instrument_panel(source):
          'if(live())failed();}'),
         ('void failed(){\n        stop();Toast.makeText', 'void failed(){\n        '+step("PRESENCE_FAILED")+'stop();Toast.makeText'),
     )
+    found_old=("onServiceFound(NsdServiceInfo s){\n"
+               "                        if(!live()||!network.equals(s.getNetwork())||!DirectLanRequest.isOwnServiceType(s.getServiceType()))return;\n"
+               "                        String name=s.getServiceName();\n"
+               "                        if(name==null||name.length()<38||!name.startsWith(\"p1-\")||name.charAt(35)!='-')return;")
+    found_new=("onServiceFound(NsdServiceInfo s){"+step("NSD_FOUND_CALLBACK")+
+               "if(!live()){"+step("FOUND_STALE_LEASE")+"return;}"
+               "if(!network.equals(s.getNetwork())){"
+               'LinkPresenceProbeActivity.trace(s.getNetwork()==null?"FOUND_NO_NETWORK":"FOUND_WRONG_NETWORK");return;}'
+               'String kind=s.getServiceType();'
+               'LinkPresenceProbeActivity.trace(TYPE.equals(kind)?"FOUND_TYPE_CANONICAL":'
+               '("." + TYPE.substring(0,TYPE.length()-1)).equals(kind)?"FOUND_TYPE_LEGACY":'
+               'TYPE.substring(0,TYPE.length()-1).equals(kind)?"FOUND_TYPE_NO_TRAILING_DOT":"FOUND_TYPE_OTHER");'
+               'if(!DirectLanRequest.isOwnServiceType(kind)){'+step("FOUND_TYPE_REFUSED")+'return;}'
+               'String name=s.getServiceName();'
+               'if(name==null||name.length()<38||!name.startsWith("p1-")||name.charAt(35)!=\'-\'){'
+               +step("FOUND_NAME_REFUSED")+"return;}")
     replace(source,pairs+(
+        (found_old,found_new),
+        ('if(presence.select(id)!=null)services.put(id,new EndPoint(s));',
+         'if(presence.select(id)!=null){services.put(id,new EndPoint(s));'+step("FOUND_ROW_ADMITTED")+
+         '}else{'+step("FOUND_LEDGER_REFUSED")+'}'),
+        ('for(LanPresence.Row row:rows){lease.displayed.add(row.id);adapter.add(row.alias);}',
+         'for(LanPresence.Row row:rows){lease.displayed.add(row.id);adapter.add(row.alias);}'
+         'if(!rows.isEmpty()){'+step("FOUND_LIST_RENDERED")+'}'),
         ('private void send(Lease current,String id){','private void send(Lease current,String id){'+step("SEND_CLICK")),
         ('if(!stillLocal.getAsBoolean()||lease!=current||endpoint==null||row==null){failed();return;}',
          'if(!stillLocal.getAsBoolean()){'+step("SEND_WIFI_CHANGED")+'failed();return;}'
