@@ -288,7 +288,45 @@ def exercise_secure_rfcomm(host, guest, publish=True):
         print("PASS: secure Classic RFCOMM exchanged and verified the synthetic transcript on both Android apps", flush=True)
 
 
-def exercise(adb, rfcomm=False):
+def tls_consent(nodes, accept):
+    return target(nodes, {APP}, {"Autorizar" if accept else "Rechazar",
+                                 "AUTORIZAR" if accept else "RECHAZAR"},
+                  r"android:id/button" + ("1" if accept else "2"),
+                  ("Autorizar sesión TLS del invitado emparejado",))
+
+
+def exercise_tls_serial(host, guest, accept):
+    h, g = host.log(), guest.log()
+    host.socket_button("Anfitrión: prueba TLS por Bluetooth", "tls_listen")
+    host.observed("RFCOMM_TLS_LISTENING", h.count("RFCOMM_TLS_LISTENING"), 18)
+    secret = host.cmd("exec-out", "run-as", APP, "sh", "-c",
+                      "'cat files/ci-invite-out && rm files/ci-invite-out'")
+    if not re.fullmatch(r"CB1\.[a-zA-Z0-9_-]{43}\.[a-zA-Z0-9_-]{32}", secret):
+        raise RuntimeError("invalid disposable TLS handoff")
+    try:
+        argv = [guest.adb, "-s", guest.serial, "shell", "-T", "run-as", APP, "sh", "-c",
+                "'umask 077; mkdir -p files && cat > files/ci-invite-in'"]
+        subprocess.run(argv, input=secret.encode("ascii"), stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=10, check=True)
+    finally:
+        del secret
+    guest.socket_button("Invitado: ingresar invitación TLS", "tls_connect")
+    host.observed("RFCOMM_TLS_APPROVAL_REQUIRED", h.count("RFCOMM_TLS_APPROVAL_REQUIRED"), 28)
+    host.prompt("tls_user_consent", lambda n: tls_consent(n, accept), 11)
+    if accept:
+        host.observed("RFCOMM_TLS_OK_HOST", h.count("RFCOMM_TLS_OK_HOST"), 24)
+        guest.observed("RFCOMM_TLS_OK_GUEST", g.count("RFCOMM_TLS_OK_GUEST"), 24)
+        print("PASS: typed GBA serial events crossed pinned TLS and secure RFCOMM both ways", flush=True)
+    else:
+        for a, before, role in ((host, h, "HOST"), (guest, g, "GUEST")):
+            fail, ok = "RFCOMM_TLS_EXCHANGE_FAILED", "RFCOMM_TLS_OK_" + role
+            a.observed(fail, before.count(fail), 24)
+            if a.log().count(ok) != before.count(ok):
+                raise RuntimeError("serial succeeded after explicit denial")
+        print("PASS: explicit rejection prevented GBA serial exchange on both AVDs", flush=True)
+
+
+def exercise(adb, rfcomm=False, tls=False):
     if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("MAKER_BT_CLASSIC_DISPOSABLE") != "1":
         raise RuntimeError("not a disposable runner")
     host, guest = Android(adb, HOST), Android(adb, GUEST)
@@ -354,7 +392,10 @@ def exercise(adb, rfcomm=False):
     print("PASS: both Android apps read exactly one expected BOND_BONDED peer (tier 2)", flush=True)
     if rfcomm:
         exercise_secure_rfcomm(host, guest)
-    else:
+    if tls:
+        exercise_tls_serial(host, guest, False)
+        exercise_tls_serial(host, guest, True)
+    if not (rfcomm or tls):
         print("RFCOMM not exercised", flush=True)
 
 
@@ -365,6 +406,12 @@ def selftest():
             '<node package="com.android.settings" text="Pair" enabled="true" clickable="true"'
             ' resource-id="android:id/button1" bounds="[0,1][4,9]"/>')
     assert pairing_target(nodes(pair), NAME_HOST) == (2, 5)
+    prompt = ('<node package="' + APP + '" text="Autorizar sesión TLS del invitado emparejado"/>'
+              '<node package="' + APP + '" text="Rechazar" enabled="true" clickable="true"'
+              ' resource-id="android:id/button2" bounds="[0,1][4,9]"/>')
+    assert tls_consent(nodes(prompt), False) == (2, 5)
+    assert tls_consent(nodes(prompt), True) is None
+    assert tls_consent(nodes(prompt.replace("Autorizar sesión TLS", "Otra sesión TLS")), False) is None
     assert pairing_target(nodes(pair), NAME_GUEST) is None
     assert pairing_target(nodes(pair.replace("com.android.settings", APP)), NAME_HOST) is None
     assert pairing_target(nodes(pair.replace("button1", "button2")), NAME_HOST) is None
@@ -451,9 +498,9 @@ def selftest():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         selftest()
-    elif len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--secure-rfcomm"):
+    elif 2 <= len(sys.argv) <= 4 and not set(sys.argv[2:]) - {"--secure-rfcomm", "--tls-serial"}:
         try:
-            exercise(sys.argv[1], len(sys.argv) == 3)
+            exercise(sys.argv[1], "--secure-rfcomm" in sys.argv[2:], "--tls-serial" in sys.argv[2:])
         except RuntimeError as e:
             sys.exit("INCONCLUSIVE permission/pair lab: " + str(e))
         except (subprocess.SubprocessError, ET.ParseError):

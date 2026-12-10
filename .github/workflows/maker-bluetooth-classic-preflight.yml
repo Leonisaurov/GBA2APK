@@ -10,6 +10,10 @@ name: Maker Bluetooth Classic topology (manual, no artifacts)
         description: After Android permission and pairing, exercise secure Classic RFCOMM bytes
         type: boolean
         default: false
+      tls_serial:
+        description: Exercise fresh pinned TLS and production serial codec on paired AVDs
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -35,6 +39,7 @@ jobs:
           python3 "$lab/boot-diagnostic.py" --self-test
           python3 "$lab/permission-pair.py" --self-test
           bash "$lab/build.sh" --self-test
+          bash "$lab/tls-link/check.sh"
           test -c /dev/kvm
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
             sudo tee /etc/udev/rules.d/99-maker-classic-preflight-kvm.rules >/dev/null
@@ -81,8 +86,9 @@ jobs:
       - name: Confirm both AVDs in one netsim scene and read Classic adapter capability
         env:
           MAKER_BT_CLASSIC_DISPOSABLE: '1'
-          MAKER_BT_PERMISSION_PAIR: ${{ (inputs.permission_pair || inputs.secure_rfcomm) && '1' || '0' }}
+          MAKER_BT_PERMISSION_PAIR: ${{ (inputs.permission_pair || inputs.secure_rfcomm || inputs.tls_serial) && '1' || '0' }}
           MAKER_BT_SECURE_RFCOMM: ${{ inputs.secure_rfcomm && '1' || '0' }}
+          MAKER_BT_TLS_SERIAL: ${{ inputs.tls_serial && '1' || '0' }}
         run: |
           set -euo pipefail
           export JAVA_HOME="${JAVA_HOME_21_X64:?}"

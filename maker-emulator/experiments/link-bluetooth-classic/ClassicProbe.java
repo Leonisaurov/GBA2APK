@@ -43,6 +43,25 @@ public final class ClassicProbe extends Activity {
     private long scanEpoch;
     private Attempt active;
     private AlertDialog tlsDialog;
+    private boolean ciHandoff(){
+        return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0;
+    }
+    private void useCiInvite(){
+        File path=new File(getFilesDir(),"ci-invite-in");
+        try(InputStream in=new FileInputStream(path)){
+            if(!path.delete())throw new IOException();
+            byte[] bytes=new byte[81]; int n=0;
+            while(n<bytes.length){
+                int k=in.read(bytes,n,bytes.length-n);
+                if(k<0)break;
+                n+=k;
+            }
+            if(n!=80 || in.read()!=-1)throw new IOException();
+            String value=new String(bytes,0,n,java.nio.charset.StandardCharsets.US_ASCII);
+            Arrays.fill(bytes,(byte)0);
+            start(false,true,value);
+        }catch(IOException rejected){mark("RFCOMM_TLS_HANDOFF_FAILED");}
+    }
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -100,7 +119,7 @@ public final class ClassicProbe extends Activity {
         button("Anfitrión: abrir servidor RFCOMM",()->start(true));
         button("Invitado: probar conexión RFCOMM",()->start(false));
         button("Anfitrión: prueba TLS por Bluetooth",()->start(true,true,null));
-        button("Invitado: ingresar invitación TLS",this::askInvite);
+        button("Invitado: ingresar invitación TLS",ciHandoff()?this::useCiInvite:this::askInvite);
         button("Cerrar sesión de prueba",()->{stop();mark("STOPPED");});
         IntentFilter f=new IntentFilter(BluetoothDevice.ACTION_FOUND);
         f.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
@@ -319,7 +338,13 @@ public final class ClassicProbe extends Activity {
                     try(ClassicAndroidTls.Host identity=tls?new ClassicAndroidTls.Host():null;
                         BluetoothServerSocket socket=a.own(adapter.listenUsingRfcommWithServiceRecord(
                                 "Maker Classic Lab",tls?TLS_SERVICE:SERVICE))){
-                        if(tls)displayInvite(a,identity.invite());
+                        if(tls){
+                            if(ciHandoff()){
+                                try(OutputStream secret=openFileOutput("ci-invite-out",MODE_PRIVATE)){
+                                    secret.write(identity.invite().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                                }
+                            }else displayInvite(a,identity.invite());
+                        }
                         stage(a,tls?"RFCOMM_TLS_LISTENING":"RFCOMM_LISTENING");
                         try(BluetoothSocket peerSocket=a.own(socket.accept(85000))){
                             BluetoothDevice remote=peerSocket.getRemoteDevice();

@@ -47,3 +47,20 @@ For the first two no host approval should appear; rejection must not show
 serial proof. For each attempt use the newly displayed code, never reuse
 one. Existing tier 3 CI doesn't invoke these controls. No physical radio,
 controller, native core, commercial game or public app is exercised.
+
+## Opt-in hosted Android tier
+
+Dispatch the manual Bluetooth Classic workflow with `tls_serial=true`
+on the lab branch. Other defaults are unchanged. This tier creates a
+separately signed **debuggable diagnostic APK** only inside the disposable
+two-AVD job, so its short-lived invitation can be passed via ADB stdin
+between private app sandboxes. It is not stored as a runner file, sent
+through Bluetooth as the source of trust, printed, or uploaded. The AVD
+handoff files are consumed/unlinked before use; job cleanup removes
+disposable AVD images even on failure. Never release the lab APK.
+
+First explicitly reject a fresh pinned session through the app dialog, then
+accept a different fresh session. A pass requires the actual typed serial
+transcript on **both** sides and neither success marker after rejection.
+This tier still does not run guest cores, the public game Player, or real
+Bluetooth hardware.

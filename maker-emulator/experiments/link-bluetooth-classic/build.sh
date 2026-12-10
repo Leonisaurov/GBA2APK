@@ -29,7 +29,13 @@ with zipfile.ZipFile(sys.argv[2],"w") as z:
     for f in sorted(p.rglob("*.class")):z.write(f,f.relative_to(p).as_posix())
 PY
 "$bt/d8" --min-api 31 --lib "$sdk" --output "$scratch/dex" "$scratch/classes.jar"
-"$bt/aapt2" link -I "$sdk" --manifest AndroidManifest.xml -o "$scratch/unpacked.apk"
+manifest=AndroidManifest.xml
+if [[ "${MAKER_BT_TLS_SERIAL:-0}" == 1 ]]; then
+    [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${MAKER_BT_CLASSIC_DISPOSABLE:-0}" == 1 ]] || exit 64
+    sed 's/<application /<application android:debuggable="true" /' AndroidManifest.xml >"$scratch/ci-manifest.xml"
+    manifest="$scratch/ci-manifest.xml"
+fi
+"$bt/aapt2" link -I "$sdk" --manifest "$manifest" -o "$scratch/unpacked.apk"
 python3 - "$scratch/unpacked.apk" "$scratch/dex/classes.dex" <<'PY'
 import sys,zipfile
 with zipfile.ZipFile(sys.argv[1],"a") as z:z.write(sys.argv[2],"classes.dex")
