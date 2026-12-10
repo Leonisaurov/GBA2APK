@@ -545,9 +545,13 @@ def phases(device):
                                            seconds=5,optional=True))
 
 
-def events(device):
+def phase_observation(device):
     raw=device.run("logcat","-d","-v","raw","-s","MakerLinkLab:I",seconds=5,optional=True)
-    return tuple(lab.safe_link_phases(raw,unique=False))
+    return None if raw is None else tuple(lab.safe_link_phases(raw,unique=False))
+
+
+def events(device):
+    return phase_observation(device) or ()
 
 
 def phase_delta(device,before):

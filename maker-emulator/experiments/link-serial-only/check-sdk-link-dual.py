@@ -396,6 +396,23 @@ class Dual(unittest.TestCase):
                 except dual.lab.Fail:pass
                 else:self.fail("original failure swallowed")
 
+    def test_presence_guard_reports_exact_raw_history_failure_without_softening(self):
+        m=dual.lab.presence
+        clean=("APP_READY","CORE_OPEN",dual.BLUE,"LINK_MENU_OPEN")
+        cancel=clean+("PRESENCE_CONSENT_OPEN","PRESENCE_CONSENT_CANCEL")
+        self.assertIsNone(m.guard_reason(dual,clean,cancel))
+        for input,reason in ((None,"logcat_unavailable"),((),"logcat_no_phase_markers"),
+                             (clean[1:],"logcat_shorter"),(clean[1:]+("APP_PAUSED",),"logcat_prefix_changed"),
+                             (cancel+("CORE_OPEN",),"core_open_count_2"),
+                             (cancel+("HOST_BOUND",),"game_transport_HOST_BOUND"),
+                             (cancel+(dual.RED,),"fixture_phase_"+dual.RED)):
+            self.assertEqual(m.guard_reason(dual,clean,input),reason)
+        with patch.object(dual,"phase_observation",side_effect=[None,cancel]):
+            with self.assertRaisesRegex(dual.lab.Fail,"cancel-to-solo role 0: logcat_unavailable.*original_sequence_recovered"):
+                m.assert_clean(dual,None,clean,"cancel-to-solo",0)
+        with patch.object(dual,"phase_observation",return_value=cancel):
+            self.assertEqual(m.assert_clean(dual,None,clean,"cancel-to-solo",0),cancel[len(clean):])
+
     def test_task_refocus_requires_existing_exact_player_and_known_different_top(self):
         app="app.gbamaker.game.g1234567890abcdef"
         actual=(f"  * Hist #0: ActivityRecord{{11 u0 {app}/.DirectActivity t9}}\n").encode()

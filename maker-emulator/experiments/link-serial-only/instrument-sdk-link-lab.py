@@ -96,6 +96,21 @@ def instrument(source):
          'setPositiveButton("Desconectar",(d,w)->{'+marker("USER_LINK_DISCONNECT")+'stop();})'),
         ("peer.paired(role,channel);", "peer.paired(role,channel);" + marker("APP_PAIRED")),
     ))
+    presence=source/"DirectLanPresencePanel.java"
+    if presence.is_file():
+        inject(presence,(
+            ('.setNegativeButton("Cancelar",null)\n                .setPositiveButton("Disponible"',
+             '.setNegativeButton("Cancelar",(d,w)->{'+marker("PRESENCE_CONSENT_CANCEL")+
+             '})\n                .setPositiveButton("Disponible"'),
+            ('mount(ask);return;',
+             'mount(ask);'+marker("PRESENCE_CONSENT_OPEN")+'return;'),
+            ('active.listen(available,id,alias);',
+             'active.listen(available,id,alias);if(available){'+marker("PRESENCE_AVAILABLE_START")+
+             '}else{'+marker("PRESENCE_SEARCH_START")+'}'),
+            ('host=new DirectLanRequest.Host(address,id,subnet,()->receive(this),ok->handler.post(()->completed(this,ok)));',
+             'host=new DirectLanRequest.Host(address,id,subnet,()->receive(this),ok->handler.post(()->completed(this,ok)));'
+             +marker("PRESENCE_KNOCK_BOUND")),
+        ))
     keys = source/"DirectLanKeys.java"
     decision = ('android.util.Log.i("MakerLinkLab", "EC".equals(t) ? "HOST_KEY_EC" : "RSA".equals(t) ? "HOST_KEY_RSA" : "HOST_KEY_OTHER_TYPE");')
     inject(keys, (

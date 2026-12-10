@@ -42,18 +42,51 @@ def idle(nodes,app):
             all(list_item(nodes,app,label) is not None for label in OPTIONS))
 
 
+def guard_reason(api,before,current):
+    if before is None or current is None:
+        return "logcat_unavailable"
+    if not before or not current:
+        return "logcat_no_phase_markers"
+    if current[:len(before)]!=before:
+        return "logcat_shorter" if len(current)<len(before) else "logcat_prefix_changed"
+    for name in api.LINK_TRAFFIC:
+        if name in current:return "game_transport_"+name
+    count=current.count("CORE_OPEN")
+    if count!=1:return f"core_open_count_{count}"
+    for marker in (api.AMBER,api.GREEN,api.RED):
+        if marker in current:return "fixture_phase_"+marker
+    return None
+
+
+def observation_note(ev):
+    if ev is None:return "unavailable"
+    return f"{len(ev)}-markers/{ev.count('CORE_OPEN')}-core-open"
+
+
+def assert_clean(api,d,before,where,role):
+    current=api.phase_observation(d)
+    reason=guard_reason(api,before,current)
+    if reason is not None:
+        # Second snapshot helps distinguish transient Debug Bridge loss from
+        # a stable invalid ledger, but cannot turn a failed read into PASS.
+        again=api.phase_observation(d)
+        diagnostic=guard_reason(api,before,again) or "original_sequence_recovered"
+        raise api.lab.Fail(f"presence {where} role {role}: {reason}; baseline={observation_note(before)} "
+                           f"first={observation_note(current)} recheck={observation_note(again)}:{diagnostic}")
+    return current[len(before):]
+
+
 def run(api,devices,apps):
     lab=api.lab
     host,guest=devices
     ha,ga=apps
-    initials=[api.events(d) for d in devices]
+    initials=[api.phase_observation(d) for d in devices]
 
-    def clean():
-        for d,initial in zip(devices,initials):
-            ev=api.events(d)
-            if (ev[:len(initial)]!=initial or any(x in ev for x in api.LINK_TRAFFIC) or
-                    ev.count("CORE_OPEN")!=1 or api.AMBER in ev or api.GREEN in ev or api.RED in ev):
-                raise lab.Fail("presence opened game transport, advanced game, restarted core or lost evidence")
+    def clean(where):
+        return [assert_clean(api,d,initial,where,role)
+                for role,(d,initial) in enumerate(zip(devices,initials))]
+
+    clean("baseline")
 
     def node(d,app,prompt,label,timeout=20,list_row=False):
         def get():
@@ -90,19 +123,25 @@ def run(api,devices,apps):
         # Merely selecting a presence row reveals the not-verified warning.
         if seen_alias()!=alias:
             raise lab.Fail("presence row selection sent a request without explicit confirmation")
-        clean()
+        clean("before-send")
         node(guest,ga,alias,"Enviar solicitud")
         return alias
 
     enter(host,ha,0,"Mostrarme disponible")
     node(host,ha,ASK,"Cancelar")
     api.foreground_controls(host,ha)
-    clean()
-    lab.step("PASS presence_cancel_opt_in: explicit availability consent can be dismissed")
+    fresh=clean("cancel-to-solo")
+    if ("PRESENCE_CONSENT_OPEN" not in fresh[0] or "PRESENCE_CONSENT_CANCEL" not in fresh[0] or
+        fresh[0].index("PRESENCE_CONSENT_OPEN")>=fresh[0].index("PRESENCE_CONSENT_CANCEL")):
+        raise lab.Fail("presence cancel-to-solo: exact consent Cancel callback not proven")
+    if any(name in part for part in fresh for name in
+           ("PRESENCE_AVAILABLE_START","PRESENCE_SEARCH_START","PRESENCE_KNOCK_BOUND")):
+        raise lab.Fail("presence cancel-to-solo: cancellation started presence network work")
+    lab.step("PASS presence_cancel_opt_in: explicit Cancel returned solo with no presence listen or game transport")
     request()
     node(host,ha,ACCEPT,"Rechazar",timeout=10)
     api.foreground_controls(host,ha);api.foreground_controls(guest,ga)
-    clean()
+    clean('reject-to-solo')
     lab.step("PASS presence_reject: discovered exact peer, explicitly requested, rejected and returned both to same solo sessions")
     request()
     node(host,ha,ACCEPT,"Aceptar",timeout=10)
@@ -113,7 +152,7 @@ def run(api,devices,apps):
             return True if (api.ui_owner(nodes,app)=="player" and unique(nodes,app,ACCEPTED) is not None and
                             unique(nodes,app,expected,True) is not None and unique(nodes,app,forbidden) is None) else None
         lab.wait("presence approval must lead only to manual invitation handoff",handoff,18)
-    clean()
+    clean('accept-handoff')
     lab.step("PASS presence_accept: explicit approval shows manual invitation handoff, no game transport started")
     for d,app in zip(devices,apps):
         node(d,app,ACCEPTED,"Cerrar")
@@ -134,8 +173,8 @@ def run(api,devices,apps):
         nodes=guest.dump()
         return unique(nodes,ga,SEARCH) is not None and list_item(nodes,ga,alias) is None
     lab.wait("presence expiry: stale remote alias still visible or browser already closed",absent_while_searching,25)
-    clean()
+    clean('expired-alias')
     node(guest,ga,SEARCH,"Cerrar")
     api.foreground_controls(guest,ga)
-    clean()
+    clean('expiry-to-solo')
     lab.step("PASS presence_expiry: advertiser returned solo and remote alias disappeared in the still-open browser")
