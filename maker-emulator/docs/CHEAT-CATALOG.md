@@ -40,10 +40,10 @@ las entradas que quieras guardar. Al cambiar el filtro, la selección permanece.
 incompatibles y falta de espacio. No reemplaza grupos existentes ni activa
 trucos al importar.
 
-## Añadir un Caramelo Raro (experimental)
+## Añadir objetos a la bolsa (experimental)
 
-Con Emerald inglés BPEE revisión 0 con huella exacta, **Trucos → Añadir 1
-Caramelo Raro · experimental** modifica la bolsa del juego una sola vez.
+Con Emerald inglés BPEE revisión 0 con huella exacta, **Trucos → Añadir a la bolsa ·
+experimental** permite elegir entre un Caramelo Raro y una Poción.
 No es un código maestro, no parchea la ROM y no escribe el archivo de guardado.
 Antes de probar, exporta una copia de tu partida. La opción solo se ejecuta
 en una ciudad/ruta al aire libre con Link y trucos desactivados. No es una
@@ -59,9 +59,9 @@ estructura usa cada edición y los ganchos/parches del cartucho no están admiti
 Referencias de estructura: [símbolos BPEE](https://github.com/pret/pokeemerald/tree/symbols),
 [guardado reubicado](https://github.com/pret/pokeemerald/blob/master/src/load_save.c),
 [bolsa/clave](https://github.com/pret/pokeemerald/blob/master/src/item.c),
-[ID de Caramelo Raro](https://github.com/pret/pokeemerald/blob/master/include/constants/items.h),
+[ID de los objetos](https://github.com/pret/pokeemerald/blob/master/include/constants/items.h),
 [campos de RAM](https://github.com/pret/pokeemerald/blob/master/include/global.h),
 [escena](https://github.com/pret/pokeemerald/blob/master/include/main.h) y
 [grupos del mapa](https://github.com/pret/pokeemerald/blob/master/data/maps/map_groups.json).
-La prueba nativa de escritorio usa dos bolsas sintéticas con reubicación y claves
+La prueba nativa de escritorio usa tres bolsas sintéticas con reubicación y claves
 distintas y compara toda la memoria. No prueba juego completo ni Android físico.

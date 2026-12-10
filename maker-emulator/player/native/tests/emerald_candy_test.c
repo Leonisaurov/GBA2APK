@@ -40,36 +40,45 @@ static uint32_t seed(unsigned shift,uint16_t key){
 }
 static void unchanged(int status){
     expected=f.mem;
-    assert(emerald_candy_once(bus)==status);assert(!f.writes);
+    assert(emerald_item_once(bus,68)==status);assert(!f.writes);
     assert(!memcmp(&f.mem,&expected,sizeof expected));
 }
 int main(void){
     uint16_t key=0x9ace;uint32_t items=seed(0,key);
     expected=f.mem;put(&expected,items+4,68|((uint32_t)(1^key)<<16),4);
-    assert(emerald_candy_once(bus)==CANDY_OK&&f.writes==1&&f.width==4&&f.addr==items+4);
+    assert(emerald_item_once(bus,68)==EMERALD_ITEM_OK&&f.writes==1&&f.width==4&&f.addr==items+4);
     assert(!memcmp(&f.mem,&expected,sizeof expected));
 
     key=0xf090;items=seed(124,key);
     put(&f.mem,items+44,68|((uint32_t)(8^key)<<16),4);
     expected=f.mem;put(&expected,items+46,(uint16_t)(9^key),2);
-    assert(emerald_candy_once(bus)==CANDY_OK&&f.writes==1&&f.width==2&&f.addr==items+46);
+    assert(emerald_item_once(bus,68)==EMERALD_ITEM_OK&&f.writes==1&&f.width==2&&f.addr==items+46);
+    assert(!memcmp(&f.mem,&expected,sizeof expected));
+
+    items=seed(60,0x1234);
+    expected=f.mem;put(&expected,items+2,3^0x1234,2);
+    assert(emerald_item_once(bus,13)==EMERALD_ITEM_OK&&f.writes==1&&f.width==2&&f.addr==items+2);
+    assert(!memcmp(&f.mem,&expected,sizeof expected));
+
+    items=seed(60,0x1234);expected=f.mem;
+    assert(emerald_item_once(bus,1)==EMERALD_ITEM_UNSUPPORTED&&!f.writes);
     assert(!memcmp(&f.mem,&expected,sizeof expected));
 
     items=seed(4,key);
     for(unsigned i=0;i<30;++i)put(&f.mem,items+i*4,68|((uint32_t)(99^key)<<16),4);
-    unchanged(CANDY_FULL);
-    seed(4,key);put(&f.mem,0x03005d8c,0x04000000,4);unchanged(CANDY_INVALID_BAG);
-    seed(4,key);put(&f.mem,0x03005d90,0x02024a54,4);unchanged(CANDY_INVALID_BAG);
-    seed(4,key);put(&f.mem,0x03005d94,0x02029808,4);unchanged(CANDY_INVALID_BAG);
-    items=seed(4,key);put(&f.mem,0x02039dd8,items+4,4);unchanged(CANDY_INVALID_BAG);
-    seed(4,key);put(&f.mem,0x02039ddc,31,1);unchanged(CANDY_INVALID_BAG);
-    items=seed(4,key);put(&f.mem,items+120-2,key^100,2);unchanged(CANDY_INVALID_BAG);
-    items=seed(4,key);put(&f.mem,items+116,0xffff,2);unchanged(CANDY_INVALID_BAG);
-    seed(4,key);put(&f.mem,0x02024a54+4+0xac,key^0xffff,2);unchanged(CANDY_INVALID_BAG);
-    seed(4,key);put(&f.mem,0x030022c4,0,4);unchanged(CANDY_NOT_IN_FIELD);
-    seed(4,key);put(&f.mem,0x030026f9,2,1);unchanged(CANDY_NOT_IN_FIELD);
-    seed(4,key);put(&f.mem,0x030022b4,1,1);unchanged(CANDY_NOT_IN_FIELD);
-    seed(4,key);put(&f.mem,0x03003124,1,1);unchanged(CANDY_NOT_IN_FIELD);
-    seed(4,key);put(&f.mem,0x02025a00+4+4,26,1);unchanged(CANDY_NOT_IN_FIELD);
-    puts("PASS Candy exactly one edit into two relocated/keyed bags; all rejected paths byte-identical");
+    unchanged(EMERALD_ITEM_FULL);
+    seed(4,key);put(&f.mem,0x03005d8c,0x04000000,4);unchanged(EMERALD_ITEM_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x03005d90,0x02024a54,4);unchanged(EMERALD_ITEM_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x03005d94,0x02029808,4);unchanged(EMERALD_ITEM_INVALID_BAG);
+    items=seed(4,key);put(&f.mem,0x02039dd8,items+4,4);unchanged(EMERALD_ITEM_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x02039ddc,31,1);unchanged(EMERALD_ITEM_INVALID_BAG);
+    items=seed(4,key);put(&f.mem,items+120-2,key^100,2);unchanged(EMERALD_ITEM_INVALID_BAG);
+    items=seed(4,key);put(&f.mem,items+116,0xffff,2);unchanged(EMERALD_ITEM_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x02024a54+4+0xac,key^0xffff,2);unchanged(EMERALD_ITEM_INVALID_BAG);
+    seed(4,key);put(&f.mem,0x030022c4,0,4);unchanged(EMERALD_ITEM_NOT_IN_FIELD);
+    seed(4,key);put(&f.mem,0x030026f9,2,1);unchanged(EMERALD_ITEM_NOT_IN_FIELD);
+    seed(4,key);put(&f.mem,0x030022b4,1,1);unchanged(EMERALD_ITEM_NOT_IN_FIELD);
+    seed(4,key);put(&f.mem,0x03003124,1,1);unchanged(EMERALD_ITEM_NOT_IN_FIELD);
+    seed(4,key);put(&f.mem,0x02025a00+4+4,26,1);unchanged(EMERALD_ITEM_NOT_IN_FIELD);
+    puts("PASS Candy and Potion each make one edit in independently relocated/keyed bags; all rejected paths byte-identical");
 }

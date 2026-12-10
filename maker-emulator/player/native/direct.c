@@ -182,22 +182,22 @@ static uint32_t emerald_read32(void *c,uint32_t a){struct mCore *core=c;return c
 static void emerald_write16(void *c,uint32_t a,uint16_t v){struct mCore *core=c;core->busWrite16(core,a,v);}
 static void emerald_write32(void *c,uint32_t a,uint32_t v){struct mCore *core=c;core->busWrite32(core,a,v);}
 
-int direct_emerald_candy(struct Direct *d) {
+int direct_emerald_item(struct Direct *d,int item) {
     static const unsigned char retail[20]={0xf3,0xae,0x08,0x81,0x81,0xbf,0x58,0x3e,0x55,0xda,
         0xf9,0x62,0xa9,0x2b,0xb4,0x6f,0x4f,0x1d,0x07,0xb7};
     if(!d || d->core->platform(d->core)!=mPLATFORM_GBA ||
-       memcmp(d->romSha1,retail,sizeof retail))return CANDY_UNSUPPORTED;
+       memcmp(d->romSha1,retail,sizeof retail))return EMERALD_ITEM_UNSUPPORTED;
     struct mCore *c=d->core;
     struct GBA *gba=c->board;
     if(!gba || gba->memory.romSize!=16*1024*1024 || c->busRead32(c,0x080000ac)!=0x45455042 ||
-       c->busRead8(c,0x080000bc)!=0)return CANDY_UNSUPPORTED;
-    if(d->cheat_locked)return CANDY_LOCKED;
+       c->busRead8(c,0x080000bc)!=0)return EMERALD_ITEM_UNSUPPORTED;
+    if(d->cheat_locked)return EMERALD_ITEM_LOCKED;
 #ifdef MAKER_LINK
-    if(d->link_lock)return CANDY_LOCKED;
+    if(d->link_lock)return EMERALD_ITEM_LOCKED;
 #endif
-    for(int i=0;i<DIRECT_CHEAT_SLOTS;++i)if(d->cheats[i])return CANDY_LOCKED;
+    for(int i=0;i<DIRECT_CHEAT_SLOTS;++i)if(d->cheats[i])return EMERALD_ITEM_LOCKED;
     const struct EmeraldBus bus={c,emerald_read8,emerald_read32,emerald_write16,emerald_write32};
-    return emerald_candy_once(bus);
+    return emerald_item_once(bus,item);
 }
 static bool cheat_wram(int64_t addr,int width) {
     if(width!=1 && width!=2 && width!=4)return false;

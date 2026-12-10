@@ -23,7 +23,7 @@ size_t direct_audio_take(struct Direct *d, int16_t *interleaved_lr, size_t capac
 enum { DIRECT_CHEAT_SLOTS=16 };
 int direct_cheat_set(struct Direct *d,int index,int format,const char *normalized,bool enabled);
 void direct_cheat_lock(struct Direct *d,bool locked);
-int direct_emerald_candy(struct Direct *d);
+int direct_emerald_item(struct Direct *d,int item);
 /* Called on the same owner as direct_frame. -1 if unavailable/invalid. */
 int direct_solar_level(struct Direct *d);
 int direct_solar_set(struct Direct *d, int level);

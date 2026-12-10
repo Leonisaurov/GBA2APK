@@ -8,7 +8,7 @@ int main(void) {
     const char *error=NULL;
     struct Direct *d=direct_open("test.gba",&error);
     assert(d && !error);
-    assert(direct_emerald_candy(d)==CANDY_UNSUPPORTED);
+    assert(direct_emerald_item(d,68)==EMERALD_ITEM_UNSUPPORTED);
     direct_frame(d,0,pixels);
     writew(d,0);
     // Catalogue entries: validating/saving must not activate either write.

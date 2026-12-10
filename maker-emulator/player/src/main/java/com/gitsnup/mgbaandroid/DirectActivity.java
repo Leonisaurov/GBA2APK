@@ -30,7 +30,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     static native int nativeLoad(long player,int slot);
     static native void nativeAudioEnable(long player,boolean enabled);
     static native int nativeAudioTake(long player,short[] pcm);
-    static native int nativeEmeraldCandy(long player);
+    static native int nativeEmeraldItem(long player,int item);
     static native int nativeCheat(long player,int index,int format,String lines,boolean enabled);
     private static final String TAG="MakerDirectProof";
     private final Object bitmapLock=new Object();
@@ -340,7 +340,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         labels[0]="Buscar por juego, código o edición";
         labels[1]="Importar lista RetroArch (.cht)";
         labels[2]="Importar catálogo local (.tsv)";
-        if(candy)labels[3]="Añadir 1 Caramelo Raro · experimental";
+        if(candy)labels[3]="Añadir a la bolsa · experimental";
         for(int i=0;i<cheatEnabled.length;i++){
             String name=cheatPrefs.getString("name"+i,"");
             labels[i+start]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name;
@@ -350,23 +350,31 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 if(slot==0)browseCheatIndex();
                 else if(slot==1)beginCheatImport();
                 else if(slot==2)pickCheatFile(PICK_CHEATS+CHEAT_FORMATS.length);
-                else if(candy&&slot==3)offerEmeraldCandy();
+                else if(candy&&slot==3)chooseEmeraldItem();
                 else chooseCheat(slot-start);
             }).setNegativeButton("Volver",null).show();
     }
-    private void offerEmeraldCandy(){
+    private void chooseEmeraldItem(){
         if(!CheatCatalog.emeraldCandySupported(cheatCart)||linkControlsLocked()||cheatBatchBusy)return;
-        new AlertDialog.Builder(this).setTitle("¿Añadir 1 Caramelo Raro?")
+        final String[] names={"Caramelo Raro","Poción"};
+        final int[] ids={68,13};
+        new AlertDialog.Builder(this).setTitle("Añadir un objeto")
+            .setItems(names,(dialog,which)->offerEmeraldItem(ids[which],names[which]))
+            .setNegativeButton("Cancelar",null).show();
+    }
+    private void offerEmeraldItem(int item,String name){
+        if(!CheatCatalog.emeraldCandySupported(cheatCart)||linkControlsLocked()||cheatBatchBusy)return;
+        new AlertDialog.Builder(this).setTitle("¿Añadir a la bolsa: "+name+"?")
             .setMessage("Experimental, solo Pokémon Emerald BPEE original. Haz una copia de tu partida antes de probar. Úsalo en una ciudad o ruta al aire libre, con los demás trucos apagados. Cambia la bolsa una vez; no guarda la partida.")
-            .setPositiveButton("Añadir uno",(dialog,which)->{
+            .setPositiveButton("Añadir 1",(dialog,which)->{
                 if(cheatBatchBusy||linkControlsLocked())return;
                 cheatBatchBusy=true;
                 queue.post(()->{
-                    int result=closed||core==0||linkControlsLocked()||!active?5:nativeEmeraldCandy(core);
+                    int result=closed||core==0||linkControlsLocked()||!active?5:nativeEmeraldItem(core,item);
                     runOnUiThread(()->{
                         cheatBatchBusy=false;
                         if(isFinishing()||isDestroyed())return;
-                        String[] msg={"Añadí 1 Caramelo Raro a la bolsa","Esta ROM no es compatible",
+                        String[] msg={"Añadí a la bolsa: "+name,"Esta ROM no es compatible",
                             "Cierra los menús del juego y vuelve a una ciudad o ruta al aire libre",
                             "No pude verificar la bolsa; no hice cambios","La bolsa no tiene espacio",
                             "Desconecta Link y apaga los demás trucos"};
