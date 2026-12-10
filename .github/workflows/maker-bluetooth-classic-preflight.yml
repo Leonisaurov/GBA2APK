@@ -46,6 +46,27 @@ jobs:
             'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-35;default;x86_64'
           test -s "$sdk/system-images/android-35/default/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+      - name: Prepare official netsim inventory client when the SDK ships only the daemon
+        run: |
+          set -euo pipefail
+          if [[ -x "$ANDROID_SDK_ROOT/emulator/netsim" ]]; then
+            echo 'Using SDK-bundled netsim inventory client'
+          else
+            umask 077
+            dir="$RUNNER_TEMP/maker-classic-cli"
+            mkdir -m 0700 "$dir"
+            ref=9a1433b8f1217e4f50f0c8c423dbbc3b167fd230
+            base=https://android.googlesource.com/platform/prebuilts/android-emulator-build/common
+            curl --proto '=https' --fail --silent --show-error --retry 2 --max-time 90 --max-filesize 16000000 \
+              "$base/+/$ref/netsim/linux-x86_64/netsim?format=TEXT" | base64 --decode > "$dir/netsim"
+            printf '%s  %s\n' 829a677717f262d7aff69e4fb4e6d6ca7e07a4cc8a729e20b88b4b36730a464a "$dir/netsim" |
+              sha256sum --check
+            chmod 0700 "$dir/netsim"
+            timeout 10 "$dir/netsim" --help > "$dir/help"
+            grep -Eq '^[[:space:]]+devices[[:space:]]' "$dir/help"
+            printf 'MAKER_BT_NETSIM_CLI=%s\n' "$dir/netsim" >> "$GITHUB_ENV"
+            echo 'Using SHA-verified official AOSP fallback client; leaves the SDK daemon unchanged'
+          fi
       - name: Confirm both AVDs in one netsim scene and read Classic adapter capability
         env:
           MAKER_BT_CLASSIC_DISPOSABLE: '1'

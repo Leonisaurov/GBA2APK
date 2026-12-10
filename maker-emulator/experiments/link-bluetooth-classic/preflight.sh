@@ -9,9 +9,15 @@ test -c /dev/kvm && test -r /dev/kvm && test -w /dev/kvm
 sdk="$ANDROID_SDK_ROOT"
 adb="$sdk/platform-tools/adb"
 emulator="$sdk/emulator/emulator"
-netsim="$sdk/emulator/netsim"
+netsim="${MAKER_BT_NETSIM_CLI:-$sdk/emulator/netsim}"
 avdmanager="$sdk/cmdline-tools/latest/bin/avdmanager"
-[[ -x "$emulator" && -x "$netsim" ]] || { echo 'INCONCLUSIVE: emulator or bundled netsim CLI unavailable'; exit 1; }
+[[ -x "$emulator" ]] || { echo 'INCONCLUSIVE: emulator executable unavailable'; exit 1; }
+[[ -x "$sdk/emulator/netsimd" ]] || { echo 'INCONCLUSIVE: SDK netsimd executable unavailable'; exit 1; }
+if [[ "$netsim" != "$sdk/emulator/netsim" ]]; then
+  [[ "$netsim" == "$RUNNER_TEMP/maker-classic-cli/netsim" && -x "$netsim" ]] ||
+    { echo 'INCONCLUSIVE: refusing unexpected netsim CLI path'; exit 1; }
+  printf '%s  %s\n' 829a677717f262d7aff69e4fb4e6d6ca7e07a4cc8a729e20b88b4b36730a464a "$netsim" | sha256sum --check
+fi
 emulator_version="$(timeout 15 "$emulator" -version)"
 printf '%s\n' "$emulator_version" | head -1
 if [[ "$emulator_version" =~ version[[:space:]]+([0-9]+)\.([0-9]+)\.[0-9]+ ]]; then
@@ -23,6 +29,8 @@ fi
 umask 077
 lab="$(mktemp -d "$RUNNER_TEMP/maker-bt-classic.XXXXXXXX")"
 export ANDROID_USER_HOME="$lab/android" ANDROID_AVD_HOME="$lab/android/avd" ANDROID_TMP="$lab/tmp"
+# AOSP's Rust CLI resolves the daemon INI via std::env::temp_dir().
+export TMPDIR="$ANDROID_TMP"
 mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_TMP"
 declare -a pids=()
 declare -a launched_ports=()
@@ -53,11 +61,21 @@ for name in classic-host classic-guest; do
   printf 'no\n' | timeout 45 "$avdmanager" create avd --name "$name" \
     --package 'system-images;android-35;default;x86_64' --device pixel_2
 done
+# Some emulator distributions disable the developer inventory frontend by
+# default. Enable only the feature declared in this very SDK installation,
+# on these temporary AVD launches (never write global advancedFeatures.ini).
+inventory_feature=()
+if grep -Eq '^[[:space:]]*NetsimCliUi[[:space:]]*=' "$sdk/emulator/lib/advancedFeatures.ini"; then
+  inventory_feature=(-feature NetsimCliUi)
+  echo 'Requesting the SDK-declared NetsimCliUi on both temporary AVDs'
+else
+  echo 'SDK does not declare NetsimCliUi in advancedFeatures.ini; testing defaults'
+fi
 launch() {
   local name="$1" port="$2"
   setsid "$emulator" -avd "$name" -port "$port" -accel on -gpu swiftshader_indirect \
     -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 \
-    -netsim-args="--logtostderr" >"$lab/$name.log" 2>&1 &
+    "${inventory_feature[@]}" -netsim-args="--logtostderr" >"$lab/$name.log" 2>&1 &
   pids+=("$!"); launched_ports+=("$port")
 }
 launch classic-host 5558
@@ -76,21 +94,6 @@ for port in 5558 5560; do
      "$(timeout 8 "$adb" -s "$serial" shell getprop ro.build.version.sdk)" == 35 ]] ||
     { echo 'INCONCLUSIVE: expected booted official API 35 emulator'; exit 1; }
 done
-timeout 12 "$netsim" version || { echo 'INCONCLUSIVE: bundled netsim CLI could not query its daemon'; exit 1; }
-deadline=$((SECONDS+35))
-topology_ok=0
-while ((SECONDS<deadline)); do
-  if timeout 8 "$netsim" -v devices >"$lab/devices.txt" 2>"$lab/netsim.err" &&
-     python3 topology.py <"$lab/devices.txt" >"$lab/topology.txt" 2>"$lab/topology.err"; then
-    cat "$lab/topology.txt"; topology_ok=1; break
-  fi
-  sleep 2
-done
-if (( ! topology_ok )); then
-  # Do not print unfiltered daemon output (may contain addresses/paths).
-  if [[ -s "$lab/topology.err" ]]; then cat "$lab/topology.err"; fi
-  echo 'INCONCLUSIVE: one daemon did not report both exact Classic AVDs'; exit 1
-fi
 for port in 5558 5560; do
   serial="emulator-$port"
   timeout 8 "$adb" -s "$serial" shell svc wifi disable
@@ -107,4 +110,21 @@ for port in 5558 5560; do
     { echo "INCONCLUSIVE $serial: app did not attest a Classic adapter"; exit 1; }
   echo "PASS $serial: OS Classic feature and application adapter present"
 done
+[[ -x "$netsim" ]] || { echo 'INCONCLUSIVE: no netsim inventory client available; adapter evidence alone is not topology'; exit 1; }
+timeout 12 "$netsim" version ||
+  { echo 'INCONCLUSIVE: netsim client/SDK daemon handshake failed; no topology claim'; exit 1; }
+deadline=$((SECONDS+35))
+topology_ok=0
+while ((SECONDS<deadline)); do
+  if timeout 8 "$netsim" -v devices >"$lab/devices.txt" 2>"$lab/netsim.err" &&
+     python3 topology.py <"$lab/devices.txt" >"$lab/topology.txt" 2>"$lab/topology.err"; then
+    cat "$lab/topology.txt"; topology_ok=1; break
+  fi
+  sleep 2
+done
+if (( ! topology_ok )); then
+  # Do not print unfiltered daemon output (may contain addresses/paths).
+  if [[ -s "$lab/topology.err" ]]; then cat "$lab/topology.err"; fi
+  echo 'INCONCLUSIVE: one daemon did not report both exact Classic AVDs'; exit 1
+fi
 echo 'PASS topology and Classic adapter preflight only; no permission grants, inquiry, pairing or RFCOMM exercised'

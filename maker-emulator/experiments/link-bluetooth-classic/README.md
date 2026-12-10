@@ -128,3 +128,13 @@ fail as inconclusive, not as an assertion that Bluetooth cannot work.
 
 A green run **does not** cover discovery, OS pairing or RFCOMM. Those
 remain the separate operator-driven experiment above.
+
+
+The SDK may include `netsimd` but omit `netsim`. In that case the
+workflow obtains the Linux x86_64 client from the
+[pinned official AOSP emulator prebuilt commit](https://android.googlesource.com/platform/prebuilts/android-emulator-build/common/+/9a1433b8f1217e4f50f0c8c423dbbc3b167fd230/netsim/linux-x86_64/),
+checks SHA-256, and retains the daemon that came with the SDK. If the
+installed SDK declares `NetsimCliUi`, the run requests it only on its
+temporary AVD launches. The client must query that daemon successfully;
+no cross-version compatibility is presumed. Readable adapters are reported
+independently, but that is not a substitute for a same-daemon inventory.
