@@ -1,6 +1,8 @@
 package com.gba2apk.coop;
 
+import java.io.DataInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 
 /** Production trust anchor for optional cartridge co-op profiles. */
@@ -19,6 +21,11 @@ public final class CoopTrust {
     }
     public static CoopProfile.Verifier verifier(){return VERIFIER;}
     public static byte[] admitBuilt(File patch,byte[] stock,long stockSize,byte[] output,long outputSize)throws IOException{
+        // The ordinary Maker patcher already accepts UPS as well as BPS.
+        // Only BPS has an enrollment metadata field.
+        try(DataInputStream input=new DataInputStream(new FileInputStream(patch))){
+            if(input.readInt()!=0x42505331)return null;
+        }
         return VERIFIER.admitBuilt(patch,stock,stockSize,output,outputSize);
     }
     public static CoopProfile.VerifiedCoopProfile parseVerified(byte[] record,byte[] actual,long n)throws IOException{
