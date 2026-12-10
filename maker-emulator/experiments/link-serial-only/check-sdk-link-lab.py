@@ -123,6 +123,22 @@ class Lab(unittest.TestCase):
                      shown.replace(b"mInputShown=true",b"mInputShown=trueBad")):
             self.assertIsNone(lab.ime_state(dump))
 
+    def test_ime_android_15_visibility_block_and_ambiguous_rejection(self):
+        # AOSP android-15.0.0_r1 ImeVisibilityStateComputer.dump()
+        shown=(b"  mRequestedShowExplicitly=true mShowForced=false\r\n"
+               b"  mImeHiddenByDisplayPolicy=false\r\n  mInputShown=true\r\n")
+        hidden=(b"  mRequestedShowExplicitly=false mShowForced=false\n"
+                b"  mImeHiddenByDisplayPolicy=true\n  mInputShown=false\n")
+        legacy=(b"  mShowRequested=true mShowExplicitlyRequested=true "
+                b"mShowForced=false mInputShown=true\n")
+        self.assertIs(lab.ime_state(shown),True)
+        self.assertIs(lab.ime_state(b"system state header\n"+hidden+b"other field\n"),False)
+        for invalid in (b"mInputShown=true",shown+shown,shown+hidden,shown+legacy,
+                        shown.replace(b"  mInputShown=true",b"    mInputShown=true"),
+                        shown.replace(b"mImeHiddenByDisplayPolicy",b"mNotSystemField"),
+                        shown.replace(b"mInputShown=true",b"mInputShown=true-extra")):
+            self.assertIsNone(lab.ime_state(invalid))
+
     def test_android_phases_emit_only_allowlisted_whole_lines(self):
         data=(b"SUBMIT\r\nprivate INVITE_PARSED\nWORKER_STARTED\nTLS_VERIFIED private\n"
               b"TLS_VERIFIED\nSUBMIT\n")

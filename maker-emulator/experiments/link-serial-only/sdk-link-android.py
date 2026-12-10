@@ -105,12 +105,19 @@ def find_node(nodes, app, *labels, actionable=False):
 
 
 def ime_state(dump):
-    # AOSP API 28 emits these four status flags on one line. Do not log
-    # dumpsys output: other sections may contain editor/composition state.
-    states = re.findall(rb"(?m)^[ \t]*mShowRequested=(?:true|false) "
-                        rb"mShowExplicitlyRequested=(?:true|false) "
-                        rb"mShowForced=(?:true|false) mInputShown=(true|false)[ \t]*\r?$",
-                        dump or b"")
+    # Never log raw dumpsys: other sections can include editor text.
+    # API 28's InputMethodManagerService writes four flags on one line.
+    legacy=re.findall(rb"(?m)^[ \t]*mShowRequested=(?:true|false) "
+                      rb"mShowExplicitlyRequested=(?:true|false) "
+                      rb"mShowForced=(?:true|false) mInputShown=(true|false)[ \t]*\r?$",
+                      dump or b"")
+    # API 35's ImeVisibilityStateComputer writes an equally indented block.
+    # Anchor all three lines so a standalone/stale mInputShown is not proof.
+    modern=re.findall(rb"(?m)^([ \t]*)mRequestedShowExplicitly=(?:true|false) "
+                      rb"mShowForced=(?:true|false)[ \t]*\r?\n"
+                      rb"\1mImeHiddenByDisplayPolicy=(?:true|false)[ \t]*\r?\n"
+                      rb"\1mInputShown=(true|false)[ \t]*\r?$",dump or b"")
+    states=legacy+[state for _,state in modern]
     return None if len(states)!=1 else states[0]==b"true"
 
 

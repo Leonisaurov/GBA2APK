@@ -148,6 +148,42 @@ class Dual(unittest.TestCase):
             self.assertIs(dual.open_android_link_menu(device,app,0),link)
         self.assertEqual(device.taps,[("150","80"),("150","80")])
 
+    def test_guest_form_waits_for_ime_and_real_listener(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        token="gbalink1:10.0.2.17:4567:"+"A"*43+":"+"B"*32
+        field=ET.Element("node",{"package":app,"class":"android.widget.EditText",
+                                  "bounds":"[20,20][400,60]","text":token})
+        button=ET.Element("node",{"package":app,"text":"Unirme","class":"android.widget.Button",
+                                   "bounds":"[400,100][500,150]","clickable":"true","enabled":"true"})
+        def text_ime(state):
+            return (b"  mRequestedShowExplicitly=true mShowForced=false\n"
+                    b"  mImeHiddenByDisplayPolicy=false\n  mInputShown="+state+b"\n")
+        class Device:
+            def __init__(self,known):
+                self.known=known
+                self.actions=[]
+            def dump(self): return [field,button]
+            def tap(self,*xy): self.actions.append(xy)
+            def run(self,*a,**kw):
+                if a[-1]=="input_method":
+                    if not self.known: return b"mInputShown=true"
+                    return text_ime(b"false" if ("back",) in self.actions else b"true")
+                if a[-1]=="4": self.actions.append(("back",))
+                return b""
+        def bounded_wait(label,probe,seconds):
+            outcome=probe()
+            if outcome is None: raise dual.lab.Fail(label)
+            return outcome
+        for known,expected in ((True,[("210","40"),("back",),("450","125")]),
+                               (False,[("210","40")])):
+            device=Device(known)
+            with patch.object(dual.lab,"wait",side_effect=bounded_wait), patch.object(dual.lab,"step"), patch.object(
+                 dual,"active_focus",return_value="app-window"), patch.object(dual,"phases",return_value=["SUBMIT","INVITE_PARSED"]):
+                if known: dual.enter(device,app,token)
+                else:
+                    with self.assertRaises(dual.lab.Fail): dual.enter(device,app,token)
+            self.assertEqual(device.actions,expected)
+
     def test_invite_must_belong_to_exact_wlan_host_and_app(self):
         app="app.gbamaker.game.g1234567890abcdef"
         address="10.0.2.17"

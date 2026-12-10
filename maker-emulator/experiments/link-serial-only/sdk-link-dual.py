@@ -103,22 +103,51 @@ def choose(device,app,ip,host):
 
 
 def enter(device,app,token):
+    ime_label="unknown"
+    def ime():
+        nonlocal ime_label
+        state=lab.ime_state(device.run("shell","dumpsys","input_method",seconds=5,optional=True))
+        ime_label={True:"shown",False:"hidden",None:"unknown"}[state]
+        return state
+    def diagnose():
+        nodes=device.dump()
+        eligible=lab.find_node(nodes,app,"Unirme",actionable=True)
+        button=("actionable" if eligible is not None else
+                "not-actionable" if lab.find_node(nodes,app,"Unirme") is not None else
+                "missing" if nodes else "tree-unavailable")
+        return f"focus={active_focus(device,app)} ime={ime_label} positive-button={button}"
     def checked():
         nodes=device.dump()
-        return lab.find_node(nodes,app,"Unirme",actionable=True) if lab.same_input(nodes,app,token) else None
-    fields=[n for n in device.dump() if n.get("package")==app and n.get("class")=="android.widget.EditText"]
-    if len(fields)!=1:
-        raise lab.Fail("guest: private invitation form missing")
-    device.tap(*lab.center(fields[0]))
-    device.run("shell","sh","-s",private=("input text '"+token+"'\n").encode())
-    submit=lab.wait("guest: exact invitation not in EditText",checked,20)
-    def ime():
-        return lab.ime_state(device.run("shell","dumpsys","input_method",seconds=5,optional=True))
-    if ime() is True:
-        device.run("shell","input","keyevent","4")
-        lab.wait("guest: keyboard did not close",lambda:True if ime() is False else None,10)
-        submit=lab.wait("guest: invitation changed after keyboard dismissal",checked,15)
-    device.tap(*lab.center(submit))
+        if not lab.same_input(nodes,app,token):
+            return None
+        return lab.find_node(nodes,app,"Unirme",actionable=True)
+    try:
+        fields=[n for n in device.dump() if n.get("package")==app and n.get("class")=="android.widget.EditText"]
+        if len(fields)!=1:
+            raise lab.Fail("guest: private invitation form missing")
+        device.tap(*lab.center(fields[0]))
+        device.run("shell","sh","-s",private=("input text '"+token+"'\n").encode())
+        lab.wait("guest: exact invitation and actionable button not verified",checked,20)
+        initial=lab.wait("guest: could not confirm the Android IME state",ime,12)
+        if initial is True:
+            device.run("shell","input","keyevent","4")
+            lab.wait("guest: keyboard did not close",lambda:True if ime() is False else None,12)
+        button=lab.wait("guest: exact invitation or positive button unavailable after IME check",checked,15)
+        focus=active_focus(device,app)
+        if focus not in ("game","app-window","unknown"):
+            raise lab.Fail("guest: another window still owns input focus")
+        lab.step(f"PASS dual_invite_input: invitation rechecked, IME hidden, actionable positive button; focus={focus}")
+        device.tap(*lab.center(button))
+        def submitted():
+            made=phases(device)
+            if "INVITE_REJECTED" in made:
+                raise lab.Fail("guest: application rejected the exact invitation")
+            return True if "SUBMIT" in made and "INVITE_PARSED" in made else None
+        lab.wait("guest: positive tap was not handled by the real invitation listener",submitted,18)
+        lab.step("PASS dual_invite_submit: guest app listener accepted the invitation")
+    except lab.Fail:
+        lab.step("INFO dual guest invitation: "+diagnose())
+        raise
 
 
 def focus_kind(raw,app):
