@@ -65,7 +65,7 @@ jobs:
                 -o "$tmp/Maker.apk"
               ;;
             candidate)
-              [[ "$TAG" =~ ^maker-v0[.]1[.](15|17|18|19|22|23)$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]
+              [[ "$TAG" =~ ^maker-v0[.]1[.](15|17|18|19|22|23|24)$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]
               version="${TAG#maker-v}"
               hash="$SHA"
               timeout 50 gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern GBA2APK-Maker.apk --dir "$tmp" || {

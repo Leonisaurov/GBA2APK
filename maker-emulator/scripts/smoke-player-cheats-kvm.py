@@ -447,11 +447,17 @@ class PlayerDevice(cover.Device):
         self.click(self.finds(lambda n:self.word(text)(n) and fully_visible(n)
                               and n.get("enabled")=="true",label="visible enabled Player control"))
 
-    def cheat_hub(self):
-        self.click(self.wait_toolbar())
-        nodes=self.menu_actions()
-        self.click(nodes["Trucos"])
+    def cheat_hub(self,shortcut=False):
+        if shortcut:
+            self.click(self.finds(lambda n:self.word("Abrir trucos")(n) and actionable(n),
+                                  label="direct cheats toolbar shortcut"))
+        else:
+            self.click(self.wait_toolbar())
+            nodes=self.menu_actions()
+            self.click(nodes["Trucos"])
         self.finds(lambda n:self.word("Importar")(n) and actionable(n),label="cheats hub import control")
+        if shortcut:
+            print("PASS direct toolbar shortcut opens the saved cheats hub",flush=True)
 
     def menu_actions(self):
         def check(nodes):
@@ -773,7 +779,7 @@ def run(args):
         if previous is not None:
             dev.wait_processes("new",previous)
             print("PASS force-stop removed the original Player process; fresh Player process after launch",flush=True)
-        dev.cheat_hub()
+        dev.cheat_hub(shortcut=quick_toggle)
         assert_saved_off(dev,batch=batch)
         if quick_toggle:
             dev.find_row(label(0),down=False)
