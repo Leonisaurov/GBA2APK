@@ -33,3 +33,9 @@ recompilar, importa un archivo UTF-8 `.tsv` desde Trucos:
   su rango al guardar. No se admite activar durante la importación.
 - No incluyas ni distribuyas ROMs: la huella pública identifica la edición,
   y no se transmite al consultar el índice.
+
+Al abrir las sugerencias o un archivo, filtra por nombre o formato y marca
+las entradas que quieras guardar. Al cambiar el filtro, la selección permanece.
+«Guardar apagados» verifica cada código e informa de duplicados, entradas
+incompatibles y falta de espacio. No reemplaza grupos existentes ni activa
+trucos al importar.

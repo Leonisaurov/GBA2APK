@@ -13,11 +13,11 @@ done
 
 P=player/src/main/java/com/gitsnup/mgbaandroid
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
-  "$P"/{InputState,GamepadProfile,FramePacer,PadLayout,PadSettings,RumblePulse,MotionSample,SpeedPcm,SlotPreviewStore,CheatCatalog,CheatInput,CheatIndex,ToolbarGeometry}.java \
+  "$P"/{InputState,GamepadProfile,FramePacer,PadLayout,PadSettings,RumblePulse,MotionSample,SpeedPcm,SlotPreviewStore,CheatCatalog,CheatInput,CheatIndex,CheatBatch,ToolbarGeometry}.java \
   player/native/tests/{InputTest,GamepadProfileTest,RumblePulseTest,MotionSampleTest,SlotPreviewStoreTest,ToolbarGeometryTest}.java \
-  tests/touch-layout/PadLayoutTest.java tests/app/com/gitsnup/mgbaandroid/{FramePacerTest,SpeedPcmTest,CheatCatalogTest,CheatIndexTest}.java
+  tests/touch-layout/PadLayoutTest.java tests/app/com/gitsnup/mgbaandroid/{FramePacerTest,SpeedPcmTest,CheatCatalogTest,CheatIndexTest,CheatBatchTest}.java
 "$JAVA" -cp "$OUT" InputTest
-for test in GamepadProfileTest FramePacerTest PadLayoutTest RumblePulseTest MotionSampleTest SpeedPcmTest SlotPreviewStoreTest CheatCatalogTest CheatIndexTest ToolbarGeometryTest; do
+for test in GamepadProfileTest FramePacerTest PadLayoutTest RumblePulseTest MotionSampleTest SpeedPcmTest SlotPreviewStoreTest CheatCatalogTest CheatIndexTest CheatBatchTest ToolbarGeometryTest; do
   "$JAVA" -cp "$OUT" "com.gitsnup.mgbaandroid.$test"
 done
 bash player/native/tests/check-direct-lan.sh
