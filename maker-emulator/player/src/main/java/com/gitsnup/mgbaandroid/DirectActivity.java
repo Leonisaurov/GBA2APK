@@ -39,22 +39,43 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private volatile String status="Abriendo cartucho…";
     // All native calls, including close, execute on one HandlerThread.
     private long core;
-    private long next;
-    private long frameFraction;
-    private int sinceAuto;
+    private final FramePacer pacer=new FramePacer();
+    private static final int[] SPEEDS={1,2,4,6,8,10};
+    private static final String[] SPEED_LABELS={"0.5×","1×","2×","3×","4×","5×"};
+    private volatile int activeSpeed=FramePacer.NORMAL;
+    private int preferredSpeed=4;
+    private long nextAuto;
     private DirectAudio audio;
     private final short[] pcm=new short[DirectAudio.MAX_FRAMES*DirectAudio.CHANNELS];
     private boolean showSound=true;
     private boolean audioCapture;
     private boolean drawn;
     private void setSoundActive(boolean requested){
-        final boolean enable=requested && showSound && drawn;
+        final boolean enable=requested && showSound && drawn && activeSpeed==FramePacer.NORMAL;
         audio.setActive(enable);
         queue.post(()->{
             if(core==0 || closed)return;
             audioCapture=enable;
             nativeAudioEnable(core,enable);
         });
+    }
+    private void toggleSpeed(){
+        int nextRate=activeSpeed==FramePacer.NORMAL?preferredSpeed:FramePacer.NORMAL;
+        activeSpeed=nextRate;
+        setSoundActive(active);
+        queue.post(()->pacer.reset(SystemClock.uptimeMillis(),nextRate));
+        String label=SPEED_LABELS[java.util.Arrays.binarySearch(SPEEDS,nextRate)];
+        Toast.makeText(this,"Velocidad "+label,Toast.LENGTH_SHORT).show();
+    }
+    private void selectSpeed(){
+        input.cancelTouch();
+        new AlertDialog.Builder(this).setTitle("Velocidad alternativa")
+            .setSingleChoiceItems(SPEED_LABELS,java.util.Arrays.binarySearch(SPEEDS,preferredSpeed),(dialog,which)->{
+                preferredSpeed=SPEEDS[which];
+                getPreferences(MODE_PRIVATE).edit().putInt("preferred_speed",preferredSpeed).apply();
+                if(activeSpeed!=FramePacer.NORMAL)toggleSpeed();
+                dialog.dismiss();
+            }).setNegativeButton("Volver",null).show();
     }
     private final RectF saveMenuHit=new RectF();
     private boolean reported;
@@ -65,21 +86,21 @@ public final class DirectActivity extends Activity implements InputManager.Input
             if(frame<0){active=false; status="Falló la ejecución del cuadro";display.postInvalidate();return;}
             synchronized(bitmapLock){game.setPixels(pixels,0,240,0,0,240,160);fresh=true;}
             if(!reported){reported=true;Log.i(TAG,"Decoded first mGBA frame "+frame);}
-            if(++sinceAuto>=1792){nativeSave(core,0);sinceAuto=0;}
+            long now=SystemClock.uptimeMillis();
+            if(now>=nextAuto){
+                if(nextAuto!=0)nativeSave(core,0);
+                nextAuto=now+30_000;
+            }
             display.postInvalidate();
             if(audioCapture){int n=nativeAudioTake(core,pcm);if(n>0)audio.offer(pcm,n);}
-            long now=SystemClock.uptimeMillis();
-            if(now-next>50){next=now;frameFraction=0;}
-            // Frame clock: exactly 280896 GBA cycles at 16777216 Hz.
-            frameFraction+=280896000L;
-            next+=frameFraction/16777216L;
-            frameFraction%=16777216L;
-            queue.postAtTime(this,next);
+            queue.postAtTime(this,pacer.advance(SystemClock.uptimeMillis()));
         }
     };
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().getDecorView().setSystemUiVisibility(5894);
+        int savedSpeed=getPreferences(MODE_PRIVATE).getInt("preferred_speed",4);
+        if(FramePacer.valid(savedSpeed))preferredSpeed=savedSpeed;
         inputManager=(InputManager)getSystemService(INPUT_SERVICE);
         if(inputManager!=null)inputManager.registerInputDeviceListener(this,new Handler(getMainLooper()));
         owner=new HandlerThread("DirectCoreOwner");
@@ -107,7 +128,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 if(core==0)throw new IOException("native load");
                 if(active && !closed){
                     queue.removeCallbacks(tick);
-                    next=SystemClock.uptimeMillis();
+                    pacer.reset(SystemClock.uptimeMillis(),activeSpeed);
                     queue.post(tick);
                 }
             }catch(Exception failure){
@@ -123,7 +144,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(drawn)setSoundActive(true);
         queue.post(()->{
             queue.removeCallbacks(tick);
-            if(core!=0&&!closed){next=SystemClock.uptimeMillis(); queue.post(tick);}
+            if(core!=0&&!closed){pacer.reset(SystemClock.uptimeMillis(),activeSpeed); queue.post(tick);}
         });
     }
     @Override public void onPause(){
@@ -191,7 +212,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void showSaveMenu(){
         input.cancelTouch();
-        final String[] items=new String[14];
+        final String[] items=new String[16];
         items[0]="Guardar rápido";
         items[1]="Cargar rápido";
         items[2]="Cargar autoguardado";
@@ -200,7 +221,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
             items[4+i*2]="Cargar ranura "+(i+1);
         }
         items[13]=showSound?"Silenciar audio":"Activar audio";
+        items[14]=activeSpeed==FramePacer.NORMAL?"Activar velocidad alternativa":"Volver a 1×";
+        items[15]="Elegir velocidad alternativa";
         new AlertDialog.Builder(this).setTitle("Partidas").setItems(items,(dialog,which)->{
+            if(which==14){toggleSpeed();return;}
+            if(which==15){selectSpeed();return;}
             if(which==13){showSound=!showSound;setSoundActive(active);return;}
             final int slot=which<2?-1:which==2?0:(which-3)/2+1;
             final boolean load=which==1||which==2||(which>=3&&((which-3)&1)==1);
