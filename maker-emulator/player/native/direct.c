@@ -265,6 +265,45 @@ invalid:
     return -1;
 }
 
+int direct_battery_snapshot(struct Direct *d,uint8_t **bytes,size_t *count) {
+    if(!bytes || !count)return DIRECT_BATTERY_ERROR;
+    *bytes=NULL;*count=0;
+    if(!d || d->core->platform(d->core)!=mPLATFORM_GBA)return DIRECT_BATTERY_ERROR;
+    const struct GBA *gba=(const struct GBA *)d->core->board;
+    const struct GBASavedata *save=&gba->memory.savedata;
+    if(!save->data || save->type==GBA_SAVEDATA_AUTODETECT || save->type==GBA_SAVEDATA_FORCE_NONE)
+        return DIRECT_BATTERY_EMPTY;
+    const size_t size=GBASavedataSize(save);
+    if(size!=GBA_SIZE_EEPROM512 && size!=GBA_SIZE_EEPROM && size!=GBA_SIZE_SRAM &&
+       size!=GBA_SIZE_FLASH512 && size!=GBA_SIZE_FLASH1M)return DIRECT_BATTERY_ERROR;
+    const bool flash=save->type==GBA_SAVEDATA_FLASH512 || save->type==GBA_SAVEDATA_FLASH1M;
+    const bool eeprom=save->type==GBA_SAVEDATA_EEPROM || save->type==GBA_SAVEDATA_EEPROM512;
+    if((flash && (save->flashState!=FLASH_STATE_RAW || mTimingIsScheduled(&gba->timing,&save->dust) ||
+                   save->command==FLASH_COMMAND_PROGRAM ||
+                   save->command==FLASH_COMMAND_ERASE)) ||
+       (eeprom && (save->command==EEPROM_COMMAND_PENDING || save->command==EEPROM_COMMAND_WRITE)))
+        return DIRECT_BATTERY_BUSY;
+    size_t i=0;
+    while(i<size && save->data[i]==0xff)++i;
+    if(i==size)return DIRECT_BATTERY_EMPTY;
+    const bool has_rtc=(gba->memory.hw.devices&HW_RTC)!=0;
+    /* Pinned GBASavedataRTCWrite format: 7 clock bytes, control, LE signed latch.
+     * Append the same snapshot to the copied bytes without changing the cartridge. */
+    const size_t total=size+(has_rtc?16:0);
+    uint8_t *out=malloc(total);
+    if(!out)return DIRECT_BATTERY_ERROR;
+    memcpy(out,save->data,size);
+    if(has_rtc){
+        const struct GBARTC *rtc=&gba->memory.hw.rtc;
+        memcpy(out+size,rtc->time,7);
+        out[size+7]=(uint8_t)rtc->control;
+        const uint64_t latch=(uint64_t)rtc->lastLatch;
+        for(unsigned j=0;j<8;j++)out[size+8+j]=(uint8_t)(latch>>(j*8));
+    }
+    *bytes=out;*count=total;
+    return DIRECT_BATTERY_OK;
+}
+
 void direct_close(struct Direct *d) {
     if(!d)return;
 #ifdef MAKER_LINK

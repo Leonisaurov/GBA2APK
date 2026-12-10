@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.gbamaker.game.g0000000000000000" android:versionCode="10" android:versionName="0.1.9">
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-feature android:glEsVersion="0x00020000" android:required="false"/>
+    <queries>
+        <provider android:authorities="com.android.externalstorage.documents;com.android.providers.downloads.documents"/>
+    </queries>
     <application android:label="Juego GBA" android:icon="@drawable/maker_game_icon" android:allowBackup="false"
         android:extractNativeLibs="true" android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">

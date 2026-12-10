@@ -30,5 +30,8 @@ int direct_solar_set(struct Direct *d, int level);
 bool direct_rumble_supported(struct Direct *d);
 void direct_rumble_enable(struct Direct *d, bool enabled);
 int direct_rumble_strength(struct Direct *d);
+/* Snapshot battery bytes only. Owner thread; release bytes with free(). */
+enum DirectBatteryResult {DIRECT_BATTERY_OK=0,DIRECT_BATTERY_EMPTY=1,DIRECT_BATTERY_BUSY=2,DIRECT_BATTERY_ERROR=3};
+int direct_battery_snapshot(struct Direct *d,uint8_t **bytes,size_t *size);
 void direct_close(struct Direct *d);
 #endif

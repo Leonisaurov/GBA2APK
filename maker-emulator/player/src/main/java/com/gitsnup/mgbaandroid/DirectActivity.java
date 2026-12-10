@@ -96,6 +96,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private int preferredSpeed=DEFAULT_FAST;
     private long nextAuto;
     private DirectAudio audio;
+    private final DirectBatteryExport battery=new DirectBatteryExport(this);
     private final DirectRumble rumble=new DirectRumble();
     private DirectMotion motion;
     private final short[] pcm=new short[DirectAudio.MAX_FRAMES*DirectAudio.CHANNELS];
@@ -260,6 +261,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         super.onPause();
     }
     @Override public void onDestroy(){
+        battery.close();
         if(lanPanel!=null)lanPanel.destroy();
         rumble.close();
         motion.running(false);
@@ -412,6 +414,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(battery.result(request,result,data))return;
         if(request<PICK_CHEATS||request>PICK_CHEATS+CHEAT_FORMATS.length||result!=RESULT_OK||data==null||data.getData()==null)return;
         final Uri uri=data.getData();final int format=request-PICK_CHEATS;
         if(format==CHEAT_FORMATS.length){readCheatList(uri,format);return;}
@@ -644,9 +647,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void showPartidas(){
         menu("Partidas",new String[]{"Guardar rápido","Cargar rápido","Guardar en ranura",
-            "Cargar ranura","Cargar autoguardado"},
+            "Cargar ranura","Cargar autoguardado","Exportar guardado del cartucho"},
             ()->stateAction(-1,false),()->stateAction(-1,true),()->pickSlot(false),
-            ()->pickSlot(true),()->stateAction(0,true));
+            ()->pickSlot(true),()->stateAction(0,true),this::exportBattery);
+    }
+    private void exportBattery(){
+        if(linkControlsLocked()){
+            Toast.makeText(this,"Desconecta Link antes de exportar el guardado",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        battery.offer(queue,()->linkControlsLocked()?0:core);
     }
     private void showAccessories(){
         menu("Mandos y accesorios",new String[]{"Controles táctiles","Configurar mando",
