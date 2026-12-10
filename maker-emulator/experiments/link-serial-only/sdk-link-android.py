@@ -102,10 +102,14 @@ def find_node(nodes, app, *labels, actionable=False):
                  (not actionable or (n.get("clickable")=="true" and n.get("enabled")=="true"))),None)
 
 
-def ime_shown(dump):
-    # Never print dumpsys: its output may include typed or composed text.
-    states = re.findall(rb"(?m)^\s*mInputShown=(true|false)\b",dump or b"")
-    return states == [b"true"]
+def ime_state(dump):
+    # AOSP API 28 emits these four status flags on one line. Do not log
+    # dumpsys output: other sections may contain editor/composition state.
+    states = re.findall(rb"(?m)^[ \t]*mShowRequested=(?:true|false) "
+                        rb"mShowExplicitlyRequested=(?:true|false) "
+                        rb"mShowForced=(?:true|false) mInputShown=(true|false)[ \t]*\r?$",
+                        dump or b"")
+    return None if len(states)!=1 else states[0]==b"true"
 
 
 def same_input(nodes, app, expected):
@@ -292,16 +296,21 @@ def run(args):
                     return find_node(live,app,"Unirme",actionable=True) if same_input(live,app,token) else None
                 checked=wait("invite_input: exact private invitation and clickable positive button not confirmed",checked_submit,18)
                 step("PASS invite_input: Android EditText equals issued token (value not retained)")
-                ime=d.run("shell","dumpsys","input_method",seconds=5,optional=True)
-                if ime_shown(ime):
-                    # Dismiss only a reported IME and recheck the exact form:
-                    # Back must never close an already hidden keyboard's dialog.
+                def current_ime():
+                    return ime_state(d.run("shell","dumpsys","input_method",seconds=5,optional=True))
+                initial_ime=current_ime()
+                if initial_ime is True:
+                    # One Back, only with Android reporting the IME shown.
                     d.run("shell","input","keyevent","4")
+                    wait("invite_input: Android did not confirm the keyboard hidden",
+                         lambda:True if current_ime() is False else None,10)
                     checked=wait("invite_input: exact invitation unavailable after hiding Android IME",
                                  checked_submit,12)
                     step("PASS invite_input: Android IME dismissed; exact form checked again")
+                else:
+                    step("INFO Android IME at invite submit: "+("hidden" if initial_ime is False else "unknown"))
                 d.tap(*center(checked))
-                step("PASS invite_action: invoked the enabled app positive button")
+                step("PASS invite_action: sent tap to the enabled app positive button")
                 del token
                 (host/"approve").touch()
                 def host_line(text):

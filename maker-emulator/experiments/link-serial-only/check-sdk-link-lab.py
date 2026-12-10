@@ -112,10 +112,16 @@ class Lab(unittest.TestCase):
         self.assertIs(lab.find_node([disabled,no_click,button],app,"Unirme",actionable=True),button)
 
     def test_ime_dismissal_only_on_confirmed_api28_state(self):
-        self.assertTrue(lab.ime_shown(b"  mInputShown=true mShowRequested=true\r\n"))
-        for dump in (None,b"",b"mInputShown=false",b"token contains mInputShown=true",
-                     b"mInputShown=true\nmInputShown=false",b"mInputShown=trueBad"):
-            self.assertFalse(lab.ime_shown(dump))
+        # Exact field ordering and same line from AOSP API 28 IMMS.dump().
+        shown=(b"  mShowRequested=true mShowExplicitlyRequested=true "
+               b"mShowForced=false mInputShown=true\r\n")
+        hidden=(b"  mShowRequested=false mShowExplicitlyRequested=false "
+                b"mShowForced=false mInputShown=false\r\n")
+        self.assertIs(lab.ime_state(b"Current Input Method Manager state:\n"+shown),True)
+        self.assertIs(lab.ime_state(hidden+b"  mInFullscreenMode=false\n"),False)
+        for dump in (None,b"",b"mInputShown=false",b"private "+shown,shown+hidden,
+                     shown.replace(b"mInputShown=true",b"mInputShown=trueBad")):
+            self.assertIsNone(lab.ime_state(dump))
 
     def test_android_phases_emit_only_allowlisted_whole_lines(self):
         data=(b"SUBMIT\r\nprivate INVITE_PARSED\nWORKER_STARTED\nTLS_VERIFIED private\n"
