@@ -520,6 +520,41 @@ def external_frame(device,role,app,expected):
     return viewport if viewport is not None and viewport[0]>viewport[1] else None
 
 
+def prepare_game_focus(device,app,role,errors_before,seconds=42):
+    """Before either peer starts Link: confirm exact Player foreground on both guests."""
+    dismissed=False
+    stable=0
+    last="unknown"
+    def probe():
+        nonlocal dismissed,stable,last
+        nodes=device.dump()
+        last=active_focus(device,app)
+        if last=="immersive-confirmation" and not dismissed:
+            prompt=fullscreen_prompt(nodes,display_viewport(device))
+            if (prompt is not None and
+                resumed_game(device.run("shell","dumpsys","activity","activities",seconds=6,optional=True),app) and
+                active_focus(device,app)=="immersive-confirmation"):
+                device.tap(*lab.center(prompt))
+                dismissed=True
+                lab.step(f"PASS dual_prepare_prompt: role {role} confirmed exact Android fullscreen tutorial")
+            stable=0
+            return None
+        if (last=="game" and ui_owner(nodes,app)=="player" and
+            lab.find_node(nodes,app,"Menú del juego",actionable=True) is not None and
+            active_focus(device,app)=="game"):
+            stable+=1
+            if stable==2:return True
+        else:stable=0
+        return None
+    try:
+        lab.wait(f"dual_prepare: role {role} did not reach stable foreground Player before Link",probe,seconds)
+    except lab.Fail:
+        lab.step(f"INFO dual_prepare role {role}: focus={last} fullscreen-confirmed={dismissed}")
+        if last=="app-error":
+            lab.step(f"INFO dual_prepare_error role {role}: {summarize_error(device,app,errors_before)}")
+        raise
+
+
 def foreground_controls(device,app):
     # Use the real virtual accessibility toolbar in the foreground game;
     # neither a compositor color nor a network dialog is proof of input focus.
@@ -852,15 +887,24 @@ def run(args):
                     if not helper.is_file():
                         raise lab.Fail("missing separately signed disposable UiAutomation helper")
                     d.run("install","-t","--no-streaming",str(helper),seconds=65)
-                d.run("shell","am","start","-n",component,seconds=25)
             if apps[0]==apps[1]:
                 raise lab.Fail("the two exact role APKs did not produce distinct packages")
             lab.step("PASS shared_wifi: distinct AVD WLAN IPs; no redirect, relay or invitation rewrite")
+            # Both APKs are installed before either role is started. Snapshot
+            # typed Android errors before Player launch, not after its fullscreen prompt.
+            before=[capture_error_events(d,app) for d,app in zip(devices,apps)]
             with ThreadPoolExecutor(max_workers=2) as pool:
+                launches=[pool.submit(d.run,"shell","am","start","-n",component,seconds=25)
+                          for d,component in zip(devices,components)]
+                for launched in launches:launched.result()
                 wait_both(pool,devices,lambda d:require_canvas(d,devices.index(d),(BLUE,)))
                 lab.step("PASS dual_blue_canvas: both distinct role fixtures drew the exact blue A gate")
                 blue=wait_both(pool,devices,
                                lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"blue"))
+                gates=[pool.submit(prepare_game_focus,d,app,role,before[role])
+                       for role,(d,app) in enumerate(zip(devices,apps))]
+                for gate in gates:gate.result()
+                lab.step("PASS dual_both_ready: both exact Player toolbars visible before any Link menu")
                 for role,(d,app) in enumerate(zip(devices,apps)):
                     verify_opt_in(d,app,role)
                 if args.verify_lifecycle:

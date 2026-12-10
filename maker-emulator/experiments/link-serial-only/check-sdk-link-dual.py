@@ -29,6 +29,36 @@ class Dual(unittest.TestCase):
         self.assertEqual(dual.memory_bucket(b"MemAvailable: 55001 kB\n"),"under-128MiB")
         self.assertEqual(dual.memory_bucket(b"MemAvailable: 55001 kB\nMemAvailable: 5 kB\n"),"unknown")
 
+    def test_dual_prepare_never_confirms_a_foreign_or_error_window(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        button=ET.Element("node",{"package":"android","resource-id":"android:id/ok",
+            "class":"android.widget.Button","enabled":"true","clickable":"true","bounds":"[20,20][60,60]"})
+        toolbar=ET.Element("node",{"package":app,"text":"Menú del juego","enabled":"true","clickable":"true"})
+        resumed=f"topResumedActivity=ActivityRecord{{127 u0 {app}/.DirectActivity t2}}".encode()
+        class Device:
+            def __init__(self,phases):self.phases=iter(phases);self.taps=[]
+            def dump(self):
+                self.phase=next(self.phases)
+                return [button] if self.phase in ("immersive-confirmation","app-error") else [toolbar]
+            def run(self,*args,**kwargs):return resumed
+            def tap(self,*xy):self.taps.append(xy)
+        def finite(label,probe,_seconds):
+            try:
+                while not probe():pass
+            except StopIteration:raise dual.lab.Fail(label)
+        with mock.patch.object(dual.lab,"wait",side_effect=finite), \
+             mock.patch.object(dual,"display_viewport",return_value=(720,400)), \
+             mock.patch.object(dual,"active_focus",side_effect=lambda d,_:d.phase), \
+             mock.patch.object(dual,"summarize_error",return_value="typed-only") as diagnose:
+            ok=Device(("immersive-confirmation","game","app-error","game","game"))
+            dual.prepare_game_focus(ok,app,0,{})
+            self.assertEqual(ok.taps,[("40","40")])
+            for states in (("game",),("game","app-error"),("app-error","app-error"),("other-window",)):
+                not_ok=Device(states)
+                with self.assertRaises(dual.lab.Fail):dual.prepare_game_focus(not_ok,app,1,{})
+                self.assertEqual(not_ok.taps,[])
+            self.assertEqual(diagnose.call_count,2)
+
     def test_virtual_wifi_requires_one_guest_net_assignment(self):
         def address(ip): return f"3: wlan0 inet {ip}/24".encode()
         self.assertEqual(dual.wifi_ip(address("10.0.2.17")),"10.0.2.17")
