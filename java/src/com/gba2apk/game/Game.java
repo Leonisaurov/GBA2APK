@@ -1207,6 +1207,19 @@ public final class Game {
             unsupported("cabecera o tamaño de filtro BIOS");
         int start=from+4,end=start+bytes;
         if(start<to+bytes&&to<end)unsupported("búferes BIOS superpuestos");
+        // A numerically resident WRAM span may still contain untranslated
+        // data or virtual opcodes. Refuse before publishing decoded bytes.
+        // Keep the original first-lane read diagnostic on an opaque span.
+        int region=start>>>24;
+        if(region==2||region==3){
+            int index=region==2?0x8000+(start&0x3ffff):start&0x7fff;
+            int opaque=missingIwram==null?-1:missingIwram.nextSetBit(index);
+            if(region==3&&virtualCrtCode!=null){
+                int code=virtualCrtCode.nextSetBit(index);
+                if(code>=0&&(opaque<0||code<opaque))opaque=code;
+            }
+            if(opaque>=index&&opaque-index<bytes)rb(start+opaque-index);
+        }
         int sum=0;
         if(word){
             for(int n=0;n<bytes;n+=2){sum=(sum+rh(start+n))&65535;wh(to+n,sum);}
