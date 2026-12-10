@@ -12,6 +12,14 @@ import javax.net.SocketFactory;
 
 /** Unauthenticated invitation knock only. Never carries an invite, pin, ROM or game packets. */
 final class DirectLanRequest {
+    private static final String TYPE_LABEL="_gba2apk-r._tcp";
+    static final String NSD_TYPE=TYPE_LABEL+".";
+    // Android discovery and resolution can render the same type differently.
+    // AOSP NsdServiceTest checks the trailing-dot discovery and leading-dot
+    // resolved forms. Do not trim or extract a type from any larger string.
+    static boolean isOwnServiceType(String type){
+        return NSD_TYPE.equals(type)||TYPE_LABEL.equals(type)||("."+TYPE_LABEL).equals(type);
+    }
     static final int VERSION=0x47425231; // GBR1
     static final int ACCEPT=1, DECLINE=0, BUSY=2;
     private static final int MS=2500, ANSWER_MS=22000, NONCE=16;

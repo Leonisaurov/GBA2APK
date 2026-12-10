@@ -16,7 +16,7 @@ for name in DirectLanPresencePanel DirectLanRequest LanPresence DirectLanTls; do
     cp "../../player/src/main/java/com/gitsnup/mgbaandroid/$name.java" "$tmp/src/"
 done
 cp presence-probe/*.java "$tmp/src/"
-python3 -B instrument-sdk-minimal-presence.py "$tmp/src/DirectLanPresencePanel.java"
+python3 -B instrument-sdk-minimal-presence.py "$tmp/src/DirectLanPresencePanel.java" "$tmp/src/DirectLanRequest.java"
 "$JAVA_HOME/bin/javac" -source 8 -target 8 -Xlint:-options -cp "$sdk" -d "$tmp/classes" "$tmp/src/"*.java
 python3 - "$tmp/classes" "$tmp/classes.jar" <<'PY'
 import pathlib,sys,zipfile

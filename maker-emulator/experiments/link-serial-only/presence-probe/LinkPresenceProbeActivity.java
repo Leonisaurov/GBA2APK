@@ -14,7 +14,7 @@ public final class LinkPresenceProbeActivity extends Activity {
     private DirectLanPresencePanel panel;
     private TextView notice;
     private boolean active;
-    static void trace(String phase){android.util.Log.i("MakerPresenceProbe",phase);}
+    static void trace(String phase){android.util.Log.i("MakerPresenceProbe",phase+" "+android.os.SystemClock.elapsedRealtime());}
     private static final class Local {
         final Network network;
         final LinkAddress address;

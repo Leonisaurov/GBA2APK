@@ -8,8 +8,11 @@ def step(name):
     return f'LinkPresenceProbeActivity.trace("{name}");'
 
 
-def instrument(source):
+def instrument_panel(source):
     text=source.read_text()
+    type_gate=next((t for t in ("TYPE.equalsIgnoreCase(s.getServiceType())","DirectLanRequest.isOwnServiceType(s.getServiceType())")
+                    if "!"+t+ "){failed();return;}" in text),None)
+    if type_gate is None:raise SystemExit("Unsupported candidate NSD type gate")
     pairs=(
         ('if(!supported()||nsd==null||!stillLocal.getAsBoolean()){failed();return;}',
          'if(!supported()){'+step("PLATFORM_UNSUPPORTED")+'failed();return;}'
@@ -43,10 +46,92 @@ def instrument(source):
          'if(live())failed();}'),
         ('void failed(){\n        stop();Toast.makeText', 'void failed(){\n        '+step("PRESENCE_FAILED")+'stop();Toast.makeText'),
     )
+    replace(source,pairs+(
+        ('private void send(Lease current,String id){','private void send(Lease current,String id){'+step("SEND_CLICK")),
+        ('if(!stillLocal.getAsBoolean()||lease!=current||endpoint==null||row==null){failed();return;}',
+         'if(!stillLocal.getAsBoolean()){'+step("SEND_WIFI_CHANGED")+'failed();return;}'
+         'if(lease!=current){'+step("SEND_STALE_LEASE")+'failed();return;}'
+         'if(endpoint==null||row==null){'+step("SEND_SERVICE_GONE")+'failed();return;}'),
+        ('nsd.resolveService(endpoint.service,handler::post,new NsdManager.ResolveListener(){',
+         step("NSD_RESOLVE_BEGIN")+'nsd.resolveService(endpoint.service,handler::post,new NsdManager.ResolveListener(){'),
+        ('onResolveFailed(NsdServiceInfo s,int error){if(ticket==attempt)failed();}',
+         'onResolveFailed(NsdServiceInfo s,int error){if(ticket==attempt){'
+         'LinkPresenceProbeActivity.trace(error==NsdManager.FAILURE_INTERNAL_ERROR?"NSD_RESOLVE_INTERNAL_ERROR":'
+         'error==NsdManager.FAILURE_ALREADY_ACTIVE?"NSD_RESOLVE_ALREADY_ACTIVE":'
+         'error==NsdManager.FAILURE_MAX_LIMIT?"NSD_RESOLVE_MAX_LIMIT":"NSD_RESOLVE_OTHER_CODE");failed();}}'),
+        ('if(ticket!=attempt)return;\n                    if(!stillLocal.getAsBoolean()||!network.equals(s.getNetwork())||\n'
+         '                        !endpoint.service.getServiceName().equals(s.getServiceName())||\n'
+         '                        !'+type_gate+'){failed();return;}',
+         'if(ticket!=attempt){'+step("RESOLVE_STALE")+'return;}'+step("NSD_RESOLVED")+
+         'if(!stillLocal.getAsBoolean()){'+step("RESOLVED_WIFI_CHANGED")+'failed();return;}'
+         'if(!network.equals(s.getNetwork())){'
+         'LinkPresenceProbeActivity.trace(s.getNetwork()==null?"RESOLVED_NO_NETWORK":"RESOLVED_WRONG_NETWORK");failed();return;}'
+         'if(!endpoint.service.getServiceName().equals(s.getServiceName())){'+step("RESOLVED_WRONG_NAME")+'failed();return;}'
+         'LinkPresenceProbeActivity.trace('
+         'TYPE.equals(s.getServiceType()) ? "RESOLVED_TYPE_CANONICAL" : '
+         '("." + TYPE.substring(0,TYPE.length()-1)).equals(s.getServiceType()) ? '
+         '"RESOLVED_TYPE_LEGACY" : TYPE.substring(0,TYPE.length()-1).equals(s.getServiceType()) ? '
+         '"RESOLVED_TYPE_NO_TRAILING_DOT" : "RESOLVED_WRONG_TYPE");if(!'+type_gate+'){'
+         +step("RESOLVED_TYPE_DENIED")+'failed();return;}'),
+        ('if(!(target instanceof Inet4Address)||!target.isSiteLocalAddress()||target.equals(address)||!subnet.test(target)){failed();return;}',
+         'if(!(target instanceof Inet4Address)||!target.isSiteLocalAddress()||target.equals(address)||!subnet.test(target)){'
+         +step("RESOLVED_ADDRESS_REFUSED")+'failed();return;}'
+         'LinkPresenceProbeActivity.trace(s.getPort()<1||s.getPort()>65535?"RESOLVED_PORT_REFUSED":"RESOLVED_ENDPOINT_ADMITTED");'),
+        ('handler.postDelayed(()->{if(ticket==attempt&&outgoing==null)failed();},4000);',
+         'handler.postDelayed(()->{if(ticket==attempt&&outgoing==null){'+step("NSD_RESOLVE_DEADLINE")+'failed();}},4000);'),
+        ('}catch(RuntimeException failure){failed();}', '}catch(RuntimeException failure){'+step("NSD_RESOLVE_CALL_FAILED")+'failed();}'),
+        ('}catch(java.io.IOException|RuntimeException failure){handler.post(()->{if(ticket==attempt)failed();});}',
+         '}catch(java.io.IOException|RuntimeException failure){'
+         'LinkPresenceProbeActivity.trace(failure instanceof java.net.SocketTimeoutException?"KNOCK_TIMEOUT":'
+         'failure instanceof java.net.ConnectException?"KNOCK_CONNECT_ERROR":'
+         'failure instanceof java.io.EOFException?"KNOCK_EOF":'
+         'failure instanceof java.io.IOException?"KNOCK_IO_OTHER":"KNOCK_RUNTIME");'
+         'handler.post(()->{if(ticket==attempt)failed();});}'),
+        ('private boolean receive(Lease receiver) throws InterruptedException {',
+         'private boolean receive(Lease receiver) throws InterruptedException {'+step("HOST_CONSENT_TELEGRAM")),
+        ('if(!receiver.live()||!stillLocal.getAsBoolean()||answer.getCount()==0){answer.countDown();return;}',
+         'if(!receiver.live()||!stillLocal.getAsBoolean()||answer.getCount()==0){'
+         +step("HOST_CONSENT_NO_LONGER_LIVE")+'answer.countDown();return;}'),
+        ('            ask.show();','            ask.show();'+step("HOST_APPROVAL_DIALOG_SHOWN")),
+        ('if(answer.getCount()!=0&&dialog==ask&&stillLocal.getAsBoolean())allow.set(accept);',
+         'if(answer.getCount()!=0&&dialog==ask&&stillLocal.getAsBoolean()){'
+         'LinkPresenceProbeActivity.trace(accept?"HOST_APPROVE_CLICK":"HOST_REJECT_CLICK");allow.set(accept);}'),
+        ('info.setServiceType(TYPE); info.setServiceName(', step("HOST_KNOCK_LISTENING")+'info.setServiceType(TYPE); info.setServiceName('),
+        ('handler.post(()->{registered=true;if(!live())stopRegistration();});',
+         'handler.post(()->{'+step("HOST_NSD_REGISTERED")+'registered=true;if(!live())stopRegistration();});'),
+    ))
+
+
+def instrument_request(source):
+    replace(source,(
+        ('try{s=server.accept();}','try{s=server.accept();'+step("HOST_TCP_CONNECTED")+'}'),
+        ('if(closed||!local.test(s.getInetAddress())){quiet(s);continue;}',
+         'if(closed||!local.test(s.getInetAddress())){'+step("HOST_SOURCE_REFUSED")+'quiet(s);continue;}'),
+        ('byte[] frame=readExact(s,4+2*NONCE,MS);',
+         'byte[] frame=readExact(s,4+2*NONCE,MS);'+step("HOST_FRAME_READ")),
+        ('if(wire.getInt()!=VERSION)return;','if(wire.getInt()!=VERSION){'+step("HOST_FRAME_VERSION_REFUSED")+'return;}'),
+        ('if(!MessageDigest.isEqual(expected,target)||!active())return;',
+         'if(!MessageDigest.isEqual(expected,target)||!active()){'+step("HOST_FRAME_WINDOW_REFUSED")+'return;}'
+         +step("HOST_FRAME_ADMITTED")),
+        ('ownsPrompt=beginPrompt();','ownsPrompt=beginPrompt();if(!ownsPrompt){'+step("HOST_PROMPT_BUSY")+'}'),
+        ('socket.connect(new InetSocketAddress(destination,port),MS);',
+         step("GUEST_TCP_CONNECT")+'socket.connect(new InetSocketAddress(destination,port),MS);'+step("GUEST_TCP_CONNECTED")),
+        ('out.writeInt(VERSION);out.write(target);out.write(serial);out.flush();',
+         'out.writeInt(VERSION);out.write(target);out.write(serial);out.flush();'+step("GUEST_FRAME_SENT")),
+        ('if(!MessageDigest.isEqual(serial,echoed))throw new IOException("Respuesta de otra solicitud");',
+         'if(!MessageDigest.isEqual(serial,echoed)){'+step("GUEST_RESPONSE_NONCE_REFUSED")+
+         'throw new IOException("Respuesta de otra solicitud");}'+step("GUEST_RESPONSE_NONCE_MATCH")),
+    ))
+
+
+def replace(source,pairs):
+    text=source.read_text()
     for old,new in pairs:
         if text.count(old)!=1:raise SystemExit("Presence probe diagnostic anchor changed; review source")
         text=text.replace(old,new)
     source.write_text(text)
 
 
-if __name__=="__main__":instrument(Path(sys.argv[1]))
+if __name__=="__main__":
+    instrument_panel(Path(sys.argv[1]))
+    instrument_request(Path(sys.argv[2]))

@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import runpy
+import re
 import sys
 import tempfile
 import time
@@ -23,20 +24,36 @@ PHASES=frozenset(
     b"MULTICAST_LOCK_BEGIN MULTICAST_LOCK_ACQUIRED START_SECURITY START_ARGUMENT START_STATE START_RUNTIME_OTHER "
     b"WIFI_CHANGED_DURING_LEASE PRESENCE_EXPIRED NSD_DISCOVERY_CALL NSD_DISCOVERY_SUBMITTED NSD_DISCOVERY_ACTIVE "
     b"NSD_DISCOVERY_INTERNAL_ERROR NSD_DISCOVERY_ALREADY_ACTIVE NSD_DISCOVERY_MAX_LIMIT NSD_DISCOVERY_OTHER_CODE "
-    b"PRESENCE_FAILED".split())
+    b"PRESENCE_FAILED SEND_CLICK SEND_WIFI_CHANGED SEND_STALE_LEASE SEND_SERVICE_GONE NSD_RESOLVE_BEGIN "
+    b"NSD_RESOLVE_INTERNAL_ERROR NSD_RESOLVE_ALREADY_ACTIVE NSD_RESOLVE_MAX_LIMIT NSD_RESOLVE_OTHER_CODE "
+    b"RESOLVE_STALE NSD_RESOLVED RESOLVED_WIFI_CHANGED RESOLVED_NO_NETWORK RESOLVED_WRONG_NETWORK "
+    b"RESOLVED_WRONG_NAME RESOLVED_TYPE_CANONICAL RESOLVED_TYPE_DENIED RESOLVED_TYPE_LEGACY RESOLVED_TYPE_NO_TRAILING_DOT RESOLVED_WRONG_TYPE "
+    b"RESOLVED_ADDRESS_REFUSED RESOLVED_PORT_REFUSED RESOLVED_ENDPOINT_ADMITTED NSD_RESOLVE_DEADLINE "
+    b"NSD_RESOLVE_CALL_FAILED KNOCK_TIMEOUT KNOCK_CONNECT_ERROR KNOCK_EOF KNOCK_IO_OTHER KNOCK_RUNTIME "
+    b"HOST_CONSENT_TELEGRAM HOST_CONSENT_NO_LONGER_LIVE HOST_APPROVAL_DIALOG_SHOWN HOST_APPROVE_CLICK "
+    b"HOST_REJECT_CLICK HOST_KNOCK_LISTENING HOST_NSD_REGISTERED HOST_TCP_CONNECTED HOST_SOURCE_REFUSED "
+    b"HOST_FRAME_READ HOST_FRAME_VERSION_REFUSED HOST_FRAME_WINDOW_REFUSED HOST_FRAME_ADMITTED HOST_PROMPT_BUSY "
+    b"GUEST_TCP_CONNECT GUEST_TCP_CONNECTED GUEST_FRAME_SENT GUEST_RESPONSE_NONCE_REFUSED "
+    b"GUEST_RESPONSE_NONCE_MATCH".split())
 
 
-def phases(raw):
-    return [line.decode("ascii") for line in (raw or b"").splitlines() if line in PHASES]
+def phase_samples(raw):
+    result=[]
+    for line in (raw or b"").splitlines():
+        m=re.fullmatch(rb"([A-Z_]+)(?: ([0-9]{1,12}))?",line)
+        if m and m[1] in PHASES:result.append((m[1].decode("ascii"),int(m[2]) if m[2] else None))
+    return result
 
 
 def transition(raw):
     if raw is None:return "logcat unavailable"
-    events=phases(raw)
-    if "SEARCH_CLICK" not in events:return "SEARCH_CLICK not observed"
-    # The last raw tap callback (not a previous search) is the diagnosis basis.
-    recent=events[len(events)-1-events[::-1].index("SEARCH_CLICK"):]
-    return " > ".join(recent)
+    events=phase_samples(raw)
+    start=next((i for i in range(len(events)-1,-1,-1) if events[i][0] in
+                ("SEARCH_CLICK","ANNOUNCE_CLICK")),None)
+    if start is None:return "SEARCH_CLICK not observed"
+    first=events[start][1]
+    return " > ".join(name+(f"(+{tick-first}ms)" if first is not None and tick is not None and tick>=first else "")
+                      for name,tick in events[start:])
 
 
 def modal_role(label):
@@ -237,6 +254,13 @@ def self_test():
                       "SEARCH_CLICK > START_SECURITY")
     assert transition(b"SEARCH_CLICK\nWIFI_UNIQUE\nSEARCH_DIALOG_SHOWN\nNSD_DISCOVERY_ACTIVE")==(
                       "SEARCH_CLICK > WIFI_UNIQUE > SEARCH_DIALOG_SHOWN > NSD_DISCOVERY_ACTIVE")
+    assert transition(b"ANNOUNCE_CLICK 1000\nHOST_TCP_CONNECTED 1234\nHOST_FRAME_ADMITTED 1356\n"
+                      b"HOST_APPROVAL_DIALOG_SHOWN 1400") == (
+                      "ANNOUNCE_CLICK(+0ms) > HOST_TCP_CONNECTED(+234ms) > HOST_FRAME_ADMITTED(+356ms) "
+                      "> HOST_APPROVAL_DIALOG_SHOWN(+400ms)")
+    assert transition(b"SEARCH_CLICK 1000\nNSD_RESOLVED 1050\nRESOLVED_TYPE_LEGACY 1070\n"
+                      b"RESOLVED_WRONG_NETWORK 1234567890123\nGUEST_TCP_CONNECT 1080 sensitive")==(
+                      "SEARCH_CLICK(+0ms) > NSD_RESOLVED(+50ms) > RESOLVED_TYPE_LEGACY(+70ms)")
     print("PASS minimal presence owner/selector negatives and safe distinct tap, Wi-Fi, NSD and UI phase causes")
 
 

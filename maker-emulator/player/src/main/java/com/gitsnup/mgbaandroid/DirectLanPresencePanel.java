@@ -25,7 +25,7 @@ import java.util.function.BooleanSupplier;
 
 /** Foreground-only discovery. It never opens any transport, resolves, or creates an invitation. */
 final class DirectLanPresencePanel {
-    private static final String TYPE="_gba2apk-r._tcp.";
+    private static final String TYPE=DirectLanRequest.NSD_TYPE;
     private static final int SCOPE_API=33;
     private final Activity activity;
     private final Network network;
@@ -148,7 +148,7 @@ final class DirectLanPresencePanel {
                     if(ticket!=attempt)return;
                     if(!stillLocal.getAsBoolean()||!network.equals(s.getNetwork())||
                         !endpoint.service.getServiceName().equals(s.getServiceName())||
-                        !TYPE.equalsIgnoreCase(s.getServiceType())){failed();return;}
+                        !DirectLanRequest.isOwnServiceType(s.getServiceType())){failed();return;}
                     InetAddress target=s.getHost();
                     if(Build.VERSION.SDK_INT>=34){
                         target=null;
@@ -269,7 +269,7 @@ final class DirectLanPresencePanel {
                     @Override public void onStopDiscoveryFailed(String type,int error){retryDiscovery();}
                     @Override public void onDiscoveryStopped(String type){}
                     @Override public void onServiceFound(NsdServiceInfo s){
-                        if(!live()||!network.equals(s.getNetwork()))return;
+                        if(!live()||!network.equals(s.getNetwork())||!DirectLanRequest.isOwnServiceType(s.getServiceType()))return;
                         String name=s.getServiceName();
                         if(name==null||name.length()<38||!name.startsWith("p1-")||name.charAt(35)!='-')return;
                         String id=name.substring(3,35);
@@ -278,7 +278,7 @@ final class DirectLanPresencePanel {
                         redraw(presence.visible());
                     }
                     @Override public void onServiceLost(NsdServiceInfo s){
-                        if(!live()||!network.equals(s.getNetwork()))return;
+                        if(!live()||!network.equals(s.getNetwork())||!DirectLanRequest.isOwnServiceType(s.getServiceType()))return;
                         String name=s.getServiceName();
                         if(name==null||name.length()<38||!name.startsWith("p1-")||name.charAt(35)!='-')return;
                         String id=name.substring(3,35);
